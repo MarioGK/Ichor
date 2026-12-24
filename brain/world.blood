@@ -198,6 +198,8 @@ pub struct World {
     /// Calls of tools that wait, and the one that the call in hand has just made. See `delegate.blood`.
     pub tool_waits: Map<str, ToolWait> = Map.new(),
     pub tool_wait: str = "",
+    /// Inherited by work started during this request, under the world lock.
+    pub tool_session: str = "",
     /// What each turn left running beside itself, by turn. See `aside_work.blood`.
     pub asides: Map<str, AsideWork> = Map.new(),
     /// Words of all messages. See `search.blood`.

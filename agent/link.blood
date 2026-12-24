@@ -4,6 +4,7 @@ namespace agent
 
 /// Ids of orders that were taken. The brain repeats an order until it knows that it arrived.
 pub struct Orders {
+    pub refresh_offers: bool = false,
     now: Set<str>,
     /// From before the last start.
     before: Set<str>,
@@ -211,6 +212,7 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
             crew.browsers.state.with { mut s => s.keep_site(site) }
             let _ = crew.browsers.hands.try_send(BrowserOrder { thread: thread.clone(), place: place.clone(), what: what.clone() })
         }
+        .RefreshOffers => crew.orders.with { mut o => o.refresh_offers = true }
         .Update { version } => update_to(crew, version)
         .Programs { list, mark } => crew.keep_programs(list, mark)
     }
@@ -313,7 +315,8 @@ pub fn report_load(crew: Crew) needs { Report, Outbox, std.sys.Fs, std.sys.Proce
         Report.show(.Load { load })
         std.sys.Clock.sleep(ms(10_000))
         look_at_quotas(crew, round, mut quotas)
-        if round % 30 == 0 {
+        let refresh = crew.orders.with({ mut o => std.mem.replace(mut o.refresh_offers, false) })
+        if refresh || round % 30 == 0 {
             let found = keep_known(crew.offers.with({ mut o => o.clone() }), offers(crew.setup.env))
             for i in 0..found.len() { add_versions(crew, mut found[i]) }
             let changed = crew.offers.with({ mut o =>
@@ -321,7 +324,7 @@ pub fn report_load(crew: Crew) needs { Report, Outbox, std.sys.Fs, std.sys.Proce
                 if other { o = found.clone() }
                 other
             })
-            if changed && Outbox.is_open() { Outbox.greet(greeting(crew)) }
+            if (changed || refresh) && Outbox.is_open() { Outbox.greet(greeting(crew)) }
         }
         continue(round + 1)
     }

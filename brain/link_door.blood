@@ -214,7 +214,9 @@ priv fn World.link_mcp(mut w: World, q: Req, body: str, level: str) -> Option<st
                 let c = std.json.Cursor.new(params)
                 (c.str_or("name", "")?, match c.opt_field("arguments")? { .Some(x) => std.bytes.to_str(x.raw()?) ?? "{}", .None => "{}" })
             } catch { std.json.Bad { .. } => ("", "{}") }
+            let previous = std.mem.replace(mut w.tool_session, q.session.clone())
             let done = w.door_call(q, level, name, args)
+            w.tool_session = previous
             let text = match done { .Ok(t) => t.clone(), .Err(t) => t.clone() }
             "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}],\"isError\":${done.is_err()}}"
         }

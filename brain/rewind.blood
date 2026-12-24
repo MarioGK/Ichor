@@ -254,7 +254,8 @@ pub fn World.fetch_files(mut w: World, thread: str) needs { Change } {
     if !w.reachable(t.host) { return }
     w.seen.insert(part.clone(), Answer {})
     let from = w.place_of(old, if old.branch.is_empty() { "noe/${old.id}" } else { old.branch.clone() })
-    w.look(t.host, w.place_of(t, "noe/$thread"), .Copy { from }, part)
+    let committed = w.pref(.Thread(thread.clone()), "delegate.committed") == "on"
+    w.look(t.host, w.place_of(t, "noe/$thread"), .Copy { from, committed }, part)
 }
 
 /// A note of Noe between two turns. `kind` marks what the model forgets, see `World.memory_at`.
@@ -269,6 +270,12 @@ pub fn World.rewind_answer(mut w: World, part: str, answer: Answer) needs { Chan
         let id = part[5..part.len()].clone()
         let _ = w.seen.remove(part)
         let _ = w.threads.edit(id, { mut x => x.copy_from = "" })
+        if !answer.error.is_empty() && w.pref(.Thread(id.clone()), "delegate.committed") == "on" {
+            if w.threads.rows.get_cloned(id) is .Some(t) {
+                if !t.turn.is_empty() { w.end_turn(t.turn, wire.End { result: .Failed, error: "Could not prepare the parent's commit. ${answer.error}" }) }
+            }
+            return
+        }
         if !answer.error.is_empty() { w.tell_thread(id, "The files of the old thread could not be taken along. ${answer.error}") }
         w.dispatch()
     }

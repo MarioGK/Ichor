@@ -35,15 +35,16 @@ pub fn thought(mut h: http.HtmlBuf, control: str, text: str, done: bool) {
 }
 
 /// A call of a tool. `title` says what it does, `name` is the tool.
-pub fn tool(mut h: http.HtmlBuf, control: str, title: str, name: str, input: str, output: str, done: bool, failed: bool) {
+pub fn tool(mut h: http.HtmlBuf, control: str, title: str, name: str, input: str, output: str, done: bool, failed: bool, target: str = "", label: str = "") {
     row_open(mut h, "$control.tool", tool_sign(name))
     // The tools of Noe come to a model with the name of their server in front.
     let own = if name.starts_with("mcp__noe__") { name[10..name.len()].clone() } else { name.clone() }
-    let bare = title.is_empty() || title == name
+    let bare = title.is_empty() || title == name || !target.is_empty()
     elem(mut h, "span", [("class", "what")], if bare { as_words(own) } else { title.clone() })
     elem(mut h, "span", [("class", "more")], if bare { gist(input) } else { as_words(own) })
     if failed { badge(mut h, .Bad, "failed") } else if !done { dot(mut h, .Busy, "Running") }
     row_body(mut h)
+    if !target.is_empty() { button(mut h, "$control.destination", label, "", .Ghost, .Go(target.clone())) }
     if !input.is_empty() {
         say(mut h, "part", "Input")
         output_of(mut h, input)
@@ -67,7 +68,7 @@ priv fn as_words(name: str) -> str {
 
 /// The one value of the input that says most, such as the address or the file.
 priv fn gist(input: str) -> str {
-    for name in ["command", "file_path", "path", "url", "query", "pattern", "title", "name", "goal", "text", "prompt", "question"] {
+    for name in ["command", "file_path", "path", "url", "query", "pattern", "title", "label", "name", "goal", "action", "text", "task", "prompt", "question", "thread", "message"] {
         let found: Option<str> = try { std.json.Cursor.new(input).opt_str(name)? } catch { _ => .None }
         if found is .Some(value) {
             // The end of a long path is what people know it by.
@@ -84,6 +85,9 @@ priv fn gist(input: str) -> str {
 /// What a tool works with, by its name.
 priv fn tool_sign(name: str) -> str {
     let low = std.text.lower(name)
+    if low.contains("delegate_task") || low.contains("launch_threads") { return "users/blue" }
+    if low.contains("thread") || low.contains("send_to_user") { return "chat/blue" }
+    if low.contains("html_preview") || low.contains("show_page") { return "eye/sky" }
     let words: [(str, str); 16] = [
         ("browser", "globe/blue"), ("web", "globe/blue"), ("edit", "edit/teal"), ("write", "edit/teal"), ("patch", "edit/teal"), ("search", "search/blue"), ("grep", "search/blue"),
         ("glob", "search/blue"), ("mission", "flag/orange"), ("task", "flag/orange"), ("routine", "clock/teal"), ("secret", "key/green"), ("ask", "bell/amber"), ("skill", "book/pink"), ("bot", "bot/violet"), ("read", "file/sky"),

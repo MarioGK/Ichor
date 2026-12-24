@@ -77,12 +77,12 @@ pub fn World.say(mut w: World, thread: str, author: Author, from: str, text: str
         w.start_turn(thread, author, from, text, files)
         return
     }
-    let entry = Waiting { id: new_id("wa"), author, from: from.clone(), text: text.clone(), files: files.clone() }
+    let entry = Waiting { id: new_id("wa"), tool_session: w.tool_session_for(t, author), author, from: from.clone(), text: text.clone(), files: files.clone() }
     let _ = w.threads.edit(thread, { mut x => x.queue.push(entry.clone()) })
     w.touch("queue:$thread")
 }
 
-pub fn World.start_turn(mut w: World, thread: str, author: Author, from: str, text: str, files: Vec<str>) needs { Change } {
+pub fn World.start_turn(mut w: World, thread: str, author: Author, from: str, text: str, files: Vec<str>, session: str = "") needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
     let turn = new_id("tu")
     let item = new_id("it")
@@ -91,7 +91,8 @@ pub fn World.start_turn(mut w: World, thread: str, author: Author, from: str, te
         id: item.clone(), thread: thread.clone(), turn: turn.clone(), n: w.next_n(thread), author, from: from.clone(),
         text: text.clone(), files: files.clone(), at,
     })
-    w.turns.put(Turn { id: turn.clone(), thread: thread.clone(), provider: t.provider.clone(), model: t.model.clone(), prompt: item, queued: at })
+    let tool_session = if session.is_empty() { w.tool_session_for(t, author) } else { session.clone() }
+    w.turns.put(Turn { id: turn.clone(), thread: thread.clone(), provider: t.provider.clone(), model: t.model.clone(), prompt: item, queued: at, tool_session })
     let _ = w.threads.edit(thread, { mut x =>
         x.turn = turn.clone()
         x.state = .Queued
@@ -193,12 +194,15 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
     let google = if gate && t.provider == .Antigravity { w.google_for(t.workspace) } else { Option<PoolAccount>.None }
     let (account, sign_in): (str, str) = match google { .Some(a) => (a.name.clone(), a.sign_in.clone()), .None => ("", "") }
     let mode = match w.turn_mode(t, host) { .Ok(m) => m, .Err(why) => { w.end_turn(turn.id, wire.End { result: .Failed, error: why }); return } }
+    let rights = w.turn_rights(turn, t)
+    let browser_allowed = !is_tidy(t) && rights.contains("threads.write") && rights.contains("browser.use")
     let _ = w.order(host, .Turn { turn: wire.Turn {
         id: turn.id.clone(), thread: t.id.clone(), place, provider: t.provider.clone(), model: t.model.clone(), effort: t.effort.clone(),
         account: t.workspace.clone(), gate, sign_in, prompt: "${recall.before}${w.spell(t, message.text)}", system: w.system_for(t),
         session: recall.session.clone(), fork: recall.fork.clone(), mark: recall.mark.clone(), token: token.clone(),
         secrets: w.secrets_for(t), images, files, commit, hide, site: w.origin.clone(), skills: w.skills_for(t),
-        mode, plan: w.plans(t), browses: w.agents_browse(t, host), protected: w.protected_paths(t.project), allowed: w.allowed_for(t),
+        mode, plan: w.plans(t), browses: browser_allowed && w.agents_browse(t, host), protected: w.protected_paths(t.project), allowed: w.allowed_for(t),
+        local_documents: rights.contains("files.read") && mode == .Full && !w.plans(t),
     } })
     let only_plans = w.plans(t)
     let _ = w.turns.edit(turn.id, { mut x =>
@@ -256,13 +260,14 @@ pub fn World.steer(mut w: World, thread: str, waiting: str) needs { Change } {
     if turn.state == .Queued { return }
     for q in t.queue {
         if q.id != waiting { continue }
+        if q.needs_own_turn() { return }
         let (images, files) = w.files_for(q.files, turn.host)
         let order = w.order(turn.host, .Steer { turn: turn.id.clone(), text: w.spell(t, q.text), images, files })
         let item = new_id("it")
         w.looks.insert(order, Look { part: "steer:$thread:$item", host: turn.host.clone() })
         w.add_item(Item {
             id: item, thread: thread.clone(), turn: turn.id.clone(), n: w.next_n(thread), author: q.author,
-            from: q.from.clone(), text: q.text.clone(), files: q.files.clone(), steer: .Waits, at: now(),
+            from: q.from.clone(), text: q.text.clone(), files: q.files.clone(), steer: .Waits, at: now(), tool_session: q.tool_session.clone(),
         })
     }
     w.unqueue(thread, waiting)
@@ -312,6 +317,8 @@ pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool nee
             let old = w.items.rows.get_cloned(key)
             let n = match old { .Some(o) => o.n, .None => w.next_n(thread) }
             let at = match old { .Some(o) => o.at, .None => now() }
+            let counted = match old { .Some(previous) => previous.done, .None => false }
+            if item.done && !counted { w.count_tool(thread, t.tool_session, item) }
             w.add_item(Item {
                 id: key, thread, turn, n, author: .Model, kind: item.kind, text: item.text.clone(),
                 tool: item.tool.clone(), input: item.input.clone(), output: item.output.clone(), done: item.done, failed: item.failed, at,
@@ -405,6 +412,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
         if !retry && !hold {
             next = take_chosen(mut x)
             if next is .None && state != .Stopped { next = next_waiting(mut x, taken, at) }
+            if next.is_some() { x.stand.later = "" }
         }
     })
     w.touch("side")
@@ -425,8 +433,8 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
 /// it in one turn.
 pub fn take_waiting(mut queue: Vec<Waiting>) -> Option<Waiting> {
     let first = (try queue.remove(0)).ok()?
-    if first.author == .Person || first.from.starts_with("ro_") { return .Some(first) }
-    while queue.len() > 0 && queue[0].author != .Person && !queue[0].from.starts_with("ro_") {
+    if first.author == .Person || first.from.starts_with("ro_") || first.needs_own_turn() { return .Some(first) }
+    while queue.len() > 0 && queue[0].author != .Person && !queue[0].from.starts_with("ro_") && queue[0].tool_session == first.tool_session && !queue[0].needs_own_turn() {
         let more = (try queue.remove(0)).ok()?
         first.text.push("\n\n${more.text}")
         first.files.append_cloned(more.files)
@@ -444,7 +452,7 @@ pub fn World.retry_later(mut w: World, thread: str, turn: str, at: u64) needs { 
     let id = new_id("tu")
     w.turns.put(Turn {
         id: id.clone(), thread: thread.clone(), provider: old.provider.clone(), model: old.model.clone(), prompt: old.prompt.clone(),
-        queued: now(), not_before: at,
+        queued: now(), not_before: at, tool_session: old.tool_session.clone(),
     })
     let _ = w.threads.edit(thread, { mut x =>
         x.turn = id.clone()

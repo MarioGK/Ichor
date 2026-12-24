@@ -5,7 +5,7 @@ namespace agent
 /// Makes the folder `to` with the files of `from`, also those that are not committed. Files that Git ignores stay
 /// behind, because the setup command of the project makes them. A folder that exists already is not touched, so the
 /// order can be repeated.
-pub fn copy_folder(setup: Setup, to: wire.Place, from: wire.Place) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+pub fn copy_folder(setup: Setup, to: wire.Place, from: wire.Place, committed: bool) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     if to is .Scratch { thread } {
         check_id(thread)?
         let path = "${setup.data}/scratch/$thread"
@@ -20,7 +20,7 @@ pub fn copy_folder(setup: Setup, to: wire.Place, from: wire.Place) needs { std.s
                 check_id(thread)?
                 check_branch(branch)?
                 let old = folder_of(setup, from)?
-                copy_worktree(setup, old, thread, branch)?
+                copy_worktree(setup, old, thread, branch, committed)?
                 return
             }
         }
@@ -74,13 +74,18 @@ priv fn copy_plain(setup: Setup, from: str, to: str) needs { std.sys.Process, st
 
 /// A second worktree at the same commit, on a branch of its own. What is not committed goes over as a tree: a copy of
 /// the index takes in every change, so the old folder does not change.
-priv fn copy_worktree(setup: Setup, old: Folder, thread: str, branch: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+priv fn copy_worktree(setup: Setup, old: Folder, thread: str, branch: str, committed: bool) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     let trees = std.path.parent(old.path) catch { _ => fail Refused { text: "The old folder has no place." } }
     let path = "$trees/$thread"
     if has(path) { return }
     let held = hold(setup, old.lock)?
     defer std.sys.Fs.close_quiet(move held)
     let commit = head(setup, old.path)?
+    if committed {
+        let _ = git(setup, old.path, ["worktree", "prune"])?
+        let _ = git(setup, old.path, ["worktree", "add", "--no-track", "-b", branch.clone(), path.clone(), commit])?
+        return
+    }
     let real = git(setup, old.path, ["rev-parse", "--path-format=absolute", "--git-path", "index"])?.trim()
     make_folder("${setup.data}/tmp")?
     let index = "${setup.data}/tmp/copy-${std.sys.Clock.now()}"

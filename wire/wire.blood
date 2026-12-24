@@ -14,6 +14,7 @@ pub struct Order { pub id: str, pub body: Do }
 
 @derive(std.Json)
 pub enum Do {
+    RefreshOffers,
     /// Run one turn of a thread.
     Turn { turn: Turn },
     /// Say something to a turn that is running. The answer comes when the model has it. An error means that the turn
@@ -65,6 +66,7 @@ pub enum Place {
 
 @derive(std.Json)
 pub struct Turn {
+    pub local_documents: bool = false,
     pub id: str,
     pub thread: str,
     pub place: Place,
@@ -124,6 +126,8 @@ pub struct Attachment { pub name: str, pub mime: str, pub data: str }
 pub enum Question {
     /// Inspect just the agent's own process tree, without opening a workspace.
     Diagnostics { pid: u64 = 0, started: u64 = 0, signal: str = "" },
+    /// Prepare a local file for a message without sending its bytes through the brain.
+    StageAttachment { thread: str, file: str, name: str, path: str },
     /// Names in a folder. The answer is `Vec<Entry>`.
     List { path: str },
     Read { path: str },
@@ -171,7 +175,7 @@ pub enum Question {
     Models { keys: Vec<str> = [], sign_in: str = "" },
     /// Makes this folder as a copy of another one on the same server, with what is not committed there. A folder that
     /// exists already stays as it is.
-    Copy { from: Place },
+    Copy { from: Place, committed: bool = false },
     /// One short answer of a model without tools and without a folder, for example a title. The accounts are those of
     /// `Turn`: `gate`, `token` and `sign_in` mean the same there.
     Think { provider: Provider, model: str, effort: str = "", account: str = "", prompt: str, gate: bool = false, token: str = "", sign_in: str = "" },

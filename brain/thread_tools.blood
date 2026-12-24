@@ -1,0 +1,137 @@
+/// Conversation tools shared by people, bots and their workers.
+namespace brain
+
+pub fn Waiting.needs_own_turn(q: Waiting) -> bool { q.fresh_memory || !q.output_schema.is_empty() || !q.wake_thread.is_empty() }
+
+pub fn World.tool_can_steer(w: World, by: Caller, other: Turn, t: Thread) -> bool needs { std.sys.Clock } {
+    let .Some(turn) = w.turns.find(by.turn) else { return false }
+    let rights = w.turn_rights(turn, by.thread)
+    w.turn_rights(other, t).all({ right => rights.contains(right) })
+}
+
+pub fn World.tool_question(w: World, a: Ask) -> bool {
+    if !a.kind.is_empty() || !a.secret.is_empty() || !a.bot_name.is_empty() || !a.found.is_empty() || !a.fields.is_empty() { return false }
+    if a.request is .Some(r) { return r.kind == .Question }
+    for c in w.connections.rows.values() { if c.ask == a.id { return false } }
+    for s in w.skills.rows.values() { if s.ask == a.id { return false } }
+    true
+}
+
+pub fn World.tool_reply(mut w: World, by: Caller, a: Ask, r: wire.Request, answer: str) -> Result<str, str> needs { Change } {
+    if r.kind != .Question || r.questions.len() != 1 { return .Err("Leave this request to the person.") }
+    let question = r.questions[0].clone()
+    let sent: Vec<(str, str)> = []
+    if question.options.find_index({ o => o.label == answer }) is .Some(i) { sent.push(("pick-${question.id}", "$i")) }
+    else if question.own { sent.push(("text-${question.id}", answer.clone())) }
+    else { return .Err("The words must match an option.") }
+    let q = Req { user: by.thread.id.clone(), path: ["asks", a.id.clone(), "answers"], query: [], sent }
+    match w.questions_act(q, a, r) { .Done => .Ok("Answered."), _ => .Err("The question could not be answered.") }
+}
+
+pub fn World.tool_answer_from_person(w: World, by: Caller, answer: str) -> bool {
+    let .Some(turn) = w.turns.find(by.turn) else { return false }
+    let .Some(i) = w.items.find(turn.prompt) else { return false }
+    i.author == .Person && i.text.contains(answer)
+}
+
+pub fn World.thread_tool_summary(w: World, t: Thread) -> str {
+    let s = "${link_to(t)}: ${state_as_text(t)}, ${model_key(t.provider, t.model)}, effort ${if t.effort.is_empty() { "default" } else { t.effort.clone() }}"
+    if !t.turn.is_empty() { s.push(", turn ${t.turn}") }
+    if t.is_pinned() { s.push(", pinned") }
+    if t.is_archived() { s.push(", archived") }
+    if t.is_asleep() { s.push(", snoozed until ${t.stand.until}") }
+    if !t.queue.is_empty() { s.push(", ${t.queue.len()} messages wait") }
+    if !w.open_asks(t.id).is_empty() { s.push(", waits for input") }
+    if w.is_child(t.id) { s.push(", subagent of ${t.parent}") }
+    if w.is_helper(t.id) { s.push(" (read only)") }
+    if w.thread_groups.find(t.stand.group) is .Some(g) { s.push(", group ${g.name} (${g.id}, ${g.sign})") }
+    if w.projects.find(t.project) is .Some(p) { s.push(", ${p.name} ${t.branch}") }
+    for p in w.links_of(t.id) { s.push(", ${p.at.path()} ${p.state} ${p.url}") }
+    s
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "send_to_user", about: "Show Markdown immediately, before your turn ends. Do not repeat it in your reply.")
+pub struct SendToUser { @kit.Args(required: true, about: "Up to 4000 characters") pub message: str = "" }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "organize_thread", about: "Change where a conversation appears. This thread settles or archives after a successful turn with no messages waiting.")
+pub struct OrganizeThread {
+    @kit.Args(about: "Defaults to this thread") pub thread: str = "",
+    @kit.Args(required: true, choices: "pin|unpin|snooze|wake|settle|reopen|archive|restore|unread|read") pub action: str = "",
+    @kit.Args(about: "Wake at this Unix time in milliseconds. Omit to snooze indefinitely.") pub until: u64 = 0,
+}
+
+pub fn World.thread_tool_entries(w: World, by: Caller) -> Vec<str> {
+    let out: Vec<str> = [SendToUser.entry()]
+    if !by.thread.room.is_empty() { return out }
+    out.push(OrganizeThread.entry())
+    if w.groups_on(by.thread.workspace) { out.push(GroupThread.entry()) }
+    if by.thread.bot.is_empty() || !by.thread.agent.is_empty() { out.push(SearchThreads.entry()) }
+    out
+}
+
+pub fn World.thread_tool(mut w: World, by: Caller, name: str, args: str) -> Option<Result<str, str>> needs { Change } {
+    .Some(match name {
+        "send_to_user" => match read_args<SendToUser>(args) { .Ok(a) => w.send_to_user(by, a), .Err(e) => .Err(e.clone()) }
+        "organize_thread" => match read_args<OrganizeThread>(args) { .Ok(a) => w.organize_thread(by, a), .Err(e) => .Err(e.clone()) }
+        "group_thread" => match read_args<GroupThread>(args) { .Ok(a) => w.use_group_thread(by, a), .Err(e) => .Err(e.clone()) }
+        "search_threads" if by.thread.bot.is_empty() || !by.thread.agent.is_empty() => match read_args<SearchThreads>(args) { .Ok(a) => w.search_workspace_threads(by, a), .Err(e) => .Err(e.clone()) }
+        _ => return .None
+    })
+}
+
+priv fn World.send_to_user(mut w: World, by: Caller, a: SendToUser) -> Result<str, str> needs { Change } {
+    if a.message.trim().is_empty() { return .Err("Write a message first.") }
+    if too_many_chars(a.message, 4000) { return .Err("Use at most 4000 characters.") }
+    w.add_item(Item { id: new_id("it"), thread: by.thread.id.clone(), turn: by.turn.clone(), n: w.next_n(by.thread.id), author: .Model, text: a.message.clone(), at: now() })
+    w.touch("turn:${by.turn}")
+    .Ok("Shown in this conversation.")
+}
+
+pub fn too_many_chars(text: str, maximum: u64) -> bool {
+    if text.len() <= maximum { return false }
+    let count: u64 = 0
+    for _ in text.chars() { count += 1; if count > maximum { return true } }
+    false
+}
+
+priv fn World.organize_thread(mut w: World, by: Caller, a: OrganizeThread) -> Result<str, str> needs { Change } {
+    let t = if a.thread.is_empty() { by.thread.clone() } else { w.peer(by, a.thread)? }
+    let verb = match a.action { "reopen" => "open", "restore" => "unarchive", _ => a.action.clone() }
+    let .Some(step) = step_named(verb, a.until) else { return .Err("Unknown action.") }
+    if verb == "snooze" && a.until != 0 && a.until <= now() { return .Err("The wake time must be in the future.") }
+    if t.id == by.thread.id && (verb == "settle" || verb == "archive") {
+        if w.busy_children(t.id) > 0 || !w.open_asks(t.id).is_empty() { return .Err("Finish the subagents and questions first.") }
+        let _ = w.threads.edit(t.id, { mut x => x.stand.later = verb.clone() })
+        return .Ok("This thread will $verb when the turn ends successfully unless a message waits.")
+    }
+    let error = w.take_step(t.id, step)
+    if !error.is_empty() { return .Err(error) }
+    if t.id == by.thread.id { let _ = w.threads.edit(t.id, { mut x => x.stand.later = "" }) }
+    .Ok("${link_to(t)}: ${a.action} applied.")
+}
+
+priv fn World.search_workspace_threads(w: World, by: Caller, a: SearchThreads) -> Result<str, str> needs { std.sys.Clock } {
+    let want = plain_text(a.text.trim())
+    if want.len() < 2 { return .Err("Write at least two letters.") }
+    let project = if a.project.is_empty() { "" } else { w.project_named(by.thread, a.project)? }
+    let at = now()
+    let since: u64 = if a.days == 0 { 0 } else { at - std.num.min(at, std.num.min(a.days, 36500) * 86_400_000) }
+    let s = Search { text: a.text.clone(), workspace: .Some(by.thread.workspace.clone()), project, state: a.state.clone(), author: a.author.clone(), branch: a.branch.clone(), since, work: a.tool_calls, best: a.best, limit: 20 }
+    let out = ""
+    if a.author.is_empty() {
+        let pulls: Map<str, str> = Map.new()
+        for p in w.pull_links.rows.values() {
+            if !p.gone && p.workspace == by.thread.workspace && plain_text("${p.at.path()} ${p.title} ${p.url}").contains(want) { pulls.insert(p.thread.clone(), p.at.path()) }
+        }
+        for t in w.threads.rows.values() {
+            if t.workspace != by.thread.workspace || !w.is_findable("", t) || !w.is_listed(t) || t.updated < since || (!s.project.is_empty() && s.project != t.project) || !fits_state(t, s.state) || !plain_text(t.branch).contains(plain_text(a.branch)) { continue }
+            let project_name = match w.projects.find(t.project) { .Some(p) => p.name.clone(), .None => "" }
+            let pull = pulls.get_cloned(t.id) ?? ""
+            if !pull.is_empty() || plain_text("$project_name ${t.branch}").contains(want) { out.push("- ${link_to(t)} $project_name ${t.branch} $pull\n") }
+            if out.len() > 6000 { break }
+        }
+    }
+    .Ok("$out${w.search_text(s)}")
+}

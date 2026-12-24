@@ -206,6 +206,14 @@ priv fn noes_agents(mut b: Browser, w: World, other: World) needs { Drive } fail
     b.see("· Auto-accept edits ·", "#noes")?
     b.proves("t3.links.link-request")
     b.proves("t3.card.link-machine")
+    b.step("The agent lists the reachable link and forgets it on request")?
+    let name = b.words_of("[...document.querySelectorAll('#noes .link-row')].find(e=>e.textContent.includes('Auto-accept edits')).querySelector('b').textContent")?
+    noes_ask(mut b, w, model, "Call list_linked_noes to check the access to $name. Then forget the link to $name using more_tools with name forget_link and input JSON text with the name $name. Call list_linked_noes again, then reply only REMOVED.")?
+    b.see("REMOVED", "#turns .it .md")?
+    b.wait_for("the link was reachable before it was removed", "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes('Auto-accept edits, reachable')) && [...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes('is over on both sides.'))")?
+    b.open("${w.origin}/settings/links")?
+    b.see("No other Noe is linked.", "#noes")?
+    b.proves("t3.tools.environment-links")
     b.patience_ms = was
 }
 

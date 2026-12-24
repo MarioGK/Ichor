@@ -10,18 +10,24 @@ namespace brain
 pub struct Caller { pub thread: Thread, pub turn: str }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "rename_thread", about: "Gives this conversation a short title, at most six words. Use it once, when the subject is clear.")
-pub struct RenameThread { @kit.Args(about: "The new title", required: true) pub title: str = "" }
+@kit.Args(tool: "rename_thread", about: "Set a short title or ask for a new one. A person's title stays.")
+pub struct RenameThread {
+    pub thread: str = "",
+    pub title: str = "",
+    @kit.Args(about: "Ask a model to choose the title instead") pub generate: bool = false,
+}
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "show_page", about: "Shows an HTML page inside this conversation: a chart, a comparison, a mock-up or a small interactive demo. Everything must be inline; the page cannot load scripts or read Noe. Use a black background (#0a0a0a) and light text. For plain text use Markdown in your answer.")
+@kit.Args(tool: "show_page", about: "Show a self-contained HTML page in this conversation. Use inline scripts and styles and respect prefers-color-scheme. Local images must be inside your folder.")
 pub struct ShowPage {
-    @kit.Args(about: "A few words above the page", required: true) pub title: str = "",
-    @kit.Args(about: "The HTML with inline styles and scripts", required: true) pub html: str = "",
+    @kit.Args(about: "Up to 200 characters", required: true) pub title: str = "",
+    @kit.Args(about: "HTML, up to 512000 characters") pub html: str = "",
+    @kit.Args(about: "HTML file instead of text") pub path: str = "",
+    @kit.Args(about: "Initial height from 80 to 2000 CSS pixels") pub height: u64 = 240,
 }
 
 /// The tools for this caller.
-pub fn World.tools_for(w: World, by: Caller) -> Vec<str> {
+pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock } {
     if is_tidy(by.thread) { return [] }
     let list: Vec<str> = [RenameThread.entry(), ShowPage.entry(), ListProjects.entry(), ReadConversation.entry(), ThreadTransfer.entry(), ReadMentioned.entry()]
     list.append_move(w.bot_tools(by))
@@ -34,11 +40,15 @@ pub fn World.tools_for(w: World, by: Caller) -> Vec<str> {
     list.append_move(w.pull_tools(by))
     list.append_move(w.connection_tools(by))
     list.append_move(w.delegate_tools(by))
-    list
+    list.append_move(w.thread_tool_entries(by))
+    if !w.extra_tools(by).is_empty() { list.push(MoreTools.entry()) }
+    w.allowed_tools(by, list)
 }
 
 pub fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<str, str> needs { Change } {
     if is_tidy(by.thread) { return .Err("A tidy-up only changes the files in memory/. It has no tools of Noe.") }
+    if name == "more_tools" { return w.more_tools(by, read_args<MoreTools>(args)?) }
+    if w.thread_tool(by, name, args) is .Some(done) { return done }
     if w.care_tool(by, name, args) is .Some(done) { return done }
     if w.room_tool(by, name, args) is .Some(done) { return done }
     if w.event_tool(by, name, args) is .Some(done) { return done }
@@ -61,22 +71,29 @@ pub fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<
 }
 
 priv fn World.rename_thread(mut w: World, by: Caller, a: RenameThread) -> Result<str, str> needs { Change } {
-    if by.thread.named { return .Ok("The user chose the title of this conversation. It stays.") }
+    let t = if a.thread.is_empty() { by.thread.clone() } else { w.peer(by, a.thread)? }
+    if t.named { return .Ok("The user chose the title of this conversation. It stays.") }
+    if a.generate {
+        let why = w.title_again(t)
+        return if why.is_empty() { .Ok("A model is choosing a new title.") } else { .Err(why) }
+    }
     if a.title.trim().is_empty() { return .Err("The title is empty.") }
     let title = short(a.title.trim(), 80)
-    let _ = w.threads.edit(by.thread.id, { mut t =>
+    let _ = w.threads.edit(t.id, { mut t =>
         t.title = title.clone()
         t.titled = true
     })
-    w.touch("head:${by.thread.id}")
+    w.touch("head:${t.id}")
     w.touch("side")
     .Ok("Done.")
 }
 
 priv fn World.show_page(mut w: World, by: Caller, a: ShowPage) -> Result<str, str> needs { Change } {
     if a.html.trim().is_empty() { return .Err("The page is empty.") }
-    if a.html.len() > 500_000 { return .Err("The page is larger than 500 kB. Make it smaller.") }
-    w.add_item(Item { id: new_id("it"), thread: by.thread.id.clone(), turn: by.turn.clone(), n: w.next_n(by.thread.id), author: .Model, kind: .Page, text: a.title.trim(), output: a.html.clone(), at: now() })
+    if !a.path.is_empty() { return .Err("The worker could not open the file. Send inline HTML.") }
+    if a.height < 80 || a.height > 2000 { return .Err("Height must be between 80 and 2000.") }
+    if too_many_chars(a.html, 512_000) || too_many_chars(a.title, 200) { return .Err("Use up to 512000 characters for HTML and 200 for the title.") }
+    w.add_item(Item { id: new_id("it"), thread: by.thread.id.clone(), turn: by.turn.clone(), n: w.next_n(by.thread.id), author: .Model, kind: .Page, text: a.title.trim(), input: "${a.height}", output: a.html.clone(), at: now() })
     w.touch("turn:${by.turn}")
     .Ok("The page is visible in the conversation.")
 }
@@ -97,6 +114,8 @@ pub fn read_args<T: std.Json>(args: str) -> Result<T, str> {
 
 pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -> http.Response needs { Change } {
     let .Some(by) = w.caller(token) else { return http.Response.status(401) }
+    let .Some(turn) = w.turns.rows.get_cloned(by.turn) else { return http.Response.status(401) }
+    if !w.turn_rights(turn, by.thread).contains("threads.write") { return http.Response.status(403) }
     if what == "tools" {
         let list = w.tools_for(by)
         return http.Response.text(200, "[${std.text.join(list, ",")}]").with_content_type("application/json")
@@ -107,6 +126,10 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
     if what == "call" { return http.Response.json(200, w.call_result(by, http.Form.get_cloned(query, "id") ?? "")) }
     if what == "skill" { return w.skill_download(by, http.Form.get_cloned(query, "id") ?? "") }
     let call = try { req.json<wire.Call>()? } catch { _ => return http.Response.status(400) }
+    // Also check direct calls, stale lists and names guessed by a provider.
+    if !w.tools_for(by).any({ entry => tool_name(entry) == call.name }) {
+        return http.Response.json(200, wire.Called { text: "This tool is unavailable in this turn.", failed: true })
+    }
     if call.name == "request_secret" && !is_tidy(by.thread) {
         let asked: Result<str, str> = match read_args<RequestSecret>(call.args) { .Ok(a) => w.request_secret(by, a), .Err(e) => .Err(e.clone()) }
         return http.Response.json(200, match asked { .Ok(id) => wire.Called { text: "", wait: id.clone() }, .Err(e) => wire.Called { text: e.clone(), failed: true } })
@@ -115,7 +138,9 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
     if call.name.contains("__") { return http.Response.json(200, w.call_connection(by, call.name, w.mask(call.args))) }
     if w.pull_call(by, call.name, w.mask(call.args)) is .Some(done) { return http.Response.json(200, done) }
     w.tool_wait = ""
+    let previous = std.mem.replace(mut w.tool_session, turn.tool_session.clone())
     let done = w.use_tool(by, call.name, w.mask(call.args))
+    w.tool_session = previous
     // The tool has begun to wait for something, and the agent asks for its answer.
     if done is .Ok(_) && !w.tool_wait.is_empty() { return http.Response.json(200, wire.Called { text: "", wait: std.mem.replace(mut w.tool_wait, "") }) }
     match done {

@@ -84,14 +84,22 @@ fn Browsers.make_space(b: Browsers, setup: Setup, thread: str) needs { std.sys.F
 }
 
 fn Browsers.open_tab(b: Browsers, thread: str) needs { std.sys.Clock } fails { Refused } {
+    let _ = b.make_tab(thread, "")?
+}
+
+/// When asked for a background tab, keep the old one selected in the thread viewer.
+pub fn Browsers.make_tab(b: Browsers, thread: str, keep: str) -> str needs { std.sys.Clock } fails { Refused } {
     let (context, tabs) = b.state.with({ mut s => match s.space_at(thread) { .Some(i) => (s.spaces[i].context.clone(), s.spaces[i].tabs.len()), .None => ("", 0u64) } })
     if context.is_empty() { fail Refused { text: "The browser of this thread is closed." } }
     if tabs >= BROWSER_TABS { fail Refused { text: "There are $BROWSER_TABS tabs already. Close one first." } }
-    let target = browser_word(b.call("", "Target.createTarget", "{\"url\":\"about:blank\",\"browserContextId\":${std.json.encode(context)}}")?, "targetId")?
+    let target = browser_word(b.call("", "Target.createTarget", "{\"url\":\"about:blank\",\"browserContextId\":${std.json.encode(context)},\"background\":${!keep.is_empty()}}")?, "targetId")?
     b.state.with { mut s =>
         s.new_tab(context, target, false)
-        if s.space_at(thread) is .Some(i) { s.spaces[i].front = target.clone() }
+        if s.space_at(thread) is .Some(i) {
+            s.spaces[i].front = if !keep.is_empty() && s.spaces[i].tabs.any({ t => t.target == keep }) { keep.clone() } else { target.clone() }
+        }
     }
+    target
 }
 
 /// Joins the tabs that are new, so that their events arrive.

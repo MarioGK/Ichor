@@ -41,7 +41,7 @@ pub fn World.follow_missed(mut w: World, turn: str, result: wire.Outcome) needs 
     for id in w.by_thread.get_cloned(t.id) ?? [] {
         let .Some(i) = w.items.rows.get_cloned(id) else { continue }
         if i.turn != turn || !is_missed(i) { continue }
-        missed.push(Waiting { id: new_id("wa"), author: i.author, from: i.from.clone(), text: i.text.clone(), files: i.files.clone() })
+        missed.push(Waiting { id: new_id("wa"), author: i.author, from: i.from.clone(), text: i.text.clone(), files: i.files.clone(), tool_session: i.tool_session.clone() })
         // The message appears again where it is read. A note keeps its place, because a number is never used twice.
         i.author = .Noe
         i.from = ""
@@ -62,7 +62,7 @@ pub fn World.follow_missed(mut w: World, turn: str, result: wire.Outcome) needs 
     })
     w.touch("queue:${t.id}")
     // Not `say`, because a room would show the message once more.
-    if first is .Some(q) { w.start_turn(t.id, q.author, q.from, q.text, q.files) }
+    if first is .Some(q) { w.start_waiting(t.id, q) }
 }
 
 /// The turn is over, and nobody said whether its model has read these.

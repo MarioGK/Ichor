@@ -197,7 +197,7 @@ priv fn World.go_on_after_move(mut w: World, id: str, text: str) needs { Change 
         let next: Option<Waiting> = .None
         let _ = w.threads.edit(id, { mut x => next = take_waiting(mut x.queue) })
         w.touch("queue:$id")
-        if next is .Some(q) { w.start_turn(id, q.author, q.from, q.text, q.files) } else if !text.is_empty() { w.start_turn(id, .Noe, "", text, []) }
+        if next is .Some(q) { w.start_waiting(id, q) } else if !text.is_empty() { w.start_turn(id, .Noe, "", text, []) }
     }
     w.dispatch()
 }

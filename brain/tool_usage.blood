@@ -1,0 +1,45 @@
+/// Workspace-local counters. Never keep a command, argument, failure message or URL in a counter.
+namespace brain
+
+priv fn tool_counter_name(i: wire.Item) -> str {
+    if i.kind == .Command { return "command" }
+    if i.kind == .Edit { return "edit" }
+    let name = i.tool.replace("mcp__noe__", "")
+    if name.is_empty() || name.len() > 64 || name.contains("__") { return "other" }
+    for c in name.chars() {
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_') { return "other" }
+    }
+    name
+}
+
+pub fn World.count_tool(mut w: World, thread: str, session: str, i: wire.Item) needs { store.Db } {
+    if i.kind != .Tool && i.kind != .Command && i.kind != .Edit { return }
+    let .Some(space) = w.workspace_of_thread(thread) else { return }
+    let here = Whose.Workspace(space)
+    if w.pref(here, "telemetry.level") == "off" || (!session.is_empty() && w.pref(.Device(session.clone()), "telemetry.level") == "off") { return }
+    let name = tool_counter_name(i)
+    let code = if !i.failed { "ok" } else if i.output.contains("does not fit the schema") { "invalid_output" }
+        else if i.output.contains("The arguments do not fit") { "invalid_arguments" }
+        else if i.output.contains("unavailable in this turn") { "unavailable" }
+        else if i.output.contains("did not answer in time") { "timeout" }
+        else { "failed" }
+    let key = "tools.count.$name.$code"
+    let before = std.num.parse_u64(w.pref(here, key)) ?? 0
+    w.set_pref(here, key, "${before + 1}")
+}
+
+pub fn World.tool_usage(w: World, mut h: http.HtmlBuf, workspace: str) {
+    let list = w.prefs_from(.Workspace(workspace.clone()), "tools.count.")
+    if list.is_empty() { return }
+    kit.card(mut h, "Tool calls", "Counts in this workspace. Inputs and answers are left out.")
+    for x in list {
+        let parts = x.name.split(".")
+        if parts.len() != 4 { continue }
+        kit.div(mut h, "line work-row")
+        kit.elem(mut h, "span", [("class", "grow wraps")], parts[2])
+        kit.badge(mut h, if parts[3] == "ok" { .Good } else { .Bad }, parts[3])
+        kit.elem(mut h, "span", [("class", "num")], x.value)
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+}

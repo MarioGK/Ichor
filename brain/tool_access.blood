@@ -1,0 +1,49 @@
+/// A turn inherits the caller's Noe session across queues and delegation. The id alone cannot sign in.
+namespace brain
+
+pub fn World.tool_session_for(w: World, t: Thread, author: Author) -> str {
+    if !w.tool_session.is_empty() { return w.tool_session.clone() }
+    if author == .Noe { if w.newest_turn(t.id) is .Some(previous) { return previous.tool_session.clone() } }
+    ""
+}
+
+pub fn World.turn_rights(w: World, turn: Turn, t: Thread) -> Vec<str> needs { std.sys.Clock } {
+    if turn.tool_session.is_empty() {
+        // A routine or webhook runs without a browser session. It cannot administer the workspace.
+        if !t.bot.is_empty() { return ["threads.read", "threads.write", "files.read", "browser.use", "diagnostics.read", "git.write"] }
+        return ["threads.read", "threads.write", "files.read", "browser.use"]
+    }
+    let .Some(s) = w.sessions.find(turn.tool_session) else { return [] }
+    if !s.only.is_empty() && s.only != t.id { return [] }
+    w.rights_in(turn.tool_session, t.workspace)
+}
+
+pub fn tool_name(entry: str) -> str { (try std.json.Cursor.new(entry).str_or("name", "")).ok() ?? "" }
+
+pub fn World.allowed_tools(w: World, by: Caller, entries: Vec<str>) -> Vec<str> needs { std.sys.Clock } {
+    let .Some(turn) = w.turns.find(by.turn) else { return [] }
+    let rights = w.turn_rights(turn, by.thread)
+    if !rights.contains("threads.write") { return [] }
+    let scoped = match w.sessions.find(turn.tool_session) { .Some(s) => !s.only.is_empty() || s.kind == "link", .None => false }
+    let full = (w.turn_mode(by.thread, turn.host) is .Ok(.Full)) && !w.plans(by.thread)
+    entries.filter { entry =>
+        let name = tool_name(entry)
+        let local = match name {
+            "send_to_user" | "show_page" | "read_conversation" | "ask_user" | "wait_for_background" | "submit_result" => true
+            _ => false
+        }
+        let right = match name {
+            "pull_request_create" | "pull_request_update" | "pull_request_merge" | "pull_request_review" | "pull_request_respond" | "ci_rerun" => "git.write"
+            "list_servers" | "list_tools_and_skills" | "read_server" | "list_rules" | "read_events" => "diagnostics.read"
+            "manage_server" => "servers.manage"
+            "forget_link" | "ask_for_link" => "access.write"
+            "list_linked_noes" => "access.read"
+            "manage_mcp_server" => "accounts.manage"
+            "prepare_attachment" => "files.read"
+            "manage_project" | "create_rule" | "change_rule" | "delete_rule" => "settings.write"
+            _ => "threads.write"
+        }
+        let admin = right == "settings.write" || right == "accounts.manage" || right == "servers.manage" || right == "access.write" || right == "git.write" || name == "run_routine" || name == "create_routine" || name == "change_routine" || name == "delete_routine" || name == "prepare_attachment"
+        !name.is_empty() && (local || (!scoped && rights.contains("threads.read"))) && rights.contains(right) && (!admin || full)
+    }
+}

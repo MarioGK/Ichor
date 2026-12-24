@@ -127,7 +127,7 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
         launch = l.words.clone()
         services = l.services.clone()
     }
-    crew.browsers.seat(turn, folder.path)
+    if turn.browses { crew.browsers.seat(turn, folder.path) }
     if turn.place is .Bot { .. } { told.system.push(own_words(folder.path)) }
     add_files(crew.setup, mut told, mut images)
     let before = files_before(crew.setup, folder, turn)

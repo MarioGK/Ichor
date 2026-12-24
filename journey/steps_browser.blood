@@ -26,9 +26,9 @@ priv const DOOR_PAGE: str = r#"<!doctype html><html lang="en"><meta charset="utf
 <a href="person.html" target="_blank">Another tab</a></html>"#
 
 pub fn browser_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let model = queue_open(mut b, w)?
     b.step("Serve three small pages")?
-    b.enter(w)?
-    let model = "claude/${w.model(.Claude)?}"
+    b.open(w.origin)?
     let pages = "${w.folder}/pages"
     make_folder(pages)?
     for (name, text) in [("index.html", GREETING_PAGE.clone()), ("person.html", PERSON_PAGE.clone()), ("doors.html", DOOR_PAGE.clone())] {
@@ -45,6 +45,7 @@ pub fn browser_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
         model_browses(mut b, model, port)?
         person_browses(mut b, w, port)?
         app_browses(mut b, w, caddy, pages)?
+        preview_tool_steps(mut b, w, model, port)?
     }
     Program.stop(move server)
     if done is .Err(f) { fail f.clone() }

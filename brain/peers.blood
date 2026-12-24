@@ -11,7 +11,10 @@ priv const PEER_WAIT: u64 = 120
 pub struct ListThreads {
     @kit.Args(about: "A part of the title") pub search: str = "",
     @kit.Args(about: "Id or name of a project") pub project: str = "",
-    @kit.Args(choices: "open|settled|all") pub state: str = "",
+    @kit.Args(choices: "open|settled|snoozed|archived|working|asks|failed|all") pub state: str = "",
+    pub subagents: bool = false,
+    @kit.Args(about: "Start of the next page") pub cursor: u64 = 0,
+    @kit.Args(about: "1 to 100, normally 50") pub limit: u64 = 50,
 }
 
 @derive(std.Json, kit.Args)
@@ -21,11 +24,14 @@ pub struct ReadPeer {
     @kit.Args(about: "Number of the page. Page 1 is the oldest.") pub page: u64 = 0,
     @kit.Args(about: "True to read thoughts and tool calls too, each one shortened") pub activity: bool = false,
     @kit.Args(about: "Id of one entry, to read all of it") pub item: str = "",
+    @kit.Args(about: "Continue that entry at this byte offset") pub offset: u64 = 0,
+    @kit.Args(about: "Page with this message id from search_threads") pub around: str = "",
 }
 
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "message_thread", about: "Writes to another conversation of this workspace.")
 pub struct MessagePeer {
+    @kit.Args(about: "Up to eight attachment ids. Use more_tools with prepare_attachment for a local file.") pub attachments: Vec<str> = [],
     @kit.Args(about: "Id of the thread", required: true) pub thread: str = "",
     @kit.Args(required: true) pub text: str = "",
     @kit.Args(about: "What happens when it works right now. auto and steer: the running model reads it before its next step. queue: it waits for the end. restart: the running turn stops and it starts with this. fresh: like queue, and the model forgets the conversation before.", choices: "auto|queue|steer|restart|fresh") pub mode: str = "",
@@ -43,7 +49,11 @@ pub struct WaitForThread {
 
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "stop_thread", about: "Stops the running turn of another conversation.")
-pub struct StopPeer { @kit.Args(about: "Id of the thread", required: true) pub thread: str = "" }
+pub struct StopPeer {
+    @kit.Args(required: true) pub thread: str = "",
+    @kit.Args(about: "Stop the turn alone, stop with helpers, or force a stuck turn after Stop", choices: "turn|all|force") pub mode: str = "all",
+    @kit.Args(about: "Running turn id from list_threads. Required for force.") pub turn: str = "",
+}
 
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "answer_question", about: "Reads the open questions of a conversation, or answers one, only when the answer follows from what the person said. Never answers for a secret.")
@@ -54,9 +64,9 @@ pub struct AnswerQuestion {
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "configure_thread", about: "Changes the model or the effort of a conversation, from its next turn on.")
+@kit.Args(tool: "configure_thread", about: "Read the model and effort or change them for the next turn.")
 pub struct ConfigureThread {
-    @kit.Args(about: "Id of the thread", required: true) pub thread: str = "",
+    @kit.Args(about: "Defaults to this thread") pub thread: str = "",
     @kit.Args(about: "provider/model") pub model: str = "",
     pub effort: str = "",
 }
@@ -131,16 +141,18 @@ priv fn World.list_threads(w: World, by: Caller, a: ListThreads) -> Result<str, 
     let project = if a.project.trim().is_empty() { "" } else { w.project_named(by.thread, a.project)? }
     let found: Vec<Thread> = []
     w.threads.rows.for_each({ _, t =>
-        let fits = match a.state { "settled" => t.settled, "all" => true, _ => !t.settled }
-        if fits && t.workspace == by.thread.workspace && t.room.is_empty() && !w.is_helper(t.id) && !is_tidy(t) && (project.is_empty() || t.project == project) && std.text.lower(t.title).contains(want) { found.push(t.clone()) }
+        let fits = match a.state { "archived" => t.is_archived(), "snoozed" => t.is_asleep(), "all" => true, "" | "open" => !t.settled && !t.is_archived() && !t.is_asleep(), _ => !t.is_archived() && fits_state(t, a.state) }
+        if fits && t.workspace == by.thread.workspace && t.room.is_empty() && (a.subagents || !w.is_child(t.id)) && !is_tidy(t) && (project.is_empty() || t.project == project) && std.text.lower(t.title).contains(want) { found.push(t.clone()) }
     })
     found.sort_by({ x, y => if y.updated > x.updated { .Greater } else if y.updated < x.updated { .Less } else { .Equal } })
     let s = ""
-    for i in 0..std.num.min(found.len(), 50) {
+    let start = std.num.min(found.len(), a.cursor)
+    let end = std.num.min(found.len(), start + std.num.clamp(a.limit, 1, 100))
+    for i in start..end {
         let t = found[i].clone()
-        s.push("- ${t.id} \"${t.title}\": ${state_as_text(t)}${if t.queue.is_empty() { "" } else { ", ${t.queue.len()} messages wait" }}${if t.id == by.thread.id { " (this one)" } else { "" }}\n")
+        s.push("- ${w.thread_tool_summary(t)}${if t.id == by.thread.id { " (this one)" } else { "" }}\n")
     }
-    if found.len() > 50 { s.push("There are ${found.len() - 50} more. Search for a part of the title.\n") }
+    if found.len() > end { s.push("Next cursor: $end of ${found.len()}.\n") }
     .Ok(if s.is_empty() { "No threads fit." } else { s })
 }
 
@@ -167,20 +179,31 @@ priv fn World.read_peer(w: World, by: Caller, a: ReadPeer) -> Result<str, str> {
     let t = w.peer(by, a.thread)?
     if !a.item.trim().is_empty() {
         let .Some(i) = w.items.find(a.item.trim()) else { return .Err("There is no entry with this id.") }
-        if i.thread != t.id { return .Err("This entry is in another thread.") }
-        return .Ok(short("${i.text}${if i.input.is_empty() { "" } else { "\n\nInput:\n${i.input}" }}${if i.output.is_empty() { "" } else { "\n\nOutput:\n${i.output}" }}", 60_000))
+        if i.thread != t.id || !w.shown_items(t.id).contains(i.id) { return .Err("This entry is not in this conversation.") }
+        let text = "${i.text}${if i.input.is_empty() { "" } else { "\n\nInput:\n${i.input}" }}${if i.output.is_empty() { "" } else { "\n\nOutput:\n${i.output}" }}"
+        if a.offset > text.len() || !text.is_char_boundary(a.offset) { return .Err("Invalid offset. Use the next offset from read_thread.") }
+        let end = text.floor_char_boundary(std.num.min(text.len(), a.offset + 20_000))
+        return .Ok("${text[a.offset..end]}${if end < text.len() { "\nNext offset: $end" } else { "" }}")
     }
-    w.thread_pages(t, a.page, "", a.activity)
+    w.thread_pages(t, a.page, a.around, a.activity)
 }
 
 priv fn World.message_peer(mut w: World, by: Caller, a: MessagePeer) -> Result<str, str> needs { Change } {
     let t = w.open_peer(by, a.thread)?
     if a.text.trim().is_empty() { return .Err("The message is empty.") }
+    if t.is_archived() || !w.taken_by(t.id).is_empty() { return .Err("This thread is archived or taken over by a person.") }
     if w.wider_than(by.thread, t) is .Some(why) { return .Err(why) }
+    if !w.open_asks(t.id).is_empty() { return .Err("The thread waits for an answer. Read its questions with answer_question first.") }
+    if !a.attachments.is_empty() || !a.files.is_empty() {
+        let .Some(turn) = w.turns.find(by.turn) else { return .Err("The turn ended.") }
+        if !w.turn_rights(turn, by.thread).contains("files.read") { return .Err("File access is required.") }
+        if a.attachments.len() + a.files.len() > 8 { return .Err("Send at most eight files.") }
+    }
+    let files = w.tool_files(by.thread, a.attachments, t.host)?
+    match a.mode { "" | "auto" | "steer" | "queue" | "fresh" | "restart" => (), _ => return .Err("Unknown send mode.") }
     if !a.schema.trim().is_empty() {
         let problem = shape_problem(a.schema)
         if !problem.is_empty() { return .Err(problem) }
-        w.ask_for_data(t.id, a.schema.trim())
     }
     let text = a.text.trim()
     if !a.files.is_empty() {
@@ -188,14 +211,16 @@ priv fn World.message_peer(mut w: World, by: Caller, a: MessagePeer) -> Result<s
         for f in a.files { if !f.starts_with("/") || f.contains("\n") { return .Err("$f is no whole path. A path begins with /.") } }
         text = "$text\n\nThe sender gives you these files. Read them where they are:\n- ${std.text.join(a.files, "\n- ")}"
     }
-    if a.wake { w.set_pref(.Thread(t.id.clone()), "wake.once", by.thread.id) }
-    if a.mode == "fresh" { w.fresh_memory(t.id) }
-    w.say(t.id, .Bot, by.thread.id, text, [])
+    let mine = Waiting { id: new_id("wa"), author: .Bot, from: by.thread.id.clone(), text, files, tool_session: w.tool_session.clone(), output_schema: a.schema.trim(), wake_thread: if a.wake { by.thread.id.clone() } else { "" }, fresh_memory: a.mode == "fresh" }
     let later = if a.wake { " Its answer arrives here as a message." } else { "" }
-    if t.turn.is_empty() { return .Ok("The thread continues with your message.$later") }
-    let .Some(x) = w.threads.rows.get_cloned(t.id) else { return .Err("The thread is gone.") }
-    if x.queue.is_empty() { return .Ok("The thread has your message.$later") }
-    let mine = x.queue[x.queue.len() - 1].clone()
+    if t.turn.is_empty() { w.commit_tool_files(mine.files); w.start_waiting(t.id, mine); return .Ok("The thread continues with your message.$later") }
+    let .Some(turn) = w.turns.rows.get_cloned(t.turn) else { return .Err("The thread is gone.") }
+    let can_steer = !mine.needs_own_turn() && turn.state != .Queued && w.tool_can_steer(by, turn, t)
+    if a.mode == "steer" && !can_steer { return .Err("This message requires a separate turn. Use queue or restart.") }
+    w.commit_tool_files(mine.files)
+    let _ = w.threads.edit(t.id, { mut x => x.queue.push(mine.clone()) })
+    w.touch("queue:${t.id}")
+    if !can_steer && a.mode != "restart" && a.mode != "queue" && a.mode != "fresh" { return .Ok("The message waits for its own turn.$later") }
     match a.mode {
         "queue" | "fresh" => .Ok("The thread works right now. Your message waits for the end of that.$later")
         "restart" => {
@@ -211,25 +236,37 @@ priv fn World.message_peer(mut w: World, by: Caller, a: MessagePeer) -> Result<s
 
 priv fn World.stop_peer(mut w: World, by: Caller, a: StopPeer) -> Result<str, str> needs { Change } {
     let t = w.open_peer(by, a.thread)?
-    if t.turn.is_empty() { return .Ok("It does not work at the moment.") }
-    w.stop_all(t.id)
+    if !a.turn.is_empty() && a.turn != t.turn { return .Err("That turn is no longer running.") }
+    if t.turn.is_empty() && w.busy_children(t.id) == 0 { return .Ok("It does not work at the moment.") }
+    match a.mode {
+        "force" => {
+            if a.turn.is_empty() || w.stopping(t) != .Slow { return .Err("Force needs the id of a turn that ignored Stop for ten seconds.") }
+            w.force_stop(t.id)
+        }
+        "turn" => w.stop(t.id)
+        "all" => w.stop_all(t.id)
+        _ => return .Err("Use turn, all or force.")
+    }
     .Ok("It stops now.")
 }
 
 priv fn World.answer_question(mut w: World, by: Caller, a: AnswerQuestion) -> Result<str, str> needs { Change } {
     let t = w.peer(by, a.thread)?
-    let open = w.open_asks(t.id)
-    if a.question.trim().is_empty() {
+    let open = w.open_asks(t.id).filter { x => w.tool_question(x) }
+    if a.question.trim().is_empty() || a.answer.trim().is_empty() {
         let s = ""
-        for x in open { s.push("- ${x.id}: ${one_line(x.question)}${if x.options.is_empty() { "" } else { " (${std.text.join(x.options, " / ")})" }}${if x.secret.is_empty() && x.request.is_none() && x.fields.is_empty() { "" } else { " Only a person can answer this." }}\n") }
+        for x in open {
+            if a.question.trim().is_empty() || x.id == a.question.trim() { s.push("- ${x.id}: ${one_line(x.question)}${if x.options.is_empty() { "" } else { " (${std.text.join(x.options, " / ")})" }}\n") }
+        }
         return .Ok(if s.is_empty() { "It has no open questions." } else { s })
     }
     if t.id == by.thread.id { return .Err("Only a person answers your own questions.") }
-    if a.answer.trim().is_empty() { return .Err("The answer is empty.") }
+    if w.wider_than(by.thread, t) is .Some(why) { return .Err(why) }
+    if !w.tool_answer_from_person(by, a.answer.trim()) { return .Err("Quote the answer from the person's message. Otherwise leave this question to them.") }
     for x in open {
         if x.id != a.question.trim() { continue }
-        // A running turn waits for these, and what it asks for is a permission, a choice or a password of a person.
-        if !x.secret.is_empty() || !x.bot_name.is_empty() || x.request.is_some() || !x.fields.is_empty() { return .Err("Only a person can answer this one.") }
+        if !claimed_by(x, now()).is_empty() { return .Err("A person has taken this question.") }
+        if x.request is .Some(r) { return w.tool_reply(by, x, r, a.answer.trim()) }
         w.answer_for(x.clone(), .Bot, by.thread.id, a.answer.trim())
         return .Ok("Answered. The thread goes on.")
     }
@@ -237,9 +274,10 @@ priv fn World.answer_question(mut w: World, by: Caller, a: AnswerQuestion) -> Re
 }
 
 priv fn World.configure_thread(mut w: World, by: Caller, a: ConfigureThread) -> Result<str, str> needs { Change } {
-    let t = w.peer(by, a.thread)?
+    let t = if a.thread.is_empty() { by.thread.clone() } else { w.peer(by, a.thread)? }
+    if a.model.trim().is_empty() && a.effort.trim().is_empty() { return .Ok(w.thread_tool_summary(t)) }
     if w.is_helper(t.id) { return .Err("The provider leads this subagent.") }
-    if a.model.trim().is_empty() && a.effort.trim().is_empty() { return .Err("Say which model or effort it should have.") }
+    if w.wider_than(by.thread, t) is .Some(why) { return .Err(why) }
     let (provider, model) = (t.provider.clone(), t.model.clone())
     if !a.model.trim().is_empty() {
         let m = w.model_named(t.workspace, a.model)?

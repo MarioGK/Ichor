@@ -388,6 +388,7 @@ pub fn World.rule_named(w: World, workspace: str, name: str) -> Option<Rule> {
 /// A rule that a bot makes belongs to it. Only a person can let strangers start one.
 priv fn World.create_rule(mut w: World, by: Caller, a: CreateRule) -> Result<str, str> needs { Change } {
     let bot = by.thread.bot.clone()
+    if bot.is_empty() && a.start != "routine" { return .Err("Choose start routine and the id from list_routines.") }
     let r = Rule {
         id: new_id("ru"), workspace: by.thread.workspace.clone(), name: short(one_line(a.name.trim()), 80), event: a.event.clone(),
         repo: a.repository.trim(), branch: a.branch.trim(), label: a.label.trim(), text: a.contains.trim(), result: std.text.lower(a.result.trim()),
@@ -400,7 +401,7 @@ priv fn World.create_rule(mut w: World, by: Caller, a: CreateRule) -> Result<str
     }
     if r.action == "routine" {
         let .Some(x) = w.routines.rows.get_cloned(a.routine.trim()) else { return .Err("There is no routine ${a.routine}. Use list_routines.") }
-        if x.bot != bot { return .Err("That routine belongs to somebody else.") }
+        if !w.owns_schedule(by, x) { return .Err("That routine belongs to somebody else.") }
         r.routine = x.id.clone()
     }
     let problem = w.rule_problem(r)
@@ -415,7 +416,7 @@ priv fn World.create_rule(mut w: World, by: Caller, a: CreateRule) -> Result<str
 
 priv fn World.own_rule(w: World, by: Caller, id: str) -> Result<Rule, str> {
     let .Some(r) = w.rules.rows.get_cloned(id.trim()) else { return .Err("There is no rule $id. Use list_rules.") }
-    if r.bot != by.thread.bot { return .Err("That rule belongs to somebody else.") }
+    if r.workspace != by.thread.workspace || r.bot != by.thread.bot || (r.bot.is_empty() && r.action != "routine") { return .Err("That rule belongs to somebody else.") }
     .Ok(r)
 }
 
@@ -454,7 +455,7 @@ priv fn World.delete_rule(mut w: World, by: Caller, a: DeleteRule) -> Result<str
 priv fn World.rules_as_text(w: World, by: Caller, a: ListRules) -> str {
     let s = ""
     for r in w.rules.rows.values() {
-        if r.bot != by.thread.bot || !std.text.lower(r.name).contains(std.text.lower(a.contains)) { continue }
+        if r.workspace != by.thread.workspace || r.bot != by.thread.bot || (r.bot.is_empty() && r.action != "routine") || !std.text.lower(r.name).contains(std.text.lower(a.contains)) { continue }
         s.push("${r.id}: ${r.name}${if r.paused { " (paused)" } else { "" }}. ${w.rule_when(r)} ${w.rule_then(r)}.\nInstructions: ${r.instructions}\n\n")
     }
     if s.is_empty() { s = "You have no rules.\n\n" }

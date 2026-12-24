@@ -71,7 +71,7 @@ priv fn World.host_for_files(w: World, t: Thread, thread: str) -> Option<str> ne
 }
 
 /// A name that is safe as a file name everywhere and still reads like the one of the person.
-priv fn clean_name(name: str) -> str {
+pub fn clean_name(name: str) -> str {
     let out = std.bytes.Bytes.new()
     for i in 0..name.len() {
         let b = name.byte(i)
@@ -87,7 +87,7 @@ priv fn clean_name(name: str) -> str {
     if text.is_empty() || text == "." || text == ".." || std.text.lower(text) == ".git" { "file" } else { text }
 }
 
-priv fn World.forget_abandoned(mut w: World) needs { Change } {
+pub fn World.forget_abandoned(mut w: World) needs { Change } {
     let old = now() - ABANDONED_MS
     let gone: Vec<File> = []
     w.files.rows.for_each({ _, f => if !f.host.is_empty() && !f.sent && f.at < old { gone.push(f.clone()) } })

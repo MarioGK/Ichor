@@ -536,6 +536,7 @@ pub fn World.usage(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock 
     cost_bars(mut h, "Providers", providers)
     cost_bars(mut h, "Bots", bots)
     cost_bars(mut h, "Projects", projects)
+    w.tool_usage(mut h, q.workspace)
     w.draw_quotas(mut h, q.workspace, q.session, everything)
     w.draw_prices(mut h, nameless.items())
 }

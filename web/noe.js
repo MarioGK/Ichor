@@ -260,7 +260,7 @@ addEventListener('message', (event) => {
   if (!Number.isFinite(height)) return
   for (const frame of document.querySelectorAll('iframe[data-noe-frame]')) {
     if (frame.contentWindow !== event.source) continue
-    frame.style.height = Math.min(Math.max(height, 40), 1200) + 'px'
+    frame.style.height = Math.min(Math.max(height, 80), 20000) + 'px'
   }
 })
 

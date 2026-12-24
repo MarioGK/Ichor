@@ -1,0 +1,165 @@
+/// Providers can discover occasional operations without carrying all their argument schemas on each turn.
+namespace brain
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "more_tools", about: "Files, projects, servers, links, MCP, routines and webhooks. Omit name to list, give name to see arguments, add input to run.")
+pub struct MoreTools {
+    pub name: str = "",
+    @kit.Args(about: "JSON object as text, {} for no arguments") pub input: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "manage_project", about: "Read or change a project. A clone is prepared by a worker on first use. Remove keeps its files.")
+pub struct ManageProject {
+    @kit.Args(required: true, choices: "read|create|clone|update|remove") pub action: str = "",
+    @kit.Args(about: "Id or name; defaults to this project") pub project: str = "",
+    pub name: str = "", pub url: str = "", pub base: str = "", pub setup: str = "",
+    @kit.Args(about: "Required to remove a nonempty project") pub force: bool = false,
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "read_server", about: "Read server version, system, load and preferences.")
+pub struct ReadServer { pub server: str = "" }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "manage_server", about: "Change a server preference. Only on explicit request.")
+pub struct ManageServer {
+    @kit.Args(required: true, choices: "pause|resume|go_on|stop_retrying") pub action: str = "",
+    pub server: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "forget_link", about: "End a link to another Noe explicitly named by the person.")
+pub struct ForgetLink { @kit.Args(required: true) pub name: str = "" }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "manage_mcp_server", about: "Add, replace or switch an MCP server. Use only vault references for credentials. Omit project for workspace scope.")
+pub struct ManageMcpServer {
+    @kit.Args(required: true, choices: "add|replace|remove|enable|disable") pub action: str = "",
+    @kit.Args(required: true) pub name: str = "",
+    pub project: str = "", pub url: str = "", pub command: str = "", pub args: Vec<str> = [],
+    @kit.Args(about: "Name: $${VAULT_NAME}") pub headers: Vec<str> = [],
+    @kit.Args(about: "NAME=$${VAULT_NAME}") pub env: Vec<str> = [],
+}
+
+pub fn World.extra_tools(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock } {
+    if is_tidy(by.thread) || !by.thread.room.is_empty() { return [] }
+    let list: Vec<str> = [ReadServer.entry(), ManageServer.entry(), ForgetLink.entry(), ManageProject.entry(), ManageMcpServer.entry()]
+    if by.thread.bot.is_empty() {
+        list.push(ListToolsAndSkills.entry())
+        list.append_move([CreateRule.entry(), ChangeRule.entry(), ListRules.entry(), DeleteRule.entry()])
+    }
+    list.push(PrepareAttachment.entry())
+    w.allowed_tools(by, list)
+}
+
+pub fn World.more_tools(mut w: World, by: Caller, a: MoreTools) -> Result<str, str> needs { Change } {
+    let entries = w.extra_tools(by)
+    let names: Vec<str> = []
+    for entry in entries {
+        let name = tool_name(entry)
+        names.push(name.clone())
+        if a.name == name && a.input.is_empty() { return .Ok(entry.clone()) }
+    }
+    if a.name.is_empty() { return .Ok(std.text.join(names, ", ")) }
+    if !names.contains(a.name) { return .Err("Unavailable here. Omit name to list your tools.") }
+    if w.rule_tool(by, a.name, a.input) is .Some(done) { return done }
+    match a.name {
+        "prepare_attachment" => w.prepare_attachment(by, read_args<PrepareAttachment>(a.input)?)
+        "read_server" => w.tool_server(by, read_args<ReadServer>(a.input)?.server)
+        "manage_server" => w.manage_server(by, read_args<ManageServer>(a.input)?)
+        "forget_link" => w.tool_forget_link(by, read_args<ForgetLink>(a.input)?)
+        "manage_project" => w.manage_project(by, read_args<ManageProject>(a.input)?)
+        "manage_mcp_server" => w.manage_mcp_server(by, read_args<ManageMcpServer>(a.input)?)
+        "list_tools_and_skills" => .Ok(w.tools_as_text(by))
+        _ => .Err("Unknown tool.")
+    }
+}
+
+priv fn World.tool_host(w: World, by: Caller, name: str) -> Result<Host, str> {
+    for h in w.hosts.rows.values() {
+        if (name.is_empty() && h.id == by.thread.host) || name == h.id || name == h.name { return .Ok(h.clone()) }
+    }
+    .Err("Unknown server. Use list_servers.")
+}
+
+priv fn World.tool_server(w: World, by: Caller, name: str) -> Result<str, str> needs { std.sys.Clock } {
+    let h = w.tool_host(by, name)?
+    let s = "${h.name} (${h.id}), ${h.system}, version ${h.version}, connected: ${w.online(h.id)}, paused: ${h.paused}, retry interrupted turns: ${w.goes_on(h.id)}."
+    if w.loads.get_view(h.id) is .Some(l) {
+        s.push(" CPU ${l.cpu}%, memory ${l.memory} of ${l.memory_total} bytes, disk ${l.disk_free} bytes free, ${l.turns} turns.")
+    }
+    .Ok(s)
+}
+
+priv fn World.manage_server(mut w: World, by: Caller, a: ManageServer) -> Result<str, str> needs { Change } {
+    let h = w.tool_host(by, a.server)?
+    match a.action {
+        "pause" | "resume" => { let _ = w.hosts.edit(h.id, { mut x => x.paused = a.action == "pause" }) }
+        "go_on" | "stop_retrying" => if w.goes_on(h.id) != (a.action == "go_on") { w.switch_go_on(h.id) }
+        _ => return .Err("Unknown preference.")
+    }
+    w.touch("fleet")
+    w.dispatch()
+    w.tool_server(by, h.id)
+}
+
+priv fn World.tool_forget_link(mut w: World, by: Caller, a: ForgetLink) -> Result<str, str> needs { Change } {
+    let .Some(user) = w.person_of(w.tool_session) else { return .Err("A person must start this turn.") }
+    if a.name.is_empty() || !w.tool_answer_from_person(by, a.name) { return .Err("Name the link from the person's message.") }
+    let ids: Vec<str> = []
+    for l in w.links.rows.values() { if l.workspace == by.thread.workspace && l.name == a.name { ids.push(l.id.clone()) } }
+    if ids.len() != 1 { return .Err("The name must identify one link in this workspace.") }
+    let q = Req { user, session: w.tool_session.clone(), workspace: by.thread.workspace.clone(), path: ["settings", "links", "forget", ids[0].clone()], sent: [], query: [] }
+    match w.act(q) { .Say(text) => .Ok(text.clone()), _ => .Err("The link could not be removed.") }
+}
+
+priv fn World.manage_project(mut w: World, by: Caller, a: ManageProject) -> Result<str, str> needs { Change } {
+    let create = a.action == "create" || a.action == "clone"
+    let id = if create { "" } else { w.project_named(by.thread, if a.project.is_empty() { by.thread.project } else { a.project })? }
+    let p = w.projects.rows.get_cloned(id) ?? Project { id: "" }
+    if a.action == "read" { return .Ok(w.mask("${p.id}: ${p.name}, ${p.url}, base ${p.base}\nSetup: ${p.setup}")) }
+    if !create && a.action != "update" && a.action != "remove" { return .Err("Unknown project action.") }
+    if a.action == "remove" && !a.force {
+        for t in w.threads.rows.values() { if t.project == id { return .Err("This project has threads. Removing it requires force.") } }
+    }
+    let fields: Vec<(str, str)> = [("name", if a.name.is_empty() { p.name.clone() } else { a.name.clone() }), ("url", if a.url.is_empty() { p.url.clone() } else { a.url.clone() }), ("base", if a.base.is_empty() { p.base.clone() } else { a.base.clone() }), ("setup", if a.setup.is_empty() { p.setup.clone() } else { a.setup.clone() }), ("mode", w.pref(.Project(id.clone()), "permission.mode"))]
+    fields.push(("protected", w.pref(.Project(id.clone()), PROTECTED_PREF)))
+    let .Some(user) = w.person_of(w.tool_session) else { return .Err("A person must start this turn.") }
+    let q = Req { user, session: w.tool_session.clone(), workspace: by.thread.workspace.clone(), path: if create { ["p"] } else if a.action == "remove" { ["p", id, "archive"] } else { ["p", id, "save"] }, sent: fields, query: [] }
+    match w.act(q) { .Go(url) => .Ok("Saved: $url"), .Wrong { message, .. } | .Refused(message) | .Say(message) => .Err(message.clone()), _ => .Err("No project changed.") }
+}
+
+priv fn World.manage_mcp_server(mut w: World, by: Caller, a: ManageMcpServer) -> Result<str, str> needs { Change } {
+    let here = by.thread.workspace.clone()
+    let project = if a.project.is_empty() { "" } else { w.project_named(by.thread, a.project)? }
+    let old = w.connection_named(here, a.name)
+    if old.is_some() && a.action == "add" { return .Err("That name is in use.") }
+    if old.is_none() && a.action != "add" { return .Err("No such server.") }
+    let c = old ?? Connection { id: new_id("co"), workspace: here, created: now(), wide: project.is_empty() }
+    if !c.link.is_empty() || !c.proposed.is_empty() { return .Err("Linked Noes and proposals have their own settings.") }
+    if !project.is_empty() && (a.action == "remove" || a.action == "replace") && (c.wide || c.rules.len() != 1 || c.rules[0].who != project) { return .Err("This is a shared server. Disable it for the project instead.") }
+    match a.action {
+        "remove" => w.drop_connection(c.id)
+        "enable" | "disable" => {
+            let on = a.action == "enable"
+            let rules = c.rules.filter { r => r.who != project }
+            rules.push(Reach { who: project.clone(), on })
+            let _ = w.connections.edit(c.id, { mut x =>
+                if project.is_empty() { x.off = !on } else { x.rules = rules.clone() }
+            })
+            if on { w.test_connection(c.id) }
+            w.touch_connection(c.id)
+        }
+        "add" | "replace" => {
+            let d = ConnectionDraft { name: a.name.clone(), kind: if a.command.is_empty() { .Address } else { .Command }, url: a.url.clone(), command: a.command.clone(), args: a.args.clone(), headers: read_pairs(std.text.join(a.headers, "\n"), ":")?, env: read_pairs(std.text.join(a.env, "\n"), "=")? }
+            let vault: Vec<ConnectionVault> = []
+            clean_draft(mut d, mut vault)?
+            if !vault.is_empty() { return .Err("Supply credentials only by vault reference.") }
+            if !project.is_empty() { c.rules = [Reach { who: project, on: true }] }
+            w.keep_connection(c, d, [])
+        }
+        _ => return .Err("Unknown MCP action.")
+    }
+    .Ok("${a.name}: ${a.action} applied. Changes reach the next turn.")
+}

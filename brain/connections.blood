@@ -256,7 +256,7 @@ pub struct ConnectionDraft {
 pub struct ConnectionVault { pub server: str, pub name: str, pub value: str, pub sealed: str = "" }
 
 /// Checks a draft, and takes every secret value out of it. `${NAME}` stays in its place.
-priv fn clean_draft(mut d: ConnectionDraft, mut vault: Vec<ConnectionVault>) -> Result<(), str> {
+pub fn clean_draft(mut d: ConnectionDraft, mut vault: Vec<ConnectionVault>) -> Result<(), str> {
     if !wire.is_plain_name(d.name, 24) { return .Err("The name needs 1 to 24 small letters, digits or dashes, such as github.") }
     if d.name == "noe" { return .Err("The name noe is taken by the tools of Noe.") }
     if d.kind == .Address {
@@ -419,7 +419,7 @@ priv fn read_drafts(sent: Vec<(str, str)>, mut out: Vec<ConnectionDraft>) -> Res
     .Ok(())
 }
 
-priv fn read_pairs(text: str, sign: str) -> Result<Vec<wire.Pair>, str> {
+pub fn read_pairs(text: str, sign: str) -> Result<Vec<wire.Pair>, str> {
     let out: Vec<wire.Pair> = []
     for line in text.lines() {
         if line.trim().is_empty() { continue }
@@ -481,7 +481,7 @@ priv fn pairs_of(v: std.json.Value) -> Vec<wire.Pair> {
 
 // --- Changes ---
 
-priv fn World.connection_named(w: World, workspace: str, name: str) -> Option<Connection> {
+pub fn World.connection_named(w: World, workspace: str, name: str) -> Option<Connection> {
     let found: Option<Connection> = .None
     w.connections.rows.for_each({ _, c => if c.workspace == workspace && c.name == name { found = .Some(c.clone()) } })
     found
@@ -518,7 +518,7 @@ priv fn World.drop_connection_secret(mut w: World, id: str) needs { Change } {
 }
 
 /// Takes the draft over into a server and reads its tools.
-priv fn World.keep_connection(mut w: World, old: Connection, d: ConnectionDraft, vault: Vec<ConnectionVault>) needs { Change } {
+pub fn World.keep_connection(mut w: World, old: Connection, d: ConnectionDraft, vault: Vec<ConnectionVault>) needs { Change } {
     let c = old.clone()
     // Another place is another account.
     if c.url != d.url || c.client != d.client {
@@ -821,7 +821,7 @@ pub fn World.connection_tool(mut w: World, by: Caller, name: str, args: str) -> 
     .Some(done)
 }
 
-priv fn World.tools_as_text(w: World, by: Caller) -> str {
+pub fn World.tools_as_text(w: World, by: Caller) -> str {
     let t = by.thread
     let out = "## MCP servers"
     let any = false

@@ -235,7 +235,7 @@ pub struct SearchHit { pub thread: str, pub item: str = "", pub at: u64 = 0, pub
 
 pub struct Found { pub hits: Vec<SearchHit>, pub more: bool = false }
 
-priv fn fits_state(t: Thread, state: str) -> bool {
+pub fn fits_state(t: Thread, state: str) -> bool {
     match state {
         "open" => !t.settled, "settled" => t.settled, "working" => t.state == .Running || t.state == .Queued
         "asks" => t.state == .Asking, "failed" => t.state == .Failed, _ => true

@@ -18,9 +18,9 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
     if what is .Registry { fresh } { return std.json.encode(registry_list(setup, fresh)?) }
     if what is .Skill { url, branch, folder } && !url.is_empty() { return fetch_skill(setup, url, branch, folder)? }
     if what is .Models { keys, sign_in } && place is .Login { provider, .. } { return std.json.encode(account_models(setup, provider, keys, sign_in)?) }
-    if what is .Copy { from } {
+    if what is .Copy { from, committed } {
         defer finish_copy(setup, place)
-        copy_folder(setup, place, from)?
+        copy_folder(setup, place, from, committed)?
         return ""
     }
     if what is .Forges { return std.json.encode(forge_programs(setup)) }
@@ -46,6 +46,7 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
         .Skill { folder, .. } => own_skill(f, folder)?
         .Keep { files, message } => keep_notes(setup, f, files, message)?
         .Files { work } => file_work(setup, place, f.path, work)?
+        .StageAttachment { thread, file, name, path } => stage_attachment(setup, f.path, thread, file, name, path)?
         .Snapshots { work } => snapshot_work(setup, place, f, work)?
         .Compare { ask } => std.json.encode(compare(setup, place, f, ask)?)
         _ => {

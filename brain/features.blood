@@ -110,7 +110,9 @@ pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
     }
     let mark = w.audit_before(q)
     let began = now()
+    let previous = std.mem.replace(mut w.tool_session, q.session.clone())
     let reply = w.do_act(q)
+    w.tool_session = previous
     w.trace_action(q, began, reply)
     w.audit_after(q, mark, reply)
     reply

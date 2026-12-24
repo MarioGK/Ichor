@@ -46,7 +46,7 @@ pub fn Thread.is_archived(t: Thread) -> bool { t.stand.archived > 0 }
 
 /// Whether lists show it as a conversation of its own. Work for a task, checks and the hidden side of a room are shown elsewhere.
 pub fn World.is_listed(w: World, t: Thread) -> bool {
-    t.task.is_empty() && t.folder.is_empty() && t.room.is_empty() && !t.is_archived() && !w.is_child(t.id) && !is_tidy(t)
+    t.task.is_empty() && (t.folder.is_empty() || w.threads.has(t.folder)) && t.room.is_empty() && !t.is_archived() && !w.is_child(t.id) && !is_tidy(t)
 }
 
 /// Why this cannot be done now, or empty.
@@ -222,7 +222,7 @@ pub fn quiet_since(t: Thread) -> u64 { std.num.max(t.updated, t.stand.woke) }
 
 // --- Requests ---
 
-priv fn step_named(verb: str, until: u64) -> Option<Step> {
+pub fn step_named(verb: str, until: u64) -> Option<Step> {
     match verb {
         "pin" => .Some(.Pin), "unpin" => .Some(.Unpin), "settle" => .Some(.Settle), "open" => .Some(.Reopen), "snooze" => .Some(.Snooze(until)), "wake" => .Some(.Wake)
         "archive" => .Some(.Archive), "unarchive" => .Some(.Unarchive), "unread" => .Some(.Unread), "read" => .Some(.Read), _ => .None

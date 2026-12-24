@@ -1838,7 +1838,7 @@ t3.tools.request-secret	open	Tool: ask for a secret	request_secret with label, r
 t3.tools.run-scheduled	open	Tool: run a scheduled task now	run_scheduled_task_now starts one and gives its thread.
 t3.tools.schedule	open	Tool: schedule a task	schedule_task creates or changes a task (interval, time, once, webhook), bound to this thread or a new one per run; list_scheduled_tasks and delete_scheduled_task.
 t3.tools.send-to-user	open	Tool: show a message at once	send_to_user shows Markdown up to 4000 characters in the thread before the turn ends, for drafts or what a question is about.
-t3.tools.structured-output	open	Tool: answer as data	A message can carry a JSON Schema; the agent answers with t3_submit_output, wrong data is refused with the reason, and the caller reads it as output.
+t3.tools.structured-output	proven	Tool: answer as data	A message can carry a JSON Schema; the agent answers with t3_submit_output, wrong data is refused with the reason, and the caller reads it as output.
 t3.tools.task-cancel	open	Tool: cancel a delegated task	task_cancel stops the child, its waiting turns, its own children and watches; a finished one keeps its result.
 t3.tools.task-status	open	Tool: state of a delegated task	task_status gives state, open question or approval, last result and whether children still work.
 t3.tools.theme	open	Tool: restyle the app	t3_theme_read and t3_theme_set publish a theme with colors, CSS and background, choose light or dark and arrange the thread rows, only when asked.

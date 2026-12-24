@@ -57,7 +57,7 @@ pub struct BrowserState {
 }
 
 /// A running turn that may use the browser of its thread. The token is the one of the turn.
-pub struct BrowserSeat { pub token: str, pub turn: str, pub thread: str, pub folder: str }
+pub struct BrowserSeat { pub token: str, pub turn: str, pub thread: str, pub folder: str, pub local_documents: bool = false }
 
 /// The browser of one thread.
 pub struct Space {
@@ -73,6 +73,7 @@ pub struct Space {
     pub busy: u64 = 0,
     /// Whether the running tool says yes to the questions of a page.
     pub agrees: bool = false,
+    pub prompt: str = "",
     /// A person has taken over.
     pub held: bool = false,
     /// What the model should hear with the next answer: dialogs, new tabs, downloads.
@@ -602,7 +603,8 @@ fn BrowserState.dialog(mut s: BrowserState, i: u64, k: u64, kind: str, text: str
     }
     let yes = !question || s.spaces[i].agrees
     let session = s.spaces[i].tabs[k].session.clone()
-    s.replies.push(browser_line(s.new_id(), session, "Page.handleJavaScriptDialog", "{\"accept\":$yes}"))
+    let prompt = if kind == "prompt" && yes { ",\"promptText\":${std.json.encode(s.spaces[i].prompt)}" } else { "" }
+    s.replies.push(browser_line(s.new_id(), session, "Page.handleJavaScriptDialog", "{\"accept\":$yes$prompt}"))
     if kind == "beforeunload" { return }
     s.spaces[i].news.push(if question {
         "The page asked: \"${clip(text, 1000)}\". The answer was ${if yes { "yes" } else { "no. Do the action again with agree: true to say yes" }}."

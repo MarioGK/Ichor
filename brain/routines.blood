@@ -9,7 +9,7 @@ priv const KEPT: u64 = 20
 pub struct CreateRoutine {
     @kit.Args(about: "A short name", required: true) pub name: str = "",
     @kit.Args(about: "What to do at each run. You do not remember this conversation then, so say all of it.", required: true) pub instructions: str = "",
-    @kit.Args(about: "Five cron fields: minute hour day month weekday. Weekdays at 9 is 0 9 * * 1-5. Leave it out when only a rule from create_rule starts it") pub schedule: str = "",
+    @kit.Args(about: "every MINUTES, once YYYY-MM-DD HH:MM, or five cron fields. Omit for webhook only.") pub schedule: str = "",
     @kit.Args(about: "Time zone such as Europe/Berlin. Left out, the zone of Noe") pub zone: str = "",
     @kit.Args(about: "Go on in the same conversation each time instead of a new one") pub same_conversation: bool = false,
     @kit.Args(about: "Another model as provider/model. Usually empty.") pub model: str = "",
@@ -24,7 +24,7 @@ pub struct ChangeRoutine {
     @kit.Args(about: "The id from list_routines", required: true) pub id: str = "",
     @kit.Args(about: "A new name") pub name: str = "",
     @kit.Args(about: "New instructions") pub instructions: str = "",
-    @kit.Args(about: "Five cron fields, or none when only events start it") pub schedule: str = "",
+    @kit.Args(about: "every MINUTES, once YYYY-MM-DD HH:MM, five cron fields, or none for webhook only") pub schedule: str = "",
     @kit.Args(about: "Time zone such as Europe/Berlin") pub zone: str = "",
     @kit.Args(about: "Pause it or let it run again", choices: "yes|no") pub paused: str = "",
     @kit.Args(about: "Another model as provider/model") pub model: str = "",
@@ -78,7 +78,8 @@ pub fn World.create_routine(mut w: World, by: Caller, a: CreateRoutine) -> Resul
     w.routines.put(Routine {
         id: id.clone(), workspace: by.thread.workspace.clone(), name: short(a.name.trim(), 80), bot: by.thread.bot.clone(), agent: by.thread.agent.clone(),
         project: by.thread.project.clone(), instructions: a.instructions.trim(), schedule: schedule.clone(), zone: zone.clone(),
-        same_thread: a.same_conversation, model: if a.model.trim().is_empty() && by.thread.bot.is_empty() { model_key(by.thread.provider, by.thread.model) } else { a.model.trim() }, next, created: now(),
+        same_thread: a.same_conversation, thread: if a.same_conversation { by.thread.id.clone() } else { "" },
+        model: if a.model.trim().is_empty() && by.thread.bot.is_empty() { model_key(by.thread.provider, by.thread.model) } else { a.model.trim() }, next, created: now(),
         options: ScheduleOptions { owner: by.thread.id.clone(), mode: mode_key(w.mode_of(by.thread)) }, plan: w.plans(by.thread),
         check: a.check.trim(), quiet: a.quiet, result: result_place(by, a.result),
     })

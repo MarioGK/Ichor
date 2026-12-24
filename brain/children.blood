@@ -41,6 +41,8 @@ priv const CHILDREN_OPEN: u64 = 20
 
 /// A piece of work for a child. What is empty comes from the parent.
 pub struct ChildWork {
+    pub role: str = "",
+    pub committed: bool = false,
     pub task: str,
     pub title: str = "",
     /// `provider/model`.
@@ -131,6 +133,8 @@ pub fn World.start_child(mut w: World, parent: str, author: Author, from: str, c
     let at_home = !p.bot.is_empty() && p.agent.is_empty()
     let project = if c.project.is_empty() { p.project.clone() } else { c.project.clone() }
     let same = !at_home && project == p.project && !p.host.is_empty() && (c.server.is_empty() || c.server == p.host)
+    if !c.server.is_empty() && c.server != p.host { let _ = w.tool_worker(p, provider, c.server)? }
+    if c.committed && !same { return .Err("A worktree from your commit needs the same project and server.") }
     let shares = same && !c.own_folder
     let (mode, plan) = w.child_mode(p, c.mode, c.plan)?
     let title = if c.title.trim().is_empty() { short_title(c.task) } else { short(one_line(c.title.trim()), 80) }
@@ -147,6 +151,8 @@ pub fn World.start_child(mut w: World, parent: str, author: Author, from: str, c
     w.children.put(Child { id: id.clone(), parent: parent.clone(), turn: p.turn.clone(), task: c.task.trim(), item, together: c.together, at: now() })
     if !c.shape.is_empty() { w.ask_for_data(id, c.shape) }
     w.copy_access(parent, id)
+    if !c.role.is_empty() { w.set_pref(.Thread(id.clone()), "delegate.role", c.role) }
+    if c.committed { w.set_pref(.Thread(id.clone()), "delegate.committed", "on") }
     if same && c.own_folder { w.fetch_files(id) }
     w.say(id, author, from, c.task.trim(), [])
     w.touch_family(id)
@@ -270,6 +276,7 @@ pub fn World.cancel_child(mut w: World, child: str) needs { Change } {
         return
     }
     w.stop_team(child)
+    w.unwatch_all(child)
     let waits: Vec<str> = []
     w.watches.rows.for_each({ id, x => if x.thread == child { waits.push(id.clone()) } })
     for id in waits { w.watches.drop(id) }

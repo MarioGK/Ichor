@@ -85,6 +85,11 @@ priv fn respond(bridge: Bridge, line: str, locals: std.sync.Mutex<Locals>) -> st
             let params = c.field("params")?
             let args = if params.opt_field("arguments")? is .Some(a) { std.text.from_utf8_lossy(a.raw()?) } else { "{}" }
             let call = wire.Call { name: params.field("name")?.as_str()?, args }
+            if call.name == "show_page" && !bridge.browser.is_empty() {
+                let page = ask_agent(bridge, BrowserCall { token: bridge.token.clone(), name: "browser_document", args: call.args.clone() })
+                if page.failed { return result(id, "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(page.text)}}],\"isError\":true}") }
+                call.args = page.text.clone()
+            }
             if browser_tool(bridge, call.name, call.args) is .Some(done) { return result(id, done) }
             let said = match ask_brain(bridge, http.ClientRequest.post("${bridge.brain}/agent/tool").with_json(call)) {
                 .Ok(text) => std.json.decode<wire.Called>(text) ?? wire.Called { text: "Noe sent an answer that cannot be read.", failed: true }

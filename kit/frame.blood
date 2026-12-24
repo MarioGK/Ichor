@@ -9,7 +9,7 @@ pub fn frame_csp() -> str {
 }
 
 /// A card with the page at `src`, a path of Noe. `id` must be unique on the page.
-pub fn frame(mut h: http.HtmlBuf, control: str, id: str, title: str, src: str) {
+pub fn frame(mut h: http.HtmlBuf, control: str, id: str, title: str, src: str, height: u64 = 240) {
     let ok = src.starts_with("/") && !src.starts_with("//") && !src.starts_with("/\\")
     // Only a person opens it large or looks at the source. Live updates leave that alone.
     open(mut h, "div", [("class", "frame"), ("id", id.clone()), ("data-preserve-attr", "class")])
@@ -21,7 +21,7 @@ pub fn frame(mut h: http.HtmlBuf, control: str, id: str, title: str, src: str) {
     if !ok {
         say(mut h, "diff-note", "This page cannot be shown.")
     } else {
-        open(mut h, "iframe", [("sandbox", "allow-scripts"), ("src", src.clone()), ("title", title.clone()), ("loading", "lazy"), ("referrerpolicy", "no-referrer"), ("data-noe-frame", ""), ("data-preserve-attr", "style")])
+        open(mut h, "iframe", [("sandbox", "allow-scripts"), ("src", src.clone()), ("title", title.clone()), ("loading", "lazy"), ("referrerpolicy", "no-referrer"), ("data-noe-frame", ""), ("style", "height:${std.num.clamp(height, 80, 2000)}px"), ("data-preserve-attr", "style")])
         close(mut h, "iframe")
         let mark = if src.contains("?") { "&" } else { "?" }
         open(mut h, "pre", [("class", "frame-source"), ("data-src", "$src${mark}source=1"), ("hidden", ""), ("data-ignore-morph", "")])
@@ -42,5 +42,5 @@ pub fn wrap_frame(html: str) -> str {
         let cut = if head.starts_with("<!doctype") && after < start.len() { after + 1 } else { 0 }
         return "${start[0..cut]}$script${start[cut..start.len()]}"
     }
-    "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style>:root{color-scheme:dark}html{background:#0a0a0a;color:#fafafa;font:14px/1.55 system-ui,sans-serif}body{margin:0;padding:14px;display:flow-root}</style>$script$html"
+    "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style>:root{color-scheme:light dark}html{background:Canvas;color:CanvasText;font:14px/1.55 system-ui,sans-serif}body{margin:0;padding:14px;display:flow-root}</style>$script$html"
 }

@@ -1,0 +1,29 @@
+/// A destination is always an internal page. A tool result cannot introduce a URL into the interface.
+namespace brain
+
+pub fn World.draw_agent_tool(w: World, mut h: http.HtmlBuf, i: Item) {
+    let name = i.tool.replace("mcp__noe__", "")
+    let (target, label) = w.tool_destination(i, name)
+    kit.tool(mut h, "item", i.text, i.tool, i.input, i.output, i.done, i.failed, target, label)
+}
+
+priv fn World.tool_destination(w: World, i: Item, name: str) -> (str, str) {
+    if i.failed { return ("", "") }
+    if name.starts_with("browser_") { return ("/t/${i.thread}?panel=browser", "Open browser") }
+    if name == "ask_secret" || name == "request_secret" || name == "ask_user" { return ("/asks", "Questions") }
+    if name == "show_page" || name == "html_preview" {
+        let path = (try std.json.Cursor.new(i.input).str_or("path", "")).ok() ?? ""
+        if !path.is_empty() && !path.starts_with("/") && !path.contains("..") { return (Shelf { kind: "t", id: i.thread.clone() }.page("view", path), "Open file") }
+    }
+    let id = ""
+    if name == "delegate_task" || name == "launch_threads" {
+        if (try i.output.find("/t/th_")).ok() is .Some(at) {
+            let end = i.output.find_from(")", at) ?? at
+            if end > at + 3 && end - at < 100 { id = i.output[at + 3..end].clone() }
+        }
+    } else if name.contains("thread") || name == "task_status" || name == "cancel_task" {
+        id = (try std.json.Cursor.new(i.input).str_or(if name.contains("thread") { "thread" } else { "task" }, "")).ok() ?? ""
+    }
+    if !id.is_empty() && id != i.thread && w.threads.has(id) && w.workspace_of_thread(id) == w.workspace_of_thread(i.thread) { return ("/t/$id", "Open thread") }
+    ("", "")
+}

@@ -2,6 +2,171 @@
 namespace journey
 
 pub fn tools_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
-    b.enter(w)?
+    let model = queue_open(mut b, w)?
+    b.step("A person enables groups for this workspace")?
+    b.open("${w.origin}/settings/list")?
+    b.click("list-groups.groups")?
+    b.click_for("list-groups.save", .Text("Settings saved."))?
+    b.patience_ms = 120_000
+    b.step("A draft is visible in full before the agent finishes")?
+    b.open(w.origin)?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Use Noe tools only. First call send_to_user with the exact Markdown **Elder** and *lime*. Next call group_thread with action group, group Citrus and icon flag/orange. Then call group_thread with action list. End with only ORCHARD.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let id = b.read("location.pathname.split('/').pop()")?
+    b.wait_for("bold and italic draft while still running", "document.querySelector('[data-c=\"thread.stop\"]') && [...document.querySelectorAll('#turns .it .md')].some(m => m.querySelector('strong')?.textContent === 'Elder' && m.querySelector('em')?.textContent === 'lime')")?
+    b.see("ORCHARD", "#turns .it .md")?
+    b.proves("t3.tools.send-to-user")
+
+    b.step("Group a thread with a flag and take it out again")?
+    b.wait_for("this thread in Citrus", "[...document.querySelectorAll('#side .side-group')].some(g => g.querySelector('[data-thread=$id]') && g.querySelector('.side-heading').textContent.includes('Citrus'))")?
+    tool_heard(mut b, "Citrus  (flag/orange)")?
+    b.fill("composer.text", "Use Noe group_thread with action ungroup on this thread, then reply only LIMES.")?
+    b.press("Enter")?
+    b.see("LIMES", "#turns .it .md")?
+    b.wait_for("back outside any group", "document.querySelector('#side [data-thread=$id]') && !document.querySelector('#side .side-group [data-thread=$id]')")?
+    b.proves("t3.tools.thread-group")
+
+    b.step("The workspace counts completed and failed tool calls separately")?
+    b.fill("composer.text", "Call the Noe tool send_to_user exactly once with an empty message so Noe rejects it. Do not retry. Reply only REJECTED.")?
+    b.press("Enter")?
+    tool_heard(mut b, "Write a message first.")?
+    b.see("REJECTED", "#turns .it .md")?
+    b.open("${w.origin}/settings/usage")?
+    b.wait_for("one success and one failure", "['ok','failed'].every(code=>[...document.querySelectorAll('.work-row')].some(r=>r.textContent.includes('send_to_user') && r.querySelector('.badge')?.textContent === code && r.querySelector('.num')?.textContent === '1'))")?
+    b.proves("t3.tools.analytics")
+    b.open("${w.origin}/t/$id")?
+
+    b.step("An agent starts a scheduled task and receives a link to the actual run")?
+    b.fill("composer.text", "Use Noe create_routine to make a routine named Lemon tally with schedule 0 9 * * 1, model $model, same_conversation false, instructions 'Reply only YUZU47'. Use run_routine with its id to start it once now. Delete the routine with delete_routine after it starts. Reply only HARVESTED.")?
+    b.press("Enter")?
+    tool_heard(mut b, "Started /t/th_")?
+    b.see("HARVESTED", "#turns .it .md")?
+    tool_heard(mut b, "Deleted Lemon tally")?
+    let run = b.read("document.querySelector('#turns').textContent.match(/Started \\/t\\/(th_\\w+)/)[1]")?
+    b.open("${w.origin}/t/$run")?
+    b.see("YUZU47", "#turns .it .md")?
+    b.proves("t3.tools.run-scheduled")
+
+    b.step("An agent checks a local page in a hidden browser before publishing it")?
+    b.open("${w.origin}/t/$id")?
+    b.fill("composer.text", "Write bench.html here with this exact content: <style>body{height:920px}</style><img src='missing-local.png'><script>console.log('WIDTH='+innerWidth+',DARK='+matchMedia('(prefers-color-scheme: dark)').matches)</script>. Call Noe html_preview on that file (path bench.html) at width 390 appearance light and again at width 800 appearance dark. Do not use show_page. Then reply only INSPECTED.")?
+    b.press("Enter")?
+    b.see("INSPECTED", "#turns .it .md")?
+    tool_heard(mut b, "WIDTH=390,DARK=false")?
+    tool_heard(mut b, "WIDTH=800,DARK=true")?
+    b.wait_for("both preview images and the missing image report", "[390,800].every(width=>[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes('Preview image at '+width+'px') && /missing.{1,10}missing-local.png/.test(e.textContent)))")?
+    b.wait_for("the preview reports the height and no page was published", "!document.querySelector('#turns iframe') && [...document.querySelectorAll('#turns details')].some(e=>/height.\\s*:\\s*9[2-9][0-9]/.test(e.textContent))")?
+    b.proves("t3.tools.html-preview")
+
+    b.step("Publish a local page with its image inline and limit how tall it can become")?
+    b.fill("composer.text", "Use the shell to create dot.png by decoding this base64: iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=. Write chart.html containing exactly <div style='height:21000px'><img src='dot.png' alt='Fruit'></div>. Call Noe show_page with path chart.html, height 80, title Tall fruit. Call show_page again with html <b>Short fruit</b>, height 2000, title Small. Then reply only PUBLISHED.")?
+    b.press("Enter")?
+    b.see("PUBLISHED", "#turns .it .md")?
+    b.wait_for("growth stops at 20000 and the frame has no same-origin access", "(()=>{const f=document.querySelector('iframe[title=\"Tall fruit\"]');f?.scrollIntoView();return f?.style.height==='20000px' && f.sandbox.value==='allow-scripts' && document.querySelector('iframe[title=Small]')})()")?
+    b.pick("item.page.source", "Tall fruit", .Sends("source=1"))?
+    b.see("data:image/png;base64,iVBOR", ".frame-source")?
+    b.proves("t3.tools.html-render")
+
+    b.step("Two independent threads share their caller's checkout and a retry returns the same threads")?
+    b.fill("composer.text", "Make a local file fruit.txt with one word MANDARIN. Then call Noe launch_threads once with request_id pair47, wake false, threads with titles First picker and Second picker, each model $model and mode full, shared checkout. The first task is 'Read fruit.txt, reply with its contents followed by FIRST'. The second is 'Read fruit.txt, reply with its contents followed by SECOND'. Repeat the identical launch_threads call with the same request_id. Call wait_for_thread with seconds 45 for each id and read each result. Then reply only PICKED.")?
+    b.press("Enter")?
+    b.see("PICKED", "#turns .it .md")?
+    b.wait_for("one pair, two calls and both waiting results", "(()=>{const rows=[...document.querySelectorAll('#turns details')].map(e=>e.textContent);return rows.filter(t=>t.includes('started [First picker]')&&t.includes('started [Second picker]')).length===2 && document.querySelectorAll('#turns .about').length===2 && ['FIRST','SECOND'].every(word=>rows.some(t=>t.includes('last answer:')&&t.includes('MANDARIN')&&t.includes(word)))})()")?
+    for title in ["First picker", "Second picker"] {
+        b.pick("about.open", title, .Page("/t/th_"))?
+        b.see("MANDARIN", "#turns .it .md")?
+        b.wait_for("the requested model and mode", "document.querySelector('[data-c=\"composer.model\"]').value === ${std.json.encode(model)} && document.querySelector('[data-c=\"composer.mode\"]').value === 'full'")?
+        b.open("${w.origin}/t/$id")?
+    }
+    b.proves("t3.tools.create-threads")
+
+    b.step("A worker attaches a local file and discards an unused copy")?
+    b.pick("about.open", "First picker", .Page("/t/th_"))?
+    let picker = b.read("location.pathname.split('/').pop()")?
+    b.open("${w.origin}/t/$id")?
+    b.fill("composer.text", "Create note.txt containing the word CLEMENTINE. Use Noe more_tools with name prepare_attachment and input as JSON text with path note.txt. Use prepare_attachment again with discard set to that file id. Prepare note.txt again for real. Call message_thread with thread $picker, attachments containing only the new id, and text 'Read the attached note and reply only with ATTACHED= followed by the word in the file.' Wait for the thread with wait_for_thread and reply only SENTFILE.")?
+    b.press("Enter")?
+    b.see("SENTFILE", "#turns .it .md")?
+    tool_heard(mut b, "Discarded note.txt.")?
+    tool_heard(mut b, "ATTACHED=CLEMENTINE")?
+    b.open("${w.origin}/t/$picker")?
+    b.see("note.txt", "#turns .mine")?
+    b.see("ATTACHED=CLEMENTINE", "#turns .it .md")?
+    b.proves("t3.tools.thread-send-files")
+}
+
+priv fn tool_heard(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    b.wait_for("the tool answered $text", "[...document.querySelectorAll('#turns details')].some(e => e.textContent.includes(${std.json.encode(text)}))")?
+}
+
+/// The peers part has a real repository and a thread on its side branch.
+pub fn tool_checkout_steps(mut b: Browser, model: str) needs { Drive } fails { Fault } {
+    b.step("A worktree starts at the parent's local commit, a shared folder includes later edits")?
+    b.fill("composer.text", "Run this shell command here: echo APRICOT > ripeness.txt && git add ripeness.txt && git -c user.name=Journey -c user.email=journey@example.org commit -m Fruit && echo PEACH > ripeness.txt. Then call delegate_task twice, each time with model $model, role test, wait 45 and task 'Run cat ripeness.txt and git branch --show-current and reply with their output.' First use folder worktree and title Harvest. Then use folder shared and title Orchard. End with just FINISHEDTEST.")?
+    b.press("Enter")?
+    queue_later(mut b, "FINISHEDTEST", "#turns .it .md")?
+    let parent = b.where()?
+    let branch = ""
+    for pair in [("Harvest", "APRICOT"), ("Orchard", "PEACH")] {
+        b.pick("about.open", pair.0, .Page("/t/th_"))?
+        queue_later(mut b, pair.1, "#turns .it .md")?
+        let found = b.read("[...document.querySelectorAll('#turns .it .md')].at(-1).textContent.match(/noe\\/th_\\w+/)?.[0] || ''")?
+        if found.is_empty() || found == branch { fail Fault.Wrong("the two agents did not report distinct working branches") }
+        branch = found.clone()
+        b.open(parent)?
+    }
+    b.proves("t3.tools.delegate-worktree")
+}
+
+/// Reuse the browser part's real Caddy pages. The marker is calculated by the page, not the model.
+pub fn preview_tool_steps(mut b: Browser, w: World, model: str, port: u16) needs { Drive } fails { Fault } {
+    b.step("A model accepts and dismisses prompts and waits for a reference, selector, address and text together")?
+    let page = r#"<!doctype html><meta name="viewport" content="width=device-width"><title>Tool bench</title>
+      <button id="accept">Choose</button><button id="cancel">Skip</button><p id="status">Start</p>
+      <iframe title="Samples" srcdoc="<button>Inside plum</button>"></iframe>
+      <script>
+       console.warn('Unripe-39');fetch('/absent-57.txt');
+      const answer = document.querySelector('#status'); let word = '';
+      document.querySelector('#accept').onclick = () => { alert('Ready'); if(confirm('Continue?')) word=prompt('Fruit?'); answer.textContent='Chosen '+word };
+      document.querySelector('#cancel').onclick = () => { if(prompt('More?')===null && word==='pear') setTimeout(()=>{answer.className='done';answer.textContent='Pear saved';location.hash='saved'},550) };
+      </script>"#
+    std.sys.write_text("${w.folder}/pages/bench.html", page) catch { e => fail Fault.Wrong("cannot write the browser tool page: $e") }
+    b.patience_ms = 120_000
+    b.open(w.origin)?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Only use Noe browser tools in this order. browser_open http://127.0.0.1:$port/bench.html then browser_act click Choose with agree true and prompt pear. Click Skip with agree false. Call browser_wait with element the reference of Skip, selector .done, text Pear saved and url #saved all together. Then reply only STORED.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("STORED", "#turns .it .md")?
+    tool_heard(mut b, "Chosen pear")?
+    tool_heard(mut b, "bench.html#saved")?
+    b.proves("t3.tools.preview-dialog")
+
+    b.step("Read a frame, inspect browser errors and save a screenshot")?
+    b.fill("composer.text", "Call browser_read, then browser_log, then browser_picture with title Bench. Reply only CHECKED.")?
+    b.press("Enter")?
+    b.see("CHECKED", "#turns .it .md")?
+    b.wait_for("frame button and its reference, page title and address", "[...document.querySelectorAll('#turns details')].some(e=>e.querySelector('summary').textContent.includes('Browser read') && /Tool bench/.test(e.textContent) && e.textContent.includes('bench.html#saved') && /Samples[\\s\\S]*Inside plum/.test(e.textContent) && /\\[\\d+-\\d+\\]/.test(e.textContent))")?
+    tool_heard(mut b, "Unripe-39")?
+    tool_heard(mut b, "absent-57.txt")?
+    tool_heard(mut b, ".jpg")?
+    b.wait_for("the saved image loads", "document.querySelector('#turns .it .attachment')?.naturalWidth > 0")?
+    b.proves("t3.tools.preview-read")
+
+    b.step("Resize, rotate and change appearance, then close only the new tab")?
+    b.fill("composer.text", "Use Noe browser tools only. Open http://127.0.0.1:$port/ in a new tab. Call browser_window size preset phone orientation landscape appearance dark. Use browser_run code [innerWidth,innerHeight,matchMedia('(prefers-color-scheme: dark)').matches]. Then browser_window size width 640 height 480 appearance light. Repeat browser_run. Then browser_window size preset fill appearance system. List tabs and close just the new tab with close_tab. List tabs again. Reply only CLOSED.")?
+    b.press("Enter")?
+    b.see("CLOSED", "#turns .it .md")?
+    tool_heard(mut b, "[844,390,true]")?
+    tool_heard(mut b, "[640,480,false]")?
+    b.proves("t3.tools.preview-size-look")
+    b.wait_for("the tab list changed from two pages to just the bench", "(()=>{const rows=[...document.querySelectorAll('#turns details')].map(e=>e.textContent);return rows.some(t=>t.includes('2. Guest book')&&t.includes('1. Tool bench'))&&rows.at(-1)?.includes('1. Tool bench')&&!rows.at(-1)?.includes('2. Guest book')})()")?
+    b.proves("t3.tools.preview-close")
+
+    b.step("Open a local port in the background, then bring it to the front")?
+    b.fill("composer.text", "Call browser_open with url '$port' and background true. Call browser_window tabs, then browser_window show tab 2. Call browser_open on http://127.0.0.1:$port/bench.html?check=2 in that current tab. List tabs again. Reply only BACKGROUND.")?
+    b.press("Enter")?
+    b.see("BACKGROUND", "#turns .it .md")?
+    b.wait_for("the original tab stayed selected and the second tab navigated", "(()=>{const rows=[...document.querySelectorAll('#turns details')].map(e=>e.textContent); return rows.some(t=>t.includes('bench.html#saved (in front)')&&t.includes('2. Guest book')) && rows.some(t=>t.includes('1. Tool bench')&&t.includes('2. Tool bench')&&t.includes('bench.html?check=2 (in front)'))})()")?
+    b.proves("t3.tools.preview-open")
 }

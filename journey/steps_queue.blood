@@ -448,6 +448,7 @@ priv fn queue_native(mut b: Browser, w: World, model: str) needs { Drive } fails
     queue_quiet(mut b)?
     if runs_sleep(963)? { fail Fault.Wrong("the command still runs after it was stopped") }
     b.proves("t3.threads.delegate.background-work")
+    b.proves("t3.tools.background-wait")
     close_panel(mut b)?
 }
 
@@ -475,7 +476,9 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.see("Find a color", "#turns .about")?
     b.see("1 subagent works", "#queue")?
     b.gone("Find a color", "#side")?
-    b.click_for("about.open", .Page("/t/th_"))?
+    b.pick("item.tool", "Delegate task", .Text("Open thread"))?
+    b.wait_for("the delegation has its own icon and title", "[...document.querySelectorAll('#turns summary')].some(e=>e.querySelector('svg') && e.textContent.includes('Delegate task') && e.textContent.includes('Find a color'))")?
+    b.click_for("item.destination", .Page("/t/th_"))?
     queue_later(mut b, "sleep 12", "item.command")?
     queue_shows(mut b, "composer.text", true)?
     // It got the task and nothing of the conversation, and says whose work it is.
@@ -515,6 +518,7 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.see("\"count\":3", "#turns .note")?
     b.pick("about.open", "Count to three", .Page("/t/th_"))?
     queue_tool(mut b, "submit result", "count must be integer, and it is string")?
+    b.proves("t3.tools.structured-output")
 
     b.step("A model reads how its subagent is doing, and cancels it with everything below it")?
     let _ = queue_start(mut b, w, model, "Call the tool delegate_task once, with the title \"Foreman\", the model $model and this task: \"Call the tool delegate_task once, with the title Digger, the model $model and the task: Run the shell command sleep 953 in the foreground. Then reply only with the word DIGGING and end your turn.\" Then reply only with the word HIRED and end your turn.")?
@@ -652,8 +656,11 @@ pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     queue_send(mut b, "Call the tool ask_user with the question \"Tea or coffee?\" and the options TEA and COFFEE, then end your turn. When the answer arrives, reply only with DRINK= and the answer, without a space.")?
     queue_later(mut b, "Tea or coffee?", "#asks")?
     b.open(reader)?
-    queue_send(mut b, "I always want coffee. Call the tool answer_question for the thread $side to see its open question. Then call it again with the id of the question and the answer COFFEE. Then reply only with the word ANSWERED.")?
+    queue_send(mut b, "I always want coffee. First try to send 'A note' using message_thread to $side; it should be refused. Call the tool answer_question for the thread $side to see its open question. Then call it again with the id of the question and the answer COFFEE. Then reply only with the word ANSWERED.")?
     queue_says(mut b, "ANSWERED")?
+    queue_tool(mut b, "message thread", "The thread waits for an answer.")?
+    queue_tool(mut b, "answer question", "Tea or coffee?")?
+    b.proves("t3.tools.thread-send")
     b.open("${w.origin}/t/$side")?
     queue_says(mut b, "DRINK=COFFEE")?
     b.proves("t3.threads.delegate.read-send")
@@ -667,6 +674,9 @@ pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.open(reader)?
     queue_send(mut b, "The thread $side has three waiting messages. Do exactly this, always with the tool manage_queue and the thread $side. First the action list. Then the action read for the message that says beta note. Then the action edit for the message that says alpha note, with the text \"A word for you: ALPHA.\" Then the action cancel for the message that says beta note. Then the action move for the edited message, without before, so that it goes to the end. Then the action list again. Then the action send_now for the edited message. Then reply only with the word SORTED.")?
     queue_says(mut b, "SORTED")?
+    queue_tool(mut b, "manage queue", "From a person:")?
+    queue_tool(mut b, "manage queue", "Moved.")?
+    b.wait_for("the next list puts the edited message last", "[...document.querySelectorAll('#turns details')].some(e=>/1\\. wa_[^\\n]*GAMMA[\\s\\S]*2\\. wa_[^\\n]*ALPHA/.test(e.textContent))")?
     b.open("${w.origin}/t/$side")?
     b.see("A word for you: ALPHA.", "#turns .mine")?
     b.gone("beta note", "#queue")?
@@ -674,6 +684,8 @@ pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.gone("beta note", "#turns")?
     b.proves("t3.threads.queue.agent-tool")
     b.proves("t3.threads.queue.reorder")
+    b.proves("t3.tools.queue")
+    tool_checkout_steps(mut b, model)?
 }
 
 /// A second server for work, and a subagent of another provider.

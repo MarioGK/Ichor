@@ -74,6 +74,7 @@ fn Live.has_aside(l: Live) -> bool { l.beside.work.any({ w => w.kind == "agent" 
 /// answer ends.
 fn Live.note_wait(mut l: Live, name: str, input: std.json.Value) {
     if !name.ends_with("wait_for_background") { return }
+    if field(input, "tasks").len() > 20 { return }
     l.beside.person = field(input, "person").as_bool() ?? false
     if !(field(input, "waiting").as_bool() ?? true) {
         l.beside.marked = Set.new()
