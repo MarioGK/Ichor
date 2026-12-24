@@ -135,12 +135,12 @@ old.decisions.gate	open	Risky steps wait for approval	Work items with words such
 old.decisions.inbox	open	One inbox with what needs you	The first page lists all open requests of all projects, with kind, urgency, project and answer in place.
 old.decisions.revision	open	No answer to an old question	An answer names the version it saw; a changed or closed request refuses it.
 old.decisions.secret	open	Give a requested secret safely	A request of kind Secret takes the value to the vault; the model never sees it.
-old.diff.file-list	open	Changed files with counts	List of files with added and removed lines; a click shows one file.
+old.diff.file-list	proven	Changed files with counts	List of files with added and removed lines; a click shows one file.
 old.diff.finding-state	dead	Mark a finding as resolved or irrelevant	open, resolved or irrelevant for each finding.
 old.diff.findings	dead	Findings of a review beside the code	Findings with severity, file, line and text below the diff, with "Ask the bot to fix".
-old.diff.monaco	open	Side-by-side diff	Changed files open in an editor with old and new side by side or inline, with code colors.
-old.diff.patch	open	Raw patch with copy	Switch to the patch text and copy it.
-old.diff.preferences	open	Choose how diffs look	Automatic, inline or side by side; ignore white space at the ends; wrap; fold unchanged lines. Kept in the browser.
+old.diff.monaco	proven	Side-by-side diff	Changed files open in an editor with old and new side by side or inline, with code colors.
+old.diff.patch	proven	Raw patch with copy	Switch to the patch text and copy it.
+old.diff.preferences	proven	Choose how diffs look	Automatic, inline or side by side; ignore white space at the ends; wrap; fold unchanged lines. Kept in the browser.
 old.drive.notes	dead	Private notes for a project	Notes that only the runs of their author get.
 old.drive.pages	dead	Shared pages of a project	A library of pages per project with create, save, pin and share, and shared documents with version check and proposals that an owner accepts.
 old.editor.copy	open	Copy path or contents	Buttons copy the path of the file and its text.
@@ -718,29 +718,29 @@ t3.diagnostics.trace-command	open	Trace summary on the command line	t3 trace sum
 t3.diagnostics.trace-failures	open	Latest and most common failures	Latest failures (20) and most common ones (10) with name, cause, count, duration, time and trace id to copy.
 t3.diagnostics.trace-logs	open	Warnings and errors of the server	Recent warnings and errors with time, level and full text; button to open the folder with logs. Trace files are rotated.
 t3.diagnostics.trace-slow	open	Slowest and busiest operations	Slowest spans, those over 1 s, and the ten most frequent names with count, average and maximum.
-t3.diffs.binary	open	Diff for binary files	Files such as images say what changed instead of an empty patch.
-t3.diffs.branch	open	Diff of the whole branch	Everything against the merge base with a base branch; the target is automatic or chosen from local and remote branches.
-t3.diffs.changed-files-card	open	Changed files under an answer	After a turn its files with lines are listed; a click opens the diff at that file.
-t3.diffs.colors	open	Colors for color blindness	Red and green, or blue and orange.
-t3.diffs.commit	open	Diff of one commit	The newest 100 commits of the branch, each opens its diff with subject, time and copyable id.
-t3.diffs.commit-links	open	Links to local commits open the diff	A link to a commit of this repository opens in the diff tab; with mod it goes to the browser.
-t3.diffs.expand-context	open	Show unchanged lines	Hidden lines between the hunks can be unfolded from the whole file.
-t3.diffs.file-tree	open	Tree of changed files	A tree beside the diff jumps to a file and shows its status.
-t3.diffs.find	open	Search in the diff	mod+f searches all loaded files, unfolds those with matches; Enter and Shift+Enter move.
-t3.diffs.fold	open	Fold and unfold files	Each file folds; buttons fold or unfold all; the start state is a setting (folded).
-t3.diffs.hide-tests	open	Hide test files	A switch leaves out test files in diffs and pull requests.
-t3.diffs.highlight	open	Syntax colors in diffs	Lines have the colors of their language.
-t3.diffs.large	open	Large diffs load in parts	First the tracked files, then the untracked ones; patches of up to 32 files at a time while scrolling; too large files load on request.
-t3.diffs.layout	open	Stacked or side by side	Switch in the toolbar, remembered as a setting.
-t3.diffs.open-file	open	Open a file from the diff	The header of a file opens it in the files tab or an editor, copies its path, and has a menu to reveal it.
+t3.diffs.binary	proven	Diff for binary files	Files such as images say what changed instead of an empty patch.
+t3.diffs.branch	proven	Diff of the whole branch	Everything against the merge base with a base branch; the target is automatic or chosen from local and remote branches.
+t3.diffs.changed-files-card	proven	Changed files under an answer	After a turn its files with lines are listed; a click opens the diff at that file.
+t3.diffs.colors	proven	Colors for color blindness	Red and green, or blue and orange.
+t3.diffs.commit	proven	Diff of one commit	The newest 100 commits of the branch, each opens its diff with subject, time and copyable id.
+t3.diffs.commit-links	proven	Links to local commits open the diff	A link to a commit of this repository opens in the diff tab; with mod it goes to the browser.
+t3.diffs.expand-context	proven	Show unchanged lines	Hidden lines between the hunks can be unfolded from the whole file.
+t3.diffs.file-tree	proven	Tree of changed files	A tree beside the diff jumps to a file and shows its status.
+t3.diffs.find	proven	Search in the diff	mod+f searches all loaded files, unfolds those with matches; Enter and Shift+Enter move.
+t3.diffs.fold	proven	Fold and unfold files	Each file folds; buttons fold or unfold all; the start state is a setting (folded).
+t3.diffs.hide-tests	proven	Hide test files	A switch leaves out test files in diffs and pull requests.
+t3.diffs.highlight	proven	Syntax colors in diffs	Lines have the colors of their language.
+t3.diffs.large	proven	Large diffs load in parts	First the tracked files, then the untracked ones; patches of up to 32 files at a time while scrolling; too large files load on request.
+t3.diffs.layout	proven	Stacked or side by side	Switch in the toolbar, remembered as a setting.
+t3.diffs.open-file	proven	Open a file from the diff	The header of a file opens it in the files tab or an editor, copies its path, and has a menu to reveal it.
 t3.diffs.proactive	open	Open changes by itself after a turn	Setting: when a turn ends the panel opens at new subagents or a new pull request, else at the changes when at least 3 files or 50 lines changed. What a person opened or closed wins.
-t3.diffs.thread	open	Diff of the whole thread	Everything from the start of a thread up to a turn.
-t3.diffs.toggle-shortcut	open	Shortcut for the diff	mod+d opens and closes the diff tab.
+t3.diffs.thread	proven	Diff of the whole thread	Everything from the start of a thread up to a turn.
+t3.diffs.toggle-shortcut	proven	Shortcut for the diff	mod+d opens and closes the diff tab.
 t3.diffs.tool-call-diff	open	Diff of a single edit	An edit of the model shows its patch in the conversation.
-t3.diffs.turn	open	Diff of one turn	Only what one turn changed, committed or resolved; files that came by pull, merge or rebase are left out. Turns are chosen from a list, 'Latest turn' first.
-t3.diffs.uncommitted	open	Diff of uncommitted changes	Everything in the working tree that is not committed, new files included, with files, lines and patches.
-t3.diffs.whitespace	open	Hide whitespace changes	Switch in the diff and default in Settings (on).
-t3.diffs.wrap	open	Wrap long lines	Switch in the diff; follows the setting for word wrap.
+t3.diffs.turn	proven	Diff of one turn	Only what one turn changed, committed or resolved; files that came by pull, merge or rebase are left out. Turns are chosen from a list, 'Latest turn' first.
+t3.diffs.uncommitted	proven	Diff of uncommitted changes	Everything in the working tree that is not committed, new files included, with files, lines and patches.
+t3.diffs.whitespace	proven	Hide whitespace changes	Switch in the diff and default in Settings (on).
+t3.diffs.wrap	proven	Wrap long lines	Switch in the diff; follows the setting for word wrap.
 t3.environments.add	open	Add a machine	Add environment takes an address and a code, or a full pairing link that fills both.
 t3.environments.add-command	open	Command that installs a machine	T3 prints one command (curl | sh, then t3 up or t3 connect --for <email>) that installs, starts the background service and connects.
 t3.environments.add-ssh	open	Add a machine over SSH	Remote link or SSH: choose a host from the SSH config or type user@host and port. T3 downloads its runtime to ~/.t3/runtime, starts or reuses a server, forwards the port and reconnects. Linux and Apple Silicon macOS.
@@ -1707,7 +1707,7 @@ t3.threads.rewind.continue-after-restart	proven	Resume turns after a server rest
 t3.threads.rewind.edit-from-here	open	Edit an earlier message and continue there	"Edit from here" under a message of the person. The dialog "Edit from here?" offers "Revert and keep changes", "Revert files too" and Cancel. The chat goes back to before this message, later turns disappear and the model forgets them; the prompt and its attachments return to the composer. Refused while a turn runs, when the provider cannot roll back, or when the machine is offline
 t3.threads.rewind.files	open	Put the files back too	"Revert files too" restores the whole worktree to the snapshot at that message, also undoing own edits of the person. Only for a thread in its own worktree; refused with "File restore requires an isolated worktree…" when another thread, side chat or live subagent uses it. Every folder is snapshotted first, so a failure puts all back. A worktree that clean-up removed is made again. A held Git index lock gets its own message
 t3.threads.rewind.repositories	open	Rewind several repositories together	In a project with several repositories the button reads "Revert repositories too" and restores each one that has a snapshot, all or none. Repositories without a snapshot are reported by name
-t3.threads.rewind.retry	open	Try an interrupted or failed run again	The row "Run interrupted" has Retry; a failed preparation of a worktree can be retried without writing the message again
+t3.threads.rewind.retry	proven	Try an interrupted or failed run again	The row "Run interrupted" has Retry; a failed preparation of a worktree can be retried without writing the message again
 t3.threads.search.agent-tool	open	Agent searches threads	t3_thread_search: title, branch, pull request, project, then messages, in its project or all
 t3.threads.search.in-thread	open	Find in the open thread	Ctrl/Cmd+F opens a bar with count, next and previous over the whole thread, also turns that are not loaded and folded text; hidden tool messages show meanwhile
 t3.threads.search.messages	open	Search inside messages	Messages of people and models, at least 2 letters, whole words before beginnings before parts, nearness counts, accents do not matter, up to 50 threads with a cut-out of 240 characters; "exact phrase" in quotes; opening leads to the message with find open

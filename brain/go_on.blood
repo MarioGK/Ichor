@@ -64,7 +64,7 @@ pub fn World.note_cut(mut w: World, turn: str) needs { Change } {
         return
     }
     w.set_pref(.Thread(t.id.clone()), "go-on.times", "${times + 1}")
-    w.set_pref(.Thread(t.id.clone()), "go-on.at", "${now() + GO_ON_AFTER}")
+    w.set_pref(.Thread(t.id.clone()), "go-on.at", "${now() + GO_ON_AFTER} ${t.id}")
 }
 
 /// A turn that reached its end begins the count again.
@@ -76,8 +76,12 @@ pub fn World.note_whole(mut w: World, thread: str) needs { store.Db } {
 pub fn World.tick_go_on(mut w: World) needs { Change } {
     let ready: Vec<str> = []
     let at = now()
-    w.prefs.rows.for_each({ id, p =>
-        if id.starts_with("thread:") { for v in p.values { if v.name == "go-on.at" && (std.num.parse_u64(v.value) ?? 0) <= at { ready.push(id[7..id.len()].clone()) } } }
+    w.prefs.rows.for_each({ _, p =>
+        // The value names the thread too, so that nothing here depends on how choices are kept.
+        for v in p.values { if v.name == "go-on.at" {
+            let two = v.value.split(" ")
+            if two.len() == 2 { if (std.num.parse_u64(two[0]) ?? 0) <= at { ready.push(two[1].clone()) } }
+        } }
     })
     for id in ready {
         let .Some(t) = w.threads.rows.get_cloned(id) else {

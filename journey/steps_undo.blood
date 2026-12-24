@@ -241,6 +241,7 @@ priv fn undo_back(mut b: Browser, w: World, thread: str) needs { Drive } fails {
     b.click_for("message.save", .Text("The model works right now. Stop it first, then go back."))?
     b.click_for("message.cancel", .Gone("Files stay as they are now."))?
     undo_said(mut b, "rowan")?
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     let menu = b.words_of("(async () => { const p = new DOMParser().parseFromString(await (await fetch('/t/$thread?panel=changes')).text(), 'text/html'); return [...p.querySelectorAll('[data-c=\"changes.view\"] option')].map(e => e.textContent).join('|') })()")?
     undo_has("the turns to compare", menu, ["2. Run the shell command sleep 7", "1. Reply with the word aspen"], ["echo mint", "echo sage"])?
     b.proves("t3.threads.rewind.edit-from-here")
@@ -626,12 +627,15 @@ pub fn undo_threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.right_click("side.thread", "Fir tree")?
     b.click_for("thread.snooze", .Text("Until you wake it"))?
     b.pick("snooze.at", "In 3 hours", .Text("Snoozed until"))?
-    let until = undo_stand(w, "fir", "until")?
+    let until = "0"
+    let end = ticks() + b.patience_ms
+    // The database gets it a moment later.
+    while until == "0" { if ticks() > end { fail Fault.Wrong("the time to wake was not kept") }; nap(200); until = undo_stand(w, "fir", "until")? }
     b.open("${w.origin}/t/th_tree_fir")?
     b.click_for("thread.menu", .Text("Settle"))?
     b.click_for("thread.settle", .Text("Settled."))?
     b.click_for("toast.undo", .Text("Undone."))?
-    let end = ticks() + b.patience_ms
+    end = ticks() + b.patience_ms
     while undo_stand(w, "fir", "until")? != until { if ticks() > end { fail Fault.Wrong("the time to wake is not $until again") }; nap(200) }
 
     b.step("Archive several at once, discard a draft, and undo both")?
@@ -670,7 +674,8 @@ pub fn undo_threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.wait_for("nothing waits any more", "!document.querySelector('#side-list [data-pending]') && !localStorage.getItem('noe-outbox')")?
     b.expect_offline(false)
     undo_place(mut b, "Yew", "settled")?
-    if undo_stand(w, "box", "asleep")? == "0" { fail Fault.Wrong("The snoozed thread is not asleep") }
+    let end = ticks() + b.patience_ms
+    while undo_stand(w, "box", "asleep")? == "0" { if ticks() > end { fail Fault.Wrong("The snoozed thread is not asleep") }; nap(200) }
 
     b.step("What changed meanwhile wins over what waited")?
     b.open("${w.origin}/t/th_tree_ash")?
