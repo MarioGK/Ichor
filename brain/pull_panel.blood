@@ -121,7 +121,7 @@ priv fn World.link_row(w: World, mut h: http.HtmlBuf, thread: str, l: PullLink, 
     if l.watch.on { kit.elem(mut h, "span", [], "watched") }
     kit.end(mut h)
     if !l.stack_auto.is_empty() { kit.say(mut h, "small", "This and all below merge by themselves.${if l.stack_waits.is_empty() { "" } else { " Waiting: ${l.stack_waits}." }}") }
-    if seen is .Some(s) { if s.heard > 1 && s.error.is_empty() { w.link_facts(mut h, thread, word, s) } else if !s.error.is_empty() { kit.say(mut h, "wrong small", s.error) } }
+    if seen is .Some(s) { if s.heard > 1 && s.error.is_empty() { w.prs_facts(mut h, thread, word, s) } else if !s.error.is_empty() { kit.say(mut h, "wrong small", s.error) } }
     let others = w.threads_of_pull(l.workspace, l.at).filter { t => t.id != thread }
     if !others.is_empty() {
         kit.div(mut h, "prs-about small")
@@ -140,7 +140,7 @@ priv fn World.link_row(w: World, mut h: http.HtmlBuf, thread: str, l: PullLink, 
 }
 
 /// Checks with their words, how far it is behind, the queue and the stack.
-priv fn World.link_facts(w: World, mut h: http.HtmlBuf, thread: str, word: str, s: PullSeen) {
+pub fn World.prs_facts(w: World, mut h: http.HtmlBuf, thread: str, word: str, s: PullSeen) {
     if s.pull.state != .Open { return }
     let m = s.merging.clone()
     let facts: Vec<str> = []
@@ -203,19 +203,21 @@ pub fn World.prs_menu(w: World, q: Req) -> Option<http.SafeHtml> {
     let thread = q.at(2)
     let word = q.at(3)
     let at = read_link_path(from_topic(word))?
-    let l = w.link_of(thread, at)?
+    // On the page of a pull request there is no thread.
+    let alone = thread == NO_THREAD
+    let l = if alone { link_of_pull(q.workspace, w.pull_known(q.workspace, at)?) } else { w.link_of(thread, at)? }
     let kind = w.forge_kind_at(l.workspace, at.host) ?? ForgeKind.GitHub
     let can = merge_traits(kind)
     let base = "/prs/$thread/do/$word"
     let list: Vec<kit.Choice> = []
     let s = w.pull_seen(l.workspace, at) ?? PullSeen { at: at.clone(), workspace: l.workspace.clone() }
     if l.state == .Open {
-        let usual = w.merge_choice(thread, s.pull)
+        let usual = w.merge_choice(l.workspace, w.project_for_pull(thread, l.workspace, at), s.pull)
         for how in s.pull.merges { list.push(kit.Choice { control: "prs.merge-$how", label: merge_label(how), sign: "check", note: if how == usual { "usual" } else { "" }, off: if l.draft { "It is a draft." } else if l.fit == .Conflicts { "It has conflicts." } else { "" }, act: .Sure { url: "$base/merge?how=$how", question: "${merge_label(how)} #${at.number} into ${l.base}?" } }) }
         if can.auto { list.push(if s.merging.auto { kit.Choice { control: "prs.auto-off", label: "Do not merge by itself", sign: "x", act: .Post("$base/auto-off") } } else { kit.Choice { control: "prs.auto-on", label: "Merge when the checks pass", sign: "clock", act: .Post("$base/auto-on") } }) }
         if s.stack.len() > 1 {
             list.push(kit.Choice { control: "prs.merge-stack", label: "Merge this and all below", sign: "check", act: .Sure { url: "$base/merge-stack", question: "Merge #${at.number} and every open one below it?" }, apart: true })
-            list.push(if l.stack_auto.is_empty() { kit.Choice { control: "prs.auto-stack", label: "Merge the stack when all is ready", sign: "clock", act: .Post("$base/auto-stack") } } else { kit.Choice { control: "prs.auto-stack-off", label: "Do not merge the stack by itself", sign: "x", act: .Post("$base/auto-stack-off") } })
+            if !alone { list.push(if l.stack_auto.is_empty() { kit.Choice { control: "prs.auto-stack", label: "Merge the stack when all is ready", sign: "clock", act: .Post("$base/auto-stack") } } else { kit.Choice { control: "prs.auto-stack-off", label: "Do not merge the stack by itself", sign: "x", act: .Post("$base/auto-stack-off") } }) }
             list.push(kit.Choice { control: "prs.rebase-stack", label: "Rebase the stack", sign: "reload", act: .Sure { url: "$base/rebase-stack", question: "Rebase every branch of this stack? That rewrites them at the forge." } })
         }
         if can.queue && s.merging.queue.position > 0 { list.push(kit.Choice { control: "prs.leave-queue", label: "Take out of the merge queue", sign: "x", act: .Post("$base/leave-queue") }) }
@@ -226,8 +228,8 @@ pub fn World.prs_menu(w: World, q: Req) -> Option<http.SafeHtml> {
         }
         if can.approve && !s.merging.waiting.is_empty() { list.push(kit.Choice { control: "prs.approve", label: "Let ${s.merging.waiting.len()} workflows run", sign: "check", act: .Sure { url: "$base/approve", question: "Let the workflows of this fork run? They can read what the repository gives to workflows." } }) }
         if s.checks.any({ c => c.failed() }) {
-            list.push(kit.Choice { control: "prs.fix-here", label: "Fix failing checks", sign: "edit", act: .Post("/prs/$thread/fix/$word"), apart: true })
-            list.push(kit.Choice { control: "prs.fix-new", label: "Fix failing checks in a new thread", sign: "plus/blue", act: .Post("/prs/$thread/fix-new/$word") })
+            if !alone { list.push(kit.Choice { control: "prs.fix-here", label: "Fix failing checks", sign: "edit", act: .Post("/prs/$thread/fix/$word"), apart: true })
+            list.push(kit.Choice { control: "prs.fix-new", label: "Fix failing checks in a new thread", sign: "plus/blue", act: .Post("/prs/$thread/fix-new/$word") }) }
             if can.logs { list.push(kit.Choice { control: "prs.rerun", label: "Run failed checks again", sign: "reload", act: .Post("$base/rerun") }) }
         }
         list.push(if l.draft { kit.Choice { control: "prs.to-ready", label: "Ready for review", sign: "check", act: .Post("$base/ready"), apart: true } } else { kit.Choice { control: "prs.to-draft", label: "Make it a draft", sign: "edit", act: .Post("$base/draft"), apart: true } })
@@ -242,16 +244,16 @@ pub fn World.prs_menu(w: World, q: Req) -> Option<http.SafeHtml> {
         if can.delete { list.push(kit.Choice { control: "prs.delete-branch", label: "Delete the branch ${l.head}", sign: "trash", act: .Sure { url: "$base/delete-branch", question: "Delete the branch ${l.head} at ${at.host}?" }, bad: true }) }
     }
     list.push(kit.Choice { control: "pull.copy-number", label: "Copy its number", sign: "files", act: .Here("navigator.clipboard.writeText('#${at.number}')"), apart: true })
-    list.push(kit.Choice { control: "prs.unlink", label: "Take the link away", sign: "x", act: .Post("/prs/$thread/drop/$word") })
+    if !alone { list.push(kit.Choice { control: "prs.unlink", label: "Take the link away", sign: "x", act: .Post("/prs/$thread/drop/$word") }) }
     .Some(kit.choices("${at.repo} #${at.number}", "", list, []))
 }
 
 pub fn merge_label(how: str) -> str { match how { "squash" => "Squash and merge", "rebase" => "Rebase and merge", "fast-forward" => "Fast-forward", _ => "Merge with a commit" } }
 
 /// The way that was used last in this repository, then the one of the project or workspace, then the first that is allowed.
-pub fn World.merge_choice(w: World, thread: str, x: Pull) -> str {
-    let last = w.pref(.Workspace(w.workspace_of_thread(thread) ?? ""), "pulls.merge.${x.host}/${x.repo}")
-    let chosen = match w.threads.rows.get_cloned(thread) { .Some(t) => w.usual_merge(t), .None => "" }
+pub fn World.merge_choice(w: World, workspace: str, project: str, x: Pull) -> str {
+    let last = w.pref(.Workspace(workspace.clone()), "pulls.merge.${x.host}/${x.repo}")
+    let chosen = w.pref_first([Whose.Project(project.clone()), Whose.Workspace(workspace.clone())], "pulls.merge", "")
     for how in [last, chosen] { if !how.is_empty() && (x.merges.is_empty() || x.merges.contains(how)) { return how.clone() } }
     x.merges.get_cloned(0) ?? "merge"
 }
@@ -269,6 +271,14 @@ priv fn read_link_path(path: str) -> Option<PullRef> {
 
 pub fn World.prs_act(mut w: World, q: Req) -> Reply needs { Change } {
     let id = q.at(1)
+    if id == NO_THREAD {
+        let .Some(at) = read_link_path(from_topic(q.at(3))) else { return .Missing }
+        let .Some(x) = w.pull_known(q.workspace, at) else { return .Say("Load the pull request first.") }
+        if q.at(2) != "do" { return .Missing }
+        // What it needs to know of a thread is only where it belongs.
+        let place = Thread { id: "", workspace: q.workspace.clone(), project: w.project_for_pull("", q.workspace, at) }
+        return w.prs_do(q, place, link_of_pull(q.workspace, x), "pull-merging")
+    }
     let .Some(t) = w.threads.rows.get_cloned(id) else { return .Missing }
     let form = "$PRS_FORM$id"
     match q.at(2) {
@@ -336,8 +346,10 @@ priv fn World.prs_do(mut w: World, q: Req, t: Thread, l: PullLink, form: str) ->
     let x = match seen { .Some(s) => s.pull.clone(), .None => Pull {} }
     let what = q.at(4)
     let clean = w.drops_credits(t.workspace, t.project)
-    let how = if q.asked("how").is_empty() { w.merge_choice(t.id, x) } else { q.asked("how") }
-    let wish = MergeWish { how: how.clone(), sha: x.head_sha.clone() }
+    let how = if q.asked("how").is_empty() { w.merge_choice(l.workspace, t.project, x) } else { q.asked("how") }
+    // On its page the commit that the reader sees counts, and not a newer one that Noe has heard of.
+    let read = match seen { .Some(s) => if t.id.is_empty() && !s.shown.is_empty() { s.shown.clone() } else { x.head_sha.clone() }, .None => "" }
+    let wish = MergeWish { how: how.clone(), sha: read }
     if (what.starts_with("merge") || what == "auto-on") && wish.sha.is_empty() { return .Say("The pull request is not read yet. Try again in a moment.") }
     if what.starts_with("auto-stack") {
         w.auto_stack(l.id, if what == "auto-stack" { how } else { "" })
@@ -366,7 +378,7 @@ priv fn World.prs_do(mut w: World, q: Req, t: Thread, l: PullLink, form: str) ->
     }
     if what == "merge" { w.set_pref(.Workspace(l.workspace.clone()), "pulls.merge.${l.at.host}/${l.at.repo}", how) }
     let _ = w.forge_want(ForgeJob { workspace: l.workspace.clone(), user: q.user.clone(), form: form.clone(), work: .Act { at: l.at.clone(), act } })
-    w.touch("prs:${t.id}")
+    if !t.id.is_empty() { w.touch("prs:${t.id}") }
     .Done
 }
 

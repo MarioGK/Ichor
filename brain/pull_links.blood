@@ -104,7 +104,7 @@ priv fn World.touch_links(mut w: World, thread: str) {
     w.touch("side")
 }
 
-priv fn fill_link(mut l: PullLink, x: Pull) {
+pub fn fill_link(mut l: PullLink, x: Pull) {
     l.title = x.title.clone()
     l.state = x.state
     l.draft = x.draft

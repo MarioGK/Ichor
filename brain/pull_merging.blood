@@ -1,0 +1,50 @@
+/// Merging on the page of a pull request: what stands in the way, the button that helps most, the menu with the rest, its
+/// stack, and the threads that have it. The tab of a thread uses the same menu and the same actions, see `pull_panel.blood`.
+/// Here the word `-` stands in the address where the tab has its thread.
+namespace brain
+
+pub const NO_THREAD: str = "-"
+
+/// What is known about a pull request, in the form that the menu and the actions of the tab need.
+pub fn link_of_pull(workspace: str, x: Pull) -> PullLink {
+    let l = PullLink { id: "", workspace: workspace.clone(), at: x.at() }
+    fill_link(mut l, x)
+    l.heard = 1
+    l
+}
+
+/// Below the title of the page.
+pub fn World.pull_merge_box(w: World, mut h: http.HtmlBuf, l: PullLook, s: PullSeen) {
+    let x = s.pull.clone()
+    let word = l.word()
+    let threads = w.threads_of_pull(l.workspace, l.at)
+    let may = x.rights.merge || x.rights.edit
+    if threads.is_empty() && s.stack.len() < 2 && !may && s.merging.behind == 0 { return }
+    kit.div(mut h, "pr-merging")
+    kit.div(mut h, "line")
+    if may {
+        if x.state == .Open {
+            let how = w.merge_choice(l.workspace, w.project_for_pull("", l.workspace, l.at), x)
+            let why = if x.draft { "It is a draft" } else if x.fit == .Conflicts { "It conflicts with ${x.base}" } else if x.checks == .Failing { "Checks have failed" } else if x.checks == .Pending { "Checks still run" } else if x.decision == .Changes { "Somebody asked for changes" } else if x.decision == .Required { "It waits for a review" } else { "" }
+            if x.rights.merge && !x.draft && x.fit != .Conflicts { kit.button(mut h, "pull.merge", merge_label(how), "merged/violet", .Plain, .Sure { url: "/prs/$NO_THREAD/do/$word/merge?how=$how", question: "${merge_label(how)} #${x.number} into ${x.base}?${if why.is_empty() { "" } else { " $why." }}" }) }
+            if !why.is_empty() { kit.elem(mut h, "span", [("class", "muted small")], why) }
+        }
+        kit.elem(mut h, "span", [("class", "grow")], "")
+        kit.button(mut h, "pull.merging", "Merging, branch and state", "more", .Icon, .Menu("/menu/prs/$NO_THREAD/$word"))
+    }
+    kit.end(mut h)
+    w.prs_facts(mut h, "", word, s)
+    if !threads.is_empty() {
+        kit.div(mut h, "prs-about small")
+        kit.elem(mut h, "span", [("class", "muted")], if threads.len() == 1 { "Thread" } else { "Threads" })
+        for t in threads { kit.elem(mut h, "a", [("class", "name"), ("href", "/t/${t.id}"), ("data-c", "pull.thread")], t.title) }
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+}
+
+/// The project whose choices count: that of the thread, or else one with this repository.
+pub fn World.project_for_pull(w: World, thread: str, workspace: str, at: PullRef) -> str {
+    if w.threads.find(thread) is .Some(t) { if !t.project.is_empty() { return t.project.clone() } }
+    match w.project_of_pull(workspace, at) { .Some(p) => p.id.clone(), .None => "" }
+}

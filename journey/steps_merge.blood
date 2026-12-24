@@ -321,11 +321,35 @@ priv fn merge_stack_steps(mut b: Browser, w: World, fj: ForgeServer, g: MergeGro
     b.wait_for("the layers of the middle one", "(d => { d.open = true; return [...d.querySelectorAll('[data-layer]')].map(e => e.dataset.layer).join() === '$top,$middle,$low' })(document.querySelector('${merge_row(fj, middle)} .prs-stack'))")?
     b.look("prs-stack")?
     b.proves("t3.pr-stacks.tree-in-list")
+
+    b.step("The page of a pull request shows its stack and its threads, and a click goes to a layer")?
+    let page = "${w.origin}/pulls/127.0.0.1:${fj.port}/bob/garden"
+    b.open("$page/$middle")?
+    b.see("Layer 2 of 3 in a stack", ".pr-merging")?
+    b.wait_for("the thread is named", "document.querySelector('.pr-merging [data-c=\"pull.thread\"]')?.getAttribute('href') === '/t/${g.thread}'")?
+    b.look("pull-merging")?
+    b.click_for("prs.stack", .Text("2. Build the wall"))?
+    b.wait_for("each layer has its state", "[...document.querySelectorAll('.pr-merging [data-layer]')].map(e => e.dataset.layer + (e.innerText.includes('open') ? '' : '?')).join() === '$top,$middle,$low'")?
+    b.pick("prs.layer", "Build the stone", .Page("/garden/$low"))?
+    b.see("Layer 1 of 3 in a stack", ".pr-merging")?
+    b.proves("t3.pr-stacks.show")
+    b.click_for("pull.thread", .Page("/t/${g.thread}"))?
+    b.proves("t3.pr-links.linked-threads")
+    merge_linked(mut b, w, g)?
     merge_menu(mut b, "#$middle")?
     b.click_and_answer("prs.merge-stack", true, .Text("Merged #$low, #$middle into main"))?
     for n in [low, middle] { fj.wait_for("bob", "/repos/bob/garden/pulls/$n", "\"merged\":true")? }
     if fj.says("bob", "/repos/bob/garden/pulls/$top")?.contains("\"merged\":true") { fail Fault.Wrong("the layer above was merged too") }
     if !fj.says("bob", "/repos/bob/garden/contents?ref=main")?.contains("wall.txt") { fail Fault.Wrong("the wall is not in main") }
+    b.proves("t3.pr-stacks.merge")
+
+    b.step("Merge on the page of a pull request. The first click only asks")?
+    fj.wait_for("bob", "/repos/bob/garden/pulls/$top", "\"mergeable\":true")?
+    b.open("$page/$top")?
+    b.click_and_answer("pull.merge", false, .Any)?
+    if fj.says("bob", "/repos/bob/garden/pulls/$top")?.contains("\"merged\":true") { fail Fault.Wrong("it was merged although the answer was no") }
+    b.click_and_answer("pull.merge", true, .Gone("Checks still run"))?
+    fj.wait_for("bob", "/repos/bob/garden/pulls/$top", "\"merged\":true")?
 
     b.step("Take a link away")?
     b.click_for("prs.menu", .Text("Take the link away"))?

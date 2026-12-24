@@ -168,6 +168,7 @@ priv fn World.draw_pull_head(w: World, l: PullLook) -> http.SafeHtml needs { std
     }
     if x.fit == .Conflicts { kit.badge(mut h, .Bad, "Conflicts with ${x.base}") }
     kit.end(mut h)
+    w.pull_merge_box(mut h, l, s)
     kit.close(mut h, "header")
     h.finish()
 }
