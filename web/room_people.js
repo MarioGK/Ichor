@@ -107,11 +107,16 @@
   document.addEventListener('toggle', async e => {
     if (e.target.id !== 'room-set' || e.newState !== 'open') return
     const list = document.getElementById('room-manage')
-    if (!list || list.dataset.members === document.getElementById('room-here')?.dataset.members) return
+    if (!list || list.inert || list.dataset.members === document.getElementById('room-here')?.dataset.members) return
+    // A late roster response must not replace a newly created invitation.
+    list.inert = true
+    list.setAttribute('aria-busy', 'true')
     try {
       const response = await post(room(), 'members', {})
-      if (response.ok) list.outerHTML = await response.text()
+      if (!response.ok) throw Error()
+      list.outerHTML = await response.text()
     } catch { banner('Could not refresh the people in this room.') }
+    finally { list.inert = false; list.removeAttribute('aria-busy') }
   }, true)
   addEventListener('pagehide', () => pulse(true))
   addEventListener('ichor-sent', quiet)

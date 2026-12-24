@@ -170,7 +170,7 @@ priv fn rooms_find(mut b: Browser, w: World, room: str) needs { Drive } fails { 
 
 priv fn rooms_guest(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("A thread of an agent, without a bot")?
-    let _ = b.start_thread(w, "-", "The code word is Walnut. Answer with only: noted", "claude/$model")?
+    let _ = b.start_thread(w, "-", "The code word is Walnut. Answer with only: noted", "claude/$model", ["--workspace", "Pong"])?
     rooms_later(mut b, "the agent answers", "[...document.querySelectorAll('.turn > .it .md')].some(e => e.innerText.toLowerCase().includes('noted'))")?
     b.gone("Stop", "#head")?
 

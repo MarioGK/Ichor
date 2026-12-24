@@ -38,8 +38,8 @@ ichor.quest.details	proven	Inspect work	Open the task checks, changes and read-o
 ichor.quest.bots	proven	Workspace conversations	Gods exchange questions and work across workspaces with an expandable line in both chats and requester attribution.
 ichor.quest.loop	proven	Bound conversations	Gods stop and report after a few exchanges without a result.
 ichor.quest.room	proven	Room request	A room request keeps its author and appears in both chats without giving guests approval rights.
-ichor.room.link	open	Join by link	A single-use invitation signs a second person into a real room without replacing the owner.
-ichor.room.email	open	Join by email	An invitation grants access only to the addressed verified account. The recipient can chat without workspace access.
+ichor.room.link	proven	Join by link	A single-use invitation signs a second person into a real room without replacing the owner.
+ichor.room.email	proven	Join by email	An invitation grants access only to the addressed verified account. The recipient can chat without workspace access.
 ichor.room.oauth	open	First email sign-in	A new participant signs in through TerraScale with the invited email and joins the room.
 ichor.room.attachments	proven	Shared composer	An invited person attaches an image and a file, the other browser sees the files and the sender can open both in the room.
 ichor.room.media	proven	Sound and film	A room participant can send audio and video and play both inline.
