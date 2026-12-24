@@ -98,7 +98,7 @@ pub fn commands() -> Vec<Command> {
         Command { id: "thread.restart", group: "Threads", name: "Restart the agent", act: "click:thread.restart", words: "session program reload tools login", sign: "reload/slate" },
         Command { id: "thread.fresh", group: "Threads", name: "Start with a fresh memory", act: "click:thread.fresh", words: "restart session clear context", sign: "undo/slate" },
         Command { id: "thread.compact", group: "Threads", name: "Shorten the memory", act: "click:thread.compact", words: "compact summarize context tokens", sign: "brain/pink" },
-        Command { id: "thread.move", group: "Threads", name: "Move to another server", act: "click:thread.move", words: "handoff machine", sign: "server/sky" },
+        Command { id: "thread.move", group: "Threads", name: "Go on on another server", act: "click:thread.move", words: "handoff machine", sign: "server/sky" },
         Command { id: "thread.archive", group: "Threads", name: "Archive", act: "run:archiveThread", sign: "archive/slate" },
         Command { id: "thread.delete", group: "Threads", name: "Delete", act: "run:deleteThread", words: "remove", sign: "trash/slate" },
         Command { id: "thread.popout", group: "Threads", name: "Open in its own window", act: "click:thread.popout or run:popout", words: "pop out", sign: "out/slate" },

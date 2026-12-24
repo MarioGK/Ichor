@@ -137,6 +137,7 @@ priv fn noes_agents(mut b: Browser, w: World, other: World) needs { Drive } fail
     let mine = b.where()?
 
     b.step("Its thread over there opens in the panel, live and read only, and one click leads there")?
+    open_work(mut b)?
     b.click_for("linked.open", .Page("panel=linked"))?
     b.see("beacon", "#linked .it")?
     b.see("read only", "#linked")?
@@ -153,6 +154,7 @@ priv fn noes_agents(mut b: Browser, w: World, other: World) needs { Drive } fail
     b.fill("composer.text", "Reply only with the word harbor.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.open(mine)?
+    open_work(mut b)?
     b.click_for("linked.open", .Page("panel=linked"))?
     b.see("harbor", "#linked .it")?
     b.proves("t3.links.link-read-thread")

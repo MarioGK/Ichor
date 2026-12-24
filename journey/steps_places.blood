@@ -35,8 +35,8 @@ pub fn places_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
 priv fn places_home(mut b: Browser, w: World, south: str) needs { Drive } fails { Fault } {
     b.step("Cards of the projects, and the missions that go on")?
     b.open(w.origin)?
-    b.see("South pier", "home.project")?
-    b.wait_for("two cards with repository, state and time", "(a => a.length === 2 && a.every(e => /harbor\\/(North|South)-pier/.test(e.innerText) && e.innerText.includes('Idle') && e.innerText.includes('No thread runs') && /now|ago|s$|m$/.test(e.innerText.trim())))([...document.querySelectorAll('[data-c=\"home.project\"]')])")?
+    b.see("South pier", "overview.project")?
+    b.wait_for("two cards with repository, state and time", "(a => a.length === 2 && a.every(e => /harbor\\/(North|South)-pier/.test(e.innerText) && e.innerText.includes('Idle') && e.innerText.includes('No thread runs') && /now|ago|s$|m$/.test(e.innerText.trim())))([...document.querySelectorAll('[data-c=\"overview.project\"]')])")?
     open_missions(mut b)?
     b.fill("missions.goal", "Light both piers")?
     b.click_for("missions.start", .Page("/m/mi_"))?
@@ -45,13 +45,13 @@ priv fn places_home(mut b: Browser, w: World, south: str) needs { Drive } fails 
     b.look("places-home")?
     // Something happens in a project while the page is open.
     b.wait_for("a thread in the south", "fetch('/t', { method: 'POST', body: new URLSearchParams({ text: 'Count the lamps', project: '${south[3..].clone()}' }) }).then(r => r.text()).then(() => true)")?
-    b.wait_for("the card says it, and comes first", "document.querySelector('[data-c=\"home.project\"]').innerText.includes('South pier') && document.querySelector('[data-c=\"home.project\"]').innerText.includes('Waiting for a server')")?
+    b.wait_for("the card says it, and comes first", "document.querySelector('[data-c=\"overview.project\"]').innerText.includes('South pier') && document.querySelector('[data-c=\"overview.project\"]').innerText.includes('Waiting for a server')")?
     b.click_for("home.mission", .Page("/m/mi_"))?
     b.click_for("mission.menu", .Text("Give up"))?
     b.click_and_answer("mission.stop", true, .Text("Given up"))?
     b.open(w.origin)?
     b.gone("Light both piers", "#overview")?
-    b.pick("home.project", "South pier", .Page(south.clone()))?
+    b.pick("overview.project", "South pier", .Page(south.clone()))?
     b.proves("old.nav.home-overview")
 
     b.step("The showcase has a sample of everything that a thread can show")?
@@ -164,14 +164,17 @@ priv fn places_keys(mut b: Browser, w: World, south: str) needs { Drive } fails 
     b.wait_for("settings", "document.querySelector('[data-c=\"palette.search\"]').value === ':'")?
     b.press("Escape")?
     let title = "document.querySelector('.bar .title').textContent"
+    // In the order of the menu, where the project with the last work is on top.
+    let second = "document.querySelectorAll('#side a[href^=\"/p/pr_\"]')[1].getAttribute('href')"
+    let first = "document.querySelector('#side a[href^=\"/p/pr_\"]').getAttribute('href')"
     b.press("Alt+2")?
-    b.wait_for("the second project", "$title === 'South pier'")?
+    b.wait_for("the second project", "location.pathname === $second && ['North pier', 'South pier'].includes($title)")?
     unfocus(mut b)?
     b.press("Alt+ArrowUp")?
-    b.wait_for("the project before", "$title === 'North pier'")?
+    b.wait_for("the project before", "location.pathname === $first")?
     unfocus(mut b)?
     b.press("Alt+ArrowDown")?
-    b.wait_for("the next project", "$title === 'South pier'")?
+    b.wait_for("the next project", "location.pathname === $second")?
     b.press("Alt+Shift+1")?
     b.wait_for("the first thread", "location.pathname === document.querySelector('#side a[href^=\"/t/th_\"]').getAttribute('href')")?
     b.press("Alt+j")?

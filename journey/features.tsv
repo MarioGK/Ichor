@@ -896,7 +896,7 @@ t3.issues.state	open	Move an issue to another state	The states of the tracker it
 t3.issues.tools	open	Agents work with issues	list_issues, read_issue, create_issue, comment_on_issue, set_issue_state, link_issue, unlink_issue, list_thread_issues; by address or key.
 t3.keys.change	proven	Change, add and remove shortcuts	Press the wanted keys to set them, several bindings per command, Unassign, Reset to default. Conflicts with other commands are named; the last matching rule wins.
 t3.keys.cite	proven	Cite selection by key	chat.citeSelection, without a default.
-t3.keys.composer-pickers	open	Composer choices by key	Model mod+shift+m, host mod+shift+h, effort mod+shift+e and one step ctrl+shift+, and ., permissions mod+shift+a, workspace mod+shift+x, branch mod+shift+g, previous worktree mod+shift+l, dictation mod+shift+d.
+t3.keys.composer-pickers	proven	Composer choices by key	Model mod+shift+m, host mod+shift+h, effort mod+shift+e and one step ctrl+shift+, and ., permissions mod+shift+a, workspace mod+shift+x, branch mod+shift+g, previous worktree mod+shift+l, dictation mod+shift+d.
 t3.keys.composer-send	open	Ways of sending by key	sendAlternate mod+enter while a turn runs, sendBackground mod+alt+enter, sendAndNewThread, sendAndNextThread, steerQueuedMessage mod+shift+enter, editQueuedMessage alt+up, stash mod+s.
 t3.keys.conditions	proven	Conditions for shortcuts	A binding holds only when an expression is true: terminalFocus, terminalOpen, previewFocus, previewOpen, rightPanelOpen, modelPickerOpen, usagePageOpen, composerFocus, draftThreadRoute, turnRunning, composerEmpty, editableFocus, isMac, isWeb, isDesktop with !, &&, || and parentheses, by a visual editor or text.
 t3.keys.editor	open	Open in the favorite editor by key	editor.openFavorite mod+o.
@@ -915,10 +915,10 @@ t3.keys.panels-by-key	open	Diff, preview and terminal by key	diff.toggle mod+d, 
 t3.keys.pr-number	proven	Copy pull request number by key	pullRequest.copyNumber mod+shift+k.
 t3.keys.preview-keys	open	Drive the browser tab by key	preview.refresh mod+r, focusUrl mod+l, zoomIn, zoomOut, resetZoom, find mod+f.
 t3.keys.reopen	open	Reopen the last closed tab	view.reopenClosed, mod+shift+t: files, diffs, pull requests, browsers, devices in order.
-t3.keys.scripts	open	Shortcuts for project scripts	script.<id>.run starts a script of the project.
+t3.keys.scripts	proven	Shortcuts for project scripts	script.<id>.run starts a script of the project.
 t3.keys.sidebar-toggle	proven	Show and hide the sidebar	sidebar.toggle, mod+b, not with Ctrl+B in a terminal. State is remembered.
 t3.keys.terminal-keys	proven	Manage terminals by key	terminal.new mod+n, split mod+d, splitVertical mod+shift+d, close mod+w, previous and next, only with focus in a terminal.
-t3.keys.theme	open	Theme by key	theme.select mod+alt+a, appearance.cycle mod+alt+shift+a, themeEditor.toggle mod+alt+shift+t.
+t3.keys.theme	proven	Theme by key	theme.select mod+alt+a, appearance.cycle mod+alt+shift+a, themeEditor.toggle mod+alt+shift+t.
 t3.keys.thread-actions	open	Act on a thread by key	thread.stop Escape (only when nothing else needs it), settle mod+shift+s, pin mod+shift+p, toggleRead, regenerateTitle, copyReference mod+shift+c, popout.
 t3.keys.thread-jump	proven	Open threads 1 to 9 by key	thread.jump.1 to 9 with mod+1 to 9 (web only when unbound from isDesktop); holding the modifier shows the numbers on the rows, which stay in place until it is released.
 t3.keys.thread-next	proven	Next and previous thread by key	thread.next and previous, mod+shift+] and [, in the order of the list; ctrl+tab in the desktop app.
@@ -939,12 +939,12 @@ t3.licenses.page	proven	Open source licenses in the app	Searchable list by name,
 t3.licenses.privacy	proven	Privacy policy and terms	Links under About, Legal.
 t3.links.handoff-agent	open	Agent asks to move its thread	'Move this to my VPS': the agent can only ask, a card lets the person pick the machine; after the reply ends the thread moves and goes on. A message before that cancels.
 t3.links.handoff-machine	open	Move a thread to another machine	Continue on another machine moves an idle thread with conversation, unpushed commits, uncommitted edits and new files into a new worktree there; the old one becomes read-only with a link. Ignored files stay, 50 MB at most, refused when branches part or subagents run. Without a project the folder moves: 10,000 files, 50 MiB.
-t3.links.link	open	Link two installations	Link from machine A to B with address and code or, when an app has full access to both, without a code. Access level: Read only, Supervised, Auto-accept edits, Auto or Full. One way; 'Also link back' makes both. Ends after 30 days without use, can be renewed.
+t3.links.link	proven	Link two installations	Link from machine A to B with address and code or, when an app has full access to both, without a code. Access level: Read only, Supervised, Auto-accept edits, Auto or Full. One way; 'Also link back' makes both. Ends after 30 days without use, can be renewed.
 t3.links.link-agent-tools	open	Agents work on linked installations	Agents list links, launch, message, wait for, read and delegate threads on the linked machine through the same tools with environmentId. Never more rights than the link or their own mode; under Full access only threads they started.
-t3.links.link-forget	open	End a link	Forget ends the link and the session on the other side if it answers, otherwise says what to revoke there. The list shows reachable, not answering or expired.
+t3.links.link-forget	proven	End a link	Forget ends the link and the session on the other side if it answers, otherwise says what to revoke there. The list shows reachable, not answering or expired.
 t3.links.link-read-thread	open	Read a thread of a linked machine	A delegated thread opens in the right panel live and read-only. Connect to interact pairs in one click with a full-access link.
 t3.links.link-request	open	Agent asks for a link	An agent that needs an unlinked machine asks; a card in the thread lets the person choose the machine and access or decline.
-t3.links.link-several	open	Link many machines at once	Choose several machines, one access level and Also link back; results per machine, failed ones stay selected. Also from a file with t3 environment link --from.
+t3.links.link-several	proven	Link many machines at once	Choose several machines, one access level and Also link back; results per machine, failed ones stay selected. Also from a file with t3 environment link --from.
 t3.links.pull-request-routing	open	Share pull request access between machines	For each machine: off, Read PRs or Read and act, so a machine without credentials uses those of a trusted one.
 t3.markdown.alerts	open	Coloured notes in answers	> [!NOTE], TIP, IMPORTANT, WARNING and CAUTION show as boxes with icon and title.
 t3.markdown.artifact-template	open	Template cards of Codex	An artifact template of Codex shows as a card with name and kind; 'Use template' puts its skill into the composer.

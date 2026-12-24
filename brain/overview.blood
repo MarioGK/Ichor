@@ -31,7 +31,7 @@ pub fn World.draw_overview(w: World, workspace: str) -> http.SafeHtml needs { st
         for x in list {
             let s = x.1
             let (tone, word): (kit.Tone, str) = if s.asks > 0 { (.Ask, "Needs you") } else if s.working > 0 { (.Busy, "Working") } else if s.waiting > 0 { (.Wait, "Waiting for a server") } else if s.failed > 0 { (.Bad, "Failed") } else if s.news > 0 { (.Good, "New answer") } else { (.Idle, "Idle") }
-            kit.open(mut h, "a", [("class", "card overview-card"), ("href", "/p/${x.0.id}"), ("data-c", "home.project")])
+            kit.open(mut h, "a", [("class", "card overview-card"), ("href", "/p/${x.0.id}"), ("data-c", "overview.project")])
             kit.div(mut h, "line")
             w.draw_icon(mut h, x.0)
             kit.elem(mut h, "b", [("class", "grow name")], x.0.name)

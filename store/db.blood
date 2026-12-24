@@ -245,12 +245,24 @@ priv fn open_database(q: std.sync.Mutex<Queue>, config: Config, collections: Vec
     for n in (std.json.decode<NamedPage>(listed) ?? NamedPage {}).items { have.push(n.name.clone()) }
     for name in collections {
         if have.contains(name) { continue }
-        // The list can come from a copy that is a moment behind, so one that is there already is fine.
-        let _ = try { ask(q, config, .Post, "/collections", "{\"name\":\"$name\"}", "")? } catch {
-            DbError { status, message } => { if status != 409 { fail DbError { status, message } }; "" }
-        }
+        make_collection(q, config, name)?
     }
     while send_batch(q, config)? > 0 {}
+}
+
+/// The answers can come from copies that are a moment behind. So a collection that is there already is fine, and a new
+/// database that this copy does not know yet is asked for again.
+priv fn make_collection(q: std.sync.Mutex<Queue>, config: Config, name: str) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { DbError } {
+    for left in 0..100 {
+        let done = try { ask(q, config, .Post, "/collections", "{\"name\":\"$name\"}", "")? } catch {
+            DbError { status, message } => {
+                if status == 409 { return }
+                if left == 99 || status != 404 || !message.contains("database_not_found") { fail DbError { status, message } }
+                ""
+            }
+        }
+        if !done.is_empty() { return }
+    }
 }
 
 priv fn ask(q: std.sync.Mutex<Queue>, config: Config, method: http.Method, path: str, body: str, bookmark: str) -> str needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { DbError } {

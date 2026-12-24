@@ -59,7 +59,7 @@ priv const SAY_AND_RUN: str = "Write the sentence 'I look first.' Then run the s
 
 priv fn spoken_start(mut b: Browser, model: str, text: str) needs { Drive } fails { Fault } {
     b.click_for("side.new", .Text("What should happen?"))?
-    b.choose("composer.model", "claude/$model")?
+    tools_model(mut b, "claude/$model")?
     b.fill("composer.text", text)?
     b.click_for("composer.send", .Page("/t/th_"))?
 }
@@ -110,12 +110,12 @@ priv fn spoken_sending(mut b: Browser, w: World, model: str) needs { Drive } fai
 
     b.step("Start threads in the background, and go on to a new or the next one")?
     b.click_for("side.new", .Text("What should happen?"))?
-    b.choose("composer.model", "claude/$model")?
+    tools_model(mut b, "claude/$model")?
     b.fill("composer.text", "Reply only with the word one.")?
     b.press("Control+Alt+Enter")?
     b.see("Reply only with the word one", "side.thread")?
     b.wait_for("the field is empty and the page stays", "location.pathname === '/' && document.querySelector('#composer [name=text]').value === ''")?
-    b.choose("composer.model", "claude/$model")?
+    tools_model(mut b, "claude/$model")?
     b.fill("composer.text", "Reply only with the word two.")?
     b.press("Control+Enter")?
     b.see("Reply only with the word two", "side.thread")?

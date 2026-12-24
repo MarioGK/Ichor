@@ -123,7 +123,7 @@ priv fn acts_choices(mut b: Browser, w: World, project: str) needs { Drive } fai
     b.press("Control+Shift+l")?
     b.wait_for("the worktree of the last thread is chosen", "document.querySelector('[data-c=\"composer.existing-worktree\"]').value === '$first'")?
     let effort = "document.querySelector('#composer [name=effort]')"
-    b.choose("composer.model", "claude/haiku")?
+    tools_model(mut b, "claude/haiku")?
     b.wait_for("the message has the focus", "(e => (e.focus(), true))(document.querySelector('#composer [name=text]'))")?
     b.wait_for("remember the effort", "(window.was = $effort.selectedIndex) >= 0")?
     b.press("Control+Shift+.")?
@@ -170,7 +170,8 @@ priv fn acts_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     // The window really opens. This only writes down its address on the way.
     b.wait_for("write down new windows", "(open => (window.open = (...how) => (window.opened = how[0] + ' ' + how[2], open.apply(window, how)), true))(window.open)")?
     b.press("Alt+o")?
-    b.wait_for("the thread in a window of its own", "window.opened.startsWith('/t/th_act_03 popup')")?
+    b.wait_for("the thread in a window of its own", "window.opened.startsWith('/t/th_act_03?popout=1 popup')")?
+    b.click_for("popout.return", .Gone("This thread is open in its own window"))?
     b.press("Alt+t")?
     b.wait_for("Noe was asked for a title", "document.querySelector('#toasts').childElementCount > 0")?
     b.press("Control+Shift+s")?
@@ -212,7 +213,7 @@ priv fn acts_palette(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/t/th_act_02")?
     b.press("Control+k")?
     b.fill("palette.search", ">")?
-    b.wait_for("all actions of a thread", "['Pin or unpin', 'Settle or open again', 'Snooze', 'Put into a group', 'Mark read or unread', 'Rename', 'Find a new title', 'Fork from here', 'Start with a fresh memory', 'Archive', 'Delete', 'Copy the link', 'Copy the number of the pull request', 'Find in this thread', 'Go to a file', 'Search in the files', 'Open in its own window', 'Usage of this thread', 'Agents of this thread', 'Link a pull request', 'Move to another server'].every(n => [...document.querySelectorAll('#matches .name')].some(e => e.textContent === n))")?
+    b.wait_for("all actions of a thread", "['Pin or unpin', 'Settle or open again', 'Snooze', 'Put into a group', 'Mark read or unread', 'Rename', 'Find a new title', 'Fork from here', 'Start with a fresh memory', 'Archive', 'Delete', 'Copy the link', 'Copy the number of the pull request', 'Find in this thread', 'Go to a file', 'Search in the files', 'Open in its own window', 'Usage of this thread', 'Agents of this thread', 'Link a pull request', 'Continue on another server'].every(n => [...document.querySelectorAll('#matches .name')].some(e => e.textContent === n))")?
     b.look("acts-palette")?
     b.press("Escape")?
     take_action(mut b, "Rename")?
@@ -255,7 +256,7 @@ priv fn acts_everything(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.wait_for("the field to find has the focus", "document.activeElement.dataset.c === 'find.text'")?
     b.press("Escape")?
     take_action(mut b, "Share a frozen copy")?
-    b.wait_for("the window to share", "document.querySelector('#share-frozen').open")?
+    b.wait_for("the window to share", "document.querySelector('#share-frozen').matches(':popover-open')")?
     b.press("Escape")?
     take_action(mut b, "Menu of the thread")?
     b.wait_for("the menu", "document.querySelector('#thread-menu').matches(':popover-open')")?
