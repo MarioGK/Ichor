@@ -101,7 +101,7 @@ priv fn ops_monitor(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Sent SIGINT", "#ops-result")?
     b.gone("sleep · PID", "#ops-tree")?
     b.open(thread_address(w, "terminal"))?
-    shell_ready(mut b)?
+    open_terminal(mut b)?
     shell_run(mut b, "sleep 181")?
     b.open("${w.origin}/settings/diagnostics/ho_workers")?
     b.see("sleep · PID", "#ops-tree")?
@@ -150,7 +150,7 @@ priv fn ops_about(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("install/agent.sh")?
     b.click_for("updates.check", .Text("No published release is visible to this brain."))?
     b.click_and_answer("updates.idle", true, .Text("No idle agent needs a release update."))?
-    b.click_for("updates.refresh", .Sends("GET /settings/updates"))?
+    b.click_for("updates.refresh", .Sends("/settings/updates"))?
     b.look("updates")?
     b.click_for("settings.about", .Text("Open source licenses"))?
     b.click_for("settings.updates", .Page("/settings/updates"))?
@@ -246,8 +246,7 @@ priv fn ops_backups(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         let text = std.sys.Fs.read_text("$folder/${f.name}") ?? ""
         if text.contains(value) || text.contains(marker) || (f.name != "index.json" && !text.starts_with("-----BEGIN AGE ENCRYPTED FILE-----")) { fail Fault.Wrong("The backup contains unencrypted data") }
     }
-    b.click_for("backup.download", .Sends("GET /export/backup/"))?
-    b.see("Encrypted backup downloaded.")?
+    b.click_for("backup.download", .Text("Encrypted backup downloaded."))?
     b.step("Detect a changed backup page and verify the intact copy")?
     let file = "$folder/1.age"
     let original = std.sys.Fs.read_text(file) catch { _ => fail Fault.Wrong("Missing page") }

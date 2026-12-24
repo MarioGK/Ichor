@@ -243,7 +243,7 @@ old.notify.escalate	dead	Remind when nobody answers	A request that is open after
 old.notify.live-title	open	Toasts for results	Short messages for success, warning and error.
 old.notify.push	dead	Push while Noe is closed	Web Push with VAPID for each device.
 old.notify.tab-alert	open	Notification while a tab is open	A new request shows a system notification from an open tab, after the person allowed it; switch in Settings.
-old.ops.auto-refresh	open	Pages load a new version by themselves	Open tabs notice a new version within 60 seconds and reload without losing a draft.
+old.ops.auto-refresh	proven	Pages load a new version by themselves	Open tabs notice a new version within 60 seconds and reload without losing a draft.
 old.ops.backup	open	Backup with check	noe backup create, list, verify: a consistent copy with hashes. The buttons in the web answered 503.
 old.ops.doctor	open	Check the whole installation	noe doctor and /api/doctor check settings, storage, vault, certificates, GitHub, providers, sandboxes and more, with a hint for each; --strict and --json.
 old.ops.ledger	open	Effects with unknown result	After a crash an action with unknown result is not repeated; it is checked, or a person decides.
@@ -711,8 +711,8 @@ t3.diagnostics.mobile-crash-log	open	Startup crashes of the app	Crashes at launc
 t3.diagnostics.otlp	open	Send traces, metrics and logs elsewhere	OTLP over HTTP for traces, metrics and logs per machine, Test with result (works, timed out, unreachable, HTTP status), needs a restart; environment variables win and are shown as such; headers and protobuf by variables.
 t3.diagnostics.page	open	Diagnostics page for one machine	Settings, Maintenance, Diagnostics, for a chosen machine: processes, resources, traces, failures, logs, export. Refresh for each part; needs the right to read diagnostics.
 t3.diagnostics.process-signal	open	Stop a process from the page	Send SIGINT, or SIGKILL after a question, only to processes that the server started; says when it was already gone.
-t3.diagnostics.processes	open	Running processes of a machine	Live tree of everything the server started: name, command, type, PID, CPU, memory, age, grouped as server, provider, terminal and others, with totals. Read when the page is open.
-t3.diagnostics.resource-history	open	CPU and memory over time	Chart by time and process for a chosen period: average and peak CPU, CPU time, peak memory; kept in memory, sampled while the page is open.
+t3.diagnostics.processes	proven	Running processes of a machine	Live tree of everything the server started: name, command, type, PID, CPU, memory, age, grouped as server, provider, terminal and others, with totals. Read when the page is open.
+t3.diagnostics.resource-history	proven	CPU and memory over time	Chart by time and process for a chosen period: average and peak CPU, CPU time, peak memory; kept in memory, sampled while the page is open.
 t3.diagnostics.resource-monitor	open	Resource monitor with disk traffic	CPU, memory, processes, bytes read and written by category (server, provider, terminal, desktop), history, own cost of the monitor, health of the collector with Retry.
 t3.diagnostics.trace-command	open	Trace summary on the command line	t3 trace summary lists the 25 busiest operations with rate, latency, interrupts and failures; --since 30m, --limit.
 t3.diagnostics.trace-failures	open	Latest and most common failures	Latest failures (20) and most common ones (10) with name, cause, count, duration, time and trace id to copy.
@@ -1476,10 +1476,10 @@ t3.service.uninstall	open	Remove everything	t3 uninstall removes service, launch
 t3.settings.about	open	About page	Version, organization that manages the app, update, command line, mobile app with QR code, welcome page, privacy policy and licenses in one place.
 t3.settings.base-directory	open	Folder where new projects begin	Add project starts in this folder (default home), and clones go there; option for github.com/owner/repo folders like ghq.
 t3.settings.client-sync	open	Favorites and models follow the person	Favorite and hidden models and their order are kept on the server and shared by all clients.
-t3.settings.confirm-archive	open	Ask before archiving	Switch, default off: a second click on the inline button is needed.
-t3.settings.confirm-delete	open	Ask before deleting a thread	Switch, default on: asks before the thread and its history go.
+t3.settings.confirm-archive	proven	Ask before archiving	Switch, default off: a second click on the inline button is needed.
+t3.settings.confirm-delete	proven	Ask before deleting a thread	Switch, default on: asks before the thread and its history go.
 t3.settings.confirm-terminal	open	Ask before closing a terminal	Switch, default on: closing stops running programs, so it asks first.
-t3.settings.confirm-unpin	open	Ask before unpinning	Switch, default off.
+t3.settings.confirm-unpin	proven	Ask before unpinning	Switch, default off.
 t3.settings.device-settings	open	Settings that belong to a device	Appearance, shortcuts of sending, notifications and confirmations are kept per browser or device, separate from the settings of the server.
 t3.settings.feature-flags	open	Preview features by start option	T3CODE_FEATURE_FLAGS switches previews such as home_widgets and secret providers on for a server.
 t3.settings.inheritance	open	Show where a value comes from	A layers icon lists project, environment, t3.json and built-in value, names overriding projects with a link, and offers Reset it and Reset all.
