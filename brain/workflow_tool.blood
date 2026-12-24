@@ -1,0 +1,121 @@
+/// The same workflow runs and store as Settings. No source code, credentials or webhook secrets in results.
+namespace brain
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "workflow", about: "Inspect workflows or control a run. Use a request id to retry start and signal safely.")
+pub struct WorkflowTool {
+    @kit.Args(required: true, choices: "list|read|questions|hooks|store|start|signal|resume|cancel|withdraw|store_set|store_delete") pub action: str = "",
+    pub workflow: str = "", pub run: str = "", pub wait: str = "", pub channel: str = "",
+    pub status: str = "", pub tag: str = "", pub subject: str = "", pub kind: str = "",
+    pub limit: u64 = 20, pub before: str = "", pub request_id: str = "", pub key: str = "",
+    @kit.Args(about: "JSON text for input, signal or store value") pub value: str = "null",
+    pub reason: str = "",
+}
+
+priv fn flow_tool_line(r: FlowRun) -> str { "${r.name} v${r.version}: ${r.state} [/settings/flows/run/${r.id}] ${r.subject} ${std.text.join(r.tags, ", ")}" }
+
+priv fn World.workflow_list(w: World, ws: str, a: WorkflowTool) -> Result<str, str> {
+    let runs: Vec<FlowRun> = []
+    for r in w.flow_runs.rows.values() {
+        if r.workspace != ws || (!a.workflow.is_empty() && r.name != a.workflow) || (!a.run.is_empty() && r.id != a.run) { continue }
+        if !a.status.is_empty() && r.state != a.status { continue }
+        if a.status.is_empty() && a.action == "list" && r.state == "skipped" && r.parent.is_empty() { continue }
+        if (!a.tag.is_empty() && !r.tags.contains(a.tag)) || (!a.subject.is_empty() && r.subject != a.subject) { continue }
+        runs.push(r.clone())
+    }
+    runs.sort_by({ x, y => if x.started == y.started { y.id.cmp(x.id) } else { y.started.cmp(x.started) } })
+    let start: u64 = if a.before.is_empty() { 0 } else { (runs.find_index({ r => r.id == a.before }) ?? return .Err("Unknown cursor.")) + 1 }
+    let lines: Vec<str> = []
+    for i in start..runs.len() {
+        let r = runs[i].clone()
+        if lines.len() >= std.num.clamp(a.limit, 1, 100) { lines.push("More: before ${runs[i - 1].id}"); break }
+        if a.action == "list" { lines.push(flow_tool_line(r)); continue }
+        for s in r.steps {
+            if s.kind != "ask" || s.state != "waiting" { continue }
+            let .Some(q) = w.asks.find(s.ask) else { continue }
+            let o = std.json.decode<FlowOptions>(s.options) ?? FlowOptions {}
+            if q.answered == 0 && (a.kind.is_empty() || o.kind == a.kind) { lines.push("${r.id} ${s.name} (${o.kind}): ${q.question} [${std.text.join(q.options, ", ")}]") }
+        }
+    }
+    .Ok(if lines.is_empty() { "No matching entries." } else { w.mask(std.text.join(lines, "\n")) })
+}
+
+pub fn World.workflow_tool(mut w: World, by: Caller, a: WorkflowTool) -> Result<str, str> needs { Change } {
+    let ws = by.thread.workspace.clone()
+    let .Some(user) = w.person_of(w.tool_session) else { return .Err("A person must start this turn.") }
+    if !w.flows_enabled(ws) || !w.rights_in(w.tool_session, ws).contains("diagnostics.read") { return .Err("Workflows are unavailable.") }
+    if a.action == "list" || a.action == "questions" { return w.workflow_list(ws, a) }
+    if a.action == "hooks" {
+        let lines: Vec<str> = []
+        for f in w.flows.rows.values() {
+            if f.workspace == ws && !f.trigger.is_empty() && (a.workflow.is_empty() || a.workflow == f.name) {
+                let v = std.json.Value.parse(f.trigger) ?? .Null
+                lines.push("${f.name}: ${jtext(v, "event")} ${jtext(v, "hook")} /settings/events")
+            }
+        }
+        return .Ok(if lines.is_empty() { "No active hooks." } else { w.mask(std.text.join(lines, "\n")) })
+    }
+    if a.action == "store" {
+        let values = w.flow_store(ws).values.filter({ p => p.name.starts_with(a.key) })
+        return .Ok(w.mask(std.json.encode(values)))
+    }
+    let req = Req { user, session: w.tool_session.clone(), workspace: ws.clone(), path: ["settings", "flows", a.action.clone(), a.run.clone()], sent: [], query: [] }
+    let retry = !a.request_id.is_empty() && (a.action == "signal" || a.action == "start")
+    if a.request_id.len() > 128 { return .Err("Use at most 128 bytes for request_id.") }
+    let key = "workflow.${a.action}.${sha256(a.request_id)}"
+    let of = Whose.Thread(by.thread.id.clone())
+    if retry { let old = w.pref(of, key); if !old.is_empty() { return .Ok(old) } }
+    match a.action {
+        "store_set" | "store_delete" => {
+            if a.key.trim().is_empty() || (a.action == "store_set" && a.value.trim().is_empty()) { return .Err("Give a key and a JSON value.") }
+            req.path[2] = "store"
+            req.sent = [("key", a.key.clone()), ("value", if a.action == "store_delete" { "" } else { a.value.clone() })]
+        }
+        "start" => {
+            let .Some(f) = w.flow_named(ws, a.workflow) else { return .Err("No active workflow by that name.") }
+            req.path[3] = f.id.clone()
+            req.sent = [("payload", a.value.clone())]
+        }
+        "read" | "resume" | "cancel" | "withdraw" | "signal" => {
+            let .Some(r) = w.flow_runs.rows.get_cloned(a.run) else { return .Err("No such run.") }
+            if r.workspace != ws { return .Err("No such run.") }
+            if a.action == "read" {
+                let text = flow_tool_line(r)
+                for s in r.steps { text.push("\n${s.name} (${s.kind}): ${s.state} ${s.thread} ${short(s.error, 300)}") }
+                return .Ok(w.mask("$text\n${short(r.result, 10000)} ${r.problem}"))
+            }
+            if r.ended > 0 { return .Err("That run has ended.") }
+            if a.action == "cancel" { req.sent = [("reason", a.reason.clone())] }
+            if a.action == "withdraw" || a.action == "signal" {
+                let channel = a.channel.clone()
+                if !a.wait.is_empty() {
+                    let at = r.steps.find_index({ s => s.name == a.wait && s.state == "waiting" }) ?? return .Err("That wait is not open.")
+                    let step = r.steps[at].clone()
+                    if a.action == "withdraw" {
+                        let .Some(q) = w.asks.find(step.ask) else { return .Err("The question is no longer open.") }
+                        if step.kind != "ask" || q.answered > 0 || !w.tool_answer_from_person(by, a.wait) { return .Err("A person must name an unanswered question to withdraw it.") }
+                        r.steps[at].due = now()
+                        w.save_flow_run(r)
+                        return .Ok("The question will time out unanswered.")
+                    }
+                    if step.kind != "wait" { return .Err("Leave questions and approvals to the person.") }
+                    channel = (std.json.decode<FlowOptions>(step.options) ?? FlowOptions {}).channel
+                }
+                if a.action == "withdraw" || channel.is_empty() { return .Err("Specify the wait or signal channel.") }
+                req.sent = [("run", r.id.clone()), ("channel", channel), ("signal", a.value.clone())]
+            }
+        }
+        _ => return .Err("Unknown workflow operation.")
+    }
+    let text = "Done: ${a.action}."
+    match w.act(req) {
+        .Done => {}
+        .Go(url) => { text = "Started $url" }
+        .Say(message) if message == "Signal sent." => { text = message.clone() }
+        .Say(message) => return .Err(message.clone())
+        .Refused(message) => return .Err(message.clone())
+        _ => return .Err("The workflow did not change.")
+    }
+    if retry { w.set_pref(of, key, text) }
+    .Ok(text)
+}

@@ -43,7 +43,7 @@ pub fn World.allowed_tools(w: World, by: Caller, entries: Vec<str>) -> Vec<str> 
             "write_file" | "edit_file" | "delete_file" => "files.write"
             "workspace_info" => "diagnostics.read"
             "run_command" | "command_status" | "command_stop" => "terminals.use"
-            "manage_project" | "create_rule" | "change_rule" | "delete_rule" => "settings.write"
+            "manage_project" | "create_rule" | "change_rule" | "delete_rule" | "workflow" => "settings.write"
             _ => "threads.write"
         }
         let admin = right == "settings.write" || right == "accounts.manage" || right == "servers.manage" || right == "access.write" || right == "git.write" || name == "run_routine" || name == "create_routine" || name == "change_routine" || name == "delete_routine" || name == "prepare_attachment"

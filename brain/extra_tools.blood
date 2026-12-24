@@ -2,7 +2,7 @@
 namespace brain
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "more_tools", about: "Files, projects, servers, links, MCP, routines and webhooks. Omit name to list, give name to see arguments, add input to run.")
+@kit.Args(tool: "more_tools", about: "Files, projects, servers, links, MCP, workflows and webhooks. Omit name to list, give name to see arguments, add input to run.")
 pub struct MoreTools {
     pub name: str = "",
     @kit.Args(about: "JSON object as text, {} for no arguments") pub input: str = "",
@@ -50,6 +50,7 @@ pub fn World.extra_tools(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock
         list.append_move([CreateRule.entry(), ChangeRule.entry(), ListRules.entry(), DeleteRule.entry()])
     }
     list.push(PrepareAttachment.entry())
+    if w.flows_enabled(by.thread.workspace) { list.push(WorkflowTool.entry()) }
     w.allowed_tools(by, list)
 }
 
@@ -65,6 +66,7 @@ pub fn World.more_tools(mut w: World, by: Caller, a: MoreTools) -> Result<str, s
     if !names.contains(a.name) { return .Err("Unavailable here. Omit name to list your tools.") }
     if w.rule_tool(by, a.name, a.input) is .Some(done) { return done }
     match a.name {
+        "workflow" => w.workflow_tool(by, read_args<WorkflowTool>(a.input)?)
         "prepare_attachment" => w.prepare_attachment(by, read_args<PrepareAttachment>(a.input)?)
         "read_server" => w.tool_server(by, read_args<ReadServer>(a.input)?.server)
         "manage_server" => w.manage_server(by, read_args<ManageServer>(a.input)?)
