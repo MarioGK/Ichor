@@ -78,6 +78,7 @@ pub fn World.link_issue_key(mut w: World, thread: str, key: str, title: str, sta
         url: clean_url, from: from.clone(), gone: false, created: now(),
     })
     w.touch("linked-items:$thread")
+    w.touch("prs:$thread")
     w.touch("head:$thread")
     w.touch("side")
     true
@@ -125,6 +126,7 @@ pub fn World.drop_issue_links(mut w: World, thread: str) needs { Change } {
 
 priv fn World.touch_issue_links(mut w: World, workspace: str, thread: str, at: IssueRef) {
     w.touch("linked-items:$thread")
+    w.touch("prs:$thread")
     w.touch("head:$thread")
     w.touch("side")
     w.touch_issue(workspace, at)
@@ -156,6 +158,7 @@ pub fn World.issue_links_hear(mut w: World, workspace: str, x: Issue) needs { Ch
             y.assignees = people.clone()
         })
         w.touch("linked-items:${l.thread}")
+        w.touch("prs:${l.thread}")
         w.touch("head:${l.thread}")
         w.touch("side")
     }
@@ -188,6 +191,7 @@ pub fn World.unlink_issue_key(mut w: World, thread: str, key: str) -> bool needs
     if x.gone { return false }
     let _ = w.issue_links.edit(id, { mut y => y.gone = true })
     w.touch("linked-items:$thread")
+    w.touch("prs:$thread")
     w.touch("head:$thread")
     w.touch("side")
     true

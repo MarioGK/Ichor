@@ -94,6 +94,23 @@ pub fn World.draw_prs(w: World, thread: str) -> http.SafeHtml needs { std.sys.Cl
     if list.len() > 2 { w.link_sort(mut h, thread) }
     if list.is_empty() { kit.empty(mut h, "No pull requests", "One that is opened from this thread is linked by itself.") }
     for x in list { w.link_row(mut h, thread, x.0, x.1) }
+    let issues = w.issues_of(thread)
+    if !issues.is_empty() {
+        kit.elem(mut h, "h3", [], "Issues")
+        for i in issues {
+            kit.open(mut h, "article", [("class", "card prs-row"), ("data-issue", i.key.clone())])
+            kit.div(mut h, "prs-line")
+            kit.icon(mut h, if i.closed || i.state == "closed" { "check/violet" } else { "flag/green" })
+            kit.elem(mut h, "a", [("class", "grow name"), ("href", "/issues/${url_encode(i.key)}"), ("data-c", "prs.issue")], if i.title.is_empty() { i.key.clone() } else { i.title.clone() })
+            kit.end(mut h)
+            kit.div(mut h, "prs-about muted small")
+            kit.elem(mut h, "span", [], i.key)
+            kit.elem(mut h, "span", [], issue_state_label(i.state))
+            kit.elem(mut h, "span", [], if i.from == "model" { "linked by a model" } else { "linked by hand" })
+            kit.end(mut h)
+            kit.close(mut h, "article")
+        }
+    }
     kit.end(mut h)
     h.finish()
 }

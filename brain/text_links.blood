@@ -120,9 +120,14 @@ pub fn World.web_link_menu(w: World, q: Req) -> Option<http.SafeHtml> {
     if !url.starts_with("https://") && !url.starts_with("http://") { return .None }
     let t = w.threads.rows.get_cloned(q.at(2))?
     let word = std.json.encode(url)
-    .Some(kit.choices(short(url, 60), "", [
+    let list: Vec<kit.Choice> = [
         kit.Choice { control: "link-menu.open", label: "Open in a new tab", sign: "out", act: .Here("window.open($word, '_blank', 'noopener')") }
         kit.Choice { control: "link-menu.browser", label: "Open in the browser of the thread", sign: "globe/blue", act: .Here("noe.links.inPanel($word)"), off: if t.host.is_empty() { "This thread has no server yet" } else { "" } }
         kit.Choice { control: "link-menu.copy", label: "Copy link", sign: "files", act: .Here("noe.links.copy($word, 'Link copied')") }
-    ], []))
+    ]
+    if w.read_pull(t.workspace, t.project, url) is .Ok(at) {
+        list.push(if w.link_of(t.id, at).is_some() { kit.Choice { control: "link-menu.unlink-pull", label: "Take it away from this thread", sign: "x", act: .Post("/t/${t.id}/pull/unlink?text=${url_part(url)}"), apart: true } }
+            else { kit.Choice { control: "link-menu.link-pull", label: "Link to this thread", sign: "pull/green", act: .Post("/t/${t.id}/pull?text=${url_part(url)}"), apart: true } })
+    }
+    .Some(kit.choices(short(url, 60), "", list, []))
 }

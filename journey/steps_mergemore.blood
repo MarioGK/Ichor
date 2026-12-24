@@ -31,7 +31,7 @@ pub fn mergemore_pull(s: ForgeServer, branch: str, base: str, text: str) -> str 
     merge_number(s, branch)?
 }
 
-priv fn mergemore_link(mut b: Browser, s: ForgeServer, n: str) needs { Drive } fails { Fault } {
+pub fn mergemore_link(mut b: Browser, s: ForgeServer, n: str) needs { Drive } fails { Fault } {
     b.click_for("pull.link", .Text("Link a pull request"))?
     b.fill("pull-link.pull", n)?
     b.click_for("pull-link.save", .Sends("/link"))?
