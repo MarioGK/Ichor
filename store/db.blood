@@ -181,7 +181,7 @@ priv fn read_rows(q: std.sync.Mutex<Queue>, config: Config, collection: str) -> 
 priv fn read_page(q: std.sync.Mutex<Queue>, config: Config, collection: str, cursor: str, mut out: Vec<str>) -> str needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { DbError } {
     let more = if cursor.is_empty() { "" } else { ",\"cursor\":${std.json.encode(cursor)}" }
     let bookmark = q.with { mut s => s.bookmark.clone() }
-    let text = ask(q, config, .Post, "/collections/$collection/query", "{\"limit\":500,\"includeTotal\":false$more}", bookmark)?
+    let text = ask_patiently(q, config, .Post, "/collections/$collection/query", "{\"limit\":500,\"includeTotal\":false$more}", bookmark)?
     page_rows(text, mut out) catch { _ => fail DbError { status: 200, message: "unreadable page of $collection" } }
 }
 
@@ -234,7 +234,7 @@ priv fn open_database(q: std.sync.Mutex<Queue>, config: Config, collections: Vec
     if bad { fail DbError { status: 0, message: "Invalid record in $path" } }
     let have: Vec<str> = []
     // With the bookmark, or a copy that is behind would answer and hand out its older one for everything that follows.
-    let listed = try { ask(q, config, .Get, "/collections", "", bookmark)? } catch {
+    let listed = try { ask_patiently(q, config, .Get, "/collections", "", bookmark)? } catch {
         DbError { status, message } => {
             if status != 404 { fail DbError { status, message } }
             let _ = request(q, config, .Post, "${config.url}/databases", "{\"name\":\"${config.database}\"}", "")?
@@ -269,7 +269,7 @@ pub fn is_behind(status: u16, message: str) -> bool { (status == 404 && message.
 /// database that this copy does not know yet is asked for again.
 priv fn make_collection(q: std.sync.Mutex<Queue>, config: Config, name: str) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { DbError } {
     for left in 0..100 {
-        let done = try { ask(q, config, .Post, "/collections", "{\"name\":\"$name\"}", "")? } catch {
+        let done = try { ask_patiently(q, config, .Post, "/collections", "{\"name\":\"$name\"}", "")? } catch {
             DbError { status, message } => {
                 if status == 409 { return }
                 if left == 99 || !is_behind(status, message) { fail DbError { status, message } }
@@ -278,6 +278,20 @@ priv fn make_collection(q: std.sync.Mutex<Queue>, config: Config, name: str) nee
         }
         if !done.is_empty() { return }
     }
+}
+
+/// While Noe starts, a copy of the database can still be catching up with the others. It waits some seconds itself before it
+/// says so, and the next try often reaches one that is ready.
+priv fn ask_patiently(q: std.sync.Mutex<Queue>, config: Config, method: http.Method, path: str, body: str, bookmark: str) -> str needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { DbError } {
+    for _ in 0..8 {
+        return try { ask(q, config, method, path, body, bookmark)? } catch {
+            DbError { status, message } => {
+                if status == 503 && message.contains("replication_catching_up") { continue }
+                fail DbError { status, message }
+            }
+        }
+    }
+    ask(q, config, method, path, body, bookmark)?
 }
 
 priv fn ask(q: std.sync.Mutex<Queue>, config: Config, method: http.Method, path: str, body: str, bookmark: str) -> str needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { DbError } {

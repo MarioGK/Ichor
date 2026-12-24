@@ -298,7 +298,7 @@ priv fn bot_searches(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.see("Read thread “", "item.tool")?
     b.pick("item.tool", "Read thread", .Any)?
     let here = b.where()?
-    b.click_for("item.tool.page", .Page("/t/th_"))?
+    b.click_for("item.page", .Page("/t/th_"))?
     b.proves("t3.tool.sentences")
     b.open(here)?
 

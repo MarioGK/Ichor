@@ -963,7 +963,7 @@ t3.markdown.line-breaks	proven	Line breaks stay in messages	A single line break 
 t3.markdown.link-external	proven	Links to web pages	An outside link shows the icon of its site and opens in a new tab or the built-in browser. Its menu copies it or links it to the thread.
 t3.markdown.link-files	proven	File links open the file	Paths in links, in code and in plain text, with :line or #L4, become chips that open the file at that line in a dialog or in the panel (setting).
 t3.markdown.link-menu	proven	Menu of a file link	Right-click: copy full or relative path, copy the file, open the diff, open in an editor, show in the file manager, open in the browser.
-t3.markdown.link-prs	open	Pull request and issue links are chips	#123 and links to pull requests or issues show state and title and open in the app.
+t3.markdown.link-prs	proven	Pull request and issue links are chips	#123 and links to pull requests or issues show state and title and open in the app.
 t3.markdown.link-threads	proven	Thread links are chips	A link to a thread shows its title and state and opens it, beside the chat if wanted. Hovering shows a card.
 t3.markdown.math	proven	Math	$…$, $$…$$, \(…\), \[…\] and math fences are typeset. Setting per device, off by default. Copying gives TeX.
 t3.markdown.mermaid	proven	Mermaid diagrams	A mermaid fence becomes a drawing in the colors of the theme. When it cannot be drawn, the message and source show with Retry.
@@ -1775,7 +1775,7 @@ t3.tokens.compact-background	open	Compact beside the turn	Beta: the summary is p
 t3.tokens.compact-idle	proven	Offer to compact an idle thread	For a Claude thread over 200,000 tokens whose cache has expired, a chip beside Send says that the next message compacts first; a click keeps the history. A setting does it before the cache expires, or never.
 t3.tokens.compact-limit	proven	Threshold for automatic compaction	A Claude account can compact from 100,000 to 1,000,000 tokens, and the meter names the number.
 t3.tokens.meter	proven	Context meter	The thread details show used and maximum tokens, percent, input, cache and output, when switched on.
-t3.tool.background	open	Work that goes on after the turn	Commands and subagents that still run show at the end of the thread with details, output and Stop.
+t3.tool.background	proven	Work that goes on after the turn	Commands and subagents that still run show at the end of the thread with details, output and Stop.
 t3.tool.description	proven	Commands in plain words	The description that the model gives stands before the command, wrappers such as 'bash -lc' are taken off, and shell code has colors.
 t3.tool.exit-code	proven	Exit code and time of a command	The row shows the exit code and how long the command ran.
 t3.tool.file-edit	proven	Edits show a diff	A changed file shows its name, added and removed lines and the diff. 'Open diff' goes to the changes panel.
@@ -1789,7 +1789,7 @@ t3.tool.rows	proven	Tool calls as rows that open	Each call shows an icon, a plai
 t3.tool.search-results	proven	Search results by file	Hits of a search are grouped by file with line numbers and open the file there.
 t3.tool.sentences	open	Tools of T3 read as sentences	Own tools show as sentences with links, such as 'Read thread "Title"' or 'Created thread'.
 t3.tool.subagents	proven	Subagents in the thread	A subagent shows as a row with its state, model and what it does now; a click opens its whole conversation beside the chat, also for subagents inside of a CLI.
-t3.tool.thinking	open	Thinking of the model	Thoughts show while they are written and fold to 'Thought' afterwards.
+t3.tool.thinking	proven	Thinking of the model	Thoughts show while they are written and fold to 'Thought' afterwards.
 t3.tool.turn-fold	proven	A finished turn folds to its answer	The work of a completed turn folds to 'Worked for 2m 10s' and the last answer stays. A stopped one says 'You stopped after …', and replaced attempts fold too.
 t3.tool.visibility	proven	How much activity to show	Setting per device: Show all (default), Hide successful, Hide all or Zen (only prompt and final answer). Questions, approvals and errors always show.
 t3.tools-settings.mcp-eager	proven	Start a server with every session	A command server starts on first use by default; eager starts it with each session. The notice to sign in can be dismissed for good.
