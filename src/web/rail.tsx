@@ -1,0 +1,68 @@
+/** The menu: workspaces like the chats of a messenger, rooms below, then Servers and Settings. */
+import { useState } from "react"
+import type { Project, Room } from "../types.ts"
+import dark from "./brand/wordmark.svg"
+import light from "./brand/wordmark-light.svg"
+import { order, useLive, type State } from "./live.ts"
+import { busy, go, Icon, needs, short, Tile, type Route } from "./ui.tsx"
+
+const Wordmark = () => <picture className="wordmark"><source srcSet={light} media="(prefers-color-scheme: light)" /><img src={dark} alt="Ichor" width={104} height={30} /></picture>
+
+export const status = (p: Project, live: State) => {
+  const quests = live.quest.filter(q => q.project === p.id)
+  return { ask: quests.filter(needs).length, work: quests.filter(busy).length + (p.god && !p.god.ended ? 1 : 0) }
+}
+const latest = (live: State, match: (m: State["message"][number]) => boolean) => live.message.reduce<State["message"][number] | undefined>((a, m) => match(m) && (!a || m.at > a.at) ? m : a, undefined)
+const snippet = (text: string) => text.replace(/[*`#>]|\[|\]\([^)]*\)/g, "").replace(/\s+/g, " ").trim().slice(0, 80)
+
+export function Rail({ route, current }: { route: Route; current?: string }) {
+  const live = useLive()
+  const guest = live.me?.role === "guest"
+  const [adding, setAdding] = useState<"room">()
+  const projects = guest ? [] : [...live.project].sort((a, b) => a.name.localeCompare(b.name))
+  const rooms = [...live.room].sort((a, b) => a.name.localeCompare(b.name))
+  const away = live.server.filter(s => s.on && s.load && !s.load.online && !s.rented).length
+  const awake = live.server.filter(s => s.on && s.load?.online).length
+
+  const row = (id: string, to: string, name: string, seed: string, second: string, at: number | undefined, ask: number, work: number) =>
+    <li key={id}><button className="row-chat" aria-current={current === id ? "page" : undefined} onClick={() => go(to)}>
+      <Tile name={name} seed={seed} />
+      <b>{name}</b>{at ? <time>{short(at)}</time> : <time />}
+      <small data-ask={ask > 0 || undefined}>{ask ? (ask > 1 ? `${ask} quests need you` : "Needs you") : second}</small>
+      {(ask || work) ? <i className="dot" data-ask={ask > 0 || undefined} title={ask ? "Needs you" : "Work runs"} aria-label={ask ? "Needs you" : "Work runs"} role="img" /> : <i />}
+    </button></li>
+
+  return <nav className="rail" aria-label="Ichor">
+    <header><Wordmark />{live.state !== "open" && <small className="ask">Connecting</small>}</header>
+    <div className="rail-list">
+      {!guest && <ul>{projects.map(p => {
+        const s = status(p, live), m = latest(live, m => m.project === p.id && !m.room)
+        return row(p.id, `w/${p.id}`, p.name, p.id, m ? `${m.from === "you" ? "You: " : ""}${snippet(m.text) || "Attached a file"}` : "Nothing yet", m?.at, s.ask, s.work)
+      })}</ul>}
+      {!guest && <button className="quiet add" onClick={() => go("settings")}><Icon name="plus" size={15} />Add a workspace</button>}
+      {(rooms.length > 0 || !guest) && <div className="section"><h2>Rooms</h2>{!guest && <button className="icon-button" aria-label="New room" title="New room" aria-expanded={!!adding} onClick={() => setAdding(adding ? undefined : "room")}><Icon name="plus" size={15} /></button>}</div>}
+      {adding && <NewRoom projects={projects} done={() => setAdding(undefined)} />}
+      <ul>{rooms.map((r: Room) => {
+        const m = latest(live, m => m.room === r.id), who = m && (m.from === "god" ? "God" : m.by === live.me?.id ? "You" : live.user.find(u => u.id === m.by)?.name)
+        const ask = guest ? 0 : live.quest.filter(q => q.room === r.id && needs(q)).length
+        return row(r.id, `r/${r.id}`, r.name, r.id, m ? `${who ? `${who}: ` : ""}${snippet(m.text) || "Attached a file"}` : "Nothing yet", m?.at, ask, live.quest.filter(q => q.room === r.id && busy(q)).length)
+      })}</ul>
+    </div>
+    <footer>
+      {!guest && <button className="row-page" aria-current={route.at === "servers" ? "page" : undefined} onClick={() => go("servers")}><Icon name="server" />Servers<small data-ask={away > 0 || undefined}>{away ? `${away} away` : awake ? `${awake} awake` : ""}</small></button>}
+      <button className="row-page" aria-current={route.at === "settings" ? "page" : undefined} onClick={() => go("settings")}><Icon name="gear" />Settings</button>
+    </footer>
+  </nav>
+}
+
+function NewRoom({ projects, done }: { projects: Project[]; done: () => void }) {
+  return <form className="stack boxed" onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); done() } }} onSubmit={e => {
+    e.preventDefault()
+    const form = new FormData(e.currentTarget), name = String(form.get("name")).trim()
+    if (name && order("room", { name, gods: form.getAll("god") })) done()
+  }}>
+    <input name="name" autoFocus required maxLength={60} placeholder="Name of the room" aria-label="Name of the room" />
+    <fieldset><legend>Gods in it</legend>{projects.map((p, i) => <label key={p.id} className="check"><input type="checkbox" name="god" value={p.id} defaultChecked={!i} />{p.name}</label>)}</fieldset>
+    <div className="orders"><button className="go">Make the room</button><button type="button" onClick={done}>Cancel</button></div>
+  </form>
+}

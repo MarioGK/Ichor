@@ -1,0 +1,99 @@
+/** Small pieces that many parts of the page share. */
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react"
+import type { Leader, Quest, User } from "../types.ts"
+import mark from "./brand/icon.svg"
+import { portrait } from "./faces.ts"
+
+export { mark }
+
+// Clean lines in the sharp shapes of the brand.
+const paths = {
+  back: "M15 4l-8 8 8 8", plus: "M12 4v16M4 12h16", close: "M6 6l12 12M18 6L6 18", down: "M6 9l6 6 6-6",
+  send: "M3 11.5L21 3l-6.5 18-3.2-7.6z M11.3 13.4L21 3", clip: "M20 11l-8.3 8.3a5 5 0 01-7-7L13 4a3.4 3.4 0 014.8 4.8L9.5 17a1.7 1.7 0 01-2.4-2.4L14.5 7",
+  mic: "M12 3l3 3v6l-3 3-3-3V6z M5 11v1l7 7 7-7v-1 M12 19v3", stop: "M7 7h10v10H7z",
+  tune: "M4 7h9M19 7h1M4 17h1M11 17h9M16 4v6M8 14v6", server: "M4 4h16v6H4zM4 14h16v6H4zM7 7h3M7 17h3",
+  gear: "M12 2l3 3h4v4l3 3-3 3v4h-4l-3 3-3-3H5v-4l-3-3 3-3V5h4z M12 9l3 3-3 3-3-3z",
+  out: "M10 5H4v15h15v-6 M14 4h6v6 M20 4l-9 9", file: "M6 3h9l4 4v14H6z M14 3v5h5",
+  quests: "M5 21V3 M5 4h14l-4 4.5 4 4.5H5", chat: "M3 4h18v13h-9l-6 4v-4H3z", list: "M4 6h16M4 12h16M4 18h16",
+}
+export const Icon = ({ name, size = 18 }: { name: keyof typeof paths; size?: number }) =>
+  <svg className="icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"><path d={paths[name]} /></svg>
+
+export const words: Record<Quest["state"], string> = { posted: "Open for all", planning: "Party forms", asking: "Waits for your Go", working: "Under way", judging: "Trial by the Judge", pushing: "Going to main", "push?": "Ready, waits for your push", delivered: "Delivered", stopped: "Stopped", stuck: "Stuck", paused: "Paused" }
+export const needs = (q: Quest) => q.state === "asking" || q.state === "push?" || q.state === "stuck"
+export const busy = (q: Quest) => q.state === "planning" || q.state === "working" || q.state === "judging" || q.state === "pushing"
+export const over = (q: Quest) => q.state === "delivered" || q.state === "stopped"
+
+/** A state has a shape as well as a color. */
+export function State({ q }: { q: Quest }) {
+  const shape = q.state === "delivered" ? "M2 6.5l3 3 5-6" : q.state === "paused" ? "M3.5 2v8M8.5 2v8" : q.state === "stopped" ? "M2.5 2.5h7v7h-7z"
+    : q.state === "stuck" ? "M2.5 2.5l7 7M9.5 2.5l-7 7" : needs(q) ? "M6 1v7M6 9.8v1.4" : "M6 1l5 5-5 5-5-5z"
+  return <span className="state" data-state={q.state}><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d={shape} /></svg>{words[q.state]}</span>
+}
+
+export const span = (ms: number) => ms < 60e3 ? `${Math.max(0, Math.round(ms / 1e3))} s` : ms < 3600e3 ? `${Math.round(ms / 60e3)} min` : ms < 86400e3 ? `${(ms / 3600e3).toFixed(1)} h` : `${Math.round(ms / 86400e3)} days`
+export const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+export function day(at: number) {
+  const d = new Date(at), today = new Date(), yesterday = new Date(Date.now() - 86400e3)
+  return d.toDateString() === today.toDateString() ? "Today" : d.toDateString() === yesterday.toDateString() ? "Yesterday"
+    : d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" })
+}
+export const short = (at: number) => new Date(at).toDateString() === new Date().toDateString() ? clock(at) : new Date(at).toLocaleDateString([], { day: "numeric", month: "short" })
+export const money = (n?: number) => n === undefined ? "unknown" : `$${n.toFixed(2)}`
+export const size = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`
+export const safeLink = (url?: string) => url && /^(https?|t3|t3code):/i.test(url) ? url : undefined
+
+// One clock for every running time on the page.
+let tick = Date.now(), timer: ReturnType<typeof setInterval> | undefined
+const ticking = new Set<() => void>()
+const watch = (f: () => void) => {
+  ticking.add(f)
+  timer ??= setInterval(() => { tick = Date.now(); for (const g of ticking) g() }, 1000)
+  return () => { ticking.delete(f); if (!ticking.size) { clearInterval(timer); timer = undefined } }
+}
+export const useNow = () => useSyncExternalStore(watch, () => tick)
+
+const hash = (s: string) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h) }
+const initials = (name: string) => name.trim().split(/[\s._-]+/).slice(0, 2).map(w => [...w][0] ?? "").join("").toUpperCase() || "?"
+
+/** The picture of a workspace: its letters in forged silver, with a blade of crimson that is its own. */
+export const Tile = ({ name, seed = name }: { name: string; seed?: string }) =>
+  <span className="tile" style={{ "--turn": `${(hash(seed) % 8) * 45}deg` } as React.CSSProperties} aria-hidden="true">{initials(name)}</span>
+export const Person = ({ user, name }: { user?: User; name?: string }) => user?.picture && safeLink(user.picture)
+  ? <img className="person" src={user.picture} alt="" referrerPolicy="no-referrer" />
+  : <span className="person" aria-hidden="true">{initials(user?.name || name || "?")}</span>
+export const Face = ({ leader, size = 36 }: { leader?: Leader; size?: number }) => leader
+  ? <img className="face" src={portrait(leader.avatar)} alt="" width={size} height={size} />
+  : <span className="face open" style={{ width: size, height: size }} aria-hidden="true"><img src={mark} alt="" /></span>
+
+/** For what cannot be taken back: the first click asks, the second does it. */
+export function Sure({ children, ask, onYes, className }: { children: ReactNode; ask: string; onYes: () => void; className?: string }) {
+  const [armed, arm] = useState(false)
+  useEffect(() => { if (!armed) return; const t = setTimeout(() => arm(false), 4000); return () => clearTimeout(t) }, [armed])
+  return <button type="button" className={className} data-armed={armed || undefined} onClick={() => { if (armed) onYes(); arm(!armed) }}>{armed ? ask : children}</button>
+}
+
+/** A field that saves when somebody leaves it or presses Enter, and takes what others change meanwhile. */
+export function Field({ value, save, lines, ...x }: { value: string; save: (v: string) => void; lines?: number; placeholder?: string; "aria-label"?: string; inputMode?: "numeric" | "decimal"; maxLength?: number; list?: string }) {
+  const [text, write] = useState(value)
+  useEffect(() => write(value), [value])
+  const done = () => { if (text.trim() !== value.trim()) save(text.trim()) }
+  const props = { ...x, value: text, spellCheck: !!lines, onBlur: done, onChange: (e: { target: { value: string } }) => write(e.target.value) }
+  return lines ? <textarea {...props} rows={lines} />
+    : <input {...props} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { write(value); e.stopPropagation() } }} />
+}
+
+// --- Where the page is ---
+
+export type Route = { at: "home" | "menu" | "w" | "r" | "servers" | "settings"; id: string; view: string; quest: string }
+let route: Route, from = ""
+function read(): Route {
+  if (route && from === location.hash) return route
+  from = location.hash
+  const [at = "", id = "", view = "", quest = ""] = from.slice(1).split("/")
+  return route = at === "w" || at === "r" ? { at, id, view: view || "chat", quest }
+    : { at: at === "menu" || at === "servers" || at === "settings" ? at : "home", id: "", view: "", quest: "" }
+}
+const moved = (f: () => void) => (addEventListener("hashchange", f), () => removeEventListener("hashchange", f))
+export const useRoute = () => useSyncExternalStore(moved, read)
+export const go = (to: string) => { location.hash = to }

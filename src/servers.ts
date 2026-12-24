@@ -1,75 +1,164 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
-import { all, get, home, save } from "./store.ts"
-import type { Load, Project, Server } from "./types.ts"
+import { exec } from "./agent37.ts"
+import { all, get, home, show } from "./store.ts"
+import type { Load, Project, Run, Server } from "./types.ts"
 
 const MEASURE_MS = 5_000
-/** A server with less free memory takes nothing new. */
+/** A server with less free memory or disk takes nothing new. A small machine may go lower with its memory. */
 const LEAST_GB = 4
+const LEAST_DISK_GB = 8
 /** Work that has just begun is not in the numbers yet. */
 const WARMING_MS = 60_000
+/** Numbers older than this say nothing about now. */
+const STALE_MS = 60_000
+const WANTING_MS = 15_000
 
 export type Ran = { ok: boolean; out: string; err: string }
 
-/** Runs a script in a login shell on a server. Everything that varies goes in as `env`, never into the script. */
+/**
+ * Runs a bash script in a login shell on a server. Everything that varies goes in as `env`, never into the script.
+ * A value of `env` must stay under 128 KB, because programs that the script starts inherit it; more goes into `input`.
+ */
 export async function run(server: Server, script: string, env: Record<string, string> = {}, input = "", ms = 60_000): Promise<Ran> {
+  if (server.rented) return exec(server.rented.instance, script, env, input, ms)
   const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
-  const line = `${Object.entries(env).map(([k, v]) => `export ${k}=${quote(v)}`).join("; ") || ":"}; ${script}`
+  const exports = Object.entries(env).map(([k, v]) => {
+    if (!/^[A-Za-z_]\w*$/.test(k)) throw new Error(`"${k}" is no name for a variable.`)
+    return `export ${k}=${quote(v)}\n`
+  }).join("")
+  // The script and its env come first on stdin, the input after them. So the command line is short and the same
+  // for every login shell (gamma and delta have fish), and no text in it can be read by the outer shell.
+  const payload = Buffer.from(exports + script).toString("base64")
+  const seconds = Math.ceil(ms / 1000)
+  const line = `eval "$(head -c ${payload.length} | base64 -d)"`
   const cmd = server.ssh
-    ? ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6", "-o", "ServerAliveInterval=10", "-o", "ControlMaster=auto", "-o", `ControlPath=${home}/ssh-%C`, "-o", "ControlPersist=600", server.ssh, `bash -lc ${quote(line)}`]
-    : ["bash", "-lc", line]
-  const p = Bun.spawn(cmd, { stdin: new TextEncoder().encode(input), stdout: "pipe", stderr: "pipe", timeout: ms })
-  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited])
-  return { ok: code === 0, out, err: err.trim().split("\n").slice(-4).join("\n") }
+    ? ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6", "-o", "ServerAliveInterval=10", "-o", "ControlMaster=auto", "-o", `ControlPath=${home}/ssh-%C`, "-o", "ControlPersist=600", "--", server.ssh, `timeout -k 5 ${seconds} bash -lc '${line}'`]
+    : ["timeout", "-k", "5", `${seconds}`, "bash", "-lc", line]
+  const p = Bun.spawn(cmd, { stdin: new TextEncoder().encode(payload + input), stdout: "pipe", stderr: "pipe", detached: true })
+  const out = drain(p.stdout), err = drain(p.stderr)
+  // The far side ends itself; this is for a connection that hangs.
+  const late = setTimeout(() => { try { process.kill(-p.pid, "SIGKILL") } catch {} }, ms + 10_000)
+  const code = await p.exited
+  clearTimeout(late)
+  const [o, e] = await Promise.all([out(), err()])
+  return { ok: code === 0, out: o, err: code === 124 || code === 137 ? "It took too long." : e.trim().split("\n").slice(-4).join("\n") }
 }
 
+/** Reads a pipe, but does not wait for a program that was left behind and still holds it. */
+function drain(stream: ReadableStream<Uint8Array>) {
+  const reader = stream.getReader(), decoder = new TextDecoder()
+  let text = ""
+  const done = (async () => {
+    for (let x = await reader.read(); !x.done; x = await reader.read()) if (text.length < 8_000_000) text += decoder.decode(x.value, { stream: true })
+  })().catch(() => {})
+  return async () => {
+    await Promise.race([done, Bun.sleep(2_000)])
+    reader.cancel().catch(() => {})
+    return text
+  }
+}
+
+const MEASURE = `echo "@load $(cut -d' ' -f1 /proc/loadavg) $(nproc)"
+awk '/^MemTotal/{t=$2} /^MemAvailable/{a=$2} END{print "@mem", a, t}' /proc/meminfo
+echo "@disk $(df -Pk "$HOME" | awk 'NR==2{print $4}')"
+echo "@t3 $(curl -s -m 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:3773/)"`
+
+// Active turns are left out: T3 Code's command line lists threads of one project at a time, over a second for each.
 async function measure(s: Server): Promise<Load> {
   const at = Date.now()
-  const none = { at, online: false, cores: 0, load1: 0, freeGb: 0, totalGb: 0 }
-  const r = await run(s, `cut -d' ' -f1 /proc/loadavg; nproc; awk '/^MemTotal|^MemAvailable/{print $2}' /proc/meminfo; curl -s -m 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:3773/`, {}, "", 12_000).catch(e => ({ ok: false, out: "", err: String(e) }))
-  const [load1, cores, total, free, t3] = r.out.trim().split("\n")
-  if (!cores || !free) return { ...none, error: r.err || "The server does not answer." }
-  const load = { at, online: true, cores: +cores, load1: +(load1 ?? 0), freeGb: +free / 1048576, totalGb: +(total ?? 0) / 1048576 }
+  const r = await run(s, MEASURE, {}, "", 12_000).catch(e => ({ ok: false, out: "", err: String(e) }))
+  const line = (name: string) => r.out.match(new RegExp(`^@${name} (.*)$`, "m"))?.[1]?.split(" ") ?? []
+  const [load1, cores] = line("load"), [free, total] = line("mem"), [disk] = line("disk"), [t3] = line("t3")
+  if (!Number(cores) || !Number(free)) return { at, online: false, cores: 0, load1: 0, freeGb: 0, totalGb: 0, error: r.err || "The server does not answer." }
+  const load: Load = { at, online: true, cores: Number(cores), load1: Number(load1), freeGb: Number(free) / 1048576, totalGb: Number(total) / 1048576, diskGb: disk ? Number(disk) / 1048576 : undefined }
   return t3 && t3 !== "000" ? load : { ...load, online: false, error: "T3 Code does not run there." }
 }
 
-export async function watchServers() {
+const misses = new Map<string, number>()
+const measuring = new Set<string>()
+export async function watchServers(): Promise<never> {
   for (;;) {
-    await Promise.all(all("server").filter(s => s.on).map(async s => {
-      const load = await measure(s)
-      const now = get("server", s.id)
-      if (now) save("server", { ...now, load })
-    }))
+    for (const s of all("server")) {
+      // A rented machine that sleeps must not be woken by looking at it.
+      if (!s.on || (s.rented && s.rented.state !== "awake") || measuring.has(s.id)) continue
+      measuring.add(s.id)
+      void measure(s).then(load => {
+        const now = get("server", s.id)
+        if (!now) return
+        const missed = load.online ? 0 : (misses.get(s.id) ?? 0) + 1
+        misses.set(s.id, missed)
+        // One miss is not yet a server that is away.
+        if (missed === 1 && now.load?.online) return
+        show("server", { ...now, load })
+      }).catch(e => console.error("Measuring", s.id, e)).finally(() => measuring.delete(s.id))
+    }
     await Bun.sleep(MEASURE_MS)
   }
 }
 
 export const allowed = (p: Project, s: Server) => p.rule === "any" || p.servers.includes(s.id) === (p.rule === "only")
 
-/** Everything that runs now, by server. */
-function running() {
-  const list = [...all("task").filter(t => t.state === "running").map(t => ({ quest: t.quest, run: t.run })),
-    ...all("quest").flatMap(q => (q.state === "planning" ? [{ quest: q.id, run: q.leader }] : q.state === "judging" ? [{ quest: q.id, run: q.judge }] : []))]
-  return list.filter(x => x.run && !x.run.ended) as { quest: string; run: { server: string; started: number } }[]
+type Work = { quest?: string; run: Run }
+/** Everything that works now, with the quest it belongs to. */
+function work(): Work[] {
+  const over = (id: string) => ["delivered", "stopped", "stuck", "paused"].includes(get("quest", id)?.state ?? "")
+  const list: { quest?: string; run?: Run }[] = [
+    ...all("project").map(p => ({ run: p.god })),
+    ...all("quest").filter(q => !over(q.id)).flatMap(q => [{ quest: q.id, run: q.leader }, { quest: q.id, run: q.judge }]),
+    ...all("task").filter(t => t.state === "running" && !over(t.quest)).map(t => ({ quest: t.quest, run: t.run })),
+    ...all("routine").filter(r => r.state === "running").map(r => ({ run: r.run })),
+  ]
+  return list.filter((x): x is Work => !!x.run && !x.run.ended)
+}
+export const running = (server?: string): Run[] => work().map(x => x.run).filter(r => !server || r.server === server)
+
+const reserved = new Set<{ server: string; quest?: string }>()
+/** Holds a place while a thread is being started, so that work that starts side by side spreads out. */
+export function reserve(server: string, title: string) {
+  const n = Number(title.match(/^\[Q(\d+)\]/)?.[1])
+  const r = { server, quest: all("quest").find(q => q.n === n)?.id }
+  reserved.add(r)
+  return () => void reserved.delete(r)
 }
 
 /** How much room a server has, from 0 (full) to 1. */
 export function room(s: Server, quest?: string): number {
   const l = s.load
-  if (!s.on || !l?.online || l.freeGb < LEAST_GB) return 0
-  const here = running().filter(x => x.run.server === s.id)
-  const warming = here.filter(x => Date.now() - x.run.started < WARMING_MS).length
+  if (!s.on || (s.rented && s.rented.state !== "awake") || !l?.online || Date.now() - l.at > STALE_MS) return 0
+  const least = Math.min(LEAST_GB, l.totalGb * 0.2)
+  if (l.freeGb < least || (l.diskGb !== undefined && l.diskGb < LEAST_DISK_GB)) return 0
+  const here = work().filter(x => x.run.server === s.id)
+  const held = [...reserved].filter(x => x.server === s.id)
+  const warming = here.filter(x => Date.now() - x.run.started < WARMING_MS).length + held.length
   const cpu = 1 - (l.load1 + warming * 2) / (l.cores * 1.25)
-  const memory = (l.freeGb - LEAST_GB - warming * 1.5) / l.totalGb
-  const best = Math.min(cpu, memory * 2)
+  const memory = (l.freeGb - least - warming * 1.5) / l.totalGb
+  const best = Math.min(cpu, memory * 2, 1)
   if (best <= 0) return 0
   // Tasks of one quest prefer different servers.
-  return Math.max(0.01, best - here.filter(x => x.quest === quest).length * 0.15)
+  const siblings = quest ? [...here, ...held].filter(x => x.quest === quest).length : 0
+  return Math.max(0.01, best - siblings * 0.15)
+}
+
+const waiting = new Map<string, number>()
+/** Work that found no room a moment ago. */
+export function wanting(): { at: number; projects: string[] } {
+  for (const [id, at] of waiting) if (Date.now() - at > WANTING_MS) waiting.delete(id)
+  return { at: Math.max(0, ...waiting.values()), projects: [...waiting.keys()] }
 }
 
 export function place(p: Project, quest?: string): Server | { full: string } {
-  const may = all("server").filter(s => allowed(p, s))
+  const may = all("server").filter(s => s.on && allowed(p, s))
   const best = may.map(s => ({ s, r: room(s, quest) })).sort((a, b) => b.r - a.r)[0]
-  if (best && best.r > 0) return best.s
-  if (!may.length) return { full: "This project allows no server." }
-  return { full: may.some(s => s.load?.online) ? "All servers are full. It starts as soon as one has room." : "No server answers." }
+  if (best && best.r > 0) {
+    waiting.delete(p.id)
+    return best.s
+  }
+  // Right after a start nothing is measured yet, which is no reason to rent a machine.
+  if (may.some(s => !s.load && !s.rented)) return { full: "The servers are being measured." }
+  // A rented machine would not be in the list of a project that names its servers.
+  if (may.length || p.rule !== "only") waiting.set(p.id, Date.now())
+  if (!may.length) return { full: "This project allows no server that is on." }
+  if (!may.some(s => s.load?.online)) return { full: "No server answers." }
+  if (may.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) return { full: "The disk is full on every server. Free some space." }
+  return { full: "All servers are full. It starts as soon as one has room." }
 }

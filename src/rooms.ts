@@ -1,0 +1,237 @@
+/** Rooms, and who sees what: every socket gets only what its user may see. Invitations, presence and room messages. */
+// The page does not talk to TerraScale itself: TerraScale has no access rules for single documents, so a guest's token could
+// read every workspace. The server holds the live store and sends each socket only what that user may see.
+import { db, sha, token, type Me } from "./auth.ts"
+import { wish } from "./god.ts"
+import { all, get, listen, newId, save } from "./store.ts"
+import { kinds } from "./schema.ts"
+import type { Change, Docs, Kind, Message, Room } from "./types.ts"
+
+/** The newest messages that a page starts with, for each workspace or room. The rest comes when it is asked for. */
+const PAGE = 300
+const MEMBERS = 100
+
+export const roomsOf = (user: string) => all("room").filter(r => r.members.includes(user))
+/** A room that this user may use. The same words for "not yours" and "not there", so nobody can look for rooms. */
+export function mine(me: Me, id: string): Room {
+  const room = get("room", id)
+  if (!room || (!me.owner && !room.members.includes(me.id))) throw new Error("There is no such room.")
+  return room
+}
+
+// --- What somebody may see ---
+
+type Scope = { me: Me; rooms: Set<string>; gods: Set<string>; members: Set<string> }
+function scope(me: Me): Scope {
+  const rooms = roomsOf(me.id)
+  return { me, rooms: new Set(rooms.map(r => r.id)), gods: new Set(rooms.flatMap(r => r.gods)), members: new Set(rooms.flatMap(r => r.members)) }
+}
+
+/** What a guest gets of a document: undefined for nothing. Every field is named, so a new one stays unseen. */
+function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | undefined {
+  const inRoom = (room?: string) => !!room && s.rooms.has(room)
+  switch (kind) {
+    case "room": {
+      const d = doc as Docs["room"]
+      return s.rooms.has(d.id) ? d : undefined
+    }
+    case "message": {
+      const { id, project, room, from, by, text, media, at, note, became, quest, state } = doc as Docs["message"]
+      return inRoom(room) ? { id, project, room, from, by, text, media, at, note, became, quest, state } as Message : undefined
+    }
+    case "user": {
+      const { id, name, email, picture, role, at, seen } = doc as Docs["user"]
+      return s.members.has(id) ? { id, name, picture, role, at, seen, email: id === s.me.id ? email : "" } as Docs["user"] : undefined
+    }
+    case "quest": {
+      const { id, n, project, room, title, state, plan, at } = doc as Docs["quest"]
+      return inRoom(room) ? { id, n, project, room, title, state, at, goal: "", round: 1, plan: plan && { summary: plan.summary, tests: [], risks: [], assumed: [] } } as Docs["quest"] : undefined
+    }
+    case "media": {
+      const { id, name, type, size, by, at, room } = doc as Docs["media"]
+      return inRoom(room) ? { id, name, type, size, by, at, room } as Docs["media"] : undefined
+    }
+    case "project": {
+      const { id, name } = doc as Docs["project"]
+      return s.gods.has(id) ? { id, name } as Docs["project"] : undefined
+    }
+    default: return
+  }
+}
+
+export const mayRead = (me: Me, media: string) => { const m = get("media", media); return m && (me.owner || (!!m.room && scope(me).rooms.has(m.room))) ? m : undefined }
+
+function newest(messages: Message[], by: (m: Message) => string) {
+  const count = new Map<string, number>()
+  return messages.sort((a, b) => b.at - a.at).filter(m => { const n = (count.get(by(m)) ?? 0) + 1; count.set(by(m), n); return n <= PAGE }).reverse()
+}
+
+/** Every document that somebody starts with. */
+export function docsFor(me: Me): { [K in Kind]: Docs[K][] } {
+  const s = me.owner ? undefined : scope(me)
+  return Object.fromEntries(kinds.map(k => {
+    let docs: Docs[Kind][] = all(k)
+    if (s) docs = docs.flatMap(d => (guest(s, k, d) as Docs[Kind]) ?? [])
+    if (k === "message") docs = newest(docs as Message[], m => (me.owner ? m.project : m.room!))
+    return [k, docs]
+  })) as unknown as { [K in Kind]: Docs[K][] }
+}
+
+export const older = (project: string, before: number) => all("message").filter(m => m.project === project && m.at < before).sort((a, b) => a.at - b.at).slice(-PAGE)
+
+// --- Sockets and presence, in memory only ---
+
+type Peer = { me: Me; send(text: string): void; close(): void; see(c: Change, text: () => string): void }
+const peers = new Set<Peer>()
+const typed = new Map<string, number>()
+const TYPING_MS = 4_000
+
+/** What one guest was told, so that what is taken away is said to be gone. */
+function guestFeed(me: Me, send: (text: string) => void) {
+  const known = new Map<string, { kind: Kind; id: string; text: string }>()
+  const tell = (kind: Kind, doc: { id: string }) => {
+    const text = JSON.stringify({ kind, doc }), key = `${kind} ${doc.id}`
+    if (known.get(key)?.text === text) return
+    known.set(key, { kind, id: doc.id, text })
+    send(text)
+  }
+  const gone = (kind: Kind, id: string) => { if (known.delete(`${kind} ${id}`)) send(JSON.stringify({ kind, gone: id })) }
+  const look = (s: Scope, kind: Kind, id: string, doc: Docs[Kind] | undefined) => {
+    const view = doc && guest(s, kind, doc)
+    view ? tell(kind, view) : gone(kind, id)
+  }
+  return {
+    /** The start: everything, remembered as told. */
+    start() {
+      const docs = docsFor(me)
+      for (const k of kinds) for (const doc of docs[k]) known.set(`${k} ${doc.id}`, { kind: k, id: doc.id, text: JSON.stringify({ kind: k, doc }) })
+      return docs
+    },
+    see(c: Change) {
+      const s = scope(me)
+      // A room decides what else is seen: look again at all that was told, and at all there is now.
+      if (c.kind === "room") {
+        for (const x of [...known.values()]) look(s, x.kind, x.id, get(x.kind, x.id))
+        const docs = docsFor(me)
+        for (const k of kinds) for (const doc of docs[k]) if (!known.has(`${k} ${doc.id}`)) tell(k, doc)
+      } else if ("gone" in c) gone(c.kind, c.gone)
+      else look(s, c.kind, c.doc.id, c.doc)
+    },
+  }
+}
+
+/** A socket joins. It gets its documents now, and every change that it may see afterwards. */
+export function connect(me: Me, send: (text: string) => void, close: () => void) {
+  const feed = me.owner ? undefined : guestFeed(me, send)
+  const peer: Peer = { me, send, close, see: feed ? c => feed.see(c) : (_, text) => send(text()) }
+  const docs = feed ? feed.start() : docsFor(me)
+  peers.add(peer)
+  return {
+    docs,
+    /** Says who is here, once the page has its documents. */
+    greet: () => { for (const r of all("room")) if (me.owner || r.members.includes(me.id)) here(r.id) },
+    off: () => { peers.delete(peer); for (const r of roomsOf(me.id)) here(r.id) },
+  }
+}
+
+listen(c => {
+  let text: string | undefined
+  const whole = () => (text ??= JSON.stringify(c))
+  for (const p of peers) try { p.see(c, whole) } catch (e) { console.error("A socket missed a change", e); p.close() }
+})
+
+export const sockets = () => [...peers].map(p => ({ me: p.me, send: p.send, close: p.close }))
+
+/** Tells a room who is in it and who writes. */
+function here(id: string) {
+  const room = get("room", id)
+  if (!room) return
+  const users = [...new Set([...peers].map(p => p.me.id).filter(u => room.members.includes(u)))]
+  const typing = users.filter(u => (typed.get(`${id} ${u}`) ?? 0) > Date.now())
+  const text = JSON.stringify({ here: { room: id, users, typing } })
+  for (const p of peers) if (p.me.owner || room.members.includes(p.me.id)) p.send(text)
+}
+
+export function typing(me: Me, id: string) {
+  const room = mine(me, id), key = `${room.id} ${me.id}`
+  // One word to the room is enough while it still shows.
+  if ((typed.get(key) ?? 0) - Date.now() > TYPING_MS - 1_500) return
+  typed.set(key, Date.now() + TYPING_MS)
+  here(room.id)
+  setTimeout(() => { if ((typed.get(key) ?? 0) <= Date.now()) { typed.delete(key); here(room.id) } }, TYPING_MS + 50)
+}
+
+// --- Rooms and their members ---
+
+export function setRoom(me: Me, x: { id?: string; name?: string; gods?: string[] }) {
+  const gods = x.gods && [...new Set(x.gods)]
+  if (gods?.some(g => !get("project", g))) throw new Error("There is no such workspace.")
+  if (x.id) {
+    const old = mine(me, x.id)
+    return save("room", { ...old, name: x.name ?? old.name, gods: gods ?? old.gods })
+  }
+  if (!x.name) throw new Error("A room needs a name.")
+  return save("room", { id: newId(), name: x.name, owner: me.id, members: [me.id], gods: gods ?? [], at: Date.now() })
+}
+
+function add(room: Room, user: string) {
+  if (room.members.includes(user)) return room
+  if (room.members.length >= MEMBERS) throw new Error("This room is full.")
+  return save("room", { ...room, members: [...room.members, user] }) as Room
+}
+export function remove(id: string, user: string) {
+  const room = get("room", id)
+  if (!room?.members.includes(user)) return
+  save("room", { ...room, members: room.members.filter(m => m !== user) })
+  typed.delete(`${id} ${user}`)
+  here(id)
+}
+
+// --- Invitations: for one room, for seven days, and only their hash is stored ---
+
+db.run("CREATE TABLE IF NOT EXISTS invites (hash TEXT PRIMARY KEY, room TEXT, until INTEGER)")
+const invitation = db.query<{ room: string }, [string, number]>("SELECT room FROM invites WHERE hash = ? AND until > ?")
+
+export function invite(room: string) {
+  const t = token()
+  db.run("DELETE FROM invites WHERE until < ?", [Date.now()])
+  db.run("INSERT INTO invites VALUES (?, ?, ?)", [sha(t), room, Date.now() + 7 * 86_400_000])
+  return t
+}
+/** Ends every invitation to a room. */
+export const revoke = (room: string) => { db.run("DELETE FROM invites WHERE room = ?", [room]) }
+export function invited(t: string | undefined) {
+  const row = t ? invitation.get(sha(t), Date.now()) : undefined
+  return row ? get("room", row.room) : undefined
+}
+export const admits = (user: string, t?: string) => !!invited(t) || roomsOf(user).length > 0
+export function join(user: string, t: string) {
+  const room = invited(t)
+  if (room) add(room, user)
+}
+
+/** Takes somebody out of a room. The links that are out would let them back in, so they end too. */
+export function kick(me: Me, id: string, user: string) {
+  mine(me, id)
+  revoke(id)
+  remove(id, user)
+}
+
+// --- Messages ---
+
+const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+export const names = (text: string, name: string) => new RegExp(`(^|[\\s(,:;])@${literal(name)}(?![\\p{L}\\p{N}_-])`, "iu").test(text)
+
+/** A message in a room. A God hears it when it is named, or when it is the only one there. Others are talk among people. */
+export function say(me: Me, x: { room: string; project?: string; text: string; media: string[] }) {
+  let room = mine(me, x.room)
+  if (x.media.some(id => get("media", id)?.room !== room.id)) throw new Error("That file does not belong to this room.")
+  // The others have to know who spoke.
+  if (me.owner) room = add(room, me.id)
+  const gods = room.gods.flatMap(id => get("project", id) ?? [])
+  const named = gods.filter(p => names(x.text, p.name))
+  const asked = named.length ? named : gods.length === 1 ? gods : []
+  const media = x.media.length ? x.media : undefined
+  for (const p of asked) wish(p, { text: x.text, by: me.id, room: room.id, media })
+  if (!asked.length) save("message", { id: newId(), project: (gods.find(p => p.id === x.project) ?? gods[0])?.id ?? "", room: room.id, from: "you", by: me.id, text: x.text, media, at: Date.now() })
+}

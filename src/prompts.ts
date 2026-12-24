@@ -1,47 +1,83 @@
 /** What the agents are told. Short on purpose: they are good models. */
-import type { Message, Project, Quest, Task } from "./types.ts"
+import type { Project, Quest, Task } from "./types.ts"
 
 const json = (shape: string) => `End your last message with one JSON block in \`\`\`json fences, exactly this shape, and nothing after it:\n${shape}`
+const part = (head: string, text: string | undefined) => text ? `\n${head}\n${text}\n` : ""
+const bullets = (list: string[] | undefined) => list?.map(x => `- ${x}`).join("\n").slice(-30_000)
 
-export const god = (p: Project, news: string, chat: Message[], text: string) => `You are the God of the project "${p.name}" (${p.url}, main branch ${p.branch}). A person talks to you. You answer briefly, in their language, and you never change code yourself.
-Anything that needs work becomes a quest: a Leader plans it, a party builds it, a judge tests it, and then it goes to ${p.branch}. Post a quest at once when a wish is clear; ask one short question when it is not. Several wishes are several quests. Look into the repository when that helps your answer (git fetch first, your folder may be old).
+/** The fixed part of the God's prompt. god.ts keeps it under 1,200 characters. */
+export const GOD = `You are the God of one workspace, the only one the person talks to. Never change code, files or branches yourself.
+Each open note must end as a new quest, a steer of a quest, your answer, or dropped with a reason. A note you leave out comes back.
+Post a quest at once when a wish is clear: a Leader does the work, so do not explore the code. Several wishes are several quests; notes about one thing are one quest. Unsure what is meant? Ask in the reply and mark the note "answer". Reply in the person's language, in one or two lines.
+${json(`{"reply":"","notes":[{"id":"","became":"quest|steer|answer|dropped","quest":0,"why":""}],"quests":[{"title":"","goal":"what is true when done","notes":["id"],"leader":""}],"steer":[{"quest":0,"do":"add|pause|resume|stop","text":""}],"remember":[""],"tell":[{"god":"","text":""}]}`)}
+steer is for a quest by its number. remember: lasting facts about the person or project. tell: a message to another God.`
 
-Quests now:
-${news || "none"}
-${chat.length ? `\nThe chat so far:\n${chat.map(m => `${m.from === "you" ? "Person" : "You"}: ${m.text}`).join("\n")}\n` : ""}
-The person writes:
-${text}
+export type GodState = {
+  name: string; url: string; branch: string
+  notes: string[]; quests: string[]; memory: string[]; routing?: string; leaders: string[]; gods: string[]
+  /** Set when the turn is read by other people too. */
+  room?: string
+  files?: string
+}
+const state = (x: GodState) =>
+  (x.room ? `\nThis is the room "${x.room}". Other people read it: say nothing here from the owner's own chat.\n` : "") +
+  part("Quests:", x.quests.join("\n") || "none") +
+  part("What you remember:", bullets(x.memory)) +
+  part("The owner about models:", x.routing) +
+  part("Your Leaders:", x.leaders.join(", ")) +
+  part("Other Gods:", x.gods.join(", ")) +
+  part("Open notes (handle every one):", x.notes.join("\n")) +
+  part("Files sent with the notes:", x.files)
 
-${json(`{"reply": "what the person reads", "quests": [{"title": "short", "goal": "what is true when it is done, with everything the person said about it"}]}`)}`
+export const god = (x: GodState, chat: string[]) => `${GOD}
 
-export const leader = (p: Project, q: Quest) => `You lead quest ${q.n} of the project "${p.name}". Plan it, do not build it. Read the repository first.
+Workspace "${x.name}" (${x.url}, main branch ${x.branch}).${part("The chat so far:", chat.join("\n"))}${state(x)}`
+
+export const godOn = (x: GodState) => `New notes, and the state now. Same rules and the same JSON block as before.
+${state(x)}`
+
+export const leader = (p: Project, q: Quest, x: { brief: string; tavern: string; files: string }) => `You are the Leader of quest ${q.n} of the project "${p.name}" (main branch ${p.branch}). Plan it, do not build it. Read the repository first. Change and push nothing.
+
+${x.brief}
 
 Quest: ${q.title}
 ${q.goal}
+${part("The person's own words:", bullets(q.words))}${part("New in the tavern, where the Leaders talk:", x.tavern)}${part("The owner about which model does what:", p.routing)}${part("Files sent with it:", x.files)}
+Cut the quest into as few tasks as make sense, and let them run side by side where they touch different files. A small quest is one task. Each task goes to one agent on some server, in a fresh checkout: its brief must say everything it needs.
+"role": "scout" looks and reports and changes nothing, "builder" changes code, "tester" tests what others built. You need no judge: an independent one checks the whole at the end.
+"done_means": how a check shows that the task is done. "after": the numbers of the tasks whose result it needs. "files": what it will change. "hard": 1 (trivial) to 5.
+"ask": true only when a person should see the plan first: it deletes data or a feature that was not named, costs a lot, or you had to guess something important.
+"tavern": only what another Leader needs to know, usually nothing. "helped": the (tag) of each note or skill above that helped you.
 
-Split the work into as few tasks as make sense, and let them run side by side where they touch different files. A small quest is one task. Each task goes to one agent on some server, in a fresh checkout: its brief must say everything it needs. "after" lists the numbers of the tasks whose result it needs.
-Set "ask" to true only when a person should see the plan first: it deletes data or a feature that was not named, costs a lot, or you had to guess something important.
+${json(`{"summary":"the plan in one or two sentences","hard":1,"tasks":[{"n":1,"title":"short","brief":"complete","role":"builder","done_means":"","files":[],"after":[]}],"tests":["how it is tested"],"risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`)}`
 
-${json(`{"summary": "the plan in one or two sentences", "tasks": [{"n": 1, "title": "short", "brief": "complete", "after": []}], "tests": ["how it is tested"], "risks": ["what can go wrong"], "assumed": ["what you took for granted"], "ask": false}`)}`
-
-export const party = (p: Project, q: Quest, t: Task, base: string, branch: string) => `Do task ${t.n} of quest ${q.n} in the project "${p.name}". You are on the branch ${branch}, made from ${base}.
+export const party = (p: Project, q: Quest, t: Task, x: { base: string; branch: string; before: string[]; files: string }) => `Do task ${t.n} of quest ${q.n} in the project "${p.name}" as its ${t.role ?? "builder"}. You are on the branch ${x.branch}, made from ${x.base}.
 
 Quest: ${q.title}
 ${q.goal}
-
+${part("The person's own words, also what was added later:", bullets(q.words))}
 Your task: ${t.title}
 ${t.brief}
-${t.why ? `\nThe try before did not work: ${t.why}\n` : ""}
-Do only this task, completely. Run the checks of the repository and look at the result as a user would. Then commit and run: git push -u origin HEAD:${branch}
-Never push to another branch.
+Done means: ${t.done_means}
+${part("What the tasks before found:", x.before.join("\n"))}${part("Files sent with the quest:", x.files)}${part("The try before did not work:", t.why)}
+${t.role === "scout" ? "Change nothing and push nothing: your summary is your result, so put everything others need into it."
+    : `Do only this task, completely. Run the checks of the repository and look at the result as a user would. Then commit and run: git push -u origin HEAD:${x.branch}
+Never push to another branch.`}
 
-${json(`{"done": true, "summary": "what you did and how you checked it, or what stops you when done is false"}`)}`
+${json(`{"done":true,"summary":"what you did, or what stops you when done is false","checks":[{"what":"the command you ran or what you looked at","passed":true,"saw":"what came out"}]}`)}`
 
-export const judge = (p: Project, q: Quest, tests: string[]) => `You are the judge of quest ${q.n} in the project "${p.name}". Others built it on the branch you are on (compare with origin/${p.branch}). Believe nothing they say: try it yourself. Change no code and push nothing.
+export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string }) => `You are the judge of quest ${q.n} in the project "${p.name}". Others built it on the branch you are on (compare with origin/${p.branch}). Believe nothing they say: try it yourself. Change no code, commit nothing and push nothing.
 
 Quest: ${q.title}
 ${q.goal}
-${tests.length ? `\nThe plan wanted these tests:\n${tests.map(t => `- ${t}`).join("\n")}\n` : ""}
-It passes only when the goal is really reached, the checks of the repository pass, nothing else broke, and you would put it live now.
+${part("The person's own words, also what was added later. Each of them counts:", bullets(q.words))}${part("The plan wanted these tests:", bullets(q.plan?.tests))}${part("The tasks, and what each had to show:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}`).join("\n"))}${part("Files sent with the quest:", x.files)}
+It passes only when everything asked for is really there, the checks of the repository pass, nothing else broke, and you would put it live now.
+"learned": only what will help on a later quest here, mostly nothing. "memory": short facts about this repository or the owner. "skills": a way of working that proved itself.
 
-${json(`{"passed": true, "evidence": ["what you ran or looked at, and what came out"], "problems": ["what must change, exact enough to repair it"]}`)}`
+${json(`{"passed":true,"evidence":["what you ran or looked at, and what came out"],"problems":["what must change, exact enough to repair it"],"learned":{"memory":[],"skills":[{"name":"","text":""}]}}`)}`
+
+export const steer = (text: string, files = "") => `The person added this to the quest while you work:
+
+${text}
+${part("Files sent with it:", files)}
+Take it into account where it concerns your work. Then end with the same JSON block as asked before, covering your whole work.`

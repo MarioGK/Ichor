@@ -1,0 +1,133 @@
+/** Settings of a workspace, of a room, and of this device and account. */
+import { useState, useSyncExternalStore, type FormEvent } from "react"
+import type { Project, Room, Routine, Tier } from "../types.ts"
+import { bloom, play, prefs, savePrefs, subscribePrefs } from "./effects.tsx"
+import { forgetInvite, order, useLive } from "./live.ts"
+import { Field, go, Icon, Person, short, span, Sure } from "./ui.tsx"
+
+const tiers: [Tier, string, string][] = [["god", "God", "Listens and posts quests"], ["leader", "Leader", "Plans and leads"], ["party", "Party", "Builds and tests"], ["judge", "Judge", "Tries to break it"], ["helper", "Helpers", "Small jobs on the side"]]
+const Top = ({ title, back, label }: { title: string; back: string; label: string }) =>
+  <header className="bar-top"><button className="icon-button back always" aria-label={label} title={label} onClick={() => go(back)}><Icon name="back" /></button><h1>{title}</h1></header>
+
+export function Workspace({ p }: { p: Project }) {
+  const live = useLive()
+  const set = (x: Partial<Project>) => order("project", { id: p.id, ...x })
+  const models = [...new Set(live.project.flatMap(x => [...Object.values(x.models ?? {}), ...Object.values(x.allowed ?? {}).flat()]).filter(Boolean))].sort()
+  const routines = live.routine.filter(r => r.project === p.id).sort((a, b) => b.at - a.at).slice(0, 6)
+  return <>
+    <Top title={p.name} back={`w/${p.id}`} label="Back to the chat" />
+    <div className="page"><div className="column form">
+      <section><h2>Workspace</h2>
+        <label>Name<Field value={p.name} save={name => name && set({ name })} maxLength={60} /></label>
+        <label>Address of the repository<Field value={p.url} save={url => url && set({ url })} /></label>
+        <label>Main branch<Field value={p.branch} save={branch => branch && set({ branch })} /></label>
+        <label>When a quest passes<select value={p.push} onChange={e => set({ push: e.target.value as Project["push"] })}><option value="alone">Push to {p.branch} by itself</option><option value="ask">Ask me first</option></select></label>
+      </section>
+      <section><h2>Servers</h2>
+        <label>Where it may work<select value={p.rule} onChange={e => set({ rule: e.target.value as Project["rule"] })}><option value="any">On any server</option><option value="only">Only on these</option><option value="but">On any but these</option></select></label>
+        {p.rule !== "any" && <fieldset><legend>{p.rule === "only" ? "Only these" : "Not these"}</legend>
+          {live.server.filter(s => !s.rented).map(s => <label key={s.id} className="check"><input type="checkbox" checked={p.servers.includes(s.id)} onChange={e => set({ servers: e.target.checked ? [...p.servers, s.id] : p.servers.filter(x => x !== s.id) })} />{s.id}</label>)}
+        </fieldset>}
+      </section>
+      <section><h2>Models</h2>
+        <p className="dim">Written as provider/model:effort. Only the allowed models of a tier are used when the first one cannot.</p>
+        <datalist id="models">{models.map(m => <option key={m} value={m} />)}</datalist>
+        {tiers.map(([tier, name, what]) => <Models key={tier} name={name} what={what} model={p.models[tier] ?? ""} allowed={p.allowed?.[tier] ?? []}
+          setModel={m => set({ models: { [tier]: m } as Project["models"] })} setAllowed={list => set({ allowed: { ...p.allowed, [tier]: list } })} />)}
+        <label>Which model for what, in your own words<Field lines={3} value={p.routing ?? ""} save={routing => set({ routing })} maxLength={1000} placeholder="For example: Opus plans. Haiku writes small tests." /></label>
+        <label>When a model has reached its limit<select value={p.fallback ?? "ask"} onChange={e => set({ fallback: e.target.value as Project["fallback"] })}><option value="ask">Ask me</option><option value="auto">Go on with the next allowed model</option></select></label>
+      </section>
+      <section><h2>Care</h2>
+        <p className="dim">Every night the workspace tidies its memory and improves its skills. Each change can be taken back.</p>
+        <div className="orders"><button onClick={() => order("care", { project: p.id, kind: "tidy" })}>Tidy up now</button><button onClick={() => order("care", { project: p.id, kind: "improve" })}>Improve now</button></div>
+        {!routines.length && <p><small>Nothing has been done yet.</small></p>}
+        <ul className="routines">{routines.map(r => <RoutineRow key={r.id} r={r} />)}</ul>
+      </section>
+    </div></div>
+  </>
+}
+
+function Models({ name, what, model, allowed, setModel, setAllowed }: { name: string; what: string; model: string; allowed: string[]; setModel: (m: string) => void; setAllowed: (l: string[]) => void }) {
+  const [text, write] = useState("")
+  const add = () => { const m = text.trim(); if (m && !allowed.includes(m)) setAllowed([...allowed, m]); write("") }
+  return <div className="tier">
+    <label><span>{name}<small>{what}</small></span><Field value={model} save={m => m && setModel(m)} list="models" aria-label={`Model of the ${name}`} placeholder="provider/model:effort" /></label>
+    <details>
+      <summary>{allowed.length ? `${allowed.length} more allowed` : "No other model allowed"}</summary>
+      <ul className="chips">{allowed.map(m => <li key={m}>{m}<button type="button" className="icon-button" aria-label={`Do not allow ${m}`} onClick={() => setAllowed(allowed.filter(x => x !== m))}><Icon name="close" size={12} /></button></li>)}</ul>
+      <div className="joined"><input value={text} list="models" spellCheck={false} placeholder="provider/model:effort" aria-label={`Allow another model for ${name}`} onChange={e => write(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); add() } }} /><button type="button" onClick={add} disabled={!text.trim()}>Allow</button></div>
+    </details>
+  </div>
+}
+
+function RoutineRow({ r }: { r: Routine }) {
+  return <li data-state={r.state}>
+    <div><b>{r.kind === "tidy" ? "Tidy up" : "Improve"}</b><small>{short(r.at)}{r.state === "running" ? ", under way" : r.state === "failed" ? ", failed" : r.state === "undone" ? ", taken back" : r.ended ? `, took ${span(r.ended - r.at)}` : ""}</small>
+      {r.state === "done" && !!r.undo?.length && <button className="quiet" onClick={() => order("routine.undo", { id: r.id })}>Undo</button>}</div>
+    {r.changes?.length ? <ul>{r.changes.map((c, i) => <li key={i}>{c}</li>)}</ul> : r.state === "done" && <small>Nothing had to change.</small>}
+    {r.why && <p className="why">{r.why}</p>}
+  </li>
+}
+
+export function RoomSettings({ room }: { room: Room }) {
+  const live = useLive()
+  const owner = live.me?.role !== "guest"
+  const invite = live.invite?.room === room.id ? live.invite.url : undefined
+  const [copied, setCopied] = useState(false)
+  return <>
+    <Top title={room.name} back={`r/${room.id}`} label="Back to the room" />
+    <div className="page"><div className="column form">
+      {owner && <section><h2>Room</h2>
+        <label>Name<Field value={room.name} save={name => name && order("room", { id: room.id, name })} maxLength={60} /></label>
+        <fieldset><legend>Gods in it</legend>{live.project.map(p => <label key={p.id} className="check"><input type="checkbox" checked={room.gods.includes(p.id)} onChange={e => order("room", { id: room.id, gods: e.target.checked ? [...room.gods, p.id] : room.gods.filter(x => x !== p.id) })} />{p.name}</label>)}</fieldset>
+      </section>}
+      <section><h2>People</h2>
+        <ul className="people">{[...new Set([room.owner, ...room.members])].map(id => {
+          const u = live.user.find(u => u.id === id)
+          return <li key={id}><Person user={u} /><span><b>{u?.name ?? "Somebody"}{id === live.me?.id && " (you)"}</b><small>{id === room.owner ? "Owner" : "Guest"}{live.here[room.id]?.users.includes(id) ? ", here now" : ""}</small></span>
+            {owner && id !== room.owner && <Sure className="quiet" ask="Remove from room?" onYes={() => order("room.kick", { id: room.id, user: id })}>Remove</Sure>}</li>
+        })}</ul>
+        {owner ? <>
+          <button onClick={() => { setCopied(false); forgetInvite(); order("room.invite", { id: room.id }) }}><Icon name="plus" size={15} />Make an invitation link</button>
+          {invite && <div className="notice"><p>Send this link to the person. It lets them into this room only.</p>
+            <div className="joined"><input readOnly value={invite} aria-label="Invitation link" onFocus={e => e.target.select()} /><button onClick={() => void navigator.clipboard.writeText(invite).then(() => setCopied(true), () => setCopied(false))}>{copied ? "Copied" : "Copy"}</button></div></div>}
+        </> : <Sure ask="Yes, leave this room" onYes={() => { if (order("room.leave", { id: room.id })) go("menu") }}>Leave the room</Sure>}
+      </section>
+    </div></div>
+  </>
+}
+
+export function Device() {
+  const live = useLive()
+  const p = useSyncExternalStore(subscribePrefs, prefs)
+  const owner = live.me?.role !== "guest"
+  const add = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const form = e.currentTarget, data = new FormData(form)
+    if (order("project", { url: String(data.get("url")).trim(), name: String(data.get("name")).trim() || undefined, branch: String(data.get("branch")).trim() || undefined })) form.reset()
+  }
+  return <>
+    <Top title="Settings" back="menu" label="Back to the menu" />
+    <div className="page"><div className="column form">
+      <section><h2>When a quest is delivered</h2>
+        <label className="switch"><input type="checkbox" role="switch" checked={p.bloom} onChange={e => savePrefs({ bloom: e.target.checked })} />Show the bloom</label>
+        <label className="switch"><input type="checkbox" role="switch" checked={p.sound} onChange={e => { savePrefs({ sound: e.target.checked }); if (e.target.checked) play() }} />Play a soft sound on this device</label>
+        {p.sound && <label>How loud<input type="range" min={0} max={100} value={p.volume} onChange={e => savePrefs({ volume: Number(e.target.value) })} onPointerUp={() => play()} /></label>}
+        <button onClick={() => bloom("A quest is delivered")}>Show it once</button>
+      </section>
+      {owner && <section><h2>Add a workspace</h2>
+        <form className="stack" onSubmit={add}>
+          <label>Address of the repository<input name="url" required placeholder="https://github.com/you/app" autoCapitalize="none" spellCheck={false} /></label>
+          <div className="two"><label>Name<input name="name" placeholder="From the address" maxLength={60} /></label><label>Main branch<input name="branch" placeholder="main" autoCapitalize="none" spellCheck={false} /></label></div>
+          <div className="orders"><button className="go">Add the workspace</button></div>
+        </form>
+      </section>}
+      <section><h2>Account</h2>
+        {live.me && <ul className="people"><li><Person user={live.me} name={live.me.name || "Owner"} /><span><b>{live.me.name || "The owner"}</b><small>{live.me.email ? `${live.me.email}, ` : ""}{live.me.role === "guest" ? "guest" : "owner"}</small></span></li></ul>}
+        <form method="post" action="/auth/logout"><button>Sign out</button></form>
+        <p><small>{live.store ? live.store.ok ? live.store.kind === "file" ? "Everything is kept in a file on the server." : "Everything is kept at TerraScale." : "The store does not answer. Changes are kept and sent later." : ""}</small></p>
+        <p><small>Version {live.version.slice(0, 9) || "unknown"}</small></p>
+      </section>
+    </div></div>
+  </>
+}

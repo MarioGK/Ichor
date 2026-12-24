@@ -1,37 +1,145 @@
 /** The documents of the server, live. */
 import { useSyncExternalStore } from "react"
-import type { Change, Docs, Kind } from "../types.ts"
+import type { Change, Docs, Kind, Message, Quest, User } from "../types.ts"
 
 type All = { [K in Kind]: Docs[K][] }
-export type State = All & { state: "opening" | "open" | "closed" | "locked"; wrong: string }
-let now: State = { state: "opening", wrong: "", server: [], project: [], message: [], quest: [], task: [] }
-const listeners = new Set<() => void>()
-const set = (x: Partial<State>) => { now = { ...now, ...x }; for (const f of listeners) f() }
-export const useLive = () => useSyncExternalStore(f => (listeners.add(f), () => listeners.delete(f)), () => now)
+export type Store = { kind: string; ok: boolean; why?: string }
+export type Here = { users: string[]; typing: string[] }
+export type State = All & {
+  /** "noroom" is a guest who is signed in but whom no room lets in. */
+  state: "opening" | "open" | "closed" | "locked" | "noroom"
+  /** A first `hello` came, so there is something to show even without a connection. */
+  seen: boolean
+  wrong: string
+  me?: User
+  store?: Store
+  speech: boolean
+  here: Record<string, Here>
+  invite?: { room: string; url: string }
+  /** A new version is live and the page waits for a good moment to load it. */
+  update: boolean
+  /** Workspaces that have no older messages than the ones here. */
+  first: Record<string, boolean>
+  version: string
+}
+type Hello = { hello: string; me?: User; docs: Partial<All>; store?: Store; speech?: boolean }
+type Incoming = Hello | Change | { wrong: string } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { store: Store }
 
-let ws: WebSocket | undefined, version = "", opened = false, tries = 0
-function open() {
-  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/live`)
-  opened = false
-  ws.onopen = () => { opened = true; tries = 0 }
-  ws.onmessage = e => {
-    const m = JSON.parse(e.data) as { hello: string; docs: All } | { wrong: string } | Change
-    if ("hello" in m) {
-      // A new version is live: take it.
-      if (version && version !== m.hello) return location.reload()
-      version = m.hello
-      set({ ...m.docs, state: "open", wrong: "" })
-    } else if ("wrong" in m) set({ wrong: m.wrong })
-    else {
-      const rest = (now[m.kind] as { id: string }[]).filter(d => d.id !== ("gone" in m ? m.gone : m.doc.id))
-      set({ [m.kind]: "gone" in m ? rest : [...rest, m.doc] } as Partial<State>)
+const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, settings: true }
+const names = Object.keys(kinds) as Kind[]
+const maps = Object.fromEntries(names.map(k => [k, new Map()])) as unknown as { [K in Kind]: Map<string, Docs[K]> }
+const lists = () => Object.fromEntries(names.map(k => [k, [...maps[k].values()]])) as unknown as All
+
+let now: State = { ...lists(), state: "opening", seen: false, wrong: "", speech: false, here: {}, update: false, first: {}, version: "" }
+const listeners = new Set<() => void>()
+const subscribe = (f: () => void) => (listeners.add(f), () => void listeners.delete(f))
+const snapshot = () => now
+export const useLive = () => useSyncExternalStore(subscribe, snapshot)
+
+// Many changes in one moment render once.
+const dirty = new Set<Kind>()
+let pending: Partial<State> = {}, due: ReturnType<typeof setTimeout> | undefined
+function set(x: Partial<State>) { Object.assign(pending, x); due ??= setTimeout(flush, 16) }
+function flush() {
+  due = undefined
+  const next = { ...now, ...pending }
+  for (const k of dirty) (next as any)[k] = [...maps[k].values()]
+  dirty.clear(); pending = {}; now = next
+  for (const f of listeners) f()
+}
+
+const feasts = new Set<(q: Quest) => void>()
+/** Calls `f` when a quest gets delivered while the page is open. */
+export const onDelivered = (f: (q: Quest) => void) => (feasts.add(f), () => void feasts.delete(f))
+function compare(old: Quest | undefined, q: Quest) {
+  if (old && old.state !== "delivered" && q.state === "delivered") for (const f of feasts) f(q)
+}
+
+/** Whether somebody is in the middle of writing, so that nothing may be taken from under their hands. */
+const writing = () => {
+  const e = document.activeElement
+  return (e instanceof HTMLTextAreaElement || (e instanceof HTMLInputElement && !["checkbox", "radio", "range", "button", "submit"].includes(e.type))) && !!e.value.trim()
+}
+let waiting: ReturnType<typeof setInterval> | undefined
+function update() {
+  if (!writing()) return location.reload()
+  set({ update: true })
+  waiting ??= setInterval(() => { if (!writing()) location.reload() }, 2000)
+}
+
+let ws: WebSocket | undefined, version = "", tries = 0, again: ReturnType<typeof setTimeout> | undefined
+// Which workspaces were asked for older messages, in the order of the answers.
+let asked: string[] = []
+let clear: ReturnType<typeof setTimeout> | undefined
+function wrong(text: string) {
+  set({ wrong: text })
+  clearTimeout(clear)
+  if (text) clear = setTimeout(() => set({ wrong: "" }), 9000)
+}
+
+function take(m: Incoming) {
+  if ("hello" in m) {
+    // A new version is live: take it.
+    if (version && version !== m.hello) update()
+    else version = m.hello
+    set({ version })
+    for (const k of names) {
+      const old = maps[k]
+      const next = new Map(((m.docs[k] ?? []) as { id: string }[]).map(d => [d.id, d]))
+      if (k === "quest" && now.seen) for (const q of next.values()) compare(old.get(q.id) as Quest | undefined, q as Quest)
+      ;(maps as any)[k] = next
+      dirty.add(k)
     }
-  }
-  ws.onclose = () => {
-    tries++
-    set({ state: !opened && !version && tries > 1 ? "locked" : "closed" })
-    setTimeout(open, Math.min(4000, 200 * tries))
+    set({ state: "open", seen: true, me: m.me, store: m.store, speech: !!m.speech, first: {}, here: {} })
+  } else if ("wrong" in m) wrong(m.wrong)
+  else if ("here" in m) set({ here: { ...(pending.here ?? now.here), [m.here.room]: { users: m.here.users, typing: m.here.typing } } })
+  else if ("invite" in m) set({ invite: m.invite })
+  else if ("store" in m) set({ store: m.store })
+  else if ("older" in m) {
+    for (const x of m.older) maps.message.set(x.id, x)
+    dirty.add("message")
+    const project = asked.shift()
+    if (project && !m.older.length) set({ first: { ...(pending.first ?? now.first), [project]: true } })
+  } else if (kinds[m.kind]) {
+    const map = maps[m.kind] as Map<string, { id: string }>
+    if ("gone" in m) map.delete(m.gone)
+    else {
+      if (m.kind === "quest") compare(map.get(m.doc.id) as Quest | undefined, m.doc)
+      map.set(m.doc.id, m.doc)
+    }
+    dirty.add(m.kind)
+    set({})
   }
 }
+
+function open() {
+  clearTimeout(again); again = undefined
+  const socket = ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/live`)
+  asked = []
+  socket.onopen = () => { tries = 0 }
+  socket.onmessage = e => { try { take(JSON.parse(e.data)) } catch (x) { console.error("Ichor sent something the page cannot read", x) } }
+  socket.onclose = () => {
+    if (ws !== socket) return
+    set({ state: "closed" })
+    // A socket does not say why it was refused; a plain request does.
+    void fetch("/live").then(r => {
+      if (ws === socket && (r.status === 401 || r.status === 403)) set({ state: r.status === 401 ? "locked" : "noroom" })
+    }).catch(() => {})
+    again = setTimeout(open, Math.min(15_000, 400 * 2 ** tries++) * (0.8 + Math.random() * 0.4))
+  }
+}
+// Somebody who comes back to the page does not wait for the next try.
+const nudge = () => { if (again && !document.hidden) { tries = 0; open() } }
+addEventListener("online", nudge)
+document.addEventListener("visibilitychange", nudge)
 open()
-export function order(name: string, x: object = {}) { set({ wrong: "" }); ws?.readyState === 1 ? ws.send(JSON.stringify({ order: name, ...x })) : set({ wrong: "Ichor is not connected right now." }) }
+
+/** Sends an order. False when there is no connection, so that the caller keeps what was written. */
+export function order(name: string, x: object = {}) {
+  if (ws?.readyState !== 1) { wrong("Ichor is not connected right now. Nothing was sent."); return false }
+  wrong("")
+  if (name === "older") asked.push((x as { project: string }).project)
+  ws.send(JSON.stringify({ order: name, ...x }))
+  return true
+}
+export const forgetInvite = () => set({ invite: undefined })

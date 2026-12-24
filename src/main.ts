@@ -1,83 +1,450 @@
-import { randomBytes, timingSafeEqual } from "node:crypto"
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
-import type { ServerWebSocket } from "bun"
-import { act, engine, wish } from "./quests.ts"
+/** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
+import { fileURLToPath } from "node:url"
+import type { Server as Listener } from "bun"
+import { base, bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
+import { care, careNow, undo } from "./care.ts"
+import { defaults, elastic, go, stopAll } from "./elastic.ts"
+import { wish } from "./god.ts"
+import { speak } from "./leaders.ts"
+import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
+import { act, engine } from "./quests.ts"
+import * as rooms from "./rooms.ts"
 import { watchServers } from "./servers.ts"
-import { all, get, home, listen, newId, remove, save } from "./store.ts"
-import type { Project, Server } from "./types.ts"
-import page from "./web/index.html"
+import { all, get, listen, openStore, remove, save, settled, state, newId } from "./store.ts"
+import type { Change, Project, Quest, Server, Settings, Tier } from "./types.ts"
+import html from "./web/index.html"
 
 const version = process.env.ICHOR_VERSION ?? "dev"
+const dev = !!process.env.ICHOR_DEV
+let ready = false, stopping = false
 
-// Whoever has the key can run agents with full rights, so it is asked for everywhere.
-const keyFile = `${home}/key`
-if (!existsSync(keyFile)) writeFileSync(keyFile, randomBytes(24).toString("hex"), { mode: 0o600 })
-const key = readFileSync(keyFile, "utf8").trim()
-const same = (a: string) => a.length === key.length && timingSafeEqual(Buffer.from(a), Buffer.from(key))
-const known = (r: Request) => same(new Bun.CookieMap(r.headers.get("cookie") ?? "").get("ichor") ?? "")
+const models: Project["models"] = { god: "claudeAgent/claude-opus-5-6:medium", leader: "claudeAgent/claude-opus-5-6:high", party: "claudeAgent/claude-opus-5-6:medium", judge: "claudeAgent/claude-opus-5-6:high", helper: "claudeAgent/claude-haiku-5-5:low" }
 
-const models: Project["models"] = { god: "claudeAgent/claude-opus-5-6:medium", leader: "claudeAgent/claude-opus-5-6:high", party: "claudeAgent/claude-opus-5-6:medium", judge: "claudeAgent/claude-opus-5-6:high" }
-if (!all("server").length && !process.env.ICHOR_EMPTY) {
-  save("server", { id: "gamma", ssh: null, on: true })
-  save("server", { id: "delta", ssh: "delta", on: true })
+// --- The page, and the headers of every answer ---
+
+const files = new Map<string, { body: Blob; cache: string }>()
+const brand = { "/icon.svg": "icon.svg", "/touch.png": "apple-touch-180.png", "/app-192.png": "app-192.png", "/app-512.png": "app-512.png", "/app-maskable-512.png": "app-maskable-512.png" }
+for (const [path, name] of Object.entries(brand)) files.set(path, { body: Bun.file(new URL(`./web/brand/${name}`, import.meta.url)), cache: "public, max-age=86400" })
+// Bun's own route for a page takes no headers, so outside of development Ichor bundles the page at its start and sends it itself.
+if (!dev) {
+  const built = await Bun.build({ entrypoints: [fileURLToPath(new URL("./web/index.html", import.meta.url))], minify: true, publicPath: "/", define: { "process.env.NODE_ENV": '"production"' } })
+  for (const o of built.outputs) {
+    const path = o.path.replace(/^\./, "")
+    if (path.endsWith(".html")) files.set("/", { body: o, cache: "no-cache" })
+    else files.set(path, { body: o, cache: "public, max-age=31536000, immutable" })
+  }
 }
 
-const sockets = new Set<ServerWebSocket<undefined>>()
-listen(c => { const text = JSON.stringify(c); for (const s of sockets) s.send(text) })
-
-/** What the page can ask for. Each name is one message over the socket. */
-const orders: Record<string, (x: any) => unknown> = {
-  say(x: { project: string; text: string }) { const p = get("project", x.project); if (p && x.text.trim()) wish(p, x.text.trim()) },
-  quest(x: { id: string; what: string; text?: string }) { const q = get("quest", x.id); if (q) act(q, x.what, x.text) },
-  project(x: Partial<Project>) {
-    const old = x.id ? get("project", x.id) : undefined
-    if (old) return save("project", { ...old, ...x, id: old.id, models: { ...old.models, ...x.models } })
-    if (!x.url || !/^(https:\/\/|git@|ssh:\/\/)[^\s'"]+$/.test(x.url)) throw new Error("Give the address of a Git repository.")
-    return save("project", { id: newId(), name: x.name || (x.url.split("/").at(-1) ?? "").replace(/\.git$/, ""), url: x.url, branch: x.branch || "main", rule: "any", servers: [], push: x.push ?? "ask", models: { ...models, ...x.models } })
-  },
-  server(x: Partial<Server>) {
-    if (!x.id || !/^[a-z0-9-]+$/.test(x.id)) throw new Error("A server needs a short name.")
-    const old = get("server", x.id)
-    if (x.ssh && !/^[\w.@-]+$/.test(x.ssh)) throw new Error("That is no SSH name.")
-    save("server", { id: x.id, ssh: x.ssh === undefined ? (old?.ssh ?? x.id) : x.ssh, on: x.on ?? old?.on ?? true, load: old?.load })
-  },
-  "server.gone"(x: { id: string }) { remove("server", x.id) },
+const safety = {
+  "content-security-policy": `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ${base}; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  // Invitations and the owner's link must not travel on to other sites.
+  "referrer-policy": "same-origin",
+  "cross-origin-opener-policy": "same-origin",
+  "cross-origin-resource-policy": "same-origin",
+  "permissions-policy": "camera=(self), microphone=(self), geolocation=()",
+  "cache-control": "no-store",
+  ...(https && { "strict-transport-security": "max-age=31536000" }),
+}
+function guard(r: Response) {
+  for (const [name, value] of Object.entries(safety)) if (!r.headers.has(name)) r.headers.set(name, value)
+  return r
 }
 
-const server = Bun.serve({
+/** A browser says where a page came from. Ours is the only one that may change anything or listen. */
+function ours(r: Request) {
+  const from = r.headers.get("origin")
+  if (!from) return false
+  if (origin) return from === origin
+  try { return new URL(from).host === r.headers.get("host") } catch { return false }
+}
+
+// --- What an order may hold: every field is checked, and nothing unknown gets into a document ---
+
+const no = (why: string): never => { throw new Error(why) }
+const text = (v: unknown, max: number) => typeof v === "string" && v.length <= max ? v : no("That text is missing or too long.")
+const match = (v: unknown, form: RegExp, why: string) => typeof v === "string" && form.test(v) ? v : no(why)
+const id = (v: unknown) => match(v, /^[\w.-]{1,80}$/, "That is not there.")
+const line = (v: unknown, max: number) => { const s = text(v, max).trim(); return s && !/[\x00-\x1f\x7f]/.test(s) ? s : no("That needs to be one line of text.") }
+const one = <const T extends string>(v: unknown, list: readonly T[]) => list.includes(v as T) ? v as T : no("That is none of the choices.")
+const list = <T>(v: unknown, max: number, each: (x: unknown) => T) => Array.isArray(v) && v.length <= max ? v.map(each) : no("That is no list, or too long a one.")
+const flag = (v: unknown) => typeof v === "boolean" ? v : no("That is a yes or a no.")
+const num = (v: unknown, least: number, most: number) => typeof v === "number" && v >= least && v <= most ? v : no(`That has to be a number from ${least} to ${most}.`)
+const opt = <T>(v: unknown, f: (v: unknown) => T) => v === undefined ? undefined : f(v)
+
+const SERVER = /^[a-z0-9][a-z0-9-]{0,39}$/
+// A name that begins with "-" would be an option of ssh.
+const SSH = /^[A-Za-z0-9_][\w.@-]{0,200}$/
+const model = (v: unknown) => match(v, /^(?=.{3,120}$)[\w.-]+\/[\w./[\]-]+(:[\w-]+)?$/, "A model is written as provider/model:effort.")
+const TIERS = ["god", "leader", "party", "judge", "helper"] as const
+function tiers<T>(v: unknown, each: (x: unknown) => T): Partial<Record<Tier, T>> {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return no("That is no list of tiers.")
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [one(k, TIERS), each(x)]))
+}
+const workspace = (v: unknown) => get("project", id(v)) ?? no("There is no such workspace.")
+const quest = (v: unknown) => get("quest", id(v)) ?? no("There is no such quest.")
+const hero = (v: unknown) => get("leader", id(v)) ?? no("There is no such Leader.")
+const WHAT = ["go", "push", "stop", "pause", "resume", "again", "change", "say"] as const
+
+function setProject(x: Record<string, unknown>) {
+  const old = x.id === undefined ? undefined : workspace(x.id)
+  const change: Partial<Project> = {}
+  if (x.url !== undefined) change.url = match(x.url, /^(?=.{1,500}$)(https:\/\/|git@|ssh:\/\/)[^\s'"]+$/, "Give the address of a Git repository.")
+  if (x.name !== undefined) change.name = line(x.name, 80)
+  if (x.branch !== undefined) change.branch = match(x.branch, /^(?!-)(?!.*\.\.)[\w./-]{1,200}$/, "That is no branch name.")
+  if (x.rule !== undefined) change.rule = one(x.rule, ["any", "only", "but"])
+  if (x.servers !== undefined) change.servers = list(x.servers, 100, s => match(s, SERVER, "That is no server."))
+  if (x.push !== undefined) change.push = one(x.push, ["alone", "ask"])
+  if (x.allowed !== undefined) change.allowed = tiers(x.allowed, v => list(v, 20, model))
+  if (x.routing !== undefined) change.routing = text(x.routing, 2_000)
+  if (x.fallback !== undefined) change.fallback = one(x.fallback, ["auto", "ask"])
+  const chosen = opt(x.models, v => tiers(v, model))
+  if (old) return void save("project", { ...old, ...change, models: { ...old.models, ...chosen } })
+  const url = change.url ?? no("Give the address of a Git repository.")
+  const name = change.name ?? (url.replace(/\/+$/, "").split(/[/:]/).at(-1)!.replace(/\.git$/, "").slice(0, 80) || "Workspace")
+  save("project", { branch: "main", rule: "any", servers: [], push: "ask", ...change, id: newId(), name, url, models: { ...models, ...chosen } })
+}
+
+function setRent(x: Record<string, unknown>) {
+  const old = get("settings", "main")?.rent ?? defaults
+  const whole = (v: unknown, least: number, most: number) => Math.round(num(v, least, most))
+  const rent: Settings["rent"] = {
+    on: opt(x.on, flag) ?? old.on,
+    most: opt(x.most, v => whole(v, 0, 20)) ?? old.most,
+    day_usd: opt(x.day_usd, v => num(v, 0, 1_000)) ?? old.day_usd,
+    month_usd: opt(x.month_usd, v => num(v, 0, 10_000)) ?? old.month_usd,
+    cpu: opt(x.cpu, v => whole(v, 1, 64)) ?? old.cpu,
+    memory_gb: opt(x.memory_gb, v => whole(v, 1, 256)) ?? old.memory_gb,
+    disk_gb: opt(x.disk_gb, v => whole(v, 1, 2_000)) ?? old.disk_gb,
+    idle_min: opt(x.idle_min, v => whole(v, 1, 10_080)) ?? old.idle_min,
+    delete_days: opt(x.delete_days, v => whole(v, 0, 365)) ?? old.delete_days,
+  }
+  save("settings", { ...get("settings", "main"), id: "main", rent })
+}
+
+/** What the page can ask for. Each name is one message over the socket. What an order returns goes back to that socket. */
+const orders: Record<string, (x: Record<string, unknown>, me: Me) => unknown> = {
+  say(x, me) {
+    const words = text(x.text, 20_000).trim()
+    const media = opt(x.media, v => list(v, 10, id)) ?? []
+    if (!words && !media.length) return
+    // Every word to a God starts agents, so a guest has a limit.
+    if (!me.owner && tooMany(`say ${me.id}`, 20)) no("That was too much at once. Wait a moment.")
+    if (x.room !== undefined) return rooms.say(me, { room: id(x.room), project: opt(x.project, id), text: words, media })
+    if (!me.owner) no("Write in one of your rooms.")
+    const p = workspace(x.project)
+    if (media.some(m => !get("media", m))) no("That file is not there.")
+    wish(p, { text: words, by: me.id, media: media.length ? media : undefined })
+  },
+  older: x => ({ older: rooms.older(workspace(x.project).id, num(x.before, 0, Number.MAX_SAFE_INTEGER)) }),
+  quest(x) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "") },
+  project: setProject,
+  server(x) {
+    const name = match(x.id, SERVER, "A server needs a short name: small letters, digits and -.")
+    const old = get("server", name)
+    if (old?.rented && x.ssh !== undefined) no("Ichor looks after a rented server itself.")
+    const ssh = x.ssh === undefined ? (old ? old.ssh : name) : x.ssh === null || x.ssh === "" ? null : match(x.ssh, SSH, "That is no SSH name.")
+    const on = opt(x.on, flag) ?? old?.on ?? true
+    save("server", old ? { ...old, ssh, on } : { id: name, ssh, on })
+  },
+  "server.gone"(x) {
+    const name = id(x.id)
+    // Without its document nobody would end the machine, and it would go on costing money.
+    if (get("server", name)?.rented) no("This server is rented. Stop renting, and Ichor ends it itself.")
+    remove("server", name)
+  },
+  leader(x) {
+    const l = hero(x.id)
+    save("leader", { ...l, name: opt(x.name, v => line(v, 40)) ?? l.name, field: opt(x.field, v => line(v, 80)) ?? l.field })
+  },
+  "leader.forget"(x) {
+    const l = hero(x.id)
+    const memory = opt(x.memory, id), skill = opt(x.skill, id)
+    save("leader", { ...l, memory: l.memory.filter(m => m.id !== memory), skills: l.skills.filter(s => s.id !== skill) })
+  },
+  tavern(x, me) { speak(workspace(x.project).id, { from: me.id, kind: "you", text: text(x.text, 2_000) }) },
+  room(x, me) { rooms.setRoom(me, { id: opt(x.id, id), name: opt(x.name, v => line(v, 80)), gods: opt(x.gods, v => list(v, 10, id)) }) },
+  "room.leave"(x, me) { rooms.remove(rooms.mine(me, id(x.id)).id, me.id) },
+  "room.invite"(x, me) {
+    const room = rooms.mine(me, id(x.id))
+    if (opt(x.revoke, flag)) return rooms.revoke(room.id)
+    return { invite: { room: room.id, url: `${origin || local}/join/${rooms.invite(room.id)}` } }
+  },
+  "room.kick"(x, me) { rooms.kick(me, id(x.id), id(x.user)) },
+  typing(x, me) { rooms.typing(me, id(x.room)) },
+  care: async x => { await careNow(workspace(x.project), one(x.kind, ["tidy", "improve"])) },
+  "routine.undo": async x => { await undo(id(x.id)) },
+  rent: setRent,
+  "rent.stop": async () => { await stopAll() },
+  "rent.go": () => { go() },
+}
+const GUESTS = new Set(["say", "typing", "room.leave"])
+
+// --- The API for agents and the CLI, with the key as bearer ---
+
+const OWNER: Me = { id: "owner", owner: true, session: "" }
+const byName = (ref: unknown) => typeof ref === "string" ? get("project", ref) ?? all("project").find(p => p.name === ref) : undefined
+function find(ref: string, p?: Project): Quest | undefined {
+  return get("quest", ref) ?? (/^\d+$/.test(ref) ? all("quest").find(q => q.n === Number(ref) && (!p || q.project === p.id)) : undefined)
+}
+const withTasks = (q: Quest) => ({ ...q, tasks: all("task").filter(t => t.quest === q.id).sort((a, b) => a.n - b.n) })
+
+/** Whether a document belongs to a workspace. */
+function about(c: Extract<Change, { doc: unknown }>, project: string) {
+  if (c.kind === "project") return c.doc.id === project
+  if (c.kind === "task") return get("quest", c.doc.quest)?.project === project
+  if (c.kind === "room") return c.doc.gods.includes(project)
+  return (c.doc as { project?: string }).project === project
+}
+/** What the CLI and agents look at: the workspaces, their quests and the servers. */
+const stateOf = (p?: Project) => ({
+  version,
+  projects: p ? [p] : all("project"),
+  quests: all("quest").filter(q => !p || q.project === p.id),
+  servers: all("server"),
+})
+/** What of a workspace is there now, as the events name it. */
+const present = (p: Project) => Object.entries(rooms.docsFor(OWNER)).flatMap(([kind, docs]) =>
+  (docs as { id: string }[]).filter(doc => about({ kind, doc } as never, p.id)).map(doc => `${kind} ${doc.id}`))
+
+/** Changes as server-sent events, until the caller goes away. */
+function events(p?: Project) {
+  let end = () => {}
+  const stream = new ReadableStream<string>({
+    start(c) {
+      // What is gone no longer says where it belonged, so what belongs here is remembered.
+      const known = new Set(p ? present(p) : [])
+      const put = (s: string) => {
+        c.enqueue(s)
+        // Somebody who does not read would fill the memory.
+        if ((c.desiredSize ?? 0) < -1_000) { end(); c.close() }
+      }
+      const off = listen(change => {
+        if (p && "gone" in change && !known.delete(`${change.kind} ${change.gone}`)) return
+        if (p && "doc" in change) { if (!about(change, p.id)) return; known.add(`${change.kind} ${change.doc.id}`) }
+        put(`data: ${JSON.stringify(change)}\n\n`)
+      })
+      const beat = setInterval(() => put(": still here\n\n"), 15_000)
+      end = () => { off(); clearInterval(beat) }
+      put(": listening\n\n")
+    },
+    cancel: () => end(),
+  })
+  return new Response(stream.pipeThrough(new TextEncoderStream() as unknown as TransformStream<string, Uint8Array>), { headers: { "content-type": "text/event-stream" } })
+}
+
+async function body(r: Request): Promise<Record<string, unknown>> {
+  if (Number(r.headers.get("content-length") ?? 0) > 100_000) no("That is too much.")
+  const x = await r.json().catch(() => no("Send JSON."))
+  return x && typeof x === "object" && !Array.isArray(x) ? x as Record<string, unknown> : no("Send a JSON object.")
+}
+const wrong = (status: number, why: string) => Response.json({ wrong: why }, { status })
+const missing = () => wrong(404, "Nothing here.")
+
+async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response> {
+  if (!bearer(r)) return wrong(401, "Send the key of this Ichor as bearer.")
+  if (r.headers.has("origin") && !ours(r)) return wrong(403, "Wrong origin.")
+  const [, , what = "", ref = ""] = url.pathname.split("/")
+  const asked = url.searchParams.get("project")
+  const p = byName(asked)
+  if (asked && !p) return wrong(404, "There is no such workspace.")
+  if (r.method === "GET") {
+    if (what === "state" && !ref) return Response.json(stateOf(p))
+    if (what === "events" && !ref) { s.timeout(r, 0); return events(p) }
+    if (what === "message") { const m = get("message", ref); return m ? Response.json(m) : missing() }
+    if (what === "quest") { const q = find(ref, p); return q ? Response.json(withTasks(q)) : missing() }
+    if (what === "media") { const m = get("media", ref); return m ? serve(m, r.headers.get("range")) : missing() }
+  }
+  if (r.method === "POST") {
+    if (stopping) return wrong(503, "Ichor is restarting.")
+    if (what === "say" && !ref) {
+      const x = await body(r)
+      const to = byName(x.project) ?? no("There is no such workspace.")
+      return Response.json(wish(to, { text: text(x.text, 20_000).trim() || no("Say something.") }))
+    }
+    if (what === "quest") {
+      const q = find(ref, p)
+      if (!q) return missing()
+      const x = await body(r)
+      act(q, one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "")
+      return Response.json(withTasks(get("quest", q.id)!))
+    }
+  }
+  return missing()
+}
+
+// --- HTTP ---
+
+type Socket = { me: Me; off?: () => void }
+
+async function handle(r: Request, s: Listener<Socket>): Promise<Response | undefined> {
+  const url = new URL(r.url), path = url.pathname, reads = r.method === "GET" || r.method === "HEAD"
+  const [, first = "", rest = "", more] = path.split("/")
+  if (path === "/health") return ready && !stopping ? Response.json({ version, store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })
+  const file = reads ? files.get(path) : undefined
+  if (file) return new Response(file.body, { headers: { "content-type": file.body.type, "cache-control": file.cache } })
+  if (!ready) return new Response("Ichor is starting.", { status: 503 })
+  if (first === "api") return api(r, url, s)
+
+  const ip = caller(r, s.requestIP(r)?.address ?? "")
+  const hurried = (what: string) => tooMany(`${what} ${ip}`, 20)
+  const slow = () => new Response("Too many tries. Wait a minute.", { status: 429, headers: { "retry-after": "60" } })
+  const toPage = (cookie?: string) => new Response(null, { status: 303, headers: { location: "/", ...(cookie && { "set-cookie": cookie }) } })
+
+  if (path === "/live") {
+    const me = session(r)
+    if (!me) return new Response("Sign in first.", { status: 401 })
+    if (!me.owner && !rooms.roomsOf(me.id).length) return new Response("You are in no room of this Ichor.", { status: 403 })
+    if (r.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("This is for the page.", { status: 400 })
+    if (!ours(r)) return new Response("Wrong origin.", { status: 403 })
+    return s.upgrade(r, { data: { me } }) ? undefined : new Response("This is for the page.", { status: 400 })
+  }
+  if (path === "/auth/logout" && r.method === "POST") {
+    if (!ours(r)) return new Response("Wrong origin.", { status: 403 })
+    const out = logout(r)
+    if (out.me) for (const socket of rooms.sockets()) if (socket.me.id === out.me.id) socket.close()
+    return toPage(out.cookie)
+  }
+  if (path === "/auth/login" && reads) return hurried("login") ? slow() : login()
+  if (path === "/auth/callback" && reads) {
+    if (hurried("callback")) return slow()
+    s.timeout(r, 30)
+    return callback(r, rooms)
+  }
+  if (first === "open" && rest && more === undefined && reads) {
+    if (hurried("open")) return slow()
+    const cookie = openKey(rest)
+    return cookie ? toPage(cookie) : new Response("This link is not valid.", { status: 403 })
+  }
+  if (first === "join" && rest && more === undefined && reads) {
+    if (hurried("join")) return slow()
+    if (!rooms.invited(rest)) return sorry(404, "This invitation is not valid any more. Ask the owner for a new one.")
+    const me = session(r)
+    if (!me) return login(rest)
+    if (!me.owner) rooms.join(me.id, rest)
+    return toPage()
+  }
+  if (path === "/media" && r.method === "POST") {
+    if (!ours(r)) return wrong(403, "Wrong origin.")
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    if (stopping) return wrong(503, "Ichor is restarting.")
+    if (tooMany(`media ${me.id}`, me.owner ? 120 : 10)) return wrong(429, "That was too much at once. Wait a moment.")
+    const q = url.searchParams, room = q.get("room") ?? undefined, project = q.get("project") ?? undefined
+    if (room !== undefined) rooms.mine(me, room)
+    else if (!me.owner) return wrong(403, "Send files in one of your rooms.")
+    if (project !== undefined && (!me.owner || !get("project", project))) return wrong(403, "There is no such workspace.")
+    // A large file over a phone connection takes a while.
+    s.timeout(r, 255)
+    const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, room, project })
+    if (!speech() || !file.type.startsWith("audio/")) return Response.json(file)
+    // The recording is kept, whether or not the speech service can read it.
+    const heard = await transcribe(file.id).catch((e: unknown) => { console.error("Voice:", e instanceof Error ? e.message : e); return undefined })
+    return Response.json({ ...file, text: heard })
+  }
+  if (first === "media" && rest && more === undefined && reads) {
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    const m = rooms.mayRead(me, rest)
+    return m ? serve(m, r.headers.get("range")) : missing()
+  }
+  return new Response("Nothing here.", { status: 404 })
+}
+
+const server = Bun.serve<Socket>({
   hostname: process.env.ICHOR_HOST ?? "127.0.0.1",
   port: Number(process.env.ICHOR_PORT ?? 4100),
-  development: process.env.ICHOR_DEV ? { hmr: true, console: true } : false,
-  routes: {
-    "/": page,
-    "/health": () => Response.json({ version }),
-    "/icon.svg": () => new Response(Bun.file(new URL("./web/brand/icon.svg", import.meta.url))),
-    "/touch.png": () => new Response(Bun.file(new URL("./web/brand/apple-touch-180.png", import.meta.url))),
-    "/open/:key": r => !same(r.params.key) ? new Response("This link is not valid.", { status: 403 })
-      : new Response(null, { status: 303, headers: { location: "/", "set-cookie": `ichor=${key}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000` } }),
-  },
-  fetch(r, s) {
-    const url = new URL(r.url)
-    if (url.pathname !== "/live") return new Response("Nothing here.", { status: 404 })
-    if (!known(r)) return new Response("Open Ichor with your link first.", { status: 401 })
-    if (new URL(r.headers.get("origin") ?? "http://none").host !== r.headers.get("host")) return new Response("Wrong origin.", { status: 403 })
-    return s.upgrade(r) ? undefined : new Response("This is for the page.", { status: 400 })
+  development: dev ? { hmr: true, console: true } : false,
+  maxRequestBodySize: MOST + 1024 * 1024,
+  // In development Bun serves the page itself, with hot reload.
+  routes: dev ? { "/": html } : {},
+  async fetch(r, s) {
+    try {
+      const answer = await handle(r, s)
+      return answer && guard(answer)
+    } catch (e) {
+      if (e instanceof TooBig) return guard(wrong(413, e.message))
+      // Our own sentences are plain errors. Anything else is a fault, whose words stay in the log.
+      const ours = e instanceof Error && e.constructor === Error
+      if (!ours) console.error(e)
+      return guard(wrong(ours ? 400 : 500, ours ? e.message : "That did not work."))
+    }
   },
   websocket: {
+    maxPayloadLength: 256 * 1024,
+    closeOnBackpressureLimit: true,
     open(ws) {
-      sockets.add(ws)
-      ws.send(JSON.stringify({ hello: version, docs: { server: all("server"), project: all("project"), message: all("message"), quest: all("quest"), task: all("task") } }))
+      const { me } = ws.data
+      const joined = rooms.connect(me, t => { ws.send(t) }, () => ws.close(4001, "Sign in again."))
+      ws.data.off = joined.off
+      const user = get("user", me.id) ?? { id: me.id, name: "", email: "", at: 0 }
+      const store = { kind: state.kind, ok: state.ok, why: me.owner ? state.why : undefined }
+      ws.send(JSON.stringify({ hello: version, me: { ...user, role: me.owner ? "owner" : "guest" }, docs: joined.docs, store, speech: speech() }))
+      joined.greet()
     },
-    message(ws, data) {
+    async message(ws, data) {
+      // Signed out or expired meanwhile: nothing more is taken.
+      const me = live(ws.data.me.session)
+      if (!me) return ws.close(4001, "Sign in again.")
       try {
-        const { order, ...x } = JSON.parse(String(data))
-        if (!Object.hasOwn(orders, order)) throw new Error("Ichor does not know that.")
-        orders[order]!(x)
-      } catch (e) { ws.send(JSON.stringify({ wrong: e instanceof Error ? e.message : String(e) })) }
+        if (stopping) no("Ichor is restarting. Send it again in a moment.")
+        const x = JSON.parse(String(data))
+        const { order, ...rest } = x ?? {}
+        if (typeof order !== "string" || !Object.hasOwn(orders, order)) no("Ichor does not know that.")
+        if (!me.owner && !GUESTS.has(order)) no("Only the owner can do that.")
+        // Typing has its own brake.
+        if (order !== "typing" && tooMany(`order ${me.id}`, me.owner ? 600 : 60)) no("That was too much at once. Wait a moment.")
+        const answer = await orders[order]!(rest, me)
+        if (answer) ws.send(JSON.stringify(answer))
+      } catch (e) {
+        const plain = e instanceof Error && e.constructor === Error
+        if (!plain) console.error(e)
+        ws.send(JSON.stringify({ wrong: plain ? e.message : "That did not work." }))
+      }
     },
-    close(ws) { sockets.delete(ws) },
+    close(ws) { ws.data.off?.() },
   },
 })
+const local = `http://127.0.0.1:${server.port}`
 
-console.log(`Ichor ${version.slice(0, 9)} listens on ${server.url}`)
-if (!process.env.ICHOR_EMPTY) { void watchServers(); void engine() }
+// A session that has run out also ends the socket that it opened.
+setInterval(() => { for (const socket of rooms.sockets()) if (!live(socket.me.session)) socket.close() }, 60_000)
+
+// The page shows whether TerraScale has everything.
+let told = JSON.stringify(state)
+setInterval(() => {
+  const now = JSON.stringify(state)
+  if (now === told) return
+  told = now
+  for (const socket of rooms.sockets()) socket.send(JSON.stringify({ store: { kind: state.kind, ok: state.ok, why: socket.me.owner ? state.why : undefined } }))
+}, 3_000)
+
+async function stop() {
+  if (stopping) return
+  stopping = true
+  setTimeout(() => process.exit(0), 4_500)
+  await settled(4_000)
+  server.stop(true)
+  process.exit(0)
+}
+process.on("SIGTERM", stop)
+process.on("SIGINT", stop)
+
+await openStore()
+checkOwner()
+if (!get("settings", "main")) save("settings", { id: "main", rent: { ...defaults } })
+if (!all("server").length) {
+  // Such as "gamma=user@10.0.0.1,delta=user@10.0.0.2". A name without "=" is this machine.
+  for (const part of (process.env.ICHOR_SERVERS ?? (process.env.ICHOR_EMPTY ? "" : "gamma,delta=delta")).split(",")) {
+    const [name = "", ssh = ""] = part.trim().split("=")
+    if (SERVER.test(name) && (!ssh || SSH.test(ssh))) save("server", { id: name, ssh: ssh || null, on: true })
+    else if (part.trim()) console.error(`ICHOR_SERVERS: "${part}" is no server.`)
+  }
+}
+ready = true
+console.log(`Ichor ${version.slice(0, 9)} listens on ${origin || server.url}`)
+if (!process.env.ICHOR_EMPTY) {
+  // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
+  for (const loop of [watchServers, engine, care, elastic]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+}

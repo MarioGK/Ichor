@@ -118,7 +118,7 @@ export type Task = {
 export type Memory = { id: string; text: string; from?: string; at: number; used?: number }
 export type Skill = { id: string; name: string; text: string; tried: number; at: number }
 /** A lasting Leader. The level comes from delivered quests, tried skills and memory that helped. */
-export type Leader = { id: string; project: string; name: string; field: string; avatar: number; xp: number; level: number; delivered: number; memory: Memory[]; skills: Skill[]; at: number; quest?: string; rested?: number }
+export type Leader = { id: string; project: string; name: string; field: string; avatar: number; xp: number; level: number; delivered: number; memory: Memory[]; skills: Skill[]; at: number; quest?: string; rested?: number; /** Quests that already counted, so that none counts twice. */ done?: string[] }
 
 /** The board where the Leaders of a workspace talk. */
 export type Tavern = { id: string; project: string; quest?: string; from: string; kind: "leader" | "ichor" | "you" | "god"; text: string; at: number }

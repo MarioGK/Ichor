@@ -1,0 +1,396 @@
+/**
+ * Rented machines at Agent 37. Own servers come first. Only work that found no room wakes a sleeping machine or makes
+ * one, one step at a time and within the limits of money. An idle machine saves its work and sleeps, and it is deleted
+ * much later, only when the work is saved. Every step is written down in the Server document, so a restart goes on.
+ */
+import * as a37 from "./agent37.ts"
+import { allowed, running, wanting } from "./servers.ts"
+import { all, get, remove, save, secret } from "./store.ts"
+import { park, stop } from "./t3.ts"
+import type { Server, Settings } from "./types.ts"
+
+export const defaults: Settings["rent"] = { on: false, most: 2, day_usd: 1, month_usd: 10, cpu: 4, memory_gb: 8, disk_gb: 20, idle_min: 10, delete_days: 3 }
+
+/** Marks the machines of this Ichor at Agent 37. Two installations on one account need two names. Others are never touched. */
+const NAME = process.env.ICHOR_RENT_NAME || "ichor-rent"
+const TICK_MS = 2_000
+/** Work waits so long for an own server before a machine is worth it. */
+const PATIENCE_MS = 10_000
+/** A new or woken machine needs this long until its load is known. */
+const SETTLE_MS = 90_000
+const RETRY_MS = 5 * 60_000
+const PING_MS = 8 * 60_000
+/** How long a machine can stay awake while Ichor is away: it sleeps by itself after this. */
+const ALONE_MS = 15 * 60_000
+const MONTH_HOURS = 730
+
+type Machine = Server & { rented: NonNullable<Server["rented"]> }
+const machines = () => all("server").filter((s): s is Machine => !!s.rented)
+const awake = (s: Machine) => s.rented.state === "awake" || s.rented.state === "making"
+/** Agents at work there. A quest that waits for the owner keeps no machine awake, its thread wakes it later. */
+const busyRuns = (id: string) => running(id).filter(r => !all("quest").some(q => (q.state === "asking" || q.state === "push?") && q.leader?.thread === r.thread))
+const settings = (): Settings => get("settings", "main") ?? { id: "main", rent: defaults }
+const rent = () => ({ ...defaults, ...settings().rent })
+const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300)
+
+function change(id: string, c: Partial<Server>, r: Partial<Machine["rented"]> = {}) {
+  const s = get("server", id)
+  if (s?.rented) save("server", { ...s, ...c, rented: { ...s.rented, ...r } })
+}
+
+// --- Money ---
+
+/** What Agent 37 says each instance holds, for the price of one made with other settings. */
+const sizes = new Map<string, { cpu: number; memory: number; disk: number }>()
+function price(instance: string, asleep: boolean) {
+  const x = sizes.get(instance) ?? { cpu: rent().cpu, memory: rent().memory_gb, disk: rent().disk_gb }
+  return ((asleep ? 0 : x.cpu * 0.8 + x.memory * 0.7) + x.disk * 0.08) / MONTH_HOURS / 3_600_000
+}
+
+const ledger = { at: 0, day: 0, month: 0 }
+/** Ids that were Ichor's, to find their part in the bill of Agent 37. */
+const mine = new Set<string>()
+const date = (at: number) => new Date(at).toISOString().slice(0, 10)
+
+/** Counts the minutes since the last look. After a time away a machine was awake only until it fell asleep by itself. */
+function count(now = Date.now()) {
+  if (!ledger.at) {
+    const old = settings().rent_state
+    Object.assign(ledger, { at: old?.at ?? now, day: old?.day_usd ?? 0, month: old?.month_usd ?? 0 })
+  }
+  if (date(now) !== date(ledger.at)) ledger.day = 0
+  if (date(now).slice(0, 7) !== date(ledger.at).slice(0, 7)) ledger.month = 0
+  // Only the part of the gap that falls into today counts for today.
+  const gap = Math.max(0, now - ledger.at), today = Math.min(gap, now % 86_400_000)
+  for (const s of machines()) {
+    const id = s.rented.instance
+    if (!id) continue
+    mine.add(id)
+    const up = awake(s) ? Math.min(gap, ALONE_MS) : 0
+    const cost = up * price(id, false) + (gap - up) * price(id, true)
+    ledger.month += cost
+    ledger.day += gap ? cost * today / gap : 0
+  }
+  ledger.at = now
+}
+
+/** Why the limits do not allow these machines to be awake for some minutes more. */
+function over(instances: string[], minutes: number): string | undefined {
+  const more = instances.reduce((sum, id) => sum + price(id, false) * minutes * 60_000, 0)
+  if (ledger.day + more >= rent().day_usd) return `The limit for one day (${rent().day_usd} USD) is used up.`
+  if (ledger.month + more >= rent().month_usd) return `The limit for this month (${rent().month_usd} USD) is used up.`
+}
+
+let wallet: a37.Billing | undefined
+/** Why no machine may be woken or made: the limits, or the wallet. `instance` is "" for a new one. */
+async function barred(instance: string): Promise<string | undefined> {
+  wallet = await a37.billing()
+  const limit = over([...machines().filter(awake).map(s => s.rented.instance), instance], rent().idle_min + 5)
+  if (limit) return limit
+  if (wallet.past_due || wallet.balance_usd < price(instance, false) * 86_400_000) return `The balance at Agent 37 (${wallet.balance_usd.toFixed(2)} USD) does not cover one day of a machine.`
+}
+
+/** What Agent 37 counted itself wins when it is more. Their numbers can be two hours late. */
+async function compare() {
+  const today = date(Date.now())
+  for (const [from, key] of [[today, "day"], [`${today.slice(0, 7)}-01`, "month"]] as const) {
+    const theirs = (await a37.usage(from, today)).instances?.filter(i => mine.has(i.id)).reduce((s, i) => s + i.total_micros / 1e6, 0) ?? 0
+    ledger[key] = Math.max(ledger[key], theirs)
+  }
+}
+
+let problem: string | undefined
+let halted: boolean | undefined
+let written = ""
+let writtenAt = 0
+function tell(reason: string | undefined) {
+  const x = { at: ledger.at || Date.now(), balance_usd: wallet?.balance_usd, day_usd: +ledger.day.toFixed(6), month_usd: +ledger.month.toFixed(6), why: reason, halted }
+  const print = JSON.stringify([x.balance_usd?.toFixed(2), x.day_usd.toFixed(3), x.month_usd.toFixed(3), x.why, x.halted])
+  // A write every two seconds would be noise, but the count must survive a restart.
+  if (print === written && !(machines().length && Date.now() - writtenAt > 60_000)) return
+  written = print
+  writtenAt = Date.now()
+  save("settings", { ...settings(), rent_state: x })
+}
+
+// --- A new machine ---
+
+const NEEDS = ["GITHUB_TOKEN", "RENT_MODEL_URL", "RENT_MODEL_KEY"]
+const missing = () => {
+  const names = NEEDS.filter(n => !secret(n))
+  if (names.length) return `No machine can be made: ${names.join(", ")} ${names.length > 1 ? "are" : "is"} missing.`
+}
+
+/**
+ * Makes a machine ready, and does it again after each wake: a fresh boot has lost the running programs. The base image
+ * is Debian 12 with Node 24, git and curl; the user `node` has no root, so everything goes into the home folder.
+ */
+const SETUP = `set -e
+umask 077
+export PATH="$HOME/.npm-global/bin:$PATH"
+mkdir -p ~/.ichor ~/.codex ~/.config/opencode
+{ echo 'export PATH="$HOME/.npm-global/bin:$PATH"'
+  for k in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ICHOR_MODEL_KEY GH_TOKEN; do printf 'export %s=%q\\n' "$k" "\${!k}"; done
+} > ~/.ichor/env.new
+changed=; cmp -s ~/.ichor/env.new ~/.ichor/env || changed=1
+mv ~/.ichor/env.new ~/.ichor/env
+grep -qs ichor/env ~/.profile || echo '. "$HOME/.ichor/env"' >> ~/.profile
+git config --global credential.helper store
+git config --global user.name >/dev/null || git config --global user.name Ichor
+git config --global user.email >/dev/null || git config --global user.email ichor@localhost
+printf 'https://x-access-token:%s@github.com\\n' "$GH_TOKEN" > ~/.git-credentials
+code=$(curl -s -m 20 -o ~/.ichor/models.json -w '%{http_code}' -H "Authorization: Bearer $ICHOR_MODEL_KEY" "$ANTHROPIC_BASE_URL/v1/models") || true
+[ "$code" = 200 ] || { echo "The machine cannot use RENT_MODEL_URL (HTTP $code). It has to be reachable from the internet." >&2; exit 3; }
+command -v t3 claude codex opencode >/dev/null && [ "$(command -v t3 claude codex opencode | wc -l)" = 4 ] ||
+  npm install -g --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code,opencode-ai "t3@$T3_VERSION" @anthropic-ai/claude-code @openai/codex opencode-ai >~/.ichor/npm.log 2>&1 ||
+  { tail -3 ~/.ichor/npm.log >&2; exit 4; }
+printf 'model_provider = "ichor"\\n[model_providers.ichor]\\nname = "Ichor"\\nbase_url = "%s/v1"\\nenv_key = "ICHOR_MODEL_KEY"\\nwire_api = "responses"\\n' "$ANTHROPIC_BASE_URL" > ~/.codex/config.toml
+node -e '
+const fs = require("fs"), home = process.env.HOME
+let ids = []; try { ids = JSON.parse(fs.readFileSync(home + "/.ichor/models.json")).data.map(m => m.id) } catch {}
+fs.writeFileSync(home + "/.config/opencode/opencode.json", JSON.stringify({ provider: { cliproxy: { npm: "@ai-sdk/openai", name: "CLI proxy",
+  options: { baseURL: process.env.ANTHROPIC_BASE_URL + "/v1", apiKey: "{env:ICHOR_MODEL_KEY}" }, models: Object.fromEntries(ids.map(id => [id, {}])) } } }))'
+up() { [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:3773/)" = 200 ]; }
+[ -z "$changed" ] || pkill -f 't3 serve' && sleep 2 || true
+up || { . ~/.ichor/env; cd ~; nohup setsid t3 serve --host 127.0.0.1 --port 3773 --no-browser >~/.ichor/t3.log 2>&1 </dev/null & }
+for i in $(seq 90); do up && break; sleep 1; done
+up || { echo "T3 Code did not start." >&2; exit 5; }
+t3 thread list --project "$HOME" --json >/dev/null 2>&1 || t3 project add "$HOME" --title Home >/dev/null`
+
+async function setup(instance: string) {
+  const lacking = missing()
+  if (lacking) throw new Error(lacking)
+  const url = secret("RENT_MODEL_URL")!.replace(/\/+$/, "").replace(/\/v1$/, ""), token = secret("RENT_MODEL_KEY")!
+  const r = await a37.exec(instance, SETUP, { ANTHROPIC_BASE_URL: url, ANTHROPIC_AUTH_TOKEN: token, ICHOR_MODEL_KEY: token, GH_TOKEN: secret("GITHUB_TOKEN")!, T3_VERSION: process.env.RENT_T3_VERSION || "nightly" }, "", 600_000)
+  if (!r.ok) throw new Error(`The machine could not be set up: ${r.err}`)
+}
+
+async function started(instance: string) {
+  for (const end = Date.now() + 180_000; Date.now() < end; await Bun.sleep(2_000)) {
+    const found = (await a37.list()).find(i => i.id === instance)
+    if (found?.status === "running") return
+    if (!found || found.status === "failed") break
+  }
+  throw new Error("The machine did not start.")
+}
+
+// --- Steps ---
+
+async function make() {
+  const lacking = missing() ?? await barred("")
+  if (lacking) throw new Error(lacking)
+  const { cpu, memory_gb, disk_gb } = rent()
+  const id = `a37-${crypto.randomUUID().slice(0, 6)}`
+  save("server", { id, ssh: null, on: false, rented: { instance: "", state: "making", made: Date.now() } })
+  let instance = ""
+  try {
+    const made = await a37.create({ template: "agent37-base", name: `${NAME}-${id}`, metadata: { ichor: NAME, server: id }, resources: { cpu, memory: memory_gb, disk: disk_gb }, auto_sleep: true, idle_timeout_seconds: ALONE_MS / 1000 }, `${NAME}-${id}`)
+    instance = made.id
+    mine.add(instance)
+    sizes.set(instance, made.resources ?? { cpu, memory: memory_gb, disk: disk_gb })
+    change(id, {}, { instance })
+    await started(instance)
+    if (!halted) await setup(instance)
+    if (halted) return
+    change(id, { on: true }, { state: "awake", made: Date.now() })
+    grown = Date.now()
+    problem = undefined
+  } catch (e) {
+    // Nothing ran on it yet, so nothing is lost. A lost answer to the create is found again by comparing with the list.
+    if (instance) { await a37.remove(instance); remove("server", id) }
+    else if (e instanceof a37.Refused) remove("server", id)
+    throw e
+  }
+}
+
+async function wake(s: Machine) {
+  const id = s.rented.instance
+  const no = missing() ?? await barred(id)
+  if (no) throw new Error(no)
+  a37.wanted.delete(id)
+  change(s.id, { on: false }, { state: "making", idle_since: undefined })
+  try {
+    await a37.start(id)
+    await started(id)
+    if (!halted) await setup(id)
+    if (halted) return
+    change(s.id, { on: true }, { state: "awake" })
+    grown = Date.now()
+    problem = undefined
+  } catch (e) {
+    await rest(s.id, "force").catch(x => console.error("Agent 37:", why(x)))
+    throw e
+  }
+}
+
+/** Saves the work and puts the machine to sleep. Unforced, it stays awake when work arrived meanwhile. */
+async function rest(id: string, how: "idle" | "force", patience = 120_000) {
+  const s = get("server", id) as Machine | undefined
+  if (!s?.rented?.instance) return
+  change(id, { on: false })
+  // A machine that was never ready has nothing new to save, and keeps what was known before.
+  let unsaved = s.rented.why
+  if (s.rented.state === "awake") {
+    const r = await Promise.race([park(s).catch(e => ({ ok: false, why: why(e) })), Bun.sleep(patience).then(() => ({ ok: false, why: "Saving the work took too long." }))])
+    unsaved = r.ok ? undefined : `It is kept: ${r.why ?? "its work could not be saved."}`
+    if (how === "idle" && busyRuns(id).length) return change(id, { on: true }, { idle_since: undefined })
+  }
+  // Said before the call, so that nothing wakes it with a command meanwhile.
+  change(id, { load: undefined }, { state: "asleep", idle_since: Date.now(), why: unsaved })
+  a37.wanted.delete(s.rented.instance)
+  try { await a37.sleep(s.rented.instance) } catch (e) {
+    change(id, {}, { state: "awake", why: why(e) })
+    throw e
+  }
+}
+
+async function leave(s: Machine) {
+  change(s.id, { on: false }, { state: "leaving" })
+  await a37.remove(s.rented.instance)
+  remove("server", s.id)
+}
+
+/** Puts the documents and the list of Agent 37 side by side. Only runs while no step does. */
+async function reconcile() {
+  const list = await a37.list()
+  for (const i of list) if (i.resources) sizes.set(i.id, i.resources)
+  for (const s of machines()) {
+    const found = list.find(i => s.rented.instance ? i.id === s.rented.instance : i.metadata?.ichor === NAME && i.metadata.server === s.id)
+    if (!found) { remove("server", s.id); continue }
+    mine.add(found.id)
+    if (!s.rented.instance) change(s.id, {}, { instance: found.id })
+    // A step was cut off. It goes to sleep like an idle one.
+    if (s.rented.state === "making") change(s.id, { on: false }, { state: "awake", idle_since: 0 })
+    else if (s.rented.state === "leaving") await leave(s)
+    else if (s.rented.state === "awake" && (found.status === "sleeping" || found.status === "stopped")) change(s.id, { on: false }, { state: "asleep", idle_since: Date.now(), why: "It is kept: it fell asleep before its work was saved." })
+    else if (s.rented.state === "asleep" && found.status === "running") await a37.sleep(found.id)
+  }
+  for (const i of list) {
+    if (i.metadata?.ichor !== NAME || machines().some(s => s.rented.instance === i.id)) continue
+    const id = i.metadata.server && !get("server", i.metadata.server) ? i.metadata.server : `a37-${i.id.slice(0, 6)}`
+    const asleep = i.status !== "running"
+    mine.add(i.id)
+    save("server", { id, ssh: null, on: false, rented: { instance: i.id, state: asleep ? "asleep" : "awake", made: Date.now(), idle_since: asleep ? Date.now() : 0, why: asleep ? "It is kept: found again, and its work may not be saved." : undefined } })
+  }
+}
+
+// --- The loop ---
+
+let busy: Promise<void> | undefined
+let failed = 0
+function fail(e: unknown) {
+  problem = why(e)
+  failed = Date.now()
+  console.error("Agent 37:", problem)
+}
+function step(f: () => Promise<void>) {
+  busy = f().catch(fail).finally(() => { busy = undefined })
+}
+
+let asked = ""
+let waitsSince = 0
+let grown = 0
+let looked = 0
+let compared = 0
+
+function tick() {
+  const now = Date.now()
+  count(now)
+  // The owner changed a setting: what was refused a moment ago may be allowed now.
+  const limits = JSON.stringify(rent())
+  if (limits !== asked) { asked = limits; failed = 0; problem = undefined }
+  const list = machines()
+
+  for (const s of list.filter(s => s.rented.state === "awake" && busyRuns(s.id).length)) {
+    if (s.rented.idle_since !== undefined) change(s.id, {}, { idle_since: undefined })
+    if (now - (s.rented.pinged ?? 0) > PING_MS) {
+      change(s.id, {}, { pinged: now })
+      void a37.exec(s.rented.instance, "true")
+    }
+  }
+
+  // Money comes first: at the limit everything sleeps. Running programs sleep with it and go on after the wake.
+  const spent = over(list.filter(awake).map(s => s.rented.instance), 2) ?? (wallet?.past_due ? "The account at Agent 37 is past due." : undefined)
+  const waiting = wanting()
+  const projects = now - waiting.at < 15_000 ? waiting.projects.flatMap(id => get("project", id) ?? []) : []
+  const fits = (s: Server) => projects.some(p => allowed(p, s))
+  const room = projects.some(p => allowed(p, { id: "a37-new", ssh: null, on: true })) || list.some(fits)
+  waitsSince = room ? waitsSince || now : 0
+
+  if (problem && now - failed > RETRY_MS) problem = undefined
+  if (busy) return spent
+  // What failed is tried again later, but the limits and the switch do not wait that long.
+  const ready = now - failed > (spent || halted ? 30_000 : RETRY_MS)
+  if (now - looked > 60_000) {
+    looked = now
+    step(async () => {
+      await reconcile()
+      wallet = await a37.billing()
+      if (now - compared > 5 * 60_000) { compared = now; await compare() }
+    })
+    return spent
+  }
+
+  for (const s of list.filter(s => s.rented.state === "awake")) {
+    const idle = !busyRuns(s.id).length
+    if (idle && s.rented.idle_since === undefined) change(s.id, {}, { idle_since: now })
+    const since = s.rented.idle_since
+    // One that was switched off takes nothing new and sleeps as soon as it is done.
+    if (spent || halted || (idle && since !== undefined && (!s.on || now - since > rent().idle_min * 60_000))) {
+      if (ready) step(() => rest(s.id, spent || halted ? "force" : "idle"))
+      return spent
+    }
+  }
+  const old = list.find(s => s.rented.state === "leaving" || (s.rented.state === "asleep" && !s.rented.why && !busyRuns(s.id).length && now - (s.rented.idle_since ?? now) > rent().delete_days * 86_400_000))
+  if (old && ready) { step(() => leave(old)); return spent }
+
+  if (!rent().on || halted || spent || !ready) return spent
+  // A thread on a sleeping machine wants to go on.
+  const asleep = list.filter(s => s.rented.state === "asleep")
+  const called = asleep.find(s => a37.wanted.has(s.rented.instance) || busyRuns(s.id).length)
+  if (called) { step(() => wake(called)); return spent }
+
+  if (!waitsSince || now - waitsSince < PATIENCE_MS || now - grown < SETTLE_MS) return spent
+  const sleeper = asleep.find(fits)
+  if (sleeper) step(() => wake(sleeper))
+  else if (list.length < rent().most && projects.some(p => allowed(p, { id: "a37-new", ssh: null, on: true }))) step(make)
+  return spent
+}
+
+export async function elastic(): Promise<never> {
+  halted = settings().rent_state?.halted
+  for (;;) {
+    try {
+      if (a37.key()) {
+        const spent = tick()
+        tell(halted ? "Everything is stopped until you say go." : spent ?? (rent().on ? missing() ?? problem : problem))
+      } else tell("The key of Agent 37 is missing (AGENT37_KEY), so no machine is rented.")
+    } catch (e) { console.error("Agent 37:", why(e)) }
+    await Bun.sleep(TICK_MS)
+  }
+}
+
+/** The emergency switch: ends the turns on rented machines, saves their work and puts all of them to sleep. */
+export async function stopAll() {
+  halted = true
+  count()
+  tell("Everything is stopped until you say go.")
+  if (!a37.key()) return
+  // A step that runs sees the switch and ends early.
+  await Promise.race([busy, Bun.sleep(30_000)])
+  await Promise.all(machines().filter(s => s.rented.state !== "leaving" && s.rented.instance).map(async s => {
+    try {
+      if (s.rented.state === "awake") await Promise.race([Promise.all(running(s.id).map(r => stop(r).catch(e => console.error("A run could not be stopped:", why(e))))), Bun.sleep(20_000)])
+      if (s.rented.state !== "asleep") await rest(s.id, "force", 30_000)
+    } catch (e) { fail(e) }
+  }))
+  looked = 0
+}
+
+export function go() {
+  halted = false
+  failed = 0
+  problem = undefined
+  count()
+  tell(undefined)
+}

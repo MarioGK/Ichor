@@ -1,0 +1,104 @@
+/**
+ * The HTTP API of Agent 37: machines, the wallet, and commands on a machine. It decides nothing, see elastic.ts.
+ * Every command through exec wakes a sleeping machine and so costs money, which is why a machine that Ichor put to
+ * sleep is left alone here.
+ */
+import type { Ran } from "./servers.ts"
+import { all, secret } from "./store.ts"
+
+const API = process.env.AGENT37_URL ?? "https://api.agent37.com/v1"
+const SANDBOX = process.env.AGENT37_EXEC_URL ?? "https://sandbox.agent37.app/v1"
+
+export type Instance = { id: string; status: string; name?: string | null; metadata?: Record<string, string> | null; resources?: { cpu: number; memory: number; disk: number }; past_due?: boolean }
+export type Billing = { balance_usd: number; past_due: boolean }
+export type Usage = { instances: { id: string; total_micros: number }[] | null }
+
+export const key = () => secret("AGENT37_KEY")
+
+export class Refused extends Error {
+  constructor(public status: number, public code: string, message: string) { super(message) }
+}
+
+/** What says "not now" and did nothing. A lost connection or a 502 may have done it, so only what is safe to repeat is. */
+const later = (e: unknown) => !(e instanceof Refused) || e.status === 502 || e.status === 503 || e.status === 429 || e.code === "try_again"
+
+async function once<T>(url: string, init: RequestInit, ms: number): Promise<T> {
+  const r = await fetch(url, { ...init, signal: AbortSignal.timeout(ms) })
+  const body = await r.json().catch(() => ({})) as any
+  if (r.ok) return body as T
+  // Errors before the machine is reached are flat, `{ "error": "not_found" }`.
+  const code = typeof body.error === "string" ? body.error : String(body.error?.code ?? r.status)
+  throw new Refused(r.status, code, `Agent 37 refused (${r.status} ${code}): ${String(body.error?.message ?? "").slice(0, 300)}`)
+}
+
+async function retry<T>(tries: number, f: () => Promise<T>): Promise<T> {
+  for (let n = 1; ; n++) {
+    try { return await f() } catch (e) {
+      if (n >= tries || !later(e)) throw e
+      await Bun.sleep(1_000 * n * n)
+    }
+  }
+}
+
+function call<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}, tries = 4, ms = 90_000) {
+  const k = key()
+  if (!k) throw new Error("The key of Agent 37 is missing (AGENT37_KEY).")
+  return retry(tries, () => once<T>(`${API}${path}`, { method, headers: { authorization: `Bearer ${k}`, ...(body ? { "content-type": "application/json" } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined }, ms))
+}
+
+export const list = async () => (await call<{ data: Instance[] }>("GET", "/instances")).data
+export const billing = () => call<Billing>("GET", "/billing")
+export const usage = (from: string, to = from) => call<Usage>("GET", `/usage?from=${from}&to=${to}`)
+/** The same `once` within a day makes the same machine, so a lost answer never makes a second one. */
+export const create = (body: object, once: string) => call<Instance>("POST", "/instances", body, { "idempotency-key": once }, 4, 180_000)
+export const start = (id: string) => call<Instance>("POST", `/instances/${encodeURIComponent(id)}/start`)
+export async function sleep(id: string) {
+  try { await call("POST", `/instances/${encodeURIComponent(id)}/sleep`) } catch (e) {
+    // It sleeps, only without its memory.
+    if (!(e instanceof Refused && e.code === "memory_not_saved")) throw e
+  }
+}
+export async function remove(id: string) {
+  try { await call("DELETE", `/instances/${encodeURIComponent(id)}`) } catch (e) {
+    if (!(e instanceof Refused && e.status === 404)) throw e
+  }
+}
+
+/** Sleeping machines that somebody asked something of. elastic.ts wakes them when the limits allow it. */
+export const wanted = new Set<string>()
+
+/** One command. The `name` makes a resend give the same run instead of a second one. */
+async function command(instance: string, text: string, ms: number) {
+  const k = key()
+  if (!k) throw new Error("The key of Agent 37 is missing (AGENT37_KEY).")
+  const body = JSON.stringify({ command: text, name: crypto.randomUUID() })
+  return retry(5, () => once<{ exit_code: number; stdout: string; stderr: string }>(`${SANDBOX}/instances/${encodeURIComponent(instance)}/exec`, { method: "POST", headers: { "x-agent37-key": k, "content-type": "application/json" }, body }, ms))
+}
+
+/** Like `run` of an own server: a login shell, the variables as env, and `input` on standard input. */
+export async function exec(instance: string, script: string, env: Record<string, string> = {}, input = "", ms = 60_000): Promise<Ran> {
+  const at = all("server").find(s => s.rented?.instance === instance)?.rented?.state
+  if (at === "asleep" || at === "leaving") {
+    if (at === "asleep") wanted.add(instance)
+    return { ok: false, out: "", err: "This rented machine sleeps." }
+  }
+  const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
+  const base64 = (s: string) => Buffer.from(s).toString("base64")
+  const exports = Object.entries(env).map(([k, v]) => `export ${k}=${quote(v)}`).join("\n")
+  try {
+    // Linux refuses one argument above 128 KB, so a long input arrives in parts before the script runs.
+    const file = `/tmp/ichor-${crypto.randomUUID()}`
+    let data = base64(input)
+    const parts = data.length > 60_000
+    for (let i = 0; parts && i < data.length; i += 60_000) {
+      const r = await command(instance, `umask 077; printf %s ${data.slice(i, i + 60_000)} >> ${file}`, ms)
+      if (r.exit_code !== 0) return { ok: false, out: "", err: r.stderr.slice(-500) }
+    }
+    if (parts) data = ""
+    const seconds = Math.ceil(ms / 1000)
+    const r = await command(instance, `umask 077; d=$(mktemp -d); ${parts ? `base64 -d ${file} > $d/i; rm -f ${file}` : `printf %s '${data}' | base64 -d > $d/i`}; printf %s '${base64(`${exports}\n${script}`)}' | base64 -d > $d/s; timeout -k 5 ${seconds} bash -l $d/s < $d/i; c=$?; rm -rf $d; exit $c`, ms + 15_000)
+    return { ok: r.exit_code === 0, out: r.stdout, err: r.exit_code === 124 || r.exit_code === 137 ? "It took too long." : r.stderr.trim().split("\n").slice(-4).join("\n") }
+  } catch (e) {
+    return { ok: false, out: "", err: e instanceof Error ? e.message : String(e) }
+  }
+}
