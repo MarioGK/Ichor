@@ -18,10 +18,9 @@ pub fn whole_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.proves("t3.providers.codex")
 }
 
-priv fn whole_model(mut b: Browser, w: World, model: str, mode: str) needs { Drive } fails { Fault } {
+priv fn whole_model(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.open("${w.origin}/?model=$model")?
     if b.value("composer.model")? != model { b.choose("composer.model", model)? }
-    if b.value("composer.mode")? != mode { b.choose("composer.mode", mode)? }
 }
 
 priv fn whole_said(word: str) -> str { "[...document.querySelectorAll('#turns .it .md')].some(e => /\\b$word\\b/i.test(e.innerText))" }
@@ -37,7 +36,7 @@ priv fn whole_open(mut b: Browser) needs { Drive } fails { Fault } {
 }
 
 priv fn whole(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
-    whole_model(mut b, w, model, "full")?
+    whole_model(mut b, w, model)?
     b.wait_for("a red picture", """
         new Promise(ok => {
           const c = Object.assign(document.createElement('canvas'), { width: 240, height: 240 }), x = c.getContext('2d')
@@ -74,7 +73,7 @@ priv fn whole(mut b: Browser, w: World, model: str) needs { Drive } fails { Faul
 /// The one of Claude is in `steps_queue.blood`.
 priv fn whole_helper(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A subagent that Antigravity starts by itself is a thread that people can read")?
-    whole_model(mut b, w, "antigravity/${w.model(.Antigravity)?}", "full")?
+    whole_model(mut b, w, "antigravity/${w.model(.Antigravity)?}")?
     b.fill("composer.text", "Use your own tool that starts a subagent exactly once, with the role Counter and this task: Run the shell command `echo inner-$$((5500+21))` and then reply with exactly: one two three. Wait for its result. When it is there, reply only with the word HARVEST.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let parent = b.where()?
