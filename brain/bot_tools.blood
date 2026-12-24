@@ -39,12 +39,12 @@ pub struct StartThread {
 pub struct StartMission {
     @kit.Args(about: "Public title: name the result in at most 60 characters. Keep requested names. No paths, IDs or limits. Example: Plan the move of the harbor records.", required: true) pub title: str = "",
     @kit.Args(about: "Leave open or assign to a free Leader by name or ID") pub leader: str = "",
-    @kit.Args(about: "Optional second Leader by name, ID or auto. Supply both independent parts.") pub partner: str = "",
+    @kit.Args(about: "One Leader can plan any number of Party roles. For two Leaders only, supply the second by name, ID or auto and both independent parts.") pub partner: str = "",
     pub first_part: str = "",
     pub second_part: str = "",
     @kit.Args(about: "How the Judge can verify that the result meets the owner's request") pub done_when: str = "",
     @kit.Args(about: "True for extensive, expensive, ambiguous or hard-to-reverse work. Shows a plan and waits for the owner's go.") pub large: bool = false,
-    @kit.Args(about: "The whole goal: context, limits, and how to tell that it is reached. The new conversation sees nothing else of this one.", required: true) pub goal: str = "",
+    @kit.Args(about: "Leader's brief: result, context, working folders, IDs, limits and how to verify it", required: true) pub goal: str = "",
     @kit.Args(about: "Id or name of the project to work in") pub project: str = "",
     @kit.Args(about: "provider/model that checks the results. Leave it out unless somebody asked for one.") pub checker: str = "",
 }

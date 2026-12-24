@@ -25,12 +25,20 @@ priv fn party_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("bot-new.save",.Page("/t/th_"))?
     queue_quiet(mut b)?
     b.wait_for("the approved God model", "document.querySelector('[data-model=\"$haiku\"]')")?
-    let words = "One small Quest: deliver a compass in a scratch worktree. Use three Party roles. Builder writes heading.txt with NORTH. Writer writes guide.txt with Read heading.txt. Tester runs grep -Fx NORTH heading.txt after the Builder and records its output in test.txt. Verify all three files with cat. Start now."
+    let words = "One small Quest, one Leader, three Party members in scratch worktrees. Builder writes heading.txt containing NORTH. Independently, Writer writes guide.txt containing the single word COMPASS. Tester runs grep -Fx NORTH heading.txt after the Builder and records its output in test.txt. Verify all three files with cat. Start now."
     b.fill("composer.text",words)?
     b.click_for("composer.send",.Sends("/say"))?
     b.wait_for("the compass Quest has a title", "document.querySelector('.quest-card strong')?.innerText.trim()")?
-    b.wait_for("three checked Party tasks and the combined check", "document.querySelector('.quest-card .quest-proof')?.innerText.trim()")?
+    let done = try b.wait_for("three checked Party tasks and the combined check", "document.querySelector('.quest-card .quest-proof')?.innerText.trim()")
+    if done.is_err() {
+        for raw in w.documents("tasks")? {
+            let task = std.json.decode<brain.Task>(raw) ?? continue
+            b.say("${task.role} · ${task.model} · ${std.json.encode(task.state)} · ${task.title}")
+        }
+    }
+    done?
     let m = guild_post(w,words,true)?
+    if !m.partner.is_empty() || m.whole.is_empty() || m.whole != m.reviewed { fail Fault.Wrong("Expected a single Leader and a reviewed combined result.") }
     let turns: Vec<brain.Turn> = []
     for raw in w.documents("turns")? {
         let turn = std.json.decode<brain.Turn>(raw) ?? continue
@@ -45,7 +53,7 @@ priv fn party_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         let actual = brain.model_key(turn.provider,turn.model)
         b.say("${task.role} · Leader ${task.planner} chose ${task.model}; server ${turn.host} ran $actual in ${turn.id}.")
         let matched = if role == "tester" { actual == helium } else { actual == haiku }
-        if task.planner != m.leader || task.model != actual || !matched || !task.verified || task.thread == task.check_thread { fail Fault.Wrong("${task.role} did not meet the routing and verification requirements.") }
+        if task.planner != m.leader || task.model != actual || !matched || !task.verified || task.thread == task.check_thread || !turns.any({ t => t.thread == task.check_thread }) { fail Fault.Wrong("${task.role} did not meet the routing and verification requirements.") }
         if !roles.insert(role.clone()) { fail Fault.Wrong("Duplicate role: $role") }
         b.see("${task.role}: $actual", ".quest-card .quest-models")?
     }

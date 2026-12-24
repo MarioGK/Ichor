@@ -235,9 +235,10 @@ priv fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fai
     b.proves("noe.room.gods")
     b.step("The same attributed Quest appears in the room and Mariner’s workspace")?
     guest.patience_ms = 180_000
-    guest.see("Waiting for go", "#shared-messages article.quest-card")?
+    guest.see("Waiting for the owner of the workspace", "#shared-messages article.quest-card")?
     guest.see("Asked by Rae", "#shared-messages article.quest-card")?
-    guest.see("LOWTIDE", "#shared-messages article.quest-card")?
+    guest.see("LOWTIDE", "#shared-messages article.quest-card .g-title")?
+    guest.gone("scratch folder", "#shared-messages article.quest-card")?
     guest.look("room-quest")?
     guest.size(390, 844)?
     guest.click_for("room.people", .Text("Active Quests"))?
@@ -259,12 +260,12 @@ priv fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fai
     guest.click_for("composer.send", .Sends("/message"))?
     guest.wait_for("Rae's go was sent in the room", "[...document.querySelectorAll('.room-own p')].some(p=>p.innerText==='go')")?
     b.open("${w.origin}${homes[1]}")?
-    b.see("Waiting for go", "#turns a.quest-card")?
+    b.see("Read the plan and write", "#turns a.quest-card")?
     b.proves("noe.room.owner")
     b.step("Only the owner’s go starts the approved plan in the disposable scratch folder")?
     b.fill("composer.text", "go")?
     b.click_for("composer.send", .Sends("/say"))?
-    guest.wait_for("the live card shows an active worker", "document.querySelector('#shared-messages .quest-card .quest-agents') && document.querySelector('.room-quest')?.innerText.includes('Running')")?
+    guest.wait_for("the live card shows work under way", "document.querySelector('#shared-messages .quest-card[data-look=running] .g-count') && document.querySelector('.room-quest')?.innerText.includes('Running')")?
     guest.look("room-running")?
     b.proves("noe.room.running")
     b.include_device(mut guest)?

@@ -22,7 +22,7 @@ pub struct PostQuest {
     @kit.Args(about: "Public title: name the result in at most 60 characters. Keep requested names. No paths, IDs or limits. Example: Plan the move of the harbor records.", required: true) pub title: str = "",
     @kit.Args(about: "Choose a provider/model for orchestration from Which model for what. Applies to both Leaders.") pub leader_model: str = "",
     @kit.Args(about: "Leave empty to post open for free Leaders. To assign directly give the Leader’s name or ID, or auto for the God’s choice.") pub leader: str = "",
-    @kit.Args(about: "For one Quest needing two Leaders: the other Leader’s name, ID or auto. Give both separate parts.") pub partner: str = "",
+    @kit.Args(about: "Leave empty for one Leader with any number of Party roles. Only for two independent Leaders: the other Leader’s name, ID or auto. Give each a separate part.") pub partner: str = "",
     @kit.Args(about: "First Leader’s part of a shared Quest. This Leader also delivers the whole.") pub first_part: str = "",
     @kit.Args(about: "Second Leader’s independent part of the same Quest.") pub second_part: str = "",
     @kit.Args(required: true) pub ids: Vec<str> = [],
