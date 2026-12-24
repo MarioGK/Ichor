@@ -212,6 +212,8 @@ priv fn World.draw_family(w: World, mut h: http.HtmlBuf, t: Thread) needs { std.
     else if w.threads.rows.get_cloned(t.parent) is .Some(p) { row.push(("started by", move p)) }
     if w.fork_source(t) is .Some(s) { row.push(("forked from", move s)) }
     for f in w.forks_of(t) { row.push(("fork", f.0.clone())) }
+    // Threads that this one started and that are nobody's agents.
+    w.threads.rows.for_each({ id, x => if x.parent == t.id && x.agent.is_empty() && !w.is_child(id) && !w.is_side_chat(x) && !row.any({ r => r.1.id == id }) { row.push(("started here", x.clone())) } })
     let done: Vec<Thread> = []
     for x in w.team(t.id) { if w.is_at_work(x.id) || x.state == .Asking { row.push(("agent", x.clone())) } else { done.push(x.clone()) } }
     for r in row { w.family_row(mut h, r.0, r.1) }

@@ -90,6 +90,8 @@ priv fn settlepull_link(mut b: Browser, w: World, fj: ForgeServer, thread: str, 
 
 /// Somebody merges it at the forge, and Noe asks there again.
 priv fn settlepull_merge(mut b: Browser, fj: ForgeServer, number: str) needs { Drive } fails { Fault } {
+    // The forge first looks whether it fits, again after each merge.
+    fj.wait_for("bob", "/repos/bob/garden/pulls/$number", "\"mergeable\":true")?
     let _ = merge_call(fj, "bob", "POST", "/repos/bob/garden/pulls/$number/merge", "{\"Do\":\"merge\"}")?
     fj.wait_for("bob", "/repos/bob/garden/pulls/$number", "\"merged\":true")?
     b.click_for("prs.refresh", .Sends("/refresh"))?

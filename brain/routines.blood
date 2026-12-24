@@ -286,11 +286,6 @@ priv fn World.run_routine(mut w: World, id: str, why: str, told: str) -> str nee
     let at = now()
     if !w.retired(r).is_empty() { return "" }
     if why == "clock" && w.schedule_busy(r) { return "" }
-    let shut = match w.threads.find(r.thread) { .Some(t) => r.same_thread && t.is_archived(), .None => false }
-    if shut {
-        w.keep_run(id, Run { at, thread: r.thread.clone(), why: why.clone(), note: "Its conversation is archived and takes no messages.", failed: true })
-        return ""
-    }
     if r.learns {
         let notes = w.learning_notes(r.bot)
         if notes.is_empty() {

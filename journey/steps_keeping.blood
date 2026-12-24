@@ -69,8 +69,8 @@ pub fn keeping_archive(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     w.write_rows(diary)?
     w.start_brain()?
     b.open("${w.origin}/routines/ro_diary")?
-    b.click_for("routines.run", .Any)?
-    b.see("Its conversation is archived and takes no messages.")?
+    b.click_for("routines.run", .Text("The scheduled thread is archived."))?
+    b.see("No runs yet")?
     b.proves("t3.threads.archive.archive")
 
     b.step("The page with archived threads")?

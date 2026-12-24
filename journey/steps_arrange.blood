@@ -87,7 +87,7 @@ pub fn arrange_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.click_for("snooze.always", .Text("Snoozed until you wake it"))?
     unfold(mut b, "Snoozed", "snoozed")?
     b.drag_to(side_row("Card C"), ("#side-list section[data-part=snoozed] .side-fold", ""), 0.5)?
-    names_are(mut b, "dropping on Snoozed snoozes", "snoozed", "Card", ["Card F", "Card C"])?
+    names_are(mut b, "dropping on Snoozed snoozes", "snoozed", "Card", ["Card C", "Card F"])?
     b.drag_to(side_row("Card F"), side_row("Card A"), 0.2)?
     names_are(mut b, "and dragging out wakes", "active", "Card", ["Card F", "Card A"])?
     b.drag_to(side_row("Card D"), side_row("Card A"), 0.2)?
@@ -135,7 +135,7 @@ pub fn arrange_projects(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.click_for("side.less", .Gone("Show fewer"))?
     b.wait_for("the sign folds a folder", "([...document.querySelectorAll('.side-folder')].find(f => f.innerText.includes('Harbor')).querySelector('.folder-fold').click(), true)")?
     b.wait_for("Harbor is folded, with its number", "(f => f.classList.contains('folded') && ![...f.querySelectorAll('.side-line[data-thread]')].some(e => e.getClientRects().length) && +f.querySelector('.side-place small').textContent > 6)([...document.querySelectorAll('.side-folder')].find(f => f.innerText.includes('Harbor')))")?
-    b.click("side.folder")?
+    b.pick("side.folder", "Harbor", .Any)?
     b.rest_on("side.project", "Orchard")?
     b.click_for("side.new-in", .Page("/p/pr_"))?
     b.see("Orchard", ".bar .title")?

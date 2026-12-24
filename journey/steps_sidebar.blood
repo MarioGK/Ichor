@@ -288,8 +288,9 @@ priv fn sidebar_settle(mut b: Browser, w: World) needs { Drive } fails { Fault }
     sweep(mut b, "Loose talk 1", "Loose talk 3", false)?
     b.see("Loose talk 2", "side.thread")?
     sweep(mut b, "Loose talk 1", "Loose talk 3", true)?
-    b.see("Settled: 3 threads.")?
-    b.wait_for("all three are settled", "document.querySelectorAll('#side [data-part=settled] .side-line[data-thread]').length === 3")?
+    // The row of the ferry is between them.
+    b.see("Settled: 4 threads.")?
+    b.wait_for("all of them are settled", "document.querySelectorAll('#side [data-part=settled] .side-line[data-thread]').length === 4")?
     b.click_for("toast.undo", .Text("Undone."))?
     b.wait_for("nothing is settled", "!document.querySelector('#side [data-part=settled]')")?
     b.see("Loose talk 2", "side.thread")?

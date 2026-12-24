@@ -139,6 +139,13 @@
     if (answer?.ok) select([])
   }
 
+  // A line of the menu did its work with the selection, so that is over. A line that opens a dialog keeps it until that is sent.
+  document.addEventListener('click', e => {
+    const line = picked.size && e.target.closest?.('#context-menu [data-c]')
+    if (line && line.getAttribute('aria-disabled') !== 'true' && /@post\(.\/threads\/(?!delete|custom|grouping|tags)/.test(line.getAttribute('data-on:click') ?? '')) setTimeout(() => select([]))
+  })
+  document.addEventListener('submit', e => { if (picked.size && e.target.closest?.('#ask-dialog')) setTimeout(() => select([])) })
+
   // --- Buttons on a row, also over several rows ---
 
   let sweep = null
@@ -568,8 +575,10 @@
     resting = setTimeout(async () => {
       const url = el.dataset.card ?? '/card' + new URL(el.href).pathname
       const answer = await fetch(url, { method: 'POST', body: new URLSearchParams() }).catch(() => null)
+      // An answer that nobody reads would keep its connection.
+      const html = await answer?.text()
       if (!answer?.ok || cardFor !== el || !el.isConnected || document.getElementById('context-menu')?.matches(':popover-open')) return
-      card.innerHTML = await answer.text()
+      card.innerHTML = html
       card.showPopover()
       const at = el.getBoundingClientRect(), size = card.getBoundingClientRect()
       const right = at.right + 8 + size.width < innerWidth
@@ -748,6 +757,8 @@
     else if (e.key === 'Delete' || e.key === 'Backspace') $('.row-tokens', shelves.at(-1)).append(t)
     else return
     e.preventDefault()
+    // Moving it took the focus away, and the next key can come before the answer.
+    t.focus()
     savePlan(t)
     setTimeout(() => $(`.row-token[data-item="${item}"]`)?.focus(), 200)
   })

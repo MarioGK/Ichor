@@ -47,6 +47,7 @@ priv struct Middle { x: f64 = 0.0, y: f64 = 0.0, found: bool = false }
 
 /// The point of an element that a CSS selector finds. `part` goes from 0, the top, to 1, the bottom.
 priv fn Browser.spot_of(mut b: Browser, css: str, text: str, part: f64) -> Middle needs { Drive } fails { Fault } {
+    let css = if css.starts_with("#") || css.starts_with(".") || css.starts_with("[") { css.clone() } else { "[data-c=\"$css\"]" }
     let found: Middle = decoded(b.ask("""
         (e => { if (!e) return {}; e.scrollIntoView({ block: 'nearest', behavior: 'instant' }); const r = e.getBoundingClientRect(); return { x: r.left + Math.min(r.width / 2, 120), y: r.top + r.height * $part, found: true } })([...document.querySelectorAll(${quoted(css)})].find(e => e.getClientRects().length && e.innerText.includes(${quoted(text)})))
         """)?)?
