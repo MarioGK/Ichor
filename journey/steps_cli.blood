@@ -58,6 +58,9 @@ pub fn cli_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.feature("Speech proxy health")
     let speech = try cli_speech_steps(mut b, w)
     b.end_feature(move speech)
+
+    b.feature("Worker on a Mac")
+    b.end_feature(try cli_launchd(mut b, w))
 }
 
 priv fn cli_speech_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {

@@ -24,6 +24,11 @@ case "$(uname -sm)" in
     *) echo "There is no agent for $(uname -sm). On Windows use WSL: install a distro, and run this command in it." >&2; exit 1 ;;
 esac
 label=noe.agent
+# Independent installations on the same Mac need distinct launchd jobs.
+if [[ -n ${NOE_LAUNCHD_INSTANCE:-} ]]; then
+    [[ $NOE_LAUNCHD_INSTANCE =~ ^[a-zA-Z0-9_-]{1,64}$ ]] || { echo 'Invalid launchd instance name.' >&2; exit 1; }
+    label=$label.$NOE_LAUNCHD_INSTANCE
+fi
 plist="$HOME/Library/LaunchAgents/$label.plist"
 
 say() { echo "$*" >&2; }
@@ -291,17 +296,25 @@ start_service() {
         systemd) install_unit ;;
         launchd)
             mkdir -p "$(dirname "$plist")"
+            local home_xml root_xml
+            home_xml=$(printf '%s' "$HOME" | sed 's/\&/\&amp;/g;s/</\&lt;/g;s/>/\&gt;/g')
+            root_xml=$(printf '%s' "$root" | sed 's/\&/\&amp;/g;s/</\&lt;/g;s/>/\&gt;/g')
             cat > "$plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
     <key>Label</key><string>$label</string>
-    <key>ProgramArguments</key><array><string>/bin/bash</string><string>$root/service</string><string>--run</string></array>
+    <key>ProgramArguments</key><array><string>/bin/bash</string><string>$root_xml/service</string><string>--run</string></array>
+    <key>EnvironmentVariables</key><dict>
+        <key>HOME</key><string>$home_xml</string>
+        <key>NOE_AGENT_HOME</key><string>$root_xml</string>
+        <key>NOE_LAUNCHD_INSTANCE</key><string>${NOE_LAUNCHD_INSTANCE:-}</string>
+    </dict>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
     <key>ThrottleInterval</key><integer>5</integer>
-    <key>StandardOutPath</key><string>$root/agent.log</string>
-    <key>StandardErrorPath</key><string>$root/agent.log</string>
+    <key>StandardOutPath</key><string>$root_xml/agent.log</string>
+    <key>StandardErrorPath</key><string>$root_xml/agent.log</string>
 </dict></plist>
 PLIST
             launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
