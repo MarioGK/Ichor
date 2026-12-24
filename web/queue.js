@@ -13,11 +13,6 @@
     // The editor says by itself that it has another text.
     if (area().localName === 'textarea') area().dispatchEvent(new Event('input', { bubbles: true }))
   }
-  const set = (field, value) => {
-    if (!field || value == null || ![...field.options].some(o => o.value === value)) return
-    field.value = value
-    field.dispatchEvent(new Event('change', { bubbles: true }))
-  }
 
   function leave() {
     const form = composer()
@@ -26,14 +21,12 @@
     for (const old of form.querySelectorAll('[name=waiting], .kept-file')) old.remove()
     if (!before) return
     write(before.text)
-    set(form.elements.model, before.model)
-    set(form.elements.effort, before.effort)
     form.querySelector('#images').append(...before.files)
     before = null
     area().focus()
   }
 
-  // The message comes into the composer, with its files and its model. The brain holds it until it is saved or let go.
+  // The message comes into the composer with its files. The brain holds it until it is saved or let go.
   ichor.changeWaiting = async url => {
     const form = composer(), answer = await post(url + '/edit').catch(() => null)
     if (!form || !answer?.ok) return
@@ -41,7 +34,7 @@
     if (!draft) return
     leave()
     const files = form.querySelector('#images')
-    before = { text: area().value, model: form.elements.model?.value, effort: form.elements.effort?.value, files: [...files.children] }
+    before = { text: area().value, files: [...files.children] }
     files.replaceChildren()
     form.classList.add('changing')
     form.dataset.waiting = url
@@ -63,8 +56,6 @@
     }
     write(draft.text)
     if (draft.files.length) area().required = false
-    set(form.elements.model, draft.model)
-    set(form.elements.effort, draft.effort)
     area().focus()
     area().setSelectionRange(draft.text.length, draft.text.length)
   }

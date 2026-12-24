@@ -3,15 +3,11 @@
 .picker .btn.ghost { height: 32px; padding: 0 8px; font-size: 13px; font-weight: 400; min-width: 0; }
 /* A key opens the lists too, so they name their button. */
 .picker-model { anchor-name: --picker-model; }
-.picker-effort { anchor-name: --picker-effort; }
 #model-picker { position-anchor: --picker-model; }
-#effort-picker { position-anchor: --picker-effort; }
 .picker-name { overflow: hidden; text-overflow: ellipsis; max-width: 190px; }
 .picker-sign, .picker-sign svg { display: block; width: 15px; height: 15px; flex: none; }
-.picker .effort-bars { height: 14px; fill: currentColor; stroke: none; flex: none; }
 .picker-box { width: min(560px, calc(100vw - 20px)); padding: 0; position-area: block-start span-inline-end; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; overflow: hidden; }
 .picker-box:popover-open { display: grid; }
-.picker-box.small-box { width: min(330px, calc(100vw - 20px)); }
 .picker .picker-find { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; padding: 11px 14px; font-size: 14px; }
 .picker .picker-find:focus { box-shadow: none; }
 .picker-body { display: grid; grid-template-columns: 152px minmax(0, 1fr); height: min(400px, 56dvh); min-height: 0; }
@@ -35,19 +31,15 @@
 .picker .picker-row :is(.model-star:hover, .model-star:focus-visible, .model-star[aria-pressed="true"]) { opacity: 1; }
 .picker-state { margin: 6px; }
 .picker-none { padding: 14px 10px; }
-.picker-options { border-left: 1px solid var(--line); padding: 12px; overflow-y: auto; display: grid; gap: 14px; align-content: start; }
-.small-box .picker-options { border-left: 0; max-height: 60dvh; }
-.picker-group { display: grid; gap: 6px; }
 .picker-choices { display: flex; flex-wrap: wrap; gap: 4px; }
 .picker-choice { border: 1px solid var(--line-strong); border-radius: 7px; background: none; color: var(--muted); min-height: 28px; padding: 3px 9px; font-size: 12.5px; cursor: pointer; }
 .picker-choice:hover { color: var(--text); }
 .picker-choice[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 18%, var(--bg)); border-color: var(--accent); color: var(--text); }
-.picker-choice.wide { justify-self: start; }
 @media (max-width: 700px) {
   .picker-box { position-area: none; inset: auto 10px 10px; }
   .picker-body { grid-template-columns: 46px minmax(0, 1fr); height: min(440px, 60dvh); }
   .picker-side { justify-content: center; padding: 4px; }
-  .picker-side span, #model-picker .picker-options { display: none; }
+  .picker-side span { display: none; }
   .picker-name { max-width: 104px; }
 }
 

@@ -33,8 +33,6 @@
 @media (max-width: 600px) {
   .composer-foot .btn.main { width: 40px; padding: 0; }
   .composer-foot .btn.main span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
-  .composer select[name=model] { max-width: 136px; }
-  .composer select[name=effort] { max-width: 84px; }
 }
 [data-c="threads.select"] { width: 24px; height: 24px; margin: 0; }
 [data-c="threads.open"] { min-height: 24px; display: inline-flex; align-items: center; }

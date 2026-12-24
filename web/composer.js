@@ -238,7 +238,7 @@
       if (!want) return
       const e = this.form.elements
       const answer = await post(this.form.dataset.roomSuggest || '/composer/suggest', {
-        model: e.model?.value ?? '',
+        model: e.namedItem('god-model')?.value ?? '',
         sign: want.sign, word: want.word, start: want.start ? '1' : '0', thread: this.form.dataset.thread, project: e.project?.value ?? '', bot: e.bot?.value ?? '',
       }).catch(() => null), html = await answer?.text().catch(() => '')
       if (mine !== this.asked) return
