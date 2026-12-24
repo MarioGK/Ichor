@@ -1,0 +1,340 @@
+/// Settings, Voice: the STT proxy service, dictation preferences, microphones, dictionary, optional model clean-up,
+/// and read-aloud voices.
+namespace brain
+
+priv fn voice_language_name(code: str) -> str {
+    for l in VOICE_LANGUAGES { if l.0 == code { return l.1.clone() } }
+    code.clone()
+}
+
+priv fn voice_languages(first: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [("", first.clone())]
+    for l in VOICE_LANGUAGES { out.push((l.0.clone(), l.1.clone())) }
+    out
+}
+
+priv fn voice_menu(mut h: http.HtmlBuf, name: str, label: str, options: Vec<(str, str)>, chosen: str, hint: str = "") {
+    menu_field(mut h, label)
+    select(mut h, "voice.$name", name, label, options, chosen)
+    if !hint.is_empty() { kit.elem(mut h, "small", [], hint) }
+    kit.close(mut h, "label")
+}
+
+priv fn voice_switch(mut h: http.HtmlBuf, name: str, label: str, on: bool, hint: str) {
+    kit.input(mut h, "voice", kit.Field { name: name.clone(), label: label.clone(), value: if on { "on" } else { "" }, kind: "switch", hint: hint.clone() })
+}
+
+priv fn voice_form(mut h: http.HtmlBuf, url: str) {
+    kit.open(mut h, "form", [("class", "form"), ("data-on:change", "@post('$url', {contentType: 'form'})"), ("data-on:submit__prevent", "@post('$url', {contentType: 'form'})")])
+}
+
+pub fn World.voice_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let h = http.HtmlBuf.with_capacity(32_768)
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\" id=\"voice-page\">")
+    settings_tabs(mut h, "Voice")
+
+    h.safe(w.draw_voice(q.workspace))
+
+    kit.card(mut h, "Dictation", "")
+    voice_form(mut h, "/settings/voice/save")
+    voice_switch(mut h, "on", "Dictation", w.voice_mine(q, "voice.on", "on") != "off", "Show the microphone button in the composer and other text fields.")
+    voice_menu(mut h, "language", "Language", voice_languages("Find out by itself"), w.voice_mine(q, "voice.language"))
+    voice_menu(mut h, "mode", "The shortcut for dictation", [("auto", "Tap to switch, or hold to talk"), ("hold", "Hold to talk"), ("toggle", "Tap to switch")], w.voice_mine(q, "voice.mode", "auto"))
+    voice_switch(mut h, "clean", "Clean up the text", w.voice_mine(q, "voice.clean") == "on", "A small model corrects punctuation, numbers and words that you corrected while speaking. It gets the text and what is around it, never the sound.")
+    voice_switch(mut h, "raw", "Raw audio", w.voice_mine(q, "voice.raw") == "on", "Models that can listen get the recording itself. Others get text as usual.")
+    voice_switch(mut h, "send", "Send after speaking", w.voice_mine(q, "voice.send") == "on", "The message goes as soon as the recording ends.")
+    kit.open(mut h, "details", [("class", "voice-more"), ("data-preserve-attr", "open")])
+    kit.elem(mut h, "summary", [("data-c", "voice.more"), ("class", "muted small")], "More about recognition")
+    kit.div(mut h, "form")
+    voice_switch(mut h, "live", "Write while I speak", w.voice_mine(q, "voice.live", "on") == "on", "Sends pieces at pauses while you talk, so text appears before you stop.")
+    voice_switch(mut h, "silence", "Skip silence", w.voice_mine(q, "voice.silence", "on") == "on", "")
+    voice_switch(mut h, "fillers", "Leave out filler words", w.voice_mine(q, "voice.fillers", "on") == "on", "Such as um and uh.")
+    kit.end(mut h)
+    kit.close(mut h, "details")
+    kit.close(mut h, "form")
+    kit.end(mut h)
+
+    kit.card(mut h, "Microphone", "The first one in this list that is connected is used.")
+    h.raw("<div id=\"voice-mics\" class=\"stack\" data-ignore-morph></div>")
+    kit.end(mut h)
+
+    kit.card(mut h, "Dictionary", "Names and words that are often heard wrong. Write one in a line, and after a colon what is heard instead: Noe: know, no eh")
+    let project = w.voice_project(q)
+    let place = if !project.is_empty() { project.clone() } else if q.asked("words") == "workspace" { "workspace" } else { "" }
+    let places: Vec<(str, str)> = [("", "Mine"), ("workspace", "Everybody in ${w.workspace_name(q.workspace)}")]
+    for p in w.projects.rows.values() { if !p.archived && p.workspace == q.workspace { places.push((p.id.clone(), "Everybody in the project ${p.name}")) } }
+    kit.open(mut h, "div", [("data-on:change", "noe.visit('/settings/voice?words=' + evt.target.value)")])
+    select(mut h, "voice.words-of", "place", "Whose words", places, place)
+    kit.end(mut h)
+    kit.form_open(mut h, "voice-words", "/settings/voice/words/${if place.is_empty() { "mine" } else if place == "workspace" { "all" } else { "project" }}")
+    hidden(mut h, "project", project)
+    let of: Whose = if place.is_empty() { .Person(q.user.clone()) } else if place == "workspace" { .Workspace(q.workspace.clone()) } else { .Project(project.clone()) }
+    kit.input(mut h, "voice-words", kit.Field { name: "words", label: "Words", value: voice_words_text(voice_words_in(w.pref(of, "voice.words"))), kind: "area", hint: "Up to 100 words, each with up to 8 other spellings. Words of a project win." })
+    kit.form_end(mut h, "voice-words", "Save words")
+    kit.end(mut h)
+
+    if w.voice_mine(q, "voice.clean") == "on" {
+        kit.card(mut h, "Cleaning up", "")
+        kit.form_open(mut h, "voice-clean", "/settings/voice/clean")
+        kit.input(mut h, "voice-clean", kit.Field { name: "cue", label: "What I say to correct myself", value: w.voice_mine(q, "voice.cue"), hint: "For example: scratch that" })
+        kit.input(mut h, "voice-clean", kit.Field { name: "rules", label: "Own instructions", value: w.voice_mine(q, "voice.rules"), kind: "area", hint: "Empty uses those of Noe." })
+        kit.form_end(mut h, "voice-clean", "Save")
+        kit.elem(mut h, "a", [("data-c", "voice.clean-model"), ("href", "/settings/texts"), ("class", "small")], "Choose the model for this in Texts")
+        kit.end(mut h)
+    }
+
+    w.voice_reading(mut h, q)
+    w.voice_dialogs(mut h, q)
+    h.raw("</div></div>")
+    Page { title: "Voice", on: ["voice:${q.workspace}"], main: h.finish() }
+}
+
+priv fn World.voice_project(w: World, q: Req) -> str {
+    let id = if q.field("project").is_empty() { q.asked("words") } else { q.field("project") }
+    match w.projects.find(id) { .Some(p) => if p.workspace == q.workspace { id } else { "" }, .None => "" }
+}
+
+priv fn World.voice_reading(w: World, mut h: http.HtmlBuf, q: Req) {
+    let service = w.voice_mine(q, "read.service", "off")
+    kit.card(mut h, "Read answers aloud", "A button under each answer reads it.")
+    voice_form(mut h, "/settings/voice/read")
+    let ways: Vec<(str, str)> = [("off", "Off"), ("system", "Voices of this device")]
+    for s in VOICE_TTS_SERVICES { ways.push((s.0.clone(), "${s.1}${if w.has_voice_tts(q.workspace, s.0) { "" } else { " (needs a key)" }}")) }
+    voice_menu(mut h, "read", "Voice from", ways, service)
+    if service == "system" {
+        voice_menu(mut h, "read-voice", "Voice", [("", "The usual one for the language")], "")
+    } else if !voice_tts_name(service).is_empty() {
+        let offers = w.voice.offers.get_cloned("${q.workspace}:$service") ?? []
+        let model = w.voice_mine(q, "read.model.$service")
+        let voice = w.voice_mine(q, "read.voice.$service")
+        let models: Vec<(str, str)> = [("", "The usual model")]
+        let voices: Vec<(str, str)> = [("", "The usual voice")]
+        for o in offers {
+            models.push((o.id.clone(), if o.name.is_empty() { o.id.clone() } else { o.name.clone() }))
+            if o.id == model || (model.is_empty() && voices.len() == 1) { for v in o.voices { voices.push((v.name.clone(), if v.value.is_empty() { v.name.clone() } else { v.value.clone() })) } }
+        }
+        if !model.is_empty() && !models.any({ x => x.0 == model }) { models.push((model.clone(), model.clone())) }
+        if !voice.is_empty() && !voices.any({ x => x.0 == voice }) { voices.push((voice.clone(), voice.clone())) }
+        voice_menu(mut h, "read-model", "Model", models, model)
+        voice_menu(mut h, "read-voice", "Voice", voices, voice)
+    }
+    if service != "off" {
+        let speeds: Vec<(str, str)> = []
+        for n in ["70", "75", "85", "100", "115", "125", "150"] { speeds.push((n.clone(), voice_speed(std.num.parse_u64(n) ?? 100))) }
+        voice_menu(mut h, "read-speed", "Speed", speeds, w.voice_mine(q, "read.speed", "100"))
+        voice_menu(mut h, "read-language", "Language", voice_languages("That of the text"), w.voice_mine(q, "read.language"))
+        voice_switch(mut h, "read-skip", "Skip code blocks", w.voice_mine(q, "read.code") != "on", "")
+        kit.div(mut h, "line")
+        kit.button(mut h, "voice.read-try", "Listen", "sound", .Plain, .Here("noe.readSample(el)"))
+        kit.elem(mut h, "span", [("class", "muted small"), ("id", "voice-sample"), ("role", "status")], "")
+        kit.end(mut h)
+    }
+    kit.close(mut h, "form")
+    kit.end(mut h)
+}
+
+priv fn voice_speed(n: u64) -> str {
+    if n % 100 == 0 { "${n / 100}×" } else if n % 10 == 0 { "${n / 100}.${n % 100 / 10}×" } else { "${n / 100}.${if n % 100 < 10 { "0" } else { "" }}${n % 100}×" }
+}
+
+priv fn World.voice_dialogs(w: World, mut h: http.HtmlBuf, q: Req) {
+    let url = w.voice_proxy_url(q.workspace)
+    let model = w.voice_proxy_model(q.workspace)
+    kit.dialog(mut h, "voice-proxy", "Speech service")
+    kit.open(mut h, "form", [("class", "form"), ("id", "form-voice-proxy"), ("data-on:submit__prevent", "@post('/settings/voice/proxy', {contentType: 'form'}); evt.target.querySelector('[name=value]').value = ''")])
+    kit.input(mut h, "voice-proxy", kit.Field { name: "url", label: "Address", value: url, hint: "OpenAI-compatible base URL before /audio/transcriptions, for example http://10.11.99.1:8177/v1. Empty uses the server default." })
+    kit.input(mut h, "voice-proxy", kit.Field { name: "model", label: "Model", value: model, hint: "Usually whisper-large-v3-turbo." })
+    kit.input(mut h, "voice-proxy", kit.Field { name: "value", label: "New key (optional)", value: "", kind: "secret", hint: "Leave empty to keep the current key. Saved in the workspace vault." })
+    kit.form_end(mut h, "voice-proxy", "Save service")
+    kit.end(mut h)
+
+    kit.dialog(mut h, "voice-key", "Key for a voice service")
+    kit.open(mut h, "form", [("class", "form"), ("id", "form-voice-key"), ("data-on:submit__prevent", "@post('/settings/voice/key', {contentType: 'form'}); evt.target.querySelector('[name=value]').value = ''")])
+    hidden(mut h, "service", "")
+    kit.input(mut h, "voice-key", kit.Field { name: "value", label: "Key", value: "", kind: "secret", required: true, hint: "Saved in the vault of this workspace for reading answers aloud." })
+    kit.form_end(mut h, "voice-key", "Save key")
+    kit.end(mut h)
+}
+
+/// Live part of Settings, Voice: STT proxy status/latency and cloud voice keys.
+pub fn World.draw_voice(w: World, workspace: str) -> http.SafeHtml {
+    let h = http.HtmlBuf.with_capacity(8192)
+    kit.open(mut h, "div", [("id", "voice-live"), ("class", "stack")])
+
+    let url = w.voice_proxy_url(workspace)
+    let model = w.voice_proxy_model(workspace)
+    let has_token = !w.voice_proxy_token(workspace).is_empty()
+    let has_override_key = w.voice_key(workspace, "speech").is_some()
+    let note = w.voice.notes.get_cloned("proxy:$workspace") ?? ""
+    kit.div(mut h, "card")
+    kit.div(mut h, "line")
+    kit.chip(mut h, "pulse/pink")
+    kit.elem(mut h, "h3", [("class", "grow")], "Speech service")
+    kit.end(mut h)
+    kit.div(mut h, "voice-row")
+    kit.div(mut h, "grow")
+    kit.say(mut h, "strong", if url.is_empty() { "Not configured" } else { url.clone() })
+    let sub = if !note.is_empty() { note.clone() } else if url.is_empty() { "Add the address and key of your STT proxy." } else { "$model · ${if has_token { "Key configured" } else { "No key" }}" }
+    kit.say(mut h, if note.is_empty() || note.starts_with("It answered") { "muted small" } else { "wrong" }, sub)
+    kit.end(mut h)
+    if !url.is_empty() { kit.button(mut h, "voice.proxy-test", "Test", "", .Plain, .Post("/settings/voice/test")) }
+    if has_override_key { kit.button(mut h, "voice.proxy-clear-key", "Use server key", "trash", .Icon, .Sure { url: "/settings/voice/unkey/speech", question: "Remove the custom speech key and use the server secret?" }) }
+    kit.button(mut h, "voice.proxy-edit", if url.is_empty() { "Configure" } else { "Change" }, "", .Plain, .Here("document.getElementById('voice-proxy').showPopover()"))
+    kit.end(mut h)
+    kit.end(mut h)
+
+    kit.div(mut h, "card")
+    kit.div(mut h, "line")
+    kit.chip(mut h, "key/green")
+    kit.elem(mut h, "h3", [("class", "grow")], "Cloud voices for reading aloud")
+    kit.end(mut h)
+    for s in VOICE_TTS_SERVICES {
+        let has = w.voice_key(workspace, s.0).is_some()
+        kit.div(mut h, "voice-row")
+        kit.div(mut h, "grow")
+        kit.say(mut h, "strong", s.1)
+        let s_note = w.voice.notes.get_cloned("$workspace:${s.0}") ?? ""
+        kit.say(mut h, if s_note.is_empty() || s_note == "The key works." { "muted small" } else { "wrong" }, if !s_note.is_empty() { s_note } else if has { "The key is in the vault." } else { "No key yet" })
+        kit.end(mut h)
+        let open = "const f = document.getElementById('form-voice-key').elements; f.namedItem('service').value = '${s.0}'; document.querySelector('#voice-key h2').textContent = 'Key for ${s.1}'; document.getElementById('voice-key').showPopover()"
+        if has {
+            kit.button(mut h, "voice.key-test", "Test", "", .Plain, .Post("/settings/voice/test/${s.0}"))
+            kit.button(mut h, "voice.key-remove", "Remove the key of ${s.1}", "trash", .Icon, .Sure { url: "/settings/voice/unkey/${s.0}", question: "Remove the key of ${s.1}?" })
+        }
+        kit.button(mut h, "voice.key-add", if has { "Replace key" } else { "Add key" }, "", .Plain, .Here(open))
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    kit.end(mut h)
+    h.finish()
+}
+
+// --- Actions ---
+
+pub fn World.voice_act(mut w: World, q: Req) -> Reply needs { Change } {
+    match q.at(1) {
+        "plan" => .Data(w.voice_plan(q))
+        _ => .Missing
+    }
+}
+
+priv fn voice_on_off(q: Req, name: str) -> str { if q.field(name) == "on" { "on" } else { "off" } }
+
+pub fn World.voice_settings_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let me: Whose = .Person(q.user.clone())
+    let place: Whose = .Workspace(q.workspace.clone())
+    match q.at(2) {
+        "look" => {
+            let url = w.voice_proxy_url(q.workspace)
+            if !url.is_empty() && !w.voice.notes.contains("proxy:${q.workspace}") {
+                w.voice.jobs.push(.Test { workspace: q.workspace.clone(), url, token: w.voice_proxy_token(q.workspace) })
+            }
+            let read = w.voice_mine(q, "read.service")
+            if !voice_tts_name(read).is_empty() && w.has_voice_tts(q.workspace, read) && !w.voice.offers.contains("${q.workspace}:$read") {
+                w.voice.jobs.push(.Offers { workspace: q.workspace.clone(), service: read.clone(), key: w.voice_key_text(q.workspace, read) })
+            }
+            .Done
+        }
+        "save" => {
+            for name in ["on", "clean", "raw", "send", "live", "silence", "fillers"] { w.set_pref(me, "voice.$name", voice_on_off(q, name)) }
+            if "auto|hold|toggle".split("|").contains(q.field("mode")) { w.set_pref(me, "voice.mode", q.field("mode")) }
+            w.set_pref(me, "voice.language", short(q.field("language"), 16))
+            .Go("/settings/voice")
+        }
+        "clean" => {
+            if voice_length(q.field("cue").trim()) > 50 { return .Wrong { form: "voice-clean", message: "What you say to correct myself may have 50 characters." } }
+            if q.field("rules").len() > 10_000 { return .Wrong { form: "voice-clean", message: "These instructions are too long." } }
+            w.set_pref(me, "voice.cue", q.field("cue").trim())
+            w.set_pref(me, "voice.rules", q.field("rules").trim())
+            .Say("Saved.")
+        }
+        "words" => {
+            let list = match read_voice_words(q.field("words")) { .Ok(l) => l.clone(), .Err(why) => return .Wrong { form: "voice-words", message: why } }
+            let project = w.voice_project(q)
+            let of: Whose = match q.at(3) { "mine" => me, "all" => place, _ => { if project.is_empty() { return .Missing }; .Project(project.clone()) } }
+            w.set_pref(of, "voice.words", if list.is_empty() { "" } else { std.json.encode(list) })
+            .Say("Words saved.")
+        }
+        "read" => {
+            let service = q.field("read")
+            let old = w.voice_mine(q, "read.service", "off")
+            if !"off|system|xai|openrouter|elevenlabs".split("|").contains(service) { return .Missing }
+            w.set_pref(me, "read.service", service)
+            if old == service && service != "off" {
+                let speed = std.num.parse_u64(q.field("read-speed")) ?? 100
+                w.set_pref(me, "read.speed", "${std.num.clamp(speed, 70, 150)}")
+                w.set_pref(me, "read.language", short(q.field("read-language"), 16))
+                w.set_pref(me, "read.code", if q.field("read-skip") == "on" { "" } else { "on" })
+                if service != "system" {
+                    w.set_pref(me, "read.model.$service", short(q.field("read-model"), 160))
+                    w.set_pref(me, "read.voice.$service", short(q.field("read-voice"), 160))
+                }
+            }
+            .Go("/settings/voice")
+        }
+        "speed" => {
+            let speed = std.num.parse_u64(q.field("speed")) ?? 100
+            w.set_pref(me, "read.speed", "${std.num.clamp(speed, 70, 150)}")
+            .Done
+        }
+        "proxy" => {
+            let url = q.field("url").trim().clone()
+            if !url.is_empty() && !url.starts_with("https://") && !url.starts_with("http://") { return .Wrong { form: "voice-proxy", message: "The address has to start with https:// or http://." } }
+            if url.contains(" ") || url.contains("?") || url.contains("#") || url.len() > 500 { return .Wrong { form: "voice-proxy", message: "Write only the address that comes before /audio/transcriptions." } }
+            let model = short(q.field("model").trim(), 120)
+            let value = q.field("value")
+            if !value.is_empty() {
+                let problem = value_problem(q)
+                if !problem.is_empty() { return .Wrong { form: "voice-proxy", message: problem } }
+                if value.trim() != value || value.contains(" ") || value.contains("\n") || value.contains("://") { return .Wrong { form: "voice-proxy", message: "This does not look like a key." } }
+                w.keep_secret("VOICE_KEY", "", "Speech service", value, q.field("sealed"), q.workspace, "${VOICE_KEY}speech")
+            }
+            w.set_pref(place, "voice.proxy-url", url)
+            w.set_pref(place, "voice.proxy-model", model)
+            let _ = w.voice.notes.remove("proxy:${q.workspace}")
+            let effective = w.voice_proxy_url(q.workspace)
+            if !effective.is_empty() {
+                w.voice.jobs.push(.Test { workspace: q.workspace.clone(), url: effective, token: w.voice_proxy_token(q.workspace) })
+            }
+            .Go("/settings/voice")
+        }
+        "key" => {
+            let service = q.field("service")
+            if voice_tts_name(service).is_empty() { return .Missing }
+            let value = q.field("value")
+            let problem = value_problem(q)
+            if !problem.is_empty() { return .Wrong { form: "voice-key", message: problem } }
+            if value.trim() != value || value.contains(" ") || value.contains("\n") || value.contains("://") { return .Wrong { form: "voice-key", message: "This does not look like a key." } }
+            w.keep_secret("VOICE_KEY", "", voice_tts_name(service), value, q.field("sealed"), q.workspace, "$VOICE_KEY$service")
+            w.voice.jobs.push(.Offers { workspace: q.workspace.clone(), service: service.clone(), key: value })
+            .Go("/settings/voice")
+        }
+        "unkey" => {
+            let service = q.at(3)
+            let .Some(s) = w.voice_key(q.workspace, service) else { return .Missing }
+            w.secrets.drop(s.id)
+            let _ = w.values.remove(s.id)
+            if service == "speech" {
+                let _ = w.voice.notes.remove("proxy:${q.workspace}")
+            } else {
+                let _ = w.voice.offers.remove("${q.workspace}:$service")
+                let _ = w.voice.notes.remove("${q.workspace}:$service")
+            }
+            .Go("/settings/voice")
+        }
+        "test" => {
+            let service = q.at(3)
+            if service.is_empty() {
+                let url = w.voice_proxy_url(q.workspace)
+                w.voice.jobs.push(.Test { workspace: q.workspace.clone(), url, token: w.voice_proxy_token(q.workspace) })
+                return .Done
+            }
+            if voice_tts_name(service).is_empty() { return .Missing }
+            w.voice.jobs.push(.Offers { workspace: q.workspace.clone(), service: service.clone(), key: w.voice_key_text(q.workspace, service) })
+            .Done
+        }
+        _ => .Missing
+    }
+}

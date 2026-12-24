@@ -247,7 +247,7 @@
       const keys = [...new Set([best(id), ...keysOf(id)])].filter(Boolean)
       if (!keys.length) continue
       for (const a of c.act.split(' or ')) {
-        const name = /^(click|show):/.test(a) ? a.slice(a.indexOf(':') + 1) : a.startsWith('panel:') ? a.replace(':', '.') : { 'run:palette': 'palette.open' }[a]
+        const name = /^(click|show):/.test(a) ? a.slice(a.indexOf(':') + 1) : a.startsWith('panel:') ? a.replace(':', '.') : { 'run:palette': 'palette.open', 'run:dictate': 'composer.dictate' }[a]
         if (name && !all.has(name)) all.set(name, keys)
       }
     }

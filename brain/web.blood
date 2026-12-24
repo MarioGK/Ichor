@@ -7,7 +7,7 @@ priv const POST: u32 = 2
 priv const HOME: u32 = 3
 
 /// Nothing from outside may run in Noe's pages. Datastar builds functions from attributes, so it needs `unsafe-eval`.
-priv const POLICY: str = "default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; media-src 'self'; connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; manifest-src 'self'"
+priv const POLICY: str = "default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; manifest-src 'self'"
 
 /// A live connection: what it listens to, how far its page was drawn, and the session or the server that opened it.
 priv struct Live { conn: http.ConnId, topics: Vec<str>, mark: str = "", session: str = "", host: str = "", way: str = "" }
@@ -295,6 +295,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
                 world.with_mutex { mut w => w.audit_after(q, w.audit_before(q), .Done) }
                 return passage_call(world, relays, meta, req, q)
             }
+            if is_voice_way(q) { return voice_call(world, relays, meta, req, q) }
             if first == "link" {
                 let said: Option<str> = .None
                 world.with_mutex { mut w => said = w.link_post(mut q, std.bytes.to_str(req.body_bytes()) ?? "", req.header("noe-mode") ?? "full") }
@@ -414,6 +415,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             return .Reply(http.Response.text(200, lines).with_content_type("text/csv; charset=utf-8").with_header("Content-Disposition", "attachment; filename=\"noe-machines.csv\""))
         }
         if first == "raw" { return passage_call(world, relays, meta, req, q) }
+        if is_voice_way(q) { return voice_call(world, relays, meta, req, q) }
         if first == "settings" && second == "look" && q.at(2) == "export" {
             let file: Option<str> = .None
             world.with_mutex { mut w => file = w.theme_export(q) }

@@ -79,6 +79,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if q.at(0) == "settings" && q.at(1) == "accounts" { return .Some(w.accounts_page(q)) }
     if q.at(0) == "settings" && q.at(1) == "workspaces" { return .Some(w.workspaces_page(q)) }
     if q.at(0) == "settings" && q.at(1) == "texts" { return .Some(w.texts_page(q)) }
+    if q.at(0) == "settings" && q.at(1) == "voice" { return .Some(w.voice_page(q)) }
     if w.list_page(q) is .Some(p) { return .Some(p) }
     if w.notify_page(q) is .Some(p) { return .Some(p) }
     if w.phone_page(q) is .Some(p) { return .Some(p) }
@@ -153,6 +154,8 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(0) == "settings" && q.at(1) == "accounts" { return w.accounts_act(q) }
     if q.at(0) == "settings" && (q.at(1) == "workspaces" || q.at(1) == "places") { return w.workspaces_act(q) }
     if q.at(0) == "settings" && q.at(1) == "texts" { return w.texts_act(q) }
+    if q.at(0) == "settings" && q.at(1) == "voice" { return w.voice_settings_act(q) }
+    if q.at(0) == "voice" { return w.voice_act(q) }
     if w.list_act(q) is .Some(r) { return r }
     if w.notify_act(q) is .Some(r) { return r }
     if w.phone_act(q) is .Some(r) { return r }
@@ -263,6 +266,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "models" => w.draw_models_part(id)
         "limits" => .Some(Drawn { topic: part.clone(), html: w.draw_limits_part(id) })
         "texts" => .Some(Drawn { topic: part.clone(), html: w.draw_text_services(id) })
+        "voice" => .Some(Drawn { topic: part.clone(), html: w.draw_voice(id) })
         "look" => .Some(Drawn { topic: part.clone(), html: w.look_mark(id) })
         "fleet" => .Some(Drawn { topic: "fleet", html: w.draw_fleet() })
         "joins" => .Some(Drawn { topic: part.clone(), html: w.draw_joins(w.person_by_key(id)) })
@@ -338,7 +342,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic.starts_with("models:") { return w.models_parts(topic) }
     if topic.starts_with("project:") { return [topic.clone(), "icon-now:${split_part(topic).1}", "project-location:${split_part(topic).1}"] }
     if topic.starts_with("clone:") || topic.starts_with("new-suite:") || topic.starts_with("browse:") { return [topic.clone()] }
-    if topic.starts_with("texts:") || topic.starts_with("limits:") { return [topic.clone()] }
+    if topic.starts_with("texts:") || topic.starts_with("voice:") || topic.starts_with("limits:") { return [topic.clone()] }
     if topic.starts_with("shell:") { return ["shells:${topic[6..topic.len()]}", "ports:${topic[6..topic.len()]}"] }
     if topic.starts_with("welcome:") { return [topic.clone(), "welcome-footer:${topic[8..topic.len()]}"] }
     if topic.starts_with("browser:") || topic.starts_with("team:") || topic.starts_with("beside:") || topic.starts_with("strip:") || topic.starts_with("import:") { return [topic.clone()] }

@@ -356,6 +356,18 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /composer/next", "threads.write")
         rule("GET /settings/composer", OWN)
         rule("POST /settings/composer", OWN)
+        rule("GET /settings/voice", OWN)
+        rule("GET /voice/sound/**", "threads.read")
+        rule("POST /voice/say", "threads.read")
+        rule("POST /voice/**", OWN)
+        rule("POST /settings/voice/look", OWN)
+        rule("POST /settings/voice/save", OWN)
+        rule("POST /settings/voice/clean", OWN)
+        rule("POST /settings/voice/read", OWN)
+        rule("POST /settings/voice/speed", OWN)
+        rule("POST /settings/voice/words/mine", OWN)
+        rule("POST /settings/voice/words/**", "settings.write", "Changed the words for speech")
+        rule("POST /settings/voice/**", "accounts.manage", "Changed the speech service")
         rule("GET /settings/keys", OWN)
         // The look belongs to a person. A default for all and a rule for storage change something for everybody.
         rule("POST /settings/look/theme/*/default", "settings.write", "Changed the default theme")
@@ -996,7 +1008,7 @@ priv fn topic_right(kind: str) -> str {
         "screen" | "shell" => "terminals.read"
         "backups" => EVERYTHING
         "flows" | "flow-run" => "diagnostics.read"
-        "mine" | "devices" | "look" | "notice" | "keys" | "keylist" => OWN
+        "mine" | "devices" | "look" | "notice" | "keys" | "keylist" | "voice" => OWN
         "browse" => "settings.write"
         "ignored" => "files.read"
         "project" | "project-heading-icon" | "clone" | "new-suite" => "threads.read"

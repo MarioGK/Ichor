@@ -96,19 +96,23 @@ pub fn chromium() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     ])
 }
 
-pub fn Browser.start(folder: str, shots: str) -> Browser needs { Drive, http.HostLookup } fails { Fault } {
+/// `more` are flags for the devices of this machine, such as its microphone.
+pub fn Browser.start(folder: str, shots: str, more: Vec<str> = []) -> Browser needs { Drive, http.HostLookup } fails { Fault } {
     let file = chromium() ?? fail Fault.Wrong("There is no Chromium or Chrome. Install one, or name it in CHROME.")
     let profile = "$folder/browser"
     make_folder("$profile/tmp")?
     make_folder(shots)?
-    let program = Program.start("The browser", file, [
+    let args: Vec<str> = [
         "--headless", "--remote-debugging-port=0", "--user-data-dir=$profile", "--no-first-run", "--no-default-browser-check",
         "--disable-extensions", "--disable-background-networking", "--disable-component-update", "--disable-sync",
         "--disable-gpu", "--hide-scrollbars", "--mute-audio", "--password-store=basic", "--use-mock-keychain",
         "--force-color-profile=srgb", "--lang=en-US",
         // A mouse, so that pages behave as on a desk. Without this Enter makes a new line, as on a phone.
-        "--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2", "about:blank",
-    ], bare_env(profile), folder, "$folder/browser.log")?
+        "--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2",
+    ]
+    args.append_cloned(more)
+    args.push("about:blank")
+    let program = Program.start("The browser", file, args, bare_env(profile), folder, "$folder/browser.log")?
     let conn = connect(mut program, "$profile/DevToolsActivePort") catch {
         f => {
             Program.stop(move program)

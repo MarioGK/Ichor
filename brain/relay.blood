@@ -20,6 +20,8 @@ priv enum Errand {
     Up,
     /// A change that a person made with a form.
     Change(ShelfChange),
+    /// Speech transcription, clean-up, or cloud read-aloud.
+    Voice(VoiceErrand),
 }
 
 pub struct Passage {
@@ -328,6 +330,15 @@ priv fn Passage.step(mut p: Passage, world: std.sync.Shared<std.sync.Mutex<World
             let html = std.bytes.Bytes.new()
             html.push_str(shelf_result(c, answer))
             p.piece = move html
+            p.sending = true
+            p.given = 0
+            p.last = true
+            .Wait
+        }
+        .Voice(what) => {
+            let json = std.bytes.Bytes.new()
+            json.push_str(voice_said(what, answer))
+            p.piece = move json
             p.sending = true
             p.given = 0
             p.last = true

@@ -270,6 +270,8 @@ pub struct World {
     pub request_times: Traces = Traces {},
     /// Words of all messages. See `search.blood`.
     pub search: SearchIndex = SearchIndex.new(std.crypto.SipKey.from_bytes([0; 16])),
+    /// Speech proxy and cloud read-aloud state, only while the brain runs. See `voice.blood`.
+    pub voice: VoiceSeen = VoiceSeen {},
 }
 
 pub struct Partial { pub thread: str, pub turn: str, pub kind: wire.ItemKind, pub text: str, pub cut: bool = false }

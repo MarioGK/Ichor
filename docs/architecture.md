@@ -489,9 +489,15 @@ sandbox or machine outside of Tailscale ── HTTP on that machine ── Caddy
 noe-brain ── curl ── HTTPS ── MCP servers with an address
 noe-brain ── curl ── HTTPS ── another Noe that is linked
 noe-brain ── curl ── HTTPS ── GitHub API
+noe-brain ── HTTP inside the home network ── STT proxy (speech to text, at most two requests at once, no audio stored)
+noe-brain ── curl ── HTTPS ── cloud voices for reading answers aloud (Grok, OpenRouter, ElevenLabs)
 ```
 
-Blood programs never open a TLS connection themselves. The brain calls MCP servers and GitHub with the program `curl`.
+Blood programs never open a TLS connection themselves. The brain calls MCP servers, GitHub and cloud voice services with the program `curl`.
+
+## Speech
+
+Dictation records 16 kHz mono 16-bit WAV in the browser (`web/voice_worklet.js`, `web/voice.js`) and cuts longer speech at pauses into pieces up to 768 KiB so the home-network STT proxy forwards them directly without transcoding. The brain passes each clip to `POST <url>/audio/transcriptions` over plain HTTP from two background tasks (`serve_voice` in `brain/voice.blood`), retrying `429` with `Retry-After` and never storing or logging audio. The proxy address, key and model come from `NOE_SPEECH_FILE` (`/dev/shm/noe/speech` on beta) or workspace overrides in Settings, Voice (with the key in the vault). Reading answers aloud (`web/speak.js`) uses device voices or cloud voices (`brain/voice_cloud.blood`).
 
 Secrets of the vault, and the tokens of MCP servers, are encrypted with [`age`](https://github.com/FiloSottile/age) before they reach TerraScale. The key is only on beta, in the folder of the brain.
 

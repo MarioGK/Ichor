@@ -169,7 +169,6 @@ pub fn image_controls(mut h: http.HtmlBuf) {
     h.raw("<input hidden type=\"file\" id=\"camera-attach\" accept=\"image/*\" capture=\"environment\">")
     kit.button(mut h, "composer.attach", "Attach files", "attach", .Icon, .Here("document.getElementById('attach').click()"))
     kit.button(mut h, "composer.camera", "Take photo", "camera", .Icon, .Here("document.getElementById('camera-attach').click()"))
-    kit.button(mut h, "composer.dictate", "Dictate", "voice", .Icon, .Here("noePhone.dictate(el)"))
 }
 
 /// The files of a message, as pictures or names. Each one opens its preview.
@@ -186,7 +185,11 @@ pub fn World.show_images(w: World, mut h: http.HtmlBuf, i: Item) {
         }
         let kind = kind_of_file(f.name)
         // A copy of the message takes its files along by this.
-        kit.open(mut h, "span", [("data-file", id.clone()), ("title", f.name.clone()), ("class", "sent-file")])
+        kit.open(mut h, "span", [("data-file", id.clone()), ("title", f.name.clone()), ("class", if kind == .Sound { "sent-file sent-sound" } else { "sent-file" })])
+        if kind == .Sound {
+            kit.open(mut h, "audio", [("controls", ""), ("preload", "none"), ("src", "${Shelf { kind: "f", id: id.clone() }.raw("")}&size=${f.size}"), ("aria-label", f.name.clone())])
+            kit.close(mut h, "audio")
+        }
         file_chip(mut h, if kind == .Image { "composer.image" } else { "composer.sent" }, "/t/${i.thread}?panel=files&file=$id", Shelf { kind: "f", id: id.clone() }.raw(""), f.name, bytes_text(f.size))
         kit.close(mut h, "span")
     }

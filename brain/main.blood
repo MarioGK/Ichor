@@ -64,9 +64,9 @@ priv layer Clockwork(signals: std.sys.SignalWatcher, world: std.sync.Shared<std.
     }
 }
 
-/// Twelve tasks for MCP servers and six for forges, three for outgoing webhooks and one for address checks. One place starts them all, because the compiler takes only one such loop.
-priv fn serve_outside(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, stop: std.sync.Atomic<bool>, i: u64) needs { Change, std.sys.Process, http.HostLookup } {
-    if i < 12 { serve_connections(world, config, stop) } else if i < 18 { serve_forges(world, config, stop) } else if i == 18 { provide { HaltWhen(stop) } { check_ways(world, config, stop) } } else { serve_hooks_out(world, config, stop) }
+/// Twelve tasks for MCP servers and six for forges, three for outgoing webhooks, one for address checks and two for speech. One place starts them all, because the compiler takes only one such loop.
+priv fn serve_outside(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, stop: std.sync.Atomic<bool>, i: u64) needs { Change, std.sys.Process, http.HostLookup, http.Client } {
+    if i < 12 { serve_connections(world, config, stop) } else if i < 18 { serve_forges(world, config, stop) } else if i == 18 { provide { HaltWhen(stop) } { check_ways(world, config, stop) } } else if i < 22 { serve_hooks_out(world, config, stop) } else { provide { HaltWhen(stop) } { serve_voice(world, stop) } }
 }
 
 priv fn run(launch: ProjectLaunch) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals, std.tasks.Tasks, http.Client, http.HostLookup } fails { store.DbError, std.sys.IoError, http.RouteConflict } {
@@ -169,6 +169,15 @@ priv fn run(launch: ProjectLaunch) -> u8 needs { std.sys.Env, std.sys.Fs, std.sy
         loaded.open_push(config.age_key)
         loaded.open_ways()
         loaded.open_hooks(config.age_key)
+        let speech = std.json.decode<SpeechFile>(secret_file("NOE_SPEECH_FILE")) ?? SpeechFile {}
+        let env_speech_url = setting("NOE_STT_PROXY_URL", setting("NOE_SPEECH_URL", ""))
+        let env_speech_token = setting("NOE_STT_PROXY_TOKEN", "")
+        let env_speech_model = setting("NOE_STT_PROXY_MODEL", "")
+        loaded.voice.file_url = if !env_speech_url.is_empty() { env_speech_url } else { speech.url.clone() }
+        loaded.voice.file_token = if !env_speech_token.is_empty() { env_speech_token } else { speech.token.clone() }
+        loaded.voice.file_model = if !env_speech_model.is_empty() { env_speech_model } else { speech.model.clone() }
+        if !loaded.voice.file_token.is_empty() { loaded.mask_too(loaded.voice.file_token, "NOE_SPEECH_TOKEN") }
+        loaded.voice.seconds = std.num.clamp((try std.num.parse_u64(setting("NOE_SPEECH_SECONDS", ""))).ok() ?? VOICE_SECONDS, 1, 3600)
         loaded.fill_search()
         loaded.count_costs()
         loaded.open_elastic(config.age_key, config.web, setting("NOE_AGENT37_NAME", "noe"))
@@ -213,7 +222,7 @@ priv fn run(launch: ProjectLaunch) -> u8 needs { std.sys.Env, std.sys.Fs, std.sy
             defer elastic.join_ok()
             // Calls to MCP servers and forges wait for a network, so they have tasks of their own.
             let callers: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
-            for i in 0..22 { callers.push_linear(fork { serve_outside(world, config, stop, i) }) }
+            for i in 0..24 { callers.push_linear(fork { serve_outside(world, config, stop, i) }) }
             defer callers.drain_with({ move t => t.join_ok() })
             defer stop.store(true, .Relaxed)
             let again = true

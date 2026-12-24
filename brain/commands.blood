@@ -128,7 +128,7 @@ pub fn commands() -> Vec<Command> {
         Command { id: "composer.increaseEffort", group: "Composer", name: "More effort", keys: [("ctrl+shift+.", CALM)], act: "run:effort:1", words: "thinking reasoning", sign: "brain/pink" },
         Command { id: "composer.decreaseEffort", group: "Composer", name: "Less effort", keys: [("ctrl+shift+,", CALM)], act: "run:effort:-1", words: "thinking reasoning", sign: "brain/pink" },
         Command { id: "composer.branch", group: "Composer", name: "Choose the branch", keys: [("mod+shift+g", FREE)], act: "show:composer.base-branch or click:git.branch or panel:changes", words: "git", sign: "fork/slate" },
-        Command { id: "composer.dictation", group: "Composer", name: "Dictate", keys: [("mod+shift+d", FREE)], act: "click:composer.dictate", words: "voice speech microphone", sign: "pulse/pink" },
+        Command { id: "composer.dictation", group: "Composer", name: "Dictate", keys: [("mod+shift+d", FREE)], act: "run:dictate", words: "voice speech microphone", sign: "pulse/pink" },
         Command { id: "composer.pastePlain", group: "Composer", name: "Paste as plain text", keys: [("mod+shift+v", "composerFocus")], act: "run:pastePlain", words: "raw text unformatted", sign: "paste/slate" },
 
         Command { id: "rightPanel.toggle", group: "Panel", name: "Show or hide the panel", keys: [("mod+alt+b", ""), ("alt+b", FREE)], act: "click:panel.toggle", words: "right side", sign: "panel/slate" },

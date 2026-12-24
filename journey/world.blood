@@ -373,6 +373,10 @@ pub fn World.start_brain(mut w: World, release: str = "", project: str = "") nee
     ] { env.push(line.clone()) }
     // Never point Serve at the machine's own daemon.
     env.push("NOE_TAILSCALE_SOCKET=${std.sys.Env.var_non_empty("NOE_JOURNEY_TAILSCALE_SOCKET") ?? "${w.folder}/no-tailscale.sock"}")
+    let speech_file = "${std.sys.Env.var("HOME") ?? ""}/.config/noe/speech.json"
+    if (std.sys.Fs.exists(speech_file) ?? false) && !w.brain_env.any({ e => e.starts_with("NOE_SPEECH_FILE=") }) {
+        env.push("NOE_SPEECH_FILE=$speech_file")
+    }
     env.append_cloned(w.brain_env)
     w.make_age_key()?
     if !w.age_key.is_empty() {

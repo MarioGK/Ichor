@@ -419,10 +419,10 @@ old.vault.scope	open	Secrets for one project	Scope for all, a project, a provide
 old.vault.secrets	open	Secrets of the workspace	Owner adds and replaces; values are never shown; name up to 128 characters, value up to 16 KB.
 old.vault.used-by	open	Where a secret is used	Version, days since the change and last use.
 old.voice.auto-send	open	Send after speaking	Switch that sends the message when the recording ends.
-old.voice.browser	open	Recognition by the browser	Used when the model takes no audio.
+old.voice.browser	dropped	Recognition by the browser	Used when the model takes no audio.
 old.voice.dictate	open	Speak a message	Microphone button with live level, time, cancel and stop; the text goes into the composer.
 old.voice.model-audio	open	Send the recording to the model	When the model understands audio it gets the recording itself; it can be played in the chat.
-old.voice.order	open	Choose the way of recognition	Automatic or one of the three, for this browser.
+old.voice.order	dropped	Choose the way of recognition	Automatic or one of the three, for this browser.
 old.voice.proxy	open	Own speech service	Recordings up to 25 MB go to an address that speaks like OpenAI, set with NOE_STT_PROXY_URL; Settings tests it with the time it took.
 old.workspace.cards	proven	Workspaces with members and projects	Cards with the number of members and projects and your role.
 old.workspace.create	open	Create and switch workspaces	Menu on top, form with a name, g c and g 1 to 9; remembered after a restart of the browser.
@@ -1430,7 +1430,7 @@ t3.quote.side-chat	dropped	Ask about a passage in a side chat	The selection tool
 t3.read-aloud.cloud	open	Cloud voices	Grok TTS, OpenRouter or ElevenLabs with model, voice, language, speed and a sample.
 t3.read-aloud.from-here	open	Read from a word	A click on a word while reading goes on from there; selected text offers 'Read from here'.
 t3.read-aloud.highlight	open	Follow the words	The paragraph and word being read are marked, and the thread scrolls along until the person scrolls away.
-t3.read-aloud.local	open	Local voices	A downloaded model (default Kokoro) speaks on the server; a word timing model can line up words and sound.
+t3.read-aloud.local	dropped	Local voices	A downloaded model (default Kokoro) speaks on the server; a word timing model can line up words and sound.
 t3.read-aloud.player	open	Player for reading	A bar above the composer pauses, stops, changes the speed (0.75, 1, 1.25, 1.5) and jumps to the current word.
 t3.read-aloud.reply	open	Read an answer aloud	A button under a finished answer starts and stops reading. Code blocks are skipped by default, and formulas are read as words.
 t3.read-aloud.system	open	Voices of the device	The voices of the browser or system read, without a server.
@@ -1950,10 +1950,10 @@ t3.visual.render	open	Agent shows an HTML page	html_render puts a page of up to 
 t3.visual.size	open	Frame fits its content	The height follows the page up to 20,000 px. Setting for the width: chat, wide or full.
 t3.visual.theme	open	Pages take the theme	The page gets the colors of the app and follows light and dark.
 t3.voice-settings.cleanup	open	Clean up what was dictated	Off by default: a text model repairs punctuation, numbers and corrected words, with own instructions, own model and a cue such as 'scratch that'. Remove filler words and silence filtering are on by default.
-t3.voice-settings.destination	open	Where speech becomes text	Transcribe with: off, this computer, a connected machine, or OpenAI, Grok, OpenRouter or ElevenLabs with a key or sign-in. Asked once, never changes to another by itself.
+t3.voice-settings.destination	dropped	Where speech becomes text	Transcribe with: off, this computer, a connected machine, or OpenAI, Grok, OpenRouter or ElevenLabs with a key or sign-in. Asked once, never changes to another by itself.
 t3.voice-settings.dictionary	open	Own words for speech	Up to 100 terms of up to 50 characters with up to 8 aliases each, per device and per project; terms of the project win.
 t3.voice-settings.language	open	Language of speech	Auto or a language, and Translate to English.
-t3.voice-settings.local-models	open	Speech models on the machine	Browse with size, accuracy, speed and languages, download, choose, use an existing file, remove; processor auto, CPU or a GPU; unload after never, at once, 2, 5, 10, 15 (default) or 60 minutes; Unload now.
+t3.voice-settings.local-models	dropped	Speech models on the machine	Browse with size, accuracy, speed and languages, download, choose, use an existing file, remove; processor auto, CPU or a GPU; unload after never, at once, 2, 5, 10, 15 (default) or 60 minutes; Unload now.
 t3.voice-settings.microphone	open	Choose and test the microphone	Order of microphones, the first connected one is used; test with a 10 second loopback; test of the model.
 t3.voice-settings.raw-audio	open	Send the recording itself	Off by default: the recording is attached for models that take audio.
 t3.voice-settings.read-aloud	open	Read answers aloud	Off, system voice, a local model, Grok, OpenRouter or ElevenLabs; voice, speed 0.7 to 1.5, skip code blocks, preview, words marked while they are spoken.
@@ -1961,8 +1961,8 @@ t3.voice-settings.shortcut-mode	open	How the dictation shortcut works	Auto, Hold
 t3.voice-settings.streaming	open	Transcribe while recording	Default on; off transcribes after stopping, for slow machines.
 t3.voice.apple	native	Transcribe with Apple Speech	On macOS 26 the desktop app transcribes on the device.
 t3.voice.cleanup	open	Clean up the transcript	Optional: a text model corrects punctuation, numbers and spoken corrections, with own instructions, cue word and model. Skip inserts the raw text.
-t3.voice.cloud	open	Transcribe with a cloud service	OpenAI, Grok, OpenRouter (key or sign-in, choice of model) or ElevenLabs with a saved key. Errors name a missing or rejected key and limits.
-t3.voice.consent	open	Nobody hears audio without a choice	Away from the own computer nothing is recorded until a destination is chosen, and it never changes by itself.
+t3.voice.cloud	dropped	Transcribe with a cloud service	OpenAI, Grok, OpenRouter (key or sign-in, choice of model) or ElevenLabs with a saved key. Errors name a missing or rejected key and limits.
+t3.voice.consent	dropped	Nobody hears audio without a choice	Away from the own computer nothing is recorded until a destination is chosen, and it never changes by itself.
 t3.voice.dictate	open	Dictate into the composer	The microphone or Ctrl/Cmd+Shift+D records up to 5 minutes, and Stop puts the text at the caret without sending. Escape discards. A line shows the level, and typing goes on meanwhile.
 t3.voice.dictionary	open	Dictionary of own words	Up to 100 terms with up to 8 misspellings each, for the person, the project or the installation.
 t3.voice.errors	open	Clear voice errors with a way out	Mic blocked, no mic, no speech, wrong language and lost connection each have a text and Retry transcription, Record again or Settings. The recording is kept for the retry.
@@ -1971,11 +1971,11 @@ t3.voice.filter	open	Skip silence and filler words	Silence filtering and removal
 t3.voice.global-indicator	open	See a recording from another page	While recording, a small indicator with the thread name and Stop shows on other pages.
 t3.voice.hold-toggle	open	Tap or hold the shortcut	Auto (tap switches, hold talks), Hold or Toggle.
 t3.voice.language	open	Language and translation	Auto or one language, and Translate to English where the model can.
-t3.voice.local-model	open	Transcribe on an own server	A speech model is downloaded once to the chosen machine, runs on GPU or CPU and is unloaded after a set time. The audio is thrown away. Models can be compared by language, accuracy and speed.
+t3.voice.local-model	dropped	Transcribe on an own server	A speech model is downloaded once to the chosen machine, runs on GPU or CPU and is unloaded after a set time. The audio is thrown away. Models can be compared by language, accuracy and speed.
 t3.voice.microphones	open	Microphone order and test	Microphones are ranked and the first connected one is used. A 10 second loopback tests it, and Test model shows a raw transcript.
 t3.voice.raw-audio	open	Send the recording itself	With Raw audio on, a model that takes audio gets the recording as an attachment that can be played in the thread. Send stops and sends in one step.
 t3.voice.send-while-recording	open	Send while recording	Send ends the recording, waits for the text and sends it.
-t3.voice.setup	open	First use of the microphone	The first press shows destination, model size, progress, microphone and 'Start dictating'.
+t3.voice.setup	dropped	First use of the microphone	The first press shows destination, model size, progress, microphone and 'Start dictating'.
 t3.voice.streaming	open	Text while speaking	Streaming transcription shows committed and tentative words during the recording. Setting on by default.
 t3.widgets.agent-set	open	Agent makes a widget	t3_widget_set saves a title (60 characters) and 1 to 12 elements: text, gauge 0 to 1, list with up to 8 items and check boxes, button, counter, row of up to 4. Preview feature. t3_widget_list and t3_widget_delete.
 t3.widgets.card	open	Widget as a card in the thread	The thread shows the widget with Add to Home Screen; tapping a widget opens the thread that made it.

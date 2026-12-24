@@ -114,6 +114,8 @@ pub fn World.message_buttons(w: World, mut h: http.HtmlBuf, i: Item) {
         kit.button(mut h, "message.edit", "Edit and go on from here", "edit", .Icon, .Post("/t/${t.id}/edit/${i.id}"))
         kit.button(mut h, "message.fork", "Fork before this message", "fork", .Icon, .Post("/t/${t.id}/fork/${i.id}"))
     } else if i.author == .Model {
+        // Only shown to people who chose a voice, see `speak.js`.
+        kit.button(mut h, "message.read", "Read aloud", "sound", .Icon, .Here("noe.readAloud(el)"))
         kit.button(mut h, "message.reply", "Reply to this answer", "chat", .Icon, .Here("0"))
         kit.button(mut h, "message.fork", "Fork after this answer", "fork", .Icon, .Post("/t/${t.id}/fork/${i.id}"))
     }
