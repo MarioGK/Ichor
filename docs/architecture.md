@@ -143,6 +143,7 @@ provider ◄─ its own answer ──────── agent: wire.Reply  ◄�
 - "Always" keeps a rule: the program and its first word for a command (`wire.command_rule`), changes of files, or one tool. A line that a shell could read in another way has no rule and always asks.
 - A mode that a provider lacks, or that an organization forbids at Codex, becomes asking first.
 - What a thread starts, writes to or answers never gets more permission than it has itself (`World.child_mode`, `World.wider_than`). A new way to pass work on has to ask there. A model never answers a request.
+- Tools that change something at a forge need full permission, or Claude Code, which asks a person about each tool of Noe (`World.allowed_tools`). A push that starts hooks of the repository is asked about once more, with their commands.
 - The plan of a turn is an item of the kind `Plan`. A provider without a tool for plans just answers, and that answer becomes the plan (`World.find_plan`).
 - A value for one use goes from the page through the memory of the brain into a named pipe on the server of the thread (`agent/once.blood`). It is never on a disk, and the model only learns the path.
 
