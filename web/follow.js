@@ -388,7 +388,10 @@
   ichor.features.main.push(reading)
   // An effect shows something above the end, see `effects.js`. Until it lets go, new text does not pull the chat down.
   ichor.holdChat = on => { if (now) { now.held = on; now.stay = !on && atEnd(now.box) } }
-  if (byId('main')) reading(byId('main'), [])
+  if (byId('main')) {
+    ichor.trim(document, new URL(location.href))
+    reading(byId('main'), [])
+  }
   // `keys.js` makes this list, and it comes later.
   addEventListener('DOMContentLoaded', () => {
     ichor.commands.find = () => openFind()
