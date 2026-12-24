@@ -369,6 +369,8 @@ pub struct Ask {
     pub why: str = "",
     pub link: str = "",
     pub until: u64 = 0,
+    /// It asks whether a task of a mission may begin.
+    pub gate: bool = false,
     /// The person who works on it, and until when. See `decisions.blood`.
     pub claimed: str = "",
     pub claimed_until: u64 = 0,
@@ -540,6 +542,8 @@ pub struct Task {
     pub next: str = "",
     /// The last turn ended without a result and the worker was told so.
     pub reminded: bool = false,
+    /// A person said that it may begin, although it has a risky word. See `safeguards.blood`.
+    pub cleared: bool = false,
     /// What the worker wrote at the end. Later tasks read it.
     pub summary: str = "",
     /// Output tokens of its turns.

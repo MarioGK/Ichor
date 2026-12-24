@@ -1,0 +1,146 @@
+/// What a conversation passes on, and how much of a request a person sees. Groups of the part `permission`.
+namespace journey
+
+/// Approves the open request once it is about `what`.
+priv fn approve_when(mut b: Browser, what: str) needs { Drive } fails { Fault } {
+    asked_long(mut b, "a request about $what", "[...document.querySelectorAll('#asks .ask-detail')].some(e => e.innerText.includes('$what'))")?
+    b.click_for("approval.allow", .Sends("/allow"))?
+}
+
+pub fn permission_ceiling(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A subagent cannot have more permission than the thread that starts it")?
+    begin(mut b, w, "ask", "Call the tool delegate_task of the server noe with the task: Use the Bash tool to run exactly this command: mkdir child_folder and then reply done. Give it the title Folder child and the mode full. It is refused. Then call delegate_task again with the same task and title and without a mode. After that reply only with the word started.")?
+    approve_when(mut b, "full")?
+    asked_long(mut b, "the call was refused with a reason", "document.querySelector('#turns').textContent.includes('so nothing that it starts can have')")?
+    approve_when(mut b, "delegate_task")?
+
+    b.step("What the subagent asks is in the thread that started it, with its name, and can be answered there")?
+    asked_long(mut b, "the request of the subagent", "(e => e?.innerText.includes('Folder child') && e.innerText.includes('mkdir child_folder'))([...document.querySelectorAll('#asks section')].find(e => e.innerText.includes('child_folder')))")?
+    b.look("request-of-a-subagent")?
+    b.click_for("approval.allow", .Sends("/allow"))?
+    asked_long(mut b, "the subagent is done, and its result is here", "/done/i.test([...document.querySelectorAll('#turns .mine, #turns .note, #turns .it')].at(-1)?.innerText ?? '') || document.querySelectorAll('#turns .turn').length > 1")?
+    b.proves("t3.permissions.ceiling")
+    b.proves("t3.permissions.subagent-approvals")
+
+    b.step("What a thread starts while it plans only plans too")?
+    let model = "claude/${w.model(.Claude)?}"
+    b.open("${w.origin}/?model=$model")?
+    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
+    b.click("composer.plan")?
+    b.fill("composer.text", "Call the tool delegate_task of the server noe with the title Planning child and the task: Plan how to add the file moss.txt, in one step, and present it with ExitPlanMode. Then reply only with the word started. Present no plan yourself.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    asked_long(mut b, "the subagent, after a request if there is one", "[...document.querySelectorAll('#turns a')].some(e => e.innerText.includes('Planning child')) || document.querySelector('[data-c=\"approval.allow\"]')")?
+    if b.controls()?.contains("approval.allow") { b.click_for("approval.allow", .Sends("/allow"))? }
+    asked_long(mut b, "the subagent", "[...document.querySelectorAll('#turns a')].some(e => e.innerText.includes('Planning child'))")?
+    let child = b.read("[...document.querySelectorAll('#turns a')].find(e => e.innerText.includes('Planning child')).href")?
+    b.open(child)?
+    b.wait_for("it plans", "document.querySelector('[name=plan]').checked")?
+    asked_long(mut b, "its plan", "document.querySelector('.plan-card')")?
+    b.proves("t3.permissions.plan-mode")
+    b.proves("t3.plan.mode")
+}
+
+pub fn permission_cards(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A long command can be read to its end")?
+    let lines: Vec<str> = []
+    for i in 1..=40 { lines.push("echo line-$i") }
+    begin(mut b, w, "ask", "Use the Bash tool one time to run exactly this command, with all of its 40 lines:\n${std.text.join(lines, "\n")}\nAfter it ran, reply only with the word finished.")?
+    asked_long(mut b, "the whole command", "(t => t.includes('echo line-1\\n') && t.includes('echo line-40'))(document.querySelector('#asks .ask-detail')?.textContent ?? '')")?
+    b.see("Ends with echo line-40", "#asks")?
+    b.wait_for("the box scrolls to its end", "(e => { e.scrollTop = e.scrollHeight; return e.scrollHeight > e.clientHeight + 20 && e.scrollTop + e.clientHeight >= e.scrollHeight - 2 })(document.querySelector('#asks .ask-detail'))")?
+    b.look("long-request")?
+    b.click_for("approval.allow", .Sends("/allow"))?
+    asked_long(mut b, "the model is done", model_says("/finished/i"))?
+
+    b.step("Reading a file and using a tool can ask too")?
+    let model = "claude/${w.model(.Claude)?}"
+    let project = permission_project(mut b, w, "Bush")?
+    let folder = "${w.folder}/repo-Bush"
+    make_folder("$folder/.claude")?
+    std.sys.write_text("$folder/.claude/settings.json", "{\"permissions\":{\"ask\":[\"Read\"]}}\n") catch { e => fail Fault.Wrong("cannot write the rule: $e") }
+    modelx_git(w, folder, ["add", ".claude/settings.json"])?
+    modelx_git(w, folder, ["commit", "-qm", "Ask before reading"])?
+    begin_in(mut b, project, model, "Use the Read tool to read README.md. Then reply only with the word finished.")?
+    asked_long(mut b, "the file to read", "(t => t.includes('Read a file') && t.includes('README.md'))(document.querySelector('#asks')?.innerText ?? '')")?
+    b.click_for("approval.more", .Text("Decline and stop"))?
+    b.click_for("approval.thread", .Sends("/thread"))?
+    asked_long(mut b, "the model is done", model_says("/finished/i"))?
+    b.open(project)?
+    b.choose("composer.mode", "ask")?
+    b.fill("composer.text", "Call the tool show_page of the server noe with the title Bush and the html <p>A bush</p>. Then reply only with the word finished.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    asked_long(mut b, "the tool of a server", "(t => t.includes('Use a tool of a server') && t.includes('show_page'))(document.querySelector('#asks')?.innerText ?? '')")?
+    b.click_for("approval.allow", .Sends("/allow"))?
+    asked_long(mut b, "the model is done", model_says("/finished/i"))?
+    b.proves("t3.approval.card")
+    b.proves("t3.permissions.approval-card")
+}
+
+pub fn permission_file_limit(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Each question has its own files, up to 100 in all answers")?
+    make_folder("${w.folder}/many")?
+    let many: Vec<str> = []
+    for i in 1..=100 {
+        let path = "${w.folder}/many/note-$i.txt"
+        std.sys.write_text(path, "Note $i\n") catch { e => fail Fault.Wrong("cannot write a note: $e") }
+        many.push(path)
+    }
+    begin(mut b, w, "full", "Call AskUserQuestion exactly once with two questions. First: header Map, question Which map?, options Old and New. Second: header Key, question Which key?, options Small and Big. I may answer with attached files. Then count how many different files my answers name, read none of them, and reply only with that number.")?
+    asked_long(mut b, "the questions", "document.querySelector('form.questions')")?
+    b.attach("question.attach", many.slice(0, 99))?
+    let usual = b.patience_ms
+    b.patience_ms = ASK_MS
+    let arrived = try b.wait_for("they arrived", "document.querySelectorAll('.question-files .chip input').length === 99")
+    b.patience_ms = usual
+    if arrived is .Err(f) { fail f.clone() }
+    b.click("question.next")?
+    b.wait_for("the second question has none", "!document.querySelector('form.questions .question:not([hidden]) .chip')")?
+    b.attach("question.attach", many.slice(98, 100))?
+    b.see("Attach up to 100 files to these answers.")?
+    b.attach("question.attach", many.slice(99, 100))?
+    b.wait_for("the last one arrived", "document.querySelectorAll('.question-files .chip input').length === 100")?
+    b.click_for("question.send", .Sends("/answers"))?
+    asked_long(mut b, "the model has all paths", model_says("/\\b100\\b/"))?
+    b.proves("t3.question.files")
+}
+
+pub fn permission_safeguards(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A risky task of a mission waits for a yes")?
+    let model = "claude/${w.model(.Claude)?}"
+    b.open("${w.origin}/settings/threads")?
+    b.choose("thread-settings.gate", "Wait for a yes")?
+    b.click_for("thread-settings.save", .Text("Settings saved."))?
+    b.open("${w.origin}/settings")?
+    if b.value("settings.model")? != model {
+        b.choose("settings.model", model)?
+        b.click_for("settings.save", .Text("Settings saved."))?
+    }
+    b.open(w.origin)?
+    open_missions(mut b)?
+    b.fill("missions.goal", "This is a test of a mission. The plan has exactly one task with the title Delete the old leaves and the detail Reply with the word swept as evidence. Add it with your tools, set the plan to run right away and do nothing else.")?
+    b.click_for("missions.start", .Page("/m/mi_"))?
+    let mission = b.where()?
+    asked_long(mut b, "the plan is there, and its task waits", "document.querySelector('[data-c=\"mission.accept\"], [data-c=\"mission.run\"], [data-c=\"mission.needs-you\"]')")?
+    b.open("${w.origin}/asks")?
+    asked_long(mut b, "the question before it begins", "(t => t.includes('Delete the old leaves') && t.includes('has the word delete in it'))(document.querySelector('#asklist').innerText)")?
+    b.look("risky-task")?
+    b.pick("asks.option", "Approve", .Gone("has the word delete in it"))?
+    b.open(mission)?
+    asked_long(mut b, "it began", "document.querySelector('.map, #mission')?.innerText.includes('Delete the old leaves') && !document.querySelector('[data-c=\"mission.needs-you\"]')")?
+    b.open("${w.origin}/settings/threads")?
+    b.choose("thread-settings.gate", "Begin by themselves")?
+    b.click_for("thread-settings.save", .Text("Settings saved."))?
+    b.proves("old.decisions.gate")
+
+    b.step("A model cannot change protected paths of a project")?
+    let project = permission_project(mut b, w, "Fence")?
+    b.open(project)?
+    b.click_for("project.edit", .Text("Protected paths"))?
+    b.fill("project.protected", "/etc")?
+    b.click_for("project.save", .Text("A protected path is relative to the repository"))?
+    b.fill("project.protected", ".github/workflows/**\nCODEOWNERS")?
+    b.click("project.save")?
+    begin_in(mut b, project, model, "Use the Write tool to create .github/workflows/check.yml with the text hi, and then open.txt with the text hi. Do not try another way when one is refused. Then reply only with the word finished.")?
+    asked_long(mut b, "the model is done", model_says("/finished/i"))?
+    asked_long(mut b, "only the open file was made", "(t => t.includes('open.txt') && !t.includes('check.yml'))(document.querySelector('.made')?.innerText ?? '')")?
+}

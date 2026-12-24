@@ -176,14 +176,18 @@ fn request_title(r: wire.Request) -> str {
 }
 
 fn kind_words(k: wire.RequestKind) -> str {
-    match k { .Command => "Run a command", .Edit => "Change a file", .Read => "Read a file", .Tool => "Use a tool", .App => "Give access", .Question => "Question" }
+    match k { .Command => "Run a command", .Edit => "Change a file", .Read => "Read a file", .Tool => "Use a tool", .App => "Use a tool of a server", .Question => "Question" }
 }
 
 /// Closes a request that nobody can answer any more.
 pub fn World.request_gone(mut w: World, turn: str, request: str, why: str) needs { Change } {
     let gone: Vec<Ask> = []
     w.asks.rows.for_each({ _, a => if a.turn == turn && a.answered == 0 { if a.request is .Some(r) { if request.is_empty() || r.id == request { gone.push(a.clone()) } } } })
-    for a in gone { w.close_request(a.clone(), "", why) }
+    for a in gone {
+        // Without the turn nobody waits for the push either.
+        if a.request is .Some(r) { if r.id == HOOKS_REQUEST { w.hooks_decided(a.thread, false, "") } }
+        w.close_request(a.clone(), "", why)
+    }
 }
 
 /// Keeps the answer, and leaves a card with the request in the thread.
@@ -203,8 +207,25 @@ fn World.close_request(mut w: World, move a: Ask, user: str, answer: str) needs 
 /// An item with this tool is drawn as the card of its request.
 pub const ASKED_TOOL: str = "noe.asked"
 
+/// The id of a request that Noe itself makes before a push.
+const HOOKS_REQUEST: str = "noe-push-hooks"
+
+/// Asks every time, and nothing remembers the answer: what a hook does can change with each commit.
+pub fn World.ask_about_hooks(mut w: World, thread: str, turn: str, branch: str, hooks: Vec<str>) needs { Change } {
+    let id = new_id("as")
+    let request = wire.Request { id: HOOKS_REQUEST, kind: .App, detail: "Pushing the branch $branch starts these programs of the repository on the server:\n\n${std.text.join(hooks, "\n")}", reason: "The tool for pull requests pushes the branch, and Git runs its hooks then. Declining cancels the push." }
+    w.asks.put(Ask { id: id.clone(), thread: thread.clone(), turn: turn.clone(), question: "Run the hooks of Git for the push of $branch?", request: .Some(request), at: now() })
+    w.show_asking(thread)
+    w.touch_asks(thread)
+    w.activity_asked(id)
+}
+
 fn World.reply_to(mut w: World, a: Ask, reply: wire.Reply) needs { Change } {
     let .Some(r) = a.request else { return }
+    if r.id == HOOKS_REQUEST {
+        w.hooks_decided(a.thread, reply.yes, reply.text)
+        return
+    }
     let host = match w.turns.find(a.turn) { .Some(t) => t.host.clone(), .None => "" }
     if host.is_empty() { return }
     let order = w.order(host, .Reply { turn: a.turn.clone(), request: r.id.clone(), reply: reply.clone() })
@@ -277,6 +298,9 @@ pub fn World.draw_request(w: World, mut h: http.HtmlBuf, a: Ask, r: wire.Request
     kit.open(mut h, "pre", [("class", "ask-detail"), ("tabindex", "0"), ("role", "region"), ("aria-label", kind_words(r.kind))])
     h.text(r.detail)
     kit.close(mut h, "pre")
+    // The end of a long text is below the edge of the box, and it can be what matters.
+    let all = r.detail.trim().lines()
+    if all.len() > 12 { kit.say(mut h, "muted small wraps", "Ends with ${short(all[all.len() - 1].trim(), 160)}") }
     if !r.reason.is_empty() { kit.say(mut h, "muted small", r.reason) }
     let url = "/asks/${a.id}"
     kit.div(mut h, "line")

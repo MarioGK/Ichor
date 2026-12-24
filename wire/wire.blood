@@ -108,6 +108,8 @@ pub struct Turn {
     pub plan: bool = false,
     /// It gets the tools of the browser.
     pub browses: bool = true,
+    /// Patterns of paths that it may not change.
+    pub protected: Vec<str> = [],
     pub allowed: Vec<str> = [],
 }
 

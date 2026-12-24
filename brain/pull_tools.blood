@@ -305,7 +305,7 @@ priv fn World.create_tool(mut w: World, by: Caller, a: PullRequestCreate) -> wir
     let call = w.open_call(by)
     let why = w.make_pull(PullMaking {
         thread: by.thread.id.clone(), call: call.clone(), turn: by.turn.clone(), title: one_line(a.title.trim()), text: a.body.clone(), draft: a.draft, labels: a.labels.clone(),
-        ask: wire.Publish { head: a.head.trim(), base: a.base.trim() },
+        ask: wire.Publish { head: a.head.trim(), base: a.base.trim(), ask_hooks: w.mode_of(by.thread) != .Full || w.plans(by.thread) },
     })
     if why.is_empty() { return wire.Called { text: "", wait: call } }
     let _ = w.connecting.open.remove(call)

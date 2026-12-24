@@ -126,15 +126,15 @@ old.composer.slash	open	Commands with /	/compact, /mission, /soul and /fleet, an
 old.composer.stash	open	Put a prompt aside	Mod+S puts the text into a list of up to 20 (16,000 characters each) per project; restore, delete. Texts with keys are refused.
 old.composer.stop	open	Stop from the composer	The send button becomes Stop while the bot works and nothing is written.
 old.composer.workspace-default	open	Go back to the default model	One click lets the bot follow the default of the workspace again.
-old.decisions.approve	open	Approve or deny	Approval cards have Approve and Deny.
+old.decisions.approve	proven	Approve or deny	Approval cards have Approve and Deny.
 old.decisions.bot-tool	open	Bot lists open decisions	Tool decisions.list.
 old.decisions.claim	open	Claim a request before answering	One person claims it for 10 minutes; others see by whom. Release gives it back.
 old.decisions.count	open	Number of open requests in the menu	A badge shows how many wait, also on each project.
-old.decisions.create	open	Create a request yourself	HTTP /cmd/needs-you makes a request for the team.
-old.decisions.gate	open	Risky steps wait for approval	Work items with words such as merge, push, deploy, delete, drop, secret, rotate or production wait until a person approves.
+old.decisions.create	proven	Create a request yourself	HTTP /cmd/needs-you makes a request for the team.
+old.decisions.gate	proven	Risky steps wait for approval	Work items with words such as merge, push, deploy, delete, drop, secret, rotate or production wait until a person approves.
 old.decisions.inbox	open	One inbox with what needs you	The first page lists all open requests of all projects, with kind, urgency, project and answer in place.
-old.decisions.revision	open	No answer to an old question	An answer names the version it saw; a changed or closed request refuses it.
-old.decisions.secret	open	Give a requested secret safely	A request of kind Secret takes the value to the vault; the model never sees it.
+old.decisions.revision	proven	No answer to an old question	An answer names the version it saw; a changed or closed request refuses it.
+old.decisions.secret	proven	Give a requested secret safely	A request of kind Secret takes the value to the vault; the model never sees it.
 old.diff.file-list	proven	Changed files with counts	List of files with added and removed lines; a click shows one file.
 old.diff.finding-state	dead	Mark a finding as resolved or irrelevant	open, resolved or irrelevant for each finding.
 old.diff.findings	dead	Findings of a review beside the code	Findings with severity, file, line and text below the diff, with "Ask the bot to fix".
@@ -395,19 +395,19 @@ t3.a11y.page-translation	proven	Survive translation by the browser	Browser trans
 t3.a11y.reduced-motion	proven	Follow the system's reduced motion	With reduced motion in the system no panel, theme or list animates, whatever Panel animations says.
 t3.a11y.text-direction	proven	Right to left text	Messages and the composer find the direction of each paragraph, so Arabic and Hebrew read from the right while code stays left to right.
 t3.a11y.window-title-status	open	Window title starts with thread status	Setting, default off: the window title starts with the status and then the name of the thread ('Needs approval - Fix login'), so screen readers and the task switcher say it first.
-t3.access.announce	open	Screen reader hears the progress	Setting: status only (default), status and messages, or everything. Start, needs you and done are spoken; steps wait their turn.
+t3.access.announce	proven	Screen reader hears the progress	Setting: status only (default), status and messages, or everything. Start, needs you and done are spoken; steps wait their turn.
 t3.access.approve-agent-signin	open	Approve an outside agent's sign-in	An outside agent that connects opens a page: name of the app, what it gets access to, warning to approve only a sign-in that was just started, choice Read only, Supervised, Auto-accept edits, Auto or Full access (not more than policy allows), Approve or Deny. Works with an account, a signed-in browser or a one-time code. Lasts 30 days.
-t3.access.broadcast	open	Hide private details while sharing the screen	Broadcast mode blurs detected e-mail addresses, IP addresses and API keys on screen; sent and copied text stays.
-t3.access.chat-width	open	Width of the chat	Comfortable, wide or full.
+t3.access.broadcast	proven	Hide private details while sharing the screen	Broadcast mode blurs detected e-mail addresses, IP addresses and API keys on screen; sent and copied text stays.
+t3.access.chat-width	proven	Width of the chat	Comfortable, wide or full.
 t3.access.clients-everywhere	proven	One client list for all machines	Clients shows every device once with when each environment last saw it. Revoke acts on every connected environment that may be managed and names those where access may remain. Two devices that only look alike stay separate.
-t3.access.headings	open	Messages as headings	Each message has a hidden heading with its author, so that a screen reader can jump between them.
+t3.access.headings	proven	Messages as headings	Each message has a hidden heading with its author, so that a screen reader can jump between them.
 t3.access.network-exposure	open	Switch for access from the network	Network access off means only this computer can connect. On listens on all interfaces after a confirmed restart and shows the address. Command line: --lan, --host.
 t3.access.no-auth-loopback	proven	Local browser needs no sign-in	A browser on the same computer that the server opened is signed in by a one-time start link.
 t3.access.pairing-endpoint	proven	Choose address for pairing link	Select under 'Reach this machine via' which address (LAN, Tailscale, public) the QR code and link use, set a default, hide others. A loopback address shows no QR code and says why.
 t3.access.pairing-link	proven	One-time pairing link for a device	Create link with an optional client label and chosen permissions. The link or a 12 character code (letters and digits without 0, 1, I and O) works once and for a short time. It can be copied, shared and shown as a QR code. If the clipboard is blocked the text is shown for copying by hand. The value is shown only when it is made.
 t3.access.pairing-page	proven	Page that redeems a pairing code	Opening the link shows who is being joined, asks for trust before adding a foreign address, takes a pasted code, and explains used, expired and invalid codes with a retry.
 t3.access.pairing-revoke	proven	Revoke an unused pairing link	Open pairing links are listed with creation time, label and permissions, and can be revoked before use.
-t3.access.prompt-font	open	Font and size of the composer	Family and size of the composer text can be set apart from the rest.
+t3.access.prompt-font	proven	Font and size of the composer	Family and size of the composer text can be set apart from the rest.
 t3.access.scopes	proven	Permissions of a client	A client gets a set of rights: read or operate threads, write settings, manage providers, maintain the machine, operate preview, read diagnostics, read or operate terminals, write source control, read or write files, read or write access, read, write or configure the relay. Default is everything but relay configuration; 'Read only' is one click. The server refuses each call without the right.
 t3.access.scopes-denied	proven	Say what a session may not do	Controls that the session has no right for are off with a reason. After an update that adds rights a notice says 'Permissions have changed' and leads to pairing again. The session's own rights are listed as granted or not granted.
 t3.access.session-lifetime	proven	Sessions end after 30 unused days	A paired device stays signed in while it is used and must pair again after 30 days without use.
@@ -416,7 +416,7 @@ t3.access.sessions-revoke	proven	Revoke one signed-in device	Revoke ends the ses
 t3.access.sessions-revoke-others	proven	Revoke all other devices	One button ends every session except the current one, after a question.
 t3.access.tailscale-https	open	HTTPS address through Tailscale	One switch runs Tailscale Serve and gives an https MagicDNS address, with the port (default 443) and checks whether Tailscale runs. Disable removes it.
 t3.access.token-issue	proven	Token for scripts and bots	t3 auth session issue makes a bearer token with chosen scopes and label for a headless client; list and revoke by id.
-t3.access.window-title	open	State in the window title	The title starts with Working, Needs approval or Needs your input, then thread and project. Off by default.
+t3.access.window-title	proven	State in the window title	The title starts with Working, Needs approval or Needs your input, then thread and project. Off by default.
 t3.accounts.accent-color	open	Accent color for an account	A color per instance, from presets or a color picker, or none. It marks the instance in the picker, composer and usage pages.
 t3.accounts.account-rotation	open	Next account when one has no quota	Accounts behind one CLIProxyAPI hub are used in turn; when one is out of quota the next answers.
 t3.accounts.add-instance	open	Several accounts of one provider	Add provider opens a wizard: driver, display name (default '<Provider> Workspace'), instance id (letters, digits, - or _, max 64, starts with a letter, unique), optional accent color, driver settings. Each instance has its own login, models, environment and on/off switch and is a separate entry in every model picker.
@@ -486,9 +486,9 @@ t3.appearance.themes	open	Built-in color themes	T3 Chat, Grove, Ocean, Ember, Ir
 t3.appearance.thread-details-items	open	Choose what thread details show	List of items to show, hide and reorder by dragging: environment, checkout, open in editor, scripts, branch and pull request, git actions, repositories, changes, servers, automations, lineage, side chats, tasks, usage limits, context window, machine load.
 t3.appearance.time-format	open	12-hour or 24-hour clock	System default, 12-hour or 24-hour for every time shown.
 t3.appearance.word-wrap	open	Wrap long lines by default	Default on: code blocks, diffs and file previews wrap. Each block also has its own button.
-t3.approval.card	open	Approve or decline an action	Commands, file changes, reads and app access show in full with Approve, Always allow this session and Decline. Long text must be scrollable to its end.
+t3.approval.card	proven	Approve or decline an action	Commands, file changes, reads and app access show in full with Approve, Always allow this session and Decline. Long text must be scrollable to its end.
 t3.approval.feedback	proven	Decline with words	Typing a message while an approval waits declines it and sends the text as the reason. When the approval changed meanwhile, nothing is sent.
-t3.approval.subagent	open	Approve for a subagent in the parent	Requests of subagents show in the parent conversation with their name and a link.
+t3.approval.subagent	proven	Approve for a subagent in the parent	Requests of subagents show in the parent conversation with their name and a link.
 t3.attach.audio	open	Audio in messages	Sound files show a small player with waveform and length inside the message.
 t3.attach.download	open	Download or save an attachment	Each sent file and picture can be downloaded from its preview or menu.
 t3.attach.draft-preview	open	Preview any file before sending	A click on a file chip in the draft opens the same preview as after sending.
@@ -1140,10 +1140,10 @@ t3.panel.reopen	open	Open a closed tab again	mod+shift+t brings back the last cl
 t3.panel.resize	open	Change the width of the panel	Drag the edge; one width for all threads or for each.
 t3.panel.tabs	open	Right panel with free tabs	Browser, terminal, files, diff, pull request, linked items, device, subagents and side chat as tabs in any number; order by dragging, rename, close others, to the right or all.
 t3.panel.toggle	open	Show and hide the panel	Button and mod+alt+b.
-t3.permissions.agent-browser-switch	open	Switch off the browser for agents	Agent browser access per machine and project; off removes the preview tools.
+t3.permissions.agent-browser-switch	proven	Switch off the browser for agents	Agent browser access per machine and project; off removes the preview tools.
 t3.permissions.app-access	open	External app access of Codex	Codex asks for access to an app or connector: once, for the session or for good, in the chat.
-t3.permissions.approval-card	open	Approve or decline an action	The request stands in the composer with the command, file change, file read or permission, long text shortened with its end shown. Answers: once, for this session, always (when the provider offers it), decline, cancel. Typing a reply declines with that text (Claude).
-t3.permissions.ceiling	open	Helpers never exceed their parent	A delegate, a sent message or a new thread cannot have a wider mode than the thread that made it; the call is refused with a reason.
+t3.permissions.approval-card	proven	Approve or decline an action	The request stands in the composer with the command, file change, file read or permission, long text shortened with its end shown. Answers: once, for this session, always (when the provider offers it), decline, cancel. Typing a reply declines with that text (Claude).
+t3.permissions.ceiling	proven	Helpers never exceed their parent	A delegate, a sent message or a new thread cannot have a wider mode than the thread that made it; the call is refused with a reason.
 t3.permissions.clarifying-questions	open	Questions of the provider's own tool	AskUserQuestion of Claude and request_user_input of Codex show as a panel: several questions, single or multiple choice, previews, own text, attachments. Codex can go on working while it asks.
 t3.permissions.default-mode	proven	Default permission mode	Setting for new threads, with an override per project.
 t3.permissions.full-access-override	open	Say why Full access still asked	When Claude's own rule or a provider check asks in Full access, the card says which one.
@@ -1151,12 +1151,12 @@ t3.permissions.modes	open	Permission mode per thread	Supervised asks for command
 t3.permissions.plan-mode	open	Plan mode	A switch in the composer: the agent only plans; the plan shows as a card with Implement (here or in a new thread), copy and save as a file. Subagents of a plan thread plan too.
 t3.permissions.provider-limits	open	Offer only modes the provider allows	Codex offers only the modes that requirements.toml or device management permit; a thread with a forbidden mode runs in Supervised. Without an answer every mode is offered.
 t3.permissions.push-hooks	open	Ask before running Git push hooks	Below Full access a push by the pull request tool that would run local hooks asks each time and names branch, files and commands. Declining cancels the push.
-t3.permissions.remember-tools	open	Always allow a T3 tool in a project	Codex: Always allow in this project remembers one tool of T3 for that project and account. Settings, Tools lists these approvals with filters, Revoke and Reset all.
-t3.permissions.subagent-approvals	open	Approve for subagents in the parent	Requests of a child show in the parent thread with the name of the child and can be answered there.
+t3.permissions.remember-tools	proven	Always allow a T3 tool in a project	Codex: Always allow in this project remembers one tool of T3 for that project and account. Settings, Tools lists these approvals with filters, Revoke and Reset all.
+t3.permissions.subagent-approvals	proven	Approve for subagents in the parent	Requests of a child show in the parent thread with the name of the child and can be answered there.
 t3.plan.card	open	Proposed plan as a card	A plan of a provider shows as a card with its title. Over 900 characters or 20 lines it shows 10 lines and 'Expand plan'.
 t3.plan.export	open	Copy, download or save a plan	The card menu copies the plan, downloads it as <title>.md or saves it to a path in the workspace.
-t3.plan.mode	open	Plan mode for a turn	A thread can run in plan mode, where the agent only plans. The mode exists for tools, workflows and scheduled runs; the composer always starts in the default mode.
-t3.plan.tasks	open	Task list of the agent	The latest list of steps shows done/total and the current step, opens to all steps, and is kept as a line in the thread.
+t3.plan.mode	proven	Plan mode for a turn	A thread can run in plan mode, where the agent only plans. The mode exists for tools, workflows and scheduled runs; the composer always starts in the default mode.
+t3.plan.tasks	proven	Task list of the agent	The latest list of steps shows done/total and the current step, opens to all steps, and is kept as a line in the thread.
 t3.policy.allowed-drivers	open	Allow only some providers	limits.providers.allowedDrivers lists the usable providers; instances can be pinned with variables and paths.
 t3.policy.commands	open	t3 policy check, show, settings, templates, sign	Validate a file, show what the server loaded with its fingerprint, list every path with its default, write MDM and GPO templates, sign for remote use.
 t3.policy.defaults-locks	open	Set or lock single settings	Each setting gets a value as a default or locked; locked controls name the organization and link to help; agents cannot change them either.
@@ -1361,7 +1361,7 @@ t3.providers.update-all	open	Update everything with one button	The Update button
 t3.providers.update-cli	open	Update a CLI from the page	Shows installed and newest version; Update now runs the right updater (own updater, npm, pnpm, Yarn, Bun, Volta, Homebrew, mise) with progress, or shows the command to copy when it cannot. Running chats keep the old one. Unsupported and broken versions are named.
 t3.question.collapse	proven	Fold a question	The card folds to one line, so that the thread can be read first.
 t3.question.dismiss	proven	Dismiss a question	A question can be closed without an answer; the agent is told and goes on.
-t3.question.files	open	Attach files to an answer	Files and pasted pictures go with an answer, up to 100 in one set, separate for each question and from the draft of the thread. The agent gets their paths.
+t3.question.files	proven	Attach files to an answer	Files and pasted pictures go with an answer, up to 100 in one set, separate for each question and from the draft of the thread. The agent gets their paths.
 t3.question.free-text	open	Answer in your own words	The composer becomes the answer box, with 'Type your own answer, or leave this blank to use the selected option'. An earlier draft is set aside and comes back.
 t3.question.history	open	Answered questions stay in the thread	Question, all options, the choice and attached files stay as a card that opens.
 t3.question.multi-select	proven	Choose several options	A question can allow several choices with check boxes, sent with Submit.

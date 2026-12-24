@@ -285,7 +285,7 @@ pub fn World.needs_person(mut w: World, t: Task, why: str) needs { Change } {
 }
 
 /// The worker cannot do this task as it is planned. The lead has to change the plan.
-priv fn World.to_lead(mut w: World, t: Task, why: str) needs { Change } {
+pub fn World.to_lead(mut w: World, t: Task, why: str) needs { Change } {
     let _ = w.tasks.edit(t.id, { mut x =>
         x.state = .Waiting
         x.wait = .Lead
@@ -335,6 +335,10 @@ priv fn World.start_ready(mut w: World, m: Mission) needs { Change } {
                 continue
             }
             if active >= AT_ONCE || (full && t.thread.is_empty()) { continue }
+            if w.must_ask(m, t) {
+                w.ask_to_begin(m, t)
+                continue
+            }
             active += 1
             w.start_task(m, t)
         }
@@ -484,6 +488,10 @@ pub fn World.task_answered(mut w: World, ask: Ask) -> bool needs { Change } {
     let found: Option<Task> = .None
     w.tasks.rows.for_each({ _, t => if t.ask == ask.id { found = .Some(t.clone()) } })
     let .Some(t) = found else { return false }
+    if ask.gate {
+        w.gate_answered(ask, t)
+        return true
+    }
     if w.is_busy(t.thread) {
         // The answer was given in the thread, so the worker already has it.
         w.note(t.mission, t.id, "question", "noe", "Answered: ${ask.answer}")

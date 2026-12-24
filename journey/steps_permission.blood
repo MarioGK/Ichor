@@ -72,6 +72,26 @@ pub fn permission_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     let claims = try permission_claims(mut b, mut w)
     b.end_feature(move claims)
 
+    b.feature("What a request shows")
+    let shown = try permission_cards(mut b, w)
+    b.end_feature(move shown)
+
+    b.feature("What a thread passes on")
+    let passed = try permission_ceiling(mut b, w)
+    b.end_feature(move passed)
+
+    b.feature("Many files in answers")
+    let many = try permission_file_limit(mut b, w)
+    b.end_feature(move many)
+
+    b.feature("Safeguards")
+    let safe = try permission_safeguards(mut b, w)
+    b.end_feature(move safe)
+
+    b.feature("Bots and decisions")
+    let bot_lists = try permission_bot_lists(mut b, w)
+    b.end_feature(move bot_lists)
+
     b.feature("Values for one use")
     let values = try permission_values(mut b, w)
     b.end_feature(move values)
@@ -581,7 +601,7 @@ priv fn permission_team(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.click_for("team-ask.save", .Page("/asks"))?
     b.see("Which day is good for the harvest?", "#asklist")?
     b.look("questions-of-all")?
-    let id = b.read("document.querySelector('#asklist section').id.slice(4)")?
+    let id = b.read("[...document.querySelectorAll('#asklist section')].find(e => e.innerText.includes('good for the harvest')).id.slice(4)")?
     b.pick("asks.option", "Friday", .Gone("Which day is good for the harvest?"))?
     b.open("${w.origin}/activity")?
     b.see("Friday")?

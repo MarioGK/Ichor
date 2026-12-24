@@ -27,7 +27,7 @@ pub fn permission_claims(mut b: Browser, mut w: World) needs { Drive } fails { F
     b.fill("team-ask.question", "Who waters the garden?")?
     b.click_for("team-ask.save", .Page("/asks"))?
     b.see("Who waters the garden?", "#asklist")?
-    let id = b.read("document.querySelector('#asklist section').id.slice(4)")?
+    let id = b.read("[...document.querySelectorAll('#asklist section')].find(e => e.innerText.includes('Who waters the garden?')).id.slice(4)")?
     let _ = access_status(w, by_cookie(ruth), .Post, "/asks/$id/claim", "", 204)?
     b.see("Ruth Falk works on this", "#asklist")?
     b.look("claimed")?
@@ -134,4 +134,27 @@ pub fn permission_steps_list(mut b: Browser, w: World) needs { Drive } fails { F
     asked_long(mut b, "all are done, in the same line of the thread", "document.querySelector('.steps-list summary').innerText.includes('3/3') && document.querySelectorAll('.steps-list').length === 1")?
     b.look("steps")?
     b.proves("t3.plan.tasks")
+}
+
+pub fn permission_bot_lists(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A bot lists what waits for a person")?
+    let model = "claude/${w.model(.Claude)?}"
+    b.open("${w.origin}/asks")?
+    b.click_for("team-ask.open", .Text("What do you want to know?"))?
+    b.fill("team-ask.question", "Who paints the birdhouse?")?
+    b.click_for("team-ask.save", .Page("/asks"))?
+    b.open("${w.origin}/b?new=1")?
+    b.fill("bot-new.name", "Pip")?
+    b.fill("bot-new.purpose", "Answer in one short line.")?
+    b.choose("bot-new.model", model)?
+    b.click_for("bot-new.save", .Page("/t/th_"))?
+    b.click("thread.stop")?
+    asked_long(mut b, "the first turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.fill("composer.text", "Call the tool list_decisions of the server noe. Then reply only with the last word of the question that somebody asked there.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    asked_long(mut b, "it knows the question", model_says("/birdhouse/i"))?
+    b.open("${w.origin}/asks")?
+    b.fill("asks.text", "Me")?
+    b.click_for("asks.send", .Gone("Who paints the birdhouse?"))?
+    b.proves("old.decisions.bot-tool")
 }

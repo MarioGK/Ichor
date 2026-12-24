@@ -59,6 +59,7 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> {
     kit.form_open(mut h, "project", "/p/$id")
     for f in ProjectFields.fields(ProjectFields { name: p.name.clone(), url: p.url.clone(), base: p.base.clone(), setup: p.setup.clone() }) { kit.input(mut h, "project", f) }
     w.mode_field(mut h, "project.mode", .Project(id.clone()), "As in Settings, Threads")
+    kit.input(mut h, "project", kit.Field { name: "protected", label: "Protected paths", value: std.text.join(w.protected_paths(id), "\n"), kind: "area", hint: "One in each line, such as .github/workflows/**. Models may not change them, and a branch that does is not published." })
     kit.form_end(mut h, "project", "Save")
     if !p.archived { kit.button(mut h, "project.archive", "Archive", "", .Danger, .Sure { url: "/p/$id/archive", question: "Archive this project? Its threads stay available." }) }
     kit.end(mut h)
@@ -84,6 +85,10 @@ pub fn World.project_act(mut w: World, q: Req) -> Reply needs { Change } {
                 return .Wrong { form: "project", message: "Leave the name and password out of the address. Sign in to Git on the server instead." }
             }
         }
+        let protected = q.field("protected").replace("\r", "").trim().clone()
+        let problem = protected_problem(protected)
+        if !problem.is_empty() { return .Wrong { form: "project", message: problem } }
+        if !id.is_empty() { w.set_pref(.Project(p.id.clone()), PROTECTED_PREF, protected) }
         p.name = f.name.clone()
         p.url = f.url.clone()
         p.base = f.base.clone()

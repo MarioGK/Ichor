@@ -1,0 +1,60 @@
+/// The programs that a push would start on this server. A repository can bring them along, so a conversation that has to ask
+/// also asks before these run.
+namespace agent
+
+priv const PUSH_HOOKS: [str; 2] = ["pre-push", "reference-transaction"]
+
+/// One line for each: the file, or the name and the command from the settings of Git.
+pub fn push_hooks(setup: Setup, path: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs } {
+    let out: Vec<str> = []
+    let folder = (git(setup, path, ["rev-parse", "--path-format=absolute", "--git-path", "hooks"]) ?? "").trim().clone()
+    for name in PUSH_HOOKS {
+        let look = std.sys.command("test")
+        look.args = ["-x", "$folder/$name"]
+        if folder.is_empty() { break }
+        let ran = try std.sys.Process.run_status(look)
+        if ran is .Ok(o) { if o.status is .Code { code: 0 } { out.push("$folder/$name") } }
+    }
+    // `hook.<name>.command` with `hook.<name>.event`.
+    for line in (git(setup, path, ["config", "--get-regexp", "^hook[.].*[.]command$$"]) ?? "").lines() {
+        let at = line.find(" ") ?? line.len()
+        if at == line.len() || at < 14 { continue }
+        let name = line[5..at - 8].clone()
+        let events = git(setup, path, ["config", "--get-all", "hook.$name.event"]) ?? ""
+        let runs = false
+        for l in events.lines() { for e in PUSH_HOOKS { if l.trim() == e { runs = true } } }
+        if runs { out.push("$name: ${line[at + 1..line.len()]}") }
+    }
+    out
+}
+
+/// Whether a path fits a pattern: `*` is anything inside of one folder, `**` goes on into others, and a name alone or a
+/// folder stands for everything in it.
+pub fn fits_path(pattern: str, path: str) -> bool {
+    if path == pattern || path.starts_with("$pattern/") { return true }
+    if !pattern.contains("/") && !pattern.contains("*") && path.ends_with("/$pattern") { return true }
+    fits_from(pattern, 0, path, 0)
+}
+
+priv fn fits_from(pattern: str, from: u64, path: str, start: u64) -> bool {
+    let (p, i) = (from, start)
+    while p < pattern.len() {
+        if pattern.byte(p) == '*' {
+            let deep = p + 1 < pattern.len() && pattern.byte(p + 1) == '*'
+            let next = if deep { p + 2 } else { p + 1 }
+            // `**/` also fits no folder at all.
+            if deep && next < pattern.len() && pattern.byte(next) == '/' && fits_from(pattern, next + 1, path, i) { return true }
+            let j = i
+            while j <= path.len() {
+                if fits_from(pattern, next, path, j) { return true }
+                if j == path.len() || (!deep && path.byte(j) == '/') { return false }
+                j += 1
+            }
+            return false
+        }
+        if i >= path.len() || pattern.byte(p) != path.byte(i) { return false }
+        p += 1
+        i += 1
+    }
+    i == path.len()
+}

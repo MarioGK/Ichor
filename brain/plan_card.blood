@@ -76,7 +76,7 @@ pub fn World.draw_plan(w: World, mut h: http.HtmlBuf, i: Item) {
         kit.end(mut h)
     }
     kit.elem(mut h, "template", [("class", "plan-text")], i.text)
-    kit.open(mut h, "div", [("id", "$id-saved"), ("data-ignore-morph", "")])
+    kit.open(mut h, "div", [("id", "$id-saved")])
     kit.end(mut h)
     kit.menu(mut h, "$id-menu")
     kit.button(mut h, "plan.copy", "Copy", "files", .Item, .Here("noe.plan('$id', 'copy')"))
@@ -162,7 +162,10 @@ pub fn World.draw_plan_saved(w: World, part: str) -> Option<Drawn> {
     let id = "plan-${sha256(item)[0..16]}"
     let h = http.HtmlBuf.new()
     let failed = !a.error.is_empty()
-    kit.elem(mut h, "div", [("id", "$id-saved"), ("class", if failed { "wrong" } else { "muted small" }), ("role", "status"), ("data-init", "document.getElementById('$id-save')?.hidePopover()")], if failed { a.error.clone() } else { "Saved as $path" })
+    kit.open(mut h, "div", [("id", "$id-saved"), ("role", "status")])
+    // A new element runs its `data-init`, also when the same plan is saved twice.
+    kit.elem(mut h, "div", [("id", "$id-at-${a.at}"), ("class", if failed { "wrong" } else { "muted small" }), ("data-init", "document.getElementById('$id-save').hidePopover()")], if failed { a.error.clone() } else { "Saved as $path" })
+    kit.end(mut h)
     .Some(Drawn { topic: "thread:$thread", html: h.finish() })
 }
 

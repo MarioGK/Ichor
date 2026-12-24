@@ -91,13 +91,20 @@ fn said_words(a: wire.QueryAnswer) -> Vec<str> {
 /// The arguments for the mode of a turn. The settings of a server can allow tools for good, and those of the machine even
 /// for everybody. A rule that asks is stronger than one that allows, so a thread that asks does ask everywhere.
 fn claude_mode(t: wire.Turn) -> Vec<str> {
-    if t.plan { return ["--permission-prompt-tool", "stdio", "--permission-mode", "plan"] }
-    match t.mode {
-        .Full => ["--permission-prompt-tool", "stdio", "--dangerously-skip-permissions"],
-        .Ask => ["--permission-prompt-tool", "stdio", "--permission-mode", "default", "--settings", r#"{"permissions":{"ask":["Bash","Edit","Write","NotebookEdit","WebFetch","mcp__noe"]}} "#.trim().clone()],
-        .Edits => ["--permission-prompt-tool", "stdio", "--permission-mode", "acceptEdits", "--settings", r#"{"permissions":{"ask":["Bash","WebFetch","mcp__noe"]}} "#.trim().clone()],
-        .Auto => ["--permission-prompt-tool", "stdio", "--permission-mode", "auto"],
+    let asks: Vec<str> = match t.mode { .Ask => ["Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "mcp__noe"], .Edits => ["Bash", "WebFetch", "mcp__noe"], _ => [] }
+    if t.plan { asks = [] }
+    let never: Vec<str> = []
+    for p in t.protected { never.push("Edit($p)") }
+    let out: Vec<str> = ["--permission-prompt-tool", "stdio"]
+    if t.plan || t.mode != .Full {
+        out.push("--permission-mode")
+        out.push(if t.plan { "plan" } else { match t.mode { .Ask => "default", .Edits => "acceptEdits", _ => "auto" } })
+    } else { out.push("--dangerously-skip-permissions") }
+    if !asks.is_empty() || !never.is_empty() {
+        out.push("--settings")
+        out.push("{\"permissions\":{\"ask\":${std.json.encode(asks)},\"deny\":${std.json.encode(never)}}}")
     }
+    out
 }
 
 fn Live.claude_control(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.sys.Process, std.sys.Fs } {
@@ -153,11 +160,12 @@ fn Live.claude_control(mut l: Live, job: Job, v: std.json.Value) needs { Report,
             request.detail = if file == "" { input.encode() } else { file }
             request.rule = "tool:$tool"
         } else {
+            if tool.starts_with("mcp__") { request.kind = .App }
             request.detail = "$tool ${input.encode()}"
             request.rule = "tool:$tool"
         }
         // With full permission only a rule of the person or a check of Claude Code itself still asks.
-        if job.turn.mode == .Full && !job.turn.plan { request.despite = if field(r, "matched_ask_rule").is_null() { "check" } else { "rule" } }
+        if job.turn.mode == .Full && !job.turn.plan { request.despite = if field(r, "matched_ask_rule").is_null() && word(r, "decision_reason_type") != "rule" { "check" } else { "rule" } }
     }
     l.ask(job, request, v)
 }

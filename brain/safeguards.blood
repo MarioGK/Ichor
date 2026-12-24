@@ -1,0 +1,84 @@
+/// Two safeguards that a person can switch on: tasks of missions with risky words wait for a yes, and paths of a project
+/// that models may not change. Both are off until somebody wants them, because bots have full permission.
+namespace brain
+
+pub const GATE_PREF: str = "missions.gate"
+pub const PROTECTED_PREF: str = "protected.paths"
+
+/// Words that can mean something nobody can take back.
+priv const RISKY: [str; 9] = ["merge", "push", "deploy", "delete", "drop", "secret", "rotate", "production", "release"]
+
+/// The risky word in a task, as a whole word, or nothing.
+pub fn risky_word(t: Task) -> str {
+    let text = std.text.lower("${t.title}\n${t.detail}")
+    let word = ""
+    for i in 0..=text.len() {
+        let letter = i < text.len() && text.byte(i) >= 'a' && text.byte(i) <= 'z'
+        if letter {
+            word.push(text[i..i + 1])
+            continue
+        }
+        // "deploys" and "deleted" mean the same.
+        for r in RISKY { for end in ["", "s", "es", "d", "ed", "ing", "ment"] { if word == "$r$end" { return r.clone() } } }
+        word = ""
+    }
+    ""
+}
+
+/// Whether a task has to wait for a person before it begins.
+pub fn World.must_ask(w: World, m: Mission, t: Task) -> bool {
+    t.thread.is_empty() && !t.cleared && w.pref(.Workspace(m.workspace.clone()), GATE_PREF) == "on" && !risky_word(t).is_empty()
+}
+
+pub fn World.ask_to_begin(mut w: World, m: Mission, t: Task) needs { Change } {
+    let id = new_id("as")
+    let word = risky_word(t)
+    w.asks.put(Ask {
+        id: id.clone(), workspace: m.workspace.clone(), task: t.id.clone(), gate: true, options: ["Approve", "Deny"], at: now(),
+        question: "May task ${t.n} of \"${m.title}\" begin? \"${t.title}\" has the word $word in it.\n\n${short(t.detail, 600)}",
+    })
+    w.needs_person(t, "Waits for a yes, because it has the word $word in it.")
+    let _ = w.tasks.edit(t.id, { mut x => x.ask = id.clone() })
+    w.touch_asks("")
+}
+
+/// The answer to `World.ask_to_begin`. Anything but a yes goes back to the lead.
+pub fn World.gate_answered(mut w: World, ask: Ask, t: Task) needs { Change } {
+    let yes = ask.answer == "Approve"
+    let _ = w.tasks.edit(t.id, { mut x =>
+        x.ask = ""
+        x.wait_note = ""
+        x.state = .Planned
+        x.cleared = yes
+    })
+    w.note(t.mission, t.id, "question", "noe", if yes { "A person approved it." } else { "Not approved: ${ask.answer}" })
+    if !yes { if w.tasks.rows.get_cloned(t.id) is .Some(x) { w.to_lead(x, "A person did not approve it. They said: ${ask.answer}") } }
+}
+
+// --- Protected paths ---
+
+/// The patterns of a project, one in each line, such as `.github/workflows/**`.
+pub fn World.protected_paths(w: World, project: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if project.is_empty() { return out }
+    for l in w.pref(.Project(project.clone()), PROTECTED_PREF).split("\n") { if !l.trim().is_empty() { out.push(l.trim().clone()) } }
+    out
+}
+
+/// Why these paths cannot be kept, or nothing.
+pub fn protected_problem(text: str) -> str {
+    let lines = text.trim().split("\n")
+    if lines.len() > 50 { return "Protect at most 50 paths." }
+    for l in lines {
+        let p = l.trim()
+        if p.starts_with("/") || p.contains("..") || p.contains("(") || p.contains(")") || p.contains("\"") || p.len() > 200 { return "A protected path is relative to the repository, such as .github/workflows/**: $p" }
+    }
+    ""
+}
+
+/// What a model is told about them.
+pub fn World.protected_system(w: World, t: Thread) -> str {
+    let all = w.protected_paths(t.project)
+    if all.is_empty() { return "" }
+    "## Protected paths\nNever create, change or delete files that fit these, and tell the person when a change there is needed. A branch that changes them is not published: ${std.text.join(all, ", ")}"
+}

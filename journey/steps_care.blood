@@ -338,6 +338,7 @@ priv fn restart_steps(mut b: Browser, mut w: World, talk: str) needs { Drive } f
     if sealed.len() < 2 || !sealed.all({ d => d.contains("BEGIN AGE ENCRYPTED FILE") }) { fail Fault.Wrong("TerraScale does not have both secrets, encrypted") }
     let places = w.places_with(SECRET)?
     if places.len() > 0 { fail Fault.Wrong("The secret can be read in ${std.text.join(places, ", ")}") }
+    b.proves("old.decisions.secret")
 }
 
 priv fn review_steps(mut b: Browser, w: World, cup: str, mug: str) needs { Drive } fails { Fault } {

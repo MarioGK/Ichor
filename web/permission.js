@@ -83,7 +83,7 @@
     if (here + files.length > MOST) return noeToast(`Attach up to ${MOST} files to these answers.`)
     const chips = files.map(file => {
       const chip = document.createElement('span'), name = document.createElement('span'), away = document.createElement('button')
-      chip.className = 'chip'
+      chip.className = 'chip line'
       name.className = 'chip-name'
       name.textContent = name.title = file.name
       away.type = 'button'

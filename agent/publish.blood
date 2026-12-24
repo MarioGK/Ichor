@@ -39,6 +39,13 @@ pub fn publish(setup: Setup, f: Folder, ask: wire.Publish) -> wire.Published nee
     let _ = git(setup, f.path, ["fetch", "--quiet", "origin", "+refs/heads/$base:refs/remotes/origin/$base"]) catch { _ => fail Refused { text: "The server has no branch called $base." } }
     let ahead = std.num.parse_u64(git(setup, f.path, ["rev-list", "--count", "refs/remotes/origin/$base..refs/heads/$branch"])?.trim()) ?? 0
     if ahead == 0 { fail Refused { text: if out.left > 0 { "Nothing is committed on $branch yet. Commit your changes, then try again." } else { "$branch has nothing that $base does not have already." } } }
+    let changed: Vec<str> = []
+    for p in zero_list(git(setup, f.path, ["diff", "--name-only", "-z", "refs/remotes/origin/$base...refs/heads/$branch"])?) { if ask.protected.any({ x => fits_path(x, p) }) { changed.push(p.clone()) } }
+    if !changed.is_empty() { fail Refused { text: "Nothing was pushed, because the branch changes protected paths of this project: ${std.text.join(changed, ", ")}. Take these changes back, and tell the person what should change there." } }
+    if ask.ask_hooks {
+        out.hooks = push_hooks(setup, f.path)
+        if !out.hooks.is_empty() { return out }
+    }
     let _ = git(setup, f.path, ["push", "--quiet", "origin", "refs/heads/$branch:refs/heads/$branch"]) catch {
         Refused { text } => fail Refused { text: if text.contains("non-fast-forward") || text.contains("fetch first") { "The branch $branch has commits at the server that are not here. Bring them in with git pull, then try again." } else { text } }
     }

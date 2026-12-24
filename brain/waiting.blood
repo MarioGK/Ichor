@@ -311,6 +311,10 @@ pub fn World.thread_settings(w: World, q: Req) -> Page {
     kit.close(mut h, "label")
     kit.input(mut h, "thread-settings", kit.field(s.quiet_days, "days", "Settle quiet threads after days", "0 leaves them open. An answer that you have not read keeps its thread open.", "number", "", true))
     w.mode_field(mut h, "thread-settings.mode", .Workspace(q.workspace.clone()), "Full permission, the usual")
+    menu_field(mut h, "Risky tasks of missions")
+    select(mut h, "thread-settings.gate", "gate", "Risky tasks of missions", [("", "Begin by themselves"), ("on", "Wait for a yes")], w.pref(.Workspace(q.workspace.clone()), GATE_PREF))
+    kit.elem(mut h, "small", [], "Tasks with words such as merge, push, deploy, delete, secret or production.")
+    kit.close(mut h, "label")
     kit.form_end(mut h, "thread-settings", "Save")
     kit.end(mut h)
     w.move_settings(mut h, q.workspace)
@@ -328,5 +332,6 @@ pub fn World.thread_settings_act(mut w: World, q: Req) -> Reply needs { Change }
     w.settings.put(move s)
     w.quiet_at = 0
     w.keep_mode_field(.Workspace(q.workspace.clone()), q.field("mode"))
+    w.set_pref(.Workspace(q.workspace.clone()), GATE_PREF, if q.field("gate") == "on" { "on" } else { "" })
     .Say("Settings saved.")
 }
