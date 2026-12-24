@@ -198,7 +198,8 @@ priv fn turn_limits(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
 /// A link in the last message that says what to do next.
 priv fn turn_next_step(mut b: Browser, reason: str, to: str) needs { Drive } fails { Fault } {
     provider_wait(mut b, "the plain reason: $reason", "document.querySelector('#turns').innerText.includes(${quoted(reason)})", 240)?
-    b.wait_for("the link to the next step", "[...document.querySelectorAll('#turns .it .md a')].some(a => a.getAttribute('href') === ${quoted(to)})")?
+    b.wait_for("the link to the next step", "[...document.querySelectorAll('#turns article a')].some(a => a.getAttribute('href') === ${quoted(to)})")?
+    b.wait_for("the notice says it in plain words", "(t => t && !t.includes(']('))(document.querySelector('.card-error')?.innerText ?? '')")?
 }
 
 priv fn turn_errors(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
@@ -213,7 +214,7 @@ priv fn turn_errors(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     turn_begin(mut b, w, haiku, "Reply with only the word never.")?
     turn_next_step(mut b, "did not accept the key or sign-in of this server", "/settings/accounts")?
     b.look("turn-refused-key")?
-    b.wait_for("the link opens the page", "[...document.querySelectorAll('#turns .it .md a')].find(a => a.getAttribute('href') === '/settings/accounts')?.click() ?? true")?
+    b.wait_for("the link opens the page", "[...document.querySelectorAll('#turns article a')].find(a => a.getAttribute('href') === '/settings/accounts')?.click() ?? true")?
     b.wait_for("the page of accounts", "location.pathname === '/settings/accounts'")?
 
     b.step("A sandbox that cannot start is explained, with a link to the servers")?

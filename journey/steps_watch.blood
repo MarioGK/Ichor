@@ -109,7 +109,7 @@ priv fn watch_room(mut b: Browser, w: World, model: str) needs { Drive } fails {
     b.click_for("thread.stop", .Any)?
     b.open(queued)?
     move_word(mut b, "pontoon")?
-    b.see("Spare server", "#thread-machine")?
+    b.wait_for("the full server took it", "document.querySelector('#thread-machine b')?.textContent === 'Spare server'")?
     b.gone("at its turn limit", "#main")?
     b.proves("old.fleet.placement")
 }
