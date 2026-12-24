@@ -139,9 +139,15 @@ pub fn split_model(key: str) -> Option<(wire.Provider, str)> {
 pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     let id = w.room_behind(q.at(1))
     let t = w.threads.rows.get_cloned(id)?
-    if q.is_guest { return .Some(w.guest_thread_page(q, t)) }
+    if q.is_guest {
+        let s = w.sessions.find(q.session)?
+        if w.invited_in(s, id) { return .Some(w.shared_chat(t, q)) }
+        if s.kind == "guest" && s.only == id { return .Some(w.guest_thread_page(q, t)) }
+        return .None
+    }
     let h = http.HtmlBuf.with_capacity(65_536)
     h.safe(w.draw_head(t))
+    if w.is_room(id) { h.safe(w.room_here(id)) }
     follow_parts(mut h)
     kit.open(mut h, "div", [("class", "scroll thread"), ("id", "scroll"), ("tabindex", "-1"), ("role", "region"), ("aria-label", "Conversation")])
     h.safe(w.draw_opening(t))
@@ -178,9 +184,11 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     }
     w.draw_incoming_prompt(mut h, q)
     kit.end(mut h)
-    w.room_dialog(mut h, id)
+    w.room_dialog(mut h, id, q)
     message_menu(mut h)
-    .Some(Page { title: t.title.clone(), on: ["thread:$id"], main: h.finish() })
+    let on: Vec<str> = ["thread:$id"]
+    if w.is_room(id) { on.push("here:$id") }
+    .Some(Page { title: t.title.clone(), on, main: h.finish() })
 }
 
 pub fn World.draw_thread_part(w: World, kind: str, id: str) -> Option<Drawn> needs { std.sys.Clock } {
@@ -252,7 +260,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
         kit.elem(mut h, "span", [], w.shown_branch(t))
         kit.close(mut h, "a")
     }
-    if room { kit.button(mut h, "room.open", "Bots in this room", "bot", .Icon, .Show("room-set")) }
+    if room { kit.button(mut h, "room.open", "People and Gods", "users", .Icon, .Show("room-set")) }
     let helper = w.is_helper(t.id)
     // Stop also ends what works for this thread while its own turn is over.
     if !t.turn.is_empty() || (helper && t.state == .Running) || w.busy_children(t.id) > 0 { kit.button(mut h, "thread.stop", if w.stopping(t) == .Now { "Stopping" } else { "Stop" }, "stop", .Plain, .Post("/t/${t.id}/stop")) }

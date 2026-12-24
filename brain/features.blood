@@ -276,6 +276,8 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "welcome" | "welcome-footer" | "import" | "import-scan" | "import-run" => w.draw_welcome_part(kind, id)
         "elastic" => .Some(Drawn { topic: "elastic", html: w.draw_elastic() })
         "room" | "roomset" => w.draw_room_part(kind, id)
+        "gather" => .Some(Drawn { topic: part.clone(), html: w.shared_messages(id) })
+        "here" => .Some(Drawn { topic: part.clone(), html: w.room_here(id) })
         "session" => .Some(Drawn { topic: "thread:$id", html: w.draw_session_note(id) })
         "moving" => .Some(Drawn { topic: "thread:$id", html: w.draw_moving(id) })
         "cards" => .Some(Drawn { topic: "thread:$id", html: w.draw_cards(w.threads.rows.get_cloned(id)?) })
@@ -293,6 +295,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
 
 /// The parts to draw when a page starts to listen to a topic, so that nothing is missed between loading and listening.
 pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
+    if topic.starts_with("gather:") || topic.starts_with("here:") { return [topic.clone()] }
     if topic == "backups" { return [topic.clone()] }
     if shared_part_of(topic) is .Some(part) { return [part.clone()] }
     if topic.starts_with("events:") { return events_parts(topic) }

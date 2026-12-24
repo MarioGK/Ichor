@@ -31,6 +31,7 @@ pub fn page_head(mut h: http.HtmlBuf, title: str, files: str, look: LookNow = Lo
     for name in ["panel.js", "desk.js", "code.js", "viewers.js", "mark_picture.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     for name in ["questions.js", "reading.js", "pasted.js", "picker.js", "usage.js", "model_now.js", "signins.js", "guest.js", "views.js", "copy_links.js", "sending.js", "drafts.js", "quotes.js", "composer_blocks.js", "offline.js", "fleet.js", "map.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("secrets.js", files))], "")
+    kit.elem(mut h, "script", [("defer", ""), ("src", file_address("room_people.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("forges.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("projects.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("ops.js", files))], "")
@@ -53,7 +54,7 @@ priv fn guest_head(mut h: http.HtmlBuf, title: str, files: str) {
     kit.elem(mut h, "script", [("type", "module"), ("src", file_address("datastar.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address("noe.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address("chat.js", files))], "")
-    for name in ["blocks.js", "files.js", "guest.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
+    for name in ["blocks.js", "files.js", "guest.js", "room_people.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     h.raw("</head>")
 }
 

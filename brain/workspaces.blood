@@ -71,13 +71,14 @@ priv fn World.limit_of(w: World, email: str) -> Option<Vec<str>> {
 
 /// Whether somebody may enter every workspace, also those that come later. Only they change what all workspaces share.
 pub fn World.in_all(w: World, user: str) -> bool {
-    match w.users.find(user) { .Some(u) => u.owner || w.limit_of(u.email).is_none(), .None => false }
+    match w.users.find(user) { .Some(u) => u.owner || (w.setting().allowed.contains(u.email) && w.limit_of(u.email).is_none()), .None => false }
 }
 
 pub fn World.may_enter(w: World, user: str, workspace: str) -> bool {
     if !w.is_open(workspace) { return false }
     let .Some(u) = w.users.find(user) else { return false }
     if u.owner { return true }
+    if !w.setting().allowed.contains(u.email) { return false }
     match w.limit_of(u.email) { .Some(list) => list.contains(workspace), .None => true }
 }
 
@@ -193,6 +194,19 @@ pub fn World.may_see(w: World, user: str, address: str) -> bool {
 /// can show two. A page of something in another workspace switches the browser to it, but not when `early` says that nobody
 /// has opened it yet. False when the person may not see this.
 pub fn World.settle_workspace(mut w: World, mut q: Req, shown: str, page: bool, early: bool) -> bool needs { store.Db, std.sys.Clock } {
+    if w.sessions.rows.get_cloned(q.session) is .Some(s) {
+        if s.kind == "room" && page && (q.path.is_empty() || q.path == ["rooms"]) {
+            let .Some(id) = w.joined_rooms(s.user).get_cloned(0) else { return false }
+            q.path = ["t", id]
+        }
+        if w.shared_room_request(s, q.path, !page) {
+            q.workspace = w.workspace_of_thread(q.at(1)) ?? ""
+            q.is_guest = true
+            q.only = q.at(1)
+            return true
+        }
+        if s.kind == "room" { return false }
+    }
     let kept = match w.sessions.find(q.session) { .Some(s) => s.workspace.clone(), .None => "" }
     let target = w.workspace_at(q.path)
     if q.path == ["auth", "openrouter"] {

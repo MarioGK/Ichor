@@ -176,7 +176,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             let topics = asked_topics.clone()
             let guest_denied = false
             world.with_mutex { mut w =>
-                let guest = match w.sessions.find(session) { .Some(s) => s.kind == "guest", .None => false }
+                let guest = match w.sessions.find(session) { .Some(s) => s.kind == "guest" || s.kind == "room", .None => false }
                 topics = w.heard_by(session, topics)
                 if guest && !asked_topics.is_empty() && topics.is_empty() { guest_denied = true }
                 if !guest_denied {
@@ -314,7 +314,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
                 first = q.at(0)
                 second = q.at(1)
             }
-            let cut = first == "settings" || first == "fleet" || first == "p" || (first == "t" && q.at(2) == "guest") || (first == "threads" && q.at(1) == "archive")
+            let cut = first == "settings" || first == "fleet" || first == "p" || (first == "t" && q.at(2) == "guest") || (first == "threads" && q.at(1) == "archive") || (first == "rooms" && q.at(2) == "exclude")
             let key = if repeat.is_empty() { "" } else { api_retry_key(q, repeat, std.bytes.to_str(req.body_bytes()) ?? "") }
             let done = carry_out(world, config, q, way, scripted, key)
             // The change may have removed a person, a server, or ended a guest link.
@@ -461,7 +461,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         let nowhere = http.HtmlBuf.new().finish()
         world.with_mutex { mut w =>
             // Another tab of the panel is no new look: what somebody marked as new by hand stays new.
-            if first == "t" && !early && (q.asked("panel").is_empty() || !w.is_held(second)) { w.read_by(session, second) }
+            if first == "t" && !q.is_guest && !early && (q.asked("panel").is_empty() || !w.is_held(second)) { w.read_by(session, second) }
             if w.page(q) is .Some(p) { page = .Some(w.shell(p, q)) } else { nowhere = w.shell(nothing_here(q), q) }
         }
         match page {

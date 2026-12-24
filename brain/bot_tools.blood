@@ -192,6 +192,7 @@ priv fn World.begin_mission(mut w: World, by: Caller, a: StartMission) -> Result
     let project = w.project_or_error(bot, a.project)?
     if !a.checker.trim().is_empty() { let _ = w.model_named(by.thread.workspace, a.checker)? }
     let .Some(message) = w.quest_request(by) else { return .Err("No request found.") }
+    if w.shared_seat(by.thread) { return w.post_room_wish(by, message, a) }
     if message.author == .Bot && message.way != "bot-command" { return .Err("Only a work request can start a quest. Reply to questions directly.") }
     let chat = if !by.thread.room.is_empty() || message.author == .Bot { w.main_thread(bot) } else { by.thread.id.clone() }
     let original = if message.author == .Bot { message.text.split("\n\n_This is a work request from ")[0].clone() } else { message.text.clone() }

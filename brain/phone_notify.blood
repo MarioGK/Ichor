@@ -38,15 +38,8 @@ pub fn notice_tag(a: Activity) -> str {
 
 pub fn World.phone_mentions(mut w: World, room: str, from: str, text: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(room) else { return }
-    let names: Vec<(str, str)> = []
-    for u in w.users.rows.values() {
-        if u.id == from || !w.may_enter(u.id, t.workspace) { continue }
-        let name = std.text.lower(u.name.trim())
-        if name.is_empty() { continue }
-        names.push((name.clone(), u.id.clone()))
-        if name.contains(" ") { names.push((name.replace(" ", "-"), u.id.clone())) }
-    }
-    for id in room_named_in(text, names) {
+    for id in w.room_mentions(room, text) {
+        if id == from { continue }
         w.happened(Activity { id: "", kind: .Mention, recipient: id.clone(), thread: room.clone(), workspace: t.workspace.clone(),
             title: "${w.name_from(from)} mentioned you in ${t.title}", text: text.clone(), url: "/t/$room" })
     }

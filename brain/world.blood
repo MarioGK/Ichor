@@ -32,6 +32,7 @@ pub struct World {
     pub workspaces: store.Table<Workspace>,
     pub model_choices: store.Table<ModelChoices>,
     pub rooms: store.Table<Room>,
+    pub room_visits: Map<str, RoomVisit> = Map.new(),
     pub activity: store.Table<Activity>,
     pub notify: store.Table<NotifyPrefs>,
     pub push_keys: store.Table<PushKey>,
@@ -407,6 +408,11 @@ pub fn World.touch(mut w: World, part: str) {
     // A list that every workspace has for itself.
     if w.touch_shared(part) { return }
     let _ = w.dirty.insert(part.clone())
+    if part.starts_with("room:") || part.starts_with("turns:") {
+        let id = split_part(part).1
+        if w.rooms.find(id) is .Some(r) && r.group && !r.people.is_empty() { let _ = w.dirty.insert("gather:$id") }
+        if part.starts_with("room:") && w.is_room(id) { let _ = w.dirty.insert("here:$id") }
+    }
     if part == "fleet" { let _ = w.dirty.insert("empty-machine") }
     // Mirror thread updates to the guest-only topic when needed.
     if part.starts_with("turns:") {

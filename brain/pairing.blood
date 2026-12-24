@@ -173,8 +173,8 @@ pub fn pair_call(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, 
             said = PairSaid { title: "Sign in as the owner", now: true, to: "/" }
             if use { word = w.start_owner(config, agent, sender) }
         } else {
-            said = w.pair_look(code)
-            if said.error.is_empty() && use { word = w.pair_use(code, ask.name, agent, sender, mut said) }
+            said = w.pair_look(code, old)
+            if said.error.is_empty() && use { word = w.pair_use(code, ask.name, agent, sender, old, mut said) }
             if !said.error.is_empty() && !said.again { w.pair_failed(sender) }
         }
         // The browser has a new session now, so the one before is nobody's any more.
@@ -198,7 +198,7 @@ pub fn World.pair_failed(mut w: World, sender: str) {
 }
 
 /// What a code is for, or why it is worth nothing.
-priv fn World.pair_look(w: World, code: str) -> PairSaid needs { std.sys.Clock } {
+priv fn World.pair_look(w: World, code: str, old: str) -> PairSaid needs { std.sys.Clock } {
     let at = now()
     let .Some(p) = w.pairings.rows.get_cloned(sha256(code)) else { return pair_error("This code is not right. Compare it with the one that is shown, or ask for a new one.") }
     if p.used > 0 { return pair_error("This link was used already, and each one works once. Ask for a new one.") }
@@ -208,6 +208,12 @@ priv fn World.pair_look(w: World, code: str) -> PairSaid needs { std.sys.Clock }
     let .Some(u) = w.users.rows.get_cloned(p.user) else { return pair_error("The person who made this link is no longer here.") }
     if !u.owner && !w.setting().allowed.contains(u.email) { return pair_error("The person who made this link is no longer here.") }
     let who = if u.name.is_empty() { u.email.clone() } else { u.name.clone() }
+    if p.kind == "room" && p.email.is_empty() && w.room_offer(p) {
+        let user = w.room_identity(old)
+        let title = w.name_from(p.only)
+        return PairSaid { title: "Join $title", ask_name: user.is_empty(), facts: ["$who invited you to this room. You can read its history and send messages.", if user.is_empty() { "Choose a name for this browser. No workspace access is included." } else { "Join as ${w.name_from(user)}." }] }
+    }
+    if p.kind != "device" && p.kind != "invite" { return pair_error("This link cannot sign you in here.") }
     if p.kind == "invite" {
         let place = workspace_id(p.workspace)
         if !w.is_open(place) { return pair_error("The workspace of this invitation is gone. Ask for a new one.") }
@@ -227,10 +233,24 @@ priv fn World.pair_look(w: World, code: str) -> PairSaid needs { std.sys.Clock }
 }
 
 /// Uses a code that `pair_look` found good. Returns the cookie, or puts the reason into `said`.
-priv fn World.pair_use(mut w: World, code: str, name: str, agent: str, ip: str, mut said: PairSaid) -> str needs { Change } {
+priv fn World.pair_use(mut w: World, code: str, name: str, agent: str, ip: str, old: str, mut said: PairSaid) -> str needs { Change } {
     let .Some(p) = w.pairings.rows.get_cloned(sha256(code)) else { return "" }
     let at = now()
     let user = p.user.clone()
+    if p.kind == "room" {
+        user = w.room_identity(old)
+        let fresh = user.is_empty()
+        if fresh {
+            let called = short(one_line(name).trim(), 48)
+            if !w.room_name_free(p.only, called) { said = pair_error("Choose a name that nobody else in this room uses.", true); return "" }
+            user = new_id("us")
+            w.users.put(User { id: user.clone(), email: "$user.invited", name: called, since: at })
+        }
+        w.accept_room(p, user)
+        said.to = "/t/${p.only}"
+        if !fresh { return "" }
+        return w.open_session(NewSession { kind: "room", user, limited: true, agent: agent.clone(), ip: ip.clone() })
+    }
     if p.kind == "invite" {
         let called = short(one_line(name), 60)
         if called.trim().is_empty() {

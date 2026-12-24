@@ -41,6 +41,7 @@ pub fn World.side_rooms(w: World, mut h: http.HtmlBuf, workspace: str, v: SideVi
 pub fn World.draw_from(w: World, mut h: http.HtmlBuf, from: str) {
     kit.div(mut h, "from")
     if w.bots.has(from) { w.picture(mut h, .Bot(from.clone()), "bot-picture room-picture") }
+    if w.users.has(from) { w.room_face(mut h, from) }
     // A message of another thread says which one, and leads there.
     if w.threads.has(from) {
         kit.icon(mut h, "chat/blue")
@@ -52,7 +53,7 @@ pub fn World.draw_from(w: World, mut h: http.HtmlBuf, from: str) {
 priv fn World.room_names(w: World, room: str) -> str {
     let names: Vec<str> = []
     for id in w.room_bots(room) { names.push(w.name_from(id)) }
-    if names.is_empty() { "No bots" } else { std.text.join(names, ", ") }
+    if names.is_empty() { "People only" } else { std.text.join(names, ", ") }
 }
 
 pub fn World.rooms_page(w: World, q: Req) -> Page {
@@ -71,7 +72,7 @@ pub fn World.rooms_page(w: World, q: Req) -> Page {
         for t in rooms { list_row(mut h, "rooms.open", "/t/${t.id}", tone_of(t), word_of(t), t.title, short(w.room_names(t.id), 60)) }
         kit.end(mut h)
     }
-    if !any { kit.empty(mut h, "No rooms yet", "In a room you talk with several bots at once. Write @ and a name to ask one of them.") }
+    if !any { kit.empty(mut h, "No rooms yet", "Invite people and Gods to a shared chat. Type @ and a name to call someone.") }
     kit.end(mut h)
     kit.end(mut h)
     kit.dialog(mut h, "new-room", "New room")
@@ -79,8 +80,8 @@ pub fn World.rooms_page(w: World, q: Req) -> Page {
     for f in RoomForm.fields(RoomForm {}) { kit.input(mut h, "room-new", f) }
     let first = true
     for b in w.bots.rows.values() {
-        if b.archived || b.workspace != q.workspace { continue }
-        if first { kit.say(mut h, "label", "Bots") }
+        if b.archived || !w.room_can_add(q, b.workspace) { continue }
+        if first { kit.say(mut h, "label", "Gods") }
         first = false
         kit.div(mut h, "line")
         kit.open(mut h, "label", [("class", "field switch grow")])
@@ -103,7 +104,11 @@ pub fn World.rooms_act(mut w: World, q: Req) -> Reply needs { Change } {
         let form = try { RoomForm.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "room-new", message } }
         let bots: Vec<str> = []
         for f in q.sent { if f.0 == "bot" { bots.push(f.1.clone()) } }
-        return .Go("/t/${w.new_room(short(one_line(form.name), 80), bots, q.workspace)}")
+        let room = w.new_room(short(one_line(form.name), 80), bots, q.workspace)
+        for bot in bots {
+            if w.workspace_of_bot(bot) is .Some(ws) && ws != q.workspace && w.room_can_add(q, ws) { let _ = w.room_join(room, bot, q.user) }
+        }
+        return .Go("/t/$room")
     }
     let .Some(r) = w.rooms.rows.get_cloned(id) else { return .Missing }
     match q.at(2) {
@@ -111,7 +116,8 @@ pub fn World.rooms_act(mut w: World, q: Req) -> Reply needs { Change } {
         "on" => w.room_go_on(id)
         "add" => {
             if !r.group { return .Missing }
-            if q.field("bot").is_empty() { return .Say("Choose a bot first.") }
+            let .Some(ws) = w.workspace_of_bot(q.field("bot")) else { return .Say("Choose a God first.") }
+            if !w.room_can_add(q, ws) { return .Missing }
             if w.room_join(id, q.field("bot"), q.user) is .Err(why) { return .Say(why) }
         }
         "remove" => w.room_leave(id, q.at(3), q.user)
@@ -130,7 +136,7 @@ pub fn World.rooms_act(mut w: World, q: Req) -> Reply needs { Change } {
                 x.left = std.num.min(x.left, limit)
             })
         }
-        _ => return .Missing
+        _ => return w.room_people_act(q, r)
     }
     w.touch("roomset:$id")
     w.touch("room:$id")
@@ -164,7 +170,7 @@ pub fn World.draw_room(w: World, thread: str) -> http.SafeHtml {
             kit.close(mut h, "span")
         }
         if r.capped { kit.button(mut h, "room.on", "Let them go on", "play", .Plain, .Post("/rooms/$thread/on")) }
-        if busy { kit.button(mut h, "room.stop", if r.group { "Stop all" } else { "Stop bots" }, "stop", .Plain, .Post("/rooms/$thread/stop")) }
+        if busy { kit.button(mut h, "room.stop", if r.group { "Stop all" } else { "Stop Gods" }, "stop", .Plain, .Post("/rooms/$thread/stop")) }
     }
     kit.end(mut h)
     h.finish()
@@ -179,10 +185,27 @@ priv fn room_seat_look(state: ThreadState, s: Seat) -> (kit.Tone, str) {
 }
 
 /// The dialog with the bots of a room. It is outside of the head, so that nothing closes it while bots answer.
-pub fn World.room_dialog(w: World, mut h: http.HtmlBuf, thread: str) {
+priv fn World.room_can_add(w: World, q: Req, ws: str) -> bool {
+    ws == q.workspace || (w.session_enters(q.session, q.user, ws) && w.rank_in(q.user, ws) == .Some(Rank.Owner) && w.rank_in(q.user, q.workspace) == .Some(Rank.Owner))
+}
+
+pub fn World.room_dialog(w: World, mut h: http.HtmlBuf, thread: str, q: Req) needs { std.sys.Clock } {
     if !w.is_room(thread) { return }
-    kit.dialog(mut h, "room-set", "Bots in this room")
+    kit.dialog(mut h, "room-set", "People and Gods")
+    if w.rank_in(q.user, q.workspace) == .Some(Rank.Owner) && q.can("threads.write") { h.safe(w.room_manage(thread)) }
+    room_photo(mut h)
+    kit.say(mut h, "label", "Gods")
     h.safe(w.draw_room_set(thread))
+    let other: Vec<(str, str)> = [("", "Choose a God")]
+    for b in w.bots.rows.values() {
+        if !b.archived && b.workspace != q.workspace && w.room_can_add(q, b.workspace) { other.push((b.id.clone(), "${b.name} · ${w.workspace_name(b.workspace)}")) }
+    }
+    if other.len() > 1 {
+        room_form(mut h, "/rooms/$thread/add")
+        select(mut h, "room.other", "bot", "Other workspaces", other, "")
+        kit.button(mut h, "room.bring", "Add", "plus", .Plain, .Submit)
+        kit.close(mut h, "form")
+    }
     kit.end(mut h)
 }
 
@@ -199,20 +222,20 @@ priv fn World.draw_room_set(w: World, room: str) -> http.SafeHtml {
         kit.button(mut h, "room.remove", "Remove", "x", .Icon, .Post("/rooms/$room/remove/$id"))
         kit.end(mut h)
     }
-    kit.say(mut h, "muted small", "The host answers messages without a name. Without a host it is the bot that spoke last.")
-    let others: Vec<(str, str)> = [("", "Choose a bot")]
+    kit.say(mut h, "muted small", "The host answers messages without a name. Otherwise the last God to speak answers.")
+    let others: Vec<(str, str)> = [("", "Choose a God")]
     for id in w.bots_near(room, r.workspace) { if !here.contains(id) { others.push((id.clone(), w.name_from(id))) } }
     if others.len() > 1 {
         room_form(mut h, "/rooms/$room/add")
-        select(mut h, "room.bot", "bot", "Bot", others, "")
+        select(mut h, "room.bot", "bot", "God", others, "")
         kit.button(mut h, "room.add", "Add", "plus", .Plain, .Submit)
         kit.close(mut h, "form")
     }
     let limits: Vec<(str, str)> = []
     for n in ROOM_LIMITS { limits.push(("$n", if n == 1 { "Once" } else { "$n times" })) }
     room_form(mut h, "/rooms/$room/limit")
-    kit.elem(mut h, "span", [("class", "grow")], "Bots may answer each other until a person writes")
-    select(mut h, "room.limit", "limit", "How often bots may answer each other", limits, "${r.limit}")
+    kit.elem(mut h, "span", [("class", "grow")], "Replies between Gods")
+    select(mut h, "room.limit", "limit", "How often Gods may answer each other", limits, "${r.limit}")
     kit.button(mut h, "room.limit-save", "Save", "", .Plain, .Submit)
     kit.close(mut h, "form")
     kit.end(mut h)

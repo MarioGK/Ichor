@@ -160,8 +160,9 @@ pub fn World.post_quest(mut w: World, by: Caller, a: PostQuest) -> Result<str, s
             }
         }
         id = w.assign_quest(QuestPost {
-            bot: bot.clone(), leader: a.leader.trim(), project, asked_in: by.thread.id.clone(), requested_by_turn: by.turn.clone(), notes: keys.clone(),
             partner: a.partner.trim(), first_part: a.first_part.trim(), second_part: a.second_part.trim(),
+            bot: bot.clone(), leader: a.leader.trim(), project, asked_in: if by.thread.room.is_empty() { by.thread.id.clone() } else { w.main_thread(bot) },
+            room: by.thread.room.clone(), requested_by_turn: by.turn.clone(), notes: keys.clone(),
             requester: w.name_from(notes[0].from), words: words.clone(), result: a.goal.trim(), large: a.large,
             done_when: if a.done_when.trim().is_empty() { a.goal.trim() } else { a.done_when.trim() },
         })?

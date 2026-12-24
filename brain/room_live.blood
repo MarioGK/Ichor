@@ -1,0 +1,146 @@
+/// Presence lasts only while a visible page checks in. No draft content leaves the browser.
+namespace brain
+
+pub struct RoomVisit { pub room: str, pub user: str, pub until: u64, pub typing: u64 = 0 }
+
+pub fn World.forget_visit(mut w: World, room: str, user: str) {
+    let keys: Vec<str> = []
+    w.room_visits.for_each({ key, v => if v.room == room && v.user == user { keys.push(key.clone()) } })
+    for key in keys { let _ = w.room_visits.remove(key) }
+}
+
+pub fn World.expire_visits(mut w: World) needs { std.sys.Clock } {
+    let at = now()
+    for key in w.room_visits.keys() {
+        let .Some(v) = w.room_visits.get_cloned(key) else { continue }
+        if v.until <= at || !w.sessions.has(key) { let _ = w.room_visits.remove(key) }
+        else if v.typing > 0 && v.typing <= at { w.room_visits.insert(key.clone(), RoomVisit { typing: 0, ..v.clone() }) }
+        else { continue }
+        w.touch("here:${v.room}")
+    }
+}
+
+pub fn World.room_pulse(mut w: World, q: Req, id: str) -> Reply needs { std.sys.Clock } {
+    let old = w.room_visits.remove(q.session)
+    let at = now()
+    let writing = q.field("typing") == "yes"
+    let change = true
+    if old is .Some(v) {
+        if v.room != id { w.touch("here:${v.room}") }
+        else { change = writing != (v.typing > 0) }
+    }
+    if q.field("away") == "yes" { w.touch("here:$id"); return .Done }
+    w.room_visits.insert(q.session.clone(), RoomVisit { room: id.clone(), user: q.user.clone(), until: at + 15_000, typing: if writing { at + 4_000 } else { 0 } })
+    if change { w.touch("here:$id") }
+    // Only the recipient gets a banner, even for a mention while reading another joined room.
+    let latest: u64 = 0
+    let notice = ("", "", "")
+    w.activity.rows.for_each({ _, a =>
+        if a.kind == .Mention && a.recipient == q.user && a.at > latest && a.at + 600_000 > at && (a.thread == id || w.joined_rooms(q.user).contains(a.thread)) {
+            latest = a.at
+            notice = (a.id.clone(), a.title.clone(), a.url.clone())
+        }
+    })
+    let fields: Vec<str> = [notice.0, notice.1, notice.2]
+    .Data(std.json.encode(fields))
+}
+
+pub fn World.room_face(w: World, mut h: http.HtmlBuf, user: str) {
+    let picture = w.pref(.Person(user.clone()), "room.picture")
+    if !picture.is_empty() { kit.open(mut h, "img", [("class", "room-face"), ("src", picture), ("alt", "")]) }
+    else {
+        let name = w.name_from(user)
+        let end = name.floor_char_boundary(std.num.min(1, name.len()))
+        kit.elem(mut h, "span", [("class", "room-face"), ("aria-hidden", "true")], if end == 0 { "•" } else { std.text.upper(name[0..end].clone()) })
+    }
+}
+
+pub fn room_photo(mut h: http.HtmlBuf) {
+    kit.open(mut h, "label", [("class", "room-photo")])
+    kit.elem(mut h, "span", [], "Your picture")
+    kit.open(mut h, "input", [("type", "file"), ("accept", "image/png,image/jpeg,image/webp"), ("data-c", "room.picture")])
+    kit.close(mut h, "label")
+}
+
+pub fn World.room_here(w: World, id: str) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    let count = match w.rooms.find(id) { .Some(r) => r.people.len(), .None => 0 }
+    kit.open(mut h, "div", [("id", "room-here"), ("data-room", id.clone()), ("data-members", "$count"), ("class", "room-here"), ("aria-label", "People and Gods")])
+    for user in w.room_people(id) {
+        let online = false
+        let typing = false
+        w.room_visits.for_each({ _, v => if v.room == id && v.user == user { online = true; if v.typing > 0 { typing = true } } })
+        let name = w.name_from(user)
+        kit.open(mut h, "span", [("class", "room-person"), ("data-call", name.clone()), ("title", if online { "$name is here" } else { "$name is away" })])
+        w.room_face(mut h, user)
+        kit.dot(mut h, if online { .Good } else { .Idle }, if online { "Here" } else { "Away" })
+        kit.elem(mut h, "span", [("class", "room-name")], name)
+        if typing { kit.elem(mut h, "span", [("class", "room-writing")], "is typing…") }
+        kit.close(mut h, "span")
+    }
+    if w.rooms.find(id) is .Some(r) {
+        for s in r.seats {
+            if s.gone { continue }
+            let state = match w.threads.find(s.thread) { .Some(t) => t.state, .None => ThreadState.Idle }
+            let (tone, word) = room_seat_look(state, s)
+            let name = w.name_from(s.bot)
+            kit.open(mut h, "span", [("class", "room-person room-god"), ("data-call", name.clone())])
+            kit.dot(mut h, tone, word)
+            kit.elem(mut h, "span", [("class", "room-name")], name)
+            kit.elem(mut h, "span", [("class", "muted")], word)
+            kit.close(mut h, "span")
+        }
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+/// Never reuse the workspace turn renderer. In particular a God entry points to a
+/// private turn containing tool output. Only its public answer belongs in this feed.
+pub fn World.shared_messages(w: World, room: str) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "shared-messages"), ("role", "log"), ("aria-label", "Conversation")])
+    let ids = w.by_thread.get_cloned(room) ?? []
+    for key in ids {
+        let .Some(i) = w.items.find(key) else { continue }
+        if i.thread != room { continue }
+        if i.kind == .Notice && i.author == .Noe && i.tool == "quest-card" { w.quest_card(mut h, i); continue }
+        if i.kind != .Text || i.text.is_empty() || (i.author != .Person && i.author != .Bot) { continue }
+        kit.open(mut h, "article", [("id", "shared-${i.id}"), ("class", "shared-message")])
+        if i.author == .Person { w.room_face(mut h, i.from) } else { kit.icon(mut h, "bot/violet") }
+        kit.elem(mut h, "strong", [], w.name_from(i.from))
+        kit.elem(mut h, "time", [("data-at", "${i.at}")], "")
+        kit.elem(mut h, "p", [], i.text.clone())
+        kit.close(mut h, "article")
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+pub fn World.shared_chat(w: World, t: Thread, q: Req) -> Page {
+    let h = http.HtmlBuf.new()
+    let id = t.id.clone()
+    kit.div(mut h, "shared-head")
+    kit.icon(mut h, "chat/pink")
+    kit.elem(mut h, "h1", [("class", "grow")], t.title.clone())
+    kit.button(mut h, "room.profile", w.name_from(q.user), "users", .Plain, .Show("room-profile"))
+    kit.end(mut h)
+    h.safe(w.room_here(id))
+    kit.open(mut h, "div", [("class", "scroll shared-scroll")])
+    h.safe(w.shared_messages(id))
+    kit.end(mut h)
+    kit.open(mut h, "form", [("id", "shared-compose"), ("class", "shared-compose")])
+    kit.elem(mut h, "div", [("class", "room-picks"), ("aria-label", "Mention someone")], "")
+    kit.open(mut h, "textarea", [("name", "text"), ("rows", "2"), ("maxlength", "16000"), ("data-c", "room.text"), ("aria-label", "Message"), ("placeholder", "Message the room or @mention someone")])
+    kit.close(mut h, "textarea")
+    kit.button(mut h, "room.send", "Send", "send", .Main, .Submit)
+    kit.close(mut h, "form")
+    kit.dialog(mut h, "room-profile", w.name_from(q.user))
+    room_photo(mut h)
+    for other in w.joined_rooms(q.user) {
+        if other != id { kit.elem(mut h, "a", [("href", "/t/$other"), ("data-c", "room.switch"), ("class", "link")], w.name_from(other)) }
+    }
+    kit.button(mut h, "room.logout", "Sign out", "out", .Plain, .Post("/auth/logout"))
+    kit.end(mut h)
+    Page { title: t.title.clone(), main: h.finish(), on: ["here:$id", "gather:$id"] }
+}

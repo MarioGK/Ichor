@@ -118,11 +118,15 @@ pub fn World.enter(mut w: World, config: Config, person: Person, agent: str, ip:
     let email = email_key(person.email)
     let owner = is_owner(config.owner, email)
     let known = w.setting().allowed.contains(email)
-    if !owner && !known { return .Err("${person.email} is not on the list of this Noe. Ask the owner to add it.") }
     if !person.email_verified { return .Err("Confirm the email address of your TerraScale account first, then sign in again.") }
+    for p in w.open_pairings("room", "") {
+        if p.email == email && !email.is_empty() && w.room_offer(p) { w.accept_room(p, person.sub) }
+    }
+    if !owner && !known && w.joined_rooms(person.sub).is_empty() { return .Err("${person.email} is not on the list of this Noe. Ask the owner to add it.") }
     let old = w.users.rows.get_cloned(person.sub)
     let since = match old { .Some(u) => u.since, .None => now() }
     w.users.put(User { id: person.sub.clone(), email, name: person.name.clone(), owner, since })
+    if !owner && !known { return .Ok(w.open_session(NewSession { kind: "room", user: person.sub.clone(), limited: true, agent: agent.clone(), ip: ip.clone(), proved: true })) }
     let at = now()
     let over: Vec<str> = []
     w.sessions.rows.for_each({ id, s => if s.until < at { over.push(id.clone()) } })
@@ -140,6 +144,7 @@ pub fn World.person_of(w: World, session: str) -> Option<str> needs { std.sys.Cl
     // Nobody has let this new browser in yet.
     if w.approval_of(session).is_some() { return .None }
     let u = w.users.rows.get_cloned(s.user)?
+    if s.kind == "room" { return if w.joined_rooms(s.user).is_empty() { .None } else { .Some(s.user) } }
     if !u.owner && !w.setting().allowed.contains(u.email) { return .None }
     .Some(s.user)
 }

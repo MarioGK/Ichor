@@ -28,6 +28,11 @@ pub struct ShowPage {
 
 /// The tools for this caller.
 pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock } {
+    if w.shared_seat(by.thread) {
+        let .Some(s) = w.seat_of(by.thread.room, by.thread.bot) else { return [] }
+        if s.gone || s.thread != by.thread.id { return [] }
+        return [ReadRoom.entry(), StartMission.entry()]
+    }
     if is_tidy(by.thread) { return w.allowed_tools(by, [ReadBoard.entry(), EditBoard.entry()]) }
     if !by.thread.room.is_empty() && w.is_room(by.thread.room) && is_at_home(by.thread) {
         let room = w.room_tools(by)
@@ -166,6 +171,7 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
     let .Some(by) = w.caller(token) else { return http.Response.status(401) }
     let .Some(turn) = w.turns.rows.get_cloned(by.turn) else { return http.Response.status(401) }
     let rights = w.turn_rights(turn, by.thread)
+    if w.shared_seat(by.thread) && !among(["tools", "call", "tool"], what) { return http.Response.status(403) }
     if !rights.contains("threads.write") || !rights.contains("threads.read") { return http.Response.status(403) }
     if what == "publish-check" { return w.check_publication(turn, by.thread, req) }
     if what == "eager" { return w.mcp_startup(by) }

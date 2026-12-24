@@ -92,12 +92,18 @@ priv fn World.offer_bots(w: World, who: Asking, term: str) -> OfferGroup {
         if t.agent.is_empty() { own = t.bot.clone() }
     }
     if w.is_room(id) { if "all".starts_with(term) { found.push((8, Offered { control: "composer.mention", sign: "users/pink", name: "all", about: "Everybody in the room", text: "@all " })) } }
+    if w.is_room(id) {
+        for user in w.room_people(id) {
+            let name = w.name_from(user)
+            if plain_text(name).starts_with(term) { found.push((8, Offered { control: "composer.mention", sign: "users/pink", name: name.clone(), about: "Person in this room", text: "@$name " })) }
+        }
+    }
     for b in w.bots_near(id, who.workspace) {
         if b == own { continue }
         let .Some(x) = w.bots.find(b) else { continue }
         if plain_text(x.name).starts_with(term) { found.push((8, Offered { control: "composer.mention", sign: "god/ichor", name: x.name.clone(), about: short(one_line(x.purpose), 80), text: "@${x.name} " })) }
     }
-    OfferGroup { name: "Gods", list: best_offers(move found, FOUND_EACH) }
+    OfferGroup { name: if w.is_room(id) { "People and Gods" } else { "Gods" }, list: best_offers(move found, FOUND_EACH) }
 }
 
 /// The names of all files in the folder of a thread, or a note when they are not here yet. Whoever gets the note asks again.

@@ -180,7 +180,7 @@ pub const LAST_WORKSPACE: str = "workspace.last"
 /// is kept, so nobody can read it again.
 pub fn World.open_session(mut w: World, n: NewSession) -> str needs { Change } {
     let at = now()
-    let word = if n.kind.is_empty() || n.kind == "guest" { random_hex(32) } else { "noe_${random_hex(32)}" }
+    let word = if n.kind.is_empty() || n.kind == "guest" || n.kind == "room" { random_hex(32) } else { "noe_${random_hex(32)}" }
     let until = at + n.days * 86_400_000
     if n.ends > 0 { until = std.num.min(until, n.ends) }
     w.sessions.put(Session {
@@ -197,7 +197,7 @@ pub fn World.session_with(w: World, word: str, token: bool) -> Option<str> needs
     if word.is_empty() { return .None }
     let id = sha256(word)
     let s = w.sessions.find(id)?
-    let browser = s.kind.is_empty() || s.kind == "guest"
+    let browser = s.kind.is_empty() || s.kind == "guest" || s.kind == "room"
     if browser == token { return .None }
     let _ = w.person_of(id)?
     .Some(id)
@@ -241,6 +241,7 @@ pub fn World.touch_sessions(mut w: World, user: str) {
 pub fn World.rights_in(w: World, session: str, workspace: str) -> Vec<str> needs { std.sys.Clock } {
     let .Some(user) = w.person_of(session) else { return [] }
     let .Some(s) = w.sessions.rows.get_cloned(session) else { return [] }
+    if s.kind == "room" { return [] }
     if !s.within.is_empty() && !s.within.contains(workspace_key(workspace)) { return [] }
     let .Some(rank) = w.rank_in(user, workspace) else { return [] }
     let out = rank.rights()
@@ -256,7 +257,7 @@ pub fn World.rights_in(w: World, session: str, workspace: str) -> Vec<str> needs
 /// Whether a session gets into a workspace at all.
 pub fn World.session_enters(w: World, session: str, user: str, workspace: str) -> bool {
     if !w.may_enter(user, workspace) { return false }
-    match w.sessions.find(session) { .Some(s) => s.within.is_empty() || s.within.contains(workspace_key(workspace)), .None => false }
+    match w.sessions.find(session) { .Some(s) => s.kind != "room" && (s.within.is_empty() || s.within.contains(workspace_key(workspace))), .None => false }
 }
 
 pub fn Req.can(q: Req, right: str) -> bool { right == OWN || q.rights.contains(right) }
@@ -656,6 +657,11 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /t/*/side/close|delete/*", "threads.write", "Changed a side chat")
         rule("POST /threads/archive|custom|delete|forget|group|grouping|move|open|pin|place|read|settle|snooze|tag|tags|unarchive|undo|ungroup|unpin|unread|wake", "threads.write", "Changed several threads")
         rule("POST /rooms/new", "threads.write", "Made a room")
+        rule("POST /rooms/*/invite|portrait", "threads.write", "Changed room membership or picture")
+        rule("POST /rooms/*/exclude|cancel/*", "threads.write", "Withdrew room access")
+        rule("POST /rooms/*/message", "threads.write", "Wrote in a room")
+        rule("POST /rooms/*/pulse", "threads.read")
+        rule("POST /rooms/*/members", "threads.read")
         rule("POST /rooms/*/stop|on|add|limit", "threads.write", "Changed a room")
         rule("POST /rooms/*/remove|host/*", "threads.write", "Changed a room")
         rule("POST /m", "threads.write", "Started a Quest")
@@ -953,6 +959,9 @@ pub fn World.refusal(w: World, q: Req, post: bool) -> Option<str> needs { std.sy
     // These belong to the session itself. heard_by checks each requested topic separately.
     if q.path == ["auth", "logout"] || q.path == ["live"] { return .None }
     if s.kind == "guest" { return w.guest_refusal(s, q.path, post) }
+    if (q.at(0) == "t" || q.at(0) == "rooms") && w.shared_room_request(s, q.path, post) { return .None }
+    if s.kind == "room" { return .Some("This invitation only opens the rooms you joined.") }
+    if q.at(0) == "rooms" && among(["invite", "exclude", "cancel"], q.at(2)) && w.rank_in(q.user, q.workspace) != .Some(Rank.Owner) { return .Some("Only the workspace owner can invite or remove people.") }
     if !w.session_enters(q.session, q.user, q.workspace) { return .Some("This device cannot enter that workspace.") }
     if !s.only.is_empty() && w.thread_at(q.path) != s.only { return .Some("This link shows one conversation only.") }
     if (q.at(0) == "port" && w.policy.denies("previewTunnel")) || (q.at(0) == "actions" && w.policy.denies("layoutCommands")) || (post && q.at(0) == "fleet" && q.at(1) == "add" && w.policy.denies("linkedEnvironments")) { return .Some("${w.policy.organization} has turned this feature off.") }
@@ -1012,6 +1021,12 @@ pub fn World.heard_by(w: World, session: str, topics: Vec<str>) -> Vec<str> need
     if s.kind == "link" || s.kind == "maintenance" { return [] }
     let out: Vec<str> = []
     for t in topics {
+        if t.starts_with("gather:") || t.starts_with("here:") {
+            let room = split_part(t).1
+            if w.invited_in(s, room) || (t.starts_with("here:") && s.only.is_empty() && w.rooms.find(room) is .Some(r) && r.group && w.rights_in(session, r.workspace).contains("threads.read")) { out.push(t.clone()) }
+            continue
+        }
+        if s.kind == "room" { continue }
         if s.kind == "guest" {
             if w.guest_topic_allowed(s, t) { out.push(t.clone()) }
             continue
