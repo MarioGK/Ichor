@@ -213,7 +213,8 @@ priv fn World.tool_plan(mut w: World, m: Mission, thread: str, a: PlanMission) -
         for n in a.tasks[i].after { after.push(ids[(std.num.parse_u64(n.trim()) ?? 1) - 1].clone()) }
         let _ = w.tasks.edit(ids[i], { mut t => t.after = after.clone() })
     }
-    let title = if shared { "" } else { short(a.title.trim(), 80) }
+    // A planner's working label must never replace the public title the God supplied.
+    let title = if !m.asked_in.is_empty() { "" } else { short(a.title.trim(), 80) }
     let ready = w.shared_plan_ready(m)
     let _ = w.missions.edit(m.id, { mut x =>
         if !second && !a.judge.trim().is_empty() { x.checker = a.judge.trim() }

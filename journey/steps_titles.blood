@@ -1,0 +1,49 @@
+/// A room and its workspace share the title. Only the private Quest details carry the brief.
+namespace journey
+
+pub fn title_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.enter(w)?
+    b.patience_ms = 180_000
+    b.step("A room request keeps the Leader's folder out of both cards and the room panel")?
+    let model = flow_model(mut b,w,true)?
+    workspace_model(mut b,w,model)?
+    b.open("${w.origin}/b?new=1")?
+    b.fill("bot-new.name","Keeper")?
+    b.fill("bot-new.purpose","Plan harbor projects using scratch worktrees.")?
+    b.click_for("bot-new.save",.Page("/t/"))?
+    let home = b.where()?
+    queue_quiet(mut b)?
+    b.open("${w.origin}/rooms?new=1")?
+    b.fill("room-new.name","Harbor office")?
+    b.pick("room-new.bot","Keeper",.Any)?
+    b.click_for("room-new.save",.Page("/t/th_"))?
+    let folder = "${w.folder}/harbor-records"
+    b.fill("composer.text","@Keeper Plan the large and expensive move of the harbor records. Keep the working directory $folder in the Leader's brief. Do not access it. Show the plan and wait for my go.")?
+    b.click_for("composer.send",.Sends("/say"))?
+    b.see("Waiting for go","article.quest-card")?
+    let title = b.read("document.querySelector('article.quest-card strong').innerText")?
+    if b.read("String(Array.from(document.querySelector('article.quest-card strong').innerText).length <= 60)")? != "true" || !std.text.lower(title).contains("harbor") { fail Fault.Wrong("Expected a short title naming the harbor result: $title") }
+    for card in ["article.quest-card", ".room-quest", "a.quest-card"] {
+        if card == "a.quest-card" { b.open(home)? }
+        b.see(title,"$card strong")?
+        b.gone("/tmp/",card)?
+        b.gone(folder,card)?
+        b.gone("working directory",card)?
+        if card == ".room-quest" { b.look("room-title")? }
+    }
+    b.say("Room, panel and workspace title: $title")
+    b.click_for("quest.open",.Page("/m/mi_"))?
+    b.click_for("quest.original",.Any)?
+    b.see(folder,"#mission-head .quest-request[open] p")?
+    b.step("The server rejects paths and overlong titles without renaming the Quest")?
+    b.click_for("mission.menu", .Text("Give up"))?
+    b.click_for("mission.open-edit", .Text("Edit quest"))?
+    for bad in ["Move /tmp/harbor", "Move C:\\harbor", "Plan the move of all the records from the harbor office to the archive by next month"] {
+        b.fill("mission.edit.title",bad)?
+        b.click_for("mission.edit.save",.Text(if bad.len() > 60 { "at most 60 characters" } else { "without paths" }))?
+    }
+    b.click_for("edit-mission.close",.Gone("Edit quest"))?
+    b.open(home)?
+    b.see(title,"a.quest-card strong")?
+    b.proves("noe.quest.title")
+}

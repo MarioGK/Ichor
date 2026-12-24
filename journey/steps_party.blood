@@ -28,7 +28,7 @@ pub fn party_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let words = "One small Quest: deliver a compass in a scratch worktree. Use three Party roles. Builder writes heading.txt with NORTH. Writer writes guide.txt with Read heading.txt. Tester runs grep -Fx NORTH heading.txt after the Builder and records its output in test.txt. Verify all three files with cat. Start now."
     b.fill("composer.text",words)?
     b.click_for("composer.send",.Sends("/say"))?
-    b.see("heading.txt", ".quest-card")?
+    b.wait_for("the compass Quest has a title", "document.querySelector('.quest-card strong')?.innerText.trim()")?
     b.wait_for("three completed Party tasks", "document.querySelector('.quest-card')?.innerText.match(/[34] of [34] done/)")?
     let m = guild_post(w,words)?
     let turns: Vec<brain.Turn> = []

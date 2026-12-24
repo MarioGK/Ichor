@@ -77,6 +77,7 @@ priv fn build_world(mut b: Browser, mut w: World) needs { Drive, http.HostLookup
     b.step("The brain")?
     w.start_brain()?
     b.step("The agents")?
-    w.restrict_models = b.name == "party" || b.name == "god" || b.name == "limits" || b.name == "quests" || b.name == "guild" || b.name == "missions" || b.name == "flows" || b.name == "board" || b.name == "tavern"
-    w.start_agents(b.name == "party" || b.name == "god" || b.name == "tavern" || b.name == "quests" || b.name == "guild" || b.name == "board" || b.name == "mcp" || b.name == "projectx" || b.name == "connections" || b.name == "events" || b.name == "care", b.name == "modelx" || b.name == "usagex")?
+    let quest = b.name == "party" || b.name == "titles" || b.name == "quests" || b.name == "guild" || b.name == "board" || b.name == "tavern"
+    w.restrict_models = quest || b.name == "god" || b.name == "limits" || b.name == "missions" || b.name == "flows" || b.name == "events"
+    w.start_agents(quest || b.name == "god" || b.name == "mcp" || b.name == "projectx" || b.name == "connections" || b.name == "events" || b.name == "care", b.name == "modelx" || b.name == "usagex")?
 }

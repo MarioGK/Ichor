@@ -17,7 +17,7 @@ pub fn guild_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let words = "Create beacon.txt containing NORTH in a scratch worktree and verify it with cat. One small task, start now."
     b.fill("composer.text", words)?
     b.click_for("composer.send", .Sends("/say"))?
-    b.see("beacon.txt", ".quest-card")?
+    b.wait_for("the first Quest has a title", "document.querySelector('.quest-card strong')?.innerText.trim()")?
     let m = guild_post(w, words)?
     let (planning,first) = guild_starts(w,m)?
     b.say("$model · ${m.id} posted ${m.created}; Leader started after ${planning - m.created} ms; first Party work after ${first - m.created} ms.")
@@ -72,7 +72,7 @@ priv fn guild_claim(mut b: Browser, w: World, m: brain.Mission) needs { Drive } 
     let direct = "Assign this Quest directly to a new Leader named Maris. Use create_agent if needed and post_quest with leader Maris. In its own scratch worktree create jetty.txt containing SOUTH and verify with cat."
     b.fill("composer.text",direct)?
     b.click_for("composer.send", .Sends("/say"))?
-    b.wait_for("Maris has an assigned Quest", "[...document.querySelectorAll('.quest-card')].some(e=>e.querySelector('.quest-leader')?.innerText.includes('Maris') && e.innerText.includes('jetty.txt'))")?
+    b.wait_for("Maris has an assigned Quest", "[...document.querySelectorAll('.quest-card')].some(e=>e.querySelector('.quest-leader')?.innerText.includes('Maris'))")?
     let named = guild_post(w,direct)?
     if named.assignment != "assigned" || named.leader == m.leader || !guild_events(w,named.id)?.any({ e => e.kind == "assigned" && e.by == named.leader && e.text.contains("Maris") }) { fail Fault.Wrong("The named Leader did not get the assignment") }
     b.proves("noe.quest.assign")
@@ -120,8 +120,8 @@ priv fn guild_join(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let words = "Post exactly ONE shared Quest for two Leaders with partner auto. Set first_part to create east.txt containing EAST and verify with cat. Set second_part to create west.txt containing WEST and verify with cat. Use scratch worktrees. Deliver both together and check both files with cat."
     b.fill("composer.text",words)?
     b.click_for("composer.send", .Sends("/say"))?
-    b.wait_for("both Leaders and their completed work on the same card", "[...document.querySelectorAll('.quest-card')].some(e=>e.querySelectorAll('.quest-leader').length===2 && e.innerText.includes('east.txt') && e.innerText.includes('west.txt') && e.querySelector('.quest-proof'))")?
-    let m = guild_post(w,words)?
+    b.wait_for("both Leaders and their completed work on the same card", "[...document.querySelectorAll('.quest-card')].some(e=>e.querySelectorAll('.quest-leader').length===2 && e.querySelector('.quest-proof'))")?
+    let m = guild_post(w,words,true)?
     if m.partner.is_empty() || m.partner == m.leader || m.partner_thread.is_empty() || m.partner_thread == m.thread || m.state != .Done || m.reviewed != m.whole || m.whole.is_empty() { fail Fault.Wrong("The two Leaders did not share one reviewed delivery.") }
     let events = guild_events(w,m.id)?
     if events.filter({ e => e.kind == "joined" && e.by == m.partner }).len() != 1 || events.filter({ e => e.kind == "review" }).len() != 1 { fail Fault.Wrong("Expected one join and one accepted report.") }
@@ -153,12 +153,12 @@ priv fn guild_events(w: World, quest: str) -> Vec<brain.TaskEvent> needs { Drive
     events
 }
 
-pub fn guild_post(w: World, words: str) -> brain.Mission needs { Drive } fails { Fault } {
+pub fn guild_post(w: World, words: str, delivered: bool = false) -> brain.Mission needs { Drive } fails { Fault } {
     let until = ticks() + 15_000
     loop {
         for raw in w.documents("missions")? {
             let m = std.json.decode<brain.Mission>(raw) ?? continue
-            if m.original == words && !m.thread.is_empty() { return m }
+            if m.original == words && !m.thread.is_empty() && (!delivered || m.state == .Done) { return m }
         }
         if ticks() >= until { fail Fault.Wrong("No claimed Quest retained the original request: $words") }
         nap(250)

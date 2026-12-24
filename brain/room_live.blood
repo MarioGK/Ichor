@@ -101,7 +101,7 @@ pub fn World.room_here(w: World, id: str) -> http.SafeHtml {
             if m.room != id || m.state == .Done || m.state == .Dropped { continue }
             any = true
             kit.div(mut h, "room-quest")
-            kit.elem(mut h, "strong", [], short(m.goal, 140))
+            kit.elem(mut h, "strong", [], m.card_title())
             kit.elem(mut h, "small", [], "${w.name_from(m.bot)} · ${w.mission_state(m, tally(w.tasks_of(m.id))).1}")
             kit.end(mut h)
         }

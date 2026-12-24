@@ -752,10 +752,11 @@ pub fn World.mission_act(mut w: World, q: Req) -> Reply needs { Change } {
         "stop" => w.give_up_mission(m, q.user)
         "edit" => {
             let form = try { EditMission.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "mission.edit", message } }
+            if check_quest_title(form.title) is .Err(why) { return .Wrong { form: "mission.edit", message: why.clone() } }
             // Only the outcome is part of the plan, so a new title alone is no revision.
             if form.outcome != m.outcome && m.state != .Planning { w.revise(id, "", q.user, "Changed the outcome.") }
             let _ = w.missions.edit(id, { mut x =>
-                x.title = form.title.clone()
+                x.title = form.title.trim()
                 x.outcome = form.outcome.clone()
             })
             w.touch_mission(id)

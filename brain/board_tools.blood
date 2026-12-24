@@ -19,6 +19,7 @@ pub struct EditBoard {
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "post_quest", about: "Give a Leader one Quest from note/task IDs, or send changes to a running Quest. Owner words go automatically.")
 pub struct PostQuest {
+    @kit.Args(about: "Public title: name the result in at most 60 characters. Keep requested names. No paths, IDs or limits. Example: Plan the move of the harbor records.", required: true) pub title: str = "",
     @kit.Args(about: "Choose a provider/model for orchestration from Which model for what. Applies to both Leaders.") pub leader_model: str = "",
     @kit.Args(about: "Leave empty to post open for free Leaders. To assign directly give the Leader’s name or ID, or auto for the God’s choice.") pub leader: str = "",
     @kit.Args(about: "For one Quest needing two Leaders: the other Leader’s name, ID or auto. Give both separate parts.") pub partner: str = "",
@@ -27,7 +28,7 @@ pub struct PostQuest {
     @kit.Args(required: true) pub ids: Vec<str> = [],
     @kit.Args(about: "Observable acceptance criteria for the Judge") pub done_when: str = "",
     @kit.Args(about: "True for large, expensive, risky or ambiguous work. Show the plan and wait for the owner's go.") pub large: bool = false,
-    @kit.Args(required: true, about: "Short result and how to verify it") pub goal: str = "",
+    @kit.Args(required: true, about: "Leader's brief: result, context, working folders, IDs, limits and how to verify it") pub goal: str = "",
     @kit.Args(about: "Existing Quest ID for a change") pub quest: str = "",
     @kit.Args(about: "Another distinct wish from an already posted note") pub split: bool = false,
     pub project: str = "",
@@ -161,6 +162,7 @@ pub fn World.post_quest(mut w: World, by: Caller, a: PostQuest) -> Result<str, s
             }
         }
         id = w.assign_quest(QuestPost {
+            title: a.title.trim(),
             leader_model: a.leader_model.trim(),
             partner: a.partner.trim(), first_part: a.first_part.trim(), second_part: a.second_part.trim(),
             bot: bot.clone(), leader: a.leader.trim(), project, asked_in: if by.thread.room.is_empty() { by.thread.id.clone() } else { w.main_thread(bot) },

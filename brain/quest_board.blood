@@ -2,6 +2,34 @@
 /// Only the winner gets a turn. A restart can pick up any unclaimed notices on the next tick.
 namespace brain
 
+/// The public result and the instructions the Leader needs to do the work are separate.
+pub fn check_quest_title(title: str) -> Result<(),str> {
+    let word = title.trim()
+    let n: u64 = 0
+    for c in word.chars() {
+        n += 1
+        if n > 60 || c < 32 { return .Err("Rewrite the title as one line of at most 60 characters. Name the result.") }
+    }
+    if word.is_empty() { return .Err("Give the Quest a short title that names the result.") }
+    if private_quest_text(word) { return .Err("Rewrite the title without paths, IDs or limits. Put those in goal.") }
+    .Ok(())
+}
+
+pub fn private_quest_text(text: str) -> bool {
+    if text.contains("/") || text.contains("\\") { return true }
+    let lower = std.text.lower(text)
+    for marker in ["working directory", "worktree", "scratch folder", "token limit", "token budget", "mi_0", "th_0", "ta_0", "ag_0", "bo_0", "pr_0", "it_0"] {
+        if lower.contains(marker) { return true }
+    }
+    false
+}
+
+/// Old notices may have been named by copying the start of a private brief.
+pub fn Mission.card_title(m: Mission) -> str {
+    if check_quest_title(m.title).is_ok() { return m.title.trim() }
+    "Quest"
+}
+
 priv fn open_to(w: World, bot: str, name: str) -> Result<str, str> {
     if name.is_empty() || name == "open" || name == "auto" { return .Ok("") }
     let .Some(a) = w.agent_named(bot, name) else { return .Err("Unknown Leader. Use list_agents or leave the Quest open.") }
@@ -20,16 +48,16 @@ pub fn World.post_notice(mut w: World, p: QuestPost, home: Thread) -> Result<str
     let open = wanted.is_empty() && p.leader.trim() != "auto"
     w.missions.put(Mission {
         id: id.clone(), bot: p.bot.clone(), workspace: home.workspace.clone(), project: p.project.clone(), thread: "", assignment: "open",
-        title: short_title(p.result), goal: p.result.trim(), original: p.words.clone(), done_when: p.done_when.trim(),
+        title: p.title.trim(), goal: p.result.trim(), original: p.words.clone(), done_when: p.done_when.trim(),
         partner, first_part: p.first_part.trim(), second_part: p.second_part.trim(), leader_model: p.leader_model.clone(),
         notes: p.notes.clone(), asked_in: home.id.clone(), requested_by_turn: p.requested_by_turn.clone(), large: p.large,
         room: p.room.clone(), requester: p.requester.clone(), checker: p.checker.clone(), created: at, progress: at,
     })
     for chat in [home.id.clone(), p.room.clone()] {
-        if w.threads.has(chat) { w.add_item(Item { id: new_id("it"), thread: chat.clone(), turn: "quest-$id", n: w.next_n(chat), author: .Noe, kind: .Notice, tool: "quest-card", from: id.clone(), text: p.result.clone(), at }) }
+        if w.threads.has(chat) { w.add_item(Item { id: new_id("it"), thread: chat.clone(), turn: "quest-$id", n: w.next_n(chat), author: .Noe, kind: .Notice, tool: "quest-card", from: id.clone(), text: p.title.trim(), at }) }
     }
     w.note(id, "", "posted", p.bot, if open { "Posted for all free Leaders." } else { "Posted for direct assignment." })
-    w.mission_milestone(id, "mission.started", "started", p.result)
+    w.mission_milestone(id, "mission.started", "started", p.title)
     w.milestone_mission(id, "workflow.run_started", [])
     if !open { w.assign_notice(id, p.leader.trim())? }
     else {

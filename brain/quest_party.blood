@@ -10,6 +10,7 @@ pub fn World.quest_read_only(w: World, t: Thread) -> bool {
 /// The board supplies the original messages, never a model's paraphrase of them.
 @derive(std.Json)
 pub struct QuestPost {
+    pub title: str,
     pub leader_model: str = "",
     pub bot: str,
     pub leader: str = "",
@@ -56,6 +57,7 @@ pub struct QuestState {
 pub fn World.assign_quest(mut w: World, p: QuestPost) -> Result<str, str> needs { Change } {
     let .Some(b) = w.bots.rows.get_cloned(p.bot) else { return .Err("Unknown God.") }
     if b.archived || !w.is_open(b.workspace) { return .Err("This workspace is closed.") }
+    check_quest_title(p.title)?
     if p.words.trim().is_empty() || p.result.trim().is_empty() || p.done_when.trim().is_empty() { return .Err("Include the original words, result and acceptance test.") }
     if !p.project.is_empty() {
         let .Some(project) = w.projects.find(p.project) else { return .Err("Unknown project.") }
@@ -134,7 +136,7 @@ pub fn World.quest_state(w: World, id: str) -> Option<QuestState> {
         .Planning => if m.assignment == "open" { "posted" } else { "forming" }
         .Running => "running"
     }
-    let x = QuestState { id: id.clone(), bot: m.bot.clone(), workspace: m.workspace.clone(), title: m.title.clone(), state,
+    let x = QuestState { id: id.clone(), bot: m.bot.clone(), workspace: m.workspace.clone(), title: m.card_title(), state,
         assignment: m.assignment.clone(), claimed_at: m.claimed_at, first_part: m.first_part.clone(), second_part: m.second_part.clone(),
         words: m.original.clone(), result: m.goal.clone(), done_when: m.done_when.clone(), requester: m.requester.clone(), notes: m.notes.clone(),
         leader: w.party_member(PartyMember {
