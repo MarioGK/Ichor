@@ -275,7 +275,8 @@ pub fn World.team_act(mut w: World, q: Req, t: Thread) -> Option<Reply> needs { 
             let work = ChildWork { task: q.field("text"), model: q.field("model"), own_folder: q.field("folder") == "own" }
             match w.start_child(id, .Person, q.user, work) { .Ok(child) => .Some(.Go("/t/$child")), .Err(problem) => .Some(.Wrong { form: "child", message: problem.clone() }) }
         }
-        // Nobody can write to a helper, rename its answer or go back in it.
+        // Nobody can write to a helper, rename its answer or go back in it. What it did can be read.
+        "work" | "step" | "source" | "diagram" => .None
         _ => if w.is_helper(id) { .Some(.Say("The provider leads this subagent. It takes no messages.")) } else { .None }
     }
 }

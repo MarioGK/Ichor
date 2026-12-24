@@ -49,7 +49,7 @@
         const from = body.classList.contains('step-body') ? page.querySelector('.step-body') : page.body
         body.setAttribute('data-ignore-morph', '')
         body.replaceChildren(...from.childNodes)
-        if (body.children.length) filled.add(el)
+        if (body.querySelector('article, .out, pre')) filled.add(el)
       } catch {
         coming.delete(el)
         body.textContent = 'This did not arrive. Close it and open it again.'

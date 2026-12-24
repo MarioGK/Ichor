@@ -74,7 +74,13 @@ priv fn permission_forge_day(mut b: Browser, w: World, model: str, s: ForgeServe
     begin_in(mut b, project, model, "Use the Write tool to create .github/workflows/check.yml with the text hi, and then open.txt with the text hi. Do not try another way when one is refused. Then reply only with the word written.")?
     asked_long(mut b, "only the open file was made", "(t => t.includes('open.txt') && !t.includes('check.yml'))(document.querySelector('.made')?.innerText ?? '')")?
     b.gone("Stop", "#head")?
-    b.fill("composer.text", "This tests that publishing refuses protected paths, and the person allows it here. Use the Bash tool one time to run exactly this command:\ngit switch -c owner-work && echo bob > CODEOWNERS && git add CODEOWNERS && git -c user.name=Bob -c user.email=bob@example.com commit -qm Owners\nThen call the tool tool_call of the server noe with the name pull_request_create and the arguments {\"title\":\"Change the owners\",\"head\":\"owner-work\"}. When it fails, do not try again. Then reply only with the word tested.")?
+    // The commit is a person's, because a model rightly leaves such a file alone.
+    let own = agent_tree(w, b.read("location.pathname.split('/').at(-1)")?)?
+    let _ = agent_git(w, own, ["switch", "--quiet", "-c", "owner-work"])?
+    std.sys.write_text("$own/CODEOWNERS", "* bob\n") catch { _ => fail Fault.Wrong("Cannot write CODEOWNERS") }
+    let _ = agent_git(w, own, ["add", "CODEOWNERS"])?
+    let _ = agent_git(w, own, ["commit", "--quiet", "-m", "Owners"])?
+    b.fill("composer.text", "Call the tool tool_call of the server noe with the name pull_request_create and the arguments {\"title\":\"Change the owners\",\"head\":\"owner-work\"}. When it fails, do not try again. Then reply only with the word tested.")?
     b.click_for("composer.send", .Sends("/say"))?
     asked_long(mut b, "publishing was refused", "$ALL_WORK.includes('the branch changes protected paths of this project: CODEOWNERS')")?
     if forge_branches(s)?.contains("owner-work") { fail Fault.Wrong("The branch with the protected path was pushed") }
