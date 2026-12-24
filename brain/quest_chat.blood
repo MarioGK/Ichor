@@ -38,6 +38,11 @@ pub fn World.steer_quest(mut w: World, by: Caller, a: SteerQuest) -> Result<str,
     .Ok("Quest updated.")
 }
 
+pub fn World.quest_waits_for_go(w: World, m: Mission) -> bool {
+    !m.asked_in.is_empty() && m.large && !m.approved && m.state == .Running && m.revision > 0 && m.problem.is_empty() &&
+        w.tasks_of(m.id).any({ task => !task.integration && task.state != .Dropped })
+}
+
 /// Consent is taken from the authenticated message, never from a tool argument or guest transcript.
 pub fn World.quest_go(mut w: World, t: Thread, user: str, text: str) -> bool needs { Change } {
     let words = std.text.lower(text.trim())
@@ -45,8 +50,7 @@ pub fn World.quest_go(mut w: World, t: Thread, user: str, text: str) -> bool nee
     if t.bot.is_empty() || !t.room.is_empty() || w.rank_in(user, t.workspace) != .Some(Rank.Owner) { return false }
     let waiting: Vec<Mission> = []
     w.missions.rows.for_each({ _, m =>
-        if m.asked_in == t.id && m.bot == t.bot && m.large && !m.approved && m.state == .Running && m.revision > 0 && m.problem.is_empty() &&
-           w.tasks_of(m.id).any({ task => !task.integration && task.state != .Dropped }) &&
+        if m.asked_in == t.id && m.bot == t.bot && w.quest_waits_for_go(m) &&
            (words == "go" || words == "go ${std.text.lower(m.title)}" || words == "go ${m.id}") { waiting.push(m.clone()) }
     })
     if waiting.is_empty() { return false }

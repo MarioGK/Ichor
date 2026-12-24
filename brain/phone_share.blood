@@ -323,10 +323,7 @@ pub fn World.share_act(mut w: World, q: Req) -> Reply needs { Change } {
 }
 
 pub fn World.phone_chat(w: World, workspace: str) -> str {
-    for bot in w.bots.rows.values() {
-        if bot.workspace == workspace && !bot.archived && bot.fork_of.is_empty() && w.threads.has(bot.main) { return bot.main.clone() }
-    }
-    ""
+    w.workspace_chat(workspace) ?? ""
 }
 
 pub fn World.phone_draft(w: World, mut h: http.HtmlBuf, q: Req, thread: str) {

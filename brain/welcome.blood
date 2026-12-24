@@ -22,7 +22,7 @@ priv fn vendor_package(id: str) -> str {
 /// The single bot chat thread of a workspace, if one has been created yet.
 pub fn World.workspace_chat(w: World, workspace: str) -> Option<str> {
     for b in w.bots.rows.values() {
-        if !b.archived && b.workspace == workspace && !b.main.is_empty() && w.threads.has(b.main) {
+        if !b.archived && b.fork_of.is_empty() && b.workspace == workspace && !b.main.is_empty() && w.threads.has(b.main) {
             return .Some(b.main.clone())
         }
     }

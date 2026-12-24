@@ -350,13 +350,12 @@
   function count() {
     const mark = document.getElementById('activity-mark')
     const state = document.getElementById('notify-state')
-    if (!mark) return
     const quiet = root.dataset.quietTab === 'yes'
-    const failed = quiet ? 0 : Number(mark.dataset.failed) || 0
-    const all = quiet ? 0 : failed + (Number(mark.dataset.done) || 0)
+    const failed = quiet ? 0 : Number(mark?.dataset.failed) || 0
+    const all = quiet ? 0 : failed + (Number(mark?.dataset.done) || 0)
     const plain = document.title.replace(/^\(\d+\) /, ''), title = all ? `(${all}) ${plain}` : plain
     if (document.title !== title) document.title = title
-    const badgeCount = quiet ? 0 : state ? (Number(state.dataset.badge) || 0) : all
+    const badgeCount = Number(state?.dataset.badge) || 0
     if (badgeCount !== badged) {
       badged = badgeCount
       if (badgeCount > 0) navigator.setAppBadge?.(badgeCount).catch(() => {})

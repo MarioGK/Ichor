@@ -88,10 +88,14 @@ pub fn World.unseen_badge(w: World, user: str) -> u64 {
         if w.may_enter(user, ws) { count += w.asks_in(ws).len() }
     }
     for t in w.tasks.rows.values() {
-        if t.state != .NeedsYou { continue }
+        // A Party member's pending question is already included in asks_in.
+        if t.state != .NeedsYou || !t.ask.is_empty() { continue }
         if w.missions.find(t.mission) is .Some(m) {
             if m.state != .Done && m.state != .Dropped && w.may_enter(user, m.workspace) { count += 1 }
         }
+    }
+    for m in w.missions.rows.values() {
+        if w.quest_waits_for_go(m) && w.may_enter(user, m.workspace) && w.rank_in(user, m.workspace) == .Some(Rank.Owner) { count += 1 }
     }
     count
 }
@@ -126,12 +130,14 @@ pub fn World.touch_notice_for(mut w: World, a: Activity) {
 /// Hidden live element on every page carrying recent unseen events and recently cleared tags/urls for this person.
 pub fn World.draw_notice_state(w: World, user: str) -> http.SafeHtml needs { std.sys.Clock } {
     let recent: Vec<Activity> = []
+    let p = w.notify_prefs(user)
+    let quiet = w.quiet_until(p).is_some()
+    let here = w.is_here(user)
     let cutoff = if now() > 600_000 { now() - 600_000 } else { 0 }
     w.activity.rows.for_each({ _, a =>
-        if a.at >= cutoff && w.alert_for(a, user) {
-            let p = w.notify_prefs(user)
+        if !quiet && a.at >= cutoff && w.alert_for(a, user) {
             let when = p.when(bot_word(a.bot), a.kind)
-            if when == .On || (when == .Away && !w.is_here(user)) { recent.push(a.clone()) }
+            if when == .On || (when == .Away && !here) { recent.push(a.clone()) }
         }
     })
     recent.sort_by({ a, b => a.at.cmp(b.at) })

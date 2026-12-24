@@ -170,11 +170,12 @@ priv fn push_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     if shown is .Err(f) { fail f.clone() }
     b.see("Last notification just now", "#devices")?
     b.proves("t3.notify.push")
-    b.proves("t3.notify.publish-switch")
 
     b.step("Turn it off, on again, and remove the browser from the list")?
     b.click_for("notify.off", .Text("Turn on notifications"))?
     b.see("Noe can tell you when something needs you", "#notify-device")?
+    b.wait_for("turning off removes this subscription from Noe and the browser", "navigator.serviceWorker.ready.then(r => r.pushManager.getSubscription()).then(s => !s && !document.querySelector('.notify-row[data-here]'))")?
+    b.proves("t3.notify.publish-switch")
     b.click_for("notify.on", .Text("Notifications are on."))?
     b.click_for("notify.remove", .Text("Turn on notifications"))?
     b.proves("t3.notify.devices")

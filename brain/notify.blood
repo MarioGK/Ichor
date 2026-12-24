@@ -107,7 +107,7 @@ priv fn quiet_cron(time: str) -> Option<str> {
 }
 
 /// When the quiet time that is now ends, or nothing.
-priv fn World.quiet_until(w: World, p: NotifyPrefs) -> Option<u64> needs { std.sys.Clock } {
+pub fn World.quiet_until(w: World, p: NotifyPrefs) -> Option<u64> needs { std.sys.Clock } {
     if !p.quiet { return .None }
     let at = now()
     let from = w.next_run(quiet_cron(p.from)?, w.own_zone(""), at)?

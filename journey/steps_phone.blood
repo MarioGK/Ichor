@@ -11,25 +11,28 @@ pub fn phone_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.end_feature(move share)
     b.feature("Phone alerts")
     b.size(1280, 800)?
-    let alerts = try phone_notify_and_offline(mut b, mut w)
+    let alerts = try phone_notify_and_offline(mut b, mut w, first_thread)
     b.end_feature(move alerts)
+    b.feature("Room mentions")
+    let mentions = try phone_room_mentions(mut b, w)
+    b.end_feature(move mentions)
     b.feature("Phone gestures")
     b.size(1280, 800)?
     let setup = try phone_settings(mut b, mut w)
     b.end_feature(move setup)
     b.feature("Touch menus")
-    let gestures = try phone_gestures_and_native_ux(mut b, mut w)
+    let gestures = try phone_gestures_and_native_ux(mut b, mut w, first_thread)
     b.end_feature(move gestures)
     b.feature("Tablet and desktop")
     let tablet = try phone_tablet_keys_and_desktop(mut b, mut w, first_thread)
     b.end_feature(move tablet)
     b.feature("Widgets")
     b.size(1280, 800)?
-    let widgets = try phone_widgets_steps(mut b, mut w)
+    let widgets = try phone_widgets_steps(mut b, mut w, first_thread)
     b.end_feature(move widgets)
     b.feature("Reply from a phone alert")
     b.size(1280, 800)?
-    let reply = try phone_reply_steps(mut b, mut w)
+    let reply = try phone_reply_steps(mut b, mut w, first_thread)
     b.end_feature(move reply)
     b.feature("Import old conversations")
     b.size(1280, 800)?
@@ -144,14 +147,13 @@ priv fn phone_workspace(mut b: Browser, mut w: World) -> str needs { Drive } fai
     b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     let model = phone_pick_model(w)
     if model.is_empty() { fail Fault.Missing("No approved bot model is signed in") }
-    b.open("${w.origin}/b?new=1")?
-    b.fill("bot-new.name", "Harbour")?
-    b.fill("bot-new.purpose", "Looks after the lighthouse.")?
-    if b.value("bot-new.model")? != model { b.choose("bot-new.model", model)? }
-    has_value(mut b, "bot-new.model", model)?
-    b.click_for("bot-new.save", .Page("/t/th_"))?
+    quest_model_only(mut b, w, model)?
+    b.open("${w.origin}/welcome")?
+    b.fill("welcome.ws-name", "Harbour")?
+    b.click_for("welcome.ws-create", .Text("Open workspace chat"))?
+    b.click_for("welcome.open-chat", .Page("/t/th_"))?
     let first_thread = b.read("location.pathname")?
-    if b.read("String(!!document.querySelector('[data-c=\"thread.stop\"]'))")? == "true" { b.click_for("thread.stop", .Sends("/stop"))? }
+    fleet_model(mut b, model)?
     hold_servers(mut b)?
     first_thread
 }
@@ -241,7 +243,7 @@ priv fn phone_manifest_and_share(mut b: Browser, mut w: World, first_thread: str
     b.proves("t3.mobile.share-out")
 }
 
-priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+priv fn phone_notify_and_offline(mut b: Browser, mut w: World, chat: str) needs { Drive } fails { Fault } {
     b.step("Per-device notification modes default to off, play two distinct sounds, and enable in-app banners")?
     open_settings(mut b, "notifications", "/settings/notifications")?
     b.wait_for("defaults are off", "document.body.dataset.notifyMode === 'off' && document.body.dataset.notifyInApp === ''")?
@@ -281,15 +283,7 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } f
     b.wait_for("service worker active", """
         (window.__swReg ??= navigator.serviceWorker.register('/web/sw.js', { scope: '/', updateViaCache: 'none' }).then(() => navigator.serviceWorker.ready).then(r => { window.__swReady = !!r.active }), window.__swReady)
     """)?
-    // Start a mission with an own task via POST so the current page (/settings/notifications) receives a real live SSE notice event!
-    let _ = b.read("""
-        (() => {
-            window.__sounds = []
-            addEventListener('noe-sound', e => window.__sounds.push(e.detail.kind))
-            return 'ok'
-        })()
-    """)?
-    open_missions(mut b)?
+    b.open("${w.origin}/m")?
     b.fill("missions.goal", "Foghorn check")?
     b.click_for("missions.start", .Page("/m/mi_"))?
     let mission_id = b.read("location.pathname.split('/')[2]")?
@@ -353,7 +347,7 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } f
         }).then(async r => { await r.text(); return r.ok }), window.__taskMade2)
     """)?
     b.see("Check foghorn oil", "#toasts")?
-    b.click_for("notice.close", .Gone("Check foghorn oil"))?
+    b.step("A later request replaces the same Quest's alert")?
     b.wait_for("third task opens in-app banner with Open", """
         (window.__taskMade3 ??= fetch('/m/' + ${quoted(mission_id)} + '/add', {
             method: 'POST',
@@ -361,18 +355,16 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } f
         }).then(async r => { await r.text(); return r.ok }), window.__taskMade3)
     """)?
     b.see("Check foghorn battery", "#toasts")?
+    b.wait_for("only the newest request remains", "document.querySelectorAll('.notice-banner').length === 1 && document.querySelector('.notice-banner').dataset.noticeTag === 'quest:$mission_id' && !document.querySelector('#toasts').innerText.includes('Check foghorn oil')")?
+    if has_notif == "true" {
+        b.wait_for("one system notification per Quest", "navigator.serviceWorker.ready.then(r => r.getNotifications({tag:'quest:$mission_id'})).then(ns => ns.length === 1 && (ns[0].title + ns[0].body).includes('Check foghorn battery'))")?
+    }
     b.click_for("notice.open", .Page("/m/${mission_id}/map/ta_"))?
     b.gone("Check foghorn battery", "#toasts")?
     b.proves("t3.notify.in-app")
     b.proves("old.notify.live-title")
 
-    // Foreground suppression: while viewing /m/<mission_id>, adding another task on the same mission sends /notify/look and does NOT toast or increment badge!
-    b.wait_for("foreground /notify/look active for mission", """
-        (window.__fgLook ??= fetch('/notify/look', {
-            method: 'POST',
-            body: new URLSearchParams({ tab: 'fg-tab', page: '/m/' + ${quoted(mission_id)} })
-        }).then(async r => { await r.text(); return r.ok }), window.__fgLook)
-    """)?
+    b.step("A request on the open Quest changes the badge silently")?
     b.wait_for("task on foreground mission stays quiet", """
         (window.__fgTask ??= fetch('/m/' + ${quoted(mission_id)} + '/add', {
             method: 'POST',
@@ -383,9 +375,10 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } f
     b.proves("t3.notify.foreground")
 
     // Quiet rules: stopped thread produces no activity/notification entry.
-    b.click_for("side.new", .Text("What should happen?"))?
+    b.open("${w.origin}$chat")?
+    fleet_model(mut b, phone_pick_model(w))?
     b.fill("composer.text", "Quiet stopped thread check")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    b.click_for("composer.send", .Sends("/say"))?
     b.click_for("thread.stop", .Gone("Stop"))?
     b.open("${w.origin}/activity")?
     b.wait_for("stopped thread does not appear in activity", "!document.getElementById('activity')?.innerText.includes('Quiet stopped thread check')")?
@@ -412,6 +405,30 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } f
     b.proves("t3.desktop.loading-window")
     b.wait_for("files version attribute present", "!!document.body.dataset.files")?
     b.proves("t3.mobile.store-update")
+}
+
+priv fn phone_room_mentions(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A personal mention from a second person opens the right room without adding to the badge")?
+    b.size(1280, 800)?
+    b.open("${w.origin}/settings/people")?
+    b.fill("settings.email", "guest@example.com")?
+    b.click_for("settings.add", .Text("guest@example.com"))?
+    b.open("${w.origin}/rooms?new=1")?
+    b.fill("room-new.name", "Harbour office")?
+    b.click_for("room-new.save", .Page("/t/th_"))?
+    let room = b.read("location.pathname")?
+    b.size(390, 844)?
+    b.click_for("side.open", .Page("/"))?
+    b.see("Harbour office", "#side")?
+    let before = b.read("document.getElementById('notify-state').dataset.badge")?
+    let _ = access_status(w, by_cookie(w.guest), .Post, "$room/say", "text=Only+an+example%3A+%60%40Journey%60", 200)?
+    let _ = access_status(w, by_cookie(w.guest), .Post, "$room/say", "text=%40Journey+the+ship+arrived", 200)?
+    b.see("the ship arrived", ".notice-banner")?
+    b.wait_for("one mention and no extra request", "document.querySelectorAll('.notice-banner').length === 1 && document.querySelector('.notice-banner').dataset.noticeUrl === ${quoted(room)} && document.getElementById('notify-state').dataset.badge === ${quoted(before)}")?
+    let _ = b.shot("phone-mention-390")?
+    b.click_for("notice.close", .Gone("the ship arrived"))?
+    b.pick("side.room", "Harbour office", .Page(room))?
+    b.see("the ship arrived", "#turns")?
 }
 
 /// Real Chromium touch swipe on a DOM element selected by JS expression.
@@ -453,7 +470,7 @@ priv fn touch_hold(mut b: Browser, expr: str, left_edge: bool = false) needs { D
 }
 
 priv fn phone_settings(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Configure appearance, haptics, hardware keyboard, editor, popout and zoom")?
+    b.step("Configure appearance, haptics, hardware keyboard, editor and zoom")?
     open_settings(mut b, "phone", "/settings/phone")?
     b.wait_for("haptics default off", "document.body.dataset.haptics === ''")?
     b.look("phone-settings")?
@@ -500,10 +517,11 @@ priv fn phone_settings(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.choose("phone.text-size", "normal")?
 }
 
-priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Create threads for phone gestures, attach photo with camera, and verify 390 px native phone UX")?
+priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, chat: str) needs { Drive } fails { Fault } {
+    b.step("Attach a picture to the workspace chat and open menus at 390 pixels")?
     let shot = b.shot("camera-sample")?
-    b.open("${w.origin}/")?
+    b.size(390, 844)?
+    b.open("${w.origin}$chat")?
     b.wait_for("camera input uses rear capture", "document.querySelector('#camera-attach')?.getAttribute('capture') === 'environment' && document.querySelector('#camera-attach')?.getAttribute('accept') === 'image/*'")?
     b.attach("composer.camera", [shot])?
     b.wait_for("camera photo attached", "document.querySelectorAll('#images .chip').length === 1")?
@@ -511,7 +529,7 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World) needs { Drive
 
     b.fill("composer.text", "See the [harbour guide](https://example.com/harbour) for mooring rules")?
     fleet_model(mut b, phone_pick_model(w))?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    b.click_for("composer.send", .Sends("/say"))?
     let second_thread = b.read("location.pathname")?
 
     // Long-press menus on 390px: message, markdown link, and file row.
@@ -676,7 +694,7 @@ priv fn phone_tablet_keys_and_desktop(mut b: Browser, mut w: World, first_thread
     b.open("${w.origin}/")?
 }
 
-priv fn phone_widgets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+priv fn phone_widgets_steps(mut b: Browser, mut w: World, chat: str) needs { Drive } fails { Fault } {
     b.step("Open Running now at its own Home Screen address")?
     // Resume servers so a real model turn and routine can run.
     open_settings(mut b, "servers", "/settings/servers")?
@@ -708,12 +726,11 @@ priv fn phone_widgets_steps(mut b: Browser, mut w: World) needs { Drive } fails 
     b.click_for("routines.save", .Page("/routines/ro_"))?
     let routine_id = b.read("location.pathname.split('/')[2]")?
 
-    // Start a real thread asking the model to call t3_widget_set (all 6 element types) and t3_widget_list.
-    b.click_for("side.new", .Text("What should happen?"))?
+    b.open("${w.origin}$chat")?
     fleet_model(mut b, model)?
     let prompt = "Use the Noe tool t3_widget_set right now with title \"Morning Brief\" and elements JSON: [{\"type\":\"text\",\"text\":\"3 open PRs\",\"style\":\"metric\",\"tone\":\"accent\"},{\"type\":\"gauge\",\"label\":\"Sprint\",\"value\":0.75,\"valueText\":\"75%\",\"tone\":\"success\"},{\"type\":\"list\",\"toggleable\":true,\"items\":[{\"text\":\"Review auth\",\"detail\":\"PR #12\",\"done\":false},{\"text\":\"Ship release\",\"done\":false}]},{\"type\":\"counter\",\"label\":\"Pomodoros\",\"value\":2,\"step\":1,\"tone\":\"primary\"},{\"type\":\"button\",\"label\":\"Refresh now\",\"action\":{\"type\":\"prompt\",\"text\":\"Refresh widget from button\"}},{\"type\":\"row\",\"items\":[{\"type\":\"text\",\"text\":\"CI green\",\"style\":\"caption\"},{\"type\":\"button\",\"label\":\"Docs\",\"action\":{\"type\":\"url\",\"url\":\"https://example.com/docs\"}},{\"type\":\"button\",\"label\":\"Run 8am\",\"action\":{\"type\":\"runTask\",\"scheduledTaskId\":\"$routine_id\"}}]}]. After t3_widget_set succeeds, also call t3_widget_list once, then reply with DONE."
     b.fill("composer.text", prompt)?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    b.click_for("composer.send", .Sends("/say"))?
     let widget_thread = b.read("location.pathname")?
 
     wait_long(mut b, "widget card rendered in thread", "!!document.querySelector('.widget-card[data-widget-id]')")?
@@ -803,14 +820,14 @@ priv fn phone_widgets_steps(mut b: Browser, mut w: World) needs { Drive } fails 
     b.see("No custom widgets yet")?
 }
 
-priv fn phone_reply_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Answer the bot inside a live banner and check the badge and chat")?
+priv fn phone_reply_steps(mut b: Browser, mut w: World, chat: str) needs { Drive } fails { Fault } {
+    b.step("Answer the workspace God inside a live banner and check the badge and chat")?
     let model = phone_pick_model(w)
     if model.is_empty() { fail Fault.Missing("No approved model for a live question") }
-    b.open("${w.origin}/")?
+    b.open("${w.origin}$chat")?
     fleet_model(mut b, model)?
     b.fill("composer.text", "Call the Noe ask_user tool once with the exact question Which light is out? Then end the turn. When answered, describe in twelve short sentences how a lighthouse works.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    b.click_for("composer.send", .Sends("/say"))?
     let path = b.read("location.pathname")?
     b.click_for("side.settings", .Page("/settings"))?
     b.size(390, 844)?
