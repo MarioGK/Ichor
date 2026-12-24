@@ -22,11 +22,18 @@ pub fn god_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     queue_quiet(mut b)?
     let pick = "document.querySelector('.god-controls .picker-model')"
     b.wait_for("the same model and level next to the message", "$pick?.value === '$key' && $pick.dataset.effort === 'low'")?
-    b.step("Keep a draft while changing the level by keyboard")?
+    b.step("Keep a draft while changing the level by keyboard in a narrow window")?
+    let width = b.width
+    let height = b.height
+    b.size(640, 760)?
+    let visible = "e => { if (!e?.checkVisibility()) return false; const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && r.width > 0 && r.height > 0 }"
+    b.wait_for("the God controls fit beside the message", "['.god-settings', '.picker-name', '.picker-level', '.god-pause'].map(s => document.querySelector('.god-controls ' + s)).every($visible)")?
     let question = "My orchard code is Plum Lantern. What is my code? Reply with only the two words and answer the note."
     b.fill("composer.text", question)?
     b.press("Control+Shift+M")?
     b.wait_for("search has focus", "document.activeElement?.classList.contains('picker-find')")?
+    b.wait_for("the model menu and levels fit the window", "[document.querySelector('#model-picker'), ...document.querySelectorAll('.god-levels button')].every($visible)")?
+    b.look("god-narrow-picker")?
     b.press("ArrowRight")?
     b.wait_for("the level has focus", "document.activeElement?.value === 'low'")?
     b.press("Tab")?
@@ -34,6 +41,7 @@ pub fn god_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.wait_for("the level changed in chat", "$pick.dataset.effort === 'medium' && !document.querySelector('#model-picker:popover-open')")?
     if b.value("composer.text")? != question { fail Fault.Wrong("Changing level lost the draft") }
     b.look("god-choice")?
+    b.size(width, height)?
     b.click_for("god.settings", .Page("/settings/workspaces"))?
     b.wait_for("the level persisted", "document.querySelector('.picker-model')?.dataset.effort === 'medium'")?
     b.proves("ichor.god.level")

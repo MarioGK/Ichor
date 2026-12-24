@@ -46,8 +46,19 @@ pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.proves("t3.models.hide")
     b.open("${w.origin}/settings/workspaces")?
     b.choose("workspace-model.model", "Harbor Nine")?
+    // No conversation runs with this catalog entry. Remove it while it is the saved selection.
+    b.click_for("workspace-model.save", .Text("Workspace model settings saved."))?
     b.open("${w.origin}/settings/models")?
     b.click_and_answer("models.remove", true, .Gone("Harbor Nine"))?
+    b.open("${w.origin}/settings/workspaces")?
+    b.click_for("workspace-model.model", .Text("All models"))?
+    let gone = "#picker-list [value=\"claude/claude-harbor-9\"][aria-selected=true]"
+    b.see("Unavailable", gone)?
+    b.see("Choose another one.", gone)?
+    b.press("Escape")?
+    workspace_model(mut b, w, "claude/${w.model(.Claude)?}")?
+    b.proves("old.composer.model-gone")
+    b.open("${w.origin}/settings/models")?
 
     b.step("Look at the programs now, and choose how often")?
     // The servers looked when they started too, so what counts is that their documents get a newer time.
@@ -98,7 +109,6 @@ pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.press("Escape")?
     b.proves("t3.model.picker")
     b.proves("old.composer.model-filter")
-    b.proves("old.composer.model-gone")
 
     b.step("The public list completes what a server does not know about its models")?
     b.open("${w.origin}/settings/usage?view=prices")?
