@@ -193,7 +193,8 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.see("No leaf is left", "#task-panel")?
     b.see("Running", "#task-panel")?
     b.see("Repositories: Harbor, Shipyard", "#task-panel")?
-    b.wait_for("an external status update", "(fetch('/api/work-items/'+location.pathname.split('/').pop()+'/heartbeat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({statusLine:'Polishing the pier'})}),true)")?
+    let accepted = b.read("fetch('/api/work-items/'+location.pathname.split('/').pop()+'/heartbeat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({statusLine:'Polishing the pier'})}).then(r=>r.json()).then(r=>String(r.ok))")?
+    if accepted != "true" { fail Fault.Wrong("Noe did not accept the external progress update") }
     b.see("Polishing the pier", "#task-panel")?
     b.proves("old.mission.external-heartbeat")
     b.pick("task.thread", "Work", .Page("/t/th_"))?

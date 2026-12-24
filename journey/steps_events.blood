@@ -45,6 +45,10 @@ pub fn events_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     let bots = try event_bot_steps(mut b, w, github)
     b.end_feature(move bots)
 
+    b.feature("Quiet runs and gates")
+    let quiet = try event_quiet_steps(mut b, w, github)
+    b.end_feature(move quiet)
+
     b.feature("The end of a webhook")
     let ends = try hook_end_steps(mut b, w, github)
     b.end_feature(move ends)
@@ -403,7 +407,11 @@ priv fn event_bot_steps(mut b: Browser, w: World, github: Sender) needs { Drive 
     b.see("Loose plank", "#turns")?
     wait_long(mut b, "the answer of the bot", "document.querySelector('#turns .dot.good, #turns .md')")?
 
+}
+
+priv fn event_quiet_steps(mut b: Browser, w: World, github: Sender) needs { Drive } fails { Fault } {
     b.step("A quiet routine with news from its check says nothing when nothing changed")?
+    let model = "antigravity/${w.model(.Antigravity)?}"
     b.open("${w.origin}/routines/new")?
     b.fill("routines.name", "Quiet look")?
     b.choose("routines.model", model)?

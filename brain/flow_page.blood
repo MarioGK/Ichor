@@ -76,7 +76,7 @@ pub fn World.flow_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock }
             kit.input(mut h, "flows", kit.Field { name: "channel", label: "Signal channel", value: "", required: true })
             kit.input(mut h, "flows", kit.Field { name: "run", label: "Run ID (optional)", value: "" })
             kit.input(mut h, "flows", kit.Field { name: "signal", label: "Signal JSON", value: "null" })
-        kit.button(mut h, "flows.send", "Send signal", "", .Plain, .Submit)
+            kit.button(mut h, "flows.send", "Send signal", "", .Plain, .Submit)
             kit.close(mut h, "form")
         }
     }

@@ -158,15 +158,15 @@ old.editor.tree	open	File tree with folders	Folders open and close, single folde
 old.editor.wrap	open	Wrap lines and choose the language	Alt+Z wraps, a list changes the code colors, a status bar shows line and column.
 old.events.breaker	dead	Stop a handler that runs too often	60 runs an hour, 500 a day, off after 10 failures in a row, with a request to a person.
 old.events.coalesce	open	Join events that belong together	Events for the same pull request wait up to 120 seconds and run once; final ones at once.
-old.events.dry-run	open	Try a rule without effects	Dry run shows what a handler would do with an example event (HTTP).
-old.events.emit	open	Send your own event	custom.* events with a JSON payload from HTTP or CLI.
+old.events.dry-run	proven	Try a rule without effects	Dry run shows what a handler would do with an example event (HTTP).
+old.events.emit	proven	Send your own event	custom.* events with a JSON payload from HTTP or CLI.
 old.events.enable	open	Switch a handler on and off	Enable, disable and approve a handler (HTTP).
-old.events.export	open	Download recent events	CSV with id, type, source, routing, summary and time.
+old.events.export	proven	Download recent events	CSV with id, type, source, routing, summary and time.
 old.events.filter	open	Filter events by fields	Up to 128 fields of the payload decide without running code.
 old.events.gap-check	open	Ask GitHub for missed deliveries	After a start or a gap Noe reads missing deliveries once. Button "reconcile" answered 503.
 old.events.github	open	Receive GitHub webhooks	Signed deliveries up to 25 MB are stored before the answer 202; repeats are ignored for 30 days.
-old.events.page	open	Events with handlers and recent events	Counts of handlers, runs per hour, failed and switched-off ones; list of recent events with copy of the id.
-old.events.replay	open	Send an event again	Replay a recorded run or delivery.
+old.events.page	proven	Events with handlers and recent events	Counts of handlers, runs per hour, failed and switched-off ones; list of recent events with copy of the id.
+old.events.replay	proven	Send an event again	Replay a recorded run or delivery.
 old.events.scripts	dead	Event handlers in TypeScript	Files in .noe/events with on(type, filter, callback) and calls such as dispatch, comment, label, merge request, wait and ask; run in a sandbox with limits.
 old.events.wait	open	Wait for an event with a limit	A handler sleeps until an event or a time.
 old.fleet.add	open	Register a server	Name, kind of network (Tailscale, NetBird, SSH), host, user and port.
@@ -207,12 +207,12 @@ old.mcp.search-tool	open	Find tools instead of listing all	search_tool, explain_
 old.mission.approve	open	Approve a waiting step	Approve in the list starts it.
 old.mission.ask-plan	open	Ask the bot for a plan	Button in an empty checklist sends that request.
 old.mission.checklist	open	Mission with steps and progress	Numbered steps with state, live line of the worker with time, evidence and what a step waits for; a ring and a bar show progress.
-old.mission.external-heartbeat	open	A program outside reports progress	POST /api/work-items/{id}/heartbeat sets the live line of a step.
-old.mission.loose-items	open	Single to-dos without a mission	Up next lists tasks that belong to no mission; Working now lists loose work.
-old.mission.open-worker	open	Go to the thread of a step	Link from the step to the conversation of its worker.
+old.mission.external-heartbeat	proven	A program outside reports progress	POST /api/work-items/{id}/heartbeat sets the live line of a step.
+old.mission.loose-items	proven	Single to-dos without a mission	Up next lists tasks that belong to no mission; Working now lists loose work.
+old.mission.open-worker	proven	Go to the thread of a step	Link from the step to the conversation of its worker.
 old.mission.quiet-worker	open	Mark a worker that went quiet	A step whose last sign is old is marked.
-old.mission.repos	open	Steps for several repositories	A step names the repositories it is for.
-old.mission.start-step	open	Start or retry a step	Start a worker for a step, or Retry after a failure.
+old.mission.repos	proven	Steps for several repositories	A step names the repositories it is for.
+old.mission.start-step	proven	Start or retry a step	Start a worker for a step, or Retry after a failure.
 old.mission.tool-plan	open	Bot plans steps with dependencies	mission.plan with steps, after, owner and goal; independent steps start together and later ones by themselves.
 old.mission.tool-update	open	Bot reports on its own steps	mission.step.update with running, done or failed and evidence.
 old.mission.workboard-tools	open	Bot reads and adds work items	workboard.list, workboard.create.
@@ -313,9 +313,9 @@ old.reviews.pulls	open	List of pull requests	Open, closed or all, with author, b
 old.reviews.stacks	dead	Stacked pull requests	Chains of pull requests that depend on each other.
 old.routines.after-reply	open	Run after every reply	Trigger when the bot finished a turn.
 old.routines.after-worker	open	Run when a worker finished	Trigger on the end of delegated work, for example to review it.
-old.routines.examples	open	Routines from examples	Morning summary, dependency check, review of finished work.
+old.routines.examples	proven	Routines from examples	Morning summary, dependency check, review of finished work.
 old.routines.idle	open	Run after a quiet time	Trigger after 1 to 10,080 minutes without activity, once for each quiet time.
-old.routines.instructions	open	Long instructions in an editor	Full-height Markdown editor that keeps unsaved text.
+old.routines.instructions	proven	Long instructions in an editor	Full-height Markdown editor that keeps unsaved text.
 old.routines.list	open	Routines with next run in words	Name, schedule in words, next run, last result, switch.
 old.routines.run-now	open	Run a routine now	Button, also as a tool for the bot.
 old.routines.schedule	open	Schedule with simple choices	Every hour, day, work days, week, month or five cron fields, in the time zone of the browser.
@@ -1411,8 +1411,8 @@ t3.review-comments.line	proven	Comment on a line of a diff	Select a line and wri
 t3.review-comments.on-file	proven	Comment on lines of a file	In a workspace file a selection offers Comment and Quote in the message.
 t3.review-comments.range	proven	Comment on several lines	Drag over lines; the comment covers the range and carries the code of it.
 t3.schedules.create	open	Scheduled task with prompt and model	Settings, Scheduled tasks or the panel of a thread: title, prompt, project, model with options, permission mode, plan or normal, on or off, workspace: project checkout, new worktree from a base branch, or a given checkout.
-t3.schedules.examples	open	Start from an example	The empty page offers ready tasks and explains how a run works.
-t3.schedules.fixed-time	open	At a time on chosen weekdays	A time and any set of weekdays in the time zone of the server, with buttons for each day.
+t3.schedules.examples	proven	Start from an example	The empty page offers ready tasks and explains how a run works.
+t3.schedules.fixed-time	proven	At a time on chosen weekdays	A time and any set of weekdays in the time zone of the server, with buttons for each day.
 t3.schedules.gate	open	A command decides whether it runs	Gate script before each scheduled run; the agent starts only when it exits with 0.
 t3.schedules.interval	open	Repeat every so many minutes	Every interval from 1 minute; a run is left out while the last one still works.
 t3.schedules.no-bot-agents	open	Agents of plain threads schedule work	Every agent can create, change, run and delete tasks for its project.
@@ -1424,11 +1424,11 @@ t3.schedules.status	open	State, next run and errors	Next run as a relative time,
 t3.schedules.thread-modes	open	Where runs go	A new thread each run, one thread that goes on, or one thread with a fresh session each run. An existing thread can be chosen with a search.
 t3.schedules.thread-panel	open	Tasks of a thread beside it	The details of a thread list its tasks with run, pause and edit.
 t3.schedules.webhook	open	Start a task by webhook	Each request to a secret address runs the prompt, up to 60 a minute. The address can be copied and rotated.
-t3.schedules.webhook-age	open	Skip old requests	Requests held longer than 1 to 1440 minutes while the machine was off are skipped.
+t3.schedules.webhook-age	proven	Skip old requests	Requests held longer than 1 to 1440 minutes while the machine was off are skipped.
 t3.schedules.webhook-dedupe	open	Run once for repeated requests	A key template finds repeats for 7 days; a coalesce key puts requests within 10 to 3600 seconds (default 120) into one run.
-t3.schedules.webhook-filters	open	Filters on a webhook	Up to 16 conditions on body, headers or query: equals, not equals, starts with, is one of, exists; [] matches any item of a list.
+t3.schedules.webhook-filters	proven	Filters on a webhook	Up to 16 conditions on body, headers or query: equals, not equals, starts with, is one of, exists; [] matches any item of a list.
 t3.schedules.webhook-log	open	See what a webhook got	Recent requests with time, outcome (run, duplicate, joined, bad signature, paused, too many, too old, filtered, failed), headers, query, body and the prompt that was sent.
-t3.schedules.webhook-signature	open	Check the signature of a webhook	HMAC-SHA256 over the body with header name, hex or base64 and a prefix, and a shared secret.
+t3.schedules.webhook-signature	proven	Check the signature of a webhook	HMAC-SHA256 over the body with header name, hex or base64 and a prefix, and a shared secret.
 t3.schedules.webhook-template	open	Values of the request in the prompt	{{body.path}}, {{headers.name}}, {{query.name}}, {{body}} and {{request}} are filled in; the log names empty ones.
 t3.scripts.actions	open	Project actions with run button	A project has named shell commands with an icon (play, test, lint, configure, build, debug). They run in a terminal of the thread's folder from a button with menu in the thread details, the palette or a shortcut. The last used one is on the button.
 t3.scripts.default-actions	open	Actions for all projects	Default actions of the environment apply to every project; a project can replace them.
@@ -1943,7 +1943,7 @@ t3.workflows.agent-step	open	Agent step with a typed result	agent() runs a threa
 t3.workflows.ask-step	open	Ask a person inside a workflow	ask() with title, choices, a reason that can be required, data, links, kind and time limit; the answer keeps who and when.
 t3.workflows.author-skill	open	Skill that writes workflows	A ready skill teaches an agent to write, test and debug workflow files.
 t3.workflows.cleanup	open	Clean up when a run ends	onEnd runs once after the end, stop or cancel, with several tries.
-t3.workflows.editor	open	Edit workflow files in the page	Files with their workflows and problems by line; create, save, delete. A broken file does not replace the last good one, and the page says what runs.
+t3.workflows.editor	proven	Edit workflow files in the page	Files with their workflows and problems by line; create, save, delete. A broken file does not replace the last good one, and the page says what runs.
 t3.workflows.engine	open	Durable scripts with many steps	TypeScript files in a folder define workflows. Each step is stored, so a restart goes on where it was; failed code steps try again after 5, 20 and 80 minutes, failed agents wait for a person. Off by default (Labs).
 t3.workflows.forge-steps	open	Issues and pull requests in steps	List, read, comment, create and change issues, and read, comment, merge, close or wait for pull requests from code steps.
 t3.workflows.inbox	open	Questions one after the other	Needs you shows open questions with their run; answer by number and Enter, reason, J and K move, L opens the linked item, then the next one. Filter by kind, workflow, oldest first.

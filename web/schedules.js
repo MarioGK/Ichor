@@ -6,22 +6,25 @@
   function updateInbox() {
     const bar = document.querySelector('.flow-inbox')
     const filter = document.querySelector('[data-c="flows.filter"]')?.value.toLowerCase() || ''
-    for (const row of document.querySelectorAll('.flow-row')) row.hidden = (!filter && row.hasAttribute('data-skipped')) || !row.textContent.toLowerCase().includes(filter)
+    for (const row of document.querySelectorAll('.flow-row')) {
+      const hide = (!filter && row.hasAttribute('data-skipped')) || !row.textContent.toLowerCase().includes(filter)
+      if (row.hidden !== hide) row.hidden = hide
+    }
     if (!bar) return
     const value = key => bar.querySelector(`[name=${key}]`).value.toLowerCase()
     const cards = [...document.querySelectorAll('#asklist .flow-question')]
       .sort((a,b) => (a.dataset.time-b.dataset.time)*(bar.querySelector('[name=oldest]').checked?1:-1))
     const visible = cards.filter(e => e.dataset.kind.toLowerCase().includes(value('kind')) && e.dataset.flow.toLowerCase().includes(value('workflow')))
     question = Math.max(0, Math.min(question,visible.length-1))
-    for (const e of cards) e.hidden = e !== visible[question]
+    for (const e of cards) if (e.hidden !== (e !== visible[question])) e.hidden = e !== visible[question]
   }
   addEventListener('noe-page', () => { question=0; updateInbox() })
   document.addEventListener('input', e => {
     if (e.target.closest('.flow-inbox, [data-c="flows.filter"]')) { question=0; updateInbox() }
   })
   new MutationObserver(events => {
-    if (events.some(e => [...e.addedNodes].some(n => n.matches?.('#asklist,#flows,.flow-question,.flow-row')))) updateInbox()
-  }).observe(document.documentElement,{childList:true,subtree:true})
+    if (events.some(e => e.target.closest?.('#asklist,#flows') || [...e.addedNodes].some(n => n.matches?.('#asklist,#flows') || n.querySelector?.('#asklist,#flows')))) updateInbox()
+  }).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['data-time','data-skipped','hidden']})
   document.addEventListener('keydown', e => {
     const card = document.querySelector('#asklist .flow-question:not([hidden])')
     if (!card || e.target.closest('select,input,textarea,[contenteditable]') || e.ctrlKey || e.altKey || e.metaKey) return

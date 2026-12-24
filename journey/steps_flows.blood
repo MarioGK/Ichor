@@ -70,7 +70,7 @@ priv fn schedule_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
 
 priv fn schedule_messages(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Run a paused task and keep the schedule")?
-    let model = "claude/${w.model(.Claude)?}"
+    let model = "antigravity/${w.model(.Antigravity)?}"
     b.open("${w.origin}/routines/new")?
     b.fill("routines.name", "Amber watch")?
     b.fill("routines.instructions", "Answer with just amber. Do not use tools.")?
@@ -79,7 +79,7 @@ priv fn schedule_messages(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.click_for("routines.save", .Text("Paused"))?
     let here = b.where()?
     b.click_for("routines.run", .Page("/t/th_"))?
-    wait_long(mut b, "answer", "document.querySelector('#turns .md')?.innerText.toLowerCase().includes('amber')")?
+    wait_long(mut b, "answer", "[...document.querySelectorAll('#turns .md')].some(x=>x.innerText.trim().toLowerCase()==='amber')")?
     let talk = b.where()?
     b.open(here)?
     b.see("1 run ·", "#routine")?
@@ -113,7 +113,8 @@ priv fn schedule_messages(mut b: Browser, w: World) needs { Drive } fails { Faul
 priv fn workflow_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Enable Labs and check a TypeScript file on the worker")?
     let list = "${w.origin}/settings/flows"
-    b.open(list)?
+    b.open("${w.origin}/settings")?
+    b.click_for("settings.workflows", .Page("/settings/flows"))?
     b.see("Enable workflows")?
     b.click_for("flows.enable", .Text("New file"))?
     has_value(mut b, "flows.keep", "500")?
@@ -185,6 +186,7 @@ priv fn workflow_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     wait_long(mut b, "a finished release", "document.querySelector('#flow-run h2').innerText.includes('v1 · done')")?
     b.see("rising", "#flow-run")?
     b.see("The water is calm", "#flow-run")?
+    b.wait_for("a dated answer with an author and the chosen option", "[...document.querySelectorAll('#flow-run pre')].some(el=>{try{const a=JSON.parse(el.textContent);return !!a.who && a.at>0 && a.choice==='Open' && a.reason==='The water is calm'}catch{return false}})")?
     b.see("\"total\":17", "#flow-run")?
     b.open(second)?
     wait_long(mut b, "the next version", "document.querySelector('#flow-run').innerText.includes('[13,5]')")?
@@ -198,5 +200,29 @@ priv fn workflow_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.fill("flows.key", "total")?
     b.fill("flows.value", "21")?
     b.click_for("flows.store", .Text("total: 21"))?
+    b.gone("v1 · done", "#flows")?
+    b.open(list)?
+    b.see("total: 21", "#flows")?
+    b.see("ends: 2", "#flows")?
+    b.proves("t3.workflows.store")
     b.look("workflow-list")?
+
+    b.step("Hide skipped runs and trim the oldest, including after a refresh")?
+    b.click_for("flows.new", .Page("/settings/flows/edit/new"))?
+    b.fill("flows.file", "tides.ts")?
+    b.fill("flows.source", "workflow('tides',{version:1},async name=>{progress(name,['tide']);return skip('No storm')})")?
+    b.click_for("flows.save", .Text("Active: tides v1"))?
+    for title in ["Low water", "High water"] {
+        b.fill("flows.payload", std.json.encode(title))?
+        b.click_for("flows.start", .Page("/settings/flows/run/fr_"))?
+        b.see("$title v1 · skipped", "#flow-run")?
+        b.click_for("flows.back", .Text("Active: tides v1"))?
+        b.gone(title, "#flows")?
+    }
+    b.open(list)?
+    b.fill("flows.filter", "skipped")?
+    b.see("High water v1 · skipped", "#flows")?
+    b.wait_for("only the last skipped run was kept", "document.querySelectorAll('[data-skipped]').length===1 && !document.querySelector('#flows').textContent.includes('Low water')")?
+    b.click_for("flows.open", .Text("No storm"))?
+    b.proves("t3.workflows.keep-skipped")
 }

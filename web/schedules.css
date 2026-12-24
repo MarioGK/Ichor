@@ -16,5 +16,9 @@
 .flow-batch { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)); gap:12px }
 .flow-batch > *, .flow-question { min-width:0; overflow-wrap:anywhere }
 .flow-question[hidden], .flow-row[hidden] { display:none }
+.flow-question a, .flow-row, #hooklist summary { display:block; min-height:32px; padding-block:5px }
+.flow-row { border-bottom:1px solid var(--line) }
+#missions form:has([data-c="work.title"]) { flex-wrap:wrap }
+#missions form:has([data-c="work.title"]) > * { min-width:0; max-width:100% }
 [data-c="flows.source"] { min-height:52vh; font:var(--code-size)/1.6 var(--mono) }
 .flow-inbox .field { flex:1 1 120px; min-width:0 }
