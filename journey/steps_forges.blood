@@ -44,6 +44,10 @@ priv fn forges_day(mut b: Browser, mut w: World, fj: ForgeServer, gt: ForgeServe
     let git = try forge_git_steps(mut b, w, fj)
     b.end_feature(move git)
 
+    b.feature("Publishing and cloning with the selected forges")
+    let projects = try forge_project_steps(mut b, w, fj)
+    b.end_feature(move projects)
+
     b.feature("Sign in to several forges and a forge that limits requests")
     let limits = try forge_limit_steps(mut b, mut w, fj)
     b.end_feature(move limits)
@@ -336,4 +340,53 @@ priv fn public_forge_steps(mut b: Browser, w: World, name: str, host: str, url: 
     let link = decoded<str>(b.ask("$rows[0].querySelector('.pl-title a').href")?)?
     b.open(link)?
     b.wait_for("its page has the title", "document.querySelector('h1, h2')?.textContent.trim().length > 3")?
+}
+
+/// Select a login in the host row. Sending through Git and creating through the API must use the same test account.
+priv fn forge_choose_bob(mut b: Browser, host: str) needs { Drive } fails { Fault } {
+    b.wait_for("choose Bob at $host", "(() => { const select = [...document.querySelectorAll('.forge-choices select')].find(s => s.name === 'use:$host'); const option = [...(select?.options || [])].find(o => o.text === 'bob'); if (!option) return false; select.value = option.value; select.dispatchEvent(new Event('change', {bubbles:true})); return true })()")?
+    b.see("Saved.")?
+    let _ = b.used.insert("forges.choice")
+}
+
+priv fn forge_project_steps(mut b: Browser, w: World, fj: ForgeServer) needs { Drive } fails { Fault } {
+    let host = "127.0.0.1:${fj.port}"
+    b.step("An unoffered forge disappears from both project forms, without losing the sign-in")?
+    b.open("${w.origin}/settings/source")?
+    forge_choose_bob(mut b, host)?
+    for on in [false, true] {
+        b.open("${w.origin}/settings/source")?
+        b.pick("forges.offer", "Forgejo", .Any)?
+        b.wait_for("the switch changes", offer_is("forgejo", on))?
+        b.open("${w.origin}/p?add=clone")?
+        b.wait_for("only the chosen forges are offered when cloning", "(() => {const field=document.querySelector('[name=forge]');return field && [...(field.options || [field])].map(o => o.value).join(',') === '${if on { "github.com,codeberg.org,$host" } else { "github.com" }}'})()")?
+        b.open("${w.origin}/p?add=new")?
+        b.wait_for("the signed-in host is offered for publishing only while enabled", "[...document.querySelectorAll('[data-c=\"newproject.forge\"] option')].some(o => o.value === '$host') === $on")?
+    }
+    b.proves("t3.forges.offer")
+
+    b.step("Publish a worker repository privately with Forgejo")?
+    b.fill("newproject.name", "Winter garden")?
+    b.click_for("newproject.save", .Page("/p/pr_"))?
+    b.click_for("project.settings", .Page("/settings"))?
+    b.see("Publish repository")?
+    b.click_for("project.publish", .Text("Push with"))?
+    b.wait_for("the signed-in Forgejo host with automatic transport", "document.querySelector('[data-c=\"publish.host\"]').value === '$host' && document.querySelector('[data-c=\"publish.way\"]').value === ''")?
+    b.fill("publish.repo", "bob/winter")?
+    b.click_for("publish.save", .Any)?
+    b.see("Published. The branch")?
+    fj.wait_for("bob", "/repos/bob/winter/contents/README.md", "README.md")?
+    let repo = fj.says("bob", "/repos/bob/winter")?
+    if !repo.contains("\"private\":true") { fail Fault.Wrong("The new repository was not private.") }
+
+    b.step("Clone that same private repository by its owner and name")?
+    b.open("${w.origin}/p?add=clone")?
+    b.choose("clone.forge", host)?
+    b.fill("clone.address", "bob/winter")?
+    b.click_for("clone.save", .Page("/p/pr_"))?
+    b.see("Cloned into")?
+    let folder = "${w.folder}/workers/projects/winter"
+    let config = std.sys.Fs.read_text("$folder/.git/config") ?? ""
+    if !config.contains("${fj.web}/bob/winter.git") || !(std.sys.Fs.exists("$folder/README.md") ?? false) { fail Fault.Wrong("The worker did not clone the published branch over the forge's web transport.") }
+    b.proves("t3.forge-forgejo.projects")
 }

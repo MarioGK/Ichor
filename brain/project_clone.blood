@@ -57,21 +57,22 @@ pub fn World.clone_from(w: World, workspace: str, text: str) -> Option<CloneFrom
     let end = parts.find_index({ x => x == "-" }) ?? if kind == .Some(ForgeKind.GitLab) || kind is .None { parts.len() } else { 2 }
     if kind == .Some(ForgeKind.Azure) { end = parts.len() }
     if kind is .None { for i in 2..parts.len() { if i < end && ["tree", "blob", "pull", "pulls", "issues", "src", "commit", "commits", "merge_requests"].any({ x => x == parts[i] }) { end = i } } }
-    let repo = std.text.join(parts.slice(0, end), "/").replace(".git", "")
-    if end < 2 || repo.is_empty() || repo.ends_with("/") { return .None }
-    let written = t.starts_with("git@") || t.starts_with("ssh://") || t.ends_with(".git")
-    let bare = host.clone()
+    if end < 2 { return .None }
+    let repo = std.text.join(parts.slice(0, end), "/")
+    if repo.is_empty() || repo.ends_with("/") { return .None }
     let scheme = if t.starts_with("http://") { "http" } else { "https" }
-    let f = CloneFrom { https: "$scheme://$host/$repo.git", ssh: "git@$bare:$repo.git", name: last_name(repo), host, repo }
+    let (https, ssh) = forge_clone_urls(kind, scheme, host, repo)
+    let f = CloneFrom { https, ssh, name: last_name(repo), host, repo }
     // An own server can have another port for SSH, and what somebody wrote is right.
-    if written { if t.starts_with("http") { f.https = t } else { f.ssh = t } }
+    if !f.ssh.is_empty() && (t.starts_with("ssh://") || !t.contains("://") && t.contains("@")) { f.ssh = t }
+    else if t.starts_with("http") && t.ends_with(".git") && kind != .Some(ForgeKind.Azure) { f.https = t }
     .Some(f)
 }
 
 /// The order in which the addresses are tried. An explicit choice and an address with a sign-in never try the other one.
-pub fn clone_order(f: CloneFrom, way: str, text: str) -> (str, str) {
+pub fn clone_order(f: CloneFrom, way: str, text: str, prefer_ssh: bool = false) -> (str, str) {
     if f.ssh.is_empty() { return (f.https.clone(), "") }
-    let ssh_first = text.trim().starts_with("git@") || text.trim().starts_with("ssh://")
+    let ssh_first = prefer_ssh || text.trim().starts_with("git@") || text.trim().starts_with("ssh@") || text.trim().starts_with("ssh://")
     match way {
         "ssh" => (f.ssh.clone(), "")
         "https" => (f.https.clone(), "")
@@ -193,14 +194,16 @@ pub fn World.clone_act(mut w: World, q: Req) -> Reply needs { Change } {
     let text = q.field("address").trim()
     if project_has_login(text) { return .Wrong { form: "clone", message: "Leave the name and password out of the address. Use Settings, Source control to sign in." } }
     // `owner/name` belongs to the chosen host.
-    let whole = if !text.contains(":") && !text.starts_with("/") && !text.starts_with("file") && text.contains("/") { "https://${q.field("forge")}/$text" } else { text.clone() }
+    let whole = if !text.contains(":") && !text.starts_with("/") && text.contains("/") {
+        w.forge_short_url(q.workspace, q.field("forge"), text) ?? return .Wrong { form: "clone", message: "Choose an offered host and enter the full repository name." }
+    } else { text.clone() }
     let .Some(f) = w.clone_from(q.workspace, whole) else { return .Wrong { form: "clone", message: "This is no repository. Write owner/name, or paste an address." } }
     if !f.host.is_empty() && w.forge_off(q.workspace, f.host) { return .Wrong { form: "clone", message: "${f.host} is switched off in Settings, Source control." } }
     let host = q.field("host")
     let sub = q.field("sub").trim().clone()
     while sub.starts_with("/") { sub = sub[1..sub.len()].clone() }
     if sub.split("/").any({ x => x == ".." || std.text.lower(x) == ".git" }) { return .Wrong { form: "clone", message: "The folder has to be in the repository." } }
-    let order = clone_order(f, q.field("way"), text)
+    let order = clone_order(f, q.field("way"), text, w.forge_ssh_first(q.workspace, f.host))
     let s = CloneState { url: order.0, other: order.1, to: q.field("to").trim(), sub }
     if w.projects.find(q.field("from")) is .Some(p) { if p.workspace == q.workspace { s.from = p.id.clone(); for x in q.sent { if x.0 == "ignored" { s.files.push(x.1.clone()) } } } }
     match w.clone_project(q.workspace, host, f, s) { .Ok(id) => .Go("/p/$id"), .Err(why) => .Wrong { form: "clone", message: why.clone() } }

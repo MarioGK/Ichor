@@ -97,7 +97,7 @@ pub fn World.send_card(w: World, mut h: http.HtmlBuf, p: Project, f: wire.Projec
     kit.input(mut h, "publish", kit.field("origin", "remote", "Name of the remote", "", "text", "", true))
     kit.open(mut h, "label", [("class", "field")])
     kit.elem(mut h, "span", [("class", "label")], "Push with")
-    select(mut h, "publish.way", "way", "Push with", [("https", "HTTPS"), ("ssh", "SSH")], "")
+    select(mut h, "publish.way", "way", "Push with", [("", "Automatic"), ("https", "HTTPS"), ("ssh", "SSH")], "")
     kit.elem(mut h, "small", [], "The server uses its own sign-in of Git.")
     kit.close(mut h, "label")
     kit.form_end(mut h, "publish", "Publish")
@@ -121,7 +121,7 @@ pub fn World.publish_act(mut w: World, q: Req, p: Project) -> Reply needs { Chan
     let cut = whole.rfind("/") ?? 0
     let plan = SendPlan {
         host: q.field("host"), owner: whole[0..cut].clone(), name: whole[if cut == 0 { 0 } else { cut + 1 }..whole.len()].clone(),
-        private: q.field("private") == "on", remote: q.field("remote").trim(), ssh: q.field("way") == "ssh", project: p.id.clone(),
+        private: q.field("private") == "on", remote: q.field("remote").trim(), ssh: q.field("way") == "ssh" || q.field("way").is_empty() && w.forge_ssh_first(p.workspace, q.field("host")), project: p.id.clone(),
     }
     if plan.name.is_empty() || plan.name != project_repo_name(plan.name) { return .Wrong { form: "publish", message: "Use letters, digits, dots, dashes and underscores for the name." } }
     if plan.remote.is_empty() || plan.remote != project_repo_name(plan.remote) { return .Wrong { form: "publish", message: "This is no name for a remote." } }
@@ -131,6 +131,7 @@ pub fn World.publish_act(mut w: World, q: Req, p: Project) -> Reply needs { Chan
 
 /// Makes the repository at the host. The rest follows in `repo_made`.
 pub fn World.send_repo(mut w: World, p: Project, plan: SendPlan, user: str) -> str needs { Change } {
+    if !w.forge_places_offered(p.workspace).any({ x => x.1 == plan.host }) { return "Enable this host in Settings, Source control first." }
     match w.forge_place(p.workspace, plan.host, "${plan.owner}/${plan.name}") {
         .Err(f) => return f.text()
         .Ok(place) => if place.token.is_empty() { return "Noe is not signed in to ${plan.host}." }
@@ -172,7 +173,7 @@ pub fn World.start_answered(mut w: World, part: str, answer: Answer) needs { Cha
                 .Ok(made) => {
                     if !m.wrong.is_empty() { w.sent_says(made, "", "The project is there, but its first commit was not made. ${m.wrong}") }
                     else if !n.forge.is_empty() { if w.projects.rows.get_cloned(made) is .Some(p) {
-                        let why = w.send_repo(p, SendPlan { host: n.forge.clone(), name: last_name(p.folder), project: made.clone() }, n.user)
+                        let why = w.send_repo(p, SendPlan { host: n.forge.clone(), name: last_name(p.folder), project: made.clone(), ssh: w.forge_ssh_first(p.workspace, n.forge) }, n.user)
                         if !why.is_empty() { w.sent_says(made, "", why) }
                     } }
                     w.making_says(id, "/p/$made", "")
