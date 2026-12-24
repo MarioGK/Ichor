@@ -91,6 +91,7 @@ pub fn World.unlink_pull(mut w: World, thread: str, at: PullRef) -> bool needs {
 }
 
 priv fn World.touch_links(mut w: World, thread: str) {
+    w.touch("linked-items:$thread")
     w.touch("links:$thread")
     w.touch("head:$thread")
     w.touch("side")

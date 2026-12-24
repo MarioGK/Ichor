@@ -52,6 +52,7 @@ pub struct World {
     pub forge_logins: store.Table<ForgeLogin>,
     pub pull_desks: store.Table<PullDesk>,
     pub pull_links: store.Table<PullLink>,
+    pub issue_links: store.Table<IssueLink>,
     /// What forges said a moment ago, and what is asked of them. See `forge_work.blood`.
     pub forging: ForgeState = ForgeState {},
     /// Roles, and who changed what. See `access.blood` and `audit.blood`.
@@ -245,6 +246,7 @@ pub fn collections() -> Vec<str> {
         "chips",
         "forge_logins", "pull_desks",
         "pull_links",
+        "issue_links",
         "members", "audit",
         "moves", "safe_copies",
         "thread_groups",
@@ -279,6 +281,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         chips: store.Table.load()?,
         forge_logins: store.Table.load()?, pull_desks: store.Table.load()?,
         pull_links: store.Table.load()?,
+        issue_links: store.Table.load()?,
         members: store.Table.load()?, audit: store.Table.load()?,
         moves: store.Table.load()?, safe_copies: store.Table.load()?,
         thread_groups: store.Table.load()?,

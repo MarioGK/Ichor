@@ -739,6 +739,47 @@
     setTimeout(() => $(`.row-token[data-item="${item}"]`)?.focus(), 200)
   })
 
+  // --- Touch swipe actions on a thread row (2 configurable actions per side) ---
+
+  let rowTouch = null
+  const runSwipeVerb = (verb, id) => {
+    if (!verb || !id) return
+    if (verb === 'snooze') return act('snooze', [id], { minutes: '60' })
+    return act(verb, [id])
+  }
+  addEventListener('touchstart', e => {
+    if (e.touches.length !== 1) return
+    const row = e.target.closest?.('#side-list .side-line[data-thread]')
+    if (!row) return
+    rowTouch = { row, id: row.dataset.thread, x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, locked: false }
+  }, { passive: true })
+  addEventListener('touchmove', e => {
+    if (!rowTouch || e.touches.length !== 1) return
+    const dx = e.touches[0].clientX - rowTouch.x
+    const dy = e.touches[0].clientY - rowTouch.y
+    if (!rowTouch.locked) {
+      if (Math.abs(dy) > 16 && Math.abs(dy) > Math.abs(dx)) { rowTouch = null; return }
+      if (Math.abs(dx) > 12) rowTouch.locked = true
+    }
+    if (rowTouch.locked) {
+      rowTouch.dx = dx
+      rowTouch.row.style.transform = `translateX(${Math.max(-140, Math.min(140, dx))}px)`
+    }
+  }, { passive: true })
+  addEventListener('touchend', () => {
+    if (!rowTouch) return
+    const { row, id, dx } = rowTouch
+    row.style.transform = ''
+    rowTouch = null
+    if (Math.abs(dx) < 50) return
+    const nav = side()
+    const leftActs = (nav?.dataset?.swipeLeft || 'settle,archive').split(',')
+    const rightActs = (nav?.dataset?.swipeRight || 'snooze,wake').split(',')
+    const deep = Math.abs(dx) >= 110
+    const verb = dx < 0 ? (deep ? leftActs[1] : leftActs[0]) : (deep ? rightActs[1] : rightActs[0])
+    runSwipeVerb(verb, id)
+  }, { passive: true })
+
   // --- Start ---
 
   new MutationObserver(paint).observe(side(), { childList: true, subtree: true, attributeFilter: ['class', 'data-thread', 'data-project'] })

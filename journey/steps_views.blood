@@ -66,6 +66,7 @@ pub fn views_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     side_chats_and_split_steps(mut b, mut w, th1, th2)?
     views_copy_and_links_steps(mut b, mut w)?
     views_search_and_new_thread_steps(mut b, mut w)?
+    views_mobile_and_links_steps(mut b, mut w)?
 }
 
 priv fn views_model(w: World) -> str {
@@ -931,4 +932,172 @@ priv fn run_git_init(dir: str) -> str needs { Drive } fails { Fault } {
     let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("git init failed: $e") }
     if !(out.status is .Code(0)) { fail Fault.Wrong("git init failed: ${out.stderr}") }
     dir.clone()
+}
+
+priv fn views_mobile_and_links_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Arrange threads without dragging using the Arrange threads sheet and Move up/down")?
+    b.enter(w)?
+    // Create two clean threads to arrange and swipe.
+    let m1_res = views_status(w, by_cookie(w.cookie), .Post, "/t", "text=Mobile+arrange+one+https://github.com/acme/demo/pull/77", 200)?
+    let th_m1 = extract_thread_id(m1_res.text)
+    let m2_res = views_status(w, by_cookie(w.cookie), .Post, "/t", "text=Mobile+arrange+two", 200)?
+    let th_m2 = extract_thread_id(m2_res.text)
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_m1/stop", "", 204)?
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_m2/stop", "", 204)?
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_m1/rename", "title=Arrange+One", 204)?
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_m2/rename", "title=Arrange+Two", 204)?
+
+    b.open("${w.origin}/t/$th_m1")?
+    // Open Arrange threads sheet from sidebar view menu.
+    b.click_for("side.view", .Text("Arrange threads"))?
+    b.click_for("side.arrange", .Text("Arrange threads"))?
+    b.wait_for("arrange sheet open", "!!document.querySelector('[data-c=\"arrange.down\"]')")?
+    b.click_for("arrange.down", .Any)?
+    b.wait_for("arrange up available", "!!document.querySelector('[data-c=\"arrange.up\"]')")?
+    b.click_for("arrange.up", .Any)?
+    b.click_for("arrange.close", .Gone("Arrange threads"))?
+    // Also exercise Move up and Move down in thread context menu.
+    let _ = b.ask("document.getElementById('head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 220, clientY: 20 }))")?
+    b.wait_for("move-down menu item", "!!document.querySelector('[data-c=\"thread.move-down\"]')")?
+    b.click_for("thread.move-down", .Any)?
+    let _ = b.ask("document.getElementById('head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 220, clientY: 20 }))")?
+    b.wait_for("move-up menu item", "!!document.querySelector('[data-c=\"thread.move-up\"]')")?
+    b.click_for("thread.move-up", .Any)?
+    b.proves("t3.threads.mobile.arrange")
+
+    b.step("Configure swipe actions on a phone and swipe a thread row")?
+    b.open("${w.origin}/settings/list")?
+    b.see("Swipe actions on a phone")?
+    b.choose("list-swipe.left1", "archive")?
+    b.choose("list-swipe.left2", "settle")?
+    b.choose("list-swipe.right1", "open")?
+    b.choose("list-swipe.right2", "snooze")?
+    b.click_for("list-swipe.save", .Text("Settings saved."))?
+    b.choose("list-swipe.left1", "settle")?
+    b.click_for("list-swipe.save", .Text("Settings saved."))?
+    b.open("${w.origin}/t/$th_m1")?
+    let swipe_attr = decoded<str>(b.ask("document.getElementById('side').dataset.swipeRight || ''")?)?
+    if swipe_attr != "open,snooze" { fail Fault.Wrong("swipe prefs not reflected on #side: '$swipe_attr'") }
+    // Dispatch touch swipe left (-80px) on Arrange Two -> triggers short left action (settle)!
+    let _ = b.ask("""
+      (() => {
+        const row = document.getElementById('side-$th_m2');
+        const mk = (type, x) => {
+          const ev = new Event(type, { bubbles: true, cancelable: true });
+          const pt = { clientX: x, clientY: 200 };
+          Object.defineProperty(ev, 'touches', { value: type === 'touchend' ? [] : [pt] });
+          return ev;
+        };
+        row.dispatchEvent(mk('touchstart', 200));
+        row.dispatchEvent(mk('touchmove', 110));
+        row.dispatchEvent(mk('touchend', 110));
+      })()
+    """)?
+    b.wait_for("swiped thread settled", "document.getElementById('side-$th_m2')?.dataset.part === 'settled' || !document.getElementById('side-$th_m2')")?
+    b.proves("t3.threads.mobile.swipe")
+
+    // Verify Web Share Target (/share-into) puts shared text/URL into a chosen thread (native feature, web form).
+    b.open("${w.origin}/share-into?title=Bug+report&text=Shared+from+phone&url=https://example.com/1")?
+    b.see("Share into a thread")?
+    b.fill("share-into.text", "Shared from phone https://example.com/1")?
+    b.choose("share-into.target", th_m1)?
+    b.click_for("share-into.open", .Page("/t/$th_m1"))?
+
+    b.step("Switch MCP servers and skills per thread via API")?
+    // Enable workflows and install noe-workflows skill so there is a real skill to toggle per thread.
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/settings/flows/toggle", "", 200)?
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/settings/flows/skill", "", 200)?
+    let tools_before = views_status(w, by_cookie(w.cookie), .Get, "/api/threads/$th_m1/tools", "", 200)?
+    if !tools_before.text.contains("noe-workflows") || !tools_before.text.contains("\"enabled\":true") {
+        fail Fault.Wrong("expected noe-workflows enabled by default: ${tools_before.text}")
+    }
+    let _ = views_status(w, .Nobody, .Get, "/api/threads/$th_m1/tools", "", 401)?
+    let tools_off = views_post_json_auth(w, w.cookie, "/api/threads/$th_m1/tools", "{\"skills\":{\"noe-workflows\":false}}")?
+    if !tools_off.text.contains("\"enabled\":false") || !tools_off.text.contains("\"override_state\":\"off\"") {
+        fail Fault.Wrong("per-thread override off did not apply: ${tools_off.text}")
+    }
+    let tools_reset = views_post_json_auth(w, w.cookie, "/api/threads/$th_m1/tools", "{\"skills\":{\"noe-workflows\":null}}")?
+    if !tools_reset.text.contains("\"enabled\":true") || !tools_reset.text.contains("\"override_state\":\"\"") {
+        fail Fault.Wrong("per-thread override reset did not restore default: ${tools_reset.text}")
+    }
+    b.proves("t3.threads.tools.per-thread")
+
+    b.step("Link pull requests and issues via right-click, Linked items panel, hover card and issue page")?
+    b.open("${w.origin}/t/$th_m1")?
+    // Right-click the PR URL inside chat -> Link to thread, then Unlink from thread.
+    let _ = b.ask("document.querySelector('#main a[href*=\"/pull/77\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }))")?
+    b.wait_for("chat PR menu", "!!document.querySelector('[data-c=\"chat-pr.link\"]')")?
+    b.click_for("chat-pr.link", .Text("Linked github.com/acme/demo/77"))?
+    let _ = b.ask("document.querySelector('#main a[href*=\"/pull/77\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }))")?
+    b.wait_for("chat PR unlink menu", "!!document.querySelector('[data-c=\"chat-pr.unlink\"]')")?
+    b.click_for("chat-pr.unlink", .Text("Unlinked github.com/acme/demo/77"))?
+
+    // Open Linked items tab from thread menu, link PR #77, watch/unwatch, and link issue ENG-42.
+    b.click_for("thread.menu", .Text("Linked items"))?
+    b.click_for("thread.linked-items", .Page("panel=linked-items"))?
+    b.look("linked-items")?
+    b.fill("pull.add-input", "https://github.com/acme/demo/pull/77")?
+    b.click_for("pull.add-save", .Text("#77"))?
+    b.click_for("pull.watch", .Text("Watching"))?
+    b.click_for("pull.unwatch", .Gone("Watching"))?
+
+    b.fill("issue.add-key", "ENG-42")?
+    b.fill("issue.add-title", "Fix mobile layout jitter")?
+    b.choose("issue.add-state", "in_progress")?
+    b.fill("issue.add-assignees", "Alice, Bob")?
+    b.click_for("issue.add-save", .Text("ENG-42"))?
+    b.see("Fix mobile layout jitter")?
+    b.see("Alice, Bob")?
+
+    // Check thread hover card API includes both PR #77 and issue ENG-42 with details.
+    let card_res = views_status(w, by_cookie(w.cookie), .Post, "/card/t/$th_m1", "", 200)?
+    if !card_res.text.contains("#77") || !card_res.text.contains("ENG-42") || !card_res.text.contains("Alice, Bob") {
+        fail Fault.Wrong("hover card missing PR or issue details: ${card_res.text}")
+    }
+    // Open issue page /issues/ENG-42 -> lists linked thread Arrange One -> click back.
+    b.click_for("issue.open", .Page("/issues/ENG-42"))?
+    b.see("Fix mobile layout jitter")?
+    b.see("Alice, Bob")?
+    b.click_for("issue.open-thread", .Page("/t/$th_m1"))?
+    // Unlink PR #77 and issue ENG-42 from the panel.
+    b.open("${w.origin}/t/$th_m1?panel=linked-items")?
+    b.click_for("pull.unlink", .Text("Unlinked"))?
+    b.click_for("issue.unlink", .Text("Unlinked issue ENG-42"))?
+    b.proves("t3.threads.link.pull-request")
+    b.proves("t3.threads.link.issues")
+
+    b.step("Agent links and watches pull requests and links issues using its tools")?
+    let model = views_model(w)
+    if !model.is_empty() {
+        open_settings(mut b, "servers", "/settings/servers")?
+        b.pick("fleet.pause", "Resume", .Text("Pause"))?
+        b.pick("fleet.pause", "Resume", .Gone("Resume"))?
+        let saved_patience = b.patience_ms
+        b.patience_ms = 60_000
+        let pr_res = views_status(w, by_cookie(w.cookie), .Post, "/t", "model=${brain.url_encode(model)}&text=Call+link_pull_request+with+pulls+%5B%22https%3A%2F%2Fgithub.com%2Facme%2Fdemo%2Fpull%2F88%22%5D+and+review+true%2C+then+call+watch_pull_request+for+that+pull+request%2C+then+call+link_issue+with+key+%22ENG-99%22+and+title+%22Review+PR+88%22%2C+then+reply+DONE_LINKING.", 200)?
+        let th_pr = extract_thread_id(pr_res.text)
+        b.open("${w.origin}/t/$th_pr?panel=linked-items")?
+        b.wait_for("agent linked PR #88 and issue ENG-99", "document.getElementById('panel').innerText.includes('#88') && document.getElementById('panel').innerText.includes('ENG-99')")?
+        b.see("Review", "#panel")?
+        b.see("Watching", "#panel")?
+        b.proves("t3.threads.link.pull-request-tools")
+        b.patience_ms = saved_patience
+    }
+}
+
+priv fn views_post_json_auth(w: World, cookie: str, path: str, body: str) -> Answered needs { Drive } fails { Fault } {
+    provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
+        provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+            try {
+                let ask = http.ClientRequest.new(.Post, "${w.origin}$path")
+                    .with_header("Origin", w.origin)?
+                    .with_header("Cookie", "noe_session=$cookie")?
+                    .with_header("Content-Type", "application/json")?
+                    .with_text_body(body)
+                    .with_timeout(http.ClientTimeout { total_ms: 20_000 })
+                let answer = http.Client.execute(ask)?
+                Answered { status: answer.status.to_u64(), text: answer.text()?, cookie: answer.header("set-cookie") ?? "", place: answer.header("location") ?? "" }
+            } catch { _ => fail Fault.Wrong("Noe did not answer to a JSON request to $path") }
+        }
+    }
 }

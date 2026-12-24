@@ -270,6 +270,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /composer/title", "threads.read")
         rule("POST /composer/chip", "threads.read")
         rule("POST /side/search", "threads.read")
+        rule("POST /side/arrange", "threads.read")
         rule("GET /settings/diffs", OWN)
         rule("POST /diffs/*/*", OWN)
         rule("GET /settings/keys", OWN)
@@ -341,6 +342,9 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("GET /", "threads.read")
         rule("GET /new", "threads.read")
         rule("GET /e/*/*", "threads.read")
+        rule("GET /issues/**", "threads.read")
+        rule("GET /share-into", "threads.read")
+        rule("GET /api/threads/**", "threads.read")
         rule("GET /t/**", "threads.read")
         rule("GET /m/**", "threads.read")
         rule("GET /p/**", "threads.read")
@@ -401,6 +405,8 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /attach/**", "threads.write")
         rule("POST /t", "threads.write", "Started a thread")
         rule("POST /new/**", "threads.write", "Started a thread from link")
+        rule("POST /share-into/**", "threads.write", "Shared into a thread")
+        rule("POST /api/threads/**", "threads.write", "Managed thread via API")
         rule("POST /t/*/find", "threads.read")
         rule("POST /t/*/pull", "threads.write", "Linked a pull request to a thread")
         rule("POST /t/*/say", "threads.write", "Wrote a message")
@@ -583,7 +589,7 @@ priv fn topic_right(kind: str) -> str {
         "bot-files" | "bot-history" | "bot-commit" | "bot-compare" => "files.read"
         "noes" => "access.read"
         "linked" | "overview" | "sidelist" | "archive" | "asks" | "routines" | "reviews" | "missions" | "bots" | "models" | "activity" | "around" | "thread" | "browser" | "room" | "roomset" | "team" | "beside" | "strip" | "agents" | "routine" | "review" => "threads.read"
-        "mtask" | "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" | "guest" | "side-panel" => "threads.read"
+        "mtask" | "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" | "guest" | "side-panel" | "linked-items" => "threads.read"
         _ => if kind == "bot" || kind.starts_with("bot-") { "threads.read" } else { EVERYTHING }
     }
 }

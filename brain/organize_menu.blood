@@ -48,6 +48,8 @@ pub fn World.thread_menu(w: World, q: Req) -> Option<http.SafeHtml> needs { std.
             if !t.stand.group.is_empty() { list.push(kit.Choice { control: "thread.ungroup", label: "Remove from group", sign: "x", act: .Post("/threads/ungroup") }) }
         }
         list.push(kit.Choice { control: "thread.tags", label: if t.stand.tags.is_empty() { "Tags…" } else { "Tags: ${std.text.join(t.stand.tags, ", ")}" }, sign: "tag", act: .Post("/threads/tags") })
+        list.push(kit.Choice { control: "thread.move-up", label: "Move up", sign: "up", act: .Post("/threads/move?dir=up") })
+        list.push(kit.Choice { control: "thread.move-down", label: "Move down", sign: "down", act: .Post("/threads/move?dir=down") })
         list.push(kit.Choice { control: "thread.copy", label: "Copy", sign: "files", act: .Menu("$here/copy") })
         list.push(kit.Choice { control: "thread.share", label: "Share", sign: "out", act: .Here("noePhone.share({title:${kit.js(t.title)},url:location.origin+'/t/${t.id}'})") })
         list.push(kit.Choice { control: "thread.select", label: "Select threads", sign: "check", act: .Here("noePhone.selectThread('${t.id}')") })
@@ -181,6 +183,7 @@ pub fn World.threads_more(mut w: World, q: Req) -> Reply needs { Change } {
     match verb {
         "group" | "ungroup" => return w.group_act(q)
         "place" => return w.place_threads(q)
+        "move" => return w.move_thread_step(q)
         "custom" | "grouping" | "tags" | "tag" | "delete" | "forget" => ()
         _ => return w.threads_act(q)
     }

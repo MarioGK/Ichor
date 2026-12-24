@@ -289,6 +289,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     }
     kit.button(mut h, "thread.copy-link", "Copy link", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); noe.copyText(location.origin + '/t/${t.id}')"))
     kit.button(mut h, "thread.transcript", "Download transcript", "files", .Item, .Here("el.closest('[popover]')?.hidePopover(); location.assign('/t/${t.id}/transcript')"))
+    kit.button(mut h, "thread.linked-items", "Linked items", "tag", .Item, .Go("/t/${t.id}?panel=linked-items"))
     kit.button(mut h, "thread.popout", "Open in its own window", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); noe.commands.popout?.()"))
     kit.button(mut h, "thread.usage", "Usage", "gear", .Item, .Show("thread-usage"))
     kit.button(mut h, "editor.open", "Open in local editor", "code", .Item, .Here("el.closest('[popover]')?.hidePopover(); noePhone.openEditor(${kit.js(t.host)},${kit.js(t.branch)})"))
@@ -568,11 +569,9 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             w.touch("head:$id")
             return .Done
         }
-        // From the palette: an address, or the number of a pull request in the repository of the project.
-        "pull" => return match w.read_pull(t.workspace, t.project, q.asked("text")) {
-            .Ok(at) => .Say(if w.link_pull(id, at, "person") { "Linked ${at.path()}." } else { "It is linked already." })
-            .Err(why) => .Say(why.clone())
-        }
+        // Linked pull requests and issues (manual link/unlink/watch/unwatch and chat right-click).
+        "pull" => return w.thread_pull_more_act(q, t)
+        "issue" => return w.thread_issue_act(q, t)
         "find" => return .Data(std.json.encode(w.find_in_thread(id, text)))
         "steer" => w.steer(id, q.at(3))
         "unqueue" => w.unqueue(id, q.at(3))

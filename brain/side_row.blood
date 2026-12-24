@@ -83,9 +83,27 @@ priv fn row_count(mut h: http.HtmlBuf, sign: str, n: u64, what: str) {
 /// "claude/haiku" as people say it.
 pub fn short_model(t: Thread) -> str { if t.model.is_empty() { name_of(t.provider) } else { t.model.clone() } }
 
-/// What other features know about a thread. They fill these in.
-pub fn World.row_pull(w: World, mut h: http.HtmlBuf, t: Thread) {}
-pub fn World.row_issues(w: World, mut h: http.HtmlBuf, t: Thread) {}
+/// Pull request badges in sidebar rows and thread hover cards.
+pub fn World.row_pull(w: World, mut h: http.HtmlBuf, t: Thread) {
+    let links = w.links_of(t.id)
+    if links.is_empty() { return }
+    for l in links {
+        let label = "#${l.at.number}"
+        let extra = pull_checks_word(l.checks)
+        let tip = "${pull_link_state_word(l)}${if extra.is_empty() { "" } else { " · $extra" }}${if l.fit == .Conflicts { " · Conflicts" } else { "" }}"
+        kit.elem(mut h, "small", [("class", "row-tag pr-badge"), ("title", tip)], label)
+    }
+}
+
+/// Issue badges in sidebar rows and thread hover cards.
+pub fn World.row_issues(w: World, mut h: http.HtmlBuf, t: Thread) {
+    let list = w.issues_of(t.id)
+    if list.is_empty() { return }
+    for x in list {
+        let tip = "${x.key}${if x.title.is_empty() { "" } else { " — ${x.title}" }} (${issue_state_label(x.state)})"
+        kit.elem(mut h, "small", [("class", "row-tag issue-badge"), ("title", tip)], x.key)
+    }
+}
 
 pub fn World.terminals_of(w: World, thread: str) -> u64 {
     w.shells_of(thread).len()
@@ -141,7 +159,23 @@ pub fn World.card_act(w: World, q: Req) -> Reply needs { std.sys.Clock } {
         kit.elem(mut h, "span", [], f.1)
         kit.end(mut h)
     }
-    w.row_pull(mut h, t)
+    for l in w.links_of(t.id) {
+        let detail = "#${l.at.number} · ${pull_link_state_word(l)}"
+        let cw = pull_checks_word(l.checks)
+        if !cw.is_empty() { detail.push(" · $cw") }
+        if l.fit == .Conflicts { detail.push(" · Conflicts") }
+        kit.div(mut h, "card-fact")
+        kit.icon(mut h, "fork")
+        kit.elem(mut h, "span", [], detail)
+        kit.end(mut h)
+    }
+    for x in w.issues_of(t.id) {
+        let who = if x.assignees.is_empty() { "" } else { " · ${std.text.join(x.assignees, ", ")}" }
+        kit.div(mut h, "card-fact")
+        kit.icon(mut h, "tag")
+        kit.elem(mut h, "span", [], "${x.key} (${issue_state_label(x.state)})${if x.title.is_empty() { "" } else { " — ${x.title}" }}$who")
+        kit.end(mut h)
+    }
     .Draw(h.finish().into_str())
 }
 
@@ -191,6 +225,7 @@ pub fn World.side_menu(mut w: World, q: Req) -> Option<http.SafeHtml> needs { Ch
     if v.by_project { list.push(side_tick("side.two-lines", "Two lines for each thread", if v.tall { "/side/set/lines/" } else { "/side/set/lines/2" }, v.tall)) }
     list.push(side_tick("side.working", "Working in a section of its own", if v.working { "/side/set/working/off" } else { "/side/set/working/" }, v.working))
     list.push(kit.Choice { control: "side.order", label: "Order", sign: "sliders", act: .Menu("/menu/side/order"), apart: true })
+    list.push(kit.Choice { control: "side.arrange", label: "Arrange threads", sign: "layers", act: .Post("/side/arrange") })
     list.push(kit.Choice { control: "side.projects", label: "Projects", sign: kit.sign_of("Projects"), note: if q.field("projects").is_empty() { "All" } else { "${q.field("projects").split(",").len()}" }, act: .Menu("/menu/side/projects") })
     list.push(kit.Choice { control: "side.servers", label: "Servers", sign: kit.sign_of("Servers"), note: if v.hosts.is_empty() { "All" } else { "${v.hosts.len()} hidden" }, act: .Menu("/menu/side/servers") })
     list.push(kit.Choice { control: "side.archive", label: "Archive", sign: "archive", act: .Go("/settings/archive"), apart: true })

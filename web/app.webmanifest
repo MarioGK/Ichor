@@ -8,6 +8,11 @@
   "display": "standalone",
   "launch_handler": { "client_mode": "focus-existing" },
   "handle_links": "preferred",
+  "share_target": {
+    "action": "/share-into",
+    "method": "GET",
+    "params": { "title": "title", "text": "text", "url": "url" }
+  },
   "background_color": "#000000",
   "theme_color": "#000000",
   "handle_links": "preferred",

@@ -82,6 +82,8 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     match q.at(0) {
         "" => .Some(w.home_page(q))
         "new" => .Some(w.prompt_link_page(q))
+        "issues" => .Some(w.issue_page(q))
+        "share-into" => .Some(w.share_into_page(q))
         "e" => if !q.at(2).is_empty() { w.thread_page(Req { path: ["t", q.at(2)], ..q.clone() }) } else { .None }
         "t" => if q.at(1).is_empty() { .Some(w.threads_page(q)) } else { w.thread_page(q) }
         "m" => w.mission_page(q)
@@ -142,6 +144,7 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
     match q.at(0) {
         "t" => w.thread_act(q)
         "new" => w.prompt_link_act(q)
+        "share-into" => w.share_into_act(q)
         "p" => w.project_act(q)
         "threads" => w.threads_more(q)
         "groups" => w.groups_act(q)
@@ -220,6 +223,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "team" => .Some(Drawn { topic: "team:$id", html: w.draw_team(id) })
         "plan-saved" => w.draw_plan_saved(part)
         "side-turns" => w.draw_side_panel_turns(id)
+        "linked-items" => w.draw_links_part(id)
         "head" | "queue" | "turns" | "turn" | "item" => w.draw_thread_part(kind, id)
         _ => w.draw_mission_part(kind, id)
     }
@@ -262,7 +266,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic.starts_with("texts:") { return [topic.clone()] }
     if topic.starts_with("shell:") { return ["shells:${topic[6..topic.len()]}", "ports:${topic[6..topic.len()]}"] }
     if topic.starts_with("side-panel:") { return ["side-turns:${topic[11..topic.len()]}"] }
-    if topic.starts_with("browser:") || topic.starts_with("team:") || topic.starts_with("beside:") || topic.starts_with("strip:") { return [topic.clone()] }
+    if topic.starts_with("browser:") || topic.starts_with("team:") || topic.starts_with("beside:") || topic.starts_with("strip:") || topic.starts_with("linked-items:") { return [topic.clone()] }
     if topic.starts_with("screen:") {
         let words = topic.split(":")
         return if words.len() == 3 { ["login:${words[2]}"] } else { [] }

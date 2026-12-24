@@ -38,6 +38,7 @@ pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock }
     list.append_move(move_tools())
     list.append_move(noe_tools())
     list.append_move(w.pull_tools(by))
+    list.append_move(w.issue_tools())
     list.append_move(w.connection_tools(by))
     if !w.connections_for(by.thread).is_empty() { list.push(McpCatalog.entry()) }
     list.append_move(w.delegate_tools(by))
@@ -58,6 +59,7 @@ pub fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<
     if w.noe_tool(by, name, args) is .Some(done) { return done }
     if w.connection_tool(by, name, args) is .Some(done) { return done }
     if w.delegate_tool(by, name, args) is .Some(done) { return done }
+    if w.issue_tool(by, name, args) is .Some(done) { return done }
     match name {
         "t3_tool_search" => match read_args<McpSearch>(args) { .Ok(a) => w.mcp_search(by, a.query), .Err(e) => .Err(e.clone()) }
         "run_command" | "command_status" | "command_stop" => w.mcp_command(by, name, args)

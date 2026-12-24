@@ -214,6 +214,20 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
                 if second == "leave" { cut_off(world, lives) }
                 return .Reply(match said { .Some(text) => http.Response.text(200, text).with_content_type(if second == "mcp" { "application/json" } else { "text/plain" }), .None => http.Response.status(202) })
             }
+            if first == "api" && second == "threads" && q.at(3) == "tools" {
+                let raw = std.bytes.to_str(req.body_bytes()) ?? "{}"
+                let out: Option<str> = .None
+                world.with_mutex { mut w =>
+                    if w.threads.rows.get_cloned(q.at(2)) is .Some(t) {
+                        if t.workspace == q.workspace {
+                            w.apply_thread_tool_overrides(t, raw)
+                            out = .Some(std.json.encode(w.thread_tools_state(t)))
+                        }
+                    }
+                }
+                let .Some(json) = out else { return .Reply(http.Response.status(404)) }
+                return .Reply(http.Response.text(200, json).with_content_type("application/json").with_header("Cache-Control", "no-store"))
+            }
             if first == "keys" { return .Reply(answer(keys_call(world, config.age_key, q))) }
             let held: Option<(str, Vec<str>)> = .None
             world.with_mutex { mut w => held = w.hold_keys(mut q) }
@@ -223,6 +237,16 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             // The change may have removed a person, a server, or ended a guest link.
             if first == "settings" || first == "fleet" || first == "p" || (first == "t" && q.at(2) == "guest") || (first == "threads" && q.at(1) == "archive") { cut_off(world, lives) }
             return .Reply(answer(reply))
+        }
+        if first == "api" && second == "threads" && q.at(3) == "tools" {
+            let out: Option<str> = .None
+            world.with_mutex { mut w =>
+                if w.threads.rows.get_cloned(q.at(2)) is .Some(t) {
+                    if t.workspace == q.workspace { out = .Some(std.json.encode(w.thread_tools_state(t))) }
+                }
+            }
+            let .Some(json) = out else { return .Reply(http.Response.status(404)) }
+            return .Reply(http.Response.text(200, json).with_content_type("application/json").with_header("Cache-Control", "no-store"))
         }
         if first == "api" && second == "backups" {
             let report = ""

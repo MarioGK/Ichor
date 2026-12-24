@@ -420,6 +420,38 @@
     }
   })
 
+  // --- Right-click on a pull request URL inside chat: Link to thread / Unlink from thread ---
+  document.addEventListener('contextmenu', e => {
+    const link = e.target?.closest?.('#main a[href]')
+    if (!link) return
+    const href = link.getAttribute('href') || ''
+    if (!/\/(?:pull|pulls|merge_requests)\/\d+/.test(href)) return
+    const tid = threadId()
+    if (!tid) return
+    e.preventDefault()
+    e.stopPropagation()
+    const menu = byId('context-menu')
+    if (!menu) return
+    menu.replaceChildren()
+    const addBtn = (ctrl, label, url) => {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'btn item'
+      b.dataset.c = ctrl
+      b.textContent = label
+      b.onclick = async () => {
+        menu.hidePopover()
+        await noe.post?.(url, { text: href })
+      }
+      menu.append(b)
+    }
+    addBtn('chat-pr.link', 'Link to thread', `/t/${tid}/pull`)
+    addBtn('chat-pr.unlink', 'Unlink from thread', `/t/${tid}/pull/unlink`)
+    menu.showPopover()
+    menu.style.left = Math.min(e.clientX, innerWidth - menu.offsetWidth - 8) + 'px'
+    menu.style.top = Math.min(e.clientY, innerHeight - menu.offsetHeight - 8) + 'px'
+  }, true)
+
   // --- Register commands & slash handlers ---
   if (window.noe?.commands) {
     Object.assign(noe.commands, {

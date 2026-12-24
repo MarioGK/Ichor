@@ -4,7 +4,10 @@ namespace brain
 
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "link_pull_request", about: "Links pull requests to this conversation. Noe shows their state beside it. One that you open with pull_request_create is linked already.")
-pub struct LinkPullRequest { @kit.Args(about: "Addresses, or numbers in the repository of this project", required: true) pub pulls: Vec<str> = [] }
+pub struct LinkPullRequest {
+    @kit.Args(about: "Addresses, or numbers in the repository of this project", required: true) pub pulls: Vec<str> = [],
+    @kit.Args(about: "Set true when this thread was started to review this pull request so it settles with it") pub review: bool = false,
+}
 
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "unlink_pull_request", about: "Takes links to pull requests away from this conversation: those that you name, or all in some states.")
@@ -158,7 +161,7 @@ pub fn World.pull_tools(w: World, by: Caller) -> Vec<str> {
 pub fn World.pull_call(mut w: World, by: Caller, name: str, args: str) -> Option<wire.Called> needs { Change } {
     if by.thread.checks || is_tidy(by.thread) { return .None }
     let said: Result<str, str> = match name {
-        "link_pull_request" => match read_args<LinkPullRequest>(args) { .Ok(a) => w.link_tool(by, a), .Err(e) => .Err(e.clone()) }
+        "link_pull_request" | "link_pull_requests" => match read_args<LinkPullRequest>(args) { .Ok(a) => w.link_tool(by, a), .Err(e) => .Err(e.clone()) }
         "unlink_pull_request" => match read_args<UnlinkPullRequest>(args) { .Ok(a) => w.unlink_tool(by, a), .Err(e) => .Err(e.clone()) }
         "list_thread_pull_requests" => match read_args<ListThreadPulls>(args) { .Ok(a) => w.list_links_tool(by, a), .Err(e) => .Err(e.clone()) }
         "watch_pull_request" => match read_args<WatchPullRequest>(args) { .Ok(a) => w.watch_tool(by, a), .Err(e) => .Err(e.clone()) }
@@ -202,7 +205,9 @@ priv fn World.link_tool(mut w: World, by: Caller, a: LinkPullRequest) -> Result<
             .Ok(at) => {
                 good = true
                 let name = "${at.repo}#${at.number}"
-                out.push(if w.link_pull(by.thread.id, at, "model", if text.contains("://") { text } else { "" }) { "Linked $name." } else { "$name was linked already." })
+                let added = w.link_pull(by.thread.id, at, "model", if text.contains("://") { text } else { "" })
+                if a.review { w.set_pref(.Thread(by.thread.id.clone()), "review.pr", at.path()) }
+                out.push(if added { "Linked $name." } else { "$name was linked already." })
             }
             .Err(why) => out.push("${short(text, 200)}: $why")
         }

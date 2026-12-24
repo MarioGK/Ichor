@@ -111,6 +111,7 @@ pub fn World.side_act(mut w: World, q: Req) -> Reply needs { Change } {
         "project" => return w.place_project(q)
         "group" => return w.place_group(q)
         "search" => return w.side_search(q)
+        "arrange" => return w.arrange_sheet(q)
         _ => return .Missing
     }
     let _ = w.dirty.insert(side_topic(q.workspace, q.session))
@@ -182,11 +183,11 @@ priv fn urgency(t: kit.Tone) -> u64 { match t { .Ask => 5, .Bad => 4, .Busy => 3
 // --- The list ---
 
 /// Ids with the number that sorts them.
-struct SideLists {
-    pinned: Vec<(str, u64)> = [], active: Vec<(str, u64)> = [], working: Vec<(str, u64)> = [], snoozed: Vec<(str, u64)> = [], settled: Vec<(str, u64)> = [],
+pub struct SideLists {
+    pub pinned: Vec<(str, u64)> = [], pub active: Vec<(str, u64)> = [], pub working: Vec<(str, u64)> = [], pub snoozed: Vec<(str, u64)> = [], pub settled: Vec<(str, u64)> = [],
 }
 
-priv fn World.side_lists(w: World, v: SideView) -> SideLists needs { std.sys.Clock } {
+pub fn World.side_lists(w: World, v: SideView) -> SideLists needs { std.sys.Clock } {
     let l = SideLists {}
     let at = now()
     let tags = w.pref(.Workspace(v.workspace.clone()), "tags.hide") == "on"
@@ -220,7 +221,13 @@ pub fn World.draw_side(w: World, workspace: str, session: str) -> http.SafeHtml 
     let v = w.side_view(workspace, session)
     let l = w.side_lists(v)
     let h = http.HtmlBuf.with_capacity(32_768)
-    kit.open(mut h, "nav", [("class", "side"), ("id", "side"), ("aria-label", "Menu"), ("data-mode", if v.by_project { "projects" } else { "states" }), ("data-ask-unpin", if w.asks_first(session, "unpin") { "on" } else { "" }), ("data-ask-archive", if w.asks_first(session, "archive") { "on" } else { "" })])
+    let swipe_left = "${w.swipe_pref(v.user, "left1", "settle")},${w.swipe_pref(v.user, "left2", "archive")}"
+    let swipe_right = "${w.swipe_pref(v.user, "right1", "snooze")},${w.swipe_pref(v.user, "right2", "wake")}"
+    kit.open(mut h, "nav", [
+        ("class", "side"), ("id", "side"), ("aria-label", "Menu"), ("data-mode", if v.by_project { "projects" } else { "states" }),
+        ("data-ask-unpin", if w.asks_first(session, "unpin") { "on" } else { "" }), ("data-ask-archive", if w.asks_first(session, "archive") { "on" } else { "" }),
+        ("data-swipe-left", swipe_left), ("data-swipe-right", swipe_right),
+    ])
     kit.div(mut h, "side-head")
     kit.open(mut h, "img", [("src", file_address("icon.svg", w.web_files)), ("width", "22"), ("height", "22"), ("alt", "")])
     h.raw("<b>Noe</b>")

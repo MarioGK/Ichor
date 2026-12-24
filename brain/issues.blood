@@ -1,0 +1,332 @@
+/// Linked issues and the "Linked items" panel (pull requests + issues) for a thread, plus `/issues/<key>` pages.
+namespace brain
+
+@derive(std.Json, std.Eq, store.Doc)
+@store.Doc(name: "issue_links")
+pub struct IssueLink {
+    pub id: str,
+    pub workspace: str = "",
+    pub thread: str = "",
+    /// Key such as `ENG-42` or `acme/demo#17`.
+    pub key: str = "",
+    pub title: str = "",
+    /// `open`, `in_progress`, or `closed`.
+    pub state: str = "open",
+    pub assignees: Vec<str> = [],
+    pub url: str = "",
+    /// `person` or `model`.
+    pub from: str = "person",
+    pub gone: bool = false,
+    pub created: u64 = 0,
+}
+
+priv fn issue_link_id(thread: str, key: str) -> str {
+    "il_${sha256("$thread ${std.text.lower(key.trim())}")[0..24]}"
+}
+
+/// Active issues linked to a thread, oldest first.
+pub fn World.issues_of(w: World, thread: str) -> Vec<IssueLink> {
+    let out: Vec<IssueLink> = []
+    w.issue_links.rows.for_each({ _, x => if x.thread == thread && !x.gone { out.push(x.clone()) } })
+    out.sort_by({ a, b => a.created.cmp(b.created) })
+    out
+}
+
+/// Threads in `workspace` linked to an issue key (case-insensitive).
+pub fn World.threads_of_issue(w: World, workspace: str, key: str) -> (Option<IssueLink>, Vec<Thread>) {
+    let want = std.text.lower(key.trim())
+    let sample: Option<IssueLink> = .None
+    let out: Vec<Thread> = []
+    w.issue_links.rows.for_each({ _, x =>
+        if x.workspace == workspace && !x.gone && std.text.lower(x.key) == want {
+            if sample.is_none() || (!x.title.is_empty() && sample is .Some(s) && s.title.is_empty()) { sample = .Some(x.clone()) }
+            if w.threads.rows.get_cloned(x.thread) is .Some(t) { out.push(t) }
+        }
+    })
+    out.sort_by({ a, b => b.updated.cmp(a.updated) })
+    (sample, out)
+}
+
+/// Links an issue to a thread. Returns true if newly linked or updated.
+pub fn World.link_issue(mut w: World, thread: str, key: str, title: str, state: str, assignees: Vec<str>, url: str, from: str) -> bool needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return false }
+    let clean_key = short(one_line(key.trim()), 80)
+    if clean_key.is_empty() { return false }
+    let id = issue_link_id(thread, clean_key)
+    let clean_state = match std.text.lower(state.trim()) { "closed" => "closed", "in_progress" | "in progress" => "in_progress", _ => "open" }
+    let clean_people: Vec<str> = []
+    for p in assignees {
+        let one = short(one_line(p.trim()), 64)
+        if !one.is_empty() && !clean_people.contains(one) { clean_people.push(one) }
+    }
+    let clean_url = url.trim().clone()
+    if !clean_url.is_empty() && !clean_url.starts_with("https://") && !clean_url.starts_with("http://") { clean_url = "" }
+    w.issue_links.put(IssueLink {
+        id, workspace: t.workspace.clone(), thread: thread.clone(), key: clean_key,
+        title: short(one_line(title.trim()), 200), state: clean_state, assignees: clean_people,
+        url: clean_url, from: from.clone(), gone: false, created: now(),
+    })
+    w.touch("linked-items:$thread")
+    w.touch("head:$thread")
+    w.touch("side")
+    true
+}
+
+pub fn World.unlink_issue(mut w: World, thread: str, key: str) -> bool needs { Change } {
+    let id = issue_link_id(thread, key)
+    let .Some(x) = w.issue_links.rows.get_cloned(id) else { return false }
+    if x.gone { return false }
+    let _ = w.issue_links.edit(id, { mut y => y.gone = true })
+    w.touch("linked-items:$thread")
+    w.touch("head:$thread")
+    w.touch("side")
+    true
+}
+
+// --- Agent tools for issues ---
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "link_issue", about: "Links an issue (Linear, Jira, or GitHub) to this conversation so it shows in the details card and Linked items.")
+pub struct LinkIssueTool {
+    @kit.Args(about: "Issue key such as ENG-42 or owner/repo#17", required: true) pub key: str = "",
+    @kit.Args(about: "Short issue title") pub title: str = "",
+    @kit.Args(about: "open, in_progress, or closed", choices: "open|in_progress|closed") pub state: str = "open",
+    @kit.Args(about: "Comma-separated assignees") pub assignees: str = "",
+    @kit.Args(about: "Web URL of the issue") pub url: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "unlink_issue", about: "Removes a linked issue from this conversation.")
+pub struct UnlinkIssueTool {
+    @kit.Args(about: "Issue key to unlink", required: true) pub key: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "list_thread_issues", about: "Lists all issues linked to this conversation.")
+pub struct ListThreadIssuesTool {}
+
+pub fn World.issue_tools(w: World) -> Vec<str> {
+    [LinkIssueTool.entry(), UnlinkIssueTool.entry(), ListThreadIssuesTool.entry()]
+}
+
+pub fn World.issue_tool(mut w: World, by: Caller, name: str, args: str) -> Option<Result<str, str>> needs { Change } {
+    match name {
+        "link_issue" => .Some(match read_args<LinkIssueTool>(args) {
+            .Ok(a) => {
+                let people: Vec<str> = []
+                for p in a.assignees.split(",") { if !p.trim().is_empty() { people.push(p.trim().clone()) } }
+                if w.link_issue(by.thread.id, a.key, a.title, a.state, people, a.url, "model") {
+                    .Ok("Linked issue ${a.key.trim()} to this thread.")
+                } else { .Err("Provide a non-empty issue key.") }
+            }
+            .Err(e) => .Err(e.clone())
+        })
+        "unlink_issue" => .Some(match read_args<UnlinkIssueTool>(args) {
+            .Ok(a) => .Ok(if w.unlink_issue(by.thread.id, a.key) { "Unlinked issue ${a.key.trim()}." } else { "That issue was not linked." })
+            .Err(e) => .Err(e.clone())
+        })
+        "list_thread_issues" => .Some({
+            let list = w.issues_of(by.thread.id)
+            if list.is_empty() { .Ok("No issues are linked to this thread.") }
+            else {
+                let lines: Vec<str> = []
+                for x in list {
+                    let who = if x.assignees.is_empty() { "" } else { " · ${std.text.join(x.assignees, ", ")}" }
+                    lines.push("- ${x.key} [${x.state}] ${x.title}$who")
+                }
+                .Ok(std.text.join(lines, "\n"))
+            }
+        })
+        _ => .None
+    }
+}
+
+// --- Thread HTTP actions for linked PRs and issues ---
+
+pub fn World.thread_issue_act(mut w: World, q: Req, t: Thread) -> Reply needs { Change } {
+    if q.at(3) == "unlink" {
+        let key = q.field("key")
+        if key.is_empty() { key = q.asked("key") }
+        let ok = w.unlink_issue(t.id, key)
+        return .Say(if ok { "Unlinked issue $key." } else { "Issue was not linked." })
+    }
+    let key = q.field("key").trim()
+    if key.is_empty() { return .Say("Enter an issue key first.") }
+    let people: Vec<str> = []
+    for p in q.field("assignees").split(",") { if !p.trim().is_empty() { people.push(p.trim().clone()) } }
+    let _ = w.link_issue(t.id, key, q.field("title"), q.field("state"), people, q.field("url"), "person")
+    .Say("Linked issue $key.")
+}
+
+pub fn World.thread_pull_more_act(mut w: World, q: Req, t: Thread) -> Reply needs { Change } {
+    let verb = q.at(3)
+    let raw = q.field("text")
+    if raw.is_empty() { raw = q.asked("text") }
+    let at = match w.read_pull(t.workspace, t.project, raw) {
+        .Ok(x) => x.clone()
+        .Err(why) => return .Say(why.clone())
+    }
+    match verb {
+        "unlink" => .Say(if w.unlink_pull(t.id, at) { "Unlinked ${at.path()}." } else { "That pull request is not linked." })
+        "watch" => match w.watch_pull(t.id, at, q.field("until"), "person") {
+            .Ok(_) => .Say("Watching ${at.path()}.")
+            .Err(why) => .Say(why.clone())
+        }
+        "unwatch" => .Say(if w.unwatch_pull(t.id, at) { "Stopped watching ${at.path()}." } else { "That pull request was not watched." })
+        _ => {
+            let added = w.link_pull(t.id, at, "person")
+            if q.asked("review") == "1" || q.field("review") == "on" {
+                w.set_pref(.Thread(t.id.clone()), "review.pr", at.path())
+            }
+            .Say(if added { "Linked ${at.path()}." } else { "It is linked already." })
+        }
+    }
+}
+
+// --- Issue page: GET /issues/<key> ---
+
+pub fn World.issue_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let key = q.at(1)
+    let (sample, threads) = w.threads_of_issue(q.workspace, key)
+    let h = http.HtmlBuf.new()
+    bar(mut h, if sample is .Some(s) { s.key.clone() } else { key.clone() }, "Threads")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    if sample is .Some(s) {
+        kit.card(mut h, "${s.key}${if s.title.is_empty() { "" } else { " — ${s.title}" }}", "")
+        kit.div(mut h, "line")
+        kit.badge(mut h, issue_tone(s.state), issue_state_label(s.state))
+        if !s.assignees.is_empty() { kit.elem(mut h, "span", [("class", "muted small")], "Assignees: ${std.text.join(s.assignees, ", ")}") }
+        if !s.url.is_empty() {
+            kit.elem(mut h, "span", [("class", "muted small mono")], s.url)
+        }
+        kit.end(mut h)
+        kit.end(mut h)
+    } else {
+        kit.empty(mut h, "Issue $key", "No threads in this workspace are linked to this issue yet.")
+    }
+    if !threads.is_empty() {
+        kit.card(mut h, "Linked threads (${threads.len()})", "")
+        for t in threads {
+            kit.div(mut h, "line")
+            kit.dot(mut h, tone_of(t), word_of(t))
+            kit.elem(mut h, "a", [("class", "grow"), ("href", "/t/${t.id}"), ("data-c", "issue.open-thread")], t.title)
+            kit.elem(mut h, "span", [("class", "muted small")], kit.ago(t.updated, now()))
+            kit.end(mut h)
+        }
+        kit.end(mut h)
+    }
+    h.raw("</div></div>")
+    Page { title: "Issue $key", main: h.finish() }
+}
+
+pub fn issue_tone(state: str) -> kit.Tone {
+    match state { "open" => .Good, "in_progress" => .Busy, _ => .Idle }
+}
+
+pub fn issue_state_label(state: str) -> str {
+    match state { "in_progress" => "In progress", "closed" => "Closed", _ => "Open" }
+}
+
+pub fn pull_tone(state: PullState) -> kit.Tone {
+    match state { .Open => .Good, .Merged => .Busy, .Closed => .Idle }
+}
+
+pub fn pull_link_state_word(l: PullLink) -> str {
+    if l.draft && l.state == .Open { return "Draft" }
+    match l.state { .Open => "Open", .Merged => "Merged", .Closed => "Closed" }
+}
+
+pub fn pull_checks_word(c: PullChecks) -> str {
+    match c { .Passing => "Checks passed", .Failing => "Checks failed", .Pending => "Checks running", .Unknown | .None => "" }
+}
+
+pub fn pull_fit_word(f: PullFit) -> str {
+    match f { .Conflicts => "Conflicts", .Fits => "Clean", .Unknown => "" }
+}
+
+// --- "Linked items" right-panel tab (?panel=linked-items) ---
+
+pub fn World.linked_items_panel(w: World, mut h: http.HtmlBuf, t: Thread, mut on: Vec<str>) needs { std.sys.Clock } {
+    on.push("linked-items:${t.id}")
+    kit.open(mut h, "div", [("id", "linked-items-${t.id}"), ("class", "stack linked-items-pane")])
+    let pulls = w.links_of(t.id)
+    let issues = w.issues_of(t.id)
+    let review_pr = w.pref(.Thread(t.id.clone()), "review.pr")
+
+    kit.card(mut h, "Pull requests (${pulls.len()})", "")
+    if pulls.is_empty() {
+        kit.say(mut h, "muted small", "No pull requests linked yet. Right-click a pull request URL in chat or add one below.")
+    } else {
+        for l in pulls {
+            kit.div(mut h, "linked-row stack")
+            kit.div(mut h, "line")
+            kit.badge(mut h, pull_tone(l.state), pull_link_state_word(l))
+            kit.elem(mut h, "b", [("class", "grow")], "#${l.at.number}${if l.title.is_empty() { " ${l.at.repo}" } else { " ${l.title}" }}")
+            if !review_pr.is_empty() && review_pr == l.at.path() { kit.badge(mut h, .Busy, "Review") }
+            kit.end(mut h)
+            let meta: Vec<str> = []
+            let cw = pull_checks_word(l.checks)
+            if !cw.is_empty() { meta.push(cw) }
+            let fw = pull_fit_word(l.fit)
+            if !fw.is_empty() { meta.push(fw) }
+            if !l.base.is_empty() && !l.head.is_empty() { meta.push("${l.head} → ${l.base}") }
+            if l.watch.on { meta.push("Watching") }
+            if !meta.is_empty() { kit.say(mut h, "muted small", std.text.join(meta, " · ")) }
+            kit.div(mut h, "line")
+            if l.state == .Open {
+                if l.watch.on {
+                    kit.button(mut h, "pull.unwatch", "Unwatch", "bell", .Ghost, .Post("/t/${t.id}/pull/unwatch?text=${url_encode(l.url)}"))
+                } else {
+                    kit.button(mut h, "pull.watch", "Watch", "bell", .Plain, .Post("/t/${t.id}/pull/watch?text=${url_encode(l.url)}"))
+                }
+            }
+            kit.button(mut h, "pull.unlink", "Unlink", "x", .Ghost, .Post("/t/${t.id}/pull/unlink?text=${url_encode(l.url)}"))
+            kit.end(mut h)
+            kit.end(mut h)
+        }
+    }
+    kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('/t/${t.id}/pull', {contentType: 'form'})")])
+    kit.open(mut h, "input", [("type", "text"), ("name", "text"), ("data-c", "pull.add-input"), ("class", "grow"), ("placeholder", "PR URL or owner/repo#12"), ("aria-label", "Pull request URL or number")])
+    kit.button(mut h, "pull.add-save", "Link PR", "plus", .Plain, .Submit)
+    kit.close(mut h, "form")
+    kit.end(mut h)
+
+    kit.card(mut h, "Issues (${issues.len()})", "")
+    if issues.is_empty() {
+        kit.say(mut h, "muted small", "No issues linked yet.")
+    } else {
+        for x in issues {
+            kit.div(mut h, "linked-row stack")
+            kit.div(mut h, "line")
+            kit.badge(mut h, issue_tone(x.state), issue_state_label(x.state))
+            kit.elem(mut h, "a", [("class", "grow"), ("href", "/issues/${url_encode(x.key)}"), ("data-c", "issue.open")], "${x.key}${if x.title.is_empty() { "" } else { " — ${x.title}" }}")
+            kit.button(mut h, "issue.unlink", "Unlink", "x", .Ghost, .Post("/t/${t.id}/issue/unlink?key=${url_encode(x.key)}"))
+            kit.end(mut h)
+            if !x.assignees.is_empty() { kit.say(mut h, "muted small", "Assignees: ${std.text.join(x.assignees, ", ")}") }
+            kit.end(mut h)
+        }
+    }
+    kit.open(mut h, "form", [("class", "stack"), ("data-on:submit__prevent", "@post('/t/${t.id}/issue', {contentType: 'form'})")])
+    kit.div(mut h, "line")
+    kit.open(mut h, "input", [("type", "text"), ("name", "key"), ("data-c", "issue.add-key"), ("placeholder", "Key (ENG-42)"), ("aria-label", "Issue key"), ("required", "")])
+    kit.open(mut h, "input", [("type", "text"), ("name", "title"), ("data-c", "issue.add-title"), ("class", "grow"), ("placeholder", "Title"), ("aria-label", "Issue title")])
+    kit.end(mut h)
+    kit.div(mut h, "line")
+    select(mut h, "issue.add-state", "state", "Issue state", [("open", "Open"), ("in_progress", "In progress"), ("closed", "Closed")], "open")
+    kit.open(mut h, "input", [("type", "text"), ("name", "assignees"), ("data-c", "issue.add-assignees"), ("class", "grow"), ("placeholder", "Assignees (comma-separated)"), ("aria-label", "Assignees")])
+    kit.button(mut h, "issue.add-save", "Link issue", "plus", .Plain, .Submit)
+    kit.end(mut h)
+    kit.close(mut h, "form")
+    kit.end(mut h)
+    kit.end(mut h)
+}
+
+/// Live redraw for the `linked-items:<thread>` topic.
+pub fn World.draw_links_part(w: World, thread: str) -> Option<Drawn> needs { std.sys.Clock } {
+    let t = w.threads.rows.get_cloned(thread)?
+    let h = http.HtmlBuf.new()
+    let dummy: Vec<str> = []
+    w.linked_items_panel(mut h, t, mut dummy)
+    .Some(Drawn { topic: "linked-items:$thread", html: h.finish() })
+}

@@ -58,6 +58,18 @@ priv fn World.side_settings(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.input(mut h, "list-tags", kit.field(w.pref(here, "tags.hidden"), "tags", "Tags", "With commas between them", "text", "", false))
     kit.form_end(mut h, "list-tags", "Save")
     kit.end(mut h)
+
+    kit.card(mut h, "Swipe actions on a phone", "Swiping a thread row triggers the short or long action on each side.")
+    kit.form_open(mut h, "list-swipe", "/settings/list/swipe")
+    let choices: Vec<(str, str)> = []
+    for c in SIDE_SWIPE_CHOICES { choices.push((c.0.clone(), c.1.clone())) }
+    for (slot, label, usual) in [("left1", "Swipe left (short)", "settle"), ("left2", "Swipe left (long)", "archive"), ("right1", "Swipe right (short)", "snooze"), ("right2", "Swipe right (long)", "wake")] {
+        menu_field(mut h, label)
+        select(mut h, "list-swipe.$slot", slot, label, choices, w.swipe_pref(q.user, slot, usual))
+        kit.close(mut h, "label")
+    }
+    kit.form_end(mut h, "list-swipe", "Save")
+    kit.end(mut h)
     h.raw("</div></div>")
     Page { title: "Side list", main: h.finish() }
 }
@@ -134,6 +146,13 @@ priv fn World.side_settings_act(mut w: World, q: Req) -> Reply needs { Change } 
         "tags" => {
             w.set_pref(here, "tags.hide", if q.field("on") == "on" { "on" } else { "" })
             w.set_pref(here, "tags.hidden", std.text.join(clean_tags(q.field("tags")), ", "))
+        }
+        "swipe" => {
+            for (slot, usual) in [("left1", "settle"), ("left2", "archive"), ("right1", "snooze"), ("right2", "wake")] {
+                let v = q.field(slot)
+                let ok = SIDE_SWIPE_CHOICES.any({ c => c.0 == v })
+                w.set_pref(me, "side.swipe.$slot", if ok { v } else { usual.clone() })
+            }
         }
         _ => return .Missing
     }
