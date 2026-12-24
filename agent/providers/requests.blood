@@ -6,7 +6,7 @@ namespace agent
 struct Asked { request: wire.Request, native: std.json.Value }
 
 /// Reports a request, or answers it at once when a rule of the thread already allows it.
-fn Live.ask(mut l: Live, job: Job, move request: wire.Request, native: std.json.Value) needs { Report, std.sys.Process } {
+fn Live.ask(mut l: Live, job: Job, move request: wire.Request, native: std.json.Value) needs { Report, std.sys.Process, std.sys.Fs } {
     let asked = Asked { request, native: native.clone() }
     // These tools of Noe are questions to the same person.
     let question = false
@@ -24,7 +24,7 @@ fn Live.ask(mut l: Live, job: Job, move request: wire.Request, native: std.json.
 }
 
 /// The person has answered.
-fn Live.replied(mut l: Live, job: Job, id: str, move reply: wire.Reply) -> bool needs { Report, std.sys.Process } {
+fn Live.replied(mut l: Live, job: Job, id: str, move reply: wire.Reply) -> bool needs { Report, std.sys.Process, std.sys.Fs } {
     // The words of an answer say where its files are.
     for a in mut reply.answers {
         let files = a.files.clone()
@@ -59,7 +59,7 @@ fn keep_other(all: Vec<Asked>, id: str) -> Vec<Asked> {
     left
 }
 
-fn Live.answer(mut l: Live, job: Job, a: Asked, reply: wire.Reply) needs { std.sys.Process } {
+fn Live.answer(mut l: Live, job: Job, a: Asked, reply: wire.Reply) needs { std.sys.Process, std.sys.Fs } {
     match job.turn.provider {
         .Claude => l.claude_answer(a, reply),
         .Codex => l.codex_answer(a, reply),
@@ -100,7 +100,7 @@ fn claude_mode(t: wire.Turn) -> Vec<str> {
     }
 }
 
-fn Live.claude_control(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.sys.Process } {
+fn Live.claude_control(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.sys.Process, std.sys.Fs } {
     let id = word(v, "request_id")
     let r = field(v, "request")
     if word(r, "subtype") != "can_use_tool" {
@@ -211,7 +211,7 @@ fn codex_sandbox(t: wire.Turn) -> str {
 }
 
 /// Returns false when this is no request of Codex.
-fn Live.codex_request(mut l: Live, job: Job, v: std.json.Value) -> bool needs { Report, std.sys.Process } {
+fn Live.codex_request(mut l: Live, job: Job, v: std.json.Value) -> bool needs { Report, std.sys.Process, std.sys.Fs } {
     let id = field(v, "id")
     let method = word(v, "method")
     if method == "" || id.is_null() { return false }
@@ -299,7 +299,7 @@ fn agy_mode(t: wire.Turn) -> str {
     match t.mode { .Ask | .Full => "", .Edits => "accept-edits", .Auto => "auto" }
 }
 
-fn Live.agy_request(mut l: Live, job: Job, v: std.json.Value) -> bool needs { Report, std.sys.Process } {
+fn Live.agy_request(mut l: Live, job: Job, v: std.json.Value) -> bool needs { Report, std.sys.Process, std.sys.Fs } {
     let id = field(v, "id")
     let method = word(v, "method")
     if method == "" || id.is_null() { return false }
