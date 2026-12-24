@@ -325,6 +325,7 @@ Accounts	账户
 Action	操作
 Actions	操作
 Actions of *	* 的操作
+Actions, Shown, from the top	操作，从上到下显示
 Active	活跃
 Active guest shares	活动的访客共享
 Active repo	当前仓库
@@ -482,6 +483,7 @@ Agent token	智能体令牌
 Agents	代理
 Agents allowed	允许的智能体
 Agents at work	工作中的代理
+Agents at work, in Hidden	工作中的代理，位于隐藏区
 Agents file a report	智能体提交报告
 Agents file a report when you ask for one.	智能体会在你要求时提交报告。
 Agents file no reports.	智能体不提交报告。
@@ -506,6 +508,7 @@ All # commits	全部 # 个提交
 All # repositories	全部 # 个仓库
 All # secrets can be read.	所有 # 个密钥均可被读取。
 All # workers ready.	# 个工作进程已全部就绪。
+All * entries are here.	所有 * 条目都在这里。
 All account ports are in use.	所有账号端口都已被占用。
 All accounts	所有账号
 All agents	所有智能体
@@ -559,6 +562,7 @@ Allowed	已允许
 Allowed or stopped the addresses of a server	允许或停止服务器的地址
 Alone	单独
 Already imported on this browser. Existing drafts and settings are unchanged.	已在此浏览器导入。现有草稿和设置保持不变。
+Already writing a guide.	已在编写指南。
 Also after a squash or a rebase.	压缩或变基后也会。
 Also for *. The one that was changed last wins.	同时适用于 *。以最后修改的为准。
 Also in	同时位于
@@ -608,6 +612,7 @@ Another address of this Noe	此 Noe 的另一个地址
 Another answer	另一个回答
 Another app	另一个应用
 Another bot already has the name *.	已有另一个机器人使用名称 *。
+Another model takes over	由另一个模型接手
 Another operation has started. Check the operations log.	另一项操作已开始。请查看操作日志。
 Another page asked for this	另一个页面请求了此操作
 Another program answers at this address.	另一个程序在此地址上响应。
@@ -838,6 +843,7 @@ Automatic	自动
 Automatic merge failed	自动合并失败
 Automatic tries the other one when the sign-in is refused.	登录被拒绝时，自动尝试另一种方式。
 Automatically pull	自动拉取
+Automatically update programs on *	在 * 上自动更新程序
 Awake	唤醒
 Away or broken	离开或故障
 Azure DevOps	Azure DevOps
@@ -949,7 +955,9 @@ Brain and agent · MIT and Unicode	Brain 和智能体 · MIT 与 Unicode
 Branch	分支
 Branch and pull request	分支和拉取请求
 Branch to compare with	用于比较的分支
+Branch, in Hidden	分支，位于隐藏区
 Branch, pull requests and issues	分支、拉取请求和议题
+Branch, pull requests and issues, Shown, from the top	分支、拉取请求和议题，从上到下显示
 Branch: *	分支：*
 Branches	分支
 Brazil	巴西
@@ -964,6 +972,7 @@ Bright white	亮白色
 Bright yellow	亮黄色
 Bring back *	恢复 *
 Bring back here	带回这里
+Bring back the safe copy	恢复安全副本
 Bring in *	导入 *
 Bring in conversations from Claude Code and Codex on a server. You can continue them as threads. Noe leaves the original files untouched and skips conversations already here.	从服务器导入 Claude Code 和 Codex 的对话。你可以将它们作为线程继续。Noe 不会改动原始文件，并会跳过已在此处的对话。
 Bring in conversations from Claude Code, Codex and Pi on a server. You can continue them as threads. Noe leaves the original files untouched and skips conversations already here.	从服务器上导入 Claude Code、Codex 和 Pi 的对话。你可以将其作为线程继续。Noe 不会改动原始文件，并会跳过已存在的对话。
@@ -1172,6 +1181,7 @@ Changed. *	已更改。*
 Changed. It keeps its place.	已更改。它保留原位。
 Changed. People see it now, and BOT.md follows after your turn. Your instructions use it from the next turn on.	已更改。成员现在即可看到，BOT.md 会在你的本轮结束后更新。你的指令从下一轮开始生效。
 Changed. The next turn uses it.	已更改。下一轮将使用它。
+Changed: *	已更改：*
 Changes	更改
 Changes a waiting message. It keeps its place.	更改等待消息。它保留原位。
 Changes and new files	更改和新文件
@@ -1181,6 +1191,7 @@ Changes of	更改：
 Changes of this thread	本线程的更改
 Changes requested	已请求更改
 Changes requested.	已请求更改。
+Changes, Shown, from the top	更改，从上到下显示
 Chapter	章节
 Chapter before	上一章节
 Chat provider	聊天提供方
@@ -1230,6 +1241,7 @@ Checking the backup…	正在检查备份…
 Checking the imported backup…	正在检查导入的备份…
 Checking the release folder…	正在检查发布文件夹…
 Checking the speech proxy. Choose Check again to see the result.	正在检查语音代理。选择“重新检查”查看结果。
+Checking working changes…	正在检查本地更改…
 Checking…	正在检查…
 Checkout	检出
 Checkout for new threads	新线程的检出
@@ -1294,6 +1306,8 @@ Choose a project connected to a forge.	选择一个已连接代码托管平台�
 Choose a project first.	请先选择项目。
 Choose a project folder on this worker.	在此工作节点上选择项目文件夹。
 Choose a project for a shared checkout.	选择一个用于共享检出的项目
+Choose a project of this workspace.	选择此工作区的一个项目。
+Choose a project.	选择一个项目。
 Choose a provider or write a model.	选择提供方或输入模型。
 Choose a provider to get started. Setup takes about a minute. Install the program where needed, then sign in here.	选择一个提供方即可开始。设置大约需要一分钟。请在需要的地方安装程序，然后在此登录
 Choose a provider.	选择提供方。
@@ -1334,6 +1348,7 @@ Choose an image of up to # kB.	选择不超过 # kB 的图片。
 Choose an offered host and enter the full repository name.	选择可用的主机，并输入完整的仓库名称。
 Choose an old backup with --remove-backup ID first.	请先使用 --remove-backup ID 选择一个旧备份。
 Choose another model for when the first one is used up.	选择另一个模型，用于第一个模型额度用完时切换。
+Choose another project	选择其他项目
 Choose another worker from list_servers.	请从 list_servers 中选择另一个工作服务器。
 Choose at least one right.	至少选择一项权限。
 Choose at least one workspace, or remove the person.	至少选择一个工作区，或移除该成员。
@@ -1361,6 +1376,7 @@ Choose stylesheet	选择样式表
 Choose the Antigravity sign-in to remove below.	请在下方选择要移除的 Antigravity 登录。
 Choose the branch	选择分支
 Choose the composer and the terminal one by one	逐个选择输入框和终端
+Choose the editors installed on your computer.	选择计算机上已安装的编辑器。
 Choose the effort	选择投入度
 Choose the folder or worktree	选择文件夹或工作树
 Choose the language	选择语言
@@ -1601,6 +1617,7 @@ Content-Type	Content-Type
 Contents of a file	文件内容
 Context	上下文
 Context from	上下文来自
+Context handoff	上下文交接
 Continue	继续
 Continue after restart: *	重启后继续：*
 Continue interrupted turns	继续中断的轮次
@@ -1609,6 +1626,7 @@ Continue on another server	在另一台服务器上继续
 Continue on another server…	在另一台服务器上继续…
 Continue to sign in	继续登录
 Continue with ChatGPT	使用 ChatGPT 继续
+Continue without project	不选择项目继续
 Continue working until the goal is met: *	持续工作直到达成目标：*
 Contract	合同
 Contrast	对比度
@@ -2055,6 +2073,7 @@ Edited files only	仅已编辑的文件
 Effort	强度
 Effort and options	投入程度与选项
 Effort and options (Ctrl+Shift+E)	投入程度与选项 (Ctrl+Shift+E)
+Effort and options: High	投入与选项：高
 Effort and options: usual	投入程度与选项：常规
 Effort for *	* 的强度
 Effort of the model	模型的强度
@@ -2135,6 +2154,7 @@ Enter an absolute folder such as /srv/worktrees.	请输入绝对路径文件夹�
 Enter an hour from # to # and a time zone.	请输入 # 至 # 点之间的小时以及时区。
 Enter an issue key first.	请先输入问题键
 Enter days from * to #, or nothing.	输入 * 到 # 天之间的天数，或留空。
+Enter from $HANDOVER_LEAST to $HANDOVER_MOST tokens for another model.	为另一个模型输入 $HANDOVER_LEAST 到 $HANDOVER_MOST 个词元。
 Enter how long, up to a year.	请输入时长,最长一年。
 Enter literal values and command arguments again. Provider sign-ins stay with the provider.	请重新输入字面值和命令参数。服务商登录仍由服务商处理
 Enter saves, Ctrl+Enter sends	Enter 保存，Ctrl+Enter 发送
@@ -2224,6 +2244,7 @@ Explain how this project is built, and where I should start reading.	说明这�
 Explain this project	解释这个项目
 Export	导出
 Export JSON	导出 JSON
+Export as CSV	导出为 CSV
 Export logs	导出日志
 Export off.	导出已关闭。
 Export or sign a policy	导出或签署策略
@@ -2244,6 +2265,7 @@ False	假
 Family of the thread	线程家族
 Fast	快速
 Fast-forward	快进
+Fast-forward the clean local default branch on background fetch	后台拉取时快进干净的本地默认分支
 Favorite local editor	首选本地编辑器
 Favorites	收藏
 Feb	2月
@@ -2382,6 +2404,7 @@ Folder for this thread	此线程的文件夹
 Folder in the repository	代码仓库中的文件夹
 Folder on *	* 上的文件夹
 Folder on a server	服务器上的文件夹
+Folder, Shown, from the top	文件夹，从上到下显示
 Folders	文件夹
 Folders of *	* 的文件夹
 Follow it there	在那里跟进
@@ -2424,6 +2447,7 @@ For example one that starts the dev server, and one that runs the tests.	例如�
 For example release-notes	例如 release-notes
 For example: Always write tests first. When you open a pull request, add a short summary.	例如：始终先写测试。提交拉取请求时，附上简短摘要。
 For example: at most three words, always in English.	例如：最多三个词，始终使用英文。
+For example: focus on data loss and changes to public APIs.	例如：重点关注数据丢失和公共 API 的变更。
 For example: the number of the ticket, then two words.	例如：工单编号，然后两个词。
 For good	彻底
 For nobody yet	暂时没有人
@@ -2475,6 +2499,7 @@ From # to #	从 # 到 #
 From # to # (default #)	从 # 到 #（默认 #）
 From # to #. Empty leaves it to Claude Code.	从 # 到 #。留空则由 Claude Code 决定。
 From # to $SHARE_MAX_DAYS (default $SHARE_DEFAULT_DAYS)	从 # 天到 $SHARE_MAX_DAYS 天（默认 $SHARE_DEFAULT_DAYS 天）
+From $HANDOVER_LEAST to $HANDOVER_MOST. Less goes along when the new model has no room, and it can read the rest.	从 $HANDOVER_LEAST 到 $HANDOVER_MOST。新模型空间不足时，会少带一些内容，其余内容它可以自己读取。
 From *	来自 *
 From a linked Noe	来自已关联的 Noe
 From a message	来自一条消息
@@ -2536,9 +2561,11 @@ Git address or folder on this server	Git 地址或本服务器上的文件夹
 Git at the thread	线程中的 Git
 Git fetches update remote references of open threads. Scheduled checks pause while nobody is using Noe. Running turns continue.	Git 会获取更新打开线程的远程引用。无人使用 Noe 时，定时检查会暂停。正在运行的轮次将继续。
 Git is busy	Git 正忙
+Git is busy in this folder.	此文件夹中的 Git 正忙。
 Git is still busy with the step before.	Git 仍在处理上一步。
 Git of this thread cannot be reached right now.	暂时无法连接此线程的 Git。
 Git repo	Git 仓库
+Git, Hidden	Git，位于隐藏区
 GitCafe	GitCafe
 GitCafe brings only stacks up to date, and this pull request is in none.	GitCafe 仅同步堆叠，而此拉取请求不属于任何堆叠。
 GitCafe could not merge it. *	GitCafe 无法合并它。*
@@ -2724,6 +2751,7 @@ Guest messages may be at most $GUEST_TEXT_MAX characters.	访客消息最多可�
 Guest · *	访客 · *
 Guide	指南
 Guide for * ##	适用于 * ## 的指南
+Guide to working changes	本地更改指南
 Guided setup	引导设置
 Guided setup queue active: *	引导设置队列已启用：*
 HM	HM
@@ -2971,6 +2999,7 @@ Issues Assigned to Me	分配给我的问题
 Issues of * can only be read here.	* 的问题只能在此处查看。
 Issues of * can only be read.	* 的问题只能读取。
 Issues of GitHub, Forgejo and other forges come with their sign-in in Source control. Here you connect trackers of their own.	GitHub、Forgejo 等代码托管平台的问题，其登录信息位于源代码管理中。这里连接的是独立的问题追踪器。
+Issues, in Hidden	议题，位于隐藏区
 It answered with status *.	它返回的状态为 *。
 It answers without encryption, so use it only inside of a private network.	它不加密响应，因此仅应在专用网络内使用。
 It answers, and the way is encrypted.	它会回复，且传输经过加密。
@@ -3037,6 +3066,7 @@ It is the first task already.	已经是第一个任务。
 It is the folder of the project itself	它就是项目本身的文件夹
 It is the last task already.	已经是最后一个任务。
 It is the main conversation of *.	它是 * 的主线程。
+It leads many agents at once. This uses much more of your plan.	它同时指挥多个代理。这会更多地消耗你的套餐额度。
 It leads the mission in a new conversation. Running tasks go on, and what is done stays done.	它会在新的线程中接管该任务。正在运行的任务继续进行，已完成的内容保持不变。
 It leads to the tab Changes, where Git always is.	这会跳转到“更改”标签页，Git 始终在那里。
 It may be offline, or it still has an older version of Noe.	它可能处于离线状态，或仍在使用旧版本的 Noe。
@@ -3068,6 +3098,7 @@ It was me	是我
 It was not deleted, because it has work that is nowhere else.	它没有被删除，因为它包含其他地方都没有的工作。
 It was thrown out of the merge queue*.	它已被移出合并队列*。
 It works for a mission, and all threads of a mission share one server.	它服务于一个任务，同一任务的所有线程共享一台服务器。
+It works in the checkout that all threads of the project share. Give it a worktree of its own first.	它在项目所有线程共享的检出目录中工作。请先为它单独创建一个工作树。
 It works in the folder of another thread. Move that one.	它在另一个线程的文件夹中工作。请移动那个。
 It works longer on one task. This can use up your limits faster.	它在单个任务上工作的时间更长。这可能会更快地耗尽你的额度。
 It works once and for # *. Whoever has it can come in, so send it to one person only.	它只能使用一次，有效期为 # *。持有者可以加入，因此只发送给一人。
@@ -3098,6 +3129,7 @@ Its models could then work here with the rights that you choose. You go back the
 Its number, or the address of one in any repository	它的编号，或其在任意代码仓库中的地址
 Its processors are busy to *%, and work waits for its turn. Everything there gets slower.	它的处理器占用率达 *%，任务需要排队等待。那里的一切都会变慢。
 Its program has not said it yet.	它的程序尚未回应。
+Its project is a folder on one server, and its files stay there.	它的项目是一台服务器上的文件夹，文件也留在那里。
 Its routine is gone	它的例程已不存在
 Its routine is paused	它的例程已暂停。
 Its server does not answer, and only that server can pack the files.	它的服务器无响应，且只有该服务器能打包这些文件。
@@ -3152,6 +3184,7 @@ Keep the current session	保留当前会话
 Keep the event for up to # hours	将事件保留最多 # 小时
 Keep the two most recent backups.	保留最近的两个备份。
 Keep these numbers	保留这些数字
+Keep this one	保留这个
 Keep threads with open pull requests	保留有未关闭拉取请求的线程
 Keep unread activity counts out of the tab title, icon and installed app badge on this device.	在此设备上，不在标签页标题、图标和已安装应用的角标中显示未读活动数。
 Keep working until a goal is met	持续工作直到达成目标
@@ -3300,6 +3333,7 @@ Limited by *	受 * 限制
 Limits	限制
 Limits as JSON	JSON 格式的限制
 Limits of the plan	套餐的限额
+Limits of the plan, Hidden	套餐额度，位于隐藏区
 Line	行
 Line #	第 # 行
 Line #: *	第 # 行：*
@@ -3385,6 +3419,7 @@ Load it	加载它
 Load new commits	加载新提交
 Load of the machine	机器负载
 Load of the server	服务器负载
+Load of the server, Hidden	服务器负载，位于隐藏区
 Load the changes first.	请先加载更改。
 Load the file	加载文件
 Load the page again	重新加载页面
@@ -3495,6 +3530,7 @@ Make host	创建主机
 Make it a draft	设为草稿
 Make it a mission	将其设为任务
 Make it a normal thread	将其设为普通线程
+Make it again from the branch	从分支重新创建
 Make it the default for all	设为所有人的默认值
 Make link	创建链接
 Make one at *	在*处创建一个
@@ -3566,10 +3602,12 @@ May	5月
 May settle by itself again	可能会再次自行完结
 Mcp-Session-Id	Mcp-Session-Id
 Medium	中
+Medium (usual)	中（常用）
 Memory	记忆
 Memory in use	正在使用的记忆
 Memory of long threads	长线程的记忆
 Memory of the model	模型的记忆
+Memory of the model, Hidden	模型记忆，位于隐藏区
 Memory of the model: #%	模型的记忆：#%
 Memory review	记忆审阅
 Memory reviews	记忆审阅
@@ -3610,6 +3648,7 @@ Messages	消息
 Messages of this thread	此线程的消息
 Messages that are not sent yet	尚未发送的消息
 Meta	Meta
+Metered connection · automatic downloads paused.	按流量计费的连接 · 已暂停自动下载。
 Mexico	墨西哥
 Microphone	麦克风
 Microsoft.VSTS.Common.ClosedDate	Microsoft.VSTS.Common.ClosedDate
@@ -3636,6 +3675,7 @@ Model	模型
 Model (Ctrl+Shift+M)	模型（Ctrl+Shift+M）
 Model * of the open list	打开列表中的模型 *
 Model IDs, separated by commas	模型 ID，以逗号分隔
+Model changed	模型已更改
 Model command	模型命令
 Model for new threads	新线程的模型
 Model must be in provider/model form.	模型必须采用 provider/model 格式。
@@ -3643,6 +3683,7 @@ Model of new threads	新线程的模型
 Model of the bot	机器人的模型
 Model of the bot, or the default one	机器人的模型，或默认模型
 Model services	模型服务
+Model, in Hidden	模型，位于隐藏区
 Model: *	模型：*
 Models	模型
 Models and machines	模型和机器
@@ -3651,6 +3692,7 @@ Models, titles and writing style	模型、标题和写作风格
 Mon	周一
 Mon # Dec #:#	周一 12月 #日 #:#
 Monday	星期一
+Monday at #:#	周一 #:#
 Monitor	监控
 Monthly	每月
 Monthly API	每月 API
@@ -3684,9 +3726,11 @@ Move down	下移
 Move line down	下移一行
 Move line up	上移一行
 Move this thread to another server?	将此线程移至其他服务器？
+Move to a project	移至项目
 Move to another server	移至其他服务器
 Move to another state	移至其他状态
 Move to group	移至群组
+Move to project…	移至项目…
 Move up	上移
 Move work	移动工作
 Moved an issue to another state	已将问题移至其他状态
@@ -3789,7 +3833,9 @@ New thread from link	从链接新建线程
 New thread in	在此处新建线程
 New thread in *	在 * 中新建线程
 New thread in group	在分组中新建线程
+New thread in this folder	在此文件夹中新建线程
 New thread in…	在…中新建线程
+New thread on *	在 * 上新建线程
 New thread with *	使用 * 新建线程
 New thread without a project	新建不属于项目的线程
 New threads	新线程
@@ -3950,6 +3996,7 @@ No project named *.	没有名为*的项目。
 No project of this workspace has these issues, so this one can only be read.	此工作区的项目都没有这些问题，因此这个项目只能查看。
 No project overrides.	没有项目覆盖设置。
 No project there has the repository of this thread. Add it there first.	那里没有项目包含此线程的仓库。请先在那里添加。
+No project, an empty folder	无项目，空文件夹
 No projects yet.	暂无项目。
 No projects.	没有项目。
 No provider has said a limit yet.	暂无提供方说明限额。
@@ -4044,6 +4091,7 @@ No worker commands are running.	没有正在运行的工作进程命令。
 No worker server is connected right now.	目前没有连接任何工作服务器。
 No worker server is connected to run the connection test.	没有连接到工作服务器，无法运行连接测试。
 No workers started this turn.	本轮次未启动任何工作进程。
+No working changes to review.	没有可审阅的本地更改。
 No, thanks	不了，谢谢
 Nobody	无人
 Nobody answered in time.	没有人及时回应。
@@ -4345,6 +4393,7 @@ Only by hand	仅手动
 Only changed values are written. Removing a key restores its default: timeZone UTC, tidyHour #, quietDays #, continueAfterRestart true, autosave and enterSteers false. Unknown keys are kept. Leave secrets out.	仅写入已更改的值。删除某个键会恢复其默认值：timeZone UTC、tidyHour #、quietDays #、continueAfterRestart true、autosave 和 enterSteers false。未知的键会被保留。请勿包含密钥。
 Only combine messages from the current session.	只合并当前会话中的消息。
 Only discard your own unsent attachment.	只能丢弃你自己尚未发送的附件。
+Only download agent releases on request, even if the network reports no limit.	仅按需下载代理版本，即使网络报告无流量限制。
 Only drafts	仅草稿
 Only events start it.	只有事件会启动它。
 Only files	仅文件
@@ -4707,6 +4756,7 @@ Pi #	Pi #
 Pick from the page	从页面中选取
 Picture	图片
 Picture of the project	项目图片
+Picture of the project, in Hidden	项目图片，位于隐藏区
 Pictures and recordings. Cookies and chat attachments stay.	图片和录音。Cookie 和聊天附件将保留。
 Pictures and recordings. Cookies and chat attachments stay. # to # days. Empty means off.	图片和录音。Cookie 和聊天附件会保留。# 至 # 天。留空表示关闭。
 Pictures of browsers after days	超过若干天的浏览器截图
@@ -4799,6 +4849,7 @@ Programs on *	* 上的程序
 Programs stand still until the disk answers. Large copies or a failing disk do that.	程序会一直等待，直到磁盘响应。大文件复制或磁盘故障都会导致这种情况。
 Programs that spend	占用时间的程序
 Programs with a port	占用端口的程序
+Programs with a port, Shown, from the top	带端口的程序，显示，从顶部开始
 Progress recorded.	进度已记录。
 Project	项目
 Project *	项目 *
@@ -4815,6 +4866,7 @@ Project overrides	项目覆盖设置
 Project scripts	项目脚本
 Project settings	项目设置
 Project website	项目网站
+Project, in Title line	标题行中的项目
 Project: *	项目：*
 Projects	项目
 Projects by age	按项目年龄排列
@@ -5026,6 +5078,7 @@ Rejected	已拒绝
 Rejected a machine that asked to join	拒绝了一台请求加入的机器
 Related repositories	相关仓库
 Related threads	相关线程
+Related threads, Shown, from the top	相关线程，显示，从顶部开始
 Relative to this thread's folder	相对于此线程的文件夹
 Relaunch	重新启动
 Release to refresh	松开即可刷新
@@ -5142,6 +5195,7 @@ Repositories	仓库
 Repositories at Cursor Origin are private. Choose private.	Cursor Origin 上的仓库为私有。请选择私有
 Repositories of *	* 的仓库
 Repositories of the thread	已附加仓库。
+Repositories, Shown, from the top	仓库，显示，从顶部开始
 Repositories: *	仓库：*
 Repository	仓库
 Repository attached.	线程的仓库
@@ -5152,6 +5206,7 @@ Request conditions	请求条件
 Request refused	请求被拒绝
 Request refused.	请求被拒绝。
 Request taken back.	请求已撤回。
+Requested a guide to working changes	已请求更改指南
 Requested an agent update	已请求代理更新
 Requests waiting for you	等待你处理的请求
 Require approval for new devices	新设备需经批准
@@ -5161,12 +5216,17 @@ Requires Devices in Settings, Simulators.	需在“设置”→“模拟器”�
 Requires Node.js # or newer.	需要 Node.js # 或更高版本。
 Requires Node.js and npm.	需要 Node.js 和 npm。
 Reset	重置
+Reset Before a thread is deleted	重置：删除线程前
+Reset Before a thread is unpinned	重置：线程取消置顶前
 Reset Default model	重置默认模型
 Reset Hide notification badges	重置隐藏通知角标
+Reset Hide threads with these tags	重置：隐藏带这些标签的线程
 Reset Send with Ctrl or Command + Enter	重置 用 Ctrl 或 Command + Enter 发送
 Reset Status in the title of the window	重置 窗口标题中的状态
+Reset Tags	重置标签
 Reset Tidy hour	重置 整理时间
 Reset Time zone	重置 时区
+Reset Tint groups in their color	重置：按颜色为分组着色
 Reset What a screen reader hears	重置 屏幕阅读器朗读的内容
 Reset all	全部重置
 Reset all overrides	重置所有覆盖设置
@@ -5195,6 +5255,7 @@ Restarted an OpenTelemetry exporter	已重启 OpenTelemetry 导出器
 Restarting	正在重启
 Restarting…	正在重启…
 Restore	恢复
+Restore branch	恢复分支
 Restore defaults	恢复默认值
 Restore interrupted.	恢复已中断。
 Restore keeps a separate database in quarantine. Rehearse deletes it after checking the documents. Neither starts any work.	恢复会将单独的数据库保留在隔离区。演练会在检查文档后将其删除。两者都不会开始任何工作
@@ -5225,8 +5286,10 @@ Review backups	查看备份
 Review before sending	发送前审阅
 Review finished work	审阅已完成的工作
 Review given	已给出评审
+Review guide: *	审查指南：*
 Review guides	审阅指南
 Review guides are off. A person can switch them on in Settings, Source control.	指南审阅已关闭。用户可在“设置”的“源代码管理”中开启。
+Review instructions	审查说明
 Review requested	已请求审阅
 Review required	需要审阅
 Review sent.	评审已发送。
@@ -5234,6 +5297,7 @@ Review the change before increasing collection.	在增加收集量之前，请�
 Review the changes before applying settings.	应用设置前，请先审阅更改。
 Review the delegated result against the original request. Report gaps and missing evidence.	对照原始请求审阅委派的结果。报告缺口和缺失的证据。
 Review the deployment settings with the installation administrator.	与安装管理员一起检查部署设置。
+Review uncommitted changes	审查未提交的更改
 Review updates	查看更新
 Review · #	审阅 · #
 Reviewed an unconfirmed operation	已审阅未确认的操作
@@ -5262,6 +5326,7 @@ Routine	例程
 Routine: *	例程：*
 Routines	例程
 Routines and events	例程和事件
+Routines, Shown, from the top	例程，显示，从顶部开始
 Row that is dragged	被拖动的行
 Row under the pointer	指针下方的行
 Rows and details of threads	线程的行和详情
@@ -5477,6 +5542,7 @@ Send messages, answer questions, run bots, missions and routines	发送消息、
 Send now	立即发送
 Send push	发送推送
 Send signal	发送信号
+Send the current uncommitted changes (up to # KiB) to the review model selected in Settings, Texts?	将当前未提交的更改（最多 # KiB）发送至设置中选定的审查模型（文本）？
 Send the first waiting message now	立即发送第一条等待中的消息
 Send the other way: wait or steer	改用其他方式发送：等待或引导
 Send these comments first. There are # already.	请先发送这些评论。已有 # 条。
@@ -5525,6 +5591,8 @@ Server is offline	服务器已离线
 Server unavailable.	服务器不可用。
 Server versions	服务器版本
 Server · *	服务器 · *
+Server, Shown, from the top	服务器，显示，从顶部开始
+Server, in Hidden	服务器，在隐藏中
 Servers	服务器
 Servers in trouble	出现问题的服务器
 Servers look for new versions every six hours.	服务器每六小时检查一次新版本。
@@ -5721,6 +5789,7 @@ Side by side with room	并排，留出空间
 Side chat · *	侧边聊天 · *
 Side chats	侧边聊天
 Side chats (* running)	侧边聊天（* 个运行中）
+Side chats, Shown, from the top	侧边对话，显示，从顶部开始
 Side list	侧边列表
 Sigma	Sigma
 Sign	登录
@@ -5820,6 +5889,7 @@ Skills in the list after /	列表中 / 之后的技能
 Skills of its own	自有技能
 Skills registry	技能注册表
 Skip	跳过
+Skip compaction and send this message	跳过压缩并发送此消息
 Skip the event	跳过此事件
 Skip to the content	跳到内容
 Skipped	已跳过
@@ -5890,6 +5960,8 @@ Source	来源
 Source control	源代码管理
 Source file	源文件
 Space	空间
+Space, in Hidden	空间，在隐藏中
+Space, in Title line	标题行中的空间
 Spacing	间距
 Spain	西班牙
 Sparse checkout patterns	稀疏检出模式
@@ -6114,6 +6186,7 @@ Tablet	平板
 Tabs of the panel	面板的标签页
 Tags	标签
 Tags of this thread	线程的标签
+Tags, in Hidden	标签，在隐藏中
 Tags: *	标签: *
 Tags…	标签…
 Taiwan	台湾
@@ -6305,6 +6378,7 @@ The bot or server changed. Attach the files again.	机器人或服务器已变�
 The brain never runs work itself. Add a server for bots and one for workers.	大脑本身从不执行任务。请为机器人添加一台服务器，并为工作机添加另一台。
 The branch and its changes	分支及其更改
 The branch conflicts with *.	分支与 * 存在冲突。
+The branch could not be restored. *	无法恢复分支。*
 The branch is up to date.	分支已是最新。
 The branch of this thread, and everything about Git	此线程的分支与所有 Git 相关内容
 The browser blocked opening a new window.	浏览器阻止了打开新窗口。
@@ -6322,6 +6396,7 @@ The builder prepares each release. The supervisor switches versions automaticall
 The call was lost.	调用已丢失。
 The certificate of the server is not valid.	服务器的证书无效。
 The change is not committed. *	变更尚未提交。 *
+The change list could not be read.	无法读取更改列表。
 The changes are taken over.	变更已接管。
 The changes cannot be read.	无法读取这些更改。
 The changes could not be read: *	无法读取变更：*
@@ -6348,6 +6423,7 @@ The connection was just lost. Its agent tries again by itself.*	连接刚刚断�
 The connection was lost. Try again.	连接已断开，请重试。
 The conversation shows that it needs the person. Tell them what to do, and end your turn. You go on when it is done.	对话表明需要该用户介入。请告诉对方需要做什么，然后结束本轮次。待其完成后再继续。
 The conversation stays at work until this is done. End your turn. You go on when it is done.	在完成之前，线程将保持工作状态。请结束本轮次，待完成后再继续。
+The conversation stays. From the next message on the model works in the folder of the new project. The files stay where they are.	对话保留。从下一条消息起，模型将在新项目的文件夹中工作。文件保持原位。
 The conversation went along: the messages of people and models. Tool calls, thoughts, terminals and attached files are only here.	对话记录：人与模型的消息。工具调用、思考过程、终端和附件仅在此处保存。
 The conversations are on the servers that run your work.	对话保存在运行您工作的服务器上。
 The copies are gone.	副本已不存在。
@@ -6439,6 +6515,7 @@ The id of the thread	线程的 ID
 The image goes to a storage that Noe does not know.	镜像被送往 Noe 无法识别的存储。
 The image is not ready yet. This takes about five minutes the first time.	镜像尚未就绪。首次需要约五分钟。
 The image was not built. *	镜像未构建。*
+The installed version could not be read. Check the program before updating.	无法读取已安装的版本。更新前请检查程序。
 The instructions are too long.	指令过长。
 The items of the tab Details in the right panel. Drag them, or use the arrow keys.	右侧面板“详情”标签中的条目。可拖动，或使用方向键。
 The journal is still waiting for TerraScale. Try again when storage catches up.	日志仍在等待 TerraScale。请在存储跟上后重试。
@@ -6526,6 +6603,7 @@ The model works in this folder. Stop it first, or wait.	模型正在此文件夹
 The model works right now. A new session begins after its answer.	模型正在工作。新会话将在其回复后开始。
 The model works right now. Stop it first, then go back.	模型正在工作。请先停止它，再返回。
 The model works right now. Stop it first.	模型正在运行。请先停止它。
+The model works right now. Stop it, then move the thread.	模型正在工作。请先停止，再移动线程。
 The model wrote no message for the commit. Commit yourself, then try again.	模型未为提交编写信息。请自行提交，然后重试。
 The model wrote no message.	模型没有写任何消息。
 The model wrote no title. Write one yourself.	模型未生成标题。请自行填写。
@@ -6745,6 +6823,7 @@ The server wants its messages at another place, *.	服务器希望其消息存�
 The server was removed while this ran. Write a message to go on on another one.	运行期间服务器已被移除。请发送一条消息，以在另一台服务器上继续。
 The server with its files is not connected. Messages wait until it is back.	存有其文件的服务器未连接。消息将等待其恢复后再处理。
 The server with the files of * is not connected.	存有 * 文件的服务器未连接。
+The server with these changes is offline.	带有这些更改的服务器处于离线状态。
 The server with these files is not connected.	这些文件所在的服务器未连接。
 The server with these files is not connected. Try again when it is back, or go back without the files.	这些文件所在的服务器未连接。等它恢复后再试，或者不带这些文件返回。
 The server with these files is not connected. Try again when it is back.	这些文件所在的服务器未连接。等它恢复后再试。
@@ -6812,6 +6891,7 @@ The thread is gone.	线程已不存在。
 The thread is no longer waiting for a folder.	线程不再等待文件夹。
 The thread is on another Noe that is not linked any more.	线程位于另一个已断开关联的 Noe 上。
 The thread is settled.	线程已完结。
+The thread is there already.	线程已存在。
 The thread starts with it now.	线程现在从它开始。
 The thread still works. Call wait_thread again.	线程仍在运行。请再次调用 wait_thread。
 The thread that this one came from is gone.	此线程的来源线程已不存在。
@@ -6910,6 +6990,7 @@ There are no messages from this number on.	此编号之后没有消息。
 There are no messages*.	没有消息*。
 There are no other bots here.	这里没有其他机器人。
 There are no projects here.	这里没有项目。
+There are no rented machines.	没有租用的机器。
 There are no servers for work.	没有可用于工作的服务器。
 There are no threads.	没有线程。
 There is a key in the text. Put it into the vault with set_secret and write its name instead.	文本中有一个密钥。请用 set_secret 将其存入保险库，并改为填写其名称。
@@ -7013,6 +7094,7 @@ There is room again *.	房间又有空位了 *。
 There is room for $MOST_KEY_RULES shortcuts.	最多还能添加 $MOST_KEY_RULES 个快捷键。
 There is room for $MOST_VIEWS views.	还能容纳 $MOST_VIEWS 次查看。
 There is room for $SNOOZE_MOST.	还可容纳 $SNOOZE_MOST 个。
+There was no room left in the memory of the model. It goes on in a fresh session with the most important part of the conversation.	模型的内存已满。对话将在新会话中继续，并保留最重要的部分。
 There was nothing to switch.	没有可切换的内容。
 These are in the list when somebody adds or publishes a project. Pull requests of projects that are here already do not depend on it.	这些内容会在有人添加或发布项目时出现在列表中。已在此处的项目的拉取请求不依赖于此。
 These are the actions for all projects.	这些是适用于所有项目的操作。
@@ -7173,6 +7255,7 @@ This file is too large.	此文件太大。
 This file was changed while you wrote. Your text is still here.	你编辑时此文件已被修改。你的文字仍保留在这里。
 This folder belongs to the project already.	此文件夹已属于该项目。
 This folder cannot be used.	无法使用此文件夹。
+This folder is being checked for cleanup. Try again shortly.	正在检查此文件夹是否需要清理，请稍后再试。
 This folder is empty.	此文件夹为空。
 This folder is empty. Drop files here, or make a new one.	此文件夹为空。将文件拖放到此处，或新建一个文件夹。
 This folder is not a repository.	此文件夹不是代码仓库。
@@ -7265,6 +7348,7 @@ This model does not support that effort.	此模型不支持该推理强度。
 This model does not take that effort.	此模型不接受该推理强度。
 This model has no effort *. list_models shows the ones it has.	此模型不支持 * 的推理强度。list_models 会列出它支持的选项。
 This model has no levels of effort.	此模型没有投入等级选项。
+This month	本月
 This morning	今天上午
 This one is known already.	这一项已存在。
 This one was merged as several commits, so there is no single commit to take back.	此更改已合并为多个提交，因此没有可撤销的单个提交。
@@ -7361,6 +7445,7 @@ This thread	此线程
 This thread already belongs to a mission.	这个线程已属于某个任务。
 This thread asks # questions at once. Answer them on its page.	此线程一次提出 # 个问题。请在其页面上回答。
 This thread asks for the secret *. Set it with set_secret or on the page, so that it does not get into the conversation.	此线程请求密钥 *。请使用 set_secret 或在页面上设置，以免其进入对话。
+This thread belongs to another one and keeps its project.	此线程属于另一个线程，并保留其项目。
 This thread belongs to another project.	这个线程属于另一个项目。
 This thread belongs to another workspace.	此线程属于另一工作区。
 This thread belongs to no project and no bot, so there are no changes to show.	这个线程不属于任何项目或机器人，因此没有可显示的更改。
@@ -7385,6 +7470,7 @@ This thread is archived.	该线程已归档。
 This thread is gone.	这个线程已不存在。
 This thread is in its own window.	该线程在独立窗口中打开
 This thread is moving already.	这个线程已在迁移中。
+This thread is moving to another server. Wait until it is there.	此线程正在迁移到另一台服务器，请等待迁移完成。
 This thread is no fork, or the thread that it came from is gone.	这个线程不是派生线程，或它所源自的线程已不存在。
 This thread is no longer available.	该线程已不可用
 This thread is not on a server yet.	这个线程还不在服务器上。
@@ -7474,6 +7560,7 @@ Tidy up now	立即清理
 Tidying up is running already.	清理已在进行中。
 Time	时间
 Time and state	时间与状态
+Time and state, in Title line	标题行中的时间和状态
 Time of each message	每条消息的时间
 Time online	在线时长
 Time zone	时区
@@ -7486,6 +7573,7 @@ Tip	提示
 Title	标题
 Title line	标题行
 Title of the thread	线程标题
+Title, in Title line	标题行中的标题
 Title, number, author or branch, or label:bug	标题、编号、作者或分支，或 label:bug
 Title, project or activity	标题、项目或活动
 Title, project or server	标题、项目或服务器
@@ -7497,6 +7585,7 @@ To	至
 To review	待审阅
 To-do	待办
 To-do list	待办列表
+To-do list, Hidden	待办列表，已隐藏
 Today	今天
 Today #:#	今天 #:#
 Today *	今天 *
@@ -7509,6 +7598,7 @@ Tokens and cost	Token 与费用
 Tokens in *	* 中的 Token
 Tokens in the last # days	最近 # 天内的令牌
 Tokens of models without a price	未定价模型的令牌
+Tokens of the conversation that go along	随对话一同计算的令牌
 Tomorrow	明天
 Tomorrow *	明天 *
 Tomorrow at	明天
@@ -7547,6 +7637,7 @@ Tracked folders must be outside the project.	受跟踪的文件夹必须位于�
 Tracker	跟踪器
 Tradeoff	权衡
 Trae	Trae
+Treat this connection as metered	将此连接视为按流量计费
 Triage a problem with Noe	与 Noe 一起排查问题
 Tried again	已重试
 Tried to change something	尝试更改某项内容
@@ -7596,10 +7687,12 @@ TypeScript runs on a worker. Each named step saves its result. Disabling workflo
 Ubuntu	Ubuntu
 Uga	Uga
 Ultra	Ultra
+Ultracode	Ultracode
 Ultrafast	超快速
 Unarchive	取消归档
 Unarchive this thread before sharing it.	分享前请先取消归档此线程。
 Unavailable	不可用
+Uncommitted changes	未提交的更改
 Unconfirmed operations · *	未确认的操作 · *
 Unconfirmed turns	未确认的轮次
 Under pace	进度落后
@@ -7803,7 +7896,9 @@ Used for everything below that has no model of its own.	用于下方所有未配
 Used for project/repository when cloning or publishing. Leave empty to enter organization/project/repository each time.	克隆或发布时用于项目/仓库。留空则每次都需输入组织/项目/仓库。
 Used in	使用于
 Used in the address and as the folder name.	用于地址，并作为文件夹名称。
+Used the tool *. What went in and came out is not here.	已使用工具 *。此处不显示其输入和输出。
 Used up	已用完
+Used when you request a guide in Changes. Pull request guides have their own settings under Source control.	在“更改”中请求指南时使用。拉取请求指南的设置位于“源代码管理”下。
 User	用户
 User Story	用户故事
 User services on always-on, unmetered machines can prepare a release first. Choose Update now to install it. Other agents follow the brain when idle.	常驻且不计量的机器上的用户服务可先准备发布版本。选择“立即更新”进行安装。其他代理在空闲时跟随主控。
@@ -8134,6 +8229,7 @@ Workspace	工作区
 Workspace *	工作区 *
 Workspace default: off	工作区默认：关闭
 Workspace default: on	工作区默认：开启
+Workspace folder missing	工作区文件夹缺失
 Workspace mode	工作区模式
 Workspace settings.json	工作区 settings.json
 Workspaces	工作区
@@ -8230,6 +8326,7 @@ Write to this subagent	向此子代理发送消息
 Write what should happen first.	写下应先发生的事。
 Write your name, so that the others know who you are.	写下你的名字，让其他人知道你是谁。
 Writes to *	写给 *
+Writing review guide…	正在编写审查指南…
 Writing the message of the commit…	正在撰写提交信息…
 Writing the title and the text…	正在撰写标题和正文…
 Written here	在此处写下
@@ -8251,6 +8348,7 @@ You	你
 You already wait for # things. Wait until some of them have happened.	你已在等待 # 件事。等其中一些发生后再试。
 You and * have not written to each other yet. ask_bot begins.	你和 * 还未互相发过消息。ask_bot 即将开始。
 You and the model use the same page	你和模型正在使用同一页面
+You answered in this conversation before, and then another model did. This was said since your last answer, oldest entry first. It is a record: do not answer it or repeat its work, answer only the message after it.	你之前在此对话中回答过，之后另一个模型也回答了。自你上次回答以来的内容如下，最早的条目在前。这是记录：请勿回答或重复其工作，只需回答其后的消息。
 You are a viewer here, so you can read and not change anything.	你在此处是查看者，只能阅读，不能更改任何内容。
 You are a viewer here, so you can read this and not write. An owner of * can change that.	你在这里是查看者，只能阅读，不能编辑。* 的所有者可以更改此设置。
 You are a viewer in this workspace, so you can read and not change anything. An owner can give you another role.	你在此工作区中是查看者，只能阅读，不能更改任何内容。所有者可以为你分配其他角色。
@@ -8278,6 +8376,7 @@ You stopped after*	你在*之后停止
 You stopped the lead. Write in its thread to go on.	你已停止主代理。要继续，请在其线程中发消息。
 You stopped this answer	你停止了这条回答
 You were started anew in the middle of your work, so that new tools, skills and sign-ins count. Go on where you stopped. A command that ran may have been cut off, so look before you repeat it.	你的工作中途被重新启动，因此新工具、技能和登录都会生效。请从停下的地方继续。某个已运行的命令可能被中断，因此重复执行前请先查看。
+You're currently checked out on another branch.	你当前已检出到另一个分支。
 Younger than *	年龄小于 *
 Your account	你的账户
 Your answer	你的回答

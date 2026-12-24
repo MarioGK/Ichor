@@ -325,6 +325,7 @@ Accounts	Аккаунты
 Action	Действие
 Actions	Действия
 Actions of *	Действия *
+Actions, Shown, from the top	Действия, показаны сверху
 Active	Активные
 Active guest shares	Активные гостевые доступы
 Active repo	Активный репозиторий
@@ -449,6 +450,8 @@ After a tidy-up, the changes to a bot's memory wait here for your decision.	По
 After an answer the empty composer shows in gray what you may want to write. Tab takes it. A small model writes it.	После ответа в пустом поле ввода серым показывается то, что вы, возможно, захотите написать. Tab принимает подсказку. Её пишет небольшая модель.
 After an answer, a small model says what you probably write next. It stands in the empty message, and Tab takes it.	После ответа небольшая модель подсказывает, что вы, вероятно, напишете дальше. Подсказка появляется в пустом сообщении, Tab принимает её.
 After an owner's successful turn, commit the worktree and push to main. A project and its worker must both allow this. Shared folders and plan turns never publish.	После успешного хода владельца зафиксировать рабочую копию и отправить в main. Это должны разрешить и проект, и его исполнитель. Общие папки и ходы планирования никогда не публикуются.
+After days since the thread was settled	Через сколько дней после завершения треда
+After days without activity	Через сколько дней без активности
 After delegated work	После делегированной работы
 After each bot reply	После каждого ответа бота
 After each reply	После каждого ответа
@@ -480,6 +483,7 @@ Agent token	Токен агента
 Agents	Агенты
 Agents allowed	Агентам разрешено
 Agents at work	Агенты в работе
+Agents at work, in Hidden	Агенты в работе, в скрытых
 Agents file a report	Агенты присылают отчёт
 Agents file a report when you ask for one.	Агенты присылают отчёт, когда вы его запрашиваете.
 Agents file no reports.	Агенты не присылают отчётов.
@@ -504,6 +508,7 @@ All # commits	Все # {коммит|коммита|коммитов}
 All # repositories	Все # {репозиторий|репозитория|репозиториев}
 All # secrets can be read.	Все # {секрет|секрета|секретов} доступны для чтения.
 All # workers ready.	Все # {воркер|воркера|воркеров} готовы.
+All * entries are here.	Все записи * здесь.
 All account ports are in use.	Все порты аккаунта заняты.
 All accounts	Все аккаунты
 All agents	Все агенты
@@ -557,6 +562,7 @@ Allowed	Разрешено
 Allowed or stopped the addresses of a server	Адреса сервера разрешены или остановлены.
 Alone	В одиночку
 Already imported on this browser. Existing drafts and settings are unchanged.	Уже импортировано в этом браузере. Существующие черновики и настройки не изменены.
+Already writing a guide.	Уже пишем руководство.
 Also after a squash or a rebase.	Также после squash или rebase.
 Also for *. The one that was changed last wins.	Также для *. Побеждает то, что изменили последним.
 Also in	Также в
@@ -606,6 +612,7 @@ Another address of this Noe	Другой адрес этого Noe
 Another answer	Другой ответ
 Another app	Другое приложение
 Another bot already has the name *.	Бот с именем * уже существует.
+Another model takes over	Работу перехватывает другая модель
 Another operation has started. Check the operations log.	Запущена другая операция. Проверьте журнал операций.
 Another page asked for this	Другая страница запросила это.
 Another program answers at this address.	По этому адресу отвечает другая программа.
@@ -836,6 +843,7 @@ Automatic	Автоматически
 Automatic merge failed	Автоматическое слияние не удалось
 Automatic tries the other one when the sign-in is refused.	Автоматический режим пробует другой способ, если вход отклонён.
 Automatically pull	Автоматически подтягивать
+Automatically update programs on *	Автоматически обновлять программы на *
 Awake	Не спит
 Away or broken	Отсутствует или сломан
 Azure DevOps	Azure DevOps
@@ -947,7 +955,9 @@ Brain and agent · MIT and Unicode	Мозг и агент · MIT и Unicode
 Branch	Ветка
 Branch and pull request	Ветка и pull request
 Branch to compare with	Ветка для сравнения
+Branch, in Hidden	Ветка, в скрытых
 Branch, pull requests and issues	Ветки, пул-реквесты и задачи
+Branch, pull requests and issues, Shown, from the top	Ветка, pull requests и issues, показаны сверху
 Branch: *	Ветка: *
 Branches	Ветки
 Brazil	Бразилия
@@ -962,6 +972,7 @@ Bright white	Ярко-белый
 Bright yellow	Ярко-жёлтый
 Bring back *	Вернуть *
 Bring back here	Вернуть сюда
+Bring back the safe copy	Вернуть сохранённую копию
 Bring in *	Импортировать *
 Bring in conversations from Claude Code and Codex on a server. You can continue them as threads. Noe leaves the original files untouched and skips conversations already here.	Импортируйте диалоги из Claude Code и Codex с сервера. Их можно продолжить как треды. Noe не меняет исходные файлы и пропускает диалоги, которые уже здесь.
 Bring in conversations from Claude Code, Codex and Pi on a server. You can continue them as threads. Noe leaves the original files untouched and skips conversations already here.	Импортируйте разговоры из Claude Code, Codex и Pi с сервера. Их можно продолжить как треды. Noe не трогает исходные файлы и пропускает разговоры, которые уже есть здесь.
@@ -1170,6 +1181,7 @@ Changed. *	Изменено. *
 Changed. It keeps its place.	Изменено. Место сохранено.
 Changed. People see it now, and BOT.md follows after your turn. Your instructions use it from the next turn on.	Изменено. Люди уже это видят, а BOT.md обновится после вашего хода. Ваши инструкции будут использовать его со следующего хода.
 Changed. The next turn uses it.	Изменено. Следующий ход использует это.
+Changed: *	Изменено: *
 Changes	Изменения
 Changes a waiting message. It keeps its place.	Меняет ожидающее сообщение. Место сохраняется.
 Changes and new files	Изменения и новые файлы
@@ -1179,6 +1191,7 @@ Changes of	Изменения в
 Changes of this thread	Изменения в этом треде
 Changes requested	Запрошены изменения
 Changes requested.	Запрошены изменения.
+Changes, Shown, from the top	Изменения, показаны сверху
 Chapter	Глава
 Chapter before	Предыдущая глава
 Chat provider	Провайдер чата
@@ -1228,6 +1241,7 @@ Checking the backup…	Проверка резервной копии…
 Checking the imported backup…	Проверка импортированной резервной копии…
 Checking the release folder…	Проверка папки релиза…
 Checking the speech proxy. Choose Check again to see the result.	Проверяем прокси службы речи. Выберите «Проверить снова», чтобы увидеть результат.
+Checking working changes…	Проверяем рабочие изменения…
 Checking…	Проверка…
 Checkout	Checkout
 Checkout for new threads	Checkout для новых тредов
@@ -1293,6 +1307,8 @@ Choose a project connected to a forge.	Выберите проект, подкл
 Choose a project first.	Сначала выберите проект.
 Choose a project folder on this worker.	Выберите папку проекта на этом воркере.
 Choose a project for a shared checkout.	Выберите проект для общего checkout.
+Choose a project of this workspace.	Выберите проект этого рабочего пространства.
+Choose a project.	Выберите проект.
 Choose a provider or write a model.	Выберите провайдера или введите модель.
 Choose a provider to get started. Setup takes about a minute. Install the program where needed, then sign in here.	Выберите провайдера, чтобы начать. Настройка займёт около минуты. Установите программу, где это нужно, и войдите здесь.
 Choose a provider.	Выберите провайдера.
@@ -1333,6 +1349,7 @@ Choose an image of up to # kB.	Выберите изображение разм�
 Choose an offered host and enter the full repository name.	Выберите предложенный хост и введите полное имя репозитория.
 Choose an old backup with --remove-backup ID first.	Сначала выберите старую резервную копию с --remove-backup ID.
 Choose another model for when the first one is used up.	Выберите другую модель на случай, если первая исчерпает лимит.
+Choose another project	Выбрать другой проект
 Choose another worker from list_servers.	Выберите другого воркера из list_servers.
 Choose at least one right.	Выберите хотя бы одно право.
 Choose at least one workspace, or remove the person.	Выберите хотя бы одно рабочее пространство или удалите человека.
@@ -1360,6 +1377,7 @@ Choose stylesheet	Выберите таблицу стилей
 Choose the Antigravity sign-in to remove below.	Выберите вход в Antigravity, который нужно удалить ниже.
 Choose the branch	Выберите ветку
 Choose the composer and the terminal one by one	Выберите композер и терминал по одному
+Choose the editors installed on your computer.	Выберите редакторы, установленные на вашем компьютере.
 Choose the effort	Выберите уровень усилий
 Choose the folder or worktree	Выберите папку или рабочее дерево
 Choose the language	Выберите язык
@@ -1601,6 +1619,7 @@ Content-Type	Content-Type
 Contents of a file	Содержимое файла
 Context	Контекст
 Context from	Контекст из
+Context handoff	Передача контекста
 Continue	Продолжить
 Continue after restart: *	Продолжить после перезапуска: *
 Continue interrupted turns	Продолжить прерванные ходы
@@ -1609,6 +1628,7 @@ Continue on another server	Продолжить на другом сервере
 Continue on another server…	Продолжить на другом сервере…
 Continue to sign in	Продолжить вход
 Continue with ChatGPT	Продолжить с ChatGPT
+Continue without project	Продолжить без проекта
 Continue working until the goal is met: *	Продолжать работу, пока не будет достигнута цель: *
 Contract	Контракт
 Contrast	Контраст
@@ -2055,6 +2075,7 @@ Edited files only	Только изменённые файлы
 Effort	Усилие
 Effort and options	Усилия и параметры
 Effort and options (Ctrl+Shift+E)	Усилия и параметры (Ctrl+Shift+E)
+Effort and options: High	Усилие и параметры: высокое
 Effort and options: usual	Усилие и параметры: обычные
 Effort for *	Усилие для *
 Effort of the model	Усилие модели
@@ -2135,6 +2156,7 @@ Enter an absolute folder such as /srv/worktrees.	Введите абсолютн
 Enter an hour from # to # and a time zone.	Введите час от # до # и часовой пояс.
 Enter an issue key first.	Сначала введите ключ задачи.
 Enter days from * to #, or nothing.	Введите количество дней от * до #, или оставьте пустым.
+Enter from $HANDOVER_LEAST to $HANDOVER_MOST tokens for another model.	Введите от $HANDOVER_LEAST до $HANDOVER_MOST токенов для другой модели.
 Enter how long, up to a year.	Введите длительность, не больше года.
 Enter literal values and command arguments again. Provider sign-ins stay with the provider.	Введите значения и аргументы команд заново. Данные входа остаются у провайдера.
 Enter saves, Ctrl+Enter sends	Enter сохраняет, Ctrl+Enter отправляет
@@ -2224,6 +2246,7 @@ Explain how this project is built, and where I should start reading.	Объяс�
 Explain this project	Объясните этот проект
 Export	Экспорт
 Export JSON	Экспорт в JSON
+Export as CSV	Экспортировать в CSV
 Export logs	Экспорт логов
 Export off.	Экспорт выключен.
 Export or sign a policy	Экспортировать или подписать политику
@@ -2244,6 +2267,7 @@ False	Ложь
 Family of the thread	Семейство треда
 Fast	Быстрый
 Fast-forward	Fast-forward
+Fast-forward the clean local default branch on background fetch	Обновлять чистую локальную ветку по умолчанию через fast-forward при фоновой загрузке
 Favorite local editor	Предпочитаемый локальный редактор
 Favorites	Избранное
 Feb	февр.
@@ -2383,6 +2407,7 @@ Folder for this thread	Папка для этого треда
 Folder in the repository	Папка в репозитории
 Folder on *	Папка на *
 Folder on a server	Папка на сервере
+Folder, Shown, from the top	Папка, показана сверху
 Folders	Папки
 Folders of *	Папки *
 Follow it there	Перейдите туда
@@ -2425,6 +2450,7 @@ For example one that starts the dev server, and one that runs the tests.	Нап�
 For example release-notes	Например, release-notes
 For example: Always write tests first. When you open a pull request, add a short summary.	Например: всегда сначала пишите тесты. Открывая запрос на слияние, добавляйте краткое описание.
 For example: at most three words, always in English.	Например: не больше трёх слов, всегда на английском.
+For example: focus on data loss and changes to public APIs.	Например: обратите внимание на потерю данных и изменения публичных API.
 For example: the number of the ticket, then two words.	Например: номер тикета, затем два слова.
 For good	Навсегда
 For nobody yet	Пока ни для кого
@@ -2476,6 +2502,7 @@ From # to #	С # по #
 From # to # (default #)	От # до # (по умолчанию #)
 From # to #. Empty leaves it to Claude Code.	От # до #. Если поле пустое, значение выбирает Claude Code.
 From # to $SHARE_MAX_DAYS (default $SHARE_DEFAULT_DAYS)	От # до $SHARE_MAX_DAYS (по умолчанию $SHARE_DEFAULT_DAYS)
+From $HANDOVER_LEAST to $HANDOVER_MOST. Less goes along when the new model has no room, and it can read the rest.	От $HANDOVER_LEAST до $HANDOVER_MOST. Если места у новой модели не хватит, передастся меньший объём, а остальное она сможет прочитать.
 From *	Из *
 From a linked Noe	Из связанного Noe
 From a message	Из сообщения
@@ -2537,9 +2564,11 @@ Git address or folder on this server	Адрес Git или папка на эт�
 Git at the thread	Git в треде
 Git fetches update remote references of open threads. Scheduled checks pause while nobody is using Noe. Running turns continue.	Git получает обновления удалённых ссылок открытых тредов. Плановые проверки приостанавливаются, пока никто не пользуется Noe. Запущенные ходы продолжаются.
 Git is busy	Git занят
+Git is busy in this folder.	Git сейчас занят в этой папке.
 Git is still busy with the step before.	Git всё ещё занят предыдущим шагом.
 Git of this thread cannot be reached right now.	Сейчас нет доступа к Git этого треда.
 Git repo	Git-репозиторий
+Git, Hidden	Git, в скрытых
 GitCafe	GitCafe
 GitCafe brings only stacks up to date, and this pull request is in none.	GitCafe обновляет только стеки, а этот запрос на слияние не входит ни в один из них.
 GitCafe could not merge it. *	GitCafe не смог выполнить слияние. *
@@ -2725,6 +2754,7 @@ Guest messages may be at most $GUEST_TEXT_MAX characters.	Сообщение г�
 Guest · *	Гость · *
 Guide	Руководство
 Guide for * ##	Руководство для * ##
+Guide to working changes	Руководство по рабочим изменениям
 Guided setup	Пошаговая настройка
 Guided setup queue active: *	Очередь пошаговой настройки активна: *
 HM	HM
@@ -2972,6 +3002,7 @@ Issues Assigned to Me	Задачи, назначенные мне
 Issues of * can only be read here.	Задачи * здесь можно только читать.
 Issues of * can only be read.	Задачи * можно только читать.
 Issues of GitHub, Forgejo and other forges come with their sign-in in Source control. Here you connect trackers of their own.	Задачи GitHub, Forgejo и других forge-сервисов подключаются через их вход в разделе «Контроль версий». Здесь вы подключаете собственные трекеры.
+Issues, in Hidden	Issues, в скрытых
 It answered with status *.	Ответ пришёл со статусом *.
 It answers without encryption, so use it only inside of a private network.	Он отвечает без шифрования, поэтому используйте его только внутри частной сети.
 It answers, and the way is encrypted.	Отвечает, и соединение зашифровано.
@@ -3039,6 +3070,7 @@ It is the folder of the project itself	Это папка самого проек
 It is the last task already.	Это уже последняя задача.
 It is the main conversation of *.	Это основной тред *.
 It keeps its place and goes out when its turn comes.	Он сохраняет своё место и уйдёт, когда подойдёт очередь.
+It leads many agents at once. This uses much more of your plan.	Он ведёт сразу много агентов. Это заметно расходует лимиты вашего тарифа.
 It leads the mission in a new conversation. Running tasks go on, and what is done stays done.	Миссия продолжится в новом треде. Текущие задачи идут дальше, сделанное остаётся сделанным.
 It leads to the tab Changes, where Git always is.	Ведёт на вкладку «Изменения», где всегда есть Git.
 It may be offline, or it still has an older version of Noe.	Возможно, он не в сети или на нём ещё старая версия Noe.
@@ -3070,6 +3102,7 @@ It was me	Это был я.
 It was not deleted, because it has work that is nowhere else.	Тред не удалён, потому что в нём есть работа, которой нигде больше нет.
 It was thrown out of the merge queue*.	Его убрали из очереди слияния*.
 It works for a mission, and all threads of a mission share one server.	Работает для миссии, и все треды миссии используют один сервер.
+It works in the checkout that all threads of the project share. Give it a worktree of its own first.	Он работает в рабочей копии, общей для всех тредов проекта. Сначала выдайте ему собственное рабочее дерево.
 It works in the folder of another thread. Move that one.	Работает в папке другого треда. Переместите тот тред.
 It works longer on one task. This can use up your limits faster.	Он дольше работает над одной задачей. Это может быстрее израсходовать ваши лимиты.
 It works once and for # *. Whoever has it can come in, so send it to one person only.	Ссылка работает один раз и в течение # *. Войти может любой, у кого она есть, поэтому отправляйте её только одному человеку.
@@ -3100,6 +3133,7 @@ Its models could then work here with the rights that you choose. You go back the
 Its number, or the address of one in any repository	Его номер или адрес в любом репозитории.
 Its processors are busy to *%, and work waits for its turn. Everything there gets slower.	Его процессоры загружены на *%, и работа ждёт своей очереди. Всё там работает медленнее.
 Its program has not said it yet.	Его программа ещё не сообщила о себе.
+Its project is a folder on one server, and its files stay there.	Его проект — это папка на одном сервере, и его файлы остаются там.
 Its routine is gone	Его рутины больше нет.
 Its routine is paused	Его рутина приостановлена.
 Its server does not answer, and only that server can pack the files.	Его сервер не отвечает, и только он может упаковать файлы.
@@ -3154,6 +3188,7 @@ Keep the current session	Сохранить текущую сессию
 Keep the event for up to # hours	Хранить событие до # {час|часа|часов}
 Keep the two most recent backups.	Хранить две последние резервные копии.
 Keep these numbers	Оставить эти числа
+Keep this one	Оставить этот
 Keep threads with open pull requests	Хранить треды с открытыми пул-реквестами
 Keep unread activity counts out of the tab title, icon and installed app badge on this device.	Не показывать счётчики непрочитанной активности в названии вкладки, значке и бейдже установленного приложения на этом устройстве.
 Keep working until a goal is met	Продолжать работу, пока цель не будет достигнута
@@ -3302,6 +3337,7 @@ Limited by *	Ограничено: *
 Limits	Лимиты
 Limits as JSON	Лимиты в JSON
 Limits of the plan	Лимиты тарифа
+Limits of the plan, Hidden	Лимиты тарифа, в скрытых
 Line	Линия
 Line #	Строка #
 Line #: *	Строка #: *
@@ -3387,6 +3423,7 @@ Load it	Загрузить
 Load new commits	Загрузить новые коммиты
 Load of the machine	Нагрузка на машину
 Load of the server	Нагрузка сервера
+Load of the server, Hidden	Нагрузка на сервер, в скрытых
 Load the changes first.	Сначала загрузите изменения.
 Load the file	Загрузить файл
 Load the page again	Загрузите страницу снова
@@ -3497,6 +3534,7 @@ Make host	Сделать хостом
 Make it a draft	Сделать черновиком
 Make it a mission	Сделать миссией
 Make it a normal thread	Сделать обычным тредом
+Make it again from the branch	Создать заново из ветки
 Make it the default for all	Сделать по умолчанию для всех
 Make link	Создать ссылку
 Make one at *	Создать на *
@@ -3568,10 +3606,12 @@ May	мая
 May settle by itself again	Может само снова завершиться
 Mcp-Session-Id	Mcp-Session-Id
 Medium	Средний
+Medium (usual)	Средний (обычно)
 Memory	Память
 Memory in use	Занятая память
 Memory of long threads	Память длинных тредов
 Memory of the model	Память модели
+Memory of the model, Hidden	Память модели, в скрытых
 Memory of the model: #%	Память модели: #%
 Memory review	Проверка памяти
 Memory reviews	Проверки памяти
@@ -3612,6 +3652,7 @@ Messages	Сообщения
 Messages of this thread	Сообщения этого треда
 Messages that are not sent yet	Сообщения, которые ещё не отправлены
 Meta	Meta
+Metered connection · automatic downloads paused.	Лимитированное подключение · автозагрузки приостановлены.
 Mexico	Мексика
 Microphone	Микрофон
 Microsoft.VSTS.Common.ClosedDate	Microsoft.VSTS.Common.ClosedDate
@@ -3638,6 +3679,7 @@ Model	Модель
 Model (Ctrl+Shift+M)	Модель (Ctrl+Shift+M)
 Model * of the open list	Модель * из открытого списка
 Model IDs, separated by commas	ID моделей через запятую
+Model changed	Модель изменена
 Model command	Команда модели
 Model for new threads	Модель для новых тредов
 Model must be in provider/model form.	Модель должна быть в формате provider/model.
@@ -3645,6 +3687,7 @@ Model of new threads	Модель новых тредов
 Model of the bot	Модель бота
 Model of the bot, or the default one	Модель бота или модель по умолчанию
 Model services	Сервисы моделей
+Model, in Hidden	Модель, в скрытых
 Model: *	Модель: *
 Models	Модели
 Models and machines	Модели и машины
@@ -3653,6 +3696,7 @@ Models, titles and writing style	Модели, заголовки и стиль 
 Mon	пн
 Mon # Dec #:#	Пн, # дек., #:#
 Monday	Понедельник
+Monday at #:#	Понедельник в #:#
 Monitor	Отслеживать
 Monthly	Ежемесячно
 Monthly API	API за месяц
@@ -3686,9 +3730,11 @@ Move down	Переместить вниз
 Move line down	Переместить строку вниз
 Move line up	Переместить строку вверх
 Move this thread to another server?	Переместить этот тред на другой сервер?
+Move to a project	Переместить в проект
 Move to another server	Переместить на другой сервер
 Move to another state	Перевести в другое состояние
 Move to group	Переместить в группу
+Move to project…	Переместить в проект…
 Move up	Переместить вверх
 Move work	Перенести работу
 Moved an issue to another state	Задача перенесена в другой статус
@@ -3791,7 +3837,9 @@ New thread from link	Новый тред по ссылке
 New thread in	Новый тред в
 New thread in *	Новый тред в *
 New thread in group	Новый тред в группе
+New thread in this folder	Новый тред в этой папке
 New thread in…	Новый тред в…
+New thread on *	Новый тред на *
 New thread with *	Новый тред с *
 New thread without a project	Новый тред без проекта
 New threads	Новые треды
@@ -3952,6 +4000,7 @@ No project named *.	Проекта с именем * нет.
 No project of this workspace has these issues, so this one can only be read.	В проектах этого рабочего пространства нет таких задач, поэтому здесь можно только читать.
 No project overrides.	Переопределений проекта нет.
 No project there has the repository of this thread. Add it there first.	Там нет проекта с репозиторием этого треда. Сначала добавьте его туда.
+No project, an empty folder	Без проекта, пустая папка
 No projects yet.	Проектов пока нет.
 No projects.	Проектов нет.
 No provider has said a limit yet.	Ни один провайдер пока не назвал лимит.
@@ -4046,6 +4095,7 @@ No worker commands are running.	Команды воркеров сейчас н�
 No worker server is connected right now.	Сейчас не подключен ни один сервер воркеров.
 No worker server is connected to run the connection test.	Ни один сервер воркеров не подключен, поэтому проверка соединения не запущена.
 No workers started this turn.	В этом ходу воркеры не запускались.
+No working changes to review.	Нет рабочих изменений для проверки.
 No, thanks	Нет, спасибо
 Nobody	Никто
 Nobody answered in time.	Никто не ответил вовремя.
@@ -4347,6 +4397,7 @@ Only by hand	Только вручную
 Only changed values are written. Removing a key restores its default: timeZone UTC, tidyHour #, quietDays #, continueAfterRestart true, autosave and enterSteers false. Unknown keys are kept. Leave secrets out.	Записываются только изменённые значения. Удаление ключа возвращает значение по умолчанию: timeZone UTC, tidyHour #, quietDays #, continueAfterRestart true, autosave и enterSteers false. Неизвестные ключи сохраняются. Секреты не указывайте.
 Only combine messages from the current session.	Объединяйте только сообщения из текущей сессии.
 Only discard your own unsent attachment.	Удалять можно только свои неотправленные вложения.
+Only download agent releases on request, even if the network reports no limit.	Загружать релизы агентов только по запросу, даже если сеть не сообщает об ограничениях.
 Only drafts	Только черновики
 Only events start it.	Запускают его только события.
 Only files	Только файлы
@@ -4709,6 +4760,7 @@ Pi #	Pi #
 Pick from the page	Выбрать на странице
 Picture	Изображение
 Picture of the project	Изображение проекта
+Picture of the project, in Hidden	Изображение проекта, в скрытых
 Pictures and recordings. Cookies and chat attachments stay.	Картинки и записи. Файлы cookie и вложения в чатах останутся.
 Pictures and recordings. Cookies and chat attachments stay. # to # days. Empty means off.	Изображения и записи. Cookie и вложения в чатах сохраняются. От # до # {день|дня|дней}. Пустое значение — выключено.
 Pictures of browsers after days	Скриншоты браузеров через несколько дней
@@ -4801,6 +4853,7 @@ Programs on *	Программы на *
 Programs stand still until the disk answers. Large copies or a failing disk do that.	Программы зависают, пока диск не ответит. Так происходит при больших копиях или неисправном диске.
 Programs that spend	Программы, которые тратят
 Programs with a port	Программы с портом
+Programs with a port, Shown, from the top	Программы с портом, показываются сверху
 Progress recorded.	Прогресс записан.
 Project	Проект
 Project *	Проект *
@@ -4817,6 +4870,7 @@ Project overrides	Переопределения проекта
 Project scripts	Скрипты проекта
 Project settings	Настройки проекта
 Project website	Сайт проекта
+Project, in Title line	Проект, в строке заголовка
 Project: *	Проект: *
 Projects	Проекты
 Projects by age	Проекты по возрасту
@@ -5028,6 +5082,7 @@ Rejected	Отклонено
 Rejected a machine that asked to join	Отклонено устройство, которое запросило подключение
 Related repositories	Связанные репозитории
 Related threads	Связанные треды
+Related threads, Shown, from the top	Связанные треды, показываются сверху
 Relative to this thread's folder	Относительно папки этого треда
 Relaunch	Перезапустить
 Release to refresh	Отпустите, чтобы обновить
@@ -5144,6 +5199,7 @@ Repositories	Репозитории
 Repositories at Cursor Origin are private. Choose private.	Репозитории в Cursor Origin приватные. Выберите «Приватный».
 Repositories of *	Репозитории *
 Repositories of the thread	Репозиторий прикреплён.
+Repositories, Shown, from the top	Репозитории, показываются сверху
 Repositories: *	Репозитории: *
 Repository	Репозиторий
 Repository attached.	Репозитории треда
@@ -5154,6 +5210,7 @@ Request conditions	Условия запроса
 Request refused	Запрос отклонён
 Request refused.	Запрос отклонён.
 Request taken back.	Запрос отозван.
+Requested a guide to working changes	Запрошено руководство по рабочим изменениям
 Requested an agent update	Запрошено обновление агента
 Requests waiting for you	Запросы ждут вашего ответа
 Require approval for new devices	Требовать подтверждения для новых устройств
@@ -5163,12 +5220,17 @@ Requires Devices in Settings, Simulators.	Требуются «Устройст�
 Requires Node.js # or newer.	Требуется Node.js # или новее.
 Requires Node.js and npm.	Требуются Node.js и npm.
 Reset	Сбросить
+Reset Before a thread is deleted	Сбросить: перед удалением треда
+Reset Before a thread is unpinned	Сбросить: перед откреплением треда
 Reset Default model	Сбросить: модель по умолчанию
 Reset Hide notification badges	Сбросить: скрывать значки уведомлений
+Reset Hide threads with these tags	Сбросить: скрывать треды с этими тегами
 Reset Send with Ctrl or Command + Enter	Сбросить: отправка по Ctrl или Command + Enter
 Reset Status in the title of the window	Сбросить: статус в заголовке окна
+Reset Tags	Сбросить теги
 Reset Tidy hour	Сбросить: час уборки
 Reset Time zone	Сбросить: часовой пояс
+Reset Tint groups in their color	Сбросить: окрашивать группы в их цвет
 Reset What a screen reader hears	Сбросить: что озвучивает программа чтения с экрана
 Reset all	Сбросить все
 Reset all overrides	Сбросить все переопределения
@@ -5197,6 +5259,7 @@ Restarted an OpenTelemetry exporter	Экспортёр OpenTelemetry перез�
 Restarting	Перезапуск
 Restarting…	Перезапуск…
 Restore	Восстановить
+Restore branch	Восстановить ветку
 Restore defaults	Вернуть значения по умолчанию
 Restore interrupted.	Восстановление прервано.
 Restore keeps a separate database in quarantine. Rehearse deletes it after checking the documents. Neither starts any work.	Восстановление хранит отдельную базу в карантине. Rehearse удаляет её после проверки документов. Ни одно из этих действий не запускает работу.
@@ -5227,8 +5290,10 @@ Review backups	Проверить резервные копии
 Review before sending	Проверьте перед отправкой
 Review finished work	Проверить завершённую работу
 Review given	Ревью оставлено
+Review guide: *	Руководство по проверке: *
 Review guides	Руководства по проверке
 Review guides are off. A person can switch them on in Settings, Source control.	Руководства по проверке выключены. Включить их может человек в настройках, в разделе «Контроль версий»
+Review instructions	Инструкции по проверке
 Review requested	Запрошена проверка
 Review required	Нужна проверка
 Review sent.	Ревью отправлено.
@@ -5236,6 +5301,7 @@ Review the change before increasing collection.	Проверьте измене�
 Review the changes before applying settings.	Проверьте изменения перед применением настроек.
 Review the delegated result against the original request. Report gaps and missing evidence.	Проверьте переданный результат по исходному запросу. Укажите пробелы и недостающие доказательства.
 Review the deployment settings with the installation administrator.	Проверьте настройки развёртывания вместе с администратором установки.
+Review uncommitted changes	Проверить незафиксированные изменения
 Review updates	Проверить обновления
 Review · #	Проверка · #
 Reviewed an unconfirmed operation	Проверена неподтверждённая операция
@@ -5264,6 +5330,7 @@ Routine	Рутина
 Routine: *	Рутина: *
 Routines	Рутины
 Routines and events	Рутины и события
+Routines, Shown, from the top	Рутины, показываются сверху
 Row that is dragged	Перетаскиваемая строка
 Row under the pointer	Строка под указателем
 Rows and details of threads	Строки и подробности тредов
@@ -5479,6 +5546,7 @@ Send messages, answer questions, run bots, missions and routines	Отправл�
 Send now	Отправить сейчас
 Send push	Отправить push
 Send signal	Отправить сигнал
+Send the current uncommitted changes (up to # KiB) to the review model selected in Settings, Texts?	Отправить текущие незафиксированные изменения (до # КиБ) модели проверки, выбранной в настройках, тексты?
 Send the first waiting message now	Отправить первое ожидающее сообщение сейчас
 Send the other way: wait or steer	Отправить иначе: подождать или вмешаться в ход
 Send these comments first. There are # already.	Сначала отправьте эти комментарии. Уже есть #.
@@ -5527,6 +5595,8 @@ Server is offline	Сервер не в сети
 Server unavailable.	Сервер недоступен.
 Server versions	Версии сервера
 Server · *	Сервер · *
+Server, Shown, from the top	Сервер, показывается сверху
+Server, in Hidden	Сервер, в скрытых
 Servers	Серверы
 Servers in trouble	Серверы с проблемами
 Servers look for new versions every six hours.	Серверы проверяют новые версии каждые шесть часов.
@@ -5723,6 +5793,7 @@ Side by side with room	Рядом с комнатой
 Side chat · *	Побочный чат · *
 Side chats	Боковые треды
 Side chats (* running)	Побочные чаты (запущено: *)
+Side chats, Shown, from the top	Боковые чаты, показываются сверху
 Side list	Боковой список
 Sigma	Sigma
 Sign	Войти
@@ -5822,6 +5893,7 @@ Skills in the list after /	Навыки в списке после /
 Skills of its own	Собственные навыки
 Skills registry	Реестр навыков
 Skip	Пропустить
+Skip compaction and send this message	Пропустить сжатие и отправить это сообщение
 Skip the event	Пропустить событие
 Skip to the content	Перейти к содержимому
 Skipped	Пропущено
@@ -5892,6 +5964,8 @@ Source	Источник
 Source control	Контроль версий
 Source file	Исходный файл
 Space	Пространство
+Space, in Hidden	Пространство, в скрытых
+Space, in Title line	Пространство, в строке заголовка
 Spacing	Интервал
 Spain	Испания
 Sparse checkout patterns	Шаблоны sparse checkout
@@ -6116,6 +6190,7 @@ Tablet	Планшет
 Tabs of the panel	Вкладки панели
 Tags	Теги
 Tags of this thread	Теги этого треда
+Tags, in Hidden	Теги, в скрытых
 Tags: *	Теги: *
 Tags…	Теги…
 Taiwan	Тайвань
@@ -6307,6 +6382,7 @@ The bot or server changed. Attach the files again.	Бот или сервер и
 The brain never runs work itself. Add a server for bots and one for workers.	Мозг сам никогда не запускает работу. Добавьте сервер для ботов и сервер для воркеров.
 The branch and its changes	Ветка и ее изменения
 The branch conflicts with *.	Ветка конфликтует с *.
+The branch could not be restored. *	Не удалось восстановить ветку. *
 The branch is up to date.	Ветка актуальна.
 The branch of this thread, and everything about Git	Ветка этого треда и всё про Git
 The browser blocked opening a new window.	Браузер заблокировал открытие нового окна.
@@ -6324,6 +6400,7 @@ The builder prepares each release. The supervisor switches versions automaticall
 The call was lost.	Вызов потерян.
 The certificate of the server is not valid.	Сертификат сервера недействителен.
 The change is not committed. *	Изменение не зафиксировано. *
+The change list could not be read.	Не удалось прочитать список изменений.
 The changes are taken over.	Изменения применены.
 The changes cannot be read.	Не удаётся прочитать изменения.
 The changes could not be read: *	Не удаётся прочитать изменения: *
@@ -6350,6 +6427,7 @@ The connection was just lost. Its agent tries again by itself.*	Соединен
 The connection was lost. Try again.	Соединение потеряно. Попробуйте ещё раз.
 The conversation shows that it needs the person. Tell them what to do, and end your turn. You go on when it is done.	Из треда видно, что нужен человек. Скажите ему, что делать, и завершите ход. Вы продолжите, когда это будет сделано.
 The conversation stays at work until this is done. End your turn. You go on when it is done.	Тред остаётся в работе, пока это не будет сделано. Завершите ход. Продолжите, когда будет готово.
+The conversation stays. From the next message on the model works in the folder of the new project. The files stay where they are.	Тред остаётся. Со следующего сообщения модель работает в папке нового проекта. Файлы остаются на месте.
 The conversation went along: the messages of people and models. Tool calls, thoughts, terminals and attached files are only here.	Тред: сообщения людей и моделей. Вызовы инструментов, мысли, терминалы и прикреплённые файлы есть только здесь.
 The conversations are on the servers that run your work.	Треды хранятся на серверах, где выполняется ваша работа.
 The copies are gone.	Копий больше нет.
@@ -6441,6 +6519,7 @@ The id of the thread	ID треда
 The image goes to a storage that Noe does not know.	Образ попадает в хранилище, которое Noe не знает.
 The image is not ready yet. This takes about five minutes the first time.	Образ ещё не готов. В первый раз это занимает около пяти минут.
 The image was not built. *	Образ не собран. *
+The installed version could not be read. Check the program before updating.	Не удалось определить установленную версию. Проверьте программу перед обновлением.
 The instructions are too long.	Инструкции слишком длинные.
 The items of the tab Details in the right panel. Drag them, or use the arrow keys.	Элементы вкладки «Подробности» в правой панели. Перетаскивайте их или используйте клавиши со стрелками.
 The journal is still waiting for TerraScale. Try again when storage catches up.	Журнал все еще ждет TerraScale. Попробуйте снова, когда хранилище синхронизируется.
@@ -6528,6 +6607,7 @@ The model works in this folder. Stop it first, or wait.	Модель работ�
 The model works right now. A new session begins after its answer.	Модель сейчас работает. Новая сессия начнётся после её ответа.
 The model works right now. Stop it first, then go back.	Модель сейчас работает. Сначала остановите её, потом вернитесь.
 The model works right now. Stop it first.	Модель сейчас работает. Сначала остановите её.
+The model works right now. Stop it, then move the thread.	Модель сейчас работает. Остановите её, затем перенесите тред.
 The model wrote no message for the commit. Commit yourself, then try again.	Модель не написала сообщение для коммита. Сделайте коммит сами и попробуйте снова.
 The model wrote no message.	Модель не написала сообщения.
 The model wrote no title. Write one yourself.	Модель не написала заголовок. Напишите его сами.
@@ -6747,6 +6827,7 @@ The server wants its messages at another place, *.	Сервер хочет по�
 The server was removed while this ran. Write a message to go on on another one.	Сервер удалили, пока это работало. Напишите сообщение, чтобы продолжить на другом.
 The server with its files is not connected. Messages wait until it is back.	Сервер с его файлами не подключён. Сообщения подождут, пока он снова не подключится.
 The server with the files of * is not connected.	Сервер с файлами * не подключён.
+The server with these changes is offline.	Сервер с этими изменениями недоступен.
 The server with these files is not connected.	Сервер с этими файлами не подключён.
 The server with these files is not connected. Try again when it is back, or go back without the files.	Сервер с этими файлами не подключён. Повторите попытку, когда он вернётся, или вернитесь без файлов.
 The server with these files is not connected. Try again when it is back.	Сервер с этими файлами не подключён. Повторите попытку, когда он вернётся.
@@ -6814,6 +6895,7 @@ The thread is gone.	Тред удалён.
 The thread is no longer waiting for a folder.	Тред больше не ждёт папку.
 The thread is on another Noe that is not linked any more.	Тред находится на другом Noe, который больше не связан.
 The thread is settled.	Тред завершён.
+The thread is there already.	Тред уже есть.
 The thread starts with it now.	Тред теперь начинается с него.
 The thread still works. Call wait_thread again.	Тред всё ещё работает. Вызовите wait_thread снова.
 The thread that this one came from is gone.	Тред, из которого появился этот, удалён.
@@ -6912,6 +6994,7 @@ There are no messages from this number on.	С этого номера сообщ
 There are no messages*.	Сообщений нет*.
 There are no other bots here.	Здесь других ботов нет.
 There are no projects here.	Проектов здесь нет.
+There are no rented machines.	Арендованных машин нет.
 There are no servers for work.	Серверов для работы нет.
 There are no threads.	Тредов нет.
 There is a key in the text. Put it into the vault with set_secret and write its name instead.	В тексте есть ключ. Положите его в хранилище с помощью set_secret и напишите вместо него имя секрета.
@@ -7015,6 +7098,7 @@ There is room again *.	Снова есть место *
 There is room for $MOST_KEY_RULES shortcuts.	Ещё есть место для сочетаний клавиш: $MOST_KEY_RULES.
 There is room for $MOST_VIEWS views.	Есть место для $MOST_VIEWS просмотров.
 There is room for $SNOOZE_MOST.	Ещё есть место для $SNOOZE_MOST.
+There was no room left in the memory of the model. It goes on in a fresh session with the most important part of the conversation.	В памяти модели не осталось места. Работа продолжится в новой сессии с самой важной частью разговора.
 There was nothing to switch.	Переключать было нечего.
 These are in the list when somebody adds or publishes a project. Pull requests of projects that are here already do not depend on it.	Они появляются в списке, когда кто-то добавляет или публикует проект. Запросы на слияние уже подключённых проектов от этого не зависят.
 These are the actions for all projects.	Это действия для всех проектов.
@@ -7175,6 +7259,7 @@ This file is too large.	Этот файл слишком большой.
 This file was changed while you wrote. Your text is still here.	Файл изменился, пока вы писали. Ваш текст всё ещё здесь.
 This folder belongs to the project already.	Эта папка уже относится к проекту.
 This folder cannot be used.	Эту папку нельзя использовать.
+This folder is being checked for cleanup. Try again shortly.	Эта папка сейчас проверяется на очистку. Попробуйте чуть позже.
 This folder is empty.	Эта папка пуста.
 This folder is empty. Drop files here, or make a new one.	Эта папка пуста. Перетащите сюда файлы или создайте новую.
 This folder is not a repository.	Эта папка не является репозиторием.
@@ -7267,6 +7352,7 @@ This model does not support that effort.	Эта модель не поддерж
 This model does not take that effort.	Эта модель не принимает такой уровень усилия.
 This model has no effort *. list_models shows the ones it has.	У этой модели нет уровня effort *. list_models показывает, какие есть.
 This model has no levels of effort.	У этой модели нет уровней усилия.
+This month	В этом месяце
 This morning	Сегодня утром
 This one is known already.	Это уже известно.
 This one was merged as several commits, so there is no single commit to take back.	Это было слито несколькими коммитами, поэтому нет одного коммита, который можно откатить.
@@ -7363,6 +7449,7 @@ This thread	Этот тред
 This thread already belongs to a mission.	Этот тред уже относится к миссии.
 This thread asks # questions at once. Answer them on its page.	Этот тред задаёт # {вопрос|вопроса|вопросов} сразу. Ответьте на них на его странице
 This thread asks for the secret *. Set it with set_secret or on the page, so that it does not get into the conversation.	Этот тред запрашивает секрет *. Задайте его через set_secret или на странице, чтобы он не попал в переписку
+This thread belongs to another one and keeps its project.	Этот тред связан с другим и сохраняет свой проект.
 This thread belongs to another project.	Этот тред принадлежит другому проекту.
 This thread belongs to another workspace.	Этот тред принадлежит другому рабочему пространству.
 This thread belongs to no project and no bot, so there are no changes to show.	Этот тред не относится ни к проекту, ни к боту, поэтому изменений нет.
@@ -7387,6 +7474,7 @@ This thread is archived.	Этот тред заархивирован.
 This thread is gone.	Этот тред удалён.
 This thread is in its own window.	Этот тред открыт в отдельном окне.
 This thread is moving already.	Этот тред уже переносится.
+This thread is moving to another server. Wait until it is there.	Тред переносится на другой сервер. Подождите, пока перенос завершится.
 This thread is no fork, or the thread that it came from is gone.	Этот тред не является ответвлением либо тред, из которого он был создан, удалён.
 This thread is no longer available.	Этот тред больше недоступен.
 This thread is not on a server yet.	Этот тред ещё не на сервере.
@@ -7476,6 +7564,7 @@ Tidy up now	Навести порядок сейчас
 Tidying up is running already.	Наведение порядка уже выполняется.
 Time	Время
 Time and state	Время и состояние
+Time and state, in Title line	Время и состояние, в строке заголовка
 Time of each message	Время каждого сообщения
 Time online	Время онлайн
 Time zone	Часовой пояс
@@ -7488,6 +7577,7 @@ Tip	Совет
 Title	Заголовок
 Title line	Строка заголовка
 Title of the thread	Заголовок треда
+Title, in Title line	Заголовок, в строке заголовка
 Title, number, author or branch, or label:bug	Заголовок, номер, автор или ветка, или label:bug
 Title, project or activity	Заголовок, проект или активность
 Title, project or server	Заголовок, проект или сервер
@@ -7499,6 +7589,7 @@ To	До
 To review	На проверке
 To-do	Задачи
 To-do list	Список задач
+To-do list, Hidden	Список задач, скрыт
 Today	Сегодня
 Today #:#	Сегодня в #:#
 Today *	Сегодня *
@@ -7511,6 +7602,7 @@ Tokens and cost	Токены и стоимость
 Tokens in *	Токены в *
 Tokens in the last # days	Токены за последние # {день|дня|дней}
 Tokens of models without a price	Токены моделей без цены
+Tokens of the conversation that go along	Токены разговора, которые переносятся дальше.
 Tomorrow	Завтра
 Tomorrow *	Завтра *
 Tomorrow at	Завтра в
@@ -7549,6 +7641,7 @@ Tracked folders must be outside the project.	Отслеживаемые папк
 Tracker	Трекер
 Tradeoff	Компромисс
 Trae	Trae
+Treat this connection as metered	Считать это подключение лимитным
 Triage a problem with Noe	Разбор проблемы с Noe
 Tried again	Повторили попытку
 Tried to change something	Пытался что-то изменить
@@ -7598,10 +7691,12 @@ TypeScript runs on a worker. Each named step saves its result. Disabling workflo
 Ubuntu	Ubuntu
 Uga	Uga
 Ultra	Ultra
+Ultracode	Ultracode
 Ultrafast	Сверхбыстрый
 Unarchive	Разархивировать
 Unarchive this thread before sharing it.	Разархивируйте этот тред, прежде чем делиться им.
 Unavailable	Недоступно
+Uncommitted changes	Незафиксированные изменения
 Unconfirmed operations · *	Неподтверждённые операции · *
 Unconfirmed turns	Неподтверждённые ходы
 Under pace	Ниже графика
@@ -7805,7 +7900,9 @@ Used for everything below that has no model of its own.	Используется
 Used for project/repository when cloning or publishing. Leave empty to enter organization/project/repository each time.	Используется для проекта/репозитория при клонировании или публикации. Оставьте пустым, чтобы каждый раз вводить организацию/проект/репозиторий.
 Used in	Используется в
 Used in the address and as the folder name.	Используется в адресе и как имя папки.
+Used the tool *. What went in and came out is not here.	Использован инструмент *. Входные и выходные данные здесь не показаны.
 Used up	Исчерпано
+Used when you request a guide in Changes. Pull request guides have their own settings under Source control.	Используется, когда вы запрашиваете руководство в разделе «Изменения». У руководств к пул-реквестам свои настройки в разделе «Контроль версий».
 User	Пользователь
 User Story	Пользовательская история
 User services on always-on, unmetered machines can prepare a release first. Choose Update now to install it. Other agents follow the brain when idle.	Пользовательские службы на постоянно включённых машинах без учёта трафика могут заранее подготовить релиз. Выберите «Обновить сейчас», чтобы установить его. Остальные агенты обновляются вслед за основным, когда простаивают.
@@ -8136,6 +8233,7 @@ Workspace	Рабочее пространство
 Workspace *	Рабочее пространство *
 Workspace default: off	По умолчанию в рабочем пространстве: выкл.
 Workspace default: on	По умолчанию в рабочем пространстве: вкл.
+Workspace folder missing	Папка рабочего пространства не найдена.
 Workspace mode	Режим рабочего пространства
 Workspace settings.json	settings.json рабочего пространства
 Workspaces	Рабочие пространства
@@ -8232,6 +8330,7 @@ Write to this subagent	Написать этому субагенту
 Write what should happen first.	Напишите, что должно произойти первым.
 Write your name, so that the others know who you are.	Напишите своё имя, чтобы остальные знали, кто вы.
 Writes to *	Пишет *
+Writing review guide…	Пишем руководство по проверке…
 Writing the message of the commit…	Пишем сообщение коммита…
 Writing the title and the text…	Пишем заголовок и текст…
 Written here	Написано здесь
@@ -8253,6 +8352,7 @@ You	Вы
 You already wait for # things. Wait until some of them have happened.	Вы уже ждёте # {вещь|вещи|вещей}. Подождите, пока часть из них произойдёт.
 You and * have not written to each other yet. ask_bot begins.	Вы и * ещё не писали друг другу. ask_bot начинает работу.
 You and the model use the same page	Вы и модель используете одну страницу
+You answered in this conversation before, and then another model did. This was said since your last answer, oldest entry first. It is a record: do not answer it or repeat its work, answer only the message after it.	Раньше вы отвечали в этом разговоре, а затем ответила другая модель. Далее идёт то, что было сказано с вашего последнего ответа, от самой старой записи к новой. Это протокол: не отвечайте на него и не повторяйте его работу, отвечайте только на сообщение после него.
 You are a viewer here, so you can read and not change anything.	Здесь вы наблюдатель, поэтому можете только читать и ничего не менять.
 You are a viewer here, so you can read this and not write. An owner of * can change that.	Вы здесь наблюдатель, поэтому можете только читать, но не писать. Владелец * может это изменить.
 You are a viewer in this workspace, so you can read and not change anything. An owner can give you another role.	В этом рабочем пространстве вы наблюдатель, поэтому можете только читать и ничего не менять. Владелец может назначить вам другую роль.
@@ -8280,6 +8380,7 @@ You stopped after*	Вы остановились после *
 You stopped the lead. Write in its thread to go on.	Вы остановили ведущего. Чтобы продолжить, напишите в его тред.
 You stopped this answer	Вы остановили этот ответ
 You were started anew in the middle of your work, so that new tools, skills and sign-ins count. Go on where you stopped. A command that ran may have been cut off, so look before you repeat it.	Работа была перезапущена посреди задачи, поэтому новые инструменты, навыки и входы учитываются. Продолжайте с того места, где остановились. Команда могла прерваться, поэтому проверьте результат, прежде чем повторять её.
+You're currently checked out on another branch.	Сейчас вы переключены на другую ветку.
 Younger than *	Младше *
 Your account	Ваш аккаунт
 Your answer	Ваш ответ

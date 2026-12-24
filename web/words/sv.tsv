@@ -325,6 +325,7 @@ Accounts	Konton
 Action	Åtgärd
 Actions	Åtgärder
 Actions of *	Åtgärder för *
+Actions, Shown, from the top	Åtgärder, visas, från överst
 Active	Aktiv
 Active guest shares	Aktiva gästdelningar
 Active repo	Aktivt repo
@@ -449,6 +450,8 @@ After a tidy-up, the changes to a bot's memory wait here for your decision.	Efte
 After an answer the empty composer shows in gray what you may want to write. Tab takes it. A small model writes it.	Efter ett svar visar det tomma meddelandefältet i grått vad du kanske vill skriva. Tab tar det. En liten modell skriver förslaget.
 After an answer, a small model says what you probably write next. It stands in the empty message, and Tab takes it.	Efter ett svar säger en liten modell vad du troligen skriver härnäst. Det står i det tomma meddelandet, och Tab tar det.
 After an owner's successful turn, commit the worktree and push to main. A project and its worker must both allow this. Shared folders and plan turns never publish.	Efter en lyckad tur för en ägare committas worktree och pushas till main. Både projektet och dess arbetare måste tillåta detta. Delade mappar och planeringsturer publiceras aldrig.
+After days since the thread was settled	Efter antal dagar sedan tråden avslutades
+After days without activity	Efter antal dagar utan aktivitet
 After delegated work	Efter delegerat arbete
 After each bot reply	Efter varje botsvar
 After each reply	Efter varje svar
@@ -480,6 +483,7 @@ Agent token	Agenttoken
 Agents	Agenter
 Agents allowed	Agenter tillåtna
 Agents at work	Agenter som arbetar
+Agents at work, in Hidden	Agenter i arbete, dolda
 Agents file a report	Agenter skickar en rapport
 Agents file a report when you ask for one.	Agenter skickar en rapport när du ber om det.
 Agents file no reports.	Agenter skickar inga rapporter.
@@ -504,6 +508,7 @@ All # commits	Alla # {incheckning|incheckningar}
 All # repositories	Alla # {repo|repon}
 All # secrets can be read.	Alla # {hemlighet|hemligheter} kan läsas.
 All # workers ready.	Alla # arbetare är redo.
+All * entries are here.	Alla * poster finns här.
 All account ports are in use.	Alla konton på portarna är upptagna.
 All accounts	Alla konton
 All agents	Alla agenter
@@ -557,6 +562,7 @@ Allowed	Tillåtet
 Allowed or stopped the addresses of a server	Tillåtna eller blockerade adresser för en server
 Alone	Ensam
 Already imported on this browser. Existing drafts and settings are unchanged.	Redan importerad i den här webbläsaren. Befintliga utkast och inställningar är oförändrade.
+Already writing a guide.	Skriver redan en guide.
 Also after a squash or a rebase.	Även efter en squash eller rebase.
 Also for *. The one that was changed last wins.	Gäller också för *. Den som ändrades sist gäller.
 Also in	Även i
@@ -606,6 +612,7 @@ Another address of this Noe	En annan adress för denna Noe
 Another answer	Ett annat svar
 Another app	En annan app
 Another bot already has the name *.	En annan bot har redan namnet *.
+Another model takes over	En annan modell tar över
 Another operation has started. Check the operations log.	En annan åtgärd har startat. Kontrollera åtgärdsloggen.
 Another page asked for this	En annan sida har begärt detta
 Another program answers at this address.	Ett annat program svarar på den här adressen.
@@ -836,6 +843,7 @@ Automatic	Automatisk
 Automatic merge failed	Automatisk sammanslagning misslyckades
 Automatic tries the other one when the sign-in is refused.	Automatiskt försöker den andra när inloggningen nekas.
 Automatically pull	Hämta automatiskt
+Automatically update programs on *	Uppdatera program automatiskt på *
 Awake	Vaken
 Away or broken	Borta eller trasig
 Azure DevOps	Azure DevOps
@@ -947,7 +955,9 @@ Brain and agent · MIT and Unicode	Hjärna och agent · MIT och Unicode
 Branch	Gren
 Branch and pull request	Gren och pull request
 Branch to compare with	Gren att jämföra med
+Branch, in Hidden	Gren, dold
 Branch, pull requests and issues	Gren, pull requests och ärenden
+Branch, pull requests and issues, Shown, from the top	Gren, pull requests och ärenden, visas, från överst
 Branch: *	Gren: *
 Branches	Grenar
 Brazil	Brasilien
@@ -962,6 +972,7 @@ Bright white	Ljusvit
 Bright yellow	Ljusgul
 Bring back *	Återställ *
 Bring back here	Hämta tillbaka hit
+Bring back the safe copy	Återställ den säkra kopian
 Bring in *	Hämta in *
 Bring in conversations from Claude Code and Codex on a server. You can continue them as threads. Noe leaves the original files untouched and skips conversations already here.	Hämta in konversationer från Claude Code och Codex på en server. Du kan fortsätta dem som trådar. Noe lämnar de ursprungliga filerna orörda och hoppar över konversationer som redan finns här.
 Bring in conversations from Claude Code, Codex and Pi on a server. You can continue them as threads. Noe leaves the original files untouched and skips conversations already here.	Hämta in konversationer från Claude Code, Codex och Pi på en server. Du kan fortsätta dem som trådar. Noe lämnar de ursprungliga filerna orörda och hoppar över konversationer som redan finns här.
@@ -1170,6 +1181,7 @@ Changed. *	Ändrat. *
 Changed. It keeps its place.	Ändrat. Det behåller sin plats.
 Changed. People see it now, and BOT.md follows after your turn. Your instructions use it from the next turn on.	Ändrat. Andra ser det nu, och BOT.md följer efter din tur. Dina instruktioner använder det från och med nästa tur.
 Changed. The next turn uses it.	Ändrat. Nästa tur använder det.
+Changed: *	Ändrad: *
 Changes	Ändringar
 Changes a waiting message. It keeps its place.	Ändrar ett väntemeddelande. Det behåller sin plats.
 Changes and new files	Ändringar och nya filer
@@ -1179,6 +1191,7 @@ Changes of	Ändringar av
 Changes of this thread	Ändringar i den här tråden
 Changes requested	Ändringar begärda
 Changes requested.	Ändringar begärda.
+Changes, Shown, from the top	Ändringar, visas, från överst
 Chapter	Kapitel
 Chapter before	Kapitel före
 Chat provider	Chattleverantör
@@ -1228,6 +1241,7 @@ Checking the backup…	Kontrollerar säkerhetskopian…
 Checking the imported backup…	Kontrollerar den importerade säkerhetskopian…
 Checking the release folder…	Kontrollerar releasemappen…
 Checking the speech proxy. Choose Check again to see the result.	Kontrollerar talproxyn. Välj Kontrollera igen för att se resultatet.
+Checking working changes…	Kontrollerar arbetsändringar…
 Checking…	Kontrollerar…
 Checkout	Checkout
 Checkout for new threads	Checkout för nya trådar
@@ -1292,6 +1306,8 @@ Choose a project connected to a forge.	Välj ett projekt som är kopplat till en
 Choose a project first.	Välj ett projekt först.
 Choose a project folder on this worker.	Välj en projektmapp på den här arbetaren.
 Choose a project for a shared checkout.	Välj ett projekt för en delad checkout.
+Choose a project of this workspace.	Välj ett projekt i den här arbetsytan.
+Choose a project.	Välj ett projekt.
 Choose a provider or write a model.	Välj en leverantör eller skriv en modell.
 Choose a provider to get started. Setup takes about a minute. Install the program where needed, then sign in here.	Välj en leverantör för att komma igång. Konfigurationen tar cirka en minut. Installera programmet där det behövs och logga sedan in här.
 Choose a provider.	Välj en leverantör.
@@ -1332,6 +1348,7 @@ Choose an image of up to # kB.	Välj en bild på upp till # kB.
 Choose an offered host and enter the full repository name.	Välj en erbjuden värd och ange hela förvarsnamnet.
 Choose an old backup with --remove-backup ID first.	Välj en gammal säkerhetskopia med --remove-backup ID först.
 Choose another model for when the first one is used up.	Välj en annan modell att använda när den första är slut.
+Choose another project	Välj ett annat projekt
 Choose another worker from list_servers.	Välj en annan arbetare från list_servers.
 Choose at least one right.	Välj minst en rättighet.
 Choose at least one workspace, or remove the person.	Välj minst en arbetsyta eller ta bort personen.
@@ -1359,6 +1376,7 @@ Choose stylesheet	Välj stilmall
 Choose the Antigravity sign-in to remove below.	Välj Antigravity-inloggningen att ta bort nedan.
 Choose the branch	Välj grenen
 Choose the composer and the terminal one by one	Välj skrivfältet och terminalen en i taget
+Choose the editors installed on your computer.	Välj de redigerare som är installerade på din dator.
 Choose the effort	Välj ansträngningsnivån
 Choose the folder or worktree	Välj mappen eller worktreet
 Choose the language	Välj språket
@@ -1599,6 +1617,7 @@ Content-Type	Content-Type
 Contents of a file	Filens innehåll
 Context	Kontext
 Context from	Kontext från
+Context handoff	Överlämning av kontext
 Continue	Fortsätt
 Continue after restart: *	Fortsätt efter omstart: *
 Continue interrupted turns	Fortsätt avbrutna turer
@@ -1607,6 +1626,7 @@ Continue on another server	Fortsätt på en annan server
 Continue on another server…	Fortsätt på en annan server…
 Continue to sign in	Continue to sign in
 Continue with ChatGPT	Fortsätt med ChatGPT
+Continue without project	Fortsätt utan projekt
 Continue working until the goal is met: *	Fortsätt arbeta tills målet är uppnått: *
 Contract	Kontrakt
 Contrast	Kontrast
@@ -2053,6 +2073,7 @@ Edited files only	Endast redigerade filer
 Effort	Ansträngning
 Effort and options	Ansträngning och alternativ
 Effort and options (Ctrl+Shift+E)	Ansträngning och alternativ (Ctrl+Skift+E)
+Effort and options: High	Ansträngning och alternativ: Hög
 Effort and options: usual	Ansträngning och alternativ: vanliga
 Effort for *	Ansträngning för *
 Effort of the model	Modellens ansträngning
@@ -2133,6 +2154,7 @@ Enter an absolute folder such as /srv/worktrees.	Ange en absolut mapp, till exem
 Enter an hour from # to # and a time zone.	Ange en timme från # till # och en tidszon.
 Enter an issue key first.	Ange en ärendenyckel först.
 Enter days from * to #, or nothing.	Ange dagar från * till #, eller lämna tomt.
+Enter from $HANDOVER_LEAST to $HANDOVER_MOST tokens for another model.	Ange från $HANDOVER_LEAST till $HANDOVER_MOST tokens för en annan modell.
 Enter how long, up to a year.	Ange hur lång tid, upp till ett år.
 Enter literal values and command arguments again. Provider sign-ins stay with the provider.	Ange värden och kommandoargument igen. Inloggningar hos leverantören stannar hos leverantören.
 Enter saves, Ctrl+Enter sends	Ange en hel sökväg, till exempel ~/projects.
@@ -2222,6 +2244,7 @@ Explain how this project is built, and where I should start reading.	Förklara h
 Explain this project	Förklara projektet
 Export	Exportera
 Export JSON	Exportera JSON
+Export as CSV	Exportera som CSV
 Export logs	Exportera loggar
 Export off.	Export av.
 Export or sign a policy	Exportera eller signera en policy
@@ -2242,6 +2265,7 @@ False	Falskt
 Family of the thread	Trådens familj
 Fast	Snabb
 Fast-forward	Fast-forward
+Fast-forward the clean local default branch on background fetch	Fast-forward den rena lokala standardgrenen vid bakgrundshämtning
 Favorite local editor	Favoritredigerare lokalt
 Favorites	Favoriter
 Feb	feb.
@@ -2380,6 +2404,7 @@ Folder for this thread	Mapp för den här tråden
 Folder in the repository	Mapp i förrådet
 Folder on *	Mapp på *
 Folder on a server	Mapp på en server
+Folder, Shown, from the top	Mapp, visas, från överst
 Folders	Mappar
 Folders of *	Mappar i *
 Follow it there	Följ den där
@@ -2422,6 +2447,7 @@ For example one that starts the dev server, and one that runs the tests.	Till ex
 For example release-notes	Till exempel release-notes
 For example: Always write tests first. When you open a pull request, add a short summary.	Till exempel: Skriv alltid tester först. När du öppnar en pull request lägger du till en kort sammanfattning.
 For example: at most three words, always in English.	Till exempel: högst tre ord, alltid på engelska.
+For example: focus on data loss and changes to public APIs.	Till exempel: fokusera på dataförlust och ändringar i publika API:er.
 For example: the number of the ticket, then two words.	Till exempel: ärendenumret, sedan två ord.
 For good	För gott
 For nobody yet	För ingen ännu
@@ -2473,6 +2499,7 @@ From # to #	Från # till #
 From # to # (default #)	Från # till # (standard #)
 From # to #. Empty leaves it to Claude Code.	Från # till #. Tomt låter Claude Code avgöra.
 From # to $SHARE_MAX_DAYS (default $SHARE_DEFAULT_DAYS)	Från # till $SHARE_MAX_DAYS (standard $SHARE_DEFAULT_DAYS)
+From $HANDOVER_LEAST to $HANDOVER_MOST. Less goes along when the new model has no room, and it can read the rest.	Från $HANDOVER_LEAST till $HANDOVER_MOST. Mindre följer med när den nya modellen inte har plats, och den kan läsa resten.
 From *	Från *
 From a linked Noe	Från en länkad Noe
 From a message	Från ett meddelande
@@ -2534,9 +2561,11 @@ Git address or folder on this server	Git-adress eller mapp på den här servern
 Git at the thread	Git i tråden
 Git fetches update remote references of open threads. Scheduled checks pause while nobody is using Noe. Running turns continue.	Git hämtar uppdateringar av fjärrreferenser för öppna trådar. Schemalagda kontroller pausas när ingen använder Noe. Pågående turer fortsätter.
 Git is busy	Git är upptaget
+Git is busy in this folder.	Git är upptaget i den här mappen.
 Git is still busy with the step before.	Git är fortfarande upptaget med föregående steg.
 Git of this thread cannot be reached right now.	Git för den här tråden går inte att nå just nu.
 Git repo	Git-repo
+Git, Hidden	Git, dold
 GitCafe	GitCafe
 GitCafe brings only stacks up to date, and this pull request is in none.	GitCafe uppdaterar endast stackar, och den här pull requesten ingår i ingen.
 GitCafe could not merge it. *	GitCafe kunde inte slå ihop den. *
@@ -2722,6 +2751,7 @@ Guest messages may be at most $GUEST_TEXT_MAX characters.	Gästmeddelanden får 
 Guest · *	Gäst · *
 Guide	Guide
 Guide for * ##	Guide för * ##
+Guide to working changes	Guide till arbetsändringar
 Guided setup	Guidad installation
 Guided setup queue active: *	Kö för guidad installation aktiv: *
 HM	HM
@@ -2969,6 +2999,7 @@ Issues Assigned to Me	Ärenden tilldelade till mig
 Issues of * can only be read here.	Ärenden i * kan bara läsas här.
 Issues of * can only be read.	Ärenden i * kan bara läsas.
 Issues of GitHub, Forgejo and other forges come with their sign-in in Source control. Here you connect trackers of their own.	Ärenden från GitHub, Forgejo och andra forges kommer med sin inloggning under Källkontroll. Här kopplar du egna ärendehanterare.
+Issues, in Hidden	Ärenden, dolda
 It answered with status *.	Den svarade med status *.
 It answers without encryption, so use it only inside of a private network.	Den svarar utan kryptering, så använd den bara inom ett privat nätverk.
 It answers, and the way is encrypted.	Den svarar, och vägen är krypterad.
@@ -3035,6 +3066,7 @@ It is the first task already.	Det är redan första uppgiften.
 It is the folder of the project itself	Det är projektets egen mapp
 It is the last task already.	Det är redan sista uppgiften.
 It is the main conversation of *.	Det är huvudtråden för *.
+It leads many agents at once. This uses much more of your plan.	Den leder många agenter samtidigt. Detta använder betydligt mer av din plan.
 It leads the mission in a new conversation. Running tasks go on, and what is done stays done.	Den leder uppdraget i en ny tråd. Pågående uppgifter fortsätter, och det som är klart förblir klart.
 It leads to the tab Changes, where Git always is.	Den leder till fliken Ändringar, där Git alltid finns.
 It may be offline, or it still has an older version of Noe.	Den kan vara offline, eller så har den fortfarande en äldre version av Noe.
@@ -3066,6 +3098,7 @@ It was me	Det var jag
 It was not deleted, because it has work that is nowhere else.	Den raderades inte, eftersom den har arbete som inte finns någon annanstans.
 It was thrown out of the merge queue*.	Den togs bort ur sammanslagningskön*.
 It works for a mission, and all threads of a mission share one server.	Den arbetar för ett uppdrag, och alla trådar i ett uppdrag delar en server.
+It works in the checkout that all threads of the project share. Give it a worktree of its own first.	Den arbetar i utcheckningen som alla trådar i projektet delar. Ge den först ett eget worktree.
 It works in the folder of another thread. Move that one.	Den arbetar i mappen för en annan tråd. Flytta den andra tråden.
 It works longer on one task. This can use up your limits faster.	Den arbetar längre på en uppgift. Det kan förbruka dina gränser snabbare.
 It works once and for # *. Whoever has it can come in, so send it to one person only.	Den fungerar en gång och i # *. Den som har den kan komma in, så skicka den bara till en person.
@@ -3096,6 +3129,7 @@ Its models could then work here with the rights that you choose. You go back the
 Its number, or the address of one in any repository	Dess nummer, eller adressen till ett i valfritt förråd
 Its processors are busy to *%, and work waits for its turn. Everything there gets slower.	Dess processorer är upptagna till *%, och arbete väntar på sin tur. Allt där går långsammare.
 Its program has not said it yet.	Dess program har inte sagt något än.
+Its project is a folder on one server, and its files stay there.	Dess projekt är en mapp på en server, och dess filer stannar där.
 Its routine is gone	Dess rutin är borta
 Its routine is paused	Dess rutin är pausad
 Its server does not answer, and only that server can pack the files.	Dess server svarar inte, och bara den servern kan packa filerna.
@@ -3150,6 +3184,7 @@ Keep the current session	Behåll den nuvarande sessionen
 Keep the event for up to # hours	Behåll händelsen i upp till # {timme|timmar}
 Keep the two most recent backups.	Behåll de två senaste säkerhetskopiorna.
 Keep these numbers	Behåll de här siffrorna
+Keep this one	Behåll den här
 Keep threads with open pull requests	Behåll trådar med öppna pull requests
 Keep unread activity counts out of the tab title, icon and installed app badge on this device.	Visa inte antalet olästa aktiviteter i flikens titel, ikon och märke för installerad app på den här enheten.
 Keep working until a goal is met	Fortsätt arbeta tills ett mål har uppnåtts
@@ -3298,6 +3333,7 @@ Limited by *	Begränsad av *
 Limits	Gränser
 Limits as JSON	Gränser som JSON
 Limits of the plan	Gränser för planen
+Limits of the plan, Hidden	Gränser för planen, dolda
 Line	Linje
 Line #	Rad #
 Line #: *	Rad #: *
@@ -3383,6 +3419,7 @@ Load it	Läs in den
 Load new commits	Läs in nya commits
 Load of the machine	Maskinens belastning
 Load of the server	Belastning på servern
+Load of the server, Hidden	Serverbelastning, dold
 Load the changes first.	Ladda ändringarna först.
 Load the file	Ladda filen
 Load the page again	Ladda sidan igen
@@ -3493,6 +3530,7 @@ Make host	Skapa värd
 Make it a draft	Gör det till ett utkast
 Make it a mission	Gör det till ett uppdrag
 Make it a normal thread	Gör det till en vanlig tråd
+Make it again from the branch	Skapa den igen från grenen
 Make it the default for all	Gör den till standard för alla
 Make link	Skapa länk
 Make one at *	Skapa en på *
@@ -3564,10 +3602,12 @@ May	maj
 May settle by itself again	Kan lösa sig själv igen
 Mcp-Session-Id	Mcp-Session-Id
 Medium	Medel
+Medium (usual)	Medel (vanlig)
 Memory	Minne
 Memory in use	Minne i bruk
 Memory of long threads	Minne för långa trådar
 Memory of the model	Modellens minne
+Memory of the model, Hidden	Modellens minne, dolt
 Memory of the model: #%	Modellens minne: #%
 Memory review	Minnesgranskning
 Memory reviews	Minnesgranskningar
@@ -3608,6 +3648,7 @@ Messages	Meddelanden
 Messages of this thread	Meddelanden i den här tråden
 Messages that are not sent yet	Meddelanden som inte har skickats än
 Meta	Meta
+Metered connection · automatic downloads paused.	Mätad anslutning · automatiska nedladdningar pausade.
 Mexico	Mexiko
 Microphone	Mikrofon
 Microsoft.VSTS.Common.ClosedDate	Microsoft.VSTS.Common.ClosedDate
@@ -3634,6 +3675,7 @@ Model	Modell
 Model (Ctrl+Shift+M)	Modell (Ctrl+Skift+M)
 Model * of the open list	Modell * av den öppna listan
 Model IDs, separated by commas	Modell-ID:n, separerade med kommatecken
+Model changed	Modellen har ändrats
 Model command	Modellkommando
 Model for new threads	Modell för nya trådar
 Model must be in provider/model form.	Modellen måste anges i formatet leverantör/modell.
@@ -3641,6 +3683,7 @@ Model of new threads	Modell för nya trådar
 Model of the bot	Botens modell
 Model of the bot, or the default one	Botens modell, eller standardmodellen
 Model services	Modelltjänster
+Model, in Hidden	Modell, dold
 Model: *	Modell: *
 Models	Modeller
 Models and machines	Modeller och maskiner
@@ -3649,6 +3692,7 @@ Models, titles and writing style	Modeller, titlar och skrivstil
 Mon	mån
 Mon # Dec #:#	mån # dec #:#
 Monday	Måndag
+Monday at #:#	Måndag kl. #:#
 Monitor	Övervaka
 Monthly	Månadsvis
 Monthly API	Månatlig API
@@ -3682,9 +3726,11 @@ Move down	Flytta ned
 Move line down	Flytta raden nedåt
 Move line up	Flytta raden uppåt
 Move this thread to another server?	Flytta den här tråden till en annan server?
+Move to a project	Flytta till ett projekt
 Move to another server	Flytta till en annan server
 Move to another state	Flytta till en annan status
 Move to group	Flytta till grupp
+Move to project…	Flytta till projekt…
 Move up	Flytta upp
 Move work	Flytta arbete
 Moved an issue to another state	Flyttade ett ärende till ett annat läge
@@ -3787,7 +3833,9 @@ New thread from link	Ny tråd från länk
 New thread in	Ny tråd i
 New thread in *	Ny tråd i *
 New thread in group	Ny tråd i grupp
+New thread in this folder	Ny tråd i den här mappen
 New thread in…	Ny tråd i…
+New thread on *	Ny tråd på *
 New thread with *	Ny tråd med *
 New thread without a project	Ny tråd utan projekt
 New threads	Nya trådar
@@ -3948,6 +3996,7 @@ No project named *.	Inget projekt med namnet *.
 No project of this workspace has these issues, so this one can only be read.	Inget projekt i den här arbetsytan har de här ärendena, så den här kan bara läsas.
 No project overrides.	Inga projektspecifika åsidosättningar.
 No project there has the repository of this thread. Add it there first.	Inget projekt där har den här trådens repository. Lägg till det där först.
+No project, an empty folder	Inget projekt, en tom mapp
 No projects yet.	Inga projekt ännu.
 No projects.	Inga projekt.
 No provider has said a limit yet.	Ingen leverantör har angett någon gräns ännu.
@@ -4042,6 +4091,7 @@ No worker commands are running.	Inga worker-kommandon körs.
 No worker server is connected right now.	Ingen worker-server är ansluten just nu.
 No worker server is connected to run the connection test.	Ingen worker-server är ansluten för att köra anslutningstestet.
 No workers started this turn.	Inga workers startade under den här turen.
+No working changes to review.	Inga arbetsändringar att granska.
 No, thanks	Nej tack
 Nobody	Ingen
 Nobody answered in time.	Ingen svarade i tid.
@@ -4343,6 +4393,7 @@ Only by hand	Bara för hand
 Only changed values are written. Removing a key restores its default: timeZone UTC, tidyHour #, quietDays #, continueAfterRestart true, autosave and enterSteers false. Unknown keys are kept. Leave secrets out.	Endast ändrade värden skrivs. Om du tar bort en nyckel återställs standardvärdet: timeZone UTC, tidyHour #, quietDays #, continueAfterRestart true, autosave och enterSteers false. Okända nycklar behålls. Lämna hemligheter utanför.
 Only combine messages from the current session.	Kombinera endast meddelanden från den aktuella sessionen.
 Only discard your own unsent attachment.	Ta bara bort din egen bilaga som inte har skickats.
+Only download agent releases on request, even if the network reports no limit.	Ladda bara ner agentversioner när du begär det, även om nätverket inte rapporterar någon gräns.
 Only drafts	Endast utkast
 Only events start it.	Bara händelser startar den.
 Only files	Bara filer
@@ -4705,6 +4756,7 @@ Pi #	Pi #
 Pick from the page	Välj från sidan
 Picture	Bild
 Picture of the project	Bild av projektet
+Picture of the project, in Hidden	Bild av projektet, i Dolda
 Pictures and recordings. Cookies and chat attachments stay.	Bilder och inspelningar. Cookies och chattbilagor behålls.
 Pictures and recordings. Cookies and chat attachments stay. # to # days. Empty means off.	Bilder och inspelningar. Cookies och chattbilagor behålls. # till # dagar. Tomt betyder avstängt.
 Pictures of browsers after days	Bilder av webbläsare efter dagar
@@ -4797,6 +4849,7 @@ Programs on *	Program på *
 Programs stand still until the disk answers. Large copies or a failing disk do that.	Program hänger sig tills disken svarar. Stora kopieringar eller en trasig disk gör det.
 Programs that spend	Program som förbrukar
 Programs with a port	Program med en port
+Programs with a port, Shown, from the top	Program med en port, visas, överst
 Progress recorded.	Framsteg registrerat.
 Project	Projekt
 Project *	Projekt *
@@ -4813,6 +4866,7 @@ Project overrides	Projektöverskrivningar
 Project scripts	Projektskript
 Project settings	Projektinställningar
 Project website	Projektets webbplats
+Project, in Title line	Projekt, i titelraden
 Project: *	Projekt: *
 Projects	Projekt
 Projects by age	Projekt efter ålder
@@ -5024,6 +5078,7 @@ Rejected	Avvisad
 Rejected a machine that asked to join	Avvisade en maskin som bad om att få ansluta
 Related repositories	Relaterade förråd
 Related threads	Relaterade trådar
+Related threads, Shown, from the top	Relaterade trådar, visas, överst
 Relative to this thread's folder	Relativt till trådens mapp
 Relaunch	Starta om
 Release to refresh	Släpp för att uppdatera
@@ -5140,6 +5195,7 @@ Repositories	Förråd
 Repositories at Cursor Origin are private. Choose private.	Förråden hos Cursor Origin är privata. Välj privat.
 Repositories of *	Förråd för *
 Repositories of the thread	Förråd i tråden
+Repositories, Shown, from the top	Repositorier, visas, överst
 Repositories: *	Förråd: *
 Repository	Förråd
 Repository attached.	Förråd kopplat.
@@ -5150,6 +5206,7 @@ Request conditions	Villkor för begäran
 Request refused	Begäran nekad
 Request refused.	Begäran nekad.
 Request taken back.	Begäran återkallad.
+Requested a guide to working changes	Begärde en guide till pågående ändringar
 Requested an agent update	Begärde en uppdatering av agenten
 Requests waiting for you	Begäranden som väntar på dig
 Require approval for new devices	Kräv godkännande för nya enheter
@@ -5159,12 +5216,17 @@ Requires Devices in Settings, Simulators.	Kräver Enheter under Inställningar, 
 Requires Node.js # or newer.	Kräver Node.js # eller senare.
 Requires Node.js and npm.	Kräver Node.js och npm.
 Reset	Återställ
+Reset Before a thread is deleted	Återställ innan en tråd tas bort
+Reset Before a thread is unpinned	Återställ innan en tråd avfästs
 Reset Default model	Återställ standardmodell
 Reset Hide notification badges	Återställ Dölj aviseringsmärken
+Reset Hide threads with these tags	Återställ dölj trådar med dessa taggar
 Reset Send with Ctrl or Command + Enter	Återställ Skicka med Ctrl eller Command + Enter
 Reset Status in the title of the window	Återställ Status i fönstrets titel
+Reset Tags	Återställ taggar
 Reset Tidy hour	Återställ Städtimme
 Reset Time zone	Återställ Tidszon
+Reset Tint groups in their color	Återställ färgsätt grupper i sin färg
 Reset What a screen reader hears	Återställ Vad en skärmläsare läser upp
 Reset all	Återställ alla
 Reset all overrides	Återställ alla åsidosättningar
@@ -5193,6 +5255,7 @@ Restarted an OpenTelemetry exporter	Startade om en OpenTelemetry-exportör
 Restarting	Startar om
 Restarting…	Startar om…
 Restore	Återställ
+Restore branch	Återställ gren
 Restore defaults	Återställ standardinställningar
 Restore interrupted.	Återställningen avbröts.
 Restore keeps a separate database in quarantine. Rehearse deletes it after checking the documents. Neither starts any work.	Återställ behåller en separat databas i karantän. Övning tar bort den efter att dokumenten har kontrollerats. Ingen av dem startar något arbete.
@@ -5223,8 +5286,10 @@ Review backups	Granska säkerhetskopior
 Review before sending	Granska innan du skickar
 Review finished work	Granska färdigt arbete
 Review given	Granskning given
+Review guide: *	Granskningsguide: *
 Review guides	Granska guider
 Review guides are off. A person can switch them on in Settings, Source control.	Granskningsguider är avstängda. En person kan slå på dem i Inställningar, Källkodshantering.
+Review instructions	Granskningsinstruktioner
 Review requested	Granskning begärd
 Review required	Granskning krävs
 Review sent.	Granskning skickad.
@@ -5232,6 +5297,7 @@ Review the change before increasing collection.	Granska ändringen innan du öka
 Review the changes before applying settings.	Granska ändringarna innan du tillämpar inställningarna.
 Review the delegated result against the original request. Report gaps and missing evidence.	Granska det delegerade resultatet mot den ursprungliga begäran. Rapportera luckor och saknade belägg.
 Review the deployment settings with the installation administrator.	Gå igenom distributionsinställningarna med installationsadministratören.
+Review uncommitted changes	Granska ocommittade ändringar
 Review updates	Granska uppdateringar
 Review · #	Granska · #
 Reviewed an unconfirmed operation	Granskade en obekräftad åtgärd
@@ -5260,6 +5326,7 @@ Routine	Rutin
 Routine: *	Rutin: *
 Routines	Rutiner
 Routines and events	Rutiner och händelser
+Routines, Shown, from the top	Rutiner, visas, överst
 Row that is dragged	Rad som dras
 Row under the pointer	Rad under pekaren
 Rows and details of threads	Rader och detaljer för trådar
@@ -5475,6 +5542,7 @@ Send messages, answer questions, run bots, missions and routines	Skicka meddelan
 Send now	Skicka nu
 Send push	Skicka push
 Send signal	Skicka signal
+Send the current uncommitted changes (up to # KiB) to the review model selected in Settings, Texts?	Skicka de nuvarande ocommittade ändringarna (upp till # KiB) till granskningsmodellen som valts i Inställningar, Texter?
 Send the first waiting message now	Skicka det första väntande meddelandet nu
 Send the other way: wait or steer	Skicka på annat sätt: vänta eller styr om
 Send these comments first. There are # already.	Skicka dessa kommentarer först. Det finns redan #.
@@ -5523,6 +5591,8 @@ Server is offline	Servern är offline
 Server unavailable.	Servern är inte tillgänglig.
 Server versions	Serverversioner
 Server · *	Server · *
+Server, Shown, from the top	Server, visas, överst
+Server, in Hidden	Server, i Dolda
 Servers	Servrar
 Servers in trouble	Servrar med problem
 Servers look for new versions every six hours.	Servrar letar efter nya versioner var sjätte timme.
@@ -5719,6 +5789,7 @@ Side by side with room	Sida vid sida med utrymme
 Side chat · *	Sidotråd · *
 Side chats	Sidotrådar
 Side chats (* running)	Sidotrådar (* körs)
+Side chats, Shown, from the top	Sidokonversationer, visas, överst
 Side list	Sidlista
 Sigma	Sigma
 Sign	Logga in
@@ -5818,6 +5889,7 @@ Skills in the list after /	Skills i listan efter /
 Skills of its own	Egna skills
 Skills registry	Skillregister
 Skip	Hoppa över
+Skip compaction and send this message	Hoppa över komprimering och skicka det här meddelandet
 Skip the event	Hoppa över händelsen
 Skip to the content	Hoppa till innehållet
 Skipped	Hoppades över
@@ -5888,6 +5960,8 @@ Source	Källa
 Source control	Källkodshantering
 Source file	Källfil
 Space	Mellanslag
+Space, in Hidden	Arbetsyta, i Dolda
+Space, in Title line	Arbetsyta, i titelraden
 Spacing	Avstånd
 Spain	Spanien
 Sparse checkout patterns	Sparse checkout-mönster
@@ -6112,6 +6186,7 @@ Tablet	Surfplatta
 Tabs of the panel	Flikar i panelen
 Tags	Taggar
 Tags of this thread	Taggar i den här tråden
+Tags, in Hidden	Taggar, i Dolda
 Tags: *	Taggar: *
 Tags…	Taggar…
 Taiwan	Taiwan
@@ -6303,6 +6378,7 @@ The bot or server changed. Attach the files again.	Boten eller servern ändrades
 The brain never runs work itself. Add a server for bots and one for workers.	Hjärnan kör aldrig arbete själv. Lägg till en server för botar och en för arbetare.
 The branch and its changes	Grenen och dess ändringar
 The branch conflicts with *.	Grenen står i konflikt med *.
+The branch could not be restored. *	Gren kunde inte återställas. *
 The branch is up to date.	Grenen är uppdaterad.
 The branch of this thread, and everything about Git	Trådens gren och allt om Git
 The browser blocked opening a new window.	Webbläsaren blockerade öppnandet av ett nytt fönster.
@@ -6320,6 +6396,7 @@ The builder prepares each release. The supervisor switches versions automaticall
 The call was lost.	Anropet gick förlorat.
 The certificate of the server is not valid.	Serverns certifikat är inte giltigt.
 The change is not committed. *	Ändringen är inte sparad. *
+The change list could not be read.	Ändringslistan kunde inte läsas.
 The changes are taken over.	Ändringarna har tagits över.
 The changes cannot be read.	Ändringarna kan inte läsas.
 The changes could not be read: *	Ändringarna kunde inte läsas: *
@@ -6346,6 +6423,7 @@ The connection was just lost. Its agent tries again by itself.*	Anslutningen br�
 The connection was lost. Try again.	Anslutningen bröts. Försök igen.
 The conversation shows that it needs the person. Tell them what to do, and end your turn. You go on when it is done.	Tråden visar att den behöver personen. Berätta för dem vad de ska göra, och avsluta din tur. Du fortsätter när det är klart.
 The conversation stays at work until this is done. End your turn. You go on when it is done.	Tråden stannar kvar i arbete tills detta är klart. Avsluta din tur. Du fortsätter när det är klart.
+The conversation stays. From the next message on the model works in the folder of the new project. The files stay where they are.	Tråden finns kvar. Från nästa meddelande arbetar modellen i det nya projektets mapp. Filerna ligger kvar där de är.
 The conversation went along: the messages of people and models. Tool calls, thoughts, terminals and attached files are only here.	Konversationen i tråden: meddelanden från personer och modeller. Verktygsanrop, tankar, terminaler och bifogade filer finns bara här.
 The conversations are on the servers that run your work.	Konversationerna finns på de servrar som kör ditt arbete.
 The copies are gone.	Kopiorna är borta.
@@ -6437,6 +6515,7 @@ The id of the thread	Trådens id
 The image goes to a storage that Noe does not know.	Avbilden går till en lagring som Noe inte känner till.
 The image is not ready yet. This takes about five minutes the first time.	Avbilden är inte klar än. Det tar cirka fem minuter första gången.
 The image was not built. *	Avbilden byggdes inte. *
+The installed version could not be read. Check the program before updating.	Den installerade versionen kunde inte läsas. Kontrollera programmet innan du uppdaterar.
 The instructions are too long.	Instruktionerna är för långa.
 The items of the tab Details in the right panel. Drag them, or use the arrow keys.	Objekten i fliken Detaljer i högra panelen. Dra dem, eller använd piltangenterna.
 The journal is still waiting for TerraScale. Try again when storage catches up.	Journalen väntar fortfarande på TerraScale. Försök igen när lagringen har hunnit ikapp.
@@ -6524,6 +6603,7 @@ The model works in this folder. Stop it first, or wait.	Modellen arbetar i den h
 The model works right now. A new session begins after its answer.	Modellen arbetar just nu. En ny session startar efter svaret.
 The model works right now. Stop it first, then go back.	Modellen arbetar just nu. Stoppa den först, gå sedan tillbaka.
 The model works right now. Stop it first.	Modellen arbetar just nu. Stoppa den först.
+The model works right now. Stop it, then move the thread.	Modellen arbetar just nu. Stoppa den och flytta sedan tråden.
 The model wrote no message for the commit. Commit yourself, then try again.	Modellen skrev inget meddelande för incheckningen. Checka in själv och försök igen.
 The model wrote no message.	Modellen skrev inget meddelande.
 The model wrote no title. Write one yourself.	Modellen skrev ingen titel. Skriv en själv.
@@ -6743,6 +6823,7 @@ The server wants its messages at another place, *.	Servern vill ha sina meddelan
 The server was removed while this ran. Write a message to go on on another one.	Servern togs bort medan detta kördes. Skriv ett meddelande för att fortsätta på en annan.
 The server with its files is not connected. Messages wait until it is back.	Servern med sina filer är inte ansluten. Meddelanden väntar tills den är tillbaka.
 The server with the files of * is not connected.	Servern med filerna för * är inte ansluten.
+The server with these changes is offline.	Servern med dessa ändringar är offline.
 The server with these files is not connected.	Servern med de här filerna är inte ansluten.
 The server with these files is not connected. Try again when it is back, or go back without the files.	Servern med de här filerna är inte ansluten. Försök igen när den är tillbaka, eller gå tillbaka utan filerna.
 The server with these files is not connected. Try again when it is back.	Servern med de här filerna är inte ansluten. Försök igen när den är tillbaka.
@@ -6810,6 +6891,7 @@ The thread is gone.	Tråden finns inte längre.
 The thread is no longer waiting for a folder.	Tråden väntar inte längre på en mapp.
 The thread is on another Noe that is not linked any more.	Tråden finns på en annan Noe som inte längre är länkad.
 The thread is settled.	Tråden är avslutad.
+The thread is there already.	Tråden finns redan.
 The thread starts with it now.	Tråden startar med den nu.
 The thread still works. Call wait_thread again.	Tråden arbetar fortfarande. Anropa wait_thread igen.
 The thread that this one came from is gone.	Tråden som den här kommer från finns inte längre.
@@ -6908,6 +6990,7 @@ There are no messages from this number on.	Det finns inga meddelanden från och 
 There are no messages*.	Det finns inga meddelanden*.
 There are no other bots here.	Det finns inga andra botar här.
 There are no projects here.	Det finns inga projekt här.
+There are no rented machines.	Det finns inga hyrda maskiner.
 There are no servers for work.	Det finns inga servrar för arbete.
 There are no threads.	Det finns inga trådar.
 There is a key in the text. Put it into the vault with set_secret and write its name instead.	Det finns en nyckel i texten. Lägg den i valvet med set_secret och skriv dess namn i stället.
@@ -7011,6 +7094,7 @@ There is room again *.	Det finns plats igen *.
 There is room for $MOST_KEY_RULES shortcuts.	Det finns plats för $MOST_KEY_RULES genvägar.
 There is room for $MOST_VIEWS views.	Det finns plats för $MOST_VIEWS visningar.
 There is room for $SNOOZE_MOST.	Det finns plats för $SNOOZE_MOST.
+There was no room left in the memory of the model. It goes on in a fresh session with the most important part of the conversation.	Det fanns inte mer plats kvar i modellens minne. Arbetet fortsätter i en ny session med den viktigaste delen av tråden.
 There was nothing to switch.	Det fanns inget att byta.
 These are in the list when somebody adds or publishes a project. Pull requests of projects that are here already do not depend on it.	Dessa finns med i listan när någon lägger till eller publicerar ett projekt. Pull requests för projekt som redan finns här påverkas inte av det.
 These are the actions for all projects.	Dessa är åtgärderna för alla projekt.
@@ -7171,6 +7255,7 @@ This file is too large.	Filen är för stor.
 This file was changed while you wrote. Your text is still here.	Filen ändrades medan du skrev. Din text finns kvar här.
 This folder belongs to the project already.	Den här mappen tillhör redan projektet.
 This folder cannot be used.	Mappen kan inte användas.
+This folder is being checked for cleanup. Try again shortly.	Mappen granskas för städning. Försök igen om en stund.
 This folder is empty.	Mappen är tom.
 This folder is empty. Drop files here, or make a new one.	Mappen är tom. Släpp filer här eller skapa en ny.
 This folder is not a repository.	Mappen är inte ett repository.
@@ -7263,6 +7348,7 @@ This model does not support that effort.	Modellen stöder inte den ansträngning
 This model does not take that effort.	Modellen hanterar inte den ansträngningsnivån.
 This model has no effort *. list_models shows the ones it has.	Den här modellen har ingen ansträngningsnivå *. list_models visar vilka som finns.
 This model has no levels of effort.	Den här modellen har inga ansträngningsnivåer.
+This month	Den här månaden
 This morning	I morse
 This one is known already.	Den här är redan känd.
 This one was merged as several commits, so there is no single commit to take back.	Den här sammanslogs som flera commits, så det finns ingen enskild commit att ta tillbaka.
@@ -7359,6 +7445,7 @@ This thread	Den här tråden
 This thread already belongs to a mission.	Den här tråden tillhör redan ett uppdrag.
 This thread asks # questions at once. Answer them on its page.	Den här tråden ställer # frågor samtidigt. Svara på dem på dess sida.
 This thread asks for the secret *. Set it with set_secret or on the page, so that it does not get into the conversation.	Den här tråden begär hemligheten *. Ange den med set_secret eller på sidan, så att den inte hamnar i konversationen.
+This thread belongs to another one and keeps its project.	Den här tråden hör till en annan och behåller sitt projekt.
 This thread belongs to another project.	Den här tråden tillhör ett annat projekt.
 This thread belongs to another workspace.	Tråden tillhör en annan arbetsyta.
 This thread belongs to no project and no bot, so there are no changes to show.	Den här tråden tillhör inget projekt och ingen bot, så det finns inga ändringar att visa.
@@ -7383,6 +7470,7 @@ This thread is archived.	Tråden är arkiverad.
 This thread is gone.	Den här tråden finns inte längre.
 This thread is in its own window.	Tråden finns i ett eget fönster.
 This thread is moving already.	Den här tråden flyttas redan.
+This thread is moving to another server. Wait until it is there.	Tråden flyttas till en annan server. Vänta tills den är framme.
 This thread is no fork, or the thread that it came from is gone.	Den här tråden är ingen fork, eller så finns tråden den kommer från inte längre.
 This thread is no longer available.	Tråden är inte längre tillgänglig.
 This thread is not on a server yet.	Den här tråden finns inte på någon server än.
@@ -7472,6 +7560,7 @@ Tidy up now	Städa upp nu
 Tidying up is running already.	Uppstädningen pågår redan.
 Time	Tid
 Time and state	Tid och status
+Time and state, in Title line	Tid och status, i titelraden
 Time of each message	Tid för varje meddelande
 Time online	Tid online
 Time zone	Tidszon
@@ -7484,6 +7573,7 @@ Tip	Tips
 Title	Titel
 Title line	Titelrad
 Title of the thread	Trådens titel
+Title, in Title line	Titel, i titelraden
 Title, number, author or branch, or label:bug	Titel, nummer, författare eller gren, eller label:bug
 Title, project or activity	Titel, projekt eller aktivitet
 Title, project or server	Titel, projekt eller server
@@ -7495,6 +7585,7 @@ To	Till
 To review	Att granska
 To-do	Att göra
 To-do list	Att göra-lista
+To-do list, Hidden	Att göra-lista, Dolda
 Today	Idag
 Today #:#	Idag #:#
 Today *	Idag *
@@ -7507,6 +7598,7 @@ Tokens and cost	Tokens och kostnad
 Tokens in *	Tokens i *
 Tokens in the last # days	Tokens under de senaste # {dag|dagar}
 Tokens of models without a price	Tokens från modeller utan pris
+Tokens of the conversation that go along	Tokens i tråden som följer med
 Tomorrow	Imorgon
 Tomorrow *	Imorgon *
 Tomorrow at	Imorgon kl.
@@ -7545,6 +7637,7 @@ Tracked folders must be outside the project.	Spårade mappar måste ligga utanf�
 Tracker	Spårare
 Tradeoff	Avvägning
 Trae	Trae
+Treat this connection as metered	Behandla den här anslutningen som mätad
 Triage a problem with Noe	Felsök ett problem med Noe
 Tried again	Försökte igen
 Tried to change something	Försökte ändra något
@@ -7594,10 +7687,12 @@ TypeScript runs on a worker. Each named step saves its result. Disabling workflo
 Ubuntu	Ubuntu
 Uga	Uga
 Ultra	Ultra
+Ultracode	Ultracode
 Ultrafast	Ultrasnabb
 Unarchive	Avarkivera
 Unarchive this thread before sharing it.	Avarkivera tråden innan du delar den.
 Unavailable	Inte tillgänglig
+Uncommitted changes	Ocommittade ändringar
 Unconfirmed operations · *	Obekräftade åtgärder · *
 Unconfirmed turns	Obekräftade turer
 Under pace	Under takten
@@ -7801,7 +7896,9 @@ Used for everything below that has no model of its own.	Används för allt nedan
 Used for project/repository when cloning or publishing. Leave empty to enter organization/project/repository each time.	Används för projekt/förråd vid kloning eller publicering. Lämna tomt för att ange organisation/projekt/förråd varje gång.
 Used in	Används i
 Used in the address and as the folder name.	Används i adressen och som mappnamn.
+Used the tool *. What went in and came out is not here.	Använde verktyget *. Vad som gick in och kom ut finns inte här.
 Used up	Slut
+Used when you request a guide in Changes. Pull request guides have their own settings under Source control.	Används när du begär en guide i Ändringar. Guider för pull requests har egna inställningar under Källkontroll.
 User	Användare
 User Story	Användarberättelse
 User services on always-on, unmetered machines can prepare a release first. Choose Update now to install it. Other agents follow the brain when idle.	Användartjänster på alltid påslagna maskiner med obegränsad datatrafik kan förbereda en version först. Välj Uppdatera nu för att installera den. Andra agenter följer hjärnan när de är inaktiva.
@@ -8132,6 +8229,7 @@ Workspace	Arbetsyta
 Workspace *	Arbetsyta *
 Workspace default: off	Arbetsyta, standard: av
 Workspace default: on	Arbetsyta, standard: på
+Workspace folder missing	Arbetsytans mapp saknas
 Workspace mode	Läge för arbetsyta
 Workspace settings.json	settings.json för arbetsytan
 Workspaces	Arbetsytor
@@ -8228,6 +8326,7 @@ Write to this subagent	Skriv till den här subagenten
 Write what should happen first.	Skriv vad som ska hända först.
 Write your name, so that the others know who you are.	Skriv ditt namn så att de andra vet vem du är.
 Writes to *	Skriver till *
+Writing review guide…	Skriver granskningsguide…
 Writing the message of the commit…	Skriver commit-meddelandet…
 Writing the title and the text…	Skriver titeln och texten…
 Written here	Skrivet här
@@ -8249,6 +8348,7 @@ You	Du
 You already wait for # things. Wait until some of them have happened.	Du väntar redan på # {sak|saker}. Vänta tills några av dem har hänt.
 You and * have not written to each other yet. ask_bot begins.	Du och * har inte skrivit till varandra än. ask_bot börjar.
 You and the model use the same page	Du och modellen använder samma sida
+You answered in this conversation before, and then another model did. This was said since your last answer, oldest entry first. It is a record: do not answer it or repeat its work, answer only the message after it.	Du svarade i den här tråden tidigare, och sedan gjorde en annan modell det. Detta har sagts sedan ditt senaste svar, äldsta först. Det är en logg: svara inte på den och upprepa inte dess arbete, svara bara på meddelandet efter den.
 You are a viewer here, so you can read and not change anything.	Du är läsare här, så du kan läsa men inte ändra något.
 You are a viewer here, so you can read this and not write. An owner of * can change that.	Du är tittare här, så du kan läsa men inte skriva. En ägare av * kan ändra det.
 You are a viewer in this workspace, so you can read and not change anything. An owner can give you another role.	Du är läsare i den här arbetsytan, så du kan läsa men inte ändra något. En ägare kan ge dig en annan roll.
@@ -8276,6 +8376,7 @@ You stopped after*	Du stoppade efter*
 You stopped the lead. Write in its thread to go on.	Du stoppade ledaren. Skriv i dess tråd för att fortsätta.
 You stopped this answer	Du stoppade det här svaret
 You were started anew in the middle of your work, so that new tools, skills and sign-ins count. Go on where you stopped. A command that ran may have been cut off, so look before you repeat it.	Du startades om mitt i arbetet, så att nya verktyg, skills och inloggningar räknas. Fortsätt där du slutade. Ett kommando som kördes kan ha avbrutits, så kontrollera innan du upprepar det.
+You're currently checked out on another branch.	Du är för närvarande utcheckad på en annan gren.
 Younger than *	Yngre än *
 Your account	Ditt konto
 Your answer	Ditt svar
