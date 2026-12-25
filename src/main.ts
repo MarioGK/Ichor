@@ -27,7 +27,7 @@ import { servePdfjs } from "./pdfjs.ts"
 import * as push from "./push.ts"
 import * as quota from "./quota.ts"
 import { hearQuota, quotas } from "./quota-live.ts"
-import { act, archiveProject, engine, setQuestModel } from "./quests.ts"
+import { act, archiveProject, byHand, engine, setQuestModel } from "./quests.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
 import { lookKey } from "./reply.ts"
 import { inside, isMember, roleOf, seen } from "./member.ts"
@@ -549,6 +549,8 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
       const q = find(ref, p)
       if (!q) return missing()
       const x = await body(r)
+      // Only the owner's key gets here: work that somebody put on the main branch by hand ends its quest.
+      if (x.what === "landed") { await byHand(q, text(x.commit, 64), opt(x.text, v => text(v, 600))); return Response.json(withTasks(get("quest", q.id)!)) }
       act(q, one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "")
       return Response.json(withTasks(get("quest", q.id)!))
     }
