@@ -346,7 +346,7 @@ export function SearchPanel({ project, room }: { project?: Project; room?: Room 
       </div>
 
       {canWiden && <div className="search-scope" role="group" aria-label="Search scope">
-        <button type="button" aria-pressed={!searchAll} onClick={() => { setSearchAll(false); inputRef.current?.focus() }}>{currentScopeName}</button>
+        <button type="button" aria-pressed={!searchAll} onClick={() => { setSearchAll(false); inputRef.current?.focus() }}><span>{currentScopeName}</span></button>
         <button type="button" aria-pressed={searchAll} onClick={() => { setSearchAll(true); inputRef.current?.focus() }}>All workspaces</button>
       </div>}
 

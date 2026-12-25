@@ -375,8 +375,8 @@ function LeaderCard({ l, quest, chosen, flash }: { l: Leader; quest?: Quest; cho
     <header>
       <span className="face"><Face leader={l} size={56} /></span>
       <div>
-        <Field value={l.name} save={name => name && order("leader", { id: l.id, name })} aria-label="Name" maxLength={40} />
-        <Field value={l.field} save={field => field && order("leader", { id: l.id, field })} aria-label="Field" maxLength={40} />
+        <Field value={l.name} save={name => name ? order("leader", { id: l.id, name }) : null} aria-label="Name" maxLength={40} />
+        <Field value={l.field} save={field => field ? order("leader", { id: l.id, field }) : null} aria-label="Field" maxLength={40} />
       </div>
       <p className="level" aria-label={`Level ${level}`}><b>{level}</b><small>level</small></p>
     </header>

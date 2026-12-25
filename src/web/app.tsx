@@ -104,7 +104,7 @@ function App() {
     <footer className="tabbar">
       <button aria-current={view === "menu" ? "page" : undefined} onClick={() => go("menu")}>
         <Icon name="list" />{guest ? "Rooms" : "Gods"}
-        {!guest && elsewhereAsks > 0 && <i className="tab-dot" aria-label={`${elsewhereAsks} waiting in other spaces`} title={`${elsewhereAsks} waiting in other spaces`} />}
+        {!guest && elsewhereAsks > 0 && <i className="tab-dot" role="img" aria-label={`${elsewhereAsks} waiting in other spaces`} title={`${elsewhereAsks} waiting in other spaces`} />}
       </button>
       <button aria-current={view === "chat" && id ? "page" : undefined} disabled={!id} onClick={() => go(`${room ? "r" : "w"}/${id}`)}><Icon name="chat" />{room || guest ? "Room" : "God"}</button>
       <button aria-current={view === "board" || view === "quest" ? "page" : undefined} disabled={!id} onClick={() => go(`${room ? "r" : "w"}/${id}/board`)}><Icon name="quests" />Quests{hereAsks > 0 && <b className="count">{hereAsks}</b>}</button>

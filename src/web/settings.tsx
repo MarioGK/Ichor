@@ -28,9 +28,9 @@ export function Workspace({ p }: { p: Project }) {
     <Top title={p.name} back={`w/${p.id}`} label="Back to the God" icon={<Tile kind="workspace" id={p.id} size={32} />} />
     <div className="page"><div className="column form">
       <section><h2>Workspace</h2>
-        <label>Name<Field value={p.name} save={name => name && set({ name })} maxLength={60} /></label>
-        <label>Address of the repository<Field value={p.url} save={url => url && set({ url })} /></label>
-        <label>Main branch<Field value={p.branch} save={branch => branch && set({ branch })} /></label>
+        <label>Name<Field value={p.name} save={name => name ? set({ name }) : null} maxLength={60} /></label>
+        <label>Address of the repository<Field value={p.url} save={url => url ? set({ url }) : null} /></label>
+        <label>Main branch<Field value={p.branch} save={branch => branch ? set({ branch }) : null} /></label>
         <label>When a quest passes<select value={p.push} onChange={e => set({ push: e.target.value as Project["push"] })}><option value="alone">Add to {p.branch} by itself</option><option value="ask">Ask me first</option></select></label>
         <label>Live site health address<Field value={p.live ?? ""} save={live => set({ live })} maxLength={500} placeholder="https://app.example.com/health" /></label>
         <p className="dim">For a project that deploys itself; a quest finishes only when the live site runs the new version.</p>
@@ -233,7 +233,7 @@ function Models({ name, what, model, allowed, setModel, setAllowed }: { name: st
   const [text, write] = useState("")
   const add = () => { const m = text.trim(); if (m && !allowed.includes(m)) setAllowed([...allowed, m]); write("") }
   return <div className="tier">
-    <label><span>{name}<small>{what}</small></span><Field value={model} save={m => m && setModel(m)} list="models" aria-label={`Model of the ${name}`} placeholder="provider/model:effort" /></label>
+    <label><span>{name}<small>{what}</small></span><Field value={model} save={m => m ? setModel(m) : null} list="models" aria-label={`Model of the ${name}`} placeholder="provider/model:effort" /></label>
     <details>
       <summary>{allowed.length ? `${allowed.length} more allowed` : "No other model allowed"}</summary>
       <ul className="chips">{allowed.map(m => <li key={m}>{m}<button type="button" className="icon-button" aria-label={`Do not allow ${m}`} onClick={() => setAllowed(allowed.filter(x => x !== m))}><Icon name="close" size={12} /></button></li>)}</ul>
@@ -261,7 +261,7 @@ export function RoomSettings({ room }: { room: Room }) {
     <Top title={room.name} back={`r/${room.id}`} label="Back to the room" />
     <div className="page"><div className="column form">
       {owner && <section><h2>Room</h2>
-        <label>Name<Field value={room.name} save={name => name && order("room", { id: room.id, name })} maxLength={60} /></label>
+        <label>Name<Field value={room.name} save={name => name ? order("room", { id: room.id, name }) : null} maxLength={60} /></label>
         <fieldset><legend>Gods in it</legend>{gods.map(p => <label key={p.id} className="check"><input type="checkbox" checked={room.gods.includes(p.id)} onChange={e => order("room", { id: room.id, gods: e.target.checked ? [...room.gods, p.id] : room.gods.filter(x => x !== p.id) })} /><Tile kind="workspace" id={p.id} size={20} /><span>{p.name}</span></label>)}</fieldset>
       </section>}
       <section><h2>People</h2>

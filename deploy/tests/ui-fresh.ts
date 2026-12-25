@@ -7,6 +7,8 @@
  * 5. Search on phone does not crush hit titles next to metadata, and supports toggling between this workspace and All workspaces
  * 6. "+ Add a workspace" opens #settings/add and focuses the Add a workspace URL field
  * 7. Escape inside Servers "Add a server" and Folder history/edit does not kick out to another page; desktop Settings hides phone-only back button
+ * 8. A field says "Saved" only when Ichor gives the value back: not for a refused or an empty one
+ * 9. A Leader's name and field look different, folds keep their triangle on touch, a long workspace name in search keeps its start
  */
 import { Database } from "bun:sqlite"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -138,6 +140,7 @@ try {
     push: "ask",
     models: project.models,
   })
+  put("project", { ...project, id: "quill", name: "Quill Accounting For Small Workshops", folder: "quill", url: "https://example.invalid/quill.git" })
   put("user", { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: t(1000) })
   put("room", { id: "room-design", name: "Design Review", owner: "owner", members: ["owner"], gods: ["lantern"], at: t(500) })
   put("quest", { ...byKey.asking!, at: t(30) })
@@ -524,8 +527,69 @@ try {
       `Escape in dirty Folder editor must not discard unsaved edits and leave the page: ${JSON.stringify(afterEditEsc)}`)
   }
 
+  // --- Test G: "Saved" is said only when Ichor gives the value back ---
+  {
+    await setViewport(1440, 900, false, "dark")
+    await evalPage(`location.hash = "#w/cinder/setup"`)
+    await waitFor(`document.querySelector(".who h1, .bar-top h1")?.textContent === "Cinder Notes" && document.querySelector(".column.form .field-wrap input")`, "Cinder settings")
+    // Watches every "Saved" that appears, however short.
+    await evalPage(`(() => {
+      window.savedSeen = 0;
+      new MutationObserver(() => { if (document.querySelector(".field-saved")) window.savedSeen++ }).observe(document.body, { childList: true, subtree: true });
+      window.fill = (label, text) => {
+        const el = [...document.querySelectorAll(".column.form label")].find(l => l.textContent.startsWith(label)).querySelector("input");
+        el.focus();
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, text);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        return new Promise(r => setTimeout(() => { el.blur(); r(true) }, 60));
+      };
+      window.valueOf_ = label => [...document.querySelectorAll(".column.form label")].find(l => l.textContent.startsWith(label)).querySelector("input").value;
+    })()`)
+    await evalPage(`fill("Live site health address", "x y")`)
+    await waitFor(`document.querySelector(".notices .wrong")`, "the refusal of a bad address")
+    await Bun.sleep(250)
+    need(await evalPage<number>(`window.savedSeen`) === 0, `A refused address must not say "Saved"`)
+    await evalPage(`fill("Name", "")`)
+    await Bun.sleep(250)
+    const emptied = await evalPage<{ seen: number; name: string }>(`({ seen: window.savedSeen, name: valueOf_("Name") })`)
+    need(emptied.seen === 0 && emptied.name === "Cinder Notes", `An emptied name must come back and not say "Saved", got ${JSON.stringify(emptied)}`)
+    await evalPage(`fill("Name", "Cinder Book")`)
+    await waitFor(`window.savedSeen > 0 && document.querySelector(".bar-top h1, .who h1")?.textContent === "Cinder Book"`, `"Saved" after the new name came back`)
+  }
+
+  // --- Test H: Leader fields, fold triangles and a long name in search ---
+  {
+    await setViewport(390, 844, true, "dark")
+    await evalPage(`location.hash = "#w/lantern/leaders"`)
+    await waitFor(`document.querySelectorAll(".leader header input").length >= 2 && document.querySelector(".known summary")`, "leaders on the phone")
+    const lead = await evalPage<{ name: string; field: string; summaries: string[] }>(`(() => {
+      const [a, b] = document.querySelectorAll(".leader header input");
+      return {
+        name: getComputedStyle(a).fontWeight, field: getComputedStyle(b).fontWeight,
+        summaries: [...document.querySelectorAll(".known summary, .archived-fold > summary")].map(x => getComputedStyle(x).display),
+      };
+    })()`)
+    need(Number(lead.name) >= 600 && Number(lead.field) < 600, `A Leader's name is bold and the field is not, got ${JSON.stringify(lead)}`)
+    need(lead.summaries.length > 0 && lead.summaries.every(d => d === "list-item"), `Folds must keep their triangle on touch, got ${JSON.stringify(lead.summaries)}`)
+
+    await evalPage(`location.hash = "#w/quill"`)
+    await waitFor(`document.querySelector(".who h1")?.textContent.startsWith("Quill")`, "Quill chat")
+    await evalPage(`location.hash = "#menu"`)
+    await waitFor(`document.querySelector(".search-trigger")`, "search trigger")
+    await evalPage(`document.querySelector(".search-trigger").click()`)
+    await waitFor(`document.querySelector(".search-scope button")`, "search scope")
+    const scope = await evalPage<{ starts: boolean; dots: boolean; wide: number }>(`(() => {
+      const box = document.querySelector(".search-scope"), b = box.querySelector("button"), t = document.createRange();
+      t.selectNodeContents(b);
+      const s = b.querySelector("span");
+      return { starts: t.getBoundingClientRect().left >= b.getBoundingClientRect().left, dots: !!s && getComputedStyle(s).textOverflow === "ellipsis" && s.scrollWidth > s.clientWidth, wide: box.scrollWidth - box.clientWidth };
+    })()`)
+    need(scope.starts && scope.dots && scope.wide <= 0, `A long workspace name in search keeps its start and ends with dots, got ${JSON.stringify(scope)}`)
+    await evalPage(`document.querySelector(".search-close").click()`)
+  }
+
   ws.close()
-  console.log("All ui-fresh checks passed (phone tabbar counts, asking Plan-first, 44px touch targets, AA contrast, phone search + scope toggle, #settings/add, Escape safety).")
+  console.log("All ui-fresh checks passed (phone tabbar counts, asking Plan-first, 44px touch targets, AA contrast, phone search + scope toggle, #settings/add, Escape safety, honest Saved, Leader fields, folds, long names).")
 } finally {
   await cleanup()
 }
