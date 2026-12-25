@@ -5,7 +5,8 @@ const HIDDEN = "(hidden)"
 const PRIVATE_KEY = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: [A-Z ]{0,20})?-*(?:[\s\S]*?-----END [A-Z ]{0,40}PRIVATE KEY(?: [A-Z ]{0,20})?-*|[\s\S]*)/g
 const WHOLE = [
   /\b(?:sk|rk|pk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}/g,
-  /\b(?:gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_)[A-Za-z0-9_-]{10,}/g,
+  // The tokens of a GitHub App go on after a dot: ghs_1234_eyJ….eyJ….sig
+  /\b(?:gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_)[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]{6,}){0,2}/g,
   /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[0-9A-Za-z_-]{30,}/g,
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}/g,
 ]

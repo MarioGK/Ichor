@@ -882,17 +882,10 @@ export function AddWorkspace() {
       </div>
     )}
 
-    {reposState.data && !reposState.data.key && (
+    {reposState.data && (!reposState.data.app || !!d.text.trim() && !visibleRepos.length) && (
       <div className="add-nokey">
-        <p className="add-hint">A GitHub key in Ichor lists your repositories here.</p>
-        <details className="add-key-fold">
-          <summary>How to add a GitHub key</summary>
-          <ol>
-            <li>Create a key at GitHub that may read and write the contents of your repositories.</li>
-            <li>Put it in the file <code>github</code> in Ichor’s secrets folder (or set <code>GITHUB_TOKEN</code>).</li>
-            <li>Start Ichor again.</li>
-          </ol>
-        </details>
+        <p className="add-hint">{reposState.data.app ? "Is it not in the list? Let the Ichor app use it." : "The Ichor app at GitHub lists your repositories here, without a key."}</p>
+        <Button kind="quiet" onClick={() => { closeAdd({ keepHistory: true, restoreFocus: false }); location.hash = "#settings/github" }}>Open GitHub settings</Button>
       </div>
     )}
 
