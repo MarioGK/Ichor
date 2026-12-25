@@ -1158,14 +1158,24 @@ export type TabsProps = {
   value: string
   onChange: (id: string) => void
   label: string
+  orientation?: "horizontal" | "vertical"
+  allowReselect?: boolean
   className?: string
 }
 
-export function Tabs({ items, value, onChange, label, className }: TabsProps) {
+export function Tabs({
+  items,
+  value,
+  onChange,
+  label,
+  orientation = "horizontal",
+  allowReselect = false,
+  className,
+}: TabsProps) {
   const btnRefs = useRef<(HTMLButtonElement | null)[]>([])
 
   const select = (id: string, el?: HTMLElement | null) => {
-    if (id === value) return
+    if (!allowReselect && id === value) return
     feel("switch", { el })
     onChange(id)
   }
@@ -1174,9 +1184,11 @@ export function Tabs({ items, value, onChange, label, className }: TabsProps) {
     const enabled = items.map((it, i) => ({ it, i })).filter(x => !x.it.disabled)
     if (!enabled.length) return
     const curPos = enabled.findIndex(x => x.it.id === value)
+    const nextKey = orientation === "vertical" ? "ArrowDown" : "ArrowRight"
+    const prevKey = orientation === "vertical" ? "ArrowUp" : "ArrowLeft"
     let nextPos = curPos
-    if (e.key === "ArrowRight") nextPos = (curPos + 1) % enabled.length
-    else if (e.key === "ArrowLeft") nextPos = (curPos - 1 + enabled.length) % enabled.length
+    if (e.key === nextKey) nextPos = curPos < 0 ? 0 : (curPos + 1) % enabled.length
+    else if (e.key === prevKey) nextPos = curPos < 0 ? enabled.length - 1 : (curPos - 1 + enabled.length) % enabled.length
     else if (e.key === "Home") nextPos = 0
     else if (e.key === "End") nextPos = enabled.length - 1
     else return
@@ -1187,8 +1199,18 @@ export function Tabs({ items, value, onChange, label, className }: TabsProps) {
     select(target.it.id, btn)
   }
 
+  const hasSelected = items.some(it => it.id === value && !it.disabled)
+  const firstEnabledIdx = items.findIndex(it => !it.disabled)
+
   return (
-    <div className={`gk-tabs${className ? ` ${className}` : ""}`} role="tablist" aria-label={label} onKeyDown={onKeyDown}>
+    <div
+      className={`gk-tabs${className ? ` ${className}` : ""}`}
+      role="tablist"
+      aria-label={label}
+      aria-orientation={orientation === "vertical" ? "vertical" : undefined}
+      data-orientation={orientation}
+      onKeyDown={onKeyDown}
+    >
       {items.map((it, i) => {
         const selected = it.id === value
         const btn = (
@@ -1199,13 +1221,13 @@ export function Tabs({ items, value, onChange, label, className }: TabsProps) {
             role="tab"
             className="gk-tab"
             aria-selected={selected}
-            tabIndex={selected ? 0 : -1}
+            tabIndex={selected || (!hasSelected && i === firstEnabledIdx) ? 0 : -1}
             disabled={it.disabled}
             data-tone={it.tone ?? "run"}
             onClick={e => select(it.id, e.currentTarget)}
           >
             {it.icon}
-            <span>{it.label}</span>
+            <span className="gk-tab-label">{it.label}</span>
             {it.count !== undefined && it.count > 0 && (
               <span className="gk-tab-count" data-tone={it.tone ?? "calm"}>{it.count}</span>
             )}
@@ -1224,39 +1246,130 @@ function announceTip(msg: string) {
   tipLiveListener?.(msg)
 }
 
+const openTipClosers = new Map<string, () => void>()
+function claimOpenTip(id: string, close: () => void) {
+  for (const [otherId, closeOther] of [...openTipClosers.entries()]) {
+    if (otherId !== id) closeOther()
+  }
+  openTipClosers.set(id, close)
+}
+function releaseOpenTip(id: string) {
+  openTipClosers.delete(id)
+}
+
 export type TipProps = {
   text: string
   title?: string
   tone?: Tone
   block?: boolean
+  triggerLabel?: string
+  trigger?: ReactNode
   children?: ReactNode
   className?: string
 }
 
-export function Tip({ text, title, tone, block, children, className }: TipProps) {
+export function Tip({ text, title, tone, block, triggerLabel, trigger, children, className }: TipProps) {
   const tipId = useId()
   const wrapRef = useRef<HTMLSpanElement | null>(null)
   const popRef = useRef<HTMLDivElement | null>(null)
   const [open, setOpen] = useState(false)
   const [pinned, setPinned] = useState(false)
-  const [pos, setPos] = useState<{ left: number; top: number }>({ left: -9999, top: -9999 })
+  const openRef = useRef(false)
+  const pinnedRef = useRef(false)
+  openRef.current = open
+  pinnedRef.current = pinned
+  const pointerDownTypeRef = useRef<string | null>(null)
+  const wasOpenAtDownRef = useRef(false)
+  const lastTouchAtRef = useRef(0)
+  const [pos, setPos] = useState<{ left: number; top: number; maxWidth?: number; maxHeight?: number }>({
+    left: -9999,
+    top: -9999,
+  })
+
+  const closeTip = useCallback(() => {
+    releaseOpenTip(tipId)
+    openRef.current = false
+    pinnedRef.current = false
+    setOpen(false)
+    setPinned(false)
+  }, [tipId])
+
+  const openTip = useCallback((pin: boolean, announce = true) => {
+    claimOpenTip(tipId, closeTip)
+    openRef.current = true
+    if (pin) pinnedRef.current = true
+    setOpen(true)
+    if (pin) setPinned(true)
+    if (announce) announceTip(title ? `${title}. ${text}` : text)
+  }, [tipId, closeTip, title, text])
+
+  useEffect(() => () => releaseOpenTip(tipId), [tipId])
 
   const place = useCallback(() => {
     const anchor = wrapRef.current
     const pop = popRef.current
     if (!anchor || !pop) return
-    const ar = anchor.getBoundingClientRect()
-    const pr = pop.getBoundingClientRect()
     const pad = 10
     const gap = 8
-    const vw = window.innerWidth
-    const vh = window.innerHeight
+    const vv = window.visualViewport
+    const vvLeft = vv ? vv.offsetLeft : 0
+    const vvTop = vv ? vv.offsetTop : 0
+    const vvW = vv ? vv.width : window.innerWidth
+    const vvH = vv ? vv.height : window.innerHeight
+    const cs = getComputedStyle(pop)
+    const safeTop = Number.parseFloat(cs.scrollPaddingTop) || 0
+    const safeBottom = Number.parseFloat(cs.scrollPaddingBottom) || 0
+    const safeLeft = Number.parseFloat(cs.scrollPaddingLeft) || 0
+    const safeRight = Number.parseFloat(cs.scrollPaddingRight) || 0
+
+    const minLeft = vvLeft + pad + safeLeft
+    const maxRight = Math.max(minLeft + 120, vvLeft + vvW - pad - safeRight)
+    const minTop = vvTop + pad + safeTop
+    let bottomLimit = vvTop + vvH - pad - safeBottom
+
+    const tabbar = document.querySelector(".tabbar")
+    if (tabbar) {
+      const tcs = getComputedStyle(tabbar)
+      if (tcs.display !== "none" && tcs.visibility !== "hidden") {
+        const tr = tabbar.getBoundingClientRect()
+        if (tr.height > 0 && tr.top > minTop + 32 && tr.top - pad < bottomLimit) {
+          bottomLimit = tr.top - pad
+        }
+      }
+    }
+
+    const availW = Math.max(120, Math.min(300, Math.floor(maxRight - minLeft)))
+    const availH = Math.max(48, Math.floor(bottomLimit - minTop))
+    // Reset position before measuring so a stale `left` near the right edge never squishes shrink-to-fit width.
+    pop.style.left = "0px"
+    pop.style.top = "0px"
+    pop.style.maxWidth = `${availW}px`
+    pop.style.maxHeight = `${availH}px`
+
+    const ar = anchor.getBoundingClientRect()
+    const pr = pop.getBoundingClientRect()
     let left = ar.left + ar.width / 2 - pr.width / 2
-    left = Math.max(pad, Math.min(vw - pr.width - pad, left))
-    let top = ar.top - pr.height - gap
-    if (top < pad) top = ar.bottom + gap
-    if (top + pr.height > vh - pad) top = Math.max(pad, vh - pr.height - pad)
-    setPos({ left: Math.round(left), top: Math.round(top) })
+    left = Math.max(minLeft, Math.min(Math.max(minLeft, maxRight - pr.width), left))
+
+    const spaceAbove = ar.top - gap - minTop
+    const spaceBelow = bottomLimit - (ar.bottom + gap)
+    let top: number
+    if (pr.height <= spaceAbove) {
+      top = ar.top - pr.height - gap
+    } else if (pr.height <= spaceBelow) {
+      top = ar.bottom + gap
+    } else if (spaceBelow >= spaceAbove) {
+      top = ar.bottom + gap
+    } else {
+      top = ar.top - pr.height - gap
+    }
+    top = Math.max(minTop, Math.min(Math.max(minTop, bottomLimit - pr.height), top))
+
+    const rLeft = Math.round(left)
+    const rTop = Math.round(top)
+    pop.style.left = `${rLeft}px`
+    pop.style.top = `${rTop}px`
+    setPos({ left: rLeft, top: rTop, maxWidth: availW, maxHeight: availH })
   }, [])
 
   useLayoutEffect(() => {
@@ -1269,50 +1382,50 @@ export function Tip({ text, title, tone, block, children, className }: TipProps)
     const onScrollOrResize = () => place()
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setOpen(false)
-        setPinned(false)
+        e.preventDefault()
+        e.stopPropagation()
+        closeTip()
       }
     }
     const onDocPointer = (e: PointerEvent) => {
       const target = e.target as Node | null
       if (wrapRef.current?.contains(target) || popRef.current?.contains(target)) return
-      setOpen(false)
-      setPinned(false)
+      closeTip()
     }
     window.addEventListener("scroll", onScrollOrResize, true)
     window.addEventListener("resize", onScrollOrResize)
-    window.addEventListener("keydown", onKey)
+    window.visualViewport?.addEventListener("resize", onScrollOrResize)
+    window.visualViewport?.addEventListener("scroll", onScrollOrResize)
+    window.addEventListener("keydown", onKey, true)
     document.addEventListener("pointerdown", onDocPointer, true)
     return () => {
       window.removeEventListener("scroll", onScrollOrResize, true)
       window.removeEventListener("resize", onScrollOrResize)
-      window.removeEventListener("keydown", onKey)
+      window.visualViewport?.removeEventListener("resize", onScrollOrResize)
+      window.visualViewport?.removeEventListener("scroll", onScrollOrResize)
+      window.removeEventListener("keydown", onKey, true)
       document.removeEventListener("pointerdown", onDocPointer, true)
     }
-  }, [open, place])
-
-  const openReadout = () => {
-    setOpen(true)
-    announceTip(title ? `${title}. ${text}` : text)
-  }
+  }, [open, place, closeTip])
 
   const onPointerDown = (e: ReactPointerEvent<HTMLSpanElement>) => {
+    pointerDownTypeRef.current = e.pointerType
+    wasOpenAtDownRef.current = openRef.current
+    if (e.pointerType === "touch") lastTouchAtRef.current = Date.now()
+    if (!children) return
     if (e.pointerType !== "touch") return
     const target = e.target as Element | null
     const interactive = target?.closest("button, a, input, select, textarea")
     if (!interactive) {
       e.preventDefault()
-      setPinned(p => {
-        const next = !p
-        setOpen(next)
-        if (next) {
-          feel("press", { silent: true })
-          announceTip(title ? `${title}. ${text}` : text)
-        }
-        return next
-      })
+      if (pinnedRef.current && openRef.current) {
+        closeTip()
+      } else {
+        feel("press", { silent: true })
+        openTip(true)
+      }
     } else {
-      openReadout()
+      openTip(false)
     }
   }
 
@@ -1327,7 +1440,12 @@ export function Tip({ text, title, tone, block, children, className }: TipProps)
             role="tooltip"
             className="gk-tip-pop"
             data-tone={tone}
-            style={{ left: pos.left, top: pos.top }}
+            style={{
+              left: pos.left,
+              top: pos.top,
+              maxWidth: pos.maxWidth,
+              maxHeight: pos.maxHeight,
+            }}
           >
             {title && <span className="gk-tip-title">{title}</span>}
             <span>{text}</span>
@@ -1342,14 +1460,23 @@ export function Tip({ text, title, tone, block, children, className }: TipProps)
         ref={wrapRef}
         className={`gk-tip-wrap${className ? ` ${className}` : ""}`}
         data-block={block || undefined}
-        aria-describedby={open ? tipId : undefined}
-        onMouseEnter={() => { if (!pinned) setOpen(true) }}
-        onMouseLeave={() => { if (!pinned) setOpen(false) }}
-        onFocusCapture={() => openReadout()}
+        aria-describedby={children && open ? tipId : undefined}
+        onMouseEnter={() => {
+          if (Date.now() - lastTouchAtRef.current < 500) return
+          if (!pinnedRef.current) openTip(false, false)
+        }}
+        onMouseLeave={() => {
+          if (Date.now() - lastTouchAtRef.current < 500) return
+          if (!pinnedRef.current) closeTip()
+        }}
+        onFocusCapture={() => {
+          if (!children && (pointerDownTypeRef.current !== null || Date.now() - lastTouchAtRef.current < 400)) return
+          openTip(false)
+        }}
         onBlurCapture={e => {
-          if (!wrapRef.current?.contains(e.relatedTarget as Node | null)) {
-            setOpen(false)
-            setPinned(false)
+          const rel = e.relatedTarget as Node | null
+          if (!wrapRef.current?.contains(rel) && !popRef.current?.contains(rel)) {
+            closeTip()
           }
         }}
         onPointerDown={onPointerDown}
@@ -1358,18 +1485,23 @@ export function Tip({ text, title, tone, block, children, className }: TipProps)
           <button
             type="button"
             className="gk-tip-btn"
-            aria-label={title ?? "Details"}
+            aria-label={triggerLabel ?? title ?? "Details"}
             aria-expanded={open}
-            onClick={() => {
-              setPinned(p => {
-                const next = !p
-                setOpen(next)
-                if (next) openReadout()
-                return next
-              })
+            aria-describedby={open ? tipId : undefined}
+            onClick={e => {
+              const pt = pointerDownTypeRef.current
+              pointerDownTypeRef.current = null
+              if (pt === "touch" || Date.now() - lastTouchAtRef.current < 400) {
+                if (wasOpenAtDownRef.current) closeTip()
+                else openTip(true)
+              } else if (pinnedRef.current) {
+                closeTip()
+              } else {
+                openTip(true)
+              }
             }}
           >
-            <Glyph name="info" size={16} />
+            {trigger ?? <Glyph name="info" size={16} />}
           </button>
         )}
       </span>
