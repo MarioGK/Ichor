@@ -595,7 +595,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof W
   document.addEventListener("visibilitychange", nudge)
   addEventListener("pageshow", nudge)
   // While it is looked at. The answer also says up to where this page has heard everything.
-  setInterval(() => { if (!document.hidden) ask(5_000) }, 25_000)
+  setInterval(() => { if (typeof document !== "undefined" && !document.hidden) ask(5_000) }, 25_000)
   open()
 }
 
