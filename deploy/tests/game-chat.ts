@@ -4,7 +4,7 @@
  *    - 10 real owner wish folding patterns ("One small quest: ... The owner's words: ...", numbered lists, etc.)
  *    - living QuestLine folding multiple state lines + 3 tiers (Live <=56px red, Running compact + thin bar, Needs-you gold card)
  *    - zero T3 Code "Thread" links (optional internal Quest-15 agentHref only)
- *    - Message outcome signs, gold God questions, AwaySummary, GodHead (phone Sheet + desktop inline), Working, StateLine, guest rules
+ *    - Message outcome signs, gold God questions, GodHead (phone Sheet + desktop inline), Working, StateLine, guest rules
  * 2. Real Chromium browser verification at 360px, 390px, and 1440px (dark & light):
  *    - single-row phone head (<= 60px), tapping name opens dev Sheet
  *    - live quest row <= 56px, chevron unfolds details & green proof
@@ -20,7 +20,6 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { Message as MessageDoc, Project, Quest, QuestState, Task, User } from "../../src/types.ts"
 import {
-  AwaySummary,
   buildChatStream,
   DayMark,
   firstSentenceOf,
@@ -118,14 +117,13 @@ const activeProject: Project = {
   need(!foldStats("Keep button labels short.").shouldFold, "Short message must not fold")
 }
 
-// 1b. Living QuestLine stream folding + AwaySummary + Gold items
+// 1b. Living QuestLine stream folding + Gold items
 {
   const qWorking = byKey.working_tasks!
   const qAsking = byKey.asking!
   const qDeliv1 = byKey.delivered!
   const qDeliv2 = byKey.delivered_5!
   const qDeliv3 = byKey.delivered_4!
-  const awaySince = NOW - 90 * 60_000
 
   const testQuests: Quest[] = [
     { ...qDeliv1, ended: NOW - 20 * 60_000, at: NOW - 50 * 60_000 },
@@ -148,7 +146,6 @@ const activeProject: Project = {
     messages: testMessages,
     quests: testQuests,
     projects: [activeProject],
-    awaySince,
     guest: false,
     meId: ownerUser.id,
   })
@@ -157,8 +154,6 @@ const activeProject: Project = {
   need(questEntries.length === testQuests.length, `Expected ${testQuests.length} living quest entries, got ${questEntries.length}`)
   const workingEntry = questEntries.find(e => e.kind === "quest" && e.quest.id === qWorking.id)
   need(workingEntry && workingEntry.kind === "quest" && workingEntry.history.length === 2, "Expected 2 folded updates on qWorking")
-  need(built.away && built.away.live === 3 && built.away.needs === 2, `Unexpected away stats: ${JSON.stringify(built.away)}`)
-  need(built.away.headline.includes("While you were away: 3 live, 2 need you"), `Unexpected away headline: ${built.away.headline}`)
   need(built.gold.some(g => g.kind === "ask" && g.targetId === "m-ask-gold"), "Gold items must include unanswered God question")
   need(built.gold.some(g => g.kind === "quest" && g.targetId === qAsking.id), "Gold items must include asking quest")
 }
@@ -244,7 +239,7 @@ const activeProject: Project = {
   need(!guestQuestHtml.includes("data-main-button"), "Guest QuestLineView must hide owner action buttons")
 }
 
-// 1d. SSR: GodHead, Message, Working (ZERO T3 links, optional internal agent link), StateLine, DayMark, NeedsBar, AwaySummary
+// 1d. SSR: GodHead, Message, Working (ZERO T3 links, optional internal agent link), StateLine, DayMark, NeedsBar
 {
   const headOwner = renderToStaticMarkup(createElement(GodHead, {
     project: activeProject,
@@ -320,11 +315,6 @@ const activeProject: Project = {
     onJump: () => {},
   }))
   need(needsHtml.includes("Needs you") && needsHtml.includes("Pause exports?"), "NeedsBar must render gold bar")
-
-  const awayHtml = renderToStaticMarkup(createElement(AwaySummary, {
-    stats: { since: NOW - 1000, live: 3, needs: 1, running: 2, questions: 0, headline: "While you were away: 3 live, 1 needs you", items: [] },
-  }))
-  need(awayHtml.includes("While you were away: 3 live, 1 needs you"), "AwaySummary must render catch-up headline")
 }
 
 console.log("Pure unit & SSR checks passed (including 10 real wish folding patterns).")
@@ -360,7 +350,6 @@ try {
 import React, { useCallback, useMemo, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
 import {
-  AwaySummary,
   buildChatStream,
   DayMark,
   GodHead,
@@ -420,7 +409,6 @@ function makeScenario(mode: string) {
         { id: "done-q-c-1", project: "cinder", from: "god" as const, quest: "q-c-1", text: "Quest 1 is live: all buttons exceed 4.5:1.\\nCheck any page in dark or light mode.", at: ago(15) },
         { id: "m-c2", project: "cinder", from: "god" as const, text: "Everything in Cinder Notes is quiet and ready for your next wish.", at: ago(14) },
       ],
-      awaySince: undefined,
       thinking: [],
       typing: [],
     }
@@ -471,7 +459,6 @@ function makeScenario(mode: string) {
     quests: allQ,
     tasks: baseTasks,
     messages: msgs,
-    awaySince: ago(90),
     thinking: isArchived ? [] : [{ project: proj, run: lantern.god! }],
     typing: isShared ? ["Elena"] : [],
   }
@@ -479,14 +466,13 @@ function makeScenario(mode: string) {
 
 function Harness() {
   const [mode, setMode] = useState(() => new URLSearchParams(location.search).get("mode") || "rich")
-  const [awayDismissed, setAwayDismissed] = useState(false)
   const [flashed, setFlashed] = useState<string | undefined>()
   const [ensureTarget, setEnsureTarget] = useState<{ id: string; type: "msg" | "quest" } | undefined>()
   const [actions, setActions] = useState<string[]>([])
   const scrollerRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
 
-  ;(window as any).__setMode = (m: string) => { setAwayDismissed(false); setFlashed(undefined); setEnsureTarget(undefined); setMode(m) }
+  ;(window as any).__setMode = (m: string) => { setFlashed(undefined); setEnsureTarget(undefined); setMode(m) }
   ;(window as any).__getActions = () => actions
 
   const sc = useMemo(() => makeScenario(mode), [mode])
@@ -498,10 +484,9 @@ function Harness() {
     messages: sc.messages,
     quests: sc.quests,
     projects: allProjects,
-    awaySince: awayDismissed ? undefined : sc.awaySince,
     guest: sc.guest,
     meId: sc.guest ? guest.id : owner.id,
-  }), [sc, awayDismissed])
+  }), [sc])
 
   const jumpTo = useCallback((id: string, type: "msg" | "quest", flash = true) => {
     setEnsureTarget({ id, type })
@@ -549,7 +534,6 @@ function Harness() {
 
   const renderEntry = useCallback((it: (typeof built.stream)[number]) => {
     if (it.kind === "day") return <DayMark key={it.key} at={it.at} count={it.count} />
-    if (it.kind === "away") return <AwaySummary key={it.key} stats={it.stats} onJump={jumpTo} onDismiss={() => setAwayDismissed(true)} />
     if (it.kind === "quest") {
       return (
         <div key={it.key} className="gchat-item" data-flash={flashed === it.quest.id || undefined}>
@@ -810,7 +794,7 @@ createRoot(document.getElementById("app")!).render(<Harness />)
       }
       const headHeight = Math.round(document.querySelector(".gchat-head")?.getBoundingClientRect().height || 0);
       if (${mobile}) {
-        const selectors = ".gchat-icon-btn, .gchat-head-id, .gchat-needs-btn, .gchat-needs-step, .gchat-fold-btn, .gchat-chev-btn, .gchat-away-dismiss, .gchat-away-chip, .gchat-qcard-actions .gk-btn";
+        const selectors = ".gchat-icon-btn, .gchat-head-id, .gchat-needs-btn, .gchat-needs-step, .gchat-fold-btn, .gchat-chev-btn, .gchat-qcard-actions .gk-btn";
         for (const el of document.querySelectorAll(selectors)) {
           const cs = getComputedStyle(el);
           if (cs.display === "none" || cs.visibility === "hidden") continue;

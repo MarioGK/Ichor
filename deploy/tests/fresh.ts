@@ -269,15 +269,15 @@ try {
     await ownerPage.waitFor(`document.querySelector(".chatpane .gchat-head-title")?.textContent === "Old Archive"`, "archived workspace")
     const hasFresh = await ownerPage.evalPage<boolean>(`Boolean(document.querySelector(".fresh-head-btn, .fresh-menu-btn"))`)
     need(!hasFresh, "Archived workspace must not show Start fresh button.")
-    await ownerPage.evalPage(`location.hash = "#w/p-arch/setup"`)
-    await ownerPage.waitFor(`document.querySelector(".column.form")`, "archived workspace settings")
+    await ownerPage.evalPage(`location.hash = "#w/p-arch/setup/memory"`)
+    await ownerPage.waitFor(`document.querySelector(".st-main[data-tab=memory]")`, "archived workspace settings")
     const hasSection = await ownerPage.evalPage<boolean>(`Boolean(document.querySelector(".fresh-section"))`)
     need(!hasSection, "Archived workspace settings must not show Start fresh section.")
   }
 
   // 3. Workspace settings shows Start fresh section when active.
   {
-    await ownerPage.evalPage(`location.hash = "#w/p-main/setup"`)
+    await ownerPage.evalPage(`location.hash = "#w/p-main/setup/memory"`)
     await ownerPage.waitFor(`document.querySelector(".fresh-section button")`, "workspace settings fresh section")
     const txt = await ownerPage.evalPage<string>(`document.querySelector(".fresh-section").textContent`)
     need(txt.includes("Start fresh") && !/\bchat\b/i.test(txt) && !/t3 code/i.test(txt), `Unexpected settings section text: ${txt}`)
