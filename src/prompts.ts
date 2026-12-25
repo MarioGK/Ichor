@@ -1,6 +1,6 @@
 /** What the agents are told. Short on purpose: they are good models. */
 import { allowedFor } from "./models.ts"
-import { formatProveList } from "./proving.ts"
+import { formatProveList, splitProve } from "./proving.ts"
 import type { AbilityKey, Project, Quest, Task } from "./types.ts"
 import { LEADER_CATALOGUE } from "./web/game/sigil/catalogue.ts"
 
@@ -236,6 +236,8 @@ const PLAN_RULES = `A review or question: only scouts, side by side ("after" [])
 Shared-file tasks run one after the other: list edited files, group per file, put new code in new files.
 Never forbid in a brief or done_means files that have to follow the change (tests, lists, lock files).
 When a task needs files that exist only on another open quest's branch (origin/ichor/qN) and not on the main branch, do not plan on them; answer \`{"waits":[N]}\` instead of a plan.
+At most two tasks in a row, the rest side by side: each step in a row makes the person wait longer.
+A check of the whole project (such as bun run check) is named once, in the last task: Ichor runs it once for the quest. A task's own proof is the one fast test of what it changes.
 No final task that only tests everything (the Angel does that); never tell a builder to merge the main branch (Ichor does it).
 "role": scout|builder|tester. "after": prior #s. "hard": 1-5.
 "gets" (what owner has live) & task "plain" (what it's for): 1 plain sentence <=90 chars, user's language, for non-coders (no code/file names).
@@ -306,12 +308,14 @@ export const party = (p: Project, q: Quest, t: Task, x: { base: string; branch: 
   const changed = x.afterQuests?.length
     ? `${x.afterQuests.length === 1 ? `Quest ${x.afterQuests[0]}` : `Quests ${x.afterQuests.slice(0, -1).join(", ")} and ${x.afterQuests.at(-1)}`} changed the same files since this plan was made; read current code first.`
     : undefined
-  const proveList = formatProveList(t.prove)
+  const { now: provesNow, later } = splitProve(t.prove ?? [])
+  const proveList = formatProveList(provesNow)
+  const whole = later.length ? `\nIchor runs the whole check once at the end of the quest. While you work, run only the tests of what you change; run the whole check at most once, before your last push.` : ""
   const proofRule = t.role === "scout"
     ? ""
     : x.needsProof && !proveList
       ? `\nName at least one "proof" entry: a test command with before:true (fails on old code), or why + picture/page. Ichor runs it at your pushed commit.`
-      : `\nIchor runs the proof itself at your pushed commit (you may add "proof" entries). If a plan command is wrong, answer done:false and say why.`
+      : `\nIchor runs the proof itself at your pushed commit (you may add "proof" entries). If a plan command is wrong, answer done:false and say why.${whole}`
   const shape = t.role === "scout"
     ? `{"done":true,"result":"short answer, <=160 chars","summary":"full report in Markdown, <=20000 chars","suggests":[{"title":"","goal":""}]}`
     : `{"done":true,"result":"one plain sentence, <=160 chars","summary":"one sentence for next worker, <=300 chars","proof":[],"shots":[]}`
