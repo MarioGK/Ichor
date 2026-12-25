@@ -24,6 +24,8 @@ export type State = All & {
   /** Workspaces that have no older messages than the ones here. */
   first: Record<string, boolean>
   version: string
+  /** Increments on each socket `hello`. */
+  hellos: number
 }
 type Hello = { hello: string; me?: User; docs: Partial<All>; store?: Store; speech?: boolean }
 type Incoming = Hello | Change | { got: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { store: Store }
@@ -33,7 +35,7 @@ const names = Object.keys(kinds) as Kind[]
 const maps = Object.fromEntries(names.map(k => [k, new Map()])) as unknown as { [K in Kind]: Map<string, Docs[K]> }
 const lists = () => Object.fromEntries(names.map(k => [k, [...maps[k].values()]])) as unknown as All
 
-let now: State = { ...lists(), state: "opening", seen: false, wrong: "", note: "", speech: false, here: {}, update: false, first: {}, version: "" }
+let now: State = { ...lists(), state: "opening", seen: false, wrong: "", note: "", speech: false, here: {}, update: false, first: {}, version: "", hellos: 0 }
 const listeners = new Set<() => void>()
 const subscribe = (f: () => void) => (listeners.add(f), () => void listeners.delete(f))
 const snapshot = () => now
@@ -111,7 +113,7 @@ function take(m: Incoming) {
       ;(maps as any)[k] = next
       dirty.add(k)
     }
-    set({ state: "open", seen: true, me: m.me, store: m.store, speech: !!m.speech, first: {}, here: {} })
+    set({ state: "open", seen: true, me: m.me, store: m.store, speech: !!m.speech, first: {}, here: {}, hellos: (pending.hellos ?? now.hellos) + 1 })
     onHello(m.me?.id)
   } else if ("got" in m) onGot(m.got)
   else if ("wrong" in m) {
@@ -165,8 +167,9 @@ const HIDDEN_ORDERS = new Set(["quest", "tavern", "memory.add"])
 
 /** Sends an order. False when there is no connection, so that the caller keeps what was written. */
 export function order(name: string, x: object = {}) {
-  if (ws?.readyState !== 1) { wrong("Ichor is not connected right now. Nothing was sent."); return false }
-  if (name !== "typing") wrong("")
+  const quiet = name === "typing" || name === "push.look"
+  if (ws?.readyState !== 1) { if (!quiet) wrong("Ichor is not connected right now. Nothing was sent."); return false }
+  if (!quiet) wrong("")
   let body = x as Record<string, unknown>
   if (HIDDEN_ORDERS.has(name) && typeof body.text === "string") {
     const clean = hide(body.text)

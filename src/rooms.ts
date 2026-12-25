@@ -37,16 +37,16 @@ function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | undefine
       return s.rooms.has(id) ? { id, name, owner, members, gods, at } as Room : undefined
     }
     case "message": {
-      const { id, project, room, from, by, text, media, at, note, became, quest, state } = doc as Docs["message"]
-      return inRoom(room) ? { id, project, room, from, by, text, media, at, note, became, quest, state } as Message : undefined
+      const { id, project, room, from, by, text, media, at, note, became, quest, state, asks } = doc as Docs["message"]
+      return inRoom(room) ? { id, project, room, from, by, text, media, at, note, became, quest, state, asks } as Message : undefined
     }
     case "user": {
-      const { id, name, email, role, at, seen } = doc as Docs["user"]
-      return s.members.has(id) ? { id, name, role, at, seen, email: id === s.me.id ? email : "" } as Docs["user"] : undefined
+      const { id, name, email, role, at, seen, feast } = doc as Docs["user"]
+      return s.members.has(id) ? { id, name, role, at, seen, email: id === s.me.id ? email : "", ...(id === s.me.id && feast !== undefined && { feast }) } as Docs["user"] : undefined
     }
     case "quest": {
-      const { id, n, project, room, title, state, plan, built, at } = doc as Docs["quest"]
-      return inRoom(room) ? { id, n, project, room, title, state, at, goal: "", round: 1, built, plan: plan && { summary: plan.summary, tests: [], risks: [], assumed: [] } } as Docs["quest"] : undefined
+      const { id, n, project, room, title, state, plan, built, at, ended } = doc as Docs["quest"]
+      return inRoom(room) ? { id, n, project, room, title, state, at, ended, goal: "", round: 1, built, plan: plan && { summary: plan.summary, tests: [], risks: [], assumed: [] } } as Docs["quest"] : undefined
     }
     case "media": {
       const { id, name, type, size, by, at, room } = doc as Docs["media"]
@@ -64,6 +64,11 @@ function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | undefine
 }
 
 export const mayRead = (me: Me, media: string) => { const m = get("media", media); return m && (me.owner || (!!m.room && scope(me).rooms.has(m.room))) ? m : undefined }
+
+/** One document as this user may see it, or undefined when they may not. */
+export function view<K extends Kind>(me: Me, kind: K, doc: Docs[K]): Docs[K] | undefined {
+  return me.owner ? doc : guest(scope(me), kind, doc) as Docs[K] | undefined
+}
 
 function newest(messages: Message[], by: (m: Message) => string) {
   const count = new Map<string, number>()

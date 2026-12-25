@@ -23,6 +23,8 @@ export type Project = {
   servers: string[]
   /** Whether a judged quest goes to the main branch by itself. */
   push: "alone" | "ask"
+  /** An address that answers with the running commit; without it, delivered means pushed. */
+  live?: string
   /** provider/model:effort for each tier. */
   models: Record<Tier, string>
   /** Which other models a tier may use, in order. */
@@ -69,9 +71,13 @@ export type Message = {
   hops?: number
   /** The answer of another God, which is not answered to it again. */
   back?: boolean
+  /** True when the God's reply asks the person something. */
+  asks?: boolean
 }
 
-export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "delivered" | "stopped" | "stuck" | "paused"
+export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "going" | "delivered" | "stopped" | "stuck" | "paused"
+export type Shot = { id: string; what: string; by: "judge" | "builder"; n?: number }
+export type Happened = { at: number; what: "posted" | "taken" | "planned" | "go" | "added" | "begun" | "done" | "again" | "judge" | "back" | "passed" | "pushing" | "delivered" | "stuck" | "paused" | "resumed" | "stopped"; n?: number; who?: string; server?: string; why?: string }
 export type Quest = {
   id: string
   n: number
@@ -88,14 +94,29 @@ export type Quest = {
   before?: QuestState
   /** What it waits for, or why it is stuck. */
   why?: string
+  /** Waits for the owner to choose a model. */
+  wants?: { tier: Tier; model: string; models: { model: string; until?: number }[] }
+  /** What the owner chose for this quest. */
+  instead?: Partial<Record<Tier, string>>
+  /** When it first could begin to work. */
+  ready?: number
+  /** Numbers of the quests it waits for. */
+  behind?: number[]
+  anyway?: boolean
+  pushed?: number
+  /** What was tried before the new plan. */
+  replanned?: string
+  shots?: Shot[]
   /** The lasting Leader who took it, and whether the God gave it. */
   hero?: string
-  plan?: { summary: string; tests: string[]; risks: string[]; assumed: string[]; hard?: number }
+  plan?: { summary: string; tests: string[]; risks: string[]; assumed: string[]; hard?: number; judge?: string }
   /** What was built, from the judge or from the done tasks. */
   built?: string
   leader?: Run
   judge?: Run
   round: number
+  /** How often it was brought together with what others changed meanwhile. */
+  merges?: number
   evidence?: string[]
   commit?: string
   /** Files that it changes, to notice when two quests touch the same. */
@@ -115,6 +136,7 @@ export type Quest = {
   cleaned?: boolean
   at: number
   ended?: number
+  events?: Happened[]
 }
 
 export type Role = "scout" | "builder" | "tester" | "repair"
@@ -125,12 +147,17 @@ export type Task = {
   title: string
   brief: string
   role?: Role
+  model?: string
   /** How the judge knows that it is done. */
   done_means?: string
   after: number[]
   state: "waiting" | "running" | "done" | "stuck"
   run?: Run
+  check?: Run
+  checked?: string
   tries: number
+  tried?: string[]
+  commit?: string
   summary?: string
   why?: string
 }
@@ -144,7 +171,7 @@ export type Leader = { id: string; project: string; name: string; field: string;
 /** The board where the Leaders of a workspace talk. */
 export type Tavern = { id: string; project: string; quest?: string; from: string; kind: "leader" | "ichor" | "you" | "god"; text: string; at: number }
 
-export type User = { id: string; name: string; email: string; role: "owner" | "guest"; at: number; seen?: number }
+export type User = { id: string; name: string; email: string; role: "owner" | "guest"; at: number; seen?: number; feast?: number }
 export type Room = { id: string; name: string; owner: string; members: string[]; gods: string[]; at: number; archived?: number }
 export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; room?: string }
 
@@ -157,6 +184,8 @@ export type Settings = {
   rent: { on: boolean; most: number; day_usd: number; month_usd: number; cpu: number; memory_gb: number; disk_gb: number; idle_min: number; delete_days: number }
   /** What was spent, and what is left, as Agent 37 says it. */
   rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean }
+  /** Models that have reached their limit. */
+  limits?: { model: string; until: number }[]
 }
 
 export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; settings: Settings }

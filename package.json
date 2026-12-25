@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "ICHOR_DEV=1 bun --watch src/main.ts",
     "start": "bun src/main.ts",
-    "check": "tsc --noEmit && bun deploy/smoke.ts",
+    "check": "tsc --noEmit && bun deploy/smoke.ts && bun deploy/push.ts",
+    "trial": "bun deploy/trial.ts",
     "ship": "bun deploy/ship.ts"
   },
   "dependencies": {

@@ -272,14 +272,42 @@ export function tavernFor(p: Project, q: Quest): string {
   return lines.join("\n")
 }
 
+const cleanPath = (f: string) =>
+  f.trim().replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/^\/+/, "").replace(/\/+/g, "/").replace(/\/+$/, "")
+const covers = (a: string, b: string) => a === b || b.startsWith(`${a}/`)
+const touches = (a: string, b: string) => covers(a, b) || covers(b, a)
+
+/**
+ * Whether two plans overlap much, and which paths they share. A folder covers what is in it.
+ * Much means: the shared files are at least half of the smaller plan, and at least 3 or at least a quarter of the larger.
+ */
+export function sharedFiles(a: readonly string[] | undefined, b: readonly string[] | undefined): { much: boolean; files: string[] } {
+  const clean = (xs: readonly string[] | undefined) => [...new Set((xs ?? []).map(cleanPath).filter(p => p && p !== "."))]
+  const left = clean(a), right = clean(b)
+  if (!left.length || !right.length) return { much: false, files: [] }
+  const [small, large] = left.length <= right.length ? [left, right] : [right, left]
+  const inSmall = small.filter(x => large.some(y => touches(x, y)))
+  const inLarge = large.filter(y => small.some(x => touches(x, y)))
+  const much = inSmall.length * 2 >= small.length && (inLarge.length >= 3 || inLarge.length * 4 >= large.length)
+  if (!much) return { much: false, files: [] }
+  const files = [...new Set([
+    ...left.filter(x => right.some(y => covers(y, x))),
+    ...right.filter(y => left.some(x => x !== y && covers(x, y))),
+  ])]
+  return { much: true, files }
+}
+
 /** A note of Ichor when two open quests change the same files, once for each pair. */
 export function overlap(q: Quest) {
-  const clean = (f: string) => f.trim().replace(/^\.\//, "")
-  const mine = new Set((q.files ?? []).map(clean).filter(Boolean))
-  if (!mine.size) return
+  const mine = [...new Set((q.files ?? []).map(cleanPath).filter(p => p && p !== "."))]
+  if (!mine.length) return
   for (const o of all("quest")) {
     if (o.id === q.id || o.project !== q.project || ended(o)) continue
-    const both = [...new Set((o.files ?? []).map(clean))].filter(f => mine.has(f))
+    const theirs = [...new Set((o.files ?? []).map(cleanPath).filter(p => p && p !== "."))]
+    const both = [...new Set([
+      ...mine.filter(x => theirs.some(y => covers(y, x))),
+      ...theirs.filter(y => mine.some(x => x !== y && covers(x, y))),
+    ])]
     const id = `overlap-${[q.id, o.id].sort().join("-")}`
     if (!both.length || get("tavern", id)) continue
     const [a, b] = [q.n, o.n].sort((a, b) => a - b)

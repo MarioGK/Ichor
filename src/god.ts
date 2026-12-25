@@ -2,8 +2,9 @@
  * The God of a workspace and its board. Every message of a person is an open note the moment it arrives, and only
  * a turn of the God that says what became of it closes it. Ichor keeps the board, not the model.
  */
+import { limitHit, pick, spent } from "./models.ts"
 import * as prompts from "./prompts.ts"
-import { act, add, bring, clean, limitHit, list, patient, pick, post, spent, tellChat, tellRun, type KeptRun } from "./quests.ts"
+import { act, add, bring, clean, list, patient, post, tellChat, tellRun, type KeptRun } from "./quests.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { allowed, place } from "./servers.ts"
 import { all, get, newId, save } from "./store.ts"
@@ -61,13 +62,18 @@ const setTurn = (p: Project, room: string | undefined, run: Run | undefined, rea
 
 // --- What the God is told ---
 
-const who = (m: Message) => m.from === "god" ? "You" : get("user", m.by ?? "")?.name ?? (m.by && project(m.by) ? `The God of ${project(m.by)!.name}` : "Person")
+const who = (m: Message) => m.from === "god" ? "You" : get("user", m.by ?? "")?.name || (m.by && project(m.by) ? `The God of ${project(m.by)!.name}` : "Person")
 
 function quests(p: Project, room?: string) {
   const mine = all("quest").filter(q => q.project === p.id && (!room || q.room === room)).sort((a, b) => b.n - a.n)
   const ended = (q: Quest) => q.state === "delivered" || q.state === "stopped"
+  const oneLine = (s?: string) => s?.replace(/\s+/g, " ").trim().slice(0, 200) ?? ""
   return [...mine.filter(q => !ended(q)).slice(0, 30), ...mine.filter(ended).slice(0, 6)]
-    .map(q => `${q.n}. ${q.title}: ${q.state}${q.why ? ` (${q.why.replace(/\s+/g, " ").slice(0, 200)})` : ""}`)
+    .map(q => {
+      const why = oneLine(q.why)
+      const plan = ["asking", "push?", "going", "delivered"].includes(q.state) ? oneLine(q.plan?.summary) : ""
+      return `${q.n}. ${q.title}: ${q.state}${why ? ` (${why})` : ""}${plan ? ` — ${plan}` : ""}`
+    })
 }
 
 function stateOf(p: Project, room: string | undefined, notes: Note[], files: string): prompts.GodState {
@@ -169,7 +175,7 @@ async function starting(p: Kept) {
   }
 }
 
-type Answer = { reply?: unknown; notes?: unknown; quests?: unknown; steer?: unknown; remember?: unknown; tell?: unknown }
+type Answer = { reply?: unknown; asks?: unknown; notes?: unknown; quests?: unknown; steer?: unknown; remember?: unknown; tell?: unknown }
 
 async function reading(p: Kept) {
   if (p.archived) return
@@ -262,7 +268,9 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
   }
 
   const first = notes[0]!
-  if (reply) save("message", { id: `reply-${first.id}-${run.started}`, project: p.id, room, from: "god", text: reply, at: Date.now() })
+  const fromPerson = notes.some(m => !(m.by && project(m.by)) && !m.back)
+  const asks = !fromPerson ? false : typeof a.asks === "boolean" ? a.asks : undefined
+  if (reply) save("message", { id: `reply-${first.id}-${run.started}`, project: p.id, room, from: "god", text: reply, ...(asks !== undefined && { asks }), at: Date.now() })
 
   // Guests do not teach the God about the owner, and do not send it to other workspaces.
   const trusted = !notes.some(guest)

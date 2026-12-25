@@ -106,6 +106,20 @@ try {
   const page = await fetch(url), html = await page.text(), script = html.match(/src="([^"]+\.js)"/)?.[1]
   need(script && (await fetch(new URL(script, url))).ok, "The page has no script.")
   need(page.headers.get("content-security-policy")?.includes("script-src 'self';") && !/<script(?![^>]*\ssrc=)/.test(html), "The page is not guarded.")
+  const sw = await fetch(`${url}/sw.js`)
+  need(sw.ok && /javascript/i.test(sw.headers.get("content-type") ?? "") && /\bno-cache\b/i.test(sw.headers.get("cache-control") ?? ""), "The service worker is missing or misconfigured.")
+  const badge = await fetch(`${url}/badge.png`), badgeBytes = new Uint8Array(await badge.arrayBuffer())
+  need(badge.ok && badge.headers.get("content-type")?.startsWith("image/png") && badgeBytes[0] === 0x89 && badgeBytes[1] === 0x50, "The notification badge icon is missing.")
+  const manifestHref = html.match(/rel="manifest"[^>]*href="([^"]+)"|href="([^"]+)"[^>]*rel="manifest"/)?.slice(1).find(Boolean)
+  const manifestRes = manifestHref ? await fetch(new URL(manifestHref, url)) : undefined
+  const manifest = manifestRes?.ok ? await manifestRes.json() as { share_target?: { action?: string; method?: string; enctype?: string; params?: { title?: string; text?: string; url?: string; files?: { name?: string; accept?: string | string[] }[] } } } : undefined
+  const shareFiles = manifest?.share_target?.params?.files?.find(f => f.name === "files")
+  const acceptsImages = Array.isArray(shareFiles?.accept) ? shareFiles.accept.includes("image/*") : shareFiles?.accept === "image/*"
+  need(manifestHref && /-[a-z0-9]{6,}\.webmanifest$/i.test(manifestHref) && manifestRes?.headers.get("content-type")?.includes("application/manifest+json"), "The manifest is not bundled as application/manifest+json.")
+  need(manifest?.share_target?.action === "/share" && manifest.share_target.method === "POST" && manifest.share_target.enctype === "multipart/form-data"
+    && manifest.share_target.params?.title === "title" && manifest.share_target.params.text === "text" && manifest.share_target.params.url === "url" && acceptsImages, "The manifest has no share target.")
+  const shareFallback = await stay("/share", { method: "POST", body: "ignored" })
+  need(shareFallback.status === 303 && shareFallback.headers.get("location") === "/", "POST /share fallback does not redirect to /.")
   need((await stay("/live")).status === 401, "The live connection is open to everybody.")
   need((await stay("/open/wrong")).status === 403, "A wrong key opens Ichor.")
 
