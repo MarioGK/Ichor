@@ -7,6 +7,7 @@ import { dirname, join } from "node:path"
 import type { Kept } from "../src/quests.ts"
 import type { AlertPayload, ClosePayload, PushPayload } from "../src/push.ts"
 import type { Load, Project, Quest, Task } from "../src/types.ts"
+import { Q36_BRIEF, Q36_BUILDER_ANSWER, Q36_DONE_MEANS, Q36_LINES, Q36_ONLY_IN_Q19, Q36_TITLE } from "./fixtures/follow.ts"
 import { formatReplay, runReplay } from "./line-replay.ts"
 import { limit, pool, spawnGroup, tracker } from "./side.ts"
 
@@ -1670,6 +1671,7 @@ try {
 
       const qA = c.post(p, { title: `Quest A side (${mode})`, goal: "Quest A side adds a1.txt, a2.txt and from-A in shared.txt" })
       const qB = c.post(p, { title: `Quest B side (${mode})`, goal: "Quest B side adds b1.txt, b2.txt and from-B in shared.txt" })
+      c.act(qA, "anyway")
       c.act(qB, "anyway")
       const doneA = await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
       releaseB1()
@@ -1749,6 +1751,7 @@ try {
 
     const qA = c.post(p, { title: "Clean early A", goal: "Clean early A edits top of shared.txt" })
     const qB = c.post(p, { title: "Clean early B", goal: "Clean early B adds b1.txt and edits bottom of shared.txt" })
+    c.act(qA, "anyway")
     c.act(qB, "anyway")
     await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
     // Wait until early merge brought A's commit into qB's branch while B1 is still running.
@@ -11926,6 +11929,828 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     }
   })
 
+  await scenario("files that had to follow a change are a note", async c => {
+    const seedQ36 = () => ({
+      "package.json": JSON.stringify({ name: "ichor", dependencies: { "@terrascale/sdk": "./vendor/ts.tgz", react: "^19.0.0", "react-dom": "^19.0.0" } }, null, 2) + "\n",
+      "bun.lock": "lock-v1\n",
+      "deploy/push.ts": `// check\n${Q36_LINES.pushBefore}\n`,
+      "deploy/tests/kinds.ts": `// check\n${Q36_LINES.kindsBefore}\n`,
+      "deploy/tests/samples/files/files.json": JSON.stringify(["a", "b", "c", "d", "e", "f", "g"], null, 2) + "\n",
+    })
+    const applyQ36Changes = (t: Turn) => {
+      t.write("package.json", JSON.stringify({ name: "ichor", dependencies: { "@terrascale/sdk": "./vendor/ts.tgz", "pdfjs-dist": "6.4.299", react: "^19.0.0", "react-dom": "^19.0.0" } }, null, 2) + "\n")
+      t.write("bun.lock", "lock-v2-pdfjs\n")
+      t.write("deploy/tests/samples/files/locked.pdf", "%PDF-1.4 locked\n")
+      t.write("deploy/tests/samples/files/files.json", JSON.stringify(["a", "b", "c", "d", "e", "f", "g", "locked.pdf"], null, 2) + "\n")
+      t.write("deploy/push.ts", `// check\n${Q36_LINES.pushAfter}\n`)
+      t.write("deploy/tests/kinds.ts", `// check\n${Q36_LINES.kindsAfter}\n`)
+    }
+    const followNotes = [
+      `deploy/push.ts: ${Q36_BUILDER_ANSWER.slice(0, 120)}`,
+      "deploy/tests/kinds.ts: updated exact sample count from === 7 to === 8 after adding locked.pdf to files.json",
+    ]
+
+    for (const checkPassed of [true, false]) {
+      const p = c.project({ push: "alone" }, seedQ36())
+      let judgePrompt = ""
+      c.agent(byRole({
+        leader: json({
+          summary: "Add pdfjs-dist and a password-protected PDF sample.",
+          hard: 1,
+          tasks: [
+            { n: 1, title: Q36_TITLE, brief: Q36_BRIEF, role: "builder", done_means: Q36_DONE_MEANS, files: ["package.json", "bun.lock", "deploy/tests/samples/files/locked.pdf", "deploy/tests/samples/files/files.json"], after: [] },
+            { n: 2, title: "Add helper note", brief: "Write notes/pdf.txt", role: "builder", done_means: "notes/pdf.txt exists", files: ["notes/pdf.txt"], after: [1] },
+          ],
+          tests: ["bun run check"],
+          ask: false,
+        }),
+        builder: t => {
+          if (t.title.includes("Add helper note")) {
+            t.write("notes/pdf.txt", "ok\n")
+            t.ship("Write notes/pdf.txt")
+            return json({ done: true, summary: "Wrote notes/pdf.txt" })
+          }
+          applyQ36Changes(t)
+          t.ship("Add pdfjs-dist 6.4.299 and locked.pdf with required test updates")
+          return json({ done: true, summary: Q36_BUILDER_ANSWER.slice(0, 280) })
+        },
+        check: t => {
+          if (t.title.includes("[T2][CHECK]")) return passCheck
+          return json({ passed: checkPassed, problems: [], notes: followNotes })
+        },
+        judge: t => {
+          judgePrompt = t.message
+          return json({ passed: true, evidence: ["bun run check passed"], problems: [] })
+        },
+      }))
+
+      const q = c.post(p, { title: Q36_TITLE, goal: Q36_DONE_MEANS })
+      const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+      const t1 = c.tasks(q.id).find(t => t.n === 1)
+      need(t1 && t1.state === "done" && t1.tries === 1, `Expected task 1 done in 1 try (passed=${checkPassed}), got tries=${t1?.tries} state=${t1?.state}`)
+      need(!done.events?.some(e => e.what === "again"), `Expected no retry event (passed=${checkPassed}), got ${JSON.stringify(done.events?.filter(e => e.what === "again"))}`)
+      need(t1.notes?.length === 2, `Expected 2 notes saved on task 1, got ${JSON.stringify(t1.notes)}`)
+      need(!!t1.checked && t1.checked.includes("Note:") && t1.checked.includes("deploy/push.ts") && t1.checked.includes("deploy/tests/kinds.ts") && t1.checked.length <= 600,
+        `Expected checked to name both follow-up files within 600 chars, got: ${t1.checked}`)
+      need(judgePrompt.includes("deploy/push.ts") && judgePrompt.includes("deploy/tests/kinds.ts") && judgePrompt.includes(Q36_DONE_MEANS),
+        `Expected Judge prompt to include task notes beside Done means:\n${judgePrompt}`)
+      need(c.mainFile(p, "deploy/push.ts").includes('pdfjs-dist'), "Updated deploy/push.ts must be on main.")
+      need(c.mainFile(p, "deploy/tests/kinds.ts").includes("manifest.length === 8"), "Updated deploy/tests/kinds.ts must be on main.")
+    }
+  })
+
+  await scenario("a change that does not belong to the task still fails", async c => {
+    const p = c.project({ push: "alone" }, {
+      "package.json": JSON.stringify({ name: "ichor", dependencies: { "@terrascale/sdk": "./vendor/ts.tgz", react: "^19.0.0", "react-dom": "^19.0.0" } }, null, 2) + "\n",
+      "bun.lock": "lock-v1\n",
+      "deploy/push.ts": `// check\n${Q36_LINES.pushBefore}\n`,
+      "deploy/tests/kinds.ts": `// check\n${Q36_LINES.kindsBefore}\n`,
+      "deploy/tests/samples/files/files.json": JSON.stringify(["a", "b", "c", "d", "e", "f", "g"], null, 2) + "\n",
+      "src/web/style.css": "button { color: #111; }\n",
+    })
+    let builderThread = "", t1Checks = 0
+    const followNotes = [
+      "deploy/push.ts: added pdfjs-dist to hardcoded dependency list",
+      "deploy/tests/kinds.ts: updated exact manifest count from 7 to 8",
+    ]
+    c.agent(byRole({
+      leader: json({
+        summary: "Add pdfjs-dist and a password-protected PDF sample.",
+        hard: 1,
+        tasks: [
+          { n: 1, title: Q36_TITLE, brief: Q36_BRIEF, role: "builder", done_means: Q36_DONE_MEANS, files: ["package.json", "bun.lock", "deploy/tests/samples/files/locked.pdf", "deploy/tests/samples/files/files.json"], after: [] },
+          { n: 2, title: "Add helper note", brief: "Write notes/pdf.txt", role: "builder", done_means: "notes/pdf.txt exists", files: ["notes/pdf.txt"], after: [1] },
+        ],
+        tests: ["bun run check"],
+        ask: false,
+      }),
+      builder: t => {
+        if (t.title.includes("Add helper note")) {
+          t.write("notes/pdf.txt", "ok\n")
+          t.ship("Write notes/pdf.txt")
+          return json({ done: true, summary: "Wrote notes/pdf.txt" })
+        }
+        if (t.turn === 1) {
+          builderThread = t.thread
+          t.write("package.json", JSON.stringify({ name: "ichor", dependencies: { "@terrascale/sdk": "./vendor/ts.tgz", "pdfjs-dist": "6.4.299", react: "^19.0.0", "react-dom": "^19.0.0" } }, null, 2) + "\n")
+          t.write("bun.lock", "lock-v2-pdfjs\n")
+          t.write("deploy/tests/samples/files/locked.pdf", "%PDF-1.4 locked\n")
+          t.write("deploy/tests/samples/files/files.json", JSON.stringify(["a", "b", "c", "d", "e", "f", "g", "locked.pdf"], null, 2) + "\n")
+          t.write("deploy/push.ts", `// check\n${Q36_LINES.pushAfter}\n`)
+          t.write("deploy/tests/kinds.ts", `// check\n${Q36_LINES.kindsAfter}\n`)
+          t.write("src/web/style.css", "button { color: #f00; }\n")
+          t.ship("Add pdfjs-dist plus unrelated button colour change")
+          return json({ done: true, summary: "Added pdfjs-dist" })
+        }
+        need(t.thread === builderThread && t.turn === 2, `Expected retry in same thread (${builderThread}, turn 2), got ${t.thread} turn ${t.turn}`)
+        need(t.message.includes("src/web/style.css"), `Builder must receive the unrelated file problem:\n${t.message}`)
+        t.write("src/web/style.css", "button { color: #111; }\n")
+        t.ship("Revert unrelated button colour change in src/web/style.css")
+        return json({ done: true, summary: "Reverted unrelated style.css change" })
+      },
+      check: t => {
+        if (t.title.includes("[T2][CHECK]")) return passCheck
+        t1Checks++
+        if (t1Checks === 1) {
+          return json({
+            passed: false,
+            problems: ["src/web/style.css: unrelated button colour change (#111 -> #f00) does not belong to the task"],
+            notes: followNotes,
+          })
+        }
+        return json({ passed: true, problems: [], notes: followNotes })
+      },
+      judge: json({ passed: true, evidence: ["bun run check passed; style.css unchanged"], problems: [] }),
+    }))
+
+    const q = c.post(p, { title: Q36_TITLE, goal: Q36_DONE_MEANS })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    const t1 = c.tasks(q.id).find(t => t.n === 1)
+    need(t1 && t1.tries === 2 && t1Checks === 2, `Expected 2 tries and 2 checks, got tries=${t1?.tries} checks=${t1Checks}`)
+    need(done.events?.some(e => e.what === "again" && e.cause === "fault" && e.why?.includes("src/web/style.css")),
+      "Expected again event with src/web/style.css problem.")
+    need(c.mainFile(p, "src/web/style.css") === "button { color: #111; }\n",
+      `Unrelated colour change must not reach main: ${c.mainFile(p, "src/web/style.css")}`)
+    need(c.mainFile(p, "deploy/push.ts").includes("pdfjs-dist"), "Required deploy/push.ts update must still reach main.")
+  })
+
+  await scenario("a plan on files of an open quest waits for it", async c => {
+    // 1. Quest A holds src/web/upload.ts on its quest branch; Quest B plans on Q36_ONLY_IN_Q19 -> puts plan aside, waits, sees file after A delivers.
+    {
+      const p = c.project({ push: "alone" }, { "base.txt": "v0\n" })
+      let releaseA2!: () => void
+      const gateA2 = new Promise<void>(r => { releaseA2 = r })
+      let aTask1Done = false, bLeaderTurns = 0, bOldLeaderThread = "", bSecondLeaderSawUpload = false
+
+      c.agent(byRole({
+        leader: t => {
+          if (t.message.includes("Upload quest A")) {
+            return json({
+              summary: "Add upload files then finish.",
+              hard: 1,
+              tasks: [
+                { n: 1, title: "Create upload files", brief: "Create upload files", role: "builder", done_means: "ok", files: [...Q36_ONLY_IN_Q19], after: [] },
+                { n: 2, title: "Finish A", brief: "Write a-done.txt", role: "builder", done_means: "ok", files: ["a-done.txt"], after: [1] },
+              ],
+              tests: ["ok"],
+              ask: false,
+            })
+          }
+          bLeaderTurns++
+          if (bLeaderTurns === 1) {
+            bOldLeaderThread = t.thread
+            return json({
+              summary: "Wire file reading into upload UI.",
+              hard: 1,
+              tasks: [
+                { n: 1, title: "Edit upload", brief: "Extend upload", role: "builder", done_means: "ok", files: [...Q36_ONLY_IN_Q19], after: [] },
+              ],
+              tests: ["ok"],
+              ask: false,
+            })
+          }
+          bSecondLeaderSawUpload = existsSync(join(t.worktree, "src/web/upload.ts"))
+          return json({
+            summary: "Wire file reading into upload UI on newer main.",
+            hard: 1,
+            tasks: [
+              { n: 1, title: "Extend upload on main", brief: "Append to upload", role: "builder", done_means: "ok", files: ["src/web/upload.ts"], after: [] },
+            ],
+            tests: ["ok"],
+            ask: false,
+          })
+        },
+        builder: async t => {
+          if (t.title.includes("Create upload files")) {
+            t.write("src/web/upload.ts", "export const upload = 1\n")
+            t.write("src/web/picture.tsx", "export const pic = 1\n")
+            t.write("deploy/tests/upload.ts", "export const ok = true\n")
+            t.ship("Create upload files")
+            return json({ done: true, summary: "Created upload files" })
+          }
+          if (t.title.includes("Finish A")) {
+            aTask1Done = true
+            await gateA2
+            t.write("a-done.txt", "done\n")
+            t.ship("Finish A")
+            return json({ done: true, summary: "Finished A" })
+          }
+          t.write("src/web/upload.ts", `${readFileSync(join(t.worktree, "src/web/upload.ts"), "utf8")}export const readSafe = 2\n`)
+          t.ship("Extend upload")
+          return json({ done: true, summary: "Extended upload" })
+        },
+        check: passCheck,
+        judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+      }))
+
+      const qA = c.post(p, { title: "Upload quest A", goal: "Upload quest A adds upload files" })
+      await c.waitUntil("A task 1 joined to ichor/qA and task 2 running", () => aTask1Done && c.tasks(qA.id).find(t => t.n === 1)?.state === "done")
+
+      const qB = c.post(p, { title: "File reading quest B", goal: "Wire file reading into upload" })
+      const waiting = await c.waitFor(qB.id, x => x.state === "planning" && !!x.behind?.includes(qA.n))
+      need(waiting.why === `Comes after quest ${qA.n}, which it builds on.`, `Unexpected wait why: ${waiting.why}`)
+      need(waiting.after?.includes(qA.n), `Expected qB.after to include ${qA.n}: ${JSON.stringify(waiting.after)}`)
+      need(c.tasks(qB.id).length === 0, "No task of B may be saved or started while waiting.")
+      need(!waiting.replanned, "Putting plan aside must not set replanned.")
+      need(!waiting.events?.some(e => e.what === "lost"), "Putting plan aside must not count as a failed plan.")
+      need(!!bOldLeaderThread && (waiting as Kept).threads?.includes(bOldLeaderThread), "Old Leader thread must be kept in threads.")
+      await c.waitUntil("old B Leader settled", () => readFakeThread(bOldLeaderThread)?.settled === true)
+
+      releaseA2()
+      await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned)
+      const doneB = await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned)
+      need(bLeaderTurns === 2 && bSecondLeaderSawUpload, `Expected 2nd Leader to see src/web/upload.ts (turns=${bLeaderTurns}, saw=${bSecondLeaderSawUpload})`)
+      need(c.mainFile(p, "src/web/upload.ts").includes("readSafe = 2"), "B's extension on top of A's upload.ts must be on main.")
+      need(!doneB.behind?.length, "behind must clear after delivery.")
+    }
+
+    // 2. Quest A gets stuck -> Quest B goes on waiting.
+    {
+      const p = c.project({ push: "alone" }, { "base.txt": "v0\n" })
+      let bLeaderCount = 0
+      c.agent(byRole({
+        leader: t => {
+          if (t.message.includes("Plan ONLY what is left")) return "unusable replan"
+          if (t.message.includes("Stuck upload A")) {
+            return json({
+              summary: "Add upload then fail.",
+              hard: 1,
+              tasks: [
+                { n: 1, title: "A1 upload", brief: "Create upload", role: "builder", done_means: "ok", files: ["src/web/upload.ts"], after: [] },
+                { n: 2, title: "A2 fails", brief: "Fail", role: "builder", done_means: "ok", files: ["a2.txt"], after: [1] },
+              ],
+              tests: ["ok"],
+              ask: false,
+            })
+          }
+          bLeaderCount++
+          return json({
+            summary: "Plan on upload.",
+            hard: 1,
+            tasks: [{ n: 1, title: "B1", brief: "Edit upload", role: "builder", done_means: "ok", files: [...Q36_ONLY_IN_Q19], after: [] }],
+            tests: ["ok"],
+            ask: false,
+          })
+        },
+        builder: t => {
+          if (t.title.includes("A1 upload")) {
+            t.write("src/web/upload.ts", "export const u = 1\n")
+            t.ship("A1 upload")
+            return json({ done: true, summary: "Wrote upload" })
+          }
+          return json({ done: false, summary: "cannot finish A2" })
+        },
+        check: passCheck,
+        judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+      }))
+      const qA = c.post(p, { title: "Stuck upload A", goal: "Stuck upload A" })
+      await c.waitFor(qA.id, x => x.state === "stuck")
+
+      const qB = c.post(p, { title: "Waits on stuck A", goal: "Needs upload" })
+      const waiting = await c.waitFor(qB.id, x => x.state === "planning" && !!x.behind?.includes(qA.n) && !!x.behindStuck?.includes(qA.n))
+      need(waiting.why === `Comes after quest ${qA.n}, which it builds on.`, `Unexpected stuck-wait why: ${waiting.why}`)
+      let extraSaves = 0
+      const off = c.store.listen(ch => { if (ch.kind === "quest" && "doc" in ch && ch.doc.id === qB.id) extraSaves++ })
+      for (let i = 0; i < 4; i++) { quests.tick(); await Bun.sleep(25) }
+      off()
+      need(extraSaves === 0 && bLeaderCount === 1, `B must keep waiting while A is stuck (saves=${extraSaves}, leaders=${bLeaderCount})`)
+    }
+
+    // 3. File exists ONLY on a task branch of A (not yet joined to origin/ichor/qA).
+    {
+      const p = c.project({ push: "alone" }, { "base.txt": "v0\n" })
+      let releaseCheck!: () => void
+      const checkGate = new Promise<void>(r => { releaseCheck = r })
+      let aCheckEntered = false, bLeaderSawUpload = false
+      c.agent(byRole({
+        leader: t => {
+          if (t.message.includes("Task branch A")) {
+            return json({
+              summary: "Two tasks so helper check gates join.",
+              hard: 1,
+              tasks: [
+                { n: 1, title: "TB1", brief: "Write upload", role: "builder", done_means: "ok", files: ["src/web/upload.ts"], after: [] },
+                { n: 2, title: "TB2", brief: "Write extra", role: "builder", done_means: "ok", files: ["tb2.txt"], after: [1] },
+              ],
+              tests: ["ok"],
+              ask: false,
+            })
+          }
+          bLeaderSawUpload = existsSync(join(t.worktree, "src/web/upload.ts"))
+          return json({
+            summary: "Use upload.",
+            hard: 1,
+            tasks: [{ n: 1, title: "Use upload", brief: "Edit upload", role: "builder", done_means: "ok", files: ["src/web/upload.ts"], after: [] }],
+            tests: ["ok"],
+            ask: false,
+          })
+        },
+        builder: t => {
+          if (t.title.includes("TB1")) {
+            t.write("src/web/upload.ts", "export const fromTaskBranch = 1\n")
+            t.ship("TB1 upload on task branch only")
+            return json({ done: true, summary: "TB1 done" })
+          }
+          if (t.title.includes("TB2")) {
+            t.write("tb2.txt", "ok\n")
+            t.ship("TB2")
+            return json({ done: true, summary: "TB2 done" })
+          }
+          t.write("src/web/upload.ts", `${readFileSync(join(t.worktree, "src/web/upload.ts"), "utf8")}export const b = 2\n`)
+          t.ship("B edit upload")
+          return json({ done: true, summary: "B done" })
+        },
+        check: async t => {
+          if (t.title.includes("[T1][CHECK]") && t.message.includes("TB1")) {
+            aCheckEntered = true
+            await checkGate
+          }
+          return passCheck
+        },
+        judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+      }))
+      const qA = c.post(p, { title: "Task branch A", goal: "Task branch A" })
+      await c.waitUntil("A T1 helper check running (task branch pushed, not joined yet)", () => aCheckEntered)
+      // Confirm src/web/upload.ts is NOT on origin/ichor/qA yet.
+      let onQuestBranch = false
+      try { gitCmd(["--git-dir", p.url, "show", `ichor/q${qA.n}:src/web/upload.ts`]); onQuestBranch = true } catch {}
+      need(!onQuestBranch, "src/web/upload.ts must exist only on A's task branch before B plans.")
+
+      const qB = c.post(p, { title: "Task branch B", goal: "Task branch B" })
+      await c.waitFor(qB.id, x => x.state === "planning" && !!x.behind?.includes(qA.n))
+      need(c.tasks(qB.id).length === 0, "B must wait for A when file is only on A's task branch.")
+      releaseCheck()
+      await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned)
+      await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned)
+      need(bLeaderSawUpload, "B's new Leader must see upload.ts after A delivers.")
+    }
+
+    // 4. Leader answers {"waits":[A]} itself (with an ignored closed number too).
+    {
+      const p = c.project({ push: "alone" }, { "base.txt": "v0\n" })
+      let releaseA!: () => void
+      const gateA = new Promise<void>(r => { releaseA = r })
+      let aStarted = false, bLeaderCalls = 0
+      c.agent(byRole({
+        leader: t => {
+          if (t.message.includes("Self-waits base A")) {
+            return json({
+              summary: "Base A.",
+              hard: 1,
+              tasks: [{ n: 1, title: "A1", brief: "Write a.txt", role: "builder", done_means: "ok", files: ["a.txt"], after: [] }],
+              tests: ["ok"],
+              ask: false,
+            })
+          }
+          bLeaderCalls++
+          if (bLeaderCalls === 1) return json({ waits: [9999, qA.n] })
+          return json({
+            summary: "After A.",
+            hard: 1,
+            tasks: [{ n: 1, title: "B1", brief: "Write b.txt", role: "builder", done_means: "ok", files: ["b.txt"], after: [] }],
+            tests: ["ok"],
+            ask: false,
+          })
+        },
+        builder: async t => {
+          if (t.title.includes("A1")) {
+            aStarted = true
+            await gateA
+            t.write("a.txt", "a\n")
+            t.ship("A1")
+            return json({ done: true, summary: "A1" })
+          }
+          t.write("b.txt", "b\n")
+          t.ship("B1")
+          return json({ done: true, summary: "B1" })
+        },
+        check: passCheck,
+        judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+      }))
+      const qA = c.post(p, { title: "Self-waits base A", goal: "Self-waits base A" })
+      await c.waitUntil("A started", () => aStarted)
+      const qB = c.post(p, { title: "Self-waits child B", goal: "Self-waits child B" })
+      const waiting = await c.waitFor(qB.id, x => x.state === "planning" && !!x.behind?.includes(qA.n))
+      need(JSON.stringify(waiting.after) === JSON.stringify([qA.n]), `Closed quest 9999 must be ignored in waits: ${JSON.stringify(waiting.after)}`)
+      need(c.tasks(qB.id).length === 0, "No task saved when Leader answered waits.")
+      releaseA()
+      await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned)
+      await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned)
+      need(bLeaderCalls === 2, `Expected 2 Leader calls for B, got ${bLeaderCalls}`)
+    }
+  })
+
+  await scenario("a plan on files that are not live cannot wait", async c => {
+    // 1. Start anyway sends exactly ONE message to the same Leader and then accepts the next plan as it is.
+    {
+      const p = c.project({ push: "alone" }, { "base.txt": "v0\n" })
+      let releaseA2!: () => void
+      const gateA2 = new Promise<void>(r => { releaseA2 = r })
+      let aTask1Done = false, bSecondLeaderThread = "", bSecondLeaderTurns = 0, bSecondMessage = ""
+
+      c.agent(byRole({
+        leader: t => {
+          if (t.message.includes("Anyway base A")) {
+            return json({
+              summary: "A creates upload.",
+              hard: 1,
+              tasks: [
+                { n: 1, title: "A-up", brief: "Write upload", role: "builder", done_means: "ok", files: ["src/web/upload.ts"], after: [] },
+                { n: 2, title: "A-hold", brief: "Hold", role: "builder", done_means: "ok", files: ["a-hold.txt"], after: [1] },
+              ],
+              tests: ["ok"],
+              ask: false,
+            })
+          }
+          if (!c.store.get("quest", qB.id)?.anyway) {
+            return json({
+              summary: "Plan on upload.",
+              hard: 1,
+              tasks: [{ n: 1, title: "B1", brief: "Edit upload", role: "builder", done_means: "ok", files: ["src/web/upload.ts"], after: [] }],
+              tests: ["ok"],
+              ask: false,
+            })
+          }
+          if (t.turn === 1) {
+            bSecondLeaderThread = t.thread
+            bSecondLeaderTurns = 1
+            return json({
+              summary: "Still names upload.",
+              hard: 1,
+              tasks: [{ n: 1, title: "B-anyway", brief: "Edit upload", role: "builder", done_means: "ok", files: ["src/web/upload.ts"], after: [] }],
+              tests: ["ok"],
+              ask: false,
+            })
+          }
+          need(t.thread === bSecondLeaderThread && t.turn === 2, `Expected 1 follow-up in same Leader thread, got ${t.thread} turn ${t.turn}`)
+          bSecondLeaderTurns = t.turn
+          bSecondMessage = t.message
+          // Keep naming src/web/upload.ts (now making it new under B) to prove the next plan is accepted as it is without asking twice!
+          return json({
+            summary: "Make upload new under B.",
+            hard: 1,
+            tasks: [{ n: 1, title: "B-new-upload", brief: "Create src/web/upload.ts new", role: "builder", done_means: "ok", files: ["src/web/upload.ts"], after: [] }],
+            tests: ["ok"],
+            ask: false,
+          })
+        },
+        builder: async t => {
+          if (t.title.includes("A-up")) {
+            t.write("src/web/upload.ts", "export const a = 1\n")
+            t.ship("A-up")
+            return json({ done: true, summary: "A-up" })
+          }
+          if (t.title.includes("A-hold")) {
+            aTask1Done = true
+            await gateA2
+            t.write("a-hold.txt", "ok\n")
+            t.ship("A-hold")
+            return json({ done: true, summary: "A-hold" })
+          }
+          t.write("src/web/upload.ts", "export const bOwn = 1\n")
+          t.ship("B new upload")
+          return json({ done: true, summary: "B created upload" })
+        },
+        check: passCheck,
+        judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+      }))
+
+      const qA = c.post(p, { title: "Anyway base A", goal: "Anyway base A" })
+      await c.waitUntil("A task 1 done", () => aTask1Done && c.tasks(qA.id).find(t => t.n === 1)?.state === "done")
+      const qB = c.post(p, { title: "Anyway child B", goal: "Anyway child B" })
+      const waiting = await c.waitFor(qB.id, x => x.state === "planning" && !!x.behind?.includes(qA.n))
+      c.act(waiting, "anyway")
+      await c.waitFor(qB.id, x => x.state === "working")
+      c.act(c.store.get("quest", qA.id)!, "stop")
+      releaseA2()
+      const doneB = await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned)
+      need(bSecondLeaderTurns === 2, `Expected exactly 2 turns on Leader after anyway, got ${bSecondLeaderTurns}`)
+      need(bSecondMessage.includes("src/web/upload.ts") && bSecondMessage.includes(`quest ${qA.n}`) && bSecondMessage.includes("not live and is not waited for"),
+        `Unexpected absent prompt on anyway:\n${bSecondMessage}`)
+      need(!doneB.events?.some(e => e.what === "lost"), "Asking once must not count as a failed try.")
+      need(c.mainFile(p, "src/web/upload.ts") === "export const bOwn = 1\n", "B's own upload.ts must land on main.")
+      await c.waitFor(qA.id, x => x.state === "stopped" && !!x.cleaned)
+    }
+
+    // 2. Circle of two quests ends with both delivered (A waits for B; B's plan references A's file -> cycle -> B gets 1 message -> both deliver).
+    {
+      const p = c.project({ push: "alone" }, { "base.txt": "v0\n" })
+      let releaseA!: () => void
+      const gateA = new Promise<void>(r => { releaseA = r })
+      let aTask1Done = false, bTask1Done = false, bCycleMsg = "", bReplanTurns = 0
+
+      c.agent(byRole({
+        leader: t => {
+          if (t.message.includes("Circle A") && !t.message.includes("Plan ONLY what is left")) {
+            return json({
+              summary: "A writes only-a then fails task 2.",
+              hard: 1,
+              tasks: [
+                { n: 1, title: "CA1", brief: "Write only-a.ts", role: "builder", done_means: "ok", files: ["only-a.ts"], after: [] },
+                { n: 2, title: "CA2", brief: "Fail once", role: "builder", done_means: "ok", files: ["ca2.txt"], after: [1] },
+              ],
+              tests: ["ok"],
+              ask: false,
+            })
+          }
+          if (t.message.includes("Circle B") && !t.message.includes("Plan ONLY what is left")) {
+            return json({
+              summary: "B writes only-b then fails task 2.",
+              hard: 1,
+              tasks: [
+                { n: 1, title: "CB1", brief: "Write only-b.ts", role: "builder", done_means: "ok", files: ["only-b.ts"], after: [] },
+                { n: 2, title: "CB2", brief: "Fail once", role: "builder", done_means: "ok", files: ["cb2.txt"], after: [1] },
+              ],
+              tests: ["ok"],
+              ask: false,
+            })
+          }
+          if (t.message.includes("Circle A")) {
+            // Replan A: first time asks for only-b.ts (not on main -> waits for B); after B delivers, only-b.ts is on main!
+            return json({
+              summary: "A finishes using only-b.ts.",
+              hard: 1,
+              tasks: [{ n: 3, title: "CA3", brief: "Write ca3.txt", role: "builder", done_means: "ok", files: ["only-b.ts", "ca3.txt"], after: [1] }],
+              tests: ["ok"],
+              ask: false,
+            })
+          }
+          // Replan B: turn 1 asks for only-a.ts (which would cycle with A waiting for B!) -> gets 1 message -> turn 2 plans without only-a.ts!
+          bReplanTurns = t.turn
+          if (t.turn === 1) {
+            return json({
+              summary: "B tries only-a.ts.",
+              hard: 1,
+              tasks: [{ n: 3, title: "CB3-try", brief: "Use only-a.ts", role: "builder", done_means: "ok", files: ["only-a.ts", "cb3.txt"], after: [1] }],
+              tests: ["ok"],
+              ask: false,
+            })
+          }
+          bCycleMsg = t.message
+          return json({
+            summary: "B finishes without only-a.ts.",
+            hard: 1,
+            tasks: [{ n: 3, title: "CB3", brief: "Write cb3.txt", role: "builder", done_means: "ok", files: ["cb3.txt"], after: [1] }],
+            tests: ["ok"],
+            ask: false,
+          })
+        },
+        builder: async t => {
+          if (t.title.includes("CA1")) { t.write("only-a.ts", "export const a = 1\n"); t.ship("CA1"); aTask1Done = true; return json({ done: true, summary: "CA1" }) }
+          if (t.title.includes("CB1")) { t.write("only-b.ts", "export const b = 1\n"); t.ship("CB1"); bTask1Done = true; return json({ done: true, summary: "CB1" }) }
+          if (t.title.includes("CA2")) { return json({ done: false, summary: "CA2 fail" }) }
+          if (t.title.includes("CB2")) { await gateA; return json({ done: false, summary: "CB2 fail" }) }
+          if (t.title.includes("CA3")) { t.write("ca3.txt", "a3\n"); t.ship("CA3"); return json({ done: true, summary: "CA3" }) }
+          t.write("cb3.txt", "b3\n"); t.ship("CB3"); return json({ done: true, summary: "CB3" })
+        },
+        check: passCheck,
+        judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+      }))
+
+      const qA = c.post(p, { title: "Circle A", goal: "Circle A" })
+      const qB = c.post(p, { title: "Circle B", goal: "Circle B" })
+      await c.waitUntil("both tasks 1 done", () => aTask1Done && bTask1Done)
+      // Wait for A to replan and park behind B first, then let B fail task 2 and replan into the cycle.
+      await c.waitFor(qA.id, x => x.state === "planning" && !!x.behind?.includes(qB.n))
+      releaseA()
+      await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned)
+      await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned)
+      need(bReplanTurns === 2 && bCycleMsg.includes("only-a.ts") && bCycleMsg.includes(`quest ${qA.n}`),
+        `Expected cycle prompt to B Leader (turns=${bReplanTurns}):\n${bCycleMsg}`)
+      need(c.mainFile(p, "only-a.ts").includes("a = 1") && c.mainFile(p, "only-b.ts").includes("b = 1"),
+        "Both circle quests must deliver their files.")
+    }
+
+    // 3. Really new file AND file named ONLY in brief start at once while A is still open.
+    {
+      const p = c.project({ push: "alone" }, { "base.txt": "v0\n" })
+      let releaseA2!: () => void
+      const gateA2 = new Promise<void>(r => { releaseA2 = r })
+      let aTask1Done = false
+      c.agent(byRole({
+        leader: t => {
+          if (t.message.includes("Open holder A")) {
+            return json({
+              summary: "Hold upload.",
+              hard: 1,
+              tasks: [
+                { n: 1, title: "H1", brief: "Write upload", role: "builder", done_means: "ok", files: ["src/web/upload.ts"], after: [] },
+                { n: 2, title: "H2", brief: "Wait", role: "builder", done_means: "ok", files: ["h2.txt"], after: [1] },
+              ],
+              tests: ["ok"],
+              ask: false,
+            })
+          }
+          return json({
+            summary: "Create brand-new file; brief mentions upload conditionally.",
+            hard: 1,
+            tasks: [{
+              n: 1,
+              title: "New file",
+              brief: "Create src/brand-new.ts; take helpers from src/web/upload.ts if that file exists.",
+              role: "builder",
+              done_means: "src/brand-new.ts exists",
+              files: ["src/brand-new.ts"],
+              after: [],
+            }],
+            tests: ["ok"],
+            ask: false,
+          })
+        },
+        builder: async t => {
+          if (t.title.includes("H1")) { t.write("src/web/upload.ts", "export const u = 1\n"); t.ship("H1"); return json({ done: true, summary: "H1" }) }
+          if (t.title.includes("H2")) { aTask1Done = true; await gateA2; t.write("h2.txt", "ok\n"); t.ship("H2"); return json({ done: true, summary: "H2" }) }
+          t.write("src/brand-new.ts", "export const fresh = 1\n")
+          t.ship("Create brand-new.ts")
+          return json({ done: true, summary: "Created brand-new.ts" })
+        },
+        check: passCheck,
+        judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+      }))
+
+      const qA = c.post(p, { title: "Open holder A", goal: "Open holder A" })
+      await c.waitUntil("H1 joined", () => aTask1Done && c.tasks(qA.id).find(t => t.n === 1)?.state === "done")
+      const qB = c.post(p, { title: "Independent B", goal: "Create brand-new.ts" })
+      const doneB = await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned)
+      need(!doneB.after?.length && !doneB.behind?.length, "Brand-new file and brief-only mention must never wait.")
+      need(c.store.get("quest", qA.id)?.state === "working", "A must still be open when B delivers.")
+      releaseA2()
+      await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned)
+    }
+
+    // 4. Quest with finished work that plans again waits and loses no commit (and clean-merges main so new Leader sees both).
+    {
+      const p = c.project({ push: "alone" }, { "base.txt": "v0\n" })
+      let releaseA2!: () => void
+      const gateA2 = new Promise<void>(r => { releaseA2 = r })
+      let aTask1Done = false, bSawBothAfterWait = false, bReplanCalls = 0
+      c.agent(byRole({
+        leader: t => {
+          if (t.message.includes("Replan base A")) {
+            return json({
+              summary: "Create upload.",
+              hard: 1,
+              tasks: [
+                { n: 1, title: "RA1", brief: "Write upload", role: "builder", done_means: "ok", files: ["src/web/upload.ts"], after: [] },
+                { n: 2, title: "RA2", brief: "Hold", role: "builder", done_means: "ok", files: ["ra2.txt"], after: [1] },
+              ],
+              tests: ["ok"],
+              ask: false,
+            })
+          }
+          if (!t.message.includes("Plan ONLY what is left")) {
+            return json({
+              summary: "Keep commit then replan.",
+              hard: 1,
+              tasks: [
+                { n: 1, title: "Keep work", brief: "Write keep.txt", role: "builder", done_means: "ok", files: ["keep.txt"], after: [] },
+                { n: 2, title: "Fail twice", brief: "Fail", role: "builder", done_means: "ok", files: ["fail.txt"], after: [1] },
+              ],
+              tests: ["ok"],
+              ask: false,
+            })
+          }
+          bReplanCalls++
+          if (bReplanCalls === 2) {
+            bSawBothAfterWait = existsSync(join(t.worktree, "keep.txt")) && existsSync(join(t.worktree, "src/web/upload.ts"))
+          }
+          return json({
+            summary: "Replan using upload.",
+            hard: 1,
+            tasks: [{ n: 3, title: "Finish B", brief: "Write b-final.txt", role: "builder", done_means: "ok", files: ["src/web/upload.ts", "b-final.txt"], after: [1] }],
+            tests: ["ok"],
+            ask: false,
+          })
+        },
+        builder: async t => {
+          if (t.title.includes("RA1")) { t.write("src/web/upload.ts", "export const u = 1\n"); t.ship("RA1"); return json({ done: true, summary: "RA1" }) }
+          if (t.title.includes("RA2")) { aTask1Done = true; await gateA2; t.write("ra2.txt", "ok\n"); t.ship("RA2"); return json({ done: true, summary: "RA2" }) }
+          if (t.title.includes("Keep work")) { t.write("keep.txt", "must-not-be-lost\n"); t.ship("Keep work"); return json({ done: true, summary: "Kept" }) }
+          if (t.title.includes("Fail twice")) { return json({ done: false, summary: "fail task 2" }) }
+          t.write("b-final.txt", "final\n"); t.ship("Finish B"); return json({ done: true, summary: "Finished B" })
+        },
+        check: passCheck,
+        judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+      }))
+
+      const qA = c.post(p, { title: "Replan base A", goal: "Replan base A" })
+      await c.waitUntil("RA1 joined", () => aTask1Done && c.tasks(qA.id).find(t => t.n === 1)?.state === "done")
+      const qB = c.post(p, { title: "Replan child B", goal: "Replan child B" })
+      await c.waitFor(qB.id, x => x.state === "planning" && !!x.behind?.includes(qA.n))
+      need(gitCmd(["--git-dir", p.url, "show", `ichor/q${qB.n}:keep.txt`]) === "must-not-be-lost\n",
+        "Quest B's finished commit must stay intact on its branch while waiting.")
+      releaseA2()
+      await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned)
+      await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned)
+      need(bReplanCalls === 2 && bSawBothAfterWait, `Expected B's 2nd replan Leader to see both keep.txt and upload.ts (calls=${bReplanCalls}, sawBoth=${bSawBothAfterWait})`)
+      need(c.mainFile(p, "keep.txt") === "must-not-be-lost\n" && c.mainFile(p, "b-final.txt") === "final\n",
+        "Both B's earlier finished commit and new task must land on main.")
+    }
+
+    // 5. Restart between putting aside and waiting makes nothing twice.
+    {
+      const p = c.project({ push: "alone" }, { "base.txt": "v0\n" })
+      let releaseA2!: () => void
+      const gateA2 = new Promise<void>(r => { releaseA2 = r })
+      let aTask1Done = false, bLeaderStarts = 0
+
+      c.agent(byRole({
+        leader: t => {
+          if (t.message.includes("Restart base A")) {
+            return json({
+              summary: "A creates upload.",
+              hard: 1,
+              tasks: [
+                { n: 1, title: "RSA1", brief: "Write upload", role: "builder", done_means: "ok", files: ["src/web/upload.ts"], after: [] },
+                { n: 2, title: "RSA2", brief: "Hold", role: "builder", done_means: "ok", files: ["rsa2.txt"], after: [1] },
+              ],
+              tests: ["ok"],
+              ask: false,
+            })
+          }
+          bLeaderStarts++
+          return json({
+            summary: "Needs upload.",
+            hard: 1,
+            tasks: [{ n: 1, title: "RSB1", brief: "Edit upload", role: "builder", done_means: "ok", files: ["src/web/upload.ts"], after: [] }],
+            tests: ["ok"],
+            ask: false,
+          })
+        },
+        builder: async t => {
+          if (t.title.includes("RSA1")) { t.write("src/web/upload.ts", "export const u = 1\n"); t.ship("RSA1"); return json({ done: true, summary: "RSA1" }) }
+          aTask1Done = true
+          await gateA2
+          t.write("rsa2.txt", "ok\n"); t.ship("RSA2"); return json({ done: true, summary: "RSA2" })
+        },
+        check: passCheck,
+        judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+      }))
+
+      const qA = c.post(p, { title: "Restart base A", goal: "Restart base A" })
+      await c.waitUntil("RSA1 joined", () => aTask1Done && c.tasks(qA.id).find(t => t.n === 1)?.state === "done")
+      const qB = c.post(p, { title: "Restart child B", goal: "Restart child B" })
+
+      // Stop right when the single put-aside write lands (after merged, leader cleared, before holdBehind runs).
+      let putAsideSeen = false
+      const off = c.store.listen(ch => {
+        if (ch.kind === "quest" && "doc" in ch && ch.doc.id === qB.id && ch.doc.after?.includes(qA.n) && !ch.doc.leader && !ch.doc.behind?.length) {
+          putAsideSeen = true
+        }
+      })
+      for (const end = Date.now() + 20_000; Date.now() < end && !putAsideSeen;) {
+        quests.tick()
+        await Bun.sleep(25)
+      }
+      off()
+      need(putAsideSeen, "Did not observe the put-aside state before holdBehind.")
+
+      const snapshot = c.store.get("quest", qB.id) as Kept
+      need(snapshot.state === "planning" && !snapshot.leader && snapshot.after?.includes(qA.n) && snapshot.tries === 0 && !snapshot.behind?.length,
+        `Unexpected pre-restart state: ${JSON.stringify({ state: snapshot.state, leader: snapshot.leader, after: snapshot.after, tries: snapshot.tries, behind: snapshot.behind })}`)
+      const prevStarts = snapshot.starts ?? 0
+      const prevThreads = [...(snapshot.threads ?? [])]
+
+      // Spawn a fresh Bun process reading the persisted SQLite store with empty in-memory state.
+      const childScript = `${root}/restart-absent-check.ts`
+      writeFileSync(childScript, `import * as store from ${JSON.stringify(join(import.meta.dir, "../src/store.ts"))}
+import * as quests from ${JSON.stringify(join(import.meta.dir, "../src/quests.ts"))}
+
+const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
+for (const s of store.all("server")) store.show("server", { ...s, load: freshLoad() })
+const before = store.get("quest", ${JSON.stringify(qB.id)})
+if (!before || before.state !== "planning" || before.leader || !before.after?.includes(${qA.n})) {
+  throw new Error("Unexpected loaded state: " + JSON.stringify(before))
+}
+for (let i = 0; i < 6; i++) {
+  quests.tick()
+  await Bun.sleep(30)
+}
+const after = store.get("quest", ${JSON.stringify(qB.id)})
+const tasks = store.all("task").filter(t => t.quest === ${JSON.stringify(qB.id)})
+const waits = (after?.events ?? []).filter(e => e.what === "waits" && e.cause === "quest")
+if (!after || after.state !== "planning" || after.leader || !after.behind?.includes(${qA.n})) {
+  throw new Error("Expected waiting behind qA after restart: " + JSON.stringify(after))
+}
+if (tasks.length !== 0) throw new Error("No tasks should exist after restart: " + tasks.length)
+if (waits.length !== 1) throw new Error("Expected exactly 1 quest wait event, got " + waits.length)
+if ((after.starts ?? 0) !== ${prevStarts}) throw new Error("Restart started a duplicate Leader: " + after.starts)
+if (JSON.stringify(after.threads ?? []) !== ${JSON.stringify(JSON.stringify(prevThreads))}) {
+  throw new Error("Restart changed threads unexpectedly: " + JSON.stringify(after.threads))
+}
+process.exit(0)
+`)
+      const child = Bun.spawn([process.execPath, childScript], { env: { ...process.env }, stdout: "pipe", stderr: "pipe" })
+      const [cOut, cErr, cCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
+      need(cCode === 0, `Restart child exited ${cCode}:\n${cOut}\n${cErr}`)
+      need(bLeaderStarts === 1, `Expected 1 Leader start total, got ${bLeaderStarts}`)
+      c.act(c.store.get("quest", qA.id)!, "stop")
+      c.act(c.store.get("quest", qB.id)!, "stop")
+      releaseA2()
+      await c.waitFor(qA.id, x => x.state === "stopped" && !!x.cleaned)
+    }
+  })
+
   await scenario("plain sentences and sigil of a quest", async c => {
     // (a) All fields: gets, valid sigil, task plain, must finding with plain, missing wish with plain, later finding with plain.
     {
@@ -12159,6 +12984,74 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       need(fLater && typeof fLater.plain === "string" && fLater.plain.length > 0 && fLater.plain.length <= 90,
         `Long finding plain must be cut to <= 90 chars: ${JSON.stringify(fLater)}`)
     }
+  })
+
+  await scenario("proof: failing proof retries once alone and plans cannot change HOME", async c => {
+    c.rawAnswers(true)
+    const p = c.project({ push: "alone" }, { "out.txt": "old\n" })
+    const flag = join(process.env.ICHOR_HOME!, "flaky-once.flag")
+    let leaderTurns = 0, leaderFixMsg = "", builderTurns = 0, builderHomeMsg = ""
+    c.agent(byRole({
+      leader: t => {
+        leaderTurns++
+        if (leaderTurns === 1) {
+          return json({
+            summary: "Update out.txt with a HOME= command.",
+            hard: 1,
+            tasks: [{
+              n: 1, title: "Update out.txt", brief: "Write ok to out.txt", role: "builder",
+              done_means: "out.txt says ok",
+              proof: [{ run: "HOME=/tmp/bad grep -q '^ok$' out.txt", before: true }],
+              files: ["out.txt"], after: [],
+            }],
+            tests: ["HOME=/tmp/bad2 bun test"],
+            ask: false,
+          })
+        }
+        leaderFixMsg = t.message
+        // Fails on old code; on new code fails once on the first attempt and passes on the alone retry.
+        const flakyProof = `grep -q '^ok$' out.txt || exit 1; if [ ! -f "${flag}" ]; then touch "${flag}"; echo "load spike"; exit 1; fi; echo "passed alone"`
+        return json({
+          summary: "Update out.txt with clean proof.",
+          hard: 1,
+          tasks: [{
+            n: 1, title: "Update out.txt", brief: "Write ok to out.txt", role: "builder",
+            done_means: "out.txt says ok",
+            proof: [{ run: flakyProof, before: true }],
+            files: ["out.txt"], after: [],
+          }],
+          tests: ["ICHOR_HOME=/tmp/ok grep -q '^ok$' out.txt"],
+          ask: false,
+        })
+      },
+      builder: t => {
+        builderTurns++
+        if (builderTurns === 1) {
+          t.write("out.txt", "ok\n")
+          t.ship("Write ok to out.txt")
+          // Builder also tries adding a HOME= proof command: Ichor must reject it before running.
+          return json({ done: true, result: "Wrote ok.", summary: "Updated out.txt.", proof: [{ run: "HOME=/tmp/b bun test", before: true }] })
+        }
+        builderHomeMsg = t.message
+        return json({ done: true, result: "Wrote ok.", summary: "Updated out.txt." })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Updated out.txt.", evidence: ["P1 passed"], asked: [{ of: 1, what: "out.txt says ok", there: true, saw: "verified", proof: ["P1"] }], findings: [] }),
+    }))
+
+    const q = c.post(p, { title: "Retry proof and forbid HOME", goal: "out.txt says ok" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(leaderTurns === 2, `Expected 2 Leader turns (reject HOME=, then accept), saw ${leaderTurns}`)
+    need(leaderFixMsg.includes("task 1, proof 1") && leaderFixMsg.includes("tests[1]") && leaderFixMsg.includes("HOME") && /mise/i.test(leaderFixMsg),
+      `Leader rejection must name both HOME= violations:\n${leaderFixMsg}`)
+    need(builderTurns === 2, `Expected 2 Builder turns (1 rejected for HOME= proof, 1 accepted after alone retry without a 3rd), saw ${builderTurns}`)
+    need(builderHomeMsg.includes("HOME") && /mise/i.test(builderHomeMsg),
+      `Builder rejection must explain why HOME= is forbidden:\n${builderHomeMsg}`)
+    need(existsSync(flag), "Flaky proof must have executed its first attempt and then passed on alone retry.")
+    need(done.state === "delivered" && c.mainFile(p, "out.txt") === "ok\n", "Quest must deliver without getting stuck.")
+    const t1 = c.tasks(q.id)[0]
+    need(t1?.state === "done" && t1.proofs?.[0]?.state === "ok" && t1.proofs[0].now?.last === "passed alone",
+      `Task proof must record the passing alone retry: ${JSON.stringify(t1?.proofs)}`)
   })
 } finally {
   cleanup()

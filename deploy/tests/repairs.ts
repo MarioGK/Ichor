@@ -3,7 +3,7 @@
  * readTasks and prompt builders (>30,000 chars), and the repair, redoMerge, Judge and Leader prompt rules.
  */
 import * as prompts from "../../src/prompts.ts"
-import { FINDING_MAX, FINDINGS_MAX, PLAN_TASKS_MAX, PLAN_TOTAL_MAX, planLimits, readTasks } from "../../src/quests.ts"
+import { FINDING_MAX, FINDINGS_MAX, PLAN_TASKS_MAX, PLAN_TOTAL_MAX, planLimits, proofWas, readTasks } from "../../src/quests.ts"
 import type { Project, Quest, Task } from "../../src/types.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -409,6 +409,17 @@ eq(planLimits({
     const dmLine = text.split("\n").find(l => l.startsWith('"done_means":'))
     need(dmLine && /repository and commands alone/i.test(dmLine) && /never from a picture/i.test(dmLine), `${label} must keep quest 22 done_means rule`)
   }
+}
+
+// A check that fails over something else is new; the same part again is not, whatever its times say.
+{
+  const text = (part: string, ms: string) => `$ bun run check\nNow: exit 1 in ${ms}s\nWhy: Exited with 1, expected 0.\nWhat failed:\nFAIL ${part} (exit 1, ${ms}s)\nFailed: ${part}\nerror: script "check" exited with code 1`
+  const had = [{ n: 1, text: text("deploy/tests/atlas-perf.ts", "8.2"), weight: "must" as const, rounds: [2], open: true }]
+  if (proofWas(text("deploy/tests/phone.ts", "34.2"), had) !== 0) throw new Error("Another failing part must count as new")
+  if (proofWas(text("deploy/tests/atlas-perf.ts", "4.0"), had) !== undefined) throw new Error("The same failing part must not count as new")
+  const bare = [{ ...had[0]!, text: "$ make\nNow: exit 2 in 1.0s\nerror: 44 of 60 fps" }]
+  if (proofWas("$ make\nNow: exit 2 in 3.0s\nerror: 51 of 60 fps", bare) !== undefined) throw new Error("Other numbers do not make an error new")
+  if (proofWas("$ make\nNow: exit 2 in 3.0s\nerror: no such file", bare) !== 0) throw new Error("Another error must count as new")
 }
 
 console.log("All repairs tests passed.")

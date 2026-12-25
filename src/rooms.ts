@@ -1,7 +1,7 @@
 /** Rooms, and who sees what: every socket gets only what its user may see. Invitations, presence and room messages. */
 // The page does not talk to TerraScale itself: TerraScale has no access rules for single documents, so a guest's token could
 // read every workspace. The server holds the live store and sends each socket only what that user may see.
-import { db, sha, token, type Me } from "./auth.ts"
+import { db, sha, signedInAs, token, type Me } from "./auth.ts"
 import { wish } from "./god.ts"
 import { snippet } from "./reply.ts"
 import { hide } from "./secret.ts"
@@ -400,7 +400,29 @@ export function invited(t: string | undefined) {
   const room = row ? get("room", row.room) : undefined
   return room && !room.archived ? room : undefined
 }
-export const admits = (user: string, t?: string) => !!invited(t) || roomsOf(user).length > 0
+/** Rooms that expect this address. It has to be one that TerraScale has checked: whoever has it gets in. */
+const expecting = (email: string) => email ? all("room").filter(r => !r.archived && r.expected?.includes(email)) : []
+export const admits = (user: string, t?: string, email = "") => !!invited(t) || roomsOf(user).length > 0 || expecting(email).length > 0
+/** Somebody whom the owner let in by address has signed in. */
+export function arrive(user: string, email: string) {
+  for (const room of expecting(email)) {
+    const left = room.expected!.filter(e => e !== email)
+    add(save("room", { ...room, expected: left.length ? left : undefined }) as Room, user)
+  }
+}
+/** Lets one person into a room by address: at once when they are known here, else as soon as they sign in with it. */
+export function expect(me: Me, id: string, email: string) {
+  const room = mine(me, id)
+  const known = signedInAs(email)
+  if (known) return void add(room, known)
+  if (room.expected?.includes(email)) return
+  if ((room.expected?.length ?? 0) + room.members.length >= MEMBERS) throw new Error("This room is full.")
+  save("room", { ...room, expected: [...(room.expected ?? []), email] })
+}
+export function unexpect(me: Me, id: string, email: string) {
+  const room = mine(me, id), left = room.expected?.filter(e => e !== email)
+  save("room", { ...room, expected: left?.length ? left : undefined })
+}
 export function join(user: string, t: string) {
   const room = invited(t)
   if (room) add(room, user)
