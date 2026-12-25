@@ -358,10 +358,10 @@ export type GoldItem = {
   detail: string
   targetId: string
   targetType: "msg" | "quest"
-  quest?: Quest
-  message?: MessageDoc
   room?: string
   url?: string
+  quest?: Quest
+  message?: MessageDoc
 }
 
 export function collectGoldItems({
@@ -373,6 +373,7 @@ export function collectGoldItems({
   users,
   settings,
   guest,
+  meId,
   now,
   scope,
 }: {
@@ -389,30 +390,29 @@ export function collectGoldItems({
   scope?: ScopeCounts
 }): GoldItem[] {
   if (guest) return []
+  const fallbackUsers = users ?? (meId ? [{ id: meId, name: "", email: "", role: "owner" as const, at: 0 }] : undefined)
   const resolved = scope ?? counts({
     projects,
     rooms,
     quests,
     tasks: tasks ?? [],
     messages,
-    users,
+    users: fallbackUsers,
     settings,
-    guest,
+    guest: false,
     now,
   }).all
-
-  const msgById = new Map<string, MessageDoc>()
-  for (const m of messages) msgById.set(m.id, m)
-  const questById = new Map<string, Quest>()
-  for (const q of quests) questById.set(q.id, q)
-
-  const msgNeeds: { at: number; item: GoldItem }[] = []
-  const questNeeds: { at: number; item: GoldItem }[] = []
+  const msgById = new Map(messages.map(m => [m.id, m]))
+  const questById = new Map(quests.map(q => [q.id, q]))
+  const asks: { at: number; item: GoldItem }[] = []
+  const unreads: { at: number; item: GoldItem }[] = []
+  const questItems: { at: number; item: GoldItem }[] = []
 
   for (const n of resolved.needs) {
+    if (n.kind === "money") continue
     if (n.kind === "question" && n.message) {
       const m = msgById.get(n.message)
-      msgNeeds.push({
+      asks.push({
         at: m?.at ?? n.at,
         item: {
           id: `ask-${n.message}`,
@@ -421,36 +421,36 @@ export function collectGoldItems({
           detail: "Waiting for your reply",
           targetId: n.message,
           targetType: "msg",
-          ...(m && { message: m }),
           ...(n.room && { room: n.room }),
           url: n.url,
+          ...(m && { message: m }),
         },
       })
     } else if (n.kind === "unread" && n.message) {
       const m = msgById.get(n.message)
-      msgNeeds.push({
+      unreads.push({
         at: m?.at ?? n.at,
         item: {
           id: `unread-${n.message}`,
           kind: "unread",
-          label: (m ? firstSentenceOf(m.text, 78) : "") || n.title || "Unread message",
-          detail: "Not answered yet",
+          label: (m ? firstSentenceOf(m.text, 78) : "") || n.title || "Could not read your message",
+          detail: "Could not read your message",
           targetId: n.message,
           targetType: "msg",
-          ...(m && { message: m }),
           ...(n.room && { room: n.room }),
           url: n.url,
+          ...(m && { message: m }),
         },
       })
     } else if (n.quest) {
       const q = questById.get(n.quest)
       const actionHint =
-        n.kind === "model" ? "Choose a model"
-        : n.kind === "plan" ? "Review plan and press Go"
-        : n.kind === "ready" ? "Ready to ship"
+        q?.wants || n.kind === "model" ? "Choose a model"
+        : q?.state === "asking" || n.kind === "plan" ? "Review plan and press Go"
+        : q?.state === "push?" || n.kind === "ready" ? "Ready to ship"
         : n.kind === "owner" ? "Waiting on you"
         : "Stuck, needs a decision"
-      questNeeds.push({
+      questItems.push({
         at: q?.at ?? n.at,
         item: {
           id: `q-${n.quest}`,
@@ -459,17 +459,18 @@ export function collectGoldItems({
           detail: actionHint,
           targetId: n.quest,
           targetType: "quest",
-          ...(q && { quest: q }),
           ...(n.room && { room: n.room }),
           url: n.url,
+          ...(q && { quest: q }),
         },
       })
     }
   }
 
-  msgNeeds.sort((a, b) => b.at - a.at)
-  questNeeds.sort((a, b) => b.at - a.at)
-  return [...msgNeeds.map(x => x.item), ...questNeeds.map(x => x.item)]
+  asks.sort((a, b) => b.at - a.at)
+  unreads.sort((a, b) => b.at - a.at)
+  questItems.sort((a, b) => b.at - a.at)
+  return [...asks, ...unreads, ...questItems].map(x => x.item)
 }
 
 export function buildAwayStats({
@@ -500,13 +501,14 @@ export function buildAwayStats({
   scope?: ScopeCounts
 }): AwayStats | undefined {
   if (!awaySince || awaySince <= 0) return undefined
+  const fallbackUsers = users ?? (meId ? [{ id: meId, name: "", email: "", role: guest ? "guest" as const : "owner" as const, at: 0 }] : undefined)
   const resolved = scope ?? counts({
     projects,
     rooms,
     quests,
     tasks: tasks ?? [],
     messages,
-    users,
+    users: fallbackUsers,
     settings,
     guest,
     now,
@@ -517,13 +519,15 @@ export function buildAwayStats({
     : resolved.youQuests.filter(q => q.at >= awaySince || (q.events?.some(e => e.at >= awaySince) ?? false))
   const runCount = resolved.running
 
-  let lastMineAt = 0
-  for (const m of messages) {
-    if (m.from !== "god" && (!m.by || m.by === meId) && m.at > lastMineAt) lastMineAt = m.at
-  }
-  const questions = messages.filter(m => m.from === "god" && m.asks && !stateLineKind(m) && m.at >= awaySince && m.at >= lastMineAt)
+  const msgById = new Map(messages.map(m => [m.id, m]))
+  const questions = guest
+    ? []
+    : resolved.needs
+        .filter(n => n.kind === "question" && n.message && n.at >= awaySince)
+        .map(n => msgById.get(n.message!))
+        .filter((m): m is MessageDoc => !!m)
 
-  const totalNeeds = guest ? 0 : resolved.needsYou
+  const totalNeeds = guest ? 0 : (scope ? resolved.needsYou : resolved.needs.filter(n => n.kind !== "money").length)
   if (liveQuests.length === 0 && totalNeeds === 0) return undefined
 
   const parts: string[] = []
@@ -878,7 +882,7 @@ export const OffscreenNeedsBar = memo(function OffscreenNeedsBar({
   className?: string
 }) {
   const offscreen = useOffscreenGold(scrollRef, items)
-  return <NeedsBar items={offscreen} total={total} onJump={onJump} className={className} />
+  return <NeedsBar items={offscreen} total={total ?? items.length} onJump={onJump} className={className} />
 })
 
 // ==========================================================================
@@ -1300,7 +1304,7 @@ export const GodHead = memo(function GodHead({
 
 export type NeedsBarProps = {
   items: readonly GoldItem[]
-  /** Total needs-you count for this chat from src/web/counts.ts (scope.needsYou). */
+  /** Shared total from src/web/counts.ts (scope.needsYou) so the gold badge always matches every other page even when some items are on screen. */
   total?: number
   onJump: (item: GoldItem) => void
   className?: string
@@ -3874,8 +3878,8 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   }, [cancelInFlight, clearHold, clearJumpNotice])
 
   const jumpGold = useCallback((item: GoldItem) => {
-    if (item.targetType === "msg" && item.room && item.room !== roomId && item.url) {
-      go(item.url.replace(/^\/?#/, ""))
+    if (item.targetType === "msg" && item.room && item.room !== roomId) {
+      go(item.url ? item.url.replace(/^\/?#/, "") : `r/${item.room}/chat/${item.targetId}`)
       return
     }
     jumpTo(item.targetId, item.targetType)
