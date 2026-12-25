@@ -73,7 +73,7 @@ function writeRel(base: string, rel: string, content: string) {
 }
 
 // Import Ichor modules only inside the isolated child so store.ts and media.ts use ICHOR_HOME.
-const { failedLines, prove, proofText, timing, verdict } = await import("../../src/proving.ts")
+const { checksAll, collectQuestProofs, failedLines, prove, proofText, splitProve, timing, verdict } = await import("../../src/proving.ts")
 const { proofLine, provenCount, provenRows } = await import("../../src/proven.ts")
 const { read } = await import("../../src/media.ts")
 const { get, remove, save, show } = await import("../../src/store.ts")
