@@ -1,0 +1,75 @@
+/**
+ * Spreads the work over the servers. `place` in servers.ts says which servers have room, this says which one of them is
+ * best, why, and when a part leaves its server for another one.
+ *
+ * T3 Code cannot end a running turn from outside, so a part that is being written is never torn away: it would be written
+ * twice. It moves before it begins, between two turns, or when its server is lost.
+ */
+import { crowd, place, room, tight } from "./servers.ts"
+import { all, get } from "./store.ts"
+import type { Project, Server, Task } from "./types.ts"
+
+/** Cores that a writing agent takes in the long run, and the memory it needs. */
+const AGENT_CORES = 0.5, AGENT_GB = 0.6
+/** Between two turns a part leaves a server that works above the first number, for one that would stay below the second. */
+const HOT = 1.25, CALM = 0.8
+/** A new thread has to read everything again, for some minutes. So a part moves only so often to make things even. */
+const MOST_MOVES = 2, MOST_FLIGHTS = 4
+/** One bad number is no reason to move. */
+export const spreadTiming = { shortMs: 60_000 }
+
+type Pressure = { cpu: number; memory: number }
+/** How hard a server would work with one more agent. 1 is all of it. */
+export function pressure(s: Server, quest?: string): Pressure & { siblings: number; agents: number } {
+  const l = s.load!, c = crowd(s.id, quest)
+  // What has just begun is not in the numbers yet, and a writer that waits for its model needs its cores a moment later.
+  const cpu = (Math.max(l.load1, c.agents * AGENT_CORES) + (c.fresh + 1) * AGENT_CORES) / Math.max(1, l.cores)
+  const memory = 1 - (l.freeGb - (c.fresh + 1) * AGENT_GB) / Math.max(1, l.totalGb)
+  return { cpu, memory, siblings: c.siblings, agents: c.agents }
+}
+
+const score = (s: Server, quest?: string) => {
+  const p = pressure(s, quest)
+  // Parts of one quest go to different servers, so that a lost one does not stop all of it.
+  return 1 - Math.max(p.cpu, p.memory) - p.siblings * 0.15
+}
+
+/** The best of the servers that have room (`r` above 0). Own ones come first, a rented one when they are all fully at work. */
+export function best<T extends { s: Server; r: number }>(list: T[], quest?: string): T | undefined {
+  const free = list.filter(x => x.r > 0 && x.s.load).map(x => ({ x, v: score(x.s, quest) })).sort((a, b) => b.v - a.v)
+  const own = free.find(f => !f.x.s.rented)
+  return (own && own.v > 0 ? own : free[0])?.x
+}
+
+const whole = (n: number) => Math.max(0, Math.round(n))
+/** Why work goes there, in one plain sentence for the page. */
+export function whyHere(s: Server): string {
+  const l = s.load
+  if (!l) return ""
+  const others = all("server").filter(o => o.id !== s.id && o.on && room(o) > 0).length
+  const free = `${whole(l.cores - l.load1)} of ${l.cores} cores and ${whole(l.freeGb)} GB were free`
+  return others ? `It had the most room: ${free}.` : `Only this server had room: ${free}.`
+}
+
+const short = new Map<string, number>()
+/** Whether memory or disk of a server have been short for a while. */
+function full(s: Server, now = Date.now()): boolean {
+  if (!tight(s)) { short.delete(s.id); return false }
+  const since = short.get(s.id) ?? now
+  short.set(s.id, since)
+  return now - since >= spreadTiming.shortMs
+}
+
+export type Part = Pick<Task, "run"> & { moves?: number }
+/** Why the next turn of this part should begin on another server, or nothing when it stays. The other server exists and has room. */
+export function leaves(p: Project, t: Part, quest: string): string | undefined {
+  const r = t.run, here = r && get("server", r.server)
+  if (!r || !here?.load) return
+  const other = place({ ...p, rule: "only", servers: all("server").filter(s => s.id !== here.id && (p.rule === "any" || p.servers.includes(s.id) === (p.rule === "only"))).map(s => s.id) }, quest, r.model, true)
+  if ("full" in other) return
+  const moves = t.moves ?? 0
+  if (full(here) && moves < MOST_FLIGHTS) return `${here.id} was short of memory or disk.`
+  if (moves >= MOST_MOVES || other.rented) return
+  const a = pressure(here, quest), b = pressure(other, quest)
+  if (a.cpu >= HOT && Math.max(b.cpu, b.memory) <= CALM) return `${here.id} was very busy, and ${other.id} had room.`
+}

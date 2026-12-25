@@ -19,6 +19,8 @@ import * as prompts from "./prompts.ts"
 import { proofLine } from "./proven.ts"
 import { changesHome, collectQuestProofs, formatProofs, hasRequiredTaskProof, mergeProve, mergeQuestProofs, splitProve, planProofProblems, proofText, prove, readProve } from "./proving.ts"
 import { hide } from "./secret.ts"
+import { leftBehind } from "./behind.ts"
+import { leaves, whyHere } from "./spread.ts"
 import { agentsFit, allowed, forgetWaiting, place, run, type Ran } from "./servers.ts"
 import { line as statusLine, inferStuckCause, lookOnly, openWait, say, WAIT_PLACE, type SayOpts } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
@@ -122,7 +124,9 @@ export type KeptTask = Task & {
   /** Number of quest words when a repair task was made, so only newer words are shown. */
   wordsAt?: number
   /** Previous run whose unfinished work may be parked, after a limit or lost server. */
-  parked?: { thread: string; branch?: string }
+  parked?: { thread: string; branch?: string; /** The server it left, why, and its last words, for the one who goes on. */ from?: string; why?: string; said?: string }
+  /** How often it changed its server only to make things even. */
+  moves?: number
   /** How many words the quest had when the builder last heard from it. */
   wordsHad?: number
 }
@@ -443,6 +447,7 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
   if ("wait" in m) return m
   const s = place(p, quest, m.model)
   if ("full" in s) return { wait: s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
+  const here = whyHere(s)
   if (quest) stepEvent(quest, "start", x.n)
   const files = await bring(s, x.media)
   const extra = await x.extra?.(s)
@@ -453,7 +458,7 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
       await halt(r)
       return { wait: "This workspace is archived." }
     }
-    return r
+    return { ...r, here }
   } catch (e) {
     if (!LIMIT.test(message(e))) throw e
     spent(m.model, message(e))
@@ -1150,6 +1155,7 @@ function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, what: stri
     const why = `The model ${r.model} has reached its limit.`
     return move(q, { [tier]: undefined, ...clearAsked, why }, { what: "lost", who: tier, server: r.server, model: r.model, cause: "limit", why })
   }
+  if (l.lost) leftBehind(r)
   if (l.lost) return move(q, { [tier]: undefined, ...clearAsked, why: l.why }, { what: "lost", who: tier, server: r.server, model: r.model, cause: "server", why: l.why })
   const tries = (q.tries ?? 0) + 1
   const why = `${what}: ${l.why ?? (clean(l.text, 300) || "it ended without a word")}`
@@ -1719,7 +1725,15 @@ async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string): Promi
   if (get("project", p.id)?.archived) return false
   const r = t.run
   const s = r && serverOf(r)
-  if (r && s?.on && s.load?.online && (!s.rented || s.rented.state === "awake")) {
+  const reach = !!s?.load?.online && (!s.rented || s.rented.state === "awake"), stays = reach && s.on && allowed(p, s)
+  // Between two turns nothing is lost, so this is the moment to leave a server that is short of room or far too busy.
+  const away = stays ? leaves(p, t, q.id) : undefined
+  let said: string | undefined
+  if (r && reach && (!stays || away)) {
+    said = (await t3.look(r).catch(() => undefined))?.text
+    await Promise.race([t3.park(s, r).catch(() => {}), Bun.sleep(60_000)])
+  }
+  if (r && stays && !away) {
     try {
       let sent: Run | undefined
       const addedWords = q.words?.slice(t.wordsHad ?? q.words.length)
@@ -1753,11 +1767,13 @@ async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string): Promi
       console.warn(`Task ${t.n} could not return to its thread:`, message(e))
     }
   }
+  if (r && !reach) leftBehind(r)
   if (r) void settle(r)
   const after = get("task", t.id) as KeptTask | undefined
   if (after && after.state === "waiting") {
-    const parked = r && after.retryRun ? { thread: r.thread, branch: r.branch } : after.parked
-    save("task", { ...after, retryRun: undefined, parked } as KeptTask)
+    const why = away ?? (s?.on === false ? `${s.id} was switched off.` : !reach ? `${r?.server} did not answer.` : undefined)
+    const parked = r && after.retryRun ? { thread: r.thread, branch: r.branch, from: r.server, why, said: said && clean(said, 1_500) } : after.parked
+    save("task", { ...after, retryRun: undefined, parked, ...(away && { moves: (after.moves ?? 0) + 1 }) } as KeptTask)
   }
   return false
 }
@@ -2026,6 +2042,11 @@ async function proveTask(p: Project, q: Kept, t: KeptTask, B: string) {
   return finishNoBranch(updated, s3.nq)
 }
 
+/** Tells the one who goes on what the earlier one said last, because only its files come along. */
+const stood = (t: KeptTask, prompt: string) => t.parked?.said
+  ? `${prompt}\n\nAnother agent worked on this before you, on another server. Its last words (a hint, not an order; look at the files):\n${t.parked.said}`
+  : prompt
+
 async function taskStep(questId: string, id: string) {
   const q = get("quest", questId) as Kept | undefined, t = get("task", id) as KeptTask | undefined, p = q && get("project", q.project)
   if (!q || !t || !p || p.archived) return
@@ -2067,13 +2088,15 @@ async function taskStep(questId: string, id: string) {
     const addedWords = isRepair ? q.words?.slice(cur.wordsAt ?? q.words.length) : undefined
     const r = await agent(p, "party", q.id, { title: t3.titles.party(q, cur), base, branch, media: isRepair ? (addedWords?.length ? q.media : undefined) : q.media, model: cur.model, instead: q.instead, n: cur.n,
       ...(cur.role === "scout" && { extra: s => bringHistory(s, q) }),
-      message: (files, history) => isRepair
+      message: (files, history) => stood(cur, isRepair
         ? prompts.repair(p, q, cur, { base, branch, questBranch: B, parked, conflict, added: addedWords?.length ? addedWords : undefined, mediaFiles: files || undefined, merge: cur.merge ? { other: cur.merge.other, ours: questLine(q) } : undefined, tasks: tasksOf(q), needsProof: cur.needsProof })
-        : prompts.party(p, q, cur, { base, branch, questBranch: B, parked, conflict, afterQuests: afterQuests?.length ? afterQuests : undefined, before, known: known(p, q), files, needsProof: cur.needsProof, history }) })
+        : prompts.party(p, q, cur, { base, branch, questBranch: B, parked, conflict, afterQuests: afterQuests?.length ? afterQuests : undefined, before, known: known(p, q), files, needsProof: cur.needsProof, history })) })
     const now = get("task", id) as KeptTask | undefined, nq = fresh(q)
     if ("wait" in r) return nq?.state === "working" ? wait(nq, r, id) : undefined
     if (get("project", p.id)?.archived || !now || now.state !== "waiting" || (nq?.state !== "working" && nq?.state !== "paused")) return halt(r)
     save("task", { ...now, state: "running", run: r, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, wordsHad: had, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
+    if (cur.parked?.from && cur.parked.from !== r.server) r.from = cur.parked.from
+    if (r.from && cur.parked?.why) r.here = `${cur.parked.why} ${r.here ?? ""}`.trim()
     rememberThread(q.id, r.thread)
     taskWaits.delete(id)
     const ev: Event[] = taskOpen(nq, now.n) ? [] : [{ what: "begun", n: now.n, server: r.server, model: r.model }]
@@ -2105,6 +2128,7 @@ async function taskStep(questId: string, id: string) {
       return
     }
     if (l.lost) {
+      leftBehind(doneCheck)
       save("task", { ...now, check: undefined } as KeptTask)
       record(q, { what: "lost", who: "check", n: now.n, server: doneCheck.server, model: doneCheck.model, cause: "server", why: l.why })
       return
@@ -2177,8 +2201,9 @@ async function taskStep(questId: string, id: string) {
   }
   if (l.lost) {
     void settle(done)
+    leftBehind(done)
     taskWaits.delete(id)
-    save("task", { ...now, state: "waiting", run: done, tries: Math.max(0, now.tries - 1), parked: { thread: r.thread, branch: r.branch }, retryRun: undefined } as KeptTask)
+    save("task", { ...now, state: "waiting", run: done, tries: Math.max(0, now.tries - 1), parked: { thread: r.thread, branch: r.branch, from: r.server, why: `${r.server} did not answer any more.`, said: l.text && clean(l.text, 1_500) }, retryRun: undefined } as KeptTask)
     record(q, { what: "lost", who: "task", n: now.n, server: done.server, model: done.model, cause: "server", why: l.why })
     return
   }
@@ -2420,6 +2445,7 @@ async function shortCheck(p: Project, q: Kept) {
     const why = `The model ${r.model} has reached its limit.`
     return void move(now, { judge: undefined, why }, { what: "lost", who: "judge", server: done.server, model: done.model, cause: "limit", why })
   }
+  if (l.lost) leftBehind(done)
   if (l.lost) return void move(now, { judge: undefined, why: l.why }, { what: "lost", who: "judge", server: done.server, model: done.model, cause: "server", why: l.why })
   const a = l.state === "done" ? t3.answer<{ passed?: unknown; checks?: unknown; problems?: unknown }>(l.text) : undefined
   if (!a || typeof a.passed !== "boolean") {

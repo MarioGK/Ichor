@@ -6,6 +6,7 @@ import { allow } from "./allow.ts"
 import * as add from "./add.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { care, careNow, undo } from "./care.ts"
+import { behind } from "./behind.ts"
 import { defaults, elastic, go, stopAll } from "./elastic.ts"
 import { TYPES } from "./rent-sizes.ts"
 import { startFresh, wish } from "./god.ts"
@@ -791,5 +792,5 @@ listenToGods()
 if (process.env.ICHOR_EMPTY && process.env.ICHOR_HEAR) void hearing()
 if (!process.env.ICHOR_EMPTY) {
   // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
-  for (const loop of [watchServers, hearing, quotas, engine, care, elastic, habits, logos]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+  for (const loop of [watchServers, hearing, quotas, engine, behind, care, elastic, habits, logos]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
 }
