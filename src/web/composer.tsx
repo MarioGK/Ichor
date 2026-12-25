@@ -1,6 +1,7 @@
 /** Where a message is written: the text stays as a draft, files go up at once, and sending does not wait for them. */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { hide } from "../secret.ts"
+import { Dictation, notifySent, sendVoiceLater, usePendingVoice } from "./dictation.tsx"
 import { holds, useLive } from "./live.ts"
 import { enqueue, makeId, removeQueued, useOutbox, type OutboxItem, type Target } from "./outbox.ts"
 import { Icon, size } from "./ui.tsx"
@@ -39,20 +40,21 @@ function change(chat: string, x: Partial<Box>) {
   for (const f of listeners) f()
   if (next.queued && next.files.every(f => f.id)) sends.get(chat)?.()
 }
-let recording = false
-holds.add(() => recording || [...boxes.values()].some(b => b.files.some(f => !f.id && !f.error)))
+holds.add(() => [...boxes.values()].some(b => b.files.some(f => !f.id && !f.error)))
 const patch = (chat: string, key: string, x: Partial<File_>) => change(chat, { files: box(chat).files.map(f => f.key === key ? { ...f, ...x } : f) })
 
 /** Sends one file. The answer of the server may carry the words of a recording. */
-function upload(chat: string, target: Target, file: Blob, name: string, heard?: (text?: string) => void) {
+function upload(chat: string, target: Target, file: Blob, name: string, voice?: "done" | "later", done?: (res: { ok: boolean; text?: string; aborted?: boolean }) => void) {
   const key = makeId(), type = file.type || "application/octet-stream"
   const x = new XMLHttpRequest()
   const where = target.room ? `room=${encodeURIComponent(target.room)}` : `project=${encodeURIComponent(target.project!)}`
+  const mode = voice ? `&voice=${encodeURIComponent(voice)}` : ""
   change(chat, { note: "", files: [...box(chat).files, { key, name, type, size: file.size, part: 0, preview: /^(image|video)\//.test(type) ? URL.createObjectURL(file) : undefined, stop: () => x.abort() }] })
-  x.open("POST", `/media?name=${encodeURIComponent(name)}&${where}`)
+  x.open("POST", `/media?name=${encodeURIComponent(name)}&${where}${mode}`)
   x.setRequestHeader("content-type", type)
   x.upload.onprogress = e => { if (e.lengthComputable) patch(chat, key, { part: e.loaded / e.total }) }
-  const failed = (why: string) => { change(chat, { queued: false }); patch(chat, key, { error: why }) }
+  const failed = (why: string) => { change(chat, { queued: false }); patch(chat, key, { error: why }); done?.({ ok: false }) }
+  x.onabort = () => done?.({ ok: false, aborted: true })
   x.onerror = () => failed("The upload did not get through.")
   x.onload = () => {
     let r: any
@@ -60,7 +62,7 @@ function upload(chat: string, target: Target, file: Blob, name: string, heard?: 
     const id = r?.id ?? r?.media?.id
     if (x.status >= 300 || typeof id !== "string") return failed(r?.wrong ?? r?.error ?? (x.responseText.slice(0, 200) || `Ichor did not take the file (${x.status}).`))
     patch(chat, key, { id, part: 1 })
-    heard?.(typeof r.text === "string" ? r.text : r.media?.text)
+    done?.({ ok: true, text: typeof r.text === "string" ? r.text : r.media?.text })
   }
   x.send(file)
 }
@@ -124,6 +126,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
   const [at, setAt] = useState<{ from: number; word: string; on: number } | undefined>()
   const found = at ? names.filter(n => n.toLowerCase().startsWith(at.word.toLowerCase())).slice(0, 6) : []
   const live = useLive()
+  const pendingVoice = usePendingVoice(chat)
 
   const add = (files: Iterable<File>) => {
     for (const f of files) {
@@ -133,6 +136,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     field.current?.focus()
   }
   const send = () => {
+    if (pendingVoice) sendVoiceLater(chat)
     const now = box(chat), text = now.text.trim(), media = now.files.filter(f => !f.error)
     if (!text && !media.length) return
     if (media.some(f => !f.id)) return change(chat, { queued: true })
@@ -145,6 +149,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
       files: media.map(({ id, name, type, size }) => ({ id: id!, name, type, size })),
     })
     if (!res.ok) return change(chat, { queued: false, note: res.note })
+    notifySent(chat, text)
     // The previews of the browser end here; a file that comes back shows from the server.
     for (const f of now.files) if (f.preview) URL.revokeObjectURL(f.preview)
     change(chat, { text: "", files: [], queued: false, note: "" })
@@ -236,52 +241,24 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
           if (e.key === "Escape") e.currentTarget.blur()
           if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send() }
         }} />
-      {speech && <Mic onRecorded={(blob, name) => upload(chat, target(box(chat).text), blob, name, text => {
-        if (text?.trim()) change(chat, { text: `${box(chat).text ? `${box(chat).text.trimEnd()} ` : ""}${text.trim()}` })
-        else change(chat, { note: "The recording is attached. It could not be turned into text." })
-        field.current?.focus()
-      })} onWrong={note => change(chat, { note })} />}
-      <button className="send" aria-label="Send" title="Send (Enter)" disabled={!b.text.trim() && !b.files.length}><Icon name="send" /></button>
+      <button className="send" aria-label="Send" title="Send (Enter)" disabled={!b.text.trim() && !b.files.length && !pendingVoice}><Icon name="send" /></button>
     </div>
+    {speech && <Dictation
+      field={chat}
+      target={() => target(box(chat).text)}
+      value={b.text}
+      onChange={text => { change(chat, { text, note: "", queued: false }); onTyping?.() }}
+      textarea={field}
+      onSend={send}
+      onRecording={(blob, name, voice) => new Promise(resolve => {
+        const cur = box(chat)
+        const cleaned = cur.files.filter(f => !(f.error && f.name === name))
+        if (cleaned.length !== cur.files.length) change(chat, { files: cleaned })
+        if (box(chat).files.length >= 10) { change(chat, { note: "A message takes 10 files at most." }); return resolve({ ok: false }) }
+        upload(chat, target(box(chat).text), blob, name, voice, resolve)
+      })}
+      primary
+    />}
     {(b.note || b.queued || !open) && <small className="note" role="status">{b.note || (b.queued ? "Sends when the files are through." : "No connection. Messages you send wait here and go out by themselves.")}</small>}
   </form>
-}
-
-function Mic({ onRecorded, onWrong }: { onRecorded: (b: Blob, name: string) => void; onWrong: (why: string) => void }) {
-  const [since, set] = useState(0), [, tick] = useState(0)
-  const rec = useRef<MediaRecorder | undefined>(undefined), keep = useRef(true)
-  const end = (use: boolean) => { keep.current = use; if (rec.current?.state === "recording") rec.current.stop() }
-  useEffect(() => () => end(false), [])
-  useEffect(() => {
-    if (!since) return
-    const t = setInterval(() => tick(Date.now()), 500)
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); end(false) } }
-    addEventListener("keydown", esc, true)
-    return () => { clearInterval(t); removeEventListener("keydown", esc, true) }
-  }, [since])
-  async function start() {
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") return onWrong("This browser cannot record.")
-    let stream: MediaStream
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }) } catch { return onWrong("The microphone is not allowed for this page.") }
-    const r = new MediaRecorder(stream), parts: Blob[] = []
-    r.ondataavailable = e => parts.push(e.data)
-    r.onstop = () => {
-      recording = false
-      for (const t of stream.getTracks()) t.stop()
-      set(0)
-      const type = (r.mimeType || "audio/webm").split(";")[0]!
-      if (keep.current && parts.length) onRecorded(new Blob(parts, { type }), `voice-${new Date().toISOString().slice(0, 19).replaceAll(":", "-")}.${type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm"}`)
-    }
-    keep.current = true
-    rec.current = r
-    r.start()
-    recording = true
-    set(Date.now())
-  }
-  if (!since) return <button type="button" className="icon-button" aria-label="Record a voice message" title="Record a voice message" onClick={start}><Icon name="mic" /></button>
-  const s = Math.floor((Date.now() - since) / 1000)
-  return <span className="recording">
-    <button type="button" className="icon-button" aria-label="Throw the recording away" title="Throw away (Esc)" onClick={() => end(false)}><Icon name="close" /></button>
-    <button type="button" className="rec" aria-label="Stop recording" onClick={() => end(true)}><Icon name="stop" />{Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")}</button>
-  </span>
 }

@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client"
 import type { Project } from "../types.ts"
 import { Board } from "./board.tsx"
 import { Chat } from "./chat.tsx"
+import { WaitingVoiceBanner } from "./dictation.tsx"
 import { Feast } from "./effects.tsx"
 import { HistoryPage } from "./history.tsx"
 import { order, useAllTasks, useLive, type State } from "./live.ts"
@@ -102,6 +103,7 @@ function App() {
       <button aria-current={view === "board" || view === "quest" ? "page" : undefined} disabled={!id} onClick={() => go(`${room ? "r" : "w"}/${id}/board`)}><Icon name="quests" />Quests{asks > 0 && <b className="count">{asks}</b>}</button>
     </footer>
     <Notices live={live} />
+    <WaitingVoiceBanner route={route} project={project} room={room} view={view} />
     <Share live={live} />
     <SearchPanel project={project} room={room} />
     <Feast />
