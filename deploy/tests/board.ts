@@ -213,9 +213,10 @@ for (const q of quests) {
   need(stoppedHtml.includes(">Try again<"), "stopped: missing Try again")
   need(countMatches(stoppedHtml, /data-main-button=""/g) === 0, "stopped: must have 0 main buttons")
 
-  // working behind: Start anyway (main), Add something, Pause, Stop
+  // working behind: Start anyway (main), Add something, Pause, Stop, plain one-line order
   const behindHtml = renderCard("working_behind")
   need(behindHtml.includes(">Start anyway<"), "working_behind: missing Start anyway")
+  need(behindHtml.includes("Comes after quest 14."), "working_behind: missing plain order line")
   need(behindHtml.includes(">Add something<") && behindHtml.includes(">Pause<") && behindHtml.includes(">Stop<"), "working_behind: missing Add something / Pause / Stop")
 
   // working_wants: model choice main button + Other models with limited model + until

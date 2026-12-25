@@ -13,7 +13,7 @@ export function shortModel(raw: string): string {
   return i > 0 ? `${last.slice(0, i)}, ${last.slice(i + 1)}` : last
 }
 
-export const isBehind = (q: Quest) => q.state === "working" && !q.anyway && !!q.behind?.length
+export const isBehind = (q: Quest) => (q.state === "planning" || q.state === "working") && !q.anyway && !!q.behind?.length
 
 /** Whether the small card in chat needs the Orders row (MainButton handles model choices). */
 export const canOrderSmall = (q: Quest) => q.state === "asking" || q.state === "push?" || q.state === "stuck" || isBehind(q)
