@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { dirname, join } from "node:path"
 import type { Kept } from "../src/quests.ts"
 import type { AlertPayload, ClosePayload, PushPayload } from "../src/push.ts"
-import type { Load, Project, Quest, Task } from "../src/types.ts"
+import type { Load, Project, Quest, Run, Task } from "../src/types.ts"
 import { Q36_BRIEF, Q36_BUILDER_ANSWER, Q36_DONE_MEANS, Q36_LINES, Q36_ONLY_IN_Q19, Q36_TITLE } from "./fixtures/follow.ts"
 import { formatReplay, runReplay } from "./line-replay.ts"
 import { limit, pool, spawnGroup, tracker } from "./side.ts"
@@ -467,7 +467,9 @@ const SERVERS = ["alpha", "beta"] as const
 let fullServers = false
 let offlineServers = false
 let customLoad: (() => Load) | undefined
-const freshLoad = (): Load => customLoad
+/** Numbers of one server by itself, for trials about busy and calm ones. */
+let customLoadOf: ((id: string) => Load) | undefined
+const freshLoad = (id?: string): Load => id && customLoadOf ? customLoadOf(id) : customLoad
   ? customLoad()
   : offlineServers
     ? { at: Date.now(), online: false, cores: 8, load1: 0, freeGb: 16, totalGb: 32, diskGb: 100, error: "server does not answer" }
@@ -477,7 +479,7 @@ const freshLoad = (): Load => customLoad
 const syncServerLoads = () => {
   for (const id of SERVERS) {
     const s = store.get("server", id)
-    if (s) store.show("server", { ...s, load: freshLoad() })
+    if (s) store.show("server", { ...s, load: freshLoad(s.id) })
   }
 }
 for (const id of SERVERS) {
@@ -487,7 +489,7 @@ for (const id of SERVERS) {
 const renew = setInterval(() => {
   for (const id of SERVERS) {
     const s = store.get("server", id)
-    if (s) store.show("server", { ...s, load: freshLoad() })
+    if (s) store.show("server", { ...s, load: freshLoad(s.id) })
   }
 }, 5_000)
 renew.unref()
@@ -789,7 +791,7 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
       const s = store.get("server", id)
       if (s) {
         if (s.ssh !== null) store.save("server", { ...s, ssh: null })
-        store.show("server", { ...s, ssh: null, load: freshLoad() })
+        store.show("server", { ...s, ssh: null, load: freshLoad(s.id) })
       }
     }
     going.probe.running = origRunning
@@ -3358,6 +3360,53 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
       need(rec && rec.final === true && match.test(rec.why),
         `${label} worktree must be named in cleanup.left (${match}), got ${JSON.stringify(kept)}`)
     }
+  })
+
+  await scenario("a part leaves a far too busy server between two turns with its files and last words", async c => {
+    const p = c.project({ push: "alone" })
+    let first = "", builder = "", kept = false, told = false, tries = 0
+    let moved = undefined as Run | undefined
+    c.agent(byRole({
+      leader: json({
+        summary: "Write one.txt.", hard: 1,
+        tasks: [{ n: 1, title: "Write one", brief: "Create one.txt", role: "builder", done_means: "one.txt says v2", files: ["one.txt"], after: [] }],
+        tests: ["one.txt says v2"], ask: false,
+      }),
+      builder: t => {
+        builder = t.thread
+        t.write("one.txt", "v1\n")
+        t.ship("Add one.txt")
+        t.write("half.txt", "not pushed yet\n")
+        return `I left half.txt for later.\n${json({ done: true, summary: "Added one.txt", checks: [] })}`
+      },
+      repair: t => {
+        need(t.thread !== builder && t.turn === 1, "The part goes on in its old thread.")
+        kept = existsSync(join(t.worktree, "half.txt")) && readFileSync(join(t.worktree, "one.txt"), "utf8") === "v1\n"
+        told = t.message.includes("I left half.txt for later.") && t.message.includes("one.txt needs v2")
+        t.write("one.txt", "v2\n")
+        t.ship("one.txt says v2")
+        return json({ done: true, summary: "one.txt says v2", checks: [] })
+      },
+      judge: () => {
+        if (++tries > 1) {
+          moved = c.tasks(q.id).find(x => x.role === "repair")?.run
+          return json({ passed: true, evidence: ["one.txt says v2"], problems: [] })
+        }
+        first = c.tasks(q.id).find(x => x.n === 1)!.run!.server
+        for (const s of c.store.all("server")) c.store.show("server", { ...s, load: freshLoad(s.id) })
+        return json({ passed: false, evidence: ["one.txt says v1"], problems: ["one.txt needs v2"] })
+      },
+    }))
+    customLoadOf = id => ({ at: Date.now(), online: true, cores: 8, load1: id === first ? 30 : 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
+    const q = c.post(p, { title: "Leave a busy server", goal: "one.txt says v2" })
+    try {
+      const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+      need(moved && moved.server !== first, `The part stayed on the busy server ${first}.`)
+      need(moved.from === first && moved.here?.includes(`${first} was very busy`), `It is not said why it moved: ${JSON.stringify(moved)}`)
+      need(kept, "The file that was not pushed did not come along.")
+      need(told, "The one who goes on does not know the last words and the reason.")
+      need(done.state === "delivered" && c.mainFile(p, "one.txt") === "v2\n", "The quest is not delivered.")
+    } finally { customLoadOf = undefined }
   })
 
   await scenario("a fault found while the builder's server is off resumes with pushed and parked files", async c => {
