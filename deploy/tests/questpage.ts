@@ -595,6 +595,43 @@ for (const q of quests) {
   })
   need(/<details class="qp-section qp-fold" data-target="plan" open="">/.test(pTargetHtml),
     "target plan must open folded Plan")
+
+  // 6. Open "later" findings appear inside closed Details with one "Make a quest of it" button on delivered/going quests,
+  //    and switch to a link once laterQuest is set.
+  const withLater: Quest = {
+    ...byKey.delivered!,
+    findings: [
+      { n: 1, text: "Repaired must bug", weight: "must", rounds: [1], open: false },
+      { n: 2, text: "Closed later nit", weight: "later", rounds: [1], open: false },
+      { n: 3, text: "Align secondary icon by 1px on mobile", weight: "later", rounds: [2], open: true },
+    ],
+  }
+  const laterHtml = renderPage(withLater)
+  const laterVisible = stripClosedDetails(laterHtml, "with-later")
+  need(!laterVisible.includes("Align secondary icon by 1px on mobile") && !laterVisible.includes("Make a quest of it"),
+    "later findings and Make a quest of it must stay inside closed Details")
+  need(laterHtml.includes("Small things left") && laterHtml.includes("Align secondary icon by 1px on mobile") && laterHtml.includes(">Make a quest of it<"),
+    "delivered quest with open later finding must show Small things left and Make a quest of it inside Details")
+  need(!laterHtml.includes("Closed later nit") && !laterHtml.includes("Repaired must bug"),
+    "closed findings must not appear under Small things left")
+
+  const goingWithLater: Quest = { ...withLater, state: "going" }
+  need(renderPage(goingWithLater).includes(">Make a quest of it<"), "going quest with open later finding must show Make a quest of it")
+
+  const workingWithLater: Quest = { ...withLater, state: "working" }
+  const workingLaterHtml = renderPage(workingWithLater)
+  need(workingLaterHtml.includes("Align secondary icon by 1px on mobile") && !workingLaterHtml.includes(">Make a quest of it<"),
+    "working quest must not show Make a quest of it button yet")
+
+  const madeQuest: Quest = { ...byKey.posted!, id: "q-made-later", n: 88, title: "Small things left from quest 1" }
+  const withLaterMade: Quest = { ...withLater, laterQuest: 88 }
+  const madeHtml = renderPage(withLaterMade, { laterQuest: madeQuest })
+  need(!madeHtml.includes(">Make a quest of it<") && madeHtml.includes("Quest 88") && madeHtml.includes(`#w/${project.id}/quest/q-made-later`),
+    "quest with laterQuest must hide Make a quest of it and link to the new quest")
+
+  const laterTargetHtml = renderPage(withLater, { target: "later" })
+  need(/<details class="qp-section qp-fold qp-details" data-target="details" open="">/.test(laterTargetHtml),
+    "target later must open quest-level Details")
 }
 
 console.log(`All quest page checks passed (${quests.length} made-up quests, all retry causes/from, all actions, legacy quest, deep-link targets).`)

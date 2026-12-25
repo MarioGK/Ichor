@@ -300,6 +300,9 @@ try {
     why: "SECRET_STUCK_REASON",
     behind: [1],
     found: ["SECRET_JUDGE_FINDING"],
+    findings: [{ n: 1, text: "SECRET_STRUCTURED_FINDING", weight: "later", rounds: [1], open: true }],
+    left: { findings: [1], files: ["secret.ts"] },
+    laterQuest: 99,
     wants: { tier: "party", model: "claude/opus", models: [{ model: "claude/opus" }] },
     round: 2,
     at: Date.now(),
@@ -331,9 +334,13 @@ try {
     && guestStuck.behind === undefined
     && guestStuck.wants === undefined
     && guestStuck.found === undefined
+    && guestStuck.findings === undefined
+    && guestStuck.left === undefined
+    && guestStuck.laterQuest === undefined
     && !JSON.stringify(sees2).includes("SECRET_STUCK_REASON")
     && !JSON.stringify(sees2).includes("SECRET_STUCK_GOAL")
-    && !JSON.stringify(sees2).includes("SECRET_JUDGE_FINDING"),
+    && !JSON.stringify(sees2).includes("SECRET_JUDGE_FINDING")
+    && !JSON.stringify(sees2).includes("SECRET_STRUCTURED_FINDING"),
     `Guest socket leaked quest reason or private fields: ${JSON.stringify(guestStuck)}`,
   )
 
