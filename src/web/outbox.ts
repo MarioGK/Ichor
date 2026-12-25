@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react"
 import type { Kind } from "../kinds.ts"
 import { hide } from "../secret.ts"
 
-export type Target = { project?: string; room?: string }
+export type Target = { project?: string }
 export type StoredFile = { id: string; name: string; type: string; size: number; kind?: Kind; odd?: string; macros?: boolean }
 
 export const VALID_KINDS: ReadonlySet<Kind> = new Set<Kind>([
@@ -96,8 +96,7 @@ function parse(raw: string | null): OutboxItem[] {
       if (!o.target || typeof o.target !== "object" || Array.isArray(o.target)) continue
       const t = o.target as Record<string, unknown>
       const project = typeof t.project === "string" && t.project ? t.project : undefined
-      const room = typeof t.room === "string" && t.room ? t.room : undefined
-      if (!project && !room) continue
+      if (!project) continue
       if (o.media !== undefined && (!Array.isArray(o.media) || o.media.some(m => typeof m !== "string"))) continue
       const media = Array.isArray(o.media) && o.media.length ? o.media as string[] : undefined
       const files = Array.isArray(o.files)
@@ -109,7 +108,7 @@ function parse(raw: string | null): OutboxItem[] {
         id: o.id,
         person: o.person,
         chat: o.chat,
-        target: { ...(project ? { project } : {}), ...(room ? { room } : {}) },
+        target: { project },
         text: o.text,
         ...(media ? { media } : {}),
         ...(files?.length ? { files } : {}),
@@ -203,7 +202,6 @@ function drain() {
   const ok = sendRaw({
     order: "say",
     id: next.id,
-    ...(next.target.room ? { room: next.target.room } : {}),
     ...(next.target.project ? { project: next.target.project } : {}),
     text: next.text,
     ...(next.media?.length ? { media: next.media } : {}),
@@ -283,7 +281,7 @@ export function enqueue(input: { person?: string; chat: string; target: (text: s
   const hid = clean !== input.text
   const at = Date.now()
   const rawTarget = input.target(clean)
-  const target: Target = { ...(rawTarget.project ? { project: rawTarget.project } : {}), ...(rawTarget.room ? { room: rawTarget.room } : {}) }
+  const target: Target = { ...(rawTarget.project ? { project: rawTarget.project } : {}) }
   const files = input.files.map(parseStoredFile).filter((f): f is StoredFile => f !== undefined)
   const media = files.length ? files.map(f => f.id) : undefined
   const parsedRe = parseDraftReply(input.re)

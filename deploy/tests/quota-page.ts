@@ -131,7 +131,7 @@ const baseProps = {
       mock.module(${JSON.stringify(join(ROOT, "src/web/live.ts"))}, () => ({
         useLive: () => ({
           server: [], project: [], message: [], quest: [], task: [], leader: [], tavern: [], user: [],
-          room: [{ id: "r1", name: "Guest Room", owner: "owner", members: ["g1"], gods: [], at: 1 }],
+          room: [],
           media: [], routine: [], habit: [], settings: [],
           state: "open", seen: true, wrong: "", note: "", speech: false, here: {}, update: false,
           first: {}, version: "test", hellos: 1,

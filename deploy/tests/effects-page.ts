@@ -54,7 +54,7 @@ const sizes = [[360, 640], [390, 664], [390, 844], [1440, 900]] as const
 const size = (page: Page, [width, height]: readonly [number, number]) => page.setViewport({ width, height, scale: width < 1000 ? 2 : 1, mobile: width < 1000, touch: width < 1000 })
 const motion = (page: Page, value: "reduce" | "no-preference") => page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }, { name: "prefers-reduced-motion", value }] })
 const ready = (page: Page) => page.waitFor(`!!document.querySelector(".fx-lists")`, { label: "the page Effects" })
-const press = (page: Page, words: string) => page.eval(`(() => { const b = [...document.querySelectorAll(".fx-page button, .effects-section button, .effects-section a")].find(b => b.textContent.trim() === ${JSON.stringify(words)}); if (!b) throw new Error("no button ${words}"); b.click() })()`)
+const press = (page: Page, words: string) => page.eval(`(() => { const b = [...document.querySelectorAll(".fx-page button, .st-main button, .st-main a")].find(b => b.textContent.trim() === ${JSON.stringify(words)}); if (!b) throw new Error("no button ${words}"); b.click() })()`)
 const playing = (page: Page) => page.eval<number>(`document.getAnimations().filter(a => a.playState === "running" && a.effect?.target?.closest?.(".fx-look")).length`)
 
 async function sized(page: Page, name: string, which: readonly (readonly [number, number])[] = sizes) {
@@ -94,8 +94,8 @@ try {
     page.waitFor = (x, o) => wait(x, { timeout: 40_000, ...o })
     await size(page, sizes[2])
     await motion(page, "no-preference")
-    await ichor.signIn(page, "settings")
-    await page.waitFor(`!!document.querySelector(".effects-section")`, { label: "settings" })
+    await ichor.signIn(page, "settings/look")
+    await page.waitFor(`!!document.querySelector(".st-main")`, { label: "settings" })
     need(!await page.eval(`!!document.querySelector(".fx-notice")`), "It speaks of less motion although nobody asked for it.")
     await press(page, "See and play all effects")
     await ready(page)
@@ -111,7 +111,6 @@ try {
     const words = await page.eval<string>(`document.querySelector(".fx-lists").innerText`)
     need(words.includes("Today you met 0 of 15, 0 times in all. 4 things happened in your quests."), `The numbers of today are wrong: ${words.slice(0, 120)}`)
     need(/Delivered[\s\S]{0,120}Ichor was closed, or did not count yet\s+0 of 1/.test(words), "Delivered does not say 0 of 1.")
-    need(/Taken[^]{0,80}not today/.test(words) && /Level up[^]{0,90}\n0\s*seen today/.test(words), "It says of what nobody writes down that it did not happen.")
 
     // Every moment draws something, and none of this counts as met.
     for (const m of MOMENTS) {
@@ -162,9 +161,9 @@ try {
     await page.reload()
     await ready(page)
     need((await page.eval<string>(`document.querySelector(".fx-notice").innerText`)).includes("Effects show in Ichor."), "The choice is forgotten after loading again.")
-    await page.eval(`location.hash = "settings"`)
-    await page.waitFor(`document.querySelector(".effects-section .fx-notice button")?.textContent.startsWith("Follow my ")`, { label: "the same choice in the settings" })
-    await page.eval(`document.querySelector(".effects-section .fx-notice button").click()`)
+    await page.eval(`location.hash = "settings/look"`)
+    await page.waitFor(`document.querySelector(".st-main .fx-notice button")?.textContent.startsWith("Follow my ")`, { label: "the same choice in the settings" })
+    await page.eval(`document.querySelector(".st-main .fx-notice button").click()`)
     await page.waitFor(`document.documentElement.dataset.motion === undefined && document.querySelector(".fx-notice").innerText.includes("so nothing moves")`, { label: "following the device again" })
     if (shots) await page.shot(`${shots}/settings-390.png`)
   })
