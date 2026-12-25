@@ -19,7 +19,7 @@ When Ichor itself is down, it cannot repair itself. Then, and only then, edit th
 
 ## 2. Watch until it is delivered
 
-`ichor watch Q` prints every change. Run it in the background when it takes long. It ends with 0 when the quest is delivered and with 3 when it waits for somebody:
+`ichor watch Q` prints every change in plain words (add `--details` to include raw reasons). Run it in the background when it takes long. It ends with 0 when the quest is delivered and with 3 when it waits for somebody:
 
 | State | What to do |
 |---|---|

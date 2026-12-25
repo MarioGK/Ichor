@@ -103,6 +103,8 @@ try {
   const store = await import("../src/store.ts")
   const god = await import("../src/god.ts")
   const push = await import("../src/push.ts")
+  const status = await import("../src/status.ts")
+  const madeUp = await import("./made-up.ts")
 
   // 1. Endpoint allowlist / denylist
   const allowed = [
@@ -276,10 +278,18 @@ try {
   // 5a. Workspace quest (owner only, never guest) -> asking, then replaced by push? before 2s!
   const q2 = store.save("quest", { id: "q2", n: 2, project: oldProject.id, title: "Secret engine", goal: "SECRET_GOAL", state: "planning", round: 1, at: Date.now() })
   store.save("quest", { ...q2, state: "asking", plan: { summary: "Plan A", tests: [], risks: [], assumed: [] } })
-  store.save("quest", { ...q2, state: "push?", plan: { summary: "Plan A", tests: [], risks: [], assumed: [] } })
+  const q2Push = store.save("quest", { ...q2, state: "push?", plan: { summary: "Plan A", tests: [], risks: [], assumed: [] } })
   await push.flushOnce(Date.now() + 5_000, mockSend)
+  const q2Say = status.say(q2Push, [], { ask: true, live: false })
   need(sent.length === 2 && sent.every(s => s.endpoint === epOwner1 || s.endpoint === epOwner2), "Workspace quest should go only to owner devices, once each after replacement.")
-  need(sent[0]!.payload.title === "Quest 2 is ready, waits for your push" && sent[0]!.payload.tag === "quest-q2" && sent[0]!.payload.url === `/#w/${oldProject.id}/board/q2` && sent[0]!.payload.badge === 2, `Wrong push? payload: ${JSON.stringify(sent[0])}`)
+  need(
+    sent[0]!.payload.title === "Quest 2: Secret engine"
+    && sent[0]!.payload.body === `${q2Say.now} ${q2Say.you}`
+    && sent[0]!.payload.tag === "quest-q2"
+    && sent[0]!.payload.url === `/#w/${oldProject.id}/board/q2`
+    && sent[0]!.payload.badge === 2,
+    `Wrong push? payload: ${JSON.stringify(sent[0])}`,
+  )
   sent.length = 0
 
   // 5b. State no longer holds (asking -> working) or choice turned off before send -> dropped!
@@ -297,23 +307,51 @@ try {
   push.setPrefs(meOwnerTs, epOwner2, { asks: true })
   sent.length = 0
 
-  // 5c. Room quest stuck -> Ann turns on stuck, MUST NOT see `why` or `goal`, gets badge 0 and /#r/... URL; Owner sees `why` and /#w/... URL.
+  // 5c. Room quest stuck -> Ann turns on stuck, MUST NOT see `why`, `goal`, cause, plan detail or server, gets badge 0 and /#r/... URL; Owner sees say() sentence and /#w/... URL.
   push.setPrefs(meAnn, epAnn, { stuck: true })
   const q3 = store.save("quest", { id: "q3", n: 3, project: oldProject.id, room: room.id, title: "Room widget", goal: "TOP_SECRET_GOAL", state: "working", round: 1, at: Date.now() })
-  store.save("quest", { ...q3, state: "stuck", why: "TOP_SECRET_WHY" })
+  const q3Stuck = store.save("quest", {
+    ...q3,
+    state: "stuck",
+    why: "TOP_SECRET_WHY",
+    plan: { summary: "TOP_SECRET_PLAN_DETAIL", tests: [], risks: [], assumed: [] },
+    events: [{ at: Date.now(), what: "stuck", cause: "plans", server: "gamma", why: "TOP_SECRET_WHY" }],
+  })
   await push.flushOnce(Date.now() + 5_000, mockSend)
   const annStuck = sent.find(s => s.endpoint === epAnn)
   const ownerStuck = sent.find(s => s.endpoint === epOwner1)
+  const q3OwnerSay = status.say(q3Stuck, [], { ask: true, live: false })
+  const q3GuestSay = status.say(q3Stuck, [], { guest: true, ask: true, live: false })
   need(annStuck && ownerStuck && !sent.some(s => s.endpoint === epAnnLee), "Wrong recipients for room stuck quest.")
-  need(!annStuck!.payload.body.includes("TOP_SECRET_WHY") && !annStuck!.payload.body.includes("TOP_SECRET_GOAL"), `Guest saw private fields: ${JSON.stringify(annStuck)}`)
+  need(annStuck!.payload.title === "Quest 3: Room widget" && annStuck!.payload.body === `${q3GuestSay.now} ${q3GuestSay.you}`, `Guest stuck payload wrong: ${JSON.stringify(annStuck)}`)
+  need(
+    !annStuck!.payload.body.includes("TOP_SECRET_WHY")
+    && !annStuck!.payload.body.includes("TOP_SECRET_GOAL")
+    && !annStuck!.payload.body.includes("TOP_SECRET_PLAN_DETAIL")
+    && !annStuck!.payload.body.includes("gamma")
+    && !annStuck!.payload.body.includes("Two plans"),
+    `Guest saw private fields or reason: ${JSON.stringify(annStuck)}`,
+  )
   need(annStuck!.payload.url === `/#r/${room.id}/board/q3` && annStuck!.payload.badge === 0, "Guest URL or badge wrong.")
-  need(ownerStuck!.payload.body.includes("TOP_SECRET_WHY") && ownerStuck!.payload.url === `/#w/${oldProject.id}/board/q3` && ownerStuck!.payload.badge === 3, "Owner stuck payload wrong.")
+  need(
+    ownerStuck!.payload.title === "Quest 3: Room widget"
+    && ownerStuck!.payload.body === `${q3OwnerSay.now} ${q3OwnerSay.you}`
+    && !ownerStuck!.payload.body.includes("TOP_SECRET_WHY")
+    && ownerStuck!.payload.url === `/#w/${oldProject.id}/board/q3`
+    && ownerStuck!.payload.badge === 3,
+    `Owner stuck payload wrong: ${JSON.stringify(ownerStuck)}`,
+  )
   sent.length = 0
 
-  // 5c. Room quest delivered -> owner and guests (default on) receive it
-  store.save("quest", { ...q3, state: "delivered", why: undefined, plan: { summary: "Shipped cleanly", tests: [], risks: [], assumed: [] } })
+  // 5c. Room quest delivered -> owner and guests (default on) receive title + say().now + what was built
+  const q3Deliv = store.save("quest", { ...q3, state: "delivered", why: undefined, built: "Built the room widget.", plan: { summary: "Shipped cleanly", tests: [], risks: [], assumed: [] } })
+  const q3DelivSay = status.say(q3Deliv, [], { ask: true, live: false })
   await push.flushOnce(Date.now() + 5_000, mockSend)
-  need(sent.length === 4 && sent.every(s => s.payload.title === "Quest 3 is delivered" && s.urgency === "normal"), `Delivered push wrong: ${JSON.stringify(sent)}`)
+  need(
+    sent.length === 4
+    && sent.every(s => s.payload.title === "Quest 3: Room widget" && s.payload.body === `${q3DelivSay.now} Built the room widget.` && s.urgency === "normal"),
+    `Delivered push wrong: ${JSON.stringify(sent)}`,
+  )
   sent.length = 0
 
   // 5d. God asks via god.apply: explicit asks=true, explicit asks=false, missing asks with ?, and god-to-god never asks
@@ -450,6 +488,80 @@ try {
   need(count === 20, `Expected max 20 devices, got ${count}`)
   need(!auth.db.query("SELECT 1 FROM push_devices WHERE id = ?").get(auth.sha(epAnnLee)), "Oldest device was not evicted.")
 
+  // 11. Every quest of deploy/made-up.ts that makes a notification carries the exact sentence of say(),
+  //     and guest notifications never carry a reason, plan detail or server name.
+  store.save("project", madeUp.project)
+  const madeUpRoom = store.save("room", {
+    id: "r-madeup",
+    name: "Lantern Hall",
+    owner: "owner-ts",
+    members: ["owner-ts", "u-annlee"],
+    gods: [madeUp.project.id],
+    at: Date.now(),
+  })
+  for (const t of madeUp.tasks) store.save("task", t)
+  for (const q of madeUp.quests) store.save("quest", { ...q, room: madeUpRoom.id })
+
+  const guestStuckBodies = new Set<string>()
+  let checkedNotify = 0
+  for (const q of madeUp.quests) {
+    const qTasks = madeUp.tasks.filter(t => t.quest === q.id)
+    const kind =
+      q.state === "asking" || q.state === "push?" ? "waits" as const
+        : q.state === "stuck" ? "stuck" as const
+          : q.state === "delivered" ? "delivered" as const
+            : undefined
+    if (!kind) {
+      need(!push.buildPayload(meOwnerKey, "waits", { ref: "quest", id: q.id, state: q.state }), `Non-notifying quest ${q.id} built a waits payload.`)
+      need(!push.buildPayload(meOwnerKey, "stuck", { ref: "quest", id: q.id, state: q.state }), `Non-notifying quest ${q.id} built a stuck payload.`)
+      continue
+    }
+    checkedNotify++
+    const ownerBuilt = push.buildPayload(meOwnerKey, kind, { ref: "quest", id: q.id, state: q.state })
+    const guestBuilt = push.buildPayload(meAnnLee, kind, { ref: "quest", id: q.id, state: q.state })
+    need(ownerBuilt && guestBuilt, `Missing push payload for made-up quest ${q.id}`)
+    const ownerExpected = status.say(q, qTasks, {
+      ask: madeUp.project.push === "ask",
+      live: !!madeUp.project.live,
+      title: madeUp.titleOf,
+    })
+    const guestExpected = status.say(q, [], {
+      guest: true,
+      ask: madeUp.project.push === "ask",
+      live: !!madeUp.project.live,
+    })
+    const expectedTitle = `Quest ${q.n}: ${q.title}`.replace(/\s+/g, " ").trim().slice(0, 120)
+    need(ownerBuilt!.payload.title === expectedTitle, `Made-up owner title mismatch for ${q.id}: ${ownerBuilt!.payload.title}`)
+    need(guestBuilt!.payload.title === expectedTitle, `Made-up guest title mismatch for ${q.id}: ${guestBuilt!.payload.title}`)
+    need(ownerBuilt!.payload.body.includes(ownerExpected.now), `Made-up owner body missing say().now for ${q.id}: ${ownerBuilt!.payload.body}`)
+    need(guestBuilt!.payload.body.includes(guestExpected.now), `Made-up guest body missing guest say().now for ${q.id}: ${guestBuilt!.payload.body}`)
+    if (kind === "delivered") {
+      need(ownerBuilt!.urgency === "normal" && guestBuilt!.urgency === "normal", `Delivered urgency wrong for ${q.id}`)
+      if (q.built) {
+        need(ownerBuilt!.payload.body.includes(q.built), `Delivered owner body missing q.built for ${q.id}: ${ownerBuilt!.payload.body}`)
+        need(guestBuilt!.payload.body.includes(q.built), `Delivered guest body missing q.built for ${q.id}: ${guestBuilt!.payload.body}`)
+      }
+    } else {
+      need(ownerBuilt!.urgency === "high" && guestBuilt!.urgency === "high", `Urgency wrong for ${q.id}`)
+      need(ownerBuilt!.payload.body.includes(ownerExpected.you), `Made-up owner body missing say().you for ${q.id}: ${ownerBuilt!.payload.body}`)
+      need(guestBuilt!.payload.body.includes(guestExpected.you), `Made-up guest body missing guest say().you for ${q.id}: ${guestBuilt!.payload.body}`)
+    }
+    need(ownerBuilt!.payload.body.length <= 300 && guestBuilt!.payload.body.length <= 300, `Body length exceeded 300 for ${q.id}`)
+    if (q.why && q.why.length >= 16) {
+      need(!ownerBuilt!.payload.body.includes(q.why), `Owner notification leaked raw why for ${q.id}`)
+      need(!guestBuilt!.payload.body.includes(q.why), `Guest notification leaked raw why for ${q.id}`)
+    }
+    if (q.plan?.summary) {
+      need(!guestBuilt!.payload.body.includes(q.plan.summary), `Guest notification leaked plan detail for ${q.id}`)
+    }
+    for (const srv of ["north", "south", "west"]) {
+      need(!guestBuilt!.payload.body.toLowerCase().includes(srv), `Guest notification leaked server ${srv} for ${q.id}`)
+    }
+    if (q.state === "stuck") guestStuckBodies.add(guestBuilt!.payload.body)
+  }
+  need(checkedNotify >= 20, `Expected at least 20 notifying made-up quests, checked ${checkedNotify}`)
+  need(guestStuckBodies.size === 1, `Guest stuck notifications must not vary by stuck reason: ${JSON.stringify([...guestStuckBodies])}`)
+
   push.stop()
 
   // =================================================================================================
@@ -574,7 +686,13 @@ try {
   // Queued notification delivers after restart, and q-old2 is NOT re-announced!
   const afterRestart = await waitFor("Queued push did not survive restart.", () => received.shift())
   const restartMsg = JSON.parse(await decryptAes128Gcm(afterRestart.body, browser))
-  need(restartMsg.title === "Quest 12 waits for your Go" && restartMsg.tag === "quest-q1" && restartMsg.badge === 2, `Wrong post-restart push: ${JSON.stringify(restartMsg)}`)
+  need(
+    restartMsg.title === "Quest 12: Restart quest"
+    && restartMsg.body === "The plan is ready for your review. Read the plan and press Go."
+    && restartMsg.tag === "quest-q1"
+    && restartMsg.badge === 2,
+    `Wrong post-restart push: ${JSON.stringify(restartMsg)}`,
+  )
   await Bun.sleep(1_200)
   need(received.length === 0, `Pre-existing quest was wrongly announced on restart: ${received.length}`)
 

@@ -5,6 +5,8 @@ import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { hide, looksSecret } from "../src/secret.ts"
+import { say } from "../src/status.ts"
+import type { Quest } from "../src/types.ts"
 
 const home = mkdtempSync("/tmp/ichor-smoke-"), port = 20_000 + Math.floor(Math.random() * 20_000), url = `http://127.0.0.1:${port}`
 const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what) }
@@ -285,8 +287,27 @@ try {
     "other-room": { server: "delta", thread: "t-other", link: "https://t3.invalid/other", model: "claude/opus", started: 300 },
   }
   db.run("UPDATE docs SET json = ? WHERE kind = 'project' AND id = ?", [JSON.stringify(pDoc), project.id])
-  db.run("INSERT INTO docs VALUES ('quest', 'q-smoke-1', ?)", [JSON.stringify({ id: "q-smoke-1", n: 1, project: project.id, title: "Smoke", goal: "Test", state: "planning", round: 1, at: Date.now() })])
-  db.run("INSERT INTO docs VALUES ('quest', 'q-room-1', ?)", [JSON.stringify({ id: "q-room-1", n: 2, project: project.id, room: room.id, title: "Room quest", goal: "Goes on when room is archived", state: "asking", round: 1, at: Date.now() })])
+  const smokeQuest1: Quest = { id: "q-smoke-1", n: 1, project: project.id, title: "Smoke", goal: "Test", state: "planning", round: 1, at: Date.now() }
+  const smokeRoomQuest: Quest = { id: "q-room-1", n: 2, project: project.id, room: room.id, title: "Room quest", goal: "Goes on when room is archived", state: "asking", round: 1, at: Date.now() }
+  const smokeRoomStuck: Quest = {
+    id: "q-room-stuck",
+    n: 3,
+    project: project.id,
+    room: room.id,
+    title: "Stuck room quest",
+    goal: "SECRET_STUCK_GOAL",
+    state: "stuck",
+    why: "SECRET_STUCK_REASON",
+    behind: [1],
+    found: ["SECRET_JUDGE_FINDING"],
+    wants: { tier: "party", model: "claude/opus", models: [{ model: "claude/opus" }] },
+    round: 2,
+    at: Date.now(),
+    events: [{ at: Date.now(), what: "stuck", cause: "plans", server: "gamma", why: "SECRET_STUCK_REASON" }],
+  }
+  db.run("INSERT INTO docs VALUES ('quest', 'q-smoke-1', ?)", [JSON.stringify(smokeQuest1)])
+  db.run("INSERT INTO docs VALUES ('quest', 'q-room-1', ?)", [JSON.stringify(smokeRoomQuest)])
+  db.run("INSERT INTO docs VALUES ('quest', 'q-room-stuck', ?)", [JSON.stringify(smokeRoomStuck)])
   db.run("INSERT INTO docs VALUES ('leader', 'l-smoke-1', ?)", [JSON.stringify({ id: "l-smoke-1", project: project.id, name: "Ada", field: "Testing", avatar: 1, xp: 0, level: 1, delivered: 0, memory: [], skills: [], at: Date.now() })])
   db.close()
 
@@ -301,10 +322,34 @@ try {
   need(guestProj.halls && Object.keys(guestProj.halls).length === 1 && guestProj.halls[room.id], "Guest did not see own room's hall only.")
   need(JSON.stringify(guestProj.halls[room.id]) === JSON.stringify({ started: 200, ended: 250 }), `Guest hall leaked extra fields: ${JSON.stringify(guestProj.halls[room.id])}`)
   need(!JSON.stringify(sees2).includes("t-owner") && !JSON.stringify(sees2).includes("t-room") && !JSON.stringify(sees2).includes("t-other"), "Guest saw private run details.")
+  // Guest socket must hold no reason (`why`, `events`, `behind`, `wants`, `found`, `goal`) on room quests.
+  const guestStuck = sees2.docs.quest.find((q: any) => q.id === "q-room-stuck")
+  need(guestStuck && guestStuck.state === "stuck", "Guest did not see room stuck quest.")
+  need(
+    guestStuck.why === undefined
+    && guestStuck.events === undefined
+    && guestStuck.behind === undefined
+    && guestStuck.wants === undefined
+    && guestStuck.found === undefined
+    && !JSON.stringify(sees2).includes("SECRET_STUCK_REASON")
+    && !JSON.stringify(sees2).includes("SECRET_STUCK_GOAL")
+    && !JSON.stringify(sees2).includes("SECRET_JUDGE_FINDING"),
+    `Guest socket leaked quest reason or private fields: ${JSON.stringify(guestStuck)}`,
+  )
+
+  // /api/state and /api/quest carry fresh `say` matching src/status.ts and never store it in ichor.db.
+  const apiState2 = await (await fetch(`${url}/api/state`, { headers: bearer })).json() as { quests: (Quest & { say?: ReturnType<typeof say> })[] }
+  const stateStuck = apiState2.quests.find(q => q.id === "q-room-stuck")
+  const expectedStuckSay = say(smokeRoomStuck, [], { ask: true, live: false })
+  need(stateStuck?.say?.now === expectedStuckSay.now && stateStuck?.say?.next === expectedStuckSay.next && stateStuck?.say?.you === expectedStuckSay.you && stateStuck?.say?.needs === true && stateStuck?.say?.group === "you", `Bad /api/state say: ${JSON.stringify(stateStuck?.say)}`)
+  const apiQuestStuck = await (await fetch(`${url}/api/quest/q-room-stuck`, { headers: bearer })).json() as Quest & { say?: ReturnType<typeof say> }
+  need(apiQuestStuck.say?.now === expectedStuckSay.now && apiQuestStuck.say?.next === expectedStuckSay.next && apiQuestStuck.say?.you === expectedStuckSay.you, `Bad /api/quest say: ${JSON.stringify(apiQuestStuck.say)}`)
+  need(!storedBytes().includes('"say":{'), "say must never be stored in ichor.db.")
 
   const questSecret = "sk_live_SmokeQuestSecret1234567"
-  const qRes = await (await fetch(`${url}/api/quest/q-smoke-1`, { method: "POST", headers: bearer, body: JSON.stringify({ what: "say", text: `Add note with ${questSecret} here` }) })).json() as { words?: string[] }
+  const qRes = await (await fetch(`${url}/api/quest/q-smoke-1`, { method: "POST", headers: bearer, body: JSON.stringify({ what: "say", text: `Add note with ${questSecret} here` }) })).json() as { words?: string[]; say?: ReturnType<typeof say> }
   need(qRes.words?.includes("Add note with (hidden) here") && !JSON.stringify(qRes).includes(questSecret), "Quest add() did not hide key.")
+  need(qRes.say?.now === say(smokeQuest1, [], { ask: true, live: false }).now, `POST /api/quest missing say: ${JSON.stringify(qRes.say)}`)
   need(!storedBytes().includes(questSecret), "Quest secret leaked into ichor.db.")
 
   // Upload a file to the room so we can check guest media access across room archive/restore.
@@ -370,6 +415,17 @@ try {
   const backSayId = "aaaaaaaaaaaaaaaaaaaa0098"
   owner2.order("say", { id: backSayId, project: project.id, text: "Back again." })
   await owner2.until("Say after bringing workspace back did not confirm.", m => m.got === backSayId)
+
+  const cliLive = Bun.spawnSync([process.execPath, "deploy/ichor.ts", "state"], { cwd: `${import.meta.dir}/..`, env: { PATH: process.env.PATH!, HOME: home, ICHOR_URL: url, ICHOR_KEY: key } })
+  const cliLiveOut = cliLive.stdout.toString()
+  need(
+    cliLive.exitCode === 0
+    && cliLiveOut.includes("  Q3 stuck: Stuck room quest")
+    && !cliLiveOut.includes("SECRET_STUCK_REASON")
+    && cliLiveOut.includes(`    Now: ${expectedStuckSay.now}`)
+    && cliLiveOut.indexOf("Q3 stuck:") < cliLiveOut.indexOf("Q1 planning:"),
+    `Unexpected active CLI state output:\n${cliLiveOut}`,
+  )
 
   // Archive and bring back a room: guest loses room, messages and room quests at once, invite stops working,
   // owner gets plain refusal on say, quests that were under way in the room still go on, and guest gets everything back on restore.

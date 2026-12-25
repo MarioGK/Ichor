@@ -1,0 +1,289 @@
+/**
+ * Checks that `ichor state`, `ichor watch`, the API (/api/state, /api/quest) and Web Push notifications
+ * all speak the exact same plain sentences from src/status.ts for every quest in deploy/made-up.ts.
+ * Also proves importing deploy/ichor.ts runs nothing, older-server fallback works, --details exposes
+ * raw reasons, exit codes stay unchanged, and guests never receive raw reasons.
+ */
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { join } from "node:path"
+import { formatState, formatWatch, HELP, questLine, statusOf, waits, type Full, type QuestWithSay, type State } from "../ichor.ts"
+import { byKey, leaders, project, quests, tasks, titleOf } from "../made-up.ts"
+import { say, taskSay, type Status } from "../../src/status.ts"
+import type { Quest } from "../../src/types.ts"
+
+function need(ok: unknown, what: string): asserts ok {
+  if (!ok) throw new Error(what)
+}
+
+function eq<T>(actual: T, expected: T, what: string) {
+  if (actual !== expected) throw new Error(`${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`)
+}
+
+const GROUP_RANK = { you: 0, run: 1, wait: 2, done: 3 } as const
+
+// 1. Importing deploy/ichor.ts ran nothing and exposed the pure formatting functions & unchanged stop list.
+eq(waits.join(","), "asking,push?,stuck,paused,delivered,stopped", "ichor watch stop states unchanged")
+need(HELP.includes("--details"), "CLI help must name --details")
+
+const expectedById = new Map<string, Status>()
+const expectedGuestById = new Map<string, Status>()
+const tasksByQuest = new Map<string, typeof tasks>()
+for (const t of tasks) {
+  const list = tasksByQuest.get(t.quest)
+  if (list) list.push(t)
+  else tasksByQuest.set(t.quest, [t])
+}
+for (const q of quests) {
+  const qTasks = (tasksByQuest.get(q.id) ?? []).slice().sort((a, b) => a.n - b.n)
+  expectedById.set(q.id, say(q, qTasks, { ask: project.push === "ask", live: !!project.live, title: titleOf }))
+  expectedGuestById.set(q.id, say(q, [], { guest: true, ask: project.push === "ask", live: !!project.live }))
+}
+
+// 2. Pure formatState() without a server: order (you -> run -> wait), exact header start without (why),
+//    indented Now/Next/You sentences, and older-server fallback when `say` is absent.
+{
+  const stateWithSay: State = {
+    version: "abcdef1234567890",
+    projects: [project],
+    quests: quests.map(q => ({ ...q, say: expectedById.get(q.id)! })),
+    servers: [{ id: "north", ssh: null, on: true, working: 2 }],
+  }
+  const out = formatState(stateWithSay)
+  const lines = out.split("\n")
+  need(lines[0] === "Ichor abcdef123", `Bad state header: ${lines[0]}`)
+
+  let lastRank = -1
+  let openCount = 0
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^  Q(\d+) ([^:]+): (.+)$/.exec(lines[i]!)
+    if (!m) continue
+    openCount++
+    const n = Number(m[1])
+    const q = quests.find(x => x.n === n)
+    need(q, `Unknown quest line in formatState: ${lines[i]}`)
+    need(q.state !== "delivered" && q.state !== "stopped", `Closed quest ${q.id} appeared in formatState`)
+    eq(lines[i], `  ${questLine(q)}`, `Quest header must begin Q${q.n} ${q.state}: title without (why)`)
+    const exp = expectedById.get(q.id)!
+    eq(lines[i + 1], `    Now: ${exp.now}`, `${q.id} formatState Now`)
+    eq(lines[i + 2], `    Next: ${exp.next}`, `${q.id} formatState Next`)
+    eq(lines[i + 3], `    You: ${exp.you}`, `${q.id} formatState You`)
+    if (q.why && q.why.length >= 16) {
+      need(!lines[i]!.includes(q.why), `${q.id} leaked raw why into header`)
+      need(!lines[i + 1]!.includes(q.why), `${q.id} leaked raw why into Now`)
+    }
+    const rank = GROUP_RANK[exp.group]
+    need(rank >= lastRank, `Quest ${q.id} (group ${exp.group}) appeared out of order after rank ${lastRank}`)
+    lastRank = rank
+  }
+  const expectedOpen = quests.filter(q => q.state !== "delivered" && q.state !== "stopped").length
+  eq(openCount, expectedOpen, "formatState printed every open made-up quest")
+
+  // Older server returns no `say`: formatState still computes plain sentences locally.
+  const olderState: State = {
+    version: "abcdef1234567890",
+    projects: [project],
+    quests: quests.map(q => ({ ...q })),
+    servers: [],
+  }
+  const olderOut = formatState(olderState)
+  for (const q of quests.filter(x => x.state !== "delivered" && x.state !== "stopped")) {
+    const fallback = statusOf(q, [], project, quests)
+    need(olderOut.includes(`  ${questLine(q)}\n    Now: ${fallback.now}\n    Next: ${fallback.next}\n    You: ${fallback.you}`), `Older-server fallback failed for ${q.id}`)
+    if (q.why && q.why.length >= 16) need(!olderOut.includes(`(${q.why})`), `Older-server fallback put raw why in brackets for ${q.id}`)
+  }
+}
+
+// 3. Pure formatWatch() without a server: same sentences, one-line tasks via taskSay, stable across time,
+//    --details adds raw quest & task why, and older-server fallback works.
+{
+  for (const q of quests) {
+    const qTasks = (tasksByQuest.get(q.id) ?? []).slice().sort((a, b) => a.n - b.n)
+    const exp = expectedById.get(q.id)!
+    const full: Full = { ...q, tasks: qTasks, say: exp }
+    const plain = formatWatch(full)
+    const plainAgain = formatWatch(full)
+    eq(plain, plainAgain, `${q.id} formatWatch must be deterministic (no running time)`)
+    const expectedPrefix = [questLine(q), `  Now: ${exp.now}`, `  Next: ${exp.next}`, `  You: ${exp.you}`].join("\n")
+    need(plain.startsWith(expectedPrefix), `${q.id} formatWatch prefix mismatch:\n${plain}`)
+    for (const t of qTasks) {
+      const ts = taskSay(t, q, qTasks)
+      const expectedLine = `  T${t.n} ${t.state}: ${ts.title}${ts.again ? ` — ${ts.again}` : ""}`
+      need(plain.includes(expectedLine), `${q.id} T${t.n} formatWatch line mismatch.\nWanted: ${expectedLine}\nGot:\n${plain}`)
+    }
+    if (q.why && q.why.length >= 16) need(!plain.includes(q.why), `${q.id} plain formatWatch leaked raw quest why`)
+
+    const detailed = formatWatch(full, { details: true })
+    if (q.why) need(detailed.includes(`  Why: ${q.why}`), `${q.id} --details missing raw quest why`)
+
+    // Older server fallback without `say` on Full.
+    const olderWatch = formatWatch({ ...q, tasks: qTasks })
+    const localExp = say(q, qTasks)
+    need(olderWatch.includes(`  Now: ${localExp.now}`), `${q.id} formatWatch older-server fallback failed`)
+  }
+
+  // Specific check: retried task in working_tasks shows plain reason without --details and raw event why with --details.
+  const qWork = byKey.working_tasks!
+  const wTasks = (tasksByQuest.get(qWork.id) ?? []).slice().sort((a, b) => a.n - b.n)
+  const wFull: Full = { ...qWork, tasks: wTasks, say: expectedById.get(qWork.id)! }
+  const wPlain = formatWatch(wFull)
+  const wDetails = formatWatch(wFull, { details: true })
+  need(wPlain.includes("Another quest changed the same file, so it is being joined again."), `working_tasks plain watch missing plain retry reason:\n${wPlain}`)
+  need(!wPlain.includes("Your branch does not merge with origin/main."), `working_tasks plain watch leaked raw retry reason:\n${wPlain}`)
+  need(wDetails.includes("Your branch does not merge with origin/main."), `working_tasks --details watch missing raw retry reason:\n${wDetails}`)
+
+  // Also check explicit task.why with and without --details.
+  const tWithWhy = { ...wTasks[3]!, why: "RAW_TASK_FAILURE_REASON" }
+  const wCustom: Full = { ...qWork, tasks: [...wTasks.slice(0, 3), tWithWhy, wTasks[4]!], say: expectedById.get(qWork.id)! }
+  need(!formatWatch(wCustom).includes("RAW_TASK_FAILURE_REASON"), "Plain watch leaked t.why")
+  need(formatWatch(wCustom, { details: true }).includes("RAW_TASK_FAILURE_REASON"), "--details watch missing t.why")
+}
+
+// 4. Live local server + real CLI + Push notifications: same sentence for `now` across all three for every made-up quest.
+{
+  const tmp = mkdtempSync("/tmp/ichor-same-words-")
+  const port = 22_000 + Math.floor(Math.random() * 18_000)
+  const url = `http://127.0.0.1:${port}`
+  const cwd = join(import.meta.dir, "../..")
+  const env = {
+    PATH: process.env.PATH!,
+    HOME: tmp,
+    ICHOR_HOME: tmp,
+    ICHOR_PORT: `${port}`,
+    ICHOR_HOST: "127.0.0.1",
+    ICHOR_ORIGIN: url,
+    ICHOR_OWNER: "owner@example.com",
+    ICHOR_EMPTY: "1",
+  }
+
+  // Seed all made-up data (plus a room so guest notifications are checked on the exact same quests).
+  const seed = Bun.spawnSync([process.execPath, "-e", `
+    import { openStore, save } from "./src/store.ts"
+    import { leaders, project, quests, tasks } from "./deploy/made-up.ts"
+    await openStore()
+    save("project", project)
+    save("user", { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: Date.now() })
+    save("user", { id: "u-guest", name: "Guest", email: "guest@example.com", role: "guest", at: Date.now() })
+    save("room", { id: "r-lantern", name: "Lantern Hall", owner: "owner", members: ["owner", "u-guest"], gods: [project.id], at: Date.now() })
+    for (const l of leaders) save("leader", l)
+    for (const t of tasks) save("task", t)
+    for (const q of quests) save("quest", { ...q, room: "r-lantern" })
+  `], { cwd, env, stdout: "pipe", stderr: "pipe" })
+  need(seed.exitCode === 0, `Seeding made-up store failed: ${new TextDecoder().decode(seed.stderr)}`)
+
+  const app = Bun.spawn([process.execPath, "src/main.ts"], { cwd, env, stdout: "pipe", stderr: "pipe" })
+  try {
+    for (let i = 0; ; i++) {
+      if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break
+      need(i < 200 && app.exitCode === null, "Local Ichor did not start for same-words check.")
+      await Bun.sleep(25)
+    }
+    const key = readFileSync(`${tmp}/key`, "utf8").trim()
+    const headers = { authorization: `Bearer ${key}` }
+
+    const apiState = await (await fetch(`${url}/api/state`, { headers })).json() as State
+    eq(apiState.quests.length, quests.length, "/api/state returned all made-up quests")
+    const apiStateById = new Map<string, QuestWithSay>(apiState.quests.map(q => [q.id, q]))
+
+    // Real `ichor state` CLI output.
+    const cliEnv = { PATH: process.env.PATH!, HOME: tmp, ICHOR_URL: url, ICHOR_KEY: key }
+    const cliState = Bun.spawnSync([process.execPath, "deploy/ichor.ts", "state"], { cwd, env: cliEnv, stdout: "pipe", stderr: "pipe" })
+    need(cliState.exitCode === 0, `ichor state failed: ${new TextDecoder().decode(cliState.stderr)}`)
+    const cliStateOut = new TextDecoder().decode(cliState.stdout)
+
+    // Real `ichor watch` exit codes, --details, `ichor quest`, and `ichor help`.
+    const watchDeliv = Bun.spawnSync([process.execPath, "deploy/ichor.ts", "watch", "Q6"], { cwd, env: cliEnv, stdout: "pipe", stderr: "pipe" })
+    eq(watchDeliv.exitCode, 0, "ichor watch on delivered quest must exit 0")
+    const watchDelivOut = new TextDecoder().decode(watchDeliv.stdout)
+    need(watchDelivOut.includes(expectedById.get(byKey.delivered!.id)!.now) && watchDelivOut.includes("Commit "), `Unexpected watch delivered output:\n${watchDelivOut}`)
+
+    const qStuck = byKey.stuck_plans!
+    const watchStuck = Bun.spawnSync([process.execPath, "deploy/ichor.ts", "watch", `Q${qStuck.n}`], { cwd, env: cliEnv, stdout: "pipe", stderr: "pipe" })
+    eq(watchStuck.exitCode, 3, "ichor watch on stuck quest must exit 3")
+    const watchStuckOut = new TextDecoder().decode(watchStuck.stdout)
+    need(watchStuckOut.includes(expectedById.get(qStuck.id)!.now) && !watchStuckOut.includes("First plan: Task 1 failed."), `Plain watch stuck output wrong:\n${watchStuckOut}`)
+
+    const watchDetails = Bun.spawnSync([process.execPath, "deploy/ichor.ts", "watch", `Q${qStuck.n}`, "--details"], { cwd, env: cliEnv, stdout: "pipe", stderr: "pipe" })
+    eq(watchDetails.exitCode, 3, "ichor watch --details on stuck quest must exit 3")
+    const watchDetailsOut = new TextDecoder().decode(watchDetails.stdout)
+    need(watchDetailsOut.includes(expectedById.get(qStuck.id)!.now) && watchDetailsOut.includes("First plan: Task 1 failed."), `--details watch missing raw why:\n${watchDetailsOut}`)
+
+    const cliQuest = Bun.spawnSync([process.execPath, "deploy/ichor.ts", "quest", `Q${qStuck.n}`], { cwd, env: cliEnv, stdout: "pipe", stderr: "pipe" })
+    eq(cliQuest.exitCode, 0, "ichor quest failed")
+    const cliQuestJson = JSON.parse(new TextDecoder().decode(cliQuest.stdout)) as Full
+    eq(cliQuestJson.why, qStuck.why, "ichor quest must keep raw why")
+    eq(cliQuestJson.say?.now, expectedById.get(qStuck.id)!.now, "ichor quest JSON must include say")
+
+    const cliHelp = Bun.spawnSync([process.execPath, "deploy/ichor.ts", "help"], { cwd, env: cliEnv, stdout: "pipe", stderr: "pipe" })
+    eq(cliHelp.exitCode, 0, "ichor help failed")
+    need(new TextDecoder().decode(cliHelp.stdout).includes("--details"), "ichor help must mention --details")
+
+    // Build Web Push payloads for every made-up quest in a child process reading the exact same seeded DB.
+    const pushScript = Bun.spawnSync([process.execPath, "-e", `
+      import { openStore } from "./src/store.ts"
+      import { buildPayload } from "./src/push.ts"
+      import { quests } from "./deploy/made-up.ts"
+      await openStore()
+      const owner = { id: "owner", owner: true, session: "s-owner" }
+      const guest = { id: "u-guest", owner: false, session: "s-guest" }
+      const out = {}
+      for (const q of quests) {
+        const kind = q.state === "asking" || q.state === "push?" ? "waits"
+          : q.state === "stuck" ? "stuck"
+          : q.state === "delivered" ? "delivered"
+          : undefined
+        if (!kind) continue
+        out[q.id] = {
+          owner: buildPayload(owner, kind, { ref: "quest", id: q.id, state: q.state })?.payload,
+          guest: buildPayload(guest, kind, { ref: "quest", id: q.id, state: q.state })?.payload,
+        }
+      }
+      console.log(JSON.stringify(out))
+    `], { cwd, env, stdout: "pipe", stderr: "pipe" })
+    need(pushScript.exitCode === 0, `Push payload check failed: ${new TextDecoder().decode(pushScript.stderr)}`)
+    const pushById = JSON.parse(new TextDecoder().decode(pushScript.stdout)) as Record<string, { owner?: { title: string; body: string }; guest?: { title: string; body: string } }>
+
+    // Cross-check EVERY made-up quest across /api/state, /api/quest, `ichor state` CLI, and Web Push notification.
+    for (const q of quests) {
+      const expected = expectedById.get(q.id)!
+      const fromState = apiStateById.get(q.id)
+      need(fromState?.say, `/api/state missing say for ${q.id}`)
+      eq(fromState!.say!.now, expected.now, `/api/state say.now mismatch for ${q.id}`)
+      eq(fromState!.say!.next, expected.next, `/api/state say.next mismatch for ${q.id}`)
+      eq(fromState!.say!.you, expected.you, `/api/state say.you mismatch for ${q.id}`)
+      eq(fromState!.say!.needs, expected.needs, `/api/state say.needs mismatch for ${q.id}`)
+      eq(fromState!.say!.group, expected.group, `/api/state say.group mismatch for ${q.id}`)
+
+      const fromQuest = await (await fetch(`${url}/api/quest/${q.id}`, { headers })).json() as Full
+      need(fromQuest.say, `/api/quest/${q.id} missing say`)
+      eq(fromQuest.say!.now, fromState!.say!.now, `/api/quest vs /api/state say.now mismatch for ${q.id}`)
+      eq(fromQuest.say!.next, fromState!.say!.next, `/api/quest vs /api/state say.next mismatch for ${q.id}`)
+      eq(fromQuest.say!.you, fromState!.say!.you, `/api/quest vs /api/state say.you mismatch for ${q.id}`)
+
+      if (q.state !== "delivered" && q.state !== "stopped") {
+        const block = `  ${questLine(q)}\n    Now: ${expected.now}\n    Next: ${expected.next}\n    You: ${expected.you}`
+        need(cliStateOut.includes(block), `ichor state CLI missing exact same words for ${q.id}.\nWanted:\n${block}`)
+      }
+
+      const pushed = pushById[q.id]
+      if (q.state === "asking" || q.state === "push?" || q.state === "stuck" || q.state === "delivered") {
+        need(pushed?.owner && pushed?.guest, `Missing push payload for notifying quest ${q.id}`)
+        need(pushed!.owner!.body.includes(expected.now), `Owner notification missing exact same say.now for ${q.id}: ${pushed!.owner!.body}`)
+        const expectedGuest = expectedGuestById.get(q.id)!
+        need(pushed!.guest!.body.includes(expectedGuest.now), `Guest notification missing guest say.now for ${q.id}: ${pushed!.guest!.body}`)
+        if (q.why && q.why.length >= 16) {
+          need(!pushed!.guest!.body.includes(q.why), `Guest notification leaked raw why for ${q.id}`)
+        }
+      }
+    }
+
+    // Verify `say` is never persisted to ichor.db.
+    const stored = [readFileSync(`${tmp}/ichor.db`, "utf8"), ...["-wal", "-shm"].map(s => existsSync(`${tmp}/ichor.db${s}`) ? readFileSync(`${tmp}/ichor.db${s}`, "utf8") : "")].join("\n")
+    need(!stored.includes('"say":{'), "say must never be stored in ichor.db")
+  } finally {
+    app.kill()
+    await app.exited
+    rmSync(tmp, { recursive: true, force: true })
+  }
+}
+
+console.log(`All same-words checks passed across all ${quests.length} made-up quests (ichor state, ichor watch, /api/state, /api/quest, push notifications, --details, fallback, guest privacy).`)
