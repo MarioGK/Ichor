@@ -1,6 +1,7 @@
 /** Model selectors for the God's chat head, rooms, quest page overrides, and limit choices. */
 import { useMemo } from "react"
 import { label, splitModel } from "../model-words.ts"
+import { can, isOwner } from "../rights.ts"
 import type { Project, Quest, Room, Tier } from "../types.ts"
 import { notice, order, useLive } from "./live.ts"
 import { ModelPick, useModels, type CatalogModel, type ModelsHook } from "./models.tsx"
@@ -155,7 +156,7 @@ export function QuestModels({
   defaultOpen,
 }: QuestModelsProps) {
   const live = useLive()
-  const isOwner = owner !== undefined ? owner : (live.me?.role !== "guest")
+  const isOwner = owner !== undefined ? owner : (!live.me || live.me.role === "owner")
   if (!isOwner || locked || over(q)) return null
   return <QuestModelsInner
     q={q}
@@ -263,9 +264,11 @@ export function LimitModels({
   defaultOpen,
 }: LimitModelsProps) {
   const live = useLive()
-  if (live.me?.role === "guest" || !q.wants || over(q)) return null
+  const owner = isOwner(live.me)
+  if (live.me?.role === "guest" || !q.wants || over(q) || (!owner && !can(q, "model"))) return null
   return <LimitModelsInner
     q={q}
+    owner={owner}
     wants={q.wants}
     hasMain={hasMain}
     catalog={catalog}
@@ -277,6 +280,7 @@ export function LimitModels({
 
 function LimitModelsInner({
   q,
+  owner,
   wants,
   hasMain,
   catalog,
@@ -285,6 +289,7 @@ function LimitModelsInner({
   defaultOpen,
 }: {
   q: Quest
+  owner: boolean
   wants: NonNullable<Quest["wants"]>
   hasMain: boolean
   catalog?: ModelsHook
@@ -332,8 +337,10 @@ function LimitModelsInner({
       })
     }
 
-    return { ...cat, models }
-  }, [cat, wants.models])
+    // A member chooses among what the owner has allowed.
+    const may = new Set(wants.models.map(w => splitModel(w.model).key))
+    return { ...cat, models: owner ? models : models.filter(m => may.has(m.key)) }
+  }, [cat, wants.models, owner])
 
   const first = useMemo(() => wants.models.map(m => m.model), [wants.models])
 
@@ -349,7 +356,8 @@ function LimitModelsInner({
       onPick={model => {
         if (!model) return
         if (onChoose) onChoose(model)
-        else order("quest.model", { id: q.id, tier: wants.tier, model })
+        else if (owner) order("quest.model", { id: q.id, tier: wants.tier, model })
+        else order("quest", { id: q.id, what: "model", text: wants.models.find(w => splitModel(w.model).key === splitModel(model).key)?.model ?? model })
       }}
       label="Other models"
       placeholder="Other models"

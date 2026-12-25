@@ -5,7 +5,8 @@ import { changes, example, missing, sets, type SetId } from "../model-sets.ts"
 import { isThere, label, splitModel } from "../model-words.ts"
 import { hide } from "../secret.ts"
 import type { Project, Tier } from "../types.ts"
-import { order } from "./live.ts"
+import { isOwner } from "../rights.ts"
+import { order, useLive } from "./live.ts"
 import { joinWords, ModelPick, useModels, type ModelsHook } from "./models.tsx"
 import { Field, Icon } from "./ui.tsx"
 
@@ -46,6 +47,8 @@ export function ModelSettings({
   save?: (patch: Partial<Project>) => boolean
 }) {
   const fetched = useModels()
+  // The words about models speak for the owner, so only the owner writes them.
+  const owner = isOwner(useLive().me)
   const cat = catalog ?? fetched
   const [previewId, setPreviewId] = useState<SetId | undefined>()
   const [confirmReplace, setConfirmReplace] = useState(false)
@@ -322,7 +325,7 @@ export function ModelSettings({
       </div>
     })}
 
-    <div className="ms-routing">
+    {owner && <div className="ms-routing">
       <label>
         Which model for what, in your own words
         <Field
@@ -387,12 +390,12 @@ export function ModelSettings({
           </button>
         </div>
       </div>}
-    </div>
+    </div>}
 
     <label>
       When a model has reached its limit
       <select value={p.fallback ?? "ask"} onChange={e => send({ fallback: e.target.value as Project["fallback"] })}>
-        <option value="ask">Ask me</option>
+        <option value="ask">{owner ? "Ask me" : "Ask the owner"}</option>
         <option value="auto">Go on with another model</option>
       </select>
     </label>

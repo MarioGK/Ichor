@@ -21,6 +21,7 @@ import {
   useState,
 } from "react"
 import { LimitModels, QuestModels } from "../model-places.tsx"
+import { can } from "../../rights.ts"
 import { badge, eventReason, lookOnly, partialNote, say, steps, taskSay, usual, usualWords, type QuestStep, type Status, type Usual } from "../../status.ts"
 import type { Happened, Leader, LeftOver as LeftOverItem, Media, Project, Quest, Role, Room, Run, Server, Task, User } from "../../types.ts"
 import { PlanProofs, ProofList } from "../proof.tsx"
@@ -1267,14 +1268,14 @@ function QuestOrders({
 
   const youIds = new Set((youMoves ?? []).map(m => m.id))
   const mainAction = status.act?.what
-  const showAnyway = isBehind(q) && mainAction !== "anyway"
-  const showResume = q.state === "paused" && mainAction !== "resume"
-  const showAgain = (q.state === "stuck" && mainAction !== "again" && !youIds.has("again")) || q.state === "stopped"
+  const showAnyway = can(q, "anyway") && isBehind(q) && mainAction !== "anyway"
+  const showResume = can(q, "resume") && q.state === "paused" && mainAction !== "resume"
+  const showAgain = can(q, "again") && ((q.state === "stuck" && mainAction !== "again" && !youIds.has("again")) || q.state === "stopped")
   const showChanges = (q.state === "asking" || q.state === "push?" || q.state === "stuck") && !youIds.has("change")
   const showAdds = busy(q) || q.state === "posted" || q.state === "paused"
-  const showPause = ["posted", "planning", "working", "judging"].includes(q.state) && !youIds.has("pause")
-  const showStop = q.state !== "stopped" && q.state !== "delivered" && !youIds.has("stop")
-  const showModels = !!(q.wants && !over(q))
+  const showPause = can(q, "pause") && ["posted", "planning", "working", "judging"].includes(q.state) && !youIds.has("pause")
+  const showStop = can(q, "stop") && q.state !== "stopped" && q.state !== "delivered" && !youIds.has("stop")
+  const showModels = can(q, "model") && !!(q.wants && !over(q))
 
   const showQuickAct = !status.needs && !!status.act && (q.state === "paused" || isBehind(q))
 
@@ -1829,7 +1830,7 @@ export function QuestPageView({
         <span className="gq-fold-left">
           <Glyph name="down" size={14} className="gq-fold-chev" />
           <span className="gq-fold-title">Plan</span>
-          {q.state === "asking" && <Tag tone="you" shape="bolt">Review</Tag>}
+          {q.state === "asking" && canAct && status.needs && <Tag tone="you" shape="bolt">Review</Tag>}
         </span>
         {q.plan.hard !== undefined && <Hardness value={q.plan.hard} />}
       </summary>
@@ -1884,7 +1885,7 @@ export function QuestPageView({
       {q.goal && <div className="gq-goal"><FoldText text={q.wish ?? q.goal} limit={320} /></div>}
       {!!q.words?.length && (
         <div className="gq-sub">
-          <h3>Your words</h3>
+          <h3>{q.may && !can(q, "go") ? "The words" : "Your words"}</h3>
           <FoldWords words={q.words} />
         </div>
       )}

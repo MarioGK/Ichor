@@ -33,7 +33,7 @@ export type ModelsHook = {
   loading: boolean
   refreshing: boolean
   error: string
-  refresh: () => Promise<void>
+  refresh?: () => Promise<void>
 }
 
 type StoreState = {
@@ -256,24 +256,23 @@ export function mergeModels(
   return { models, servers: list.servers ?? [], at: list.at ?? 0 }
 }
 
-/** Shared owner-only model list with live stars and limits. A guest never fetches. */
+/** Shared model list with live stars and limits. A guest never fetches; only the owner reads the servers again or sets stars. */
 export function useModels(): ModelsHook {
   const snap = useSyncExternalStore(subscribeStore, () => store, () => INITIAL_STORE)
   const live = useLive()
-  const owner = live.seen && !!live.me && live.me.role !== "guest" && live.state !== "locked" && live.state !== "noroom"
+  const sees = live.seen && !!live.me && live.me.role !== "guest" && live.state !== "locked" && live.state !== "noroom"
 
   useEffect(() => {
-    ownerNow = owner
-    if (!owner) return
+    ownerNow = sees
+    if (!sees) return
     const reconnected = lastHello > 0 && live.hellos > lastHello
     lastHello = live.hellos
     const stale = snap.fetchedAt === 0 || Date.now() - snap.fetchedAt >= STALE_MS
     if (reconnected || stale) void loadModels()
-  }, [owner, live.hellos, snap.fetchedAt])
+  }, [sees, live.hellos, snap.fetchedAt])
 
   const settings = live.settings.find(s => s.id === "main")
   const merged = useMemo(() => mergeModels(snap.list, settings), [snap.list, settings])
-  const refresh = useCallback(() => owner ? refreshModelsNow() : Promise.resolve(), [owner])
 
   return {
     list: snap.list,
@@ -283,7 +282,7 @@ export function useModels(): ModelsHook {
     loading: snap.loading,
     refreshing: snap.refreshing,
     error: snap.error,
-    refresh,
+    refresh: live.me?.role === "owner" ? refreshModelsNow : undefined,
   }
 }
 
@@ -979,7 +978,7 @@ export function ModelPick({
                     >
                       History
                     </button>
-                    {can && <button
+                    {can && cat.refresh && <button
                       type="button"
                       className="icon-button mp-star"
                       aria-pressed={m.star}
@@ -1105,10 +1104,10 @@ export function ModelPick({
       <small className="mp-read-at">
         {cat.refreshing ? "Reading the list…" : cat.at > 0 ? `Last read ${short(cat.at)}` : "Not read yet"}
       </small>
-      <button type="button" className="quiet mp-refresh" disabled={cat.refreshing} onClick={() => void cat.refresh()}>
+      {cat.refresh && <button type="button" className="quiet mp-refresh" disabled={cat.refreshing} onClick={() => void cat.refresh?.()}>
         <RefreshIcon size={14} />
         Read the list again
-      </button>
+      </button>}
     </footer>
   </div>
 

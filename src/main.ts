@@ -6,7 +6,7 @@ import { allow } from "./allow.ts"
 import * as add from "./add.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { care, careNow, undo } from "./care.ts"
-import { modelList, refreshModels, setStar, watchCatalog } from "./catalog.ts"
+import { refreshModels, setStar, watchCatalog } from "./catalog.ts"
 import { defaults, elastic, go, stopAll } from "./elastic.ts"
 import { TYPES } from "./rent-sizes.ts"
 import { godModelChanged, startFresh, wish } from "./god.ts"
@@ -18,9 +18,10 @@ import * as homeFolder from "./home.ts"
 import { speak } from "./leaders.ts"
 import { AVATARS } from "./level.ts"
 import { chooseLogo, logos, LogoTooBig, serveLogo, uploadOwn } from "./logo.ts"
-import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
+import { MOST, read, serve, speech, TooBig, transcribe, upload } from "./media.ts"
 import { MODEL_KEY_RE } from "./model-list.ts"
 import { BALANCED } from "./model-sets.ts"
+import { modelsFor } from "./model-view.ts"
 import { servePdfjs } from "./pdfjs.ts"
 import * as push from "./push.ts"
 import * as quota from "./quota.ts"
@@ -28,7 +29,7 @@ import { hearQuota, quotas } from "./quota-live.ts"
 import { act, archiveProject, engine, setQuestModel } from "./quests.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
 import { lookKey } from "./reply.ts"
-import { isMember, roleOf, seen } from "./member.ts"
+import { inside, isMember, roleOf, seen } from "./member.ts"
 import type { OrderName } from "./rights.ts"
 import * as rooms from "./rooms.ts"
 import { search } from "./search.ts"
@@ -213,7 +214,12 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
       rooms.say(me, { id: mid, room: id(x.room), project: opt(x.project, id), text: words, media, re })
       return mid ? { got: mid } : undefined
     }
-    if (!me.owner) no("Write in one of your rooms.")
+    if (!me.owner) {
+      // Until each God has one chat for all, a member talks to it in their room.
+      const own = isMember(me) && seen(me).gods.has(id(x.project)) ? rooms.roomsOf(me.id).find(r => r.gods.length === 1 && r.gods[0] === x.project) : undefined
+      rooms.say(me, { id: mid, room: own?.id ?? no("Write in one of your rooms."), text: words, media, re })
+      return mid ? { got: mid } : undefined
+    }
     const p = workspace(x.project)
     if (mid && get("message", mid)) return { got: mid }
     if (media.some(m => !get("media", m))) no("That file is not there.")
@@ -336,8 +342,8 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
       if (room.archived) return
       key = lookKey({ room: room.id })
     } else {
-      if (!me.owner) no("Only the owner can do that.")
       const p = workspace(x.project)
+      if (!me.owner && !seen(me).gods.has(p.id)) no("There is no such workspace.")
       if (p.archived) return
       key = lookKey({ project: p.id })
     }
@@ -637,6 +643,11 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     const me = session(r)
     if (!me) return wrong(401, "Sign in first.")
     const m = rooms.mayRead(me, rest)
+    if (m && !me.owner && !m.room && !m.type.startsWith("image/")) {
+      const file = m.type === "text/plain" ? await read(m.id) : undefined
+      if (!file) return missing()
+      return new Response(inside(me, new TextDecoder().decode(file.bytes)), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", ...(url.searchParams.get("download") === "1" && { "content-disposition": "attachment" }) } })
+    }
     return m ? serve(m, r.headers.get("range"), url.searchParams.get("download") === "1") : missing()
   }
   if (first === "media" && rest && more === "view" && extra === undefined && reads) {
@@ -646,7 +657,8 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     const m = rooms.mayRead(me, rest)
     if (!m) return missing()
     s.timeout(r, 30)
-    return Response.json(await viewMedia(m), { headers: { "cache-control": "no-store" } })
+    const seenFile = await viewMedia(m)
+    return Response.json(me.owner || m.room ? seenFile : inside(me, seenFile), { headers: { "cache-control": "no-store" } })
   }
   if (first === "logo" && rest && more === undefined && r.method === "POST") {
     if (!ours(r)) return wrong(403, "Wrong origin.")
@@ -668,8 +680,8 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     if (r.headers.has("origin") && !ours(r)) return wrong(403, "Wrong origin.")
     const me = session(r)
     if (!me) return wrong(401, "Sign in first.")
-    if (!me.owner) return wrong(403, "Only the owner can do that.")
-    return Response.json(modelList())
+    const models = modelsFor(me)
+    return models ? Response.json(models) : wrong(403, "Only the owner can do that.")
   }
   if (path === "/models/refresh" && r.method === "POST") {
     if (!ours(r)) return wrong(403, "Wrong origin.")
