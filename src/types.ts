@@ -349,6 +349,8 @@ export type Quest = {
   behind?: number[]
   /** Numbers in `behind` that are stuck. */
   behindStuck?: number[]
+  /** Numbers of quests that must be on main before this one is planned. */
+  after?: number[]
   anyway?: boolean
   pushed?: number
   /** What was tried before the new plan. */
@@ -430,6 +432,7 @@ export type Task = {
   run?: Run
   check?: Run
   checked?: string
+  notes?: string[]
   tries: number
   tried?: string[]
   commit?: string
