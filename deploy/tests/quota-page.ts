@@ -114,7 +114,7 @@ const baseProps = {
   const ownerHtml = renderToStaticMarkup(createElement(Rail, { route: { at: "home", id: "", view: "", quest: "" } }))
   const iServers = ownerHtml.indexOf(">Servers<")
   const iQuota = ownerHtml.indexOf(">Quota</button>")
-  const iSettings = ownerHtml.indexOf(">Settings</button>")
+  const iSettings = ownerHtml.indexOf(">Settings<")
   need(iServers > 0, "Owner Rail missing Servers entry.")
   need(iQuota > iServers, "Owner Rail Quota entry must appear after Servers.")
   need(iSettings > iQuota, "Owner Rail Quota entry must appear before Settings.")
@@ -139,6 +139,8 @@ const baseProps = {
         }),
         order: () => false,
         holds: new Set(),
+        useAllTasks: () => [],
+        clearNotice: () => {}, clearWrong: () => {},
         useProjectLogoId: () => undefined,
         useRole: () => "guest",
       }));

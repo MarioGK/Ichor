@@ -300,7 +300,10 @@ for (const q of quests) {
   need(html.includes("jf-victory-hero") && html.includes('data-live="true"'), "victory: must render lit VictoryHero")
   need(html.includes("The Angel passed it"), "victory: must show The Angel passed it (bows, not broken)")
   need(html.includes("Try it") && html.includes("lantern.example.invalid"), "victory: missing Try it with live host")
-  need(html.includes("jf-proof-ok"), "victory: passed proof must carry green check mark")
+  // Green is for what Ichor ran itself: the Angel's words alone are never green.
+  need(!html.includes("jf-proof-ok"), "victory: nothing proven by Ichor, so no green check mark")
+  const provenHtml = renderPage({ ...victoryQuest, proofs: byKey.proof_all!.proofs, asked: byKey.proof_all!.asked }, { tasks: victoryTasks })
+  need(provenHtml.includes("jf-proof-ok"), "victory: passed proof must carry green check mark")
   need(html.includes("Parts, plan &amp; history"), "victory: everything else must be folded")
   need(html.includes("Make a quest of it"), "victory: open later finding must show Make a quest of it")
 
