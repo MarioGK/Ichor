@@ -1,11 +1,10 @@
 /** The frame of the page: which workspace or room is open, and what shows when there is nothing to show yet. */
-import { useEffect, type ReactNode } from "react"
+import { useEffect, useState, type ComponentType, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 import type { Project, Room } from "../types.ts"
 import { AtlasHost } from "./atlas/host.tsx"
 import { escapeTarget, resolveView } from "./atlas/route.ts"
 import { markChatSeen } from "./atlas/seen.ts"
-import { WaitingVoiceBanner } from "./dictation.tsx"
 import { Feast } from "./effects.tsx"
 import { Gate, NoRooms, NotFound, Notices, Share, Welcome } from "./game/gate.tsx"
 import { ToastStack } from "./game/kit.tsx"
@@ -157,12 +156,23 @@ function App() {
     {showBoard && <aside aria-label="Quest board"><Board project={project} room={room} view={route.view} quest={route.quest} /></aside>}
     <PhoneBar route={route} view={view} project={project} room={room} />
     <Notices live={live} />
-    <WaitingVoiceBanner route={route} project={project} room={room} view={view} />
+    <WaitingVoice route={route} project={project} room={room} view={view} speech={!!live.speech} />
     <Share live={live} />
     <SearchPanel project={project} room={room} />
     <Feast />
     <ToastStack />
   </div>
+}
+
+function WaitingVoice({ speech, ...props }: { route: Route; project?: Project; room?: Room; view: string; speech: boolean }) {
+  const [Banner, setBanner] = useState<ComponentType<{ route: Route; project?: Project; room?: Room; view: string }>>()
+  useEffect(() => {
+    if (!speech || Banner) return
+    let here = true
+    void import("./dictation.tsx").then(m => { if (here) setBanner(() => m.WaitingVoiceBanner) }).catch(() => {})
+    return () => { here = false }
+  }, [speech, Banner])
+  return Banner ? <Banner {...props} /> : null
 }
 
 function HistoryRoute({ project }: { project: Project }) {

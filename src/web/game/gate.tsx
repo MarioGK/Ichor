@@ -4,9 +4,9 @@
  */
 import { useEffect, useRef, useState } from "react"
 import type { Project } from "../../types.ts"
-import { fill, type Target } from "../composer.tsx"
 import { feel } from "../effects/feel.ts"
 import { clearNotice, clearWrong, holds, order, type State } from "../live.ts"
+import type { Target } from "../outbox.ts"
 import { useTheme } from "../plate.ts"
 import { go, mark, short, Tile } from "../ui.tsx"
 import { SvgArt } from "./art.tsx"
@@ -528,6 +528,7 @@ export function Share({ live }: { live: State }) {
     feel("send")
     const chat = c.kind === "r" ? `r:${c.id}` : c.id
     const target: Target = c.kind === "r" ? { room: c.id, project: c.gods.find(id => !live.project.find(p => p.id === id)?.archived) ?? c.gods[0] } : { project: c.id }
+    const { fill } = await import("../composer.tsx")
     fill(chat, target, { text: pending.text, files: pending.files.map(f => f.file) })
     go(`${c.kind}/${c.id}`)
     await caches.delete(SHARE_CACHE).catch(() => {})
