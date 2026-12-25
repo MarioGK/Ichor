@@ -6,6 +6,7 @@
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
+import { freePort } from "../side.ts"
 import { formatState, formatWatch, HELP, questLine, statusOf, waits, type Full, type QuestWithSay, type State } from "../ichor.ts"
 import { byKey, leaders, project, quests, tasks, titleOf } from "../made-up.ts"
 import { say, taskSay, type Status } from "../../src/status.ts"
@@ -165,7 +166,7 @@ for (const q of quests) {
 // 4. Live local server + real CLI + Push notifications: same sentence for `now` across all three for every made-up quest.
 {
   const tmp = mkdtempSync("/tmp/ichor-same-words-")
-  const port = 22_000 + Math.floor(Math.random() * 18_000)
+  const port = freePort()
   const url = `http://127.0.0.1:${port}`
   const cwd = join(import.meta.dir, "../..")
   const env = {
