@@ -8,6 +8,7 @@ import { AVATARS } from "../src/level.ts"
 import { hide, looksSecret } from "../src/secret.ts"
 import { say } from "../src/status.ts"
 import type { Quest } from "../src/types.ts"
+import { started, within } from "./pace.ts"
 import { freePort } from "./side.ts"
 
 const home = mkdtempSync("/tmp/ichor-smoke-"), port = freePort(), url = `http://127.0.0.1:${port}`
@@ -64,11 +65,17 @@ for (const plain of plainCases) {
   need(!looksSecret(plain), `Ordinary text looked like a secret: ${plain}`)
 }
 
-for (const sample of ["a-".repeat(10_000), "a.".repeat(10_000), "password=a".repeat(2_000), "-----BEGIN A ".repeat(1_540)]) {
-  const t0 = performance.now()
-  hide(sample)
-  const ms = performance.now() - t0
-  need(ms < 50, `hide() took ${ms.toFixed(1)} ms on 20,000 characters.`)
+for (const [label, sample] of [
+  ["dashes", "a-".repeat(10_000)],
+  ["dots", "a.".repeat(10_000)],
+  ["password=", "password=a".repeat(2_000)],
+  ["PEM header", "-----BEGIN A ".repeat(1_540)],
+] as const) {
+  await within(`hide() on 20,000 characters (${label})`, 50, () => {
+    const t0 = performance.now()
+    hide(sample)
+    return performance.now() - t0
+  })
 }
 
 // --- Live server ---
@@ -94,9 +101,7 @@ const spawnApp = () => Bun.spawn([process.execPath, "src/main.ts"], {
   env: { PATH: process.env.PATH!, HOME: home, ICHOR_HOME: home, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ICHOR_ORIGIN: url, ICHOR_OWNER: "owner@example.com", ICHOR_EMPTY: "1", TS_URL: terrascale, TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }) },
 })
 let app = spawnApp()
-async function waitReady() {
-  for (let i = 0; ; i++) { if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break; need(i < 600 && app.exitCode === null, "Ichor did not start."); await Bun.sleep(20) }
-}
+const waitReady = () => started(`${url}/health`, app.exited)
 
 /** A page's live connection. `until` waits for something that it was told. */
 function live(cookie: string) {

@@ -10,6 +10,7 @@
  * - rooms.older with `to`: reaches older message > 300 back without gap, caps at 5,000, enforces guest/archived rules
  */
 import { mkdtempSync, rmSync } from "node:fs"
+import { within } from "../pace.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -445,20 +446,21 @@ try {
   const warmHit = search(owner, { project: "p-perf", text: "zebraperf" })
   need(warmHit.length === 2 && warmHit[0]!.id === "qp-250" && warmHit[1]!.id === "mp-12345", `Perf search mismatch: ${JSON.stringify(warmHit)}`)
 
-  // The best of five: a check runs beside many others, and a busy server is no fault of the search. ICHOR_PERF=1 asks for the strict limit.
-  const most = process.env.ICHOR_PERF ? 50 : 250
-  const best = <T>(f: () => T): [T, number] => {
-    let out = f(), ms = Infinity
-    for (let i = 0; i < 5; i++) { const t = performance.now(); out = f(); ms = Math.min(ms, performance.now() - t) }
-    return [out, ms]
-  }
-  const [perfHits, elapsedSingle] = best(() => search(owner, { project: "p-perf", text: "zebraperf acentuacao" }))
-  need(perfHits.length === 1 && perfHits[0]!.id === "mp-12345", "Perf accent search failed.")
-  need(elapsedSingle < most, `Search over 20,000 docs took ${elapsedSingle.toFixed(1)} ms (limit ${most} ms).`)
+  const elapsedSingle = await within("focused search over 20,000 docs", 50, () => {
+    const t0 = performance.now()
+    const perfHits = search(owner, { project: "p-perf", text: "zebraperf acentuacao" })
+    const ms = performance.now() - t0
+    need(perfHits.length === 1 && perfHits[0]!.id === "mp-12345", "Perf accent search failed.")
+    return ms
+  })
 
-  const [broadHits, elapsedBroad] = best(() => search(owner, { project: "p-perf", text: "deployments" }))
-  need(broadHits.length === 40, `Broad search should return 40 hits, got ${broadHits.length}`)
-  need(elapsedBroad < most, `Broad search matching ~20,000 docs took ${elapsedBroad.toFixed(1)} ms (limit ${most} ms).`)
+  const elapsedBroad = await within("broad search over 20,000 docs", 50, () => {
+    const t1 = performance.now()
+    const broadHits = search(owner, { project: "p-perf", text: "deployments" })
+    const ms = performance.now() - t1
+    need(broadHits.length === 40, `Broad search should return 40 hits, got ${broadHits.length}`)
+    return ms
+  })
 
   console.log(`Search checks passed (20k docs: focused ${elapsedSingle.toFixed(1)} ms, broad ${elapsedBroad.toFixed(1)} ms).`)
 } catch (e) {
