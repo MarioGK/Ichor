@@ -358,7 +358,7 @@ export function buildPayload(me: Me, kind: QueueKind, data: QueueData): { payloa
     const titleOf = me.owner
       ? (n: number) => all("quest").find(o => o.project === raw.project && o.n === n)?.title
       : undefined
-    const base = me.owner ? raw : q
+    const base = q
     const forSay = isDelivered && base.state !== "delivered" ? { ...base, state: "delivered" as const } : base
     const s = say(forSay, qTasks, {
       guest: !me.owner,

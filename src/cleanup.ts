@@ -72,7 +72,7 @@ check_wt() {
     return 0
   fi
   if [ -z "$real_root" ] || [ -z "$real_w" ] || [ "\${real_w%/}/" = "$real_root" ] || [ "\${real_w#"$real_root"}" = "$real_w" ]; then
-    printf '@kept %s\\t%s\\n' "outside T3 Code's worktree folder" "$w"
+    printf '@kept %s\\t%s\\n' "outside the worktree folder" "$w"
     return 0
   fi
 

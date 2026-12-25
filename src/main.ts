@@ -1,6 +1,7 @@
 /** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
 import { fileURLToPath } from "node:url"
 import type { Server as Listener } from "bun"
+import { agentsLoop, agentsRoute, startAgents, stopAgents } from "./agents.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { care, careNow, undo } from "./care.ts"
 import { defaults, elastic, go, stopAll } from "./elastic.ts"
@@ -12,7 +13,7 @@ import { speak } from "./leaders.ts"
 import { chooseLogo, logos, LogoTooBig, serveLogo, uploadOwn } from "./logo.ts"
 import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
 import * as push from "./push.ts"
-import { act, archiveProject, engine } from "./quests.ts"
+import { act, archiveProject, engine, sayToAgent } from "./quests.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
 import * as rooms from "./rooms.ts"
 import { search } from "./search.ts"
@@ -176,6 +177,15 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     return { found: { ask, hits: search(me, { project, room, text: q }) } }
   },
   quest(x) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "") },
+  async "agent.say"(x) {
+    const q = quest(x.quest)
+    const thread = match(x.thread, /^[\w.:-]{1,120}$/, "That is no agent.")
+    const words = text(x.text, 20_000).trim()
+    if (!words) no("Say something.")
+    const mid = opt(x.id, id)
+    await sayToAgent(q, thread, words, mid)
+    return mid ? { got: mid } : undefined
+  },
   project: setProject,
   logo(x) {
     const p = workspace(x.project)
@@ -498,6 +508,12 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     const f = rooms.maySeeLogo(me, rest, more)
     return f ? serveLogo(f, r.method === "HEAD") : missing()
   }
+  if (first === "agents") {
+    if (r.method !== "GET") return missing()
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    return agentsRoute(r, url, me)
+  }
   return new Response("Nothing here.", { status: 404 })
 }
 
@@ -577,6 +593,7 @@ async function stop() {
   if (stopping) return
   stopping = true
   push.stop()
+  stopAgents()
   setTimeout(() => process.exit(0), 4_500)
   await settled(4_000)
   server.stop(true)
@@ -588,6 +605,7 @@ process.on("SIGINT", stop)
 await openStore()
 checkOwner()
 await push.start()
+startAgents()
 if (!get("settings", "main")) save("settings", { id: "main", rent: { ...defaults } })
 if (!all("server").length) {
   // Such as "gamma=user@10.0.0.1,delta=user@10.0.0.2". A name without "=" is this machine.
@@ -601,5 +619,5 @@ ready = true
 console.log(`Ichor ${version.slice(0, 9)} listens on ${origin || server.url}`)
 if (!process.env.ICHOR_EMPTY) {
   // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
-  for (const loop of [watchServers, engine, care, elastic, habits, logos]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+  for (const loop of [watchServers, engine, care, elastic, habits, logos, agentsLoop]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
 }

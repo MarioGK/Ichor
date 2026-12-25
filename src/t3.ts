@@ -19,7 +19,7 @@ const known = new Set<string>()
 
 /** T3 Code takes no longer message. */
 const MOST = 120_000
-const fits = (text: string) => { if (text.length > MOST) throw new Error(`The message has ${text.length} characters, and T3 Code takes at most ${MOST}.`) }
+const fits = (text: string) => { if (text.length > MOST) throw new Error(`The message has ${text.length} characters, and an agent takes at most ${MOST}.`) }
 
 /** Errors that are likely gone a moment later. */
 const passing = /took too long|timed? ?out|ssh:|mux_client|kex_exchange|connection (refused|reset|closed)|broken pipe|econn|not running|could not (reach|resolve)|database is locked|temporar|early eof|unable to access|index\.lock/i
@@ -89,11 +89,64 @@ async function titled(s: Server, p: Project, name: string): Promise<Listed[] | u
 
 const GONE = /\bthread\b[^\r\n]*no longer available/i
 
-type Shown = { thread: { status: string; link: string; branch?: string | null; updatedAt: string; runCount?: number; pendingRequestCount?: number }; messages?: { role: string; text: string }[]; error?: unknown }
-async function show(s: Server, thread: string, messages = 0): Promise<Shown | Ran> {
+export type ThreadMessage = {
+  role: string
+  text: string
+  runId?: string
+  createdBy?: string
+  creationSource?: string
+  senderThreadId?: string
+}
+
+export type ThreadShown = {
+  thread: {
+    status: string
+    link: string
+    branch?: string | null
+    worktreePath?: string | null
+    updatedAt: string
+    runCount?: number
+    pendingRequestCount?: number
+    pendingRequests?: unknown[]
+  }
+  messages?: ThreadMessage[]
+  error?: unknown
+}
+
+async function show(s: Server, thread: string, messages = 0): Promise<ThreadShown | Ran> {
   const r = await cli(s, `"$T3" thread show "$ID" --messages "$N" --json`, { ID: thread, N: `${messages}` }, "", 25_000)
-  const d = read(r.out) as Shown | undefined
+  const d = read(r.out) as ThreadShown | undefined
   return d?.thread ? d : r
+}
+
+export type FetchMessagesResult =
+  | { ok: true; data: ThreadShown; reduced: boolean }
+  | { ok: false; gone: boolean; tooBig?: boolean; why: string }
+
+const FETCH_COUNTS = [500, 200, 100, 50, 20, 10, 5, 2, 1]
+
+/**
+ * Fetches messages of a thread with `t3 thread show --messages N --json`.
+ * Because `servers.ts` cuts stdout at 8,000,000 chars, retries with fewer messages when JSON is truncated.
+ */
+export async function fetchMessages(s: Server, thread: string, maxMessages = 500): Promise<FetchMessagesResult> {
+  const counts = FETCH_COUNTS.filter(n => n <= maxMessages)
+  if (!counts.length || counts[0] !== maxMessages) counts.unshift(Math.max(1, maxMessages))
+  let truncated = false
+  for (let i = 0; i < counts.length; i++) {
+    const n = counts[i]!
+    const r = await cli(s, `"$T3" thread show "$ID" --messages "$N" --json`, { ID: thread, N: `${n}` }, "", 30_000)
+    const d = read(r.out) as ThreadShown | undefined
+    if (d?.thread) return { ok: true, data: { ...d, messages: Array.isArray(d.messages) ? d.messages : [] }, reduced: i > 0 }
+    if (GONE.test(said(r))) return { ok: false, gone: true, why: "The agent's messages are gone from its server." }
+    // Cut stdout at 8M characters (or malformed/truncated JSON on exit 0) -> retry with fewer messages.
+    if (r.ok || r.out.length >= 7_500_000) {
+      truncated = true
+      continue
+    }
+    return { ok: false, gone: false, why: short(r) }
+  }
+  return { ok: false, gone: false, tooBig: truncated, why: truncated ? "The agent's messages were too large to read." : "The server did not answer." }
 }
 
 /** The branch of a thread: string when known, null when the thread is gone, undefined when unknown or the server did not say. */
@@ -128,7 +181,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
     // A workspace has one God, and its God stays in one thread.
     if (x.title.startsWith("[GOD] ")) {
       const list = await titled(s, p, x.title)
-      if (!list) throw new Error(`T3 Code on ${s.id} does not list its threads.`)
+      if (!list) throw new Error(`The server ${s.id} does not list its agents.`)
       const old = list[0]
       if (old) {
         const c = await cli(s, `${options}; "$T3" thread configure "$ID" --provider "$PROVIDER" --model "$MODEL" "$@" --json`, { ID: old.threadId, PROVIDER: m.provider, MODEL: m.name, EFFORT: m.effort ?? "" })
@@ -165,7 +218,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
       }
       if (n < 3) await Bun.sleep(n * 5_000)
     }
-    throw new Error(`T3 Code on ${s.id} started nothing: ${why}`)
+    throw new Error(`The server ${s.id} started nothing: ${why}`)
   } finally { free() }
 }
 
@@ -195,7 +248,7 @@ export async function send(r: Run, text: string, s = at(r)) {
     }
     if (n < 3) await Bun.sleep(n * 3_000)
   }
-  throw new Error(`T3 Code on ${r.server} did not take the message: ${why}`)
+  throw new Error(`The server ${r.server} did not take the message: ${why}`)
 }
 
 export type Look = { state: "busy" | "done" | "failed" | "unknown"; text: string; link: string; why?: string }
@@ -204,12 +257,12 @@ export async function look(r: Run): Promise<Look> {
   const d = await show(at(r), r.thread, 1)
   if (!("thread" in d)) {
     const gone = /no longer available/i.test(said(d))
-    return { state: gone ? "failed" : "unknown", text: "", link: r.link, why: gone ? "The thread is gone from T3 Code." : short(d) }
+    return { state: gone ? "failed" : "unknown", text: "", link: r.link, why: gone ? "The agent's messages are gone from its server." : short(d) }
   }
   const { status, link, updatedAt, pendingRequestCount } = d.thread
   const last = d.messages?.at(-1)
   const text = last?.role === "assistant" ? last.text : ""
-  if (pendingRequestCount) return { state: "failed", text, link, why: "The agent waits for an answer to a question. Open the thread to give it." }
+  if (pendingRequestCount) return { state: "failed", text, link, why: "The agent waits for an answer to a question. Open the agent to give it." }
   // Without a question, "waiting" is a turn that waits for its own background work and goes on by itself.
   if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link }
   if (status !== "completed" && status !== "idle") return { state: "failed", text, link, why: d.error ? JSON.stringify(d.error).slice(0, 300) : `The agent ended with "${status}".` }

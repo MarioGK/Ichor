@@ -47,3 +47,114 @@ export function hide(text: string): string {
 }
 
 export const looksSecret = (text: string): boolean => hide(text) !== text
+
+const PIECE = 16_384
+const MAX_PIECE = 65_536
+const BEGIN_KEY = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: [A-Z ]{0,20})?-*/g
+const END_KEY = /-----END [A-Z ]{0,40}PRIVATE KEY(?: [A-Z ]{0,20})?-*/g
+const BORDER_KEY = /(?:(?:pass(?:word|wd|phrase)?|secret|token|api[ _-]?key|access[ _-]?key|_key|credential)s?["'`]?\s{0,20}(?:\bis\b|=|:)?\s{0,20}["'`]?|\bbearer\s{0,20}|-----BEGIN[^\n]{0,60})$/i
+
+const yieldTick = () => new Promise<void>(resolve => setTimeout(resolve, 0))
+
+/** Finds a safe split index >= `pos + 1` near `pos + PIECE` that never cuts a key or private key block in two. */
+function nextCut(text: string, pos: number): { cut: number; unclosedKeyAt?: number } {
+  const len = text.length
+  let target = Math.min(len, pos + PIECE)
+
+  // First check whether [pos, target] opens a PRIVATE KEY block without closing it.
+  BEGIN_KEY.lastIndex = pos
+  let lastBegin = -1
+  for (let m = BEGIN_KEY.exec(text); m && m.index < target; m = BEGIN_KEY.exec(text)) {
+    lastBegin = m.index
+  }
+  if (lastBegin >= 0) {
+    END_KEY.lastIndex = lastBegin
+    const endMatch = END_KEY.exec(text)
+    if (!endMatch) return { cut: lastBegin, unclosedKeyAt: lastBegin }
+    const blockEnd = endMatch.index + endMatch[0].length
+    if (blockEnd > target) {
+      const nl = text.indexOf("\n", blockEnd)
+      return { cut: nl >= 0 && nl - blockEnd < 128 ? nl + 1 : blockEnd }
+    }
+  }
+
+  if (target >= len) return { cut: len }
+
+  // Prefer a newline boundary near target where the preceding tail is not a NAMED/BEARER prefix.
+  const safeAt = (idx: number) => {
+    const tail = text.slice(Math.max(pos, idx - 80), idx)
+    return !BORDER_KEY.test(tail)
+  }
+
+  let cut = -1
+  // Look backwards up to half a piece for a safe newline.
+  for (let i = target; i > pos + (PIECE >> 1); i--) {
+    if (text[i - 1] === "\n" && safeAt(i)) { cut = i; break }
+  }
+  // Otherwise look forwards for a safe newline within MAX_PIECE.
+  if (cut < 0) {
+    const hi = Math.min(len, pos + MAX_PIECE)
+    let nl = text.indexOf("\n", target)
+    while (nl >= 0 && nl < hi) {
+      if (safeAt(nl + 1)) { cut = nl + 1; break }
+      nl = text.indexOf("\n", nl + 1)
+    }
+  }
+  // If a single line is huge, look for a safe whitespace boundary around target.
+  if (cut < 0) {
+    const hi = Math.min(len, pos + MAX_PIECE)
+    for (let i = target; i < hi; i++) {
+      const c = text.charCodeAt(i)
+      if ((c === 32 || c === 9 || c === 13 || c === 10) && safeAt(i + 1)) { cut = i + 1; break }
+    }
+  }
+  if (cut < 0) {
+    // No whitespace for MAX_PIECE characters: advance to the next whitespace or end of string so an unbroken token stays whole.
+    let i = Math.min(len, pos + MAX_PIECE)
+    while (i < len) {
+      const c = text.charCodeAt(i)
+      if (c === 32 || c === 9 || c === 13 || c === 10) { i++; break }
+      i++
+    }
+    cut = i
+  }
+
+  // Re-check if advancing `cut` crossed into a PRIVATE KEY header.
+  if (cut > target) {
+    BEGIN_KEY.lastIndex = target
+    let lateBegin = -1
+    for (let m = BEGIN_KEY.exec(text); m && m.index < cut; m = BEGIN_KEY.exec(text)) lateBegin = m.index
+    if (lateBegin >= 0) {
+      END_KEY.lastIndex = lateBegin
+      const endMatch = END_KEY.exec(text)
+      if (!endMatch) return { cut: lateBegin, unclosedKeyAt: lateBegin }
+      const blockEnd = endMatch.index + endMatch[0].length
+      if (blockEnd > cut) {
+        const nl = text.indexOf("\n", blockEnd)
+        return { cut: nl >= 0 && nl - blockEnd < 128 ? nl + 1 : blockEnd }
+      }
+    }
+  }
+
+  return { cut }
+}
+
+/** Runs `hide()` in pieces and yields between them so long transcripts never block the server or split a key. */
+export async function hideAsync(text: string): Promise<string> {
+  if (text.length <= PIECE) return hide(text)
+  let out = ""
+  let pos = 0
+  while (pos < text.length) {
+    const { cut, unclosedKeyAt } = nextCut(text, pos)
+    if (unclosedKeyAt !== undefined) {
+      if (unclosedKeyAt > pos) out += hide(text.slice(pos, unclosedKeyAt))
+      out += HIDDEN
+      break
+    }
+    const next = Math.max(pos + 1, cut)
+    out += hide(text.slice(pos, next))
+    pos = next
+    if (pos < text.length) await yieldTick()
+  }
+  return out
+}

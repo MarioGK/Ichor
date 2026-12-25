@@ -6,7 +6,7 @@ import { wish } from "./god.ts"
 import { hide } from "./secret.ts"
 import { all, get, listen, newId, save } from "./store.ts"
 import { kinds } from "./schema.ts"
-import type { Change, Docs, Kind, LogoFile, Message, Room } from "./types.ts"
+import type { Change, Docs, Kind, LogoFile, Message, Room, Run } from "./types.ts"
 
 /** The newest messages that a page starts with, for each workspace or room. The rest comes when it is asked for. */
 const PAGE = 300
@@ -30,6 +30,123 @@ export function scope(me: Me): Scope {
   return { me, rooms: new Set(rooms.map(r => r.id)), gods: new Set(rooms.flatMap(r => r.gods)), members: new Set(rooms.flatMap(r => r.members)) }
 }
 
+/** Rewrites legacy engine-written mentions or links of T3 Code in stored documents without touching a person's words. */
+export function scrubEngineText(text: string): string {
+  if (!text || !/t3\s*code|t3\.codes|t3(?:code)?:\/\//i.test(text)) return text
+  return text
+    .replace(/\bT3 Code on ([\w.-]+) started nothing:/gi, "The server $1 started nothing:")
+    .replace(/\bT3 Code on ([\w.-]+) did not take the message:/gi, "The server $1 did not take the message:")
+    .replace(/\bT3 Code on ([\w.-]+) does not list its threads\./gi, "The server $1 does not list its agents.")
+    .replace(/\bThe thread is gone from T3 Code\./gi, "The agent's messages are gone from its server.")
+    .replace(/\boutside T3 Code's worktree folder\b/gi, "outside the worktree folder")
+    .replace(/\band T3 Code takes at most\b/gi, "and an agent takes at most")
+    .replace(/\bOpen the thread in T3 Code\b/gi, "Open the agent")
+    .replace(/\bOpen the thread to give it\./gi, "Open the agent to give it.")
+    .replace(/https?:\/\/[^\s)>"']*t3\.codes[^\s)>"']*/gi, "")
+    .replace(/\bt3(?:code)?:\/\/[^\s)>"']*/gi, "")
+    .replace(/\bT3 Code's\b/gi, "the server's")
+    .replace(/\b(?:in|from|on|of)\s+T3 Code\b/gi, "on the server")
+    .replace(/\bT3 Code\b/gi, "the server")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim()
+}
+
+function stripRun(r?: Run): Run | undefined {
+  if (!r) return undefined
+  const { link: _, ...rest } = r
+  return rest as Run
+}
+
+/**
+ * Browser border for the owner: strips Run.link, cleanup.left[].link, Quest.agents and Project.turns,
+ * and scrubs legacy engine-written mentions of T3 Code without mutating stored documents or a person's words.
+ * Server documents stay untouched so server settings keep their T3 Code diagnostics.
+ */
+export function forOwner<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
+  switch (kind) {
+    case "project": {
+      const p = doc as Docs["project"]
+      if (!p.god && !p.halls && !p.turns) return doc
+      const { turns: _, ...rest } = p
+      const halls = p.halls
+        ? Object.fromEntries(Object.entries(p.halls).map(([r, run]) => [r, stripRun(run)!]))
+        : undefined
+      return {
+        ...rest,
+        ...(p.god && { god: stripRun(p.god) }),
+        ...(halls && { halls }),
+      } as Docs[K]
+    }
+    case "quest": {
+      const q = doc as Docs["quest"]
+      const { agents: _, ...rest } = q
+      const out: Docs["quest"] = { ...rest }
+      if (q.leader) out.leader = stripRun(q.leader)
+      if (q.judge) out.judge = stripRun(q.judge)
+      if (q.short) out.short = q.short.by ? { ...q.short, by: stripRun(q.short.by) } : q.short
+      if (q.why) out.why = scrubEngineText(q.why)
+      if (q.replanned) out.replanned = scrubEngineText(q.replanned)
+      if (q.events) {
+        let evChanged = false
+        const evs = q.events.map(e => {
+          if (!e.why) return e
+          const cleaned = scrubEngineText(e.why)
+          if (cleaned === e.why) return e
+          evChanged = true
+          return { ...e, why: cleaned }
+        })
+        if (evChanged) out.events = evs
+      }
+      if (q.cleanup) {
+        out.cleanup = {
+          ...q.cleanup,
+          left: q.cleanup.left.map(item => {
+            const why = scrubEngineText(item.why)
+            if (item.kind === "thread") {
+              const { link: _, ...tRest } = item
+              return { ...tRest, why }
+            }
+            return why === item.why ? item : { ...item, why }
+          }),
+        }
+      }
+      return out as Docs[K]
+    }
+    case "task": {
+      const t = doc as Docs["task"]
+      if (!t.run && !t.check && !t.why && !t.tried?.length) return doc
+      const out: Docs["task"] = { ...t }
+      if (t.run) out.run = stripRun(t.run)
+      if (t.check) out.check = stripRun(t.check)
+      if (t.why) out.why = scrubEngineText(t.why)
+      if (t.tried?.length) out.tried = t.tried.map(scrubEngineText)
+      return out as Docs[K]
+    }
+    case "routine": {
+      const r = doc as Docs["routine"]
+      if (!r.run && !r.why) return doc
+      return {
+        ...r,
+        ...(r.run && { run: stripRun(r.run) }),
+        ...(r.why && { why: scrubEngineText(r.why) }),
+      } as Docs[K]
+    }
+    case "message": {
+      const m = doc as Docs["message"]
+      const text = m.from === "god" ? scrubEngineText(m.text) : m.text
+      const becameWhy = m.became?.why ? scrubEngineText(m.became.why) : m.became?.why
+      if (text === m.text && becameWhy === m.became?.why) return doc
+      return {
+        ...m,
+        text,
+        ...(m.became && becameWhy !== m.became.why && { became: { ...m.became, why: becameWhy } }),
+      } as Docs[K]
+    }
+    default:
+      return doc
+  }
+}
+
 /** What a guest gets of a document: undefined for nothing. Every field is named, so a new one stays unseen. */
 export function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | undefined {
   const inRoom = (room?: string) => !!room && s.rooms.has(room)
@@ -40,7 +157,10 @@ export function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | u
     }
     case "message": {
       const { id, project, room, from, by, text, media, at, note, became, quest, state, asks } = doc as Docs["message"]
-      return inRoom(room) ? { id, project, room, from, by, text, media, at, note, became, quest, state, asks } as Message : undefined
+      if (!inRoom(room)) return
+      const cleanText = from === "god" ? scrubEngineText(text) : text
+      const cleanBecame = became?.why ? { ...became, why: scrubEngineText(became.why) } : became
+      return { id, project, room, from, by, text: cleanText, media, at, note, became: cleanBecame, quest, state, asks } as Message
     }
     case "user": {
       const { id, name, email, role, at, seen, feast } = doc as Docs["user"]
@@ -86,7 +206,7 @@ export function maySeeLogo(me: Me, projectId: string, logoId: string): LogoFile 
 
 /** One document as this user may see it, or undefined when they may not. */
 export function view<K extends Kind>(me: Me, kind: K, doc: Docs[K]): Docs[K] | undefined {
-  return me.owner ? doc : guest(scope(me), kind, doc) as Docs[K] | undefined
+  return me.owner ? forOwner(kind, doc) : guest(scope(me), kind, doc) as Docs[K] | undefined
 }
 
 function newest(messages: Message[], by: (m: Message) => string) {
@@ -100,6 +220,7 @@ export function docsFor(me: Me): { [K in Kind]: Docs[K][] } {
   return Object.fromEntries(kinds.map(k => {
     let docs: Docs[Kind][] = all(k)
     if (s) docs = docs.flatMap(d => (guest(s, k, d) as Docs[Kind]) ?? [])
+    else docs = docs.map(d => forOwner(k, d))
     if (k === "message") docs = newest(docs as Message[], m => (me.owner ? m.project : m.room!))
     return [k, docs]
   })) as unknown as { [K in Kind]: Docs[K][] }
@@ -122,9 +243,9 @@ export function older(me: Me, x: { project?: string; room?: string }, before: nu
   if (me.owner) {
     if (x.room !== undefined) {
       const room = mine(me, x.room).id
-      return take(m => m.room === room)
+      return take(m => m.room === room).map(m => forOwner("message", m))
     }
-    return take(m => m.project === x.project)
+    return take(m => m.project === x.project).map(m => forOwner("message", m))
   }
   const room = mine(me, x.room ?? "").id, s = scope(me)
   return take(m => m.room === room).flatMap(m => (guest(s, "message", m) as Message | undefined) ?? [])
@@ -187,7 +308,7 @@ export function connect(me: Me, send: (text: string) => void, close: () => void)
 
 listen(c => {
   let text: string | undefined
-  const whole = () => (text ??= JSON.stringify(c))
+  const whole = () => (text ??= JSON.stringify("gone" in c ? c : { kind: c.kind, doc: forOwner(c.kind, c.doc) }))
   for (const p of peers) try { p.see(c, whole) } catch (e) { console.error("A socket missed a change", e); p.close() }
 })
 
