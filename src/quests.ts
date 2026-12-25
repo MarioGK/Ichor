@@ -874,14 +874,49 @@ const hasBegun = (q: Quest, tasks = tasksOf(q)) =>
   || tasks.some(t => t.state !== "waiting" || t.tries > 0 || !!t.run)
   || (q.events ?? []).some(e => e.what === "begun" || e.what === "done")
 
-const BUILDS_ON = /\b(?:(?:build(?:s|ing)?|built)\s+on(?:\s+top\s+of)?|based\s+on|comes?\s+after|em\s+cima\s+d[aeo]|basead[oa]\s+(?:n[ao]|em))\s+quest\s+#?(\d+)\b|\bichor\/q(\d+)(?![\w-])/gi
+const BUILDS_ON_SP = "[ \\t]+"
+const BUILDS_ON_OPT_SP = "[ \\t]*"
+const BUILDS_ON_WORD = "(?!(?:if|whether|when|while|why|how|where|se|quando|enquanto|porque|como|onde|quests?)(?![\\p{L}\\p{N}]))[\\p{L}\\p{N}'’-]+"
+const BUILDS_ON_CUE = [
+  `(?:build(?:s|ing)?|built)${BUILDS_ON_SP}(?:on(?:${BUILDS_ON_SP}top${BUILDS_ON_SP}of)?|upon|off(?:${BUILDS_ON_SP}of)?)`,
+  `on${BUILDS_ON_SP}top${BUILDS_ON_SP}of`,
+  `bas(?:e|es|ed|ing)${BUILDS_ON_SP}(?:(?:this|it)${BUILDS_ON_SP})?(?:on|upon)`,
+  `depend(?:s|ing|ed|ent)?${BUILDS_ON_SP}(?:on|upon)`,
+  `comes?${BUILDS_ON_SP}after`,
+  `follow(?:s|ing)?${BUILDS_ON_SP}up${BUILDS_ON_SP}on`,
+  `em${BUILDS_ON_SP}cima${BUILDS_ON_SP}d(?:e|[ao]s?)`,
+  `basead[oa]s?${BUILDS_ON_SP}(?:em|n[ao]s?)`,
+  `base(?:ar|ia|ie|ando)(?:-se)?${BUILDS_ON_SP}(?:em|n[ao]s?)`,
+  `com${BUILDS_ON_SP}base${BUILDS_ON_SP}(?:em|n[ao]s?)`,
+  `constr(?:u(?:ir|a|am|o|indo|[ií]d[oa]s?)|[oó](?:i|em))${BUILDS_ON_SP}(?:sobre|em${BUILDS_ON_SP}cima${BUILDS_ON_SP}d(?:e|[ao]s?))`,
+  `a${BUILDS_ON_SP}partir${BUILDS_ON_SP}d(?:e|[ao]s?)`,
+  `partindo${BUILDS_ON_SP}d(?:e|[ao]s?)`,
+  `depend(?:e|em|er|endo|ente|entes)${BUILDS_ON_SP}d(?:e|[ao]s?)`,
+  `v(?:em|êm|ir|indo)${BUILDS_ON_SP}(?:depois${BUILDS_ON_SP}d(?:e|[ao]s?)|ap[oó]s)`,
+].join("|")
+const BUILDS_ON_NUM = "\\d+(?![\\p{L}\\p{N}]|\\.\\d)"
+const BUILDS_ON_SEP = `(?:${BUILDS_ON_OPT_SP},${BUILDS_ON_OPT_SP}(?:(?:and|e)${BUILDS_ON_SP})?|${BUILDS_ON_SP}(?:and|e|&|\\+)${BUILDS_ON_SP}|${BUILDS_ON_OPT_SP}[&+]${BUILDS_ON_OPT_SP})`
+const BUILDS_ON_ITEM_PREP = `(?:(?:the|a|o|as|os|on|upon|of|from|in|n[ao]s?|d[ao]s?|em)${BUILDS_ON_SP}){0,2}`
+const BUILDS_ON_QUEST_ITEM = `${BUILDS_ON_ITEM_PREP}quests?(?:${BUILDS_ON_SP}#?|#)${BUILDS_ON_NUM}`
+const BUILDS_ON_HASH_ITEM = `${BUILDS_ON_ITEM_PREP}#${BUILDS_ON_NUM}`
+const BUILDS_ON_QUEST_BRIDGE = `(?:${BUILDS_ON_SP}${BUILDS_ON_WORD}){0,4}?`
+const BUILDS_ON_HASH_BRIDGE = `(?:(?:${BUILDS_ON_SP}${BUILDS_ON_WORD}){0,3}?${BUILDS_ON_SP}(?:the|a|o|as|os|of|from|d[ao]s?)(?![\\p{L}\\p{N}]))?`
+const BUILDS_ON_QUEST_LIST = `quests?(?:${BUILDS_ON_SP}#?|#)${BUILDS_ON_NUM}(?:${BUILDS_ON_SEP}(?:${BUILDS_ON_QUEST_ITEM}|${BUILDS_ON_HASH_ITEM}|#?${BUILDS_ON_NUM}))*`
+const BUILDS_ON_HASH_LIST = `#${BUILDS_ON_NUM}(?:${BUILDS_ON_SEP}(?:${BUILDS_ON_QUEST_ITEM}|${BUILDS_ON_HASH_ITEM}))*`
+const BUILDS_ON = new RegExp(
+  `(?<![\\p{L}\\p{N}])(?:${BUILDS_ON_CUE})(?:${BUILDS_ON_QUEST_BRIDGE}${BUILDS_ON_SP}(${BUILDS_ON_QUEST_LIST})|${BUILDS_ON_HASH_BRIDGE}${BUILDS_ON_SP}(${BUILDS_ON_HASH_LIST}))|\\bichor\\/q(\\d+)(?![\\w-])`,
+  "giu",
+)
 
-function buildsOnNumbers(q: Quest): number[] {
+export function buildsOnNumbers(q: Pick<Quest, "n" | "title" | "goal" | "words">): number[] {
   const text = [q.title, q.goal, ...(q.words ?? [])].filter(Boolean).join("\n")
   const out = new Set<number>()
   for (const m of text.matchAll(BUILDS_ON)) {
-    const n = Number(m[1] ?? m[2])
-    if (Number.isInteger(n) && n > 0 && n < q.n) out.add(n)
+    const raw = m[3] ? [m[3]] : ((m[1] ?? m[2] ?? "").match(/\d+/g) ?? [])
+    for (const s of raw) {
+      const n = Number(s)
+      if (Number.isInteger(n) && n > 0 && n < q.n) out.add(n)
+    }
   }
   return [...out].sort((a, b) => a - b)
 }
