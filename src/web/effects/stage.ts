@@ -1,11 +1,11 @@
 /** Stage lifecycle, queue scheduler, card-render retry, masking, reduced motion, and strict cleanup. */
 import { vibrateMoment } from "./feel.ts"
 import { metMoment, type Missed } from "./met.ts"
-import { findPlace, middlePlace, readLandmarks, visibleBox, writingRects } from "./places.ts"
+import { findPlace, middlePlace, questElement, readLandmarks, visibleBox, writingRects } from "./places.ts"
 import { POWER, prefs, reducedMotion, savePrefs, subscribePrefs } from "./prefs.ts"
 import { clamp, drawParticle, dropStamps, SCENES, span, type BurstOpts, type Scene, type StageView } from "./scenes.ts"
 import { audioState, playMomentSound, SOUND_LENGTH, stopAllSounds, suspendAudio, type ActiveSound } from "./sound.ts"
-import { MOMENT_INFO, wordsFor, type Landmarks, type MomentDetail, type MomentName, type Particle, type ParticleKind, type Place } from "./types.ts"
+import { MOMENT_INFO, shortWords, wordsFor, type Landmarks, type MomentDetail, type MomentName, type Particle, type ParticleKind, type Place } from "./types.ts"
 
 const TAU = Math.PI * 2
 const R = (a = 1, b?: number) => (b === undefined ? Math.random() * a : a + Math.random() * (b - a))
@@ -119,6 +119,8 @@ class Stage implements StageView {
   sound?: ActiveSound
   leave?: () => void
   private onDone: () => void
+  /** Since when its place cannot be seen. */
+  private lost?: number
 
   constructor(detail: MomentDetail, place: Place, reduced: boolean, onDone: () => void) {
     this.name = detail.name
@@ -143,7 +145,7 @@ class Stage implements StageView {
       this.words = this.box.appendChild(document.createElement("p"))
       this.words.className = "effect-words"
       this.words.setAttribute("role", "status")
-      this.words.textContent = wordsFor(detail)
+      this.words.textContent = place.small ? shortWords(detail) : wordsFor(detail)
     }
     document.documentElement.append(this.box)
     if (!this.measure()) {
@@ -384,7 +386,7 @@ class Stage implements StageView {
 
     let chosenY: number | undefined
     if (vis.width >= 60 && minY <= maxY) {
-      const idealY = clamp(this.mid[1] + (this.up + Math.min(this.half[1] * 0.72, 74)) * this.k, minY, maxY)
+      const idealY = this.place.small ? minY : clamp(this.mid[1] + (this.up + Math.min(this.half[1] * 0.72, 74)) * this.k, minY, maxY)
       let aboveY = idealY
       for (let i = 0; i <= masks.length; i++) {
         const hit = masks.find(m => overlaps(aboveY, m))
@@ -543,7 +545,14 @@ class Stage implements StageView {
       try {
         const ms = at - last
         last = at
-        if (!this.measure()) return this.end()
+        if (!this.measure()) {
+          // The card may be on its way to another place on the board.
+          this.lost ??= at
+          if (at - this.lost > 400) return this.end()
+          this.next = requestAnimationFrame(loop)
+          return
+        }
+        this.lost = undefined
         this.syncBounds()
         if (ms > 0) this.frames.push(ms)
         for (let left = Math.min(Math.max(0, ms), 200) / 1000; left > 1e-4; left -= 1 / 60) {
@@ -701,7 +710,7 @@ function enqueue(detail: MomentDetail) {
 }
 
 function finishCurrent(detail: MomentDetail) {
-  const wasDelivery = detail.name === "delivered" && detail.delivery && !detail.sample
+  const wasDelivery = (detail.name === "delivered" || detail.name === "live") && detail.delivery && !detail.sample
   active = undefined
   busy = false
   if (wasDelivery) maybeShowOffer()
@@ -806,6 +815,8 @@ function pump() {
 /** Triggers a live quest/leader moment through the queue. */
 export function triggerMoment(detail: MomentDetail) {
   if (document.hidden) return dropped([detail], "hidden")
+  // On its own page a quest goes live in a way of its own.
+  if (detail.name === "delivered" && detail.questId && (detail.count ?? 1) === 1 && questElement(detail.questId)?.matches(".gq-page")) detail = { ...detail, name: "live" }
   enqueue(detail)
   pump()
 }
