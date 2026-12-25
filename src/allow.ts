@@ -1,5 +1,5 @@
 /** Says no to an order that somebody may not give. What each order needs stands in `rights.ts`. */
-import { isMember, seen } from "./member.ts"
+import { isMember, seen, seesServer } from "./member.ts"
 import { moves, MOVES, ORDERS, type OrderName, type Right } from "./rights.ts"
 import type { ActionWhat } from "./status.ts"
 import { get } from "./store.ts"
@@ -27,7 +27,10 @@ export function allow(me: { id: string }, order: OrderName, x: Record<string, un
       if (x.id !== undefined && !mine(get("habit", id(x.id))?.project)) return no(GONE.habit)
       return x.project === undefined ? (x.id === undefined ? no(GONE.project) : undefined) : mine(id(x.project)) ? undefined : no(GONE.project)
     }
-    case "server": return get("server", id(x.id)) && typeof x.on === "boolean" ? undefined : no(GONE.server)
+    case "server": {
+      const s = get("server", id(x.id))
+      return s && seesServer(s, gods) && typeof x.on === "boolean" ? undefined : no(GONE.server)
+    }
     case "quest": {
       const q = get("quest", id(x.id))
       if (!q || !mine(q.project)) return no(GONE.quest)
