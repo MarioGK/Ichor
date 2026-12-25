@@ -1,14 +1,36 @@
 /** Quest effects entry point: connects live moments & unseen deliveries to the stage, and renders <Feast />. */
 import { useSyncExternalStore } from "react"
 import type { Quest } from "../types.ts"
-import { prefs, savePrefs, subscribePrefs } from "./effects/prefs.ts"
-import { noteUserGesture, playPreviewSound, renderOfflineSound } from "./effects/sound.ts"
+import { feel, feelStats, resetFeelStats, vibrate, vibrateMoment } from "./effects/feel.ts"
+import { prefs, reducedMotion, savePrefs, subscribePrefs } from "./effects/prefs.ts"
+import { noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound.ts"
 import { dismissOffer, engineStatus, feastUiSnapshot, sampleMoment, subscribeFeastUi, triggerMoment } from "./effects/stage.ts"
-import { MOMENTS, type MomentDetail, type MomentName, type Prefs, type Strength } from "./effects/types.ts"
+import { MOMENTS, MOVE_FEELS, type MomentDetail, type MomentName, type MoveFeel, type Prefs, type Strength } from "./effects/types.ts"
+import { pushToast } from "./game/kit.tsx"
 import { currentFeast, onFeastUpdate, onHello, onMoment, order } from "./live.ts"
 
-export { MOMENTS, noteUserGesture, playPreviewSound, prefs, renderOfflineSound, sampleMoment, savePrefs, subscribePrefs }
-export type { MomentName, Prefs, Strength }
+export {
+  feel,
+  feelStats,
+  MOMENTS,
+  MOVE_FEELS,
+  noteUserGesture,
+  playMomentSound,
+  playMoveSound,
+  playPreviewSound,
+  prefs,
+  renderOfflineMoveSound,
+  renderOfflineSound,
+  resetAudioCounters,
+  resetFeelStats,
+  sampleMoment,
+  savePrefs,
+  subscribePrefs,
+  triggerMoment,
+  vibrate,
+  vibrateMoment,
+}
+export type { MomentDetail, MomentName, MoveFeel, Prefs, Strength }
 
 // --- Unseen deliveries & live moment wiring ---
 
@@ -25,7 +47,7 @@ function addPending(item: PendingDelivery) {
   else pendingDeliveries.push(item)
 }
 
-function flushDeliveries() {
+function flushDeliveries(past = false) {
   if (document.hidden || !pendingDeliveries.length) return
   const f = currentFeast()
   const cutoff = Math.max(f ?? -1, localFeast)
@@ -43,6 +65,11 @@ function flushDeliveries() {
     order("feast", { at: newestEnded })
   }
   const primary = list[0]!
+  // What went live while nobody looked is told in one line. The large picture never covers what one came to read.
+  if (past || reducedMotion()) {
+    pushToast(list.length > 1 ? `${list.length} quests went live: ${list.slice(0, 3).map(d => `#${d.n}`).join(", ")}${list.length > 3 ? " and more" : ""}` : `#${primary.n} ${primary.title} is live`, { tone: "run", ms: 7000 })
+    return
+  }
   triggerMoment({
     name: "delivered",
     questId: primary.id,
@@ -79,7 +106,7 @@ onHello(({ reconnect, feast, delivered, newlyDelivered }) => {
       }
     }
   }
-  flushDeliveries()
+  flushDeliveries(true)
 })
 
 onFeastUpdate(feast => {
@@ -105,7 +132,7 @@ onMoment((m: MomentDetail) => {
 
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && pendingDeliveries.length) flushDeliveries()
+    if (!document.hidden && pendingDeliveries.length) flushDeliveries(true)
   })
 }
 
@@ -115,6 +142,9 @@ declare global {
     __ichorEffects?: {
       status: typeof engineStatus
       renderOffline: typeof renderOfflineSound
+      renderOfflineMove: typeof renderOfflineMoveSound
+      feelStats: typeof feelStats
+      resetStats: () => void
     }
   }
 }
@@ -122,6 +152,12 @@ if (typeof window !== "undefined") {
   window.__ichorEffects = {
     status: engineStatus,
     renderOffline: renderOfflineSound,
+    renderOfflineMove: renderOfflineMoveSound,
+    feelStats,
+    resetStats: () => {
+      resetAudioCounters()
+      resetFeelStats()
+    },
   }
 }
 
@@ -146,7 +182,7 @@ export function Feast() {
                 playPreviewSound("taken")
               }}
             >
-              Turn the sound on
+              Sound on
             </button>
             <button
               type="button"

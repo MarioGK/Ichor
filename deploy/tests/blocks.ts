@@ -1,5 +1,5 @@
 /**
- * Tests for rich chat blocks (src/blocks.ts, src/web/markdown.tsx, src/web/blocks.tsx, src/web/rail.tsx, src/push.ts):
+ * Tests for rich chat blocks (src/blocks.ts, src/web/markdown.tsx, src/web/blocks.tsx, src/web/game/menu.tsx, src/push.ts):
  * - Pure parsing of all five forms ([quest N], [pictures N], [logo], Markdown tables, bar/line charts)
  * - Malformed forms fall back to plain text or code blocks, never errors or empty boxes
  * - Table caps (<= 12 cols, <= 100 rows), alignment, escaped pipes, inline code pipes
@@ -25,7 +25,7 @@ import {
 import type { Message, Project, Quest, Room } from "../../src/types.ts"
 import { MessageBlocks } from "../../src/web/blocks.tsx"
 import { Markdown } from "../../src/web/markdown.tsx"
-import { snippet } from "../../src/web/rail.tsx"
+import { snippet } from "../../src/web/game/menu.tsx"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -293,7 +293,7 @@ function need(ok: unknown, what: string): asserts ok {
   // Logo via Tile (<svg class="sigil">)
   need(htmlAll.includes('class="md-logo"') && htmlAll.includes('class="sigil"'), "Missing [logo] Tile rendering.")
   // Exactly ONE full QuestCard for q12, plus ONE compact link line for the second [quest 12]
-  const fullCards = htmlAll.match(/<article class="quest"/g)?.length ?? 0
+  const fullCards = htmlAll.match(/<div class="md-quest-card">/g)?.length ?? 0
   const compactRefs = htmlAll.match(/class="md-quest-ref"/g)?.length ?? 0
   need(fullCards === 1, `Expected 1 full QuestCard, got ${fullCards}`)
   need(compactRefs === 1, `Expected 1 compact link line for duplicate [quest 12], got ${compactRefs}`)
@@ -320,7 +320,7 @@ function need(ok: unknown, what: string): asserts ok {
     quests: [q12],
     compactQuests: ["q12"],
   }))
-  need(!htmlCompact.includes('<article class="quest"'), "Must not render full QuestCard when quest is already in stream.")
+  need(!htmlCompact.includes('class="md-quest-card"'), "Must not render full QuestCard when quest is already in stream.")
   need(htmlCompact.includes('class="md-quest-ref"') && htmlCompact.includes("Visual chat blocks"), "Compact quest link line missing.")
 
   // 6c. Person message: tables and charts draw, bracket forms stay plain text
@@ -331,7 +331,7 @@ function need(ok: unknown, what: string): asserts ok {
     projects: [project],
     quests: [q12],
   }))
-  need(!personHtml.includes('<article class="quest"') && !personHtml.includes('class="md-pictures"') && !personHtml.includes('class="md-logo"'), "Person message must not draw bracket forms.")
+  need(!personHtml.includes('class="md-quest-card"') && !personHtml.includes('class="md-pictures"') && !personHtml.includes('class="md-logo"'), "Person message must not draw bracket forms.")
   need(personHtml.includes("[quest 12]") && personHtml.includes("[pictures 12]") && personHtml.includes("[logo]"), "Person message bracket forms must remain plain text.")
   need(personHtml.includes('<table class="md-table">') && personHtml.includes('class="md-chart-svg"'), "Person message must still draw tables and charts.")
 
@@ -347,7 +347,8 @@ function need(ok: unknown, what: string): asserts ok {
   }))
   need(guestHtml.includes("<p>[quest 12]</p>") && !guestHtml.includes("Visual chat blocks"), "Guest saw private quest or its title.")
   need(guestHtml.includes("<p>[pictures 12]</p>") && guestHtml.includes("<p>[pictures 15]</p>"), "Guest must see [pictures N] as plain text when shots are absent.")
-  need(guestHtml.includes('data-guest="true"') && guestHtml.includes("Shared room feature") && !guestHtml.includes('href="#r/r1/quest/q15"'), "Guest room quest card should render in guest mode without links.")
+  need(guestHtml.includes('data-guest="true"') && guestHtml.includes("Shared room feature"), "Guest room quest card should render in guest mode.")
+  need(!/>(?:Go|Start|Go live|Stop|Pause|Change something)</.test(guestHtml), "Guest quest card must offer no commands.")
 
   // 6e. Malformed & missing quest/shots render as plain text or code blocks, never errors or empty boxes
   const badHtml = renderToStaticMarkup(createElement(MessageBlocks, {
@@ -414,7 +415,7 @@ function need(ok: unknown, what: string): asserts ok {
   need(guestRailText === "Quest 12 Table Latency", `Guest rail snippet leaked title: ${guestRailText}`)
 }
 
-// 7. Push integration: isAsk() with trailing drawings and notification payload body uses plain() without leaking guest titles
+// 7. Push integration: lastTextEndsWithQuestion() with trailing drawings and notification payload body uses plain() without leaking guest titles
 {
   const { save } = await import("../../src/store.ts")
   const auth = await import("../../src/auth.ts")
@@ -423,15 +424,17 @@ function need(ok: unknown, what: string): asserts ok {
   const models = { god: "claude/opus:high", leader: "claude/opus:high", party: "claude/sonnet:medium", judge: "claude/opus:high", helper: "claude/haiku:low" }
   save("project", { id: "p-push", name: "Alpha", url: "https://example.invalid/a.git", branch: "main", rule: "any", servers: [], push: "alone", models })
   save("room", { id: "r-push", name: "Hall", owner: "owner", members: ["owner", "g-push"], gods: ["p-push"], at: Date.now() })
+  save("user", { id: "owner", name: "Owner", email: "owner@example.test", role: "owner", at: Date.now() })
   save("user", { id: "g-push", name: "Guest", email: "g@example.test", role: "guest", at: Date.now() })
   save("quest", { id: "q-priv", n: 7, project: "p-push", title: "Secret Owner Plan", goal: "Private", state: "working", round: 1, at: Date.now() })
   save("quest", { id: "q-pub", n: 8, project: "p-push", room: "r-push", title: "Public Room Task", goal: "Shared", state: "working", round: 1, at: Date.now() })
 
-  need(push.isAsk({ id: "a1", project: "p-push", from: "god", text: "Shall we continue?\n\n[quest 7]", at: Date.now() }) === true, "push.isAsk failed with trailing [quest 7].")
-  need(push.isAsk({ id: "a2", project: "p-push", from: "god", text: "Looks good?\n\n```chart\nbar Times\nA: 10 s\n```", at: Date.now() }) === true, "push.isAsk failed with trailing chart.")
-  need(push.isAsk({ id: "a3", project: "p-push", from: "god", text: "Done.\n\n[quest 7]", at: Date.now() }) === false, "push.isAsk wrongly returned true for statement + drawing.")
+  need(lastTextEndsWithQuestion("Shall we continue?\n\n[quest 7]", true) === true, "lastTextEndsWithQuestion failed with trailing [quest 7].")
+  need(lastTextEndsWithQuestion("Looks good?\n\n```chart\nbar Times\nA: 10 s\n```", true) === true, "lastTextEndsWithQuestion failed with trailing chart.")
+  need(lastTextEndsWithQuestion("Done.\n\n[quest 7]", true) === false, "lastTextEndsWithQuestion wrongly returned true for statement + drawing.")
 
-  await push.start(false)
+  let clock = Date.UTC(2026, 5, 1, 12, 0, 0)
+  await push.start(false, () => clock)
   const makeSession = (user: string, email: string, via: string) => {
     const hash = auth.sha(`tok-${user}-${Math.random()}`)
     auth.db.run("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)", [hash, user, email, via, Date.now() + 86_400_000])
@@ -444,25 +447,28 @@ function need(ok: unknown, what: string): asserts ok {
   const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])
   const pub = Buffer.from(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey))).toString("base64url")
   const authKey = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64url")
-  await push.subscribe(ownerMe, { endpoint: "https://fcm.googleapis.com/fcm/send/owner-blocks", p256dh: pub, auth: authKey })
-  await push.subscribe(guestMe, { endpoint: "https://fcm.googleapis.com/fcm/send/guest-blocks", p256dh: pub, auth: authKey })
+  await push.subscribe(ownerMe, { endpoint: "https://fcm.googleapis.com/fcm/send/owner-blocks", p256dh: pub, auth: authKey, tz: "UTC", v: 2, prefs: { quiet: false } }, clock)
+  await push.subscribe(guestMe, { endpoint: "https://fcm.googleapis.com/fcm/send/guest-blocks", p256dh: pub, auth: authKey, tz: "UTC", v: 2, prefs: { quiet: false } }, clock)
 
-  const now = Date.now()
+  save("message", { id: "m-owner-turn", project: "p-push", room: "r-push", from: "you", by: "owner", text: "What next?", at: clock - 1_000 })
   save("message", {
     id: "m-ask-blocks",
     project: "p-push",
     room: "r-push",
     from: "god",
-    text: "Which path should we take?\n\n[quest 7]\n[quest 8]\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n```chart\nbar Cost\nFast: 10 USD\n```",
-    at: now,
+    asks: true,
+    text: "@Guest Which path should we take?\n\n[quest 7]\n[quest 8]\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n```chart\nbar Cost\nFast: 10 USD\n```",
+    at: clock,
   })
 
   const sent: { endpoint: string; payload: { title: string; body: string } }[] = []
-  await push.flushOnce(now + 10_000, async (sub, body) => {
+  const rec = async (sub: { endpoint: string }, body: string | Uint8Array) => {
     const text = typeof body === "string" ? body : new TextDecoder().decode(body)
     sent.push({ endpoint: sub.endpoint, payload: JSON.parse(text) })
     return 201
-  })
+  }
+  await push.flushOnce(clock, rec)
+  await push.flushOnce(clock + push.WAIT_MS, rec)
   push.stop()
 
   const ownerSent = sent.find(s => s.endpoint.endsWith("owner-blocks"))
@@ -477,4 +483,4 @@ function need(ok: unknown, what: string): asserts ok {
     `Guest push body unexpected or leaked private title: ${guestSent.payload.body}`)
 }
 
-console.log("All rich chat blocks checks passed (parsing, limits, malformed, XSS, plain, rail, push/isAsk, SSR, dedup, guest limits).")
+console.log("All rich chat blocks checks passed (parsing, limits, malformed, XSS, plain, rail, push, SSR, dedup, guest limits).")

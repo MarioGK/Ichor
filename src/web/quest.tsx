@@ -8,10 +8,10 @@ import { MainButton, NowNext, StepLine } from "./now.tsx"
 import { agentHref, changesHref, type PlaceFn, type PlaceScope } from "./places.ts"
 import { canOrderSmall, isBehind, StartAnyway } from "./promises.tsx"
 import { CardProofLine } from "./proof.tsx"
-import { busy, Face, Icon, isShortCheck, over, span, State, StateIcon, Sure, useNow, WorkspaceLogo } from "./ui.tsx"
+import { questPath, busy, Face, Icon, isShortCheck, over, span, State, StateIcon, Sure, useNow, WorkspaceLogo } from "./ui.tsx"
 import { formatModel, RoleIcon, roleNames, Way } from "./way.tsx"
 
-export const questPath = (q: Quest, room?: Room) => room ? `r/${room.id}/quest/${q.id}` : `w/${q.project}/quest/${q.id}`
+export { questPath } from "./ui.tsx"
 export const questScope = (q: Quest, room?: Room): PlaceScope => room ? { at: "r", id: room.id } : { at: "w", id: q.project }
 
 /** Opens an agent's page inside Ichor (never a new window, never needs Run.link, hidden from guests). */

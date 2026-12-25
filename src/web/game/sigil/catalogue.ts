@@ -15,6 +15,8 @@ import {
   type QuestState,
   type SubjectId,
 } from "./quest.ts"
+import { LEADER_SUBJECTS_B, SUBJECT_CATALOGUE_B } from "./catalogue-b.ts"
+import { ACT_CATALOGUE_B, AVOIDED_PAIRS_B, LEADER_ACTS_B } from "./acts-b.ts"
 
 export interface PieceEntry<T extends string> {
   name: T
@@ -60,14 +62,14 @@ export const SUBJECT_CATALOGUE: Record<SubjectId, PieceEntry<SubjectId>> = {
     meaning: "A wax-bound forged decree for text, prompts, wording, renaming, and copy.",
     useWhen: "The quest renames labels, shrinks prompts, edits copy, or formats text reports.",
     avoidWhen: "The quest is a checklist/to-do list (use tally) or long documentation (use book).",
-    near: ["prompt", "rename", "wording", "copy", "text", "label", "report", "pergaminho", "texto", "renomear", "relatorio", "schriftrolle", "umbenennen", "bericht", "wortlaut"],
+    near: ["file", "files", "arquivo", "datei", "prompt", "rename", "wording", "copy", "text", "label", "report", "pergaminho", "texto", "renomear", "relatorio", "schriftrolle", "umbenennen", "bericht", "wortlaut"],
   },
   gate: {
     name: "gate",
     meaning: "Spiked gothic iron pillars and arch for portals, proxies, external links, and boundaries.",
     useWhen: "The quest removes external links, routes requests across a boundary, or redirects traffic.",
     avoidWhen: "The quest is an inbox for waiting questions (use tray) or an API bridge (use bridge).",
-    near: ["link", "links", "redirect", "proxy", "portal", "external", "t3 code", "share into", "portao", "redirecionar", "atalho", "tor", "weiterleiten", "grenze", "schnittstelle"],
+    near: ["link", "links", "redirect", "proxy", "portal", "external", "share into", "portao", "redirecionar", "atalho", "tor", "weiterleiten", "grenze", "schnittstelle"],
   },
   bell: {
     name: "bell",
@@ -422,7 +424,7 @@ export const SUBJECT_CATALOGUE: Record<SubjectId, PieceEntry<SubjectId>> = {
     name: "drum",
     meaning: "A laced faceted war-drum for heartbeats, rhythmic polling, and live activity pulses.",
     useWhen: "The quest adjusts heartbeat ticks, live polling cadences, or rhythmic activity pulses.",
-    avoidWhen: "The quest is a one-shot cron job (use pendulum).",
+    avoidWhen: "The quest is a one-shot cron job (use calendar).",
     near: ["heartbeat", "pulse", "poll", "polling", "tambor", "pulso", "trommel", "herzschlag"],
   },
   mute: {
@@ -600,6 +602,7 @@ export const SUBJECT_CATALOGUE: Record<SubjectId, PieceEntry<SubjectId>> = {
     avoidWhen: "The quest is an internal network pipe (use pipe).",
     near: ["plugin", "plugins", "extension", "connector", "plug", "plugue", "conector", "stecker", "erweiterung"],
   },
+  ...SUBJECT_CATALOGUE_B,
 }
 
 export const ACT_CATALOGUE: Record<ActId, PieceEntry<ActId>> = {
@@ -701,6 +704,7 @@ export const ACT_CATALOGUE: Record<ActId, PieceEntry<ActId>> = {
     avoidWhen: "The quest merely speeds up existing work (use surge).",
     near: ["grow", "scale", "expand", "more", "multiply", "crescer", "escalar", "expandir", "wachsen", "skalieren", "erweitern"],
   },
+  ...ACT_CATALOGUE_B,
 }
 
 export const GROUND_CATALOGUE: Record<GroundId, PieceEntry<GroundId>> = {
@@ -830,6 +834,7 @@ export const AVOIDED_PAIRS: readonly AvoidedPair[] = [
     reason: "Both bolt and surge mean 'speed up'.",
     prefer: "Use the concrete target + surge, or bolt+forge/mend.",
   },
+  ...AVOIDED_PAIRS_B,
 ]
 
 const SUBJECT_SET = new Set<string>(SUBJECT_IDS)
@@ -938,7 +943,7 @@ function scoreCatalogue<T extends string>(
     }
 
     const idTerm = fold(id)
-    if (idTerm.length >= 3) {
+    if (idTerm.length >= 3 && idTerm !== "bar") {
       if (hasTerm(titleFold, titlePad, idTerm)) record(idTerm, 5.5, id)
       else if (hasTerm(goalFold, goalPad, idTerm)) record(idTerm, 2, id)
     }
@@ -963,6 +968,16 @@ function scoreCatalogue<T extends string>(
   return results
 }
 
+/** Drawn, but too weak at small sizes to be chosen. */
+const NOT_CHOSEN = new Set(["pendulum", "comet", "crate", "port"])
+const CHOSEN_FROM = Object.fromEntries(Object.entries(SUBJECT_CATALOGUE).filter(([id]) => !NOT_CHOSEN.has(id))) as typeof SUBJECT_CATALOGUE
+
+/** The subject that the title names clearly, also when nothing says which act it is. */
+export function subjectFor(title: string): SubjectId | undefined {
+  const best = scoreCatalogue(fold(title), "", CHOSEN_FROM)[0]
+  return best && best.score >= 3 ? best.id : undefined
+}
+
 /**
  * Fallback chooser when a Leader did not name a sigil.
  * Matches English, Portuguese, and German words in the catalogue, avoids semantic doubles,
@@ -974,7 +989,7 @@ export function chooseFor(title: string, goal = ""): AutoChoice | "none" {
   const gFold = fold(goal.slice(0, 450))
   if (!tFold && !gFold) return "none"
 
-  const subScores = scoreCatalogue(tFold, gFold, SUBJECT_CATALOGUE)
+  const subScores = scoreCatalogue(tFold, gFold, CHOSEN_FROM)
   const actScores = scoreCatalogue(tFold, gFold, ACT_CATALOGUE)
   const gndScores = scoreCatalogue(tFold, gFold, GROUND_CATALOGUE)
 
@@ -1035,22 +1050,24 @@ export function chooseFor(title: string, goal = ""): AutoChoice | "none" {
 export const LEADER_CATALOGUE = [
   "QUEST SIGIL = subject + act + ground (exact names). State is drawn by Ichor.",
   "",
-  "SUBJECTS (81):",
+  `SUBJECTS (${SUBJECT_IDS.length}):`,
   "Pages: map(atlas) slate(phone) grid(table) window(modal) panel(sidebar) tab card cursor",
   "Words: scroll(prompt/copy) quill(questions) book(docs) tag tally(todo) chronicle(history) thread(chat) sign(hints)",
   "Sound: voice(stt) bell(notify) chime(sfx) ear horn(announce) drum(pulse) mute wave(audio)",
   "Visual: eye mirror(truth/diff) canvas(draw) mask(avatar) banner(logo) prism(theme) film(video) frame(screenshot)",
   "Safety: key(auth) blade(judge/tests) seal(proof) lock(privacy) wall(limits) beacon(health) helm(security) cloak(redact)",
-  "Time: hourglass(eta) chain(order/merge) wheel(rounds) anchor(rollback) pendulum(cron) calendar relay(handoff)",
-  "Speed: bolt(hotpath) wing(light/boot) arrow(shortcut) turbine(cache/pool) comet(stream) spark(fx)",
-  "Data: vault(folder/git) jar(offline) shelf(library) crate(package) crystal(schema) ledger(logs) bucket(upload) flask(migrate)",
+  "Time: hourglass(eta) chain(order/merge) wheel(rounds) anchor(rollback) calendar relay(handoff)",
+  "Speed: bolt(hotpath) wing(light/boot) arrow(shortcut) turbine(cache/pool) spark(fx)",
+  "Data: vault(folder/git) jar(offline) shelf(library) crystal(schema) ledger(logs) bucket(upload) flask(migrate)",
   "Ops: anvil(engine) server crucible(trials) bridge(api) dock(container/env) tower(region) pipe(webhook) antenna(ws)",
-  "Flow & Search: gate(links/proxy) tray(inbox) lens(search) dial(picker) scale(fair) compass road(route) port(plugin)",
+  "Flow & Search: gate(links/proxy) tray(inbox) lens(search) dial(picker) scale(fair) compass road(route)",
   "People, Value & Life: crown(god/reset) hand(owner move) coin(cost/billing) heart(health)",
+  LEADER_SUBJECTS_B,
   "",
-  "ACTS (14):",
+  `ACTS (${ACT_IDS.length}):`,
   "forge(make new) mend(repair/whole again) surge(speed up) ward(protect) bind(connect) sever(TAKE AWAY ONLY)",
   "seek(find/show/review) shift(replace/rename/reset) polish(refine) split merge wake(trigger) teach(explain/guide) grow(scale/expand)",
+  LEADER_ACTS_B,
   "",
   "GROUNDS (6):",
   "tile(small) hex(system/engine) shield(core ux/safety) crest(flagship/honour) diamond(review/research) arch(shared/rooms)",

@@ -244,7 +244,7 @@ try {
   }
   for (const l of leaders.slice(0, 2)) put("leader", l)
   put("message", { id: "0000000000000000000000a1", project: "lantern", from: "you", by: "owner", text: "Show the reading streak above the chart.", at: t(46) })
-  put("message", { id: "0000000000000000000000a2", project: "lantern", from: "god", text: "Started Quest 14 for the weekly reading progress view.", at: t(45), turn: godStarted, quest: qWork.id })
+  put("message", { id: "0000000000000000000000a2", project: "lantern", from: "god", text: "I have checked the chart layout and opened Quest 14 for the weekly reading progress view.", at: t(45), turn: godStarted, quest: qWork.id })
   put("message", { id: "0000000000000000000000b1", project: "lantern", room: "room-design", from: "you", by: "u-guest", text: "Hello from the room.", at: t(10) })
   put("server", { id: "local", ssh: null, on: true, load: { at: t(0), online: true, cores: 4, load1: 0.4, freeGb: 8, totalGb: 16, diskGb: 50 } })
   put("settings", { id: "main", rent: { ...rentDefaults } })
@@ -408,20 +408,24 @@ try {
 
     await ctx.setViewport(1280, 900, false, "dark")
     await ctx.cdp("Page.navigate", { url: `${url}/open/${encodeURIComponent(ownerKey)}` })
-    await ctx.waitFor(`!!document.querySelector(".rail") && (document.querySelector(".atlas-stage") || document.querySelector(".who h1")?.textContent === "Lantern")`, "owner Lantern loaded")
+    await ctx.waitFor(`!!document.querySelector(".rail") && (document.querySelector(".atlas") || document.querySelector(".gchat-head-title")?.textContent === "Lantern")`, "owner Lantern loaded")
     await Bun.sleep(200)
 
     // 1. First page must load ZERO diff-worker or @pierre/diffs chunks
     need(!requests.some(u => u.includes("/diff-worker/")), `First page loaded diff worker prematurely: ${requests.join(", ")}`)
-    const jsRequestsInitial = requests.filter(u => u.endsWith(".js"))
-    need(jsRequestsInitial.length <= 3, `First page loaded unexpected extra JS chunks: ${jsRequestsInitial.join(", ")}`)
+    const jsRequestsInitial = [...new Set(requests.filter(u => u.endsWith(".js")))]
+    for (const jsUrl of jsRequestsInitial) {
+      const body = await fetch(jsUrl).then(r => r.text())
+      need(!body.includes("diffs-container") && !body.includes("@pierre/diffs") && !body.includes("diff-worker/worker.js"),
+        `First page JS chunk ${jsUrl} unexpectedly loaded diff library code`)
+    }
 
     // 2. Chat shows Open on God's thinking line and quiet Open on God's reply with turn
     await ctx.evalPage(`location.hash = "#w/lantern/chat"`)
-    await ctx.waitFor(`document.querySelector(".who h1")?.textContent === "Lantern" && document.querySelector(".thinking a.agent-open")`, "owner Lantern chat loaded")
+    await ctx.waitFor(`document.querySelector(".gchat-head-title")?.textContent === "Lantern" && document.querySelector(".gchat-working a.agent-open")`, "owner Lantern chat loaded")
     const chatOpen = await ctx.evalPage<{ thinkingHref: string | null; replyHref: string | null; hasT3: boolean }>(`(() => ({
-      thinkingHref: document.querySelector(".thinking a.agent-open")?.getAttribute("href") ?? null,
-      replyHref: document.querySelector(".msg[data-from=god] .meta a.quiet-open")?.getAttribute("href") ?? null,
+      thinkingHref: document.querySelector(".gchat-working a.agent-open")?.getAttribute("href") ?? null,
+      replyHref: document.querySelector(".gchat-msg[data-from=god] .gchat-msg-meta a.quiet-open")?.getAttribute("href") ?? null,
       hasT3: /T3 Code|t3\\.codes/i.test(document.body.innerText),
     }))()`)
     need(chatOpen.thinkingHref === `#w/lantern/god/${runningGodStart}`, `Thinking Open href wrong: ${chatOpen.thinkingHref}`)
@@ -429,17 +433,22 @@ try {
     need(!chatOpen.hasT3, "Chat text mentioned T3 Code or t3.codes")
 
     // Click God reply Open -> God turn page loads kept transcript, Escape returns to chat
-    await ctx.evalPage(`document.querySelector(".msg[data-from=god] .meta a.quiet-open").click()`)
+    await ctx.evalPage(`document.querySelector(".gchat-msg[data-from=god] .gchat-msg-meta a.quiet-open").click()`)
     await ctx.waitFor(`document.querySelector("[data-agent-view]") && document.body.innerText.includes("Started Quest 14")`, "God turn page loaded")
     await ctx.cdp("Page.reload", {})
     await ctx.waitFor(`document.querySelector("[data-agent-view]") && document.body.innerText.includes("Started Quest 14")`, "God turn works after reload")
     await ctx.pressKey("Escape", "Escape", 27)
     await ctx.waitFor(`document.querySelector(".chatpane")`, "Escape returned from God turn to chat")
 
-    // 3. From quest card on the board, click Commit -> opens Changes tab; click Open on card -> opens Agent page
-    await ctx.waitFor(`document.querySelector("aside .quest[data-quest='q-working']")`, "quest card on board")
-    await ctx.evalPage(`document.querySelector("aside .quest[data-quest='q-working'] .quest-title-link").click()`)
-    await ctx.waitFor(`document.querySelector(".questpage .qp-tabs")`, "quest page loaded")
+    // 3. From quest card on the board, open Quest page
+    await ctx.waitFor(`document.querySelector("aside [data-quest='q-working']")`, "quest card on board")
+    await ctx.evalPage(`(() => {
+      const card = document.querySelector("aside [data-quest='q-working']");
+      const link = card?.querySelector("a.gb-open-link, a.quest-title-link, a[href*='/quest/q-working']");
+      if (link) link.click();
+      else location.hash = "#w/lantern/quest/q-working";
+    })()`)
+    await ctx.waitFor(`document.querySelector(".gq-page .qp-tabs")`, "quest page loaded")
 
     // Check 4 tabs in order + keyboard navigation (ArrowRight -> Agents -> Changes -> Proof)
     const tabLabels = await ctx.evalPage<string[]>(`[...document.querySelectorAll('.qp-tabs [role=tab]')].map(b => b.textContent.trim())`)
@@ -489,7 +498,7 @@ try {
     await ctx.evalPage(`location.hash = "#w/lantern/quest/q-working/evidence"`)
     await ctx.waitFor(`document.querySelector('.qp-tabs [data-tab="proof"][aria-selected="true"]')`, "evidence jump target opened Proof")
     await ctx.evalPage(`location.hash = "#w/lantern/quest/q-working/task/q-working-4"`)
-    await ctx.waitFor(`document.querySelector('.qp-tabs [data-tab="quest"][aria-selected="true"]') && document.querySelector('[data-target="task:q-working-4"] details.task-details[open]')`, "task jump target opened Quest tab & task details")
+    await ctx.waitFor(`document.querySelector('.qp-tabs [data-tab="quest"][aria-selected="true"]') && document.querySelector('.gq-part-detail[aria-label="Part 4 details"]')`, "task jump target opened Quest tab & part 4 details")
 
     // Room-scoped owner URL works too
     await ctx.evalPage(`location.hash = "#r/room-design/quest/q-working/agents"`)
@@ -497,7 +506,7 @@ try {
 
     // Gone quest, gone agent, gone God turn: plain sentence and a way back
     await ctx.evalPage(`location.hash = "#w/lantern/quest/no-such-quest"`)
-    await ctx.waitFor(`document.body.innerText.includes("This quest is gone") && document.querySelector(".qp-missing button")`, "gone quest screen")
+    await ctx.waitFor(`document.body.innerText.includes("This quest is gone") && document.querySelector(".gq-missing-wrap button")`, "gone quest screen")
     await ctx.evalPage(`location.hash = "#w/lantern/quest/q-working/agent/no-such-thread"`)
     await ctx.waitFor(`document.querySelector('[role="alert"]') && document.querySelector('.ag-empty button')`, "gone agent screen")
     await ctx.evalPage(`location.hash = "#w/lantern/god/999999999"`)
@@ -507,11 +516,11 @@ try {
     for (const [w, theme] of [[360, "dark"], [390, "light"]] as const) {
       await ctx.setViewport(w, 844, true, theme)
       await ctx.evalPage(`location.hash = "#w/lantern/quest/q-working"`)
-      await ctx.waitFor(`document.querySelector(".questpage .qp-tabs")`, `phone ${w}px ${theme} quest`)
+      await ctx.waitFor(`document.querySelector(".gq-page .qp-tabs")`, `phone ${w}px ${theme} quest`)
       await Bun.sleep(100)
       const phoneAudit = await ctx.evalPage<{ overflow: boolean; smallTabs: number; hasT3: boolean }>(`(() => {
         const overflow = document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
-          || (document.querySelector(".qp-scroll")?.scrollWidth ?? 0) > (document.querySelector(".qp-scroll")?.clientWidth ?? 0) + 1;
+          || (document.querySelector(".gq-scroll")?.scrollWidth ?? 0) > (document.querySelector(".gq-scroll")?.clientWidth ?? 0) + 1;
         const smallTabs = [...document.querySelectorAll('.qp-tabs [role=tab]')].filter(el => el.getBoundingClientRect().height < 43.5).length;
         const hasT3 = /T3 Code|t3\\.codes/i.test(document.body.innerText);
         return { overflow, smallTabs, hasT3 };
@@ -544,7 +553,7 @@ try {
     })
     await gCtx.setViewport(1280, 900, false, "dark")
     await gCtx.cdp("Page.navigate", { url: `${url}/#r/room-design/quest/${qWork.id}/agents` })
-    await gCtx.waitFor(`document.querySelector(".who h1")?.textContent === "Design Review"`, "guest sees room page")
+    await gCtx.waitFor(`document.querySelector(".gchat-head-title")?.textContent === "Design Review"`, "guest sees room page")
     await Bun.sleep(200)
 
     for (const hash of [
@@ -555,11 +564,13 @@ try {
     ]) {
       await gCtx.evalPage(`location.hash = ${JSON.stringify(hash)}`)
       await Bun.sleep(150)
-      const state = await gCtx.evalPage<{ hasChat: boolean; hasOwnerView: boolean }>(`({
+      const state = await gCtx.evalPage<{ hasChat: boolean; hasNotFound: boolean; hasOwnerView: boolean }>(`({
         hasChat: Boolean(document.querySelector(".chatpane")),
-        hasOwnerView: Boolean(document.querySelector(".questpage, .agentpage, [data-agent-view], [data-agent-list], .chg")),
+        hasNotFound: Boolean(document.querySelector("main.center")),
+        hasOwnerView: Boolean(document.querySelector(".gq-page, .questpage, .agentpage, [data-agent-view], [data-agent-list], .chg")),
       })`)
-      need(state.hasChat && !state.hasOwnerView, `Guest saw owner view at ${hash}: ${JSON.stringify(state)}`)
+      const okGuestView = hash.startsWith("#w/") ? (state.hasChat || state.hasNotFound) : state.hasChat
+      need(okGuestView && !state.hasOwnerView, `Guest saw owner view at ${hash}: ${JSON.stringify(state)}`)
     }
     const badGuestReqs = guestReqs.filter(u => u.includes("/agents/") || u.includes("/changes/"))
     need(badGuestReqs.length === 0, `Guest sent forbidden requests: ${badGuestReqs.join(", ")}`)

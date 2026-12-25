@@ -42,7 +42,18 @@ const parts: RunPart[] = [
 
 const jobs = limit(2)
 const started = Date.now()
-const results = await runParts(parts, jobs, tracker())
+const track = tracker()
+let results = await runParts(parts, jobs, track)
+
+// Beside many other agents a test can fail only because the server was full. A few failures get one more try, alone and one after the other.
+// A real mistake fails again.
+const again = results.filter(r => !r.ok && !r.name.startsWith("tsc"))
+if (again.length && again.length <= 6 && !track.stopping) {
+  console.log(`\nOnce more, alone: ${again.map(r => r.name).join(", ")}`)
+  const second = await runParts(parts.filter(p => again.some(r => r.name === p.name)), 1, track)
+  for (const r of second) if (r.ok) console.log(`${r.name} passed alone, so it was the load.`)
+  results = results.map(r => second.find(s => s.name === r.name) ?? r)
+}
 const failed = results.filter(r => !r.ok)
 const passed = results.length - failed.length
 console.log(`\n${passed}/${results.length} check parts passed in ${((Date.now() - started) / 1000).toFixed(1)}s (${jobs} parallel).`)

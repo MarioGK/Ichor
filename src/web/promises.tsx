@@ -26,7 +26,7 @@ export function StartAnyway({ q }: { q: Quest }) {
 
 export const taskModel = (t: Task) => t.run?.model || t.model
 
-const shotBy = (s: Shot) => s.by === "judge" ? "Judge" : s.n !== undefined ? `Task ${s.n}` : "Builder"
+const shotBy = (s: Shot) => s.by === "judge" ? "Angel" : s.n !== undefined ? `Task ${s.n}` : "Builder"
 const shotUrl = (id: string) => `/media/${encodeURIComponent(id)}`
 
 /** Pictures taken as proof by the Judge or builders, with a modal viewer. */
