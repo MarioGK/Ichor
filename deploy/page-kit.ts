@@ -288,6 +288,7 @@ export async function serveModule(opts: {
 
 /** Starts real Ichor (`src/main.ts`) with a throwaway `ICHOR_HOME` and seeded `ichor.db` documents. */
 export async function startIchor(opts: {
+  cwd?: string
   docs?: Array<{ kind: string; id: string; doc: Record<string, unknown> }>
   media?: Record<string, Uint8Array | string>
   env?: Record<string, string>
@@ -321,7 +322,7 @@ export async function startIchor(opts: {
     const port = await freePort()
     const url = `http://127.0.0.1:${port}`
     proc = Bun.spawn([process.execPath, "src/main.ts"], {
-      cwd: REPO,
+      cwd: opts.cwd ? resolve(opts.cwd) : REPO,
       env: {
         PATH: process.env.PATH!,
         HOME: tmp,

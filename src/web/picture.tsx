@@ -1,11 +1,14 @@
 /** One full-screen viewer for any picture in Ichor, with pinch/wheel/double-tap zoom and Mark over it. */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { holds } from "./live.ts"
-import { loadPictureImage, Mark, verifyPictureSource } from "./mark.tsx"
-import "./mark.css"
+import { ensureMarkCss } from "./mark-style.ts"
+import { loadPictureImage, verifyPictureSource } from "./picture-check.ts"
+import { MarkHost } from "./picture-host.tsx"
 import { closePicture, openedPicture, subscribePicture, type PictureRequest } from "./picture-open.ts"
 
 export { closePicture, openPicture, type PictureRequest } from "./picture-open.ts"
+
+ensureMarkCss()
 
 export interface PictureProps extends PictureRequest {
   onClose: () => void
@@ -500,7 +503,7 @@ export function Picture({ src, name, type, caption, blob, onMark, onClose }: Pic
       </dialog>
 
       {marking && onMark && (
-        <Mark
+        <MarkHost
           src={src}
           name={name}
           type={type}

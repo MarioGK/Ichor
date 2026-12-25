@@ -395,7 +395,40 @@ async function main() {
 
   let page: Page | undefined
   let guestPage: Page | undefined
+  let lazyPage: Page | undefined
+  let stallPage: Page | undefined
   try {
+    const indexHtml = await fetch(server.url).then(r => r.text())
+    const entryScript = indexHtml.match(/<script[^>]+src="([^"]+)"/)?.[1]
+    need(entryScript && entryScript.startsWith("/chunk-") && entryScript.endsWith(".js"), `Could not find entry script in built HTML: ${indexHtml.slice(0, 300)}`)
+
+    const chunkTextCache = new Map<string, string>()
+    const chunkText = async (path: string): Promise<string> => {
+      const cached = chunkTextCache.get(path)
+      if (cached !== undefined) return cached
+      const txt = await fetch(`${server.url}${path}`).then(r => r.text())
+      chunkTextCache.set(path, txt)
+      return txt
+    }
+    const mediaMarkersIn = async (paths: string[]) => {
+      const found = new Set<string>()
+      for (const p of paths) {
+        const txt = await chunkText(p)
+        if (txt.includes("Mark picture")) found.add("picture")
+        if (txt.includes("Attach marked copy")) found.add("mark")
+        if (txt.includes("heif-1.23.7")) found.add("photo")
+        if (txt.includes("Timed out reading video.")) found.add("film")
+        if (txt.includes("/media/up")) found.add("upload")
+      }
+      return [...found].sort()
+    }
+    const loadedChunkPaths = async (p: Page) =>
+      await p.eval<string[]>(`
+        [...new Set(performance.getEntriesByType("resource")
+          .map(r => { try { return new URL(r.name).pathname } catch { return "" } })
+          .filter(p => /^\\/chunk-.*\\.js$/.test(p)))]
+      `)
+
     page = await launchPage({ viewport: "phone", theme: "dark" })
     await server.signIn(page, "w/proj-1/chat")
     await page.waitFor(`!!document.querySelector(".say textarea")`, { timeout: 12_000, label: "God composer ready" })
@@ -409,7 +442,13 @@ async function main() {
       addEventListener("unhandledrejection", e => window.__errs.push(String(e.reason)));
     })()`)
 
-    // Monitor HEIF worker fetches via Resource Timing before any HEIC is attached.
+    // Monitor lazy media JS chunks and HEIF worker fetches via Resource Timing before any media action.
+    const initialChunks = await loadedChunkPaths(page)
+    const initialMedia = await mediaMarkersIn(initialChunks)
+    need(
+      initialMedia.length === 0,
+      `First page loaded lazy media chunks upfront: ${JSON.stringify(initialMedia)} in ${JSON.stringify(initialChunks)}`,
+    )
     const initialHeif = await page.eval<number>(`performance.getEntriesByType("resource").filter(r => r.name.includes("heif-1.23.7")).length`)
     need(initialHeif === 0, `HEIF decoder loaded on first page load (${initialHeif} requests)`)
 
@@ -946,6 +985,177 @@ async function main() {
       `Guest media isolation failed: ${JSON.stringify(isolation)}`,
     )
 
+    // --- 14. On-demand chunk loading, saveData prefetch suppression, failing-chunk recovery, and stalled-chunk timeout ---
+    lazyPage = await launchPage({ viewport: "phone", theme: "dark" })
+    // Enable saveData on this page so idle prefetch stays quiet while we test each chunk on demand, on failure, and on stall.
+    await lazyPage.cdp("Page.addScriptToEvaluateOnNewDocument", {
+      source: `Object.defineProperty(navigator, "connection", { configurable: true, get: () => ({ saveData: true, effectiveType: "4g" }) });`,
+    })
+    await server.signIn(lazyPage, "w/proj-1/chat")
+    await lazyPage.waitFor(`!!document.querySelector('button.shot[aria-label="Open dashboard.png"]')`, { timeout: 12_000, label: "Lazy check page ready" })
+
+    const chunks0 = await loadedChunkPaths(lazyPage)
+    const media0 = await mediaMarkersIn(chunks0)
+    need(media0.length === 0, `Lazy page loaded media chunks upfront: ${JSON.stringify(media0)}`)
+
+    // Write draft text that must survive every chunk failure, stall, and retry.
+    await lazyPage.eval(`(() => {
+      const ta = document.querySelector(".say textarea");
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
+      setter.call(ta, "Keep my draft words.");
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`)
+
+    // 14a. Picture viewer chunk fails -> plain sentence & Try again -> unblocked Try again loads picture chunk.
+    await lazyPage.cdp("Network.setBlockedURLs", { urls: ["*chunk-*.js"] })
+    await clickCenter(lazyPage, 'button.shot[aria-label="Open dashboard.png"]', { touch: true })
+    await lazyPage.waitFor(`!!document.querySelector('.pic-dialog[open] .media-host-card[role="alert"]')`, { timeout: 8_000, label: "Picture chunk error shown" })
+    const picFail = await lazyPage.eval<{ text: string; retryH: number; draft: string }>(`({
+      text: document.querySelector('.pic-dialog[open] .media-host-card[role="alert"] p')?.textContent ?? "",
+      retryH: document.querySelector('.pic-dialog[open] .media-host-btn-go')?.getBoundingClientRect().height ?? 0,
+      draft: document.querySelector('.say textarea')?.value ?? "",
+    })`)
+    need(/picture viewer could not load/i.test(picFail.text) && picFail.retryH >= 44 && picFail.draft === "Keep my draft words.",
+      `Picture chunk failure UI wrong: ${JSON.stringify(picFail)}`)
+
+    await lazyPage.cdp("Network.setBlockedURLs", { urls: [] })
+    await clickCenter(lazyPage, '.pic-dialog[open] .media-host-btn-go', { touch: true })
+    await lazyPage.waitFor(`!!document.querySelector(".pic-dialog[open] .pic-photo")`, { timeout: 10_000, label: "Picture loaded after Try again" })
+    const chunksAfterPic = await loadedChunkPaths(lazyPage)
+    const mediaAfterPic = await mediaMarkersIn(chunksAfterPic)
+    need(mediaAfterPic.includes("picture") && !mediaAfterPic.includes("mark"),
+      `Picture chunk did not load cleanly on demand: ${JSON.stringify(mediaAfterPic)}`)
+
+    // 14b. Mark drawing chunk fails -> plain sentence & Try again -> unblocked Try again loads mark chunk.
+    await lazyPage.cdp("Network.setBlockedURLs", { urls: ["*chunk-*.js"] })
+    await clickCenter(lazyPage, '.pic-dialog[open] button[aria-label="Mark picture"]', { touch: true })
+    await lazyPage.waitFor(`!!document.querySelector('.mark-dialog[open] .media-host-card[role="alert"]')`, { timeout: 8_000, label: "Mark chunk error shown" })
+    const markFail = await lazyPage.eval<{ text: string; retryH: number; picStillOpen: boolean }>(`({
+      text: document.querySelector('.mark-dialog[open] .media-host-card[role="alert"] p')?.textContent ?? "",
+      retryH: document.querySelector('.mark-dialog[open] .media-host-btn-go')?.getBoundingClientRect().height ?? 0,
+      picStillOpen: !!document.querySelector('.pic-dialog[open]'),
+    })`)
+    need(/drawing tools could not load/i.test(markFail.text) && markFail.retryH >= 44 && markFail.picStillOpen,
+      `Mark chunk failure UI wrong: ${JSON.stringify(markFail)}`)
+
+    await lazyPage.cdp("Network.setBlockedURLs", { urls: [] })
+    await clickCenter(lazyPage, '.mark-dialog[open] .media-host-btn-go', { touch: true })
+    await lazyPage.waitFor(`!!document.querySelector(".mark-dialog[open] .mark-photo")`, { timeout: 10_000, label: "Mark loaded after Try again" })
+    const chunksAfterMark = await loadedChunkPaths(lazyPage)
+    const mediaAfterMark = await mediaMarkersIn(chunksAfterMark)
+    need(mediaAfterMark.includes("mark"), `Mark chunk did not load on demand: ${JSON.stringify(mediaAfterMark)}`)
+
+    // Close Mark then Picture with Escape.
+    await lazyPage.press("Escape")
+    await lazyPage.waitFor(`!document.querySelector(".mark-dialog[open]")`, { timeout: 5_000, label: "Mark closed" })
+    await lazyPage.press("Escape")
+    await lazyPage.waitFor(`!document.querySelector(".pic-dialog[open]")`, { timeout: 5_000, label: "Picture closed" })
+
+    // 14c. Photo chunk fails -> plain sentence & Try again, file + draft kept -> unblocked Try again succeeds.
+    await lazyPage.cdp("Network.setBlockedURLs", { urls: ["*chunk-*.js"] })
+    await lazyPage.chooseFiles('.say input[type="file"]', [join(SAMPLES, "turned.jpg")])
+    await lazyPage.waitFor(`!!document.querySelector(".tray li[data-wrong][data-retry]")`, { timeout: 8_000, label: "Photo chunk error shown in tray" })
+    const photoFail = await lazyPage.eval<{ text: string; retryH: number; draft: string }>(`({
+      text: document.querySelector(".tray li[data-wrong] .chip-error, .tray li[data-wrong] small")?.textContent ?? "",
+      retryH: document.querySelector(".tray li .tray-retry")?.getBoundingClientRect().height ?? 0,
+      draft: document.querySelector(".say textarea")?.value ?? "",
+    })`)
+    need(/photo tools/i.test(photoFail.text) && photoFail.retryH >= 44 && photoFail.draft === "Keep my draft words.",
+      `Photo chunk failure UI wrong: ${JSON.stringify(photoFail)}`)
+
+    await lazyPage.cdp("Network.setBlockedURLs", { urls: [] })
+    await clickCenter(lazyPage, ".tray li .tray-retry", { touch: true })
+    await lazyPage.waitFor(`document.querySelectorAll(".tray li").length === 1 && !document.querySelector(".tray li .chip-bar") && !document.querySelector(".tray li[data-wrong]")`, { timeout: 15_000, label: "Photo uploaded after Try again" })
+    const chunksAfterPhoto = await loadedChunkPaths(lazyPage)
+    const mediaAfterPhoto = await mediaMarkersIn(chunksAfterPhoto)
+    need(mediaAfterPhoto.includes("photo") && mediaAfterPhoto.includes("upload"),
+      `Photo/upload chunks did not load on demand: ${JSON.stringify(mediaAfterPhoto)}`)
+    await clickCenter(lazyPage, ".tray li .tray-remove", { touch: true })
+    await lazyPage.waitFor(`document.querySelectorAll(".tray li").length === 0`, { timeout: 5_000, label: "Lazy tray cleared" })
+
+    // 14d & 14e (run side by side in one ~20s window): a chunk that STALLS (never answers, never fails)
+    // hits the ~20s time limit for both an opening card (Picture) and attach.ts (video tools), keeps
+    // the attached file and draft text, and a later Try again succeeds via ?retry=1 even while the first request stays stalled.
+    stallPage = await launchPage({ viewport: "phone", theme: "dark" })
+    await stallPage.cdp("Page.addScriptToEvaluateOnNewDocument", {
+      source: `Object.defineProperty(navigator, "connection", { configurable: true, get: () => ({ saveData: true, effectiveType: "4g" }) });`,
+    })
+    await server.signIn(stallPage, "w/proj-1/chat")
+    await stallPage.waitFor(`!!document.querySelector('button.shot[aria-label="Open dashboard.png"]')`, { timeout: 12_000, label: "Stall check page ready" })
+    await stallPage.eval(`(() => {
+      const ta = document.querySelector(".say textarea");
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
+      setter.call(ta, "Keep stall draft.");
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`)
+
+    // Pause every /chunk-*.js request (never continue or fail); ?retry=N does not match *chunk-*.js so Try again bypasses the stall.
+    await Promise.all([
+      lazyPage.cdp("Fetch.enable", { patterns: [{ urlPattern: "*chunk-*.js" }] }),
+      stallPage.cdp("Fetch.enable", { patterns: [{ urlPattern: "*chunk-*.js" }] }),
+    ])
+
+    const [filmStallMs, picStallMs] = await Promise.all([
+      (async () => {
+        const t0 = Date.now()
+        await lazyPage!.chooseFiles('.say input[type="file"]', [join(SAMPLES, "silent.mp4")])
+        await lazyPage!.waitFor(`!!document.querySelector(".tray li[data-wrong][data-retry]")`, { timeout: 30_000, label: "Stalled video chunk timed out in tray" })
+        const elapsed = Date.now() - t0
+        const filmFail = await lazyPage!.eval<{ text: string; retryH: number; draft: string; count: number }>(`({
+          text: document.querySelector(".tray li[data-wrong] .chip-error, .tray li[data-wrong] small")?.textContent ?? "",
+          retryH: document.querySelector(".tray li .tray-retry")?.getBoundingClientRect().height ?? 0,
+          draft: document.querySelector(".say textarea")?.value ?? "",
+          count: document.querySelectorAll(".tray li").length,
+        })`)
+        need(
+          elapsed >= 18_000 && /video tools/i.test(filmFail.text) && filmFail.retryH >= 44 && filmFail.count === 1 && filmFail.draft === "Keep my draft words.",
+          `Stalled video chunk UI/timeout wrong (${elapsed}ms): ${JSON.stringify(filmFail)}`,
+        )
+        await clickCenter(lazyPage!, ".tray li .tray-retry", { touch: true })
+        await lazyPage!.waitFor(`document.querySelectorAll(".tray li").length === 1 && !document.querySelector(".tray li .chip-bar") && !document.querySelector(".tray li[data-wrong]")`, { timeout: 15_000, label: "Video finished after stalled-chunk Try again" })
+        await lazyPage!.cdp("Fetch.disable")
+        return elapsed
+      })(),
+      (async () => {
+        const t0 = Date.now()
+        await clickCenter(stallPage!, 'button.shot[aria-label="Open dashboard.png"]', { touch: true })
+        await stallPage!.waitFor(`!!document.querySelector('.pic-dialog[open] .media-host-card[role="status"]')`, { timeout: 3_000, label: "Picture loading state shown immediately" })
+        await stallPage!.waitFor(`!!document.querySelector('.pic-dialog[open] .media-host-card[role="alert"]')`, { timeout: 30_000, label: "Stalled picture chunk timed out" })
+        const elapsed = Date.now() - t0
+        const picStall = await stallPage!.eval<{ text: string; retryH: number; draft: string }>(`({
+          text: document.querySelector('.pic-dialog[open] .media-host-card[role="alert"] p')?.textContent ?? "",
+          retryH: document.querySelector('.pic-dialog[open] .media-host-btn-go')?.getBoundingClientRect().height ?? 0,
+          draft: document.querySelector('.say textarea')?.value ?? "",
+        })`)
+        need(
+          elapsed >= 18_000 && /picture viewer could not load/i.test(picStall.text) && picStall.retryH >= 44 && picStall.draft === "Keep stall draft.",
+          `Stalled picture chunk UI/timeout wrong (${elapsed}ms): ${JSON.stringify(picStall)}`,
+        )
+        await clickCenter(stallPage!, '.pic-dialog[open] .media-host-btn-go', { touch: true })
+        await stallPage!.waitFor(`!!document.querySelector(".pic-dialog[open] .pic-photo")`, { timeout: 10_000, label: "Picture opened after stalled-chunk Try again" })
+        await stallPage!.cdp("Fetch.disable")
+        return elapsed
+      })(),
+    ])
+
+    const chunksAfterFilm = await loadedChunkPaths(lazyPage)
+    const mediaAfterFilm = await mediaMarkersIn(chunksAfterFilm)
+    need(mediaAfterFilm.includes("film"), `Film chunk did not load on demand: ${JSON.stringify(mediaAfterFilm)}`)
+    need((await lazyPage.eval<string>(`document.querySelector(".say textarea")?.value ?? ""`)) === "Keep my draft words.",
+      "Draft words were lost across chunk failures and stall")
+
+    // 14f. Idle prefetch on normal connection (guestPage stayed open idle while lazyPage & stallPage ran).
+    const prefetched = await (async () => {
+      const deadline = Date.now() + 12_000
+      while (Date.now() < deadline) {
+        const got = await mediaMarkersIn(await loadedChunkPaths(guestPage!))
+        if (got.length === 5) return got
+        await Bun.sleep(250)
+      }
+      return await mediaMarkersIn(await loadedChunkPaths(guestPage!))
+    })()
+    need(prefetched.length === 5, `Idle prefetch did not warm all 5 lazy media chunks on normal connection: ${JSON.stringify(prefetched)}`)
+
     // Verify CSP stayed clean across the entire run.
     const violations = await page.eval<string[]>(`window.__csp ?? []`)
     cspViolations.push(...violations)
@@ -960,10 +1170,13 @@ async function main() {
       `turned(${turnedJpgInfo.width}x${turnedJpgInfo.height}), screen.png(exact), ` +
       `talk.mp4(${stTalk.doc.film!.stills.length} stills + words), silent.mp4(${stSilent.doc.film!.stills.length} stills), ` +
       `broken(jpg/heic/mp4), 4x Mark(tray/msg/guest-room/proof), cancel, offline-resume(5MB), reload, >50MB(0 req), ` +
-      `hanging-speech(${hangElapsed}ms), voice-via-up, SVG/HTML, guest-isolation` +
+      `hanging-speech(${hangElapsed}ms), voice-via-up, SVG/HTML, guest-isolation, ` +
+      `lazy-chunks(0->pic->mark->photo+up->film, fail+retry, stall-timeout(film ${filmStallMs}ms, pic ${picStallMs}ms)+retry, idle-prefetch=5/5)` +
       (WANT_SHOTS ? `, shots -> ${SHOTS_DIR}` : ""),
     )
   } finally {
+    await stallPage?.close().catch(() => {})
+    await lazyPage?.close().catch(() => {})
     await guestPage?.close().catch(() => {})
     await page?.close().catch(() => {})
     await server.close().catch(() => {})

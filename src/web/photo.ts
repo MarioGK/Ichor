@@ -9,13 +9,8 @@
  * - Serializes work one photo at a time and releases bitmaps, object URLs, canvases, and workers promptly.
  */
 
-export type PhotoMime =
-  | "image/png"
-  | "image/jpeg"
-  | "image/webp"
-  | "image/gif"
-  | "image/avif"
-  | "image/heic"
+import { sniffPhoto, type PhotoMime } from "./photo-sniff.ts"
+export { sniffPhoto, type PhotoMime } from "./photo-sniff.ts"
 
 export type PreparedPhoto = {
   file: File
@@ -32,10 +27,6 @@ const SMALL_PNG_BYTES = 1_500_000
 const MAX_HEIC_FILE_BYTES = 128 * 1024 * 1024
 const HEIF_WORKER_URL = "/heif-1.23.7/worker.js"
 const HEIF_TIMEOUT_MS = 45_000
-
-const HEIF_STRICT_BRANDS = new Set(["heic", "heix", "heim", "heis", "hevc", "hevx"])
-const HEIF_CONTAINER_BRANDS = new Set(["mif1", "msf1"])
-const AVIF_BRANDS = new Set(["avif", "avis"])
 
 const NOTE_UNREADABLE = "This photo could not be opened here. Send it as JPEG."
 const NOTE_TIMEOUT = "This photo took too long to open here. Send it as JPEG."
@@ -125,26 +116,6 @@ function readFtypBrands(b: Uint8Array): { major: string; compat: string[] } | un
   const compat: string[] = []
   for (let p = 16; p + 4 <= end; p += 4) compat.push(ascii(b, p, 4))
   return { major, compat }
-}
-
-/** Sniffs a supported picture type from its first bytes only; never trusts file names or MIME types. */
-export function sniffPhoto(b: Uint8Array): PhotoMime | undefined {
-  if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 &&
-      b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a) return "image/png"
-  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg"
-  if (b.length >= 6 && (ascii(b, 0, 6) === "GIF87a" || ascii(b, 0, 6) === "GIF89a")) return "image/gif"
-  if (b.length >= 12 && ascii(b, 0, 4) === "RIFF" && ascii(b, 8, 4) === "WEBP") return "image/webp"
-  const ftyp = readFtypBrands(b)
-  if (ftyp) {
-    if (AVIF_BRANDS.has(ftyp.major)) return "image/avif"
-    if (HEIF_STRICT_BRANDS.has(ftyp.major)) return "image/heic"
-    if (HEIF_CONTAINER_BRANDS.has(ftyp.major)) {
-      if (ftyp.compat.some(c => HEIF_STRICT_BRANDS.has(c))) return "image/heic"
-      if (ftyp.compat.some(c => AVIF_BRANDS.has(c))) return "image/avif"
-      return "image/heic"
-    }
-  }
-  return undefined
 }
 
 // --- Animation and header inspection ---

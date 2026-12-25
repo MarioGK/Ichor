@@ -5,8 +5,8 @@ import { isDisplayableImage, progressText, type AttachFile } from "./attach.ts"
 import { ChipIcon } from "./chip.tsx"
 import { openViewer, resolveKind, svgOrHtmlKind } from "./filecard.tsx"
 import { FileName } from "./filename.tsx"
-import { quiet } from "./game/later.tsx"
 import { holds } from "./live.ts"
+import { MarkHost } from "./picture-host.tsx"
 import { openPicture } from "./picture-open.ts"
 import { Icon, size } from "./ui.tsx"
 
@@ -112,9 +112,6 @@ function revealCard(ul: HTMLElement, li: HTMLElement): boolean {
   ul.scrollTop = nextY
   return true
 }
-
-// Drawing is large: its file comes when somebody first marks a picture.
-const Mark = quiet(async () => (await import("./mark.tsx")).Mark)
 
 export function Tray({
   files,
@@ -507,7 +504,7 @@ export function Tray({
     </div>}
 
     {marking && (
-      <Mark
+      <MarkHost
         src={marking.src}
         name={marking.name}
         type={marking.type}

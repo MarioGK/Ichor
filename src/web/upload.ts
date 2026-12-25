@@ -1,6 +1,8 @@
 /** Resumable browser uploads with real byte progress, offline recovery, server-restart survival and cancel. */
 import { MOST, PART } from "../limits.ts"
 import type { Media } from "../types.ts"
+import { tooLargeMessage } from "./upload-limits.ts"
+export { tooLargeMessage } from "./upload-limits.ts"
 
 export type Uploaded = Media & { text?: string }
 
@@ -56,34 +58,6 @@ class ReadError extends Error {}
 let inFlight = 0
 /** True while at least one upload is active (for live.ts `holds` so reloads wait). */
 export const active = () => inFlight > 0
-
-const VIDEO_EXT = /\.(mp4|m4v|mov|webm|mkv|avi|3gp)$/i
-const AUDIO_EXT = /\.(mp3|m4a|wav|ogg|opus|flac|aac|weba)$/i
-const IMAGE_OR_DOC_EXT = /\.(png|jpe?g|gif|webp|avif|heic|heif|pdf|txt|md)$/i
-
-function formatMb(bytes: number): string {
-  const mb = bytes / (1024 * 1024)
-  if (bytes > MOST && mb < 50.5) return `${(Math.ceil(mb * 10) / 10).toFixed(1)} MB`
-  return mb >= 10 || Math.abs(mb - Math.round(mb)) < 0.05 ? `${Math.round(mb)} MB` : `${mb.toFixed(1)} MB`
-}
-
-/** Plain pre-upload refusal for files larger than MOST. */
-export function tooLargeMessage(bytes: number, type = "", name = ""): string {
-  const limit = formatMb(MOST)
-  const actual = formatMb(bytes)
-  let tip = "Shorten the video or send a smaller one."
-  if (type.startsWith("audio/") || (!type && AUDIO_EXT.test(name))) {
-    tip = "Shorten the recording or send a smaller one."
-  } else if (
-    type.startsWith("image/") ||
-    type === "application/pdf" ||
-    type.startsWith("text/") ||
-    (!type && IMAGE_OR_DOC_EXT.test(name) && !VIDEO_EXT.test(name))
-  ) {
-    tip = "Send a smaller file."
-  }
-  return `This file is ${actual}. Ichor takes at most ${limit}. ${tip}`
-}
 
 function randomToken(): string {
   const buf = new Uint8Array(18)

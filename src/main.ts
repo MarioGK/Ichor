@@ -50,19 +50,33 @@ const models: Project["models"] = { god: "claudeAgent/claude-opus-5-6:medium", l
 
 // --- The page, and the headers of every answer ---
 
-const files = new Map<string, { body: Blob; cache: string }>()
+const files = new Map<string, { body: Blob; cache: string; type?: string }>()
+const lazyChunks = new Map<string, string>()
 const brand = { "/icon.svg": "icon.svg", "/touch.png": "apple-touch-180.png", "/app-192.png": "app-192.png", "/app-512.png": "app-512.png", "/app-maskable-512.png": "app-maskable-512.png", "/badge.png": "badge-96.png" }
 for (const [path, name] of Object.entries(brand)) files.set(path, { body: Bun.file(new URL(`./web/brand/${name}`, import.meta.url)), cache: "public, max-age=86400" })
 files.set("/sw.js", { body: Bun.file(new URL("./web/sw.js", import.meta.url)), cache: "no-cache" })
 for (const [p, f] of heifFiles) files.set(p, f)
 files.set("/voice-worklet.js", { body: Bun.file(new URL("./web/voice/worklet.js", import.meta.url)), cache: "no-cache" })
+function builtContentType(path: string, type: string): string {
+  if (type && type !== "application/octet-stream") return type
+  if (path.endsWith(".js") || path.endsWith(".mjs")) return "text/javascript;charset=utf-8"
+  if (path.endsWith(".css")) return "text/css;charset=utf-8"
+  if (path.endsWith(".html")) return "text/html;charset=utf-8"
+  if (path.endsWith(".svg")) return "image/svg+xml"
+  if (path.endsWith(".wasm")) return "application/wasm"
+  return type || "application/octet-stream"
+}
 // Bun's own route for a page takes no headers, so outside of development Ichor bundles the page at its start and sends it itself.
 if (!dev) {
   const built = await Bun.build({ entrypoints: [fileURLToPath(new URL("./web/index.html", import.meta.url))], splitting: true, minify: true, publicPath: "/", define: { "process.env.NODE_ENV": '"production"' } })
   for (const o of built.outputs) {
-    const path = o.path.replace(/^\./, "")
-    if (path.endsWith(".html")) files.set("/", { body: o, cache: "no-cache" })
-    else files.set(path, { body: o, cache: "public, max-age=31536000, immutable" })
+    const path = o.path.startsWith("./") ? o.path.slice(1) : o.path.startsWith("/") ? o.path : `/${o.path}`
+    const type = builtContentType(path, o.type)
+    if (path.endsWith(".html")) files.set("/", { body: o, cache: "no-cache", type })
+    else {
+      files.set(path, { body: o, cache: "public, max-age=31536000, immutable", type })
+      if (o.kind === "chunk" && path.endsWith(".js")) lazyChunks.set(path, await o.text())
+    }
   }
 }
 
@@ -721,7 +735,17 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   const [, first = "", rest = "", more, extra] = path.split("/")
   if (path === "/health") return ready && !stopping ? Response.json({ version, store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })
   const file = reads ? files.get(path) : undefined
-  if (file) return new Response(file.body, { headers: { "content-type": file.body.type, "cache-control": file.cache } })
+  if (file) {
+    const retry = url.searchParams.get("retry")
+    const lazyJs = retry && /^\d{1,6}$/.test(retry) ? lazyChunks.get(path) : undefined
+    if (lazyJs !== undefined) {
+      // Propagate ?retry=N to lazy sub-chunks only (never the entry chunk) so browsers bypass stuck or poisoned module-map entries.
+      const patched = lazyJs.replace(/((?:from|import)\s*["'])(\/chunk-[\w-]+\.js)(["'])/g, (m, pre, target, post) =>
+        lazyChunks.has(target) ? `${pre}${target}?retry=${retry}${post}` : m)
+      return new Response(patched, { headers: { "content-type": file.type ?? "text/javascript;charset=utf-8", "cache-control": "no-store" } })
+    }
+    return new Response(file.body, { headers: { "content-type": file.type ?? file.body.type, "cache-control": file.cache } })
+  }
   const pdf = reads ? servePdfjs(path) : undefined
   if (pdf) return pdf
   if (path === "/share" && r.method === "POST") return new Response(null, { status: 303, headers: { location: "/" } })

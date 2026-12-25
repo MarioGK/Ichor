@@ -15,8 +15,10 @@ import { Menu, PhoneBar } from "./game/menu.tsx"
 import { openSearch, SearchPanel } from "./game/search.tsx"
 import { World } from "./game/world.tsx"
 import { useAllTasks, useLive, type State } from "./live.ts"
+import { scheduleMediaPrefetch } from "./media-chunks.ts"
 import { useNotify, useOpenNeeds } from "./notify.tsx"
 import { shownProject } from "./order.ts"
+import { Pictures } from "./picture-host.tsx"
 import { type RouteName } from "./routes.ts"
 import { go, mark, questPath, Tile, useNow, useRoute, type Route } from "./ui.tsx"
 import "./worker.ts"
@@ -36,8 +38,7 @@ const Device = later(async () => (await import("./settings.tsx")).Device, "div")
 const RoomSettings = later(async () => (await import("./settings.tsx")).RoomSettings, "div")
 const Workspace = later(async () => (await import("./settings.tsx")).Workspace, "div")
 
-// The picture viewer and the word about waiting recordings: not part of the first page, and never a waiting box.
-const Pictures = quiet(async () => (await import("./picture.tsx")).Pictures)
+// The word about waiting recordings: not part of the first page, and never a waiting box.
 const WaitingVoiceBanner = quiet(async () => (await import("./dictation.tsx")).WaitingVoiceBanner)
 
 /** The chat that shows: the one in the address, else the last one, else the first. */
@@ -164,7 +165,8 @@ function App() {
     return () => removeEventListener("keydown", keys)
   }, [live, route, questOpen, backTo])
 
-  useEffect(() => { if (live.seen) return loadRest([Pictures, WaitingVoiceBanner, Chat, Board, QuestPage, Servers, HistoryPage, Device, FolderPage]) }, [live.seen])
+  useEffect(() => { if (live.seen) return loadRest([WaitingVoiceBanner, Chat, Board, QuestPage, Servers, HistoryPage, Device, FolderPage]) }, [live.seen])
+  useEffect(() => { if (live.seen) scheduleMediaPrefetch() }, [live.seen])
 
   if (!live.seen) return <Gate live={live} />
 

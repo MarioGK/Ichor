@@ -8,10 +8,12 @@ import { MOST } from "../limits.ts"
 import type { Film } from "../types.ts"
 import { svgOrHtmlKind } from "./filecard.tsx"
 import { nameFor } from "./filename.tsx"
-import { DIRECT_AUDIO_LIMIT, prepareFilm, sendFilm, type PreparedFilm } from "./film.ts"
+import { DIRECT_AUDIO_LIMIT, type PreparedFilm } from "./film-limits.ts"
+import { getLoadedUpload, loadFilm, loadPhoto, loadUpload } from "./media-chunks.ts"
 import { parseKind, type Target } from "./outbox.ts"
-import { preparePhoto, sniffPhoto } from "./photo.ts"
-import { active as uploadActive, send as uploadSend, tooLargeMessage, UploadError, type UploadState, type UploadTarget } from "./upload.ts"
+import { sniffPhoto } from "./photo-sniff.ts"
+import { tooLargeMessage } from "./upload-limits.ts"
+import type { Uploaded, UploadState, UploadTarget } from "./upload.ts"
 import "./attach.css"
 
 export type AttachFile = {
@@ -64,7 +66,22 @@ const CLIENT_FILM_DEADLINE_MS = 35_000
 const FALLBACK_STILLS_TIMEOUT_MS = 10_000
 
 let runningCount = 0
-export const attachActive = () => runningCount > 0 || uploadActive()
+export const attachActive = () => runningCount > 0 || (getLoadedUpload()?.active() ?? false)
+
+// Remembers already-stored videos across a "Try again" if the lazy video chunk failed or timed out after upload.
+const uploadedVideos = new WeakMap<File, { targetKey: string; media: Uploaded }>()
+
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"))
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("Aborted", "AbortError"))
+    signal.addEventListener("abort", onAbort, { once: true })
+    promise.then(
+      v => { signal.removeEventListener("abort", onAbort); resolve(v) },
+      e => { signal.removeEventListener("abort", onAbort); reject(e) },
+    )
+  })
+}
 
 function ascii(b: Uint8Array, at: number, len: number): string {
   if (at < 0 || at + len > b.length) return ""
@@ -245,9 +262,19 @@ export function startAttach(args: RunAttachArgs): () => void {
       // 2. Prepare photo: resize upright, strip location, convert HEIC on demand.
       if (photoMime && !skipPrepare) {
         patch({ label: "Making the photo smaller", part: 0.08 })
+        let photoMod
+        try {
+          photoMod = await raceAbort(loadPhoto(), ac.signal)
+        } catch {
+          if (cancelled || ac.signal.aborted) return
+          onError("Could not load the photo tools. Check the connection and try again.", true)
+          return
+        }
+        if (cancelled) return
+
         let prepared
         try {
-          prepared = await preparePhoto(source, ac.signal)
+          prepared = await photoMod.preparePhoto(source, ac.signal)
         } catch (e) {
           if (cancelled || ac.signal.aborted) return
           onError(e instanceof Error && e.message ? e.message : "This photo could not be opened here. Send it as JPEG.", false)
@@ -289,43 +316,59 @@ export function startAttach(args: RunAttachArgs): () => void {
       const uploadTarget: UploadTarget = target.room
         ? { room: target.room, name: uploadName }
         : { project: target.project, name: uploadName }
+      const targetKey = target.room ? `r:${target.room}` : `p:${target.project ?? ""}`
+      const priorVideo = video ? uploadedVideos.get(source) : undefined
 
-      patch({ label: progressText(0, workFile.size), part: 0 })
+      let media: Uploaded
+      if (priorVideo && priorVideo.targetKey === targetKey) {
+        media = priorVideo.media
+      } else {
+        patch({ label: progressText(0, workFile.size), part: 0 })
 
-      const handle = uploadSend(workFile, uploadTarget, {
-        onState(s: UploadState) {
-          if (cancelled) return
-          if (s.state === "up") {
-            const frac = s.total > 0 ? Math.min(0.99, s.sent / s.total) : 0
-            patch({ part: frac, label: progressText(s.sent, s.total) })
-          } else if (s.state === "wait") {
-            const frac = s.total > 0 ? Math.min(0.99, s.sent / s.total) : 0
-            patch({ part: frac, label: "Waits for the connection, then goes on" })
-          } else if (s.state === "storing") {
-            patch({
-              part: 0.99,
-              label: workFile.type.startsWith("audio/") && speechEnabled()
-                ? "Listening to the words"
-                : progressText(s.total, s.total),
-            })
-          }
-        },
-      })
-      stopUpload = () => handle.stop()
+        let uploadMod
+        try {
+          uploadMod = await raceAbort(loadUpload(), ac.signal)
+        } catch {
+          if (cancelled || ac.signal.aborted) return
+          onError("Could not load the upload tools. Check the connection and try again.", true)
+          return
+        }
+        if (cancelled) return
 
-      let media
-      try {
-        media = await handle.done
-      } catch (e) {
+        const handle = uploadMod.send(workFile, uploadTarget, {
+          onState(s: UploadState) {
+            if (cancelled) return
+            if (s.state === "up") {
+              const frac = s.total > 0 ? Math.min(0.99, s.sent / s.total) : 0
+              patch({ part: frac, label: progressText(s.sent, s.total) })
+            } else if (s.state === "wait") {
+              const frac = s.total > 0 ? Math.min(0.99, s.sent / s.total) : 0
+              patch({ part: frac, label: "Waits for the connection, then goes on" })
+            } else if (s.state === "storing") {
+              patch({
+                part: 0.99,
+                label: workFile.type.startsWith("audio/") && speechEnabled()
+                  ? "Listening to the words"
+                  : progressText(s.total, s.total),
+              })
+            }
+          },
+        })
+        stopUpload = () => handle.stop()
+
+        try {
+          media = await handle.done
+        } catch (e) {
+          stopUpload = undefined
+          if (cancelled || (e instanceof uploadMod.UploadError && e.cancelled)) return
+          const why = e instanceof Error && e.message ? e.message : "The upload failed. Try again."
+          const retry = e instanceof uploadMod.UploadError ? e.retry : true
+          onError(why, retry)
+          return
+        }
         stopUpload = undefined
-        if (cancelled || (e instanceof UploadError && e.cancelled)) return
-        const why = e instanceof Error && e.message ? e.message : "The upload failed. Try again."
-        const retry = e instanceof UploadError ? e.retry : true
-        onError(why, retry)
-        return
+        if (cancelled) return
       }
-      stopUpload = undefined
-      if (cancelled) return
 
       // Let server-detected kind, odd, and macros win; never keep a preview for SVG, HTML, or non-picture/video.
       const finalKind = parseKind(media.kind) ?? detected.kind
@@ -368,6 +411,7 @@ export function startAttach(args: RunAttachArgs): () => void {
       }
 
       // 4. Video: extract stills in the browser and transcribe words (bounded so a hanging speech service never stalls forever).
+      uploadedVideos.set(source, { targetKey, media })
       patch({
         id: media.id,
         name: media.name,
@@ -380,9 +424,19 @@ export function startAttach(args: RunAttachArgs): () => void {
         label: "Looking at the video",
       })
 
+      let filmMod
+      try {
+        filmMod = await raceAbort(loadFilm(), ac.signal)
+      } catch {
+        if (cancelled || ac.signal.aborted) return
+        onError("Could not load the video tools. Check the connection and try again.", true)
+        return
+      }
+      if (cancelled) return
+
       let preparedFilm: PreparedFilm
       try {
-        preparedFilm = await prepareFilm(workFile, ac.signal)
+        preparedFilm = await filmMod.prepareFilm(workFile, ac.signal)
       } catch {
         if (cancelled || ac.signal.aborted) return
         preparedFilm = {
@@ -417,7 +471,7 @@ export function startAttach(args: RunAttachArgs): () => void {
       }, CLIENT_FILM_DEADLINE_MS)
 
       try {
-        finalMedia = await sendFilm(media.id, preparedFilm, filmDeadline.signal, step => {
+        finalMedia = await filmMod.sendFilm(media.id, preparedFilm, filmDeadline.signal, step => {
           if (cancelled) return
           if (step.phase === "sound") {
             const frac = 0.7 + 0.22 * (step.done / Math.max(1, step.total))
@@ -442,7 +496,7 @@ export function startAttach(args: RunAttachArgs): () => void {
           const fbAbort = () => fbAc.abort()
           ac.signal.addEventListener("abort", fbAbort, { once: true })
           try {
-            finalMedia = await sendFilm(media.id, fallback, fbAc.signal)
+            finalMedia = await filmMod.sendFilm(media.id, fallback, fbAc.signal)
             filmSaved = true
           } catch {
             // Video itself is already stored; continue with a quiet missing note.
@@ -457,6 +511,7 @@ export function startAttach(args: RunAttachArgs): () => void {
       }
 
       if (cancelled) return
+      uploadedVideos.delete(source)
 
       const quiet = filmSaved
         ? filmQuietNote(finalMedia.film)
