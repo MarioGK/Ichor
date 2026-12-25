@@ -484,6 +484,425 @@
 
 /* --- Narrow screens (360px+) and touch targets (44px) --- */
 
+/* --- Quest page tasks checklist & folds --- */
+
+.qp-hero-inner .orders {
+  gap: 6px;
+}
+.qp-hero-inner .orders button {
+  background: none;
+  border-color: var(--seam);
+  color: var(--dim);
+  font-size: 13px;
+  font-weight: 550;
+  min-height: 34px;
+  padding: 4px 11px;
+}
+.qp-hero-inner .orders button:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--seam-2);
+  background: var(--raise);
+}
+.qp-hero-inner .orders .go {
+  background: var(--blood);
+  border-color: var(--blood);
+  color: #fff;
+}
+
+.qp-delivered {
+  display: grid;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--seam);
+  min-width: 0;
+}
+.qp-look {
+  display: grid;
+  gap: 4px;
+  font-size: 14.5px;
+  min-width: 0;
+}
+.qp-shots {
+  min-width: 0;
+}
+
+/* Tasks checklist */
+.task-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.task-row {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  column-gap: 11px;
+  align-items: start;
+  background: var(--ground);
+  border: 1px solid var(--seam);
+  border-left: 3px solid var(--seam-2);
+  border-radius: 11px;
+  padding: 11px 13px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.task-row[data-task=done] {
+  border-left-color: var(--blood);
+}
+.task-row[data-task=running],
+.task-row[data-task=checking] {
+  border-left-color: var(--bright);
+}
+.task-row[data-task=stuck] {
+  border-left-color: var(--ask);
+  border-left-style: dashed;
+}
+.task-row[data-flash],
+.qp-fold[data-flash],
+.qp-detail-block[data-flash],
+.qp-delivered[data-flash] {
+  border-color: var(--bright);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--blood) 55%, transparent);
+}
+
+.task-lead {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 2px;
+}
+.task-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.task-mark svg {
+  display: block;
+  overflow: visible;
+}
+.task-mark[data-task=waiting] .tm-shape,
+.task-mark[data-task=stopped] .tm-shape {
+  fill: var(--ground);
+  stroke: var(--seam-2);
+  stroke-width: 1.6;
+}
+.task-mark[data-task=done] .tm-shape {
+  fill: var(--blood);
+  stroke: var(--blood);
+  stroke-width: 1.5;
+}
+.task-mark[data-task=done] .tm-glyph {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+.task-mark[data-task=running] .tm-shape {
+  fill: var(--ground);
+  stroke: var(--bright);
+  stroke-width: 1.8;
+}
+.task-mark[data-task=running] .tm-core {
+  fill: var(--bright);
+  animation: beat 1.8s infinite;
+}
+.task-mark[data-task=checking] .tm-shape {
+  fill: color-mix(in srgb, var(--blood) 14%, var(--ground));
+  stroke: var(--bright);
+  stroke-width: 1.7;
+}
+.task-mark[data-task=checking] .tm-glyph {
+  fill: none;
+  stroke: var(--bright);
+  stroke-width: 1.9;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+.task-mark[data-task=stuck] .tm-shape {
+  fill: color-mix(in srgb, var(--ask) 16%, var(--ground));
+  stroke: var(--ask);
+  stroke-width: 1.7;
+  stroke-dasharray: 3 2;
+}
+.task-mark[data-task=stuck] .tm-glyph {
+  fill: none;
+  stroke: var(--ask);
+  stroke-width: 2;
+  stroke-linecap: square;
+}
+
+.task-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  min-width: 0;
+}
+.task-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.38;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.task-num {
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  margin-right: 3px;
+}
+.task-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 12.5px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.task-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--dim);
+  font-weight: 550;
+}
+.task-state {
+  font-weight: 600;
+  color: var(--dim);
+}
+.task-state[data-task=done] {
+  color: var(--done);
+}
+.task-state[data-task=running],
+.task-state[data-task=checking] {
+  color: var(--bright);
+}
+.task-state[data-task=stuck] {
+  color: var(--ask);
+}
+.task-time {
+  color: var(--bright);
+  font-weight: 600;
+}
+.task-result {
+  font-size: 13.5px;
+  line-height: 1.42;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.task-waits {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.task-again {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--ask);
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.task-details {
+  margin-top: 4px;
+  border-top: 1px solid var(--seam);
+  padding-top: 4px;
+  min-width: 0;
+}
+.task-details > summary {
+  cursor: pointer;
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 2px 6px 2px 0;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--dim);
+}
+.task-details > summary::-webkit-details-marker { display: none }
+.task-details > summary:hover { color: var(--text) }
+.task-details > summary .icon { rotate: -90deg; transition: rotate .15s }
+.task-details[open] > summary .icon { rotate: none }
+.task-details-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--plate);
+  border: 1px solid var(--seam);
+  font-size: 13px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.task-raw-block {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.task-raw-title {
+  color: var(--text);
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.task-raw-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 12.5px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+.task-raw-facts > div {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+.task-raw-facts dt {
+  color: var(--dim);
+  font-size: 11.5px;
+}
+.task-raw-facts dd {
+  color: var(--text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.task-raw-facts code,
+.task-raw-files code {
+  font: 11.5px ui-monospace, "SF Mono", Menlo, monospace;
+  background: var(--raise);
+  padding: 1px 5px;
+  border-radius: 5px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.task-raw-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+.task-raw-files li {
+  max-width: 100%;
+  min-width: 0;
+}
+.task-tried-list {
+  display: grid;
+  gap: 5px;
+  padding-left: 18px;
+  list-style: decimal;
+  color: var(--dim);
+  font-size: 12.5px;
+  min-width: 0;
+}
+
+/* Quest page folds (Plan & Quest Details) */
+.qp-fold {
+  gap: 0;
+}
+.qp-fold-head {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  color: var(--dim);
+}
+.qp-fold-head::-webkit-details-marker { display: none }
+.qp-fold-head:hover { color: var(--text) }
+.qp-fold-head .icon { rotate: -90deg; transition: rotate .15s }
+.qp-fold[open] > .qp-fold-head .icon { rotate: none }
+.qp-fold-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+}
+.qp-fold-body,
+.qp-details-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 13px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--seam);
+  min-width: 0;
+}
+.qp-detail-block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.qp-detail-block > h3,
+.qp-detail-block .qp-section-head h3 {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.qp-detail-block h4 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--dim);
+}
+.qp-hard-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.qp-fold-text {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  min-width: 0;
+}
+.qp-partial-note {
+  font-size: 13px;
+  color: var(--dim);
+  font-style: italic;
+}
+.timeline-plain {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.round-evidence {
+  display: grid;
+  gap: 6px;
+  padding-top: 4px;
+  min-width: 0;
+}
+.round-evidence h3 {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--dim);
+}
+
 @media (max-width: 759px) {
   .stepline-wrap {
     padding: 8px 6px;
@@ -500,6 +919,10 @@
   .quest-card-top {
     padding-top: 11px;
   }
+  .task-row {
+    padding: 10px 10px;
+    column-gap: 9px;
+  }
 }
 
 @media (max-width: 759px), (pointer: coarse) {
@@ -507,10 +930,13 @@
   .other-model-pick,
   .other-models > summary,
   .quest-details > summary,
+  .task-details > summary,
+  .qp-fold-head,
   .done-toggle,
   .show-older,
   .board-history,
   .quest .orders button,
+  .qp-hero-inner .orders button,
   .quest .open {
     min-height: 44px;
   }
