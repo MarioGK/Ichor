@@ -8,6 +8,7 @@ import { wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
 import { habits, removeHabit, setHabit } from "./habits.ts"
 import { history } from "./history.ts"
+import * as homeFolder from "./home.ts"
 import { speak } from "./leaders.ts"
 import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
 import * as push from "./push.ts"
@@ -24,6 +25,7 @@ import html from "./web/index.html"
 
 const version = process.env.ICHOR_VERSION ?? "dev"
 const dev = !!process.env.ICHOR_DEV
+const DEFAULT_HOME = "git@github.com:MarioGK/ichor-home.git"
 let ready = false, stopping = false
 
 const models: Project["models"] = { god: "claudeAgent/claude-opus-5-6:medium", leader: "claudeAgent/claude-opus-5-6:high", party: "claudeAgent/claude-opus-5-6:medium", judge: "claudeAgent/claude-opus-5-6:high", helper: "claudeAgent/claude-haiku-5-5:low" }
@@ -142,6 +144,29 @@ function setRent(x: Record<string, unknown>) {
   save("settings", { ...get("settings", "main"), id: "main", rent })
 }
 
+const GIT_URL = /^(?=.{1,500}$)(https:\/\/|git@|ssh:\/\/)[^\s'"]+$/
+const HOME_SHA = /^[0-9a-f]{7,64}$/i
+
+function setHome(x: Record<string, unknown>) {
+  const raw = text(x.url, 500).trim()
+  const url = raw ? match(raw, GIT_URL, "Give the address of a Git repository.") : ""
+  const old = get("settings", "main")
+  save("settings", { rent: { ...defaults }, ...old, id: "main", home: url })
+  homeFolder.onAddressChange()
+}
+
+function parseHomeOp(v: unknown): homeFolder.ChangeOp {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return no("That is no change.")
+  const x = v as Record<string, unknown>
+  const op = one(x.op, ["write", "append", "replace", "remove"])
+  const path = text(x.path, 200)
+  const base = opt(x.base, b => b === "" ? "" : match(b, HOME_SHA, "That is no version."))
+  if (op === "write") return { op, path, text: text(x.text, 102_400), ...(base !== undefined && { base }) }
+  if (op === "append") return { op, path, text: text(x.text, 102_400), ...(base !== undefined && { base }) }
+  if (op === "replace") return { op, path, old: text(x.old, 102_400), text: text(x.text, 102_400), ...(base !== undefined && { base }) }
+  return { op, path, ...(base !== undefined && { base }) }
+}
+
 /** What the page can ask for. Each name is one message over the socket. What an order returns goes back to that socket. */
 const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) => unknown> = {
   say(x, me) {
@@ -246,6 +271,18 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
   rent: setRent,
   "rent.stop": async () => { await stopAll() },
   "rent.go": () => { go() },
+  home: setHome,
+  "home.list": async () => ({ homeFiles: await homeFolder.list(), home: homeFolder.status() }),
+  "home.read": async x => ({ homeFile: await homeFolder.read(text(x.path, 240), opt(x.version, v => match(v, HOME_SHA, "That is no version."))), home: homeFolder.status() }),
+  "home.save": async x => {
+    const ops = list(x.ops, 20, parseHomeOp)
+    const why = text(x.why, 300).trim() || no("Say why you are making this change.")
+    const res = await homeFolder.save(ops, why, "the owner", opt(x.id, id))
+    return { homeSaved: res, home: homeFolder.status() }
+  },
+  "home.history": async x => ({ homeHistory: await homeFolder.history(opt(x.path, v => text(v, 240))), home: homeFolder.status() }),
+  "home.takeBack": async x => ({ homeTakeBack: await homeFolder.takeBack(match(x.version, HOME_SHA, "That is no version."), "the owner"), home: homeFolder.status() }),
+  "home.refresh": async () => ({ home: await homeFolder.refresh() }),
 }
 const GUESTS = new Set(["say", "typing", "room.leave", "older", "search", "feast", "push.look"])
 
@@ -466,7 +503,8 @@ const server = Bun.serve<Socket>({
       ws.data.off = joined.off
       const user = get("user", me.id) ?? { id: me.id, name: "", email: "", at: 0 }
       const store = { kind: state.kind, ok: state.ok, why: me.owner ? state.why : undefined }
-      ws.send(JSON.stringify({ hello: version, me: { ...user, role: me.owner ? "owner" : "guest" }, docs: joined.docs, store, speech: speech() }))
+      const home = me.owner ? homeFolder.status() : undefined
+      ws.send(JSON.stringify({ hello: version, me: { ...user, role: me.owner ? "owner" : "guest" }, docs: joined.docs, store, ...(home && { home }), speech: speech() }))
       joined.greet()
     },
     async message(ws, data) {
@@ -500,13 +538,21 @@ const local = `http://127.0.0.1:${server.port}`
 // A session that has run out also ends the socket that it opened.
 setInterval(() => { for (const socket of rooms.sockets()) if (!live(socket.me.session)) socket.close() }, 60_000)
 
-// The page shows whether TerraScale has everything.
+// The page shows whether TerraScale and the God's folder are in sync.
 let told = JSON.stringify(state)
+let toldHome = JSON.stringify(homeFolder.status())
 setInterval(() => {
   const now = JSON.stringify(state)
-  if (now === told) return
-  told = now
-  for (const socket of rooms.sockets()) socket.send(JSON.stringify({ store: { kind: state.kind, ok: state.ok, why: socket.me.owner ? state.why : undefined } }))
+  if (now !== told) {
+    told = now
+    for (const socket of rooms.sockets()) socket.send(JSON.stringify({ store: { kind: state.kind, ok: state.ok, why: socket.me.owner ? state.why : undefined } }))
+  }
+  const nowHome = JSON.stringify(homeFolder.status())
+  if (nowHome !== toldHome) {
+    toldHome = nowHome
+    const msg = JSON.stringify({ home: homeFolder.status() })
+    for (const socket of rooms.sockets()) if (socket.me.owner) socket.send(msg)
+  }
 }, 3_000)
 
 async function stop() {
@@ -524,7 +570,9 @@ process.on("SIGINT", stop)
 await openStore()
 checkOwner()
 await push.start()
-if (!get("settings", "main")) save("settings", { id: "main", rent: { ...defaults } })
+const curSettings = get("settings", "main")
+if (!curSettings) save("settings", { id: "main", rent: { ...defaults }, ...(!process.env.ICHOR_EMPTY && { home: DEFAULT_HOME }) })
+else if (!process.env.ICHOR_EMPTY && curSettings.home === undefined) save("settings", { ...curSettings, home: DEFAULT_HOME })
 if (!all("server").length) {
   // Such as "gamma=user@10.0.0.1,delta=user@10.0.0.2". A name without "=" is this machine.
   for (const part of (process.env.ICHOR_SERVERS ?? (process.env.ICHOR_EMPTY ? "" : "gamma,delta=delta")).split(",")) {

@@ -42,6 +42,8 @@ export type Project = {
   reading?: string[]
   /** When the workspace was archived. Nothing runs while this is set. */
   archived?: number
+  /** Stable folder slug for this workspace in the God's own folder. */
+  folder?: string
 }
 
 /** Work of one agent: a thread of T3 Code on one server. */
@@ -182,6 +184,8 @@ export type Quest = {
   at: number
   ended?: number
   events?: Happened[]
+  /** Path of this quest's delivery plan record in the God's own folder. */
+  planFile?: string
 }
 
 export type Role = "scout" | "builder" | "tester" | "repair"
@@ -236,6 +240,8 @@ export type Settings = {
   rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean }
   /** Models that have reached their limit. */
   limits?: { model: string; until: number }[]
+  /** Git address of the God's own folder. Empty or missing means off. */
+  home?: string
 }
 
 export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; habit: Habit; settings: Settings }
