@@ -112,7 +112,7 @@ async function titled(s: Server, p: Project, name: string): Promise<Listed[] | u
   return list.filter(t => !t.settled && !retired.has(`${s.id} ${t.threadId}`) && (t.title === name || (oldName !== undefined && t.title === oldName))).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
 }
 
-const GONE = /\bthread\b[^\r\n]*no longer available/i
+const GONE = /\bthread\b[^\r\n]*(?:no longer available|was not found)/i
 
 type Shown = { thread: { status: string; link: string; branch?: string | null; updatedAt: string; runCount?: number; pendingRequestCount?: number }; messages?: { role: string; text: string }[]; error?: unknown }
 async function show(s: Server, thread: string, messages = 0): Promise<Shown | Ran> {
@@ -271,7 +271,7 @@ export async function look(r: Run, fresh = false): Promise<Look> {
 async function reallyLook(r: Run): Promise<Look> {
   const d = await show(at(r), r.thread, 1)
   if (!("thread" in d)) {
-    const gone = /no longer available/i.test(said(d))
+    const gone = GONE.test(said(d))
     return { state: gone ? "failed" : "unknown", text: "", link: r.link, why: gone ? "The thread is gone from T3 Code." : short(d) }
   }
   const { status, link, updatedAt, pendingRequestCount, runCount } = d.thread

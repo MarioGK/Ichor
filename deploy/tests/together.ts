@@ -1,6 +1,7 @@
 /** Who broke a shared test, how a group is halved, what Git says about joining, and one job at a time in each workshop. */
 import { ONLY_WRITE, party, repair } from "../../src/prompts.ts"
-import { collectQuestProofs } from "../../src/proving.ts"
+import { afterLanding } from "../../src/after.ts"
+import { collectQuestProofs, mergeQuestProofs, startFirst } from "../../src/proving.ts"
 import { shopJobs, shopWait, shopWaiting, takeShop } from "../../src/shop.ts"
 import { WAIT_SHOP } from "../../src/status.ts"
 import * as store from "../../src/store.ts"
@@ -85,6 +86,24 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
   eq(plan.runWants, [{ run: "bun x.ts", before: true, files: ["x.ts"] }, { run: "bun run check" }], "each command once")
   eq(plan.runBases, ["main", "main"], "the old code is the main branch without the quest")
   eq(collectQuestProofs([{ ...t, role: "repair", state: "done", base: "base1", prove: [{ run: "bun x.ts", before: true }] }] as Task[]).runBases, ["base1"], "for a repair it is the quest before the repair")
+}
+
+{
+  // Before going live: that it starts, and the tests of the parts. The whole check comes after.
+  const t = { id: "q-1", quest: "q", n: 1, title: "Part", after: [], state: "done", tries: 1, prove: [{ run: "bun a.ts", before: true }, { run: "bun run check" }] } as unknown as Task
+  const plan = collectQuestProofs([t])
+  eq(startFirst(plan, undefined), plan, "without a start test nothing changes")
+  const first = startFirst(plan, "bun deploy/starts.ts")
+  eq(first.runWants.map(w => w.run), ["bun deploy/starts.ts", "bun a.ts"], "the start test and the part's own test")
+  const said = mergeQuestProofs(first, [{ id: "P0", what: first.runWants[0]!, state: "ok" }, { id: "P1", what: first.runWants[1]!, state: "ok" }])
+  eq(said.map(p => [p.id, p.state]), [["P0", "ok"], ["P1", "ok"], ["P2", "waits"]], "the whole check is said to come later")
+  const last = startFirst(collectQuestProofs([t], said), "bun deploy/starts.ts", true)
+  eq(last.runWants.map(w => w.run), ["bun deploy/starts.ts"], "just before going live only that it starts")
+  eq(mergeQuestProofs(last, [{ id: "P0", what: last.runWants[0]!, state: "ok" }], said).map(p => p.state), ["ok", "ok", "waits"], "what the parts proved stands")
+  eq(afterLanding({}, "c1", []), undefined, "no whole check known, nothing to run")
+  const a = afterLanding({}, "c1", [{ run: "bun run check", before: true }], 5)!
+  eq(a, { commit: "c1", run: { run: "bun run check" }, at: 5, state: "waits" }, "it runs on what is live")
+  eq(afterLanding({ after: { ...a, state: "bad", quest: 7 } }, "c2", [], 6), { ...a, commit: "c2", at: 6, quest: 7 }, "the newest version counts, and the open repair is kept")
 }
 
 for (const b of ["ichor/q5-1-11oab", "ichor/q12-13-3blyn"]) need(writerSays(b, {}), `${b} only writes`)

@@ -1913,7 +1913,7 @@ function buildDoing(
   }
 
   const out: Doing[] = []
-  const meta = (r?: Run) => opts.guest || !r ? {} : { ...(shortModel(r.model) && { model: shortModel(r.model) }), server: r.server }
+  const meta = (r?: Run) => opts.guest || !r ? {} : { ...(shortModel(r.model) && { model: shortModel(r.model) }), server: r.server, ...((r.from || r.here) && { here: `${r.from ? `Moved here from ${r.from}. ` : ""}${r.here ?? ""}`.trim() }) }
   const leaderName = leader?.name || "The Leader"
 
   if (q.state === "planning") {

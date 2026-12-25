@@ -1,5 +1,6 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
 import { exec } from "./agent37.ts"
+import { best as bestOf } from "./spread.ts"
 import { all, get, home, show } from "./store.ts"
 import type { Load, Project, Run, Server, WaitCause } from "./types.ts"
 
@@ -177,6 +178,17 @@ function work(): Work[] {
 export const running = (server?: string): Run[] => work().map(x => x.run).filter(r => !server || r.server === server)
 
 const reserved = new Set<{ server: string; quest?: string }>()
+/** Memory or disk are so short that work there is in danger. */
+export const tight = ({ load: l }: Server) => !!l?.online && (l.freeGb < Math.min(LEAST_GB, l.totalGb * 0.2) || (l.diskGb !== undefined && l.diskGb < LEAST_DISK_GB))
+/** Who works on a server: all agents, those that have just begun, and those of the same quest. */
+export function crowd(server: string, quest?: string) {
+  const here = work().filter(x => x.run.server === server), held = [...reserved].filter(x => x.server === server)
+  return {
+    agents: here.length + held.length,
+    fresh: here.filter(x => Date.now() - x.run.started < WARMING_MS).length + held.length,
+    siblings: quest ? [...here, ...held].filter(x => x.quest === quest).length : 0,
+  }
+}
 /** Holds a place while a thread is being started, so that work that starts side by side spreads out. */
 export function reserve(server: string, title: string) {
   const n = Number(title.match(/^\[Q(\d+)\]/)?.[1])
@@ -255,13 +267,13 @@ export function forgetWaiting(project: string) {
   waiting.delete(project)
 }
 
-/** `model` keeps work away from rented machines that do not have its agent, `can` from servers that do not have the model. */
-export function place(p: Project, quest?: string, model?: string, can?: (s: Server) => boolean): Server | { full: string; cause?: WaitCause; none?: boolean } {
+/** `model` keeps work away from rented machines that do not have its agent, `can` from servers that do not have the model. `ask` only looks and is no work that waits. */
+export function place(p: Project, quest?: string, model?: string, can?: (s: Server) => boolean, ask = false): Server | { full: string; cause?: WaitCause; none?: boolean } {
   const may = all("server").filter(s => s.on && allowed(p, s) && (!s.rented || rentedCan(model)))
   const fit = can ? may.filter(can) : may
-  const best = fit.map(s => ({ s, r: room(s, quest) })).sort((a, b) => b.r - a.r)[0]
-  if (best && best.r > 0) {
-    waiting.delete(p.id)
+  const best = bestOf(fit.map(s => ({ s, r: room(s, quest) })), quest)
+  if (best) {
+    if (!ask) waiting.delete(p.id)
     return best.s
   }
   if (can && may.length && !fit.length) {
@@ -270,7 +282,7 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
   // Right after a start nothing is measured yet, which is no reason to rent a machine.
   if (fit.some(s => !s.load && !s.rented)) return { full: "The servers are being measured." }
   // A rented machine would not be in the list of a project that names its servers.
-  if (rentedCan(model) && !p.archived && (fit.length || p.rule !== "only")) waiting.set(p.id, Date.now())
+  if (!ask && rentedCan(model) && !p.archived && (fit.length || p.rule !== "only")) waiting.set(p.id, Date.now())
   if (!may.length) return { full: "This project allows no server that is on.", cause: "owner" }
   if (!fit.some(s => s.load?.online)) return { full: "No server answers.", cause: "room" }
   if (fit.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) return { full: "The disk is full on every server. Free some space.", cause: "owner" }
