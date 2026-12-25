@@ -111,6 +111,8 @@ export type Quest = {
   leader?: Run
   judge?: Run
   round: number
+  /** How often it was brought together with what others changed meanwhile. */
+  merges?: number
   evidence?: string[]
   commit?: string
   /** Files that it changes, to notice when two quests touch the same. */
