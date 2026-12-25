@@ -79,7 +79,7 @@ echo "@main $(git rev-parse "origin/$MAIN")"
 echo "@head $head $(git rev-parse "HEAD^{tree}") $ref"
 printf '@subj %s\\n' "$(git log -1 --format='%s' "origin/$MAIN" 2>/dev/null | head -n 1)"`
 
-export type Joined = { head: string; main: string; /** The command that says whether this version starts, when the repository has one. */ starts?: string; tree: string; ref?: string; subject: string; in: number[]; there: number[]; later: number[]; clash: Map<number, string[]>; files: Map<number, string[]> }
+export type Joined = { head: string; /** What Git said, to go on with it after a restart. */ said?: string; main: string; /** The command that says whether this version starts, when the repository has one. */ starts?: string; tree: string; ref?: string; subject: string; in: number[]; there: number[]; later: number[]; clash: Map<number, string[]>; files: Map<number, string[]> }
 
 export function readJoin(out: string): Joined | undefined {
   const head = /^@head ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ?(\S*)$/m.exec(out)
