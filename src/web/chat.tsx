@@ -3,13 +3,13 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { parseBlocks } from "../blocks.ts"
 import { snippet as replySnippet } from "../reply.ts"
 import { line, say, usual, type Usual } from "../status.ts"
-import type { Fresh, Media, Message, Project, Quest, Room, SavedFile, Task, User } from "../types.ts"
+import type { Fresh, Media, Message, Project, Quest, ReplyRef, Room, SavedFile, Task, User } from "../types.ts"
 import { MessageBlocks } from "./blocks.tsx"
 import { Composer, focusComposer, Outbox, setReply } from "./composer.tsx"
 import { FreshHeadActions, FreshLine } from "./fresh.tsx"
-import { order, useAllTasks, useLive, useRole } from "./live.ts"
+import { onLive, onOlder, order, useAllTasks, useLive, useRole } from "./live.ts"
 import { QuestCard, questPath } from "./quest.tsx"
-import { CopyNotice, copyTextForMessage, copyTextForQuest, copyToClipboard, draftReplyForMessage, draftReplyForQuest, HoldBar, ItemActions, messageAuthor, ReplyQuote, useTouchHold, type CopyFeedback } from "./reply.tsx"
+import { CopyNotice, copyTextForMessage, copyTextForQuest, copyToClipboard, draftReplyForMessage, draftReplyForQuest, HoldBar, ItemActions, JumpNotice, messageAuthor, ReplyQuote, useTouchHold, type CopyFeedback, type JumpFeedback } from "./reply.tsx"
 import { useJumpSeq } from "./search.tsx"
 import { SuggestionCard } from "./suggestion.tsx"
 import { clock, day, go, Icon, mark, needs, Person, safeLink, size, StateIcon, Tile } from "./ui.tsx"
@@ -46,6 +46,26 @@ type StreamEntry =
 
 type ActionableEntry = Exclude<StreamEntry, { kind: "day" } | { kind: "fresh" }>
 
+type JumpTarget = {
+  key: string
+  seq: number
+  source: "url" | "reply"
+  messageId?: string
+  questId?: string
+  viaKeyboard?: boolean
+}
+
+type InFlightJump = {
+  seq: number
+  scopeKey: string
+  to?: string
+  since?: number
+  questId?: string
+  targetKey: string
+}
+
+const JUMP_TIMEOUT_MS = 10_000
+
 const turnOf = (p: Project, room?: Room) => room ? p.halls?.[room.id] : p.god
 
 export function Chat({ project, room, focus }: { project?: Project; room?: Room; focus?: string }) {
@@ -58,14 +78,44 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   const [focusedKey, setFocusedKey] = useState<string>()
   const [rovingKey, setRovingKey] = useState<string>()
   const [copyFeedback, setCopyFeedback] = useState<CopyFeedback>()
+  const [jumpFeedback, setJumpFeedback] = useState<JumpFeedback>()
   const [showBefore, setShowBefore] = useState(false)
+  const [revealedQuests, setRevealedQuests] = useState<ReadonlySet<string>>(() => new Set())
+  const nextJumpSeq = useRef(focus ? 1 : 0)
+  const [prevUrl, setPrevUrl] = useState({ focus, jumpSeq })
+  const [activeJump, setActiveJump] = useState<JumpTarget | undefined>(() =>
+    focus ? { key: focus, seq: 1, source: "url", messageId: focus } : undefined,
+  )
+  const [answeredSeq, setAnsweredSeq] = useState(0)
   const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const flashRaf = useRef<number | undefined>(undefined)
+  const flashRaf2 = useRef<number | undefined>(undefined)
+  const flashedRef = useRef<string | undefined>(undefined)
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const copySeq = useRef(0)
-  const fetchedFocus = useRef<string | undefined>(undefined)
+  const jumpNoticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const jumpNoticeSeq = useRef(0)
+  const jumpTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const fetchedSeq = useRef(0)
+  const inFlight = useRef<InFlightJump | undefined>(undefined)
+  const offFlush = useRef<(() => void) | undefined>(undefined)
+  const activeJumpRef = useRef(activeJump)
   const scrollBoxRef = useRef<HTMLDivElement>(null)
   const streamInnerRef = useRef<HTMLDivElement>(null)
   const itemRefs = useRef(new Map<string, HTMLDivElement>())
+
+  // Reconcile URL focus / search jumpSeq changes so whichever jump was asked for last wins.
+  if (focus !== prevUrl.focus || jumpSeq !== prevUrl.jumpSeq) {
+    setPrevUrl({ focus, jumpSeq })
+    if (focus) {
+      const seq = ++nextJumpSeq.current
+      setActiveJump({ key: focus, seq, source: "url", messageId: focus })
+    } else {
+      setActiveJump(prev => (prev?.source === "url" ? undefined : prev))
+    }
+  }
+  activeJumpRef.current = activeJump
+  flashedRef.current = flashed
   const archived = !!(room ? room.archived : project?.archived)
   const gods = room ? room.gods.map(id => live.project.find(p => p.id === id && !p.archived)).filter((p): p is Project => !!p) : project ? [project] : []
   const members = room ? [...new Set([room.owner, ...room.members])] : []
@@ -97,7 +147,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     const fullIds = guest
       ? (roomId && !live.first[roomId] && live.message.filter(m => m.room === roomId).length >= 300 ? [roomId] : [])
       : projects.filter(id => !live.first[id] && live.message.filter(m => m.project === id).length >= 300)
-    const since = fullIds.length ? Math.min(...msgs.map(m => m.at)) : 0
+    const since = fullIds.length && msgs.length ? Math.min(...msgs.map(m => m.at)) : 0
 
     // Each quest appears once: attached to its newest state line, or where it was posted when there is none.
     const latestLine = new Map<string, Message>()
@@ -107,15 +157,32 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       if (!prev || m.at > prev.at || (m.at === prev.at && m.id.localeCompare(prev.id) > 0)) latestLine.set(m.quest, m)
     }
 
-    const focusMsg = focus ? msgs.find(m => m.id === focus) : undefined
-    const focusBeforeLine = !!focus && !!latestFresh && (!focusMsg || focusMsg.at < latestFresh.at)
+    const focusBeforeLine = (() => {
+      if (!activeJump || !latestFresh) return false
+      if (activeJump.messageId) {
+        const m = msgs.find(x => x.id === activeJump.messageId)
+        return !m || m.at < latestFresh.at
+      }
+      if (activeJump.questId) {
+        const lineMsg = latestLine.get(activeJump.questId)
+        const q = questById.get(activeJump.questId)
+        const at = lineMsg ? lineMsg.at : q?.at
+        return at === undefined || at < latestFresh.at
+      }
+      return false
+    })()
     const revealing = showBefore || focusBeforeLine
     const cutAt = latestFresh && !revealing ? latestFresh.at : 0
     const localBefore = !!latestFresh && (msgs.some(m => m.at < latestFresh.at) || qs.some(q => !latestLine.has(q.id) && (q.at ?? 0) < latestFresh.at))
     const hiddenBefore = !!latestFresh && !revealing && (localBefore || fullIds.length > 0)
 
     const shownMsgs = cutAt ? msgs.filter(m => m.at >= cutAt) : msgs
-    const shownQuests = qs.filter(q => !latestLine.has(q.id) && (q.at ?? 0) >= Math.max(since, cutAt))
+    const shownQuests = qs.filter(q =>
+      !latestLine.has(q.id) && (
+        (q.at ?? 0) >= Math.max(since, cutAt)
+        || (revealedQuests.has(q.id) && (q.at ?? 0) >= cutAt)
+      ),
+    )
     const shownFresh = latestFresh
       ? (revealing ? freshLines.filter(f => f.at >= since || f.id === latestFresh.id) : [latestFresh])
       : []
@@ -188,7 +255,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       if (compact.length) entry.compactQuests = compact
     }
     return { messages: msgs, openNotes: open, quests: qs, full: fullIds, hasHiddenBefore: hiddenBefore, hasLocalBefore: localBefore, stream: out }
-  }, [live.message, live.quest, live.first, roomId, projectId, guest, roomGodsKey, freshLines, latestFresh, showBefore, focus])
+  }, [live.message, live.quest, live.first, roomId, projectId, guest, roomGodsKey, freshLines, latestFresh, showBefore, activeJump, revealedQuests])
 
   const nameOf = (id?: string) => live.user.find(u => u.id === id)?.name
   const named = useMemo(
@@ -222,7 +289,8 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
 
   const firstKey = stream[0]?.key
   const lastKey = stream.at(-1)?.key
-  const hasFocus = !!focus && messages.some(m => m.id === focus)
+  const scopeKey = roomId ?? projectId!
+  const streamHasTarget = !!activeJump && stream.some(it => it.key === activeJump.key)
 
   const projectById = useMemo(() => new Map(live.project.map(p => [p.id, p])), [live.project])
   const tasksByQuest = useMemo(() => {
@@ -254,7 +322,38 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     return m
   }, [guest, quests, live.quest, allTasks])
 
-  useEffect(() => () => { clearTimeout(flashTimer.current); clearTimeout(copyTimer.current) }, [])
+  const cancelInFlight = useCallback(() => {
+    inFlight.current = undefined
+    clearTimeout(jumpTimeout.current)
+    jumpTimeout.current = undefined
+    offFlush.current?.()
+    offFlush.current = undefined
+  }, [])
+
+  const showJumpNotice = useCallback((kind: JumpFeedback["kind"], text: string, ms?: number) => {
+    clearTimeout(jumpNoticeTimer.current)
+    const seq = ++jumpNoticeSeq.current
+    setJumpFeedback({ kind, text, seq })
+    if (ms) {
+      jumpNoticeTimer.current = setTimeout(() => {
+        setJumpFeedback(prev => prev?.seq === seq ? undefined : prev)
+      }, ms)
+    }
+  }, [])
+
+  const clearJumpNotice = useCallback(() => {
+    clearTimeout(jumpNoticeTimer.current)
+    setJumpFeedback(undefined)
+  }, [])
+
+  useEffect(() => () => {
+    clearTimeout(flashTimer.current)
+    if (flashRaf.current !== undefined) cancelAnimationFrame(flashRaf.current)
+    if (flashRaf2.current !== undefined) cancelAnimationFrame(flashRaf2.current)
+    clearTimeout(copyTimer.current)
+    clearTimeout(jumpNoticeTimer.current)
+    cancelInFlight()
+  }, [cancelInFlight])
 
   // Clear hold if the held item left the stream.
   useEffect(() => {
@@ -400,26 +499,173 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   const heldEntry = heldKey ? itemEntries.find(it => it.key === heldKey) : undefined
   const heldInfo = heldEntry ? entryInfo(heldEntry) : undefined
 
-  // If the target message is older than the newest 300 loaded here, ask the server to reach it in one shot.
-  useEffect(() => {
-    if (!focus) { fetchedFocus.current = undefined; return }
-    if (hasFocus || live.state !== "open") return
-    const key = `${roomId ?? projectId}:${focus}`
-    if (fetchedFocus.current === key) return
-    fetchedFocus.current = key
-    const scoped = roomId ? live.message.filter(m => m.room === roomId) : live.message.filter(m => m.project === projectId)
-    const before = scoped.length ? Math.min(...scoped.map(m => m.at)) : Date.now() + 1
-    order("older", roomId ? { room: roomId, before, to: focus } : { project: projectId!, before, to: focus })
-  }, [focus, hasFocus, live.state, roomId, projectId, live.message])
+  const onOpenReply = useCallback((re: ReplyRef, viaKeyboard?: boolean) => {
+    clearHold()
+    cancelInFlight()
+    clearJumpNotice()
+    if (re.message) {
+      const seq = ++nextJumpSeq.current
+      setActiveJump({ key: re.message, seq, source: "reply", messageId: re.message, viaKeyboard })
+      return
+    }
+    if (re.quest) {
+      const seq = ++nextJumpSeq.current
+      setActiveJump({ key: `quest-${re.quest}`, seq, source: "reply", questId: re.quest, viaKeyboard })
+      return
+    }
+    showJumpNotice("gone", "That message is no longer here.", 4500)
+  }, [cancelInFlight, clearHold, clearJumpNotice, showJumpNotice])
 
-  const flash = (msgId: string) => {
-    clearTimeout(flashTimer.current)
-    setFlashed(undefined)
-    requestAnimationFrame(() => {
-      setFlashed(msgId)
-      flashTimer.current = setTimeout(() => setFlashed(prev => prev === msgId ? undefined : prev), 2500)
+  // Subscribe to `older` answers for in-flight jump requests (message `to` or quest `since`).
+  useEffect(() => onOlder(reply => {
+    const req = inFlight.current
+    if (!req || reply.key !== req.scopeKey) return
+    if (req.to !== undefined && reply.to !== req.to) return
+    if (req.since !== undefined && reply.since !== req.since) return
+    cancelInFlight()
+    if (reply.lost) {
+      setActiveJump(prev => prev?.seq === req.seq ? undefined : prev)
+      showJumpNotice("offline", "No connection. Could not load the original.", 4500)
+      return
+    }
+    // Wait for live.ts's 4ms flush so `live.message` contains the delivered messages before checking.
+    const off = onLive(() => {
+      off()
+      if (offFlush.current === off) offFlush.current = undefined
+      if (req.questId) {
+        setRevealedQuests(prev => {
+          if (prev.has(req.questId!)) return prev
+          const next = new Set(prev)
+          next.add(req.questId!)
+          return next
+        })
+      }
+      setAnsweredSeq(req.seq)
     })
-  }
+    offFlush.current = off
+  }), [cancelInFlight, showJumpNotice])
+
+  // If the active jump target is not loaded yet, ask the server with `older` (or report gone/offline).
+  useEffect(() => {
+    if (!activeJump) { cancelInFlight(); return }
+    if (streamHasTarget) {
+      if (inFlight.current) cancelInFlight()
+      return
+    }
+    if (fetchedSeq.current === activeJump.seq) return
+    if (activeJump.source === "url" && live.state === "opening") return
+
+    // Quests are all sent on hello; a missing quest id is already known to be gone.
+    if (activeJump.questId && !activeJump.messageId) {
+      const q = quests.find(x => x.id === activeJump.questId)
+      if (!q) {
+        fetchedSeq.current = activeJump.seq
+        setActiveJump(undefined)
+        showJumpNotice("gone", "That quest is no longer here.", 4500)
+        return
+      }
+      if (live.state !== "open") {
+        fetchedSeq.current = activeJump.seq
+        setActiveJump(undefined)
+        showJumpNotice("offline", "No connection. Could not load the original.", 4500)
+        return
+      }
+      const sinceArg = Math.max(0, (q.at ?? 0) - 1)
+      const before = messages.length ? Math.min(...messages.map(m => m.at)) : Date.now() + 1
+      fetchedSeq.current = activeJump.seq
+      cancelInFlight()
+      const sent = order("older", roomId ? { room: roomId, before, since: sinceArg } : { project: projectId!, before, since: sinceArg })
+      if (!sent) {
+        setActiveJump(undefined)
+        showJumpNotice("offline", "No connection. Could not load the original.", 4500)
+        return
+      }
+      inFlight.current = { seq: activeJump.seq, scopeKey, since: sinceArg, questId: q.id, targetKey: activeJump.key }
+      showJumpNotice("loading", "Loading earlier messages…")
+      jumpTimeout.current = setTimeout(() => {
+        if (inFlight.current?.seq !== activeJump.seq) return
+        cancelInFlight()
+        setActiveJump(prev => prev?.seq === activeJump.seq ? undefined : prev)
+        showJumpNotice("offline", "No connection. Could not load the original.", 4500)
+      }, JUMP_TIMEOUT_MS)
+      return
+    }
+
+    if (activeJump.messageId) {
+      if (live.first[scopeKey]) {
+        fetchedSeq.current = activeJump.seq
+        setActiveJump(undefined)
+        showJumpNotice("gone", "That message is no longer here.", 4500)
+        return
+      }
+      if (live.state !== "open") {
+        fetchedSeq.current = activeJump.seq
+        setActiveJump(undefined)
+        showJumpNotice("offline", "No connection. Could not load the original.", 4500)
+        return
+      }
+      const before = messages.length ? Math.min(...messages.map(m => m.at)) : Date.now() + 1
+      fetchedSeq.current = activeJump.seq
+      cancelInFlight()
+      const sent = order("older", roomId ? { room: roomId, before, to: activeJump.messageId } : { project: projectId!, before, to: activeJump.messageId })
+      if (!sent) {
+        setActiveJump(undefined)
+        showJumpNotice("offline", "No connection. Could not load the original.", 4500)
+        return
+      }
+      inFlight.current = { seq: activeJump.seq, scopeKey, to: activeJump.messageId, targetKey: activeJump.key }
+      showJumpNotice("loading", "Loading earlier messages…")
+      jumpTimeout.current = setTimeout(() => {
+        if (inFlight.current?.seq !== activeJump.seq) return
+        cancelInFlight()
+        setActiveJump(prev => prev?.seq === activeJump.seq ? undefined : prev)
+        showJumpNotice("offline", "No connection. Could not load the original.", 4500)
+      }, JUMP_TIMEOUT_MS)
+    }
+  }, [activeJump, streamHasTarget, live.state, live.first, scopeKey, roomId, projectId, quests, messages, cancelInFlight, showJumpNotice])
+
+  // After `older` answered and flushed, if the target is still absent from the stream, report that it is gone.
+  useEffect(() => {
+    if (!activeJump || answeredSeq !== activeJump.seq || streamHasTarget) return
+    setActiveJump(undefined)
+    showJumpNotice(
+      "gone",
+      activeJump.questId && !activeJump.messageId ? "That quest is no longer here." : "That message is no longer here.",
+      4500,
+    )
+  }, [activeJump, answeredSeq, streamHasTarget, showJumpNotice])
+
+  const flash = useCallback((itemKey: string) => {
+    clearTimeout(flashTimer.current)
+    if (flashRaf.current !== undefined) cancelAnimationFrame(flashRaf.current)
+    if (flashRaf2.current !== undefined) cancelAnimationFrame(flashRaf2.current)
+    const alreadyLit = flashedRef.current === itemKey
+    setFlashed(undefined)
+    const lightUp = () => {
+      flashRaf.current = undefined
+      flashRaf2.current = undefined
+      setFlashed(itemKey)
+      flashTimer.current = setTimeout(() => setFlashed(prev => prev === itemKey ? undefined : prev), 2500)
+    }
+    if (alreadyLit) {
+      // Wait one painted frame without data-flash so tapping the same line twice restarts the flash cleanly.
+      flashRaf.current = requestAnimationFrame(() => {
+        flashRaf2.current = requestAnimationFrame(lightUp)
+      })
+    } else {
+      flashRaf.current = requestAnimationFrame(lightUp)
+    }
+  }, [])
+
+  const onReached = useCallback((itemKey: string) => {
+    cancelInFlight()
+    setJumpFeedback(prev => prev?.kind === "loading" ? undefined : prev)
+    flash(itemKey)
+    if (activeJumpRef.current?.key === itemKey && activeJumpRef.current.viaKeyboard) {
+      setRovingKey(itemKey)
+      itemRefs.current.get(itemKey)?.focus({ preventScroll: true })
+    }
+  }, [cancelInFlight, flash])
 
   return <main className="chatpane">
     <header className="bar-top">
@@ -436,7 +682,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     </header>
 
     <Scroll key={room?.id ?? project!.id} chatKey={chatKey} count={stream.length} first={firstKey} last={lastKey}
-      focus={focus} focusSeq={jumpSeq} onReached={flash}
+      focus={activeJump?.key} focusSeq={activeJump?.seq ?? 0} onReached={onReached}
       hasItems={itemEntries.length > 0} boxRef={scrollBoxRef} innerRef={streamInnerRef}
       overlay={<>
         {heldEntry && heldInfo && (
@@ -450,6 +696,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
             onCopy={() => void doCopy(heldEntry)}
           />
         )}
+        <JumpNotice feedback={jumpFeedback} />
         <CopyNotice feedback={copyFeedback} />
       </>}
       older={hasHiddenBefore
@@ -504,7 +751,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
         ) : null
         if (it.kind === "quest") {
           const p = projectById.get(it.quest.project)
-          return <div key={it.key} {...itemProps} className="item item-quest" data-attached={it.attached || undefined}>
+          return <div key={it.key} {...itemProps} className="item item-quest" data-attached={it.attached || undefined} data-flash={flashed === it.key || undefined}>
             {tools}
             <QuestCard q={it.quest} room={room} hideBuilt={it.hideBuilt} project={p} usualMap={usualByProject.get(it.quest.project)} titleOf={titleOfByProject.get(it.quest.project)} />
           </div>
@@ -512,14 +759,14 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
         if (it.kind === "line") {
           const q = it.quest
           const p = q ? projectById.get(q.project) : undefined
-          return <div key={it.key} {...itemProps} className="item item-line" data-msg={it.message.id} data-flash={flashed === it.message.id || undefined}>
+          return <div key={it.key} {...itemProps} className="item item-line" data-msg={it.message.id} data-flash={flashed === it.key || undefined}>
             {tools}
             <StateLine m={it.message} kind={it.lineKind} q={q} tasks={q ? tasksByQuest.get(q.id) ?? [] : []} project={p} titleOf={q ? titleOfByProject.get(q.project) : undefined} isLatest={it.isLatest} guest={guest} room={room} />
           </div>
         }
-        return <div key={it.key} {...itemProps} className={info.isMine ? "item item-me" : "item"} data-msg={it.message.id} data-flash={flashed === it.message.id || undefined}>
+        return <div key={it.key} {...itemProps} className={info.isMine ? "item item-me" : "item"} data-msg={it.message.id} data-flash={flashed === it.key || undefined}>
           {tools}
-          <Bubble m={it.message} users={live.user} projects={live.project} quests={live.quest} media={live.media} messages={messages} meId={live.me?.id} names={named} room={room} guest={guest} follows={it.follows} compactQuests={it.compactQuests} />
+          <Bubble m={it.message} users={live.user} projects={live.project} quests={live.quest} media={live.media} messages={messages} meId={live.me?.id} names={named} room={room} guest={guest} follows={it.follows} compactQuests={it.compactQuests} onOpenReply={onOpenReply} />
         </div>
       })}
       {thinking.map(({ p, run }) => <p key={p.id} className="thinking" role="status"><i /><i /><i />
@@ -609,17 +856,21 @@ function Scroll({ children, chatKey, count, first, last, older, focus, focusSeq 
   const anchor = useRef<{ el: HTMLElement; offset: number } | null>(null)
   const pendingFocus = useRef<string | undefined>(focus)
   const focusKeyRef = useRef(focus ? `${focus}:${focusSeq}` : "")
+  const cancelledPending = useRef(false)
   const [fresh, setFresh] = useState(false)
+  const [away, setAway] = useState(false)
 
-  // Whenever a new target message is requested, detach from the bottom and wait for it.
+  // Whenever a new target item is requested, detach from the bottom and wait for it.
   const nextFocusKey = focus ? `${focus}:${focusSeq}` : ""
   if (nextFocusKey !== focusKeyRef.current) {
     focusKeyRef.current = nextFocusKey
     if (focus) {
       pendingFocus.current = focus
+      cancelledPending.current = false
       stuck.current = false
       needsRestore.current = false
     } else {
+      if (pendingFocus.current) cancelledPending.current = true
       pendingFocus.current = undefined
     }
   }
@@ -635,23 +886,37 @@ function Scroll({ children, chatKey, count, first, last, older, focus, focusSeq 
 
   const down = () => {
     pendingFocus.current = undefined
+    cancelledPending.current = false
     stuck.current = true
     anchor.current = null
     setFresh(false)
+    setAway(false)
     if (box.current) box.current.scrollTop = box.current.scrollHeight
     savedScroll.set(chatKey, { top: box.current?.scrollTop ?? 0, stuck: true })
   }
 
   useLayoutEffect(() => {
     const b = box.current!
+    if (cancelledPending.current) {
+      cancelledPending.current = false
+      stuck.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80
+      if (stuck.current) anchor.current = null
+      else recordAnchor()
+      seen.current = { first, last, count }
+      height.current = b.scrollHeight
+      savedScroll.set(chatKey, { top: b.scrollTop, stuck: stuck.current })
+      return
+    }
     if (pendingFocus.current) {
       const targetId = pendingFocus.current
-      const el = inner.current?.querySelector<HTMLElement>(`[data-msg="${CSS.escape(targetId)}"]`)
+      const el = inner.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(targetId)}"]`)
       if (el) {
         pendingFocus.current = undefined
         stuck.current = false
         el.scrollIntoView({ block: "center" })
         anchor.current = { el, offset: el.offsetTop - b.scrollTop }
+        const far = b.scrollHeight - b.scrollTop - b.clientHeight >= 80
+        setAway(far)
         seen.current = { first, last, count }
         height.current = b.scrollHeight
         savedScroll.set(chatKey, { top: b.scrollTop, stuck: false })
@@ -662,12 +927,14 @@ function Scroll({ children, chatKey, count, first, last, older, focus, focusSeq 
           if (!b2 || !inner.current?.contains(el) || stuck.current) return
           el.scrollIntoView({ block: "center" })
           anchor.current = { el, offset: el.offsetTop - b2.scrollTop }
+          const far2 = b2.scrollHeight - b2.scrollTop - b2.clientHeight >= 80
+          setAway(far2)
           height.current = b2.scrollHeight
           savedScroll.set(chatKey, { top: b2.scrollTop, stuck: false })
         })
         return
       }
-      // Still waiting for `older` to deliver the target message; do not jump to the bottom.
+      // Still waiting for `older` to deliver the target item; keep the reading place steady.
       stuck.current = false
       seen.current = { first, last, count }
       height.current = b.scrollHeight
@@ -720,7 +987,7 @@ function Scroll({ children, chatKey, count, first, last, older, focus, focusSeq 
       const b = e.currentTarget
       if (pendingFocus.current) return
       stuck.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80
-      if (stuck.current) { setFresh(false); anchor.current = null }
+      if (stuck.current) { setFresh(false); setAway(false); anchor.current = null }
       else recordAnchor()
       savedScroll.set(chatKey, { top: b.scrollTop, stuck: stuck.current })
     }}>
@@ -729,12 +996,12 @@ function Scroll({ children, chatKey, count, first, last, older, focus, focusSeq 
         {children}
       </div>
     </div>
-    {fresh && <button className="fresh" onClick={down}>New messages<Icon name="down" size={14} /></button>}
+    {(fresh || away) && <button type="button" className="fresh" onClick={down}>{fresh ? "New messages" : "To the end"}<Icon name="down" size={14} /></button>}
     {overlay}
   </div>
 }
 
-const Bubble = memo(function Bubble({ m, users, projects, quests, media, messages, meId, names, room, guest, follows, compactQuests }: { m: Message; users: User[]; projects: Project[]; quests: Quest[]; media: Media[]; messages: Message[]; meId?: string; names: string[]; room?: Room; guest: boolean; follows: boolean; compactQuests?: readonly string[] }) {
+const Bubble = memo(function Bubble({ m, users, projects, quests, media, messages, meId, names, room, guest, follows, compactQuests, onOpenReply }: { m: Message; users: User[]; projects: Project[]; quests: Quest[]; media: Media[]; messages: Message[]; meId?: string; names: string[]; room?: Room; guest: boolean; follows: boolean; compactQuests?: readonly string[]; onOpenReply?: (re: ReplyRef, viaKeyboard?: boolean) => void }) {
   const inRoom = !!room
   const god = m.from === "god"
   const user = god ? undefined : users.find(u => u.id === m.by)
@@ -745,7 +1012,7 @@ const Bubble = memo(function Bubble({ m, users, projects, quests, media, message
   const quest = m.quest ? quests.find(q => q.id === m.quest) : undefined
   return <div className="msg" data-from={mine ? "me" : god || from ? "god" : "them"} data-follows={follows || undefined}>
     {!mine && !follows && <p className="author">{god || from ? <img className="sigil" src={mark} alt="" width={24} height={24} /> : <Person id={user?.id ?? m.by} size={24} />}<b>{author}</b><time>{clock(m.at)}</time></p>}
-    {m.re && <ReplyQuote re={m.re} users={users} projects={projects} quests={quests} media={media} messages={messages} meId={meId} room={room} guest={guest} />}
+    {m.re && <ReplyQuote re={m.re} users={users} projects={projects} quests={quests} media={media} messages={messages} meId={meId} room={room} guest={guest} onOpen={onOpenReply} />}
     <div className="body">
       {m.suggest ? <SuggestionCard m={m} /> : m.text && <MessageBlocks text={m.text} names={names} allowBrackets={god} projectId={m.project} projects={projects} quests={quests} room={room} guest={guest} compactQuests={compactQuests} />}
       {m.media?.map(id => <Attachment key={id} id={id} media={media.find(x => x.id === id)} />)}

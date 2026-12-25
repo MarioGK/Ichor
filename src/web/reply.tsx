@@ -205,24 +205,24 @@ export const ReplyQuote = memo(function ReplyQuote({
   meId?: string
   room?: Room
   guest?: boolean
-  onOpen?: (re: ReplyRef) => void
+  onOpen?: (re: ReplyRef, viaKeyboard?: boolean) => void
 }) {
   const { who, text, isQuest } = formatReplyRef(re, { users, projects, quests, media, messages, meId, room, guest })
-  const inner = (
-    <>
+  const pill = (
+    <span className="reply-quote-pill">
       <span className="reply-quote-who">{isQuest && text ? `${who}:` : who}</span>
       {text && <span className="reply-quote-text">{text}</span>}
-    </>
+    </span>
   )
   if (onOpen) {
     const label = text ? `Jump to ${who}: ${text}` : `Jump to ${who}`
     return (
-      <button type="button" className="reply-quote reply-quote-btn" onClick={() => onOpen(re)} aria-label={label}>
-        {inner}
+      <button type="button" className="reply-quote reply-quote-btn" onClick={e => onOpen(re, e.detail === 0)} aria-label={label}>
+        {pill}
       </button>
     )
   }
-  return <div className="reply-quote">{inner}</div>
+  return <div className="reply-quote">{pill}</div>
 })
 
 /** Compact reply line shown inside a waiting or refused Outbox item. */
@@ -230,8 +230,10 @@ export function OutboxReplyLine({ re }: { re: DraftReply }) {
   const isQuest = !!re.quest
   return (
     <div className="reply-quote outbox-reply">
-      <span className="reply-quote-who">{isQuest && re.text ? `${re.who}:` : re.who}</span>
-      {re.text && <span className="reply-quote-text">{re.text}</span>}
+      <span className="reply-quote-pill">
+        <span className="reply-quote-who">{isQuest && re.text ? `${re.who}:` : re.who}</span>
+        {re.text && <span className="reply-quote-text">{re.text}</span>}
+      </span>
     </div>
   )
 }
@@ -350,18 +352,41 @@ export function CopyNotice({ feedback }: { feedback?: CopyFeedback }) {
   )
 }
 
+export type JumpFeedback = { kind: "loading" | "gone" | "offline"; text: string; seq: number }
+
+/** Quiet status pill and screen-reader announcement while fetching or reporting a missing reply target. */
+export function JumpNotice({ feedback }: { feedback?: JumpFeedback }) {
+  return (
+    <div className="jump-live">
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {feedback ? feedback.text : ""}
+      </div>
+      {feedback && (
+        <div key={feedback.seq} className="jump-notice" data-kind={feedback.kind} aria-hidden="true">
+          {feedback.text}
+        </div>
+      )}
+    </div>
+  )
+}
+
 const HOLD_MS = 450
 const MOVE_PX = 10
 const EXCLUDED_SELECTOR = "button, a, input, textarea, select, summary, audio, video, [contenteditable]"
 const PICTURE_SELECTOR = ".shot img, .shots img, .md-pictures img, .msg .body img"
+const QUOTE_SELECTOR = ".reply-quote-btn"
 
 function isPictureTarget(target: EventTarget | null): boolean {
   return target instanceof Element && !!target.closest(PICTURE_SELECTOR)
 }
 
+function isReplyQuoteTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && !!target.closest(QUOTE_SELECTOR)
+}
+
 function isExcludedTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return true
-  if (isPictureTarget(target)) return false
+  if (isPictureTarget(target) || isReplyQuoteTarget(target)) return false
   return !!target.closest(EXCLUDED_SELECTOR)
 }
 
@@ -384,9 +409,15 @@ export function useTouchHold({
   const lastTouchEndAt = useRef(0)
   const openedScrollTop = useRef(0)
   const awaitingRelease = useRef(false)
+  const heldQuote = useRef(false)
   const suppressGestureClickUntil = useRef(0)
 
-  const clearHold = () => setHeldKey(undefined)
+  const clearHold = () => {
+    awaitingRelease.current = false
+    heldQuote.current = false
+    suppressGestureClickUntil.current = 0
+    setHeldKey(undefined)
+  }
 
   useEffect(() => {
     setHeldKey(undefined)
@@ -428,6 +459,7 @@ export function useTouchHold({
       if (!key) return
       cancelPending()
       const isPicture = isPictureTarget(target)
+      const isQuote = isReplyQuoteTarget(target)
       const entry: Pending = {
         key,
         x,
@@ -441,6 +473,7 @@ export function useTouchHold({
           openedAt.current = Date.now()
           openedScrollTop.current = scroll.scrollTop
           awaitingRelease.current = true
+          heldQuote.current = isQuote
           setHeldKey(entry.key)
           pending = undefined
         }, HOLD_MS),
@@ -450,6 +483,7 @@ export function useTouchHold({
 
     const onTouchStart = (e: TouchEvent) => {
       awaitingRelease.current = false
+      heldQuote.current = false
       suppressGestureClickUntil.current = 0
       if (e.touches.length !== 1) {
         cancelPending()
@@ -509,11 +543,20 @@ export function useTouchHold({
     const onDocClickCapture = (e: MouseEvent) => {
       if (Date.now() < suppressGestureClickUntil.current) {
         const target = e.target as Element | null
-        if (target?.closest(".hold-bar") || isPictureTarget(target)) {
+        if (target?.closest(".hold-bar") || isPictureTarget(target) || (heldQuote.current && isReplyQuoteTarget(target))) {
           e.preventDefault()
           e.stopPropagation()
           suppressGestureClickUntil.current = 0
+          heldQuote.current = false
         }
+      }
+    }
+
+    const onMouseDown = () => {
+      // A real mouse press after a touch hold is a fresh user action, not a synthetic release click.
+      if (Date.now() - lastTouchEndAt.current > 80) {
+        suppressGestureClickUntil.current = 0
+        heldQuote.current = false
       }
     }
 
@@ -530,6 +573,7 @@ export function useTouchHold({
     stream.addEventListener("pointerup", onPointerUp, { passive: true })
     stream.addEventListener("contextmenu", onContextMenu)
     document.addEventListener("click", onDocClickCapture, true)
+    document.addEventListener("mousedown", onMouseDown, true)
     scroll.addEventListener("scroll", onScroll, { passive: true })
 
     return () => {
@@ -542,6 +586,7 @@ export function useTouchHold({
       stream.removeEventListener("pointerup", onPointerUp)
       stream.removeEventListener("contextmenu", onContextMenu)
       document.removeEventListener("click", onDocClickCapture, true)
+      document.removeEventListener("mousedown", onMouseDown, true)
       scroll.removeEventListener("scroll", onScroll)
     }
   }, [streamRef, scrollRef, chatKey])
@@ -574,6 +619,9 @@ export function useTouchHold({
       if (e.key === "Escape") {
         e.preventDefault()
         e.stopPropagation()
+        awaitingRelease.current = false
+        heldQuote.current = false
+        suppressGestureClickUntil.current = 0
         setHeldKey(undefined)
       }
     }

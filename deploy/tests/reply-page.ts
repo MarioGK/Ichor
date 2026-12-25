@@ -1,5 +1,5 @@
 /**
- * Browser & unit tests for Reply and Copy on every message (Quest 20 Task 6):
+ * Browser & unit tests for Reply, Copy, and Jump-to-Original (Quest 20 Tasks 6 & 8):
  * 1. Pure unit checks for copy text, reply labels, and DraftReply parsing
  * 2. Headless Chromium checks (skipped cleanly without Chromium; one Chromium, under a minute):
  *    - Desktop 1440px (dark & light) + narrow 780px: hover toolbar inside .item, 0 shift, 0 overlap,
@@ -10,7 +10,7 @@
  *      "Quest N: title" (guest: without number), status sentence, and summary; "Copied" toast + SR status
  *    - Reply bar above composer: who + first words, 44px cancel button, synchronous textarea focus,
  *      replaces on new Reply, isolated per chat, survives reload, gone after cross or send
- *    - Sent reply shows plain-text ReplyQuote on top of bubble (no jump button yet)
+ *    - Sent reply shows clickable ReplyQuote button on top of bubble
  *    - Offline & reconnect: reply written offline shows in Outbox with reply line and arrives with `re`
  *      after reconnect; server refusal shows sentence and Edit restores reply line
  *    - Phone 360px & 390px (dark & light): real touch hold (~450ms), >10px move cancels, short tap /
@@ -19,6 +19,11 @@
  *      hold bar over stream (no jump), dismisses on tap elsewhere / scroll / Escape / action,
  *      archived chat offers only Copy above archived notice
  *    - Guest in isolated browser context: sees only own room, replies without @name, both Owner and Guest see ReplyQuote
+ *    - Jump to original: tap & Enter on reply line center & flash loaded message, message >300 old,
+ *      old state line (re.message) vs old quest card (re.quest only) including quest posted before first message,
+ *      same line twice, original gone sentence without moving scroll, offline says no connection without waiting,
+ *      button to end + incoming messages don't pull reader away, touch tap vs hold on 44px reply line at 390px,
+ *      guest in a >300-message room, search jump by address still works, Back still works
  */
 import { defaults as rentDefaults } from "../../src/elastic.ts"
 import type { Media, Message, Project, Quest, Room, User } from "../../src/types.ts"
@@ -115,7 +120,232 @@ const ago = (min: number) => now - min * 60_000
 const RAW_MD = "**Check** `spacing` on [docs](https://example.invalid)\nLine two stays exact."
 const GUEST_TOKEN = "guest-session-token-reply-page-check-1234567890"
 
+const DEEP_COUNT = 320
+const ROOM_DEEP_COUNT = 310
+
+const deepDocs: SeedDoc[] = [
+  { kind: "project", doc: { ...sampleProject, id: "deep", name: "Deep Archive", url: "https://example.invalid/deep.git", archived: undefined } },
+  { kind: "room", doc: { id: "room-deep", name: "West Hall", owner: "owner", members: ["owner", "guest-1"], gods: ["deep"], at: ago(3000) } },
+  // Quest posted BEFORE the very first message of `deep` (tests the `since` trap).
+  {
+    kind: "quest",
+    doc: {
+      id: "q-deep-before",
+      n: 1,
+      project: "deep",
+      title: "Founding quest posted before first message",
+      goal: "Founding goal",
+      state: "delivered",
+      round: 1,
+      at: ago(2600),
+      ended: ago(2580),
+      built: "Built before any chat message.",
+    },
+  },
+  // Old quest with an old state line (older than newest 300).
+  {
+    kind: "quest",
+    doc: {
+      id: "q-deep-old-state",
+      n: 2,
+      project: "deep",
+      title: "Old quest with state line",
+      goal: "Old state line goal",
+      state: "asking",
+      round: 1,
+      at: ago(2480),
+      plan: { summary: "Plan for old quest.", tests: [], risks: [], assumed: [] },
+    },
+  },
+  // Old room quest posted BEFORE the very first message of `room-deep` (guest trap check).
+  {
+    kind: "quest",
+    doc: {
+      id: "q-rdeep-before",
+      n: 3,
+      project: "deep",
+      room: "room-deep",
+      title: "Room quest posted before first room note",
+      goal: "Room founding goal",
+      state: "asking",
+      round: 1,
+      at: ago(2700),
+      plan: { summary: "Room plan.", tests: [], risks: [], assumed: [] },
+    },
+  },
+  // 320 workspace messages in `deep` (newest 300 loaded initially; 1..20 are older than newest 300).
+  ...Array.from({ length: DEEP_COUNT }, (_, idx): SeedDoc => {
+    const n = idx + 1
+    const id = `m-deep-${String(n).padStart(3, "0")}`
+    const at = ago(2500 - n * 5)
+    if (n === 5) {
+      return { kind: "message", doc: { id, project: "deep", from: "god", text: "Ancient beacon phrase zephyr-9174 for jump and search.", at } }
+    }
+    if (n === 8) {
+      return { kind: "message", doc: { id: "asking-q-deep-old-state-0-0-aaa", project: "deep", from: "god", quest: "q-deep-old-state", text: "Plan for quest 2 is ready.", at } }
+    }
+    if (n === 260) {
+      return { kind: "message", doc: { id: "m-deep-loaded", project: "deep", from: "god", text: "Loaded target message well above the bottom.", at } }
+    }
+    if (n === 314) {
+      return {
+        kind: "message",
+        doc: {
+          id: "m-deep-reply-loaded",
+          project: "deep",
+          from: "you",
+          by: "owner",
+          text: "Jumping to a loaded message.",
+          re: { message: "m-deep-loaded", project: "deep", from: "god", text: "Loaded target message well above the bottom." },
+          at,
+        },
+      }
+    }
+    if (n === 315) {
+      return {
+        kind: "message",
+        doc: {
+          id: "m-deep-reply-old-msg",
+          project: "deep",
+          from: "you",
+          by: "owner",
+          text: "Jumping to message older than 300.",
+          re: { message: "m-deep-005", project: "deep", from: "god", text: "Ancient beacon phrase zephyr-9174 for jump and search." },
+          at,
+        },
+      }
+    }
+    if (n === 316) {
+      return {
+        kind: "message",
+        doc: {
+          id: "m-deep-reply-old-line",
+          project: "deep",
+          from: "you",
+          by: "owner",
+          text: "Reply to old state line (has message + quest).",
+          re: { message: "asking-q-deep-old-state-0-0-aaa", quest: "q-deep-old-state", project: "deep", from: "god", text: "Plan for quest 2 is ready." },
+          at,
+        },
+      }
+    }
+    if (n === 317) {
+      return {
+        kind: "message",
+        doc: {
+          id: "m-deep-reply-old-quest",
+          project: "deep",
+          from: "you",
+          by: "owner",
+          text: "Reply to old quest card attached to state line.",
+          re: { quest: "q-deep-old-state", project: "deep", from: "quest", text: "Old quest with state line" },
+          at,
+        },
+      }
+    }
+    if (n === 318) {
+      return {
+        kind: "message",
+        doc: {
+          id: "m-deep-reply-before-first",
+          project: "deep",
+          from: "you",
+          by: "owner",
+          text: "Reply to quest posted before the first message.",
+          re: { quest: "q-deep-before", project: "deep", from: "quest", text: "Founding quest posted before first message" },
+          at,
+        },
+      }
+    }
+    if (n === 319) {
+      return {
+        kind: "message",
+        doc: {
+          id: "m-deep-reply-gone-msg",
+          project: "deep",
+          from: "you",
+          by: "owner",
+          text: "Reply to a vanished message.",
+          re: { message: "m-deep-vanished-999", project: "deep", from: "god", text: "This message was deleted." },
+          at,
+        },
+      }
+    }
+    if (n === 320) {
+      return {
+        kind: "message",
+        doc: {
+          id: "m-deep-reply-gone-quest",
+          project: "deep",
+          from: "you",
+          by: "owner",
+          text: "Reply to a vanished quest.",
+          re: { quest: "q-deep-vanished-999", project: "deep", from: "quest", text: "Deleted quest" },
+          at,
+        },
+      }
+    }
+    return { kind: "message", doc: { id, project: "deep", from: n % 2 ? "you" : "god", ...(n % 2 ? { by: "owner" } : {}), text: `Deep log entry #${n}`, at } }
+  }),
+  // 310 room messages in `room-deep` (guest loads newest 300; 1..10 are older than newest 300).
+  ...Array.from({ length: ROOM_DEEP_COUNT }, (_, idx): SeedDoc => {
+    const n = idx + 1
+    const id = `m-rdeep-${String(n).padStart(3, "0")}`
+    const at = ago(2400 - n * 5)
+    if (n === 4) {
+      return { kind: "message", doc: { id, project: "deep", room: "room-deep", from: "you", by: "owner", text: "Early Deep Hall room anchor note.", at } }
+    }
+    if (n === 308) {
+      return {
+        kind: "message",
+        doc: {
+          id: "m-rdeep-reply-quest",
+          project: "deep",
+          room: "room-deep",
+          from: "you",
+          by: "guest-1",
+          text: "Checking the founding room quest.",
+          re: { quest: "q-rdeep-before", project: "deep", from: "quest", text: "Room quest posted before first room note" },
+          at,
+        },
+      }
+    }
+    if (n === 309) {
+      return {
+        kind: "message",
+        doc: {
+          id: "m-rdeep-reply-old",
+          project: "deep",
+          room: "room-deep",
+          from: "you",
+          by: "guest-1",
+          text: "Pointing back to the early room note.",
+          re: { message: "m-rdeep-004", project: "deep", from: "you", by: "owner", text: "Early Deep Hall room anchor note." },
+          at,
+        },
+      }
+    }
+    if (n === 310) {
+      return {
+        kind: "message",
+        doc: {
+          id: "m-rdeep-reply-gone",
+          project: "deep",
+          room: "room-deep",
+          from: "you",
+          by: "guest-1",
+          text: "Pointing to a deleted room note.",
+          re: { message: "m-rdeep-vanished-999", project: "deep", from: "you", by: "owner", text: "Vanished room note" },
+          at,
+        },
+      }
+    }
+    return { kind: "message", doc: { id, project: "deep", room: "room-deep", from: "you", by: n % 2 ? "owner" : "guest-1", text: `Room history entry #${n}`, at } }
+  }),
+]
+
 const docs: SeedDoc[] = [
+  ...deepDocs,
   { kind: "user", doc: { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: ago(1000) } },
   { kind: "user", doc: { id: "guest-1", name: "Maya", email: "maya@example.com", role: "guest", at: ago(900) } },
   { kind: "project", doc: { ...sampleProject, id: "lantern", name: "Lantern", archived: undefined } },
@@ -448,7 +678,7 @@ try {
     await ownerPage.eval(`document.querySelector(".reply-cancel").click()`)
     await ownerPage.waitFor(`!document.querySelector(".composer-reply")`, "cancel cross removed reply bar")
 
-    // Reply to Quest card and send -> reply bar gone, sent message shows ReplyQuote (plain div, not button)
+    // Reply to Quest card and send -> reply bar gone, sent message shows clickable ReplyQuote button
     await ownerPage.eval(`document.querySelector('.item-quest[data-item="quest-q-ask"]').focus()`)
     await ownerPage.key("r")
     await ownerPage.waitFor(`document.querySelector(".composer-reply-who")?.textContent?.startsWith("Quest 4")`, "replying to Quest 4")
@@ -460,7 +690,7 @@ try {
       const q = msg?.querySelector(".reply-quote");
       return { tag: q?.tagName || "", text: q?.textContent?.trim() || "" };
     })()`)
-    eq(sentQuote.tag, "DIV", "sent ReplyQuote without onOpen must be plain text (DIV, not BUTTON)")
+    eq(sentQuote.tag, "BUTTON", "sent ReplyQuote with onOpen must be a BUTTON")
     need(sentQuote.text.includes("Quest 4") && sentQuote.text.includes("Tighten mobile card spacing"), `sent quest quote wrong: ${sentQuote.text}`)
   }
 
@@ -583,7 +813,7 @@ try {
       eq(await ownerPage.eval<boolean>(`Boolean(document.querySelector(".hold-bar"))`), false, "short tap must not open hold bar")
 
       // 2. Moving >10px cancels hold
-      await ownerPage.touchHold(target.x, target.y, { ms: 520, move: { dx: 0, dy: 24, atMs: 120 } })
+      await ownerPage.touchHold(target.x, target.y, { ms: 520, move: { dx: 0, dy: 24, atMs: 50 } })
       await Bun.sleep(60)
       eq(await ownerPage.eval<boolean>(`Boolean(document.querySelector(".hold-bar"))`), false, "moving >10px must cancel hold")
 
@@ -746,8 +976,246 @@ try {
     await guestPage.close()
   }
 
+  // --- J. Jump to original: loaded, >300 old message, old state line vs old quest card, before-first-message quest trap,
+  //        same line twice, gone original, offline, button to end + new messages don't pull away, touch 390px tap vs hold,
+  //        keyboard 1440px Enter, search jump by address, Back, and guest in >300-message room ---
+  {
+    const inViewScript = (itemKey: string) => `(() => {
+      const chat = document.querySelector(".chat");
+      const el = document.querySelector('.item[data-item=${JSON.stringify(itemKey)}]');
+      if (!chat || !el) return null;
+      const cr = chat.getBoundingClientRect();
+      const er = el.getBoundingClientRect();
+      return {
+        visible: er.bottom > cr.top + 4 && er.top < cr.bottom - 4,
+        flash: el.hasAttribute("data-flash"),
+        scrollTop: Math.round(chat.scrollTop),
+        distFromBottom: Math.round(chat.scrollHeight - chat.scrollTop - chat.clientHeight),
+      };
+    })()`
+
+    // 1. Desktop 1440px: establish history #w/cinder -> #w/deep so Back can be verified at the end
+    await ownerPage.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
+    await ownerPage.eval(`location.hash = "#w/cinder"`)
+    await ownerPage.waitFor(`document.querySelector(".who h1")?.textContent === "Cinder Notes"`, "history base Cinder")
+    await ownerPage.eval(`location.hash = "#w/deep"`)
+    await ownerPage.waitFor(`document.querySelector('.item[data-msg="m-deep-reply-gone-quest"]')`, "Deep Archive loaded")
+
+    // Confirm >300 messages: m-deep-005, asking-q-deep-old-state, and q-deep-before are NOT in DOM yet
+    const initiallyLoaded = await ownerPage.eval<{ oldMsg: boolean; oldQuest: boolean; beforeQuest: boolean }>(`({
+      oldMsg: Boolean(document.querySelector('.item[data-item="m-deep-005"]')),
+      oldQuest: Boolean(document.querySelector('.item[data-item="quest-q-deep-old-state"]')),
+      beforeQuest: Boolean(document.querySelector('.item[data-item="quest-q-deep-before"]')),
+    })`)
+    eq(initiallyLoaded.oldMsg, false, "m-deep-005 must not be loaded initially (>300)")
+    eq(initiallyLoaded.oldQuest, false, "old quest must not be loaded initially (>300)")
+    eq(initiallyLoaded.beforeQuest, false, "quest before first message must be hidden initially (>300)")
+
+    // 2. Keyboard Enter at 1440px on a loaded reply line -> centers, flashes, address unchanged, button to end appears
+    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-loaded"] .reply-quote-btn').focus()`)
+    await ownerPage.key("Enter")
+    await ownerPage.waitFor(`document.querySelector('.item[data-item="m-deep-loaded"][data-flash]')`, "Enter jumped and flashed loaded message")
+    const loadedJump = await ownerPage.eval<{ visible: boolean; flash: boolean; distFromBottom: number }>(inViewScript("m-deep-loaded"))
+    need(loadedJump?.visible && loadedJump.flash, `loaded message must be visible with data-flash: ${JSON.stringify(loadedJump)}`)
+    eq(await ownerPage.eval<string>(`location.hash`), "#w/deep", "reply jump must not change address")
+    await ownerPage.waitFor(`document.querySelector(".fresh")`, "To the end button visible after jump")
+    await ownerPage.eval(`document.querySelector(".fresh").click()`)
+    await ownerPage.waitFor(`!document.querySelector(".fresh")`, "To the end button scrolled back to end")
+
+    // 3. Same line twice works twice (including re-flashing)
+    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-loaded"] .reply-quote-btn').click()`)
+    await ownerPage.waitFor(`document.querySelector('.item[data-item="m-deep-loaded"][data-flash]')`, "same line jump #2")
+    await ownerPage.eval(`document.querySelector(".fresh").click()`)
+    await ownerPage.waitFor(`!document.querySelector(".fresh")`, "returned to end after jump #2")
+    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-loaded"] .reply-quote-btn').click()`)
+    await ownerPage.waitFor(`document.querySelector('.item[data-item="m-deep-loaded"][data-flash]')`, "same line jump #3")
+    await ownerPage.eval(`document.querySelector(".fresh").click()`)
+    await ownerPage.waitFor(`!document.querySelector(".fresh")`, "returned to end after jump #3")
+
+    // 4. TRAP: jump from cold 300-msg state to a quest posted BEFORE the very first message of the chat
+    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-before-first"] .reply-quote-btn').click()`)
+    await ownerPage.waitFor(`document.querySelector('.item[data-item="quest-q-deep-before"][data-flash]')`, "before-first-message quest jumped and flashed")
+    const beforeQuestJump = await ownerPage.eval<{ visible: boolean; flash: boolean }>(inViewScript("quest-q-deep-before"))
+    need(beforeQuestJump?.visible && beforeQuestJump.flash, `quest before first message not visible/flashed: ${JSON.stringify(beforeQuestJump)}`)
+    await ownerPage.waitFor(`document.querySelector(".fresh")`, "To the end button visible after quest jump")
+
+    // 5. Reload so messages 1..20 are cold again, then jump to a message older than newest 300 (`m-deep-005`)
+    await ownerPage.reload()
+    await ownerPage.waitFor(`document.querySelector('.item[data-msg="m-deep-reply-old-msg"]')`, "reloaded Deep Archive")
+    eq(await ownerPage.eval<boolean>(`Boolean(document.querySelector('.item[data-item="m-deep-005"]'))`), false, "m-deep-005 cold again after reload")
+    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-old-msg"] .reply-quote-btn').click()`)
+    await ownerPage.waitFor(`document.querySelector('.item[data-item="m-deep-005"][data-flash]')`, "old >300 message fetched and flashed")
+    const oldMsgJump = await ownerPage.eval<{ visible: boolean; flash: boolean; scrollTop: number }>(inViewScript("m-deep-005"))
+    need(oldMsgJump?.visible && oldMsgJump.flash, `old >300 message not visible/flashed: ${JSON.stringify(oldMsgJump)}`)
+    eq(await ownerPage.eval<string>(`location.hash`), "#w/deep", "old message jump must not change address")
+    await ownerPage.waitFor(`document.querySelector(".fresh")`, "To the end button after old message jump")
+    await ownerPage.eval(`document.querySelector(".fresh").click()`)
+    await ownerPage.waitFor(`!document.querySelector(".fresh")`, "returned to end from old message")
+
+    // 6. re.message on a state line goes to the state line; only re.quest goes to the quest card
+    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-old-line"] .reply-quote-btn').click()`)
+    await ownerPage.waitFor(`document.querySelector('.item[data-item="asking-q-deep-old-state-0-0-aaa"][data-flash]')`, "re.message jumped to state line")
+    eq(await ownerPage.eval<boolean>(`Boolean(document.querySelector('.item[data-item="quest-q-deep-old-state"][data-flash]'))`), false, "re.message must flash state line, not quest card")
+    await ownerPage.eval(`document.querySelector(".fresh").click()`)
+    await ownerPage.waitFor(`!document.querySelector(".fresh")`, "back to end after state line")
+
+    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-old-quest"] .reply-quote-btn').click()`)
+    await ownerPage.waitFor(`document.querySelector('.item[data-item="quest-q-deep-old-state"][data-flash]')`, "re.quest jumped to quest card")
+    eq(await ownerPage.eval<boolean>(`Boolean(document.querySelector('.item[data-item="asking-q-deep-old-state-0-0-aaa"][data-flash]'))`), false, "re.quest must flash quest card, not state line")
+    await ownerPage.eval(`document.querySelector(".fresh").click()`)
+    await ownerPage.waitFor(`!document.querySelector(".fresh")`, "back to end after quest card")
+
+    // 7. Original that is gone: plain sentence, reading place does not jump away
+    const scrollBeforeGone = await ownerPage.eval<number>(`Math.round(document.querySelector(".chat").scrollTop)`)
+    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-gone-msg"] .reply-quote-btn').click()`)
+    await ownerPage.waitFor(`document.querySelector('.jump-notice[data-kind="gone"]')?.textContent?.includes("no longer here")`, "gone message plain sentence")
+    const scrollAfterGone = await ownerPage.eval<number>(`Math.round(document.querySelector(".chat").scrollTop)`)
+    need(Math.abs(scrollAfterGone - scrollBeforeGone) <= 2, `gone message moved scroll from ${scrollBeforeGone} to ${scrollAfterGone}`)
+
+    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-gone-quest"] .reply-quote-btn').click()`)
+    await ownerPage.waitFor(`document.querySelector('.jump-notice[data-kind="gone"]')?.textContent?.includes("quest is no longer here")`, "gone quest plain sentence")
+
+    // 8. Without a connection: unloaded original says no connection quickly and does not wait forever; loaded original still jumps!
+    await ownerPage.reload()
+    await ownerPage.waitFor(`document.querySelector('.item[data-msg="m-deep-reply-old-msg"]')`, "reloaded before offline jump test")
+    await ichor.stop()
+    await ownerPage.waitFor(`document.querySelector(".say .note")?.textContent?.includes("No connection")`, "offline before reply jump")
+    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-old-msg"] .reply-quote-btn').click()`)
+    await ownerPage.waitFor(`document.querySelector('.jump-notice[data-kind="offline"]')?.textContent?.includes("No connection")`, "offline unloaded jump reported immediately")
+    // Loaded original still works offline!
+    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-loaded"] .reply-quote-btn').click()`)
+    await ownerPage.waitFor(`document.querySelector('.item[data-item="m-deep-loaded"][data-flash]')`, "loaded original still jumps while offline")
+    await ichor.restart()
+    await ownerPage.waitFor(`!document.querySelector(".say .note")?.textContent?.includes("No connection")`, "reconnected after offline jump test")
+    await ownerPage.eval(`document.querySelector(".fresh")?.click()`)
+
+    // 9. Search jump by address (#w/deep/chat/m-deep-005) still works + reply jump afterwards wins + Back still works
+    await ownerPage.eval(`location.hash = "#w/cinder"`)
+    await ownerPage.waitFor(`document.querySelector(".who h1")?.textContent === "Cinder Notes"`, "before search base")
+    await ownerPage.eval(`location.hash = "#w/deep"`)
+    await ownerPage.waitFor(`document.querySelector('.item[data-msg="m-deep-reply-loaded"]')`, "at Deep Archive before search")
+    // Open search with Ctrl+K and pick m-deep-005
+    await ownerPage.key("k", { modifiers: 2 })
+    await ownerPage.waitFor(`document.querySelector(".search-input")`, "search dialog open")
+    await ownerPage.type("zephyr-9174")
+    await ownerPage.waitFor(`document.querySelector(".search-hit")`, "search hit for ancient message")
+    await ownerPage.key("Enter")
+    await ownerPage.waitFor(`location.hash === "#w/deep/chat/m-deep-005" && document.querySelector('.item[data-item="m-deep-005"][data-flash]')`, "search jump by address brought m-deep-005 into view")
+    // Now jump by reply line while on #w/deep/chat/m-deep-005 -> reply jump wins and address stays #w/deep/chat/m-deep-005!
+    await ownerPage.eval(`document.querySelector(".fresh")?.click()`)
+    await ownerPage.waitFor(`!document.querySelector(".fresh")`, "at end before reply-over-search jump")
+    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-loaded"] .reply-quote-btn').click()`)
+    await ownerPage.waitFor(`document.querySelector('.item[data-item="m-deep-loaded"][data-flash]')`, "reply jump after search jump won")
+    eq(await ownerPage.eval<string>(`location.hash`), "#w/deep/chat/m-deep-005", "reply jump left search hash untouched")
+    // Back goes straight back to #w/deep, then #w/cinder (no extra history entries from reply jumps!)
+    await ownerPage.eval(`history.back()`)
+    await ownerPage.waitFor(`location.hash === "#w/deep"`, "Back returned from search jump to #w/deep")
+    await ownerPage.eval(`history.back()`)
+    await ownerPage.waitFor(`location.hash === "#w/cinder"`, "Second Back returned to #w/cinder")
+
+    // 10. Phone 390px: tap target >= 44px, 0 overflow, hold on reply line shows Reply/Copy (no jump!), tap jumps!
+    await ownerPage.setViewport({ width: 390, height: 800, mobile: true, theme: "dark" })
+    await ownerPage.eval(`location.hash = "#w/deep"`)
+    await ownerPage.waitFor(`document.querySelector('.item[data-msg="m-deep-reply-loaded"] .reply-quote-btn')`, "phone 390px Deep Archive")
+    await Bun.sleep(80)
+    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-loaded"] .reply-quote-btn').scrollIntoView({ block: "center" })`)
+    await Bun.sleep(100)
+    const phoneQuote = await ownerPage.eval<{ x: number; y: number; h: number; overflow: number; scrollTop: number }>(`(() => {
+      const btn = document.querySelector('.item[data-msg="m-deep-reply-loaded"] .reply-quote-btn');
+      const r = btn.getBoundingClientRect();
+      return {
+        x: Math.round(r.left + Math.min(40, r.width / 2)),
+        y: Math.round(r.top + r.height / 2),
+        h: Math.round(r.height),
+        overflow: Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, document.querySelector(".chat").scrollWidth - document.querySelector(".chat").clientWidth),
+        scrollTop: Math.round(document.querySelector(".chat").scrollTop),
+      };
+    })()`)
+    need(phoneQuote.h >= 44, `phone reply line tap target must be >=44px, got ${phoneQuote.h}px`)
+    need(phoneQuote.overflow <= 0, `horizontal overflow on phone with reply lines: ${phoneQuote.overflow}`)
+
+    // Holding on the reply line opens HoldBar for that message and does NOT jump!
+    await ownerPage.touchHold(phoneQuote.x, phoneQuote.y, { ms: 520 })
+    await ownerPage.waitFor(`document.querySelector(".hold-bar")`, "holding reply line opened HoldBar")
+    const holdOnQuote = await ownerPage.eval<{ held: boolean; flashedOrig: boolean; jumped: boolean; btns: string[] }>(`({
+      held: document.querySelector('.item[data-msg="m-deep-reply-loaded"]').hasAttribute("data-held"),
+      flashedOrig: Boolean(document.querySelector('.item[data-item="m-deep-loaded"][data-flash]')),
+      jumped: Math.abs(document.querySelector(".chat").scrollTop - ${phoneQuote.scrollTop}) > 4,
+      btns: [...document.querySelectorAll(".hold-bar button")].map(b => b.textContent.trim()),
+    })`)
+    need(holdOnQuote.held && !holdOnQuote.flashedOrig && !holdOnQuote.jumped, `hold on reply line must hold message without jumping: ${JSON.stringify(holdOnQuote)}`)
+    eq(holdOnQuote.btns.join(","), "Reply,Copy", "hold on reply line shows Reply and Copy")
+    await ownerPage.key("Escape")
+    await ownerPage.waitFor(`!document.querySelector(".hold-bar")`, "dismissed hold bar on reply line")
+
+    // Short tap on the reply line at 390px jumps to the original and flashes it!
+    await ownerPage.touchTap(phoneQuote.x, phoneQuote.y)
+    await ownerPage.waitFor(`document.querySelector('.item[data-item="m-deep-loaded"][data-flash]')`, "touch tap on reply line jumped and flashed")
+    await ownerPage.waitFor(`document.querySelector(".fresh")`, "phone To the end button visible after tap jump")
+
+    // 11. Guest in a >300-message room: jump to quest before first message, jump to old >300 message,
+    //     new live message from owner does NOT pull guest away, and gone original says so!
+    await ownerPage.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
+    await ownerPage.eval(`location.hash = "#r/room-deep"`)
+    await ownerPage.waitFor(`document.querySelector(".who h1")?.textContent === "West Hall"`, "owner in West Hall")
+
+    const guestDeep = await browser.newPage({ width: 390, height: 800, mobile: true, theme: "light", isolated: true })
+    await guestDeep.setCookie({ name: "ichor", value: GUEST_TOKEN, url: ichor.url })
+    await guestDeep.goto(`${ichor.url}/#r/room-deep`)
+    await guestDeep.waitFor(`document.querySelector('.item[data-msg="m-rdeep-reply-gone"]')`, "guest loaded Deep Hall")
+
+    eq(await guestDeep.eval<boolean>(`Boolean(document.querySelector('.item[data-item="m-rdeep-004"]'))`), false, "guest room old msg not loaded initially")
+    eq(await guestDeep.eval<boolean>(`Boolean(document.querySelector('.item[data-item="quest-q-rdeep-before"]'))`), false, "guest room quest before first msg hidden initially")
+
+    // Guest taps reply to founding room quest (posted before first room message!)
+    const gqPos = await guestDeep.eval<{ x: number; y: number }>(`(() => {
+      const btn = document.querySelector('.item[data-msg="m-rdeep-reply-quest"] .reply-quote-btn');
+      btn.scrollIntoView({ block: "center" });
+      const r = btn.getBoundingClientRect();
+      return { x: Math.round(r.left + 30), y: Math.round(r.top + r.height / 2) };
+    })()`)
+    await guestDeep.touchTap(gqPos.x, gqPos.y)
+    await guestDeep.waitFor(`document.querySelector('.item[data-item="quest-q-rdeep-before"][data-flash]')`, "guest jumped to founding room quest")
+
+    // Reload guest so m-rdeep-004 is unloaded again, then tap reply to old >300 room message
+    await guestDeep.reload()
+    await guestDeep.waitFor(`document.querySelector('.item[data-msg="m-rdeep-reply-old"]')`, "guest reloaded Deep Hall")
+    eq(await guestDeep.eval<boolean>(`Boolean(document.querySelector('.item[data-item="m-rdeep-004"]'))`), false, "m-rdeep-004 unloaded after guest reload")
+    const gmPos = await guestDeep.eval<{ x: number; y: number }>(`(() => {
+      const btn = document.querySelector('.item[data-msg="m-rdeep-reply-old"] .reply-quote-btn');
+      btn.scrollIntoView({ block: "center" });
+      const r = btn.getBoundingClientRect();
+      return { x: Math.round(r.left + 30), y: Math.round(r.top + r.height / 2) };
+    })()`)
+    await guestDeep.touchTap(gmPos.x, gmPos.y)
+    await guestDeep.waitFor(`document.querySelector('.item[data-item="m-rdeep-004"][data-flash]')`, "guest jumped to old >300 room message")
+    await guestDeep.waitFor(`document.querySelector(".fresh")`, "guest To the end button visible")
+
+    // While guest is reading m-rdeep-004, owner sends a live message in Deep Hall -> guest MUST NOT be pulled away!
+    const guestScrollAtOld = await guestDeep.eval<number>(`Math.round(document.querySelector(".chat").scrollTop)`)
+    await ownerPage.eval(`document.querySelector(".say textarea").focus()`)
+    await ownerPage.type("Live message arriving while guest reads old note.")
+    await ownerPage.key("Enter")
+    await guestDeep.waitFor(`document.querySelector(".fresh")?.textContent?.includes("New messages")`, "guest saw New messages button without jumping away")
+    const guestScrollAfterNew = await guestDeep.eval<{ top: number; oldVisible: boolean }>(`(() => {
+      const chat = document.querySelector(".chat");
+      const el = document.querySelector('.item[data-item="m-rdeep-004"]');
+      const cr = chat.getBoundingClientRect(), er = el.getBoundingClientRect();
+      return { top: Math.round(chat.scrollTop), oldVisible: er.bottom > cr.top && er.top < cr.bottom };
+    })()`)
+    need(guestScrollAfterNew.oldVisible && Math.abs(guestScrollAfterNew.top - guestScrollAtOld) <= 8, `incoming message pulled guest away from old note: before=${guestScrollAtOld}, after=${JSON.stringify(guestScrollAfterNew)}`)
+
+    // Guest returns to end and taps reply to gone room message
+    await guestDeep.eval(`document.querySelector(".fresh").click()`)
+    await guestDeep.waitFor(`!document.querySelector(".fresh")`, "guest returned to end")
+    await guestDeep.eval(`document.querySelector('.item[data-msg="m-rdeep-reply-gone"] .reply-quote-btn').click()`)
+    await guestDeep.waitFor(`document.querySelector('.jump-notice[data-kind="gone"]')?.textContent?.includes("no longer here")`, "guest saw gone sentence")
+
+    await guestDeep.close()
+  }
+
   await ownerPage.close()
-  console.log("All reply-page checks passed (desktop hover/narrow, 1 roving tab stop keyboard, verbatim Copy, persistent Reply bar, offline/reconnect + refusal Edit, 360/390px phone hold + selection + 48px targets, dark/light AA contrast, archived chat, guest room reply).")
+  console.log("All reply-page checks passed (desktop hover/narrow, 1 roving tab stop keyboard, verbatim Copy, persistent Reply bar, offline/reconnect + refusal Edit, 360/390px phone hold + selection + 48px targets, dark/light AA contrast, archived chat, guest room reply, and jump-to-original for loaded/>300/quest-before-first/gone/offline/touch/keyboard/search/Back/guest).")
 } finally {
   await browser.close()
   await ichor.close()

@@ -3,6 +3,7 @@
  * - Actions on a message (desktop hover; phone holding)
  * - Reply line above the writing box
  * - A sent reply with its reply line
+ * - Lit-up original message after tapping a reply line (phone & desktop, dark & light)
  * - The list of Gods with urgent, working, delivered, and quiet workspaces
  *
  * Usage: bun deploy/follow-shots.ts [folder]
@@ -200,7 +201,50 @@ try {
     await page.waitFor(`!document.querySelector(".hold-bar")`, "dismiss hold bar")
   }
 
-  // 5 & 6. Phone 390px Gods list (dark & light): urgent, working, delivered, quiet
+  // 5 & 6. Lit-up original after jumping via reply line — desktop 1440px (dark & light)
+  await page.eval(`document.querySelector(".reply-cancel")?.click()`)
+  await page.mouseMove(10, 10)
+  for (const theme of ["dark", "light"] as const) {
+    await page.setViewport({ width: 1440, height: 900, mobile: false, theme })
+    await page.eval(`location.hash = "#w/lantern"`)
+    await page.waitFor(`document.querySelector('.item[data-msg="m-l-3"] .reply-quote-btn')`, `jump desktop ready (${theme})`)
+    await Bun.sleep(80)
+    const qPos = await page.eval<{ x: number; y: number }>(`(() => {
+      const btn = document.querySelector('.item[data-msg="m-l-3"] .reply-quote-btn');
+      btn.scrollIntoView({ block: "center" });
+      const r = btn.getBoundingClientRect();
+      return { x: Math.round(r.left + 24), y: Math.round(r.top + r.height / 2) };
+    })()`)
+    await page.mouseClick(qPos.x, qPos.y)
+    await page.waitFor(`document.querySelector('.item[data-item="m-l-2"][data-flash]')`, `desktop lit original (${theme})`)
+    await page.mouseMove(10, 10)
+    await Bun.sleep(40)
+    const file = join(outDir, `follow-jump-desktop-${theme}.png`)
+    await page.screenshot(file)
+    written.push(file)
+  }
+
+  // 7 & 8. Lit-up original after jumping via reply line — phone 390px (dark & light)
+  for (const theme of ["dark", "light"] as const) {
+    await page.setViewport({ width: 390, height: 844, mobile: true, theme })
+    await page.eval(`location.hash = "#w/lantern"`)
+    await page.waitFor(`document.querySelector('.item[data-msg="m-l-3"] .reply-quote-btn')`, `jump phone ready (${theme})`)
+    await Bun.sleep(80)
+    const qPos = await page.eval<{ x: number; y: number }>(`(() => {
+      const btn = document.querySelector('.item[data-msg="m-l-3"] .reply-quote-btn');
+      btn.scrollIntoView({ block: "center" });
+      const r = btn.getBoundingClientRect();
+      return { x: Math.round(r.left + 24), y: Math.round(r.top + r.height / 2) };
+    })()`)
+    await page.touchTap(qPos.x, qPos.y)
+    await page.waitFor(`document.querySelector('.item[data-item="m-l-2"][data-flash]')`, `phone lit original (${theme})`)
+    await Bun.sleep(40)
+    const file = join(outDir, `follow-jump-phone-${theme}.png`)
+    await page.screenshot(file)
+    written.push(file)
+  }
+
+  // 9 & 10. Phone 390px Gods list (dark & light): urgent, working, delivered, quiet
   for (const theme of ["dark", "light"] as const) {
     await page.setViewport({ width: 390, height: 844, mobile: true, theme })
     await page.eval(`location.hash = "#menu"`)
