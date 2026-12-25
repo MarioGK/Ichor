@@ -366,7 +366,7 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
 
   let skillErr = ""
   try { suggest.answer(mSkill.id, "do") } catch (e) { skillErr = e instanceof Error ? e.message : String(e) }
-  need(/not possible yet/i.test(skillErr), `Expected 'not possible yet' for ${mSkill.id}, got: ${skillErr}`)
+  need(/turned off/i.test(skillErr), `Expected folder-off refusal for ${mSkill.id}, got: ${skillErr}`)
   need(suggest.answer(mSkill.id, "no").suggest?.state === "no", `Declining ${mSkill.id} should work.`)
 }
 
