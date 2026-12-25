@@ -97,6 +97,8 @@ function otherWork(server: string, gods: ReadonlySet<string>): number {
   return running(server).filter(r => !own.has(r)).length
 }
 
+/** A machine rented for another God never works for theirs, so it is not there for them. */
+export const seesServer = (s: Server, gods: ReadonlySet<string>) => !s.rented?.project || gods.has(s.rented.project)
 const serverOf = (s: Server, gods: ReadonlySet<string>): Server => ({
   id: s.id, ssh: null, on: s.on, other: otherWork(s.id, gods),
   ...(s.load && { load: { ...pick(s.load, "at", "online", "cores", "load1", "freeGb", "totalGb", "diskGb"), ...(s.load.error && { error: OTHER_AWAY }) } }),
@@ -144,7 +146,7 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
       const t = doc as Task
       return s.gods.has(get("quest", t.quest)?.project ?? "") ? once(t, () => taskOf(t)) : undefined
     }
-    case "server": return serverOf(doc as Server, s.gods)
+    case "server": return seesServer(doc as Server, s.gods) ? serverOf(doc as Server, s.gods) : undefined
     case "leader": {
       const l = doc as Docs["leader"]
       if (!s.gods.has(l.project)) return
