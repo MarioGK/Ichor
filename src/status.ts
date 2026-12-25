@@ -5,7 +5,7 @@
 import { inferCause, partialNote, past, stateWord, type Cause, type Who } from "./history.ts"
 import { needsYou } from "./needs.ts"
 export { needsYou, partialNote, stateWord }
-import type { Happened, MergeFrom, Quest, QuestState, Role, StuckCause, Task, WaitCause } from "./types.ts"
+import type { Happened, MergeFrom, Message, Quest, QuestState, Role, StuckCause, Task, WaitCause } from "./types.ts"
 
 export type StatusGroup = "you" | "run" | "wait" | "done"
 
@@ -866,6 +866,154 @@ export function line(s: Status): string {
   if (s.needs) return clip(`${s.now} ${s.you}`, MAX_SENTENCE)
   if (s.group === "done") return clip(s.now, MAX_SENTENCE)
   return clip(`${s.now} ${s.next}`, MAX_SENTENCE)
+}
+
+export type SpaceLine = {
+  text: string
+  ask: boolean
+  /** True when the line shows a relative delivery time ("Delivered ... ago") that updates as time passes. */
+  fresh?: boolean
+}
+
+export type SpaceLineInput = {
+  quests: readonly Quest[]
+  /** Whether the workspace (or a quest's workspace in a room) has a live address. */
+  live?: boolean | ((projectId: string) => boolean)
+  /** True when a God is currently reading in this workspace or room. */
+  reading?: boolean
+  /** Timestamp of the newest non-state-line message written in this chat or room. */
+  lastWroteAt?: number
+  /** Current time in ms; defaults to Date.now(). */
+  now?: number
+  /** True for guests: never mentions anything waiting for the owner. */
+  guest?: boolean
+  /** True when the workspace or room is archived. */
+  archived?: boolean
+  /** Archived workspace ids whose quests must not count. */
+  archivedProjects?: ReadonlySet<string>
+}
+
+const STATE_LINE_ID = /^(stuck|wait|asking|push|done)-/
+const MAX_SPACE_LINE = 96
+const DAY_MS = 86_400_000
+
+/** True when a chat message is an automatic quest state line rather than somebody writing. */
+export function isStateLine(m: Pick<Message, "id" | "from" | "quest">): boolean {
+  return m.from === "god" && !!m.quest && STATE_LINE_ID.test(m.id)
+}
+
+const isBusyState = (state: QuestState) =>
+  state === "planning" || state === "working" || state === "judging" || state === "pushing" || state === "going"
+
+function waitingSince(q: Quest): number {
+  const events = q.events ?? []
+  const lastOf = (what: Happened["what"]) => {
+    for (let i = events.length - 1; i >= 0; i--) {
+      if (events[i]!.what === what) return events[i]!.at
+    }
+    return undefined
+  }
+  if (q.wants && q.state !== "delivered" && q.state !== "stopped") {
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i]!
+      if (e.what === "waits" && (e.cause === "owner" || e.cause === "limit")) return e.at
+    }
+    return lastOf("waits") ?? q.at
+  }
+  if (q.state === "asking") return lastOf("planned") ?? q.at
+  if (q.state === "push?") return lastOf("passed") ?? q.at
+  if (q.state === "stuck") return lastOf("stuck") ?? q.at
+  return q.at
+}
+
+function spaceTitle(q: Quest, max: number): string {
+  const raw = oneLine(q.title)
+  return raw ? clip(raw, max) : (Number.isFinite(q.n) ? `Quest ${q.n}` : "")
+}
+
+function withSpaceTitle(prefix: string, q: Quest, suffix = ""): string {
+  const budget = Math.max(24, MAX_SPACE_LINE - prefix.length - suffix.length)
+  const title = spaceTitle(q, budget)
+  if (!title) return clip(`${prefix.replace(/:\s*$/, "")}${suffix}`, MAX_SENTENCE)
+  const clean = suffix ? title.replace(/[,.;:]+$/, "") : title
+  return clip(`${prefix}${clean}${suffix}`, MAX_SENTENCE)
+}
+
+function deliveredAgo(ended: number, now: number): string {
+  const age = Math.max(0, now - ended)
+  if (age < 60_000) return "just now"
+  if (age < 3_600_000) return `${Math.floor(age / 60_000)} min ago`
+  return `${Math.floor(age / 3_600_000)} h ago`
+}
+
+/** One plain line for a God or room row in the menu: urgent first, then running work, then recent delivery. */
+export function spaceLine(input: SpaceLineInput): SpaceLine | undefined {
+  if (input.archived) return undefined
+  const active = input.quests.filter(q =>
+    !(q as { archived?: number }).archived
+    && !input.archivedProjects?.has(q.project),
+  )
+  const hasLive = (projectId: string) =>
+    typeof input.live === "function" ? input.live(projectId) : !!input.live
+
+  // 1. Needs the owner (never shown to guests).
+  if (!input.guest) {
+    const asks = active.filter(q => needsYou(q))
+    if (asks.length) {
+      asks.sort((a, b) =>
+        waitingSince(a) - waitingSince(b)
+        || a.at - b.at
+        || a.n - b.n
+        || a.id.localeCompare(b.id),
+      )
+      const first = asks[0]!
+      const more = asks.length - 1
+      const suffix = more > 0 ? `, and ${more} more` : ""
+      const prefix = first.wants && first.state !== "delivered" && first.state !== "stopped" && first.wants.models.some(m => m.until === undefined)
+        ? "Waits for your choice of a model: "
+        : first.state === "asking"
+          ? "Waits for your Go: "
+          : first.state === "push?"
+            ? (hasLive(first.project) ? "Waits for your OK to put it live: " : "Waits for your OK to add it to the project: ")
+            : first.state === "stuck"
+              ? "Stuck, needs you: "
+              : "Waits for you: "
+      return { text: withSpaceTitle(prefix, first, suffix), ask: true }
+    }
+  }
+
+  // 2. Work runs (busy quests, or the God is reading).
+  const running = active.filter(q => isBusyState(q.state))
+  if (running.length === 1) {
+    return { text: withSpaceTitle("1 quest is under way: ", running[0]!), ask: false }
+  }
+  if (running.length > 1) {
+    return { text: `${running.length} quests are under way`, ask: false }
+  }
+  if (input.reading) {
+    return { text: "The God is reading", ask: false }
+  }
+
+  // 3. Delivered within the last 24 hours, when nobody wrote since (state lines do not count as writing).
+  const now = input.now ?? Date.now()
+  let latestDone: Quest | undefined
+  for (const q of active) {
+    if (q.state !== "delivered" || typeof q.ended !== "number" || !Number.isFinite(q.ended)) continue
+    if (now - q.ended >= DAY_MS) continue
+    if (
+      !latestDone
+      || q.ended > latestDone.ended!
+      || (q.ended === latestDone.ended! && (q.at > latestDone.at || (q.at === latestDone.at && q.n > latestDone.n)))
+    ) {
+      latestDone = q
+    }
+  }
+  if (latestDone && (input.lastWroteAt === undefined || input.lastWroteAt <= latestDone.ended!)) {
+    const prefix = `Delivered ${deliveredAgo(latestDone.ended!, now)}: `
+    return { text: withSpaceTitle(prefix, latestDone), ask: false, fresh: true }
+  }
+
+  return undefined
 }
 
 const stateBadges: Record<QuestState, string> = {
