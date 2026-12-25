@@ -7,6 +7,7 @@
  * - Orders of today in plain human words.
  */
 import { useMemo, useState } from "react"
+import type { OwnUse } from "../../own-use.ts"
 import { isOwner } from "../../rights.ts"
 import { eventReason } from "../../status.ts"
 import type { Server, Settings, Task } from "../../types.ts"
@@ -19,6 +20,7 @@ import { BeingArt } from "./art.tsx"
 import { useArtTone } from "./gate.tsx"
 import { serverGlance } from "./glance.ts"
 import { Button, formatSince, Meter, useClock } from "./kit.tsx"
+import { OwnServerCard } from "./own-server.tsx"
 import { angelWords, ArtIcon, hashStr, isSameDay } from "./world.tsx"
 import "./servers.css"
 
@@ -184,12 +186,13 @@ export function buildTodayOrders(live: State, tasks: readonly Task[], now: numbe
 export type ServersProps = {
   live?: State
   tasks?: Task[]
+  own?: OwnUse | null
   now?: number
   onBack?: () => void
   onGo?: (to: string) => void
 }
 
-export function Servers({ live: propLive, tasks: propTasks, now: propNow, onBack, onGo }: ServersProps) {
+export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: propNow, onBack, onGo }: ServersProps) {
   const liveStore = useLive()
   const tasksStore = useAllTasks()
   const live = propLive ?? liveStore
@@ -333,25 +336,25 @@ export function Servers({ live: propLive, tasks: propTasks, now: propNow, onBack
                 </span>
               </div>
 
-              {own.length === 0 ? (
+              {own.length === 0 && (
                 <p style={{ fontSize: 13.5, color: "var(--dim)" }}>
                   {owner ? "No server of your own yet. Work waits until you add one, or turn on renting below." : "No server yet. Work waits until the owner adds one."}
                 </p>
-              ) : (
-                <div className="sv-machines">
-                  {own.map(s => (
-                    <ForgeCard
-                      key={s.id}
-                      s={s}
-                      live={live}
-                      tasks={tasks}
-                      agents={agentsByServer.get(s.id) ?? []}
-                      now={now}
-                      onOpenAgent={a => nav(a.href)}
-                    />
-                  ))}
-                </div>
               )}
+              <div className="sv-machines">
+                {own.map(s => (
+                  <ForgeCard
+                    key={s.id}
+                    s={s}
+                    live={live}
+                    tasks={tasks}
+                    agents={agentsByServer.get(s.id) ?? []}
+                    now={now}
+                    onOpenAgent={a => nav(a.href)}
+                  />
+                ))}
+                <OwnServerCard own={propOwn} now={now} />
+              </div>
             </section>
 
             {/* RENTED FORGES & LIMITS */}

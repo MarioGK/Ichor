@@ -40,7 +40,7 @@ Since 25 December 2026 every page is in `src/web/game/`. The old files are gone.
 | `src/web/board.tsx` | `game/board.tsx`, `game/heroes.tsx` (Leaders, Tavern), `game/trophies.tsx` |
 | `src/web/questpage.tsx` | `game/quest.tsx`, `game/fight.tsx` (the Angel and the proof) |
 | `src/web/rail.tsx` | `game/menu.tsx` (menu and the bar of the phone) |
-| `src/web/search.tsx`, `servers.tsx`, `history.tsx` | `game/search.tsx`, `game/servers.tsx`, `game/history.tsx` |
+| `src/web/search.tsx`, `servers.tsx`, `history.tsx` | `game/search.tsx`, `game/servers.tsx` (`game/own-server.tsx`), `game/history.tsx` |
 | `src/web/share.tsx`, Gate, Welcome, Notices | `game/gate.tsx` |
 | `src/web/settings.tsx` | `settings/` (one file for each tab in `settings/tabs/`) |
 
