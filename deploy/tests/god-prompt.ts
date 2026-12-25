@@ -385,13 +385,19 @@ try {
     need(carriedSkillMsgs.some(m => m.text === "Not saved (god/INSTRUCTIONS.md): Save needs add, text, or old and new."),
       `Expected carried missing text Not saved line: ${JSON.stringify(carriedSkillMsgs)}`)
 
-    // Guest view of messages strips `saved`.
+    // Guest view of messages and projects strips `saved`, `done`, and `turns`.
     const gScope = rooms.scope({ id: guest.id, owner: false, session: "s" })
     const gMsg = rooms.guest(gScope, "message", {
       id: "m-room-1", project: p.id, room: room.id, from: "god", text: "Hi", at: Date.now(),
       saved: [{ path: "skills/deploy/SKILL.md", id: "save-1", pushed: true }],
+      done: { saveKeys: ["abc"], tell: [{ god: "Harbor", text: "secret" }] },
     })
-    need(gMsg && !("saved" in gMsg), "rooms.guest must strip Message.saved.")
+    need(gMsg && !("saved" in gMsg) && !("done" in gMsg), "rooms.guest must strip Message.saved and Message.done.")
+    const gProj = rooms.guest(gScope, "project", {
+      ...store.get("project", p.id)!,
+      turns: { owner: { notes: [note1.id], started: 1, reads: 1, saveRetries: 0, done: { tell: [{ god: "Harbor", text: "secret" }] }, refused: [] } },
+    })
+    need(gProj && !("turns" in gProj), "rooms.guest must strip Project.turns.")
 
     // 8. Chat SavedLine rendering: links to #folder/<path>, shows "waits for GitHub" until pushed, and "Not saved" on error.
     const { SavedLine } = await import("../../src/web/chat.tsx")
