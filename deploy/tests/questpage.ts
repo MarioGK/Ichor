@@ -219,6 +219,50 @@ for (const q of quests) {
   }
 }
 
+// 1b. Quest 14's repeated task (q-working-4) shows its plain retry reason visibly, while its
+//     raw why, tried message, branch, very long file path, thread link, brief and done_means
+//     stay strictly inside its closed Details.
+{
+  const qWork = byKey.working_tasks!
+  const qWorkTasks = tasks.filter(t => t.quest === qWork.id)
+  const t4 = qWorkTasks.find(t => t.id === "q-working-4")
+  need(t4, "deploy/made-up.ts missing repeated task q-working-4")
+  need(t4.why && t4.tried?.length && t4.brief && t4.done_means && t4.files?.length && t4.run?.branch && t4.run?.link,
+    "q-working-4 must carry invented why, tried, brief, done_means, files, run.branch and run.link")
+  need(t4.run.link.startsWith("https://t3.example.invalid/"), `q-working-4 run.link must be under https://t3.example.invalid/: ${t4.run.link}`)
+  const longFile = t4.files[0]!
+  need(longFile.length >= 80 && !/\s/.test(longFile), `q-working-4 files[0] must be a very long path without spaces: ${longFile}`)
+
+  const html = renderPage(qWork)
+  const visible = stripClosedDetails(html, "q-working-4")
+  const expectedPlain = taskSay(t4, qWork, qWorkTasks).again
+  need(expectedPlain === "Another quest changed the same file, so it is being joined again.",
+    `q-working-4 unexpected plain retry reason: ${expectedPlain}`)
+  need(hasText(visible, expectedPlain), `q-working-4: plain retry reason must be visible: ${expectedPlain}`)
+
+  // Locate q-working-4's own closed <details class="task-details"> block to confirm every raw fact lives inside it.
+  const rowStart = html.indexOf('data-task-id="q-working-4"')
+  need(rowStart > 0, "q-working-4: missing task row in HTML")
+  const detailsStart = html.indexOf('<details class="task-details">', rowStart)
+  const detailsEnd = html.indexOf("</details>", detailsStart)
+  need(detailsStart > rowStart && detailsEnd > detailsStart, "q-working-4: missing closed task-details block")
+  const t4Details = html.slice(detailsStart, detailsEnd + 10)
+
+  const hiddenRawValues: [string, string][] = [
+    ["why", t4.why],
+    ["tried[0]", t4.tried[0]!],
+    ["brief", t4.brief],
+    ["done_means", t4.done_means],
+    ["files[0]", longFile],
+    ["run.branch", t4.run.branch],
+    ["run.link", t4.run.link],
+  ]
+  for (const [field, value] of hiddenRawValues) {
+    need(!hasText(visible, value), `q-working-4: raw ${field} leaked outside closed Details: ${value}`)
+    need(hasText(t4Details, value), `q-working-4: raw ${field} missing inside closed Details: ${value}`)
+  }
+}
+
 // 2. Every kind of new try (fault, merge task/quest/other, limit, server, answer, repair, check) shows its plain reason,
 //    and raw why, branch, model, commit, files, checked, and both thread links stay ONLY inside closed Details.
 {

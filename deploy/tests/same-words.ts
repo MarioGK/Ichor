@@ -121,7 +121,7 @@ for (const q of quests) {
     need(olderWatch.includes(`  Now: ${localExp.now}`), `${q.id} formatWatch older-server fallback failed`)
   }
 
-  // Specific check: retried task in working_tasks shows plain reason without --details and raw event why with --details.
+  // Specific check: retried task in working_tasks shows plain reason without --details and raw reason with --details.
   const qWork = byKey.working_tasks!
   const wTasks = (tasksByQuest.get(qWork.id) ?? []).slice().sort((a, b) => a.n - b.n)
   const wFull: Full = { ...qWork, tasks: wTasks, say: expectedById.get(qWork.id)! }
@@ -130,6 +130,12 @@ for (const q of quests) {
   need(wPlain.includes("Another quest changed the same file, so it is being joined again."), `working_tasks plain watch missing plain retry reason:\n${wPlain}`)
   need(!wPlain.includes("Your branch does not merge with origin/main."), `working_tasks plain watch leaked raw retry reason:\n${wPlain}`)
   need(wDetails.includes("Your branch does not merge with origin/main."), `working_tasks --details watch missing raw retry reason:\n${wDetails}`)
+
+  // Also check event-only fallback when t.why and t.tried are absent.
+  const tEventOnly = { ...wTasks[3]!, why: undefined, tried: undefined }
+  const wEventOnly: Full = { ...qWork, tasks: [...wTasks.slice(0, 3), tEventOnly, wTasks[4]!], say: expectedById.get(qWork.id)! }
+  need(!formatWatch(wEventOnly).includes("Your branch does not merge with origin/main."), "Plain watch leaked event why")
+  need(formatWatch(wEventOnly, { details: true }).includes("Your branch does not merge with origin/main."), "--details watch missing event-only why fallback")
 
   // Also check explicit task.why with and without --details.
   const tWithWhy = { ...wTasks[3]!, why: "RAW_TASK_FAILURE_REASON" }
