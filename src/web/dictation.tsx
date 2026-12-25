@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react"
 import { hide, looksSecret } from "../secret.ts"
-import type { Project, Room } from "../types.ts"
+import type { Project, Room, Quest } from "../types.ts"
 import { fold, offer, right, type Word } from "../words.ts"
 import { notice, order, useLive } from "./live.ts"
 import { HIDDEN_NOTICE, type Target } from "./outbox.ts"
@@ -200,6 +200,21 @@ export function VoiceOffer({ field }: { field: string }) {
       <button type="button" className="quiet" onClick={refuse}>No</button>
     </span>
   </div>
+}
+
+/** The spoken side of "Change something" and "Add something", the same wherever a quest shows them.
+ *  A recording that still waits opens its form again. */
+export function useQuestVoice(q: Quest, write: "change" | "add" | null | undefined, open: (mode: "change" | "add") => void, changes: boolean, adds: boolean) {
+  const live = useLive()
+  const changeField = `quest ${q.id} change`, addField = `quest ${q.id} add`
+  const change = useVoice(changeField, live.me?.id), add = useVoice(addField, live.me?.id)
+  const target = useMemo((): Target => q.room ? { room: q.room } : { project: q.project }, [q.room, q.project])
+  useEffect(() => {
+    if (write) return
+    if (changes && change && change.state !== "failed") open("change")
+    else if (adds && add && add.state !== "failed") open("add")
+  }, [write, changes, adds, change, add])
+  return { field: write === "change" ? changeField : addField, target, offers: <><VoiceOffer field={changeField} /><VoiceOffer field={addField} /></> }
 }
 
 // --- Mounted field registry for keyboard shortcut, open-field tracking, send-early, and notifySent ---
@@ -1017,6 +1032,8 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
         if (!v || !v.recording || !v.name || !onRecordingRef.current) return false
         const sess = s && s.takeId === v.id ? s : makeSession(v.id, valueRef.current)
         sessionRef.current = sess
+        // The composer sends again by itself when the upload has its id: the same sound must not go up twice.
+        if (sess.sentEarly && !sess.uploadFailed) return false
         sess.sentEarly = true
         rightAbortRef.current?.abort()
         void runUpload(v, sess, "later").then(res => {

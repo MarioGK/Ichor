@@ -1,7 +1,7 @@
 /** Small pieces that many parts of the page share. */
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { badge, needsYou } from "../status.ts"
-import type { Leader, Quest } from "../types.ts"
+import type { Leader, Quest, Room } from "../types.ts"
 import mark from "./brand/icon.svg"
 import { frames, frameStyle, type FrameKind } from "./frames.ts"
 import { useProjectLogoId } from "./live.ts"
@@ -265,3 +265,6 @@ function read(): Route {
 const moved = (f: () => void) => (addEventListener("hashchange", f), () => removeEventListener("hashchange", f))
 export const useRoute = () => useSyncExternalStore(moved, read)
 export const go = (to: string) => { location.hash = to }
+
+/** The address of a quest page. */
+export const questPath = (q: Pick<Quest, "id" | "project">, room?: Pick<Room, "id">) => room ? `r/${room.id}/quest/${q.id}` : `w/${q.project}/quest/${q.id}`

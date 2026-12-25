@@ -341,3 +341,19 @@
     transform: none;
   }
 }
+
+/* In the forms of the game look: across the whole row, with its sharp corners. */
+
+.gh-tavern-form > .dictation {
+  grid-column: 1 / -1;
+}
+
+:is(.gb-inline-form, .gchat-qcard-form, .gq-composer, .gh-tavern-form) .dictation :is(.voice-btn, .voice-cancel, .voice-meter, .voice-live, .voice-undo, .voice-status, .voice-offer, .voice-toggle) {
+  border-radius: 3px;
+}
+
+/* Dictated notes are longer than one line: the box grows with them. */
+.gh-tavern-input {
+  field-sizing: content;
+  max-height: 34vh;
+}

@@ -191,7 +191,7 @@ class CDP {
     const diag = await this.eval(`(() => ({
       hash: location.hash,
       state: document.querySelector(".dictation")?.getAttribute("data-state"),
-      val: document.querySelector(".say textarea, .quest form textarea, .tavern form textarea")?.value,
+      val: document.querySelector(".say textarea, :is(.gb-inline-form, .gchat-qcard-form) textarea, .gh-tavern-form textarea")?.value,
       status: document.querySelector(".voice-status")?.textContent,
       live: document.querySelector(".voice-live")?.textContent,
       toggle: document.querySelector(".voice-toggle")?.textContent,
@@ -323,7 +323,7 @@ async function main() {
   if (shotsDir) mkdirSync(shotsDir, { recursive: true })
 
   // Controllable fake STT proxy
-  type SttMode = "normal" | "out-of-order" | "429-once" | "slow" | "away"
+  type SttMode = "normal" | "out-of-order" | "429-once" | "slow" | "away" | "quota"
   let sttMode: SttMode = "normal"
   let sttCalls = 0
   let stt429Left = 0
@@ -366,6 +366,9 @@ async function main() {
 
       if (sttMode === "away") {
         return new Response("down", { status: 503 })
+      }
+      if (sttMode === "quota") {
+        return Response.json({ error: { code: "quota_exhausted" } }, { status: 429, headers: { "retry-after": "864" } })
       }
       if (sttMode === "429-once" && stt429Left > 0) {
         stt429Left--
@@ -491,7 +494,9 @@ async function main() {
     // Start in desktop viewport first
     await cdp1.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
     await cdp1.send("Page.navigate", { url: `${ichorUrl}/open/${key}` })
-    await cdp1.waitFor("composer textarea ready", `!!document.querySelector(".say textarea")`)
+    await cdp1.waitFor("first page ready", `!!document.querySelector(".say textarea")`)
+    await cdp1.eval(`location.hash = "w/proj-atlas/chat"`)
+    await cdp1.waitFor("composer textarea ready", `!!document.querySelector(".gchat-head") && !!document.querySelector(".say textarea")`)
     await cdp1.waitFor("dictation button ready", `!!document.querySelector(".say .voice-btn")`)
 
     // Verify shortcut title and Send right away OFF by default
@@ -569,7 +574,7 @@ async function main() {
     need(wholeMediaSttCalls === 0, `voice=done upload must not re-transcribe whole file (saw ${wholeMediaSttCalls} calls)`)
 
     // Verify nothing was auto-sent
-    const sentCount1 = await cdp1.eval<number>(`document.querySelectorAll(".msg[data-from=me]").length`)
+    const sentCount1 = await cdp1.eval<number>(`document.querySelectorAll(".gchat-msg[data-from=me]").length`)
     need(sentCount1 === 0, `Nothing must be sent when Send right away is off, saw ${sentCount1}`)
 
     // Verify "As I said it" brings back raw words and "Tidied" switches back
@@ -609,7 +614,7 @@ async function main() {
 
     // Send the message; offer MUST remain visible right after sending!
     await cdp1.eval(`document.querySelector(".say .send").click()`)
-    await cdp1.waitFor("message sent into chat", `document.querySelectorAll(".msg[data-from=me]").length >= 1`, 5_000)
+    await cdp1.waitFor("message sent into chat", `document.querySelectorAll(".gchat-msg[data-from=me]").length >= 1`, 5_000)
     const offerStillThere = await cdp1.eval<boolean>(`!!document.querySelector(".say .voice-offer")?.textContent?.includes("Veloxis")`)
     need(offerStillThere, "Word offer must stay visible right after sending")
 
@@ -652,7 +657,7 @@ async function main() {
     await cdp1.waitFor("OpenTofu removed from Words I use", `!document.querySelector(".voice-words-list")?.textContent?.includes("OpenTofu")`, 4_000)
 
     // Navigate back to Atlas God
-    await cdp1.eval(`location.hash = "w/proj-atlas"`)
+    await cdp1.eval(`location.hash = "w/proj-atlas/chat"`)
     await cdp1.waitFor("back in Atlas composer", `!!document.querySelector(".say .voice-btn")`)
 
     // =========================================================================
@@ -801,13 +806,13 @@ async function main() {
       ta.dispatchEvent(new Event("input", { bubbles: true }));
       document.querySelector(".say .voice-auto input[type=checkbox]").click();
     })()`)
-    const beforeAutoMsgs = await cdp1.eval<number>(`document.querySelectorAll(".msg[data-from=me]").length`)
+    const beforeAutoMsgs = await cdp1.eval<number>(`document.querySelectorAll(".gchat-msg[data-from=me]").length`)
     setStt("normal", ["auto sent message"])
     await cdp1.eval(`window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`)
     await cdp1.waitFor("auto-send recording on", `document.querySelector(".say .dictation")?.getAttribute("data-state") === "on"`)
     await Bun.sleep(1_700)
     await cdp1.eval(`window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`)
-    await cdp1.waitFor("message sent automatically", `document.querySelectorAll(".msg[data-from=me]").length > ${beforeAutoMsgs}`, 10_000)
+    await cdp1.waitFor("message sent automatically", `document.querySelectorAll(".gchat-msg[data-from=me]").length > ${beforeAutoMsgs}`, 10_000)
     // Turn Send right away back OFF
     await cdp1.eval(`document.querySelector(".say .voice-auto input[type=checkbox]").click()`)
 
@@ -816,7 +821,7 @@ async function main() {
     // =========================================================================
     // 6A. Room
     await cdp1.eval(`location.hash = "r/room-hall"`)
-    await cdp1.waitFor("room composer ready", `document.querySelector(".bar-top h1")?.textContent === "Public Hall" && !!document.querySelector(".say .voice-btn")`)
+    await cdp1.waitFor("room composer ready", `document.querySelector(".gchat-head-title")?.textContent === "Public Hall" && !!document.querySelector(".say .voice-btn")`)
     setStt("normal", ["room voice check"])
     await cdp1.eval(`window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`)
     await cdp1.waitFor("room recording on", `document.querySelector(".say .dictation")?.getAttribute("data-state") === "on"`)
@@ -828,43 +833,69 @@ async function main() {
     await cdp1.eval(`location.hash = "w/proj-atlas/board"`)
     await cdp1.waitFor("Change something button visible", `!![...document.querySelectorAll("button")].find(b => b.textContent.trim() === "Change something")`)
     await cdp1.eval(`[...document.querySelectorAll("button")].find(b => b.textContent.trim() === "Change something").click()`)
-    await cdp1.waitFor("Change something dictation visible", `!!document.querySelector(".quest form .voice-btn")`)
+    await cdp1.waitFor("Change something dictation visible", `!!document.querySelector(":is(.gb-inline-form, .gchat-qcard-form) .voice-btn")`)
     setStt("normal", ["change the plan for itcher"])
     await cdp1.eval(`(() => {
-      const btn = document.querySelector(".quest form .voice-btn");
+      const btn = document.querySelector(":is(.gb-inline-form, .gchat-qcard-form) .voice-btn");
       const r = btn.getBoundingClientRect();
       btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 7, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
       btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 7, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
     })()`)
-    await cdp1.waitFor("quest change recording on", `document.querySelector(".quest form .dictation")?.getAttribute("data-state") === "on"`)
+    await cdp1.waitFor("quest change recording on", `document.querySelector(":is(.gb-inline-form, .gchat-qcard-form) .dictation")?.getAttribute("data-state") === "on"`)
     await Bun.sleep(1_700)
     await cdp1.eval(`(() => {
-      const btn = document.querySelector(".quest form .voice-stop");
+      const btn = document.querySelector(":is(.gb-inline-form, .gchat-qcard-form) .voice-stop");
       const r = btn.getBoundingClientRect();
       btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 8, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
       btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 8, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
     })()`)
-    await cdp1.waitFor("quest change draft filled", `document.querySelector(".quest form textarea").value.includes("Ichor")`, 8_000)
+    await cdp1.waitFor("quest change draft filled", `document.querySelector(":is(.gb-inline-form, .gchat-qcard-form) textarea").value.includes("Ichor")`, 8_000)
 
     // 6C. Tavern
     await cdp1.eval(`location.hash = "w/proj-atlas/tavern"`)
-    await cdp1.waitFor("tavern dictation visible", `!!document.querySelector(".tavern form .voice-btn")`)
+    await cdp1.waitFor("tavern dictation visible", `!!document.querySelector(".gh-tavern-form .voice-btn")`)
     setStt("normal", ["hello leaders from tavern"])
     await cdp1.eval(`(() => {
-      const btn = document.querySelector(".tavern form .voice-btn");
+      const btn = document.querySelector(".gh-tavern-form .voice-btn");
       const r = btn.getBoundingClientRect();
       btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 9, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
       btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 9, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
     })()`)
-    await cdp1.waitFor("tavern recording on", `document.querySelector(".tavern form .dictation")?.getAttribute("data-state") === "on"`)
+    await cdp1.waitFor("tavern recording on", `document.querySelector(".gh-tavern-form .dictation")?.getAttribute("data-state") === "on"`)
     await Bun.sleep(1_700)
     await cdp1.eval(`(() => {
-      const btn = document.querySelector(".tavern form .voice-stop");
+      const btn = document.querySelector(".gh-tavern-form .voice-stop");
       const r = btn.getBoundingClientRect();
       btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 10, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
       btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 10, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
     })()`)
-    await cdp1.waitFor("tavern draft filled", `document.querySelector(".tavern form textarea").value.toLowerCase().includes("hello leaders")`, 8_000)
+    await cdp1.waitFor("tavern draft filled", `document.querySelector(".gh-tavern-form textarea").value.toLowerCase().includes("hello leaders")`, 8_000)
+
+    // =========================================================================
+    // TEST 6D (last with a proxy: the server remembers a used-up quota): Used-up quota, Send at once: the recording goes up once and is in the message once
+    // =========================================================================
+    const withFiles = () => {
+      const db = new Database(join(homeDir, "ichor.db"), { readonly: true })
+      const rows = (kind: string) => (db.query("SELECT json FROM docs WHERE kind = ?").all(kind) as { json: string }[]).map(r => JSON.parse(r.json))
+      const out = { jobs: rows("media").filter(m => m.voice).length, files: rows("message").flatMap(m => m.text ? [] : [m.media?.length ?? 0]).filter(Boolean) }
+      db.close()
+      return out
+    }
+    await cdp1.eval(`location.hash = "w/proj-atlas/chat"`)
+    await cdp1.waitFor("chat again", `!!document.querySelector(".gchat-head") && !!document.querySelector(".say .voice-btn")`)
+    setStt("quota")
+    // A spoken change that was not sent is still open above and has the focus; the shortcut would go there.
+    await cdp1.eval(`document.activeElement?.blur()`)
+    await cdp1.eval(`window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`)
+    await cdp1.waitFor("quota recording on", `document.querySelector(".say .dictation")?.getAttribute("data-state") === "on"`)
+    await Bun.sleep(1_700)
+    await cdp1.eval(`window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`)
+    await cdp1.waitFor("send enabled with a waiting recording", `!document.querySelector(".say .send").disabled`)
+    await cdp1.eval(`document.querySelector(".say .send").click()`)
+    for (let i = 0; i < 100 && !withFiles().files.length; i++) await Bun.sleep(100)
+    await Bun.sleep(1_000)
+    const quota = withFiles()
+    need(quota.jobs === 1 && quota.files.join() === "1", `Used-up quota: one stored job and one file in one message, got ${JSON.stringify(quota)}`)
 
     // Check zero CSP violations or uncaught page errors in session 1
     const errs1 = await cdp1.eval(`({ csp: window.__cspErrors || [], page: window.__pageErrors || [] })`)
@@ -898,7 +929,7 @@ async function main() {
     console.log(
       `PASS voice-page.ts: God/Room/Change-something/Tavern dictation, tap/hold/slide+undo/shortcut/Esc, ` +
       `firm+lighter text, out-of-order, As-I-said-it, offer->Settings Words I use, 429, away+back, reload resume, ` +
-      `Send-right-away, silence=0 STT calls, 0 CSP/page errors (sttCalls=${sttCalls - sttBefore1}, modelCalls=${modelCalls}).`,
+      `Send-right-away, used-up quota sent once, silence=0 STT calls, 0 CSP/page errors (sttCalls=${sttCalls - sttBefore1}, modelCalls=${modelCalls}).`,
     )
   } finally {
     cdp1?.close()

@@ -1,5 +1,6 @@
 /** Everything that is stored. The page gets the same documents, so there is one model for both. */
 import type { Word } from "./words.ts"
+import type { ActId, GroundId, SubjectId } from "./web/game/sigil/quest.ts"
 
 /** A machine with T3 Code. No project has a server: work goes where there is room. */
 export type Server = {
@@ -228,6 +229,8 @@ export type Finding = {
   n: number
   /** Full text of the finding. */
   text: string
+  /** What is wrong for the owner, in one plain sentence. */
+  plain?: string
   weight: "must" | "later"
   rounds: number[]
   open: boolean
@@ -335,7 +338,7 @@ export type Quest = {
   shots?: Shot[]
   /** The lasting Leader who took it, and whether the God gave it. */
   hero?: string
-  plan?: { summary: string; tests: string[]; risks: string[]; assumed: string[]; hard?: number; judge?: string }
+  plan?: { summary: string; gets?: string; sigil?: { subject: SubjectId; act: ActId; ground: GroundId }; tests: string[]; risks: string[]; assumed: string[]; hard?: number; judge?: string }
   /** What was built, from the judge or from the done tasks. */
   built?: string
   /** Where the person sees the result, from the judge. */

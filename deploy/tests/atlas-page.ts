@@ -16,7 +16,7 @@ import { atlasModel } from "../../src/web/atlas/model.ts"
 import { needsEntries, NeedsStripView } from "../../src/web/atlas/needs.tsx"
 import { escapeTarget, resolveView } from "../../src/web/atlas/route.ts"
 import { latestUnseenReply, oneLineReply } from "../../src/web/atlas/seen.ts"
-import { QuestsView } from "../../src/web/board.tsx"
+import { QuestsView } from "../../src/web/game/board.tsx"
 import { parseRoute } from "../../src/web/ui.tsx"
 import { leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
 
@@ -169,8 +169,10 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
     project,
     now: NOW,
   }))
-  const idxYou = boardHtml.indexOf('data-group="you"')
-  const idxRun = boardHtml.indexOf('data-group="run"')
+  // The group headings; the filter tabs above carry the same data-group.
+  const heading = (group: string) => boardHtml.indexOf(`group-head" data-group="${group}"`)
+  const idxYou = heading("you")
+  const idxRun = heading("run")
   need(idxYou >= 0 && idxRun > idxYou, "Board must have Needs you and Running groups in made-up data.")
   const boardNeedsSection = boardHtml.slice(idxYou, idxRun)
   const boardNeedsIds = [...boardNeedsSection.matchAll(/data-quest="([^"]+)"/g)].map(m => m[1]!)
@@ -289,6 +291,18 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   need(oneLineReply(pick) === "Newest answer on two lines", `Bad oneLineReply: ${oneLineReply(pick)}`)
   need(latestUnseenReply(project.id, msgs, 2000) === undefined, "Seen reply must not appear.")
   need(latestUnseenReply(project.id, msgs, 2500) === undefined, "Older reply must not appear.")
+
+  // Markdown table in God's reply must flatten into plain words, never "| Quest | What you get |---|"
+  const tableMsg: Message = {
+    id: "m-table",
+    project: project.id,
+    from: "god",
+    text: "On it, cut into two quests:\n| Quest | What you get |\n|---|---|\n| Startup | Faster cold start |\n| Sound | Crisp chime |",
+    at: 3000,
+  }
+  const flatTable = oneLineReply(tableMsg)
+  need(!flatTable.includes("|") && !flatTable.includes("---"), `oneLineReply leaked table markup: ${flatTable}`)
+  need(flatTable.includes("Startup — Faster cold start") && flatTable.includes("Sound — Crisp chime"), `Bad flattened table: ${flatTable}`)
 }
 
 // =========================================================================
@@ -368,8 +382,8 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
     "src/web/atlas/index.tsx must reuse Composer from composer.tsx with chat={project.id}.",
   )
 
-  const boardSrc = readFileSync(join(repo, "src/web/board.tsx"), "utf8")
-  need(boardSrc.includes("w/${m.project}/chat/${m.id}"), "src/web/board.tsx OpenNotes must link workspace notes to w/PROJECT/chat/MESSAGE.")
+  const boardSrc = readFileSync(join(repo, "src/web/game/board.tsx"), "utf8")
+  need(boardSrc.includes("w/${m.project}"), "src/web/game/board.tsx OpenNotes must link workspace notes to w/PROJECT.")
 
   // Sanity check that say() options in needsEntries match board.tsx
   const stSample = say(quests[0]!, tasks.filter(t => t.quest === quests[0]!.id), {

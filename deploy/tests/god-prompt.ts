@@ -400,7 +400,7 @@ try {
     need(gProj && !("turns" in gProj), "rooms.guest must strip Project.turns.")
 
     // 8. Chat SavedLine rendering: links to #folder/<path>, shows "waits for GitHub" until pushed, and "Not saved" on error.
-    const { SavedLine } = await import("../../src/web/chat.tsx")
+    const { SavedLine } = await import("../../src/web/game/chat.tsx")
     const pendingHtml = renderToStaticMarkup(createElement(SavedLine, {
       saved: [{ path: "skills/release/SKILL.md", id: "s1" }],
     }))
