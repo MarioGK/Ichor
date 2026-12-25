@@ -1,10 +1,11 @@
 /** Files people send: kept at TerraScale Files, or in a folder without it. And turning speech into text. */
 import { mkdirSync } from "node:fs"
 import { open, rename, rm } from "node:fs/promises"
+import { MOST } from "./limits.ts"
 import { get, home, newId, remove, save, secret, terrascale } from "./store.ts"
 import type { Media } from "./types.ts"
 
-export const MOST = 50 * 1024 * 1024
+export { MOST }
 const dir = `${home}/media`
 mkdirSync(dir, { recursive: true, mode: 0o700 })
 // TerraScale takes no "-" in the name of a bucket.

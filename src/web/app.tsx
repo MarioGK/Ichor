@@ -10,6 +10,7 @@ import { order, useAllTasks, useLive, type State } from "./live.ts"
 import { questPath } from "./quest.tsx"
 import { QuestPage } from "./questpage.tsx"
 import { useNotify } from "./notify.tsx"
+import { Pictures } from "./picture.tsx"
 import { Rail } from "./rail.tsx"
 import { SearchPanel } from "./search.tsx"
 import { Servers } from "./servers.tsx"
@@ -102,6 +103,7 @@ function App() {
       <button aria-current={view === "board" || view === "quest" ? "page" : undefined} disabled={!id} onClick={() => go(`${room ? "r" : "w"}/${id}/board`)}><Icon name="quests" />Quests{asks > 0 && <b className="count">{asks}</b>}</button>
     </footer>
     <Notices live={live} />
+    <Pictures />
     <Share live={live} />
     <SearchPanel project={project} room={room} />
     <Feast />

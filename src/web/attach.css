@@ -1,0 +1,144 @@
+/* Attachment tray controls, retry/mark touch targets, and inline message picture button. */
+
+.tray li {
+  gap: 8px;
+  width: auto;
+  min-width: 192px;
+  max-width: min(324px, calc(100vw - 24px));
+  padding: 5px 4px 5px 6px;
+}
+
+.tray li[data-wait] small {
+  color: var(--ask);
+  white-space: normal;
+  line-height: 1.25;
+}
+
+.tray .tray-thumb,
+.tray img,
+.tray video,
+.tray .kind {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  flex: none;
+}
+
+.tray .tray-thumb {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 44px;
+  min-height: 44px;
+  background: var(--raise);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.tray .tray-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.tray .tray-thumb:focus-visible {
+  outline: 2px solid var(--bright);
+  outline-offset: 2px;
+}
+
+.tray .what {
+  gap: 1px;
+}
+
+.tray .tray-quiet {
+  color: var(--dim);
+}
+
+.tray-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.tray-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--seam);
+  background: var(--raise);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.tray-btn:hover {
+  border-color: var(--seam-2);
+}
+
+.tray-btn:focus-visible {
+  outline: 2px solid var(--bright);
+  outline-offset: 2px;
+}
+
+.tray-remove {
+  min-width: 44px;
+  min-height: 44px;
+  flex: none;
+}
+
+.tray li[data-busy] > i {
+  min-width: 14%;
+  animation: tray-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes tray-pulse {
+  0%, 100% { opacity: 0.65; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tray li[data-busy] > i { animation: none; }
+}
+
+/* Message attachment button replacing the old <a class="shot"> new-tab link. */
+
+button.shot {
+  display: block;
+  padding: 0;
+  margin: 0;
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 11px;
+  background: none;
+  cursor: pointer;
+  max-width: 100%;
+  text-align: left;
+  touch-action: manipulation;
+}
+
+button.shot:hover {
+  border: 0;
+  background: none;
+}
+
+button.shot:hover img {
+  border-color: var(--seam-2);
+}
+
+button.shot:focus-visible {
+  outline: 2px solid var(--bright);
+  outline-offset: 2px;
+}

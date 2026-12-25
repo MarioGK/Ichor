@@ -1,10 +1,12 @@
 /** The one endless chat with a God, or a room with several people and Gods. */
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { line, say, usual, type Usual } from "../status.ts"
 import type { Media, Message, Project, Quest, Room, Task, User } from "../types.ts"
-import { Composer, Outbox } from "./composer.tsx"
+import { isDisplayableImage } from "./attach.ts"
+import { attachMarked, Composer, Outbox } from "./composer.tsx"
 import { order, useAllTasks, useLive, useRole } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
+import { openPicture } from "./picture.tsx"
 import { QuestCard, questPath } from "./quest.tsx"
 import { useJumpSeq } from "./search.tsx"
 import { SuggestionCard } from "./suggestion.tsx"
@@ -134,6 +136,10 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     ? { room: room.id, project: (gods.find(p => text.toLowerCase().includes(`@${p.name.toLowerCase()}`)) ?? gods[0])?.id ?? room.gods[0] }
     : { project: project!.id }
   const chat = room ? `r:${room.id}` : project!.id
+  const onMark = useCallback(
+    (file: File) => attachMarked(chat, room ? { room: room.id } : { project: project!.id }, file),
+    [chat, room?.id, project?.id],
+  )
   const typed = useRef(0)
   const title = room ? room.name : project!.name
 
@@ -231,7 +237,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
             <StateLine m={it.message} kind={it.lineKind} q={q} tasks={q ? tasksByQuest.get(q.id) ?? [] : []} project={p} titleOf={tMap ? n => tMap.get(n) : undefined} isLatest={it.isLatest} guest={guest} room={room} />
           </div>
         }
-        return <div key={it.key} className="item" data-msg={it.message.id} data-flash={flashed === it.message.id || undefined}><Bubble m={it.message} users={live.user} projects={live.project} quests={live.quest} media={live.media} meId={live.me?.id} names={named} room={room} follows={it.follows} /></div>
+        return <div key={it.key} className="item" data-msg={it.message.id} data-flash={flashed === it.message.id || undefined}><Bubble m={it.message} users={live.user} projects={live.project} quests={live.quest} media={live.media} meId={live.me?.id} names={named} room={room} follows={it.follows} onMark={archived ? undefined : onMark} /></div>
       })}
       {thinking.map(({ p, run }) => <p key={p.id} className="thinking" role="status"><i /><i /><i />
         <span>{room ? `The God of ${p.name}` : "The God"} is reading{run.server ? `, on ${run.server}` : ""}</span>
@@ -443,7 +449,7 @@ function Scroll({ children, chatKey, count, first, last, older, focus, focusSeq 
   </div>
 }
 
-const Bubble = memo(function Bubble({ m, users, projects, quests, media, meId, names, room, follows }: { m: Message; users: User[]; projects: Project[]; quests: Quest[]; media: Media[]; meId?: string; names: string[]; room?: Room; follows: boolean }) {
+const Bubble = memo(function Bubble({ m, users, projects, quests, media, meId, names, room, follows, onMark }: { m: Message; users: User[]; projects: Project[]; quests: Quest[]; media: Media[]; meId?: string; names: string[]; room?: Room; follows: boolean; onMark?: (file: File) => true | string | Promise<true | string> }) {
   const inRoom = !!room
   const god = m.from === "god"
   const user = god ? undefined : users.find(u => u.id === m.by)
@@ -456,7 +462,7 @@ const Bubble = memo(function Bubble({ m, users, projects, quests, media, meId, n
     {!mine && !follows && <p className="author">{god || from ? <img className="sigil" src={mark} alt="" width={24} height={24} /> : <Person id={user?.id ?? m.by} size={24} />}<b>{author}</b><time>{clock(m.at)}</time></p>}
     <div className="body">
       {m.suggest ? <SuggestionCard m={m} /> : m.text && <Markdown text={m.text} names={names} />}
-      {m.media?.map(id => <Attachment key={id} id={id} media={media.find(x => x.id === id)} />)}
+      {m.media?.map(id => <Attachment key={id} id={id} media={media.find(x => x.id === id)} onMark={onMark} />)}
     </div>
     {mine && <p className="meta"><time>{clock(m.at)}</time>{m.habit && <span className="habit-tag">Routine</span>}<Note m={m} projects={projects} quests={quests} room={room} /></p>}
     {!mine && !god && m.note && <p className="meta">{m.habit && <span className="habit-tag">Routine</span>}<Note m={m} projects={projects} quests={quests} room={room} /></p>}
@@ -483,10 +489,15 @@ function Note({ m, projects, quests, room }: { m: Message; projects: Project[]; 
   return <span>{b.kind === "answer" ? "Answered" : b.kind === "dropped" ? `Set aside${b.why ? `: ${b.why}` : ""}` : "On a quest"}</span>
 }
 
-export function Attachment({ id, media }: { id: string; media?: Media }) {
+export function Attachment({ id, media, onMark }: { id: string; media?: Media; onMark?: (file: File) => true | string | Promise<true | string> }) {
+  const [broken, setBroken] = useState(false)
   const url = `/media/${encodeURIComponent(id)}`, type = media?.type ?? ""
-  if (/^image\/(?!svg)/.test(type)) return <a className="shot" href={url} target="_blank" rel="noreferrer"><img src={url} alt={media!.name} loading="lazy" /></a>
+  if (!broken && isDisplayableImage(type)) {
+    return <button type="button" className="shot" aria-label={`Open ${media!.name}`} onClick={() => openPicture({ src: url, name: media!.name, type: media!.type, onMark })}>
+      <img src={url} alt={media!.name} loading="lazy" onError={() => setBroken(true)} />
+    </button>
+  }
   if (type.startsWith("audio/")) return <audio src={url} controls preload="metadata" aria-label={media!.name} />
   if (type.startsWith("video/")) return <video src={url} controls preload="metadata" playsInline aria-label={media!.name} />
-  return <a className="attached" href={url} target="_blank" rel="noreferrer"><Icon name="file" /><span><b>{media?.name ?? "Attached file"}</b>{media && <small>{size(media.size)}</small>}</span></a>
+  return <a className="attached" href={url} download={media?.name} rel="noreferrer"><Icon name="file" /><span><b>{media?.name ?? "Attached file"}</b>{media && <small>{size(media.size)}</small>}</span></a>
 }

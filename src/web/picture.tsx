@@ -1,5 +1,6 @@
 /** One full-screen viewer for any picture in Ichor, with pinch/wheel/double-tap zoom and Mark over it. */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
+import { holds } from "./live.ts"
 import { loadPictureImage, Mark, verifyPictureSource } from "./mark.tsx"
 import "./mark.css"
 
@@ -48,7 +49,13 @@ export function closePicture() {
 
 /** Mount once in the app to show any picture opened via `openPicture(...)`. */
 export function Pictures() {
-  const current = useSyncExternalStore(subscribePicture, () => activePicture)
+  const current = useSyncExternalStore(subscribePicture, () => activePicture, () => null)
+  useEffect(() => {
+    if (!current) return
+    const hold = () => true
+    holds.add(hold)
+    return () => { holds.delete(hold) }
+  }, [!!current])
   if (!current) return null
   return <Picture {...current} onClose={closePicture} />
 }
