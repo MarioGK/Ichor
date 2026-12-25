@@ -1,0 +1,142 @@
+/**
+ * The life of a rented machine through the real loop, against a made-up Agent 37 and GitHub: it is made only for a workspace
+ * whose repository the key can write to, works for no other one and only with agents it has, sleeps, wakes, and is deleted.
+ * Also the price of the dear kinds, the memory that an account may use at once, and the count of money when an answer is late.
+ */
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what) }
+type Made = { id: string; status: string; type: string; metadata: Record<string, string>; resources: { cpu: number; memory: number; disk: number } }
+const instances: Made[] = []
+const billing = { balance_usd: 25, past_due: false, memory_limit_gb: 40 }
+const did: string[] = [], bodies: Record<string, any>[] = []
+let gate: Promise<void> | undefined, githubTries = 0
+
+const away = Bun.serve({
+  hostname: "127.0.0.1", port: 0,
+  async fetch(r) {
+    const u = new URL(r.url)
+    if (u.pathname.endsWith("/info/refs")) {
+      githubTries++
+      if (u.searchParams.get("service") !== "git-receive-pack") return new Response("read only", { status: 200 })
+      // A public repository: anybody reads it, this key does not write there.
+      return new Response("", { status: u.pathname.startsWith("/mine/") ? 200 : 403 })
+    }
+    if (u.pathname.endsWith("/exec")) { await r.json(); return Response.json({ exit_code: 0, stdout: "@load 0.1 8 0 100 1 200\n@mem 30000000 32000000\n@disk 40000000\n@t3 200\n@done\n", stderr: "" }) }
+    const [, , , id, what] = u.pathname.split("/")
+    if (u.pathname === "/v1/billing") return Response.json(billing)
+    if (u.pathname === "/v1/usage") return Response.json({ instances: [] })
+    if (r.method === "GET") return Response.json({ data: instances })
+    if (r.method === "POST" && !id) {
+      const b = await r.json() as Record<string, any>
+      bodies.push(b); did.push("create")
+      await gate
+      const made: Made = { id: `i${instances.length}${bodies.length}`, status: "running", type: b.type, metadata: b.metadata, resources: b.resources }
+      instances.push(made)
+      return Response.json(made)
+    }
+    const i = instances.find(x => x.id === id)
+    if (!i) return Response.json({ error: "not_found" }, { status: 404 })
+    did.push(r.method === "DELETE" ? "delete" : what!)
+    if (r.method === "DELETE") instances.splice(instances.indexOf(i), 1)
+    else i.status = what === "sleep" ? "sleeping" : "running"
+    return Response.json(i)
+  },
+})
+
+const tmp = mkdtempSync(join(tmpdir(), "ichor-rent-life-")), ac = new AbortController()
+let code = 0
+try {
+  const at = `http://127.0.0.1:${away.port}`
+  Object.assign(process.env, { ICHOR_HOME: tmp, ICHOR_ORIGIN: "https://ichor.example.test", AGENT37_URL: `${at}/v1`, AGENT37_EXEC_URL: `${at}/x`, AGENT37_KEY: "k", MODEL_URL: at, MODEL_KEY: "m", GITHUB_TOKEN: "g", ICHOR_GITHUB_URL: at })
+  const store = await import("../../src/store.ts")
+  const servers = await import("../../src/servers.ts")
+  const elastic = await import("../../src/elastic.ts")
+  const { hourly } = await import("../../src/rent-sizes.ts")
+  await store.openStore()
+
+  // The prices of agent37.com/docs/agents-api/billing.md, for a month awake.
+  const month = (type: "default" | "performance", cpu: number, memory_gb: number, disk_gb: number) => +(hourly({ type, cpu, memory_gb, disk_gb }) * 730).toFixed(2)
+  need(month("default", 2, 4, 4) === 4.72 && month("default", 4, 8, 6) === 9.28 && month("default", 4, 32, 24) === 27.52, "The price of a usual machine is wrong.")
+  need(month("performance", 8, 32, 100) === 123.2, "A performance machine does not count four times its cores and memory.")
+
+  const models = { god: "", leader: "", party: "", judge: "", helper: "" }
+  const project = (id: string, owner: string) => store.save("project", { id, name: id, url: `https://github.com/${owner}/${id}`, branch: "main", rule: "any", servers: [], push: "ask", models })
+  const mine = project("a", "mine"), other = project("b", "mine"), theirs = project("c", "public")
+  const own = () => store.save("server", { id: "own", ssh: null, on: true, load: { at: Date.now(), online: true, cores: 1, load1: 4, freeGb: 1, totalGb: 8, diskGb: 50 } })
+  own()
+  const rent = (x: Partial<typeof elastic.defaults> = {}) => store.save("settings", { ...store.get("settings", "main"), id: "main", rent: { ...elastic.defaults, on: true, day_usd: 5, type: "performance", cpu: 8, memory_gb: 32, disk_gb: 40, ...x } })
+  const state = () => store.get("settings", "main")?.rent_state
+  const rented = () => store.all("server").filter(s => s.rented)
+  let asks: (() => unknown)[] = []
+  const keep = setInterval(() => { own(); for (const f of asks) f() }, 20)
+  const until = async (what: string, ok: () => unknown, ms = 6_000) => { for (const end = Date.now() + ms; !ok(); await Bun.sleep(10)) if (Date.now() > end) throw new Error(`${what} ${JSON.stringify({ did, state: state(), rented: rented() })}`) }
+
+  rent()
+  const loop = elastic.runElastic({ tickMs: 10, patienceMs: 30, retryMs: 100, lookMs: 60, settleMs: 0, signal: ac.signal })
+
+  // A repository that everybody can read and the key cannot write to gets no machine.
+  asks = [() => servers.place(theirs)]
+  await until("GitHub is not asked before a machine is made.", () => githubTries > 0)
+  await Bun.sleep(300)
+  need(!did.includes("create"), "A machine is made for a repository that the key cannot write to.")
+
+  // An agent that no rented machine has is no reason to rent one.
+  asks = [() => servers.place(mine, undefined, "antigravity/x")]
+  await Bun.sleep(300)
+  need(!did.includes("create"), "A machine is made for an agent that it does not have.")
+
+  // The answer to the making is late, and its money counts meanwhile.
+  let open = () => {}
+  gate = new Promise(r => { open = r })
+  asks = [() => servers.place(mine, undefined, "claudeAgent/x")]
+  await until("No machine is made for work that waits.", () => did.includes("create"))
+  const before = state()?.day_usd ?? 0
+  store.save("settings", { ...store.get("settings", "main")!, rent: { ...store.get("settings", "main")!.rent, day_usd: 6 } })
+  await until("A machine that is being made costs nothing in the count.", () => (state()?.day_usd ?? 0) > before, 65_000)
+  open(); gate = undefined
+  await until("The machine does not get ready.", () => rented()[0]?.rented?.state === "awake" && rented()[0]?.on)
+  need(bodies[0]!.type === "performance" && bodies[0]!.resources.memory === 32 && bodies[0]!.metadata.project === "a", `The wrong machine is ordered: ${JSON.stringify(bodies[0])}`)
+
+  const one = () => store.get("server", rented()[0]!.id)!
+  const load = () => store.show("server", { ...one(), load: { at: Date.now(), online: true, cores: 8, load1: 0, freeGb: 30, totalGb: 32, diskGb: 40 } })
+  load()
+  const placed = (p: typeof mine, model?: string) => { const s = servers.place(p, undefined, model); return "full" in s ? undefined : s.id }
+  need(placed(mine, "claudeAgent/x") === one().id && placed(mine, "opencode/cliproxy/x") === one().id, "Work of its workspace does not go to the machine.")
+  need(!placed(mine, "antigravity/x"), "An agent that the machine does not have is sent there.")
+  need(!placed(other, "claudeAgent/x") && !placed(theirs), "Another workspace gets the machine.")
+
+  // Two of this size are more memory than the account may use at once.
+  asks = [() => servers.place(other, undefined, "claudeAgent/x")]
+  await until("The memory limit of the account is not said.", () => state()?.why?.includes("40 GB of memory awake at once"))
+  need(did.filter(x => x === "create").length === 1, "A second machine is ordered above the memory limit.")
+
+  asks = []
+  servers.forgetWaiting("b")
+  rent({ idle_min: 0.001 })
+  await until("An idle machine does not sleep.", () => one().rented!.state === "asleep")
+  need(instances[0]!.status === "sleeping", "It sleeps only in Ichor's own list.")
+
+  asks = [() => servers.place(mine, undefined, "claudeAgent/x")]
+  rent()
+  await until("The sleeping machine is not woken.", () => one().rented!.state === "awake" && one().on)
+  need(did.filter(x => x === "create").length === 1 && did.includes("start"), "A new machine is made while one sleeps.")
+
+  asks = []
+  servers.forgetWaiting("a")
+  rent({ idle_min: 0.001, delete_days: 0 })
+  await until("The machine is not deleted.", () => !rented().length && !instances.length)
+  clearInterval(keep)
+  ac.abort()
+  await loop
+  console.log(`The life of a rented machine works: ${did.join(", ")}.`)
+} catch (e) {
+  console.error(e)
+  code = 1
+} finally {
+  away.stop(true)
+  rmSync(tmp, { recursive: true, force: true })
+  process.exit(code)
+}
