@@ -155,12 +155,17 @@
 .search-hit-meta {
   flex: none;
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 7px;
   font-size: 12px;
   color: var(--dim);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.search-hit-place {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .search-snip {

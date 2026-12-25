@@ -1,14 +1,17 @@
 /** Small pieces that many parts of the page share. */
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { badge, needsYou } from "../status.ts"
 import type { Leader, Quest } from "../types.ts"
 import mark from "./brand/icon.svg"
 import { frames, frameStyle, type FrameKind } from "./frames.ts"
+import { useProjectLogoId } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
+import { cachedPlate, cacheKey, measureLogoPlate, resolveGround, useTheme, type PlateKind, type Surface } from "./plate.ts"
 import { isBehind } from "./promises.tsx"
 import { sigil, sigils, vacant } from "./sigils.ts"
 
 export { mark }
+export type { Surface }
 
 // Clean lines in the sharp shapes of the brand.
 const paths = {
@@ -84,6 +87,8 @@ export const useNow = () => useSyncExternalStore(watch, () => tick, () => tick)
 
 const hash = (s: string) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h) }
 const pick = (id: string) => sigils[hash(id) % sigils.length]!
+export const workspaceSigil = pick
+export const logoUrl = (projectId: string, logoId: string) => `/logo/${encodeURIComponent(projectId)}/${encodeURIComponent(logoId)}`
 
 /** One framed blood sigil. The frame shape tells the kind of avatar apart at a glance. */
 export function Sigil({ kind, src, size, dashed }: { kind: FrameKind; src: string; size: number; dashed?: boolean }) {
@@ -94,8 +99,76 @@ export function Sigil({ kind, src, size, dashed }: { kind: FrameKind; src: strin
   </svg>
 }
 
-export const Tile = ({ kind, id, size = 40 }: { kind: "workspace" | "room"; id: string; size?: number }) =>
-  <Sigil kind={kind} src={pick(id)} size={size} />
+/** One picture of a workspace: an <img> in a fixed square with an automatic contrast plate, or its sigil when absent or broken. */
+export function WorkspaceLogo({
+  projectId,
+  logoId,
+  size = 40,
+  surface = "ground",
+  className,
+}: {
+  projectId: string
+  logoId?: string
+  size?: number
+  surface?: Surface
+  className?: string
+}) {
+  const theme = useTheme()
+  const ground = resolveGround(theme, surface)
+  const src = logoId ? logoUrl(projectId, logoId) : undefined
+  const key = logoId ? cacheKey(logoId, ground) : ""
+  const [failedSrc, setFailedSrc] = useState<string | undefined>()
+  const [measured, setMeasured] = useState<{ key: string; kind: PlateKind } | undefined>()
+  const imgRef = useRef<HTMLImageElement>(null)
+  const failed = !!src && failedSrc === src
+
+  useEffect(() => {
+    if (!logoId || !src || failed) return
+    const img = imgRef.current
+    if (!img || !img.complete) return
+    if (img.naturalWidth === 0) {
+      setFailedSrc(src)
+      return
+    }
+    const kind = measureLogoPlate(logoId, img, ground)
+    setMeasured(prev => (prev?.key === key && prev.kind === kind ? prev : { key, kind }))
+  }, [logoId, src, failed, key, ground[0], ground[1], ground[2]])
+
+  if (!logoId || !src || failed) {
+    return <Sigil kind="workspace" src={pick(projectId)} size={size} />
+  }
+
+  const plate: PlateKind = cachedPlate(logoId, ground) ?? (measured?.key === key ? measured.kind : "none")
+  return <span
+    className={className ? `logo-tile ${className}` : "logo-tile"}
+    data-plate={plate !== "none" ? plate : undefined}
+    style={{ width: size, height: size, ["--logo-s" as string]: `${size}px` }}
+  >
+    <img
+      ref={imgRef}
+      src={src}
+      alt=""
+      width={size}
+      height={size}
+      decoding="async"
+      onLoad={e => {
+        const kind = measureLogoPlate(logoId, e.currentTarget, ground)
+        setMeasured(prev => (prev?.key === key && prev.kind === kind ? prev : { key, kind }))
+      }}
+      onError={() => setFailedSrc(src)}
+    />
+  </span>
+}
+
+function WorkspaceTile({ id, size, surface }: { id: string; size: number; surface?: Surface }) {
+  const logoId = useProjectLogoId(id)
+  return <WorkspaceLogo projectId={id} logoId={logoId} size={size} surface={surface} />
+}
+
+export const Tile = ({ kind, id, size = 40, surface }: { kind: "workspace" | "room"; id: string; size?: number; surface?: Surface }) =>
+  kind === "workspace"
+    ? <WorkspaceTile id={id} size={size} surface={surface} />
+    : <Sigil kind="room" src={pick(id)} size={size} />
 export const Person = ({ id, size = 32 }: { id?: string; size?: number }) =>
   <Sigil kind="person" src={pick(id ?? "")} size={size} />
 export const Face = ({ leader, size = 36 }: { leader?: Leader; size?: number }) =>

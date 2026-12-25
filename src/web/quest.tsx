@@ -6,7 +6,7 @@ import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, us
 import { Markdown } from "./markdown.tsx"
 import { MainButton, NowNext, StepLine } from "./now.tsx"
 import { canOrderSmall, isBehind, StartAnyway } from "./promises.tsx"
-import { busy, Face, Icon, isShortCheck, over, safeLink, span, State, StateIcon, Sure, useNow } from "./ui.tsx"
+import { busy, Face, Icon, isShortCheck, over, safeLink, span, State, StateIcon, Sure, useNow, WorkspaceLogo } from "./ui.tsx"
 import { formatModel, RoleIcon, roleNames, Way } from "./way.tsx"
 
 export const questPath = (q: Quest, room?: Room) => room ? `r/${room.id}/quest/${q.id}` : `w/${q.project}/quest/${q.id}`
@@ -113,6 +113,7 @@ export const QuestCardView = memo(function QuestCardView({
       {owner && <span className="face"><Face leader={hero} size={full ? 40 : 34} /></span>}
       <div className="quest-id">
         <div className="quest-card-meta">
+          {room && project && <span className="quest-space"><WorkspaceLogo projectId={project.id} logoId={project.logo?.show?.id} size={16} surface="plate" /><span>{project.name}</span></span>}
           {q.n !== undefined && <span className="quest-card-num">Quest {q.n}</span>}
           <State q={q} guest={!owner} waiting={status.group === "wait"} />
           {owner && <Age q={q} now={now} />}

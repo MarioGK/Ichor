@@ -10,7 +10,7 @@ import { hasLeftOver, LeftOver, Shots } from "./promises.tsx"
 import { extractRounds, JudgeRounds, Orders, Party, Since, Thread, Way } from "./quest.tsx"
 import { useJumpSeq } from "./search.tsx"
 import { TaskList } from "./tasks.tsx"
-import { clock, day, Face, folderHref, go, Icon, isShortCheck, mark, over, span } from "./ui.tsx"
+import { clock, day, Face, folderHref, go, Icon, isShortCheck, mark, over, span, WorkspaceLogo } from "./ui.tsx"
 import { formatModel } from "./way.tsx"
 
 type TimelineItem = {
@@ -385,7 +385,10 @@ export function QuestPageView({
         <button type="button" className="quiet qp-back" aria-label={backLabel} onClick={goBack}>
           <Icon name="back" size={16} /><span>{backShort}</span>
         </button>
-        {scopeName && <span className="qp-crumb">{scopeName}</span>}
+        {scopeName && <span className="qp-crumb">
+          {project && <WorkspaceLogo projectId={project.id} logoId={project.logo?.show?.id} size={20} />}
+          <span>{scopeName}</span>
+        </span>}
       </header>
       <div className="qp-scroll">
         <div className="nothing qp-missing">
@@ -447,7 +450,8 @@ export function QuestPageView({
         <Icon name="back" size={16} /><span>{backShort}</span>
       </button>
       <span className="qp-crumb">
-        {scopeName}{scopeName && q.n !== undefined ? " · " : ""}{q.n !== undefined ? `Quest ${q.n}` : "Quest"}
+        {project && <WorkspaceLogo projectId={project.id} logoId={project.logo?.show?.id} size={20} />}
+        <span>{scopeName}{scopeName && q.n !== undefined ? " · " : ""}{q.n !== undefined ? `Quest ${q.n}` : "Quest"}</span>
       </span>
     </header>
 

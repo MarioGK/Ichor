@@ -33,7 +33,7 @@ export function Rail({ route, current }: { route: Route; current?: string }) {
 
   const row = (kind: "workspace" | "room", id: string, to: string, name: string, second: string, at: number | undefined, ask: number, work: number) =>
     <li key={id}><button className="row-chat" aria-current={current === id ? "page" : undefined} onClick={() => go(to)}>
-      <Tile kind={kind} id={id} />
+      <Tile kind={kind} id={id} surface={current === id ? "raise" : "ground"} />
       <b>{name}</b>{at ? <time>{short(at)}</time> : <time />}
       <small data-ask={ask > 0 || undefined}>{ask ? (ask > 1 ? `${ask} quests need you` : "Needs you") : second}</small>
       {(ask || work) ? <i className="dot" data-ask={ask > 0 || undefined} title={ask ? "Needs you" : "Work runs"} aria-label={ask ? "Needs you" : "Work runs"} role="img" /> : <i />}
@@ -74,7 +74,7 @@ function NewRoom({ projects, done }: { projects: Project[]; done: () => void }) 
     if (name && order("room", { name, gods: form.getAll("god") })) done()
   }}>
     <input name="name" autoFocus required maxLength={60} placeholder="Name of the room" aria-label="Name of the room" />
-    <fieldset><legend>Gods in it</legend>{projects.map((p, i) => <label key={p.id} className="check"><input type="checkbox" name="god" value={p.id} defaultChecked={!i} />{p.name}</label>)}</fieldset>
+    <fieldset><legend>Gods in it</legend>{projects.map((p, i) => <label key={p.id} className="check"><input type="checkbox" name="god" value={p.id} defaultChecked={!i} /><Tile kind="workspace" id={p.id} size={20} surface="plate" /><span>{p.name}</span></label>)}</fieldset>
     <div className="orders"><button className="go">Make the room</button><button type="button" onClick={done}>Cancel</button></div>
   </form>
 }

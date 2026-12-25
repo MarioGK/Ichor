@@ -12,6 +12,26 @@ export type Server = {
 export type Load = { at: number; online: boolean; cores: number; load1: number; freeGb: number; totalGb: number; diskGb?: number; turns?: number; error?: string }
 
 export type Tier = "god" | "leader" | "party" | "judge" | "helper"
+/** A picture of a workspace. `id` is the sha256 of its bytes in hex. */
+export type LogoFile = { id: string; type: string; size: number; w?: number; h?: number; /** Where it is in the repository. An own picture has none. */ path?: string }
+export type Logo = {
+  /** Who decides: the search, a file the owner chose, the owner's own picture, or no picture. */
+  pick: "auto" | "file" | "own" | "none"
+  /** What is shown now. Without it the sigil. */
+  show?: LogoFile
+  /** A PNG, JPEG or WebP for notifications, when `show` is an SVG or ICO. */
+  icon?: LogoFile
+  /** What the search is sure of. */
+  found?: LogoFile
+  /** Everything to choose from, best first, at most 12. */
+  list?: LogoFile[]
+  own?: LogoFile
+  /** Fingerprint of the candidate files, and the commit that was looked at. */
+  mark?: string
+  commit?: string
+  at?: number
+}
+
 /** A workspace: one repository and exactly one God. */
 export type Project = {
   id: string
@@ -40,6 +60,8 @@ export type Project = {
   halls?: Record<string, Run>
   /** The notes that the God's present turn has in front of it. */
   reading?: string[]
+  /** The repository's logo, found by itself or chosen by the owner. */
+  logo?: Logo
   /** When the workspace was archived. Nothing runs while this is set. */
   archived?: number
   /** Stable folder slug for this workspace in the God's own folder. */
