@@ -349,6 +349,26 @@ fi
     push: "ask",
     models,
   })
+  putDoc("quest", {
+    id: "q-folder-ref",
+    n: 1,
+    project: "p-folder-test",
+    title: "Add health check endpoint",
+    goal: "Expose /healthz",
+    state: "delivered",
+    round: 1,
+    at: Date.now() - 60_000,
+    closed: true,
+    cleaned: true,
+  })
+  putDoc("message", {
+    id: "m-folder-saved-ref",
+    project: "p-folder-test",
+    from: "god",
+    text: "Delivered the health check.\n\n[quest 1]\n\n[quest 1]",
+    saved: [{ path: "god/INSTRUCTIONS.md", id: "save-ref-1", pushed: true }],
+    at: Date.now() - 30_000,
+  })
   db.close()
 
   const appPort = await freePort()
@@ -586,6 +606,94 @@ fi
     }
     const stillPreserved = await evaluate<string>(`document.querySelector("textarea.folder-textarea")?.value ?? ""`)
     need(stillPreserved === liveDraft, `Live conflict overwrote owner draft: ${JSON.stringify(stillPreserved)}`)
+
+    // 7d. Phone rules (AGENTS.md): at 390 px and 360 px with touch, text fields >= 16px and tappable controls >= 44px with no sideways overflow.
+    await cdp("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 })
+    for (const width of [390, 360]) {
+      await cdp("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 2, mobile: true })
+
+      // Edit view: .folder-textarea font-size >= 16px, no overflow.
+      await evaluate(`location.hash = "#folder/god%2FINSTRUCTIONS.md"`)
+      await waitPage(`edit textarea or file at ${width}px`, `Boolean(document.querySelector("textarea.folder-textarea") || [...document.querySelectorAll("button")].find(b => b.textContent?.trim() === "Edit"))`)
+      await evaluate(`(() => {
+        if (!document.querySelector("textarea.folder-textarea")) {
+          const btn = [...document.querySelectorAll("button")].find(b => b.textContent?.trim() === "Edit")
+          if (!btn) throw new Error("Edit button missing on phone")
+          btn.click()
+        }
+      })()`)
+      await waitPage(`folder edit textarea at ${width}px`, `Boolean(document.querySelector("textarea.folder-textarea"))`)
+      const editCheck = await evaluate<{ fontSize: number; overflow: number }>(`(() => {
+        const ta = document.querySelector("textarea.folder-textarea")
+        return {
+          fontSize: parseFloat(getComputedStyle(ta).fontSize),
+          overflow: document.documentElement.scrollWidth - window.innerWidth,
+        }
+      })()`)
+      need(editCheck.fontSize >= 16, `Edit .folder-textarea font-size at ${width}px must be >= 16px, got ${editCheck.fontSize}px`)
+      need(editCheck.overflow <= 0, `Edit view overflows horizontally at ${width}px by ${editCheck.overflow}px`)
+
+      // Cancel Edit -> open History -> expand first entry -> check .folder-seg-tabs buttons >= 44px.
+      await evaluate(`(() => {
+        const cancel = [...document.querySelectorAll("button")].find(b => b.textContent?.trim() === "Cancel")
+        cancel?.click()
+      })()`)
+      await waitPage(`History button at ${width}px`, `[...document.querySelectorAll("button")].some(b => b.textContent?.trim() === "History")`)
+      await evaluate(`(() => {
+        const btn = [...document.querySelectorAll("button")].find(b => b.textContent?.trim() === "History")
+        if (!btn) throw new Error("History button missing on phone")
+        btn.click()
+      })()`)
+      await waitPage(`history entry at ${width}px`, `Boolean(document.querySelector(".folder-hist-toggle"))`)
+      await evaluate(`document.querySelector(".folder-hist-toggle")?.click()`)
+      await waitPage(`history tabs at ${width}px`, `document.querySelectorAll(".folder-seg-tabs button").length === 2`)
+      const histCheck = await evaluate<{ tabs: { label: string; height: number }[]; overflow: number }>(`(() => ({
+        tabs: [...document.querySelectorAll(".folder-seg-tabs button")].map(b => ({
+          label: b.textContent?.trim() ?? "",
+          height: Math.round(b.getBoundingClientRect().height * 10) / 10,
+        })),
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+      }))()`)
+      need(histCheck.tabs.length === 2 && histCheck.tabs.every(t => t.height >= 44),
+        `History .folder-seg-tabs buttons at ${width}px must be >= 44px high, got ${JSON.stringify(histCheck.tabs)}`)
+      need(histCheck.overflow <= 0, `History view overflows horizontally at ${width}px by ${histCheck.overflow}px`)
+
+      // New skill view: .folder-textarea font-size >= 16px, no overflow.
+      await evaluate(`location.hash = "#folder"`)
+      await waitPage(`New skill button at ${width}px`, `[...document.querySelectorAll("button")].some(b => b.textContent?.includes("New skill"))`)
+      await evaluate(`(() => {
+        const btn = [...document.querySelectorAll("button")].find(b => b.textContent?.includes("New skill"))
+        if (!btn) throw new Error("New skill button missing on phone")
+        btn.click()
+      })()`)
+      await waitPage(`New skill textarea at ${width}px`, `Boolean(document.querySelector("textarea.folder-textarea"))`)
+      const newSkillCheck = await evaluate<{ fontSize: number; minInputFont: number; overflow: number }>(`(() => {
+        const ta = document.querySelector("textarea.folder-textarea")
+        const inputs = [...document.querySelectorAll(".folder-editor input")]
+        return {
+          fontSize: parseFloat(getComputedStyle(ta).fontSize),
+          minInputFont: Math.min(...inputs.map(i => parseFloat(getComputedStyle(i).fontSize))),
+          overflow: document.documentElement.scrollWidth - window.innerWidth,
+        }
+      })()`)
+      need(newSkillCheck.fontSize >= 16, `New skill .folder-textarea font-size at ${width}px must be >= 16px, got ${newSkillCheck.fontSize}px`)
+      need(newSkillCheck.minInputFont >= 16, `New skill inputs font-size at ${width}px must be >= 16px, got ${newSkillCheck.minInputFont}px`)
+      need(newSkillCheck.overflow <= 0, `New skill view overflows horizontally at ${width}px by ${newSkillCheck.overflow}px`)
+
+      // Chat view: SavedLine link and .md-quest-ref card >= 44px tall, no overflow.
+      await evaluate(`location.hash = "#chat/p-folder-test"`)
+      await waitPage(`SavedLine and md-quest-ref at ${width}px`, `Boolean(document.querySelector(".saved-line a") && document.querySelector(".md-quest-ref"))`)
+      const chatCheck = await evaluate<{ savedHeight: number; questRefHeight: number; overflow: number }>(`(() => ({
+        savedHeight: Math.round(document.querySelector(".saved-line a").getBoundingClientRect().height * 10) / 10,
+        questRefHeight: Math.round(document.querySelector(".md-quest-ref").getBoundingClientRect().height * 10) / 10,
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+      }))()`)
+      need(chatCheck.savedHeight >= 44, `SavedLine link at ${width}px must be >= 44px high, got ${chatCheck.savedHeight}px`)
+      need(chatCheck.questRefHeight >= 44, `.md-quest-ref at ${width}px must be >= 44px high, got ${chatCheck.questRefHeight}px`)
+      need(chatCheck.overflow <= 0, `Chat view overflows horizontally at ${width}px by ${chatCheck.overflow}px`)
+    }
+    await cdp("Emulation.clearDeviceMetricsOverride")
+    await cdp("Emulation.setTouchEmulationEnabled", { enabled: false })
   } finally {
     try { ws?.close() } catch {}
     try { chrome?.kill() } catch {}

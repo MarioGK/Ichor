@@ -1038,6 +1038,7 @@ async function reading(p: Kept) {
   }
 
   if (res.unhandled) {
+    if (res.newlySaved) home.homeTick()
     const why = res.missWhy ?? "I did not deal with it"
     if (run.turn) {
       failTurn(now, room, lane, res.turn, notes, why, { ...done, told: undefined, turn: undefined })
@@ -1090,8 +1091,9 @@ function applyStep(
   const reply = hide(clean(a.reply, 8_000))
   const hasOpenNow = notes.some(m => (get("message", m.id) ?? m).note === "open")
   const namesNote = said.length > 0 || wanted.some(q => list(q?.notes, 100).some(noteOf))
-  // An answer with a save or read (or a final reply/readStopped follow-up) is still applied.
-  if (!namesNote && !hasSave && !readTargets.length && !turn.readStopped && (hasOpenNow || !reply)) {
+  const afterRead = turn.follow?.kind === "read" || turn.follow?.kind === "read-refused"
+  // An answer with a save or read (or a final reply for already-closed notes) is still applied.
+  if (!namesNote && !hasSave && !readTargets.length && (hasOpenNow || !reply)) {
     return { left: notes.filter(m => (get("message", m.id) ?? m).note === "open"), turn, nextNotes: notes, newlySaved: false, unhandled: true }
   }
 
@@ -1427,8 +1429,6 @@ function applyStep(
       } else {
         readFailedWhy = turn.readStopped
       }
-    } else if (turn.readStopped && !reply && !newlySaved.length && !wanted.length && !steers.length) {
-      readFailedWhy = turn.readStopped
     } else if (newlyRefused.length > 0 && turn.saveRetries < MAX_SAVE_RETRIES) {
       turn.saveRetries += 1
       const allForbidden = newlyRefused.every(r => r.forbidden)
@@ -1447,6 +1447,21 @@ function applyStep(
     const openAfter = notes.filter(m => !closed.has(m.id))
     const nextNotes = openAfter.length ? openAfter : notes
     return { left: openAfter, turn, follow, nextNotes, newlySaved: newlySaved.length > 0 }
+  }
+
+  // An answer after a granted or refused read without a reply did not deal with the question yet.
+  if (followCapable && afterRead && !reply && !readFailedWhy) {
+    const openAfter = notes.filter(m => !closed.has(m.id))
+    return {
+      left: openAfter,
+      turn,
+      nextNotes: openAfter.length ? openAfter : notes,
+      newlySaved: newlySaved.length > 0,
+      unhandled: true,
+      missWhy: turn.follow?.kind === "read-refused"
+        ? "I did not reply after the folder read was refused"
+        : "I did not reply after reading the folder",
+    }
   }
 
   // 9. Final turn: close "answer" notes (never close as answered when a refused save stripped the reply), emit final reply, Not saved lines, read failure notice, and answer back.

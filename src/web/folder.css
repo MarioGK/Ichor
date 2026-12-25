@@ -696,6 +696,31 @@
   }
 }
 
+@media (max-width: 759px), (pointer: coarse) {
+  .folder-editor :is(input, textarea, select),
+  .folder-search input,
+  .folder-textarea {
+    font-size: 16px;
+  }
+
+  .folder-seg-tabs button {
+    min-height: 44px;
+    padding: 8px 12px;
+    font-size: 14px;
+  }
+
+  .folder-toolbar .orders > button,
+  .folder-file-bar .orders > button,
+  .folder-editor .orders > button,
+  .folder-hist-bar .folder-takeback,
+  .folder-fold > summary,
+  .folder-empty .button,
+  .folder-empty button,
+  .folder-banner button {
+    min-height: 44px;
+  }
+}
+
 @media (max-width: 400px) {
   .folder-toolbar .orders,
   .folder-file-bar .orders {
@@ -721,7 +746,6 @@
   }
 
   .folder-textarea {
-    font-size: 14px;
     min-height: 200px;
   }
 

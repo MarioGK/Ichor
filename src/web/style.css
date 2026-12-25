@@ -745,7 +745,12 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 .habit-day { min-width: 0; min-height: 34px; padding: 4px 2px; font-size: 12.5px; font-weight: 550; background: var(--plate); color: var(--dim) }
 .habit-day[aria-pressed=true] { background: var(--mine); border-color: var(--mine-seam); color: var(--text) }
 .habit-tag { color: var(--dim); font-weight: 550 }
-.saved-line a { text-decoration: underline; text-underline-offset: 2px }
+.saved-item { max-width: 100%; min-width: 0; overflow-wrap: anywhere }
+.saved-line a { text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere }
+@media (max-width: 759px), (pointer: coarse) {
+  .md-quest-ref { min-height: 44px; padding: 10px 12px }
+  .saved-line a { display: inline-flex; align-items: center; min-height: 44px; padding: 10px 2px; vertical-align: middle; max-width: 100% }
+}
 
 /* --- Outbox and calm notices --- */
 
