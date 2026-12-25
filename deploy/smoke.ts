@@ -463,7 +463,7 @@ try {
       save("quest", { id: "q-active", n: 1, project: "p-active", title: "Active quest", goal: "Still goes on", state: "posted", round: 1, at: Date.now() })
       save("quest", { id: "q-proj-arch", n: 2, project: "p-arch", title: "Workspace quest", goal: "Stays held", state: "posted", round: 1, at: Date.now() })
       tick()
-      await Bun.sleep(50)
+      for (const end = Date.now() + 8_000; Date.now() < end && get("quest", "q-active")?.state === "posted";) { await Bun.sleep(20); tick() }
       const a = get("quest", "q-active")?.state, b = get("quest", "q-proj-arch")?.state
       if (a !== "planning" || b !== "posted") { console.error("Unexpected states:", { a, b }); process.exit(1) }
     `], { cwd: `${import.meta.dir}/..`, env: { PATH: process.env.PATH!, HOME: tickHome, ICHOR_HOME: tickHome } })
