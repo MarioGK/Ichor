@@ -16,6 +16,7 @@ export const CAMPAIGN_NAME_MAX = 80
 
 const LINE_MAX = 200
 const fmtNum = (n: number) => n.toLocaleString("en-US")
+const SORTING_STATES: ReadonlySet<QuestState> = new Set(["working", "judging", "push?"])
 
 const cleanPath = (f: string) =>
   f.trim().replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/^\/+/, "").replace(/\/+/g, "/").replace(/\/+$/, "")
@@ -158,6 +159,17 @@ export function readSplit(raw: { campaign?: unknown; split?: unknown } | undefin
     || oneLine(cleanAgentText(fallbackName, CAMPAIGN_NAME_MAX))
     || parts[0]!.title.slice(0, CAMPAIGN_NAME_MAX)
   return { ok: true, split: { campaign, parts } }
+}
+
+/** Normalizes a quest title into a valid campaign name (one line, secret-scrubbed, <= CAMPAIGN_NAME_MAX). */
+export function campaignName(title: string): string {
+  return oneLine(cleanAgentText(title, CAMPAIGN_NAME_MAX)) || "Campaign"
+}
+
+/** True when an addition to this quest goes through the God to decide clarification vs next quest. */
+export function sortsThroughGod(q: Pick<Quest, "state" | "before">): boolean {
+  if (SORTING_STATES.has(q.state)) return true
+  return q.state === "paused" && !!q.before && SORTING_STATES.has(q.before)
 }
 
 /** Next free order number in a campaign (1 when empty). */

@@ -213,7 +213,7 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     const room = opt(x.room, id)
     return { found: { ask, hits: search(me, { project, room, text: q }) } }
   },
-  quest(x) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "") },
+  quest(x, me) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "", me.id) },
   project: setProject,
   logo(x) {
     const p = workspace(x.project)
@@ -511,8 +511,9 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
       const q = find(ref, p)
       if (!q) return missing()
       const x = await body(r)
-      act(q, one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "")
-      return Response.json(withTasks(get("quest", q.id)!))
+      const res = act(q, one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "")
+      const out = withTasks(get("quest", q.id)!)
+      return Response.json(res?.note ? { ...out, note: res.note } : out)
     }
   }
   return missing()

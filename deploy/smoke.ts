@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { AVATARS } from "../src/level.ts"
 import { hide, looksSecret } from "../src/secret.ts"
 import { say } from "../src/status.ts"
-import type { Quest } from "../src/types.ts"
+import type { Message, Quest } from "../src/types.ts"
 import { freePort } from "./side.ts"
 
 const home = mkdtempSync("/tmp/ichor-smoke-"), port = freePort(), url = `http://127.0.0.1:${port}`
@@ -386,9 +386,10 @@ try {
   await owner2.until("Owner could not turn home off.", m => m.kind === "settings" && m.doc?.home === "")
 
   const questSecret = "sk_live_SmokeQuestSecret1234567"
-  const qRes = await (await fetch(`${url}/api/quest/q-smoke-1`, { method: "POST", headers: bearer, body: JSON.stringify({ what: "say", text: `Add note with ${questSecret} here` }) })).json() as { words?: string[]; say?: ReturnType<typeof say> }
+  const qRes = await (await fetch(`${url}/api/quest/q-smoke-1`, { method: "POST", headers: bearer, body: JSON.stringify({ what: "say", text: `Add note with ${questSecret} here` }) })).json() as { words?: string[]; say?: ReturnType<typeof say>; note?: string }
   need(qRes.words?.includes("Add note with (hidden) here") && !JSON.stringify(qRes).includes(questSecret), "Quest add() did not hide key.")
   need(qRes.say?.now === say(smokeQuest1, [], { ask: true, live: false }).now, `POST /api/quest missing say: ${JSON.stringify(qRes.say)}`)
+  need(!qRes.note, "POST /api/quest say during planning must not create a note.")
   need(!storedBytes().includes(questSecret), "Quest secret leaked into ichor.db.")
 
   // Upload a file to the room so we can check guest media access across room archive/restore.
@@ -493,6 +494,16 @@ try {
   const roomQuestGo = await fetch(`${url}/api/quest/q-room-1`, { method: "POST", headers: bearer, body: JSON.stringify({ what: "go" }) })
   need(roomQuestGo.ok && (await roomQuestGo.json() as { state: string }).state === "working", "Quest of an archived room did not go on when approved.")
   await owner2.until("Owner did not see archived room quest move to working.", m => m.kind === "quest" && m.doc?.id === "q-room-1" && m.doc?.state === "working")
+
+  // POST /api/quest say on a working quest creates a note with about=quest.id and returns its id as `note`.
+  const workSecret = "sk_live_WorkQuestSecret7654321"
+  const workRes = await (await fetch(`${url}/api/quest/q-room-1`, { method: "POST", headers: bearer, body: JSON.stringify({ what: "say", text: `Also add audit log with ${workSecret}` }) })).json() as { id?: string; note?: string; say?: ReturnType<typeof say> }
+  need(workRes.id === "q-room-1" && typeof workRes.note === "string" && workRes.note.length > 0 && !!workRes.say,
+    `POST /api/quest say on working quest must return quest plus note id: ${JSON.stringify(workRes)}`)
+  const workNote = await (await fetch(`${url}/api/message/${workRes.note}`, { headers: bearer })).json() as Message
+  need(workNote.about === "q-room-1" && workNote.note === "open" && workNote.room === room.id && workNote.text === "Also add audit log with (hidden)",
+    `Working quest addition note mismatch: ${JSON.stringify(workNote)}`)
+  need(!storedBytes().includes(workSecret), "Working quest addition secret leaked into ichor.db.")
 
   // Engine tick: a quest of an archived room advances when its workspace is active, while an archived workspace's quest stays held.
   const tickHome = mkdtempSync("/tmp/ichor-tick-")

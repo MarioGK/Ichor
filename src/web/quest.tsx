@@ -1,7 +1,9 @@
 /** A quest as a card: title with Leader sigil, NowNext, StepLine, one main button, quiet other actions, link to the quest, and closed Details. */
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
+import { sortsThroughGod } from "../campaign.ts"
+import { hide } from "../secret.ts"
 import { say, usual, type ActionWhat, type Usual } from "../status.ts"
-import type { Leader, Project, Quest, Role, Room, Run, Task } from "../types.ts"
+import type { Leader, Message, Project, Quest, Role, Room, Run, Task } from "../types.ts"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { MainButton, NowNext, StepLine } from "./now.tsx"
@@ -11,6 +13,55 @@ import { questPath, busy, Face, Icon, isShortCheck, over, safeLink, span, State,
 import { formatModel, RoleIcon, roleNames, Way } from "./way.tsx"
 
 export { questPath } from "./ui.tsx"
+
+export type QuestAddition =
+  | { id: string; kind: "sorting"; text: string }
+  | { id: string; kind: "next"; text: string; quest?: Quest; href?: string }
+
+/**
+ * Status lines for additions to quest `q` (live messages with `about === q.id` plus optional optimistic pending text).
+ * - Open addition note -> "sorting" with the words.
+ * - Settled as another quest (next quest or follow-up) -> "next" linking to that quest.
+ * - Settled into THIS quest -> omitted (the words are now in the quest).
+ */
+export function questAdditions(
+  q: Pick<Quest, "id" | "words">,
+  messages: readonly Message[] = [],
+  quests: readonly Quest[] = [],
+  room?: Room,
+  pending: readonly string[] = [],
+): QuestAddition[] {
+  const out: QuestAddition[] = []
+  const seenTexts = new Set<string>()
+  const aboutMsgs = messages
+    .filter(m => m.from === "you" && m.about === q.id)
+    .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
+  for (const m of aboutMsgs) {
+    const trimmed = m.text.trim()
+    if (trimmed) seenTexts.add(trimmed)
+    if (m.note === "open") {
+      out.push({ id: m.id, kind: "sorting", text: m.text })
+    } else if (m.note === "done") {
+      const targetId = m.became?.quest ?? (m.became?.kind === "quest" ? m.quest : undefined)
+      if (targetId && targetId !== q.id) {
+        const target = quests.find(o => o.id === targetId)
+        out.push({
+          id: m.id,
+          kind: "next",
+          text: m.text,
+          quest: target,
+          href: target ? `#${questPath(target, room)}` : undefined,
+        })
+      }
+    }
+  }
+  for (let i = 0; i < pending.length; i++) {
+    const text = pending[i]!.trim()
+    if (!text || seenTexts.has(text) || q.words?.includes(text)) continue
+    out.push({ id: `pending-${i}`, kind: "sorting", text })
+  }
+  return out
+}
 
 export const Thread = ({ run }: { run: Run }) => safeLink(run.link)
   ? <a className="thread" href={safeLink(run.link)} target="_blank" rel="noreferrer" aria-label="Open the thread in T3 Code" title="Open the thread in T3 Code">Thread<Icon name="out" size={12} /></a> : null
@@ -54,6 +105,8 @@ export type QuestCardViewProps = {
   full?: boolean
   chosen?: boolean
   room?: Room
+  messages?: Message[]
+  quests?: Quest[]
   hideBuilt?: boolean
   tell: (what: string, text?: string) => boolean
   now?: number
@@ -72,6 +125,8 @@ export const QuestCardView = memo(function QuestCardView({
   full,
   chosen,
   room,
+  messages,
+  quests,
   hideBuilt,
   tell,
   now,
@@ -150,7 +205,7 @@ export const QuestCardView = memo(function QuestCardView({
 
     <MainButton q={q} status={status} tell={tell} canAct={canAct} />
 
-    {canAct && <Orders q={q} full={full} tell={tell} mainAction={status.act?.what} quiet />}
+    {canAct && <Orders q={q} full={full} tell={tell} mainAction={status.act?.what} quiet messages={messages} quests={quests} room={room} />}
 
     {owner && <div className="quest-card-foot">
       <a className="button quiet open" href={href} aria-current={chosen ? "page" : undefined}>Open the quest</a>
@@ -192,6 +247,8 @@ export const QuestCard = memo(function QuestCard({
   full,
   chosen,
   room,
+  messages,
+  quests,
   hideBuilt,
   guest,
   project: projectProp,
@@ -202,6 +259,8 @@ export const QuestCard = memo(function QuestCard({
   full?: boolean
   chosen?: boolean
   room?: Room
+  messages?: Message[]
+  quests?: Quest[]
   hideBuilt?: boolean
   guest?: boolean
   project?: Project
@@ -239,6 +298,8 @@ export const QuestCard = memo(function QuestCard({
     full={full}
     chosen={chosen}
     room={room}
+    messages={live.message}
+    quests={live.quest}
     hideBuilt={hideBuilt}
     tell={tell}
   />
@@ -275,28 +336,45 @@ export function Orders({
   tell,
   mainAction,
   quiet,
+  messages: messagesProp,
+  quests: questsProp,
+  room,
 }: {
   q: Quest
   full?: boolean
   tell: (what: string, text?: string) => boolean
   mainAction?: ActionWhat
   quiet?: boolean
+  messages?: readonly Message[]
+  quests?: readonly Quest[]
+  room?: Room
 }) {
+  const live = useLive()
   const [write, setWrite] = useState<"change" | "add">()
   const [draft, setDraft] = useState("")
-  if (q.state === "delivered" || (!full && !canOrderSmall(q))) return null
-  const showAnyway = isBehind(q) && mainAction !== "anyway"
-  const showResume = q.state === "paused" && mainAction !== "resume" && (full || !quiet)
-  const showStoppedAgain = full && q.state === "stopped"
-  const changes = q.state === "asking" || q.state === "push?" || q.state === "stuck"
-  const adds = full && (busy(q) || q.state === "posted" || q.state === "paused")
-  const showPause = full && ["posted", "planning", "working", "judging"].includes(q.state)
-  const showStop = full && q.state !== "stopped"
+  const [pending, setPending] = useState<string[]>([])
+  useEffect(() => { setPending([]) }, [q.id])
+
+  const messages = messagesProp ?? live.message
+  const quests = questsProp ?? live.quest
+  const additions = useMemo(
+    () => questAdditions(q, messages, quests, room, pending),
+    [q, messages, quests, room, pending],
+  )
+
+  const canButtons = q.state !== "delivered" && (full || canOrderSmall(q))
+  const showAnyway = canButtons && isBehind(q) && mainAction !== "anyway"
+  const showResume = canButtons && q.state === "paused" && mainAction !== "resume" && (full || !quiet)
+  const showStoppedAgain = canButtons && full && q.state === "stopped"
+  const changes = canButtons && (q.state === "asking" || q.state === "push?" || q.state === "stuck")
+  const adds = canButtons && full && (busy(q) || q.state === "posted" || q.state === "paused")
+  const showPause = canButtons && full && ["posted", "planning", "working", "judging"].includes(q.state)
+  const showStop = canButtons && full && q.state !== "stopped"
   const hasRow = showAnyway || showResume || showStoppedAgain || changes || adds || showPause || showStop
-  if (!hasRow && !write) return null
+  if (!hasRow && !write && !additions.length) return null
 
   return <>
-    <div className="orders">
+    {hasRow && <div className="orders">
       {showAnyway && <StartAnyway q={q} />}
       {showResume && <button type="button" className={quiet ? undefined : "go"} onClick={() => tell("resume")}>Go on</button>}
       {showStoppedAgain && <button type="button" className={quiet ? undefined : "go"} onClick={() => tell("again")}>Try again</button>}
@@ -304,12 +382,14 @@ export function Orders({
       {adds && <button type="button" aria-expanded={write === "add"} onClick={() => setWrite(write === "add" ? undefined : "add")}>Add something</button>}
       {showPause && <button type="button" onClick={() => tell("pause")}>Pause</button>}
       {showStop && <Sure className="quiet" ask="Stop it?" onYes={() => tell("stop")}>Stop</Sure>}
-    </div>
+    </div>}
     {write && <form className="stack" onSubmit={e => {
       e.preventDefault()
       const text = draft.trim()
+      const what = write === "change" && q.state === "asking" ? "change" : "say"
       // Only a plan that waits for a Go can be changed; everywhere else the words are added to the quest.
-      if (text && tell(write === "change" && q.state === "asking" ? "change" : "say", text)) {
+      if (text && tell(what, text)) {
+        if (what === "say" && sortsThroughGod(q)) setPending(p => [...p, hide(text).trim()])
         setDraft("")
         setWrite(undefined)
       }
@@ -330,6 +410,13 @@ export function Orders({
       />
       <div className="orders"><button className="go" disabled={!draft.trim()}>Send</button><button type="button" onClick={() => setWrite(undefined)}>Cancel</button></div>
     </form>}
+    {additions.length > 0 && <div className="quest-additions" role="status" aria-live="polite">
+      {additions.map(a => a.kind === "sorting"
+        ? <p key={a.id} className="quest-addition">Addition arrived, sorting now: <span className="quest-addition-words">{a.text}</span></p>
+        : <p key={a.id} className="quest-addition">{a.href && a.quest
+            ? <a href={a.href}>Became next quest #{a.quest.n}: {a.quest.title}</a>
+            : <>Became the next quest: <span className="quest-addition-words">{a.text}</span></>}</p>)}
+    </div>}
   </>
 }
 
