@@ -108,6 +108,7 @@ try {
     const words = await page.eval<string>(`document.querySelector(".fx-lists").innerText`)
     need(words.includes("Today you met 0 of 15, 0 times in all. 4 things happened in your quests."), `The numbers of today are wrong: ${words.slice(0, 120)}`)
     need(/Delivered[\s\S]{0,120}Ichor was closed, or did not count yet\s+0 of 1/.test(words), "Delivered does not say 0 of 1.")
+    need(/Taken[^]{0,80}not today/.test(words) && /Level up[^]{0,90}\n0\s*seen today/.test(words), "It says of what nobody writes down that it did not happen.")
 
     // Every moment draws something, and none of this counts as met.
     for (const m of MOMENTS) {

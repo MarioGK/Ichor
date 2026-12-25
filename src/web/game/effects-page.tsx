@@ -165,7 +165,7 @@ export function EffectsPage() {
             const f = MOMENT_FACTS[m.name], n = f.event ? happened[f.event] ?? 0 : undefined, row = today.moments[m.name], s = row?.seen ?? 0
             return <Row key={m.name} picture={<Play />} name={m.label} tells={f.tells} where={f.where} why={reason(row, n, f.where)} on={on === m.name}
               onPlay={() => { setAll(false); moment(m.name) }}
-              right={!n && !s ? <small>not today</small> : n !== undefined && f.where ? <><b>{s}</b> of {Math.max(n, s)}<small>seen today</small></> : <><b>{s}</b><small>seen today</small></>} />
+              right={n === 0 && !s ? <small>not today</small> : n !== undefined && f.where ? <><b>{s}</b> of {Math.max(n, s)}<small>seen today</small></> : <><b>{s}</b><small>seen today</small></>} />
           })}</ul>
         </section>
         <section><h2>Answers to a tap</h2>
