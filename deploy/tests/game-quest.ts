@@ -348,8 +348,8 @@ for (const q of quests) {
   need(hasText(legHtml, partialNote) && legHtml.includes("Quest posted") && legHtml.includes("Delivered"), "legacy: missing partialNote/timeline")
 
   const wantsNone = renderPage(byKey.working_wants_none_free)
-  need(wantsNone.includes('<details class="gq-other-models" open=""') && wantsNone.includes("at limit until"),
-    "wants_none_free: Other models must be open with limit time")
+  need(wantsNone.includes("mp-limit-primary") && wantsNone.includes("Other models"),
+    "wants_none_free: Other models selector must be the prominent control")
 
   const taskTarget = renderPage(heavyQuest, { tasks: heavyTasks, target: "task/q-heavy-19-5" })
   need(taskTarget.includes('aria-label="Part 5 details"'), "deep-link task/q-heavy-19-5 must open Part 5 details")

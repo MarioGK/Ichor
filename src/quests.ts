@@ -11,9 +11,10 @@ import { ended, heard } from "./hear.ts"
 import { scoutFiles } from "./history.ts"
 import { homeTick, recordPlan } from "./home.ts"
 import { alike, brief, cleanPath, delivered, heroFor, known, knows, overlap, rested, setField, speak, tavernFor, touches } from "./leaders.ts"
+import { canRun } from "./catalog.ts"
 import { decideLine, type LineQuest } from "./line.ts"
 import { bringFiles } from "./files.ts"
-import { allow, clearLimits, LIMIT, limitHit, pick, spent, type Wait } from "./models.ts"
+import { allow, clearLimits, LIMIT, limitHit, noServer, pick, spent, type Wait } from "./models.ts"
 import { angelRoom, pictures, taskRoom } from "./proof.ts"
 import { doubleOf, SURE, touched } from "./near.ts"
 import * as prompts from "./prompts.ts"
@@ -435,6 +436,9 @@ export async function bring(s: Server | undefined, ids: string[] | undefined): P
   return bringFiles(s, ids)
 }
 
+const pickFor = (p: Project, tier: Tier, q?: Quest, wanted?: string, instead?: Partial<Record<Tier, string>>) =>
+  pick(p, tier, { wanted, own: q?.own, instead: instead ?? q?.instead })
+
 /** Puts the history of this workspace's quests (of a room: only the room's) on a scout's server, and says where. */
 async function bringHistory(s: Server, q: Quest): Promise<string> {
   const quests = all("quest").filter(o => o.project === q.project && (!q.room || o.room === q.room))
@@ -450,10 +454,11 @@ async function bringHistory(s: Server, q: Quest): Promise<string> {
 /** Starts an agent of a tier where there is room, or says why it waits. */
 export async function agent(p: Project, tier: Tier, quest: string | undefined, x: { title: string; base: string; branch: string; media?: string[]; model?: string; instead?: Partial<Record<Tier, string>>; n?: number; extra?: (s: Server) => Promise<string>; message: (files: string, extra?: string) => string }): Promise<Run | Wait> {
   if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
-  const m = pick(p, tier, { wanted: x.model, instead: x.instead })
+  const q = quest ? get("quest", quest) : undefined
+  const m = pickFor(p, tier, q, x.model, x.instead)
   if ("wait" in m) return m
-  const s = place(p, quest, m.model)
-  if ("full" in s) return { wait: s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
+  const s = place(p, quest, m.model, sv => canRun(sv, m.model))
+  if ("full" in s) return { wait: s.none ? noServer(m.model) : s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
   if (quest) stepEvent(quest, "start", x.n)
   const files = await bring(s, x.media)
   const extra = await x.extra?.(s)
@@ -468,7 +473,7 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
   } catch (e) {
     if (!LIMIT.test(message(e))) throw e
     spent(m.model, message(e))
-    const next = pick(p, tier, { wanted: x.model, instead: x.instead })
+    const next = pickFor(p, tier, quest ? get("quest", quest) : undefined, x.model, x.instead)
     return "wait" in next ? next : { wait: `The model ${m.model} has reached its limit.`, cause: "limit" }
   }
 }
@@ -487,7 +492,7 @@ function currentWait(p: Project, q: Quest): Wait | undefined {
   let owner: Wait | undefined
   for (const t of tasks) {
     if (t.state === "waiting" && t.after.every(done)) {
-      const m = pick(p, "party", { wanted: t.model, instead: q.instead })
+      const m = pickFor(p, "party", q, t.model)
       if ("wait" in m) {
         if (m.wants) return m
         owner ??= m
@@ -996,6 +1001,25 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     set({ instead: { ...q.instead, [q.wants.tier]: chosen }, why: undefined }, ...closeWait(q))
   } else if (what === "change" && q.state === "asking" && text) add(q, text)
   else if (what === "say" && text) add(q, text)
+}
+
+/** Sets or clears a quest's own model for a tier, ending a matching model-choice wait. */
+export function setQuestModel(quest: Quest, tier: Exclude<Tier, "god">, chosen: string | null) {
+  const q = fresh(quest), p = q && get("project", q.project)
+  if (!q || !p) throw new Error("There is no such quest.")
+  if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
+  if (q.state === "delivered" || q.state === "stopped") throw new Error("This quest is already finished.")
+  const own = { ...q.own }
+  if (chosen === null) delete own[tier]
+  else own[tier] = chosen
+  const nextOwn = Object.keys(own).length ? own : undefined
+  if (q.wants?.tier === tier) {
+    for (const t of tasksOf(q)) taskWaits.delete(t.id)
+    for (const k of [...fails.keys()]) if (k.includes(q.id)) fails.delete(k)
+    writeQuest(q, { own: nextOwn, why: undefined }, ...closeWait(q))
+  } else {
+    writeQuest(q, { own: nextOwn })
+  }
 }
 
 // --- One step of a quest ---
@@ -1916,7 +1940,7 @@ async function taskStep(questId: string, id: string) {
     if (!cur || cur.state !== "waiting" || fresh(q)?.state !== "working") return
     let base = `origin/${B}`, parked = false, conflict: string | undefined
     if (cur.parked) {
-      const m = pick(p, "party", { wanted: cur.model, instead: q.instead })
+      const m = pickFor(p, "party", q, cur.model)
       if ("wait" in m) return wait(fresh(q), m, id)
       const parkedBranch = `${branch}-parked`
       stepEvent(q, "branch", cur.n)
