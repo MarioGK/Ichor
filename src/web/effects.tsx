@@ -1,101 +1,165 @@
-/** The small feast of a delivery: the winged bloom opens, the blades close around it, and a deep tone if the person wants one. */
-import { useEffect, useState, useSyncExternalStore } from "react"
-import { onDelivered } from "./live.ts"
+/** Quest effects entry point: connects live moments & unseen deliveries to the stage, and renders <Feast />. */
+import { useSyncExternalStore } from "react"
+import type { Quest } from "../types.ts"
+import { prefs, savePrefs, subscribePrefs } from "./effects/prefs.ts"
+import { noteUserGesture, playPreviewSound, renderOfflineSound } from "./effects/sound.ts"
+import { dismissOffer, engineStatus, feastUiSnapshot, sampleMoment, subscribeFeastUi, triggerMoment } from "./effects/stage.ts"
+import { MOMENTS, type MomentDetail, type MomentName, type Prefs, type Strength } from "./effects/types.ts"
+import { currentFeast, onFeastUpdate, onHello, onMoment, order } from "./live.ts"
 
-// --- What this device wants ---
+export { MOMENTS, noteUserGesture, playPreviewSound, prefs, renderOfflineSound, sampleMoment, savePrefs, subscribePrefs }
+export type { MomentName, Prefs, Strength }
 
-type Prefs = { bloom: boolean; sound: boolean; volume: number }
-let chosen: Prefs = { bloom: true, sound: false, volume: 60 }
-try { chosen = { ...chosen, ...JSON.parse(localStorage.getItem("effects") ?? "{}") } } catch {}
-const listeners = new Set<() => void>()
-export const prefs = () => chosen
-export const subscribePrefs = (f: () => void) => (listeners.add(f), () => void listeners.delete(f))
-export function savePrefs(x: Partial<Prefs>) {
-  chosen = { ...chosen, ...x }
-  localStorage.setItem("effects", JSON.stringify(chosen))
-  for (const f of listeners) f()
+// --- Unseen deliveries & live moment wiring ---
+
+type PendingDelivery = { id: string; n?: number; title?: string; ended?: number }
+
+let pendingDeliveries: PendingDelivery[] = []
+let localFeast = -1
+const bloomedIds = new Set<string>()
+
+function addPending(item: PendingDelivery) {
+  if (bloomedIds.has(item.id)) return
+  const i = pendingDeliveries.findIndex(d => d.id === item.id)
+  if (i >= 0) pendingDeliveries[i] = item
+  else pendingDeliveries.push(item)
 }
 
-// --- Sound ---
+function flushDeliveries() {
+  if (document.hidden || !pendingDeliveries.length) return
+  const f = currentFeast()
+  const cutoff = Math.max(f ?? -1, localFeast)
+  const list = pendingDeliveries.filter(
+    d => !bloomedIds.has(d.id) && (typeof d.ended !== "number" || d.ended > cutoff),
+  )
+  pendingDeliveries = []
+  if (!list.length) return
 
-let audio: AudioContext | undefined
-// A browser lets a page sound only after a tap or a key, so the first one opens the way.
-function unlock() {
-  if (!chosen.sound) return
-  audio ??= new AudioContext()
-  if (audio.state === "suspended") void audio.resume().catch(() => {})
-}
-for (const name of ["pointerup", "keydown"]) addEventListener(name, unlock, { capture: true, passive: true })
-
-/** A soft deep hit that falls, and a short chord over it. */
-export function play() {
-  unlock()
-  if (!chosen.sound || !audio) return
-  const a = audio, at = a.currentTime + 0.02, loud = a.createGain()
-  loud.gain.value = (chosen.volume / 100) ** 1.6 * 0.5
-  loud.connect(a.destination)
-  const tone = (type: OscillatorType, from: number, to: number, start: number, length: number, level: number) => {
-    const o = a.createOscillator(), g = a.createGain()
-    o.type = type
-    o.frequency.setValueAtTime(from, at + start)
-    o.frequency.exponentialRampToValueAtTime(to, at + start + length * 0.45)
-    g.gain.setValueAtTime(0.0001, at + start)
-    g.gain.exponentialRampToValueAtTime(level, at + start + 0.015)
-    g.gain.exponentialRampToValueAtTime(0.0001, at + start + length)
-    o.connect(g).connect(loud)
-    o.start(at + start)
-    o.stop(at + start + length + 0.05)
+  list.sort((a, b) => (b.ended ?? 0) - (a.ended ?? 0))
+  for (const d of list) bloomedIds.add(d.id)
+  const newestEnded = list.reduce((m, d) => Math.max(m, d.ended ?? 0), 0)
+  if (newestEnded > 0) {
+    localFeast = Math.max(localFeast, newestEnded)
+    order("feast", { at: newestEnded })
   }
-  tone("sine", 130, 41, 0, 1.3, 0.9)
-  for (const [i, f] of [220, 329.6, 440, 659.3].entries()) tone("triangle", f, f, 0.12 + i * 0.07, 1.5 - i * 0.15, 0.09)
-  setTimeout(() => loud.disconnect(), 2500)
+  const primary = list[0]!
+  triggerMoment({
+    name: "delivered",
+    questId: primary.id,
+    questIds: list.map(d => d.id),
+    questN: primary.n,
+    questTitle: primary.title,
+    ended: newestEnded || primary.ended,
+    count: list.length,
+    delivery: true,
+  })
 }
 
-// --- The bloom ---
+onHello(({ reconnect, feast, delivered, newlyDelivered }) => {
+  if (typeof feast === "number" && feast > localFeast) localFeast = feast
+  const newestEnded = delivered.reduce((m, q) => Math.max(m, q.ended ?? 0), 0)
 
-let now: { words: string; n: number; key: number } | undefined, owed: string[] = []
-const watchers = new Set<() => void>()
-const show = (x: typeof now) => { now = x; for (const f of watchers) f() }
-export function bloom(words: string) {
-  // Several at once are one feast. A hidden page saves it for when somebody looks.
-  if (document.hidden) return void owed.push(words)
-  const n = (now?.n ?? 0) + 1
-  show({ words: n > 1 ? `${n} quests are delivered` : words, n, key: now?.key ?? Date.now() })
-  if (n === 1) play()
-}
-onDelivered(q => { if (chosen.bloom || chosen.sound) bloom(q.n !== undefined ? `Quest ${q.n} is delivered` : "A quest is delivered") })
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden || !owed.length) return
-  const list = owed
-  owed = []
-  for (const w of list) bloom(w)
+  // First time for this user (feast is undefined): record newest ended (or 0) and play nothing.
+  if (feast === undefined) {
+    localFeast = Math.max(localFeast, newestEnded)
+    order("feast", { at: newestEnded })
+    return
+  }
+
+  const cutoff = Math.max(feast, localFeast)
+  const unseen = delivered.filter(
+    (q: Quest) => typeof q.ended === "number" && q.ended > cutoff && !bloomedIds.has(q.id),
+  )
+  for (const q of unseen) addPending({ id: q.id, n: q.n, title: q.title, ended: q.ended })
+
+  if (reconnect) {
+    for (const q of newlyDelivered) {
+      if (!bloomedIds.has(q.id) && (typeof q.ended !== "number" || q.ended > cutoff)) {
+        addPending({ id: q.id, n: q.n, title: q.title, ended: q.ended })
+      }
+    }
+  }
+  flushDeliveries()
 })
 
+onFeastUpdate(feast => {
+  if (feast > localFeast) localFeast = feast
+  if (pendingDeliveries.length) {
+    pendingDeliveries = pendingDeliveries.filter(d => typeof d.ended !== "number" || d.ended > localFeast)
+  }
+})
+
+onMoment((m: MomentDetail) => {
+  if (m.name === "delivered") {
+    const id = m.questId ?? `delivery-${Date.now()}`
+    const f = currentFeast()
+    const cutoff = Math.max(f ?? -1, localFeast)
+    if (bloomedIds.has(id)) return
+    if (typeof m.ended === "number" && m.ended <= cutoff) return
+    addPending({ id, n: m.questN, title: m.questTitle, ended: m.ended })
+    flushDeliveries()
+    return
+  }
+  triggerMoment(m)
+})
+
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && pendingDeliveries.length) flushDeliveries()
+  })
+}
+
+// Read-only diagnostic helper on window for automated verification (no listeners or resources held).
+declare global {
+  interface Window {
+    __ichorEffects?: {
+      status: typeof engineStatus
+      renderOffline: typeof renderOfflineSound
+    }
+  }
+}
+if (typeof window !== "undefined") {
+  window.__ichorEffects = {
+    status: engineStatus,
+    renderOffline: renderOfflineSound,
+  }
+}
+
+/** Placed by app.tsx: renders the status fallback when strength is "none" and the one-time sound offer. */
 export function Feast() {
-  const feast = useSyncExternalStore(f => (watchers.add(f), () => void watchers.delete(f)), () => now)
-  const [quiet, setQuiet] = useState(false)
-  useEffect(() => {
-    if (!feast) return
-    setQuiet(!chosen.bloom)
-    const t = setTimeout(() => show(undefined), 3200)
-    return () => clearTimeout(t)
-  }, [feast?.key])
-  // It takes no clicks and lies above the middle, away from where somebody writes.
-  return <div className="feast-place" role="status">
-    {feast && <div className="feast" key={feast.key} data-quiet={quiet || undefined}>
-      {!quiet && <svg viewBox="40 40 432 432" width="190" height="190" aria-hidden="true">
-        <defs><linearGradient id="feast-silver" x1="0" y1="0" x2=".55" y2="1"><stop offset="0" stopColor="#fff" /><stop offset=".32" stopColor="#dde2eb" /><stop offset=".68" stopColor="#9aa3b2" /><stop offset="1" stopColor="#606978" /></linearGradient></defs>
-        <circle className="ring" cx="256" cy="260" r="180" />
-        <g className="heart">
-          <path fill="#a80d20" d="M256 76C284 146 314 194 314 248c0 52-26 90-58 116-32-26-58-64-58-116 0-54 30-102 58-172z" />
-          <path fill="#ff2b40" className="petal left" d="M144 150c-6 68 20 138 76 184 14 12 26 22 36 30-12-62-34-124-72-174-15-20-28-32-40-40z" />
-          <path fill="#ff2b40" className="petal right" d="M368 150c6 68-20 138-76 184-14 12-26 22-36 30 12-62 34-124 72-174 15-20 28-32 40-40z" />
-          <path fill="#ffc2c9" opacity=".45" d="M244 126c-19 42-31 80-29 118 3-24 14-62 31-104z" />
-        </g>
-        <path className="wing left" d="M164 64C102 108 70 176 70 244c0 62 28 114 78 146 38-14 76 12 101 62v-46c0-18-9-34-25-46-46-32-66-64-48-90-38-38-52-86-44-136 5-30 16-52 32-70z" />
-        <path className="wing right" d="M348 64c62 44 94 112 94 180 0 62-28 114-78 146-38-14-76 12-101 62v-46c0-18 9-34 25-46 46-32 66-64 48-90 38-38 52-86 44-136-5-30-16-52-32-70z" />
-      </svg>}
-      <p>{feast.words}</p>
-    </div>}
-  </div>
+  const ui = useSyncExternalStore(subscribeFeastUi, feastUiSnapshot)
+  return (
+    <>
+      <div className="effect-live-status" role="status" aria-live="polite" aria-atomic="true">
+        {ui.status?.text ?? ""}
+      </div>
+      {ui.offer && (
+        <aside className="effect-offer" aria-label="Sound for quest effects">
+          <p>Hear a deep sound when quests move?</p>
+          <div className="orders">
+            <button
+              type="button"
+              className="go"
+              onClick={() => {
+                noteUserGesture()
+                dismissOffer(true)
+                playPreviewSound("taken")
+              }}
+            >
+              Turn the sound on
+            </button>
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => {
+                dismissOffer(false)
+              }}
+            >
+              Not now
+            </button>
+          </div>
+        </aside>
+      )}
+    </>
+  )
 }
