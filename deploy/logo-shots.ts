@@ -644,7 +644,7 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     })`)
     need(obsPreviews.onLight === null && obsPreviews.onDark === "light", `Obsidian previews mismatch: ${JSON.stringify(obsPreviews)}`)
 
-    // Amber settings in light mode: verify choice tiles stay 36x36 and white candidate gets dark plate
+    // Amber settings on a phone that is set to light: choice tiles stay 36x36 and nothing gets a dark plate
     await nav(`${baseUrl}/#w/w-amber/setup`)
     await waitFor(`document.querySelector(".logo-section")`, "Amber Logo section")
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] })
@@ -658,7 +658,7 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
       })
     `)
     need(choiceBoxes.length === 3 && choiceBoxes.every(b => b.w === 36 && b.h === 36), `Choice tiles must stay 36x36: ${JSON.stringify(choiceBoxes)}`)
-    need(choiceBoxes.some(b => b.plate === "dark"), `White candidate on light theme must get dark plate: ${JSON.stringify(choiceBoxes)}`)
+    need(choiceBoxes.every(b => b.plate !== "dark"), `On the dark ground nothing gets a dark plate, also on a light phone: ${JSON.stringify(choiceBoxes)}`)
     const settingsLightPng = join(tmp, "settings-light.png")
     if (writeShots) await cdp.shot(settingsLightPng)
 
