@@ -27,6 +27,8 @@ export type LineQuest = {
   files?: string[]
   /** Number of tasks in this quest's plan. */
   tasks: number
+  /** How many of its tasks are not done yet. */
+  open?: number
   hard?: number
   /** True when the quest has begun work (hasBegun or the `began` mark). */
   begun: boolean
@@ -185,6 +187,7 @@ export function fileBlockers<T extends LineQuest>(
 /**
  * Older quests in `q.apart` that really work right now.
  * The older quest never waits for the younger one, and a held quest holds nobody, so there is no circle.
+ * A quest whose tasks are all done goes first while the older one is still being built: it is nearly live, and the older one joins it later anyway.
  */
 export function apartBlockers<T extends LineQuest>(
   q: T,
@@ -195,6 +198,7 @@ export function apartBlockers<T extends LineQuest>(
   const out: { q: T; files: string[] }[] = []
   for (const o of allQuests) {
     if (o.id === q.id || o.project !== q.project || o.n >= q.n || !want.has(o.n) || !reallyWorking(o)) continue
+    if (q.open === 0 && o.open !== 0) continue
     const saved = q.apartFiles?.[o.n]
     const files = saved?.length ? saved : sharedPaths(q.conflict?.files, o.conflict?.files)
     out.push({ q: o, files: files.length ? files : sharedPaths(q.files, o.files) })
