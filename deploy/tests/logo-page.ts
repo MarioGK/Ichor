@@ -17,6 +17,7 @@ import { GROUNDS, needsPlate, plateFor, resolveGround, type RGB } from "../../sr
 import { QuestCardView } from "../../src/web/quest.tsx"
 import { QuestPageView } from "../../src/web/questpage.tsx"
 import { WorkspaceLogo } from "../../src/web/ui.tsx"
+import { findChromium, verifyLogosInBrowser } from "../logo-shots.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -301,4 +302,11 @@ function walkFiles(dir: string): string[] {
   need(histHtml.includes(`/logo/p-logo/${logoId}`) && histHtml.includes("Amber"), "HistoryPage must render passed picture prop in head")
 }
 
-console.log("All logo-page checks passed (plate contrast decisions, DOM safety audit, history purity, SSR logo placement).")
+// --- 4. Real headless Chromium verification when Playwright Chromium is available ---
+
+if (findChromium()) {
+  await verifyLogosInBrowser({ writeShots: false })
+  console.log("All logo-page checks passed (plate contrast decisions, DOM safety audit, history purity, SSR logo placement, and live Chromium verification across all views & reload).")
+} else {
+  console.log("All logo-page checks passed (plate contrast decisions, DOM safety audit, history purity, SSR logo placement; Chromium not installed so browser step skipped).")
+}
