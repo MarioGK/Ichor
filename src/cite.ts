@@ -20,11 +20,12 @@ const fmtNum = (n: number) => n.toLocaleString("en-US")
 /** Keeps the beginning and end of `text`, cuts at words with a visible `[...]` between them, and reports full length `of` when cut. */
 export function cut(raw: string, max = MAX_CITE_CHARS, origLength?: number): { text: string; of?: number } {
   const cleaned = raw.replace(/\r\n?/g, "\n").trim()
-  if (!cleaned) return { text: "" }
+  if (!cleaned) return origLength !== undefined && origLength > 0 ? { text: "", of: origLength } : { text: "" }
   const full = origLength !== undefined && origLength > cleaned.length ? origLength : cleaned.length
   if (cleaned.length <= max) {
     return full > cleaned.length ? { text: cleaned, of: full } : { text: cleaned }
   }
+  if (max <= 0) return { text: "", of: full }
   const text = exact(cleaned, max)
   return { text, of: full }
 }
@@ -57,7 +58,7 @@ export function fitCites(cites: readonly Cite[], total = MAX_CITES_TOTAL, perCap
   return capped.map((c, i) => {
     const limit = alloc[i]!
     if (c.text.length <= limit) return c
-    const res = cut(c.text, Math.max(1, limit), c.of ?? c.text.length)
+    const res = cut(c.text, Math.max(0, limit), c.of ?? c.text.length)
     const next: Cite = { ...c, text: res.text }
     if (res.of !== undefined) next.of = res.of
     else delete next.of
@@ -112,10 +113,13 @@ export function formatMessageCites(personWords: string, cites: readonly Cite[], 
   const full = join(cites)
   if (full.length <= maxTotal) return full
 
+  const min = join(fitCites(cites, 0))
+  if (min.length >= maxTotal) return min
+
   const sumLen = cites.reduce((acc, c) => acc + c.text.length, 0)
   let lo = 0
   let hi = sumLen
-  let best = join(fitCites(cites, 0))
+  let best = min
   while (lo <= hi) {
     const mid = Math.floor((lo + hi) / 2)
     const cand = join(fitCites(cites, mid))
@@ -195,8 +199,7 @@ export function fitAddText(text: string, max = 20_000): string {
   }
   pushCur()
   if (!parsed.length) return trimmed.slice(0, max)
-  const fitted = formatMessageCites(prefix, parsed, max)
-  return fitted.length <= max ? fitted : fitted.slice(0, max)
+  return formatMessageCites(prefix, parsed, max)
 }
 
 /** Short preview line for notifications and chat notices when a message has only cites and no text. */

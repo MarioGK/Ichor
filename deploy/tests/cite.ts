@@ -143,6 +143,27 @@ need(MAX_CITES === 10 && MAX_CITE_CHARS === 2_000 && MAX_CITES_TOTAL === 12_000 
   need(fittedAdd.includes("COMMENT_ONE_INTACT") && fittedAdd.includes("COMMENT_TWO_INTACT"), "fitAddText cut comments!")
   need(/cut: [\d,]+ of [\d,]+ characters/.test(fittedAdd), "fitAddText must show cut notice.")
 
+  // Extreme probe: 19,400-char person words + 10 cites with 490-char comments (words + comments alone > 20,000):
+  // passages are cut to 0 chars (no 1-char scraps, explicit cut: 0 of N), and NEITHER person words NOR any comment is cut!
+  const hugePerson = "HUGE_START " + "w".repeat(19_380) + " HUGE_END"
+  need(hugePerson.length === 19_400, `Expected 19,400 chars, got ${hugePerson.length}`)
+  const tenHeavyCites: Cite[] = Array.from({ length: 10 }, (_, i) => ({
+    from: "god" as const,
+    where: `The God, 14:0${i} UTC`,
+    text: `PASSAGE_BODY_${i} ` + "p".repeat(600),
+    note: `NOTE${i} ` + "c".repeat(480) + ` END${i}`,
+  }))
+  const heavyOut = formatMessageCites(hugePerson, tenHeavyCites, 20_000)
+  need(heavyOut.includes("HUGE_START") && heavyOut.includes("HUGE_END"), "formatMessageCites cut 19,400-char person words!")
+  for (let i = 0; i < 10; i++) {
+    need(heavyOut.includes(`NOTE${i}`) && heavyOut.includes(`END${i}`), `formatMessageCites dropped comment NOTE${i}!`)
+    need(heavyOut.includes(`(cut: 0 of ${tenHeavyCites[i]!.text.length} characters)`), `Expected cut: 0 of N for cite ${i}`)
+    need(!heavyOut.includes(`> P`), `fitCites(cites, 0) must not leave 1-char passage scraps:\n${heavyOut.slice(19_400)}`)
+  }
+  const heavyRaw = `${hugePerson}\n${formatCites(tenHeavyCites)}`
+  const heavyAdd = fitAddText(heavyRaw, 20_000)
+  need(heavyAdd === heavyOut && fitAddText(heavyAdd, 20_000) === heavyOut, "fitAddText must match formatMessageCites and be idempotent without cutting comments!")
+
   // Real <Markdown> component matching: links, bare URLs, bold, italic, inline code, lists, fenced code, table.
   const mdSource = [
     "## Release checklist",
@@ -752,6 +773,23 @@ try {
     const beforeCount = addedQ.words!.length
     const addedAgain = questsMod.add(addedQ, longAddText)
     need(addedAgain.words!.length === beforeCount, "quests.add() dedup failed.")
+
+    // quests.add() with 19,400-char person words + 10 cites with 490-char comments never cuts person words or NOTE0..NOTE9.
+    const probePerson = "PROBE_START " + "w".repeat(19_378) + " PROBE_END"
+    const probeCites: Cite[] = Array.from({ length: 10 }, (_, i) => ({
+      from: "god" as const,
+      where: `The God, 14:0${i} UTC`,
+      text: `BODY_${i} ` + "p".repeat(500),
+      note: `NOTE${i} ` + "c".repeat(480) + ` TAIL${i}`,
+    }))
+    const probeAddedQ = questsMod.add(qU2, `${probePerson}\n${formatCites(probeCites)}`)
+    const probeWord = probeAddedQ.words?.at(-1) ?? ""
+    need(probeWord.includes("PROBE_START") && probeWord.includes("PROBE_END"), "quests.add() cut person words in heavy probe!")
+    for (let i = 0; i < 10; i++) {
+      need(probeWord.includes(`NOTE${i}`) && probeWord.includes(`TAIL${i}`), `quests.add() dropped comment NOTE${i} in heavy probe!`)
+    }
+    need(!probeWord.includes("\n> "), "quests.add() should have cut all passages to 0 chars in heavy probe.")
+    need(probeWord.includes("(cut: 0 of "), "quests.add() must report cut: 0 of N characters in heavy probe.")
 
     // Push & needs: cites-only message shows "Cited: <first words>" instead of empty body.
     const citedRoomMsg = store.save("message", {
