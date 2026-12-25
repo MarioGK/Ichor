@@ -557,12 +557,15 @@ function ask(ms: number) {
   try { socket.send("?") } catch {}
   asking = setTimeout(() => {
     asking = undefined
-    if (ws !== socket || heard >= from) return
-    // Closing a dead connection takes long, so the new one does not wait for it.
-    ws = undefined
-    try { socket.close() } catch {}
-    onClose(); tries = 0; open()
+    if (ws === socket && heard < from) anew()
   }, ms)
+}
+/** Closing a dead connection takes long, so the new one does not wait for it. */
+function anew() {
+  const socket = ws
+  ws = undefined
+  try { socket?.close() } catch {}
+  onClose(); tries = 0; open()
 }
 
 function open() {
@@ -584,8 +587,9 @@ function open() {
     again = setTimeout(open, Math.min(15_000, 400 * 2 ** tries++) * (0.8 + Math.random() * 0.4))
   }
 }
-// Somebody who comes back to the page does not wait for the next try.
-const nudge = () => { if (document.hidden) return; if (again) { tries = 0; open() } else ask(1_500) }
+// Somebody who comes back to the page does not wait for the next try. After a long silence the connection is most likely dead,
+// and a new one brings only what was missed.
+const nudge = () => { if (document.hidden) return; if (again) { tries = 0; open() } else if (ws?.readyState === 1) { if (Date.now() - heard > 15_000) anew(); else ask(600) } }
 if (typeof window !== "undefined" && typeof document !== "undefined" && typeof WebSocket !== "undefined") {
   addEventListener("online", nudge)
   document.addEventListener("visibilitychange", nudge)

@@ -7,7 +7,8 @@ import { join } from "node:path"
 import { freePort } from "./side.ts"
 
 const P = "orchestration_v2_projection_"
-export async function startLive(extra: Record<string, unknown[]> = {}) {
+/** With `anyAddress` a page may also come through a gateway on another port. */
+export async function startLive(extra: Record<string, unknown[]> = {}, anyAddress = false) {
   const py = Bun.spawnSync(["python3", "-I", "-c", "import sys; print(sys.executable)"], { env: { PATH: process.env.PATH!, HOME: userInfo().homedir }, stdout: "pipe", stderr: "ignore" })
   if (py.exitCode !== 0) return
   const dir = mkdtempSync("/tmp/ichor-live-"), home = join(dir, "ichor"), t3 = join(dir, "t3"), port = await freePort(), url = `http://127.0.0.1:${port}`
@@ -44,7 +45,7 @@ export async function startLive(extra: Record<string, unknown[]> = {}) {
   db.close()
   const app = Bun.spawn([process.execPath, "src/main.ts"], {
     cwd: join(import.meta.dir, ".."), stdout: "ignore", stderr: "inherit",
-    env: { PATH: process.env.PATH!, HOME: join(dir, "home"), ICHOR_HOME: home, T3CODE_HOME: t3, ICHOR_PYTHON: py.stdout.toString().trim(), ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ICHOR_ORIGIN: url, ICHOR_OWNER: "o@example.invalid", ICHOR_EMPTY: "1", ICHOR_HEAR: "1", ICHOR_TEST: "1" },
+    env: { PATH: process.env.PATH!, HOME: join(dir, "home"), ICHOR_HOME: home, T3CODE_HOME: t3, ICHOR_PYTHON: py.stdout.toString().trim(), ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ...(!anyAddress && { ICHOR_ORIGIN: url }), ICHOR_OWNER: "o@example.invalid", ICHOR_EMPTY: "1", ICHOR_HEAR: "1", ICHOR_TEST: "1" },
   })
   const close = async () => { app.kill(); await app.exited; t.close(); rmSync(dir, { recursive: true, force: true }) }
   for (const end = Date.now() + 40_000; ; await Bun.sleep(50)) {
