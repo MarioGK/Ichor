@@ -1,4 +1,4 @@
-/** A throwaway Ichor that hears a made-up T3 Code, with an owner and a member who share a God in a room. Nothing of the real ones is touched. */
+/** A throwaway Ichor that hears a made-up T3 Code, with an owner and a member who share a God. Nothing of the real ones is touched. */
 import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -37,9 +37,9 @@ export async function startLive(extra: Record<string, unknown[]> = {}, anyAddres
   const models = Object.fromEntries(["god", "leader", "party", "judge", "helper"].map(k => [k, "m/m"]))
   const docs: Record<string, unknown[]> = {
     user: [{ id: "owner", name: "Olive", email: "o@example.invalid", role: "owner", at: 1 }, { id: "mem", name: "Mika", email: "m@example.invalid", role: "guest", at: 1 }],
-    project: [{ id: "harbor", name: "Harbor", url: "u", branch: "main", rule: "any", servers: [], push: "ask", models, memory: [], at: 1, members: ["mem"], halls: { r1: run }, reading: ["m1"] }],
-    room: [{ id: "r1", name: "Harbor", owner: "owner", members: ["owner", "mem"], gods: ["harbor"], at: 1 }, { id: "r2", name: "Lobby", owner: "owner", members: ["owner", "mem"], gods: [], at: 1 }],
-    message: [{ id: "m1", project: "harbor", room: "r1", from: "you", by: "mem", text: "How is the pier?", at: now - 1_000, note: "open" }],
+    project: [{ id: "harbor", name: "Harbor", url: "https://example.invalid/harbor.git", branch: "main", rule: "any", servers: [], push: "ask", models, memory: [], at: 1, members: ["mem"], memberGod: run, reading: ["m1"] },
+      { id: "lobby", name: "Lobby", url: "https://example.invalid/lobby.git", branch: "main", rule: "any", servers: [], push: "ask", models, memory: [], at: 1, members: ["mem"] }],
+    message: [{ id: "m1", project: "harbor", from: "you", by: "mem", text: "How is the pier?", at: now - 1_000, note: "open" }],
     server: [{ id: "here", ssh: null, on: true }], ...extra,
   }
   const auth = new Database(join(home, "auth.db"), { create: true })

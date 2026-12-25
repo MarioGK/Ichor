@@ -1,129 +1,65 @@
-/** Model selectors for the God's chat head, rooms, quest page overrides, and limit choices. */
+/** Model selectors for the God's chat head, quest page overrides, and limit choices. */
 import { useMemo } from "react"
 import { label, splitModel } from "../model-words.ts"
 import { can, isOwner } from "../rights.ts"
-import type { Project, Quest, Room, Tier } from "../types.ts"
-import { notice, order, useLive } from "./live.ts"
+import type { Project, Quest, Tier } from "../types.ts"
+import { order, useLive } from "./live.ts"
 import { ModelPick, useModels, type CatalogModel, type ModelsHook } from "./models.tsx"
 import { Icon, over } from "./ui.tsx"
 
 export type ChatModelsProps = {
   project?: Project
-  room?: Room
-  gods: readonly Project[]
   archived?: boolean
   /** Optional overrides for SSR tests. */
   owner?: boolean
   catalog?: ModelsHook
   onPickGod?: (project: Project, value: string) => void
-  defaultOpenId?: string
+  defaultOpen?: boolean
 }
 
-/** God model selector(s) for header.bar-top in a workspace chat or room. Guests render nothing and never fetch /models. */
-export function ChatModels({
-  project,
-  room,
-  gods,
-  archived,
-  owner,
-  catalog,
-  onPickGod,
-  defaultOpenId,
-}: ChatModelsProps) {
+/** Model selector of the God in the head of its chat. Somebody without a God renders nothing and never fetches /models. */
+export function ChatModels({ project, owner, ...rest }: ChatModelsProps) {
   const live = useLive()
-  const isOwner = owner !== undefined ? owner : (live.seen && !!live.me && live.me.role !== "guest")
-  if (!isOwner) return null
-  const list = room ? gods : (project ? [project] : [])
-  if (!list.length) return null
-  return <ChatModelsInner
-    room={room}
-    gods={list}
-    archived={!!archived}
-    catalog={catalog}
-    onPickGod={onPickGod}
-    defaultOpenId={defaultOpenId}
-  />
+  const sees = owner !== undefined ? owner : (live.seen && !!live.me && live.me.role !== "guest")
+  return sees && project ? <ChatModelsInner project={project} {...rest} /> : null
 }
 
-function ChatModelsInner({
-  room,
-  gods,
-  archived,
-  catalog,
-  onPickGod,
-  defaultOpenId,
-}: {
-  room?: Room
-  gods: readonly Project[]
-  archived: boolean
-  catalog?: ModelsHook
-  onPickGod?: (project: Project, value: string) => void
-  defaultOpenId?: string
-}) {
+function ChatModelsInner({ project: g, archived, catalog, onPickGod, defaultOpen }: Omit<ChatModelsProps, "project" | "owner"> & { project: Project }) {
   const fetched = useModels()
   const cat = catalog ?? fetched
-  const multi = !!room && gods.length > 1
-
   const displayName = (raw: string) => {
     if (!raw) return "Choose a model"
     const key = splitModel(raw).key
     if (cat.models.length > 0 && !cat.models.some(m => m.key === key)) return raw
     return label(raw, cat.models) || raw
   }
+  const current = g.models?.god ?? ""
+  const shown = displayName(current)
+  if (archived) return <div className="mp-head-models" data-archived>
+    <span className="mp-head-static" title={shown}><span className="mp-head-val">{shown}</span></span>
+  </div>
 
-  return <div
-    className="mp-head-models"
-    data-kind={room ? "room" : "workspace"}
-    data-multi={multi || undefined}
-    data-archived={archived || undefined}
-  >
-    {gods.map(g => {
-      const current = g.models?.god ?? ""
-      const shown = displayName(current)
-      if (archived) {
-        return <span key={g.id} className="mp-head-static" title={multi ? `${g.name}: ${shown}` : shown}>
-          {multi && <span className="mp-head-prefix">{g.name}:</span>}
-          <span className="mp-head-val">{shown}</span>
-        </span>
-      }
-
-      const run = room ? g.halls?.[room.id] : g.god
-      const reading = !!(run && !run.ended)
-      const notes: string[] = []
-      if (room) notes.push(`This changes the God of ${g.name} everywhere, not only in this room.`)
-      if (reading) {
-        const oldRaw = run.model || current
-        const oldName = oldRaw ? displayName(oldRaw) : "the previous model"
-        notes.push(`The answer under way still comes from ${oldName}.`)
-      }
-      const first = [current, ...(g.allowed?.god ?? [])].filter((x): x is string => !!x)
-
-      return <ModelPick
-        key={g.id}
-        value={current}
-        onPick={val => {
-          if (!val || val === current) return
-          if (onPickGod) {
-            onPickGod(g, val)
-            return
-          }
-          const ok = order("project", { id: g.id, models: { god: val } })
-          if (ok && room) {
-            notice(`From the next message on, the God of ${g.name} thinks with ${displayName(val)}.`)
-          }
-        }}
-        label={`Model of the God of ${g.name}`}
-        tier="god"
-        project={g.id}
-        prefix={multi ? g.name : undefined}
-        notes={notes.length ? notes : undefined}
-        first={first}
-        hideTriggerLimit
-        className="mp-head-btn"
-        catalog={cat}
-        defaultOpen={defaultOpenId === g.id}
-      />
-    })}
+  const run = g.god
+  const oldRaw = run && !run.ended ? run.model || current : undefined
+  const notes = oldRaw === undefined ? undefined : [`The answer under way still comes from ${oldRaw ? displayName(oldRaw) : "the previous model"}.`]
+  return <div className="mp-head-models">
+    <ModelPick
+      value={current}
+      onPick={val => {
+        if (!val || val === current) return
+        if (onPickGod) onPickGod(g, val)
+        else order("project", { id: g.id, models: { god: val } })
+      }}
+      label={`Model of the God of ${g.name}`}
+      tier="god"
+      project={g.id}
+      notes={notes}
+      first={[current, ...(g.allowed?.god ?? [])].filter(Boolean)}
+      hideTriggerLimit
+      className="mp-head-btn"
+      catalog={cat}
+      defaultOpen={defaultOpen}
+    />
   </div>
 }
 

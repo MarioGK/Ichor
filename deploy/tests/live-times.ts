@@ -22,11 +22,11 @@ try {
   }
   need("The God writes, all ten pages of both users have it", said, 1_000)
 
-  // One writes in the room, the others have it.
+  // One writes in the chat, the others have it.
   const sent: number[] = [], own: number[] = []
   for (let n = 0; n < 20; n++) {
     const id = Date.now().toString(16).padStart(12, "0") + String(n).padStart(12, "0"), t = performance.now()
-    pages[n % 2]!.send("say", { id, room: "r1", text: `Note ${n}`, media: [] })
+    pages[n % 2]!.send("say", { id, project: "harbor", text: `Note ${n}`, media: [] })
     for (const p of pages) { const got = (await p.until(`message ${n}`, m => m.kind === "message" && m.doc?.id === id)).at - t; (p === pages[n % 2] ? own : sent).push(got) }
   }
   need("A message of one is on the pages of the others", sent, 500)

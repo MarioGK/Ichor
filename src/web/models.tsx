@@ -264,7 +264,7 @@ export function mergeModels(
 export function useModels(): ModelsHook {
   const snap = useSyncExternalStore(subscribeStore, () => store, () => INITIAL_STORE)
   const live = useLive()
-  const sees = live.seen && !!live.me && live.me.role !== "guest" && live.state !== "locked" && live.state !== "noroom"
+  const sees = live.seen && !!live.me && live.me.role !== "guest" && live.state !== "locked" && live.state !== "nogod"
 
   useEffect(() => {
     ownerNow = sees
@@ -462,7 +462,6 @@ export type ModelPickProps = {
   first?: readonly string[]
   firstTitle?: string
   placeholder?: string
-  prefix?: string
   clearLabel?: string
   notes?: readonly string[]
   hideTriggerLimit?: boolean
@@ -535,7 +534,6 @@ export function ModelPick({
   first,
   firstTitle,
   placeholder,
-  prefix,
   clearLabel,
   notes,
   hideTriggerLimit,
@@ -1388,7 +1386,6 @@ export function ModelPick({
       onClick={() => open ? close(true) : openPicker()}
     >
       <span className="mp-trigger-text">
-        {prefix && <span className="mp-trigger-prefix">{prefix}:</span>}
         <span className="mp-trigger-val">{displayText}</span>
         {isCustomTyped && <span className="mp-tag">Typed by you</span>}
         {!hideTriggerLimit && currentLimitText && <span className="mp-trigger-limit" title={currentLimitText}>At its limit</span>}
