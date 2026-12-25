@@ -2,6 +2,7 @@
 import { useSyncExternalStore } from "react"
 import type { Quest } from "../types.ts"
 import { feel, feelStats, resetFeelStats, vibrate, vibrateMoment } from "./effects/feel.ts"
+import { metMoment } from "./effects/met.ts"
 import { prefs, reducedMotion, savePrefs, subscribePrefs } from "./effects/prefs.ts"
 import { noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound.ts"
 import { dismissOffer, engineStatus, feastUiSnapshot, sampleMoment, subscribeFeastUi, triggerMoment } from "./effects/stage.ts"
@@ -67,6 +68,7 @@ function flushDeliveries(past = false) {
   const primary = list[0]!
   // What went live while nobody looked is told in one line. The large picture never covers what one came to read.
   if (past || reducedMotion()) {
+    for (const _ of list) metMoment("delivered", past ? "hidden" : "off")
     pushToast(list.length > 1 ? `${list.length} quests went live: ${list.slice(0, 3).map(d => `#${d.n}`).join(", ")}${list.length > 3 ? " and more" : ""}` : `#${primary.n} ${primary.title} is live`, { tone: "run", ms: 7000 })
     return
   }
