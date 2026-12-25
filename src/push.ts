@@ -898,7 +898,7 @@ const clip = (s: string, max: number) => s.replace(/\s+/g, " ").trim().slice(0, 
 export function buildCalledPayload(me: Me, messageId: string): { payload: AlertPayload; urgency: Urgency } | undefined {
   if (me.owner) return
   const raw = get("message", messageId)
-  if (!raw || !raw.room || isOwnMessage(me, raw)) return
+  if (!raw || raw.wake || !raw.room || isOwnMessage(me, raw)) return
   const rawRoom = get("room", raw.room)
   if (!rawRoom || rawRoom.archived || !isMember(me, rawRoom)) return
   const m = rooms.view(me, "message", raw)
@@ -958,6 +958,7 @@ function onQuest(q: Quest) {
 }
 
 function onMessage(m: Message) {
+  if (m.wake) return
   if (seenMessages.has(m.id)) return
   seenMessages.add(m.id)
   const now = nowFn()
