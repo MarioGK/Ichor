@@ -12,6 +12,8 @@ import {
   type QuotaProvider,
   type QuotaView,
 } from "./quota-math.ts"
+import { isMember } from "./member.ts"
+import { memberQuota } from "./quota-member.ts"
 import {
   buildAntigravityQuotaState,
   buildAntigravityRequests,
@@ -873,7 +875,12 @@ async function readJsonBody(r: Request, allowEmpty = false): Promise<Record<stri
 export async function route(r: Request, action: string, sameOrigin: boolean, stopping: boolean): Promise<Response> {
   const me = session(r)
   if (!me) return wrong(401, "Sign in first.")
-  if (!me.owner) return wrong(403, "Only the owner can do that.")
+  if (!me.owner) {
+    // A member of a God sees how much is left, as Ichor read it last. They never cause a reading, and get no account.
+    if (action !== "" || r.method !== "GET" || !isMember(me)) return wrong(403, "Only the owner can do that.")
+        if (tooMany(`quota.get ${me.id}`, 120)) return wrong(429, "That was too much at once. Wait a moment.")
+    return json(memberQuota(cloneView()))
+  }
   if (r.method === "POST" && !sameOrigin) return wrong(403, "Wrong origin.")
   if (stopping) return wrong(503, "Ichor is restarting.")
 
