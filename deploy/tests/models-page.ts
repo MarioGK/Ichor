@@ -715,7 +715,7 @@ async function runBrowserChecks(writeShots: boolean) {
     await waitFor(cdp, `document.querySelector(".app")`, "app mount")
     await cdp.eval(`location.hash = "w/w-forge/setup"`)
     await waitFor(cdp, `document.querySelector(".ms-section") && document.querySelectorAll(".mp-trigger").length >= 5`, "ModelSettings mounted")
-    await waitFor(cdp, `document.querySelector(".mp-trigger")?.textContent?.includes("Claude Opus 5.6")`, "model list loaded")
+    await waitFor(cdp, `document.querySelector(".ms-set-btn") && !document.querySelector(".ms-set-btn").disabled`, "model list loaded")
 
     // Verify single shared GET /models fetch despite 10 ModelPick components!
     const fetches = await cdp.eval<{ url: string; method: string }[]>(`window.__modelFetches`)

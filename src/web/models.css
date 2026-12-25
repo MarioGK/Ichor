@@ -319,7 +319,8 @@
   height: 34px;
   color: var(--dim);
 }
-.mp-star[aria-pressed=true] { color: var(--bright) }
+.mp-star[aria-pressed=true],
+.mp-star[aria-pressed=true]:hover:not(:disabled) { color: var(--bright) }
 .mp-star-icon {
   fill: none;
   stroke: currentColor;
@@ -579,6 +580,10 @@ body[data-mp-open="1"] .panel {
 .ms-missing {
   width: 100%;
   justify-items: stretch;
+  border-color: var(--seam-2);
+}
+.ms-confirm {
+  border-color: var(--seam-2);
 }
 .ms-missing-tiers {
   display: flex;
@@ -890,7 +895,8 @@ body[data-mp-open="1"] .panel {
   }
 }
 @media (max-width: 640px), (pointer: coarse) {
-  .mp-limit-trigger.mp-trigger {
+  .mp-limit-trigger.mp-trigger,
+  .mp-limit-trigger.mp-limit-primary.mp-trigger {
     min-height: 44px;
   }
 }
