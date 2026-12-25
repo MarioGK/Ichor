@@ -1,22 +1,21 @@
 /** Web Push on this device: settings UI, background refresh, visibility heartbeats, badge and closing settled notifications. */
-import { useEffect, useRef, useSyncExternalStore } from "react"
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react"
+import { openNeeds, type Need } from "../needs.ts"
 import type { Project, Quest, Room } from "../types.ts"
 import { order, useLive, type State } from "./live.ts"
-import { needs, type Route } from "./ui.tsx"
+import type { Route } from "./ui.tsx"
 import { worker } from "./worker.ts"
 
 export type PushPrefs = {
-  waits: boolean
-  stuck: boolean
-  delivered: boolean
-  asks: boolean
+  needs: boolean
+  live: boolean
   called: boolean
   quiet: boolean
   from: string
   to: string
 }
 
-type PushState = {
+export type PushState = {
   checked: boolean
   on: boolean
   busy: boolean
@@ -32,10 +31,53 @@ type PushState = {
 }
 
 const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/
-const emptyPrefs = (owner = true): PushPrefs => ({
-  waits: owner, stuck: owner, delivered: true, asks: true, called: true,
-  quiet: false, from: "22:00", to: "07:00",
+const SW_VERSION = 2
+
+export const defaultPushPrefs = (owner = true): PushPrefs => ({
+  needs: owner,
+  live: false,
+  called: true,
+  quiet: true,
+  from: "22:00",
+  to: "07:00",
 })
+
+function normalizePrefs(raw: Partial<PushPrefs> | undefined, owner: boolean): PushPrefs {
+  const base = defaultPushPrefs(owner)
+  if (!raw || typeof raw !== "object") return base
+  return {
+    needs: typeof raw.needs === "boolean" ? raw.needs : base.needs,
+    live: typeof raw.live === "boolean" ? raw.live : base.live,
+    called: typeof raw.called === "boolean" ? raw.called : base.called,
+    quiet: typeof raw.quiet === "boolean" ? raw.quiet : base.quiet,
+    from: typeof raw.from === "string" && HHMM.test(raw.from) ? raw.from : base.from,
+    to: typeof raw.to === "string" && HHMM.test(raw.to) ? raw.to : base.to,
+  }
+}
+
+/** Open items that currently need the owner from live documents; always empty for guests. */
+export function liveNeeds(
+  live: Pick<State, "me" | "quest" | "task" | "message" | "project" | "room" | "user" | "settings">,
+): Need[] {
+  if (live.me?.role === "guest") return []
+  return openNeeds({
+    quests: live.quest,
+    tasks: live.task,
+    messages: live.message,
+    projects: live.project,
+    rooms: live.room,
+    users: live.user,
+    settings: live.settings[0],
+  })
+}
+
+/** Memoized list of open needs from live documents, computed once per document change. */
+export function useOpenNeeds(live: State): Need[] {
+  return useMemo(
+    () => liveNeeds(live),
+    [live.me?.role, live.quest, live.task, live.message, live.project, live.room, live.user, live.settings],
+  )
+}
 
 const isIOS = () => typeof navigator !== "undefined" && (
   /iPhone|iPad|iPod/.test(navigator.userAgent) ||
@@ -95,8 +137,8 @@ let state: PushState = {
   testing: false,
   endpoint: "",
   key: "",
-  prefs: emptyPrefs(),
-  savedPrefs: emptyPrefs(),
+  prefs: defaultPushPrefs(),
+  savedPrefs: defaultPushPrefs(),
   permission: currentPerm(),
   error: "",
   testMsg: "",
@@ -141,12 +183,12 @@ async function syncAfterHello(owner: boolean) {
   const livePerm = currentPerm()
   if (!sub || livePerm !== "granted") {
     if (sub && livePerm !== "granted") await sub.unsubscribe().catch(() => {})
-    const defs = emptyPrefs(owner)
+    const defs = defaultPushPrefs(owner)
     set({ checked: true, on: false, endpoint: "", prefs: defs, savedPrefs: defs, permission: livePerm })
     return
   }
   let res: Response
-  try { res = await postJson("/push/status", { endpoint: sub.endpoint }) } catch {
+  try { res = await postJson("/push/status", { endpoint: sub.endpoint, v: SW_VERSION }) } catch {
     if (seq === syncSeq) set({ checked: true, permission: livePerm })
     return
   }
@@ -155,13 +197,15 @@ async function syncAfterHello(owner: boolean) {
     set({ checked: true, permission: livePerm })
     return
   }
-  const data = await res.json() as { key: string; subscribed: boolean; prefs: PushPrefs; defaults: PushPrefs }
+  const data = await res.json() as { key: string; subscribed: boolean; prefs?: Partial<PushPrefs>; defaults?: Partial<PushPrefs> }
   if (seq !== syncSeq) return
+  const defs = normalizePrefs(data.defaults, owner)
+  const prefs = normalizePrefs(data.prefs, owner)
   if (!data.subscribed) {
     // Subscription belongs to another user or was removed on the server: unsubscribe and show off.
     await sub.unsubscribe().catch(() => {})
     if (seq !== syncSeq) return
-    set({ checked: true, on: false, endpoint: "", key: data.key, prefs: data.defaults, savedPrefs: data.defaults, permission: livePerm })
+    set({ checked: true, on: false, endpoint: "", key: data.key, prefs: defs, savedPrefs: defs, permission: livePerm })
     return
   }
   const rawKey = sub.options?.applicationServerKey
@@ -179,18 +223,20 @@ async function syncAfterHello(owner: boolean) {
         keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
         old: oldEndpoint,
         tz: timeZone(),
+        v: SW_VERSION,
       })
       if (!r2.ok) { await next.unsubscribe().catch(() => {}); throw new Error("refused") }
-      const d2 = await r2.json() as { prefs: PushPrefs }
+      const d2 = await r2.json() as { prefs?: Partial<PushPrefs> }
       if (seq !== syncSeq) return
-      set({ checked: true, on: true, endpoint: json.endpoint, key: data.key, prefs: d2.prefs, savedPrefs: d2.prefs, permission: livePerm, error: "" })
+      const nextPrefs = normalizePrefs(d2.prefs, owner)
+      set({ checked: true, on: true, endpoint: json.endpoint, key: data.key, prefs: nextPrefs, savedPrefs: nextPrefs, permission: livePerm, error: "" })
     } catch {
       if (seq !== syncSeq) return
-      set({ checked: true, on: false, endpoint: "", key: data.key, prefs: data.defaults, savedPrefs: data.defaults, permission: livePerm })
+      set({ checked: true, on: false, endpoint: "", key: data.key, prefs: defs, savedPrefs: defs, permission: livePerm })
     }
     return
   }
-  set({ checked: true, on: true, endpoint: sub.endpoint, key: data.key, prefs: data.prefs, savedPrefs: data.prefs, permission: livePerm })
+  set({ checked: true, on: true, endpoint: sub.endpoint, key: data.key, prefs, savedPrefs: prefs, permission: livePerm })
 }
 
 /** Turns notifications on or off. Permission is requested synchronously inside the tap when turning on. */
@@ -260,6 +306,7 @@ async function toggle(want: boolean, owner: boolean) {
         endpoint: json.endpoint,
         keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
         tz: timeZone(),
+        v: SW_VERSION,
         ...(oldEndpoint ? { old: oldEndpoint } : {}),
       })
       if (!res.ok) {
@@ -267,9 +314,10 @@ async function toggle(want: boolean, owner: boolean) {
         set({ busy: false, on: false, error: await readError(res, "Could not turn notifications on.") })
         return
       }
-      const data = await res.json() as { prefs: PushPrefs }
+      const data = await res.json() as { prefs?: Partial<PushPrefs> }
       if (seq !== syncSeq) return
-      set({ checked: true, busy: false, on: true, endpoint: json.endpoint, key, prefs: data.prefs, savedPrefs: data.prefs, error: "", permission: currentPerm() })
+      const prefs = normalizePrefs(data.prefs, owner)
+      set({ checked: true, busy: false, on: true, endpoint: json.endpoint, key, prefs, savedPrefs: prefs, error: "", permission: currentPerm() })
     } catch {
       if (seq === syncSeq) set({ busy: false, on: false, error: "Could not turn notifications on." })
     }
@@ -293,14 +341,14 @@ async function toggle(want: boolean, owner: boolean) {
     }
     await sub?.unsubscribe().catch(() => {})
     if (seq !== syncSeq) return
-    const defs = emptyPrefs(owner)
+    const defs = defaultPushPrefs(owner)
     set({ checked: true, busy: false, on: false, endpoint: "", prefs: defs, savedPrefs: defs, error: "" })
   } catch {
     if (seq === syncSeq) set({ busy: false, error: "Could not turn notifications off." })
   }
 }
 
-async function updatePrefs(patch: Partial<PushPrefs>) {
+async function updatePrefs(patch: Partial<PushPrefs>, owner: boolean) {
   if (!state.on || !state.endpoint) return
   const endpoint = state.endpoint
   const seq = ++saveSeq
@@ -310,33 +358,36 @@ async function updatePrefs(patch: Partial<PushPrefs>) {
     if (!res.ok) {
       const msg = await readError(res, "Could not save that change.")
       if (seq !== saveSeq) return
-      await restoreSaved(endpoint, msg)
+      await restoreSaved(endpoint, msg, owner)
       return
     }
-    const data = await res.json() as { prefs: PushPrefs }
+    const data = await res.json() as { prefs?: Partial<PushPrefs> }
+    const nextPrefs = normalizePrefs(data.prefs, owner)
     if (seq !== saveSeq) {
-      set({ savedPrefs: data.prefs })
+      set({ savedPrefs: nextPrefs })
       return
     }
-    set({ prefs: data.prefs, savedPrefs: data.prefs, error: "" })
+    set({ prefs: nextPrefs, savedPrefs: nextPrefs, error: "" })
   } catch {
     if (seq !== saveSeq) return
-    await restoreSaved(endpoint, "Could not save that change.")
+    await restoreSaved(endpoint, "Could not save that change.", owner)
   }
 }
 
-async function restoreSaved(endpoint: string, error: string) {
+async function restoreSaved(endpoint: string, error: string, owner: boolean) {
   try {
-    const res = await postJson("/push/status", { endpoint })
+    const res = await postJson("/push/status", { endpoint, v: SW_VERSION })
     if (res.ok) {
-      const data = await res.json() as { subscribed: boolean; prefs: PushPrefs; defaults: PushPrefs }
+      const data = await res.json() as { subscribed: boolean; prefs?: Partial<PushPrefs>; defaults?: Partial<PushPrefs> }
+      const defs = normalizePrefs(data.defaults, owner)
       if (!data.subscribed) {
         const reg = await readyWorker()
         await reg?.pushManager?.getSubscription().then(s => s?.unsubscribe()).catch(() => {})
-        set({ on: false, endpoint: "", prefs: data.defaults, savedPrefs: data.defaults, error })
+        set({ on: false, endpoint: "", prefs: defs, savedPrefs: defs, error })
         return
       }
-      set({ prefs: data.prefs, savedPrefs: data.prefs, error })
+      const prefs = normalizePrefs(data.prefs, owner)
+      set({ prefs, savedPrefs: prefs, error })
       return
     }
   } catch {}
@@ -368,7 +419,8 @@ async function sendTest() {
 
 // --- Closing settled notifications ---
 
-type OpenView = { project?: string; room?: string; quest?: string; chat?: string }
+export type OpenView = { project?: string; room?: string; quest?: string; chat?: string; servers?: boolean }
+export type NotificationLike = { tag?: string; data?: unknown }
 
 function matchesUrlSpace(url: string | undefined, open: OpenView) {
   if (!url) return false
@@ -377,7 +429,67 @@ function matchesUrlSpace(url: string | undefined, open: OpenView) {
   return (at === "w" && !!open.project && id === open.project) || (at === "r" && !!open.room && id === open.room)
 }
 
-async function clearSettled(quests: Quest[], open: OpenView) {
+function placeIsOpen(url: string | undefined, open: OpenView): boolean {
+  if (!url) return false
+  const hash = url.includes("#") ? url.slice(url.indexOf("#") + 1) : ""
+  const [at = "", id = "", view = "", target = ""] = hash.split("/")
+  if (at === "servers") return !!open.servers
+  if ((at === "w" || at === "r") && id) {
+    if ((view === "quest" || view === "board") && target) return open.quest === target
+    if (!view || view === "chat") return open.chat === id
+  }
+  return false
+}
+
+/** Whether an open system notification should be closed right now. */
+export function shouldCloseNotification(
+  n: NotificationLike,
+  ctx: { needs: readonly Need[]; quests: readonly Quest[]; open: OpenView; visible: boolean },
+): boolean {
+  const tag = n.tag || ""
+  const data = (n.data && typeof n.data === "object" ? n.data : {}) as { url?: string; kind?: string; keys?: unknown }
+
+  // Notifications from before this change are closed once Ichor is open.
+  if (tag.startsWith("quest-") || tag.startsWith("chat-")) return true
+
+  // Needs notifications: close when none of its keys is open any more, or when its place is open and visible.
+  if (tag.startsWith("need-") || tag === "needs" || data.kind === "needs") {
+    const openByKey = new Map(ctx.needs.map(item => [item.key, item]))
+    const keys = Array.isArray(data.keys) ? data.keys.filter((k): k is string => typeof k === "string" && !!k) : []
+    if (keys.length > 0) {
+      const stillOpen = keys.map(k => openByKey.get(k)).filter((x): x is Need => !!x)
+      if (stillOpen.length === 0) return true
+      if (ctx.visible && (placeIsOpen(data.url, ctx.open) || stillOpen.every(item => placeIsOpen(item.url, ctx.open)))) {
+        return true
+      }
+      return false
+    }
+    if (ctx.needs.length === 0) return true
+    return ctx.visible && placeIsOpen(data.url, ctx.open)
+  }
+
+  // Live notifications: close when its quest or workspace is opened and visible.
+  if (tag.startsWith("live-") || data.kind === "live") {
+    if (!ctx.visible) return false
+    const qid = tag.startsWith("live-") ? tag.slice(5) : ""
+    const q = qid ? ctx.quests.find(x => x.id === qid) : undefined
+    if (qid && ctx.open.quest === qid) return true
+    if (q) return (!!ctx.open.project && q.project === ctx.open.project) || (!!ctx.open.room && q.room === ctx.open.room)
+    return matchesUrlSpace(data.url, ctx.open)
+  }
+
+  // Call notifications: close when its room is opened and visible.
+  if (tag.startsWith("call-") || data.kind === "called") {
+    if (!ctx.visible) return false
+    const rid = tag.startsWith("call-") ? tag.slice(5) : ""
+    if (rid && (ctx.open.room === rid || ctx.open.chat === rid)) return true
+    return matchesUrlSpace(data.url, ctx.open)
+  }
+
+  return false
+}
+
+async function clearSettled(needsList: readonly Need[], quests: readonly Quest[], open: OpenView) {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return
   const reg = await readyWorker()
   if (!reg?.getNotifications) return
@@ -385,30 +497,8 @@ async function clearSettled(quests: Quest[], open: OpenView) {
   try { list = await reg.getNotifications() } catch { return }
   if (!list.length) return
   const visible = document.visibilityState === "visible"
-  const byId = new Map(quests.map(q => [q.id, q]))
   for (const n of list) {
-    const tag = n.tag || ""
-    const data = (n.data ?? {}) as { url?: string; kind?: string }
-    if (tag.startsWith("quest-")) {
-      const qid = tag.slice(6)
-      const q = byId.get(qid)
-      const isDelivered = data.kind === "delivered" || (!data.kind && /\bdelivered\b/i.test(n.title))
-      if (isDelivered) {
-        if (!visible) continue
-        const matchesQuest = open.quest === qid
-        const matchesSpace = q
-          ? (!!open.project && q.project === open.project) || (!!open.room && q.room === open.room)
-          : matchesUrlSpace(data.url, open)
-        if (matchesQuest || matchesSpace) n.close()
-      } else {
-        const noLongerWaits = !q || !needs(q)
-        const opened = visible && open.quest === qid
-        if (noLongerWaits || opened) n.close()
-      }
-    } else if (visible && (tag.startsWith("chat-") || tag.startsWith("call-"))) {
-      const target = tag.slice(5)
-      if (open.chat && open.chat === target) n.close()
-    }
+    if (shouldCloseNotification(n, { needs: needsList, quests, open, visible })) n.close()
   }
 }
 
@@ -422,7 +512,8 @@ export function useNotify({ live, route, page, view, project, room, asks }: {
   room?: Room
   asks: number
 }) {
-  const push = useSyncExternalStore(subscribe, snapshot)
+  const push = useSyncExternalStore(subscribe, snapshot, snapshot)
+  const openNeedList = useOpenNeeds(live)
   const signedIn = live.seen && !!live.me && live.state === "open"
   const owner = live.me?.role !== "guest"
 
@@ -468,27 +559,29 @@ export function useNotify({ live, route, page, view, project, room, asks }: {
     } catch {}
   }, [live.seen, live.state, asks])
 
-  // 4. Close settled notifications when visible or when quests/open page change.
-  const open: OpenView = page === "chat" && view !== "menu"
-    ? {
-      project: !room ? project?.id : undefined,
-      room: room?.id,
-      quest: (route.view === "board" || route.view === "quest") && route.quest ? route.quest : undefined,
-      chat: view === "chat" || (typeof innerWidth === "number" && innerWidth >= 1180) ? (room?.id ?? project?.id) : undefined,
-    }
-    : {}
-  const latest = useRef({ quests: live.quest, open, active: signedIn })
-  latest.current = { quests: live.quest, open, active: signedIn }
+  // 4. Close settled notifications when visible or when live documents/open page change.
+  const open: OpenView = page === "servers"
+    ? { servers: true }
+    : page === "chat" && view !== "menu"
+      ? {
+        project: !room ? project?.id : undefined,
+        room: room?.id,
+        quest: (route.view === "board" || route.view === "quest") && route.quest ? route.quest : undefined,
+        chat: view === "chat" || (typeof innerWidth === "number" && innerWidth >= 1180) ? (room?.id ?? project?.id) : undefined,
+      }
+      : {}
+  const latest = useRef({ needs: openNeedList, quests: live.quest, open, active: signedIn })
+  latest.current = { needs: openNeedList, quests: live.quest, open, active: signedIn }
 
   useEffect(() => {
     if (!signedIn) return
-    void clearSettled(live.quest, open)
-  }, [signedIn, live.quest, open.project, open.room, open.quest, open.chat])
+    void clearSettled(openNeedList, live.quest, open)
+  }, [signedIn, openNeedList, live.quest, open.project, open.room, open.quest, open.chat, open.servers])
 
   useEffect(() => {
     const onShow = () => {
       if (document.visibilityState !== "visible" || !latest.current.active) return
-      void clearSettled(latest.current.quests, latest.current.open)
+      void clearSettled(latest.current.needs, latest.current.quests, latest.current.open)
     }
     document.addEventListener("visibilitychange", onShow)
     addEventListener("focus", onShow)
@@ -499,17 +592,30 @@ export function useNotify({ live, route, page, view, project, room, asks }: {
   }, [])
 }
 
-/** Settings section for Web Push on this device (owner and guests). */
-export function Notifications() {
-  const live = useLive()
-  const s = useSyncExternalStore(subscribe, snapshot)
-  const owner = live.me?.role !== "guest"
-  const iosNeedsInstall = isIOS() && !isStandalone()
+export type NotificationsViewProps = {
+  owner: boolean
+  state: PushState
+  tz: string
+  iosNeedsInstall: boolean
+  onToggle: (want: boolean) => void
+  onPrefs: (patch: Partial<PushPrefs>) => void
+  onTest: () => void
+}
+
+/** Pure settings section for Web Push on this device so checks can render owner and guest directly. */
+export function NotificationsView({
+  owner,
+  state: s,
+  tz,
+  iosNeedsInstall,
+  onToggle,
+  onPrefs,
+  onTest,
+}: NotificationsViewProps) {
   const cantPush = !iosNeedsInstall && s.permission === "unsupported"
   const blocked = !iosNeedsInstall && !cantPush && s.permission === "denied"
-  const tz = timeZone()
 
-  return <section>
+  return <section className="notify-section">
     <h2>Notifications on this device</h2>
     {iosNeedsInstall ? (
       <p className="dim">On iPhone and iPad, add Ichor to the home screen first to get notifications.</p>
@@ -524,48 +630,72 @@ export function Notifications() {
           role="switch"
           checked={s.on}
           disabled={s.busy}
-          onChange={e => void toggle(e.target.checked, owner)}
+          onChange={e => onToggle(e.target.checked)}
         />
         Notify this device when Ichor is closed
       </label>
       {s.error && <p className="why" role="alert">{s.error}</p>}
       {s.on && <>
-        <fieldset className="stack">
-          <legend>Tell me when</legend>
-          <label className="check">
-            <input type="checkbox" checked={s.prefs.waits} onChange={e => void updatePrefs({ waits: e.target.checked })} />
-            {owner ? "A quest waits for your Go or approval" : "A quest waits for the owner"}
+        {owner ? <>
+          <label className="switch">
+            <input
+              type="checkbox"
+              role="switch"
+              checked={s.prefs.needs}
+              onChange={e => onPrefs({ needs: e.target.checked })}
+            />
+            When something needs me
           </label>
-          <label className="check">
-            <input type="checkbox" checked={s.prefs.stuck} onChange={e => void updatePrefs({ stuck: e.target.checked })} />
-            A quest is stuck
+          <label className="switch">
+            <input
+              type="checkbox"
+              role="switch"
+              checked={s.prefs.live}
+              onChange={e => onPrefs({ live: e.target.checked })}
+            />
+            When something is live
           </label>
-          <label className="check">
-            <input type="checkbox" checked={s.prefs.delivered} onChange={e => void updatePrefs({ delivered: e.target.checked })} />
-            A quest is delivered
+        </> : (
+          <label className="switch">
+            <input
+              type="checkbox"
+              role="switch"
+              checked={s.prefs.called}
+              onChange={e => onPrefs({ called: e.target.checked })}
+            />
+            When somebody calls me by name
           </label>
-          <label className="check">
-            <input type="checkbox" checked={s.prefs.asks} onChange={e => void updatePrefs({ asks: e.target.checked })} />
-            The God asks something
-          </label>
-          <label className="check">
-            <input type="checkbox" checked={s.prefs.called} onChange={e => void updatePrefs({ called: e.target.checked })} />
-            Somebody calls me by name in a room
-          </label>
-        </fieldset>
+        )}
         <label className="switch">
-          <input type="checkbox" role="switch" checked={s.prefs.quiet} onChange={e => void updatePrefs({ quiet: e.target.checked })} />
+          <input
+            type="checkbox"
+            role="switch"
+            checked={s.prefs.quiet}
+            onChange={e => onPrefs({ quiet: e.target.checked })}
+          />
           Quiet hours
         </label>
-        {s.prefs.quiet && <>
-          <div className="two">
-            <label>From<input type="time" value={s.prefs.from} onChange={e => { if (HHMM.test(e.target.value)) void updatePrefs({ from: e.target.value }) }} /></label>
-            <label>To<input type="time" value={s.prefs.to} onChange={e => { if (HHMM.test(e.target.value)) void updatePrefs({ to: e.target.value }) }} /></label>
-          </div>
-          <p><small>Quiet hours follow the clock of this device ({tz}).</small></p>
-        </>}
+        {s.prefs.quiet && <div className="two">
+          <label>
+            From
+            <input
+              type="time"
+              value={s.prefs.from}
+              onChange={e => { if (HHMM.test(e.target.value)) onPrefs({ from: e.target.value }) }}
+            />
+          </label>
+          <label>
+            To
+            <input
+              type="time"
+              value={s.prefs.to}
+              onChange={e => { if (HHMM.test(e.target.value)) onPrefs({ to: e.target.value }) }}
+            />
+          </label>
+        </div>}
+        <p className="dim"><small>What comes at night arrives as one message in the morning{s.prefs.quiet ? ` (${tz})` : ""}.</small></p>
         <div className="orders">
-          <button type="button" disabled={s.busy || s.testing} onClick={() => void sendTest()}>
+          <button type="button" disabled={s.busy || s.testing} onClick={onTest}>
             {s.testing ? "Sending..." : "Send a test"}
           </button>
           {s.testMsg && <small role="status" className={s.testWrong ? "why" : undefined}>{s.testMsg}</small>}
@@ -573,4 +703,21 @@ export function Notifications() {
       </>}
     </>}
   </section>
+}
+
+/** Settings section for Web Push on this device (owner and guests). */
+export function Notifications() {
+  const live = useLive()
+  const s = useSyncExternalStore(subscribe, snapshot, snapshot)
+  const owner = live.me?.role !== "guest"
+
+  return <NotificationsView
+    owner={owner}
+    state={s}
+    tz={timeZone()}
+    iosNeedsInstall={isIOS() && !isStandalone()}
+    onToggle={want => void toggle(want, owner)}
+    onPrefs={patch => void updatePrefs(patch, owner)}
+    onTest={() => void sendTest()}
+  />
 }
