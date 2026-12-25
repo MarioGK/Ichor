@@ -5,8 +5,7 @@
  * /proc/<pid>/statm), and bounded IPC output. Never throws for a bad file.
  */
 import { existsSync, readFileSync, statSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { dirname, join, posix } from "node:path"
+import { dirname, join, parse, posix, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { kindOf, type Kind, type Readable } from "./kinds.ts"
 import { inspect as inspectZip, unpack as unpackZip } from "./zip.ts"
@@ -19,7 +18,7 @@ export type ReadableOptions = {
 const MAX_CONCURRENT = 2
 const DEFAULT_TIMEOUT_MS = 20_000
 const DEFAULT_MAX_RSS_BYTES = 500 * 1024 * 1024
-const MEM_POLL_MS = 100
+const MEM_POLL_MS = 25
 const MAX_STDOUT_BYTES = 4 * 1024 * 1024
 const MAX_STDERR_BYTES = 64 * 1024
 
@@ -168,18 +167,23 @@ export async function readable(
 ): Promise<Readable> {
   const timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS
   const maxRssBytes = opts?.maxRssBytes ?? DEFAULT_MAX_RSS_BYTES
+  const absFile = resolve(file)
+  const workerCwd = parse(import.meta.filename).root || dirname(import.meta.dir)
 
   await acquireSlot()
   try {
     let proc: ReturnType<typeof Bun.spawn>
     try {
-      proc = Bun.spawn([process.execPath, "--no-install", import.meta.filename, "--worker"], {
-        cwd: tmpdir(),
-        stdin: "pipe",
-        stdout: "pipe",
-        stderr: "pipe",
-        env: buildChildEnv(),
-      })
+      proc = Bun.spawn(
+        [process.execPath, "--no-install", "--no-env-file", import.meta.filename, "--worker"],
+        {
+          cwd: workerCwd,
+          stdin: new TextEncoder().encode(JSON.stringify({ file: absFile, kind, name })),
+          stdout: "pipe",
+          stderr: "pipe",
+          env: buildChildEnv(),
+        },
+      )
     } catch {
       return fallback(kind, "Could not start the file reader process.")
     }
@@ -203,11 +207,6 @@ export async function readable(
     }, MEM_POLL_MS)
 
     try {
-      if (proc.stdin && typeof proc.stdin !== "number") {
-        proc.stdin.write(JSON.stringify({ file, kind, name }))
-        proc.stdin.end()
-      }
-
       const stdoutStream = proc.stdout && typeof proc.stdout !== "number" ? proc.stdout : null
       const stderrStream = proc.stderr && typeof proc.stderr !== "number" ? proc.stderr : null
 
