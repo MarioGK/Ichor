@@ -329,7 +329,7 @@ export type Proof = {
 export type FailCause = "fault" | "merge" | "limit" | "server" | "answer"
 export type WaitCause = "room" | "quest" | "owner" | "limit" | "git"
 export type StuckCause = "plans" | "rounds" | "merge" | "send" | "live" | "answer" | "error"
-export type StepKind = "branch" | "start" | "join" | "test" | "send"
+export type StepKind = "branch" | "start" | "join" | "test" | "send" | "cut"
 export type MergeFrom = "task" | "quest" | "other" | "clean"
 export type Happened = {
   at: number
@@ -407,6 +407,10 @@ export type Quest = {
   id: string
   n: number
   project: string
+  /** Its hour: at most 60 minutes from posting to live. */
+  clock?: import("./clock.ts").Clock
+  /** What did not fit into the hour, and the quest that does it next. */
+  rest?: { quest: number; what: string[] }
   /** Optional campaign grouping this quest into a vein on the Blood Atlas. */
   campaign?: { id: string; name: string; order: number }
   title: string
