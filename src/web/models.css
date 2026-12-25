@@ -604,8 +604,10 @@ body[data-mp-open="1"] .panel {
 @media (max-width: 640px) {
   .ms-sets-grid { grid-template-columns: 1fr }
   .ms-chip { padding: 2px 4px 2px 12px }
-  .ms-chip-btn { width: 40px; height: 44px }
   .ms-routing textarea { font-size: 16px }
+}
+@media (max-width: 759px), (pointer: coarse) {
+  .ms-chip-btn { width: 44px; height: 44px; min-height: 44px }
 }
 
 /* --- Model selector places: chat head, room head, quest page, and limit choice --- */
