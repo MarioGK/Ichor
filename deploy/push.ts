@@ -3,6 +3,7 @@
 import { createDecipheriv, createHash, createHmac } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { Database } from "bun:sqlite"
+import { freePort } from "./side.ts"
 
 const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what) }
 
@@ -599,7 +600,7 @@ try {
     },
   })
 
-  const port = 20_000 + Math.floor(Math.random() * 20_000)
+  const port = freePort()
   const url = `http://127.0.0.1:${port}`
   const spawnApp = () => Bun.spawn([process.execPath, "src/main.ts"], {
     cwd: `${import.meta.dir}/..`, stdout: "ignore", stderr: "inherit",
