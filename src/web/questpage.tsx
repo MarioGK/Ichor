@@ -6,7 +6,7 @@ import { order, useLeader, useLive, useProjectArchived, useTasks } from "./live.
 import { Markdown } from "./markdown.tsx"
 import { LeftOver, Shots, TaskCheck, taskModel, Wants } from "./promises.tsx"
 import { JudgeRounds, Orders, Party, Since, StateBand, Thread, Way } from "./quest.tsx"
-import { clock, day, Face, go, Icon, isShortCheck, mark, needs, span, words } from "./ui.tsx"
+import { clock, day, Face, folderHref, go, Icon, isShortCheck, mark, needs, span, words } from "./ui.tsx"
 import { formatModel, RoleIcon, roleNames, taskStateWord } from "./way.tsx"
 
 type TimelineItem = {
@@ -239,6 +239,7 @@ export function QuestPage({ project, room, questId, backTo, backLabel, backShort
               </div>
             </div>
             {delivered && q.built && <div className="qp-built"><span className="qp-kicker">What was built</span><Markdown text={q.built} /></div>}
+            {delivered && q.planFile && <div className="qp-plan-link-row"><a className="button quiet qp-plan-link" href={folderHref(q.planFile)}><Icon name="folder" size={15} />Plan in the folder</a></div>}
             {q.why && <div className="why qp-why"><Markdown text={q.why} /></div>}
             {!locked && <Wants q={q} />}
             {!locked && <Orders q={q} full tell={tell} />}

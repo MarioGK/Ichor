@@ -60,7 +60,7 @@ export type ChangeOp =
 
 export type SaveResult =
   | { ok: true; id: string; pushed: boolean; commit?: string; queued?: boolean; offline?: string }
-  | { ok: false; error: string; secret?: boolean }
+  | { ok: false; error: string; secret?: boolean; conflict?: boolean; latest?: ReadResult }
 
 export type FileKind = "instructions" | "plan" | "skill" | "skill-file"
 
@@ -69,12 +69,19 @@ export type HomeFile = {
   size: number
   kind: FileKind
   pending?: boolean
+  at?: number
+  who?: string
+  why?: string
+  name?: string
+  description?: string
 }
 
 export type ReadResult = {
   path: string
   text: string
   version?: string
+  prevText?: string
+  removed?: boolean
   offline?: string
 }
 
@@ -103,6 +110,8 @@ export type HomeStatus = {
   state: "off" | "ok" | "offline"
   url?: string
   branch?: string
+  head?: string
+  rev?: number
   offline?: string
   pending: number
   failed: FailedSave[]
@@ -336,7 +345,7 @@ const backoffMs = (tries: number) => Math.min(homeTiming.backoffMaxMs, homeTimin
 
 // --- In-memory cache of the synced remote repository ---
 
-type CachedFile = { path: string; text: string; size: number; sha: string }
+type CachedFile = { path: string; text: string; size: number; sha: string; at?: number; who?: string; why?: string }
 type Cache = {
   url: string
   branch: string
@@ -356,6 +365,15 @@ let syncWanted = false
 let syncFails = 0
 let stepChain: Promise<unknown> = Promise.resolve()
 let stepping = false
+let homeRev = 0
+const homeListeners = new Set<() => void>()
+
+/** Subscribe to folder state changes (syncs, saves, offline state, take-backs). */
+export const listenHome = (f: () => void) => (homeListeners.add(f), () => void homeListeners.delete(f))
+function notifyHome() {
+  homeRev++
+  for (const f of homeListeners) try { f() } catch {}
+}
 
 /** Resets in-memory cache when Settings.home changes and asks for a sync on the next tick. */
 export function onAddressChange() {
@@ -367,6 +385,7 @@ export function onAddressChange() {
     nextSyncAt = 0
     syncFails = 0
     syncWanted = !!url
+    notifyHome()
   }
 }
 
@@ -383,6 +402,7 @@ function resetIfUrlChanged(): string {
     nextSyncAt = 0
     syncFails = 0
     syncWanted = !!url
+    notifyHome()
   }
   return url
 }
@@ -439,33 +459,45 @@ function validateOps(ops: ChangeOp[]): string | undefined {
 
 // --- Overlay: cached remote files + queued pending saves ---
 
-function applyOpMemory(files: Map<string, { text: string; pending: boolean }>, op: ChangeOp) {
+type OverlayEntry = { text: string; pending: boolean; version?: string; at?: number; who?: string; why?: string }
+
+function applyOpMemory(files: Map<string, OverlayEntry>, op: ChangeOp, meta: { at: number; who: string; why: string }) {
   const cur = files.get(op.path)?.text
   if (op.op === "write") {
-    files.set(op.path, { text: op.text, pending: true })
+    files.set(op.path, { text: op.text, pending: true, ...meta })
   } else if (op.op === "append") {
     const start = cur ?? ""
     const sep = start.length > 0 && !start.endsWith("\n") && !op.text.startsWith("\n") ? "\n" : ""
-    files.set(op.path, { text: start + sep + op.text, pending: true })
+    files.set(op.path, { text: start + sep + op.text, pending: true, ...meta })
   } else if (op.op === "replace") {
     if (cur !== undefined) {
       const idx = cur.indexOf(op.old)
-      if (idx >= 0) files.set(op.path, { text: cur.slice(0, idx) + op.text + cur.slice(idx + op.old.length), pending: true })
+      if (idx >= 0) files.set(op.path, { text: cur.slice(0, idx) + op.text + cur.slice(idx + op.old.length), pending: true, ...meta })
     }
   } else if (op.op === "remove") {
     files.delete(op.path)
   }
 }
 
-function overlaidFiles(url: string): Map<string, { text: string; pending: boolean; version?: string }> {
-  const out = new Map<string, { text: string; pending: boolean; version?: string }>()
+function overlaidFiles(url: string): Map<string, OverlayEntry> {
+  const out = new Map<string, OverlayEntry>()
   if (cache && cache.url === url) {
-    for (const [p, f] of cache.files) out.set(p, { text: f.text, pending: false, version: cache.head || undefined })
+    for (const [p, f] of cache.files) {
+      out.set(p, {
+        text: f.text,
+        pending: false,
+        version: cache.head || undefined,
+        ...(f.at !== undefined && { at: f.at }),
+        ...(f.who && { who: f.who }),
+        ...(f.why && { why: f.why }),
+      })
+    }
   }
   for (const row of qLiveForUrl.all(url)) {
     try {
       const ops = JSON.parse(row.ops) as ChangeOp[]
-      for (const op of ops) applyOpMemory(out, op)
+      const meta = { at: row.at, who: row.who, why: row.why }
+      for (const op of ops) applyOpMemory(out, op, meta)
     } catch {}
   }
   return out
@@ -506,6 +538,7 @@ while IFS= read -r -d '' line; do
   b64=$(git cat-file blob "$sha" | base64 | tr -d '\\r\\n')
   printf '@blob\\t%s\\t%s\\t%s\\t%s\\n' "$sha" "$size" "$path" "$b64"
 done < <(git ls-tree -r -l -z "origin/$BRANCH")
+git -c core.quotepath=false log -n 500 --format='@meta%x09%at%x09%an%x09%s' --name-only "origin/$BRANCH" 2>/dev/null | awk '/^@meta\t/{print; next} NF{print "@mpath\t" $0}' || true
 `
 
 async function syncNow(url: string): Promise<Cache | undefined> {
@@ -516,19 +549,37 @@ async function syncNow(url: string): Promise<Cache | undefined> {
     syncFails++
     nextSyncAt = Date.now() + backoffMs(syncFails)
     syncWanted = false
+    notifyHome()
     return cache
   }
   const hadInstructions = /^@had_inst 1$/m.test(r.out)
   const files = new Map<string, CachedFile>()
+  const metaMap = new Map<string, { at: number; who: string; why: string }>()
+  let curMeta: { at: number; who: string; why: string } | undefined
   let totalBytes = 0
   for (const line of r.out.split("\n")) {
-    if (!line.startsWith("@blob\t")) continue
-    const [, sha = "", sizeStr = "0", path = "", b64 = ""] = line.split("\t")
-    if (!validReadPath(path)) continue
-    const buf = Buffer.from(b64, "base64")
-    if (buf.length > MAX_FILE_BYTES || totalBytes + buf.length > MAX_TOTAL_CACHE_BYTES) continue
-    totalBytes += buf.length
-    files.set(path, { path, text: buf.toString("utf8"), size: Number(sizeStr) || buf.length, sha })
+    if (line.startsWith("@blob\t")) {
+      const [, sha = "", sizeStr = "0", path = "", b64 = ""] = line.split("\t")
+      if (!validReadPath(path)) continue
+      const buf = Buffer.from(b64, "base64")
+      if (buf.length > MAX_FILE_BYTES || totalBytes + buf.length > MAX_TOTAL_CACHE_BYTES) continue
+      totalBytes += buf.length
+      files.set(path, { path, text: buf.toString("utf8"), size: Number(sizeStr) || buf.length, sha })
+    } else if (line.startsWith("@meta\t")) {
+      const [, atSec = "0", who = "", why = ""] = line.split("\t")
+      curMeta = { at: Number(atSec) * 1000, who, why }
+    } else if (line.startsWith("@mpath\t") && curMeta) {
+      const path = line.slice("@mpath\t".length)
+      if (!metaMap.has(path)) metaMap.set(path, curMeta)
+    }
+  }
+  for (const [path, f] of files) {
+    const m = metaMap.get(path)
+    if (m) {
+      f.at = m.at
+      f.who = m.who
+      f.why = m.why
+    }
   }
   cache = {
     url,
@@ -563,6 +614,7 @@ async function syncNow(url: string): Promise<Cache | undefined> {
       }
     }
   }
+  notifyHome()
   return cache
 }
 
@@ -711,19 +763,26 @@ fi
 
 class PermanentError extends Error {}
 
-async function flushOne(url: string, row: PendingRow): Promise<{ pushed: boolean; commit?: string; offline?: string; permanent?: string }> {
+async function flushOne(
+  url: string,
+  row: PendingRow,
+  strict = false,
+): Promise<{ pushed: boolean; commit?: string; offline?: string; permanent?: string; conflict?: { error: string; latest: ReadResult } }> {
   let ops: ChangeOp[]
   try { ops = JSON.parse(row.ops) as ChangeOp[] } catch {
     qMarkDead.run("Corrupted pending save.", url, row.id)
+    notifyHome()
     return { pushed: false, permanent: "Corrupted pending save." }
   }
   if (hasSecretInSave(ops, row.why, row.who)) {
     qDelete.run(url, row.id)
+    notifyHome()
     return { pushed: false, permanent: SECRET_REFUSAL }
   }
   const opErr = validateOps(ops)
   if (opErr) {
     qMarkDead.run(opErr, url, row.id)
+    notifyHome()
     return { pushed: false, permanent: opErr }
   }
 
@@ -736,11 +795,12 @@ async function flushOne(url: string, row: PendingRow): Promise<{ pushed: boolean
     const inspectInput = [...uniqueBases.entries()].map(([p, b]) => `${p}|${b}`).join("\n") + "\n"
     const ins = await homeGit(url, INSPECT_SCRIPT, { SAVE_ID: row.id }, { fetch: true, input: inspectInput, ms: 120_000 })
     if (!ins.ready || ins.offline) {
-      const reason = ins.offline ?? (ins.err || "Could not reach the repository.")
+      const reason = ins.offline ?? (ins.err || "Could not reach the folder.")
       const tries = row.tries + 1
       qBump.run(tries, Date.now() + backoffMs(tries), reason, url, row.id)
       lastOffline = reason
       if (cache && cache.url === url) cache = { ...cache, offline: reason }
+      notifyHome()
       return { pushed: false, offline: reason }
     }
     const already = /^@already ([0-9a-f]{40,64})$/m.exec(ins.out)?.[1]
@@ -765,6 +825,26 @@ async function flushOne(url: string, row: PendingRow): Promise<{ pushed: boolean
         baseMap.set(p, Buffer.from(b64, "base64").toString("utf8"))
       } else if (line.startsWith("@base_none\t")) {
         baseMap.set(line.slice("@base_none\t".length), null)
+      }
+    }
+
+    // In interactive strict mode (UI editor), report a conflict instead of silently merging when someone else changed the file.
+    if (strict) {
+      for (const op of ops) {
+        if (op.base === undefined) continue
+        const cur = theirsMap.get(op.path) ?? null
+        const baseText = op.base === "" ? null : (baseMap.get(op.path) ?? null)
+        if (op.base !== ins.head && cur !== baseText) {
+          qDelete.run(url, row.id)
+          await syncNow(url)
+          return {
+            pushed: false,
+            conflict: {
+              error: "Somebody else changed this file while you were editing it.",
+              latest: { path: op.path, text: cur ?? "", version: ins.head || undefined },
+            },
+          }
+        }
       }
     }
 
@@ -841,11 +921,13 @@ async function flushOne(url: string, row: PendingRow): Promise<{ pushed: boolean
       if (e instanceof PermanentError) {
         if (e.message === SECRET_REFUSAL) qDelete.run(url, row.id)
         else qMarkDead.run(e.message, url, row.id)
+        notifyHome()
         return { pushed: false, permanent: e.message }
       }
       const reason = e instanceof Error ? e.message : String(e)
       const tries = row.tries + 1
       qBump.run(tries, Date.now() + backoffMs(tries), reason, url, row.id)
+      notifyHome()
       return { pushed: false, offline: reason }
     }
 
@@ -873,17 +955,19 @@ async function flushOne(url: string, row: PendingRow): Promise<{ pushed: boolean
     )
 
     if (!res.ready || res.offline) {
-      const reason = res.offline ?? (res.err || "Could not reach the repository.")
+      const reason = res.offline ?? (res.err || "Could not reach the folder.")
       const tries = row.tries + 1
       qBump.run(tries, Date.now() + backoffMs(tries), reason, url, row.id)
       lastOffline = reason
       if (cache && cache.url === url) cache = { ...cache, offline: reason }
+      notifyHome()
       return { pushed: false, offline: reason }
     }
     const sym = /^@symlink (.+)$/m.exec(res.out)?.[1]
     if (sym) {
       const err = `Refused: ${sym} is a symlink.`
       qMarkDead.run(err, url, row.id)
+      notifyHome()
       return { pushed: false, permanent: err }
     }
     const pushed = /^@(?:pushed|already|noop) ([0-9a-f]{40,64})?$/m.exec(res.out)
@@ -914,9 +998,9 @@ function serialized<T>(fn: () => Promise<T>): Promise<T> {
   return next
 }
 
-async function drainReady(url: string) {
+async function drainReady(url: string, force = false) {
   for (;;) {
-    const row = qReadyForUrl.get(url, Date.now())
+    const row = force ? qLiveForUrl.all(url)[0] : qReadyForUrl.get(url, Date.now())
     if (!row) return
     const res = await flushOne(url, row)
     // On permanent failure, continue immediately so one bad save never blocks later saves.
@@ -958,6 +1042,7 @@ export function queueSave(
   })
 
   qInsert.run(id, url, JSON.stringify(prepared), sanitizeWhy(why), sanitizeWho(who), Date.now())
+  notifyHome()
   return { ok: true, id }
 }
 
@@ -966,7 +1051,13 @@ export function queueSave(
  * When offline, stays queued in home.db and is immediately readable via the cache overlay.
  * Refuses anything matching looksSecret without storing or logging it.
  */
-export async function save(ops: ChangeOp[], why: string, who: string, id = newId()): Promise<SaveResult> {
+export async function save(
+  ops: ChangeOp[],
+  why: string,
+  who: string,
+  id = newId(),
+  opts?: { strict?: boolean },
+): Promise<SaveResult> {
   const queued = queueSave(ops, why, who, id)
   if (!queued.ok) return queued
   const url = address()
@@ -977,8 +1068,10 @@ export async function save(ops: ChangeOp[], why: string, who: string, id = newId
     for (;;) {
       const row = qReadyForUrl.get(url, Date.now())
       if (!row) break
-      const res = await flushOne(url, row)
-      if (row.id === queued.id) {
+      const isMine = row.id === queued.id
+      const res = await flushOne(url, row, isMine && !!opts?.strict)
+      if (isMine) {
+        if (res.conflict) return { ok: false, conflict: true, error: res.conflict.error, latest: res.conflict.latest }
         if (res.permanent) return { ok: false, error: res.permanent, ...(res.permanent === SECRET_REFUSAL && { secret: true }) }
         if (res.pushed) return { ok: true, id: queued.id, pushed: true, commit: res.commit }
         return { ok: true, id: queued.id, pushed: false, queued: true, offline: res.offline }
@@ -1008,37 +1101,83 @@ export async function list(): Promise<HomeFile[]> {
   await ensureLoaded(url)
   const files = overlaidFiles(url)
   return [...files.entries()]
-    .map(([path, f]): HomeFile => ({ path, size: Buffer.byteLength(f.text, "utf8"), kind: fileKind(path), ...(f.pending && { pending: true }) }))
+    .map(([path, f]): HomeFile => {
+      const kind = fileKind(path)
+      const skill = kind === "skill" ? parseSkill(path, f.text) : undefined
+      return {
+        path,
+        size: Buffer.byteLength(f.text, "utf8"),
+        kind,
+        ...(f.pending && { pending: true }),
+        ...(f.at !== undefined && { at: f.at }),
+        ...(f.who && { who: f.who }),
+        ...(f.why && { why: f.why }),
+        ...(skill?.ok && { name: skill.name, description: skill.description }),
+      }
+    })
     .sort((a, b) => a.path.localeCompare(b.path))
     .slice(0, MAX_LIST_FILES)
 }
 
 const READ_VERSION_SCRIPT = `if [ "$EMPTY" = "1" ]; then exit 0; fi
+if ! git rev-parse -q --verify "$VER^{commit}" >/dev/null 2>&1; then exit 0; fi
 entry=$(git ls-tree "$VER" -- "$FPATH" 2>/dev/null | head -n 1 || true)
-[ -n "$entry" ] || exit 0
-meta="\${entry%%$'\\t'*}"
-set -- $meta
-mode="$1"; type="$2"; sha="$3"
-[ "$type" = "blob" ] || exit 0
-[ "$mode" = "100644" ] || [ "$mode" = "100755" ] || exit 0
-size=$(git cat-file -s "$sha" 2>/dev/null || echo 999999999)
-[ "$size" -le ${MAX_FILE_BYTES} ] || { echo "@toobig"; exit 0; }
-b64=$(git cat-file blob "$sha" | base64 | tr -d '\\r\\n')
-printf '@file %s\\n' "$b64"
+if [ -n "$entry" ]; then
+  meta="\${entry%%$'\\t'*}"
+  set -- $meta
+  mode="$1"; type="$2"; sha="$3"
+  [ "$type" = "blob" ] || exit 0
+  [ "$mode" = "100644" ] || [ "$mode" = "100755" ] || exit 0
+  size=$(git cat-file -s "$sha" 2>/dev/null || echo 999999999)
+  [ "$size" -le ${MAX_FILE_BYTES} ] || { echo "@toobig"; exit 0; }
+  b64=$(git cat-file blob "$sha" | base64 | tr -d '\\r\\n')
+  printf '@file %s\\n' "$b64"
+else
+  [ "$WITH_PREV" = "1" ] || exit 0
+  echo "@removed"
+fi
+if [ "$WITH_PREV" = "1" ]; then
+  pentry=$(git ls-tree "$VER^" -- "$FPATH" 2>/dev/null | head -n 1 || true)
+  if [ -n "$pentry" ]; then
+    pmeta="\${pentry%%$'\\t'*}"
+    set -- $pmeta
+    pmode="$1"; ptype="$2"; psha="$3"
+    if [ "$ptype" = "blob" ] && { [ "$pmode" = "100644" ] || [ "$pmode" = "100755" ]; }; then
+      psize=$(git cat-file -s "$psha" 2>/dev/null || echo 999999999)
+      if [ "$psize" -le ${MAX_FILE_BYTES} ]; then
+        pb64=$(git cat-file blob "$psha" | base64 | tr -d '\\r\\n')
+        printf '@prev %s\\n' "$pb64"
+      fi
+    fi
+  else
+    printf '@prev \\n'
+  fi
+fi
 `
 
 /** Reads a file from the folder. Without `version`, returns the cached state with pending saves overlaid (works offline). */
-export async function read(path: string, version?: string): Promise<ReadResult | undefined> {
+export async function read(path: string, version?: string, opts?: { withPrev?: boolean }): Promise<ReadResult | undefined> {
   const url = resetIfUrlChanged()
   if (!url || !validReadPath(path)) return undefined
   if (version !== undefined) {
     if (!HEX_SHA.test(version)) return undefined
-    const r = await homeGit(url, READ_VERSION_SCRIPT, { VER: version, FPATH: path }, { fetch: false, ms: 60_000 })
+    const r = await homeGit(url, READ_VERSION_SCRIPT, { VER: version, FPATH: path, WITH_PREV: opts?.withPrev ? "1" : "0" }, { fetch: false, ms: 60_000 })
     if (!r.ready) return undefined
     if (/^@toobig$/m.test(r.out)) return undefined
+    const removed = /^@removed$/m.test(r.out)
     const m = /^@file (.*)$/m.exec(r.out)
-    if (!m) return undefined
-    return { path, text: Buffer.from(m[1]!.trim(), "base64").toString("utf8"), version, ...(r.offline && { offline: r.offline }) }
+    if (!m && !removed) return undefined
+    const text = m ? Buffer.from(m[1]!.trim(), "base64").toString("utf8") : ""
+    const pm = /^@prev (.*)$/m.exec(r.out)
+    const prevText = pm ? Buffer.from(pm[1]!.trim(), "base64").toString("utf8") : undefined
+    return {
+      path,
+      text,
+      version,
+      ...(prevText !== undefined && { prevText }),
+      ...(removed && { removed: true }),
+      ...(r.offline && { offline: r.offline }),
+    }
   }
   await ensureLoaded(url)
   const f = overlaidFiles(url).get(path)
@@ -1123,7 +1262,7 @@ fi
 export async function takeBack(version: string, who = "the owner"): Promise<{ ok: true; commit: string } | { ok: false; error: string }> {
   const url = resetIfUrlChanged()
   if (!url) return { ok: false, error: "The God's folder is turned off." }
-  if (typeof version !== "string" || !HEX_SHA.test(version)) return { ok: false, error: "Give a valid commit version to take back." }
+  if (typeof version !== "string" || !HEX_SHA.test(version)) return { ok: false, error: "Give a valid version to take back." }
 
   return serialized(async () => {
     await drainReady(url)
@@ -1146,7 +1285,7 @@ export async function takeBack(version: string, who = "the owner"): Promise<{ ok
         { fetch: true, ms: 120_000 },
       )
       if (!r.ready || r.offline) {
-        return { ok: false, error: `Cannot take back while offline: ${r.offline ?? (r.err || "remote unreachable")}` }
+        return { ok: false, error: `Cannot take back while offline: ${r.offline ?? (r.err || "GitHub did not answer.")}` }
       }
       if (/^@empty_repo$/m.test(r.out)) return { ok: false, error: "Nothing to take back yet." }
       if (/^@notfound$/m.test(r.out)) return { ok: false, error: "That version was not found in the folder's history." }
@@ -1160,10 +1299,10 @@ export async function takeBack(version: string, who = "the owner"): Promise<{ ok
         return { ok: true, commit: pushed }
       }
       if (/^@retry$/m.test(r.out)) continue
-      const perr = /^@pusherr (.*)$/m.exec(resOut(r))?.[1]?.trim() || r.err || "Could not push the revert."
+      const perr = /^@pusherr (.*)$/m.exec(resOut(r))?.[1]?.trim() || r.err || "Could not send the take-back right now."
       return { ok: false, error: perr }
     }
-    return { ok: false, error: "Could not push the revert because the folder kept changing. Try again." }
+    return { ok: false, error: "Could not take back right now because the folder kept changing. Try again." }
   })
 }
 const resOut = (r: { out: string }) => r.out
@@ -1206,6 +1345,8 @@ export function status(): HomeStatus {
     state: offline ? "offline" : "ok",
     url,
     branch: cache?.url === url ? cache.branch : undefined,
+    ...(cache?.url === url && cache.head && { head: cache.head }),
+    rev: homeRev,
     ...(offline && { offline }),
     pending,
     failed,
@@ -1213,13 +1354,13 @@ export function status(): HomeStatus {
   }
 }
 
-/** Triggers an immediate sync and flushes any ready pending saves. */
+/** Triggers an immediate sync and flushes any waiting pending saves immediately. */
 export async function refresh(): Promise<HomeStatus> {
   const url = resetIfUrlChanged()
   if (!url) return status()
   await serialized(async () => {
     await syncNow(url)
-    await drainReady(url)
+    await drainReady(url, true)
   })
   return status()
 }
