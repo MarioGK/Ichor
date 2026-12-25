@@ -69,7 +69,7 @@ const maxOpt = (a: number | undefined, b: number | undefined): number | undefine
   a === undefined ? b : b === undefined ? a : Math.max(a, b)
 
 /**
- * The unread mark of `me` for `chatKey` ("w:<projectId>" or "r:<roomId>").
+ * The unread mark of `me` for `chatKey` ("w:<projectId>").
  * For the owner, this is the highest mark across all user documents with role "owner"
  * (because the key link and TerraScale sign-in are two ids of the same person).
  * For a guest, only their own user document counts.

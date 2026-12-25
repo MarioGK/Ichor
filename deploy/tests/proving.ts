@@ -174,7 +174,7 @@ const bunExe = process.execPath
   need(media, "media document is readable")
   eq(media.doc.by, "ichor", "media by ichor")
   eq(media.doc.project, project.id, "media project set")
-  eq(media.doc.room, undefined, "media room unset (owner only)")
+  eq(media.doc.project, project.id, "a picture belongs to its God")
   const storedText = new TextDecoder().decode(media.bytes)
   const storedLines = storedText.split("\n")
   need(storedLines[0]!.startsWith("$ "), `Line 1 starts with $ command: ${storedLines[0]}`)

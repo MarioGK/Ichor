@@ -3,7 +3,7 @@ import { startLive } from "./live-kit.ts"
 import { launchPage } from "./page-kit.ts"
 const word = () => Math.random().toString(36).slice(2, 9)
 const words = (n: number) => Array.from({ length: n }, word).join(" ")
-const quest = Array.from({ length: 64 }, (_, n) => ({ id: `q${n}`, n: n + 1, project: "harbor", room: "r1", title: `Quest ${n}`, words: [], state: "delivered", at: n + 1, round: 0, by: "mem", goal: words(700), report: { short: words(20), text: words(1_500), suggests: [], parts: [] } }))
+const quest = Array.from({ length: 64 }, (_, n) => ({ id: `q${n}`, n: n + 1, project: "harbor", title: `Quest ${n}`, words: [], state: "delivered", at: n + 1, round: 0, by: "mem", goal: words(700), report: { short: words(20), text: words(1_500), suggests: [], parts: [] } }))
 const x = await startLive({ quest }, true)
 if (!x) throw new Error("There is no Python here.")
 
@@ -45,13 +45,13 @@ const gate = Bun.listen<{ out?: Side; up?: (d: Uint8Array) => void; early: Uint8
 const p = await launchPage({ viewport: "phone" })
 const url = `http://127.0.0.1:${gate.port}`, other = x.socket("owner", "")
 let n = 0
-const say = () => { const text = `News number ${++n}`; other.send("say", { id: Date.now().toString(16).padStart(12, "0") + String(n).padStart(12, "0"), room: "r1", text, media: [] }); return text }
+const say = () => { const text = `News number ${++n}`; other.send("say", { id: Date.now().toString(16).padStart(12, "0") + String(n).padStart(12, "0"), project: "harbor", text, media: [] }); return text }
 const sees = async (text: string, from: number, ms = 40_000) => { await p.waitFor(`document.body?.innerText.includes(${JSON.stringify(text)})`, { timeout: ms, interval: 5 }); return performance.now() - from }
 const report = (what: string, ms: number, b?: number) => console.log(`${what}: ${(ms / 1000).toFixed(2)} s${b === undefined ? "" : `, ${(b / 1000).toFixed(0)} kB over the line`}`)
 try {
   await other.until("a start", m => m.hello)
   await p.cdp("Network.setCookie", { name: "ichor", value: "mem", url })
-  await p.goto(`${url}/#r/r1`); await sees("How is the pier?", performance.now(), 15_000)
+  await p.goto(`${url}/#w/harbor/chat`); await sees("How is the pier?", performance.now(), 15_000)
   let t = performance.now(), text = say(); report("a good line, a message of somebody else", await sees(text, t))
 
   Object.assign(line, { rate: 200_000, delay: 150 })
