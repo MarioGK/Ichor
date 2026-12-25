@@ -14,6 +14,7 @@ import { plain } from "../../blocks.ts"
 import type { Need } from "../../needs.ts"
 import { spaceLine } from "../../status.ts"
 import type { Project, Room, Task } from "../../types.ts"
+import { isOwner } from "../../rights.ts"
 import { openAdd } from "../add.tsx"
 import dark from "../brand/wordmark.svg"
 import { feel } from "../effects/feel.ts"
@@ -107,6 +108,9 @@ export type MenuProps = {
   onGo?: (to: string) => void
 }
 
+/** A member sees how much is left, and no accounts. */
+const loadMemberQuota = () => import("../quota-left.tsx")
+
 export function Menu({
   route,
   current,
@@ -122,7 +126,7 @@ export function Menu({
   const now = useHalfMinute(propNow)
   const tone = useArtTone()
   const nav = onGo ?? go
-  const guest = live.me?.role === "guest"
+  const guest = live.me?.role === "guest", owner = isOwner(live.me)
 
   const [addingRoom, setAddingRoom] = useState(false)
 
@@ -264,7 +268,7 @@ export function Menu({
                 )
               })}
             </ul>
-            <button
+            {owner && <button
               type="button"
               className="mn-add"
               onClick={() => {
@@ -274,16 +278,16 @@ export function Menu({
             >
               <ArtIcon name="plus" size={14} tone={tone} />
               <span>Add a workspace</span>
-            </button>
+            </button>}
           </>
         )}
 
         {/* ROOMS (urgent first for owner, work -> recent for guests; held steady while interacted with) */}
-        {(orderedRooms.length > 0 || !guest) && (
+        {(orderedRooms.length > 0 || owner) && (
           <>
             <div className="mn-sec-head">
               <h2>Rooms</h2>
-              {!guest && (
+              {owner && (
                 <button
                   type="button"
                   className="mn-icon-btn"
@@ -389,7 +393,7 @@ export function Menu({
           </button>
         )}
 
-        {!guest && (
+        {owner && (
           <button
             type="button"
             className="mn-foot-btn"
@@ -407,7 +411,7 @@ export function Menu({
           </button>
         )}
 
-        {!guest && <QuotaEntry className="mn-foot-btn" icon={<ArtIcon name="cost" size={17} tone={tone} />} />}
+        {!guest && <QuotaEntry load={owner ? undefined : loadMemberQuota} className="mn-foot-btn" icon={<ArtIcon name="cost" size={17} tone={tone} />} />}
 
         <button
           type="button"

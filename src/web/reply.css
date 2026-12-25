@@ -55,11 +55,13 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .gchat-item[data-flash="true"],
-  .gchat-qfold-hitem[data-flash="true"] {
-    animation: none !important;
-    outline: 2px solid var(--bright);
-    outline-offset: 3px;
+  :root:not([data-motion="anyway"]) {
+    .gchat-item[data-flash="true"],
+    .gchat-qfold-hitem[data-flash="true"] {
+      animation: none !important;
+      outline: 2px solid var(--bright);
+      outline-offset: 3px;
+    }
   }
 }
 

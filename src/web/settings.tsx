@@ -1,23 +1,23 @@
 /** Settings of a workspace, of a room, and of this device and account. */
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent, type FormEvent, type ReactNode } from "react"
-import { hide } from "../secret.ts"
-import type { LogoFile, Project, Room, Routine, Tier } from "../types.ts"
-import { MOMENTS, noteUserGesture, playPreviewSound, prefs, sampleMoment, savePrefs, subscribePrefs, type Strength } from "./effects.tsx"
+import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react"
+import { isOwner } from "../rights.ts"
+import type { LogoFile, Project, Room, Routine } from "../types.ts"
+import { EffectsSection } from "./game/effects-controls.tsx"
 import { FreshSection } from "./fresh.tsx"
 import { Habits } from "./habits.tsx"
 import { forgetInvite, holds, order, useLive } from "./live.ts"
+import { ModelSettings } from "./model-settings.tsx"
 import { Notifications } from "./notify.tsx"
 import { Field, go, Icon, Known, Person, short, Sigil, size, span, Sure, Tile, WorkspaceLogo, workspaceSigil } from "./ui.tsx"
 
-const tiers: [Tier, string, string][] = [["god", "God", "Listens and posts quests"], ["leader", "Leader", "Plans and leads"], ["party", "Party", "Builds and tests"], ["judge", "Angel", "Tries to break it"], ["helper", "Helpers", "Small jobs on the side"]]
 const Top = ({ title, back, label, icon, always = true }: { title: string; back: string; label: string; icon?: ReactNode; always?: boolean }) =>
   <header className="bar-top"><button className={always ? "icon-button back always" : "icon-button back"} aria-label={label} title={label} onClick={() => go(back)}><Icon name="back" /></button>{icon}<h1>{title}</h1></header>
 
 export function Workspace({ p }: { p: Project }) {
   const live = useLive()
+  const owner = isOwner(live.me)
   const [note, setNote] = useState("")
   const set = (x: Partial<Project>) => order("project", { id: p.id, ...x })
-  const models = [...new Set(live.project.flatMap(x => [...Object.values(x.models ?? {}), ...Object.values(x.allowed ?? {}).flat()]).filter(Boolean))].sort()
   const routines = live.routine.filter(r => r.project === p.id).sort((a, b) => b.at - a.at).slice(0, 6)
   const openNotes = live.message.filter(m => m.project === p.id && !m.room && m.note === "open" && !m.wake)
   const memory = [...(p.memory ?? [])].sort((a, b) => b.at - a.at)
@@ -31,11 +31,11 @@ export function Workspace({ p }: { p: Project }) {
     <div className="page"><div className="column form">
       <section><h2>Workspace</h2>
         <label>Name<Field value={p.name} save={name => name ? set({ name }) : null} maxLength={60} /></label>
-        <label>Address of the repository<Field value={p.url} save={url => url ? set({ url }) : null} /></label>
+        {owner && <><label>Address of the repository<Field value={p.url} save={url => url ? set({ url }) : null} /></label>
         <label>Main branch<Field value={p.branch} save={branch => branch ? set({ branch }) : null} /></label>
         <label>When a quest passes<select value={p.push} onChange={e => set({ push: e.target.value as Project["push"] })}><option value="alone">Add to {p.branch} by itself</option><option value="ask">Ask me first</option></select></label>
         <label>Live site health address<Field value={p.live ?? ""} save={live => set({ live })} maxLength={500} placeholder="https://app.example.com/health" /></label>
-        <p className="dim">For a project that deploys itself; a quest finishes only when the live site runs the new version.</p>
+        <p className="dim">For a project that deploys itself; a quest finishes only when the live site runs the new version.</p></>}
       </section>
       <LogoSection p={p} />
       <section><h2>Servers</h2>
@@ -44,34 +44,27 @@ export function Workspace({ p }: { p: Project }) {
           {live.server.filter(s => !s.rented).map(s => <label key={s.id} className="check"><input type="checkbox" checked={p.servers.includes(s.id)} onChange={e => set({ servers: e.target.checked ? [...p.servers, s.id] : p.servers.filter(x => x !== s.id) })} />{s.id}</label>)}
         </fieldset>}
       </section>
-      <section><h2>Models</h2>
-        <p className="dim">Written as provider/model:effort. When the first one has reached its limit, the allowed ones follow. If none is allowed, "Go on with another model" borrows the model of another role, so that the work never stands still.</p>
-        <datalist id="models">{models.map(m => <option key={m} value={m} />)}</datalist>
-        {tiers.map(([tier, name, what]) => <Models key={tier} name={name} what={what} model={p.models[tier] ?? ""} allowed={p.allowed?.[tier] ?? []}
-          setModel={m => set({ models: { [tier]: m } as Project["models"] })} setAllowed={list => set({ allowed: { ...p.allowed, [tier]: list } })} />)}
-        <label>Which model for what, in your own words<Field lines={3} value={p.routing ?? ""} save={routing => set({ routing }) ? hide(routing) : undefined} maxLength={1000} placeholder="For example: Opus plans. Haiku writes small tests." /></label>
-        <label>When a model has reached its limit<select value={p.fallback ?? "ask"} onChange={e => set({ fallback: e.target.value as Project["fallback"] })}><option value="ask">Ask me</option><option value="auto">Go on with another model</option></select></label>
-      </section>
+      <ModelSettings p={p} />
       <section><h2>What the God remembers</h2>
         <p className="dim">These notes also reach the agents of this workspace’s quests, but not those of quests from rooms.</p>
-        <Known empty="Nothing remembered yet." items={memory.map(m => ({ id: m.id, text: m.text, note: [m.from, m.at ? short(m.at) : ""].filter(Boolean).join(", ") }))} forget={id => order("memory.forget", { project: p.id, memory: id })} />
-        <form className="stack" onSubmit={addMemory}>
+        <Known empty="Nothing remembered yet." items={memory.map(m => ({ id: m.id, text: m.text, note: [m.from, m.at ? short(m.at) : ""].filter(Boolean).join(", ") }))} forget={owner ? id => order("memory.forget", { project: p.id, memory: id }) : undefined} />
+        {owner && <form className="stack" onSubmit={addMemory}>
           <div className="joined">
             <input value={note} maxLength={300} placeholder="Add a note for the God" aria-label="Add a note for the God" onChange={e => setNote(e.target.value)} />
             <button className="go" disabled={!note.trim()}>Add</button>
           </div>
-        </form>
+        </form>}
       </section>
       <Habits project={p} />
       <section><h2>Care</h2>
         <p className="dim">Ichor’s own nightly work: tidying memory and improving skills. Each change can be taken back.</p>
         <p className="care-history"><a href={`#w/${p.id}/history`}>See the history</a> of quest times, second tries and what changed.</p>
-        <div className="orders"><button disabled={!!p.archived} onClick={() => order("care", { project: p.id, kind: "tidy" })}>Tidy up now</button><button disabled={!!p.archived} onClick={() => order("care", { project: p.id, kind: "improve" })}>Improve now</button></div>
+        {owner && <div className="orders"><button disabled={!!p.archived} onClick={() => order("care", { project: p.id, kind: "tidy" })}>Tidy up now</button><button disabled={!!p.archived} onClick={() => order("care", { project: p.id, kind: "improve" })}>Improve now</button></div>}
         {!routines.length && <p><small>Nothing has been done yet.</small></p>}
-        <ul className="routines">{routines.map(r => <RoutineRow key={r.id} r={r} />)}</ul>
+        <ul className="routines">{routines.map(r => <RoutineRow key={r.id} r={r} undo={owner} />)}</ul>
       </section>
-      <FreshSection project={p} openNotes={openNotes} />
-      <section><h2>Archive</h2>
+      {owner && <FreshSection project={p} openNotes={openNotes} />}
+      {owner && <section><h2>Archive</h2>
         {p.archived ? <>
           <p className="dim">This workspace is archived. Nothing runs for it, and everything goes on when it is brought back.</p>
           <button className="go" onClick={() => order("project", { id: p.id, archived: false })}>Bring it back</button>
@@ -79,7 +72,7 @@ export function Workspace({ p }: { p: Project }) {
           <p className="dim">Nothing runs for an archived workspace. Its agents are stopped, an agent in the middle of a turn ends that turn first, and everything goes on when it is brought back.</p>
           <Sure ask="Archive this workspace?" onYes={() => order("project", { id: p.id, archived: true })}>Archive</Sure>
         </>}
-      </section>
+      </section>}
     </div></div>
   </>
 }
@@ -228,24 +221,12 @@ function LogoSection({ p }: { p: Project }) {
   </section>
 }
 
-function Models({ name, what, model, allowed, setModel, setAllowed }: { name: string; what: string; model: string; allowed: string[]; setModel: (m: string) => void; setAllowed: (l: string[]) => void }) {
-  const [text, write] = useState("")
-  const add = () => { const m = text.trim(); if (m && !allowed.includes(m)) setAllowed([...allowed, m]); write("") }
-  return <div className="tier">
-    <label><span>{name}<small>{what}</small></span><Field value={model} save={m => m ? setModel(m) : null} list="models" aria-label={`Model of the ${name}`} placeholder="provider/model:effort" /></label>
-    <details>
-      <summary>{allowed.length ? `${allowed.length} more allowed` : "No other model allowed"}</summary>
-      <ul className="chips">{allowed.map(m => <li key={m}>{m}<button type="button" className="icon-button" aria-label={`Do not allow ${m}`} onClick={() => setAllowed(allowed.filter(x => x !== m))}><Icon name="close" size={12} /></button></li>)}</ul>
-      <div className="joined"><input value={text} list="models" spellCheck={false} placeholder="provider/model:effort" aria-label={`Allow another model for ${name}`} onChange={e => write(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); add() } }} /><button type="button" onClick={add} disabled={!text.trim()}>Allow</button></div>
-    </details>
-  </div>
-}
 
-function RoutineRow({ r }: { r: Routine }) {
+function RoutineRow({ r, undo }: { r: Routine; undo: boolean }) {
   const label = r.kind === "tidy" ? "Tidy up" : r.kind === "fresh" ? "Fresh start" : "Improve"
   return <li data-state={r.state}>
     <div><b>{label}</b><small>{short(r.at)}{r.state === "running" ? ", under way" : r.state === "failed" ? ", failed" : r.state === "undone" ? ", taken back" : r.ended && r.kind !== "fresh" ? `, took ${span(r.ended - r.at)}` : ""}</small>
-      {r.state === "done" && !!r.undo?.length && <button className="quiet" onClick={() => order("routine.undo", { id: r.id })}>Undo</button>}</div>
+      {undo && r.state === "done" && !!r.undo?.length && <button className="quiet" onClick={() => order("routine.undo", { id: r.id })}>Undo</button>}</div>
     {r.changes?.length ? <ul>{r.changes.map((c, i) => <li key={i}>{c}</li>)}</ul> : r.state === "done" && <small>Nothing had to change.</small>}
     {r.why && <p className="why">{r.why}</p>}
   </li>
@@ -253,7 +234,7 @@ function RoutineRow({ r }: { r: Routine }) {
 
 export function RoomSettings({ room }: { room: Room }) {
   const live = useLive()
-  const owner = live.me?.role !== "guest"
+  const owner = isOwner(live.me)
   const invite = live.invite?.room === room.id ? live.invite.url : undefined
   const [copied, setCopied] = useState(false)
   const gods = live.project.filter(p => !p.archived).sort((a, b) => a.name.localeCompare(b.name))
@@ -295,18 +276,9 @@ export function RoomSettings({ room }: { room: Room }) {
   </>
 }
 
-const STRENGTH_CHOICES: readonly [Strength, string][] = [
-  ["none", "None"],
-  ["calm", "Calm"],
-  ["strong", "Strong"],
-  ["wild", "Wild"],
-]
-
 export function Device() {
   const live = useLive()
-  const p = useSyncExternalStore(subscribePrefs, prefs)
-  const plateRef = useRef<HTMLDivElement>(null)
-  const owner = live.me?.role !== "guest"
+  const owner = isOwner(live.me)
   const settings = live.settings.find(s => s.id === "main")
   const archivedProjects = owner ? live.project.filter(x => x.archived).sort((a, b) => a.name.localeCompare(b.name)) : []
   const archivedRooms = owner ? live.room.filter(r => r.archived).sort((a, b) => a.name.localeCompare(b.name)) : []
@@ -315,95 +287,10 @@ export function Device() {
     <Top title="Settings" back="menu" label="Back to the menu" always={false} />
     <div className="page"><div className="column form">
       <Notifications />
-      <section><h2>Effects and sound</h2>
-        <div className="effects-strength">
-          <span>Strength of effects</span>
-          <div className="strength-group" role="group" aria-label="Strength of effects">
-            {STRENGTH_CHOICES.map(([value, label]) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={p.strength === value}
-                onClick={() => savePrefs({ strength: value })}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <label className="switch">
-          <input
-            type="checkbox"
-            role="switch"
-            checked={p.sound}
-            onChange={e => {
-              const on = e.target.checked
-              noteUserGesture()
-              savePrefs({ sound: on })
-              if (on) playPreviewSound("taken")
-            }}
-          />
-          Play sounds on this device
-        </label>
-        {p.sound && (
-          <label className="effects-volume">
-            <span className="effects-volume-head">
-              <span>Loudness</span>
-              <output>{p.volume}%</output>
-            </span>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={p.volume}
-              aria-label="Loudness"
-              onChange={e => savePrefs({ volume: Number(e.target.value) })}
-              onPointerUp={() => playPreviewSound("task")}
-              onKeyUp={() => playPreviewSound("task")}
-            />
-          </label>
-        )}
-        <div ref={plateRef} className="sample-plate" aria-label="Sample quest card">
-          <div className="sample-plate-head">
-            <span className="face" aria-hidden="true">
-              <svg viewBox="0 0 64 64" width="32" height="32" xmlns="http://www.w3.org/2000/svg">
-                <rect width="64" height="64" rx="14" fill="#14161b" />
-                <path d="M32 10L48 32L32 54L16 32Z" fill="#d41328" />
-                <path d="M32 17L42 32L32 47L22 32Z" fill="#ff5565" opacity="0.55" />
-                <path d="M32 10L48 32L32 54L16 32Z" fill="none" stroke="#dde2eb" strokeWidth="2.5" />
-              </svg>
-            </span>
-            <div className="sample-plate-title">
-              <b>Quest 7: Sample card</b>
-              <small>Sable, level 4 — try any moment below</small>
-            </div>
-          </div>
-          <div className="sample-plate-way" data-way="" aria-hidden="true">
-            <span className="way-start" />
-            <span className="way-line filled" />
-            <span className="way-node done" data-n="1">1</span>
-            <span className="way-line filled" />
-            <span className="way-node active" data-n="2">2</span>
-            <span className="way-line" />
-            <span className="way-node" data-n="3">3</span>
-            <span className="way-line" />
-            <span className="way-goal" data-goal="" />
-          </div>
-        </div>
-        <div className="moment-grid" role="group" aria-label="Try each moment">
-          {MOMENTS.map(m => (
-            <button
-              key={m.name}
-              type="button"
-              onClick={() => {
-                noteUserGesture()
-                sampleMoment(m.name, plateRef.current)
-              }}
-            >
-              {m.label}
-            </button>
-          ))}
-        </div>
+      <EffectsSection />
+      <section><h2>GitHub</h2>
+        <p className="dim">{owner ? "How Ichor reaches your repositories, without a key of yours." : "Whether Ichor reaches the repositories of your workspaces."}</p>
+        <div className="orders"><a className="button" href="#settings/github">Open GitHub</a></div>
       </section>
       {owner && <section><h2>God's folder</h2>
         <p className="dim">Where the God keeps its instructions, skills and delivered quest plans. Leave this empty to turn it off.</p>
@@ -432,7 +319,7 @@ export function Device() {
         </ul>
       </section>}
       <section><h2>Account</h2>
-        {live.me && <ul className="people"><li><Person id={live.me.id} /><span><b>{live.me.name || "The owner"}</b><small>{live.me.email ? `${live.me.email}, ` : ""}{live.me.role === "guest" ? "guest" : "owner"}</small></span></li></ul>}
+        {live.me && <ul className="people"><li><Person id={live.me.id} /><span><b>{live.me.name || "The owner"}</b><small>{live.me.email ? `${live.me.email}, ` : ""}{live.me.role === "owner" ? "owner" : live.me.role}</small></span></li></ul>}
         <form method="post" action="/auth/logout"><button>Sign out</button></form>
         <p><small>{live.store ? live.store.ok ? live.store.kind === "file" ? "Everything is kept in a file on the server." : "Everything is kept at TerraScale." : "The store does not answer. Changes are kept and sent later." : ""}</small></p>
         <p><small>Version {live.version.slice(0, 9) || "unknown"}</small></p>

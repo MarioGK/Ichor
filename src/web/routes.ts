@@ -1,7 +1,7 @@
 /** Single table of all routed pages in Ichor, free of React and of the DOM. */
 
 export type Who = "owner" | "guest" | "both"
-export type PageKind = "chat" | "servers" | "folder" | "settings" | "setup" | "history" | "world"
+export type PageKind = "chat" | "servers" | "folder" | "settings" | "setup" | "history" | "world" | "github" | "effects"
 export type ViewKind = "chat" | "atlas" | "menu" | "board" | "quest" | "page"
 
 export const routes = [
@@ -24,6 +24,8 @@ export const routes = [
   { name: "folder", pattern: "folder", who: "owner", page: "folder", view: "page" },
   { name: "folder-file", pattern: "folder/:file", who: "owner", page: "folder", view: "page" },
   { name: "settings", pattern: "settings", who: "both", page: "settings", view: "page" },
+  { name: "settings-effects", pattern: "settings/effects", who: "both", page: "effects", view: "page" },
+  { name: "settings-github", pattern: "settings/github", who: "both", page: "github", view: "page" },
 ] as const satisfies readonly {
   name: string
   pattern: string
@@ -52,7 +54,9 @@ export function folderHref(path?: string): string {
   return path ? `#folder/${encodeURIComponent(path)}` : "#folder"
 }
 
-export function canSee(name: RouteName, guest: boolean): boolean {
+export function canSee(name: RouteName, guest: boolean, member = false): boolean {
+  // The God's own folder holds things of all Gods.
+  if (member && routeByName[name].page === "folder") return false
   const who = routeByName[name].who as Who
   return who === "both" || (guest ? who === "guest" : who === "owner")
 }
@@ -152,8 +156,9 @@ export function resolveRouteName(
   route: Route,
   guest: boolean,
   has: { project: boolean; room: boolean },
+  member = false,
 ): RouteName {
-  if (!route.matched || !canSee(route.name, guest)) return "home"
+  if (!route.matched || !canSee(route.name, guest, member)) return "home"
   if (route.name.startsWith("workspace-") && !has.project) return "home"
   if (route.name.startsWith("room-") && !has.room) return "home"
   return route.name

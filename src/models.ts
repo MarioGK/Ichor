@@ -1,4 +1,7 @@
 /** Which model a tier uses, what the Leader may name, and which models have reached their limit. */
+import { modelList } from "./catalog.ts"
+import { splitModel } from "./model-list.ts"
+import { label } from "./model-words.ts"
 import { get, listen, save } from "./store.ts"
 import * as t3 from "./t3.ts"
 import type { Project, Quest, Settings, Tier, WaitCause } from "./types.ts"
@@ -9,10 +12,14 @@ const GUESSES = [5 * MIN, 10 * MIN, 20 * MIN, 30 * MIN]
 export const LIMIT = /(usage|rate|session|weekly|daily|spending)[ _-]?limit|limit (was )?(reached|exceeded)|hit (your|the) .{0,20}limit|quota|too many requests|\b429\b|insufficient (credits?|balance|funds|quota)|credit balance|out of (credits|quota)|overloaded/i
 
 export const limited = new Map<string, number>()
+const modelKey = (m: string) => splitModel(m.trim()).key
 
 function hydrate(s: Settings | undefined) {
   const now = Date.now()
-  for (const x of s?.limits ?? []) if (x.until > now && x.until > (limited.get(x.model) ?? 0)) limited.set(x.model, x.until)
+  for (const x of s?.limits ?? []) {
+    const k = modelKey(x.model)
+    if (k && x.until > now && x.until > (limited.get(k) ?? 0)) limited.set(k, x.until)
+  }
 }
 hydrate(get("settings", "main"))
 listen(c => { if (c.kind === "settings" && "doc" in c && c.doc.id === "main") hydrate(c.doc) })
@@ -32,6 +39,16 @@ function prune(now = Date.now()) {
   for (const [m, u] of limited) if (u <= now) { limited.delete(m); stale = true }
   const s = get("settings", "main")
   if (s && (stale || s.limits?.some(x => x.until <= now))) persist(now)
+}
+
+function limitUntil(m: string, now: number): number | undefined {
+  const k = modelKey(m)
+  if (!k) return undefined
+  let best: number | undefined
+  for (const [entry, u] of limited) {
+    if (u > now && modelKey(entry) === k && (best === undefined || u > best)) best = u
+  }
+  return best
 }
 
 /** The agent did not work, because its model has nothing left. */
@@ -56,21 +73,29 @@ export function resetAt(said: string, now = Date.now()): number | undefined {
 
 const strikes = new Map<string, { n: number; at: number }>()
 
+const spenders = new Set<() => void>()
+/** Told when a model has reported its limit. */
+export const onSpent = (f: () => void) => void spenders.add(f)
+
 /** Notes that a model has nothing left, until the time that it says itself. */
 export function spent(model: string, said = "") {
+  for (const f of spenders) f()
   const now = Date.now(), known = resetAt(said, now)
+  // The limit holds for the model at every thinking level.
+  const k = modelKey(model)
+  if (!k) return
   if (known) {
-    strikes.delete(model)
+    strikes.delete(k)
     // A little later than it says, so that the first try is not one too early.
-    limited.set(model, Math.min(known + 15_000, now + 7 * DAY))
+    limited.set(k, Math.min(known + 15_000, now + 7 * DAY))
     return persist(now)
   }
   // Several agents that meet the same limit are one hit.
-  if ((limited.get(model) ?? 0) > now) return
-  const last = strikes.get(model)
+  if ((limited.get(k) ?? 0) > now) return
+  const last = strikes.get(k)
   const n = last && now - last.at < 90 * MIN ? last.n + 1 : 0
-  strikes.set(model, { n, at: now })
-  limited.set(model, now + GUESSES[Math.min(n, GUESSES.length - 1)]!)
+  strikes.set(k, { n, at: now })
+  limited.set(k, now + GUESSES[Math.min(n, GUESSES.length - 1)]!)
   persist(now)
 }
 
@@ -78,6 +103,18 @@ export function clearLimits() {
   limited.clear()
   strikes.clear()
   persist()
+}
+
+/** Plain wait sentence when allowed servers exist but none can run `model`. */
+export function noServer(model: string): string {
+  const name = label(modelKey(model), modelList().models) || model
+  return `No server that this workspace may use has ${name}. Choose another one in the settings.`
+}
+
+/** One-line chat notice when the workspace's God model changes. */
+export function godModelLine(model: string): string {
+  const name = label(model, modelList().models) || model
+  return `From your next message on I think with ${name}.`
 }
 
 /** The model of the tier, then what else is allowed for it. */
@@ -99,15 +136,16 @@ export type Wait = { wait: string; owner?: boolean; wants?: Quest["wants"]; caus
 const tierWord = (tier: Tier) => tier === "judge" ? "Angel" : tier
 
 /** The model to use for a tier, or why it waits (and which others the owner may choose). */
-export function pick(p: Project, tier: Tier, x: { wanted?: string; instead?: Partial<Record<Tier, string>> } = {}): { model: string } | Wait {
+export function pick(p: Project, tier: Tier, x: { wanted?: string; own?: Partial<Record<Tier, string>>; instead?: Partial<Record<Tier, string>> } = {}): { model: string } | Wait {
   const now = Date.now()
   prune(now)
   const list = allowedFor(p, tier)
   const first = list[0]
-  if (!first) return { wait: `No model is chosen for the ${tierWord(tier)}. Choose one in the settings of the workspace.`, owner: true, cause: "owner" }
-  const until = (m: string) => { const u = limited.get(m); return u && u > now ? u : undefined }
+  const own = x.own?.[tier]?.trim() || undefined
+  const want = own ?? allow(p, tier, x.wanted) ?? first
+  if (!want) return { wait: `No model is chosen for the ${tierWord(tier)}. Choose one in the settings of the workspace.`, owner: true, cause: "owner" }
+  const until = (m: string) => limitUntil(m, now)
   const free = (m: string) => !until(m)
-  const want = allow(p, tier, x.wanted) ?? first
   if (free(want)) return { model: want }
   if (p.fallback === "auto") {
     const found = list.find(free)
@@ -122,7 +160,8 @@ export function pick(p: Project, tier: Tier, x: { wanted?: string; instead?: Par
   const alt = allow(p, tier, x.instead?.[tier])
   if (alt && free(alt)) return { model: alt }
   const hit = alt && !free(alt) ? alt : want
-  const models = list.filter(m => m !== hit).map(m => {
+  const hitKey = modelKey(hit)
+  const models = list.filter(m => modelKey(m) !== hitKey).map(m => {
     const u = until(m)
     return u ? { model: m, until: u } : { model: m }
   })
