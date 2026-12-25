@@ -17,6 +17,7 @@ const paths = {
   tune: "M4 7h9M19 7h1M4 17h1M11 17h9M16 4v6M8 14v6", server: "M4 4h16v6H4zM4 14h16v6H4zM7 7h3M7 17h3",
   gear: "M12 2l3 3h4v4l3 3-3 3v4h-4l-3 3-3-3H5v-4l-3-3 3-3V5h4z M12 9l3 3-3 3-3-3z",
   out: "M10 5H4v15h15v-6 M14 4h6v6 M20 4l-9 9", file: "M6 3h9l4 4v14H6z M14 3v5h5",
+  folder: "M3 6h7l2 2h9v11H3z",
   quests: "M5 21V3 M5 4h14l-4 4.5 4 4.5H5", chat: "M3 4h18v13h-9l-6 4v-4H3z", list: "M4 6h16M4 12h16M4 18h16",
 }
 export const Icon = ({ name, size = 18 }: { name: keyof typeof paths; size?: number }) =>
@@ -157,14 +158,33 @@ export function Field({ value, save, lines, ...x }: { value: string; save: (v: s
 
 // --- Where the page is ---
 
-export type Route = { at: "home" | "menu" | "w" | "r" | "servers" | "settings"; id: string; view: string; quest: string }
+export type Route = { at: "home" | "menu" | "w" | "r" | "servers" | "settings" | "folder"; id: string; view: string; quest: string }
+
+/** Encodes a folder file path so its slashes survive the hash route reader. */
+export function folderHref(path?: string): string {
+  return path ? `#folder/${encodeURIComponent(path)}` : "#folder"
+}
+
+/** Parses a location hash into a Route, supporting both encoded and plain slashes under #folder/. */
+export function parseRoute(hash: string): Route {
+  const raw = hash.startsWith("#") ? hash.slice(1) : hash
+  if (raw === "folder" || raw.startsWith("folder/")) {
+    const rest = raw.length > 6 ? raw.slice(7) : ""
+    let path = rest
+    try { path = decodeURIComponent(rest) } catch {}
+    path = path.replace(/^\/+/, "").trim()
+    return { at: "folder", id: path, view: "", quest: "" }
+  }
+  const [at = "", id = "", view = "", quest = ""] = raw.split("/")
+  return at === "w" || at === "r" ? { at, id, view: view || "chat", quest }
+    : { at: at === "menu" || at === "servers" || at === "settings" ? at : "home", id: "", view: "", quest: "" }
+}
+
 let route: Route, from = ""
 function read(): Route {
   if (route && from === location.hash) return route
   from = location.hash
-  const [at = "", id = "", view = "", quest = ""] = from.slice(1).split("/")
-  return route = at === "w" || at === "r" ? { at, id, view: view || "chat", quest }
-    : { at: at === "menu" || at === "servers" || at === "settings" ? at : "home", id: "", view: "", quest: "" }
+  return route = parseRoute(from)
 }
 const moved = (f: () => void) => (addEventListener("hashchange", f), () => removeEventListener("hashchange", f))
 export const useRoute = () => useSyncExternalStore(moved, read)

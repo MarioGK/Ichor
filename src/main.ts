@@ -272,17 +272,39 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
   "rent.stop": async () => { await stopAll() },
   "rent.go": () => { go() },
   home: setHome,
-  "home.list": async () => ({ homeFiles: await homeFolder.list(), home: homeFolder.status() }),
-  "home.read": async x => ({ homeFile: await homeFolder.read(text(x.path, 240), opt(x.version, v => match(v, HOME_SHA, "That is no version."))), home: homeFolder.status() }),
+  "home.list": async x => {
+    const ask = opt(x.ask, v => Math.floor(num(v, 0, Number.MAX_SAFE_INTEGER)))
+    return { homeFiles: await homeFolder.list(), ...(ask !== undefined && { ask }), home: homeFolder.status() }
+  },
+  "home.read": async x => {
+    const ask = opt(x.ask, v => Math.floor(num(v, 0, Number.MAX_SAFE_INTEGER)))
+    const path = text(x.path, 240)
+    const ver = opt(x.version, v => match(v, HOME_SHA, "That is no version."))
+    const withPrev = opt(x.withPrev, flag)
+    const file = await homeFolder.read(path, ver, withPrev ? { withPrev: true } : undefined)
+    return { homeFile: file ?? null, homePath: path, ...(ver && { homeVersion: ver }), ...(ask !== undefined && { ask }), home: homeFolder.status() }
+  },
   "home.save": async x => {
+    const ask = opt(x.ask, v => Math.floor(num(v, 0, Number.MAX_SAFE_INTEGER)))
     const ops = list(x.ops, 20, parseHomeOp)
     const why = text(x.why, 300).trim() || no("Say why you are making this change.")
-    const res = await homeFolder.save(ops, why, "the owner", opt(x.id, id))
-    return { homeSaved: res, home: homeFolder.status() }
+    const strict = opt(x.strict, flag)
+    const res = await homeFolder.save(ops, why, "the owner", opt(x.id, id), strict ? { strict: true } : undefined)
+    return { homeSaved: res, ...(ask !== undefined && { ask }), home: homeFolder.status() }
   },
-  "home.history": async x => ({ homeHistory: await homeFolder.history(opt(x.path, v => text(v, 240))), home: homeFolder.status() }),
-  "home.takeBack": async x => ({ homeTakeBack: await homeFolder.takeBack(match(x.version, HOME_SHA, "That is no version."), "the owner"), home: homeFolder.status() }),
-  "home.refresh": async () => ({ home: await homeFolder.refresh() }),
+  "home.history": async x => {
+    const ask = opt(x.ask, v => Math.floor(num(v, 0, Number.MAX_SAFE_INTEGER)))
+    const path = opt(x.path, v => text(v, 240))
+    return { homeHistory: await homeFolder.history(path), ...(path !== undefined && { homePath: path }), ...(ask !== undefined && { ask }), home: homeFolder.status() }
+  },
+  "home.takeBack": async x => {
+    const ask = opt(x.ask, v => Math.floor(num(v, 0, Number.MAX_SAFE_INTEGER)))
+    return { homeTakeBack: await homeFolder.takeBack(match(x.version, HOME_SHA, "That is no version."), "the owner"), ...(ask !== undefined && { ask }), home: homeFolder.status() }
+  },
+  "home.refresh": async x => {
+    const ask = opt(x.ask, v => Math.floor(num(v, 0, Number.MAX_SAFE_INTEGER)))
+    return { ...(ask !== undefined && { ask }), home: await homeFolder.refresh() }
+  },
 }
 const GUESTS = new Set(["say", "typing", "room.leave", "older", "search", "feast", "push.look"])
 
@@ -541,18 +563,23 @@ setInterval(() => { for (const socket of rooms.sockets()) if (!live(socket.me.se
 // The page shows whether TerraScale and the God's folder are in sync.
 let told = JSON.stringify(state)
 let toldHome = JSON.stringify(homeFolder.status())
+function broadcastHome() {
+  const status = homeFolder.status()
+  const nowHome = JSON.stringify(status)
+  if (nowHome !== toldHome) {
+    toldHome = nowHome
+    const msg = JSON.stringify({ home: status })
+    for (const socket of rooms.sockets()) if (socket.me.owner) socket.send(msg)
+  }
+}
+homeFolder.listenHome(broadcastHome)
 setInterval(() => {
   const now = JSON.stringify(state)
   if (now !== told) {
     told = now
     for (const socket of rooms.sockets()) socket.send(JSON.stringify({ store: { kind: state.kind, ok: state.ok, why: socket.me.owner ? state.why : undefined } }))
   }
-  const nowHome = JSON.stringify(homeFolder.status())
-  if (nowHome !== toldHome) {
-    toldHome = nowHome
-    const msg = JSON.stringify({ home: homeFolder.status() })
-    for (const socket of rooms.sockets()) if (socket.me.owner) socket.send(msg)
-  }
+  broadcastHome()
 }, 3_000)
 
 async function stop() {

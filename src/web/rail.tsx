@@ -60,6 +60,7 @@ export function Rail({ route, current }: { route: Route; current?: string }) {
       })}</ul>
     </div>
     <footer>
+      {!guest && <button className="row-page" aria-current={route.at === "folder" ? "page" : undefined} onClick={() => go("folder")}><Icon name="folder" />God's folder{live.home?.state === "offline" ? <small data-ask="">{live.home.pending ? `${live.home.pending} waiting` : "Offline"}</small> : live.home?.pending ? <small>{live.home.pending} waiting</small> : null}</button>}
       {!guest && <button className="row-page" aria-current={route.at === "servers" ? "page" : undefined} onClick={() => go("servers")}><Icon name="server" />Servers<small data-ask={away > 0 || undefined}>{away ? `${away} away` : awake ? `${awake} awake` : ""}</small></button>}
       <button className="row-page" aria-current={route.at === "settings" ? "page" : undefined} onClick={() => go("settings")}><Icon name="gear" />Settings</button>
     </footer>
