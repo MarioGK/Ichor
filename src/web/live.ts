@@ -595,7 +595,9 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof W
   document.addEventListener("visibilitychange", nudge)
   addEventListener("pageshow", nudge)
   // While it is looked at. The answer also says up to where this page has heard everything.
-  setInterval(() => { if (typeof document !== "undefined" && !document.hidden) ask(5_000) }, 25_000)
+  const asks: unknown = setInterval(() => { if (typeof document !== "undefined" && !document.hidden) ask(5_000) }, 25_000)
+  // Outside of a browser, in a test, it must not keep the process alive.
+  if (typeof asks === "object") (asks as { unref?(): void } | null)?.unref?.()
   open()
 }
 
