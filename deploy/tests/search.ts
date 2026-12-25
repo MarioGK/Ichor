@@ -6,8 +6,8 @@
  * - ranking: title before text, newer before older
  * - kind mixing (many messages do not crowd out a quest) and 40-hit limit
  * - speed under 50 ms across 20,000 documents
- * - guest isolation: only own non-archived rooms, only guest()-visible fields (no goal, no quest.why, no words, no task, no result, no tavern, no memory, no other room, no archived room)
- * - rooms.older with `to`: reaches older message > 300 back without gap, caps at 5,000, enforces guest/archived rules
+ * - a member finds all of their own God (chat, quests, tasks, results), and nothing of another God or of an archived one
+ * - older with `to`: reaches older message > 300 back without gap, caps at 5,000, the same words for "not yours" and "not there"
  */
 import { mkdtempSync, rmSync } from "node:fs"
 import { within } from "../pace.ts"
@@ -26,14 +26,13 @@ process.env.ICHOR_TEST = "1"
 let code = 0
 try {
   const { fold, search } = await import("../../src/search.ts")
-  const { older } = await import("../../src/rooms.ts")
-  const { save } = await import("../../src/store.ts")
+  const { older } = await import("../../src/shared.ts")
+  const store = await import("../../src/store.ts"), { save } = store
   type Me = import("../../src/auth.ts").Me
   type Leader = import("../../src/types.ts").Leader
   type Message = import("../../src/types.ts").Message
   type Project = import("../../src/types.ts").Project
   type Quest = import("../../src/types.ts").Quest
-  type Room = import("../../src/types.ts").Room
   type Task = import("../../src/types.ts").Task
   type Tavern = import("../../src/types.ts").Tavern
 
@@ -82,9 +81,11 @@ try {
     ],
   })
 
-  save("room", { id: "r1", name: "Design Room", owner: "owner", members: ["owner", "u-guest1"], gods: ["p1"], at: now - 7_000 })
-  save("room", { id: "r2", name: "Secret Room", owner: "owner", members: ["owner", "u-guest2"], gods: ["p1"], at: now - 7_000 })
-  save("room", { id: "r-arch", name: "Archived Room", owner: "owner", members: ["owner", "u-guest1"], gods: ["p1"], at: now - 7_000, archived: now - 100 } as Room)
+  // p1 and p2 are the owner's alone. Clara shares one God, and one that is archived; Bruno shares another.
+  for (const [id, name, members, more] of [["g-clara", "Clara's God", ["u-guest1"], {}], ["g-bruno", "Bruno's God", ["u-guest2"], {}], ["g-arch", "Old God", ["u-guest1"], { archived: now - 100 }]] as const) {
+    save("project", { id, name, url: `https://example.com/${id}.git`, branch: "main", rule: "any", servers: [], push: "ask", models, ...more })
+    store.savePeople(id, [...members], [])
+  }
 
   // 1. Seed each kind with unique & shared terms.
   save("message", {
@@ -196,11 +197,10 @@ try {
     ],
   })
 
-  // Room messages and quests for guest testing
+  // Messages and quests of the shared Gods
   save("message", {
     id: "m-r1",
-    project: "p1",
-    room: "r1",
+    project: "g-clara",
     from: "god",
     quest: "q-r1",
     text: "Quest 21 is stuck because the staging database refused connections (public-chat-reason).",
@@ -208,27 +208,24 @@ try {
   })
   save("message", {
     id: "m-r2",
-    project: "p1",
-    room: "r2",
+    project: "g-bruno",
     from: "you",
     by: "u-guest2",
-    text: "Confidential discussion in other room (other-room-secret).",
+    text: "Confidential discussion with another God (other-god-secret).",
     at: now - 1_400,
   })
   save("message", {
     id: "m-arch",
-    project: "p1",
-    room: "r-arch",
+    project: "g-arch",
     from: "you",
     by: "u-guest1",
-    text: "Old note in archived room (archived-room-secret).",
+    text: "Old note with an archived God (archived-god-secret).",
     at: now - 1_300,
   })
   save("quest", {
     id: "q-r1",
     n: 21,
-    project: "p1",
-    room: "r1",
+    project: "g-clara",
     title: "Guest visible lantern widget",
     goal: "Internal secret goal: hidden-goal-token.",
     words: ["hidden-words-token"],
@@ -245,19 +242,18 @@ try {
     id: "t-r1",
     quest: "q-r1",
     n: 1,
-    title: "Hidden room task lantern",
-    brief: "guest-forbidden-task-token",
+    title: "Their task lantern",
+    brief: "their-task-token",
     after: [],
     state: "done",
     tries: 1,
-    summary: "guest-forbidden-result-token",
+    summary: "their-result-token",
   })
   save("quest", {
     id: "q-arch",
     n: 22,
-    project: "p1",
-    room: "r-arch",
-    title: "Archived room quest archived-quest-secret",
+    project: "g-arch",
+    title: "Archived quest archived-quest-secret",
     goal: "Hidden",
     state: "working",
     round: 0,
@@ -351,68 +347,30 @@ try {
   need(mixed.some(h => h.kind === "quest" && h.id === "q-mix"), "Many newer messages must not push out the only matching quest.")
   need(mixed.some(h => h.kind === "tavern" && h.id === "tv-mix"), "Many newer messages must not push out the matching tavern line.")
 
-  // --- Test 6: Guest isolation & archived rooms ---
-  // Visible in guest1's room r1:
-  const gMsg = search(guest1, { text: "public-chat-reason" })
-  need(gMsg.length === 1 && gMsg[0]!.kind === "message" && gMsg[0]!.room === "r1", `Guest should find room chat message, got ${JSON.stringify(gMsg)}`)
+  // --- Test 6: A member finds all of their God, and nothing else ---
+  const ids = (text: string, x = {}) => search(guest1, { text, ...x }).map(h => h.id).sort().join()
+  for (const [text, want] of [["public-chat-reason", "m-r1"], ["lantern", "q-r1,t-r1"], ["visible-plan-summary", "q-r1"], ["hidden-goal-token", "q-r1"], ["their-task-token", "t-r1"], ["their-result-token", "task:t-r1"], ["q21", "q-r1"]] as const)
+    need(ids(text) === want, `A member searching "${text}" should find ${want}, got ${ids(text)}`)
+  const forbidden = [["words with another God", "other-god-secret"], ["the owner's chat", "Orion"], ["tavern", "cobalt-tavern"], ["memory of a God", "solstice-note"], ["memory of a Leader", "crimson-memory"], ["skill of a Leader", "veridian"],
+    ["words with an archived God", "archived-god-secret"], ["quest of an archived God", "archived-quest-secret"], ["number of another God's quest", "q12"]] as const
+  for (const [label, q] of forbidden) for (const x of [{}, { project: "p1" }, { project: "g-bruno" }, { project: "g-arch" }]) need(!ids(q, x), `A member found ${label} with "${q}": ${ids(q, x)}`)
 
-  const gQuestTitle = search(guest1, { text: "lantern" })
-  need(gQuestTitle.length === 1 && gQuestTitle[0]!.kind === "quest" && gQuestTitle[0]!.id === "q-r1", `Guest should find only the quest (never the task!), got ${JSON.stringify(gQuestTitle)}`)
-
-  const gQuestSummary = search(guest1, { text: "visible-plan-summary" })
-  need(gQuestSummary.length === 1 && gQuestSummary[0]!.kind === "quest" && gQuestSummary[0]!.id === "q-r1", `Guest should find plan.summary, got ${JSON.stringify(gQuestSummary)}`)
-
-  // Forbidden for guest1:
-  const forbidden = [
-    ["other room message", "other-room-secret"],
-    ["workspace chat message", "Orion"],
-    ["quest goal", "hidden-goal-token"],
-    ["quest words", "hidden-words-token"],
-    ["quest why (stuck reason on quest doc)", "hidden-stuck-why-token"],
-    ["quest evidence", "secret-evidence-token"],
-    ["quest judge found", "secret-judge-token"],
-    ["quest built", "secret-built-token"],
-    ["task brief", "guest-forbidden-task-token"],
-    ["task summary / result", "guest-forbidden-result-token"],
-    ["tavern", "cobalt-tavern"],
-    ["workspace memory", "solstice-note"],
-    ["leader memory", "crimson-memory"],
-    ["leader skill", "veridian"],
-    ["archived room message", "archived-room-secret"],
-    ["archived room quest", "archived-quest-secret"],
-  ] as const
-  for (const [label, q] of forbidden) {
-    const res = search(guest1, { text: q })
-    need(res.length === 0, `Guest leaked ${label} on query "${q}": ${JSON.stringify(res)}`)
-  }
-  // Explicitly requesting another room or archived room also returns nothing.
-  need(search(guest1, { room: "r2", text: "other-room-secret" }).length === 0, "Guest must not search another room by id.")
-  need(search(guest1, { room: "r-arch", text: "archived-room-secret" }).length === 0, "Guest must not search an archived room by id.")
-  // Quest number of a workspace quest outside guest's room must not be found.
-  need(search(guest1, { text: "q12" }).length === 0, "Guest must not find workspace quest q12.")
-  // Quest number of guest's own room quest IS found.
-  const gQ21 = search(guest1, { text: "q21" })
-  need(gQ21.length === 1 && gQ21[0]!.id === "q-r1", `Guest should find q21 in their own room, got ${JSON.stringify(gQ21)}`)
-  // Guest snippet must never contain hidden fields
-  need(!gQ21[0]!.text.includes("hidden-goal-token") && !gQ21[0]!.text.includes("hidden-stuck-why-token"), "Guest quest snippet leaked hidden field.")
-
-  // --- Test 7: rooms.older with `to` (reach older message > 300 back without gap, cap at 5,000, guest/archived rules) ---
+  // --- Test 7: older with `to` (reach older message > 300 back without gap, cap at 5,000, guest/archived rules) ---
   save("project", { id: "p-older", name: "OlderProj", url: "https://example.com/older.git", branch: "main", rule: "any", servers: [], push: "ask", models })
   const baseAt = now - 10_000_000
   for (let i = 0; i < 650; i++) {
     save("message", { id: `mo-${String(i).padStart(4, "0")}`, project: "p-older", from: "you", by: "owner", text: `Older test message ${i}`, at: baseAt + i * 1000 })
   }
   // Page starts with newest 300: mo-0350 .. mo-0649 -> earliest loaded timestamp is baseAt + 350*1000.
-  const reached = older(owner, { project: "p-older" }, baseAt + 350 * 1000, "mo-0050")
-  need(reached.some(m => m.id === "mo-0050"), "rooms.older(to) must include the target message.")
+  const reached = older(owner, "p-older", baseAt + 350 * 1000, "mo-0050")
+  need(reached.some(m => m.id === "mo-0050"), "older(to) must include the target message.")
   need(reached[0]!.id === "mo-0030", `Expected 20 messages of context before target (mo-0030), got ${reached[0]!.id}`)
   need(reached.at(-1)!.id === "mo-0350", `Expected contiguous slice up to boundary (mo-0350), got ${reached.at(-1)!.id}`)
   need(reached.length === 321, `Expected 321 contiguous messages without gap, got ${reached.length}`)
 
-  // Guest archived room denial on older()
-  let archivedDenied = false
-  try { older(guest1, { room: "r-arch" }, now, "m-arch") } catch { archivedDenied = true }
-  need(archivedDenied, "Guest must be denied older() on an archived room.")
+  const denied = ["p1", "g-bruno", "nowhere"].map(id => { try { older(guest1, id, now, "m-main"); return "let in" } catch (e) { return (e as Error).message } })
+  need(new Set(denied).size === 1 && denied[0] !== "let in", `older() tells a member what is there: ${denied}`)
+  need(!older(guest1, "g-arch", now, "m-arch").length, "A member reads an archived God.")
 
   // --- Test 8: Speed with 20,000 documents (< 50 ms) ---
   save("project", { id: "p-perf", name: "PerfProj", url: "https://example.com/perf.git", branch: "main", rule: "any", servers: [], push: "ask", models })
@@ -439,7 +397,7 @@ try {
     })
   }
   // Cap at 5,000 test on p-perf's 19,500 messages:
-  const capped = older(owner, { project: "p-perf" }, baseAt + 19_200 * 100, "mp-100")
+  const capped = older(owner, "p-perf", baseAt + 19_200 * 100, "mp-100")
   need(capped.length === 5_000, `older(to) must cap at 5,000 messages, got ${capped.length}`)
   need(capped.some(m => m.id === "mp-100"), "Capped older(to) must still contain the target message.")
 

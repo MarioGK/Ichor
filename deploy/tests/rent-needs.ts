@@ -165,7 +165,6 @@ try {
     tasks: store.all("task"),
     messages: store.all("message"),
     projects: store.all("project"),
-    rooms: store.all("room"),
     users: store.all("user"),
     settings: store.get("settings", "main"),
   }).filter(n => n.kind === "money")

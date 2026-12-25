@@ -427,7 +427,7 @@ export async function park(s: Server, onlyOrPass?: Run | Pass, maybePass?: Pass)
     : [
         ...all("task").flatMap(t => [t.run, t.check]),
         ...all("quest").flatMap(q => [q.leader, q.judge]),
-        ...all("project").flatMap(p => [p.god, ...Object.values(p.halls ?? {})]),
+        ...all("project").flatMap(p => [p.god, p.memberGod]),
         ...all("routine").map(r => r.run),
       ]
   const branches = runs.filter((r): r is Run => !!r?.branch && (!!only || r.server === s.id)).sort((a, b) => b.started - a.started)

@@ -1,13 +1,15 @@
-/** Settings of a workspace, of a room, and of this device and account. */
+/** Settings of a workspace, and of this device and account. */
 import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react"
 import { isOwner } from "../rights.ts"
-import type { LogoFile, Project, Room, Routine } from "../types.ts"
+import { hide } from "../secret.ts"
+import type { LogoFile, Project, Routine } from "../types.ts"
 import { EffectsSection } from "./game/effects-controls.tsx"
 import { FreshSection } from "./fresh.tsx"
 import { Habits } from "./habits.tsx"
-import { forgetInvite, holds, order, useLive } from "./live.ts"
+import { holds, order, useLive } from "./live.ts"
 import { ModelSettings } from "./model-settings.tsx"
 import { Notifications } from "./notify.tsx"
+import { People } from "./people.tsx"
 import { Field, go, Icon, Known, Person, short, Sigil, size, span, Sure, Tile, WorkspaceLogo, workspaceSigil } from "./ui.tsx"
 
 const Top = ({ title, back, label, icon, always = true }: { title: string; back: string; label: string; icon?: ReactNode; always?: boolean }) =>
@@ -19,7 +21,7 @@ export function Workspace({ p }: { p: Project }) {
   const [note, setNote] = useState("")
   const set = (x: Partial<Project>) => order("project", { id: p.id, ...x })
   const routines = live.routine.filter(r => r.project === p.id).sort((a, b) => b.at - a.at).slice(0, 6)
-  const openNotes = live.message.filter(m => m.project === p.id && !m.room && m.note === "open" && !m.wake)
+  const openNotes = live.message.filter(m => m.project === p.id && m.note === "open" && !m.wake)
   const memory = [...(p.memory ?? [])].sort((a, b) => b.at - a.at)
   const addMemory = (e: FormEvent) => {
     e.preventDefault()
@@ -37,6 +39,7 @@ export function Workspace({ p }: { p: Project }) {
         <label>Live site health address<Field value={p.live ?? ""} save={live => set({ live })} maxLength={500} placeholder="https://app.example.com/health" /></label>
         <p className="dim">For a project that deploys itself; a quest finishes only when the live site runs the new version.</p></>}
       </section>
+      <People project={p} />
       <LogoSection p={p} />
       <section><h2>Servers</h2>
         <label>Where it may work<select value={p.rule} onChange={e => set({ rule: e.target.value as Project["rule"] })}><option value="any">On any server</option><option value="only">Only on these</option><option value="but">On any but these</option></select></label>
@@ -46,7 +49,7 @@ export function Workspace({ p }: { p: Project }) {
       </section>
       <ModelSettings p={p} />
       <section><h2>What the God remembers</h2>
-        <p className="dim">These notes also reach the agents of this workspace’s quests, but not those of quests from rooms.</p>
+        <p className="dim">These notes also reach the agents of this workspace’s quests.</p>
         <Known empty="Nothing remembered yet." items={memory.map(m => ({ id: m.id, text: m.text, note: [m.from, m.at ? short(m.at) : ""].filter(Boolean).join(", ") }))} forget={owner ? id => order("memory.forget", { project: p.id, memory: id }) : undefined} />
         {owner && <form className="stack" onSubmit={addMemory}>
           <div className="joined">
@@ -232,56 +235,12 @@ function RoutineRow({ r, undo }: { r: Routine; undo: boolean }) {
   </li>
 }
 
-export function RoomSettings({ room }: { room: Room }) {
-  const live = useLive()
-  const owner = isOwner(live.me)
-  const invite = live.invite?.room === room.id ? live.invite.url : undefined
-  const [copied, setCopied] = useState(false)
-  const gods = live.project.filter(p => !p.archived).sort((a, b) => a.name.localeCompare(b.name))
-  return <>
-    <Top title={room.name} back={`r/${room.id}`} label="Back to the room" />
-    <div className="page"><div className="column form">
-      {owner && <section><h2>Room</h2>
-        <label>Name<Field value={room.name} save={name => name ? order("room", { id: room.id, name }) : null} maxLength={60} /></label>
-        <fieldset><legend>Gods in it</legend>{gods.map(p => <label key={p.id} className="check"><input type="checkbox" checked={room.gods.includes(p.id)} onChange={e => order("room", { id: room.id, gods: e.target.checked ? [...room.gods, p.id] : room.gods.filter(x => x !== p.id) })} /><Tile kind="workspace" id={p.id} size={20} /><span>{p.name}</span></label>)}</fieldset>
-      </section>}
-      <section><h2>People</h2>
-        <ul className="people">{[...new Set([room.owner, ...room.members])].map(id => {
-          const u = live.user.find(u => u.id === id)
-          return <li key={id}><Person id={id} /><span><b>{u?.name ?? "Somebody"}{id === live.me?.id && " (you)"}</b><small>{id === room.owner || u?.role === "owner" ? "Owner" : "Guest"}{live.here[room.id]?.users.includes(id) ? ", here now" : ""}</small></span>
-            {owner && id !== room.owner && <Sure className="quiet" ask="Remove from room?" onYes={() => order("room.kick", { id: room.id, user: id })}>Remove</Sure>}</li>
-        })}
-          {owner && room.expected?.map(email => <li key={email}><Person id={email} /><span><b>{email}</b><small>Can sign in, has not come yet</small></span>
-            <Sure className="quiet" ask="Do not let in?" onYes={() => order("room.unadd", { id: room.id, email })}>Remove</Sure></li>)}</ul>
-        {owner ? <>
-          <form className="joined add-person" onSubmit={e => { e.preventDefault(); const form = e.currentTarget, email = String(new FormData(form).get("email")).trim(); if (email && order("room.add", { id: room.id, email })) form.reset() }}>
-            <input name="email" type="email" required maxLength={254} placeholder="name@example.com" aria-label="Email address of the person" autoCapitalize="none" autoComplete="off" spellCheck={false} enterKeyHint="done" /><button className="go">Add</button>
-          </form>
-          <p className="dim">They sign in with TerraScale and this address, and see only the rooms they are in. Or make a link that lets in whoever has it, for seven days.</p>
-          <button onClick={() => { setCopied(false); forgetInvite(); order("room.invite", { id: room.id }) }}><Icon name="plus" size={15} />Make an invitation link</button>
-          {invite && <div className="notice"><p>Send this link to the person. It lets them into this room only.</p>
-            <div className="joined"><input readOnly value={invite} aria-label="Invitation link" onFocus={e => e.target.select()} /><button onClick={() => void navigator.clipboard.writeText(invite).then(() => setCopied(true), () => setCopied(false))}>{copied ? "Copied" : "Copy"}</button></div></div>}
-        </> : <Sure ask="Yes, leave this room" onYes={() => { if (order("room.leave", { id: room.id })) go("menu") }}>Leave the room</Sure>}
-      </section>
-      {owner && <section><h2>Archive</h2>
-        {room.archived ? <>
-          <p className="dim">This room is archived. Nobody can write here, and guests do not see it until it is back. Quests that were under way go on.</p>
-          <button className="go" onClick={() => order("room", { id: room.id, archived: false })}>Bring it back</button>
-        </> : <>
-          <p className="dim">Nobody can write in an archived room, and guests do not see it until it is back. Quests that were under way go on.</p>
-          <Sure ask="Archive this room?" onYes={() => order("room", { id: room.id, archived: true })}>Archive</Sure>
-        </>}
-      </section>}
-    </div></div>
-  </>
-}
 
 export function Device() {
   const live = useLive()
   const owner = isOwner(live.me)
   const settings = live.settings.find(s => s.id === "main")
   const archivedProjects = owner ? live.project.filter(x => x.archived).sort((a, b) => a.name.localeCompare(b.name)) : []
-  const archivedRooms = owner ? live.room.filter(r => r.archived).sort((a, b) => a.name.localeCompare(b.name)) : []
 
   return <>
     <Top title="Settings" back="menu" label="Back to the menu" always={false} />
@@ -298,7 +257,7 @@ export function Device() {
         {live.home?.state === "offline" && <p className="dim">Saved here. It goes to GitHub as soon as it answers.{live.home.pending > 0 ? ` (${live.home.pending} waiting)` : ""}</p>}
         {settings?.home && <div className="orders"><a className="button quiet" href="#folder">Open God's folder</a></div>}
       </section>}
-      {owner && (archivedProjects.length > 0 || archivedRooms.length > 0) && <section><h2>Archive</h2>
+      {owner && archivedProjects.length > 0 && <section><h2>Archive</h2>
         <ul className="archive-list">
           {archivedProjects.map(x => <li key={x.id}>
             <Tile kind="workspace" id={x.id} size={32} surface="plate" />
@@ -306,14 +265,6 @@ export function Device() {
             <div className="orders">
               <a className="button quiet" href={`#w/${x.id}`}>Read</a>
               <button onClick={() => order("project", { id: x.id, archived: false })}>Bring back</button>
-            </div>
-          </li>)}
-          {archivedRooms.map(r => <li key={r.id}>
-            <Tile kind="room" id={r.id} size={32} />
-            <span><a href={`#r/${r.id}`}><b>{r.name}</b></a><small>Room{r.archived ? `, archived ${short(r.archived)}` : ""}</small></span>
-            <div className="orders">
-              <a className="button quiet" href={`#r/${r.id}`}>Read</a>
-              <button onClick={() => order("room", { id: r.id, archived: false })}>Bring back</button>
             </div>
           </li>)}
         </ul>

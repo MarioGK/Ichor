@@ -1,6 +1,6 @@
 /**
  * Regression tests for the fresh UI/UX pass:
- * 1. Phone tabbar shows current workspace/room "needs you" count on Quests and an elsewhere cue on Gods
+ * 1. Phone tabbar shows current workspace "needs you" count on Quests and an elsewhere cue on Gods
  * 2. Quest page in "asking" state shows the open Plan right after the hero, before Tasks
  * 3. Touch targets are >= 44px across key pages on a 390px phone with zero horizontal overflow
  * 4. WCAG AA contrast (>= 4.5:1) on disabled primary buttons, turned-off routines, archived Leaders and disabled tabs (dark & light)
@@ -101,7 +101,7 @@ async function cleanup() {
 
 try {
   // Seed ichor.db with Lantern (has needs-you quests), Cinder Notes (0 quests, unique message for search),
-  // Design Review room (1 needs-you quest), servers, habits (one off), leaders (one archived), tavern.
+  // Design Review (1 needs-you quest), servers, habits (one off), leaders (one archived), tavern.
   const homeDir = join(tmp, "ichor")
   mkdirSync(homeDir, { recursive: true, mode: 0o700 })
   const db = new Database(join(homeDir, "ichor.db"), { create: true })
@@ -125,14 +125,13 @@ try {
   })
   put("project", { ...project, id: "quill", name: "Quill Accounting For Small Workshops", folder: "quill", url: "https://example.invalid/quill.git" })
   put("user", { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: t(1000) })
-  put("room", { id: "room-design", name: "Design Review", owner: "owner", members: ["owner"], gods: ["lantern"], at: t(500) })
+  put("project", { ...project, id: "design", name: "Design Review", url: "https://example.invalid/design.git" })
   put("quest", { ...byKey.asking!, at: t(30) })
   put("quest", { ...byKey.working_tasks!, at: t(40) })
   put("quest", { ...byKey.stuck_rounds!, at: t(50) })
   put("quest", {
-    id: "q-room-ask",
-    project: "lantern",
-    room: "room-design",
+    id: "q-design-ask",
+    project: "design",
     n: 60,
     title: "Print shared reading notes cleanly",
     goal: "Add print layout.",
@@ -254,7 +253,7 @@ try {
   await cdp("Page.navigate", { url: `${url}/open/${encodeURIComponent(key)}` })
   await waitFor(`document.querySelector(".tabbar")`, "app shell loaded")
 
-  // --- Test A: Phone tabbar per-workspace/room Map/Quests badge & Gods elsewhere indicator ---
+  // --- Test A: Phone tabbar per-workspace Map/Quests badge & Gods elsewhere indicator ---
   {
     const tabState = () => evalPage<{ badge: string | null; godsElsewhere: boolean }>(`(() => {
       const btns = [...document.querySelectorAll(".tabbar button")];
@@ -272,18 +271,18 @@ try {
     need(cinderTab.badge === null, `Cinder Notes (0 quests) must show no badge on Quests tab, got ${JSON.stringify(cinderTab.badge)}`)
     need(cinderTab.godsElsewhere, `Cinder Notes must show an elsewhere indicator on Gods tab when Lantern needs you`)
 
-    // In Design Review (1 quest needing you in this room, 2 in Lantern elsewhere)
-    await evalPage(`location.hash = "#r/room-design"`)
-    await waitFor(`document.querySelector(".who h1, .gchat-head-title")?.textContent === "Design Review"`, "Room chat")
-    const roomTab = await tabState()
-    need(roomTab.badge === "1", `Design Review must show 1 on Quests tab, got ${JSON.stringify(roomTab.badge)}`)
-    need(roomTab.godsElsewhere, `Design Review must show an elsewhere indicator on Gods tab when Lantern needs you`)
+    // In Design Review (1 quest needing you here, 2 in Lantern elsewhere)
+    await evalPage(`location.hash = "#w/design/chat"`)
+    await waitFor(`document.querySelector(".who h1, .gchat-head-title")?.textContent === "Design Review"`, "Design Review chat")
+    const designTab = await tabState()
+    need(designTab.badge === "1", `Design Review must show 1 on Quests tab, got ${JSON.stringify(designTab.badge)}`)
+    need(designTab.godsElsewhere, `Design Review must show an elsewhere indicator on Gods tab when Lantern needs you`)
 
-    // In Lantern (2 workspace quests + 1 room quest belonging to lantern = 3 quests needing you)
+    // In Lantern (2 quests needing you)
     await evalPage(`location.hash = "#w/lantern"`)
     await waitFor(`document.querySelector(".who h1, .gchat-head-title")?.textContent === "Lantern"`, "Lantern atlas")
     const lanternTab = await tabState()
-    need(lanternTab.badge === "3", `Lantern must show 3 on Quests tab, got ${JSON.stringify(lanternTab.badge)}`)
+    need(lanternTab.badge === "2", `Lantern must show 2 on Quests tab, got ${JSON.stringify(lanternTab.badge)}`)
   }
 
   // --- Test B: Touch targets >= 44px & zero horizontal overflow at 390px ---

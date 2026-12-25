@@ -6,7 +6,7 @@
  * proof, and "Try it". Filters stay on one quiet line; head stays <= 120px on phone.
  */
 import { memo, useMemo, useState } from "react"
-import type { Leader, Project, Quest, Room } from "../../types.ts"
+import type { Leader, Project, Quest } from "../../types.ts"
 import { feel } from "../effects/feel.ts"
 import { useLive } from "../live.ts"
 import { useTheme } from "../plate.ts"
@@ -34,7 +34,7 @@ export type Relic = {
   treasureName: string
   /** One plain sentence describing what this quest brought to the owner. */
   brought: string
-  /** Campaign name derived from room, leader field, or Solo. */
+  /** Campaign name derived from leader field, or Solo. */
   campaign: string
   monthKey: string
   monthLabel: string
@@ -162,20 +162,16 @@ function fmtMinutesShort(m: number | null): string {
 export function buildRelics(opts: {
   quests: readonly Quest[]
   leaders: readonly Leader[]
-  rooms?: readonly Room[]
   projectId?: string
-  roomId?: string
   now?: number
-  campaignOf?: (q: Quest, leader?: Leader, room?: Room) => string
+  campaignOf?: (q: Quest, leader?: Leader) => string
 }): Relic[] {
   const now = opts.now ?? Date.now()
   const leaderById = new Map(opts.leaders.map(l => [l.id, l]))
-  const roomById = new Map((opts.rooms ?? []).map(r => [r.id, r]))
 
   const delivered = opts.quests
     .filter(q => {
       if (q.state !== "delivered") return false
-      if (opts.roomId) return q.room === opts.roomId
       if (opts.projectId) return q.project === opts.projectId
       return true
     })
@@ -197,12 +193,11 @@ export function buildRelics(opts: {
 
   return delivered.map(q => {
     const leader = q.hero ? leaderById.get(q.hero) : undefined
-    const room = q.room ? roomById.get(q.room) : undefined
     const whenAt = q.ended ?? q.at
     const when = formatRelicWhen(whenAt, now)
     const campaign = opts.campaignOf
-      ? opts.campaignOf(q, leader, room)
-      : room?.name || leader?.field?.trim() || "Solo"
+      ? opts.campaignOf(q, leader)
+      : leader?.field?.trim() || "Solo"
 
     const lookUrl = safeLink(q.look?.trim())
     const minutes = typeof q.ended === "number" && q.ended > q.at ? (q.ended - q.at) / 60_000 : null
@@ -268,22 +263,18 @@ export type TrophyHallViewProps = {
   project: Project
   quests: readonly Quest[]
   leaders: readonly Leader[]
-  rooms?: readonly Room[]
-  room?: Room
   guest?: boolean
   now?: number
   onBack?: () => void
   questHref?: (q: Quest) => string
   leaderHref?: (l: Leader) => string
-  campaignOf?: (q: Quest, leader?: Leader, room?: Room) => string
+  campaignOf?: (q: Quest, leader?: Leader) => string
 }
 
 export const TrophyHallView = memo(function TrophyHallView({
   project,
   quests,
   leaders,
-  rooms,
-  room,
   guest,
   now = Date.now(),
   onBack,
@@ -302,13 +293,11 @@ export const TrophyHallView = memo(function TrophyHallView({
       buildRelics({
         quests,
         leaders,
-        rooms,
-        projectId: room ? undefined : project.id,
-        roomId: room?.id,
+        projectId: project.id,
         now,
         campaignOf,
       }),
-    [quests, leaders, rooms, project.id, room?.id, now, campaignOf],
+    [quests, leaders, project.id, now, campaignOf],
   )
 
   const campaigns = useMemo(() => {
@@ -359,7 +348,7 @@ export const TrophyHallView = memo(function TrophyHallView({
   const emptyUrl = useMemo(() => svgUrl(emptyScene("all-done", { tone, size: 160 })), [tone])
 
   const qHref = (q: Quest) =>
-    questHref ? questHref(q) : room ? `#r/${room.id}/quest/${q.id}` : `#w/${q.project}/quest/${q.id}`
+    questHref ? questHref(q) : `#w/${q.project}/quest/${q.id}`
   const lHref = (l: Leader) => (leaderHref ? leaderHref(l) : `#w/${l.project}/leaders/${l.id}`)
 
   const liftRelic = (r: Relic) => {
@@ -724,15 +713,14 @@ export const TrophyHallView = memo(function TrophyHallView({
 })
 
 /** Live-connected Trophy Hall page drop-in. */
-export function TrophyHall({ project, room, onBack }: { project: Project; room?: Room; onBack?: () => void }) {
+export function TrophyHall({ project, onBack }: { project: Project; onBack?: () => void }) {
   const live = useLive()
   return (
     <TrophyHallView
       project={project}
-      room={room}
+     
       quests={live.quest}
       leaders={live.leader}
-      rooms={live.room}
       guest={live.me?.role === "guest"}
       onBack={onBack}
     />

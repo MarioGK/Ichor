@@ -1527,11 +1527,14 @@ function cutText(text: string, max: number, notice = "\n…(truncated)"): string
  * Reads one or more paths or folders (such as plans/<workspace>) for a God read follow-up turn,
  * strictly capped at `maxChars` (default 20,000) and never holding up a turn if the folder is away.
  */
-export async function readForGod(targets: string[], maxChars = 20_000, waitMs = homeTiming.turnWaitMs): Promise<string> {
+/** Reads files for the God. With `only`, the folder of one workspace, nothing of another one is there: no file, no name in a list. */
+export async function readForGod(targets: string[], maxChars = 20_000, waitMs = homeTiming.turnWaitMs, only?: string): Promise<string> {
   const url = resetIfUrlChanged()
   if (!url) return "The God's folder is turned off."
   await waitInitialLoad(url, waitMs)
-  const files = overlaidFiles(url)
+  const every = overlaidFiles(url)
+  const own = (path: string) => { const [top, ws, ...rest] = path.split("/"); return top !== "god" && top !== "plans" || !rest.length || ws === only }
+  const files = only ? new Map([...every].filter(([path]) => own(path))) : every
   const allPaths = [...files.keys()].sort((a, b) => a.localeCompare(b))
   type Entry = { header: string; parts: string[] }
   const entries: Entry[] = []

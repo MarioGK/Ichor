@@ -305,7 +305,7 @@ try {
   })
   try {
     let ok = false
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 600; i++) {
       if (await fetch(`${baseUrl}/health`).then(r => r.ok, () => false)) { ok = true; break }
       await Bun.sleep(50)
     }

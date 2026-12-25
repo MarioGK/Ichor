@@ -749,7 +749,7 @@ esac
     const glance = await import("../../src/web/game/glance.ts")
     const needs = await import("../../src/needs.ts")
     const stuck = await import("../../src/stuck.ts")
-    const rooms = await import("../../src/rooms.ts")
+    const shared = await import("../../src/shared.ts")
     const prompts = await import("../../src/prompts.ts")
     const store = await import("../../src/store.ts")
 
@@ -765,7 +765,9 @@ esac
     }
     const owner = store.save("user", { id: "u-slow-owner", name: "Owner", email: "o@test.invalid", role: "owner", at: 1 })
     const guestUser = store.save("user", { id: "u-slow-guest", name: "Guest", email: "g@test.invalid", role: "guest", at: 2 })
+    const outUser = store.save("user", { id: "u-slow-out", name: "Outsider", email: "out@test.invalid", role: "guest", at: 3 })
     const guestMe: import("../../src/auth.ts").Me = { id: guestUser.id, owner: false, session: "sess-g" }
+    const outMe: import("../../src/auth.ts").Me = { id: outUser.id, owner: false, session: "sess-o" }
     const proj = store.save("project", {
       id: "proj-slow-unit",
       name: "SlowProj",
@@ -777,14 +779,7 @@ esac
       models,
       allowed: { party: ["claudeAgent/claude-sonnet-4-6:medium"], judge: ["claudeAgent/claude-opus-5-6:high"] },
     })
-    const room = store.save("room", {
-      id: "room-slow-unit",
-      name: "Guests",
-      owner: owner.id,
-      members: [owner.id, guestUser.id],
-      gods: [proj.id],
-      at: 10,
-    })
+    store.savePeople(proj.id, [guestUser.id], [])
 
     const openStates: QuestState[] = ["posted", "planning", "working", "judging", "pushing"]
     for (const st of openStates) {
@@ -792,7 +787,6 @@ esac
         const expected = ownerSlowLine(fromHistory)
         const qCase = mkQuest(`q-case-${st}-${fromHistory}`, {
           project: proj.id,
-          room: room.id,
           state: st,
           help: {
             state: "looking",
@@ -822,16 +816,18 @@ esac
 
         // Notifications: none while looking.
         need(!needs.needsYou(qCase), `${st}: needsYou must be false while looking`)
-        const nList = needs.openNeeds({ quests: [qCase], tasks: [], messages: [], projects: [proj], rooms: [room], users: [owner, guestUser] })
+        const nList = needs.openNeeds({ quests: [qCase], tasks: [], messages: [], projects: [proj], users: [owner, guestUser] })
         need(nList.length === 0, `${st}: expected 0 needs while looking, got ${nList.length}`)
 
-        // Guest sees nothing of help/looking.
+        // Guest sees nothing of help/looking; member sees quest state without internal fields; outsider sees nothing.
         const gs = status.say(qCase, [], { guest: true })
         need(gs.now !== expected, `${st}: guest must not see slow looking sentence`)
         const ggl = glance.questGlance(qCase, { tasks: [], project: proj, now: T0 + 1000, guest: true })
         need(!ggl.why && !ggl.you, `${st}: guest glance must hide slow case`)
-        const gDoc = rooms.view(guestMe, "quest", qCase) as Quest | undefined
-        need(!!gDoc && !gDoc.help && !gDoc.looked && !gDoc.godNote, `${st}: guest quest view must strip help/looked/godNote`)
+        const gDoc = shared.view(guestMe, "quest", qCase) as Quest | undefined
+        need(!!gDoc && gDoc.help?.state === qCase.help?.state && !gDoc.looked && !gDoc.godNote && !gDoc.twiceReset && !gDoc.help?.pending && !gDoc.help?.case?.thread && !gDoc.help?.case?.run && !gDoc.help?.case?.line,
+          `${st}: member quest view must strip looked/godNote/twiceReset/pending/thread/run/line`)
+        need(shared.view(outMe, "quest", qCase) === undefined, `${st}: outsider must not see quest`)
       }
     }
 
@@ -854,7 +850,6 @@ esac
     const qAskedSlow = store.save("quest", mkQuest("q-slow-asked", {
       n: 42,
       project: proj.id,
-      room: room.id,
       state: "working",
       help: {
         state: "asked",
@@ -895,14 +890,23 @@ esac
       tasks: [],
       messages: [fixMsg],
       projects: [proj],
-      rooms: [room],
       users: [owner, guestUser],
     })
     need(askedNeeds.length === 1, `Expected exactly 1 need when slow case asks, got ${askedNeeds.length}: ${JSON.stringify(askedNeeds)}`)
     need(askedNeeds[0]!.body === longQuestion, `Need body must hold the question text: ${askedNeeds[0]!.body}`)
     need(!askedNeeds[0]!.answers.some(a => a.do === "again" || /try again/i.test(a.label)),
       `Slow ask need must never offer Try again: ${JSON.stringify(askedNeeds[0]!.answers)}`)
-    need(rooms.view(guestMe, "message", fixMsg) === undefined, "Guest must never see fix chat message.")
+    const memberAskedQ = shared.view(guestMe, "quest", qAskedSlow) as Quest | undefined
+    need(memberAskedQ && !needs.needsYou(memberAskedQ), "Owner-only slow question must not need a member.")
+    need(needs.openNeeds({
+      quests: [qAskedSlow],
+      tasks: [],
+      messages: [fixMsg],
+      projects: [proj],
+      users: [owner, guestUser],
+      member: guestUser.id,
+    }).length === 0, "Member must get 0 needs for an owner-only slow question.")
+    need(shared.view(outMe, "message", fixMsg) === undefined, "Outsider must never see fix chat message.")
 
     // Wake note formatting & buildWakeFiles (now.md, 00-start.md non-stuck heading, Angel never Judge).
     const qJudgeSlow = store.save("quest", mkQuest("q-slow-judge", {
@@ -1048,7 +1052,6 @@ esac
       const qTwiceLook = store.save("quest", mkQuest("q-twice-look", {
         n: 46,
         project: proj.id,
-        room: room.id,
         state: "working",
         events: [
           { at: T0 + 1 * MIN, what: "again", n: 1, cause: "answer", why: "First missing JSON" },
