@@ -32,6 +32,9 @@ export type Logo = {
   at?: number
 }
 
+/** A fresh start line in a workspace's own chat or a room. Messages with `at >= line.at` are after it. */
+export type Fresh = { id: string; at: number; kept?: number; routine?: string }
+
 /** A workspace: one repository and exactly one God. */
 export type Project = {
   id: string
@@ -68,6 +71,10 @@ export type Project = {
   archived?: number
   /** Stable folder slug for this workspace in the God's own folder. */
   folder?: string
+  /** Fresh start lines for this workspace's own chat. The last entry is the current line. */
+  fresh?: Fresh[]
+  /** Old God threads still being stopped and settled after a fresh start. */
+  leaving?: Run[]
 }
 
 export type AbilityKey = "steer" | "leader" | "tell" | "routines" | "remember" | "folder" | "room"
@@ -418,11 +425,11 @@ export type Leader = { id: string; project: string; name: string; field: string;
 export type Tavern = { id: string; project: string; quest?: string; from: string; kind: "leader" | "ichor" | "you" | "god"; text: string; at: number }
 
 export type User = { id: string; name: string; email: string; role: "owner" | "guest"; at: number; seen?: number; feast?: number }
-export type Room = { id: string; name: string; owner: string; members: string[]; gods: string[]; at: number; archived?: number }
+export type Room = { id: string; name: string; owner: string; members: string[]; gods: string[]; at: number; archived?: number; fresh?: Fresh[] }
 export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; room?: string }
 
-/** One night's care of a workspace, and how to take it back. */
-export type Routine = { id: string; project: string; kind: "tidy" | "improve"; state: "running" | "done" | "failed" | "undone"; run?: Run; at: number; ended?: number; changes?: string[]; why?: string; undo?: { kind: Kind; doc: unknown }[] }
+/** One night's care of a workspace, or a fresh-start memory clear, and how to take it back. */
+export type Routine = { id: string; project: string; kind: "tidy" | "improve" | "fresh"; state: "running" | "done" | "failed" | "undone"; run?: Run; at: number; ended?: number; changes?: string[]; why?: string; undo?: { kind: Kind; doc: unknown }[] }
 
 export type When = { days: number[]; at: string } | { days: number[]; every: number; from?: string; to?: string }
 /** One recurring wish of the owner, sent to the workspace's God on schedule. */
