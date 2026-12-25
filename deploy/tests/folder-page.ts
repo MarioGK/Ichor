@@ -681,7 +681,7 @@ fi
       need(newSkillCheck.overflow <= 0, `New skill view overflows horizontally at ${width}px by ${newSkillCheck.overflow}px`)
 
       // Chat view: SavedLine link and .md-quest-ref card >= 44px tall, no overflow.
-      await evaluate(`location.hash = "#chat/p-folder-test"`)
+      await evaluate(`location.hash = "#w/p-folder-test/chat"`)
       await waitPage(`SavedLine and md-quest-ref at ${width}px`, `Boolean(document.querySelector(".saved-line a") && document.querySelector(".md-quest-ref"))`)
       const chatCheck = await evaluate<{ savedHeight: number; questRefHeight: number; overflow: number }>(`(() => ({
         savedHeight: Math.round(document.querySelector(".saved-line a").getBoundingClientRect().height * 10) / 10,

@@ -494,7 +494,7 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     // 1. Sign in via /open/<key> and check dark mode rail + fallback + chosen row (--raise).
     await nav(`${baseUrl}/open/${key}`)
     await waitFor(`document.querySelector(".rail .row-chat")`, "rail rows loaded")
-    await nav(`${baseUrl}/#w/w-obsidian`)
+    await nav(`${baseUrl}/#w/w-obsidian/chat`)
     await waitFor(`(() => {
       const imgs = [...document.querySelectorAll(".rail .logo-tile img")];
       return imgs.length === 4 && imgs.every(i => i.complete && i.naturalWidth > 0);
@@ -533,7 +533,7 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     need(headCheck.logoInFace === 0, "Logo must never appear inside .face")
 
     // Open Amber for desktop dark/light shots + God sigil check in chat & tavern.
-    await nav(`${baseUrl}/#w/w-amber`)
+    await nav(`${baseUrl}/#w/w-amber/chat`)
     await waitFor(`document.querySelector("aside .bar-top .board-brand")?.getAttribute("aria-label") === "Amber"`, "Amber board open")
     await Bun.sleep(200)
     const godInChat = await cdp.eval<{ has: boolean; isLogo: boolean }>(`(() => {
@@ -601,7 +601,7 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     await waitFor(`document.querySelectorAll("fieldset .check .logo-tile img").length >= 3`, "Room settings shows small workspace logos")
 
     // Search hits: workspace hit gets logo, room hit keeps room name only
-    await nav(`${baseUrl}/#w/w-amber`)
+    await nav(`${baseUrl}/#w/w-amber/chat`)
     await Bun.sleep(100)
     await cdp.eval(`document.querySelector(".search-trigger").click()`)
     await waitFor(`document.querySelector(".search-input")`, "Search panel opened")

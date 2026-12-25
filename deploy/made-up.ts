@@ -256,6 +256,7 @@ put("asking", mkQuest({
     title: "Add timer sound option",
     plain: "Add a sound toggle in settings and store the preference.",
     files: ["src/settings.ts"],
+    prove: [{ run: "bun deploy/tests/timer-settings.ts", before: true, files: ["deploy/tests/timer-settings.ts"] }],
     after: [],
     state: "waiting",
   }),
@@ -266,6 +267,7 @@ put("asking", mkQuest({
     title: "Trigger chime at zero",
     plain: "Play the gentle chime when the countdown ends unless muted.",
     files: ["src/settings.ts", "src/timer.ts"],
+    prove: [{ run: "bun deploy/tests/timer-chime.ts", before: true, files: ["deploy/tests/timer-chime.ts"] }, { picture: "Timer mute toggle in settings" }],
     after: [1],
     held: [{ n: 1, file: "src/settings.ts" }],
     state: "waiting",
@@ -814,6 +816,548 @@ for (const [key, n, title, rawWhy] of legacyStuckSpecs) {
     ],
   }))
 }
+
+// 59-66. Proof-of-work states: all proven, some not proven, proof running, proof failed,
+//        picture only, planned before this version, 25 asked things, very long commands and names.
+
+// 59. All proven (commands with before/after, plain command, and opened page).
+put("proof_all", mkQuest({
+  id: "q-proof-all",
+  n: 59,
+  title: "Export reading log as plain text",
+  state: "delivered",
+  hero: "lead-sable",
+  built: "Added plain-text reading log export with date range filtering.",
+  look: "Open the Lantern archive and choose Export plain text.",
+  commit: "44556677889900aabbccddeeff00112233445566",
+  at: ago(280),
+  pushed: ago(224),
+  ended: ago(220),
+  proofs: [
+    {
+      id: "P1",
+      n: 1,
+      what: { run: "bun deploy/tests/export.ts", before: true, files: ["deploy/tests/export.ts"] },
+      state: "ok",
+      now: { key: "k-pa-1-now", commit: "44556677889900aabbccddeeff00112233445566", tree: "t-pa-now", code: 0, ms: 41_000, at: ago(230), server: "north", last: "Export check passed (12 cases).", out: "media_proof_all_1" },
+      before: { key: "k-pa-1-before", commit: "3344556677889900aabbccddeeff001122334455", tree: "t-pa-base", code: 1, ms: 12_400, at: ago(230), server: "north", last: "FAIL: exportText is not defined", out: "media_proof_all_1_before" },
+    },
+    {
+      id: "P2",
+      n: 2,
+      what: { run: "bun deploy/tests/export-range.ts" },
+      state: "ok",
+      now: { key: "k-pa-2-now", commit: "44556677889900aabbccddeeff00112233445566", tree: "t-pa-now", code: 0, ms: 8_200, at: ago(229), server: "south", last: "Date range filter passed.", out: "media_proof_all_2" },
+    },
+    {
+      id: "P3",
+      what: { page: "https://lantern.example.invalid/export" },
+      state: "ok",
+      status: 200,
+    },
+  ],
+  asked: [
+    { of: 1, what: "Download reading log as plain text without HTML markup", there: true, saw: "Downloaded the text file and checked every line.", proofs: ["P1"] },
+    { of: 2, what: "Filter exported entries by start and end date", there: true, saw: "Filtered a two-week range and verified boundaries.", proofs: ["P2"] },
+    { of: 3, what: "Export address answers cleanly on the live site", there: true, saw: "Opened the export page.", proofs: ["P3"] },
+  ],
+  events: [
+    { at: ago(280), what: "posted" },
+    { at: ago(270), what: "planned" },
+    { at: ago(265), what: "begun", n: 1, server: "north", model: "atelier/spark:medium" },
+    { at: ago(245), what: "done", n: 1, server: "north" },
+    { at: ago(245), what: "begun", n: 2, server: "south", model: "atelier/spark:medium" },
+    { at: ago(232), what: "done", n: 2, server: "south" },
+    { at: ago(230), what: "judge", n: 1, server: "south", model: "atelier/quill:high" },
+    { at: ago(225), what: "passed", n: 1, server: "south", model: "atelier/quill:high" },
+    { at: ago(224), what: "pushing" },
+    { at: ago(220), what: "delivered" },
+  ],
+}), [
+  mkTask({
+    id: "q-proof-all-1",
+    quest: "q-proof-all",
+    n: 1,
+    title: "Format plain-text reading log",
+    plain: "Turn saved reading entries into clean plain-text lines.",
+    result: "Plain-text export outputs dated entries without markup.",
+    state: "done",
+    prove: [{ run: "bun deploy/tests/export.ts", before: true, files: ["deploy/tests/export.ts"] }],
+    proofs: [{
+      id: "P1",
+      n: 1,
+      what: { run: "bun deploy/tests/export.ts", before: true, files: ["deploy/tests/export.ts"] },
+      state: "ok",
+      now: { key: "k-pa-1-now", commit: "44556677889900aabbccddeeff00112233445566", tree: "t-pa-now", code: 0, ms: 41_000, at: ago(230), server: "north", last: "Export check passed (12 cases).", out: "media_proof_all_1" },
+      before: { key: "k-pa-1-before", commit: "3344556677889900aabbccddeeff001122334455", tree: "t-pa-base", code: 1, ms: 12_400, at: ago(230), server: "north", last: "FAIL: exportText is not defined", out: "media_proof_all_1_before" },
+    }],
+  }),
+  mkTask({
+    id: "q-proof-all-2",
+    quest: "q-proof-all",
+    n: 2,
+    title: "Add date range filter to export",
+    plain: "Filter exported entries to the selected start and end dates.",
+    result: "Export respects inclusive start and end dates.",
+    state: "done",
+    after: [1],
+    prove: [{ run: "bun deploy/tests/export-range.ts" }],
+    proofs: [{
+      id: "P2",
+      n: 2,
+      what: { run: "bun deploy/tests/export-range.ts" },
+      state: "ok",
+      now: { key: "k-pa-2-now", commit: "44556677889900aabbccddeeff00112233445566", tree: "t-pa-now", code: 0, ms: 8_200, at: ago(229), server: "south", last: "Date range filter passed.", out: "media_proof_all_2" },
+    }],
+  }),
+])
+
+// 60. Some not proven (proven + picture + Judge claim without proof).
+put("proof_partial", mkQuest({
+  id: "q-proof-partial",
+  n: 60,
+  title: "Add export dialog with dark mode spacing",
+  state: "push?",
+  hero: "lead-kestrel",
+  built: "Added export dialog with keyboard focus handling and dark-mode spacing.",
+  evidence: ["Opened the export dialog on desktop and narrow phone screens."],
+  shots: [{ id: "shot_proof_partial", what: "Export dialog in dark mode", by: "judge" }],
+  commit: "556677889900aabbccddeeff0011223344556677",
+  at: ago(70),
+  proofs: [
+    {
+      id: "P1",
+      n: 1,
+      what: { run: "bun deploy/tests/export-dialog.ts", before: true, files: ["deploy/tests/export-dialog.ts"] },
+      state: "ok",
+      now: { key: "k-pp-1-now", commit: "556677889900aabbccddeeff0011223344556677", tree: "t-pp-now", code: 0, ms: 14_500, at: ago(12), server: "north", last: "Dialog open/close test passed.", out: "media_proof_partial_1" },
+      before: { key: "k-pp-1-before", commit: "44556677889900aabbccddeeff00112233445566", tree: "t-pp-base", code: 1, ms: 6_100, at: ago(12), server: "north", last: "FAIL: dialog button missing" },
+    },
+    {
+      id: "P2",
+      n: 2,
+      what: { picture: "Export dialog in dark mode", why: "Visual spacing is checked by eye." },
+      state: "none",
+      shot: "shot_proof_partial",
+    },
+  ],
+  asked: [
+    { of: 1, what: "Export dialog opens and closes cleanly with the keyboard", there: true, saw: "Pressed Enter and Escape; focus returned to the trigger.", proofs: ["P1"] },
+    { of: 2, what: "Dark mode spacing inside the dialog is balanced", there: true, saw: "Checked margins at 360 px and 1440 px.", proofs: ["P2"] },
+    { of: 3, what: "Large exports show a clear waiting message without freezing", there: true, saw: "Clicked export on a big sample and it looked responsive.", proofs: [] },
+  ],
+  events: [
+    { at: ago(70), what: "posted" },
+    { at: ago(60), what: "planned" },
+    { at: ago(15), what: "judge", n: 1, server: "south", model: "atelier/quill:high" },
+    { at: ago(8), what: "passed", n: 1, server: "south", model: "atelier/quill:high" },
+  ],
+}), [
+  mkTask({
+    id: "q-proof-partial-1",
+    quest: "q-proof-partial",
+    n: 1,
+    title: "Build export dialog controls",
+    plain: "Build the accessible export dialog and keyboard shortcuts.",
+    result: "Export dialog opens, traps focus, and restores focus on close.",
+    state: "done",
+    prove: [{ run: "bun deploy/tests/export-dialog.ts", before: true, files: ["deploy/tests/export-dialog.ts"] }],
+    proofs: [{
+      id: "P1",
+      n: 1,
+      what: { run: "bun deploy/tests/export-dialog.ts", before: true, files: ["deploy/tests/export-dialog.ts"] },
+      state: "ok",
+      now: { key: "k-pp-1-now", commit: "556677889900aabbccddeeff0011223344556677", tree: "t-pp-now", code: 0, ms: 14_500, at: ago(12), server: "north", last: "Dialog open/close test passed.", out: "media_proof_partial_1" },
+      before: { key: "k-pp-1-before", commit: "44556677889900aabbccddeeff00112233445566", tree: "t-pp-base", code: 1, ms: 6_100, at: ago(12), server: "north", last: "FAIL: dialog button missing" },
+    }],
+  }),
+])
+
+// 61. Proof running (one proven, one actively running proof, one waiting).
+put("proof_running", mkQuest({
+  id: "q-proof-running",
+  n: 61,
+  title: "Add focus timer with keyboard controls",
+  state: "working",
+  hero: "lead-bramble",
+  at: ago(30),
+  events: [
+    { at: ago(30), what: "posted" },
+    { at: ago(25), what: "planned" },
+    { at: ago(24), what: "begun", n: 1, server: "north", model: "atelier/spark:medium" },
+    { at: ago(16), what: "done", n: 1, server: "north" },
+    { at: ago(16), what: "begun", n: 2, server: "south", model: "atelier/spark:medium" },
+  ],
+}), [
+  mkTask({
+    id: "q-proof-running-1",
+    quest: "q-proof-running",
+    n: 1,
+    title: "Add countdown state",
+    plain: "Track remaining minutes and pause or resume cleanly.",
+    result: "Countdown ticks accurately and keeps state when paused.",
+    state: "done",
+    prove: [{ run: "bun deploy/tests/timer-state.ts", before: true, files: ["deploy/tests/timer-state.ts"] }],
+    proofs: [{
+      id: "P1",
+      n: 1,
+      what: { run: "bun deploy/tests/timer-state.ts", before: true, files: ["deploy/tests/timer-state.ts"] },
+      state: "ok",
+      now: { key: "k-pr-1-now", commit: "6677889900aabbccddeeff001122334455667788", tree: "t-pr-1", code: 0, ms: 5_400, at: ago(16), server: "north", last: "Timer state checks passed." },
+      before: { key: "k-pr-1-before", commit: "556677889900aabbccddeeff0011223344556677", tree: "t-pr-0", code: 1, ms: 2_300, at: ago(16), server: "north", last: "FAIL: timer missing" },
+    }],
+  }),
+  mkTask({
+    id: "q-proof-running-2",
+    quest: "q-proof-running",
+    n: 2,
+    title: "Wire spacebar start and pause",
+    plain: "Let spacebar start or pause the focus timer when focused.",
+    state: "running",
+    prove: [{ run: "bun deploy/tests/timer-keys.ts", before: true, files: ["deploy/tests/timer-keys.ts"] }],
+    proofs: [{
+      id: "P1",
+      n: 2,
+      what: { run: "bun deploy/tests/timer-keys.ts", before: true, files: ["deploy/tests/timer-keys.ts"] },
+      state: "runs",
+    }],
+    run: { server: "south", thread: "th-pr-2", link: "", model: "atelier/spark:medium", started: ago(16), ended: ago(2) },
+  }),
+  mkTask({
+    id: "q-proof-running-3",
+    quest: "q-proof-running",
+    n: 3,
+    title: "Announce timer end to screen readers",
+    plain: "Announce when the timer hits zero via a live status region.",
+    after: [2],
+    state: "waiting",
+    prove: [{ run: "bun deploy/tests/timer-live.ts" }],
+  }),
+])
+
+// 62. A proof that failed (wrong exit code + passed on both old and new code + timed out).
+put("proof_failed", mkQuest({
+  id: "q-proof-failed",
+  n: 62,
+  title: "Keep reading position synced across devices",
+  state: "stuck",
+  hero: "lead-kestrel",
+  why: "Task 1 proof failed on server north after 3 tries.",
+  at: ago(95),
+  events: [
+    { at: ago(95), what: "posted" },
+    { at: ago(88), what: "planned" },
+    { at: ago(85), what: "begun", n: 1, server: "north", model: "atelier/spark:medium" },
+    { at: ago(12), what: "stuck", cause: "error", why: "Task 1 proof failed on server north after 3 tries." },
+  ],
+}), [
+  mkTask({
+    id: "q-proof-failed-1",
+    quest: "q-proof-failed",
+    n: 1,
+    title: "Sync reading position across tabs",
+    plain: "Send the current page offset to other open tabs.",
+    state: "stuck",
+    tries: 3,
+    prove: [{ run: "bun deploy/tests/sync.ts", before: true, files: ["deploy/tests/sync.ts"] }],
+    proofs: [{
+      id: "P1",
+      n: 1,
+      what: { run: "bun deploy/tests/sync.ts", before: true, files: ["deploy/tests/sync.ts"] },
+      state: "bad",
+      now: { key: "k-pf-1-now", commit: "77889900aabbccddeeff00112233445566778899", tree: "t-pf-1", code: 1, ms: 19_300, at: ago(14), server: "north", last: "FAIL: expected tab 2 at offset 420, got 0", out: "media_proof_fail_1" },
+      before: { key: "k-pf-1-before", commit: "6677889900aabbccddeeff001122334455667788", tree: "t-pf-0", code: 1, ms: 18_100, at: ago(14), server: "north", last: "FAIL: sync handler not found", out: "media_proof_fail_1_before" },
+      why: "Exited with 1, expected 0.",
+    }],
+  }),
+  mkTask({
+    id: "q-proof-failed-2",
+    quest: "q-proof-failed",
+    n: 2,
+    title: "Guard against stale timestamps",
+    plain: "Ignore older position updates when a newer one arrived.",
+    state: "stuck",
+    tries: 2,
+    prove: [
+      { run: "bun deploy/tests/sync-order.ts", before: true, files: ["deploy/tests/sync-order.ts"] },
+      { run: "bun deploy/tests/sync-hang.ts", minutes: 5 },
+    ],
+    proofs: [
+      {
+        id: "P1",
+        n: 2,
+        what: { run: "bun deploy/tests/sync-order.ts", before: true, files: ["deploy/tests/sync-order.ts"] },
+        state: "bad",
+        now: { key: "k-pf-2-now", commit: "77889900aabbccddeeff00112233445566778899", tree: "t-pf-1", code: 0, ms: 3_100, at: ago(13), server: "south", last: "PASS: ordering ok" },
+        before: { key: "k-pf-2-before", commit: "6677889900aabbccddeeff001122334455667788", tree: "t-pf-0", code: 0, ms: 2_900, at: ago(13), server: "south", last: "PASS: ordering ok" },
+        why: "It also passes on the code from before, so it proves nothing.",
+      },
+      {
+        id: "P2",
+        n: 2,
+        what: { run: "bun deploy/tests/sync-hang.ts", minutes: 5 },
+        state: "bad",
+        now: { key: "k-pf-3-now", commit: "77889900aabbccddeeff00112233445566778899", tree: "t-pf-1", code: null, late: true, ms: 300_000, at: ago(12), server: "south", last: "Waiting for peer reply..." },
+        why: "Stopped after 5 minutes (time limit).",
+      },
+    ],
+  }),
+])
+
+// 63. A picture only (visual polish where a command cannot prove it).
+put("proof_picture", mkQuest({
+  id: "q-proof-picture",
+  n: 63,
+  title: "Warm paper border on study cards",
+  state: "delivered",
+  hero: "lead-vesper",
+  built: "Softened the card border tint in light mode and aligned card spacing.",
+  look: "Open the Lantern study cards in light mode.",
+  shots: [{ id: "shot_proof_picture", what: "Study cards with warm paper border", by: "judge" }],
+  commit: "889900aabbccddeeff0011223344556677889900",
+  at: ago(310),
+  pushed: ago(265),
+  ended: ago(260),
+  proofs: [
+    {
+      id: "P1",
+      what: { picture: "Study cards with warm paper border", why: "Visual border polish cannot be proven by a test command." },
+      state: "none",
+      shot: "shot_proof_picture",
+    },
+  ],
+  asked: [
+    { of: 1, what: "Study cards show a warm paper border in light mode", there: true, saw: "Checked light and dark cards at 360 px and 1440 px.", proofs: ["P1"] },
+  ],
+  events: [
+    { at: ago(310), what: "posted" },
+    { at: ago(300), what: "planned" },
+    { at: ago(270), what: "passed", n: 1, server: "south", model: "atelier/quill:high" },
+    { at: ago(265), what: "pushing" },
+    { at: ago(260), what: "delivered" },
+  ],
+}), [
+  mkTask({
+    id: "q-proof-picture-1",
+    quest: "q-proof-picture",
+    n: 1,
+    title: "Tune study card border tint",
+    plain: "Adjust light-mode study card borders for gentle contrast.",
+    result: "Light-mode study cards now use a warm paper border.",
+    state: "done",
+    prove: [{ picture: "Study cards with warm paper border", why: "Visual polish only." }],
+    proofs: [{ id: "P1", n: 1, what: { picture: "Study cards with warm paper border", why: "Visual polish only." }, state: "none", shot: "shot_proof_picture" }],
+  }),
+])
+
+// 64. Planned before this version (no prove, no proofs, no asked).
+put("proof_legacy", mkQuest({
+  id: "q-proof-legacy",
+  n: 64,
+  title: "Tighten chapter list margins",
+  state: "delivered",
+  hero: "lead-sable",
+  built: "Adjusted chapter list spacing so two extra rows fit on phones.",
+  commit: "9900aabbccddeeff0011223344556677889900aa",
+  at: ago(350),
+  pushed: ago(305),
+  ended: ago(300),
+  events: [
+    { at: ago(350), what: "posted" },
+    { at: ago(340), what: "planned" },
+    { at: ago(310), what: "passed", n: 1, server: "north", model: "atelier/quill:high" },
+    { at: ago(305), what: "pushing" },
+    { at: ago(300), what: "delivered" },
+  ],
+}), [
+  mkTask({
+    id: "q-proof-legacy-1",
+    quest: "q-proof-legacy",
+    n: 1,
+    title: "Update chapter list row padding",
+    plain: "Reduce vertical padding on chapter list rows for small screens.",
+    result: "Two more chapters fit above the fold on narrow screens.",
+    checked: "Helper checked spacing at 360 px and desktop widths.",
+    summary: "Adjusted list padding tokens from 14px to 10px without shrinking tap height.",
+    state: "done",
+  }),
+  mkTask({
+    id: "q-proof-legacy-2",
+    quest: "q-proof-legacy",
+    n: 2,
+    title: "Check keyboard focus ring",
+    plain: "Keep focus outlines clear around tighter chapter rows.",
+    result: "Focus outlines stay crisp with no clipping.",
+    state: "done",
+    after: [1],
+  }),
+])
+
+// 65. 25 asked things (non-proven placed past index 6 to prove non-proven-first ordering and Show more button).
+{
+  const manyProofs: Quest["proofs"] = []
+  const manyAsked: NonNullable<Quest["asked"]> = []
+  const notProvenAt = new Set([10, 17, 24])
+  const pictureAt = 13
+  for (let i = 1; i <= 25; i++) {
+    const pid = `P${i}`
+    if (notProvenAt.has(i)) {
+      manyAsked.push({
+        of: i,
+        what: `Requirement ${i}: verify accessibility detail number ${i} across views`,
+        there: true,
+        saw: `Judge manually inspected requirement ${i}.`,
+        proofs: [],
+      })
+    } else if (i === pictureAt) {
+      manyProofs.push({
+        id: pid,
+        what: { picture: `Visual layout check ${i}` },
+        state: "none",
+        shot: "shot_proof_many_13",
+      })
+      manyAsked.push({
+        of: i,
+        what: `Requirement ${i}: visual rhythm of shelf headers stays balanced`,
+        there: true,
+        saw: "Checked screenshot at phone and desktop widths.",
+        proofs: [pid],
+      })
+    } else {
+      manyProofs.push({
+        id: pid,
+        what: { run: `bun deploy/tests/audit-${i}.ts` },
+        state: "ok",
+        now: {
+          key: `k-pm-${i}`,
+          commit: "aa00bb11cc22dd33ee44ff556677889900112233",
+          tree: "t-pm",
+          code: 0,
+          ms: 1_200 + i * 300,
+          at: ago(345),
+          server: i % 2 === 0 ? "south" : "north",
+          last: `Audit ${i} passed.`,
+        },
+      })
+      manyAsked.push({
+        of: i,
+        what: `Requirement ${i}: check shelf item behavior number ${i}`,
+        there: true,
+        saw: `Verified requirement ${i}.`,
+        proofs: [pid],
+      })
+    }
+  }
+  put("proof_many", mkQuest({
+    id: "q-proof-many",
+    n: 65,
+    title: "Complete 25-point shelf accessibility audit",
+    state: "delivered",
+    hero: "lead-bramble",
+    built: "Completed the 25-point shelf audit across keyboard, touch, and contrast checks.",
+    commit: "aa00bb11cc22dd33ee44ff556677889900112233",
+    at: ago(420),
+    pushed: ago(344),
+    ended: ago(340),
+    proofs: manyProofs,
+    asked: manyAsked,
+    events: [
+      { at: ago(420), what: "posted" },
+      { at: ago(400), what: "planned" },
+      { at: ago(350), what: "passed", n: 1, server: "north", model: "atelier/quill:high" },
+      { at: ago(344), what: "pushing" },
+      { at: ago(340), what: "delivered" },
+    ],
+  }))
+}
+
+// 66. Very long commands and names (stress test for 360 px wrapping and 2-line clamp).
+put("proof_long", mkQuest({
+  id: "q-proof-long",
+  n: 66,
+  title: "Verify wrapping for very long proof names, commands and uninterrupted tokens",
+  state: "delivered",
+  hero: "lead-sable",
+  built: "Verified long commands, long titles, and long unbroken lines wrap cleanly on narrow phone screens.",
+  commit: "bb11cc22dd33ee44ff5566778899001122334455",
+  at: ago(460),
+  pushed: ago(384),
+  ended: ago(380),
+  proofs: [
+    {
+      id: "P1",
+      n: 1,
+      what: {
+        run: "bun deploy/tests/very-long-integration-suite/subpath-with-no-natural-breaks-to-verify-wrapping/check-everything-at-360px.ts --filter=super_long_flag_value_without_any_spaces_at_all_1234567890_abcdefghijklmnopqrstuvwxyz",
+        before: true,
+        files: ["deploy/tests/very-long-integration-suite/subpath-with-no-natural-breaks-to-verify-wrapping/check-everything-at-360px.ts"],
+      },
+      state: "ok",
+      now: {
+        key: "k-pl-1-now",
+        commit: "bb11cc22dd33ee44ff5566778899001122334455",
+        tree: "t-pl-now",
+        code: 0,
+        ms: 63_200,
+        at: ago(385),
+        server: "north",
+        last: "PASS_UNBROKEN_TOKEN_1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ_1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ_END",
+        out: "media_proof_long_1",
+      },
+      before: {
+        key: "k-pl-1-before",
+        commit: "aa00bb11cc22dd33ee44ff556677889900112233",
+        tree: "t-pl-base",
+        code: 1,
+        ms: 11_400,
+        at: ago(385),
+        server: "north",
+        last: "FAIL_UNBROKEN_TOKEN_BEFORE_FIX_1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+      },
+    },
+  ],
+  asked: [
+    {
+      of: 1,
+      what: "Ensure that an unusually long plain-language description of what was asked clamps cleanly to two lines while closed and reveals every word in full on tap without overflowing sideways on a 360 px screen or covering the bottom bar",
+      there: true,
+      saw: "Verified with unbroken_identifier_token_without_spaces_0000111122223333444455556666777788889999 across light and dark themes.",
+      proofs: ["P1"],
+    },
+    {
+      of: 2,
+      what: "Ensure a second unusually long unverified requirement with SuperLongCamelCaseIdentifierWithoutSpacesAnywhereInTheText displays Not proven and wraps cleanly without horizontal overflow",
+      there: true,
+      saw: "Checked manually on narrow viewport with unbroken_judge_comment_token_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.",
+      proofs: [],
+    },
+  ],
+  events: [
+    { at: ago(460), what: "posted" },
+    { at: ago(440), what: "planned" },
+    { at: ago(385), what: "passed", n: 1, server: "north", model: "atelier/quill:high" },
+    { at: ago(384), what: "pushing" },
+    { at: ago(380), what: "delivered" },
+  ],
+}), [
+  mkTask({
+    id: "q-proof-long-1",
+    quest: "q-proof-long",
+    n: 1,
+    title: "Wrap very long proof commands cleanly",
+    plain: "Ensure very long commands and uninterrupted tokens wrap inside proof boxes.",
+    result: "Long commands and output lines wrap inside the box with zero horizontal scroll.",
+    state: "done",
+    prove: [{ run: "bun deploy/tests/very-long-integration-suite/subpath-with-no-natural-breaks-to-verify-wrapping/check-everything-at-360px.ts --filter=super_long_flag_value_without_any_spaces_at_all_1234567890_abcdefghijklmnopqrstuvwxyz" }],
+    proofs: [{
+      id: "P1",
+      n: 1,
+      what: { run: "bun deploy/tests/very-long-integration-suite/subpath-with-no-natural-breaks-to-verify-wrapping/check-everything-at-360px.ts --filter=super_long_flag_value_without_any_spaces_at_all_1234567890_abcdefghijklmnopqrstuvwxyz" },
+      state: "ok",
+      now: { key: "k-pl-1-now", commit: "bb11cc22dd33ee44ff5566778899001122334455", tree: "t-pl-now", code: 0, ms: 63_200, at: ago(385), server: "north", last: "PASS_UNBROKEN_TOKEN_1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ", out: "media_proof_long_1" },
+    }],
+  }),
+])
 
 export const byKey: Readonly<Record<string, Quest>> = map
 export const quests: Quest[] = Object.values(map)

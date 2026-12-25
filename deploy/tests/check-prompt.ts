@@ -1,8 +1,8 @@
 /**
  * Checks that prompts.check omits quest title, goal and words for both builders and repairs,
- * keeps task brief, Done means, repair files and builder checks, states the rules on other tasks,
- * short checks vs. the Judge's long trial and missing pictures, and that leader/replan instruct
- * Leaders to write Done means from the repository and commands alone.
+ * keeps task brief, Done means, repair files and Ichor-made proofs (never builder-written checks),
+ * says not to re-run Ichor's proofs, reads the diff, leaves the long trial to the Judge, never fails
+ * for missing pictures, and that leader/replan instruct Leaders on Done means and proof.
  */
 import * as prompts from "../../src/prompts.ts"
 import type { Project, Quest, Task } from "../../src/types.ts"
@@ -66,19 +66,21 @@ const repairTask: Task = {
   tries: 1,
 }
 
-const builderChecks = [{ what: "bun run check", saw: "All test files passed." }]
+const ichorProofs = "[P1] $ bun run check — now: exit 0 (1.4s), before: exit 1 (0.9s)\nAll test files passed."
 
 for (const [label, task] of [["builder", builderTask], ["repair", repairTask]] as const) {
-  const out = prompts.check(project, quest, task, { questBranch: "ichor/q22", checks: builderChecks })
+  const out = prompts.check(project, quest, task, { questBranch: "ichor/q22", proofs: ichorProofs })
   need(!out.includes(TITLE_MARK), `${label} check prompt must not include quest title`)
   need(!out.includes(GOAL_MARK), `${label} check prompt must not include quest goal`)
   need(!out.includes(WORDS_MARK), `${label} check prompt must not include quest words`)
   need(out.includes(`Task ${task.n}: ${task.title}`), `${label} check prompt must include task number and title`)
   need(out.includes(task.brief), `${label} check prompt must include task brief`)
   need(out.includes(`Done means: ${task.done_means}`), `${label} check prompt must include Done means`)
-  need(out.includes("bun run check -> All test files passed."), `${label} check prompt must include builder checks`)
+  need(out.includes(ichorProofs), `${label} check prompt must include Ichor-made proofs`)
+  need(!out.includes("Checks the builder named"), `${label} check prompt must not show builder-named checks`)
+  need(!out.includes('"checks":'), `${label} check prompt must not ask for agent-written checks`)
+  need(/do not (?:re-)?run/i.test(out), `${label} check prompt must tell helper not to re-run Ichor's proofs`)
   need(/another task is no fault/i.test(out), `${label} check prompt must say work belonging to another task is no fault`)
-  need(/short checks of the repository/i.test(out), `${label} check prompt must ask for short checks of the repository`)
   need(/long trial/i.test(out) && /Judge/i.test(out), `${label} check prompt must leave the long trial to the Judge`)
   need(/pictures/i.test(out) && /builder's server/i.test(out) && /never fail/i.test(out), `${label} check prompt must never fail for missing pictures on this machine`)
   need(out.includes("git diff origin/ichor/q22...HEAD"), `${label} check prompt must compare diff with quest branch`)
@@ -105,6 +107,8 @@ for (const [label, text] of [["leader", leaderPrompt], ["replan", replanPrompt]]
   need(line, `${label} prompt must have a "done_means" line`)
   need(/repository and commands alone/i.test(line), `${label} done_means rule must require repository and commands alone`)
   need(/never from a picture/i.test(line) && /server/i.test(line) && /long trial/i.test(line), `${label} done_means rule must forbid picture, server and long trial`)
+  const proofLine = text.split("\n").find(l => l.startsWith('"proof":'))
+  need(proofLine && /fresh checkout/i.test(proofLine) && /before:true/i.test(proofLine), `${label} prompt must explain proof rules`)
 }
 
 console.log("All check-prompt checks passed.")
