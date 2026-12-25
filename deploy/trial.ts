@@ -60,6 +60,8 @@ exec bash -c "$cmd"
       ICHOR_TRIAL_REAL_HOME: process.env.HOME ?? "",
       ICHOR_TRIAL_REAL_T3: process.env.T3CODE_HOME ?? "",
       ...(process.env.ICHOR_TRIAL_TIMES && { ICHOR_TRIAL_TIMES: "1" }),
+      // To see quickly where a trial hangs, in milliseconds.
+      ...(process.env.ICHOR_TRIAL_PATIENCE && { ICHOR_TRIAL_PATIENCE: process.env.ICHOR_TRIAL_PATIENCE }),
     }
   }
 
@@ -697,10 +699,10 @@ type ScenarioContext = {
 }
 
 /** An answer that comes is taken at once. The time only ends what hangs, so a full server gets enough of it: at least three minutes, whatever a trial asks for. */
-const PATIENCE = 180_000
+const PATIENCE = Number(process.env.ICHOR_TRIAL_PATIENCE) || 180_000
 
 async function waitUntil<T>(what: string, pred: () => T, ms = PATIENCE): Promise<NonNullable<T>> {
-  for (const end = Date.now() + Math.max(ms, PATIENCE); Date.now() < end;) {
+  for (const end = Date.now() + (process.env.ICHOR_TRIAL_PATIENCE ? PATIENCE : Math.max(ms, PATIENCE)); Date.now() < end;) {
     quests.tick()
     const v = pred()
     if (v) return v as NonNullable<T>
@@ -1648,7 +1650,7 @@ try {
 
     c.agent(byRole({
       leader: t => {
-        const first = t.message.includes("Q1 anyway")
+        const first = t.title.includes("Q1 anyway")
         return json({
           summary: first ? "Q1 plan." : "Q2 plan.",
           hard: 2,
@@ -9611,7 +9613,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
 
       c.agent(byRole({
         leader: t => {
-          const isFirst = t.message.includes(`First stuck (${mode})`)
+          const isFirst = t.title.includes(`First stuck (${mode})`)
           return json({
             summary: isFirst ? "First quest plan with 36 files." : "Second quest plan with 9 files.",
             hard: 2,
@@ -9642,7 +9644,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
         },
         check: passCheck,
         judge: t => {
-          if (failQ1Judge && t.title.includes(`First stuck (${mode})`) || (failQ1Judge && !q1StuckYet && t.message.includes(`First stuck (${mode})`))) {
+          if (failQ1Judge && t.title.includes(`First stuck (${mode})`) || (failQ1Judge && !q1StuckYet && t.title.includes(`First stuck (${mode})`))) {
             return "unusable judge answer without json"
           }
           return json({ passed: true, evidence: ["checked"], problems: [] })
@@ -9710,7 +9712,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       let q2Started = false
       c.agent(byRole({
         leader: t => {
-          const isFirst = t.message.includes("Pushed stuck first")
+          const isFirst = t.title.includes("Pushed stuck first")
           return json({
             summary: isFirst ? "Pushed stuck first." : "After pushed stuck.",
             hard: 2,
@@ -9745,17 +9747,17 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     }
   })
 
-  await scenario("a wish that builds on an open quest waits before planning until it lands or anyway", async c => {
+  await scenario("a wish that builds on an open quest is planned at once and written when that one is live, or anyway", async c => {
     // 1. "Build on quest N" waits before planning; once N lands, Leader's checkout has N's change.
     {
       const p = c.project({ push: "alone" }, { "base.txt": "v0\n" })
       let release1!: () => void
       const gate1 = new Promise<void>(r => { release1 = r })
-      let q1BuilderStarted = false, q2LeaderStarted = false, q2LeaderSawQ1 = false
+      let q1BuilderStarted = false, q2Prompt = "", q2BuilderSawQ1 = false
 
       c.agent(byRole({
         leader: t => {
-          if (t.message.includes("Base quest one")) {
+          if (t.title.includes("Base quest one")) {
             return json({
               summary: "Base quest writes base.txt.",
               hard: 1,
@@ -9764,8 +9766,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
               ask: false,
             })
           }
-          q2LeaderStarted = true
-          q2LeaderSawQ1 = readFileSync(join(t.worktree, "base.txt"), "utf8") === "from-q1\n"
+          q2Prompt = t.message
           return json({
             summary: "Follow-up builds on base.txt.",
             hard: 1,
@@ -9782,6 +9783,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
             t.ship("q1 base")
             return json({ done: true, summary: "Wrote from-q1", checks: [{ what: "ok", passed: true, saw: "ok" }] })
           }
+          q2BuilderSawQ1 = readFileSync(join(t.worktree, "base.txt"), "utf8") === "from-q1\n"
           t.write("base.txt", `${readFileSync(join(t.worktree, "base.txt"), "utf8")}from-q2\n`)
           t.ship("q2 extend")
           return json({ done: true, summary: "Appended from-q2", checks: [{ what: "ok", passed: true, saw: "ok" }] })
@@ -9794,23 +9796,23 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       await c.waitUntil("Q1 builder starts", () => q1BuilderStarted)
 
       const q2 = c.post(p, { title: "Dependent quest", goal: `Build on quest ${q1.n}: read origin/ichor/q${q1.n} and extend base.txt` })
-      const waiting = await c.waitFor(q2.id, x => x.state === "planning" && !!x.behind?.includes(q1.n))
+      const waiting = await c.waitFor(q2.id, x => x.state === "working" && !!x.behind?.includes(q1.n))
       need(waiting.why === `Comes after quest ${q1.n}, which it builds on.`, `Unexpected builds-on why: ${waiting.why}`)
-      need(!waiting.leader && !q2LeaderStarted, "No Leader turn may start while built-on quest is open.")
-      need(!(waiting as Kept).waited?.length, "Builds-on wait must not add to waited.")
-      const st = statusMod.say(waiting, [], { title: n => c.store.all("quest").find(o => o.project === p.id && o.n === n)?.title })
-      need(st.now === `Comes after quest ${q1.n}.` && st.act?.what === "anyway" && statusMod.badge(waiting) === "Waiting", `Unexpected planning behind status: ${JSON.stringify(st)}`)
+      need(q2Prompt.includes("Base quest writes base.txt.") && q2Prompt.includes(`origin/ichor/q${q1.n}`), `The Leader must know what it builds on:\n${q2Prompt}`)
+      need(c.tasks(q2.id).length === 1 && c.tasks(q2.id)[0]!.tries === 0, "It is planned, and nothing is written yet.")
+      const st = statusMod.say(waiting, c.tasks(q2.id), { title: n => c.store.all("quest").find(o => o.project === p.id && o.n === n)?.title })
+      need(st.act?.what === "anyway" && statusMod.badge(waiting) === "Waiting", `Unexpected status: ${JSON.stringify(st)}`)
 
       let extraSaves = 0
       const off = c.store.listen(ch => { if (ch.kind === "quest" && "doc" in ch && ch.doc.id === q2.id) extraSaves++ })
       for (let i = 0; i < 4; i++) { quests.tick(); await Bun.sleep(25) }
       off()
-      need(extraSaves === 0 && !q2LeaderStarted, `Expected 0 saves and no Leader while waiting before planning, saw saves=${extraSaves} leader=${q2LeaderStarted}.`)
+      need(extraSaves === 0 && !c.tasks(q2.id)[0]!.run, `Expected 0 saves and no builder while waiting, saw saves=${extraSaves}.`)
 
       release1()
       await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
       const done2 = await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
-      need(q2LeaderStarted && q2LeaderSawQ1, "Leader's checkout must have built-on quest's change.")
+      need(q2BuilderSawQ1, "The builder's checkout must have the built-on quest's change.")
       need(!done2.behind?.length && !done2.behindStuck?.length, "behind must clear once delivered.")
       need(c.mainFile(p, "base.txt") === "from-q1\nfrom-q2\n", `Unexpected base.txt on main: ${c.mainFile(p, "base.txt")}`)
     }
@@ -9823,7 +9825,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       let q1Started = false, q2LeaderStarted = false
       c.agent(byRole({
         leader: t => {
-          const is1 = t.message.includes("Open base PT")
+          const is1 = t.title.includes("Open base PT")
           if (!is1) q2LeaderStarted = true
           return json({
             summary: is1 ? "Base PT." : "Child PT.",
@@ -9851,10 +9853,10 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       const q1 = c.post(p, { title: "Open base PT", goal: "Open base PT writes a.txt" })
       await c.waitUntil("PT1 starts", () => q1Started)
       const q2 = c.post(p, { title: "PT child", goal: `Faz em cima da quest ${q1.n}: escreve b.txt` })
-      const waiting = await c.waitFor(q2.id, x => x.state === "planning" && !!x.behind?.includes(q1.n))
-      need(!q2LeaderStarted, "PT child must wait before Start anyway.")
+      const waiting = await c.waitFor(q2.id, x => x.state === "working" && !!x.behind?.includes(q1.n))
+      need(q2LeaderStarted && !c.tasks(q2.id)[0]!.run, "PT child must be planned and wait before Start anyway.")
       c.act(waiting, "anyway")
-      await c.waitUntil("PT child Leader starts after anyway", () => q2LeaderStarted)
+      await c.waitUntil("PT child is written after anyway", () => c.tasks(q2.id)[0]?.run)
       need(c.store.get("quest", q1.id)?.state === "working", "Base quest must still be running when Start anyway runs Leader.")
       release1()
       await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
@@ -9869,7 +9871,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       let q1Started = false, q2LeaderStarted = false
       c.agent(byRole({
         leader: t => {
-          const is1 = t.message.includes("Mentioned open quest")
+          const is1 = t.title.includes("Mentioned open quest")
           if (!is1) q2LeaderStarted = true
           return json({
             summary: is1 ? "Q1." : "Q2.",
@@ -9958,7 +9960,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
 
       c.agent(byRole({
         leader: t => {
-          if (t.message.includes("Multi base one")) {
+          if (t.title.includes("Multi base one")) {
             return json({
               summary: "Write one.txt.",
               hard: 1,
@@ -9967,7 +9969,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
               ask: false,
             })
           }
-          if (t.message.includes("Multi base two")) {
+          if (t.title.includes("Multi base two")) {
             return json({
               summary: "Write two.txt.",
               hard: 1,
@@ -9976,7 +9978,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
               ask: false,
             })
           }
-          if (t.message.includes("Multi follow-up")) {
+          if (t.title.includes("Multi follow-up")) {
             qBothLeaderStarted = true
             qBothLeaderSawBoth = readFileSync(join(t.worktree, "one.txt"), "utf8") === "from-1\n"
               && readFileSync(join(t.worktree, "two.txt"), "utf8") === "from-2\n"
@@ -11908,6 +11910,29 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(/second time/.test(stuck.why ?? "") && c.mainCommit(p) === main, `Only once, then it says so: ${stuck.why}`)
   })
 
+  await scenario("a part that only measures holds up nothing: it is left out when the others are there", async c => {
+    const p = c.project({ push: "alone" })
+    let measuring: Turn | undefined, judgePrompt = ""
+    c.agent(byRole({
+      leader: json({ summary: "Two.", hard: 1, tasks: [
+        { n: 1, title: "Write it", brief: "Write a.txt", role: "builder", done_means: "ok", proof: [{ run: "test -f a.txt", before: true }], files: ["a.txt"], after: [] },
+        { n: 2, title: "Measure before and after", brief: "Measure", role: "builder", done_means: "numbers", proof: [{ run: "test -f numbers.md", before: true }], files: ["numbers.md"], after: [] },
+      ], tests: ["ok"], ask: false }),
+      builder: async t => {
+        if (t.message.startsWith("Stop now")) return "Stopped."
+        if (t.title.includes("Measure")) { measuring = t; return { status: "running", text: "" } }
+        while (!measuring) await Bun.sleep(20)
+        t.write("a.txt", "ok\n"); t.ship("Write a.txt")
+        return json({ done: true, summary: "Wrote it" })
+      },
+      judge: t => { judgePrompt = t.message; return json({ passed: true, evidence: ["ok"], problems: [] }) },
+    }))
+    const q = c.post(p, { title: "With numbers", goal: "a.txt" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(done.rest?.what.join() === "Measure before and after" && c.tasks(q.id).length === 1, `It must say what was left out: ${JSON.stringify(done.rest)}`)
+    need(judgePrompt.includes("left out on purpose"), "The Angel must know that it is no fault.")
+  })
+
   await scenario("an agent far over its time is replaced once, and the next one goes on with its work", async c => {
     const p = c.project({ push: "alone" })
     const seen: Turn[] = []
@@ -13047,7 +13072,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
 
       c.agent(byRole({
         leader: t => {
-          if (t.message.includes("Upload quest A")) {
+          if (t.title.includes("Upload quest A")) {
             return json({
               summary: "Add upload files then finish.",
               hard: 1,
@@ -13134,7 +13159,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       c.agent(byRole({
         leader: t => {
           if (t.message.includes("Plan ONLY what is left")) return "unusable replan"
-          if (t.message.includes("Stuck upload A")) {
+          if (t.title.includes("Stuck upload A")) {
             return json({
               summary: "Add upload then fail.",
               hard: 1,
@@ -13185,7 +13210,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       let pushed: Turn | undefined, bLeaderSawUpload = false
       c.agent(byRole({
         leader: t => {
-          if (t.message.includes("Task branch A")) {
+          if (t.title.includes("Task branch A")) {
             return json({
               summary: "Two tasks.",
               hard: 1,
@@ -13248,7 +13273,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       let aStarted = false, bLeaderCalls = 0
       c.agent(byRole({
         leader: t => {
-          if (t.message.includes("Self-waits base A")) {
+          if (t.title.includes("Self-waits base A")) {
             return json({
               summary: "Base A.",
               hard: 1,
@@ -13305,7 +13330,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
 
       c.agent(byRole({
         leader: t => {
-          if (t.message.includes("Anyway base A")) {
+          if (t.title.includes("Anyway base A")) {
             return json({
               summary: "A creates upload.",
               hard: 1,
@@ -13396,7 +13421,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
 
       c.agent(byRole({
         leader: t => {
-          if (t.message.includes("Circle A") && !t.message.includes("Plan ONLY what is left")) {
+          if (t.title.includes("Circle A") && !t.message.includes("Plan ONLY what is left")) {
             return json({
               summary: "A writes only-a then fails task 2.",
               hard: 1,
@@ -13408,7 +13433,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
               ask: false,
             })
           }
-          if (t.message.includes("Circle B") && !t.message.includes("Plan ONLY what is left")) {
+          if (t.title.includes("Circle B") && !t.message.includes("Plan ONLY what is left")) {
             return json({
               summary: "B writes only-b then fails task 2.",
               hard: 1,
@@ -13420,7 +13445,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
               ask: false,
             })
           }
-          if (t.message.includes("Circle A")) {
+          if (t.title.includes("Circle A")) {
             // Replan A: first time asks for only-b.ts (not on main -> waits for B); after B delivers, only-b.ts is on main!
             return json({
               summary: "A finishes using only-b.ts.",
@@ -13484,7 +13509,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       let aTask1Done = false
       c.agent(byRole({
         leader: t => {
-          if (t.message.includes("Open holder A")) {
+          if (t.title.includes("Open holder A")) {
             return json({
               summary: "Hold upload.",
               hard: 1,
@@ -13541,7 +13566,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       let aTask1Done = false, bSawBothAfterWait = false, bReplanCalls = 0
       c.agent(byRole({
         leader: t => {
-          if (t.message.includes("Replan base A")) {
+          if (t.title.includes("Replan base A")) {
             return json({
               summary: "Create upload.",
               hard: 1,
@@ -13611,7 +13636,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
 
       c.agent(byRole({
         leader: t => {
-          if (t.message.includes("Restart base A")) {
+          if (t.title.includes("Restart base A")) {
             return json({
               summary: "A creates upload.",
               hard: 1,
