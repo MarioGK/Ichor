@@ -423,6 +423,8 @@ export type Candidate = {
   pkg?: string
   /** True when the base name matches a known logo/icon word or the repository name. */
   namedLogo: boolean
+  /** True when referenced in the README with alt text describing a logo or icon. */
+  readmeLogoAlt?: boolean
 }
 
 const IMAGE_EXTS = new Set(["svg", "png", "ico", "webp", "jpg", "jpeg", "gif"])
@@ -541,6 +543,11 @@ export function normalizeStem(path: string): { base: string; variant: Variant } 
       s = s.slice(0, -gluedDim[0].length)
       continue
     }
+    const gluedSize = s.match(/^(logo|logomark|icon|favicon|brand|mark|app-icon|appicon|apple-touch-icon)(16|24|32|48|64|72|96|120|128|144|152|167|180|192|256|384|512|1024)$/)
+    if (gluedSize) {
+      s = gluedSize[1]!
+      continue
+    }
     if (s === prev) break
   }
   return { base: s.replace(/_/g, "-"), variant }
@@ -651,6 +658,8 @@ function extractHtmlLinks(content: string): { href: string; kind: "html-icon" | 
 
 const BADGE_PATH = /(?:^|[/_.-])(badges?|shields?|coverage|codecov|coveralls|travis|circleci|build[-_]?status|ci[-_]?status|github[-_]?actions|license|downloads|sponsor|donate|patreon|opencollective)(?:[/_.-]|$)/i
 const BADGE_ALT = /\b(badge|build|ci|status|coverage|license|version|downloads|stars|passing|failing|workflow|npm|pypi|crates|release|discord|twitter|sponsor|donate)\b/i
+const README_LOGO_ALT = /\b(logo|logomark|icon|favicon|brand|brandmark|emblem)\b/i
+const README_NON_LOGO_ALT = /\b(screenshot|screen[-_ ]?shot|diagram|architecture|flowchart|preview|demo|screencast|recording)\b/i
 
 function isBadge(src: string, alt: string): boolean {
   if (BADGE_PATH.test(src)) return true
@@ -659,7 +668,16 @@ function isBadge(src: string, alt: string): boolean {
   return false
 }
 
-function extractReadmeFirstImage(readmePath: string, content: string, byPath: Map<string, TreeEntry>): TreeEntry | undefined {
+function isReadmeLogoAlt(alt: string): boolean {
+  const a = alt.trim()
+  return !!a && README_LOGO_ALT.test(a) && !README_NON_LOGO_ALT.test(a)
+}
+
+function isReadmeOnlyUnnamed(c: Candidate): boolean {
+  return !c.namedLogo && c.sources.length === 1 && c.sources[0] === "readme"
+}
+
+function extractReadmeFirstImage(readmePath: string, content: string, byPath: Map<string, TreeEntry>): { entry: TreeEntry; alt: string } | undefined {
   // Drop fenced code blocks and HTML comments before scanning for images.
   const stripped = content
     .replace(/```[\s\S]*?```/g, " ")
@@ -689,7 +707,7 @@ function extractReadmeFirstImage(readmePath: string, content: string, byPath: Ma
   for (const h of hits) {
     if (isBadge(h.src, h.alt)) continue
     const entry = resolveRef(readmePath, h.src, byPath)
-    if (entry) return entry
+    if (entry) return { entry, alt: h.alt }
   }
 }
 
@@ -714,12 +732,15 @@ export function candidates(
     variant: Variant,
     namedLogo: boolean,
     pkg?: string,
+    readmeLogoAlt?: boolean,
   ) => {
     const prev = found.get(entry.path)
     if (!prev) {
       found.set(entry.path, {
         path: entry.path, sha: entry.sha, size: entry.size,
-        nameRank, placeRank, variant, sources: [source], namedLogo, ...(pkg && { pkg }),
+        nameRank, placeRank, variant, sources: [source], namedLogo,
+        ...(pkg && { pkg }),
+        ...(readmeLogoAlt && { readmeLogoAlt: true }),
       })
       return
     }
@@ -727,6 +748,7 @@ export function candidates(
     if (nameRank < prev.nameRank) prev.nameRank = nameRank
     if (placeRank < prev.placeRank) { prev.placeRank = placeRank; prev.pkg = pkg }
     if (namedLogo) prev.namedLogo = true
+    if (readmeLogoAlt) prev.readmeLogoAlt = true
   }
 
   // 1. Direct filename matches in allowed places.
@@ -776,17 +798,23 @@ export function candidates(
   }
 
   if (rootReadme) {
-    const img = extractReadmeFirstImage(rootReadme.path, rootReadme.text, byPath)
-    if (img) {
-      const named = matchLogoName(img.path, repo)
-      const { variant } = normalizeStem(img.path)
-      const imgPlace = matchPlace(dirOf(img.path))
-      add(img, "readme", named ? named.rank : 7, imgPlace?.placeRank ?? 2, named?.variant ?? variant, !!named, imgPlace?.pkg)
+    const hit = extractReadmeFirstImage(rootReadme.path, rootReadme.text, byPath)
+    if (hit) {
+      const named = matchLogoName(hit.entry.path, repo)
+      const { variant } = normalizeStem(hit.entry.path)
+      const imgPlace = matchPlace(dirOf(hit.entry.path))
+      add(
+        hit.entry, "readme", named ? named.rank : 7, imgPlace?.placeRank ?? 2,
+        named?.variant ?? variant, !!named, imgPlace?.pkg, isReadmeLogoAlt(hit.alt),
+      )
     }
   }
 
   // Pre-sort so the most promising candidates are fetched first (up to MAX_SCAN_FILES).
   return [...found.values()].sort((a, b) => {
+    const aReadmeOnly = isReadmeOnlyUnnamed(a) ? 1 : 0
+    const bReadmeOnly = isReadmeOnlyUnnamed(b) ? 1 : 0
+    if (aReadmeOnly !== bReadmeOnly) return aReadmeOnly - bReadmeOnly
     const aSvg = extOf(a.path) === "svg" ? 0 : 1
     const bSvg = extOf(b.path) === "svg" ? 0 : 1
     if (aSvg !== bSvg) return aSvg - bSvg
@@ -816,17 +844,62 @@ const FRAMEWORK_NAMES = new Set([
   "angular", "tauri", "gatsby", "vue", "vuejs", "astro", "remix",
   "vite-logo", "react-logo", "next-logo", "nextjs-logo", "vercel-logo", "nuxt-logo", "svelte-logo", "angular-logo", "tauri-logo",
 ])
-/** Known sha256 hashes of unmodified starter-template icons (e.g. Vite, Next, React). */
-export const FRAMEWORK_HASHES = new Set<string>([
-  // Standard Vite public/vite.svg (create-vite)
-  "79964f4b906c081a953b838d0e5b4e4c1d18a9622a33a5c449b1793e189566e2",
-])
+const FRAMEWORK_HASH_OWNERS: Record<string, readonly string[]> = {
+  // Vite (create-vite)
+  "61bc9a161de58248288e6905425d7180f0624c2865007b97d763fdac12043a66": ["vite"], // public/favicon.svg (Vite 6+)
+  "4a748afd443918bb16591c834c401dae33e87861ab5dbad0811c3a3b4a9214fb": ["vite"], // public/vite.svg (Vite 4-6)
+  "17e50649ce0babbf448e8a728d4475192b60b4d096a7d9414df727128435519e": ["vite"], // src/favicon.svg (Vite 2)
+  "79964f4b906c081a953b838d0e5b4e4c1d18a9622a33a5c449b1793e189566e2": ["vite"], // public/vite.svg variant
+  // Next.js (create-next-app)
+  "c28fdd2a4f31e2dc64f653962286da5c82a4cdfc518b242d32812c624e9a19a4": ["next", "nextjs", "next-js", "vercel"], // app/favicon.ico & public/favicon.ico (Next 15+)
+  "2b8ad2d33455a8f736fc3a8ebf8f0bdea8848ad4c0db48a2833bd0f9cd775932": ["next", "nextjs", "next-js", "vercel"], // app/favicon.ico & public/favicon.ico (Next 13-15)
+  "55995dfad6ecb4945a1e856ddca03c5e16aa5bf13fd21b4df6a74ae79357bcfc": ["next", "nextjs", "next-js"], // public/next.svg
+  "f081337b2fee635b455b63275406a3e7f39d6a014e25ad90dab5a67e62a12ac4": ["vercel", "next", "nextjs", "next-js"], // public/vercel.svg
+  // Create React App
+  "3d10f7da6c603178340081668c4ac5b3ae9743ca9a262ab0fcd312fbb9f48bdd": ["react", "create-react-app"], // public/favicon.ico
+  "c386396ec70db3608075b5fbfaac4ab1ccaa86ba05a68ab393ec551eb66c3e00": ["react", "create-react-app"], // public/logo192.png
+  "9ea4f4da7050c0cc408926f6a39c253624e9babb1d43c7977cd821445a60b461": ["react", "create-react-app"], // public/logo512.png
+  // Astro
+  "2d7a310283d6f9cc753210d83224cd6db6348cb82a5536348884e5831d46203f": ["astro"], // public/favicon.svg
+  "09d2ac08d8cca9b6e1f90221f345a8c4dd0371c64a0dc52b6f96fc589b1e3d67": ["astro"], // public/favicon.ico
+  // Svelte / SvelteKit
+  "d7d9227f0fe5bfb4189fb6ba4dd9e2d524f6a1dfd02bd901c65330987675c0b3": ["svelte", "sveltekit", "kit"], // sv create favicon.svg
+  "5146ed79b486cb9e1cdcdd7814cd22ae78e70ceb30fa06b4cd9a16cf121bc9e6": ["svelte", "sveltekit", "kit"], // SvelteKit static/favicon.png
+  // Nuxt
+  "1057b17aec08a7191d134000203947f195a8aa7c84c39f1164cee8d01279762a": ["nuxt", "nuxtjs"], // public/favicon.ico
+  // Vue (create-vue)
+  "db74ab0b78338c1f778f8398c45f4103c99aea0e845a3118a7750b4eeafd3445": ["vue", "vuejs", "create-vue"], // public/favicon.ico
+  // Angular
+  "f9102be80297c0529207607be5277b4f90bca89d65988fa1771b91c7894e815f": ["angular", "angular-cli"], // public/favicon.ico (Angular 18+)
+  "2d0a4f5a77c788b084919b1b8cad5713d9dfc3388ef29969c4cb66c28092e683": ["angular", "angular-cli"], // src/favicon.ico (Angular 13-17)
+  // React Router / Remix
+  "c10d2b470d85e242fe26871931b22cd2caf3dfb69299e938d80fac0ca042feea": ["react-router", "remix"], // public/favicon.ico (React Router 7)
+  "5e69dcb9a74402ac767f18703c01b10487bbd767f7d6c75b0d65c3d0d32a5a92": ["remix"], // public/favicon.ico (Remix)
+  // Tauri
+  "b5d93c8ec365c08b11bd006e46a46e227c681d30bb295af3d017573bfc752a83": ["tauri"], // icon.png
+  "e38ca88e1d5490f3dcbc3c3fa525f7fcb7b80fff3cb2f3a4eb1b2d018c0915c1": ["tauri"], // icon.ico
+  // Docusaurus
+  "7fe55819f14792d942d86092f519b6d425e995337b482a8743e363cf5ac0ae30": ["docusaurus"], // static/img/favicon.ico
+  "c2ae4b0e5603791e869ed5bc34a60a709d1ec6343fc22f75d97937aaafafd7f7": ["docusaurus"], // static/img/logo.svg
+  // Gatsby
+  "3046660f71962450db77df27f0cc7b5ffa4a1c4bb5090a6f73f4315eb8e1926f": ["gatsby"], // src/images/gatsby-icon.png
+  // Expo
+  "119462bb78eb240a65c869fc067ee599639b3cb5a41953f25c07b17d2a8c7e0f": ["expo"], // assets/icon.png
+  "a4e030697a7571b3e95d31860e4da55d2f98e5e861e2b55e414f45a8556828ba": ["expo"], // assets/favicon.png
+  // SolidStart
+  "22b961653f6ad3887172b907e0299390c640ef904ac81f2c469c15c362beb8a7": ["solid", "solidstart", "solid-start"], // public/favicon.ico
+}
+/** Known sha256 hashes of unmodified starter-template icons (Vite, Next, CRA, Astro, Svelte, Nuxt, Vue, Angular, etc.). */
+export const FRAMEWORK_HASHES = new Set<string>(Object.keys(FRAMEWORK_HASH_OWNERS))
 
 export function isFrameworkDefault(path: string, id: string, repo = ""): boolean {
-  if (FRAMEWORK_HASHES.has(id)) return true
+  const r = repo.toLowerCase().replace(/_/g, "-").replace(/[^a-z0-9-]/g, "")
+  if (FRAMEWORK_HASHES.has(id)) {
+    const owners = FRAMEWORK_HASH_OWNERS[id]
+    return !r || !owners?.includes(r)
+  }
   const { base } = normalizeStem(path)
   if (!FRAMEWORK_NAMES.has(base)) return false
-  const r = repo.toLowerCase().replace(/_/g, "-").replace(/[^a-z0-9-]/g, "")
   // If the repository itself is that framework, its own name is not a foreign starter icon.
   return !r || (base !== r && base !== `${r}-logo`)
 }
@@ -838,7 +911,7 @@ function shapeOf(f: LogoFile): { tier: number; nearlySquare: boolean } | undefin
     return isSvg ? { tier: 2, nearlySquare: false } : undefined
   }
   const ratio = Math.max(f.w / f.h, f.h / f.w)
-  if (ratio <= 1.6) return { tier: isSvg ? 0 : 1, nearlySquare: true }
+  if (ratio <= 1.2) return { tier: isSvg ? 0 : 1, nearlySquare: true }
   // Wide wordmark up to 4:1 (reject tall vertical screenshots and banners wider than 4:1).
   if (f.w >= f.h && ratio <= 4) return { tier: isSvg ? 2 : 3, nearlySquare: false }
   return undefined
@@ -849,24 +922,22 @@ type Ranked = {
   shapeTier: number
   nearlySquare: boolean
   framework: boolean
+  readmeUnnamed: boolean
   minDim: number
   area: number
-  crisp: number
   variantRank: number
 }
 
 function compareRanked(a: Ranked, b: Ranked): number {
   if (a.framework !== b.framework) return a.framework ? 1 : -1
+  // README-only unnamed pictures always rank behind every named, manifest or index.html icon (for SVG too).
+  if (a.readmeUnnamed !== b.readmeUnnamed) return a.readmeUnnamed ? 1 : -1
   if (a.shapeTier !== b.shapeTier) return a.shapeTier - b.shapeTier
-  // Within nearly-square raster: named/manifest/html logos beat README-only images; crisp (>=64px) beats tiny (<64px).
+  // Within square rasters: prefer the largest square picture first, then name, place and variant.
   if (a.shapeTier === 1) {
-    const aNamed = a.item.cand.nameRank <= 6 ? 0 : 1
-    const bNamed = b.item.cand.nameRank <= 6 ? 0 : 1
-    if (aNamed !== bNamed) return aNamed - bNamed
-    if (a.crisp !== b.crisp) return a.crisp - b.crisp
-    if (a.item.cand.nameRank !== b.item.cand.nameRank) return a.item.cand.nameRank - b.item.cand.nameRank
     if (b.minDim !== a.minDim) return b.minDim - a.minDim
     if (b.area !== a.area) return b.area - a.area
+    if (a.item.cand.nameRank !== b.item.cand.nameRank) return a.item.cand.nameRank - b.item.cand.nameRank
     if (a.item.cand.placeRank !== b.item.cand.placeRank) return a.item.cand.placeRank - b.item.cand.placeRank
     if (a.variantRank !== b.variantRank) return a.variantRank - b.variantRank
     return a.item.cand.path.localeCompare(b.item.cand.path)
@@ -880,11 +951,12 @@ function compareRanked(a: Ranked, b: Ranked): number {
 }
 
 function sameMonoRank(a: Ranked, b: Ranked): boolean {
-  return a.shapeTier === b.shapeTier
+  return a.readmeUnnamed === b.readmeUnnamed
+    && a.shapeTier === b.shapeTier
     && a.item.cand.nameRank === b.item.cand.nameRank
     && a.item.cand.placeRank === b.item.cand.placeRank
     && a.variantRank === b.variantRank
-    && (a.shapeTier !== 1 || (a.crisp === b.crisp && a.minDim === b.minDim))
+    && (a.shapeTier !== 1 || (a.minDim === b.minDim && a.area === b.area))
 }
 
 function pickNotifyIcon(show: LogoFile | undefined, pool: readonly LogoFile[]): LogoFile | undefined {
@@ -906,9 +978,9 @@ export function choice(items: readonly CandidateFile[], opts: { repo?: string } 
       shapeTier: sh.tier,
       nearlySquare: sh.nearlySquare,
       framework: isFrameworkDefault(item.cand.path, item.file.id, repo),
+      readmeUnnamed: isReadmeOnlyUnnamed(item.cand),
       minDim,
       area: w * h,
-      crisp: minDim >= 64 ? 0 : 1,
       variantRank: item.cand.variant === "neutral" ? 0 : 1,
     })
   }
@@ -931,8 +1003,9 @@ export function choice(items: readonly CandidateFile[], opts: { repo?: string } 
   let unsure = false
   // 1. Known starter-template default of a framework.
   if (top.framework) unsure = true
-  // 2. Only hit is the README's first image and it is neither nearly square nor named like a logo.
-  if (!unsure && unique.filter(r => !r.framework).length === 1 && top.item.cand.sources.length === 1 && top.item.cand.sources[0] === "readme" && !top.nearlySquare && !top.item.cand.namedLogo) {
+  // 2. Picture known only from the README and not named like a logo must be really about square
+  //    and have further evidence (such as alt text mentioning logo or icon).
+  if (!unsure && top.readmeUnnamed && !(top.nearlySquare && top.item.cand.readmeLogoAlt)) {
     unsure = true
   }
   // 3. Monorepo has different pictures of the same rank in several packages and nothing at root or usual place.
@@ -943,7 +1016,10 @@ export function choice(items: readonly CandidateFile[], opts: { repo?: string } 
   }
 
   const found = unsure ? undefined : top.item.file
-  const icon = pickNotifyIcon(found, nonFramework.map(r => r.item.file))
+  const notifyPool = nonFramework
+    .filter(r => !r.readmeUnnamed || (r.nearlySquare && r.item.cand.readmeLogoAlt))
+    .map(r => r.item.file)
+  const icon = pickNotifyIcon(found, notifyPool)
   return { ...(found && { found }), list, ...(icon && { icon }) }
 }
 
