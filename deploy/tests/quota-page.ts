@@ -38,7 +38,7 @@ import {
   parseXaiBillingConfig,
   parseZaiQuota,
 } from "../../src/quota-parse.ts"
-import { formatAgePhrase, formatStaleAge, QuotaContent } from "../../src/web/quota.tsx"
+import { formatAgePhrase, formatStaleAge, latestReadAt, QuotaContent } from "../../src/web/quota.tsx"
 import { Rail } from "../../src/web/rail.tsx"
 import { buildFakeRawData, FAKE_SECRETS } from "../quota-fake.ts"
 
@@ -281,14 +281,55 @@ const baseProps = {
   const accounts = buildAllWellAccounts(NOW)
   const danIdx = accounts.findIndex(a => a.name === "dan@example.com")
   const verifyUrl = "https://accounts.google.com/v3/signin?flow=quota"
-  accounts[danIdx] = {
-    ...accounts[danIdx]!,
-    why: "This account has to sign in again.",
-    needsSignIn: true,
-    verifyUrl,
-    at: NOW - 3 * 3_600_000,
-    data: undefined,
+  const twoDaysAgo = NOW - 2 * 86_400_000
+  const justNow = NOW - 5_000
+  const partialAccounts = accounts.map((a, idx) => {
+    if (idx === danIdx) {
+      return {
+        ...a,
+        why: "This account has to sign in again.",
+        needsSignIn: true,
+        verifyUrl,
+        at: twoDaysAgo,
+      }
+    }
+    return a.disabled ? a : { ...a, at: justNow }
+  })
+  const partialView: QuotaView = {
+    connected: true,
+    reading: false,
+    at: twoDaysAgo,
+    tried: justNow,
+    accounts: partialAccounts,
   }
+  need(latestReadAt(partialView) === justNow, `latestReadAt must return newest account reading (${justNow}), got ${latestReadAt(partialView)}`)
+  const partialHtml = renderToStaticMarkup(createElement(QuotaContent, {
+    ...baseProps,
+    view: partialView,
+    expandedKeys: new Set([partialAccounts[danIdx]!.key]),
+  }))
+  need(partialHtml.includes("Read just now"), "Header must show 'Read just now' when other accounts refreshed and only one failed.")
+  need(!partialHtml.includes("Read 2 days ago"), "Header must not show stale 2-day age when other accounts refreshed just now.")
+  need(partialHtml.includes("This account has to sign in again."), "Failing account missing reason.")
+  need(partialHtml.includes(verifyUrl) && partialHtml.includes("Verify Google account"), "Failing Antigravity account missing Google verification link.")
+  need(partialHtml.includes(formatStaleAge(twoDaysAgo, NOW)), "Failing account missing its own 2-day stale age phrase.")
+  need(partialHtml.includes("1 not readable"), "Health summary missing 1 not readable.")
+
+  // When every account failed and none moved forward, header keeps the old age.
+  const allOldView: QuotaView = {
+    connected: true,
+    reading: false,
+    at: twoDaysAgo,
+    tried: justNow,
+    accounts: accounts.filter(a => !a.disabled).map(a => ({ ...a, at: twoDaysAgo, why: "Could not be read." })),
+  }
+  need(latestReadAt(allOldView) === twoDaysAgo, "latestReadAt must keep old age when no account refreshed.")
+  const allOldHtml = renderToStaticMarkup(createElement(QuotaContent, {
+    ...baseProps,
+    view: allOldView,
+  }))
+  need(allOldHtml.includes("Read 2 days ago"), "Header must keep 'Read 2 days ago' when every account failed.")
+
   const unknownAcct: QuotaAccount = {
     key: "1234567890abcdef12345678",
     provider: "claude",
@@ -331,41 +372,64 @@ const baseProps = {
   }
   const html = renderToStaticMarkup(createElement(QuotaContent, {
     ...baseProps,
-    view: { connected: true, reading: false, at: NOW - 120_000, accounts: [accounts[danIdx]!, unknownAcct] },
-    expandedKeys: new Set([accounts[danIdx]!.key, unknownAcct.key]),
+    view: { connected: true, reading: false, at: NOW - 120_000, accounts: [{ ...partialAccounts[danIdx]!, data: undefined }, unknownAcct] },
+    expandedKeys: new Set([partialAccounts[danIdx]!.key, unknownAcct.key]),
   }))
-  need(html.includes("This account has to sign in again."), "Failing account missing reason.")
-  need(html.includes(verifyUrl) && html.includes("Verify Google account"), "Failing Antigravity account missing Google verification link.")
-  need(html.includes(formatStaleAge(NOW - 3 * 3_600_000, NOW)), "Failing account missing stale age phrase.")
-  need(html.includes("1 not readable"), "Health summary missing 1 not readable.")
   need(html.includes("not known"), "Unknown number must be shown as 'not known'.")
   need(!html.includes(">0%<") && !html.includes("0% left"), "Unknown/absent number must NEVER be shown as 0%.")
 }
 
-// 6. All old with age & reason + offline state.
+// 6. All old with age & reason + offline state + Ichor unreachable on open (with & without cached numbers).
 {
   const accounts = buildAllWellAccounts(NOW)
   const oldAt = NOW - 3 * 3_600_000
   const staleHtml = renderToStaticMarkup(createElement(QuotaContent, {
     ...baseProps,
     offline: true,
+    netError: "No connection to Ichor right now.",
+    onRetry: () => {},
     view: {
       connected: true,
       reading: false,
       at: oldAt,
       tried: NOW - 5_000,
       why: "Quota does not answer.",
-      accounts,
+      accounts: accounts.map(a => (a.at !== undefined ? { ...a, at: oldAt } : a)),
     },
   }))
   need(staleHtml.includes("Quota does not answer."), "Stale state missing gateway error reason.")
   need(staleHtml.includes("No connection to Ichor right now."), "Offline state missing Ichor disconnection message.")
+  need(
+    staleHtml.indexOf("No connection to Ichor right now.") === staleHtml.lastIndexOf("No connection to Ichor right now."),
+    "Offline + netError must not duplicate 'No connection to Ichor right now.'.",
+  )
+  need(staleHtml.includes("Try again"), "Offline/unreachable cached view missing Try again button.")
+  need(!staleHtml.includes("Sign in to your Quota gateway"), "Offline cached view must not show login form.")
   const expectedAge = `These are from ${formatClock(oldAt)}, 3 hours ago.`
   need(staleHtml.includes(expectedAge), `Expected stale age "${expectedAge}" in banner.`)
   need(formatAgePhrase(NOW - 10_000, NOW) === "just now", "formatAgePhrase just now mismatch")
   need(formatAgePhrase(NOW - 120_000, NOW) === "2 min ago", "formatAgePhrase minutes mismatch")
   need(formatAgePhrase(oldAt, NOW) === "3 hours ago", "formatAgePhrase hours mismatch")
   need(formatAgePhrase(NOW - 2 * 86_400_000, NOW) === "2 days ago", "formatAgePhrase days mismatch")
+
+  // Ichor unreachable on first open (view is null, no saved numbers yet): must NOT say Not connected or show login form.
+  const unreachableEmptyHtml = renderToStaticMarkup(createElement(QuotaContent, {
+    ...baseProps,
+    view: null,
+    loadingInitial: false,
+    netError: "Ichor is restarting.",
+    onRetry: () => {},
+  }))
+  need(unreachableEmptyHtml.includes("Ichor not reachable"), "Unreachable header must say 'Ichor not reachable'.")
+  need(!unreachableEmptyHtml.includes("Not connected"), "Unreachable dialog must NOT say 'Not connected'.")
+  need(unreachableEmptyHtml.includes("Ichor is not reachable") && unreachableEmptyHtml.includes("Ichor is restarting."), "Unreachable dialog missing plain message.")
+  need(unreachableEmptyHtml.includes("Try again"), "Unreachable dialog missing Try again button.")
+  need(
+    !unreachableEmptyHtml.includes("Sign in to your Quota gateway") &&
+    !unreachableEmptyHtml.includes('name="password"') &&
+    !unreachableEmptyHtml.includes(">Connect<"),
+    "Unreachable dialog must NOT show Quota gateway login form.",
+  )
 }
 
 // 7. No accounts state.
