@@ -160,7 +160,8 @@ Commit `538843bc` gated `steer`, `leader`, `tell`, `routines`, `remember`, and `
 Measured on the fixed standing state with note #1 (`wish-1`) for both the first turn and an unchanged later turn (no model calls).
 
 - **Fixed prompt (`prompts.GOD`):** **399** characters (limit: 400; down from **1,111** at `6348f0f1` and **1,132** at `37a54c2f`).
-- **Single-ability lines (`prompts.ABILITIES`):** all 7 combined are **697** characters (limit: 700), decided strictly by workspace state and sent once on the first turn of a thread:
+- **Single-ability lines (`prompts.ABILITIES`):** all 7 combined are **695** characters (limit: 700; was 697 at Quest 11 task 13 before adding `first` to `ABILITIES.steer` and `"first":false` to `quests[]` in `GOD`), decided strictly by workspace state and sent once on the first turn of a thread:
+  - `steer` offers `"do":"add|pause|resume|stop|first"` (`first=front of line`), and `quests[]` offers `"first":false` for a new quest that should go first. Only the owner may set `first`; a guest or a quest that is already going live or has ended gets one plain refusal sentence.
   - In a populated non-room workspace (open quests, Leaders, other Gods, folder on): 6 lines = **630** characters (**643** characters including section header and newlines).
   - In an empty workspace (no open quests, no Leaders, no other Gods, folder off): 2 lines (`routines`, `remember`) = **169** characters (**182** characters with header).
   - On later turns in the same thread: **0** characters unless a new capability becomes possible in workspace state.
