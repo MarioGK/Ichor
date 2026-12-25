@@ -2,6 +2,7 @@
 import { useCallback, useSyncExternalStore } from "react"
 import type { CommitEntry, HomeFile, HomeStatus, ReadResult, SaveResult } from "../home.ts"
 import type { Hit } from "../search.ts"
+import { isOwner } from "../rights.ts"
 import { hide } from "../secret.ts"
 import type { Change, Docs, Kind, Leader, Message, Project, Quest, Task, User } from "../types.ts"
 import type { MomentDetail } from "./effects/types.ts"
@@ -98,6 +99,8 @@ export function useTasks(questId: string) {
 export const useLeader = (id?: string) => useSyncExternalStore(subscribe, () => (id ? leaderById.get(id) : undefined), () => (id ? leaderById.get(id) : undefined))
 export const useProjectArchived = (id?: string) => useSyncExternalStore(subscribe, () => !!(id && projectById.get(id)?.archived), () => !!(id && projectById.get(id)?.archived))
 export const useProjectLogoId = (id?: string) => useSyncExternalStore(subscribe, () => (id ? projectById.get(id)?.logo?.show?.id : undefined), () => (id ? projectById.get(id)?.logo?.show?.id : undefined))
+/** Whether the owner looks. What only the owner may do is not shown to others. */
+export const useOwner = () => useSyncExternalStore(subscribe, () => isOwner(now.me), () => isOwner(now.me))
 export const useRole = () => useSyncExternalStore(subscribe, () => now.me?.role, () => now.me?.role)
 
 // Unread marks live apart from `now.user` / `now.me` so `look` never re-renders message lists.

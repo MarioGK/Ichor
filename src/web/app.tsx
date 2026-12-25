@@ -1,6 +1,7 @@
 /** The frame of the page: which workspace or room is open, and what shows when there is nothing to show yet. */
 import { useEffect, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
+import { isOwner } from "../rights.ts"
 import type { Project, Room } from "../types.ts"
 import { AddWorkspace, clearWaitingProject, isWaitingProject, openAdd } from "./add.tsx"
 import { AtlasHost } from "./atlas/host.tsx"
@@ -68,10 +69,15 @@ type PageContext = {
   backShort: string
 }
 
-const renderChatOrEmpty = ({ live, route, guest, project, room, id }: PageContext): ReactNode =>
-  project || room
-    ? <Chat key={id} project={project} room={room} focus={route.view === "chat" && route.quest ? route.quest : undefined} />
+/** Until each God has one chat for all, a member talks to it in their room. */
+const roomOf = (live: State, project?: Project) => project && live.me?.role === "member" ? live.room.find(r => !r.archived && r.gods.length === 1 && r.gods[0] === project.id) : undefined
+
+const renderChatOrEmpty = ({ live, route, guest, project, room: here, id }: PageContext): ReactNode => {
+  const room = here ?? roomOf(live, project)
+  return project || room
+    ? <Chat key={room?.id ?? id} project={project} room={room} focus={route.view === "chat" && route.quest ? route.quest : undefined} />
     : <main className="center">{guest ? <NoRooms /> : <Welcome archived={live.project.filter(p => p.archived).sort((a, b) => a.name.localeCompare(b.name))} />}</main>
+}
 
 const renderHomeOrAtlas = (ctx: PageContext): ReactNode =>
   ctx.page === "world" ? <main><World /></main>
@@ -106,7 +112,7 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
 
 function App() {
   const live = useLive(), route = useRoute()
-  const guest = live.me?.role === "guest"
+  const guest = live.me?.role === "guest", member = live.me?.role === "member"
   const waitingNew = !guest && route.at === "w" && !!route.id
     && !live.project.some(p => p.id === route.id)
     && isWaitingProject(route.id)
@@ -116,7 +122,7 @@ function App() {
   // An address that names a God or a room that is not there says so, instead of showing another one.
   const missing = live.seen && (route.at === "w" || route.at === "r") && !!route.id && !project && !room
   const { id, activeRoute, page, questOpen, atlas, view, showAtlas, showBoard, backTo, backLabel, backShort } = resolveView({
-    route, seen: live.seen, guest, project, room, lastViews,
+    route, seen: live.seen, guest, member, project, room, lastViews,
     world: live.project.filter(p => !p.archived).length > 1,
   })
   const workspaceTabs = !guest && !!project && !room && !waitingNew
@@ -127,7 +133,7 @@ function App() {
 
   useNotify({ live, route, page, view, project, room, asks })
   useEffect(() => {
-    if (!live.seen || guest) return
+    if (!live.seen || !isOwner(live.me)) return
     if (route.at === "settings" && route.id === "add") {
       location.replace("#settings")
       openAdd()

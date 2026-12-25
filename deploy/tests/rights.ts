@@ -15,7 +15,7 @@ const now = Date.now()
 
 // --- The world: everything that must not come out has a word that is easy to find ---
 
-const SECRETS = ["quarry", "granite", "deploy@10.9.8.7", "10.9.8.7", "box-instance-77", "t3.example.invalid", "thread-secret", "/home/keeper/app/secrets", "sk_live_1234567890abcdef", "owner@example.invalid",
+const SECRETS = ["quarry", "granite", "deploy@10.9.8.7", "10.9.8.7", "box-instance-77", "box-instance-78", "rented-2", "t3.example.invalid", "thread-secret", "/home/keeper/app/secrets", "sk_live_1234567890abcdef", "owner@example.invalid",
   "ichor-home.git", "example.invalid/harbor.git", "balance_usd", "day_usd", "acct-one", "other@example.invalid", "waiting@example.invalid", "OWNER-ROUTING"]
 const run = (n: string, server = "delta", extra = {}) => ({ server, thread: `thread-secret-${n}`, link: `https://t3.example.invalid/threads/${n}`, model: "claudeAgent/claude-opus-5-6:high", branch: `ichor/${n}`, started: now - 60_000, ...extra })
 const models = { god: "claudeAgent/a:b", leader: "claudeAgent/a:b", party: "claudeAgent/a:b", judge: "claudeAgent/a:b", helper: "claudeAgent/a:b" }
@@ -41,7 +41,8 @@ const docs: Record<string, any[]> = {
   message: [{ id: "mq", project: "quarry", from: "you", by: "owner", text: "granite", at: 1 }],
   media: [{ id: "mh", name: "pier.txt", type: "text/plain", size: 4, by: "ichor", at: 1, project: "harbor" }, { id: "mq1", name: "granite.txt", type: "text/plain", size: 4, by: "ichor", at: 1, project: "quarry" }],
   server: [{ id: "delta", ssh: "deploy@10.9.8.7", on: true, load: { at: 1, online: false, cores: 8, load1: 1, freeGb: 8, totalGb: 16, error: "ssh: deploy@10.9.8.7 refused" } },
-    { id: "rented-1", ssh: null, on: true, rented: { instance: "box-instance-77", state: "asleep", made: 1, why: "Quarry needed it" } }],
+    { id: "rented-1", ssh: null, on: true, rented: { instance: "box-instance-77", state: "asleep", made: 1, why: "Quarry needed it", project: "harbor" } },
+    { id: "rented-2", ssh: null, on: true, rented: { instance: "box-instance-78", state: "asleep", made: 1, project: "quarry" } }],
   settings: [{ id: "main", rent: { on: false, most: 1, day_usd: 1, month_usd: 1, cpu: 1, memory_gb: 1, disk_gb: 1, idle_min: 1, delete_days: 1 }, rent_state: { at: 1, balance_usd: 5, day_usd: 1, month_usd: 1 }, home: "git@github.com:x/ichor-home.git" }],
 }
 {
@@ -119,7 +120,7 @@ try {
   await same("habit.gone", { id: "bq" }, { id: "nope" })
   await same("look", { project: "quarry", at: 1 }, { project: "nope", at: 1 })
   await same("older", { project: "quarry", room: "x", before: now }, { project: "nope", room: "x", before: now })
-  await mem.refused("server", { id: "new-one", on: true }, "There is no such server.")
+  for (const id of ["new-one", "rented-2"]) await mem.refused("server", { id, on: false }, "There is no such server.")
 
   // 5. Files, pictures, logos, quota and the API.
   const status = async (path: string, init?: RequestInit) => (await as("mem", path, init)).status
