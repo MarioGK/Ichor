@@ -511,6 +511,41 @@ export function QuestPageView({
           </div>
         </section>
 
+        {/* When waiting for Go, put the open Plan directly below the hero so "Read the plan and press Go" leads straight into it. */}
+        {q.state === "asking" && hasPlanBlock && q.plan && <details
+          className="qp-section qp-fold"
+          data-target="plan"
+          data-flash={flashed === "plan" || undefined}
+          open={planOpen || undefined}
+          onToggle={e => {
+            const next = e.currentTarget.open
+            if (next !== planOpen) {
+              setPlanOpen(next)
+              setPlanTouched(true)
+            }
+          }}
+        >
+          <summary className="qp-fold-head">
+            <Icon name="down" size={14} />
+            <span className="qp-fold-title">Plan</span>
+          </summary>
+          <div className="qp-fold-body">
+            {q.plan.summary && <Markdown text={q.plan.summary} />}
+            {!!q.plan.assumed?.length && <div className="qp-sub">
+              <h3>Taken for granted</h3>
+              <ul className="qp-list">{q.plan.assumed.map((x, i) => <li key={i}><Markdown text={x} /></li>)}</ul>
+            </div>}
+            {!!q.plan.risks?.length && <div className="qp-sub">
+              <h3>Risks</h3>
+              <ul className="qp-list">{q.plan.risks.map((x, i) => <li key={i}><Markdown text={x} /></li>)}</ul>
+            </div>}
+            {!!q.plan.tests?.length && <div className="qp-sub">
+              <h3>Tests</h3>
+              <ul className="qp-list">{q.plan.tests.map((x, i) => <li key={i}><Markdown text={x} /></li>)}</ul>
+            </div>}
+          </div>
+        </details>}
+
         {/* 2. Tasks as a checklist in plain words */}
         {tasks.length > 0 && <section className="qp-section" aria-label="Tasks">
           <h2>Tasks</h2>
@@ -540,8 +575,8 @@ export function QuestPageView({
           </div>}
         </section>}
 
-        {/* 4. The plan: summary, taken for granted, risks, tests (open while waiting for Go, otherwise folded) */}
-        {hasPlanBlock && q.plan && <details
+        {/* 4. The plan: summary, taken for granted, risks, tests (folded when not waiting for Go) */}
+        {q.state !== "asking" && hasPlanBlock && q.plan && <details
           className="qp-section qp-fold"
           data-target="plan"
           data-flash={flashed === "plan" || undefined}

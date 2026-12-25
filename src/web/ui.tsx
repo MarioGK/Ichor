@@ -192,30 +192,48 @@ export function Known({ title, empty, items, forget, open }: { title?: string; e
 /** A field that saves when somebody leaves it or presses Enter, and takes what others change meanwhile. */
 export function Field({ value, save, lines, ...x }: { value: string; save: (v: string) => unknown; lines?: number; placeholder?: string; "aria-label"?: string; inputMode?: "numeric" | "decimal"; maxLength?: number; list?: string }) {
   const [text, write] = useState(value)
+  const [saved, setSaved] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => write(value), [value])
+  useEffect(() => () => clearTimeout(timer.current), [])
   const done = () => {
     const trimmed = text.trim()
     if (trimmed !== value.trim()) {
       const next = save(trimmed)
       if (typeof next === "string") write(next)
+      if (next !== false && next !== undefined) {
+        setSaved(true)
+        clearTimeout(timer.current)
+        timer.current = setTimeout(() => setSaved(false), 2000)
+      }
     }
   }
-  const props = { ...x, value: text, spellCheck: !!lines, onBlur: done, onChange: (e: { target: { value: string } }) => write(e.target.value) }
-  return lines ? <textarea {...props} rows={lines} />
-    : <input {...props} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { write(value); e.stopPropagation() } }} />
+  const props = { ...x, value: text, spellCheck: !!lines, onBlur: done, onChange: (e: { target: { value: string } }) => { setSaved(false); write(e.target.value) } }
+  return <span className="field-wrap" data-lines={lines ? "" : undefined}>
+    {lines ? <textarea {...props} rows={lines} />
+      : <input {...props} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { write(value); e.stopPropagation() } }} />}
+    {saved && <span className="field-saved" role="status">Saved</span>}
+  </span>
 }
 
 // --- Where the page is ---
 
 export type Route = { at: "home" | "menu" | "w" | "r" | "servers" | "settings"; id: string; view: string; quest: string; target?: string }
+
+/** Parses a location hash into a Route. */
+export function parseRoute(hash: string): Route {
+  const raw = hash.startsWith("#") ? hash.slice(1) : hash
+  const [at = "", id = "", view = "", quest = "", ...rest] = raw.split("/")
+  const target = rest.length ? rest.join("/") : undefined
+  return at === "w" || at === "r" ? { at, id, view: view || "chat", quest, ...(target && { target }) }
+    : at === "settings" ? { at: "settings", id, view: "", quest: "" }
+    : { at: at === "menu" || at === "servers" ? at : "home", id: "", view: "", quest: "" }
+}
 let route: Route, from = ""
 function read(): Route {
   if (route && from === location.hash) return route
   from = location.hash
-  const [at = "", id = "", view = "", quest = "", ...rest] = from.slice(1).split("/")
-  const target = rest.length ? rest.join("/") : undefined
-  return route = at === "w" || at === "r" ? { at, id, view: view || "chat", quest, ...(target && { target }) }
-    : { at: at === "menu" || at === "servers" || at === "settings" ? at : "home", id: "", view: "", quest: "" }
+  return route = parseRoute(from)
 }
 const moved = (f: () => void) => (addEventListener("hashchange", f), () => removeEventListener("hashchange", f))
 export const useRoute = () => useSyncExternalStore(moved, read)
