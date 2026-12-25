@@ -1691,6 +1691,18 @@ async function runRoutedMatrix(opts: {
         })
       }
     }
+    if (def.name === "home" && datasetLabel === "much") {
+      const hasNews = await page.eval<boolean>(`Boolean(document.querySelector("[data-news] .nw-row"))`)
+      if (!hasNews) {
+        faults.push({
+          engine: page.engine,
+          page: def.name,
+          context: ctx,
+          kind: "route",
+          detail: "All Gods shows no Since you left card",
+        })
+      }
+    }
     checked++
 
     if (capturePanels && page.screenshot) {
