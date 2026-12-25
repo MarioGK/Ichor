@@ -1,0 +1,599 @@
+{
+  "version": 1,
+  "seed": 18042026,
+  "names": ["Ichor", "TerraScale", "Vesper", "Sable", "gamma"],
+  "recordings": [
+    {
+      "id": "en-short-wish",
+      "description": "Short clean English wish using all five domain names.",
+      "language": "en",
+      "noise": { "kind": "none" },
+      "segments": [
+        {
+          "voice": "en",
+          "text": "Ask Vesper to check why Ichor stopped syncing backups to TerraScale.",
+          "pauseAfterMs": 450
+        },
+        {
+          "voice": "en",
+          "text": "Put Sable on it and run the test suite on gamma first.",
+          "pauseAfterMs": 300
+        }
+      ],
+      "literal": "Ask Vesper to check why Ichor stopped syncing backups to TerraScale. Put Sable on it and run the test suite on gamma first.",
+      "wanted": "Ask Vesper to check why Ichor stopped syncing backups to TerraScale. Put Sable on it and run the test suite on gamma first.",
+      "names": ["Vesper", "Ichor", "TerraScale", "Sable", "gamma"],
+      "fillers": []
+    },
+    {
+      "id": "pt-short-wish",
+      "description": "Short clean Brazilian Portuguese wish using all five domain names.",
+      "language": "pt",
+      "noise": { "kind": "none" },
+      "segments": [
+        {
+          "voice": "pt",
+          "text": "Fala para Vesper revisar os logs do Ichor no servidor gamma hoje.",
+          "pauseAfterMs": 450
+        },
+        {
+          "voice": "pt",
+          "text": "A Sable pode validar a escrita no TerraScale antes de publicar.",
+          "pauseAfterMs": 300
+        }
+      ],
+      "literal": "Fala para Vesper revisar os logs do Ichor no servidor gamma hoje. A Sable pode validar a escrita no TerraScale antes de publicar.",
+      "wanted": "Fala para Vesper revisar os logs do Ichor no servidor gamma hoje. A Sable pode validar a escrita no TerraScale antes de publicar.",
+      "names": ["Vesper", "Ichor", "gamma", "Sable", "TerraScale"],
+      "fillers": []
+    },
+    {
+      "id": "pt-real-um-e",
+      "description": "Portuguese sentences containing real 'um' and 'é' words that must stay intact.",
+      "language": "pt",
+      "noise": { "kind": "none" },
+      "segments": [
+        {
+          "voice": "pt",
+          "text": "O Ichor precisa de um botão simples que é fácil de alcançar com uma mão.",
+          "pauseAfterMs": 450
+        },
+        {
+          "voice": "pt",
+          "text": "Esse é um detalhe pequeno, mas um atraso curto é essencial quando o servidor gamma está ocupado.",
+          "pauseAfterMs": 300
+        }
+      ],
+      "literal": "O Ichor precisa de um botão simples que é fácil de alcançar com uma mão. Esse é um detalhe pequeno, mas um atraso curto é essencial quando o servidor gamma está ocupado.",
+      "wanted": "O Ichor precisa de um botão simples que é fácil de alcançar com uma mão. Esse é um detalhe pequeno, mas um atraso curto é essencial quando o servidor gamma está ocupado.",
+      "names": ["Ichor", "gamma"],
+      "fillers": [],
+      "keepWords": ["um", "é"]
+    },
+    {
+      "id": "en-fillers-correction",
+      "description": "English dictation with um/uh fillers and a spoken 'no, I mean' self-correction.",
+      "language": "en",
+      "noise": { "kind": "none" },
+      "segments": [
+        {
+          "voice": "en",
+          "text": "Um, tell Sable to pause the nightly import in Ichor.",
+          "pauseAfterMs": 400
+        },
+        {
+          "voice": "en",
+          "text": "Uh, set the retry limit to three, no, I mean five attempts on gamma.",
+          "pauseAfterMs": 300
+        }
+      ],
+      "literal": "Um, tell Sable to pause the nightly import in Ichor. Uh, set the retry limit to three, no, I mean five attempts on gamma.",
+      "wanted": "Tell Sable to pause the nightly import in Ichor. Set the retry limit to five attempts on gamma.",
+      "names": ["Sable", "Ichor", "gamma"],
+      "fillers": ["um", "uh"]
+    },
+    {
+      "id": "pt-fillers-correction",
+      "description": "Portuguese dictation with hã/éé fillers, real um/é words, and 'não, quer dizer' correction.",
+      "language": "pt",
+      "noise": { "kind": "none" },
+      "segments": [
+        {
+          "voice": "pt",
+          "text": "Hã, pede para Vesper abrir um relatório novo do TerraScale no Ichor.",
+          "pauseAfterMs": 450
+        },
+        {
+          "voice": "pt",
+          "text": "Éé, esse relatório é para o turno da manhã, não, quer dizer, da noite.",
+          "pauseAfterMs": 300
+        }
+      ],
+      "literal": "Hã, pede para Vesper abrir um relatório novo do TerraScale no Ichor. Éé, esse relatório é para o turno da manhã, não, quer dizer, da noite.",
+      "wanted": "Pede para Vesper abrir um relatório novo do TerraScale no Ichor. Esse relatório é para o turno da noite.",
+      "names": ["Vesper", "TerraScale", "Ichor"],
+      "fillers": ["hã", "éé"],
+      "keepWords": ["um", "é"]
+    },
+    {
+      "id": "mixed-between-sentences",
+      "description": "Code-switching between English and Portuguese across sentence boundaries.",
+      "language": "mixed",
+      "noise": { "kind": "none" },
+      "segments": [
+        {
+          "voice": "en",
+          "text": "Start a new quest in Ichor for the search latency fix.",
+          "pauseAfterMs": 500
+        },
+        {
+          "voice": "pt",
+          "text": "A Sable já conhece esse módulo e pode rodar os testes no gamma.",
+          "pauseAfterMs": 500
+        },
+        {
+          "voice": "en",
+          "text": "Make sure Vesper keeps TerraScale queries under fifty milliseconds.",
+          "pauseAfterMs": 300
+        }
+      ],
+      "literal": "Start a new quest in Ichor for the search latency fix. A Sable já conhece esse módulo e pode rodar os testes no gamma. Make sure Vesper keeps TerraScale queries under fifty milliseconds.",
+      "wanted": "Start a new quest in Ichor for the search latency fix. A Sable já conhece esse módulo e pode rodar os testes no gamma. Make sure Vesper keeps TerraScale queries under fifty milliseconds.",
+      "names": ["Ichor", "Sable", "gamma", "Vesper", "TerraScale"],
+      "fillers": []
+    },
+    {
+      "id": "mixed-within-sentence",
+      "description": "Code-switching between Portuguese and English within sentences, with fillers.",
+      "language": "mixed",
+      "noise": { "kind": "none" },
+      "segments": [
+        {
+          "voice": "pt",
+          "text": "Hã, quando o Ichor faz",
+          "pauseAfterMs": 120
+        },
+        {
+          "voice": "en",
+          "text": "background sync with TerraScale,",
+          "pauseAfterMs": 120
+        },
+        {
+          "voice": "pt",
+          "text": "um aviso aparece no painel do gamma.",
+          "pauseAfterMs": 450
+        },
+        {
+          "voice": "en",
+          "text": "Um, ask Sable to check",
+          "pauseAfterMs": 120
+        },
+        {
+          "voice": "pt",
+          "text": "se o limite de memória é suficiente.",
+          "pauseAfterMs": 300
+        }
+      ],
+      "literal": "Hã, quando o Ichor faz background sync with TerraScale, um aviso aparece no painel do gamma. Um, ask Sable to check se o limite de memória é suficiente.",
+      "wanted": "Quando o Ichor faz background sync with TerraScale, um aviso aparece no painel do gamma. Ask Sable to check se o limite de memória é suficiente.",
+      "names": ["Ichor", "TerraScale", "gamma", "Sable"],
+      "fillers": ["hã", "um"],
+      "keepWords": ["um", "é"]
+    },
+    {
+      "id": "en-long-pauses",
+      "description": "English dictation with multi-second thinking pauses between clauses.",
+      "language": "en",
+      "noise": { "kind": "none" },
+      "segments": [
+        {
+          "voice": "en",
+          "text": "Let Vesper know that the draft editor in Ichor looks much cleaner now.",
+          "pauseAfterMs": 2800
+        },
+        {
+          "voice": "en",
+          "text": "Next we should ask Sable to add keyboard shortcuts for quick replies.",
+          "pauseAfterMs": 4200
+        },
+        {
+          "voice": "en",
+          "text": "Keep the deploy on gamma until the mobile layout passes review.",
+          "pauseAfterMs": 3000
+        },
+        {
+          "voice": "en",
+          "text": "That is all for tonight.",
+          "pauseAfterMs": 300
+        }
+      ],
+      "literal": "Let Vesper know that the draft editor in Ichor looks much cleaner now. Next we should ask Sable to add keyboard shortcuts for quick replies. Keep the deploy on gamma until the mobile layout passes review. That is all for tonight.",
+      "wanted": "Let Vesper know that the draft editor in Ichor looks much cleaner now. Next we should ask Sable to add keyboard shortcuts for quick replies. Keep the deploy on gamma until the mobile layout passes review. That is all for tonight.",
+      "names": ["Vesper", "Ichor", "Sable", "gamma"],
+      "fillers": []
+    },
+    {
+      "id": "en-steady-noise",
+      "description": "English wish with steady room and fan background noise plus a spoken correction.",
+      "language": "en",
+      "noise": { "kind": "steady", "snrDb": 12 },
+      "segments": [
+        {
+          "voice": "en",
+          "text": "Uh, check why TerraScale connections spike every hour on gamma.",
+          "pauseAfterMs": 450
+        },
+        {
+          "voice": "en",
+          "text": "Tell Ichor to alert Vesper after two minutes, no, I mean ten minutes of high load.",
+          "pauseAfterMs": 300
+        }
+      ],
+      "literal": "Uh, check why TerraScale connections spike every hour on gamma. Tell Ichor to alert Vesper after two minutes, no, I mean ten minutes of high load.",
+      "wanted": "Check why TerraScale connections spike every hour on gamma. Tell Ichor to alert Vesper after ten minutes of high load.",
+      "names": ["TerraScale", "gamma", "Ichor", "Vesper"],
+      "fillers": ["uh"]
+    },
+    {
+      "id": "pt-babble-noise",
+      "description": "Portuguese wish with babble-like background noise, fillers, and real um/é.",
+      "language": "pt",
+      "noise": { "kind": "babble", "snrDb": 12 },
+      "segments": [
+        {
+          "voice": "pt",
+          "text": "Éé, avisa a Sable que o Ichor tem um atraso estranho ao salvar no TerraScale.",
+          "pauseAfterMs": 450
+        },
+        {
+          "voice": "pt",
+          "text": "Hã, o problema é mais visível quando gamma roda duas tarefas juntas.",
+          "pauseAfterMs": 300
+        }
+      ],
+      "literal": "Éé, avisa a Sable que o Ichor tem um atraso estranho ao salvar no TerraScale. Hã, o problema é mais visível quando gamma roda duas tarefas juntas.",
+      "wanted": "Avisa a Sable que o Ichor tem um atraso estranho ao salvar no TerraScale. O problema é mais visível quando gamma roda duas tarefas juntas.",
+      "names": ["Sable", "Ichor", "TerraScale", "gamma"],
+      "fillers": ["éé", "hã"],
+      "keepWords": ["um", "é"]
+    },
+    {
+      "id": "only-silence",
+      "description": "Six seconds of pure silence; expected transcription is empty.",
+      "language": "en",
+      "noise": { "kind": "none" },
+      "silenceOrNoise": true,
+      "segments": [
+        { "voice": "silence", "text": "", "pauseAfterMs": 6000 }
+      ],
+      "literal": "",
+      "wanted": "",
+      "names": [],
+      "fillers": []
+    },
+    {
+      "id": "only-noise",
+      "description": "Six seconds of steady and babble-like background noise with no speech; expected transcription is empty.",
+      "language": "en",
+      "noise": { "kind": "babble", "level": 0.045 },
+      "silenceOrNoise": true,
+      "segments": [
+        { "voice": "silence", "text": "", "pauseAfterMs": 6000 }
+      ],
+      "literal": "",
+      "wanted": "",
+      "names": [],
+      "fillers": []
+    },
+    {
+      "id": "en-3min",
+      "description": "Three-minute English dictation with pauses, fillers, spoken corrections, domain names, and light steady noise.",
+      "language": "en",
+      "noise": { "kind": "steady", "snrDb": 18 },
+      "segments": [
+        {
+          "voice": "en",
+          "text": "I want to plan the next milestone for Ichor while everything is still fresh in my head.",
+          "pauseAfterMs": 1200
+        },
+        {
+          "voice": "en",
+          "text": "Um, first, ask Vesper to review how messages queue when the phone loses signal on the train.",
+          "pauseAfterMs": 1000
+        },
+        {
+          "voice": "en",
+          "text": "Right now if someone dictates a long note and locks the screen, nothing should disappear.",
+          "pauseAfterMs": 1400
+        },
+        {
+          "voice": "en",
+          "text": "The audio file has to stay safe on the device until the server confirms it received every byte.",
+          "pauseAfterMs": 1100
+        },
+        {
+          "voice": "en",
+          "text": "Uh, second, have Sable audit the storage path into TerraScale.",
+          "pauseAfterMs": 1000
+        },
+        {
+          "voice": "en",
+          "text": "We saw two slow writes last Tuesday, no, I mean last Thursday when traffic doubled.",
+          "pauseAfterMs": 1300
+        },
+        {
+          "voice": "en",
+          "text": "I want clear metrics for upload duration, bucket errors, and retry counts inside the status view.",
+          "pauseAfterMs": 1400
+        },
+        {
+          "voice": "en",
+          "text": "Do not invent a new dashboard page; keep the numbers compact right beside the server health card.",
+          "pauseAfterMs": 1200
+        },
+        {
+          "voice": "en",
+          "text": "Speaking of servers, gamma has been rock solid all week, so run the benchmark suite there first.",
+          "pauseAfterMs": 1300
+        },
+        {
+          "voice": "en",
+          "text": "Um, make sure the test harness never touches production keys or real customer buckets.",
+          "pauseAfterMs": 1100
+        },
+        {
+          "voice": "en",
+          "text": "Every test run should boot in a fresh temporary directory and tear itself down cleanly when it finishes.",
+          "pauseAfterMs": 2000
+        },
+        {
+          "voice": "en",
+          "text": "Third, let us talk about the voice button itself.",
+          "pauseAfterMs": 1000
+        },
+        {
+          "voice": "en",
+          "text": "On a phone I almost always hold the screen with one hand while walking or making coffee.",
+          "pauseAfterMs": 1200
+        },
+        {
+          "voice": "en",
+          "text": "So the microphone button must be large enough to tap without looking down twice.",
+          "pauseAfterMs": 1100
+        },
+        {
+          "voice": "en",
+          "text": "Uh, holding to talk and sliding left to cancel feels natural, and a single tap should still toggle recording.",
+          "pauseAfterMs": 1300
+        },
+        {
+          "voice": "en",
+          "text": "Show a live moving line so I can tell immediately that the microphone hears my voice.",
+          "pauseAfterMs": 1200
+        },
+        {
+          "voice": "en",
+          "text": "If the browser blocks microphone access, print one short sentence explaining how to turn it back on.",
+          "pauseAfterMs": 1400
+        },
+        {
+          "voice": "en",
+          "text": "Fourth, I want the same voice control in every reply box across Ichor.",
+          "pauseAfterMs": 1100
+        },
+        {
+          "voice": "en",
+          "text": "That includes the main chat with Vesper, shared rooms, quest feedback, and the tavern.",
+          "pauseAfterMs": 1300
+        },
+        {
+          "voice": "en",
+          "text": "Um, do not duplicate the recording logic in four places; build one component and wire it everywhere.",
+          "pauseAfterMs": 1200
+        },
+        {
+          "voice": "en",
+          "text": "When I fix a misspelled word by hand before pressing send, ask me once whether to save it in my word list.",
+          "pauseAfterMs": 1300
+        },
+        {
+          "voice": "en",
+          "text": "Also keep a one tap button that restores the raw words just in case the cleanup changes something subtle.",
+          "pauseAfterMs": 1600
+        },
+        {
+          "voice": "en",
+          "text": "Fifth, check the rate limit handling against the speech proxy.",
+          "pauseAfterMs": 1000
+        },
+        {
+          "voice": "en",
+          "text": "Only send three chunks at once, no, I mean two chunks at once so other people sharing the proxy never hit errors.",
+          "pauseAfterMs": 1300
+        },
+        {
+          "voice": "en",
+          "text": "If a four twenty nine comes back, respect the retry header and keep recording without interrupting the speaker.",
+          "pauseAfterMs": 1400
+        },
+        {
+          "voice": "en",
+          "text": "Never ship silent chunks to the proxy, because silence produces strange phantom captions.",
+          "pauseAfterMs": 1300
+        },
+        {
+          "voice": "en",
+          "text": "Uh, finally, ask Sable to write down what could not be verified locally, like a real iPhone screen lock.",
+          "pauseAfterMs": 1200
+        },
+        {
+          "voice": "en",
+          "text": "Verify the TerraScale sync, verify the logs on gamma, and post a short summary when the checks pass.",
+          "pauseAfterMs": 1000
+        },
+        {
+          "voice": "en",
+          "text": "Once Vesper confirms the whole flow is steady, we can merge it into Ichor and try it on mobile right away.",
+          "pauseAfterMs": 500
+        }
+      ],
+      "literal": "I want to plan the next milestone for Ichor while everything is still fresh in my head. Um, first, ask Vesper to review how messages queue when the phone loses signal on the train. Right now if someone dictates a long note and locks the screen, nothing should disappear. The audio file has to stay safe on the device until the server confirms it received every byte. Uh, second, have Sable audit the storage path into TerraScale. We saw two slow writes last Tuesday, no, I mean last Thursday when traffic doubled. I want clear metrics for upload duration, bucket errors, and retry counts inside the status view. Do not invent a new dashboard page; keep the numbers compact right beside the server health card. Speaking of servers, gamma has been rock solid all week, so run the benchmark suite there first. Um, make sure the test harness never touches production keys or real customer buckets. Every test run should boot in a fresh temporary directory and tear itself down cleanly when it finishes. Third, let us talk about the voice button itself. On a phone I almost always hold the screen with one hand while walking or making coffee. So the microphone button must be large enough to tap without looking down twice. Uh, holding to talk and sliding left to cancel feels natural, and a single tap should still toggle recording. Show a live moving line so I can tell immediately that the microphone hears my voice. If the browser blocks microphone access, print one short sentence explaining how to turn it back on. Fourth, I want the same voice control in every reply box across Ichor. That includes the main chat with Vesper, shared rooms, quest feedback, and the tavern. Um, do not duplicate the recording logic in four places; build one component and wire it everywhere. When I fix a misspelled word by hand before pressing send, ask me once whether to save it in my word list. Also keep a one tap button that restores the raw words just in case the cleanup changes something subtle. Fifth, check the rate limit handling against the speech proxy. Only send three chunks at once, no, I mean two chunks at once so other people sharing the proxy never hit errors. If a four twenty nine comes back, respect the retry header and keep recording without interrupting the speaker. Never ship silent chunks to the proxy, because silence produces strange phantom captions. Uh, finally, ask Sable to write down what could not be verified locally, like a real iPhone screen lock. Verify the TerraScale sync, verify the logs on gamma, and post a short summary when the checks pass. Once Vesper confirms the whole flow is steady, we can merge it into Ichor and try it on mobile right away.",
+      "wanted": "I want to plan the next milestone for Ichor while everything is still fresh in my head. First, ask Vesper to review how messages queue when the phone loses signal on the train. Right now if someone dictates a long note and locks the screen, nothing should disappear. The audio file has to stay safe on the device until the server confirms it received every byte. Second, have Sable audit the storage path into TerraScale. We saw two slow writes last Thursday when traffic doubled. I want clear metrics for upload duration, bucket errors, and retry counts inside the status view. Do not invent a new dashboard page; keep the numbers compact right beside the server health card. Speaking of servers, gamma has been rock solid all week, so run the benchmark suite there first. Make sure the test harness never touches production keys or real customer buckets. Every test run should boot in a fresh temporary directory and tear itself down cleanly when it finishes. Third, let us talk about the voice button itself. On a phone I almost always hold the screen with one hand while walking or making coffee. So the microphone button must be large enough to tap without looking down twice. Holding to talk and sliding left to cancel feels natural, and a single tap should still toggle recording. Show a live moving line so I can tell immediately that the microphone hears my voice. If the browser blocks microphone access, print one short sentence explaining how to turn it back on. Fourth, I want the same voice control in every reply box across Ichor. That includes the main chat with Vesper, shared rooms, quest feedback, and the tavern. Do not duplicate the recording logic in four places; build one component and wire it everywhere. When I fix a misspelled word by hand before pressing send, ask me once whether to save it in my word list. Also keep a one tap button that restores the raw words just in case the cleanup changes something subtle. Fifth, check the rate limit handling against the speech proxy. Only send two chunks at once so other people sharing the proxy never hit errors. If a four twenty nine comes back, respect the retry header and keep recording without interrupting the speaker. Never ship silent chunks to the proxy, because silence produces strange phantom captions. Finally, ask Sable to write down what could not be verified locally, like a real iPhone screen lock. Verify the TerraScale sync, verify the logs on gamma, and post a short summary when the checks pass. Once Vesper confirms the whole flow is steady, we can merge it into Ichor and try it on mobile right away.",
+      "names": ["Ichor", "Vesper", "Sable", "TerraScale", "gamma", "Ichor", "Vesper", "Sable", "TerraScale", "gamma", "Vesper", "Ichor"],
+      "fillers": ["um", "uh", "um", "uh", "um", "uh"]
+    },
+    {
+      "id": "mixed-3min",
+      "description": "Three-minute mixed English and Portuguese dictation with code-switching, pauses, fillers, real um/é, corrections, names, and light babble noise.",
+      "language": "mixed",
+      "noise": { "kind": "babble", "snrDb": 18 },
+      "segments": [
+        {
+          "voice": "pt",
+          "text": "Vamos organizar o plano de voz do Ichor passo a passo para não esquecer nada.",
+          "pauseAfterMs": 2200
+        },
+        {
+          "voice": "pt",
+          "text": "Hã, o ponto principal é que eu dito metade das ideias em português e metade em inglês.",
+          "pauseAfterMs": 2000
+        },
+        {
+          "voice": "en",
+          "text": "Sometimes I switch languages right in the middle of a thought, and the transcript still needs to stay faithful.",
+          "pauseAfterMs": 2400
+        },
+        {
+          "voice": "pt",
+          "text": "Primeiro, fala com Vesper para garantir que um rascunho nunca some quando a aba fecha.",
+          "pauseAfterMs": 2200
+        },
+        {
+          "voice": "en",
+          "text": "Um, even if the phone rings halfway through a recording, keep the audio chunks stored locally.",
+          "pauseAfterMs": 2000
+        },
+        {
+          "voice": "pt",
+          "text": "Assim que a conexão voltar, o texto aparece sozinho sem precisar ditar tudo de novo.",
+          "pauseAfterMs": 2600
+        },
+        {
+          "voice": "pt",
+          "text": "Éé, esse é um requisito que faz toda a diferença no dia a dia.",
+          "pauseAfterMs": 2200
+        },
+        {
+          "voice": "en",
+          "text": "Second, ask Sable to check how TerraScale handles media files when uploads arrive out of order.",
+          "pauseAfterMs": 2400
+        },
+        {
+          "voice": "pt",
+          "text": "No servidor gamma o disco é rápido,",
+          "pauseAfterMs": 140
+        },
+        {
+          "voice": "en",
+          "text": "but on a weak mobile connection a chunk can stall for ten seconds.",
+          "pauseAfterMs": 2200
+        },
+        {
+          "voice": "pt",
+          "text": "A fila precisa manter a ordem original dos trechos, não, quer dizer, juntar cada trecho na posição certa.",
+          "pauseAfterMs": 2600
+        },
+        {
+          "voice": "en",
+          "text": "Uh, while the person is still speaking, show the provisional text a bit lighter so it is clear what may still settle.",
+          "pauseAfterMs": 2400
+        },
+        {
+          "voice": "pt",
+          "text": "Quando eu apertar parar, o texto final precisa aparecer em cerca de um segundo.",
+          "pauseAfterMs": 2800
+        },
+        {
+          "voice": "pt",
+          "text": "Terceiro, vamos cuidar dos nomes próprios que o modelo sempre erra.",
+          "pauseAfterMs": 1800
+        },
+        {
+          "voice": "en",
+          "text": "Ichor, TerraScale, Vesper, Sable, and gamma all have to come out spelled cleanly every single time.",
+          "pauseAfterMs": 2400
+        },
+        {
+          "voice": "pt",
+          "text": "Hã, além das regras fixas, um modelo pequeno e rápido pode limpar pontuação e repetições.",
+          "pauseAfterMs": 2200
+        },
+        {
+          "voice": "en",
+          "text": "If that cleanup model is slow or offline, fall back to the rule output right away instead of blocking.",
+          "pauseAfterMs": 2500
+        },
+        {
+          "voice": "pt",
+          "text": "E muito cuidado com palavras reais do português: um artigo como um e o verbo é não são muletas de fala.",
+          "pauseAfterMs": 2600
+        },
+        {
+          "voice": "en",
+          "text": "Um, never answer the dictation or add extra suggestions; keep my exact meaning and order of ideas.",
+          "pauseAfterMs": 2400
+        },
+        {
+          "voice": "pt",
+          "text": "Quarto, pensa na privacidade dos dados desde o começo.",
+          "pauseAfterMs": 1800
+        },
+        {
+          "voice": "en",
+          "text": "The browser must never see the speech proxy address or token; everything passes through Ichor over the active session.",
+          "pauseAfterMs": 2400
+        },
+        {
+          "voice": "pt",
+          "text": "Éé, a verificação de segredos também vale para texto ditado,",
+          "pauseAfterMs": 140
+        },
+        {
+          "voice": "en",
+          "text": "so if someone reads a token aloud, hide it before saving.",
+          "pauseAfterMs": 2400
+        },
+        {
+          "voice": "pt",
+          "text": "Coloca limite de tamanho e de tempo nos pedaços, inclusive para convidados nas salas.",
+          "pauseAfterMs": 2600
+        },
+        {
+          "voice": "en",
+          "text": "Set the desktop shortcut to space, no, I mean a dedicated key that never collides with typing.",
+          "pauseAfterMs": 2200
+        },
+        {
+          "voice": "pt",
+          "text": "E mantém a tela acesa enquanto o microfone estiver gravando para o celular não travar no meio.",
+          "pauseAfterMs": 2400
+        },
+        {
+          "voice": "en",
+          "text": "Uh, ask Sable to run the synthetic voice benchmark on gamma before and after the changes.",
+          "pauseAfterMs": 2200
+        },
+        {
+          "voice": "pt",
+          "text": "Se o Vesper aprovar os números e a escrita no TerraScale estiver redonda, a gente fecha essa etapa do Ichor.",
+          "pauseAfterMs": 800
+        }
+      ],
+      "literal": "Vamos organizar o plano de voz do Ichor passo a passo para não esquecer nada. Hã, o ponto principal é que eu dito metade das ideias em português e metade em inglês. Sometimes I switch languages right in the middle of a thought, and the transcript still needs to stay faithful. Primeiro, fala com Vesper para garantir que um rascunho nunca some quando a aba fecha. Um, even if the phone rings halfway through a recording, keep the audio chunks stored locally. Assim que a conexão voltar, o texto aparece sozinho sem precisar ditar tudo de novo. Éé, esse é um requisito que faz toda a diferença no dia a dia. Second, ask Sable to check how TerraScale handles media files when uploads arrive out of order. No servidor gamma o disco é rápido, but on a weak mobile connection a chunk can stall for ten seconds. A fila precisa manter a ordem original dos trechos, não, quer dizer, juntar cada trecho na posição certa. Uh, while the person is still speaking, show the provisional text a bit lighter so it is clear what may still settle. Quando eu apertar parar, o texto final precisa aparecer em cerca de um segundo. Terceiro, vamos cuidar dos nomes próprios que o modelo sempre erra. Ichor, TerraScale, Vesper, Sable, and gamma all have to come out spelled cleanly every single time. Hã, além das regras fixas, um modelo pequeno e rápido pode limpar pontuação e repetições. If that cleanup model is slow or offline, fall back to the rule output right away instead of blocking. E muito cuidado com palavras reais do português: um artigo como um e o verbo é não são muletas de fala. Um, never answer the dictation or add extra suggestions; keep my exact meaning and order of ideas. Quarto, pensa na privacidade dos dados desde o começo. The browser must never see the speech proxy address or token; everything passes through Ichor over the active session. Éé, a verificação de segredos também vale para texto ditado, so if someone reads a token aloud, hide it before saving. Coloca limite de tamanho e de tempo nos pedaços, inclusive para convidados nas salas. Set the desktop shortcut to space, no, I mean a dedicated key that never collides with typing. E mantém a tela acesa enquanto o microfone estiver gravando para o celular não travar no meio. Uh, ask Sable to run the synthetic voice benchmark on gamma before and after the changes. Se o Vesper aprovar os números e a escrita no TerraScale estiver redonda, a gente fecha essa etapa do Ichor.",
+      "wanted": "Vamos organizar o plano de voz do Ichor passo a passo para não esquecer nada. O ponto principal é que eu dito metade das ideias em português e metade em inglês. Sometimes I switch languages right in the middle of a thought, and the transcript still needs to stay faithful. Primeiro, fala com Vesper para garantir que um rascunho nunca some quando a aba fecha. Even if the phone rings halfway through a recording, keep the audio chunks stored locally. Assim que a conexão voltar, o texto aparece sozinho sem precisar ditar tudo de novo. Esse é um requisito que faz toda a diferença no dia a dia. Second, ask Sable to check how TerraScale handles media files when uploads arrive out of order. No servidor gamma o disco é rápido, but on a weak mobile connection a chunk can stall for ten seconds. A fila precisa juntar cada trecho na posição certa. While the person is still speaking, show the provisional text a bit lighter so it is clear what may still settle. Quando eu apertar parar, o texto final precisa aparecer em cerca de um segundo. Terceiro, vamos cuidar dos nomes próprios que o modelo sempre erra. Ichor, TerraScale, Vesper, Sable, and gamma all have to come out spelled cleanly every single time. Além das regras fixas, um modelo pequeno e rápido pode limpar pontuação e repetições. If that cleanup model is slow or offline, fall back to the rule output right away instead of blocking. E muito cuidado com palavras reais do português: um artigo como um e o verbo é não são muletas de fala. Never answer the dictation or add extra suggestions; keep my exact meaning and order of ideas. Quarto, pensa na privacidade dos dados desde o começo. The browser must never see the speech proxy address or token; everything passes through Ichor over the active session. A verificação de segredos também vale para texto ditado, so if someone reads a token aloud, hide it before saving. Coloca limite de tamanho e de tempo nos pedaços, inclusive para convidados nas salas. Set the desktop shortcut to a dedicated key that never collides with typing. E mantém a tela acesa enquanto o microfone estiver gravando para o celular não travar no meio. Ask Sable to run the synthetic voice benchmark on gamma before and after the changes. Se o Vesper aprovar os números e a escrita no TerraScale estiver redonda, a gente fecha essa etapa do Ichor.",
+      "names": ["Ichor", "Vesper", "Sable", "TerraScale", "gamma", "Ichor", "TerraScale", "Vesper", "Sable", "gamma", "Ichor", "Sable", "gamma", "Vesper", "TerraScale", "Ichor"],
+      "fillers": ["hã", "um", "éé", "uh", "hã", "um", "éé", "uh"],
+      "keepWords": ["um", "é"]
+    }
+  ]
+}

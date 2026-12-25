@@ -13,7 +13,7 @@ import { history } from "./history.ts"
 import * as homeFolder from "./home.ts"
 import { speak } from "./leaders.ts"
 import { chooseLogo, logos, LogoTooBig, serveLogo, uploadOwn } from "./logo.ts"
-import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
+import { MOST, serve, TooBig, upload } from "./media.ts"
 import { parts } from "./parts.ts"
 import * as push from "./push.ts"
 import * as quota from "./quota.ts"
@@ -21,12 +21,14 @@ import { act, archiveProject, engine } from "./quests.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
 import * as rooms from "./rooms.ts"
 import { search } from "./search.ts"
-import { hide } from "./secret.ts"
+import { hide, looksSecret } from "./secret.ts"
 import { running, watchServers } from "./servers.ts"
+import { makeRight, speech, transcribe, transcribePiece, vocabulary, VOICE_PIECE_MAX, VoiceBadError, VoiceRetryError, VoiceTooBigError } from "./speech.ts"
 import { say } from "./status.ts"
 import { all, get, listen, openStore, remove, save, settled, state, newId } from "./store.ts"
 import { answer as answerSuggestion } from "./suggest.ts"
 import type { Change, Project, Quest, Server, Settings, Task, Tier } from "./types.ts"
+import { fold, type Part, type Word } from "./words.ts"
 import html from "./web/index.html"
 
 const version = process.env.ICHOR_VERSION ?? "dev"
@@ -43,6 +45,7 @@ const brand = { "/icon.svg": "icon.svg", "/touch.png": "apple-touch-180.png", "/
 for (const [path, name] of Object.entries(brand)) files.set(path, { body: Bun.file(new URL(`./web/brand/${name}`, import.meta.url)), cache: "public, max-age=86400" })
 files.set("/sw.js", { body: Bun.file(new URL("./web/sw.js", import.meta.url)), cache: "no-cache" })
 for (const [p, f] of heifFiles) files.set(p, f)
+files.set("/voice-worklet.js", { body: Bun.file(new URL("./web/voice/worklet.js", import.meta.url)), cache: "no-cache" })
 // Bun's own route for a page takes no headers, so outside of development Ichor bundles the page at its start and sends it itself.
 if (!dev) {
   const built = await Bun.build({ entrypoints: [fileURLToPath(new URL("./web/index.html", import.meta.url))], minify: true, publicPath: "/", define: { "process.env.NODE_ENV": '"production"' } })
@@ -174,12 +177,154 @@ function parseHomeOp(v: unknown): homeFolder.ChangeOp {
   return { op, path, ...(base !== undefined && { base }) }
 }
 
+function cleanWordEntry(v: unknown): Word {
+  if (!v || typeof v !== "object" || Array.isArray(v)) no("Each word needs a word and a heard list.")
+  const o = v as Record<string, unknown>
+  const word = line(o.word, 80)
+  if (looksSecret(word)) no("Do not put secrets in the word list.")
+  const heardRaw = o.heard === undefined ? [] : list(o.heard, 20, h => line(h, 80))
+  const key = fold(word)
+  const seen = new Set<string>()
+  const heard: string[] = []
+  for (const h of heardRaw) {
+    if (looksSecret(h)) no("Do not put secrets in the word list.")
+    const hk = fold(h)
+    if (!hk || hk === key || seen.has(hk)) continue
+    seen.add(hk)
+    heard.push(h)
+  }
+  return { word, heard }
+}
+
+function mergeWords(entries: Word[]): Word[] {
+  const byKey = new Map<string, Word>()
+  const out: Word[] = []
+  for (const e of entries) {
+    const k = fold(e.word)
+    if (!k) continue
+    const prev = byKey.get(k)
+    if (prev) {
+      const seen = new Set(prev.heard.map(fold))
+      for (const h of e.heard) {
+        const hk = fold(h)
+        if (hk && hk !== k && !seen.has(hk) && prev.heard.length < 20) { seen.add(hk); prev.heard.push(h) }
+      }
+      continue
+    }
+    if (out.length >= 200) break
+    const copy: Word = { word: e.word, heard: [...e.heard] }
+    byKey.set(k, copy)
+    out.push(copy)
+  }
+  return out
+}
+
+function setWords(x: Record<string, unknown>) {
+  const words = mergeWords(list(x.words, 200, cleanWordEntry))
+  const cur = get("settings", "main") ?? { id: "main" as const, rent: { ...defaults } }
+  save("settings", { ...cur, id: "main", words })
+}
+
+function addWord(x: Record<string, unknown>) {
+  const word = line(x.word, 80)
+  const heard = x.heard === undefined ? [] : typeof x.heard === "string" ? [line(x.heard, 80)] : list(x.heard, 20, h => line(h, 80))
+  const entry = cleanWordEntry({ word, heard })
+  const cur = get("settings", "main") ?? { id: "main" as const, rent: { ...defaults } }
+  const words = mergeWords([...(cur.words ?? []), entry])
+  save("settings", { ...cur, id: "main", words })
+}
+
+function setWord(x: Record<string, unknown>) {
+  const word = line(x.word, 80)
+  const heard = x.heard === undefined ? [] : typeof x.heard === "string" ? [line(x.heard, 80)] : list(x.heard, 20, h => line(h, 80))
+  const entry = cleanWordEntry({ word, heard })
+  const was = opt(x.was, v => line(v, 80))
+  const replace = opt(x.replace, flag) ?? false
+  const cur = get("settings", "main") ?? { id: "main" as const, rent: { ...defaults } }
+  const existing = [...(cur.words ?? [])]
+  if (was !== undefined || replace) {
+    const oldKey = fold(was ?? word)
+    const newKey = fold(entry.word)
+    const idx = existing.findIndex(e => fold(e.word) === oldKey)
+    const filtered = existing.filter((e, i) => i === idx || fold(e.word) !== newKey)
+    const pos = filtered.findIndex(e => fold(e.word) === oldKey)
+    if (pos >= 0) filtered[pos] = entry
+    else filtered.push(entry)
+    save("settings", { ...cur, id: "main", words: mergeWords(filtered) })
+    return
+  }
+  save("settings", { ...cur, id: "main", words: mergeWords([...existing, entry]) })
+}
+
+function removeWord(x: Record<string, unknown>) {
+  const key = fold(line(x.word, 80))
+  const cur = get("settings", "main")
+  if (!cur?.words?.length) return
+  const next = cur.words.filter(e => fold(e.word) !== key)
+  if (next.length !== cur.words.length) save("settings", { ...cur, id: "main", words: next })
+}
+
+// Late background transcriptions for audio uploaded with voice=later, when transcription finishes before `say` arrives.
+const lateVoice = new Map<string, { text: string; at: number }>()
+const LATE_VOICE_TTL = 10 * 60_000
+
+function combineLateText(existing: string, added: string): string {
+  const a = existing.trim(), b = added.trim()
+  if (!b) return existing
+  if (!a) return b.slice(0, 20_000)
+  if (fold(a).includes(fold(b))) return existing
+  return `${a}\n\n${b}`.slice(0, 20_000)
+}
+
+function pruneLateVoice() {
+  if (lateVoice.size <= 50) return
+  const now = Date.now()
+  for (const [k, v] of lateVoice) if (now - v.at > LATE_VOICE_TTL) lateVoice.delete(k)
+}
+
+function scheduleLateVoice(mediaId: string, opts: { me: Me; project?: string; room?: string }) {
+  const delays = [0, 2_000, 6_000, 15_000]
+  void (async () => {
+    for (let i = 0; i < delays.length; i++) {
+      if (stopping) return
+      if (delays[i]! > 0) await Bun.sleep(delays[i]!)
+      if (stopping) return
+      try {
+        const raw = await transcribe(mediaId, opts)
+        const trimmed = raw.trim()
+        if (!trimmed) return
+        const tidied = await makeRight([{ text: trimmed }], opts).then(r => r.text, () => trimmed)
+        const text = hide(tidied || trimmed).trim().slice(0, 20_000)
+        if (!text) return
+        const msg = all("message").find(m => m.media?.includes(mediaId))
+        if (msg) {
+          const next = combineLateText(msg.text, text)
+          if (next !== msg.text) save("message", { ...msg, text: next })
+        } else {
+          pruneLateVoice()
+          lateVoice.set(mediaId, { text, at: Date.now() })
+        }
+        return
+      } catch (e) {
+        if (i === delays.length - 1) console.error("Voice later:", e instanceof Error ? e.message : e)
+      }
+    }
+  })()
+}
+
 /** What the page can ask for. Each name is one message over the socket. What an order returns goes back to that socket. */
 const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) => unknown> = {
   say(x, me) {
     const mid = opt(x.id, msgId)
-    const words = text(x.text, 20_000).trim()
+    let words = text(x.text, 20_000).trim()
     const media = opt(x.media, v => list(v, 10, id)) ?? []
+    for (const m of media) {
+      const ready = lateVoice.get(m)
+      if (ready) {
+        lateVoice.delete(m)
+        words = combineLateText(words, ready.text)
+      }
+    }
     if (!words && !media.length) {
       if (mid) no("Say something.")
       return
@@ -333,6 +478,10 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     const ask = opt(x.ask, v => Math.floor(num(v, 0, Number.MAX_SAFE_INTEGER)))
     return { ...(ask !== undefined && { ask }), home: await homeFolder.refresh() }
   },
+  words: setWords,
+  "word.add": addWord,
+  word: setWord,
+  "word.gone": removeWord,
 }
 const GUESTS = new Set(["say", "typing", "room.leave", "older", "search", "feast", "push.look"])
 
@@ -431,10 +580,29 @@ function events(p?: Project) {
   return new Response(stream.pipeThrough(new TextEncoderStream() as unknown as TransformStream<string, Uint8Array>), { headers: { "content-type": "text/event-stream" } })
 }
 
-async function body(r: Request): Promise<Record<string, unknown>> {
-  if (Number(r.headers.get("content-length") ?? 0) > 100_000) no("That is too much.")
-  const x = await r.json().catch(() => no("Send JSON."))
+async function body(r: Request, max = 100_000): Promise<Record<string, unknown>> {
+  if (Number(r.headers.get("content-length") ?? 0) > max) no("That is too much.")
+  const raw = await r.text()
+  if (raw.length > max) no("That is too much.")
+  let x: unknown
+  try { x = JSON.parse(raw) } catch { no("Send JSON.") }
   return x && typeof x === "object" && !Array.isArray(x) ? x as Record<string, unknown> : no("Send a JSON object.")
+}
+
+async function readBytes(r: Request, max: number): Promise<Uint8Array> {
+  if (Number(r.headers.get("content-length") ?? 0) > max) throw new VoiceTooBigError("A speech piece may be at most 700 KB.")
+  if (!r.body) return new Uint8Array(0)
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) {
+    total += chunk.byteLength
+    if (total > max) throw new VoiceTooBigError("A speech piece may be at most 700 KB.")
+    chunks.push(chunk)
+  }
+  const out = new Uint8Array(total)
+  let off = 0
+  for (const c of chunks) { out.set(c, off); off += c.byteLength }
+  return out
 }
 const wrong = (status: number, why: string) => Response.json({ wrong: why }, { status })
 const missing = () => wrong(404, "Nothing here.")
@@ -538,6 +706,70 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   }
   if (first === "push" && rest && more === undefined) return push.route(r, rest, ours(r), stopping)
   if (first === "quota" && more === undefined) return quota.route(r, rest, ours(r), stopping)
+  if (path === "/voice/words" && reads) {
+    const sfs = r.headers.get("sec-fetch-site")
+    if ((r.headers.has("origin") && !ours(r)) || (sfs && sfs !== "same-origin" && sfs !== "none")) return wrong(403, "Wrong origin.")
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    if (stopping) return wrong(503, "Ichor is restarting.")
+    if (tooMany(`voice-words ${me.id}`, me.owner ? 120 : 60)) return wrong(429, "That was too much at once. Wait a moment.")
+    const q = url.searchParams, room = q.get("room") ?? undefined, project = q.get("project") ?? undefined
+    if (room !== undefined) rooms.mine(me, room)
+    else if (!me.owner) return wrong(403, "Use one of your rooms.")
+    if (project !== undefined && (!me.owner || !get("project", project))) return wrong(403, "There is no such workspace.")
+    return Response.json({ words: vocabulary(me, { project, room }) })
+  }
+  if (path === "/voice" && r.method === "POST") {
+    if (!ours(r)) return wrong(403, "Wrong origin.")
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    if (stopping) return Response.json({ wrong: "Ichor is restarting.", retry: 2 }, { status: 503, headers: { "retry-after": "2" } })
+    if (tooMany(`voice ${me.id}`, me.owner ? 120 : 40)) return Response.json({ wrong: "That was too much at once. Wait a moment.", retry: 5 }, { status: 429, headers: { "retry-after": "5" } })
+    const q = url.searchParams, room = q.get("room") ?? undefined, project = q.get("project") ?? undefined
+    if (room !== undefined) rooms.mine(me, room)
+    else if (!me.owner) return wrong(403, "Record in one of your rooms.")
+    if (project !== undefined && (!me.owner || !get("project", project))) return wrong(403, "There is no such workspace.")
+    const take = q.get("take") ?? ""
+    if (!/^[0-9a-f]{24}$/.test(take)) return wrong(400, "Bad take id.")
+    const nRaw = q.get("n") ?? ""
+    if (!/^\d{1,3}$/.test(nRaw)) return wrong(400, "Bad piece number.")
+    const n = Number(nRaw)
+    const earlyRaw = q.get("early") ?? "0"
+    if (earlyRaw !== "0" && earlyRaw !== "1") return wrong(400, "Bad early flag.")
+    const langRaw = q.get("lang") ?? ""
+    if (langRaw && !/^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})?$/.test(langRaw)) return wrong(400, "Bad language hint.")
+    const ct = (r.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase()
+    if (ct && !["audio/wav", "audio/wave", "audio/x-wav", "application/octet-stream"].includes(ct)) return wrong(400, "Send audio/wav.")
+    s.timeout(r, 15)
+    const bytes = await readBytes(r, VOICE_PIECE_MAX)
+    return Response.json(await transcribePiece(bytes, { me, take, n, early: earlyRaw === "1", lang: langRaw || undefined, project, room, signal: r.signal }))
+  }
+  if (path === "/voice/right" && r.method === "POST") {
+    if (!ours(r)) return wrong(403, "Wrong origin.")
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    if (stopping) return wrong(503, "Ichor is restarting.")
+    if (tooMany(`voice-right ${me.id}`, me.owner ? 60 : 20)) return wrong(429, "That was too much at once. Wait a moment.")
+    const x = await body(r, 150_000)
+    const room = opt(x.room, id), project = opt(x.project, id)
+    if (room !== undefined) rooms.mine(me, room)
+    else if (!me.owner) return wrong(403, "Use one of your rooms.")
+    if (project !== undefined && (!me.owner || !get("project", project))) return wrong(403, "There is no such workspace.")
+    if (!Array.isArray(x.parts) || x.parts.length > 1_000) return wrong(400, "Send at most 1000 parts.")
+    let chars = 0
+    const parts: Part[] = []
+    for (const item of x.parts) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return wrong(400, "Each part must be an object.")
+      const p = item as Record<string, unknown>
+      if (typeof p.text !== "string") return wrong(400, "Each part needs text.")
+      if (p.lang !== undefined && (typeof p.lang !== "string" || p.lang.length > 24)) return wrong(400, "Bad part language.")
+      chars += p.text.length
+      if (chars > 20_000) return wrong(400, "Dictated text may be at most 20,000 characters.")
+      parts.push(p.lang !== undefined ? { text: p.text, lang: p.lang } : { text: p.text })
+    }
+    s.timeout(r, 15)
+    return Response.json(await makeRight(parts, { me, project, room, signal: r.signal }))
+  }
   if (path === "/media" && r.method === "POST") {
     if (!ours(r)) return wrong(403, "Wrong origin.")
     const me = session(r)
@@ -551,9 +783,14 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     // A large file over a phone connection takes a while.
     s.timeout(r, 255)
     const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, room, project })
-    if (!speech() || !file.type.startsWith("audio/")) return Response.json(file)
+    const voiceMode = q.get("voice")
+    if (!speech() || !file.type.startsWith("audio/") || voiceMode === "done") return Response.json(file)
+    if (voiceMode === "later") {
+      scheduleLateVoice(file.id, { me, project, room })
+      return Response.json(file)
+    }
     // The recording is kept, whether or not the speech service can read it.
-    const heard = await transcribe(file.id).catch((e: unknown) => { console.error("Voice:", e instanceof Error ? e.message : e); return undefined })
+    const heard = await transcribe(file.id, { me, project, room }).catch((e: unknown) => { console.error("Voice:", e instanceof Error ? e.message : e); return undefined })
     return Response.json({ ...file, text: heard })
   }
   if (first === "media" && rest === "up" && extra === undefined) {
@@ -611,7 +848,9 @@ const server = Bun.serve<Socket>({
       const answer = await handle(r, s)
       return answer && guard(answer)
     } catch (e) {
-      if (e instanceof TooBig || e instanceof LogoTooBig) return guard(wrong(413, e.message))
+      if (e instanceof TooBig || e instanceof LogoTooBig || e instanceof VoiceTooBigError) return guard(wrong(413, e.message))
+      if (e instanceof VoiceRetryError) return guard(Response.json({ wrong: e.message, retry: e.retry }, { status: e.status, headers: { "retry-after": String(e.retry) } }))
+      if (e instanceof VoiceBadError) return guard(wrong(400, e.message))
       // Our own sentences are plain errors. Anything else is a fault, whose words stay in the log.
       const ours = e instanceof Error && e.constructor === Error
       if (!ours) console.error(e)

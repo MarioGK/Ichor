@@ -5,8 +5,9 @@ import { chmod, open, readdir, readFile, rename, rm, stat, truncate, writeFile }
 import { join } from "node:path"
 import { tooMany, type Me } from "./auth.ts"
 import { MAX_OPEN, MAX_OPEN_BYTES, MOST, OPEN_TTL_MS, PART } from "./limits.ts"
-import { speech, TooBig, transcribe, upload } from "./media.ts"
+import { TooBig, upload } from "./media.ts"
 import * as rooms from "./rooms.ts"
+import { speech, transcribe } from "./speech.ts"
 import { get, home } from "./store.ts"
 import type { Media } from "./types.ts"
 
@@ -218,7 +219,11 @@ async function openUsage(dir: string, by: string, now: number): Promise<{ count:
 }
 
 /** Streams a finished part file into src/media.ts's upload() without loading it into memory, then transcribes audio. */
-async function storeFromFile(filePath: string, meta: { name: string; type: string; size: number; by: string; room?: string; project?: string }): Promise<Uploaded> {
+async function storeFromFile(
+  filePath: string,
+  meta: { name: string; type: string; size: number; by: string; room?: string; project?: string },
+  me: Me,
+): Promise<Uploaded> {
   const req = new Request("http://local/media", {
     method: "POST",
     headers: {
@@ -229,7 +234,7 @@ async function storeFromFile(filePath: string, meta: { name: string; type: strin
   })
   const file = await upload(req, { name: meta.name, by: meta.by, room: meta.room, project: meta.project })
   if (!speech() || !file.type.startsWith("audio/")) return file
-  const heard = await transcribe(file.id).catch((e: unknown) => {
+  const heard = await transcribe(file.id, { me, project: meta.project, room: meta.room }).catch((e: unknown) => {
     console.error("Voice:", e instanceof Error ? e.message : e)
     return undefined
   })
@@ -373,7 +378,7 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
           if (res.written !== size) {
             return wrong(400, "The upload broke off before it finished.")
           }
-          const stored = await storeFromFile(pPath, { name, type, size, by: me.id, room, project })
+          const stored = await storeFromFile(pPath, { name, type, size, by: me.id, room, project }, me)
           if (oKey) {
             const ts = now()
             await saveMeta(dir, {
@@ -583,7 +588,7 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
       if (diskSize > meta.size) await truncate(pPath, meta.size)
 
       try {
-        const stored = await storeFromFile(pPath, meta)
+        const stored = await storeFromFile(pPath, meta, me)
         meta.done = stored
         meta.updated = now()
         await saveMeta(dir, meta)

@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client"
 import type { Project } from "../types.ts"
 import { Board } from "./board.tsx"
 import { Chat } from "./chat.tsx"
+import { WaitingVoiceBanner } from "./dictation.tsx"
 import { Feast } from "./effects.tsx"
 import { FolderPage } from "./folder.tsx"
 import { HistoryPage } from "./history.tsx"
@@ -116,6 +117,7 @@ function App() {
     </footer>
     <Notices live={live} />
     <Pictures />
+    <WaitingVoiceBanner route={route} project={project} room={room} view={view} />
     <Share live={live} />
     <SearchPanel project={project} room={room} />
     <Feast />

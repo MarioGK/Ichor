@@ -2,6 +2,7 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent, type FormEvent, type ReactNode } from "react"
 import { hide } from "../secret.ts"
 import type { LogoFile, Project, Room, Routine, Tier } from "../types.ts"
+import { VoiceSettings } from "./dictation.tsx"
 import { MOMENTS, noteUserGesture, playPreviewSound, prefs, sampleMoment, savePrefs, subscribePrefs, type Strength } from "./effects.tsx"
 import { FreshSection } from "./fresh.tsx"
 import { Habits } from "./habits.tsx"
@@ -329,6 +330,7 @@ export function Device({ section }: { section?: string }) {
     <Top title="Settings" back="menu" label="Back to the menu" always={false} />
     <div className="page"><div className="column form">
       <Notifications />
+      <VoiceSettings />
       <section><h2>Effects and sound</h2>
         <div className="effects-strength">
           <span>Strength of effects</span>

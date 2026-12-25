@@ -3,6 +3,7 @@ import { memo, useEffect, useMemo, useRef, useState, type FormEvent, type ReactN
 import { levelOf } from "../level.ts"
 import { say, usual, type StatusGroup, type Usual } from "../status.ts"
 import type { Leader, Message, Project, Quest, Room, Task, Tavern } from "../types.ts"
+import { Dictation, notifySent } from "./dictation.tsx"
 import { order, useAllTasks, useLive } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { QuestCard, QuestCardView } from "./quest.tsx"
@@ -409,7 +410,12 @@ function TavernView({ project, chosen }: { project: Project; chosen?: string }) 
     return idx >= 0 && idx < start ? allSaid.slice(Math.max(0, idx - 10)) : allSaid.slice(start)
   }, [allSaid, chosen])
   const end = useRef<HTMLDivElement>(null)
+  const areaRef = useRef<HTMLTextAreaElement>(null)
   const [text, write] = useState("")
+  const textRef = useRef("")
+  textRef.current = text
+  const tavernField = `tavern ${project.id}`
+  const tavernTarget = useMemo(() => ({ project: project.id }), [project.id])
   useEffect(() => { if (!chosen) end.current?.scrollIntoView({ block: "nearest" }) }, [said.length, chosen])
   useEffect(() => {
     if (!chosen) return
@@ -426,7 +432,15 @@ function TavernView({ project, chosen }: { project: Project; chosen?: string }) 
   }, [chosen, jumpSeq, said.length])
   const who = (t: Tavern) => t.kind === "leader" ? live.leader.find(l => l.id === t.from || l.name === t.from) : undefined
   const name = (t: Tavern) => t.kind === "ichor" ? "Ichor" : t.kind === "you" ? "You" : t.kind === "god" ? "God" : who(t)?.name ?? t.from
-  const send = (e: FormEvent) => { e.preventDefault(); if (text.trim() && order("tavern", { project: project.id, text: text.trim() })) write("") }
+  const submit = () => {
+    const trimmed = textRef.current.trim()
+    if (trimmed && order("tavern", { project: project.id, text: trimmed })) {
+      notifySent(tavernField, trimmed)
+      textRef.current = ""
+      write("")
+    }
+  }
+  const send = (e: FormEvent) => { e.preventDefault(); submit() }
   return <div className="tavern">
     {!said.length && <div className="nothing"><img src={mark} alt="" width={56} height={56} /><h3>The tavern is quiet</h3><p>Leaders write here what the others should know. You can write too.</p></div>}
     <ol aria-label="Tavern">
@@ -442,8 +456,9 @@ function TavernView({ project, chosen }: { project: Project; chosen?: string }) 
     </ol>
     <div ref={end} />
     {!project.archived && <form className="stack" onSubmit={send}>
-      <textarea value={text} rows={2} maxLength={1000} placeholder="Write to the Leaders" aria-label="Write into the tavern" onChange={e => write(e.target.value)}
+      <textarea ref={areaRef} value={text} rows={2} maxLength={1000} placeholder="Write to the Leaders" aria-label="Write into the tavern" onChange={e => { textRef.current = e.target.value; write(e.target.value) }}
         onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) send(e) }} />
+      <Dictation field={tavernField} target={tavernTarget} value={text} onChange={t => { textRef.current = t; write(t) }} textarea={areaRef} onSend={submit} />
       <button className="go" disabled={!text.trim()}>Write</button>
     </form>}
   </div>

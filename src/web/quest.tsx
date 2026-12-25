@@ -2,7 +2,9 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { say, usual, type ActionWhat, type Usual } from "../status.ts"
 import type { Leader, Project, Quest, Role, Room, Run, Task } from "../types.ts"
+import { Dictation, notifySent, VoiceOffer } from "./dictation.tsx"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "./live.ts"
+import { useVoice } from "./voice/take.ts"
 import { Markdown } from "./markdown.tsx"
 import { MainButton, NowNext, StepLine } from "./now.tsx"
 import { canOrderSmall, isBehind, StartAnyway } from "./promises.tsx"
@@ -279,7 +281,14 @@ export function Orders({
 }) {
   const [write, setWrite] = useState<"change" | "add">()
   const [draft, setDraft] = useState("")
-  if (q.state === "delivered" || (!full && !canOrderSmall(q))) return null
+  const draftRef = useRef("")
+  draftRef.current = draft
+  const areaRef = useRef<HTMLTextAreaElement>(null)
+  const changeField = `quest ${q.id} change`
+  const addField = `quest ${q.id} add`
+  const changeVoice = useVoice(changeField)
+  const addVoice = useVoice(addField)
+  const target = useMemo(() => q.room ? { room: q.room } : { project: q.project }, [q.room, q.project])
   const showAnyway = isBehind(q) && mainAction !== "anyway"
   const showResume = q.state === "paused" && mainAction !== "resume" && (full || !quiet)
   const showStoppedAgain = full && q.state === "stopped"
@@ -287,8 +296,28 @@ export function Orders({
   const adds = full && (busy(q) || q.state === "posted" || q.state === "paused")
   const showPause = full && ["posted", "planning", "working", "judging"].includes(q.state)
   const showStop = full && q.state !== "stopped"
+
+  useEffect(() => {
+    if (write) return
+    if (changes && changeVoice && changeVoice.state !== "failed") setWrite("change")
+    else if (adds && addVoice && addVoice.state !== "failed") setWrite("add")
+  }, [write, changes, adds, changeVoice, addVoice])
+
+  if (q.state === "delivered" || (!full && !canOrderSmall(q))) return null
   const hasRow = showAnyway || showResume || showStoppedAgain || changes || adds || showPause || showStop
   if (!hasRow && !write) return null
+
+  const activeField = write === "change" ? changeField : addField
+  const submit = () => {
+    const text = draftRef.current.trim()
+    // Only a plan that waits for a Go can be changed; everywhere else the words are added to the quest.
+    if (write && text && tell(write === "change" && q.state === "asking" ? "change" : "say", text)) {
+      notifySent(activeField, text)
+      draftRef.current = ""
+      setDraft("")
+      setWrite(undefined)
+    }
+  }
 
   return <>
     <div className="orders">
@@ -300,22 +329,15 @@ export function Orders({
       {showPause && <button type="button" onClick={() => tell("pause")}>Pause</button>}
       {showStop && <Sure className="quiet" ask="Stop it?" onYes={() => tell("stop")}>Stop</Sure>}
     </div>
-    {write && <form className="stack" onSubmit={e => {
-      e.preventDefault()
-      const text = draft.trim()
-      // Only a plan that waits for a Go can be changed; everywhere else the words are added to the quest.
-      if (text && tell(write === "change" && q.state === "asking" ? "change" : "say", text)) {
-        setDraft("")
-        setWrite(undefined)
-      }
-    }}>
+    {write && <form className="stack" onSubmit={e => { e.preventDefault(); submit() }}>
       <textarea
+        ref={areaRef}
         name="text"
         rows={3}
         autoFocus
         maxLength={8000}
         value={draft}
-        onChange={e => setDraft(e.target.value)}
+        onChange={e => { draftRef.current = e.target.value; setDraft(e.target.value) }}
         aria-label={write === "change" ? "What to change" : "What to add"}
         placeholder={write === "change" ? "What should be different?" : "What else should the Leader know or do?"}
         onKeyDown={e => {
@@ -323,8 +345,11 @@ export function Orders({
           if (e.key === "Escape") { e.stopPropagation(); setWrite(undefined) }
         }}
       />
+      <Dictation field={activeField} target={target} value={draft} onChange={t => { draftRef.current = t; setDraft(t) }} textarea={areaRef} onSend={submit} hideOffer />
       <div className="orders"><button className="go" disabled={!draft.trim()}>Send</button><button type="button" onClick={() => setWrite(undefined)}>Cancel</button></div>
     </form>}
+    <VoiceOffer field={changeField} />
+    <VoiceOffer field={addField} />
   </>
 }
 

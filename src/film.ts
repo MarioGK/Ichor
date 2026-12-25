@@ -6,10 +6,11 @@
  */
 import type { Me } from "./auth.ts"
 import { bytesReader, probeVideo } from "./film-probe.ts"
-import { drop, keep, read, sniff, speech, transcribeBytes } from "./media.ts"
+import { drop, keep, read, sniff } from "./media.ts"
 import * as rooms from "./rooms.ts"
 import { hide } from "./secret.ts"
 import { run } from "./servers.ts"
+import { speech, transcribeBytes } from "./speech.ts"
 import { get, save } from "./store.ts"
 import type { Film, Media, Server } from "./types.ts"
 
@@ -191,7 +192,13 @@ async function handleSoundPart(r: Request, me: Me, video: Media, url: URL, opts:
   }
 
   try {
-    const raw = await transcribeBytes(bytes, `sound-${part}.wav`, "audio/wav", { timeoutMs: opts.transcribeTimeoutMs })
+    const raw = await transcribeBytes(bytes, `sound-${part}.wav`, "audio/wav", {
+      me,
+      project: video.project,
+      room: video.room,
+      timeoutMs: opts.transcribeTimeoutMs,
+      signal: r.signal,
+    })
     batch.texts[part - 1] = hide(raw).trim()
     return Response.json({ ok: true, speechReady: true })
   } catch (e) {
@@ -314,7 +321,13 @@ async function handleFilmCommit(r: Request, me: Me, video: Media, opts: FilmHand
           pushUnique(missing, "No speech service is set up, so there are no spoken words.")
         } else {
           try {
-            const raw = await transcribeBytes(stored.bytes, stored.doc.name, stored.doc.type, { timeoutMs: opts.transcribeTimeoutMs })
+            const raw = await transcribeBytes(stored.bytes, stored.doc.name, stored.doc.type, {
+              me,
+              project: video.project,
+              room: video.room,
+              timeoutMs: opts.transcribeTimeoutMs,
+              signal: r.signal,
+            })
             words = hide(raw).trim().slice(0, MAX_WORDS_STORE)
           } catch (e) {
             pushUnique(missing, speechFailureReason(e))

@@ -139,7 +139,7 @@ try {
   save("room", { id: "r2", name: "Room 2", owner: "owner", members: ["owner", "u-g2"], gods: [], at: now })
 
   // Stand-in speech service (never touches any real external service or key).
-  let sttMode: "ok" | "secret" | "fail500" | "slow" = "ok"
+  let sttMode: "ok" | "secret" | "fail500" | "slow" | "hang" = "ok"
   let sttCalls: { name: string; type: string; size: number }[] = []
   sttServer = Bun.serve({
     hostname: "127.0.0.1",
@@ -150,6 +150,13 @@ try {
       const form = await req.formData()
       const f = form.get("file") as File | null
       sttCalls.push({ name: f?.name ?? "", type: f?.type ?? "", size: f?.size ?? 0 })
+      if (sttMode === "hang") {
+        await new Promise<void>(resolve => {
+          const t = setTimeout(resolve, 30_000)
+          req.signal.addEventListener("abort", () => { clearTimeout(t); resolve() }, { once: true })
+        })
+        return new Response("never", { status: 504 })
+      }
       if (sttMode === "slow") {
         await Bun.sleep(2_000)
         return Response.json({ text: "too late" })
@@ -477,6 +484,24 @@ window.__filmApi = {
   need(rSlow.status === 200, `STT timeout should still succeed with stills: ${rSlow.status}`)
   const dSlow = await rSlow.json() as Media
   need(dSlow.film?.stills.length === 1 && !dSlow.film.words && dSlow.film.missing?.some(m => /took too long/i.test(m)), `STT timeout wrong film: ${JSON.stringify(dSlow.film)}`)
+
+  // Hanging speech service: stills are kept, reason says it took too long, and slots are freed so later transcriptions still run.
+  sttMode = "hang"
+  sttCalls = []
+  for (let i = 1; i <= 2; i++) {
+    const vidHang = await keep(mp4Bytes, { name: `hang-${i}.mp4`, by: owner.id, type: "video/mp4" })
+    const rHang = await handleFilm(makeCommitReq(vidHang.id, [{ bytes: validJpeg }], { times: [0], length: 10 }), owner, vidHang.id, { transcribeTimeoutMs: 250 })
+    need(rHang.status === 200, `STT hang #${i} should still succeed with stills: ${rHang.status}`)
+    const dHang = await rHang.json() as Media
+    need(dHang.film?.stills.length === 1 && !dHang.film.words && dHang.film.missing?.some(m => /took too long/i.test(m)), `STT hang #${i} wrong film: ${JSON.stringify(dHang.film)}`)
+  }
+  need(sttCalls.length === 2, `Expected 2 hanging STT calls, got ${sttCalls.length}`)
+  sttMode = "ok"
+  const vidAfterHang = await keep(mp4Bytes, { name: "after-hang.mp4", by: owner.id, type: "video/mp4" })
+  const rAfterHang = await handleFilm(makeCommitReq(vidAfterHang.id, [{ bytes: validJpeg }], { times: [0], length: 10 }), owner, vidAfterHang.id)
+  need(rAfterHang.status === 200, `STT after hang failed: ${rAfterHang.status}`)
+  const dAfterHang = await rAfterHang.json() as Media
+  need(dAfterHang.film?.stills.length === 1 && dAfterHang.film.words?.includes("harbor beacon") && !dAfterHang.film.missing?.length, `STT after hang did not get a slot: ${JSON.stringify(dAfterHang.film)}`)
 
   const vidUnset = await keep(mp4Bytes, { name: "unset.mp4", by: owner.id, type: "video/mp4" })
   delete process.env.SPEECH

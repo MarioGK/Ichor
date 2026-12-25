@@ -258,8 +258,6 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 .tray img, .tray video, .tray .kind { width: 42px; height: 42px; object-fit: cover; border-radius: 8px; flex: none; background: var(--raise) } .tray .kind { display: grid; place-items: center; color: var(--dim) }
 .tray .what { display: grid; flex: 1; min-width: 0 } .tray b { font-size: 13px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .tray small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .tray [data-wrong] small { color: var(--ask); white-space: normal; line-height: 1.25 }
 .tray li > i { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--blood); transition: width .2s }
-.recording { display: flex; align-items: center; gap: 4px }
-.rec { background: var(--mine); border-color: var(--blood); color: var(--bright); border-radius: 12px; font-variant-numeric: tabular-nums; min-width: 78px } .rec .icon { fill: currentColor; animation: beat 1.3s infinite }
 .mentions { position: absolute; bottom: calc(100% + 6px); left: 0; min-width: 210px; max-width: 100%; background: var(--raise); border: 1px solid var(--seam-2); border-radius: 12px; padding: 5px; box-shadow: 0 10px 28px #0008; z-index: 5 }
 .mentions button { width: 100%; justify-content: flex-start; background: none; border-color: transparent } .mentions [aria-selected=true] button { background: var(--blood); color: #fff }
 .drop { position: fixed; inset: 10px; z-index: 30; display: grid; place-items: center; background: color-mix(in srgb, var(--ground) 82%, transparent); border: 2px dashed var(--blood); border-radius: 20px; font-size: 19px; font-weight: 650; pointer-events: none }
