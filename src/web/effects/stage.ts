@@ -723,7 +723,7 @@ function launch(detail: MomentDetail, place: Place) {
       announceQuiet(wordsFor(detail))
     }
     playedLog.push({ name: detail.name, questId: detail.questId, still: reduced, sound: p.sound })
-    dropped([detail], "off")
+    if (!detail.sample) metMoment(detail.name, "off")
     if (p.sound && !document.hidden) {
       soundOnlyHandle = playMomentSound(detail.name, place.small ? 0.65 : 1)
       soundOnlyTimer = setTimeout(() => {
@@ -810,9 +810,9 @@ export function triggerMoment(detail: MomentDetail) {
   pump()
 }
 
-/** Immediately plays a moment on the Settings sample plate, cancelling any previous effect. */
-export function sampleMoment(name: MomentName, el: HTMLElement | null) {
-  if (!el || document.hidden) return
+/** Immediately plays a moment on the plate of the Effects page, cancelling any previous effect. Says how long it takes in milliseconds. */
+export function sampleMoment(name: MomentName, el: HTMLElement | null): number {
+  if (!el || document.hidden) return 0
   cancelActive()
   queue.length = 0
   const sampleDetail: MomentDetail = {
@@ -824,9 +824,10 @@ export function sampleMoment(name: MomentName, el: HTMLElement | null) {
     sample: el,
   }
   const place = findPlace(sampleDetail)
-  if (!place) return
+  if (!place) return 0
   busy = true
   launch(sampleDetail, place)
+  return POWER[prefs().strength] === 0 ? SOUND_LENGTH[name] * 1000 + 200 : reducedMotion() ? 3100 : SCENES[name].length * 1000 + 200
 }
 
 export function cancelActive() {

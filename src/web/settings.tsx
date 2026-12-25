@@ -1,9 +1,9 @@
 /** Settings of a workspace, of a room, and of this device and account. */
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent, type FormEvent, type ReactNode } from "react"
+import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react"
 import { isOwner } from "../rights.ts"
 import { hide } from "../secret.ts"
 import type { LogoFile, Project, Room, Routine, Tier } from "../types.ts"
-import { MOMENTS, noteUserGesture, playPreviewSound, prefs, sampleMoment, savePrefs, subscribePrefs, type Strength } from "./effects.tsx"
+import { EffectsSection } from "./game/effects-controls.tsx"
 import { FreshSection } from "./fresh.tsx"
 import { Habits } from "./habits.tsx"
 import { forgetInvite, holds, order, useLive } from "./live.ts"
@@ -297,17 +297,8 @@ export function RoomSettings({ room }: { room: Room }) {
   </>
 }
 
-const STRENGTH_CHOICES: readonly [Strength, string][] = [
-  ["none", "None"],
-  ["calm", "Calm"],
-  ["strong", "Strong"],
-  ["wild", "Wild"],
-]
-
 export function Device() {
   const live = useLive()
-  const p = useSyncExternalStore(subscribePrefs, prefs)
-  const plateRef = useRef<HTMLDivElement>(null)
   const owner = isOwner(live.me)
   const settings = live.settings.find(s => s.id === "main")
   const archivedProjects = owner ? live.project.filter(x => x.archived).sort((a, b) => a.name.localeCompare(b.name)) : []
@@ -317,96 +308,7 @@ export function Device() {
     <Top title="Settings" back="menu" label="Back to the menu" always={false} />
     <div className="page"><div className="column form">
       <Notifications />
-      <section><h2>Effects and sound</h2>
-        <div className="effects-strength">
-          <span>Strength of effects</span>
-          <div className="strength-group" role="group" aria-label="Strength of effects">
-            {STRENGTH_CHOICES.map(([value, label]) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={p.strength === value}
-                onClick={() => savePrefs({ strength: value })}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <label className="switch">
-          <input
-            type="checkbox"
-            role="switch"
-            checked={p.sound}
-            onChange={e => {
-              const on = e.target.checked
-              noteUserGesture()
-              savePrefs({ sound: on })
-              if (on) playPreviewSound("taken")
-            }}
-          />
-          Play sounds on this device
-        </label>
-        {p.sound && (
-          <label className="effects-volume">
-            <span className="effects-volume-head">
-              <span>Loudness</span>
-              <output>{p.volume}%</output>
-            </span>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={p.volume}
-              aria-label="Loudness"
-              onChange={e => savePrefs({ volume: Number(e.target.value) })}
-              onPointerUp={() => playPreviewSound("task")}
-              onKeyUp={() => playPreviewSound("task")}
-            />
-          </label>
-        )}
-        <div ref={plateRef} className="sample-plate" aria-label="Sample quest card">
-          <div className="sample-plate-head">
-            <span className="face" aria-hidden="true">
-              <svg viewBox="0 0 64 64" width="32" height="32" xmlns="http://www.w3.org/2000/svg">
-                <rect width="64" height="64" rx="14" fill="#14161b" />
-                <path d="M32 10L48 32L32 54L16 32Z" fill="#d41328" />
-                <path d="M32 17L42 32L32 47L22 32Z" fill="#ff5565" opacity="0.55" />
-                <path d="M32 10L48 32L32 54L16 32Z" fill="none" stroke="#dde2eb" strokeWidth="2.5" />
-              </svg>
-            </span>
-            <div className="sample-plate-title">
-              <b>Quest 7: Sample card</b>
-              <small>Sable, level 4 — try any moment below</small>
-            </div>
-          </div>
-          <div className="sample-plate-way" data-way="" aria-hidden="true">
-            <span className="way-start" />
-            <span className="way-line filled" />
-            <span className="way-node done" data-n="1">1</span>
-            <span className="way-line filled" />
-            <span className="way-node active" data-n="2">2</span>
-            <span className="way-line" />
-            <span className="way-node" data-n="3">3</span>
-            <span className="way-line" />
-            <span className="way-goal" data-goal="" />
-          </div>
-        </div>
-        <div className="moment-grid" role="group" aria-label="Try each moment">
-          {MOMENTS.map(m => (
-            <button
-              key={m.name}
-              type="button"
-              onClick={() => {
-                noteUserGesture()
-                sampleMoment(m.name, plateRef.current)
-              }}
-            >
-              {m.label}
-            </button>
-          ))}
-        </div>
-      </section>
+      <EffectsSection />
       <section><h2>GitHub</h2>
         <p className="dim">{owner ? "How Ichor reaches your repositories, without a key of yours." : "Whether Ichor reaches the repositories of your workspaces."}</p>
         <div className="orders"><a className="button" href="#settings/github">Open GitHub</a></div>

@@ -336,7 +336,7 @@ try {
   await checkPhoneTargets("#w/lantern/history", `document.querySelector(".hist-table")`, "phone history")
   await checkPhoneTargets("#servers", `document.querySelector(".machine")`, "phone servers")
   await checkPhoneTargets("#w/lantern/setup", `document.querySelector(".habit")`, "phone workspace settings")
-  await checkPhoneTargets("#settings", `document.querySelector(".sample-plate")`, "phone device settings")
+  await checkPhoneTargets("#settings", `document.querySelector(".effects-section")`, "phone device settings")
 
   // --- Test C: WCAG AA contrast (>= 4.5:1) on disabled .go buttons & off/archived cards in dark & light ---
   const checkContrast = async (hash: string, waitExpr: string, theme: "dark" | "light", selector: string, name: string) => {
@@ -454,7 +454,7 @@ try {
     await waitFor(`!document.querySelector(".gk-sheet[role=dialog]") && location.hash === "#w/lantern"`, "Add workspace sheet closed on Escape")
     // Desktop Settings should NOT show a phone-only "< Back to the menu" button
     await evalPage(`location.hash = "#settings"`)
-    await waitFor(`document.querySelector(".sample-plate")`, "desktop device settings")
+    await waitFor(`document.querySelector(".effects-section")`, "desktop device settings")
     const deskBackVisible = await evalPage<boolean>(`(() => {
       const b = document.querySelector("main .bar-top .back");
       return Boolean(b && getComputedStyle(b).display !== "none");

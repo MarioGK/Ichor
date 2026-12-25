@@ -2,7 +2,7 @@
 import { useSyncExternalStore } from "react"
 import type { Quest } from "../types.ts"
 import { feel, feelStats, resetFeelStats, vibrate, vibrateMoment } from "./effects/feel.ts"
-import { metMoment } from "./effects/met.ts"
+import { met, metMoment } from "./effects/met.ts"
 import { prefs, reducedMotion, savePrefs, subscribePrefs } from "./effects/prefs.ts"
 import { noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound.ts"
 import { dismissOffer, engineStatus, feastUiSnapshot, sampleMoment, subscribeFeastUi, triggerMoment } from "./effects/stage.ts"
@@ -146,6 +146,7 @@ declare global {
       renderOffline: typeof renderOfflineSound
       renderOfflineMove: typeof renderOfflineMoveSound
       feelStats: typeof feelStats
+      met: typeof met
       resetStats: () => void
     }
   }
@@ -156,6 +157,7 @@ if (typeof window !== "undefined") {
     renderOffline: renderOfflineSound,
     renderOfflineMove: renderOfflineMoveSound,
     feelStats,
+    met,
     resetStats: () => {
       resetAudioCounters()
       resetFeelStats()

@@ -65,6 +65,15 @@ export function metMove(kind: MoveFeel) {
   changed()
 }
 
+/** Whether this device counts for the first time today, so that it cannot know what was met before. */
+export const firstDay = (() => {
+  try {
+    const since = localStorage.getItem("effects-met-since") ?? dayOf()
+    localStorage.setItem("effects-met-since", since)
+    return since === dayOf()
+  } catch { return true }
+})()
+
 export const met = (): Met => (shown?.day === dayOf() ? shown : (shown = together()))
 export const subscribeMet = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f) } }
 
