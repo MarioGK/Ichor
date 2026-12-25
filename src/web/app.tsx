@@ -34,6 +34,7 @@ const HistoryPage = later(async () => (await import("./game/history.tsx")).Histo
 const Servers = later(async () => (await import("./game/servers.tsx")).Servers, "div")
 const FolderPage = later(async () => (await import("./folder.tsx")).FolderPage, "div")
 const Device = later(async () => (await import("./settings.tsx")).Device, "div")
+const EffectsPage = later(async () => (await import("./game/effects-page.tsx")).EffectsPage, "div")
 const GithubPage = later(async () => (await import("./game/github.tsx")).GithubPage, "div")
 const RoomSettings = later(async () => (await import("./settings.tsx")).RoomSettings, "div")
 const Workspace = later(async () => (await import("./settings.tsx")).Workspace, "div")
@@ -109,6 +110,7 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
   folder: ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
   "folder-file": ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
   settings: () => <main><Device /></main>,
+  "settings-effects": () => <main><EffectsPage /></main>,
   "settings-github": () => <main><GithubPage /></main>,
 }
 

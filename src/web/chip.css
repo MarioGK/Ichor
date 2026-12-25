@@ -354,10 +354,12 @@ button.chip-retry:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chip-bar[data-indeterminate="true"] > i {
-    width: 100%;
-    transform: none;
-    animation: none;
+  :root:not([data-motion="anyway"]) {
+    .chip-bar[data-indeterminate="true"] > i {
+      width: 100%;
+      transform: none;
+      animation: none;
+    }
   }
 }
 

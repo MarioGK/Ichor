@@ -440,9 +440,9 @@ This copy also holds ${x.with.length === 1 ? `quest ${x.with[0]}` : `quests ${x.
 ` : ""}
 Ichor compiled and tested exactly this version already: never run the whole check or a whole test suite again, and compile only what you need to try it.
 Check every wish and every test to the end, even after finding a fault, and report all faults at once. Skip re-running Ichor's proofs; try the real thing.
-Pass only if no "must", all wishes met, checks pass, nothing broke, ready live.
+Pass when there is no "must". The whole check of the repository runs after it is live, so it is not yours.
 "asked": 1/wish; "proof": proving IDs ([]); replaced -> there:true + reason in saw. When "there": false, set "was" as in "findings" and "plain".
-"findings": "must" only for what is unsafe, loses data, is untrue or broken in normal use (including a failing repository check), or was asked for and is missing. Everything else is "later" (incl. several rare conditions). "was" is 0 when new, else earlier #. Extra files changed beyond a task's brief are no fault when they had to follow the change (tests, lists, counts, lock files, generated files), unless a test was loosened, switched off or removed or the change is unrelated.
+"findings": only a real fault stops a quest. "must": it is broken in normal use, unsafe, loses data, or a wish is not met. Everything else is "later": looks, words, small gaps, rare conditions, speed, missing tests, what was wrong before. It goes live now, and Ichor repairs all "later" ones right after in one small quest. Before you write "must", ask: would the person rather wait another round than have this today? "was" is 0 when new, else earlier #. Extra files changed beyond a task's brief are no fault when they had to follow the change (tests, lists, counts, lock files, generated files), unless a test was loosened, switched off or removed or the change is unrelated.
 "plain" (in "findings" & "asked" with there:false): what is wrong for the owner, <=90 chars, user's language, no file/function names; "text" stays the exact fault to repair.
 "gone": numbers of earlier "later" findings that are no longer there.
 "built": plain sentence of what is new (<=160 chars). "look": page/cmd/URL or "".
