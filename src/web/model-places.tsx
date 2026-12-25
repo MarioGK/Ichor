@@ -366,6 +366,7 @@ function LimitModelsInner({
       first={first}
       firstTitle="Allowed models"
       small={hasMain}
+      once
       hideTriggerLimit
       className={hasMain ? "mp-limit-trigger" : "mp-limit-trigger mp-limit-primary"}
       catalog={augmented}
