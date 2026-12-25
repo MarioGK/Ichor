@@ -30,7 +30,7 @@ import * as quota from "./quota.ts"
 import { hearQuota, quotas } from "./quota-live.ts"
 import { act, archiveProject, byHand, engine, setQuestModel } from "./quests.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
-import { lookKey } from "./reply.ts"
+import { lookKey, NEWS_KEY } from "./reply.ts"
 import { inside, isMember, roleOf, seen } from "./member.ts"
 import type { OrderName } from "./rights.ts"
 import * as shared from "./shared.ts"
@@ -291,9 +291,45 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
   feast(x, me) {
     const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
     const old = get("user", me.id)
+    let seedNews: number | undefined
+    if (me.owner) {
+      const owners = all("user").filter(u => u.role === "owner" || u.id === me.id)
+      const hasNews = owners.some(u => typeof u.looked?.[NEWS_KEY] === "number")
+      if (!hasNews) {
+        let bestFeast: number | undefined
+        for (const u of owners) {
+          if (typeof u.feast === "number" && (bestFeast === undefined || u.feast > bestFeast)) bestFeast = u.feast
+        }
+        seedNews = bestFeast ?? at
+      }
+    }
     const feast = Math.max(old?.feast ?? 0, at)
-    if (old && old.feast === feast) return
-    save("user", old ? { ...old, feast } : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), feast })
+    if (seedNews === undefined && old && old.feast === feast) return
+    const looked = seedNews !== undefined ? { ...old?.looked, [NEWS_KEY]: seedNews } : old?.looked
+    save(
+      "user",
+      old
+        ? { ...old, feast, ...(looked !== undefined && { looked }) }
+        : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), feast, ...(looked !== undefined && { looked }) },
+    )
+  },
+  news(x, me) {
+    const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
+    const old = get("user", me.id)
+    let prev: number | undefined = typeof old?.looked?.[NEWS_KEY] === "number" ? old.looked[NEWS_KEY] : undefined
+    for (const u of all("user")) {
+      if (u.role !== "owner" && u.id !== me.id) continue
+      const v = u.looked?.[NEWS_KEY]
+      if (typeof v === "number" && (prev === undefined || v > prev)) prev = v
+    }
+    if (prev !== undefined && at <= prev) return
+    const looked = { ...old?.looked, [NEWS_KEY]: at }
+    save(
+      "user",
+      old
+        ? { ...old, looked }
+        : { id: me.id, name: "", email: "", role: "owner", at: Date.now(), looked },
+    )
   },
   look(x, me) {
     const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
@@ -304,7 +340,7 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     const prev = old?.looked?.[key] ?? 0
     const next = Math.max(prev, at)
     if (next <= prev) return
-    const looked = Object.fromEntries(Object.entries(old?.looked ?? {}).filter(([k, v]) => typeof v === "number" && k.startsWith("w:") && get("project", k.slice(2))))
+    const looked = Object.fromEntries(Object.entries(old?.looked ?? {}).filter(([k, v]) => typeof v === "number" && (k === NEWS_KEY || (k.startsWith("w:") && get("project", k.slice(2))))))
     looked[key] = next
     save("user", old ? { ...old, looked } : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), looked })
   },

@@ -319,7 +319,7 @@ export function buildLocalEntries(opts: {
 
     // A3. Navigation moves ("open servers", "open world", "open settings", "open quota", "add workspace", "open <God>")
     const navMoves: { id: string; title: string; snippet: string; keywords: string; run: () => void }[] = [
-      { id: "move:nav:world", title: "Open All Gods (World)", snippet: "See all Gods, what needs you, agents at work and what went live today.", keywords: "open world all gods overview home dashboard", run: () => onNavigate("") },
+      { id: "move:nav:world", title: "Open All Gods (World)", snippet: "See all Gods, what is new since you left, what needs you and agents at work.", keywords: "open world all gods overview home dashboard", run: () => onNavigate("") },
       { id: "move:nav:servers", title: "Open Servers", snippet: "Base machines, load, active agents, rented machines and today's orders.", keywords: "open servers machines pool base load rented cpu", run: () => onNavigate("servers") },
       { id: "move:nav:quota", title: "Open Quota", snippet: "Check model limits and active fallbacks.", keywords: "open quota limits budget usage models", run: () => { if (onQuota) onQuota(); else if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("ichor:open-quota")) } },
       { id: "move:nav:settings", title: "Open Settings", snippet: "Device appearance, effects, sound, notifications and archived spaces.", keywords: "open settings preferences theme sound notifications", run: () => onNavigate("settings") },
