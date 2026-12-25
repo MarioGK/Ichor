@@ -277,12 +277,13 @@ try {
   need(ownerPrefs.needs && !ownerPrefs.live && !ownerPrefs.called && ownerPrefs.quiet && ownerPrefs.from === "22:00" && ownerPrefs.to === "07:00", `Owner v2 defaults wrong: ${JSON.stringify(ownerPrefs)}`)
   await push.subscribe(meOwnerTs, { endpoint: epOwner2, p256dh: browser.p256dh, auth: browser.authB64, tz: "UTC", v: 2 }, clock)
   const annPrefs = await push.subscribe(meAnn, { endpoint: epAnn, p256dh: browser.p256dh, auth: browser.authB64, tz: "UTC", v: 2 }, clock)
-  need(!annPrefs.needs && !annPrefs.live && annPrefs.called && annPrefs.quiet, `Guest v2 defaults wrong: ${JSON.stringify(annPrefs)}`)
+  need(annPrefs.needs && annPrefs.live && annPrefs.called && annPrefs.quiet, `Member defaults wrong: ${JSON.stringify(annPrefs)}`)
   await push.subscribe(meAnnLee, { endpoint: epAnnLee, p256dh: browser.p256dh, auth: browser.authB64, tz: "UTC", v: 2 }, clock)
 
-  // Guest cannot turn on needs or live even by hand; unknown/old pref keys are refused.
-  const forcedGuest = push.setPrefs(meAnn, epAnn, { needs: true, live: true, called: true }, undefined, clock)
-  need(!forcedGuest.needs && !forcedGuest.live && forcedGuest.called, "Guest was able to enable needs or live.")
+  // A member chooses each one alone; unknown/old pref keys are refused.
+  const quietAnn = push.setPrefs(meAnn, epAnn, { needs: false, live: false }, undefined, clock)
+  need(!quietAnn.needs && !quietAnn.live && quietAnn.called, `Choices of a member: ${JSON.stringify(quietAnn)}`)
+  push.setPrefs(meAnn, epAnn, { needs: true, live: true }, undefined, clock)
   let badKeyThrew = false
   try { push.setPrefs(meOwnerKey, epOwner1, { delivered: true }, undefined, clock) } catch { badKeyThrew = true }
   need(badKeyThrew, "Old pref key 'delivered' was not rejected.")
@@ -322,7 +323,7 @@ try {
   await push.flushOnce(clock + push.WAIT_MS, mockSend)
   need(sent.length === 0, "Quest that settled before 2 minutes should send nothing.")
 
-  // 5c. Delivered quest: OFF by default for owner and ALWAYS off for guests; ON sends "Alpha: 'Shared widget' is live".
+  // 5c. Delivered quest: OFF by default for the owner, and never told to a member who did not wish for it; ON sends "Alpha: 'Shared widget' is live".
   const q3 = store.save("quest", { id: "q3", n: 3, project: oldProject.id, title: "Shared widget", goal: "g", state: "working", round: 1, at: clock })
   store.save("quest", { ...q3, state: "delivered", built: "Built the shared widget." })
   await push.flushOnce(clock + 5_000, mockSend)
