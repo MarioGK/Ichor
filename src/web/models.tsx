@@ -11,6 +11,7 @@ import { clock, Icon, short } from "./ui.tsx"
 
 const STALE_MS = 10 * 60_000
 const CHECK_MS = 60_000
+const RECOVERY_DELAYS_MS = [1_500, 2_500, 4_000, 6_000, 8_000, 10_000, 15_000]
 const PHONE_MAX = 640
 
 export type ModelLimit = {
@@ -58,6 +59,46 @@ let refreshInflight: Promise<void> | undefined
 let lastHello = 0
 let ownerNow = false
 let staleTimer: ReturnType<typeof setInterval> | undefined
+let recoveryTimer: ReturnType<typeof setTimeout> | undefined
+let recoveryGen = 0
+
+function cancelRecovery() {
+  recoveryGen++
+  if (recoveryTimer !== undefined) {
+    clearTimeout(recoveryTimer)
+    recoveryTimer = undefined
+  }
+}
+
+async function fetchModelList(): Promise<ModelList | undefined> {
+  const res = await fetch("/models", { credentials: "same-origin" })
+  if (!res.ok) return undefined
+  return await res.json() as ModelList
+}
+
+function isNewerList(list: ModelList, prevAt: number): boolean {
+  return list.at > prevAt || (!store.list && list.models.length > 0)
+}
+
+function scheduleRecovery(prevAt: number, gen: number, step = 0) {
+  if (gen !== recoveryGen || !ownerNow || !storeListeners.size || step >= RECOVERY_DELAYS_MS.length) return
+  recoveryTimer = setTimeout(() => {
+    recoveryTimer = undefined
+    if (gen !== recoveryGen || !ownerNow || !storeListeners.size || refreshInflight) return
+    void (async () => {
+      try {
+        const list = await fetchModelList()
+        if (gen !== recoveryGen) return
+        if (list && isNewerList(list, prevAt)) {
+          cancelRecovery()
+          setStore({ list, loading: false, error: "", fetchedAt: Date.now() })
+          return
+        }
+      } catch {}
+      scheduleRecovery(prevAt, gen, step + 1)
+    })()
+  }, RECOVERY_DELAYS_MS[step]!)
+}
 
 function setStore(patch: Partial<StoreState>) {
   store = { ...store, ...patch }
@@ -77,6 +118,7 @@ function subscribeStore(f: () => void) {
     if (!storeListeners.size) {
       clearInterval(staleTimer)
       staleTimer = undefined
+      cancelRecovery()
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisible)
     }
   }
@@ -100,6 +142,7 @@ async function loadModels(): Promise<void> {
         throw new Error(typeof data?.wrong === "string" && data.wrong ? data.wrong : "Could not read the model list.")
       }
       const list = await res.json() as ModelList
+      cancelRecovery()
       setStore({ list, loading: false, error: "", fetchedAt: Date.now() })
     } catch (e) {
       setStore({
@@ -116,10 +159,14 @@ async function loadModels(): Promise<void> {
 async function refreshModelsNow(): Promise<void> {
   if (typeof window === "undefined" || typeof fetch === "undefined") return
   if (refreshInflight) return refreshInflight
+  cancelRecovery()
+  const prevAt = store.list?.at ?? 0
   const run = (async () => {
     setStore({ refreshing: true, error: "" })
+    let status = 0
     try {
       const res = await fetch("/models/refresh", { method: "POST", credentials: "same-origin" })
+      status = res.status
       if (!res.ok) {
         const data = await res.json().catch(() => null) as { wrong?: unknown } | null
         throw new Error(typeof data?.wrong === "string" && data.wrong ? data.wrong : "Could not read the model list again.")
@@ -127,10 +174,21 @@ async function refreshModelsNow(): Promise<void> {
       const list = await res.json() as ModelList
       setStore({ list, loading: false, refreshing: false, error: "", fetchedAt: Date.now() })
     } catch (e) {
-      setStore({
-        refreshing: false,
-        error: e instanceof Error && e.message ? e.message : "Could not read the model list again.",
-      })
+      const msg = e instanceof Error && e.message ? e.message : "Could not read the model list again."
+      const retryable = status === 0 || status >= 500
+      if (retryable && ownerNow) {
+        try {
+          const list = await fetchModelList()
+          if (list && isNewerList(list, prevAt)) {
+            setStore({ list, loading: false, refreshing: false, error: "", fetchedAt: Date.now() })
+            return
+          }
+        } catch {}
+      }
+      setStore({ refreshing: false, error: msg })
+      if (retryable && ownerNow && storeListeners.size) {
+        scheduleRecovery(prevAt, recoveryGen)
+      }
     }
   })().finally(() => { refreshInflight = undefined })
   refreshInflight = run
@@ -139,6 +197,7 @@ async function refreshModelsNow(): Promise<void> {
 
 /** Resets shared model-list cache (for tests). */
 export function resetModelsStore() {
+  cancelRecovery()
   store = INITIAL_STORE
   inflight = undefined
   refreshInflight = undefined
@@ -554,7 +613,7 @@ export function ModelPick({
 
   const openPicker = () => {
     if (disabled) return
-    if (!catalog && ownerNow && store.fetchedAt > 0 && Date.now() - store.fetchedAt >= STALE_MS) {
+    if (!catalog && ownerNow && (store.error || (store.fetchedAt > 0 && Date.now() - store.fetchedAt >= STALE_MS))) {
       void loadModels()
     }
     const p = isPhoneViewport()

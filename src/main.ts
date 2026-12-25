@@ -652,6 +652,8 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     if (!me.owner) return wrong(403, "Only the owner can do that.")
     if (stopping) return wrong(503, "Ichor is restarting.")
     if (tooMany(`models ${me.id}`, 30)) return wrong(429, "That was too much at once. Wait a moment.")
+    // Reading models from all servers can take longer than Bun's 10 s default idle limit.
+    s.timeout(r, 120)
     return Response.json(await refreshModels())
   }
   return new Response("Nothing here.", { status: 404 })

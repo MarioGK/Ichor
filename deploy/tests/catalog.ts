@@ -79,6 +79,10 @@ type FakeServerState = {
   mode: "json" | "sse"
   failMcp: boolean
   failLimits: boolean
+  delayMs: number
+  searchDelayMs: number
+  activeSearches: number
+  maxConcurrentSearches: number
   sessions: Map<string, { sessionId: string; token: string; subject: string }>
   revoked: string[]
   issuedTokens: string[]
@@ -91,6 +95,10 @@ const alphaState: FakeServerState = {
   mode: "json",
   failMcp: false,
   failLimits: false,
+  delayMs: 0,
+  searchDelayMs: 0,
+  activeSearches: 0,
+  maxConcurrentSearches: 0,
   sessions: new Map(),
   revoked: [],
   issuedTokens: [],
@@ -103,6 +111,10 @@ const betaState: FakeServerState = {
   mode: "sse",
   failMcp: false,
   failLimits: false,
+  delayMs: 0,
+  searchDelayMs: 0,
+  activeSearches: 0,
+  maxConcurrentSearches: 0,
   sessions: new Map(),
   revoked: [],
   issuedTokens: [],
@@ -164,6 +176,7 @@ function capabilitiesFor(who: "alpha" | "beta", search?: string) {
 const controlServer = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
+  idleTimeout: 60,
   async fetch(r) {
     const url = new URL(r.url)
     const who = url.pathname.startsWith("/alpha") ? "alpha" : "beta"
@@ -265,7 +278,18 @@ const controlServer = Bun.serve({
       if (rpc.method === "tools/call" && rpc.params?.name === "orchestrator_capabilities") {
         if (r.headers.get("mcp-session-id") !== `sid-${who}`) return new Response("Missing session", { status: 400 })
         const search = rpc.params.arguments?.search
-        if (search) st.searches.push(search)
+        if (search) {
+          st.searches.push(search)
+          st.activeSearches++
+          if (st.activeSearches > st.maxConcurrentSearches) st.maxConcurrentSearches = st.activeSearches
+          try {
+            if (st.searchDelayMs > 0) await Bun.sleep(st.searchDelayMs)
+          } finally {
+            st.activeSearches--
+          }
+        } else if (st.delayMs > 0) {
+          await Bun.sleep(st.delayMs)
+        }
         const caps = capabilitiesFor(who, search)
         return sendRpc({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: JSON.stringify(caps) }] } })
       }
@@ -434,9 +458,12 @@ try {
   store.save("server", { id: "away", ssh: "away", on: true, load: { ...onlineLoad, online: false } })
   store.save("server", { id: "off", ssh: "off", on: false, load: onlineLoad })
 
-  // 3. Refresh from alpha (JSON) and beta (SSE). Concurrent calls coalesce to one refresh.
+  // 3. Refresh from alpha (JSON) and beta (SSE). Concurrent calls coalesce to one refresh, and searches run side by side.
+  alphaState.searchDelayMs = 200
   const [list1, list2] = await Promise.all([catalog.refreshModels(), catalog.refreshModels()])
+  alphaState.searchDelayMs = 0
   need(list1.at === list2.at && list1.models.length === list2.models.length, "Concurrent refreshes should share one run.")
+  need(alphaState.maxConcurrentSearches >= 2, `Expected searches to run side by side, max concurrent was ${alphaState.maxConcurrentSearches}`)
 
   // Sleeping rented, offline, and turned-off servers were never contacted.
   const contacted = readFileSync(sshLog, "utf8").trim().split("\n")
@@ -728,6 +755,23 @@ try {
     need(refJson.servers.length === 2 && refJson.servers.every(s => s.ok), `Expected 2 ok servers from HTTP refresh: ${refText}`)
     need(refJson.models.find(m => m.key === "antigravity/gemini-4-neon")?.star === true, "Server favorite should count before owner sets stars.")
     need(refJson.models.find(m => m.key === "opencode/zai-coding-plan/glm-5.4")?.star === false, "Non-favorite should start unstarred.")
+
+    // Slow server read (> 10 s, longer than Bun.serve's default idle timeout) must complete over POST /models/refresh!
+    alphaState.delayMs = 13_000
+    const slowStart = Date.now()
+    let slowRes: Response
+    try {
+      slowRes = await stay("/models/refresh", { method: "POST", headers: { cookie: ownerCookie, origin: appUrl } })
+    } finally {
+      alphaState.delayMs = 0
+    }
+    const slowMs = Date.now() - slowStart
+    need(slowMs >= 12_500, `Expected slow refresh to take > 10 s, took ${slowMs}ms`)
+    need(slowRes.status === 200, `Slow POST /models/refresh (>10s) failed: ${slowRes.status}`)
+    const slowJson = await slowRes.json() as { at: number; servers: { id: string; ok: boolean }[]; models: { key: string }[] }
+    need(slowJson.at > refJson.at, `Slow POST /models/refresh did not return a newer timestamp (${slowJson.at} <= ${refJson.at})`)
+    need(slowJson.servers.length === 2 && slowJson.servers.every(s => s.ok), `Slow refresh missing ok servers: ${JSON.stringify(slowJson.servers)}`)
+    need(slowJson.models.some(m => m.key === "antigravity/gemini-4-neon"), "Slow refresh missing expected models.")
 
     // Owner stars glm-5.4 and unstars gemini-4-neon via `model.star` order.
     ws.send(JSON.stringify({ order: "model.star", model: "opencode/zai-coding-plan/glm-5.4", on: true }))

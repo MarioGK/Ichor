@@ -103,7 +103,11 @@ loadCache()
 const READ_SCRIPT = `set -u
 sid=""
 tok=""
+tmp=""
 cleanup() {
+  if [ -n "$tmp" ]; then
+    rm -rf "$tmp" >/dev/null 2>&1 || true
+  fi
   if [ -n "$sid" ]; then
     "$T3" auth session revoke "$sid" >/dev/null 2>&1 || true
   fi
@@ -158,12 +162,35 @@ printf '@ichor-cap-begin\\n%s\\n@ichor-cap-end\\n' "$base_res"
 
 re_omit='omittedModels\\\\?"[[:space:]]*:[[:space:]]*[1-9]'
 if [[ "$base_res" =~ $re_omit ]]; then
-  id=3
-  for q in $SEARCHES; do
-    res=$(mcp_post "" "{\\"jsonrpc\\":\\"2.0\\",\\"id\\":$id,\\"method\\":\\"tools/call\\",\\"params\\":{\\"name\\":\\"orchestrator_capabilities\\",\\"arguments\\":{\\"search\\":\\"$q\\"}}}") || continue
-    printf '@ichor-cap-begin\\n%s\\n@ichor-cap-end\\n' "$res"
-    id=$((id + 1))
-  done
+  if tmp=$(mktemp -d); then
+    id=3
+    pids=""
+    n=0
+    for q in $SEARCHES; do
+      (
+        res=$(mcp_post "" "{\\"jsonrpc\\":\\"2.0\\",\\"id\\":$id,\\"method\\":\\"tools/call\\",\\"params\\":{\\"name\\":\\"orchestrator_capabilities\\",\\"arguments\\":{\\"search\\":\\"$q\\"}}}") || exit 0
+        [ -n "$res" ] && printf '%s\\n' "$res" > "$tmp/$id"
+      ) &
+      pids="$pids $!"
+      id=$((id + 1))
+      n=$((n + 1))
+      if [ "$n" -ge 5 ]; then
+        for pid in $pids; do wait "$pid" || true; done
+        pids=""
+        n=0
+      fi
+    done
+    for pid in $pids; do wait "$pid" || true; done
+    i=3
+    while [ "$i" -lt "$id" ]; do
+      if [ -f "$tmp/$i" ]; then
+        printf '@ichor-cap-begin\\n'
+        cat "$tmp/$i"
+        printf '@ichor-cap-end\\n'
+      fi
+      i=$((i + 1))
+    done
+  fi
 fi
 unset base_res
 
@@ -387,8 +414,8 @@ function buildSnapshot(serverId: string, caps: RawCapabilities[], limits: Parsed
 }
 
 async function readServer(s: Server): Promise<ServerSnapshot> {
-  const now = Date.now()
   const r = await cli(s, READ_SCRIPT, { SEARCHES: SEARCH_TERMS }, "", 90_000)
+  const now = Date.now()
   const capBlocks = extractBlocks(r.out, "@ichor-cap-begin", "@ichor-cap-end")
   const caps = capBlocks.map(extractCapabilities).filter((c): c is RawCapabilities => !!c)
   if (!r.ok || !caps.length) {

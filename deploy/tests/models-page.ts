@@ -970,6 +970,49 @@ async function runBrowserChecks(writeShots: boolean) {
     // Tap outside backdrop closes phone sheet.
     await cdp.eval(`document.querySelector('[aria-label^="Model of the God"]').click()`)
     await waitFor(cdp, `document.querySelector(".mp-sheet")`, "Reopen phone sheet")
+
+    // Failed POST /models/refresh (e.g. proxy 502 while server finishes reading): page loads the new list automatically!
+    await cdp.eval(`(() => {
+      const prevFetch = window.fetch;
+      window.__restoreRefreshTest = () => { window.fetch = prevFetch; };
+      let failedAt = 0;
+      let getCount = 0;
+      window.fetch = async function(input, init) {
+        const url = typeof input === "string" ? input : input?.url || "";
+        const method = (init && init.method) || "GET";
+        if (url.endsWith("/models/refresh") && method === "POST") {
+          failedAt = Date.now();
+          return new Response("Bad Gateway", { status: 502 });
+        }
+        if (url.endsWith("/models") && method === "GET" && failedAt > 0) {
+          getCount++;
+          const real = await prevFetch(input, init);
+          const data = await real.json();
+          if (getCount >= 2 || Date.now() - failedAt >= 400) {
+            data.at = Date.now() + 60_000;
+            data.models = [...data.models, {
+              key: "antigravity/gemini-4-fresh",
+              name: "Gemini Fresh",
+              maker: "Google",
+              levels: ["low", "high"],
+              level: "high",
+              servers: [{ id: "gamma", can: true }],
+              star: false,
+            }];
+          }
+          return new Response(JSON.stringify(data), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        return prevFetch(input, init);
+      };
+    })()`)
+    const beforeReadAt = await cdp.eval<string>(`document.querySelector(".mp-read-at")?.textContent || ""`)
+    await cdp.eval(`document.querySelector(".mp-refresh").click()`)
+    await waitFor(cdp, `document.querySelector(".mp-error")?.textContent?.includes("Could not read the model list again.")`, "Refresh error shown on 502")
+    await waitFor(cdp, `!document.querySelector(".mp-error") && document.querySelector(".mp-sheet")?.textContent?.includes("Gemini Fresh")`, "Page recovers and loads newer list after failed refresh", 6_000)
+    const afterReadAt = await cdp.eval<string>(`document.querySelector(".mp-read-at")?.textContent || ""`)
+    need(afterReadAt !== beforeReadAt && afterReadAt.startsWith("Last read "), `Expected Last read timestamp to update after recovery, before="${beforeReadAt}" after="${afterReadAt}"`)
+    await cdp.eval(`window.__restoreRefreshTest?.()`)
+
     await cdp.eval(`document.querySelector(".mp-backdrop").click()`)
     await waitFor(cdp, `!document.querySelector(".mp-sheet")`, "Tap outside closes phone sheet")
 
