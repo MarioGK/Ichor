@@ -2532,8 +2532,8 @@ export function QuestPageView({
                             <div className="qp-proof-check-head">
                               <b>Part {t.n}: {t.title}</b>
                               <div className="qp-proof-check-links">
-                                {t.check?.thread && <a className="agent-open" href={agentHref(here!, q.id, t.check.thread)}>Open the check</a>}
-                                {!t.check?.thread && t.run?.thread && <a className="agent-open" href={agentHref(here!, q.id, t.run.thread)}>Open</a>}
+                                {scope && t.check?.thread && <a className="agent-open" href={agentHref(scope, q.id, t.check.thread)}>Open the check</a>}
+                                {scope && !t.check?.thread && t.run?.thread && <a className="agent-open" href={agentHref(scope, q.id, t.run.thread)}>Open</a>}
                               </div>
                             </div>
                             {t.checked && (

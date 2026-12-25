@@ -579,7 +579,7 @@ try {
   ws.onmessage = ev => {
     const m = JSON.parse(String(ev.data))
     if (m.method === "Runtime.exceptionThrown") {
-      pageErrors.push(m.params?.exceptionDetails?.text ?? "Runtime exception")
+      pageErrors.push(m.params?.exceptionDetails?.exception?.description?.slice(0, 300) ?? m.params?.exceptionDetails?.text ?? "Runtime exception")
     }
     if (typeof m.id === "number" && pending.has(m.id)) {
       const p = pending.get(m.id)!
