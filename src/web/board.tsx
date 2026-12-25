@@ -39,7 +39,7 @@ export function Board({ project, room, view, quest }: { project?: Project; room?
   )
   return <>
     <header className="bar-top">
-      <button className="icon-button back" aria-label={room ? "Back to the room" : "Back to the God"} onClick={() => go(base)}><Icon name="back" /></button>
+      <button className="icon-button back" aria-label={room ? "Back to the room" : "Back to the map"} onClick={() => go(base)}><Icon name="back" /></button>
       {!room && !guest && project && <span className="board-brand" role="img" aria-label={project.name} title={project.name}><Tile kind="workspace" id={project.id} size={24} /></span>}
       {room || guest ? <h2>Quests</h2> : <nav className="tabs" role="tablist" onKeyDown={keys}>
         {tabs.map(([id, name]) => <button key={id} role="tab" data-tab={id} aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onClick={() => go(`${base}/${id}`)}>{name}</button>)}
@@ -323,7 +323,7 @@ function OpenNotes({ notes, inRoom, tool }: { notes: Message[]; inRoom: boolean;
       const reading = !!proj?.reading?.includes(m.id) || (live.me?.role === "guest" && !!m.room && !!proj?.halls?.[m.room] && !proj.halls[m.room]!.ended)
       const state = reading ? "reading" : m.state === "failed" ? "failed" : "waiting"
       const label = reading ? "The God is reading" : m.state === "failed" ? "Not answered" : "Waits"
-      const to = m.room ? `r/${m.room}` : `w/${m.project}`
+      const to = m.room ? `r/${m.room}` : `w/${m.project}/chat/${m.id}`
       return <li key={m.id}>
         <a className="open-note" href={`#${to}`} data-state={state}>
           <header>

@@ -8,6 +8,7 @@ import { order, useAllTasks, useLeader, useLive, useProjectArchived, useTasks } 
 import { Markdown } from "./markdown.tsx"
 import { MainButton, NowNext, StepLine } from "./now.tsx"
 import { hasLeftOver, LeftOver, Shots } from "./promises.tsx"
+import { PlanProofs, ProofList, proofShotIds } from "./proof.tsx"
 import { extractRounds, JudgeRounds, Orders, Party, questPath, Since, Thread, Way } from "./quest.tsx"
 import { useJumpSeq } from "./search.tsx"
 import { TaskList } from "./tasks.tsx"
@@ -230,6 +231,8 @@ export type QuestPageViewProps = {
   target?: string
   jumpSeq?: number
   now?: number
+  openProofKeys?: ReadonlySet<string>
+  proofOutputs?: Readonly<Record<string, string>>
   tell: (what: string, text?: string) => boolean
   onBack?: () => void
   onRestore?: () => void
@@ -266,6 +269,8 @@ export function QuestPageView({
   target,
   jumpSeq = 0,
   now,
+  openProofKeys,
+  proofOutputs,
   tell,
   onBack,
   onRestore,
@@ -318,7 +323,7 @@ export function QuestPageView({
         setDetailsOpen(true)
         selector = `[data-target="rounds"], [data-target="evidence"]`
       } else {
-        selector = `[data-target="built"]`
+        selector = `[data-target="built"], [data-target="proof"]`
       }
     } else if (QUEST_DETAIL_TARGETS.has(target)) {
       setDetailsOpen(true)
@@ -408,15 +413,24 @@ export function QuestPageView({
   const markProof = canAct
     ? (file: File) => attachMarked(q.project, { project: q.project }, file, {
         prefix: q.n !== undefined ? `About quest ${q.n}, "${q.title}": ` : `About "${q.title}": `,
-        open: `w/${q.project}`,
+        open: `w/${q.project}/chat`,
       })
     : undefined
   const showNeeds = canAct && status.needs
   const delivered = q.state === "delivered"
-  const showShotsInHero = (delivered || q.state === "push?") && !!q.shots?.length
-  const hasDeliveredBlock = delivered && !!(q.built || q.look || q.shots?.length)
+  const beforeWork = q.state === "posted" || q.state === "planning" || q.state === "asking"
+    || (q.state === "paused" && (q.before === "posted" || q.before === "planning" || q.before === "asking"))
+  const showProof = !beforeWork || !!q.proofs?.length || !!q.asked?.length
+  const shownShotIds = showProof ? proofShotIds(q, tasks) : new Set<string>()
+  const extraShots = (q.shots ?? []).filter(s => !shownShotIds.has(s.id))
+  const showShotsInHero = (delivered || q.state === "push?") && extraShots.length > 0
+  const hasDeliveredBlock = delivered && !!(q.built || q.look || extraShots.length > 0)
   const hasAskedBlock = !!(q.goal || q.words?.length || q.media?.length)
-  const hasPlanBlock = !!(q.plan && (q.plan.summary || q.plan.assumed?.length || q.plan.risks?.length || q.plan.tests?.length))
+  const showPlanProofs = q.state === "asking" && tasks.some(t => t.role !== "scout")
+  const hasPlanBlock = !!(
+    (q.plan && (q.plan.summary || q.plan.assumed?.length || q.plan.risks?.length || q.plan.tests?.length))
+    || showPlanProofs
+  )
   const hasPassedRound = rounds.some(r => r.verdict === "passed")
   const hasStandaloneEvidence = !!q.evidence?.length && !hasPassedRound
   const hasShortJudge = !!(q.short?.by && q.short.by.thread !== q.judge?.thread)
@@ -431,7 +445,7 @@ export function QuestPageView({
     || (!!q.judge && !q.judge.ended)
     || q.state === "judging"
   )
-  const hasDetailShots = !showShotsInHero && !!q.shots?.length
+  const hasDetailShots = !showShotsInHero && extraShots.length > 0
   const laterFindings = (q.findings ?? []).filter(f => f.weight === "later" && f.open)
   const hasLaterBlock = laterFindings.length > 0
   const hasQuestDetails = !!(
@@ -450,7 +464,7 @@ export function QuestPageView({
     || hasTimeline
   )
 
-  const planBlock = hasPlanBlock && q.plan && (
+  const planBlock = hasPlanBlock && (
     <details
       className="qp-section qp-fold"
       data-target="plan"
@@ -469,16 +483,17 @@ export function QuestPageView({
         <span className="qp-fold-title">Plan</span>
       </summary>
       <div className="qp-fold-body">
-        {q.plan.summary && <Markdown text={q.plan.summary} />}
-        {!!q.plan.assumed?.length && <div className="qp-sub">
+        {q.plan?.summary && <Markdown text={q.plan.summary} />}
+        {showPlanProofs && <PlanProofs tasks={tasks} />}
+        {!!q.plan?.assumed?.length && <div className="qp-sub">
           <h3>Taken for granted</h3>
           <ul className="qp-list">{q.plan.assumed.map((x, i) => <li key={i}><Markdown text={x} /></li>)}</ul>
         </div>}
-        {!!q.plan.risks?.length && <div className="qp-sub">
+        {!!q.plan?.risks?.length && <div className="qp-sub">
           <h3>Risks</h3>
           <ul className="qp-list">{q.plan.risks.map((x, i) => <li key={i}><Markdown text={x} /></li>)}</ul>
         </div>}
-        {!!q.plan.tests?.length && <div className="qp-sub">
+        {!!q.plan?.tests?.length && <div className="qp-sub">
           <h3>Tests</h3>
           <ul className="qp-list">{q.plan.tests.map((x, i) => <li key={i}><Markdown text={x} /></li>)}</ul>
         </div>}
@@ -532,7 +547,14 @@ export function QuestPageView({
             {canAct && <MainButton q={q} status={status} tell={tell} canAct={canAct} />}
 
             {canAct && <Orders q={q} full tell={tell} mainAction={status.act?.what} quiet />}
+          </div>
+        </section>
 
+        {/* Proof comes directly after status, step line and main button, before What was built, tasks and what was asked. */}
+        {showProof && <ProofList q={q} tasks={tasks} now={now} initialOpenKeys={openProofKeys} outputs={proofOutputs} onMark={markProof} />}
+
+        {(hasDeliveredBlock || (delivered && q.planFile) || (!delivered && showShotsInHero)) && (
+          <section className="qp-section qp-delivered-section" aria-label="Result">
             {hasDeliveredBlock && <div className="qp-delivered" data-target="built" data-flash={flashed === "result" || undefined}>
               {q.built && <div className="qp-built">
                 <span className="qp-kicker">What was built</span>
@@ -542,18 +564,18 @@ export function QuestPageView({
                 <span className="qp-kicker">Where to look</span>
                 <Markdown text={q.look} />
               </div>}
-              {!!q.shots?.length && <div className="qp-shots">
-                <Shots shots={q.shots} onMark={markProof} />
+              {extraShots.length > 0 && <div className="qp-shots">
+                <Shots shots={extraShots} onMark={markProof} />
               </div>}
             </div>}
 
             {delivered && q.planFile && <div className="qp-plan-link-row"><a className="button quiet qp-plan-link" href={folderHref(q.planFile)}><Icon name="folder" size={15} />Plan in the folder</a></div>}
 
             {!delivered && showShotsInHero && <div className="qp-delivered" data-target="shots">
-              <Shots shots={q.shots} onMark={markProof} />
+              <Shots shots={extraShots} onMark={markProof} />
             </div>}
-          </div>
-        </section>
+          </section>
+        )}
 
         {/* When waiting for Go, put the open Plan directly below the hero so "Read the plan and press Go" leads straight into it. */}
         {q.state === "asking" && planBlock}
@@ -674,7 +696,7 @@ export function QuestPageView({
             </div>}
 
             {hasDetailShots && <div className="qp-detail-block" data-target="shots">
-              <Shots shots={q.shots} onMark={markProof} />
+              <Shots shots={extraShots} onMark={markProof} />
             </div>}
 
             <LeftOver q={q} />

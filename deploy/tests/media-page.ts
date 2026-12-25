@@ -397,7 +397,7 @@ async function main() {
   let guestPage: Page | undefined
   try {
     page = await launchPage({ viewport: "phone", theme: "dark" })
-    await server.signIn(page, "w/proj-1")
+    await server.signIn(page, "w/proj-1/chat")
     await page.waitFor(`!!document.querySelector(".say textarea")`, { timeout: 12_000, label: "God composer ready" })
 
     // Track CSP violations & network requests inside page.
@@ -871,7 +871,7 @@ async function main() {
     }
 
     await clickCenter(page, '.mark-dialog[open] .mark-top .mark-btn-go', { touch: true })
-    await page.waitFor(`location.hash === "#w/proj-1" && !!document.querySelector(".say textarea")`, { timeout: 10_000, label: "Proof mark opened God workspace" })
+    await page.waitFor(`location.hash === "#w/proj-1/chat" && !!document.querySelector(".say textarea")`, { timeout: 10_000, label: "Proof mark opened God workspace" })
     await page.waitFor(`document.querySelectorAll(".tray li").length === 1 && !document.querySelector(".tray li > i")`, { timeout: 12_000, label: "Marked proof copy uploaded in God tray" })
 
     const proofDraft = await page.eval<string>(`document.querySelector(".say textarea")?.value ?? ""`)

@@ -69,6 +69,8 @@ export type TaskSay = {
   waits?: string
 }
 
+export const WAIT_PLACE = "Waits for a free place."
+
 const MAX_SENTENCE = 160
 const MIN_USUAL_QUESTS = 5
 
@@ -572,6 +574,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
       const w = openWait(q)
       if (w.open) {
         const now = (w.cause === "quest" ? behindSentence(q.behind, q.behindStuck) : undefined)
+          ?? (w.cause === "room" && q.why === WAIT_PLACE ? WAIT_PLACE : undefined)
           ?? (w.cause ? waitByCause[w.cause].working : genericWait.working)
         return { now, next, you: "You have nothing to do.", needs: false, group: "wait" }
       }
@@ -1146,6 +1149,7 @@ function taskWaitsReason(t: Task, q: Quest, tasks: Task[]): string | undefined {
   if (q.wants) return "Waits for you to choose a model."
   if (!q.anyway && q.behind?.length) return "Waits for another quest to finish first."
   const w = openWait(q)
+  if (w.open && w.cause === "room" && q.why === WAIT_PLACE) return WAIT_PLACE
   if (w.open && w.cause) return taskWaitByQuestCause[w.cause]
   return "Ready to start when a server is free."
 }
@@ -1154,17 +1158,22 @@ function taskWaitsReason(t: Task, q: Quest, tasks: Task[]): string | undefined {
 export function taskSay(t: Task, q: Quest, tasks: Task[] = []): TaskSay {
   const title = clip(oneLine(t.plain ?? "") || oneLine(t.title), MAX_SENTENCE)
   const who = roleWords[t.role ?? "builder"]
-  const word = q.state === "delivered" || t.state === "done"
+  const proving = t.proofs?.some(p => p.state === "runs") ?? false
+  const word = q.state === "delivered"
     ? "Done"
     : q.state === "stopped"
       ? "Stopped"
-      : t.check && !t.check.ended
-        ? "Being checked"
-        : t.state === "running"
-          ? "At work"
-          : t.state === "stuck"
-            ? "Stuck"
-            : "Waiting"
+      : proving
+        ? "Being proven"
+        : t.state === "done"
+          ? "Done"
+          : t.check && !t.check.ended
+            ? "Being checked"
+            : t.state === "running"
+              ? "At work"
+              : t.state === "stuck"
+                ? "Stuck"
+                : "Waiting"
   const result = oneLine(t.result ?? "") ? clip(t.result!, MAX_SENTENCE) : firstSentence(t.summary, MAX_SENTENCE)
   const againText = taskAgainReason(t, q)
   const waitsText = taskWaitsReason(t, q, tasks)
@@ -1210,6 +1219,7 @@ export function eventReason(e: Happened, tasks: Task[] = []): string | undefined
     return stuckNow[inferStuckCause({ events: [e], why: e.why })]
   }
   if (e.what === "waits") {
+    if (e.cause === "room" && e.why === WAIT_PLACE) return WAIT_PLACE
     return isWaitCause(e.cause) ? eventWaitReasons[e.cause] : "Waiting before continuing."
   }
   return undefined

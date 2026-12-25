@@ -1268,7 +1268,7 @@ export function WaitingVoiceBanner({ route, project, room, view }: { route: Rout
   } else {
     const p = live.project.find(x => x.id === other.field)
     label = p ? `${p.name} (God)` : "a God"
-    href = p ? `#w/${p.id}` : "#"
+    href = p ? `#w/${p.id}/chat` : "#"
   }
 
   // Silence unused route/view lint while keeping them as reactive triggers when navigating.

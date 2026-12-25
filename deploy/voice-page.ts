@@ -490,6 +490,8 @@ async function main() {
     // Start in desktop viewport first
     await cdp1.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
     await cdp1.send("Page.navigate", { url: `${ichorUrl}/open/${key}` })
+    await cdp1.waitFor("app shell ready", `!!document.querySelector(".rail")`)
+    await cdp1.eval(`location.hash = "w/proj-atlas/chat"`)
     await cdp1.waitFor("composer textarea ready", `!!document.querySelector(".say textarea")`)
     await cdp1.waitFor("dictation button ready", `!!document.querySelector(".say .voice-btn")`)
 
@@ -651,7 +653,7 @@ async function main() {
     await cdp1.waitFor("OpenTofu removed from Words I use", `!document.querySelector(".voice-words-list")?.textContent?.includes("OpenTofu")`, 4_000)
 
     // Navigate back to Atlas God
-    await cdp1.eval(`location.hash = "w/proj-atlas"`)
+    await cdp1.eval(`location.hash = "w/proj-atlas/chat"`)
     await cdp1.waitFor("back in Atlas composer", `!!document.querySelector(".say .voice-btn")`)
 
     // =========================================================================
@@ -877,6 +879,8 @@ async function main() {
     procs.push(ch2.proc)
     cdp2 = ch2.cdp
     await cdp2.send("Page.navigate", { url: `${ichorUrl}/open/${key}` })
+    await cdp2.waitFor("silence session app ready", `!!document.querySelector(".rail")`)
+    await cdp2.eval(`location.hash = "w/proj-atlas/chat"`)
     await cdp2.waitFor("silence session composer ready", `!!document.querySelector(".say .voice-btn")`)
 
     const sttBeforeSilence = sttCalls
