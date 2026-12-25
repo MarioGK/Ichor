@@ -35,7 +35,7 @@ function eq<T>(actual: T, expected: T, what: string) {
   if (actual !== expected) throw new Error(`${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`)
 }
 
-const FORBIDDEN = /\b(branch|branches|commit|commits|committed|merge|merges|merged|merging|push|pushes|pushed|pushing|main|origin|conflict|conflicts|conflicting|worktree|worktrees|thread|threads|rebase|rebased|rebasing|helper\s+checks?|git|undefined|nan)\b/i
+const FORBIDDEN = /\b(branch|branches|commit|commits|committed|merge|merges|merged|merging|push|pushes|pushed|pushing|main|origin|conflict|conflicts|conflicting|worktree|worktrees|thread|threads|rebase|rebased|rebasing|helper\s+checks?|git|judge|judging|judged|add\s+to\s+the\s+project|undefined|nan)\b/i
 const FILE_NAME = /\b(?:(?:src|deploy|docs|god|design|vendor|scripts)\/[\w./-]+|(?:origin\/)?ichor\/[\w.-]+|[\w.-]+\.(?:tsx|ts|jsx|js|css|html|md|json|yaml|yml|sh|py|rs|go|sql|toml|txt))\b|(?:^|(?<=\s))\/(?:api|voice)\/[\w/-]+/i
 
 function checkPlain(text: string, label: string, max = 90) {
@@ -200,23 +200,32 @@ const sampleServers: Server[] = [
     eq(ga.eta, undefined, `${q.id} archived has no eta`)
   }
 
-  // Spot checks on ETA (mid vs at-most-only) and waiting `why`.
+  // Spot checks on ETA (mid vs at-most-only), Angel naming, live label, no doubled Builder, and waiting `why`.
   const gWork = allFromGod.get(byKey.working_tasks!.id)!
   eq(gWork.state, "Being built", "working_tasks state")
   eq(gWork.now.length, 2, "working_tasks 2 running builders")
-  need(gWork.now[0]!.does.startsWith("A builder works on: "), `builder wording: ${gWork.now[0]!.does}`)
+  need(!gWork.now[0]!.does.toLowerCase().startsWith("a builder"), `builder does must not double name: ${gWork.now[0]!.does}`)
+  need(gWork.left.some(l => l.text === "The Angel tries everything"), `left uses Angel: ${JSON.stringify(gWork.left)}`)
+  // made-up project has push: "ask", so it says "You put it live"; push: "alone" says "Goes live".
+  need(gWork.left.some(l => l.text === "You put it live"), `ask project says You put it live: ${JSON.stringify(gWork.left)}`)
   need(gWork.eta !== undefined && gWork.eta.mid !== undefined, "working_tasks has mid ETA")
   eq(gWork.done.length, 3, "working_tasks 3 done parts")
   eq(gWork.done[0]!.key, "done-3", "working_tasks done latest first [0]")
   eq(gWork.done[1]!.key, "done-2", "working_tasks done latest first [1]")
   eq(gWork.done[2]!.key, "done-1", "working_tasks done latest first [2]")
 
-  // Repair & Judging omit `mid` and explicitly give "at most" only.
+  const aloneProj: Project = { ...project, push: "alone" }
+  const gWorkAlone = questGlance(byKey.working_tasks!, { tasks: tasks.filter(t => t.quest === byKey.working_tasks!.id), project: aloneProj, now: NOW })
+  need(gWorkAlone.left.some(l => l.text === "Goes live"), `alone project says Goes live: ${JSON.stringify(gWorkAlone.left)}`)
+
+  // Repair & Angel omit `mid` and explicitly give "at most" only.
   const gRepair = allFromGod.get(byKey.working_repair_judge!.id)!
   need(gRepair.eta !== undefined && gRepair.eta.mid === undefined, "repair omits mid (at-most only)")
   need(gRepair.eta!.why?.toLowerCase().includes("at most"), `repair eta.why says at most: ${gRepair.eta!.why}`)
 
   const gJudge = allFromGod.get(byKey.judging!.id)!
+  need(gJudge.state.startsWith("Angel"), `judging state says Angel: ${gJudge.state}`)
+  need(gJudge.now.some(d => d.who === "Angel" && d.does.startsWith("The Angel tries everything")), `judging now says Angel: ${JSON.stringify(gJudge.now)}`)
   need(gJudge.eta !== undefined && gJudge.eta.mid === undefined, "judging omits mid (at-most only)")
   need(gJudge.eta!.why?.toLowerCase().includes("at most"), `judging eta.why says at most: ${gJudge.eta!.why}`)
 
@@ -303,8 +312,18 @@ const sampleServers: Server[] = [
   checkQuestGlance(gFind, "finding-rules")
   const plainLine = gFind.left.find(l => l.text === "Text boxes zoom in on iPhone")
   need(plainLine && plainLine.proof === fPlain.text, `finding.plain used with raw proof: ${JSON.stringify(gFind.left)}`)
-  const codeLine = gFind.left.find(l => l.text === "Repair what the Judge found (2 things)")
+  const codeLine = gFind.left.find(l => l.text === "Repair what the Angel found (2 things)")
   need(codeLine && codeLine.proof?.includes("applyStep()") && codeLine.proof?.includes("socket cache"), `code findings collapsed with proof: ${JSON.stringify(gFind.left)}`)
+
+  // Campaign waiting quest says "Next in <name>".
+  const qCamp = {
+    id: "q-camp", n: 105, project: project.id, title: "Voice shortcuts",
+    goal: "Add shortcuts.", state: "posted" as const, round: 1, at: NOW - 5 * 60_000,
+    campaign: { id: "c-voice", name: "Voice", order: 2 },
+  } as Quest
+  const gCamp = questGlance(qCamp, { tasks: [], project, now: NOW })
+  checkQuestGlance(gCamp, "campaign-waiting")
+  eq(gCamp.why, "Next in Voice.", "waiting campaign quest says Next in <name>")
 }
 
 // 3. LeaderGlance & ServerGlance across all leaders and server states.

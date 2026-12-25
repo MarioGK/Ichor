@@ -45,9 +45,10 @@ const STALE_MS = 60_000
 const TIME_BUCKET_MS = 60_000
 const EMPTY_NUMS: number[] = []
 
-/** Optional plain-language fields Ichor may attach to plan/finding documents. */
+/** Optional plain-language & campaign fields Ichor may attach to plan/finding/quest documents. */
 type PlanWithGets = NonNullable<Quest["plan"]> & { gets?: string }
 type FindingWithPlain = Finding & { plain?: string }
+type QuestWithCampaign = Quest & { campaign?: { id: string; name: string; order: number } }
 
 // --- Public input & ETA model types ---
 
@@ -132,10 +133,10 @@ export type EtaModelOpts = {
 
 // --- Plain-language sanitization & programmer-word detection ---
 
-const NEEDS_CLEAN = /[/`\\_]|\.[a-z]|[a-z0-9]\(|\b(?:[0-9a-f]{7,40}|lines?\s+\d|branch|c(?:ommit|onflict)|git|helper\s+check|main|merg|nan|origin|p(?:rompts?|roxy|ush)|rebas|stt|thread|undefined|worktree)/i
+const NEEDS_CLEAN = /[/`\\_]|\.[a-z]|[a-z0-9]\(|\b(?:[0-9a-f]{7,40}|lines?\s+\d|branch|c(?:ommit|onflict)|git|helper\s+check|judg|main|merg|nan|origin|p(?:rompts?|roxy|ush)|rebas|stt|thread|undefined|worktree)/i
 
 /** Remaining patterns in NEEDS_CLEAN not already excluded by hasCodeWords. */
-const NEEDS_CLEAN_REST = /[_]|\.[a-z]|[a-z0-9]\(|\b(?:conflict|main|nan|undefined)\b/i
+const NEEDS_CLEAN_REST = /[_]|\.[a-z]|[a-z0-9]\(|\b(?:conflict|judg(?:e|ing|ed)|main|nan|undefined)\b/i
 
 /** Fast non-backtracking camelCase (`namesNote`) and SCREAMING_SNAKE (`BUILDS_ON`) detector. */
 const CODE_CASE = /[a-z][A-Z]|[A-Z]_[A-Z]/
@@ -218,6 +219,10 @@ const JARGON_MAP: readonly [RegExp, string][] = [
   [/\bstt\s+proxy\b/gi, "speech service"],
   [/\bstt\b/gi, "speech to text"],
   [/\bproxy\b/gi, "service"],
+  [/\bthe\s+judge\b/gi, "the Angel"],
+  [/\bjudge\b/gi, "Angel"],
+  [/\bjudging\b/gi, "Angel check"],
+  [/\bjudged\b/gi, "checked by the Angel"],
   [/\bundefined\b/gi, "missing"],
   [/\bnan\b/gi, "unknown"],
 ]
@@ -1380,7 +1385,7 @@ export function estimateEta(
         why: `Quick check after other work went live.`,
       }
     }
-    // Full Judge rounds cannot beat factor 1.6 for a single point estimate -> give "at most" only.
+    // Full Angel rounds cannot beat factor 1.6 for a single point estimate -> give "at most" only.
     const low = Math.max(0, Math.floor(condRemaining(model.judgeRoundDurs, 1, elapsed, 0.2) + liveLo))
     const jHi = condRemaining(model.judgeRoundDurs, 1, elapsed, 0.8) + liveHi
     const high = Math.max(low + 1, Math.ceil(Math.max(jHi, fjHi - elapsed)))
@@ -1388,7 +1393,7 @@ export function estimateEta(
       low,
       high,
       at: now + high * 60_000,
-      why: "At most; Judge rounds vary too much for one number.",
+      why: "At most; Angel rounds vary too much for one number.",
     }
   }
 
@@ -1408,7 +1413,7 @@ export function estimateEta(
       low,
       high,
       at: now + high * 60_000,
-      why: "At most; Judge rounds vary too much for one number.",
+      why: "At most; Angel rounds vary too much for one number.",
     }
   }
   if (!model.taskDurs.length) return undefined
@@ -1649,12 +1654,42 @@ function behindWhySentence(
 
 const STUCK_WHY: Record<StuckCause, string> = {
   plans: "Two plans failed, so the quest stopped.",
-  rounds: "The Judge found problems in every round.",
+  rounds: "The Angel found problems in every round.",
   merge: "Other work kept changing the same places.",
-  send: "The finished work could not be added.",
+  send: "The finished work could not go live.",
   live: "The live site did not update within 30 minutes.",
   answer: "An agent stopped giving usable answers.",
   error: "Something went wrong and the quest halted.",
+}
+
+function campaignNameOf(q: Quest): string | undefined {
+  const raw = (q as QuestWithCampaign).campaign?.name
+  if (!raw?.trim()) return undefined
+  return fitLabel(raw, 56) || undefined
+}
+
+function campaignWaitingWhy(
+  name: string,
+  behind: readonly number[] | undefined,
+  now: number,
+  opts: { questByN?: Map<number, Quest>; tasksByQuest?: Map<string, Task[]>; model?: EtaModel; slots?: number },
+): string {
+  const unique = [...new Set(behind ?? [])].filter(n => Number.isFinite(n))
+  if (unique.length === 1 && opts.questByN && opts.model) {
+    const n = unique[0]!
+    const blocker = opts.questByN.get(n)
+    if (blocker && blocker.state !== "stuck" && blocker.state !== "paused" && !needsYou(blocker)) {
+      const bEta = estimateEta(blocker, opts.tasksByQuest?.get(blocker.id) ?? [], opts.model, now, opts.slots ?? 2)
+      if (bEta) {
+        const tail = bEta.mid !== undefined
+          ? `quest ${n} is live in about ${bEta.mid} min.`
+          : `quest ${n} is live in at most ${bEta.high} min.`
+        const combined = `Next in ${name}; ${tail}`
+        if (combined.length <= MAX_LINE) return combined
+      }
+    }
+  }
+  return `Next in ${name}.`
 }
 
 function buildWhy(
@@ -1689,11 +1724,15 @@ function buildWhy(
 
   if (q.state === "stuck") return STUCK_WHY[inferStuckCause(q)]
 
+  const campName = campaignNameOf(q)
+
   if (q.state === "working" && !q.anyway && q.behind?.length) {
+    if (campName) return campaignWaitingWhy(campName, q.behind, now, opts)
     return behindWhySentence(q.behind, an.openWait.at ?? q.ready, now, opts.questByN, opts.tasksByQuest, opts.model, opts.slots)
   }
 
   if (an.openWait.open && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused") {
+    if (campName) return campaignWaitingWhy(campName, q.behind, now, opts)
     const age = fmtWaitAge(an.openWait.at, now)
     const lead = age ? `Waits ${age} for` : "Waits for"
     switch (an.openWait.cause) {
@@ -1712,6 +1751,10 @@ function buildWhy(
     }
   }
 
+  if (q.state === "posted" && campName) {
+    return campaignWaitingWhy(campName, q.behind, now, opts)
+  }
+
   if (q.state === "paused") {
     const age = fmtWaitAge(an.stateSince, now)
     return age ? `Paused ${age} ago; resumes when you press Resume.` : "Paused until you press Resume."
@@ -1727,7 +1770,7 @@ function buildWhy(
 
   // Explain long times from real rounds, joins, replans, retries, or lost runs.
   const clauses: string[] = []
-  if (an.judgeBacks > 0) clauses.push(`The Judge found something ${timesWord(an.judgeBacks)}`)
+  if (an.judgeBacks > 0) clauses.push(`The Angel found something ${timesWord(an.judgeBacks)}`)
   if (an.mergeBacks > 0) {
     clauses.push(clauses.length ? `other work went live first ${timesWord(an.mergeBacks)}` : `Other work went live first ${timesWord(an.mergeBacks)}`)
   }
@@ -1743,7 +1786,7 @@ function buildWhy(
   if (an.taskFaults >= 2) return `Checks sent a part back ${timesWord(an.taskFaults)}.`
   if (q.state === "going") {
     const age = fmtWaitAge(q.pushed, now)
-    return age ? `Added ${age} ago; waiting for the live site to update.` : "Waiting for the live site to update."
+    return age ? `Sent ${age} ago; waiting for the live site to update.` : "Waiting for the live site to update."
   }
   return undefined
 }
@@ -1790,16 +1833,16 @@ function buildStateLabel(
     case "judging":
       if (!opts.guest && an.openWait.open) return { state: "Waiting", tone: "wait" }
       if (!opts.guest && q.short) return { state: "Quick check", tone: "run" }
-      return { state: q.round > 1 ? `Judge, round ${q.round}` : "Judging", tone: "run" }
+      return { state: q.round > 1 ? `Angel, round ${q.round}` : "Angel", tone: "run" }
     case "push?":
-      return { state: opts.live ? "Ready for live" : "Ready to ship", tone: "you" }
+      return { state: "Ready for live", tone: "you" }
     case "pushing":
       if (!opts.guest && an.openWait.open) return { state: "Waiting", tone: "wait" }
-      return { state: opts.live ? "Going live" : "Finishing", tone: "run" }
+      return { state: "Going live", tone: "run" }
     case "going":
       return { state: "Going live", tone: "run" }
     case "delivered":
-      return { state: opts.live ? "Live" : "Delivered", tone: "done" }
+      return { state: "Live", tone: "done" }
     case "stopped":
       return { state: "Stopped", tone: "calm" }
     case "stuck":
@@ -1854,8 +1897,8 @@ function buildDoing(
       if (t.state !== "running") continue
       if (t.check && !t.check.ended) {
         const does = isJoinTask(t, q)
-          ? "A checker verifies the joined work"
-          : `A checker verifies: ${fitLabel(t.title, MAX_LINE - 20) || `Part ${t.n}`}`
+          ? "Verifies the joined work"
+          : `Checks: ${fitLabel(t.title, MAX_LINE - 8) || `Part ${t.n}`}`
         out.push({
           key: `check-${t.id}`,
           who: "Checker",
@@ -1869,24 +1912,26 @@ function buildDoing(
         let does: string
         if (t.role === "repair") {
           if (isJoinTask(t, q)) {
-            does = leader
-              ? `${leaderName} joins it with what went live meanwhile`
-              : "A builder joins it with what went live meanwhile"
-            if (leader) who = leaderName
+            if (leader) {
+              who = leaderName
+              does = `${leaderName} joins it with what went live meanwhile`
+            } else {
+              does = "Joins it with what went live meanwhile"
+            }
           } else {
-            const plainFix = t.plain && !hasCodeWords(t.plain) ? fitLabel(t.plain, MAX_LINE - 19) : ""
+            const plainFix = t.plain && !hasCodeWords(t.plain) ? fitLabel(t.plain, MAX_LINE - 9) : ""
             does = plainFix
-              ? `A builder repairs: ${plainFix}`
-              : "A builder repairs what the Judge found"
+              ? `Repairs: ${plainFix}`
+              : "Repairs what the Angel found"
           }
         } else if (t.role === "scout") {
           who = "Scout"
-          does = `A scout checks: ${fitLabel(t.title, MAX_LINE - 16) || `Part ${t.n}`}`
+          does = fitLabel(t.title, MAX_LINE) || `Part ${t.n}`
         } else if (t.role === "tester") {
           who = "Tester"
-          does = `A tester verifies: ${fitLabel(t.title, MAX_LINE - 19) || `Part ${t.n}`}`
+          does = fitLabel(t.title, MAX_LINE) || `Part ${t.n}`
         } else {
-          does = `A builder works on: ${fitLabel(t.title, MAX_LINE - 20) || `Part ${t.n}`}`
+          does = fitLabel(t.title, MAX_LINE) || `Part ${t.n}`
         }
         out.push({
           key: `task-${t.id}`,
@@ -1925,7 +1970,7 @@ function buildDoing(
           key: `prep-judge-${q.id}`,
           who: "Ichor",
           kind: "ichor",
-          does: "Preparing the finished work for the Judge",
+          does: "Preparing the finished work for the Angel",
           since: an.lastEvent?.at ?? q.at,
         })
       }
@@ -1940,16 +1985,16 @@ function buildDoing(
           key: `short-${q.judge.thread || q.id}`,
           who: "Checker",
           kind: "checker",
-          does: "A checker runs a quick check after other work went live",
+          does: "Quick check after other work went live",
           since: q.judge.started,
           ...meta(q.judge),
         })
       } else {
         out.push({
           key: `judge-${q.judge.thread || q.id}`,
-          who: "Judge",
+          who: "Angel",
           kind: "judge",
-          does: q.round > 1 ? `The Judge tries everything, round ${q.round}` : "The Judge tries everything",
+          does: q.round > 1 ? `The Angel tries everything, round ${q.round}` : "The Angel tries everything",
           since: q.judge.started,
           ...meta(q.judge),
         })
@@ -1963,7 +2008,7 @@ function buildDoing(
         kind: joining && leader ? "leader" : "ichor",
         does: joining
           ? `${leader ? leaderName : "Ichor"} joins it with what went live meanwhile`
-          : "Preparing the Judge",
+          : "Preparing the Angel",
         since: an.lastEvent?.at ?? q.at,
       })
     }
@@ -1975,7 +2020,7 @@ function buildDoing(
       key: `ship-${q.id}`,
       who: "Ichor",
       kind: "ichor",
-      does: opts.live ? "Sending the finished work to go live" : "Adding the finished work to the project",
+      does: "Sending the finished work to go live",
       since: an.lastEvent?.at ?? q.at,
     })
     return out
@@ -2015,27 +2060,26 @@ function buildLeft(
   opts: { ask?: boolean; live?: boolean; archived?: boolean; guest?: boolean },
 ): Line[] {
   if (q.state === "delivered" || q.state === "stopped") return []
-  const liveLabel = opts.live ? "Go live" : "Add to the project"
+  const liveLabel = opts.ask ? "You put it live" : "Goes live"
   const eff: QuestState = q.state === "paused" ? (q.before ?? "working") : q.state
 
   if (eff === "posted" || eff === "planning") {
     return [
       { key: "step-plan", text: "Write the plan", state: eff === "planning" ? "now" : "next" },
       { key: "step-build", text: "Build the planned parts", state: "next" },
-      { key: "step-judge", text: "The Judge tries everything", state: "next" },
+      { key: "step-judge", text: "The Angel tries everything", state: "next" },
       { key: "step-live", text: liveLabel, state: "next" },
     ]
   }
 
   if (eff === "push?") {
     return [
-      { key: "step-approve", text: opts.live ? "Approve putting it live" : "Approve adding it", state: "now" },
-      { key: "step-live", text: liveLabel, state: "next" },
+      { key: "step-live", text: "You put it live", state: "now" },
     ]
   }
 
   if (eff === "pushing" || eff === "going") {
-    return [{ key: "step-live", text: liveLabel, state: "now" }]
+    return [{ key: "step-live", text: "Goes live", state: "now" }]
   }
 
   if (eff === "judging") {
@@ -2045,17 +2089,16 @@ function buildLeft(
     } else {
       out.push({
         key: "step-judge",
-        text: q.round > 1 ? `The Judge tries everything (round ${q.round})` : "The Judge tries everything",
+        text: q.round > 1 ? `The Angel tries everything, round ${q.round}` : "The Angel tries everything",
         state: "now",
       })
     }
-    if (opts.ask) out.push({ key: "step-approve", text: opts.live ? "Approve putting it live" : "Approve adding it", state: "next" })
     out.push({ key: "step-live", text: liveLabel, state: "next" })
     return out.slice(0, 5)
   }
 
   const tail: Line[] = [
-    { key: "step-judge", text: "The Judge tries everything", state: "next" },
+    { key: "step-judge", text: "The Angel tries everything", state: "next" },
     { key: "step-live", text: liveLabel, state: "next" },
   ]
   const head: Line[] = []
@@ -2082,10 +2125,10 @@ function buildLeft(
     for (let i = 0; i < openMustFindings.length; i++) {
       const f = openMustFindings[i]!
       if (f.plain?.trim()) {
-        const text = fitLabel(f.plain, MAX_LINE) || "Repair what the Judge found"
+        const text = fitLabel(f.plain, MAX_LINE) || "Repair what the Angel found"
         workItems.push({ key: `finding-${f.n}`, text, state: "repair", proof: f.text })
       } else if (!hasCodeWords(f.text)) {
-        const text = fitLabel(f.text.replace(/^Asked for and not there:\s*/i, "Missing: "), MAX_LINE) || "Repair what the Judge found"
+        const text = fitLabel(f.text.replace(/^Asked for and not there:\s*/i, "Missing: "), MAX_LINE) || "Repair what the Angel found"
         workItems.push({ key: `finding-${f.n}`, text, state: "repair", proof: f.text })
       } else {
         codeFindings.push(f)
@@ -2095,7 +2138,7 @@ function buildLeft(
       const count = codeFindings.length
       workItems.push({
         key: `findings-code-${codeFindings[0]!.n}`,
-        text: count === 1 ? "Repair what the Judge found" : `Repair what the Judge found (${count} things)`,
+        text: count === 1 ? "Repair what the Angel found" : `Repair what the Angel found (${count} things)`,
         state: "repair",
         proof: codeFindings.map(f => f.text).join("\n"),
       })
@@ -2164,8 +2207,8 @@ function buildDone(q: Quest, qTasks: readonly Task[], an: QuestAnalysis): Line[]
       out.push({
         key: repairBatch.key,
         text: repairBatch.count === 1
-          ? "Repaired what the Judge found."
-          : `Repaired what the Judge found (${repairBatch.count} times).`,
+          ? "Repaired what the Angel found."
+          : `Repaired what the Angel found (${repairBatch.count} times).`,
         state: "done",
         ...(repairBatch.ms > 0 && { ms: repairBatch.ms }),
         ...(repairBatch.proofs.length > 0 && { proof: repairBatch.proofs.join("\n") }),
@@ -2279,12 +2322,11 @@ function buildYou(
   }
 
   if (q.state === "push?") {
-    const live = !!opts.live
     return {
-      text: live ? "The Judge passed it. Check the proof and put it live." : "The Judge passed it. Check the proof and ship it.",
+      text: "The Angel passed it. Check the proof and put it live.",
       moves: [
-        { id: "push", say: live ? "Go live" : "Ship it", tip: live ? "Add the finished work and put it live." : "Add the finished work to the project.", main: true },
-        { id: "stop", say: "Stop", tip: "Stop without shipping the finished work.", asksFirst: true },
+        { id: "push", say: "Go live", tip: "Put the finished work live.", main: true },
+        { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },
       ],
     }
   }
@@ -2353,7 +2395,7 @@ function buildQuestStats(
     key: "round",
     name: "Round",
     value: `${Math.min(ROUNDS_MAX, round)}/${ROUNDS_MAX}`,
-    tip: `Judge round ${round} of ${ROUNDS_MAX} allowed.`,
+    tip: `Angel round ${round} of ${ROUNDS_MAX} allowed.`,
     ...(round >= 4 && { tone: round >= ROUNDS_MAX ? "bad" : "wait" }),
   })
 
@@ -2484,7 +2526,7 @@ function buildQuestStats(
   if (an.stepMs.plan !== undefined) { const v = fmtMin(an.stepMs.plan); shortVal += `P${v}`; tipParts += `Plan ${v}` }
   if (an.stepMs.build !== undefined) { const v = fmtMin(an.stepMs.build); shortVal += (shortVal ? " " : "") + `B${v}`; tipParts += (tipParts ? ", " : "") + `Build ${v}` }
   if (an.stepMs.check !== undefined) { const v = fmtMin(an.stepMs.check); shortVal += (shortVal ? " " : "") + `C${v}`; tipParts += (tipParts ? ", " : "") + `Check ${v}` }
-  if (an.stepMs.judge !== undefined) { const v = fmtMin(an.stepMs.judge); shortVal += (shortVal ? " " : "") + `J${v}`; tipParts += (tipParts ? ", " : "") + `Judge ${v}` }
+  if (an.stepMs.judge !== undefined) { const v = fmtMin(an.stepMs.judge); shortVal += (shortVal ? " " : "") + `A${v}`; tipParts += (tipParts ? ", " : "") + `Angel ${v}` }
   if (an.stepMs.live !== undefined) { const v = fmtMin(an.stepMs.live); shortVal += (shortVal ? " " : "") + `L${v}`; tipParts += (tipParts ? ", " : "") + `Live ${v}` }
   if (shortVal) {
     stats.push({
@@ -3111,11 +3153,11 @@ export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance
       if (open && !q.judge.ended) {
         running.push({
           key: `judge-${q.id}`,
-          who: q.short ? "Checker" : "Judge",
+          who: q.short ? "Checker" : "Angel",
           kind: q.short ? "checker" : "judge",
           does: q.short
             ? `Quick check on Quest ${q.n}`
-            : q.round > 1 ? `The Judge tries Quest ${q.n}, round ${q.round}` : `The Judge tries Quest ${q.n}`,
+            : q.round > 1 ? `The Angel tries Quest ${q.n}, round ${q.round}` : `The Angel tries Quest ${q.n}`,
           since: q.judge.started,
           ...(shortModel(q.judge.model) && { model: shortModel(q.judge.model) }),
           server: server.id,
@@ -3125,7 +3167,7 @@ export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance
           at: q.judge.ended,
           line: {
             key: `did-judge-${q.id}`,
-            text: `Judged Q${q.n}: ${fitLabel(q.title, MAX_LINE - 14) || `Quest ${q.n}`}.`,
+            text: `Angel checked Q${q.n}: ${fitLabel(q.title, MAX_LINE - 19) || `Quest ${q.n}`}.`,
             state: "done",
             ms: Math.max(0, q.judge.ended - q.judge.started),
           },
@@ -3144,7 +3186,7 @@ export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance
           key: `check-${t.id}`,
           who: "Checker",
           kind: "checker",
-          does: `A checker verifies: ${fitLabel(t.title, MAX_LINE - 20) || `Part ${t.n}`}`,
+          does: `Checks: ${fitLabel(t.title, MAX_LINE - 8) || `Part ${t.n}`}`,
           since: t.check.started,
           ...(shortModel(t.check.model) && { model: shortModel(t.check.model) }),
           server: server.id,
@@ -3167,7 +3209,7 @@ export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance
           key: `task-${t.id}`,
           who: t.role === "scout" ? "Scout" : t.role === "tester" ? "Tester" : "Builder",
           kind: "builder",
-          does: `A builder works on: ${fitLabel(t.title, MAX_LINE - 20) || `Part ${t.n}`}`,
+          does: fitLabel(t.title, MAX_LINE) || `Part ${t.n}`,
           since: t.run.started,
           ...(shortModel(t.run.model) && { model: shortModel(t.run.model) }),
           server: server.id,
@@ -3289,7 +3331,8 @@ export function formatQuestGlance(g: QuestGlance): string {
   if (g.now.length) {
     for (const d of g.now) {
       const extra = [d.model, d.server].filter(Boolean).join(" @ ")
-      lines.push(`  Now: ${d.does}${extra ? ` (${extra})` : ""}`)
+      const label = d.does.startsWith(d.who) || d.does.startsWith(`The ${d.who}`) ? d.does : `${d.who}: ${d.does}`
+      lines.push(`  Now: ${label}${extra ? ` (${extra})` : ""}`)
     }
   }
   if (g.why) lines.push(`  Why: ${g.why}`)
