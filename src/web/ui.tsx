@@ -21,18 +21,62 @@ const paths = {
 export const Icon = ({ name, size = 18 }: { name: keyof typeof paths; size?: number }) =>
   <svg className="icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"><path d={paths[name]} /></svg>
 
-export const words: Record<Quest["state"], string> = { posted: "Open for all", planning: "Party forms", asking: "Waits for your Go", working: "Under way", judging: "Trial by the Judge", pushing: "Going to main", "push?": "Ready, waits for your push", going: "Going live", delivered: "Delivered", stopped: "Stopped", stuck: "Stuck", paused: "Paused" }
+export const words: Record<Quest["state"], string> = {
+  posted: "Open notice",
+  planning: "Planning",
+  asking: "Waits for your Go",
+  working: "At work",
+  judging: "Trial by the Judge",
+  pushing: "Pushing",
+  "push?": "Ready to push",
+  going: "Going live",
+  delivered: "Delivered",
+  stopped: "Stopped",
+  stuck: "Stuck",
+  paused: "Paused",
+}
 export const needs = (q: Quest) => q.state === "asking" || q.state === "push?" || q.state === "stuck" || (!!q.wants && q.state !== "delivered" && q.state !== "stopped")
 export const busy = (q: Quest) => q.state === "planning" || q.state === "working" || q.state === "judging" || q.state === "pushing" || q.state === "going"
 export const over = (q: Quest) => q.state === "delivered" || q.state === "stopped"
 
-/** A state has a shape as well as a color. A guest waits for the owner, not for themself. */
-export function State({ q, guest }: { q: Quest; guest?: boolean }) {
+export function stateWord(q: Quest, guest?: boolean) {
   const extra = stateExtra(q, guest)
-  const word = extra.word ?? (guest && q.state === "asking" ? "Waits for the owner’s Go" : guest && q.state === "push?" ? "Ready, waits for the owner" : words[q.state])
-  const shape = q.state === "delivered" ? "M2 6.5l3 3 5-6" : q.state === "paused" ? "M3.5 2v8M8.5 2v8" : q.state === "stopped" ? "M2.5 2.5h7v7h-7z"
-    : q.state === "stuck" ? "M2.5 2.5l7 7M9.5 2.5l-7 7" : needs(q) ? "M6 1v7M6 9.8v1.4" : "M6 1l5 5-5 5-5-5z"
-  return <span className="state" data-state={q.state} data-look={extra.look}><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d={shape} /></svg>{word}</span>
+  if (extra.word) return extra.word
+  if (guest) {
+    if (q.state === "asking") return "Waits for the owner’s Go"
+    if (q.state === "push?") return "Ready, waits for the owner"
+    if (q.state === "stuck") return "Stuck, waits for the owner"
+  }
+  return words[q.state]
+}
+
+const stateShapes: Record<Quest["state"], string> = {
+  posted: "M3 2.5h10l-2.5 4.5L13 11.5H3V2.5z M3 11.5V14",
+  planning: "M8 1.5L14.5 8 8 14.5 1.5 8z M8 4.8v6.4 M4.8 8h6.4",
+  asking: "M8 1.5L14.5 8 8 14.5 1.5 8z M8 4.6v4.1 M8 10.6v1.1",
+  working: "M3 3.5L7.5 8 3 12.5 M8.5 3.5L13 8l-4.5 4.5",
+  judging: "M8 2v12 M2.5 5h11 M5 14h6 M2.5 5L1.3 8.8h2.4z M13.5 5l-1.2 3.8h2.4z",
+  "push?": "M3 2.5h10 M8 13.5V5.5 M4.5 9L8 5.5 11.5 9",
+  pushing: "M3.5 12L8 7.5 12.5 12 M3.5 7.5L8 3 12.5 7.5",
+  going: "M8 5L11 8 8 11 5 8z M3.5 4L1.5 8l2 4 M12.5 4l2 4-2 4",
+  delivered: "M8 1.5L14.5 8 8 14.5 1.5 8z M5 8.2l2.1 2.1L11.2 6",
+  stuck: "M8 1.5L14 4.8v6.4L8 14.5 2 11.2V4.8z M5.5 5.5l5 5 M10.5 5.5l-5 5",
+  paused: "M5 3v10 M11 3v10",
+  stopped: "M3.5 3.5h9v9h-9z",
+}
+
+export const StateIcon = ({ state, size = 16 }: { state: Quest["state"]; size?: number }) =>
+  <svg className="state-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden="true"><path d={stateShapes[state]} /></svg>
+
+/** A state has a shape as well as a color. A guest waits for the owner, not for themself. */
+export function State({ q, guest, large }: { q: Quest; guest?: boolean; large?: boolean }) {
+  const extra = stateExtra(q, guest)
+  const word = stateWord(q, guest)
+  return <span className="state" data-state={q.state} data-look={extra.look} data-large={large || undefined} data-live={(busy(q) && extra.look !== "wait" && extra.look !== "ask") || undefined}>
+    <StateIcon state={q.state} size={large ? 18 : 14} />
+    <span className="state-word">{word}</span>
+    {!guest && q.state === "judging" && q.round > 0 && <span className="state-round">Round {q.round}</span>}
+  </span>
 }
 
 export const span = (ms: number) => ms < 60e3 ? `${Math.max(0, Math.round(ms / 1e3))} s` : ms < 3600e3 ? `${Math.round(ms / 60e3)} min` : ms < 86400e3 ? `${(ms / 3600e3).toFixed(1)} h` : `${Math.round(ms / 86400e3)} days`
