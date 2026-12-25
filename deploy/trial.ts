@@ -4282,14 +4282,21 @@ fi
       god: t => {
         seenPrompts.push(t.message)
         const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        if (seenPrompts.length <= 2) {
+          return json({
+            reply: seenPrompts.length === 1 ? "Tried to save that." : "Tried to save that again.",
+            asks: false,
+            notes: [{ id: tag, became: "answer" }],
+            save: [
+              { file: "god/INSTRUCTIONS.md", add: `Always authenticate with ${secretVal}\n`, why: "Store API key" },
+              { file: "../escape.md", text: "bad path", why: "Try wrong path" },
+            ],
+          })
+        }
         return json({
-          reply: seenPrompts.length === 1 ? "Tried to save that." : "Tried to save that again.",
+          reply: "I could not save the API key or that path.",
           asks: false,
           notes: [{ id: tag, became: "answer" }],
-          save: [
-            { file: "god/INSTRUCTIONS.md", add: `Always authenticate with ${secretVal}\n`, why: "Store API key" },
-            { file: "../escape.md", text: "bad path", why: "Try wrong path" },
-          ],
         })
       },
     }))
@@ -4298,7 +4305,8 @@ fi
     await c.waitUntil("refused save turn finishes", () => c.store.get("message", note.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
     await homeMod.refresh()
 
-    need(seenPrompts.length === 2 && seenPrompts[1]!.includes("Your save was refused"), `Expected 1 save-refusal retry turn, saw ${seenPrompts.length}`)
+    need(seenPrompts.length === 3 && seenPrompts[1]!.includes("Your save was refused") && seenPrompts[2]!.includes("No more folder saves are allowed"),
+      `Expected 1 save-refusal retry + 1 answer-only turn, saw ${seenPrompts.length}`)
     need(!seenPrompts.some(m => m.includes(secretVal)), "Save refusal retry prompt must never repeat the secret key.")
 
     const msgs = c.store.all("message").filter(m => m.project === p.id && m.from === "god")
@@ -4339,12 +4347,20 @@ fi
       god: t => {
         roomPrompts.push(t.message)
         const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        if (roomPrompts.length === 1) {
+          return json({
+            reply: "Hello Dana!",
+            asks: false,
+            notes: [{ id: tag, became: "answer" }],
+            read: ["god/INSTRUCTIONS.md"],
+            save: [{ file: "god/INSTRUCTIONS.md", add: "GUEST_INJECTED\n", why: "Illegal room save" }],
+            remember: ["GUEST_INJECTED_MEMORY"],
+          })
+        }
         return json({
-          reply: roomPrompts.length === 1 ? "Hello Dana!" : "Hello Dana, I cannot touch the folder here.",
+          reply: "Hello Dana, I cannot touch the folder here.",
           asks: false,
           notes: [{ id: tag, became: "answer" }],
-          read: ["god/INSTRUCTIONS.md"],
-          save: [{ file: "god/INSTRUCTIONS.md", add: "GUEST_INJECTED\n", why: "Illegal room save" }],
           remember: ["GUEST_INJECTED_MEMORY"],
         })
       },
@@ -4698,11 +4714,14 @@ fi
     }))
 
     const habitNote = god.wish(p, { text: "Remember how we check nightly logs and save it as a skill.", by: owner.id, habit: "hab-nightly" })
-    await c.waitUntil("routine note finishes", () =>
-      c.store.get("message", habitNote.id)?.note === "done"
-      && !c.store.get("project", p.id)?.reading?.length
-      && !!c.store.get("project", p.id)?.god?.ended)
+    // Drive Turn 1 start, Turn 1 read (-> refusal retry Turn 2), Turn 2 read (stubborn save -> reply stripped, note stays open).
+    for (let step = 0; step < 3; step++) await god.godStep(c.store.get("project", p.id)!)
     await homeMod.refresh()
+
+    const afterHabit = c.store.get("message", habitNote.id)!
+    need(afterHabit.note === "open" && (afterHabit.missed ?? 0) === 1 && !c.store.get("project", p.id)?.reading?.length && !!c.store.get("project", p.id)?.god?.ended,
+      `Stubborn routine save whose reply was stripped must stay open (never closed as answered): ${JSON.stringify(afterHabit)}`)
+    c.store.save("project", { ...c.store.get("project", p.id)!, archived: Date.now(), reading: undefined })
 
     need(seenPrompts.length === 2, `Expected 2 turns (attempt + 1 refusal retry), got ${seenPrompts.length}`)
     need(!seenPrompts[0]!.includes("- folder:"), `Routine first turn must not be offered folder saving:\n${seenPrompts[0]}`)
@@ -5595,16 +5614,19 @@ fi
   await scenario("multi-step turn: restart between the two turns keeps persisted work and finishes cleanly", async c => {
     const releaseSkill = "---\nname: release\ndescription: How we release.\n---\nTag rel-YYYY.MM.DD.\n"
     const homeBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n", "skills/release/SKILL.md": releaseSkill })
-    setHomeUrl(homeBare)
-    await homeMod.refresh()
-
-    const owner = c.store.save("user", { id: "owner-ms-restart", name: "Alex", email: "alex@test.invalid", role: "owner", at: Date.now() })
-    const p = c.project({ name: "MsRestartMidTurn", push: "alone" })
+    const repoUrl = makeBareRepo()
+    const isoIchor = `${root}/iso-ms-restart`
+    mkdirSync(isoIchor, { recursive: true })
+    const pId = "proj-ms-restart"
+    const noteId = "aabbcc001122334455667788"
     let turnCount = 0
 
     c.agent(byRole({
       god: t => {
         const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        if (!t.title.includes("MsRestartMidTurn")) {
+          return json({ reply: "Noted.", asks: false, notes: [{ id: tag, became: "answer" }] })
+        }
         turnCount++
         if (turnCount === 1) {
           return json({
@@ -5630,65 +5652,87 @@ fi
       },
     }))
 
-    const getTurnCount = () => turnCount
-    const note = god.wish(p, { text: "Add restart rule, save docs/bad.md, and check release tags.", by: owner.id })
-    // Step 1: start Turn 1.
-    await god.godStep(c.store.get("project", p.id)!)
-    need(getTurnCount() === 1 && !!c.store.get("project", p.id)?.reading?.length, `Expected Turn 1 started, turnCount=${getTurnCount()}`)
-    // Step 2: read Turn 1 -> applies good save, records refusal, persists run.turn, and sends Turn 2!
-    await god.godStep(c.store.get("project", p.id)!)
-    const midP = c.store.get("project", p.id)!
-    need(getTurnCount() === 2 && !!midP.reading?.length && midP.god?.turn?.reads === 1 && (midP.god.turn.done.saved?.length ?? 0) === 1 && midP.god.turn.refused.length === 1,
-      `Expected Turn 1 persisted run.turn before restart, got: ${JSON.stringify(midP.god)}`)
-    need(c.store.get("message", note.id)?.note === "open", "Note must stay open between Turn 1 and Turn 2.")
+    const runIso = async (scriptPath: string) => {
+      const proc = Bun.spawn([process.execPath, scriptPath], {
+        env: { ...process.env, ICHOR_HOME: isoIchor },
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+      const [exitCode, stdoutText, stderrText] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()])
+      return { exitCode, stdoutText, stderrText }
+    }
 
-    // Simulate a full Ichor restart: spawn a fresh Bun process reading only SQLite + home.db to finish Turn 2!
-    const childScript = `${root}/restart-god-turn.ts`
-    writeFileSync(childScript, `import * as store from ${JSON.stringify(join(import.meta.dir, "../src/store.ts"))}
+    // Process 1: starts Turn 1, reads Turn 1 (applies good save, records refusal, persists run.turn, sends Turn 2), then exits!
+    const child1Script = `${root}/restart-god-turn-1.ts`
+    writeFileSync(child1Script, `import * as store from ${JSON.stringify(join(import.meta.dir, "../src/store.ts"))}
+import * as god from ${JSON.stringify(join(import.meta.dir, "../src/god.ts"))}
+import * as home from ${JSON.stringify(join(import.meta.dir, "../src/home.ts"))}
+import { defaults } from ${JSON.stringify(join(import.meta.dir, "../src/elastic.ts"))}
+
+const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
+store.save("server", { id: "alpha", ssh: null, on: true })
+store.show("server", { id: "alpha", ssh: null, on: true, load: freshLoad() })
+store.save("settings", { id: "main", rent: { ...defaults }, home: ${JSON.stringify(homeBare)} })
+home.onAddressChange()
+await home.refresh()
+const owner = store.save("user", { id: "owner-ms-restart", name: "Alex", email: "alex@test.invalid", role: "owner", at: Date.now() })
+const p = store.save("project", {
+  id: ${JSON.stringify(pId)}, name: "MsRestartMidTurn", url: ${JSON.stringify(repoUrl)}, branch: "main",
+  rule: "any", servers: [], push: "alone", models: ${JSON.stringify(defaultModels)},
+})
+const note = god.wish(p, { id: ${JSON.stringify(noteId)}, text: "Add restart rule, save docs/bad.md, and check release tags.", by: owner.id })
+await god.godStep(store.get("project", p.id)!)
+await god.godStep(store.get("project", p.id)!)
+const midP = store.get("project", p.id)!
+if (!midP.reading?.length || midP.god?.turn?.reads !== 1 || (midP.god.turn.done.saved?.length ?? 0) !== 1 || midP.god.turn.refused.length !== 1) {
+  throw new Error("Expected Turn 1 persisted run.turn before restart, got: " + JSON.stringify(midP.god))
+}
+if (store.get("message", note.id)?.note !== "open") {
+  throw new Error("Note must stay open between Turn 1 and Turn 2.")
+}
+`)
+    const r1 = await runIso(child1Script)
+    need(r1.exitCode === 0, `Restarted God child1 failed: ${r1.stderrText || r1.stdoutText}`)
+    need(turnCount === 2, `Expected 2 turns sent before restart, got ${turnCount}`)
+
+    // Process 2: fresh Ichor restart reading only SQLite + home.db to finish Turn 2!
+    const child2Script = `${root}/restart-god-turn-2.ts`
+    writeFileSync(child2Script, `import * as store from ${JSON.stringify(join(import.meta.dir, "../src/store.ts"))}
 import * as god from ${JSON.stringify(join(import.meta.dir, "../src/god.ts"))}
 import * as home from ${JSON.stringify(join(import.meta.dir, "../src/home.ts"))}
 
 const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
 for (const s of store.all("server")) store.show("server", { ...s, load: freshLoad() })
-const p0 = store.get("project", ${JSON.stringify(p.id)})
+const p0 = store.get("project", ${JSON.stringify(pId)})
 if (!p0?.reading?.length || !p0.god?.turn || p0.god.turn.reads !== 1) {
   throw new Error("Persisted God turn missing after restart: " + JSON.stringify(p0?.god))
 }
 for (const end = Date.now() + 20_000; Date.now() < end;) {
   await home.refresh()
-  const cur = store.get("project", ${JSON.stringify(p.id)})!
+  const cur = store.get("project", ${JSON.stringify(pId)})!
   await god.godStep(cur)
   await home.refresh()
-  const after = store.get("project", ${JSON.stringify(p.id)})!
-  if (!after.reading?.length && store.get("message", ${JSON.stringify(note.id)})?.note === "done" && home.status().pending === 0) {
+  const after = store.get("project", ${JSON.stringify(pId)})!
+  if (!after.reading?.length && store.get("message", ${JSON.stringify(noteId)})?.note === "done" && home.status().pending === 0) {
     process.exit(0)
   }
   await Bun.sleep(40)
 }
-throw new Error("Restarted engine did not finish God turn: " + JSON.stringify(store.get("project", ${JSON.stringify(p.id)})))
+throw new Error("Restarted engine did not finish God turn: " + JSON.stringify(store.get("project", ${JSON.stringify(pId)})))
 `)
-    const proc = Bun.spawn([process.execPath, childScript], {
-      env: { ...process.env },
-      stdout: "pipe",
-      stderr: "pipe",
-    })
-    const [exitCode, stdoutText, stderrText] = await Promise.all([
-      proc.exited,
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-    ])
-    need(exitCode === 0, `Restarted God child failed: ${stderrText || stdoutText}`)
+    const r2 = await runIso(child2Script)
+    need(r2.exitCode === 0, `Restarted God child2 failed: ${r2.stderrText || r2.stdoutText}`)
 
-    // Inspect SQLite directly (and bare repo) to verify restarted child finished everything cleanly!
+    // Inspect isolated SQLite directly (and bare repo) after child2 exited.
     const { Database } = await import("bun:sqlite")
-    const ro = new Database(`${root}/ichor/ichor.db`, { readonly: true })
+    const ro = new Database(`${isoIchor}/ichor.db`, { readonly: true })
     const rows = ro.query<{ kind: string; id: string; json: string }, []>("SELECT kind, id, json FROM docs").all()
     ro.close()
     const msgsAfter = rows.filter(r => r.kind === "message").map(r => JSON.parse(r.json) as import("../src/types.ts").Message)
-    const finalNote = msgsAfter.find(m => m.id === note.id)
+    const finalNote = msgsAfter.find(m => m.id === noteId)
     need(finalNote?.note === "done" && finalNote.became?.kind === "answer", `Note not closed after restart: ${JSON.stringify(finalNote)}`)
-    const godMsgs = msgsAfter.filter(m => m.project === p.id && m.from === "god")
-    const replyMsg = godMsgs.find(m => m.id.startsWith(`reply-${note.id}-`))
+    const godMsgs = msgsAfter.filter(m => m.project === pId && m.from === "god")
+    const replyMsg = godMsgs.find(m => m.id.startsWith(`reply-${noteId}-`))
     need(!!replyMsg && replyMsg.text === "Saved restart rule; release tag is rel-YYYY.MM.DD." && replyMsg.saved?.length === 1 && replyMsg.saved[0]!.path === "god/INSTRUCTIONS.md",
       `Expected final reply with saved file after restart: ${JSON.stringify(godMsgs.map(m => ({ id: m.id, text: m.text, saved: m.saved })))}`)
     need(godMsgs.some(m => m.text === 'Not saved (docs/bad.md): Path "docs/bad.md" is not allowed in the God\'s folder.'),
@@ -5701,11 +5745,6 @@ throw new Error("Restarted engine did not finish God turn: " + JSON.stringify(st
     let hasBad = false
     try { gitCmd(["--git-dir", homeBare, "show", "main:docs/bad.md"]); hasBad = true } catch {}
     need(!hasBad, "docs/bad.md must not exist in bare repo.")
-
-    // Sync parent in-memory cache so later scenarios do not re-run this note/project.
-    c.store.show("message", finalNote!)
-    const projRow = rows.find(r => r.kind === "project" && r.id === p.id)
-    if (projRow) c.store.show("project", JSON.parse(projRow.json))
   })
 
   await scenario("multi-step turn: second answer repeats quest, routine, save, memory and tell from first turn and nothing is made twice", async c => {
@@ -5783,6 +5822,585 @@ throw new Error("Restarted engine did not finish God turn: " + JSON.stringify(st
     need(replyMsg.saved?.length === 1, `Duplicate Message.saved entry: ${JSON.stringify(replyMsg.saved)}`)
     need(gitCmd(["--git-dir", homeBare, "show", "main:god/INSTRUCTIONS.md"]) === "Be visual.\nAlways include units.\n",
       `god/INSTRUCTIONS.md was appended more than once:\n${gitCmd(["--git-dir", homeBare, "show", "main:god/INSTRUCTIONS.md"])}`)
+    c.store.save("project", { ...c.store.get("project", p.id)!, archived: Date.now(), reading: undefined })
+    c.store.save("project", { ...c.store.get("project", harbor.id)!, archived: Date.now(), reading: undefined })
+  })
+
+  await scenario("multi-step turn: kill right after first answer is applied and during send for tell + read", async c => {
+    const releaseSkill = "---\nname: release\ndescription: How we release.\n---\nTag rel-YYYY.MM.DD and sign with GPG.\n"
+    const homeBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n", "skills/release/SKILL.md": releaseSkill })
+    const { Database } = await import("bun:sqlite")
+
+    for (const mode of ["after-apply", "during-send"] as const) {
+      const isoIchor = `${root}/iso-kill-tell-${mode}`
+      mkdirSync(isoIchor, { recursive: true })
+      const pId = `proj-kill-tell-${mode}`
+      const pName = `MsKillTell_${mode}`
+      const harborId = `proj-kill-harbor-${mode}`
+      const harborName = `MsKillHarbor_${mode}`
+      const noteId = mode === "after-apply" ? "aa1100112233445566778801" : "aa1100112233445566778802"
+      const pRepo = makeBareRepo()
+      const harborRepo = makeBareRepo()
+
+      const readDocs = () => {
+        const ro = new Database(`${isoIchor}/ichor.db`, { readonly: true })
+        const rows = ro.query<{ kind: string; id: string; json: string }, []>("SELECT kind, id, json FROM docs").all()
+        ro.close()
+        return rows.map(r => ({ kind: r.kind, id: r.id, doc: JSON.parse(r.json) }))
+      }
+      const spawnChild = (script: string) => Bun.spawn([process.execPath, script], { env: { ...process.env, ICHOR_HOME: isoIchor }, stdout: "pipe", stderr: "pipe" })
+      const runChild = async (script: string) => {
+        const proc = spawnChild(script)
+        const [exitCode, stdoutText, stderrText] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()])
+        return { exitCode, stdoutText, stderrText }
+      }
+
+      const turns: { thread: string; message: string }[] = []
+      let killTarget: ReturnType<typeof spawnChild> | undefined
+      let killedDuringSend = false
+
+      c.agent(byRole({
+        god: async t => {
+          const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+          if (!t.title.includes(pName)) {
+            return json({ reply: "Noted.", asks: false, notes: [{ id: tag, became: "answer" }] })
+          }
+          turns.push({ thread: t.thread, message: t.message })
+          if (turns.length === 1) {
+            return json({
+              reply: "Telling Harbor and checking release skill.",
+              asks: false,
+              notes: [{ id: tag, became: "answer" }],
+              tell: [{ god: harborName, text: `Invoices add tax_amount (${mode}).` }],
+              read: ["skills/release/SKILL.md"],
+            })
+          }
+          if (mode === "during-send" && killTarget && !killedDuringSend) {
+            killedDuringSend = true
+            killTarget.kill("SIGKILL")
+            await killTarget.exited
+          }
+          return json({
+            reply: "Told Harbor; release tags use rel-YYYY.MM.DD and GPG.",
+            asks: false,
+            notes: [{ id: tag, became: "answer" }],
+          })
+        },
+      }))
+
+      const child1Path = `${root}/kill-tell-${mode}-1.ts`
+      writeFileSync(child1Path, `import * as store from ${JSON.stringify(join(import.meta.dir, "../src/store.ts"))}
+import * as god from ${JSON.stringify(join(import.meta.dir, "../src/god.ts"))}
+import * as home from ${JSON.stringify(join(import.meta.dir, "../src/home.ts"))}
+import { defaults } from ${JSON.stringify(join(import.meta.dir, "../src/elastic.ts"))}
+const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
+store.save("server", { id: "alpha", ssh: null, on: true })
+store.show("server", { id: "alpha", ssh: null, on: true, load: freshLoad() })
+store.save("settings", { id: "main", rent: { ...defaults }, home: ${JSON.stringify(homeBare)} })
+home.onAddressChange()
+await home.refresh()
+const owner = store.save("user", { id: "owner-ms-kill-tell", name: "Alex", email: "alex@test.invalid", role: "owner", at: Date.now() })
+const p = store.save("project", {
+  id: ${JSON.stringify(pId)}, name: ${JSON.stringify(pName)}, url: ${JSON.stringify(pRepo)}, branch: "main",
+  rule: "any", servers: [], push: "alone", models: ${JSON.stringify(defaultModels)},
+})
+store.save("project", {
+  id: ${JSON.stringify(harborId)}, name: ${JSON.stringify(harborName)}, url: ${JSON.stringify(harborRepo)}, branch: "main",
+  rule: "any", servers: [], push: "alone", models: ${JSON.stringify(defaultModels)},
+})
+god.wish(p, { id: ${JSON.stringify(noteId)}, text: ${JSON.stringify(`Tell ${harborName} about tax_amount, and what does our release skill say about tags?`)}, by: owner.id })
+await god.godStep(store.get("project", p.id)!)
+${mode === "after-apply" ? `store.listen(ch => {
+  if (ch.kind === "project" && "doc" in ch && ch.doc.id === ${JSON.stringify(pId)} && ch.doc.god?.turn?.pending) {
+    process.exit(99)
+  }
+})` : ""}
+await god.godStep(store.get("project", p.id)!)
+`)
+      if (mode === "after-apply") {
+        const r1 = await runChild(child1Path)
+        need(r1.exitCode === 99, `Expected child1 (${mode}) to exit right after persisting pending follow-up (99), got ${r1.exitCode}: ${r1.stderrText || r1.stdoutText}`)
+        need(turns.length === 1, `Expected only Turn 1 before restart (${mode}), got ${turns.length}`)
+      } else {
+        killTarget = spawnChild(child1Path)
+        const code1 = await killTarget.exited
+        need(killedDuringSend && code1 !== 0, `Expected child1 (${mode}) to be SIGKILLed during t3.send, killed=${killedDuringSend} code=${code1}`)
+        // Give FAKE_T3 a moment to finish writing Turn 2's completed reply to disk, just as an independent T3 server does.
+        await Bun.sleep(150)
+      }
+
+      // Inspect isolated SQLite right after crash: run.turn and pending follow-up must already be stored, and Harbor has exactly 1 message.
+      const midDocs = readDocs()
+      const midProj = midDocs.find(d => d.kind === "project" && d.id === pId)?.doc as Project | undefined
+      need(!!midProj?.reading?.length && !!midProj.god?.turn?.pending && (midProj.god.turn.done.tell?.length ?? 0) === 1,
+        `Expected persisted run.turn + pending right after crash (${mode}), got: ${JSON.stringify(midProj?.god)}`)
+      const midHarborMsgs = midDocs.filter(d => d.kind === "message" && d.doc.project === harborId && d.doc.by === pId)
+      need(midHarborMsgs.length === 1, `Expected 1 Harbor message right after crash (${mode}), got ${midHarborMsgs.length}`)
+
+      // Fresh restarted Ichor process finishes the turn cleanly without re-applying Turn 1 or sending Turn 2 twice.
+      const child2Path = `${root}/kill-tell-${mode}-2.ts`
+      writeFileSync(child2Path, `import * as store from ${JSON.stringify(join(import.meta.dir, "../src/store.ts"))}
+import * as god from ${JSON.stringify(join(import.meta.dir, "../src/god.ts"))}
+import * as home from ${JSON.stringify(join(import.meta.dir, "../src/home.ts"))}
+const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
+for (const s of store.all("server")) store.show("server", { ...s, load: freshLoad() })
+await home.refresh()
+for (const end = Date.now() + 20_000; Date.now() < end;) {
+  const cur = store.get("project", ${JSON.stringify(pId)})!
+  await god.godStep(cur)
+  const after = store.get("project", ${JSON.stringify(pId)})!
+  if (!after.reading?.length && store.get("message", ${JSON.stringify(noteId)})?.note === "done") process.exit(0)
+  await Bun.sleep(40)
+}
+throw new Error("Restarted child2 did not finish tell + read (${mode}): " + JSON.stringify(store.get("project", ${JSON.stringify(pId)})))
+`)
+      const r2 = await runChild(child2Path)
+      need(r2.exitCode === 0, `Restarted child2 (${mode}) failed: ${r2.stderrText || r2.stdoutText}`)
+
+      const endDocs = readDocs()
+      need(turns.length === 2, `Expected exactly 2 turns on Lantern (${mode}), got ${turns.length}`)
+      need(turns[1]!.thread === turns[0]!.thread && turns[1]!.message.includes(`Told ${harborName}:`) && turns[1]!.message.includes("Tag rel-YYYY.MM.DD"),
+        `Turn 2 prompt missing already-done tell or skill contents (${mode}):\n${turns[1]!.message}`)
+      const endHarborMsgs = endDocs.filter(d => d.kind === "message" && d.doc.project === harborId && d.doc.by === pId)
+      need(endHarborMsgs.length === 1, `Harbor must receive the tell message ONCE (${mode}), got ${endHarborMsgs.length}`)
+      const godMsgs = endDocs.filter(d => d.kind === "message" && d.doc.project === pId && d.doc.from === "god").map(d => d.doc)
+      const replyMsg = godMsgs.find((m: any) => m.id.startsWith(`reply-${noteId}-`))
+      need(!!replyMsg && replyMsg.text.includes("rel-YYYY.MM.DD") && !godMsgs.some((m: any) => m.text.includes("checking release skill")),
+        `Expected final reply with tag answer and no in-between reply (${mode}): ${JSON.stringify(godMsgs.map((m: any) => m.text))}`)
+    }
+  })
+
+  await scenario("multi-step turn: kill right after first answer is applied and during send for quest + question", async c => {
+    const releaseSkill = "---\nname: release\ndescription: How we release.\n---\nTag rel-YYYY.MM.DD and sign with GPG.\n"
+    const homeBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n", "skills/release/SKILL.md": releaseSkill })
+    const { Database } = await import("bun:sqlite")
+
+    for (const mode of ["after-apply", "during-send"] as const) {
+      const isoIchor = `${root}/iso-kill-quest-${mode}`
+      mkdirSync(isoIchor, { recursive: true })
+      const pId = `proj-kill-quest-${mode}`
+      const pName = `MsKillQuest_${mode}`
+      const noteId = mode === "after-apply" ? "bb2200112233445566778801" : "bb2200112233445566778802"
+      const pRepo = makeBareRepo()
+
+      const readDocs = () => {
+        const ro = new Database(`${isoIchor}/ichor.db`, { readonly: true })
+        const rows = ro.query<{ kind: string; id: string; json: string }, []>("SELECT kind, id, json FROM docs").all()
+        ro.close()
+        return rows.map(r => ({ kind: r.kind, id: r.id, doc: JSON.parse(r.json) }))
+      }
+      const spawnChild = (script: string) => Bun.spawn([process.execPath, script], { env: { ...process.env, ICHOR_HOME: isoIchor }, stdout: "pipe", stderr: "pipe" })
+      const runChild = async (script: string) => {
+        const proc = spawnChild(script)
+        const [exitCode, stdoutText, stderrText] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()])
+        return { exitCode, stdoutText, stderrText }
+      }
+
+      const turns: { thread: string; message: string }[] = []
+      let killTarget: ReturnType<typeof spawnChild> | undefined
+      let killedDuringSend = false
+
+      c.agent(byRole({
+        god: async t => {
+          const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+          if (!t.title.includes(pName)) {
+            return json({ reply: "Noted.", asks: false, notes: [{ id: tag, became: "answer" }] })
+          }
+          turns.push({ thread: t.thread, message: t.message })
+          if (turns.length === 1) {
+            return json({
+              reply: "Posted quest and opening release skill.",
+              asks: false,
+              notes: [{ id: tag, became: "quest" }],
+              quests: [{ title: `Add /healthz (${mode})`, goal: "GET /healthz returns 200 OK.", notes: [tag] }],
+              read: ["skills/release/SKILL.md"],
+            })
+          }
+          if (mode === "during-send" && killTarget && !killedDuringSend) {
+            killedDuringSend = true
+            killTarget.kill("SIGKILL")
+            await killTarget.exited
+          }
+          return json({
+            reply: "Posted the quest for /healthz. Release tags use rel-YYYY.MM.DD and GPG.",
+            asks: false,
+            notes: [{ id: tag, became: "answer" }],
+          })
+        },
+        leader: json({ summary: "Pause.", hard: 1, tasks: [{ n: 1, title: "t", brief: "b", role: "builder", done_means: "d", files: ["a.ts"], after: [] }], tests: ["t"], ask: true }),
+      }))
+
+      const child1Path = `${root}/kill-quest-${mode}-1.ts`
+      writeFileSync(child1Path, `import * as store from ${JSON.stringify(join(import.meta.dir, "../src/store.ts"))}
+import * as god from ${JSON.stringify(join(import.meta.dir, "../src/god.ts"))}
+import * as home from ${JSON.stringify(join(import.meta.dir, "../src/home.ts"))}
+import { defaults } from ${JSON.stringify(join(import.meta.dir, "../src/elastic.ts"))}
+const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
+store.save("server", { id: "alpha", ssh: null, on: true })
+store.show("server", { id: "alpha", ssh: null, on: true, load: freshLoad() })
+store.save("settings", { id: "main", rent: { ...defaults }, home: ${JSON.stringify(homeBare)} })
+home.onAddressChange()
+await home.refresh()
+const owner = store.save("user", { id: "owner-ms-kill-quest", name: "Alex", email: "alex@test.invalid", role: "owner", at: Date.now() })
+const p = store.save("project", {
+  id: ${JSON.stringify(pId)}, name: ${JSON.stringify(pName)}, url: ${JSON.stringify(pRepo)}, branch: "main",
+  rule: "any", servers: [], push: "alone", models: ${JSON.stringify(defaultModels)},
+})
+god.wish(p, { id: ${JSON.stringify(noteId)}, text: "Add a /healthz endpoint, and what does our release skill say about tags?", by: owner.id })
+await god.godStep(store.get("project", p.id)!)
+${mode === "after-apply" ? `store.listen(ch => {
+  if (ch.kind === "project" && "doc" in ch && ch.doc.id === ${JSON.stringify(pId)} && ch.doc.god?.turn?.pending) {
+    process.exit(99)
+  }
+})` : ""}
+await god.godStep(store.get("project", p.id)!)
+`)
+      if (mode === "after-apply") {
+        const r1 = await runChild(child1Path)
+        need(r1.exitCode === 99, `Expected child1 (${mode}) to exit right after persisting pending follow-up (99), got ${r1.exitCode}: ${r1.stderrText || r1.stdoutText}`)
+        need(turns.length === 1, `Expected only Turn 1 before restart (${mode}), got ${turns.length}`)
+      } else {
+        killTarget = spawnChild(child1Path)
+        const code1 = await killTarget.exited
+        need(killedDuringSend && code1 !== 0, `Expected child1 (${mode}) to be SIGKILLed during t3.send, killed=${killedDuringSend} code=${code1}`)
+        await Bun.sleep(150)
+      }
+
+      // Inspect isolated SQLite right after crash: note is already closed as quest, AND run.turn + pending + reading are persisted!
+      const midDocs = readDocs()
+      const midNote = midDocs.find(d => d.kind === "message" && d.id === noteId)?.doc
+      need(midNote?.note === "done" && midNote.became?.kind === "quest", `Note must already be closed as quest (${mode}): ${JSON.stringify(midNote)}`)
+      const midProj = midDocs.find(d => d.kind === "project" && d.id === pId)?.doc as Project | undefined
+      need(!!midProj?.reading?.length && !!midProj.god?.turn?.pending && (midProj.god.turn.done.quests?.length ?? 0) === 1,
+        `Expected persisted run.turn + pending + reading for quest + question (${mode}), got: ${JSON.stringify(midProj)}`)
+
+      // Fresh restarted Ichor process must NOT filter out the closed note or drop reading; it sends/finishes the follow-up and answers the question!
+      const child2Path = `${root}/kill-quest-${mode}-2.ts`
+      writeFileSync(child2Path, `import * as store from ${JSON.stringify(join(import.meta.dir, "../src/store.ts"))}
+import * as god from ${JSON.stringify(join(import.meta.dir, "../src/god.ts"))}
+import * as home from ${JSON.stringify(join(import.meta.dir, "../src/home.ts"))}
+const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
+for (const s of store.all("server")) store.show("server", { ...s, load: freshLoad() })
+await home.refresh()
+for (const end = Date.now() + 20_000; Date.now() < end;) {
+  const cur = store.get("project", ${JSON.stringify(pId)})!
+  await god.godStep(cur)
+  const after = store.get("project", ${JSON.stringify(pId)})!
+  if (!after.reading?.length && !!after.god?.ended) process.exit(0)
+  await Bun.sleep(40)
+}
+throw new Error("Restarted child2 did not finish quest + question (${mode}): " + JSON.stringify(store.get("project", ${JSON.stringify(pId)})))
+`)
+      const r2 = await runChild(child2Path)
+      need(r2.exitCode === 0, `Restarted child2 (${mode}) failed: ${r2.stderrText || r2.stdoutText}`)
+
+      const endDocs = readDocs()
+      need(turns.length === 2, `Expected exactly 2 turns on Lantern (${mode}), got ${turns.length}`)
+      need(turns[1]!.thread === turns[0]!.thread && turns[1]!.message.includes("Already done (do not repeat these):") && turns[1]!.message.includes("Tag rel-YYYY.MM.DD"),
+        `Turn 2 prompt missing already-done quest or skill contents (${mode}):\n${turns[1]!.message}`)
+      const endQuests = endDocs.filter(d => d.kind === "quest" && d.doc.project === pId)
+      need(endQuests.length === 1, `Quest must be posted ONCE (${mode}), got ${endQuests.length}`)
+      const endNote = endDocs.find(d => d.kind === "message" && d.id === noteId)?.doc
+      need(endNote?.note === "done" && endNote.became?.kind === "quest", `Note must keep became=quest (${mode}): ${JSON.stringify(endNote)}`)
+      const godMsgs = endDocs.filter(d => d.kind === "message" && d.doc.project === pId && d.doc.from === "god").map(d => d.doc)
+      const replyMsg = godMsgs.find((m: any) => m.id.startsWith(`reply-${noteId}-`))
+      need(!!replyMsg && replyMsg.text.includes("rel-YYYY.MM.DD") && !godMsgs.some((m: any) => m.text.includes("opening release skill")),
+        `Question beside quest must be answered in chat after restart (${mode}): ${JSON.stringify(godMsgs.map((m: any) => m.text))}`)
+    }
+  })
+
+  await scenario("multi-step turn: transient follow-up send failure keeps run.turn and finishes on retry", async c => {
+    const releaseSkill = "---\nname: release\ndescription: How we release.\n---\nTag rel-YYYY.MM.DD.\n"
+    const homeBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n", "skills/release/SKILL.md": releaseSkill })
+    setHomeUrl(homeBare)
+    await homeMod.refresh()
+
+    const owner = c.store.save("user", { id: "owner-ms-catch", name: "Alex", email: "alex@test.invalid", role: "owner", at: Date.now() })
+    const p = c.project({ name: "MsCatchKeepTurn", push: "alone" })
+    const harbor = c.project({ name: "MsCatchHarbor", push: "alone" })
+    let godCalls = 0
+    let failedOnce = false
+
+    c.agent(byRole({
+      god: t => {
+        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        if (t.title.includes("MsCatchHarbor")) {
+          return json({ reply: "Got it.", asks: false, notes: [{ id: tag, became: "answer" }] })
+        }
+        godCalls++
+        if (godCalls === 1) {
+          return json({
+            reply: "Telling Harbor and checking release skill.",
+            asks: false,
+            notes: [{ id: tag, became: "answer" }],
+            tell: [{ god: harbor.name, text: "Webhook payload updates Monday." }],
+            read: ["skills/release/SKILL.md"],
+          })
+        }
+        if (!failedOnce) {
+          failedOnce = true
+          // Roll back FAKE_T3's pre-written turn state so the error simulates a send that failed before T3 accepted it.
+          const tf = `${t3Home}/threads/${t.thread}.json`
+          const d = JSON.parse(readFileSync(tf, "utf8"))
+          d.runCount = 1
+          d.status = "completed"
+          d.messages.pop()
+          writeFileSync(tf, JSON.stringify(d))
+          throw new Error("Simulated transient send failure")
+        }
+        return json({
+          reply: "Told Harbor; release tag format is rel-YYYY.MM.DD.",
+          asks: false,
+          notes: [{ id: tag, became: "answer" }],
+        })
+      },
+    }))
+
+    const note = god.wish(p, { text: `Tell ${harbor.name} about webhooks and check our release tag format.`, by: owner.id })
+    // Turn 1 starts.
+    await god.godStep(c.store.get("project", p.id)!)
+    // Turn 1 completes -> applies tell -> sendFollowUp hits catch branch!
+    await god.godStep(c.store.get("project", p.id)!)
+    const afterCatch = c.store.get("project", p.id)!
+    need(failedOnce, "Expected follow-up send to fail once and enter catch branch.")
+    need(!!afterCatch.reading?.length && !!afterCatch.god?.turn?.pending && (afterCatch.god.turn.pending.tries ?? 0) === 1
+      && (afterCatch.god.turn.done.tell?.length ?? 0) === 1,
+      `Catch branch must keep run.turn, pending follow-up, and reading: ${JSON.stringify(afterCatch.god)}`)
+
+    // Wait for retryAt backoff and let engine finish cleanly.
+    await c.waitUntil("follow-up retry after catch finishes", () =>
+      c.store.get("message", note.id)?.note === "done" && !c.store.get("project", p.id)?.reading?.length && !!c.store.get("project", p.id)?.god?.ended)
+
+    const harborMsgs = c.store.all("message").filter(m => m.project === harbor.id && m.by === p.id)
+    need(harborMsgs.length === 1, `Harbor must receive tell ONCE across catch retry, got ${harborMsgs.length}`)
+    await c.waitUntil("MsCatchHarbor finishes reading", () =>
+      c.store.get("message", harborMsgs[0]!.id)?.note === "done" && !c.store.get("project", harbor.id)?.reading?.length)
+    const replyMsg = c.store.all("message").find(m => m.project === p.id && m.from === "god" && m.id.startsWith(`reply-${note.id}-`))
+    need(!!replyMsg && replyMsg.text.includes("rel-YYYY.MM.DD"), `Expected final reply after catch retry: ${JSON.stringify(replyMsg)}`)
+    c.store.save("project", { ...c.store.get("project", p.id)!, archived: Date.now(), reading: undefined })
+    c.store.save("project", { ...c.store.get("project", harbor.id)!, archived: Date.now(), reading: undefined })
+  })
+
+  await scenario("refused save with two bad paths where only the second is put right reports the first as Not saved", async c => {
+    const homeBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
+    setHomeUrl(homeBare)
+    await homeMod.refresh()
+
+    const owner = c.store.save("user", { id: "owner-two-bad-paths", name: "Alex", email: "alex@test.invalid", role: "owner", at: Date.now() })
+    const p = c.project({ name: "TwoBadPathsFixSecond", push: "alone" })
+    const betaSkill = "---\nname: beta\ndescription: How we check beta.\n---\nBeta steps: check logs and error rates.\n"
+    const turns: { thread: string; message: string }[] = []
+
+    c.agent(byRole({
+      god: t => {
+        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        turns.push({ thread: t.thread, message: t.message })
+        if (turns.length === 1) {
+          return json({
+            reply: "Saved alpha and beta.",
+            asks: false,
+            notes: [{ id: tag, became: "answer" }],
+            save: [
+              { file: "docs/alpha.md", text: "Alpha steps: check metrics.\n", why: "Save alpha guide" },
+              { file: "docs/beta.md", text: "Beta steps: check logs and error rates.\n", why: "Save beta guide" },
+            ],
+          })
+        }
+        // Turn 2 puts ONLY the second file right (skills/beta/SKILL.md) and leaves alpha unsaved.
+        return json({
+          reply: "Saved beta in skills/beta/SKILL.md.",
+          asks: false,
+          notes: [{ id: tag, became: "answer" }],
+          save: [
+            { file: "skills/beta/SKILL.md", text: betaSkill, why: "Save beta skill" },
+          ],
+        })
+      },
+    }))
+
+    const note = god.wish(p, { text: "Save our alpha and beta checklists.", by: owner.id })
+    await c.waitUntil("two bad paths fix second finishes", () =>
+      c.store.get("message", note.id)?.note === "done" && !c.store.get("project", p.id)?.reading?.length && !!c.store.get("project", p.id)?.god?.ended)
+
+    const replyMsg = c.store.all("message").find(m => m.project === p.id && m.from === "god" && m.id.startsWith(`reply-${note.id}-`))
+    need(!!replyMsg && replyMsg.saved?.length === 1 && replyMsg.saved[0]!.path === "skills/beta/SKILL.md",
+      `Expected reply with only skills/beta/SKILL.md saved: ${JSON.stringify(replyMsg)}`)
+    await c.waitUntil("beta skill pushed", () =>
+      homeMod.status().pending === 0 && c.store.get("message", replyMsg.id)?.saved?.[0]?.pushed === true)
+
+    need(turns.length === 2 && turns[1]!.thread === turns[0]!.thread, `Expected 2 turns in same thread, got ${turns.length}`)
+    need(gitCmd(["--git-dir", homeBare, "show", "main:skills/beta/SKILL.md"]) === betaSkill, "skills/beta/SKILL.md missing from bare repo.")
+    for (const bad of ["docs/alpha.md", "docs/beta.md"]) {
+      let exists = false
+      try { gitCmd(["--git-dir", homeBare, "show", `main:${bad}`]); exists = true } catch {}
+      need(!exists, `${bad} must not exist in bare repo.`)
+    }
+
+    const godMsgs = c.store.all("message").filter(m => m.project === p.id && m.from === "god")
+    need(godMsgs.some(m => m.text === 'Not saved (docs/alpha.md): Path "docs/alpha.md" is not allowed in the God\'s folder.'),
+      `Expected Not saved line for docs/alpha.md: ${JSON.stringify(godMsgs.map(m => m.text))}`)
+    need(!godMsgs.some(m => m.text.includes("Not saved (docs/beta.md)")),
+      `Corrected docs/beta.md must NOT show Not saved: ${JSON.stringify(godMsgs.map(m => m.text))}`)
+  })
+
+  await scenario("refused save with secret key then saved cleanly at the same path clears Not saved line", async c => {
+    const homeBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
+    setHomeUrl(homeBare)
+    await homeMod.refresh()
+
+    const owner = c.store.save("user", { id: "owner-secret-fixed", name: "Alex", email: "alex@test.invalid", role: "owner", at: Date.now() })
+    const p = c.project({ name: "SecretThenCleanSamePath", push: "alone" })
+    const secretVal = ["sk", "live", "DeploySecretFixedOnRetry123456"].join("_")
+    const cleanDeploySkill = "---\nname: deploy\ndescription: How we deploy.\n---\nRun checks and read $DEPLOY_KEY from env.\n"
+    const turns: { thread: string; message: string }[] = []
+
+    c.agent(byRole({
+      god: t => {
+        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        turns.push({ thread: t.thread, message: t.message })
+        if (turns.length === 1) {
+          return json({
+            reply: "Saved in skills/deploy/SKILL.md.",
+            asks: false,
+            notes: [{ id: tag, became: "answer" }],
+            save: [
+              { file: "skills/deploy/SKILL.md", text: `---\nname: deploy\ndescription: How we deploy.\n---\nUse key ${secretVal}.\n`, why: "Save deploy skill" },
+            ],
+          })
+        }
+        // Turn 2 saves the exact same path cleanly without the key.
+        return json({
+          reply: "Saved in skills/deploy/SKILL.md without the key.",
+          asks: false,
+          notes: [{ id: tag, became: "answer" }],
+          save: [
+            { file: "skills/deploy/SKILL.md", text: cleanDeploySkill, why: "Save deploy skill without secret" },
+          ],
+        })
+      },
+    }))
+
+    const note = god.wish(p, { text: `Save our deploy steps in skills/deploy/SKILL.md (key ${secretVal}).`, by: owner.id })
+    await c.waitUntil("secret then clean same path finishes", () =>
+      c.store.get("message", note.id)?.note === "done" && !c.store.get("project", p.id)?.reading?.length && !!c.store.get("project", p.id)?.god?.ended)
+
+    const replyMsg = c.store.all("message").find(m => m.project === p.id && m.from === "god" && m.id.startsWith(`reply-${note.id}-`))
+    need(!!replyMsg && replyMsg.text === "Saved in skills/deploy/SKILL.md without the key." && replyMsg.saved?.length === 1 && replyMsg.saved[0]!.path === "skills/deploy/SKILL.md",
+      `Expected reply with skills/deploy/SKILL.md saved: ${JSON.stringify(replyMsg)}`)
+    await c.waitUntil("clean deploy skill pushed", () =>
+      homeMod.status().pending === 0 && c.store.get("message", replyMsg.id)?.saved?.[0]?.pushed === true)
+
+    need(turns.length === 2 && turns[1]!.thread === turns[0]!.thread, `Expected 2 turns in same thread, got ${turns.length}`)
+    need(gitCmd(["--git-dir", homeBare, "show", "main:skills/deploy/SKILL.md"]) === cleanDeploySkill,
+      "Clean skills/deploy/SKILL.md missing from bare repo.")
+    const godMsgs = c.store.all("message").filter(m => m.project === p.id && m.from === "god")
+    need(godMsgs.length === 1 && !godMsgs.some(m => m.text.includes("Not saved")),
+      `Resolved secret refusal must show no Not saved line: ${JSON.stringify(godMsgs.map(m => m.text))}`)
+    need(!godMsgs.some(m => m.text.includes(secretVal)) && !turns.some(t => t.message.includes(secretVal)),
+      "Secret key must never appear in chat or prompts.")
+  })
+
+  await scenario("question beside a save refused twice gets an answer-only turn and never closes without its answer", async c => {
+    const homeBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
+    setHomeUrl(homeBare)
+    await homeMod.refresh()
+    const headBefore = gitCmd(["--git-dir", homeBare, "rev-parse", "main"]).trim()
+
+    const owner = c.store.save("user", { id: "owner-refused-twice", name: "Alex", email: "alex@test.invalid", role: "owner", at: Date.now() })
+    const p = c.project({ name: "QuestionSaveRefusedTwice", push: "alone" })
+    const turnsA: { thread: string; message: string }[] = []
+
+    // Case A: question + bad path (Turn 1), answer + another bad path (Turn 2), honest answer without save (Turn 3).
+    c.agent(byRole({
+      god: t => {
+        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        turnsA.push({ thread: t.thread, message: t.message })
+        if (turnsA.length === 1) {
+          return json({
+            reply: "We deploy on Tuesdays and Thursdays. Saved in docs/release.md.",
+            asks: false,
+            notes: [{ id: tag, became: "answer" }],
+            save: [{ file: "docs/release.md", text: "Tag and deploy.\n", why: "Save release guide" }],
+          })
+        }
+        if (turnsA.length === 2) {
+          return json({
+            reply: "We deploy on Tuesdays and Thursdays. Saved in notes/release.md.",
+            asks: false,
+            notes: [{ id: tag, became: "answer" }],
+            save: [{ file: "notes/release.md", text: "Tag and deploy.\n", why: "Save release guide" }],
+          })
+        }
+        return json({
+          reply: "We deploy on Tuesdays and Thursdays. I could not save the release guide to the folder.",
+          asks: false,
+          notes: [{ id: tag, became: "answer" }],
+        })
+      },
+    }))
+
+    const noteA = god.wish(p, { text: "Which days do we deploy? Also save our release guide.", by: owner.id })
+    await c.waitUntil("question beside twice-refused save finishes", () =>
+      c.store.get("message", noteA.id)?.note === "done" && !c.store.get("project", p.id)?.reading?.length && !!c.store.get("project", p.id)?.god?.ended)
+
+    need(turnsA.length === 3 && turnsA.every(t => t.thread === turnsA[0]!.thread), `Expected 3 turns in same thread, got ${turnsA.length}`)
+    need(turnsA[2]!.message.includes("No more folder saves are allowed") && turnsA[2]!.message.includes('Do not include "save"'),
+      `Turn 3 must ask only for the honest answer without saving:\n${turnsA[2]!.message}`)
+    const doneNoteA = c.store.get("message", noteA.id)!
+    need(doneNoteA.note === "done" && doneNoteA.became?.kind === "answer" && (doneNoteA.missed ?? 0) === 0,
+      `Unexpected noteA state: ${JSON.stringify(doneNoteA)}`)
+    const msgsA = c.store.all("message").filter(m => m.project === p.id && m.from === "god" && m.id.includes(noteA.id))
+    need(msgsA.some(m => m.id.startsWith(`reply-${noteA.id}-`) && m.text.includes("Tuesdays and Thursdays") && !m.text.includes("Saved in")),
+      `Question beside twice-refused save must keep its honest answer in chat: ${JSON.stringify(msgsA.map(m => m.text))}`)
+    need(msgsA.some(m => m.text.includes("Not saved (docs/release.md):")) && msgsA.some(m => m.text.includes("Not saved (notes/release.md):")),
+      `Expected Not saved lines for refused paths: ${JSON.stringify(msgsA.map(m => m.text))}`)
+    need(!msgsA.some(m => m.saved?.length), "No Message.saved may be set when saves were refused.")
+    need(gitCmd(["--git-dir", homeBare, "rev-parse", "main"]).trim() === headBefore, "Refused saves must leave bare repo untouched.")
+
+    // Case B: even on the answer-only turn (Turn 3), God stubbornly tries to save again -> note must NOT be closed as answered without its answer!
+    const pB = c.project({ name: "QuestionSaveRefusedThrice", push: "alone" })
+    const turnsB: { thread: string; message: string }[] = []
+    c.agent(byRole({
+      god: t => {
+        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        turnsB.push({ thread: t.thread, message: t.message })
+        if (turnsB.length === 1) {
+          return json({
+            reply: "Staging uses port 8443. Saved in docs/a.md.",
+            asks: false,
+            notes: [{ id: tag, became: "answer" }],
+            save: [{ file: "docs/a.md", text: "Staging port 8443.\n", why: "Save a" }],
+          })
+        }
+        if (turnsB.length === 2) {
+          return json({
+            reply: "Staging uses port 8443. Saved in docs/b.md.",
+            asks: false,
+            notes: [{ id: tag, became: "answer" }],
+            save: [{ file: "docs/b.md", text: "Staging port 8443.\n", why: "Save b" }],
+          })
+        }
+        return json({
+          reply: "Staging uses port 8443. Saved in skills/staging/SKILL.md.",
+          asks: false,
+          notes: [{ id: tag, became: "answer" }],
+          save: [{ file: "skills/staging/SKILL.md", text: "---\nname: staging\ndescription: Staging.\n---\nPort 8443.\n", why: "Force save" }],
+        })
+      },
+    }))
+
+    const noteB = god.wish(pB, { text: "What port does staging use? Also save staging notes.", by: owner.id })
+    // Drive Turn 1 start, Turn 1 read (-> Turn 2), Turn 2 read (-> Turn 3), Turn 3 read (final).
+    for (let step = 0; step < 4; step++) await god.godStep(c.store.get("project", pB.id)!)
+    need(turnsB.length === 3, `Expected 3 turns for Case B, got ${turnsB.length}`)
+    const afterNoteB = c.store.get("message", noteB.id)!
+    need(afterNoteB.note === "open" && (afterNoteB.missed ?? 0) === 1,
+      `Note whose reply was stripped by a save on the answer-only turn must stay open (not closed as answered): ${JSON.stringify(afterNoteB)}`)
+    const msgsB = c.store.all("message").filter(m => m.project === pB.id && m.from === "god" && m.id.includes(noteB.id))
+    need(!msgsB.some(m => m.text.includes("Saved in")), `Stubborn save on answer-only turn must never post a Saved claim: ${JSON.stringify(msgsB.map(m => m.text))}`)
+    need(gitCmd(["--git-dir", homeBare, "rev-parse", "main"]).trim() === headBefore && homeMod.status().pending === 0,
+      "Answer-only turn must not allow saving even a valid path.")
+    c.store.save("project", { ...c.store.get("project", pB.id)!, archived: Date.now(), reading: undefined })
   })
 
   await scenario("tasks sharing a file run one after the other while an unrelated task runs beside them", async c => {

@@ -184,7 +184,7 @@ ${part("Open notes (handle every one):", notes.join("\n"))}`
   }
   const pathsLine = opts?.fixable === false
     ? ""
-    : `Valid paths: "skills/<k>/SKILL.md" (YAML front matter --- name: <k> and description ---), "god/INSTRUCTIONS.md", "god/${folder || "<ws>"}/INSTRUCTIONS.md". `
+    : `Valid paths: "skills/<k>/SKILL.md" (YAML front matter --- name: <k> and description ---), "god/INSTRUCTIONS.md", "god/${folder || "<ws>"}/INSTRUCTIONS.md". If you move a refused path to a valid one, add "replaces":"<old path>" in that save entry. `
   const guide = opts?.secret
     ? `${pathsLine}Never save secrets or keys. Answer any other part of the note honestly without claiming the refused item was saved and without repeating any key, and close every open note. Same \`\`\`json block as before.`
     : `${pathsLine}Never save secrets. Fix only what was not saved or reply without claiming it was saved, and close every open note. Same \`\`\`json block as before.`
@@ -193,6 +193,15 @@ ${refusals.map(r => `- ${r.path || "(missing path)"}: ${r.error}`).join("\n")}
 ${part("Already done (do not repeat these):", opts?.done)}${guide}
 ${part("Open notes (handle every one):", notes.join("\n"))}`
 }
+
+export const godAnswerOnly = (
+  refusals: { path: string; error: string }[],
+  notes: string[],
+  opts?: { done?: string },
+) => `No more folder saves are allowed for these notes. These saves were refused:
+${refusals.map(r => r.path ? `- ${r.path}: ${r.error}` : `- ${r.error}`).join("\n")}
+${part("Already done (do not repeat these):", opts?.done)}Do not include "save". Give only your honest answer to any remaining question or part of the note without claiming the refused items were saved, and close every open note. Same \`\`\`json block as before.
+${part("Open notes (handle every one):", notes.join("\n"))}`
 
 const modelGuide = (p: Project) => {
   const partyModels = allowedFor(p, "party"), judgeModels = allowedFor(p, "judge")
