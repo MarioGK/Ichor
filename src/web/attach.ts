@@ -45,7 +45,7 @@ export type AttachFile = {
   blob?: File
   /** Original File before preparation (for Try again). */
   source?: File
-  /** Destination room or workspace (for Try again). */
+  /** Destination workspace (for Try again). */
   target?: Target
   /** Marked copies are already rendered upright at full quality and skip photo preparation. */
   skipPrepare?: boolean
@@ -312,11 +312,9 @@ export function startAttach(args: RunAttachArgs): () => void {
 
       if (cancelled) return
 
-      // 3. Upload via resumable /media/up. A room upload sends only `room` so guests are never rejected on `project`.
-      const uploadTarget: UploadTarget = target.room
-        ? { room: target.room, name: uploadName }
-        : { project: target.project, name: uploadName }
-      const targetKey = target.room ? `r:${target.room}` : `p:${target.project ?? ""}`
+      // 3. Upload via resumable /media/up.
+      const uploadTarget: UploadTarget = { project: target.project, name: uploadName }
+      const targetKey = `p:${target.project ?? ""}`
       const priorVideo = video ? uploadedVideos.get(source) : undefined
 
       let media: Uploaded

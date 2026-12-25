@@ -3,12 +3,12 @@ import { createHash, randomBytes } from "node:crypto"
 import { mkdirSync } from "node:fs"
 import { chmod, open, readdir, readFile, rename, rm, stat, truncate, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import * as access from "./access.ts"
 import { tooMany, type Me } from "./auth.ts"
 import { MAX_OPEN, MAX_OPEN_BYTES, MOST, OPEN_TTL_MS, PART } from "./limits.ts"
 import { TooBig, upload } from "./media.ts"
-import * as rooms from "./rooms.ts"
 import { speech, transcribe } from "./speech.ts"
-import { get, home } from "./store.ts"
+import { home } from "./store.ts"
 import type { Media } from "./types.ts"
 
 export type Uploaded = Media & { text?: string }
@@ -30,7 +30,6 @@ type Meta = {
   size: number
   at: number
   project?: string
-  room?: string
   created: number
   updated: number
   done?: Uploaded
@@ -174,22 +173,13 @@ function maybeSweep(dir: string, now: number) {
 const hourly = setInterval(() => void sweep(DEFAULT_DIR).catch(() => {}), 60 * 60 * 1000)
 hourly.unref?.()
 
-/** Checks the same room and workspace rights as POST /media in src/main.ts. */
-function checkTarget(me: Me, room: string | undefined, project: string | undefined): Response | undefined {
-  if (room !== undefined) {
-    try {
-      rooms.mine(me, room)
-    } catch (e) {
-      return wrong(403, e instanceof Error ? e.message : "There is no such room.")
-    }
-  } else if (!me.owner) {
-    return wrong(403, "Send files in one of your rooms.")
+/** Checks the same workspace rights as POST /media in src/main.ts. */
+function checkTarget(me: Me, project: string | undefined): Response | undefined {
+  if (project === undefined) {
+    return me.owner ? wrong(400, "Say which workspace this file is for.") : wrong(403, access.NOT_HERE)
   }
-  if (project !== undefined && (!me.owner || !get("project", project))) {
-    return wrong(403, "There is no such workspace.")
-  }
-  if (room === undefined && project === undefined) {
-    return wrong(400, "Say which workspace or room this file is for.")
+  if (!access.belongs(me, project)) {
+    return wrong(403, access.NOT_HERE)
   }
 }
 
@@ -221,7 +211,7 @@ async function openUsage(dir: string, by: string, now: number): Promise<{ count:
 /** Streams a finished part file into src/media.ts's upload() without loading it into memory, then transcribes audio. */
 async function storeFromFile(
   filePath: string,
-  meta: { name: string; type: string; size: number; by: string; room?: string; project?: string },
+  meta: { name: string; type: string; size: number; by: string; project?: string },
   me: Me,
 ): Promise<Uploaded> {
   const req = new Request("http://local/media", {
@@ -232,9 +222,9 @@ async function storeFromFile(
     },
     body: Bun.file(filePath).stream(),
   })
-  const file = await upload(req, { name: meta.name, by: meta.by, room: meta.room, project: meta.project })
+  const file = await upload(req, { name: meta.name, by: meta.by, project: meta.project })
   if (!speech() || !file.type.startsWith("audio/")) return file
-  const heard = await transcribe(file.id, { me, project: meta.project, room: meta.room }).catch((e: unknown) => {
+  const heard = await transcribe(file.id, { me, project: meta.project }).catch((e: unknown) => {
     console.error("Voice:", e instanceof Error ? e.message : e)
     return undefined
   })
@@ -325,16 +315,15 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
       if (!ONCE.test(once)) return wrong(404, "Nothing here.")
       const meta = await loadMeta(dir, onceKey(me.id, once))
       if (!meta || meta.by !== me.id || !meta.done) return wrong(404, "Nothing here.")
-      const denied = checkTarget(me, meta.room, meta.project)
+      const denied = checkTarget(me, meta.project)
       if (denied) return denied
       return Response.json({ done: true, media: meta.done })
     }
 
     if (r.method !== "POST") return wrong(405, "Method not allowed.")
 
-    const room = q.get("room") ?? undefined
     const project = q.get("project") ?? undefined
-    const denied = checkTarget(me, room, project)
+    const denied = checkTarget(me, project)
     if (denied) return denied
 
     const rawSize = q.get("size") ?? ""
@@ -378,7 +367,7 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
           if (res.written !== size) {
             return wrong(400, "The upload broke off before it finished.")
           }
-          const stored = await storeFromFile(pPath, { name, type, size, by: me.id, room, project }, me)
+          const stored = await storeFromFile(pPath, { name, type, size, by: me.id, project }, me)
           if (oKey) {
             const ts = now()
             await saveMeta(dir, {
@@ -388,7 +377,6 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
               type,
               size,
               at: size,
-              room,
               project,
               created: ts,
               updated: ts,
@@ -427,7 +415,6 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
         type,
         size,
         at: 0,
-        room,
         project,
         created: ts,
         updated: ts,
@@ -473,7 +460,7 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
     return withLock(lockId, async () => {
       const meta = await loadMeta(dir, key)
       if (!meta || meta.by !== me.id) return wrong(404, "Nothing here.")
-      const denied = checkTarget(me, meta.room, meta.project)
+      const denied = checkTarget(me, meta.project)
       if (denied) return denied
       if (now() - meta.updated > OPEN_TTL_MS) {
         await removeUpload(dir, key)
@@ -499,7 +486,7 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
     return withLock(lockId, async () => {
       const meta = await loadMeta(dir, key)
       if (!meta || meta.by !== me.id) return wrong(404, "Nothing here.")
-      const denied = checkTarget(me, meta.room, meta.project)
+      const denied = checkTarget(me, meta.project)
       if (denied) return denied
       if (now() - meta.updated > OPEN_TTL_MS) {
         await removeUpload(dir, key)
@@ -565,7 +552,7 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
     return withLock(lockId, async () => {
       const meta = await loadMeta(dir, key)
       if (!meta || meta.by !== me.id) return wrong(404, "Nothing here.")
-      const denied = checkTarget(me, meta.room, meta.project)
+      const denied = checkTarget(me, meta.project)
       if (denied) return denied
       if (meta.done) return Response.json(meta.done)
       if (now() - meta.updated > OPEN_TTL_MS) {

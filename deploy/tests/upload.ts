@@ -16,11 +16,11 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import * as access from "../../src/access.ts"
 import type { Me } from "../../src/auth.ts"
 import { MAX_OPEN, MAX_OPEN_BYTES, MOST as LIMIT_MOST, OPEN_TTL_MS, PART } from "../../src/limits.ts"
 import { MOST as MEDIA_MOST, read as readMedia, serve, TooBig, upload as oldUpload } from "../../src/media.ts"
 import { parts, sweep } from "../../src/parts.ts"
-import * as rooms from "../../src/rooms.ts"
 import { all, home, newId, save } from "../../src/store.ts"
 import { findChromium, serveModule, withPage } from "../page-kit.ts"
 
@@ -84,22 +84,28 @@ const project = save("project", {
   models: { god: "p/m", leader: "p/m", party: "p/m", judge: "p/m", helper: "p/m" },
 })
 
-const room = save("room", {
-  id: "room-up",
-  name: "Upload Room",
-  owner: owner.id,
-  members: [owner.id, guest1.id],
-  gods: [project.id],
-  at: Date.now(),
+const memberProj = save("project", {
+  id: "proj-member",
+  name: "Upload Shared",
+  url: "https://example.com/shared.git",
+  branch: "main",
+  rule: "any",
+  servers: [],
+  push: "ask",
+  models: { god: "p/m", leader: "p/m", party: "p/m", judge: "p/m", helper: "p/m" },
+  members: [guest1.id],
 })
 
-const otherRoom = save("room", {
-  id: "room-other",
-  name: "Other Room",
-  owner: owner.id,
-  members: [owner.id, guest2.id],
-  gods: [project.id],
-  at: Date.now(),
+const otherProj = save("project", {
+  id: "proj-other",
+  name: "Other Shared",
+  url: "https://example.com/other.git",
+  branch: "main",
+  rule: "any",
+  servers: [],
+  push: "ask",
+  models: { god: "p/m", leader: "p/m", party: "p/m", judge: "p/m", helper: "p/m" },
+  members: [guest2.id],
 })
 
 // --- 1. Limits parity ---
@@ -266,7 +272,7 @@ const upDir = join(home, "media", "up")
 
 // 2f. Another person's key is completely inaccessible
 {
-  const b = await parts(req(`/media/up?name=mine.png&size=1024&type=image/png&room=${room.id}`, "POST"), guest1)
+  const b = await parts(req(`/media/up?name=mine.png&size=1024&type=image/png&project=${memberProj.id}`, "POST"), guest1)
   need(b.status === 200, `guest1 begin failed: ${b.status}`)
   const { key } = (await b.json()) as { key: string }
   for (const [method, path, body] of [
@@ -285,33 +291,33 @@ const upDir = join(home, "media", "up")
   need(clean.status === 200, "guest1 should still own their key")
 }
 
-// 2g. Guest permissions: cannot upload to workspace or other room; removed mid-upload gets nothing in
+// 2g. Member permissions: cannot upload to owner-only or other member's workspace; removed mid-upload gets nothing in
 {
   const toProj = await parts(req(`/media/up?name=a.png&size=100&type=image/png&project=${project.id}`, "POST"), guest1)
-  need(toProj.status === 403, `guest to project expected 403, got ${toProj.status}`)
-  const toOtherRoom = await parts(req(`/media/up?name=a.png&size=100&type=image/png&room=${otherRoom.id}`, "POST"), guest1)
-  need(toOtherRoom.status === 403, `guest to other room expected 403, got ${toOtherRoom.status}`)
+  need(toProj.status === 403, `member to owner-only project expected 403, got ${toProj.status}`)
+  const toOtherProj = await parts(req(`/media/up?name=a.png&size=100&type=image/png&project=${otherProj.id}`, "POST"), guest1)
+  need(toOtherProj.status === 403, `member to other project expected 403, got ${toOtherProj.status}`)
 
   const data = makePngBytes(20_000, 7)
-  const b = await parts(req(`/media/up?name=g.png&size=${data.byteLength}&type=image/png&room=${room.id}`, "POST"), guest1)
-  need(b.status === 200, "guest1 begin in own room failed")
+  const b = await parts(req(`/media/up?name=g.png&size=${data.byteLength}&type=image/png&project=${memberProj.id}`, "POST"), guest1)
+  need(b.status === 200, "guest1 begin in own workspace failed")
   const { key } = (await b.json()) as { key: string }
   const p1 = await parts(req(`/media/up/${key}?at=0`, "PUT", data.subarray(0, 10_000)), guest1)
   need(p1.status === 200, "guest1 part 1 failed")
 
-  // Kick guest1 from the room mid-upload
-  rooms.remove(room.id, guest1.id)
+  // Remove guest1 from the workspace mid-upload
+  access.removePerson(memberProj.id, guest1.id)
   const p2 = await parts(req(`/media/up/${key}?at=10000`, "PUT", data.subarray(10_000)), guest1)
-  need(p2.status === 403, `removed guest PUT expected 403, got ${p2.status}`)
+  need(p2.status === 403, `removed member PUT expected 403, got ${p2.status}`)
   const gCheck = await parts(req(`/media/up/${key}`, "GET"), guest1)
-  need(gCheck.status === 403, `removed guest GET expected 403, got ${gCheck.status}`)
+  need(gCheck.status === 403, `removed member GET expected 403, got ${gCheck.status}`)
   const finDenied = await parts(req(`/media/up/${key}`, "POST"), guest1)
-  need(finDenied.status === 403, `removed guest POST finish expected 403, got ${finDenied.status}`)
-  need(statSync(join(upDir, `${key}.part`)).size === 10_000, "removed guest must not write any bytes")
+  need(finDenied.status === 403, `removed member POST finish expected 403, got ${finDenied.status}`)
+  need(statSync(join(upDir, `${key}.part`)).size === 10_000, "removed member must not write any bytes")
   await parts(req(`/media/up/${key}`, "DELETE"), guest1)
 
   // Restore guest1 membership for later tests
-  save("room", { ...room, members: [owner.id, guest1.id] })
+  save("project", { ...memberProj, members: [guest1.id] })
 }
 
 // 2h. Unfinished upload limits (count and announced bytes) + 1-day sweep
@@ -351,12 +357,12 @@ const upDir = join(home, "media", "up")
 // 2i. Rate limits: file brake counts once per file (guest can do 1 file with >10 parts, 11th file trips 429)
 {
   const brakeGuest: Me = { id: "brake-g", owner: false, session: "s-brake" }
-  save("room", { ...room, members: [owner.id, guest1.id, brakeGuest.id] })
+  save("project", { ...memberProj, members: [guest1.id, brakeGuest.id] })
   const data = makePngBytes(12_000, 99)
-  const b = await parts(req(`/media/up?name=manyparts.png&size=${data.byteLength}&type=image/png&room=${room.id}`, "POST"), brakeGuest)
+  const b = await parts(req(`/media/up?name=manyparts.png&size=${data.byteLength}&type=image/png&project=${memberProj.id}`, "POST"), brakeGuest)
   need(b.status === 200, "brakeGuest begin failed")
   const { key } = (await b.json()) as { key: string }
-  // 12 parts (> guest's 10-file/min limit) must all succeed because parts have their own brake
+  // 12 parts (> member's 10-file/min limit) must all succeed because parts have their own brake
   for (let off = 0; off < data.byteLength; off += 1000) {
     const p = await parts(req(`/media/up/${key}?at=${off}`, "PUT", data.subarray(off, off + 1000)), brakeGuest)
     need(p.status === 200, `part at ${off} failed with ${p.status}`)
@@ -366,11 +372,11 @@ const upDir = join(home, "media", "up")
   // 9 more files succeed (total 10/min), 11th trips the per-file brake
   const tempKeys: string[] = []
   for (let i = 0; i < 9; i++) {
-    const r = await parts(req(`/media/up?name=f${i}.png&size=100&type=image/png&room=${room.id}`, "POST"), brakeGuest)
+    const r = await parts(req(`/media/up?name=f${i}.png&size=100&type=image/png&project=${memberProj.id}`, "POST"), brakeGuest)
     need(r.status === 200, `file #${i + 2} should succeed, got ${r.status}`)
     tempKeys.push(((await r.json()) as { key: string }).key)
   }
-  const eleventh = await parts(req(`/media/up?name=f11.png&size=100&type=image/png&room=${room.id}`, "POST"), brakeGuest)
+  const eleventh = await parts(req(`/media/up?name=f11.png&size=100&type=image/png&project=${memberProj.id}`, "POST"), brakeGuest)
   need(eleventh.status === 429, `11th file for guest expected 429, got ${eleventh.status}`)
   for (const k of tempKeys) await parts(req(`/media/up/${k}`, "DELETE"), brakeGuest)
 }
@@ -529,7 +535,7 @@ let activeHandle: { stop(): void } | undefined
 
 async function runUpload(
   blob: Blob,
-  target: { project?: string; room?: string; name?: string },
+  target: { project?: string; name?: string },
   opts: Omit<UploadOptions, "onState"> = {},
 ): Promise<RunResult> {
   const states: UploadState[] = []
@@ -702,7 +708,6 @@ const modServer = await serveModule({
         name: q.get("name") ?? "file",
         by: faults.activeUser.id,
         project: q.get("project") ?? undefined,
-        room: q.get("room") ?? undefined,
       })
       return Response.json(file)
     }
@@ -944,23 +949,23 @@ try {
       )
       need(!unauth.ok && unauth.error.retry === false && /sign in/i.test(unauth.error.message), `401 error mismatch: ${JSON.stringify(unauth)}`)
 
-      // Guest removed mid-upload in browser
+      // Member removed mid-upload in browser
       resetFaults()
       faults.activeUser = guest1
       let kicked = false
       faults.onPut = off => {
         if (off === 0 && !kicked) {
           kicked = true
-          rooms.remove(room.id, guest1.id)
+          access.removePerson(memberProj.id, guest1.id)
         }
       }
       const beforeGuestDocs = all("media").length
       const kickedRes = await page.eval<any>(
-        `window.__up.uploadPng(500_000, 8, { room: ${JSON.stringify(room.id)}, name: "kicked.png" }, { chunked: true, partSize: 250_000 })`,
+        `window.__up.uploadPng(500_000, 8, { project: ${JSON.stringify(memberProj.id)}, name: "kicked.png" }, { chunked: true, partSize: 250_000 })`,
       )
-      need(!kickedRes.ok && kickedRes.error.retry === false && /no longer in this room/i.test(kickedRes.error.message), `kicked guest mismatch: ${JSON.stringify(kickedRes)}`)
-      need(all("media").length === beforeGuestDocs, "kicked guest must not store a file")
-      save("room", { ...room, members: [owner.id, guest1.id] })
+      need(!kickedRes.ok && kickedRes.error.retry === false && /no longer belong to this workspace/i.test(kickedRes.error.message), `kicked member mismatch: ${JSON.stringify(kickedRes)}`)
+      need(all("media").length === beforeGuestDocs, "kicked member must not store a file")
+      save("project", { ...memberProj, members: [guest1.id] })
 
       // Unreadable phone file
       resetFaults()

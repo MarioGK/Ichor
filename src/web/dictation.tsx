@@ -5,8 +5,9 @@
  *   <Dictation field={`question ${q.id}`} target={{ project: q.project }} value={draft} onChange={setDraft} textarea={ref} onSend={send} />
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react"
+import { isOwner } from "../rights.ts"
 import { hide, looksSecret } from "../secret.ts"
-import type { Project, Room } from "../types.ts"
+import type { Project } from "../types.ts"
 import { fold, offer, right, type Word } from "../words.ts"
 import { notice, order, useLive } from "./live.ts"
 import { HIDDEN_NOTICE, type Target } from "./outbox.ts"
@@ -17,7 +18,7 @@ export type RecordingResult = { ok: boolean; text?: string; aborted?: boolean } 
 export type DictationProps = {
   /** Stable key for this field (e.g. chat key, "quest <id> change", "tavern <project>"). */
   field: string
-  /** Workspace or room target used for vocabulary, /voice, and /voice/right. */
+  /** Workspace target used for vocabulary, /voice, and /voice/right. */
   target: Target | (() => Target)
   /** Current text in the field. */
   value: string
@@ -50,6 +51,10 @@ const SHORTCUT_TEXT = IS_MAC ? "Cmd+Shift+Space" : "Ctrl+Shift+Space"
 let autoSendValue = false
 try { autoSendValue = typeof localStorage !== "undefined" && localStorage.getItem(AUTO_SEND_KEY) === "1" } catch {}
 const autoSendListeners = new Set<() => void>()
+
+export function getAutoSend(): boolean {
+  return autoSendValue
+}
 
 export function setAutoSend(on: boolean) {
   if (autoSendValue === on) return
@@ -102,7 +107,7 @@ const wordsCache = new Map<string, WordsEntry>()
 let wordsVersion = 1
 
 function targetKey(t: Target): string {
-  return t.room ? `r:${t.room}` : t.project ? `p:${t.project}` : "none"
+  return t.project ? `p:${t.project}` : "none"
 }
 
 export function invalidateWords() {
@@ -121,8 +126,7 @@ async function fetchWords(t: Target): Promise<Word[]> {
     return cur.pending ? cur.pending : cur.words
   }
   const params = new URLSearchParams()
-  if (t.room) params.set("room", t.room)
-  else if (t.project) params.set("project", t.project)
+  if (t.project) params.set("project", t.project)
   const url = params.size ? `/voice/words?${params.toString()}` : "/voice/words"
   const pending = fetch(url)
     .then(async res => {
@@ -180,7 +184,7 @@ export function VoiceOffer({ field }: { field: string }) {
     () => offersByField.get(field),
     () => undefined,
   )
-  if (!o || live.me?.role === "guest") return null
+  if (!o || !isOwner(live.me)) return null
 
   const accept = () => {
     if (order("word", { word: o.word, heard: o.heard })) {
@@ -531,7 +535,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
     sliding: boolean
   } | null>(null)
 
-  const owner = live.me?.role !== "guest"
+  const owner = isOwner(live.me)
   const person = live.me?.id ?? ""
 
   useEffect(() => {
@@ -748,7 +752,6 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         parts: rawParts,
-        ...(t.room ? { room: t.room } : {}),
         ...(t.project ? { project: t.project } : {}),
       }),
       signal: controller.signal,
@@ -1220,7 +1223,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
 
 // --- One small line in app.tsx when a waiting dictation belongs to another field ---
 
-export function WaitingVoiceBanner({ route, project, room, view }: { route: Route; project?: Project; room?: Room; view: string }) {
+export function WaitingVoiceBanner({ route, project, view }: { route: Route; project?: Project; view: string }) {
   const live = useLive()
   const person = live.me?.id ?? ""
   const waitingList = useWaiting(live.speech && person ? person : "")
@@ -1244,21 +1247,16 @@ export function WaitingVoiceBanner({ route, project, room, view }: { route: Rout
 
   let label = "another field"
   let href = "#"
-  if (other.field.startsWith("r:")) {
-    const rid = other.field.slice(2)
-    const r = live.room.find(x => x.id === rid)
-    label = r ? `${r.name} (Room)` : "a Room"
-    href = `#r/${rid}`
-  } else if (other.field.startsWith("quest ")) {
+  if (other.field.startsWith("quest ")) {
     const parts = other.field.split(" ")
     const qid = parts[1] ?? ""
     const q = live.quest.find(x => x.id === qid)
     if (q) {
       label = q.n !== undefined ? `Quest ${q.n}: ${q.title}` : q.title
-      href = q.room ? `#r/${q.room}/quest/${q.id}` : `#w/${q.project}/quest/${q.id}`
+      href = `#w/${q.project}/quest/${q.id}`
     } else {
       label = "a quest"
-      href = project ? `#w/${project.id}/board` : room ? `#r/${room.id}/board` : "#"
+      href = project ? `#w/${project.id}/board` : "#"
     }
   } else if (other.field.startsWith("tavern ")) {
     const pid = other.field.slice(7)
@@ -1282,7 +1280,7 @@ export function WaitingVoiceBanner({ route, project, room, view }: { route: Rout
   </div>
 }
 
-// --- Settings section (Device in settings.tsx): "Send right away" + owner-only "Words I use" ---
+// --- Settings: "Send right away" + owner-only "Words I use" ---
 
 function parseHeardInput(raw: string): string[] {
   return raw
@@ -1291,16 +1289,15 @@ function parseHeardInput(raw: string): string[] {
     .filter(Boolean)
 }
 
-export function VoiceSettings() {
+export function VoiceWords() {
   const live = useLive()
-  const owner = live.me?.role !== "guest"
-  const [autoSend, toggleAutoSend] = useAutoSend()
+  const owner = isOwner(live.me)
   const [newWord, setNewWord] = useState("")
   const [newHeard, setNewHeard] = useState("")
   const [formError, setFormError] = useState("")
   const [editing, setEditing] = useState<{ was: string; word: string; heard: string } | null>(null)
 
-  if (!live.speech && !owner) return null
+  if (!owner) return null
 
   const words = live.settings.find(s => s.id === "main")?.words ?? []
 
@@ -1345,6 +1342,63 @@ export function VoiceSettings() {
     }
   }
 
+  return <div className="voice-words-block">
+    {words.length > 0 ? <ul className="voice-words-list">
+      {words.map(w => {
+        const isEdit = editing && fold(editing.was) === fold(w.word)
+        if (isEdit) {
+          return <li key={w.word} className="voice-word-edit">
+            <form className="stack" onSubmit={saveEdit}>
+              <label>Word
+                <input value={editing.word} maxLength={80} required onChange={e => setEditing({ ...editing, word: e.target.value })} />
+              </label>
+              <label>What is heard instead (separated by commas)
+                <input value={editing.heard} maxLength={400} placeholder="itcher, icor" onChange={e => setEditing({ ...editing, heard: e.target.value })} />
+              </label>
+              <div className="orders">
+                <button className="go" disabled={!editing.word.trim()}>Save</button>
+                <button type="button" className="quiet" onClick={() => setEditing(null)}>Cancel</button>
+              </div>
+            </form>
+          </li>
+        }
+        return <li key={w.word} className="voice-word-row">
+          <div className="voice-word-text">
+            <b>{w.word}</b>
+            <small>{w.heard.length ? `Heard instead: ${w.heard.join(", ")}` : "Exact spelling only"}</small>
+          </div>
+          <div className="voice-word-actions">
+            <button type="button" className="quiet" onClick={() => setEditing({ was: w.word, word: w.word, heard: w.heard.join(", ") })}>Change</button>
+            <button type="button" className="quiet" onClick={() => removeEntry(w.word)}>Remove</button>
+          </div>
+        </li>
+      })}
+    </ul> : <p><small>No own words added yet.</small></p>}
+
+    <form className="stack voice-word-add" onSubmit={addEntry}>
+      <div className="two">
+        <label>Word
+          <input value={newWord} maxLength={80} placeholder="TerraScale" onChange={e => setNewWord(e.target.value)} />
+        </label>
+        <label>What is heard instead
+          <input value={newHeard} maxLength={400} placeholder="terascale, terra scale" onChange={e => setNewHeard(e.target.value)} />
+        </label>
+      </div>
+      {formError && <p className="why" role="alert">{formError}</p>}
+      <div className="orders">
+        <button className="go" disabled={!newWord.trim()}>Add word</button>
+      </div>
+    </form>
+  </div>
+}
+
+export function VoiceSettings() {
+  const live = useLive()
+  const owner = isOwner(live.me)
+  const [autoSend, toggleAutoSend] = useAutoSend()
+
+  if (!live.speech && !owner) return null
+
   return <section className="voice-settings">
     <h2>Dictation</h2>
     <label className="switch">
@@ -1357,57 +1411,10 @@ export function VoiceSettings() {
       Send right away
     </label>
     <p className="dim">Send dictated words as soon as they are ready, without tapping Send. Off by default.</p>
-
-    {owner && <div className="voice-words-block">
+    {owner && <>
       <h3>Words I use</h3>
       <p className="dim">Names and words Ichor should spell right, and what it hears instead.</p>
-
-      {words.length > 0 ? <ul className="voice-words-list">
-        {words.map(w => {
-          const isEdit = editing && fold(editing.was) === fold(w.word)
-          if (isEdit) {
-            return <li key={w.word} className="voice-word-edit">
-              <form className="stack" onSubmit={saveEdit}>
-                <label>Word
-                  <input value={editing.word} maxLength={80} required onChange={e => setEditing({ ...editing, word: e.target.value })} />
-                </label>
-                <label>What is heard instead (separated by commas)
-                  <input value={editing.heard} maxLength={400} placeholder="itcher, icor" onChange={e => setEditing({ ...editing, heard: e.target.value })} />
-                </label>
-                <div className="orders">
-                  <button className="go" disabled={!editing.word.trim()}>Save</button>
-                  <button type="button" className="quiet" onClick={() => setEditing(null)}>Cancel</button>
-                </div>
-              </form>
-            </li>
-          }
-          return <li key={w.word} className="voice-word-row">
-            <div className="voice-word-text">
-              <b>{w.word}</b>
-              <small>{w.heard.length ? `Heard instead: ${w.heard.join(", ")}` : "Exact spelling only"}</small>
-            </div>
-            <div className="voice-word-actions">
-              <button type="button" className="quiet" onClick={() => setEditing({ was: w.word, word: w.word, heard: w.heard.join(", ") })}>Change</button>
-              <button type="button" className="quiet" onClick={() => removeEntry(w.word)}>Remove</button>
-            </div>
-          </li>
-        })}
-      </ul> : <p><small>No own words added yet.</small></p>}
-
-      <form className="stack voice-word-add" onSubmit={addEntry}>
-        <div className="two">
-          <label>Word
-            <input value={newWord} maxLength={80} placeholder="TerraScale" onChange={e => setNewWord(e.target.value)} />
-          </label>
-          <label>What is heard instead
-            <input value={newHeard} maxLength={400} placeholder="terascale, terra scale" onChange={e => setNewHeard(e.target.value)} />
-          </label>
-        </div>
-        {formError && <p className="why" role="alert">{formError}</p>}
-        <div className="orders">
-          <button className="go" disabled={!newWord.trim()}>Add word</button>
-        </div>
-      </form>
-    </div>}
+      <VoiceWords />
+    </>}
   </section>
 }

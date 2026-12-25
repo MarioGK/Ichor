@@ -1,13 +1,13 @@
-/** Pure ordering for Gods and Rooms in the menu, plus steady-order holding and Alt+1..9 lookup. */
+/** Pure ordering for Gods in the menu, plus steady-order holding and Alt+1..9 lookup. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEventHandler, type MouseEventHandler, type PointerEventHandler, type TouchEventHandler, type UIEventHandler } from "react"
 import { isStateLine, needsYou } from "../status.ts"
-import type { Message, Project, Quest, Room } from "../types.ts"
+import type { Message, Project, Quest } from "../types.ts"
 import type { State } from "./live.ts"
 import type { Route } from "./ui.tsx"
 
 const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
 
-export type OrderState = Pick<State, "project" | "room" | "quest" | "message" | "me">
+export type OrderState = Pick<State, "project" | "quest" | "message" | "me">
 
 export type SpaceSummary = {
   ask: number
@@ -38,39 +38,14 @@ function latestMessages(messages: readonly Message[], match: (m: Message) => boo
 }
 
 /** Summarises urgent quests, running work, and latest messages for one workspace. */
-export function projectSummary(p: Project, state: OrderState, archivedRooms?: ReadonlySet<string>): SpaceSummary {
-  const archivedR = archivedRooms ?? new Set(state.room.filter(r => r.archived).map(r => r.id))
+export function projectSummary(p: Project, state: OrderState): SpaceSummary {
   const quests = p.archived ? [] : state.quest.filter(q => q.project === p.id && !isArchivedQuest(q))
   const readingCount = p.archived
     ? 0
-    : (p.god && !p.god.ended ? 1 : 0) + Object.entries(p.halls ?? {}).filter(([rid, run]) => !run.ended && !archivedR.has(rid)).length
+    : [p.god, p.memberGod].filter(run => run && !run.ended).length
   const ask = state.me?.role === "guest" ? 0 : quests.filter(q => needsYou(q)).length
   const work = quests.filter(isBusyQuest).length + readingCount
-  const { lastMessage, lastWroteAt } = latestMessages(state.message, m => m.project === p.id && !m.room)
-  return { ask, work, reading: readingCount > 0, quests, lastMessage, lastAt: lastMessage?.at ?? 0, lastWroteAt }
-}
-
-/** Summarises urgent quests, running work, and latest messages for one room. */
-export function roomSummary(
-  r: Room,
-  state: OrderState,
-  archivedProjects?: ReadonlySet<string>,
-  projectById?: ReadonlyMap<string, Project>,
-): SpaceSummary {
-  const guest = state.me?.role === "guest"
-  const archivedP = archivedProjects ?? new Set(state.project.filter(p => p.archived).map(p => p.id))
-  const projects = projectById ?? new Map(state.project.map(p => [p.id, p]))
-  const quests = r.archived ? [] : state.quest.filter(q => q.room === r.id && !archivedP.has(q.project) && !isArchivedQuest(q))
-  const readingCount = r.archived
-    ? 0
-    : r.gods.filter(id => {
-        const p = projects.get(id)
-        const run = p && !p.archived ? p.halls?.[r.id] : undefined
-        return !!run && !run.ended
-      }).length
-  const ask = guest ? 0 : quests.filter(q => needsYou(q)).length
-  const work = quests.filter(isBusyQuest).length + readingCount
-  const { lastMessage, lastWroteAt } = latestMessages(state.message, m => m.room === r.id)
+  const { lastMessage, lastWroteAt } = latestMessages(state.message, m => m.project === p.id)
   return { ask, work, reading: readingCount > 0, quests, lastMessage, lastAt: lastMessage?.at ?? 0, lastWroteAt }
 }
 
@@ -93,30 +68,11 @@ function compareEntries(
  */
 export function orderProjects(state: OrderState): Project[] {
   if (state.me?.role === "guest") return []
-  const archivedRooms = new Set(state.room.filter(r => r.archived).map(r => r.id))
   const rows = state.project
     .filter(p => !p.archived)
     .map(p => {
-      const s = projectSummary(p, state, archivedRooms)
+      const s = projectSummary(p, state)
       return { item: p, rank: rankOf(s.ask, s.work), lastAt: s.lastAt, name: p.name, id: p.id }
-    })
-  rows.sort(compareEntries)
-  return rows.map(x => x.item)
-}
-
-/**
- * Pure ordering for Rooms: needs the owner first (owner only), then work running,
- * then the rest; within each group newest message first, ties by name, then id.
- * Guests see only work running, then recent (nothing reveals what waits for the owner).
- */
-export function orderRooms(state: OrderState): Room[] {
-  const archivedProjects = new Set(state.project.filter(p => p.archived).map(p => p.id))
-  const projectById = new Map(state.project.map(p => [p.id, p]))
-  const rows = state.room
-    .filter(r => !r.archived)
-    .map(r => {
-      const s = roomSummary(r, state, archivedProjects, projectById)
-      return { item: r, rank: rankOf(s.ask, s.work), lastAt: s.lastAt, name: r.name, id: r.id }
     })
   rows.sort(compareEntries)
   return rows.map(x => x.item)
@@ -195,13 +151,12 @@ export type RailListProps = {
 }
 
 /**
- * Keeps the shown order of Gods and Rooms steady while interacted with on desktop
+ * Keeps the shown order of Gods steady while interacted with on desktop
  * (mouse over, pointer/finger down, scrolling, keyboard focus, Alt held),
  * and freezes the phone menu while it stays open (refreshing on open and foreground return).
  */
 export function useRailOrder(live: State, route: Route): {
   projects: Project[]
-  rooms: Room[]
   listProps: RailListProps
 } {
   const [isPhone, setIsPhone] = useState(queryPhone)
@@ -217,7 +172,6 @@ export function useRailOrder(live: State, route: Route): {
   const foregroundRefresh = useRef(false)
   const phoneMenuOpenRef = useRef(false)
   const heldProjectIds = useRef<string[]>([])
-  const heldRoomIds = useRef<string[]>([])
 
   const phoneMenuOpen = isPhone && route.at === "menu"
   phoneMenuOpenRef.current = phoneMenuOpen
@@ -305,21 +259,17 @@ export function useRailOrder(live: State, route: Route): {
     }
   }, [])
 
-  const freshProjects = useMemo(() => orderProjects(live), [live.project, live.room, live.quest, live.message, live.me])
-  const freshRooms = useMemo(() => orderRooms(live), [live.project, live.room, live.quest, live.message, live.me])
+  const freshProjects = useMemo(() => orderProjects(live), [live.project, live.quest, live.message, live.me])
 
   const freshProjectIds = freshProjects.map(p => p.id)
-  const freshRoomIds = freshRooms.map(r => r.id)
 
   if (phoneMenuOpen) {
     if (!wasPhoneMenu.current || foregroundRefresh.current) {
       heldProjectIds.current = freshProjectIds
-      heldRoomIds.current = freshRoomIds
       wasPhoneMenu.current = true
       foregroundRefresh.current = false
     } else {
       heldProjectIds.current = reconcileOrder(heldProjectIds.current, freshProjectIds)
-      heldRoomIds.current = reconcileOrder(heldRoomIds.current, freshRoomIds)
     }
   } else {
     wasPhoneMenu.current = false
@@ -328,17 +278,13 @@ export function useRailOrder(live: State, route: Route): {
     wasDesktopHeld.current = held
     if (held) {
       heldProjectIds.current = reconcileOrder(heldProjectIds.current, freshProjectIds)
-      heldRoomIds.current = reconcileOrder(heldRoomIds.current, freshRoomIds)
     } else {
       heldProjectIds.current = freshProjectIds
-      heldRoomIds.current = freshRoomIds
     }
   }
 
   const projectById = new Map(freshProjects.map(p => [p.id, p]))
-  const roomById = new Map(freshRooms.map(r => [r.id, r]))
   const projects = heldProjectIds.current.map(id => projectById.get(id)).filter((p): p is Project => !!p)
-  const rooms = heldRoomIds.current.map(id => roomById.get(id)).filter((r): r is Room => !!r)
 
   const shownKey = projects.map(p => p.id).join("\0")
   useIsoLayoutEffect(() => {
@@ -416,5 +362,5 @@ export function useRailOrder(live: State, route: Route): {
     },
   }
 
-  return { projects, rooms, listProps }
+  return { projects, listProps }
 }

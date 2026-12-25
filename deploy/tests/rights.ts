@@ -15,7 +15,7 @@ const now = Date.now()
 
 // --- The world: everything that must not come out has a word that is easy to find ---
 
-const SECRETS = ["quarry", "granite", "deploy@10.9.8.7", "10.9.8.7", "box-instance-77", "t3.example.invalid", "thread-secret", "/home/keeper/app/secrets", "sk_live_1234567890abcdef", "owner@example.invalid",
+const SECRETS = ["798a0767", "quarry", "granite", "deploy@10.9.8.7", "10.9.8.7", "box-instance-77", "box-instance-78", "rented-2", "t3.example.invalid", "thread-secret", "/home/keeper/app/secrets", "sk_live_1234567890abcdef", "owner@example.invalid",
   "ichor-home.git", "example.invalid/harbor.git", "balance_usd", "day_usd", "acct-one", "other@example.invalid", "waiting@example.invalid", "OWNER-ROUTING"]
 const run = (n: string, server = "delta", extra = {}) => ({ server, thread: `thread-secret-${n}`, link: `https://t3.example.invalid/threads/${n}`, model: "claudeAgent/claude-opus-5-6:high", branch: `ichor/${n}`, started: now - 60_000, ...extra })
 const models = { god: "claudeAgent/a:b", leader: "claudeAgent/a:b", party: "claudeAgent/a:b", judge: "claudeAgent/a:b", helper: "claudeAgent/a:b" }
@@ -28,20 +28,21 @@ const docs: Record<string, any[]> = {
       memory: [{ id: "m1", text: "Boats are blue", at: 1 }, { id: "m2", text: "Quarry pays for it", at: 1 }], logo: { pick: "auto", show: pic("a"), list: [pic("b")] } },
     { id: "quarry", name: "Quarry", url: "https://example.invalid/granite.git", branch: "main", rule: "any", servers: [], push: "alone", models, members: ["other"], god: run("g2"), logo: { pick: "auto", show: pic("c") } }],
   quest: [
-    { id: "h1", n: 1, project: "harbor", title: "Paint the pier", goal: "Blue, by ssh deploy@10.9.8.7 with sk_live_1234567890abcdef from /home/keeper/app/secrets/key", words: ["pier"], state: "asking", by: "owner", round: 1, at: now, leader: run("l1"), media: ["mh"], plan: { summary: "Paint", tests: [], risks: [], assumed: [] }, threads: ["thread-secret-x"], cleanup: { tries: 1, at: 1, left: [{ kind: "thread", server: "delta", thread: "thread-secret-y", why: "x" }] }, planFile: "quarry/plan.md" },
+    { id: "h1", n: 1, project: "harbor", title: "Paint the pier", goal: "Blue, by ssh deploy@10.9.8.7 with sk_live_1234567890abcdef from /home/keeper/app/secrets/key", words: ["pier, as in Quarry", "like granite, in mcp:798a0767-1bac-4845-88a3-1e93aea91692"], state: "asking", by: "owner", round: 1, at: now, leader: run("l1"), media: ["mh"], plan: { summary: "Paint", tests: [], risks: [], assumed: [] }, threads: ["thread-secret-x"], cleanup: { tries: 1, at: 1, left: [{ kind: "thread", server: "delta", thread: "thread-secret-y", why: "x" }] }, planFile: "quarry/plan.md" },
     { id: "h2", n: 2, project: "harbor", title: "Mine to go", goal: "g", state: "asking", by: "mem", round: 1, at: now, plan: { summary: "Paint", tests: [], risks: [], assumed: [] } },
-    { id: "h3", n: 3, project: "harbor", title: "Told by another God", goal: "g", state: "delivered", by: "quarry", round: 1, at: now },
+    { id: "h3", n: 3, project: "harbor", title: "Told by another God", goal: "g", state: "delivered", by: "quarry", better: [{ at: 1, text: "Now blue", words: "blue", by: "quarry" }], round: 1, at: now },
     { id: "h4", n: 4, project: "harbor", title: "Passed", goal: "g", state: "push?", by: "mem", round: 1, at: now },
     { id: "q1", n: 5, project: "quarry", title: "Blast granite", goal: "granite", state: "asking", by: "owner", round: 1, at: now, leader: run("l2") }],
   task: [{ id: "th", quest: "h1", n: 1, title: "Brush", brief: "Brush it", after: [], state: "done", tries: 0, run: run("t1", "delta", { ended: 9 }), summary: "Brushed the pier" }, { id: "tq", quest: "q1", n: 1, title: "Drill granite", brief: "granite", after: [], state: "running", tries: 0, run: run("t2") }],
   leader: [{ id: "lh", project: "harbor", name: "Sable", field: "boats", avatar: 1, xp: 0, level: 1, delivered: 0, memory: [], skills: [], at: 1 }, { id: "lq", project: "quarry", name: "Granite", field: "stone", avatar: 1, xp: 0, level: 1, delivered: 0, memory: [], skills: [], at: 1 }],
-  tavern: [{ id: "vh", project: "harbor", from: "lh", kind: "leader", text: "Pier talk", at: 1 }, { id: "vq", project: "quarry", from: "lq", kind: "leader", text: "granite talk", at: 1 }],
+  tavern: [{ id: "vh", project: "harbor", from: "lh", kind: "leader", text: "Pier talk about quarry", at: 1 }, { id: "vq", project: "quarry", from: "lq", kind: "leader", text: "granite talk", at: 1 }],
   habit: [{ id: "bh", project: "harbor", text: "Sweep the pier", by: "owner", on: false, tz: "UTC", when: { days: [1], at: "10:00" }, at: 1 }, { id: "bq", project: "quarry", text: "granite", by: "owner", on: false, tz: "UTC", when: { days: [1], at: "10:00" }, at: 1 }],
   routine: [{ id: "rh", project: "harbor", kind: "tidy", state: "done", at: 1, run: run("r", "delta", { ended: 3 }), undo: [{ kind: "project", doc: { url: "granite" } }] }, { id: "rq", project: "quarry", kind: "tidy", state: "done", at: 1, why: "granite" }],
-  message: [{ id: "mq", project: "quarry", from: "you", by: "owner", text: "granite", at: 1 }],
-  media: [{ id: "mh", name: "pier.txt", type: "text/plain", size: 4, by: "ichor", at: 1, project: "harbor" }, { id: "mq1", name: "granite.txt", type: "text/plain", size: 4, by: "ichor", at: 1, project: "quarry" }],
+  message: [{ id: "mq", project: "quarry", from: "you", by: "owner", text: "granite", at: 1 }, { id: "mr", project: "harbor", from: "you", by: "owner", text: "Like Quarry, on deploy@10.9.8.7", at: 1 }],
+  media: [{ id: "mh", name: "pier.txt", type: "text/plain", size: 90, by: "ichor", at: 1, project: "harbor" }, { id: "mq1", name: "granite.txt", type: "text/plain", size: 4, by: "ichor", at: 1, project: "quarry" }],
   server: [{ id: "delta", ssh: "deploy@10.9.8.7", on: true, load: { at: 1, online: false, cores: 8, load1: 1, freeGb: 8, totalGb: 16, error: "ssh: deploy@10.9.8.7 refused" } },
-    { id: "rented-1", ssh: null, on: true, rented: { instance: "box-instance-77", state: "asleep", made: 1, why: "Quarry needed it" } }],
+    { id: "rented-1", ssh: null, on: true, rented: { instance: "box-instance-77", state: "asleep", made: 1, why: "Quarry needed it", project: "harbor" } },
+    { id: "rented-2", ssh: null, on: true, rented: { instance: "box-instance-78", state: "asleep", made: 1, project: "quarry" } }],
   settings: [{ id: "main", rent: { on: false, most: 1, day_usd: 1, month_usd: 1, cpu: 1, memory_gb: 1, disk_gb: 1, idle_min: 1, delete_days: 1 }, rent_state: { at: 1, balance_usd: 5, day_usd: 1, month_usd: 1 }, home: "git@github.com:x/ichor-home.git" }],
 }
 {
@@ -54,7 +55,10 @@ const docs: Record<string, any[]> = {
   for (const [k, l] of Object.entries(docs)) for (const d of l) db.run("INSERT INTO docs VALUES (?, ?, ?)", [k, d.id, JSON.stringify(d)])
   db.close()
   mkdirSync(`${home}/media`, { recursive: true }); mkdirSync(`${home}/logos`, { recursive: true })
-  for (const m of docs.media!) writeFileSync(`${home}/media/${m.id}`, "pier")
+  for (const m of docs.media!) writeFileSync(`${home}/media/${m.id}`, "pier, seen from deploy@10.9.8.7 beside the QUARRY in /home/keeper/app/secrets/key")
+  // The models as they were last read: one that also another God's machine has, and one that only that machine has.
+  const has = (server: string, ids: string[]) => ({ id: server, at: now, ok: true, more: 0, providers: [{ id: "claudeAgent", driver: "claudeAgent", canRun: true, more: 0, models: ids.map(id => ({ id, key: `claudeAgent/${id}`, name: id, maker: "Anthropic", levels: ["low"], favorite: false })) }] })
+  writeFileSync(`${home}/models.json`, JSON.stringify({ v: 1, servers: [has("delta", ["opus"]), has("rented-2", ["opus", "only-there"])] }))
   for (const c of "abc") writeFileSync(`${home}/logos/${c.repeat(64)}`, "x")
 }
 const app = Bun.spawn([process.execPath, "src/main.ts"], {
@@ -86,7 +90,7 @@ try {
   // 1. What they are sent.
   quiet("The start", hello)
   const ids = (k: string) => (hello.docs[k] as { id: string }[]).map(d => d.id).sort().join()
-  for (const [k, want] of Object.entries({ project: "harbor", quest: "h1,h2,h3,h4", task: "th", leader: "lh", tavern: "vh", habit: "bh", routine: "rh", media: "mh", settings: "", message: "", user: "mem,owner", server: "delta,rented-1" }))
+  for (const [k, want] of Object.entries({ project: "harbor", quest: "h1,h2,h3,h4", task: "th", leader: "lh", tavern: "vh", habit: "bh", routine: "rh", media: "mh", settings: "", message: "mr", user: "mem,owner", server: "delta,rented-1" }))
     need(ids(k) === want, `A member gets ${k}: ${ids(k)} instead of ${want}`)
   need(hello.me.role === "member" && hello.home === undefined, "A member is not called a member, or is told of the God's folder")
   const h1 = hello.docs.quest.find((q: any) => q.id === "h1")
@@ -119,18 +123,29 @@ try {
   await same("habit.gone", { id: "bq" }, { id: "nope" })
   await same("look", { project: "quarry", at: 1 }, { project: "nope", at: 1 })
   await same("older", { project: "quarry", room: "x", before: now }, { project: "nope", room: "x", before: now })
-  await mem.refused("server", { id: "new-one", on: true }, "There is no such server.")
+  for (const id of ["new-one", "rented-2"]) await mem.refused("server", { id, on: false }, "There is no such server.")
 
   // 5. Files, pictures, logos, quota and the API.
   const status = async (path: string, init?: RequestInit) => (await as("mem", path, init)).status
   need(await status("/media/mh") === 200 && await status("/media/mq1") === 404 && await status("/media/nope") === 404 && await status("/media/mq1/view") === 404, "A file of another God opens, or their own does not")
   need(await status(`/logo/harbor/${"b".repeat(64)}`) === 200 && await status(`/logo/quarry/${"c".repeat(64)}`) === 404, "A logo of another God opens, or their own does not")
   need(await status("/logo/quarry", { method: "POST", body: "x" }) === 404 && await status("/logo/nope", { method: "POST", body: "x" }) === 404, "A logo can be sent to another God")
+  // The list of models: only what works for their God, and never read anew by them.
+  const listed = await as("mem", "/models"), list = await listed.json() as { models: { key: string; servers: { id: string }[] }[]; servers: { id: string }[] }
+  need(listed.status === 200 && list.models.map(m => `${m.key} ${m.servers.map(s => s.id)}`).join() === "claudeAgent/opus delta" && list.servers.map(s => s.id).join() === "delta", `A member gets the wrong models: ${JSON.stringify(list)}`)
+  quiet("The models", list)
+  need((await (await as("owner", "/models")).json()).models.length === 2, "The owner misses a model")
+  need(await status("/models/refresh", { method: "POST" }) === 403 && (await as("out", "/models")).status === 403, "Reading the models anew, or the list itself, is open to the wrong people")
+  await mem.refused("model.star", { model: "claudeAgent/opus", on: true }, ONLY)
+  await mem.refused("quest.model", { id: "h1", tier: "party", model: "claudeAgent/opus" }, ONLY)
   const quota = await as("mem", "/quota")
   need(quota.status === 200 && JSON.stringify(await quota.json()) === '{"models":[]}', "A member gets no quota, or more than what is left")
   for (const a of ["refresh", "login", "forget"]) need(await status(`/quota/${a}`, { method: "POST", body: "{}" }) === 403, `A member can do quota/${a}`)
   need(await status("/api/state") === 401 && await status("/add/repos") >= 400, "The API or adding is open to a member")
   need((await as("out", "/live")).status === 403 && (await as("out", "/quota")).status !== 200, "Somebody in no God gets in")
+
+  for (const path of ["/media/mh", "/media/mh/view", "/media/mh?download=1"]) { const t = await (await as("mem", path)).text(); need(t.includes("pier, seen from"), `${path} is empty`); quiet(path, t) }
+  need((await (await as("owner", "/media/mh")).text()).includes("10.9.8.7"), "The owner's own file was changed")
 
   // 6. Search finds their God and nothing else.
   const find = async (text: string, x = {}) => { mem.told.length = 0; const ask = Math.floor(Math.random() * 1e9); mem.send("search", { ask, text, ...x }); return (await mem.until("No answer of the search", m => m.found?.ask === ask && m.found)).hits as any[] }
@@ -152,7 +167,7 @@ try {
 
   // 8. A change in another God is not told, not even that there was one.
   mem.told.length = 0
-  owner.send("project", { id: "quarry", name: "Quarry Two" }); owner.send("tavern", { project: "quarry", text: "granite again" }); owner.send("quest", { id: "q1", what: "pause" })
+  owner.send("project", { id: "quarry", rule: "but" }); owner.send("tavern", { project: "quarry", text: "granite again" }); owner.send("quest", { id: "q1", what: "pause" })
   await owner.until("The owner's order was lost", m => m.doc?.id === "q1" && m.doc.state === "paused")
   owner.send("quest", { id: "h1", what: "resume" })
   await mem.until("A change in their God is not told", m => m.doc?.id === "h1" && m.doc.state === "asking")

@@ -75,11 +75,13 @@ let sttServer: ReturnType<typeof Bun.serve> | undefined
 let modServer: Awaited<ReturnType<typeof serveModule>> | undefined
 
 try {
+  const access = await import("../../src/access.ts")
   const { handleFilm, bringFilm, stillFilename } = await import("../../src/film.ts")
   const { bytesReader, probeVideo } = await import("../../src/film-probe.ts")
   const { keep, read, sniff } = await import("../../src/media.ts")
+  const memberMod = await import("../../src/member.ts")
   const { bring } = await import("../../src/quests.ts")
-  const rooms = await import("../../src/rooms.ts")
+  const shared = await import("../../src/shared.ts")
   const { all, get, save } = await import("../../src/store.ts")
   type Me = import("../../src/auth.ts").Me
   type Media = import("../../src/types.ts").Media
@@ -131,12 +133,13 @@ try {
   const guest2: Me = { id: "u-g2", owner: false, session: "s-g2" }
 
   const now = Date.now()
+  const models = { god: "a/b", leader: "a/b", party: "a/b", judge: "a/b", helper: "a/b" }
   save("user", { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: now })
   save("user", { id: "u-other", name: "Other", email: "other@example.com", role: "guest", at: now })
   save("user", { id: "u-g1", name: "Guest1", email: "g1@example.com", role: "guest", at: now })
   save("user", { id: "u-g2", name: "Guest2", email: "g2@example.com", role: "guest", at: now })
-  save("room", { id: "r1", name: "Room 1", owner: "owner", members: ["owner", "u-g1", "u-other"], gods: [], at: now })
-  save("room", { id: "r2", name: "Room 2", owner: "owner", members: ["owner", "u-g2"], gods: [], at: now })
+  save("project", { id: "p1", name: "Project 1", url: "https://example.invalid/p1.git", branch: "main", rule: "any", servers: [], push: "ask", models, members: ["u-g1", "u-other"] })
+  save("project", { id: "p2", name: "Project 2", url: "https://example.invalid/p2.git", branch: "main", rule: "any", servers: [], push: "ask", models, members: ["u-g2"] })
 
   // Stand-in speech service (never touches any real external service or key).
   let sttMode: "ok" | "secret" | "fail500" | "slow" | "hang" = "ok"
@@ -176,7 +179,7 @@ try {
   process.env.SPEECH = JSON.stringify({ url: sttUrl, token: "stand-in-token" })
 
   // Keep a test video stored on the server so the browser harness can also test sendFilm() end-to-end.
-  const browserVideo = await keep(mp4Bytes, { name: "talk.mp4", by: owner.id, room: "r1", type: "video/mp4" })
+  const browserVideo = await keep(mp4Bytes, { name: "talk.mp4", by: owner.id, project: "p1", type: "video/mp4" })
 
   const harnessTs = join(tmp, "film-harness.ts")
   writeFileSync(
@@ -426,7 +429,7 @@ window.__filmApi = {
     need(!allMediaNow.some(m => m.type.startsWith("audio/")), "Found leftover audio media document!")
     for (const st of sent.media.film.stills) {
       const stDoc = get("media", st.id)
-      need(stDoc && stDoc.of === browserVideo.id && stDoc.room === "r1" && stDoc.type === "image/jpeg", `Still doc metadata wrong: ${JSON.stringify(stDoc)}`)
+      need(stDoc && stDoc.of === browserVideo.id && stDoc.project === "p1" && stDoc.type === "image/jpeg", `Still doc metadata wrong: ${JSON.stringify(stDoc)}`)
     }
   })
 
@@ -446,7 +449,7 @@ window.__filmApi = {
   }
 
   // 2a. Direct MP4 transcription + hide() on secrets in transcript
-  const vidSecret = await keep(mp4Bytes, { name: "secret-talk.mp4", by: owner.id, project: "p1", room: "r1", type: "video/mp4" })
+  const vidSecret = await keep(mp4Bytes, { name: "secret-talk.mp4", by: owner.id, project: "p1", type: "video/mp4" })
   sttMode = "secret"
   sttCalls = []
   const rSecret = await handleFilm(makeCommitReq(vidSecret.id, [{ bytes: validJpeg }, { bytes: validJpeg }], { times: [0, 2.2], length: 10 }), owner, vidSecret.id)
@@ -538,35 +541,35 @@ window.__filmApi = {
   need(dSilentSrv.film?.stills.length === 2 && !dSilentSrv.film.missing?.length && !dSilentSrv.film.words, `Silent video should have no missing: ${JSON.stringify(dSilentSrv.film)}`)
   sttMode = "ok"
 
-  // 2e. Refusals: wrong person, guest of another room, kicked guest, non-video, fake JPEG (SVG/HTML), bad times, >8 stills, >1 MB still, streaming cap
-  const vidGuest = await keep(mp4Bytes, { name: "g1.mp4", by: guest1.id, room: "r1", type: "video/mp4" })
+  // 2e. Refusals: wrong person, member of another God, removed member, non-video, fake JPEG (SVG/HTML), bad times, >8 stills, >1 MB still, streaming cap
+  const vidGuest = await keep(mp4Bytes, { name: "g1.mp4", by: guest1.id, project: "p1", type: "video/mp4" })
   const rOtherPerson = await handleFilm(makeCommitReq(vidGuest.id, [{ bytes: validJpeg }], { times: [0] }), otherOwner, vidGuest.id)
-  need(rOtherPerson.status === 403, `Other member in same room must be 403, got ${rOtherPerson.status}`)
+  need(rOtherPerson.status === 403, `Other member in same workspace must be 403, got ${rOtherPerson.status}`)
 
   const rOwnerNotUploader = await handleFilm(makeCommitReq(vidGuest.id, [{ bytes: validJpeg }], { times: [0] }), owner, vidGuest.id)
   need(rOwnerNotUploader.status === 403, `Owner who did not upload must be 403, got ${rOwnerNotUploader.status}`)
 
-  const rOtherRoomGuest = await handleFilm(makeCommitReq(vidGuest.id, [{ bytes: validJpeg }], { times: [0] }), guest2, vidGuest.id)
-  need(rOtherRoomGuest.status === 404, `Guest of another room must be 404, got ${rOtherRoomGuest.status}`)
+  const rOtherProjGuest = await handleFilm(makeCommitReq(vidGuest.id, [{ bytes: validJpeg }], { times: [0] }), guest2, vidGuest.id)
+  need(rOtherProjGuest.status === 404, `Member of another workspace must be 404, got ${rOtherProjGuest.status}`)
 
-  // Guest1 succeeds while in room r1
+  // Guest1 succeeds while belonging to p1
   const rGuestOk = await handleFilm(makeCommitReq(vidGuest.id, [{ bytes: validJpeg }], { times: [0], length: 10 }), guest1, vidGuest.id)
-  need(rGuestOk.status === 200, `Uploader guest in room must succeed, got ${rGuestOk.status}`)
+  need(rGuestOk.status === 200, `Uploader member in workspace must succeed, got ${rGuestOk.status}`)
   const dGuest = await rGuestOk.json() as Media
 
-  // Guest isolation check: guest() must NOT expose `film` or `of`, and guest2 must NOT read guest1's stills
-  const g1View = rooms.guest(rooms.scope(guest1), "media", get("media", vidGuest.id)!) as Record<string, unknown> | undefined
-  need(g1View && !("film" in g1View), `rooms.guest() leaked film field: ${JSON.stringify(g1View)}`)
+  // Member isolation check: member() must NOT expose `film` or `of`, and guest2 must NOT read guest1's stills
+  const g1View = memberMod.member(memberMod.seen(guest1), "media", get("media", vidGuest.id)!) as Record<string, unknown> | undefined
+  need(g1View && !("film" in g1View), `member() leaked film field: ${JSON.stringify(g1View)}`)
   const stillId = dGuest.film!.stills[0]!.id
-  const g1StillView = rooms.guest(rooms.scope(guest1), "media", get("media", stillId)!) as Record<string, unknown> | undefined
-  need(g1StillView && !("of" in g1StillView), `rooms.guest() leaked of field: ${JSON.stringify(g1StillView)}`)
-  need(rooms.mayRead(guest1, stillId) !== undefined, "Guest in same room should be able to read still")
-  need(rooms.mayRead(guest2, stillId) === undefined, "Guest in another room must NOT read still")
+  const g1StillView = memberMod.member(memberMod.seen(guest1), "media", get("media", stillId)!) as Record<string, unknown> | undefined
+  need(g1StillView && !("of" in g1StillView), `member() leaked of field: ${JSON.stringify(g1StillView)}`)
+  need(shared.mayRead(guest1, stillId) !== undefined, "Member in same workspace should be able to read still")
+  need(shared.mayRead(guest2, stillId) === undefined, "Member in another workspace must NOT read still")
 
-  // Kick guest1 from room r1 -> now refused!
-  rooms.remove("r1", guest1.id)
+  // Remove guest1 from p1 -> now refused!
+  access.removePerson("p1", guest1.id)
   const rKicked = await handleFilm(makeCommitReq(vidGuest.id, [{ bytes: validJpeg }], { times: [0] }), guest1, vidGuest.id)
-  need(rKicked.status === 404 || rKicked.status === 403, `Kicked guest must be refused, got ${rKicked.status}`)
+  need(rKicked.status === 404 || rKicked.status === 403, `Removed member must be refused, got ${rKicked.status}`)
 
   // Non-video media doc refused
   const imgDoc = await keep(validJpeg, { name: "pic.jpg", by: owner.id, type: "image/jpeg" })

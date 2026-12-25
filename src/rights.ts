@@ -3,7 +3,7 @@
 import type { ActionWhat } from "./status.ts"
 import type { Project, Quest, User } from "./types.ts"
 
-/** "all": whoever is signed in and in some God or room; the order itself looks at what they name.
+/** "all": whoever is signed in and in some God; the order itself looks at what they name.
  *  "member": only for a God of theirs, and only with the fields that are named here. "owner": nobody else. */
 export type Right = { who: "all" } | { who: "owner" } | { who: "member"; of: "project" | "quest" | "leader" | "habit" | "server"; fields: readonly string[] }
 const all = { who: "all" } as const, owner = { who: "owner" } as const
@@ -16,7 +16,7 @@ export const SETTINGS = ["name", "rule", "servers", "models", "allowed", "fallba
 
 export const ORDERS = {
   // Talking and looking.
-  say: all, older: all, search: all, typing: all, feast: all, look: all, "push.look": all,
+  say: all, older: all, search: all, typing: all, feast: all, news: owner, look: all, "push.look": all,
   // The daily work.
   quest: member("quest", "id", "what", "text"),
   project: member("project", "id", ...SETTINGS),
@@ -27,7 +27,10 @@ export const ORDERS = {
   habit: member("habit", "id", "project", "text", "on", "tz", "when"),
   "habit.gone": member("habit", "id"),
   // Servers and money.
-  "server.gone": owner, rent: owner, "rent.stop": owner, "rent.go": owner,
+  "agent.say": owner,
+  "server.gone": owner, rent: owner, "rent.of": owner, "rent.key": owner, "rent.key.gone": owner, "rent.stop": owner, "rent.go": owner,
+  // Models: quest overrides and favourite stars stay owner-only.
+  "quest.model": owner, "model.star": owner,
   // Memory: adding to it (the God trusts it like the owner's words), taking it away, tidying it, starting afresh, and what the nightly care suggests or did.
   "memory.add": owner, "memory.forget": owner, "leader.forget": owner, fresh: owner, care: owner, "routine.undo": owner, suggestion: owner,
   // The God's own folder holds things of all Gods.
@@ -36,7 +39,6 @@ export const ORDERS = {
   words: owner, "word.add": owner, word: owner, "word.gone": owner,
   // People and access.
   "people.add": owner, "people.unadd": owner, "people.remove": owner,
-  room: owner, "room.leave": all, "room.invite": owner, "room.add": owner, "room.unadd": owner, "room.kick": owner,
 } as const satisfies Record<string, Right>
 export type OrderName = keyof typeof ORDERS
 
@@ -44,7 +46,7 @@ export type OrderName = keyof typeof ORDERS
 export const MOVES = {
   say: "member", change: "member", pause: "member", resume: "member", again: "member", anyway: "member", later: "member", make: "member",
   go: "own", model: "own", stop: "own",
-  push: "owner",
+  push: "owner", join: "owner",
 } as const satisfies Record<ActionWhat, "member" | "own" | "owner">
 const NAMES = Object.keys(MOVES) as ActionWhat[]
 

@@ -25,7 +25,7 @@ export function useSpoken({ q, open, setOpen, changes, adds, draft, setDraft, te
   const addField = `quest ${q.id} add`
   const changeVoice = useVoice(changeField)
   const addVoice = useVoice(addField)
-  const target = useMemo(() => q.room ? { room: q.room } : { project: q.project }, [q.room, q.project])
+  const target = useMemo(() => ({ project: q.project }), [q.project])
 
   // Something said is still on its way: the field it belongs to opens again.
   useEffect(() => {

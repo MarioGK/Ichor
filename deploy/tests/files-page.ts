@@ -847,7 +847,7 @@ try {
   await guestPage.goto(`${ichor.url}/#r/r1`)
   await guestPage.waitFor(`!!document.querySelector('.say input[type="file"]') && !!document.querySelector('.say textarea')`, {
     timeout: 12_000,
-    label: "guest room composer mounted",
+    label: "member composer mounted",
   })
 
   await guestPage.chooseFiles('.say input[type="file"]', [fBrief, fFakePng, fFakePdfProgram])
@@ -866,7 +866,7 @@ try {
     gMap.get("report.pdf")?.kind === "Program" && gMap.get("report.pdf")?.marks.includes("program"),
     `Guest report.pdf (MZ) chip wrong: ${JSON.stringify(gMap.get("report.pdf"))}`,
   )
-  check(await guestPage.eval<boolean>(`window.__chipXss === undefined && document.title !== "PWNED"`), "Guest room: script ran from HTML")
+  check(await guestPage.eval<boolean>(`window.__chipXss === undefined && document.title !== "PWNED"`), "Member: script ran from HTML")
 
   // Guest opens brief.docx from chip via touch tap
   await openChipByName(guestPage, "brief.docx", true)
@@ -876,14 +876,14 @@ try {
 
   // Guest sends message in room and verifies it arrives with files
   const guestBriefId = gMap.get("brief.docx")!.mediaId
-  await setTextarea(guestPage, "Guest room files ready")
+  await setTextarea(guestPage, "Member files ready")
   await guestPage.eval(`document.querySelector('.say .send').click()`)
   await guestPage.waitFor(
     `document.querySelectorAll('.tray li').length === 0 && !!document.querySelector('.fc-card[data-media-id=${JSON.stringify(guestBriefId)}] .fc-open')`,
     { timeout: 10_000, label: "guest message with files arrived in room" },
   )
   const guestOverflow = await guestPage.eval<boolean>(`document.documentElement.scrollWidth > window.innerWidth + 1`)
-  check(!guestOverflow, "Guest room page scrolled sideways at 390px")
+  check(!guestOverflow, "Page of the member scrolled sideways at 390px")
 
   const secs = ((Date.now() - tStart) / 1000).toFixed(1)
   console.log(`All ${checks} browser checks in deploy/tests/files-page.ts passed in ${secs}s.`)

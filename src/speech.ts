@@ -5,7 +5,7 @@
  */
 import type { Me } from "./auth.ts"
 import { read as readMedia } from "./media.ts"
-import * as rooms from "./rooms.ts"
+import { seen } from "./member.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { all, get, secret } from "./store.ts"
 import type { Quest } from "./types.ts"
@@ -45,8 +45,8 @@ const BUILT_IN: Word[] = [
 
 const openQuest = (q: Quest) => q.state !== "delivered" && q.state !== "stopped"
 
-/** Builds the ordered vocabulary list for a user and optional workspace or room (at most 300 entries). */
-export function vocabulary(me: Me, x: { project?: string; room?: string } = {}): Word[] {
+/** Builds the ordered vocabulary list for a user and optional workspace (at most 300 entries). */
+export function vocabulary(me: Me, x: { project?: string } = {}): Word[] {
   const byFold = new Map<string, Word>()
   const order: string[] = []
 
@@ -89,27 +89,31 @@ export function vocabulary(me: Me, x: { project?: string; room?: string } = {}):
   }
 
   if (!me.owner) {
-    // Guest: ONLY what rooms.guest already shows them (Gods, people and quest titles of that room).
+    // Member: ONLY what they see in their Gods (God names, built-ins, people of those Gods, and distinctive names in open quest titles).
     // Never the owner's list, servers, leaders, or other workspaces.
-    const s = rooms.scope(me)
-    const room = x.room ? (s.rooms.has(x.room) ? get("room", x.room) : undefined) : undefined
-    const targetRooms = x.room ? (room ? [room] : []) : all("room").filter(r => s.rooms.has(r.id))
-    const godIds = new Set(targetRooms.flatMap(r => r.gods))
-    const memberIds = new Set(targetRooms.flatMap(r => r.members))
-    const roomIds = new Set(targetRooms.map(r => r.id))
+    const s = seen(me)
+    const targetIds = x.project ? (s.gods.has(x.project) ? [x.project] : []) : [...s.gods]
+    const targetSet = new Set(targetIds)
 
-    // Room's Gods first, then built-ins, then room people, then distinctive names in room quest titles.
-    for (const gid of godIds) {
+    for (const gid of targetIds) {
       const p = get("project", gid)
       if (p) add(p.name)
     }
     addBuiltIns()
+    const memberIds = new Set<string>()
+    for (const gid of targetIds) {
+      const p = get("project", gid)
+      for (const uid of p?.members ?? []) memberIds.add(uid)
+    }
+    if (targetSet.size > 0) {
+      for (const u of all("user")) if (u.role === "owner") memberIds.add(u.id)
+    }
     for (const uid of memberIds) {
       const u = get("user", uid)
       if (u?.name) add(u.name)
     }
     for (const q of all("quest")) {
-      if (q.room && roomIds.has(q.room) && openQuest(q)) {
+      if (targetSet.has(q.project) && openQuest(q)) {
         for (const name of distinctiveNames(q.title)) add(name)
       }
     }
@@ -118,14 +122,8 @@ export function vocabulary(me: Me, x: { project?: string; room?: string } = {}):
 
   // Owner: present workspace and own words first, then built-ins, leaders, open quest names, other workspaces, servers.
   const currentProject = x.project ? get("project", x.project) : undefined
-  const currentRoom = x.room ? get("room", x.room) : undefined
-  const roomGodIds = new Set(currentRoom?.gods ?? [])
 
   if (currentProject) add(currentProject.name)
-  for (const gid of roomGodIds) {
-    const p = get("project", gid)
-    if (p) add(p.name)
-  }
 
   // Owner's custom word list from settings (first priority after current workspace)
   const ownWords = get("settings", "main")?.words ?? []
@@ -141,10 +139,9 @@ export function vocabulary(me: Me, x: { project?: string; room?: string } = {}):
   for (const l of leaders) if (currentProject && l.project === currentProject.id) add(l.name)
   for (const l of leaders) if (!currentProject || l.project !== currentProject.id) add(l.name)
 
-  // Distinctive names in titles of open quests (current workspace/room first)
+  // Distinctive names in titles of open quests (current workspace first)
   const quests = all("quest").filter(openQuest)
-  const isCurrentQuest = (q: Quest) =>
-    (currentProject && q.project === currentProject.id) || (currentRoom && q.room === currentRoom.id)
+  const isCurrentQuest = (q: Quest) => !!currentProject && q.project === currentProject.id
   for (const q of quests) if (isCurrentQuest(q)) for (const name of distinctiveNames(q.title)) add(name)
   for (const q of quests) if (!isCurrentQuest(q)) for (const name of distinctiveNames(q.title)) add(name)
 
@@ -156,9 +153,9 @@ export function vocabulary(me: Me, x: { project?: string; room?: string } = {}):
   // Servers
   for (const srv of all("server")) add(srv.id)
 
-  // People in the current room
-  if (currentRoom) {
-    for (const uid of currentRoom.members) {
+  // People in the current workspace
+  if (currentProject?.members?.length) {
+    for (const uid of currentProject.members) {
       const u = get("user", uid)
       if (u?.name) add(u.name)
     }
@@ -725,7 +722,7 @@ async function callProxy(
 /** Transcribes one 16 kHz mono 16-bit PCM WAV piece with silence skipping, concurrency gating, and verbose_json filtering. */
 export async function transcribePiece(
   bytes: Uint8Array,
-  opts: { me: Me; take: string; n: number; early?: boolean; lang?: string; project?: string; room?: string; signal?: AbortSignal },
+  opts: { me: Me; take: string; n: number; early?: boolean; lang?: string; project?: string; signal?: AbortSignal },
 ): Promise<{ text: string; lang: string }> {
   const wav = inspectWav(bytes)
   checkTakeLimit(opts.me.id, opts.me.owner, opts.take, wav.seconds, !!opts.early)
@@ -736,7 +733,7 @@ export async function transcribePiece(
   const s = speaking()
   if (!s) throw new VoiceRetryError("No speech service is set up.", 10, 503)
 
-  const words = vocabulary(opts.me, { project: opts.project, room: opts.room })
+  const words = vocabulary(opts.me, { project: opts.project })
   const prompt = buildPrompt(words)
   const deadline = Date.now() + PIECE_TIMEOUT_MS
   const done = await acquireSlot(opts.me.id, { early: opts.early, deadline, signal: opts.signal })
@@ -794,14 +791,14 @@ export async function transcribeBytes(
   bytes: Uint8Array,
   name: string,
   type: string,
-  opts: { me?: Me; project?: string; room?: string; timeoutMs?: number; signal?: AbortSignal } = {},
+  opts: { me?: Me; project?: string; timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<string> {
   const s = speaking()
   if (!s) throw new Error("No speech service is set up, so the recording stays as sound.")
   if (!/^(audio|video)\//.test(type)) throw new Error("That is no recording.")
 
   const prompt = opts.me
-    ? buildPrompt(vocabulary(opts.me, { project: opts.project, room: opts.room }))
+    ? buildPrompt(vocabulary(opts.me, { project: opts.project }))
     : buildPrompt(BUILT_IN)
   const deadline = Date.now() + (opts.timeoutMs ?? TRANSCRIBE_TIMEOUT_MS)
   const done = await acquireSlot(opts.me?.id ?? "transcribe", { deadline, signal: opts.signal })
@@ -829,7 +826,7 @@ export async function transcribeBytes(
 }
 
 /** The words of a stored whole recording (fallback path & POST /media), through the shared proxy gate. */
-export async function transcribe(id: string, opts: { me?: Me; project?: string; room?: string } = {}): Promise<string> {
+export async function transcribe(id: string, opts: { me?: Me; project?: string } = {}): Promise<string> {
   if (!speaking()) throw new Error("No speech service is set up, so the recording stays as sound.")
   const got = await readMedia(id)
   if (!got || !/^(audio|video)\//.test(got.doc.type)) throw new Error("That is no recording.")
@@ -1013,9 +1010,9 @@ const RIGHT_SYSTEM = [
 /** Runs deterministic rules first, then tries a small fast model via MODEL_URL/MODEL_KEY with strict validation and fallback. */
 export async function makeRight(
   parts: Part[],
-  opts: { me: Me; project?: string; room?: string; signal?: AbortSignal },
+  opts: { me: Me; project?: string; signal?: AbortSignal },
 ): Promise<{ text: string; by: "model" | "rules" }> {
-  const words = vocabulary(opts.me, { project: opts.project, room: opts.room })
+  const words = vocabulary(opts.me, { project: opts.project })
   const ruled = hide(right(parts, words)).trim().slice(0, 20_000)
   if (!ruled) return { text: "", by: "rules" }
 

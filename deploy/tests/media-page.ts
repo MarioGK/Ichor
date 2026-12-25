@@ -22,7 +22,7 @@ import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { sniff } from "../../src/media.ts"
 import { MOST } from "../../src/limits.ts"
-import type { Media, Message, Project, Quest, Room, User } from "../../src/types.ts"
+import type { Media, Message, Project, Quest, User } from "../../src/types.ts"
 import { findChromium, launchPage, startIchor, type Page } from "../page-kit.ts"
 
 const REPO = resolve(import.meta.dir, "../..")
@@ -286,7 +286,13 @@ async function main() {
   }
   const guestUser: User = { id: "guest-1", name: "Marina", email: "marina@example.invalid", role: "guest", at: now - 60_000 }
   const ownerUser: User = { id: "owner", name: "Owner", email: "owner@example.invalid", role: "owner", at: now - 120_000 }
-  const room: Room = { id: "room-1", name: "Pier Crew", owner: "owner", members: ["owner", "guest-1"], gods: ["proj-1"], at: now - 60_000 }
+  const sharedProj: Project = {
+    ...proj,
+    id: "proj-2",
+    name: "Pier Crew",
+    url: "https://example.invalid/pier.git",
+    members: ["guest-1"],
+  }
 
   const seedScreenPath = join(SAMPLES, "screen.png")
   const seedTurnedPath = join(SAMPLES, "turned.jpg")
@@ -297,11 +303,11 @@ async function main() {
 
   const mediaMsgPic: Media = { id: "m_msg_pic", name: "dashboard.png", type: "image/png", size: seedScreenBytes.length, by: "owner", at: now - 50_000, project: "proj-1" }
   const mediaOldHeic: Media = { id: "m_old_heic", name: "legacy.heic", type: "image/heic", size: seedHeicBytes.length, by: "owner", at: now - 49_000, project: "proj-1" }
-  const mediaRoomPic: Media = { id: "m_room_pic", name: "pier.jpg", type: "image/jpeg", size: seedTurnedBytes.length, by: "owner", at: now - 48_000, room: "room-1" }
+  const mediaRoomPic: Media = { id: "m_room_pic", name: "pier.jpg", type: "image/jpeg", size: seedTurnedBytes.length, by: "owner", at: now - 48_000, project: "proj-2" }
   const mediaProofPic: Media = { id: "m_proof_pic", name: "proof-screen.png", type: "image/png", size: seedScreenBytes.length, by: "owner", at: now - 47_000, project: "proj-1" }
 
   const msgOwner: Message = { id: "100000000000000000000001", project: "proj-1", from: "you", by: "owner", text: "Current harbor board and old iPhone photo.", media: ["m_msg_pic", "m_old_heic"], at: now - 40_000 }
-  const msgRoom: Message = { id: "100000000000000000000002", project: "proj-1", room: "room-1", from: "you", by: "owner", text: "Photo from pier seven.", media: ["m_room_pic"], at: now - 35_000 }
+  const msgRoom: Message = { id: "100000000000000000000002", project: "proj-2", from: "you", by: "owner", text: "Photo from pier seven.", media: ["m_room_pic"], at: now - 35_000 }
 
   const quest12: Quest = {
     id: "q-12",
@@ -359,7 +365,7 @@ async function main() {
       { kind: "user", id: ownerUser.id, doc: ownerUser as unknown as Record<string, unknown> },
       { kind: "user", id: guestUser.id, doc: guestUser as unknown as Record<string, unknown> },
       { kind: "project", id: proj.id, doc: proj as unknown as Record<string, unknown> },
-      { kind: "room", id: room.id, doc: room as unknown as Record<string, unknown> },
+      { kind: "project", id: sharedProj.id, doc: sharedProj as unknown as Record<string, unknown> },
       { kind: "media", id: mediaMsgPic.id, doc: mediaMsgPic as unknown as Record<string, unknown> },
       { kind: "media", id: mediaOldHeic.id, doc: mediaOldHeic as unknown as Record<string, unknown> },
       { kind: "media", id: mediaRoomPic.id, doc: mediaRoomPic as unknown as Record<string, unknown> },
@@ -936,10 +942,10 @@ async function main() {
     need(proofDraft.includes("Please also tighten the header spacing."), `Existing draft words were lost: "${proofDraft}"`)
 
     // Confirm nothing was sent by itself.
-    const ownerMsgs = readDbDocs<Message>(server.home, "message").filter(m => m.project === "proj-1" && !m.room)
+    const ownerMsgs = readDbDocs<Message>(server.home, "message").filter(m => m.project === "proj-1")
     need(!ownerMsgs.some(m => m.text.includes("About quest 12")), "Proof mark sent itself instead of staying in draft")
 
-    // --- 13. Guest in a room: mark room picture (uploads with room-1) & verify strict file isolation ---
+    // --- 13. Member in a shared workspace: mark picture (uploads with proj-2) & verify strict file isolation ---
     guestPage = await launchPage({ viewport: "phone", theme: "dark" })
     await guestPage.cdp("Network.setCookie", {
       name: "ichor",
@@ -948,22 +954,22 @@ async function main() {
       httpOnly: true,
       sameSite: "Lax",
     })
-    await guestPage.goto(`${server.url}/#r/room-1`)
-    await guestPage.waitFor(`!!document.querySelector('button.shot[aria-label="Open pier.jpg"]')`, { timeout: 12_000, label: "Guest sees room picture" })
+    await guestPage.goto(`${server.url}/#w/proj-2/chat`)
+    await guestPage.waitFor(`!!document.querySelector('button.shot[aria-label="Open pier.jpg"]')`, { timeout: 12_000, label: "Member sees shared workspace picture" })
 
     await clickCenter(guestPage, 'button.shot[aria-label="Open pier.jpg"]', { touch: true })
-    await guestPage.waitFor(`!!document.querySelector(".pic-dialog[open] .pic-photo")`, { timeout: 10_000, label: "Guest opened room Picture viewer" })
+    await guestPage.waitFor(`!!document.querySelector(".pic-dialog[open] .pic-photo")`, { timeout: 10_000, label: "Member opened Picture viewer" })
     await clickCenter(guestPage, '.pic-dialog[open] button[aria-label="Mark picture"]', { touch: true })
     await drawOnOpenMark(guestPage, { touch: true })
     await clickCenter(guestPage, '.mark-dialog[open] .mark-top .mark-btn-go', { touch: true })
-    await guestPage.waitFor(`!document.querySelector(".mark-dialog[open]") && document.querySelectorAll(".tray li").length === 1 && !document.querySelector(".tray li .chip-bar")`, { timeout: 12_000, label: "Guest marked copy uploaded to room" })
+    await guestPage.waitFor(`!document.querySelector(".mark-dialog[open]") && document.querySelectorAll(".tray li").length === 1 && !document.querySelector(".tray li .chip-bar")`, { timeout: 12_000, label: "Member marked copy uploaded to shared workspace" })
 
-    // Verify the guest's marked copy belongs to room-1 (not proj-1) and can be sent by the guest.
+    // Verify the member's marked copy belongs to proj-2 (not proj-1) and can be sent by the member.
     await clickCenter(guestPage, ".say .send", { touch: true })
-    await guestPage.waitFor(`document.querySelectorAll(".tray li").length === 0`, { timeout: 10_000, label: "Guest sent marked copy in room" })
+    await guestPage.waitFor(`document.querySelectorAll(".tray li").length === 0`, { timeout: 10_000, label: "Member sent marked copy in shared workspace" })
 
-    const guestMarked = readDbDocs<Media>(server.home, "media").find(m => m.by === "guest-1" && m.room === "room-1" && m.name.includes("marked"))
-    need(guestMarked && !guestMarked.project, `Guest marked copy missing or leaked project: ${JSON.stringify(guestMarked)}`)
+    const guestMarked = readDbDocs<Media>(server.home, "media").find(m => m.by === "guest-1" && m.project === "proj-2" && m.name.includes("marked"))
+    need(guestMarked && guestMarked.project === "proj-2", `Member marked copy missing or wrong project: ${JSON.stringify(guestMarked)}`)
 
     // Guest isolation: guest can read room files, gets 404 on owner workspace files (photos, stills, proof).
     const isolation = await guestPage.eval<{ roomOk: number; ownerPic: number; ownerProof: number; ownerStill: number; ownerVideo: number }>(`(async () => {

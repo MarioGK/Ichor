@@ -94,17 +94,16 @@ function makeWav(opts: {
   need(!acceptModelOutput("Do not push to main now.", "Push to main now.", vocab), "Dropped negation must be rejected.")
   need(!acceptModelOutput("Deploy Ichor.", "Deploy Ichor. Also remember to check staging, monitor logs, and notify everyone on Slack!", vocab), "Added content must be rejected.")
 
-  // Direct vocabulary() checks: leaders, open quest names vs delivered quests, guest room quests, 300 cap, prompt < 200 tokens, ICHOR_RIGHT_MODEL
+  // Direct vocabulary() checks: leaders, open quest names vs delivered quests, member isolation, 300 cap, prompt < 200 tokens, ICHOR_RIGHT_MODEL
   const models = { god: "claudeAgent/claude-opus-5-6:medium", leader: "claudeAgent/claude-opus-5-6:high", party: "claudeAgent/claude-opus-5-6:medium", judge: "claudeAgent/claude-opus-5-6:high", helper: "claudeAgent/claude-haiku-5-5:low" }
   save("user", { id: "u-owner", name: "Mario", email: "m@example.com", role: "owner", at: 1 })
   save("user", { id: "u-guest", name: "Beatriz", email: "b@example.com", role: "guest", at: 2 })
-  save("project", { id: "p-unit", name: "Zephyr", url: "https://example.invalid/z.git", branch: "main", rule: "any", servers: [], push: "ask", models })
+  save("project", { id: "p-unit", name: "Zephyr", url: "https://example.invalid/z.git", branch: "main", rule: "any", servers: [], push: "ask", models, members: ["u-guest"] })
   save("project", { id: "p-other", name: "Obsidian", url: "https://example.invalid/o.git", branch: "main", rule: "any", servers: [], push: "ask", models })
-  save("room", { id: "r-unit", name: "Guest Room", owner: "u-owner", members: ["u-owner", "u-guest"], gods: ["p-unit"], at: 3 })
   save("leader", { id: "l-unit", project: "p-unit", name: "Valkyrie", field: "Voice", avatar: 1, xp: 0, level: 1, delivered: 0, memory: [], skills: [], at: 4 })
-  save("quest", { id: "q-open-owner", n: 1, project: "p-unit", title: "Integrate WebSocket AudioWorklet", goal: "g", state: "working", round: 1, at: 5 })
+  save("quest", { id: "q-open-owner", n: 1, project: "p-other", title: "Integrate WebSocket AudioWorklet", goal: "g", state: "working", round: 1, at: 5 })
   save("quest", { id: "q-done-owner", n: 2, project: "p-unit", title: "Old ClosedQuestToken work", goal: "g", state: "delivered", round: 1, at: 6 })
-  save("quest", { id: "q-open-room", n: 3, project: "p-unit", room: "r-unit", title: "Fix LanternWidget layout", goal: "g", state: "working", round: 1, at: 7 })
+  save("quest", { id: "q-open-shared", n: 3, project: "p-unit", title: "Fix LanternWidget layout", goal: "g", state: "working", round: 1, at: 7 })
   save("server", { id: "omega-box", ssh: "omega", on: true })
   save("settings", { id: "main", rent: { on: false, most: 0, day_usd: 0, month_usd: 0, cpu: 2, memory_gb: 4, disk_gb: 20, idle_min: 30, delete_days: 7 }, words: [{ word: "MyCustomLib", heard: ["my custom"] }] })
 
@@ -118,11 +117,11 @@ function makeWav(opts: {
   need(!on.includes("ClosedQuestToken"), "Delivered quest titles must not be added to open-quest vocabulary.")
   need(on.includes("Obsidian") && on.includes("omega-box"), "Owner vocabulary must include other workspaces and servers.")
 
-  const gv = vocabulary(guestMe, { room: "r-unit" })
+  const gv = vocabulary(guestMe, { project: "p-unit" })
   const gn = gv.map(w => w.word)
-  need(gn.includes("Zephyr") && gn.includes("Beatriz") && gn.includes("LanternWidget"), `Guest vocab missing room items: ${JSON.stringify(gn)}`)
+  need(gn.includes("Zephyr") && gn.includes("Beatriz") && gn.includes("LanternWidget"), `Member vocab missing workspace items: ${JSON.stringify(gn)}`)
   need(!gn.includes("Valkyrie") && !gn.includes("WebSocket") && !gn.includes("Obsidian") && !gn.includes("omega-box") && !gn.includes("MyCustomLib"),
-    `Guest vocab leaked private owner items: ${JSON.stringify(gn)}`)
+    `Member vocab leaked private owner items: ${JSON.stringify(gn)}`)
 
   // 300-word cap & < 200-token prompt check
   for (let i = 0; i < 350; i++) save("server", { id: `srv-cap-${i}`, ssh: null, on: true })
@@ -427,22 +426,15 @@ try {
   owner.order("word.add", { word: "OpenTofu", heard: "open tofu" })
   await owner.until("word.add did not merge.", m => m.kind === "settings" && m.doc?.words?.length === 2)
 
-  // Create a room with Atlas only, invite guest
-  owner.order("room", { name: "Public Hall", gods: [atlas.id] })
-  const room = await owner.until("Room not created.", m => m.kind === "room" && m.doc)
-  owner.order("room.invite", { id: room.id })
-  const invite = await owner.until("Invite not created.", m => m.invite)
+  // Add guest to Atlas by email, then sign them in via OAuth
+  owner.order("people.add", { project: atlas.id, email: "guest@example.com" })
+  await owner.until("Guest email not added to Atlas.", m => m.kind === "project" && m.doc?.id === atlas.id && m.doc?.expected?.includes("guest@example.com"))
 
-  const start = await stay(new URL(invite.url).pathname), loginCookie = cookieOf(start, "ichor-login")
+  const start = await stay("/auth/login"), loginCookie = cookieOf(start, "ichor-login")
   asked = new URL(start.headers.get("location") ?? url).searchParams
   const back = await stay(`/auth/callback?code=1&state=${asked.get("state")}`, { headers: { cookie: loginCookie } })
   const guestCookie = cookieOf(back, "ichor")
   need(back.status === 303 && guestCookie, "Guest sign-in failed.")
-
-  // Also seed a Leader, an owner quest, and a room quest directly into sqlite? No, server is live in memory!
-  // Let's create a second room that the guest is NOT in, to verify room isolation too.
-  owner.order("room", { name: "Private Room", gods: [vault.id] })
-  const privateRoom = await owner.until("Private room not created.", m => m.kind === "room" && m.doc?.name === "Private Room" && m.doc)
 
   // Guest cannot call owner-only `words` or `word.add` orders
   const guest = live(guestCookie)
@@ -450,7 +442,7 @@ try {
   guest.order("words", { words: [{ word: "Hack", heard: [] }] })
   await guest.until("Guest was allowed to edit words.", m => m.wrong === "Only the owner can do that.")
 
-  // --- 1. GET /voice/words: Auth, origin, owner vocabulary, guest isolation ---
+  // --- 1. GET /voice/words: Auth, origin, owner vocabulary, member isolation ---
   need((await fetch(`${url}/voice/words?project=${atlas.id}`)).status === 401, "GET /voice/words must require session.")
   need((await fetch(`${url}/voice/words?project=${atlas.id}`, { headers: { cookie: ownerCookie, origin: "https://evil.example" } })).status === 403, "GET /voice/words must reject wrong origin.")
 
@@ -465,21 +457,21 @@ try {
   need(ownerNames.includes("SecretVault"), "Owner words must include other workspaces.")
   need(ownerNames.includes("gamma-node") && ownerNames.includes("secret-delta"), "Owner words must include servers.")
 
-  // Guest requesting a project or another room is refused
-  need((await fetch(`${url}/voice/words?project=${atlas.id}`, { headers: { cookie: guestCookie } })).status === 403, "Guest must not access project vocabulary.")
-  need((await fetch(`${url}/voice/words?room=${privateRoom.id}`, { headers: { cookie: guestCookie } })).status === 400, "Guest must not access unowned room vocabulary.")
+  // Member requesting an unowned workspace or omitting project is refused
+  need((await fetch(`${url}/voice/words`, { headers: { cookie: guestCookie } })).status === 403, "Member must specify a workspace.")
+  need((await fetch(`${url}/voice/words?project=${vault.id}`, { headers: { cookie: guestCookie } })).status === 403, "Member must not access unowned workspace vocabulary.")
 
-  // Guest requesting their own room gets ONLY room Gods, room people, built-ins — NEVER owner's list, servers, or other workspaces!
-  const guestWordsRes = await fetch(`${url}/voice/words?room=${room.id}`, { headers: { cookie: guestCookie } })
-  need(guestWordsRes.ok, `Guest GET /voice/words failed: ${guestWordsRes.status}`)
+  // Member requesting their own workspace gets ONLY its God, people, built-ins — NEVER owner's list, servers, or other workspaces!
+  const guestWordsRes = await fetch(`${url}/voice/words?project=${atlas.id}`, { headers: { cookie: guestCookie } })
+  need(guestWordsRes.ok, `Member GET /voice/words failed: ${guestWordsRes.status}`)
   const guestWords = (await guestWordsRes.json() as { words: { word: string; heard: string[] }[] }).words
   const guestNames = guestWords.map(w => w.word)
-  need(guestNames.includes("Atlas"), "Guest vocabulary must include room's God.")
-  need(guestNames.includes("Camila"), "Guest vocabulary must include room member's name.")
-  need(guestNames.includes("Ichor") && guestNames.includes("TerraScale"), "Guest vocabulary must include built-ins.")
-  need(!guestNames.includes("SecretVault"), "Guest vocabulary leaked another workspace!")
-  need(!guestNames.includes("OwnerSpecialTerm") && !guestNames.includes("OpenTofu"), "Guest vocabulary leaked owner's word list!")
-  need(!guestNames.includes("gamma-node") && !guestNames.includes("secret-delta"), "Guest vocabulary leaked server names!")
+  need(guestNames.includes("Atlas"), "Member vocabulary must include their God.")
+  need(guestNames.includes("Camila"), "Member vocabulary must include member's name.")
+  need(guestNames.includes("Ichor") && guestNames.includes("TerraScale"), "Member vocabulary must include built-ins.")
+  need(!guestNames.includes("SecretVault"), "Member vocabulary leaked another workspace!")
+  need(!guestNames.includes("OwnerSpecialTerm") && !guestNames.includes("OpenTofu"), "Member vocabulary leaked owner's word list!")
+  need(!guestNames.includes("gamma-node") && !guestNames.includes("secret-delta"), "Member vocabulary leaked server names!")
 
   // --- 2. POST /voice: WAV checks, silence, spoken, hallucinations, prompt echo, lang retry, 429, concurrency gate ---
   const spokenWav = makeWav({ seconds: 1.0, amplitude: 0.25 })
@@ -495,7 +487,7 @@ try {
   // Auth & origin checks
   need((await fetch(`${url}/voice?take=${take1}&n=0&project=${atlas.id}`, { method: "POST", headers: { cookie: ownerCookie }, body: spokenWav as BodyInit })).status === 403, "POST /voice must require origin.")
   need((await postVoice(`take=${take1}&n=0&project=${atlas.id}`, spokenWav, "")).status === 401, "POST /voice must require session.")
-  need((await postVoice(`take=${take1}&n=0&project=${atlas.id}`, spokenWav, guestCookie)).status === 403, "Guest must not POST /voice to a project.")
+  need((await postVoice(`take=${take1}&n=0&project=${vault.id}`, spokenWav, guestCookie)).status === 403, "Member must not POST /voice to an unowned project.")
 
   // Bad pieces -> 400 / 413
   need((await postVoice(`take=bad&n=0&project=${atlas.id}`, spokenWav)).status === 400, "Bad take id must return 400.")
@@ -527,8 +519,8 @@ try {
   need(spJson.text === "um so itcher and terascale" && spJson.lang === "en", `Unexpected spoken result: ${JSON.stringify(spJson)}`)
   need(sttLastPrompt.startsWith("Atlas, OwnerSpecialTerm, OpenTofu"), `Prompt should put current workspace and own words first, got: ${sttLastPrompt}`)
 
-  // Guest spoken piece -> prompt sent to proxy NEVER contains owner's private names!
-  const gSpRes = await postVoice(`take=${take1}&n=1&early=0&room=${room.id}`, spokenWav, guestCookie)
+  // Member spoken piece -> prompt sent to proxy NEVER contains owner's private names!
+  const gSpRes = await postVoice(`take=${take1}&n=1&early=0&project=${atlas.id}`, spokenWav, guestCookie)
   need(gSpRes.ok, `Guest spoken POST /voice failed: ${gSpRes.status}`)
   need(sttLastPrompt.includes("Atlas") && !sttLastPrompt.includes("SecretVault") && !sttLastPrompt.includes("OwnerSpecialTerm") && !sttLastPrompt.includes("gamma-node"),
     `Guest proxy prompt leaked owner names: ${sttLastPrompt}`)
@@ -590,9 +582,9 @@ try {
     postVoice(`take=${take2}&n=1&project=${atlas.id}`, spokenWav, ownerCookie),
     postVoice(`take=${take2}&n=2&project=${atlas.id}`, spokenWav, ownerCookie),
     postVoice(`take=${take2}&n=3&project=${atlas.id}`, spokenWav, ownerCookie),
-    postVoice(`take=${take2}&n=0&room=${room.id}`, spokenWav, guestCookie),
-    postVoice(`take=${take2}&n=1&room=${room.id}`, spokenWav, guestCookie),
-    postVoice(`take=${take2}&n=2&room=${room.id}`, spokenWav, guestCookie),
+    postVoice(`take=${take2}&n=0&project=${atlas.id}`, spokenWav, guestCookie),
+    postVoice(`take=${take2}&n=1&project=${atlas.id}`, spokenWav, guestCookie),
+    postVoice(`take=${take2}&n=2&project=${atlas.id}`, spokenWav, guestCookie),
   ]
   await Bun.sleep(40)
   // While owner already has 2 slots busy, an early=1 piece MUST be refused immediately with 429!

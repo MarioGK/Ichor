@@ -290,13 +290,24 @@
 }
 
 .voice-word-actions button {
-  min-height: 32px;
-  padding: 3px 9px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 12px;
   font-size: 13px;
 }
 
 .voice-word-add {
   margin-top: 2px;
+}
+
+.st-main .voice-words-block {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.st-main .voice-word-add .two {
+  grid-template-columns: 1fr;
 }
 
 /* Touch and narrow phone layout: big thumb-friendly button >= 48px */
@@ -318,8 +329,7 @@
   .voice-offer-actions button,
   .voice-undo button,
   .voice-status button,
-  .voice-toggle,
-  .voice-word-actions button {
+  .voice-toggle {
     min-height: 38px;
   }
 

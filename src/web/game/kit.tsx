@@ -861,7 +861,7 @@ const FRAME_STROKES: Record<Tone, string> = {
  * - kind="judge-emblem": pure judge() from src/web/game/sigil/world.ts
  * - kind="relic": pure relic()/relicPreset() from src/web/game/sigil/world.ts
  * - kind="empty": pure emptyScene() from src/web/game/sigil/world.ts
- * - custom `src` or `vacant` or `room`/`person`/`ichor`: framed sigil SVG
+ * - custom `src` or `vacant` or `person`/`ichor`: framed sigil SVG
  */
 export function SigilFrame({
   sigil,
@@ -972,7 +972,7 @@ export function SigilFrame({
     )
   }
 
-  const fk: FrameKind = kind === "room" ? "room" : kind === "person" ? "person" : kind === "ichor" ? "workspace" : "leader"
+  const fk: FrameKind = kind === "person" ? "person" : kind === "ichor" ? "workspace" : "leader"
   const f = frames[fk]
   const imgSrc = vacant ? vacantSigil : (src ?? sigilByNumber(sigil ?? 1))
   return (
@@ -1229,11 +1229,14 @@ export type TipProps = {
   title?: string
   tone?: Tone
   block?: boolean
+  /** What the button of a tip without children is called and shows. */
+  label?: string
+  mark?: ReactNode
   children?: ReactNode
   className?: string
 }
 
-export function Tip({ text, title, tone, block, children, className }: TipProps) {
+export function Tip({ text, title, tone, block, label, mark, children, className }: TipProps) {
   const tipId = useId()
   const wrapRef = useRef<HTMLSpanElement | null>(null)
   const popRef = useRef<HTMLDivElement | null>(null)
@@ -1267,8 +1270,10 @@ export function Tip({ text, title, tone, block, children, className }: TipProps)
   useEffect(() => {
     if (!open) return
     const onScrollOrResize = () => place()
+    // Escape closes only the tip, not the page behind it.
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault()
         setOpen(false)
         setPinned(false)
       }
@@ -1281,12 +1286,12 @@ export function Tip({ text, title, tone, block, children, className }: TipProps)
     }
     window.addEventListener("scroll", onScrollOrResize, true)
     window.addEventListener("resize", onScrollOrResize)
-    window.addEventListener("keydown", onKey)
+    window.addEventListener("keydown", onKey, true)
     document.addEventListener("pointerdown", onDocPointer, true)
     return () => {
       window.removeEventListener("scroll", onScrollOrResize, true)
       window.removeEventListener("resize", onScrollOrResize)
-      window.removeEventListener("keydown", onKey)
+      window.removeEventListener("keydown", onKey, true)
       document.removeEventListener("pointerdown", onDocPointer, true)
     }
   }, [open, place])
@@ -1358,7 +1363,7 @@ export function Tip({ text, title, tone, block, children, className }: TipProps)
           <button
             type="button"
             className="gk-tip-btn"
-            aria-label={title ?? "Details"}
+            aria-label={label ?? title ?? "Details"}
             aria-expanded={open}
             onClick={() => {
               setPinned(p => {
@@ -1369,7 +1374,7 @@ export function Tip({ text, title, tone, block, children, className }: TipProps)
               })
             }}
           >
-            <Glyph name="info" size={16} />
+            {mark ?? <Glyph name="info" size={16} />}
           </button>
         )}
       </span>

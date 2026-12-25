@@ -286,13 +286,15 @@ function seedDb(homeDir: string) {
       helper: "claudeAgent/claude-haiku-5-5:low",
     },
   }
-  const room = {
-    id: "room-hall",
+  const hallProject = {
+    id: "proj-hall",
     name: "Public Hall",
-    owner: "owner",
-    members: ["owner"],
-    gods: ["proj-atlas"],
-    at: now - 60_000,
+    url: "https://example.invalid/hall.git",
+    branch: "main",
+    rule: "any",
+    servers: [],
+    push: "ask",
+    models: project.models,
   }
   const quest = {
     id: "quest-one",
@@ -307,7 +309,7 @@ function seedDb(homeDir: string) {
   }
   db.transaction(() => {
     put.run("project", project.id, JSON.stringify(project))
-    put.run("room", room.id, JSON.stringify(room))
+    put.run("project", hallProject.id, JSON.stringify(hallProject))
     put.run("quest", quest.id, JSON.stringify(quest))
   })()
   db.close()
@@ -618,8 +620,8 @@ async function main() {
     await cdp1.eval(`document.querySelector(".say .voice-offer button.go").click()`)
     await cdp1.waitFor("offer dismissed after Yes", `!document.querySelector(".say .voice-offer")`, 4_000)
 
-    // Open Settings and verify Veloxis is listed under "Words I use", then test add/change/remove
-    await cdp1.eval(`location.hash = "settings"`)
+    // Open Settings -> Dictation and verify Veloxis is listed under "Words I use", then test add/change/remove
+    await cdp1.eval(`location.hash = "settings/voice"`)
     await cdp1.waitFor("Veloxis shown in Words I use", `document.querySelector(".voice-words-list")?.textContent?.includes("Veloxis")`, 5_000)
 
     // Add a word in Settings
@@ -813,11 +815,11 @@ async function main() {
     await cdp1.eval(`document.querySelector(".say .voice-auto input[type=checkbox]").click()`)
 
     // =========================================================================
-    // TEST 6: Same dictation component works in Room, 'Change something', and Tavern
+    // TEST 6: Same dictation component works in second God, 'Change something', and Tavern
     // =========================================================================
-    // 6A. Room
-    await cdp1.eval(`location.hash = "r/room-hall"`)
-    await cdp1.waitFor("room composer ready", `document.querySelector(".gchat-head-title")?.textContent === "Public Hall" && !!document.querySelector(".say .voice-btn")`)
+    // 6A. Second God
+    await cdp1.eval(`location.hash = "w/proj-hall/chat"`)
+    await cdp1.waitFor("second God composer ready", `document.querySelector(".gchat-head-title")?.textContent === "Public Hall" && !!document.querySelector(".say .voice-btn")`)
     setStt("normal", ["room voice check"])
     await cdp1.eval(`window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`)
     await cdp1.waitFor("room recording on", `document.querySelector(".say .dictation")?.getAttribute("data-state") === "on"`)

@@ -214,7 +214,6 @@ holds.add(() => {
 function cleanTarget(target: Target): Target {
   return {
     ...(target.project ? { project: target.project } : {}),
-    ...(target.room ? { room: target.room } : {}),
   }
 }
 
@@ -493,8 +492,7 @@ function voiceUrl(rec: TakeRecord, n: number, early: boolean, lang?: string): st
   params.set("n", String(n))
   params.set("early", early ? "1" : "0")
   if (lang) params.set("lang", lang)
-  if (rec.target.room) params.set("room", rec.target.room)
-  else if (rec.target.project) params.set("project", rec.target.project)
+  if (rec.target.project) params.set("project", rec.target.project)
   return `/voice?${params.toString()}`
 }
 

@@ -4,10 +4,11 @@
  * - `bringFilm(s, doc, maxBytes)`: copies video (if within size limit), ordered stills, and words.txt in one `run()` call
  *   and formats prompt lines for agents.
  */
+import * as access from "./access.ts"
 import type { Me } from "./auth.ts"
 import { bytesReader, probeVideo } from "./film-probe.ts"
 import { drop, keep, read, sniff } from "./media.ts"
-import * as rooms from "./rooms.ts"
+import * as shared from "./shared.ts"
 import { hide } from "./secret.ts"
 import { run } from "./servers.ts"
 import { speech, transcribeBytes } from "./speech.ts"
@@ -120,15 +121,15 @@ export type FilmHandlerOpts = {
   directAudioLimit?: number
 }
 
-/** Checks that `me` uploaded `id`, may still read it, is still in its room, and that `id` is a video. */
+/** Checks that `me` uploaded `id`, may still read it, still belongs to its workspace, and that `id` is a video. */
 function authorizeVideo(me: Me, id: string): Media | Response {
-  const video = rooms.mayRead(me, id)
+  const video = shared.mayRead(me, id)
   if (!video) return wrong(404, "Nothing here.")
   if (video.by !== me.id) return wrong(403, "Only the person who uploaded this video can add its stills and words.")
-  if (video.room) {
-    const room = get("room", video.room)
-    if (!room || room.archived || (!room.members.includes(me.id) && !(me.owner && room.owner === me.id))) {
-      return wrong(403, "You are no longer in this room.")
+  if (video.project) {
+    const project = get("project", video.project)
+    if (!project || project.archived || !access.belongs(me, video.project)) {
+      return wrong(403, "You no longer belong to this workspace.")
     }
   }
   if (!video.type.startsWith("video/")) return wrong(400, "That file is not a video.")
@@ -195,7 +196,6 @@ async function handleSoundPart(r: Request, me: Me, video: Media, url: URL, opts:
     const raw = await transcribeBytes(bytes, `sound-${part}.wav`, "audio/wav", {
       me,
       project: video.project,
-      room: video.room,
       timeoutMs: opts.transcribeTimeoutMs,
       signal: r.signal,
     })
@@ -324,7 +324,6 @@ async function handleFilmCommit(r: Request, me: Me, video: Media, opts: FilmHand
             const raw = await transcribeBytes(stored.bytes, stored.doc.name, stored.doc.type, {
               me,
               project: video.project,
-              room: video.room,
               timeoutMs: opts.transcribeTimeoutMs,
               signal: r.signal,
             })
@@ -337,7 +336,7 @@ async function handleFilmCommit(r: Request, me: Me, video: Media, opts: FilmHand
     }
   }
 
-  // Store new stills via keep() with the video's project, room, and `of`.
+  // Store new stills via keep() with the video's project and `of`.
   const storedStills: { id: string; at: number }[] = []
   try {
     for (let i = 0; i < stillBytes.length; i++) {
@@ -346,7 +345,6 @@ async function handleFilmCommit(r: Request, me: Me, video: Media, opts: FilmHand
         name: stillFilename(i + 1, at),
         by: me.id,
         project: video.project,
-        room: video.room,
         of: video.id,
         type: "image/jpeg",
       })

@@ -52,7 +52,7 @@ function bucket() {
   return made.then(() => terrascale!.files().bucket(BUCKET))
 }
 
-type Meta = { name: string; by: string; project?: string; room?: string; of?: string }
+type Meta = { name: string; by: string; project?: string; of?: string }
 
 async function store(id: string, part: string, size: number, said: string, x: Meta): Promise<Media> {
   if (!size) throw new Error("That file is empty.")
@@ -73,7 +73,7 @@ async function store(id: string, part: string, size: number, said: string, x: Me
     if (!put.ok) { console.error("TerraScale Files took no file:", put.error.code); throw new Error("The file could not be stored. Try again.") }
   } else await rename(part, `${dir}/${id}`)
   return save("media", {
-    id, name, type, size, by: x.by, at: Date.now(), project: x.project, room: x.room,
+    id, name, type, size, by: x.by, at: Date.now(), project: x.project,
     kind: detected.kind,
     ...(detected.odd !== undefined && { odd: detected.odd }),
     ...(detected.macros && { macros: true }),

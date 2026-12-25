@@ -8,7 +8,6 @@ export type Uploaded = Media & { text?: string }
 
 export type UploadTarget = {
   project?: string
-  room?: string
   name?: string
 }
 
@@ -87,11 +86,11 @@ function parseJson(text: string): Record<string, unknown> | undefined {
 
 function deniedMessage(status: number, serverWrong: string | undefined, target: UploadTarget): string {
   if (status === 401) return "You are signed out. Sign in again and send the file again."
-  if (target.room) {
-    if (serverWrong === "There is no such room.") {
-      return "You are no longer in this room. Ask the owner for a new invitation, or remove this file."
+  if (target.project) {
+    if (serverWrong === "There is no such workspace.") {
+      return "You no longer belong to this workspace. Ask the owner to add you again, or remove this file."
     }
-    return serverWrong || "You cannot send files to this room."
+    return serverWrong || "You cannot send files to this workspace."
   }
   return serverWrong || "You cannot send files here."
 }
@@ -140,7 +139,6 @@ export function send(file: Blob, target: UploadTarget, opts: UploadOptions = {})
     p.set("name", name)
     p.set("size", String(total))
     p.set("type", type)
-    if (target.room !== undefined) p.set("room", target.room)
     if (target.project !== undefined) p.set("project", target.project)
     return p
   }

@@ -808,7 +808,7 @@ function mix(a: Float32Array, b: Float32Array): Float32Array {
       return Response.json({ text: "Recovered after 429.", lang: "en" })
     }) as unknown as typeof fetch
 
-    await takeMod.start({ field: "f-429", person: "u1", target: { room: "r1" } })
+    await takeMod.start({ field: "f-429", person: "u1", target: { project: "p1" } })
     const oneUtterance = concat(makeSilence(0.3), makeSpeech(1.4, 0.14, 155), makeSilence(0.3))
     for (let off = 0; off < oneUtterance.length; off += FRAME_SAMPLES) {
       const f = oneUtterance.subarray(off, Math.min(oneUtterance.length, off + FRAME_SAMPLES))
@@ -835,7 +835,7 @@ function mix(a: Float32Array, b: Float32Array): Float32Array {
       return Response.json({ wrong: "Not allowed in this room." }, { status: 403 })
     }) as unknown as typeof fetch
 
-    await takeMod.start({ field: "f-403", person: "u1", target: { room: "r1" } })
+    await takeMod.start({ field: "f-403", person: "u1", target: { project: "p1" } })
     for (let off = 0; off < oneUtterance.length; off += FRAME_SAMPLES) {
       const f = oneUtterance.subarray(off, Math.min(oneUtterance.length, off + FRAME_SAMPLES))
       if (f.length === FRAME_SAMPLES) emitFrame(f)

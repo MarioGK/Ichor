@@ -1,6 +1,8 @@
 /** Fast in-memory search over a workspace's messages, quests, tasks, results, tavern and memory. */
 import type { Me } from "./auth.ts"
-import { guest, scope, type Scope } from "./rooms.ts"
+import { seen } from "./member.ts"
+import { scrubEngineText } from "./owner-view.ts"
+import { partOf } from "./shared.ts"
 import { all, get } from "./store.ts"
 import type { Docs, Kind, Leader, Message, Project, Quest, Task, Tavern, User } from "./types.ts"
 
@@ -9,7 +11,6 @@ export type Hit = {
   kind: HitKind
   id: string
   project: string
-  room?: string
   quest?: string
   n?: number
   /** Present on a Leader's memory or skill so the page can open that Leader directly. */
@@ -34,7 +35,7 @@ export function fold(s: string): string {
   return s.normalize("NFD").replace(DIACRITICS, "").toLowerCase()
 }
 
-// --- Per-document normalized text caches (owner only; guests never touch raw caches) ---
+// --- Per-document normalized text caches (a member's search only ever sees what `member.ts` leaves of a document) ---
 
 const messageCache = new WeakMap<Message, string>()
 const tavernCache = new WeakMap<Tavern, string>()
@@ -48,9 +49,11 @@ type LeaderMemNorm = { id: string; text: string; norm: string; at: number }
 type LeaderSkillNorm = { id: string; name: string; text: string; normName: string; normBody: string; combined: string; at: number }
 const leaderCache = new WeakMap<Leader, { memories: LeaderMemNorm[]; skills: LeaderSkillNorm[] }>()
 
+const shownMessageText = (m: Message) => m.from === "god" ? scrubEngineText(m.text) : m.text
+
 const normMessage = (m: Message) => {
   let n = messageCache.get(m)
-  if (n === undefined) messageCache.set(m, n = fold(m.text))
+  if (n === undefined) messageCache.set(m, n = fold(shownMessageText(m)))
   return n
 }
 
@@ -125,7 +128,6 @@ type Candidate = {
   kind: HitKind
   id: string
   project: string
-  room?: string
   quest?: string
   n?: number
   leader?: string
@@ -253,33 +255,11 @@ function snippet(raw: string, terms: readonly string[]): { text: string; marks: 
 
 // --- Display helpers ---
 
-function ownerMessageTitle(m: Message, meId: string): string {
-  if (m.from === "god") {
-    const p = m.project ? get("project", m.project) : undefined
-    return m.room && p ? `${p.name}’s God` : "God"
-  }
-  if (m.by) {
-    const p = get("project", m.by)
-    if (p) return `${p.name}’s God`
-    if (m.by === meId) return "You"
-    return get("user", m.by)?.name || "Somebody"
-  }
-  return "You"
-}
-
-function guestMessageTitle(s: Scope, m: Message): string {
-  if (m.from === "god") {
-    const raw = m.project ? get("project", m.project) : undefined
-    const vp = raw ? guest(s, "project", raw) as Project | undefined : undefined
-    return vp ? `${vp.name}’s God` : "God"
-  }
-  if (m.by === s.me.id) return "You"
-  if (m.by) {
-    const raw = get("user", m.by)
-    const vu = raw ? guest(s, "user", raw) as User | undefined : undefined
-    return vu?.name || "Somebody"
-  }
-  return "Somebody"
+function messageTitle(m: Message, meId: string): string {
+  if (m.from === "god") return "God"
+  if (!m.by || m.by === meId) return "You"
+  const p = get("project", m.by)
+  return p ? `${p.name}’s God` : get("user", m.by)?.name || "Somebody"
 }
 
 function tavernTitle(t: Tavern, meId: string, leaderNames?: Map<string, string>): string {
@@ -291,7 +271,7 @@ function tavernTitle(t: Tavern, meId: string, leaderNames?: Map<string, string>)
 
 // --- Public search ---
 
-export function search(me: Me, x: { project?: string; room?: string; text: string }): Hit[] {
+export function search(me: Me, x: { project?: string; text: string }): Hit[] {
   const query = fold(x.text.trim())
   if (!query) return []
   const terms = [...new Set(query.split(/\s+/).filter(Boolean))]
@@ -306,79 +286,25 @@ export function search(me: Me, x: { project?: string; room?: string; text: strin
 
   const buckets: Record<HitKind, Candidate[]> = { quest: [], task: [], result: [], message: [], tavern: [], memory: [] }
 
-  const s = me.owner ? undefined : scope(me)
+  const s = me.owner ? undefined : seen(me)
   /** All documents of a kind that this one may see, and only as they may see them. */
-  const see = <K extends Kind>(kind: K): Docs[K][] => s ? all(kind).flatMap(d => (guest(s, kind, d) as Docs[K] | undefined) ?? []) : all(kind)
-  if (s) {
-    // Guest: compute scope once, never inspect raw documents for search text, counts or snippets.
-    const allowedRooms = x.room ? (s.rooms.has(x.room) ? new Set([x.room]) : new Set<string>()) : s.rooms
-    for (const m of all("message")) {
-      if (m.wake) continue
-      if (!m.room || !allowedRooms.has(m.room)) continue
-      if (x.project && m.project !== x.project) continue
-      const v = guest(s, "message", m) as Message | undefined
-      if (!v) continue
-      if (!hasAll(fold(v.text), terms)) continue
-      push(buckets.message, {
-        kind: "message",
-        id: v.id,
-        project: v.project,
-        room: v.room,
-        quest: v.quest,
-        title: guestMessageTitle(s, v),
-        raw: v.text,
-        rank: 1,
-        at: v.at,
-      })
-    }
-
-    for (const q of all("quest")) {
-      // What belongs to a God of theirs is found below, with all of it.
-      if (!q.room || !allowedRooms.has(q.room) || s.seen.gods.has(q.project)) continue
-      if (x.project && q.project !== x.project) continue
-      const v = guest(s, "quest", q) as Quest | undefined
-      if (!v) continue
-      const titleNorm = fold(v.title)
-      const bodyRaw = v.plan?.summary ?? ""
-      const bodyNorm = fold(bodyRaw)
-      const combined = titleNorm && bodyNorm ? `${titleNorm}\n${bodyNorm}` : titleNorm || bodyNorm
-      let rank = 0
-      if (exactQuestNum !== undefined && v.n === exactQuestNum) rank = 4
-      else if (tokenQuestNum !== undefined && v.n === tokenQuestNum && (!otherTerms.length || hasAll(combined, otherTerms))) rank = 3.5
-      else rank = titleRank(titleNorm, combined, terms)
-      if (!rank) continue
-      push(buckets.quest, {
-        kind: "quest",
-        id: v.id,
-        project: v.project,
-        room: v.room,
-        quest: v.id,
-        n: v.n,
-        title: v.title,
-        raw: bodyRaw,
-        rank,
-        at: v.at,
-      })
-    }
-  }
-  if (!s || s.seen.gods.size) {
-    const scopeRoom = x.room
-    const scopeProject = scopeRoom ? undefined : x.project
+  const see = <K extends Kind>(kind: K): Docs[K][] => s ? all(kind).flatMap(d => (partOf(s, kind, d) as Docs[K] | undefined) ?? []) : all(kind)
+  if (!s || s.gods.size) {
+    const scopeProject = x.project
     const questInScope = new Map<string, Quest>()
 
-    // 1. Messages. Those of rooms are found above for a guest.
-    for (const m of s ? [] : all("message")) {
+    // 1. Messages
+    for (const m of see("message")) {
       if (m.wake) continue
-      if (scopeRoom ? m.room !== scopeRoom : scopeProject && m.project !== scopeProject) continue
+      if (scopeProject && m.project !== scopeProject) continue
       if (!hasAll(normMessage(m), terms)) continue
       push(buckets.message, {
         kind: "message",
         id: m.id,
         project: m.project,
-        ...(m.room && { room: m.room }),
         ...(m.quest && { quest: m.quest }),
-        title: ownerMessageTitle(m, me.id),
-        raw: m.text,
+        title: messageTitle(m, me.id),
+        raw: shownMessageText(m),
         rank: 1,
         at: m.at,
       })
@@ -386,8 +312,7 @@ export function search(me: Me, x: { project?: string; room?: string; text: strin
 
     // 2. Quests & quest-level results (built, evidence, judge found)
     for (const q of see("quest")) {
-      if (s && !s.seen.gods.has(q.project)) continue
-      if (scopeRoom ? q.room !== scopeRoom : scopeProject && q.project !== scopeProject) continue
+      if (scopeProject && q.project !== scopeProject) continue
       questInScope.set(q.id, q)
       const nq = normQuest(q)
       let rank = 0
@@ -399,7 +324,6 @@ export function search(me: Me, x: { project?: string; room?: string; text: strin
           kind: "quest",
           id: q.id,
           project: q.project,
-          ...(q.room && { room: q.room }),
           quest: q.id,
           n: q.n,
           title: q.title,
@@ -413,7 +337,6 @@ export function search(me: Me, x: { project?: string; room?: string; text: strin
           kind: "result",
           id: `quest:${q.id}`,
           project: q.project,
-          ...(q.room && { room: q.room }),
           quest: q.id,
           n: q.n,
           title: q.title,
@@ -436,7 +359,6 @@ export function search(me: Me, x: { project?: string; room?: string; text: strin
           kind: "task",
           id: t.id,
           project: q.project,
-          ...(q.room && { room: q.room }),
           quest: q.id,
           n: q.n,
           title: t.title,
@@ -450,7 +372,6 @@ export function search(me: Me, x: { project?: string; room?: string; text: strin
           kind: "result",
           id: `task:${t.id}`,
           project: q.project,
-          ...(q.room && { room: q.room }),
           quest: q.id,
           n: q.n,
           title: t.title,
@@ -461,73 +382,71 @@ export function search(me: Me, x: { project?: string; room?: string; text: strin
       }
     }
 
-    // 4. Tavern & Memory belong to workspaces, not rooms.
-    if (!scopeRoom) {
-      let leaderNames: Map<string, string> | undefined
-      for (const t of see("tavern")) {
-        if (scopeProject && t.project !== scopeProject) continue
-        if (!hasAll(normTavern(t), terms)) continue
-        if (t.kind === "leader" && !get("leader", t.from) && !leaderNames) {
-          leaderNames = new Map(all("leader").map(l => [`${l.project}\0${l.name}`, l.name]))
-        }
-        push(buckets.tavern, {
-          kind: "tavern",
-          id: t.id,
-          project: t.project,
-          ...(t.quest && { quest: t.quest }),
-          title: tavernTitle(t, me.id, leaderNames),
-          raw: t.text,
+    // 4. Tavern & Memory
+    let leaderNames: Map<string, string> | undefined
+    for (const t of see("tavern")) {
+      if (scopeProject && t.project !== scopeProject) continue
+      if (!hasAll(normTavern(t), terms)) continue
+      if (t.kind === "leader" && !get("leader", t.from) && !leaderNames) {
+        leaderNames = new Map(all("leader").map(l => [`${l.project}\0${l.name}`, l.name]))
+      }
+      push(buckets.tavern, {
+        kind: "tavern",
+        id: t.id,
+        project: t.project,
+        ...(t.quest && { quest: t.quest }),
+        title: tavernTitle(t, me.id, leaderNames),
+        raw: t.text,
+        rank: 1,
+        at: t.at,
+      })
+    }
+
+    const projects = see("project").filter(p => !scopeProject || p.id === scopeProject)
+    for (const p of projects) {
+      for (const m of normProjectMem(p)) {
+        if (!hasAll(m.norm, terms)) continue
+        push(buckets.memory, {
+          kind: "memory",
+          id: m.id,
+          project: p.id,
+          title: `${p.name}’s memory`,
+          raw: m.text,
           rank: 1,
-          at: t.at,
+          at: m.at,
         })
       }
+    }
 
-      const projects = see("project").filter(p => !scopeProject || p.id === scopeProject)
-      for (const p of projects) {
-        for (const m of normProjectMem(p)) {
-          if (!hasAll(m.norm, terms)) continue
-          push(buckets.memory, {
-            kind: "memory",
-            id: m.id,
-            project: p.id,
-            title: `${p.name}’s memory`,
-            raw: m.text,
-            rank: 1,
-            at: m.at,
-          })
-        }
+    for (const l of see("leader")) {
+      if (scopeProject && l.project !== scopeProject) continue
+      const nl = normLeader(l)
+      for (const m of nl.memories) {
+        if (!hasAll(m.norm, terms)) continue
+        push(buckets.memory, {
+          kind: "memory",
+          id: m.id,
+          project: l.project,
+          leader: l.id,
+          title: `${l.name} · Memory`,
+          raw: m.text,
+          rank: 1,
+          at: m.at,
+        })
       }
-
-      for (const l of see("leader")) {
-        if (scopeProject && l.project !== scopeProject) continue
-        const nl = normLeader(l)
-        for (const m of nl.memories) {
-          if (!hasAll(m.norm, terms)) continue
-          push(buckets.memory, {
-            kind: "memory",
-            id: m.id,
-            project: l.project,
-            leader: l.id,
-            title: `${l.name} · Memory`,
-            raw: m.text,
-            rank: 1,
-            at: m.at,
-          })
-        }
-        for (const s of nl.skills) {
-          const sr = titleRank(s.normName, s.combined, terms)
-          if (!sr) continue
-          push(buckets.memory, {
-            kind: "memory",
-            id: s.id,
-            project: l.project,
-            leader: l.id,
-            title: `${l.name} · ${s.name}`,
-            raw: s.text,
-            rank: sr,
-            at: s.at,
-          })
-        }
+      for (const s of nl.skills) {
+        const sr = titleRank(s.normName, s.combined, terms)
+        if (!sr) continue
+        push(buckets.memory, {
+          kind: "memory",
+          id: s.id,
+          project: l.project,
+          leader: l.id,
+          title: `${l.name} · ${s.name}`,
+          raw: s.text,
+          rank: sr,
+          at: s.at,
+        })
       }
     }
   }
@@ -564,7 +483,6 @@ export function search(me: Me, x: { project?: string; room?: string; text: strin
       kind: c.kind,
       id: c.id,
       project: c.project,
-      ...(c.room !== undefined && { room: c.room }),
       ...(c.quest !== undefined && { quest: c.quest }),
       ...(c.n !== undefined && { n: c.n }),
       ...(c.leader !== undefined && { leader: c.leader }),

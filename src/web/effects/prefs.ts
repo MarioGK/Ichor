@@ -5,7 +5,7 @@ const KEY = "effects"
 const STRENGTHS: readonly Strength[] = ["none", "calm", "strong", "wild"]
 export const POWER: Record<Strength, number> = { none: 0, calm: 0.42, strong: 1, wild: 2.1 }
 
-const DEFAULTS: Prefs = { strength: "strong", sound: false, volume: 60, offered: false }
+const DEFAULTS: Prefs = { strength: "strong", sound: false, volume: 60, offered: false, anyway: false }
 
 function parse(raw: string | null): Prefs {
   if (!raw) return { ...DEFAULTS }
@@ -25,7 +25,7 @@ function parse(raw: string | null): Prefs {
         ? Math.min(100, Math.max(0, Math.round(o.volume)))
         : DEFAULTS.volume
     const offered = typeof o.offered === "boolean" ? o.offered : DEFAULTS.offered
-    return { strength, sound, volume, offered }
+    return { strength, sound, volume, offered, anyway: o.anyway === true }
   } catch {
     return { ...DEFAULTS }
   }
@@ -48,7 +48,16 @@ export const subscribePrefs = (f: () => void) => {
   }
 }
 
+/** The style sheets read this: with it their rules for "reduce motion" do not count. */
+function markPage() {
+  if (typeof document === "undefined") return
+  if (chosen.anyway) document.documentElement.dataset.motion = "anyway"
+  else delete document.documentElement.dataset.motion
+}
+markPage()
+
 function notify() {
+  markPage()
   for (const f of listeners) f()
 }
 
@@ -61,6 +70,7 @@ export function savePrefs(change: Partial<Prefs>) {
         ? Math.min(100, Math.max(0, Math.round(change.volume)))
         : chosen.volume,
     offered: typeof change.offered === "boolean" ? change.offered : chosen.offered,
+    anyway: typeof change.anyway === "boolean" ? change.anyway : chosen.anyway,
   }
   if (next.sound && !next.offered) next.offered = true
   chosen = next
@@ -80,10 +90,26 @@ if (typeof window !== "undefined") {
   })
 }
 
-export function reducedMotion(): boolean {
+const LESS = "(prefers-reduced-motion: reduce)"
+
+/** Whether the phone or computer asks for less motion, whatever was chosen for Ichor. */
+export function deviceAsksLess(): boolean {
   try {
-    return matchMedia("(prefers-reduced-motion: reduce)").matches
+    return matchMedia(LESS).matches
   } catch {
     return false
   }
+}
+
+/** Whether nothing may move in Ichor: the device asks for it, and nobody said "Show effects anyway". */
+export function reducedMotion(): boolean {
+  return !chosen.anyway && deviceAsksLess()
+}
+
+/** Hears when the setting of the device changes while Ichor is open. */
+export function watchDevice(f: () => void): () => void {
+  if (typeof matchMedia !== "function") return () => {}
+  const m = matchMedia(LESS)
+  m.addEventListener("change", f)
+  return () => m.removeEventListener("change", f)
 }

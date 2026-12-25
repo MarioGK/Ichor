@@ -165,7 +165,7 @@ function retry(chat: string, f: AttachFile) {
 function uploadVoice(chat: string, target: Target, file: Blob, name: string, voice?: "done" | "later", done?: (res: { ok: boolean; text?: string; aborted?: boolean }) => void) {
   const key = makeId(), type = file.type || "application/octet-stream"
   const x = new XMLHttpRequest()
-  const where = target.room ? `room=${encodeURIComponent(target.room)}` : `project=${encodeURIComponent(target.project!)}`
+  const where = `project=${encodeURIComponent(target.project!)}`
   const mode = voice ? `&voice=${encodeURIComponent(voice)}` : ""
   change(chat, { files: [...box(chat).files, { key, name, type, size: file.size, kind: "sound", ready: false, part: 0, stop: () => x.abort() }] })
   x.open("POST", `/media?name=${encodeURIComponent(name)}&${where}${mode}`)
