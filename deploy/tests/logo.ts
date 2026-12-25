@@ -690,6 +690,19 @@ try {
     )
     need(!iconFolderCh.found, `Icon-only files in a folder with several icon-<word> files must stay UNSURE: ${JSON.stringify(iconFolderCh)}`)
 
+    const iconPairCands = logo.candidates([
+      entry("assets/icons/icon-light.svg", 1),
+      entry("assets/icons/icon-dark.svg", 2),
+    ], { repo: "acme" })
+    const iconPairCh = logo.choice(
+      iconPairCands.map((cand, i) => ({
+        cand,
+        file: { id: (i + 1).toString(16).padStart(64, "d"), type: "image/svg+xml", size: 600, w: 64, h: 64, path: cand.path },
+      })),
+      { repo: "acme" },
+    )
+    need(!iconPairCh.found, `Two different icon-<word> files (even light/dark) in the same folder must stay UNSURE: ${JSON.stringify(iconPairCh)}`)
+
     // Exact-named PNG must beat compound-named SVG and UI icons; within exact names SVG stays preferred.
     {
       const c1 = logo.candidates([

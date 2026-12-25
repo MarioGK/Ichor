@@ -941,12 +941,7 @@ export function candidates(
   }
   const iconSetDirs = new Set<string>()
   for (const [d, keys] of iconKeysByDir) {
-    if (keys.size < 2) continue
-    const isLightDarkPair =
-      keys.size === 2 &&
-      [...keys].some(k => LIGHT_VARIANT_WORDS.has(k)) &&
-      [...keys].some(k => DARK_VARIANT_WORDS.has(k))
-    if (!isLightDarkPair) iconSetDirs.add(d)
+    if (keys.size >= 2) iconSetDirs.add(d)
   }
 
   const found = new Map<string, Candidate>()
