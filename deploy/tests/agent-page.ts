@@ -597,7 +597,7 @@ function writeTestHarness(dir: string): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark light">
+<meta name="color-scheme" content="dark">
 <title>Ichor Agent Page Test</title>
 <style>
   html, body, #root { height: 100%; overflow: hidden; }
@@ -1121,12 +1121,13 @@ async function checkInBrowser(writeShots: boolean, shotsDir: string) {
       await cdp.shot(desktopDarkPng)
     }
 
-    // 2. Desktop Light (1280x860)
+    // 2. Desktop with prefers-color-scheme: light (1280x860): Ichor stays dark
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] })
-    await waitFor(`document.querySelector('.ichor-diff')?.getAttribute('data-theme') === 'light'`, "light theme applied")
     await Bun.sleep(150)
+    const staysDarkDesk = await cdp.eval<string | null>(`document.querySelector('.ichor-diff')?.getAttribute('data-theme')`)
+    need(staysDarkDesk === "dark", `AgentPage switched away from dark on a light device: ${staysDarkDesk}`)
     const overflowLight = await cdp.eval<boolean>(`document.documentElement.scrollWidth > document.documentElement.clientWidth + 1`)
-    need(!overflowLight, "1280px light overflowed horizontally")
+    need(!overflowLight, "1280px light-device overflowed horizontally")
     const desktopLightPng = join(tmp, "desktop-light.png")
     if (writeShots) await cdp.shot(desktopLightPng)
 
@@ -1220,10 +1221,11 @@ async function checkInBrowser(writeShots: boolean, shotsDir: string) {
     if (writeShots) await cdp.shot(phoneDarkPng)
 
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] })
-    await waitFor(`document.querySelector('.ichor-diff')?.getAttribute('data-theme') === 'light'`, "phone light theme")
     await Bun.sleep(150)
+    const staysDarkPhone = await cdp.eval<string | null>(`document.querySelector('.ichor-diff')?.getAttribute('data-theme')`)
+    need(staysDarkPhone === "dark", `Phone AgentPage switched away from dark on a light device: ${staysDarkPhone}`)
     const phoneLightOverflow = await cdp.eval<boolean>(`document.documentElement.scrollWidth > document.documentElement.clientWidth + 1`)
-    need(!phoneLightOverflow, "390px light overflowed horizontally")
+    need(!phoneLightOverflow, "390px light-device overflowed horizontally")
     const phoneLightPng = join(tmp, "phone-light.png")
     if (writeShots) await cdp.shot(phoneLightPng)
 

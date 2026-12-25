@@ -34,12 +34,6 @@
   --diffs-bg-deletion-emphasis-override: color-mix(in srgb, var(--plate) 72%, var(--blood));
 }
 
-.ichor-diff[data-theme="light"] {
-  --diffs-fg-number-override: color-mix(in srgb, var(--dim) 80%, var(--text));
-  --diffs-bg-addition-emphasis-override: color-mix(in srgb, var(--plate) 78%, var(--done));
-  --diffs-bg-deletion-emphasis-override: color-mix(in srgb, var(--plate) 78%, var(--blood));
-}
-
 .ichor-diff-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

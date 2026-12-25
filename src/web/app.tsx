@@ -2,13 +2,14 @@
 import { useEffect, useMemo, useRef, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 import type { Project, Quest, Room, Task } from "../types.ts"
+import { AddWorkspace, clearWaitingProject, isWaitingProject, openAdd } from "./add.tsx"
 import { AtlasHost } from "./atlas/host.tsx"
 import { escapeTarget, resolveView } from "./atlas/route.ts"
 import { markChatSeen } from "./atlas/seen.ts"
 import { Feast } from "./effects.tsx"
 import { Files } from "./filecard.tsx"
 import { Gate, NoRooms, NotFound, Notices, Share, Welcome } from "./game/gate.tsx"
-import { ToastStack } from "./game/kit.tsx"
+import { TipAnnouncer, ToastStack } from "./game/kit.tsx"
 import { later, loadRest } from "./game/later.tsx"
 import { Menu, PhoneBar } from "./game/menu.tsx"
 import { openSearch, SearchPanel } from "./game/search.tsx"
@@ -158,12 +159,15 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
   servers: () => <main><Servers /></main>,
   folder: ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
   "folder-file": ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
-  settings: ({ route }) => <main><Device section={route.id} /></main>,
+  settings: () => <main><Device /></main>,
 }
 
 function App() {
   const live = useLive(), route = useRoute()
   const guest = live.me?.role === "guest"
+  const waitingNew = !guest && route.at === "w" && !!route.id
+    && !live.project.some(p => p.id === route.id)
+    && isWaitingProject(route.id)
   const { project, room } = chosen(live, route)
   const asks = useOpenNeeds(live).length
   const rawHash = route.raw ?? ""
@@ -174,7 +178,6 @@ function App() {
     route, seen: live.seen, guest, project, room, lastViews,
     world: live.project.filter(p => !p.archived).length > 1,
   })
-
   // Track previous route for Back navigation on agent and God-turn pages.
   const prevRawRef = useRef<string>("")
   if (live.seen && rawHash !== prevRawRef.current) {
@@ -199,13 +202,25 @@ function App() {
   const godBackTo = godRouteOpen ? (backOrigin.get(rawHash) ?? godDefaultBack) : backTo
   const godBackLabel = labelForBack(godBackTo, live)
 
-  const workspaceTabs = !guest && !!project && !room
+  const workspaceTabs = !guest && !!project && !room && !waitingNew
   const chatShown = live.seen && workspaceTabs && !godRouteOpen && (view === "chat" || (view === "board" && typeof innerWidth === "number" && innerWidth >= 1180))
   const lastGodAt = chatShown && project
     ? live.message.reduce((max, m) => (m.project === project.id && !m.room && m.from === "god" && !m.quest && m.at > max ? m.at : max), 0)
     : 0
 
   useNotify({ live, route, page, view, project, room, asks })
+  useEffect(() => {
+    if (!live.seen || guest) return
+    if (route.at === "settings" && route.id === "add") {
+      location.replace("#settings")
+      openAdd()
+    }
+  }, [live.seen, guest, route.at, route.id])
+  useEffect(() => {
+    if (route.at === "w" && route.id && live.project.some(p => p.id === route.id)) {
+      clearWaitingProject(route.id)
+    }
+  }, [route.at, route.id, live.project])
   useEffect(() => { if (chatShown && project) markChatSeen(project.id, lastGodAt) }, [chatShown, project?.id, lastGodAt])
   useEffect(() => { document.title = asks ? `(${asks}) Ichor` : "Ichor" }, [asks])
   useEffect(() => {
@@ -238,18 +253,21 @@ function App() {
 
   if (!live.seen) return <Gate live={live} />
 
-  const mainContent = missing ? <main className="center"><NotFound kind={route.at === "r" ? "room" : "workspace"} onSearch={openSearch} /></main>
+  const mainContent = waitingNew ? <main className="center"><div className="hello"><img src={mark} alt="" width={88} height={88} /><p role="status">Opening your new workspace…</p></div></main>
+    : missing ? <main className="center"><NotFound kind={route.at === "r" ? "room" : "workspace"} onSearch={openSearch} /></main>
     : pageRenderers[activeRoute]({ live, route, guest, project, room, id, page, showAtlas, atlas, backTo, backLabel, backShort, place, agentBackTo, agentBackLabel, godBackTo, godBackLabel })
 
   return <div className="app" data-page={page} data-view={view}>
     <Menu route={route} current={page === "chat" || page === "setup" || page === "history" ? id : undefined} />
     {mainContent}
-    {showBoard && <aside aria-label="Quest board"><Board project={project} room={room} view={route.view} quest={route.quest} /></aside>}
+    {showBoard && !waitingNew && <aside aria-label="Quest board"><Board project={project} room={room} view={route.view} quest={route.quest} /></aside>}
     <PhoneBar route={route} view={view} project={project} room={room} />
     <Notices live={live} />
     <Share live={live} />
     <Files />
     <SearchPanel project={project} room={room} />
+    <AddWorkspace />
+    <TipAnnouncer />
     <Feast />
     <ToastStack />
   </div>

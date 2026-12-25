@@ -194,7 +194,7 @@ function writeTestHarness(dir: string): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark light">
+<meta name="color-scheme" content="dark">
 <title>Ichor Diff Library Test</title>
 <style>
   .test-shell { display: flex; flex-direction: column; height: 100dvh; background: var(--ground); color: var(--text); }
@@ -682,16 +682,17 @@ async function checkInBrowser(writeShots: boolean, shotsDir: string) {
     const darkSplitPng = join(tmp, "dark-split.png")
     if (writeShots) await cdp.shot(darkSplitPng)
 
-    // 4. Switch to light mode (1280 px) and check contrast + visual
+    // 4. Emulate a light device (1280 px): Ichor is always dark, so theme stays dark and contrast stays >= 4.5
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] })
-    await waitFor(`document.querySelector('[data-diff-id="sample"] .ichor-diff')?.getAttribute('data-theme') === 'light'`, "light theme applied")
     await Bun.sleep(200)
+    const staysDarkDesk = await cdp.eval<string | null>(`document.querySelector('[data-diff-id="sample"] .ichor-diff')?.getAttribute('data-theme')`)
+    need(staysDarkDesk === "dark", `Diff switched away from dark on a light device: ${staysDarkDesk}`)
     const lightContrast = await cdp.eval<{ ok: boolean; min: number; worst: string; checked: number }>(contrastExpr)
-    need(lightContrast.ok, `Light mode contrast < 4.5: ${JSON.stringify(lightContrast)}`)
+    need(lightContrast.ok, `Contrast on light device < 4.5: ${JSON.stringify(lightContrast)}`)
     const lightSplitPng = join(tmp, "light-split.png")
     if (writeShots) await cdp.shot(lightSplitPng)
 
-    // 5. Phone width 390 px (unified, dark & light) — ensure zero page horizontal overflow
+    // 5. Phone width 390 px (unified, dark & light device preference) — ensure zero page horizontal overflow
     await cdp.eval(`document.querySelector('#btn-unified').click()`)
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] })
@@ -703,10 +704,11 @@ async function checkInBrowser(writeShots: boolean, shotsDir: string) {
     if (writeShots) await cdp.shot(phoneDarkPng)
 
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] })
-    await waitFor(`document.querySelector('[data-diff-id="sample"] .ichor-diff')?.getAttribute('data-theme') === 'light'`, "phone light theme")
     await Bun.sleep(200)
+    const staysDarkPhone = await cdp.eval<string | null>(`document.querySelector('[data-diff-id="sample"] .ichor-diff')?.getAttribute('data-theme')`)
+    need(staysDarkPhone === "dark", `Phone diff switched away from dark on a light device: ${staysDarkPhone}`)
     const phoneOverflowLight = await cdp.eval<boolean>(`document.documentElement.scrollWidth > document.documentElement.clientWidth + 1`)
-    need(!phoneOverflowLight, "390px light layout overflowed horizontally")
+    need(!phoneOverflowLight, "390px light-device layout overflowed horizontally")
     const phoneLightPng = join(tmp, "phone-light.png")
     if (writeShots) await cdp.shot(phoneLightPng)
 

@@ -270,6 +270,8 @@ export type Message = {
   asks?: boolean
   /** The `started` timestamp of the God turn that produced this reply. */
   turn?: number
+  /** First wishes to tap in a new workspace. */
+  wishes?: string[]
   /** Up to two short suggested answers for a God question (asks === true). */
   answers?: string[]
   /** Open note id that a God wait message is about; settled once that note is no longer open. */

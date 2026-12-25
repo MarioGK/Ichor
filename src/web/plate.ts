@@ -1,5 +1,4 @@
 /** Decides whether a workspace logo needs a quiet plate behind it on a given ground. */
-import { useSyncExternalStore } from "react"
 
 export type RGB = readonly [number, number, number]
 export type PlateKind = "none" | "light" | "dark"
@@ -185,34 +184,5 @@ export function measureLogoPlate(logoId: string, img: HTMLImageElement, ground: 
   return result
 }
 
-const themeListeners = new Set<() => void>()
-let lightQuery: MediaQueryList | undefined
-
-function readTheme(): Theme {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return "dark"
-  lightQuery ??= window.matchMedia("(prefers-color-scheme: light)")
-  return lightQuery.matches ? "light" : "dark"
-}
-
-function subscribeTheme(listener: () => void): () => void {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {}
-  lightQuery ??= window.matchMedia("(prefers-color-scheme: light)")
-  if (!themeListeners.size) {
-    const notify = () => { for (const f of themeListeners) f() }
-    lightQuery.addEventListener("change", notify)
-    themeUnsub = () => lightQuery?.removeEventListener("change", notify)
-  }
-  themeListeners.add(listener)
-  return () => {
-    themeListeners.delete(listener)
-    if (!themeListeners.size) {
-      themeUnsub?.()
-      themeUnsub = undefined
-    }
-  }
-}
-let themeUnsub: (() => void) | undefined
-
-export function useTheme(): Theme {
-  return useSyncExternalStore(subscribeTheme, readTheme, () => "dark")
-}
+/** Ichor is always dark. */
+export const useTheme = (): Theme => "dark"

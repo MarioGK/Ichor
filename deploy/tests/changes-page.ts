@@ -439,7 +439,7 @@ function writeTestPage(dir: string, questId: string): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark light">
+<meta name="color-scheme" content="dark">
 <title>Ichor Changes View Test</title>
 <style>
   .harness-shell { display: flex; flex-direction: column; height: 100dvh; background: var(--ground); color: var(--text); }
@@ -902,15 +902,13 @@ async function checkInBrowser(writeShots: boolean, shotsDir: string) {
     const desktopDarkPng = join(tmp, "desktop-dark.png")
     if (writeShots) await cdp.shot(desktopDarkPng)
 
-    // 6. Desktop Light mode (1280 x 860)
+    // 6. Desktop with prefers-color-scheme: light (1280 x 860): Ichor stays dark
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] })
-    await waitFor(
-      `document.querySelector('[data-file-card="src/app.ts"] .ichor-diff')?.getAttribute('data-theme') === 'light'`,
-      "light theme applied on desktop",
-    )
     await Bun.sleep(180)
+    const staysDarkDesk = await cdp.eval<string | null>(`document.querySelector('[data-file-card="src/app.ts"] .ichor-diff')?.getAttribute('data-theme')`)
+    need(staysDarkDesk === "dark", `ChangesView switched away from dark on a light device: ${staysDarkDesk}`)
     const overflowLight1280 = await cdp.eval<boolean>(`document.documentElement.scrollWidth > document.documentElement.clientWidth + 1`)
-    need(!overflowLight1280, "1280px light layout overflowed horizontally")
+    need(!overflowLight1280, "1280px light-device layout overflowed horizontally")
     const desktopLightPng = join(tmp, "desktop-light.png")
     if (writeShots) await cdp.shot(desktopLightPng)
 
@@ -1003,13 +1001,11 @@ async function checkInBrowser(writeShots: boolean, shotsDir: string) {
     if (writeShots) await cdp.shot(phoneDarkPng)
 
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] })
-    await waitFor(
-      `document.querySelector('[data-file-card="src/app.ts"] .ichor-diff')?.getAttribute('data-theme') === 'light'`,
-      "phone light theme applied",
-    )
     await Bun.sleep(180)
+    const staysDarkPhone = await cdp.eval<string | null>(`document.querySelector('[data-file-card="src/app.ts"] .ichor-diff')?.getAttribute('data-theme')`)
+    need(staysDarkPhone === "dark", `Phone ChangesView switched away from dark on a light device: ${staysDarkPhone}`)
     const phoneLightOverflow = await cdp.eval<boolean>(`document.documentElement.scrollWidth > document.documentElement.clientWidth + 1`)
-    need(!phoneLightOverflow, "390px light layout overflowed horizontally")
+    need(!phoneLightOverflow, "390px light-device layout overflowed horizontally")
     const phoneLightPng = join(tmp, "phone-light.png")
     if (writeShots) await cdp.shot(phoneLightPng)
 

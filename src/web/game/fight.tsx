@@ -79,7 +79,7 @@ export function questSigilRecipe(
   return pickQuestSigil({ id: q.id, n: q.n, title: q.title, sigil: q.plan?.sigil, sigilState: state })
 }
 
-/** Renders a Quest's own forged compositional SVG sigil cleanly in dark or light theme. */
+/** Renders a Quest's own forged compositional SVG sigil. */
 export const QuestSigilArt = memo(function QuestSigilArt({
   q,
   size = 44,

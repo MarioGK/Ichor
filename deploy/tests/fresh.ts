@@ -18,6 +18,7 @@ import { defaults as rentDefaults } from "../../src/elastic.ts"
 import type { Fresh, Routine } from "../../src/types.ts"
 import { FreshLine } from "../../src/web/fresh.tsx"
 import { findChromium } from "../logo-shots.ts"
+import { started } from "../pace.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -166,11 +167,7 @@ try {
     },
   })
   procs.push(app)
-  for (let i = 0; i < 300; i++) {
-    if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break
-    need(app.exitCode === null, "Ichor exited before ready.")
-    await Bun.sleep(25)
-  }
+  await started(`${url}/health`, app.exited)
   const key = readFileSync(join(homeDir, "key"), "utf8").trim()
 
   const profileDir = join(tmp, "chrome")

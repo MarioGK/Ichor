@@ -2,12 +2,12 @@
  * Comprehensive tests for src/web/game/glance.ts:
  * - every QuestState, wait, pause, model choice, short check, stuck cause, archived and guest mode
  * - all deploy/made-up.ts quests, leaders, and every server state
- * - all real quests in /tmp/quest-review (and /tmp/quest-review/fresh when present)
+ * - optional real quests when a folder is passed on the command line (`bun deploy/tests/glance.ts DIR`), grouped by project
  * - sentence quality: non-empty, <= 90 chars a line, no forbidden words, no file names, left <= 5, no "+ N more"
  * - plan.gets and finding.plain priority, code-word finding collapse with proof, programmer-word gets fallback
  * - ETA: mid on working/short/pushing, at-most-only (mid omitted) on repair/judging, elapsed survival
  * - waiting why: since when + what ends it (including blocker ETA)
- * - numbers fit the stored data and performance (< 5 ms for 60 quests + 600 tasks) with exact referential identity
+ * - numbers fit the stored data and performance (cold < 5 ms, warm < 1 ms, partial < 5 ms for 60 quests + 600 tasks) with exact referential identity
  */
 import { existsSync } from "node:fs"
 import { past } from "../../src/history.ts"
@@ -26,6 +26,7 @@ import {
 import type { GodGlance, LeaderGlance, QuestGlance, ServerGlance } from "../../src/web/game/types.ts"
 import { loadRawQuests } from "../eta.ts"
 import { byKey, leaders, NOW, project, quests, tasks } from "../made-up.ts"
+import { within } from "../pace.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -360,52 +361,72 @@ const sampleServers: Server[] = [
   eq(estimateEta(qW, tasks.filter(t => t.quest === qW.id), smallModel, NOW), undefined, "ETA abstains with <4 delivered quests")
 }
 
-// 5. All real quests in /tmp/quest-review (and /tmp/quest-review/fresh when present).
+// 5. Optional real quests when a folder is passed as an argument (`bun deploy/tests/glance.ts DIR`).
 let realChecked = 0
-const realDir = existsSync("/tmp/quest-review/fresh") ? "/tmp/quest-review/fresh" : "/tmp/quest-review"
-if (existsSync(realDir)) {
+const realDir = process.argv[2]
+if (realDir) {
+  need(existsSync(realDir), `real quest folder not found: ${realDir}`)
   const { quests: realQuests, tasks: realTasks } = loadRawQuests(realDir)
-  need(realQuests.length >= 32, `expected at least 32 real quests in ${realDir}, got ${realQuests.length}`)
-  const realProj: Project = {
-    id: realQuests[0]!.project,
-    name: "Ichor",
-    url: "",
-    branch: "main",
-    rule: "any",
-    servers: [],
-    push: "alone",
-    live: "https://ichor.example/health",
-    models: {
-      god: "claudeAgent/claude-opus-5-6:high",
-      leader: "claudeAgent/claude-opus-5-6:high",
-      party: "antigravity/gemini-4-neon",
-      judge: "claudeAgent/claude-opus-5-6:high",
-      helper: "claudeAgent/claude-haiku-5-5:low",
-    },
-  }
-  const realNow = Math.max(...realQuests.flatMap(q => [q.at, q.ended ?? 0, ...(q.events ?? []).map(e => e.at)]))
-  const realGod = godGlance(realProj, { quests: realQuests, tasks: realTasks, now: realNow })
-  checkGodGlance(realGod, "real.god")
-  eq(realGod.you.length + realGod.running.length + realGod.waiting.length + realGod.lately.length, realQuests.length, "real GodGlance holds all quests")
+  need(realQuests.length > 0, `expected at least 1 real quest in ${realDir}`)
 
-  const realById = new Map(
-    [...realGod.you, ...realGod.running, ...realGod.waiting, ...realGod.lately].map(g => [g.id, g]),
-  )
+  const byProject = new Map<string, Quest[]>()
   for (const q of realQuests) {
-    const qTasks = realTasks.filter(t => t.quest === q.id)
-    const g = realById.get(q.id)!
-    checkQuestGlance(g, `real.Q${q.n}`)
+    const list = byProject.get(q.project) ?? []
+    list.push(q)
+    byProject.set(q.project, list)
+  }
 
-    const stat = (k: string) => g.stats.find(s => s.key === k)?.value
-    const doneCount = qTasks.filter(t => t.state === "done").length
-    eq(stat("parts"), `${doneCount}/${qTasks.length}`, `real Q${q.n} parts stat`)
-    eq(stat("round"), `${Math.min(6, Math.max(1, q.round || 1))}/6`, `real Q${q.n} round stat`)
-    const p = past(q, qTasks, realNow)
-    eq(stat("lost"), String(p.again.length), `real Q${q.n} retries stat matches past().again.length`)
-    if (q.commit) eq(stat("commit"), q.commit.slice(0, 7), `real Q${q.n} commit stat`)
+  let projIdx = 0
+  for (const [projectId, projQuests] of byProject) {
+    projIdx++
+    const projQuestIds = new Set(projQuests.map(q => q.id))
+    const projTasks = realTasks.filter(t => projQuestIds.has(t.quest))
+    const realProj: Project = {
+      id: projectId,
+      name: projIdx === 1 ? "Ichor" : `Workspace ${projIdx}`,
+      url: "",
+      branch: "main",
+      rule: "any",
+      servers: [],
+      push: "alone",
+      live: "https://ichor.example/health",
+      models: {
+        god: "claudeAgent/claude-opus-5-6:high",
+        leader: "claudeAgent/claude-opus-5-6:high",
+        party: "antigravity/gemini-4-neon",
+        judge: "claudeAgent/claude-opus-5-6:high",
+        helper: "claudeAgent/claude-haiku-5-5:low",
+      },
+    }
+    const realNow = Math.max(...projQuests.flatMap(q => [q.at, q.ended ?? 0, ...(q.events ?? []).map(e => e.at)]))
+    const realGod = godGlance(realProj, { quests: projQuests, tasks: projTasks, now: realNow })
+    checkGodGlance(realGod, `real.${projectId}.god`)
+    eq(
+      realGod.you.length + realGod.running.length + realGod.waiting.length + realGod.lately.length,
+      projQuests.length,
+      `real GodGlance (${projectId}) holds all ${projQuests.length} quests`,
+    )
 
-    need(formatQuestGlance(g).length > 20, `real Q${q.n} formatted glance non-empty`)
-    realChecked++
+    const realById = new Map(
+      [...realGod.you, ...realGod.running, ...realGod.waiting, ...realGod.lately].map(g => [g.id, g]),
+    )
+    for (const q of projQuests) {
+      const qTasks = projTasks.filter(t => t.quest === q.id)
+      const g = realById.get(q.id)!
+      need(g, `real ${projectId} Q${q.n} missing from GodGlance`)
+      checkQuestGlance(g, `real.${projectId}.Q${q.n}`)
+
+      const stat = (k: string) => g.stats.find(s => s.key === k)?.value
+      const doneCount = qTasks.filter(t => t.state === "done").length
+      eq(stat("parts"), `${doneCount}/${qTasks.length}`, `real ${projectId} Q${q.n} parts stat`)
+      eq(stat("round"), `${Math.min(6, Math.max(1, q.round || 1))}/6`, `real ${projectId} Q${q.n} round stat`)
+      const p = past(q, qTasks, realNow)
+      eq(stat("lost"), String(p.again.length), `real ${projectId} Q${q.n} retries stat matches past().again.length`)
+      if (q.commit) eq(stat("commit"), q.commit.slice(0, 7), `real ${projectId} Q${q.n} commit stat`)
+
+      need(formatQuestGlance(g).length > 20, `real ${projectId} Q${q.n} formatted glance non-empty`)
+      realChecked++
+    }
   }
 }
 
@@ -457,56 +478,64 @@ if (existsSync(realDir)) {
     godGlance(bp, { quests: bq, tasks: bt, leaders, servers: sampleServers, now: NOW })
   }
 
-  const coldRuns = Array.from({ length: 15 }, (_, k) => makeBench(`m${k}`))
-  const coldTimes: number[] = []
+  // Measure cold calls (15 fresh projects/quests/tasks per try -> zero cache hits, same min-of-15 measure as before).
   let g1!: GodGlance
   let benchProject!: Project
   let benchQuests!: Quest[]
   let benchTasks!: Task[]
-  for (let k = 0; k < coldRuns.length; k++) {
-    const { bp, bq, bt } = coldRuns[k]!
-    const t0 = performance.now()
-    const res = godGlance(bp, { quests: bq, tasks: bt, leaders, servers: sampleServers, now: NOW })
-    coldTimes.push(performance.now() - t0)
-    if (k === coldRuns.length - 1) {
-      g1 = res; benchProject = bp; benchQuests = bq; benchTasks = bt
+  const coldMs = await within("cold godGlance (60 quests, 600 tasks)", 5, attempt => {
+    const coldRuns = Array.from({ length: 15 }, (_, k) => makeBench(`cold-${attempt}-${k}`))
+    let minMs = Infinity
+    for (let k = 0; k < coldRuns.length; k++) {
+      const { bp, bq, bt } = coldRuns[k]!
+      const t0 = performance.now()
+      const res = godGlance(bp, { quests: bq, tasks: bt, leaders, servers: sampleServers, now: NOW })
+      const ms = performance.now() - t0
+      if (ms < minMs) minMs = ms
+      if (k === coldRuns.length - 1) {
+        g1 = res
+        benchProject = bp
+        benchQuests = bq
+        benchTasks = bt
+      }
     }
-  }
-  const sortedCold = [...coldTimes].sort((a, b) => a - b)
-  const coldMin = sortedCold[0]!
-  const coldMed = sortedCold[Math.floor(sortedCold.length / 2)]!
+    return minMs
+  })
 
-  const warmTimes: number[] = []
-  let g2!: GodGlance
-  for (let k = 0; k < 10; k++) {
-    const t0 = performance.now()
-    g2 = godGlance(benchProject, { quests: benchQuests, tasks: benchTasks, leaders, servers: sampleServers, now: NOW })
-    warmTimes.push(performance.now() - t0)
-  }
-  warmTimes.sort((a, b) => a - b)
-  const warmMed = warmTimes[Math.floor(warmTimes.length / 2)]!
+  // Measure warm calls (10 warm calls -> median; exact same object back every time, never retried if wrong).
+  const warmMs = await within("warm godGlance (60 quests, 600 tasks)", 1, () => {
+    const warmTimes: number[] = []
+    for (let k = 0; k < 10; k++) {
+      const t0 = performance.now()
+      const g2 = godGlance(benchProject, { quests: benchQuests, tasks: benchTasks, leaders, servers: sampleServers, now: NOW })
+      warmTimes.push(performance.now() - t0)
+      need(g1 === g2, "godGlance must return exact same object when nothing changed")
+    }
+    warmTimes.sort((a, b) => a - b)
+    return warmTimes[Math.floor(warmTimes.length / 2)]!
+  })
 
-  need(g1 === g2, "godGlance must return exact same object when nothing changed")
-  // The live server runs this test before each update, so a busy machine must not stop one. ICHOR_PERF=1 asks for the real aim.
-  const most = process.env.ICHOR_PERF ? 5 : 50
-  need(coldMin < most, `cold 60q/600t min=${coldMin.toFixed(2)}ms (median=${coldMed.toFixed(2)}ms) must be < ${most}ms`)
-  need(warmMed < 1, `warm 60q/600t median=${warmMed.toFixed(3)}ms must be < 1ms`)
-
-  const editedQuests = benchQuests.map((q, idx) => idx === 10 ? { ...q, title: `${q.title} updated` } : q)
-  const t2 = performance.now()
-  const g3 = godGlance(benchProject, { quests: editedQuests, tasks: benchTasks, leaders, servers: sampleServers, now: NOW })
-  const partialMs = performance.now() - t2
-
-  need(g3 !== g1, "godGlance returns new object when a quest changed")
+  // Partial change: newly edited copy each try so cache cannot mask the work; 59 unchanged quests keep === identity.
   const g1ById = new Map([...g1.you, ...g1.running, ...g1.waiting, ...g1.lately].map(q => [q.id, q]))
-  const g3ById = new Map([...g3.you, ...g3.running, ...g3.waiting, ...g3.lately].map(q => [q.id, q]))
-  let reused = 0
-  for (const [id, prev] of g1ById) {
-    if (id === benchQuests[10]!.id) need(g3ById.get(id) !== prev, "changed quest must get new QuestGlance")
-    else { need(g3ById.get(id) === prev, `unchanged quest ${id} must reuse exact QuestGlance`); reused++ }
-  }
-  eq(reused, 59, "59 unchanged quests kept referential identity")
-  need(partialMs < most, `partial 1-of-60 update took ${partialMs.toFixed(2)}ms (must be < ${most}ms)`)
+  const partialMs = await within("partial godGlance (1-of-60 edit)", 5, attempt => {
+    let minMs = Infinity
+    for (let k = 0; k < 5; k++) {
+      const editedQuests = benchQuests.map((q, idx) => idx === 10 ? { ...q, title: `${q.title} updated ${attempt}-${k}` } : q)
+      const t2 = performance.now()
+      const g3 = godGlance(benchProject, { quests: editedQuests, tasks: benchTasks, leaders, servers: sampleServers, now: NOW })
+      const ms = performance.now() - t2
+      need(g3 !== g1, "godGlance returns new object when a quest changed")
+      const g3ById = new Map([...g3.you, ...g3.running, ...g3.waiting, ...g3.lately].map(q => [q.id, q]))
+      let reused = 0
+      for (const [id, prev] of g1ById) {
+        if (id === benchQuests[10]!.id) need(g3ById.get(id) !== prev, "changed quest must get new QuestGlance")
+        else { need(g3ById.get(id) === prev, `unchanged quest ${id} must reuse exact QuestGlance`); reused++ }
+      }
+      eq(reused, 59, "59 unchanged quests kept referential identity")
+      if (ms < minMs) minMs = ms
+    }
+    return minMs
+  })
 
   const q0 = benchQuests[0]!
   const q0Tasks = benchTasks.filter(t => t.quest === q0.id)
@@ -530,6 +559,6 @@ if (existsSync(realDir)) {
     `glance.ts checks passed: ${quests.length} made-up quests, ${realChecked} real quests (<=90 chars), ${leaders.length} leaders, ${sampleServers.length + 1} servers.`,
   )
   console.log(
-    `Speed (60 quests, 600 tasks): cold min=${coldMin.toFixed(2)}ms median=${coldMed.toFixed(2)}ms (15 runs), warm median=${warmMed.toFixed(3)}ms, 1-of-60 edit=${partialMs.toFixed(2)}ms (59/59 reused).`,
+    `Speed (60 quests, 600 tasks): cold=${coldMs.toFixed(2)}ms, warm=${warmMs.toFixed(3)}ms, 1-of-60 edit=${partialMs.toFixed(2)}ms (59/59 reused).`,
   )
 }

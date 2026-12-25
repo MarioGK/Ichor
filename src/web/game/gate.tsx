@@ -5,11 +5,11 @@
 import { useEffect, useRef, useState } from "react"
 import type { Kind } from "../../kinds.ts"
 import type { Project } from "../../types.ts"
+import { openAdd } from "../add.tsx"
 import { fill, type Target } from "../composer.tsx"
 import { feel } from "../effects/feel.ts"
 import { FileName, nameFor } from "../filename.tsx"
 import { clearNotice, clearWrong, holds, order, type State } from "../live.ts"
-import { useTheme } from "../plate.ts"
 import { go, Icon, mark, short, size, Tile } from "../ui.tsx"
 import { SvgArt } from "./art.tsx"
 import { Button, Tag } from "./kit.tsx"
@@ -19,22 +19,8 @@ import "./gate.css"
 
 const TITLE_SENTENCE = "Say what you want. Your God gets it built, tested and live."
 
-export function useArtTone(): SigilTone {
-  const mediaTheme = useTheme()
-  const [explicit, setExplicit] = useState<string | undefined>(() =>
-    typeof document !== "undefined" ? document.documentElement.dataset.theme : undefined,
-  )
-  useEffect(() => {
-    if (typeof document === "undefined" || typeof MutationObserver === "undefined") return
-    const sync = () => setExplicit(document.documentElement.dataset.theme)
-    sync()
-    const obs = new MutationObserver(sync)
-    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] })
-    return () => obs.disconnect()
-  }, [])
-  const theme = explicit === "light" || explicit === "dark" ? explicit : mediaTheme
-  return theme === "light" ? "light" : "dark"
-}
+/** Ichor is always dark. */
+export const useArtTone = (): SigilTone => "dark"
 
 function SceneArt({ kind, tone }: { kind: EmptySceneName; tone: SigilTone }) {
   return <div className="gt-scene" aria-hidden="true"><SvgArt svg={emptyScene(kind, { tone })} /></div>
@@ -139,11 +125,10 @@ export function Welcome({
   onRestore,
 }: {
   archived: Project[]
-  onAdd?: (url: string) => void
+  onAdd?: () => void
   onRestore?: (id: string) => void
 }) {
   const tone = useArtTone()
-  const [url, setUrl] = useState("")
 
   if (archived.length > 0) {
     return (
@@ -174,8 +159,7 @@ export function Welcome({
             ))}
           </ul>
           <div className="gt-actions">
-            <Button kind="quiet" onClick={() => go("settings")}>Open Settings</Button>
-            <Button kind="quiet" onClick={() => go("settings/add")}>Add a workspace</Button>
+            <Button kind="quiet" onClick={() => { feel("open"); if (onAdd) onAdd(); else openAdd() }}>Add a workspace</Button>
           </div>
         </div>
       </div>
@@ -188,37 +172,12 @@ export function Welcome({
         <SceneArt kind="first-start" tone={tone} />
         <h2 className="gt-subtitle">Wake your first God</h2>
         <p className="gt-lead">{TITLE_SENTENCE}</p>
-        <p className="gt-dim">Paste a Git repository address to start.</p>
-        <form
-          className="gt-form"
-          onSubmit={e => {
-            e.preventDefault()
-            const trimmed = url.trim()
-            if (!trimmed) return
-            feel("send")
-            if (onAdd) onAdd(trimmed)
-            else order("project", { url: trimmed })
-          }}
-        >
-          <label>
-            Repository address
-            <input
-              name="url"
-              className="gt-input"
-              required
-              autoFocus
-              value={url}
-              onChange={e => setUrl(e.target.value)}
-              placeholder="https://github.com/you/app"
-              aria-label="Address of the repository"
-              autoCapitalize="none"
-              spellCheck={false}
-            />
-          </label>
-          <Button type="submit" kind="main" size="lg" full disabled={!url.trim()}>
-            Add the workspace
+        <p className="gt-dim">A workspace is one repository and its God. Add a repository to start.</p>
+        <div className="gt-actions">
+          <Button kind="main" size="lg" onClick={() => { feel("open"); if (onAdd) onAdd(); else openAdd() }}>
+            Add a workspace
           </Button>
-        </form>
+        </div>
       </div>
     </div>
   )
