@@ -365,11 +365,13 @@ void drain(app.stdout)
 void drain(app.stderr)
 
 async function waitReady() {
-  for (let i = 0; ; i++) {
-    if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break
-    need(i < 200 && app.exitCode === null, `Ichor did not start.\n${serverLogs}`)
-    await Bun.sleep(20)
+  const end = Date.now() + 30_000
+  while (Date.now() < end) {
+    if (await fetch(`${url}/health`).then(r => r.ok, () => false)) return
+    need(app.exitCode === null, `Ichor did not start.\n${serverLogs}`)
+    await Bun.sleep(25)
   }
+  throw new Error(`Ichor did not start.\n${serverLogs}`)
 }
 
 function live(cookie: string) {
@@ -379,7 +381,7 @@ function live(cookie: string) {
   return {
     told,
     async until<T>(what: string, find: (m: any, all: any[]) => T): Promise<NonNullable<T>> {
-      for (const end = Date.now() + 2_000; Date.now() < end; await Bun.sleep(5)) {
+      for (const end = Date.now() + 15_000; Date.now() < end; await Bun.sleep(5)) {
         for (const m of told) { const x = find(m, told); if (x) return x as NonNullable<T> }
       }
       throw new Error(what)

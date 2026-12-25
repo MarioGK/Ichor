@@ -429,7 +429,21 @@ export type Tavern = { id: string; project: string; quest?: string; from: string
 
 export type User = { id: string; name: string; email: string; role: "owner" | "guest"; at: number; seen?: number; feast?: number }
 export type Room = { id: string; name: string; owner: string; members: string[]; gods: string[]; at: number; archived?: number; fresh?: Fresh[] }
-export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; room?: string }
+export type LateVoice = {
+  /** Who uploaded the recording (user id). */
+  by: string
+  /** Whether the uploader was the owner (for vocabulary scope). */
+  owner?: boolean
+  /** Workspace id, if outside a room. */
+  project?: string
+  /** Room id, if uploaded in a room. */
+  room?: string
+  /** When the late transcription job started (ms since epoch), for oldest-first order and 7-day expiry. */
+  since: number
+  /** Finished transcript waiting for `say` when transcription finished before the message was sent. */
+  text?: string
+}
+export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; room?: string; voice?: LateVoice }
 
 /** One night's care of a workspace, or a fresh-start memory clear, and how to take it back. */
 export type Routine = { id: string; project: string; kind: "tidy" | "improve" | "fresh"; state: "running" | "done" | "failed" | "undone"; run?: Run; at: number; ended?: number; changes?: string[]; why?: string; undo?: { kind: Kind; doc: unknown }[] }

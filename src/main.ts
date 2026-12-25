@@ -4,7 +4,7 @@ import type { Server as Listener } from "bun"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { care, careNow, undo } from "./care.ts"
 import { defaults, elastic, go, stopAll } from "./elastic.ts"
-import { startFresh, wish } from "./god.ts"
+import { combineLateText, deliverVoiceText, startFresh, wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
 import { habits, removeHabit, setHabit } from "./habits.ts"
 import { history } from "./history.ts"
@@ -24,7 +24,7 @@ import { makeRight, speech, transcribe, transcribePiece, vocabulary, VOICE_PIECE
 import { say } from "./status.ts"
 import { all, get, listen, openStore, remove, save, settled, state, newId } from "./store.ts"
 import { answer as answerSuggestion } from "./suggest.ts"
-import type { Change, Project, Quest, Server, Settings, Task, Tier } from "./types.ts"
+import type { Change, Media, Project, Quest, Server, Settings, Task, Tier } from "./types.ts"
 import { fold, type Part, type Word } from "./words.ts"
 import html from "./web/index.html"
 
@@ -237,52 +237,128 @@ function removeWord(x: Record<string, unknown>) {
   if (next.length !== cur.words.length) save("settings", { ...cur, id: "main", words: next })
 }
 
-// Late background transcriptions for audio uploaded with voice=later, when transcription finishes before `say` arrives.
-const lateVoice = new Map<string, { text: string; at: number }>()
-const LATE_VOICE_TTL = 10 * 60_000
+// Persistent late background transcriptions for audio uploaded with voice=later.
+// Open jobs live on the Media document (`media.voice`), resume after restart, run oldest first
+// one after the other, wait as long as the speech service says (else 30 s growing to 15 min),
+// and expire after 7 days.
+const LATE_VOICE_MAX_AGE = 7 * 86_400_000
+const LATE_VOICE_MIN_BACKOFF = 30_000
+const LATE_VOICE_MAX_BACKOFF = 15 * 60_000
 
-function combineLateText(existing: string, added: string): string {
-  const a = existing.trim(), b = added.trim()
-  if (!b) return existing
-  if (!a) return b.slice(0, 20_000)
-  if (fold(a).includes(fold(b))) return existing
-  return `${a}\n\n${b}`.slice(0, 20_000)
+let lateRunning = false
+let lateTimer: ReturnType<typeof setTimeout> | undefined
+const lateTries = new Map<string, number>()
+const lateNext = new Map<string, number>()
+
+function lateBackoffMs(tries: number): number {
+  return Math.min(LATE_VOICE_MAX_BACKOFF, LATE_VOICE_MIN_BACKOFF * (2 ** Math.max(0, tries - 1)))
 }
 
-function pruneLateVoice() {
-  if (lateVoice.size <= 50) return
-  const now = Date.now()
-  for (const [k, v] of lateVoice) if (now - v.at > LATE_VOICE_TTL) lateVoice.delete(k)
+function clearLateVoice(mediaId: string) {
+  lateTries.delete(mediaId)
+  lateNext.delete(mediaId)
+  const cur = get("media", mediaId)
+  if (cur?.voice) save("media", { ...cur, voice: undefined })
 }
 
-function scheduleLateVoice(mediaId: string, opts: { me: Me; project?: string; room?: string }) {
-  const delays = [0, 2_000, 6_000, 15_000]
-  void (async () => {
-    for (let i = 0; i < delays.length; i++) {
-      if (stopping) return
-      if (delays[i]! > 0) await Bun.sleep(delays[i]!)
-      if (stopping) return
+function scheduleLateVoice(file: Media, opts: { me: Me; project?: string; room?: string }) {
+  const cur = get("media", file.id) ?? file
+  save("media", {
+    ...cur,
+    voice: {
+      by: opts.me.id,
+      owner: opts.me.owner,
+      ...(opts.project && { project: opts.project }),
+      ...(opts.room && { room: opts.room }),
+      since: Date.now(),
+    },
+  })
+  wakeLateVoice()
+}
+
+function wakeLateVoice() {
+  if (stopping || lateRunning) return
+  if (lateTimer) { clearTimeout(lateTimer); lateTimer = undefined }
+  void runLateVoice()
+}
+
+async function runLateVoice() {
+  if (lateRunning || stopping) return
+  lateRunning = true
+  try {
+    while (!stopping) {
+      const now = Date.now()
+      const withVoice = all("media").filter(m => !!m.voice)
+      for (const m of withVoice) {
+        if (now - m.voice!.since >= LATE_VOICE_MAX_AGE) clearLateVoice(m.id)
+      }
+
+      const open = all("media")
+        .filter(m => m.voice && !m.voice.text)
+        .sort((a, b) => a.voice!.since - b.voice!.since || a.id.localeCompare(b.id))
+      if (!open.length) break
+
+      const target = open[0]!
+      const waitUntil = lateNext.get(target.id) ?? 0
+      if (waitUntil > Date.now()) {
+        const delay = Math.min(waitUntil - Date.now(), 60 * 60_000)
+        lateTimer = setTimeout(() => { lateTimer = undefined; wakeLateVoice() }, delay)
+        break
+      }
+
+      const job = target.voice!
+      const owner = job.owner ?? (get("user", job.by)?.role === "owner" || job.by === "owner")
+      const me: Me = { id: job.by, owner, session: "" }
+      const opts = { me, project: job.project, room: job.room }
+
       try {
-        const raw = await transcribe(mediaId, opts)
+        const raw = await transcribe(target.id, opts)
+        if (stopping) break
         const trimmed = raw.trim()
-        if (!trimmed) return
-        const tidied = await makeRight([{ text: trimmed }], opts).then(r => r.text, () => trimmed)
-        const text = hide(tidied || trimmed).trim().slice(0, 20_000)
-        if (!text) return
-        const msg = all("message").find(m => m.media?.includes(mediaId))
-        if (msg) {
-          const next = combineLateText(msg.text, text)
-          if (next !== msg.text) save("message", { ...msg, text: next })
-        } else {
-          pruneLateVoice()
-          lateVoice.set(mediaId, { text, at: Date.now() })
+        if (!trimmed) {
+          clearLateVoice(target.id)
+          continue
         }
-        return
+        const tidied = await makeRight([{ text: trimmed }], opts).then(r => r.text, () => trimmed)
+        if (stopping) break
+        const text = hide(tidied || trimmed).trim().slice(0, 20_000)
+        if (!text) {
+          clearLateVoice(target.id)
+          continue
+        }
+        const latest = get("media", target.id)
+        if (!latest?.voice) continue
+        if (deliverVoiceText(target.id, text)) {
+          clearLateVoice(target.id)
+        } else {
+          lateTries.delete(target.id)
+          lateNext.delete(target.id)
+          save("media", { ...latest, voice: { ...latest.voice, text } })
+        }
       } catch (e) {
-        if (i === delays.length - 1) console.error("Voice later:", e instanceof Error ? e.message : e)
+        if (stopping) break
+        if (e instanceof VoiceBadError || (e instanceof Error && e.message === "That is no recording.")) {
+          console.error("Voice later:", e.message)
+          clearLateVoice(target.id)
+          continue
+        }
+        if (e instanceof VoiceRetryError) {
+          lateNext.set(target.id, Date.now() + e.retry * 1000)
+          continue
+        }
+        const tries = (lateTries.get(target.id) ?? 0) + 1
+        lateTries.set(target.id, tries)
+        lateNext.set(target.id, Date.now() + lateBackoffMs(tries))
+        console.error("Voice later:", e instanceof Error ? e.message : e)
       }
     }
-  })()
+  } finally {
+    lateRunning = false
+    if (!stopping && !lateTimer) {
+      const more = all("media").some(m => m.voice && !m.voice.text && (lateNext.get(m.id) ?? 0) <= Date.now())
+      if (more) queueMicrotask(() => wakeLateVoice())
+    }
+  }
 }
 
 const GIT_URL = /^(?=.{1,500}$)(https:\/\/|git@|ssh:\/\/)[^\s'"]+$/
@@ -315,10 +391,10 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     let words = text(x.text, 20_000).trim()
     const media = opt(x.media, v => list(v, 10, id)) ?? []
     for (const m of media) {
-      const ready = lateVoice.get(m)
-      if (ready) {
-        lateVoice.delete(m)
-        words = combineLateText(words, ready.text)
+      const doc = get("media", m)
+      if (doc?.voice?.text) {
+        words = combineLateText(words, doc.voice.text)
+        save("media", { ...doc, voice: undefined })
       }
     }
     if (!words && !media.length) {
@@ -782,7 +858,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     const voiceMode = q.get("voice")
     if (!speech() || !file.type.startsWith("audio/") || voiceMode === "done") return Response.json(file)
     if (voiceMode === "later") {
-      scheduleLateVoice(file.id, { me, project, room })
+      scheduleLateVoice(file, { me, project, room })
       return Response.json(file)
     }
     // The recording is kept, whether or not the speech service can read it.
@@ -828,7 +904,12 @@ const server = Bun.serve<Socket>({
       return answer && guard(answer)
     } catch (e) {
       if (e instanceof TooBig || e instanceof LogoTooBig || e instanceof VoiceTooBigError) return guard(wrong(413, e.message))
-      if (e instanceof VoiceRetryError) return guard(Response.json({ wrong: e.message, retry: e.retry }, { status: e.status, headers: { "retry-after": String(e.retry) } }))
+      if (e instanceof VoiceRetryError) {
+        return guard(Response.json(
+          { wrong: e.message, retry: e.retry, ...(e.used && { used: true }) },
+          { status: e.status, headers: { "retry-after": String(e.retry) } },
+        ))
+      }
       if (e instanceof VoiceBadError) return guard(wrong(400, e.message))
       // Our own sentences are plain errors. Anything else is a fault, whose words stay in the log.
       const ours = e instanceof Error && e.constructor === Error
@@ -905,6 +986,7 @@ setInterval(() => {
 async function stop() {
   if (stopping) return
   stopping = true
+  if (lateTimer) { clearTimeout(lateTimer); lateTimer = undefined }
   push.stop()
   setTimeout(() => process.exit(0), 4_500)
   await settled(4_000)
@@ -930,6 +1012,7 @@ if (!all("server").length) {
 }
 ready = true
 console.log(`Ichor ${version.slice(0, 9)} listens on ${origin || server.url}`)
+wakeLateVoice()
 if (!process.env.ICHOR_EMPTY) {
   // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
   for (const loop of [watchServers, engine, care, elastic, habits, logos]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })

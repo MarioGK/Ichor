@@ -11,7 +11,7 @@ const WHOLE = [
 ]
 const LOGIN = /\b([a-z][a-z0-9+.-]{0,20}:\/\/[^\s/:@?#]+:)([^\s/?#]+)(@)/gi
 const BEARER = /(\bbearer\s{1,20})([A-Za-z0-9._~+\/=-]{16,})/gi
-const NAMED = /((?:pass(?:word|wd|phrase)?|secret|token|api[ _-]?key|access[ _-]?key|_key|credential)s?["'`]?\s{0,20}(?:\bis\b|=|:)\s{0,20}["'`]?)([^\s"'`]{6,})/gi
+const NAMED = /((?:pass(?:word|wd|phrase)?|senha|secret|segredo|token|api[ _-]?key|access[ _-]?key|_key|credential)s?["'`]?\s{0,20}(?:\bis\b|é|=|:),?\s{0,20}["'`]?)([^\s"'`]{6,})/gi
 // A long mix of large and small letters and digits is a key far more often than a word. In a link it is more often a document.
 const MIXED = /https?:\/\/[^\s"'`<>]+|[A-Za-z0-9_+-]{30,}={0,2}/gi
 const PARAM = /([?&#])([^=&#]{1,60})=([^&#]+)/g
