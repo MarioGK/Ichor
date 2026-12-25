@@ -49,6 +49,7 @@ import {
   Button,
   Done,
   Empty,
+  formatEtaParts,
   formatMs,
   formatSince,
   Glyph,
@@ -89,16 +90,9 @@ function normProse(s?: string): string {
 }
 
 /** Format ETA as ONE clean number (`~20 min`, using `mid` if present), keeping the range for its tooltip. */
-function formatSingleEta(eta: Eta & { mid?: number }): { short: string; tip: string } {
-  const mid = Math.max(1, Math.round(eta.mid ?? (eta.low + eta.high) / 2))
-  const lo = Math.max(1, Math.round(eta.low))
-  const hi = Math.max(lo, Math.round(eta.high))
-  const h = Math.floor(mid / 60)
-  const rem = mid % 60
-  const short = mid >= 60 ? (rem > 0 ? `~${h} h ${rem} m` : `~${h} h`) : `~${mid} min`
-  const range = lo === hi ? `about ${lo} min` : `${lo}–${hi} min`
-  const tip = eta.why ? `${range} until live. ${eta.why}` : `Usually ${range} until live.`
-  return { short, tip }
+function formatSingleEta(eta: Eta): { short: string; tip: string } {
+  const { main, max } = formatEtaParts(eta)
+  return { short: main, tip: `${main}${max ? `, ${max},` : ""} until live. ${eta.why ?? ""}`.trim() }
 }
 
 /** Human-friendly duration without letter soup ("4 h 58", "30 min", "12 s"). */
@@ -109,7 +103,7 @@ function humanDuration(ms: number): string {
   if (m < 60) return `${m} min`
   const h = Math.floor(m / 60)
   const rem = m % 60
-  return rem > 0 ? `${h} h ${rem}` : `${h} h`
+  return rem > 0 ? `${h} h ${rem} m` : `${h} h`
 }
 
 /** Human-friendly model phrase ("spark, medium"). */
@@ -459,32 +453,29 @@ function buildDevChips(
 
 const QuietDevLine = memo(function QuietDevLine({
   chips,
-  onSelect,
+  onOpen,
 }: {
   chips: readonly DevChip[]
-  onSelect: (key: string) => void
+  onOpen: () => void
 }) {
   if (!chips.length) return null
   return (
-    <div className="gq-dev-strip" role="group" aria-label="Developer details summary">
+    <button
+      type="button"
+      className="gq-dev-strip"
+      aria-label={`Developer details: ${chips.map(c => c.label).join(", ")}`}
+      onClick={e => {
+        feel("open", { el: e.currentTarget })
+        onOpen()
+      }}
+    >
       {chips.map((c, idx) => (
-        <span key={c.key} className="gq-dev-item">
-          <Tip text={c.tip} title={c.label}>
-            <button
-              type="button"
-              className="gq-dev-chip"
-              onClick={e => {
-                feel("open", { el: e.currentTarget })
-                onSelect(c.key)
-              }}
-            >
-              {c.label}
-            </button>
-          </Tip>
-          {idx < chips.length - 1 && <span className="gq-dev-dot" aria-hidden="true">·</span>}
+        <span key={c.key} className="gq-dev-chip" title={c.tip}>
+          {c.label}
+          {idx < chips.length - 1 && <span className="gq-dev-dot" aria-hidden="true"> ·</span>}
         </span>
       ))}
-    </div>
+    </button>
   )
 })
 
@@ -1819,22 +1810,9 @@ export function QuestPageView({
     }
   }
 
-  const handleDevJump = (key: string) => {
-    if (key === "round" || key === "checks") {
-      if (showFight || isLive) jumpTo('[data-target="rounds"]')
-      else jumpTo('[data-target="details"]', true)
-    } else if (key === "parts") {
-      if (isLive) setVictoryMoreOpen(true)
-      jumpTo('[data-target="way"]')
-    } else if (key === "steps") {
-      if (isLive) setVictoryMoreOpen(true)
-      jumpTo(".gq-steps-card")
-    } else if (key === "agents") {
-      if (glance.now.length > 0) jumpTo(".gq-now")
-      else jumpTo('[data-target="details"]', true)
-    } else {
-      jumpTo('[data-target="details"]', true)
-    }
+  const openDetails = () => {
+    if (isLive) setVictoryMoreOpen(true)
+    jumpTo('[data-target="details"]', true)
   }
 
   const handleTry = (t: TryTarget) => {
@@ -2147,7 +2125,7 @@ export function QuestPageView({
             {proofSection}
 
             {/* Quiet developer line (no 9-box table!) */}
-            {!guest && <QuietDevLine chips={devChips} onSelect={handleDevJump} />}
+            {!guest && <QuietDevLine chips={devChips} onOpen={openDetails} />}
 
             {/* Everything else cleanly folded */}
             <details
@@ -2372,7 +2350,7 @@ export function QuestPageView({
               )}
 
               {/* Quiet frameless developer line (under Now & Left) */}
-              {!guest && <QuietDevLine chips={devChips} onSelect={handleDevJump} />}
+              {!guest && <QuietDevLine chips={devChips} onOpen={openDetails} />}
 
               {/* Phone-only controls row: at the END of the first screen (below Now, Left, and quiet dev line) */}
               {canAct && (

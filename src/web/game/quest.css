@@ -434,17 +434,20 @@ button.gq-line:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 4px;
-  padding: 2px 2px;
-  font-size: 12.5px;
+  align-content: center;
+  justify-content: flex-start;
+  gap: 2px 7px;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
   color: var(--dim);
-  min-width: 0;
-}
-
-.gq-dev-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  font: 400 12.5px/1.45 inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
 .gq-dev-dot {
@@ -453,29 +456,16 @@ button.gq-line:hover {
 }
 
 .gq-dev-chip {
-  display: inline-flex;
-  align-items: center;
-  min-height: 36px;
-  padding: 2px 4px;
-  border: 0;
-  border-radius: 2px;
-  background: transparent;
-  color: var(--dim);
-  font-family: inherit;
-  font-size: 12.5px;
+  white-space: nowrap;
   font-weight: 560;
   font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition: color 100ms ease;
 }
 
-.gq-dev-chip:hover {
+.gq-dev-strip:hover {
   color: var(--text);
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 
-.gq-dev-chip:focus-visible {
+.gq-dev-strip:focus-visible {
   outline: 2px solid var(--blood-bright);
   outline-offset: 1px;
 }
@@ -976,10 +966,6 @@ button.gq-line:hover {
     font-size: 13px;
   }
 
-  .gq-dev-chip {
-    min-height: 32px;
-    font-size: 12px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -989,3 +975,6 @@ button.gq-line:hover {
     transition: none !important;
   }
 }
+
+/* Gold means only "you are needed". What is not proven yet is plain, and red when the Angel found it missing. */
+.gq-page .proof-section { --ask: var(--dim) }

@@ -13,7 +13,7 @@ import { Markdown } from "../markdown.tsx"
 import { useTheme } from "../plate.ts"
 import { useJumpSeq } from "./search.tsx"
 import { clock, day, Field, go, mark, over } from "../ui.tsx"
-import { leaderGlance } from "./glance.ts"
+import { leaderGlance, passedFirstTry } from "./glance.ts"
 import {
   Button,
   Empty,
@@ -256,9 +256,7 @@ export function buildHeroRecord(
   }
 
   const ledDelivered = quests.filter(q => q.hero === leader.id && q.state === "delivered")
-  const firstTryCount = ledDelivered.filter(
-    q => (q.round || 1) <= 1 && !(q.events ?? []).some(e => e.what === "back"),
-  ).length
+  const firstTryCount = ledDelivered.filter(passedFirstTry).length
   const firstTryPhrase = ledDelivered.length > 0
     ? `The Angel passed ${firstTryCount} of ${ledDelivered.length} at the first try`
     : "Not checked by the Angel yet"
@@ -1348,7 +1346,6 @@ export const TavernFeed = memo(function TavernFeed({
 
                     {q && (
                       <div className="gh-said-topic">
-                        <Glyph name="next" size={12} />
                         <Tip text={q.goal} title={`Quest #${q.n}: ${q.title}`}>
                           <a className="gh-topic-link" href={hrefOf(q)}>
                             <span className="gh-topic-num gk-num">#{q.n}</span>
@@ -1382,7 +1379,7 @@ export const TavernFeed = memo(function TavernFeed({
           <textarea
             className="gh-tavern-input"
             value={text}
-            rows={2}
+            rows={1}
             maxLength={1000}
             placeholder="Write to the Leaders"
             aria-label="Write into the tavern"

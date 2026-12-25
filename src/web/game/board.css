@@ -1595,3 +1595,13 @@ a.gb-win-item:hover {
     transition: none !important;
   }
 }
+
+/* Beside the chat the way back is in the head of the chat. */
+@media (min-width: 1180px) {
+  .app[data-view="chat"] .gb-topbar > .back { display: none }
+}
+
+/* On a phone the bar at the bottom has the map and the God. */
+@media (max-width: 759px) {
+  .gb-topbar > .back { display: none }
+}

@@ -21,7 +21,7 @@ import { useAllTasks, useLive, type State } from "./live.ts"
 import { questPath } from "./quest.tsx"
 import { useNotify } from "./notify.tsx"
 import { Device, RoomSettings, Workspace } from "./settings.tsx"
-import { go, Icon, needs, Tile, useNow, useRoute, type Route } from "./ui.tsx"
+import { go, needs, Tile, useNow, useRoute, type Route } from "./ui.tsx"
 import "./worker.ts"
 
 // Remember where the person came from before opening a quest page, per workspace or room.
@@ -102,7 +102,6 @@ function App() {
       : atlas ? null
       : project || room ? <Chat key={id} project={project} room={room} focus={route.view === "chat" && route.quest ? route.quest : undefined} /> : <main className="center">{guest ? <NoRooms /> : <Welcome archived={live.project.filter(p => p.archived).sort((a, b) => a.name.localeCompare(b.name))} />}</main>}
     {showBoard && <aside aria-label="Quest board"><Board project={project} room={room} view={route.view} quest={route.quest} /></aside>}
-    {workspaceTabs && (view === "chat" || view === "board") && <a className="button quiet to-map" href={`#w/${project.id}`}><Icon name="back" size={16} />Map</a>}
     <PhoneBar route={route} view={view} project={project} room={room} />
     <Notices live={live} />
     <Share live={live} />

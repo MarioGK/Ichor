@@ -176,7 +176,7 @@ export function Feast() {
                 playPreviewSound("taken")
               }}
             >
-              Turn the sound on
+              Sound on
             </button>
             <button
               type="button"

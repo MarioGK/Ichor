@@ -101,8 +101,9 @@ function asAngel(s: string): string {
   return s
     .replace(/\bJudging\b/g, "With the Angel")
     .replace(/\bjudging\b/g, "with the Angel")
-    .replace(/\bJudge\b/g, "Angel")
-    .replace(/\bjudge\b/g, "Angel")
+    .replace(/\bA [Jj]udge\b/g, "An Angel")
+    .replace(/\ba [Jj]udge\b/g, "an Angel")
+    .replace(/\b[Jj]udge\b/g, "Angel")
 }
 
 /** Formats ETA using `mid` / `at most` from glance.ts v2 via kit's formatEtaParts. */
@@ -257,29 +258,6 @@ function computeQuestProgress(q: Quest, tasks: Task[], now: number): number {
   return Math.min(1, (done + active * 0.45) / (st.length || 5))
 }
 
-function estimateQuestEta(q: Quest, tasks: Task[], usualMap: Usual | undefined, now: number): Eta | undefined {
-  if (!usualMap || over(q) || q.state === "paused" || q.state === "stuck" || q.state === "asking" || q.state === "push?") return undefined
-  const st = steps(q, tasks, now)
-  let lowMs = 0
-  let highMs = 0
-  let counted = 0
-  for (const s of st) {
-    if (s.state === "done") continue
-    const u = usualMap[s.step]
-    if (!u) continue
-    const spent = s.state === "now" ? (s.ms ?? 0) : 0
-    lowMs += Math.max(0, u.low - spent)
-    highMs += Math.max(0, u.high - spent)
-    counted++
-  }
-  if (!counted || highMs <= 0) return undefined
-  return {
-    low: Math.max(1, Math.round(lowMs / 60_000)),
-    high: Math.max(1, Math.round(highMs / 60_000)),
-    at: now + highMs,
-    why: "Estimated from recent live quests in this workspace.",
-  }
-}
 
 export function serverSummary(p?: Project, activeRun?: Run): { label: string; tip: string } {
   if (activeRun?.server) {
@@ -983,6 +961,8 @@ export type GodHeadProps = {
   glance?: GodGlance
   onBack: () => void
   onBoard: () => void
+  /** Opens the map of the workspace. A room has none. */
+  onMap?: () => void
   onSettings?: () => void
   onSelectStat?: (stat: Stat) => void
   /** Buttons at the end, instead of the settings button. */
@@ -1005,6 +985,7 @@ export const GodHead = memo(function GodHead({
   glance,
   onBack,
   onBoard,
+  onMap,
   onSettings,
   onSelectStat,
   actions,
@@ -1063,17 +1044,10 @@ export const GodHead = memo(function GodHead({
     const modelShort = modelRaw ? shortModel(modelRaw) : "Default"
     const srv = serverSummary(primary, activeRun)
 
-    const etaNow = overrideNow ?? Date.now()
     let eta: Eta | undefined
     if (resolvedGlance) {
       for (const rq of resolvedGlance.running) {
         if (rq.eta && (!eta || rq.eta.high < eta.high)) eta = rq.eta
-      }
-    }
-    if (!eta) {
-      for (const q of runningQuests) {
-        const e = estimateQuestEta(q, tasks.filter(t => t.quest === q.id), usualMap, etaNow)
-        if (e && (!eta || e.high < eta.high)) eta = e
       }
     }
 
@@ -1214,6 +1188,19 @@ export const GodHead = memo(function GodHead({
         )}
 
         <div className="gchat-head-actions">
+          {onMap && (
+            <button
+              type="button"
+              className="gchat-icon-btn gchat-map"
+              onClick={e => {
+                feel("open", { el: e.currentTarget })
+                onMap()
+              }}
+            >
+              <Glyph name="map" size={16} />
+              <span>Map</span>
+            </button>
+          )}
           <button
             type="button"
             className="gchat-icon-btn gchat-board"
@@ -2000,8 +1987,8 @@ export const QuestLineView = memo(function QuestLineView({
 
   const progress = resolvedGlance?.progress ?? computeQuestProgress(q, tasks, now)
   const eta = useMemo(
-    () => (owner && !isLiveRow && !isGoldCard ? (resolvedGlance?.eta ?? estimateQuestEta(q, tasks, usualMap, now)) : undefined),
-    [owner, isLiveRow, isGoldCard, resolvedGlance?.eta, q, tasks, usualMap, now],
+    () => (owner && !isLiveRow && !isGoldCard ? resolvedGlance?.eta : undefined),
+    [owner, isLiveRow, isGoldCard, resolvedGlance?.eta],
   )
 
   const href = `#${questPath(q, room)}`
@@ -3026,6 +3013,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
         archived={archived}
         onBack={() => go("menu")}
         onBoard={() => go(`${room ? "r" : "w"}/${room?.id ?? project!.id}/board`)}
+        onMap={project && !room && !guest ? () => go(`w/${project.id}`) : undefined}
         onSettings={room || !guest ? () => go(`${room ? "r" : "w"}/${room?.id ?? project!.id}/setup`) : undefined}
         actions={<FreshHeadActions project={project} room={room} guest={guest} archived={archived} openNotes={openNotes} />}
       />

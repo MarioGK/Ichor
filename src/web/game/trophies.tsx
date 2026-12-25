@@ -11,7 +11,7 @@ import { feel } from "../effects/feel.ts"
 import { useLive } from "../live.ts"
 import { useTheme } from "../plate.ts"
 import { go, safeLink } from "../ui.tsx"
-import { questGlance } from "./glance.ts"
+import { questGlance, passedFirstTry } from "./glance.ts"
 import { BeingArt, pickBeingForLeader } from "./heroes.tsx"
 import { Button, Glyph, Plate, Sheet, Tag, Tip } from "./kit.tsx"
 import {
@@ -186,7 +186,7 @@ export function buildRelics(opts: {
   let runStreak = 0
   for (let i = delivered.length - 1; i >= 0; i--) {
     const q = delivered[i]!
-    const ft = (q.round || 1) <= 1 && !(q.events ?? []).some(e => e.what === "back")
+    const ft = passedFirstTry(q)
     if (ft) {
       runStreak++
       if (runStreak >= 3) streakIds.add(q.id)
@@ -206,7 +206,7 @@ export function buildRelics(opts: {
 
     const lookUrl = safeLink(q.look?.trim())
     const minutes = typeof q.ended === "number" && q.ended > q.at ? (q.ended - q.at) / 60_000 : null
-    const firstTry = (q.round || 1) <= 1 && !(q.events ?? []).some(e => e.what === "back")
+    const firstTry = passedFirstTry(q)
     const glance = questGlance(q, { tasks: [], leaders: opts.leaders, now })
     const spec = relicSpecForQuest(q, leader, firstTry, { streak: streakIds.has(q.id), minutes })
     const meta = CORE_META_BY_ID.get(spec.core)

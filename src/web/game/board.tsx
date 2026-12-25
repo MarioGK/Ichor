@@ -62,7 +62,7 @@ import { canOrderSmall, isBehind, shortModel } from "../promises.tsx"
 import { questPath } from "../quest.tsx"
 import { busy, clock, go, isShortCheck, over, safeLink, span, Tile, WorkspaceLogo } from "../ui.tsx"
 import { roleNames } from "../way.tsx"
-import { etaModel, questGlance, type EtaModel } from "./glance.ts"
+import { etaModel, questGlance, type EtaModel, passedFirstTry } from "./glance.ts"
 import {
   Button,
   Empty,
@@ -83,6 +83,8 @@ import {
   type ProgressParts,
   type QuestGlance,
   type Tone,
+  formatEta,
+  useSlowClock,
 } from "./kit.tsx"
 import type { BeingState } from "./sigil/being.ts"
 import type { QuestState as ArtQuestState } from "./sigil/quest.ts"
@@ -207,20 +209,7 @@ function median(values: number[]): number | undefined {
   return s.length % 2 === 1 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2
 }
 
-/** Single-number plain ETA ("about 2 min"), using glance.ts `mid` when present, else midpoint of low/high. */
-export function etaMidMinutes(eta: Eta): number {
-  const maybeMid = (eta as Eta & { mid?: number }).mid
-  if (typeof maybeMid === "number" && Number.isFinite(maybeMid)) return Math.max(1, Math.round(maybeMid))
-  return Math.max(1, Math.round((eta.low + eta.high) / 2))
-}
-
-export function formatAboutEta(eta: Eta): string {
-  const m = etaMidMinutes(eta)
-  if (m < 60) return `about ${m} min`
-  const h = Math.floor(m / 60)
-  const rem = m % 60
-  return rem > 0 ? `about ${h}h ${rem}m` : `about ${h}h`
-}
+export const formatAboutEta = formatEta
 
 function projectServersFor(project: Project | undefined, servers: readonly Server[]): Server[] {
   const enabled = servers.filter(s => s.on)
@@ -292,36 +281,6 @@ export function activeDoingOf(q: Quest, qTasks: readonly Task[], hero?: Leader):
     })
   }
   return out
-}
-
-export function estimateQuestEta(
-  q: Quest,
-  qSteps: readonly QuestStep[],
-  usualMap: Usual | undefined,
-  now: number,
-): Eta | undefined {
-  if (!usualMap || over(q) || q.state === "stuck" || q.state === "paused") return undefined
-  let low = 0
-  let high = 0
-  let haveAny = false
-  for (const s of qSteps) {
-    if (s.state === "done") continue
-    const range = usualMap[s.step]
-    if (!range) continue
-    haveAny = true
-    const elapsedMin = s.state === "now" && s.ms !== undefined ? s.ms / 60_000 : 0
-    low += Math.max(0, range.low - elapsedMin)
-    high += Math.max(0, range.high - elapsedMin)
-  }
-  if (!haveAny) return undefined
-  const lo = Math.max(1, Math.round(low))
-  const hi = Math.max(lo, Math.round(high))
-  return {
-    low: lo,
-    high: hi,
-    at: now + Math.round(((lo + hi) / 2) * 60_000),
-    why: "Based on recent delivered quests in this workspace.",
-  }
 }
 
 export function questProgress(q: Quest, qTasks: readonly Task[], qSteps: readonly QuestStep[]): { value: number; parts: ProgressParts } {
@@ -405,7 +364,7 @@ export function questToGlance(
   })
   const tone = toneFor(q, status, opts.owner)
   const eta = opts.owner && status.group === "run"
-    ? (rawGlance.eta ?? estimateQuestEta(q, qSteps, opts.usualMap, opts.now))
+    ? rawGlance.eta
     : undefined
   const glance: QuestGlance = {
     ...rawGlance,
@@ -517,12 +476,6 @@ export type BoardTelemetry = {
   }
 }
 
-function passedFirstTry(q: Quest): boolean {
-  if ((q.round ?? 1) > 1) return false
-  if (q.events?.some(e => e.what === "back")) return false
-  if (q.found?.length) return false
-  return true
-}
 
 /** Computes plain-word developer telemetry ("5 agents on 3 servers", "usually 35 min") + calibrated next-live ETA. */
 export function computeBoardTelemetry({
@@ -654,7 +607,7 @@ export function computeBoardTelemetry({
       etaModel: model,
       now,
     })
-    const rawEta = g.eta ?? estimateQuestEta(q, steps(q, qTasks, now), usualMap, now)
+    const rawEta = g.eta
     if (!rawEta) continue
     if (!nextLive || rawEta.at < nextLive.eta.at) {
       nextLive = { eta: rawEta, quest: q }
@@ -1399,7 +1352,7 @@ export const QuestCardView = memo(function QuestCardView({
 }: QuestCardViewProps) {
   const canAct = owner && !locked
   const rowRef = useRef<HTMLElement | null>(null)
-  const refNow = overrideNow ?? q.ended ?? q.at
+  const refNow = useSlowClock(overrideNow ?? q.ended)
   const [expanded, setExpanded] = useState(() => defaultExpanded ?? (!expandable || !!chosen))
 
   useEffect(() => {
@@ -1958,7 +1911,7 @@ export const QuestsView = memo(function QuestsView({
   renderCard,
 }: QuestsViewProps) {
   const owner = !guest
-  const refNow = overrideNow ?? Date.now()
+  const refNow = useSlowClock(overrideNow)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   const [query, setQuery] = useState("")
   const [stateFilter, setStateFilter] = useState<StateFilter>("all")

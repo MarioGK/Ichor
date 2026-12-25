@@ -64,7 +64,7 @@ function need(ok: unknown, msg: string): asserts ok {
   const eta2 = formatEtaParts({ low: 10, high: 50, mid: 25, at: BASE_NOW })
   need(eta2.main === "about 25 min" && eta2.max === "at most 50", `Unexpected 50-cap ETA: ${JSON.stringify(eta2)}`)
   const etaNoMid = formatEta({ low: 4, high: 94, at: BASE_NOW })
-  need(etaNoMid.startsWith("about ") && !/\d+\s*[–-]\s*\d+/.test(etaNoMid), `ETA must never be a range: ${etaNoMid}`)
+  need(etaNoMid.startsWith("at most ") && !/\d+\s*[–-]\s*\d+/.test(etaNoMid), `ETA must never be a range: ${etaNoMid}`)
 
   // You renders nothing when empty.
   const emptyYou = renderToStaticMarkup(createElement(You, {}))

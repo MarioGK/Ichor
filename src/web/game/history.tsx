@@ -4,6 +4,7 @@
  * followed by the full accessible single-quest table below.
  * Drop-in compatible with src/web/history.tsx (HistoryPage, HistoryView, HistoryTable, TimeBar).
  */
+import { passedFirstTry } from "./glance.ts"
 import { Fragment, memo, useId, useMemo, useRef, useState, type ReactNode } from "react"
 import {
   causeWords,
@@ -1135,6 +1136,8 @@ export type HistoryViewProps = {
   now?: number
   initialExpanded?: string[]
   guest?: boolean
+  /** Quests that the Angel passed at the first try. */
+  firstTry?: ReadonlySet<string>
 }
 
 /** Pure body of the History page: 4-question SVG cockpit + single quests table. */
@@ -1146,6 +1149,7 @@ export const HistoryView = memo(function HistoryView({
   now = Date.now(),
   initialExpanded,
   guest,
+  firstTry,
 }: HistoryViewProps) {
   const autoId = useId().replace(/[^a-zA-Z0-9_-]/g, "")
   const patPrefix = `hv-${autoId}`
@@ -1198,7 +1202,7 @@ export const HistoryView = memo(function HistoryView({
   }
 
   const totalDelivered = data.quests.filter(q => q.state === "delivered").length
-  const firstTryDelivered = data.quests.filter(q => q.state === "delivered" && q.again.length === 0 && q.rounds <= 1).length
+  const firstTryDelivered = data.quests.filter(q => q.state === "delivered" && (firstTry ? firstTry.has(q.id) : q.again.length === 0 && q.rounds <= 1)).length
   const totalAgain = data.reasons.reduce((s, r) => s + r.count, 0)
 
   const pickQuestFromChart = (q: Past) => {
@@ -1407,7 +1411,7 @@ export function HistoryPage({ project, quests, tasks, now, onBack, questHref, pi
   const stableNow = useRef(Date.now()).current
   const clockNow = now ?? stableNow
 
-  const { data, running } = useMemo(() => {
+  const { data, running, firstTry } = useMemo(() => {
     const data = history(quests, tasks, project.id, clockNow)
     const active = quests
       .filter(q => q.project === project.id && !isFinished(q.state))
@@ -1419,7 +1423,8 @@ export function HistoryPage({ project, quests, tasks, now, onBack, questHref, pi
       else byQuest.set(t.quest, [t])
     }
     const running = active.map(q => past(q, byQuest.get(q.id) ?? [], clockNow))
-    return { data, running }
+    const firstTry = new Set(quests.filter(q => q.project === project.id && passedFirstTry(q)).map(q => q.id))
+    return { data, running, firstTry }
   }, [quests, tasks, project.id, clockNow])
 
   return (
@@ -1447,6 +1452,7 @@ export function HistoryPage({ project, quests, tasks, now, onBack, questHref, pi
           projectId={project.id}
           data={data}
           running={running}
+          firstTry={firstTry}
           questHref={questHref}
           now={clockNow}
           guest={guest}

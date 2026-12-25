@@ -1321,6 +1321,10 @@ export function etaModel(
  * - `high` is calibrated as the 8-in-10 "at most" bound.
  * - Returns undefined whenever it would be a guess (too little history, before plan, waiting, or stuck).
  */
+/** The Angel passed it in the first round and nothing came back. The one meaning of "first try" on every page. */
+export const passedFirstTry = (q: Pick<Quest, "round" | "events">) =>
+  (q.round || 1) <= 1 && !(q.events ?? []).some(e => e.what === "back")
+
 export function estimateEta(
   q: Quest,
   qTasks: readonly Task[],
@@ -2626,7 +2630,8 @@ function countSlots(servers?: readonly Server[]): number {
     const s = servers[i]!
     if (s.on && (!s.rented || s.rented.state === "awake") && s.load?.online) online++
   }
-  return Math.max(1, online || 2)
+  // A server that has not reported yet must not make every time longer.
+  return Math.max(2, online)
 }
 
 function questGlanceInternal(

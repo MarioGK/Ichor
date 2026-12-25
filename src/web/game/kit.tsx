@@ -343,6 +343,16 @@ export function useClock(overrideNow?: number): number {
   return overrideNow ?? live
 }
 
+/** The time in steps of 30 seconds, for estimates: they must move, but not every second. */
+export function useSlowClock(overrideNow?: number): number {
+  const live = useSyncExternalStore(
+    overrideNow === undefined ? subscribeClock : noopSubscribe,
+    () => Math.floor(clockNow / 30_000) * 30_000,
+    () => Math.floor(clockNow / 30_000) * 30_000,
+  )
+  return overrideNow ?? live
+}
+
 export function formatMs(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000))
   if (s < 60) return `${s}s`
@@ -373,13 +383,10 @@ export type EtaWithMid = Eta & { mid?: number }
 export function formatEtaParts(eta: EtaWithMid): { main: string; max?: string } {
   const lo = Math.max(0, Math.round(eta.low))
   const hi = Math.max(lo, Math.round(eta.high))
-  const rawMid =
-    typeof eta.mid === "number" && Number.isFinite(eta.mid)
-      ? Math.max(lo, Math.min(hi, Math.round(eta.mid)))
-      : hi <= lo
-        ? lo
-        : Math.max(lo, Math.round(Math.sqrt(Math.max(1, lo) * Math.max(1, hi))))
   if (hi <= 1) return { main: "under 1 min" }
+  // Without a middle nobody knows more than the end: say only that.
+  if (typeof eta.mid !== "number" || !Number.isFinite(eta.mid)) return { main: `at most ${humanMins(hi)}` }
+  const rawMid = Math.max(lo, Math.min(hi, Math.round(eta.mid)))
   const main = `about ${humanMins(rawMid)}`
   if (hi >= rawMid + 3 && hi > rawMid * 1.15) {
     const cap = hi < 60 && rawMid < 60 ? `at most ${hi}` : `at most ${humanMins(hi)}`
