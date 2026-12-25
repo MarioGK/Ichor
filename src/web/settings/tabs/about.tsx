@@ -8,7 +8,7 @@ const S = items({
 })
 function View() {
   const live = useLive(), s = live.store
-  return <Section title="Ichor">
+  return <Section>
     <Own s={S.version}><p>{live.version.slice(0, 9) || "Not known"}</p></Own>
     <Own s={S.data}><p>{!s ? "Not known yet." : !s.ok ? "The store does not answer. Changes are kept and sent later." : s.kind === "file" ? "In a file on the server." : "At TerraScale."}</p></Own>
   </Section>

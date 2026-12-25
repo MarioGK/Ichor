@@ -10,8 +10,7 @@ const S = items({
   branch: { name: "Main branch", what: "Finished quests are added here, and new ones begin from it.", help: "Nearly every repository calls it main.", words: "git master trunk", who: "owner" },
 })
 const View = ({ p }: ViewProps) => p ? <>
-  <Section title="Name"><Text s={S.name} value={p.name} max={60} need="A name" save={name => change("project", { id: p.id, name })} /></Section>
-  <LogoSection p={p} s={S.logo} />
+  <Section><Text s={S.name} value={p.name} max={60} need="A name" save={name => change("project", { id: p.id, name })} /><LogoSection p={p} s={S.logo} /></Section>
   <Section title="Where the work goes" who="owner">
     <Text s={S.url} value={p.url} type="url" need="An address" save={url => change("project", { id: p.id, url })} ask={v => `All work of ${p.name} then goes to ${v}.`} />
     <Text s={S.branch} value={p.branch} usual="main" type="url" need="A branch" max={200} save={branch => change("project", { id: p.id, branch })} ask={v => `Finished quests then go to ${v}, no longer to ${p.branch}.`} />

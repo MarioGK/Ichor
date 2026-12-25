@@ -8,7 +8,7 @@ const S = items({
 })
 function View({ p }: ViewProps) {
   const own = useLive().server.filter(s => !s.rented).sort((a, b) => a.id.localeCompare(b.id))
-  return p ? <Section title="Servers">
+  return p ? <Section>
     <Choice s={S.rule} value={p.rule} usual="any" options={[["any", "On any"], ["only", "Only on these"], ["but", "Not on these"]]} save={rule => change("project", { id: p.id, rule })} />
     {p.rule !== "any" && <Several s={S.servers} value={p.servers} options={own.map(s => ({ id: s.id, label: s.id }))} empty="There is no server of your own." save={servers => change("project", { id: p.id, servers })} />}
   </Section> : null

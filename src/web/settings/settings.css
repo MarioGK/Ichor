@@ -79,7 +79,7 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 .st-num > button { min-height: 44px; padding: 0; border-radius: 3px; border-color: var(--seam-2); font-size: 20px }
 .st-num-in { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--seam-2); border-radius: 3px; background: var(--ground); min-width: 0 }
 .st-num-in:focus-within { border-color: var(--text) }
-.st-row .st-num-in input { width: 5.5ch; flex: 0 1 auto; border: 0; background: none; padding: 0; text-align: center; font-variant-numeric: tabular-nums; min-height: 42px; outline: 0 }
+.st-row .st-num-in input { width: 5.5ch; flex: 0 1 auto; border: 0; background: none; padding: 0; text-align: center; font-variant-numeric: tabular-nums; min-height: 44px; outline: 0 }
 
 .st-list { display: grid; gap: 8px }
 .st-list > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 11px; padding: 10px 12px; border: 1px solid var(--seam); border-radius: 3px; background: var(--ground); min-width: 0; overflow-wrap: anywhere }
@@ -90,7 +90,13 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 .st-facts > div { display: grid; padding: 10px 12px; border: 1px solid var(--seam); border-radius: 3px; background: var(--ground) }
 .st-facts b { font-size: 19px; font-variant-numeric: tabular-nums; font-weight: 600 }
 
-@media (min-width: 1000px) { .st-page .back:not(.always) { display: none } .st-page .orders :is(button, .button), .st-page .st-row button:not(.gk-btn, .st-undo) { min-height: 44px } }
+@media (min-width: 1000px) { .st-page .back:not(.always) { display: none } }
+/* What was drawn for other pages gets the same measures here. */
+.st-page :is(button, .button) { min-height: 44px; min-width: 44px; white-space: nowrap } .st-page :is(.moment-grid, .logo-upload-bar) button { white-space: normal }
+.st-page .habit > .orders button { min-height: 44px; padding-inline: 12px }
+.st-page .habit-day { min-width: 0; padding: 0 } .st-page .icon-button { width: 44px; height: 44px } .st-page .habit-toggle { min-width: 44px; min-height: 44px; justify-content: flex-end }
+.st-main :is(button, .button, .boxed, .habit, .sample-plate, .logo-choice, .logo-choice-own, .joined input) { border-radius: 3px }
+.st-main .stack { margin: 0 } .st-main .habit-form { margin-top: 4px }
 @media (max-width: 999px) {
   .st-side { width: 100%; border: 0; padding: 12px 12px 24px }
   .st-group[data-open] { background: none; border-color: transparent }

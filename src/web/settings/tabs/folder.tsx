@@ -7,7 +7,7 @@ const S = items({
 })
 function View() {
   const live = useLive(), home = live.settings.find(s => s.id === "main")?.home ?? "", away = live.home?.state === "offline"
-  return <Section title="God’s folder" scope="For all Gods">
+  return <Section>
     <Text s={S.home} value={home} type="url" placeholder="git@github.com:you/ichor-home.git" save={url => change("home", { url })} ask={v => home && !v ? "This turns the folder off for all Gods." : undefined}>
       {away && <p className="st-note">GitHub does not answer. It goes there as soon as it does{live.home!.pending ? `: ${live.home!.pending} waiting` : ""}.</p>}
     </Text>

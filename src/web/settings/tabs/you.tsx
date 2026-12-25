@@ -9,9 +9,9 @@ const S = items({
 })
 function View() {
   const { me } = useLive(), role = me?.role === "guest" ? "Guest" : me?.role === "member" ? "Member" : "Owner"
-  return <Section title="Your account">
+  return <Section>
     <Own s={S.account}>{me && <ul className="st-list"><li><Person id={me.id} /><span className="st-grow"><b>{me.name || "The owner"}</b><small>{me.email ? `${me.email} · ` : ""}{role}</small></span></li></ul>}</Own>
     <Own s={S.out}><form method="post" action="/auth/logout"><button>Sign out</button></form></Own>
   </Section>
 }
-export const you: Tab = { id: "you", place: "ichor", name: "You", what: "Your account, and how Ichor works for you.", icon: "person", who: "all", items: S, now: ({ live }) => live.me?.name || live.me?.email, View }
+export const you: Tab = { id: "you", place: "ichor", name: "You", what: "Your account, and how Ichor works for you.", icon: "person", scope: "Only you", who: "all", items: S, now: ({ live }) => live.me?.name || live.me?.email, View }

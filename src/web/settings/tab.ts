@@ -30,6 +30,8 @@ export type Tab = {
   /** One plain sentence for somebody who never saw Ichor. */
   what: string
   icon: AnyUiIconName
+  /** For whom a change counts, when it is not the whole place: "Only this device". */
+  scope?: string
   who: Who
   items: Record<string, Named>
   /** The most important values in a few words, for the list. */

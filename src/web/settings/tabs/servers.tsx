@@ -14,7 +14,7 @@ const state = (s: Server) => !s.on ? "Switched off" : !s.load ? "Not heard yet" 
 function View() {
   const own = useLive().server.filter(s => !s.rented).sort((a, b) => a.id.localeCompare(b.id))
   return <>
-    <Section title="At work" scope="For all Gods">
+    <Section title="Your servers" note="Off means: no new work">
       {own.map(s => <Switch key={s.id} s={{ ...S.use, id: `use.${s.id}`, name: s.id, what: state(s) }} value={s.on} usual={true} save={on => change("server", { id: s.id, on })} />)}
       {!own.length && <p className="dim">No server of your own yet. Work waits until you add one.</p>}
       <p><a className="button" href="#servers">See what they do now</a></p>

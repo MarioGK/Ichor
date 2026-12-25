@@ -596,8 +596,8 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     await waitFor(`document.querySelector(".bar-top .logo-tile img")`, "History page shows workspace logo in head")
 
     // Room settings workspace list
-    await nav(`${baseUrl}/#r/r-guild/setup`)
-    await waitFor(`document.querySelectorAll("fieldset .check .logo-tile img").length >= 3`, "Room settings shows small workspace logos")
+    await nav(`${baseUrl}/#r/r-guild/setup/room`)
+    await waitFor(`document.querySelectorAll(".st-choice .logo-tile img").length >= 3`, "Room settings shows small workspace logos")
 
     // Search hits: workspace hit gets logo, room hit keeps room name only
     await nav(`${baseUrl}/#w/w-amber/chat`)
@@ -627,7 +627,7 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
 
     // 4. Settings Logo section: previews, exact 36x36 choice tiles, refusal, and all 4 choices + reload persistence.
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 980, height: 780, deviceScaleFactor: 2, mobile: false })
-    await nav(`${baseUrl}/#w/w-amber/setup`)
+    await nav(`${baseUrl}/#w/w-amber/setup/general`)
     await waitFor(`document.querySelector(".logo-section") && document.querySelector(".bar-top .logo-tile img")`, "Settings title & Logo section rendered")
     await Bun.sleep(200)
     await cdp.eval(`document.querySelector(".logo-section").scrollIntoView({ block: "start" })`)
@@ -635,18 +635,15 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     const settingsDarkPng = join(tmp, "settings-dark.png")
     if (writeShots) await cdp.shot(settingsDarkPng)
 
-    // Obsidian settings previews: independent light/dark ground evaluation
-    await nav(`${baseUrl}/#w/w-obsidian/setup`)
+    // Obsidian: its dark logo stands on a light plate in the head
+    await nav(`${baseUrl}/#w/w-obsidian/setup/general`)
     await waitFor(`document.querySelector(".logo-section")`, "Obsidian Logo section")
     await Bun.sleep(200)
-    const obsPreviews = await cdp.eval<{ onLight: string | null; onDark: string | null }>(`({
-      onLight: document.querySelector('.logo-preview[data-ground="light"] .logo-tile')?.getAttribute("data-plate") ?? null,
-      onDark: document.querySelector('.logo-preview[data-ground="dark"] .logo-tile')?.getAttribute("data-plate") ?? null,
-    })`)
-    need(obsPreviews.onLight === null && obsPreviews.onDark === "light", `Obsidian previews mismatch: ${JSON.stringify(obsPreviews)}`)
+    const obsPlate = await cdp.eval<string | null>(`document.querySelector(".st-page > .bar-top .logo-tile")?.getAttribute("data-plate") ?? null`)
+    need(obsPlate === "light", `A dark logo needs a light plate in the head: ${obsPlate}`)
 
     // Amber settings on a phone that is set to light: choice tiles stay 36x36 and nothing gets a dark plate
-    await nav(`${baseUrl}/#w/w-amber/setup`)
+    await nav(`${baseUrl}/#w/w-amber/setup/general`)
     await waitFor(`document.querySelector(".logo-section")`, "Amber Logo section")
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] })
     await Bun.sleep(250)

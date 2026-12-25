@@ -10,11 +10,11 @@ import { may, roleOf, type Named, type Who } from "./tab.ts"
 export const Space = createContext("ichor")
 export const useRole = () => roleOf(useLive())
 
-/** Things that belong together. `scope` says for whom a change counts, when that is not clear from the page. */
-export function Section({ title, scope, who, wide, children }: { title: string; scope?: string; who?: Who; wide?: boolean; children: ReactNode }) {
+/** Things that belong together. It needs a title only when the names in it do not say it. `note` stands beside the title. */
+export function Section({ title, note, who, wide, children }: { title?: string; note?: string; who?: Who; wide?: boolean; children: ReactNode }) {
   if (!may(who, useRole())) return null
   return <section className="st-section" data-wide={wide || undefined}>
-    <header><h2>{title}</h2>{scope && <small>{scope}</small>}</header>
+    {title && <header><h2>{title}</h2>{note && <small>{note}</small>}</header>}
     {children}
   </section>
 }

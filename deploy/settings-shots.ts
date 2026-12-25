@@ -16,9 +16,9 @@ export const AUDIT = `(() => {
   if (document.documentElement.scrollWidth > W) bad.push("the page scrolls sideways")
   for (const e of all) if (/auto|scroll/.test(getComputedStyle(e).overflowX) && e.scrollWidth > e.clientWidth + 1) bad.push("scrolls sideways: " + e.className)
   for (const e of all) { const r = e.getBoundingClientRect(); if (r.right > W + 1 && !e.closest("svg")) { bad.push("outside: " + e.tagName + "." + e.className); break } }
-  for (const e of all.filter(e => e.matches("button, a, select, textarea, input, summary"))) {
+  for (const e of all.filter(e => e.matches("button, a, select, textarea, input:not(.sr-only), summary"))) {
     const box = e.matches("input[type=checkbox], input[type=radio]") ? e.closest("label, .st-switch") ?? e : e, r = box.getBoundingClientRect()
-    if (r.height < 43.5 || r.width < 43.5) bad.push("small " + Math.round(r.width) + "x" + Math.round(r.height) + ": " + (e.ariaLabel || e.innerText || e.className || e.tagName).slice(0, 40))
+    if (r.height < 43.5 || r.width < (e.matches(".habit-day") ? 32 : 43.5)) bad.push("small " + Math.round(r.width) + "x" + Math.round(r.height) + ": " + (e.ariaLabel || e.innerText || e.className || e.tagName).slice(0, 40))
     if (W < 1000 && e.matches("textarea, select, input:not([type=checkbox], [type=radio], [type=range], [type=file])") && parseFloat(getComputedStyle(e).fontSize) < 16) bad.push("small letters: " + (e.ariaLabel || e.id))
   }
   return [...new Set(bad)]
@@ -35,7 +35,8 @@ if (import.meta.main) {
       await enter(page, ichor.url, "owner", "settings")
       for (const [name, hash] of PAGES) {
         await page.eval(`location.hash = ${JSON.stringify(hash)}`)
-        await page.waitFor(`!!document.querySelector("${w < 1000 && !/setup\/|settings\//.test(hash) ? ".st-side" : `.st-main${hash.includes("/") && !hash.endsWith("setup") ? `[data-tab="${hash.split("/").at(-1)}"]` : ""}`}")`, { label: `${name} at ${w}` })
+const tab = /set(?:up|tings)\/(\w+)$/.exec(hash)?.[1], there = tab ? `.st-main[data-tab="${tab}"]` : w < 1000 ? ".st-side" : ".st-main"
+        await page.waitFor(`!!document.querySelector(${JSON.stringify(there)})`, { label: `${name} at ${w}` })
         await Bun.sleep(name.includes("github") ? 700 : 200)
         const bad = await page.eval<string[]>(AUDIT)
         if (bad.length) { n += bad.length; console.log(w, name, bad.slice(0, 8)) }

@@ -24,15 +24,15 @@ export function NotificationsView({ owner, state: s, tz, iosNeedsInstall, onTogg
   const no = iosNeedsInstall ? "On iPhone and iPad, add Ichor to the home screen first. Then you can turn notifications on here."
     : s.permission === "unsupported" ? "This browser cannot show push notifications."
     : s.permission === "denied" ? "Notifications are blocked in this browser. Change that in the browser’s settings for this site." : ""
-  if (no) return <Section title="This device"><Own s={S.on}><p className="st-note">{no}</p></Own></Section>
+  if (no) return <Section><Own s={S.on}><p className="st-note">{no}</p></Own></Section>
   const row = <K extends "needs" | "live" | "called" | "quiet">(k: K, usual: boolean) => <Switch s={S[k]} value={s.prefs[k]} usual={usual} save={async v => await onPrefs({ [k]: v }) ?? fine} />
   return <>
-    <Section title="This device" scope="Only on this device">
+    <Section>
       <Switch s={S.on} value={s.on} save={async v => await onToggle(v) ?? fine} />
       {s.error && <p className="why" role="alert">{s.error}</p>}
       {s.on && (owner ? <>{row("needs", true)}{row("live", false)}</> : row("called", true))}
     </Section>
-    {s.on && <Section title="Rest" scope={s.prefs.quiet ? tz : undefined}>
+    {s.on && <Section title="Rest" note={s.prefs.quiet ? tz : undefined}>
       {row("quiet", true)}
       {s.prefs.quiet && <>
         <Time s={S.from} value={s.prefs.from} usual="22:00" save={async from => await onPrefs({ from }) ?? fine} />
@@ -49,4 +49,4 @@ function View() {
     onToggle={async want => { await toggle(want, owner); const now = getPushState(); return now.on === want ? fine : { ok: false, why: now.error || "It was not allowed." } }}
     onPrefs={patch => updatePrefs(patch, owner)} onTest={() => void sendTest()} />
 }
-export const alerts: Tab = { id: "notifications", place: "ichor", name: "Notifications", what: "What reaches you when Ichor is closed.", icon: "bell", who: "all", items: S, now: () => { const s = getPushState(); return s.on ? `On${s.prefs.quiet ? `, quiet ${s.prefs.from} to ${s.prefs.to}` : ""}` : "Off on this device" }, View }
+export const alerts: Tab = { id: "notifications", place: "ichor", name: "Notifications", what: "What reaches you when Ichor is closed.", icon: "bell", scope: "Only this device", who: "all", items: S, now: () => { const s = getPushState(); return s.on ? `On${s.prefs.quiet ? `, quiet ${s.prefs.from} to ${s.prefs.to}` : ""}` : "Off on this device" }, View }

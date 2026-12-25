@@ -1,0 +1,132 @@
+/**
+ * The settings in real browsers, against a throwaway Ichor. Three parts side by side:
+ * every setting is changed and looked for in what Ichor has stored; two people at once, a refusal and no connection;
+ * and every tab on 360, 390 and 1440 px, for the owner and a member, with a "?" for every field.
+ */
+import { findChromium, withPage, type Page } from "../page-kit.ts"
+import { enter, start, stored } from "../settings-kit.ts"
+import { AUDIT, PAGES, size } from "../settings-shots.ts"
+
+let passed = 0
+function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what); passed++ }
+if (!findChromium()) { console.log("Settings page: no browser here, skipped."); process.exit(0) }
+const q = JSON.stringify, ichor = await start()
+const row = (id: string) => `document.querySelector('.st-main [data-setting="${id}"]')`
+const state = (page: Page, id: string) => page.eval<string>(`${row(id)}?.dataset.state`)
+async function open(page: Page, hash: string) {
+  await page.eval(`location.hash = ${q(hash)}`)
+  await page.waitFor(`!!document.querySelector('.st-main[data-tab="${hash.split("/").at(-1)}"]')`, { label: hash })
+}
+const write = (page: Page, id: string, value: string, leave = true) => page.eval(`(() => { const e = ${row(id)}.querySelector("textarea, select, input:not([type=radio], [type=checkbox])"); e.focus(); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), "value").set.call(e, ${q(value)}); e.dispatchEvent(new Event(e.tagName === "SELECT" ? "change" : "input", { bubbles: true })); ${leave ? "e.blur()" : ""} })()`)
+const click = (page: Page, id: string, words?: string) => page.waitFor(`(() => { const e = [...(${row(id)}?.querySelectorAll("input[type=radio], input[type=checkbox], button:not(.gk-tip-btn)") ?? [])].find(e => ${words ? `(e.closest("label")?.innerText ?? e.innerText ?? "").startsWith(${q(words)}) || e.ariaLabel?.includes(${q(words)})` : "true"}); if (!e) return false; e.click(); return true })()`, { label: `${id} ${words ?? ""}` })
+async function until(what: string, f: () => unknown, ms = 15_000) { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(40)) if (f()) return void passed++; throw new Error(`Ichor has not stored it: ${what}`) }
+const saved = async (page: Page, id: string) => { await page.waitFor(`["saved", "here"].includes(${row(id)}.dataset.state)`, { label: `${id} says saved`, timeout: 15_000 }); passed++ }
+const P = (id = "cinder") => stored(ichor.home, "project", id), main = () => stored(ichor.home, "settings", "main")
+
+/** Every value that Ichor keeps, changed in the page. */
+const everything = () => withPage({}, async page => {
+  await size(page, 1440)
+  await enter(page, ichor.url, "owner", "settings/rent")
+  await open(page, "settings/rent")
+  for (const [k, v] of Object.entries({ day_usd: 3, month_usd: 40, most: 3, cpu: 8, memory_gb: 16, disk_gb: 50, idle_min: 30, delete_days: 7 })) { await write(page, k, `${v}`); await saved(page, k); await until(k, () => main().rent[k] === v) }
+  await click(page, "most", "more"); await until("one more", () => main().rent.most === 4)
+  await click(page, "on"); await page.waitFor(`${row("on")}.innerText.includes("$3.00 a day and $40.00 a month")`, { label: "what renting may cost" })
+  need(main().rent.on === false, "Renting is on before one has said yes.")
+  await click(page, "on", "Yes"); await until("renting", () => main().rent.on === true)
+  await click(page, "on", "Undo"); await until("undone", () => main().rent.on === false)
+
+  await open(page, "settings/folder"); await write(page, "home", "git@github.com:made-up/other.git"); await until("the folder", () => main().home === "git@github.com:made-up/other.git")
+  await open(page, "settings/servers"); await click(page, "use.gamma"); await until("a server off", () => stored(ichor.home, "server", "gamma").on === false)
+  await open(page, "settings/look"); await click(page, "strength", "Calm"); await saved(page, "strength")
+  await click(page, "sound"); await page.waitFor(`!!${row("volume")}`, { label: "loudness" })
+  need(await page.eval(`(() => { const p = JSON.parse(localStorage.effects); return p.strength === "calm" && p.sound === true })()`), "The device does not keep it.")
+  need(await page.eval(`[...document.querySelectorAll(".st-tab")].some(e => e.innerText.includes("Calm effects, sound on"))`), "The list does not show the new value.")
+
+  await open(page, "w/cinder/setup/general"); await write(page, "name", "Ember"); await saved(page, "name"); await until("the name", () => P().name === "Ember")
+  need(await page.eval(`document.querySelector(".who small").innerText.startsWith("Ember")`), "The new name does not show at once.")
+  for (const [k, v] of [["url", "git@github.com:made-up/ember.git"], ["branch", "trunk"]] as const) { await write(page, k, v); await click(page, k, "Yes"); await until(k, () => P()[k] === v) }
+  await click(page, "logo", "No picture"); await until("the picture", () => P().logo?.pick === "none")
+  await open(page, "w/cinder/setup/live"); await click(page, "push", "Go live"); await until("by itself", () => P().push === "alone"); await write(page, "site", "https://ember.example.com/health"); await until("the address", () => P().live === "https://ember.example.com/health")
+  await write(page, "site", "http://not-safe.example.com"); await page.waitFor(`${row("site")}.innerText.includes("Not saved. Only https")`, { label: "a refusal at its place" })
+  need(await page.eval(`${row("site")}.querySelector("input").value`) === "http://not-safe.example.com", "What one wrote is gone after a refusal.")
+  await click(page, "site", "Leave it"); need(await page.eval(`${row("site")}.querySelector("input").value`) === "https://ember.example.com/health", "It does not go back.")
+  await open(page, "w/cinder/setup/models")
+  for (const t of ["god", "leader", "party", "judge", "helper"]) { await write(page, t, `codex/${t}:low`); await until(t, () => P().models[t] === `codex/${t}:low`) }
+  await click(page, "fallback", "Go on"); await until("the limit", () => P().fallback === "auto"); await write(page, "routing", "Opus plans."); await until("the words", () => P().routing === "Opus plans.")
+  await open(page, "w/cinder/setup/servers"); await click(page, "rule", "Only"); await click(page, "servers", "delta"); await until("the servers", () => P().rule === "only" && P().servers.join() === "delta")
+  await open(page, "w/cinder/setup/memory"); await write(page, "add", "Ships sail at dawn.", false); await click(page, "add", "Remember"); await until("a note", () => P().memory?.at(-1)?.text === "Ships sail at dawn.")
+
+  // The search leads to one setting, marks it, and Escape in a "?" closes only that.
+  await page.eval(`(() => { const e = document.querySelector(".st-search input"); e.focus(); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(e, "loud"); e.dispatchEvent(new Event("input", { bubbles: true })) })()`)
+  await page.waitFor(`document.querySelector(".st-hits")?.innerText.includes("Loudness")`, { label: "a hit" }); await page.press("Enter")
+  await page.waitFor(`location.hash === "#settings/look/volume" && ${row("volume")}?.dataset.marked === "" && ${row("volume")}.contains(document.activeElement)`, { label: "the setting that was looked for" }); passed++
+  await page.eval(`${row("strength")}.querySelector(".gk-tip-btn").focus()`); await page.waitFor(`document.querySelector(".gk-tip-pop")?.innerText.includes("Usual: Strong")`, { label: "the ?" }); await page.press("Escape")
+  await page.waitFor(`!document.querySelector(".gk-tip-pop")`, { label: "the ? closed" }); need(await page.eval(`location.hash.startsWith("#settings/look")`), "Escape in a ? leaves the page.")
+  await page.reload(); await page.waitFor(`${row("strength")}?.querySelector("input[value=calm]").checked`, { label: "the same after loading again", timeout: 30_000 }); passed++
+})
+
+/** The owner and a member in the same settings. */
+const together = () => withPage({}, one => withPage({}, async two => {
+  await Promise.all([size(one, 390), size(two, 390)])
+  await Promise.all([enter(one, ichor.url, "owner", "w/harbor/setup/general"), enter(two, ichor.url, "mem", "w/harbor/setup/general")])
+  await Promise.all([one, two].map(p => p.waitFor(`!!${row("name")}`, { label: "the name", timeout: 30_000 })))
+  const value = (p: Page, id = "name") => p.eval<string>(`${row(id)}.querySelector("input").value`)
+  await write(one, "name", "Haven"); await saved(one, "name")
+  await two.waitFor(`${row("name")}.querySelector("input").value === "Haven" && ${row("name")}.innerText.includes("Changed by somebody else")`, { label: "the other one sees it live" }); passed++
+  need(await two.eval(`!${row("url")} && !${row("branch")} && !document.body.innerText.includes("made-up/harbor")`), "A member sees the repository.")
+
+  // Both at the same moment: both end with the same value, and it is the one that Ichor has.
+  await Promise.all([write(one, "name", "From the owner"), write(two, "name", "From Mika")])
+  await until("one of the two", () => /^From/.test(P("harbor").name)); await Bun.sleep(600)
+  const [a, b, c] = [await value(one), await value(two), P("harbor").name]
+  need(a === c && b === c, `They see different names: ${a}, ${b}, and Ichor has ${c}.`)
+  // Two different ones of one list at the same moment: both stay.
+  await Promise.all([open(one, "w/harbor/setup/models"), open(two, "w/harbor/setup/models")])
+  await Promise.all([write(one, "god", "codex/one:low"), write(two, "helper", "codex/two:low")])
+  await until("both models", () => P("harbor").models.god === "codex/one:low" && P("harbor").models.helper === "codex/two:low")
+
+  // Somebody writes while the other one changes it.
+  await Promise.all([open(one, "w/harbor/setup/general"), open(two, "w/harbor/setup/general")])
+  await write(two, "name", "Half writ", false); await write(one, "name", "Quicker")
+  await two.waitFor(`${row("name")}.innerText.includes("Somebody else just changed this")`, { label: "a word to who writes" }); need(await value(two) === "Half writ", "Taken from under the hands.")
+  await two.press("Escape"); need(await value(two) === "Quicker", "Escape does not take it back.")
+
+  // No connection: nothing says saved, leaving the tab loses nothing, and it goes by itself afterwards.
+  await two.setNetwork("offline"); await two.eval(`dispatchEvent(new Event("offline"))`)
+  await two.cdp("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 })
+  await write(two, "name", "Written at sea")
+  await two.waitFor(`["saving", "waiting"].includes(${row("name")}.dataset.state)`, { label: "it waits" })
+  need(P("harbor").name === "Quicker" && !["saved"].includes(await state(two, "name")), "It says saved without a connection.")
+  await open(two, "w/harbor/setup/servers"); await two.setNetwork("online"); await two.eval(`dispatchEvent(new Event("online"))`)
+  await until("what was written without a connection", () => P("harbor").name === "Written at sea", 30_000)
+
+  // A member: no money, no keys, no owner's tabs, and an address of one leads to the list.
+  await two.eval(`location.hash = "settings"`); await two.waitFor(`!!document.querySelector(".st-tab")`, { label: "the list" })
+  const list = await two.eval<string>(`document.querySelector(".st-side").innerText`)
+  need(/Notifications/.test(list) && !/Rented|God’s folder|Archive|Cinder|Ember|lighthouse/.test(list), `A member sees too much: ${list}`)
+  await two.eval(`location.hash = "settings/rent"`); await Bun.sleep(300); need(await two.eval(`!!document.querySelector(".st-side") && !document.querySelector(".st-main")`), "The address of the owner's tab opens for a member.")
+}))
+
+/** What fits, and a "?" for every field. */
+const fits = () => withPage({}, async page => {
+  const FIELDS = `[...document.querySelectorAll(".st-main :is(input:not([type=hidden], .sr-only), select, textarea)")].filter(e => { const r = e.closest("[data-setting]"); return !r || !(r.querySelector(".gk-tip-btn") && (e.ariaLabel || e.labels?.length || e.closest("[aria-label]"))) }).map(e => (e.closest(".st-section")?.innerText ?? "").slice(0, 60) + " " + e.outerHTML.slice(0, 90))`
+  for (const [w, user] of [[360, "owner"], [390, "mem"], [1440, "owner"]] as const) {
+    await size(page, w)
+    await enter(page, ichor.url, user, "settings"); if (w !== 360) await page.reload()
+    await page.waitFor(`!!document.querySelector(".st-side")`, { label: "the list", timeout: 30_000 })
+    for (const [name, hash] of PAGES) {
+      if (user === "mem" && /rent|folder|archive|god-live|long/.test(name)) continue
+      const tab = /set(?:up|tings)\/(\w+)$/.exec(hash)?.[1]
+      await page.eval(`location.hash = ${q(hash)}`)
+      await page.waitFor(`!!document.querySelector(${q(tab ? `.st-main[data-tab="${tab}"]` : w < 1000 ? ".st-side" : ".st-main")})`, { label: `${name} at ${w} for ${user}` })
+      await Bun.sleep(80)
+      const bad = [...await page.eval<string[]>(AUDIT), ...(name.includes("github") ? [] : (await page.eval<string[]>(FIELDS)).map(x => `no "?": ${x}`))]
+      need(!bad.length, `${name} at ${w} px for ${user}: ${bad.slice(0, 6).join("; ")}`)
+    }
+  }
+})
+const failed: string[] = []
+try { await Promise.all(Object.entries({ everything, together, fits }).map(([name, f]) => f().catch(e => { failed.push(`${name}: ${e instanceof Error ? e.message : e}`) }))) } finally { await ichor.close() }
+if (failed.length) { console.error(failed.join("\n")); process.exit(1) }
+console.log(`Settings in the browser: ${passed} checks.`)
+process.exit(0)

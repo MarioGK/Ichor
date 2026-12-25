@@ -1404,11 +1404,11 @@ export function waitExprForRoute(
     case "room-quest":
       return `${base} && Boolean(document.querySelector(".gq-page .gq-board"))`
     case "workspace-setup":
-      return `${base} && Boolean(document.querySelector(".logo-section"))`
+      return `${base} && Boolean(document.querySelector(".st-side .st-tab"))`
     case "room-board":
       return `${base} && Boolean(document.querySelector("aside .gb-panel"))`
     case "room-setup":
-      return `${base} && Boolean(document.querySelector(".people"))`
+      return `${base} && Boolean(document.querySelector(".st-side .st-tab"))`
     case "servers":
       return `${base} && Boolean(document.querySelector(".sv-page .sv-body"))`
     case "folder":
@@ -1420,7 +1420,7 @@ export function waitExprForRoute(
         ? `${base} && !document.querySelector(".folder-loading") && Boolean(document.querySelector(".folder-card, .folder-empty"))`
         : `${base} && !document.querySelector(".folder-loading") && Boolean(document.querySelector(".folder-card"))`
     case "settings":
-      return `${base} && Boolean(document.querySelector(".sample-plate"))`
+      return `${base} && Boolean(document.querySelector(".st-side .st-tab"))`
     default:
       return base
   }

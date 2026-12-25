@@ -109,7 +109,7 @@ export function Settings({ place, p, room, tab, target }: Whose & { tab?: string
     <header className="bar-top">
       <button className={`icon-button back${place === "ichor" ? "" : " always"}`} aria-label={backSays} title={backSays} onClick={() => go(back)}><Icon name="back" /></button>
       <Picture w={here} size={32} />
-      <div className="who"><h1>{chosen && !listed ? chosen.name : place === "ichor" ? "Settings" : nameOf(here)}</h1><small>{chosen && !listed ? `${nameOf(here)} · ${saysWhose(here)}` : saysWhose(here)}</small></div>
+      <div className="who"><h1>{chosen && !listed ? chosen.name : place === "ichor" ? "Settings" : nameOf(here)}</h1><small>{chosen && !listed ? `${nameOf(here)} · ${chosen.scope ?? (place === "ichor" ? "For all of Ichor" : saysWhose(here))}` : saysWhose(here)}</small></div>
     </header>
     <div className="st-body">
       {side}

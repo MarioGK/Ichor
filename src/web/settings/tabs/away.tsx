@@ -8,7 +8,7 @@ const S = items({
 })
 const away = ({ live }: Pick<Seen, "live">) => [...live.project.filter(p => p.archived).map(p => ({ at: p.archived!, id: p.id, name: p.name, kind: "workspace" as const })), ...live.room.filter(r => r.archived).map(r => ({ at: r.archived!, id: r.id, name: r.name, kind: "room" as const }))].sort((a, b) => b.at - a.at)
 function View() {
-  return <Section title="Archive"><Own s={S.back}><ul className="st-list">{away({ live: useLive() }).map(x => <li key={x.id}>
+  return <Section><Own s={S.back}><ul className="st-list">{away({ live: useLive() }).map(x => <li key={x.id}>
     <Tile kind={x.kind} id={x.id} size={32} /><span className="st-grow"><b>{x.name}</b><small>{x.kind === "room" ? "Room" : "God"}, since {short(x.at)}</small></span>
     <div className="orders"><a className="button" href={`#${x.kind === "room" ? "r" : "w"}/${x.id}`}>Read</a><button onClick={() => order(x.kind === "room" ? "room" : "project", { id: x.id, archived: false })}>Bring back</button></div>
   </li>)}</ul></Own></Section>

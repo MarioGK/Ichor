@@ -34,15 +34,15 @@ function Allowed({ p, tier, s, known }: { p: Project; tier: Tier; s: Named; know
 function View({ p }: ViewProps) {
   const live = useLive(), known = [...new Set(live.project.flatMap(x => [...Object.values(x.models ?? {}), ...Object.values(x.allowed ?? {}).flat()]).filter(Boolean))].sort()
   return p ? <>
-    {tiers.slice(0, 3).map(row)}
-    {tiers.slice(3).map(row)}
+    <Section title="Understand and plan">{tiers.slice(0, 2).map(row)}</Section>
+    <Section title="Build and check">{tiers.slice(2).map(row)}</Section>
     <Section title="When it gets tight">
       <Choice s={S.fallback} value={p.fallback ?? "ask"} usual="ask" options={[["ask", "Ask me"], ["auto", "Go on with another"]]} save={fallback => change("project", { id: p.id, fallback })} />
       <Text s={S.routing} value={p.routing ?? ""} lines={4} max={2000} placeholder="Opus plans. Haiku writes small tests." save={t => change("project", { id: p.id, routing: hide(t) })} />
     </Section>
   </> : null
   function row(tier: Tier) {
-    return <Section key={tier} title={S[tier].name}><Text s={S[tier]} value={p!.models[tier] ?? ""} list="st-models" type="url" need="A model" max={120} save={m => change("project", { id: p!.id, models: { [tier]: m } })}><Allowed p={p!} tier={tier} s={S[tier]} known={known} /></Text></Section>
+    return <Text key={tier} s={S[tier]} value={p!.models[tier] ?? ""} list="st-models" type="url" need="A model" max={120} save={m => change("project", { id: p!.id, models: { [tier]: m } })}><Allowed p={p!} tier={tier} s={S[tier]} known={known} /></Text>
   }
 }
 export const models: Tab = { id: "models", place: "god", name: "Models", what: "Which model does which work.", icon: "model", who: "member", items: S, now: ({ p }) => p && `God ${said(p.models.god)}`, View }

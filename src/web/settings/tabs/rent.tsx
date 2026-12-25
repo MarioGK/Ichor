@@ -38,12 +38,12 @@ function View() {
       <Num {...keep("month_usd")} least={0} most={10000} before="$" step={5} />
       <Num {...keep("most")} least={0} most={20} />
     </Section>
-    <Section title="Size of a machine" scope={`${money(hour)} an hour, ${hour ? (rent.day_usd / hour).toFixed(0) : "no"} hours a day fit`}>
+    <Section title="Size of a machine" note={`${money(hour)} an hour, ${rent.day_usd >= hour * 24 ? "a whole day fits" : `${(rent.day_usd / hour).toFixed(1)} hours a day fit`} your limit`}>
       <Num {...keep("cpu")} least={1} most={64} />
       <Num {...keep("memory_gb")} least={1} most={256} unit="GB" step={2} />
       <Num {...keep("disk_gb")} least={1} most={2000} unit="GB" step={10} />
     </Section>
-    <Section title="When nothing is to do">
+    <Section title="When there is nothing to do">
       <Num {...keep("idle_min")} least={1} most={10080} unit="minutes" step={5} />
       <Num {...keep("delete_days")} least={0} most={365} unit="days" />
     </Section>

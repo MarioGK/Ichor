@@ -20,8 +20,8 @@ function View({ p }: ViewProps) {
   if (!p) return null
   const done = live.routine.filter(r => r.project === p.id).sort((a, b) => b.at - a.at).slice(0, 6)
   return <>
-    <Section title="Routines"><Own s={S.own}><Habits project={p} /></Own></Section>
-    <Section title="Care" who="owner"><Own s={S.care}>
+    <Section><Own s={S.own}><Habits project={p} /></Own></Section>
+    <Section who="owner"><Own s={S.care}>
       <div className="orders"><button disabled={!!p.archived || !owner} onClick={() => order("care", { project: p.id, kind: "tidy" })}>Tidy up now</button><button disabled={!!p.archived || !owner} onClick={() => order("care", { project: p.id, kind: "improve" })}>Improve now</button><a className="button" href={`#w/${p.id}/history`}>See the history</a></div>
       {done.length ? <ul className="st-list">{done.map(r => <Done key={r.id} r={r} />)}</ul> : <p className="dim">Nothing has been done yet.</p>}
     </Own></Section>

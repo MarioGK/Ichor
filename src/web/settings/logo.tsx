@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState, type ChangeEvent } from "react"
 import type { LogoFile, Project } from "../../types.ts"
 import { holds, order } from "../live.ts"
 import { Icon, Sigil, size, WorkspaceLogo, workspaceSigil } from "../ui.tsx"
-import { Own, Section } from "./row.tsx"
+import { Own } from "./row.tsx"
 import type { Named } from "./tab.ts"
 
 function describeLogoFile(f: LogoFile) {
@@ -72,15 +72,8 @@ export function LogoSection({ p, s }: { p: Project; s: Named }) {
         : "Nothing sure was found in the repository, so the sigil stays. You can upload your own picture. A choice of yours stays until you change it."
       : "Ichor found a logo in the repository. A choice of yours stays until you change it."
 
-  return <Section title="Picture"><Own s={s}><div className="logo-section">
+  return <Own s={s}><div className="logo-section">
     <p className="dim">{summary}</p>
-    <div className="logo-previews" role="group" aria-label="Preview of what is shown now">
-      <div className="logo-preview" data-ground="dark">
-        <WorkspaceLogo projectId={p.id} logoId={show?.id} size={48} surface="dark" />
-        <div><b>{p.name}</b><small>As shown in Ichor</small></div>
-      </div>
-    </div>
-
     <fieldset className="logo-choices">
       <legend>Choose a logo</legend>
 
@@ -147,5 +140,5 @@ export function LogoSection({ p, s }: { p: Project; s: Named }) {
     </fieldset>
 
     {uploadError && <p className="why" role="alert">{uploadError}</p>}
-  </div></Own></Section>
+  </div></Own>
 }

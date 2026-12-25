@@ -52,7 +52,7 @@ try {
   await withPage({}, async page => {
     await size(page, sizes[1])
     await ichor.signIn(page, "settings")
-    await tap(page, "Open GitHub")
+    await tap(page, "GitHub")
     await says(page, "Never handle a key again")
     await sized(page, "1-make", "Make the Ichor app")
     await tap(page, "Make the Ichor app")
