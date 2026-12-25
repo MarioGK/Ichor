@@ -10,7 +10,9 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { say } from "../../src/status.ts"
 import type { Message, Project, Room } from "../../src/types.ts"
 import { AtlasFallback, AtlasPlaceholder } from "../../src/web/atlas/host.tsx"
-import { AtlasMapView, openPlaces } from "../../src/web/atlas/map.tsx"
+import { layoutAtlas } from "../../src/web/atlas/layout.ts"
+import { AtlasMapView } from "../../src/web/atlas/map.tsx"
+import { atlasModel } from "../../src/web/atlas/model.ts"
 import { needsEntries, NeedsStripView } from "../../src/web/atlas/needs.tsx"
 import { escapeTarget, resolveView } from "../../src/web/atlas/route.ts"
 import { latestUnseenReply, oneLineReply } from "../../src/web/atlas/seen.ts"
@@ -223,26 +225,51 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
 }
 
 // =========================================================================
-// 3. AtlasMap placeholder list (open quests, NowNext, quest links, data-place)
+// 3. AtlasMap SVG + SR list smoke check (data-place, never data-quest)
 // =========================================================================
 
 {
-  const { open, delivered } = openPlaces(project, quests, tasks, NOW)
-  need(open.length > 0 && delivered > 0, "Expected both open and delivered quests in made-up data.")
-  const mapHtml = renderToStaticMarkup(createElement(AtlasMapView, { project, open, delivered }))
+  const model = atlasModel({ project, quests, tasks, messages: [], sending: [], leaders, now: NOW })
+  const layout = layoutAtlas({ width: 390, height: 560, campaigns: model.campaigns, places: model.places, links: model.links })
+  const leaderAvatars = Object.fromEntries(leaders.map(l => [l.id, l.avatar]))
+  const noop = () => {}
+  const mapHtml = renderToStaticMarkup(createElement(AtlasMapView, {
+    project,
+    model,
+    layout,
+    leaderAvatars,
+    selectedId: null,
+    focusedId: null,
+    onSelectPlace: noop,
+    onSelectEntry: noop,
+    onSelectCitadel: noop,
+    onClearSelection: noop,
+    onFocusPlace: noop,
+  }))
   need(!mapHtml.includes("data-quest"), "AtlasMap must never render data-quest.")
-  for (const { quest, status } of open) {
-    need(mapHtml.includes(`data-place="${quest.id}"`), `AtlasMap missing data-place for ${quest.id}`)
-    need(mapHtml.includes(`href="#w/${project.id}/quest/${quest.id}"`), `AtlasMap missing quest link for ${quest.id}`)
-    need(hasText(mapHtml, status.now), `AtlasMap missing Now sentence for ${quest.id}`)
-    need(hasText(mapHtml, status.you), `AtlasMap missing You sentence for ${quest.id}`)
-  }
+  need(mapHtml.includes('class="atlas-svg"') && mapHtml.includes('class="atlas-places"'), "AtlasMap missing SVG places layer.")
   for (const q of quests) {
-    if (q.state === "delivered" || q.state === "stopped") {
-      need(!mapHtml.includes(`data-place="${q.id}"`), `Finished quest ${q.id} should not appear in open places list.`)
+    if (q.state === "stopped") {
+      need(!mapHtml.includes(`data-place="${q.id}"`), `Stopped quest ${q.id} should not appear on the map.`)
+    } else {
+      need(mapHtml.includes(`data-sr-place="${q.id}"`), `AtlasMap missing SR list entry for ${q.id}`)
     }
   }
-  const emptyMapHtml = renderToStaticMarkup(createElement(AtlasMapView, { project, open: [], delivered: 0 }))
+  const emptyModel = atlasModel({ project, quests: [], tasks: [], messages: [], sending: [], leaders, now: NOW })
+  const emptyLayout = layoutAtlas({ width: 390, height: 560, campaigns: [], places: [], links: [] })
+  const emptyMapHtml = renderToStaticMarkup(createElement(AtlasMapView, {
+    project,
+    model: emptyModel,
+    layout: emptyLayout,
+    leaderAvatars,
+    selectedId: null,
+    focusedId: null,
+    onSelectPlace: noop,
+    onSelectEntry: noop,
+    onSelectCitadel: noop,
+    onClearSelection: noop,
+    onFocusPlace: noop,
+  }))
   need(emptyMapHtml.includes("No quests yet") && !emptyMapHtml.includes("data-quest"), "Empty AtlasMap state wrong.")
 }
 
