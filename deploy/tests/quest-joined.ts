@@ -408,15 +408,17 @@ try {
 
     await ctx.setViewport(1280, 900, false, "dark")
     await ctx.cdp("Page.navigate", { url: `${url}/open/${encodeURIComponent(ownerKey)}` })
-    await ctx.waitFor(`document.querySelector(".who h1")?.textContent === "Lantern"`, "owner Lantern chat loaded")
+    await ctx.waitFor(`!!document.querySelector(".rail") && (document.querySelector(".atlas-stage") || document.querySelector(".who h1")?.textContent === "Lantern")`, "owner Lantern loaded")
     await Bun.sleep(200)
 
     // 1. First page must load ZERO diff-worker or @pierre/diffs chunks
     need(!requests.some(u => u.includes("/diff-worker/")), `First page loaded diff worker prematurely: ${requests.join(", ")}`)
     const jsRequestsInitial = requests.filter(u => u.endsWith(".js"))
-    need(jsRequestsInitial.length <= 2, `First page loaded unexpected extra JS chunks: ${jsRequestsInitial.join(", ")}`)
+    need(jsRequestsInitial.length <= 3, `First page loaded unexpected extra JS chunks: ${jsRequestsInitial.join(", ")}`)
 
     // 2. Chat shows Open on God's thinking line and quiet Open on God's reply with turn
+    await ctx.evalPage(`location.hash = "#w/lantern/chat"`)
+    await ctx.waitFor(`document.querySelector(".who h1")?.textContent === "Lantern" && document.querySelector(".thinking a.agent-open")`, "owner Lantern chat loaded")
     const chatOpen = await ctx.evalPage<{ thinkingHref: string | null; replyHref: string | null; hasT3: boolean }>(`(() => ({
       thinkingHref: document.querySelector(".thinking a.agent-open")?.getAttribute("href") ?? null,
       replyHref: document.querySelector(".msg[data-from=god] .meta a.quiet-open")?.getAttribute("href") ?? null,

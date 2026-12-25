@@ -3,6 +3,9 @@ import { useEffect, useMemo, useRef } from "react"
 import { createRoot } from "react-dom/client"
 import type { Project, Quest, Room, Task } from "../types.ts"
 import { AgentPage } from "./agent.tsx"
+import { AtlasHost } from "./atlas/host.tsx"
+import { escapeTarget, resolveView } from "./atlas/route.ts"
+import { markChatSeen } from "./atlas/seen.ts"
 import { Board } from "./board.tsx"
 import { Chat } from "./chat.tsx"
 import { Feast } from "./effects.tsx"
@@ -25,6 +28,7 @@ import "./worker.ts"
 const lastViews = new Map<string, string>()
 // Remember the previous hash when opening an agent page or God's turn so Back returns to the exact origin.
 const backOrigin = new Map<string, string>()
+const loadAtlas = () => import("./atlas/index.tsx")
 
 function labelForBack(to: string, live: State): string {
   const clean = to.startsWith("#") ? to.slice(1) : to
@@ -44,8 +48,9 @@ function labelForBack(to: string, live: State): string {
   if (segs[2] === "leaders") return "Back to Leaders"
   if (segs[2] === "tavern") return "Back to the tavern"
   if (segs[2] === "history") return "Back to History"
+  if (segs[2] === "chat") return "Back to the God"
   if (segs[0] === "r") return "Back to the room"
-  if (segs[0] === "w") return "Back to the God"
+  if (segs[0] === "w") return "Back to the map"
   return "Back"
 }
 
@@ -70,7 +75,6 @@ function App() {
   const live = useLive(), route = useRoute()
   const guest = live.me?.role === "guest"
   const { project, room } = chosen(live, route)
-  const id = room?.id ?? project?.id
   const archivedProjects = new Set(live.project.filter(p => p.archived).map(p => p.id))
   const asks = guest ? 0 : live.quest.filter(q => needs(q) && !archivedProjects.has(q.project)).length
   const hereAsks = guest || (!room && project?.archived) ? 0
@@ -78,18 +82,18 @@ function App() {
     : project ? live.quest.filter(q => q.project === project.id && needs(q)).length
     : 0
   const elsewhereAsks = Math.max(0, asks - hereAsks)
-  const page = route.at === "servers" && !guest ? "servers"
-    : route.at === "folder" && !guest ? "folder"
-    : route.at === "settings" ? "settings"
-    : route.view === "setup" && id ? "setup"
-    : route.at === "w" && route.view === "history" && !guest && project ? "history"
-    : "chat"
-
   const rawHash = route.raw ?? ""
   const place = !guest ? parsePlace(rawHash) : undefined
   const godRouteOpen = live.seen && !guest && route.at === "w" && route.view === "god"
   const agentOpen = live.seen && !guest && place?.kind === "agent"
-  const questOpen = live.seen && !guest && route.view === "quest" && !agentOpen && !!(project || room)
+
+  const resolved = resolveView({
+    route, seen: live.seen, guest, project, room, lastViews,
+  })
+  const { id, page, atlas, showAtlas, backTo, backLabel, backShort } = resolved
+  const questOpen = resolved.questOpen && !agentOpen
+  const view = agentOpen ? "quest" : godRouteOpen ? "chat" : resolved.view
+  const showBoard = resolved.showBoard
 
   // Track previous route for Back navigation on agent and God-turn pages.
   const prevRawRef = useRef<string>("")
@@ -104,15 +108,6 @@ function App() {
     }
   }
 
-  const base = room ? `r/${room.id}` : project ? `w/${project.id}` : ""
-  if (live.seen && base && (route.at === "w" || route.at === "r") && route.id === id && route.view !== "quest" && route.view !== "setup" && route.view !== "god") {
-    lastViews.set(base, route.view || "chat")
-  }
-  const prevView = base ? lastViews.get(base) : undefined
-  const backTo = prevView === "board" || prevView === "leaders" || prevView === "tavern" || prevView === "history" ? `${base}/${prevView}` : base
-  const backLabel = prevView === "board" ? "Back to the quest board" : prevView === "leaders" ? "Back to Leaders" : prevView === "tavern" ? "Back to the tavern" : prevView === "history" ? "Back to History" : room ? "Back to the room" : "Back to the God"
-  const backShort = prevView === "board" ? "Board" : prevView === "leaders" ? "Leaders" : prevView === "tavern" ? "Tavern" : prevView === "history" ? "History" : room ? "Room" : "God"
-
   const agentDefaultBack = place?.kind === "agent"
     ? agentsHref(place.scope, place.questId).slice(1)
     : backTo
@@ -120,19 +115,18 @@ function App() {
   const agentBackLabel = labelForBack(agentBackTo, live)
 
   const godProject = godRouteOpen ? live.project.find(p => p.id === route.id) : undefined
-  const godDefaultBack = godProject ? `w/${godProject.id}` : ""
+  const godDefaultBack = godProject ? `w/${godProject.id}/chat` : ""
   const godBackTo = godRouteOpen ? (backOrigin.get(rawHash) ?? godDefaultBack) : backTo
   const godBackLabel = labelForBack(godBackTo, live)
 
-  // A phone shows one thing at a time.
-  const view = route.at === "menu" ? "menu"
-    : page !== "chat" ? "page"
-    : questOpen || agentOpen ? "quest"
-    : godRouteOpen ? "chat"
-    : ["board", "leaders", "tavern"].includes(route.view) ? "board"
-    : "chat"
+  const workspaceTabs = !guest && !!project && !room
+  const chatShown = live.seen && workspaceTabs && !godRouteOpen && (view === "chat" || (view === "board" && typeof innerWidth === "number" && innerWidth >= 1180))
+  const lastGodAt = chatShown && project
+    ? live.message.reduce((max, m) => (m.project === project.id && !m.room && m.from === "god" && !m.quest && m.at > max ? m.at : max), 0)
+    : 0
 
   useNotify({ live, route, page, view, project, room, asks })
+  useEffect(() => { if (chatShown && project) markChatSeen(project.id, lastGodAt) }, [chatShown, project?.id, lastGodAt])
   useEffect(() => { document.title = asks ? `(${asks}) Ichor` : "Ichor" }, [asks])
   useEffect(() => {
     if ((route.at === "w" && project && !project.archived && route.id === id) || (route.at === "r" && room && !room.archived && route.id === id)) {
@@ -148,16 +142,12 @@ function App() {
       } else if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]") && !(e.target as Element | null)?.closest?.("input, textarea, select")) {
         if (agentOpen) go(agentBackTo)
         else if (godRouteOpen) go(godBackTo)
-        else if (questOpen) {
-          if (place && (place.kind === "agents" || place.kind === "changes" || place.kind === "proof")) {
-            go(questHref(place.scope, place.questId).slice(1))
-          } else {
-            go(backTo)
-          }
+        else if (questOpen && place && (place.kind === "agents" || place.kind === "changes" || place.kind === "proof")) {
+          go(questHref(place.scope, place.questId).slice(1))
+        } else {
+          const dest = escapeTarget(route, questOpen, backTo)
+          if (dest !== undefined) go(dest)
         }
-        else if (route.at === "folder") go(route.id ? "folder" : "")
-        else if (route.view && route.view !== "chat") go(`${route.at}/${route.id}`)
-        else if (route.at === "servers" || route.at === "settings") go("")
       }
     }
     addEventListener("keydown", keys)
@@ -189,15 +179,24 @@ function App() {
           backLabel={godBackLabel}
         />
       : questOpen ? <QuestPage key={route.quest} project={project} room={room} questId={route.quest} target={route.target} backTo={backTo} backLabel={backLabel} backShort={backShort} />
+      : showAtlas && project ? <AtlasHost key={project.id} project={project} load={loadAtlas} />
+      : atlas ? null
       : project || room ? <Chat key={id} project={project} room={room} focus={route.view === "chat" && route.quest ? route.quest : undefined} /> : <main className="center">{guest ? <NoRooms /> : <Welcome archived={live.project.filter(p => p.archived).sort((a, b) => a.name.localeCompare(b.name))} />}</main>}
-    {page === "chat" && (project || room) && <aside aria-label="Quest board"><Board project={project} room={room} view={guest && route.view === "quest" ? "board" : route.view} quest={guest && route.view === "quest" ? "" : route.quest} /></aside>}
+    {showBoard && <aside aria-label="Quest board"><Board project={project} room={room} view={guest && route.view === "quest" ? "board" : route.view} quest={guest && route.view === "quest" ? "" : route.quest} /></aside>}
+    {workspaceTabs && !godRouteOpen && (view === "chat" || view === "board") && <a className="button quiet to-map" href={`#w/${project.id}`}><Icon name="back" size={16} />Map</a>}
     <footer className="tabbar">
       <button aria-current={view === "menu" ? "page" : undefined} onClick={() => go("menu")}>
         <Icon name="list" />{guest ? "Rooms" : "Gods"}
         {!guest && elsewhereAsks > 0 && <i className="tab-dot" role="img" aria-label={`${elsewhereAsks} waiting in other spaces`} title={`${elsewhereAsks} waiting in other spaces`} />}
       </button>
-      <button aria-current={view === "chat" && id ? "page" : undefined} disabled={!id} onClick={() => go(`${room ? "r" : "w"}/${id}`)}><Icon name="chat" />{room || guest ? "Room" : "God"}</button>
-      <button aria-current={view === "board" || view === "quest" ? "page" : undefined} disabled={!id} onClick={() => go(`${room ? "r" : "w"}/${id}/board`)}><Icon name="quests" />Quests{hereAsks > 0 && <b className="count">{hereAsks}</b>}</button>
+      {workspaceTabs ? <>
+        <button aria-current={view === "atlas" ? "page" : undefined} onClick={() => go(`w/${project.id}`)}><Icon name="map" />Map{hereAsks > 0 && <b className="count">{hereAsks}</b>}</button>
+        <button aria-current={view === "chat" ? "page" : undefined} onClick={() => go(`w/${project.id}/chat`)}><Icon name="chat" />God</button>
+        <button aria-current={view === "board" || view === "quest" ? "page" : undefined} onClick={() => go(`w/${project.id}/board`)}><Icon name="quests" />List</button>
+      </> : <>
+        <button aria-current={view === "chat" && id ? "page" : undefined} disabled={!id} onClick={() => go(`${room ? "r" : "w"}/${id}`)}><Icon name="chat" />{room || guest ? "Room" : "God"}</button>
+        <button aria-current={view === "board" || view === "quest" ? "page" : undefined} disabled={!id} onClick={() => go(`${room ? "r" : "w"}/${id}/board`)}><Icon name="quests" />Quests{hereAsks > 0 && <b className="count">{hereAsks}</b>}</button>
+      </>}
     </footer>
     <Notices live={live} />
     <Share live={live} />
