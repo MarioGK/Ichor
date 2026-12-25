@@ -376,6 +376,30 @@ async function readChatHeadDom(page: BrowserPage): Promise<{ line: string; count
   return { line, counts: parseCountsFromText(line) }
 }
 
+async function readChatBarDom(page: BrowserPage): Promise<{ present: boolean; count: number; label: string }> {
+  const raw = await page.eval<{ present: boolean; full: string; short: string }>(`(() => {
+    const clean = el => (el?.innerText || el?.textContent || "").replace(/\\s+/g, " ").trim();
+    const bar = document.querySelector(".gchat-needs-bar");
+    if (!bar) return { present: false, full: "", short: "" };
+    return {
+      present: true,
+      full: clean(bar.querySelector(".gchat-needs-badge-full")),
+      short: clean(bar.querySelector(".gchat-needs-badge-short")),
+    };
+  })()`)
+  if (!raw.present) return { present: false, count: 0, label: "" }
+  const shortN = Number(raw.short)
+  const fullM = raw.full.match(/^(\d+)\s+needs?\s+you$/i)
+  const count = Number.isFinite(shortN) && shortN > 0
+    ? shortN
+    : fullM
+      ? Number(fullM[1])
+      : /^needs?\s+you$/i.test(raw.full)
+        ? 1
+        : 0
+  return { present: true, count, label: raw.full || raw.short }
+}
+
 async function readMapDom(page: BrowserPage): Promise<{ headText: string; running: number; needs: number; agents?: number; northAgents?: number; southAgents?: number }> {
   const raw = await page.eval<{ head: string; needs: number; sheet: string; agentsStat: number; north: string; south: string }>(`(() => {
     const clean = el => (el?.innerText || el?.textContent || "").replace(/\\s+/g, " ").trim();
@@ -568,6 +592,10 @@ try {
     await checkNoOverflow(page, `${tag} chat`)
     const chatRead = await readChatHeadDom(page)
     assertEqualCounts(`${tag} Chat head Forge`, chatRead.counts, EXPECTED_FORGE)
+    const chatBarRead = await readChatBarDom(page)
+    if (chatBarRead.present) {
+      need(chatBarRead.count === EXPECTED_FORGE.needs, `${tag} Chat gold bar Forge=${chatBarRead.count} ("${chatBarRead.label}"), expected ${EXPECTED_FORGE.needs}`)
+    }
     const chatFile = join(tmpDir, `${tag}-chat.png`)
     await page.screenshot(chatFile)
 
@@ -624,11 +652,15 @@ try {
 
   await page.eval(`location.hash = "#w/lantern/board"`)
   await page.waitFor(`document.querySelector('.gb-root .gb-ftab[data-group="you"]')`, "1440 board")
-  await Bun.sleep(120)
+  await Bun.sleep(180)
   await checkNoOverflow(page, "1440 board")
   const deskBoardCounts = await readBoardDom(page)
   assertEqualCounts("1440 Board Lantern tabs", deskBoardCounts, EXPECTED_LANTERN)
   assertEqualCounts("1440 Board Lantern summary", deskBoardCounts.summary, { ...EXPECTED_LANTERN, agents: undefined })
+  const deskLanternBar = await readChatBarDom(page)
+  if (deskLanternBar.present) {
+    need(deskLanternBar.count === EXPECTED_LANTERN.needs, `1440 Lantern Chat gold bar=${deskLanternBar.count} ("${deskLanternBar.label}"), expected ${EXPECTED_LANTERN.needs}`)
+  }
   const deskBoardFile = join(tmpDir, "1440-board.png")
   await page.screenshot(deskBoardFile)
 
@@ -638,6 +670,10 @@ try {
   await checkNoOverflow(page, "1440 chat")
   const deskChat = await readChatHeadDom(page)
   assertEqualCounts("1440 Chat head Forge", deskChat.counts, EXPECTED_FORGE)
+  const deskForgeBar = await readChatBarDom(page)
+  if (deskForgeBar.present) {
+    need(deskForgeBar.count === EXPECTED_FORGE.needs, `1440 Forge Chat gold bar=${deskForgeBar.count} ("${deskForgeBar.label}"), expected ${EXPECTED_FORGE.needs}`)
+  }
   const deskChatFile = join(tmpDir, "1440-chat.png")
   await page.screenshot(deskChatFile)
 
