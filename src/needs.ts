@@ -98,6 +98,7 @@ export const RULE = {
 
   notice: {
     stuck: { yes: false, why: "Chat mirror of a stuck quest; the quest itself creates the stuck need." },
+    fix: { yes: false, why: "Chat mirror of a stuck-quest repair or question; the quest itself creates the stuck need." },
     wait: { yes: false, why: "Chat mirror of a quest wait; the quest itself creates any model or owner need." },
     asking: { yes: false, why: "Chat mirror of plan review; the quest itself creates the plan need." },
     push: { yes: false, why: "Chat mirror of ready-to-finish; the quest itself creates the ready need." },
@@ -165,14 +166,17 @@ function noticeEntry(id: string): RuleEntry | undefined {
 type QuestNeedKind = "plan" | "ready" | "stuck" | "model" | "owner" | "question"
 
 function questNeedKind(
-  q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "questions">>,
+  q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "questions" | "help">>,
   now = Date.now(),
 ): QuestNeedKind | undefined {
   if (q.state === "paused" || q.state === "delivered" || q.state === "stopped") return undefined
   if (RULE.questState[q.state].yes) {
     if (q.state === "asking") return "plan"
     if (q.state === "push?") return "ready"
-    if (q.state === "stuck") return RULE.event.stuck.yes ? "stuck" : undefined
+    if (q.state === "stuck") {
+      if (q.help && q.help.state !== "asked") return undefined
+      return RULE.event.stuck.yes ? "stuck" : undefined
+    }
   }
   if (q.wants) {
     return q.wants.models.some(m => m.until === undefined) ? "model" : undefined
@@ -185,7 +189,7 @@ function questNeedKind(
 
 /** Whether this quest currently needs the owner's attention. */
 export function needsYou(
-  q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "questions">>,
+  q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "questions" | "help">>,
   now = Date.now(),
 ): boolean {
   return questNeedKind(q, now) !== undefined
@@ -338,7 +342,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
     Boolean(projectById.get(projectId)?.archived) || Boolean(roomId && roomById.get(roomId)?.archived)
   const isOwnerUser = (by?: string) => !by || by === "owner" || userById.get(by)?.role === "owner"
   const isPerson = (m: Message) =>
-    m.from === "you" && !m.habit && !m.back && !(m.by && projectById.has(m.by))
+    m.from === "you" && !m.wake && !m.habit && !m.back && !(m.by && projectById.has(m.by))
   const wsName = (projectId: string) => oneLine(projectById.get(projectId)?.name ?? "") || "Ichor"
 
   // 1. Quests: plan, ready, stuck, model, owner

@@ -42,7 +42,9 @@ export function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | u
       return s.rooms.has(id) ? { id, name, owner, members, gods, at, ...(lines && { fresh: lines }) } as Room : undefined
     }
     case "message": {
-      const { id, project, room, from, by, text, media, at, note, became, quest, question, state, asks, re } = doc as Docs["message"]
+      const m = doc as Docs["message"]
+      if (m.wake) return
+      const { id, project, room, from, by, text, media, at, note, became, quest, question, state, asks, re } = m
       return inRoom(room) ? { id, project, room, from, by, text, media, at, note, became, quest, question, state, asks, ...(re && { re }) } as Message : undefined
     }
     case "user": {
@@ -119,8 +121,9 @@ export function maySeeLogo(me: Me, projectId: string, logoId: string): LogoFile 
   }
 }
 
-/** One document as this user may see it, or undefined when they may not. */
+/** One document as this user may see it, or undefined when they may not. Wake notes never leave the server. */
 export function view<K extends Kind>(me: Me, kind: K, doc: Docs[K]): Docs[K] | undefined {
+  if (kind === "message" && (doc as Docs["message"]).wake) return
   return me.owner ? doc : guest(scope(me), kind, doc) as Docs[K] | undefined
 }
 
@@ -134,6 +137,7 @@ export function docsFor(me: Me): { [K in Kind]: Docs[K][] } {
   const s = me.owner ? undefined : scope(me)
   return Object.fromEntries(kinds.map(k => {
     let docs: Docs[Kind][] = all(k)
+    if (k === "message") docs = (docs as Message[]).filter(m => !m.wake)
     if (s) docs = docs.flatMap(d => (guest(s, k, d) as Docs[Kind]) ?? [])
     if (k === "message") docs = newest(docs as Message[], m => (me.owner ? m.project : m.room!))
     return [k, docs]
@@ -145,8 +149,8 @@ export function docsFor(me: Me): { [K in Kind]: Docs[K][] } {
  *  When `since` gives a time, brings everything from a little before the first message with `at > since` up to `before`, newest 5,000 if more. */
 export function older(me: Me, x: { project?: string; room?: string }, before: number, to?: string, since?: number) {
   const take = (f: (m: Message) => boolean) => {
-    if (!to && since === undefined) return all("message").filter(m => m.at < before && f(m)).sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)).slice(-PAGE)
-    const list = all("message").filter(f).sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
+    if (!to && since === undefined) return all("message").filter(m => !m.wake && m.at < before && f(m)).sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)).slice(-PAGE)
+    const list = all("message").filter(m => !m.wake && f(m)).sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
     if (to) {
       const hit = list.findIndex(m => m.id === to)
       if (hit < 0) return []
@@ -231,6 +235,7 @@ export function connect(me: Me, send: (text: string) => void, close: () => void)
 }
 
 listen(c => {
+  if (c.kind === "message" && (("doc" in c && c.doc.wake) || ("gone" in c && c.gone.startsWith("wake-")))) return
   let text: string | undefined
   const whole = () => (text ??= JSON.stringify(c))
   for (const p of peers) try { p.see(c, whole) } catch (e) { console.error("A socket missed a change", e); p.close() }
@@ -359,7 +364,7 @@ export function resolveReply(input: ReplyInput | undefined, x: { project?: strin
   if (!input) return undefined
   if (input.message !== undefined) {
     const m = get("message", input.message)
-    if (!m) throw new Error(BAD_REPLY)
+    if (!m || m.wake) throw new Error(BAD_REPLY)
     if (x.room !== undefined ? m.room !== x.room : m.project !== x.project || !!m.room) throw new Error(BAD_REPLY)
     let questId: string | undefined
     if (isStateLine(m) && m.quest) {

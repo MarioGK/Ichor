@@ -53,6 +53,16 @@ const ALLOWED: readonly Allowed[] = [
     reason: "modelGuide explains that the JSON field judge names the model of the Angel",
   },
   {
+    file: "src/prompts.ts",
+    match: t => t.includes('"tier":"party|judge"') && t.includes('"fix":{'),
+    reason: "FIX wire schema keeps the JSON tier value judge",
+  },
+  {
+    file: "src/stuck.ts",
+    match: t => t.startsWith('- Angel (tier "judge"):'),
+    reason: "wake start file explains that the Angel uses JSON tier value judge",
+  },
+  {
     file: "src/care.ts",
     match: t => t.includes('"tier":"god|leader|party|judge|helper"'),
     reason: "care improve JSON schema keeps tier key judge and explains it is the Angel",
