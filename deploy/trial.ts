@@ -13822,11 +13822,10 @@ process.exit(0)
         return json({
           reply: "Created as the next quest in the campaign.",
           asks: false,
-          notes: tags.map(id => ({ id, became: "quest" })),
+          notes: tags.map(id => ({ id, became: "quest", quest: q1Number })),
           quests: [{
             title: "Webhook retry dashboard",
             goal: "Add a webhook retry dashboard tab in settings.",
-            next: q1Number,
             notes: tags,
           }],
         })
@@ -14139,12 +14138,20 @@ process.exit(0)
 
     c.agent(byRole({
       god: t => {
+        if (t.message.includes("Not done yet")) {
+          return json({
+            reply: "Opened as the next quest in the campaign.",
+            asks: false,
+            notes: [{ id: godTag, became: "quest", quest: q1Num }],
+            quests: [{ title: "Stopped mid-note", goal: `Builds on quest ${q1Num}: ${words1}`, notes: [godTag] }],
+          })
+        }
         godThread = t.thread
         godTag = /\[([0-9a-f]{6})\]/.exec(t.message)?.[1] ?? ""
         return { text: "", status: "running" }
       },
       leader: t => {
-        const file = t.message.includes("follow-up") ? "follow.txt" : "base.txt"
+        const file = t.message.includes("follow-up") || t.message.includes("Builds on quest") ? "follow.txt" : "base.txt"
         return json({
           summary: `Write ${file}.`, hard: 1,
           tasks: [{ n: 1, title: `Write ${file}`, brief: `Write ${file}`, role: "builder", done_means: "ok", files: [file], after: [] }],
@@ -14227,8 +14234,8 @@ process.exit(0)
     const answer = {
       reply: "Created as the next quest.",
       asks: false,
-      notes: [{ id: tag, became: "quest" }],
-      quests: [{ title: "Overdue invoice Slack alert", goal: "Send Slack alert for overdue invoices.", next: q1.n, notes: [tag] }],
+      notes: [{ id: tag, became: "quest", quest: q1.n }],
+      quests: [{ title: "Overdue invoice Slack alert", goal: "Send Slack alert for overdue invoices.", notes: [tag] }],
     }
     const run1 = { server: "alpha", thread: "thr-dup-1", link: "t3://trial/dup-1", model: p.models.god, started: Date.now() }
     const run2 = { server: "alpha", thread: "thr-dup-2", link: "t3://trial/dup-2", model: p.models.god, started: Date.now() + 5_000 }

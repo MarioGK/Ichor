@@ -15,8 +15,10 @@ process.env.ICHOR_HOME = tmp
 
 let code = 0
 try {
-  const { campaignName, sortsThroughGod } = await import("../../src/additions.ts")
+  const { campaignName, nextCampaign, sortsThroughGod } = await import("../../src/additions.ts")
+  const god = await import("../../src/god.ts")
   const quests = await import("../../src/quests.ts")
+  const same = await import("../../src/same.ts")
   const store = await import("../../src/store.ts")
   const { questAdditions } = await import("../../src/web/quest.tsx")
   type Message = import("../../src/types.ts").Message
@@ -102,6 +104,90 @@ try {
   const actPlanRes = quests.act(qPlanAct, "say", "Clarify during planning", ownerUser.id)
   need(!actPlanRes?.note && store.get("quest", qPlanAct.id)!.words?.includes("Clarify during planning"),
     "act(say) during planning must keep direct add()")
+
+  // add() 4th argument { by, change } preserved alongside campaign inheritance.
+  const delWithBy = store.save("quest", {
+    ...plainQuest, id: "q-del-by", n: 107, state: "delivered",
+    campaign: { id: "camp-follow", name: "Billing", order: 3 },
+  })
+  const fWithBy = quests.add(delWithBy, "Include credit notes", undefined, { by: ownerUser.id })
+  need(fWithBy.by === ownerUser.id && fWithBy.campaign?.id === "camp-follow" && fWithBy.campaign.order === 4,
+    `Follow-up add() must keep 4th arg by and campaign order 4: ${JSON.stringify(fWithBy)}`)
+
+  const openWithBy = store.save("quest", { ...plainQuest, id: "q-open-by", n: 108, state: "planning", words: ["Base"] })
+  const afterBy = quests.add(openWithBy, "Use dark borders", undefined, { by: ownerUser.id, change: "Dark borders" })
+  need(afterBy.events?.at(-1)?.what === "added" && afterBy.events.at(-1)?.who === ownerUser.id,
+    `Open add() must record 4th arg who in event: ${JSON.stringify(afterBy.events)}`)
+
+  // nextCampaign pure helper: active starts campaign 1->2, existing increments, ended without campaign stays plain.
+  {
+    const activePlain: Quest = { ...plainQuest, id: "q-nc-1", n: 301, title: "Invoices CSV", state: "working", campaign: undefined }
+    const r1 = nextCampaign(activePlain, [activePlain], () => "camp-new")
+    need(r1?.baseCampaign?.id === "camp-new" && r1.baseCampaign.order === 1 && r1.next.id === "camp-new" && r1.next.order === 2,
+      `nextCampaign on active plain quest must create order 1 and 2: ${JSON.stringify(r1)}`)
+    const endedPlain: Quest = { ...activePlain, state: "delivered" }
+    need(nextCampaign(endedPlain, [endedPlain], () => "camp-nope") === undefined,
+      "nextCampaign on delivered plain quest must not invent a campaign")
+    const endedCamp: Quest = { ...activePlain, state: "stopped", campaign: { id: "camp-ex", name: "Invoices CSV", order: 1 } }
+    const r3 = nextCampaign(endedCamp, [endedCamp], () => "unused")
+    need(!r3?.baseCampaign && r3?.next.id === "camp-ex" && r3.next.order === 2,
+      `nextCampaign on stopped campaign quest must continue at order 2: ${JSON.stringify(r3)}`)
+  }
+
+  // same.ts integration: nearLines includes Message.about, improve() on late quest creates campaign 1->2,
+  // god.apply() puts new quest from about / re.quest / notes[].quest / Builds-on into the same campaign,
+  // and postNear() preserves Held.chain without tagging unrelated twin quests.
+  {
+    const p2 = store.save("project", { ...proj, id: "p-same-camp", name: "SameCamp" })
+    const qLate = store.save("quest", { ...plainQuest, id: "q-late-1", n: 401, project: p2.id, title: "Invoice export", goal: "Export CSV.", state: "judging" })
+    const aboutNote = god.wish(p2, { text: "Add Slack alerts for overdue bills.", by: ownerUser.id, about: qLate.id })
+    const lines = same.nearLines(p2, undefined, [aboutNote])
+    need(lines.some(l => l.startsWith(`${qLate.n}. Invoice export [nearly live`)),
+      `nearLines must include Message.about quest even with different words: ${JSON.stringify(lines)}`)
+
+    const nextFromLate = same.improve(qLate, { text: "Include tax column", change: "Add tax column", by: ownerUser.id })
+    const qLateNow = store.get("quest", qLate.id)!
+    need(nextFromLate.id !== qLate.id && qLateNow.campaign?.order === 1 && nextFromLate.campaign?.id === qLateNow.campaign.id && nextFromLate.campaign.order === 2,
+      `improve() on late quest must create campaign order 1 and 2: qLate=${JSON.stringify(qLateNow.campaign)} next=${JSON.stringify(nextFromLate.campaign)}`)
+
+    const qRun = store.save("quest", { ...plainQuest, id: "q-run-1", n: 410, project: p2.id, title: "CSV export", goal: "Export CSV.", state: "working" })
+    const mAbout = god.wish(p2, { text: "Build webhook retry log", by: ownerUser.id, about: qRun.id })
+    const run = { server: "local", thread: "t-add-1", link: "", model: "m", started: Date.now() }
+    god.apply(p2, undefined, [mAbout], {
+      reply: "Opened as next quest.",
+      asks: false,
+      notes: [{ id: mAbout.id.slice(-6), became: "quest" }],
+      quests: [{ title: "Webhook retry log", goal: "Show failed webhooks and retry.", notes: [mAbout.id.slice(-6)] }],
+    }, run)
+    const qRunNow = store.get("quest", qRun.id)!
+    const qNext = store.all("quest").find(q => q.project === p2.id && q.title === "Webhook retry log")
+    need(qRunNow.campaign?.order === 1 && qNext?.campaign?.id === qRunNow.campaign.id && qNext.campaign.order === 2,
+      `god.apply() new quest from Message.about must join campaign: qRun=${JSON.stringify(qRunNow.campaign)} qNext=${JSON.stringify(qNext?.campaign)}`)
+
+    // Reply in chat (m.re.quest) -> joins same campaign at order 3.
+    const mReply = god.wish(p2, { text: "Also export audit trail", by: ownerUser.id, re: { quest: qRun.id, from: "god", text: "CSV export" } })
+    god.apply(p2, undefined, [mReply], {
+      reply: "Opened.",
+      asks: false,
+      notes: [{ id: mReply.id.slice(-6), became: "quest" }],
+      quests: [{ title: "Audit trail export", goal: "Export audit trail.", notes: [mReply.id.slice(-6)] }],
+    }, { ...run, thread: "t-add-2", started: Date.now() + 1 })
+    const qReplyNext = store.all("quest").find(q => q.project === p2.id && q.title === "Audit trail export")
+    need(qReplyNext?.campaign?.id === qRunNow.campaign!.id && qReplyNext.campaign.order === 3,
+      `god.apply() new quest from m.re.quest must join campaign at order 3: ${JSON.stringify(qReplyNext?.campaign)}`)
+
+    // Unrelated quest posted via postNear without Held.chain must NOT get a campaign.
+    const qOther = store.save("quest", { ...plainQuest, id: "q-other-1", n: 420, project: p2.id, title: "Settings tabs", goal: "Tabs in settings.", state: "working" })
+    const unrelated = same.postNear(p2, { title: "Download all data as zip", goal: "Zip download button.", words: ["zip"], notes: ["n-unrel"], near: qOther.n }, undefined, "Exports data instead of tabs.")
+    need(!unrelated.campaign && !store.get("quest", qOther.id)?.campaign,
+      `Unrelated postNear without chain must not create a campaign: ${JSON.stringify(unrelated.campaign)}`)
+
+    // Linked quest posted via postNear WITH Held.chain joins the linked quest's campaign.
+    const linked = same.postNear(p2, { title: "Settings audit log", goal: "Audit log for settings.", words: ["audit"], notes: ["n-linked"], near: qOther.n, chain: qOther.id }, undefined, "Separate topic.")
+    const qOtherNow = store.get("quest", qOther.id)!
+    need(qOtherNow.campaign?.order === 1 && linked.campaign?.id === qOtherNow.campaign.id && linked.campaign.order === 2,
+      `Linked postNear with Held.chain must join campaign: qOther=${JSON.stringify(qOtherNow.campaign)} linked=${JSON.stringify(linked.campaign)}`)
+  }
 
   // questAdditions UI helper: sorting -> shows line; became next quest -> links to next quest; steered into same quest -> hidden.
   const qNextTarget: Quest = { ...plainQuest, id: "q-ui-next", n: 202, title: "Slack overdue alerts" }

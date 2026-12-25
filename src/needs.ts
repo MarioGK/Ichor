@@ -3,6 +3,7 @@
  * No store, no DOM; usable on the server and in the browser. Used by the page, icon badge, notifications and inbox.
  */
 import { parseBlocks, plain } from "./blocks.ts"
+import { can } from "./rights.ts"
 import { openWait, say } from "./status.ts"
 import type { Happened, Kind, Message, Project, Quest, QuestState, Room, Settings, Task, User, WaitCause } from "./types.ts"
 
@@ -182,9 +183,11 @@ function questNeedKind(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "
   return undefined
 }
 
-/** Whether this quest currently needs the owner's attention. */
-export function needsYou(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "help">>): boolean {
-  return questNeedKind(q) !== undefined
+const NEEDED = { plan: "go", ready: "push", stuck: "again", model: "model" } as const
+/** Whether this quest waits for the one who looks: for the owner, or for a member only when they may do what it waits for. */
+export function needsYou(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "help" | "may">>): boolean {
+  const kind = questNeedKind(q)
+  return kind !== undefined && (!q.may || (kind !== "owner" && can(q, NEEDED[kind])))
 }
 
 function personAt(q: Quest): number {
@@ -357,7 +360,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       }
 
       const kind = questNeedKind(q)
-      if (!kind) continue
+      if (!kind || !needsYou(q)) continue
       const p = projectById.get(q.project)
       const ws = wsName(q.project)
       const qTasks = tasksByQuest.get(q.id) ?? []

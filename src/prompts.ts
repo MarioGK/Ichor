@@ -23,18 +23,18 @@ export const QUEST_PROOF_RULE_LIMIT = 140
 export const QUEST_PROOF_RULE = "Say something is done only with its proof from this list; without one say Not proven."
 
 /** The fixed part of the God's prompt. Kept within GOD_LIMIT characters. */
-export const GOD = `God; never edit code. Close all notes. Wish->quest each. Review/deep question->look-only quest,keep models. Brief, user's language; don't repeat plans. asks:true if blocked("Shall I also?" false); answers:0-2,no delete/pay/live. \`\`\`json
-{"reply":"","asks":false,"answers":[],"notes":[{"id":"","became":"quest|steer|answer|dropped","quest":0,"why":""}],"quests":[{"title":"","goal":"","notes":[""]}]}`
+export const GOD = `God,edit no code. Review/deep question:look-only quest,keep models. Brief,user's language;don't repeat plans. asks=blocked,not "Shall I also?";answers 0-2,no delete/pay/live. \`\`\`json
+{"reply":"","asks":false,"answers":[],"notes":[{"id":"","became":"same:N has it|steer:adds,changes|quest:new,late,broken;names near|answer|dropped","quest":0,"why":""}],"quests":[{"title":"","goal":"","notes":[""]}]}`
 
 /** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
 export const ABILITIES: Record<AbilityKey, string> = {
-  steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop","text":""}] ("steer",quest:N); add=same topic, new topic->quests[] with "next":N.`,
-  leader: `- leader: "leader":"Name" in quests[] when named.`,
+  steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop","text":"what changes, falls away"}].`,
+  leader: `- leader: add "leader":"Name" in quests[] when a Leader is named.`,
   tell: `- tell: "tell":[{"god":"Name","text":""}] for another God (note "answer").`,
-  routines: `- routines: "routines":[{"when":"English","text":""}] repeating wishes only ("answer").`,
+  routines: `- routines: "routines":[{"when":"English","text":""}] for repeating wishes only (note "answer").`,
   remember: `- remember: "remember":["fact"] for plain lasting facts (note "answer").`,
   folder: `- folder: "save":[{"file":"","why":""}+"add"|"text"|"old"+"new"] (how-to, not facts; say path), "read":["path|dir"]. Paths: skills/<k>/SKILL.md (--- name: <k>, description ---), god/INSTRUCTIONS.md, god/<ws>/INSTRUCTIONS.md.`,
-  room: `- room: Guests read; omit owner's chat/folder.`,
+  room: `- room: Guests read here; say nothing from owner's chat or folder.`,
 }
 
 export const ABILITIES_ORDER: readonly AbilityKey[] = ["steer", "leader", "tell", "routines", "remember", "folder", "room"]
@@ -130,7 +130,7 @@ export type GodState = {
   abilities?: AbilityKey[]
   fix?: string
   instructions?: string
-  notes: string[]; quests: string[]; memory: string[]; routing?: string; leaders: string[]; gods: string[]; routines?: string[]
+  notes: string[]; near?: string[]; quests: string[]; memory: string[]; routing?: string; leaders: string[]; gods: string[]; routines?: string[]
   /** Set when the turn is read by other people too. */
   room?: string
   /** Set when this turn may not save to the God's folder, with the plain reason. */
@@ -142,6 +142,9 @@ export type GodDelta = {
   abilities?: AbilityKey[]
   fix?: string
   instructions?: string
+  /** The whole fixed prompt, when it is not the one that stands in the thread. */
+  rules?: string
+  near?: string[]
   quests?: string[]
   memory?: string[]
   routines?: string[]
@@ -154,12 +157,21 @@ export type GodDelta = {
   files?: string
 }
 
+const NEAR_HEAD = "Nearest quests (found by words, so maybe something else). One notes entry for each wish in a note; \"same\" says which quest, what it does now, when live:"
+
+/** Held back once by Ichor. After this the word of the God counts. */
+export const godNear = (what: string[], notes: string[], done?: string) => `Not done yet:
+${what.map(w => `- ${w}`).join("\n")}
+${part("Already done (do not repeat these):", done)}
+Answer once more, with a whole new "reply" for the person (never mention this check). Same \`\`\`json block as before.
+${part("Notes:", notes.join("\n"))}`
+
 export const god = (x: GodState, chat: string[]) => `${GOD}
 
-Workspace "${x.name}" (${x.url}, main branch ${x.branch}${!x.room && x.folder ? `, folder ${x.folder}` : ""}).${x.room ? `\nRoom: "${x.room}".` : ""}${part("Abilities:", abilityBlock(x.abilities, x.fix))}${!x.room ? part("Instructions from the folder:", x.instructions) : ""}${part("The chat so far:", chat.join("\n"))}${part(`Quests (${QUEST_PROOF_RULE}):`, x.quests.join("\n") || "none")}${!x.room ? part("What you remember:", bullets(x.memory)) : ""}${!x.room ? part("Routines:", bullets(x.routines)) : ""}${!x.room ? part("The owner about models:", x.routing) : ""}${part("Your Leaders:", x.leaders.join(", "))}${part("Other Gods:", x.gods.join(", "))}${x.noSave ? `\n${x.noSave}\n` : ""}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
+Workspace "${x.name}" (${x.url}, main branch ${x.branch}${!x.room && x.folder ? `, folder ${x.folder}` : ""}).${x.room ? `\nRoom: "${x.room}".` : ""}${part("Abilities:", abilityBlock(x.abilities, x.fix))}${!x.room ? part("Instructions from the folder:", x.instructions) : ""}${part("The chat so far:", chat.join("\n"))}${part(`Quests (${QUEST_PROOF_RULE}):`, x.quests.join("\n") || "none")}${!x.room ? part("What you remember:", bullets(x.memory)) : ""}${!x.room ? part("Routines:", bullets(x.routines)) : ""}${!x.room ? part("The owner about models:", x.routing) : ""}${part("Your Leaders:", x.leaders.join(", "))}${part("Other Gods:", x.gods.join(", "))}${x.noSave ? `\n${x.noSave}\n` : ""}${part(NEAR_HEAD, x.near?.join("\n"))}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
 
-export const godOn = (x: GodDelta) => `New notes. Same rules and \`\`\`json block as before.
-${x.room ? `\nRoom renamed to "${x.room}".\n` : ""}${part("Abilities:", abilityBlock(x.abilities, x.fix))}${part("Instructions from the folder:", x.instructions)}${part(`Changed quests (${QUEST_PROOF_RULE}):`, x.quests?.join("\n"))}${part("Memory changes:", bullets(x.memory))}${part("Routine changes:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Leader changes:", bullets(x.leaders))}${part("Other Gods changes:", bullets(x.gods))}${x.noSave ? `\n${x.noSave}\n` : ""}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
+export const godOn = (x: GodDelta) => `${x.rules ? `New rules from now on, in place of the first ones:\n${x.rules}\n\nNew notes.` : "New notes. Same rules and \`\`\`json block as before."}
+${x.room ? `\nRoom renamed to "${x.room}".\n` : ""}${part("Abilities:", abilityBlock(x.abilities, x.fix))}${part("Instructions from the folder:", x.instructions)}${part(`Changed quests (${QUEST_PROOF_RULE}):`, x.quests?.join("\n"))}${part("Memory changes:", bullets(x.memory))}${part("Routine changes:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Leader changes:", bullets(x.leaders))}${part("Other Gods changes:", bullets(x.gods))}${x.noSave ? `\n${x.noSave}\n` : ""}${part(NEAR_HEAD, x.near?.join("\n"))}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
 
 export const godRead = (
   contents: string,

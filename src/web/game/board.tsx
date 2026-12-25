@@ -15,6 +15,7 @@
  * - Real-event feedback: small sound & bar fill when a part finishes; one big lit-red moment
  *   when a quest moves into Live today.
  */
+import { can } from "../../rights.ts"
 import { Leaders, TavernView } from "./heroes.tsx"
 import { TrophyHall } from "./trophies.tsx"
 import {
@@ -58,7 +59,7 @@ import type {
 import { feel, vibrateMoment } from "../effects/feel.ts"
 import { reducedMotion } from "../effects/prefs.ts"
 import { playMomentSound } from "../effects/sound.ts"
-import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
+import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks, useOwner } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
 import { canOrderSmall, isBehind, shortModel } from "../promises.tsx"
 import { questAdditions } from "../quest.tsx"
@@ -1105,18 +1106,18 @@ function CardActionRow({
     [full, q, live.message, live.quest, room, pending],
   )
 
-  const hasModelPicker = !!q.wants && !over(q)
+  const hasModelPicker = can(q, "model") && !!q.wants && !over(q)
   const act = status.act
   const others = hasModelPicker ? q.wants!.models.filter(m => !act || m.model !== act.text) : []
 
   const canOrders = q.state !== "delivered" && (full || canOrderSmall(q))
-  const showAnyway = canOrders && isBehind(q) && mainAction !== "anyway"
-  const showResume = canOrders && q.state === "paused" && mainAction !== "resume" && full
-  const showAgain = canOrders && ((q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped"))
+  const showAnyway = canOrders && can(q, "anyway") && isBehind(q) && mainAction !== "anyway"
+  const showResume = canOrders && can(q, "resume") && q.state === "paused" && mainAction !== "resume" && full
+  const showAgain = canOrders && can(q, "again") && ((q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped"))
   const changes = canOrders && (q.state === "asking" || q.state === "push?" || q.state === "stuck")
   const adds = canOrders && full && (busy(q) || q.state === "posted" || q.state === "paused")
-  const showPause = canOrders && full && ["posted", "planning", "working", "judging"].includes(q.state)
-  const showStop = canOrders && ((full && q.state !== "stopped") || q.state === "stuck")
+  const showPause = canOrders && can(q, "pause") && full && ["posted", "planning", "working", "judging"].includes(q.state)
+  const showStop = canOrders && can(q, "stop") && ((full && q.state !== "stopped") || q.state === "stuck")
 
   const showMainHere = !!act && !hidePrimary
   const hasAny = showMainHere || others.length > 0 || showAnyway || showResume || showAgain || changes || adds || showPause || showStop
@@ -1932,7 +1933,7 @@ export const QuestsView = memo(function QuestsView({
   tell,
   renderCard,
 }: QuestsViewProps) {
-  const owner = !guest
+  const owner = !guest, isOwnerHere = useOwner()
   const refNow = useSlowClock(overrideNow)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   const [query, setQuery] = useState("")
@@ -2069,8 +2070,8 @@ export const QuestsView = memo(function QuestsView({
   }, [quests, tasksByQuest])
 
   const openSuggestions = useMemo(
-    () => (guest || inRoom ? [] : suggestions.filter(m => m.suggest?.state === "open")),
-    [guest, inRoom, suggestions],
+    () => (guest || inRoom || !isOwnerHere ? [] : suggestions.filter(m => m.suggest?.state === "open")),
+    [guest, inRoom, isOwnerHere, suggestions],
   )
 
   const allGrouped = useMemo(() => {

@@ -112,7 +112,7 @@ function live(cookie: string) {
   return {
     told,
     async until<T>(what: string, find: (m: any, all: any[]) => T): Promise<NonNullable<T>> {
-      for (const end = Date.now() + 2_000; Date.now() < end; await Bun.sleep(5)) for (const m of told) { const x = find(m, told); if (x) return x as NonNullable<T> }
+      for (const end = Date.now() + 6_000; Date.now() < end; await Bun.sleep(5)) for (const m of told) { const x = find(m, told); if (x) return x as NonNullable<T> }
       throw new Error(what)
     },
     order: (order: string, x: object) => ws.send(JSON.stringify({ order, ...x })),

@@ -818,7 +818,7 @@ function parseArgs(argv: string[]) {
   }
 }
 
-function resolveSrcDir(input?: string): string {
+export function resolveSrcDir(input?: string): string {
   const base = input ? resolve(input) : REPO_ROOT
   if (existsSync(join(base, "src", "god.ts"))) return join(base, "src")
   if (existsSync(join(base, "god.ts"))) return base
@@ -838,7 +838,7 @@ function gitRev(dir: string): string {
 }
 
 /** Resolves the God model: from live Ichor API if ~/.config/ichor-app/key (or ICHOR_KEY) exists, else DEFAULT_MODEL. */
-async function resolveModel(explicit: string | undefined, realHome: string): Promise<{ model: string; source: string }> {
+export async function resolveModel(explicit: string | undefined, realHome: string): Promise<{ model: string; source: string }> {
   if (explicit) return { model: explicit, source: "--model" }
   const keyFile = join(realHome, ".config", "ichor-app", "key")
   const key = (process.env.ICHOR_KEY ?? (existsSync(keyFile) ? readFileSync(keyFile, "utf8") : "")).trim()
@@ -870,7 +870,7 @@ function parseModelSpec(spec: string) {
 
 // --- Fake T3 Code CLI (same mechanism as deploy/trial.ts) ---
 
-const FAKE_T3 = `import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+export const FAKE_T3 = `import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 const home = process.env.T3CODE_HOME!
 const threadsDir = \`\${home}/threads\`, worktreesDir = \`\${home}/worktrees\`
 const projectsFile = \`\${home}/projects.json\`, urlFile = \`\${home}/agent.url\`
@@ -1018,7 +1018,7 @@ type ClaudeCallLog = {
 const TRANSIENT_ERROR = /timed? ?out|econn|enotfound|eai_again|etimedout|socket|network|connection (refused|reset|closed)|fetch failed|5\d\d|502|503|504|529|overloaded|rate.?limit|429|temporar|broken pipe|tls|ssl|stream/i
 const UNREACHABLE_ERROR = /not logged in|please run.*login|authentication|invalid.?api.?key|unauthorized|401|model.*not found|not available|unknown model|does not exist|permission denied/i
 
-async function callClaude(
+export async function callClaude(
   prompt: string,
   modelSpec: string,
   emptyCwd: string,
@@ -1203,7 +1203,7 @@ type SizesResult = {
   laterMessage: string
 }
 
-function makeBareRepo(root: string, name: string, files: Record<string, string> = { "README.md": `# ${name}\n` }): string {
+export function makeBareRepo(root: string, name: string, files: Record<string, string> = { "README.md": `# ${name}\n` }): string {
   const bare = join(root, "repos", `${name}.git`)
   const seed = join(root, "repos", `seed-${name}`)
   mkdirSync(join(root, "repos"), { recursive: true })
@@ -1950,4 +1950,4 @@ async function main() {
   console.log(`\nSummary saved: ${summaryPath}`)
 }
 
-await main()
+if (import.meta.main) await main()

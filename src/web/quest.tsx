@@ -1,6 +1,7 @@
 /** A quest as a card: title with Leader sigil, NowNext, StepLine, one main button, quiet other actions, link to the quest, and closed Details. */
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { sortsThroughGod } from "../additions.ts"
+import { can } from "../rights.ts"
 import { hide } from "../secret.ts"
 import { say, usual, type ActionWhat, type Usual } from "../status.ts"
 import type { Leader, Message, Project, Quest, Role, Room, Run, Task } from "../types.ts"
@@ -363,13 +364,13 @@ export function Orders({
   )
 
   const canButtons = q.state !== "delivered" && (full || canOrderSmall(q))
-  const showAnyway = canButtons && isBehind(q) && mainAction !== "anyway"
-  const showResume = canButtons && q.state === "paused" && mainAction !== "resume" && (full || !quiet)
-  const showAgain = canButtons && ((q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped"))
+  const showAnyway = canButtons && can(q, "anyway") && isBehind(q) && mainAction !== "anyway"
+  const showResume = canButtons && can(q, "resume") && q.state === "paused" && mainAction !== "resume" && (full || !quiet)
+  const showAgain = canButtons && can(q, "again") && ((q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped"))
   const changes = canButtons && (q.state === "asking" || q.state === "push?" || q.state === "stuck")
   const adds = canButtons && full && (busy(q) || q.state === "posted" || q.state === "paused")
-  const showPause = canButtons && full && ["posted", "planning", "working", "judging"].includes(q.state)
-  const showStop = canButtons && ((full && q.state !== "stopped") || q.state === "stuck")
+  const showPause = canButtons && can(q, "pause") && full && ["posted", "planning", "working", "judging"].includes(q.state)
+  const showStop = canButtons && can(q, "stop") && ((full && q.state !== "stopped") || q.state === "stuck")
   const hasRow = showAnyway || showResume || showAgain || changes || adds || showPause || showStop
   if (!hasRow && !write && !additions.length) return null
 

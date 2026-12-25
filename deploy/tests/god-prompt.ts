@@ -38,22 +38,13 @@ try {
   const allAbilities = prompts.abilitiesText(prompts.ABILITIES_ORDER)
   need(allAbilities.length <= prompts.ABILITIES_LIMIT && prompts.ABILITIES_LIMIT === 700,
     `Ability lines exceed 700 chars: ${allAbilities.length} > ${prompts.ABILITIES_LIMIT}`)
-  // Keep docs/god-prompt.md Quest 49 Task 2 reported ability-line total in sync with abilitiesText(ABILITIES_ORDER).length.
-  const godPromptDoc = readFileSync(resolve(import.meta.dir, "../../docs/god-prompt.md"), "utf8")
-  const q49Sec = godPromptDoc.match(/## Quest 49 Task 2[^\n]*\n([\s\S]*?)(?=\n## |\s*$)/)?.[1]
-  need(q49Sec, "docs/god-prompt.md is missing the 'Quest 49 Task 2' section.")
-  const docAbilMatch = q49Sec.match(/all 7\s+`ABILITIES`\s+lines combined[^=\n]*=\s*\*\*(\d+)\*\*\s*characters/i)
-  need(docAbilMatch, "docs/god-prompt.md 'Quest 49 Task 2' section is missing the total character count of all 7 ABILITIES lines.")
-  const docAbilLen = Number(docAbilMatch[1])
-  need(docAbilLen === allAbilities.length,
-    `docs/god-prompt.md 'Quest 49 Task 2' says all 7 ABILITIES lines are ${docAbilLen} chars, but abilitiesText(ABILITIES_ORDER).length is ${allAbilities.length}.`)
   need(prompts.GOD.includes('"asks":false'), "GOD fixed prompt must include asks field.")
   need(/repeat plans/i.test(prompts.GOD), "GOD fixed prompt must include repeat plans rule.")
   need(prompts.ABILITIES.folder.includes("skills/<k>/SKILL.md") && !prompts.ABILITIES.folder.includes("god/[<ws>/]INSTRUCTIONS.md|skills"),
     `ABILITIES.folder must keep skills/<k>/SKILL.md unmistakable: ${prompts.ABILITIES.folder}`)
   need(prompts.ABILITIES.leader.includes('"leader":"Name"'), `ABILITIES.leader must describe leader field: ${prompts.ABILITIES.leader}`)
-  need(prompts.ABILITIES.steer.includes('"next":N') && prompts.ABILITIES.steer.includes('"steer"'),
-    `ABILITIES.steer must describe steer and next:N for own-topic additions: ${prompts.ABILITIES.steer}`)
+  need(prompts.ABILITIES.steer.includes("what changes, falls away") && prompts.ABILITIES.steer.includes('"steer"'),
+    `ABILITIES.steer must keep main's steer/improve wording: ${prompts.ABILITIES.steer}`)
 
   // 2. FIRST_INSTRUCTIONS vs src/blocks.ts: every form named is one the chat draws, and all FORMS are covered.
   {
@@ -429,38 +420,38 @@ try {
     need(errHtml.includes("Not saved (god/lantern/INSTRUCTIONS.md): Could not find the passage.") && !errHtml.includes("Saved in "),
       `Unexpected failed SavedLine markup: ${errHtml}`)
 
-    // 9. Addition notes (Message.about), formatNotes, quests[].next campaign linking, invalid next, and cross-workspace/room guards.
+    // 9. Addition notes (Message.about), formatNotes, campaign linking via notes[].quest, and cross-workspace/room guards.
     const aboutNote = god.wish(p, { text: "Also add an overdue invoice alert in Slack.", by: owner.id, about: qOpen.id })
     need(aboutNote.about === qOpen.id, "wish() must persist Message.about")
     const formattedAbout = god.formatNotes(p, undefined, [aboutNote])
     need(formattedAbout.length === 1 && formattedAbout[0]!.includes(`addition to quest ${qOpen.n}`),
       `formatNotes must show addition to quest N: ${JSON.stringify(formattedAbout)}`)
 
-    // Invalid next (wrong workspace or nonexistent quest) still creates a normal quest without campaign so words are never lost.
+    // Foreign workspace quest number in notes[].quest still creates a normal quest without campaign so words are never lost.
     const otherProj = store.save("project", { id: "proj-other-next", name: "OtherNext", url: "https://example.invalid/other.git", branch: "main", rule: "any", servers: [], push: "ask", models })
     const otherQuest = store.save("quest", { id: "q-other-ws", n: 777, project: otherProj.id, title: "Foreign", goal: "g", state: "working", round: 1, at: 100 })
     const badNextNote = god.wish(p, { text: "Add export filters.", by: owner.id })
     god.apply(store.get("project", p.id)!, undefined, [badNextNote], {
       reply: "Posted.",
       asks: false,
-      notes: [{ id: badNextNote.id.slice(-6), became: "quest" }],
-      quests: [{ title: "Export filters", goal: "Add export filters.", next: otherQuest.n, notes: [badNextNote.id.slice(-6)] }],
+      notes: [{ id: badNextNote.id.slice(-6), became: "quest", quest: otherQuest.n }],
+      quests: [{ title: "Export filters", goal: "Add export filters.", notes: [badNextNote.id.slice(-6)] }],
     }, { server: "local", thread: "thr-bad-next", link: "t3://test/thr-bad-next", model: models.god, started: Date.now() + 10 })
     const madeNormal = store.all("quest").find(q => q.project === p.id && q.title === "Export filters")
     need(madeNormal && !madeNormal.campaign && !store.get("quest", otherQuest.id)?.campaign,
-      `Invalid/cross-workspace next must make a normal quest without touching foreign quest: ${JSON.stringify(madeNormal)}`)
+      `Foreign quest number must make a normal quest without touching foreign quest: ${JSON.stringify(madeNormal)}`)
 
-    // Room guard: a room note with next pointing to a non-room quest must NOT link campaigns across rooms.
+    // Room guard: a room note referencing a non-room quest must NOT link campaigns across rooms.
     const roomNextNote = god.wish(p, { text: "Add room theme.", by: owner.id, room: room.id })
     god.apply(store.get("project", p.id)!, room.id, [roomNextNote], {
       reply: "Posted.",
       asks: false,
-      notes: [{ id: roomNextNote.id.slice(-6), became: "quest" }],
-      quests: [{ title: "Room theme", goal: "Add room theme.", next: qOpen.n, notes: [roomNextNote.id.slice(-6)] }],
+      notes: [{ id: roomNextNote.id.slice(-6), became: "quest", quest: qOpen.n }],
+      quests: [{ title: "Room theme", goal: "Add room theme.", notes: [roomNextNote.id.slice(-6)] }],
     }, { server: "local", thread: "thr-room-next", link: "t3://test/thr-room-next", model: models.god, started: Date.now() + 11 })
     const madeRoomNormal = store.all("quest").find(q => q.project === p.id && q.title === "Room theme")
     need(madeRoomNormal && !madeRoomNormal.campaign && !store.get("quest", qOpen.id)?.campaign,
-      `Room note with non-room next must not link across room boundary: ${JSON.stringify(madeRoomNormal)}`)
+      `Room note referencing non-room quest must not link across room boundary: ${JSON.stringify(madeRoomNormal)}`)
   }
 
   console.log("All God prompt checks passed (400 fixed limit, 700 abilities limit, 1,500 folder budget & line cuts, FIRST_INSTRUCTIONS vs blocks.ts, state-based abilities, delta turns, removals, full resend, rooms isolation).")

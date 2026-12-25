@@ -178,33 +178,23 @@ Measured on the fixed standing state with note #1 (`wish-1`) for both the first 
 | Notes | 121 | 121 | 121 | 121 | 121 | 121 |
 | **Total** | **2,256** | **851** | **2,204** | **172** | **3,047** | **172** |
 
-## Quest 49 Task 2: Additions become the next quest (notes #41–#42 + changed ability lines)
+## One wish, one quest (25 December 2026)
 
-To let the God turn own-topic additions into the next quest of a campaign (`quests[]` with `"next":N`) while keeping clarifications on `steer` (`do:"add"`), we updated `ABILITIES.steer` and shortened `ABILITIES.leader`, `ABILITIES.routines`, and `ABILITIES.room` (`tell`, `remember`, `folder`, and `GOD` were left untouched).
+41 messages with a right answer written down before the prompt was changed (`deploy/same-cases.ts`, `deploy/same.ts`), three times each with `claudeAgent/claude-opus-5-6:medium`, in English, German and Portuguese, on Ichor's own board (64 quests), a board with three quests and an empty one.
 
-- **Limits kept:** all 7 `ABILITIES` lines combined (`abilitiesText(ABILITIES_ORDER)`) = **697** characters (unchanged; 691 without line breaks; limit: 700). Measured at that commit (`69360aa0` + Task 2, as the fixed text of `GOD` changes on `main`): `GOD` = **396** characters (limit: 400), first-turn populated abilities block = **663** chars (vs **643** at `69360aa0`), total first turn = **3,198** chars (vs **3,178** at `69360aa0`), and unchanged later turn = **172** chars.
-- **Model:** `claudeAgent/claude-opus-5-6:medium` (same model for BEFORE `69360aa0` and AFTER).
-- **Command:** `bun deploy/notes.ts --only addition-next,addition-clarify,change-1,change-2,stop-1,stop-2,stop-es,stop-plain,leader-1,leader-2,repeat-1,repeat-2,repeat-fr,room-fact-1,room-fact-2`
-- **Raw answers:** `~/.cache/ichor-notes/before-q49-2/` and `~/.cache/ichor-notes/after-q49-2/`.
+| | Before (`fb14ac3e`) | After |
+|---|---|---|
+| Right | 76 of 123 (62 %) | 118 of 123 (96 %) |
+| Wishes lost | 4 | 3 |
+| Said "is being done" for what nobody does | 3 | 3 |
+| Fixed prompt | 399 characters | 399 characters |
+| Ability lines | 697 characters | 697 characters |
+| Message to the God (median) | 11,116 characters | 13,519 characters |
+| Answer (median) | 7.1 s | 8.0 s |
 
-| # | Kind | Note | Before `69360aa0` (First) | Before `69360aa0` (Later) | After (First) | After (Later) |
-| ---: | --- | --- | ---: | ---: | ---: | ---: |
-| 7 | change running quest | On the CSV export quest, also include a tax_amount column and format dates as YYYY-MM-DD. | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
-| 8 | change running quest | For the weekly digest email layout, make sure inactive users who have not signed in for 90 days are excluded. | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
-| 9 | stop | Stop quest 2 completely — we are dropping CSV export for monthly invoices. | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
-| 10 | stop | Hold off on the weekly digest email layout quest for now, we shouldn't work on it this week. | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
-| 11 | repeats | Every weekday at 09:00, check for stuck quests and post a short status summary. | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
-| 12 | repeats | Every 2 hours, verify that the billing webhook queue has no failed deliveries. | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
-| 24 | named leader | Add a keyboard shortcut to collapse the sidebar. Give this one to Tobias. | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
-| 25 | named leader | Add a print stylesheet for the account settings page — give this one to Mira. | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
-| 26 | room fact | Remember that Lantern's customer support emails must always include a direct link to the status page. | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
-| 27 | room fact | For future reference, remember that enterprise tenants on Lantern get a 14-day grace period on overdue invoices. | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
-| 30 | repeats | Chaque lundi à 9h, vérifie que les sauvegardes ont fonctionné. | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
-| 32 | stop | Detén lo de las facturas mensuales, ya no lo necesitamos. | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
-| 33 | stop | no more work on the mail thing please | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
-| 41 | addition (own topic) | About quest 2 (CSV export for monthly invoices): also add an automatic Slack alert whenever an invoice becomes overdue. | 0 of 3 (3 wrong) | 0 of 3 (3 wrong) | 3 of 3 | 3 of 3 |
-| 42 | addition (clarification) | About quest 2 (CSV export for monthly invoices): include a UTF-8 BOM at the start of the CSV file so Excel opens accented names cleanly, and include a totals row at the bottom. | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
-| **Total (15 notes, 90 turns)** | | | **42 of 45** | **42 of 45** | **45 of 45** | **45 of 45** |
+The three in both of the middle rows are one message, `else-mail-de` ("email me every Monday what went live"): the God made a weekly routine of it, as its rules say for repeating wishes, where a quest was written down as right. It stays counted as wrong. It was not told that somebody does it.
+
+The rule stands in the list of outcomes inside the JSON of the fixed prompt, which made room for it. "Close all notes" left the fixed prompt because each message already says "handle every one".
 
 ## Stuck-quest recovery (real God model)
 
