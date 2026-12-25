@@ -1,0 +1,635 @@
+/** Pure slowness, silent-end, and signs-of-life checks for quest 53. */
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { Happened, Project, Proof, Quest, QuestState, Run, Task } from "../../src/types.ts"
+
+const ownHome = !process.env.ICHOR_SLOW_SUB
+if (ownHome) {
+  const tmp = mkdtempSync(join(tmpdir(), "ichor-slow-"))
+  try {
+    const r = Bun.spawnSync([process.execPath, import.meta.path], {
+      env: {
+        ...process.env,
+        HOME: tmp,
+        ICHOR_HOME: tmp,
+        T3CODE_HOME: join(tmp, ".t3"),
+        ICHOR_TEST: "1",
+        ICHOR_SLOW_SUB: "1",
+      },
+      stdout: "inherit",
+      stderr: "inherit",
+    })
+    rmSync(tmp, { recursive: true, force: true })
+    process.exit(r.exitCode ?? 1)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+}
+
+const home = process.env.ICHOR_HOME!
+process.env.ICHOR_TEST = "1"
+
+const {
+  OWNER_ENDED_TWICE,
+  OWNER_SLOW_FIXED,
+  OWNER_SLOW_USUAL,
+  endedTwice,
+  held,
+  limitOf,
+  limitWords,
+  ownerSlowLine,
+  quietFor,
+  readLife,
+  slowSteps,
+  slowTiming,
+  usualOf,
+} = await import("../../src/slow.ts")
+const { save } = await import("../../src/store.ts")
+const t3 = await import("../../src/t3.ts")
+
+function need(ok: unknown, what: string): asserts ok {
+  if (!ok) throw new Error(what)
+}
+
+const MIN = 60_000
+const T0 = 1_700_000_000_000
+
+const mkRun = (id: string, started: number, ended?: number, extra: Partial<Run> = {}): Run => ({
+  server: "local",
+  thread: id,
+  link: `t3://${id}`,
+  model: "claude/opus:high",
+  started,
+  ...(ended !== undefined && { ended }),
+  ...extra,
+})
+
+const mkQuest = (id: string, over: Partial<Quest> = {}): Quest => ({
+  id,
+  n: 1,
+  project: "p1",
+  title: "Test quest",
+  goal: "Test goal",
+  state: "working",
+  round: 1,
+  at: T0,
+  ...over,
+})
+
+const mkTask = (id: string, quest: string, n: number, over: Partial<Task> = {}): Task => ({
+  id,
+  quest,
+  n,
+  title: `Task ${n}`,
+  brief: "Do work",
+  role: "builder",
+  after: [],
+  state: "done",
+  tries: 1,
+  ...over,
+})
+
+// 0. Static constraint check: src/slow.ts imports none of quests, god, or stuck.
+  const slowSrc = readFileSync(join(import.meta.dir, "../../src/slow.ts"), "utf8")
+  need(!/from\s+["']\.\/(quests|god|stuck)\.ts["']/.test(slowSrc), "src/slow.ts must not import quests.ts, god.ts, or stuck.ts")
+
+  // Verify slowTiming defaults match the specification.
+  need(slowTiming.factor === 3, "factor must be 3")
+  need(slowTiming.leastMs === 10 * MIN, "leastMs must be 10 minutes")
+  need(slowTiming.fixedMs.plan === 45 * MIN, "plan fixed limit must be 45 minutes")
+  need(slowTiming.fixedMs.build === 90 * MIN, "build fixed limit must be 90 minutes")
+  need(slowTiming.fixedMs.repair === 60 * MIN, "repair fixed limit must be 60 minutes")
+  need(slowTiming.fixedMs.check === 20 * MIN, "check fixed limit must be 20 minutes")
+  need(slowTiming.fixedMs.judge === 75 * MIN, "judge fixed limit must be 75 minutes")
+  need(slowTiming.fixedMs.prepare === 20 * MIN, "prepare fixed limit must be 20 minutes")
+  need(slowTiming.minSamples === 5 && slowTiming.maxSamples === 30, "sample bounds must be 5..30")
+  need(slowTiming.lookMs === 60_000 && slowTiming.cacheMs === 10 * MIN, "look/cache timings must be 60s / 10m")
+  need(slowTiming.quietMs === 20 * MIN && slowTiming.holdMs === 10 * MIN, "quiet/hold timings must be 20m / 10m")
+
+  // 1. usualOf & limitOf: 4 runs -> fixed limit and no usual; 5 runs -> median; >30 runs -> newest 30 only.
+  {
+    const q1 = mkQuest("q1", { project: "p1", state: "delivered" })
+    const four = [10, 20, 30, 40].map((m, i) =>
+      mkTask(`t-${i}`, "q1", i + 1, { run: mkRun(`r-${i}`, T0 + i * 100 * MIN, T0 + (i * 100 + m) * MIN) }),
+    )
+    need(usualOf("build", "p1", [q1], four) === undefined, "4 runs must return undefined")
+    const lim4 = limitOf("build", usualOf("build", "p1", [q1], four))
+    need(!lim4.fromHistory && lim4.ms === 90 * MIN && lim4.usual === undefined, `4 runs must use fixed limit 90m, got ${JSON.stringify(lim4)}`)
+
+    const five = [...four, mkTask("t-4", "q1", 5, { run: mkRun("r-4", T0 + 500 * MIN, T0 + 550 * MIN) })]
+    const u5 = usualOf("build", "p1", [q1], five)
+    need(u5 && u5.count === 5 && u5.median === 30 * MIN, `Median of [10,20,30,40,50]m must be 30m (count 5), got ${JSON.stringify(u5)}`)
+    const lim5 = limitOf("build", u5)
+    need(lim5.fromHistory && lim5.ms === 90 * MIN && lim5.usual === 30 * MIN && lim5.count === 5, `3x 30m must be 90m from history, got ${JSON.stringify(lim5)}`)
+
+    // More than 30 runs: 10 old runs of 100m, then 30 newer runs of 12m (with varying values around 12m).
+    const many: Task[] = []
+    for (let i = 0; i < 10; i++) {
+      const s = T0 + i * 200 * MIN
+      many.push(mkTask(`old-${i}`, "q1", i + 1, { run: mkRun(`ro-${i}`, s, s + 100 * MIN) }))
+    }
+    for (let i = 0; i < 30; i++) {
+      const s = T0 + (10 + i) * 200 * MIN
+      const dur = (10 + (i % 5)) * MIN // 6 each of 10,11,12,13,14 -> median 12m
+      many.push(mkTask(`new-${i}`, "q1", 11 + i, { run: mkRun(`rn-${i}`, s, s + dur) }))
+    }
+    const u30 = usualOf("build", "p1", [q1], many)
+    need(u30 && u30.count === 30 && u30.median === 12 * MIN, `Newest 30 runs must ignore 10 older 100m runs and give 12m, got ${JSON.stringify(u30)}`)
+  }
+
+  // 2. Runs of another workspace do not count; tasks sent back ('again') do not count; floor is 10 minutes.
+  {
+    const qOther = mkQuest("q-other", { project: "p2", state: "delivered" })
+    const otherTasks = [1, 2, 3, 4, 5, 6].map(i =>
+      mkTask(`ot-${i}`, "q-other", i, { run: mkRun(`or-${i}`, T0 + i * 50 * MIN, T0 + (i * 50 + 25) * MIN) }),
+    )
+    need(usualOf("build", "p1", [qOther], otherTasks) === undefined, "Runs from another workspace must not count")
+
+    // 5 tasks in p1, but task 3 has an 'again' event on its quest -> only 4 valid samples -> undefined.
+    const qAgain = mkQuest("q-again", {
+      project: "p1",
+      state: "delivered",
+      events: [{ at: T0 + 10 * MIN, what: "again", n: 3, cause: "fault", why: "check failed" }],
+    })
+    const tasksWithAgain = [1, 2, 3, 4, 5].map(i =>
+      mkTask(`ta-${i}`, "q-again", i, { run: mkRun(`ra-${i}`, T0 + i * 50 * MIN, T0 + (i * 50 + 20) * MIN) }),
+    )
+    need(usualOf("build", "p1", [qAgain], tasksWithAgain) === undefined, "Task sent back with 'again' must not count as a sample")
+
+    // Add a 6th clean task (and keep task 3 short at 1m) -> median must exclude task 3.
+    const sixTasks = [
+      ...tasksWithAgain.map(t => (t.n === 3 ? { ...t, run: mkRun("ra-3", T0 + 150 * MIN, T0 + 151 * MIN) } : t)),
+      mkTask("ta-6", "q-again", 6, { run: mkRun("ra-6", T0 + 300 * MIN, T0 + 340 * MIN) }),
+    ]
+    const uClean = usualOf("build", "p1", [qAgain], sixTasks)
+    need(uClean && uClean.count === 5 && uClean.median === 20 * MIN, `Expected 5 clean tasks (excluding n=3), got ${JSON.stringify(uClean)}`)
+
+    // Never under 10 minutes: median 2m -> 3 * 2m = 6m -> clamped to 10m.
+    const fastTasks = [1, 2, 3, 4, 5].map(i =>
+      mkTask(`ft-${i}`, "q1", i, { role: "repair", run: mkRun(`fr-${i}`, T0 + i * 20 * MIN, T0 + (i * 20 + 2) * MIN) }),
+    )
+    const uFast = usualOf("repair", "p1", [mkQuest("q1", { project: "p1" })], fastTasks)
+    need(uFast && uFast.median === 2 * MIN, `Expected 2m median for repair, got ${JSON.stringify(uFast)}`)
+    const limFast = limitOf("repair", uFast)
+    need(limFast.fromHistory && limFast.ms === 10 * MIN, `Limit must never be under 10m, got ${limFast.ms / MIN}m`)
+  }
+
+  // 3. usualOf for plan, check, judge (including short.by dedup), and prepare.
+  {
+    const planQuests = [1, 2, 3, 4, 5].map(i =>
+      mkQuest(`qp-${i}`, {
+        project: "p1",
+        plan: { summary: "ok", tests: [], risks: [], assumed: [] },
+        leader: mkRun(`lp-${i}`, T0 + i * 30 * MIN, T0 + (i * 30 + i * 2) * MIN),
+      }),
+    )
+    // Add one quest whose leader ended without plan being taken -> must not count.
+    planQuests.push(mkQuest("qp-no", { project: "p1", leader: mkRun("lp-no", T0, T0 + 99 * MIN) }))
+    const uPlan = usualOf("plan", "p1", planQuests, [])
+    need(uPlan && uPlan.count === 5 && uPlan.median === 6 * MIN, `Plan usual expected 6m (count 5), got ${JSON.stringify(uPlan)}`)
+
+    // Checks: 5 real checks + 1 unusable check ("Nobody else checked it...") that must not count.
+    const qChk = mkQuest("q-chk", { project: "p1" })
+    const checks = [1, 2, 3, 4, 5].map(i =>
+      mkTask(`ck-${i}`, "q-chk", i, {
+        checked: "Checked by another and passed.",
+        check: mkRun(`cr-${i}`, T0 + i * 20 * MIN, T0 + (i * 20 + 4) * MIN),
+      }),
+    )
+    checks.push(mkTask("ck-bad", "q-chk", 6, {
+      checked: "Nobody else checked it (the helper gave no usable answer); the Angel still tries the whole.",
+      check: mkRun("cr-bad", T0 + 200 * MIN, T0 + 290 * MIN),
+    }))
+    const uCheck = usualOf("check", "p1", [qChk], checks)
+    need(uCheck && uCheck.count === 5 && uCheck.median === 4 * MIN, `Check usual expected 4m (count 5), got ${JSON.stringify(uCheck)}`)
+
+    // Judge: 4 delivered quests (one with short.by same thread as judge -> counted once, one with distinct short.by -> both count -> 5 total).
+    const sameThread = mkRun("j-same", T0 + 100 * MIN, T0 + 115 * MIN)
+    const judgeQuests = [
+      mkQuest("qj-1", { state: "delivered", judge: mkRun("j-1", T0, T0 + 10 * MIN) }),
+      mkQuest("qj-2", { state: "delivered", judge: mkRun("j-2", T0 + 50 * MIN, T0 + 62 * MIN) }),
+      mkQuest("qj-3", { state: "delivered", judge: sameThread, short: { judged: "abc", by: sameThread } }),
+      mkQuest("qj-4", {
+        state: "delivered",
+        judge: mkRun("j-4", T0 + 200 * MIN, T0 + 220 * MIN),
+        short: { judged: "def", by: mkRun("j-4-short", T0 + 180 * MIN, T0 + 194 * MIN) },
+      }),
+      // Stopped without verdict -> must not count.
+      mkQuest("qj-stopped", { state: "stopped", judge: mkRun("j-stop", T0 + 300 * MIN, T0 + 399 * MIN) }),
+    ]
+    const uJudge = usualOf("judge", "p1", judgeQuests, [])
+    // Samples: 10, 12, 15, 14, 20 -> sorted [10, 12, 14, 15, 20] -> median 14m, count 5.
+    need(uJudge && uJudge.count === 5 && uJudge.median === 14 * MIN, `Judge usual expected 14m (count 5), got ${JSON.stringify(uJudge)}`)
+
+    // Prepare: 5 clean step->next events, plus a step followed by waits(room) that must be ignored, plus a step followed by waits(git) then on.
+    const prepQuest = mkQuest("q-prep", {
+      events: [
+        { at: T0, what: "step", step: "branch" },
+        { at: T0 + 2 * MIN, what: "leader" },
+        { at: T0 + 10 * MIN, what: "step", step: "start" },
+        { at: T0 + 14 * MIN, what: "begun", n: 1 },
+        { at: T0 + 20 * MIN, what: "step", step: "join" },
+        { at: T0 + 21 * MIN, what: "waits", cause: "room", why: "All servers are full." },
+        { at: T0 + 120 * MIN, what: "on" }, // room wait must NOT pollute prepare median
+        { at: T0 + 130 * MIN, what: "step", step: "join" },
+        { at: T0 + 131 * MIN, what: "waits", cause: "git", why: "git busy" },
+        { at: T0 + 136 * MIN, what: "on" }, // git wait skipped -> 6m
+        { at: T0 + 140 * MIN, what: "step", step: "start" },
+        { at: T0 + 148 * MIN, what: "judge" },
+        { at: T0 + 150 * MIN, what: "step", step: "send" },
+        { at: T0 + 160 * MIN, what: "delivered" },
+      ],
+    })
+    const uPrep = usualOf("prepare", "p1", [prepQuest], [])
+    // Samples: 2, 4, 6, 8, 10 -> median 6m, count 5.
+    need(uPrep && uPrep.count === 5 && uPrep.median === 6 * MIN, `Prepare usual expected 6m (count 5), got ${JSON.stringify(uPrep)}`)
+  }
+
+  // 4. slowSteps: agent clocks, prepare waits/wants/proofs/git, and all never-cases.
+  {
+    const now = T0 + 120 * MIN
+    const noUsual = () => undefined
+
+    // Agent run clock uses now - run.started (not quest.at, so earlier waiting does not count).
+    const qBuild = mkQuest("qb", { at: T0, state: "working" })
+    const tFresh = mkTask("tb1", "qb", 1, { state: "running", run: mkRun("thr-1", now - 30 * MIN) })
+    need(slowSteps(qBuild, [tFresh], noUsual, now).length === 0, "30m build under 90m fixed limit must not fire")
+
+    const tSlow = mkTask("tb2", "qb", 2, { state: "running", run: mkRun("thr-2", now - 95 * MIN) })
+    const resBuild = slowSteps(qBuild, [tFresh, tSlow], noUsual, now)
+    need(resBuild.length === 1, `Expected 1 slow step, got ${resBuild.length}`)
+    need(
+      resBuild[0]!.kind === "build" && resBuild[0]!.n === 2 && resBuild[0]!.thread === "thr-2"
+        && resBuild[0]!.server === "local" && resBuild[0]!.limit === 90 * MIN
+        && !resBuild[0]!.fromHistory && resBuild[0]!.key === "build:thr-2",
+      `Unexpected slow build step: ${JSON.stringify(resBuild[0])}`,
+    )
+
+    // With history: usual 15m -> limit 45m -> 50m repair fires.
+    const tRep = mkTask("tr1", "qb", 3, { role: "repair", state: "running", run: mkRun("thr-rep", now - 50 * MIN) })
+    const resRep = slowSteps(qBuild, [tRep], { repair: { median: 15 * MIN, count: 8 } }, now)
+    need(
+      resRep.length === 1 && resRep[0]!.kind === "repair" && resRep[0]!.limit === 45 * MIN
+        && resRep[0]!.fromHistory && resRep[0]!.usual === 15 * MIN && resRep[0]!.count === 8
+        && resRep[0]!.key === "repair:thr-rep",
+      `Unexpected slow repair step: ${JSON.stringify(resRep[0])}`,
+    )
+
+    // Check, plan, judge slow steps.
+    const tChk = mkTask("tc1", "qb", 4, { state: "running", run: mkRun("b", T0, T0 + 5 * MIN), check: mkRun("thr-chk", now - 25 * MIN) })
+    const resChk = slowSteps(qBuild, [tChk], noUsual, now)
+    need(resChk.length === 1 && resChk[0]!.kind === "check" && resChk[0]!.key === "check:thr-chk", "Slow check must fire at 25m > 20m")
+
+    const qPlan = mkQuest("qp", { state: "planning", leader: mkRun("thr-plan", now - 50 * MIN) })
+    const resPlan = slowSteps(qPlan, [], noUsual, now)
+    need(resPlan.length === 1 && resPlan[0]!.kind === "plan" && resPlan[0]!.key === "plan:thr-plan", "Slow plan must fire at 50m > 45m")
+
+    const qJudge = mkQuest("qj", { state: "judging", judge: mkRun("thr-j", now - 80 * MIN) })
+    const resJudge = slowSteps(qJudge, [], noUsual, now)
+    need(resJudge.length === 1 && resJudge[0]!.kind === "judge" && resJudge[0]!.key === "judge:thr-j", "Slow judge must fire at 80m > 75m")
+
+    // Prepare: does NOT count while waiting for room, quest, owner, limit, quest.wants, or running/waiting proof.
+    const evAt = now - 30 * MIN
+    for (const cause of ["room", "quest", "owner", "limit"] as const) {
+      const qWait = mkQuest(`qw-${cause}`, {
+        state: "working",
+        events: [{ at: evAt, what: "waits", cause, why: "waiting" }],
+      })
+      need(slowSteps(qWait, [], noUsual, now).length === 0, `Prepare must not count while waiting for ${cause}`)
+    }
+    const qWants = mkQuest("q-wants", {
+      state: "planning",
+      wants: { tier: "leader", model: "a/b", models: [{ model: "c/d" }] },
+      events: [{ at: evAt, what: "step", step: "start" }],
+    })
+    need(slowSteps(qWants, [], noUsual, now).length === 0, "Prepare must not count while quest.wants is set")
+
+    for (const st of ["waits", "runs"] as const) {
+      const proof: Proof = { id: "pr1", what: { run: "bun test" }, state: st }
+      const qProof = mkQuest(`q-pr-${st}`, { state: "judging", proofs: [proof], events: [{ at: evAt, what: "step", step: "join" }] })
+      need(slowSteps(qProof, [], noUsual, now).length === 0, `Prepare must not count while quest proof has state ${st}`)
+
+      const qTaskProof = mkQuest(`q-tpr-${st}`, { state: "working", events: [{ at: evAt, what: "step", step: "join" }] })
+      const tProof = mkTask("tp1", qTaskProof.id, 1, { state: "waiting", proofs: [proof] })
+      need(slowSteps(qTaskProof, [tProof], noUsual, now).length === 0, `Prepare must not count while task proof has state ${st}`)
+    }
+
+    // Finished proofs (ok/bad/none) do NOT suppress prepare.
+    const qDoneProof = mkQuest("q-pr-ok", {
+      state: "judging",
+      proofs: [{ id: "pr2", what: { run: "bun test" }, state: "ok" }],
+      events: [{ at: evAt, what: "step", step: "join" }],
+    })
+    const resPrepOk = slowSteps(qDoneProof, [], noUsual, now)
+    need(resPrepOk.length === 1 && resPrepOk[0]!.kind === "prepare" && resPrepOk[0]!.key === `prepare:${evAt}`, "Prepare must fire when proofs are done")
+
+    // Prepare DOES count for wait with cause 'git' and wait without a cause.
+    const qGit = mkQuest("q-git", {
+      state: "pushing",
+      events: [{ at: evAt, what: "waits", cause: "git", why: "git lock" }],
+    })
+    const resGit = slowSteps(qGit, [], noUsual, now)
+    need(resGit.length === 1 && resGit[0]!.kind === "prepare" && resGit[0]!.since === evAt && resGit[0]!.key === `prepare:${evAt}`, "Prepare must count during git wait")
+
+    const qNoCause = mkQuest("q-nocause", {
+      state: "posted",
+      events: [{ at: evAt, what: "waits", why: "The servers are being measured." }],
+    })
+    const resNoCause = slowSteps(qNoCause, [], noUsual, now)
+    need(resNoCause.length === 1 && resNoCause[0]!.kind === "prepare", "Prepare must count during wait without a cause")
+
+    // Stale quest.behind without an open 'quest' wait does not suppress prepare.
+    const qBehindNoWait = mkQuest("q-behind-nowait", {
+      state: "working",
+      behind: [99],
+      events: [{ at: evAt, what: "step", step: "join" }],
+    })
+    const resBehindNoWait = slowSteps(qBehindNoWait, [], noUsual, now)
+    need(resBehindNoWait.length === 1 && resBehindNoWait[0]!.kind === "prepare", "Prepare must count when quest.behind is set without an open quest wait")
+
+    // Active (non-slow) agent suppresses prepare even if last event was long ago.
+    const qWithAgent = mkQuest("q-agent", {
+      state: "planning",
+      leader: mkRun("thr-ok", now - 5 * MIN),
+      events: [{ at: evAt, what: "step", step: "start" }],
+    })
+    need(slowSteps(qWithAgent, [], noUsual, now).length === 0, "Prepare must not fire while an agent is running")
+
+    // Never-cases: asking, push?, paused, delivered, stopped, stuck, going, and archived workspaces.
+    const neverStates: QuestState[] = ["asking", "push?", "paused", "delivered", "stopped", "stuck", "going"]
+    for (const st of neverStates) {
+      const qNever = mkQuest(`q-never-${st}`, {
+        state: st,
+        leader: mkRun(`l-${st}`, T0),
+        judge: mkRun(`j-${st}`, T0),
+        events: [{ at: T0, what: "step", step: "branch" }],
+      })
+      const tNever = mkTask(`t-never-${st}`, qNever.id, 1, { state: "running", run: mkRun(`r-${st}`, T0) })
+      need(slowSteps(qNever, [tNever], noUsual, now).length === 0, `State ${st} must never produce a slow step`)
+    }
+    const qArch = mkQuest("q-arch", { state: "working", events: [{ at: T0, what: "step", step: "join" }] })
+    const tArch = mkTask("t-arch", "q-arch", 1, { state: "running", run: mkRun("r-arch", T0) })
+    need(slowSteps(qArch, [tArch], noUsual, now, true).length === 0, "Archived workspace (boolean) must never produce a slow step")
+    need(slowSteps(qArch, [tArch], noUsual, now, { archived: T0 }).length === 0, "Archived workspace (project) must never produce a slow step")
+  }
+
+  // 5. endedTwice: every cause, resets by each real result, limit neither counts nor resets, plan validation excluded.
+  {
+    // Every cause & real event shapes:
+    // - leader lost (answer + server), with limit in between (neither counts nor resets)
+    // - task again (only n, answer + inferred server from old event without cause)
+    // - check lost (who: check, n, answer + answer)
+    // - judge lost (who: judge, server + answer)
+    const evs: Happened[] = [
+      { at: T0 + 1 * MIN, what: "lost", who: "leader", cause: "answer", why: "The Leader made no plan: empty" },
+      { at: T0 + 2 * MIN, what: "lost", who: "leader", cause: "limit", why: "The model reached its limit." },
+      { at: T0 + 3 * MIN, what: "lost", who: "leader", cause: "server", why: "Server did not answer." },
+      { at: T0 + 4 * MIN, what: "again", n: 1, cause: "answer", why: "It ended without a result." },
+      { at: T0 + 5 * MIN, what: "lost", who: "task", n: 1, why: "The server did not answer for three minutes." }, // old event: inferCause -> server
+      { at: T0 + 6 * MIN, what: "lost", who: "check", n: 2, cause: "answer", why: "The helper gave no usable answer." },
+      { at: T0 + 7 * MIN, what: "lost", who: "check", n: 2, why: "No usable answer." }, // inferCause -> answer
+      { at: T0 + 8 * MIN, what: "lost", who: "judge", cause: "server", why: "Lost server" },
+      { at: T0 + 9 * MIN, what: "lost", who: "judge", cause: "answer", why: "Angel gave no verdict" },
+    ]
+    const cases = endedTwice(mkQuest("q-e1", { events: evs }), [])
+    need(cases.length === 4, `Expected 4 endedTwice cases, got ${cases.length}: ${JSON.stringify(cases)}`)
+    const byStep = new Map(cases.map(c => [c.n === undefined ? c.step : `${c.step}:${c.n}`, c]))
+
+    const cLeader = byStep.get("leader")!
+    need(
+      cLeader.causes[0] === "answer" && cLeader.causes[1] === "server"
+        && cLeader.at === T0 + 3 * MIN && cLeader.key === `leader:${T0 + 1 * MIN}`
+        && cLeader.reasons[0] === "The Leader made no plan: empty" && cLeader.reasons[1] === "Server did not answer.",
+      `Unexpected leader case: ${JSON.stringify(cLeader)}`,
+    )
+    const cTask = byStep.get("task:1")!
+    need(
+      cTask.n === 1 && cTask.causes[0] === "answer" && cTask.causes[1] === "server"
+        && cTask.at === T0 + 5 * MIN && cTask.key === `task:1:${T0 + 4 * MIN}`,
+      `Unexpected task case: ${JSON.stringify(cTask)}`,
+    )
+    const cCheck = byStep.get("check:2")!
+    need(
+      cCheck.n === 2 && cCheck.causes[0] === "answer" && cCheck.causes[1] === "answer"
+        && cCheck.at === T0 + 7 * MIN && cCheck.key === `check:2:${T0 + 6 * MIN}`,
+      `Unexpected check case: ${JSON.stringify(cCheck)}`,
+    )
+    const cJudge = byStep.get("judge")!
+    need(
+      cJudge.causes[0] === "server" && cJudge.causes[1] === "answer"
+        && cJudge.at === T0 + 9 * MIN && cJudge.key === `judge:${T0 + 8 * MIN}`,
+      `Unexpected judge case: ${JSON.stringify(cJudge)}`,
+    )
+
+    // Resets by each kind of real result: planned, passed, back, done, again(fault), again(merge), resumed, stopped.
+    const resetTests: [string, Happened[]][] = [
+      ["planned resets leader", [
+        { at: T0 + 1, what: "lost", who: "leader", cause: "answer", why: "empty" },
+        { at: T0 + 2, what: "planned" },
+        { at: T0 + 3, what: "lost", who: "leader", cause: "answer", why: "empty" },
+      ]],
+      ["passed resets judge", [
+        { at: T0 + 1, what: "lost", who: "judge", cause: "answer", why: "empty" },
+        { at: T0 + 2, what: "passed" },
+        { at: T0 + 3, what: "lost", who: "judge", cause: "answer", why: "empty" },
+      ]],
+      ["back resets judge", [
+        { at: T0 + 1, what: "lost", who: "judge", cause: "server", why: "down" },
+        { at: T0 + 2, what: "back", cause: "fault", why: "bug" },
+        { at: T0 + 3, what: "lost", who: "judge", cause: "server", why: "down" },
+      ]],
+      ["done resets task and check", [
+        { at: T0 + 1, what: "again", n: 1, cause: "answer", why: "empty" },
+        { at: T0 + 2, what: "lost", who: "check", n: 1, cause: "answer", why: "empty" },
+        { at: T0 + 3, what: "done", n: 1 },
+        { at: T0 + 4, what: "again", n: 1, cause: "answer", why: "empty" },
+        { at: T0 + 5, what: "lost", who: "check", n: 1, cause: "answer", why: "empty" },
+      ]],
+      ["again(fault) resets task", [
+        { at: T0 + 1, what: "again", n: 1, cause: "answer", why: "empty" },
+        { at: T0 + 2, what: "again", n: 1, cause: "fault", why: "tests failed" },
+        { at: T0 + 3, what: "again", n: 1, cause: "answer", why: "empty" },
+      ]],
+      ["again(merge) resets task and judge", [
+        { at: T0 + 1, what: "again", n: 1, cause: "answer", why: "empty" },
+        { at: T0 + 2, what: "again", n: 1, cause: "merge", why: "conflict" },
+        { at: T0 + 3, what: "again", n: 1, cause: "answer", why: "empty" },
+        { at: T0 + 4, what: "lost", who: "judge", cause: "server", why: "down" },
+        { at: T0 + 5, what: "again", who: "judge", cause: "merge", why: "main moved" },
+        { at: T0 + 6, what: "lost", who: "judge", cause: "server", why: "down" },
+      ]],
+      ["resumed resets all", [
+        { at: T0 + 1, what: "lost", who: "leader", cause: "answer", why: "empty" },
+        { at: T0 + 2, what: "resumed" },
+        { at: T0 + 3, what: "lost", who: "leader", cause: "answer", why: "empty" },
+      ]],
+      ["stopped resets all", [
+        { at: T0 + 1, what: "again", n: 1, cause: "answer", why: "empty" },
+        { at: T0 + 2, what: "stopped" },
+        { at: T0 + 3, what: "again", n: 1, cause: "answer", why: "empty" },
+      ]],
+    ]
+    for (const [label, events] of resetTests) {
+      const got = endedTwice(mkQuest("q-reset", { events }), [])
+      need(got.length === 0, `${label}: expected 0 cases, got ${JSON.stringify(got)}`)
+    }
+
+    // Plan validation events do not count (the Leader did answer).
+    const planValidEvents: Happened[] = [
+      { at: T0 + 1, what: "lost", who: "leader", cause: "answer", why: "The plan was too long: 25 tasks" },
+      { at: T0 + 2, what: "lost", who: "leader", cause: "answer", why: "The plan had no usable proof: missing run" },
+      { at: T0 + 3, what: "lost", who: "leader", cause: "answer", why: "The plan needs changes: too long; no proof" },
+      { at: T0 + 4, what: "lost", who: "leader", cause: "answer", why: "The Leader made no plan: empty" },
+    ]
+    need(endedTwice(mkQuest("q-pv", { events: planValidEvents }), []).length === 0, "Plan validation rejections must not count toward endedTwice")
+
+    // 6. held: true for answer on non-check < 10m; false for >= 10m, server, or check.
+    need(held(cJudge, cJudge.at + 5 * MIN), "held must be true for judge ending with answer < 10m ago")
+    need(!held(cJudge, cJudge.at + 10 * MIN), "held must be false at 10m")
+    need(!held(cLeader, cLeader.at + 1 * MIN), "held must be false when second end has cause server")
+    need(!held(cTask, cTask.at + 1 * MIN), "held must be false for task when second end has cause server")
+    need(!held(cCheck, cCheck.at + 1 * MIN), "held must be false for check even when cause is answer")
+    const taskAnswer = { ...cTask, causes: ["server", "answer"] as ["server", "answer"] }
+    need(held(taskAnswer, taskAnswer.at + 9 * MIN), "held must be true for task when second end is answer < 10m")
+  }
+
+  // 7. limitWords & owner sentences (no digits in any owner sentence).
+  {
+    const wHist = limitWords({ limit: 93 * MIN, usual: 31 * MIN, count: 12, fromHistory: true })
+    need(wHist === "usual here: 31 minutes, from 12 runs", `Unexpected history limitWords: ${wHist}`)
+    const wFixed = limitWords({ limit: 90 * MIN, fromHistory: false })
+    need(
+      wFixed === "There is too little history here to say what is usual; the fixed limit of 90 minutes has passed",
+      `Unexpected fixed limitWords: ${wFixed}`,
+    )
+
+    need(ownerSlowLine(true) === "This takes longer than usual, and the God is looking into it.", "Unexpected ownerSlowLine(true)")
+    need(ownerSlowLine(false) === "This takes long, and the God is looking into it.", "Unexpected ownerSlowLine(false)")
+    need(OWNER_ENDED_TWICE === "An agent stopped twice without a result, and the God is looking into it.", "Unexpected OWNER_ENDED_TWICE")
+    for (const sentence of [OWNER_SLOW_USUAL, OWNER_SLOW_FIXED, OWNER_ENDED_TWICE, ownerSlowLine(true), ownerSlowLine(false)]) {
+      need(!/\d/.test(sentence), `Owner sentence must never contain a digit: ${sentence}`)
+    }
+  }
+
+  // 8. quietFor: alive if any < 20m, quiet only when all 3 known and >= 20m, else unknown.
+  {
+    const now = T0 + 60 * MIN
+    need(quietFor({ threadAt: now - 5 * MIN }, now) === "alive", "Young thread alone must be alive")
+    need(quietFor({ threadAt: now - 30 * MIN, commitAt: now - 10 * MIN, fileAt: now - 40 * MIN }, now) === "alive", "Any sign < 20m must be alive")
+    need(quietFor({ threadAt: now - 30 * MIN, commitAt: now - 25 * MIN, fileAt: now - 20 * MIN }, now) === "quiet", "All 3 signs >= 20m must be quiet")
+    need(quietFor({ threadAt: now - 30 * MIN, commitAt: now - 25 * MIN }, now) === "unknown", "Missing fileAt must be unknown, never quiet")
+    need(quietFor({ commitAt: now - 30 * MIN, fileAt: now - 25 * MIN }, now) === "unknown", "Missing threadAt must be unknown, never quiet")
+    need(quietFor({ threadAt: now - 30 * MIN, fileAt: now - 25 * MIN }, now) === "unknown", "Missing commitAt must be unknown, never quiet")
+    need(quietFor({}, now) === "unknown", "All unknown signs must return unknown")
+  }
+
+  // 9. t3.look updatedAt + readLife against a real temporary git worktree and against a missing folder.
+  {
+    save("server", { id: "local", ssh: null, on: true })
+
+    // Install a tiny fake `t3` in T3CODE_HOME so bash -lc picks it up via server-runtime.json.
+    const t3Home = process.env.T3CODE_HOME!
+    mkdirSync(join(t3Home, "userdata"), { recursive: true })
+    mkdirSync(join(t3Home, "runtime", "versions", "test"), { recursive: true })
+    writeFileSync(join(t3Home, "userdata", "server-runtime.json"), JSON.stringify({ serverVersion: "test" }))
+    const fakeT3 = join(t3Home, "runtime", "versions", "test", "t3")
+    const threadUpdated = "2026-12-25T15:30:00.000Z"
+    const recentUpdated = new Date(Date.now() - 5_000).toISOString()
+    writeFileSync(
+      fakeT3,
+      `#!/usr/bin/env bash
+id="$3"
+case "$id" in
+  thr-busy) echo '{"thread":{"status":"running","link":"t3://b","updatedAt":"${threadUpdated}","runCount":2},"messages":[]}' ;;
+  thr-pending) echo '{"thread":{"status":"idle","link":"t3://p","updatedAt":"${threadUpdated}","pendingRequestCount":1,"runCount":1},"messages":[]}' ;;
+  thr-err) echo '{"thread":{"status":"error","link":"t3://e","updatedAt":"${threadUpdated}","runCount":1},"error":"boom","messages":[]}' ;;
+  thr-user) echo '{"thread":{"status":"idle","link":"t3://u","updatedAt":"${recentUpdated}","runCount":1},"messages":[{"role":"user","text":"hi"}]}' ;;
+  thr-done) echo '{"thread":{"status":"completed","link":"t3://d","updatedAt":"${threadUpdated}","runCount":3},"messages":[{"role":"assistant","text":"ok"}]}' ;;
+  *) echo "thread no longer available" >&2; exit 1 ;;
+esac
+`,
+    )
+    chmodSync(fakeT3, 0o755)
+
+    for (const [tid, wantState, wantAt] of [
+      ["thr-busy", "busy", threadUpdated],
+      ["thr-pending", "failed", threadUpdated],
+      ["thr-err", "failed", threadUpdated],
+      ["thr-user", "busy", recentUpdated],
+      ["thr-done", "done", threadUpdated],
+      ["thr-gone", "failed", undefined],
+    ] as const) {
+      const l = await t3.look(mkRun(tid, T0))
+      need(l.state === wantState && l.updatedAt === wantAt, `t3.look(${tid}) expected (${wantState}, ${wantAt}), got ${JSON.stringify(l)}`)
+    }
+
+    // Build a real temporary git clone at $HOME/ichor/projects/proj-life and a linked worktree for branch ichor/q53-wt.
+    const projId = "proj-life"
+    const repoDir = join(home, "ichor", "projects", projId)
+    const wtDir = join(home, "wt-q53")
+    mkdirSync(repoDir, { recursive: true })
+
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Test",
+      GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "Test",
+      GIT_COMMITTER_EMAIL: "test@example.com",
+    }
+    const gitRun = (cwd: string, args: string[], extraEnv: Record<string, string> = {}) => {
+      const r = Bun.spawnSync(["git", ...args], { cwd, env: { ...gitEnv, ...extraEnv }, stdout: "pipe", stderr: "pipe" })
+      need(r.exitCode === 0, `git ${args.join(" ")} failed: ${r.stderr.toString()}`)
+    }
+
+    const commitSec = 1_700_050_000
+    gitRun(repoDir, ["init", "-b", "main"])
+    writeFileSync(join(repoDir, "README.md"), "hello\n")
+    gitRun(repoDir, ["add", "."])
+    gitRun(repoDir, ["commit", "-m", "init"], {
+      GIT_AUTHOR_DATE: `${commitSec - 3600} +0000`,
+      GIT_COMMITTER_DATE: `${commitSec - 3600} +0000`,
+    })
+    gitRun(repoDir, ["worktree", "add", "-b", "ichor/q53-wt", wtDir])
+    writeFileSync(join(wtDir, "src.ts"), "export const x = 1\n")
+    gitRun(wtDir, ["add", "."])
+    gitRun(wtDir, ["commit", "-m", "work"], {
+      GIT_AUTHOR_DATE: `${commitSec} +0000`,
+      GIT_COMMITTER_DATE: `${commitSec} +0000`,
+    })
+
+    // Set known mtimes: older README.md, newer src.ts, and EVEN NEWER files in node_modules/ that must be ignored!
+    const oldTime = new Date(1_700_050_000_000)
+    const workFileTime = new Date(1_700_055_000_000)
+    const ignoredTime = new Date(1_700_060_000_000)
+    utimesSync(join(wtDir, "README.md"), oldTime, oldTime)
+    utimesSync(join(wtDir, "src.ts"), workFileTime, workFileTime)
+    mkdirSync(join(wtDir, "node_modules", "pkg"), { recursive: true })
+    writeFileSync(join(wtDir, "node_modules", "pkg", "index.js"), "ignored\n")
+    utimesSync(join(wtDir, "node_modules", "pkg", "index.js"), ignoredTime, ignoredTime)
+    utimesSync(join(wtDir, ".git"), ignoredTime, ignoredTime)
+
+    const proj = { id: projId } as Project
+    const life = await readLife(mkRun("thr-busy", T0, undefined, { branch: "ichor/q53-wt" }), proj)
+    need(life.state === "busy", `Expected state 'busy', got ${JSON.stringify(life)}`)
+    need(life.threadAt === Date.parse(threadUpdated), `Unexpected threadAt: ${life.threadAt}`)
+    need(life.commitAt === commitSec * 1_000, `Expected commitAt ${commitSec * 1_000}, got ${life.commitAt}`)
+    need(life.file === "src.ts", `Expected newest non-ignored file 'src.ts', got ${JSON.stringify(life)}`)
+    need(life.fileAt !== undefined && Math.abs(life.fileAt - workFileTime.getTime()) <= 1_000, `Unexpected fileAt: ${life.fileAt}`)
+
+    // Missing project folder: never throws, commitAt and fileAt are undefined.
+    const missingLife = await readLife(mkRun("thr-busy", T0, undefined, { branch: "ichor/q53-wt" }), "no-such-project")
+    need(
+      missingLife.state === "busy" && missingLife.threadAt === Date.parse(threadUpdated)
+        && missingLife.commitAt === undefined && missingLife.fileAt === undefined && missingLife.file === undefined,
+      `Missing folder should return undefined commit/file signs without throwing, got ${JSON.stringify(missingLife)}`,
+    )
+    need(quietFor(missingLife, Date.parse(threadUpdated) + 30 * MIN) === "unknown", "Missing folder with old thread must be unknown, never quiet")
+
+    // Missing server: never throws.
+    const noServerLife = await readLife(mkRun("thr-busy", T0, undefined, { server: "ghost", branch: "ichor/q53-wt" }), proj)
+    need(noServerLife.state === "unknown" && noServerLife.commitAt === undefined && noServerLife.fileAt === undefined, "Missing server must return unknown without throwing")
+  }
+
+  console.log("All slowness, silent-end, and signs-of-life checks passed.")
+process.exit(0)
