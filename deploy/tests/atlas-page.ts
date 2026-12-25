@@ -169,8 +169,10 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
     project,
     now: NOW,
   }))
-  const idxYou = boardHtml.indexOf('data-group="you"')
-  const idxRun = boardHtml.indexOf('data-group="run"')
+  // The group headings; the filter tabs above carry the same data-group.
+  const heading = (group: string) => boardHtml.indexOf(`group-head" data-group="${group}"`)
+  const idxYou = heading("you")
+  const idxRun = heading("run")
   need(idxYou >= 0 && idxRun > idxYou, "Board must have Needs you and Running groups in made-up data.")
   const boardNeedsSection = boardHtml.slice(idxYou, idxRun)
   const boardNeedsIds = [...boardNeedsSection.matchAll(/data-quest="([^"]+)"/g)].map(m => m[1]!)

@@ -1878,7 +1878,7 @@ export function OpenNotesSection({
             || (me?.role === "guest" && !!m.room && !!proj?.halls?.[m.room] && !proj.halls[m.room]!.ended)
           const state = reading ? "reading" : m.state === "failed" ? "failed" : "waiting"
           const label = reading ? "The God is reading" : m.state === "failed" ? "Not answered" : "Waits"
-          const to = m.room ? `r/${m.room}` : `w/${m.project}`
+          const to = m.room ? `r/${m.room}` : `w/${m.project}/chat/${m.id}`
           return (
             <li key={m.id}>
               <a className="gb-note open-note" href={`#${to}`} data-state={state}>
