@@ -16,7 +16,9 @@ import { decideLine, type LineQuest } from "./line.ts"
 import { bringFiles } from "./files.ts"
 import { allow, clearLimits, LIMIT, limitHit, noServer, pick, spent, type Wait } from "./models.ts"
 import { angelRoom, pictures, taskRoom } from "./proof.ts"
+import { doubleOf, SURE, touched } from "./near.ts"
 import * as prompts from "./prompts.ts"
+import { apart, joinInto } from "./same.ts"
 import { proofLine } from "./proven.ts"
 import { changesHome, collectQuestProofs, formatProofs, hasRequiredTaskProof, mergeProve, mergeQuestProofs, splitProve, planProofProblems, proofText, prove, readProve } from "./proving.ts"
 import { hide } from "./secret.ts"
@@ -694,7 +696,7 @@ function late(q: Quest, had: number, r: Run, keep: (r: Run) => void) {
  * What a person adds to a quest. It reaches the agents at once, stays with the quest, and the judge checks it.
  * A quest that is over gets a follow-up. Gives back the quest that now holds the words.
  */
-export function add(quest: Quest, text: string, media?: string[]): Quest {
+export function add(quest: Quest, text: string, media?: string[], x: { by?: string; change?: string } = {}): Quest {
   const q = fresh(quest), p = q && get("project", q.project)
   if (!q || !p) return quest
   if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
@@ -707,7 +709,7 @@ export function add(quest: Quest, text: string, media?: string[]): Quest {
   const words = q.words?.includes(text) ? q.words : [...(q.words ?? []), text].slice(-30)
   const allMedia = media?.length ? [...new Set([...(q.media ?? []), ...media])] : q.media
   const last = q.events?.at(-1)
-  const events = last?.what === "added" && last.why === clean(text, 300) ? q.events : happened(q, { what: "added", why: text })
+  const events = last?.what === "added" && last.why === clean(text, 300) ? q.events : happened(q, { what: "added", why: text, ...(x.by && { who: x.by }) })
   const base: Kept = { ...q, words, media: allMedia, events, help: undefined }
   const at = q.state === "paused" ? q.before ?? "working" : q.state
   const to = (state: QuestState) => q.state === "paused" ? { before: state } : { state }
@@ -741,7 +743,7 @@ export function add(quest: Quest, text: string, media?: string[]): Quest {
       return writeQuest(base, { ...to("working"), judge: undefined, short: undefined, why: undefined })
     }
     const next = save("quest", base) as Kept
-    for (const t of running) intoThread(next, t.run!, text, keepTask(t.id))
+    for (const t of touched(running, `${text}\n${x.change ?? ""}`)) intoThread(next, t.run!, text, keepTask(t.id))
     return next
   }
   return save("quest", base)
@@ -962,7 +964,11 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
   }
   else if (what === "again" && (q.state === "stuck" || q.state === "stopped")) {
     clearQuestHelp(q.id)
-    reopenQuest(p, q, { clearHelp: true })
+    if (q.joined !== undefined) apart(q)
+    reopenQuest(p, fresh(q) as Kept, { clearHelp: true })
+  } else if (what === "join") {
+    const into = all("quest").find(o => o.project === p.id && o.n === Number(text))
+    if (into) joinInto(q, into, o => act(o, "stop"))
   } else if (what === "later" && (q.state === "going" || q.state === "delivered") && q.laterQuest === undefined) {
     const openLater = (q.findings ?? []).filter(f => f.weight === "later" && f.open)
     if (!openLater.length) return
@@ -981,7 +987,10 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     const i = /^\d$/.test(text) ? Number(text) : -1
     const s = q.report.suggests[i]
     if (!s || s.quest !== undefined) return
-    const made = post(p, { title: s.title, goal: `${s.goal}\n\nSuggested by quest ${q.n} ("${q.title}").`, words: [s.goal], room: q.room, by: q.by, hero: q.hero })
+    // What an open quest surely wants already goes into it. Nobody is asked here, so a doubt makes a quest of its own.
+    const open = all("quest").filter(o => o.project === p.id && o.room === q.room && o.id !== q.id && ["posted", "planning", "asking", "working"].includes(o.state))
+    const near = doubleOf(s, open, SURE)?.q
+    const made = near ? add(near, `${s.title}: ${s.goal}`) : post(p, { title: s.title, goal: `${s.goal}\n\nSuggested by quest ${q.n} ("${q.title}").`, words: [s.goal], room: q.room, by: q.by, hero: q.hero })
     set({ report: { ...q.report, suggests: q.report.suggests.map((o, n) => n === i ? { ...o, quest: made.n } : o) } })
   } else if (what === "anyway" && !q.anyway && q.state !== "delivered" && q.state !== "stopped") {
     set({ anyway: true }, ...closeWait(q))
@@ -3061,6 +3070,10 @@ function deliver(p: Project, q: Quest): Kept | undefined {
   about(done, "done", deliveryMessage(done, tasks, { live: p.live, guest: !!done.room }), done.commit ?? "", times(done, "delivered"), pic ? [pic] : undefined)
   // Another God asked for it: its chat hears it too, without the picture.
   const asker = done.by ? get("project", done.by) : undefined
+  for (const id of done.also ?? []) {
+    const other = id !== done.by && id !== done.project ? get("project", id) : undefined
+    if (other) tellChat(`told-${done.id}-${id}`, other.id, deliveryMessage(done, tasks, { from: p.name, live: p.live, guest: !!done.room }))
+  }
   if (asker) tellChat(`told-${done.id}`, asker.id, deliveryMessage(done, tasks, { from: p.name, live: p.live, guest: !!done.room }))
   return done
 }

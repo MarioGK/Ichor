@@ -276,17 +276,13 @@ try {
 
   // --- 2. Without a GitHub key: quiet line + fold, NO field for the key ---
   await waitFor(`document.querySelector(".add-nokey")`, "no-key guidance")
-  const noKeyInfo = await evalPage<{ text: string; foldText: string; inputs: number }>(`(() => {
-    const fold = document.querySelector(".add-key-fold");
-    fold.open = true;
-    return {
-      text: document.querySelector(".add-nokey")?.textContent || "",
-      foldText: fold.textContent || "",
-      inputs: document.querySelectorAll(".add-nokey input").length,
-    };
-  })()`)
+  const noKeyInfo = await evalPage<{ text: string; high: number; inputs: number }>(`(() => ({
+    text: document.querySelector(".add-nokey")?.textContent || "",
+    high: document.querySelector(".add-nokey button")?.getBoundingClientRect().height || 0,
+    inputs: document.querySelectorAll(".add-nokey input").length,
+  }))()`)
   need(noKeyInfo.inputs === 0, "Dialog must never offer an input field for the GitHub key")
-  need(noKeyInfo.foldText.includes("github") && noKeyInfo.foldText.includes("GITHUB_TOKEN"), `No-key fold missing instructions: ${noKeyInfo.foldText}`)
+  need(noKeyInfo.text.includes("Open GitHub settings") && noKeyInfo.high >= 44, `The way to the Ichor app is missing: ${JSON.stringify(noKeyInfo)}`)
 
   // --- 3. Closing by Escape, Back, and outside backdrop tap keeps typed text and hash; Ctrl+K ignored while open ---
   await setInput(".add-input", "owner/lantern-web")

@@ -93,6 +93,9 @@ export type AbilityKey = "steer" | "leader" | "tell" | "routines" | "remember" |
 
 /** Short marks of what a God thread has already been told, so later turns send only what changed. */
 export type RunTold = {
+  /** Marks of the fixed prompt and of the ability lines that stand in this thread. When they change, the new ones are sent once. */
+  rules?: string
+  lines?: string
   abilities: AbilityKey[]
   quests: Record<string, string>
   memory: Record<string, string>
@@ -122,6 +125,10 @@ export type FollowUp =
   | { kind: "read-refused"; why: string; usedUp: boolean }
   | { kind: "save-refused"; forbidden: boolean; secret: boolean; fixable: boolean }
   | { kind: "answer-only" }
+  | { kind: "near"; what: string[] }
+
+/** A quest that Ichor held back once, because it looks like one that is open. */
+export type Held = { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; near: number }
 
 export type PendingFollow = {
   follow: FollowUp
@@ -170,6 +177,10 @@ export type RunTurn = {
   pending?: PendingFollow
   /** Active follow-up being answered (or to resume after a failed turn), so retries keep read targets and mode. */
   follow?: FollowUp
+  /** Quests held back until the God said what is different. They are posted when it never does. */
+  held?: Held[]
+  /** The God was asked once about near quests. After that its word counts. */
+  asked?: boolean
   /** Consecutive failed tries of this multi-step turn (counts toward MISSES even when all notes already closed as quest/steer). */
   missed?: number
 }
@@ -208,6 +219,9 @@ export type SavedFile = {
   error?: string
 }
 
+/** same: a quest does or did this already. */
+export type BecameKind = "quest" | "steer" | "same" | "answer" | "dropped"
+
 export type Message = {
   id: string
   /** The workspace whose God is meant. */
@@ -225,7 +239,7 @@ export type Message = {
   /** A person's message is an open note on the God's board until it says what became of it. */
   note?: "open" | "done"
   /** What became of the note. */
-  became?: { kind: "quest" | "steer" | "answer" | "dropped"; quest?: string; why?: string }
+  became?: { kind: BecameKind; quest?: string; why?: string; /** One message can hold several wishes, and each went its own way. */ also?: { kind: BecameKind; quest: string }[] }
   /** How often the God left it unhandled. */
   missed?: number
   state?: "failed"
@@ -390,6 +404,14 @@ export type Quest = {
   campaign?: { id: string; name: string; order: number }
   title: string
   goal: string
+  /** The goal as it was before it got better. Then `goal` says first what is different now. */
+  wish?: string
+  /** What was added to improve it: what is different, the exact words, and who said them. `from`: the quest that was joined into it. */
+  better?: { at: number; text: string; words: string; by?: string; from?: string }[]
+  /** Others who asked for the same. */
+  also?: string[]
+  /** Number of the quest that does this now. */
+  joined?: number
   /** The exact words of the person, and what was added later. */
   words?: string[]
   media?: string[]
