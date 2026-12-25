@@ -38,7 +38,8 @@ const docs: Record<string, any[]> = {
   tavern: [{ id: "vh", project: "harbor", from: "lh", kind: "leader", text: "Pier talk about quarry", at: 1 }, { id: "vq", project: "quarry", from: "lq", kind: "leader", text: "granite talk", at: 1 }],
   habit: [{ id: "bh", project: "harbor", text: "Sweep the pier", by: "owner", on: false, tz: "UTC", when: { days: [1], at: "10:00" }, at: 1 }, { id: "bq", project: "quarry", text: "granite", by: "owner", on: false, tz: "UTC", when: { days: [1], at: "10:00" }, at: 1 }],
   routine: [{ id: "rh", project: "harbor", kind: "tidy", state: "done", at: 1, run: run("r", "delta", { ended: 3 }), undo: [{ kind: "project", doc: { url: "granite" } }] }, { id: "rq", project: "quarry", kind: "tidy", state: "done", at: 1, why: "granite" }],
-  message: [{ id: "mq", project: "quarry", from: "you", by: "owner", text: "granite", at: 1 }],
+  message: [{ id: "mq", project: "quarry", from: "you", by: "owner", text: "granite", at: 1 }, { id: "mr", project: "harbor", room: "pier", from: "you", by: "owner", text: "Like Quarry, on deploy@10.9.8.7", at: 1 }],
+  room: [{ id: "pier", name: "Pier", owner: "owner", members: ["owner", "mem"], gods: ["harbor"], at: 1 }],
   media: [{ id: "mh", name: "pier.txt", type: "text/plain", size: 90, by: "ichor", at: 1, project: "harbor" }, { id: "mq1", name: "granite.txt", type: "text/plain", size: 4, by: "ichor", at: 1, project: "quarry" }],
   server: [{ id: "delta", ssh: "deploy@10.9.8.7", on: true, load: { at: 1, online: false, cores: 8, load1: 1, freeGb: 8, totalGb: 16, error: "ssh: deploy@10.9.8.7 refused" } },
     { id: "rented-1", ssh: null, on: true, rented: { instance: "box-instance-77", state: "asleep", made: 1, why: "Quarry needed it", project: "harbor" } },
@@ -87,7 +88,7 @@ try {
   // 1. What they are sent.
   quiet("The start", hello)
   const ids = (k: string) => (hello.docs[k] as { id: string }[]).map(d => d.id).sort().join()
-  for (const [k, want] of Object.entries({ project: "harbor", quest: "h1,h2,h3,h4", task: "th", leader: "lh", tavern: "vh", habit: "bh", routine: "rh", media: "mh", settings: "", message: "", user: "mem,owner", server: "delta,rented-1" }))
+  for (const [k, want] of Object.entries({ project: "harbor", quest: "h1,h2,h3,h4", task: "th", leader: "lh", tavern: "vh", habit: "bh", routine: "rh", media: "mh", settings: "", message: "mr", user: "mem,owner", server: "delta,rented-1" }))
     need(ids(k) === want, `A member gets ${k}: ${ids(k)} instead of ${want}`)
   need(hello.me.role === "member" && hello.home === undefined, "A member is not called a member, or is told of the God's folder")
   const h1 = hello.docs.quest.find((q: any) => q.id === "h1")

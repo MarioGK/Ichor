@@ -4,7 +4,7 @@
 import * as access from "./access.ts"
 import { db, sha, signedInAs, token, type Me } from "./auth.ts"
 import { wish } from "./god.ts"
-import { member, roleOf, seen, type Seen } from "./member.ts"
+import { heard, member, roleOf, seen, type Seen } from "./member.ts"
 import { snippet } from "./reply.ts"
 import { hide } from "./secret.ts"
 import { isStateLine } from "./status.ts"
@@ -60,7 +60,7 @@ export function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | u
       const m = doc as Docs["message"]
       if (m.wake) return
       const { id, project, room, from, by, text, media, at, note, became, quest, state, asks, re } = m
-      return inRoom(room) ? { id, project, room, from, by, text, media, at, note, became, quest, state, asks, ...(re && { re }) } as Message : undefined
+      return inRoom(room) ? heard(s.seen, { id, project, room, from, by, text, media, at, note, became, quest, state, asks, ...(re && { re }) } as Message) : undefined
     }
     case "user": {
       const { id, name, email, role, at, seen, feast, looked } = doc as Docs["user"]

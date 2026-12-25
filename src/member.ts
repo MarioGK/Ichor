@@ -135,6 +135,8 @@ export function seen(me: Me): Seen {
     me, gods, people: new Set([...own.flatMap(p => p.members ?? []), ...owners]),
   }
 }
+/** What others and the God said, as a member may read it. One's own words stay as they are. */
+export const heard = <T extends { by?: string }>(s: Seen, m: T): T => !s.gods.size || m.by === s.me.id ? m : unname(s, deep(m))
 /** What is inside a file of a God, as a member may read it: the outputs of proofs name machines, paths and other Gods too. */
 export const inside = <T>(me: Me, v: T): T => unname(seen(me), deep(v))
 /** What somebody is for the page. */
