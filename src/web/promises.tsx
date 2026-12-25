@@ -29,7 +29,7 @@ const shotBy = (s: Shot) => s.by === "judge" ? "Judge" : s.n !== undefined ? `Ta
 const shotUrl = (id: string) => `/media/${encodeURIComponent(id)}`
 
 /** Pictures taken as proof by the Judge or builders, with a modal viewer. */
-export function Shots({ shots }: { shots?: Shot[] }) {
+export function Shots({ shots, heading = true }: { shots?: Shot[]; heading?: boolean }) {
   const [active, setActive] = useState<Shot>()
   const [gone, setGone] = useState<Record<string, true>>({})
   const dialog = useRef<HTMLDialogElement>(null)
@@ -61,7 +61,7 @@ export function Shots({ shots }: { shots?: Shot[] }) {
   const markGone = (id: string) => setGone(g => g[id] ? g : { ...g, [id]: true })
 
   return <div className="shots-wrap">
-    <h4>Pictures</h4>
+    {heading && <h4>Pictures</h4>}
     <div className="shots">
       {shots.map((s, i) => {
         const who = shotBy(s)

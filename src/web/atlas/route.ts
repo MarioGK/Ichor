@@ -2,7 +2,7 @@
 import type { Project, Room } from "../../types.ts"
 import type { Route } from "../ui.tsx"
 
-export type AppPage = "servers" | "settings" | "setup" | "history" | "chat"
+export type AppPage = "servers" | "folder" | "settings" | "setup" | "history" | "chat"
 export type AppView = "menu" | "page" | "quest" | "board" | "atlas" | "chat"
 
 export type ResolvedView = {
@@ -36,6 +36,7 @@ export function resolveView({
 }): ResolvedView {
   const id = room?.id ?? project?.id
   const page: AppPage = route.at === "servers" && !guest ? "servers"
+    : route.at === "folder" && !guest ? "folder"
     : route.at === "settings" ? "settings"
     : route.view === "setup" && id ? "setup"
     : route.at === "w" && route.view === "history" && !guest && project ? "history"
@@ -96,6 +97,7 @@ export function resolveView({
 /** Target hash when pressing Escape outside text inputs. */
 export function escapeTarget(route: Route, questOpen: boolean, backTo: string): string | undefined {
   if (questOpen) return backTo
+  if (route.at === "folder") return route.id ? "folder" : ""
   if (route.at === "w" || route.at === "r") {
     const homeView = route.at === "w" ? "atlas" : "chat"
     if (route.view && route.view !== homeView) return `${route.at}/${route.id}`
