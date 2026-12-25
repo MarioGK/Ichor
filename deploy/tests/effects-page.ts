@@ -119,7 +119,11 @@ try {
       need(drawn === m.name, `${m.name} plays ${drawn}.`)
       if (shots && ["delivered", "healed"].includes(m.name)) { await Bun.sleep(700); await page.shot(`${shots}/plays-${m.name}.png`) }
     }
-    for (let i = 0; i < MOVE_FEELS.length; i++) { await press1(page, 1, MOVE_FEELS[i]!, i); await Bun.sleep(80) }
+    for (let i = 0; i < MOVE_FEELS.length; i++) {
+      const seen = await page.eval<boolean>(`(() => { const b = document.querySelectorAll(".fx-lists section")[1].querySelectorAll(".fx-row")[${i}]; b.scrollIntoView({ block: "center" }); b.click(); return !!document.querySelector(".tap-answer") || [b, ...b.querySelectorAll("b")].some(e => e.getAnimations().length > 0) })()`)
+      need(seen, `${MOVE_FEELS[i]} is not to be seen.`)
+      await Bun.sleep(120)
+    }
     for (let i = 0; i < MOTION_FACTS.length; i++) {
       const f = MOTION_FACTS[i]!
       if (f.look === "count") {
