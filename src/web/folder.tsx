@@ -1303,6 +1303,37 @@ export function FolderPage({ path }: { path: string }) {
     order("home.refresh", { ask: nextAsk() })
   }
 
+  // Handle Escape cleanly inside sub-modes (history, edit, create) so global Escape never discards unsaved work or skips past the file.
+  useEffect(() => {
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return
+      const inField = !!(e.target as Element | null)?.closest?.("input, textarea, select")
+      if (path && mode === "history") {
+        if (inField) return
+        e.preventDefault()
+        e.stopPropagation()
+        setMode("read")
+      } else if (path && mode === "edit") {
+        if (inField) return
+        e.preventDefault()
+        e.stopPropagation()
+        if (!saving && draftText === editBaseText) cancelEdit()
+      } else if (!path && creating) {
+        if (inField) return
+        e.preventDefault()
+        e.stopPropagation()
+        const dirty = creating === "skill" ? !!(skillName.trim() || skillDesc.trim() || skillBody.trim()) : !!wsText.trim()
+        if (!saving && !dirty) {
+          createAskRef.current = 0
+          setCreating(undefined)
+          setCreateError("")
+        }
+      }
+    }
+    addEventListener("keydown", onEsc, true)
+    return () => removeEventListener("keydown", onEsc, true)
+  }, [path, mode, creating, saving, draftText, editBaseText, skillName, skillDesc, skillBody, wsText])
+
   // Workspaces that don't yet have workspace instructions.
   const existingWsSlugs = useMemo(
     () => new Set(files.map(f => WS_INST_PATH.exec(f.path)?.[1]).filter(Boolean)),

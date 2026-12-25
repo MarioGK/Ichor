@@ -730,6 +730,13 @@
   }
 }
 
+@media (max-width: 759px), (pointer: coarse) {
+  .folder-fold > summary,
+  .folder-seg-tabs button {
+    min-height: 44px;
+  }
+}
+
 @media (forced-colors: active) {
   .folder-banner-offline,
   .folder-banner-alert,

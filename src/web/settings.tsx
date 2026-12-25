@@ -9,8 +9,8 @@ import { Notifications } from "./notify.tsx"
 import { Field, go, Icon, Known, Person, short, Sigil, size, span, Sure, Tile, WorkspaceLogo, workspaceSigil } from "./ui.tsx"
 
 const tiers: [Tier, string, string][] = [["god", "God", "Listens and posts quests"], ["leader", "Leader", "Plans and leads"], ["party", "Party", "Builds and tests"], ["judge", "Judge", "Tries to break it"], ["helper", "Helpers", "Small jobs on the side"]]
-const Top = ({ title, back, label, icon }: { title: string; back: string; label: string; icon?: ReactNode }) =>
-  <header className="bar-top"><button className="icon-button back always" aria-label={label} title={label} onClick={() => go(back)}><Icon name="back" /></button>{icon}<h1>{title}</h1></header>
+const Top = ({ title, back, label, icon, always = true }: { title: string; back: string; label: string; icon?: ReactNode; always?: boolean }) =>
+  <header className="bar-top"><button className={always ? "icon-button back always" : "icon-button back"} aria-label={label} title={label} onClick={() => go(back)}><Icon name="back" /></button>{icon}<h1>{title}</h1></header>
 
 export function Workspace({ p }: { p: Project }) {
   const live = useLive()
@@ -31,9 +31,9 @@ export function Workspace({ p }: { p: Project }) {
         <label>Name<Field value={p.name} save={name => name && set({ name })} maxLength={60} /></label>
         <label>Address of the repository<Field value={p.url} save={url => url && set({ url })} /></label>
         <label>Main branch<Field value={p.branch} save={branch => branch && set({ branch })} /></label>
-        <label>When a quest passes<select value={p.push} onChange={e => set({ push: e.target.value as Project["push"] })}><option value="alone">Push to {p.branch} by itself</option><option value="ask">Ask me first</option></select></label>
-        <label>Address that says which commit runs<Field value={p.live ?? ""} save={live => set({ live })} maxLength={500} placeholder="https://app.example.com/health" /></label>
-        <p className="dim">For a project that deploys itself; a quest is then delivered only when its commit runs.</p>
+        <label>When a quest passes<select value={p.push} onChange={e => set({ push: e.target.value as Project["push"] })}><option value="alone">Add to {p.branch} by itself</option><option value="ask">Ask me first</option></select></label>
+        <label>Live site health address<Field value={p.live ?? ""} save={live => set({ live })} maxLength={500} placeholder="https://app.example.com/health" /></label>
+        <p className="dim">For a project that deploys itself; a quest finishes only when the live site runs the new version.</p>
       </section>
       <LogoSection p={p} />
       <section><h2>Servers</h2>
@@ -296,21 +296,33 @@ const STRENGTH_CHOICES: readonly [Strength, string][] = [
   ["wild", "Wild"],
 ]
 
-export function Device() {
+export function Device({ section }: { section?: string }) {
   const live = useLive()
   const p = useSyncExternalStore(subscribePrefs, prefs)
   const plateRef = useRef<HTMLDivElement>(null)
+  const addSectionRef = useRef<HTMLElement>(null)
+  const addUrlRef = useRef<HTMLInputElement>(null)
   const owner = live.me?.role !== "guest"
   const settings = live.settings.find(s => s.id === "main")
   const archivedProjects = owner ? live.project.filter(x => x.archived).sort((a, b) => a.name.localeCompare(b.name)) : []
   const archivedRooms = owner ? live.room.filter(r => r.archived).sort((a, b) => a.name.localeCompare(b.name)) : []
+
+  useEffect(() => {
+    if (section !== "add" || !owner) return
+    const raf = requestAnimationFrame(() => {
+      addSectionRef.current?.scrollIntoView({ block: "start" })
+      addUrlRef.current?.focus()
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [section, owner])
+
   const add = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const form = e.currentTarget, data = new FormData(form)
     if (order("project", { url: String(data.get("url")).trim(), name: String(data.get("name")).trim() || undefined, branch: String(data.get("branch")).trim() || undefined })) form.reset()
   }
   return <>
-    <Top title="Settings" back="menu" label="Back to the menu" />
+    <Top title="Settings" back="menu" label="Back to the menu" always={false} />
     <div className="page"><div className="column form">
       <Notifications />
       <section><h2>Effects and sound</h2>
@@ -409,9 +421,9 @@ export function Device() {
         {live.home?.state === "offline" && <p className="dim">Saved here. It goes to GitHub as soon as it answers.{live.home.pending > 0 ? ` (${live.home.pending} waiting)` : ""}</p>}
         {settings?.home && <div className="orders"><a className="button quiet" href="#folder">Open God's folder</a></div>}
       </section>}
-      {owner && <section><h2>Add a workspace</h2>
+      {owner && <section ref={addSectionRef} id="add-workspace"><h2>Add a workspace</h2>
         <form className="stack" onSubmit={add}>
-          <label>Address of the repository<input name="url" required placeholder="https://github.com/you/app" autoCapitalize="none" spellCheck={false} /></label>
+          <label>Address of the repository<input ref={addUrlRef} name="url" required placeholder="https://github.com/you/app" autoCapitalize="none" spellCheck={false} /></label>
           <div className="two"><label>Name<input name="name" placeholder="From the address" maxLength={60} /></label><label>Main branch<input name="branch" placeholder="main" autoCapitalize="none" spellCheck={false} /></label></div>
           <div className="orders"><button className="go">Add the workspace</button></div>
         </form>

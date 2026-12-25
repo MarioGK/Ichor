@@ -172,15 +172,13 @@ export const QuestsView = memo(function QuestsView({
     if (chosenInDone) setDoneOpen(true)
   }, [chosenInDone, chosen])
 
-  const historyTool = !guest && !room && project && onHistory ? (
-    <div className="board-tools">
-      <button type="button" className="quiet board-history" onClick={onHistory}>History</button>
-    </div>
+  const historyBtn = !guest && !room && project && onHistory ? (
+    <button type="button" className="quiet board-history" onClick={onHistory}>History</button>
   ) : null
 
   if (!quests.length && !notes.length) {
     return <>
-      {historyTool}
+      {historyBtn && <div className="board-tools">{historyBtn}</div>}
       <div className="nothing">
         <img src={mark} alt="" width={56} height={56} />
         <h3>The board is empty</h3>
@@ -218,28 +216,38 @@ export const QuestsView = memo(function QuestsView({
     />
   }
 
+  // Pair History inline with the first heading so the board starts right away without an empty top strip.
+  let placedHistory = !historyBtn
+  const withHistory = (key: string, heading: ReactNode) => {
+    if (placedHistory) return heading
+    placedHistory = true
+    return <div key={`row:${key}`} className="board-head-row">{heading}{historyBtn}</div>
+  }
+
   const nodes: ReactNode[] = []
   if (grouped.you.length) {
-    nodes.push(
+    nodes.push(withHistory("you",
       <h2 key="head:you" className="group-head" data-group="you" data-needs={!guest || undefined}>
         {youTitle}<span>{grouped.you.length}</span>
       </h2>,
-    )
+    ))
     for (const q of grouped.you) nodes.push(cardNode(q))
   }
   if (notes.length > 0) {
-    nodes.push(<OpenNotes key="open-notes" notes={notes} inRoom={inRoom} />)
+    const notesEl = <OpenNotes key="open-notes" notes={notes} inRoom={inRoom} tool={!placedHistory ? historyBtn : undefined} />
+    placedHistory = true
+    nodes.push(notesEl)
   }
   if (grouped.run.length) {
-    nodes.push(<h2 key="head:run" className="group-head" data-group="run">Running<span>{grouped.run.length}</span></h2>)
+    nodes.push(withHistory("run", <h2 key="head:run" className="group-head" data-group="run">Running<span>{grouped.run.length}</span></h2>))
     for (const q of grouped.run) nodes.push(cardNode(q))
   }
   if (grouped.wait.length) {
-    nodes.push(<h2 key="head:wait" className="group-head" data-group="wait">Waiting<span>{grouped.wait.length}</span></h2>)
+    nodes.push(withHistory("wait", <h2 key="head:wait" className="group-head" data-group="wait">Waiting<span>{grouped.wait.length}</span></h2>))
     for (const q of grouped.wait) nodes.push(cardNode(q))
   }
   if (grouped.done.length) {
-    nodes.push(
+    nodes.push(withHistory("done",
       <button
         key="head:done"
         type="button"
@@ -252,7 +260,7 @@ export const QuestsView = memo(function QuestsView({
         <span>Done</span>
         <span className="done-count">{grouped.done.length}</span>
       </button>,
-    )
+    ))
     for (const q of visibleDone) nodes.push(cardNode(q))
     if (hiddenDone > 0) {
       nodes.push(
@@ -264,7 +272,7 @@ export const QuestsView = memo(function QuestsView({
   }
 
   return <div className="board-quests">
-    {historyTool}
+    {!placedHistory && historyBtn && <div className="board-tools">{historyBtn}</div>}
     {nodes}
   </div>
 })
@@ -300,10 +308,11 @@ const Quests = memo(function Quests({ quests, notes, inRoom, chosen, guest, room
   />
 })
 
-function OpenNotes({ notes, inRoom }: { notes: Message[]; inRoom: boolean }) {
+function OpenNotes({ notes, inRoom, tool }: { notes: Message[]; inRoom: boolean; tool?: ReactNode }) {
   const live = useLive(), now = useNow()
+  const head = <h2 className="group-head">Open notes<span>{notes.length}</span></h2>
   return <section className="open-notes-section" aria-label="Open notes">
-    <h2 className="group-head">Open notes<span>{notes.length}</span></h2>
+    {tool ? <div className="board-head-row">{head}{tool}</div> : head}
     <ul className="open-notes">{notes.map(m => {
       const proj = live.project.find(p => p.id === m.project)
       const fromProject = live.project.find(p => p.id === m.by)

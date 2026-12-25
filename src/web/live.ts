@@ -298,6 +298,8 @@ export function notice(text: string) {
   clearTimeout(clearNote)
   if (text) clearNote = setTimeout(() => set({ note: "" }), 8000)
 }
+export function clearWrong() { clearTimeout(clear); set({ wrong: "" }) }
+export function clearNotice() { clearTimeout(clearNote); set({ note: "" }) }
 
 holds.add(hasVolatile)
 attach(payload => {

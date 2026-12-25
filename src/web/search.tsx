@@ -112,6 +112,7 @@ export function SearchPanel({ project, room }: { project?: Project; room?: Room 
   const live = useLive()
   const guest = live.me?.role === "guest"
   const [query, setQuery] = useState("")
+  const [searchAll, setSearchAll] = useState(false)
   const [hits, setHits] = useState<Hit[]>([])
   const [searching, setSearching] = useState(false)
   const [active, setActive] = useState(0)
@@ -146,9 +147,10 @@ export function SearchPanel({ project, room }: { project?: Project; room?: Room 
     return () => removeEventListener("keydown", onKey, true)
   }, [])
 
-  // Focus input when opened.
+  // Focus input when opened and reset scope to current space.
   useEffect(() => {
     if (!open) return
+    setSearchAll(false)
     const raf = requestAnimationFrame(() => {
       inputRef.current?.focus()
       inputRef.current?.select()
@@ -175,8 +177,9 @@ export function SearchPanel({ project, room }: { project?: Project; room?: Room 
     setActive(0)
   }), [])
 
-  const scopeRoom = !guest ? room?.id : undefined
-  const scopeProject = !guest && !room ? project?.id : undefined
+  const canWiden = !guest && !!(room || project) && (live.project.filter(p => !p.archived).length + live.room.filter(r => !r.archived).length) > 1
+  const scopeRoom = !guest && !searchAll ? room?.id : undefined
+  const scopeProject = !guest && !searchAll && !room ? project?.id : undefined
 
   // Send debounced search (~120 ms) whenever query, scope, or connection changes while open.
   useEffect(() => {
@@ -279,9 +282,10 @@ export function SearchPanel({ project, room }: { project?: Project; room?: Room 
 
   const trimmed = query.trim()
   const disconnected = live.state !== "open"
+  const currentScopeName = room ? room.name : project?.name ?? ""
   const placeholder = guest
     ? (live.room.length === 1 ? `Search ${live.room[0]!.name}` : "Search your rooms")
-    : room ? `Search ${room.name}` : project ? `Search ${project.name}` : "Search workspaces"
+    : searchAll ? "Search all workspaces" : room ? `Search ${room.name}` : project ? `Search ${project.name}` : "Search workspaces"
 
   const placeLabel = (h: Hit) => h.room ? (roomNames.get(h.room) ?? "Room") : (projectNames.get(h.project) ?? "")
 
@@ -340,6 +344,11 @@ export function SearchPanel({ project, room }: { project?: Project; room?: Room 
         {query && <button type="button" className="icon-button search-clear" aria-label="Clear search" onClick={() => { setQuery(""); inputRef.current?.focus() }}><Icon name="close" size={15} /></button>}
         <button type="button" className="quiet search-close" onClick={() => closeSearch(true)}>Close</button>
       </div>
+
+      {canWiden && <div className="search-scope" role="group" aria-label="Search scope">
+        <button type="button" aria-pressed={!searchAll} onClick={() => { setSearchAll(false); inputRef.current?.focus() }}>{currentScopeName}</button>
+        <button type="button" aria-pressed={searchAll} onClick={() => { setSearchAll(true); inputRef.current?.focus() }}>All workspaces</button>
+      </div>}
 
       <div className="search-body">
         {disconnected && <p className="search-status search-offline" role="status">No connection. Search works again when Ichor reconnects.</p>}
