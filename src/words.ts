@@ -346,8 +346,8 @@ function tokenize(text: string): Tok[] {
   return toks
 }
 
-const ALWAYS_FILLER = /^(?:uh+m*|umm+|hm+|erm+|ahn+)$/i
-const TILDE_HA_FILLER = /^h[ãÃ]+$/
+const ALWAYS_FILLER = /^(?:uh+m*|umm+|hm+|humm+|erm+|ahn+)$/i
+const TILDE_HA_FILLER = /^(?:h[ãÃâÂ]+|[ãÃâÂ]+h+|[ãÃ]h[ãÃ])$/
 const MULTI_E_ACUTE = /^[éÉêÊ]{2,}$/
 
 function isFiller(tok: Tok, partLang: "en" | "pt" | "", toks: Tok[], idx: number, partIsEnglish: boolean): boolean {
@@ -362,6 +362,18 @@ function isFiller(tok: Tok, partLang: "en" | "pt" | "", toks: Tok[], idx: number
   if (f === "er") {
     if (raw === "ER") return false
     return true
+  }
+  // "hum": Portuguese hesitation filler; never strip English noun/verb ("hum a tune")
+  if (f === "hum") {
+    const prevWord = nearestWord(toks, idx, -1)
+    const nextWord = nearestWord(toks, idx, 1)
+    const prevSep = idx > 0 && toks[idx - 1]!.kind === "sep" ? toks[idx - 1]!.raw : ""
+    const nextSep = idx + 1 < toks.length && toks[idx + 1]!.kind === "sep" ? toks[idx + 1]!.raw : ""
+    const hasPauseBefore = /[,;…—-]|(?:\.\.\.)|[.!?\n]/.test(prevSep) || !prevWord
+    const hasPauseAfter = /[,;…—-]|(?:\.\.\.)|[.!?\n]/.test(nextSep) || !nextWord
+    if (partLang === "pt") return true
+    if (hasPauseBefore && hasPauseAfter && !!(prevWord || nextWord)) return true
+    return false
   }
   // "um" trap: Portuguese article/number "a/one" vs English hesitation filler!
   if (f === "um") {

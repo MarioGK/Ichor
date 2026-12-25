@@ -73,8 +73,16 @@ const cases: [string, Part[], string][] = [
   ],
   [
     "All listed fillers removed with clean punctuation",
-    [{ text: "Uh, well, uhm, er, hmm, hã, ahn, éé, ééé, we deploy it, uh.", lang: "en" }],
+    [{ text: "Uh, well, uhm, er, hmm, hã, ãh, ahn, éé, ééé, we deploy it, uh.", lang: "en" }],
     "Well, we deploy it.",
+  ],
+  [
+    "Portuguese 'hum' filler removed while English 'hum a song' stays intact",
+    [
+      { text: "Hum, precisa rodar os testes no itcher.", lang: "pt" },
+      { text: "Do not hum a song on the call.", lang: "en" },
+    ],
+    "Precisa rodar os testes no Ichor. Do not hum a song on the call.",
   ],
   [
     "Portuguese trap: keep 'um' (article), single 'é' (is), and 'há' (there is); remove 'éé' and 'hã'",

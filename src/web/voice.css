@@ -320,7 +320,7 @@
   .voice-status button,
   .voice-toggle,
   .voice-word-actions button {
-    min-height: 38px;
+    min-height: 44px;
   }
 
   .voice-wave {

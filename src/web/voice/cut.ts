@@ -12,8 +12,8 @@ export const FRAME_SAMPLES = 320 // 20 ms at 16 kHz
 const FFT_SIZE = 512
 const PRE_PAD_FRAMES = 10      // 0.2 s real sound before speech
 const POST_PAD_FRAMES = 10     // 0.2 s real sound after speech
-const PAUSE_FRAMES = 20        // 0.4 s pause triggers a cut for normal speech
-const SHORT_SPEECH_FRAMES = 35 // < 0.7 s of speech is a short bit
+const PAUSE_FRAMES = 25        // 0.50 s pause triggers a cut for normal speech (avoids splitting brief mid-sentence commas)
+const SHORT_SPEECH_FRAMES = 50 // < 1.0 s of speech is a short bit (joins filler/clause fragments to the next utterance)
 const SHORT_PAUSE_FRAMES = 65  // wait up to 1.3 s to join a very short bit with the next speech
 const FORCE_TRIGGER_FRAMES = 620 // 12.4 s triggers a quietest-dip cut around 12 s
 const FORCE_SEARCH_START = 480   // search from 9.6 s
@@ -21,7 +21,11 @@ const FORCE_SEARCH_END = 605     // search up to 12.1 s
 const OVERLAP_BEFORE_DIP = 20    // 0.4 s before dip
 const OVERLAP_AFTER_DIP = 10     // 0.2 s after dip -> 0.6 s total overlap
 const MIN_PIECE_VOICED = 7       // >= 140 ms of voiced/tonal speech to emit a piece
+const MIN_STRONG_VOICED = 4      // >= 80 ms of strong harmonic vowel periodicity rejects babble/crowd noise
 const MIN_SPEECH_RMS = 0.0022    // -53 dBFS floor: lets soft speech through, rejects silence
+const ZERO_FRAME_RMS = 0.0004    // ignore startup digital zeros from browser mic warmup when calibrating noise floor
+const MAX_UNVOICED_CONT = 10     // <= 200 ms of unvoiced consonants/tails before counting as pause
+const CONT_REL_FLOOR = 0.14      // continuation must stay within ~17 dB of the speaker's active voice RMS
 const ONSET_WINDOW = 8           // 160 ms onset confirmation window
 const ONSET_NEEDED = 5           // >= 100 ms voiced frames in 160 ms rejects clicks/taps
 
@@ -43,6 +47,7 @@ type StoredFrame = {
   startSample: number
   speechRms: number
   voiced: boolean
+  strong: boolean
 }
 
 // --- Precomputed 512-point real FFT tables and 320-sample Hann window ---
@@ -176,7 +181,7 @@ export class Cutter {
   // Adaptive per-subband background noise floor (mean-square energy per band).
   private noiseBand = new Float64Array([1e-8, 1e-8, 1e-8, 1e-8])
   private calibrated = false
-  private frameIndex = 0
+  private nonZeroFrames = 0
   private smoothLoudness = 0
 
   // Sliding onset buffer (to require sustained voiced speech and reject clicks).
@@ -188,10 +193,14 @@ export class Cutter {
   private active: StoredFrame[] = []
   private inSpeech = false
   private pauseFrames = 0
+  private unvoicedRun = 0
+  private activeSpeechRms = 0
   private activeVoicedFrames = 0
+  private activeStrongFrames = 0
   private activeOverlapped = false
   private overlapPrefixFrames = 0
   private newVoicedAfterOverlap = 0
+  private newStrongAfterOverlap = 0
   private lastSpeechIdx = -1
 
   private lastInfo: FrameInfo = { loudness: 0, speech: false, allZero: true }
@@ -233,7 +242,8 @@ export class Cutter {
   private hasConfirmedSpeech(): boolean {
     if (!this.inSpeech) return false
     const voiced = this.activeOverlapped ? this.newVoicedAfterOverlap : this.activeVoicedFrames
-    return voiced >= MIN_PIECE_VOICED
+    const strong = this.activeOverlapped ? this.newStrongAfterOverlap : this.activeStrongFrames
+    return voiced >= MIN_PIECE_VOICED && strong >= MIN_STRONG_VOICED
   }
 
   /**
@@ -242,8 +252,7 @@ export class Cutter {
    */
   preview(): { samples: Float32Array; durationMs: number; overlapped: boolean } | undefined {
     if (!this.inSpeech || this.active.length === 0) return undefined
-    const voiced = this.activeOverlapped ? this.newVoicedAfterOverlap : this.activeVoicedFrames
-    if (voiced < MIN_PIECE_VOICED) return undefined
+    if (!this.hasConfirmedSpeech()) return undefined
     const slice = this.active.length > FORCE_TRIGGER_FRAMES ? this.active.slice(0, FORCE_TRIGGER_FRAMES) : this.active
     return {
       samples: concatFrames(slice),
@@ -276,8 +285,7 @@ export class Cutter {
     }
 
     if (this.inSpeech && this.active.length > 0) {
-      const voiced = this.activeOverlapped ? this.newVoicedAfterOverlap : this.activeVoicedFrames
-      if (voiced >= MIN_PIECE_VOICED) {
+      if (this.hasConfirmedSpeech()) {
         const end = this.lastSpeechIdx >= 0
           ? Math.min(this.active.length, this.lastSpeechIdx + 1 + POST_PAD_FRAMES)
           : this.active.length
@@ -297,22 +305,25 @@ export class Cutter {
     return pieces
   }
 
-  /** Resetsutterance buffers while keeping or clearing learned noise state. */
+  /** Resets utterance buffers while keeping learned noise state. */
   private resetActive() {
     this.active = []
     this.inSpeech = false
     this.pauseFrames = 0
+    this.unvoicedRun = 0
+    this.activeSpeechRms = 0
     this.activeVoicedFrames = 0
+    this.activeStrongFrames = 0
     this.activeOverlapped = false
     this.overlapPrefixFrames = 0
     this.newVoicedAfterOverlap = 0
+    this.newStrongAfterOverlap = 0
     this.lastSpeechIdx = -1
     this.onsetBuf = []
     this.onsetVoiced = 0
   }
 
   private stepFrame(frame: Float32Array, startSample: number, out: CutPiece[]): boolean {
-    const idx = this.frameIndex++
 
     // 1. Window + 512-pt FFT
     let sumSq = 0
@@ -371,16 +382,20 @@ export class Cutter {
     const isBreathLike = highEnergy > coreEnergy * 0.75 && periodicity < 0.36 && weightedSfm > 0.38
     // Low rumble (car engine, handling thump): heavy < 187 Hz, unvoiced flat spectrum.
     const isRumbleLike = lowEnergy > speechEnergy * 3.5 && periodicity < 0.36 && weightedSfm > 0.36
-    // Genuine speech structure: harmonic periodicity OR sharp formant/harmonic peaks in core speech bands.
+    // Genuine single-speaker voice structure: strong harmonic pitch periodicity (vowels are 0.65..0.99,
+    // whereas multi-voice babble stays around 0.40..0.52) or sharp core formant peaks with pitch.
     const hasVoiceStructure =
-      periodicity >= 0.38 ||
-      minCoreSfm <= 0.28 ||
-      (weightedSfm <= 0.36 && coreEnergy > highEnergy * 1.4 && periodicity >= 0.26)
+      periodicity >= 0.56 ||
+      (periodicity >= 0.44 && minCoreSfm <= 0.22) ||
+      (weightedSfm <= 0.26 && coreEnergy > highEnergy * 1.8 && periodicity >= 0.36)
+    const strongVoice = periodicity >= 0.62
 
-    // 5. Initialize / adapt per-subband noise floor
-    if (!this.calibrated) {
+    // 5. Initialize / adapt per-subband noise floor (skip browser startup digital zero frames)
+    const isNonZero = speechRms >= ZERO_FRAME_RMS
+    if (isNonZero) this.nonZeroFrames++
+    if (!this.calibrated && isNonZero) {
       this.calibrated = true
-      if (!hasVoiceStructure || speechRms < MIN_SPEECH_RMS) {
+      if (!strongVoice || speechRms < MIN_SPEECH_RMS) {
         for (let b = 0; b < 4; b++) this.noiseBand[b] = Math.max(1e-8, bEnergy[b]!)
       }
     }
@@ -407,25 +422,36 @@ export class Cutter {
 
     // Frame classification
     const aboveFloor = speechRms >= MIN_SPEECH_RMS && (snr >= 3.2 || (maxBandSnr >= 5.0 && snr >= 2.0))
-    const voiced = aboveFloor && !isBreathLike && !isRumbleLike && hasVoiceStructure
-    const continuation = this.inSpeech && speechRms >= MIN_SPEECH_RMS && snr >= 2.4 && !isRumbleLike && !isBreathLike
+    const relFloor = this.inSpeech ? Math.max(MIN_SPEECH_RMS, this.activeSpeechRms * CONT_REL_FLOOR) : MIN_SPEECH_RMS
+    const voiced = aboveFloor && !isBreathLike && !isRumbleLike && hasVoiceStructure && (!this.inSpeech || speechRms >= relFloor * 0.8)
+    const strong = voiced && strongVoice
+    const continuation =
+      this.inSpeech &&
+      this.unvoicedRun < MAX_UNVOICED_CONT &&
+      speechRms >= relFloor &&
+      snr >= 2.4 &&
+      !isRumbleLike &&
+      !isBreathLike
 
     // Update adaptive noise floor:
-    // - Always decay downward quickly when quieter than floor.
-    // - Adapt upward when frame is non-speech (or flat broadband noise), faster during early calibration.
-    const fastWarmup = idx < 15
-    for (let b = 0; b < 4; b++) {
-      const cur = Math.max(1e-8, bEnergy[b]!)
-      const nb = this.noiseBand[b]!
-      if (cur < nb) {
-        this.noiseBand[b] = nb * 0.78 + cur * 0.22
-      } else if (!voiced && (!this.inSpeech || !hasVoiceStructure)) {
-        const alpha = fastWarmup ? 0.28 : (!hasVoiceStructure ? 0.14 : 0.04)
-        this.noiseBand[b] = nb * (1 - alpha) + cur * alpha
+    // - Ignore exact startup zeros so initial Chrome/Safari mute frames never pin the floor to 1e-8.
+    // - Decay downward on quieter real frames; adapt upward on non-speech frames (and low-energy pause frames).
+    const fastWarmup = this.nonZeroFrames <= 15
+    const pauseLike = this.inSpeech && !voiced && speechRms < this.activeSpeechRms * 0.22
+    if (isNonZero) {
+      for (let b = 0; b < 4; b++) {
+        const cur = Math.max(1e-8, bEnergy[b]!)
+        const nb = this.noiseBand[b]!
+        if (cur < nb) {
+          this.noiseBand[b] = nb * 0.78 + cur * 0.22
+        } else if (!voiced && (!this.inSpeech || !hasVoiceStructure || pauseLike)) {
+          const alpha = fastWarmup ? 0.30 : (!hasVoiceStructure ? 0.16 : 0.06)
+          this.noiseBand[b] = nb * (1 - alpha) + cur * alpha
+        }
       }
     }
 
-    const stored: StoredFrame = { samples: frame, startSample, speechRms, voiced }
+    const stored: StoredFrame = { samples: frame, startSample, speechRms, voiced, strong }
 
     // 6. State machine
     if (!this.inSpeech) {
@@ -464,24 +490,31 @@ export class Cutter {
     const activeIdx = this.active.length - 1
     if (voiced) {
       this.activeVoicedFrames++
-      if (activeIdx >= this.overlapPrefixFrames) this.newVoicedAfterOverlap++
+      if (strong) this.activeStrongFrames++
+      if (activeIdx >= this.overlapPrefixFrames) {
+        this.newVoicedAfterOverlap++
+        if (strong) this.newStrongAfterOverlap++
+      }
+      this.activeSpeechRms = this.activeSpeechRms > 0 ? this.activeSpeechRms * 0.85 + speechRms * 0.15 : speechRms
       this.lastSpeechIdx = activeIdx
       this.pauseFrames = 0
+      this.unvoicedRun = 0
     } else if (continuation) {
       this.lastSpeechIdx = activeIdx
       this.pauseFrames = 0
+      this.unvoicedRun++
     } else {
       this.pauseFrames++
+      this.unvoicedRun++
     }
 
     // Check pause cut (~0.4 s for normal utterances, ~1.3 s for very short bits so they join the next word)
     const isShort = this.activeVoicedFrames < SHORT_SPEECH_FRAMES && this.active.length < 75
     const pauseNeed = isShort ? SHORT_PAUSE_FRAMES : PAUSE_FRAMES
     if (this.pauseFrames >= pauseNeed) {
-      const voicedCount = this.activeOverlapped ? this.newVoicedAfterOverlap : this.activeVoicedFrames
       const end = Math.min(this.active.length, this.lastSpeechIdx + 1 + POST_PAD_FRAMES)
       const tail = this.active.slice(end)
-      if (voicedCount >= MIN_PIECE_VOICED && end > 0) {
+      if (this.hasConfirmedSpeech() && end > 0) {
         const seg = this.active.slice(0, end)
         out.push({
           samples: concatFrames(seg),
@@ -502,8 +535,7 @@ export class Cutter {
       const emitEnd = Math.min(this.active.length, dip + OVERLAP_AFTER_DIP)
       const nextStart = Math.max(0, dip - OVERLAP_BEFORE_DIP)
       const seg = this.active.slice(0, emitEnd)
-      const voicedCount = this.activeOverlapped ? this.newVoicedAfterOverlap : this.activeVoicedFrames
-      if (voicedCount >= MIN_PIECE_VOICED && seg.length > 0) {
+      if (this.hasConfirmedSpeech() && seg.length > 0) {
         out.push({
           samples: concatFrames(seg),
           startSample: seg[0]!.startSample,
@@ -518,12 +550,18 @@ export class Cutter {
       this.activeOverlapped = true
       this.overlapPrefixFrames = overlapLen
       this.activeVoicedFrames = 0
+      this.activeStrongFrames = 0
       this.newVoicedAfterOverlap = 0
+      this.newStrongAfterOverlap = 0
       this.lastSpeechIdx = -1
       for (let i = 0; i < remaining.length; i++) {
         if (remaining[i]!.voiced) {
           this.activeVoicedFrames++
-          if (i >= overlapLen) this.newVoicedAfterOverlap++
+          if (remaining[i]!.strong) this.activeStrongFrames++
+          if (i >= overlapLen) {
+            this.newVoicedAfterOverlap++
+            if (remaining[i]!.strong) this.newStrongAfterOverlap++
+          }
           this.lastSpeechIdx = i
         }
       }
@@ -546,12 +584,22 @@ export class Cutter {
     this.activeOverlapped = false
     this.overlapPrefixFrames = 0
     this.activeVoicedFrames = 0
+    this.activeStrongFrames = 0
     this.newVoicedAfterOverlap = 0
+    this.newStrongAfterOverlap = 0
+    this.activeSpeechRms = 0
+    this.unvoicedRun = 0
     this.lastSpeechIdx = -1
     for (let i = 0; i < this.active.length; i++) {
-      if (this.active[i]!.voiced) {
+      const f = this.active[i]!
+      if (f.voiced) {
         this.activeVoicedFrames++
         this.newVoicedAfterOverlap++
+        if (f.strong) {
+          this.activeStrongFrames++
+          this.newStrongAfterOverlap++
+        }
+        this.activeSpeechRms = this.activeSpeechRms > 0 ? this.activeSpeechRms * 0.8 + f.speechRms * 0.2 : f.speechRms
         this.lastSpeechIdx = i
       }
     }

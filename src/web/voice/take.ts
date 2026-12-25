@@ -50,7 +50,8 @@ export type Voice = {
 }
 
 const MAX_IN_FLIGHT = 2
-const EARLY_DELAY_MS = 3_000
+const EARLY_DELAY_MS = 3_600   // first live preview at 3.6 s so long opening clauses show live words without duplicating short 3 s sentences
+const EARLY_REPEAT_MS = 8_000  // once words are flowing, only preview long uncut clauses (>8 s) to protect shared proxy
 const EARLY_COOLDOWN_429_MS = 30_000
 const WORKLET_WATCHDOG_MS = 2_000
 const QUIET_MS = 5_000
@@ -192,9 +193,48 @@ let active: ActiveSession | null = null
 let startGen = 0
 let inFlightCount = 0
 let last429At = 0
+let recovering429 = false
 let globalRetryUntil = 0
 let retryTimer: ReturnType<typeof setTimeout> | undefined
 let globalListenersAttached = false
+
+const tabLocks = new Map<string, () => void>()
+
+function holdTabLock(takeId: string) {
+  if (tabLocks.has(takeId)) return
+  const locks = typeof navigator !== "undefined" ? (navigator as Navigator & { locks?: LockManager }).locks : undefined
+  if (!locks?.request) return
+  let release!: () => void
+  const held = new Promise<void>(r => { release = r })
+  tabLocks.set(takeId, release)
+  void locks.request(`ichor-voice:${takeId}`, { mode: "exclusive", ifAvailable: true }, lock => {
+    if (!lock) {
+      if (tabLocks.get(takeId) === release) tabLocks.delete(takeId)
+      return
+    }
+    return held
+  }).catch(() => {
+    if (tabLocks.get(takeId) === release) tabLocks.delete(takeId)
+  })
+}
+
+function releaseTabLock(takeId: string) {
+  const rel = tabLocks.get(takeId)
+  if (!rel) return
+  tabLocks.delete(takeId)
+  rel()
+}
+
+async function isLockedByOtherTab(takeId: string): Promise<boolean> {
+  if (tabLocks.has(takeId)) return false
+  const locks = typeof navigator !== "undefined" ? (navigator as Navigator & { locks?: LockManager }).locks : undefined
+  if (!locks?.request) return false
+  try {
+    return await locks.request(`ichor-voice:${takeId}`, { mode: "exclusive", ifAvailable: true }, lock => !lock)
+  } catch {
+    return false
+  }
+}
 
 let dropped: DroppedSnapshot | null = null
 let undoTimer: ReturnType<typeof setTimeout> | undefined
@@ -618,8 +658,10 @@ function pump() {
 
   const ordered = [...takes.values()].sort((a, b) => a.since - b.since || a.id.localeCompare(b.id))
   let earliestWait = Infinity
+  // After a 429, probe with 1 in-flight piece until a 200 succeeds so we don't re-trigger rate limits.
+  const limit = recovering429 ? 1 : MAX_IN_FLIGHT
 
-  while (inFlightCount < MAX_IN_FLIGHT) {
+  while (inFlightCount < limit) {
     let picked: { rec: TakeRecord; piece: PieceRecord } | undefined
 
     for (const rec of ordered) {
@@ -685,6 +727,7 @@ async function sendPiece(rec: TakeRecord, piece: PieceRecord) {
     try { body = await res.json() as Record<string, unknown> } catch {}
 
     if (res.ok) {
+      recovering429 = false
       piece.rawText = typeof body?.text === "string" ? body.text.trim() : ""
       piece.lang = typeof body?.lang === "string" && body.lang.trim() ? body.lang.trim() : undefined
       piece.done = true
@@ -738,6 +781,7 @@ async function sendPiece(rec: TakeRecord, piece: PieceRecord) {
     piece.nextTryAt = retryAt
     if (res.status === 429) {
       last429At = Date.now()
+      recovering429 = true
       globalRetryUntil = Math.max(globalRetryUntil, retryAt)
       rec.why = wrong || WHY_BUSY
     } else if (res.status === 503) {
@@ -1060,6 +1104,9 @@ async function loadPersonTakes(person: string): Promise<void> {
   for (const st of storedList) {
     if (takes.has(st.id)) continue
     if (st.failed && st.pieces.every(p => p.done)) continue
+    // If another live tab currently owns this take (recording or uploading), do not steal or delete it.
+    if (await isLockedByOtherTab(st.id)) continue
+    holdTabLock(st.id)
 
     const [pcm, media] = await Promise.all([readPcm(st.id), readMedia(st.id)])
     if (takes.has(st.id)) continue
@@ -1129,6 +1176,7 @@ async function loadPersonTakes(person: string): Promise<void> {
 
     // Nothing usable was saved before the crash: remove orphan record.
     if (!recording && pieces.length === 0) {
+      releaseTabLock(st.id)
       void removeTake(st.id)
       continue
     }
@@ -1286,6 +1334,7 @@ export async function start(x: { field: string; person: string; target: Target; 
 
   active = sess
   takes.set(rec.id, rec)
+  holdTabLock(rec.id)
   notify()
 
   // Request microphone with speech processing enabled.
@@ -1558,16 +1607,20 @@ export async function start(x: { field: string; person: string; target: Target; 
 
     if (changed) touch(rec)
 
-    // Early preview after ~3 s of continuous speech without pause.
+    // Early preview: 3.6 s before any firm words arrive so words appear while speaking,
+    // then 8 s cadence once words are flowing to avoid overloading the shared proxy on long dictations.
+    const hasFirm = rec.pieces.some(p => p.done && p.rawText?.trim())
+    const earlyWait = hasFirm || sess.lastEarlySentAt > 0 ? EARLY_REPEAT_MS : EARLY_DELAY_MS
     if (
       !rec.whole &&
       !sess.earlyInFlight &&
       inFlightCount === 0 &&
       !hasQueuedRealPieces() &&
+      !recovering429 &&
       tNow - last429At >= EARLY_COOLDOWN_429_MS &&
       tNow >= globalRetryUntil &&
-      tNow - sess.lastEarlySentAt >= EARLY_DELAY_MS &&
-      sess.cutter.activeDurationMs() >= EARLY_DELAY_MS
+      tNow - sess.lastEarlySentAt >= earlyWait &&
+      sess.cutter.activeDurationMs() >= earlyWait
     ) {
       void sendEarlyPreview(sess)
     }
@@ -1625,6 +1678,7 @@ export function drop(): void {
   const rec = sess.rec
   for (const p of rec.pieces) p.abort?.abort()
   takes.delete(rec.id)
+  releaseTabLock(rec.id)
   void removeTake(rec.id)
 
   // Save snapshot for 10 s undo() if recording actually captured audio.
@@ -1702,6 +1756,7 @@ export function undo(): boolean {
   rec.early = undefined
   rec.snapshot = buildSnapshot(rec)
   takes.set(rec.id, rec)
+  holdTabLock(rec.id)
 
   // Re-persist to IndexedDB so a reload won't lose the restored take.
   if (snap.pcm.length > 0) {
@@ -1739,6 +1794,7 @@ export function taken(id: string): void {
     for (const p of rec.pieces) p.abort?.abort()
     takes.delete(id)
   }
+  releaseTabLock(id)
   if (dropped?.rec.id === id) {
     dropped = null
     if (undoTimer) { clearTimeout(undoTimer); undoTimer = undefined }
@@ -1748,11 +1804,12 @@ export function taken(id: string): void {
   notify()
 }
 
-function getVoiceForField(field: string): Voice | undefined {
-  if (active && active.rec.field === field) return active.rec.snapshot
+function getVoiceForField(field: string, person?: string): Voice | undefined {
+  if (active && active.rec.field === field && (!person || active.rec.person === person)) return active.rec.snapshot
   let latest: TakeRecord | undefined
   for (const t of takes.values()) {
     if (t.field !== field) continue
+    if (person && t.person !== person) continue
     if (!latest || t.since >= latest.since) latest = t
   }
   return latest?.snapshot
@@ -1763,11 +1820,11 @@ const subscribe = (fn: () => void) => {
   return () => { subscribers.delete(fn) }
 }
 
-export function useVoice(field: string): Voice | undefined {
+export function useVoice(field: string, person?: string): Voice | undefined {
   return useSyncExternalStore(
     subscribe,
-    () => getVoiceForField(field),
-    () => getVoiceForField(field),
+    () => getVoiceForField(field, person),
+    () => getVoiceForField(field, person),
   )
 }
 

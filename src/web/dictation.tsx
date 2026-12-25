@@ -301,7 +301,8 @@ function syncShortcutListener() {
 
 /** True when this field has an unfinished recording ready to be uploaded with voice=later on Send. */
 export function usePendingVoice(field: string): boolean {
-  const voice = useVoice(field)
+  const live = useLive()
+  const voice = useVoice(field, live.me?.id)
   return !!voice && !voice.whole && (voice.state === "ending" || voice.state === "waits") && !!voice.recording
 }
 
@@ -485,7 +486,7 @@ function spliceText(s: Pick<TextSession, "prefix" | "lead" | "trail" | "suffix">
 
 export function Dictation({ field, target, value, onChange, textarea, onSend, onRecording, primary, hideOffer }: DictationProps) {
   const live = useLive()
-  const voice = useVoice(field)
+  const voice = useVoice(field, live.me?.id)
   const [autoSend, toggleAutoSend] = useAutoSend()
   const switchId = useId()
 
@@ -918,8 +919,8 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
     setFieldOffer(field, undefined)
     rightAbortRef.current?.abort()
     void fetchWords(resolveTarget())
-    void start({ field, person, target: resolveTarget() })
-  }, [field, person, resolveTarget])
+    void start({ field, person, target: resolveTarget(), most: owner ? 600 : 300 })
+  }, [field, person, owner, resolveTarget])
 
   const stopRecording = useCallback(() => {
     setSlidingCancel(false)
