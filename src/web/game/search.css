@@ -466,3 +466,6 @@
 @media (max-width: 700px), (pointer: coarse) {
   .sr-scope-btn { min-height: 44px; }
 }
+
+/* A long place or name wraps instead of widening the results. */
+.sr-hit-meta > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; white-space: normal }

@@ -41,6 +41,10 @@ db.run("CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user TEXT, e
 type Row = { user: string; email: string; via: string; until: number }
 const find = db.query<Row, [string]>("SELECT user, email, via, until FROM sessions WHERE hash = ?")
 
+/** Who is signed in with this address. Only a checked address is kept with a session, so nobody gets in by claiming one. */
+const byEmail = db.query<{ user: string }, [string, number]>("SELECT user FROM sessions WHERE email = ? AND via = 'ts' AND until > ? ORDER BY until DESC LIMIT 1")
+export const signedInAs = (email: string) => (email ? byEmail.get(email, Date.now())?.user : undefined)
+
 const DAYS = 30
 const cookieName = (name: string) => https ? `__Host-${name}` : name
 const cookie = (name: string, value: string, seconds: number) => `${cookieName(name)}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${seconds}${https ? "; Secure" : ""}`
@@ -134,7 +138,7 @@ function pending(r: Request): Pending | undefined {
 const escape = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 /** A small page for what goes wrong on the way in. */
 export const sorry = (status: number, text: string, cookies: string[] = []) => {
-  const r = new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ichor</title><body><h1>Ichor</h1><p>${escape(text)}</p><p><a href="/auth/login">Sign in again</a></p></body></html>`,
+  const r = new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="dark light"><title>Ichor</title><style>:root{color-scheme:dark;--ground:#000;--text:#eceef3;--dim:#969cab;--blood:#d41328;--bright:#ff5565;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}@media(prefers-color-scheme:light){:root{color-scheme:light;--ground:#fff;--text:#15171d;--dim:#565c6b;--bright:#b80f24}}*{box-sizing:border-box;margin:0;padding:0}body{min-height:100dvh;display:grid;align-content:center;justify-items:center;gap:14px;padding:24px;text-align:center;background:var(--ground);color:var(--text)}h1{font-size:26px;font-weight:600;letter-spacing:.34em;margin-right:-.34em;text-transform:uppercase}p{color:var(--dim);max-width:36ch;overflow-wrap:anywhere}a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 20px;border-radius:10px;background:var(--blood);color:#fff;text-decoration:none;font-size:15px;font-weight:550}a:focus-visible{outline:2px solid var(--bright);outline-offset:2px}</style></head><body><h1>Ichor</h1><p>${escape(text)}</p><p><a href="/auth/login">Sign in again</a></p></body></html>`,
     { status, headers: { "content-type": "text/html; charset=utf-8" } })
   for (const c of cookies) r.headers.append("set-cookie", c)
   return r
@@ -160,7 +164,7 @@ export function login(join?: string) {
 }
 
 /** Who may come in as a guest, and how an invitation is used. Rooms know that. */
-export type Door = { admits(user: string, join?: string): boolean; join(user: string, join: string): void }
+export type Door = { admits(user: string, join?: string, email?: string): boolean; join(user: string, join: string): void; arrive(user: string, email: string): void }
 
 /** TerraScale sends the browser back here. Nothing of its answers is ever logged: all of them can carry credentials. */
 export async function callback(r: Request, door: Door) {
@@ -198,11 +202,13 @@ export async function callback(r: Request, door: Door) {
   if (info.email_verified === false || (isOwnerEmail(email) && !verified)) return no("Confirm the email address of your TerraScale account first, then sign in again.", 403)
   const owner = verified && isOwnerEmail(email)
   const id = /^[\w-]{1,64}$/.test(claims.sub) && claims.sub !== "owner" ? claims.sub : `u${sha(claims.sub).slice(0, 40)}`
-  if (!owner && !door.admits(id, p.join)) return no(`${email} is not invited to this Ichor. Ask the owner for an invitation link.`, 403)
+  if (!owner && !door.admits(id, p.join, verified ? email : "")) return no(`${email} is not invited to this Ichor. Ask the owner to add this address, or for an invitation link.`, 403)
 
   const name = (typeof info.name === "string" ? info.name.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 80) : "") || email.split("@")[0]!.slice(0, 80)
   keep(id, { name, email }, owner)
   if (p.join) door.join(id, p.join)
+  // An address opens a door only when TerraScale says that it belongs to this person.
+  if (verified) door.arrive(id, email)
   logout(r)
   return redirect("/", [forget, openSession(id, verified ? email : "", "ts")])
 }

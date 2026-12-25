@@ -8,10 +8,11 @@ import { useProjectLogoId } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { cachedPlate, cacheKey, measureLogoPlate, resolveGround, useTheme, type PlateKind, type Surface } from "./plate.ts"
 import { isBehind } from "./promises.tsx"
+import { folderHref, parseRoute, type Route } from "./routes.ts"
 import { sigil, sigils, vacant } from "./sigils.ts"
 
-export { mark }
-export type { Surface }
+export { folderHref, mark, parseRoute }
+export type { Route, Surface }
 
 // Clean lines in the sharp shapes of the brand.
 const paths = {
@@ -233,29 +234,6 @@ export function Field({ value, save, lines, ...x }: { value: string; save: (v: s
 
 // --- Where the page is ---
 
-export type Route = { at: "home" | "menu" | "w" | "r" | "servers" | "settings" | "folder"; id: string; view: string; quest: string; target?: string }
-
-/** Encodes a folder file path so its slashes survive the hash route reader. */
-export function folderHref(path?: string): string {
-  return path ? `#folder/${encodeURIComponent(path)}` : "#folder"
-}
-
-/** Parses a location hash into a Route, supporting both encoded and plain slashes under #folder/. */
-export function parseRoute(hash: string): Route {
-  const raw = hash.startsWith("#") ? hash.slice(1) : hash
-  if (raw === "folder" || raw.startsWith("folder/")) {
-    const rest = raw.length > 6 ? raw.slice(7) : ""
-    let path = rest
-    try { path = decodeURIComponent(rest) } catch {}
-    path = path.replace(/^\/+/, "").trim()
-    return { at: "folder", id: path, view: "", quest: "" }
-  }
-  const [at = "", id = "", view = "", quest = "", ...rest] = raw.split("/")
-  const target = rest.length ? rest.join("/") : undefined
-  return at === "w" || at === "r" ? { at, id, view: view || (at === "w" ? "atlas" : "chat"), quest, ...(target && { target }) }
-    : at === "settings" ? { at: "settings", id, view: "", quest: "" }
-    : { at: at === "menu" || at === "servers" ? at : "home", id: "", view: "", quest: "" }
-}
 let route: Route, from = ""
 function read(): Route {
   if (route && from === location.hash) return route

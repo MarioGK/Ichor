@@ -266,3 +266,5 @@
   vertical-align: baseline;
   color: var(--text);
 }
+
+.suggest-card[data-state=done] .suggest-badge { color: color-mix(in srgb, var(--done) 85%, var(--text)) }
