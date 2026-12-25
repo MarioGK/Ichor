@@ -2,11 +2,12 @@
  * The God of a workspace and its board. Every message of a person is an open note the moment it arrives, and only
  * a turn of the God that says what became of it closes it. Ichor keeps the board, not the model.
  */
+import { canRun } from "./catalog.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
 import { moves } from "./rights.ts"
 import * as home from "./home.ts"
 import { alike } from "./leaders.ts"
-import { limitHit, pick, spent } from "./models.ts"
+import { godModelLine, limitHit, noServer, pick, spent } from "./models.ts"
 import * as prompts from "./prompts.ts"
 import { proofLine } from "./proven.ts"
 import { act, bring, buildsOnNumbers, clean, list, patient, post, tellChat, tellRun, type KeptRun } from "./quests.ts"
@@ -15,7 +16,7 @@ import { alsoFor, improve, joinCampaign, nearLines, naming, postHeld, postNear, 
 import { hide, looksSecret } from "./secret.ts"
 import { allowed, place } from "./servers.ts"
 import { line as statusLine, say, stateWord } from "./status.ts"
-import { all, get, newId, save } from "./store.ts"
+import { all, get, newId, remove, save } from "./store.ts"
 import { applyWakeAnswer, fallbackAsk, formatWakeNote, isWakeActive, writeWakeFiles } from "./stuck.ts"
 import * as t3 from "./t3.ts"
 import type { AbilityKey, FollowUp, Fresh, Held, Message, PendingFollow, Project, Quest, RefusedSave, ReplyRef, Run, RunTold, RunTurn, SavedFile, TurnDone } from "./types.ts"
@@ -782,6 +783,15 @@ export function godFailed(p: Project, why: string) {
   if (m) waits(cur, m, why)
 }
 
+/** Notes one line in the workspace's own chat (never a room) when the God's model changes; keeps only the last before the next message. */
+export function godModelChanged(p: Project, prev: string | undefined, next: string | undefined) {
+  if (!next || prev === next || p.archived) return
+  const lastYou = all("message").filter(m => m.project === p.id && !m.room && m.from === "you").sort(inOrder).at(-1)
+  const prefix = `model-${p.id}-${lastYou?.id ?? "0"}-`
+  for (const m of all("message")) if (m.project === p.id && !m.room && m.id.startsWith(prefix)) remove("message", m.id)
+  tellChat(`${prefix}${newId().slice(-8)}`, p.id, godModelLine(next))
+}
+
 class Archived extends Error {}
 class FreshChanged extends Error {}
 
@@ -894,8 +904,9 @@ async function starting(p: Kept) {
 
   const old = (room ? p.halls?.[room] : p.god) as KeptRun | undefined
   const server = old && get("server", old.server)
+  const canStay = !!old && !!server?.on && !!server.load?.online && allowed(p, server) && canRun(server, chosen.model)
   // It goes on in its old thread when that server still answers, else a new one gets the chat.
-  if (old && server?.on && server.load?.online && allowed(p, server) && old.model === chosen.model) {
+  if (canStay && old.model === chosen.model) {
     let stopped: Run | undefined
     let leftRun: Run | undefined
     try {
@@ -938,8 +949,8 @@ async function starting(p: Kept) {
       setTurn(p, room, undefined, undefined)
     }
   }
-  const s = place(p, undefined, chosen.model)
-  if ("full" in s) return void (s.full !== "The servers are being measured." && waits(p, first, s.full, s.cause === "owner"))
+  const s = canStay && old.model !== chosen.model ? server! : place(p, undefined, chosen.model, sv => canRun(sv, chosen.model))
+  if ("full" in s) return void (s.full !== "The servers are being measured." && waits(p, first, s.none ? noServer(chosen.model) : s.full, s.cause === "owner"))
   const [files, folder, wakeDir] = await Promise.all([
     bring(s, media),
     room || wakeNote ? Promise.resolve(emptyFolder()) : home.snapshotFor(p),
@@ -966,6 +977,7 @@ async function starting(p: Kept) {
       return
     }
     setTurn(p, room, { ...run, told: built.told, turn: carriedTurn }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
+    if (old && old.server !== run.server) void t3.settle(old).catch(() => {})
   } catch (e) {
     if (changed() || project(p.id)?.archived) return
     if (/limit|quota/i.test(e instanceof Error ? e.message : "")) spent(chosen.model, e instanceof Error ? e.message : "")
