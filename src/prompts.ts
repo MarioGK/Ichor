@@ -401,7 +401,7 @@ Passes when there is no "must" finding, every wish is met, repository checks pas
 "gone": numbers of earlier "later" findings that are no longer there.
 "built": on pass, what is newly there in one plain sentence (<=160 chars), in the person's language, from what you saw.
 "look": one short line for where to see it (page, command or URL), or empty.
-For visible changes, inspect and save screenshots under $HOME/ichor/shots/ (never commit) as [{"file":"/abs/path.png","what":"shows"}]; else leave "shots" empty.
+For visible changes, inspect and save screenshots under $HOME/ichor/shots/ (never commit) as [{"file":"/abs/path.png","what":"shows"}]; when the repository has \`bun run phone\`, run it (with WebKit where installed, such as gamma), inspect \`$HOME/ichor/shots/phone-sheet.png\` and include it in "shots". Else leave "shots" empty.
 "learned": only lasting help for later quests (mostly empty). "memory": short repo/owner facts. "skills": proven workflows.
 
 ${json(`{"passed":true,"built":"what is there now, <=160 chars","look":"where to see it, or empty","evidence":["what you ran/saw and output"],"asked":[{"of":1,"what":"one wish","there":true,"saw":"what you ran or saw","was":0}],"findings":[{"text":"exact fault to repair","stops":"must|later","was":0}],"gone":[],"shots":[],"learned":{"memory":[],"skills":[{"name":"","text":""}]}}`)}`

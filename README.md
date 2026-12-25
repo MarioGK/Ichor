@@ -10,6 +10,7 @@ Ichor is a companion of [T3 Code](https://github.com/pingdotgg/t3code): every ag
 bun install
 bun run dev                     # http://127.0.0.1:4100, reloads while you write; without TS_KEY the data stays in a local file
 bun run check                   # types, and a start with an empty home
+bun run phone                   # phone audit across Chromium + WebKit (on gamma); writes $HOME/ichor/shots/phone-sheet.png (`--update-budget` updates deploy/phone-budget.json)
 bun run ship "what changed"     # check, commit, push; main goes live on beta by itself, in seconds
 bun deploy/ichor.ts help        # Ichor on the command line
 bun deploy/shots.ts             # before/after sheets and browser checks (needs Chromium)
@@ -34,6 +35,7 @@ bun deploy/shots.ts             # before/after sheets and browser checks (needs 
 - **Cleanup** removes worktrees of a finished quest when everything in them is saved elsewhere; the others and any unsettled threads stay and are named on the quest page.
 - **Owner routines** in workspace settings send a recurring wish in plain words to the God on a schedule with time zone, on and off switch, and last and next run (at most every 15 minutes, never twice after a restart).
 - **The God's own folder and small prompt** keep instructions, skills and delivered quest plans in Git (never shown in rooms with guests, refusing keys), while the fixed God prompt stays within 400 characters and later turns send only open notes and what changed (measured in `docs/god-prompt.md` with `bun deploy/notes.ts`).
+- **Phone test and proof sheet.** `bun run phone` (also run inside `bun run check` where browsers are installed, and skipped cleanly on browserless hosts such as beta) checks every routed page from `src/web/routes.ts` plus non-routed states as owner and guest in dark and light at 360 px and 390 px, runs WebKit too where installed (such as gamma), enforces the first-page weight budget (`bun run phone -- --update-budget` updates `deploy/phone-budget.json`), and writes the proof sheet to `$HOME/ichor/shots/phone-sheet.png` for the Judge to inspect and show.
 - **Agents that change Ichor** use the skill `babysit-ichor`: they send the wish to Ichor's own God and stay until it is live.
 
 The version before, written in Blood, is on the branch `blood`.

@@ -69,6 +69,7 @@ export type PhoneRunResult = {
   faults: PhoneFault[]
   sheetPath?: string
   sheetBytes?: number
+  sheetTiles?: string[]
   chromiumRan: boolean
   webkitRan: boolean
   webkitNote: string
@@ -462,10 +463,6 @@ export function buildAuditScript(opts: {
 
     // --- (c) Cut off, outside viewport, or covered (including by bottom bar) ---
     const inHorizScroller = el => Boolean(el.closest("pre, .md-table-wrap, .hist-table-wrap, .way-scroll"));
-    // Sample interactive elements: first 12 + last 6 so huge pages stay fast while always checking top & bottom.
-    const toProbe = interactive.length <= 18
-      ? interactive
-      : [...interactive.slice(0, 12), ...interactive.slice(-6)];
 
     const origScrolls = [];
     for (const sc of document.querySelectorAll(".page, .panel, .rail-list, .chat, .qp-scroll, .search-body, .share-list")) {
@@ -503,9 +500,20 @@ export function buildAuditScript(opts: {
       }
     };
 
-    for (const el of toProbe) {
+    const safeBottom = tabbarRect ? tabbarRect.top - 1.5 : vh - 1.5;
+    for (const el of interactive) {
       if (modalOpen && modalRoot && !modalRoot.contains(el)) continue;
       if (!el.closest(".tabbar, .bar-top")) {
+        const r0 = el.getBoundingClientRect();
+        const inView = r0.width >= 1 && r0.height >= 1 && r0.top >= 1.5 && r0.bottom <= safeBottom && r0.left >= -1.5 && r0.right <= vw + 1.5;
+        if (inView) {
+          const cx0 = Math.min(vw - 1, Math.max(1, r0.left + r0.width / 2));
+          const cy0 = Math.min(vh - 1, Math.max(1, r0.top + r0.height / 2));
+          const hit0 = document.elementFromPoint(cx0, cy0);
+          if (!hit0 || hit0 === el || el.contains(hit0) || hit0.contains(el) || (el.closest("label") && el.closest("label").contains(hit0))) {
+            continue;
+          }
+        }
         el.scrollIntoView({ block: "center", inline: "nearest" });
       }
       checkHit(el, describeEl(el));
@@ -540,6 +548,107 @@ export function buildAuditScript(opts: {
 
     for (const [sc, top] of origScrolls) sc.scrollTop = top;
     if (origWinY !== window.scrollY) window.scrollTo(0, origWinY);
+
+    // --- (c2) Text clipped by an overflow:hidden/clip parent without ellipsis or line-clamp ---
+    const clipRoot = modalOpen && modalRoot ? modalRoot : document.body;
+    const clipWalker = document.createTreeWalker(clipRoot, NodeFilter.SHOW_TEXT);
+    const clipRange = document.createRange();
+    const reportedClip = new Set();
+    const clipMeta = new WeakMap();
+    const getClipMeta = node => {
+      let m = clipMeta.get(node);
+      if (m) return m;
+      const cs = getComputedStyle(node);
+      const srHidden = cs.clip === "rect(0px, 0px, 0px, 0px)" || cs.clip === "rect(0px 0px 0px 0px)" || cs.clipPath === "inset(50%)";
+      const ox = cs.overflowX;
+      const oy = cs.overflowY;
+      const clipsX = ox === "hidden" || ox === "clip";
+      const clipsY = oy === "hidden" || oy === "clip";
+      const scrollsX = ox === "auto" || ox === "scroll";
+      const scrollsY = oy === "auto" || oy === "scroll";
+      const fixed = cs.position === "fixed";
+      const inline = cs.display === "inline";
+      m = { srHidden, ox, oy, clipsX, clipsY, scrollsX, scrollsY, fixed, inline, edges: null, hasEllipsis: false, hasClamp: false };
+      if (!srHidden && !inline && (clipsX || clipsY)) {
+        const br = node.getBoundingClientRect();
+        const bL = parseFloat(cs.borderLeftWidth) || 0;
+        const bR = parseFloat(cs.borderRightWidth) || 0;
+        const bT = parseFloat(cs.borderTopWidth) || 0;
+        const bB = parseFloat(cs.borderBottomWidth) || 0;
+        m.edges = { left: br.left + bL, right: br.right - bR, top: br.top + bT, bottom: br.bottom - bB };
+        m.hasEllipsis = cs.textOverflow === "ellipsis";
+        const clampVal = parseInt(cs.webkitLineClamp || cs.getPropertyValue("-webkit-line-clamp") || cs.lineClamp || "", 10);
+        m.hasClamp = Number.isFinite(clampVal) && clampVal > 0;
+      }
+      clipMeta.set(node, m);
+      return m;
+    };
+    let clipNode;
+    while ((clipNode = clipWalker.nextNode())) {
+      const txt = (clipNode.nodeValue || "").trim();
+      if (!txt) continue;
+      const el = clipNode.parentElement;
+      if (!el || isHidden(el)) continue;
+      if (el.closest("select, textarea, input, svg, script, style, noscript")) continue;
+
+      clipRange.selectNodeContents(clipNode);
+      const tr = clipRange.getBoundingClientRect();
+      if (tr.width < 0.5 || tr.height < 0.5) continue;
+
+      let checkX = true;
+      let checkY = true;
+      for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+        if (!checkX && !checkY) break;
+        const m = getClipMeta(cur);
+        if (m.srHidden) break;
+        if (m.scrollsX) checkX = false;
+        if (m.scrollsY) checkY = false;
+
+        if (m.edges && ((checkX && m.clipsX) || (checkY && m.clipsY))) {
+          if (checkX && m.clipsX) {
+            if (m.hasEllipsis) {
+              checkX = false;
+            } else if (
+              (tr.right > m.edges.right + 2 || tr.left < m.edges.left - 2) &&
+              (cur.scrollWidth > cur.clientWidth + 1 || m.ox === "clip")
+            ) {
+              const key = "x|" + describeEl(cur);
+              if (!reportedClip.has(key)) {
+                reportedClip.add(key);
+                add(
+                  "clipped",
+                  'text "' + txt.slice(0, 28) + '" clipped horizontally by ' + describeEl(cur) +
+                  " (scrollWidth=" + cur.scrollWidth + " > clientWidth=" + cur.clientWidth + ")",
+                );
+              }
+              checkX = false;
+            }
+          }
+
+          if (checkY && m.clipsY) {
+            if (m.hasClamp) {
+              checkY = false;
+            } else if (
+              (tr.bottom > m.edges.bottom + 2.5 || tr.top < m.edges.top - 2.5) &&
+              (cur.scrollHeight > cur.clientHeight + 1 || m.oy === "clip")
+            ) {
+              const key = "y|" + describeEl(cur);
+              if (!reportedClip.has(key)) {
+                reportedClip.add(key);
+                add(
+                  "clipped",
+                  'text "' + txt.slice(0, 28) + '" clipped vertically by ' + describeEl(cur) +
+                  " (scrollHeight=" + cur.scrollHeight + " > clientHeight=" + cur.clientHeight + ")",
+                );
+              }
+              checkY = false;
+            }
+          }
+        }
+
+        if (m.fixed) break;
+      }
+    }
 
     // --- (e) Contrast >= 4.5:1 (or 3:1 for large text) with stacked backgrounds & opacity ---
     const rootBg = theme === "light" ? [1, 1, 1, 1] : [0, 0, 0, 1];
@@ -1264,7 +1373,7 @@ export function hashForRoute(def: RouteDef, seeded: SeededDb): string {
   return filled ? `#${filled}` : "#"
 }
 
-function waitExprForRoute(def: RouteDef): string {
+export function waitExprForRoute(def: Pick<RouteDef, "page" | "view"> & { name: string }): string {
   const base = `document.querySelector(".app")?.getAttribute("data-page") === ${JSON.stringify(def.page)} && document.querySelector(".app")?.getAttribute("data-view") === ${JSON.stringify(def.view)}`
   switch (def.name) {
     case "home":
@@ -1298,6 +1407,8 @@ function waitExprForRoute(def: RouteDef): string {
       return `${base} && Boolean(document.querySelector(".folder-card, .folder-budget, .folder-empty, .folder-read"))`
     case "settings":
       return `${base} && Boolean(document.querySelector(".sample-plate"))`
+    default:
+      return base
   }
 }
 
@@ -1448,10 +1559,10 @@ export async function auditPage(
 type SheetPanel = { label: string; png: Buffer }
 
 async function composeSheet(browser: ChromiumBrowser, panels: SheetPanel[], tmpDir: string, outPath: string): Promise<number> {
-  const cols = 6
+  const cols = 8
   const tileW = 210
   const tileH = 358
-  const gap = 14
+  const gap = 12
   const pad = 20
   const headH = 42
   const labelH = 22
@@ -1475,8 +1586,8 @@ async function composeSheet(browser: ChromiumBrowser, panels: SheetPanel[], tmpD
     .grid { display: grid; grid-template-columns: repeat(${cols}, ${tileW}px); gap: ${gap}px; }
     figure { display: grid; gap: 4px; }
     figcaption { font-size: 11px; color: #b5bac7; font-weight: 600; height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    img { width: ${tileW}px; height: ${tileH}px; object-fit: cover; object-position: top; border-radius: 10px; border: 1px solid #2b2f3a; display: block; background: #000; }
-  </style><body><h1>Ichor Phone Proof Sheet (390×664, all ${panels.length} pages &amp; states)</h1><div class="grid">${
+    img { width: ${tileW}px; height: ${tileH}px; object-fit: contain; object-position: top; border-radius: 10px; border: 1px solid #2b2f3a; display: block; background: #000; }
+  </style><body><h1>Ichor Phone Proof Sheet (owner &amp; guest, dark &amp; light, ${panels.length} tiles)</h1><div class="grid">${
     imgPaths.map(p => `<figure><figcaption>${esc(p.label)}</figcaption><img src="${p.href}"></figure>`).join("")
   }</div></body>`
 
@@ -1560,9 +1671,8 @@ async function runRoutedMatrix(opts: {
 
     if (capturePanels && page.screenshot) {
       // Reset scroll and wait two animation frames so the tile is fully painted before capturing.
-      await page.eval(`for (const s of document.querySelectorAll(".page, .panel, .rail-list, .qp-scroll")) s.scrollTop = 0;`)
-      await page.eval(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`)
-      capturePanels.push({ label: `${def.name} (${theme})`, png: await page.screenshot() })
+      await page.eval(`(() => { for (const s of document.querySelectorAll(".page, .panel, .rail-list, .qp-scroll")) s.scrollTop = 0; return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`)
+      capturePanels.push({ label: `${role}: ${def.name} (${theme})`, png: await page.screenshot() })
     }
 
     const res = await auditPage(page, {
@@ -1600,7 +1710,8 @@ async function runRoutedMatrix(opts: {
         (def.name === "workspace-setup" && (state.page === "setup" || state.hasLogo)) ||
         (def.name === "workspace-history" && (state.page === "history" || state.hasHistory)) ||
         ((def.name === "workspace-quest" || def.name === "room-quest") && (state.view === "quest" || state.hasQuestPage)) ||
-        ((def.name === "workspace-board" || def.name === "workspace-leaders" || def.name === "workspace-tavern") && state.view === "board")
+        ((def.name === "workspace-board" || def.name === "workspace-leaders" || def.name === "workspace-tavern") && state.view === "board") ||
+        ((def.page !== "chat" || def.view !== "chat") && state.page === def.page && state.view === def.view)
       if (leaked) {
         faults.push({
           engine: page.engine,
@@ -1789,13 +1900,18 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
     chromium = ch
     webkit = wk
 
-    const routedPanels: SheetPanel[] = []
-    const nonRoutePanels: SheetPanel[] = []
+    const ownerDarkPanels: SheetPanel[] = []
+    const ownerLightPanels: SheetPanel[] = []
+    const guestDarkPanels: SheetPanel[] = []
+    const guestLightPanels: SheetPanel[] = []
+    const nonRouteDarkPanels: SheetPanel[] = []
+    const nonRouteLightPanels: SheetPanel[] = []
     const wantSheet = opts.writeSheet !== false
 
-    // Run Chromium passes in parallel tabs (MUCH owner 390 dark + sheet, MUCH owner 360 light, LITTLE owner, MUCH+LITTLE guest, non-routes).
+    // Run Chromium passes in parallel tabs (MUCH owner 390 dark & light + sheet, MUCH owner 360 dark+light, LITTLE owner, MUCH+LITTLE guest + sheet, non-routes dark+light + sheet).
     const chromiumTasks = async (): Promise<{ faults: PhoneFault[]; checked: number }> => {
-      const [pMuch390, pMuch360, pLittle, pGuest, pNonRoute, pNonRouteErr] = await Promise.all([
+      const [pMuch390Dark, pMuch390Light, pMuch360, pLittle, pGuest, pNonRoute, pNonRouteErr] = await Promise.all([
+        ch.newPage(),
         ch.newPage(),
         ch.newPage(),
         ch.newPage(),
@@ -1806,18 +1922,17 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
       try {
         const results = await Promise.all([
           // MUCH owner: 390x664 dark + safe area + open <details> + keyboard + proof sheet panels
-          (async () => {
-            const a = await runRoutedMatrix({
-              page: pMuch390, server: much, role: "owner", datasetLabel: "much",
-              width: 390, height: 664, theme: "dark", safeArea: true, openDetails: true, checkKeyboard: true,
-              capturePanels: wantSheet ? routedPanels : undefined,
-            })
-            const b = await runRoutedMatrix({
-              page: pMuch390, server: much, role: "owner", datasetLabel: "much",
-              width: 390, height: 664, theme: "light", safeArea: true, openDetails: true, checkKeyboard: false,
-            })
-            return { faults: [...a.faults, ...b.faults], checked: a.checked + b.checked }
-          })(),
+          runRoutedMatrix({
+            page: pMuch390Dark, server: much, role: "owner", datasetLabel: "much",
+            width: 390, height: 664, theme: "dark", safeArea: true, openDetails: true, checkKeyboard: true,
+            capturePanels: wantSheet ? ownerDarkPanels : undefined,
+          }),
+          // MUCH owner: 390x664 light + safe area + open <details> + proof sheet panels
+          runRoutedMatrix({
+            page: pMuch390Light, server: much, role: "owner", datasetLabel: "much",
+            width: 390, height: 664, theme: "light", safeArea: true, openDetails: true, checkKeyboard: false,
+            capturePanels: wantSheet ? ownerLightPanels : undefined,
+          }),
           // MUCH owner: 360x640 dark & light + open <details> + keyboard
           (async () => {
             const a = await runRoutedMatrix({
@@ -1842,16 +1957,18 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
             })
             return { faults: [...a.faults, ...b.faults], checked: a.checked + b.checked }
           })(),
-          // Guest: MUCH (360 dark + 390 light + owner-route block checks) & LITTLE (390 dark)
+          // Guest: MUCH (360 dark + 390 light + owner-route block checks, both captured for sheet) & LITTLE (390 dark)
           (async () => {
             const a = await runRoutedMatrix({
               page: pGuest, server: much, role: "guest", datasetLabel: "much",
               width: 360, height: 640, theme: "dark", safeArea: false, openDetails: true, checkKeyboard: true,
+              capturePanels: wantSheet ? guestDarkPanels : undefined,
               verifyGuestBlocks: true,
             })
             const b = await runRoutedMatrix({
               page: pGuest, server: much, role: "guest", datasetLabel: "much",
               width: 390, height: 664, theme: "light", safeArea: true, openDetails: true, checkKeyboard: false,
+              capturePanels: wantSheet ? guestLightPanels : undefined,
             })
             const c = await runRoutedMatrix({
               page: pGuest, server: little, role: "guest", datasetLabel: "little",
@@ -1859,16 +1976,17 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
             })
             return { faults: [...a.faults, ...b.faults, ...c.faults], checked: a.checked + b.checked + c.checked }
           })(),
-          // Non-routed pages & panels: 390x664 light (captured for sheet) + 360x640 dark
+          // Non-routed pages & panels: 390x664 light + 360x640 dark (both captured for sheet)
           (async () => {
             const a = await runNonRouteChecks({
               page: pNonRoute, httpErrorsPage: pNonRouteErr, much, empty, offlineUrl: offline.url,
               width: 390, height: 664, theme: "light", safeArea: true,
-              capturePanels: wantSheet ? nonRoutePanels : undefined,
+              capturePanels: wantSheet ? nonRouteLightPanels : undefined,
             })
             const b = await runNonRouteChecks({
               page: pNonRoute, httpErrorsPage: pNonRouteErr, much, empty, offlineUrl: offline.url,
               width: 360, height: 640, theme: "dark", safeArea: false,
+              capturePanels: wantSheet ? nonRouteDarkPanels : undefined,
             })
             return { faults: [...a.faults, ...b.faults], checked: a.checked + b.checked }
           })(),
@@ -1878,7 +1996,7 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
           checked: results.reduce((s, r) => s + r.checked, 0),
         }
       } finally {
-        await Promise.all([pMuch390.close(), pMuch360.close(), pLittle.close(), pGuest.close(), pNonRoute.close(), pNonRouteErr.close()])
+        await Promise.all([pMuch390Dark.close(), pMuch390Light.close(), pMuch360.close(), pLittle.close(), pGuest.close(), pNonRoute.close(), pNonRouteErr.close()])
       }
     }
 
@@ -1934,12 +2052,27 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
     const [chRes, wkRes] = await Promise.all([chromiumTasks(), webkitTasks()])
     faults.push(...chRes.faults, ...wkRes.faults)
 
-    const sheetPanels = [...routedPanels, ...nonRoutePanels]
+    const pairThemes = (dark: SheetPanel[], light: SheetPanel[]): SheetPanel[] => {
+      const out: SheetPanel[] = []
+      const n = Math.max(dark.length, light.length)
+      for (let i = 0; i < n; i++) {
+        if (dark[i]) out.push(dark[i]!)
+        if (light[i]) out.push(light[i]!)
+      }
+      return out
+    }
+    const sheetPanels = [
+      ...pairThemes(ownerDarkPanels, ownerLightPanels),
+      ...pairThemes(guestDarkPanels, guestLightPanels),
+      ...pairThemes(nonRouteDarkPanels, nonRouteLightPanels),
+    ]
     let sheetPath: string | undefined
     let sheetBytes: number | undefined
+    let sheetTiles: string[] | undefined
     if (wantSheet && sheetPanels.length > 0) {
       sheetPath = opts.sheetPath ?? defaultSheetPath()
       sheetBytes = await composeSheet(ch, sheetPanels, tmp, sheetPath)
+      sheetTiles = sheetPanels.map(p => p.label)
       if (sheetBytes > MAX_SHEET_BYTES) {
         faults.push({
           engine: "chromium",
@@ -1959,6 +2092,7 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
       faults,
       sheetPath,
       sheetBytes,
+      sheetTiles,
       chromiumRan: true,
       webkitRan: !!wk,
       webkitNote,
