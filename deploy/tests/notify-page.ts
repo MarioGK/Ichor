@@ -21,12 +21,12 @@ import {
   defaultPushPrefs,
   getPushState,
   liveNeeds,
-  NotificationsView,
   shouldCloseNotification,
   syncAfterHello,
   toggle,
   type PushState,
 } from "../../src/web/notify.tsx"
+import { NotificationsView } from "../../src/web/settings/tabs/alerts.tsx"
 import { groupNeeds, needCountLabel } from "../../src/web/game/menu.tsx"
 
 function need(ok: unknown, what: string): asserts ok {

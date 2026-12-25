@@ -24,6 +24,7 @@ export function resolveView({
   route,
   seen,
   guest,
+  member,
   project,
   room,
   lastViews,
@@ -32,6 +33,8 @@ export function resolveView({
   route: Route
   seen: boolean
   guest: boolean
+  /** Somebody who belongs to some Gods: the pages of the owner, without the God's folder. */
+  member?: boolean
   project?: Project
   room?: Room
   lastViews: Map<string, string>
@@ -39,7 +42,7 @@ export function resolveView({
   world?: boolean
 }): ResolvedView {
   const id = room?.id ?? project?.id
-  const activeRoute = resolveRouteName(route, guest, { project: !!project, room: !!room })
+  const activeRoute = resolveRouteName(route, guest, { project: !!project, room: !!room }, member)
   const def = routeByName[activeRoute]
   // The home page shows every God when there is more than one.
   const page: AppPage = route.at === "home" && activeRoute === "home" && world && !guest ? "world" : def.page
@@ -102,6 +105,9 @@ export function resolveView({
 export function escapeTarget(route: Route, questOpen: boolean, backTo: string): string | undefined {
   if (questOpen) return backTo
   if (route.at === "folder") return route.id ? "folder" : ""
+  // From a tab of the settings to their list, and from there away.
+  if (route.view === "setup" && route.quest) return `${route.at}/${route.id}/setup`
+  if (route.at === "settings" && route.id) return "settings"
   if (route.at === "w" || route.at === "r") {
     const homeView = route.at === "w" ? "atlas" : "chat"
     if (route.view && route.view !== homeView) return `${route.at}/${route.id}`

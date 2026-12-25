@@ -1,0 +1,46 @@
+/** A throwaway Ichor with everything that the settings can show, an owner and a member of one God. */
+import { Database } from "bun:sqlite"
+import { createHash } from "node:crypto"
+import { join } from "node:path"
+import { startIchor, type Page } from "./page-kit.ts"
+
+const now = Date.now(), H = 3_600_000
+const models = { god: "claudeAgent/claude-opus-5-6:medium", leader: "claudeAgent/claude-opus-5-6:high", party: "claudeAgent/claude-sonnet-5-6:medium", judge: "codex/gpt-5.5:high", helper: "claudeAgent/claude-haiku-5-5:low" }
+const load = (free: number) => ({ at: now, online: true, cores: 46, load1: 12, freeGb: free, totalGb: 62, diskGb: 300 })
+const words = ["We release only on weekdays.", "The owner wants short answers, and a picture of each page before it goes live.", "All money is counted in USD."]
+const project = (id: string, name: string, more: object = {}) => ({ id, name, url: `git@github.com:made-up/${id}.git`, branch: "main", rule: "any", servers: [], push: "ask", models, fallback: "ask", ...more })
+export const made: Record<string, { id: string }[]> = {
+  user: [{ id: "owner", name: "Olive", email: "o@example.invalid", role: "owner", at: 1 }, { id: "mem", name: "Mika", email: "mika@example.invalid", role: "guest", at: 1 }] as never,
+  project: [
+    project("harbor", "Harbor", { members: ["mem"], allowed: { party: ["codex/gpt-5.5:medium"] }, memory: Array.from({ length: 40 }, (_, i) => ({ id: `m${i}`, text: words[i % 3], from: "the owner", at: now - i * H })) }),
+    project("long", "A workspace with a very long name that somebody gave it one evening", { rule: "only", servers: ["delta"], push: "alone" }),
+    project("cinder", "Cinder"), project("rest", "Old lighthouse", { archived: now - 90 * H }),
+  ],
+  room: [{ id: "pier", name: "Pier", owner: "owner", members: ["owner", "mem"], gods: ["harbor"], at: 1, expected: ["later@example.invalid"] }] as never,
+  server: [{ id: "delta", ssh: "me@delta", on: true, load: load(40) }, { id: "gamma", ssh: "me@gamma", on: true, load: load(22) }] as never,
+  habit: [{ id: "h1", project: "harbor", text: "Tell me what is open", by: "owner", on: true, tz: "America/Sao_Paulo", when: { days: [1, 2, 3, 4, 5], at: "08:00" }, at: now, next: now + 9 * H }] as never,
+  routine: [{ id: "r1", project: "harbor", kind: "tidy", state: "done", at: now - 9 * H, ended: now - 9 * H + 60_000, changes: ["Two notes said the same and are one now."], undo: [{ kind: "project", doc: {} }] }] as never,
+  settings: [{ id: "main", home: "git@github.com:made-up/home.git", rent: { on: false, most: 2, day_usd: 1, month_usd: 10, cpu: 4, memory_gb: 8, disk_gb: 20, idle_min: 10, delete_days: 3 }, rent_state: { at: now, balance_usd: 29.68, day_usd: 0.03, month_usd: 0.03 } }] as never,
+}
+/** A session for the member and one for the owner, without a sign-in. */
+export const start = (env: Record<string, string> = {}) => startIchor({
+  docs: Object.entries(made).flatMap(([kind, l]) => l.map(doc => ({ kind, id: doc.id, doc: doc as never }))),
+  env: { ICHOR_TEST: "1", ICHOR_OWNER: "o@example.invalid", ...env },
+  beforeStart(home) {
+    const db = new Database(join(home, "auth.db"), { create: true })
+    db.run("CREATE TABLE sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
+    for (const u of made.user as { id: string; email: string }[]) db.run("INSERT INTO sessions VALUES (?, ?, ?, 'ts', ?)", [createHash("sha256").update(u.id).digest("hex"), u.id, u.email, now + 10 * H])
+    db.close()
+  },
+})
+/** Opens a page as this user at an address. */
+export async function enter(page: Page, url: string, user: "owner" | "mem", hash: string) {
+  await page.cdp("Network.setCookie", { name: "ichor", value: user, url })
+  await page.goto(`${url}/#${hash}`)
+  await page.waitFor(`!!document.querySelector(".app")`, { label: "the page", timeout: 40_000 })
+}
+/** What Ichor has stored now. */
+export function stored(home: string, kind: string, id: string): any {
+  const db = new Database(join(home, "ichor.db"), { readonly: true })
+  try { const r = db.query("SELECT json FROM docs WHERE kind = ? AND id = ?").get(kind, id) as { json: string } | null; return r && JSON.parse(r.json) } finally { db.close() }
+}
