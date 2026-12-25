@@ -5,7 +5,7 @@ import * as add from "./add.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { care, careNow, undo } from "./care.ts"
 import { defaults, elastic, go, stopAll } from "./elastic.ts"
-import { wish } from "./god.ts"
+import { startFresh, wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
 import { habits, removeHabit, setHabit } from "./habits.ts"
 import { history } from "./history.ts"
@@ -249,6 +249,21 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     const memory = id(x.memory)
     const next = (p.memory ?? []).filter(m => m.id !== memory)
     if (next.length !== (p.memory ?? []).length) save("project", { ...p, memory: next })
+  },
+  fresh(x, me) {
+    const hasProj = x.project !== undefined
+    const hasRoom = x.room !== undefined
+    if (hasProj === hasRoom) no("Choose a workspace or a room.")
+    const after = x.after === "" ? "" : id(x.after)
+    const drop = opt(x.drop, v => list(v, 500, id))
+    const forget = opt(x.forget, flag)
+    if (hasRoom) {
+      const room = rooms.mine(me, id(x.room))
+      startFresh({ room: room.id, after, drop, forget })
+      return
+    }
+    const p = workspace(x.project)
+    startFresh({ project: p.id, after, drop, forget })
   },
   tavern(x, me) {
     const p = workspace(x.project)

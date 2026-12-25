@@ -132,7 +132,8 @@ export function parseRepoInput(raw: string): { text: string; label: string } | u
 }
 
 /** Normalizes a repo URL to match existing workspaces client-side. */
-function normRepoKey(raw: string): string {
+function normRepoKey(raw?: string): string {
+  if (!raw) return ""
   const s = raw.trim().replace(/\/+$/, "").replace(/\.git$/i, "")
   const parsed = parseRepoInput(raw)
   if (parsed && parsed.label.includes("/") && /github\.com/i.test(raw)) return `github.com/${parsed.label.toLowerCase()}`
@@ -509,8 +510,9 @@ export function AddWorkspace() {
   const projectByRepoKey = useMemo(() => {
     const m = new Map<string, Project>()
     for (const p of live.project) {
+      if (!p.url) continue
       const k = normRepoKey(p.url)
-      if (!m.has(k) || !p.archived) m.set(k, p)
+      if (k && (!m.has(k) || !p.archived)) m.set(k, p)
     }
     return m
   }, [live.project])
