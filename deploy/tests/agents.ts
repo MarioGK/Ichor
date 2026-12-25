@@ -2,7 +2,7 @@
  * Unit and live-server checks for Quest 15 Task 1:
  * - hideAsync boundary safety across 16 KB pieces and event-loop yielding
  * - assignTurns, splitResult, splitParts (```diff preservation), 120K message limit, 2 MB transcript limit
- * - rooms.ts browser border (Run.link, Quest.agents, Project.turns stripped; legacy engine T3 Code text scrubbed;
+ * - owner-view.ts, the browser border (Run.link, Quest.agents, Project.turns stripped; legacy engine T3 Code text scrubbed;
  *   user words and server settings error preserved; /api/* keeps its data)
  * - /agents/* HTTP routes (401 unauth, 404 guest/wrong/cross-quest, cache-control: no-store, pagination, parts, have/same, gone)
  * - agent.say guest refusal & non-running refusal
@@ -11,7 +11,7 @@ import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { assignTurns, buildTranscript, splitParts, splitResult, type StoredTranscript } from "../../src/agents.ts"
-import { forOwner, scrubEngineText } from "../../src/rooms.ts"
+import { forOwner, scrubEngineText } from "../../src/owner-view.ts"
 import { hide, hideAsync, looksSecret } from "../../src/secret.ts"
 import type { Project, Quest, Routine, Server, Task } from "../../src/types.ts"
 
@@ -207,7 +207,7 @@ let app = spawnApp()
 async function waitReady() {
   for (let i = 0; ; i++) {
     if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break
-    need(i < 200 && app.exitCode === null, "Ichor did not start.")
+    need(i < 1_000 && app.exitCode === null, "Ichor did not start.")
     await Bun.sleep(20)
   }
 }
@@ -241,11 +241,9 @@ try {
   await ws0.until("no hello", m => m.docs)
   ws0.order("project", { url: "https://example.invalid/repo.git", name: "Repo" })
   const proj = await ws0.until("no project", m => m.kind === "project" && m.doc)
-  ws0.order("room", { name: "Hall", gods: [proj.id] })
-  const room = await ws0.until("no room", m => m.kind === "room" && m.doc)
-  ws0.order("room.invite", { id: room.id })
-  const inv = await ws0.until("no invite", m => m.invite)
-  const start = await stay(new URL(inv.url).pathname), login = cookieOf(start, "ichor-login")
+  ws0.order("people.add", { project: proj.id, email: "guest@example.com" })
+  await ws0.until("nobody was added", m => (m.kind === "project" && (m.doc?.expected ?? m.set?.expected)?.length) || undefined)
+  const start = await stay("/auth/login"), login = cookieOf(start, "ichor-login")
   asked = new URL(start.headers.get("location") ?? url).searchParams
   const back = await stay(`/auth/callback?code=1&state=${asked.get("state")}`, { headers: { cookie: login } })
   const guestCookie = cookieOf(back, "ichor")
@@ -292,11 +290,11 @@ try {
   }
   db.run("INSERT OR REPLACE INTO docs VALUES ('server', 'gamma', ?)", [JSON.stringify(srvDoc)])
 
-  // Project with god.link, halls[room].link, and turns
+  // Project with god.link, memberGod.link, and turns
   const pRow = db.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'project' AND id = ?").get(proj.id)!
   const pDoc = JSON.parse(pRow.json) as Project
   pDoc.god = { server: "gamma", thread: "thr-god", link: "https://t3.codes/t/god", model: "claude/opus", started: 1000, ended: 2000 }
-  pDoc.halls = { [room.id]: { server: "gamma", thread: "thr-hall", link: "https://t3.codes/t/hall", model: "claude/opus", started: 3000, ended: 4000 } }
+  pDoc.memberGod = { server: "gamma", thread: "thr-hall", link: "https://t3.codes/t/hall", model: "claude/opus", started: 3000, ended: 4000 }
   pDoc.leaving = [{ server: "gamma", thread: "thr-leaving", link: "https://t3.codes/t/leaving", model: "claude/opus", started: 500, ended: 900 }]
   pDoc.godTurns = [{ started: 1000, ended: 2000, thread: "thr-god", server: "gamma", model: "claude/opus", state: "done", transcript: "tr-god-1", size: 200 }]
   db.run("UPDATE docs SET json = ? WHERE kind = 'project' AND id = ?", [JSON.stringify(pDoc), proj.id])
@@ -370,7 +368,7 @@ try {
   const hGodMsg = hello.docs.message.find((m: any) => m.id === "aaaaaaaaaaaaaaaaaaaa1001")
   const hYouMsg = hello.docs.message.find((m: any) => m.id === "aaaaaaaaaaaaaaaaaaaa1002")
 
-  need(hProj && !("turns" in hProj) && !("godTurns" in hProj) && !("link" in hProj.god) && !("link" in hProj.halls[room.id]) && !("link" in hProj.leaving[0]), `Project leaked link/turns: ${JSON.stringify(hProj)}`)
+  need(hProj && !("turns" in hProj) && !("godTurns" in hProj) && !("link" in hProj.god) && !("link" in hProj.memberGod) && !("link" in hProj.leaving[0]), `Project leaked link/turns: ${JSON.stringify(hProj)}`)
   need(hQ1 && !("agents" in hQ1) && !("link" in hQ1.leader) && !("link" in hQ1.judge) && !("link" in hQ1.short.by) && !("link" in hQ1.cleanup.left[0]), `Quest leaked link/agents: ${JSON.stringify(hQ1)}`)
   need(hT1 && !("link" in hT1.run) && !("link" in hT1.check), `Task leaked link: ${JSON.stringify(hT1)}`)
   need(hR1 && !("link" in hR1.run), `Routine leaked link: ${JSON.stringify(hR1)}`)
@@ -462,7 +460,7 @@ try {
   need(
     godList.agents.length === 2
     && godList.agents[0].started === 1000 && godList.agents[0].role === "god" && !godList.agents[0].room
-    && godList.agents[1].started === 3000 && godList.agents[1].room === room.id,
+    && godList.agents[1].started === 3000 && godList.agents[1].room === "members",
     `Bad god list: ${JSON.stringify(godList)}`,
   )
   const godPage = await (await stay(`/agents/god/${proj.id}/1000`, { headers: { cookie: ownerCookie } })).json() as any

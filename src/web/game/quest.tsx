@@ -23,7 +23,7 @@ import {
 import { LimitModels, QuestModels } from "../model-places.tsx"
 import { can } from "../../rights.ts"
 import { badge, eventReason, lookOnly, partialNote, say, steps, taskSay, usual, usualWords, type QuestStep, type Status, type Usual } from "../../status.ts"
-import type { AgentRun, Happened, Leader, LeftOver as LeftOverItem, Media, Project, Quest, Role, Room, Run, Server, Task, User } from "../../types.ts"
+import type { AgentRun, Happened, Leader, LeftOver as LeftOverItem, Media, Project, Quest, Role, Run, Server, Task, User } from "../../types.ts"
 import { AgentList } from "../agent.tsx"
 import type { ChangesInitial, ChangesLoader } from "../changes.tsx"
 import { ChangeCount, LazyChangesView } from "../diff-lazy.tsx"
@@ -1612,7 +1612,6 @@ export type QuestPageViewProps = {
   servers?: Server[]
   hero?: Leader
   project?: Project
-  room?: Room
   leaders: Leader[]
   users: User[]
   media: Media[]
@@ -1657,7 +1656,6 @@ export function QuestPageView({
   servers,
   hero,
   project,
-  room,
   leaders,
   users,
   media,
@@ -1692,7 +1690,7 @@ export function QuestPageView({
   const mainRef = useRef<HTMLElement>(null)
   const tabRefs = useRef<Partial<Record<QuestTab, HTMLButtonElement | null>>>({})
   const tabBaseId = useId()
-  const scopeName = room ? room.name : project?.name ?? ""
+  const scopeName = project?.name ?? ""
   const goBack = onBack ?? (() => go(backTo))
   const navigate = useCallback((href: string) => {
     const clean = href.startsWith("#") ? href.slice(1) : href
@@ -1928,8 +1926,8 @@ export function QuestPageView({
   )
 
   const here = useMemo<PlaceScope | undefined>(
-    () => q ? questScope(q, room) : undefined,
-    [q?.project, room?.id],
+    () => q ? questScope(q) : undefined,
+    [q?.project],
   )
   // Without it no link to an agent or to changes is drawn.
   const scope = inner ? here : undefined
@@ -2480,9 +2478,8 @@ export function QuestPageView({
                     q={q}
                     tasks={tasks}
                     project={project}
-                    room={room}
                     laterQuest={laterQuest}
-                    laterHref={laterQuest ? `#${questPath(laterQuest, room)}` : undefined}
+                    laterHref={laterQuest ? `#${questPath(laterQuest)}` : undefined}
                     guest={guest}
                     canAct={canAct}
                     flashed={flashed}
@@ -2580,7 +2577,7 @@ export function QuestPageView({
                     {q.laterQuest !== undefined && (
                       <p className="gq-dim">
                         {laterQuest
-                          ? <>Made into <a href={`#${questPath(laterQuest, room)}`}>Quest {q.laterQuest}</a>.</>
+                          ? <>Made into <a href={`#${questPath(laterQuest)}`}>Quest {q.laterQuest}</a>.</>
                           : <>Made into Quest {q.laterQuest}.</>}
                       </p>
                     )}
@@ -2662,7 +2659,7 @@ export function QuestPageView({
                   tell={tell}
                   linkOf={n => {
                     const made = allQuests?.find(x => x.project === q.project && x.n === n)
-                    return made && `#${questPath(made, room)}`
+                    return made && `#${questPath(made)}`
                   }}
                 />
               </Plate>
@@ -2670,9 +2667,9 @@ export function QuestPageView({
               q={q}
               tasks={tasks}
               project={project}
-              room={room}
+             
               laterQuest={laterQuest}
-              laterHref={laterQuest ? `#${questPath(laterQuest, room)}` : undefined}
+              laterHref={laterQuest ? `#${questPath(laterQuest)}` : undefined}
               summary={q.built?.trim() || glance.gets}
               guest={guest}
               canAct={canAct}
@@ -2968,9 +2965,9 @@ export function QuestPageView({
                     q={q}
                     tasks={tasks}
                     project={project}
-                    room={room}
+                   
                     laterQuest={laterQuest}
-                    laterHref={laterQuest ? `#${questPath(laterQuest, room)}` : undefined}
+                    laterHref={laterQuest ? `#${questPath(laterQuest)}` : undefined}
                     guest={guest}
                     canAct={canAct}
                     flashed={flashed}
@@ -3031,9 +3028,8 @@ export function QuestPageView({
 const questSummaryCache = new Map<string, { files: string[]; count: TaskChangeCount }>()
 
 /** Connected drop-in QuestPage matching the app route props. */
-export function QuestPage({ project, room, questId, target, backTo, backLabel, backShort }: {
+export function QuestPage({ project, questId, target, backTo, backLabel, backShort }: {
   project?: Project
-  room?: Room
   questId: string
   target?: string
   backTo: string
@@ -3045,7 +3041,7 @@ export function QuestPage({ project, room, questId, target, backTo, backLabel, b
   const guest = role === "guest"
   const jumpSeq = useJumpSeq()
   const allTasks = useAllTasks()
-  const q = live.quest.find(x => x.id === questId && (room ? x.room === room.id : x.project === project?.id))
+  const q = live.quest.find(x => x.id === questId && x.project === project?.id)
   const locked = useProjectArchived(q?.project)
   const tasks = useTasks(questId)
   const hero = useLeader(q?.hero)
@@ -3128,7 +3124,7 @@ export function QuestPage({ project, room, questId, target, backTo, backLabel, b
       servers={live.server}
       hero={hero}
       project={questProject}
-      room={room}
+     
       leaders={live.leader}
       users={live.user}
       media={live.media}

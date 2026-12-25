@@ -1,7 +1,7 @@
 /** Single table of all routed pages in Ichor, free of React and of the DOM. */
 
 export type Who = "owner" | "guest" | "both"
-export type PageKind = "chat" | "servers" | "folder" | "settings" | "setup" | "history" | "world" | "github"
+export type PageKind = "chat" | "servers" | "folder" | "settings" | "setup" | "history" | "world" | "github" | "effects"
 export type ViewKind = "chat" | "atlas" | "menu" | "board" | "quest" | "page"
 
 export const routes = [
@@ -18,15 +18,11 @@ export const routes = [
   { name: "workspace-agent", pattern: "w/:workspace/quest/:quest/agent/:thread", who: "owner", page: "chat", view: "quest" },
   { name: "workspace-god", pattern: "w/:workspace/god/:turn", who: "owner", page: "chat", view: "chat" },
   { name: "workspace-setup", pattern: "w/:workspace/setup", who: "owner", page: "setup", view: "page" },
-  { name: "room-chat", pattern: "r/:room", who: "both", page: "chat", view: "chat" },
-  { name: "room-board", pattern: "r/:room/board", who: "both", page: "chat", view: "board" },
-  { name: "room-quest", pattern: "r/:room/quest/:quest", who: "owner", page: "chat", view: "quest" },
-  { name: "room-agent", pattern: "r/:room/quest/:quest/agent/:thread", who: "owner", page: "chat", view: "quest" },
-  { name: "room-setup", pattern: "r/:room/setup", who: "both", page: "setup", view: "page" },
   { name: "servers", pattern: "servers", who: "owner", page: "servers", view: "page" },
   { name: "folder", pattern: "folder", who: "owner", page: "folder", view: "page" },
   { name: "folder-file", pattern: "folder/:file", who: "owner", page: "folder", view: "page" },
   { name: "settings", pattern: "settings", who: "both", page: "settings", view: "page" },
+  { name: "settings-effects", pattern: "settings/effects", who: "both", page: "effects", view: "page" },
   { name: "settings-github", pattern: "settings/github", who: "both", page: "github", view: "page" },
 ] as const satisfies readonly {
   name: string
@@ -43,7 +39,7 @@ export const routeByName = Object.fromEntries(routes.map(r => [r.name, r])) as R
 
 export type Route = {
   name: RouteName
-  at: "home" | "menu" | "w" | "r" | "servers" | "folder" | "settings"
+  at: "home" | "menu" | "w" | "servers" | "folder" | "settings"
   id: string
   view: string
   quest: string
@@ -101,6 +97,13 @@ function decodeSeg(s: string): string {
   try { return decodeURIComponent(s) } catch { return s }
 }
 
+/** Rooms are a part of their God now. An old link to one leads to the chat, the quests or the settings of the God that has taken it in. */
+export function oldLink(hash: string, projects: readonly { id: string; was?: string[] }[]): string | undefined {
+  const [at, id = "", view = "", ...rest] = hash.replace(/^#/, "").split("/")
+  const p = at === "r" && id ? projects.find(p => p.was?.includes(id)) : undefined
+  return p && ["w", p.id, view || "chat", ...rest].filter(Boolean).join("/")
+}
+
 /** Parses a URL hash strictly against the `routes` table. Unknown addresses fall back to `home` (`matched: false`). */
 export function parseRoute(hash: string): Route {
   const raw = hash.startsWith("#") ? hash.slice(1) : hash
@@ -125,9 +128,9 @@ export function parseRoute(hash: string): Route {
     const params = matchPattern(def.pattern, segs)
     if (!params) continue
     const head = segs[0]
-    if (head === "w" || head === "r") {
-      const id = decodeSeg(params.workspace ?? params.room ?? "")
-      const view = segs[2] || (head === "w" ? "atlas" : "chat")
+    if (head === "w") {
+      const id = decodeSeg(params.workspace ?? "")
+      const view = segs[2] || "atlas"
       const quest = decodeSeg(params.quest ?? params.turn ?? "")
       const target = params.thread !== undefined ? `agent/${params.thread}${queryPart}` : undefined
       return { name: def.name, at: head, id, view, quest, ...(target ? { target } : {}), raw, matched: true }
@@ -140,20 +143,19 @@ export function parseRoute(hash: string): Route {
 
   // 2. Recognized sub-paths of table routes (message focus, board/leader/tavern jump, quest target, settings section).
   const [at = "", rawId = "", view = "", rawQuest = "", ...rest] = segs
-  const id = at === "w" || at === "r" ? decodeSeg(rawId) : rawId
-  const quest = at === "w" || at === "r" ? decodeSeg(rawQuest) : rawQuest
-  if ((at === "w" || at === "r") && id) {
-    const space = at === "w" ? "workspace" : "room"
+  const id = at === "w" ? decodeSeg(rawId) : rawId
+  const quest = at === "w" ? decodeSeg(rawQuest) : rawQuest
+  if (at === "w" && id) {
     if (view === "chat" && segs.length <= 4) {
-      const name = `${space}-chat` as RouteName
+      const name = "workspace-chat" as RouteName
       if (name in routeByName) return { name, at, id, view: "chat", quest, raw, matched: true }
     }
-    if ((view === "board" || (at === "w" && (view === "leaders" || view === "tavern" || view === "trophies"))) && segs.length === 4 && quest) {
-      const name = `${space}-${view}` as RouteName
+    if (["board", "leaders", "tavern", "trophies"].includes(view) && segs.length === 4 && quest) {
+      const name = `workspace-${view}` as RouteName
       if (name in routeByName) return { name, at, id, view, quest, raw, matched: true }
     }
     if (view === "quest" && quest && rest.length > 0) {
-      const name = `${space}-quest` as RouteName
+      const name = "workspace-quest" as RouteName
       if (name in routeByName) return { name, at, id, view: "quest", quest, target: `${rest.join("/")}${queryPart}`, raw, matched: true }
     }
   }
@@ -168,11 +170,10 @@ export function parseRoute(hash: string): Route {
 export function resolveRouteName(
   route: Route,
   guest: boolean,
-  has: { project: boolean; room: boolean },
+  has: { project: boolean },
   member = false,
 ): RouteName {
   if (!route.matched || !canSee(route.name, guest, member)) return "home"
   if (route.name.startsWith("workspace-") && !has.project) return "home"
-  if (route.name.startsWith("room-") && !has.room) return "home"
   return route.name
 }

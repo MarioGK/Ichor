@@ -894,7 +894,6 @@ export type AgentViewProps = {
   task?: Pick<Task, "n" | "title">
   questTitle?: string
   project?: Pick<Project, "id" | "name" | "logo">
-  roomName?: string
   /** In-Ichor links for back/footer navigation. */
   questUrl?: string
   chatUrl?: string
@@ -929,7 +928,6 @@ export function AgentView({
   task,
   questTitle,
   project,
-  roomName,
   questUrl,
   chatUrl,
   onBack,
@@ -1136,7 +1134,7 @@ export function AgentView({
 
   const title = agentTitle(agent, { hero, projectName: project?.name })
   const subtitle = isGod
-    ? (roomName ? `Room: ${roomName}` : (agent.room ? "Room conversation" : "Workspace conversation"))
+    ? (agent.room ? "With a member's words" : "With the owner's words")
     : task?.title ?? questTitle
   const modelLabel = formatModel(agent.model)
   const endedWord = agent.state === "done"
@@ -1304,10 +1302,10 @@ export function AgentView({
       <footer className="ag-foot">
         {isGod ? (
           <div className="ag-foot-note">
-            <span>{agent.room ? "Talk to this God in the room." : "Talk to this God in its conversation."}</span>
+            <span>Talk to this God in its conversation.</span>
             {chatUrl && (
               <a className="button quiet" href={chatUrl}>
-                {agent.room ? "Open the room" : "Open the conversation"}
+                Open the conversation
               </a>
             )}
           </div>
@@ -1416,7 +1414,6 @@ export type AgentPageProps = {
   tasks?: readonly Task[]
   questTitle?: string
   project?: Pick<Project, "id" | "name" | "logo">
-  roomName?: string
   /** Known changed files for turning worktree/file paths in Markdown into Changes links. */
   changedFiles?: readonly string[]
   /** Known threads of this quest for turning T3 thread links in Markdown into Agent links. */
@@ -1457,7 +1454,6 @@ export function AgentPage({
   tasks,
   questTitle,
   project,
-  roomName,
   changedFiles,
   questThreads,
   onBack,
@@ -1729,10 +1725,8 @@ export function AgentPage({
   const questUrl = target.kind === "quest" && effectiveScope
     ? questHref(effectiveScope, target.questId)
     : undefined
-  const godRoom = data?.agent.role === "god" ? data.agent.room : undefined
-  const effectiveRoomName = roomName ?? (godRoom ? liveState.room.find(r => r.id === godRoom)?.name : undefined)
   const chatUrl = target.kind === "god"
-    ? chatHref(target.projectId, godRoom)
+    ? chatHref(target.projectId)
     : undefined
 
   return (
@@ -1745,7 +1739,6 @@ export function AgentPage({
       task={task}
       questTitle={questTitle}
       project={project}
-      roomName={effectiveRoomName}
       questUrl={questUrl}
       chatUrl={chatUrl}
       onBack={onBack}

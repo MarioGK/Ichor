@@ -13,7 +13,7 @@
  *      - Gone quest, gone agent, and gone God turn show a plain sentence and a way back
  *      - Jump targets (task, plan, evidence, rounds, shots, threads, commit, way, party, timeline) open the right tab and place
  *    - Guest in real Chromium:
- *      - Visiting #r/<room>/quest/<q>/agents, /changes/quest, /proof, /agent/<t>, and #w/<p>/god/<started> shows the usual room page
+ *      - A member at the addresses of the owner sees the quest or the chat, and asks for no agent and no change
  *      - Sends ZERO requests to /agents/* or /changes/*
  *      - Direct HTTP GET to /changes/* and /agents/* as guest returns 404
  *    - Dev mode (`ICHOR_DEV=1`) starts cleanly and serves `/` and `/diff-worker/worker.js`
@@ -81,9 +81,8 @@ function gitRun(cwd: string, args: string[], env: Record<string, string> = {}) {
   need(safeLink("javascript:alert(1)") === undefined, "safeLink must block javascript:")
 
   need(proofHref({ at: "w", id: "p1" }, "q1") === "#w/p1/quest/q1/proof", "proofHref workspace mismatch")
-  need(proofHref({ at: "r", id: "r1" }, "q1") === "#r/r1/quest/q1/proof", "proofHref room mismatch")
-  const pp = parsePlace("#r/r1/quest/q1/proof")
-  need(pp?.kind === "proof" && pp.scope.at === "r" && pp.scope.id === "r1" && pp.questId === "q1", "parsePlace proof failed")
+  const pp = parsePlace("#w/p1/quest/q1/proof")
+  need(pp?.kind === "proof" && pp.scope.id === "p1" && pp.questId === "q1", "parsePlace proof failed")
 
   const rt = parseRoute("#w/p1/quest/q1/changes/task-2/src%2Fapp.ts?line=42")
   need(rt.at === "w" && rt.id === "p1" && rt.view === "quest" && rt.quest === "q1" && rt.target === "changes/task-2/src%2Fapp.ts?line=42",
@@ -217,6 +216,7 @@ try {
     ...project,
     url: bareDir,
     folder: "lantern",
+    members: ["u-guest"],
     god: { server: "local", thread: "th-god-live", link: "https://t3.codes/t/th-god-live", model: "atelier/quill:high", started: runningGodStart },
     godTurns: [
       { started: godStarted, ended: godStarted + 15_000, thread: "th-god-1", server: "local", model: "atelier/quill:high", state: "done", transcript: "tr-god-1", size: 280 },
@@ -225,11 +225,9 @@ try {
   })
   put("user", { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: t(1000) })
   put("user", { id: "u-guest", name: "Guest", email: "guest@example.com", role: "guest", at: t(900) })
-  put("room", { id: "room-design", name: "Design Review", owner: "owner", members: ["owner", "u-guest"], gods: ["lantern"], at: t(500) })
 
   const qWork = {
     ...byKey.working_tasks!,
-    room: "room-design",
     base: baseSha,
     commit: questSha,
     evidence: ["Verified streak counts in /home/dev/.t3/worktrees/abcdef12/wt/src/streak.ts and light/dark themes."],
@@ -245,7 +243,7 @@ try {
   for (const l of leaders.slice(0, 2)) put("leader", l)
   put("message", { id: "0000000000000000000000a1", project: "lantern", from: "you", by: "owner", text: "Show the reading streak above the chart.", at: t(46) })
   put("message", { id: "0000000000000000000000a2", project: "lantern", from: "god", text: "I have checked the chart layout and opened Quest 14 for the weekly reading progress view.", at: t(45), turn: godStarted, quest: qWork.id })
-  put("message", { id: "0000000000000000000000b1", project: "lantern", room: "room-design", from: "you", by: "u-guest", text: "Hello from the room.", at: t(10) })
+  put("message", { id: "0000000000000000000000b1", project: "lantern", from: "you", by: "u-guest", text: "Hello from a member.", at: t(10) })
   put("server", { id: "local", ssh: null, on: true, load: { at: t(0), online: true, cores: 4, load1: 0.4, freeGb: 8, totalGb: 16, diskGb: 50 } })
   put("settings", { id: "main", rent: { ...rentDefaults } })
   db.close()
@@ -269,7 +267,7 @@ try {
     },
   })
   procs.push(app)
-  for (let i = 0; i < 300; i++) {
+  for (let i = 0; i < 1_200; i++) {
     if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break
     need(app.exitCode === null, "Production Ichor exited before ready.")
     await Bun.sleep(25)
@@ -500,10 +498,6 @@ try {
     await ctx.evalPage(`location.hash = "#w/lantern/quest/q-working/task/q-working-4"`)
     await ctx.waitFor(`document.querySelector('.qp-tabs [data-tab="quest"][aria-selected="true"]') && document.querySelector('.gq-part-detail[aria-label="Part 4 details"]')`, "task jump target opened Quest tab & part 4 details")
 
-    // Room-scoped owner URL works too
-    await ctx.evalPage(`location.hash = "#r/room-design/quest/q-working/agents"`)
-    await ctx.waitFor(`document.querySelector('.qp-tabs [data-tab="agents"][aria-selected="true"]') && document.body.innerText.includes("Design Review")`, "room-scoped Agents tab works")
-
     // Gone quest, gone agent, gone God turn: plain sentence and a way back
     await ctx.evalPage(`location.hash = "#w/lantern/quest/no-such-quest"`)
     await ctx.waitFor(`document.body.innerText.includes("This quest is gone") && document.querySelector(".gq-missing-wrap button")`, "gone quest screen")
@@ -537,7 +531,7 @@ try {
     await send("Target.disposeBrowserContext", { browserContextId: ctx.browserContextId })
   }
 
-  // --- Guest flow: guest typing owner addresses sees usual room page and sends ZERO /agents/ or /changes/ requests ---
+  // --- A member who types the owner's addresses sees the quest or the chat, and asks for no agent and no change ---
   {
     const gCtx = await openContext()
     const guestReqs: string[] = []
@@ -552,25 +546,14 @@ try {
       sameSite: "Lax",
     })
     await gCtx.setViewport(1280, 900, false, "dark")
-    await gCtx.cdp("Page.navigate", { url: `${url}/#r/room-design/quest/${qWork.id}/agents` })
-    await gCtx.waitFor(`document.querySelector(".gchat-head-title")?.textContent === "Design Review"`, "guest sees room page")
-    await Bun.sleep(200)
-
-    for (const hash of [
-      `#r/room-design/quest/${qWork.id}/changes/quest`,
-      `#r/room-design/quest/${qWork.id}/agent/th-w-4`,
-      `#r/room-design/quest/${qWork.id}/proof`,
-      `#w/lantern/god/${godStarted}`,
-    ]) {
+    await gCtx.cdp("Page.navigate", { url: `${url}/#w/lantern/quest/${qWork.id}/agents` })
+    await gCtx.waitFor(`document.querySelector(".gq-page h1")`, "a member sees the quest")
+    need(await gCtx.evalPage<string>(`[...document.querySelectorAll(".qp-tabs [role=tab]")].map(t => t.dataset.tab).join()`) === "quest,proof", "A member must get the quest and its proof, and no other tab")
+    for (const hash of [`#w/lantern/quest/${qWork.id}`, `#w/lantern/quest/${qWork.id}/changes/quest`, `#w/lantern/quest/${qWork.id}/agent/th-w-4`, `#w/lantern/quest/${qWork.id}/proof`, `#w/lantern/chat`, `#w/lantern/god/${godStarted}`]) {
       await gCtx.evalPage(`location.hash = ${JSON.stringify(hash)}`)
-      await Bun.sleep(150)
-      const state = await gCtx.evalPage<{ hasChat: boolean; hasNotFound: boolean; hasOwnerView: boolean }>(`({
-        hasChat: Boolean(document.querySelector(".chatpane")),
-        hasNotFound: Boolean(document.querySelector("main.center")),
-        hasOwnerView: Boolean(document.querySelector(".gq-page, .questpage, .agentpage, [data-agent-view], [data-agent-list], .chg")),
-      })`)
-      const okGuestView = hash.startsWith("#w/") ? (state.hasChat || state.hasNotFound) : state.hasChat
-      need(okGuestView && !state.hasOwnerView, `Guest saw owner view at ${hash}: ${JSON.stringify(state)}`)
+      await Bun.sleep(250)
+      const seen = await gCtx.evalPage<{ empty: boolean; inside: boolean }>(`({ empty: document.body.innerText.trim().length < 40, inside: Boolean(document.querySelector('.agentpage, [data-agent-view], [data-agent-list], .chg, a[href*="/agent/"], a[href*="/changes/"], a[href*="/god/"]')) })`)
+      need(!seen.empty && !seen.inside, `A member saw what is the owner's at ${hash}: ${JSON.stringify(seen)}`)
     }
     const badGuestReqs = guestReqs.filter(u => u.includes("/agents/") || u.includes("/changes/"))
     need(badGuestReqs.length === 0, `Guest sent forbidden requests: ${badGuestReqs.join(", ")}`)

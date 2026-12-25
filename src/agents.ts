@@ -578,7 +578,10 @@ export function agentsOfQuest(q: Quest, tasks = all("task").filter(t => t.quest 
   return [...byThread.values()].sort((a, b) => a.started - b.started || a.thread.localeCompare(b.thread))
 }
 
-/** All known God turns of a workspace in order of start, synthesizing from live `god`/`halls` if legacy. */
+/** The God's second thread, for turns with a member's words. */
+const second = (p: Project): Record<string, Run> => p.memberGod ? { members: p.memberGod } : {}
+
+/** All known God turns of a workspace in order of start, synthesizing from the live runs when there are none. */
 export function turnsOfProject(p: Project): KeptTurn[] {
   const byStarted = new Map<number, KeptTurn>()
   for (const t of (p.godTurns ?? []) as KeptTurn[]) byStarted.set(t.started, t)
@@ -596,7 +599,7 @@ export function turnsOfProject(p: Project): KeptTurn[] {
     })
   }
   addFallback(p.god)
-  for (const [room, run] of Object.entries(p.halls ?? {})) addFallback(run, room)
+  for (const [room, run] of Object.entries(second(p))) addFallback(run, room)
 
   return [...byStarted.values()].sort((a, b) => a.started - b.started)
 }
@@ -637,7 +640,7 @@ function snapTask(t: Task): TaskSnap {
   return { quest: t.quest, n: t.n, role: t.role, state: t.state, run: t.run, check: t.check }
 }
 function snapProject(p: Project): ProjectSnap {
-  return { archived: p.archived, god: p.god, halls: { ...(p.halls ?? {}) } }
+  return { archived: p.archived, god: p.god, halls: second(p) }
 }
 
 function trimAgents(agents: KeptAgent[]): KeptAgent[] {
@@ -731,7 +734,7 @@ function applyRun(
 
   if (idx < 0) {
     const hint = isOver ? consumeHint(agentHints, `${q.id}\0${run.thread}`) : undefined
-    const inferred = isOver && !hint ? inferEndedState(q, role, extra.n) : undefined
+    const inferred = isOver && !hint ? inferEndedState(q, role, extra.n, run.started) : undefined
     const rec: KeptAgent = {
       thread: run.thread,
       role,
@@ -772,7 +775,7 @@ function applyRun(
   // Run has ended. Only transition if it was previously running (never clobber an already-ended run like short.by).
   if (cur.state === "running") {
     const hint = consumeHint(agentHints, `${q.id}\0${run.thread}`)
-    const inferred = !hint ? inferEndedState(q, cur.role, cur.n) : undefined
+    const inferred = !hint ? inferEndedState(q, cur.role, cur.n, cur.started) : undefined
     const next: KeptAgent = {
       ...cur,
       ended: run.ended ?? Date.now(),
@@ -793,7 +796,7 @@ function markReplacedRun(q: Quest, agents: KeptAgent[], prevRun: Run | undefined
   const cur = agents[idx]!
   if (cur.state !== "running") return { changed: false }
   const hint = consumeHint(agentHints, `${q.id}\0${prevRun.thread}`)
-  const inferred = !hint ? inferEndedState(q, cur.role, cur.n) : undefined
+  const inferred = !hint ? inferEndedState(q, cur.role, cur.n, cur.started) : undefined
   const next: KeptAgent = {
     ...cur,
     ended: Date.now(),
@@ -958,9 +961,9 @@ function onProjectChange(p: Project) {
   }
 
   syncGodRun(p.god, prev?.god, undefined)
-  const roomIds = new Set([...Object.keys(p.halls ?? {}), ...Object.keys(prev?.halls ?? {})])
+  const roomIds = new Set([...Object.keys(second(p)), ...Object.keys(prev?.halls ?? {})])
   for (const room of roomIds) {
-    syncGodRun(p.halls?.[room], prev?.halls?.[room], room)
+    syncGodRun(second(p)[room], prev?.halls?.[room], room)
   }
 
   if (changed) saveProjectTurns(p, turns)
@@ -1251,7 +1254,7 @@ function reconcileOnStart() {
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i]!
       if (a.state === "running" && !activeThreads.has(a.thread)) {
-        const inferred = inferEndedState(q, a.role, a.n)
+        const inferred = inferEndedState(q, a.role, a.n, a.started)
         agents[i] = { ...a, ended: Date.now(), state: inferred.state, ...(inferred.why && { why: inferred.why }) }
         changed = true
       }
@@ -1269,7 +1272,7 @@ function reconcileOnStart() {
     const active = new Map<string, { run: Run; room?: string }>()
     if (!p.archived) {
       if (p.god && !p.god.ended) active.set(`${p.god.started}\0${p.god.thread}`, { run: p.god })
-      for (const [room, run] of Object.entries(p.halls ?? {})) {
+      for (const [room, run] of Object.entries(second(p))) {
         if (!run.ended) active.set(`${run.started}\0${run.thread}`, { run, room })
       }
     }

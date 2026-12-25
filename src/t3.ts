@@ -112,7 +112,7 @@ async function titled(s: Server, p: Project, name: string): Promise<Listed[] | u
   return list.filter(t => !t.settled && !retired.has(`${s.id} ${t.threadId}`) && (t.title === name || (oldName !== undefined && t.title === oldName))).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
 }
 
-const GONE = /\bthread\b[^\r\n]*no longer available/i
+const GONE = /\bthread\b[^\r\n]*(?:no longer available|was not found)/i
 
 export type ThreadMessage = {
   role: string
@@ -324,7 +324,7 @@ export async function look(r: Run): Promise<Look> {
 async function reallyLook(r: Run): Promise<Look> {
   const d = await show(at(r), r.thread, 1)
   if (!("thread" in d)) {
-    const gone = /no longer available/i.test(said(d))
+    const gone = GONE.test(said(d))
     return { state: gone ? "failed" : "unknown", text: "", link: r.link, why: gone ? "The agent's messages are gone from its server." : short(d) }
   }
   const { status, link, updatedAt, pendingRequestCount, runCount } = d.thread
@@ -480,7 +480,7 @@ export async function park(s: Server, onlyOrPass?: Run | Pass, maybePass?: Pass)
     : [
         ...all("task").flatMap(t => [t.run, t.check]),
         ...all("quest").flatMap(q => [q.leader, q.judge]),
-        ...all("project").flatMap(p => [p.god, ...Object.values(p.halls ?? {})]),
+        ...all("project").flatMap(p => [p.god, p.memberGod]),
         ...all("routine").map(r => r.run),
       ]
   const branches = runs.filter((r): r is Run => !!r?.branch && (!!only || r.server === s.id)).sort((a, b) => b.started - a.started)

@@ -2,7 +2,7 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { can } from "../rights.ts"
 import { say, usual, type ActionWhat, type Usual } from "../status.ts"
-import type { AgentRun, Leader, Project, Quest, Role, Room, Run, Task } from "../types.ts"
+import type { AgentRun, Leader, Project, Quest, Role, Run, Task } from "../types.ts"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { MainButton, NowNext, StepLine } from "./now.tsx"
@@ -13,7 +13,7 @@ import { questPath, busy, Face, Icon, isShortCheck, over, span, State, StateIcon
 import { formatModel, RoleIcon, roleNames, Way } from "./way.tsx"
 
 export { questPath } from "./ui.tsx"
-export const questScope = (q: Quest, room?: Room): PlaceScope => room ? { at: "r", id: room.id } : { at: "w", id: q.project }
+export const questScope = (q: Quest): PlaceScope => ({ at: "w", id: q.project })
 
 /** Opens an agent's page inside Ichor (never a new window, never needs Run.link, hidden from guests). */
 export function Thread({
@@ -72,7 +72,6 @@ export type QuestCardViewProps = {
   locked?: boolean
   full?: boolean
   chosen?: boolean
-  room?: Room
   hideBuilt?: boolean
   tell: (what: string, text?: string) => boolean
   now?: number
@@ -90,7 +89,6 @@ export const QuestCardView = memo(function QuestCardView({
   locked,
   full,
   chosen,
-  room,
   hideBuilt,
   tell,
   now,
@@ -115,7 +113,7 @@ export const QuestCardView = memo(function QuestCardView({
     [q, tasks, owner, project?.push, project?.live, locked, titleOf, now],
   )
 
-  const href = `#${questPath(q, room)}`
+  const href = `#${questPath(q)}`
   const showNeeds = canAct && status.needs
 
   return <article
@@ -133,7 +131,6 @@ export const QuestCardView = memo(function QuestCardView({
       {owner && <span className="face"><Face leader={hero} size={full ? 40 : 34} /></span>}
       <div className="quest-id">
         <div className="quest-card-meta">
-          {room && project && <span className="quest-space"><WorkspaceLogo projectId={project.id} logoId={project.logo?.show?.id} size={16} surface="plate" /><span>{project.name}</span></span>}
           {q.n !== undefined && <span className="quest-card-num">Quest {q.n}</span>}
           <State q={q} guest={!owner} waiting={status.group === "wait"} />
           {owner && <Age q={q} now={now} />}
@@ -175,13 +172,13 @@ export const QuestCardView = memo(function QuestCardView({
       <a className="button quiet open" href={href} aria-current={chosen ? "page" : undefined}>Open the quest</a>
     </div>}
 
-    {owner && <CardDetails q={q} tasks={tasks} room={room} />}
+    {owner && <CardDetails q={q} tasks={tasks} />}
   </article>
 })
 
 /** Raw text, agent links and commit stay reachable under "Details", closed at first (owner only). */
-function CardDetails({ q, tasks, room }: { q: Quest; tasks: Task[]; room?: Room }) {
-  const scope = questScope(q, room)
+function CardDetails({ q, tasks }: { q: Quest; tasks: Task[] }) {
+  const scope = questScope(q)
   const hasWhy = !!q.why?.trim()
   const hasCommit = !!q.commit
   const runs: { key: string; label: string; run: Run }[] = []
@@ -221,7 +218,6 @@ export const QuestCard = memo(function QuestCard({
   q,
   full,
   chosen,
-  room,
   hideBuilt,
   guest,
   project: projectProp,
@@ -231,7 +227,6 @@ export const QuestCard = memo(function QuestCard({
   q: Quest
   full?: boolean
   chosen?: boolean
-  room?: Room
   hideBuilt?: boolean
   guest?: boolean
   project?: Project
@@ -268,7 +263,7 @@ export const QuestCard = memo(function QuestCard({
     locked={locked}
     full={full}
     chosen={chosen}
-    room={room}
+   
     hideBuilt={hideBuilt}
     tell={tell}
   />
@@ -364,9 +359,9 @@ export function Orders({
 }
 
 /** Everybody who stands in the party now: Leader with picture, running tasks, and active Judge. */
-export const Party = memo(function Party({ q, tasks, hero, large, now, room, scope }: { q: Quest; tasks: Task[]; hero?: Leader; large?: boolean; now?: number; room?: Room; scope?: PlaceScope }) {
+export const Party = memo(function Party({ q, tasks, hero, large, now, scope }: { q: Quest; tasks: Task[]; hero?: Leader; large?: boolean; now?: number; scope?: PlaceScope }) {
   if (over(q)) return null
-  const effectiveScope = scope ?? questScope(q, room)
+  const effectiveScope = scope ?? questScope(q)
   type Row = { key: string; kind: "leader" | "task" | "helper" | "judge"; role?: Role; name: string; what: string; run?: Run; active?: boolean }
   const rows: Row[] = []
 
@@ -533,7 +528,6 @@ export const JudgeRounds = memo(function JudgeRounds({
   showReasons,
   showEvidence,
   now,
-  room,
   scope,
   place,
   agents,
@@ -543,12 +537,11 @@ export const JudgeRounds = memo(function JudgeRounds({
   showReasons?: boolean
   showEvidence?: boolean
   now?: number
-  room?: Room
   scope?: PlaceScope
   place?: PlaceFn
   agents?: readonly AgentRun[]
 }) {
-  const effectiveScope = scope ?? questScope(q, room)
+  const effectiveScope = scope ?? questScope(q)
   const rounds = useMemo(() => extractRounds(q, agents), [q, agents])
   const [pinnedKey, setPinnedKey] = useState<string | null>(null)
   const [focusedKey, setFocusedKey] = useState<string | null>(null)

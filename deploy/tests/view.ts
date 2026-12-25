@@ -1,5 +1,5 @@
 /**
- * End-to-end tests for src/view.ts, Media optional fields, and guest() filtering in src/rooms.ts:
+ * End-to-end tests for src/view.ts, Media optional fields, and what a member gets of them:
  * - Every sample in deploy/tests/samples/files/files.json returns its code word through view().
  * - Disk cache at ${home}/media-view/<id>.json (dir 0700, file 0600); second call starts no reader.
  * - Two concurrent calls read only once.
@@ -8,7 +8,7 @@
  * - Legacy Media documents without `kind` work (including ZIP/Office kind detection).
  * - Invalid IDs are refused without touching disk.
  * - kindOfFile() classifies virtual large ZIPs/Office files reading only the end of the file.
- * - guest() in src/rooms.ts passes `kind`, `odd`, `macros` on and stays backward-compatible.
+ * - a member gets `kind`, `odd`, `macros` on and stays backward-compatible.
  */
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -120,7 +120,7 @@ try {
   const store = await import("../../src/store.ts")
   await import("../../src/media.ts")
   const { isTransient, workerCount } = await import("../../src/readable.ts")
-  const { guest, scope } = await import("../../src/rooms.ts")
+  const shared = await import("../../src/shared.ts")
   const { kindOfFile, view } = await import("../../src/view.ts")
 
   need(store.home === homeDir, `Expected store.home=${homeDir}, got ${store.home}`)
@@ -131,7 +131,7 @@ try {
     id: string,
     name: string,
     bytes: Uint8Array,
-    opts?: { type?: string; kind?: Kind; odd?: string; macros?: boolean; room?: string; project?: string },
+    opts?: { type?: string; kind?: Kind; odd?: string; macros?: boolean; project?: string },
   ): Media => {
     writeFileSync(join(mediaDir, id), bytes, { mode: 0o600 })
     const doc: Media = {
@@ -142,7 +142,6 @@ try {
       by: "owner",
       at: Date.now(),
       ...(opts?.project !== undefined && { project: opts.project }),
-      ...(opts?.room !== undefined && { room: opts.room }),
       ...(opts?.kind !== undefined && { kind: opts.kind }),
       ...(opts?.odd !== undefined && { odd: opts.odd }),
       ...(opts?.macros !== undefined && { macros: opts.macros }),
@@ -365,25 +364,12 @@ try {
     need(nonZipCalls === 0 && txtRes.kind === "text", `Non-ZIP kindOfFile unexpected: ${JSON.stringify(txtRes)}`)
   }
 
-  // 8. guest() in src/rooms.ts passes kind, odd, macros on, omits project, and keeps legacy docs working
+  // 8. A member gets the files of their God with kind, odd and macros, older files as they are, and none of another God.
   {
-    const room = store.save("room", {
-      id: "r_view",
-      name: "Files Room",
-      owner: "owner",
-      members: ["owner", "u_guest"],
-      gods: [],
-      at: Date.now(),
-    })
-    const otherRoom = store.save("room", {
-      id: "r_other",
-      name: "Private Room",
-      owner: "owner",
-      members: ["owner"],
-      gods: [],
-      at: Date.now(),
-    })
-    const guestScope = scope({ id: "u_guest", owner: false, session: "s_guest" })
+    store.save("user", { id: "u_guest", name: "Guest", email: "", role: "guest", at: 1 })
+    for (const id of ["p_shared", "p_other"]) store.save("project", { id, name: id, url: "", branch: "main", rule: "any", servers: [], push: "ask", models: {} as never })
+    store.savePeople("p_shared", ["u_guest"], [])
+    const guest = (m: Media) => shared.view({ id: "u_guest", owner: false, session: "s_guest" }, "media", m)
 
     const richMedia: Media = {
       id: "m_rich",
@@ -392,18 +378,16 @@ try {
       size: 1234,
       by: "owner",
       at: Date.now(),
-      project: "p_secret",
-      room: room.id,
+      project: "p_shared",
       kind: "word",
       odd: "Named as a Word document, but it is a zip archive.",
       macros: true,
     }
-    const gRich = guest(guestScope, "media", richMedia) as Media | undefined
-    need(gRich !== undefined, "Guest should see room media")
-    need(gRich.kind === "word", `guest() dropped kind: ${JSON.stringify(gRich)}`)
-    need(gRich.odd === richMedia.odd, `guest() dropped odd: ${JSON.stringify(gRich)}`)
-    need(gRich.macros === true, `guest() dropped macros: ${JSON.stringify(gRich)}`)
-    need(gRich.project === undefined, `guest() must not leak project: ${JSON.stringify(gRich)}`)
+    const gRich = guest(richMedia)
+    need(gRich !== undefined, "A member should see a file of their God")
+    need(gRich.kind === "word", `A member misses kind: ${JSON.stringify(gRich)}`)
+    need(gRich.odd === richMedia.odd, `A member misses odd: ${JSON.stringify(gRich)}`)
+    need(gRich.macros === true, `A member misses macros: ${JSON.stringify(gRich)}`)
 
     const legacyMedia: Media = {
       id: "m_legacy",
@@ -412,17 +396,17 @@ try {
       size: 42,
       by: "owner",
       at: Date.now(),
-      room: room.id,
+      project: "p_shared",
     }
-    const gLegacy = guest(guestScope, "media", legacyMedia) as Media | undefined
+    const gLegacy = guest(legacyMedia)
     need(gLegacy !== undefined && gLegacy.id === "m_legacy" && !("kind" in gLegacy) && !("odd" in gLegacy) && !("macros" in gLegacy),
-      `guest() mishandled legacy media: ${JSON.stringify(gLegacy)}`)
+      `A member gets a wrong legacy media: ${JSON.stringify(gLegacy)}`)
 
-    const forbiddenMedia: Media = { ...richMedia, id: "m_other", room: otherRoom.id }
-    need(guest(guestScope, "media", forbiddenMedia) === undefined, "Guest must not see media from another room")
+    const forbiddenMedia: Media = { ...richMedia, id: "m_other", project: "p_other" }
+    need(guest(forbiddenMedia) === undefined && guest({ ...richMedia, project: undefined }) === undefined, "A member must not see a file of another God, or of none")
   }
 
-  console.log(`All view checks passed (${manifest.length} samples cached 0600 in 0700 dir, concurrent dedup, SIGKILL/mem/timeout not cached, legacy media, kindOfFile, guest() fields).`)
+  console.log(`All view checks passed (${manifest.length} samples cached 0600 in 0700 dir, concurrent dedup, SIGKILL/mem/timeout not cached, legacy media, kindOfFile, fields for a member).`)
 } finally {
   rmSync(homeDir, { recursive: true, force: true })
 }

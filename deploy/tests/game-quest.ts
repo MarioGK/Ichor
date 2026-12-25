@@ -20,7 +20,7 @@ import { basename, join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { partialNote, say, usual } from "../../src/status.ts"
-import type { Project, Quest, Room, Task } from "../../src/types.ts"
+import type { Project, Quest, Task } from "../../src/types.ts"
 import { buildWounds, extractJudgeRounds, liveTryTarget, shouldShowJudgeFight } from "../../src/web/game/fight.tsx"
 import { questGlance, QuestPageView, type QuestPageViewProps } from "../../src/web/game/quest.tsx"
 import { findChromium } from "../logo-shots.ts"
@@ -332,7 +332,7 @@ for (const q of quests) {
   }
 }
 
-// Archived, missing, room, legacy, wants, deep-link
+// Archived, missing, legacy, wants, deep-link
 {
   const archHtml = renderPage(byKey.asking, { locked: true })
   need(archHtml.includes("This workspace is archived") && archHtml.includes("Bring it back"), "archived: missing banner")
@@ -341,8 +341,6 @@ for (const q of quests) {
   const missHtml = renderPage(undefined)
   need(missHtml.includes("This quest is gone") && missHtml.includes("Back to the quest board"), "missing: missing empty state")
 
-  const room: Room = { id: "r1", name: "Hall of Lanterns", owner: "owner", members: ["owner"], gods: [project.id], at: NOW }
-  need(renderPage(byKey.working_tasks, { room, project: undefined }).includes("Hall of Lanterns"), "room: missing room name")
 
   const legHtml = renderPage(byKey.delivered_legacy, { target: "timeline" })
   need(hasText(legHtml, partialNote) && legHtml.includes("Quest posted") && legHtml.includes("Delivered"), "legacy: missing partialNote/timeline")

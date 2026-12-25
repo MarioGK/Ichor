@@ -1,6 +1,6 @@
 /**
  * Verifies src/web/places.ts, src/web/markdown.tsx (place + lazy DiffBlock), src/web/agent.tsx, and src/web/agent.css:
- * 1. Pure tests for places.ts: building & parsing every quest/room/god address, resolving file:///...,
+ * 1. Pure tests for places.ts: building & parsing every quest/god address, resolving file:///...,
  *    worktrees paths with :12/#L12, T3 Code thread links (t3.codes, t3:, t3code:), and blocking unsafe schemes.
  * 2. Static SSR HTML checks (renderToStaticMarkup):
  *    - Markdown without place (never dead links, never raw brackets, >2000-line diff starts folded)
@@ -58,23 +58,15 @@ function need(ok: unknown, msg: string): asserts ok {
 
 function checkPlaces() {
   const wScope: PlaceScope = { at: "w", id: "proj 1/a" }
-  const rScope: PlaceScope = { at: "r", id: "room-42" }
 
-  // Build & parse round-trips (workspace + room + god + encoded special chars)
+  // Build & parse round-trips (workspace + god + encoded special chars)
   const hAgents = agentsHref(wScope, "q/15")
   need(hAgents === "#w/proj%201%2Fa/quest/q%2F15/agents", `Unexpected agentsHref: ${hAgents}`)
   need(JSON.stringify(parsePlace(hAgents)) === JSON.stringify({ kind: "agents", scope: wScope, questId: "q/15" }), "agents round-trip failed")
 
-  const hRoomAgents = agentsHref(rScope, "q15")
-  need(hRoomAgents === "#r/room-42/quest/q15/agents", `Unexpected room agentsHref: ${hRoomAgents}`)
-  need(JSON.stringify(parsePlace(hRoomAgents)) === JSON.stringify({ kind: "agents", scope: rScope, questId: "q15" }), "room agents round-trip failed")
-
   const hAgent = agentHref(wScope, "q15", "th:abc/1")
   need(hAgent === "#w/proj%201%2Fa/quest/q15/agent/th%3Aabc%2F1", `Unexpected agentHref: ${hAgent}`)
   need(JSON.stringify(parsePlace(hAgent)) === JSON.stringify({ kind: "agent", scope: wScope, questId: "q15", thread: "th:abc/1" }), "agent round-trip failed")
-
-  const hRoomAgent = agentHref(rScope, "q15", "th-2")
-  need(JSON.stringify(parsePlace(hRoomAgent)) === JSON.stringify({ kind: "agent", scope: rScope, questId: "q15", thread: "th-2" }), "room agent round-trip failed")
 
   const hChg = changesHref(wScope, "q15", "task-2", "src/web/agent.tsx", 42)
   need(hChg === "#w/proj%201%2Fa/quest/q15/changes/task-2/src%2Fweb%2Fagent.tsx?line=42", `Unexpected changesHref: ${hChg}`)
@@ -83,10 +75,11 @@ function checkPlaces() {
     `changes round-trip failed: ${JSON.stringify(parsePlace(hChg))}`,
   )
 
+  need(parsePlace("#r/room-42/quest/q15/agents") === undefined, "There are no rooms any more")
   // Also handles multi-segment unencoded paths in changes route
-  const parsedMulti = parsePlace("#r/room-42/quest/q15/changes/quest/src/web/agent.tsx?line=9")
+  const parsedMulti = parsePlace("#w/room-42/quest/q15/changes/quest/src/web/agent.tsx?line=9")
   need(
-    JSON.stringify(parsedMulti) === JSON.stringify({ kind: "changes", scope: rScope, questId: "q15", view: "quest", path: "src/web/agent.tsx", line: 9 }),
+    JSON.stringify(parsedMulti) === JSON.stringify({ kind: "changes", scope: { at: "w", id: "room-42" }, questId: "q15", view: "quest", path: "src/web/agent.tsx", line: 9 }),
     `multi-segment changes parse failed: ${JSON.stringify(parsedMulti)}`,
   )
 

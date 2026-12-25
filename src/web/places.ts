@@ -3,7 +3,7 @@
  * file paths and external agent links inside agent text into safe Ichor places.
  */
 
-export type PlaceScope = { at: "w" | "r"; id: string }
+export type PlaceScope = { at: "w"; id: string }
 
 export type ParsedPlace =
   | { kind: "agents"; scope: PlaceScope; questId: string }
@@ -84,8 +84,8 @@ export function godTurnHref(projectId: string, started: number): string {
   return `#w/${enc(projectId)}/god/${enc(String(started))}`
 }
 
-export function chatHref(projectId: string, roomId?: string): string {
-  return roomId ? `#r/${enc(roomId)}` : `#w/${enc(projectId)}`
+export function chatHref(projectId: string): string {
+  return `#w/${enc(projectId)}/chat`
 }
 
 // --- Read encoded Ichor hash addresses ---
@@ -110,7 +110,7 @@ export function parsePlace(hash: string): ParsedPlace | undefined {
   const segs = pathPart.split("/")
   if (segs.length < 4) return undefined
   const at = segs[0]
-  if (at !== "w" && at !== "r") return undefined
+  if (at !== "w") return undefined
   const id = dec(segs[1]!)
   if (!id) return undefined
   const section = segs[2]

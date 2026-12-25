@@ -1,7 +1,7 @@
 /** Small pieces that many parts of the page share. */
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { badge, needsYou } from "../status.ts"
-import type { Leader, Quest, Room } from "../types.ts"
+import type { Leader, Quest } from "../types.ts"
 import mark from "./brand/icon.svg"
 import { frames, frameStyle, type FrameKind } from "./frames.ts"
 import { useProjectLogoId } from "./live.ts"
@@ -169,10 +169,7 @@ function WorkspaceTile({ id, size, surface }: { id: string; size: number; surfac
   return <WorkspaceLogo projectId={id} logoId={logoId} size={size} surface={surface} />
 }
 
-export const Tile = ({ kind, id, size = 40, surface }: { kind: "workspace" | "room"; id: string; size?: number; surface?: Surface }) =>
-  kind === "workspace"
-    ? <WorkspaceTile id={id} size={size} surface={surface} />
-    : <Sigil kind="room" src={pick(id)} size={size} />
+export const Tile = ({ id, size = 40, surface }: { kind?: "workspace"; id: string; size?: number; surface?: Surface }) => <WorkspaceTile id={id} size={size} surface={surface} />
 export const Person = ({ id, size = 32 }: { id?: string; size?: number }) =>
   <Sigil kind="person" src={pick(id ?? "")} size={size} />
 export const Face = ({ leader, size = 36 }: { leader?: Leader; size?: number }) =>
@@ -245,4 +242,4 @@ export const useRoute = () => useSyncExternalStore(moved, read)
 export const go = (to: string) => { location.hash = to }
 
 /** The address of a quest page. */
-export const questPath = (q: Pick<Quest, "id" | "project">, room?: Pick<Room, "id">) => room ? `r/${room.id}/quest/${q.id}` : `w/${q.project}/quest/${q.id}`
+export const questPath = (q: Pick<Quest, "id" | "project">) => `w/${q.project}/quest/${q.id}`

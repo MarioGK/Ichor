@@ -1,15 +1,15 @@
-/** The frame of the page: which workspace or room is open, and what shows when there is nothing to show yet. */
+/** The frame of the page: which workspace is open, and what shows when there is nothing to show yet. */
 import { useEffect, useMemo, useRef, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 import { isOwner } from "../rights.ts"
-import type { Project, Quest, Room, Task } from "../types.ts"
+import type { Project, Quest, Task } from "../types.ts"
 import { AddWorkspace, clearWaitingProject, isWaitingProject, openAdd } from "./add.tsx"
 import { AtlasHost } from "./atlas/host.tsx"
 import { escapeTarget, resolveView } from "./atlas/route.ts"
 import { markChatSeen } from "./atlas/seen.ts"
 import { Feast } from "./effects.tsx"
 import { Files } from "./filecard.tsx"
-import { Gate, NoRooms, NotFound, Notices, Share, Welcome } from "./game/gate.tsx"
+import { Gate, NoGod, NotFound, Notices, Share, Welcome } from "./game/gate.tsx"
 import { TipAnnouncer, ToastStack } from "./game/kit.tsx"
 import { later, loadRest } from "./game/later.tsx"
 import { Menu, PhoneBar } from "./game/menu.tsx"
@@ -19,11 +19,11 @@ import { useAllTasks, useLeader, useLive, useTasks, type State } from "./live.ts
 import { useNotify, useOpenNeeds } from "./notify.tsx"
 import { shownProject } from "./order.ts"
 import { agentsHref, parsePlace, questHref, type ParsedPlace, type PlaceScope } from "./places.ts"
-import { type RouteName } from "./routes.ts"
+import { oldLink, type RouteName } from "./routes.ts"
 import { go, Icon, mark, questPath, Tile, useNow, useRoute, WorkspaceLogo, type Route } from "./ui.tsx"
 import "./worker.ts"
 
-// Remember where the person came from before opening a quest page, per workspace or room.
+// Remember where the person came from before opening a quest page, per workspace.
 const lastViews = new Map<string, string>()
 // Remember the previous hash when opening an agent page or God's turn so Back returns to the exact origin.
 const backOrigin = new Map<string, string>()
@@ -38,8 +38,8 @@ const HistoryPage = later(async () => (await import("./game/history.tsx")).Histo
 const Servers = later(async () => (await import("./game/servers.tsx")).Servers, "div")
 const FolderPage = later(async () => (await import("./folder.tsx")).FolderPage, "div")
 const Device = later(async () => (await import("./settings.tsx")).Device, "div")
+const EffectsPage = later(async () => (await import("./game/effects-page.tsx")).EffectsPage, "div")
 const GithubPage = later(async () => (await import("./game/github.tsx")).GithubPage, "div")
-const RoomSettings = later(async () => (await import("./settings.tsx")).RoomSettings, "div")
 const Workspace = later(async () => (await import("./settings.tsx")).Workspace, "div")
 
 function labelForBack(to: string, live: State): string {
@@ -52,7 +52,7 @@ function labelForBack(to: string, live: State): string {
   if (p?.kind === "agent") return "Back to the agent"
   if (p?.kind === "god") return "Back to the God's turn"
   const segs = clean.split("/")
-  if ((segs[0] === "w" || segs[0] === "r") && segs[2] === "quest" && segs[3]) {
+  if (segs[0] === "w" && segs[2] === "quest" && segs[3]) {
     const q = live.quest.find(x => x.id === segs[3])
     return q?.n !== undefined ? `Back to Quest ${q.n}` : "Back to the quest"
   }
@@ -62,7 +62,6 @@ function labelForBack(to: string, live: State): string {
   if (segs[2] === "tavern") return "Back to the tavern"
   if (segs[2] === "history") return "Back to History"
   if (segs[2] === "chat") return "Back to the God"
-  if (segs[0] === "r") return "Back to the room"
   if (segs[0] === "w") return "Back to the map"
   return "Back"
 }
@@ -70,7 +69,7 @@ function labelForBack(to: string, live: State): string {
 /** The chat that shows: the one in the address, else the last one, else the first. */
 function chosen(live: State, route: Route) {
   const guest = live.me?.role === "guest"
-  const explicit = route.at === "w" || route.at === "r"
+  const explicit = route.at === "w"
   let at = route.at, id = route.id
   if (!explicit) {
     let last = ""
@@ -78,10 +77,9 @@ function chosen(live: State, route: Route) {
     ;[at = "home", id = ""] = last.split("/") as [Route["at"]?, string?]
   }
   const project = !guest && at === "w" ? live.project.find(p => p.id === id && (explicit || !p.archived)) : undefined
-  const room = at === "r" ? live.room.find(r => r.id === id && (explicit || !r.archived)) : undefined
-  if (project || room || (explicit && id)) return { project, room }
+  if (project || (explicit && id)) return { project }
   const first = guest ? undefined : live.project.filter(p => !p.archived).sort((a, b) => a.name.localeCompare(b.name))[0]
-  return { project: first, room: first ? undefined : live.room.filter(r => !r.archived).sort((a, b) => a.name.localeCompare(b.name))[0] }
+  return { project: first }
 }
 
 type PageContext = {
@@ -89,7 +87,6 @@ type PageContext = {
   route: Route
   guest: boolean
   project?: Project
-  room?: Room
   id?: string
   showAtlas: boolean
   page: string
@@ -104,15 +101,10 @@ type PageContext = {
   godBackLabel: string
 }
 
-/** Until each God has one chat for all, a member talks to it in their room. */
-const roomOf = (live: State, project?: Project) => project && live.me?.role === "member" ? live.room.find(r => !r.archived && r.gods.length === 1 && r.gods[0] === project.id) : undefined
-
-const renderChatOrEmpty = ({ live, route, guest, project, room: here, id }: PageContext): ReactNode => {
-  const room = here ?? roomOf(live, project)
-  return project || room
-    ? <Chat key={room?.id ?? id} project={project} room={room} focus={route.view === "chat" && route.quest ? route.quest : undefined} />
-    : <main className="center">{guest ? <NoRooms /> : <Welcome archived={live.project.filter(p => p.archived).sort((a, b) => a.name.localeCompare(b.name))} />}</main>
-}
+const renderChatOrEmpty = ({ live, route, guest, project }: PageContext): ReactNode =>
+  project
+    ? <Chat key={project.id} project={project} focus={route.view === "chat" && route.quest ? route.quest : undefined} />
+    : <main className="center">{guest ? <NoGod /> : <Welcome archived={live.project.filter(p => p.archived).sort((a, b) => a.name.localeCompare(b.name))} />}</main>
 
 const renderHomeOrAtlas = (ctx: PageContext): ReactNode =>
   ctx.page === "world" ? <main><World /></main>
@@ -121,7 +113,7 @@ const renderHomeOrAtlas = (ctx: PageContext): ReactNode =>
     : renderChatOrEmpty(ctx)
 
 const renderAgent = ({ route, place, agentBackTo, agentBackLabel }: PageContext): ReactNode => {
-  const scope: PlaceScope = place?.kind === "agent" ? place.scope : { at: route.at === "r" ? "r" : "w", id: route.id }
+  const scope: PlaceScope = place?.kind === "agent" ? place.scope : { at: "w", id: route.id }
   const questId = place?.kind === "agent" ? place.questId : route.quest
   const thread = place?.kind === "agent" ? place.thread : (route.target?.startsWith("agent/") ? route.target.slice(6) : "")
   return <QuestAgentRoute
@@ -157,16 +149,11 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
       backLabel={godBackLabel}
     />,
   "workspace-setup": ({ project }) => <main><Workspace key={project!.id} p={project!} /></main>,
-  "room-chat": renderChatOrEmpty,
-  "room-board": renderChatOrEmpty,
-  "room-quest": ({ route, project, room, backTo, backLabel, backShort }) =>
-    <QuestPage key={route.quest} project={project} room={room} questId={route.quest} target={route.target} backTo={backTo} backLabel={backLabel} backShort={backShort} />,
-  "room-agent": renderAgent,
-  "room-setup": ({ room }) => <main><RoomSettings room={room!} /></main>,
   servers: () => <main><Servers /></main>,
   folder: ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
   "folder-file": ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
   settings: () => <main><Device /></main>,
+  "settings-effects": () => <main><EffectsPage /></main>,
   "settings-github": () => <main><GithubPage /></main>,
 }
 
@@ -176,14 +163,15 @@ function App() {
   const waitingNew = !guest && route.at === "w" && !!route.id
     && !live.project.some(p => p.id === route.id)
     && isWaitingProject(route.id)
-  const { project, room } = chosen(live, route)
-  const asks = useOpenNeeds(live).length
+  const { project } = chosen(live, route)
+  const archivedProjects = new Set(live.project.filter(p => p.archived).map(p => p.id))
   const rawHash = route.raw ?? ""
   const place = !guest ? parsePlace(rawHash) : undefined
-  // An address that names a God or a room that is not there says so, instead of showing another one.
-  const missing = live.seen && (route.at === "w" || route.at === "r") && !!route.id && !project && !room
+  const asks = useOpenNeeds(live).length
+  // An address that names a God that is not there says so, instead of showing another one.
+  const missing = live.seen && route.at === "w" && !!route.id && !project
   const { id, activeRoute, page, questOpen, agentOpen, godOpen: godRouteOpen, atlas, view, showAtlas, showBoard, backTo, backLabel, backShort } = resolveView({
-    route, seen: live.seen, guest, member, project, room, lastViews,
+    route, seen: live.seen, guest, member, project, lastViews,
     world: live.project.filter(p => !p.archived).length > 1,
   })
   // Track previous route for Back navigation on agent and God-turn pages.
@@ -210,13 +198,18 @@ function App() {
   const godBackTo = godRouteOpen ? (backOrigin.get(rawHash) ?? godDefaultBack) : backTo
   const godBackLabel = labelForBack(godBackTo, live)
 
-  const workspaceTabs = !guest && !!project && !room && !waitingNew
+  const workspaceTabs = !guest && !!project && !waitingNew
   const chatShown = live.seen && workspaceTabs && !godRouteOpen && (view === "chat" || (view === "board" && typeof innerWidth === "number" && innerWidth >= 1180))
   const lastGodAt = chatShown && project
-    ? live.message.reduce((max, m) => (m.project === project.id && !m.room && m.from === "god" && !m.quest && m.at > max ? m.at : max), 0)
+    ? live.message.reduce((max, m) => (m.project === project.id && m.from === "god" && !m.quest && m.at > max ? m.at : max), 0)
     : 0
 
-  useNotify({ live, route, page, view, project, room, asks })
+  useNotify({ live, route, page, view, project, asks })
+  // A link from before leads to the God that has taken the room in.
+  useEffect(() => {
+    const to = live.seen ? oldLink(location.hash, live.project) : undefined
+    if (to) location.replace(`#${to}`)
+  }, [live.seen, live.project, route])
   useEffect(() => {
     if (!live.seen || !isOwner(live.me)) return
     if (route.at === "settings" && route.id === "add") {
@@ -232,10 +225,10 @@ function App() {
   useEffect(() => { if (chatShown && project) markChatSeen(project.id, lastGodAt) }, [chatShown, project?.id, lastGodAt])
   useEffect(() => { document.title = asks ? `(${asks}) Ichor` : "Ichor" }, [asks])
   useEffect(() => {
-    if ((route.at === "w" && project && !project.archived && route.id === id) || (route.at === "r" && room && !room.archived && route.id === id)) {
+    if (route.at === "w" && project && !project.archived && route.id === id) {
       try { localStorage.setItem("last", `${route.at}/${id}`) } catch {}
     }
-  }, [route, id, project?.archived, room?.archived])
+  }, [route, id, project?.archived])
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
       // Alt and a number opens the God that shows this number, Escape goes one step back.
@@ -262,18 +255,18 @@ function App() {
   if (!live.seen) return <Gate live={live} />
 
   const mainContent = waitingNew ? <main className="center"><div className="hello"><img src={mark} alt="" width={88} height={88} /><p role="status">Opening your new workspace…</p></div></main>
-    : missing ? <main className="center"><NotFound kind={route.at === "r" ? "room" : "workspace"} onSearch={openSearch} /></main>
-    : pageRenderers[activeRoute]({ live, route, guest, project, room, id, page, showAtlas, atlas, backTo, backLabel, backShort, place, agentBackTo, agentBackLabel, godBackTo, godBackLabel })
+    : missing ? <main className="center"><NotFound kind="workspace" onSearch={openSearch} /></main>
+    : pageRenderers[activeRoute]({ live, route, guest, project, id, page, showAtlas, atlas, backTo, backLabel, backShort, place, agentBackTo, agentBackLabel, godBackTo, godBackLabel })
 
   return <div className="app" data-page={page} data-view={view}>
     <Menu route={route} current={page === "chat" || page === "setup" || page === "history" ? id : undefined} />
     {mainContent}
-    {showBoard && !waitingNew && <aside aria-label="Quest board"><Board project={project} room={room} view={route.view} quest={route.quest} /></aside>}
-    <PhoneBar route={route} view={view} project={project} room={room} />
+    {showBoard && !waitingNew && <aside aria-label="Quest board"><Board project={project} view={route.view} quest={route.quest} /></aside>}
+    <PhoneBar route={route} view={view} project={project} />
     <Notices live={live} />
     <Share live={live} />
     <Files />
-    <SearchPanel project={project} room={room} />
+    <SearchPanel project={project} />
     <AddWorkspace />
     <TipAnnouncer />
     <Feast />
@@ -331,21 +324,20 @@ function QuestAgentRoute({ scope, questId, thread, backTo, backLabel }: {
 }) {
   const live = useLive()
   const tasks = useTasks(questId)
-  const room: Room | undefined = scope.at === "r" ? live.room.find(r => r.id === scope.id) : undefined
-  const q = live.quest.find(x => x.id === questId && (scope.at === "r" ? x.room === scope.id : x.project === scope.id))
+  const q = live.quest.find(x => x.id === questId && x.project === scope.id)
   const hero = useLeader(q?.hero)
-  const project = q ? live.project.find(p => p.id === q.project) : (scope.at === "w" ? live.project.find(p => p.id === scope.id) : undefined)
+  const project = q ? live.project.find(p => p.id === q.project) : live.project.find(p => p.id === scope.id)
   const questThreads = useMemo(() => q ? buildThreadMap(q, tasks, hero?.name) : undefined, [q, tasks, hero?.name])
 
   if (!q) {
-    const safeBack = scope.at === "r" ? (room ? `r/${room.id}` : "") : (project ? `w/${project.id}` : "")
+    const safeBack = project ? `w/${project.id}` : ""
     return <MissingPlace
       title="This agent is gone"
       text="The quest this agent belonged to is not here any more."
       backTo={safeBack}
-      backLabel={room ? "Back to the room" : project ? "Back to the God" : "Back"}
+      backLabel={project ? "Back to the God" : "Back"}
       project={project}
-      scopeName={room?.name ?? project?.name}
+      scopeName={project?.name}
     />
   }
 
@@ -357,7 +349,6 @@ function QuestAgentRoute({ scope, questId, thread, backTo, backLabel }: {
       tasks={tasks}
       questTitle={q.title}
       project={project}
-      roomName={room?.name}
       questThreads={questThreads}
       onBack={() => go(backTo)}
       backLabel={backLabel}
@@ -384,14 +375,11 @@ function GodTurnRoute({ projectId, startedRaw, backTo, backLabel }: {
       scopeName={project?.name}
     />
   }
-  const hallEntry = Object.entries(project.halls ?? {}).find(([, run]) => run.started === validStarted)
-  const roomName = hallEntry ? live.room.find(r => r.id === hallEntry[0])?.name : undefined
 
   return <main className="agentpage">
     <AgentPage
       target={{ kind: "god", projectId: project.id, started: validStarted }}
       project={project}
-      roomName={roomName}
       onBack={() => go(backTo)}
       backLabel={backLabel}
     />
