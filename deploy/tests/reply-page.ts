@@ -471,8 +471,8 @@ const contrastScript = (theme: "dark" | "light", selector: string) => `(() => {
 try {
   const ownerPage = await browser.newPage({ width: 1440, height: 900, mobile: false, theme: "dark" })
   await ownerPage.goto(`${ichor.url}/open/${encodeURIComponent(ichor.key)}`)
-  await ownerPage.waitFor(`document.querySelector(".say textarea")`, "owner app ready")
-  await ownerPage.eval(`location.hash = "#w/lantern"`)
+  await ownerPage.waitFor(`document.querySelector(".rail-list .row-chat")`, "owner app ready")
+  await ownerPage.eval(`location.hash = "#w/lantern/chat"`)
   await ownerPage.waitFor(`document.querySelectorAll(".item[data-item]").length >= 6`, "lantern stream rendered")
   await installClipboardSpy(ownerPage)
 
@@ -663,12 +663,12 @@ try {
     await ownerPage.waitFor(`document.querySelector(".composer-reply-who")?.textContent === "God" && document.activeElement === document.querySelector(".say textarea")`, "Enter replaced reply with God")
 
     // Reply never leaks to another chat
-    await ownerPage.eval(`location.hash = "#w/cinder"`)
+    await ownerPage.eval(`location.hash = "#w/cinder/chat"`)
     await ownerPage.waitFor(`document.querySelector(".who h1")?.textContent === "Cinder Notes"`, "switched to Cinder")
     eq(await ownerPage.eval<boolean>(`Boolean(document.querySelector(".composer-reply"))`), false, "reply must not move to another chat")
 
     // Back to Lantern -> still there, and survives full reload!
-    await ownerPage.eval(`location.hash = "#w/lantern"`)
+    await ownerPage.eval(`location.hash = "#w/lantern/chat"`)
     await ownerPage.waitFor(`document.querySelector(".composer-reply-who")?.textContent === "God"`, "reply still present on Lantern")
     await ownerPage.reload()
     await ownerPage.waitFor(`document.querySelector(".composer-reply-who")?.textContent === "God"`, "reply survived reload")
@@ -769,7 +769,7 @@ try {
   // --- G. Archived chat: desktop has only Copy ---
   {
     await ownerPage.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
-    await ownerPage.eval(`location.hash = "#w/vault"`)
+    await ownerPage.eval(`location.hash = "#w/vault/chat"`)
     await ownerPage.waitFor(`document.querySelector('.item[data-msg="m-vault-1"]') && document.querySelector(".archived-bar")`, "archived workspace loaded")
     const pos = await ownerPage.eval<{ x: number; y: number }>(`(() => {
       const r = document.querySelector('.item[data-msg="m-vault-1"] .msg').getBoundingClientRect();
@@ -785,7 +785,7 @@ try {
   {
     for (const [width, theme] of [[360, "dark"], [390, "light"]] as const) {
       await ownerPage.setViewport({ width, height: 800, mobile: true, theme })
-      await ownerPage.eval(`location.hash = "#w/lantern"`)
+      await ownerPage.eval(`location.hash = "#w/lantern/chat"`)
       await ownerPage.waitFor(`document.querySelector('.item[data-msg="m-god-1"]')`, `lantern phone ${width}px`)
       await Bun.sleep(80)
 
@@ -913,7 +913,7 @@ try {
     eq(await ownerPage.eval<boolean>(`Boolean(document.querySelector(".hold-bar"))`), false, "hold on button must do nothing")
 
     // Archived chat on phone: hold bar sits above .archived-bar and has only Copy
-    await ownerPage.eval(`location.hash = "#w/vault"`)
+    await ownerPage.eval(`location.hash = "#w/vault/chat"`)
     await ownerPage.waitFor(`document.querySelector('.item[data-msg="m-vault-1"]') && document.querySelector(".archived-bar")`, "archived chat on phone")
     const archTarget = await ownerPage.eval<{ x: number; y: number }>(`(() => {
       const r = document.querySelector('.item[data-msg="m-vault-1"] .msg').getBoundingClientRect();
@@ -994,11 +994,11 @@ try {
       };
     })()`
 
-    // 1. Desktop 1440px: establish history #w/cinder -> #w/deep so Back can be verified at the end
+    // 1. Desktop 1440px: establish history #w/cinder/chat -> #w/deep/chat so Back can be verified at the end
     await ownerPage.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
-    await ownerPage.eval(`location.hash = "#w/cinder"`)
+    await ownerPage.eval(`location.hash = "#w/cinder/chat"`)
     await ownerPage.waitFor(`document.querySelector(".who h1")?.textContent === "Cinder Notes"`, "history base Cinder")
-    await ownerPage.eval(`location.hash = "#w/deep"`)
+    await ownerPage.eval(`location.hash = "#w/deep/chat"`)
     await ownerPage.waitFor(`document.querySelector('.item[data-msg="m-deep-reply-gone-quest"]')`, "Deep Archive loaded")
 
     // Confirm >300 messages: m-deep-005, asking-q-deep-old-state, and q-deep-before are NOT in DOM yet
@@ -1017,7 +1017,7 @@ try {
     await ownerPage.waitFor(`document.querySelector('.item[data-item="m-deep-loaded"][data-flash]')`, "Enter jumped and flashed loaded message")
     const loadedJump = await ownerPage.eval<{ visible: boolean; flash: boolean; distFromBottom: number }>(inViewScript("m-deep-loaded"))
     need(loadedJump?.visible && loadedJump.flash, `loaded message must be visible with data-flash: ${JSON.stringify(loadedJump)}`)
-    eq(await ownerPage.eval<string>(`location.hash`), "#w/deep", "reply jump must not change address")
+    eq(await ownerPage.eval<string>(`location.hash`), "#w/deep/chat", "reply jump must not change address")
     await ownerPage.waitFor(`document.querySelector(".fresh")`, "To the end button visible after jump")
     await ownerPage.eval(`document.querySelector(".fresh").click()`)
     await ownerPage.waitFor(`!document.querySelector(".fresh")`, "To the end button scrolled back to end")
@@ -1047,7 +1047,7 @@ try {
     await ownerPage.waitFor(`document.querySelector('.item[data-item="m-deep-005"][data-flash]')`, "old >300 message fetched and flashed")
     const oldMsgJump = await ownerPage.eval<{ visible: boolean; flash: boolean; scrollTop: number }>(inViewScript("m-deep-005"))
     need(oldMsgJump?.visible && oldMsgJump.flash, `old >300 message not visible/flashed: ${JSON.stringify(oldMsgJump)}`)
-    eq(await ownerPage.eval<string>(`location.hash`), "#w/deep", "old message jump must not change address")
+    eq(await ownerPage.eval<string>(`location.hash`), "#w/deep/chat", "old message jump must not change address")
     await ownerPage.waitFor(`document.querySelector(".fresh")`, "To the end button after old message jump")
     await ownerPage.eval(`document.querySelector(".fresh").click()`)
     await ownerPage.waitFor(`!document.querySelector(".fresh")`, "returned to end from old message")
@@ -1090,9 +1090,9 @@ try {
     await ownerPage.eval(`document.querySelector(".fresh")?.click()`)
 
     // 9. Search jump by address (#w/deep/chat/m-deep-005) still works + reply jump afterwards wins + Back still works
-    await ownerPage.eval(`location.hash = "#w/cinder"`)
+    await ownerPage.eval(`location.hash = "#w/cinder/chat"`)
     await ownerPage.waitFor(`document.querySelector(".who h1")?.textContent === "Cinder Notes"`, "before search base")
-    await ownerPage.eval(`location.hash = "#w/deep"`)
+    await ownerPage.eval(`location.hash = "#w/deep/chat"`)
     await ownerPage.waitFor(`document.querySelector('.item[data-msg="m-deep-reply-loaded"]')`, "at Deep Archive before search")
     // Open search with Ctrl+K and pick m-deep-005
     await ownerPage.key("k", { modifiers: 2 })
@@ -1107,15 +1107,15 @@ try {
     await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-loaded"] .reply-quote-btn').click()`)
     await ownerPage.waitFor(`document.querySelector('.item[data-item="m-deep-loaded"][data-flash]')`, "reply jump after search jump won")
     eq(await ownerPage.eval<string>(`location.hash`), "#w/deep/chat/m-deep-005", "reply jump left search hash untouched")
-    // Back goes straight back to #w/deep, then #w/cinder (no extra history entries from reply jumps!)
+    // Back goes straight back to #w/deep/chat, then #w/cinder/chat (no extra history entries from reply jumps!)
     await ownerPage.eval(`history.back()`)
-    await ownerPage.waitFor(`location.hash === "#w/deep"`, "Back returned from search jump to #w/deep")
+    await ownerPage.waitFor(`location.hash === "#w/deep/chat"`, "Back returned from search jump to #w/deep/chat")
     await ownerPage.eval(`history.back()`)
-    await ownerPage.waitFor(`location.hash === "#w/cinder"`, "Second Back returned to #w/cinder")
+    await ownerPage.waitFor(`location.hash === "#w/cinder/chat"`, "Second Back returned to #w/cinder/chat")
 
     // 10. Phone 390px: tap target >= 44px, 0 overflow, hold on reply line shows Reply/Copy (no jump!), tap jumps!
     await ownerPage.setViewport({ width: 390, height: 800, mobile: true, theme: "dark" })
-    await ownerPage.eval(`location.hash = "#w/deep"`)
+    await ownerPage.eval(`location.hash = "#w/deep/chat"`)
     await ownerPage.waitFor(`document.querySelector('.item[data-msg="m-deep-reply-loaded"] .reply-quote-btn')`, "phone 390px Deep Archive")
     await Bun.sleep(80)
     await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-loaded"] .reply-quote-btn').scrollIntoView({ block: "center" })`)
