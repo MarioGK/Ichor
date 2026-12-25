@@ -430,20 +430,23 @@ export function buildLocalEntries(opts: {
   }
 
   // --- D. SETTINGS ---
+  // The tabs of the settings. The settings themselves have a search of their own over every single one.
   const settingsItems: { id: string; title: string; snippet: string; keywords: string; ownerOnly?: boolean; dest: string }[] = [
-    { id: "set:device", title: "Device settings", snippet: "Notifications, effects strength and sound.", keywords: "settings device sound effects notifications voice", dest: "settings" },
-    { id: "set:effects", title: "Effects & sound", snippet: "Adjust game feel strength (None, Calm, Strong, Wild) and audio.", keywords: "effects sound audio mute volume feel strength calm strong wild haptics", dest: "settings" },
-    { id: "set:notify", title: "Notifications", snippet: "Push alerts when a quest needs you or goes live.", keywords: "notifications push alerts bell badge", dest: "settings" },
+    { id: "set:effects", title: "Look and sound", snippet: "How much moves, and what you hear.", keywords: "settings device effects sound audio mute volume strength calm strong wild", dest: "settings/look" },
+    { id: "set:notify", title: "Notifications", snippet: "What reaches you when Ichor is closed.", keywords: "settings notifications push alerts bell quiet hours", dest: "settings/notifications" },
+    { id: "set:you", title: "Your account", snippet: "Who you are here, and signing out.", keywords: "settings account sign out logout user", dest: "settings/you" },
     { id: "set:add", title: "Add a workspace", snippet: "Connect a Git repository to create a new God.", keywords: "add workspace repository git new god", ownerOnly: true, dest: "" },
-    { id: "set:archived", title: "Archived workspaces", snippet: "Restore archived workspaces.", keywords: "archived restore bring back hidden", ownerOnly: true, dest: "settings" },
-    { id: "set:servers", title: "Servers & rented limits", snippet: owner ? "Manage own machines, Agent 37 renting, spend caps and sleep timers." : "How full they are, and what works there.", keywords: "servers machines rented agent37 budget limits cpu memory disk ssh", ownerOnly: true, dest: "servers" },
+    { id: "set:archived", title: "Archive", snippet: "Bring Gods back.", keywords: "archived restore bring back hidden workspaces", ownerOnly: true, dest: "settings/archive" },
+    ...(owner ? [{ id: "set:rent", title: "Rented machines", snippet: "When Ichor rents, how big, and what it may cost.", keywords: "settings servers machines rented agent37 budget limits money cpu memory disk", ownerOnly: true, dest: "settings/rent" }] : []),
+    { id: "set:servers", title: "Servers", snippet: owner ? "Switch a machine off, or add one." : "How full they are, and what works there.", keywords: "settings servers machines ssh pause add", ownerOnly: true, dest: owner ? "settings/servers" : "servers" },
   ]
   if (!guest && project) {
-    settingsItems.push(
-      { id: `set:ws:${project.id}:models`, title: `${project.name} — Models & routing`, snippet: "Configure God, Leader, Party, Angel and Helper models.", keywords: `${project.name} models routing fallback tier god leader angel judge`, ownerOnly: true, dest: `w/${project.id}/setup` },
-      { id: `set:ws:${project.id}:logo`, title: `${project.name} — Workspace logo`, snippet: "Choose or upload the workspace icon.", keywords: `${project.name} logo icon picture avatar`, ownerOnly: true, dest: `w/${project.id}/setup` },
-      { id: `set:ws:${project.id}:care`, title: `${project.name} — Nightly care & memory`, snippet: "Run tidy/improve care routines and manage God memory.", keywords: `${project.name} care tidy improve memory habits routines`, ownerOnly: true, dest: `w/${project.id}/setup` },
-    )
+    const of = (tab: string, title: string, snippet: string, keywords: string) => settingsItems.push({ id: `set:ws:${project.id}:${tab}`, title: `${project.name}: ${title}`, snippet, keywords: `${project.name} settings ${keywords}`, ownerOnly: true, dest: `w/${project.id}/setup/${tab}` })
+    of("models", "Models", "Which model does which work.", "models routing fallback tier god leader angel judge")
+    of("general", "Name and picture", "What this God is called, and how it looks.", "logo icon picture avatar rename repository branch")
+    of("memory", "Memory", "What this God knows about you and the project.", "memory notes remember forget fresh")
+    of("routines", "Routines and care", "What happens again and again by itself.", "habits schedule care tidy improve nightly")
+    if (owner) of("live", "Going live", "What happens when a quest is finished.", "deploy push approve release")
   }
   for (const s of settingsItems) {
     if (s.ownerOnly && (guest || (!owner && (s.id === "set:add" || s.id === "set:archived")))) continue

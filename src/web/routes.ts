@@ -2,7 +2,7 @@
 import type { Quest, Tavern } from "../types.ts"
 
 export type Who = "owner" | "guest" | "both"
-export type PageKind = "chat" | "servers" | "folder" | "settings" | "setup" | "history" | "world" | "github" | "effects"
+export type PageKind = "chat" | "servers" | "folder" | "settings" | "setup" | "history" | "world" | "effects"
 export type ViewKind = "chat" | "atlas" | "menu" | "board" | "quest" | "page"
 
 export const routes = [
@@ -21,7 +21,6 @@ export const routes = [
   { name: "folder-file", pattern: "folder/:file", who: "owner", page: "folder", view: "page" },
   { name: "settings", pattern: "settings", who: "both", page: "settings", view: "page" },
   { name: "settings-effects", pattern: "settings/effects", who: "both", page: "effects", view: "page" },
-  { name: "settings-github", pattern: "settings/github", who: "both", page: "github", view: "page" },
 ] as const satisfies readonly {
   name: string
   pattern: string
@@ -153,13 +152,15 @@ export function parseRoute(hash: string): Route {
       }
       return { name: "workspace-history", at: "w", id, view: "history", quest: note, matched: true }
     }
+    // A tab of the settings, and one setting in it.
+    if (view === "setup" && quest && rest.length <= 1) return { name: "workspace-setup" as const, at, id, view, quest, ...(rest[0] && { target: rest[0] }), matched: true }
     if (view === "quest" && quest && rest.length > 0) {
       const name = "workspace-quest" as RouteName
       if (name in routeByName) return { name, at, id, view: "quest", quest, target: rest.join("/"), matched: true }
     }
   }
-  if (at === "settings" && segs.length === 2 && id && "settings" in routeByName) {
-    return { name: "settings", at: "settings", id, view: "", quest: "", matched: true }
+  if (at === "settings" && segs.length <= 3 && id) {
+    return { name: "settings", at: "settings", id, view: "", quest: "", ...(view && { target: view }), matched: true }
   }
 
   return { name: "home", at: "home", id: "", view: "", quest: "", matched: false }
