@@ -16,7 +16,7 @@ import { line as statusLine, say, stateWord } from "./status.ts"
 import { all, get, newId, save } from "./store.ts"
 import { applyWakeAnswer, fallbackAsk, formatWakeNote, isWakeActive, writeWakeFiles } from "./stuck.ts"
 import * as t3 from "./t3.ts"
-import { applyGodTodos, buildTodoState, clearHeardTodoNews, emitTodoLine, settleClosedTodoWake } from "./todos.ts"
+import { applyGodTodos, buildTodoState, clearHeardTodoNews, emitTodoLine, settleClosedTodoWake, todoClock } from "./todos.ts"
 import { formatNowWithZone } from "./todowords.ts"
 import type { AbilityKey, FollowUp, Fresh, Message, PendingFollow, Project, Quest, RefusedSave, ReplyRef, Run, RunTold, RunTurn, SavedFile, Todo, TodoLine, TurnDone } from "./types.ts"
 import { checkWhen, readWhen, sayWhen } from "./when.ts"
@@ -69,7 +69,7 @@ const tag = (id: string) => id.slice(-6)
 const guest = (m: Message) => !!m.by && get("user", m.by)?.role === "guest"
 const otherGodNote = (m: Note) => !!(m.by && project(m.by)) || !!m.back
 /** Outside rooms, owner notes get a turn of their own and never share a turn with another God, a routine, or a wake note. */
-const noteLane = (m: Note) => m.wake ? `wake:${m.id}` : m.todo ? "todo" : m.room ? `room:${m.room}` : otherGodNote(m) ? "god" : m.habit ? "habit" : guest(m) ? "guest" : "owner"
+const noteLane = (m: Note) => m.wake ? `wake:${m.id}` : m.todo ? `todo:${m.id}` : m.room ? `room:${m.room}` : otherGodNote(m) ? "god" : m.habit ? "habit" : guest(m) ? "guest" : "owner"
 const inOrder = (a: Message, b: Message) => a.at - b.at || a.id.localeCompare(b.id)
 const shortHash = (s: string) => Bun.hash(s).toString(36)
 
@@ -560,7 +560,7 @@ export function buildTurn(
   prevTold: RunTold | undefined,
   carry?: TurnCarry,
   wakeDir?: string,
-  now = Date.now(),
+  now = todoClock.now(),
 ): BuiltTurn {
   const wakeTurn = notes.length === 1 && !!notes[0]!.wake
   const inRoom = !wakeTurn && !!room
@@ -878,7 +878,7 @@ async function starting(p: Kept) {
     lane = noteLane(first)
     // All open notes of one place and lane (owner's notes get a turn of their own; wake notes always alone), the ones given up too.
     let size = 0
-    if (first.wake) {
+    if (first.wake || first.todo) {
       notes = [first]
     } else {
       notes = []
@@ -1379,7 +1379,7 @@ async function reading(p: Kept) {
   if (!run || run.ended) return void save("project", { ...p, reading: undefined })
   // Fresh turns read only open notes; follow-up turns keep notes that closed as quest/steer while waiting for their answer.
   const notes = run.turn ? rawNotes : rawNotes.filter(m => m.note === "open")
-  if (!notes.length) return void save("project", { ...p, reading: undefined })
+  if (!notes.length) return void setTurn(p, room, { ...run, ended: Date.now() }, undefined)
   const lane = noteLane((run.turn?.notes[0] ? (get("message", run.turn.notes[0]) as Note | undefined) : undefined) ?? notes[0]!)
 
   let l: t3.Look & { lost?: boolean }
@@ -1559,7 +1559,7 @@ function applyStep(
   a: Answer,
   run: Run,
   followCapable: boolean,
-  now = Date.now(),
+  now = todoClock.now(),
 ): { left: Note[]; turn: RunTurn; follow?: FollowUp; nextNotes: Note[]; newlySaved: boolean; missWhy?: string; unhandled?: boolean } {
   const turn = cloneTurn(run, notes)
   const allTurnNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
