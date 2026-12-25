@@ -6,6 +6,7 @@ import { archived } from "./tabs/away.tsx"
 import { end } from "./tabs/end.tsx"
 import { folder } from "./tabs/folder.tsx"
 import { general } from "./tabs/general.tsx"
+import { hire } from "./tabs/hire.tsx"
 import { github } from "./tabs/github.tsx"
 import { goLive } from "./tabs/live.tsx"
 import { look } from "./tabs/look.tsx"
@@ -35,6 +36,7 @@ export const tabs: readonly Tab[] = [
   goLive,
   models,
   where,
+  hire,
   memory,
   routines,
   end,

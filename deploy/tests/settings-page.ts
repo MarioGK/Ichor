@@ -36,9 +36,13 @@ const everything = () => withPage({}, async page => {
   await size(page, 1440)
   await enter(page, ichor.url, "owner", "settings/rent")
   await open(page, "settings/rent")
-  for (const [k, v] of Object.entries({ day_usd: 3, month_usd: 40, most: 3, cpu: 8, memory_gb: 16, disk_gb: 50, idle_min: 30, delete_days: 7 })) { await write(page, k, `${v}`); await saved(page, k); await until(k, () => main().rent[k] === v) }
+  for (const [k, v] of Object.entries({ day_usd: 3, month_usd: 40, most: 3, disk_gb: 16, idle_min: 30, delete_days: 7 })) { await write(page, k, `${v}`); await saved(page, k); await until(k, () => main().rent[k] === v) }
+  await click(page, "size", "4 processors, 16 GB"); await until("the size", () => main().rent.cpu === 4 && main().rent.memory_gb === 16)
+  await click(page, "type", "Fast"); await until("the kind", () => main().rent.type === "performance"); await click(page, "size", "8 processors, 64 GB"); await until("the biggest", () => main().rent.memory_gb === 64); await page.waitFor(`${row("size")}.querySelector("input:checked")?.value === "8/64"`, { label: "the biggest shows" }); await Bun.sleep(100)
+  await click(page, "type", "Shared"); await until("a size that the other kind has", () => main().rent.type === "default" && main().rent.cpu === 2)
+  await write(page, "all_day_usd", "5"); await until("all together", () => main().rent.all_day_usd === 5)
   await click(page, "most", "more"); await until("one more", () => main().rent.most === 4)
-  await click(page, "on"); await page.waitFor(`${row("on")}.innerText.includes("$3.00 a day and $40.00 a month")`, { label: "what renting may cost" })
+  await click(page, "on"); await page.waitFor(`${row("on")}.innerText.includes("$5.00 a day and $40.00 a month")`, { label: "what renting may cost" })
   need(main().rent.on === false, "Renting is on before one has said yes.")
   await click(page, "on", "Yes"); await until("renting", () => main().rent.on === true)
   await click(page, "on", "Undo"); await until("undone", () => main().rent.on === false)
@@ -81,6 +85,9 @@ const oneGod = () => withPage({}, async page => {
   await click(page, "logo", "No picture"); await until("the picture", () => P().logo?.pick === "none")
   await open(page, "w/cinder/setup/people"); await write(page, "add", "new@example.invalid", false); await click(page, "add", "Add"); await until("somebody let in", () => P().expected?.includes("new@example.invalid"))
   await click(page, "people", "Take back"); await click(page, "people", "Take the"); await until("the invitation taken back", () => !P().expected?.length)
+  const own = () => main().rents?.cinder?.own
+  await open(page, "w/cinder/setup/rent"); await write(page, "day_usd", "0.5"); await until("its own limit", () => own()?.day_usd === 0.5); await click(page, "on"); await until("nothing rented for it", () => own()?.on === false)
+  await click(page, "on"); await until("it may again", () => own()?.on === undefined && own()?.day_usd === 0.5)
   await open(page, "w/cinder/setup/live"); await click(page, "push", "Go live"); await until("by itself", () => P().push === "alone"); await write(page, "site", "https://ember.example.com/health"); await until("the address", () => P().live === "https://ember.example.com/health")
   await write(page, "site", "http://not-safe.example.com"); await page.waitFor(`${row("site")}.innerText.includes("Not saved. Only https")`, { label: "a refusal at its place" })
   need(await page.eval(`${row("site")}.querySelector("input").value`) === "http://not-safe.example.com", "What one wrote is gone after a refusal.")

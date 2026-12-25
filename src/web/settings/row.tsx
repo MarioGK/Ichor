@@ -85,10 +85,10 @@ export function Switch(p: Common<boolean>) {
 }
 
 export type Option<T extends string> = readonly [value: T, label: string, what?: string]
-/** One of a few. They are all seen at once; from six on it is a list to open. */
+/** One of a few. They are all seen at once; from nine on it is a list to open. */
 export function Choice<T extends string>({ options, ...p }: Common<T> & { options: readonly Option<T>[] }) {
   const { id, k, put, row } = useRow(p, v => options.find(o => o[0] === v)?.[1] ?? v)
-  if (options.length > 5) return <Row {...row}><select id={id} aria-describedby={`${id}-w`} value={k.now.shown} onChange={e => put(e.target.value as T)}>{options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Row>
+  if (options.length > 8) return <Row {...row}><select id={id} aria-describedby={`${id}-w`} value={k.now.shown} onChange={e => put(e.target.value as T)}>{options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Row>
   return <Row {...row} id={undefined}>
     <div className="st-choice" role="radiogroup" aria-label={p.s.name} aria-description={p.s.what} data-tall={options.some(o => o[2]) || undefined}>
       {options.map(([v, l, what]) => <label key={v} data-on={k.now.shown === v || undefined}>
