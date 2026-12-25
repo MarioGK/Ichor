@@ -127,14 +127,19 @@ export type QuestState = "posted" | "planning" | "asking" | "working" | "judging
 export type Shot = { id: string; what: string; by: "judge" | "builder"; n?: number }
 export type FailCause = "fault" | "merge" | "limit" | "server" | "answer"
 export type WaitCause = "room" | "quest" | "owner" | "limit" | "git"
+export type StuckCause = "plans" | "rounds" | "merge" | "send" | "live" | "answer" | "error"
+export type StepKind = "branch" | "start" | "join" | "send"
+export type MergeFrom = "task" | "quest" | "other" | "clean"
 export type Happened = {
   at: number
-  what: "posted" | "taken" | "planned" | "go" | "added" | "leader" | "begun" | "check" | "done" | "again" | "lost" | "judge" | "back" | "passed" | "pushing" | "delivered" | "stuck" | "paused" | "resumed" | "stopped" | "waits" | "on"
+  what: "posted" | "taken" | "planned" | "go" | "added" | "leader" | "begun" | "check" | "done" | "again" | "lost" | "judge" | "back" | "passed" | "pushing" | "delivered" | "stuck" | "paused" | "resumed" | "stopped" | "waits" | "on" | "step"
   n?: number
   who?: string
   server?: string
   model?: string
-  cause?: FailCause | WaitCause
+  cause?: FailCause | WaitCause | StuckCause
+  step?: StepKind
+  from?: MergeFrom
   why?: string
 }
 export type LeftOver =
@@ -223,6 +228,8 @@ export type Task = {
   quest: string
   n: number
   title: string
+  /** What this task is for, in one plain sentence. */
+  plain?: string
   brief: string
   role?: Role
   model?: string
@@ -230,6 +237,8 @@ export type Task = {
   done_means?: string
   files?: string[]
   after: number[]
+  /** Put behind task n by the engine because both change this file. */
+  held?: { n: number; file: string }[]
   state: "waiting" | "running" | "done" | "stuck"
   run?: Run
   check?: Run
@@ -237,6 +246,8 @@ export type Task = {
   tries: number
   tried?: string[]
   commit?: string
+  /** One plain sentence describing the result of this task. */
+  result?: string
   summary?: string
   why?: string
 }

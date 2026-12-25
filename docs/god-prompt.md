@@ -80,7 +80,7 @@ No check conditions were changed after running.
 
 ## Results: Original 20 notes (Before `6348f0f1` vs After)
 
-Measured with `bun deploy/notes.ts --src .` on the 399-character `GOD` prompt (limit 400), 7 single-ability lines combined at 695 characters (limit 700; 0 characters on a plain wish's first turn), folder instructions (`FIRST_INSTRUCTIONS`, 644 chars on first turn), and delta-only later turns (172 chars when nothing changed).
+Measured with `bun deploy/notes.ts --src .` on the 399-character `GOD` prompt (limit 400), 7 single-ability lines combined at 695 characters (limit 700; sent on every first turn whenever that thing exists in the workspace — 636 characters on the populated standing state — and never repeated on later turns), folder instructions (`FIRST_INSTRUCTIONS`, 644 chars on first turn), Quest 9 plain status sentences in state, and delta-only later turns (172 chars when nothing changed).
 
 | # | Kind | Note | Expected stored result | Before (First) | Before (Later) | After (First) | After (Later) |
 | ---: | --- | --- | --- | ---: | ---: | ---: | ---: |
@@ -139,14 +139,14 @@ Measured on the fixed standing state with note #1 (`wish-1`) for both the first 
 - At baseline commit `6348f0f1`: `prompts.GOD` is **1,111** characters (`home.ts`: no; First turn total: **2,256**; Later turn total: **851**).
 - At tree `37a54c2f` (after Quest 7 added `"; do not repeat plans"`): `prompts.GOD` is **1,132** characters (First turn total: **2,277**; Later turn total: **851**).
 - At pre-repair Quest 11 (`19d4f9d8`): `prompts.GOD` is **399** characters, but `buildTurn` sent 587 characters of ability lines on every first turn (387 characters even in an empty workspace), growing the first turn to **2,791** characters.
-- After repair task 6: `prompts.GOD` is **399** characters (limit: 400); all 7 single-ability lines combined are **695** characters (limit: 700), and each ability line is sent only when both state allows and the turn's notes need it (**0** characters on a plain wish in an empty workspace or on note #1 of the standing state). The measured first turn drops from **2,791** to **2,204** characters (**-52** vs `6348f0f1` even with 644 characters of folder instructions), and an unchanged later turn stays at **172** characters (**-80%** vs `6348f0f1`).
+- After removing word-list gating and merging Quest 9: `prompts.GOD` is **399** characters (limit: 400); all 7 single-ability lines combined are **695** characters (limit: 700). Each ability line is sent on the first turn whenever that thing exists in the workspace — never gated by word lists or guesses, so any wording and any language is understood — and never repeated on later turns in the same thread. On the populated standing state (4 quests with Quest 9 status sentences, 2 Leaders, 2 other Gods, 3 memories, and folder on), the first turn is **3,041** characters (399 fixed + 636 abilities + 644 folder instructions + 955 state + 286 chat + 121 note), and an unchanged later turn is **172** characters (**-80%** vs `6348f0f1`).
 
 | Part | Before `6348f0f1` First | Before `6348f0f1` Later | Pre-repair `19d4f9d8` First | Pre-repair `19d4f9d8` Later | After First | After Later |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Fixed text | 1,111 | 76 | 399 | 51 | 399 | 51 |
-| Descriptions of single abilities | 0 | 0 | 587 | 0 | 0 | 0 |
+| Descriptions of single abilities | 0 | 0 | 587 | 0 | 636 | 0 |
 | Instructions from the folder | 0 | 0 | 644 | 0 | 644 | 0 |
-| State | 738 | 654 | 754 | 0 | 754 | 0 |
+| State | 738 | 654 | 754 | 0 | 955 | 0 |
 | Chat | 286 | 0 | 286 | 0 | 286 | 0 |
 | Notes | 121 | 121 | 121 | 121 | 121 | 121 |
-| **Total** | **2,256** | **851** | **2,791** | **172** | **2,204** | **172** |
+| **Total** | **2,256** | **851** | **2,791** | **172** | **3,041** | **172** |

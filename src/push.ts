@@ -2,12 +2,13 @@
 import { db, https, live, origin, session, sha, tooMany, type Me } from "./auth.ts"
 import { lastTextEndsWithQuestion, plain } from "./blocks.ts"
 import * as rooms from "./rooms.ts"
+import { needsYou, say } from "./status.ts"
 import { all, get, listen } from "./store.ts"
 import type { Change, Message, Quest, QuestState, Room } from "./types.ts"
 import { makeVapid, pushHost, send, validKeys, type Urgency, type VapidKeys } from "./webpush.ts"
 
 export type PushKind = "waits" | "stuck" | "delivered" | "asks" | "called"
-type QueueKind = PushKind | "test"
+export type QueueKind = PushKind | "test"
 export type PushPrefs = {
   waits: boolean
   stuck: boolean
@@ -19,7 +20,7 @@ export type PushPrefs = {
   to: string
 }
 export type PushPayload = { title: string; body: string; tag: string; url: string; badge: number; kind?: QueueKind; test?: true }
-type QueueData = { ref: "quest"; id: string; state: QuestState } | { ref: "message"; id: string } | { ref: "test" }
+export type QueueData = { ref: "quest"; id: string; state: QuestState } | { ref: "message"; id: string } | { ref: "test" }
 
 const MAX_DEVICES = 20
 const MAX_TRIES = 6
@@ -318,10 +319,10 @@ export function calledUsers(room: Room, text: string): Set<string> {
 
 const clip = (s: string, max: number) => s.replace(/\s+/g, " ").trim().slice(0, max)
 const badgeOf = (me: Me) => me.owner
-  ? all("quest").filter(q => !get("project", q.project)?.archived && (q.state === "asking" || q.state === "push?" || q.state === "stuck" || (!!q.wants && q.state !== "delivered" && q.state !== "stopped"))).length
+  ? all("quest").filter(q => !get("project", q.project)?.archived && needsYou(q)).length
   : 0
 
-function buildPayload(me: Me, kind: QueueKind, data: QueueData): { payload: PushPayload; urgency: Urgency } | undefined {
+export function buildPayload(me: Me, kind: QueueKind, data: QueueData): { payload: PushPayload; urgency: Urgency } | undefined {
   if (kind === "test" || data.ref === "test") {
     return {
       payload: {
@@ -342,21 +343,29 @@ function buildPayload(me: Me, kind: QueueKind, data: QueueData): { payload: Push
     if (kind !== "delivered" && raw.state !== data.state) return
     const q = rooms.view(me, "quest", raw)
     if (!q) return
-    let title: string, body: string
-    if (raw.state === "asking") {
-      title = me.owner ? `Quest ${q.n} waits for your Go` : `Quest ${q.n} waits for the owner's Go`
-      body = clip([q.title, q.plan?.summary].filter(Boolean).join(" — "), 300)
-    } else if (raw.state === "push?") {
-      title = me.owner ? `Quest ${q.n} is ready, waits for your push` : `Quest ${q.n} is ready, waits for the owner`
-      body = clip([q.title, q.built].filter(Boolean).join(" — "), 300)
-    } else if (raw.state === "stuck") {
-      title = `Quest ${q.n} is stuck`
-      // Guest views never carry `why` or `goal`.
-      body = clip([q.title, q.why].filter(Boolean).join(" — "), 300)
-    } else if (kind === "delivered" || raw.state === "delivered") {
-      title = `Quest ${q.n} is delivered`
-      body = clip([q.title, q.built].filter(Boolean).join(" — "), 300)
-    } else return
+    const isDelivered = kind === "delivered" || raw.state === "delivered"
+    if (!isDelivered && raw.state !== "asking" && raw.state !== "push?" && raw.state !== "stuck") return
+    const proj = get("project", raw.project)
+    const qTasks = me.owner ? all("task").filter(t => t.quest === raw.id) : []
+    const titleOf = me.owner
+      ? (n: number) => all("quest").find(o => o.project === raw.project && o.n === n)?.title
+      : undefined
+    const base = me.owner ? raw : q
+    const forSay = isDelivered && base.state !== "delivered" ? { ...base, state: "delivered" as const } : base
+    const s = say(forSay, qTasks, {
+      guest: !me.owner,
+      ask: proj?.push === "ask",
+      live: !!proj?.live,
+      archived: !!proj?.archived,
+      title: titleOf,
+    })
+    const title = `Quest ${q.n}: ${q.title}`
+    const body = clip(
+      isDelivered
+        ? (q.built?.trim() ? q.built : s.now)
+        : `${s.now} ${s.you}`,
+      300,
+    )
     const url = me.owner ? `/#w/${q.project}/board/${q.id}` : `/#r/${q.room}/board/${q.id}`
     return { payload: { title, body, tag: `quest-${q.id}`, url, badge: badgeOf(me), kind }, urgency: kind === "delivered" ? "normal" : "high" }
   }

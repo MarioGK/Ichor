@@ -1,10 +1,8 @@
-/** Engine promises on the page: model choices, overlap waits, run models, task checks and proof pictures. */
+/** Engine promises on the page: short model names, overlap waits, proof pictures and cleanup left-overs. */
 import { Fragment, useEffect, useRef, useState } from "react"
-import type { LeftOver as LeftOverItem, Quest, Run, Shot, Task, Tier } from "../types.ts"
+import type { LeftOver as LeftOverItem, Quest, Shot, Task } from "../types.ts"
 import { order, useRole } from "./live.ts"
-import { clock, Icon, safeLink, span, useNow } from "./ui.tsx"
-
-const tiers: Record<Tier, string> = { god: "God", leader: "Leader", party: "party", judge: "Judge", helper: "helper" }
+import { Icon, safeLink } from "./ui.tsx"
 
 /** Short readable form of provider/model:effort, e.g. "claude-opus-5-6, high". */
 export function shortModel(raw: string): string {
@@ -15,87 +13,17 @@ export function shortModel(raw: string): string {
   return i > 0 ? `${last.slice(0, i)}, ${last.slice(i + 1)}` : last
 }
 
-export function Model({ model }: { model?: string }) {
-  if (!model) return null
-  return <span className="model" title={model}>{shortModel(model)}</span>
-}
-
 export const isBehind = (q: Quest) => q.state === "working" && !q.anyway && !!q.behind?.length
 
-export function behindWord(nums: number[]): string {
-  const list = [...new Set(nums)]
-  if (list.length === 1) return `After quest ${list[0]}`
-  return `After quests ${list.slice(0, -1).join(", ")} and ${list.at(-1)}`
-}
-
-export function stateExtra(q: Quest, guest?: boolean): { word?: string; look?: "wait" | "ask" } {
-  if (guest || q.state === "delivered" || q.state === "stopped") return {}
-  if (q.wants) return { word: "Waits for a model", look: "ask" }
-  if (isBehind(q)) return { word: behindWord(q.behind!), look: "wait" }
-  return {}
-}
-
-/** Whether the small card in chat needs the Orders row (Wants has its own buttons). */
+/** Whether the small card in chat needs the Orders row (MainButton handles model choices). */
 export const canOrderSmall = (q: Quest) => q.state === "asking" || q.state === "push?" || q.state === "stuck" || isBehind(q)
-
-/** Shown when a model reached its limit and the owner chose to pick another. */
-export function Wants({ q }: { q: Quest }) {
-  const w = q.wants
-  if (!w || q.state === "delivered" || q.state === "stopped") return null
-  return <div className="wants" role="group" aria-label="Choose a model">
-    <p className="wants-ask"><Model model={w.model} /> reached its limit for the {tiers[w.tier]}. Pick another:</p>
-    <div className="wants-list">
-      {w.models.map(m => {
-        const limited = m.until !== undefined
-        const until = limited ? clock(m.until!) : undefined
-        return <button key={m.model} type="button" className="wants-pick" disabled={limited}
-          title={limited ? `${m.model} — at its limit until ${until}` : m.model}
-          onClick={() => order("quest", { id: q.id, what: "model", text: m.model })}>
-          <span className="wants-name">{shortModel(m.model)}</span>
-          {limited && <small className="wants-until">until {until}</small>}
-        </button>
-      })}
-    </div>
-  </div>
-}
 
 export function StartAnyway({ q }: { q: Quest }) {
   if (!isBehind(q)) return null
   return <button type="button" className="anyway" onClick={() => order("quest", { id: q.id, what: "anyway" })}>Start anyway</button>
 }
 
-export function taskPartyRow(t: Task, roleName: string): { key: string; role: string; what: string; run: Run } | undefined {
-  if (t.check && !t.check.ended) return { key: `${t.id}-check`, role: "Helper", what: `Work of task ${t.n} is being checked`, run: t.check }
-  if (t.state === "running" && t.run) return { key: t.id, role: roleName, what: t.title, run: t.run }
-}
-
-export function taskStatus(t: Task): string {
-  if (t.check && !t.check.ended) return "being checked"
-  if (t.state === "done") return "done"
-  if (t.state === "running") return "at work"
-  if (t.state === "stuck") return "stuck"
-  return t.after.length ? `waits for ${t.after.join(", ")}` : "waits for room"
-}
-
 export const taskModel = (t: Task) => t.run?.model || t.model
-
-function RunSpan({ run }: { run: Run }) {
-  const now = useNow()
-  return <>{span((run.ended ?? now) - run.started)}</>
-}
-
-export function TaskCheck({ t }: { t: Task }) {
-  const checking = t.check && !t.check.ended ? t.check : undefined
-  const link = checking ? safeLink(checking.link) : undefined
-  if (!checking && !t.checked) return null
-  return <>
-    {checking && <small className="task-checking">
-      Check on {checking.server}, <RunSpan run={checking} />{checking.model && <> · <Model model={checking.model} /></>}
-      {link && <> <a className="thread" href={link} target="_blank" rel="noreferrer" aria-label="Open the check thread in T3 Code" title="Open the check thread in T3 Code">Thread<Icon name="out" size={12} /></a></>}
-    </small>}
-    {t.checked && <p className="task-checked"><span className="checked-tag">Checked</span> {t.checked}</p>}
-  </>
-}
 
 const shotBy = (s: Shot) => s.by === "judge" ? "Judge" : s.n !== undefined ? `Task ${s.n}` : "Builder"
 const shotUrl = (id: string) => `/media/${encodeURIComponent(id)}`
@@ -227,14 +155,16 @@ function summarizeLeft(items: LeftOverItem[]): { groups: LeftGroup[]; detail: st
   return { groups: [...byKey.values()], detail: lines.join("\n") }
 }
 
+export function hasLeftOver(q: Quest): boolean {
+  return (q.state === "delivered" || q.state === "stopped") && !!q.cleaned && !q.cleanup?.next && !!q.cleanup?.left?.length
+}
+
 /** One line for threads or worktrees left behind after cleanup finishes. Shown only to the owner. */
 export function LeftOver({ q }: { q: Quest }) {
   const role = useRole()
-  if (role === "guest") return null
-  if (q.state !== "delivered" && q.state !== "stopped") return null
-  if (!q.cleaned || q.cleanup?.next || !q.cleanup?.left?.length) return null
-  const { groups, detail } = summarizeLeft(q.cleanup.left)
-  return <p className="leftover" title={detail}>
+  if (role === "guest" || !hasLeftOver(q)) return null
+  const { groups, detail } = summarizeLeft(q.cleanup!.left)
+  return <p className="leftover" data-target="leftover" title={detail}>
     <span className="leftover-tag">Left over:</span>{" "}
     {groups.map((g, i) => {
       const text = g.kind === "server"

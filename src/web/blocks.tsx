@@ -1,11 +1,12 @@
 /** Renders rich chat forms inside a message bubble: live quest cards, quest pictures, workspace logo, tables and charts. */
 import { Fragment } from "react"
 import type { BracketBlock } from "../blocks.ts"
+import { badge } from "../status.ts"
 import type { Project, Quest, Room } from "../types.ts"
 import { Markdown } from "./markdown.tsx"
 import { Shots } from "./promises.tsx"
 import { QuestCard, questPath } from "./quest.tsx"
-import { StateIcon, stateWord, Tile } from "./ui.tsx"
+import { StateIcon, Tile } from "./ui.tsx"
 
 export type MessageBlocksProps = {
   text: string
@@ -26,7 +27,7 @@ function QuestRef({ q, room, guest }: { q: Quest; room?: Room; guest?: boolean }
     <StateIcon state={q.state} size={14} />
     <span className="md-quest-ref-n">{q.n !== undefined ? `Quest ${q.n}` : "Quest"}</span>
     <span className="md-quest-ref-title">{q.title}</span>
-    <span className="md-quest-ref-state">{stateWord(q, guest)}</span>
+    <span className="md-quest-ref-state">{badge(q, { guest })}</span>
   </>
   if (guest) return <div className="md-quest-ref" data-state={q.state}>{inner}</div>
   return <a className="md-quest-ref" data-state={q.state} href={`#${questPath(q, room)}`}>{inner}</a>

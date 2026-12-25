@@ -421,7 +421,7 @@ function open() {
 }
 // Somebody who comes back to the page does not wait for the next try.
 const nudge = () => { if (again && !document.hidden) { tries = 0; open() } }
-if (typeof document !== "undefined") {
+if (typeof window !== "undefined" && typeof document !== "undefined" && typeof WebSocket !== "undefined") {
   addEventListener("online", nudge)
   document.addEventListener("visibilitychange", nudge)
   open()

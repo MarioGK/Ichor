@@ -2,16 +2,19 @@
  * Pure quest history: turns quests, tasks and their events into times, retry causes, runs,
  * comparisons and plain-text summaries. Imports only types, so it runs on the server and in the browser.
  */
-import type { FailCause, Happened, Quest, QuestState, Run, Task, WaitCause } from "./types.ts"
+import type { FailCause, Happened, MergeFrom, Quest, QuestState, Run, Task, WaitCause } from "./types.ts"
 
-export type Part = "planning" | "building" | "repairing" | "judging" | "room" | "quest" | "owner" | "live" | "other" | "unknown"
-export const PARTS: readonly Part[] = ["planning", "building", "repairing", "judging", "room", "quest", "owner", "live", "other", "unknown"]
+export type Part = "planning" | "preparing" | "building" | "repairing" | "judging" | "room" | "quest" | "owner" | "live" | "other" | "unknown"
+export const PARTS: readonly Part[] = ["planning", "preparing", "building", "repairing", "judging", "room", "quest", "owner", "live", "other", "unknown"]
 
 export type Cause = FailCause
 export const CAUSES: readonly Cause[] = ["fault", "merge", "limit", "server", "answer"]
 
+export const partialNote = "The early steps of this quest were not written down."
+
 export const partWords: Record<Part, string> = {
   planning: "Planning",
+  preparing: "Getting ready",
   building: "Building",
   repairing: "Repairing",
   judging: "Judging",
@@ -33,6 +36,7 @@ export const causeWords: Record<Cause, string> = {
 
 export const partMarks: Record<Part, string> = {
   planning: "P",
+  preparing: "G",
   building: "B",
   repairing: "R",
   judging: "J",
@@ -51,6 +55,7 @@ export type Again = {
   who: Who
   n?: number
   cause: Cause
+  from?: MergeFrom
   why?: string
   server?: string
   model?: string
@@ -78,6 +83,8 @@ export type Past = {
   runs: PastRun[]
   rounds: number
   merges: number
+  /** True when the quest's events do not begin with "posted" (early steps were not written down). */
+  partial?: boolean
 }
 
 export type Reason = {
@@ -108,7 +115,7 @@ export type History = {
 }
 
 function emptyParts(): Record<Part, number> {
-  return { planning: 0, building: 0, repairing: 0, judging: 0, room: 0, quest: 0, owner: 0, live: 0, other: 0, unknown: 0 }
+  return { planning: 0, preparing: 0, building: 0, repairing: 0, judging: 0, room: 0, quest: 0, owner: 0, live: 0, other: 0, unknown: 0 }
 }
 
 function emptyCauses(): Record<Cause, number> {
@@ -120,7 +127,7 @@ const isWaitCause = (x: unknown): x is WaitCause => x === "room" || x === "quest
 const asWho = (x: unknown): Who => x === "leader" || x === "task" || x === "check" || x === "judge" ? x : "task"
 
 /** Gives old `again` and `back` events without a cause one from their fixed sentences in quests.ts. */
-function inferCause(e: Happened): Cause {
+export function inferCause(e: Happened): Cause {
   if (isCause(e.cause)) return e.cause
   const w = (e.why ?? "").toLowerCase()
   if (w.includes("no longer merges") || w.includes("does not merge") || w.includes("moved on")) return "merge"
@@ -140,6 +147,7 @@ function collectDocRuns(q: Quest, tasks: Task[]): DocRun[] {
     if (t.run) out.push({ who: "task", n: t.n, repairing, run: t.run })
     if (t.check) out.push({ who: "check", n: t.n, repairing, run: t.check })
   }
+  if (q.short?.by && q.short.by.thread !== q.judge?.thread) out.push({ who: "judge", repairing: false, run: q.short.by })
   if (q.judge) out.push({ who: "judge", repairing: false, run: q.judge })
   return out
 }
@@ -297,6 +305,8 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
   const docRuns = collectDocRuns(q, qTasks)
   const rawEvents = [...(q.events ?? [])].sort((a, b) => a.at - b.at)
 
+  const partialQuest = !rawEvents.length || rawEvents[0]!.what !== "posted"
+
   // Collect `again` entries from events (`again`, `back`, `lost`), and older `pushing` -> `judge` re-judges.
   const again: Again[] = []
   let pushingOpen = false
@@ -308,6 +318,7 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
         who,
         ...(e.n !== undefined && (who === "task" || who === "check") && { n: e.n }),
         cause: inferCause(e),
+        ...(e.from && { from: e.from }),
         ...(e.why && { why: e.why }),
         ...(e.server && { server: e.server }),
         ...(e.model && { model: e.model }),
@@ -319,6 +330,7 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
         who: "judge",
         ...(e.n !== undefined && { n: e.n }),
         cause: inferCause(e),
+        ...(e.from && { from: e.from }),
         ...(e.why && { why: e.why }),
         ...(e.server && { server: e.server }),
         ...(e.model && { model: e.model }),
@@ -331,6 +343,7 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
         who,
         ...(e.n !== undefined && (who === "task" || who === "check") && { n: e.n }),
         cause: inferCause(e),
+        ...(e.from && { from: e.from }),
         ...(e.why && { why: e.why }),
         ...(e.server && { server: e.server }),
         ...(e.model && { model: e.model }),
@@ -347,7 +360,7 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
         })
         pushingOpen = false
       }
-    } else if (e.what !== "waits" && e.what !== "on" && e.what !== "paused" && e.what !== "resumed") {
+    } else if (e.what !== "waits" && e.what !== "on" && e.what !== "paused" && e.what !== "resumed" && e.what !== "step") {
       pushingOpen = false
     }
   }
@@ -377,6 +390,7 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
     let leaderRunning = false
     let judgeRunning = false
     let live = false
+    let preparing = false
     let waitCause: WaitCause | "other" | null = null
     const runningTasks = new Map<number, { repairing: boolean }>()
     const seenAgain = new Set<number>()
@@ -410,6 +424,7 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
         return "other"
       }
       if (live) return "live"
+      if (preparing) return "preparing"
       return "unknown"
     }
 
@@ -426,21 +441,29 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
         case "posted":
         case "taken":
           break
+        case "step":
+          preparing = true
+          asking = false
+          pushWait = false
+          stuck = false
+          break
         case "leader":
           leaderRunning = true
+          preparing = false
           asking = false
           stuck = false
           live = false
           break
         case "planned": {
           leaderRunning = false
+          preparing = false
           runningTasks.clear()
-          const afterIdx = events.findIndex((x, idx) => idx > i && x.what !== "paused" && x.what !== "resumed" && x.what !== "waits" && x.what !== "on")
+          const afterIdx = events.findIndex((x, idx) => idx > i && x.what !== "paused" && x.what !== "resumed" && x.what !== "waits" && x.what !== "on" && x.what !== "step")
           const after = afterIdx >= 0 ? events[afterIdx] : undefined
           if (after?.what === "go") {
             asking = true
           } else if (after?.what === "added") {
-            const nextAfter = events.slice(afterIdx + 1).find(x => x.what !== "paused" && x.what !== "resumed" && x.what !== "added")
+            const nextAfter = events.slice(afterIdx + 1).find(x => x.what !== "paused" && x.what !== "resumed" && x.what !== "added" && x.what !== "step")
             if (nextAfter?.what === "leader" || nextAfter?.what === "planned" || (!nextAfter && q.state === "planning")) asking = true
           } else if (!after && (q.state === "asking" || (q.state === "paused" && q.before === "asking"))) {
             asking = true
@@ -451,6 +474,7 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
         }
         case "go":
           asking = false
+          preparing = false
           break
         case "added":
           if (asking) asking = false
@@ -469,6 +493,7 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
             const repairing = tDoc?.role === "repair" || seenAgain.has(e.n) || (partial && (tDoc?.tries ?? 0) > 1)
             runningTasks.set(e.n, { repairing })
           }
+          preparing = false
           asking = false
           stuck = false
           live = false
@@ -479,11 +504,13 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
             const repairing = tDoc?.role === "repair" || seenAgain.has(e.n) || (partial && (tDoc?.tries ?? 0) > 1)
             runningTasks.set(e.n, { repairing })
           }
+          preparing = false
           break
         case "done":
           if (e.n !== undefined) runningTasks.delete(e.n)
           break
         case "again":
+          preparing = false
           if (e.who === "judge") {
             judgeRunning = false
             live = false
@@ -494,6 +521,7 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
           }
           break
         case "lost": {
+          preparing = false
           const w = asWho(e.who)
           if (w === "leader") leaderRunning = false
           else if (w === "judge") judgeRunning = false
@@ -502,26 +530,31 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
         }
         case "judge":
           judgeRunning = true
+          preparing = false
           live = false
           pushWait = false
           stuck = false
           break
         case "back":
           judgeRunning = false
+          preparing = false
           live = false
           pushWait = false
           break
         case "passed": {
           judgeRunning = false
+          preparing = false
           const next = events[i + 1]
           if (next?.what === "pushing" && next.at - e.at <= 1_000) pushWait = false
           else if (next?.what === "delivered" && next.at - e.at <= 1_000) pushWait = false
+          else if (next?.what === "step" && next.at - e.at <= 1_000) pushWait = false
           else pushWait = true
           break
         }
         case "pushing": {
           pushWait = false
-          const after = events.slice(i + 1).find(x => x.what !== "waits" && x.what !== "on" && x.what !== "paused" && x.what !== "resumed")
+          preparing = false
+          const after = events.slice(i + 1).find(x => x.what !== "waits" && x.what !== "on" && x.what !== "paused" && x.what !== "resumed" && x.what !== "step")
           const rejudged = after
             ? (after.what === "judge" || after.what === "back" || (after.what === "again" && after.who === "judge"))
             : q.state === "judging"
@@ -548,6 +581,7 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
             judgeRunning = false
             runningTasks.clear()
             live = false
+            preparing = false
             waitCause = null
           }
           break
@@ -557,6 +591,7 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
           judgeRunning = false
           runningTasks.clear()
           live = false
+          preparing = false
           waitCause = null
           break
         case "delivered":
@@ -569,6 +604,7 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
           judgeRunning = false
           runningTasks.clear()
           live = false
+          preparing = false
           waitCause = null
           break
         default:
@@ -603,6 +639,7 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
     runs,
     rounds,
     merges,
+    ...(partialQuest && { partial: true }),
   }
 }
 
@@ -776,6 +813,7 @@ export function tell(h: History): string {
       .filter(p => q.parts[p] > 0)
       .map(p => { usedParts.add(p); return `${partWords[p]} ${fmtShort(q.parts[p])}` })
     if (breakdown.length) lines.push(`        ${breakdown.join(", ")}`)
+    if (q.partial) lines.push(`        ${partialNote}`)
   }
 
   const legendParts = usedParts.size ? PARTS.filter(p => usedParts.has(p)) : PARTS

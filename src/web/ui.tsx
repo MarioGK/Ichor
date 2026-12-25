@@ -1,10 +1,11 @@
 /** Small pieces that many parts of the page share. */
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react"
+import { badge, needsYou } from "../status.ts"
 import type { Leader, Quest } from "../types.ts"
 import mark from "./brand/icon.svg"
 import { frames, frameStyle, type FrameKind } from "./frames.ts"
 import { Markdown } from "./markdown.tsx"
-import { stateExtra } from "./promises.tsx"
+import { isBehind } from "./promises.tsx"
 import { sigil, sigils, vacant } from "./sigils.ts"
 
 export { mark }
@@ -23,36 +24,10 @@ const paths = {
 export const Icon = ({ name, size = 18 }: { name: keyof typeof paths; size?: number }) =>
   <svg className="icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"><path d={paths[name]} /></svg>
 
-export const words: Record<Quest["state"], string> = {
-  posted: "Open notice",
-  planning: "Planning",
-  asking: "Waits for your Go",
-  working: "At work",
-  judging: "Trial by the Judge",
-  pushing: "Pushing",
-  "push?": "Ready to push",
-  going: "Going live",
-  delivered: "Delivered",
-  stopped: "Stopped",
-  stuck: "Stuck",
-  paused: "Paused",
-}
-export const needs = (q: Quest) => q.state === "asking" || q.state === "push?" || q.state === "stuck" || (!!q.wants && q.state !== "delivered" && q.state !== "stopped")
+export const needs = (q: Quest) => needsYou(q)
 export const busy = (q: Quest) => q.state === "planning" || q.state === "working" || q.state === "judging" || q.state === "pushing" || q.state === "going"
 export const over = (q: Quest) => q.state === "delivered" || q.state === "stopped"
 export const isShortCheck = (q: Quest) => q.state === "judging" && !!q.short
-
-export function stateWord(q: Quest, guest?: boolean) {
-  const extra = stateExtra(q, guest)
-  if (extra.word) return extra.word
-  if (isShortCheck(q)) return "Short check"
-  if (guest) {
-    if (q.state === "asking") return "Waits for the owner’s Go"
-    if (q.state === "push?") return "Ready, waits for the owner"
-    if (q.state === "stuck") return "Stuck, waits for the owner"
-  }
-  return words[q.state]
-}
 
 const stateShapes: Record<Quest["state"], string> = {
   posted: "M3 2.5h10l-2.5 4.5L13 11.5H3V2.5z M3 11.5V14",
@@ -72,14 +47,16 @@ const stateShapes: Record<Quest["state"], string> = {
 export const StateIcon = ({ state, size = 16 }: { state: Quest["state"]; size?: number }) =>
   <svg className="state-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden="true"><path d={stateShapes[state]} /></svg>
 
-/** A state has a shape as well as a color. A guest waits for the owner, not for themself. */
-export function State({ q, guest, large }: { q: Quest; guest?: boolean; large?: boolean }) {
-  const extra = stateExtra(q, guest)
-  const word = stateWord(q, guest)
-  return <span className="state" data-state={q.state} data-look={extra.look} data-large={large || undefined} data-live={(busy(q) && extra.look !== "wait" && extra.look !== "ask") || undefined}>
+/** A state has a shape as well as a color. The short badge never repeats say()'s sentence. */
+export function State({ q, guest, large, waiting }: { q: Quest; guest?: boolean; large?: boolean; waiting?: boolean }) {
+  const wantsAsk = !guest && !!q.wants && !over(q)
+  const behindWait = !guest && isBehind(q)
+  const look = wantsAsk ? "ask" : (behindWait || waiting) ? "wait" : undefined
+  const word = badge(q, { guest })
+  return <span className="state" data-state={q.state} data-look={look} data-large={large || undefined} data-live={(busy(q) && look !== "wait" && look !== "ask") || undefined}>
     <StateIcon state={q.state} size={large ? 18 : 14} />
     <span className="state-word">{word}</span>
-    {!guest && q.state === "judging" && !isShortCheck(q) && q.round > 0 && <span className="state-round">Round {q.round}</span>}
+    {!guest && q.state === "judging" && !isShortCheck(q) && q.round > 1 && <span className="state-round">Round {q.round}</span>}
   </span>
 }
 
@@ -158,7 +135,7 @@ export function Field({ value, save, lines, ...x }: { value: string; save: (v: s
 
 // --- Where the page is ---
 
-export type Route = { at: "home" | "menu" | "w" | "r" | "servers" | "settings" | "folder"; id: string; view: string; quest: string }
+export type Route = { at: "home" | "menu" | "w" | "r" | "servers" | "settings" | "folder"; id: string; view: string; quest: string; target?: string }
 
 /** Encodes a folder file path so its slashes survive the hash route reader. */
 export function folderHref(path?: string): string {
@@ -175,11 +152,11 @@ export function parseRoute(hash: string): Route {
     path = path.replace(/^\/+/, "").trim()
     return { at: "folder", id: path, view: "", quest: "" }
   }
-  const [at = "", id = "", view = "", quest = ""] = raw.split("/")
-  return at === "w" || at === "r" ? { at, id, view: view || "chat", quest }
+  const [at = "", id = "", view = "", quest = "", ...rest] = raw.split("/")
+  const target = rest.length ? rest.join("/") : undefined
+  return at === "w" || at === "r" ? { at, id, view: view || "chat", quest, ...(target && { target }) }
     : { at: at === "menu" || at === "servers" || at === "settings" ? at : "home", id: "", view: "", quest: "" }
 }
-
 let route: Route, from = ""
 function read(): Route {
   if (route && from === location.hash) return route

@@ -18,9 +18,10 @@ import * as rooms from "./rooms.ts"
 import { search } from "./search.ts"
 import { hide } from "./secret.ts"
 import { running, watchServers } from "./servers.ts"
+import { say } from "./status.ts"
 import { all, get, listen, openStore, remove, save, settled, state, newId } from "./store.ts"
 import { answer as answerSuggestion } from "./suggest.ts"
-import type { Change, Project, Quest, Server, Settings, Tier } from "./types.ts"
+import type { Change, Project, Quest, Server, Settings, Task, Tier } from "./types.ts"
 import html from "./web/index.html"
 
 const version = process.env.ICHOR_VERSION ?? "dev"
@@ -317,7 +318,17 @@ const byName = (ref: unknown) => typeof ref === "string"
 function find(ref: string, p?: Project): Quest | undefined {
   return get("quest", ref) ?? (/^\d+$/.test(ref) ? all("quest").find(q => q.n === Number(ref) && (!p || q.project === p.id)) : undefined)
 }
-const withTasks = (q: Quest) => ({ ...q, tasks: all("task").filter(t => t.quest === q.id).sort((a, b) => a.n - b.n) })
+const withTasks = (q: Quest) => {
+  const tasks = all("task").filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
+  const proj = get("project", q.project)
+  const peers = all("quest").filter(o => o.project === q.project)
+  const title = (n: number) => peers.find(o => o.n === n)?.title
+  return {
+    ...q,
+    tasks,
+    say: say(q, tasks, { ask: proj?.push === "ask", live: !!proj?.live, archived: !!proj?.archived, title }),
+  }
+}
 
 /** Whether a document belongs to a workspace. */
 function about(c: Extract<Change, { doc: unknown }>, project: string) {
@@ -327,12 +338,42 @@ function about(c: Extract<Change, { doc: unknown }>, project: string) {
   return (c.doc as { project?: string }).project === project
 }
 /** What the CLI and agents look at: the workspaces, their quests and the servers. */
-const stateOf = (p?: Project) => ({
-  version,
-  projects: p ? [p] : all("project"),
-  quests: all("quest").filter(q => !p || q.project === p.id),
-  servers: all("server").map(s => ({ ...s, working: running(s.id).length })),
-})
+const stateOf = (p?: Project) => {
+  const projects = p ? [p] : all("project")
+  const projById = new Map(projects.map(x => [x.id, x]))
+  const rawQuests = all("quest").filter(q => !p || q.project === p.id)
+  const tasksByQuest = new Map<string, Task[]>()
+  for (const t of all("task")) {
+    const list = tasksByQuest.get(t.quest)
+    if (list) list.push(t)
+    else tasksByQuest.set(t.quest, [t])
+  }
+  const titlesByProj = new Map<string, Map<number, string>>()
+  for (const q of rawQuests) {
+    let m = titlesByProj.get(q.project)
+    if (!m) { m = new Map(); titlesByProj.set(q.project, m) }
+    m.set(q.n, q.title)
+  }
+  const quests = rawQuests.map(q => {
+    const proj = projById.get(q.project) ?? get("project", q.project)
+    const titles = titlesByProj.get(q.project)
+    return {
+      ...q,
+      say: say(q, tasksByQuest.get(q.id) ?? [], {
+        ask: proj?.push === "ask",
+        live: !!proj?.live,
+        archived: !!proj?.archived,
+        title: n => titles?.get(n),
+      }),
+    }
+  })
+  return {
+    version,
+    projects,
+    quests,
+    servers: all("server").map(s => ({ ...s, working: running(s.id).length })),
+  }
+}
 /** What of a workspace is there now, as the events name it. */
 const present = (p: Project) => Object.entries(rooms.docsFor(OWNER)).flatMap(([kind, docs]) =>
   (docs as { id: string }[]).filter(doc => about({ kind, doc } as never, p.id)).map(doc => `${kind} ${doc.id}`))

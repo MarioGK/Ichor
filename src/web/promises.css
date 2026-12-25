@@ -1,4 +1,4 @@
-/* Engine promises: model choices, overlap waits, run models, task checks and proof pictures. */
+/* Engine promises: overlap waits, checked label, proof pictures, suggestions and cleanup left-overs. */
 
 /* --- State overrides (waiting for model, waiting behind another quest) --- */
 
@@ -7,51 +7,8 @@
 .state[data-look=wait] { color: var(--dim) }
 .state[data-look=wait] svg { fill: none; stroke-width: 1.6 }
 
-/* --- Model choice when at limit --- */
+/* --- Task checked result --- */
 
-.wants {
-  display: grid;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--ask) 48%, transparent);
-  background: color-mix(in srgb, var(--ask) 9%, var(--ground));
-}
-.wants-ask { font-size: 13px; color: var(--text); line-height: 1.4 }
-.wants-ask .model { color: var(--ask); font-weight: 600 }
-.wants-list { display: flex; flex-wrap: wrap; align-items: center; gap: 7px }
-.wants-pick {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 1px;
-  padding: 7px 12px;
-  text-align: left;
-  border-color: color-mix(in srgb, var(--ask) 62%, transparent);
-  background: color-mix(in srgb, var(--ask) 15%, var(--raise));
-  color: var(--ask);
-  max-width: 100%;
-}
-.wants-pick:hover:not(:disabled) {
-  border-color: var(--ask);
-  background: color-mix(in srgb, var(--ask) 24%, var(--raise));
-}
-.wants-pick:disabled {
-  opacity: .72;
-  border-style: dashed;
-  border-color: var(--seam-2);
-  background: var(--plate);
-  color: var(--dim);
-}
-.wants-name { font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere }
-.wants-until { font-size: 11.5px; color: var(--dim); font-variant-numeric: tabular-nums }
-
-/* --- Run model --- */
-
-.model { font-variant-numeric: tabular-nums }
-
-/* --- Task checking & checked result --- */
-
-.task-checking { display: block; color: var(--dim); overflow-wrap: anywhere }
 .task-checked {
   font-size: 13px;
   line-height: 1.4;
@@ -169,7 +126,6 @@
 /* --- Touch-friendly button height on phones --- */
 
 @media (max-width: 759px), (pointer: coarse) {
-  .wants-pick,
   .anyway,
   .shot-close,
   .quest .orders button,

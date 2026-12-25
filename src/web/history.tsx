@@ -4,7 +4,7 @@
  * Kept pure (no browser-only imports) so it also renders with react-dom/server in checks.
  */
 import { Fragment, useId, useMemo, useRef, useState } from "react"
-import { causeWords, history, PARTS, partWords, past, type History, type Part, type Past, type Reason, type Who } from "../history.ts"
+import { causeWords, history, partialNote, PARTS, partWords, past, type History, type Part, type Past, type Reason, type Who } from "../history.ts"
 import type { Project, Quest, QuestState, Task } from "../types.ts"
 
 const PAGE_SIZE = 10
@@ -156,6 +156,9 @@ function PatternDefs({ prefix }: { prefix: string }) {
     <defs>
       <pattern id={`${prefix}-planning`} width="8" height="8" patternUnits="userSpaceOnUse">
         <path d="M-2,10 L10,-2 M-2,2 L2,-2 M6,10 L10,6" stroke="var(--hist-planning)" strokeWidth="2.2" />
+      </pattern>
+      <pattern id={`${prefix}-preparing`} width="8" height="8" patternUnits="userSpaceOnUse">
+        <path d="M4,1 L7,4 L4,7 L1,4 Z" fill="none" stroke="var(--hist-preparing)" strokeWidth="1.4" />
       </pattern>
       <pattern id={`${prefix}-building`} width="6" height="6" patternUnits="userSpaceOnUse">
         <rect width="6" height="6" fill="var(--hist-building)" />
@@ -359,6 +362,7 @@ export function HistoryTable({ projectId, rows, questHref, now = Date.now(), pre
                 <td role="cell">
                   <span className="hist-label" aria-hidden="true">Where the time went</span>
                   <TimeBar past={row} prefix={patPrefix} />
+                  {row.partial && <p className="hist-partial-note">{partialNote}</p>}
                 </td>
 
                 <td role="cell">

@@ -187,8 +187,15 @@ export function readLandmarks(
         wayEnd = [(wr.right - Math.min(18, wr.width * 0.08) - mid[0]) / k, wy]
       }
     }
+    const startEl = el.querySelector("[data-way-start]")
+    if (startEl) {
+      const sr = startEl.getBoundingClientRect()
+      if (sr.width > 0 && sr.height > 0) wayStart = local(sr)
+    }
     if (taskN !== undefined) {
       const tEl = el.querySelector(`[data-n="${escapeAttr(String(taskN))}"]`)
+        ?? el.querySelector('[data-step="build"]')
+        ?? el.querySelector('[aria-current="step"]')
       if (tEl) {
         const tr = tEl.getBoundingClientRect()
         if (tr.width > 0 && tr.height > 0) task = local(tr)
