@@ -179,6 +179,12 @@ export function room(s: Server, quest?: string): number {
   return Math.max(0.01, best - siblings * 0.15)
 }
 
+/** Whether a server has the memory and disk for one job of compiling and testing. */
+export function shopFits(s: Server): boolean {
+  const h = serverHeadroom(s)
+  return !!h && h.memHead > 0
+}
+
 /** How many more agents fit on one server right now. */
 export function agentsFitOn(s: Server): number {
   const h = serverHeadroom(s)

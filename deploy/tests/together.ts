@@ -1,0 +1,95 @@
+/** Who broke a shared test, how a group is halved, what Git says about joining, and one job at a time in each workshop. */
+import { ONLY_WRITE, party, repair } from "../../src/prompts.ts"
+import { collectQuestProofs } from "../../src/proving.ts"
+import { shopJobs, shopWait, shopWaiting, takeShop } from "../../src/shop.ts"
+import { WAIT_SHOP } from "../../src/status.ts"
+import * as store from "../../src/store.ts"
+import { bestOwner, blame, halves, readJoin } from "../../src/together.ts"
+import { wave } from "../../src/servers.ts"
+import { writerSays } from "../writer.ts"
+import type { Project, Quest, Task } from "../../src/types.ts"
+
+function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what) }
+const eq = (a: unknown, b: unknown, what: string) => need(JSON.stringify(a) === JSON.stringify(b), `${what}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`)
+
+{
+  const owners = [{ n: 1, files: ["src/chat.ts", "deploy/tests/chat.ts"] }, { n: 2, files: ["src/web/app.tsx"] }]
+  const out = "$ bun run check\nsrc/chat.ts(3,4): error TS2304: Cannot find name 'x'.\nerror: app.tsx is broken\nerror: something else\n"
+  const lines = blame(out, owners)
+  need(lines.get(1)?.some(l => l.includes("src/chat.ts")) && !lines.get(1)!.some(l => l.includes("app.tsx")), `the first gets its own line: ${JSON.stringify([...lines])}`)
+  need(lines.get(2)?.some(l => l.includes("app.tsx")), "a file name alone is enough")
+  need(lines.get(0)?.some(l => l.includes("something else")), "what names nobody is kept apart")
+  eq(bestOwner("The menu in src/web/app.tsx does nothing", owners)?.n, 2, "a finding goes to the one whose file it names")
+  eq(bestOwner("It is slow", owners), undefined, "a finding without a file names nobody")
+  eq([...blame("error: myapp.tsx is broken", owners).keys()], [0], "part of another name is no hit")
+}
+
+eq(halves([1, 2, 3], [2]), [[2], [1, 3]], "the suspect is tried apart from the others")
+eq(halves([1, 2, 3, 4], []), [[3, 4], [1, 2]], "without a hint it is cut in the middle")
+eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it ends")
+
+{
+  const h = "a".repeat(40), t = "b".repeat(40)
+  const j = readJoin(`@file 1 src/a.ts\n@in 1\n@there 2\n@later 3\n@clash 4\n@with 4 shared file.txt\n@head ${h} ${t} ichor/q1-together-aaaaaaaa\n@subj Main: "x"`)!
+  eq([j.in, j.there, j.later, [...j.clash], j.files.get(1), j.ref, j.subject], [[1], [2], [3], [[4, ["shared file.txt"]]], ["src/a.ts"], "ichor/q1-together-aaaaaaaa", 'Main: "x"'], "what Git said")
+  eq(readJoin(`@in 1\n@head ${h} ${t} \n@subj x`)?.ref, undefined, "one alone on the newest main needs no branch of its own")
+  eq(readJoin("fatal: gone"), undefined, "no head, no answer")
+}
+
+{
+  const load = () => ({ at: Date.now(), online: true, cores: 8, load1: 0, freeGb: 16, totalGb: 32, diskGb: 100 })
+  const project = (id: string, more: Partial<Project> = {}): Project => store.save("project", { id, name: id, url: "u", branch: "main", rule: "any", servers: [], push: "alone", models: { god: "m", leader: "m", party: "m", judge: "m", helper: "m" }, ...more })
+  for (const s of store.all("server")) store.remove("server", s.id)
+  const put = (id: string, more = {}) => { store.save("server", { id, ssh: null, on: true, ...more }); store.show("server", { id, ssh: null, on: true, load: load(), ...more }) }
+  put("one"); put("two", { load: { ...load(), load1: 7 } })
+  const a = project("a"), b = project("b")
+  const first = takeShop(a, "Quest 1")!, second = takeShop(b, "Quest 2")!
+  eq([first.server.id, second.server.id], ["one", "two"], "the server with idle cores first, then the other")
+  eq(takeShop(a, "Quest 3"), undefined, "never two jobs on one server, whatever the workspace")
+  eq(shopWait(a), { wait: WAIT_SHOP, cause: "room" }, "it waits for its turn")
+  eq(shopWaiting().map(w => w.project), ["a"], "a rented machine can see who waits")
+  put("rent", { rented: { instance: "i", state: "awake", made: 1 } })
+  eq(takeShop(a, "Quest 3"), undefined, "a rented machine takes no job unless it is meant for it")
+  put("rent", { rented: { instance: "i", state: "awake", made: 1, shop: true } })
+  const third = takeShop(a, "Quest 3")!
+  eq(third.server.id, "rent", "a rented workshop is one more place")
+  eq(shopJobs().length, 3, "three servers, three jobs")
+  first.leave(); first.leave()
+  eq(takeShop(b, "Quest 4")?.server.id, "one", "a place that is free is taken again")
+  first.leave()
+  eq(shopJobs().filter(j => j.server === "one").length, 1, "leaving twice frees nobody else's place")
+  second.leave()
+  put("two", { load: { ...load(), freeGb: 1 } })
+  eq(takeShop(a, "Quest 5"), undefined, "no job where memory is short")
+}
+
+{
+  // Threads start in waves of six on each server; the next one begins when one of them has begun.
+  const begun: number[] = [], ends: (() => void)[] = []
+  const all = Array.from({ length: 30 }, (_, i) => wave("w").then(end => { begun.push(i); ends.push(end) }))
+  await Bun.sleep(5)
+  eq(begun.length, 6, "six at the same moment")
+  while (begun.length < 30) { ends.shift()!(); await Bun.sleep(1) }
+  await Promise.all(all)
+  for (const end of ends) end()
+}
+
+{
+  const q = { id: "q", n: 5, project: "a", title: "T", goal: "G", state: "working", round: 1, at: 1 } as Quest
+  const t = { id: "q-1", quest: "q", n: 1, title: "Part", brief: "B", role: "builder", done_means: "D", after: [], state: "running", tries: 1, prove: [{ run: "bun deploy/tests/a.ts", before: true }] } as Task
+  const p = store.get("project", "a")!
+  for (const text of [party(p, q, t, { base: "origin/ichor/q5", branch: "ichor/q5-1-abc", before: [], files: "" }), repair(p, q, { ...t, role: "repair" }, { base: "b", branch: "c", questBranch: "ichor/q5" })])
+    need(text.includes(ONLY_WRITE) && /not install packages, compile/i.test(text), "a writing agent is told not to compile")
+  // Two parts name one test, and it must fail on the code from before the part that says so.
+  const plan = collectQuestProofs([{ ...t, state: "done", base: "base1", prove: [{ run: "bun x.ts" }, { run: "bun run check" }] }, { ...t, n: 2, id: "q-2", state: "done", base: "base2", prove: [{ run: "bun x.ts", before: true, files: ["x.ts"] }, { run: "bun run check" }] }] as Task[])
+  eq(plan.runWants, [{ run: "bun x.ts", before: true, files: ["x.ts"] }, { run: "bun run check" }], "each command once")
+  eq(plan.runBases, ["main", "main"], "the old code is the main branch without the quest")
+  eq(collectQuestProofs([{ ...t, role: "repair", state: "done", base: "base1", prove: [{ run: "bun x.ts", before: true }] }] as Task[]).runBases, ["base1"], "for a repair it is the quest before the repair")
+}
+
+for (const b of ["ichor/q5-1-11oab", "ichor/q12-13-3blyn"]) need(writerSays(b, {}), `${b} only writes`)
+for (const b of ["ichor/q5-judge-2", "ichor/q5-plan-1", "main", "ui/speed", "ichor/q5", ""]) need(!writerSays(b, {}), `${b} may run everything`)
+need(!writerSays("ichor/q5-1-11oab", { ICHOR_PROOF: "x" }), "Ichor's own run is never refused")
+
+console.log("All together tests passed.")
+process.exit(0)
