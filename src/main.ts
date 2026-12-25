@@ -16,14 +16,14 @@ import * as homeFolder from "./home.ts"
 import { speak } from "./leaders.ts"
 import { AVATARS } from "./level.ts"
 import { chooseLogo, logos, LogoTooBig, serveLogo, uploadOwn } from "./logo.ts"
-import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
+import { MOST, read, serve, speech, TooBig, transcribe, upload } from "./media.ts"
 import { servePdfjs } from "./pdfjs.ts"
 import * as push from "./push.ts"
 import * as quota from "./quota.ts"
 import { act, archiveProject, engine } from "./quests.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
 import { lookKey } from "./reply.ts"
-import { isMember, roleOf, seen } from "./member.ts"
+import { inside, isMember, roleOf, seen } from "./member.ts"
 import type { OrderName } from "./rights.ts"
 import * as rooms from "./rooms.ts"
 import { search } from "./search.ts"
@@ -632,6 +632,11 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     const me = session(r)
     if (!me) return wrong(401, "Sign in first.")
     const m = rooms.mayRead(me, rest)
+    if (m && !me.owner && !m.room && !m.type.startsWith("image/")) {
+      const file = m.type === "text/plain" ? await read(m.id) : undefined
+      if (!file) return missing()
+      return new Response(inside(me, new TextDecoder().decode(file.bytes)), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", ...(url.searchParams.get("download") === "1" && { "content-disposition": "attachment" }) } })
+    }
     return m ? serve(m, r.headers.get("range"), url.searchParams.get("download") === "1") : missing()
   }
   if (first === "media" && rest && more === "view" && extra === undefined && reads) {
@@ -641,7 +646,8 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     const m = rooms.mayRead(me, rest)
     if (!m) return missing()
     s.timeout(r, 30)
-    return Response.json(await viewMedia(m), { headers: { "cache-control": "no-store" } })
+    const seenFile = await viewMedia(m)
+    return Response.json(me.owner || m.room ? seenFile : inside(me, seenFile), { headers: { "cache-control": "no-store" } })
   }
   if (first === "logo" && rest && more === undefined && r.method === "POST") {
     if (!ours(r)) return wrong(403, "Wrong origin.")
