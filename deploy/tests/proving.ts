@@ -73,7 +73,7 @@ function writeRel(base: string, rel: string, content: string) {
 }
 
 // Import Ichor modules only inside the isolated child so store.ts and media.ts use ICHOR_HOME.
-const { prove, proofText, timing, verdict } = await import("../../src/proving.ts")
+const { failedLines, prove, proofText, timing, verdict } = await import("../../src/proving.ts")
 const { proofLine, provenCount, provenRows } = await import("../../src/proven.ts")
 const { read } = await import("../../src/media.ts")
 const { remove, save } = await import("../../src/store.ts")
@@ -554,6 +554,20 @@ console.log("final tail marker");
     eq(x.state, "ok", `${x.what.run}: ${x.why ?? ""} ${x.now?.last ?? ""}`)
     eq(x.now!.last, "from-package", "the package was really there")
   }
+}
+
+// --- 13c. What failed is told first, also when hundreds of lines about what passed come after it (quest 14 on 25 December) ---
+{
+  const r = await prove(project, { commit: c2, wants: [{ run: "for i in $(seq 1 40); do echo \"PASS before $i\"; done; echo 'error: Room invite did not arrive.' >&2; echo 'FAIL deploy/tests/quota.ts (exit 1, 5.4s)'; for i in $(seq 1 300); do echo \"PASS after $i with 0 failed\"; done; echo 'Failed: deploy/tests/quota.ts'; for i in $(seq 1 60); do echo \"All good things $i\"; done; exit 1" }] })
+  need("proofs" in r, "long failing output ran")
+  const told = await proofText(r.proofs[0]!, 900)
+  need(told.length <= 900, `told text within its limit, got ${told.length}`)
+  const at = told.indexOf("What failed:")
+  const failedPart = told.slice(at)
+  need(at > 0 && failedPart.includes("error: Room invite did not arrive.") && failedPart.includes("FAIL deploy/tests/quota.ts (exit 1, 5.4s)"), `the failing lines must be told: ${told}`)
+  need(!told.slice(at, told.indexOf("\n...\n")).includes("PASS"), "what passed is no failure")
+  eq(failedLines("PASS a\n0 failed\nTests: 0 errors, 12 passed\nAll error handling checks passed.\n✓ shows an error", 500), "", "no failure is invented")
+  eq(failedLines("src/a.ts(3,5): error TS2304: Cannot find name 'x'.\n  ✗ adds two numbers\nnot ok 3 - parses\nerror: boom\nerror: boom", 500), "src/a.ts(3,5): error TS2304: Cannot find name 'x'.\n✗ adds two numbers\nnot ok 3 - parses\nerror: boom", "other tools are read too")
 }
 
 // --- 14. Server failures, rented exclusion, and no-room waits ---
