@@ -20,7 +20,7 @@ import {
   useRef,
   useState,
 } from "react"
-import { badge, eventReason, partialNote, say, steps, taskSay, usual, usualWords, type QuestStep, type Status, type Usual } from "../../status.ts"
+import { badge, eventReason, lookOnly, partialNote, say, steps, taskSay, usual, usualWords, type QuestStep, type Status, type Usual } from "../../status.ts"
 import type { AgentRun, Happened, Leader, LeftOver as LeftOverItem, Media, Project, Quest, Role, Room, Run, Server, Task, User } from "../../types.ts"
 import { AgentList } from "../agent.tsx"
 import type { ChangesInitial, ChangesLoader } from "../changes.tsx"
@@ -29,6 +29,7 @@ import { PlanProofs, ProofList } from "../proof.tsx"
 import { Attachment } from "./chat.tsx"
 import { feel } from "../effects/feel.ts"
 import { triggerMoment } from "../effects/stage.ts"
+import { ReportView } from "../report.tsx"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
 import {
@@ -2080,7 +2081,7 @@ export function QuestPageView({
   }
 
   const beforeWork = [q.state, q.state === "paused" ? q.before : undefined].some(x => x === "posted" || x === "planning" || x === "asking")
-  const proofSection = (!beforeWork || !!q.proofs?.length || !!q.asked?.length) && (
+  const proofSection = !lookOnly(tasks) && (!beforeWork || !!q.proofs?.length || !!q.asked?.length) && (
     <ProofList q={q} tasks={tasks} now={clockNow} initialOpenKeys={openProofKeys} outputs={proofOutputs} />
   )
 
@@ -2387,7 +2388,7 @@ export function QuestPageView({
         </span>
       </span>
       <Tag tone={effectiveTone} size="sm" shape={effectiveTone === "bad" ? "repair" : effectiveTone === "you" ? "bolt" : "dot"}>
-        {isLive ? (project?.live ? "Live" : "Delivered") : angelWords(glance.state)}
+        {isLive ? (q.report ? "Answered" : project?.live ? "Live" : "Delivered") : angelWords(glance.state)}
       </Tag>
     </header>
   )
@@ -2655,12 +2656,25 @@ export function QuestPageView({
                 </span>
               </span>
               <Tag tone="run" size="md" shape="bolt">
-                {project?.live ? "Live" : "Delivered"}
+                {q.report ? "Answered" : project?.live ? "Live" : "Delivered"}
               </Tag>
             </header>
 
             {/* The best second of the day: quest sigil lit up, what is new, Try it, proof, small beaten Judge */}
-            <VictoryHero
+            {q.report ? (
+              <Plate as="section" tone="calm" cut="lg" className="gq-report">
+                <h1 ref={headingRef} tabIndex={-1} className="gq-title">{q.title}</h1>
+                <ReportView
+                  report={q.report}
+                  canAct={canAct}
+                  tell={tell}
+                  linkOf={n => {
+                    const made = allQuests?.find(x => x.project === q.project && x.n === n)
+                    return made && `#${questPath(made, room)}`
+                  }}
+                />
+              </Plate>
+            ) : <VictoryHero
               q={q}
               tasks={tasks}
               project={project}
@@ -2677,9 +2691,9 @@ export function QuestPageView({
               scope={scope}
               tell={tell}
               onTry={handleTry}
-            />
+            />}
 
-            {proofSection}
+            {!q.report && proofSection}
 
             {!guest && q.planFile && (
               <a className="gk-btn gq-plan-file" data-kind="quiet" data-size="md" href={folderHref(q.planFile)}>

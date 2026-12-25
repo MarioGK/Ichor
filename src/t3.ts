@@ -66,6 +66,21 @@ async function ready(s: Server, p: Project) {
   }
 }
 
+export const OLD_COPY = "\n\nYour copy of the code may be old: it could not be brought up to date."
+
+/** Brings the worktree that stands on `branch` up to the newest main. Only forward: nothing is reset or thrown away. */
+export async function refresh(s: Server, p: Project, branch: string | undefined): Promise<boolean> {
+  if (!branch) return false
+  const script = `set -e; export GIT_TERMINAL_PROMPT=0; ${FOLDER}
+    exec 9>"$d.lock"; flock -w 20 9
+    w=$(git -C "$d" worktree list --porcelain | awk -v b="branch refs/heads/$BRANCH" '/^worktree /{w=substr($0,10)} $0==b{print w; exit}')
+    [ -n "$w" ]
+    git -C "$d" remote set-url origin "$URL"
+    git -C "$d" fetch -q origin 9>&-
+    git -C "$w" merge-base --is-ancestor "origin/$MAIN" HEAD || git -C "$w" merge -q --ff-only "origin/$MAIN" 9>&-`
+  return (await cli(s, script, { ID: p.id, URL: p.url, BRANCH: branch, MAIN: p.branch }, "", 60_000)).ok
+}
+
 export type Listed = {
   threadId: string
   title: string
@@ -193,7 +208,8 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
         // A busy thread cannot change its model, and keeps the one it has until the next time.
         if (!c.ok) console.warn("The God keeps its model for now:", short(c))
         const run = made(old.threadId, old.link)
-        await send(run, x.message, s)
+        const fresh = await refresh(s, p, await threadBranch(s, old.threadId) || undefined)
+        await send(run, fresh ? x.message : x.message + OLD_COPY, s)
         const d = await show(s, old.threadId)
         return { ...run, branch: ("thread" in d && d.thread.branch) || x.branch }
       }
