@@ -27,6 +27,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react"
+import { noticeOf } from "../../notice.ts"
 import {
   badge,
   needsYou,
@@ -63,6 +64,7 @@ import { questPath } from "../ui.tsx"
 import { busy, clock, go, isShortCheck, over, safeLink, span, Tile, WorkspaceLogo } from "../ui.tsx"
 import { roleNames } from "../way.tsx"
 import { etaModel, questGlance, type EtaModel, passedFirstTry } from "./glance.ts"
+import { GoLiveCard } from "./golive.tsx"
 import {
   Button,
   Empty,
@@ -80,6 +82,7 @@ import {
   useKeys,
   type Doing,
   type Eta,
+  type Move,
   type ProgressParts,
   type QuestGlance,
   type Tone,
@@ -1336,6 +1339,8 @@ export const QuestCardView = memo(function QuestCardView({
   const rowRef = useRef<HTMLElement | null>(null)
   const refNow = useSlowClock(overrideNow ?? q.ended)
   const [expanded, setExpanded] = useState(() => defaultExpanded ?? (!expandable || !!chosen))
+  const [goLiveChange, setGoLiveChange] = useState(false)
+  const [goLiveDraft, setGoLiveDraft] = useState("")
 
   useEffect(() => {
     if (chosen) {
@@ -1363,10 +1368,20 @@ export const QuestCardView = memo(function QuestCardView({
 
   const href = `#${questPath(q, room)}`
   const showNeeds = canAct && status.needs
+  const isPushAsk = canAct && q.state === "push?" && !q.wants
   const rowKind: StatusGroup = status.group
   const isOpen = !expandable || expanded
   const primaryAct = canAct ? status.act : undefined
-  const showPrimaryOnRow = expandable && !!primaryAct
+  const showPrimaryOnRow = expandable && !!primaryAct && !(isOpen && isPushAsk)
+  const pushMainLabel = project?.live ? "Go live" : (primaryAct?.label ?? "Add it to the project")
+  const pushMainTip = project?.live ? "Put the finished work live." : "Add the finished work to the project."
+  const goLiveMoves: Move[] = isPushAsk
+    ? [
+        { id: "push", say: pushMainLabel, tip: pushMainTip, main: true },
+        { id: "change", say: "Change something", tip: "Tell the Leader what to adjust." },
+        { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },
+      ]
+    : []
   const rowTone: Tone = showNeeds ? "you" : rowKind === "run" ? "run" : rowKind === "wait" ? "wait" : "calm"
 
   const toggleOpen = () => {
@@ -1400,7 +1415,7 @@ export const QuestCardView = memo(function QuestCardView({
           now={overrideNow}
         />
       ) : (
-        <span className="gb-row-why">{status.now}</span>
+        <span className="gb-row-why">{isPushAsk ? noticeOf(q).line : status.now}</span>
       )}
     </>
   )
@@ -1459,10 +1474,10 @@ export const QuestCardView = memo(function QuestCardView({
               kind={showNeeds ? "you" : "main"}
               size="sm"
               data-main-button=""
-              tip={status.next}
+              tip={isPushAsk ? pushMainTip : status.next}
               onClick={() => tell(primaryAct.what, primaryAct.text)}
             >
-              {primaryAct.label}
+              {isPushAsk ? pushMainLabel : primaryAct.label}
             </Button>
           ) : rowKind === "run" ? (
             <Tag tone="run" pulse shape="dot">{glance.state}</Tag>
@@ -1495,11 +1510,13 @@ export const QuestCardView = memo(function QuestCardView({
             {owner && <CardAge q={q} now={overrideNow} />}
           </div>
 
-          <div className="gb-status" aria-live="polite" aria-atomic="true">
-            <p className="gb-status-now">{status.now}</p>
-            <p className="gb-status-next">{status.next}</p>
-            <p className="gb-status-you" data-calm={!status.needs || undefined}>{status.you}</p>
-          </div>
+          {!isPushAsk && (
+            <div className="gb-status" aria-live="polite" aria-atomic="true">
+              <p className="gb-status-now">{status.now}</p>
+              <p className="gb-status-next">{status.next}</p>
+              <p className="gb-status-you" data-calm={!status.needs || undefined}>{status.you}</p>
+            </div>
+          )}
 
           {owner && glance.now.length > 0 && <LiveWorkers items={glance.now} now={overrideNow} />}
 
@@ -1516,18 +1533,69 @@ export const QuestCardView = memo(function QuestCardView({
             </div>
           )}
 
-          {/* Green is strictly for proof! */}
-          {owner && q.state === "push?" && !!q.evidence?.length && (
-            <div className="gb-decide" data-proof="true">
-              <ClampList title="What the Angel saw" items={q.evidence} max={full ? 3 : 1} limitChars={full ? 200 : 140} />
-            </div>
+          {isPushAsk && (
+            <GoLiveCard
+              quest={q}
+              moves={goLiveMoves}
+              expandedMoveId={goLiveChange ? "change" : undefined}
+              onMove={m => {
+                if (m.id === "change") {
+                  setGoLiveChange(v => !v)
+                  return
+                }
+                if (m.id === "push") tell("push")
+                else if (m.id === "stop") tell("stop")
+              }}
+              composer={goLiveChange ? (
+                <form
+                  className="gb-inline-form"
+                  onSubmit={e => {
+                    e.preventDefault()
+                    const text = goLiveDraft.trim()
+                    if (text && tell("say", text)) {
+                      setGoLiveDraft("")
+                      setGoLiveChange(false)
+                    }
+                  }}
+                >
+                  <textarea
+                    name="text"
+                    rows={3}
+                    autoFocus
+                    maxLength={8000}
+                    value={goLiveDraft}
+                    onChange={e => setGoLiveDraft(e.target.value)}
+                    aria-label="What to change"
+                    placeholder="What should be different?"
+                    onKeyDown={e => {
+                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault()
+                        e.currentTarget.form?.requestSubmit()
+                      }
+                      if (e.key === "Escape") {
+                        e.stopPropagation()
+                        setGoLiveChange(false)
+                      }
+                    }}
+                  />
+                  <div className="gb-actions">
+                    <Button type="submit" kind="main" size="sm" disabled={!goLiveDraft.trim()}>
+                      Send
+                    </Button>
+                    <Button kind="quiet" size="sm" onClick={() => setGoLiveChange(false)}>
+                      Cancel
+                    </Button>
+                  </div>
+                </form>
+              ) : undefined}
+            />
           )}
 
           {q.state === "delivered" && !hideBuilt && q.built && (
             <Clamp text={q.built} className="gb-summary" limit={full ? 360 : 180} />
           )}
 
-          {canAct && (
+          {canAct && !isPushAsk && (
             <CardActionRow
               q={q}
               status={status}

@@ -707,6 +707,7 @@ createRoot(document.getElementById("app")!).render(<Harness />)
   const cssBundle = [
     readFileSync(join(REPO, "src/web/style.css"), "utf8"),
     readFileSync(join(REPO, "src/web/game/kit.css"), "utf8"),
+    readFileSync(join(REPO, "src/web/game/golive.css"), "utf8"),
     readFileSync(join(REPO, "src/web/game/chat.css"), "utf8"),
     readFileSync(join(REPO, "src/web/effects.css"), "utf8"),
   ].join("\n")

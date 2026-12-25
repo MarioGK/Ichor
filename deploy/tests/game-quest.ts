@@ -509,6 +509,7 @@ const cssFiles = [
   "src/web/style.css",
   "src/web/effects.css",
   "src/web/game/kit.css",
+  "src/web/game/golive.css",
   "src/web/game/fight.css",
   "src/web/game/quest.css",
 ]

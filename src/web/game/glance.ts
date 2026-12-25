@@ -6,6 +6,7 @@
  */
 import { inferCause } from "../../history.ts"
 import { levelOf } from "../../level.ts"
+import { noticeOf } from "../../notice.ts"
 import { inferStuckCause, lookOnly, needsYou } from "../../status.ts"
 import type {
   Finding,
@@ -2344,7 +2345,7 @@ function buildYou(
 
   if (q.state === "push?") {
     return {
-      text: "The Angel passed it. Check the proof and put it live.",
+      text: noticeOf(q).line,
       moves: [
         { id: "push", say: "Go live", tip: "Put the finished work live.", main: true },
         { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },

@@ -1,5 +1,6 @@
 /** What needs the owner at the top of the Blood Atlas, using kit.tsx (Button, Glyph, Tag). Gold lives ONLY here and on waiting places. */
 import { memo, useMemo, useState } from "react"
+import { noticeOf } from "../../notice.ts"
 import { say, type Status, type StatusAction } from "../../status.ts"
 import type { Project, Quest, Task } from "../../types.ts"
 import { Button, Glyph } from "../game/kit.tsx"
@@ -45,7 +46,7 @@ export function needsEntries(project: Project, quests: Quest[], tasks: Task[], n
       ...raw,
       now: angelCopy(raw.now),
       next: angelCopy(raw.next),
-      you: angelCopy(raw.you),
+      you: q.state === "push?" ? noticeOf(q).line : angelCopy(raw.you),
     }
     out.push({ id: q.id, n: q.n ?? 0, title: q.title, you: status.you, act: status.act, status })
   }
