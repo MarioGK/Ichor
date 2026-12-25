@@ -87,7 +87,7 @@ function stripClosedDetails(html: string, label: string): string {
     }
     i = pos
   }
-  return out
+  return out.replace(/\b(?:href|src)="[^"]*\.svg"/g, 'href="sigil.svg"')
 }
 
 const leaderById = new Map(leaders.map(l => [l.id, l]))
@@ -315,7 +315,8 @@ for (const q of quests) {
     need(!visible.includes(s.rawWhy), `retry task ${s.n}: raw why leaked outside closed Details`)
     need(!visible.includes(`ichor/q99-${s.n}-abcde`), `retry task ${s.n}: branch leaked outside closed Details`)
     need(!visible.includes(`deadbeef0000000000000000000000000000000${s.n}`), `retry task ${s.n}: commit leaked outside closed Details`)
-    need(!visible.includes(`builder-${s.n}`) && !visible.includes(`check-${s.n}`), `retry task ${s.n}: thread leaked outside closed Details`)
+    need(!visible.includes(`https://t3.example.invalid/builder-${s.n}`) && !visible.includes(`https://t3.example.invalid/check-${s.n}`) && !visible.includes('class="thread"'),
+      `retry task ${s.n}: thread leaked outside closed Details`)
 
     // Inside full HTML (Details), all raw fields must be present!
     need(html.includes(s.rawWhy), `retry task ${s.n}: raw why missing inside Details`)
