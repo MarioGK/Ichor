@@ -289,9 +289,8 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
 
   const first = notes[0]!
   const fromPerson = notes.some(m => !(m.by && project(m.by)) && !m.back)
-  // Keep undefined when omitted until task 2 updates deploy/push.ts (line 373 asserts the old ? fallback); openNeeds requires asks === true.
-  const asks = !fromPerson ? false : typeof a.asks === "boolean" ? a.asks : undefined
-  const answers = asks === true
+  const asks = fromPerson && a.asks === true
+  const answers = asks
     ? [...new Set(list(a.answers, 10).map(x => clean(x, 30).replace(/\s+/g, " ").trim()).filter(Boolean))].slice(0, 2)
     : []
   if (reply) save("message", {
@@ -300,7 +299,7 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
     room,
     from: "god",
     text: reply,
-    ...(asks !== undefined && { asks }),
+    asks,
     ...(answers.length > 0 && { answers }),
     at: Date.now(),
   })

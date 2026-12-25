@@ -1264,24 +1264,27 @@ try {
   }
 
   // =========================================================================
-  // 4. Push buildPayload() + Service Worker icon checks
+  // 4. Push icon checks (live, needs, guest called) + Service Worker icon checks
   // =========================================================================
 
   const ownerMe = { id: "owner", owner: true, session: "s-owner" }
   const guestMe = { id: "guest-1", owner: false, session: "s-guest" }
+  store.save("user", { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: Date.now() })
+  store.save("user", { id: "guest-1", name: "Guest", email: "guest@example.com", role: "guest", at: Date.now() })
   const room = store.save("room", { id: "r-1", name: "Hall", owner: "owner", members: ["owner", "guest-1"], gods: [pIchor.id], at: Date.now() })
   const qIchor = store.save("quest", { id: "q-ichor", n: 1, project: pIchor.id, room: room.id, title: "Logo quest", goal: "g", state: "delivered", built: "Done", round: 1, at: Date.now() })
   const qScript = store.save("quest", { id: "q-script", n: 2, project: pScript.id, title: "PNG quest", goal: "g", state: "delivered", built: "Done", round: 1, at: Date.now() })
   const qFav = store.save("quest", { id: "q-fav", n: 3, project: pFav.id, title: "ICO quest", goal: "g", state: "delivered", built: "Done", round: 1, at: Date.now() })
+  const mCallGuest = store.save("message", { id: "m-call-guest", project: pIchor.id, room: room.id, from: "you", by: "owner", text: "Hey @Guest look", at: Date.now() })
 
-  const paySvg = push.buildPayload(ownerMe, "delivered", { ref: "quest", id: qIchor.id, state: "delivered" })
-  need(paySvg?.payload.icon === `/logo/${pIchor.id}/${lIchor!.icon!.id}`, `SVG project push should use raster icon, got ${paySvg?.payload.icon}`)
-  const payGuest = push.buildPayload(guestMe, "delivered", { ref: "quest", id: qIchor.id, state: "delivered" })
+  const paySvg = push.buildLiveItem(qIchor)
+  need(paySvg?.icon === `/logo/${pIchor.id}/${lIchor!.icon!.id}`, `SVG project push should use raster icon, got ${paySvg?.icon}`)
+  const payGuest = push.buildCalledPayload(guestMe, mCallGuest.id)
   need(payGuest?.payload.icon === `/logo/${pIchor.id}/${lIchor!.icon!.id}`, `Guest in room should get workspace icon, got ${payGuest?.payload.icon}`)
-  const payPng = push.buildPayload(ownerMe, "delivered", { ref: "quest", id: qScript.id, state: "delivered" })
-  need(payPng?.payload.icon === `/logo/${pScript.id}/${lScript!.show!.id}`, `PNG project push should use show directly, got ${payPng?.payload.icon}`)
-  const payIco = push.buildPayload(ownerMe, "delivered", { ref: "quest", id: qFav.id, state: "delivered" })
-  need(payIco?.payload.icon === undefined, `ICO-only project push should omit icon, got ${payIco?.payload.icon}`)
+  const payPng = push.buildLiveItem(qScript)
+  need(payPng?.icon === `/logo/${pScript.id}/${lScript!.show!.id}`, `PNG project push should use show directly, got ${payPng?.icon}`)
+  const payIco = push.buildLiveItem(qFav)
+  need(payIco?.icon === undefined, `ICO-only project push should omit icon, got ${payIco?.icon}`)
 
   // Guest filtering in rooms.guest(): strips path, list, found, own, commit, mark; hides other projects.
   const guestScope = rooms.scope(guestMe)
