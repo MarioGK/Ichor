@@ -5,6 +5,7 @@
  */
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
+import { freePort } from "../side.ts"
 import { bar, causeWords, history, inferCause, partialNote, PARTS, partMarks, partWords, past, tell, type Part } from "../../src/history.ts"
 import type { Happened, Quest, Task } from "../../src/types.ts"
 
@@ -535,7 +536,7 @@ function mkTask(over: Partial<Task> & { id: string; quest: string; n: number }):
 // 10. Live HTTP /api/history and `bun deploy/ichor.ts history` CLI against a local isolated Ichor.
 {
   const tmp = mkdtempSync("/tmp/ichor-history-cli-")
-  const port = 21_000 + Math.floor(Math.random() * 19_000)
+  const port = freePort()
   const url = `http://127.0.0.1:${port}`
   const cwd = join(import.meta.dir, "../..")
   const env = {

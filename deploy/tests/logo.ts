@@ -8,6 +8,7 @@ import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { Database } from "bun:sqlite"
+import { freePort } from "../side.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -1339,7 +1340,7 @@ try {
   })
 
   // Seed srvHome with two workspaces + stored logo bytes before starting src/main.ts.
-  const srvPort = 20_000 + Math.floor(Math.random() * 20_000)
+  const srvPort = freePort()
   const srvUrl = `http://127.0.0.1:${srvPort}`
   mkdirSync(`${srvHome}/logos`, { recursive: true })
   const pubSvgId = sha256(svgNeutral)
