@@ -48,9 +48,9 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
   eq(takeShop(a, "Quest 3"), undefined, "never two jobs on one server, whatever the workspace")
   eq(shopWait(a), { wait: WAIT_SHOP, cause: "room" }, "it waits for its turn")
   eq(shopWaiting().map(w => w.project), ["a"], "a rented machine can see who waits")
-  put("rent", { rented: { instance: "i", state: "awake", made: 1 } })
+  put("rent", { rented: { instance: "i", state: "awake", made: 1, project: "a" } })
   eq(takeShop(a, "Quest 3"), undefined, "a rented machine takes no job unless it is meant for it")
-  put("rent", { rented: { instance: "i", state: "awake", made: 1, shop: true } })
+  put("rent", { rented: { instance: "i", state: "awake", made: 1, project: "a", shop: true } })
   const third = takeShop(a, "Quest 3")!
   eq(third.server.id, "rent", "a rented workshop is one more place")
   eq(shopJobs().length, 3, "three servers, three jobs")

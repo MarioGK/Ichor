@@ -2022,6 +2022,10 @@ function buildDoing(
       }
     } else if (!an.openWait.open) {
       const joining = an.lastEvent?.what === "step" && an.lastEvent.step === "join"
+      if (an.lastEvent?.what === "step" && an.lastEvent.step === "test") {
+        out.push({ key: `test-${q.id}`, who: "Ichor", kind: "ichor", does: "All parts together: compiled and tested once", since: an.lastEvent.at })
+        return out
+      }
       out.push({
         key: `prep-judge-${q.id}`,
         who: joining && leader ? leaderName : "Ichor",
@@ -3335,7 +3339,7 @@ export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance
     key: "host",
     name: "Host",
     value: r ? "Rented" : "Own",
-    tip: r ? "Rented automatically when own servers are full." : "One of your own servers.",
+    tip: r ? "Rented automatically when own servers have no room." : "One of your own servers.",
   })
 
   const value: ServerGlance = {

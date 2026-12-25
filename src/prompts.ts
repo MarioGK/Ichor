@@ -383,10 +383,10 @@ ${json(shape)}`
 }
 
 /** Back to the one who wrote it, while others repair the rest. */
-export const mend = (p: Project, q: Quest, t: Task, x: { questBranch: string; branch: string; needsProof: boolean; added?: string[]; files?: string }) => `All tasks of quest ${q.n} are together now on origin/${x.questBranch}, with the newest ${p.branch}. ${x.needsProof ? "The Angel tried it and found this in your part:" : "Ichor compiled and tested everything once, and this failed in your part:"}
+export const mend = (p: Project, q: Quest, t: Task, x: { questBranch: string; branch: string; needsProof: boolean; added?: string[]; files?: string }) => `All tasks of quest ${q.n} (${q.title}) are together now on origin/${x.questBranch}, with the newest ${p.branch}. ${x.needsProof ? "The Angel tried it and found this in your part:" : "Ichor compiled and tested everything once, and this failed in your part:"}
 
 ${t.why ?? t.brief}
-${part("Added:", bullets(x.added))}${part("Files:", x.files)}
+${part("Files changed so far:", bullets(t.files?.slice(0, 40)))}${part("Added:", bullets(x.added))}${part("Files:", x.files)}
 First: git fetch origin && git merge origin/${x.questBranch}. Then repair the cause with the smallest change. Others repair the other faults at the same moment, so touch only what this needs. Still only write: install, compile and run nothing; think it through to the end instead, because Ichor tests all repairs together, once.${x.needsProof ? `
 In "proof", add a test command with before:true (fails on the code before your repair) or why + picture/page.` : `
 When a test itself is wrong, put the test right, never weaker. When the command of the plan is wrong, change nothing and answer done:false with the right command in "summary".`}

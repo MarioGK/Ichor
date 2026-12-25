@@ -42,7 +42,6 @@ const TASK_TRIES = 2
 const TASK_MERGES = 4
 /** So many finished quests are compiled and tested together at most: more would make it hard to find the guilty one. */
 const TOGETHER_MOST = 6
-const TOGETHER = "Tested once, together with all parts of the quest."
 const ROUNDS = 3
 const ROUNDS_MOST = 6
 export const FINDING_MAX = 50_000
@@ -103,7 +102,7 @@ export type KeptTask = Task & {
   together?: boolean
   /** Extra proof entries named by the agent, proven together with `prove`. */
   agentProve?: Prove[]
-  /** Commit (or quest-branch head for a branchless tester) whose proofs passed. */
+  /** Commit (or quest-branch head for a branchless tester) that is ready to go on the quest's branch. */
   proved?: string
   /** Quest-branch head for proving a tester that pushed no branch. */
   proofTarget?: string
@@ -1806,7 +1805,7 @@ async function taskMergeConflict(p: Project, q: Kept, now: KeptTask, B: string, 
 
 /** Merges exactly `t.commit` into `origin/B`, takes pictures before settling `t.run`, and marks the task done. */
 async function mergeAndFinish(p: Project, q: Kept, t: KeptTask, B: string) {
-  if (get("project", p.id)?.archived || !t.commit || !t.checked) return
+  if (get("project", p.id)?.archived || !t.commit || t.proved !== t.commit) return
   stepEvent(q, "join", t.n)
   const m = await git(p, `${FETCH_COMMIT}
 git checkout -q -B join "origin/$B"
@@ -1824,12 +1823,12 @@ git merge-base --is-ancestor "origin/$MAIN" HEAD 2>/dev/null || printf '@ahead %
   const ahead = /^@ahead (.*)$/m.exec(m.out)
   if (ahead) noteAhead(q, ahead[1] ?? "")
   const now = get("task", t.id) as KeptTask | undefined, qs = fresh(q)?.state
-  if (!now || now.state !== "running" || now.commit !== t.commit || now.checked !== t.checked || (qs !== "working" && qs !== "paused")) return
+  if (!now || now.state !== "running" || now.commit !== t.commit || (qs !== "working" && qs !== "paused")) return
   if (/^@conflict$/m.test(m.out)) return taskMergeConflict(p, fresh(q) ?? q, now, B, m.out)
   if (!m.ok) return wait(fresh(q), gitWait(m.err), t.id)
   await takeShots(q, p, now)
   const after = get("task", t.id) as KeptTask | undefined
-  if (get("project", p.id)?.archived || !after || after.state !== "running" || after.commit !== t.commit || after.checked !== t.checked) return
+  if (get("project", p.id)?.archived || !after || after.state !== "running" || after.commit !== t.commit) return
   // Its thread stays open until the quest is over: what the shared test finds in this part goes back there.
   taskWaits.delete(t.id)
   save("task", { ...after, state: "done", why: undefined, mergeOk: undefined, shots: undefined, agentProve: undefined, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined } as KeptTask)
@@ -1878,7 +1877,7 @@ async function joinPart(p: Project, q: Kept, t: KeptTask, B: string) {
   if (t.check && !t.check.ended) void halt(t.check)
   const wants = mergeProve(t.prove, t.agentProve)
   const updated = save("task", {
-    ...t, check: t.check && (t.check.ended ? t.check : over(t.check)), proved: target, checked: t.checked ?? TOGETHER,
+    ...t, check: t.check && (t.check.ended ? t.check : over(t.check)), proved: target,
     proofs: wants.map((what, i): Proof => ({ id: `P${i + 1}`, n: t.n, what, state: "waits" })),
   } as KeptTask) as KeptTask
   if (updated.commit) return mergeAndFinish(p, q, updated, B)
@@ -2316,6 +2315,7 @@ async function judging(p: Project, q: Kept) {
   if (get("project", p.id)?.archived) return
   if (testing.has(q.id)) return
   // The Angel had passed it before the short helper check went away. The test before going live takes its place.
+  if (q.short && q.short.by && q.judge && !q.judge.ended && q.judge.thread !== q.short.by.thread) void halt(q.judge)
   if (q.short) return void move(q, { state: "pushing", judge: q.short.by ?? q.judge, short: undefined, why: undefined }, ...closeWait(q), { what: "pushing" })
   const B = branchOf(q)
   if (!q.judge) {
