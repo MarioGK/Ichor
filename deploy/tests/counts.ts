@@ -1488,14 +1488,22 @@ for (const [godName, exp, menuRow, citadel, board, boardHtml, chatHead, mapInfo,
     now: NOW,
   })
   need(gc.all.needsYou === 0 && gc.all.agentsCount === 0, "Guest counts must have 0 needsYou and 0 agents")
-  const guestMenu = stripTags(renderToStaticMarkup(createElement(Menu, { route: parseRoute("menu"), live: guestLive, tasks, now: NOW })))
+  // For guests, say() hides server/limit/behind/model waits on working quests (4 owner-running + 4 hidden-wait working = 8 running; paused + posted = 2 waiting).
+  const guestLantern = gc.forProject(lantern.id)
+  need(guestLantern.running === 8 && guestLantern.waiting === 2 && guestLantern.needsYou === 0, `Guest Lantern counts wrong: running=${guestLantern.running}, waiting=${guestLantern.waiting}, needsYou=${guestLantern.needsYou}`)
+  const guestMenuHtml = renderToStaticMarkup(createElement(Menu, { route: parseRoute("menu"), live: guestLive, tasks, now: NOW }))
+  const guestMenu = stripTags(guestMenuHtml)
   need(!/\bneeds?\s+you\b|\bagents?\b/i.test(guestMenu), `Guest menu leaked owner counts: ${guestMenu}`)
+  const guestMenuLantern = parseWords(stripTags(extractButtonsContaining(guestMenuHtml, ">Lantern<")))
+  need(guestMenuLantern.running === guestLantern.running && guestMenuLantern.waiting === guestLantern.waiting && guestMenuLantern.needs === 0, `Guest menu Lantern counts mismatch: ${JSON.stringify(guestMenuLantern)}`)
   const guestBoardHtml = renderToStaticMarkup(
     createElement(BoardMod.BoardView, { project: lantern, view: "board", quest: "", live: guestLive, tasks, now: NOW }),
   )
   const guestBoardText = stripTags(guestBoardHtml)
+  const guestBoard = readBoardNumbers(guestBoardHtml)
   need(guestBoardText.includes("For owner"), "Guest board must keep 'For owner'")
   need(!/\bneeds?\s+you\b|\bagents?\b/i.test(guestBoardText), `Guest board leaked owner counts/agents: ${guestBoardText}`)
+  need(guestBoard.running === guestLantern.running && guestBoard.waiting === guestLantern.waiting, `Guest board Lantern counts mismatch: running=${guestBoard.running}, waiting=${guestBoard.waiting}`)
   const guestChatHead = stripTags(renderToStaticMarkup(createElement(GodHead as any, {
     project: lantern,
     gods: [lantern],
@@ -1509,7 +1517,7 @@ for (const [godName, exp, menuRow, citadel, board, boardHtml, chatHead, mapInfo,
     onBoard: () => {},
     now: NOW,
   })))
-  need(guestChatHead.includes(`${EXPECTED.lantern.running} running`), `Guest chat head must show running count: "${guestChatHead}"`)
+  need(guestChatHead.includes(`${guestLantern.running} running · ${guestLantern.waiting} waiting`), `Guest chat head must show guest running & waiting counts: "${guestChatHead}"`)
   need(!/\bneeds?\s+you\b|\bagents?\b|for the owner/i.test(guestChatHead), `Guest chat head leaked owner counts: "${guestChatHead}"`)
   const guestGold = (collectGoldItems as any)({
     messages: lanternMsgs,
