@@ -15,6 +15,8 @@ import {
   type QuestState,
   type SubjectId,
 } from "./quest.ts"
+import { LEADER_SUBJECTS_B, SUBJECT_CATALOGUE_B } from "./subjects-b.ts"
+import { ACT_CATALOGUE_B, AVOIDED_PAIRS_B, LEADER_ACTS_B } from "./acts-b.ts"
 
 export interface PieceEntry<T extends string> {
   name: T
@@ -600,6 +602,7 @@ export const SUBJECT_CATALOGUE: Record<SubjectId, PieceEntry<SubjectId>> = {
     avoidWhen: "The quest is an internal network pipe (use pipe).",
     near: ["plugin", "plugins", "extension", "connector", "plug", "plugue", "conector", "stecker", "erweiterung"],
   },
+  ...SUBJECT_CATALOGUE_B,
 }
 
 export const ACT_CATALOGUE: Record<ActId, PieceEntry<ActId>> = {
@@ -701,6 +704,7 @@ export const ACT_CATALOGUE: Record<ActId, PieceEntry<ActId>> = {
     avoidWhen: "The quest merely speeds up existing work (use surge).",
     near: ["grow", "scale", "expand", "more", "multiply", "crescer", "escalar", "expandir", "wachsen", "skalieren", "erweitern"],
   },
+  ...ACT_CATALOGUE_B,
 }
 
 export const GROUND_CATALOGUE: Record<GroundId, PieceEntry<GroundId>> = {
@@ -830,6 +834,7 @@ export const AVOIDED_PAIRS: readonly AvoidedPair[] = [
     reason: "Both bolt and surge mean 'speed up'.",
     prefer: "Use the concrete target + surge, or bolt+forge/mend.",
   },
+  ...AVOIDED_PAIRS_B,
 ]
 
 const SUBJECT_SET = new Set<string>(SUBJECT_IDS)
@@ -938,7 +943,7 @@ function scoreCatalogue<T extends string>(
     }
 
     const idTerm = fold(id)
-    if (idTerm.length >= 3) {
+    if (idTerm.length >= 3 && idTerm !== "bar") {
       if (hasTerm(titleFold, titlePad, idTerm)) record(idTerm, 5.5, id)
       else if (hasTerm(goalFold, goalPad, idTerm)) record(idTerm, 2, id)
     }
@@ -1039,7 +1044,7 @@ export function chooseFor(title: string, goal = ""): AutoChoice | "none" {
 export const LEADER_CATALOGUE = [
   "QUEST SIGIL = subject + act + ground (exact names). State is drawn by Ichor.",
   "",
-  "SUBJECTS (81):",
+  `SUBJECTS (${SUBJECT_IDS.length}):`,
   "Pages: map(atlas) slate(phone) grid(table) window(modal) panel(sidebar) tab card cursor",
   "Words: scroll(prompt/copy) quill(questions) book(docs) tag tally(todo) chronicle(history) thread(chat) sign(hints)",
   "Sound: voice(stt) bell(notify) chime(sfx) ear horn(announce) drum(pulse) mute wave(audio)",
@@ -1051,10 +1056,12 @@ export const LEADER_CATALOGUE = [
   "Ops: anvil(engine) server crucible(trials) bridge(api) dock(container/env) tower(region) pipe(webhook) antenna(ws)",
   "Flow & Search: gate(links/proxy) tray(inbox) lens(search) dial(picker) scale(fair) compass road(route)",
   "People, Value & Life: crown(god/reset) hand(owner move) coin(cost/billing) heart(health)",
+  LEADER_SUBJECTS_B,
   "",
-  "ACTS (14):",
+  `ACTS (${ACT_IDS.length}):`,
   "forge(make new) mend(repair/whole again) surge(speed up) ward(protect) bind(connect) sever(TAKE AWAY ONLY)",
   "seek(find/show/review) shift(replace/rename/reset) polish(refine) split merge wake(trigger) teach(explain/guide) grow(scale/expand)",
+  LEADER_ACTS_B,
   "",
   "GROUNDS (6):",
   "tile(small) hex(system/engine) shield(core ux/safety) crest(flagship/honour) diamond(review/research) arch(shared/rooms)",

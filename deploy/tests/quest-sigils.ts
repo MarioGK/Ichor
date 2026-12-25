@@ -4,6 +4,7 @@ import {
   GROUND_IDS,
   STATE_IDS,
   SUBJECT_A_NAMES,
+  SUBJECT_B_NAMES,
   SUBJECT_IDS,
   ensureSubjects,
   getSubjectPiece,
@@ -30,17 +31,19 @@ function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`quest-sigils test failed: ${msg}`)
 }
 
-// 1. Lazy loading check BEFORE ensureSubjects: core 48 loaded, Artist A pack NOT yet loaded on first page
-assert(SUBJECT_IDS.length === 81, `expected 81 subjects (48 core + 33 Artist A), got ${SUBJECT_IDS.length}`)
-assert(ACT_IDS.length === 14, `expected 14 acts, got ${ACT_IDS.length}`)
+// 1. Lazy loading check BEFORE ensureSubjects: core 48 loaded, Artist A & B packs NOT yet loaded on first page
+assert(SUBJECT_IDS.length === 111, `expected 111 subjects (48 core + 33 Artist A + 30 Artist B), got ${SUBJECT_IDS.length}`)
+assert(ACT_IDS.length === 16, `expected 16 acts, got ${ACT_IDS.length}`)
 assert(GROUND_IDS.length === 6, `expected 6 grounds, got ${GROUND_IDS.length}`)
 assert(STATE_IDS.length === 4, `expected 4 states, got ${STATE_IDS.length}`)
 assert(isSubjectLoaded("map"), "core subject should be loaded eagerly")
 assert(!isSubjectLoaded("helm"), "Artist A subject should stay unloaded until requested")
+assert(!isSubjectLoaded("owl"), "Artist B subject should stay unloaded until requested")
 
-// Load Artist A pack on demand
-await ensureSubjects(SUBJECT_A_NAMES)
+// Load Artist A and Artist B packs on demand
+await ensureSubjects([...SUBJECT_A_NAMES, ...SUBJECT_B_NAMES])
 assert(isSubjectLoaded("helm") && isSubjectLoaded("compass"), "Artist A subjects should load via ensureSubjects()")
+assert(isSubjectLoaded("owl") && isSubjectLoaded("trophy"), "Artist B subjects should load via ensureSubjects()")
 
 // 2. Craft budgets for all 81 subjects
 for (const s of SUBJECT_IDS) {
@@ -84,20 +87,21 @@ for (const g of GROUND_IDS) {
     }
   }
 }
-assert(comboCount === 6804, `expected 6804 combos, got ${comboCount}`)
+const expectedCombos = SUBJECT_IDS.length * ACT_IDS.length * GROUND_IDS.length
+assert(comboCount === expectedCombos, `expected ${expectedCombos} combos, got ${comboCount}`)
 
-// 4. Performance gate: 60 DIFFERENT sigils (mixing Core + Artist A) in < 2 ms (both full & micro)
+// 4. Performance gate: 60 DIFFERENT sigils (mixing Core + Artist A + Artist B) in < 2 ms (both full & micro)
 const bench = (size: number) => {
   for (let w = 0; w < 5; w++) {
     for (let i = 0; i < 60; i++) {
-      questSigil(SUBJECT_IDS[i]!, ACT_IDS[i % 14]!, GROUND_IDS[i % 6]!, STATE_IDS[i % 4]!, { size })
+      questSigil(SUBJECT_IDS[(i * 2) % SUBJECT_IDS.length]!, ACT_IDS[i % ACT_IDS.length]!, GROUND_IDS[i % 6]!, STATE_IDS[i % 4]!, { size })
     }
   }
   const samples: number[] = []
   for (let r = 0; r < 25; r++) {
     const t0 = performance.now()
     for (let i = 0; i < 60; i++) {
-      questSigil(SUBJECT_IDS[i]!, ACT_IDS[i % 14]!, GROUND_IDS[i % 6]!, STATE_IDS[i % 4]!, { size })
+      questSigil(SUBJECT_IDS[(i * 2) % SUBJECT_IDS.length]!, ACT_IDS[i % ACT_IDS.length]!, GROUND_IDS[i % 6]!, STATE_IDS[i % 4]!, { size })
     }
     samples.push(performance.now() - t0)
   }
@@ -132,7 +136,16 @@ const de = chooseFor("Sicherheitstest fur das Handy", "Jede Anderung muss den Ha
 assert(de !== "none" && de.subject === "slate" && de.act === "ward", `DE chooseFor mismatch: ${JSON.stringify(de)}`)
 const de2 = chooseFor("Benachrichtigungen schneller machen", "Alarme beschleunigen")
 assert(de2 !== "none" && de2.subject === "bell" && de2.act === "surge", `DE2 chooseFor mismatch: ${JSON.stringify(de2)}`)
+// Artist B subjects & acts (weigh, seal) in EN / PT / DE
+const bEn = chooseFor("Benchmark server latency", "Compare metrics across fleet hosts")
+assert(bEn !== "none" && bEn.subject === "server" && bEn.act === "weigh", `B EN weigh mismatch: ${JSON.stringify(bEn)}`)
+const bPt = chooseFor("Selar escritura de licenca", "Arquivar e congelar os termos do contrato")
+assert(bPt !== "none" && bPt.subject === "deed" && bPt.act === "seal", `B PT seal mismatch: ${JSON.stringify(bPt)}`)
+const bDe = chooseFor("Rechnung vergleichen", "Quittung und Abrechnung bewerten")
+assert(bDe !== "none" && bDe.subject === "receipt" && bDe.act === "weigh", `B DE weigh mismatch: ${JSON.stringify(bDe)}`)
+const bWarn = validateSigilChoice({ subject: "scale", act: "weigh", ground: "diamond" })
+assert(bWarn.ok && bWarn.warning?.kind === "semantic-double", "expected warning for scale+weigh")
 assert(chooseFor("Do the thing with foo and bar", "Make stuff happen") === "none", "expected none on vague input")
 assert(chooseFor("Refactor internal helper xyz", "Tidy fooBarBaz names") === "none", "expected none on unrelated refactor")
 
-console.log(`quest-sigils passed: 6804 combos, lazy pack OK, 60 different sigils full=${fullMs.toFixed(3)}ms micro=${microMs.toFixed(3)}ms, leader prompt ${LEADER_CATALOGUE.length} chars.`)
+console.log(`quest-sigils passed: ${comboCount} combos (${SUBJECT_IDS.length}x${ACT_IDS.length}x${GROUND_IDS.length}), lazy packs OK, 60 different sigils full=${fullMs.toFixed(3)}ms micro=${microMs.toFixed(3)}ms, leader prompt ${LEADER_CATALOGUE.length} chars.`)
