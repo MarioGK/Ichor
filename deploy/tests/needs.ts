@@ -646,18 +646,34 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
     eq(w.cause, "git", `gitWait should keep cause "git" for: ${err}`)
   }
 
-  // elastic.ts: owner flag set for missing key, past due, month limit; NOT for day limit, passing errors or halted
+  // elastic.ts: owner flag set for missing key, past due, low balance, month limit (including barred); NOT for day limit, passing errors or halted
   eq(rentStatus({ hasKey: false, rentOn: true }).owner, true, "elastic missing AGENT37_KEY -> owner:true")
   eq(rentStatus({ hasKey: true, rentOn: true, missing: "No machine can be made. Ichor still needs MODEL_KEY." }).owner, true, "elastic missing relay key -> owner:true")
   eq(rentStatus({ hasKey: true, rentOn: true, pastDue: true }).owner, true, "elastic past due -> owner:true")
   const monthHit = rentLimit({ day: 0.5, month: 10, more: 0.1, day_usd: 1, month_usd: 10 })
   need(monthHit && monthHit.owner === true, "elastic month limit -> owner:true")
   eq(rentStatus({ hasKey: true, rentOn: true, spent: monthHit }).owner, true, "elastic status month limit -> owner:true")
+  eq(rentStatus({ hasKey: true, rentOn: true, barred: monthHit }).owner, true, "elastic status barred month limit -> owner:true")
+  const lowBal = { why: "The balance at Agent 37 (0.00 USD) does not cover one day of a machine.", owner: true }
+  eq(rentStatus({ hasKey: true, rentOn: true, barred: lowBal }).owner, true, "elastic status barred low balance -> owner:true")
+  eq(rentStatus({ hasKey: true, rentOn: false, barred: lowBal }).owner, false, "elastic status barred ignored when rent off -> owner:false")
   const dayHit = rentLimit({ day: 1, month: 2, more: 0.1, day_usd: 1, month_usd: 10 })
   need(dayHit && dayHit.owner === false, "elastic day limit -> owner:false")
   eq(rentStatus({ hasKey: true, rentOn: true, spent: dayHit }).owner, false, "elastic status day limit -> owner:false")
+  eq(rentStatus({ hasKey: true, rentOn: true, barred: dayHit }).owner, false, "elastic status barred day limit -> owner:false")
   eq(rentStatus({ hasKey: true, rentOn: true, problem: "The machine did not start." }).owner, false, "elastic passing error -> owner:false")
   eq(rentStatus({ hasKey: true, rentOn: true, halted: true, pastDue: true }).owner, false, "elastic owner stop (halted) -> owner:false")
+
+  // moneyTitle gives low balance its own title
+  const qWaitBal = mkQuest({ id: "q-bal-wait", state: "working", events: [{ at: NOW - 5_000, what: "waits", cause: "room" }] })
+  const balSettings: Settings = {
+    id: "main",
+    rent: { ...rentDefaults, on: true },
+    rent_state: { at: NOW - 4_000, balance_usd: 0, day_usd: 0, month_usd: 0, why: lowBal.why, owner: true, since: NOW - 4_000 },
+  }
+  const balNeeds = openNeeds({ quests: [qWaitBal], messages: [], projects, rooms, users, settings: balSettings })
+  eq(balNeeds.length, 1, "low balance with waiting quest must produce 1 money need")
+  eq(balNeeds[0]!.title, "Ichor: rented server balance is too low", "low balance moneyTitle")
 
   // GOD prompt stays within limit (1,200, strictly < 1,200) and mentions asks + answers
   need(GOD.length < 1_200, `GOD prompt too long: ${GOD.length}`)

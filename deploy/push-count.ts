@@ -845,7 +845,7 @@ async function main() {
     const keyPath = `${process.env.HOME}/.config/ichor-app/key`
     const key = (process.env.ICHOR_KEY ?? (existsSync(keyPath) ? readFileSync(keyPath, "utf8") : "")).trim()
     if (!key) {
-      console.error(`No key found in ICHOR_KEY or ${keyPath}. Run with --file state.json or set ICHOR_KEY.`)
+      console.error(`No key found in ICHOR_KEY or ${keyPath}. Run with --file deploy/fixtures/ichor-q1-21.json or set ICHOR_KEY.`)
       process.exit(2)
     }
     input = await fetchLiveInput(url, key, args.workspace)

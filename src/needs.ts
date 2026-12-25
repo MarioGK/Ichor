@@ -254,6 +254,7 @@ function moneyTitle(why: string): string {
   const w = oneLine(why).toLowerCase()
   if (w.includes("missing") || w.includes("still needs")) return "Ichor: rented servers need a missing key"
   if (w.includes("past due")) return "Ichor: rented server account is past due"
+  if (w.includes("balance")) return "Ichor: rented server balance is too low"
   if (w.includes("month")) return "Ichor: monthly rented server limit reached"
   return "Ichor: rented servers need your attention"
 }
