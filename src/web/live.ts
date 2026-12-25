@@ -55,8 +55,11 @@ export type FolderReply = {
   homeTakeBack?: { ok: true; commit: string } | { ok: false; error: string }
   home?: HomeStatus
 }
-type Hello = { hello: string; me?: User; docs: Partial<All>; store?: Store; home?: HomeStatus; speech?: boolean }
-type Incoming = Hello | Change | FolderReply | { got: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: QuotaView } | { left: MemberQuota }
+/** Only the fields that changed. */
+type Part = { kind: Kind; id: string; set: Record<string, unknown>; drop?: string[] }
+/** With `more` only what this page missed, else everything. */
+type Hello = { hello: string; more?: true; gone?: { kind: Kind; id: string }[]; mark?: string; me?: User; docs: Partial<All>; store?: Store; home?: HomeStatus; speech?: boolean }
+type Incoming = Hello | Change | FolderReply | { got: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: QuotaView } | { left: MemberQuota } | { mark: string } | Part
 
 const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, habit: true, settings: true }
 const names = Object.keys(kinds) as Kind[]
@@ -370,6 +373,8 @@ function update() {
   waiting ??= setInterval(() => { if (!writing()) location.reload() }, 2000)
 }
 
+/** Up to where this page has heard everything. */
+let mark = ""
 let ws: WebSocket | undefined, version = "", tries = 0, again: ReturnType<typeof setTimeout> | undefined
 // Which workspaces, or rooms, were asked for older messages, in the order of the answers.
 type AskedOlder = { key: string; to?: string; since?: number }
@@ -426,8 +431,11 @@ function take(m: Incoming) {
     const oldQuests = maps.quest
     greeted = true
 
+    mark = m.mark ?? ""
     for (const k of names) {
-      const next = new Map(((m.docs[k] ?? []) as { id: string }[]).map(d => [d.id, d]))
+      const next = new Map<string, { id: string }>(m.more ? maps[k] as Map<string, { id: string }> : [])
+      for (const d of (m.docs[k] ?? []) as { id: string }[]) next.set(d.id, d)
+      if (m.more) for (const g of m.gone ?? []) if (g.kind === k) next.delete(g.id)
       ;(maps as any)[k] = next
       dirty.add(k)
     }
@@ -443,7 +451,7 @@ function take(m: Incoming) {
     }
     refreshMarks()
 
-    set({ state: "open", seen: true, me: liveMe, store: m.store, home: m.home, speech: !!m.speech, first: {}, here: {}, hellos: (pending.hellos ?? now.hellos) + 1 })
+    set({ state: "open", seen: true, me: liveMe, store: m.store, home: m.home, speech: !!m.speech, ...(!m.more && { first: {} }), here: {}, hellos: (pending.hellos ?? now.hellos) + 1 })
     onOutboxHello(liveMe?.id)
 
     const delivered = [...maps.quest.values()].filter(q => q.state === "delivered")
@@ -485,7 +493,16 @@ function take(m: Incoming) {
         count: m.older.length,
       })
     }
-  } else if ("kind" in m && kinds[m.kind]) {
+  } else if ("mark" in m) mark = m.mark
+  else if ("kind" in m && kinds[m.kind]) {
+    if ("set" in m) {
+      const old = maps[m.kind].get(m.id)
+      // A part of something that is not here: this page has missed something, so it gets everything anew.
+      if (!old) { mark = ""; ws?.close(); return }
+      const doc = { ...old, ...m.set } as Record<string, unknown>
+      for (const k of m.drop ?? []) delete doc[k]
+      return take({ kind: m.kind, doc } as unknown as Change)
+    }
     const map = maps[m.kind] as Map<string, { id: string }>
     if ("gone" in m) {
       const goneDoc = map.get(m.gone)
@@ -531,12 +548,30 @@ function take(m: Incoming) {
   }
 }
 
+let heard = Date.now(), asking: ReturnType<typeof setTimeout> | undefined
+/** Asks whether the connection still lives. Without an answer it is made anew: a phone that slept, or changed its network, does not notice. */
+function ask(ms: number) {
+  const socket = ws
+  if (asking || again || socket?.readyState !== 1) return
+  const from = Date.now()
+  try { socket.send("?") } catch {}
+  asking = setTimeout(() => {
+    asking = undefined
+    if (ws !== socket || heard >= from) return
+    // Closing a dead connection takes long, so the new one does not wait for it.
+    ws = undefined
+    try { socket.close() } catch {}
+    onClose(); tries = 0; open()
+  }, ms)
+}
+
 function open() {
   clearTimeout(again); again = undefined
   dropAsked()
-  const socket = ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/live`)
+  const socket = ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/live?since=${encodeURIComponent(mark)}`)
   socket.onopen = () => { tries = 0 }
-  socket.onmessage = e => { try { take(JSON.parse(e.data)) } catch (x) { console.error("Ichor sent something the page cannot read", x) } }
+  heard = Date.now()
+  socket.onmessage = e => { heard = Date.now(); try { take(JSON.parse(e.data)) } catch (x) { console.error("Ichor sent something the page cannot read", x) } }
   socket.onclose = () => {
     if (ws !== socket) return
     onClose()
@@ -550,10 +585,13 @@ function open() {
   }
 }
 // Somebody who comes back to the page does not wait for the next try.
-const nudge = () => { if (again && !document.hidden) { tries = 0; open() } }
+const nudge = () => { if (document.hidden) return; if (again) { tries = 0; open() } else ask(1_500) }
 if (typeof window !== "undefined" && typeof document !== "undefined" && typeof WebSocket !== "undefined") {
   addEventListener("online", nudge)
   document.addEventListener("visibilitychange", nudge)
+  addEventListener("pageshow", nudge)
+  // While it is looked at. The answer also says up to where this page has heard everything.
+  setInterval(() => { if (!document.hidden) ask(5_000) }, 25_000)
   open()
 }
 

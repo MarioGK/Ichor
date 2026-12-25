@@ -543,7 +543,7 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
 
 // --- HTTP ---
 
-type Socket = { me: Me; off?: () => void }
+type Socket = { me: Me; since?: string | null; mark?: () => string; off?: () => void }
 
 async function handle(r: Request, s: Listener<Socket>): Promise<Response | undefined> {
   const url = new URL(r.url), path = url.pathname, reads = r.method === "GET" || r.method === "HEAD"
@@ -573,7 +573,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     if (!me.owner && !rooms.roomsOf(me.id).length && !godsOf(me).length) return new Response("You are in no room of this Ichor.", { status: 403 })
     if (r.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("This is for the page.", { status: 400 })
     if (!ours(r)) return new Response("Wrong origin.", { status: 403 })
-    return s.upgrade(r, { data: { me } }) ? undefined : new Response("This is for the page.", { status: 400 })
+    return s.upgrade(r, { data: { me, since: url.searchParams.get("since")?.slice(0, 80) } }) ? undefined : new Response("This is for the page.", { status: 400 })
   }
   if (path === "/auth/logout" && r.method === "POST") {
     if (!ours(r)) return new Response("Wrong origin.", { status: 403 })
@@ -680,24 +680,32 @@ const server = Bun.serve<Socket>({
   },
   websocket: {
     maxPayloadLength: 256 * 1024,
+    // A page that takes nothing any more is closed, and gets what it missed when it comes back.
+    backpressureLimit: 8 * 1024 * 1024,
     closeOnBackpressureLimit: true,
+    perMessageDeflate: true,
     open(ws) {
       const { me } = ws.data
-      const joined = rooms.connect(me, t => { ws.send(t) }, () => ws.close(4001, "Sign in again."))
+      // Very small ones only grow when they are packed.
+      const send = (t: string) => { ws.send(t, t.length > 300) }
+      const joined = rooms.connect(me, send, () => ws.close(4001, "Sign in again."), ws.data.since)
       ws.data.off = joined.off
+      ws.data.mark = joined.mark
       const user = get("user", me.id) ?? { id: me.id, name: "", email: "", at: 0 }
       const store = { kind: state.kind, ok: state.ok, why: me.owner ? state.why : undefined }
       const home = me.owner ? homeFolder.status() : undefined
-      ws.send(JSON.stringify({ hello: version, me: { ...user, role: roleOf(me) }, docs: joined.docs, store, ...(home && { home }), speech: speech() }))
+      ws.send(JSON.stringify({ hello: version, me: { ...user, role: roleOf(me) }, ...joined.start, mark: joined.mark(), store, ...(home && { home }), speech: speech() }), true)
       joined.greet()
-      const deaf = hearGods(me, t => { ws.send(t) })
-      const blind = hearQuota(me, t => { ws.send(t) })
+      const deaf = hearGods(me, send)
+      const blind = hearQuota(me, send)
       ws.data.off = () => { deaf(); blind(); joined.off() }
     },
     async message(ws, data) {
       // Signed out or expired meanwhile: nothing more is taken.
       const me = live(ws.data.me.session)
       if (!me) return ws.close(4001, "Sign in again.")
+      // Asks whether the connection still lives, which a phone that slept does not know.
+      if (data === "?") return void ws.send(JSON.stringify({ mark: ws.data.mark?.() }))
       let sayId: string | undefined
       try {
         const x = JSON.parse(String(data))
@@ -776,8 +784,10 @@ if (!all("server").length) {
 }
 ready = true
 console.log(`Ichor ${version.slice(0, 9)} listens on ${origin || server.url}`)
+listenToGods()
+// Tests hear a made-up T3 Code, without an engine that would work with it.
+if (process.env.ICHOR_EMPTY && process.env.ICHOR_HEAR) void hearing()
 if (!process.env.ICHOR_EMPTY) {
   // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
-  listenToGods()
   for (const loop of [watchServers, hearing, quotas, engine, care, elastic, habits, logos]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
 }
