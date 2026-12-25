@@ -415,7 +415,19 @@ function parseAt(s: string, start: number): { when: When; end: number } | undefi
 
   // Optional leading days ("every weekday ...", "mondays and thursdays ...", "todo dia util ...").
   const d0 = matchDays(s, pos)
-  if (d0) { days = d0.days; pos = skipWs(s, d0.end) }
+  if (d0) {
+    days = d0.days
+    pos = skipWs(s, d0.end)
+    // Skip an optional parenthetical day clarification such as "(Monday to Friday)" or "(Mon-Fri)".
+    if (s[pos] === "(") {
+      const close = s.indexOf(")", pos + 1)
+      if (close > pos + 1) {
+        const inner = s.slice(pos + 1, close).trim()
+        const innerDays = matchDays(inner, 0)
+        if (innerDays && innerDays.end === inner.length) pos = skipWs(s, close + 1)
+      }
+    }
+  }
 
   // Try interval ("every 2 hours", "a cada 15 minutos").
   const ev = matchEvery(s, pos)

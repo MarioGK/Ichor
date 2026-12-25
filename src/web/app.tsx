@@ -5,6 +5,7 @@ import type { Project } from "../types.ts"
 import { Board } from "./board.tsx"
 import { Chat } from "./chat.tsx"
 import { Feast } from "./effects.tsx"
+import { FolderPage } from "./folder.tsx"
 import { HistoryPage } from "./history.tsx"
 import { clearNotice, clearWrong, order, useAllTasks, useLive, type State } from "./live.ts"
 import { questPath } from "./quest.tsx"
@@ -51,6 +52,7 @@ function App() {
     : 0
   const elsewhereAsks = Math.max(0, asks - hereAsks)
   const page = route.at === "servers" && !guest ? "servers"
+    : route.at === "folder" && !guest ? "folder"
     : route.at === "settings" ? "settings"
     : route.view === "setup" && id ? "setup"
     : route.at === "w" && route.view === "history" && !guest && project ? "history"
@@ -82,6 +84,7 @@ function App() {
         if (p) { e.preventDefault(); go(`w/${p.id}`) }
       } else if (e.key === "Escape" && !e.defaultPrevented && !(e.target as Element | null)?.closest?.("input, textarea, select")) {
         if (questOpen) go(backTo)
+        else if (route.at === "folder") go(route.id ? "folder" : "")
         else if (route.view && route.view !== "chat") go(`${route.at}/${route.id}`)
         else if (route.at === "servers" || route.at === "settings") go("")
       }
@@ -95,6 +98,7 @@ function App() {
   return <div className="app" data-page={page} data-view={view}>
     <Rail route={route} current={page === "chat" || page === "setup" || page === "history" ? id : undefined} />
     {page === "servers" ? <main><Servers /></main>
+      : page === "folder" && !guest ? <main><FolderPage key={route.id} path={route.id} /></main>
       : page === "settings" ? <main><Device section={route.id} /></main>
       : page === "setup" ? <main>{room ? <RoomSettings room={room} /> : project && !guest ? <Workspace key={project.id} p={project} /> : null}</main>
       : page === "history" && project && !guest ? <main><HistoryRoute key={project.id} project={project} /></main>
