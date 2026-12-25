@@ -353,6 +353,8 @@ export type Quest = {
   id: string
   n: number
   project: string
+  /** Optional campaign grouping this quest into a vein on the Blood Atlas. */
+  campaign?: { id: string; name: string; order: number }
   title: string
   goal: string
   /** The exact words of the person, and what was added later. */

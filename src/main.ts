@@ -41,7 +41,7 @@ for (const [path, name] of Object.entries(brand)) files.set(path, { body: Bun.fi
 files.set("/sw.js", { body: Bun.file(new URL("./web/sw.js", import.meta.url)), cache: "no-cache" })
 // Bun's own route for a page takes no headers, so outside of development Ichor bundles the page at its start and sends it itself.
 if (!dev) {
-  const built = await Bun.build({ entrypoints: [fileURLToPath(new URL("./web/index.html", import.meta.url))], minify: true, publicPath: "/", define: { "process.env.NODE_ENV": '"production"' } })
+  const built = await Bun.build({ entrypoints: [fileURLToPath(new URL("./web/index.html", import.meta.url))], splitting: true, minify: true, publicPath: "/", define: { "process.env.NODE_ENV": '"production"' } })
   for (const o of built.outputs) {
     const path = o.path.replace(/^\./, "")
     if (path.endsWith(".html")) files.set("/", { body: o, cache: "no-cache" })

@@ -474,7 +474,7 @@ export function useNotify({ live, route, page, view, project, room, asks }: {
       project: !room ? project?.id : undefined,
       room: room?.id,
       quest: (route.view === "board" || route.view === "quest") && route.quest ? route.quest : undefined,
-      chat: view === "chat" || (typeof innerWidth === "number" && innerWidth >= 1180) ? (room?.id ?? project?.id) : undefined,
+      chat: view === "chat" || (view !== "atlas" && typeof innerWidth === "number" && innerWidth >= 1180) ? (room?.id ?? project?.id) : undefined,
     }
     : {}
   const latest = useRef({ quests: live.quest, open, active: signedIn })

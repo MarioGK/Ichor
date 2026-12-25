@@ -13,12 +13,14 @@ bun run check                   # types, and a start with an empty home
 bun run ship "what changed"     # check, commit, push; main goes live on beta by itself, in seconds
 bun deploy/ichor.ts help        # Ichor on the command line
 bun deploy/shots.ts             # before/after sheets and browser checks (needs Chromium)
+bun deploy/atlas-shots.ts       # Blood Atlas browser checks, 4x CPU measurements and pictures (needs Chromium)
 ```
 
+- **The Blood Atlas map is the start page of a God**, showing what runs, what is stuck and what needs you at a glance, with the God's chat and the List one tap away.
 - **On beta** one container follows `main` (`deploy/follow.ts`). A version that does not answer is taken back. `deploy/up.sh` makes the container again, `deploy/switch.sh back` brings the Blood version back.
 - **Delivered means live** when a workspace sets its live address: after pushing to `main`, Ichor watches that address until the pushed commit (or a later one on `main`) is running, and marks the quest stuck after 30 minutes if it is not.
 - **Early merges and short checks.** When a quest reaches `main`, open quests take it in at once, and after a passed Judge a clean merge gets a short check instead of a full new trial.
-- **Overlapping and dependent quests wait their turn.** A wish that builds on an open quest waits before planning, and a quest whose plan shares three or more files that matter (or half of a small plan, except a one-task trivial quest) waits until earlier quests — including stuck ones not yet on `main` — are out of the way and then starts from the newer main branch, unless you start it anyway.
+- **Overlapping and dependent quests wait their turn.** A wish that names an earlier open quest waits for it before planning and before building. Otherwise a quest waits only for quests that are really working right now and touch at least one of the same special files — files touched by more than a third of the workspace's plans (at least four) do not count as special, nor do README, test, trial or smoke files, and one-task trivial quests skip file waits. How many quests run at once has its own server-based limit (at least six; one-task quests and those that have waited over an hour go first; anything waiting for room says "Waits for a free place."). When two quests in a row have a merge conflict in the same file, those two stay apart from then on. Start anyway skips any wait.
 - **Same-file tasks run in order.** When two tasks of one plan name the same file, the engine runs them one after the other instead of at the same time.
 - **Plain status everywhere.** Every quest says in plain words what happens now, what comes next and whether you have to do something, made in one place (`src/status.ts`) for the page, the God, notifications, API and CLI. To keep the card and the quest page easy to follow, several items were removed or moved:
   - the coloured state band was replaced by the plain sentence and the five-step line;

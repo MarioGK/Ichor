@@ -403,7 +403,7 @@ export function buildPayload(me: Me, kind: QueueKind, data: QueueData): { payloa
     title = r ? `${who} asks in ${r.name}` : `${who} asks`
     tag = `chat-${m.room ?? m.project}`
   }
-  const url = m.room ? `/#r/${m.room}` : `/#w/${m.project}`
+  const url = m.room ? `/#r/${m.room}` : `/#w/${m.project}/chat/${m.id}`
   const questTitle = (n: number) => {
     if (!m.project) return undefined
     const rawQ = all("quest").find(q => q.project === m.project && q.n === n)
