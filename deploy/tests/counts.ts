@@ -1494,8 +1494,8 @@ for (const [godName, exp, menuRow, citadel, board, boardHtml, chatHead, mapInfo,
   const guestMenuHtml = renderToStaticMarkup(createElement(Menu, { route: parseRoute("menu"), live: guestLive, tasks, now: NOW }))
   const guestMenu = stripTags(guestMenuHtml)
   need(!/\bneeds?\s+you\b|\bagents?\b/i.test(guestMenu), `Guest menu leaked owner counts: ${guestMenu}`)
-  const guestMenuLantern = parseWords(stripTags(extractButtonsContaining(guestMenuHtml, ">Lantern<")))
-  need(guestMenuLantern.running === guestLantern.running && guestMenuLantern.waiting === guestLantern.waiting && guestMenuLantern.needs === 0, `Guest menu Lantern counts mismatch: ${JSON.stringify(guestMenuLantern)}`)
+  // Guests belong to no God, so Menu hides the Gods list and Servers entry.
+  need(!extractButtonsContaining(guestMenuHtml, ">Lantern<") && !guestMenuHtml.includes(">Servers<"), `Guest menu must hide Gods and Servers: ${guestMenu}`)
   const guestBoardHtml = renderToStaticMarkup(
     createElement(BoardMod.BoardView, { project: lantern, view: "board", quest: "", live: guestLive, tasks, now: NOW }),
   )
