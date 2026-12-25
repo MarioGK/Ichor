@@ -1,4 +1,5 @@
 /** Add a workspace sheet (shared game kit Sheet, Tip, Button) and first-wish buttons for a new God's hello. */
+import { isOwner } from "../rights.ts"
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { Look, NewReply, Repo, ReposReply, SeeReply } from "../add.ts"
 import { hide } from "../secret.ts"
@@ -294,7 +295,7 @@ type LookState =
 
 export function AddWorkspace() {
   const live = useLive()
-  const owner = live.me?.role !== "guest"
+  const owner = isOwner(live.me)
   const open = useSyncExternalStore(subscribeOpen, () => isOpen)
   const d = useSyncExternalStore(subscribeDraft, () => draft)
 

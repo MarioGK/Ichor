@@ -4,6 +4,7 @@
  */
 import { inferCause, partialNote, past, stateWord, type Cause, type Who } from "./history.ts"
 import { needsYou } from "./needs.ts"
+import { can } from "./rights.ts"
 export { needsYou, partialNote, stateWord }
 import type { Happened, MergeFrom, Message, Quest, QuestState, Role, StuckCause, Task, WaitCause } from "./types.ts"
 
@@ -802,6 +803,19 @@ function ownerWaitNow(q: Quest): string {
 
 /** One place that turns stored quest state into what happens now, what comes next, and what you have to do. */
 export function say(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): Status {
+  if (opts.guest || opts.archived || !q.may) return sayAll(q, tasks, opts)
+  // A member reads the same as the owner, but what only others may do waits for the owner.
+  const s = sayAll(q, tasks, opts)
+  if (s.group === "you" && !needsYou(q)) {
+    const g = guestHandlers[q.state](opts)
+    if (q.state === "asking" || q.state === "push?" || q.state === "stuck") return { ...g, group: "wait" }
+    return { now: "It waits for the owner.", next: s.next, you: "The owner decides how it goes on.", needs: false, group: "wait" }
+  }
+  if (!s.act || can(q, s.act.what)) return q.state === "judging" ? { ...s, next: nextAfterJudge(opts, true) } : s
+  const { act: _, ...rest } = s
+  return rest
+}
+function sayAll(q: Quest, tasks: Task[], opts: SayOpts): Status {
   if (q.joined !== undefined && q.state === "stopped") return { now: `Joined with quest ${q.joined}, which does it now.`, next: "Nothing more will run here.", you: "You have nothing to do.", needs: false, group: "done" }
   if (opts.archived) {
     const done = q.state === "delivered" || q.state === "stopped"
