@@ -16,7 +16,7 @@ import { go, Tile } from "../ui.tsx"
 import css from "./atlas.css" with { type: "text" }
 import type { AtlasState, PlaceLayout } from "./layout.ts"
 import { AtlasMap } from "./map.tsx"
-import { angelCopy, atlasModel, compactEta } from "./model.ts"
+import { angelCopy, atlasModel } from "./model.ts"
 import { needsEntries, NeedsStrip } from "./needs.tsx"
 import { chatSeenAt, latestUnseenReply, oneLineReply } from "./seen.ts"
 import {
@@ -73,6 +73,7 @@ export default function Atlas({ project }: { project: Project }) {
   const wide = useIsWide()
   const pageHidden = usePageHidden()
   const clockNow = useClock()
+  const etaNow = Math.floor(clockNow / 60_000) * 60_000
 
   const [selection, setSelection] = useState<Selection>(null)
   const [announcement, setAnnouncement] = useState("")
@@ -97,8 +98,9 @@ export default function Atlas({ project }: { project: Project }) {
       sending,
       leaders: live.leader,
       servers: live.server,
+      now: etaNow,
     }),
-    [project, live.quest, tasks, live.message, sending, live.leader, live.server],
+    [project, live.quest, tasks, live.message, sending, live.leader, live.server, etaNow],
   )
 
   const stripEntries = useMemo(
@@ -160,19 +162,21 @@ export default function Atlas({ project }: { project: Project }) {
     }
     nowItems.sort((a, b) => a.since - b.since)
 
-    // Next to go live: Angel / going-live first, then lowest ETA
+    // Next to go live: Angel / going-live first, then lowest ETA (from status.ts eta())
     const nextLive: NextLiveItem[] = glance.running
       .map(qg => {
         const detail = model.byId[qg.id]
-        const st: AtlasState = detail?.kind === "quest" ? detail.state : "building"
-        const etaMin = qg.eta?.mid ?? qg.eta?.high ?? (st === "judging" ? 15 : 999)
+        const qDetail = detail?.kind === "quest" ? detail : undefined
+        const st: AtlasState = qDetail ? qDetail.state : "building"
+        const qEta = qDetail?.eta
+        const etaMin = qEta?.known ? qEta.middle / 60_000 : (st === "judging" ? 15 : 999)
         return {
           id: qg.id,
           n: qg.n,
           title: qg.title,
           state: st,
           stateText: angelCopy(qg.state),
-          eta: compactEta(qg.eta),
+          eta: qEta?.short,
           etaMin,
         }
       })
@@ -366,6 +370,7 @@ export default function Atlas({ project }: { project: Project }) {
       quest,
       status: detail.status,
       glance: detail.glance,
+      eta: detail.eta,
       archived: !!project.archived,
       campaignName: detail.campaign?.name,
     }

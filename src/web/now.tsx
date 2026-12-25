@@ -1,6 +1,6 @@
-/** Shared plain-status pieces for quest cards and the quest page: NowNext, StepLine, MainButton. */
+/** Shared plain-status pieces for quest cards, sheets and the quest page: NowNext, EtaLine, StepLine, MainButton. */
 import { memo, useId } from "react"
-import { steps, usualWords, type QuestStep, type Status, type Usual } from "../status.ts"
+import { eta, steps, type QuestEta, type QuestStep, type Status, type Usual } from "../status.ts"
 import type { Quest, Task } from "../types.ts"
 import { shortModel } from "./promises.tsx"
 import { clock, Icon, over, span, useNow } from "./ui.tsx"
@@ -46,10 +46,46 @@ function StepMark({ step, state }: { step: QuestStep["step"]; state: QuestStep["
   </span>
 }
 
+/** Honest time estimate from status.ts eta(): whole quest first, step below, longer reason with sign + colour. Never aria-live. */
+export const EtaLine = memo(function EtaLine({
+  eta: est,
+  large,
+  id,
+}: {
+  eta?: QuestEta
+  large?: boolean
+  id?: string
+}) {
+  if (!est) return null
+  return <div
+    id={id}
+    className="eta-line"
+    data-large={large || undefined}
+    data-known={est.known ? "true" : "false"}
+    data-longer={est.longer ? "true" : undefined}
+  >
+    <p className="eta-line-main">{est.text}</p>
+    {est.stepText && <p className="eta-line-step">{est.stepText}</p>}
+    {est.longer && <p className="eta-line-longer">
+      <span className="eta-line-mark" aria-hidden="true">!</span>
+      <span>{est.longer}</span>
+    </p>}
+  </div>
+}, (a, b) =>
+  a.large === b.large
+  && a.id === b.id
+  && a.eta?.known === b.eta?.known
+  && a.eta?.text === b.eta?.text
+  && a.eta?.stepText === b.eta?.stepText
+  && a.eta?.longer === b.eta?.longer,
+)
+
 function StepLineBody({
   q,
   tasks,
   usualMap,
+  live,
+  archived,
   guest,
   large,
   now,
@@ -57,14 +93,20 @@ function StepLineBody({
   q: Quest
   tasks: Task[]
   usualMap?: Usual
+  live?: boolean
+  archived?: boolean
   guest?: boolean
   large?: boolean
   now: number
 }) {
   const noteId = useId()
   const list = steps(q, tasks, now)
-  const current = list.find(s => s.state === "now" || s.state === "stuck")
-  const usualText = !guest && current ? usualWords(usualMap?.[current.step]) : undefined
+  const questEta = eta(q, tasks, usualMap, {
+    now,
+    guest,
+    live: live ?? usualMap?.live,
+    archived,
+  })
 
   return <div className="stepline-wrap" data-large={large || undefined} data-guest={guest || undefined}>
     <ol className="stepline" data-way="" aria-label="Quest steps">
@@ -77,7 +119,7 @@ function StepLineBody({
           data-step={s.step}
           data-step-state={s.state}
           aria-current={isCurrent ? "step" : undefined}
-          aria-describedby={isCurrent && usualText ? noteId : undefined}
+          aria-describedby={isCurrent && questEta ? noteId : undefined}
         >
           <span className="step-head">
             <StepMark step={s.step} state={s.state} />
@@ -87,9 +129,7 @@ function StepLineBody({
         </li>
       })}
     </ol>
-    {usualText && current && <p id={noteId} className="stepline-usual">
-      <span>{current.label}:</span> {usualText}
-    </p>}
+    {questEta && <EtaLine id={noteId} eta={questEta} large={large} />}
   </div>
 }
 
@@ -97,22 +137,28 @@ function StepLineLive({
   q,
   tasks,
   usualMap,
+  live,
+  archived,
   large,
 }: {
   q: Quest
   tasks: Task[]
   usualMap?: Usual
+  live?: boolean
+  archived?: boolean
   large?: boolean
 }) {
   const now = useNow()
-  return <StepLineBody q={q} tasks={tasks} usualMap={usualMap} large={large} now={now} />
+  return <StepLineBody q={q} tasks={tasks} usualMap={usualMap} live={live} archived={archived} large={large} now={now} />
 }
 
-/** Plan, Build, Check, Judge, Live as one ordered list. Guests see the steps without times. */
+/** Plan, Build, Check, Angel, Live as one ordered list. Guests see the steps without times. */
 export const StepLine = memo(function StepLine({
   q,
   tasks,
   usualMap,
+  live,
+  archived,
   guest,
   large,
   now,
@@ -120,14 +166,16 @@ export const StepLine = memo(function StepLine({
   q: Quest
   tasks: Task[]
   usualMap?: Usual
+  live?: boolean
+  archived?: boolean
   guest?: boolean
   large?: boolean
   now?: number
 }) {
   if (now === undefined && !guest && !over(q)) {
-    return <StepLineLive q={q} tasks={tasks} usualMap={usualMap} large={large} />
+    return <StepLineLive q={q} tasks={tasks} usualMap={usualMap} live={live} archived={archived} large={large} />
   }
-  return <StepLineBody q={q} tasks={tasks} usualMap={usualMap} guest={guest} large={large} now={now ?? q.ended ?? q.at} />
+  return <StepLineBody q={q} tasks={tasks} usualMap={usualMap} live={live} archived={archived} guest={guest} large={large} now={now ?? q.ended ?? q.at} />
 })
 
 /** The single main action button from say().act, with "Other models" for a model choice. */

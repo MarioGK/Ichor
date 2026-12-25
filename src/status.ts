@@ -47,14 +47,9 @@ export type QuestStep = {
   ms?: number
 }
 
-export type UsualRange = {
-  low: number
-  high: number
-  count: number
-}
-
-export type Usual = Partial<Record<StepId, UsualRange>> & {
+export type Usual = {
   forecast?: Forecast
+  live?: boolean
 }
 
 export type EtaOpts = {
@@ -108,7 +103,6 @@ export const lookOnly = (tasks: readonly Pick<Task, "role">[]) => tasks.length >
 const ANSWER = "The answer is here."
 
 const MAX_SENTENCE = 160
-const MIN_USUAL_QUESTS = 5
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim()
 
@@ -1288,70 +1282,13 @@ export function steps(q: Quest, tasks: Task[] = [], now = Date.now()): QuestStep
   })
 }
 
-function quartile(sorted: number[], p: number): number {
-  const pos = (sorted.length - 1) * p
-  const lo = Math.floor(pos)
-  const hi = Math.ceil(pos)
-  if (lo === hi) return sorted[lo]!
-  return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (pos - lo)
-}
-
-function beginsWithPosted(q: Quest): boolean {
-  const ev = q.events
-  if (!ev?.length) return false
-  let first = ev[0]!
-  for (let i = 1; i < ev.length; i++) if (ev[i]!.at < first.at) first = ev[i]!
-  return first.what === "posted"
-}
-
-/** Usual time range (middle half, whole minutes) per step from at least 5 delivered quests starting with "posted". */
-export function usual(quests: Quest[], tasks: Task[] = [], project?: string): Usual {
-  const eligible = quests.filter(q =>
-    (!project || q.project === project)
-    && q.state === "delivered"
-    && !q.report
-    && beginsWithPosted(q),
-  )
-  if (eligible.length < MIN_USUAL_QUESTS) return {}
-
-  const byQuest = new Map<string, Task[]>()
-  for (const t of tasks) {
-    const list = byQuest.get(t.quest)
-    if (list) list.push(t)
-    else byQuest.set(t.quest, [t])
-  }
-
-  const samples: Record<StepId, number[]> = { plan: [], build: [], check: [], judge: [], live: [] }
-  for (const q of eligible) {
-    const st = steps(q, byQuest.get(q.id) ?? [], q.ended ?? q.at)
-    for (const s of st) {
-      if (s.ms !== undefined) samples[s.step].push(s.ms / 60_000)
-    }
-  }
-
-  const out: Usual = {}
-  for (const step of STEP_IDS) {
-    const list = samples[step]
-    if (list.length < MIN_USUAL_QUESTS) continue
-    list.sort((a, b) => a - b)
-    const low = Math.max(0, Math.round(quartile(list, 0.25)))
-    const high = Math.max(low, Math.round(quartile(list, 0.75)))
-    out[step] = { low, high, count: list.length }
-  }
+/** Builds the workspace history forecast used by eta(), from at least 5 delivered quests starting with "posted". */
+export function usual(quests: Quest[], tasks: Task[] = [], project?: string, opts?: { live?: boolean }): Usual {
   const forecast = buildForecast(quests, tasks, project)
+  const out: Usual = {}
   if (forecast) out.forecast = forecast
+  if (opts?.live !== undefined) out.live = opts.live
   return out
-}
-
-/** Turns a usual step range into plain words like "usually 20 to 40 min". */
-export function usualWords(range?: UsualRange): string | undefined {
-  if (!range) return undefined
-  const low = Math.max(0, Math.round(range.low))
-  const high = Math.max(low, Math.round(range.high))
-  if (high === 0) return "usually under 1 min"
-  if (low === high) return `usually ${low} min`
-  if (low === 0) return `usually up to ${high} min`
-  return `usually ${low} to ${high} min`
 }
 
 // --- Honest time estimates (ETA) ---
@@ -1495,7 +1432,7 @@ export function eta(
     return { known: false, middle: 0, low: 0, high: 0, text: TOO_EARLY }
   }
 
-  const lead = opts.live ? "Live" : "Done"
+  const lead = (opts.live ?? usualMap?.live) ? "Live" : "Done"
   const midMin = roundEtaMinutes(est.middleMs)
   const highMin = Math.max(midMin, roundEtaMinutes(est.highMs))
   const midStr = fmtEtaMinutes(midMin)

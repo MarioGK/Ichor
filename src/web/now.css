@@ -219,17 +219,70 @@
   font-weight: 600;
 }
 
-.stepline-usual {
-  font-size: 12px;
-  line-height: 1.35;
-  color: var(--dim);
-  border-top: 1px solid var(--seam);
-  padding-top: 5px;
+.eta-line {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
   font-variant-numeric: tabular-nums;
 }
-.stepline-usual span {
+.stepline-wrap .eta-line {
+  border-top: 1px solid var(--seam);
+  padding-top: 6px;
+}
+.eta-line-main {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.32;
   color: var(--text);
+  overflow-wrap: anywhere;
+}
+.eta-line[data-large] .eta-line-main {
+  font-size: 14.5px;
+  line-height: 1.3;
+}
+.eta-line[data-known="false"] .eta-line-main {
+  color: var(--dim);
+  font-weight: 550;
+}
+.eta-line-step {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.32;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.eta-line[data-large] .eta-line-step {
+  font-size: 12.5px;
+}
+.eta-line-longer {
+  margin: 2px 0 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12.5px;
   font-weight: 600;
+  line-height: 1.32;
+  color: var(--ask);
+  overflow-wrap: anywhere;
+}
+.eta-line[data-large] .eta-line-longer {
+  font-size: 13px;
+}
+.eta-line-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 2px;
+  border: 1px solid var(--ask);
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--ask);
 }
 
 /* --- MainButton and Other models --- */

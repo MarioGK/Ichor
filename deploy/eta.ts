@@ -20,7 +20,7 @@ import {
   type EtaStepId,
   type WayId,
 } from "../src/eta.ts"
-import { steps, usual, type StepId } from "../src/status.ts"
+import { steps, type StepId } from "../src/status.ts"
 import type { Happened, Project, Quest, Run, Task } from "../src/types.ts"
 import { project as madeUpProject, quests as madeUpQuests, tasks as madeUpTasks } from "./made-up.ts"
 
@@ -232,6 +232,59 @@ const STEP_LABELS: Record<StepId, string> = {
   live: "Live",
 }
 
+const MIN_OLD_USUAL_QUESTS = 5
+
+export type OldStepRange = { low: number; high: number; count: number }
+
+function quartile(sorted: number[], p: number): number {
+  const pos = (sorted.length - 1) * p
+  const lo = Math.floor(pos)
+  const hi = Math.ceil(pos)
+  if (lo === hi) return sorted[lo]!
+  return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (pos - lo)
+}
+
+/** Copy of the old interquartile step-range estimator kept solely for the BEFORE row in `bun run eta`. */
+export function oldStepRanges(
+  quests: readonly Quest[],
+  tasks: readonly Task[] = [],
+  project?: string,
+): Partial<Record<StepId, OldStepRange>> {
+  const eligible = quests.filter(q =>
+    (!project || q.project === project)
+    && q.state === "delivered"
+    && !q.report
+    && beginsWithPosted(q),
+  )
+  if (eligible.length < MIN_OLD_USUAL_QUESTS) return {}
+
+  const byQuest = new Map<string, Task[]>()
+  for (const t of tasks) {
+    const list = byQuest.get(t.quest)
+    if (list) list.push(t)
+    else byQuest.set(t.quest, [t])
+  }
+
+  const samples: Record<StepId, number[]> = { plan: [], build: [], check: [], judge: [], live: [] }
+  for (const q of eligible) {
+    const st = steps(q, byQuest.get(q.id) ?? [], q.ended ?? q.at)
+    for (const s of st) {
+      if (s.ms !== undefined) samples[s.step].push(s.ms / 60_000)
+    }
+  }
+
+  const out: Partial<Record<StepId, OldStepRange>> = {}
+  for (const step of STEP_IDS) {
+    const list = samples[step]
+    if (list.length < MIN_OLD_USUAL_QUESTS) continue
+    list.sort((a, b) => a - b)
+    const low = Math.max(0, Math.round(quartile(list, 0.25)))
+    const high = Math.max(low, Math.round(quartile(list, 0.75)))
+    out[step] = { low, high, count: list.length }
+  }
+  return out
+}
+
 const medianOf = (xs: readonly number[]): number => {
   if (!xs.length) return 0
   const s = [...xs].sort((a, b) => a - b)
@@ -364,7 +417,7 @@ export function replayHistory(
   for (let i = 0; i < qualifying.length; i++) {
     const q = qualifying[i]!
     const prior = qualifying.filter(o => o.id !== q.id && (o.ended ?? o.at) <= q.at)
-    const u = usual(prior, tasks as Task[], q.project)
+    const u = oldStepRanges(prior, tasks, q.project)
     const qt = tasksByQuest.get(q.id) ?? []
     const st = steps(q, qt, q.ended ?? q.at)
     for (const s of st) {

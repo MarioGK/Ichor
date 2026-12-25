@@ -12,7 +12,7 @@
  */
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { line, say, usual, usualWords } from "../../src/status.ts"
+import { eta, line, say, usual } from "../../src/status.ts"
 import type { Message, Project, Quest } from "../../src/types.ts"
 import { QuestsView, splitDoneQuests } from "../../src/web/game/board.tsx"
 import { StateLine } from "../../src/web/game/chat.tsx"
@@ -142,7 +142,8 @@ for (const q of quests) {
   need(!guestHtml.includes("quest-details"), `${gTag}: guest must see no Details`)
   need(!guestHtml.includes('class="face"'), `${gTag}: guest must see no Leader sigil`)
   need(!guestHtml.includes('class="step-time"'), `${gTag}: guest must see steps without times`)
-  need(!guestHtml.includes("stepline-usual"), `${gTag}: guest must see no usual times`)
+  need(!guestHtml.includes("eta-line"), `${gTag}: guest must see no ETA line`)
+  need(!guestHtml.includes("Too early to say"), `${gTag}: guest must see no Too early to say`)
   need(!guestHtml.includes('class="age"'), `${gTag}: guest must see no age`)
   need(!guestHtml.includes("Thread"), `${gTag}: guest must see no thread links`)
   need(!guestHtml.includes("Taken for granted") && !guestHtml.includes("What the Angel saw"), `${gTag}: guest must see no owner review lists`)
@@ -181,10 +182,14 @@ for (const q of quests) {
   need(askHtml.includes(byKey.asking!.plan!.summary), "asking: missing plan summary")
   need(askHtml.includes("Taken for granted"), "asking: missing Taken for granted")
   need(askHtml.includes("What can go wrong"), "asking: missing What can go wrong")
-  need(askHtml.includes(usualWords(usualAll.plan)!), "asking: missing usual plan range when >=5 delivered")
+  const askEta = eta(byKey.asking!, tasks.filter(t => t.quest === byKey.asking!.id), usualAll, { now: NOW, live: !!project.live })!
+  need(askEta.known && hasText(askHtml, askEta.text), `asking: missing eta text when >=5 delivered: ${askEta.text}`)
+  need(askEta.stepText && hasText(askHtml, askEta.stepText), `asking: missing eta stepText: ${askEta.stepText}`)
+  need(!askHtml.includes("usually "), "card must not show old 'usually ' step range")
 
-  // Without >=5 delivered quests, usual() is empty and no "usually" text appears.
+  // Without >=5 delivered quests, usual() is empty and 'Too early to say' appears (never invented numbers or percentages).
   const askNoUsual = renderCard("asking", { usualMap: {} })
+  need(askNoUsual.includes("Too early to say"), "card must show 'Too early to say' when usual() is empty")
   need(!askNoUsual.includes("usually "), "card must not show usual text when usual() is empty")
   need(!askNoUsual.includes("%"), "card must never invent percentages")
 

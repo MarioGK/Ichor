@@ -152,18 +152,21 @@
   margin-left: auto;
 }
 
-.gq-eta-single {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  border: 1px solid var(--seam-2);
-  border-radius: 2px;
-  background: var(--plate-2);
-  color: var(--text);
+.gq-hud .eta-line {
+  padding-top: 6px;
+  border-top: 1px solid var(--seam);
+}
+.gq-hud .eta-line[data-large] .eta-line-main {
+  font-size: 13.5px;
+  line-height: 1.28;
+}
+.gq-hud .eta-line[data-large] .eta-line-step {
   font-size: 12px;
-  font-weight: 640;
-  white-space: nowrap;
+  line-height: 1.26;
+}
+.gq-hud .eta-line[data-large] .eta-line-longer {
+  font-size: 12px;
+  line-height: 1.28;
 }
 
 .gq-hud-main {

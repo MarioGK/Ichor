@@ -719,6 +719,13 @@
   overflow-wrap: anywhere;
 }
 
+.atlas-sheet-body .eta-line {
+  padding: 8px 10px;
+  border: 1px solid var(--seam);
+  border-radius: 2px;
+  background: var(--ground);
+}
+
 .atlas-sheet-title-row {
   display: flex;
   align-items: center;

@@ -20,7 +20,7 @@ import {
   useRef,
   useState,
 } from "react"
-import { badge, eventReason, lookOnly, partialNote, say, steps, taskSay, usual, usualWords, type QuestStep, type Status, type Usual } from "../../status.ts"
+import { badge, eta, eventReason, lookOnly, partialNote, say, steps, taskSay, usual, type QuestEta, type QuestStep, type Status, type Usual } from "../../status.ts"
 import type { Happened, Leader, LeftOver as LeftOverItem, Media, Project, Quest, Role, Room, Run, Server, Task, User } from "../../types.ts"
 import { PlanProofs, ProofList } from "../proof.tsx"
 import { Attachment } from "./chat.tsx"
@@ -29,6 +29,7 @@ import { triggerMoment } from "../effects/stage.ts"
 import { ReportView } from "../report.tsx"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
+import { EtaLine } from "../now.tsx"
 import { hasLeftOver, isBehind, shortModel, taskModel } from "../promises.tsx"
 import { questPath } from "../ui.tsx"
 import { useJumpSeq } from "./search.tsx"
@@ -51,7 +52,6 @@ import {
   Button,
   Done,
   Empty,
-  formatEtaParts,
   formatMs,
   formatSince,
   Glyph,
@@ -64,6 +64,7 @@ import {
   ToastStack,
   useClock,
   useKeys,
+  useSlowClock,
   useThemeMode,
   You,
 } from "./kit.tsx"
@@ -89,12 +90,6 @@ const ONE_MIN = 60_000
 /** Normalize prose for exact/near-exact deduplication (title vs gets, why vs you). */
 function normProse(s?: string): string {
   return (s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
-}
-
-/** Format ETA as ONE clean number (`~20 min`, using `mid` if present), keeping the range for its tooltip. */
-function formatSingleEta(eta: Eta): { short: string; tip: string } {
-  const { main, max } = formatEtaParts(eta)
-  return { short: main, tip: `${main}${max ? `, ${max},` : ""} until live. ${eta.why ?? ""}`.trim() }
 }
 
 /** Human-friendly duration without letter soup ("4 h 58", "30 min", "12 s"). */
@@ -1181,28 +1176,23 @@ const PartsMap = memo(function PartsMap({
 
 const StepBreakdown = memo(function StepBreakdown({
   stepList,
-  usualMap,
+  questEta,
   guest,
 }: {
   stepList: QuestStep[]
-  usualMap?: Usual
+  questEta?: QuestEta
   guest?: boolean
 }) {
-  const current = stepList.find(s => s.state === "now" || s.state === "stuck")
-  const usualText = !guest && current ? usualWords(usualMap?.[current.step]) : undefined
-
   return (
     <Plate as="section" tone="calm" cut="md" className="gq-steps-card" aria-label="Quest steps">
       <div className="gq-sec-head">
         <h2>Steps & minutes</h2>
-        {usualText && current && <span className="gq-sec-sub">{angelWords(current.label)}: {usualText}</span>}
       </div>
       <ol className="gq-steps" data-way="">
         {stepList.map(s => {
           const isCur = s.state === "now" || s.state === "stuck"
           const showMs = !guest && s.ms !== undefined && (s.state === "done" || isCur)
-          const u = !guest ? usualMap?.[s.step] : undefined
-          const overRange = !!(showMs && u && u.high > 0 && s.ms! > u.high * ONE_MIN * 1.15)
+          const overRange = !!(isCur && questEta?.longer)
           return (
             <li
               key={s.step}
@@ -1530,6 +1520,7 @@ export function QuestPageView({
   proofOutputs,
 }: QuestPageViewProps) {
   const clockNow = useClock(overrideNow ?? (q && over(q) ? (q.ended ?? q.at) : undefined))
+  const etaNow = useSlowClock(overrideNow ?? (q && over(q) ? (q.ended ?? q.at) : undefined))
   const headingRef = useRef<HTMLHeadingElement>(null)
   const mainRef = useRef<HTMLElement>(null)
   const scopeName = room ? room.name : project?.name ?? ""
@@ -1796,7 +1787,7 @@ export function QuestPageView({
   )
 
   const devChips = !guest ? buildDevChips(q, tasks, stepList, glance) : []
-  const etaInfo = glance.eta ? formatSingleEta(glance.eta) : undefined
+  const questEta = eta(q, tasks, usualMap, { now: etaNow, live: !!project?.live, guest, archived: locked })
 
   const handleMove = (m: Move) => {
     if (!canAct) return
@@ -2188,7 +2179,7 @@ export function QuestPageView({
                   )}
                   {planSection}
                   {askedSection}
-                  <StepBreakdown stepList={stepList} usualMap={usualMap} guest={guest} />
+                  <StepBreakdown stepList={stepList} questEta={questEta} guest={guest} />
                   {devDetailsSection}
                 </div>
               )}
@@ -2257,14 +2248,6 @@ export function QuestPageView({
                     >
                       {angelWords(glance.state)}
                     </Tag>
-                    {etaInfo && (
-                      <Tip text={etaInfo.tip} title="Estimated time">
-                        <span className="gq-eta-single gk-num">
-                          <Glyph name="clock" size={12} />
-                          <span>{etaInfo.short}</span>
-                        </span>
-                      </Tip>
-                    )}
                   </div>
                 </div>
 
@@ -2280,7 +2263,8 @@ export function QuestPageView({
 
                 {(() => {
                   if (!glance.why) return null
-                  const whyText = angelWords(glance.why)
+                  const rawWhy = angelWords(glance.why)
+                  const whyText = questEta ? rawWhy.replace(/,\s*which is live in [^.]+\.?$/i, ".") : rawWhy
                   if (canAct && glance.you) {
                     if (q.state === "asking") return null
                     const youNorm = normProse(angelWords(glance.you.text))
@@ -2293,6 +2277,8 @@ export function QuestPageView({
                     </p>
                   )
                 })()}
+
+                {questEta && <EtaLine eta={questEta} large />}
 
                 {/* Single clean progress vein (no duplicate ring, no duplicate numbers or state sentence!) */}
                 <div
@@ -2395,7 +2381,7 @@ export function QuestPageView({
 
               {/* Desktop edge telemetry: Steps & Developer Details sit cleanly right in Column 2 */}
               <div className="gq-desktop-only gq-col-stack">
-                <StepBreakdown stepList={stepList} usualMap={usualMap} guest={guest} />
+                <StepBreakdown stepList={stepList} questEta={questEta} guest={guest} />
                 {showStandaloneShots && (
                   <Plate tone="calm" cut="md" className="gq-side-card">
                     <ProofShots shots={looseShots} label="Pictures" />
@@ -2448,7 +2434,7 @@ export function QuestPageView({
             <div className="gq-mobile-only gq-col-stack">
               {q.state !== "asking" && planSection}
               {askedSection}
-              <StepBreakdown stepList={stepList} usualMap={usualMap} guest={guest} />
+              <StepBreakdown stepList={stepList} questEta={questEta} guest={guest} />
               {showStandaloneShots && (
                 <Plate tone="calm" cut="md" className="gq-side-card">
                   <ProofShots shots={looseShots} label="Pictures" />
@@ -2489,8 +2475,8 @@ export function QuestPage({ project, room, questId, target, backTo, backLabel, b
   const questProject = project ?? (q ? live.project.find(p => p.id === q.project) : undefined)
 
   const usualMap = useMemo(
-    () => q && !guest ? usual(live.quest, allTasks, q.project) : undefined,
-    [q?.project, guest, live.quest, allTasks],
+    () => q && !guest ? usual(live.quest, allTasks, q.project, { live: !!questProject?.live }) : undefined,
+    [q?.project, guest, live.quest, allTasks, questProject?.live],
   )
 
   const titleOf = useMemo(() => {

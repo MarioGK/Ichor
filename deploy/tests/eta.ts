@@ -25,7 +25,7 @@ import {
 } from "../../src/eta.ts"
 import { eta, usual } from "../../src/status.ts"
 import type { Happened, Quest, Task } from "../../src/types.ts"
-import { formatReport, replayHistory, sanitizeHistory } from "../eta.ts"
+import { formatReport, oldStepRanges, replayHistory, sanitizeHistory } from "../eta.ts"
 import { byKey, NOW, project, quests as madeUpQuests, tasks as madeUpTasks } from "../made-up.ts"
 import { within } from "../pace.ts"
 
@@ -456,7 +456,8 @@ function generateSeededHistory(count: number, seed: number, pid = "gen-proj"): {
   need(midMin < 62, `newer quests must weigh more: expected middle < 62 min (near 43 min), got ${midMin.toFixed(1)} min (way=${u.forecast.chosen})`)
   // Meanwhile old usual() equal-weighted IQR has median ~45 min build and Q1/Q3 straddling 30 & 60 -> let's check step build range vs 30m:
   // Specifically, with 12 slow (60m) and 12 fast (30m), make a 16 slow + 8 fast check if needed, or verify our step build middle beats old usual midpoint!
-  const oldBuildMid = u.build ? (u.build.low + u.build.high) / 2 : 0
+  const oldRanges = oldStepRanges(qs, ts, pid)
+  const oldBuildMid = oldRanges.build ? (oldRanges.build.low + oldRanges.build.high) / 2 : 0
   const newBuildMid = (est.step?.middle ?? 0) / M
   need(
     Math.abs(newBuildMid - newSpeedActualBuild) < Math.abs(oldBuildMid - newSpeedActualBuild),

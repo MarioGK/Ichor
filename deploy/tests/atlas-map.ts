@@ -133,6 +133,10 @@ const noopTell = () => true
     need(hasText(html, detail.title), `SR list missing title for ${q.id}`)
     need(hasText(html, detail.sub), `SR list missing state word for ${q.id}`)
     need(hasText(html, detail.status.now), `SR list missing now sentence for ${q.id}`)
+    if (detail.eta) {
+      need(hasText(html, detail.eta.text), `SR list missing eta.text for ${q.id}`)
+      if (detail.eta.longer) need(hasText(html, detail.eta.longer), `SR list missing eta.longer for ${q.id}`)
+    }
   }
 
   // 44x44 tap target on every SVG sign
@@ -267,6 +271,15 @@ const noopTell = () => true
 // =========================================================================
 
 {
+  const sheetModel = atlasModel({
+    project,
+    quests,
+    tasks,
+    messages: [],
+    sending: [],
+    leaders,
+    now: NOW,
+  })
   for (const q of quests) {
     const qTasks = tasks.filter(t => t.quest === q.id)
     const status = say(q, qTasks, {
@@ -276,10 +289,13 @@ const noopTell = () => true
       title: titleOf,
       now: NOW,
     })
+    const detail = sheetModel.byId[q.id]
+    const questEta = detail?.kind === "quest" ? detail.eta : undefined
     const data: SheetData = {
       kind: "quest",
       quest: q,
       status,
+      eta: questEta,
       archived: false,
     }
     const html = renderToStaticMarkup(createElement(AtlasSheetView, {
@@ -300,6 +316,13 @@ const noopTell = () => true
     need(hasText(html, status.now), `${tag}: missing say().now`)
     need(hasText(html, status.next), `${tag}: missing say().next`)
     need(hasText(html, status.you), `${tag}: missing say().you`)
+    if (questEta) {
+      need(hasText(html, questEta.text), `${tag}: missing eta().text (${questEta.text})`)
+      if (questEta.stepText) need(hasText(html, questEta.stepText), `${tag}: missing eta().stepText`)
+      if (questEta.longer) need(hasText(html, questEta.longer), `${tag}: missing eta().longer`)
+    } else {
+      need(!html.includes('class="eta-line"'), `${tag}: closed/stuck/paused quest must not show EtaLine`)
+    }
     need(html.includes(`href="#w/${project.id}/quest/${q.id}"`), `${tag}: missing quest page link`)
     need(html.includes(">Open<"), `${tag}: missing Open link`)
 

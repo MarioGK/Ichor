@@ -19,10 +19,10 @@ import {
   partialNote,
   say,
   spaceLine,
+  eta,
   steps,
   taskSay,
   usual,
-  usualWords,
   type AgainWho,
   type Status,
 } from "../../src/status.ts"
@@ -649,7 +649,6 @@ const ALL_STATES: readonly QuestState[] = [
   const u4 = usual(five.slice(0, 4), [], "p-usual")
   eq(Object.keys(u4).length, 0, "usual() must be silent with 4 quests")
   eq(u4.forecast, undefined, "usual() must have no forecast with 4 quests")
-  eq(usualWords(u4.build), undefined, "usualWords(undefined) is undefined")
 
   // 4 qualifying + 1 without "posted" first event + 1 stopped + 1 other project -> still silent!
   const nonQualifying = [
@@ -660,26 +659,32 @@ const ALL_STATES: readonly QuestState[] = [
   ]
   eq(Object.keys(usual(nonQualifying, [], "p-usual")).length, 0, "usual() ignores non-posted, stopped and other-project quests")
 
-  // 5 qualifying quests -> present for plan/build/judge/live, silent for check (only 4 had check)!
-  const u5 = usual(five, [], "p-usual")
-  eq(u5.build?.low, 20, "build Q1 = 20")
-  eq(u5.build?.high, 40, "build Q3 = 40")
-  eq(usualWords(u5.build), "usually 20 to 40 min", "usualWords range")
-  eq(usualWords(u5.plan), "usually 5 min", "usualWords equal ends gives one number")
-  eq(usualWords(u5.live), "usually 3 min", "usualWords live equal ends")
-  eq(u5.check, undefined, "check stays silent with only 4 quests having check")
+  // 5 qualifying quests -> carries forecast; optional live flag flows into eta().
+  const u5 = usual(five, [], "p-usual", { live: true })
   need(u5.forecast !== undefined && u5.forecast.count === 5, "usual() carries forecast at 5 qualifying quests")
-  for (const step of ["plan", "build", "check", "judge", "live"] as const) {
-    const r = u5[step]
-    if (!r) continue
-    const w = usualWords(r)!
-    checkSentence(w, "usualWords")
-    need(!w.includes("%"), `usualWords must never include percentages: ${w}`)
+  eq(u5.live, true, "usual() carries live flag when requested")
+
+  const openProbe: Quest = {
+    id: "q-u-open",
+    n: 99,
+    project: "p-usual",
+    title: "Open probe",
+    goal: "g",
+    state: "working",
+    round: 1,
+    at: T0 + 5000 * M,
+    events: [{ at: T0 + 5000 * M, what: "posted" }, { at: T0 + 5005 * M, what: "planned" }],
   }
+  const tooEarly = eta(openProbe, [], u4, { now: T0 + 5010 * M })
+  need(tooEarly && !tooEarly.known && tooEarly.text === "Too early to say", "empty usualMap yields Too early to say")
+  eq(eta(openProbe, [], u5, { now: T0 + 5010 * M, guest: true }), undefined, "eta() is silent for guests")
+  const knownEst = eta(openProbe, [], u5, { now: T0 + 5010 * M })
+  need(knownEst && knownEst.known && knownEst.text.startsWith("Live "), `eta() uses live from usualMap: ${knownEst?.text}`)
+  need(!knownEst.text.includes("%") && !(knownEst.stepText ?? "").includes("%"), "eta() must never include percentages")
 
   // Also works directly on made-up.ts (6 qualifying delivered quests)
-  const uMadeUp = usual(quests, tasks, project.id)
-  need(!!uMadeUp.plan && !!uMadeUp.build && !!uMadeUp.check && !!uMadeUp.judge && !!uMadeUp.live, "made-up.ts provides usual() for all 5 steps")
+  const uMadeUp = usual(quests, tasks, project.id, { live: !!project.live })
+  need(uMadeUp.forecast !== undefined && uMadeUp.forecast.count >= 5, "made-up.ts provides usual().forecast")
 }
 
 // 9. eventReason() for timeline events and partialNote for quests without early events.
