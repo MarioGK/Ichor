@@ -2290,6 +2290,11 @@ export function QuestPageView({
                     {glance.gets && normProse(angelWords(glance.gets)) !== normProse(q.title) && (
                       <p className="gq-gets">{angelWords(glance.gets)}</p>
                     )}
+                    {q.joined !== undefined && (() => {
+                      const into = allQuests?.find(o => o.n === q.joined)
+                      const text = `Joined with quest ${q.joined}, which does it now.`
+                      return <p className="gq-gets">{into ? <a className="gq-joined" href={`#w/${into.project}/quest/${into.id}`}>{text}</a> : text}</p>
+                    })()}
                   </div>
                 </div>
 
