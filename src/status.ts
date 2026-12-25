@@ -126,7 +126,7 @@ export function openWait(q: Pick<Quest, "events">): { open: boolean; cause?: Wai
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]!
     if (e.what === "waits") return { open: true, ...(isWaitCause(e.cause) && { cause: e.cause }) }
-    if (e.what === "on" || e.what === "stopped" || e.what === "delivered" || e.what === "stuck") return { open: false }
+    if (e.what === "on" || e.what === "stopped" || e.what === "delivered" || e.what === "stuck" || e.what === "large") return { open: false }
   }
   return { open: false }
 }
@@ -484,7 +484,7 @@ function isJoinRepair(q: Quest, repairs: Task[]): boolean {
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]!
     if (e.what === "back") return inferCause(e) === "merge"
-    if (e.what === "planned" || e.what === "posted") break
+    if (e.what === "planned" || e.what === "posted" || e.what === "large") break
   }
   return false
 }
@@ -1144,7 +1144,7 @@ function stepStatesFor(q: Quest, qTasks: Task[]): Record<StepId, StepState> {
         for (let i = events.length - 1; i >= 0; i--) {
           const w = events[i]!.what
           if (w === "judge" || w === "back" || w === "passed") return true
-          if (w === "begun" || w === "check") return false
+          if (w === "begun" || w === "check" || w === "large") return false
         }
         return false
       })()

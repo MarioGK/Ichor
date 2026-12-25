@@ -12,6 +12,7 @@ import { act, add, bring, clean, list, patient, post, tellChat, tellRun, type Ke
 import { exact, snippet } from "./reply.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { allowed, place } from "./servers.ts"
+import { limitModelOf } from "./small.ts"
 import { line as statusLine, say, stateWord } from "./status.ts"
 import { all, get, newId, save } from "./store.ts"
 import { applyWakeAnswer, fallbackAsk, formatWakeNote, isWakeActive, writeWakeFiles } from "./stuck.ts"
@@ -576,6 +577,7 @@ export function buildTurn(
   if (!wakeTurn) {
     if (qInfo.hasOpen) possible.push("steer")
     if (activeLeaders.length > 0) possible.push("leader")
+    possible.push("small")
     if (Object.keys(godMap).length > 0) possible.push("tell")
     if (trusted && !inRoom && !notes.some(m => !!m.habit)) possible.push("routines")
     if (trusted) possible.push("remember")
@@ -1378,7 +1380,7 @@ async function reading(p: Kept) {
   }
   // A model with nothing left and a server that is gone are not the fault of the notes.
   if (limitHit(l)) {
-    spent(run.model, `${l.why ?? ""} ${l.text}`)
+    spent(limitModelOf(run), `${l.why ?? ""} ${l.text}`)
     const carried = run.turn ? { ...run.turn, pending: undefined } : undefined
     return setTurn(now, room, { ...done, told: undefined, turn: undefined }, undefined, carried ? { lane, turn: carried } : undefined)
   }
@@ -1553,7 +1555,10 @@ function applyStep(
       ? all("quest").find(q => q.project === p.id && q.n === dup.n)
       : all("quest").find(q => q.project === p.id && (q.title === title || alike(q.title, title)) && (q as Quest & { notes?: string[] }).notes?.some(id => from.some(m => m.id === id)))
     const by = from.find(m => m.by)?.by
-    const q = existing ?? post(p, { title, goal, words: from.map(questWords).filter(Boolean), media: noteMedia(p, room, from), room, by, hero: clean(x.leader, 60).replace(/\s*\(.*$/, "") || undefined, notes: from.map(m => m.id) })
+    const hero = clean(x.leader, 60).replace(/\s*\(.*$/, "") || undefined
+    const small = x.small === true && !hero
+    const wished = Math.min(...from.map(m => m.at))
+    const q = existing ?? post(p, { title, goal, words: from.map(questWords).filter(Boolean), media: noteMedia(p, room, from), room, by, hero, notes: from.map(m => m.id), ...(small && { small }), ...(Number.isFinite(wished) && { wished }) })
     if (!existing) {
       turn.done.quests = [...(turn.done.quests ?? []), { n: q.n, title: q.title, notes: from.map(m => m.id) }]
     }

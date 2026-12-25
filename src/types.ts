@@ -83,7 +83,7 @@ export type Project = {
   expected?: string[]
 }
 
-export type AbilityKey = "steer" | "leader" | "tell" | "routines" | "remember" | "folder" | "room"
+export type AbilityKey = "steer" | "leader" | "small" | "tell" | "routines" | "remember" | "folder" | "room"
 
 /** Short marks of what a God thread has already been told, so later turns send only what changed. */
 export type RunTold = {
@@ -169,7 +169,7 @@ export type RunTurn = {
 }
 
 /** Work of one agent: a thread of T3 Code on one server. */
-export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn }
+export type Run = { server: string; thread: string; link: string; model: string; /** Allowed model string picked before any effort override, so limits count on the allowed model. */ picked?: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn }
 
 /** A setting change or Ichor wish proposed by nightly care, waiting for the owner to approve or decline. */
 export type Suggest = {
@@ -306,7 +306,7 @@ export type StepKind = "branch" | "start" | "join" | "send"
 export type MergeFrom = "task" | "quest" | "other" | "clean"
 export type Happened = {
   at: number
-  what: "posted" | "taken" | "planned" | "go" | "added" | "leader" | "begun" | "check" | "done" | "again" | "lost" | "judge" | "back" | "passed" | "pushing" | "delivered" | "stuck" | "paused" | "resumed" | "stopped" | "waits" | "on" | "step"
+  what: "posted" | "taken" | "planned" | "go" | "added" | "leader" | "begun" | "check" | "done" | "again" | "lost" | "judge" | "back" | "passed" | "pushing" | "delivered" | "stuck" | "paused" | "resumed" | "stopped" | "waits" | "on" | "step" | "large"
   n?: number
   who?: string
   server?: string
@@ -386,6 +386,14 @@ export type Quest = {
   goal: string
   /** The exact words of the person, and what was added later. */
   words?: string[]
+  /** Fast lane for one clear riskless change in one or two places. */
+  small?: boolean
+  /** Timestamp of the first message this quest was made from. */
+  wished?: number
+  /** Recorded when a small quest leaves the fast lane for the normal way. */
+  large?: { why: string; branch?: string; at: number }
+  /** Main commit this quest was joined with. */
+  onto?: string
   media?: string[]
   room?: string
   by?: string

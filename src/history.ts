@@ -254,6 +254,7 @@ function buildRuns(q: Quest, tasks: Task[], events: Happened[], docRuns: DocRun[
       case "delivered":
       case "stopped":
       case "stuck":
+      case "large":
         closeAll(e.at)
         break
       default:
@@ -591,6 +592,17 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
           break
         case "stuck":
           stuck = true
+          leaderRunning = false
+          judgeRunning = false
+          runningTasks.clear()
+          live = false
+          preparing = false
+          waitCause = null
+          break
+        case "large":
+          asking = false
+          pushWait = false
+          stuck = false
           leaderRunning = false
           judgeRunning = false
           runningTasks.clear()

@@ -789,6 +789,12 @@ function analyzeQuest(q: Quest, qTasks: readonly Task[], now: number): QuestAnal
         stuck = true; leaderOn = false; judgeOn = false; activeTasks!.clear(); liveOn = false; prepOn = false; waitCause = null
         pushingOpen = false
         break
+      case "large":
+        closeAllRuns(e.at)
+        asking = false; pushWait = false; stuck = false
+        leaderOn = false; judgeOn = false; activeTasks!.clear(); liveOn = false; prepOn = false; waitCause = null
+        pushingOpen = false; nextJudgeIsShort = false
+        break
       case "delivered":
       case "stopped":
         closeAllRuns(e.at)

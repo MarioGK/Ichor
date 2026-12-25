@@ -31,17 +31,18 @@ try {
   type Leader = import("../../src/types.ts").Leader
   type RunTold = import("../../src/types.ts").RunTold
 
-  // 1. Fixed text limit (<= 400) and ability lines total limit (<= 700).
+  // 1. Fixed text limit (<= 400) and ability lines total limit (<= 860).
   need(prompts.GOD.length <= prompts.GOD_LIMIT && prompts.GOD_LIMIT === 400,
     `GOD fixed prompt exceeds 400 chars: ${prompts.GOD.length} > ${prompts.GOD_LIMIT}`)
   const allAbilities = prompts.abilitiesText(prompts.ABILITIES_ORDER)
-  need(allAbilities.length <= prompts.ABILITIES_LIMIT && prompts.ABILITIES_LIMIT === 700,
-    `Ability lines exceed 700 chars: ${allAbilities.length} > ${prompts.ABILITIES_LIMIT}`)
+  need(allAbilities.length <= prompts.ABILITIES_LIMIT && prompts.ABILITIES_LIMIT === 860,
+    `Ability lines exceed 860 chars: ${allAbilities.length} > ${prompts.ABILITIES_LIMIT}`)
   need(prompts.GOD.includes('"asks":false'), "GOD fixed prompt must include asks field.")
   need(/repeat plans/i.test(prompts.GOD), "GOD fixed prompt must include repeat plans rule.")
   need(prompts.ABILITIES.folder.includes("skills/<k>/SKILL.md") && !prompts.ABILITIES.folder.includes("god/[<ws>/]INSTRUCTIONS.md|skills"),
     `ABILITIES.folder must keep skills/<k>/SKILL.md unmistakable: ${prompts.ABILITIES.folder}`)
   need(prompts.ABILITIES.leader.includes('"leader":"Name"'), `ABILITIES.leader must describe leader field: ${prompts.ABILITIES.leader}`)
+  need(prompts.ABILITIES.small.includes('"small":true'), `ABILITIES.small must describe small field: ${prompts.ABILITIES.small}`)
 
   // 2. FIRST_INSTRUCTIONS vs src/blocks.ts: every form named is one the chat draws, and all FORMS are covered.
   {
@@ -131,11 +132,11 @@ try {
 
   // 4. Ability selection strictly by state (never by word lists or guesses), and each ability sent at most once per thread.
   {
-    // Minimal state: no quests, no Leaders, no other Gods, folder off -> only routines + remember.
+    // Minimal state: no quests, no Leaders, no other Gods, folder off -> only small + routines + remember.
     const t1 = god.buildTurn(p, undefined, [note1], "", { on: false, skills: [] }, undefined)
     need(t1.full === true, "First turn must be full.")
     need(t1.message.startsWith(prompts.GOD), "Full turn must start with GOD fixed text.")
-    need(t1.told.abilities.join(",") === "routines,remember", `Expected only routines,remember in empty workspace; got ${t1.told.abilities.join(",")}`)
+    need(t1.told.abilities.join(",") === "small,routines,remember", `Expected only small,routines,remember in empty workspace; got ${t1.told.abilities.join(",")}`)
     for (const absent of ["steer", "leader", "tell", "folder", "room"]) {
       need(!t1.message.includes(`- ${absent}:`), `Unexpected ability ${absent} in empty workspace:\n${t1.message}`)
     }
@@ -143,7 +144,7 @@ try {
     // Even if the note mentions stopping, telling Harbor, naming Tobias, or saving a skill, state prerequisites still hold!
     const trickyNote = god.wish(p, { text: "Stop quest 1, give this to Tobias, tell Harbor, and save a skill!", by: owner.id })
     const tTricky = god.buildTurn(p, undefined, [trickyNote], "", { on: false, skills: [] }, undefined)
-    need(tTricky.told.abilities.join(",") === "routines,remember", `Abilities must depend strictly on state, not note words: ${tTricky.told.abilities.join(",")}`)
+    need(tTricky.told.abilities.join(",") === "small,routines,remember", `Abilities must depend strictly on state, not note words: ${tTricky.told.abilities.join(",")}`)
 
     // A delivered quest alone is NOT an open quest -> still no steer.
     store.save("quest", { id: "q-done", n: 1, project: p.id, title: "Done", goal: "g", state: "delivered", round: 1, at: 10 })
@@ -160,9 +161,9 @@ try {
 
     const plainOtherLang = god.wish(p, { text: "Chaque lundi à 9h, vérifie que les sauvegardes ont fonctionné.", by: owner.id })
     const tPlainFull = god.buildTurn(p, undefined, [plainOtherLang], "", folderSnap, undefined)
-    need(tPlainFull.told.abilities.join(",") === "steer,leader,tell,routines,remember,folder",
+    need(tPlainFull.told.abilities.join(",") === "steer,leader,small,tell,routines,remember,folder",
       `Populated workspace first turn must send all workspace abilities regardless of words/language; got ${tPlainFull.told.abilities.join(",")}`)
-    for (const k of ["steer", "leader", "tell", "routines", "remember", "folder"]) {
+    for (const k of ["steer", "leader", "small", "tell", "routines", "remember", "folder"]) {
       need(tPlainFull.message.includes(`- ${k}:`), `State-allowed ability "${k}" must be sent without trigger words:\n${tPlainFull.message}`)
     }
 
@@ -172,7 +173,7 @@ try {
     for (const k of ["steer", "leader", "tell", "folder"]) {
       need(t2.message.includes(`- ${k}:`), `Newly possible ability "${k}" missing on turn 2:\n${t2.message}`)
     }
-    for (const k of ["routines", "remember"]) {
+    for (const k of ["small", "routines", "remember"]) {
       need(!t2.message.includes(`- ${k}:`), `Already-told ability "${k}" must not repeat on turn 2:\n${t2.message}`)
     }
     need(t2.message.includes("Instructions from the folder:") && t2.message.includes("Be visual."),
@@ -418,7 +419,7 @@ try {
       `Unexpected failed SavedLine markup: ${errHtml}`)
   }
 
-  console.log("All God prompt checks passed (400 fixed limit, 700 abilities limit, 1,500 folder budget & line cuts, FIRST_INSTRUCTIONS vs blocks.ts, state-based abilities, delta turns, removals, full resend, rooms isolation).")
+  console.log("All God prompt checks passed (400 fixed limit, 860 abilities limit, 1,500 folder budget & line cuts, FIRST_INSTRUCTIONS vs blocks.ts, state-based abilities, delta turns, removals, full resend, rooms isolation).")
 } catch (e) {
   console.error(e instanceof Error ? e.stack || e.message : e)
   code = 1
