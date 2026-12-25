@@ -1,14 +1,35 @@
 /** Quest effects entry point: connects live moments & unseen deliveries to the stage, and renders <Feast />. */
 import { useSyncExternalStore } from "react"
 import type { Quest } from "../types.ts"
+import { feel, feelStats, resetFeelStats, vibrate, vibrateMoment } from "./effects/feel.ts"
 import { prefs, savePrefs, subscribePrefs } from "./effects/prefs.ts"
-import { noteUserGesture, playPreviewSound, renderOfflineSound } from "./effects/sound.ts"
+import { noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound.ts"
 import { dismissOffer, engineStatus, feastUiSnapshot, sampleMoment, subscribeFeastUi, triggerMoment } from "./effects/stage.ts"
-import { MOMENTS, type MomentDetail, type MomentName, type Prefs, type Strength } from "./effects/types.ts"
+import { MOMENTS, MOVE_FEELS, type MomentDetail, type MomentName, type MoveFeel, type Prefs, type Strength } from "./effects/types.ts"
 import { currentFeast, onFeastUpdate, onHello, onMoment, order } from "./live.ts"
 
-export { MOMENTS, noteUserGesture, playPreviewSound, prefs, renderOfflineSound, sampleMoment, savePrefs, subscribePrefs }
-export type { MomentName, Prefs, Strength }
+export {
+  feel,
+  feelStats,
+  MOMENTS,
+  MOVE_FEELS,
+  noteUserGesture,
+  playMomentSound,
+  playMoveSound,
+  playPreviewSound,
+  prefs,
+  renderOfflineMoveSound,
+  renderOfflineSound,
+  resetAudioCounters,
+  resetFeelStats,
+  sampleMoment,
+  savePrefs,
+  subscribePrefs,
+  triggerMoment,
+  vibrate,
+  vibrateMoment,
+}
+export type { MomentDetail, MomentName, MoveFeel, Prefs, Strength }
 
 // --- Unseen deliveries & live moment wiring ---
 
@@ -115,6 +136,9 @@ declare global {
     __ichorEffects?: {
       status: typeof engineStatus
       renderOffline: typeof renderOfflineSound
+      renderOfflineMove: typeof renderOfflineMoveSound
+      feelStats: typeof feelStats
+      resetStats: () => void
     }
   }
 }
@@ -122,6 +146,12 @@ if (typeof window !== "undefined") {
   window.__ichorEffects = {
     status: engineStatus,
     renderOffline: renderOfflineSound,
+    renderOfflineMove: renderOfflineMoveSound,
+    feelStats,
+    resetStats: () => {
+      resetAudioCounters()
+      resetFeelStats()
+    },
   }
 }
 
