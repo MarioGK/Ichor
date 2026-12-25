@@ -836,6 +836,11 @@ async function main() {
       }
       if (shotsDir) await cdp1!.screenshot(join(shotsDir, `${name}.png`))
       await cdp1!.send("Emulation.setTouchEmulationEnabled", { enabled: false })
+      await cdp1!.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
+      await Bun.sleep(200)
+      const wide = await fits()
+      need(!wide.wide && !wide.hidden.length, `${name} 1440x900 ${scheme}: ${JSON.stringify(wide)}`)
+      if (shotsDir && name === "used-phone-recording") await cdp1!.screenshot(join(shotsDir, "used-desktop-recording.png"))
       await cdp1!.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
     }
     const says = `/recording( for [^,]+)? is safe, and the text comes by itself in about \\d+ minutes?/`
@@ -846,7 +851,6 @@ async function main() {
     await cdp1.waitFor("used-up notice while speaking", `${says}.test(document.querySelector(".say .voice-status")?.textContent || "") && document.querySelector(".say .dictation")?.getAttribute("data-state") === "on"`, 15_000)
     const limitFrom = Date.now()
     need(usedCalls === 1, `one request learns that the service is used up, saw ${usedCalls}`)
-    if (shotsDir) await cdp1.screenshot(join(shotsDir, "used-desktop-recording.png"))
     await phone("used-phone-recording", "dark")
     await shortcut()
     await cdp1.waitFor("used-up notice at Stop", `document.querySelector(".say .dictation")?.getAttribute("data-state") === "waits" && ${says}.test(document.querySelector(".say .voice-status")?.textContent || "") && !document.querySelector(".say .send").disabled`)
