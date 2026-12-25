@@ -10,6 +10,8 @@ export type Server = {
   ssh: string | null
   on: boolean
   load?: Load
+  /** Why Ichor does not hear this server by itself, and looks every few seconds instead. */
+  quiet?: string
   /** Only in what a member is sent: how many agents of Gods that are not theirs work there. Never stored. */
   other?: number
   /** A machine that Ichor rents by itself. Without it the server is an own one. */

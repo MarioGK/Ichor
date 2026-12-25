@@ -5,6 +5,7 @@ import * as access from "./access.ts"
 import { db, sha, signedInAs, token, type Me } from "./auth.ts"
 import { wish } from "./god.ts"
 import { member, roleOf, seen, type Seen } from "./member.ts"
+import { mark, missed, told, toldOwner } from "./feed.ts"
 import { snippet } from "./reply.ts"
 import { hide } from "./secret.ts"
 import { isStateLine } from "./status.ts"
@@ -180,13 +181,13 @@ const typed = new Map<string, number>()
 const TYPING_MS = 4_000
 
 /** What one guest was told, so that what is taken away is said to be gone. */
-function guestFeed(me: Me, send: (text: string) => void) {
+function guestFeed(me: Me, send: (text: string) => void, parts: boolean) {
   const known = new Map<string, { kind: Kind; id: string; text: string }>()
   const tell = (kind: Kind, doc: { id: string }) => {
-    const text = JSON.stringify({ kind, doc }), key = `${kind} ${doc.id}`
-    if (known.get(key)?.text === text) return
+    const text = JSON.stringify(doc), key = `${kind} ${doc.id}`, old = known.get(key)?.text
+    if (old === text) return
     known.set(key, { kind, id: doc.id, text })
-    send(text)
+    send(told(kind, doc, parts ? old : undefined, text))
   }
   const gone = (kind: Kind, id: string) => { if (known.delete(`${kind} ${id}`)) send(JSON.stringify({ kind, gone: id })) }
   const look = (s: Scope, kind: Kind, id: string, doc: Docs[Kind] | undefined) => {
@@ -197,11 +198,13 @@ function guestFeed(me: Me, send: (text: string) => void) {
   const reach = (s: Scope) => JSON.stringify([[...s.gods], [...s.seen.gods], [...s.rooms], [...s.seen.people], s.seen.others])
   let had = "", role = roleOf(me)
   return {
+    /** What this user may see now, as one text. */
+    sees: () => had + role,
     /** The start: everything, remembered as told. */
     start() {
       had = reach(scope(me)); role = roleOf(me)
       const docs = docsFor(me)
-      for (const k of kinds) for (const doc of docs[k]) known.set(`${k} ${doc.id}`, { kind: k, id: doc.id, text: JSON.stringify({ kind: k, doc }) })
+      for (const k of kinds) for (const doc of docs[k]) known.set(`${k} ${doc.id}`, { kind: k, id: doc.id, text: JSON.stringify(doc) })
       return docs
     },
     see(c: Change) {
@@ -220,14 +223,19 @@ function guestFeed(me: Me, send: (text: string) => void) {
   }
 }
 
-/** A socket joins. It gets its documents now, and every change that it may see afterwards. */
-export function connect(me: Me, send: (text: string) => void, close: () => void) {
-  const feed = me.owner ? undefined : guestFeed(me, send)
-  const peer: Peer = { me, send, close, see: feed ? c => feed.see(c) : (_, text) => send(text()) }
-  const docs = feed ? feed.start() : docsFor(me)
+/** A socket joins. It gets its documents now, or with the mark of before only what it missed, and every change that it may see afterwards. */
+export function connect(me: Me, send: (text: string) => void, close: () => void, since?: string | null) {
+  // A page of an older version says no `since`, and gets whole documents.
+  const parts = typeof since === "string"
+  const feed = me.owner ? undefined : guestFeed(me, send, parts)
+  const peer: Peer = { me, send, close, see: feed ? c => feed.see(c) : (c, text) => send(parts ? text() : JSON.stringify(c)) }
+  const docs = feed ? feed.start() : docsFor(me), sees = () => feed?.sees() ?? "owner"
+  const less = missed(since, sees(), docs, me.owner)
   peers.add(peer)
   return {
-    docs,
+    start: less ? { ...less, more: true } : { docs },
+    /** Up to where this page has heard everything. */
+    mark: () => mark(sees()),
     /** Says who is here, once the page has its documents. */
     greet: () => { for (const r of all("room")) if (me.owner || (!r.archived && r.members.includes(me.id))) here(r.id) },
     off: () => { peers.delete(peer); for (const r of roomsOf(me.id)) here(r.id) },
@@ -237,7 +245,9 @@ export function connect(me: Me, send: (text: string) => void, close: () => void)
 listen(c => {
   if (c.kind === "message" && (("doc" in c && c.doc.wake) || ("gone" in c && c.gone.startsWith("wake-")))) return
   let text: string | undefined
-  const whole = () => (text ??= JSON.stringify(c))
+  const whole = () => (text ??= toldOwner(c))
+  // What was told before has to be right, also while no page of the owner is open.
+  whole()
   for (const p of peers) try { p.see(c, whole) } catch (e) { console.error("A socket missed a change", e); p.close() }
 })
 

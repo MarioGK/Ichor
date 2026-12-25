@@ -10,7 +10,8 @@ import type { Project } from "./types.ts"
 const GITHUB = (process.env.ICHOR_GITHUB_URL ?? "https://github.com").replace(/\/+$/, "")
 const GOOD_MS = 60 * 60_000, BAD_MS = 10 * 60_000, LOST_MS = 60_000
 
-export type Reach = { ok: boolean; why?: string; /** Nobody answered, so it says nothing about the key. */ lost?: boolean }
+export type Reach = { ok: boolean; why?: string; /** Nobody answered, so it says nothing about the key. */ lost?: boolean; /** GitHub does not know the key at all, whatever the repository. */ dead?: boolean }
+export const DEAD = "GitHub does not know Ichor's key any more (401). It was deleted, replaced or has run out, so no machine can be rented until there is a new one."
 
 export async function tryKey(url: string, key: string): Promise<Reach> {
   const name = named(url)
@@ -23,7 +24,8 @@ export async function tryKey(url: string, key: string): Promise<Reach> {
     await r.body?.cancel()
     if (r.status === 200) return { ok: true }
     if (r.status === 429 || r.status >= 500) return { ok: false, lost: true, why: `GitHub does not answer right now (${r.status}).` }
-    return { ok: false, why: `The key for GitHub may not write to ${name} (${r.status}), so no machine is rented for this workspace.` }
+    if (r.status === 401) return { ok: false, dead: true, why: DEAD }
+    return { ok: false, why: `Ichor's key for GitHub works, but it may not write to ${name} (${r.status}), so no machine is rented for this workspace.` }
   } catch {
     // The words of a failed fetch may repeat what was sent.
     return { ok: false, lost: true, why: "GitHub does not answer right now." }
@@ -48,5 +50,5 @@ export function reach(p: Pick<Project, "url">): Reach | undefined {
       if (known.size > 200) for (const url of known.keys()) if (!all("project").some(p => p.url === url)) known.delete(url)
     }).finally(() => asking.delete(p.url))
   }
-  return old?.key === mark ? { ok: old.ok, why: old.why, lost: old.lost } : undefined
+  return old?.key === mark ? { ok: old.ok, why: old.why, lost: old.lost, dead: old.dead } : undefined
 }
