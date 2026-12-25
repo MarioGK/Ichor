@@ -631,5 +631,306 @@ esac
     need(noServerLife.state === "unknown" && noServerLife.commitAt === undefined && noServerLife.fileAt === undefined, "Missing server must return unknown without throwing")
   }
 
+  // 10. Status, glance, needs, guest isolation, wake files, and applyWakeAnswer for slow cases.
+  {
+    const status = await import("../../src/status.ts")
+    const glance = await import("../../src/web/game/glance.ts")
+    const needs = await import("../../src/needs.ts")
+    const stuck = await import("../../src/stuck.ts")
+    const rooms = await import("../../src/rooms.ts")
+    const prompts = await import("../../src/prompts.ts")
+    const store = await import("../../src/store.ts")
+
+    // prompts.GOD must stay within limit.
+    need(prompts.GOD.length <= prompts.GOD_LIMIT, `GOD exceeded limit: ${prompts.GOD.length}`)
+
+    const models = {
+      god: "claudeAgent/claude-opus-5-6:medium",
+      leader: "claudeAgent/claude-opus-5-6:high",
+      party: "claudeAgent/claude-opus-5-6:medium",
+      judge: "claudeAgent/claude-opus-5-6:high",
+      helper: "claudeAgent/claude-haiku-5-5:low",
+    }
+    const owner = store.save("user", { id: "u-slow-owner", name: "Owner", email: "o@test.invalid", role: "owner", at: 1 })
+    const guestUser = store.save("user", { id: "u-slow-guest", name: "Guest", email: "g@test.invalid", role: "guest", at: 2 })
+    const guestMe: import("../../src/auth.ts").Me = { id: guestUser.id, owner: false, session: "sess-g" }
+    const proj = store.save("project", {
+      id: "proj-slow-unit",
+      name: "SlowProj",
+      url: `${home}/missing.git`,
+      branch: "main",
+      rule: "any",
+      servers: [],
+      push: "alone",
+      models,
+      allowed: { party: ["claudeAgent/claude-sonnet-4-6:medium"], judge: ["claudeAgent/claude-opus-5-6:high"] },
+    })
+    const room = store.save("room", {
+      id: "room-slow-unit",
+      name: "Guests",
+      owner: owner.id,
+      members: [owner.id, guestUser.id],
+      gods: [proj.id],
+      at: 10,
+    })
+
+    const openStates: QuestState[] = ["posted", "planning", "working", "judging", "pushing"]
+    for (const st of openStates) {
+      for (const fromHistory of [true, false]) {
+        const expected = ownerSlowLine(fromHistory)
+        const qCase = mkQuest(`q-case-${st}-${fromHistory}`, {
+          project: proj.id,
+          room: room.id,
+          state: st,
+          help: {
+            state: "looking",
+            n: 1,
+            reasons: [],
+            total: 0,
+            case: {
+              what: "slow",
+              key: `build:thr-${st}`,
+              step: "build",
+              n: 1,
+              thread: `thr-${st}`,
+              server: "local",
+              since: T0,
+              line: fromHistory ? "usual here: 10 minutes, from 6 runs" : "There is too little history here to say what is usual; the fixed limit of 90 minutes has passed",
+              fromHistory,
+            },
+          },
+        })
+        const s = status.say(qCase, [])
+        need(s.now === expected, `${st} (${fromHistory}): expected "${expected}", got "${s.now}"`)
+        need(!s.needs && s.group === "run" && s.you === "You have nothing to do." && !s.act, `${st}: looking must be group run, nothing to do, no act: ${JSON.stringify(s)}`)
+        need(!/\d/.test(s.now), `${st}: owner looking sentence must have no digits: ${s.now}`)
+
+        const gl = glance.questGlance(qCase, { tasks: [], project: proj, now: T0 + 1000 })
+        need(gl.why === expected && gl.tone === "run" && !gl.you, `${st}: glance looking mismatch: ${JSON.stringify({ why: gl.why, tone: gl.tone, you: gl.you })}`)
+
+        // Notifications: none while looking.
+        need(!needs.needsYou(qCase), `${st}: needsYou must be false while looking`)
+        const nList = needs.openNeeds({ quests: [qCase], tasks: [], messages: [], projects: [proj], rooms: [room], users: [owner, guestUser] })
+        need(nList.length === 0, `${st}: expected 0 needs while looking, got ${nList.length}`)
+
+        // Guest sees nothing of help/looking.
+        const gs = status.say(qCase, [], { guest: true })
+        need(gs.now !== expected, `${st}: guest must not see slow looking sentence`)
+        const ggl = glance.questGlance(qCase, { tasks: [], project: proj, now: T0 + 1000, guest: true })
+        need(!ggl.why && !ggl.you, `${st}: guest glance must hide slow case`)
+        const gDoc = rooms.view(guestMe, "quest", qCase) as Quest | undefined
+        need(!!gDoc && !gDoc.help && !gDoc.looked && !gDoc.godNote, `${st}: guest quest view must strip help/looked/godNote`)
+      }
+    }
+
+    // Stale quest-51 help (state: "looking", NO case) on a working quest must NOT change sentence or block detection.
+    const qStale = mkQuest("q-stale-help", {
+      project: proj.id,
+      state: "working",
+      help: { state: "looking", n: 2, reasons: [{ key: "plans:fault|a.ts", tries: 1 }], total: 1 },
+    })
+    const tStale = mkTask("t-stale-1", qStale.id, 1, { state: "running", run: mkRun("thr-stale", T0) })
+    const sStale = status.say(qStale, [tStale])
+    need(sStale.now !== OWNER_SLOW_FIXED && sStale.now !== OWNER_SLOW_USUAL && !sStale.now.includes("looking into it"),
+      `Stale quest-51 help without case must not change status sentence: ${sStale.now}`)
+    const glStale = glance.questGlance(qStale, { tasks: [tStale], project: proj, now: T0 + 1000 })
+    need(glStale.state !== "Looking" && glStale.why !== OWNER_SLOW_FIXED && glStale.why !== OWNER_SLOW_USUAL,
+      `Stale quest-51 help without case must not change glance: ${JSON.stringify({ state: glStale.state, why: glStale.why })}`)
+
+    // Slow case asked: question shown, needsYou true, exactly 1 need without 'Try again', guest sees nothing.
+    const longQuestion = "The builder for the payment webhook has been quiet for over an hour. Restart it with the smaller test suite instead? Yes or no."
+    const qAskedSlow = store.save("quest", mkQuest("q-slow-asked", {
+      n: 42,
+      project: proj.id,
+      room: room.id,
+      state: "working",
+      help: {
+        state: "asked",
+        n: 3,
+        reasons: [],
+        total: 0,
+        question: longQuestion,
+        case: {
+          what: "slow",
+          key: "build:thr-ask",
+          step: "build",
+          n: 1,
+          thread: "thr-ask",
+          server: "local",
+          since: T0,
+          line: "usual here: 5 minutes, from 5 runs",
+          fromHistory: true,
+        },
+      },
+    }))
+    const fixMsg = store.save("message", {
+      id: stuck.fixChatId(qAskedSlow.id, 3),
+      project: proj.id,
+      from: "god",
+      quest: qAskedSlow.id,
+      asks: true,
+      text: `Quest 42 takes long.\n${longQuestion}`,
+      at: T0 + 1000,
+    })
+    const sAsked = status.say(qAskedSlow, [])
+    need(sAsked.needs && sAsked.group === "you" && sAsked.now === longQuestion && !sAsked.act,
+      `Slow asked status must need owner with question and no Try again act: ${JSON.stringify(sAsked)}`)
+    const glAsked = glance.questGlance(qAskedSlow, { tasks: [], project: proj, now: T0 + 2000 })
+    need(!!glAsked.you && glAsked.you.text === longQuestion && !glAsked.you.moves.some(m => m.id === "again"),
+      `Slow asked glance must show question without Try again move: ${JSON.stringify(glAsked.you)}`)
+    const askedNeeds = needs.openNeeds({
+      quests: [qAskedSlow],
+      tasks: [],
+      messages: [fixMsg],
+      projects: [proj],
+      rooms: [room],
+      users: [owner, guestUser],
+    })
+    need(askedNeeds.length === 1, `Expected exactly 1 need when slow case asks, got ${askedNeeds.length}: ${JSON.stringify(askedNeeds)}`)
+    need(askedNeeds[0]!.body === longQuestion, `Need body must hold the question text: ${askedNeeds[0]!.body}`)
+    need(!askedNeeds[0]!.answers.some(a => a.do === "again" || /try again/i.test(a.label)),
+      `Slow ask need must never offer Try again: ${JSON.stringify(askedNeeds[0]!.answers)}`)
+    need(rooms.view(guestMe, "message", fixMsg) === undefined, "Guest must never see fix chat message.")
+
+    // Wake note formatting & buildWakeFiles (now.md, 00-start.md non-stuck heading, Angel never Judge).
+    const qJudgeSlow = store.save("quest", mkQuest("q-slow-judge", {
+      n: 43,
+      project: proj.id,
+      state: "judging",
+      judge: mkRun("thr-j-slow", T0),
+      help: {
+        state: "looking",
+        n: 1,
+        reasons: [],
+        total: 0,
+        case: {
+          what: "slow",
+          key: "judge:thr-j-slow",
+          step: "judge",
+          thread: "thr-j-slow",
+          server: "local",
+          since: T0,
+          line: "usual here: 8 minutes, from 5 runs",
+          fromHistory: true,
+        },
+      },
+    }))
+    const wnJudge = store.save("message", {
+      id: stuck.wakeNoteId(qJudgeSlow.id, 1),
+      project: proj.id,
+      from: "you",
+      text: "placeholder",
+      at: T0 + 1000,
+      note: "open",
+      wake: { quest: qJudgeSlow.id, n: 1 },
+    })
+    const formatted = stuck.formatWakeNote(wnJudge, "/tmp/wake-dir")
+    need(formatted.split("\n").length === 2, `Slow wake note must be 2 lines: ${formatted}`)
+    need(formatted.includes("Angel") && !/\bJudge\b/i.test(formatted), `Slow wake note must say Angel, never Judge: ${formatted}`)
+    need(formatted.includes("/tmp/wake-dir") && formatted.includes("wait"), `Slow wake note must hold folder and wait meaning: ${formatted}`)
+    need(!formatted.includes("usual here") && !formatted.includes("8 minutes"), `Slow wake note must not put timing/reasons in prompt: ${formatted}`)
+    need(!formatted.includes("smaller"), `Slow wake note must not offer smaller: ${formatted}`)
+    need(stuck.isWakeActive(wnJudge), "isWakeActive must be true for active slow case")
+
+    const wakeFiles = await stuck.buildWakeFiles(proj, qJudgeSlow, wnJudge.id, { skipRemote: true })
+    const startFile = wakeFiles.find(f => f.rel === "00-start.md")?.content ?? ""
+    const nowFile = wakeFiles.find(f => f.rel === "now.md")?.content ?? ""
+    need(!!nowFile, "buildWakeFiles must include now.md for slow case")
+    need(startFile.includes("- now.md"), "00-start.md must list now.md")
+    need(!startFile.includes("# Stuck Quest"), `00-start.md must not call non-stuck quest stuck:\n${startFile.slice(0, 300)}`)
+    need(nowFile.includes("usual here: 8 minutes, from 5 runs"), `now.md must contain limitWords():\n${nowFile}`)
+
+    // applyWakeAnswer rejections (smaller, prepare+repair, unallowed model), wait (one line, no try bump), fallbackAsk (no question!).
+    const rSmaller = stuck.applyWakeAnswer(proj, wnJudge, { fix: { do: "smaller", text: "split" }, reply: "Splitting" })
+    need(!rSmaller.ok, "smaller must be rejected for slow step")
+    const rBadModel = stuck.applyWakeAnswer(proj, wnJudge, { fix: { do: "model", model: "unknown/expensive:high", text: "switch" }, reply: "Switching" })
+    need(!rBadModel.ok, "unallowed model must be rejected for slow step")
+
+    // Prepare case: repair/model rejected, fallbackAsk posts one line without asking a question.
+    const qPrepSlow = store.save("quest", mkQuest("q-slow-prep", {
+      n: 44,
+      project: proj.id,
+      state: "posted",
+      events: [{ at: T0, what: "step", step: "branch" }],
+      help: {
+        state: "looking",
+        n: 1,
+        reasons: [],
+        total: 0,
+        case: {
+          what: "slow",
+          key: `prepare:${T0}`,
+          step: "prepare",
+          since: T0,
+          line: "There is too little history here to say what is usual; the fixed limit of 20 minutes has passed",
+          fromHistory: false,
+        },
+      },
+    }))
+    const wnPrep = store.save("message", {
+      id: stuck.wakeNoteId(qPrepSlow.id, 1),
+      project: proj.id,
+      from: "you",
+      text: "prep",
+      at: T0 + 1000,
+      note: "open",
+      wake: { quest: qPrepSlow.id, n: 1 },
+    })
+    need(!stuck.applyWakeAnswer(proj, wnPrep, { fix: { do: "repair", text: "restart" }, reply: "r" }).ok, "prepare must reject repair")
+    need(!stuck.applyWakeAnswer(proj, wnPrep, { fix: { do: "model", model: models.party, text: "m" }, reply: "r" }).ok, "prepare must reject model")
+    stuck.fallbackAsk(qPrepSlow.id, 1)
+    const afterMiss = store.get("quest", qPrepSlow.id)!
+    const missMsg = store.get("message", stuck.fixChatId(qPrepSlow.id, 1))
+    need(!afterMiss.help?.case && !afterMiss.help?.question && afterMiss.help?.state !== "asked",
+      `After last miss on slow step, no question may be asked: ${JSON.stringify(afterMiss.help)}`)
+    need(!!missMsg && !missMsg.asks && !missMsg.text.includes("\n") && /could not find out why/i.test(missMsg.text),
+      `After last miss on slow step, one non-asking line must be posted: ${JSON.stringify(missMsg)}`)
+
+    // Wait ignores after/minutes, writes one line <= 200 chars, does not count as a try.
+    const rWait = stuck.applyWakeAnswer(proj, wnJudge, {
+      fix: { do: "wait", after: 1, minutes: 45 },
+      reply: "The Angel is running the full phone suite, right to wait.\nSecond line ignored.",
+    })
+    need(rWait.ok, `wait should succeed: ${JSON.stringify(rWait)}`)
+    const afterWait = store.get("quest", qJudgeSlow.id)!
+    const waitMsg = store.get("message", stuck.fixChatId(qJudgeSlow.id, 1))
+    need(!afterWait.help?.case && afterWait.help?.total === 0 && afterWait.help.reasons.length === 0,
+      `wait must not count as a try and must drop case: ${JSON.stringify(afterWait.help)}`)
+    need(waitMsg?.text === "The Angel is running the full phone suite, right to wait." && !waitMsg.asks,
+      `wait must save exactly the first line (<=200 chars): ${JSON.stringify(waitMsg)}`)
+
+    // After 2 restarts for the same step, onQuestCase sets mustAsk = true and only 'ask' is accepted.
+    const qLimit = store.save("quest", mkQuest("q-slow-limit", {
+      n: 45,
+      project: proj.id,
+      state: "judging",
+      judge: mkRun("thr-j-lim", T0),
+      help: { state: "looking", n: 2, reasons: [{ key: "slow:judge", tries: 2 }], total: 2 },
+    }))
+    const limHelp = stuck.onQuestCase(qLimit, {
+      what: "slow",
+      key: "judge:thr-j-lim",
+      step: "judge",
+      thread: "thr-j-lim",
+      server: "local",
+      since: T0,
+      line: "usual here: 8 minutes, from 5 runs",
+      fromHistory: true,
+    })
+    need(limHelp.mustAsk === true && limHelp.n === 3, `Expected mustAsk:true and n:3 after 2 restarts, got ${JSON.stringify(limHelp)}`)
+    store.save("quest", { ...qLimit, help: limHelp })
+    const wnLim = store.save("message", {
+      id: stuck.wakeNoteId(qLimit.id, 3),
+      project: proj.id,
+      from: "you",
+      text: "lim",
+      at: T0 + 1000,
+      note: "open",
+      wake: { quest: qLimit.id, n: 3 },
+    })
+    need(!stuck.applyWakeAnswer(proj, wnLim, { fix: { do: "wait" }, reply: "wait" }).ok, "mustAsk must reject non-ask actions")
+    need(stuck.applyWakeAnswer(proj, wnLim, { fix: { do: "ask", text: "Keep waiting for the Angel? Yes or no." }, reply: "Keep waiting?" }).ok, "mustAsk must accept ask")
+  }
+
   console.log("All slowness, silent-end, and signs-of-life checks passed.")
 process.exit(0)

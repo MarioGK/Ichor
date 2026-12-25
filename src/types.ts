@@ -337,6 +337,30 @@ export type QuestHelpTried = {
   at: number
 }
 
+export type QuestHelpCaseStep = "plan" | "build" | "repair" | "check" | "judge" | "prepare" | "leader" | "task"
+
+export type QuestHelpCase = {
+  what: "slow" | "twice"
+  key: string
+  step: QuestHelpCaseStep
+  n?: number
+  thread?: string
+  server?: string
+  since: number
+  /** limitWords() for a slow step, or summary line for ended-twice. */
+  line: string
+  fromHistory?: boolean
+}
+
+export type QuestHelpPending = {
+  n: number
+  do: "repair" | "model" | "owner"
+  text: string
+  tier?: Tier
+  model?: string
+  reply?: string
+}
+
 export type QuestHelp = {
   state: "looking" | "waiting" | "asked"
   /** Counts wakes for this quest, never reused. */
@@ -358,6 +382,16 @@ export type QuestHelp = {
   question?: string
   /** Short log of what the God already tried for this quest. */
   tried?: QuestHelpTried[]
+  /** Active non-stuck case (slow step or agent ended twice). On non-stuck quests ONLY `case` means help is active. */
+  case?: QuestHelpCase
+  /** Stored async decision for a case, carried out by the tick so a restart neither loses nor repeats it. */
+  pending?: QuestHelpPending
+}
+
+export type QuestGodNote = {
+  step: "plan" | "judge" | "check"
+  n?: number
+  text: string
 }
 
 export type LostTask = {
@@ -410,6 +444,10 @@ export type Quest = {
   lostTasks?: LostTask[]
   /** The God's automatic repair state while this quest is stuck (and counts kept across tries). */
   help?: QuestHelp
+  /** Case keys already looked into by the God (newest 50), so restarts never wake twice for the same case. */
+  looked?: string[]
+  /** Short optional guidance from the God for the next Leader, Angel or check start; cleared once that step has a result. */
+  godNote?: QuestGodNote
   /** The God's words for the next Leader when replanning smaller. */
   advice?: string
   /** Id of the stuck quest that this urgent Ichor quest was made for. */

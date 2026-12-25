@@ -21,7 +21,7 @@ import { hide } from "./secret.ts"
 import { agentsFit, allowed, forgetWaiting, place, run, type Ran } from "./servers.ts"
 import { line as statusLine, inferStuckCause, lookOnly, openWait, say, WAIT_PLACE, type SayOpts } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
-import { clearQuestHelp, formatOwnerAnswer, onQuestStuck, OVERRIDE_LINE, recordLostTasks, stuckHelp, stuckTick } from "./stuck.ts"
+import { clearedCaseHelp, clearQuestHelp, formatOwnerAnswer, isCaseStillActive, onQuestStuck, OVERRIDE_LINE, recordLostTasks, slowWatchTick, stuckHelp, stuckTick } from "./stuck.ts"
 import * as t3 from "./t3.ts"
 import type { FailCause, Finding, Happened, MergeFrom, Project, Proof, Prove, Quest, QuestHelp, QuestState, Run, Server, StepKind, StuckCause, Task, Tier } from "./types.ts"
 import { validateSigilChoice } from "./web/game/sigil/catalogue.ts"
@@ -364,9 +364,10 @@ function stuck(q: Quest, why: string, cause: StuckCause, change: Partial<Kept> =
   if (q.state === "stuck") return
   const now = fresh(q)
   if (!now || now.state !== q.state) return
+  if (now.help?.case) clearQuestHelp(now.id)
   const trimmedWhy = why.slice(0, 2_000)
   const help = stuckHelp.on ? onQuestStuck({ ...now, ...change, state: "stuck", why: trimmedWhy }, cause) : undefined
-  const next = move(q, { ...change, ...(help && { help }), state: "stuck", why: trimmedWhy }, ...before, { what: "stuck", cause, why })
+  const next = move(q, { ...change, ...(help && { help }), godNote: undefined, state: "stuck", why: trimmedWhy }, ...before, { what: "stuck", cause, why })
   if (next && next.help?.state !== "looking" && next.help?.state !== "waiting") {
     about(next, "stuck", short(next), why, times(next, "stuck"))
   }
@@ -650,10 +651,12 @@ export function archiveProject(project: Project) {
   for (const q of all("quest") as Kept[]) {
     if (q.project !== p.id) continue
     goingState.delete(q.id)
+    clearQuestHelp(q.id)
     let leader = q.leader, judge = q.judge
     if (leader && !leader.ended) { toStop.push(leader); leader = undefined }
     if (judge && !judge.ended) { toStop.push(judge); judge = undefined }
-    if (leader !== q.leader || judge !== q.judge) save("quest", { ...q, leader, judge } as Kept)
+    const nextHelp = q.state !== "stuck" && q.help?.case ? clearedCaseHelp(q.help) : q.help
+    if (leader !== q.leader || judge !== q.judge || nextHelp !== q.help) save("quest", { ...q, leader, judge, help: nextHelp } as Kept)
     for (const t of tasksOf(q) as KeptTask[]) {
       taskWaits.delete(t.id)
       if (t.state === "running") {
@@ -702,18 +705,32 @@ export function add(quest: Quest, text: string, media?: string[]): Quest {
   if (!text) return q
   if (q.state === "delivered" || q.state === "stopped" || q.state === "pushing" || q.state === "going")
     return post(p, { title: q.title, goal: `A follow-up to quest ${q.n} "${q.title}", which ${q.state === "pushing" ? "is on its way to the main branch" : q.state === "going" ? "is going live" : `is ${q.state}`}: ${text}`, words: [text], media, room: q.room, by: q.by })
-  if (q.help?.question) text = formatOwnerAnswer(q.help.question, text)
+  const askedCase = q.state !== "stuck" && q.help?.case && q.help.state === "asked" && isCaseStillActive(q, q.help.case)
+    ? q.help.case
+    : undefined
+  if ((q.state === "stuck" || askedCase) && q.help?.question) text = formatOwnerAnswer(q.help.question, text)
   clearQuestHelp(q.id)
   const words = q.words?.includes(text) ? q.words : [...(q.words ?? []), text].slice(-30)
   const allMedia = media?.length ? [...new Set([...(q.media ?? []), ...media])] : q.media
   const last = q.events?.at(-1)
   const events = last?.what === "added" && last.why === clean(text, 300) ? q.events : happened(q, { what: "added", why: text })
-  const base: Kept = { ...q, words, media: allMedia, events, help: undefined }
+  const nextHelp: QuestHelp | undefined = askedCase
+    ? askedCase.step === "prepare"
+      ? clearedCaseHelp(q.help)
+      : {
+          ...q.help!,
+          state: "looking",
+          question: undefined,
+          mustAsk: undefined,
+          pending: { n: q.help!.n, do: "owner", text },
+        }
+    : undefined
+  const base: Kept = { ...q, words, media: allMedia, events, help: nextHelp }
   const at = q.state === "paused" ? q.before ?? "working" : q.state
   const to = (state: QuestState) => q.state === "paused" ? { before: state } : { state }
   if (at === "planning") {
     const next = save("quest", base) as Kept
-    if (next.leader && !next.leader.ended) intoThread(next, next.leader, text, keepLeader(next))
+    if (next.leader && !next.leader.ended && (!askedCase || askedCase.thread !== next.leader.thread)) intoThread(next, next.leader, text, keepLeader(next))
     return next
   }
   if (at === "asking") {
@@ -730,18 +747,22 @@ export function add(quest: Quest, text: string, media?: string[]): Quest {
     const leftTexts = leftProblems(q)
     if (leftTexts.length) addRepairTask(base, leftTexts, { files: q.left?.files })
     if (tasks.length && tasks.every(t => t.state === "done")) addTask(base, added(text, tasks))
-    return writeQuest(base, { state: "posted", leader: tasks.length || leftTexts.length ? q.leader : undefined, absentAsked: undefined, judge: undefined, short: undefined, round: 1, merges: 0, found: [], left: undefined, tries: 0, replanned: undefined, lostTasks: undefined, advice: undefined, help: undefined, pushed: undefined, commit: undefined, provedCommit: undefined, why: undefined })
+    return writeQuest(base, { state: "posted", leader: tasks.length || leftTexts.length ? q.leader : undefined, absentAsked: undefined, judge: undefined, short: undefined, round: 1, merges: 0, found: [], left: undefined, tries: 0, replanned: undefined, lostTasks: undefined, advice: undefined, help: undefined, godNote: undefined, pushed: undefined, commit: undefined, provedCommit: undefined, why: undefined })
   }
   if (at !== "posted") {
     const tasks = tasksOf(q), running = tasks.filter(t => t.state === "running" && t.run && !t.run.ended)
     // Tasks that wait get the words in their prompt. With nothing left to do, it becomes a task of its own.
     if (!running.length && !tasks.some(t => t.state === "waiting")) {
+      if (askedCase && askedCase.step === "judge") return save("quest", base)
       addTask(q, added(text, tasks))
       if (q.judge && !q.judge.ended) void halt(q.judge)
       return writeQuest(base, { ...to("working"), judge: undefined, short: undefined, why: undefined })
     }
     const next = save("quest", base) as Kept
-    for (const t of running) intoThread(next, t.run!, text, keepTask(t.id))
+    for (const t of running) {
+      if (askedCase && askedCase.thread && t.run!.thread === askedCase.thread) continue
+      intoThread(next, t.run!, text, keepTask(t.id))
+    }
     return next
   }
   return save("quest", base)
@@ -773,7 +794,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
   goingState.delete(q.id)
   for (const k of [...fails.keys()]) if (k.includes(q.id)) fails.delete(k)
 
-  const helpUpdate = opts.clearHelp ? { help: undefined, advice: undefined } : opts.help ? { help: opts.help } : {}
+  const helpUpdate = opts.clearHelp ? { help: undefined, advice: undefined, godNote: undefined } : opts.help ? { help: opts.help } : {}
   const set = (change: Partial<Kept>, ...events: Event[]) => writeQuest(q, change, ...events)
 
   if (q.pushed && q.commit) {
@@ -949,8 +970,11 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     dropWaits()
     goingState.delete(q.id)
     const why = q.state === "going" ? `It is on ${p.branch}; stopped waiting for it to go live.` : undefined
-    set({ state: "stopped", before: undefined, behind: undefined, behindStuck: undefined, resetBranch: undefined, help: undefined, advice: undefined, ended: Date.now(), why, closed: false, cleaned: false, cleanup: undefined }, { what: "stopped", ...(why && { why }) })
-  } else if (what === "pause" && ["posted", "planning", "asking", "working", "judging", "push?"].includes(q.state)) set({ state: "paused", before: q.state }, { what: "paused" })
+    set({ state: "stopped", before: undefined, behind: undefined, behindStuck: undefined, resetBranch: undefined, help: undefined, advice: undefined, godNote: undefined, ended: Date.now(), why, closed: false, cleaned: false, cleanup: undefined }, { what: "stopped", ...(why && { why }) })
+  } else if (what === "pause" && ["posted", "planning", "asking", "working", "judging", "push?"].includes(q.state)) {
+    if (q.help?.case) clearQuestHelp(q.id)
+    set({ state: "paused", before: q.state, ...(q.help?.case && { help: clearedCaseHelp(q.help) }) }, { what: "paused" })
+  }
   else if (what === "resume" && q.state === "paused") {
     clearLimits(); dropWaits()
     const target = q.before ?? "working"
@@ -1492,10 +1516,11 @@ fi`
     const base = keepBranch ? `origin/${B}` : `origin/${p.branch}`
     const startAt = highestTask(q, existing) + 1
     const remembered = known(p, q, { leader: hero, godOnly: true })
+    const godNote = q.godNote?.step === "plan" ? q.godNote.text : undefined
     const r = await agent(p, "leader", q.id, { title: t3.titles.leader(q, hero), base, branch: `${B}-plan-${starts}`, media: q.media, instead: q.instead,
       message: files => keepBranch
-        ? prompts.replan(p, q, { brief: brief(hero, q), remembered, tavern: tavernFor(p, q), files, questBranch: B, done: doneTasks, failed: existing.filter(t => t.state === "stuck"), left: existing.filter(t => t.state !== "done" && t.state !== "stuck"), startAt })
-        : prompts.leader(p, q, { brief: brief(hero, q), remembered, tavern: tavernFor(p, q), files }) })
+        ? prompts.replan(p, q, { brief: brief(hero, q), remembered, godNote, tavern: tavernFor(p, q), files, questBranch: B, done: doneTasks, failed: existing.filter(t => t.state === "stuck"), left: existing.filter(t => t.state !== "done" && t.state !== "stuck"), startAt })
+        : prompts.leader(p, q, { brief: brief(hero, q), remembered, godNote, tavern: tavernFor(p, q), files }) })
     if ("wait" in r) return wait(q, r)
     const now = fresh(q) ?? q
     if (get("project", p.id)?.archived || !move(q, { leader: r, starts, absentAsked: undefined, threads: withThread(now, r.thread), why: undefined }, ...closeWait(now), { what: "leader", who: hero.id, server: r.server, model: r.model })) return halt(r)
@@ -1612,7 +1637,7 @@ fi`
   // Scouts change nothing, so their files hold up nobody.
   const files = lookOnly(all_) ? [] : [...new Set([...(keepBranch ? latest.files ?? [] : []), ...tasks.flatMap(t => t.role === "scout" ? [] : t.files)])]
   const nextState: QuestState = ask ? "asking" : "working"
-  const next = move(latest, { leader: over(r, l.link), absentAsked: undefined, plan, files, helped: texts(a.helped, 8, 60), advice: undefined, state: nextState, ...(nextState === "working" && latest.ready === undefined && { ready: Date.now() }), why: undefined, tries: 0 }, ...closeWait(latest), { what: "planned" })
+  const next = move(latest, { leader: over(r, l.link), absentAsked: undefined, plan, files, helped: texts(a.helped, 8, 60), advice: undefined, ...(latest.godNote?.step === "plan" && { godNote: undefined }), state: nextState, ...(nextState === "working" && latest.ready === undefined && { ready: Date.now() }), why: undefined, tries: 0 }, ...closeWait(latest), { what: "planned" })
   if (!next) return
   if (next.hero) setField(next.hero, a.field)
   overlap(next)
@@ -1978,9 +2003,10 @@ fi`, { COMMIT: commit, B })
   const proofsText = await formatProofs(task.proofs, 600)
   const beforeAgent = get("task", t.id) as KeptTask | undefined, qBefore = fresh(q)
   if (get("project", p.id)?.archived || !beforeAgent || beforeAgent.state !== "running" || beforeAgent.commit !== commit || beforeAgent.checked || (beforeAgent.check && !beforeAgent.check.ended) || qBefore?.state !== "working") return
+  const godNote = qBefore.godNote?.step === "check" && qBefore.godNote.n === task.n ? qBefore.godNote.text : undefined
   const cr = await agent(p, "helper", q.id, {
     title: t3.titles.check(q, task), base, branch: checkBranch, instead: q.instead, n: task.n,
-    message: () => prompts.check(p, q, task, { questBranch: B, proofs: proofsText || undefined }),
+    message: () => prompts.check(p, q, task, { questBranch: B, proofs: proofsText || undefined, godNote }),
   })
   const now = get("task", t.id) as KeptTask | undefined, nq = fresh(q)
   if ("wait" in cr) return nq?.state === "working" ? wait(nq, cr, t.id) : undefined
@@ -2242,11 +2268,16 @@ async function taskStep(questId: string, id: string) {
       record(q, { what: "lost", who: "check", n: now.n, server: doneCheck.server, model: doneCheck.model, cause: "server", why: l.why })
       return
     }
+    const clearCheckNote = () => {
+      const nq = fresh(q)
+      if (nq?.godNote?.step === "check" && nq.godNote.n === now.n) save("quest", { ...nq, godNote: undefined })
+    }
     const a = l.state === "done" ? t3.answer<{ passed?: unknown; checks?: unknown; problems?: unknown; notes?: unknown }>(l.text) : undefined
     if (!a || typeof a.passed !== "boolean") {
       const checkTries = (now.checkTries ?? 0) + 1
       record(q, { what: "lost", who: "check", n: now.n, server: doneCheck.server, model: doneCheck.model, cause: "answer", why: l.why ?? (clean(l.text, 300) || "The helper gave no usable answer.") })
       if (checkTries < CHECK_TRIES) return void save("task", { ...now, check: undefined, checkTries } as KeptTask)
+      clearCheckNote()
       const checked = "Nobody else checked it (the helper gave no usable answer); the Angel still tries the whole."
       const updated = save("task", { ...now, check: doneCheck, checked, notes: undefined, checkTries } as KeptTask) as KeptTask
       return mergeAndFinish(p, q, updated, B)
@@ -2255,6 +2286,7 @@ async function taskStep(questId: string, id: string) {
     const hasFailedCheck = list(a.checks, FINDINGS_MAX).some(c => c?.passed === false)
     const notes = texts(a.notes, 10, 300)
     if (!combined.length && !hasFailedCheck && (a.passed || notes.length > 0)) {
+      clearCheckNote()
       const ran = list(a.checks, 10).map(c => clean(c?.what, 120)).filter(Boolean)
       const baseChecked = ran.length
         ? clean(`Checked by another (${cr.model}): ${ran.slice(0, 3).join(", ")}.`, 240)
@@ -2264,6 +2296,7 @@ async function taskStep(questId: string, id: string) {
       return mergeAndFinish(p, q, updated, B)
     }
     // Check failed: a counted failed try.
+    clearCheckNote()
     const why = clean(combined.join("; ") || "The check did not pass.", FINDING_MAX)
     const tried = [...(now.tried ?? []), clean(why, 10_000)]
     record(q, { what: "again", n: now.n, server: doneCheck.server, model: doneCheck.model, cause: "fault", why })
@@ -2532,9 +2565,10 @@ async function shortCheck(p: Project, q: Kept) {
     const beforeAgent = fresh(q)
     if (get("project", p.id)?.archived || !beforeAgent || beforeAgent.state !== "judging" || !beforeAgent.short || beforeAgent.judge) return
     const starts = (beforeAgent.starts ?? 0) + 1
+    const godNote = beforeAgent.godNote?.step === "judge" ? beforeAgent.godNote.text : undefined
     const r = await agent(p, "helper", q.id, {
       title: t3.titles.shortCheck(beforeAgent), base: `origin/${B}`, branch: `${B}-check-${starts}`, instead: beforeAgent.instead,
-      message: () => prompts.shortCheck(p, beforeAgent, { commit: beforeAgent.short!.commit ?? beforeAgent.commit ?? "", files: beforeAgent.short!.files ?? { shared: [], quest: [], main: [] }, proofs: proofsText || undefined }),
+      message: () => prompts.shortCheck(p, beforeAgent, { commit: beforeAgent.short!.commit ?? beforeAgent.commit ?? "", files: beforeAgent.short!.files ?? { shared: [], quest: [], main: [] }, proofs: proofsText || undefined, godNote }),
     })
     if ("wait" in r) return wait(q, r)
     const now = fresh(q)
@@ -2571,6 +2605,7 @@ async function shortCheck(p: Project, q: Kept) {
     move(now, {
       state: "pushing", judge: now.short.by ?? done, commit,
       short: { judged: now.short.judged, by: now.short.by, checks: now.short.checks },
+      ...(now.godNote?.step === "judge" && { godNote: undefined }),
       tries: 0, why: undefined,
     }, { what: "passed", n: now.round, server: done.server, model: done.model }, { what: "pushing" })
     return
@@ -2685,8 +2720,9 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
     const beforeJudge = fresh(cur)
     if (get("project", p.id)?.archived || !beforeJudge || beforeJudge.state !== "judging" || beforeJudge.judge) return
     const starts = (beforeJudge.starts ?? 0) + 1
+    const godNote = beforeJudge.godNote?.step === "judge" ? beforeJudge.godNote.text : undefined
     const r = await agent(p, "judge", q.id, { title: t3.titles.judge(beforeJudge), base: `origin/${B}`, branch: `${B}-judge-${starts}`, media: beforeJudge.media, model: beforeJudge.plan?.judge, instead: beforeJudge.instead,
-      message: files => prompts.judge(p, beforeJudge, { tasks: tasksOf(beforeJudge), known: known(p, beforeJudge, { noLeaderNotes: true }), knows: knows(beforeJudge), files, proofs: proofsText || undefined }) })
+      message: files => prompts.judge(p, beforeJudge, { tasks: tasksOf(beforeJudge), known: known(p, beforeJudge, { noLeaderNotes: true }), knows: knows(beforeJudge), files, proofs: proofsText || undefined, godNote }) })
     if ("wait" in r) return wait(beforeJudge, r)
     // Words that were added meanwhile made a new task, so this judge is one too early.
     const now = fresh(beforeJudge)
@@ -2753,7 +2789,7 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
   const look = oneLine(clean(a.look, 600)) || undefined
   const learned = { memory: texts(a.learned?.memory, 8, 300), skills: list(a.learned?.skills, 4).map(s => ({ name: clean(s?.name, 60), text: clean(s?.text, 1_500) })).filter(s => s.name && s.text) }
   const ev: Event[] = [{ what: "passed", n: after.round, server: judge.server, model: judge.model }, ...(p.push === "alone" ? [{ what: "pushing" as const }] : [])]
-  const next = move(after, { judge, built, look, evidence, ...(asked && { asked }), ...(shots && { shots }), ...(applied.findings.length && { findings: applied.findings }), left: undefined, learned, tries: 0, state: p.push === "alone" ? "pushing" : "push?", why: undefined }, ...ev)
+  const next = move(after, { judge, built, look, evidence, ...(asked && { asked }), ...(shots && { shots }), ...(applied.findings.length && { findings: applied.findings }), left: undefined, learned, ...(after.godNote?.step === "judge" && { godNote: undefined }), tries: 0, state: p.push === "alone" ? "pushing" : "push?", why: undefined }, ...ev)
   if (next?.state === "push?") {
     const pushLine = next.built ? fitSentences(next.built, LINE_MAX) : ""
     about(next, "push", `${short(next)}${pushLine ? `\n${pushLine}` : ""}`, next.commit ?? "", times(next, "passed"))
@@ -3118,6 +3154,7 @@ function repair(
     short: undefined,
     provedCommit: undefined,
     ...(merge && { moved: undefined }),
+    ...(now.godNote?.step === "judge" && { godNote: undefined }),
     tries: 0,
     why: undefined,
   }, back)) {
@@ -3362,6 +3399,19 @@ export function tick() {
     } else if (["posted", "planning", "working", "judging", "pushing", "going", "paused"].includes(q.state))
       once(`quest ${q.id}`, () => step(q), (why, n) => { if (n < 6) wait(fresh(q), why); else stuck(fresh(q) ?? q, why, "error") })
   }
+  slowWatchTick(
+    (key, fn) => once(key, fn, () => {}),
+    (cur, hCase, text) => {
+      if (hCase.step === "plan" && cur.state === "planning" && cur.leader && !cur.leader.ended && (!hCase.thread || cur.leader.thread === hCase.thread)) {
+        intoThread(cur, cur.leader, text, keepLeader(cur))
+      } else if ((hCase.step === "build" || hCase.step === "repair") && cur.state === "working" && hCase.n !== undefined) {
+        const t = tasksOf(cur).find(x => x.n === hCase.n) as KeptTask | undefined
+        if (t && t.state === "running" && t.run && !t.run.ended && (!hCase.thread || t.run.thread === hCase.thread)) {
+          intoThread(cur, t.run, text, keepTask(t.id))
+        }
+      }
+    },
+  )
 }
 
 export async function engine(): Promise<never> {

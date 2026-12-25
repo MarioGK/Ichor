@@ -5,6 +5,7 @@
  */
 import { inferCause } from "./history.ts"
 import { run, type Ran } from "./servers.ts"
+import { OWNER_ENDED_TWICE, OWNER_SLOW_FIXED, OWNER_SLOW_USUAL, ownerSlowLine } from "./slow-words.ts"
 import { openWait } from "./status.ts"
 import { get } from "./store.ts"
 import { look, type Look } from "./t3.ts"
@@ -86,14 +87,7 @@ export type Life = {
 
 export type QuietState = "alive" | "quiet" | "unknown"
 
-export const OWNER_SLOW_USUAL = "This takes longer than usual, and the God is looking into it."
-export const OWNER_SLOW_FIXED = "This takes long, and the God is looking into it."
-export const OWNER_ENDED_TWICE = "An agent stopped twice without a result, and the God is looking into it."
-
-/** Plain owner sentence for a slow step; never contains a number. */
-export function ownerSlowLine(fromHistory: boolean): string {
-  return fromHistory ? OWNER_SLOW_USUAL : OWNER_SLOW_FIXED
-}
+export { OWNER_ENDED_TWICE, OWNER_SLOW_FIXED, OWNER_SLOW_USUAL, ownerSlowLine }
 
 const OPEN_STATES: ReadonlySet<QuestState> = new Set(["posted", "planning", "working", "judging", "pushing"])
 const VERDICT_STATES: ReadonlySet<QuestState> = new Set(["delivered", "push?", "pushing", "going"])

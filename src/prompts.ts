@@ -259,21 +259,21 @@ export const shorter = (lines: string[], proof: string[] = []) => {
   return `${parts.join("\n\n")}\n\n${fix} and send the whole plan again in the same JSON block as before.`
 }
 
-export const leader = (p: Project, q: Quest, x: { brief: string; tavern: string; files: string; remembered?: string }) =>
+export const leader = (p: Project, q: Quest, x: { brief: string; tavern: string; files: string; remembered?: string; godNote?: string }) =>
   `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). Read repo and plan only; never edit or push.
 
 ${x.brief}
 
 Quest: ${q.title}
 ${q.goal}
-${part("Words:", bullets(q.words))}${part("God remembers (verify; today wins):", x.remembered)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
+${part("Words:", bullets(q.words))}${part("The God says:", x.godNote)}${part("God remembers (verify; today wins):", x.remembered)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
 Fewest tasks that make sense (1 if small), parallel when files differ; each brief self-contained.
 ${PLAN_RULES}
 
 ${json(PLAN_JSON)}`
 
 export const replan = (p: Project, q: Quest, x: {
-  brief: string; tavern: string; files: string; remembered?: string; questBranch: string
+  brief: string; tavern: string; files: string; remembered?: string; godNote?: string; questBranch: string
   done: Task[]; failed: Task[]; left: Task[]; startAt: number
 }) => {
   const doneText = x.done.map(t => `${t.n}. ${t.title}${t.summary ? `: ${oneLine(t.summary, 2_000)}` : ""}`).join("\n")
@@ -286,7 +286,7 @@ export const replan = (p: Project, q: Quest, x: {
   }).join("\n") || q.replanned
   const leftText = x.left.map(t => `${t.n}. ${t.title}: ${t.brief}${t.done_means ? ` (Done means: ${t.done_means})` : ""}`).join("\n")
   return `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). Plan ONLY what is left on origin/${x.questBranch} (finished work is there), by another way. Read repo first; never edit or push.
-${part("Advice from the God (follow this first):", q.advice)}
+${part("Advice from the God (follow this first):", q.advice)}${part("The God says:", x.godNote)}
 ${x.brief}
 
 Quest: ${q.title}
@@ -377,12 +377,12 @@ ${json(shape)}`
 /** A task that brings a quest together with what went live meanwhile. */
 const joins = (t: Task) => t.role === "repair" && /no longer merges with origin\//.test(t.brief)
 
-export const check = (p: Project, q: Quest, t: Task, x: { questBranch: string; proofs?: string }) => `Check task ${t.n} of quest ${q.n} in "${p.name}". Edit, commit and push nothing.
+export const check = (p: Project, q: Quest, t: Task, x: { questBranch: string; proofs?: string; godNote?: string }) => `Check task ${t.n} of quest ${q.n} in "${p.name}". Edit, commit and push nothing.
 
 Task ${t.n}: ${t.title}
 ${t.brief}
 Done means: ${t.done_means}
-${t.role === "repair" ? part("Files:", bullets(t.files?.slice(0, 40))) : ""}${part("Proof Ichor ran (do not run again):", x.proofs)}
+${t.role === "repair" ? part("Files:", bullets(t.files?.slice(0, 40))) : ""}${part("The God says:", x.godNote)}${part("Proof Ichor ran (do not run again):", x.proofs)}
 Check only this task; another task is no fault. Read \`git diff origin/${x.questBranch}...HEAD\` against brief and Done means.
 ${joins(t) ? `This task joins the quest with what went live meanwhile. That may have rewritten the same place, so what this quest does can rightly live in another file or form now. Gone lines are no fault. For each thing you miss, first search the whole repository for what it did (git grep its names, states and words). Fault only what no longer happens, and say what you searched. Commits on origin/${p.branch} newer than this work are no fault: Ichor joins them itself.
 ` : ""}Do not re-run Ichor's proofs or run the Angel's long trial. Pictures are on the builder's server: never fail for missing ones.
@@ -392,8 +392,8 @@ Fail only with proof (diff line or command output); no taste.
 
 ${json(`{"passed":true,"problems":["fault with diff line or output"],"notes":["extra file that had to follow: reason"]}`)}`
 
-export const shortCheck = (p: Project, q: Quest, x: { commit: string; files: { shared: string[]; quest: string[]; main: string[] }; proofs?: string }) => `Short check of quest ${q.n} (${q.title}) in "${p.name}" after clean merge with origin/${p.branch} at ${x.commit}. The Angel passed it before merge. Edit, commit and push nothing.
-${part("Proof Ichor ran (do not run again):", x.proofs)}${part("Shared files (read first):", bullets(x.files.shared.slice(0, 40)))}${part("Quest files:", bullets(x.files.quest.slice(0, 40)))}${part(`${p.branch} files:`, bullets(x.files.main.slice(0, 40)))}
+export const shortCheck = (p: Project, q: Quest, x: { commit: string; files: { shared: string[]; quest: string[]; main: string[] }; proofs?: string; godNote?: string }) => `Short check of quest ${q.n} (${q.title}) in "${p.name}" after clean merge with origin/${p.branch} at ${x.commit}. The Angel passed it before merge. Edit, commit and push nothing.
+${part("The God says:", x.godNote)}${part("Proof Ichor ran (do not run again):", x.proofs)}${part("Shared files (read first):", bullets(x.files.shared.slice(0, 40)))}${part("Quest files:", bullets(x.files.quest.slice(0, 40)))}${part(`${p.branch} files:`, bullets(x.files.main.slice(0, 40)))}
 Read the files above (shared first) for breaks where both sides meet; do not re-run Ichor's proofs. Fail only with diff line or output.
 
 ${json(`{"passed":true,"problems":["fault with diff line or output"]}`)}`
@@ -421,7 +421,7 @@ export function wishesOf(q: Pick<Quest, "goal" | "words">): { n: number; text: s
   return out
 }
 
-export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string }) => {
+export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; godNote?: string }) => {
   const wishes = wishesOf(q).map(w => `${w.n}. ${w.text}`).join("\n")
   const earlier = q.findings?.length
     ? q.findings.map(f => `#${f.n} [${f.weight}, ${f.open ? "open" : "repaired"}]: ${f.text}`).join("\n")
@@ -429,7 +429,7 @@ export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; k
   return `You are the Angel, the independent last check. Try quest ${q.n} in "${p.name}" vs origin/${p.branch}. Edit, commit and push nothing.
 
 Quest: ${q.title}
-${part("Wishes (each counts):", wishes)}${part("Proof Ichor ran (do not run again; try the real thing as the owner uses it):", x.proofs)}${part("Earlier findings:", earlier)}${part("The plan took this for granted (words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks & Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}${t.notes?.length ? ` (Notes: ${t.notes.join("; ")})` : ""}`).join("\n"))}${part("Known (hint only; today wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}
+${part("Wishes (each counts):", wishes)}${part("The God says:", x.godNote)}${part("Proof Ichor ran (do not run again; try the real thing as the owner uses it):", x.proofs)}${part("Earlier findings:", earlier)}${part("The plan took this for granted (words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks & Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}${t.notes?.length ? ` (Notes: ${t.notes.join("; ")})` : ""}`).join("\n"))}${part("Known (hint only; today wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}
 Check every wish and every test to the end, even after finding a fault, and report all faults at once. Skip re-running Ichor's proofs; try the real thing.
 Pass only if no "must", all wishes met, checks pass, nothing broke, ready live.
 "asked": 1/wish; "proof": proving IDs ([]); replaced -> there:true + reason in saw. When "there": false, set "was" as in "findings" and "plain".

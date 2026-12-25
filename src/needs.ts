@@ -160,7 +160,9 @@ function noticeEntry(id: string): RuleEntry | undefined {
   return undefined
 }
 
-type QuestNeedKind = "plan" | "ready" | "stuck" | "model" | "owner"
+const CASE_STATES: ReadonlySet<QuestState> = new Set(["posted", "planning", "working", "judging", "pushing"])
+
+type QuestNeedKind = "plan" | "ready" | "stuck" | "model" | "owner" | "question"
 
 function questNeedKind(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "help">>): QuestNeedKind | undefined {
   if (q.state === "paused" || q.state === "delivered" || q.state === "stopped") return undefined
@@ -174,6 +176,9 @@ function questNeedKind(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "
   }
   if (q.wants) {
     return q.wants.models.some(m => m.until === undefined) ? "model" : undefined
+  }
+  if (CASE_STATES.has(q.state) && q.help?.case && q.help.state === "asked") {
+    return "question"
   }
   const w = openWait({ events: q.events })
   if (w.open && w.cause && RULE.waitCause[w.cause].yes) return "owner"
@@ -195,7 +200,11 @@ function personAt(q: Quest): number {
   return best >= 0 ? best : q.at
 }
 
-function questNeedAt(q: Quest, kind: QuestNeedKind): number {
+function questNeedAt(q: Quest, kind: QuestNeedKind, messageById?: Map<string, Message>): number {
+  if (kind === "question") {
+    const msg = q.help ? messageById?.get(`fix-${q.id}-${q.help.n}`) : undefined
+    return msg?.at ?? q.help?.case?.since ?? q.at
+  }
   const events = q.events ?? []
   const want = kind === "plan" ? "planned" : kind === "ready" ? "passed" : kind === "stuck" ? "stuck" : "waits"
   for (let i = events.length - 1; i >= 0; i--) {
@@ -251,6 +260,10 @@ function questTitle(ws: string, q: Quest, kind: QuestNeedKind, live: boolean): s
   if (kind === "ready") return live ? framedTitle(`${ws}: put '`, qt, "' live?") : framedTitle(`${ws}: add '`, qt, "' to the project?")
   if (kind === "stuck") return framedTitle(`${ws}: '`, qt, "' is stuck. Try again?")
   if (kind === "model") return framedTitle(`${ws}: which model goes on with '`, qt, "'?")
+  if (kind === "question") {
+    const qText = oneLine(q.help?.question ?? "")
+    return qText ? clipWord(`${ws}: ${qText}`, TITLE_MAX) : framedTitle(`${ws}: question on '`, qt, "'")
+  }
   return ownerWaitTitle(ws, q)
 }
 
@@ -369,7 +382,9 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
         ? `${q.wants.tier}/${q.wants.model}`
         : kind === "owner"
           ? ownerWaitKind(q)
-          : ""
+          : kind === "question"
+            ? String(q.help?.n ?? 0)
+            : ""
       const key = `${q.id}:${kind}:${detail}:${personAt(q)}`
       const title = questTitle(ws, q, kind, !!p?.live)
       const bodyRaw = kind === "plan"
@@ -378,7 +393,9 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
           ? (oneLine(q.built ?? "") || st.now)
           : kind === "owner"
             ? `${st.now} ${st.you}`
-            : st.now
+            : kind === "question"
+              ? (oneLine(q.help?.question ?? "") || st.now)
+              : st.now
       const body = clipWord(bodyRaw, BODY_MAX)
       const url = q.room ? `/#r/${q.room}/quest/${q.id}` : `/#w/${q.project}/quest/${q.id}`
       const answers: NeedAnswer[] = kind === "stuck"
@@ -392,7 +409,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       out.push({
         key,
         kind,
-        at: questNeedAt(q, kind),
+        at: questNeedAt(q, kind, messageById),
         project: q.project,
         ...(q.room && { room: q.room }),
         quest: q.id,

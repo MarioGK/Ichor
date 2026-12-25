@@ -4,8 +4,9 @@
  */
 import { inferCause, partialNote, past, stateWord, type Cause, type Who } from "./history.ts"
 import { needsYou } from "./needs.ts"
+import { caseLookingLine } from "./slow-words.ts"
 export { needsYou, partialNote, stateWord }
-import type { Happened, MergeFrom, Message, Quest, QuestState, Role, StuckCause, Task, WaitCause } from "./types.ts"
+import type { Happened, MergeFrom, Message, Quest, QuestHelpCase, QuestState, Role, StuckCause, Task, WaitCause } from "./types.ts"
 
 export type StatusGroup = "you" | "run" | "wait" | "done"
 
@@ -800,6 +801,12 @@ function ownerWaitNow(q: Quest): string {
   return "Waiting for you before going live."
 }
 
+const CASE_STATES: ReadonlySet<QuestState> = new Set(["posted", "planning", "working", "judging", "pushing"])
+
+function activeCase(q: Pick<Quest, "state" | "help">): QuestHelpCase | undefined {
+  return CASE_STATES.has(q.state) && q.help?.case ? q.help.case : undefined
+}
+
 /** One place that turns stored quest state into what happens now, what comes next, and what you have to do. */
 export function say(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): Status {
   if (opts.archived) {
@@ -862,12 +869,37 @@ export function say(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): Status {
     }
   }
 
-  const qTasks = tasks.filter(t => t.quest === q.id)
-  if (q.report || (lookOnly(qTasks) && !(!q.anyway && q.behind?.length))) {
-    if (q.state === "delivered") return { ...ownerHandlers.delivered(q, qTasks, opts), now: ANSWER }
-    if (q.state === "working") return { ...ownerHandlers.working(q, qTasks, opts), now: "Looking for the answer.", next: "Then the answer comes here." }
+  const hCase = activeCase(q)
+  if (hCase && q.help!.state === "asked") {
+    return {
+      now: clip(q.help!.question || caseLookingLine(hCase), MAX_SENTENCE),
+      next: "Work goes on while it waits for your answer.",
+      you: "Answer in chat.",
+      needs: true,
+      group: "you",
+    }
   }
-  return ownerHandlers[q.state](q, qTasks, opts)
+
+  const qTasks = tasks.filter(t => t.quest === q.id)
+  let out: Status
+  if (q.report || (lookOnly(qTasks) && !(!q.anyway && q.behind?.length))) {
+    if (q.state === "delivered") out = { ...ownerHandlers.delivered(q, qTasks, opts), now: ANSWER }
+    else if (q.state === "working") out = { ...ownerHandlers.working(q, qTasks, opts), now: "Looking for the answer.", next: "Then the answer comes here." }
+    else out = ownerHandlers[q.state](q, qTasks, opts)
+  } else {
+    out = ownerHandlers[q.state](q, qTasks, opts)
+  }
+  if (hCase && q.help!.state === "looking") {
+    return {
+      ...out,
+      now: caseLookingLine(hCase),
+      you: "You have nothing to do.",
+      needs: false,
+      group: "run",
+      act: undefined,
+    }
+  }
+  return out
 }
 
 /** One short line for the command line, chat and notifications. */
@@ -932,6 +964,7 @@ function waitingSince(q: Quest): number {
   if (q.state === "asking") return lastOf("planned") ?? q.at
   if (q.state === "push?") return lastOf("passed") ?? q.at
   if (q.state === "stuck") return lastOf("stuck") ?? q.at
+  if (activeCase(q) && q.help!.state === "asked") return q.help!.case!.since
   return q.at
 }
 
@@ -986,7 +1019,9 @@ export function spaceLine(input: SpaceLineInput): SpaceLine | undefined {
             ? (hasLive(first.project) ? "Waits for your OK to put it live: " : "Waits for your OK to add it to the project: ")
             : first.state === "stuck"
               ? "Stuck, needs you: "
-              : "Waits for you: "
+              : activeCase(first) && first.help!.state === "asked"
+                ? "Needs your answer: "
+                : "Waits for you: "
       return { text: withSpaceTitle(prefix, first, suffix), ask: true }
     }
   }
@@ -1052,6 +1087,10 @@ export function badge(
   if (!opts?.guest && q.state === "judging" && q.short) return "Short check"
   if (!opts?.guest && q.state === "stuck" && q.help?.state === "looking") return "Looking"
   if (!opts?.guest && q.state === "stuck" && q.help?.state === "waiting") return "Waiting"
+  if (!opts?.guest && activeCase(q)) {
+    if (q.help!.state === "looking") return "Looking"
+    if (q.help!.state === "asked") return "Needs you"
+  }
   return stateBadges[q.state]
 }
 
