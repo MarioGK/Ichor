@@ -1,4 +1,4 @@
-/* Quest effects overlay, one-time sound offer, and Settings controls (dark and light themes). */
+/* Quest effects overlay, one-time sound offer, and Settings controls . */
 
 #effect {
   position: fixed;
@@ -36,13 +36,6 @@
   text-overflow: ellipsis;
 }
 
-#effect[data-theme="light"] .effect-words {
-  background: rgba(255, 255, 255, 0.96);
-  color: #15171d;
-  border-color: rgba(212, 19, 40, 0.45);
-  box-shadow: 0 6px 22px rgba(21, 23, 29, 0.14), 0 0 18px -6px rgba(212, 19, 40, 0.25);
-}
-
 #effect[data-name="asks"] .effect-words,
 #effect[data-name="stuck"] .effect-words,
 #effect[data-name="level"] .effect-words,
@@ -51,20 +44,8 @@
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55), 0 0 22px -6px rgba(242, 182, 50, 0.55);
 }
 
-#effect[data-theme="light"][data-name="asks"] .effect-words,
-#effect[data-theme="light"][data-name="stuck"] .effect-words,
-#effect[data-theme="light"][data-name="level"] .effect-words,
-#effect[data-theme="light"][data-name="streak"] .effect-words {
-  border-color: rgba(184, 116, 0, 0.5);
-  box-shadow: 0 6px 22px rgba(21, 23, 29, 0.14), 0 0 18px -6px rgba(184, 116, 0, 0.28);
-}
-
 #effect[data-name="healed"] .effect-words {
   border-color: rgba(94, 203, 152, 0.65);
-}
-
-#effect[data-theme="light"][data-name="healed"] .effect-words {
-  border-color: rgba(10, 104, 64, 0.5);
 }
 
 #effect .effect-words[data-sr-only] {
@@ -107,12 +88,6 @@
   color: var(--text);
 }
 
-@media (prefers-color-scheme: light) {
-  .effect-offer {
-    box-shadow: 0 12px 30px rgba(21, 23, 29, 0.16);
-  }
-}
-
 @media (max-width: 759px) {
   .effect-offer {
     top: auto;
@@ -143,7 +118,6 @@
   padding: 5px 12px;
   font-size: 13px;
 }
-
 
 /* --- Settings: Effects & sound controls --- */
 

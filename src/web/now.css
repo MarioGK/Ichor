@@ -256,14 +256,6 @@
 .main-act[data-needs] .main-btn:hover:not(:disabled) {
   border-color: var(--text);
 }
-@media (prefers-color-scheme: light) {
-  .main-act[data-needs] .main-btn {
-    background: var(--ask);
-    border-color: var(--ask);
-    color: #fff;
-    box-shadow: none;
-  }
-}
 
 .other-models {
   width: 100%;

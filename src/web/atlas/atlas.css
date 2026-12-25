@@ -22,34 +22,6 @@
   overflow: hidden;
 }
 
-@media (prefers-color-scheme: light) {
-  .atlas {
-    --atlas-silver-mid: #636c80;
-    --atlas-silver: #3f4759;
-    --atlas-silver-bright: #141822;
-    --atlas-gold-soft: color-mix(in srgb, var(--ask) 12%, var(--plate));
-    --atlas-gold-border: color-mix(in srgb, var(--ask) 66%, var(--seam));
-    --atlas-gold-ink: #ffffff;
-    --atlas-ring-line: rgba(20, 24, 34, 0.14);
-    --atlas-vein-planned: #8c96aa;
-    --atlas-vein-mid: #b30d20;
-    --atlas-cit-plinth: #e7ebf2;
-  }
-}
-
-:root[data-theme="light"] .atlas {
-  --atlas-silver-mid: #636c80;
-  --atlas-silver: #3f4759;
-  --atlas-silver-bright: #141822;
-  --atlas-gold-soft: color-mix(in srgb, var(--ask) 12%, var(--plate));
-  --atlas-gold-border: color-mix(in srgb, var(--ask) 66%, var(--seam));
-  --atlas-gold-ink: #ffffff;
-  --atlas-ring-line: rgba(20, 24, 34, 0.14);
-  --atlas-vein-planned: #8c96aa;
-  --atlas-vein-mid: #b30d20;
-  --atlas-cit-plinth: #e7ebf2;
-}
-
 .atlas-sr-only {
   position: absolute;
   width: 1px;
