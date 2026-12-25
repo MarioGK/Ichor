@@ -499,6 +499,7 @@ export function World({
                     key={g.id}
                     type="button"
                     className="wd-place"
+                    data-city={g.id}
                     data-cracked={hasStuck || undefined}
                     onClick={() => {
                       feel("open")

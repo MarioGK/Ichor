@@ -1,5 +1,7 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
 import { exec } from "./agent37.ts"
+import { keyNow } from "./rent-keys.ts"
+import { rentWait } from "./rent-money.ts"
 import { best as bestOf } from "./spread.ts"
 import { all, get, home, show } from "./store.ts"
 import type { Load, Project, Run, Server, WaitCause } from "./types.ts"
@@ -163,6 +165,9 @@ export const rentedCan = (model?: string) => !model || RENTED_CAN.has(model.slic
 /** A rented machine works only for the workspace it was made for, whose code and work lie on it. */
 export const allowed = (p: Project, s: Server) => (!s.rented || s.rented.project === p.id) && (p.rule === "any" || p.servers.includes(s.id) === (p.rule === "only"))
 
+/** Whether new work of this workspace may go there. A machine with a key that the workspace no longer uses only finishes what it has. */
+export const takes = (p: Project, s: Server) => allowed(p, s) && (!s.rented || s.rented.key === keyNow(p.id).id)
+
 type Work = { quest?: string; run: Run }
 /** Everything that works now, with the quest it belongs to. */
 function work(): Work[] {
@@ -253,7 +258,7 @@ export function agentsFitOn(s: Server): number {
 /** How many more agents fit on the servers a project may use. */
 export function agentsFit(p: Project): number {
   let sum = 0
-  for (const s of all("server")) if (allowed(p, s)) sum += agentsFitOn(s)
+  for (const s of all("server")) if (takes(p, s)) sum += agentsFitOn(s)
   return sum
 }
 
@@ -269,7 +274,7 @@ export function forgetWaiting(project: string) {
 
 /** `model` keeps work away from rented machines that do not have its agent, `can` from servers that do not have the model. `ask` only looks and is no work that waits. */
 export function place(p: Project, quest?: string, model?: string, can?: (s: Server) => boolean, ask = false): Server | { full: string; cause?: WaitCause; none?: boolean } {
-  const may = all("server").filter(s => s.on && allowed(p, s) && (!s.rented || rentedCan(model)))
+  const may = all("server").filter(s => s.on && takes(p, s) && (!s.rented || rentedCan(model)))
   const fit = can ? may.filter(can) : may
   const best = bestOf(fit.map(s => ({ s, r: room(s, quest) })), quest)
   if (best) {
@@ -286,5 +291,5 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
   if (!may.length) return { full: "This project allows no server that is on.", cause: "owner" }
   if (!fit.some(s => s.load?.online)) return { full: "No server answers.", cause: "room" }
   if (fit.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) return { full: "The disk is full on every server. Free some space.", cause: "owner" }
-  return { full: SHORT_MEMORY, cause: "room" }
+  return { full: (!ask && rentWait(p.id)) || SHORT_MEMORY, cause: "room" }
 }

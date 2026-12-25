@@ -36,6 +36,7 @@ import { currentMark, onLive, onMark, onOlder, order, useAllTasks, useLeader, us
 import { useWithMine } from "../mine.ts"
 import type { Target } from "../outbox.ts"
 import { useSaying, wasSaid } from "../saying.ts"
+import { agentHref as internalAgentHref, godTurnHref } from "../places.ts"
 import { isBehind, shortModel } from "../promises.tsx"
 import { CopyNotice, copyTextForMessage, copyTextForQuest, copyToClipboard, draftReplyForMessage, draftReplyForQuest, HoldBar, isMine, ItemActions, JumpNotice, messageAuthor, ReplyQuote, useTouchHold, type CopyFeedback, type JumpFeedback } from "../reply.tsx"
 import {
@@ -307,7 +308,7 @@ export function serverSummary(p?: Project, activeRun?: Run): { label: string; ti
   return { label: "Any", tip: "Runs on whichever connected server has room." }
 }
 
-/** Validates an optional internal Ichor agent link (Quest 15). Never allows external T3 Code links. */
+/** Validates an optional internal Ichor agent link. Never allows external links. */
 function safeInternalAgentHref(href?: string): string | undefined {
   if (!href) return undefined
   return href.startsWith("#") || href.startsWith("/") ? href : undefined
@@ -1315,6 +1316,9 @@ export function SavedLine({ saved }: { saved?: readonly SavedFile[] }) {
   )
 }
 
+/** What agents say is for the owner alone, so a member gets no link to it. Without anybody it is a page that is shown for a check. */
+const useInside = () => { const role = useRole(); return !role || role === "owner" }
+
 export type MessageProps = {
   m: MessageDoc
   users: readonly User[]
@@ -1362,6 +1366,7 @@ export const Message = memo(function Message({
   onReplyAsk,
   onOpenReply,
 }: MessageProps) {
+  const inside = useInside()
   const god = m.from === "god"
   const user = god ? undefined : users.find(u => u.id === m.by)
   const fromProject = projects.find(p => p.id === m.by)
@@ -1524,11 +1529,16 @@ export const Message = memo(function Message({
         </p>
       )}
 
-      {god && quest && (
+      {god && (quest || (!guest && m.turn && m.project)) && (
         <p className="gchat-msg-meta">
-          <QuestAnchor q={quest} guest={guest} className="gchat-sign">
-            <span>{guest ? quest.title : `Quest ${quest.n}: ${quest.title}`}</span>
-          </QuestAnchor>
+          {quest && (
+            <QuestAnchor q={quest} guest={guest} className="gchat-sign">
+              <span>{guest ? quest.title : `Quest ${quest.n}: ${quest.title}`}</span>
+            </QuestAnchor>
+          )}
+          {!guest && inside && m.turn && m.project && (
+            <a className="agent-open quiet-open gchat-agent-link" href={godTurnHref(m.project, m.turn)}>Open</a>
+          )}
         </p>
       )}
 
@@ -1611,7 +1621,7 @@ export const StateLine = memo(function StateLine({
 //    - Live: single <=56px row (picture, title <=2 lines, glowing red "Live", age, chevron)
 //    - Running: compact row (picture, title, 1-line now, thin 3px bar, ETA, chevron)
 //    - Needs you: gold forged card with buttons + chevron
-//    Tap row opens quest; chevron unfolds details; zero T3 Code links.
+//    Tap row opens quest; chevron unfolds details; in-Ichor links only.
 // ==========================================================================
 
 export type QuestLineProps = {
@@ -1630,7 +1640,7 @@ export type QuestLineProps = {
   hideBuilt?: boolean
   focusedMsgId?: string
   revealMsgId?: string
-  /** Optional internal Ichor agent page resolver (Quest 15). Never links to T3 Code. */
+  /** Optional internal Ichor agent page resolver. */
   agentHref?: (run: Run) => string | undefined
   tell: (what: string, text?: string) => boolean
   onOpen?: (q: Quest) => void
@@ -1676,17 +1686,6 @@ export const QuestLineView = memo(function QuestLineView({
   }, [hasFocusedHistory])
 
   const isUnfolded = unfolded || hasFocusedHistory
-
-  // Real-event sound/haptic cue when quest state transitions live.
-  const prevStateRef = useRef<Quest["state"]>(q.state)
-  useEffect(() => {
-    const prev = prevStateRef.current
-    prevStateRef.current = q.state
-    if (prev === q.state) return
-    if (q.state === "delivered") feel("send", { gesture: false })
-    else if (q.state === "asking" || q.state === "push?" || q.state === "stuck") feel("arm", { gesture: false })
-    else feel("tick", { gesture: false })
-  }, [q.state])
 
   const isLiveRow = !(canAct && needs(q)) && (q.state === "delivered" || q.state === "stopped")
 
@@ -1796,6 +1795,7 @@ export const QuestLineView = memo(function QuestLineView({
             >
               <span className="gchat-qfold-htext">{firstStoredLine(hm)}</span>
               <time className="gchat-sline-time">{clock(hm.at)}</time>
+              {!q.may && hm.from === "god" && hm.turn && hm.project ? <a className="agent-open quiet-open gchat-agent-link" href={godTurnHref(hm.project, hm.turn)}>Open</a> : null}
             </div>
           ))}
         </div>
@@ -1950,6 +1950,7 @@ export const QuestLineView = memo(function QuestLineView({
         </div>
         <div
           className="gchat-thin-bar"
+          data-way=""
           role="progressbar"
           aria-label={`${q.title} progress`}
           aria-valuemin={0}
@@ -2181,7 +2182,7 @@ export const QuestLine = memo(function QuestLine({
 })
 
 // ==========================================================================
-// 9. WORKING — Lightweight live activity line (zero T3 Code links)
+// 9. WORKING — Lightweight live activity line (in-Ichor agent links only)
 // ==========================================================================
 
 const NO_QUESTS: Quest[] = [], NO_MEDIA: Media[] = [], NO_MESSAGES: MessageDoc[] = []
@@ -2199,7 +2200,7 @@ export type WorkingProps = {
   thinking: { project: Project; run: Run }[]
   typing?: string[]
   guest?: boolean
-  /** Optional internal Ichor agent page resolver (Quest 15). Never links to T3 Code. */
+  /** Optional internal Ichor agent page resolver. */
   agentHref?: (run: Run) => string | undefined
   now?: number
 }
@@ -2211,6 +2212,7 @@ export const Working = memo(function Working({
   agentHref,
   now: overrideNow,
 }: WorkingProps) {
+  const inside = useInside()
   const active = thinking.length > 0
   if (!active && !typing.length) return null
 
@@ -2219,7 +2221,9 @@ export const Working = memo(function Working({
       {thinking.map(({ project: p, run }) => {
         const noteCount = p.reading?.length ?? 0
         const modelText = !guest && run.model ? shortModel(run.model) : undefined
-        const internalHref = !guest && agentHref ? safeInternalAgentHref(agentHref(run)) : undefined
+        const internalHref = !guest && inside
+          ? safeInternalAgentHref(agentHref ? agentHref(run) : (run.started ? godTurnHref(p.id, run.started) : undefined))
+          : undefined
         const devMeta = !guest ? [run.server, modelText].filter(Boolean).join(" · ") : ""
         return (
           <div key={p.id} className="gchat-working" role="status" aria-live="polite">
@@ -2232,7 +2236,7 @@ export const Working = memo(function Working({
               {devMeta && <span className="gchat-working-meta">{devMeta}</span>}
             </span>
             {internalHref && (
-              <a className="gchat-agent-link" href={internalHref}>Agent</a>
+              <a className="agent-open gchat-agent-link" href={internalHref}>Open</a>
             )}
             <span className="gchat-working-time">
               <LiveElapsed since={run.started} now={overrideNow} />
@@ -3788,6 +3792,7 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
       if (it.kind === "quest") {
         const p = projectById.get(it.quest.project)
         const tMap = titleByProject.get(it.quest.project)
+        const qScope = { at: "w" as const, id: it.quest.project }
         return (
           <Fragment key={it.key}>
             {newRule}
@@ -3810,6 +3815,7 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
                 latestLine={it.latestLine}
                 focusedMsgId={flashed}
                 revealMsgId={activeJump?.messageId}
+                agentHref={!guest && !it.quest.may ? r => (r.thread ? internalAgentHref(qScope, it.quest.id, r.thread) : undefined) : undefined}
               />
             </div>
           </Fragment>
