@@ -21,6 +21,7 @@ delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
 process.env.ICHOR_HOME = tmp
 process.env.ICHOR_DEV = "1"
+process.env.ICHOR_TEST = "1"
 
 let code = 0
 try {
