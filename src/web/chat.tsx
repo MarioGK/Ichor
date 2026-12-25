@@ -194,7 +194,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
 
   return <main className="chatpane">
     <header className="bar-top">
-      <button className="icon-button back" aria-label="All chats" onClick={() => go("menu")}><Icon name="back" /></button>
+      <button className="icon-button back" aria-label={guest ? "All rooms" : "All Gods"} onClick={() => go("menu")}><Icon name="back" /></button>
       <Tile kind={room ? "room" : "workspace"} id={room?.id ?? project!.id} />
       <div className="who">
         <h1>{title}</h1>

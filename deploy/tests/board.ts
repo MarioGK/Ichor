@@ -364,7 +364,7 @@ for (const q of quests) {
     onHistory: () => {},
     tell: noopTell,
   }))
-  need(emptyHtml.includes("The board is empty") && emptyHtml.includes("Write what you want in the chat"),
+  need(emptyHtml.includes("The board is empty") && emptyHtml.includes("Tell the God what you want"),
     "empty board must tell the user what to do")
   need(emptyHtml.includes(">History<"), "empty owner board still shows History")
 }

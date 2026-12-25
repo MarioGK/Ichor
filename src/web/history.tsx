@@ -539,7 +539,7 @@ export function HistoryView({ projectId, data, running = [], questHref, now = Da
       {!rows.length ? (
         <div className="hist-empty">
           <h3>No quests yet</h3>
-          <p>Write what you want in the chat. Each quest and where its time went will appear here.</p>
+          <p>Tell the God what you want. Each quest and where its time went will appear here.</p>
         </div>
       ) : (
         <>
@@ -624,8 +624,8 @@ export function HistoryPage({ project, quests, tasks, now, onBack, questHref, pi
       <button
         type="button"
         className="icon-button back always hist-back"
-        aria-label="Back to the chat"
-        title="Back to the chat"
+        aria-label="Back to the God"
+        title="Back to the God"
         onClick={onBack}
       >
         <svg className="icon" width={18} height={18} viewBox="0 0 24 24" aria-hidden="true">
