@@ -16,6 +16,8 @@ Done things fold into one line with a number. Technical things are there, below,
 
 ## Words
 
+**The Judge is called "Angel" (owner, today): everything a person sees or hears says Angel. Names in code and data (state "judging", role "judge") stay.**
+
 No file names, branches, "merge", "helper check" above the details. Short sentences, active, present. The same words everywhere: they come from `src/web/game/glance.ts`.
 
 ## Look
