@@ -10,6 +10,7 @@
  *   quest sigil lit up, one sentence of what is new, large "Try it", inline proof, small beaten Judge, everything else folded.
  * - Real art from src/web/game/sigil/ (questSigil, beingSvg, judge, judgeSign). Four tabs (Quest, Agents, Changes, Proof) and in-Ichor links only.
  */
+import { clockSay } from "../../clock.ts"
 import {
   memo,
   useCallback,
@@ -408,6 +409,9 @@ function buildDevChips(
       tip: `Servers used: ${anyServers.join(", ")}.`,
     })
   }
+
+  // Its hour
+  chips.push({ key: "clock", label: clockSay(q), tip: "From the wish to live, at most 60 minutes. Time that waits for you does not count." })
 
   // Model ("spark, medium")
   const activeModel =
