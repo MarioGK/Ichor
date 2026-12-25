@@ -13,12 +13,14 @@ const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what) }
 
 const secretCases: [string, string][] = [
   ["before\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----\nafter", "before\n(hidden)\nafter"],
+  ["before\n-----BEGIN PGP PRIVATE KEY BLOCK-----\nMIIEowIBAAKCAQEA\n-----END PGP PRIVATE KEY BLOCK-----\nafter", "before\n(hidden)\nafter"],
   ["leaked:\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=", "leaked:\n(hidden)"],
   ["use sk_live_1234567890abcdef and rk-test-abcdef1234567890 ok", "use (hidden) and (hidden) ok"],
   ["ghp_1234567890ab github_pat_1234567890ab glpat-1234567890ab xoxb-1234567890ab npm_1234567890ab", "(hidden) (hidden) (hidden) (hidden) (hidden)"],
   ["aws AKIAIOSFODNN7EXAMPLE and AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe done", "aws (hidden) and (hidden) done"],
   ["jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U ok", "jwt (hidden) ok"],
   ["db postgres://alice:s3cr3t@db.local:5432/app ready", "db postgres://alice:(hidden)@db.local:5432/app ready"],
+  ["db postgres://alice:p@ss123@db.local:5432/app ready", "db postgres://alice:(hidden)@db.local:5432/app ready"],
   ["Authorization: Bearer abcdefghij123456 please", "Authorization: Bearer (hidden) please"],
   ["the password is hunter2 and api_key=\"key_123456\" and token: tok!9876", "the password is (hidden) and api_key=\"(hidden)\" and token: (hidden)"],
   ["raw AbCdEfGhIjKlMnOpQrStUvWxYz012345 and AbCdEfGhIjKlMnOpQrStUvWxYz0123== end", "raw (hidden) and (hidden) end"],
@@ -37,6 +39,7 @@ const plainCases = [
   "uuid 550e8400-e29b-41d4-a716-446655440000 in /home/user/projects/myApp/src/components/LongComponentName.tsx",
   "export function renderDashboardComponent(props: Props) { return props.password ? null : undefined }",
   "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit?usp=sharing",
+  "https://example.com:8080?email=alice@example.com",
 ]
 for (const plain of plainCases) {
   need(hide(plain) === plain, `Ordinary text was changed: ${plain} -> ${hide(plain)}`)
@@ -293,6 +296,9 @@ try {
   owner2.order("say", { id: archSayId, project: project.id, text: "Should be refused." })
   const archRefused = await owner2.until("Say to archived workspace was not refused.", m => m.wrong && m.id === archSayId && m)
   need(!archRefused.again && /archived/i.test(archRefused.wrong), `Unexpected archived say refusal: ${JSON.stringify(archRefused)}`)
+  // Resending a known id to an archived workspace confirms it instead of refusing.
+  owner2.order("say", { id: wsId, project: project.id, text: "Confirmed workspace note." })
+  await owner2.until("Resend of known id to archived workspace was not confirmed.", m => m.got === wsId)
   const apiArchSay = await fetch(`${url}/api/say`, { method: "POST", headers: bearer, body: JSON.stringify({ project: project.id, text: "API refused." }) })
   need(apiArchSay.status === 400 && /archived/i.test((await apiArchSay.json() as { wrong?: string }).wrong ?? ""), "POST /api/say to archived workspace was not refused.")
   const apiArchQuest = await fetch(`${url}/api/quest/q-smoke-1`, { method: "POST", headers: bearer, body: JSON.stringify({ what: "pause" }) })
@@ -354,6 +360,13 @@ try {
   owner2.order("say", { id: archRoomSayId, room: room.id, text: "No writing here." })
   const archRoomRefused = await owner2.until("Owner say in archived room was not refused.", m => m.wrong && m.id === archRoomSayId && m)
   need(!archRoomRefused.again && /archived/i.test(archRoomRefused.wrong), `Unexpected archived room refusal: ${JSON.stringify(archRoomRefused)}`)
+  // Resending a known id to an archived room confirms it instead of refusing (for both owner and guest).
+  owner2.order("say", { id: room2Id, room: room.id, text: "@owners-own @second-god do this once." })
+  await owner2.until("Owner resend of known id to archived room was not confirmed.", m => m.got === room2Id)
+  guest2.order("say", { id: room0Id, room: room.id, text: "Talk without Gods." })
+  await guest2.until("Guest resend of own known id to archived room was not confirmed.", m => m.got === room0Id)
+  guest2.order("say", { id: wsId, room: room.id, text: "Must not confirm owner id in archived room." })
+  await guest2.until("Guest probing owner id in archived room was not refused.", m => m.wrong && m.id === wsId)
   const roomQuestGo = await fetch(`${url}/api/quest/q-room-1`, { method: "POST", headers: bearer, body: JSON.stringify({ what: "go" }) })
   need(roomQuestGo.ok && (await roomQuestGo.json() as { state: string }).state === "working", "Quest of an archived room did not go on when approved.")
   await owner2.until("Owner did not see archived room quest move to working.", m => m.kind === "quest" && m.doc?.id === "q-room-1" && m.doc?.state === "working")

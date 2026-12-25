@@ -77,7 +77,7 @@ function OpenNotes({ notes, inRoom }: { notes: Message[]; inRoom: boolean }) {
       const user = live.user.find(u => u.id === m.by)
       const who = fromProject ? `The God of ${fromProject.name}` : (!m.by || m.by === live.me?.id) ? "You" : user?.name ?? "Somebody"
       const roomName = !inRoom && m.room ? live.room.find(r => r.id === m.room)?.name : undefined
-      const reading = !!proj?.reading?.includes(m.id)
+      const reading = !!proj?.reading?.includes(m.id) || (live.me?.role === "guest" && !!m.room && !!proj?.halls?.[m.room] && !proj.halls[m.room]!.ended)
       const state = reading ? "reading" : m.state === "failed" ? "failed" : "waiting"
       const label = reading ? "The God is reading" : m.state === "failed" ? "Not answered" : "Waits"
       const to = m.room ? `r/${m.room}` : `w/${m.project}`

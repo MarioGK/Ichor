@@ -70,12 +70,7 @@ function drop(chat: string, f: File_) {
   change(chat, { files: box(chat).files.filter(x => x.key !== f.key) })
 }
 
-export function Composer({ chat, target, names, placeholder, speech, open, onTyping }: { chat: string; target: (text: string) => Target; names: string[]; placeholder: string; speech: boolean; open: boolean; onTyping?: () => void }) {
-  const b = useSyncExternalStore(subscribe, () => box(chat))
-  const field = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null)
-  const [dragging, setDragging] = useState(false)
-  const [at, setAt] = useState<{ from: number; word: string; on: number } | undefined>()
-  const found = at ? names.filter(n => n.toLowerCase().startsWith(at.word.toLowerCase())).slice(0, 6) : []
+export function Outbox({ chat, open, onEdit }: { chat: string; open: boolean; onEdit?: (m: OutboxItem) => void }) {
   const live = useLive()
   const queued = useOutbox()
   const waiting = queued.filter(m => m.person === live.me?.id && m.chat === chat)
@@ -89,6 +84,32 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     return () => clearTimeout(t)
   }, [delay, waiting])
   const shown = waiting.filter(m => m.wrong || !open || clock - m.at >= 1000)
+  if (!shown.length) return null
+  return <ul className="outbox" aria-label="Messages waiting to send">
+    {shown.map(m => {
+      const count = m.media?.length ?? 0
+      const label = m.text || (count === 1 ? (m.files?.[0]?.name ?? "1 attached file") : `${count} attached files`)
+      return <li key={m.id} data-wrong={m.wrong ? true : undefined} role="status">
+        <div className="outbox-body">
+          <span className="outbox-text">{label}{m.text && count > 0 ? ` (${count} ${count === 1 ? "file" : "files"})` : ""}</span>
+          <small className="outbox-state">{m.wrong ?? (open ? "Sending" : "Waits for the connection")}</small>
+        </div>
+        {m.wrong && <span className="outbox-actions">
+          {onEdit && <button type="button" className="quiet" onClick={() => onEdit(m)}>Edit</button>}
+          <button type="button" className="quiet" onClick={() => removeQueued(m.id)}>Delete</button>
+        </span>}
+      </li>
+    })}
+  </ul>
+}
+
+export function Composer({ chat, target, names, placeholder, speech, open, onTyping }: { chat: string; target: (text: string) => Target; names: string[]; placeholder: string; speech: boolean; open: boolean; onTyping?: () => void }) {
+  const b = useSyncExternalStore(subscribe, () => box(chat))
+  const field = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null)
+  const [dragging, setDragging] = useState(false)
+  const [at, setAt] = useState<{ from: number; word: string; on: number } | undefined>()
+  const found = at ? names.filter(n => n.toLowerCase().startsWith(at.word.toLowerCase())).slice(0, 6) : []
+  const live = useLive()
 
   const add = (files: Iterable<File>) => {
     for (const f of files) {
@@ -176,22 +197,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     {found.length > 0 && <ul className="mentions" role="listbox" aria-label="People and Gods">
       {found.map((n, i) => <li key={n} role="option" aria-selected={i === at!.on}><button type="button" tabIndex={-1} onMouseDown={e => { e.preventDefault(); pick(n) }}>@{n}</button></li>)}
     </ul>}
-    {shown.length > 0 && <ul className="outbox" aria-label="Messages waiting to send">
-      {shown.map(m => {
-        const count = m.media?.length ?? 0
-        const label = m.text || (count === 1 ? (m.files?.[0]?.name ?? "1 attached file") : `${count} attached files`)
-        return <li key={m.id} data-wrong={m.wrong ? true : undefined} role="status">
-          <div className="outbox-body">
-            <span className="outbox-text">{label}{m.text && count > 0 ? ` (${count} ${count === 1 ? "file" : "files"})` : ""}</span>
-            <small className="outbox-state">{m.wrong ?? (open ? "Sending" : "Waits for the connection")}</small>
-          </div>
-          {m.wrong && <span className="outbox-actions">
-            <button type="button" className="quiet" onClick={() => editQueued(m)}>Edit</button>
-            <button type="button" className="quiet" onClick={() => removeQueued(m.id)}>Delete</button>
-          </span>}
-        </li>
-      })}
-    </ul>}
+    <Outbox chat={chat} open={open} onEdit={editQueued} />
     {b.files.length > 0 && <ul className="tray" aria-label="Attached">
       {b.files.map(f => <li key={f.key} data-wrong={f.error ? true : undefined}>
         {f.preview && f.type.startsWith("image/") ? <img src={f.preview} alt="" /> : f.preview ? <video src={f.preview} muted preload="metadata" /> : f.id && f.type.startsWith("image/") ? <img src={`/media/${f.id}`} alt="" /> : <span className="kind"><Icon name={f.type.startsWith("audio/") ? "mic" : "file"} /></span>}

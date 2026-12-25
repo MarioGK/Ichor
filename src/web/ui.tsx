@@ -92,10 +92,16 @@ export function Known({ title, empty, items, forget }: { title?: string; empty: 
 }
 
 /** A field that saves when somebody leaves it or presses Enter, and takes what others change meanwhile. */
-export function Field({ value, save, lines, ...x }: { value: string; save: (v: string) => void; lines?: number; placeholder?: string; "aria-label"?: string; inputMode?: "numeric" | "decimal"; maxLength?: number; list?: string }) {
+export function Field({ value, save, lines, ...x }: { value: string; save: (v: string) => unknown; lines?: number; placeholder?: string; "aria-label"?: string; inputMode?: "numeric" | "decimal"; maxLength?: number; list?: string }) {
   const [text, write] = useState(value)
   useEffect(() => write(value), [value])
-  const done = () => { if (text.trim() !== value.trim()) save(text.trim()) }
+  const done = () => {
+    const trimmed = text.trim()
+    if (trimmed !== value.trim()) {
+      const next = save(trimmed)
+      if (typeof next === "string") write(next)
+    }
+  }
   const props = { ...x, value: text, spellCheck: !!lines, onBlur: done, onChange: (e: { target: { value: string } }) => write(e.target.value) }
   return lines ? <textarea {...props} rows={lines} />
     : <input {...props} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { write(value); e.stopPropagation() } }} />

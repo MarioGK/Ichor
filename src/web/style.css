@@ -385,6 +385,7 @@ aside { border-left: 1px solid var(--seam) }
 .archived-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; background: var(--plate); border: 1px solid color-mix(in srgb, var(--ask) 55%, transparent); border-radius: 14px; padding: 10px 14px; font-size: 14px }
 .archived-bar p { color: var(--text) }
 .chatpane > .archived-bar { flex: none; width: min(712px, calc(100% - 28px)); margin: 0 auto 14px }
+.chatpane > .outbox { flex: none; width: min(712px, calc(100% - 28px)); margin: 0 auto 8px }
 .panel > .archived-bar { margin-bottom: 14px }
 
 .leader[data-archived] { opacity: .82; border-style: dashed }
@@ -404,4 +405,5 @@ aside { border-left: 1px solid var(--seam) }
 
 @media (max-width: 759px) {
   .chatpane > .archived-bar { width: calc(100% - 16px); margin-bottom: 8px }
+  .chatpane > .outbox { width: calc(100% - 16px); margin-bottom: 6px }
 }

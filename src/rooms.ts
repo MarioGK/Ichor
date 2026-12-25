@@ -244,10 +244,12 @@ const derived = (id: string, project: string) => id.slice(0, 12) + sha(`${id}:${
 
 /** A message in a room. A God hears it when it is named, or when it is the only one there. Others are talk among people. */
 export function say(me: Me, x: { id?: string; room: string; project?: string; text: string; media: string[] }) {
+  const old = x.id ? get("message", x.id) : undefined
+  if (old && !me.owner && old.by === me.id && old.room === x.room) return
   let room = mine(me, x.room)
+  if (old) return
   if (room.archived) throw new Error("This room is archived. Bring it back first.")
   if (x.media.some(id => get("media", id)?.room !== room.id)) throw new Error("That file does not belong to this room.")
-  if (x.id && get("message", x.id)) return
   const text = hide(x.text).trim().slice(0, 20_000)
   // The others have to know who spoke.
   if (me.owner) room = add(room, me.id)

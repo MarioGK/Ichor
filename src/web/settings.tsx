@@ -1,5 +1,6 @@
 /** Settings of a workspace, of a room, and of this device and account. */
 import { useState, useSyncExternalStore, type FormEvent } from "react"
+import { hide } from "../secret.ts"
 import type { Project, Room, Routine, Tier } from "../types.ts"
 import { bloom, play, prefs, savePrefs, subscribePrefs } from "./effects.tsx"
 import { forgetInvite, order, useLive } from "./live.ts"
@@ -41,7 +42,7 @@ export function Workspace({ p }: { p: Project }) {
         <datalist id="models">{models.map(m => <option key={m} value={m} />)}</datalist>
         {tiers.map(([tier, name, what]) => <Models key={tier} name={name} what={what} model={p.models[tier] ?? ""} allowed={p.allowed?.[tier] ?? []}
           setModel={m => set({ models: { [tier]: m } as Project["models"] })} setAllowed={list => set({ allowed: { ...p.allowed, [tier]: list } })} />)}
-        <label>Which model for what, in your own words<Field lines={3} value={p.routing ?? ""} save={routing => set({ routing })} maxLength={1000} placeholder="For example: Opus plans. Haiku writes small tests." /></label>
+        <label>Which model for what, in your own words<Field lines={3} value={p.routing ?? ""} save={routing => set({ routing }) ? hide(routing) : undefined} maxLength={1000} placeholder="For example: Opus plans. Haiku writes small tests." /></label>
         <label>When a model has reached its limit<select value={p.fallback ?? "ask"} onChange={e => set({ fallback: e.target.value as Project["fallback"] })}><option value="ask">Ask me</option><option value="auto">Go on with the next allowed model</option></select></label>
       </section>
       <section><h2>What the God remembers</h2>

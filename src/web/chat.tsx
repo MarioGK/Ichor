@@ -1,7 +1,7 @@
 /** The one endless chat with a God, or a room with several people and Gods. */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import type { Media, Message, Project, Quest, Room } from "../types.ts"
-import { Composer } from "./composer.tsx"
+import { Composer, Outbox } from "./composer.tsx"
 import { order, useLive, type State } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { QuestCard } from "./quest.tsx"
@@ -40,6 +40,7 @@ export function Chat({ project, room }: { project?: Project; room?: Room }) {
   const target = (text: string) => room
     ? { room: room.id, project: (gods.find(p => text.toLowerCase().includes(`@${p.name.toLowerCase()}`)) ?? gods[0])?.id ?? room.gods[0] }
     : { project: project!.id }
+  const chat = room ? `r:${room.id}` : project!.id
   const typed = useRef(0)
   const title = room ? room.name : project!.name
 
@@ -79,10 +80,13 @@ export function Chat({ project, room }: { project?: Project; room?: Room }) {
       {typing.length > 0 && <p className="typing" role="status">{typing.join(", ")} {typing.length === 1 ? "is" : "are"} typing</p>}
     </Scroll>
 
-    {archived ? <div className="archived-bar" role="status">
-      <p>{room ? "This room is archived. Nobody can write here. Quests that were under way go on." : "This workspace is archived. Nothing runs."}</p>
-      {!guest && <button className="go" onClick={() => order(room ? "room" : "project", { id: room ? room.id : project!.id, archived: false })}>Bring it back</button>}
-    </div> : <Composer chat={room ? `r:${room.id}` : project!.id} target={target} names={names} speech={live.speech} open={live.state === "open"}
+    {archived ? <>
+      <Outbox chat={chat} open={live.state === "open"} />
+      <div className="archived-bar" role="status">
+        <p>{room ? "This room is archived. Nobody can write here. Quests that were under way go on." : "This workspace is archived. Nothing runs."}</p>
+        {!guest && <button className="go" onClick={() => order(room ? "room" : "project", { id: room ? room.id : project!.id, archived: false })}>Bring it back</button>}
+      </div>
+    </> : <Composer chat={chat} target={target} names={names} speech={live.speech} open={live.state === "open"}
       placeholder={!room ? `Write to ${title}` : gods.length > 1 ? `@${gods[0]!.name} asks its God` : "Write here"}
       onTyping={room ? () => { if (Date.now() - typed.current > 2000 && live.state === "open") { typed.current = Date.now(); order("typing", { room: room.id }) } } : undefined} />}
   </main>
@@ -151,7 +155,9 @@ function QuestLink({ q, children }: { q: Quest; children: string }) {
 /** What became of a message: still open on the God's board, or a quest, an answer or a reason why not. */
 function Note({ m, live }: { m: Message; live: State }) {
   if (m.state === "failed") return <span className="note-failed">Not answered</span>
-  if (m.note === "open") return <span className="note-open">{live.project.find(p => p.id === m.project)?.god && m.missed ? "Open, the God is asked again" : "Open"}</span>
+  const p = live.project.find(p => p.id === m.project)
+  const run = m.room ? p?.halls?.[m.room] : p?.god
+  if (m.note === "open") return <span className="note-open">{run && m.missed ? "Open, the God is asked again" : "Open"}</span>
   const b = m.became
   if (!b) return null
   const q = b.quest ? live.quest.find(q => q.id === b.quest) : undefined
