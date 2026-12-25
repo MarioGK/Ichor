@@ -139,6 +139,7 @@ export const repair = (p: Project, q: Quest, t: Task, x: {
   parked?: boolean; conflict?: string
   added?: string[]; mediaFiles?: string
   merge?: { other?: string; ours: string }
+  tasks?: Task[]
 }) => {
   const parked = x.parked
     ? `Unfinished work of an earlier try is already on this branch (${x.base}). Look at what is there, bring in origin/${x.questBranch} if it moved on, and go on from there.${x.conflict ? ` (Commits on origin/${x.conflict} conflicted with the parked work and were left out; inspect them if needed.)` : ""}`
@@ -147,8 +148,11 @@ export const repair = (p: Project, q: Quest, t: Task, x: {
     ? `${x.merge.other ? `- The other change: ${x.merge.other}\n` : ""}- This quest: ${x.merge.ours}`
     : undefined
   const files = t.files?.slice(0, 40)
+  const pendingBriefs = [t.brief, ...(x.tasks ?? []).filter(o => o.role === "repair" && o.state !== "done").map(o => o.brief)]
   const earlier = (q.findings ?? [])
-    .filter(f => f.weight === "must" && f.text && !t.brief.includes(f.text))
+    .filter(f => f.weight === "must" && f.text
+      && !q.left?.findings.includes(f.n)
+      && !pendingBriefs.some(b => b.includes(f.text)))
     .map(f => oneLine(f.text, 200))
   const mergeCheck = x.merge
     ? `\nAfter the merge, compare \`git diff origin/${p.branch}...HEAD\` with \`git diff origin/${p.branch}...origin/${x.questBranch}\`: nothing of this quest may be gone.`

@@ -1765,7 +1765,7 @@ try {
 
     // Part 2: conflict — A edits the same line while B's Judge runs; merge task must run BEFORE the repair task.
     const p2 = c.project({ push: "alone" }, { "shared.txt": "base\n" })
-    let judgeB2 = 0, repairSawA2 = false
+    let judgeB2 = 0, repairSawA2 = false, mergePrompt2 = ""
     const order2: string[] = []
     c.agent(byRole({
       leader: t => {
@@ -1801,6 +1801,7 @@ try {
       repair: t => {
         if (t.title.includes("Bring it together")) {
           order2.push("MERGE")
+          mergePrompt2 = t.message
           t.git("fetch", "-q", "origin")
           try { t.git("merge", "-q", "--no-edit", "origin/main") } catch {}
           t.write("shared.txt", "from-A\nfrom-B\n")
@@ -1831,6 +1832,8 @@ try {
     const doneB2 = await c.waitFor(qB2.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
     need(order2.join(",") === "MERGE,REPAIR", `Conflict: expected merge task before repair (MERGE,REPAIR), saw ${order2.join(",")}.`)
     need(repairSawA2, "Conflict: repair must begin with A's change merged in.")
+    need(!mergePrompt2.includes("Repaired earlier, must not come back:") && !mergePrompt2.includes("b.txt must say v2"),
+      `Merge task running before waiting repair must not list waiting finding as repaired earlier:\n${mergePrompt2}`)
     const tasksB2 = c.tasks(qB2.id)
     const mergeB2 = tasksB2.find(t => t.title.includes("Bring it together"))
     const repairB2 = tasksB2.find(t => t.title.includes("Repair what the judge found"))
@@ -1841,7 +1844,7 @@ try {
 
     // Part 3: round 3 Judge failure goes stuck without losing `moved`, so Try again merges early before re-judging.
     const p3 = c.project({ push: "alone" }, { "shared.txt": "base\n" })
-    let judgeB3 = 0, repairCount3 = 0, mergedAfterAgain = false
+    let judgeB3 = 0, repairCount3 = 0, mergedAfterAgain = false, mergePrompt3 = ""
     c.agent(byRole({
       leader: t => {
         const isA = t.message.includes("Stuck A during Judge")
@@ -1876,6 +1879,7 @@ try {
       repair: t => {
         if (t.title.includes("Bring it together")) {
           mergedAfterAgain = true
+          mergePrompt3 = t.message
           t.git("fetch", "-q", "origin")
           try { t.git("merge", "-q", "--no-edit", "origin/main") } catch {}
           t.write("shared.txt", "from-A\nfrom-B\n")
@@ -1906,6 +1910,11 @@ try {
     c.act(stuckB3, "again")
     const doneB3 = await c.waitFor(qB3.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
     need(mergedAfterAgain, "Try again must run earlyMerge before re-judging when moved was preserved.")
+    need(mergePrompt3.includes("Repaired earlier, must not come back:")
+      && mergePrompt3.includes("- round 1 issue")
+      && mergePrompt3.includes("- round 2 issue")
+      && !mergePrompt3.includes("round 3 issue"),
+      `Merge task after Try again must list only round 1 and 2 issues as repaired earlier, not waiting round 3 issue:\n${mergePrompt3}`)
     need(doneB3.state === "delivered" && c.mainFile(p3, "shared.txt") === "from-A\nfrom-B\n", "Stuck quest must deliver merged shared.txt after Try again.")
   })
 

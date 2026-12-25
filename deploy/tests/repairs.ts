@@ -255,6 +255,101 @@ eq(planLimits({
   need(redoMergeOut.includes("keep both sides"), "redoMerge must keep 'keep both sides'")
   need(redoMergeOut.includes("git diff origin/ichor/q23...HEAD") && /nothing of this task's own work may be gone/i.test(redoMergeOut),
     `redoMerge must check that nothing of the task's own work is gone:\n${redoMergeOut}`)
+
+  // Merge task running before a waiting repair task must omit findings whose repair task is not done yet,
+  // while still keeping findings whose repair task is done (even when Finding.open is still true before the next Judge).
+  const qMergeWait: Quest = {
+    id: "q-merge-wait",
+    n: 23,
+    project: project.id,
+    title: "Merge before waiting repair",
+    goal: "Goal",
+    findings: [
+      { n: 1, text: "b.txt must say v2", weight: "must", rounds: [1], open: true },
+    ],
+    state: "working",
+    round: 2,
+    at: Date.now(),
+  }
+  const waitingRepair: Task = {
+    id: "q-merge-wait-2",
+    quest: qMergeWait.id,
+    n: 2,
+    title: "Repair what the judge found",
+    brief: "- b.txt must say v2",
+    role: "repair",
+    done_means: "Each of these is fixed and the checks pass.",
+    after: [3],
+    state: "waiting",
+    tries: 0,
+  }
+  const mergeFirst: Task = {
+    id: "q-merge-wait-3",
+    quest: qMergeWait.id,
+    n: 3,
+    title: "Bring it together with what others changed",
+    brief: "- The branch origin/ichor/q23 no longer merges with origin/main. Merge origin/main into your branch and solve the conflicts without losing either side.",
+    role: "repair",
+    done_means: "Each of these is fixed and the checks pass.",
+    after: [],
+    state: "waiting",
+    tries: 0,
+  }
+  const mergeBeforeWait = prompts.repair(project, qMergeWait, mergeFirst, {
+    base: "origin/ichor/q23",
+    branch: "ichor/q23-3",
+    questBranch: "ichor/q23",
+    merge: { other: "Quest 22", ours: "Quest 23" },
+    tasks: [waitingRepair, mergeFirst],
+  })
+  need(!mergeBeforeWait.includes("Repaired earlier, must not come back:"),
+    `Merge task before waiting repair must omit 'Repaired earlier' when nothing is repaired yet:\n${mergeBeforeWait}`)
+  need(!mergeBeforeWait.includes("b.txt must say v2"),
+    `Merge task before waiting repair must not claim waiting finding was repaired earlier:\n${mergeBeforeWait}`)
+
+  const qMergeMix: Quest = {
+    id: "q-merge-mix",
+    n: 23,
+    project: project.id,
+    title: "Merge with mixed findings",
+    goal: "Goal",
+    findings: [
+      { n: 1, text: "round 1 issue", weight: "must", rounds: [1], open: false },
+      { n: 2, text: "repaired before next judge", weight: "must", rounds: [2], open: true },
+      { n: 3, text: "round 3 waiting issue", weight: "must", rounds: [3], open: true },
+      { n: 4, text: "still running repair issue", weight: "must", rounds: [3], open: true },
+      { n: 5, text: "stuck repair issue", weight: "must", rounds: [3], open: true },
+      { n: 6, text: "unassigned left issue", weight: "must", rounds: [3], open: true },
+    ],
+    left: { findings: [6] },
+    state: "working",
+    round: 3,
+    at: Date.now(),
+  }
+  const mixTasks: Task[] = [
+    { id: "m-2", quest: qMergeMix.id, n: 2, title: "Repair", brief: "- round 1 issue", role: "repair", after: [], state: "done", tries: 1 },
+    { id: "m-3", quest: qMergeMix.id, n: 3, title: "Repair", brief: "- repaired before next judge", role: "repair", after: [], state: "done", tries: 1 },
+    { id: "m-4", quest: qMergeMix.id, n: 4, title: "Repair", brief: "- round 3 waiting issue", role: "repair", after: [7], state: "waiting", tries: 0 },
+    { id: "m-5", quest: qMergeMix.id, n: 5, title: "Repair", brief: "- still running repair issue", role: "repair", after: [], state: "running", tries: 1 },
+    { id: "m-6", quest: qMergeMix.id, n: 6, title: "Repair", brief: "- stuck repair issue", role: "repair", after: [], state: "stuck", tries: 2 },
+    { ...mergeFirst, id: "m-7", quest: qMergeMix.id, n: 7 },
+  ]
+  const mergeMixOut = prompts.repair(project, qMergeMix, mixTasks[5]!, {
+    base: "origin/ichor/q23",
+    branch: "ichor/q23-7",
+    questBranch: "ichor/q23",
+    merge: { other: "Quest 22", ours: "Quest 23" },
+    tasks: mixTasks,
+  })
+  const mixEarlier = mergeMixOut.split("Repaired earlier, must not come back:\n")[1]?.split("\n\n")[0]?.split("\nFiles:")[0]?.split("\nWhat each side wanted:")[0] ?? ""
+  const mixLines = mixEarlier.split("\n").filter(l => l.startsWith("- "))
+  eq(mixLines.length, 2, `Expected exactly 2 really-repaired findings, got: ${JSON.stringify(mixLines)}`)
+  eq(mixLines[0], "- round 1 issue", "Closed earlier finding must be listed")
+  eq(mixLines[1], "- repaired before next judge", "Open finding whose repair task is done must still be listed")
+  need(!mergeMixOut.includes("round 3 waiting issue"), "Waiting repair finding must be omitted")
+  need(!mergeMixOut.includes("still running repair issue"), "Running repair finding must be omitted")
+  need(!mergeMixOut.includes("stuck repair issue"), "Stuck repair finding must be omitted")
+  need(!mergeMixOut.includes("unassigned left issue"), "Left finding without repair must be omitted")
 }
 
 // --- 5. Part C: Judge prompt rules ---
