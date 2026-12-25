@@ -10,6 +10,7 @@ const TIMEOUT_MS = 10_000
 const COMMIT = /^[0-9a-f]{7,64}$/i
 
 export type Going = { commit: string } | { why: string }
+export type PageResult = { status: number } | { status?: number; why: string }
 type Addr = { address: string; family: 4 | 6 }
 
 const whyOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300)
@@ -274,5 +275,91 @@ export async function running(url: string): Promise<Going> {
   }
 }
 
+function fetchStatus(u: URL, addrs: Addr[], deadline: number): Promise<Hop> {
+  const rem = deadline - Date.now()
+  if (rem <= 0) return Promise.resolve({ why: "It took too long." })
+  const rawHost = stripBrackets(u.hostname)
+  const servername = isIP(rawHost) ? undefined : rawHost
+  return new Promise<Hop>(resolve => {
+    let settled = false
+    const finish = (out: Hop) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(out)
+    }
+    const lookup: NonNullable<https.RequestOptions["lookup"]> = (_host, opts, cb) => {
+      const fn = (typeof opts === "function" ? opts : cb) as (...a: any[]) => void
+      const o = typeof opts === "object" && opts ? opts : {}
+      const list = o.family === 4 || o.family === 6 ? addrs.filter(a => a.family === o.family) : addrs
+      const use = list.length ? list : addrs
+      if (o.all) fn(null, use.map(a => ({ address: a.address, family: a.family })))
+      else fn(null, use[0]!.address, use[0]!.family)
+    }
+    const req = https.request(u, {
+      method: "GET",
+      agent: false,
+      servername,
+      rejectUnauthorized: true,
+      lookup,
+      headers: { accept: "text/html, application/json;q=0.9, */*;q=0.8", "accept-encoding": "identity", "user-agent": "ichor" },
+    }, res => {
+      const status = res.statusCode ?? 0
+      const location = typeof res.headers.location === "string" ? res.headers.location : undefined
+      finish({ status, location })
+      res.resume()
+      res.destroy()
+    })
+    const timer = setTimeout(() => {
+      finish({ why: "It took too long." })
+      req.destroy()
+    }, rem)
+    req.on("error", e => finish({ why: whyOf(e) }))
+    req.end()
+  })
+}
+
+/** Opens a page on the workspace's live host (https only, public IPs only, at most 10s). Never throws. */
+export async function page(targetUrl: string, liveUrl: string): Promise<PageResult> {
+  if (!liveUrl) return { why: "The workspace has no live address." }
+  let live: URL
+  try { live = new URL(goodAddress(liveUrl)) } catch (e) { return { why: whyOf(e) } }
+  const raw = typeof targetUrl === "string" ? targetUrl.trim() : ""
+  if (!raw) return { why: "No page address was given." }
+  let resolved: URL
+  try {
+    resolved = raw.startsWith("/") && !raw.startsWith("//")
+      ? new URL(raw, live.origin)
+      : new URL(raw)
+  } catch { return { why: "That is not a valid address." } }
+  let clean: string
+  try { clean = goodAddress(resolved.href) } catch (e) { return { why: whyOf(e) } }
+  let current = new URL(clean)
+  if (current.protocol !== "https:" || current.host.toLowerCase() !== live.host.toLowerCase()) {
+    return { why: `Only https addresses on ${live.host} are allowed.` }
+  }
+  const deadline = Date.now() + TIMEOUT_MS
+  const addrs = await resolvePublic(current.hostname, deadline)
+  if ("why" in addrs) return addrs
+  for (let hops = 0; ; hops++) {
+    const r = await fetchStatus(current, addrs, deadline)
+    if ("why" in r) return r
+    if (r.status >= 300 && r.status < 400) {
+      if (hops >= MAX_REDIRECTS) return { status: r.status, why: "Too many redirects." }
+      if (!r.location) return { status: r.status, why: `Redirect (${r.status}) without a location.` }
+      let next: URL
+      try { next = new URL(r.location, current) } catch { return { status: r.status, why: "The redirect address is not valid." } }
+      try { goodAddress(next.href) } catch (e) { return { status: r.status, why: whyOf(e) } }
+      if (next.protocol !== "https:" || next.host.toLowerCase() !== live.host.toLowerCase()) {
+        return { status: r.status, why: "Redirects to another host are not allowed." }
+      }
+      current = next
+      continue
+    }
+    if (r.status >= 200 && r.status < 300) return { status: r.status }
+    return { status: r.status, why: `The page answered with HTTP ${r.status}.` }
+  }
+}
+
 /** Replaceable in trials without weakening production checks. */
-export const probe = { running }
+export const probe = { running, page }

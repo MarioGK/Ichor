@@ -4,6 +4,7 @@ import { taskSay } from "../status.ts"
 import type { Quest, Role, Run, Task } from "../types.ts"
 import { Markdown } from "./markdown.tsx"
 import { taskModel } from "./promises.tsx"
+import { TaskProofLine } from "./proof.tsx"
 import { Thread } from "./quest.tsx"
 import { Icon, safeLink, span, useNow } from "./ui.tsx"
 import { formatModel, RoleIcon } from "./way.tsx"
@@ -11,8 +12,10 @@ import { formatModel, RoleIcon } from "./way.tsx"
 export type TaskVisualState = "done" | "running" | "checking" | "waiting" | "stuck" | "stopped"
 
 export function taskVisualState(t: Task, q: Quest): TaskVisualState {
-  if (q.state === "delivered" || t.state === "done") return "done"
+  if (q.state === "delivered") return "done"
   if (q.state === "stopped") return "stopped"
+  if (t.proofs?.some(p => p.state === "runs")) return "checking"
+  if (t.state === "done") return "done"
   if (t.check && !t.check.ended) return "checking"
   if (t.state === "running") return "running"
   if (t.state === "stuck") return "stuck"
@@ -125,6 +128,8 @@ export const TaskList = memo(function TaskList({
             <p className="task-again">{ts.again}</p>
           )}
 
+          <TaskProofLine q={q} task={t} />
+
           <details
             className="task-details"
             open={isOpen || undefined}
@@ -178,8 +183,8 @@ export const TaskList = memo(function TaskList({
               </div>}
 
               {t.checked && <div className="task-raw-block">
-                <span className="qp-kicker">What was checked</span>
-                <p className="task-checked">{!t.checked.startsWith("Nobody else checked it") && <><span className="checked-tag">Checked</span> </>}{t.checked}</p>
+                <span className="qp-kicker">Helper&apos;s note</span>
+                <p className="task-helper-note">{t.checked}</p>
               </div>}
 
               {t.why && <div className="task-raw-block why">
@@ -195,7 +200,7 @@ export const TaskList = memo(function TaskList({
               </div>}
 
               {t.summary && <div className="task-raw-block qp-task-result">
-                <span className="qp-kicker">Full summary</span>
+                <span className="qp-kicker">Note for the next one</span>
                 <Markdown text={t.summary} />
               </div>}
             </div>

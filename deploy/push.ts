@@ -362,9 +362,11 @@ try {
   clock += 10_000
   await push.flushOnce(clock, mockSend)
   await push.flushOnce(clock + push.WAIT_MS, mockSend)
+  const askMsg = store.all("message").find(m => m.project === oldProject.id && m.from === "god" && m.text === "Which branch should I use?")
   need(
-    sent.length === 2
-    && sent.every(s => s.payload.kind === "needs" && s.payload.title === "Alpha: Which branch should I use?" && s.payload.actions?.length === 2),
+    askMsg
+    && sent.length === 2
+    && sent.every(s => s.payload.kind === "needs" && s.payload.title === "Alpha: Which branch should I use?" && s.payload.url === `/#w/${oldProject.id}/chat/${askMsg.id}` && s.payload.actions?.length === 2),
     `asks=true with answers push wrong: ${JSON.stringify(sent)}`,
   )
   sent.length = 0

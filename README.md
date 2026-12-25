@@ -13,8 +13,10 @@ bun run check                   # types, and a start with an empty home
 bun run ship "what changed"     # check, commit, push; main goes live on beta by itself, in seconds
 bun deploy/ichor.ts help        # Ichor on the command line
 bun deploy/shots.ts             # before/after sheets and browser checks (needs Chromium)
+bun deploy/atlas-shots.ts       # Blood Atlas browser checks, 4x CPU measurements and pictures (needs Chromium)
 ```
 
+- **The Blood Atlas map is the start page of a God**, showing what runs, what is stuck and what needs you at a glance, with the God's chat and the List one tap away.
 - **On beta** one container follows `main` (`deploy/follow.ts`). A version that does not answer is taken back. `deploy/up.sh` makes the container again, `deploy/switch.sh back` brings the Blood version back.
 - **Delivered means live** when a workspace sets its live address: after pushing to `main`, Ichor watches that address until the pushed commit (or a later one on `main`) is running, and marks the quest stuck after 30 minutes if it is not.
 - **Early merges and short checks.** When a quest reaches `main`, open quests take it in at once, and after a passed Judge a clean merge gets a short check instead of a full new trial.
@@ -26,6 +28,7 @@ bun deploy/shots.ts             # before/after sheets and browser checks (needs 
   - on the card, raw reasons, commits and thread links moved into closed **Details**, and the plan summary appears only while waiting for **Go**;
   - on the quest page, server, model, branch, commit, tries, files, brief, raw reasons and thread links moved into each task's closed **Details**, the plan starts folded except while waiting for **Go**, and duplicate state badges and "x of y done" counts were removed.
 - **No code and no model runs in Ichor itself.** Git and agents work on the servers of the pool.
+- **Proof made by Ichor.** Each task names how to prove it; Ichor runs the commands itself in fresh checkouts on its own servers (and on the old code for repairs and new behaviour), keeps the real output with keys hidden, and shows proof first in chat, the God and the quest page.
 - **Rented machines never hold a key.** They reach the model proxy and GitHub through `/relay/` (`src/relay.ts`) with a token of their own, which may push only to `ichor/` branches and parked refs. Ichor needs `MODEL_URL`, `MODEL_KEY`, `GITHUB_TOKEN` and `ICHOR_ORIGIN` for it. `bun deploy/relay-test.ts` tries it.
 - **Notifications and sharing** reach your phone or browser only when work waits for you (turn Web Push on in Settings, with an optional switch for when something goes live and quiet hours at night), and sharing text, links or pictures into the installed app drops them into the composer unsent.
 - **History** (`bun deploy/ichor.ts history [WORKSPACE]` and the History page in each workspace) shows where each quest's time went, the most frequent reasons for a second try, and what changed against the ten quests before.
