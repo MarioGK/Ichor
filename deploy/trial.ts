@@ -3852,6 +3852,989 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     // Only the tiny tick boundary (~40ms) after planned may be unknown; keep limit generous enough not to flake (< 0.05 min = 3s).
     need(pNorm.parts.unknown < 0.05, `Expected practically no unknown time (< 0.05 min), got ${pNorm.parts.unknown} min (total ${pNorm.minutes} min, parts=${JSON.stringify(pNorm.parts)})`)
   })
+
+  await scenario("new finding in round four goes on and all-new findings stop after round six", async c => {
+    // Part A: new must findings in rounds 1..4 go on and deliver in round 5.
+    const p1 = c.project({ push: "alone" })
+    const judgePrompts: string[] = []
+    let j1 = 0, r1 = 0
+    c.agent(byRole({
+      leader: json({
+        summary: "Create app.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write app", brief: "Write app.txt", role: "builder", done_means: "app.txt works", files: ["app.txt"], after: [] }],
+        tests: ["app.txt passes"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("app.txt", "v1\n")
+        t.ship("Initial app.txt")
+        return json({ done: true, summary: "Wrote v1", checks: [{ what: "cat app.txt", passed: true, saw: "v1" }] })
+      },
+      check: passCheck,
+      repair: t => {
+        r1++
+        t.write("app.txt", `r${r1}\n`)
+        t.ship(`Repair ${r1}`)
+        return json({ done: true, summary: `Repaired ${r1}`, checks: [{ what: "cat app.txt", passed: true, saw: `r${r1}` }] })
+      },
+      judge: t => {
+        judgePrompts.push(t.message)
+        j1++
+        if (j1 <= 4) {
+          return json({
+            passed: false,
+            evidence: [`checked round ${j1}`],
+            asked: [
+              { of: 1, what: "app.txt works", there: true, saw: "base works" },
+              { of: 2, what: "extra wish", there: true, saw: "present" },
+            ],
+            findings: [{ text: `Distinct must bug in round ${j1}`, stops: "must", was: 0 }],
+            gone: [],
+          })
+        }
+        return json({
+          passed: true,
+          built: "Fixed all four rounds of findings in app.txt.",
+          evidence: ["all four bugs repaired"],
+          asked: [
+            { of: 1, what: "app.txt works", there: true, saw: "app.txt passes" },
+            { of: 2, what: "extra wish", there: true, saw: "present" },
+          ],
+          findings: [],
+          gone: [],
+        })
+      },
+    }))
+    const q1 = c.post(p1, { title: "Four new rounds", goal: "app.txt works", words: ["Keep extra wish"] })
+    const done1 = await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned, 60_000)
+    need(done1.round === 5 && j1 === 5 && r1 === 4, `Expected 5 judge rounds and 4 repairs, saw round=${done1.round} j=${j1} r=${r1}.`)
+    need(judgePrompts[0]!.includes("1. app.txt works") && judgePrompts[0]!.includes("2. Keep extra wish"), `Judge prompt must number wishes:\n${judgePrompts[0]}`)
+    need(judgePrompts[1]!.includes("#1 [must, open]: Distinct must bug in round 1"), `Round 2 Judge must see #1 open:\n${judgePrompts[1]}`)
+    need(judgePrompts[2]!.includes("#1 [must, repaired]: Distinct must bug in round 1") && judgePrompts[2]!.includes("#2 [must, open]: Distinct must bug in round 2"),
+      `Round 3 Judge must see #1 repaired and #2 open:\n${judgePrompts[2]}`)
+    need(done1.findings?.length === 4 && done1.findings.every(f => f.weight === "must" && !f.open),
+      `All 4 must findings must be closed on delivery, got ${JSON.stringify(done1.findings)}`)
+
+    // Part B: all-new must findings stop as stuck after round 6.
+    const p2 = c.project({ push: "alone" })
+    let j2 = 0, r2 = 0
+    c.agent(byRole({
+      leader: json({
+        summary: "Create six.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write six", brief: "Write six.txt", role: "builder", done_means: "six.txt works", files: ["six.txt"], after: [] }],
+        tests: ["six.txt passes"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("six.txt", "v0\n")
+        t.ship("Initial six.txt")
+        return json({ done: true, summary: "Wrote v0", checks: [{ what: "cat six.txt", passed: true, saw: "v0" }] })
+      },
+      check: passCheck,
+      repair: t => {
+        r2++
+        t.write("six.txt", `v${r2}\n`)
+        t.ship(`Repair ${r2}`)
+        return json({ done: true, summary: `Repair ${r2}`, checks: [{ what: "cat six.txt", passed: true, saw: `v${r2}` }] })
+      },
+      judge: () => {
+        j2++
+        return json({
+          passed: false,
+          evidence: [`round ${j2}`],
+          findings: [{ text: `Brand new problem number ${j2}`, stops: "must", was: 0 }],
+          gone: [],
+        })
+      },
+    }))
+    const q2 = c.post(p2, { title: "Six rounds limit", goal: "six.txt works" })
+    const stuck2 = await c.waitFor(q2.id, x => x.state === "stuck", 60_000)
+    need(stuck2.round === 6 && j2 === 6 && r2 === 5, `Expected stuck at round 6 after 5 repairs, saw round=${stuck2.round} j=${j2} r=${r2}.`)
+    need(stuck2.why?.includes("It did not pass in 6 rounds"), `Unexpected stuck why: ${stuck2.why}`)
+    need(statusMod.inferStuckCause(stuck2) === "rounds", `Expected rounds stuck cause, got ${statusMod.inferStuckCause(stuck2)}`)
+    need(stuck2.findings?.length === 6 && stuck2.left?.findings.length === 1 && stuck2.left.findings[0] === 6,
+      `Expected 6 findings and left=[6], got findings=${stuck2.findings?.length} left=${JSON.stringify(stuck2.left)}`)
+  })
+
+  await scenario("same finding three times is stuck at round three", async c => {
+    // Part A: same finding repeated via `was`, even when Judge tries to downgrade it to `later` with passed:true.
+    const p1 = c.project({ push: "alone" })
+    let j1 = 0, r1 = 0
+    c.agent(byRole({
+      leader: json({
+        summary: "Create auth.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write auth", brief: "Write auth.txt", role: "builder", done_means: "auth.txt safe", files: ["auth.txt"], after: [] }],
+        tests: ["auth.txt safe"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("auth.txt", "open\n")
+        t.ship("Write auth")
+        return json({ done: true, summary: "Wrote auth", checks: [{ what: "cat auth.txt", passed: true, saw: "open" }] })
+      },
+      check: passCheck,
+      repair: t => {
+        r1++
+        t.write("auth.txt", `try-${r1}\n`)
+        t.ship(`Repair ${r1}`)
+        return json({ done: true, summary: `Repair ${r1}`, checks: [{ what: "cat auth.txt", passed: true, saw: `try-${r1}` }] })
+      },
+      judge: () => {
+        j1++
+        if (j1 === 1) return json({ passed: false, evidence: ["checked"], findings: [{ text: "Missing auth guard", stops: "must", was: 0 }] })
+        if (j1 === 2) return json({ passed: false, evidence: ["checked"], findings: [{ text: "Missing auth guard still present", stops: "must", was: 1 }] })
+        // Round 3: tries to downgrade #1 to "later" and mark passed:true — engine must keep it "must" and stop at round 3.
+        return json({
+          passed: true,
+          evidence: ["checked"],
+          asked: [{ of: 1, what: "auth.txt safe", there: true, saw: "checked" }],
+          findings: [{ text: "Missing auth guard (small)", stops: "later", was: 1 }],
+        })
+      },
+    }))
+    const q1 = c.post(p1, { title: "Same finding three times", goal: "auth.txt safe" })
+    const stuck1 = await c.waitFor(q1.id, x => x.state === "stuck", 45_000)
+    need(stuck1.round === 3 && j1 === 3 && r1 === 2, `Expected stuck at round 3, saw round=${stuck1.round} j=${j1} r=${r1}.`)
+    need(stuck1.why?.includes("It did not pass in 3 rounds"), `Unexpected stuck why: ${stuck1.why}`)
+    need(stuck1.findings?.length === 1 && stuck1.findings[0]!.weight === "must" && stuck1.findings[0]!.open && stuck1.findings[0]!.rounds.join(",") === "1,2,3",
+      `Expected #1 kept as must across rounds 1,2,3, got ${JSON.stringify(stuck1.findings)}`)
+    need(stuck1.left?.findings.join(",") === "1", `Expected left=[1], got ${JSON.stringify(stuck1.left)}`)
+
+    // Part B: equal text ignoring spaces and case with was:0 in round 3 counts as NOT new -> stuck at round 3.
+    const p2 = c.project({ push: "alone" })
+    let j2 = 0, r2 = 0
+    c.agent(byRole({
+      leader: json({
+        summary: "Create ui.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write ui", brief: "Write ui.txt", role: "builder", done_means: "ui.txt ok", files: ["ui.txt"], after: [] }],
+        tests: ["ui.txt ok"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("ui.txt", "v0\n")
+        t.ship("Write ui")
+        return json({ done: true, summary: "Wrote ui", checks: [{ what: "cat ui.txt", passed: true, saw: "v0" }] })
+      },
+      check: passCheck,
+      repair: t => {
+        r2++
+        t.write("ui.txt", `v${r2}\n`)
+        t.ship(`Repair ${r2}`)
+        return json({ done: true, summary: `Repair ${r2}`, checks: [{ what: "cat ui.txt", passed: true, saw: `v${r2}` }] })
+      },
+      judge: () => {
+        j2++
+        if (j2 === 1) return json({ passed: false, evidence: ["checked"], findings: [{ text: "Missing Error Banner", stops: "must", was: 0 }] })
+        if (j2 === 2) return json({ passed: false, evidence: ["checked"], findings: [{ text: "Different round 2 bug", stops: "must", was: 0 }] })
+        return json({ passed: false, evidence: ["checked"], findings: [{ text: "  missing   error\nbanner ", stops: "must", was: 0 }] })
+      },
+    }))
+    const q2 = c.post(p2, { title: "Case-insensitive repeat", goal: "ui.txt ok" })
+    const stuck2 = await c.waitFor(q2.id, x => x.state === "stuck", 45_000)
+    need(stuck2.round === 3 && j2 === 3 && r2 === 2, `Expected stuck at round 3 for text repeat, saw round=${stuck2.round} j=${j2} r=${r2}.`)
+    need(stuck2.findings?.length === 2 && stuck2.findings[0]!.rounds.join(",") === "1,3" && stuck2.findings[0]!.open,
+      `Repeated text must update #1 rather than create #3, got ${JSON.stringify(stuck2.findings)}`)
+  })
+
+  await scenario("only-later findings deliver, are kept in full and make exactly one new quest", async c => {
+    const p = c.project({ push: "alone" })
+    const longLater = `Polish wording in help banner: ${"detail-".repeat(250)}LATER_TAIL_END`
+    let judgeCall = 0, repairPrompt = "", judgeRound2Prompt = ""
+
+    c.agent(byRole({
+      leader: json({
+        summary: "Create feature.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write feature", brief: "Write feature.txt", role: "builder", done_means: "feature.txt ok", files: ["feature.txt"], after: [] }],
+        tests: ["feature.txt ok"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("feature.txt", "part1\n")
+        t.ship("Write feature")
+        return json({ done: true, summary: "Wrote feature", checks: [{ what: "cat feature.txt", passed: true, saw: "part1" }] })
+      },
+      check: passCheck,
+      repair: t => {
+        repairPrompt = t.message
+        t.write("feature.txt", "part1\npart2\n")
+        t.ship("Add missing second wish")
+        return json({ done: true, summary: "Added part2", checks: [{ what: "cat feature.txt", passed: true, saw: "part1 part2" }] })
+      },
+      judge: t => {
+        judgeCall++
+        if (judgeCall === 1) {
+          // Passing with a later finding but missing wish #2 in asked -> must be rejected as unusable!
+          return json({
+            passed: true,
+            evidence: ["checked feature.txt"],
+            asked: [{ of: 1, what: "feature.txt ok", there: true, saw: "present" }],
+            findings: [{ text: "Old tiny nit", stops: "later", was: 0 }],
+            gone: [],
+          })
+        }
+        if (judgeCall === 2) {
+          // Only a later finding, but wish #2 has there:false -> becomes a must finding ("Asked for and not there"), must NOT pass!
+          return json({
+            passed: true,
+            evidence: ["checked feature.txt"],
+            asked: [
+              { of: 1, what: "feature.txt ok", there: true, saw: "part1 is there" },
+              { of: 2, what: "include part2", there: false, saw: "part2 missing from feature.txt" },
+            ],
+            findings: [{ text: "Old tiny nit", stops: "later", was: 0 }],
+            gone: [],
+          })
+        }
+        // Round 2 after repair: Judge writes passed:false next to ONLY a later finding, with valid asked & evidence, and closes #1 via gone.
+        judgeRound2Prompt = t.message
+        return json({
+          passed: false,
+          built: "Added feature.txt with both parts.",
+          evidence: ["feature.txt has part1 and part2"],
+          asked: [
+            { of: 1, what: "feature.txt ok", there: true, saw: "part1 is there" },
+            { of: 2, what: "include part2", there: true, saw: "part2 is there" },
+          ],
+          findings: [{ text: longLater, stops: "later", was: 0 }],
+          gone: [1],
+        })
+      },
+    }))
+
+    const q = c.post(p, {
+      title: "Feature with later nits",
+      goal: "feature.txt has part1",
+      words: ["Also include part2"],
+      room: "room-later",
+      by: "owner-1",
+    })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(judgeCall === 3 && done.round === 2, `Expected unusable retry + repair + round 2 pass, saw judgeCall=${judgeCall} round=${done.round}.`)
+    need(repairPrompt.includes("Asked for and not there:") && repairPrompt.includes("include part2"),
+      `Repair prompt must include missing-asked must finding:\n${repairPrompt}`)
+    need(!repairPrompt.includes("Old tiny nit"), `Repair prompt must NOT include later findings:\n${repairPrompt}`)
+    need(judgeRound2Prompt.includes("#1 [later, open]: Old tiny nit"), `Round 2 Judge must see earlier open later finding:\n${judgeRound2Prompt}`)
+
+    const f1 = done.findings?.find(f => f.n === 1)
+    const f2 = done.findings?.find(f => f.n === 2)
+    const f3 = done.findings?.find(f => f.n === 3)
+    need(f1 && f1.weight === "later" && !f1.open, `Finding #1 must be closed via gone, got ${JSON.stringify(f1)}`)
+    need(f2 && f2.weight === "must" && !f2.open, `Finding #2 must be repaired must, got ${JSON.stringify(f2)}`)
+    need(f3 && f3.weight === "later" && f3.open && f3.text === longLater, `Finding #3 must keep full text open, got ${JSON.stringify(f3)}`)
+
+    // Make a quest of it — twice! Must create exactly one new quest.
+    const countBefore = c.store.all("quest").filter(x => x.project === p.id).length
+    c.act(done, "later")
+    c.act(done, "later")
+    const projQuests = c.store.all("quest").filter(x => x.project === p.id)
+    need(projQuests.length === countBefore + 1, `Expected exactly 1 new quest from act('later'), got ${projQuests.length - countBefore}.`)
+    const updatedDone = c.store.get("quest", done.id)!
+    const made = projQuests.find(x => x.n === updatedDone.laterQuest)
+    need(made && made.title === `Small things left from quest ${done.n}`, `Unexpected later quest: ${JSON.stringify(made)}`)
+    need(made.room === "room-later" && made.by === "owner-1" && made.hero === done.hero,
+      `Later quest must keep room, by, hero: ${JSON.stringify({ room: made.room, by: made.by, hero: made.hero })}`)
+    need(made.goal.includes("LATER_TAIL_END") && made.words?.includes(longLater), "Later quest must include full open later finding text.")
+    need(!made.goal.includes("Old tiny nit") && !made.words?.includes("Old tiny nit"), "Closed later finding must not be copied into the new quest.")
+    c.store.save("project", { ...c.store.get("project", p.id)!, archived: Date.now() })
+  })
+
+  await scenario("a 3,000-character finding reaches the repair prompt and helper check in full", async c => {
+    const p = c.project({ push: "alone" }, { "shared.txt": "top\nline2\nline3\nline4\nline5\nline6\nline7\nbottom\n" })
+    const secret = ["sk", "live", "TrialSecretKey1234567890"].join("_")
+    const longJudgeFinding = `LONG_START ${"detail ".repeat(220)}${secret} ${"more ".repeat(320)}TAIL_JUDGE_3100`
+    const longHelperProblem = `HELPER_START ${"diff ".repeat(620)}TAIL_HELPER_3100`
+    const longShortSaw = `SHORT_START ${"output ".repeat(440)}TAIL_SHORT_3100`
+    need(longJudgeFinding.length > 3_000 && longHelperProblem.length > 3_000 && longShortSaw.length > 3_000, "Test findings must exceed 3,000 chars.")
+    let judgeCall = 0, shortCall = 0, t1CheckCall = 0
+    let builderRedoPrompt = "", repair1Prompt = "", check1Prompt = "", repair2Prompt = "", check2Prompt = ""
+
+    c.agent(byRole({
+      leader: json({
+        summary: "Edit top of shared.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Edit top", brief: "Change top line", role: "builder", done_means: "shared.txt updated", files: ["shared.txt"], after: [] }],
+        tests: ["shared.txt updated"],
+        ask: false,
+      }),
+      builder: t => {
+        if (t.turn === 2) builderRedoPrompt = t.message
+        const cur = readFileSync(join(t.worktree, "shared.txt"), "utf8")
+        t.write("shared.txt", t.turn === 1 ? cur.replace("top\n", "v0\n") : cur.replace("v0\n", "v1\n"))
+        t.ship(t.turn === 1 ? "Write v0" : "Write v1")
+        return json({ done: true, summary: t.turn === 1 ? "Wrote v0" : "Wrote v1", checks: [{ what: "cat shared.txt", passed: true, saw: t.turn === 1 ? "v0" : "v1" }] })
+      },
+      check: t => {
+        if (t.title.includes("[T1][CHECK]")) {
+          t1CheckCall++
+          if (t1CheckCall === 1) return json({ passed: false, checks: [{ what: "bun test", passed: false, saw: "failed" }], problems: [longHelperProblem] })
+        }
+        if (t.title.includes("[T2][CHECK]")) check1Prompt = t.message
+        if (t.title.includes("[T3][CHECK]")) check2Prompt = t.message
+        if (!t.title.includes("[T")) {
+          shortCall++
+          return json({ passed: false, checks: [{ what: "bun test", passed: false, saw: longShortSaw }], problems: [] })
+        }
+        return passCheck
+      },
+      repair: t => {
+        if (t.title.includes("[T2]")) repair1Prompt = t.message
+        if (t.title.includes("[T3]")) repair2Prompt = t.message
+        const cur = readFileSync(join(t.worktree, "shared.txt"), "utf8")
+        t.write("shared.txt", cur.replace(/v\d\n/, t.title.includes("[T2]") ? "v2\n" : "v3\n"))
+        t.ship(`Repair ${t.title}`)
+        return json({ done: true, summary: "Repaired", checks: [{ what: "cat shared.txt", passed: true, saw: "ok" }] })
+      },
+      judge: () => {
+        judgeCall++
+        if (judgeCall === 1) {
+          return json({ passed: false, evidence: ["found long bug"], findings: [{ text: longJudgeFinding, stops: "must", was: 0 }] })
+        }
+        if (judgeCall === 2) {
+          // Move main cleanly so shortCheck runs!
+          const dir = `${root}/repos/long-short-${Date.now()}`
+          gitCmd(["clone", "-q", p.url, dir])
+          const cur = readFileSync(join(dir, "shared.txt"), "utf8")
+          writeFileSync(join(dir, "shared.txt"), cur.replace("bottom\n", "main-bottom\n"))
+          gitCmd(["commit", "-qam", "Main changed bottom"], dir)
+          gitCmd(["push", "-q", "origin", "main"], dir)
+          rmSync(dir, { recursive: true, force: true })
+          return json({ passed: true, evidence: ["v2 ok"], problems: [] })
+        }
+        return json({ passed: true, evidence: ["v3 ok with main"], problems: [] })
+      },
+    }))
+
+    const q = c.post(p, { title: "Long finding test", goal: "shared.txt works" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(t1CheckCall === 2 && judgeCall === 3 && shortCall === 1, `Expected 2 T1 checks, 3 judge calls and 1 short check, saw t1Check=${t1CheckCall} judge=${judgeCall} short=${shortCall}.`)
+    need(builderRedoPrompt.includes("HELPER_START") && builderRedoPrompt.includes("TAIL_HELPER_3100"),
+      "Builder helper check 3,000+ char problem must reach builder redo prompt in full.")
+    need(repair1Prompt.includes("LONG_START") && repair1Prompt.includes("TAIL_JUDGE_3100") && repair1Prompt.includes("(hidden)") && !repair1Prompt.includes(secret),
+      "Judge 3,000+ char finding must reach repair prompt in full with secret hidden.")
+    need(check1Prompt.includes("LONG_START") && check1Prompt.includes("TAIL_JUDGE_3100") && !check1Prompt.includes(secret),
+      "Judge 3,000+ char finding must reach helper check prompt in full with secret hidden.")
+    need(repair2Prompt.includes("SHORT_START") && repair2Prompt.includes("TAIL_SHORT_3100"),
+      "Short check 3,000+ char failed check must reach repair prompt in full.")
+    need(check2Prompt.includes("SHORT_START") && check2Prompt.includes("TAIL_SHORT_3100"),
+      "Short check 3,000+ char failed check must reach helper check prompt in full.")
+    need(done.findings?.some(f => f.text.includes("TAIL_JUDGE_3100")) && done.findings?.some(f => f.text.includes("TAIL_SHORT_3100")),
+      "Both long findings must be kept in full on quest.findings.")
+  })
+
+  await scenario("Try again and add on a stuck quest start with repairing the last findings in full", async c => {
+    // Part A: act(stuck, "again") begins with a repair task holding the last 3,000-char finding in full, keeps findings for next Judge.
+    const p1 = c.project({ push: "alone" })
+    const longStuck = `STUCK_START ${"context ".repeat(390)}STUCK_TAIL_END`
+    let j1 = 0, r1 = 0, firstAfterAgain = "", repairAfterAgainPrompt = "", judgeAfterAgainPrompt = ""
+    let afterAgain = false
+
+    c.agent(byRole({
+      leader: json({
+        summary: "Create stuck.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write stuck", brief: "Write stuck.txt", role: "builder", done_means: "stuck.txt fixed", files: ["stuck.txt"], after: [] }],
+        tests: ["stuck.txt fixed"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("stuck.txt", "v0\n")
+        t.ship("Initial")
+        return json({ done: true, summary: "Wrote v0", checks: [{ what: "cat stuck.txt", passed: true, saw: "v0" }] })
+      },
+      check: passCheck,
+      repair: t => {
+        if (afterAgain && !firstAfterAgain) firstAfterAgain = t.title
+        if (afterAgain) repairAfterAgainPrompt = t.message
+        r1++
+        t.write("stuck.txt", `r${r1}\n`)
+        t.ship(`Repair ${r1}`)
+        return json({ done: true, summary: `Repair ${r1}`, checks: [{ what: "cat stuck.txt", passed: true, saw: `r${r1}` }] })
+      },
+      judge: t => {
+        if (afterAgain && !firstAfterAgain) firstAfterAgain = t.title
+        if (afterAgain) judgeAfterAgainPrompt = t.message
+        j1++
+        if (j1 <= 2) return json({ passed: false, evidence: ["still broken"], findings: [{ text: "Recurring bug", stops: "must", was: j1 === 1 ? 0 : 1 }] })
+        if (j1 === 3) return json({ passed: false, evidence: ["still broken r3"], findings: [{ text: longStuck, stops: "must", was: 1 }] })
+        return json({ passed: true, evidence: ["now fixed"], findings: [] })
+      },
+    }))
+
+    const q1 = c.post(p1, { title: "Try again after stuck", goal: "stuck.txt fixed" })
+    const stuck1 = await c.waitFor(q1.id, x => x.state === "stuck", 45_000)
+    need(stuck1.round === 3 && stuck1.left?.findings.join(",") === "1" && stuck1.left.files?.includes("stuck.txt"),
+      `Expected left with finding 1 and stuck.txt, got ${JSON.stringify(stuck1.left)}`)
+    afterAgain = true
+    c.act(stuck1, "again")
+    const afterAct1 = c.store.get("quest", q1.id)!
+    need(!afterAct1.left && afterAct1.round === 1 && afterAct1.findings?.length === 1,
+      `act('again') must clear left, reset round=1 and keep findings: ${JSON.stringify({ left: afterAct1.left, round: afterAct1.round, findings: afterAct1.findings?.length })}`)
+    const done1 = await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(firstAfterAgain.includes("[REPAIR]"), `First agent after Try again must be REPAIR, got "${firstAfterAgain}".`)
+    need(repairAfterAgainPrompt.includes("STUCK_START") && repairAfterAgainPrompt.includes("STUCK_TAIL_END") && repairAfterAgainPrompt.includes("stuck.txt"),
+      "Repair after Try again must get the full last finding and changed files.")
+    need(judgeAfterAgainPrompt.includes("Earlier findings:") && judgeAfterAgainPrompt.includes("STUCK_TAIL_END"),
+      "Next Judge after Try again must still receive earlier findings in full.")
+    need(done1.round === 1 && j1 === 4 && r1 === 3, `Expected round=1 delivery with 4 judges and 3 repairs, saw round=${done1.round} j=${j1} r=${r1}.`)
+
+    // Part B: add() on a stuck quest with left runs the repair task FIRST, then the added-words task.
+    const p2 = c.project({ push: "alone" })
+    const longAddStuck = `ADD_STUCK_START ${"context ".repeat(390)}ADD_STUCK_TAIL`
+    let j2 = 0, r2 = 0, afterAdd = false
+    const orderAfterAdd: string[] = []
+    let addRepairPrompt = "", addBuilderPrompt = ""
+
+    c.agent(byRole({
+      leader: json({
+        summary: "Create doc.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write doc", brief: "Write doc.txt", role: "builder", done_means: "doc.txt ok", files: ["doc.txt"], after: [] }],
+        tests: ["doc.txt ok"],
+        ask: false,
+      }),
+      builder: t => {
+        if (afterAdd) { orderAfterAdd.push("builder"); addBuilderPrompt = t.message }
+        t.write("doc.txt", afterAdd ? "repaired\nfooter\n" : "v0\n")
+        t.ship(afterAdd ? "Add footer" : "Write v0")
+        return json({ done: true, summary: afterAdd ? "Added footer" : "Wrote v0", checks: [{ what: "cat doc.txt", passed: true, saw: "ok" }] })
+      },
+      check: passCheck,
+      repair: t => {
+        r2++
+        if (afterAdd) { orderAfterAdd.push("repair"); addRepairPrompt = t.message }
+        t.write("doc.txt", afterAdd ? "repaired\n" : `try-${r2}\n`)
+        t.ship(`Repair doc ${r2}`)
+        return json({ done: true, summary: `Repaired doc ${r2}`, checks: [{ what: "cat doc.txt", passed: true, saw: "repaired" }] })
+      },
+      judge: () => {
+        j2++
+        if (j2 <= 2) return json({ passed: false, evidence: ["broken"], findings: [{ text: "Doc broken", stops: "must", was: j2 === 1 ? 0 : 1 }] })
+        if (j2 === 3) return json({ passed: false, evidence: ["broken r3"], findings: [{ text: longAddStuck, stops: "must", was: 1 }] })
+        return json({ passed: true, evidence: ["repaired with footer"], findings: [] })
+      },
+    }))
+
+    const q2 = c.post(p2, { title: "Add on stuck", goal: "doc.txt ok" })
+    const stuck2 = await c.waitFor(q2.id, x => x.state === "stuck", 45_000)
+    need(!!stuck2.left?.findings.length, "Expected left set on stuck quest before add().")
+    afterAdd = true
+    quests.add(stuck2, "Also add a footer")
+    const done2 = await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(orderAfterAdd.join(",") === "repair,builder", `Expected repair then added-words builder, got ${JSON.stringify(orderAfterAdd)}`)
+    need(addRepairPrompt.includes("ADD_STUCK_START") && addRepairPrompt.includes("ADD_STUCK_TAIL"),
+      "Repair task from add() on stuck quest must get full last finding.")
+    need(addBuilderPrompt.includes("Also add a footer"), `Added-words builder must get added text:\n${addBuilderPrompt}`)
+    need(c.mainFile(p2, "doc.txt") === "repaired\nfooter\n", `Unexpected doc.txt: ${c.mainFile(p2, "doc.txt")}`)
+    need(done2.state === "delivered" && !done2.left, "Quest must deliver cleanly with left cleared.")
+  })
+
+  await scenario("findings sharing an earlier was keep every text, weight and round limit", async c => {
+    // Part A: two musts with the same was both reach repair in full; in round 3, one by was + one by equal text
+    // still keep both texts and count as not new for the 3-round limit.
+    const p1 = c.project({ push: "alone" })
+    const longMustA = `MUST_A_START ${"alpha ".repeat(120)}MUST_A_TAIL`
+    const longMustB = `MUST_B_START ${"beta ".repeat(120)}MUST_B_TAIL`
+    let j1 = 0, r1 = 0
+    const repairPrompts1: string[] = []
+    const judgePrompts1: string[] = []
+    c.agent(byRole({
+      leader: json({
+        summary: "Create login.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write login", brief: "Write login.txt", role: "builder", done_means: "login.txt works", files: ["login.txt"], after: [] }],
+        tests: ["login.txt works"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("login.txt", "v0\n")
+        t.ship("Initial login")
+        return json({ done: true, summary: "Wrote v0", checks: [{ what: "cat login.txt", passed: true, saw: "v0" }] })
+      },
+      check: passCheck,
+      repair: t => {
+        r1++
+        repairPrompts1.push(t.message)
+        t.write("login.txt", `r${r1}\n`)
+        t.ship(`Repair ${r1}`)
+        return json({ done: true, summary: `Repair ${r1}`, checks: [{ what: "cat login.txt", passed: true, saw: `r${r1}` }] })
+      },
+      judge: t => {
+        judgePrompts1.push(t.message)
+        j1++
+        if (j1 === 1) {
+          return json({ passed: false, evidence: ["r1"], findings: [{ text: "Original login bug", stops: "must", was: 0 }] })
+        }
+        if (j1 === 2) {
+          return json({
+            passed: false,
+            evidence: ["r2"],
+            findings: [
+              { text: longMustA, stops: "must", was: 1 },
+              { text: longMustB, stops: "must", was: 1 },
+            ],
+          })
+        }
+        // Round 3: one by was:1, one matching #1 by equal text with was:0, plus a later with was:1 -> stuck at round 3.
+        return json({
+          passed: false,
+          evidence: ["r3"],
+          findings: [
+            { text: "Login still fails on empty email", stops: "must", was: 1 },
+            { text: longMustA, stops: "must", was: 0 },
+            { text: "Polish login button spacing", stops: "later", was: 1 },
+          ],
+        })
+      },
+    }))
+    const q1 = c.post(p1, { title: "Two musts same was", goal: "login.txt works" })
+    const stuck1 = await c.waitFor(q1.id, x => x.state === "stuck", 45_000)
+    need(stuck1.round === 3 && j1 === 3 && r1 === 2, `Expected stuck at round 3 after 2 repairs, saw round=${stuck1.round} j=${j1} r=${r1}.`)
+    need(repairPrompts1[1]!.includes("MUST_A_START") && repairPrompts1[1]!.includes("MUST_A_TAIL")
+      && repairPrompts1[1]!.includes("MUST_B_START") && repairPrompts1[1]!.includes("MUST_B_TAIL"),
+      `Round 2 repair prompt must include both musts in full:\n${repairPrompts1[1]}`)
+    need(judgePrompts1[2]!.includes(`#1 [must, open]: ${longMustA}`) && judgePrompts1[2]!.includes(`#2 [must, open]: ${longMustB}`),
+      `Round 3 Judge must see both #1 and #2 open in full:\n${judgePrompts1[2]}`)
+    need(stuck1.findings?.length === 4, `Expected 4 findings kept, got ${JSON.stringify(stuck1.findings)}`)
+    need(stuck1.findings[0]!.text === "Login still fails on empty email" && stuck1.findings[0]!.weight === "must" && stuck1.findings[0]!.open,
+      `Unexpected #1: ${JSON.stringify(stuck1.findings[0])}`)
+    need(stuck1.findings[1]!.text === longMustB && stuck1.findings[1]!.weight === "must" && !stuck1.findings[1]!.open,
+      `Unexpected #2: ${JSON.stringify(stuck1.findings[1])}`)
+    need(stuck1.findings[2]!.text === longMustA && stuck1.findings[2]!.weight === "must" && stuck1.findings[2]!.open,
+      `Unexpected #3: ${JSON.stringify(stuck1.findings[2])}`)
+    need(stuck1.findings[3]!.text === "Polish login button spacing" && stuck1.findings[3]!.weight === "later" && stuck1.findings[3]!.open,
+      `Unexpected #4: ${JSON.stringify(stuck1.findings[3])}`)
+    need(stuck1.left?.findings.join(",") === "1,3", `Expected left=[1,3], got ${JSON.stringify(stuck1.left)}`)
+
+    // Part B: a must and a later with the same was (tested in both orders: must-then-later and later-then-must)
+    // keep both texts, never replace the must's text with the later's, and send the must to repair.
+    for (const order of ["must-first", "later-first"] as const) {
+      const p2 = c.project({ push: "alone" })
+      let j2 = 0, r2 = 0
+      const repairPrompts2: string[] = []
+      c.agent(byRole({
+        leader: json({
+          summary: "Create save.txt.",
+          hard: 1,
+          tasks: [{ n: 1, title: "Write save", brief: "Write save.txt", role: "builder", done_means: "save.txt works", files: ["save.txt"], after: [] }],
+          tests: ["save.txt works"],
+          ask: false,
+        }),
+        builder: t => {
+          t.write("save.txt", "v0\n")
+          t.ship("Initial save")
+          return json({ done: true, summary: "Wrote v0", checks: [{ what: "cat save.txt", passed: true, saw: "v0" }] })
+        },
+        check: passCheck,
+        repair: t => {
+          r2++
+          repairPrompts2.push(t.message)
+          t.write("save.txt", `r${r2}\n`)
+          t.ship(`Repair ${r2}`)
+          return json({ done: true, summary: `Repair ${r2}`, checks: [{ what: "cat save.txt", passed: true, saw: `r${r2}` }] })
+        },
+        judge: () => {
+          j2++
+          if (j2 === 1) {
+            return json({ passed: false, evidence: ["r1"], findings: [{ text: "Save drops edits", stops: "must", was: 0 }] })
+          }
+          if (j2 === 2) {
+            const mustItem = { text: "Save still drops concurrent edits", stops: "must", was: 1 }
+            const laterItem = { text: "Align save button icon", stops: "later", was: 1 }
+            return json({
+              passed: true,
+              evidence: ["r2"],
+              asked: [{ of: 1, what: "save.txt works", there: true, saw: "checked" }],
+              findings: order === "must-first" ? [mustItem, laterItem] : [laterItem, mustItem],
+            })
+          }
+          return json({
+            passed: true,
+            built: "Fixed save.txt.",
+            evidence: ["r3"],
+            asked: [{ of: 1, what: "save.txt works", there: true, saw: "works" }],
+            findings: [],
+            gone: [],
+          })
+        },
+      }))
+      const q2 = c.post(p2, { title: `Must and later same was (${order})`, goal: "save.txt works" })
+      const done2 = await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+      need(done2.round === 3 && j2 === 3 && r2 === 2, `${order}: expected round=3 j=3 r=2, saw round=${done2.round} j=${j2} r=${r2}.`)
+      need(repairPrompts2[1]!.includes("Save still drops concurrent edits") && !repairPrompts2[1]!.includes("Align save button icon"),
+        `${order}: round 2 repair must get must text and not later text:\n${repairPrompts2[1]}`)
+      const fMust = done2.findings?.find(f => f.text === "Save still drops concurrent edits")
+      const fLater = done2.findings?.find(f => f.text === "Align save button icon")
+      need(fMust && fMust.weight === "must" && !fMust.open, `${order}: expected closed must finding, got ${JSON.stringify(done2.findings)}`)
+      need(fLater && fLater.weight === "later" && fLater.open && fLater.n !== fMust.n,
+        `${order}: expected open later finding with its own number, got ${JSON.stringify(done2.findings)}`)
+    }
+
+    // Part C: two laters with the same was are both kept open in full with their own numbers.
+    const p3 = c.project({ push: "alone" })
+    let j3 = 0
+    c.agent(byRole({
+      leader: json({
+        summary: "Create polish.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write polish", brief: "Write polish.txt", role: "builder", done_means: "polish.txt works", files: ["polish.txt"], after: [] }],
+        tests: ["polish.txt works"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("polish.txt", "v0\n")
+        t.ship("Initial polish")
+        return json({ done: true, summary: "Wrote v0", checks: [{ what: "cat polish.txt", passed: true, saw: "v0" }] })
+      },
+      check: passCheck,
+      repair: t => {
+        t.write("polish.txt", "v1\n")
+        t.ship("Repair polish")
+        return json({ done: true, summary: "Repaired", checks: [{ what: "cat polish.txt", passed: true, saw: "v1" }] })
+      },
+      judge: () => {
+        j3++
+        if (j3 === 1) {
+          return json({
+            passed: false,
+            evidence: ["r1"],
+            findings: [
+              { text: "Crash on start", stops: "must", was: 0 },
+              { text: "Initial wording nit", stops: "later", was: 0 },
+            ],
+          })
+        }
+        return json({
+          passed: true,
+          built: "Fixed polish.txt.",
+          evidence: ["r2"],
+          asked: [{ of: 1, what: "polish.txt works", there: true, saw: "works" }],
+          findings: [
+            { text: "Wording nit on header", stops: "later", was: 2 },
+            { text: "Wording nit on footer", stops: "later", was: 2 },
+          ],
+          gone: [],
+        })
+      },
+    }))
+    const q3 = c.post(p3, { title: "Two laters same was", goal: "polish.txt works" })
+    const done3 = await c.waitFor(q3.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(done3.round === 2 && j3 === 2, `Expected delivery in round 2, saw round=${done3.round} j=${j3}.`)
+    const openLaters = (done3.findings ?? []).filter(f => f.weight === "later" && f.open)
+    need(openLaters.length === 2
+      && openLaters.some(f => f.n === 2 && f.text === "Wording nit on header")
+      && openLaters.some(f => f.n === 3 && f.text === "Wording nit on footer"),
+      `Expected both laters kept open with distinct numbers, got ${JSON.stringify(done3.findings)}`)
+    c.act(done3, "later")
+    const laterQ = c.store.all("quest").find(x => x.project === p3.id && x.n === c.store.get("quest", done3.id)?.laterQuest)
+    need(laterQ && laterQ.words?.includes("Wording nit on header") && laterQ.words?.includes("Wording nit on footer"),
+      `Follow-up later quest must include both later texts, got ${JSON.stringify(laterQ)}`)
+    c.store.save("project", { ...c.store.get("project", p3.id)!, archived: Date.now() })
+  })
+
+  await scenario("missing wish with there:false reaches repair alongside another must finding", async c => {
+    const p = c.project({ push: "alone" })
+    let j = 0, r = 0
+    let repairPrompt = "", judgeRound2Prompt = ""
+    c.agent(byRole({
+      leader: json({
+        summary: "Create core.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write core", brief: "Write core.txt", role: "builder", done_means: "core.txt works", files: ["core.txt"], after: [] }],
+        tests: ["core.txt works"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("core.txt", "core\n")
+        t.ship("Write core")
+        return json({ done: true, summary: "Wrote core", checks: [{ what: "cat core.txt", passed: true, saw: "core" }] })
+      },
+      check: passCheck,
+      repair: t => {
+        r++
+        repairPrompt = t.message
+        t.write("core.txt", "core fixed\nversion 1\n")
+        t.ship("Fix crash and add footer")
+        return json({ done: true, summary: "Fixed both", checks: [{ what: "cat core.txt", passed: true, saw: "core fixed version 1" }] })
+      },
+      judge: t => {
+        j++
+        if (j === 1) {
+          return json({
+            passed: false,
+            evidence: ["checked core.txt"],
+            asked: [
+              { of: 1, what: "core.txt works", there: true, saw: "core present" },
+              { of: 2, what: "Include version footer", there: false, saw: "footer missing from core.txt" },
+            ],
+            findings: [{ text: "Crash on empty input", stops: "must", was: 0 }],
+            gone: [],
+          })
+        }
+        judgeRound2Prompt = t.message
+        return json({
+          passed: true,
+          built: "Fixed empty input crash and added version footer.",
+          evidence: ["core.txt handles empty input and has footer"],
+          asked: [
+            { of: 1, what: "core.txt works", there: true, saw: "core fixed" },
+            { of: 2, what: "Include version footer", there: true, saw: "version 1 present" },
+          ],
+          findings: [],
+          gone: [],
+        })
+      },
+    }))
+    const q = c.post(p, { title: "Missing wish with must finding", goal: "core.txt works", words: ["Include version footer"] })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(done.round === 2 && j === 2 && r === 1, `Expected 1 repair and round 2 delivery, saw round=${done.round} j=${j} r=${r}.`)
+    need(repairPrompt.includes("Crash on empty input") && repairPrompt.includes("Asked for and not there: Include version footer (footer missing from core.txt)"),
+      `Repair prompt must include both the must finding and the there:false wish:\n${repairPrompt}`)
+    need(judgeRound2Prompt.includes("#1 [must, open]: Crash on empty input")
+      && judgeRound2Prompt.includes("#2 [must, open]: Asked for and not there: Include version footer (footer missing from core.txt)"),
+      `Round 2 Judge must see both must findings:\n${judgeRound2Prompt}`)
+    need(done.findings?.length === 2 && done.findings.every(f => f.weight === "must" && !f.open),
+      `Both must findings must be closed on delivery, got ${JSON.stringify(done.findings)}`)
+  })
+
+  await scenario("missing wishes count as new when new or repeating a new finding, and stop at round three when repeated", async c => {
+    const simpleLeader = (file: string) => json({
+      summary: `Create ${file}.`,
+      hard: 1,
+      tasks: [{ n: 1, title: `Write ${file}`, brief: `Write ${file}`, role: "builder", done_means: `${file} works`, files: [file], after: [] }],
+      tests: [`${file} works`],
+      ask: false,
+    })
+    const simpleBuilder = (file: string) => (t: Turn) => {
+      t.write(file, "v0\n")
+      t.ship(`Write ${file}`)
+      return json({ done: true, summary: `Wrote ${file}`, checks: [{ what: `cat ${file}`, passed: true, saw: "v0" }] })
+    }
+    const simpleRepair = (file: string, count: { n: number }) => (t: Turn) => {
+      count.n++
+      t.write(file, `r${count.n}\n`)
+      t.ship(`Repair ${count.n}`)
+      return json({ done: true, summary: `Repair ${count.n}`, checks: [{ what: `cat ${file}`, passed: true, saw: `r${count.n}` }] })
+    }
+
+    // Part A: wish 1 marked there:false (without was) repeating each round's new must finding goes past round 3 and delivers in round 5.
+    {
+      const p = c.project({ push: "alone" })
+      let j = 0, firstPrompt = ""
+      const rep = { n: 0 }
+      const bugs = [
+        { finding: "src/app.ts: parser crashes on empty input stream", saw: "parser crashes on empty input" },
+        { finding: "src/sort.ts: wrong sort order when priorities tie", saw: "wrong sort order when priorities tie" },
+        { finding: "src/save.ts: timeout during concurrent file write", saw: "timeout during concurrent file write" },
+        { finding: "src/cli.ts: exit code is zero on invalid flag", saw: "exit code zero on invalid flag" },
+      ]
+      c.agent(byRole({
+        leader: simpleLeader("repeat.txt"),
+        builder: simpleBuilder("repeat.txt"),
+        check: passCheck,
+        repair: simpleRepair("repeat.txt", rep),
+        judge: t => {
+          if (!firstPrompt) firstPrompt = t.message
+          j++
+          if (j <= bugs.length) {
+            const b = bugs[j - 1]!
+            return json({
+              passed: false,
+              evidence: [`checked round ${j}`],
+              asked: [{ of: 1, what: "repeat.txt works", there: false, saw: b.saw }],
+              findings: [{ text: b.finding, stops: "must", was: 0 }],
+              gone: [],
+            })
+          }
+          return json({
+            passed: true,
+            built: "Fixed all four bugs in repeat.txt.",
+            evidence: ["all four fixed"],
+            asked: [{ of: 1, what: "repeat.txt works", there: true, saw: "all checks pass" }],
+            findings: [],
+            gone: [],
+          })
+        },
+      }))
+      const q = c.post(p, { title: "Goal false repeats new finding", goal: "repeat.txt works" })
+      const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 60_000)
+      need(firstPrompt.includes('When "there": false, set "was" as in "findings"'), `Judge prompt must explain was on asked:\n${firstPrompt}`)
+      need(done.round === 5 && j === 5 && rep.n === 4, `Part A expected round=5 j=5 r=4, saw round=${done.round} j=${j} r=${rep.n}.`)
+      need(done.findings?.length === 4 && done.findings.every(f => !f.open),
+        `Part A expected 4 closed findings without duplicate Asked entries, got ${JSON.stringify(done.findings)}`)
+    }
+
+    // Part B: wish 1 marked there:false with explicit was:0 in rounds 1..4 (no findings array) goes past round 3 and delivers in round 5.
+    {
+      const p = c.project({ push: "alone" })
+      let j = 0
+      const rep = { n: 0 }
+      c.agent(byRole({
+        leader: simpleLeader("waszero.txt"),
+        builder: simpleBuilder("waszero.txt"),
+        check: passCheck,
+        repair: simpleRepair("waszero.txt", rep),
+        judge: () => {
+          j++
+          if (j <= 4) {
+            return json({
+              passed: false,
+              evidence: [`round ${j}`],
+              asked: [{ of: 1, what: "waszero.txt works", there: false, saw: `different problem number ${j}`, was: 0 }],
+              findings: [],
+              gone: [],
+            })
+          }
+          return json({
+            passed: true,
+            built: "All four missing-wish problems resolved.",
+            evidence: ["all resolved"],
+            asked: [{ of: 1, what: "waszero.txt works", there: true, saw: "works now" }],
+            findings: [],
+            gone: [],
+          })
+        },
+      }))
+      const q = c.post(p, { title: "Asked was:0 each round", goal: "waszero.txt works" })
+      const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 60_000)
+      need(done.round === 5 && j === 5 && rep.n === 4, `Part B expected round=5 j=5 r=4, saw round=${done.round} j=${j} r=${rep.n}.`)
+    }
+
+    // Part C: different numbered wishes missing in rounds 1, 2, 3 (without was, findings: []) count as new and go on to round 4.
+    {
+      const p = c.project({ push: "alone" })
+      let j = 0
+      const rep = { n: 0 }
+      c.agent(byRole({
+        leader: simpleLeader("wishes.txt"),
+        builder: simpleBuilder("wishes.txt"),
+        check: passCheck,
+        repair: simpleRepair("wishes.txt", rep),
+        judge: () => {
+          j++
+          const missingOf = j <= 3 ? j + 1 : 0
+          return json({
+            passed: missingOf === 0,
+            built: missingOf === 0 ? "All wishes delivered." : undefined,
+            evidence: [`round ${j}`],
+            asked: [
+              { of: 1, what: "wishes.txt works", there: true, saw: "core works" },
+              { of: 2, what: "Dark mode", there: missingOf !== 2, saw: missingOf === 2 ? "dark mode missing" : "dark mode ok" },
+              { of: 3, what: "CSV export", there: missingOf !== 3, saw: missingOf === 3 ? "CSV export missing" : "CSV export ok" },
+              { of: 4, what: "Keyboard shortcut", there: missingOf !== 4, saw: missingOf === 4 ? "shortcut missing" : "shortcut ok" },
+            ],
+            findings: [],
+            gone: [],
+          })
+        },
+      }))
+      const q = c.post(p, { title: "Different missing wishes", goal: "wishes.txt works", words: ["Dark mode", "CSV export", "Keyboard shortcut"] })
+      const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 60_000)
+      need(done.round === 4 && j === 4 && rep.n === 3, `Part C expected round=4 j=4 r=3, saw round=${done.round} j=${j} r=${rep.n}.`)
+    }
+
+    // Part D: same missing wish (of:2, reworded saw, no was) in 3 rounds alongside new findings each round -> stuck at round 3.
+    {
+      const p = c.project({ push: "alone" })
+      let j = 0
+      const rep = { n: 0 }
+      const saws = ["footer missing from page", "footer still absent", "no version footer rendered"]
+      c.agent(byRole({
+        leader: simpleLeader("stuckwish.txt"),
+        builder: simpleBuilder("stuckwish.txt"),
+        check: passCheck,
+        repair: simpleRepair("stuckwish.txt", rep),
+        judge: () => {
+          j++
+          return json({
+            passed: false,
+            evidence: [`round ${j}`],
+            asked: [
+              { of: 1, what: "stuckwish.txt works", there: true, saw: "core works" },
+              { of: 2, what: "Include version footer", there: false, saw: saws[j - 1] ?? "still missing" },
+            ],
+            findings: [{ text: `Unrelated new bug number ${j} in parser`, stops: "must", was: 0 }],
+            gone: [],
+          })
+        },
+      }))
+      const q = c.post(p, { title: "Same missing wish three rounds", goal: "stuckwish.txt works", words: ["Include version footer"] })
+      const stuck = await c.waitFor(q.id, x => x.state === "stuck", 45_000)
+      need(stuck.round === 3 && j === 3 && rep.n === 2, `Part D expected stuck at round=3 j=3 r=2, saw round=${stuck.round} j=${j} r=${rep.n}.`)
+      const footerFinding = stuck.findings?.find(f => f.wishes?.includes(2))
+      need(footerFinding && footerFinding.rounds.join(",") === "1,2,3" && footerFinding.open,
+        `Part D expected wish-2 finding across rounds 1,2,3, got ${JSON.stringify(stuck.findings)}`)
+    }
+
+    // Part E: same missing wish with explicit was:1 on asked -> stuck at round 3.
+    {
+      const p = c.project({ push: "alone" })
+      let j = 0
+      const rep = { n: 0 }
+      c.agent(byRole({
+        leader: simpleLeader("wasone.txt"),
+        builder: simpleBuilder("wasone.txt"),
+        check: passCheck,
+        repair: simpleRepair("wasone.txt", rep),
+        judge: () => {
+          j++
+          return json({
+            passed: false,
+            evidence: [`round ${j}`],
+            asked: [{ of: 1, what: "wasone.txt works", there: false, saw: `still broken try ${j}`, was: j === 1 ? 0 : 1 }],
+            findings: [],
+            gone: [],
+          })
+        },
+      }))
+      const q = c.post(p, { title: "Asked was:1 three rounds", goal: "wasone.txt works" })
+      const stuck = await c.waitFor(q.id, x => x.state === "stuck", 45_000)
+      need(stuck.round === 3 && j === 3 && rep.n === 2, `Part E expected stuck at round=3 j=3 r=2, saw round=${stuck.round} j=${j} r=${rep.n}.`)
+      need(stuck.findings?.length === 1 && stuck.findings[0]!.rounds.join(",") === "1,2,3",
+        `Part E expected single finding across 1,2,3, got ${JSON.stringify(stuck.findings)}`)
+    }
+
+    // Part F: same missing wish with was:0 and equal normalized text in round 1 and round 3 -> stuck at round 3.
+    {
+      const p = c.project({ push: "alone" })
+      let j = 0
+      const rep = { n: 0 }
+      c.agent(byRole({
+        leader: simpleLeader("normasked.txt"),
+        builder: simpleBuilder("normasked.txt"),
+        check: passCheck,
+        repair: simpleRepair("normasked.txt", rep),
+        judge: () => {
+          j++
+          if (j === 2) {
+            return json({
+              passed: false,
+              evidence: ["round 2"],
+              asked: [{ of: 1, what: "normasked.txt works", there: false, saw: "different round 2 issue", was: 0 }],
+              findings: [],
+              gone: [],
+            })
+          }
+          return json({
+            passed: false,
+            evidence: [`round ${j}`],
+            asked: [{ of: 1, what: j === 1 ? "normasked.txt works" : "  NORMASKED.TXT   works ", there: false, saw: j === 1 ? "Export Missing" : "  export   missing ", was: 0 }],
+            findings: [],
+            gone: [],
+          })
+        },
+      }))
+      const q = c.post(p, { title: "Asked equal text with was:0", goal: "normasked.txt works" })
+      const stuck = await c.waitFor(q.id, x => x.state === "stuck", 45_000)
+      need(stuck.round === 3 && j === 3 && rep.n === 2, `Part F expected stuck at round=3 j=3 r=2, saw round=${stuck.round} j=${j} r=${rep.n}.`)
+      need(stuck.findings?.length === 2 && stuck.findings[0]!.rounds.join(",") === "1,3" && stuck.findings[0]!.open,
+        `Part F expected round 3 repeat to reopen #1, got ${JSON.stringify(stuck.findings)}`)
+    }
+  })
 } finally {
   cleanup()
 }

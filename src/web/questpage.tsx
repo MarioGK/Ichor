@@ -7,7 +7,7 @@ import { order, useAllTasks, useLeader, useLive, useProjectArchived, useTasks } 
 import { Markdown } from "./markdown.tsx"
 import { MainButton, NowNext, StepLine } from "./now.tsx"
 import { hasLeftOver, LeftOver, Shots } from "./promises.tsx"
-import { extractRounds, JudgeRounds, Orders, Party, Since, Thread, Way } from "./quest.tsx"
+import { extractRounds, JudgeRounds, Orders, Party, questPath, Since, Thread, Way } from "./quest.tsx"
 import { useJumpSeq } from "./search.tsx"
 import { TaskList } from "./tasks.tsx"
 import { clock, day, Face, go, Icon, isShortCheck, mark, over, span, WorkspaceLogo } from "./ui.tsx"
@@ -221,6 +221,7 @@ export type QuestPageViewProps = {
   media: Media[]
   usualMap?: Usual
   titleOf?: (n: number) => string | undefined
+  laterQuest?: Quest
   locked?: boolean
   backTo: string
   backLabel: string
@@ -234,7 +235,7 @@ export type QuestPageViewProps = {
 }
 
 const QUEST_DETAIL_TARGETS = new Set([
-  "details", "why", "way", "party", "rounds", "evidence", "threads", "commit", "leftover", "learned", "hardness", "timeline", "shots",
+  "details", "why", "way", "party", "rounds", "evidence", "later", "threads", "commit", "leftover", "learned", "hardness", "timeline", "shots",
 ])
 
 function parseTaskTarget(target?: string): string | undefined {
@@ -256,6 +257,7 @@ export function QuestPageView({
   media,
   usualMap,
   titleOf,
+  laterQuest,
   locked,
   backTo,
   backLabel,
@@ -423,12 +425,15 @@ export function QuestPageView({
     || q.state === "judging"
   )
   const hasDetailShots = !showShotsInHero && !!q.shots?.length
+  const laterFindings = (q.findings ?? []).filter(f => f.weight === "later" && f.open)
+  const hasLaterBlock = laterFindings.length > 0
   const hasQuestDetails = !!(
     q.why
     || tasks.length > 0
     || hasPartyBlock
     || rounds.length > 0
     || hasStandaloneEvidence
+    || hasLaterBlock
     || hasThreadsBlock
     || q.commit
     || hasDetailShots
@@ -601,6 +606,23 @@ export function QuestPageView({
               <ul className="qp-list">{q.evidence!.map((ev, i) => <li key={i}><Markdown text={ev} /></li>)}</ul>
             </div>}
 
+            {hasLaterBlock && <div className="qp-detail-block" data-target="later" data-flash={flashed === "later" || undefined}>
+              <h3>Small things left</h3>
+              <ul className="qp-list">{laterFindings.map(f => <li key={f.n}><Markdown text={f.text} /></li>)}</ul>
+              {canAct && (q.state === "going" || q.state === "delivered") && q.laterQuest === undefined && (
+                <div className="orders">
+                  <button type="button" onClick={() => tell("later")}>Make a quest of it</button>
+                </div>
+              )}
+              {q.laterQuest !== undefined && (
+                <p className="dim">
+                  {laterQuest
+                    ? <>Made into <a href={`#${questPath(laterQuest, room)}`}>Quest {q.laterQuest}</a>.</>
+                    : <>Made into Quest {q.laterQuest}.</>}
+                </p>
+              )}
+            </div>}
+
             {hasThreadsBlock && <div className="qp-detail-block" data-target="threads" data-flash={flashed === "threads" || undefined}>
               <h3>Threads</h3>
               <ul className="qp-threads">
@@ -736,6 +758,11 @@ export function QuestPage({ project, room, questId, target, backTo, backLabel, b
     return (n: number) => byN.get(n)
   }, [q?.project, live.quest])
 
+  const laterQuest = useMemo(() => {
+    if (!q || q.laterQuest === undefined) return undefined
+    return live.quest.find(x => x.project === q.project && x.n === q.laterQuest)
+  }, [q?.project, q?.laterQuest, live.quest])
+
   const tell = useCallback(
     (what: string, text?: string) => q ? order("quest", { id: q.id, what, text }) : false,
     [q?.id],
@@ -752,6 +779,7 @@ export function QuestPage({ project, room, questId, target, backTo, backLabel, b
     media={live.media}
     usualMap={usualMap}
     titleOf={titleOf}
+    laterQuest={laterQuest}
     locked={locked}
     backTo={backTo}
     backLabel={backLabel}

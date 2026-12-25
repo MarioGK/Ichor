@@ -8,7 +8,7 @@ import type { Happened, MergeFrom, Quest, QuestState, Role, StuckCause, Task, Wa
 
 export type StatusGroup = "you" | "run" | "wait" | "done"
 
-export type ActionWhat = "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "change" | "say" | "model"
+export type ActionWhat = "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "change" | "say" | "model" | "later"
 
 export type StatusAction = {
   what: ActionWhat
