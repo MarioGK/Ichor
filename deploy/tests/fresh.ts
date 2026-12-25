@@ -255,6 +255,8 @@ try {
   const ownerPage = await openContextPage(1440, 900, false, "dark")
   await ownerPage.cdp("Page.navigate", { url: `${url}/open/${encodeURIComponent(key)}` })
   await ownerPage.waitFor(`document.querySelector(".who h1")?.textContent === "Lantern"`, "owner Lantern loaded")
+  await ownerPage.evalPage(`location.hash = "#w/p-main/chat"`)
+  await ownerPage.waitFor(`document.querySelector(".chatpane .who h1")?.textContent === "Lantern"`, "owner Lantern chat loaded")
 
   // 1. Desktop head shows "Start fresh" button + tune button; phone menu is hidden.
   {
@@ -271,8 +273,8 @@ try {
 
   // 2. Archived workspace hides Start fresh in head and settings.
   {
-    await ownerPage.evalPage(`location.hash = "#w/p-arch"`)
-    await ownerPage.waitFor(`document.querySelector(".who h1")?.textContent === "Old Archive"`, "archived workspace")
+    await ownerPage.evalPage(`location.hash = "#w/p-arch/chat"`)
+    await ownerPage.waitFor(`document.querySelector(".chatpane .who h1")?.textContent === "Old Archive"`, "archived workspace")
     const hasFresh = await ownerPage.evalPage<boolean>(`Boolean(document.querySelector(".fresh-head-btn, .fresh-menu-btn"))`)
     need(!hasFresh, "Archived workspace must not show Start fresh button.")
     await ownerPage.evalPage(`location.hash = "#w/p-arch/setup"`)
@@ -292,7 +294,7 @@ try {
   // 4. Phone (360px & 390px): one menu button replaces tune + Start fresh; keyboard navigation, Escape, outside click; 44px targets & 0 overflow.
   for (const width of [360, 390]) {
     await ownerPage.setVp(width, 800, true, "dark")
-    await ownerPage.evalPage(`location.hash = "#w/p-main"`)
+    await ownerPage.evalPage(`location.hash = "#w/p-main/chat"`)
     await ownerPage.waitFor(`document.querySelector(".fresh-menu-btn")`, `phone ${width}px menu btn`)
     await Bun.sleep(80)
     const phoneHead = await ownerPage.evalPage<{ deskHidden: boolean; btnW: number; btnH: number; overflow: boolean }>(`(() => {
@@ -328,7 +330,7 @@ try {
     await ownerPage.pressKey("Escape", "Escape", 27)
     await ownerPage.waitFor(`!document.querySelector(".fresh-menu")`, "menu closed on Escape")
     const afterEscHash = await ownerPage.evalPage<string>(`location.hash`)
-    need(afterEscHash === "#w/p-main", `Escape in phone menu must not navigate away, got ${afterEscHash}`)
+    need(afterEscHash === "#w/p-main/chat", `Escape in phone menu must not navigate away, got ${afterEscHash}`)
 
     // Open menu and close via outside click.
     await ownerPage.evalPage(`document.querySelector(".fresh-menu-btn").click()`)
@@ -339,7 +341,7 @@ try {
 
   // 5. Dialog checks: open from desktop, Escape closes, checkboxes default OFF, open notes + memory count shown, confirm creates Fresh start line & Undo restores memory.
   await ownerPage.setVp(1440, 900, false, "light")
-  await ownerPage.evalPage(`location.hash = "#w/p-main"`)
+  await ownerPage.evalPage(`location.hash = "#w/p-main/chat"`)
   await ownerPage.waitFor(`document.querySelector(".fresh-head-btn")`, "desktop light head")
   await ownerPage.evalPage(`document.querySelector(".fresh-head-btn").click()`)
   await ownerPage.waitFor(`document.querySelector("dialog.fresh-dialog[open]")`, "dialog open")
