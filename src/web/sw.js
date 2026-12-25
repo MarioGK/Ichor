@@ -86,37 +86,231 @@ function offline() {
   })
 }
 
-async function takeShare(request) {
+const SHARE_MIME_EXT = {
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+  "application/vnd.ms-word.document.macroenabled.12": "docm",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.template": "dotx",
+  "application/vnd.ms-word.template.macroenabled.12": "dotm",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+  "application/vnd.ms-excel.sheet.macroenabled.12": "xlsm",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.template": "xltx",
+  "application/vnd.ms-excel.template.macroenabled.12": "xltm",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+  "application/vnd.ms-powerpoint.presentation.macroenabled.12": "pptm",
+  "application/vnd.openxmlformats-officedocument.presentationml.template": "potx",
+  "application/vnd.ms-powerpoint.template.macroenabled.12": "potm",
+  "application/vnd.openxmlformats-officedocument.presentationml.slideshow": "ppsx",
+  "application/vnd.ms-powerpoint.slideshow.macroenabled.12": "ppsm",
+  "application/msword": "doc",
+  "application/vnd.ms-excel": "xls",
+  "application/vnd.ms-powerpoint": "ppt",
+  "application/vnd.oasis.opendocument.text": "odt",
+  "application/vnd.oasis.opendocument.spreadsheet": "ods",
+  "application/vnd.oasis.opendocument.presentation": "odp",
+  "application/vnd.oasis.opendocument.graphics": "odg",
+  "application/rtf": "rtf",
+  "text/rtf": "rtf",
+  "application/pdf": "pdf",
+  "application/zip": "zip",
+  "application/x-zip-compressed": "zip",
+  "application/gzip": "gz",
+  "application/x-gzip": "gz",
+  "application/x-tar": "tar",
+  "application/x-7z-compressed": "7z",
+  "application/vnd.rar": "rar",
+  "application/x-rar-compressed": "rar",
+  "application/x-bzip2": "bz2",
+  "application/x-xz": "xz",
+  "application/zstd": "zst",
+  "application/epub+zip": "epub",
+  "text/plain": "txt",
+  "text/markdown": "md",
+  "text/x-markdown": "md",
+  "text/csv": "csv",
+  "application/csv": "csv",
+  "text/tab-separated-values": "tsv",
+  "text/html": "html",
+  "application/xhtml+xml": "xhtml",
+  "image/svg+xml": "svg",
+  "application/json": "json",
+  "text/json": "json",
+  "application/xml": "xml",
+  "text/xml": "xml",
+  "text/css": "css",
+  "text/javascript": "js",
+  "application/javascript": "js",
+  "application/x-javascript": "js",
+  "text/typescript": "ts",
+  "application/typescript": "ts",
+  "text/yaml": "yaml",
+  "application/yaml": "yaml",
+  "application/x-yaml": "yaml",
+  "application/toml": "toml",
+  "text/x-python": "py",
+  "application/x-sh": "sh",
+  "text/x-shellscript": "sh",
+  "application/sql": "sql",
+  "text/x-sql": "sql",
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/gif": "gif",
+  "image/webp": "webp",
+  "image/avif": "avif",
+  "image/heic": "heic",
+  "image/heif": "heif",
+  "image/bmp": "bmp",
+  "image/tiff": "tiff",
+  "image/x-icon": "ico",
+  "image/vnd.microsoft.icon": "ico",
+  "audio/mpeg": "mp3",
+  "audio/mp3": "mp3",
+  "audio/wav": "wav",
+  "audio/x-wav": "wav",
+  "audio/wave": "wav",
+  "audio/mp4": "m4a",
+  "audio/x-m4a": "m4a",
+  "audio/m4a": "m4a",
+  "audio/ogg": "ogg",
+  "audio/webm": "weba",
+  "audio/flac": "flac",
+  "audio/aac": "aac",
+  "video/mp4": "mp4",
+  "video/webm": "webm",
+  "video/ogg": "ogv",
+  "video/quicktime": "mov",
+  "video/x-matroska": "mkv",
+  "application/vnd.android.package-archive": "apk",
+  "application/java-archive": "jar",
+  "application/x-apple-diskimage": "dmg",
+  "application/vnd.debian.binary-package": "deb",
+  "application/x-debian-package": "deb",
+  "application/x-rpm": "rpm",
+  "application/x-msdownload": "exe",
+  "application/vnd.microsoft.portable-executable": "exe",
+  "application/x-msi": "msi",
+}
+
+function extForMime(type) {
+  const mime = (type || "").toLowerCase().split(";", 1)[0].trim()
+  if (!mime) return ""
+  if (SHARE_MIME_EXT[mime]) return SHARE_MIME_EXT[mime]
+  const slash = mime.indexOf("/")
+  if (slash <= 0) return ""
+  const major = mime.slice(0, slash)
+  const sub = mime.slice(slash + 1)
+  if ((major === "image" || major === "audio" || major === "video") && /^[a-z0-9]{2,5}$/.test(sub)) return sub
+  return ""
+}
+
+function isQuotaError(err) {
+  return err?.name === "QuotaExceededError" || /quota|storage|space|full/i.test(String(err?.message || ""))
+}
+
+function shareErrorRedirect(err) {
+  const code = isQuotaError(err) ? "full" : "store"
+  return new Response(null, { status: 303, headers: { location: `/?share_err=${code}` } })
+}
+
+async function sniffNameless(file) {
   try {
-    const form = await request.formData()
-    const title = typeof form.get("title") === "string" ? form.get("title") : ""
-    const text = typeof form.get("text") === "string" ? form.get("text") : ""
-    const url = typeof form.get("url") === "string" ? form.get("url") : ""
-    const kept = []
-    const skipped = []
-    for (const entry of form.getAll("files")) {
-      if (!(entry instanceof File) || !entry.size) continue
-      const name = entry.name || "picture"
-      if (entry.size > MAX_BYTES) { skipped.push({ name, why: "over 50 MB" }); continue }
-      if (kept.length >= MAX_FILES) { skipped.push({ name, why: "over the 10-file limit" }); continue }
-      kept.push(entry)
+    const b = new Uint8Array(await file.slice(0, 16).arrayBuffer())
+    if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a) return { ext: "png", pic: true }
+    if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return { ext: "jpg", pic: true }
+    if (b.length >= 6 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38 && (b[4] === 0x37 || b[4] === 0x39) && b[5] === 0x61) return { ext: "gif", pic: true }
+    if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return { ext: "webp", pic: true }
+    if (b.length >= 12 && b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) {
+      const brand = String.fromCharCode(b[8], b[9], b[10], b[11])
+      if (brand === "avif" || brand === "avis") return { ext: "avif", pic: true }
+      if (brand === "heic" || brand === "heix" || brand === "mif1") return { ext: "heic", pic: true }
     }
+    if (b.length >= 5 && b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46 && b[4] === 0x2d) return { ext: "pdf", pic: false }
+    if (b.length >= 4 && b[0] === 0x50 && b[1] === 0x4b && (b[2] === 0x03 || b[2] === 0x05 || b[2] === 0x07)) return { ext: "zip", pic: false }
+  } catch {}
+  return { ext: "", pic: false }
+}
+
+async function namelessName(file, type, counters) {
+  const sniffed = await sniffNameless(file)
+  const ext = extForMime(type) || sniffed.ext
+  const pic = sniffed.pic
+  const n = pic ? ++counters.pic : ++counters.file
+  const stem = pic ? (n === 1 ? "picture" : `picture-${n}`) : (n === 1 ? "file" : `file-${n}`)
+  return ext ? `${stem}.${ext}` : stem
+}
+
+async function takeShare(request) {
+  let form
+  try {
+    form = await request.formData()
+  } catch {
+    return new Response(null, { status: 303, headers: { location: "/?share_err=form" } })
+  }
+  const title = typeof form.get("title") === "string" ? form.get("title") : ""
+  const text = typeof form.get("text") === "string" ? form.get("text") : ""
+  const url = typeof form.get("url") === "string" ? form.get("url") : ""
+  const kept = []
+  const skipped = []
+  const counters = { file: 0, pic: 0 }
+  for (const entry of form.getAll("files")) {
+    if (!(entry instanceof File) || !entry.size) continue
+    const type = (entry.type || "").replace(/[^\x20-\x7e]/g, "").trim() || "application/octet-stream"
+    const rawName = (entry.name || "").trim()
+    const name = rawName || await namelessName(entry, type, counters)
+    if (entry.size > MAX_BYTES) { skipped.push({ name, why: "over 50 MB" }); continue }
+    if (kept.length >= MAX_FILES) { skipped.push({ name, why: "over the 10-file limit" }); continue }
+    kept.push({ file: entry, name, type })
+  }
+  const hasAnything = Boolean(title.trim() || text.trim() || url.trim() || kept.length || skipped.length)
+  if (typeof caches === "undefined") {
+    return new Response(null, { status: 303, headers: { location: hasAnything ? "/?share_err=store" : "/" } })
+  }
+  try {
     // A second share before the first was used replaces it.
     await caches.delete(SHARE_CACHE)
-    if (title.trim() || text.trim() || url.trim() || kept.length || skipped.length) {
-      const cache = await caches.open(SHARE_CACHE)
-      const files = []
-      for (let i = 0; i < kept.length; i++) {
-        const f = kept[i]
-        const key = `/__share/file/${i}`
-        const type = f.type || "application/octet-stream"
-        await cache.put(key, new Response(await f.arrayBuffer(), { headers: { "content-type": type } }))
-        files.push({ key, name: f.name || `picture-${i + 1}`, type, size: f.size })
-      }
-      const meta = { at: Date.now(), title, text, url, files, skipped }
-      await cache.put("/__share/meta", new Response(JSON.stringify(meta), { headers: { "content-type": "application/json; charset=utf-8" } }))
+  } catch (err) {
+    if (hasAnything) return shareErrorRedirect(err)
+    return new Response(null, { status: 303, headers: { location: "/" } })
+  }
+  if (!hasAnything) {
+    return new Response(null, { status: 303, headers: { location: "/" } })
+  }
+  let cache
+  try {
+    cache = await caches.open(SHARE_CACHE)
+  } catch (err) {
+    return shareErrorRedirect(err)
+  }
+  const files = []
+  let storeErr = ""
+  for (let i = 0; i < kept.length; i++) {
+    const item = kept[i]
+    const key = `/__share/file/${i}`
+    try {
+      // Pass the File directly so the browser keeps it without a second copy in memory.
+      await cache.put(key, new Response(item.file, { headers: { "content-type": item.type } }))
+      files.push({ key, name: item.name, type: item.type, size: item.file.size })
+    } catch (err) {
+      const full = isQuotaError(err)
+      if (!storeErr || full) storeErr = full ? "full" : "store"
+      skipped.push({ name: item.name, why: full ? "no room in browser storage" : "could not be kept" })
     }
-  } catch {}
+  }
+  const meta = {
+    at: Date.now(),
+    title,
+    text,
+    url,
+    files,
+    skipped,
+    ...(storeErr ? { error: storeErr } : {}),
+  }
+  try {
+    await cache.put("/__share/meta", new Response(JSON.stringify(meta), { headers: { "content-type": "application/json; charset=utf-8" } }))
+  } catch (err) {
+    try { await caches.delete(SHARE_CACHE) } catch {}
+    return shareErrorRedirect(err)
+  }
   return new Response(null, { status: 303, headers: { location: "/" } })
 }
 
