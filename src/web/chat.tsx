@@ -3,9 +3,10 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { parseBlocks } from "../blocks.ts"
 import { snippet as replySnippet } from "../reply.ts"
 import { line, say, usual, type Usual } from "../status.ts"
-import type { Media, Message, Project, Quest, Room, SavedFile, Task, User } from "../types.ts"
+import type { Fresh, Media, Message, Project, Quest, Room, SavedFile, Task, User } from "../types.ts"
 import { MessageBlocks } from "./blocks.tsx"
 import { Composer, focusComposer, Outbox, setReply } from "./composer.tsx"
+import { FreshHeadActions, FreshLine } from "./fresh.tsx"
 import { order, useAllTasks, useLive, useRole } from "./live.ts"
 import { QuestCard, questPath } from "./quest.tsx"
 import { CopyNotice, copyTextForMessage, copyTextForQuest, copyToClipboard, draftReplyForMessage, draftReplyForQuest, HoldBar, ItemActions, messageAuthor, ReplyQuote, useTouchHold, type CopyFeedback } from "./reply.tsx"
@@ -38,9 +39,12 @@ function deliveryLinesOf(m: Message): [string, string] | undefined {
 
 type StreamEntry =
   | { kind: "day"; key: string; at: number }
+  | { kind: "fresh"; key: string; at: number; line: Fresh }
   | { kind: "msg"; key: string; at: number; message: Message; follows: boolean; compactQuests?: readonly string[] }
   | { kind: "line"; key: string; at: number; message: Message; lineKind: StateLineKind; quest?: Quest; isLatest: boolean }
   | { kind: "quest"; key: string; at: number; quest: Quest; attached: boolean; hideBuilt?: boolean }
+
+type ActionableEntry = Exclude<StreamEntry, { kind: "day" } | { kind: "fresh" }>
 
 const turnOf = (p: Project, room?: Room) => room ? p.halls?.[room.id] : p.god
 
@@ -54,6 +58,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   const [focusedKey, setFocusedKey] = useState<string>()
   const [rovingKey, setRovingKey] = useState<string>()
   const [copyFeedback, setCopyFeedback] = useState<CopyFeedback>()
+  const [showBefore, setShowBefore] = useState(false)
   const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const copySeq = useRef(0)
@@ -67,8 +72,23 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   const roomId = room?.id
   const projectId = project?.id
   const roomGodsKey = room ? room.gods.join(",") : ""
-  const { messages, quests, full, stream } = useMemo(() => {
+  const freshLines = useMemo(
+    () => [...((room ? room.fresh : project?.fresh) ?? [])].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)),
+    [room?.fresh, project?.fresh],
+  )
+  const latestFresh = freshLines.at(-1)
+  const latestFreshId = latestFresh?.id ?? ""
+  const prevFreshId = useRef(latestFreshId)
+  useEffect(() => {
+    if (prevFreshId.current !== latestFreshId) {
+      prevFreshId.current = latestFreshId
+      setShowBefore(false)
+    }
+  }, [latestFreshId])
+
+  const { messages, openNotes, quests, full, hasHiddenBefore, hasLocalBefore, stream } = useMemo(() => {
     const msgs = live.message.filter(m => roomId ? m.room === roomId : m.project === projectId && !m.room)
+    const open = msgs.filter(m => m.note === "open")
     const qs = live.quest.filter(q => roomId ? q.room === roomId : q.project === projectId)
     const questById = new Map(qs.map(q => [q.id, q]))
     const projects = room ? room.gods : [projectId!]
@@ -87,18 +107,38 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       if (!prev || m.at > prev.at || (m.at === prev.at && m.id.localeCompare(prev.id) > 0)) latestLine.set(m.quest, m)
     }
 
-    type Base = { at: number; id: string; message?: Message; quest?: Quest }
-    const base: Base[] = [
-      ...msgs.map(m => ({ at: m.at, id: m.id, message: m })),
-      ...qs.filter(q => !latestLine.has(q.id) && (q.at ?? 0) >= since).map(q => ({ at: q.at ?? Number.MAX_SAFE_INTEGER, id: q.id, quest: q })),
-    ].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
+    const focusMsg = focus ? msgs.find(m => m.id === focus) : undefined
+    const focusBeforeLine = !!focus && !!latestFresh && (!focusMsg || focusMsg.at < latestFresh.at)
+    const revealing = showBefore || focusBeforeLine
+    const cutAt = latestFresh && !revealing ? latestFresh.at : 0
+    const localBefore = !!latestFresh && (msgs.some(m => m.at < latestFresh.at) || qs.some(q => !latestLine.has(q.id) && (q.at ?? 0) < latestFresh.at))
+    const hiddenBefore = !!latestFresh && !revealing && (localBefore || fullIds.length > 0)
 
-    // Flatten day headers, messages, state lines, and quest cards under one parent so moving a card never remounts it.
+    const shownMsgs = cutAt ? msgs.filter(m => m.at >= cutAt) : msgs
+    const shownQuests = qs.filter(q => !latestLine.has(q.id) && (q.at ?? 0) >= Math.max(since, cutAt))
+    const shownFresh = latestFresh
+      ? (revealing ? freshLines.filter(f => f.at >= since || f.id === latestFresh.id) : [latestFresh])
+      : []
+
+    type Base = { at: number; rank: number; id: string; message?: Message; quest?: Quest; fresh?: Fresh }
+    const base: Base[] = [
+      ...shownFresh.map(f => ({ at: f.at, rank: 0, id: f.id, fresh: f })),
+      ...shownMsgs.map(m => ({ at: m.at, rank: 1, id: m.id, message: m })),
+      ...shownQuests.map(q => ({ at: q.at ?? Number.MAX_SAFE_INTEGER, rank: 1, id: q.id, quest: q })),
+    ].sort((a, b) => a.at - b.at || a.rank - b.rank || a.id.localeCompare(b.id))
+
+    // Flatten day headers, fresh lines, messages, state lines, and quest cards under one parent so moving a card never remounts it.
     const out: StreamEntry[] = []
     let prevDay = ""
     let prevBubble: Message | undefined
     for (const b of base) {
       const dayStr = b.at !== Number.MAX_SAFE_INTEGER ? new Date(b.at).toDateString() : ""
+      if (b.fresh) {
+        if (!revealing && dayStr) prevDay = dayStr
+        out.push({ kind: "fresh", key: `fresh-${b.fresh.id}`, at: b.at, line: b.fresh })
+        prevBubble = undefined
+        continue
+      }
       const newDay = !!dayStr && dayStr !== prevDay
       if (newDay) {
         out.push({ kind: "day", key: `day-${dayStr}`, at: b.at })
@@ -128,8 +168,8 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       }
     }
     // Ensure a quest never appears as two full QuestCards in the same stream.
-    const shownQuests = new Set<string>()
-    for (const entry of out) if (entry.kind === "quest") shownQuests.add(entry.quest.id)
+    const shownQuestsSet = new Set<string>()
+    for (const entry of out) if (entry.kind === "quest") shownQuestsSet.add(entry.quest.id)
     const questByProjN = new Map<string, Quest>()
     for (const q of live.quest) questByProjN.set(`${q.project}:${q.n}`, q)
     for (const entry of out) {
@@ -139,16 +179,16 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
         if (b.kind !== "quest") continue
         const q = questByProjN.get(`${entry.message.project}:${b.n}`)
         if (!q) continue
-        if (shownQuests.has(q.id)) {
+        if (shownQuestsSet.has(q.id)) {
           if (!compact.includes(q.id)) compact.push(q.id)
         } else {
-          shownQuests.add(q.id)
+          shownQuestsSet.add(q.id)
         }
       }
       if (compact.length) entry.compactQuests = compact
     }
-    return { messages: msgs, quests: qs, full: fullIds, stream: out }
-  }, [live.message, live.quest, live.first, roomId, projectId, guest, roomGodsKey])
+    return { messages: msgs, openNotes: open, quests: qs, full: fullIds, hasHiddenBefore: hiddenBefore, hasLocalBefore: localBefore, stream: out }
+  }, [live.message, live.quest, live.first, roomId, projectId, guest, roomGodsKey, freshLines, latestFresh, showBefore, focus])
 
   const nameOf = (id?: string) => live.user.find(u => u.id === id)?.name
   const named = useMemo(
@@ -173,7 +213,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   const { heldKey, clearHold } = useTouchHold({ streamRef: streamInnerRef, scrollRef: scrollBoxRef, chatKey })
 
   const itemEntries = useMemo(
-    () => stream.filter((it): it is Exclude<StreamEntry, { kind: "day" }> => it.kind !== "day"),
+    () => stream.filter((it): it is ActionableEntry => it.kind !== "day" && it.kind !== "fresh"),
     [stream],
   )
   const activeRovingKey = rovingKey && itemEntries.some(it => it.key === rovingKey)
@@ -221,7 +261,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     if (heldKey && !itemEntries.some(it => it.key === heldKey)) clearHold()
   }, [heldKey, itemEntries, clearHold])
 
-  const entryInfo = useCallback((it: Exclude<StreamEntry, { kind: "day" }>) => {
+  const entryInfo = useCallback((it: ActionableEntry) => {
     if (it.kind === "quest") {
       const who = !guest && it.quest.n !== undefined ? `Quest ${it.quest.n}` : "Quest"
       const preview = replySnippet(it.quest.title, 80)
@@ -266,7 +306,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     }
   }, [guest, live.user, live.project, live.media, live.me?.id, projectById, room])
 
-  const startReply = useCallback((it: Exclude<StreamEntry, { kind: "day" }>) => {
+  const startReply = useCallback((it: ActionableEntry) => {
     if (archived) return
     clearHold()
     const draft = it.kind === "quest"
@@ -276,7 +316,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     focusComposer(chat)
   }, [archived, chat, clearHold, guest, live.user, live.project, live.media, live.me?.id, room])
 
-  const doCopy = useCallback(async (it: Exclude<StreamEntry, { kind: "day" }>) => {
+  const doCopy = useCallback(async (it: ActionableEntry) => {
     clearHold()
     let text = ""
     if (it.kind === "quest") {
@@ -319,7 +359,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     el?.scrollIntoView({ block: "nearest" })
   }, [])
 
-  const onItemKeyDown = useCallback((it: Exclude<StreamEntry, { kind: "day" }>, e: KeyboardEvent<HTMLDivElement>) => {
+  const onItemKeyDown = useCallback((it: ActionableEntry, e: KeyboardEvent<HTMLDivElement>) => {
     const target = e.target as Element
     const inActions = !!target.closest(".msg-actions")
     const inInteractive = target !== e.currentTarget && !!target.closest("a, button, input, textarea, select, summary, audio, video, [contenteditable]")
@@ -392,7 +432,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
           : <small>{project!.url?.replace(/^(https:\/\/|ssh:\/\/|git@)/, "").replace(/\.git$/, "")}</small>}
       </div>
       <button className="to-board" onClick={() => go(`${room ? "r" : "w"}/${room?.id ?? project!.id}/board`)}><Icon name="quests" />Quests{waiting > 0 && <b className="count">{waiting}</b>}</button>
-      {(room || !guest) && <button className="icon-button" aria-label={room ? "Settings of the room" : "Settings of the workspace"} title={room ? "Room" : "Workspace settings"} onClick={() => go(`${room ? "r" : "w"}/${room?.id ?? project!.id}/setup`)}><Icon name="tune" /></button>}
+      <FreshHeadActions project={project} room={room} guest={guest} archived={archived} openNotes={openNotes} />
     </header>
 
     <Scroll key={room?.id ?? project!.id} chatKey={chatKey} count={stream.length} first={firstKey} last={lastKey}
@@ -412,7 +452,16 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
         )}
         <CopyNotice feedback={copyFeedback} />
       </>}
-      older={full.length ? () => { for (const id of full) order("older", { ...(guest ? { room: id } : { project: id }), before: Math.min(...live.message.filter(m => (guest ? m.room : m.project) === id).map(m => m.at)) }) } : undefined}>
+      older={hasHiddenBefore
+        ? () => {
+            setShowBefore(true)
+            if (!hasLocalBefore && full.length) {
+              for (const id of full) order("older", { ...(guest ? { room: id } : { project: id }), before: Math.min(...live.message.filter(m => (guest ? m.room : m.project) === id).map(m => m.at)) })
+            }
+          }
+        : full.length
+          ? () => { for (const id of full) order("older", { ...(guest ? { room: id } : { project: id }), before: Math.min(...live.message.filter(m => (guest ? m.room : m.project) === id).map(m => m.at)) }) }
+          : undefined}>
       {!stream.length && <div className="hello">
         <img src={mark} alt="" width={88} height={88} />
         <h2>{title}</h2>
@@ -420,6 +469,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       </div>}
       {stream.map(it => {
         if (it.kind === "day") return <p key={it.key} className="day"><span>{day(it.at)}</span></p>
+        if (it.kind === "fresh") return <FreshLine key={it.key} line={it.line} guest={guest} routine={!guest && it.line.routine ? live.routine.find(r => r.id === it.line.routine) : undefined} />
         const info = entryInfo(it)
         const showTools = hoveredKey === it.key || focusedKey === it.key
         const isRoving = activeRovingKey === it.key
@@ -452,7 +502,6 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
             onCopy={() => void doCopy(it)}
           />
         ) : null
-
         if (it.kind === "quest") {
           const p = projectById.get(it.quest.project)
           return <div key={it.key} {...itemProps} className="item item-quest" data-attached={it.attached || undefined}>
