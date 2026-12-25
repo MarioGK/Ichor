@@ -10,18 +10,20 @@ import { habits, removeHabit, setHabit } from "./habits.ts"
 import { history } from "./history.ts"
 import { speak } from "./leaders.ts"
 import { chooseLogo, logos, LogoTooBig, serveLogo, uploadOwn } from "./logo.ts"
-import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
+import { MOST, serve, TooBig, upload } from "./media.ts"
 import * as push from "./push.ts"
 import { act, archiveProject, engine } from "./quests.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
 import * as rooms from "./rooms.ts"
 import { search } from "./search.ts"
-import { hide } from "./secret.ts"
+import { hide, looksSecret } from "./secret.ts"
 import { running, watchServers } from "./servers.ts"
+import { makeRight, speech, transcribe, transcribePiece, vocabulary, VOICE_PIECE_MAX, VoiceBadError, VoiceRetryError, VoiceTooBigError } from "./speech.ts"
 import { say } from "./status.ts"
 import { all, get, listen, openStore, remove, save, settled, state, newId } from "./store.ts"
 import { answer as answerSuggestion } from "./suggest.ts"
 import type { Change, Project, Quest, Server, Settings, Task, Tier } from "./types.ts"
+import { fold, type Part, type Word } from "./words.ts"
 import html from "./web/index.html"
 
 const version = process.env.ICHOR_VERSION ?? "dev"
@@ -144,6 +146,63 @@ function setRent(x: Record<string, unknown>) {
   save("settings", { ...get("settings", "main"), id: "main", rent })
 }
 
+function cleanWordEntry(v: unknown): Word {
+  if (!v || typeof v !== "object" || Array.isArray(v)) no("Each word needs a word and a heard list.")
+  const o = v as Record<string, unknown>
+  const word = line(o.word, 80)
+  if (looksSecret(word)) no("Do not put secrets in the word list.")
+  const heardRaw = o.heard === undefined ? [] : list(o.heard, 20, h => line(h, 80))
+  const key = fold(word)
+  const seen = new Set<string>()
+  const heard: string[] = []
+  for (const h of heardRaw) {
+    if (looksSecret(h)) no("Do not put secrets in the word list.")
+    const hk = fold(h)
+    if (!hk || hk === key || seen.has(hk)) continue
+    seen.add(hk)
+    heard.push(h)
+  }
+  return { word, heard }
+}
+
+function mergeWords(entries: Word[]): Word[] {
+  const byKey = new Map<string, Word>()
+  const out: Word[] = []
+  for (const e of entries) {
+    const k = fold(e.word)
+    if (!k) continue
+    const prev = byKey.get(k)
+    if (prev) {
+      const seen = new Set(prev.heard.map(fold))
+      for (const h of e.heard) {
+        const hk = fold(h)
+        if (hk && hk !== k && !seen.has(hk) && prev.heard.length < 20) { seen.add(hk); prev.heard.push(h) }
+      }
+      continue
+    }
+    if (out.length >= 200) break
+    const copy: Word = { word: e.word, heard: [...e.heard] }
+    byKey.set(k, copy)
+    out.push(copy)
+  }
+  return out
+}
+
+function setWords(x: Record<string, unknown>) {
+  const words = mergeWords(list(x.words, 200, cleanWordEntry))
+  const cur = get("settings", "main") ?? { id: "main" as const, rent: { ...defaults } }
+  save("settings", { ...cur, id: "main", words })
+}
+
+function addWord(x: Record<string, unknown>) {
+  const word = line(x.word, 80)
+  const heard = x.heard === undefined ? [] : typeof x.heard === "string" ? [line(x.heard, 80)] : list(x.heard, 20, h => line(h, 80))
+  const entry = cleanWordEntry({ word, heard })
+  const cur = get("settings", "main") ?? { id: "main" as const, rent: { ...defaults } }
+  const words = mergeWords([...(cur.words ?? []), entry])
+  save("settings", { ...cur, id: "main", words })
+}
+
 /** What the page can ask for. Each name is one message over the socket. What an order returns goes back to that socket. */
 const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) => unknown> = {
   say(x, me) {
@@ -254,6 +313,8 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
   rent: setRent,
   "rent.stop": async () => { await stopAll() },
   "rent.go": () => { go() },
+  words: setWords,
+  "word.add": addWord,
 }
 const GUESTS = new Set(["say", "typing", "room.leave", "older", "search", "feast", "push.look"])
 
@@ -352,10 +413,29 @@ function events(p?: Project) {
   return new Response(stream.pipeThrough(new TextEncoderStream() as unknown as TransformStream<string, Uint8Array>), { headers: { "content-type": "text/event-stream" } })
 }
 
-async function body(r: Request): Promise<Record<string, unknown>> {
-  if (Number(r.headers.get("content-length") ?? 0) > 100_000) no("That is too much.")
-  const x = await r.json().catch(() => no("Send JSON."))
+async function body(r: Request, max = 100_000): Promise<Record<string, unknown>> {
+  if (Number(r.headers.get("content-length") ?? 0) > max) no("That is too much.")
+  const raw = await r.text()
+  if (raw.length > max) no("That is too much.")
+  let x: unknown
+  try { x = JSON.parse(raw) } catch { no("Send JSON.") }
   return x && typeof x === "object" && !Array.isArray(x) ? x as Record<string, unknown> : no("Send a JSON object.")
+}
+
+async function readBytes(r: Request, max: number): Promise<Uint8Array> {
+  if (Number(r.headers.get("content-length") ?? 0) > max) throw new VoiceTooBigError("A speech piece may be at most 700 KB.")
+  if (!r.body) return new Uint8Array(0)
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) {
+    total += chunk.byteLength
+    if (total > max) throw new VoiceTooBigError("A speech piece may be at most 700 KB.")
+    chunks.push(chunk)
+  }
+  const out = new Uint8Array(total)
+  let off = 0
+  for (const c of chunks) { out.set(c, off); off += c.byteLength }
+  return out
 }
 const wrong = (status: number, why: string) => Response.json({ wrong: why }, { status })
 const missing = () => wrong(404, "Nothing here.")
@@ -458,6 +538,70 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     return toPage()
   }
   if (first === "push" && rest && more === undefined) return push.route(r, rest, ours(r), stopping)
+  if (path === "/voice/words" && reads) {
+    const sfs = r.headers.get("sec-fetch-site")
+    if ((r.headers.has("origin") && !ours(r)) || (sfs && sfs !== "same-origin" && sfs !== "none")) return wrong(403, "Wrong origin.")
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    if (stopping) return wrong(503, "Ichor is restarting.")
+    if (tooMany(`voice-words ${me.id}`, me.owner ? 120 : 60)) return wrong(429, "That was too much at once. Wait a moment.")
+    const q = url.searchParams, room = q.get("room") ?? undefined, project = q.get("project") ?? undefined
+    if (room !== undefined) rooms.mine(me, room)
+    else if (!me.owner) return wrong(403, "Use one of your rooms.")
+    if (project !== undefined && (!me.owner || !get("project", project))) return wrong(403, "There is no such workspace.")
+    return Response.json({ words: vocabulary(me, { project, room }) })
+  }
+  if (path === "/voice" && r.method === "POST") {
+    if (!ours(r)) return wrong(403, "Wrong origin.")
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    if (stopping) return Response.json({ wrong: "Ichor is restarting.", retry: 2 }, { status: 503, headers: { "retry-after": "2" } })
+    if (tooMany(`voice ${me.id}`, me.owner ? 120 : 40)) return Response.json({ wrong: "That was too much at once. Wait a moment.", retry: 5 }, { status: 429, headers: { "retry-after": "5" } })
+    const q = url.searchParams, room = q.get("room") ?? undefined, project = q.get("project") ?? undefined
+    if (room !== undefined) rooms.mine(me, room)
+    else if (!me.owner) return wrong(403, "Record in one of your rooms.")
+    if (project !== undefined && (!me.owner || !get("project", project))) return wrong(403, "There is no such workspace.")
+    const take = q.get("take") ?? ""
+    if (!/^[0-9a-f]{24}$/.test(take)) return wrong(400, "Bad take id.")
+    const nRaw = q.get("n") ?? ""
+    if (!/^\d{1,3}$/.test(nRaw)) return wrong(400, "Bad piece number.")
+    const n = Number(nRaw)
+    const earlyRaw = q.get("early") ?? "0"
+    if (earlyRaw !== "0" && earlyRaw !== "1") return wrong(400, "Bad early flag.")
+    const langRaw = q.get("lang") ?? ""
+    if (langRaw && !/^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})?$/.test(langRaw)) return wrong(400, "Bad language hint.")
+    const ct = (r.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase()
+    if (ct && !["audio/wav", "audio/wave", "audio/x-wav", "application/octet-stream"].includes(ct)) return wrong(400, "Send audio/wav.")
+    s.timeout(r, 15)
+    const bytes = await readBytes(r, VOICE_PIECE_MAX)
+    return Response.json(await transcribePiece(bytes, { me, take, n, early: earlyRaw === "1", lang: langRaw || undefined, project, room, signal: r.signal }))
+  }
+  if (path === "/voice/right" && r.method === "POST") {
+    if (!ours(r)) return wrong(403, "Wrong origin.")
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    if (stopping) return wrong(503, "Ichor is restarting.")
+    if (tooMany(`voice-right ${me.id}`, me.owner ? 60 : 20)) return wrong(429, "That was too much at once. Wait a moment.")
+    const x = await body(r, 150_000)
+    const room = opt(x.room, id), project = opt(x.project, id)
+    if (room !== undefined) rooms.mine(me, room)
+    else if (!me.owner) return wrong(403, "Use one of your rooms.")
+    if (project !== undefined && (!me.owner || !get("project", project))) return wrong(403, "There is no such workspace.")
+    if (!Array.isArray(x.parts) || x.parts.length > 1_000) return wrong(400, "Send at most 1000 parts.")
+    let chars = 0
+    const parts: Part[] = []
+    for (const item of x.parts) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return wrong(400, "Each part must be an object.")
+      const p = item as Record<string, unknown>
+      if (typeof p.text !== "string") return wrong(400, "Each part needs text.")
+      if (p.lang !== undefined && (typeof p.lang !== "string" || p.lang.length > 24)) return wrong(400, "Bad part language.")
+      chars += p.text.length
+      if (chars > 20_000) return wrong(400, "Dictated text may be at most 20,000 characters.")
+      parts.push(p.lang !== undefined ? { text: p.text, lang: p.lang } : { text: p.text })
+    }
+    s.timeout(r, 15)
+    return Response.json(await makeRight(parts, { me, project, room, signal: r.signal }))
+  }
   if (path === "/media" && r.method === "POST") {
     if (!ours(r)) return wrong(403, "Wrong origin.")
     const me = session(r)
@@ -473,7 +617,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, room, project })
     if (!speech() || !file.type.startsWith("audio/")) return Response.json(file)
     // The recording is kept, whether or not the speech service can read it.
-    const heard = await transcribe(file.id).catch((e: unknown) => { console.error("Voice:", e instanceof Error ? e.message : e); return undefined })
+    const heard = await transcribe(file.id, { me, project, room }).catch((e: unknown) => { console.error("Voice:", e instanceof Error ? e.message : e); return undefined })
     return Response.json({ ...file, text: heard })
   }
   if (first === "media" && rest && more === undefined && reads) {
@@ -514,7 +658,9 @@ const server = Bun.serve<Socket>({
       const answer = await handle(r, s)
       return answer && guard(answer)
     } catch (e) {
-      if (e instanceof TooBig || e instanceof LogoTooBig) return guard(wrong(413, e.message))
+      if (e instanceof TooBig || e instanceof LogoTooBig || e instanceof VoiceTooBigError) return guard(wrong(413, e.message))
+      if (e instanceof VoiceRetryError) return guard(Response.json({ wrong: e.message, retry: e.retry }, { status: e.status, headers: { "retry-after": String(e.retry) } }))
+      if (e instanceof VoiceBadError) return guard(wrong(400, e.message))
       // Our own sentences are plain errors. Anything else is a fault, whose words stay in the log.
       const ours = e instanceof Error && e.constructor === Error
       if (!ours) console.error(e)
