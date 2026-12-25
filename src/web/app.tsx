@@ -10,6 +10,7 @@ import { clearNotice, clearWrong, order, useAllTasks, useLive, type State } from
 import { questPath } from "./quest.tsx"
 import { QuestPage } from "./questpage.tsx"
 import { useNotify } from "./notify.tsx"
+import { shownProject } from "./order.ts"
 import { Rail } from "./rail.tsx"
 import { SearchPanel } from "./search.tsx"
 import { Servers } from "./servers.tsx"
@@ -76,9 +77,9 @@ function App() {
   }, [route, id, project?.archived, room?.archived])
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      // Alt and a number opens a workspace, Escape leaves what lies over the chat.
+      // Alt and a number opens the God that shows this number, Escape leaves what lies over the chat.
       if (e.altKey && /^Digit[1-9]$/.test(e.code)) {
-        const p = live.project.filter(x => !x.archived).sort((a, b) => a.name.localeCompare(b.name))[Number(e.code.slice(5)) - 1]
+        const p = shownProject(Number(e.code.slice(5)) - 1, live)
         if (p) { e.preventDefault(); go(`w/${p.id}`) }
       } else if (e.key === "Escape" && !e.defaultPrevented && !(e.target as Element | null)?.closest?.("input, textarea, select")) {
         if (questOpen) go(backTo)
@@ -88,7 +89,7 @@ function App() {
     }
     addEventListener("keydown", keys)
     return () => removeEventListener("keydown", keys)
-  }, [live.project, route, questOpen, backTo])
+  }, [live, route, questOpen, backTo])
 
   if (!live.seen) return <Gate live={live} />
 

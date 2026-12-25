@@ -175,8 +175,10 @@ export function Share({ live }: { live: State }) {
         {choices.map((c, i) => <li key={`${c.kind}/${c.id}`}>
           <button type="button" className="row-chat" disabled={busy} onClick={() => void pick(c)}>
             <Tile kind={c.kind === "r" ? "room" : "workspace"} id={c.id} />
-            <b>{c.name}</b><time>{i === 0 && `${c.kind}/${c.id}` === last ? "Last used" : ""}</time>
-            <small>{c.kind === "r" ? "Room" : "Workspace"}</small><i />
+            <span className="row-body">
+              <span className="row-top"><b>{c.name}</b><time>{i === 0 && `${c.kind}/${c.id}` === last ? "Last used" : ""}</time></span>
+              <span className="row-bottom"><small>{c.kind === "r" ? "Room" : "Workspace"}</small></span>
+            </span>
           </button>
         </li>)}
       </ul> : <p className="dim">No workspace or room to share into yet.</p>}

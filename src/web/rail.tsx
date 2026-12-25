@@ -1,9 +1,11 @@
 /** The menu: workspaces like the chats of a messenger, rooms below, then Servers and Settings. */
-import { useState } from "react"
+import { useEffect, useState } from "react"
+import { spaceLine } from "../status.ts"
 import type { Project, Room } from "../types.ts"
 import dark from "./brand/wordmark.svg"
 import light from "./brand/wordmark-light.svg"
 import { order, useLive, type State } from "./live.ts"
+import { projectSummary, roomSummary, useRailOrder } from "./order.ts"
 import { SearchTrigger } from "./search.tsx"
 import { busy, go, Icon, needs, short, Tile, type Route } from "./ui.tsx"
 
@@ -14,45 +16,92 @@ export const status = (p: Project, live: State) => {
   const reading = (p.god && !p.god.ended ? 1 : 0) + Object.values(p.halls ?? {}).filter(r => !r.ended).length
   return { ask: quests.filter(needs).length, work: quests.filter(busy).length + reading }
 }
-const latest = (live: State, match: (m: State["message"][number]) => boolean) => live.message.reduce<State["message"][number] | undefined>((a, m) => match(m) && (!a || m.at > a.at) ? m : a, undefined)
 const snippet = (text: string) => text.replace(/[*`#>]|\[|\]\([^)]*\)/g, "").replace(/\s+/g, " ").trim().slice(0, 80)
+
+/** Half-minute clock for "Delivered N min ago" lines without ticking every second. */
+function useHalfMinute(): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const bump = () => setNow(Date.now())
+    const timer = setInterval(bump, 30_000)
+    const onVisible = () => { if (!document.hidden) bump() }
+    document.addEventListener("visibilitychange", onVisible)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener("visibilitychange", onVisible)
+    }
+  }, [])
+  return now
+}
 
 export function Rail({ route, current }: { route: Route; current?: string }) {
   const live = useLive()
+  const now = useHalfMinute()
   const guest = live.me?.role === "guest"
   const [adding, setAdding] = useState<"room">()
-  const projects = guest ? [] : live.project.filter(p => !p.archived).sort((a, b) => a.name.localeCompare(b.name))
-  const rooms = live.room.filter(r => !r.archived).sort((a, b) => a.name.localeCompare(b.name))
+  const { projects, rooms, listProps } = useRailOrder(live, route)
+  const archivedProjects = new Set(live.project.filter(p => p.archived).map(p => p.id))
+  const archivedRooms = new Set(live.room.filter(r => r.archived).map(r => r.id))
+  const projectById = new Map(live.project.map(p => [p.id, p]))
   const away = live.server.filter(s => s.on && s.load && !s.load.online && !s.rented).length
   const awake = live.server.filter(s => s.on && s.load?.online).length
 
-  const row = (kind: "workspace" | "room", id: string, to: string, name: string, second: string, at: number | undefined, ask: number, work: number) =>
-    <li key={id}><button className="row-chat" aria-current={current === id ? "page" : undefined} onClick={() => go(to)}>
+  const row = (
+    kind: "workspace" | "room",
+    id: string,
+    to: string,
+    name: string,
+    second: string,
+    at: number | undefined,
+    ask: number,
+    work: number,
+    shortcut?: number,
+  ) =>
+    <li key={id}><button className="row-chat" aria-current={current === id ? "page" : undefined} aria-keyshortcuts={shortcut ? `Alt+${shortcut}` : undefined} onClick={() => go(to)}>
       <Tile kind={kind} id={id} surface={current === id ? "raise" : "ground"} />
-      <b>{name}</b>{at ? <time>{short(at)}</time> : <time />}
-      <small data-ask={ask > 0 || undefined}>{ask ? (ask > 1 ? `${ask} need you` : "Needs you") : second}</small>
-      {(ask || work) ? <i className="dot" data-ask={ask > 0 || undefined} title={ask ? "Needs you" : "Work runs"} aria-label={ask ? "Needs you" : "Work runs"} role="img" /> : <i />}
+      <span className="row-body">
+        <span className="row-top">
+          <b>{name}</b>
+          <span className="row-top-right">{at ? <time>{short(at)}</time> : <time />}{shortcut !== undefined && <kbd className="row-key" aria-hidden="true">{shortcut}</kbd>}</span>
+        </span>
+        <span className="row-bottom">
+          <small data-ask={ask > 0 || undefined} title={second}>{second}</small>
+          {(ask || work) ? <i className="dot" data-ask={ask > 0 || undefined} title={ask ? "Needs you" : "Work runs"} aria-label={ask ? "Needs you" : "Work runs"} role="img" /> : null}
+        </span>
+      </span>
     </button></li>
 
   return <nav className="rail" aria-label="Ichor">
     <header><Wordmark />{live.state !== "open" && <small className="ask">Connecting</small>}</header>
     <SearchTrigger />
-    <div className="rail-list">
+    <div className="rail-list" {...listProps}>
       {!guest && <div className="section"><h2>Gods</h2></div>}
-      {!guest && <ul>{projects.map(p => {
-        const s = status(p, live), m = latest(live, m => m.project === p.id && !m.room)
-        return row("workspace", p.id, `w/${p.id}`, p.name, m ? `${m.from === "you" ? "You: " : ""}${snippet(m.text) || "Attached a file"}` : "Nothing yet", m?.at, s.ask, s.work)
+      {!guest && <ul>{projects.map((p, i) => {
+        const s = projectSummary(p, live, archivedRooms)
+        const m = s.lastMessage
+        const plain = spaceLine({ quests: s.quests, live: !!p.live, reading: s.reading, lastWroteAt: s.lastWroteAt, now, guest, archived: !!p.archived })
+        const fallback = m ? `${m.from === "you" ? "You: " : ""}${snippet(m.text) || "Attached a file"}` : "Nothing yet"
+        return row("workspace", p.id, `w/${p.id}`, p.name, plain ? plain.text : fallback, m?.at, s.ask, s.work, i < 9 ? i + 1 : undefined)
       })}</ul>}
       {!guest && <button className="quiet add" onClick={() => go("settings/add")}><Icon name="plus" size={15} />Add a workspace</button>}
       {(rooms.length > 0 || !guest) && <div className="section"><h2>Rooms</h2>{!guest && <button className="icon-button" aria-label="New room" title="New room" aria-expanded={!!adding} onClick={() => setAdding(adding ? undefined : "room")}><Icon name="plus" size={15} /></button>}</div>}
       {adding && <NewRoom projects={projects} done={() => setAdding(undefined)} />}
       <ul>{rooms.map((r: Room) => {
-        const m = latest(live, m => m.room === r.id), who = m && (m.from === "god" ? "God" : m.by === live.me?.id ? "You" : live.user.find(u => u.id === m.by)?.name)
-        const active = (id: string) => !live.project.find(p => p.id === id)?.archived
-        const ask = guest ? 0 : live.quest.filter(q => q.room === r.id && needs(q) && active(q.project)).length
-        const reading = r.gods.filter(id => { const p = live.project.find(x => x.id === id && !x.archived); const run = p?.halls?.[r.id]; return !!run && !run.ended }).length
-        const work = live.quest.filter(q => q.room === r.id && busy(q) && active(q.project)).length + reading
-        return row("room", r.id, `r/${r.id}`, r.name, m ? `${who ? `${who}: ` : ""}${snippet(m.text) || "Attached a file"}` : "Nothing yet", m?.at, ask, work)
+        const s = roomSummary(r, live, archivedProjects, projectById)
+        const m = s.lastMessage
+        const who = m && (m.from === "god" ? "God" : m.by === live.me?.id ? "You" : live.user.find(u => u.id === m.by)?.name)
+        const plain = spaceLine({
+          quests: s.quests,
+          live: id => !!projectById.get(id)?.live,
+          reading: s.reading,
+          lastWroteAt: s.lastWroteAt,
+          now,
+          guest,
+          archived: !!r.archived,
+          archivedProjects,
+        })
+        const fallback = m ? `${who ? `${who}: ` : ""}${snippet(m.text) || "Attached a file"}` : "Nothing yet"
+        return row("room", r.id, `r/${r.id}`, r.name, plain ? plain.text : fallback, m?.at, s.ask, s.work)
       })}</ul>
     </div>
     <footer>

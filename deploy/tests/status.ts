@@ -18,6 +18,7 @@ import {
   openWait,
   partialNote,
   say,
+  spaceLine,
   steps,
   taskSay,
   usual,
@@ -99,6 +100,22 @@ const ALL_STATES: readonly QuestState[] = [
     if (q.why && q.why.length >= 16) {
       need(!ownerLive.now.includes(q.why), `${q.id} leaked raw q.why into now`)
       need(!guestLive.now.includes(q.why), `${q.id} leaked raw q.why into guest now`)
+    }
+
+    // Check spaceLine for each quest in owner, guest and archived modes.
+    for (const [label, opts] of [
+      ["spaceLine[owner,live]", { quests: [q], live: true, now: NOW }],
+      ["spaceLine[owner,no-live]", { quests: [q], live: false, now: NOW }],
+      ["spaceLine[guest,live]", { quests: [q], live: true, now: NOW, guest: true }],
+      ["spaceLine[archived]", { quests: [q], live: true, now: NOW, archived: true }],
+    ] as const) {
+      const sl = spaceLine(opts)
+      if (opts.archived) eq(sl, undefined, `${q.id} ${label} must be undefined`)
+      if (opts.guest && sl) eq(sl.ask, false, `${q.id} ${label} must never ask`)
+      if (sl) {
+        checkSentence(sl.text, `${q.id}.${label}`)
+        if (q.why && q.why.length >= 16) need(!sl.text.includes(q.why), `${q.id} ${label} leaked raw q.why`)
+      }
     }
 
     // Check every taskSay for this quest.
