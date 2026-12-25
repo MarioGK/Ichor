@@ -4,6 +4,7 @@ import type { Happened, Leader, Project, Quest, Role, Room, Task, User } from ".
 import { Attachment } from "./chat.tsx"
 import { order, useLeader, useLive, useTasks } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
+import { Shots, TaskCheck, taskModel, Wants } from "./promises.tsx"
 import { JudgeRounds, Orders, Party, Since, StateBand, Thread, Way } from "./quest.tsx"
 import { clock, day, Face, go, Icon, mark, needs, span, words } from "./ui.tsx"
 import { formatModel, RoleIcon, roleNames, taskStateWord } from "./way.tsx"
@@ -103,7 +104,7 @@ function buildTimeline(q: Quest, tasks: Task[], leaders: Leader[], users: User[]
     push(q.judge.started, 6, "judge", q.round > 0 ? `Trial by the Judge began, round ${q.round}` : "Trial by the Judge began", { server: q.judge.server })
   }
   if (q.judge?.ended) {
-    const passed = !!q.evidence?.length || q.state === "push?" || q.state === "pushing" || q.state === "delivered"
+    const passed = !!q.evidence?.length || q.state === "push?" || q.state === "pushing" || q.state === "going" || q.state === "delivered"
     push(q.judge.ended, 7, passed ? "passed" : "judge",
       passed
         ? (q.round > 0 ? `The Judge passed it, round ${q.round}` : "The Judge passed it")
@@ -169,7 +170,7 @@ export function QuestPage({ project, room, questId, backTo, backLabel, backShort
   const doneCount = delivered ? tasks.length : tasks.filter(t => t.state === "done").length
   const hasGoalBlock = !!(q.goal || q.words?.length || q.media?.length)
   const hasPlanBlock = !!(q.plan && (q.plan.summary || q.plan.tests?.length || q.plan.assumed?.length || q.plan.risks?.length || q.plan.hard !== undefined))
-  const hasEvidenceBlock = !!(q.evidence?.length || q.commit || q.leader || q.judge)
+  const hasEvidenceBlock = !!(q.evidence?.length || q.shots?.length || q.commit || q.leader || q.judge)
   const hasLearnedBlock = !!(q.learned && (q.learned.memory.length > 0 || q.learned.skills.length > 0))
   const hasTimeline = timeline.items.length > 0 || timeline.undatedFound.length > 0
   const hasMainSections = hasGoalBlock || hasPlanBlock || tasks.length > 0 || hasEvidenceBlock || hasLearnedBlock
@@ -209,6 +210,7 @@ export function QuestPage({ project, room, questId, backTo, backLabel, backShort
               </div>
             </div>
             {q.why && <div className="why qp-why"><Markdown text={q.why} /></div>}
+            <Wants q={q} />
             <Orders q={q} full tell={tell} />
           </div>
         </section>
@@ -272,6 +274,7 @@ export function QuestPage({ project, room, questId, backTo, backLabel, backShort
                 {tasks.map(t => {
                   const st = delivered ? "done" : t.state
                   const role: Role = t.role ?? "builder"
+                  const model = taskModel(t)
                   return <li key={t.id} className="qp-task" data-task={st}>
                     <div className="qp-task-head">
                       <h3><span className="qp-task-n">{t.n}.</span> {t.title}</h3>
@@ -286,13 +289,14 @@ export function QuestPage({ project, room, questId, backTo, backLabel, backShort
                       {t.run && <div><dt>Time</dt><dd><Since run={t.run} /></dd></div>}
                       {t.tries > 0 && <div><dt>Tries</dt><dd>{t.tries}</dd></div>}
                       {t.after.length > 0 && <div><dt>After</dt><dd>{t.after.map(n => `#${n}`).join(", ")}</dd></div>}
-                      {t.run?.model && <div><dt>Model</dt><dd><code title={t.run.model}>{formatModel(t.run.model)}</code></dd></div>}
+                      {model && <div><dt>Model</dt><dd><code title={model}>{formatModel(model)}</code></dd></div>}
                       {t.run && <div className="qp-task-thread"><Thread run={t.run} /></div>}
                     </dl>
                     {t.done_means && <div className="qp-task-block">
                       <span className="qp-kicker">Done means</span>
                       <Markdown text={t.done_means} />
                     </div>}
+                    <TaskCheck t={t} />
                     {t.why && <div className="qp-task-block why">
                       <span className="qp-kicker">Reason</span>
                       <Markdown text={t.why} />
@@ -310,13 +314,14 @@ export function QuestPage({ project, room, questId, backTo, backLabel, backShort
               </ol>
             </section>}
 
-            {/* 7. Evidence of the Judge, the commit, the threads of the Leader and the Judge */}
+            {/* 7. Evidence of the Judge, pictures, the commit, the threads of the Leader and the Judge */}
             {hasEvidenceBlock && <section className="qp-section">
-              <h2>{q.evidence?.length || q.commit ? "Evidence & threads" : "Threads"}</h2>
+              <h2>{q.evidence?.length || q.shots?.length || q.commit ? "Evidence & threads" : "Threads"}</h2>
               {!!q.evidence?.length && <div className="qp-sub">
                 <h3>What the Judge saw</h3>
                 <ul className="qp-list">{q.evidence.map((ev, i) => <li key={i}><Markdown text={ev} /></li>)}</ul>
               </div>}
+              {!!q.shots?.length && <div className="qp-sub"><Shots shots={q.shots} /></div>}
               {q.commit && <div className="qp-commit">
                 <span className="qp-kicker">Commit</span>
                 <code>{q.commit}</code>

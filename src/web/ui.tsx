@@ -3,6 +3,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import type { Leader, Quest } from "../types.ts"
 import mark from "./brand/icon.svg"
 import { frames, frameStyle, type FrameKind } from "./frames.ts"
+import { stateExtra } from "./promises.tsx"
 import { sigil, sigils, vacant } from "./sigils.ts"
 
 export { mark }
@@ -28,16 +29,19 @@ export const words: Record<Quest["state"], string> = {
   judging: "Trial by the Judge",
   pushing: "Pushing",
   "push?": "Ready to push",
+  going: "Going live",
   delivered: "Delivered",
   stopped: "Stopped",
   stuck: "Stuck",
   paused: "Paused",
 }
-export const needs = (q: Quest) => q.state === "asking" || q.state === "push?" || q.state === "stuck"
-export const busy = (q: Quest) => q.state === "planning" || q.state === "working" || q.state === "judging" || q.state === "pushing"
+export const needs = (q: Quest) => q.state === "asking" || q.state === "push?" || q.state === "stuck" || (!!q.wants && q.state !== "delivered" && q.state !== "stopped")
+export const busy = (q: Quest) => q.state === "planning" || q.state === "working" || q.state === "judging" || q.state === "pushing" || q.state === "going"
 export const over = (q: Quest) => q.state === "delivered" || q.state === "stopped"
 
 export function stateWord(q: Quest, guest?: boolean) {
+  const extra = stateExtra(q, guest)
+  if (extra.word) return extra.word
   if (guest) {
     if (q.state === "asking") return "Waits for the owner’s Go"
     if (q.state === "push?") return "Ready, waits for the owner"
@@ -54,6 +58,7 @@ const stateShapes: Record<Quest["state"], string> = {
   judging: "M8 2v12 M2.5 5h11 M5 14h6 M2.5 5L1.3 8.8h2.4z M13.5 5l-1.2 3.8h2.4z",
   "push?": "M3 2.5h10 M8 13.5V5.5 M4.5 9L8 5.5 11.5 9",
   pushing: "M3.5 12L8 7.5 12.5 12 M3.5 7.5L8 3 12.5 7.5",
+  going: "M8 5L11 8 8 11 5 8z M3.5 4L1.5 8l2 4 M12.5 4l2 4-2 4",
   delivered: "M8 1.5L14.5 8 8 14.5 1.5 8z M5 8.2l2.1 2.1L11.2 6",
   stuck: "M8 1.5L14 4.8v6.4L8 14.5 2 11.2V4.8z M5.5 5.5l5 5 M10.5 5.5l-5 5",
   paused: "M5 3v10 M11 3v10",
@@ -65,8 +70,9 @@ export const StateIcon = ({ state, size = 16 }: { state: Quest["state"]; size?: 
 
 /** A state has a shape as well as a color. A guest waits for the owner, not for themself. */
 export function State({ q, guest, large }: { q: Quest; guest?: boolean; large?: boolean }) {
+  const extra = stateExtra(q, guest)
   const word = stateWord(q, guest)
-  return <span className="state" data-state={q.state} data-large={large || undefined} data-live={busy(q) || undefined}>
+  return <span className="state" data-state={q.state} data-look={extra.look} data-large={large || undefined} data-live={(busy(q) && extra.look !== "wait" && extra.look !== "ask") || undefined}>
     <StateIcon state={q.state} size={large ? 18 : 14} />
     <span className="state-word">{word}</span>
     {!guest && q.state === "judging" && q.round > 0 && <span className="state-round">Round {q.round}</span>}

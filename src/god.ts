@@ -3,8 +3,9 @@
  * a turn of the God that says what became of it closes it. Ichor keeps the board, not the model.
  */
 import { looksSecret } from "./leaders.ts"
+import { limitHit, pick, spent } from "./models.ts"
 import * as prompts from "./prompts.ts"
-import { act, add, bring, clean, limitHit, list, patient, pick, post, spent, tellChat, tellRun, type KeptRun } from "./quests.ts"
+import { act, add, bring, clean, list, patient, post, tellChat, tellRun, type KeptRun } from "./quests.ts"
 import { allowed, place } from "./servers.ts"
 import { all, get, newId, save } from "./store.ts"
 import * as t3 from "./t3.ts"
@@ -67,7 +68,7 @@ function quests(p: Project, room?: string) {
   return [...mine.filter(q => !ended(q)).slice(0, 30), ...mine.filter(ended).slice(0, 6)]
     .map(q => {
       const why = oneLine(q.why)
-      const plan = ["asking", "push?", "delivered"].includes(q.state) ? oneLine(q.plan?.summary) : ""
+      const plan = ["asking", "push?", "going", "delivered"].includes(q.state) ? oneLine(q.plan?.summary) : ""
       return `${q.n}. ${q.title}: ${q.state}${why ? ` (${why})` : ""}${plan ? ` — ${plan}` : ""}`
     })
 }
@@ -148,7 +149,7 @@ async function starting(p: Kept) {
   }
 }
 
-type Answer = { reply?: unknown; notes?: unknown; quests?: unknown; steer?: unknown; remember?: unknown; tell?: unknown }
+type Answer = { reply?: unknown; asks?: unknown; notes?: unknown; quests?: unknown; steer?: unknown; remember?: unknown; tell?: unknown }
 
 async function reading(p: Kept) {
   const notes = (p.reading ?? []).map(id => get("message", id)).filter((m): m is Note => !!m && m.note === "open")
@@ -240,7 +241,9 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
   }
 
   const first = notes[0]!
-  if (reply) save("message", { id: `reply-${first.id}-${run.started}`, project: p.id, room, from: "god", text: reply, at: Date.now() })
+  const fromPerson = notes.some(m => !(m.by && project(m.by)) && !m.back)
+  const asks = !fromPerson ? false : typeof a.asks === "boolean" ? a.asks : undefined
+  if (reply) save("message", { id: `reply-${first.id}-${run.started}`, project: p.id, room, from: "god", text: reply, ...(asks !== undefined && { asks }), at: Date.now() })
 
   // Guests do not teach the God about the owner, and do not send it to other workspaces.
   const trusted = !notes.some(guest)

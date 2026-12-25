@@ -3,6 +3,7 @@ import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "
 import type { Leader, Quest, Role, Room, Run, Task } from "../types.ts"
 import { order, useLeader, useRole, useTasks } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
+import { canOrderSmall, isBehind, StartAnyway, Wants } from "./promises.tsx"
 import { busy, Face, Icon, needs, over, safeLink, span, State, StateIcon, Sure, useNow } from "./ui.tsx"
 import { formatModel, RoleIcon, roleNames, Way } from "./way.tsx"
 
@@ -14,7 +15,7 @@ export function Since({ run }: { run: Run }) { const now = useNow(); return <>{s
 export function Age({ q }: { q: Quest }) { const now = useNow(); return q.at ? <small className="age">{span((q.ended ?? now) - q.at)}</small> : null }
 
 export function StateBand({ q, owner, tell, large }: { q: Quest; owner: boolean; tell: (what: string, text?: string) => boolean; large?: boolean }) {
-  const showCta = owner && needs(q)
+  const showCta = owner && needs(q) && !q.wants
   return <div className="quest-band" data-large={large || undefined}>
     <State q={q} guest={!owner} large />
     <div className="quest-band-side">
@@ -34,6 +35,7 @@ const leaderActivity: Record<Quest["state"], string> = {
   judging: "Stands before the Judge",
   "push?": "Ready to push to main",
   pushing: "Pushes to main",
+  going: "Watches it go live",
   delivered: "Delivered",
   stuck: "Blocked, waits for you",
   paused: "Paused",
@@ -102,6 +104,7 @@ export const QuestCard = memo(function QuestCard({ q, full, chosen, room }: { q:
     {full && owner && <Party q={q} tasks={tasks} hero={hero} />}
     {full && owner && <JudgeRounds q={q} />}
 
+    {owner && <Wants q={q} />}
     {owner && <Orders q={q} full={full} tell={tell} />}
 
     {owner && <a className="button quiet open" href={href} aria-current={chosen ? "page" : undefined}>Open the quest</a>}
@@ -136,10 +139,11 @@ function ClampList({ title, items, max, limitChars = 150 }: { title: string; ite
 export function Orders({ q, full, tell }: { q: Quest; full?: boolean; tell: (what: string, text?: string) => boolean }) {
   const [write, setWrite] = useState<"change" | "add">()
   const [draft, setDraft] = useState("")
-  if (q.state === "delivered" || (!full && !needs(q))) return null
+  if (q.state === "delivered" || (!full && !canOrderSmall(q))) return null
   const changes = q.state === "asking" || q.state === "push?" || q.state === "stuck"
   const adds = full && (busy(q) || q.state === "posted" || q.state === "paused")
-  const hasRow = (full && (q.state === "paused" || q.state === "stopped"))
+  const hasRow = isBehind(q)
+    || (full && (q.state === "paused" || q.state === "stopped"))
     || changes || adds
     || (full && ["posted", "planning", "working", "judging"].includes(q.state))
     || (full && q.state !== "stopped")
@@ -147,6 +151,7 @@ export function Orders({ q, full, tell }: { q: Quest; full?: boolean; tell: (wha
 
   return <>
     <div className="orders">
+      <StartAnyway q={q} />
       {q.state === "paused" && <button className="go" onClick={() => tell("resume")}>Go on</button>}
       {q.state === "stopped" && <button className="go" onClick={() => tell("again")}>Try again</button>}
       {changes && <button aria-expanded={write === "change"} onClick={() => setWrite(write === "change" ? undefined : "change")}>Change something</button>}
@@ -185,7 +190,7 @@ export function Orders({ q, full, tell }: { q: Quest; full?: boolean; tell: (wha
 /** Everybody who stands in the party now: Leader with picture, running tasks, and active Judge. */
 export const Party = memo(function Party({ q, tasks, hero, large }: { q: Quest; tasks: Task[]; hero?: Leader; large?: boolean }) {
   if (over(q)) return null
-  type Row = { key: string; kind: "leader" | "task" | "judge"; role?: Role; name: string; what: string; run?: Run; active?: boolean }
+  type Row = { key: string; kind: "leader" | "task" | "helper" | "judge"; role?: Role; name: string; what: string; run?: Run; active?: boolean }
   const rows: Row[] = []
 
   if (hero || (q.leader && !q.leader.ended)) {
@@ -199,7 +204,17 @@ export const Party = memo(function Party({ q, tasks, hero, large }: { q: Quest; 
     })
   }
   for (const t of tasks) {
-    if (t.state === "running") {
+    if (t.check && !t.check.ended) {
+      rows.push({
+        key: `${t.id}-check`,
+        kind: "helper",
+        role: "tester",
+        name: "Helper",
+        what: `Work of task ${t.n} is being checked`,
+        run: t.check,
+        active: true,
+      })
+    } else if (t.state === "running") {
       rows.push({
         key: t.id,
         kind: "task",
@@ -231,7 +246,7 @@ export const Party = memo(function Party({ q, tasks, hero, large }: { q: Quest; 
         <div className="party-who">
           {r.kind === "leader" ? <span className="face"><Face leader={hero} size={large ? 36 : 28} /></span>
             : r.kind === "judge" ? <span className="party-emblem" data-kind="judge"><StateIcon state="judging" size={large ? 18 : 15} /></span>
-            : <span className="party-emblem" data-kind="task"><RoleIcon role={r.role ?? "builder"} size={large ? 16 : 14} /></span>}
+            : <span className="party-emblem" data-kind={r.kind}><RoleIcon role={r.role ?? "builder"} size={large ? 16 : 14} /></span>}
         </div>
         <div className="party-body">
           <p className="party-top">
@@ -292,7 +307,7 @@ function extractRounds(q: Quest): RoundMark[] {
   }
   if (q.state === "judging") {
     legacy.push({ key: `j-${q.round}`, n: q.round || legacy.length + 1, verdict: "running", server: q.judge?.server, run: q.judge })
-  } else if (q.evidence?.length || q.state === "push?" || q.state === "pushing" || q.state === "delivered") {
+  } else if (q.evidence?.length || q.state === "push?" || q.state === "pushing" || q.state === "going" || q.state === "delivered") {
     const n = Math.max(q.round || 1, legacy.length + 1)
     legacy.push({ key: `p-${n}`, n, verdict: "passed", server: q.judge?.server, evidence: q.evidence })
   }

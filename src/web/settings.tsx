@@ -3,6 +3,7 @@ import { useRef, useState, useSyncExternalStore, type FormEvent } from "react"
 import type { Project, Room, Routine, Tier } from "../types.ts"
 import { MOMENTS, noteUserGesture, playPreviewSound, prefs, sampleMoment, savePrefs, subscribePrefs, type Strength } from "./effects.tsx"
 import { forgetInvite, order, useLive } from "./live.ts"
+import { Notifications } from "./notify.tsx"
 import { Field, go, Icon, Person, short, span, Sure } from "./ui.tsx"
 
 const tiers: [Tier, string, string][] = [["god", "God", "Listens and posts quests"], ["leader", "Leader", "Plans and leads"], ["party", "Party", "Builds and tests"], ["judge", "Judge", "Tries to break it"], ["helper", "Helpers", "Small jobs on the side"]]
@@ -22,6 +23,8 @@ export function Workspace({ p }: { p: Project }) {
         <label>Address of the repository<Field value={p.url} save={url => url && set({ url })} /></label>
         <label>Main branch<Field value={p.branch} save={branch => branch && set({ branch })} /></label>
         <label>When a quest passes<select value={p.push} onChange={e => set({ push: e.target.value as Project["push"] })}><option value="alone">Push to {p.branch} by itself</option><option value="ask">Ask me first</option></select></label>
+        <label>Address that says which commit runs<Field value={p.live ?? ""} save={live => set({ live })} maxLength={500} placeholder="https://app.example.com/health" /></label>
+        <p className="dim">For a project that deploys itself; a quest is then delivered only when its commit runs.</p>
       </section>
       <section><h2>Servers</h2>
         <label>Where it may work<select value={p.rule} onChange={e => set({ rule: e.target.value as Project["rule"] })}><option value="any">On any server</option><option value="only">Only on these</option><option value="but">On any but these</option></select></label>
@@ -117,6 +120,7 @@ export function Device() {
   return <>
     <Top title="Settings" back="menu" label="Back to the menu" />
     <div className="page"><div className="column form">
+      <Notifications />
       <section><h2>Effects and sound</h2>
         <div className="effects-strength">
           <span>Strength of effects</span>

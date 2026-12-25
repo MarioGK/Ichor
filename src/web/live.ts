@@ -22,6 +22,8 @@ export type State = All & {
   /** Workspaces that have no older messages than the ones here. */
   first: Record<string, boolean>
   version: string
+  /** Increments on each socket `hello`. */
+  hellos: number
 }
 export type LiveHello = {
   reconnect: boolean
@@ -46,7 +48,7 @@ const dirtyTaskQuests = new Set<string>()
 let rebuildAllTaskQuests = false
 let leaderMapDirty = false
 
-let now: State = { ...lists(), state: "opening", seen: false, wrong: "", speech: false, here: {}, update: false, first: {}, version: "" }
+let now: State = { ...lists(), state: "opening", seen: false, wrong: "", speech: false, here: {}, update: false, first: {}, version: "", hellos: 0 }
 const listeners = new Set<() => void>()
 const questTaskListeners = new Map<string, Set<() => void>>()
 const allTaskListeners = new Set<() => void>()
@@ -280,7 +282,7 @@ function take(m: Incoming) {
       liveMe = undefined
     }
 
-    set({ state: "open", seen: true, me: liveMe, store: m.store, speech: !!m.speech, first: {}, here: {} })
+    set({ state: "open", seen: true, me: liveMe, store: m.store, speech: !!m.speech, first: {}, here: {}, hellos: (pending.hellos ?? now.hellos) + 1 })
 
     const delivered = [...maps.quest.values()].filter(q => q.state === "delivered")
     const newlyDelivered = reconnect
@@ -358,8 +360,9 @@ open()
 
 /** Sends an order. False when there is no connection, so that the caller keeps what was written. */
 export function order(name: string, x: object = {}) {
-  if (ws?.readyState !== 1) { wrong("Ichor is not connected right now. Nothing was sent."); return false }
-  if (name !== "typing") wrong("")
+  const quiet = name === "typing" || name === "push.look"
+  if (ws?.readyState !== 1) { if (!quiet) wrong("Ichor is not connected right now. Nothing was sent."); return false }
+  if (!quiet) wrong("")
   if (name === "older") asked.push((x as { project?: string }).project ?? (x as { room: string }).room)
   ws.send(JSON.stringify({ order: name, ...x }))
   return true

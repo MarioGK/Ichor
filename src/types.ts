@@ -23,6 +23,8 @@ export type Project = {
   servers: string[]
   /** Whether a judged quest goes to the main branch by itself. */
   push: "alone" | "ask"
+  /** An address that answers with the running commit; without it, delivered means pushed. */
+  live?: string
   /** provider/model:effort for each tier. */
   models: Record<Tier, string>
   /** Which other models a tier may use, in order. */
@@ -67,9 +69,12 @@ export type Message = {
   hops?: number
   /** The answer of another God, which is not answered to it again. */
   back?: boolean
+  /** True when the God's reply asks the person something. */
+  asks?: boolean
 }
 
-export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "delivered" | "stopped" | "stuck" | "paused"
+export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "going" | "delivered" | "stopped" | "stuck" | "paused"
+export type Shot = { id: string; what: string; by: "judge" | "builder"; n?: number }
 export type Happened = { at: number; what: "posted" | "taken" | "planned" | "go" | "added" | "begun" | "done" | "again" | "judge" | "back" | "passed" | "pushing" | "delivered" | "stuck" | "paused" | "resumed" | "stopped"; n?: number; who?: string; server?: string; why?: string }
 export type Quest = {
   id: string
@@ -87,9 +92,22 @@ export type Quest = {
   before?: QuestState
   /** What it waits for, or why it is stuck. */
   why?: string
+  /** Waits for the owner to choose a model. */
+  wants?: { tier: Tier; model: string; models: { model: string; until?: number }[] }
+  /** What the owner chose for this quest. */
+  instead?: Partial<Record<Tier, string>>
+  /** When it first could begin to work. */
+  ready?: number
+  /** Numbers of the quests it waits for. */
+  behind?: number[]
+  anyway?: boolean
+  pushed?: number
+  /** What was tried before the new plan. */
+  replanned?: string
+  shots?: Shot[]
   /** The lasting Leader who took it, and whether the God gave it. */
   hero?: string
-  plan?: { summary: string; tests: string[]; risks: string[]; assumed: string[]; hard?: number }
+  plan?: { summary: string; tests: string[]; risks: string[]; assumed: string[]; hard?: number; judge?: string }
   leader?: Run
   judge?: Run
   round: number
@@ -123,12 +141,17 @@ export type Task = {
   title: string
   brief: string
   role?: Role
+  model?: string
   /** How the judge knows that it is done. */
   done_means?: string
   after: number[]
   state: "waiting" | "running" | "done" | "stuck"
   run?: Run
+  check?: Run
+  checked?: string
   tries: number
+  tried?: string[]
+  commit?: string
   summary?: string
   why?: string
 }
@@ -155,6 +178,8 @@ export type Settings = {
   rent: { on: boolean; most: number; day_usd: number; month_usd: number; cpu: number; memory_gb: number; disk_gb: number; idle_min: number; delete_days: number }
   /** What was spent, and what is left, as Agent 37 says it. */
   rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean }
+  /** Models that have reached their limit. */
+  limits?: { model: string; until: number }[]
 }
 
 export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; settings: Settings }

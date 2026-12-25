@@ -52,8 +52,8 @@ const Quests = memo(function Quests({ quests, chosen, guest, room }: { quests: Q
     const needsTitle = guest ? "Waits for the owner" : "Needs you"
     const groups: [string, Quest[], number][] = [
       [needsTitle, quests.filter(needs).sort(latest), 0],
-      ["Under way", quests.filter(q => busy(q) || q.state === "paused").sort(latest), 0],
-      ["Open notice", quests.filter(q => q.state === "posted").sort(latest), 0],
+      ["Under way", quests.filter(q => !needs(q) && (busy(q) || q.state === "paused")).sort(latest), 0],
+      ["Open notice", quests.filter(q => !needs(q) && q.state === "posted").sort(latest), 0],
       ["Delivered", showDelivered ? delivered : delivered.slice(0, 4), delivered.length],
       ["Stopped", showStopped ? stopped : stopped.slice(0, 2), stopped.length],
     ]
@@ -66,7 +66,6 @@ const Quests = memo(function Quests({ quests, chosen, guest, room }: { quests: Q
     }
     return { flat: nodes, hidden: h }
   }, [quests, chosen, guest, room, all])
-
   if (!quests.length) return <div className="nothing"><img src={mark} alt="" width={56} height={56} /><h3>The board is empty</h3><p>Write what you want in the chat. Each wish becomes a quest here.</p></div>
 
   return <div className="board-quests">

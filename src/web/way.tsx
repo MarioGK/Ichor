@@ -2,6 +2,7 @@
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { Quest, Role, Run, Task } from "../types.ts"
 import { Markdown } from "./markdown.tsx"
+import { TaskCheck, taskModel } from "./promises.tsx"
 import { busy, Icon, safeLink, span, useNow } from "./ui.tsx"
 
 export const roleNames: Record<Role, string> = { scout: "Scout", builder: "Builder", tester: "Tester", repair: "Repair" }
@@ -31,6 +32,7 @@ function RunTime({ run }: { run: Run }) {
 
 export const taskStateWord = (t: Task, delivered: boolean) => {
   if (delivered || t.state === "done") return "done"
+  if (t.check && !t.check.ended) return "being checked"
   if (t.state === "running") return "at work"
   if (t.state === "stuck") return "stuck"
   return t.after.length ? `waiting for ${t.after.join(", ")}` : "waiting"
@@ -44,6 +46,7 @@ const emptyWords: Record<Quest["state"], string> = {
   judging: "Trial by the Judge",
   "push?": "Ready to push",
   pushing: "Pushing to main",
+  going: "Going live",
   delivered: "Delivered",
   stuck: "Stuck",
   paused: "Paused",
@@ -73,7 +76,7 @@ function computeStages(tasks: Task[]): Task[][] {
 
 export const Way = memo(function Way({ tasks, state, compact, guest, large }: { tasks: Task[]; state: Quest["state"]; compact?: boolean; guest?: boolean; large?: boolean }) {
   const delivered = state === "delivered"
-  const goalState = delivered ? "done" : state === "judging" || state === "pushing" || state === "push?" ? "running" : state === "stuck" ? "stuck" : "waiting"
+  const goalState = delivered ? "done" : state === "judging" || state === "pushing" || state === "push?" || state === "going" ? "running" : state === "stuck" ? "stuck" : "waiting"
   const emptyFlow: Flow = delivered ? "done" : busy({ state } as Quest) || state === "push?" ? "running" : state === "stuck" ? "stuck" : undefined
 
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -195,7 +198,7 @@ export const Way = memo(function Way({ tasks, state, compact, guest, large }: { 
     }
 
     if (goalR) {
-      const endFlow: Flow = delivered ? "done" : state === "judging" || state === "pushing" || state === "push?" ? "running" : undefined
+      const endFlow: Flow = delivered ? "done" : state === "judging" || state === "pushing" || state === "push?" || state === "going" ? "running" : undefined
       for (const t of lastTasks) {
         const a = spots.get(t.n)
         if (!a) continue
@@ -393,7 +396,7 @@ export const Way = memo(function Way({ tasks, state, compact, guest, large }: { 
       <dl className="way-facts">
         <div>
           <dt>Who</dt>
-          <dd>{roleNames[activeTask.role ?? "builder"]}{!guest && activeTask.run?.model ? <> · <code title={activeTask.run.model}>{formatModel(activeTask.run.model)}</code></> : ""}</dd>
+          <dd>{roleNames[activeTask.role ?? "builder"]}{!guest && taskModel(activeTask) ? <> · <code title={taskModel(activeTask)}>{formatModel(taskModel(activeTask))}</code></> : ""}</dd>
         </div>
         {!guest && activeTask.run?.server && <div><dt>Server</dt><dd>{activeTask.run.server}</dd></div>}
         {activeTask.run && <div><dt>Time</dt><dd><RunTime run={activeTask.run} /></dd></div>}
@@ -405,6 +408,7 @@ export const Way = memo(function Way({ tasks, state, compact, guest, large }: { 
         </div>}
       </dl>
 
+      {!guest && <TaskCheck t={activeTask} />}
       {activeTask.why && <p className="why">{activeTask.why}</p>}
       {summary && <div className="way-result">
         <Markdown text={shownSummary} />
