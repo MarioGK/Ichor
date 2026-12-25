@@ -159,6 +159,17 @@ export type Message = {
 }
 
 export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "going" | "delivered" | "stopped" | "stuck" | "paused"
+export type Finding = {
+  /** Lasting number within the quest. */
+  n: number
+  /** Full text of the finding. */
+  text: string
+  weight: "must" | "later"
+  rounds: number[]
+  open: boolean
+  /** Wish numbers from `asked` that were missing with this finding. */
+  wishes?: number[]
+}
 export type Shot = { id: string; what: string; by: "judge" | "builder"; n?: number }
 export type FailCause = "fault" | "merge" | "limit" | "server" | "answer"
 export type WaitCause = "room" | "quest" | "owner" | "limit" | "git"
@@ -246,6 +257,12 @@ export type Quest = {
   helped?: string[]
   /** What the judge found, round by round. */
   found?: string[]
+  /** Findings from the Judge and short check, kept in full with lasting numbers. */
+  findings?: Finding[]
+  /** Must findings that no repair task has got yet (kept when stuck on rounds). */
+  left?: { findings: number[]; files?: string[] }
+  /** Number of the quest made from open "later" findings. */
+  laterQuest?: number
   /** Leaders or judges that gave nothing usable. */
   tries?: number
   /** How many Leaders and judges were started. It names their branches, so a start repeated after a crash finds the first one. */
