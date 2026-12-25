@@ -7,6 +7,7 @@ import { Database } from "bun:sqlite"
 import { timingSafeEqual } from "node:crypto"
 import { chmodSync } from "node:fs"
 import { sha, token, tooMany } from "./auth.ts"
+import { forget, NoToken, repoOf, tokenFor, type Given } from "./github.ts"
 import { allowed } from "./servers.ts"
 import { all, get, home, secret } from "./store.ts"
 import type { Server } from "./types.ts"
@@ -247,9 +248,6 @@ async function model(r: Request, url: URL, t: Token): Promise<Response> {
 
 // --- The repositories ---
 
-/** `owner/repo` of an address at GitHub, in the forms that Git takes. */
-export const named = (url: string) => /^(?:https:\/\/(?:[^/@]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com(?::22)?\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url)?.[1]?.toLowerCase()
-
 const RESULT = { "content-type": "application/x-git-receive-pack-result" }
 const RULE = "A rented machine may push only to branches that begin with ichor/."
 const OWN_REF = /^refs\/(heads\/ichor|ichor\/parked)\/[\x21-\x7e]+$/
@@ -355,16 +353,24 @@ async function git(r: Request, url: URL, t: Token, s: Server): Promise<Response>
   if (!m || r.method !== (m[3] === "info/refs" ? "GET" : "POST") || (service !== "git-upload-pack" && service !== "git-receive-pack"))
     return no("git", 404, "Rented machines cannot use this.")
   const [, owner, repo, what] = m, name = `${owner}/${repo}`
-  if (!all("project").some(p => named(p.url) === name.toLowerCase() && allowed(p, s)))
+  if (!all("project").some(p => repoOf(p.url) === name.toLowerCase() && allowed(p, s)))
     return no("git", 403, `This machine may not use ${name}. It is the repository of no workspace that the machine works for.`)
   if (t.use === "park" && service !== "git-receive-pack") return no("git", 403, "This token only saves work.")
-  const key = secret("GITHUB_TOKEN")
-  if (!key) return no("git", 503, "GitHub is not set up (GITHUB_TOKEN).")
+  const use = service === "git-receive-pack" ? "write" : "read"
+  let way: Given
+  try {
+    way = await tokenFor(name, use)
+  } catch (e) {
+    return no("git", 503, e instanceof NoToken ? e.message : "GitHub is not set up.")
+  }
+  // While GitHub was asked, the machine may have been stopped.
+  if (!one.get(t.hash) || !machine(t)) return no("git", 403, "This token is not good here now.")
   const c = begin(r, t, "git")
   if (!c) return no("git", 429, `This machine has ${AT_ONCE} requests at work already.`, { "retry-after": "2" })
 
   const headers = chosen(r.headers, /^(content-type|content-encoding|accept|user-agent|git-protocol)$/)
-  headers.set("authorization", `Basic ${Buffer.from(`x-access-token:${key}`).toString("base64")}`)
+  const sign = () => headers.set("authorization", `Basic ${Buffer.from(`x-access-token:${way.token}`).toString("base64")}`)
+  sign()
   headers.set("accept-encoding", "identity")
   let body: ReadableStream<Uint8Array> | null = r.body
   if (what === "git-receive-pack") {
@@ -381,16 +387,30 @@ async function git(r: Request, url: URL, t: Token, s: Server): Promise<Response>
   } else if (body) body = counted(body, MOST, c, () => {})
 
   let from: Response
+  const go = () => send(`${GITHUB}/${name}.git/${what}${what === "info/refs" ? `?service=${service}` : ""}`, r.method, headers, body, c)
   try {
-    from = await send(`${GITHUB}/${name}.git/${what}${what === "info/refs" ? `?service=${service}` : ""}`, r.method, headers, body, c)
+    from = await go()
+    // A token can end before its hour, such as after a change of the installation. What was sent once cannot be sent again, a question can.
+    if (from.status === 401 && way.by === "app") {
+      forget(name)
+      if (!body) {
+        void from.body?.cancel().catch(() => {})
+        way = await tokenFor(name, use)
+        sign()
+        from = await go()
+      }
+    }
   } catch (e) {
     cut(c)
+    if (e instanceof NoToken) return no("git", 503, e.message)
     if (!r.signal.aborted) fault("GitHub", e)
     return no("git", 502, "GitHub did not answer.")
   }
   if (from.status !== 200) {
     cut(c)
-    return no("git", from.status === 404 ? 404 : from.status === 401 || from.status === 403 ? 403 : 502, from.status === 401 ? "GitHub does not know Ichor's key any more (401). It was deleted, replaced or has run out." : `GitHub refused ${name} (${from.status}). Look at what Ichor's key may do.`)
+    // The words say which way was tried: the Ichor app, or the personal key and why the app could not be used.
+    const why = from.status === 401 && way.by === "key" ? `GitHub does not know Ichor's key any more (401). ${way.why ?? ""}` : `GitHub refused ${name} (${from.status}). ${way.why ?? "Try again, or look at GitHub in the settings of Ichor."}`
+    return no("git", from.status === 404 ? 404 : from.status === 401 || from.status === 403 ? 403 : 502, why)
   }
   return passOn(c, from, chosen(from.headers, /^content-type$/))
 }

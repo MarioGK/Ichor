@@ -93,7 +93,8 @@ function seedAuth(ichorHome: string) {
   db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
   db.run("INSERT OR REPLACE INTO docs VALUES ('user', 'owner', ?)", [JSON.stringify({ id: "owner", name: "Owner", email: "owner@example.invalid", role: "owner", at: 1 })])
   db.run("INSERT OR REPLACE INTO docs VALUES ('user', 'guest', ?)", [JSON.stringify({ id: "guest", name: "Guest", email: "guest@example.invalid", role: "guest", at: 1 })])
-  db.run("INSERT OR REPLACE INTO docs VALUES ('room', 'r1', ?)", [JSON.stringify({ id: "r1", name: "Hall", owner: "owner", members: ["owner", "guest"], gods: [], at: 1 })])
+  const models = { god: "claudeAgent/a:b", leader: "claudeAgent/a:b", party: "claudeAgent/a:b", judge: "claudeAgent/a:b", helper: "claudeAgent/a:b" }
+  db.run("INSERT OR REPLACE INTO docs VALUES ('project', 'p1', ?)", [JSON.stringify({ id: "p1", name: "Hall", url: "https://example.invalid/hall.git", branch: "main", rule: "any", servers: [], push: "ask", models, members: ["guest"] })])
   db.close()
 }
 

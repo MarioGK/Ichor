@@ -165,7 +165,6 @@ try {
     tasks: store.all("task"),
     messages: store.all("message"),
     projects: store.all("project"),
-    rooms: store.all("room"),
     users: store.all("user"),
     settings: store.get("settings", "main"),
   }).filter(n => n.kind === "money")
@@ -210,16 +209,17 @@ try {
     // 15 minutes (idle_min + 5) of default 4c/8g/20d costs ~0.00356 USD > 0.002 USD, while 0 awake machines costs 0 < 0.002 USD!
     saveRent({ month_usd: 0.002, day_usd: 1 })
     await waitFor("month-limit rent_state.why", () =>
-      Boolean(store.get("settings", "main")?.rent_state?.why?.includes("limit for this month")),
+      Boolean(store.get("settings", "main")?.rents?.p1?.state?.why?.includes("limit for this month")),
     )
-    const rsMonth = store.get("settings", "main")?.rent_state
-    eq(Boolean(rsMonth?.owner), true, "Month limit met while asking for a machine must mark rent_state.owner=true")
+    const rsMonth = store.get("settings", "main")?.rents?.p1?.state
+    need(!store.get("settings", "main")?.rent_state?.why, "The limit of one workspace is not said for all")
+    eq(Boolean(rsMonth?.owner), true, "Month limit met while asking for a machine must mark its state.owner=true")
     eq(createCalls, 0, "Month limit must not call POST /v1/instances")
 
     const monthNeeds = currentMoneyNeeds()
     eq(monthNeeds.length, 1, "Month limit with waiting quest must open 1 money need")
-    eq(monthNeeds[0]!.title, "Ichor: monthly rented server limit reached", "Month limit moneyTitle")
-    eq(monthNeeds[0]!.url, "/#servers", "Month limit url")
+    eq(monthNeeds[0]!.title, "Ichor: its limit for rented machines this month is reached", "Month limit moneyTitle")
+    eq(monthNeeds[0]!.url, "/#w/p1/setup", "Month limit url")
 
     clock += 10 * 60_000
     await push.flushOnce(clock, recordSend)
@@ -227,15 +227,15 @@ try {
     await push.flushOnce(clock + push.WAIT_MS, recordSend)
     const monthPush = sent.filter(s => !s.close)
     eq(monthPush.length, 1, "Month limit met while asking for a machine must send 1 push after 2m")
-    eq(monthPush[0]!.title, "Ichor: monthly rented server limit reached", "Month limit push title")
+    eq(monthPush[0]!.title, "Ichor: its limit for rented machines this month is reached", "Month limit push title")
     sent.length = 0
 
     // 3. Day limit crossed while asking for a machine (0 awake machines) -> owner:false, 0 money needs, 0 pushes
     saveRent({ month_usd: 10, day_usd: 0.002 })
     await waitFor("day-limit rent_state.why", () =>
-      Boolean(store.get("settings", "main")?.rent_state?.why?.includes("limit for one day")),
+      Boolean(store.get("settings", "main")?.rents?.p1?.state?.why?.includes("limit for one day")),
     )
-    const rsDay = store.get("settings", "main")?.rent_state
+    const rsDay = store.get("settings", "main")?.rents?.p1?.state
     eq(Boolean(rsDay?.owner), false, "Day limit met while asking for a machine must stay owner:false")
     eq(createCalls, 0, "Day limit must not call POST /v1/instances")
     eq(currentMoneyNeeds().length, 0, "Day limit must not open a money need")

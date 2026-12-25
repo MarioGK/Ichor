@@ -14,7 +14,7 @@ export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=gc.auto GIT_CON
 root="$HOME/ichor/git"; mkdir -p "$root"; d="$root/\${ID:?}"
 exec 9>"$d.lock"; flock -w 200 9
 [ -d "$d/.git" ] || { rm -rf "$d"; git clone -q "$URL" "$d"; }
-cd "$d"; git remote set-url origin "$URL"; git merge --abort 2>/dev/null || true; git reset -q --hard 2>/dev/null || true; git fetch -q --prune origin
+cd "$d"; [ "$(git config remote.origin.url)" = "$URL" ] || git remote set-url origin "$URL"; git merge --abort 2>/dev/null || true; git reset -q --hard 2>/dev/null || true; git fetch -q --prune origin
 echo @ready
 `
 
@@ -33,7 +33,7 @@ if [ ! -d "$d/.git" ]; then
   fi
 fi
 cd "$d"
-git remote set-url origin "$URL"
+[ "$(git config remote.origin.url)" = "$URL" ] || git remote set-url origin "$URL"
 git merge --abort 2>/dev/null || true
 git rebase --abort 2>/dev/null || true
 git cherry-pick --abort 2>/dev/null || true
