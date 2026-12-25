@@ -19,45 +19,48 @@ description: Read before turning a wish with several parts into quests, to cut i
 Cut big wishes into a campaign of small quests that finish and go live fast.
 
 ## When to cut
-- Cut any wish with more than one topic, or one that would need more than three parts or about ten files.
+- Cut any wish with >1 topic, >3 parts, or >10 files.
 - One clear topic stays one quest.
 - Unrelated wishes become separate quests with no campaign.
-- Starting a wish with "One quest:" does not forbid cutting it; keep it together only when the owner clearly says it must stay together.
+- "One quest:" does not forbid cutting; keep together only when explicitly asked.
 
 ## Shape of each small quest
-- One topic that is useful on its own, at most two or three parts and about ten files.
-- Goes live alone and leaves nothing half done on the page.
-- Never make a quest that only tests, only joins or only cleans up.
+- One narrow topic useful alone: at most 2–3 parts and <=10 files (never >15).
+- Count every file changed (types, server, routes, UI, styles, tests, docs). One new page or action already touches 5–8 shared files, so keep each quest's scope tiny.
+- Never bundle separate features, controls or settings tabs with "and" — give each its own quest.
+- When a topic needs both a new engine/store and a new page, split the small engine/API first (proven by tests/CLI) and put the page after it.
+- Never update "every page", "every field", "every entity" or many style sheets in one quest: build the shared foundation first, then split remaining surfaces/entities into <=10-file quests.
+- Goes live alone; leaves nothing half done. Never make a quest that only tests, joins or cleans up.
 
 ## Order and dependencies
-- Put first what the owner can see and use soonest.
-- What several quests share (a field, a store, a route) comes before them as a small quest of its own, only as big as the first one needs.
-- Use "after" only where a quest really cannot be built without another; let all other quests run side by side.
-- Parts that heavily change the same few files are better as one topic or one after the other.
+- Put first what is useful soonest, or the smallest shared foundation (field, store, route, component) others need.
+- At least one quest has no dependency so work starts at once.
+- Use "after" only for a real code dependency on an earlier quest's new store, API, component or page.
+- Never chain sibling quests extending the same base quest: if 2 and 3 both extend 1, give both "after" 1 so they run side by side — never chain for order or minor shared-file overlap.
 
 ## Nothing gets lost
-- Put every numbered demand, limit, safety rule and proof of the wish into the goal of exactly one quest, in its exact words.
-- Copy any rule that applies across quests (phone, guests, keys, style) into every quest it concerns.
-- Put later or optional parts last.
+- Put every numbered demand, limit, edge case, safety rule and proof into one quest's goal in exact words.
+- Check every sentence and item before answering so nothing is dropped, narrowed or left to an uncreated quest.
+- Copy cross-cutting rules (phone, dark, guests, keys, style) into each quest they concern. Optional parts last.
 
 ## Reply
-- Answer in two lines: what comes first, and what comes after.
+- Two lines: line 1 what comes first, line 2 what comes after.
 
 ## Examples: Ichor
 
 Times are about first-to-last thread, waits included.
 
 Quick, one topic:
-- Quest 22 (fast and fair helper checks): 1 task, 1 Angel round, about 36 min.
+- Quest 22 (fast helper checks): 1 task, 1 Angel round, about 36 min.
 - Quest 29 (a phone test): about 24 min.
 - Quest 26 (quicker trials): about 83 min.
-- Quest 39 (adding a workspace is a dialog): 2 tasks, about 41 min.
+- Quest 39 (workspace dialog): 2 tasks, about 41 min.
 
 Slow, several topics:
-- Quest 4 (nothing gets lost: eight topics, from sent messages to archiving): up to 11 tasks, 3 Angel rounds, about 3 hours, half of it repairs. Better cut: one quest per topic (sent messages, key hiding, archiving) side by side.
-- Quest 11 (the God's folder in Git, its page, chat drawings and a small prompt together): 19 tasks, at least 6 repairs, 4 Angel rounds, more than 9 hours. Better cut: folder engine first, then folder page, chat drawings and small prompt side by side after it.
-- Quest 10 (logos: finding, choosing, showing everywhere): 3 Angel rounds, more than 5 hours. Better cut: shared logo field and finding first, then choosing and showing everywhere side by side.
-- Quest 5 (notifications and sharing): 3 Angel rounds, more than 5 hours. Better cut: notifications and sharing as two quests side by side.
+- Quest 4 (8 topics): 11 tasks, 3 Angel rounds, about 3 hours. Better cut: one quest per topic side by side, splitting multi-entity changes (workspaces, rooms, leaders).
+- Quest 11 (folder, page, chat drawings, small prompt): 19 tasks, 4 Angel rounds, about 9 hours. Better cut: folder engine first, then page, plan saving, chat drawings and small prompt side by side after only what they need.
+- Quest 10 (logos everywhere): 3 Angel rounds, about 5 hours. Better cut: logo finding + rail first, then settings, main pages and remaining surfaces side by side.
+- Quest 5 (notifications and sharing): 3 Angel rounds, about 5 hours. Better cut: two quests side by side.
 `
 
 export type QuestCampaign = { id: string; name: string; order: number }

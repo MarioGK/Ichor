@@ -1550,7 +1550,7 @@ function applyStep(
     }
     return [{ m, kind, quest: qn, why: clean(x.why, 300) }]
   })
-  const wanted = list(a.quests, 10)
+  const wanted = list(a.quests, 25)
   const readTargets = parseReadTargets(a.read)
   const hasSave = hasSaveAttempt(a.save)
   const reply = hide(clean(a.reply, 8_000))
@@ -1595,7 +1595,7 @@ function applyStep(
     for (const m of from) claimed.add(m.id)
     const campaignName = clean(x?.campaign, 60).replace(/\s+/g, " ").trim()
     const afterPlaces = [...new Set(
-      list(x?.after, 10)
+      list(x?.after, 25)
         .map(v => typeof v === "number" ? v : typeof v === "string" && /^\d+$/.test(v.trim()) ? Number(v.trim()) : NaN)
         .filter(k => Number.isInteger(k) && k >= 1 && k < place),
     )].sort((a, b) => a - b)
