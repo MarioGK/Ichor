@@ -1,5 +1,5 @@
 /** Threads of T3 Code, on any server, over its own command line. */
-import { reserve, run, type Ran } from "./servers.ts"
+import { reserve, run, wave, type Ran } from "./servers.ts"
 import { all } from "./store.ts"
 import type { Leader, Project, Quest, Run, Server, Task } from "./types.ts"
 
@@ -139,7 +139,7 @@ const options = `set --; [ -z "$EFFORT" ] || set -- --option "effort=$EFFORT"`
 
 export async function start(s: Server, p: Project, x: { title: string; message: string; model: string; base: string; branch: string }): Promise<Run> {
   fits(x.message)
-  const free = reserve(s.id, x.title)
+  const free = reserve(s.id, x.title), begun = await wave(s.id)
   try {
     await ready(s, p)
     const m = model(x.model)
@@ -187,7 +187,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
       if (n < 3) await Bun.sleep(n * 5_000)
     }
     throw new Error(`T3 Code on ${s.id} started nothing: ${why}`)
-  } finally { free() }
+  } finally { free(); begun() }
 }
 
 const at = (r: Pick<Run, "server">) => {

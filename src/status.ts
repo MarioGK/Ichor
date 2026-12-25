@@ -70,7 +70,7 @@ export type TaskSay = {
   waits?: string
 }
 
-export const WAIT_PLACE = "Waits for a free place."
+export const WAIT_PLACE = "Waits for free memory on the servers."
 
 /** A quest that only looks: it changes nothing, so nothing is judged, pushed or put live. */
 export const lookOnly = (tasks: readonly Pick<Task, "role">[]) => tasks.length > 0 && tasks.every(t => t.role === "scout")
