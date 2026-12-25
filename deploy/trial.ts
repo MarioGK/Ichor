@@ -3886,7 +3886,7 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
             passed: false,
             evidence: [`checked round ${j1}`],
             asked: [
-              { of: 1, what: "app.txt works", there: false, saw: `round ${j1} bug` },
+              { of: 1, what: "app.txt works", there: true, saw: "base works" },
               { of: 2, what: "extra wish", there: true, saw: "present" },
             ],
             findings: [{ text: `Distinct must bug in round ${j1}`, stops: "must", was: 0 }],
@@ -4331,6 +4331,274 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     need(addBuilderPrompt.includes("Also add a footer"), `Added-words builder must get added text:\n${addBuilderPrompt}`)
     need(c.mainFile(p2, "doc.txt") === "repaired\nfooter\n", `Unexpected doc.txt: ${c.mainFile(p2, "doc.txt")}`)
     need(done2.state === "delivered" && !done2.left, "Quest must deliver cleanly with left cleared.")
+  })
+
+  await scenario("findings sharing an earlier was keep every text, weight and round limit", async c => {
+    // Part A: two musts with the same was both reach repair in full; in round 3, one by was + one by equal text
+    // still keep both texts and count as not new for the 3-round limit.
+    const p1 = c.project({ push: "alone" })
+    const longMustA = `MUST_A_START ${"alpha ".repeat(120)}MUST_A_TAIL`
+    const longMustB = `MUST_B_START ${"beta ".repeat(120)}MUST_B_TAIL`
+    let j1 = 0, r1 = 0
+    const repairPrompts1: string[] = []
+    const judgePrompts1: string[] = []
+    c.agent(byRole({
+      leader: json({
+        summary: "Create login.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write login", brief: "Write login.txt", role: "builder", done_means: "login.txt works", files: ["login.txt"], after: [] }],
+        tests: ["login.txt works"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("login.txt", "v0\n")
+        t.ship("Initial login")
+        return json({ done: true, summary: "Wrote v0", checks: [{ what: "cat login.txt", passed: true, saw: "v0" }] })
+      },
+      check: passCheck,
+      repair: t => {
+        r1++
+        repairPrompts1.push(t.message)
+        t.write("login.txt", `r${r1}\n`)
+        t.ship(`Repair ${r1}`)
+        return json({ done: true, summary: `Repair ${r1}`, checks: [{ what: "cat login.txt", passed: true, saw: `r${r1}` }] })
+      },
+      judge: t => {
+        judgePrompts1.push(t.message)
+        j1++
+        if (j1 === 1) {
+          return json({ passed: false, evidence: ["r1"], findings: [{ text: "Original login bug", stops: "must", was: 0 }] })
+        }
+        if (j1 === 2) {
+          return json({
+            passed: false,
+            evidence: ["r2"],
+            findings: [
+              { text: longMustA, stops: "must", was: 1 },
+              { text: longMustB, stops: "must", was: 1 },
+            ],
+          })
+        }
+        // Round 3: one by was:1, one matching #1 by equal text with was:0, plus a later with was:1 -> stuck at round 3.
+        return json({
+          passed: false,
+          evidence: ["r3"],
+          findings: [
+            { text: "Login still fails on empty email", stops: "must", was: 1 },
+            { text: longMustA, stops: "must", was: 0 },
+            { text: "Polish login button spacing", stops: "later", was: 1 },
+          ],
+        })
+      },
+    }))
+    const q1 = c.post(p1, { title: "Two musts same was", goal: "login.txt works" })
+    const stuck1 = await c.waitFor(q1.id, x => x.state === "stuck", 45_000)
+    need(stuck1.round === 3 && j1 === 3 && r1 === 2, `Expected stuck at round 3 after 2 repairs, saw round=${stuck1.round} j=${j1} r=${r1}.`)
+    need(repairPrompts1[1]!.includes("MUST_A_START") && repairPrompts1[1]!.includes("MUST_A_TAIL")
+      && repairPrompts1[1]!.includes("MUST_B_START") && repairPrompts1[1]!.includes("MUST_B_TAIL"),
+      `Round 2 repair prompt must include both musts in full:\n${repairPrompts1[1]}`)
+    need(judgePrompts1[2]!.includes(`#1 [must, open]: ${longMustA}`) && judgePrompts1[2]!.includes(`#2 [must, open]: ${longMustB}`),
+      `Round 3 Judge must see both #1 and #2 open in full:\n${judgePrompts1[2]}`)
+    need(stuck1.findings?.length === 4, `Expected 4 findings kept, got ${JSON.stringify(stuck1.findings)}`)
+    need(stuck1.findings[0]!.text === "Login still fails on empty email" && stuck1.findings[0]!.weight === "must" && stuck1.findings[0]!.open,
+      `Unexpected #1: ${JSON.stringify(stuck1.findings[0])}`)
+    need(stuck1.findings[1]!.text === longMustB && stuck1.findings[1]!.weight === "must" && !stuck1.findings[1]!.open,
+      `Unexpected #2: ${JSON.stringify(stuck1.findings[1])}`)
+    need(stuck1.findings[2]!.text === longMustA && stuck1.findings[2]!.weight === "must" && stuck1.findings[2]!.open,
+      `Unexpected #3: ${JSON.stringify(stuck1.findings[2])}`)
+    need(stuck1.findings[3]!.text === "Polish login button spacing" && stuck1.findings[3]!.weight === "later" && stuck1.findings[3]!.open,
+      `Unexpected #4: ${JSON.stringify(stuck1.findings[3])}`)
+    need(stuck1.left?.findings.join(",") === "1,3", `Expected left=[1,3], got ${JSON.stringify(stuck1.left)}`)
+
+    // Part B: a must and a later with the same was (tested in both orders: must-then-later and later-then-must)
+    // keep both texts, never replace the must's text with the later's, and send the must to repair.
+    for (const order of ["must-first", "later-first"] as const) {
+      const p2 = c.project({ push: "alone" })
+      let j2 = 0, r2 = 0
+      const repairPrompts2: string[] = []
+      c.agent(byRole({
+        leader: json({
+          summary: "Create save.txt.",
+          hard: 1,
+          tasks: [{ n: 1, title: "Write save", brief: "Write save.txt", role: "builder", done_means: "save.txt works", files: ["save.txt"], after: [] }],
+          tests: ["save.txt works"],
+          ask: false,
+        }),
+        builder: t => {
+          t.write("save.txt", "v0\n")
+          t.ship("Initial save")
+          return json({ done: true, summary: "Wrote v0", checks: [{ what: "cat save.txt", passed: true, saw: "v0" }] })
+        },
+        check: passCheck,
+        repair: t => {
+          r2++
+          repairPrompts2.push(t.message)
+          t.write("save.txt", `r${r2}\n`)
+          t.ship(`Repair ${r2}`)
+          return json({ done: true, summary: `Repair ${r2}`, checks: [{ what: "cat save.txt", passed: true, saw: `r${r2}` }] })
+        },
+        judge: () => {
+          j2++
+          if (j2 === 1) {
+            return json({ passed: false, evidence: ["r1"], findings: [{ text: "Save drops edits", stops: "must", was: 0 }] })
+          }
+          if (j2 === 2) {
+            const mustItem = { text: "Save still drops concurrent edits", stops: "must", was: 1 }
+            const laterItem = { text: "Align save button icon", stops: "later", was: 1 }
+            return json({
+              passed: true,
+              evidence: ["r2"],
+              asked: [{ of: 1, what: "save.txt works", there: true, saw: "checked" }],
+              findings: order === "must-first" ? [mustItem, laterItem] : [laterItem, mustItem],
+            })
+          }
+          return json({
+            passed: true,
+            built: "Fixed save.txt.",
+            evidence: ["r3"],
+            asked: [{ of: 1, what: "save.txt works", there: true, saw: "works" }],
+            findings: [],
+            gone: [],
+          })
+        },
+      }))
+      const q2 = c.post(p2, { title: `Must and later same was (${order})`, goal: "save.txt works" })
+      const done2 = await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+      need(done2.round === 3 && j2 === 3 && r2 === 2, `${order}: expected round=3 j=3 r=2, saw round=${done2.round} j=${j2} r=${r2}.`)
+      need(repairPrompts2[1]!.includes("Save still drops concurrent edits") && !repairPrompts2[1]!.includes("Align save button icon"),
+        `${order}: round 2 repair must get must text and not later text:\n${repairPrompts2[1]}`)
+      const fMust = done2.findings?.find(f => f.text === "Save still drops concurrent edits")
+      const fLater = done2.findings?.find(f => f.text === "Align save button icon")
+      need(fMust && fMust.weight === "must" && !fMust.open, `${order}: expected closed must finding, got ${JSON.stringify(done2.findings)}`)
+      need(fLater && fLater.weight === "later" && fLater.open && fLater.n !== fMust.n,
+        `${order}: expected open later finding with its own number, got ${JSON.stringify(done2.findings)}`)
+    }
+
+    // Part C: two laters with the same was are both kept open in full with their own numbers.
+    const p3 = c.project({ push: "alone" })
+    let j3 = 0
+    c.agent(byRole({
+      leader: json({
+        summary: "Create polish.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write polish", brief: "Write polish.txt", role: "builder", done_means: "polish.txt works", files: ["polish.txt"], after: [] }],
+        tests: ["polish.txt works"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("polish.txt", "v0\n")
+        t.ship("Initial polish")
+        return json({ done: true, summary: "Wrote v0", checks: [{ what: "cat polish.txt", passed: true, saw: "v0" }] })
+      },
+      check: passCheck,
+      repair: t => {
+        t.write("polish.txt", "v1\n")
+        t.ship("Repair polish")
+        return json({ done: true, summary: "Repaired", checks: [{ what: "cat polish.txt", passed: true, saw: "v1" }] })
+      },
+      judge: () => {
+        j3++
+        if (j3 === 1) {
+          return json({
+            passed: false,
+            evidence: ["r1"],
+            findings: [
+              { text: "Crash on start", stops: "must", was: 0 },
+              { text: "Initial wording nit", stops: "later", was: 0 },
+            ],
+          })
+        }
+        return json({
+          passed: true,
+          built: "Fixed polish.txt.",
+          evidence: ["r2"],
+          asked: [{ of: 1, what: "polish.txt works", there: true, saw: "works" }],
+          findings: [
+            { text: "Wording nit on header", stops: "later", was: 2 },
+            { text: "Wording nit on footer", stops: "later", was: 2 },
+          ],
+          gone: [],
+        })
+      },
+    }))
+    const q3 = c.post(p3, { title: "Two laters same was", goal: "polish.txt works" })
+    const done3 = await c.waitFor(q3.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(done3.round === 2 && j3 === 2, `Expected delivery in round 2, saw round=${done3.round} j=${j3}.`)
+    const openLaters = (done3.findings ?? []).filter(f => f.weight === "later" && f.open)
+    need(openLaters.length === 2
+      && openLaters.some(f => f.n === 2 && f.text === "Wording nit on header")
+      && openLaters.some(f => f.n === 3 && f.text === "Wording nit on footer"),
+      `Expected both laters kept open with distinct numbers, got ${JSON.stringify(done3.findings)}`)
+    c.act(done3, "later")
+    const laterQ = c.store.all("quest").find(x => x.project === p3.id && x.n === c.store.get("quest", done3.id)?.laterQuest)
+    need(laterQ && laterQ.words?.includes("Wording nit on header") && laterQ.words?.includes("Wording nit on footer"),
+      `Follow-up later quest must include both later texts, got ${JSON.stringify(laterQ)}`)
+    c.store.save("project", { ...c.store.get("project", p3.id)!, archived: Date.now() })
+  })
+
+  await scenario("missing wish with there:false reaches repair alongside another must finding", async c => {
+    const p = c.project({ push: "alone" })
+    let j = 0, r = 0
+    let repairPrompt = "", judgeRound2Prompt = ""
+    c.agent(byRole({
+      leader: json({
+        summary: "Create core.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write core", brief: "Write core.txt", role: "builder", done_means: "core.txt works", files: ["core.txt"], after: [] }],
+        tests: ["core.txt works"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("core.txt", "core\n")
+        t.ship("Write core")
+        return json({ done: true, summary: "Wrote core", checks: [{ what: "cat core.txt", passed: true, saw: "core" }] })
+      },
+      check: passCheck,
+      repair: t => {
+        r++
+        repairPrompt = t.message
+        t.write("core.txt", "core fixed\nversion 1\n")
+        t.ship("Fix crash and add footer")
+        return json({ done: true, summary: "Fixed both", checks: [{ what: "cat core.txt", passed: true, saw: "core fixed version 1" }] })
+      },
+      judge: t => {
+        j++
+        if (j === 1) {
+          return json({
+            passed: false,
+            evidence: ["checked core.txt"],
+            asked: [
+              { of: 1, what: "core.txt works", there: true, saw: "core present" },
+              { of: 2, what: "Include version footer", there: false, saw: "footer missing from core.txt" },
+            ],
+            findings: [{ text: "Crash on empty input", stops: "must", was: 0 }],
+            gone: [],
+          })
+        }
+        judgeRound2Prompt = t.message
+        return json({
+          passed: true,
+          built: "Fixed empty input crash and added version footer.",
+          evidence: ["core.txt handles empty input and has footer"],
+          asked: [
+            { of: 1, what: "core.txt works", there: true, saw: "core fixed" },
+            { of: 2, what: "Include version footer", there: true, saw: "version 1 present" },
+          ],
+          findings: [],
+          gone: [],
+        })
+      },
+    }))
+    const q = c.post(p, { title: "Missing wish with must finding", goal: "core.txt works", words: ["Include version footer"] })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(done.round === 2 && j === 2 && r === 1, `Expected 1 repair and round 2 delivery, saw round=${done.round} j=${j} r=${r}.`)
+    need(repairPrompt.includes("Crash on empty input") && repairPrompt.includes("Asked for and not there: Include version footer (footer missing from core.txt)"),
+      `Repair prompt must include both the must finding and the there:false wish:\n${repairPrompt}`)
+    need(judgeRound2Prompt.includes("#1 [must, open]: Crash on empty input")
+      && judgeRound2Prompt.includes("#2 [must, open]: Asked for and not there: Include version footer (footer missing from core.txt)"),
+      `Round 2 Judge must see both must findings:\n${judgeRound2Prompt}`)
+    need(done.findings?.length === 2 && done.findings.every(f => f.weight === "must" && !f.open),
+      `Both must findings must be closed on delivery, got ${JSON.stringify(done.findings)}`)
   })
 } finally {
   cleanup()

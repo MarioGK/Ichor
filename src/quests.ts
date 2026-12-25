@@ -1660,17 +1660,11 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
   const evidence = texts(a?.evidence, 20, 500)
   if (!a || typeof a.passed !== "boolean") return unusable(now, "judge", r, l, "The judge gave no verdict with proof")
   const gone = readGone(a.gone)
-  let rawFindings = readRawFindings(a)
+  let rawFindings = [...readRawFindings(a), ...readMissingAsked(a.asked)]
   let applied = applyFindings(now.findings, rawFindings, now.round, gone, true)
-  if (!applied.musts.length) {
-    const missing = readMissingAsked(a.asked)
-    if (missing.length) {
-      rawFindings = [...rawFindings, ...missing]
-      applied = applyFindings(now.findings, rawFindings, now.round, gone, true)
-    } else if (!a.passed && !rawFindings.length) {
-      rawFindings = [{ text: "The judge did not say why.", weight: "must" }]
-      applied = applyFindings(now.findings, rawFindings, now.round, gone, true)
-    }
+  if (!applied.musts.length && !a.passed && !rawFindings.length) {
+    rawFindings = [{ text: "The judge did not say why.", weight: "must" }]
+    applied = applyFindings(now.findings, rawFindings, now.round, gone, true)
   }
   const hasLater = applied.hasLaterGiven || applied.findings.some(f => f.weight === "later" && f.open)
   if (!applied.musts.length) {
@@ -1810,45 +1804,62 @@ function applyFindings(
   const earlierByNorm = new Map(findings.map(f => [normFinding(f.text), f]))
   let nextN = 1 + Math.max(0, ...findings.map(f => f.n))
 
-  const mentioned = new Set<number>()
-  const roundNewByNorm = new Map<string, Finding>()
-  const mustMap = new Map<number, { n: number; text: string; isNew: boolean }>()
-  let hasLaterGiven = false
-
+  type Merged = { text: string; weight: "must" | "later"; prev?: Finding; isNew: boolean }
+  const merged: Merged[] = []
+  const mergedByNorm = new Map<string, Merged>()
   for (const item of incoming) {
     const norm = normFinding(item.text)
     if (!norm) continue
     const byWas = item.was !== undefined && item.was > 0 ? earlierByN.get(item.was) : undefined
-    const byText = earlierByNorm.get(norm)
-    const prev = byWas ?? byText
+    const prev = byWas ?? earlierByNorm.get(norm)
+    const itemIsNew = !prev && item.was === 0
+    const cur = mergedByNorm.get(norm)
+    if (cur) {
+      if (!cur.prev && prev) cur.prev = prev
+      if (item.weight === "must") {
+        if (cur.weight !== "must") {
+          cur.text = item.text
+          cur.weight = "must"
+          cur.isNew = !cur.prev && item.was === 0
+        } else {
+          cur.isNew = cur.isNew && itemIsNew
+        }
+      } else if (cur.prev) {
+        cur.isNew = false
+      }
+    } else {
+      const m: Merged = { text: item.text, weight: item.weight, prev, isNew: itemIsNew }
+      merged.push(m)
+      mergedByNorm.set(norm, m)
+    }
+  }
 
+  const mustClaims = new Set<number>()
+  for (const m of merged) {
+    if (m.weight === "must" && m.prev) mustClaims.add(m.prev.n)
+  }
+
+  const mentioned = new Set<number>()
+  const claimedEarlier = new Set<number>()
+  const musts: { n: number; text: string; isNew: boolean }[] = []
+  let hasLaterGiven = false
+
+  for (const m of merged) {
     let entry: Finding
-    let isNew: boolean
-    if (prev) {
-      entry = prev
-      entry.text = item.text
+    if (m.prev && !claimedEarlier.has(m.prev.n) && !(m.weight === "later" && m.prev.weight === "must" && mustClaims.has(m.prev.n))) {
+      entry = m.prev
+      entry.text = m.text
       if (!entry.rounds.includes(round)) entry.rounds.push(round)
       entry.open = true
-      if (item.weight === "must") entry.weight = "must"
-      isNew = false
+      if (m.weight === "must") entry.weight = "must"
+      claimedEarlier.add(m.prev.n)
     } else {
-      const sameThisRound = roundNewByNorm.get(norm)
-      if (sameThisRound) {
-        entry = sameThisRound
-        entry.text = item.text
-        if (item.weight === "must") entry.weight = "must"
-        isNew = item.was === 0
-      } else {
-        entry = { n: nextN++, text: item.text, weight: item.weight, rounds: [round], open: true }
-        findings.push(entry)
-        roundNewByNorm.set(norm, entry)
-        isNew = item.was === 0
-      }
+      entry = { n: nextN++, text: m.text, weight: m.weight, rounds: [round], open: true }
+      findings.push(entry)
     }
     mentioned.add(entry.n)
     if (entry.weight === "must") {
-      const cur = mustMap.get(entry.n)
-      mustMap.set(entry.n, { n: entry.n, text: entry.text, isNew: cur ? cur.isNew && isNew : isNew })
+      musts.push({ n: entry.n, text: entry.text, isNew: m.isNew })
     } else {
       hasLaterGiven = true
     }
@@ -1863,7 +1874,7 @@ function applyFindings(
     }
   }
 
-  return { findings, musts: [...mustMap.values()], hasLaterGiven }
+  return { findings, musts, hasLaterGiven }
 }
 
 /** Back to the party, three rounds (up to six while every must finding is new), and then stuck with what is left. */
