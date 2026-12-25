@@ -2,12 +2,13 @@
 
 export type Who = "owner" | "guest" | "both"
 export type PageKind = "chat" | "servers" | "folder" | "settings" | "setup" | "history"
-export type ViewKind = "chat" | "menu" | "board" | "quest" | "page"
+export type ViewKind = "chat" | "atlas" | "menu" | "board" | "quest" | "page"
 
 export const routes = [
   { name: "home", pattern: "", who: "both", page: "chat", view: "chat" },
   { name: "menu", pattern: "menu", who: "both", page: "chat", view: "menu" },
-  { name: "workspace-chat", pattern: "w/:workspace", who: "owner", page: "chat", view: "chat" },
+  { name: "workspace-atlas", pattern: "w/:workspace", who: "owner", page: "chat", view: "atlas" },
+  { name: "workspace-chat", pattern: "w/:workspace/chat", who: "owner", page: "chat", view: "chat" },
   { name: "workspace-board", pattern: "w/:workspace/board", who: "owner", page: "chat", view: "board" },
   { name: "workspace-leaders", pattern: "w/:workspace/leaders", who: "owner", page: "chat", view: "board" },
   { name: "workspace-tavern", pattern: "w/:workspace/tavern", who: "owner", page: "chat", view: "board" },
@@ -111,7 +112,7 @@ export function parseRoute(hash: string): Route {
     const head = segs[0]
     if (head === "w" || head === "r") {
       const id = params.workspace ?? params.room ?? ""
-      const view = segs[2] || "chat"
+      const view = segs[2] || (head === "w" ? "atlas" : "chat")
       const quest = params.quest ?? ""
       return { name: def.name, at: head, id, view, quest, matched: true }
     }

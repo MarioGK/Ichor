@@ -367,7 +367,7 @@ export function buildAuditScript(opts: {
 
     const isHidden = el => {
       if (!el || el.nodeType !== 1) return true;
-      if (inClosedDetails(el) || el.closest(".sr-only, [hidden]")) return true;
+      if (inClosedDetails(el) || el.closest(".sr-only, .atlas-sr-only, [hidden]")) return true;
       const cs = getComputedStyle(el);
       if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) === 0) return true;
       const r = el.getBoundingClientRect();
@@ -762,7 +762,7 @@ const FIND_FIELDS_SCRIPT = `(() => {
   let idx = 0;
   for (const el of els) {
     const myIdx = idx++;
-    if (inClosed(el) || el.closest(".sr-only, [hidden]") || el.disabled || el.readOnly) continue;
+    if (inClosed(el) || el.closest(".sr-only, .atlas-sr-only, [hidden]") || el.disabled || el.readOnly) continue;
     const cs = getComputedStyle(el);
     if (cs.display === "none" || cs.visibility === "hidden") continue;
     const r = el.getBoundingClientRect();
@@ -1377,6 +1377,9 @@ export function waitExprForRoute(def: Pick<RouteDef, "page" | "view"> & { name: 
   const base = `document.querySelector(".app")?.getAttribute("data-page") === ${JSON.stringify(def.page)} && document.querySelector(".app")?.getAttribute("data-view") === ${JSON.stringify(def.view)}`
   switch (def.name) {
     case "home":
+      return `document.querySelector(".app")?.getAttribute("data-page") === "chat" && ((document.querySelector(".app")?.getAttribute("data-view") === "atlas" && Boolean(document.querySelector(".atlas .atlas-svg"))) || (document.querySelector(".app")?.getAttribute("data-view") === "chat" && Boolean(document.querySelector(".chatpane, .hello"))))`
+    case "workspace-atlas":
+      return `${base} && Boolean(document.querySelector(".atlas .atlas-svg"))`
     case "workspace-chat":
     case "room-chat":
       return `${base} && Boolean(document.querySelector(".chatpane, .hello"))`
@@ -1695,7 +1698,7 @@ async function runRoutedMatrix(opts: {
       const hash = hashForRoute(def, server.seeded)
       await page.eval(`location.hash = ${JSON.stringify(hash)}`)
       await Bun.sleep(80)
-      const state = await page.eval<{ page: string | null; view: string | null; hasLogo: boolean; hasServers: boolean; hasFolder: boolean; hasQuestPage: boolean; hasHistory: boolean }>(`({
+      const state = await page.eval<{ page: string | null; view: string | null; hasLogo: boolean; hasServers: boolean; hasFolder: boolean; hasQuestPage: boolean; hasHistory: boolean; hasAtlas: boolean }>(`({
         page: document.querySelector(".app")?.getAttribute("data-page") ?? null,
         view: document.querySelector(".app")?.getAttribute("data-view") ?? null,
         hasLogo: Boolean(document.querySelector(".logo-section")),
@@ -1703,8 +1706,10 @@ async function runRoutedMatrix(opts: {
         hasFolder: Boolean(document.querySelector(".folder-group, .folder-card, .folder-off")),
         hasQuestPage: Boolean(document.querySelector(".questpage")),
         hasHistory: Boolean(document.querySelector(".hist-page, .hist-column")),
+        hasAtlas: Boolean(document.querySelector(".atlas, .atlas-placeholder")),
       })`)
       const leaked =
+        (def.name === "workspace-atlas" && (state.view === "atlas" || state.hasAtlas)) ||
         (def.name === "servers" && (state.page === "servers" || state.hasServers)) ||
         ((def.name === "folder" || def.name === "folder-file") && (state.page === "folder" || state.hasFolder)) ||
         (def.name === "workspace-setup" && (state.page === "setup" || state.hasLogo)) ||
@@ -1801,7 +1806,7 @@ async function runNonRouteChecks(opts: {
   await page.clearCookies()
   await page.setCookie("ichor", much.seeded.ownerToken, much.url)
   await page.setViewport(width, height, theme, safeArea)
-  await page.navigate(`${much.url}/#w/${much.seeded.placeholders.workspace}`)
+  await page.navigate(`${much.url}/#w/${much.seeded.placeholders.workspace}/chat`)
   await page.waitFor(`document.querySelector(".chatpane")`, `lantern chat before search (${ctx})`)
   await page.eval(`location.hash = "#menu"`)
   await page.waitFor(`document.querySelector(".search-trigger")`, `menu before search (${ctx})`)

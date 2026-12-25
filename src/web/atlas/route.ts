@@ -1,0 +1,104 @@
+/** Pure route resolution for Atlas, Chat, Board, QuestPage, and Escape/back navigation. */
+import type { Project, Room } from "../../types.ts"
+import { resolveRouteName, routeByName, type PageKind, type Route, type RouteName, type ViewKind } from "../routes.ts"
+
+export type AppPage = PageKind
+export type AppView = ViewKind
+
+export type ResolvedView = {
+  id?: string
+  activeRoute: RouteName
+  page: AppPage
+  base: string
+  questOpen: boolean
+  atlas: boolean
+  view: AppView
+  showAtlas: boolean
+  showBoard: boolean
+  backTo: string
+  backLabel: string
+  backShort: string
+}
+
+export function resolveView({
+  route,
+  seen,
+  guest,
+  project,
+  room,
+  lastViews,
+}: {
+  route: Route
+  seen: boolean
+  guest: boolean
+  project?: Project
+  room?: Room
+  lastViews: Map<string, string>
+}): ResolvedView {
+  const id = room?.id ?? project?.id
+  const activeRoute = resolveRouteName(route, guest, { project: !!project, room: !!room })
+  const def = routeByName[activeRoute]
+  const page: AppPage = def.page
+  const base = room ? `r/${room.id}` : project ? `w/${project.id}` : ""
+
+  if (seen && base) {
+    if (route.at === "home") {
+      lastViews.set(base, room ? "chat" : "atlas")
+    } else if ((route.at === "w" || route.at === "r") && route.id === id && route.view !== "quest" && route.view !== "setup") {
+      lastViews.set(base, route.view || (room ? "chat" : "atlas"))
+    }
+  }
+
+  const questOpen = seen && (activeRoute === "workspace-quest" || activeRoute === "room-quest")
+  const prevView = base ? lastViews.get(base) : undefined
+  const backTo = prevView === "board" || prevView === "leaders" || prevView === "tavern" || prevView === "history" || (!room && prevView === "chat")
+    ? `${base}/${prevView}`
+    : base
+  const backLabel = prevView === "board" ? "Back to the quest board"
+    : prevView === "leaders" ? "Back to Leaders"
+    : prevView === "tavern" ? "Back to the tavern"
+    : prevView === "history" ? "Back to History"
+    : room ? "Back to the room"
+    : prevView === "chat" ? "Back to the God"
+    : "Back to the map"
+  const backShort = prevView === "board" ? "Board"
+    : prevView === "leaders" ? "Leaders"
+    : prevView === "tavern" ? "Tavern"
+    : prevView === "history" ? "History"
+    : room ? "Room"
+    : prevView === "chat" ? "God"
+    : "Map"
+
+  const atlas = !guest && !!project && !room && (activeRoute === "workspace-atlas" || activeRoute === "home" || activeRoute === "menu")
+  const view: AppView = def.view === "quest" && !questOpen ? "chat"
+    : activeRoute === "home" && atlas ? "atlas"
+    : def.view
+
+  return {
+    id,
+    activeRoute,
+    page,
+    base,
+    questOpen,
+    atlas,
+    view,
+    showAtlas: view === "atlas",
+    showBoard: page === "chat" && !!(project || room) && !atlas,
+    backTo,
+    backLabel,
+    backShort,
+  }
+}
+
+/** Target hash when pressing Escape outside text inputs. */
+export function escapeTarget(route: Route, questOpen: boolean, backTo: string): string | undefined {
+  if (questOpen) return backTo
+  if (route.at === "folder") return route.id ? "folder" : ""
+  if (route.at === "w" || route.at === "r") {
+    const homeView = route.at === "w" ? "atlas" : "chat"
+    if (route.view && route.view !== homeView) return `${route.at}/${route.id}`
+    return undefined
+  }
+  if (route.at === "servers" || route.at === "settings") return ""
+  return undefined
+}
