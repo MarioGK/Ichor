@@ -47,5 +47,12 @@
     "codeWord": "INDIGO-ANCHOR-96",
     "where": "notes/café-résumé.txt inside folder notes/",
     "how": "Created with Python zipfile (ZIP_DEFLATED) containing folder notes/, readme.txt and UTF-8 entry notes/café-résumé.txt"
+  },
+  {
+    "file": "locked.pdf",
+    "kind": "pdf",
+    "codeWord": "",
+    "where": "password-protected (user password: open-sesame)",
+    "how": "Encrypted page 1 of guide.pdf with pypdf 7.4.2 (AES-256) so opening without a password fails cleanly"
   }
 ]
