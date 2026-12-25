@@ -94,7 +94,9 @@ export type ServerGlanceCtx = {
   quests: readonly Quest[]
   tasks: readonly Task[]
   projects?: readonly Project[]
+  rooms?: readonly Room[]
   leaders?: readonly Leader[]
+  routines?: readonly Routine[]
   now?: number
 }
 
@@ -3156,19 +3158,21 @@ type ServerCacheEntry = {
   quests: readonly Quest[]
   tasks: readonly Task[]
   projects: readonly Project[]
+  rooms: readonly Room[]
   leaders: readonly Leader[]
+  routines: readonly Routine[]
   bucket: number
   value: ServerGlance
 }
 const serverCache = new WeakMap<Server, ServerCacheEntry>()
 
-const OVER_STATES: readonly QuestState[] = ["delivered", "stopped", "stuck", "paused", "going"]
-
 /** Projects one Server into a ServerGlance (what runs now, what finished recently, load numbers). */
 export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance {
   const now = ctx.now ?? Date.now()
   const projects = ctx.projects ?? []
+  const rooms = ctx.rooms ?? EMPTY_ROOMS
   const leaders = ctx.leaders ?? []
+  const routines = ctx.routines ?? EMPTY_ROUTINES
   const bucket = Math.floor(now / TIME_BUCKET_MS)
 
   const hit = serverCache.get(server)
@@ -3178,150 +3182,91 @@ export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance
     && sameArray(hit.quests, ctx.quests)
     && sameArray(hit.tasks, ctx.tasks)
     && sameArray(hit.projects, projects)
+    && sameArray(hit.rooms, rooms)
     && sameArray(hit.leaders, leaders)
+    && sameArray(hit.routines, routines)
   ) {
     return hit.value
   }
 
-  const questById = new Map<string, Quest>()
-  for (let i = 0; i < ctx.quests.length; i++) questById.set(ctx.quests[i]!.id, ctx.quests[i]!)
+  const allCounts = counts({
+    projects,
+    rooms,
+    quests: ctx.quests,
+    tasks: ctx.tasks,
+    leaders,
+    routines,
+    guest: false,
+    now,
+  })
+  const running: Doing[] = allCounts.all.agents.filter(a => a.server === server.id)
+
   const leaderById = new Map<string, Leader>()
   for (let i = 0; i < leaders.length; i++) leaderById.set(leaders[i]!.id, leaders[i]!)
 
-  const running: Doing[] = []
   const finishedRuns: { at: number; line: Line }[] = []
-
-  for (let i = 0; i < projects.length; i++) {
-    const p = projects[i]!
-    if (p.god && !p.god.ended && p.god.server === server.id) {
-      running.push({
-        key: `god-${p.id}`,
-        who: p.name,
-        kind: "ichor",
-        does: `${p.name}'s God is answering`,
-        since: p.god.started,
-        ...(shortModel(p.god.model) && { model: shortModel(p.god.model) }),
-        server: server.id,
-      })
-    }
-  }
 
   for (let i = 0; i < ctx.quests.length; i++) {
     const q = ctx.quests[i]!
-    const open = !OVER_STATES.includes(q.state)
     const leader = q.hero ? leaderById.get(q.hero) : undefined
     const lName = leader?.name || "Leader"
-    if (q.leader && q.leader.server === server.id) {
-      if (open && !q.leader.ended) {
-        running.push({
-          key: `plan-${q.id}`,
-          who: lName,
-          ...(leader && { sigil: leader.avatar }),
-          kind: "leader",
-          does: `${lName} plans Q${q.n}: ${fitLabel(q.title, Math.max(16, MAX_LINE - lName.length - 14)) || `Quest ${q.n}`}`,
-          since: q.leader.started,
-          ...(shortModel(q.leader.model) && { model: shortModel(q.leader.model) }),
-          server: server.id,
-        })
-      } else if (q.leader.ended) {
-        finishedRuns.push({
-          at: q.leader.ended,
-          line: {
-            key: `did-plan-${q.id}`,
-            text: `${lName} planned Q${q.n}: ${fitLabel(q.title, Math.max(16, MAX_LINE - lName.length - 17)) || `Quest ${q.n}`}.`,
-            state: "done",
-            ms: Math.max(0, q.leader.ended - q.leader.started),
-          },
-        })
-      }
+    if (q.leader && q.leader.server === server.id && q.leader.ended) {
+      finishedRuns.push({
+        at: q.leader.ended,
+        line: {
+          key: `did-plan-${q.id}`,
+          text: `${lName} planned Q${q.n}: ${fitLabel(q.title, Math.max(16, MAX_LINE - lName.length - 17)) || `Quest ${q.n}`}.`,
+          state: "done",
+          ms: Math.max(0, q.leader.ended - q.leader.started),
+        },
+      })
     }
-    if (q.judge && q.judge.server === server.id) {
-      if (open && !q.judge.ended) {
-        running.push({
-          key: `judge-${q.id}`,
-          who: q.short ? "Checker" : "Angel",
-          kind: q.short ? "checker" : "judge",
-          does: q.short
-            ? `Quick check on Quest ${q.n}`
-            : q.round > 1 ? `The Angel tries Quest ${q.n}, round ${q.round}` : `The Angel tries Quest ${q.n}`,
-          since: q.judge.started,
-          ...(shortModel(q.judge.model) && { model: shortModel(q.judge.model) }),
-          server: server.id,
-        })
-      } else if (q.judge.ended) {
-        finishedRuns.push({
-          at: q.judge.ended,
-          line: {
-            key: `did-judge-${q.id}`,
-            text: `Angel checked Q${q.n}: ${fitLabel(q.title, MAX_LINE - 19) || `Quest ${q.n}`}.`,
-            state: "done",
-            ms: Math.max(0, q.judge.ended - q.judge.started),
-          },
-        })
-      }
+    if (q.judge && q.judge.server === server.id && q.judge.ended) {
+      finishedRuns.push({
+        at: q.judge.ended,
+        line: {
+          key: `did-judge-${q.id}`,
+          text: `Angel checked Q${q.n}: ${fitLabel(q.title, MAX_LINE - 19) || `Quest ${q.n}`}.`,
+          state: "done",
+          ms: Math.max(0, q.judge.ended - q.judge.started),
+        },
+      })
     }
   }
 
   for (let i = 0; i < ctx.tasks.length; i++) {
     const t = ctx.tasks[i]!
-    const q = questById.get(t.quest)
-    const open = q ? !OVER_STATES.includes(q.state) : false
-    if (t.check && t.check.server === server.id) {
-      if (open && t.state === "running" && !t.check.ended) {
-        running.push({
-          key: `check-${t.id}`,
-          who: "Checker",
-          kind: "checker",
-          does: `Checks: ${fitLabel(t.title, MAX_LINE - 8) || `Part ${t.n}`}`,
-          since: t.check.started,
-          ...(shortModel(t.check.model) && { model: shortModel(t.check.model) }),
-          server: server.id,
-        })
-      } else if (t.check.ended) {
-        finishedRuns.push({
-          at: t.check.ended,
-          line: {
-            key: `did-check-${t.id}`,
-            text: `Verified: ${fitLabel(t.title, MAX_LINE - 11) || `Part ${t.n}`}.`,
-            state: "done",
-            ms: Math.max(0, t.check.ended - t.check.started),
-          },
-        })
-      }
+    if (t.check && t.check.server === server.id && t.check.ended) {
+      finishedRuns.push({
+        at: t.check.ended,
+        line: {
+          key: `did-check-${t.id}`,
+          text: `Verified: ${fitLabel(t.title, MAX_LINE - 11) || `Part ${t.n}`}.`,
+          state: "done",
+          ms: Math.max(0, t.check.ended - t.check.started),
+        },
+      })
     }
-    if (t.run && t.run.server === server.id) {
-      if (open && t.state === "running" && !t.run.ended) {
-        running.push({
-          key: `task-${t.id}`,
-          who: t.role === "scout" ? "Scout" : t.role === "tester" ? "Tester" : "Builder",
-          kind: "builder",
-          does: fitLabel(t.title, MAX_LINE) || `Part ${t.n}`,
-          since: t.run.started,
-          ...(shortModel(t.run.model) && { model: shortModel(t.run.model) }),
-          server: server.id,
-        })
-      } else if (t.run.ended) {
-        finishedRuns.push({
-          at: t.run.ended,
-          line: {
-            key: `did-task-${t.id}`,
-            text: `Built: ${fitLabel(t.title, MAX_LINE - 8) || `Part ${t.n}`}.`,
-            state: "done",
-            ms: Math.max(0, t.run.ended - t.run.started),
-          },
-        })
-      }
+    if (t.run && t.run.server === server.id && t.run.ended) {
+      finishedRuns.push({
+        at: t.run.ended,
+        line: {
+          key: `did-task-${t.id}`,
+          text: `Built: ${fitLabel(t.title, MAX_LINE - 8) || `Part ${t.n}`}.`,
+          state: "done",
+          ms: Math.max(0, t.run.ended - t.run.started),
+        },
+      })
     }
   }
 
-  running.sort((a, b) => a.since - b.since)
   finishedRuns.sort((a, b) => b.at - a.at)
   const did = finishedRuns.slice(0, 10).map(x => x.line)
 
   const l = server.load
   const r = server.rented
   const stale = !!l && now - l.at > STALE_MS
-  const activeCount = l?.turns ?? running.length
+  const activeCount = running.length
 
   let tone: Tone
   let state: string
@@ -3404,7 +3349,7 @@ export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance
     did,
     stats,
   }
-  serverCache.set(server, { quests: ctx.quests, tasks: ctx.tasks, projects, leaders, bucket, value })
+  serverCache.set(server, { quests: ctx.quests, tasks: ctx.tasks, projects, rooms, leaders, routines, bucket, value })
   return value
 }
 

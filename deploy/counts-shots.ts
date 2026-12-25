@@ -1,10 +1,11 @@
 /**
  * Real-browser proof script for "One count everywhere":
  * Starts one throwaway Ichor with startIchor and headless Chromium from deploy/page.ts,
- * seeds one made-up data set (including long God names and three-part count lines),
- * captures Menu, Start page and one God's Board at the same moment at 360 & 390 px (touch,
- * dark & light) and at 1440 px, verifies zero horizontal overflow and identical numbers
- * across all three pages, and composes proof sheets below 5 MB.
+ * seeds one made-up data set (including long God names, three-part count lines, and stale
+ * server load.turns), captures Menu, Start page, Board, Chat head, Map (with Citadel panel)
+ * and Servers at the same moment at 360 & 390 px (touch, dark & light) and at 1440 px,
+ * verifies zero horizontal overflow and identical numbers across all pages, and composes
+ * proof sheets below 5 MB.
  *
  * Usage: bun deploy/counts-shots.ts [--out FOLDER]
  */
@@ -246,8 +247,8 @@ function buildSeedDocs(now: number): SeedDoc[] {
   ]
 
   const servers: Server[] = [
-    { id: "north", ssh: null, on: true, load: { at: ago(0.1), online: true, cores: 16, load1: 4.2, freeGb: 24, totalGb: 64, diskGb: 120 } },
-    { id: "south", ssh: "ops@south", on: true, load: { at: ago(0.1), online: true, cores: 8, load1: 2.1, freeGb: 16, totalGb: 32, diskGb: 90 } },
+    { id: "north", ssh: null, on: true, load: { at: ago(0.1), online: true, cores: 16, load1: 4.2, freeGb: 24, totalGb: 64, diskGb: 120, turns: 9 } },
+    { id: "south", ssh: "ops@south", on: true, load: { at: ago(0.1), online: true, cores: 8, load1: 2.1, freeGb: 16, totalGb: 32, diskGb: 90, turns: 1 } },
   ]
 
   const docs: SeedDoc[] = [
@@ -370,6 +371,62 @@ async function readBoardDom(page: BrowserPage): Promise<ReadCounts & { summary: 
   }
 }
 
+async function readChatHeadDom(page: BrowserPage): Promise<{ line: string; counts: ReadCounts }> {
+  const line = await page.eval<string>(`(document.querySelector(".gchat-head-line")?.textContent || "").replace(/\\s+/g, " ").trim()`)
+  return { line, counts: parseCountsFromText(line) }
+}
+
+async function readMapDom(page: BrowserPage): Promise<{ headText: string; running: number; needs: number; agents?: number; northAgents?: number; southAgents?: number }> {
+  const raw = await page.eval<{ head: string; needs: number; sheet: string; agentsStat: number; north: string; south: string }>(`(() => {
+    const clean = el => (el?.innerText || el?.textContent || "").replace(/\\s+/g, " ").trim();
+    const head = clean(document.querySelector(".atlas-head"));
+    const needs = Number(clean(document.querySelector(".atlas-needs-count"))) || 0;
+    const sheet = clean(document.querySelector(".atlas-sheet"));
+    let agentsStat = -1;
+    for (const st of document.querySelectorAll(".atlas-sheet .gk-stat")) {
+      const k = clean(st.querySelector(".gk-stat-name")).toLowerCase();
+      if (k === "agents") agentsStat = Number(clean(st.querySelector(".gk-stat-val"))) || 0;
+    }
+    const srv = name => {
+      for (const li of document.querySelectorAll(".atlas-srv-chip")) {
+        if (clean(li.querySelector(".atlas-srv-name")).toLowerCase() === name) return clean(li.querySelector(".atlas-srv-meta"));
+      }
+      return "";
+    };
+    return { head, needs, sheet, agentsStat, north: srv("north"), south: srv("south") };
+  })()`)
+  need(!/\b\d+\s+active\b/i.test(raw.head), `Map head must say "N running", not "N active": "${raw.head}"`)
+  need(!/\b\d+\s+active\b/i.test(raw.sheet), `Map Citadel sheet must say "N agents", not "N active": "${raw.sheet}"`)
+  const hc = parseCountsFromText(raw.head)
+  return {
+    headText: raw.head,
+    running: hc.running,
+    needs: raw.needs,
+    ...(raw.agentsStat >= 0 ? { agents: raw.agentsStat } : {}),
+    ...(raw.north ? { northAgents: parseCountsFromText(raw.north).agents ?? 0 } : {}),
+    ...(raw.south ? { southAgents: parseCountsFromText(raw.south).agents ?? 0 } : {}),
+  }
+}
+
+async function readServersDom(page: BrowserPage): Promise<{ totalAgents: number; northAgents: number; southAgents: number }> {
+  const raw = await page.eval<{ line: string; north: string; south: string }>(`(() => {
+    const clean = el => (el?.innerText || el?.textContent || "").replace(/\\s+/g, " ").trim();
+    const line = clean(document.querySelector(".sv-line"));
+    const machineState = id => {
+      for (const m of document.querySelectorAll(".sv-machine")) {
+        if (clean(m.querySelector(".sv-mname")) === id) return clean(m.querySelector(".sv-mstate"));
+      }
+      return "";
+    };
+    return { line, north: machineState("north"), south: machineState("south") };
+  })()`)
+  return {
+    totalAgents: parseCountsFromText(raw.line).agents ?? 0,
+    northAgents: parseCountsFromText(raw.north).agents ?? 0,
+    southAgents: parseCountsFromText(raw.south).agents ?? 0,
+  }
+}
+
 const fmtLine = (c: ReadCounts) =>
   `${c.needs} need you · ${c.running} running · ${c.waiting} waiting${c.agents !== undefined ? ` · ${c.agents} agents` : ""}`
 
@@ -383,10 +440,10 @@ async function composeSheet(
   tmpDir: string,
 ): Promise<number> {
   const esc = (s: string) => s.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)
-  const pad = 20
-  const gap = 14
-  const headH = 40
-  const captionH = 42
+  const pad = 18
+  const gap = 12
+  const headH = 38
+  const captionH = 44
   const rowWidths = rows.map(r => r.reduce((s, t) => s + t.width, 0) + Math.max(0, r.length - 1) * gap)
   const totalW = pad * 2 + Math.max(...rowWidths)
   const totalH = pad * 2 + headH + rows.reduce((s, r) => s + Math.max(...r.map(t => t.height)) + captionH + gap, 0)
@@ -504,17 +561,53 @@ try {
     const boardFile = join(tmpDir, `${tag}-board.png`)
     await page.screenshot(boardFile)
 
-    const scale = 0.68
+    // 4. Chat head of Forge (no god run active, so status line shows exact counts on phone & desktop)
+    await page.eval(`location.hash = "#w/forge/chat"`)
+    await page.waitFor(`document.querySelector('.gchat-head-line') && document.querySelector('.gchat-head-title')?.textContent?.includes("Forge")`, `${tag} chat`)
+    await Bun.sleep(100)
+    await checkNoOverflow(page, `${tag} chat`)
+    const chatRead = await readChatHeadDom(page)
+    assertEqualCounts(`${tag} Chat head Forge`, chatRead.counts, EXPECTED_FORGE)
+    const chatFile = join(tmpDir, `${tag}-chat.png`)
+    await page.screenshot(chatFile)
+
+    // 5. Map of Lantern (head "4 running" + Needs strip "6 Needs you")
+    await page.eval(`location.hash = "#w/lantern"`)
+    await page.waitFor(`document.querySelector('.atlas-head') && document.querySelector('.atlas-needs-count')`, `${tag} map`)
+    await Bun.sleep(150)
+    await checkNoOverflow(page, `${tag} map`)
+    const mapRead = await readMapDom(page)
+    need(mapRead.running === EXPECTED_LANTERN.running, `${tag} Map head running=${mapRead.running}, expected ${EXPECTED_LANTERN.running}`)
+    need(mapRead.needs === EXPECTED_LANTERN.needs, `${tag} Map needs strip=${mapRead.needs}, expected ${EXPECTED_LANTERN.needs}`)
+    const mapFile = join(tmpDir, `${tag}-map.png`)
+    await page.screenshot(mapFile)
+
+    // 6. Servers (head "8 agents", north "5 agents", south "3 agents")
+    await page.eval(`location.hash = "#servers"`)
+    await page.waitFor(`document.querySelector('[data-servers] .sv-machine')`, `${tag} servers`)
+    await Bun.sleep(100)
+    await checkNoOverflow(page, `${tag} servers`)
+    const srvRead = await readServersDom(page)
+    need(srvRead.totalAgents === EXPECTED_ALL.agents, `${tag} Servers head agents=${srvRead.totalAgents}, expected ${EXPECTED_ALL.agents}`)
+    need(srvRead.northAgents === 5, `${tag} Servers north agents=${srvRead.northAgents}, expected 5`)
+    need(srvRead.southAgents === 3, `${tag} Servers south agents=${srvRead.southAgents}, expected 3`)
+    const srvFile = join(tmpDir, `${tag}-servers.png`)
+    await page.screenshot(srvFile)
+
+    const scale = 0.52
     const tw = Math.round(spec.width * scale)
     const th = Math.round(spec.height * scale)
     phoneRows.push([
-      { title: `${spec.width}px ${spec.theme} · Menu`, caption: `All: ${fmtLine(menuCounts.all)} | Lantern: ${fmtLine(menuCounts.lantern)}`, file: menuFile, width: tw, height: th },
-      { title: `${spec.width}px ${spec.theme} · Start`, caption: `All: ${fmtLine(startCounts.all)} | Lantern: ${fmtLine(startCounts.lantern)}`, file: startFile, width: tw, height: th },
-      { title: `${spec.width}px ${spec.theme} · Lantern Board`, caption: `Lantern: ${fmtLine(boardCounts)}`, file: boardFile, width: tw, height: th },
+      { title: `${spec.width}px ${spec.theme} · Menu`, caption: `All: ${fmtLine(menuCounts.all)}`, file: menuFile, width: tw, height: th },
+      { title: `${spec.width}px ${spec.theme} · Start`, caption: `All: ${fmtLine(startCounts.all)}`, file: startFile, width: tw, height: th },
+      { title: `${spec.width}px ${spec.theme} · Board (Lantern)`, caption: `Lantern: ${fmtLine(boardCounts)}`, file: boardFile, width: tw, height: th },
+      { title: `${spec.width}px ${spec.theme} · Chat head (Forge)`, caption: `Forge: ${fmtLine(chatRead.counts)}`, file: chatFile, width: tw, height: th },
+      { title: `${spec.width}px ${spec.theme} · Map (Lantern)`, caption: `Lantern: ${mapRead.needs} need you · ${mapRead.running} running`, file: mapFile, width: tw, height: th },
+      { title: `${spec.width}px ${spec.theme} · Servers`, caption: `${srvRead.totalAgents} agents (north ${srvRead.northAgents}, south ${srvRead.southAgents})`, file: srvFile, width: tw, height: th },
     ])
   }
 
-  // 1440px desktop: Menu rail sits beside Start page, then beside Lantern Board
+  // 1440px desktop: Menu rail sits beside Start, Board, Chat, Map (with Citadel panel), and Servers
   await page.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
   await page.eval(`location.hash = ""`)
   await page.waitFor(`document.querySelector('[data-world] .wd-place[data-god="lantern"]') && document.querySelector('.mn-row[data-god="lantern"]')`, "1440 start + menu")
@@ -539,12 +632,46 @@ try {
   const deskBoardFile = join(tmpDir, "1440-board.png")
   await page.screenshot(deskBoardFile)
 
+  await page.eval(`location.hash = "#w/forge/chat"`)
+  await page.waitFor(`document.querySelector('.gchat-head-line') && document.querySelector('.gchat-head-title')?.textContent?.includes("Forge")`, "1440 chat")
+  await Bun.sleep(120)
+  await checkNoOverflow(page, "1440 chat")
+  const deskChat = await readChatHeadDom(page)
+  assertEqualCounts("1440 Chat head Forge", deskChat.counts, EXPECTED_FORGE)
+  const deskChatFile = join(tmpDir, "1440-chat.png")
+  await page.screenshot(deskChatFile)
+
+  await page.eval(`location.hash = "#w/lantern"`)
+  await page.waitFor(`document.querySelector('.atlas-head') && document.querySelector('.atlas-citadel')`, "1440 map")
+  await Bun.sleep(150)
+  await page.eval(`document.querySelector('.atlas-citadel')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))`)
+  await page.waitFor(`document.querySelector('.atlas-sheet[data-kind="citadel"]')`, "1440 map citadel panel")
+  await Bun.sleep(120)
+  await checkNoOverflow(page, "1440 map")
+  const deskMap = await readMapDom(page)
+  need(deskMap.running === EXPECTED_LANTERN.running, `1440 Map head running=${deskMap.running}, expected ${EXPECTED_LANTERN.running}`)
+  need(deskMap.needs === EXPECTED_LANTERN.needs, `1440 Map needs=${deskMap.needs}, expected ${EXPECTED_LANTERN.needs}`)
+  need(deskMap.agents === EXPECTED_LANTERN.agents, `1440 Map Citadel agents=${deskMap.agents}, expected ${EXPECTED_LANTERN.agents}`)
+  need(deskMap.northAgents === 4 && deskMap.southAgents === 2, `1440 Map Citadel server agents mismatch: north=${deskMap.northAgents}, south=${deskMap.southAgents}`)
+  const deskMapFile = join(tmpDir, "1440-map.png")
+  await page.screenshot(deskMapFile)
+
+  await page.eval(`location.hash = "#servers"`)
+  await page.waitFor(`document.querySelector('[data-servers] .sv-machine')`, "1440 servers")
+  await Bun.sleep(120)
+  await checkNoOverflow(page, "1440 servers")
+  const deskSrv = await readServersDom(page)
+  need(deskSrv.totalAgents === EXPECTED_ALL.agents, `1440 Servers head agents=${deskSrv.totalAgents}, expected ${EXPECTED_ALL.agents}`)
+  need(deskSrv.northAgents === 5 && deskSrv.southAgents === 3, `1440 Servers machine agents mismatch: north=${deskSrv.northAgents}, south=${deskSrv.southAgents}`)
+  const deskSrvFile = join(tmpDir, "1440-servers.png")
+  await page.screenshot(deskSrvFile)
+
   const phoneSheetPath = join(outDir, "counts-sheet.png")
   const deskSheetPath = join(outDir, "counts-1440.png")
 
   const phoneBytes = await composeSheet(
     browser,
-    `One Count Everywhere — Phone (360 & 390 px, dark & light) · All: ${fmtLine(EXPECTED_ALL)} · Lantern: ${fmtLine(EXPECTED_LANTERN)}`,
+    `One Count Everywhere — Phone (360 & 390 px, dark & light) · All: ${fmtLine(EXPECTED_ALL)} · Lantern: ${fmtLine(EXPECTED_LANTERN)} · Forge: ${fmtLine(EXPECTED_FORGE)}`,
     phoneRows,
     phoneSheetPath,
     tmpDir,
@@ -552,30 +679,55 @@ try {
 
   const deskBytes = await composeSheet(
     browser,
-    `One Count Everywhere — Desktop 1440 px · All: ${fmtLine(EXPECTED_ALL)} · Lantern: ${fmtLine(EXPECTED_LANTERN)}`,
-    [[
-      {
-        title: "1440px · Menu + Start page",
-        caption: `Menu: ${fmtLine(deskMenuCounts.all)} | Start: ${fmtLine(deskStartCounts.all)}`,
-        file: deskStartFile,
-        width: 720,
-        height: 450,
-      },
-      {
-        title: "1440px · Menu + Lantern Board",
-        caption: `Menu Lantern: ${fmtLine(deskMenuCounts.lantern)} | Board: ${fmtLine(deskBoardCounts)}`,
-        file: deskBoardFile,
-        width: 720,
-        height: 450,
-      },
-    ]],
+    `One Count Everywhere — Desktop 1440 px · All: ${fmtLine(EXPECTED_ALL)} · Lantern: ${fmtLine(EXPECTED_LANTERN)} · Forge: ${fmtLine(EXPECTED_FORGE)}`,
+    [
+      [
+        {
+          title: "1440px · Menu + Start page",
+          caption: `Menu: ${fmtLine(deskMenuCounts.all)} | Start: ${fmtLine(deskStartCounts.all)}`,
+          file: deskStartFile,
+          width: 600,
+          height: 375,
+        },
+        {
+          title: "1440px · Menu + Lantern Board",
+          caption: `Menu Lantern: ${fmtLine(deskMenuCounts.lantern)} | Board: ${fmtLine(deskBoardCounts)}`,
+          file: deskBoardFile,
+          width: 600,
+          height: 375,
+        },
+        {
+          title: "1440px · Menu + Forge Chat & Board",
+          caption: `Menu Forge: ${fmtLine(deskMenuCounts.forge)} | Chat head: ${fmtLine(deskChat.counts)}`,
+          file: deskChatFile,
+          width: 600,
+          height: 375,
+        },
+      ],
+      [
+        {
+          title: "1440px · Menu + Lantern Map & Citadel",
+          caption: `Map: ${deskMap.needs} need you · ${deskMap.running} running · Citadel: ${deskMap.agents} agents (north ${deskMap.northAgents}, south ${deskMap.southAgents})`,
+          file: deskMapFile,
+          width: 906,
+          height: 566,
+        },
+        {
+          title: "1440px · Menu + Servers",
+          caption: `Servers: ${deskSrv.totalAgents} agents (north ${deskSrv.northAgents}, south ${deskSrv.southAgents})`,
+          file: deskSrvFile,
+          width: 906,
+          height: 566,
+        },
+      ],
+    ],
     deskSheetPath,
     tmpDir,
   )
 
   console.log(`Saved ${phoneSheetPath} (${(phoneBytes / 1024).toFixed(0)} KB)`)
   console.log(`Saved ${deskSheetPath} (${(deskBytes / 1024).toFixed(0)} KB)`)
-  console.log(`Verified identical counts everywhere: All (${fmtLine(EXPECTED_ALL)}), Lantern (${fmtLine(EXPECTED_LANTERN)}).`)
+  console.log(`Verified identical counts everywhere: All (${fmtLine(EXPECTED_ALL)}), Lantern (${fmtLine(EXPECTED_LANTERN)}), Forge (${fmtLine(EXPECTED_FORGE)}).`)
 } finally {
   await browser.close()
   await app.close()

@@ -1,7 +1,8 @@
 /** Web Push on this device: settings UI, background refresh, visibility heartbeats, badge and closing settled notifications. */
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react"
-import { openNeeds, type Need } from "../needs.ts"
+import type { Need } from "../needs.ts"
 import type { Project, Quest, Room } from "../types.ts"
+import { counts } from "./counts.ts"
 import { order, useLive, type State } from "./live.ts"
 import type { Route } from "./ui.tsx"
 import { worker } from "./worker.ts"
@@ -59,16 +60,16 @@ function normalizePrefs(raw: Partial<PushPrefs> | undefined, owner: boolean): Pu
 export function liveNeeds(
   live: Pick<State, "me" | "quest" | "task" | "message" | "project" | "room" | "user" | "settings">,
 ): Need[] {
-  if (live.me?.role === "guest") return []
-  return openNeeds({
+  return counts({
+    projects: live.project,
+    rooms: live.room,
     quests: live.quest,
     tasks: live.task,
     messages: live.message,
-    projects: live.project,
-    rooms: live.room,
     users: live.user,
     settings: live.settings[0],
-  })
+    guest: live.me?.role === "guest",
+  }).all.needs
 }
 
 /** Memoized list of open needs from live documents, computed once per document change. */

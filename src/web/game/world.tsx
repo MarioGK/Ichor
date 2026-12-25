@@ -9,7 +9,7 @@ import { useEffect, useMemo, useState } from "react"
 import type { Need } from "../../needs.ts"
 import type { Project, Quest, Room, Task } from "../../types.ts"
 import { openAdd } from "../add.tsx"
-import { agentsLabel, formatCountLine, liveCounts, needsLabel, type AgentEntry, type Counts } from "../counts.ts"
+import { agentsLabel, formatCountLine, liveCounts, needsLabel, type Counts } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLive, type State } from "../live.ts"
 import { clock, go, questPath } from "../ui.tsx"
@@ -151,13 +151,6 @@ export function projectGodGlance(p: Project, live: State, tasks: readonly Task[]
     lately: g.lately.map(angelQuestGlance),
     stats: g.stats.map(s => ({ ...s, name: angelWords(s.name), value: angelWords(s.value), tip: angelWords(s.tip) })),
   }
-}
-
-export type ActiveDoingEntry = AgentEntry
-
-/** Every live agent across all active Gods, rooms, quests, tasks and nightly routines. */
-export function activeDoingAll(live: State, tasks: readonly Task[], now = Date.now()): ActiveDoingEntry[] {
-  return liveCounts(live, tasks, now).all.agents
 }
 
 export function sortGods(gods: readonly GodGlance[], allCounts?: Counts): GodGlance[] {

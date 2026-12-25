@@ -4,8 +4,9 @@
  * citadel counts, screen-reader reading list, and a cheap change key.
  * Zero DOM, React, or browser globals.
  */
-import { needsYou, say, type Status } from "../../status.ts"
-import type { Leader, Message, Project, Quest, Server, Task } from "../../types.ts"
+import { say, type Status } from "../../status.ts"
+import type { Leader, Message, Project, Quest, Room, Server, Task } from "../../types.ts"
+import { counts } from "../counts.ts"
 import { etaModel, questGlance } from "../game/glance.ts"
 import type { QuestGlance } from "../game/types.ts"
 import type { OutboxItem } from "../outbox.ts"
@@ -13,6 +14,7 @@ import type { AtlasState, CampaignIn, LinkIn, PlaceIn } from "./layout.ts"
 
 export type AtlasModelInput = {
   project: Project
+  rooms?: Room[]
   quests: Quest[]
   tasks: Task[]
   messages: Message[]
@@ -249,8 +251,10 @@ export function modelKey(m: Pick<AtlasModel, "campaigns" | "places" | "links" | 
 
 /** Builds the Blood Atlas model for a workspace from live Ichor documents. */
 export function atlasModel(input: AtlasModelInput): AtlasModel {
-  const { project, quests, tasks, messages, sending, leaders, servers, now } = input
+  const { project, rooms, quests, tasks, messages, sending, leaders, servers, now } = input
   const archived = !!project.archived
+  const allCounts = counts({ projects: [project], rooms, quests, tasks, guest: false, now })
+  const scope = allCounts.forProject(project.id)
 
   const projectQuests = quests.filter(q => q.project === project.id)
   const titleByN = new Map<number, string>()
@@ -293,7 +297,6 @@ export function atlasModel(input: AtlasModelInput): AtlasModel {
   const loneQuests: Quest[] = []
 
   let delivered = 0
-  let active = 0
   const stuckIds: string[] = []
   const needsList: AtlasQuestPlace[] = []
 
@@ -304,7 +307,7 @@ export function atlasModel(input: AtlasModelInput): AtlasModel {
 
   for (const q of mapQuests) {
     const state = atlasStateOf(q)
-    const needs = archived ? false : needsYou(q)
+    const needs = allCounts.questGroup.get(q.id) === "you"
     const qTasks = tasksByQuest.get(q.id) ?? []
     const rawStatus = say(q, qTasks, {
       ask: project.push === "ask",
@@ -339,7 +342,6 @@ export function atlasModel(input: AtlasModelInput): AtlasModel {
 
     if (q.state === "delivered") delivered++
     if (q.state === "stuck") stuckIds.push(q.id)
-    if (atWork) active++
 
     const detail: AtlasQuestPlace = {
       kind: "quest",
@@ -529,7 +531,7 @@ export function atlasModel(input: AtlasModelInput): AtlasModel {
     return da.kind === "quest" ? -1 : 1
   })
 
-  const citadel: AtlasCitadelInfo = { delivered, stuck: stuckIds.length, active, stuckIds }
+  const citadel: AtlasCitadelInfo = { delivered, stuck: stuckIds.length, active: scope.running, stuckIds }
   const key = modelKey({ campaigns, places, links, citadel })
 
   return {

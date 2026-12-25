@@ -1,7 +1,8 @@
 /** Pure ordering for Gods and Rooms in the menu, plus steady-order holding and Alt+1..9 lookup. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEventHandler, type MouseEventHandler, type PointerEventHandler, type TouchEventHandler, type UIEventHandler } from "react"
-import { isStateLine, needsYou } from "../status.ts"
+import { isStateLine } from "../status.ts"
 import type { Message, Project, Quest, Room } from "../types.ts"
+import { counts } from "./counts.ts"
 import type { State } from "./live.ts"
 import type { Route } from "./ui.tsx"
 
@@ -20,9 +21,6 @@ export type SpaceSummary = {
 }
 
 const PHONE_QUERY = "(max-width: 759px)"
-
-export const isBusyQuest = (q: Pick<Quest, "state">) =>
-  q.state === "planning" || q.state === "working" || q.state === "judging" || q.state === "pushing" || q.state === "going"
 
 const isArchivedQuest = (q: Quest) => !!(q as { archived?: number }).archived
 
@@ -44,8 +42,16 @@ export function projectSummary(p: Project, state: OrderState, archivedRooms?: Re
   const readingCount = p.archived
     ? 0
     : (p.god && !p.god.ended ? 1 : 0) + Object.entries(p.halls ?? {}).filter(([rid, run]) => !run.ended && !archivedR.has(rid)).length
-  const ask = state.me?.role === "guest" ? 0 : quests.filter(q => needsYou(q)).length
-  const work = quests.filter(isBusyQuest).length + readingCount
+  const pc = counts({
+    projects: state.project,
+    rooms: state.room,
+    quests: state.quest,
+    tasks: [],
+    messages: state.message,
+    guest: state.me?.role === "guest",
+  }).forProject(p.id)
+  const ask = pc.needsYou
+  const work = pc.running + readingCount
   const { lastMessage, lastWroteAt } = latestMessages(state.message, m => m.project === p.id && !m.room)
   return { ask, work, reading: readingCount > 0, quests, lastMessage, lastAt: lastMessage?.at ?? 0, lastWroteAt }
 }
@@ -68,8 +74,16 @@ export function roomSummary(
         const run = p && !p.archived ? p.halls?.[r.id] : undefined
         return !!run && !run.ended
       }).length
-  const ask = guest ? 0 : quests.filter(q => needsYou(q)).length
-  const work = quests.filter(isBusyQuest).length + readingCount
+  const rc = counts({
+    projects: state.project,
+    rooms: state.room,
+    quests: state.quest,
+    tasks: [],
+    messages: state.message,
+    guest,
+  }).forRoom(r.id)
+  const ask = guest ? 0 : rc.needsYou
+  const work = rc.running + readingCount
   const { lastMessage, lastWroteAt } = latestMessages(state.message, m => m.room === r.id)
   return { ask, work, reading: readingCount > 0, quests, lastMessage, lastAt: lastMessage?.at ?? 0, lastWroteAt }
 }

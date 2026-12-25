@@ -1,9 +1,11 @@
 /** What needs the owner at the top of the Blood Atlas, using kit.tsx (Button, Glyph, Tag). Gold lives ONLY here and on waiting places. */
 import { memo, useMemo, useState } from "react"
 import { say, type Status, type StatusAction } from "../../status.ts"
-import type { Project, Quest, Task } from "../../types.ts"
+import type { Message, Project, Quest, Room, Settings, Task, User } from "../../types.ts"
+import { counts, type ScopeCounts } from "../counts.ts"
 import { Button, Glyph } from "../game/kit.tsx"
 import { order, useAllTasks, useLive } from "../live.ts"
+import { go } from "../ui.tsx"
 import { angelCopy } from "./model.ts"
 
 export type NeedEntry = {
@@ -12,11 +14,49 @@ export type NeedEntry = {
   title: string
   you: string
   act?: StatusAction
-  status: Status
+  status?: Status
+  kind?: "quest" | "question" | "unread"
+  href?: string
+}
+
+export type NeedsEntriesExtra = {
+  rooms?: readonly Room[]
+  messages?: readonly Message[]
+  users?: readonly User[]
+  settings?: Settings
+  scope?: ScopeCounts
+}
+
+function needHref(url: string): string {
+  const hash = url.indexOf("#")
+  return hash >= 0 ? url.slice(hash + 1) : url.replace(/^\/+/, "")
+}
+
+function stripGodPrefix(title: string, name: string): string {
+  const prefix = `${name}: `
+  return name && title.startsWith(prefix) ? title.slice(prefix.length) : title
 }
 
 /** Same rule and order as 'Needs you' in src/web/game/board.tsx for the owner of `project`. */
-export function needsEntries(project: Project, quests: Quest[], tasks: Task[], now?: number): NeedEntry[] {
+export function needsEntries(
+  project: Project,
+  quests: Quest[],
+  tasks: Task[],
+  now?: number,
+  extra?: NeedsEntriesExtra,
+): NeedEntry[] {
+  const scope = extra?.scope ?? counts({
+    projects: [project],
+    rooms: extra?.rooms,
+    quests,
+    tasks,
+    messages: extra?.messages,
+    users: extra?.users,
+    settings: extra?.settings,
+    guest: false,
+    now,
+  }).forProject(project.id)
+
   const projectQuests = quests.filter(q => q.project === project.id)
   const tasksByQuest = new Map<string, Task[]>()
   for (const t of tasks) {
@@ -31,7 +71,7 @@ export function needsEntries(project: Project, quests: Quest[], tasks: Task[], n
   const titleOf = (n: number) => titles.get(n)
 
   const out: NeedEntry[] = []
-  for (const q of projectQuests) {
+  for (const q of scope.youQuests) {
     const raw = say(q, tasksByQuest.get(q.id) ?? [], {
       guest: false,
       ask: project.push === "ask",
@@ -40,16 +80,26 @@ export function needsEntries(project: Project, quests: Quest[], tasks: Task[], n
       title: titleOf,
       now,
     })
-    if (!raw.needs) continue
     const status: Status = {
       ...raw,
       now: angelCopy(raw.now),
       next: angelCopy(raw.next),
       you: angelCopy(raw.you),
     }
-    out.push({ id: q.id, n: q.n ?? 0, title: q.title, you: status.you, act: status.act, status })
+    out.push({ id: q.id, n: q.n ?? 0, title: q.title, you: status.you, act: status.act, status, kind: "quest" })
   }
   out.sort((a, b) => b.n - a.n)
+
+  for (const n of scope.otherNeeds) {
+    out.push({
+      id: n.key,
+      n: 0,
+      title: stripGodPrefix(n.title, project.name),
+      you: n.body || (n.kind === "question" ? "The God asked a question." : "Not answered yet."),
+      kind: n.kind === "question" ? "question" : "unread",
+      href: needHref(n.url),
+    })
+  }
   return out
 }
 
@@ -57,6 +107,7 @@ export type NeedsStripViewProps = {
   entries: NeedEntry[]
   onOpen: (questId: string) => void
   onAct: (questId: string, act: StatusAction) => void
+  onOpenHref?: (href: string) => void
   onMore?: () => void
   moreOpen?: boolean
   initialExpanded?: boolean
@@ -66,17 +117,24 @@ function NeedRow({
   entry,
   onOpen,
   onAct,
+  onOpenHref,
 }: {
   entry: NeedEntry
   onOpen: (questId: string) => void
   onAct: (questId: string, act: StatusAction) => void
+  onOpenHref?: (href: string) => void
 }) {
+  const openHref = onOpenHref ?? go
   return <article className="atlas-need" data-place={entry.id} data-needs="">
-    <button type="button" className="atlas-need-open" onClick={() => onOpen(entry.id)}>
+    <button
+      type="button"
+      className="atlas-need-open"
+      onClick={() => (entry.href ? openHref(entry.href) : onOpen(entry.id))}
+    >
       <span className="atlas-need-title">{entry.title}</span>
       <span className="atlas-need-you">{entry.you}</span>
     </button>
-    {entry.act && (
+    {entry.act ? (
       <Button
         kind="you"
         size="sm"
@@ -85,7 +143,16 @@ function NeedRow({
       >
         {angelCopy(entry.act.label)}
       </Button>
-    )}
+    ) : entry.href ? (
+      <Button
+        kind="you"
+        size="sm"
+        className="atlas-need-act"
+        onClick={() => openHref(entry.href!)}
+      >
+        {entry.kind === "question" ? "Answer" : "Open"}
+      </Button>
+    ) : null}
   </article>
 }
 
@@ -93,6 +160,7 @@ export const NeedsStripView = memo(function NeedsStripView({
   entries,
   onOpen,
   onAct,
+  onOpenHref,
   onMore,
   moreOpen,
   initialExpanded = false,
@@ -112,7 +180,7 @@ export const NeedsStripView = memo(function NeedsStripView({
         <span>Needs you</span>
       </span>
       <div className="atlas-needs-list">
-        {shown.map(entry => <NeedRow key={entry.id} entry={entry} onOpen={onOpen} onAct={onAct} />)}
+        {shown.map(entry => <NeedRow key={entry.id} entry={entry} onOpen={onOpen} onAct={onAct} onOpenHref={onOpenHref} />)}
       </div>
       {extra > 0 && (
         <Button
@@ -133,23 +201,32 @@ export function NeedsStrip({
   project,
   entries: entriesProp,
   onOpen,
+  onOpenHref,
   onMore,
   moreOpen,
 }: {
   project: Project
   entries?: NeedEntry[]
   onOpen: (questId: string) => void
+  onOpenHref?: (href: string) => void
   onMore?: () => void
   moreOpen?: boolean
 }) {
   const live = useLive()
   const tasks = useAllTasks()
   const computed = useMemo(
-    () => (entriesProp ? entriesProp : needsEntries(project, live.quest, tasks)),
-    [entriesProp, project, live.quest, tasks],
+    () => (entriesProp
+      ? entriesProp
+      : needsEntries(project, live.quest, tasks, undefined, {
+          rooms: live.room,
+          messages: live.message,
+          users: live.user,
+          settings: live.settings[0],
+        })),
+    [entriesProp, project, live.quest, live.room, live.message, live.user, live.settings, tasks],
   )
   const onAct = (id: string, act: StatusAction) => {
     order("quest", { id, what: act.what, ...(act.text !== undefined ? { text: act.text } : {}) })
   }
-  return <NeedsStripView entries={computed} onOpen={onOpen} onAct={onAct} onMore={onMore} moreOpen={moreOpen} />
+  return <NeedsStripView entries={computed} onOpen={onOpen} onAct={onAct} onOpenHref={onOpenHref} onMore={onMore} moreOpen={moreOpen} />
 }

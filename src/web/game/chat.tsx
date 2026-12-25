@@ -23,7 +23,8 @@ import { badge, line, say, steps, usual, type ActionWhat, type Status, type Usua
 import { parseBlocks } from "../../blocks.ts"
 import { provenCount, provenRows } from "../../proven.ts"
 import { snippet as replySnippet } from "../../reply.ts"
-import type { Fresh, Leader, Media, Message as MessageDoc, Project, Quest, ReplyRef, Room, Run, SavedFile, Task, User } from "../../types.ts"
+import type { Fresh, Leader, Media, Message as MessageDoc, Project, Quest, ReplyRef, Room, Routine, Run, SavedFile, Settings, Task, User } from "../../types.ts"
+import { counts, formatCountLine, liveCounts, needsLabel, type ScopeCounts } from "../counts.ts"
 import { FirstWishes } from "../add.tsx"
 import { MessageBlocks } from "../blocks.tsx"
 import { Composer, focusComposer as focusChatComposer, Outbox, setReply } from "../composer.tsx"
@@ -434,24 +435,46 @@ export function buildAwayStats({
   messages,
   quests,
   projects,
+  rooms,
+  tasks,
+  users,
+  settings,
   awaySince,
   guest,
   meId,
+  now,
+  scope,
 }: {
   messages: readonly MessageDoc[]
   quests: readonly Quest[]
   projects: readonly Project[]
+  rooms?: readonly Room[]
+  tasks?: readonly Task[]
+  users?: readonly User[]
+  settings?: Settings
   awaySince?: number
   guest: boolean
   meId?: string
+  now?: number
+  scope?: ScopeCounts
 }): AwayStats | undefined {
   if (!awaySince || awaySince <= 0) return undefined
-  const archivedIds = new Set(projects.filter(p => p.archived).map(p => p.id))
+  const resolved = scope ?? counts({
+    projects,
+    rooms,
+    quests,
+    tasks: tasks ?? [],
+    messages,
+    users,
+    settings,
+    guest,
+    now,
+  }).all
   const liveQuests = quests.filter(q => q.state === "delivered" && (q.ended ?? q.at) >= awaySince)
   const needQuests = guest
     ? []
-    : quests.filter(q => needs(q) && !archivedIds.has(q.project) && (q.at >= awaySince || (q.events?.some(e => e.at >= awaySince) ?? false)))
-  const runQuests = quests.filter(q => !archivedIds.has(q.project) && say(q, [], { guest }).group === "run")
+    : resolved.youQuests.filter(q => q.at >= awaySince || (q.events?.some(e => e.at >= awaySince) ?? false))
+  const runCount = resolved.running
 
   let lastMineAt = 0
   for (const m of messages) {
@@ -459,13 +482,13 @@ export function buildAwayStats({
   }
   const questions = messages.filter(m => m.from === "god" && m.asks && !stateLineKind(m) && m.at >= awaySince && m.at >= lastMineAt)
 
-  const totalNeeds = needQuests.length + questions.length
+  const totalNeeds = guest ? 0 : resolved.needsYou
   if (liveQuests.length === 0 && totalNeeds === 0) return undefined
 
   const parts: string[] = []
   if (liveQuests.length > 0) parts.push(`${liveQuests.length} live`)
   if (totalNeeds > 0) parts.push(`${totalNeeds} ${totalNeeds === 1 ? "needs" : "need"} you`)
-  if (runQuests.length > 0 && parts.length < 3) parts.push(`${runQuests.length} running`)
+  if (runCount > 0 && parts.length < 3) parts.push(`${runCount} running`)
 
   const items: AwayItem[] = [
     ...questions.slice(0, 1).map(m => ({
@@ -474,7 +497,7 @@ export function buildAwayStats({
       label: firstSentenceOf(m.text, 44) || "Question",
       tone: "you" as const,
     })),
-    ...needQuests.slice(0, 1).map(q => ({
+    ...(needQuests.length ? needQuests : resolved.youQuests).slice(0, 1).map(q => ({
       id: q.id,
       kind: "quest" as const,
       label: guest ? q.title : `#${q.n} ${q.title}`,
@@ -492,7 +515,7 @@ export function buildAwayStats({
     since: awaySince,
     live: liveQuests.length,
     needs: totalNeeds,
-    running: runQuests.length,
+    running: runCount,
     questions: questions.length,
     headline: `While you were away: ${parts.join(", ")}`,
     items,
@@ -503,6 +526,10 @@ export function buildChatStream({
   messages,
   quests,
   projects,
+  rooms,
+  tasks,
+  users,
+  settings,
   since = 0,
   awaySince,
   guest = false,
@@ -510,10 +537,16 @@ export function buildChatStream({
   focus,
   fresh = [],
   revealedQuests,
+  now,
+  scope,
 }: {
   messages: readonly MessageDoc[]
   quests: readonly Quest[]
   projects: readonly Project[]
+  rooms?: readonly Room[]
+  tasks?: readonly Task[]
+  users?: readonly User[]
+  settings?: Settings
   /** The "Fresh start" lines that show. */
   fresh?: readonly Fresh[]
   since?: number
@@ -522,11 +555,13 @@ export function buildChatStream({
   meId?: string
   focus?: string
   revealedQuests?: ReadonlySet<string>
+  now?: number
+  scope?: ScopeCounts
 }): { stream: ChatStreamEntry[]; away?: AwayStats; gold: GoldItem[] } {
   const questById = new Map(quests.map(q => [q.id, q]))
   const gold = collectGoldItems({ messages, quests, projects, guest, meId })
   const unansweredAskIds = new Set(gold.filter(g => g.kind === "ask").map(g => g.targetId))
-  const away = buildAwayStats({ messages, quests, projects, awaySince, guest, meId })
+  const away = buildAwayStats({ messages, quests, projects, rooms, tasks, users, settings, awaySince, guest, meId, now, scope })
 
   const foldedByQuest = new Map<string, MessageDoc[]>()
   const latestLineByQuest = new Map<string, { message: MessageDoc; kind: StateLineKind }>()
@@ -812,12 +847,21 @@ export type GodHeadProps = {
   project?: Project
   room?: Room
   gods: Project[]
+  projects?: Project[]
   members?: GodHeadMember[]
   quests: Quest[]
   tasks?: Task[]
+  messages?: MessageDoc[]
+  rooms?: Room[]
+  users?: User[]
+  leaders?: Leader[]
+  routines?: Routine[]
+  settings?: Settings
+  countsScope?: ScopeCounts
   usualMap?: Usual
   thinking: { project: Project; run: Run }[]
-  waiting: number
+  /** Deprecated: counts come from src/web/counts.ts. Kept optional only for caller compatibility. */
+  waiting?: number
   guest?: boolean
   archived?: boolean
   glance?: GodGlance
@@ -836,12 +880,18 @@ export const GodHead = memo(function GodHead({
   project,
   room,
   gods,
+  projects: allProjectsProp,
   members = [],
   quests,
   tasks = [],
-  usualMap,
+  messages,
+  rooms,
+  users,
+  leaders,
+  routines,
+  settings,
+  countsScope,
   thinking,
-  waiting,
   guest = false,
   archived = false,
   glance,
@@ -856,15 +906,48 @@ export const GodHead = memo(function GodHead({
   const [infoOpen, setInfoOpen] = useState(false)
   const title = room ? room.name : project?.name ?? "Ichor"
   const activeRun = thinking[0]?.run
-  const runningQuests = useMemo(() => quests.filter(q => busy(q) && !needs(q)), [quests])
+
+  const scope = useMemo<ScopeCounts>(() => {
+    if (countsScope) return countsScope
+    const projects = allProjectsProp ?? (gods.length ? gods : (project ? [project] : []))
+    const allRooms = rooms ?? (room ? [room] : undefined)
+    const c = counts({
+      projects,
+      rooms: allRooms,
+      quests,
+      tasks,
+      messages,
+      users,
+      leaders,
+      routines,
+      settings,
+      guest,
+      now: overrideNow,
+    })
+    return room ? c.forRoom(room.id) : project ? c.forProject(project.id) : c.all
+  }, [countsScope, allProjectsProp, gods, project, rooms, room, quests, tasks, messages, users, leaders, routines, settings, guest, overrideNow])
+
   const resolvedGlance = useMemo<GodGlance | undefined>(() => {
     if (glance) return glance
     if (!project) return undefined
-    return godGlance(project, { quests, tasks, now: overrideNow, guest })
-  }, [glance, project, quests, tasks, overrideNow, guest])
+    return godGlance(project, {
+      projects: gods.length ? gods : [project],
+      rooms: rooms ?? (room ? [room] : undefined),
+      quests,
+      tasks,
+      messages,
+      users,
+      leaders,
+      routines,
+      settings,
+      now: overrideNow,
+      guest,
+    })
+  }, [glance, project, gods, rooms, room, quests, tasks, messages, users, leaders, routines, settings, overrideNow, guest])
 
-  const runningCount = resolvedGlance ? resolvedGlance.running.length : runningQuests.length
-  const needsCount = guest || archived ? 0 : Math.max(waiting, resolvedGlance ? resolvedGlance.you.length : 0)
+  const runningCount = scope.running
+  const waitingCount = scope.waiting
+  const needsCount = guest || archived ? 0 : scope.needsYou
   const headTone: Tone = archived
     ? "wait"
     : needsCount > 0
@@ -880,19 +963,25 @@ export const GodHead = memo(function GodHead({
       const p = thinking[0]!.project
       return room ? `${p.name}’s God is reading` : "Reading your note"
     }
-    if (needsCount > 0 && runningCount > 0) return `${runningCount} running · ${needsCount} ${needsCount === 1 ? "needs" : "need"} you`
-    if (needsCount > 0) return needsCount === 1 ? "1 needs you" : `${needsCount} need you`
-    if (runningCount > 0) {
-      let next: Eta | undefined
-      for (const x of resolvedGlance?.running ?? []) if (x.eta && (!next || x.eta.at < next.at)) next = x.eta
-      return next ? `${runningCount} running, next live in ${formatEtaBrief(next)}` : `${runningCount} running`
+    const countLine = formatCountLine(
+      guest
+        ? { needsYou: 0, forOwner: 0, running: runningCount, waiting: waitingCount }
+        : { needsYou: needsCount, forOwner: scope.forOwner, running: runningCount, waiting: waitingCount },
+    )
+    if (countLine) {
+      if (!guest && needsCount === 0 && waitingCount === 0 && runningCount > 0) {
+        let next: Eta | undefined
+        for (const x of resolvedGlance?.running ?? []) if (x.eta && (!next || x.eta.at < next.at)) next = x.eta
+        if (next) return `${runningCount} running, next live in ${formatEtaBrief(next)}`
+      }
+      return countLine
     }
     if (room) {
       const hereCount = members.filter(m => m.here).length
       return hereCount > 0 ? `${hereCount} here` : gods.length > 1 ? `${gods.length} Gods` : "Ready"
     }
     return "Ready"
-  }, [archived, thinking, room, needsCount, runningCount, resolvedGlance, members, gods.length])
+  }, [archived, thinking, room, guest, needsCount, scope.forOwner, runningCount, waitingCount, resolvedGlance, members, gods.length])
 
   const lineTone: Tone | undefined = thinking.length > 0
     ? "run"
@@ -940,15 +1029,23 @@ export const GodHead = memo(function GodHead({
         key: "running",
         name: "Running",
         value: String(runningCount),
-        tip: `${runningCount} ${runningCount === 1 ? "quest" : "quests"} running.`,
+        tip: runningCount > 0 ? `${runningCount} ${runningCount === 1 ? "quest" : "quests"} running.` : "No quests running.",
         tone: runningCount > 0 ? "run" : "calm",
+        action: onBoard,
+      },
+      {
+        key: "waiting",
+        name: "Waiting",
+        value: String(waitingCount),
+        tip: waitingCount > 0 ? `${waitingCount} ${waitingCount === 1 ? "quest" : "quests"} waiting.` : "No quests waiting.",
+        tone: waitingCount > 0 ? "wait" : "calm",
         action: onBoard,
       },
       {
         key: "needs",
         name: "Needs you",
         value: String(needsCount),
-        tip: needsCount > 0 ? `${needsCount} waiting on you.` : "Nothing waits on you.",
+        tip: needsCount > 0 ? `${needsLabel(needsCount)}.` : "Nothing needs you.",
         tone: needsCount > 0 ? "you" : "calm",
         action: onBoard,
       },
@@ -964,7 +1061,7 @@ export const GodHead = memo(function GodHead({
       })
     }
     return chips
-  }, [guest, project, gods, activeRun, resolvedGlance, runningQuests, tasks, usualMap, overrideNow, runningCount, needsCount, onSettings, onBoard])
+  }, [guest, project, gods, activeRun, resolvedGlance, runningCount, waitingCount, needsCount, onSettings, onBoard])
 
   const logoId = project?.logo?.show?.id
   const canOpenSheet = !guest || !!room
@@ -2911,7 +3008,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     }
   }, [latestFreshId])
 
-  const { messages, openNotes, quests, full, stream, gold, hiddenBefore, localBefore } = useMemo(() => {
+  const { messages, openNotes, quests, full, stream, gold, chatScope, hiddenBefore, localBefore } = useMemo(() => {
     const msgs = live.message.filter(m => (roomId ? m.room === roomId : m.project === projectId && !m.room))
     const qs = live.quest.filter(q => (roomId ? q.room === roomId : q.project === projectId))
     const projects = room ? room.gods : [projectId!]
@@ -2943,10 +3040,16 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     const reveal = showBefore || focusBeforeLine
     const cut = latestFresh && !reveal ? latestFresh.at : 0
     const before = !!latestFresh && (msgs.some(m => m.at < latestFresh.at) || qs.some(q => questAt(q) < latestFresh.at))
+    const allCounts = liveCounts(live, allTasks)
+    const chatScope = room ? allCounts.forRoom(room.id) : allCounts.forProject(project!.id)
     const built = buildChatStream({
       messages: cut ? msgs.filter(m => m.at >= cut) : msgs,
       quests: cut ? qs.filter(q => questAt(q) >= cut || revealedQuests.has(q.id)) : qs,
       projects: live.project,
+      rooms: live.room,
+      tasks: allTasks,
+      users: live.user,
+      settings: live.settings[0],
       fresh: !latestFresh ? [] : reveal ? freshLines.filter(f => f.at >= since || f.id === latestFresh.id) : [latestFresh],
       since,
       awaySince: awayDismissed ? undefined : awaySince,
@@ -2954,6 +3057,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       meId: live.me?.id,
       focus: activeJump?.messageId,
       revealedQuests,
+      scope: chatScope,
     })
     return {
       messages: msgs,
@@ -2962,21 +3066,21 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       full: fullIds,
       stream: built.stream,
       gold: built.gold,
+      chatScope,
       hiddenBefore: !!cut && (before || fullIds.length > 0),
       localBefore: before,
     }
   }, [
-    live.message,
-    live.quest,
-    live.project,
-    live.first,
+    live,
+    allTasks,
+    room,
+    project,
     roomId,
     projectId,
     guest,
     roomGodsKey,
     awayDismissed,
     awaySince,
-    live.me?.id,
     activeJump,
     freshLines,
     latestFresh,
@@ -2996,8 +3100,6 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   })
   const here = room ? live.here[room.id] : undefined
   const typing = (here?.typing ?? []).filter(id => id !== live.me?.id).map(id => nameOf(id) ?? "Somebody")
-  const waitingQuests = guest || project?.archived ? 0 : quests.filter(q => needs(q) && !live.project.find(p => p.id === q.project)?.archived).length
-  const waiting = guest || archived ? 0 : Math.max(waitingQuests, gold.length)
   const target = useCallback((text: string): Target =>
     room
       ? { room: room.id, project: (gods.find(p => text.toLowerCase().includes(`@${p.name.toLowerCase()}`)) ?? gods[0])?.id ?? room.gods[0] }
@@ -4115,9 +4217,9 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
         members={roomMembers}
         quests={quests}
         tasks={allTasks}
+        countsScope={chatScope}
         usualMap={project ? usualByProject.get(project.id) : undefined}
         thinking={thinking}
-        waiting={waiting}
         guest={guest}
         archived={archived}
         onBack={() => go("menu")}

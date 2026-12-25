@@ -526,10 +526,12 @@ const tavernEntries: Tavern[] = [
   // All 5 causes rendered
   for (const c of CAUSES) need(histHtml.includes(causeWords[c]), `Missing cause ${causeWords[c]}`)
 
-  // Real accessible table + caption + running first + bar sums
+  // Real accessible table + caption + not-finished first + bar sums
   need(histHtml.includes('<table class="hist-table" role="table">'), "Missing real table with role=table")
   need(histHtml.includes("<caption>") && histHtml.includes('role="columnheader"') && histHtml.includes('role="rowheader"'), "Missing table accessibility roles")
-  need(histHtml.includes("Still running"), "Running quest badge missing")
+  need(histHtml.includes('data-kind="run">Running<'), "Running quest badge missing")
+  need(histHtml.includes("Not finished"), "Not finished filter tab missing")
+  need(!histHtml.includes("Still running"), "History badge must not say Still running")
   checkAllBarsAddUp(histHtml, 10, "history first page")
 
   // Plain English + Angel check: no bare 'tries' (only 'second tries') and no user-facing Judge/Judging

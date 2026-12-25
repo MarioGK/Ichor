@@ -30,7 +30,6 @@ import {
 import {
   badge,
   needsYou,
-  openWait,
   say,
   steps,
   usual,
@@ -220,70 +219,6 @@ function projectServersFor(project: Project | undefined, servers: readonly Serve
   const set = new Set(project.servers ?? [])
   if (project.rule === "only") return enabled.filter(s => set.has(s.id))
   return enabled.filter(s => !set.has(s.id))
-}
-
-/** Extracts currently active workers (Doing[]) for a quest. */
-export function activeDoingOf(q: Quest, qTasks: readonly Task[], hero?: Leader): Doing[] {
-  if (over(q) || q.state === "paused" || q.state === "stuck") return []
-  const out: Doing[] = []
-  const short = isShortCheck(q)
-  if (q.leader && !q.leader.ended) {
-    out.push({
-      key: `${q.id}:leader`,
-      who: hero?.name ?? "Leader",
-      sigil: hero?.avatar,
-      kind: "leader",
-      does: q.state === "planning" ? "Writing the plan" : "Leading the party",
-      since: q.leader.started,
-      model: q.leader.model,
-      server: q.leader.server,
-    })
-  }
-  for (const t of qTasks) {
-    if (t.check && !t.check.ended) {
-      out.push({
-        key: `${q.id}:c:${t.id}`,
-        who: `Helper #${t.n}`,
-        kind: "checker",
-        does: `Checking ${t.plain || t.title}`,
-        since: t.check.started,
-        model: t.check.model,
-        server: t.check.server,
-      })
-    } else if (t.state === "running" && t.run && !t.run.ended) {
-      out.push({
-        key: `${q.id}:t:${t.id}`,
-        who: `${roleNames[t.role ?? "builder"]} #${t.n}`,
-        kind: "builder",
-        does: t.plain || t.title,
-        since: t.run.started,
-        model: t.run.model,
-        server: t.run.server,
-      })
-    }
-  }
-  if (short && q.judge && !q.judge.ended) {
-    out.push({
-      key: `${q.id}:short`,
-      who: "Short check",
-      kind: "checker",
-      does: "Checking merged work",
-      since: q.judge.started,
-      model: q.judge.model,
-      server: q.judge.server,
-    })
-  } else if (q.judge && !q.judge.ended) {
-    out.push({
-      key: `${q.id}:judge`,
-      who: q.round > 1 ? `Angel R${q.round}` : "Angel",
-      kind: "judge",
-      does: "Trying the whole quest",
-      since: q.judge.started,
-      model: q.judge.model,
-      server: q.judge.server,
-    })
-  }
-  return out
 }
 
 export function questProgress(q: Quest, qTasks: readonly Task[], qSteps: readonly QuestStep[]): { value: number; parts: ProgressParts } {
@@ -490,6 +425,7 @@ export function computeBoardTelemetry({
   usualMap,
   model,
   agents,
+  runningQuests,
   routines,
   rooms,
   now,
@@ -502,12 +438,13 @@ export function computeBoardTelemetry({
   usualMap?: Usual
   model?: EtaModel
   agents?: readonly AgentEntry[]
+  runningQuests?: readonly Quest[]
   routines?: readonly Routine[]
   rooms?: readonly Room[]
   now: number
 }): BoardTelemetry {
   // 1. Active agents by server & model (taken from src/web/counts.ts)
-  const fallbackCounts = agents
+  const fallbackCounts = agents && runningQuests
     ? undefined
     : counts({
         projects: project ? [project] : [],
@@ -517,7 +454,9 @@ export function computeBoardTelemetry({
         routines,
         now,
       })
-  const activeAgentList = agents ?? (project ? fallbackCounts!.forProject(project.id).agents : fallbackCounts!.all.agents)
+  const fallbackScope = fallbackCounts ? (project ? fallbackCounts.forProject(project.id) : fallbackCounts.all) : undefined
+  const activeAgentList = agents ?? fallbackScope!.agents
+  const runningList = runningQuests ?? fallbackScope!.runningQuests
   const byServer = new Map<string, { count: number; models: Map<string, number> }>()
   for (const a of activeAgentList) {
     const srv = a.server || "local"
@@ -566,7 +505,8 @@ export function computeBoardTelemetry({
           if (!s.load) return `${s.id}: enabled`
           if (!s.load.online) return `${s.id}: offline${s.load.error ? ` (${s.load.error})` : ""}`
           const pct = Math.round((s.load.load1 / Math.max(1, s.load.cores)) * 100)
-          return `${s.id}: ${pct}% (${s.load.load1.toFixed(1)} of ${s.load.cores} cores, ${s.load.freeGb}/${s.load.totalGb} GB free${s.load.turns !== undefined ? `, ${s.load.turns} at work` : ""})`
+          const srvAgents = byServer.get(s.id)?.count ?? 0
+          return `${s.id}: ${pct}% (${s.load.load1.toFixed(1)} of ${s.load.cores} cores, ${s.load.freeGb}/${s.load.totalGb} GB free${srvAgents > 0 ? `, ${srvAgents} ${srvAgents === 1 ? "agent" : "agents"}` : ""})`
         })
         .join(" · ")
   const loadTone: Tone = offlineServers.length > 0 || (loadPct !== undefined && loadPct >= 85) ? "bad" : "calm"
@@ -600,11 +540,9 @@ export function computeBoardTelemetry({
     ? `Median time from wish to live across ${durations.length} delivered quests.`
     : "Not enough delivered quests to measure usual time."
 
-  // 6. Soonest ETA among actively running quests
+  // 6. Soonest ETA among actively running quests (from src/web/counts.ts)
   let nextLive: { eta: Eta; quest: Quest } | undefined
-  for (const q of quests) {
-    if (!busy(q) || q.wants || openWait(q).open) continue
-    if (!q.anyway && q.behind?.length) continue
+  for (const q of runningList) {
     const qTasks = tasksByQuest.get(q.id) ?? []
     const g = questGlance(q, {
       tasks: qTasks,
@@ -2177,11 +2115,12 @@ export const QuestsView = memo(function QuestsView({
       usualMap: project ? usualByProject.get(project.id) : undefined,
       model: project ? etaModelByProject.get(project.id) : undefined,
       agents: scope.agents,
+      runningQuests: scope.runningQuests,
       routines,
       rooms,
       now: refNow,
     })
-  }, [guest, quests, tasksByQuest, servers, project, notes, usualByProject, etaModelByProject, scope.agents, routines, rooms, refNow])
+  }, [guest, quests, tasksByQuest, servers, project, notes, usualByProject, etaModelByProject, scope.agents, scope.runningQuests, routines, rooms, refNow])
 
   const leaderOptions = useMemo(() => {
     if (guest) return []

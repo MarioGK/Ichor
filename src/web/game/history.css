@@ -993,10 +993,22 @@
   white-space: nowrap;
 }
 
+.hist-badge[data-kind="run"],
 .hist-badge[data-kind="running"] {
   border-color: var(--blood);
   background: var(--blood-soft);
   color: var(--blood-bright);
+}
+
+.hist-badge[data-kind="you"] {
+  border-color: var(--gold-border);
+  background: var(--gold-soft);
+  color: var(--gold);
+}
+
+.hist-badge[data-kind="wait"] {
+  border-color: var(--seam-2);
+  color: var(--dim);
 }
 
 .hist-badge[data-kind="stopped"] {

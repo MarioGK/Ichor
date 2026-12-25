@@ -111,7 +111,6 @@ function App() {
     && !live.project.some(p => p.id === route.id)
     && isWaitingProject(route.id)
   const { project, room } = chosen(live, route)
-  const archivedProjects = new Set(live.project.filter(p => p.archived).map(p => p.id))
   const asks = useOpenNeeds(live).length
   // An address that names a God or a room that is not there says so, instead of showing another one.
   const missing = live.seen && (route.at === "w" || route.at === "r") && !!route.id && !project && !room
@@ -194,6 +193,7 @@ function HistoryRoute({ project }: { project: Project }) {
     project={project}
     quests={live.quest}
     tasks={tasks}
+    rooms={live.room}
     now={now}
     picture={<Tile kind="workspace" id={project.id} size={36} />}
     onBack={() => go(`w/${project.id}`)}
