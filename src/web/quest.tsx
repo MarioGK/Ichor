@@ -3,7 +3,7 @@ import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "
 import { can } from "../rights.ts"
 import { say, usual, type ActionWhat, type Usual } from "../status.ts"
 import { snippet } from "../reply.ts"
-import type { Leader, Project, Quest, Role, Room, Run, Task } from "../types.ts"
+import type { Leader, Project, Quest, Role, Run, Task } from "../types.ts"
 import { questCiteAttr } from "./cite.tsx"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
@@ -56,7 +56,6 @@ export type QuestCardViewProps = {
   locked?: boolean
   full?: boolean
   chosen?: boolean
-  room?: Room
   hideBuilt?: boolean
   tell: (what: string, text?: string) => boolean
   now?: number
@@ -74,7 +73,6 @@ export const QuestCardView = memo(function QuestCardView({
   locked,
   full,
   chosen,
-  room,
   hideBuilt,
   tell,
   now,
@@ -99,7 +97,7 @@ export const QuestCardView = memo(function QuestCardView({
     [q, tasks, owner, project?.push, project?.live, locked, titleOf, now],
   )
 
-  const href = `#${questPath(q, room)}`
+  const href = `#${questPath(q)}`
   const showNeeds = canAct && status.needs
 
   return <article
@@ -117,7 +115,6 @@ export const QuestCardView = memo(function QuestCardView({
       {owner && <span className="face"><Face leader={hero} size={full ? 40 : 34} /></span>}
       <div className="quest-id">
         <div className="quest-card-meta">
-          {room && project && <span className="quest-space"><WorkspaceLogo projectId={project.id} logoId={project.logo?.show?.id} size={16} surface="plate" /><span>{project.name}</span></span>}
           {q.n !== undefined && <span className="quest-card-num">Quest {q.n}</span>}
           <State q={q} guest={!owner} waiting={status.group === "wait"} />
           {owner && <Age q={q} now={now} />}
@@ -194,7 +191,6 @@ export const QuestCard = memo(function QuestCard({
   q,
   full,
   chosen,
-  room,
   hideBuilt,
   guest,
   project: projectProp,
@@ -204,7 +200,6 @@ export const QuestCard = memo(function QuestCard({
   q: Quest
   full?: boolean
   chosen?: boolean
-  room?: Room
   hideBuilt?: boolean
   guest?: boolean
   project?: Project
@@ -241,7 +236,7 @@ export const QuestCard = memo(function QuestCard({
     locked={locked}
     full={full}
     chosen={chosen}
-    room={room}
+   
     hideBuilt={hideBuilt}
     tell={tell}
   />
@@ -481,7 +476,7 @@ export function extractRounds(q: Quest): RoundMark[] {
   return legacy
 }
 
-export const JudgeRounds = memo(function JudgeRounds({ q, room, citeDisabled, large, showReasons, showEvidence, now }: { q: Quest; room?: Pick<Room, "id">; citeDisabled?: boolean; large?: boolean; showReasons?: boolean; showEvidence?: boolean; now?: number }) {
+export const JudgeRounds = memo(function JudgeRounds({ q, citeDisabled, large, showReasons, showEvidence, now }: { q: Quest; citeDisabled?: boolean; large?: boolean; showReasons?: boolean; showEvidence?: boolean; now?: number }) {
   const rounds = useMemo(() => extractRounds(q), [q])
   const [pinnedKey, setPinnedKey] = useState<string | null>(null)
   const [focusedKey, setFocusedKey] = useState<string | null>(null)
@@ -565,8 +560,8 @@ export const JudgeRounds = memo(function JudgeRounds({ q, room, citeDisabled, la
         {active.run && <Thread run={active.run} />}
         <button type="button" className="icon-button way-close" aria-label="Close round details" onClick={() => close(active.key)}><Icon name="close" size={14} /></button>
       </header>
-      {active.why && <div className="why" {...questCiteAttr(q, { room, part: `round-${active.n}`, where: `${qBase}, Angel round ${active.n}`, disabled: citeDisabled })}><Markdown text={active.why} /></div>}
-      {active.verdict === "passed" && !!active.evidence?.length && <ul className="qp-list" {...questCiteAttr(q, { room, part: `evidence-${active.n}`, where: `${qBase}, evidence of the Angel, round ${active.n}`, disabled: citeDisabled })}>
+      {active.why && <div className="why" {...questCiteAttr(q, { part: `round-${active.n}`, where: `${qBase}, Angel round ${active.n}`, disabled: citeDisabled })}><Markdown text={active.why} /></div>}
+      {active.verdict === "passed" && !!active.evidence?.length && <ul className="qp-list" {...questCiteAttr(q, { part: `evidence-${active.n}`, where: `${qBase}, evidence of the Angel, round ${active.n}`, disabled: citeDisabled })}>
         {active.evidence.map((ev, i) => <li key={i}><Markdown text={ev} /></li>)}
       </ul>}
       {active.verdict === "passed" && !active.evidence?.length && <p className="dim">The Angel passed it.</p>}
@@ -574,12 +569,12 @@ export const JudgeRounds = memo(function JudgeRounds({ q, room, citeDisabled, la
     {inlineReasons.length > 0 && <ul className="round-reasons">
       {inlineReasons.map(r => <li key={r.key} data-verdict={r.verdict}>
         <b>Round {r.n} — {r.verdict === "back" ? "Sent back" : r.verdict === "passed" ? "Passed" : "In trial"}</b>
-        <div className="why" {...questCiteAttr(q, { room, part: `round-${r.n}`, where: `${qBase}, Angel round ${r.n}`, disabled: citeDisabled })}><Markdown text={r.why!} /></div>
+        <div className="why" {...questCiteAttr(q, { part: `round-${r.n}`, where: `${qBase}, Angel round ${r.n}`, disabled: citeDisabled })}><Markdown text={r.why!} /></div>
       </li>)}
     </ul>}
     {inlineEvidence.map(r => <div key={`ev-${r.key}`} className="round-evidence" data-target="evidence">
       <h3>What the Angel saw (Round {r.n})</h3>
-      <ul className="qp-list" {...questCiteAttr(q, { room, part: `evidence-${r.n}`, where: `${qBase}, evidence of the Angel, round ${r.n}`, disabled: citeDisabled })}>{r.evidence!.map((ev, i) => <li key={i}><Markdown text={ev} /></li>)}</ul>
+      <ul className="qp-list" {...questCiteAttr(q, { part: `evidence-${r.n}`, where: `${qBase}, evidence of the Angel, round ${r.n}`, disabled: citeDisabled })}>{r.evidence!.map((ev, i) => <li key={i}><Markdown text={ev} /></li>)}</ul>
     </div>)}
   </section>
 })

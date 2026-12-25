@@ -1,7 +1,7 @@
 /** Tasks as a plain-language checklist: shape mark, what it is for, who does it, state, result, and everything raw under Details. */
 import { memo } from "react"
 import { taskSay } from "../status.ts"
-import type { Quest, Role, Room, Run, Task } from "../types.ts"
+import type { Quest, Role, Run, Task } from "../types.ts"
 import { questCiteAttr } from "./cite.tsx"
 import { Markdown } from "./markdown.tsx"
 import { taskModel } from "./promises.tsx"
@@ -63,7 +63,6 @@ function TaskMark({ state }: { state: TaskVisualState }) {
 export type TaskListProps = {
   q: Quest
   tasks: Task[]
-  room?: Pick<Room, "id">
   citeDisabled?: boolean
   now?: number
   openDetails?: ReadonlySet<string>
@@ -74,7 +73,6 @@ export type TaskListProps = {
 export const TaskList = memo(function TaskList({
   q,
   tasks,
-  room,
   citeDisabled,
   now,
   openDetails,
@@ -98,7 +96,7 @@ export const TaskList = memo(function TaskList({
       const hasCheckLink = !!t.check && !!safeLink(t.check.link)
       const hasBuilderLink = !!t.run && !!safeLink(t.run.link)
 
-      const taskCite = questCiteAttr(q, { room, task: t, disabled: citeDisabled })
+      const taskCite = questCiteAttr(q, { task: t, disabled: citeDisabled })
 
       return <li
         key={t.id}
@@ -136,7 +134,7 @@ export const TaskList = memo(function TaskList({
             <p className="task-again">{ts.again}</p>
           )}
 
-          <TaskProofLine q={q} task={t} room={room} citeDisabled={citeDisabled} />
+          <TaskProofLine q={q} task={t} citeDisabled={citeDisabled} />
 
           <details
             className="task-details"

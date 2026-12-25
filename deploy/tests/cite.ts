@@ -2,15 +2,14 @@
  * Checks for server-side cited passages (`Message.cites`):
  * - pure `src/cite.ts` helpers (limits, cutting at word boundaries, total budget water-fill,
  *   readable formatting, add() 20k fitting, and Markdown matching against real `<Markdown>` output)
- * - real server over `/live` and `POST /api/say` with owner and guests:
+ * - real server over `/live` and `POST /api/say` with owner and members:
  *   - every supported place (messages, state lines, quests, quest parts, tasks), multiple cites with comments,
  *     combined with `re`, cites-only messages, resend confirmation, and Quest 15 (agent/turn/change) plain refusal
  *   - spoofed client `where`, `from`, `by`, `project`, `of` are ignored
- *   - room scope rules for both owner and guest (only room messages and room quest title/plan.summary/built;
- *     passage must stand in visible text; owner chat, tasks, changes, agents, turns, private quest parts,
- *     hidden link targets and invented passages are all refused finally with the exact same sentence)
- *   - multi-God copies carry identical cites; cites never change room God routing
- *   - guest receives cites only in own rooms; secrets in passages and comments are hidden
+ *   - shared-God scope and member visibility rules (members see and cite their shared God's messages, quests and tasks;
+ *     other Gods, cross-God messages, Quest 15 items, hidden link targets and invented passages are all refused
+ *     finally with the exact same sentence)
+ *   - members receive cites only in their shared God; secrets in passages and comments are hidden
  *   - 11 cites refused; 50,000-character passage cut to <= 2,000 with `of`; 10 long cites water-filled to <= 12,000
  * - `god.ts`, `quests.ts`, `push.ts`, `needs.ts` and `prompts.GOD` unchanged:
  *   - prints the exact block that the God gets (message, task, changed line with commit, cut passage, comments)
@@ -66,7 +65,7 @@ function htmlVisibleText(html: string): string {
 // --- 1. Pure src/cite.ts checks ---
 
 const citeSrc = readFileSync(`${import.meta.dir}/../../src/cite.ts`, "utf8")
-need(!/from\s+["']react["']|from\s+["']\.\/(store|auth|rooms|god|main|quests|media|push)\.ts["']/.test(citeSrc),
+need(!/from\s+["']react["']|from\s+["']\.\/(store|auth|shared|god|main|quests|media|push)\.ts["']/.test(citeSrc),
   "src/cite.ts must stay pure with no server or React imports.")
 
 need(MAX_CITES === 10 && MAX_CITE_CHARS === 2_000 && MAX_CITES_TOTAL === 12_000 && MAX_CITE_NOTE === 500,
@@ -292,20 +291,15 @@ try {
   const o0 = live(ownerCookie)
   await o0.until("o0 hello", m => m.docs)
 
-  o0.order("project", { url: "https://example.invalid/alpha.git", name: "Alpha" })
-  const alpha = await o0.until("Alpha created", m => m.kind === "project" && m.doc?.name === "Alpha" && m.doc)
-  o0.order("project", { url: "https://example.invalid/beta.git", name: "Beta" })
-  const beta = await o0.until("Beta created", m => m.kind === "project" && m.doc?.name === "Beta" && m.doc)
-
-  o0.order("room", { name: "Hall", gods: [alpha.id, beta.id] })
-  const hall = await o0.until("Hall created", m => m.kind === "room" && m.doc?.name === "Hall" && m.doc)
-  o0.order("room", { name: "Side", gods: [alpha.id] })
-  const side = await o0.until("Side created", m => m.kind === "room" && m.doc?.name === "Side" && m.doc)
-
-  o0.order("room.invite", { id: hall.id })
-  const inv = await o0.until("Hall invite", m => m.invite?.room === hall.id && m.invite)
-  const guest1Cookie = await oauthSignIn(new URL(inv.url).pathname, { sub: "guest-1", email: "g1@example.com", name: "Guest One" })
-  const guest2Cookie = await oauthSignIn(new URL(inv.url).pathname, { sub: "guest-2", email: "g2@example.com", name: "Guest Two" })
+  const make = async (name: string) => {
+    o0.order("project", { url: `https://example.invalid/${name.toLowerCase()}.git`, name })
+    return await o0.until(`${name} created`, m => m.kind === "project" && m.doc?.name === name && m.doc)
+  }
+  const alpha = await make("Alpha"), beta = await make("Beta"), hall = await make("Hall")
+  for (const email of ["g1@example.com", "g2@example.com"]) o0.order("people.add", { project: hall.id, email })
+  await o0.until("Both let in", m => m.kind === "project" && m.doc?.id === hall.id && m.doc?.expected?.length === 2)
+  const guest1Cookie = await oauthSignIn("/auth/login", { sub: "guest-1", email: "g1@example.com", name: "Guest One" })
+  const guest2Cookie = await oauthSignIn("/auth/login", { sub: "guest-2", email: "g2@example.com", name: "Guest Two" })
   o0.close()
 
   // Seed messages, quests, findings, and tasks in DB, then restart.
@@ -340,24 +334,27 @@ try {
   const stateLineAlpha: Message = { id: `stuck-${qAlpha.id}-1-1-aaa`, project: alpha.id, from: "god", quest: qAlpha.id, text: "Quest 12 is waiting.", at: now + 60_000 }
 
   const qHall: Quest = {
-    id: "q-hall-15", n: 15, project: alpha.id, room: hall.id, title: "Hall search bar",
-    goal: "PRIVATE_GOAL_NOT_FOR_GUESTS",
-    words: ["PRIVATE_OWNER_STEER_WORDS"],
+    id: "q-hall-15", n: 15, project: hall.id, title: "Hall search bar",
+    goal: "Shared hall search goal.",
+    words: ["Add search bar to hall."],
     plan: { summary: "Add a **search input** to the hall header.", tests: [], risks: [], assumed: [] },
     built: "Added the search input to the top bar.",
-    findings: [{ n: 1, text: "PRIVATE_FINDING_TEXT", weight: "must", rounds: [1], open: true }],
+    findings: [{ n: 1, text: "Search input alignment off by 2px.", weight: "must", rounds: [1], open: true }],
     state: "working", round: 1, at: now - 30_000,
   }
   const tHall1: Task = {
-    id: "q-hall-15-1", quest: qHall.id, n: 1, title: "PRIVATE_TASK_TITLE",
-    brief: "PRIVATE_TASK_BRIEF", done_means: "ok", after: [], state: "working" as never, tries: 1,
+    id: "q-hall-15-1", quest: qHall.id, n: 1, title: "Wire hall search input",
+    brief: "Render the hall search input cleanly.", done_means: "ok", after: [], state: "running", tries: 1,
   }
   const hallGodMdMsg: Message = {
-    id: "reply-hall-beta-md", project: beta.id, room: hall.id, from: "god",
-    text: "Check [the release notes](https://hidden-link.example/private-id) and https://ichor.example/room with **bold `code_bit`**.\n\n- Bullet alpha\n- Bullet beta",
+    id: "reply-hall-god-md", project: hall.id, from: "god",
+    text: "Check [the release notes](https://hidden-link.example/private-id) and https://ichor.example/hall with **bold `code_bit`**.\n\n- Bullet alpha\n- Bullet beta",
     at: now,
   }
-  const sideMsg: Message = { id: "200000000000000000000001", project: alpha.id, room: side.id, from: "you", by: "owner", text: "Secret Side room line.", at: now - 20_000 }
+  const hallFromBeta: Message = {
+    id: "200000000000000000000001", project: hall.id, from: "you", by: beta.id, back: true, other: beta.id,
+    text: "Beta answers Hall privately.", at: now - 20_000,
+  }
 
   for (const [k, d] of [
     ["message", alphaOwnerMsg],
@@ -365,7 +362,7 @@ try {
     ["message", betaOwnerMsg],
     ["message", stateLineAlpha],
     ["message", hallGodMdMsg],
-    ["message", sideMsg],
+    ["message", hallFromBeta],
     ["quest", qAlpha],
     ["quest", qHall],
     ["task", tAlpha3],
@@ -561,76 +558,61 @@ try {
   need(sumCap <= MAX_CITES_TOTAL && totalCapMsg.cites!.every(c => c.of === each1800.length),
     `10 long cites exceeded ${MAX_CITES_TOTAL}: sum=${sumCap}`)
 
-  // 2f. Room rules: valid room cites (Markdown message & guest-visible quest parts), routing unchanged, multi-God copy, guest visibility.
-  const roomGuestCiteId = "400000000000000000000001"
+  // 2f. Shared God rules: valid member cites (Markdown message, quest plan/built, task), live to all members & owner.
+  const sharedMemberCiteId = "400000000000000000000001"
   g1.order("say", {
-    id: roomGuestCiteId,
-    room: hall.id,
+    id: sharedMemberCiteId,
+    project: hall.id,
     text: "Look at this passage.",
     cites: [
-      { message: hallGodMdMsg.id, text: "the release notes and ichor.example/room with bold code_bit", note: "Agree with this", where: "SPOOF" },
+      { message: hallGodMdMsg.id, text: "the release notes and ichor.example/hall with bold code_bit", note: "Agree with this", where: "SPOOF" },
       { quest: qHall.id, part: "plan", text: "Add a search input to the hall header." },
       { quest: qHall.id, part: "built", text: "Added the search input to the top bar." },
+      { quest: qHall.id, task: tHall1.id, text: "Render the hall search input cleanly.", note: "Check task 1" },
     ],
   })
-  const roomGuestMsg = await g1.until("guest room cite saved", m => m.kind === "message" && m.doc?.id === roomGuestCiteId && m.doc) as Message
-  need(!roomGuestMsg.note, `Citing God message or quest in 2-God room without @ must not wake any God: ${JSON.stringify(roomGuestMsg)}`)
-  need(roomGuestMsg.cites?.length === 3 && roomGuestMsg.cites[0]!.where === "The God of Beta, 14:05 UTC",
-    `Guest room cite wrong: ${JSON.stringify(roomGuestMsg.cites)}`)
-  // Guest 2 in Hall also sees the cites.
-  const g2Saw = await g2.until("g2 sees hall cites", m => m.kind === "message" && m.doc?.id === roomGuestCiteId && m.doc) as Message
-  need(g2Saw.cites?.length === 3 && g2Saw.cites[0]!.note === "Agree with this", `Guest 2 missing cites: ${JSON.stringify(g2Saw)}`)
+  const sharedMemberMsg = await g1.until("member cite saved", m => m.kind === "message" && m.doc?.id === sharedMemberCiteId && m.doc) as Message
+  need(sharedMemberMsg.note === "open" && sharedMemberMsg.cites?.length === 4 && sharedMemberMsg.cites[0]!.where === "The God, 14:05 UTC",
+    `Member shared-God cite wrong: ${JSON.stringify(sharedMemberMsg.cites)}`)
+  // Guest 2 and owner in Hall also see the cites live.
+  for (const [who, sock] of [["member 2", g2], ["owner", o1]] as const) {
+    const saw = await sock.until(`${who} sees hall cites`, m => m.kind === "message" && m.doc?.id === sharedMemberCiteId && m.doc) as Message
+    need(saw.cites?.length === 4 && saw.cites[0]!.note === "Agree with this" && saw.cites[3]!.task === tHall1.id,
+      `${who} missing cites: ${JSON.stringify(saw)}`)
+  }
 
-  // Multi-God copies (@Alpha @Beta) carry the exact same cites.
-  const roomBothId = "400000000000000000000002"
-  g1.order("say", {
-    id: roomBothId,
-    room: hall.id,
-    text: "@Alpha @Beta please look at this.",
-    cites: [{ message: hallGodMdMsg.id, text: "Bullet alpha\nBullet beta", note: "Both check" }],
-  })
-  await o1.until("both Gods got room cites", (_, all) =>
-    all.filter(m => m.kind === "message" && m.doc?.room === hall.id && m.doc?.text === "@Alpha @Beta please look at this.").length === 2)
-  const bothCopies = o1.told
-    .filter(m => m.kind === "message" && m.doc?.room === hall.id && m.doc?.text === "@Alpha @Beta please look at this.")
-    .map(m => m.doc as Message)
-  need(bothCopies.length === 2 && JSON.stringify(bothCopies[0]!.cites) === JSON.stringify(bothCopies[1]!.cites) && bothCopies[0]!.cites?.[0]?.note === "Both check",
-    `Multi-God copies must carry identical cites: ${JSON.stringify(bothCopies)}`)
-
-  // 2g. Room refusals (for BOTH owner and guest): ALL must be final (no `again`) and return the EXACT SAME sentence!
-  const roomRefusalCases: [string, ReturnType<typeof live>, object][] = [
-    ["owner-from-own-chat", o1, { id: "500000000000000000000001", room: hall.id, text: "x", cites: [{ message: alphaOwnerMsg.id, text: "Owner private secret message in Alpha." }] }],
-    ["guest-from-own-chat", g1, { id: "500000000000000000000002", room: hall.id, text: "x", cites: [{ message: alphaOwnerMsg.id, text: "Owner private secret message in Alpha." }] }],
-    ["owner-from-other-room", o1, { id: "500000000000000000000003", room: hall.id, text: "x", cites: [{ message: sideMsg.id, text: "Secret Side room line." }] }],
-    ["guest-missing-msg", g1, { id: "500000000000000000000004", room: hall.id, text: "x", cites: [{ message: "does-not-exist", text: "Anything" }] }],
-    ["owner-own-quest", o1, { id: "500000000000000000000005", room: hall.id, text: "x", cites: [{ quest: qAlpha.id, text: "Larger font" }] }],
-    ["owner-room-task", o1, { id: "500000000000000000000006", room: hall.id, text: "x", cites: [{ quest: qHall.id, task: tHall1.id, text: "PRIVATE_TASK_BRIEF" }] }],
-    ["guest-room-task", g1, { id: "500000000000000000000007", room: hall.id, text: "x", cites: [{ quest: qHall.id, task: tHall1.id, text: "PRIVATE_TASK_BRIEF" }] }],
-    ["owner-room-change", o1, { id: "500000000000000000000008", room: hall.id, text: "x", cites: [{ quest: qHall.id, change: { view: "quest", path: "src/a.ts", line: 10, side: "new" }, text: "const x = 1" }] }],
-    ["guest-room-change", g1, { id: "500000000000000000000009", room: hall.id, text: "x", cites: [{ quest: qHall.id, change: { view: "quest", path: "src/a.ts", line: 10, side: "new" }, text: "const x = 1" }] }],
-    ["owner-room-agent", o1, { id: "50000000000000000000000a", room: hall.id, text: "x", cites: [{ quest: qHall.id, agent: "thr-1", text: "agent text" }] }],
-    ["guest-room-turn", g1, { id: "50000000000000000000000b", room: hall.id, text: "x", cites: [{ turn: now, text: "turn text" }] }],
-    ["owner-room-asked-part", o1, { id: "50000000000000000000000c", room: hall.id, text: "x", cites: [{ quest: qHall.id, part: "asked", text: "PRIVATE_OWNER_STEER_WORDS" }] }],
-    ["owner-room-rounds-part", o1, { id: "50000000000000000000000d", room: hall.id, text: "x", cites: [{ quest: qHall.id, part: "rounds", text: "PRIVATE_FINDING_TEXT" }] }],
-    ["owner-room-private-goal", o1, { id: "50000000000000000000000e", room: hall.id, text: "x", cites: [{ quest: qHall.id, text: "PRIVATE_GOAL_NOT_FOR_GUESTS" }] }],
-    ["owner-room-invented", o1, { id: "50000000000000000000000f", room: hall.id, text: "x", cites: [{ message: hallGodMdMsg.id, text: "Completely invented passage" }] }],
-    ["guest-room-invented", g1, { id: "500000000000000000000010", room: hall.id, text: "x", cites: [{ message: hallGodMdMsg.id, text: "Completely invented passage" }] }],
-    ["guest-hidden-href", g1, { id: "500000000000000000000011", room: hall.id, text: "x", cites: [{ message: hallGodMdMsg.id, text: "hidden-link.example/private-id" }] }],
+  // 2g. Scope & member refusals: ALL must be final (no `again`) and return the EXACT SAME sentence!
+  const refusalCases: [string, ReturnType<typeof live>, object][] = [
+    ["owner-other-god-msg", o1, { id: "500000000000000000000001", project: hall.id, text: "x", cites: [{ message: alphaOwnerMsg.id, text: "Owner private secret message in Alpha." }] }],
+    ["member-from-alpha-chat", g1, { id: "500000000000000000000002", project: hall.id, text: "x", cites: [{ message: alphaOwnerMsg.id, text: "Owner private secret message in Alpha." }] }],
+    ["member-from-beta-chat", g1, { id: "500000000000000000000003", project: hall.id, text: "x", cites: [{ message: betaOwnerMsg.id, text: "Owner message in Beta." }] }],
+    ["member-hidden-cross-god", g1, { id: "500000000000000000000004", project: hall.id, text: "x", cites: [{ message: hallFromBeta.id, text: "Beta answers Hall privately." }] }],
+    ["member-missing-msg", g1, { id: "500000000000000000000005", project: hall.id, text: "x", cites: [{ message: "does-not-exist", text: "Anything" }] }],
+    ["owner-other-god-quest", o1, { id: "500000000000000000000006", project: hall.id, text: "x", cites: [{ quest: qAlpha.id, text: "Larger font" }] }],
+    ["member-other-god-quest", g1, { id: "500000000000000000000007", project: hall.id, text: "x", cites: [{ quest: qAlpha.id, text: "Larger font" }] }],
+    ["member-other-god-task", g1, { id: "500000000000000000000008", project: hall.id, text: "x", cites: [{ quest: qAlpha.id, task: tAlpha3.id, text: "Set heading font-size to 24px in style.css." }] }],
+    ["member-change", g1, { id: "500000000000000000000009", project: hall.id, text: "x", cites: [{ quest: qHall.id, change: { view: "quest", path: "src/a.ts", line: 10, side: "new" }, text: "const x = 1" }] }],
+    ["member-agent", g1, { id: "50000000000000000000000a", project: hall.id, text: "x", cites: [{ quest: qHall.id, agent: "thr-1", text: "agent text" }] }],
+    ["member-turn", g1, { id: "50000000000000000000000b", project: hall.id, text: "x", cites: [{ turn: now, text: "turn text" }] }],
+    ["member-invented-msg", g1, { id: "50000000000000000000000c", project: hall.id, text: "x", cites: [{ message: hallGodMdMsg.id, text: "Completely invented passage" }] }],
+    ["member-hidden-href", g1, { id: "50000000000000000000000d", project: hall.id, text: "x", cites: [{ message: hallGodMdMsg.id, text: "hidden-link.example/private-id" }] }],
+    ["member-invented-quest", g1, { id: "50000000000000000000000e", project: hall.id, text: "x", cites: [{ quest: qHall.id, part: "plan", text: "Invented plan sentence not in Hall" }] }],
+    ["member-invented-task", g1, { id: "50000000000000000000000f", project: hall.id, text: "x", cites: [{ quest: qHall.id, task: tHall1.id, text: "Invented task text not in Hall" }] }],
   ]
   const refusalSentences = new Set<string>()
-  for (const [label, sock, payload] of roomRefusalCases) {
+  for (const [label, sock, payload] of refusalCases) {
     const pid = (payload as { id: string }).id
     sock.order("say", payload)
     const err = await sock.until(`Refusal expected for ${label}`, m => m.wrong && m.id === pid && m)
     need(!err.again, `Refusal for ${label} must be final (no again).`)
     refusalSentences.add(err.wrong)
   }
-  need(refusalSentences.size === 1, `All room cite refusals must share one exact sentence, got: ${[...refusalSentences].join(" | ")}`)
+  need(refusalSentences.size === 1, `All cite refusals must share one exact sentence, got: ${[...refusalSentences].join(" | ")}`)
 
-  // Guest NEVER received owner's chat cites or Side room messages.
+  // Member NEVER received Alpha/Beta private messages or hidden cross-God messages.
   const g1Dump = JSON.stringify(g1.told)
-  need(!g1Dump.includes("Owner private secret") && !g1Dump.includes("Secret Side room") && !g1Dump.includes("SPOOFED") && !g1Dump.includes("Update header CSS"),
-    "Guest received data outside their own room!")
+  need(!g1Dump.includes("Owner private secret") && !g1Dump.includes("Beta answers Hall") && !g1Dump.includes("SPOOFED") && !g1Dump.includes("Update header CSS"),
+    "Member received data outside their shared God!")
 
   o1.close(); g1.close(); g2.close()
   app.kill()
@@ -644,7 +626,7 @@ try {
     const prompts = await import("../../src/prompts.ts")
     const store = await import("../../src/store.ts")
     const god = await import("../../src/god.ts")
-    const roomsMod = await import("../../src/rooms.ts")
+    const sharedMod = await import("../../src/shared.ts")
     const questsMod = await import("../../src/quests.ts")
     const pushMod = await import("../../src/push.ts")
     const needsMod = await import("../../src/needs.ts")
@@ -654,22 +636,22 @@ try {
 
     const p: Project = store.save("project", {
       id: "p-cite-unit", name: "CiteApp", url: "https://example.invalid/c.git", branch: "main",
-      rule: "any", servers: [], push: "ask",
+      rule: "any", servers: [], push: "ask", members: ["u-guest"],
       models: { god: "m", leader: "m", party: "m", judge: "m", helper: "m" },
     })
     store.save("user", { id: "u-owner", name: "Mario", email: "m@example.com", role: "owner", at: now })
     store.save("user", { id: "u-guest", name: "Nora", email: "n@example.com", role: "guest", at: now })
-    const roomU = store.save("room", { id: "r-cite-u", name: "Cite Hall", owner: "u-owner", members: ["u-owner", "u-guest"], gods: [p.id], at: now })
 
     const qU1 = store.save("quest", { id: "q-u-1", n: 12, project: p.id, title: "Larger font", goal: "Bigger font", state: "working", round: 2, at: now - 10_000 })
     const qU2 = store.save("quest", { id: "q-u-2", n: 13, project: p.id, title: "Other quest", goal: "Other", state: "working", round: 1, at: now - 9_000 })
     const tU3 = store.save("task", { id: "q-u-1-3", quest: qU1.id, n: 3, title: "Header font", brief: "Make header 24px", after: [], state: "done", tries: 1 })
     const mU1 = store.save("message", { id: "m-u-god-1", project: p.id, from: "god", text: "The header is currently 14px.", at: now })
 
-    const resolvedTwo = roomsMod.resolveCites([
+    const ownerMe = { id: "u-owner", owner: true, session: "" }
+    const resolvedTwo = sharedMod.resolveCites(ownerMe, [
       { message: mU1.id, text: "The header is currently 14px.", note: "Change this to 24px." },
       { quest: qU1.id, task: tU3.id, text: "Make header 24px", note: "Keep mobile tight." },
-    ], { project: p.id })!
+    ], p.id)!
     const cutSample = cut(Array.from({ length: 1_100 }, (_, i) => `val${i}`).join(" "))
     const changeCite: Cite = {
       quest: qU1.id,
@@ -688,7 +670,7 @@ try {
       cites: [...resolvedTwo, changeCite],
     })
 
-    const godBlock = god.formatNotes(p, undefined, [noteWith3])[0]!
+    const godBlock = god.formatNotes(p, [noteWith3])[0]!
     console.log("--- BLOCK THE GOD GETS ---")
     console.log(godBlock.replace(/x{50,}/, "x...(trimmed for display)"))
     console.log("--- END BLOCK ---")
@@ -710,7 +692,7 @@ try {
       at: now - 1_000, note: "done",
     })
     const followNote = god.wish(p, { id: "b00000000000000000000002", text: "Next question", by: "u-owner" })
-    const built = god.buildTurn(p, undefined, [followNote], "", { on: false, skills: [] }, undefined)
+    const built = god.buildTurn(p, [followNote], "", { on: false, skills: [] }, undefined)
     need(built.message.includes("(cited The God, 14:05 UTC:") && !built.message.includes("UNIQUE_TAIL_TOKEN"),
       `chatOf must show a short hint only, not the full passage:\n${built.message}`)
 
@@ -719,7 +701,7 @@ try {
     const citeOnlyNote = god.wish(p, {
       id: "b00000000000000000000003", text: "", by: "u-owner", cites: [resolvedTwo[0]!, changeCite],
     })
-    const leftQ = god.apply(p, undefined, [citeOnlyNote], {
+    const leftQ = god.apply(p, [citeOnlyNote], {
       reply: "Started.", asks: false,
       notes: [{ id: citeOnlyNote.id.slice(-6), became: "quest" }],
       quests: [{ title: "Cite-only quest", goal: "Fix cited places", notes: [citeOnlyNote.id.slice(-6)] }],
@@ -735,7 +717,7 @@ try {
       id: "b00000000000000000000004", text: "Also adjust padding.", by: "u-owner",
       cites: [resolvedTwo[1]!],
     })
-    const leftSteer = god.apply(p, undefined, [singleCiteSteer], {
+    const leftSteer = god.apply(p, [singleCiteSteer], {
       reply: "Added to quest 12.", asks: false,
       notes: [{ id: singleCiteSteer.id.slice(-6), became: "steer", quest: 0 }],
       steer: [{ quest: 0, do: "add", text: "" }], quests: [],
@@ -753,7 +735,7 @@ try {
         { quest: qU2.id, project: p.id, from: "quest", where: "Quest 13: Other quest", text: "Other quest" },
       ],
     })
-    const leftAmb = god.apply(p, undefined, [twoQuestSteer], {
+    const leftAmb = god.apply(p, [twoQuestSteer], {
       reply: "Tried.", asks: false,
       notes: [{ id: twoQuestSteer.id.slice(-6), became: "steer", quest: 0 }],
       steer: [{ quest: 0, do: "add", text: "" }], quests: [],
@@ -792,12 +774,12 @@ try {
     need(probeWord.includes("(cut: 0 of "), "quests.add() must report cut: 0 of N characters in heavy probe.")
 
     // Push & needs: cites-only message shows "Cited: <first words>" instead of empty body.
-    const citedRoomMsg = store.save("message", {
-      id: "m-push-cite-only", project: p.id, room: roomU.id, from: "you", by: "u-owner", text: "",
+    const citedSharedMsg = store.save("message", {
+      id: "m-push-cite-only", project: p.id, from: "you", by: "u-owner", text: "",
       cites: [{ from: "god", where: "The God, 14:05 UTC", text: "First words of the cited passage." }],
       at: now,
     })
-    const calledPayload = pushMod.buildCalledPayload({ id: "u-guest", owner: false, session: "s" }, citedRoomMsg.id)
+    const calledPayload = pushMod.buildCalledPayload({ id: "u-guest", owner: false, session: "s" }, citedSharedMsg.id)
     need(calledPayload && calledPayload.payload.body === "Cited: First words of the cited passage.",
       `Push called body for cite-only message wrong: ${JSON.stringify(calledPayload)}`)
 
@@ -807,7 +789,7 @@ try {
       at: now, note: "open", state: "failed",
     })
     const needs = needsMod.openNeeds({
-      quests: [], messages: [failedCiteOnly], projects: [p], rooms: [roomU], users: store.all("user"),
+      quests: [], messages: [failedCiteOnly], projects: [p], users: store.all("user"),
     })
     const unreadNeed = needs.find(n => n.key === `note:${failedCiteOnly.id}`)
     need(unreadNeed && unreadNeed.body === "Cited: Unread cited note preview.",

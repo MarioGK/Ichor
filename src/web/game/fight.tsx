@@ -9,7 +9,7 @@
  *   quest sigil lit up large, one sentence of what is new, big "Try it", inline proof, small beaten Judge.
  */
 import { memo, useEffect, useId, useMemo, useRef, useState, type RefObject } from "react"
-import type { Finding, Project, Quest, Room, Run, Shot, Task } from "../../types.ts"
+import type { Finding, Project, Quest, Run, Shot, Task } from "../../types.ts"
 import { feel } from "../effects/feel.ts"
 import { triggerMoment } from "../effects/stage.ts"
 import { provenCount, provenRows } from "../../proven.ts"
@@ -424,7 +424,6 @@ export function otherShots(q: Quest, tasks: Task[]): Shot[] {
 /** Short row of Judge round faces (judgeSign from sigil/world.ts) with inline verdict & proof. */
 function JudgeRoundFaces({
   q,
-  room,
   citeDisabled,
   citeOpen,
   rounds,
@@ -433,7 +432,6 @@ function JudgeRoundFaces({
   now,
 }: {
   q: Quest
-  room?: Room
   citeDisabled?: boolean
   citeOpen?: FightCiteOpen
   rounds: JudgeRound[]
@@ -559,7 +557,7 @@ function JudgeRoundFaces({
           {active.why && (
             <div
               className="jf-round-why"
-              {...questCiteAttr(q, { room, part: `round-${active.n}`, where: `${qBase}, Angel round ${active.n}`, disabled: citeDisabled })}
+              {...questCiteAttr(q, { part: `round-${active.n}`, where: `${qBase}, Angel round ${active.n}`, disabled: citeDisabled })}
             >
               <Markdown text={active.why} />
             </div>
@@ -567,7 +565,7 @@ function JudgeRoundFaces({
           {active.verdict === "passed" && active.evidence?.length ? (
             <div
               className="jf-proof-list"
-              {...questCiteAttr(q, { room, part: `evidence-${active.n}`, where: `${qBase}, evidence of the Angel, round ${active.n}`, disabled: citeDisabled })}
+              {...questCiteAttr(q, { part: `evidence-${active.n}`, where: `${qBase}, evidence of the Angel, round ${active.n}`, disabled: citeDisabled })}
             >
               {active.evidence.map((ev, i) => (
                 <ProofEntry key={i} text={ev} passed={proven} />
@@ -736,7 +734,6 @@ export type VictoryHeroProps = {
   q: Quest
   tasks: Task[]
   project?: Project
-  room?: Room
   laterQuest?: Quest
   laterHref?: string
   summary: string
@@ -755,7 +752,6 @@ export const VictoryHero = memo(function VictoryHero({
   q,
   tasks,
   project,
-  room,
   laterQuest,
   laterHref,
   summary,
@@ -807,17 +803,15 @@ export const VictoryHero = memo(function VictoryHero({
             ref={headingRef}
             tabIndex={-1}
             className="jf-v-title"
-            {...questCiteAttr(q, { room, roomAllowed: true, disabled: citeDisabled })}
+            {...questCiteAttr(q, { disabled: citeDisabled })}
           >
             {q.title}
           </h1>
           <p
             className="jf-v-new"
             {...questCiteAttr(q, {
-              room,
               part: "built",
               where: `${qBase}, what was built`,
-              roomAllowed: Boolean(q.built?.trim()),
               disabled: citeDisabled,
             })}
           >
@@ -826,7 +820,7 @@ export const VictoryHero = memo(function VictoryHero({
           {q.look && (
             <p
               className="jf-v-look"
-              {...questCiteAttr(q, { room, part: "built", where: `${qBase}, where to look`, disabled: citeDisabled })}
+              {...questCiteAttr(q, { part: "built", where: `${qBase}, where to look`, disabled: citeDisabled })}
             >
               {q.look}
             </p>
@@ -874,7 +868,7 @@ export const VictoryHero = memo(function VictoryHero({
           {evidenceList.length > 0 && (
             <div
               className="jf-proof-list"
-              {...questCiteAttr(q, { room, part: "evidence", where: `${qBase}, evidence of the Angel`, disabled: citeDisabled })}
+              {...questCiteAttr(q, { part: "evidence", where: `${qBase}, evidence of the Angel`, disabled: citeDisabled })}
             >
               {evidenceList.map((ev, i) => (
                 <ProofEntry key={i} text={ev} passed={proven} />
@@ -887,7 +881,7 @@ export const VictoryHero = memo(function VictoryHero({
       {/* Short row of Judge round faces */}
       {rounds.length > 0 && (
         <div className="jf-v-rounds" data-target="rounds">
-          <JudgeRoundFaces q={q} room={room} citeDisabled={citeDisabled} citeOpen={citeOpen} rounds={rounds} proven={ichorProved(q, tasks)} guest={guest} now={now} />
+          <JudgeRoundFaces q={q} citeDisabled={citeDisabled} citeOpen={citeOpen} rounds={rounds} proven={ichorProved(q, tasks)} guest={guest} now={now} />
         </div>
       )}
 
@@ -900,7 +894,7 @@ export const VictoryHero = memo(function VictoryHero({
           </div>
           <ul
             className="jf-later-list"
-            {...questCiteAttr(q, { room, part: "later", where: `${qBase}, small things left`, disabled: citeDisabled })}
+            {...questCiteAttr(q, { part: "later", where: `${qBase}, small things left`, disabled: citeDisabled })}
           >
             {laterWounds.map(w => (
               <li key={w.key} data-finding={w.n}><Markdown text={w.text} /></li>
@@ -936,7 +930,6 @@ export type JudgeFightProps = {
   q: Quest
   tasks: Task[]
   project?: Project
-  room?: Room
   laterQuest?: Quest
   laterHref?: string
   guest?: boolean
@@ -954,7 +947,6 @@ export const JudgeFight = memo(function JudgeFight({
   q,
   tasks,
   project,
-  room,
   laterQuest,
   laterHref,
   guest,
@@ -1127,13 +1119,13 @@ export const JudgeFight = memo(function JudgeFight({
           <h2 className="jf-headline">{headline}</h2>
           <p className="jf-subline">{subline}</p>
 
-          {rounds.length > 0 && <JudgeRoundFaces q={q} room={room} citeDisabled={citeDisabled} citeOpen={citeOpen} rounds={rounds} proven={ichorProved(q, tasks)} guest={guest} now={now} />}
+          {rounds.length > 0 && <JudgeRoundFaces q={q} citeDisabled={citeDisabled} citeOpen={citeOpen} rounds={rounds} proven={ichorProved(q, tasks)} guest={guest} now={now} />}
 
           {passed && q.look && (
             <div className="jf-moment" data-target="built">
               <p
                 className="jf-moment-v"
-                {...questCiteAttr(q, { room, part: "built", where: `${qBase}, where to look`, disabled: citeDisabled })}
+                {...questCiteAttr(q, { part: "built", where: `${qBase}, where to look`, disabled: citeDisabled })}
               >
                 {q.look}
               </p>
@@ -1210,7 +1202,7 @@ export const JudgeFight = memo(function JudgeFight({
                 </div>
                 <div
                   className="jf-wound-text"
-                  {...questCiteAttr(q, { room, part: woundPart, where: woundWhere, disabled: citeDisabled })}
+                  {...questCiteAttr(q, { part: woundPart, where: woundWhere, disabled: citeDisabled })}
                 >
                   <Markdown text={w.text} />
                 </div>
@@ -1269,7 +1261,7 @@ export const JudgeFight = memo(function JudgeFight({
               {evidenceList.length > 0 && (
                 <div
                   className="jf-proof-list"
-                  {...questCiteAttr(q, { room, part: "evidence", where: `${qBase}, evidence of the Angel`, disabled: citeDisabled })}
+                  {...questCiteAttr(q, { part: "evidence", where: `${qBase}, evidence of the Angel`, disabled: citeDisabled })}
                 >
                   {evidenceList.map((ev, i) => (
                     <ProofEntry key={i} text={ev} passed={proven} />
@@ -1291,7 +1283,7 @@ export const JudgeFight = memo(function JudgeFight({
           </div>
           <ul
             className="jf-later-list"
-            {...questCiteAttr(q, { room, part: "later", where: `${qBase}, small things left`, disabled: citeDisabled })}
+            {...questCiteAttr(q, { part: "later", where: `${qBase}, small things left`, disabled: citeDisabled })}
           >
             {laterWounds.map(w => (
               <li key={w.key} data-finding={w.n}><Markdown text={w.text} /></li>

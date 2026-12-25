@@ -2,7 +2,7 @@
 import { memo, useCallback, useEffect, useState } from "react"
 import { provenCount, provenRows, type Row } from "../proven.ts"
 import { snippet } from "../reply.ts"
-import type { Proof, ProofRun, Quest, Room, Task } from "../types.ts"
+import type { Proof, ProofRun, Quest, Task } from "../types.ts"
 import { questCiteAttr } from "./cite.tsx"
 import { Shots } from "./promises.tsx"
 import { Icon } from "./ui.tsx"
@@ -369,7 +369,6 @@ function ProofRowItem({
 export type ProofListProps = {
   q: Quest
   tasks: Task[]
-  room?: Pick<Room, "id">
   citeDisabled?: boolean
   citeRevealSeq?: number
   now?: number
@@ -381,7 +380,6 @@ export type ProofListProps = {
 export const ProofList = memo(function ProofList({
   q,
   tasks,
-  room,
   citeDisabled,
   citeRevealSeq,
   now: _now,
@@ -396,7 +394,6 @@ export const ProofList = memo(function ProofList({
   const { proven, all } = provenCount(rows)
   const allProven = all > 0 && proven === all
   const rowCite = questCiteAttr(q, {
-    room,
     part: "proof",
     where: `Quest ${q.n}: ${snippet(q.title, 60)}, proof`,
     disabled: citeDisabled,
@@ -455,19 +452,17 @@ export const ProofList = memo(function ProofList({
 export const TaskProofLine = memo(function TaskProofLine({
   q,
   task,
-  room,
   citeDisabled,
 }: {
   q: Quest
   task: Task
-  room?: Pick<Room, "id">
   citeDisabled?: boolean
 }) {
   const row = provenRows({ ...q, asked: undefined }, [task])[0]
   if (!row) return null
   const lead = pickSummaryProof(row)
   const summaryText = lead ? runSummary(lead) : undefined
-  const cite = questCiteAttr(q, { room, task, disabled: citeDisabled })
+  const cite = questCiteAttr(q, { task, disabled: citeDisabled })
 
   return <p className="task-proof" data-proof={row.state} {...cite}>
     <ProofMark state={row.state} size={14} />
@@ -530,18 +525,16 @@ export const CardProofLine = memo(function CardProofLine({ q, tasks, href }: { q
 export const PlanProofs = memo(function PlanProofs({
   q,
   tasks,
-  room,
   citeDisabled,
 }: {
   q?: Quest
   tasks: Task[]
-  room?: Pick<Room, "id">
   citeDisabled?: boolean
 }) {
   const planned = [...tasks].filter(t => t.role !== "scout").sort((a, b) => a.n - b.n)
   if (!planned.length) return null
   const cite = q
-    ? questCiteAttr(q, { room, part: "plan", where: `Quest ${q.n}: ${snippet(q.title, 60)}, plan`, disabled: citeDisabled })
+    ? questCiteAttr(q, { part: "plan", where: `Quest ${q.n}: ${snippet(q.title, 60)}, plan`, disabled: citeDisabled })
     : undefined
 
   return <div className="qp-sub proof-plan">

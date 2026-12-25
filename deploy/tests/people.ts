@@ -1,7 +1,7 @@
-/** Who belongs to a God: letting in, taking out, what an older copy may not bring back, and the move from rooms, also run twice and cut off in the middle. */
+/** Who belongs to a God: letting in, taking out, what an older copy may not bring back, and the people of the rooms of before (`shared.ts` tests the whole move). */
 import { db, sha, type Me } from "../../src/auth.ts"
 import { admits, arrive, belongs, godsOf, invitePerson, movePeople, myGod, NOT_HERE, removePerson, uninvitePerson } from "../../src/access.ts"
-import * as rooms from "../../src/rooms.ts"
+import { docsFor } from "../../src/shared.ts"
 import { get, save } from "../../src/store.ts"
 import type { Project, User } from "../../src/types.ts"
 
@@ -53,7 +53,7 @@ same(people("g1"), [["ann"], []], "After a copy without people was saved")
 need(!admits("bob", "bob@example.com"), "Somebody who was taken out gets in again.")
 
 // The move from rooms: people and invitations, not the owner's own two sign-ins. Whom the owner takes out later stays out.
-const room = (id: string, name: string, gods: string[], members: string[], more = {}) => save("room", { id, name, owner: "owner", gods, members, at: 1, ...more })
+const room = (id: string, name: string, gods: string[], members: string[], more = {}) => save("room", { id, name, gods, members, ...more })
 room("r2", "two", ["g2"], ["owner", "boss", "ann"], { expected: ["dan@example.com"] })
 room("r3", "Something else", ["g1"], ["owner", "bob"])
 room("r4", "One", ["g1"], ["owner", "bob"], { archived: 5 })
@@ -65,13 +65,13 @@ const { moved, ...unmarked } = get("room", "r2")!
 need(moved, "The room is not marked.")
 save("room", unmarked); movePeople()
 same(people("g2"), [["ann"], ["dan@example.com"]], "Moved again after a cut")
-rooms.kick(owner, "r2", "ann")
-need(!belongs(me("ann"), "g2") && belongs(me("ann"), "g1"), "Taken out of the room, but not out of its God.")
+removePerson("g2", "ann")
+need(!belongs(me("ann"), "g2") && belongs(me("ann"), "g1"), "Ann was taken out of the wrong God.")
 movePeople()
 same(people("g2"), [[], ["dan@example.com"]], "The next start brings nobody back")
 
-// A guest is told neither who belongs to a God nor who is invited, until it is decided what they may see.
-const seen = JSON.stringify(rooms.docsFor(me("ann")))
-need(!seen.includes("members") && !seen.includes("expected") && !seen.includes("dan@") && !seen.includes("example.invalid") && !seen.includes("Two"), `A guest sees too much: ${seen}`)
+// A member is told who else is in it, but not who is invited, and nothing of another God.
+const seen = JSON.stringify(docsFor(me("ann")))
+need(seen.includes('"members":["ann"]') && !seen.includes("expected") && !seen.includes("dan@") && !seen.includes("example.invalid") && !seen.includes("Two"), `A member sees too much: ${seen}`)
 console.log("People of a God: all good.")
 process.exit(0)

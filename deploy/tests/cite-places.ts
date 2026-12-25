@@ -15,7 +15,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { formatCites } from "../../src/cite.ts"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
-import type { Message, Quest, Room, Task } from "../../src/types.ts"
+import type { Message, Quest, Task } from "../../src/types.ts"
 import { GONE_OR_CHANGED_LINE, questCiteAttr } from "../../src/web/cite.tsx"
 import { QuestPageView } from "../../src/web/game/quest.tsx"
 import { JudgeRounds } from "../../src/web/quest.tsx"
@@ -50,45 +50,36 @@ need(!q15Present, "Quest 15 files appeared in this checkout; extend cite-places.
 // ==========================================================================
 
 {
-  const roomObj: Room = {
-    id: "room-ssr",
-    name: "Design Hall",
-    owner: "owner",
-    members: ["owner", "guest-1"],
-    gods: [sampleProject.id],
-    at: NOW - 60_000,
-  }
   const ssrQuest: Quest = {
     id: "q-ssr-1",
     n: 42,
     project: sampleProject.id,
-    room: roomObj.id,
-    title: "SSR Room Quest Title",
-    goal: "SECRET_GOAL_TEXT",
-    words: ["SECRET_OWNER_WORDS"],
+    title: "SSR Quest Title",
+    goal: "SSR_GOAL_TEXT",
+    words: ["SSR_OWNER_WORDS"],
     state: "working",
     round: 2,
     at: NOW - 40_000,
-    why: "SECRET_RAW_WHY",
-    built: "Built the room quest cleanly.",
-    look: "SECRET_LOOK_PATH",
+    why: "SSR_RAW_WHY",
+    built: "Built the quest cleanly.",
+    look: "SSR_LOOK_PATH",
     plan: {
-      summary: "Public room plan summary text.",
-      assumed: ["SECRET_ASSUMED_ITEM"],
-      risks: ["SECRET_RISK_ITEM"],
-      tests: ["SECRET_TEST_ITEM"],
+      summary: "Public plan summary text.",
+      assumed: ["SSR_ASSUMED_ITEM"],
+      risks: ["SSR_RISK_ITEM"],
+      tests: ["SSR_TEST_ITEM"],
     },
     findings: [
-      { n: 1, text: "SECRET_FINDING_ONE", weight: "must", rounds: [1], open: true },
-      { n: 2, text: "SECRET_LATER_ITEM", weight: "later", rounds: [1], open: true },
+      { n: 1, text: "SSR_FINDING_ONE", weight: "must", rounds: [1], open: true },
+      { n: 2, text: "SSR_LATER_ITEM", weight: "later", rounds: [1], open: true },
     ],
-    evidence: ["SECRET_EVIDENCE_ITEM"],
-    learned: { memory: ["SECRET_MEMORY"], skills: [{ name: "SkillA", text: "SECRET_SKILL" }] },
-    cleanup: { tries: 1, at: NOW - 1000, left: [{ kind: "server", server: "north", why: "SECRET_LEFTOVER" }] },
+    evidence: ["SSR_EVIDENCE_ITEM"],
+    learned: { memory: ["SSR_MEMORY"], skills: [{ name: "SkillA", text: "SSR_SKILL" }] },
+    cleanup: { tries: 1, at: NOW - 1000, left: [{ kind: "server", server: "north", why: "SSR_LEFTOVER" }] },
     events: [
       { at: NOW - 40_000, what: "posted" },
       { at: NOW - 30_000, what: "judge", n: 1, server: "south" },
-      { at: NOW - 25_000, what: "back", n: 1, server: "south", why: "SECRET_ROUND_REASON" },
+      { at: NOW - 25_000, what: "back", n: 1, server: "south", why: "SSR_ROUND_REASON" },
     ],
   }
   const ssrTasks: Task[] = [
@@ -96,51 +87,23 @@ need(!q15Present, "Quest 15 files appeared in this checkout; extend cite-places.
       id: "t-ssr-1",
       quest: ssrQuest.id,
       n: 1,
-      title: "SECRET_TASK_TITLE",
-      brief: "SECRET_TASK_BRIEF",
-      done_means: "SECRET_DONE_MEANS",
-      result: "SECRET_TASK_RESULT",
-      summary: "SECRET_TASK_SUMMARY",
-      checked: "SECRET_TASK_CHECKED",
-      why: "SECRET_TASK_WHY",
+      title: "SSR_TASK_TITLE",
+      brief: "SSR_TASK_BRIEF",
+      done_means: "SSR_DONE_MEANS",
+      result: "SSR_TASK_RESULT",
+      summary: "SSR_TASK_SUMMARY",
+      checked: "SSR_TASK_CHECKED",
+      why: "SSR_TASK_WHY",
       after: [],
       state: "done",
       tries: 1,
-      prove: [{ run: "bun test ssr", why: "SECRET_PROVE_WHY" }],
+      prove: [{ run: "bun test ssr", why: "SSR_PROVE_WHY" }],
     },
   ]
 
-  // 1a. Room quest page SSR: ONLY title, plan summary, and built get data-cite!
-  const roomHtml = renderToStaticMarkup(createElement(QuestPageView, {
-    q: ssrQuest,
-    questId: ssrQuest.id,
-    tasks: ssrTasks,
-    project: sampleProject,
-    room: roomObj,
-    leaders,
-    users: [],
-    media: [],
-    backTo: `r/${roomObj.id}`,
-    backLabel: "Back to room",
-    backShort: "Room",
-    target: "task/t-ssr-1",
-    now: NOW,
-    tell: () => true,
-  }))
-  const roomCites = [...roomHtml.matchAll(/data-cite="([^"]+)"/g)].map(m =>
-    JSON.parse(m[1]!.replaceAll("&quot;", '"').replaceAll("&amp;", "&")) as Record<string, unknown>,
-  )
-  need(roomCites.length > 0, "Room quest page must expose title/plan/built data-cite sources")
-  for (const c of roomCites) {
-    eq(c.room, roomObj.id, "Room quest page cite must carry room id")
-    need(!c.task, `Room quest page must never expose task cite: ${JSON.stringify(c)}`)
-    need(c.part === undefined || c.part === "plan" || c.part === "built",
-      `Room quest page exposed forbidden part ${JSON.stringify(c.part)}`)
-  }
-
-  // 1b. Workspace quest page SSR: goal/words, plan, why, leftover, learned, timeline, findings, proof, and task get data-cite!
+  // 1a. Workspace quest page SSR: goal/words, plan, why, leftover, learned, timeline, findings, proof, and task get data-cite!
   const wsHtml = renderToStaticMarkup(createElement(QuestPageView, {
-    q: { ...ssrQuest, room: undefined },
+    q: ssrQuest,
     questId: ssrQuest.id,
     tasks: ssrTasks,
     project: sampleProject,
@@ -162,15 +125,14 @@ need(!q15Present, "Quest 15 files appeared in this checkout; extend cite-places.
     need(wsParts.has(expected), `Workspace quest page SSR missing data-cite part="${expected}"; got ${[...wsParts].join(", ")}`)
   }
 
-  // 1c. Legacy reusable TaskList and JudgeRounds also emit data-cite with task and round!
-  const taskListHtml = renderToStaticMarkup(createElement(TaskList, { q: { ...ssrQuest, room: undefined }, tasks: ssrTasks, now: NOW }))
+  // 1b. Legacy reusable TaskList and JudgeRounds also emit data-cite with task and round!
+  const taskListHtml = renderToStaticMarkup(createElement(TaskList, { q: ssrQuest, tasks: ssrTasks, now: NOW }))
   need(taskListHtml.includes("data-cite=") && taskListHtml.includes("t-ssr-1"), "TaskList must emit data-cite with task id")
-  const judgeRoundsHtml = renderToStaticMarkup(createElement(JudgeRounds, { q: { ...ssrQuest, room: undefined }, showReasons: true, showEvidence: true, now: NOW }))
+  const judgeRoundsHtml = renderToStaticMarkup(createElement(JudgeRounds, { q: ssrQuest, showReasons: true, showEvidence: true, now: NOW }))
   need(judgeRoundsHtml.includes("data-cite=") && judgeRoundsHtml.includes("round-1"), "JudgeRounds must emit data-cite with round")
 
-  // 1d. Room guard in questCiteAttr itself
-  eq(Object.keys(questCiteAttr(ssrQuest, { room: roomObj, part: "asked" })).length, 0, "questCiteAttr blocks asked in room")
-  need(Boolean(questCiteAttr(ssrQuest, { room: roomObj, part: "plan", roomAllowed: true })["data-cite"]), "questCiteAttr allows plan summary in room")
+  // 1c. Archived/disabled guard in questCiteAttr itself
+  need(Boolean(questCiteAttr(ssrQuest, { part: "plan" })["data-cite"]), "questCiteAttr allows plan summary")
   eq(Object.keys(questCiteAttr(ssrQuest, { part: "asked", disabled: true })).length, 0, "questCiteAttr blocks disabled/archived quest")
 }
 
@@ -840,7 +802,7 @@ try {
     })(),
 
     // =========================================================================
-    // SCENE 4: TWO PAGES IN ONE MESSAGE + ROOM QUEST PAGE (#r/ROOM/quest/...)
+    // SCENE 4: TWO PAGES IN ONE MESSAGE + SHARED-GOD QUEST PAGE (#w/hall/quest/...)
     // =========================================================================
     (async () => {
       const GUEST_TOKEN = "guest-session-token-cite-places-scene-4-123456"
@@ -865,33 +827,30 @@ try {
         at: ago(30),
         plan: { summary: "Cross-page plan beta-page-802 from quest B.", assumed: [], risks: [], tests: [] },
       }
-      const qRoom: Quest = {
-        id: "q-room-1",
+      const qHall: Quest = {
+        id: "q-hall-1",
         n: 25,
-        project: "lantern",
-        room: "room-hall",
+        project: "hall",
         title: "Shared hall banner title",
-        goal: "PRIVATE_ROOM_GOAL_MUST_NOT_CITE",
-        words: ["PRIVATE_ROOM_WORDS_MUST_NOT_CITE"],
+        goal: "Shared hall quest goal.",
+        words: ["Shared hall words."],
         state: "asking",
         round: 1,
         at: ago(20),
-        why: "PRIVATE_ROOM_WHY_MUST_NOT_CITE",
         plan: {
-          summary: "Public hall plan summary allowed in room.",
-          assumed: ["PRIVATE_ROOM_ASSUMED_MUST_NOT_CITE"],
-          risks: ["PRIVATE_ROOM_RISK_MUST_NOT_CITE"],
-          tests: ["PRIVATE_ROOM_TEST_MUST_NOT_CITE"],
+          summary: "Public hall plan summary allowed in shared God.",
+          assumed: [],
+          risks: ["Shared hall narrow-screen risk."],
+          tests: [],
         },
-        built: "Public hall built line allowed in room.",
-        look: "PRIVATE_ROOM_LOOK_MUST_NOT_CITE",
+        built: "Public hall built line allowed in shared God.",
       }
-      const tRoom: Task = {
-        id: "t-room-1",
-        quest: qRoom.id,
+      const tHall: Task = {
+        id: "t-hall-1",
+        quest: qHall.id,
         n: 1,
-        title: "PRIVATE_ROOM_TASK",
-        brief: "PRIVATE_ROOM_TASK_BRIEF",
+        title: "Hall header task",
+        brief: "Wire the shared hall banner cleanly.",
         after: [],
         state: "waiting",
         tries: 0,
@@ -899,12 +858,12 @@ try {
       const ichor = await startIchor({
         docs: [
           ...baseDocs(),
-          { kind: "room", doc: { id: "room-hall", name: "Design Hall", owner: "owner", members: ["owner", "guest-1"], gods: ["lantern"], at: ago(100) } },
+          { kind: "project", doc: { ...sampleProject, id: "hall", name: "Design Hall", url: "https://example.invalid/hall.git", archived: undefined, members: ["guest-1"] } },
           { kind: "quest", doc: qA },
           { kind: "quest", doc: qB },
-          { kind: "quest", doc: qRoom },
-          { kind: "task", doc: tRoom },
-          { kind: "message", doc: { id: "m-room-1", project: "lantern", room: "room-hall", from: "god", text: "Hall God ready.", at: ago(15) } },
+          { kind: "quest", doc: qHall },
+          { kind: "task", doc: tHall },
+          { kind: "message", doc: { id: "m-hall-1", project: "hall", from: "god", text: "Hall God ready.", at: ago(15) } },
         ],
         sessions: [{ token: GUEST_TOKEN, user: "guest-1", email: "maya@example.com" }],
       })
@@ -918,8 +877,8 @@ try {
           (async () => {
             await installErrorGuard(guestPage)
             await guestPage.setCookie({ name: "ichor", value: GUEST_TOKEN, url: ichor.url })
-            await guestPage.goto(`${ichor.url}/#r/room-hall`)
-            await guestPage.waitFor(`document.querySelector('.gchat-item[data-msg="m-room-1"]')`, "s4 guest room ready")
+            await guestPage.goto(`${ichor.url}/#w/hall/quest/q-hall-1`)
+            await guestPage.waitFor(`document.querySelector('[data-quest="q-hall-1"]')`, "s4 member hall quest ready")
           })(),
         ])
 
@@ -960,50 +919,38 @@ try {
         need(godBlock.includes("alpha-page-801") && godBlock.includes("beta-page-802") && godBlock.includes("From page A.") && godBlock.includes("From page B."),
           `God block missing cross-page details:\n${godBlock}`)
 
-        // 4b. Room quest page (#r/room-hall/quest/q-room-1): ONLY title, plan summary, and built offer Cite!
-        await ownerPage.eval(`location.hash = "#r/room-hall/quest/q-room-1"`)
-        await ownerPage.waitFor(`document.querySelector('[data-quest="q-room-1"]')`, "s4 room quest loaded")
+        // 4b. Member cites from shared-God quest page (#w/hall/quest/q-hall-1) -> lands in #w/hall/chat and Owner sees it live!
+        await ownerPage.eval(`location.hash = "#w/hall/chat"`)
+        await ownerPage.waitFor(`document.querySelector('.gchat-item[data-msg="m-hall-1"]')`, "s4 owner opened hall chat")
 
-        // Verify private parts (goal, risks, task) NEVER show .cite-float!
-        await selectSubstring(ownerPage, '[data-target="asked"] .gq-goal', "PRIVATE_ROOM_GOAL_MUST_NOT_CITE")
-        await Bun.sleep(60)
-        eq(await ownerPage.eval<boolean>(`Boolean(document.querySelector(".cite-float"))`), false, "s4 room quest goal must NOT show Cite")
+        eq(await guestPage.eval<boolean>(`document.body.innerText.includes("alpha-page-801")`), false, "s4 member must never see Lantern quest text")
 
-        await selectSubstring(ownerPage, '[data-target="plan"] .gq-list', "PRIVATE_ROOM_RISK_MUST_NOT_CITE")
-        await Bun.sleep(60)
-        eq(await ownerPage.eval<boolean>(`Boolean(document.querySelector(".cite-float"))`), false, "s4 room quest risk must NOT show Cite")
+        await selectSubstring(guestPage, ".gq-title", "Shared hall banner title")
+        await guestPage.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s4 float on hall quest title")
+        await guestPage.key("q")
+        await guestPage.waitFor(`document.querySelector(".cite-away-go")?.textContent?.includes("Write to the God") && document.querySelector(".cite-away-count")?.textContent?.trim() === "1"`, "s4 hall away bar says Write to the God + 1")
 
-        await clickVisible(ownerPage, '.gq-node[data-task-id="t-room-1"]', "open room task detail")
-        await ownerPage.waitFor(`Boolean(document.querySelector('[data-task-detail="t-room-1"]'))`, "s4 room task detail open")
-        await selectSubstring(ownerPage, '[data-task-detail="t-room-1"]', "PRIVATE_ROOM_TASK_BRIEF")
-        await Bun.sleep(60)
-        eq(await ownerPage.eval<boolean>(`Boolean(document.querySelector(".cite-float"))`), false, "s4 room quest task must NOT show Cite")
+        await selectSubstring(guestPage, '[data-target="plan"] .gq-plan-summary', "Public hall plan summary allowed in shared God.")
+        await guestPage.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s4 float on hall plan summary")
+        await guestPage.key("q")
+        await guestPage.waitFor(`document.querySelector(".cite-away-count")?.textContent?.trim() === "2"`, "s4 hall away bar count 2")
 
-        // Allowed parts (title, plan summary, and built) DO show Cite and the bar says "Write to the room"!
-        await selectSubstring(ownerPage, ".gq-title", "Shared hall banner title")
-        await ownerPage.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s4 float on room quest title")
-        await ownerPage.key("q")
-        await ownerPage.waitFor(`document.querySelector(".cite-away-go")?.textContent?.includes("Write to the room") && document.querySelector(".cite-away-count")?.textContent?.trim() === "1"`, "s4 room away bar says Write to the room + 1")
+        await clickVisible(guestPage, '.gq-node[data-task-id="t-hall-1"]', "open hall task detail")
+        await guestPage.waitFor(`Boolean(document.querySelector('[data-task-detail="t-hall-1"]'))`, "s4 hall task detail open")
+        await selectSubstring(guestPage, '[data-task-detail="t-hall-1"]', "Wire the shared hall banner cleanly.")
+        await guestPage.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s4 float on hall task brief")
+        await guestPage.key("q")
+        await guestPage.waitFor(`document.querySelector(".cite-away-count")?.textContent?.trim() === "3"`, "s4 hall away bar count 3")
 
-        await selectSubstring(ownerPage, '[data-target="plan"] .gq-plan-summary', "Public hall plan summary allowed in room")
-        await ownerPage.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s4 float on room plan summary")
-        await ownerPage.key("q")
-        await ownerPage.waitFor(`document.querySelector(".cite-away-count")?.textContent?.trim() === "2"`, "s4 room away bar count 2")
-
-        await selectSubstring(ownerPage, ".gq-gets", "Public hall built line allowed in room")
-        await ownerPage.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s4 float on room built")
-        await ownerPage.key("q")
-        await ownerPage.waitFor(`document.querySelector(".cite-away-count")?.textContent?.trim() === "3"`, "s4 room away bar count 3")
-
-        await clickVisible(ownerPage, ".cite-away-go", "s4 Write to the room")
-        await ownerPage.waitFor(`location.hash === "#r/room-hall" && document.querySelectorAll(".cite-chip").length === 3 && document.activeElement === document.querySelector(".say textarea")`, "s4 Write to the room reached room chat with focus")
-        await ownerPage.type("Sharing allowed room quest cites.")
-        await ownerPage.key("Enter")
-        await guestPage.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Sharing allowed room quest cites.") && m.querySelectorAll(".cite-card").length === 3)`, "s4 guest saw room quest cites live")
+        await clickVisible(guestPage, ".cite-away-go", "s4 Write to the God")
+        await guestPage.waitFor(`location.hash === "#w/hall/chat" && document.querySelectorAll(".cite-chip").length === 3 && document.activeElement === document.querySelector(".say textarea")`, "s4 Write to the God reached hall chat with focus")
+        await guestPage.type("Sharing hall quest cites.")
+        await guestPage.key("Enter")
+        await ownerPage.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Sharing hall quest cites.") && m.querySelectorAll(".cite-card").length === 3)`, "s4 owner saw member hall quest cites live")
 
         await assertNoPageErrors(ownerPage, "scene 4 owner")
         await assertNoPageErrors(guestPage, "scene 4 guest")
-        proofSummaryLines.push("scene 4 (two pages in one message + room quest page isolation): PASS")
+        proofSummaryLines.push("scene 4 (two pages in one message + shared-God quest page cites): PASS")
       } finally {
         await Promise.all([ownerPage.close(), guestPage.close(), ichor.close()])
       }

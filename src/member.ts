@@ -6,7 +6,7 @@ import { moves } from "./rights.ts"
 import { hide } from "./secret.ts"
 import { running } from "./servers.ts"
 import { all, get } from "./store.ts"
-import type { Docs, Kind, LogoFile, Media, Project, Quest, Run, Server, Task } from "./types.ts"
+import type { Cite, Docs, Kind, LogoFile, Media, Message, Project, Quest, Run, Server, Task } from "./types.ts"
 
 type Me = { id: string }
 export const OTHER_AWAY = "This server does not answer."
@@ -71,8 +71,9 @@ function projectOf(p: Project): Project {
   const { logo } = p
   return {
     ...deep(pick(p, "id", "name", "branch", "rule", "servers", "push", "live", "models", "allowed", "fallback", "archived")),
+    ...pick(p, "members", "reading", "was"),
     ...(p.memory && { memory: p.memory.map(m => deep(pick(m, "id", "text", "from", "at"))) }),
-    ...(p.god && { god: agent(p.god) }),
+    ...(p.god && { god: agent(p.god) }), ...(p.memberGod && { memberGod: agent(p.memberGod) }),
     ...(p.fresh && { fresh: p.fresh.map(f => pick(f, "id", "at")) }),
     ...(logo && { logo: {
       ...pick(logo, "pick", "mark", "at"), ...(logo.show && { show: file(logo.show) }), ...(logo.icon && { icon: file(logo.icon) }),
@@ -101,7 +102,7 @@ const taskOf = (t: Task): Task => ({
 function otherWork(server: string, gods: ReadonlySet<string>): number {
   const own = new Set<Run>()
   const add = (r?: Run) => { if (r) own.add(r) }
-  for (const p of all("project")) if (gods.has(p.id)) { add(p.god); for (const r of Object.values(p.halls ?? {})) add(r) }
+  for (const p of all("project")) if (gods.has(p.id)) { add(p.god); add(p.memberGod) }
   for (const q of all("quest")) if (gods.has(q.project)) { add(q.leader); add(q.judge) }
   for (const t of all("task")) if (gods.has(get("quest", t.quest)?.project ?? "")) { add(t.run); add(t.check) }
   for (const r of all("routine")) if (gods.has(r.project)) add(r.run)
@@ -123,17 +124,27 @@ const namesOf = (p: Project) => [
 ].filter((n, i) => n.length > (i ? 3 : 1))
 
 export type Seen = { me: Me; gods: ReadonlySet<string>; people: ReadonlySet<string>; /** Finds the names of the Gods that are not theirs in a text. */ unnamed?: RegExp }
+/** Finds the names of all Gods but these. */
+function notNamed(own: readonly Project[]): RegExp | undefined {
+  const gods = new Set(own.map(p => p.id)), mine = new Set(own.flatMap(namesOf))
+  const full = [...new Set(all("project").filter(p => !gods.has(p.id)).flatMap(namesOf).filter(n => ![...mine].some(m => m.includes(n))))]
+  const word = (n: string) => { const w = n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[\s_-]+/g, "[\\s_-]*"); return n.length < 6 ? `(?<![\\p{L}\\p{N}])${w}(?![\\p{L}\\p{N}])` : w }
+  return full.length ? new RegExp(full.sort((a, b) => b.length - a.length).map(word).join("|"), "giu") : undefined
+}
 /** Whose Gods these are, who else is in them, and what the others are called. */
 export function seen(me: Me): Seen {
   const own = godsOf({ id: me.id, owner: false }).filter(p => !p.archived), gods = new Set(own.map(p => p.id))
-  const mine = new Set(own.flatMap(namesOf))
   const owners = gods.size ? all("user").filter(u => u.role === "owner").map(u => u.id) : []
-  const full = [...new Set(all("project").filter(p => !gods.has(p.id)).flatMap(namesOf).filter(n => ![...mine].some(m => m.includes(n))))]
-  const word = (n: string) => { const w = n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[\s_-]+/g, "[\\s_-]*"); return n.length < 6 ? `(?<![\\p{L}\\p{N}])${w}(?![\\p{L}\\p{N}])` : w }
+  const unnamed = notNamed(own)
   return {
-    ...(full.length && { unnamed: new RegExp(full.sort((a, b) => b.length - a.length).map(word).join("|"), "giu") }),
+    ...(unnamed && { unnamed }),
     me, gods, people: new Set([...own.flatMap(p => p.members ?? []), ...owners]),
   }
+}
+/** What the God may be told, or show, in a turn with a member's words: nothing by which it could tell of another God, of machines or of keys. */
+export function onlyOf<T>(p: Project, v: T): T {
+  const unnamed = notNamed([p])
+  return unname({ me: { id: "" }, gods: new Set([p.id]), people: new Set(), ...(unnamed && { unnamed }) }, deep(v))
 }
 /** What others and the God said, as a member may read it. One's own words stay as they are. */
 export const heard = <T extends { by?: string }>(s: Seen, m: T): T => !s.gods.size || m.by === s.me.id ? m : unname(s, deep(m))
@@ -147,7 +158,19 @@ const names = (s: Seen, text: string) => !!s.unnamed && text.search(s.unnamed) >
 /** Somebody who wrote: a person, or one of their Gods. Another God stays unnamed. */
 const writer = (s: Seen, by: string | undefined) => by && get("project", by) && !s.gods.has(by) ? undefined : by
 
-/** A document as a member may see it, or undefined for nothing. Messages and rooms are decided in `rooms.ts`. */
+const citeOf = (c: Cite): Cite => ({
+  ...deep(pick(c, "message", "quest", "project", "from", "by", "part", "task", "agent", "turn", "where", "text", "of", "note")),
+  ...(c.change && { change: deep(pick(c.change, "view", "path", "line", "to", "side", "commit")) }),
+}) as Cite
+
+/** The words of a message, for whoever may read it. What the owner is asked about settings stays a line without its buttons. */
+const messageOf = (m: Message): Message => ({
+  ...deep(pick(m, "id", "project", "from", "by", "text", "media", "at", "note", "became", "missed", "state", "quest", "asks", "to", "answers", "about", "habit", "wishes")),
+  ...(m.re && { re: deep(pick(m.re, "message", "quest", "project", "from", "by", "text", "files")) }),
+  ...(m.cites && { cites: m.cites.map(citeOf) }),
+}) as Message
+
+/** A document as a member may see it, or undefined for nothing. */
 export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undefined {
   if (!s.gods.size) return
   switch (kind) {
@@ -190,14 +213,21 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
     }
     case "media": {
       const m = doc as Media
-      return !m.room && !!m.project && s.gods.has(m.project) ? once(s, m, () => pick(m, "id", "name", "type", "size", "by", "at", "project", "kind", "odd", "macros") as Media) : undefined
+      return !!m.project && s.gods.has(m.project) ? once(s, m, () => pick(m, "id", "name", "type", "size", "by", "at", "project", "kind", "odd", "macros") as Media) : undefined
     }
     case "user": {
       const u = doc as Docs["user"]
       return s.people.has(u.id) && u.id !== s.me.id ? { ...pick(u, "id", "name", "role", "at", "seen"), email: "" } as Docs["user"] : undefined
     }
+    case "message": {
+      const m = doc as Message
+      // What two Gods say to each other is only for who belongs to both. What Ichor tells the God about a stuck quest never leaves the server.
+      if (!s.gods.has(m.project) || m.wake || [m.other, m.by].some(x => x && get("project", x) && !s.gods.has(x))) return
+      // One's own words stay as one wrote them.
+      return m.by === s.me.id ? messageOf(m) : once(s, m, () => messageOf(m))
+    }
     // Money, the God's folder and the models at their limit are the owner's.
-    case "settings": case "message": case "room": return
+    case "settings": case "room": return
     default: return undecided(kind)
   }
 }

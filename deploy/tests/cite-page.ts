@@ -24,7 +24,7 @@
  */
 import { join } from "node:path"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
-import type { Message, Project, Quest, Room, User } from "../../src/types.ts"
+import type { Message, Project, Quest, User } from "../../src/types.ts"
 import { citeAllowedInChat, citeAttr, placeFloatButton, readCiteSource } from "../../src/web/cite.tsx"
 import { parseDraftCite, toWireCite } from "../../src/web/outbox.ts"
 import { contrastScript, eq, need, parseShotsDir, selectSubstring } from "../cite-helpers.ts"
@@ -42,16 +42,13 @@ const shotsDir = parseShotsDir()
   eq(parsed?.message, "m1", "readCiteSource message")
   eq(parsed?.project, "alpha", "readCiteSource project")
 
-  // Room scope checks
-  need(citeAllowedInChat("r:hall", { message: "m1", project: "alpha", room: "hall" }), "room allows own room message")
-  need(citeAllowedInChat("r:hall", { quest: "q1", project: "alpha", room: "hall", part: "plan" }), "room allows quest plan")
-  need(citeAllowedInChat("r:hall", { quest: "q1", project: "alpha", room: "hall", part: "built" }), "room allows quest built")
-  need(!citeAllowedInChat("r:hall", { message: "m1", project: "alpha" }), "room rejects owner chat message")
-  need(!citeAllowedInChat("r:hall", { message: "m1", project: "alpha", room: "other" }), "room rejects other room message")
-  need(!citeAllowedInChat("r:hall", { quest: "q1", project: "alpha", room: "hall", task: "t1" }), "room rejects task")
-  need(!citeAllowedInChat("r:hall", { quest: "q1", project: "alpha", room: "hall", part: "asked" }), "room rejects private quest part")
+  // Workspace scope checks
   need(citeAllowedInChat("alpha", { message: "m1", project: "alpha" }), "workspace allows own message")
+  need(citeAllowedInChat("alpha", { quest: "q1", project: "alpha", part: "plan" }), "workspace allows own quest plan")
+  need(citeAllowedInChat("alpha", { quest: "q1", project: "alpha", task: "t1" }), "workspace allows own task")
   need(!citeAllowedInChat("alpha", { message: "m1", project: "beta" }), "workspace rejects other workspace message")
+  need(!citeAllowedInChat("alpha", { quest: "q1", project: "beta" }), "workspace rejects other workspace quest")
+  need(!citeAllowedInChat("", { message: "m1", project: "alpha" }), "empty chat rejects cite")
 
   // Outbox DraftCite parsing keeps only known fields and toWireCite strips display-only fields
   const dc = parseDraftCite({
@@ -204,7 +201,7 @@ function makeMainDocs(): SeedDoc[] {
     { kind: "project", doc: { ...sampleProject, id: "quietgod", name: "Quiet God", url: "https://example.invalid/quiet.git", archived: undefined } },
     { kind: "project", doc: { ...sampleProject, id: "deep", name: "Deep Archive", url: "https://example.invalid/deep.git", archived: undefined } },
     { kind: "project", doc: { ...sampleProject, id: "forge", name: "Forge", url: "https://example.invalid/forge.git", archived: undefined } },
-    { kind: "room", doc: { id: "room-hall", name: "Design Hall", owner: "owner", members: ["owner", "guest-1"], gods: ["lantern"], at: ago(500) } },
+    { kind: "project", doc: { ...sampleProject, id: "hall", name: "Design Hall", url: "https://example.invalid/hall.git", archived: undefined, members: ["guest-1"] } },
     {
       kind: "quest",
       doc: {
@@ -250,17 +247,16 @@ function makeMainDocs(): SeedDoc[] {
     {
       kind: "quest",
       doc: {
-        id: "q-room-ask",
+        id: "q-hall-ask",
         n: 9,
-        project: "lantern",
-        room: "room-hall",
+        project: "hall",
         title: "Shared hall header",
-        goal: "PRIVATE_GOAL_NOT_IN_ROOM",
+        goal: "Center the shared hall header.",
         state: "asking",
         round: 1,
         at: ago(20),
-        plan: { summary: "Center the room header cleanly.", tests: [], risks: [], assumed: [] },
-        built: "Built the centered room header.",
+        plan: { summary: "Center the hall header cleanly.", tests: [], risks: [], assumed: [] },
+        built: "Built the centered hall header.",
       },
     },
     { kind: "message", doc: { id: "m-lantern-owner", project: "lantern", from: "you", by: "owner", text: "Owner private lantern phrase velvet-shadow-101.", at: ago(25) } },
@@ -268,8 +264,8 @@ function makeMainDocs(): SeedDoc[] {
     { kind: "message", doc: { id: "m-lantern-long", project: "lantern", from: "god", text: VERY_LONG_PASSAGE, at: ago(22) } },
     { kind: "message", doc: { id: "m-cinder-1", project: "cinder", from: "god", text: "Cinder workspace stands ready.", at: ago(15) } },
     { kind: "message", doc: { id: "m-quiet-1", project: "quietgod", from: "god", text: "Ready to receive a cites-only note.", at: ago(14) } },
-    { kind: "message", doc: { id: "m-room-owner", project: "lantern", room: "room-hall", from: "you", by: "owner", text: "Review the shared header alignment before shipping.", at: ago(12) } },
-    { kind: "message", doc: { id: "m-room-god", project: "lantern", room: "room-hall", from: "god", text: "The room header uses **centered silver typography** today.", at: ago(11) } },
+    { kind: "message", doc: { id: "m-hall-owner", project: "hall", from: "you", by: "owner", text: "Review the shared header alignment before shipping.", at: ago(12) } },
+    { kind: "message", doc: { id: "m-hall-god", project: "hall", from: "god", text: "The hall header uses **centered silver typography** today.", at: ago(11) } },
     { kind: "message", doc: { id: "m-forge-1", project: "forge", from: "god", text: "First forge message about offline queuing.", at: ago(20) } },
     { kind: "message", doc: { id: "m-forge-2", project: "forge", from: "god", text: "Second forge message about reconnect delivery.", at: ago(18) } },
     ...deepMsgs,
@@ -753,7 +749,7 @@ try {
     })(),
 
     // =========================================================================
-    // SCENE 4: Guest in a room + Owner-chat selection cannot be cited into room
+    // SCENE 4: Member in a shared God + Cross-God selection isolation
     // =========================================================================
     (async () => {
       const [ownerPage, guestPage] = await Promise.all([
@@ -768,54 +764,54 @@ try {
           })(),
           (async () => {
             await guestPage.setCookie({ name: "ichor", value: GUEST_TOKEN, url: ichorMain.url })
-            await guestPage.goto(`${ichorMain.url}/#r/room-hall`)
-            await guestPage.waitFor(`document.querySelector('.gchat-item[data-msg="m-room-god"]')`, "s4 guest room loaded")
+            await guestPage.goto(`${ichorMain.url}/#w/hall/chat`)
+            await guestPage.waitFor(`document.querySelector('.gchat-item[data-msg="m-hall-god"]')`, "s4 member shared chat loaded")
           })(),
         ])
 
-        // 4a. Owner selects in owner's own chat (#w/lantern/chat), then switches to room (#r/room-hall) -> nothing from owner's chat can be cited into the room!
+        // 4a. Owner selects in Lantern (#w/lantern/chat), then switches to shared Hall (#w/hall/chat) -> nothing from Lantern can be cited into Hall!
         await ownerPage.eval(`location.hash = "#w/lantern/chat"`)
         await ownerPage.waitFor(`document.querySelector('.gchat-item[data-msg="m-lantern-owner"]')`, "s4 owner lantern loaded")
         await selectSubstring(ownerPage, '.gchat-item[data-msg="m-lantern-owner"] [data-cite]', "velvet-shadow-101")
-        await ownerPage.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s4 owner selection active in own chat")
+        await ownerPage.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s4 owner selection active in Lantern")
 
-        await ownerPage.eval(`location.hash = "#r/room-hall"`)
-        await ownerPage.waitFor(`document.querySelector(".gchat-head-title")?.textContent === "Design Hall"`, "s4 owner entered room")
-        eq(await ownerPage.eval<boolean>(`Boolean(document.querySelector(".cite-float"))`), false, "Cite float must disappear when moving from owner chat into room")
+        await ownerPage.eval(`location.hash = "#w/hall/chat"`)
+        await ownerPage.waitFor(`document.querySelector(".gchat-head-title")?.textContent === "Design Hall"`, "s4 owner entered Design Hall")
+        eq(await ownerPage.eval<boolean>(`Boolean(document.querySelector(".cite-float"))`), false, "Cite float must disappear when switching Gods")
         await ownerPage.key("q")
         await Bun.sleep(60)
-        eq(await ownerPage.eval<number>(`document.querySelectorAll(".cite-chip").length`), 0, "Q in room must NOT cite owner chat selection")
+        eq(await ownerPage.eval<number>(`document.querySelectorAll(".cite-chip").length`), 0, "Q in Hall must NOT cite Lantern selection")
         const leakedSources = await ownerPage.eval<boolean>(`[...document.querySelectorAll("[data-cite]")].some(el => {
           const s = JSON.parse(el.getAttribute("data-cite") || "{}");
-          return s.room !== "room-hall";
+          return s.project !== "hall";
         })`)
-        eq(leakedSources, false, "every [data-cite] in a room must belong to that room")
+        eq(leakedSources, false, "every [data-cite] in Design Hall must belong to Design Hall")
 
-        // 4b. Guest cites room message + room quest title in Design Hall and sends -> both Guest and Owner see it!
-        await selectSubstring(guestPage, '.gchat-item[data-msg="m-room-god"] [data-cite]', "centered silver typography")
-        await guestPage.waitFor(`Boolean(document.querySelector(".cite-float"))`, "guest float on room god msg")
+        // 4b. Member cites message + quest title in Design Hall and sends -> both Member and Owner see it live!
+        await selectSubstring(guestPage, '.gchat-item[data-msg="m-hall-god"] [data-cite]', "centered silver typography")
+        await guestPage.waitFor(`Boolean(document.querySelector(".cite-float"))`, "member float on hall god msg")
         await guestPage.eval(`document.querySelector(".cite-float").click()`)
-        await guestPage.waitFor(`document.querySelectorAll(".cite-chip").length === 1`, "guest chip 1")
+        await guestPage.waitFor(`document.querySelectorAll(".cite-chip").length === 1`, "member chip 1")
         await guestPage.type("Love the typography.")
         await guestPage.key("Enter")
 
-        await selectSubstring(guestPage, '.gchat-qrow[data-quest="q-room-ask"] .gchat-qtitle-text', "Shared hall header")
-        await guestPage.waitFor(`Boolean(document.querySelector(".cite-float"))`, "guest float on room quest title")
+        await selectSubstring(guestPage, '[data-quest="q-hall-ask"] .gchat-qtitle-text', "Shared hall header")
+        await guestPage.waitFor(`Boolean(document.querySelector(".cite-float"))`, "member float on hall quest title")
         await guestPage.eval(`document.querySelector(".cite-float").click()`)
-        await guestPage.waitFor(`document.querySelectorAll(".cite-chip").length === 2`, "guest chip 2")
+        await guestPage.waitFor(`document.querySelectorAll(".cite-chip").length === 2`, "member chip 2")
         await guestPage.key("Enter")
 
         await guestPage.type("Looks ready from my side.")
         await guestPage.key("Enter")
-        await guestPage.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Looks ready from my side."))`, "guest sent room cite message")
-        await ownerPage.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Looks ready from my side.") && m.querySelectorAll(".cite-card").length === 2)`, "owner saw guest room cites live")
+        await guestPage.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Looks ready from my side."))`, "member sent shared-God cite message")
+        await ownerPage.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Looks ready from my side.") && m.querySelectorAll(".cite-card").length === 2)`, "owner saw member cites live")
 
-        // Guest taps their own cite card -> lights up exact passage in room!
+        // Member taps their own cite card -> lights up exact passage in shared chat!
         await guestPage.eval(`(() => {
           const msg = [...document.querySelectorAll(".gchat-msg")].find(m => m.textContent.includes("Looks ready from my side."));
           msg.querySelector(".cite-card-main").click();
         })()`)
-        await guestPage.waitFor(`Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "guest cite jump lit up passage")
+        await guestPage.waitFor(`Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "member cite jump lit up passage")
       } finally {
         await Promise.all([ownerPage.close(), guestPage.close()])
       }

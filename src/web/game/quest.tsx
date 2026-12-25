@@ -24,7 +24,7 @@ import { LimitModels, QuestModels } from "../model-places.tsx"
 import { can } from "../../rights.ts"
 import { badge, eventReason, lookOnly, partialNote, say, steps, taskSay, usual, usualWords, type QuestStep, type Status, type Usual } from "../../status.ts"
 import { snippet } from "../../reply.ts"
-import type { Happened, Leader, LeftOver as LeftOverItem, Media, Project, Quest, Role, Room, Run, Server, Task, User } from "../../types.ts"
+import type { Happened, Leader, LeftOver as LeftOverItem, Media, Project, Quest, Role, Run, Server, Task, User } from "../../types.ts"
 import {
   CiteGoneBanner,
   highlightPassageInElement,
@@ -569,7 +569,7 @@ function RunElapsed({ run, now }: { run: Run; now?: number }) {
 }
 
 /** Cleanup left-overs rendered cleanly without external T3 Code links. */
-function CleanLeftOver({ q, guest, room, citeDisabled }: { q: Quest; guest?: boolean; room?: Room; citeDisabled?: boolean }) {
+function CleanLeftOver({ q, guest, citeDisabled }: { q: Quest; guest?: boolean; citeDisabled?: boolean }) {
   if (guest || !hasLeftOver(q)) return null
   const items: LeftOverItem[] = q.cleanup!.left
   const summary = items.map(item =>
@@ -585,7 +585,7 @@ function CleanLeftOver({ q, guest, room, citeDisabled }: { q: Quest; guest?: boo
       <h3>Left over</h3>
       <p
         className="gq-dim"
-        {...questCiteAttr(q, { room, part: "leftover", where: `${qBase}, leftover work`, disabled: citeDisabled })}
+        {...questCiteAttr(q, { part: "leftover", where: `${qBase}, leftover work`, disabled: citeDisabled })}
       >
         {summary.join("; ")}.
       </p>
@@ -774,7 +774,6 @@ type MapLine = { key: string; d: string; flow: "done" | "running" | "stuck" | un
 const PartsMap = memo(function PartsMap({
   q,
   tasks,
-  room,
   citeDisabled,
   guest,
   now,
@@ -786,7 +785,6 @@ const PartsMap = memo(function PartsMap({
 }: {
   q: Quest
   tasks: Task[]
-  room?: Room
   citeDisabled?: boolean
   guest?: boolean
   now?: number
@@ -1075,7 +1073,7 @@ const PartsMap = memo(function PartsMap({
             data-task-detail={selectedTask.id}
             role="region"
             aria-label={`Part ${selectedTask.n} details`}
-            {...questCiteAttr(q, { room, task: selectedTask, disabled: citeDisabled })}
+            {...questCiteAttr(q, { task: selectedTask, disabled: citeDisabled })}
           >
             <header className="gq-part-detail-head">
               <div className="gq-part-detail-titles">
@@ -1484,7 +1482,6 @@ export type QuestPageViewProps = {
   servers?: Server[]
   hero?: Leader
   project?: Project
-  room?: Room
   leaders: Leader[]
   users: User[]
   media: Media[]
@@ -1516,7 +1513,6 @@ export function QuestPageView({
   servers,
   hero,
   project,
-  room,
   leaders,
   users,
   media,
@@ -1541,9 +1537,9 @@ export function QuestPageView({
   const clockNow = useClock(overrideNow ?? (q && over(q) ? (q.ended ?? q.at) : undefined))
   const headingRef = useRef<HTMLHeadingElement>(null)
   const mainRef = useRef<HTMLElement>(null)
-  const scopeName = room ? room.name : project?.name ?? ""
+  const scopeName = project?.name ?? ""
   const goBack = onBack ?? (() => go(backTo))
-  const citeDisabled = Boolean(locked || room?.archived)
+  const citeDisabled = Boolean(locked)
 
   const initialTaskTarget = parseTaskTarget(target)
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(() => initialTaskTarget ?? null)
@@ -1613,7 +1609,6 @@ export function QuestPageView({
     return registerCiteHandler(req => {
       const c = req.cite
       if (c.quest !== effectiveQuestId) return false
-      if (room ? c.room !== room.id : !!c.room) return false
 
       citeClaimedRef.current = true
       const curQ = qRef.current
@@ -1663,7 +1658,7 @@ export function QuestPageView({
       setActiveCiteJump({ seq: req.seq, req })
       return true
     })
-  }, [effectiveQuestId, room?.id])
+  }, [effectiveQuestId])
 
   // Deep-link target opening
   useEffect(() => {
@@ -2056,7 +2051,6 @@ export function QuestPageView({
     <ProofList
       q={q}
       tasks={tasks}
-      room={room}
       citeDisabled={citeDisabled}
       citeRevealSeq={proofRevealSeq}
       now={clockNow}
@@ -2094,7 +2088,7 @@ export function QuestPageView({
             (!q.plan.assumed?.length && !q.plan.risks?.length && !q.plan.tests?.length)) && (
           <div
             className="gq-plan-summary"
-            {...questCiteAttr(q, { room, part: "plan", where: `${qBase}, plan`, roomAllowed: true, disabled: citeDisabled })}
+            {...questCiteAttr(q, { part: "plan", where: `${qBase}, plan`, disabled: citeDisabled })}
           >
             <Markdown text={q.plan.summary} />
           </div>
@@ -2104,7 +2098,7 @@ export function QuestPageView({
             <h3>Taken for granted</h3>
             <ul
               className="gq-list"
-              {...questCiteAttr(q, { room, part: "plan", where: `${qBase}, plan`, disabled: citeDisabled })}
+              {...questCiteAttr(q, { part: "plan", where: `${qBase}, plan`, disabled: citeDisabled })}
             >
               {q.plan.assumed.map((x, i) => <li key={i}><Markdown text={x} /></li>)}
             </ul>
@@ -2115,7 +2109,7 @@ export function QuestPageView({
             <h3>Risks</h3>
             <ul
               className="gq-list"
-              {...questCiteAttr(q, { room, part: "plan", where: `${qBase}, plan`, disabled: citeDisabled })}
+              {...questCiteAttr(q, { part: "plan", where: `${qBase}, plan`, disabled: citeDisabled })}
             >
               {q.plan.risks.map((x, i) => <li key={i}><Markdown text={x} /></li>)}
             </ul>
@@ -2126,7 +2120,7 @@ export function QuestPageView({
             <h3>Tests</h3>
             <ul
               className="gq-list"
-              {...questCiteAttr(q, { room, part: "plan", where: `${qBase}, plan`, disabled: citeDisabled })}
+              {...questCiteAttr(q, { part: "plan", where: `${qBase}, plan`, disabled: citeDisabled })}
             >
               {q.plan.tests.map((x, i) => <li key={i}><Markdown text={x} /></li>)}
             </ul>
@@ -2136,7 +2130,7 @@ export function QuestPageView({
     </details>
   )
 
-  const askedCite = questCiteAttr(q, { room, part: "asked", where: `${qBase}, what was asked`, disabled: citeDisabled })
+  const askedCite = questCiteAttr(q, { part: "asked", where: `${qBase}, what was asked`, disabled: citeDisabled })
   const askedSection = hasAsked && (
     <Plate as="section" tone="calm" cut="md" className="gq-asked" aria-label="What was asked" data-target="asked">
       <div className="gq-sec-head">
@@ -2206,7 +2200,7 @@ export function QuestPageView({
               <h3>Raw reason</h3>
               <div
                 className="gq-raw-why"
-                {...questCiteAttr(q, { room, part: "why", where: `${qBase}, status`, disabled: citeDisabled })}
+                {...questCiteAttr(q, { part: "why", where: `${qBase}, status`, disabled: citeDisabled })}
               >
                 <Markdown text={q.why} />
               </div>
@@ -2257,7 +2251,7 @@ export function QuestPageView({
             </div>
           )}
 
-          <CleanLeftOver q={q} guest={guest} room={room} citeDisabled={citeDisabled} />
+          <CleanLeftOver q={q} guest={guest} citeDisabled={citeDisabled} />
 
           {hasLearned && q.learned && (
             <div className="gq-dev-block" data-target="learned" data-flash={flashed === "learned" || undefined}>
@@ -2267,7 +2261,7 @@ export function QuestPageView({
                   <h4>Memory</h4>
                   <ul
                     className="gq-list"
-                    {...questCiteAttr(q, { room, part: "learned", where: `${qBase}, learned`, disabled: citeDisabled })}
+                    {...questCiteAttr(q, { part: "learned", where: `${qBase}, learned`, disabled: citeDisabled })}
                   >
                     {q.learned.memory.map((m, i) => <li key={i}><Markdown text={m} /></li>)}
                   </ul>
@@ -2278,7 +2272,7 @@ export function QuestPageView({
                   <h4>Skills</h4>
                   <ul
                     className="gq-skills"
-                    {...questCiteAttr(q, { room, part: "learned", where: `${qBase}, learned`, disabled: citeDisabled })}
+                    {...questCiteAttr(q, { part: "learned", where: `${qBase}, learned`, disabled: citeDisabled })}
                   >
                     {q.learned.skills.map((s, i) => (
                       <li key={i}>
@@ -2309,7 +2303,7 @@ export function QuestPageView({
               {timeline.items.length > 0 && (
                 <ol
                   className="gq-timeline"
-                  {...questCiteAttr(q, { room, part: "timeline", where: `${qBase}, timeline`, disabled: citeDisabled })}
+                  {...questCiteAttr(q, { part: "timeline", where: `${qBase}, timeline`, disabled: citeDisabled })}
                 >
                   {timeline.items.map((item, i) => {
                     const prev = timeline.items[i - 1]
@@ -2343,7 +2337,7 @@ export function QuestPageView({
                   <h4>Earlier Angel rounds</h4>
                   <ul
                     className="gq-list"
-                    {...questCiteAttr(q, { room, part: "timeline", where: `${qBase}, timeline`, disabled: citeDisabled })}
+                    {...questCiteAttr(q, { part: "timeline", where: `${qBase}, timeline`, disabled: citeDisabled })}
                   >
                     {timeline.undatedFound.map((f, i) => <li key={i}><Markdown text={f} /></li>)}
                   </ul>
@@ -2403,7 +2397,7 @@ export function QuestPageView({
                   ref={headingRef}
                   tabIndex={-1}
                   className="gq-title"
-                  {...questCiteAttr(q, { room, roomAllowed: true, disabled: citeDisabled })}
+                  {...questCiteAttr(q, { disabled: citeDisabled })}
                 >
                   {q.title}
                 </h1>
@@ -2411,10 +2405,10 @@ export function QuestPageView({
                   report={q.report}
                   canAct={canAct}
                   tell={tell}
-                  cite={questCiteAttr(q, { room, part: "report", where: `${qBase}, report`, disabled: citeDisabled })}
+                  cite={questCiteAttr(q, { part: "report", where: `${qBase}, report`, disabled: citeDisabled })}
                   linkOf={n => {
                     const made = allQuests?.find(x => x.project === q.project && x.n === n)
-                    return made && `#${questPath(made, room)}`
+                    return made && `#${questPath(made)}`
                   }}
                 />
               </Plate>
@@ -2422,9 +2416,9 @@ export function QuestPageView({
               q={q}
               tasks={tasks}
               project={project}
-              room={room}
+             
               laterQuest={laterQuest}
-              laterHref={laterQuest ? `#${questPath(laterQuest, room)}` : undefined}
+              laterHref={laterQuest ? `#${questPath(laterQuest)}` : undefined}
               summary={q.built?.trim() || glance.gets}
               guest={guest}
               canAct={canAct}
@@ -2474,7 +2468,6 @@ export function QuestPageView({
                     <PartsMap
                       q={q}
                       tasks={tasks}
-                      room={room}
                       citeDisabled={citeDisabled}
                       guest={guest}
                       now={clockNow}
@@ -2576,7 +2569,7 @@ export function QuestPageView({
                       ref={headingRef}
                       tabIndex={-1}
                       className="gq-title"
-                      {...questCiteAttr(q, { room, roomAllowed: true, disabled: citeDisabled })}
+                      {...questCiteAttr(q, { disabled: citeDisabled })}
                     >
                       {q.title}
                     </h1>
@@ -2585,10 +2578,10 @@ export function QuestPageView({
                       const getsIsPlan = !!q.plan?.summary && normProse(getsText) === normProse(q.plan.summary)
                       const getsIsBuilt = !getsIsPlan && !!q.built && normProse(getsText) === normProse(q.built)
                       const getsCite = getsIsPlan
-                        ? questCiteAttr(q, { room, part: "plan", where: `${qBase}, plan`, roomAllowed: true, disabled: citeDisabled })
+                        ? questCiteAttr(q, { part: "plan", where: `${qBase}, plan`, disabled: citeDisabled })
                         : getsIsBuilt
-                          ? questCiteAttr(q, { room, part: "built", where: `${qBase}, what was built`, roomAllowed: true, disabled: citeDisabled })
-                          : questCiteAttr(q, { room, part: "asked", where: `${qBase}, what was asked`, disabled: citeDisabled })
+                          ? questCiteAttr(q, { part: "built", where: `${qBase}, what was built`, disabled: citeDisabled })
+                          : questCiteAttr(q, { part: "asked", where: `${qBase}, what was asked`, disabled: citeDisabled })
                       return <p className="gq-gets" {...getsCite}>{getsText}</p>
                     })()}
                     {q.joined !== undefined && (() => {
@@ -2612,7 +2605,7 @@ export function QuestPageView({
                     <p
                       className="gq-why-banner"
                       data-tone={effectiveTone}
-                      {...questCiteAttr(q, { room, part: "why", where: `${qBase}, status`, disabled: citeDisabled })}
+                      {...questCiteAttr(q, { part: "why", where: `${qBase}, status`, disabled: citeDisabled })}
                     >
                       {whyText}
                     </p>
@@ -2645,7 +2638,7 @@ export function QuestPageView({
 
               {/* When asking, open Plan sits immediately under You */}
               {q.state === "asking" && planSection}
-              {q.state === "asking" && tasks.some(t => t.role !== "scout") && <PlanProofs q={q} tasks={tasks} room={room} citeDisabled={citeDisabled} />}
+              {q.state === "asking" && tasks.some(t => t.role !== "scout") && <PlanProofs q={q} tasks={tasks} citeDisabled={citeDisabled} />}
 
               {/* Desktop-only placement of Asked & folded Plan inside Column 1 so Col 1 is rich & balanced */}
               <div className="gq-desktop-only gq-col-stack">
@@ -2738,9 +2731,9 @@ export function QuestPageView({
                     q={q}
                     tasks={tasks}
                     project={project}
-                    room={room}
+                   
                     laterQuest={laterQuest}
-                    laterHref={laterQuest ? `#${questPath(laterQuest, room)}` : undefined}
+                    laterHref={laterQuest ? `#${questPath(laterQuest)}` : undefined}
                     guest={guest}
                     canAct={canAct}
                     citeDisabled={citeDisabled}
@@ -2759,7 +2752,6 @@ export function QuestPageView({
                   <PartsMap
                     q={q}
                     tasks={tasks}
-                    room={room}
                     citeDisabled={citeDisabled}
                     guest={guest}
                     now={clockNow}
@@ -2797,9 +2789,8 @@ export function QuestPageView({
 }
 
 /** Connected drop-in QuestPage matching src/web/questpage.tsx's exact props. */
-export function QuestPage({ project, room, questId, target, backTo, backLabel, backShort }: {
+export function QuestPage({ project, questId, target, backTo, backLabel, backShort }: {
   project?: Project
-  room?: Room
   questId: string
   target?: string
   backTo: string
@@ -2811,7 +2802,7 @@ export function QuestPage({ project, room, questId, target, backTo, backLabel, b
   const guest = role === "guest"
   const jumpSeq = useJumpSeq()
   const allTasks = useAllTasks()
-  const q = live.quest.find(x => x.id === questId && (room ? x.room === room.id : x.project === project?.id))
+  const q = live.quest.find(x => x.id === questId && x.project === project?.id)
   const locked = useProjectArchived(q?.project)
   const tasks = useTasks(questId)
   const hero = useLeader(q?.hero)
@@ -2848,7 +2839,7 @@ export function QuestPage({ project, room, questId, target, backTo, backLabel, b
       servers={live.server}
       hero={hero}
       project={questProject}
-      room={room}
+     
       leaders={live.leader}
       users={live.user}
       media={live.media}

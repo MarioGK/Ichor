@@ -180,18 +180,18 @@ for (const q of quests) {
     ICHOR_EMPTY: "1",
   }
 
-  // Seed all made-up data (plus a room so guest notifications are checked on the exact same quests).
+  // Seed all made-up data (shared with a guest so that their notifications are checked on the exact same quests).
   const seed = Bun.spawnSync([process.execPath, "-e", `
-    import { openStore, save } from "./src/store.ts"
+    import { openStore, save, savePeople } from "./src/store.ts"
     import { leaders, project, quests, tasks } from "./deploy/made-up.ts"
     await openStore()
     save("project", project)
     save("user", { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: Date.now() })
     save("user", { id: "u-guest", name: "Guest", email: "guest@example.com", role: "guest", at: Date.now() })
-    save("room", { id: "r-lantern", name: "Lantern Hall", owner: "owner", members: ["owner", "u-guest"], gods: [project.id], at: Date.now() })
+    savePeople(project.id, ["u-guest"], [])
     for (const l of leaders) save("leader", l)
     for (const t of tasks) save("task", t)
-    for (const q of quests) save("quest", { ...q, room: "r-lantern" })
+    for (const q of quests) save("quest", q)
   `], { cwd, env, stdout: "pipe", stderr: "pipe" })
   need(seed.exitCode === 0, `Seeding made-up store failed: ${new TextDecoder().decode(seed.stderr)}`)
 

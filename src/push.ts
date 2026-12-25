@@ -5,10 +5,11 @@ import { citePreview } from "./cite.ts"
 import { wish } from "./god.ts"
 import { openNeeds, type Need, type NeedKind } from "./needs.ts"
 import { act } from "./quests.ts"
-import * as rooms from "./rooms.ts"
+import { belongs, godsOf } from "./access.ts"
+import { names, view } from "./shared.ts"
 import { say } from "./status.ts"
 import { all, get, listen } from "./store.ts"
-import type { Change, Message, Project, Quest, QuestState, Room } from "./types.ts"
+import type { Change, Message, Project, Quest, QuestState } from "./types.ts"
 import { makeVapid, pushHost, send, validKeys, type Urgency, type VapidKeys } from "./webpush.ts"
 
 export type PushKind = "needs" | "live" | "called" | "test"
@@ -51,7 +52,7 @@ export type DeviceView = {
   closesToday: number
 }
 export type ToldRow = { key: string; told: number; reminded: number; tag: string }
-export type LiveItem = { id: string; project: string; room?: string; title: string; body: string; url: string; icon?: string }
+export type LiveItem = { id: string; project: string; title: string; body: string; url: string; icon?: string }
 export type Decision = {
   send?: {
     payload: AlertPayload
@@ -622,7 +623,6 @@ export function currentNeeds(): Need[] {
     tasks: all("task"),
     messages: all("message"),
     projects: all("project"),
-    rooms: all("room"),
     users: all("user"),
     settings: get("settings", "main"),
   })
@@ -634,7 +634,6 @@ export function buildLiveItem(q: Quest): LiveItem | undefined {
   if (q.state !== "delivered") return
   const p = get("project", q.project)
   if (!p || p.archived) return
-  if (q.room && get("room", q.room)?.archived) return
   const ws = oneLine(p.name) || "Ichor"
   const qt = oneLine(q.title) || "this work"
   const title = framedTitle(`${ws}: '`, qt, "' is live")
@@ -642,9 +641,9 @@ export function buildLiveItem(q: Quest): LiveItem | undefined {
   const peers = all("quest").filter(o => o.project === q.project)
   const s = say(q, tasks, { ask: p.push === "ask", live: !!p.live, title: n => peers.find(o => o.n === n)?.title })
   const body = clipWord(q.built?.trim() || s.now, 300)
-  const url = q.room ? `/#r/${q.room}/quest/${q.id}` : `/#w/${q.project}/quest/${q.id}`
+  const url = `/#w/${q.project}/quest/${q.id}`
   const icon = projectIcon(p)
-  return { id: q.id, project: q.project, ...(q.room && { room: q.room }), title, body, url, ...(icon && { icon }) }
+  return { id: q.id, project: q.project, title, body, url, ...(icon && { icon }) }
 }
 
 // --- Visibility: no notification while the page is open and visible on that device ---
@@ -807,13 +806,13 @@ function fallbackUrl(key: string): string {
   if (key.startsWith("ask:") || key.startsWith("note:")) {
     const mid = key.slice(key.indexOf(":") + 1)
     const m = get("message", mid)
-    if (m) return m.room ? `/#r/${m.room}/chat/${m.id}` : `/#w/${m.project}/chat/${m.id}`
+    if (m) return `/#w/${m.project}/chat/${m.id}`
     return "/"
   }
   const sep = key.indexOf(":")
   if (sep > 0) {
     const q = get("quest", key.slice(0, sep))
-    if (q) return q.room ? `/#r/${q.room}/quest/${q.id}` : `/#w/${q.project}/quest/${q.id}`
+    if (q) return `/#w/${q.project}/quest/${q.id}`
   }
   return "/"
 }
@@ -856,26 +855,24 @@ export function answer(me: Me, x: { endpoint: string; key: string; action: strin
     if (!need.project || !chosen.text) return { ok: false, url: need.url }
     const p = get("project", need.project)
     if (!p || p.archived) return { ok: false, url: need.url }
-    if (need.room && get("room", need.room)?.archived) return { ok: false, url: need.url }
     const msgId = sha(`push-answer:${need.key}`).slice(0, 24)
     if (get("message", msgId)) return { ok: false, url: need.url }
-    wish(p, { id: msgId, text: chosen.text, by: me.id, room: need.room })
+    wish(p, { id: msgId, text: chosen.text, by: me.id })
     return { ok: true }
   }
   return { ok: false, url: need.url }
 }
 
-// --- Guest @name calls ---
+// --- Calls: somebody is named with @, or the God asks a member something ---
 
 const isOwnerUser = (uid: string) => uid === "owner" || get("user", uid)?.role === "owner"
-const isMember = (me: Me, room: Room) => me.owner ? room.members.some(u => u === me.id || isOwnerUser(u)) : room.members.includes(me.id)
 const isOwnMessage = (me: Me, m: Message) => m.from === "you" && (m.by === me.id || (me.owner && (!m.by || isOwnerUser(m.by))))
 const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
-/** Room members called by @name in `text`. Longest name wins when one name starts another (Ann, Ann Lee). */
-export function calledUsers(room: Room, text: string): Set<string> {
+/** Members of a God called by @name in `text`. Longest name wins when one name starts another (Ann, Ann Lee). */
+export function calledUsers(project: Pick<Project, "members">, text: string): Set<string> {
   const byName = new Map<string, { name: string; ids: string[] }>()
-  for (const uid of room.members) {
+  for (const uid of project.members ?? []) {
     const name = get("user", uid)?.name?.trim()
     if (!name) continue
     const key = name.toLowerCase()
@@ -887,7 +884,7 @@ export function calledUsers(room: Room, text: string): Set<string> {
   const out = new Set<string>()
   let rest = text
   for (const g of groups) {
-    if (!rooms.names(rest, g.name)) continue
+    if (!names(rest, g.name)) continue
     for (const uid of g.ids) out.add(uid)
     rest = rest.replace(new RegExp(`(^|[\\s(,:;])@${literal(g.name)}(?![\\p{L}\\p{N}_-])`, "giu"), "$1 ")
   }
@@ -899,33 +896,27 @@ const clip = (s: string, max: number) => s.replace(/\s+/g, " ").trim().slice(0, 
 export function buildCalledPayload(me: Me, messageId: string): { payload: AlertPayload; urgency: Urgency } | undefined {
   if (me.owner) return
   const raw = get("message", messageId)
-  if (!raw || raw.wake || !raw.room || isOwnMessage(me, raw)) return
-  const rawRoom = get("room", raw.room)
-  if (!rawRoom || rawRoom.archived || !isMember(me, rawRoom)) return
-  const m = rooms.view(me, "message", raw)
-  if (!m) return
-  const rawProject = m.project ? get("project", m.project) : undefined
-  const p = rawProject ? rooms.view(me, "project", rawProject) : undefined
-  const r = rooms.view(me, "room", rawRoom)
+  if (!raw || raw.wake || isOwnMessage(me, raw)) return
+  const rawProject = get("project", raw.project)
+  if (!rawProject || rawProject.archived || !belongs(me, rawProject.id)) return
+  const m = view(me, "message", raw), p = view(me, "project", rawProject)
+  if (!m || !p) return
   const rawUser = m.by ? get("user", m.by) : undefined
-  const u = rawUser ? rooms.view(me, "user", rawUser) : undefined
-  const sender = m.from === "god" ? (p?.name || "Ichor") : (u?.name || "Somebody")
-  const title = r ? `${sender} called you in ${r.name}` : `${sender} called you`
+  const u = rawUser ? view(me, "user", rawUser) : undefined
+  const title = m.to === me.id ? `${p.name} asks you` : m.from === "god" ? `${p.name} called you` : `${u?.name || "Somebody"} called you in ${p.name}`
   const questTitle = (n: number) => {
-    if (!m.project) return undefined
     const rawQ = all("quest").find(q => q.project === m.project && q.n === n)
-    const visible = rawQ ? rooms.view(me, "quest", rawQ) : undefined
-    return visible?.title
+    return rawQ ? view(me, "quest", rawQ)?.title : undefined
   }
-  const rawBody = plain(m.text, { brackets: m.from === "god", questTitle, workspace: p?.name })
+  const rawBody = plain(m.text, { brackets: m.from === "god", questTitle, workspace: p.name })
   const body = clip(rawBody || citePreview(m.cites, 290), 300)
   const icon = projectIcon(p)
   return {
     payload: {
       title,
       body,
-      tag: `call-${m.room}`,
-      url: `/#r/${m.room}/chat/${m.id}`,
+      tag: `call-${m.project}`,
+      url: `/#w/${m.project}/chat/${m.id}`,
       badge: 0,
       ...(icon && { icon }),
       kind: "called",
@@ -934,7 +925,7 @@ export function buildCalledPayload(me: Me, messageId: string): { payload: AlertP
   }
 }
 
-// --- Store listener: only tracks live transitions (for opt-in owner live), guest @calls, and real-time push_seen ---
+// --- Store listener: only tracks live transitions (for opt-in owner live), calls, and real-time push_seen ---
 
 const questStates = new Map<string, QuestState>()
 const seenMessages = new Set<string>()
@@ -945,7 +936,6 @@ function onQuest(q: Quest) {
   questStates.set(q.id, q.state)
   if (prev === q.state || q.state !== "delivered") return
   if (get("project", q.project)?.archived) return
-  if (q.room && get("room", q.room)?.archived) return
   const now = nowFn()
   if (prev === undefined && now - (q.ended ?? q.at) > OLD_MESSAGE_MS) return
   const tag = `live-${q.id}`
@@ -965,22 +955,22 @@ function onMessage(m: Message) {
   seenMessages.add(m.id)
   const now = nowFn()
   if (now - m.at > OLD_MESSAGE_MS) return
-  if (!m.room) return
-  const room = get("room", m.room)
-  if (!room || room.archived) return
-  const called = calledUsers(room, m.text)
+  const project = get("project", m.project)
+  if (!project?.members?.length || project.archived) return
+  const called = calledUsers(project, m.text)
+  if (m.asks && m.to) called.add(m.to)
   if (!called.size) return
   const data = JSON.stringify({ ref: "called", id: m.id })
   for (const d of qAllDevices.all()) {
     const me = live(d.session)
-    // Only guests get @name calls. Owners never get called notifications unless it is an open need.
+    // Only members get these. What needs the owner reaches them as an open need.
     if (!me || me.id !== d.user || me.owner || isOwnMessage(me, m)) continue
-    if (!isMember(me, room) || !called.has(me.id)) continue
+    if (!called.has(me.id) || !belongs(me, project.id)) continue
     const prefs = parsePrefs(d.prefs, false)
     if (!prefs.called) continue
-    if (!rooms.view(me, "message", m)) continue
+    if (!view(me, "message", m)) continue
     const due = quietUntil(now, d.tz, prefs) ?? now
-    qPutQueue.run(d.id, `call-${m.room}`, data, "called", due, 0)
+    qPutQueue.run(d.id, `call-${m.project}`, data, "called", due, 0)
   }
 }
 
@@ -992,7 +982,7 @@ function onChange(c: Change) {
   }
   if (c.kind === "quest") onQuest(c.doc)
   else if (c.kind === "message") onMessage(c.doc)
-  if (liveLoop && (c.kind === "quest" || c.kind === "message" || c.kind === "settings" || c.kind === "project" || c.kind === "room")) {
+  if (liveLoop && (c.kind === "quest" || c.kind === "message" || c.kind === "settings" || c.kind === "project")) {
     const now = nowFn()
     for (const n of currentNeeds()) qInsertSeen.run(n.key, now)
   }
@@ -1023,7 +1013,7 @@ function dropFailedNeedSend(deviceId: string, now: number, toldKeys: readonly st
   }
 }
 
-/** Evaluates openNeeds(), reminders, quiet hours, live quests, guest calls, close pushes and 30-day cleanup once at `now`. */
+/** Evaluates openNeeds(), reminders, quiet hours, live quests, calls, close pushes and 30-day cleanup once at `now`. */
 export async function flushOnce(now = nowFn(), sender: typeof send = send) {
   const needs = currentNeeds()
   const openSet = new Set(needs.map(n => n.key))
@@ -1144,7 +1134,7 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
     }
   }
 
-  // 3. Deliver due guest `called` notifications.
+  // 3. Deliver due `called` notifications.
   for (const row of qDueCalled.all(now)) {
     const flightKey = `call:${row.device}:${row.tag}`
     if (inFlight.has(flightKey)) continue
@@ -1266,15 +1256,15 @@ async function readJson(r: Request): Promise<Record<string, unknown>> {
 export async function route(r: Request, action: string, sameOrigin: boolean, stopping: boolean): Promise<Response> {
   const me = session(r)
   if (!me) return wrong(401, "Sign in first.")
-  const allowedRoom = me.owner || rooms.roomsOf(me.id).length > 0
+  const allowed = me.owner || godsOf(me).length > 0
   if (action === "key" && (r.method === "GET" || r.method === "HEAD")) {
-    if (!allowedRoom) return wrong(403, "You are in no room of this Ichor.")
+    if (!allowed) return wrong(403, "You belong to no God of this Ichor.")
     return Response.json({ key: (await loadKeys()).publicKey })
   }
   if (r.method !== "POST") return wrong(404, "Nothing here.")
   if (!sameOrigin) return wrong(403, "Wrong origin.")
   if (stopping) return wrong(503, "Ichor is restarting.")
-  if (action !== "unsubscribe" && !allowedRoom) return wrong(403, "You are in no room of this Ichor.")
+  if (action !== "unsubscribe" && !allowed) return wrong(403, "You belong to no God of this Ichor.")
   if (tooMany(`push ${me.id}`, 120)) return wrong(429, "That was too much at once. Wait a moment.")
   const x = await readJson(r)
   const endpoint = asString(x.endpoint, 2_000)

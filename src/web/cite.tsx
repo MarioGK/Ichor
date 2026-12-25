@@ -4,7 +4,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyn
 import { cut, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, standsInMarkdown } from "../cite.ts"
 import { snippet } from "../reply.ts"
 import { hide } from "../secret.ts"
-import type { Cite, CiteChange, Quest, Room, Task } from "../types.ts"
+import type { Cite, CiteChange, Quest, Task } from "../types.ts"
 import { makeId, parseDraftCite, parseDraftCites, type DraftCite, type DraftCiteChange } from "./outbox.ts"
 import { go, Icon } from "./ui.tsx"
 
@@ -18,7 +18,6 @@ export type CiteSource = {
   message?: string
   quest?: string
   project?: string
-  room?: string
   part?: string
   task?: string
   agent?: string
@@ -28,23 +27,17 @@ export type CiteSource = {
   from?: "you" | "god" | "quest"
 }
 
-const ROOM_QUEST_PARTS = new Set(["plan", "built"])
-
-/** Builds the `data-cite` attribute object for a citable element on a quest page, enforcing room visibility rules. */
+/** Builds the `data-cite` attribute object for a citable element on a quest page. */
 export function questCiteAttr(
   q: Pick<Quest, "id" | "n" | "title" | "project">,
   opts?: {
-    room?: Pick<Room, "id">
     part?: string
     task?: Pick<Task, "id" | "n" | "title">
     where?: string
-    /** True ONLY for title, plan summary, and what was built (the only quest fields a room allows). */
-    roomAllowed?: boolean
     disabled?: boolean
   },
 ): { "data-cite"?: string } {
   if (opts?.disabled) return {}
-  if (opts?.room && !opts.roomAllowed) return {}
   const base = `Quest ${q.n}: ${snippet(q.title, 60)}`
   const where = opts?.where ?? (
     opts?.task
@@ -56,7 +49,6 @@ export function questCiteAttr(
   return citeAttr({
     quest: q.id,
     project: q.project,
-    ...(opts?.room ? { room: opts.room.id } : {}),
     ...(opts?.part ? { part: opts.part } : {}),
     ...(opts?.task ? { task: opts.task.id } : {}),
     from: "quest",
@@ -72,7 +64,6 @@ export function citeAttr(source: CiteSource | undefined): { "data-cite"?: string
     ...(source.message ? { message: source.message } : {}),
     ...(source.quest ? { quest: source.quest } : {}),
     ...(source.project ? { project: source.project } : {}),
-    ...(source.room ? { room: source.room } : {}),
     ...(source.part ? { part: source.part } : {}),
     ...(source.task ? { task: source.task } : {}),
     ...(source.agent ? { agent: source.agent } : {}),
@@ -95,7 +86,6 @@ export function readCiteSource(el: Element | null): CiteSource | undefined {
     const message = typeof r.message === "string" && r.message ? r.message : undefined
     const quest = typeof r.quest === "string" && r.quest ? r.quest : undefined
     const project = typeof r.project === "string" && r.project ? r.project : undefined
-    const room = typeof r.room === "string" && r.room ? r.room : undefined
     const part = typeof r.part === "string" && r.part ? r.part : undefined
     const task = typeof r.task === "string" && r.task ? r.task : undefined
     const agent = typeof r.agent === "string" && r.agent ? r.agent : undefined
@@ -120,7 +110,6 @@ export function readCiteSource(el: Element | null): CiteSource | undefined {
       ...(message ? { message } : {}),
       ...(quest ? { quest } : {}),
       ...(project ? { project } : {}),
-      ...(room ? { room } : {}),
       ...(part ? { part } : {}),
       ...(task ? { task } : {}),
       ...(agent ? { agent } : {}),
@@ -134,27 +123,18 @@ export function readCiteSource(el: Element | null): CiteSource | undefined {
   }
 }
 
-/** Chat key (`r:<roomId>` or `<projectId>`) that a source belongs to. */
-export function citeChatOf(source: Pick<CiteSource, "project" | "room">): string | undefined {
-  if (source.room) return `r:${source.room}`
+/** Chat key (`<projectId>`) that a source belongs to. */
+export function citeChatOf(source: Pick<CiteSource, "project">): string | undefined {
   if (source.project) return source.project
   return undefined
 }
 
-/** Enforces workspace and room scope rules matching server `resolveCites`. */
+/** Enforces workspace scope rules matching server `resolveCites`. */
 export function citeAllowedInChat(chat: string, source: CiteSource): boolean {
   if (!chat) return false
-  if (chat.startsWith("r:")) {
-    const roomId = chat.slice(2)
-    if (!roomId || source.room !== roomId) return false
-    if (source.task || source.agent || source.turn !== undefined || source.change) return false
-    if (Boolean(source.message) === Boolean(source.quest)) return false
-    if (source.message) return !source.part
-    return !source.part || ROOM_QUEST_PARTS.has(source.part)
-  }
-  if (source.message) return source.project === chat && !source.room
+  if (source.message) return source.project === chat
   if (source.quest) return source.project === chat
-  if (source.turn !== undefined) return source.project === chat && !source.room
+  if (source.turn !== undefined) return source.project === chat
   return false
 }
 
@@ -872,14 +852,14 @@ export function CiteLayer() {
     }
 
     const onHashChange = () => {
-      // Never carry a selection from one chat (e.g. owner's chat) into another (e.g. a room).
+      // Never carry a selection from one chat into another.
       clearSelectionState()
       try { window.getSelection()?.removeAllRanges() } catch {}
-      // Clear the away bar if navigation enters a different workspace or room.
+      // Clear the away bar if navigation enters a different workspace.
       if (awayBarState) {
         const raw = (location.hash || "").replace(/^#/, "")
         const [at, id] = raw.split("/")
-        const routeChat = at === "r" && id ? `r:${id}` : at === "w" && id ? id : undefined
+        const routeChat = at === "w" && id ? id : undefined
         if (!routeChat || routeChat !== awayBarState.chat) {
           setAwayBar(undefined)
         }
@@ -1053,9 +1033,8 @@ export function CiteLayer() {
       )}
 
       {showAwayBar && away && awayCite && (() => {
-        const isRoom = away.chat.startsWith("r:")
         const isCut = awayCite.of !== undefined && awayCite.of > awayCite.text.length
-        const goLabel = isRoom ? "Write to the room" : "Write to the God"
+        const goLabel = "Write to the God"
         return (
           <aside className="cite-away-bar" role="region" aria-label="Cited passage">
             <div className="cite-away-head">
@@ -1103,7 +1082,7 @@ export function CiteLayer() {
                   setEditingCiteKey(targetChat, undefined)
                   dismissAwayBar()
                   requestComposerFocus(targetChat)
-                  go(targetChat.startsWith("r:") ? `r/${targetChat.slice(2)}` : `w/${targetChat}/chat`)
+                  go(`w/${targetChat}/chat`)
                 }}
               >
                 <span>{goLabel}</span>
@@ -1125,7 +1104,6 @@ export type CiteTarget = {
   message?: string
   quest?: string
   project?: string
-  room?: string
   part?: string
   task?: string
   agent?: string
@@ -1163,11 +1141,10 @@ export function registerCiteHandler(handler: CiteHandler): () => void {
 /** Chooses where to go for a cited passage and hands it to the page that shows it. */
 export function openCite(
   cite: CiteTarget,
-  opts?: { viaKeyboard?: boolean; roomId?: string; projectId?: string },
+  opts?: { viaKeyboard?: boolean; projectId?: string },
 ): Promise<CiteOpenResult> {
   const target: CiteTarget = {
     ...cite,
-    ...(cite.room || opts?.roomId ? { room: cite.room ?? opts?.roomId } : {}),
     ...(cite.project || opts?.projectId ? { project: cite.project ?? opts?.projectId } : {}),
   }
   return new Promise<CiteOpenResult>(resolve => {
@@ -1194,22 +1171,15 @@ export function openCite(
       (!!target.part && target.part !== "plan" && target.part !== "built")
     )
     if (target.message) {
-      if (target.room) dest = `r/${target.room}/chat/${target.message}`
-      else if (target.project) dest = `w/${target.project}/chat/${target.message}`
+      if (target.project) dest = `w/${target.project}/chat/${target.message}`
     } else if (target.quest) {
       const questSub = target.task
         ? `/task/${encodeURIComponent(target.task)}`
         : target.part
           ? `/${encodeURIComponent(target.part)}`
           : ""
-      if (isQuestPageTarget || (!target.room && !!target.project && activeChatScope?.chat === target.project)) {
-        dest = target.room
-          ? `r/${target.room}/quest/${target.quest}${questSub}`
-          : target.project
-            ? `w/${target.project}/quest/${target.quest}${questSub}`
-            : undefined
-      } else if (target.room) {
-        dest = `r/${target.room}`
+      if (isQuestPageTarget || (!!target.project && activeChatScope?.chat === target.project)) {
+        dest = target.project ? `w/${target.project}/quest/${target.quest}${questSub}` : undefined
       } else if (target.project) {
         dest = `w/${target.project}/chat`
       }
@@ -1438,12 +1408,10 @@ export function CiteGoneBanner({
 /** Chips above the writing box: where, first words, `cut`, inline comment field (16px, <=500 chars), and >=44px cross. */
 export function ComposerCites({
   chat,
-  roomId,
   projectId,
   onReturnFocus,
 }: {
   chat: string
-  roomId?: string
   projectId?: string
   onReturnFocus?: () => void
 }) {
@@ -1473,7 +1441,7 @@ export function ComposerCites({
   if (!cites.length) return null
 
   const jumpChip = async (c: DraftCite, viaKeyboard: boolean) => {
-    const res = await openCite(c, { viaKeyboard, roomId: c.room ?? roomId, projectId: c.project ?? projectId })
+    const res = await openCite(c, { viaKeyboard, projectId: c.project ?? projectId })
     if (res === "gone") {
       setGoneKeys(prev => {
         const next = new Set(prev)
@@ -1593,11 +1561,9 @@ export function OutboxCites({ cites }: { cites: readonly DraftCite[] }) {
 
 function SentCiteCard({
   cite,
-  roomId,
   projectId,
 }: {
   cite: Cite
-  roomId?: string
   projectId?: string
 }) {
   const [expanded, setExpanded] = useState(false)
@@ -1621,14 +1587,14 @@ function SentCiteCard({
   const showFull = expanded || gone
 
   const onJump = useCallback(async (viaKeyboard: boolean) => {
-    const res = await openCite(cite, { viaKeyboard, roomId, projectId })
+    const res = await openCite(cite, { viaKeyboard, projectId })
     if (res === "gone") {
       setGone(true)
       setExpanded(true)
     } else if (res === "reached") {
       setGone(false)
     }
-  }, [cite, roomId, projectId])
+  }, [cite, projectId])
 
   return (
     <div className="cite-card" data-gone={gone || undefined}>
@@ -1676,11 +1642,9 @@ function SentCiteCard({
 /** Cited passages displayed on a sent message above its text and under the reply line. */
 export const MessageCites = memo(function MessageCites({
   cites,
-  roomId,
   projectId,
 }: {
   cites: readonly Cite[]
-  roomId?: string
   projectId?: string
 }) {
   if (!cites.length) return null
@@ -1690,7 +1654,6 @@ export const MessageCites = memo(function MessageCites({
         <SentCiteCard
           key={`${citePointerKey(c)}-${i}`}
           cite={c}
-          roomId={roomId}
           projectId={projectId}
         />
       ))}

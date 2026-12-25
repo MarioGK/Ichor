@@ -1,0 +1,443 @@
+/** The chat of each God, shared by all who belong to it: what each of them sees, who is here, who writes, and the live connection. */
+// The page does not talk to TerraScale itself: TerraScale has no access rules for single documents, so a member's token could
+// read every workspace. The server holds the live store and sends each socket only what that user may see.
+import { belongs, myGod } from "./access.ts"
+import type { Me } from "./auth.ts"
+import { cut, fitCites, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, MAX_CITES_TOTAL, standsInMarkdown } from "./cite.ts"
+import { wish } from "./god.ts"
+import { mark, missed, told, toldOwner } from "./feed.ts"
+import { member, roleOf, seen, type Seen } from "./member.ts"
+import { snippet } from "./reply.ts"
+import { hide } from "./secret.ts"
+import { isStateLine } from "./status.ts"
+import { all, get, listen } from "./store.ts"
+import { kinds } from "./schema.ts"
+import type { Change, Cite, CiteChange, Docs, Kind, LogoFile, Message, Quest, ReplyRef, Task } from "./types.ts"
+
+/** The newest messages that a page starts with, for each workspace. The rest comes when it is asked for. */
+const PAGE = 300
+const REACH_MAX = 5_000
+const REACH_BEFORE = 20
+
+// --- What somebody may see ---
+
+/** What a member gets of a document: undefined for nothing. What it holds is decided in `member.ts`. */
+export function partOf(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undefined {
+  if (kind === "user" && doc.id === s.me.id) {
+    const { id, name, email, role, at, seen, feast, looked } = doc as Docs["user"]
+    return { id, name, email, role, at, seen, ...(feast !== undefined && { feast }), ...(looked !== undefined && { looked }) } as Docs["user"]
+  }
+  return member(s, kind, doc)
+}
+
+export const mayRead = (me: Me, media: string) => { const m = get("media", media); return m && (me.owner || partOf(seen(me), "media", m)) ? m : undefined }
+
+/** A logo file that this user may fetch for a workspace, or undefined when they may not. */
+export function maySeeLogo(me: Me, projectId: string, logoId: string): LogoFile | undefined {
+  const logo = get("project", projectId)?.logo
+  if (!logo || (!me.owner && !seen(me).gods.has(projectId))) return
+  return [logo.show, logo.icon, logo.found, logo.own, ...(logo.list ?? [])].find(f => f?.id === logoId)
+}
+
+/** One document as this user may see it, or undefined when they may not. */
+export function view<K extends Kind>(me: Me, kind: K, doc: Docs[K]): Docs[K] | undefined {
+  // What Ichor tells the God about a stuck quest never leaves the server, not even for the owner.
+  if (kind === "message" && (doc as Message).wake) return
+  return me.owner ? doc : partOf(seen(me), kind, doc) as Docs[K] | undefined
+}
+
+function newest(messages: Message[]) {
+  const count = new Map<string, number>()
+  return messages.sort((a, b) => b.at - a.at).filter(m => { const n = (count.get(m.project) ?? 0) + 1; count.set(m.project, n); return n <= PAGE }).reverse()
+}
+
+/** Every document that somebody starts with. */
+export function docsFor(me: Me): { [K in Kind]: Docs[K][] } {
+  const s = me.owner ? undefined : seen(me)
+  return Object.fromEntries(kinds.map(k => {
+    let docs: Docs[Kind][] = all(k)
+    if (k === "message") docs = (docs as Message[]).filter(m => !m.wake)
+    if (s) docs = docs.flatMap(d => (partOf(s, k, d) as Docs[Kind]) ?? [])
+    if (k === "message") docs = newest(docs as Message[])
+    return [k, docs]
+  })) as unknown as { [K in Kind]: Docs[K][] }
+}
+
+/** The page before, of the chat of one God.
+ *  When `to` names a message to reach, brings everything from a little before it up to `before`, without a gap, at most 5,000.
+ *  When `since` gives a time, brings everything from a little before the first message with `at > since` up to `before`, newest 5,000 if more. */
+export function older(me: Me, project: string, before: number, to?: string, since?: number): Message[] {
+  const p = myGod(me, project).id, s = me.owner ? undefined : seen(me)
+  const chat = all("message").flatMap(m => m.wake || m.project !== p ? [] : s ? (partOf(s, "message", m) as Message | undefined) ?? [] : m)
+    .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
+  if (!to && since === undefined) return chat.filter(m => m.at < before).slice(-PAGE)
+  const hit = chat.findIndex(m => to ? m.id === to : m.at > since!)
+  if (hit < 0) return []
+  const start = Math.max(0, hit - REACH_BEFORE), cut = chat.findIndex(m => m.at > before)
+  const upTo = cut < 0 ? chat.length : cut
+  if (to) return chat.slice(start, Math.min(Math.max(upTo, hit + 1), start + REACH_MAX))
+  return start >= upTo ? [] : chat.slice(Math.max(start, upTo - REACH_MAX), upTo)
+}
+
+// --- Sockets, who is here and who writes: in memory only ---
+
+type Peer = { me: Me; send(text: string): void; close(): void; see(c: Change, text: () => string): void }
+const peers = new Set<Peer>()
+const typed = new Map<string, number>()
+const TYPING_MS = 4_000
+
+/** What one member was told, so that what is taken away is said to be gone. */
+function memberFeed(me: Me, send: (text: string) => void, parts: boolean) {
+  const known = new Map<string, { kind: Kind; id: string; text: string }>()
+  const tell = (kind: Kind, doc: { id: string }) => {
+    const text = JSON.stringify(doc), key = `${kind} ${doc.id}`, old = known.get(key)?.text
+    if (old === text) return
+    known.set(key, { kind, id: doc.id, text })
+    send(told(kind, doc, parts ? old : undefined, text))
+  }
+  const gone = (kind: Kind, id: string) => { if (known.delete(`${kind} ${id}`)) send(JSON.stringify({ kind, gone: id })) }
+  const look = (s: Seen, kind: Kind, id: string, doc: Docs[Kind] | undefined) => {
+    const view = doc && partOf(s, kind, doc)
+    view ? tell(kind, view) : gone(kind, id)
+  }
+  // Which Gods and people they have. When that changes, all that was told is looked at again.
+  const reach = (s: Seen) => JSON.stringify([[...s.gods], [...s.people], s.unnamed?.source])
+  let had = "", role = roleOf(me)
+  return {
+    /** What this user may see now, as one text. */
+    sees: () => had + role,
+    /** The start: everything, remembered as told. */
+    start() {
+      had = reach(seen(me)); role = roleOf(me)
+      const docs = docsFor(me)
+      for (const k of kinds) for (const doc of docs[k]) known.set(`${k} ${doc.id}`, { kind: k, id: doc.id, text: JSON.stringify(doc) })
+      return docs
+    },
+    see(c: Change) {
+      const s = seen(me)
+      const has = c.kind === "project" || c.kind === "user" ? reach(s) : had
+      // A God decides what else is seen: look again at all that was told, and at all there is now.
+      if (has !== had) {
+        had = has
+        for (const x of [...known.values()]) look(s, x.kind, x.id, get(x.kind, x.id))
+        const docs = docsFor(me)
+        for (const k of kinds) for (const doc of docs[k]) if (!known.has(`${k} ${doc.id}`)) tell(k, doc)
+        if (role !== roleOf(me)) send(JSON.stringify({ role: role = roleOf(me) }))
+      } else if ("gone" in c) gone(c.kind, c.gone)
+      else look(s, c.kind, c.doc.id, c.doc)
+    },
+  }
+}
+
+/** A socket joins. It gets its documents now, or with the mark of before only what it missed, and every change that it may see afterwards. */
+export function connect(me: Me, send: (text: string) => void, close: () => void, since?: string | null) {
+  // A page of an older version says no `since`, and gets whole documents.
+  const parts = typeof since === "string"
+  const feed = me.owner ? undefined : memberFeed(me, send, parts)
+  const peer: Peer = { me, send, close, see: feed ? c => feed.see(c) : (c, text) => send(parts ? text() : JSON.stringify(c)) }
+  const docs = feed ? feed.start() : docsFor(me), sees = () => feed?.sees() ?? "owner"
+  const less = missed(since, sees(), docs, me.owner)
+  peers.add(peer)
+  const tellAll = () => { for (const p of all("project")) if (belongs(me, p.id)) here(p.id) }
+  return {
+    start: less ? { ...less, more: true } : { docs },
+    /** Up to where this page has heard everything. */
+    mark: () => mark(sees()),
+    /** Says who is here, once the page has its documents. */
+    greet: tellAll,
+    off: () => { peers.delete(peer); tellAll() },
+  }
+}
+
+const people = new Map<string, string>()
+listen(c => {
+  if (c.kind === "message" && (("doc" in c && c.doc.wake) || ("gone" in c && c.gone.startsWith("wake-")))) return
+  let text: string | undefined
+  const whole = () => (text ??= toldOwner(c))
+  // What was told before has to be right, also while no page of the owner is open.
+  whole()
+  for (const p of [...peers]) try { p.see(c, whole) } catch (e) { console.error("A socket missed a change", e); p.close() }
+  if (c.kind === "project" && "doc" in c) {
+    const now = c.doc.members?.join() ?? "", before = people.get(c.doc.id)
+    people.set(c.doc.id, now)
+    if (before !== undefined && before !== now) here(c.doc.id)
+  }
+})
+
+export const sockets = () => [...peers].map(p => ({ me: p.me, send: p.send, close: p.close }))
+
+/** Tells all who belong to a God who of them is here and who writes. Where the owner is alone there is nobody to tell. */
+function here(project: string) {
+  const p = get("project", project)
+  if (!p || p.archived || (!p.members?.length && !people.get(project))) return
+  const inIt = [...peers].filter(x => belongs(x.me, project))
+  const users = [...new Set(inIt.map(x => x.me.id))]
+  const typing = users.filter(u => (typed.get(`${project} ${u}`) ?? 0) > Date.now())
+  const text = JSON.stringify({ here: { project, users, typing } })
+  for (const x of inIt) x.send(text)
+}
+
+export function typing(me: Me, project: string) {
+  const id = myGod(me, project).id, key = `${id} ${me.id}`
+  // One word to the others is enough while it still shows.
+  if ((typed.get(key) ?? 0) - Date.now() > TYPING_MS - 1_500) return
+  typed.set(key, Date.now() + TYPING_MS)
+  here(id)
+  setTimeout(() => { if ((typed.get(key) ?? 0) <= Date.now()) { typed.delete(key); here(id) } }, TYPING_MS + 50)
+}
+
+// --- Messages ---
+
+const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+/** Whether a text calls somebody by @name. */
+export const names = (text: string, name: string) => new RegExp(`(^|[\\s(,:;])@${literal(name)}(?![\\p{L}\\p{N}_-])`, "iu").test(text)
+
+export type ReplyInput = { message: string; quest?: undefined } | { quest: string; message?: undefined }
+export type CiteInput = {
+  message?: string
+  quest?: string
+  part?: string
+  task?: string
+  agent?: string
+  turn?: number
+  change?: Omit<CiteChange, "commit">
+  text: string
+  of?: number
+  note?: string
+}
+
+/** Same sentence for missing and out-of-scope reply targets so nobody can probe. */
+export const BAD_REPLY = "What you replied to is not here."
+/** Same sentence for missing, out-of-scope, disallowed and non-matching cite targets so nobody can probe. */
+export const BAD_CITE = "What you cited is not here."
+/** Plain sentence when citing Quest 15 items (agent work, turns, changes) while Quest 15 is not in this checkout. */
+export const NO_Q15_CITE = "Citing agent work, turns or changes is not available yet."
+
+type ResolvedTarget =
+  | { kind: "message"; message: Message; visible: Message; questId?: string; project: string; from: "you" | "god"; by?: string }
+  | { kind: "quest"; quest: Quest; visible: Quest; project: string; from: "quest" }
+
+/** Shared pointer resolver used by both `re` and `cites`: enforces God scope and member visibility in one place. */
+export function resolveTarget(me: Me, input: ReplyInput, project: string, badError: string): ResolvedTarget {
+  const s = me.owner ? undefined : seen(me)
+  if (input.message !== undefined) {
+    const m = get("message", input.message)
+    const visible = m && !m.wake && m.project === project ? (s ? partOf(s, "message", m) as Message | undefined : m) : undefined
+    if (!m || !visible) throw new Error(badError)
+    const q = isStateLine(m) && m.quest ? get("quest", m.quest) : undefined
+    return { kind: "message", message: m, visible, questId: q?.project === project ? q.id : undefined, project: m.project, from: m.from, by: m.by }
+  }
+  const q = get("quest", input.quest!)
+  const visible = q && q.project === project ? (s ? partOf(s, "quest", q) as Quest | undefined : q) : undefined
+  if (!q || !visible) throw new Error(badError)
+  return { kind: "quest", quest: q, visible, project: q.project, from: "quest" }
+}
+
+/** Looks up what is replied to within the chat of a God, as this user sees it, and builds the snapshot that all trust. */
+export function resolveReply(me: Me, input: ReplyInput | undefined, project: string): ReplyRef | undefined {
+  if (!input) return undefined
+  const t = resolveTarget(me, input, project, BAD_REPLY)
+  if (t.kind === "message") {
+    return {
+      message: t.message.id,
+      ...(t.questId && { quest: t.questId }),
+      project: t.project,
+      from: t.from,
+      ...(t.by && { by: t.by }),
+      text: snippet(t.message.text),
+      ...(t.message.media?.length && { files: t.message.media.length }),
+    }
+  }
+  return { quest: t.quest.id, project: t.project, from: "quest", text: snippet(t.quest.title), ...(t.quest.media?.length && { files: t.quest.media.length }) }
+}
+
+const alnum = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")
+
+function hhmmUtc(at: number): string {
+  return `${new Date(at).toISOString().slice(11, 16)} UTC`
+}
+
+function messageWhere(m: Message, questId: string | undefined): string {
+  const time = hhmmUtc(m.at)
+  let whoLabel: string
+  if (m.from === "god") {
+    const q = questId ? get("quest", questId) : undefined
+    whoLabel = q ? `The God (Quest ${q.n}: ${snippet(q.title, 60)})` : "The God"
+  } else {
+    const user = m.by ? get("user", m.by) : undefined
+    const other = !user?.name && m.by ? get("project", m.by) : undefined
+    whoLabel = user?.name?.trim() || (other ? `The God of ${other.name}` : "Person")
+  }
+  return `${whoLabel}, ${time}`
+}
+
+function questPartLabel(q: Quest, part: string): string {
+  const finding = /^finding[:-](\d+)$/.exec(part)
+  if (finding) {
+    const f = q.findings?.find(x => x.n === Number(finding[1]))
+    const round = f?.rounds.at(-1)
+    return round ? `finding of the Angel in round ${round}` : "finding of the Angel"
+  }
+  const roundM = /^round[:-](\d+)$/.exec(part)
+  if (roundM) return `Angel round ${roundM[1]}`
+  const evM = /^evidence[:-](\d+)$/.exec(part)
+  if (evM) return `evidence of the Angel, round ${evM[1]}`
+  switch (part) {
+    case "plan": return "plan"
+    case "asked": return "what was asked"
+    case "built": return "what was built"
+    case "rounds": return q.findings?.length
+      ? `finding of the Angel${q.round ? ` in round ${q.round}` : ""}`
+      : `Angel round ${q.round || 1}`
+    case "evidence": return "evidence of the Angel"
+    case "later": return "later findings of the Angel"
+    case "proof": return "proof"
+    case "report": return "report"
+    case "why": return "status"
+    case "learned": return "learned"
+    case "timeline": return "timeline"
+    case "leftover": return "leftover work"
+    case "party": return "party"
+    case "way": return "tasks"
+    case "details": return "details"
+    case "shots": return "pictures"
+    case "threads": return "threads"
+    case "commit": return "commit"
+    case "hardness": return "difficulty"
+    default: return part
+  }
+}
+
+function questWhere(q: Quest, part?: string, task?: Task): string {
+  const head = `Quest ${q.n}: ${snippet(q.title, 80)}`
+  if (task) return `${head}, task ${task.n}${task.title ? `: ${snippet(task.title, 50)}` : ""}`
+  if (part) return `${head}, ${questPartLabel(q, part)}`
+  return head
+}
+
+function matchesTextList(passage: string, raw: (string | undefined)[]): boolean {
+  const visible = raw.filter((s): s is string => !!s && s.trim().length > 0)
+  if (!visible.length) return false
+  if (standsInMarkdown(passage, visible.join("\n"))) return true
+  const needle = alnum(passage)
+  return !!needle && alnum(visible.join(" ")).includes(needle)
+}
+
+function matchesMemberQuest(passage: string, q: Quest, part: string | undefined, task: Task | undefined): boolean {
+  if (task) {
+    if (part === "proof") return !!task.proofs?.length
+    return matchesTextList(passage, [
+      task.title, task.plain, task.brief, task.done_means, task.result, task.summary, task.checked, task.why,
+      ...(task.tried ?? []),
+      ...(task.prove?.flatMap(p => [p.run, p.why, p.picture, p.page]) ?? []),
+      ...(task.proofs?.flatMap(p => [p.what.run, p.why, p.now?.last, p.before?.last]) ?? []),
+    ])
+  }
+  if (part === "proof") return !!q.proofs?.length
+  if (part === "timeline") return !!q.events?.length
+  const finding = part ? /^finding[:-](\d+)$/.exec(part) : null
+  if (finding) {
+    const f = q.findings?.find(x => x.n === Number(finding[1]))
+    return !!f && matchesTextList(passage, [f.text, f.plain])
+  }
+  if (part === "plan") return matchesTextList(passage, [q.plan?.summary, ...(q.plan?.assumed ?? []), ...(q.plan?.risks ?? []), ...(q.plan?.tests ?? [])])
+  if (part === "built") return matchesTextList(passage, [q.built, q.look])
+  if (part === "asked") return matchesTextList(passage, [q.title, q.goal, q.wish, ...(q.words ?? []), ...(q.better?.flatMap(b => [b.text, b.words]) ?? [])])
+  if (part === "later") return matchesTextList(passage, q.findings?.filter(f => f.weight === "later").flatMap(f => [f.text, f.plain]) ?? [])
+  if (part === "evidence" || (part && /^evidence[:-](\d+)$/.test(part))) return matchesTextList(passage, [...(q.evidence ?? []), ...(q.asked?.flatMap(a => [a.what, a.saw]) ?? [])])
+  if (part === "rounds" || (part && /^round[:-](\d+)$/.test(part))) {
+    return matchesTextList(passage, [
+      ...(q.findings?.flatMap(f => [f.text, f.plain]) ?? []),
+      ...(q.found ?? []),
+      ...(q.events?.map(e => e.why) ?? []),
+    ])
+  }
+  if (part === "report") {
+    return matchesTextList(passage, [
+      q.report?.short, q.report?.text,
+      ...(q.report?.parts?.flatMap(p => [p.title, p.text]) ?? []),
+      ...(q.report?.suggests.flatMap(s => [s.title, s.goal]) ?? []),
+    ])
+  }
+  if (part === "why") return matchesTextList(passage, [q.why, q.replanned, ...(q.events?.map(e => e.why) ?? [])])
+  if (part === "learned") return matchesTextList(passage, [...(q.learned?.memory ?? []), ...(q.learned?.skills.flatMap(s => [s.name, s.text]) ?? [])])
+  return matchesTextList(passage, [q.title, q.goal, q.plan?.summary, q.built, q.look])
+}
+
+/** Resolves and validates cited passages within a God's scope as this user sees it, building server-trusted snapshots and hiding secrets. */
+export function resolveCites(me: Me, inputs: readonly CiteInput[] | undefined, project: string): Cite[] | undefined {
+  if (!inputs?.length) return undefined
+  if (inputs.length > MAX_CITES) throw new Error("At most 10 passages can be cited in one message.")
+  const s = me.owner ? undefined : seen(me)
+  const out: Cite[] = []
+
+  for (const input of inputs) {
+    const rawText = input.text.replace(/\r\n?/g, "\n").trim()
+    if (!rawText) throw new Error(BAD_CITE)
+
+    if (input.agent !== undefined || input.turn !== undefined || input.change !== undefined) {
+      throw new Error(me.owner ? NO_Q15_CITE : BAD_CITE)
+    }
+    if ((input.message !== undefined) === (input.quest !== undefined)) throw new Error(BAD_CITE)
+
+    let base: Omit<Cite, "text" | "of" | "note">
+    if (input.message !== undefined) {
+      if (input.part !== undefined || input.task !== undefined) throw new Error(BAD_CITE)
+      const t = resolveTarget(me, { message: input.message }, project, BAD_CITE)
+      if (t.kind !== "message") throw new Error(BAD_CITE)
+      if (!me.owner && !standsInMarkdown(rawText, t.visible.text)) throw new Error(BAD_CITE)
+      base = {
+        message: t.message.id,
+        ...(t.questId && { quest: t.questId }),
+        project: t.project,
+        from: t.from,
+        ...(t.by && { by: t.by }),
+        where: messageWhere(t.message, t.questId),
+      }
+    } else {
+      const t = resolveTarget(me, { quest: input.quest! }, project, BAD_CITE)
+      if (t.kind !== "quest") throw new Error(BAD_CITE)
+      let task: Task | undefined
+      let visibleTask: Task | undefined
+      if (input.task !== undefined) {
+        task = get("task", input.task)
+        visibleTask = task && task.quest === t.quest.id ? (s ? partOf(s, "task", task) as Task | undefined : task) : undefined
+        if (!task || !visibleTask) throw new Error(BAD_CITE)
+      }
+      if (!me.owner && !matchesMemberQuest(rawText, t.visible, input.part, visibleTask)) throw new Error(BAD_CITE)
+      base = {
+        quest: t.quest.id,
+        project: t.project,
+        from: "quest",
+        ...(input.part && { part: input.part }),
+        ...(task && { task: task.id }),
+        where: questWhere(t.quest, input.part, task),
+      }
+    }
+
+    const hiddenText = hide(rawText).replace(/\r\n?/g, "\n").trim()
+    if (!hiddenText) throw new Error(BAD_CITE)
+    const clientOf = typeof input.of === "number" && Number.isInteger(input.of) && input.of > hiddenText.length && input.of <= 1_000_000 && hiddenText.includes("[...]")
+      ? input.of
+      : undefined
+    const cutRes = cut(hiddenText, MAX_CITE_CHARS, clientOf)
+    const note = input.note !== undefined ? hide(input.note).replace(/\r\n?/g, "\n").trim().slice(0, MAX_CITE_NOTE) : ""
+    out.push({
+      ...base,
+      text: cutRes.text,
+      ...(cutRes.of !== undefined && { of: cutRes.of }),
+      ...(note && { note }),
+    })
+  }
+
+  return fitCites(out, MAX_CITES_TOTAL, MAX_CITE_CHARS)
+}
+
+/** A message in the chat of a God, by whoever belongs to it. The same id again, after a lost connection, changes nothing. */
+export function say(me: Me, x: { id?: string; project: string; text: string; media: string[]; re?: ReplyInput; cites?: CiteInput[] }) {
+  const p = myGod(me, x.project), old = x.id ? get("message", x.id) : undefined
+  // Also an id of somebody else: nothing is written over, and nothing is said about it.
+  if (old) return
+  if (x.media.some(id => !mayRead(me, id) || (!me.owner && get("media", id)!.project !== p.id))) throw new Error("That file is not there.")
+  wish(p, { id: x.id, text: hide(x.text), by: me.id, media: x.media.length ? x.media : undefined, re: resolveReply(me, x.re, p.id), cites: resolveCites(me, x.cites, p.id) })
+}
