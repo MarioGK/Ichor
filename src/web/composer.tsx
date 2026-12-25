@@ -3,13 +3,15 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { hide } from "../secret.ts"
 import { attachDropped, attachPicked, ComposerNotes, FolderButton, mergeNotes, type FolderHooks } from "./attach-folder.tsx"
 import { fromOutboxFiles, inspectHead, parseTrayFiles, parseUploadResponse, planIncoming, serializeTrayFiles, toStoredFiles, Tray, type TrayFile } from "./chip.tsx"
+import { addCite, clearCites, ComposerCites, getDraftCites, OutboxCites, replaceCites, useDraftCites } from "./cite.tsx"
 import { holds, useLive } from "./live.ts"
-import { enqueue, makeId, parseDraftReply, removeQueued, useOutbox, type DraftReply, type OutboxItem, type Target } from "./outbox.ts"
+import { enqueue, makeId, parseDraftReply, removeQueued, useOutbox, type DraftCite, type DraftReply, type OutboxItem, type Target } from "./outbox.ts"
 import { ComposerReplyBar, OutboxReplyLine } from "./reply.tsx"
 import { Icon } from "./ui.tsx"
 
 type Box = { text: string; files: TrayFile[]; re?: DraftReply; queued: boolean; notes: string[] }
-export type { DraftReply, Target }
+export { addCite }
+export type { DraftCite, DraftReply, Target }
 
 // One box for each chat. It lives outside of the page, so uploads go on when somebody looks elsewhere.
 const boxes = new Map<string, Box>()
@@ -163,10 +165,19 @@ export function Outbox({ chat, open, onEdit }: { chat: string; open: boolean; on
   return <ul className="outbox" aria-label="Messages waiting to send">
     {shown.map(m => {
       const count = m.media?.length ?? 0
-      const label = m.text || (count === 1 ? (m.files?.[0]?.name ?? "1 attached file") : `${count} attached files`)
+      const citeCount = m.cites?.length ?? 0
+      const label = m.text
+        || (count > 0
+          ? (count === 1 ? (m.files?.[0]?.name ?? "1 attached file") : `${count} attached files`)
+          : citeCount === 1
+            ? "Cited a passage"
+            : citeCount > 1
+              ? `Cited ${citeCount} passages`
+              : "")
       return <li key={m.id} data-wrong={m.wrong ? true : undefined} role="status">
         <div className="outbox-body">
           {m.re && <OutboxReplyLine re={m.re} />}
+          {m.cites?.length ? <OutboxCites cites={m.cites} /> : null}
           <span className="outbox-text">{label}{m.text && count > 0 ? ` (${count} ${count === 1 ? "file" : "files"})` : ""}</span>
           <small className="outbox-state">{m.wrong ?? (open ? "Sending" : "Waits for the connection")}</small>
         </div>
@@ -192,6 +203,7 @@ export function fill(chat: string, target: Target, x: { text?: string; files?: F
 
 export function Composer({ chat, target, names, placeholder, speech, open, onTyping }: { chat: string; target: (text: string) => Target; names: string[]; placeholder: string; speech: boolean; open: boolean; onTyping?: () => void }) {
   const b = useSyncExternalStore(subscribe, () => box(chat))
+  const cites = useDraftCites(chat)
   const field = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null)
   const targetRef = useRef(target)
   targetRef.current = target
@@ -205,8 +217,8 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     field.current?.focus()
   }
   const send = () => {
-    const now = box(chat), text = now.text.trim()
-    if (!text && !now.files.length) return
+    const now = box(chat), text = now.text.trim(), nowCites = getDraftCites(chat)
+    if (!text && !now.files.length && !nowCites.length) return
     if (now.files.some(f => f.error)) {
       addNotes(chat, ["Try again or remove the file that failed, then send."])
       return change(chat, { queued: false })
@@ -219,6 +231,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
       text,
       files: toStoredFiles(now.files),
       re: now.re,
+      cites: nowCites,
     })
     if (!res.ok) {
       addNotes(chat, [res.note])
@@ -226,19 +239,21 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     }
     // The previews of the browser end here; a file that comes back shows from the server.
     for (const f of now.files) if (f.preview) URL.revokeObjectURL(f.preview)
+    clearCites(chat)
     change(chat, { text: "", files: [], re: undefined, queued: false, notes: [] })
   }
   sends.set(chat, send)
 
   const editQueued = (m: OutboxItem) => {
     const cur = box(chat)
-    if (cur.text.trim() || cur.files.length) {
+    if (cur.text.trim() || cur.files.length || getDraftCites(chat).length) {
       addNotes(chat, ["Clear what you are writing first to edit that message."])
       field.current?.focus()
       return
     }
     removeQueued(m.id)
     const files = fromOutboxFiles(m.media, m.files, live.media, makeId)
+    replaceCites(chat, m.cites ?? [])
     change(chat, { text: m.text, files, re: m.re, queued: false, notes: [] })
     field.current?.focus()
   }
@@ -310,6 +325,12 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     <Outbox chat={chat} open={open} onEdit={editQueued} />
     <Tray files={b.files} onRemove={f => drop(chat, f)} onRetry={f => retry(chat, f)} />
     {b.re && <ComposerReplyBar re={b.re} onCancel={() => { change(chat, { re: undefined }); field.current?.focus() }} />}
+    <ComposerCites
+      chat={chat}
+      roomId={chat.startsWith("r:") ? chat.slice(2) : undefined}
+      projectId={chat.startsWith("r:") ? undefined : chat}
+      onReturnFocus={() => field.current?.focus()}
+    />
     <div className="write">
       <input ref={picker} type="file" multiple hidden onChange={e => { add(e.target.files ?? [], "file"); e.target.value = "" }} />
       <button type="button" className="icon-button" aria-label="Attach files" title="Attach files" onClick={() => picker.current!.click()}><Icon name="clip" /></button>
@@ -332,7 +353,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
         else addNotes(chat, ["The recording is attached. It could not be turned into text."])
         field.current?.focus()
       })} onWrong={note => addNotes(chat, [note])} />}
-      <button className="send" aria-label="Send" title="Send (Enter)" disabled={!b.text.trim() && !b.files.length}><Icon name="send" /></button>
+      <button className="send" aria-label="Send" title="Send (Enter)" disabled={!b.text.trim() && !b.files.length && !cites.length}><Icon name="send" /></button>
     </div>
     <ComposerNotes notes={b.notes} queued={b.queued} open={open} />
   </form>

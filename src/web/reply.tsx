@@ -3,6 +3,7 @@ import { memo, useEffect, useRef, useState } from "react"
 import { snippet } from "../reply.ts"
 import { line, say } from "../status.ts"
 import type { Media, Message, Project, Quest, ReplyRef, Room, Task, User } from "../types.ts"
+import { CiteIcon } from "./cite.tsx"
 import type { DraftReply } from "./outbox.ts"
 import { Icon } from "./ui.tsx"
 
@@ -52,7 +53,7 @@ export function draftReplyForMessage(
   ctx: { users: readonly User[]; projects: readonly Project[]; media: readonly Media[]; meId?: string; room?: Room },
 ): DraftReply {
   const who = messageAuthor(m, ctx)
-  const text = m.text.trim() ? snippet(m.text) : filePreviewOf(m.media, ctx.media)
+  const text = m.text.trim() ? snippet(m.text) : m.media?.length ? filePreviewOf(m.media, ctx.media) : m.cites?.length ? "Cited a passage" : ""
   return { message: m.id, who, text }
 }
 
@@ -291,20 +292,30 @@ export function ItemActions({
   )
 }
 
-/** Phone long-press action bar positioned over the bottom of the stream. Non-modal; steals neither focus nor selection. */
+/** Phone long-press & selection action bar positioned over the bottom of the stream. Non-modal; steals neither focus nor selection. */
 export function HoldBar({
   who,
   preview,
+  canCite,
+  citeLabel,
+  onCite,
+  onCitePointerDown,
   canReply,
   replyLabel,
+  canCopy = true,
   copyLabel,
   onReply,
   onCopy,
 }: {
   who: string
   preview?: string
+  canCite?: boolean
+  citeLabel?: string
+  onCite?: () => void
+  onCitePointerDown?: () => void
   canReply: boolean
   replyLabel: string
+  canCopy?: boolean
   copyLabel: string
   onReply: () => void
   onCopy: () => void
@@ -316,16 +327,31 @@ export function HoldBar({
         {preview && <span className="hold-bar-preview">{preview}</span>}
       </div>
       <div className="hold-bar-buttons">
+        {canCite && onCite && (
+          <button
+            type="button"
+            className="hold-btn hold-btn-cite"
+            aria-label={citeLabel || `Cite selected passage from ${who}`}
+            onTouchStart={onCitePointerDown}
+            onPointerDown={onCitePointerDown}
+            onClick={onCite}
+          >
+            <CiteIcon size={16} />
+            <span>Cite</span>
+          </button>
+        )}
         {canReply && (
           <button type="button" className="hold-btn hold-btn-reply" aria-label={replyLabel} onClick={onReply}>
             <ReplyIcon size={16} />
             <span>Reply</span>
           </button>
         )}
-        <button type="button" className="hold-btn hold-btn-copy" aria-label={copyLabel} onClick={onCopy}>
-          <CopyIcon size={16} />
-          <span>Copy</span>
-        </button>
+        {canCopy && (
+          <button type="button" className="hold-btn hold-btn-copy" aria-label={copyLabel} onClick={onCopy}>
+            <CopyIcon size={16} />
+            <span>Copy</span>
+          </button>
+        )}
       </div>
     </div>
   )

@@ -1822,7 +1822,7 @@ export function OpenNotesSection({
                   {roomName && <Tag tone="calm">{roomName}</Tag>}
                   <small className="gb-age" style={{ marginLeft: "auto" }}>{span(Math.max(0, now - m.at))} ago</small>
                 </header>
-                <p className="gb-note-text">{m.text.trim() || "Attached a file"}</p>
+                <p className="gb-note-text">{m.text.trim() || (m.cites?.length ? "Cited a passage" : "Attached a file")}</p>
                 <small className="gb-note-state" data-state={state}>{label}</small>
               </a>
             </li>

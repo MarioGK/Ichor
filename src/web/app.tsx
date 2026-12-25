@@ -6,6 +6,7 @@ import { AddWorkspace, clearWaitingProject, isWaitingProject, openAdd } from "./
 import { AtlasHost } from "./atlas/host.tsx"
 import { escapeTarget, resolveView } from "./atlas/route.ts"
 import { markChatSeen } from "./atlas/seen.ts"
+import { CiteLayer } from "./cite.tsx"
 import { Feast } from "./effects.tsx"
 import { Files } from "./filecard.tsx"
 import { Gate, NoRooms, NotFound, Notices, Share, Welcome } from "./game/gate.tsx"
@@ -179,6 +180,7 @@ function App() {
     <SearchPanel project={project} room={room} />
     <AddWorkspace />
     <TipAnnouncer />
+    <CiteLayer />
     <Feast />
     <ToastStack />
   </div>

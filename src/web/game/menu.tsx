@@ -217,7 +217,7 @@ export function Menu({
                   archived: !!p.archived,
                 })
                 const fallback = s.lastMessage
-                  ? `${s.lastMessage.from === "god" ? "God" : "You"}: ${snippet(s.lastMessage, live) || "Attached a file"}`
+                  ? `${s.lastMessage.from === "god" ? "God" : "You"}: ${snippet(s.lastMessage, live) || (s.lastMessage.cites?.length ? "Cited a passage" : "Attached a file")}`
                   : "No messages yet"
                 const second = sl?.text ?? fallback
                 const askLine = !!sl?.ask
@@ -315,7 +315,7 @@ export function Menu({
                 })
                 const m = s.lastMessage
                 const who = m && (m.from === "god" ? "God" : m.by === live.me?.id ? "You" : live.user.find(u => u.id === m.by)?.name)
-                const fallback = m ? `${who ? `${who}: ` : ""}${snippet(m, live) || "Attached a file"}` : "No messages yet"
+                const fallback = m ? `${who ? `${who}: ` : ""}${snippet(m, live) || (m.cites?.length ? "Cited a passage" : "Attached a file")}` : "No messages yet"
                 const second = sl?.text ?? fallback
                 const askLine = !guest && !!sl?.ask
                 const ask = guest ? 0 : (byRoom.get(r.id) ?? s.ask)
