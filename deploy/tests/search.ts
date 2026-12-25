@@ -10,6 +10,7 @@
  * - rooms.older with `to`: reaches older message > 300 back without gap, caps at 5,000, enforces guest/archived rules
  */
 import { mkdtempSync, rmSync } from "node:fs"
+import { within } from "../pace.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -445,17 +446,21 @@ try {
   const warmHit = search(owner, { project: "p-perf", text: "zebraperf" })
   need(warmHit.length === 2 && warmHit[0]!.id === "qp-250" && warmHit[1]!.id === "mp-12345", `Perf search mismatch: ${JSON.stringify(warmHit)}`)
 
-  const t0 = performance.now()
-  const perfHits = search(owner, { project: "p-perf", text: "zebraperf acentuacao" })
-  const elapsedSingle = performance.now() - t0
-  need(perfHits.length === 1 && perfHits[0]!.id === "mp-12345", "Perf accent search failed.")
-  need(elapsedSingle < 50, `Search over 20,000 docs took ${elapsedSingle.toFixed(1)} ms (limit 50 ms).`)
+  const elapsedSingle = await within("focused search over 20,000 docs", 50, () => {
+    const t0 = performance.now()
+    const perfHits = search(owner, { project: "p-perf", text: "zebraperf acentuacao" })
+    const ms = performance.now() - t0
+    need(perfHits.length === 1 && perfHits[0]!.id === "mp-12345", "Perf accent search failed.")
+    return ms
+  })
 
-  const t1 = performance.now()
-  const broadHits = search(owner, { project: "p-perf", text: "deployments" })
-  const elapsedBroad = performance.now() - t1
-  need(broadHits.length === 40, `Broad search should return 40 hits, got ${broadHits.length}`)
-  need(elapsedBroad < 50, `Broad search matching ~20,000 docs took ${elapsedBroad.toFixed(1)} ms (limit 50 ms).`)
+  const elapsedBroad = await within("broad search over 20,000 docs", 50, () => {
+    const t1 = performance.now()
+    const broadHits = search(owner, { project: "p-perf", text: "deployments" })
+    const ms = performance.now() - t1
+    need(broadHits.length === 40, `Broad search should return 40 hits, got ${broadHits.length}`)
+    return ms
+  })
 
   console.log(`Search checks passed (20k docs: focused ${elapsedSingle.toFixed(1)} ms, broad ${elapsedBroad.toFixed(1)} ms).`)
 } catch (e) {

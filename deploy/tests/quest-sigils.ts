@@ -21,6 +21,7 @@ import {
   isSubject,
   validateSigilChoice,
 } from "../../src/web/game/sigil/catalogue.ts"
+import { within } from "../pace.ts"
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`quest-sigils test failed: ${msg}`)
@@ -78,17 +79,18 @@ for (let w = 0; w < 5; w++) {
     questSigil(SUBJECT_IDS[i % 16]!, ACT_IDS[i % 8]!, GROUND_IDS[i % 4]!, STATE_IDS[i % 4]!)
   }
 }
-const samples: number[] = []
-for (let r = 0; r < 25; r++) {
-  const t0 = performance.now()
-  for (let i = 0; i < 60; i++) {
-    questSigil(SUBJECT_IDS[i % 16]!, ACT_IDS[i % 8]!, GROUND_IDS[i % 4]!, STATE_IDS[i % 4]!)
+const medianMs = await within("60 quest sigils", 2, () => {
+  const samples: number[] = []
+  for (let r = 0; r < 25; r++) {
+    const t0 = performance.now()
+    for (let i = 0; i < 60; i++) {
+      questSigil(SUBJECT_IDS[i % 16]!, ACT_IDS[i % 8]!, GROUND_IDS[i % 4]!, STATE_IDS[i % 4]!)
+    }
+    samples.push(performance.now() - t0)
   }
-  samples.push(performance.now() - t0)
-}
-samples.sort((a, b) => a - b)
-const medianMs = samples[Math.floor(samples.length / 2)]!
-assert(medianMs < 2, `60 sigils took ${medianMs.toFixed(3)} ms (budget < 2 ms)`)
+  samples.sort((a, b) => a - b)
+  return samples[Math.floor(samples.length / 2)]!
+})
 
 // 4. Catalogue completeness, Leader prompt length, and validation
 assert(LEADER_CATALOGUE.length < 3000, `LEADER_CATALOGUE is ${LEADER_CATALOGUE.length} chars (must be < 3000)`)
