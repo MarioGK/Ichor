@@ -125,6 +125,69 @@ async function checkNoHorizontalScroll(page: Page, label: string) {
   need(res.sw <= res.iw + 1, `${label}: horizontal overflow scrollWidth=${res.sw} > innerWidth=${res.iw}`)
 }
 
+async function checkWaitingTrayVisible(page: Page, label: string, opts?: { desktop?: boolean }) {
+  await checkNoHorizontalScroll(page, label)
+  const res = await page.eval<{
+    iw: number
+    ih: number
+    waitFound: boolean
+    waitInScreen: boolean
+    waitRect?: { l: number; r: number; t: number; b: number; w: number; h: number }
+    trayRect?: { l: number; r: number; t: number; b: number }
+    sendRect?: { l: number; r: number; t: number; b: number; w: number; h: number }
+    sendInScreen: boolean
+    dictateInScreen: boolean
+    removeH: number
+  }>(`(() => {
+    const iw = window.innerWidth, ih = window.innerHeight;
+    const tray = document.querySelector(".tray");
+    const tr = tray?.getBoundingClientRect();
+    const candidates = [
+      ...document.querySelectorAll(".tray li[data-wait] small"),
+      ...document.querySelectorAll(".tray-status"),
+    ].filter(el => (el.textContent ?? "").includes("Waits for the connection, then goes on"));
+    let waitInScreen = false;
+    let waitRect;
+    for (const el of candidates) {
+      const r = el.getBoundingClientRect();
+      const rect = { l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom), w: Math.round(r.width), h: Math.round(r.height) };
+      if (!waitRect) waitRect = rect;
+      const inViewport = r.width > 0 && r.height > 0 && r.left >= -1 && r.right <= iw + 1 && r.top >= -1 && r.bottom <= ih + 1;
+      const insideTray = !el.closest(".tray") || (!!tr && r.left >= tr.left - 1 && r.right <= tr.right + 1);
+      if (inViewport && insideTray) {
+        waitInScreen = true;
+        waitRect = rect;
+        break;
+      }
+    }
+    const send = document.querySelector(".say .send");
+    const sr = send?.getBoundingClientRect();
+    const sendInScreen = !!sr && sr.width > 0 && sr.height > 0 && sr.left >= -1 && sr.right <= iw + 1 && sr.top >= -1 && sr.bottom <= ih + 1;
+    const dict = document.querySelector(".say .voice-btn");
+    const dr = dict?.getBoundingClientRect();
+    const dictateInScreen = !dict || (!!dr && dr.width > 0 && dr.height > 0 && dr.left >= -1 && dr.right <= iw + 1 && dr.top >= -1 && dr.bottom <= ih + 1);
+    const rem = document.querySelector(".tray li[data-wait] .tray-remove")?.getBoundingClientRect();
+    return {
+      iw, ih,
+      waitFound: candidates.length > 0,
+      waitInScreen,
+      waitRect,
+      trayRect: tr ? { l: Math.round(tr.left), r: Math.round(tr.right), t: Math.round(tr.top), b: Math.round(tr.bottom) } : undefined,
+      sendRect: sr ? { l: Math.round(sr.left), r: Math.round(sr.right), t: Math.round(sr.top), b: Math.round(sr.bottom), w: Math.round(sr.width), h: Math.round(sr.height) } : undefined,
+      sendInScreen,
+      dictateInScreen,
+      removeH: Math.round(rem?.height ?? 0),
+    };
+  })()`)
+  need(res.waitFound, `${label}: waiting text element not found: ${JSON.stringify(res)}`)
+  need(res.waitInScreen, `${label}: waiting file text lies outside screen or clipped by tray: ${JSON.stringify(res)}`)
+  need(res.sendInScreen, `${label}: Send button not inside screen: ${JSON.stringify(res)}`)
+  need(res.dictateInScreen, `${label}: Dictate button not inside screen: ${JSON.stringify(res)}`)
+  if (!opts?.desktop) {
+    need((res.sendRect?.h ?? 0) >= 44 && res.removeH >= 44, `${label}: touch targets smaller than 44px: ${JSON.stringify(res)}`)
+  }
+}
+
 async function clickCenter(page: Page, selector: string, opts?: { touch?: boolean }) {
   const rect = await page.eval<{ x: number; y: number; w: number; h: number; hit: string; inside: boolean; trayRect?: any } | null>(`(() => {
     const el = document.querySelector(${JSON.stringify(selector)});
@@ -607,8 +670,24 @@ async function main() {
       const sub = document.querySelectorAll(".tray li small")[2]?.textContent ?? "";
       return sub.includes("Waits for the connection");
     })()`, { timeout: 15_000, label: "Waiting for connection label" })
+    await Bun.sleep(120)
 
-    await checkNoHorizontalScroll(page, "390px tray with photo, video, waiting upload")
+    await checkWaitingTrayVisible(page, "390x844 tray with 3 files (photo, video, waiting)")
+    await page.setViewport({ width: 360, height: 800, scale: 3, mobile: true, touch: true })
+    await Bun.sleep(120)
+    await checkWaitingTrayVisible(page, "360x800 tray with 3 files (photo, video, waiting)")
+    await page.setViewport({ width: 360, height: 420, scale: 3, mobile: true, touch: true })
+    await Bun.sleep(120)
+    await checkWaitingTrayVisible(page, "360x420 low-screen tray with 3 files")
+    await page.setViewport({ width: 390, height: 420, scale: 3, mobile: true, touch: true })
+    await Bun.sleep(120)
+    await checkWaitingTrayVisible(page, "390x420 low-screen tray with 3 files")
+    await page.setViewport({ width: 1440, height: 900, scale: 2, mobile: false, touch: false })
+    await Bun.sleep(150)
+    await checkWaitingTrayVisible(page, "1440x900 desktop tray with 3 files", { desktop: true })
+    await page.setViewport("phone")
+    await Bun.sleep(150)
+
     if (WANT_SHOTS) {
       await page.shot(join(SHOTS_DIR, "tray-phone-dark.png"))
       await page.setTheme("light")
@@ -634,6 +713,73 @@ async function main() {
     const st5mb = readDbDocs<Media>(server.home, "media").find(m => m.name === "notes-5mb.txt")
     need(st5mb, "notes-5mb.txt not stored after offline resume")
     need(sha256Hex(readFileSync(join(server.home, "media", st5mb.id))) === sha256Hex(chunked5MbBytes), "Resumed 5 MB file hash mismatch")
+
+    // --- 8b. Ten files with an offline waiting upload: waiting text & Send stay inside 360/390px and 420px height ---
+    await page.chooseFiles('.say input[type="file"]', [
+      join(SAMPLES, "small-gps.jpg"),
+      join(SAMPLES, "small-gps.jpg"),
+      join(SAMPLES, "small-gps.jpg"),
+      join(SAMPLES, "small-gps.jpg"),
+      join(SAMPLES, "small-gps.jpg"),
+      join(SAMPLES, "small-gps.jpg"),
+    ])
+    await page.waitFor(`(() => {
+      const items = [...document.querySelectorAll(".tray li")];
+      return items.length === 9 && items.every(li => !li.querySelector(":scope > i") && !li.hasAttribute("data-wrong"));
+    })()`, { timeout: 25_000, label: "9 ready files in tray" })
+
+    await page.setNetwork({ offline: false, latency: 80, download: 512 * 1024, upload: 400 * 1024 })
+    await page.chooseFiles('.say input[type="file"]', [cancel4MbPath])
+    await page.waitFor(`(() => {
+      const sub = document.querySelectorAll(".tray li small")[9]?.textContent ?? "";
+      return /of 4 MB/.test(sub);
+    })()`, { timeout: 12_000, label: "10th file showing byte progress" })
+
+    await page.setNetwork("offline")
+    await page.waitFor(`(() => {
+      const sub = document.querySelectorAll(".tray li small")[9]?.textContent ?? "";
+      return sub.includes("Waits for the connection");
+    })()`, { timeout: 15_000, label: "10th file waiting offline" })
+    await Bun.sleep(120)
+
+    await checkWaitingTrayVisible(page, "390x844 tray with 10 files")
+    await page.setViewport({ width: 360, height: 800, scale: 3, mobile: true, touch: true })
+    await Bun.sleep(120)
+    await checkWaitingTrayVisible(page, "360x800 tray with 10 files")
+    await page.setViewport({ width: 360, height: 420, scale: 3, mobile: true, touch: true })
+    await Bun.sleep(120)
+    await checkWaitingTrayVisible(page, "360x420 low-screen tray with 10 files")
+    await page.setViewport({ width: 390, height: 420, scale: 3, mobile: true, touch: true })
+    await Bun.sleep(120)
+    await checkWaitingTrayVisible(page, "390x420 low-screen tray with 10 files")
+    await page.setViewport("phone")
+    await Bun.sleep(120)
+
+    // Screen reader live region announces the state change (not every percent).
+    const srText = await page.eval<string>(`document.querySelector(".tray-sr")?.textContent ?? ""`)
+    need(srText.includes("Waits for the connection"), `Screen reader region missing waiting state: "${srText}"`)
+
+    // If the user scrolls back to card 1 while card 10 waits, the waiting status stays visible without scrolling,
+    // and tapping the status bar jumps straight back to card 10.
+    await page.eval(`(() => {
+      const ul = document.querySelector(".tray");
+      if (ul) { ul.scrollLeft = 0; ul.dispatchEvent(new Event("scroll")); }
+    })()`)
+    await Bun.sleep(100)
+    await checkWaitingTrayVisible(page, "390x844 tray with 10 files after scrolling to start")
+    await clickCenter(page, ".tray-status", { touch: true })
+    await Bun.sleep(100)
+    await checkWaitingTrayVisible(page, "390x844 tray with 10 files after tapping status bar")
+
+    // Cancel the 10th waiting upload and remove the 6 extra small-gps copies before reload test.
+    await clickCenter(page, 'button.tray-remove[aria-label="Remove cancel-4mb.txt"]', { touch: true })
+    await page.waitFor(`document.querySelectorAll(".tray li").length === 9`, { timeout: 5_000, label: "10th file cancelled" })
+    await page.setNetwork("online")
+    for (let i = 0; i < 6; i++) {
+      await clickCenter(page, 'button.tray-remove[aria-label="Remove small-gps.jpg"]', { touch: true })
+      await Bun.sleep(40)
+    }
+    await page.waitFor(`document.querySelectorAll(".tray li").length === 3`, { timeout: 5_000, label: "Back to 3 ready files" })
 
     // --- 9. Reload survival: ready files survive, in-flight file says plainly choose it again ---
     await page.setNetwork({ offline: false, latency: 20, download: -1, upload: 50 * 1024 })
