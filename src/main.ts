@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url"
 import type { Server as Listener } from "bun"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { care, careNow, undo } from "./care.ts"
+import { modelList, refreshModels, setStar, watchCatalog } from "./catalog.ts"
 import { defaults, elastic, go, stopAll } from "./elastic.ts"
 import { wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
@@ -11,6 +12,7 @@ import { history } from "./history.ts"
 import { speak } from "./leaders.ts"
 import { chooseLogo, logos, LogoTooBig, serveLogo, uploadOwn } from "./logo.ts"
 import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
+import { MODEL_KEY_RE } from "./model-list.ts"
 import * as push from "./push.ts"
 import { act, archiveProject, engine } from "./quests.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
@@ -254,6 +256,7 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
   rent: setRent,
   "rent.stop": async () => { await stopAll() },
   "rent.go": () => { go() },
+  "model.star"(x) { setStar(match(x.model, MODEL_KEY_RE, "A model is written as provider/model."), flag(x.on)) },
 }
 const GUESTS = new Set(["say", "typing", "room.leave", "older", "search", "feast", "push.look"])
 
@@ -498,6 +501,22 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     const f = rooms.maySeeLogo(me, rest, more)
     return f ? serveLogo(f, r.method === "HEAD") : missing()
   }
+  if (path === "/models" && reads) {
+    if (r.headers.has("origin") && !ours(r)) return wrong(403, "Wrong origin.")
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    if (!me.owner) return wrong(403, "Only the owner can do that.")
+    return Response.json(modelList())
+  }
+  if (path === "/models/refresh" && r.method === "POST") {
+    if (!ours(r)) return wrong(403, "Wrong origin.")
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    if (!me.owner) return wrong(403, "Only the owner can do that.")
+    if (stopping) return wrong(503, "Ichor is restarting.")
+    if (tooMany(`models ${me.id}`, 30)) return wrong(429, "That was too much at once. Wait a moment.")
+    return Response.json(await refreshModels())
+  }
   return new Response("Nothing here.", { status: 404 })
 }
 
@@ -601,5 +620,5 @@ ready = true
 console.log(`Ichor ${version.slice(0, 9)} listens on ${origin || server.url}`)
 if (!process.env.ICHOR_EMPTY) {
   // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
-  for (const loop of [watchServers, engine, care, elastic, habits, logos]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+  for (const loop of [watchServers, engine, care, elastic, habits, logos, watchCatalog]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
 }

@@ -126,14 +126,25 @@ export function byRole(map: RoleMap): Agent {
 const FAKE_T3 = `import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 const home = process.env.T3CODE_HOME!
 const threadsDir = \`\${home}/threads\`, worktreesDir = \`\${home}/worktrees\`
-const projectsFile = \`\${home}/projects.json\`, urlFile = \`\${home}/agent.url\`, refuseFile = \`\${home}/refuse-settle.json\`
+const projectsFile = \`\${home}/projects.json\`, urlFile = \`\${home}/agent.url\`, refuseFile = \`\${home}/refuse-settle.json\`, sessionsFile = \`\${home}/sessions.json\`, limitsFile = \`\${home}/limits.json\`
 mkdirSync(threadsDir, { recursive: true })
 mkdirSync(worktreesDir, { recursive: true })
 
 const args = process.argv.slice(2)
 const flag = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined }
 const flags = (name: string) => { const out: string[] = []; for (let i = 0; i < args.length; i++) if (args[i] === name && args[i + 1] !== undefined) out.push(args[i + 1]!); return out }
-const effortOf = () => flags("--option").find(x => x.startsWith("effort="))?.slice(7) ?? ""
+const providerOpt: Record<string, string> = { claudeAgent: "effort", antigravity: "thought_level", opencode: "variant", codex: "reasoningEffort" }
+const optionsOf = (provider: string) => {
+  const want = providerOpt[provider] ?? "effort"
+  const kept: { id: string; value: string }[] = []
+  for (const raw of flags("--option")) {
+    const eq = raw.indexOf("=")
+    if (eq <= 0) continue
+    const id = raw.slice(0, eq), value = raw.slice(eq + 1)
+    if (id === want && value) kept.push({ id, value })
+  }
+  return kept.slice(-1)
+}
 const atomicWrite = (path: string, data: unknown) => { const tmp = \`\${path}.\${process.pid}.\${Math.random().toString(36).slice(2)}\`; writeFileSync(tmp, JSON.stringify(data)); renameSync(tmp, path) }
 const threadPath = (id: string) => \`\${threadsDir}/\${id}.json\`
 const readThread = (id: string) => { const p = threadPath(id); return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : undefined }
@@ -182,15 +193,49 @@ if (cmd === "thread" && sub === "show") {
   process.exit(0)
 }
 
+if (cmd === "auth" && sub === "session" && args[2] === "issue") {
+  const sessionId = \`ses-\${crypto.randomUUID().slice(0, 12)}\`, token = \`tok-\${crypto.randomUUID()}\`, subject = flag("--subject") ?? ""
+  const list: { sessionId: string; token: string; subject: string }[] = existsSync(sessionsFile) ? JSON.parse(readFileSync(sessionsFile, "utf8")) : []
+  list.push({ sessionId, token, subject })
+  atomicWrite(sessionsFile, list)
+  console.log(JSON.stringify({ sessionId, token, subject, scopes: flags("--scope") }))
+  process.exit(0)
+}
+
+if (cmd === "auth" && sub === "session" && args[2] === "revoke") {
+  const sid = args[3]
+  const list: { sessionId: string; token: string; subject: string }[] = existsSync(sessionsFile) ? JSON.parse(readFileSync(sessionsFile, "utf8")) : []
+  atomicWrite(sessionsFile, list.filter(s => s.sessionId !== sid))
+  console.log(JSON.stringify({ ok: true }))
+  process.exit(0)
+}
+
+if (cmd === "mcp" && sub === "url") {
+  const mcpUrl = readFileSync(urlFile, "utf8").trim().replace(/\\/turn$/, "/mcp")
+  console.error("Hint: authenticate with a scoped mcp-client bearer token.")
+  console.log(JSON.stringify({ url: mcpUrl }))
+  process.exit(0)
+}
+
+if (cmd === "usage" && sub === "limits") {
+  console.log(existsSync(limitsFile) ? readFileSync(limitsFile, "utf8") : JSON.stringify({ readAt: new Date().toISOString(), cached: true, accounts: [] }))
+  process.exit(0)
+}
+
 if (cmd === "thread" && sub === "configure") {
   const id = args[2]!, d = readThread(id)
   if (!d) { console.error("The thread is no longer available."); process.exit(1) }
-  const provider = flag("--provider") ?? d.provider, model = flag("--model") ?? d.model, effort = effortOf()
-  d.provider = provider; d.model = model; d.effort = effort
+  const nextProvider = flag("--provider"), nextModel = flag("--model")
+  if (!nextProvider && !nextModel) {
+    console.log(JSON.stringify({ instanceId: d.provider, model: d.model, ...(d.options?.length ? { options: d.options } : {}) }))
+    process.exit(0)
+  }
+  const provider = nextProvider ?? d.provider, model = nextModel ?? d.model, opts = optionsOf(provider), effort = opts[0]?.value ?? ""
+  d.provider = provider; d.model = model; d.options = opts; d.effort = effort
   d.fullModel = \`\${provider}/\${model}\${effort ? \`:\${effort}\` : ""}\`
   d.updatedAt = new Date().toISOString()
   atomicWrite(threadPath(id), d)
-  console.log(JSON.stringify({ ok: true }))
+  console.log(JSON.stringify({ instanceId: d.provider, model: d.model, ...(d.options?.length ? { options: d.options } : {}) }))
   process.exit(0)
 }
 
@@ -220,7 +265,7 @@ if (cmd === "thread" && sub === "settle") {
 
 if (cmd === "thread" && sub === "start") {
   const projectDir = args[2]!, message = await readInput(args[3])
-  const title = flag("--title") ?? "", provider = flag("--provider") ?? "", model = flag("--model") ?? "", effort = effortOf()
+  const title = flag("--title") ?? "", provider = flag("--provider") ?? "", model = flag("--model") ?? "", opts = optionsOf(provider), effort = opts[0]?.value ?? ""
   const base = flag("--worktree") ?? "HEAD", branch = flag("--branch") ?? ""
   const fullModel = \`\${provider}/\${model}\${effort ? \`:\${effort}\` : ""}\`
   const threadId = \`thr-\${crypto.randomUUID().slice(0, 12)}\`
@@ -233,7 +278,7 @@ git -C "$DIR" worktree add -q -B "$BRANCH" "$WT" "$BASE"\`
   const wt = Bun.spawnSync(["bash", "-c", wtScript], { env: { ...process.env, DIR: projectDir, BRANCH: branch, WT: worktree, BASE: base }, stdout: "pipe", stderr: "pipe" })
   if (wt.exitCode !== 0) { console.error(new TextDecoder().decode(wt.stderr) || "worktree add failed"); process.exit(1) }
   const doc: any = {
-    threadId, projectDir, title, provider, model, effort, fullModel, branch, worktree,
+    threadId, projectDir, title, provider, model, options: opts, effort, fullModel, branch, worktree,
     link: \`t3://trial/\${threadId}\`, status: "running", updatedAt: new Date().toISOString(), runCount: 1, pendingRequestCount: 0,
     messages: [{ role: "user", text: message }],
   }
@@ -337,11 +382,44 @@ type RecordedTurn = { thread: string; title: string; model: string; message: str
 let currentAgent: Agent = () => { throw new Error("No scenario agent set.") }
 let currentTurns: RecordedTurn[] = []
 
+const TRIAL_CAPABILITIES = {
+  providers: [
+    { providerInstanceId: "claudeAgent", driverKind: "claudeAgent", canRunChildTask: true, constraints: [], models: [
+      { id: "claude-opus-5-6", label: "Claude Opus 5.6", favorite: true, options: [{ id: "effort", values: ["low", "medium", "high", "xhigh", "max"], default: "medium" }] },
+      { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", options: [{ id: "effort", values: ["low", "medium", "high", "xhigh", "max"], default: "high" }] },
+      { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", options: [{ id: "effort", values: ["low", "medium", "high", "xhigh", "max"], default: "medium" }] },
+    ] },
+    { providerInstanceId: "antigravity", driverKind: "antigravity", canRunChildTask: true, constraints: [], models: [
+      { id: "gemini-4-neon", label: "Gemini Neon", favorite: true, options: [{ id: "thought_level", values: ["low", "medium", "high", "xhigh"], default: "high" }] },
+    ] },
+    { providerInstanceId: "opencode", driverKind: "opencode", canRunChildTask: true, constraints: [], models: [
+      { id: "zai-coding-plan/glm-5.4", label: "glm-5.4", options: [{ id: "variant", values: ["t3:default", "low", "high", "max"], default: "t3:default" }] },
+    ] },
+    { providerInstanceId: "codex", driverKind: "codex", canRunChildTask: true, constraints: [], models: [
+      { id: "gpt-6.3-astra", options: [{ id: "reasoningEffort", values: ["low", "medium", "high", "xhigh", "max"], default: "medium" }] },
+    ] },
+  ],
+}
+
 const agentServer = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   async fetch(r) {
     try {
+      if (new URL(r.url).pathname === "/mcp") {
+        const auth = r.headers.get("authorization") ?? ""
+        const tok = auth.startsWith("Bearer ") ? auth.slice(7) : ""
+        const sf = `${t3Home}/sessions.json`
+        const sessions: { sessionId: string; token: string; subject: string }[] = existsSync(sf) ? JSON.parse(readFileSync(sf, "utf8")) : []
+        if (!sessions.some(s => s.token === tok && s.subject === "mcp-client")) return new Response("Unauthorized", { status: 401 })
+        const rpc = await r.json() as { id?: unknown; method?: string; params?: { name?: string } }
+        if (rpc.method === "initialize") return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} } } }, { headers: { "mcp-session-id": "trial-mcp-1" } })
+        if (rpc.method === "notifications/initialized") return new Response(null, { status: 202 })
+        if (rpc.method === "tools/call" && rpc.params?.name === "orchestrator_capabilities") {
+          return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: JSON.stringify(TRIAL_CAPABILITIES) }] } })
+        }
+        return Response.json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32601, message: "Unknown method" } })
+      }
       const body = await r.json() as RecordedTurn
       currentTurns.push(body)
       const turn: Turn = {
