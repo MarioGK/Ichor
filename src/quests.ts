@@ -22,6 +22,7 @@ import { line as statusLine, openWait, say, WAIT_PLACE, type SayOpts } from "./s
 import { all, get, newId, remove, save } from "./store.ts"
 import * as t3 from "./t3.ts"
 import type { FailCause, Finding, Happened, MergeFrom, Project, Proof, Prove, Quest, QuestState, Run, Server, StepKind, StuckCause, Task, Tier } from "./types.ts"
+import { validateSigilChoice } from "./web/game/sigil/catalogue.ts"
 
 export { git, type Git } from "./git.ts"
 export { wish } from "./god.ts"
@@ -297,6 +298,19 @@ function fitSentences(text: string, max: number): string {
     if (out) return out
   }
   return cutWord(s, max)
+}
+
+const plainLine = (x: unknown) => fitSentences(clean(x), 90)
+
+export function readSigil(x: unknown): NonNullable<NonNullable<Quest["plan"]>["sigil"]> | undefined {
+  if (!x || typeof x !== "object" || Array.isArray(x)) return undefined
+  const rec = x as { subject?: unknown; act?: unknown; ground?: unknown }
+  const subject = clean(rec.subject, 60)
+  const act = clean(rec.act, 60)
+  const ground = clean(rec.ground, 60)
+  if (!subject || !act || !ground) return undefined
+  const v = validateSigilChoice({ subject, act, ground })
+  return v.ok ? { subject: v.subject, act: v.act, ground: v.ground } : undefined
 }
 
 /** Delivery message: line 1 is what is new, line 2 is proofLine(), line 3 is where to try it (omitted if none). Each <= 200 chars. */
@@ -839,7 +853,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
 
 // --- One step of a quest ---
 
-type Plan = { summary?: unknown; field?: unknown; hard?: unknown; tasks?: unknown; tests?: unknown; judge?: unknown; risks?: unknown; assumed?: unknown; ask?: unknown; tavern?: unknown; helped?: unknown }
+type Plan = { summary?: unknown; gets?: unknown; sigil?: unknown; field?: unknown; hard?: unknown; tasks?: unknown; tests?: unknown; judge?: unknown; risks?: unknown; assumed?: unknown; ask?: unknown; tavern?: unknown; helped?: unknown }
 
 const fmtNum = (n: number) => n.toLocaleString("en-US")
 const measuredLen = (x: unknown) => {
@@ -903,7 +917,7 @@ export function readTasks(x: unknown, p?: Project, x2: { after?: number; done?: 
   const tasks = raw.map(({ t, title, brief }, i) => {
     const n = offset + i + 1
     const model = p ? allow(p, "party", t.model) : undefined
-    const plain = clean(t.plain, 200)
+    const plain = plainLine(t.plain)
     const prove = readProve(t.proof)
     return {
       n, title, ...(plain && { plain }), brief, role: (["scout", "builder", "tester"] as const).find(r => r === t.role) ?? "builder",
@@ -1381,7 +1395,18 @@ async function planning(p: Project, q: Kept) {
   }
   for (const t of tasks) save("task", { id: `${q.id}-${t.n}`, quest: q.id, ...t, files: t.files.length ? t.files : undefined, state: "waiting", tries: 0 })
   const judge = allow(p, "judge", a.judge)
-  const plan = { summary: clean(a.summary) || q.title, tests: texts(a.tests, FINDINGS_MAX, FINDING_MAX), risks: texts(a.risks, 8, 300), assumed: texts(a.assumed, FINDINGS_MAX, FINDING_MAX), hard: Math.min(5, Math.max(1, Math.round(Number(a.hard)) || 1)), ...(judge && { judge }) }
+  const gets = plainLine(a.gets)
+  const sigil = readSigil(a.sigil)
+  const plan: NonNullable<Quest["plan"]> = {
+    summary: clean(a.summary) || q.title,
+    ...(gets && { gets }),
+    ...(sigil && { sigil }),
+    tests: texts(a.tests, FINDINGS_MAX, FINDING_MAX),
+    risks: texts(a.risks, 8, 300),
+    assumed: texts(a.assumed, FINDINGS_MAX, FINDING_MAX),
+    hard: Math.min(5, Math.max(1, Math.round(Number(a.hard)) || 1)),
+    ...(judge && { judge }),
+  }
   const ask = a.ask === true
   const files = [...new Set([...(keepBranch ? now.files ?? [] : []), ...tasks.flatMap(t => t.files)])]
   const nextState: QuestState = ask ? "asking" : "working"
@@ -2561,7 +2586,7 @@ function checkProblems(a: { problems?: unknown; checks?: unknown }): string[] {
   return [...probs, ...badChecks]
 }
 
-type RawFinding = { text: string; weight: "must" | "later"; was?: number; asked?: { of?: number; what: string; saw: string } }
+type RawFinding = { text: string; plain?: string; weight: "must" | "later"; was?: number; asked?: { of?: number; what: string; saw: string } }
 
 const REPEAT_STOP = new Set(
   "a an and are as at be been being but by can could did do does for from had has have in into is it its just no not of on only or see still that the their them then there these they this those to was were what when where which while who why will with above below also".split(" "),
@@ -2616,7 +2641,7 @@ function askedRepeatsFinding(asked: { what: string; saw: string }, text: string,
   return false
 }
 
-function readRawFindings(a: { findings?: unknown; problems?: unknown }): RawFinding[] {
+export function readRawFindings(a: { findings?: unknown; problems?: unknown }): RawFinding[] {
   const out: RawFinding[] = []
   const seen = new Set<string>()
   for (const item of list(a.findings, FINDINGS_MAX)) {
@@ -2626,12 +2651,13 @@ function readRawFindings(a: { findings?: unknown; problems?: unknown }): RawFind
       continue
     }
     if (!item || typeof item !== "object") continue
-    const rec = item as { text?: unknown; stops?: unknown; was?: unknown }
+    const rec = item as { text?: unknown; plain?: unknown; stops?: unknown; was?: unknown }
     const text = clean(rec.text, FINDING_MAX)
     if (!text) continue
+    const plain = plainLine(rec.plain) || undefined
     const weight: "must" | "later" = rec.stops === "later" ? "later" : "must"
     const was = typeof rec.was === "number" && Number.isInteger(rec.was) && rec.was >= 0 ? rec.was : undefined
-    out.push({ text, weight, was })
+    out.push({ text, ...(plain && { plain }), weight, was })
     seen.add(normFinding(text))
   }
   for (const item of list(a.problems, FINDINGS_MAX)) {
@@ -2643,11 +2669,11 @@ function readRawFindings(a: { findings?: unknown; problems?: unknown }): RawFind
   return out
 }
 
-function readMissingAsked(raw: unknown): RawFinding[] {
+export function readMissingAsked(raw: unknown): RawFinding[] {
   const out: RawFinding[] = []
   for (const item of list(raw, FINDINGS_MAX)) {
     if (!item || typeof item !== "object") continue
-    const rec = item as { of?: unknown; what?: unknown; there?: unknown; saw?: unknown; was?: unknown }
+    const rec = item as { of?: unknown; what?: unknown; there?: unknown; saw?: unknown; was?: unknown; plain?: unknown }
     if (rec.there === true) continue
     const what = clean(rec.what, FINDING_MAX)
     const saw = clean(rec.saw, FINDING_MAX)
@@ -2655,7 +2681,8 @@ function readMissingAsked(raw: unknown): RawFinding[] {
     const was = typeof rec.was === "number" && Number.isInteger(rec.was) && rec.was >= 0 ? rec.was : undefined
     const label = what || (ofN ? `wish ${ofN}` : "something asked for")
     const text = clean(`Asked for and not there: ${label}${saw ? ` (${saw})` : ""}`, FINDING_MAX)
-    if (text) out.push({ text, weight: "must", was, asked: { of: ofN, what, saw } })
+    const plain = plainLine(rec.plain) || undefined
+    if (text) out.push({ text, ...(plain && { plain }), weight: "must", was, asked: { of: ofN, what, saw } })
   }
   return out
 }
@@ -2679,7 +2706,7 @@ function askedUsable(raw: unknown, wishes: { n: number; text: string }[]): boole
   return wishes.every(w => covered.has(w.n))
 }
 
-function applyFindings(
+export function applyFindings(
   earlier: Finding[] | undefined,
   incoming: RawFinding[],
   round: number,
@@ -2703,7 +2730,7 @@ function applyFindings(
   }
   let nextN = 1 + Math.max(0, ...findings.map(f => f.n))
 
-  type Merged = { text: string; weight: "must" | "later"; prev?: Finding; isNew: boolean; fromAsked: boolean; wishes: number[] }
+  type Merged = { text: string; plain?: string; weight: "must" | "later"; prev?: Finding; isNew: boolean; fromAsked: boolean; wishes: number[] }
   const merged: Merged[] = []
   const mergedByNorm = new Map<string, Merged>()
   const pushWish = (list: number[], ofN?: number) => { if (ofN !== undefined && !list.includes(ofN)) list.push(ofN) }
@@ -2718,6 +2745,7 @@ function applyFindings(
     const cur = mergedByNorm.get(norm)
     if (cur) {
       if (!cur.prev && prev) cur.prev = prev
+      if (!cur.plain && item.plain) cur.plain = item.plain
       if (item.weight === "must") {
         if (cur.weight !== "must") {
           cur.text = item.text
@@ -2730,7 +2758,7 @@ function applyFindings(
         cur.isNew = false
       }
     } else {
-      const m: Merged = { text: item.text, weight: item.weight, prev, isNew: itemIsNew, fromAsked: false, wishes: [] }
+      const m: Merged = { text: item.text, ...(item.plain && { plain: item.plain }), weight: item.weight, prev, isNew: itemIsNew, fromAsked: false, wishes: [] }
       merged.push(m)
       mergedByNorm.set(norm, m)
     }
@@ -2746,6 +2774,7 @@ function applyFindings(
     const sameRoundMust = merged.find(m => !m.fromAsked && m.weight === "must" && askedRepeatsFinding(item.asked!, item.text, m.text))
     if (sameRoundMust) {
       pushWish(sameRoundMust.wishes, item.asked.of)
+      if (!sameRoundMust.plain && item.plain) sameRoundMust.plain = item.plain
       if ((item.was !== undefined && item.was > 0) || byNorm) {
         sameRoundMust.isNew = false
         if (!sameRoundMust.prev) sameRoundMust.prev = byWas ?? byNorm
@@ -2772,6 +2801,7 @@ function applyFindings(
     const cur = mergedByNorm.get(norm)
     if (cur) {
       if (!cur.prev && prev) cur.prev = prev
+      if (!cur.plain && item.plain) cur.plain = item.plain
       pushWish(cur.wishes, item.asked.of)
       if (cur.weight !== "must") {
         cur.text = item.text
@@ -2782,7 +2812,7 @@ function applyFindings(
       }
     } else {
       const wishes = item.asked.of !== undefined ? [item.asked.of] : []
-      const m: Merged = { text: item.text, weight: "must", prev, isNew: itemIsNew, fromAsked: true, wishes }
+      const m: Merged = { text: item.text, ...(item.plain && { plain: item.plain }), weight: "must", prev, isNew: itemIsNew, fromAsked: true, wishes }
       merged.push(m)
       mergedByNorm.set(norm, m)
     }
@@ -2807,14 +2837,17 @@ function applyFindings(
     let entry: Finding
     if (m.prev && !claimedEarlier.has(m.prev.n) && !(m.weight === "later" && m.prev.weight === "must" && mustClaims.has(m.prev.n))) {
       entry = m.prev
+      const sameText = normFinding(entry.text) === normFinding(m.text)
       entry.text = m.text
+      if (m.plain) entry.plain = m.plain
+      else if (!sameText) delete entry.plain
       if (!entry.rounds.includes(round)) entry.rounds.push(round)
       entry.open = true
       if (m.weight === "must") entry.weight = "must"
       addWishes(entry, m.wishes)
       claimedEarlier.add(m.prev.n)
     } else {
-      entry = { n: nextN++, text: m.text, weight: m.weight, rounds: [round], open: true }
+      entry = { n: nextN++, text: m.text, ...(m.plain && { plain: m.plain }), weight: m.weight, rounds: [round], open: true }
       addWishes(entry, m.wishes)
       findings.push(entry)
     }
