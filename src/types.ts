@@ -543,6 +543,7 @@ export type Routine = {
   run?: Run
   at: number
   ended?: number
+  undoneAt?: number
   changes?: string[]
   why?: string
   undo?: { kind: Kind; doc: unknown }[]

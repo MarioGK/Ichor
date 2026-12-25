@@ -5,7 +5,7 @@
  */
 import { wish } from "./god.ts"
 import * as home from "./home.ts"
-import { line, looksSecret, NOTE } from "./leaders.ts"
+import { alike, block, line, looksSecret, NOTE } from "./leaders.ts"
 import { allowed } from "./servers.ts"
 import { all, get, newId, save } from "./store.ts"
 import { applyPassageEdit, matchesOnce, ruleKey, sameRule } from "./tighten.ts"
@@ -13,6 +13,8 @@ import type { Leader, Memory, Message, Project, Suggest, Tier } from "./types.ts
 
 export const TIERS: readonly Tier[] = ["god", "leader", "party", "judge", "helper"]
 const RULES: readonly Project["rule"][] = ["any", "only", "but"]
+const SKILL_SLUG = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/
+const MAX_SKILL_TEXT = 10_000
 
 export const tierName = (t: Tier): string =>
   t === "god" ? "God" : t === "leader" ? "Leader" : t === "party" ? "Party" : t === "judge" ? "Angel" : "Helpers"
@@ -145,7 +147,47 @@ export function sameWish(aText: string, bText: string): boolean {
   return (shared >= 3 && shared / smaller >= 0.5) || (shared >= 2 && shared / smaller >= 0.6)
 }
 
-/** Existing suggestion messages relevant to a workspace (its own suggestions, Ichor-wide wishes, and shared-instructions rules). */
+/** True when two skill proposals cover the same working method, even under another name. */
+export function sameSkill(
+  a: Pick<Extract<Suggest, { kind: "skill" }>, "name" | "description" | "text">,
+  b: Pick<Extract<Suggest, { kind: "skill" }>, "name" | "description" | "text">,
+): boolean {
+  if (a.name.trim().toLowerCase() === b.name.trim().toLowerCase()) return true
+  if (alike(a.text, b.text) || sameWish(a.text, b.text)) return true
+  if (alike(a.description, b.description) || sameWish(a.description, b.description)) return true
+  const aFull = `${a.description}\n${a.text}`
+  const bFull = `${b.description}\n${b.text}`
+  return alike(aFull, bFull) || sameWish(aFull, bFull)
+}
+
+function yamlScalar(v: string): string {
+  const clean = v.replace(/[\r\n]+/g, " ").trim()
+  if (/^[A-Za-z0-9][A-Za-z0-9 .,()/_-]*$/.test(clean) && !/:\s/.test(clean) && !clean.endsWith(":")) {
+    return clean
+  }
+  return JSON.stringify(clean)
+}
+
+function stripFrontMatter(text: string): string {
+  const norm = text.replace(/\r\n/g, "\n").trim()
+  if (!norm.startsWith("---\n")) return norm
+  const rest = norm.slice(4)
+  const end = rest.search(/^---[ \t]*(?:\n|$)/m)
+  if (end < 0) return norm
+  return rest.slice(end).replace(/^---[ \t]*\n?/, "").trim()
+}
+
+/** Formats a skill suggestion into a valid SKILL.md document with front matter and source at the end. */
+export function formatSkillMd(
+  s: Pick<Extract<Suggest, { kind: "skill" }>, "name" | "description" | "text" | "from">,
+): string {
+  const body = stripFrontMatter(s.text)
+  const sources = (s.from ?? []).map(x => x.replace(/\s+/g, " ").trim()).filter(Boolean)
+  const footer = sources.length ? `\n\nSource: ${sources.join("; ")}\n` : "\n"
+  return `---\nname: ${s.name}\ndescription: ${yamlScalar(s.description)}\n---\n\n${body}${footer}`
+}
+
+/** Existing suggestion messages relevant to a workspace (its own suggestions, Ichor-wide wishes, folder skills, and shared-instructions rules). */
 export function existingSuggestions(projectId: string): Message[] {
   return all("message")
     .filter(m =>
@@ -153,6 +195,7 @@ export function existingSuggestions(projectId: string): Message[] {
       && !!m.suggest
       && (m.project === projectId
         || m.suggest.kind === "wish"
+        || m.suggest.kind === "skill"
         || (m.suggest.kind === "rule" && m.suggest.place === "god/INSTRUCTIONS.md")),
     )
     .sort((a, b) => b.at - a.at || b.id.localeCompare(a.id))
@@ -164,6 +207,7 @@ export function alreadySeen(candidate: Suggest, prior: readonly Suggest[]): bool
     if (old.key === candidate.key) return true
     if (candidate.kind === "wish" && old.kind === "wish" && sameWish(candidate.text, old.text)) return true
     if (candidate.kind === "rule" && old.kind === "rule" && sameRule(candidate, old)) return true
+    if (candidate.kind === "skill" && old.kind === "skill" && sameSkill(candidate, old)) return true
   }
   return false
 }
@@ -277,6 +321,39 @@ export function prepare(p: Project, raw: any, batch: readonly Suggest[] = [], ro
     return alreadySeen(s, prior) ? undefined : s
   }
 
+  if (raw.kind === "skill" || raw.kind === "folder-skill") {
+    if (typeof raw.name !== "string" || looksSecret(raw.name)) return undefined
+    const name = home.slugify(raw.name, 64, "")
+    if (!name || !SKILL_SLUG.test(name) || looksSecret(name)) return undefined
+    const description = line(raw.description, 1_024)
+    const rawBody = block(raw.text, MAX_SKILL_TEXT)
+    if (!description || !rawBody) return undefined
+    const text = stripFrontMatter(rawBody)
+    if (!text || looksSecret(text)) return undefined
+    const rawFrom = Array.isArray(raw.from) ? raw.from : []
+    const from: string[] = []
+    for (const item of rawFrom.slice(0, 12)) {
+      const clean = line(item, 200)
+      if (!clean) return undefined
+      if (!from.includes(clean)) from.push(clean)
+    }
+    if (!from.length) return undefined
+    const md = formatSkillMd({ name, description, text, from })
+    if (looksSecret(md)) return undefined
+    if (!home.parseSkill(`skills/${name}/SKILL.md`, md).ok) return undefined
+    const s: Suggest = {
+      key: keyOf({ kind: "skill", name }),
+      kind: "skill",
+      name,
+      description,
+      text,
+      from,
+      why,
+      state: "open",
+    }
+    return alreadySeen(s, prior) ? undefined : s
+  }
+
   return undefined
 }
 
@@ -308,6 +385,59 @@ export function promptLine(s: Suggest): string {
 
 const FOLDER_RULE_PATH = /^god\/(?:[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?\/)?INSTRUCTIONS\.md$/
 const inFlightRules = new Map<string, Promise<Message>>()
+const inFlightSkills = new Map<string, Promise<Message>>()
+
+async function applyFolderSkill(
+  m: Message,
+  p: Project,
+  s: Suggest & { kind: "skill" },
+  path: string,
+  md: string,
+): Promise<Message> {
+  const existingRun = inFlightSkills.get(m.id)
+  if (existingRun) return existingRun
+  const run = (async () => {
+    const freshMsg = get("message", m.id) ?? m
+    if (!freshMsg.suggest || freshMsg.suggest.state !== "open") return freshMsg
+
+    const curProj = get("project", p.id)
+    if (!curProj) throw new Error("This workspace no longer exists.")
+    if (isArchived(curProj)) throw new Error("This workspace is archived.")
+    if (home.status().state === "off") throw new Error("The God's folder is turned off.")
+
+    const existing = await home.read(path)
+    if (existing && existing.text.trim() !== md.trim()) {
+      throw new Error(`A skill named "${s.name}" already exists in the God's folder with different text.`)
+    }
+
+    const saveId = `skill-${m.id}`
+    const queued = home.queueSave(
+      [{ op: "write", path, text: md }],
+      `Add skill "${s.name}"`,
+      "the owner",
+      saveId,
+    )
+    if (!queued.ok) throw new Error(queued.error)
+    home.homeTick()
+
+    const cur = get("message", m.id) ?? m
+    return save("message", {
+      ...cur,
+      suggest: {
+        ...s,
+        state: "done",
+        at: Date.now(),
+        result: `Added skill "${s.name}" (${path}) to the God's folder.`,
+      },
+    })
+  })()
+  inFlightSkills.set(m.id, run)
+  try {
+    return await run
+  } finally {
+    inFlightSkills.delete(m.id)
+  }
+}
 
 async function applyFolderRule(m: Message, p: Project, s: Suggest & { kind: "rule" }): Promise<Message> {
   const existing = inFlightRules.get(m.id)
@@ -498,7 +628,14 @@ export function answer(id: string, what: "do" | "no"): Message {
       ? `Changed "${short(s.old)}" to "${short(nextText)}".`
       : `Removed "${short(s.old)}" from ${s.place}.`
   } else if (s.kind === "skill") {
-    throw new Error("This suggestion is not possible yet.")
+    if (home.status().state === "off") throw new Error("The God's folder is turned off.")
+    if (!SKILL_SLUG.test(s.name)) throw new Error("That skill name is not valid.")
+    const path = `skills/${s.name}/SKILL.md`
+    const md = formatSkillMd(s)
+    if (looksSecret(md)) throw new Error("Refused: this looks like a key or secret.")
+    const parsed = home.parseSkill(path, md)
+    if (!parsed.ok) throw new Error(parsed.error)
+    return applyFolderSkill(m, p, s, path, md) as unknown as Message
   } else {
     const want = repoKey(ichorRepo())
     const matches = all("project").filter(x => repoKey(x.url) === want)

@@ -185,6 +185,7 @@ function summarizeCareSlot(kind: "tidy" | "improve", since: number, fallback?: R
   const allNotes = done.flatMap(r => r.changes ?? [])
   if (allNotes.length === 1) return allNotes[0]!.slice(0, 200)
   if (done.length) {
+    if (kind === "improve") return "Nothing new to learn."
     if (done.every(r => r.why)) return "Nothing to do."
     return "Nothing had to change."
   }

@@ -360,6 +360,7 @@ type Cache = {
   syncedAt: number
   offline?: string
   files: Map<string, CachedFile>
+  takeBacks: CommitEntry[]
 }
 
 let cache: Cache | undefined
@@ -545,7 +546,7 @@ while IFS= read -r -d '' line; do
   b64=$(git cat-file blob "$sha" | base64 | tr -d '\\r\\n')
   printf '@blob\\t%s\\t%s\\t%s\\t%s\\n' "$sha" "$size" "$path" "$b64"
 done < <(git ls-tree -r -l -z "origin/$BRANCH")
-git -c core.quotepath=false log -n 500 --format='@meta%x09%at%x09%an%x09%s' --name-only "origin/$BRANCH" 2>/dev/null | awk '/^@meta\t/{print; next} NF{print "@mpath\t" $0}' || true
+git -c core.quotepath=false log -n 500 --format='@meta%x09%H%x09%at%x09%an%x09%s' --name-only "origin/$BRANCH" 2>/dev/null | awk '/^@meta\t/{print; next} NF{print "@mpath\t" $0}' || true
 `
 
 async function syncNow(url: string): Promise<Cache | undefined> {
@@ -562,6 +563,7 @@ async function syncNow(url: string): Promise<Cache | undefined> {
   const hadInstructions = /^@had_inst 1$/m.test(r.out)
   const files = new Map<string, CachedFile>()
   const metaMap = new Map<string, { at: number; who: string; why: string }>()
+  const takeBacks: CommitEntry[] = []
   let curMeta: { at: number; who: string; why: string } | undefined
   let totalBytes = 0
   for (const line of r.out.split("\n")) {
@@ -573,8 +575,12 @@ async function syncNow(url: string): Promise<Cache | undefined> {
       totalBytes += buf.length
       files.set(path, { path, text: buf.toString("utf8"), size: Number(sizeStr) || buf.length, sha })
     } else if (line.startsWith("@meta\t")) {
-      const [, atSec = "0", who = "", why = ""] = line.split("\t")
-      curMeta = { at: Number(atSec) * 1000, who, why }
+      const [, commit = "", atSec = "0", who = "", why = ""] = line.split("\t")
+      const at = Number(atSec) * 1000
+      curMeta = { at, who, why }
+      if (HEX_SHA.test(commit) && /^take back\b/i.test(why.trim())) {
+        takeBacks.push({ commit, why, who, at })
+      }
     } else if (line.startsWith("@mpath\t") && curMeta) {
       const path = line.slice("@mpath\t".length)
       if (!metaMap.has(path)) metaMap.set(path, curMeta)
@@ -597,6 +603,7 @@ async function syncNow(url: string): Promise<Cache | undefined> {
     syncedAt: Date.now(),
     offline: r.offline,
     files,
+    takeBacks,
   }
   lastOffline = r.offline
   syncWanted = false
@@ -1629,6 +1636,26 @@ export async function skills(): Promise<SkillSummary[]> {
   const url = resetIfUrlChanged()
   if (!url) return []
   await ensureLoaded(url)
+  const out: SkillSummary[] = []
+  for (const [path, f] of overlaidFiles(url)) {
+    if (!SKILL_MD_PATH.test(path)) continue
+    const parsed = parseSkill(path, f.text)
+    if (parsed.ok) out.push({ name: parsed.name, path, description: parsed.description })
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** Synchronous peek at cached "Take back" commits in the God's folder without starting Git I/O. */
+export function peekTakeBacks(): CommitEntry[] {
+  const url = resetIfUrlChanged()
+  if (!url || !cache || cache.url !== url) return []
+  return cache.takeBacks.slice()
+}
+
+/** Synchronous peek at cached + pending skills in the God's folder without starting Git I/O. */
+export function peekSkills(): SkillSummary[] {
+  const url = resetIfUrlChanged()
+  if (!url) return []
   const out: SkillSummary[] = []
   for (const [path, f] of overlaidFiles(url)) {
     if (!SKILL_MD_PATH.test(path)) continue
