@@ -591,13 +591,16 @@ export type MeterProps = {
   /** Optional discrete parts (draws real segmented blocks when total <= 12, or layered ratios otherwise). */
   parts?: ProgressParts
   tone?: Tone
+  /** Visible heading label above the bar. */
   label?: string
+  /** Accessible label when no visible heading is shown. */
+  ariaLabel?: string
   showPercent?: boolean
   size?: "sm" | "md"
   className?: string
 }
 
-export function Meter({ value, parts, tone = "run", label, showPercent, size = "md", className }: MeterProps) {
+export function Meter({ value, parts, tone = "run", label, ariaLabel, showPercent, size = "md", className }: MeterProps) {
   const clamped = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0))
   const pct = Math.round(clamped * 100)
   const useSegments = parts && parts.total > 0 && parts.total <= 12
@@ -609,7 +612,7 @@ export function Meter({ value, parts, tone = "run", label, showPercent, size = "
       data-size={size}
       data-way=""
       role="progressbar"
-      aria-label={label ?? "Progress"}
+      aria-label={ariaLabel ?? label ?? "Progress"}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={pct}
@@ -806,12 +809,14 @@ export type TipProps = {
   text: string
   title?: string
   tone?: Tone
+  /** Stretch wrapper to full width of its container (for row/grid children). */
+  block?: boolean
   /** Optional explicit trigger; if omitted, renders a 44px info button. */
   children?: ReactNode
   className?: string
 }
 
-export function Tip({ text, title, tone, children, className }: TipProps) {
+export function Tip({ text, title, tone, block, children, className }: TipProps) {
   const tipId = useId()
   const wrapRef = useRef<HTMLSpanElement | null>(null)
   const popRef = useRef<HTMLDivElement | null>(null)
@@ -921,6 +926,7 @@ export function Tip({ text, title, tone, children, className }: TipProps) {
       <span
         ref={wrapRef}
         className={`gk-tip-wrap${className ? ` ${className}` : ""}`}
+        data-block={block || undefined}
         aria-describedby={open ? tipId : undefined}
         onMouseEnter={() => { if (!pinned) setOpen(true) }}
         onMouseLeave={() => { if (!pinned) setOpen(false) }}
@@ -1008,12 +1014,14 @@ export function Sheet({ open, onClose, title, subtitle, tone = "calm", headerExt
     const prevOverflow = document.body.style.overflow
     document.body.style.overflow = "hidden"
 
-    const raf = requestAnimationFrame(() => {
+    const focusInside = () => {
       const box = sheetRef.current
-      if (!box) return
+      if (!box || box.contains(document.activeElement)) return
       const first = box.querySelector<HTMLElement>(FOCUSABLE)
       ;(first ?? box).focus({ preventScroll: true })
-    })
+    }
+    focusInside()
+    const raf = requestAnimationFrame(focusInside)
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -1629,7 +1637,7 @@ export function Now({ items, label = "Now", now: overrideNow, onSelect, classNam
           ) : (
             <div key={d.key} className="gk-now-row">{body}</div>
           )
-          return tip ? <Tip key={d.key} text={tip} title={`${d.who} (${d.kind})`}>{row}</Tip> : row
+          return tip ? <Tip key={d.key} block text={tip} title={`${d.who} (${d.kind})`}>{row}</Tip> : row
         })}
       </div>
     </section>
@@ -1692,7 +1700,7 @@ export function Left({ items, eta, why, max = 5, label = "Left", onItem, classNa
           ) : (
             <div key={l.key} className="gk-line" data-state={l.state}>{content}</div>
           )
-          return l.proof ? <Tip key={l.key} text={l.proof} title="Proof">{el}</Tip> : el
+          return l.proof ? <Tip key={l.key} block text={l.proof} title="Proof">{el}</Tip> : el
         })}
         {extraCount > 0 && (
           <div className="gk-line" data-state="next">
@@ -1770,7 +1778,7 @@ export function Done({ items, label = "Done", defaultOpen = false, onItem, class
             ) : (
               <div key={l.key} className="gk-line" data-state="done">{content}</div>
             )
-            return l.proof ? <Tip key={l.key} text={l.proof} title="Proof">{el}</Tip> : el
+            return l.proof ? <Tip key={l.key} block text={l.proof} title="Proof">{el}</Tip> : el
           })}
         </div>
       )}
@@ -1816,7 +1824,7 @@ export function Stats({ items, onSelect, dense, label = "Developer stats", class
           </div>
         )
         return (
-          <Tip key={s.key} text={s.tip} title={s.name} tone={s.tone}>
+          <Tip key={s.key} block={!dense} text={s.tip} title={s.name} tone={s.tone}>
             {cell}
           </Tip>
         )
@@ -1894,7 +1902,7 @@ export const QuestCard = memo(function QuestCard({
           </div>
           <div className="gk-qline-right">
             <div className="gk-qline-bar">
-              <Meter value={quest.progress} parts={parts} tone={effectiveTone} size="sm" label={`${quest.title} progress`} />
+              <Meter value={quest.progress} parts={parts} tone={effectiveTone} size="sm" ariaLabel={`${quest.title} progress`} />
             </div>
             {primaryMove && onMove ? (
               <Button
@@ -2002,7 +2010,7 @@ export const QuestCard = memo(function QuestCard({
           <span className="gk-qcard-now-who">
             <span className="gk-live-pulse" aria-hidden="true" />
             <span>{activeWorker.who}</span>
-            <span className="gk-now-kind">· {activeWorker.does}</span>
+            <span className="gk-qcard-now-does">· {activeWorker.does}</span>
           </span>
           {quest.eta && <span className="gk-eta">{formatEta(quest.eta)}</span>}
         </div>
