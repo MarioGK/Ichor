@@ -45,12 +45,12 @@ export function Workspace({ p }: { p: Project }) {
         </fieldset>}
       </section>
       <section><h2>Models</h2>
-        <p className="dim">Written as provider/model:effort. Only the allowed models of a tier are used when the first one cannot.</p>
+        <p className="dim">Written as provider/model:effort. When the first one has reached its limit, the allowed ones follow. If none is allowed, "Go on with another model" borrows the model of another role, so that the work never stands still.</p>
         <datalist id="models">{models.map(m => <option key={m} value={m} />)}</datalist>
         {tiers.map(([tier, name, what]) => <Models key={tier} name={name} what={what} model={p.models[tier] ?? ""} allowed={p.allowed?.[tier] ?? []}
           setModel={m => set({ models: { [tier]: m } as Project["models"] })} setAllowed={list => set({ allowed: { ...p.allowed, [tier]: list } })} />)}
         <label>Which model for what, in your own words<Field lines={3} value={p.routing ?? ""} save={routing => set({ routing }) ? hide(routing) : undefined} maxLength={1000} placeholder="For example: Opus plans. Haiku writes small tests." /></label>
-        <label>When a model has reached its limit<select value={p.fallback ?? "ask"} onChange={e => set({ fallback: e.target.value as Project["fallback"] })}><option value="ask">Ask me</option><option value="auto">Go on with the next allowed model</option></select></label>
+        <label>When a model has reached its limit<select value={p.fallback ?? "ask"} onChange={e => set({ fallback: e.target.value as Project["fallback"] })}><option value="ask">Ask me</option><option value="auto">Go on with another model</option></select></label>
       </section>
       <section><h2>What the God remembers</h2>
         <p className="dim">These notes also reach the agents of this workspace’s quests, but not those of quests from rooms.</p>

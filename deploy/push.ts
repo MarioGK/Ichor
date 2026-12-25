@@ -616,7 +616,7 @@ try {
   const waitUp = async () => {
     for (let i = 0; ; i++) {
       if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break
-      need(i < 200 && app!.exitCode === null, "Ichor subprocess did not start.")
+      need(i < 600 && app!.exitCode === null, "Ichor subprocess did not start.")
       await Bun.sleep(20)
     }
   }

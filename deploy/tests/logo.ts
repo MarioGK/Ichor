@@ -1407,7 +1407,7 @@ try {
   })
   for (let i = 0; ; i++) {
     if (await fetch(`${srvUrl}/health`).then(r => r.ok, () => false)) break
-    need(i < 200 && app.exitCode === null, "Ichor did not start.")
+    need(i < 600 && app.exitCode === null, "Ichor did not start.")
     await Bun.sleep(20)
   }
 

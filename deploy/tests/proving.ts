@@ -292,7 +292,7 @@ const bunExe = process.execPath
     eq(p.now?.late, true, "timed-out late is true")
     need(p.why?.includes("2 minutes"), `timeout reason says minutes: ${p.why}`)
 
-    // Verify the setsid child actually started AND is now dead, and no process holds ICHOR_PROOF=key.
+    // Verify the setsid child actually started AND is now dead.
     need(existsSync(pidFile), "setsid child wrote its pid file")
     const leakedPid = Number(readFileSync(pidFile, "utf8").trim())
     need(Number.isInteger(leakedPid) && leakedPid > 1, `valid setsid pid: ${leakedPid}`)
@@ -300,8 +300,10 @@ const bunExe = process.execPath
     try { process.kill(leakedPid, 0); alive = true } catch {}
     need(!alive, `setsid child pid ${leakedPid} is still alive after proof ended!`)
 
-    const scan = Bun.spawnSync(["bash", "-c", `grep -z -l -F -x -- "ICHOR_PROOF=${p.now!.key}" /proc/[0-9]*/environ 2>/dev/null || true`], { stdout: "pipe" })
-    eq(new TextDecoder().decode(scan.stdout).trim(), "", "no process remains with ICHOR_PROOF=key")
+    const left = readdirSync("/proc").filter(d => /^\d+$/.test(d) && d !== String(process.pid)).filter(d => {
+      try { return readFileSync(`/proc/${d}/cmdline`, "utf8").includes(pidFile) } catch { return false }
+    })
+    eq(left.join(" "), "", "no process of the command remains")
   } finally {
     timing.seconds = prevSec
   }
@@ -504,6 +506,16 @@ console.log("final tail marker");
   const [sB, eB] = res.proofs[1]!.now!.last.split(" ").map(Number)
   need(sA! < eB! && sB! < eA!, `two commands did not overlap in time: A=[${sA},${eA}] B=[${sB},${eB}]`)
   need(elapsedTwo < elapsedOne + 900, `two 1.0s commands side by side took ${elapsedTwo}ms vs ${elapsedOne}ms for one (expected parallel, not serial)`)
+
+  // Two checks of the same code at the same time, as two builders do: neither may end the other.
+  const twin = join(import.meta.dir, "../../src/proving.ts")
+  need(readFileSync(twin, "utf8").includes('mark="$KEY-'), "each run must mark its own processes, not all of the same key")
+  const same = { commit: c2, wants: [{ run: "sleep 0.6; echo twin-done" }] }
+  const twins = await Promise.all([prove({ ...project, id: "p-twin-1" }, same), prove({ ...project, id: "p-twin-2" }, same)])
+  for (const x of twins) {
+    need("proofs" in x, "twin check ran")
+    eq(x.proofs[0]!.state, "ok", `twin check of the same code: ${x.proofs[0]!.why ?? ""}`)
+  }
 
   // At most 3 commands run at once per server; a 4th queues until a slot frees.
   const activeDir = `${root}/slots`

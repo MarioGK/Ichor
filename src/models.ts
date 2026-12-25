@@ -3,7 +3,9 @@ import { get, listen, save } from "./store.ts"
 import * as t3 from "./t3.ts"
 import type { Project, Quest, Settings, Tier, WaitCause } from "./types.ts"
 
-const LIMIT_MS = 30 * 60_000
+const MIN = 60_000, DAY = 86_400_000
+/** Without a word about when it ends: soon at first, then less often. */
+const GUESSES = [5 * MIN, 10 * MIN, 20 * MIN, 30 * MIN]
 export const LIMIT = /(usage|rate|session|weekly|daily|spending)[ _-]?limit|limit (was )?(reached|exceeded)|hit (your|the) .{0,20}limit|quota|too many requests|\b429\b|insufficient (credits?|balance|funds|quota)|credit balance|out of (credits|quota)|overloaded/i
 
 export const limited = new Map<string, number>()
@@ -35,14 +37,46 @@ function prune(now = Date.now()) {
 /** The agent did not work, because its model has nothing left. */
 export const limitHit = (l: t3.Look) => (l.state === "failed" && LIMIT.test(`${l.why ?? ""} ${l.text}`)) || (l.state === "done" && l.text.length < 600 && LIMIT.test(l.text) && !t3.answer(l.text))
 
-export function spent(model: string) {
-  const now = Date.now()
-  limited.set(model, now + LIMIT_MS)
+const UNITS: Record<string, number> = { d: DAY, h: 60 * MIN, m: MIN, s: 1000 }
+
+/** When the limit ends, as the model itself says: "Resets in 43m44s", "try again in 5 minutes", "resets at 2026-01-02T03:04:05Z", "reached|1767323045". */
+export function resetAt(said: string, now = Date.now()): number | undefined {
+  const inside = /\b(?:resets?|try again|retry|available(?: again)?|refresh(?:es)?)\b[^.\n]{0,24}?\b(?:in|after)\s+(\d[^\n]{0,60})/i.exec(said)
+  if (inside) {
+    const part = /[\s,]*(?:and\s+)?(\d+(?:\.\d+)?)\s*(d(?:ays?)?|h(?:ours?|rs?)?|m(?:in(?:ute)?s?)?|s(?:ec(?:ond)?s?)?)(?![a-z])/iy
+    let ms = 0
+    for (let x = part.exec(inside[1]!); x; x = part.exec(inside[1]!)) ms += Number(x[1]) * UNITS[x[2]![0]!.toLowerCase()]!
+    if (ms > 0) return now + ms
+  }
+  const iso = /\b\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)/.exec(said)
+  const stamp = /\|\s*(\d{10})(\d{3})?\b/.exec(said)
+  const at = iso ? Date.parse(iso[0]) : stamp ? Number(stamp[1]) * 1000 : NaN
+  return at > now ? at : undefined
+}
+
+const strikes = new Map<string, { n: number; at: number }>()
+
+/** Notes that a model has nothing left, until the time that it says itself. */
+export function spent(model: string, said = "") {
+  const now = Date.now(), known = resetAt(said, now)
+  if (known) {
+    strikes.delete(model)
+    // A little later than it says, so that the first try is not one too early.
+    limited.set(model, Math.min(known + 15_000, now + 7 * DAY))
+    return persist(now)
+  }
+  // Several agents that meet the same limit are one hit.
+  if ((limited.get(model) ?? 0) > now) return
+  const last = strikes.get(model)
+  const n = last && now - last.at < 90 * MIN ? last.n + 1 : 0
+  strikes.set(model, { n, at: now })
+  limited.set(model, now + GUESSES[Math.min(n, GUESSES.length - 1)]!)
   persist(now)
 }
 
 export function clearLimits() {
   limited.clear()
+  strikes.clear()
   persist()
 }
 
@@ -76,7 +110,12 @@ export function pick(p: Project, tier: Tier, x: { wanted?: string; instead?: Par
   if (p.fallback === "auto") {
     const found = list.find(free)
     if (found) return { model: found }
-    return { owner: true, cause: "limit", wait: `Every allowed model for the ${tier} has reached its limit. Allow another one in the settings of the workspace, or wait: I try again within 30 minutes.` }
+    // Nobody named a second model for this tier. Rather than let all work stand still, borrow one that the workspace uses already.
+    if (!p.allowed?.[tier]?.length) {
+      const borrowed = (["leader", "judge", "god", "party"] as const).map(t => p.models[t]).find(m => m && !list.includes(m) && free(m))
+      if (borrowed) return { model: borrowed }
+    }
+    return { owner: true, cause: "limit", wait: `Every allowed model for the ${tier} has reached its limit. Allow another one in the settings of the workspace, or wait: I go on as soon as it is back.` }
   }
   const alt = allow(p, tier, x.instead?.[tier])
   if (alt && free(alt)) return { model: alt }
@@ -85,6 +124,6 @@ export function pick(p: Project, tier: Tier, x: { wanted?: string; instead?: Par
     const u = until(m)
     return u ? { model: m, until: u } : { model: m }
   })
-  if (!models.length) return { owner: true, cause: "limit", wait: `The model ${hit} has reached its limit. Allow another one in the settings of the workspace, or wait: I try again within 30 minutes.` }
-  return { owner: true, cause: "owner", wait: `The model ${hit} has reached its limit. Choose another model, switch to Automatic, or wait: I try again within 30 minutes.`, wants: { tier, model: hit, models } }
+  if (!models.length) return { owner: true, cause: "limit", wait: `The model ${hit} has reached its limit. Allow another one in the settings of the workspace, or wait: I go on as soon as it is back.` }
+  return { owner: true, cause: "owner", wait: `The model ${hit} has reached its limit. Choose another model, switch to Automatic, or wait: I go on as soon as it is back.`, wants: { tier, model: hit, models } }
 }
