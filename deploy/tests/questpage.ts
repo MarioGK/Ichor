@@ -514,15 +514,15 @@ for (const q of quests) {
   need(behindHtml.includes(">Start anyway<") && behindHtml.includes(">Add something<") && behindHtml.includes(">Pause<") && behindHtml.includes(">Stop<"),
     "working_behind: missing Start anyway / Add something / Pause / Stop")
 
-  // working_wants: model main button + Other models
+  // working_wants: model main button + Other models selector
   const wantsHtml = renderPage(byKey.working_wants)
-  need(wantsHtml.includes(">Use anvil (high)<") && wantsHtml.includes("Other models") && wantsHtml.includes("at limit until"),
+  need(wantsHtml.includes(">Use anvil (high)<") && wantsHtml.includes("Other models") && wantsHtml.includes("mp-limit-trigger"),
     "working_wants: missing model pick or Other models")
 
-  // working_wants_none_free: 0 main buttons, Other models open
+  // working_wants_none_free: 0 main buttons, Other models selector prominent
   const wantsNoneHtml = renderPage(byKey.working_wants_none_free)
-  need(countMatches(wantsNoneHtml, /data-main-button=""/g) === 0 && wantsNoneHtml.includes('<details class="other-models" open=""'),
-    "working_wants_none_free: expected 0 main buttons and open Other models")
+  need(countMatches(wantsNoneHtml, /data-main-button=""/g) === 0 && wantsNoneHtml.includes("mp-limit-primary") && wantsNoneHtml.includes("Other models"),
+    "working_wants_none_free: expected 0 main buttons and primary Other models selector")
 
   // delivered with look, shots, leftover, learned, hardness, words, media
   const richDelivered: Quest = {

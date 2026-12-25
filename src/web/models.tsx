@@ -260,7 +260,7 @@ export function joinWords(items: readonly string[]): string {
 }
 
 export function formatServers(servers: readonly ModelServer[]): string {
-  const can = servers.filter(s => s.can).map(s => s.id)
+  const can = servers.filter(s => s.can && s.id).map(s => s.id)
   if (!can.length) return ""
   return `on ${joinWords(can)}`
 }
@@ -312,6 +312,7 @@ export function groupModels(
   models: readonly CatalogModel[],
   query: string,
   inUseValues: readonly string[],
+  firstTitle = "In use",
 ): ModelGroup[] {
   const filtered = models.filter(m => matchesSearch(m, query))
   const inUseOrder: string[] = []
@@ -349,7 +350,7 @@ export function groupModels(
   favs.sort((a, b) => a.maker.localeCompare(b.maker) || a.name.localeCompare(b.name))
 
   const groups: ModelGroup[] = []
-  if (inUse.length) groups.push({ id: "in-use", title: "In use", items: inUse })
+  if (inUse.length) groups.push({ id: "in-use", title: firstTitle, items: inUse })
   if (favs.length) groups.push({ id: "favourites", title: "Favourites", items: favs })
 
   const makers = [...byMaker.keys()].sort((a, b) => a.localeCompare(b))
@@ -397,11 +398,17 @@ export type ModelPickProps = {
   allowNone?: boolean
   small?: boolean
   first?: readonly string[]
+  firstTitle?: string
   placeholder?: string
+  prefix?: string
+  clearLabel?: string
+  notes?: readonly string[]
+  hideTriggerLimit?: boolean
   disabled?: boolean
   className?: string
   catalog?: ModelsHook
   history?: Record<string, ModelStats>
+  now?: number
   /** Optional open state override for static rendering tests. */
   defaultOpen?: boolean
 }
@@ -421,11 +428,17 @@ export function ModelPick({
   allowNone,
   small,
   first,
+  firstTitle,
   placeholder,
+  prefix,
+  clearLabel,
+  notes,
+  hideTriggerLimit,
   disabled,
   className,
   catalog,
   history: historyOverride,
+  now,
   defaultOpen,
 }: ModelPickProps) {
   const fetched = useModels()
@@ -467,9 +480,9 @@ export function ModelPick({
   const currentLimit = useMemo(() => {
     if (!valueParts.key) return undefined
     if (matchedModel) return matchedModel.limit
-    return limitFor(valueParts.key, [], settings?.limits)
-  }, [valueParts.key, matchedModel, settings?.limits])
-  const currentLimitText = limitNotice(currentLimit)
+    return limitFor(valueParts.key, [], settings?.limits, now)
+  }, [valueParts.key, matchedModel, settings?.limits, now])
+  const currentLimitText = limitNotice(currentLimit, now)
 
   const stats = useMemo(
     () => historyOverride ?? modelHistory(live.quest, allTasks, project),
@@ -484,8 +497,8 @@ export function ModelPick({
   }, [value, first])
 
   const groups = useMemo(
-    () => groupModels(cat.models, query, inUseValues),
-    [cat.models, query, inUseValues],
+    () => groupModels(cat.models, query, inUseValues, firstTitle),
+    [cat.models, query, inUseValues, firstTitle],
   )
 
   const selectable = useMemo(
@@ -692,7 +705,7 @@ export function ModelPick({
 
   const pickModelRow = (m: CatalogModel, viaKeyboard = false) => {
     if (!isThere(m)) return
-    const isLimited = !!limitNotice(m.limit)
+    const isLimited = !!limitNotice(m.limit, now)
     const nextLvl = nextLevelFor(m, draftLevel ?? valueParts.level)
     if (!m.levels.length && !isLimited) {
       commit(m.key)
@@ -769,7 +782,7 @@ export function ModelPick({
 
   const downServers = cat.servers.filter(s => !s.ok)
   const partialServers = cat.servers.filter(s => s.more > 0)
-  const draftLimitText = draftModel ? limitNotice(draftModel.limit) : undefined
+  const draftLimitText = draftModel ? limitNotice(draftModel.limit, now) : undefined
   const draftValue = draftModel
     ? (draftModel.levels.length && draftLevel ? `${draftModel.key}:${draftLevel}` : draftModel.key)
     : ""
@@ -815,6 +828,10 @@ export function ModelPick({
     </header>
 
     <div className="mp-body">
+      {notes && notes.length > 0 && <div className="mp-place-notes">
+        {notes.map((n, i) => <p key={i} className="mp-note mp-place-note">{n}</p>)}
+      </div>}
+
       {isCustomTyped && !query.trim() && <div className="mp-typed-current" data-custom="">
         <div className="mp-typed-top">
           <code className="mp-typed-value">{value}</code>
@@ -850,7 +867,7 @@ export function ModelPick({
               const st = stats[m.key]
               const hl = historyLine(st)
               const srvText = can ? formatServers(m.servers) : unavailableWhy(m.servers)
-              const lim = can ? limitNotice(m.limit) : undefined
+              const lim = can ? limitNotice(m.limit, now) : undefined
               const histOpen = historyKey === m.key
 
               return <div key={m.key} className="mp-item">
@@ -952,7 +969,7 @@ export function ModelPick({
       </div>
 
       {allowNone && value && <div className="mp-none">
-        <button type="button" className="quiet" onClick={() => commit("")}>Clear choice</button>
+        <button type="button" className="quiet" onClick={() => commit("")}>{clearLabel ?? "Clear choice"}</button>
       </div>}
 
       {(downServers.length > 0 || partialServers.length > 0) && <div className="mp-server-notes">
@@ -1045,15 +1062,16 @@ export function ModelPick({
       aria-expanded={open}
       aria-controls={open ? panelId : undefined}
       data-empty={!value || undefined}
-      data-limited={currentLimitText ? "1" : undefined}
+      data-limited={!hideTriggerLimit && currentLimitText ? "1" : undefined}
       data-custom={isCustomTyped || undefined}
       disabled={disabled}
       onClick={() => open ? close(true) : openPicker()}
     >
       <span className="mp-trigger-text">
+        {prefix && <span className="mp-trigger-prefix">{prefix}:</span>}
         <span className="mp-trigger-val">{displayText}</span>
         {isCustomTyped && <span className="mp-tag">Typed by you</span>}
-        {currentLimitText && <span className="mp-trigger-limit" title={currentLimitText}>At its limit</span>}
+        {!hideTriggerLimit && currentLimitText && <span className="mp-trigger-limit" title={currentLimitText}>At its limit</span>}
       </span>
       <Icon name="down" size={small ? 13 : 15} />
     </button>

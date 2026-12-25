@@ -5,6 +5,7 @@ import type { Happened, Leader, Media, Project, Quest, Room, Task, User } from "
 import { Attachment } from "./chat.tsx"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useTasks } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
+import { QuestModels } from "./model-places.tsx"
 import { MainButton, NowNext, StepLine } from "./now.tsx"
 import { hasLeftOver, LeftOver, Shots } from "./promises.tsx"
 import { extractRounds, JudgeRounds, Orders, Party, questPath, Since, Thread, Way } from "./quest.tsx"
@@ -652,6 +653,8 @@ export function QuestPageView({
                 </li>}
               </ul>
             </div>}
+
+            <QuestModels q={q} project={project} locked={locked} />
 
             {q.commit && <div className="qp-detail-block qp-commit" data-target="commit" data-flash={flashed === "commit" || undefined}>
               <span className="qp-kicker">Commit</span>

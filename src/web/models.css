@@ -593,3 +593,304 @@ body[data-mp-open="1"] .panel {
   .ms-chip-btn { width: 40px; height: 44px }
   .ms-routing textarea { font-size: 16px }
 }
+
+/* --- Model selector places: chat head, room head, quest page, and limit choice --- */
+
+.mp-place-notes {
+  display: grid;
+  gap: 6px;
+}
+.mp-place-note {
+  border-color: color-mix(in srgb, var(--blood) 45%, var(--seam));
+}
+
+.mp-trigger-prefix {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* 1 & 2. Head of the God's chat and rooms (inside header.bar-top > .who) */
+
+.who:has(.mp-head-models) {
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: 10px;
+  align-items: center;
+}
+.who:has(.mp-head-models):has(> small:not(:empty)) {
+  grid-template-columns: minmax(0, auto) minmax(80px, 1fr);
+}
+.who:has(.mp-head-models) > h1 {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+.who:has(.mp-head-models) > .mp-head-models {
+  grid-column: 1;
+  grid-row: 2;
+  overflow: visible;
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.who:has(.mp-head-models) > small {
+  grid-column: 2;
+  grid-row: 2;
+  min-width: 0;
+}
+.who:has(.mp-head-models) > small:not(:empty) {
+  padding-left: 10px;
+  border-left: 1px solid var(--seam);
+}
+
+.mp-head-btn.mp-trigger {
+  width: auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  height: 44px;
+  min-height: 44px;
+  margin-top: -20px;
+  margin-bottom: -8px;
+  padding: 12px 2px 0 0;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  gap: 4px;
+  font-size: 12.5px;
+  line-height: 1.3;
+  font-weight: 500;
+  color: var(--dim);
+}
+.mp-head-btn.mp-trigger:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text);
+}
+.mp-head-btn.mp-trigger:focus-visible {
+  outline: none;
+}
+.mp-head-btn.mp-trigger:focus-visible .mp-trigger-text {
+  outline: 2px solid var(--bright);
+  outline-offset: 2px;
+  border-radius: 5px;
+}
+.mp-head-btn .mp-trigger-text {
+  flex-wrap: nowrap;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+.mp-head-btn .mp-trigger-val {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.mp-head-btn .mp-tag,
+.mp-head-btn .mp-trigger-limit {
+  display: none;
+}
+.mp-head-btn > .icon {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  opacity: .75;
+}
+.mp-head-btn:hover > .icon {
+  color: var(--bright);
+  opacity: 1;
+}
+
+.mp-head-static {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: var(--dim);
+}
+.mp-head-prefix {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: 600;
+}
+.mp-head-val {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .who:has(.mp-head-models),
+  .who:has(.mp-head-models):has(> small:not(:empty)) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .who:has(.mp-head-models) > small {
+    display: none;
+  }
+  .who:has(.mp-head-models) > .mp-head-models {
+    grid-column: 1 / -1;
+    gap: 8px;
+  }
+  .mp-head-btn.mp-trigger {
+    min-height: 44px;
+    padding: 12px 2px 0 0;
+    font-size: 12.5px;
+  }
+}
+
+/* 3. Quest's own models (closed part on the quest page, black & blood red only) */
+
+.mp-quest-models {
+  gap: 0;
+}
+.mp-qm-summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.mp-qm-summary::-webkit-details-marker { display: none }
+.mp-qm-summary:hover { color: var(--text) }
+.mp-qm-summary .icon { rotate: -90deg; transition: rotate .15s }
+.mp-quest-models[open] > .mp-qm-summary .icon { rotate: none }
+.mp-qm-count {
+  text-transform: none;
+  letter-spacing: 0;
+  border-color: color-mix(in srgb, var(--blood) 55%, var(--seam));
+  color: var(--bright);
+}
+.mp-qm-body {
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: var(--ground);
+  border: 1px solid var(--seam);
+}
+.mp-qm-note {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--dim);
+}
+.mp-qm-list {
+  display: grid;
+  gap: 10px;
+}
+.mp-qm-row {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.mp-qm-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 13px;
+}
+.mp-qm-head b {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text);
+}
+.mp-qm-src {
+  font-size: 12px;
+  color: var(--dim);
+}
+.mp-qm-row[data-own] .mp-qm-src {
+  color: var(--bright);
+  font-weight: 600;
+}
+.mp-qm-reset {
+  margin-left: auto;
+  min-height: 30px;
+  padding: 2px 9px;
+  font-size: 12.5px;
+}
+.mp-qm-row .mp-trigger {
+  width: 100%;
+}
+.mp-qm-row[data-own] .mp-trigger {
+  border-color: var(--blood);
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .mp-qm-summary,
+  .mp-qm-reset {
+    min-height: 44px;
+  }
+}
+
+/* 4. At a limit ("Other models" in MainButton — gold because it waits for the owner) */
+
+.mp-limit-wrap {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+}
+.mp-limit-trigger.mp-trigger {
+  width: auto;
+  max-width: 100%;
+  border-color: color-mix(in srgb, var(--ask) 55%, var(--seam));
+  color: var(--text);
+  font-weight: 550;
+}
+.mp-limit-trigger.mp-trigger[data-empty] {
+  color: var(--text);
+  font-weight: 550;
+}
+.mp-limit-trigger.mp-trigger:hover:not(:disabled) {
+  border-color: var(--ask);
+  background: var(--raise);
+}
+.mp-limit-trigger.mp-limit-primary.mp-trigger {
+  min-height: 38px;
+  padding: 7px 14px;
+  font-size: 14px;
+  font-weight: 650;
+  background: var(--ask);
+  border-color: var(--ask);
+  color: #160e00;
+  box-shadow: inset 0 1px #ffffff55;
+}
+.mp-limit-trigger.mp-limit-primary.mp-trigger[data-empty] {
+  color: #160e00;
+  font-weight: 650;
+}
+.mp-limit-trigger.mp-limit-primary.mp-trigger:hover:not(:disabled) {
+  background: var(--ask);
+  border-color: var(--text);
+}
+@media (prefers-color-scheme: light) {
+  .mp-limit-trigger.mp-limit-primary.mp-trigger,
+  .mp-limit-trigger.mp-limit-primary.mp-trigger[data-empty] {
+    color: #fff;
+    box-shadow: none;
+  }
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .mp-limit-trigger.mp-trigger {
+    min-height: 44px;
+  }
+}

@@ -5,6 +5,7 @@ import type { Media, Message, Project, Quest, Room, Task, User } from "../types.
 import { Composer, Outbox } from "./composer.tsx"
 import { order, useAllTasks, useLive, useRole } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
+import { ChatModels } from "./model-places.tsx"
 import { QuestCard, questPath } from "./quest.tsx"
 import { useJumpSeq } from "./search.tsx"
 import { SuggestionCard } from "./suggestion.tsx"
@@ -201,6 +202,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
         {room
           ? <small className="members">{gods.map(p => <span key={p.id} className="god">{p.name}’s God</span>)}{members.map(id => <span key={id} data-here={here?.users.includes(id) || undefined}>{id === live.me?.id ? "You" : nameOf(id) ?? "Somebody"}</span>)}</small>
           : <small>{project!.url?.replace(/^(https:\/\/|ssh:\/\/|git@)/, "").replace(/\.git$/, "")}</small>}
+        <ChatModels project={project} room={room} gods={gods} archived={archived} />
       </div>
       <button className="to-board" onClick={() => go(`${room ? "r" : "w"}/${room?.id ?? project!.id}/board`)}><Icon name="quests" />Quests{waiting > 0 && <b className="count">{waiting}</b>}</button>
       {(room || !guest) && <button className="icon-button" aria-label={room ? "Settings of the room" : "Settings of the workspace"} title={room ? "Room" : "Workspace settings"} onClick={() => go(`${room ? "r" : "w"}/${room?.id ?? project!.id}/setup`)}><Icon name="tune" /></button>}
