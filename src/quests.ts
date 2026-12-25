@@ -11,7 +11,7 @@ import { alike, brief, cleanPath, delivered, heroFor, known, knows, overlap, res
 import { apartBlockers, cleanNonIgnored, conflictPair, decideLine, type ConflictRecord, type LineQuest } from "./line.ts"
 import { read } from "./media.ts"
 import { allow, clearLimits, LIMIT, limitHit, pick, spent, type Wait } from "./models.ts"
-import { pictures } from "./proof.ts"
+import { angelRoom, pictures, taskRoom } from "./proof.ts"
 import * as prompts from "./prompts.ts"
 import { proofLine } from "./proven.ts"
 import { collectQuestProofs, formatProofs, hasRequiredTaskProof, mergeProve, mergeQuestProofs, planProofProblems, proofText, prove, readProve } from "./proving.ts"
@@ -1533,14 +1533,13 @@ function readShots(x: unknown): { file: string; what: string }[] | undefined {
   return out.length ? out : undefined
 }
 
-/** Takes pictures named by a builder/repair/tester into q.shots (up to 3 per task, 5 across all builders, 8 total). Never throws. */
+/** Takes pictures named by a builder/repair/tester into q.shots, as many as taskRoom() allows. Never throws. */
 async function takeShots(q: Quest, p: Project, t: KeptTask) {
   if (!t.shots?.length || !t.run) return
   const before = fresh(q)
   if (!before) return
   const existing = before.shots ?? []
-  if (existing.some(s => s.by === "builder" && s.n === t.n)) return
-  const room = Math.min(3, 5 - existing.filter(s => s.by === "builder").length, 8 - existing.length)
+  const room = taskRoom(existing, t.n)
   if (room <= 0) return
   const taken = await Promise.race([
     pictures(t.run, p.id, t.shots, room).catch(e => { console.warn("Proof skipped:", message(e)); return [] }),
@@ -1550,8 +1549,7 @@ async function takeShots(q: Quest, p: Project, t: KeptTask) {
   const now = fresh(q)
   if (!now) return
   const cur = now.shots ?? []
-  if (cur.some(s => s.by === "builder" && s.n === t.n)) return
-  const left = Math.min(3, 5 - cur.filter(s => s.by === "builder").length, 8 - cur.length)
+  const left = taskRoom(cur, t.n)
   if (left <= 0) return
   const added = taken.slice(0, left).map(s => ({ id: s.id, what: s.what, by: "builder" as const, n: t.n }))
   save("quest", { ...now, shots: [...cur, ...added] })
@@ -2444,7 +2442,7 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
   const judgeShots = readShots(a.shots)
   let takenShots: { id: string; what: string }[] = []
   if (judgeShots?.length) {
-    const room = 8 - (fresh(now)?.shots ?? []).length
+    const room = angelRoom(fresh(now)?.shots ?? [])
     if (room > 0) {
       takenShots = await Promise.race([
         pictures(judge, p.id, judgeShots, room).catch(e => { console.warn("Proof skipped:", message(e)); return [] }),
@@ -2456,7 +2454,7 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
   const after = fresh(now)
   if (get("project", q.project)?.archived || after?.state !== "judging" || !after.judge || !unchanged(after.judge, r)) return
   const existingShots = after.shots ?? []
-  const left = 8 - existingShots.length
+  const left = angelRoom(existingShots)
   const addedShots = left > 0 ? takenShots.slice(0, left).map(s => ({ id: s.id, what: s.what, by: "judge" as const })) : []
   const shots = addedShots.length ? [...existingShots, ...addedShots] : undefined
   const built = clean(a.built, 600) || builtFrom(tasksOf(after))

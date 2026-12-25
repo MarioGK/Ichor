@@ -324,6 +324,24 @@ if [ -n "\${FILES:-}" ]; then
   done <<< "$FILES"
 fi
 
+# A fresh copy has no packages yet, and a test that needs them would fail for nothing. What is written in the lock file is put there first.
+# A command may change HOME. Then the small starters of mise find no program, so their real folders come first.
+if command -v mise >/dev/null 2>&1; then
+  real=$(cd "$wt" && mise bin-paths 2>/dev/null | paste -sd: -) || real=""
+  [ -z "$real" ] || export PATH="$real:$PATH"
+fi
+packages() {
+  [ -f package.json ] && [ ! -e node_modules ] || return 0
+  if [ -f bun.lock ] || [ -f bun.lockb ]; then set -- bun install --frozen-lockfile
+  elif [ -f pnpm-lock.yaml ]; then set -- pnpm install --frozen-lockfile
+  elif [ -f package-lock.json ]; then set -- npm ci --no-audit --no-fund
+  elif [ -f yarn.lock ]; then set -- yarn install --frozen-lockfile
+  else return 0; fi
+  command -v "$1" >/dev/null 2>&1 || return 0
+  env CI=1 ICHOR_PROOF="$mark" timeout -k 5 60 "$@" </dev/null >/dev/null 2>&1 || true
+}
+( cd "$wt" && packages ) || true
+
 t0=$(date +%s%3N)
 set +e
 (
@@ -458,7 +476,7 @@ async function executeRun(
       LIMIT: String(spec.limitSec),
       ...(spec.files.length ? { FILES: spec.files.join("\n") } : {}),
     }
-    const outerMs = spec.limitSec * 1000 + 90_000
+    const outerMs = spec.limitSec * 1000 + 160_000
     const r = await run(server, RUN_SCRIPT, env, "", outerMs).catch(e => ({ ok: false, out: "", err: String(e) }))
     if (!r.ok || !/^@proof-done$/m.test(r.out)) {
       const detail = r.err || "The connection ended before the command finished."
