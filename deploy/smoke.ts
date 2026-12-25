@@ -82,14 +82,15 @@ for (const [label, sample] of [
 
 // Just enough of OAuth for one guest, and as strict as it has to be to notice a broken sign-in.
 let asked = new URLSearchParams()
+let person = { sub: "guest-1", email: "guest@example.com", email_verified: true as boolean | undefined, name: "Guest" }
 const fake = Bun.serve({
   hostname: "127.0.0.1", port: 0,
   async fetch(r): Promise<Response> {
     const path = new URL(r.url).pathname
-    if (path === "/oauth/userinfo") return Response.json({ sub: "guest-1", email: "guest@example.com", email_verified: true, name: "Guest" })
+    if (path === "/oauth/userinfo") return Response.json(person)
     const form = new URLSearchParams(await r.text())
     if (path !== "/oauth/token" || createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") !== asked.get("code_challenge")) return new Response(null, { status: 400 })
-    const claims = { iss: terrascale, aud: "ichor", exp: Date.now() / 1000 + 60, sub: "guest-1", nonce: asked.get("nonce") }
+    const claims = { iss: terrascale, aud: "ichor", exp: Date.now() / 1000 + 60, sub: person.sub, nonce: asked.get("nonce") }
     return Response.json({ access_token: "token", id_token: `x.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.x` })
   },
 })
@@ -537,6 +538,44 @@ try {
   owner2.order("leader", { id: "l-smoke-1", field: "Notifications" })
   const renamedLeader = await owner2.until("Leader field was not updated by owner.", m => m.kind === "leader" && m.doc?.id === "l-smoke-1" && m.doc?.field === "Notifications" && m.doc)
   need(renamedLeader.named === "owner", `Changing Leader field via order must set named='owner', got ${renamedLeader.named}.`)
+
+  // The owner lets somebody in by address. Only that address gets in, only when TerraScale has checked it, and only into that room.
+  const guestPerson = person
+  const signIn = async (who: typeof person) => {
+    person = who
+    const go = await stay("/auth/login"), jar = cookieOf(go, "ichor-login")
+    asked = new URL(go.headers.get("location") ?? url).searchParams
+    const at = await stay(`/auth/callback?code=1&state=${asked.get("state")}`, { headers: { cookie: jar } })
+    return { status: at.status, cookie: cookieOf(at, "ichor") }
+  }
+  const friend = { sub: "friend-1", email: "Friend@Example.com", email_verified: true as boolean | undefined, name: "Friend" }
+  need((await signIn(friend)).status === 403, "Somebody who was not added got in.")
+  owner2.order("room.add", { id: room.id, email: " friend@example.com " })
+  await owner2.until("The added address was not kept.", m => m.kind === "room" && m.doc?.id === room.id && m.doc?.expected?.includes("friend@example.com"))
+  need(!guest2.told.some(m => JSON.stringify(m).includes("friend@example.com")), "A guest sees whom the owner expects.")
+  need((await signIn({ ...friend, email_verified: undefined })).status === 403, "An address that TerraScale did not check opened the door.")
+  need((await signIn({ ...friend, sub: "other-1", email: "other@example.com" })).status === 403, "Another address got in.")
+  const came = await signIn(friend)
+  need(came.status === 303 && came.cookie, `The added person cannot sign in: ${came.status}`)
+  const joined = await owner2.until("The added person is not in the room.", m => m.kind === "room" && m.doc?.id === room.id && m.doc?.members?.includes("friend-1") && m.doc)
+  need(!joined.expected, "The address must not stay open after the person came.")
+  const friendLive = live(came.cookie)
+  const friendSees = await friendLive.until("The added person gets no live connection.", m => m.docs && m)
+  need(friendSees.me.role === "guest" && friendSees.docs.room.length === 1 && !friendSees.docs.server.length && !friendSees.docs.settings.length, "The added person sees more than the room.")
+  need(friendSees.docs.project.every((p: any) => Object.keys(p).every(k => ["id", "name", "halls", "logo", "archived"].includes(k))) && !JSON.stringify(friendSees).includes("example.invalid"), "The added person sees more of a God than its name and its icon.")
+  friendLive.order("room.add", { id: room.id, email: "more@example.com" })
+  await friendLive.until("A guest could let others in.", m => m.wrong === "Only the owner can do that.")
+  owner2.order("room.kick", { id: room.id, user: "friend-1" })
+  await owner2.until("The person was not taken out.", m => m.kind === "room" && m.doc?.id === room.id && !m.doc?.members?.includes("friend-1"))
+  need((await signIn(friend)).status === 403, "Somebody who was taken out got in again.")
+  owner2.told.length = 0
+  owner2.order("room.add", { id: room.id, email: "friend@example.com" })
+  await owner2.until("Somebody who is signed in with that address was not added at once.", m => m.kind === "room" && m.doc?.id === room.id && m.doc?.members?.includes("friend-1") && !m.doc?.expected)
+  owner2.order("room.kick", { id: room.id, user: "friend-1" })
+  await owner2.until("The person was not taken out again.", m => m.kind === "room" && m.doc?.id === room.id && !m.doc?.members?.includes("friend-1"))
+  owner2.order("room.add", { id: room.id, email: "not an address" })
+  await owner2.until("A wrong address was kept.", m => m.wrong === "That is no email address.")
+  person = guestPerson
 
   // The owner chooses the face of a Leader, and it is kept. A face that nobody drew is refused.
   owner2.order("leader", { id: "l-smoke-1", avatar: AVATARS })
