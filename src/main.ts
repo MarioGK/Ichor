@@ -17,6 +17,7 @@ import * as rooms from "./rooms.ts"
 import { search } from "./search.ts"
 import { running, watchServers } from "./servers.ts"
 import { all, get, listen, openStore, remove, save, settled, state, newId } from "./store.ts"
+import { answer as answerSuggestion } from "./suggest.ts"
 import type { Change, Project, Quest, Server, Settings, Tier } from "./types.ts"
 import html from "./web/index.html"
 
@@ -199,6 +200,7 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
   "push.look"(x, me, ws) { push.look(me, text(x.endpoint, 2_000), flag(x.visible), ws) },
   care: async x => { await careNow(workspace(x.project), one(x.kind, ["tidy", "improve"])) },
   "routine.undo": async x => { await undo(id(x.id)) },
+  suggestion(x) { answerSuggestion(id(x.id), one(x.what, ["do", "no"])) },
   habit(x, me) { setHabit(x, me.id) },
   "habit.gone"(x) { removeHabit(id(x.id)) },
   rent: setRent,

@@ -45,6 +45,19 @@ export type Project = {
 /** Work of one agent: a thread of T3 Code on one server. */
 export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string }
 
+/** A setting change or Ichor wish proposed by nightly care, waiting for the owner to approve or decline. */
+export type Suggest = {
+  key: string
+  why: string
+  state: "open" | "done" | "no"
+  at?: number
+  result?: string
+} & (
+  | { kind: "model"; tier: Tier; model: string; was?: string }
+  | { kind: "servers"; rule: Project["rule"]; servers: string[]; wasRule?: Project["rule"]; wasServers?: string[] }
+  | { kind: "wish"; text: string; target?: string }
+)
+
 export type Message = {
   id: string
   /** The workspace whose God is meant. */
@@ -73,6 +86,8 @@ export type Message = {
   asks?: boolean
   /** The habit that sent this message, when it came from an owner routine. */
   habit?: string
+  /** A suggestion from nightly care. Never sent to guests or placed in rooms. */
+  suggest?: Suggest
 }
 
 export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "going" | "delivered" | "stopped" | "stuck" | "paused"

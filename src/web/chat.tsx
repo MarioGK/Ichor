@@ -6,6 +6,7 @@ import { order, useLive, useRole } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { QuestCard, questPath } from "./quest.tsx"
 import { useJumpSeq } from "./search.tsx"
+import { SuggestionCard } from "./suggestion.tsx"
 import { clock, day, go, Icon, mark, needs, Person, safeLink, size, StateIcon, Tile } from "./ui.tsx"
 
 type StateLineKind = "stuck" | "wait" | "asking" | "push" | "done"
@@ -364,7 +365,7 @@ const Bubble = memo(function Bubble({ m, users, projects, quests, media, meId, n
   return <div className="msg" data-from={mine ? "me" : god || from ? "god" : "them"} data-follows={follows || undefined}>
     {!mine && !follows && <p className="author">{god || from ? <img className="sigil" src={mark} alt="" width={24} height={24} /> : <Person id={user?.id ?? m.by} size={24} />}<b>{author}</b><time>{clock(m.at)}</time></p>}
     <div className="body">
-      {m.text && <Markdown text={m.text} names={names} />}
+      {m.suggest ? <SuggestionCard m={m} /> : m.text && <Markdown text={m.text} names={names} />}
       {m.media?.map(id => <Attachment key={id} id={id} media={media.find(x => x.id === id)} />)}
     </div>
     {mine && <p className="meta"><time>{clock(m.at)}</time>{m.habit && <span className="habit-tag">Routine</span>}<Note m={m} projects={projects} quests={quests} room={room} /></p>}
