@@ -4,10 +4,11 @@ import type { Account, Row, State } from "../../github-app.ts"
 import { go, Icon } from "../ui.tsx"
 import { Button } from "./kit.tsx"
 import "./github.css"
+import { Icon as MarkIcon } from "../icons.tsx"
 
 /** A yes and a no are told by shape and word, not by colour. */
 const Mark = ({ ok }: { ok: boolean }) =>
-  <Icon name={ok ? "check" : "alert"} size={18} className="gh-mark" />
+  <MarkIcon name={ok ? "check" : "alert"} size={18} className="gh-mark" />
 
 const Works = ({ ok, unknown }: { ok: boolean; unknown?: boolean }) => <small className="gh-state">{ok ? "Works" : unknown ? "Not known right now" : "Not yet"}</small>
 

@@ -15,7 +15,7 @@ import { triggerMoment } from "../effects/stage.ts"
 import { provenCount, provenRows } from "../../proven.ts"
 import { Markdown } from "../markdown.tsx"
 import { proofShotIds } from "../proof.tsx"
-import { Icon, isShortCheck, safeLink, span } from "../ui.tsx"
+import { isShortCheck, safeLink, span } from "../ui.tsx"
 import { formatModel } from "../way.tsx"
 import { svgUrl, useSubject } from "./art.tsx"
 import { Button, Glyph, pickQuestSigil, Plate, Tag, Tip, useClock, useThemeMode } from "./kit.tsx"
@@ -27,6 +27,7 @@ import {
   type QuestState as SigilQuestState,
   type SubjectId,
 } from "./sigil/quest.ts"
+import { Icon } from "../icons.tsx"
 import { judge, type JudgeState } from "./sigil/world.ts"
 import type { Tone } from "./types.ts"
 
