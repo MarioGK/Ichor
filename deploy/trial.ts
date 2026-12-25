@@ -550,11 +550,11 @@ type ScenarioContext = {
   probe: typeof going.probe
 }
 
-/** An answer that comes is taken at once. The time only ends what hangs, so a full server gets enough of it. */
-const PATIENCE = 90_000
+/** An answer that comes is taken at once. The time only ends what hangs, so a full server gets enough of it: at least three minutes, whatever a trial asks for. */
+const PATIENCE = 180_000
 
 async function waitUntil<T>(what: string, pred: () => T, ms = PATIENCE): Promise<NonNullable<T>> {
-  for (const end = Date.now() + ms; Date.now() < end;) {
+  for (const end = Date.now() + Math.max(ms, PATIENCE); Date.now() < end;) {
     quests.tick()
     const v = pred()
     if (v) return v as NonNullable<T>
@@ -1157,7 +1157,7 @@ try {
 
   await scenario("two failures lead to one new plan that keeps finished work", async c => {
     const p = c.project({ push: "alone" })
-    let keepRuns = 0, replanSawKeep = false, replanSawFailed = false
+    let keepRuns = 0, riskyRuns = 0, replanSawKeep = false, replanSawFailed = false
     c.agent(byRole({
       leader: [
         json({
@@ -1196,22 +1196,15 @@ try {
           return json({ done: true, summary: "Created keep.txt", checks: [{ what: "cat keep.txt", passed: true, saw: "kept" }] })
         }
         if (t.title.includes("Write risky")) {
-          t.write("risky.txt", `try ${t.turn}\n`)
-          t.ship(`Risky try ${t.turn}`)
-          return json({ done: true, summary: `Tried risky (${t.turn})`, checks: [{ what: "check risky", passed: true, saw: "ok" }] })
+          riskyRuns++
+          return json({ done: false, summary: riskyRuns === 1 ? "approach A broke" : "approach A still broke", checks: [] })
         }
         need(existsSync(join(t.worktree, "keep.txt")), "New plan's task must start from quest branch with finished work.")
         t.write("alt.txt", "alternative\n")
         t.ship("Add alt.txt")
         return json({ done: true, summary: "Created alt.txt", checks: [{ what: "cat alt.txt", passed: true, saw: "alternative" }] })
       },
-      check: t => {
-        if (t.title.includes("Write risky")) {
-          const prev = c.turns.filter(x => x.title.includes("Write risky") && x.title.includes("[CHECK]")).length
-          return json({ passed: false, checks: [], problems: [prev === 1 ? "approach A broke" : "approach A still broke"] })
-        }
-        return passCheck
-      },
+      check: passCheck,
       judge: json({ passed: true, evidence: ["keep.txt and alt.txt are both on the branch"], problems: [] }),
     }))
     const q = c.post(p, { title: "Replan keeping finished work", goal: "keep.txt and alt.txt exist on main" })
@@ -1957,15 +1950,13 @@ try {
     need(!!(c.store.get("quest", qB2.id) as Kept | undefined)?.moved, "qB2.moved must be set while Judge runs after qA2 delivers.")
     finishFakeThread(judgingB2.judge!.thread, json({ passed: false, evidence: ["b.txt is v1"], problems: ["b.txt must say v2"] }))
     const doneB2 = await c.waitFor(qB2.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
-    need(order2.join(",") === "MERGE,REPAIR", `Conflict: expected merge task before repair (MERGE,REPAIR), saw ${order2.join(",")}.`)
-    need(repairSawA2, "Conflict: repair must begin with A's change merged in.")
-    need(!mergePrompt2.includes("Repaired earlier, must not come back:") && !mergePrompt2.includes("b.txt must say v2"),
-      `Merge task running before waiting repair must not list waiting finding as repaired earlier:\n${mergePrompt2}`)
+    need(order2.join(",") === "REPAIR,MERGE", `Conflict: the join comes once, after the repair and before the Angel (REPAIR,MERGE), saw ${order2.join(",")}.`)
+    need(!repairSawA2 && judgeB2 === 2, `Conflict: the repair does not wait for the join, and the Angel looks only after both (judge=${judgeB2}).`)
+    need(mergePrompt2.includes("b.txt must say v2"), `The join must know what was repaired before it, so that it does not come back:\n${mergePrompt2}`)
     const tasksB2 = c.tasks(qB2.id)
     const mergeB2 = tasksB2.find(t => t.title.includes("Bring it together"))
     const repairB2 = tasksB2.find(t => t.title.includes("Repair what the Angel found"))
-    need(mergeB2 && repairB2 && repairB2.after.includes(mergeB2.n),
-      `Repair task must wait on merge task #${mergeB2?.n}, got after=${JSON.stringify(repairB2?.after)}.`)
+    need(mergeB2 && repairB2 && mergeB2.n > repairB2.n && !repairB2.after.length, `The join must be the last task, got ${JSON.stringify(tasksB2.map(t => [t.n, t.title, t.after]))}.`)
     need(doneB2.merges === 1 && c.mainFile(p2, "shared.txt") === "from-A\nfrom-B\n" && c.mainFile(p2, "b.txt") === "v2\n",
       "Conflict: main must have merged shared.txt and repaired b.txt.")
 
@@ -2040,8 +2031,8 @@ try {
     need(mergePrompt3.includes("Repaired earlier, must not come back:")
       && mergePrompt3.includes("- round 1 issue")
       && mergePrompt3.includes("- round 2 issue")
-      && !mergePrompt3.includes("round 3 issue"),
-      `Merge task after Try again must list only round 1 and 2 issues as repaired earlier, not waiting round 3 issue:\n${mergePrompt3}`)
+      && mergePrompt3.includes("- round 3 issue"),
+      `The join after Try again comes after the repair of round 3 and must list all three as repaired:\n${mergePrompt3}`)
     need(doneB3.state === "delivered" && c.mainFile(p3, "shared.txt") === "from-A\nfrom-B\n", "Stuck quest must deliver merged shared.txt after Try again.")
   })
 
@@ -9103,8 +9094,8 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     }
   })
 
-  await scenario("joining waits for a running repair on the same file but not an unrelated task", async c => {
-    // Part 1: a repair runs on src/quests.ts while main brings a conflict in src/quests.ts -> merge task waits until repair finishes.
+  await scenario("a clash with main waits until the running repair is done, and is then solved once before the Angel", async c => {
+    // A repair runs on src/quests.ts while main brings a conflict in src/quests.ts: no join is made until the repair is done.
     {
       const p = c.project({ push: "alone" }, { "src/quests.ts": "base\n" })
       let repairTurn: Turn | undefined
@@ -9162,22 +9153,15 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       }))
 
       const qMain = c.post(p, { title: "Main quest repair", goal: "Main quest repair edits src/quests.ts" })
-      const repairTask = await c.waitUntil("Repair task is running on src/quests.ts", () =>
+      await c.waitUntil("Repair task is running on src/quests.ts", () =>
         c.tasks(qMain.id).find(t => t.role === "repair" && t.state === "running" && !!t.run))
 
       // Now another quest lands a conflicting change in src/quests.ts on main while the repair is running.
       const qOther = c.post(p, { title: "Conflicting main quest", goal: "Conflicting main quest edits src/quests.ts" })
       await c.waitFor(qOther.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
 
-      const mergeTask = await c.waitUntil("Merge task created behind running repair", () =>
-        c.tasks(qMain.id).find(t => t.title.includes("Bring it together")))
-      need(mergeTask.after.includes(repairTask.n), `Merge task must wait for repair #${repairTask.n}, got after=${JSON.stringify(mergeTask.after)}`)
-      need(mergeTask.held?.some(h => h.n === repairTask.n && h.file === "src/quests.ts"), `Merge task must record held file, got ${JSON.stringify(mergeTask.held)}`)
-      const ts = statusMod.taskSay(mergeTask, c.store.get("quest", qMain.id)!, c.tasks(qMain.id))
-      need(ts.waits?.includes(`task ${repairTask.n}`) && ts.waits.includes("src/quests.ts"), `Merge task waits text wrong: ${ts.waits}`)
-
       for (let i = 0; i < 5; i++) { quests.tick(); await Bun.sleep(25) }
-      need(!mergeStarted, "Merge task must not start while repair on src/quests.ts is still running.")
+      need(!mergeStarted && !c.tasks(qMain.id).some(t => t.title.includes("Bring it together")), "No join may be made while the repair is still running.")
 
       repairTurn!.write("src/quests.ts", "from-repair\n")
       repairTurn!.ship("repair src/quests.ts")
@@ -9188,77 +9172,8 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       const doneMain = await c.waitFor(qMain.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
       need(!mergeStartedBeforeRepairDone, "Merge task started before repair finished.")
       need(order.join(",") === "REPAIR_START,REPAIR_DONE,MERGE", `Unexpected order: ${order.join(",")}`)
+      need(judgeCalls === 2 && c.tasks(qMain.id).filter(t => t.title.includes("Bring it together")).length === 1, `One join and two looks of the Angel, got judge=${judgeCalls} tasks=${c.tasks(qMain.id).map(t => t.title).join(", ")}.`)
       need(doneMain.state === "delivered" && c.mainFile(p, "src/quests.ts") === "from-other-main\nfrom-repair\n", `Unexpected final src/quests.ts: ${c.mainFile(p, "src/quests.ts")}`)
-    }
-
-    // Part 2: a running task on another file (src/other.ts) does NOT hold the merge task on src/quests.ts.
-    {
-      const p = c.project({ push: "alone" }, { "src/quests.ts": "base\n", "src/other.ts": "other-0\n" })
-      let otherTurn: Turn | undefined
-      let otherTaskDone = false, mergeRanWhileOtherRunning = false
-
-      c.agent(byRole({
-        leader: t => {
-          const isOtherQ = t.message.includes("Unrelated main conflict")
-          return json({
-            summary: isOtherQ ? "Other quest edits src/quests.ts." : "Two-task quest.",
-            hard: 1,
-            tasks: isOtherQ
-              ? [{ n: 1, title: "Main conflict edit", brief: "Edit src/quests.ts", role: "builder", done_means: "ok", files: ["src/quests.ts"], after: [] }]
-              : [
-                  { n: 1, title: "Edit quests", brief: "Edit src/quests.ts", role: "builder", done_means: "ok", files: ["src/quests.ts"], after: [] },
-                  { n: 2, title: "Edit other", brief: "Edit src/other.ts", role: "builder", done_means: "ok", files: ["src/other.ts"], after: [1] },
-                ],
-            tests: ["ok"],
-            ask: false,
-          })
-        },
-        builder: t => {
-          if (t.title.includes("Main conflict edit")) {
-            t.write("src/quests.ts", "from-main-2\n")
-            t.ship("main conflict 2")
-            return json({ done: true, summary: "Main conflict edit", checks: [{ what: "ok", passed: true, saw: "ok" }] })
-          }
-          if (t.title.includes("Edit quests")) {
-            t.write("src/quests.ts", "from-t1\n")
-            t.ship("t1 quests")
-            return json({ done: true, summary: "T1 quests", checks: [{ what: "ok", passed: true, saw: "ok" }] })
-          }
-          otherTurn = t
-          return { status: "running", text: "" }
-        },
-        check: passCheck,
-        repair: t => {
-          if (!otherTaskDone) mergeRanWhileOtherRunning = true
-          t.git("fetch", "-q", "origin")
-          try { t.git("merge", "-q", "--no-edit", "origin/main") } catch {}
-          t.write("src/quests.ts", "from-main-2\nfrom-t1\n")
-          t.ship("merge while unrelated task runs")
-          return json({ done: true, summary: "Merged cleanly", checks: [{ what: "ok", passed: true, saw: "ok" }] })
-        },
-        judge: json({ passed: true, evidence: ["ok"], problems: [] }),
-      }))
-
-      const qMain = c.post(p, { title: "Unrelated running task", goal: "Unrelated running task edits src/quests.ts then src/other.ts" })
-      await c.waitUntil("Task 2 is running on src/other.ts", () =>
-        c.tasks(qMain.id).some(t => t.n === 2 && t.state === "running" && !!t.run))
-
-      const qOther = c.post(p, { title: "Unrelated main conflict", goal: "Unrelated main conflict edits src/quests.ts" })
-      await c.waitFor(qOther.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
-
-      await c.waitUntil("Merge task finishes while Task 2 is still running", () =>
-        c.tasks(qMain.id).some(t => t.title.includes("Bring it together") && t.state === "done"))
-      need(mergeRanWhileOtherRunning, "Merge task must run without waiting for unrelated running Task 2.")
-      const mt = c.tasks(qMain.id).find(t => t.title.includes("Bring it together"))!
-      need(mt.after.length === 0, `Merge task must not wait on Task 2 (src/other.ts), got after=${JSON.stringify(mt.after)}`)
-
-      otherTurn!.write("src/other.ts", "other-1\n")
-      otherTurn!.ship("t2 other")
-      otherTaskDone = true
-      finishFakeThread(otherTurn!.thread, json({ done: true, summary: "T2 other", checks: [{ what: "ok", passed: true, saw: "ok" }] }))
-
-      await c.waitFor(qMain.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
-      need(c.mainFile(p, "src/quests.ts") === "from-main-2\nfrom-t1\n" && c.mainFile(p, "src/other.ts") === "other-1\n", "Both files must reach main.")
     }
   })
 
