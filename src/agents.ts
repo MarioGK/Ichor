@@ -741,6 +741,10 @@ export async function route(
       if (tooMany(`agent-auth ${ip}`, 20)) return slow()
       return Response.json({ wrong: "Invalid agent key." }, { status: 401 })
     }
+    const srv = get("server", row.server)
+    if (srv?.rented && (srv.rented.state === "asleep" || srv.rented.state === "leaving")) {
+      return new Response("This rented machine sleeps.", { status: 503, headers: { "retry-after": "5" } })
+    }
     if (r.headers.get("upgrade")?.toLowerCase() !== "websocket") {
       return new Response("This is for the Ichor agent.", { status: 400 })
     }
