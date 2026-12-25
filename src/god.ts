@@ -7,6 +7,7 @@ import * as home from "./home.ts"
 import { alike } from "./leaders.ts"
 import { limitHit, pick, spent } from "./models.ts"
 import * as prompts from "./prompts.ts"
+import { proofLine } from "./proven.ts"
 import { act, add, bring, clean, list, patient, post, tellChat, tellRun, type KeptRun } from "./quests.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { allowed, place } from "./servers.ts"
@@ -21,6 +22,9 @@ if (process.env.ICHOR_DEV && prompts.GOD.length > prompts.GOD_LIMIT) {
 }
 if (process.env.ICHOR_DEV && prompts.abilitiesText(prompts.ABILITIES_ORDER).length > prompts.ABILITIES_LIMIT) {
   throw new Error(`The ability lines have ${prompts.abilitiesText(prompts.ABILITIES_ORDER).length} characters, more than ${prompts.ABILITIES_LIMIT}.`)
+}
+if (process.env.ICHOR_DEV && prompts.QUEST_PROOF_RULE.length > prompts.QUEST_PROOF_RULE_LIMIT) {
+  throw new Error(`The quest proof rule has ${prompts.QUEST_PROOF_RULE.length} characters, more than ${prompts.QUEST_PROOF_RULE_LIMIT}.`)
 }
 
 const MISSES = 3
@@ -356,7 +360,10 @@ function questEntries(p: Project, room?: string) {
       }))
       const detail = q.state === "asking" ? oneLine(q.plan?.summary)
         : ["push?", "going", "delivered"].includes(q.state) ? oneLine(q.built) : ""
-      return { n: String(q.n), line: `${q.n}. ${q.title}: ${q.state} (${status})${detail ? ` — ${detail}` : ""}` }
+      const proof = ["delivered", "going", "push?", "judging"].includes(q.state)
+        ? proofLine(q, tasks.filter(t => t.quest === q.id), !!room)
+        : ""
+      return { n: String(q.n), line: `${q.n}. ${q.title}: ${q.state} (${status})${detail ? ` — ${detail}` : ""}${proof ? ` — ${proof}` : ""}` }
     })
   return { hasOpen, open, list }
 }

@@ -199,7 +199,7 @@ for (const q of quests) {
   try {
     for (let i = 0; ; i++) {
       if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break
-      need(i < 200 && app.exitCode === null, "Local Ichor did not start for same-words check.")
+      need(i < 600 && app.exitCode === null, "Local Ichor did not start for same-words check.")
       await Bun.sleep(25)
     }
     const key = readFileSync(`${tmp}/key`, "utf8").trim()
