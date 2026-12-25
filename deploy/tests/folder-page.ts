@@ -172,6 +172,7 @@ const T = Date.parse("2026-06-15T14:30:00Z")
 // 5. History view: date, who, why, added/removed diff, "File then" tab, Take back button, and server error display.
 {
   const entries: CommitEntry[] = [
+    { commit: "3333333333333333333333333333333333333333", why: "Take back 2222222: Add chart rule", who: "the owner", at: T + 60_000 },
     { commit: "2222222222222222222222222222222222222222", why: "Add chart rule", who: "the owner", at: T },
     { commit: "1111111111111111111111111111111111111111", why: "Create first instructions", who: "Ichor", at: T - 3600_000 },
   ]
@@ -179,7 +180,7 @@ const T = Date.parse("2026-06-15T14:30:00Z")
     path: "god/INSTRUCTIONS.md",
     text: "# How to answer\n\nBe visual.\nPrefer charts.\n",
     prevText: "# How to answer\n\nBe brief.\n",
-    version: entries[0]!.commit,
+    version: entries[1]!.commit,
   }
   const d = diffLines(selectedRead.prevText!, selectedRead.text)
   need(d.added === 2 && d.removed === 1, `Expected 2 added and 1 removed, got ${JSON.stringify(d)}`)
@@ -187,12 +188,13 @@ const T = Date.parse("2026-06-15T14:30:00Z")
   const histChangesHtml = renderToStaticMarkup(createElement(FileHistoryView, {
     path: "god/INSTRUCTIONS.md",
     entries,
-    selectedCommit: entries[0]!.commit,
+    selectedCommit: entries[1]!.commit,
     selectedRead,
     onSelect: () => {},
     onTakeBack: () => {},
     takeBackError: "Later changes are in the way, so this save could not be taken back. Nothing was changed.",
   }))
+  need(histChangesHtml.includes("Take back: Add chart rule"), "Take-back entry should strip internal short hash.")
   need(histChangesHtml.includes("Add chart rule") && histChangesHtml.includes("the owner"), "History missing why or who.")
   need(histChangesHtml.includes("2 lines added, 1 line removed"), "History diff missing added/removed summary.")
   need(histChangesHtml.includes("Added: ") && histChangesHtml.includes("Prefer charts."), "History diff missing added line.")

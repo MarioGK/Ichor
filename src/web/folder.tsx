@@ -319,6 +319,11 @@ function fmtWhen(at: number): string {
   return `${day(at)}, ${clock(at)}`
 }
 
+/** Strips internal short hashes from take-back commit subjects so no hash appears in visible text. */
+export function displayWhy(why: string): string {
+  return why.replace(/^Take back [0-9a-f]{7,40}:\s*/i, "Take back: ")
+}
+
 // --- Draft persistence in localStorage ---
 
 type SavedDraft = { text: string; why: string; base?: string; at: number }
@@ -432,7 +437,7 @@ function FileRow({ file, projects, showDescription }: {
       {(file.who || file.why) && <p className="folder-row-meta">
         {file.who && <span>{file.who}</span>}
         {file.who && file.why && <span aria-hidden="true">·</span>}
-        {file.why && <span className="folder-row-why">{file.why}</span>}
+        {file.why && <span className="folder-row-why">{displayWhy(file.why)}</span>}
       </p>}
       {!file.who && !file.why && parts.length > 0 && <p className="folder-row-meta">{parts.join(" · ")}</p>}
     </a>
@@ -715,7 +720,7 @@ export function FileHistoryView({
             onClick={() => onSelect?.(e.commit)}
           >
             <div className="folder-hist-main">
-              <b>{e.why}</b>
+              <b>{displayWhy(e.why)}</b>
               <p className="folder-hist-meta">
                 <span>{e.who}</span>
                 <span aria-hidden="true">·</span>

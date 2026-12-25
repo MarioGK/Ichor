@@ -1,5 +1,25 @@
 /* God's folder: list, Markdown reader, editor, instruction budget, history, line changes and conflict review. */
 
+:root {
+  --folder-offline-bg: color-mix(in srgb, var(--ask) 10%, var(--plate));
+  --folder-offline-seam: color-mix(in srgb, var(--ask) 55%, var(--seam));
+  --folder-alert-bg: color-mix(in srgb, var(--blood) 12%, var(--plate));
+  --folder-alert-seam: color-mix(in srgb, var(--bright) 68%, var(--seam));
+  --folder-add-bg: color-mix(in srgb, var(--done) 15%, var(--plate));
+  --folder-del-bg: color-mix(in srgb, var(--blood) 16%, var(--plate));
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --folder-offline-bg: color-mix(in srgb, var(--ask) 11%, var(--plate));
+    --folder-offline-seam: color-mix(in srgb, var(--ask) 48%, var(--seam));
+    --folder-alert-bg: color-mix(in srgb, var(--blood) 8%, var(--plate));
+    --folder-alert-seam: color-mix(in srgb, var(--bright) 55%, var(--seam));
+    --folder-add-bg: color-mix(in srgb, var(--done) 14%, var(--plate));
+    --folder-del-bg: color-mix(in srgb, var(--blood) 11%, var(--plate));
+  }
+}
+
 .folder-column {
   max-width: 820px;
   margin: 0 auto;
@@ -36,13 +56,13 @@
 }
 
 .folder-banner-offline {
-  border-color: color-mix(in srgb, var(--ask) 55%, var(--seam));
-  background: color-mix(in srgb, var(--ask) 9%, var(--plate));
+  border-color: var(--folder-offline-seam);
+  background: var(--folder-offline-bg);
 }
 
 .folder-banner-alert {
-  border-color: color-mix(in srgb, var(--bright) 68%, var(--seam));
-  background: color-mix(in srgb, var(--blood) 10%, var(--plate));
+  border-color: var(--folder-alert-seam);
+  background: var(--folder-alert-bg);
   color: var(--text);
   display: grid;
   gap: 6px;
@@ -420,8 +440,8 @@
 }
 
 .folder-conflict {
-  background: color-mix(in srgb, var(--ask) 9%, var(--plate));
-  border: 1px solid color-mix(in srgb, var(--ask) 60%, var(--seam));
+  background: var(--folder-offline-bg);
+  border: 1px solid var(--folder-offline-seam);
   border-radius: 14px;
   padding: 13px 15px;
   display: grid;
@@ -604,11 +624,11 @@
 }
 
 .folder-diff li[data-kind=add] {
-  background: color-mix(in srgb, var(--done) 14%, var(--plate));
+  background: var(--folder-add-bg);
 }
 
 .folder-diff li[data-kind=del] {
-  background: color-mix(in srgb, var(--blood) 14%, var(--plate));
+  background: var(--folder-del-bg);
 }
 
 .folder-diff-mark {
@@ -647,7 +667,7 @@
   color: var(--text);
 }
 
-/* --- Phone (360 px) --- */
+/* --- Phone (down to 360 px) --- */
 
 @media (max-width: 759px) {
   .folder-column {
@@ -673,5 +693,54 @@
 
   .folder-row-head {
     flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 400px) {
+  .folder-toolbar .orders,
+  .folder-file-bar .orders {
+    width: 100%;
+  }
+
+  .folder-toolbar .orders > button,
+  .folder-file-bar .orders > button {
+    flex: 1 1 auto;
+  }
+
+  .folder-hist-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .folder-seg-tabs {
+    width: 100%;
+  }
+
+  .folder-seg-tabs button {
+    flex: 1 1 0;
+  }
+
+  .folder-textarea {
+    font-size: 14px;
+    min-height: 200px;
+  }
+
+  .folder-diff {
+    font-size: 12px;
+  }
+}
+
+@media (forced-colors: active) {
+  .folder-banner-offline,
+  .folder-banner-alert,
+  .folder-conflict,
+  .folder-diff li[data-kind=add],
+  .folder-diff li[data-kind=del] {
+    background: Canvas;
+    border-color: CanvasText;
+  }
+
+  .folder-meter i {
+    background: Highlight;
   }
 }
