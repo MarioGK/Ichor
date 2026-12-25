@@ -77,7 +77,7 @@ const sampleDir = join(import.meta.dir, "samples", "files")
 // 1. Every sample in deploy/tests/samples/files/files.json
 type SampleSpec = { file: string; kind: Kind; codeWord: string; where: string; how: string }
 const manifest = JSON.parse(readFileSync(join(sampleDir, "files.json"), "utf8")) as SampleSpec[]
-need(manifest.length === 7, `Expected 7 samples in files.json, got ${manifest.length}`)
+need(manifest.length === 8, `Expected 8 samples in files.json, got ${manifest.length}`)
 
 for (const s of manifest) {
   const full = join(sampleDir, s.file)
