@@ -145,7 +145,9 @@ try {
   const cookie = cookieOf(await stay(`/open/${key}`), "ichor")
   need(cookie, "The right key opens nothing.")
   const owner = live(cookie)
-  await owner.until("The live connection sends no documents.", m => m.docs)
+  const ownerHello = await owner.until("The live connection sends no documents.", m => m.docs && m)
+  need(ownerHello.home?.state === "off" && ownerHello.docs.settings?.[0]?.home === undefined,
+    `ICHOR_EMPTY must leave Settings.home unset and folder off, got: ${JSON.stringify({ home: ownerHello.home, settings: ownerHello.docs.settings })}`)
   owner.order("project", { url: "https://example.invalid/owners-own.git" })
   const project = await owner.until("A workspace cannot be added.", m => m.kind === "project" && m.doc)
   owner.order("say", { project: project.id, text: "Only for the owner." })
@@ -162,6 +164,7 @@ try {
   need(back.status === 303 && guestCookie, "An invited guest cannot sign in.")
   const guest = live(guestCookie)
   const sees = await guest.until("A guest gets no live connection.", m => m.docs && m)
+  need(!("home" in sees), `Guest hello must not carry a home field: ${JSON.stringify(sees.home)}`)
   need(sees.me.role === "guest" && sees.docs.room.length === 1, "The guest is not in the room.")
   need(["project", "message", "server", "quest", "task", "leader", "tavern", "routine", "habit", "settings"].every(k => !sees.docs[k].length), "A guest sees the owner's workspace.")
   need(!JSON.stringify(sees).includes("owners-own") && !JSON.stringify(sees).includes("Only for the owner"), "A guest sees the owner's words.")
@@ -280,13 +283,14 @@ try {
   const pRow = db.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'project' AND id = ?").get(project.id)!
   const pDoc = JSON.parse(pRow.json)
   pDoc.god = { server: "gamma", thread: "t-owner", link: "https://t3.invalid/owner", model: "claude/opus", started: 100 }
+  pDoc.folder = "secret-folder-slug"
   pDoc.halls = {
     [room.id]: { server: "gamma", thread: "t-room", link: "https://t3.invalid/room", model: "claude/opus", started: 200, ended: 250 },
     "other-room": { server: "delta", thread: "t-other", link: "https://t3.invalid/other", model: "claude/opus", started: 300 },
   }
   db.run("UPDATE docs SET json = ? WHERE kind = 'project' AND id = ?", [JSON.stringify(pDoc), project.id])
   db.run("INSERT INTO docs VALUES ('quest', 'q-smoke-1', ?)", [JSON.stringify({ id: "q-smoke-1", n: 1, project: project.id, title: "Smoke", goal: "Test", state: "planning", round: 1, at: Date.now() })])
-  db.run("INSERT INTO docs VALUES ('quest', 'q-room-1', ?)", [JSON.stringify({ id: "q-room-1", n: 2, project: project.id, room: room.id, title: "Room quest", goal: "Goes on when room is archived", state: "asking", round: 1, at: Date.now() })])
+  db.run("INSERT INTO docs VALUES ('quest', 'q-room-1', ?)", [JSON.stringify({ id: "q-room-1", n: 2, project: project.id, room: room.id, title: "Room quest", goal: "Goes on when room is archived", state: "asking", round: 1, at: Date.now(), planFile: "plans/secret-folder-slug/2-room-quest.md" })])
   db.run("INSERT INTO docs VALUES ('leader', 'l-smoke-1', ?)", [JSON.stringify({ id: "l-smoke-1", project: project.id, name: "Ada", field: "Testing", avatar: 1, xp: 0, level: 1, delivered: 0, memory: [], skills: [], at: Date.now() })])
   db.close()
 
@@ -297,10 +301,35 @@ try {
   const guest2 = live(guestCookie)
   const sees2 = await guest2.until("Guest did not reconnect.", m => m.docs && m)
   const guestProj = sees2.docs.project.find((p: any) => p.id === project.id)
-  need(guestProj && !guestProj.god, "Guest saw owner's god run.")
+  need(!("home" in sees2), "Guest reconnect hello must not carry a home field.")
+  need(guestProj && !guestProj.god && !("folder" in guestProj), "Guest saw owner's god run or folder slug.")
+  const guestRoomQuest = sees2.docs.quest.find((q: any) => q.id === "q-room-1")
+  need(guestRoomQuest && !("planFile" in guestRoomQuest), "Guest saw quest planFile.")
   need(guestProj.halls && Object.keys(guestProj.halls).length === 1 && guestProj.halls[room.id], "Guest did not see own room's hall only.")
   need(JSON.stringify(guestProj.halls[room.id]) === JSON.stringify({ started: 200, ended: 250 }), `Guest hall leaked extra fields: ${JSON.stringify(guestProj.halls[room.id])}`)
-  need(!JSON.stringify(sees2).includes("t-owner") && !JSON.stringify(sees2).includes("t-room") && !JSON.stringify(sees2).includes("t-other"), "Guest saw private run details.")
+  need(!JSON.stringify(sees2).includes("t-owner") && !JSON.stringify(sees2).includes("t-room") && !JSON.stringify(sees2).includes("t-other") && !JSON.stringify(sees2).includes("secret-folder-slug"), "Guest saw private run or folder details.")
+
+  // Guest is refused every folder order; owner can set/clear Settings.home with strict git URL validation.
+  const folderOrders: [string, object][] = [
+    ["home", { url: "https://example.invalid/guest.git" }],
+    ["home.list", {}],
+    ["home.read", { path: "god/INSTRUCTIONS.md" }],
+    ["home.save", { ops: [{ op: "write", path: "god/INSTRUCTIONS.md", text: "no" }], why: "nope" }],
+    ["home.history", {}],
+    ["home.takeBack", { version: "1234567" }],
+    ["home.refresh", {}],
+  ]
+  const guestWrongsBefore = guest2.told.filter(m => m.wrong === "Only the owner can do that.").length
+  for (const [ord, payload] of folderOrders) guest2.order(ord, payload)
+  await guest2.until("Guest was not refused every folder order.", (_, all) =>
+    all.filter(m => m.wrong === "Only the owner can do that.").length >= guestWrongsBefore + folderOrders.length)
+
+  owner2.order("home", { url: "/tmp/not-a-git-url" })
+  await owner2.until("Invalid home URL was not refused.", m => m.wrong === "Give the address of a Git repository.")
+  owner2.order("home", { url: "https://example.invalid/god-home.git" })
+  await owner2.until("Owner could not set home URL.", m => m.kind === "settings" && m.doc?.home === "https://example.invalid/god-home.git")
+  owner2.order("home", { url: "" })
+  await owner2.until("Owner could not turn home off.", m => m.kind === "settings" && m.doc?.home === "")
 
   const questSecret = "sk_live_SmokeQuestSecret1234567"
   const qRes = await (await fetch(`${url}/api/quest/q-smoke-1`, { method: "POST", headers: bearer, body: JSON.stringify({ what: "say", text: `Add note with ${questSecret} here` }) })).json() as { words?: string[] }

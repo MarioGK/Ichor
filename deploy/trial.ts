@@ -2,7 +2,7 @@
  * Plays the real Ichor engine through whole quests on this machine, without any model or real T3 Code.
  * Everything lives inside one temporary folder that is removed at the end, also after an error.
  */
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import type { Kept } from "../src/quests.ts"
 import type { Project, Quest, Task } from "../src/types.ts"
@@ -293,6 +293,8 @@ const t3 = await import("../src/t3.ts")
 const historyMod = await import("../src/history.ts")
 const careMod = await import("../src/care.ts")
 const suggestMod = await import("../src/suggest.ts")
+const homeMod = await import("../src/home.ts")
+const elasticMod = await import("../src/elastic.ts")
 
 function assertPartsAddUp(q: Quest, tasks: Task[]) {
   const p = historyMod.past(q, tasks)
@@ -379,6 +381,13 @@ const defaultModels: Project["models"] = {
 const origRunning = going.probe.running
 const origLiveTiming = { ...quests.liveTiming }
 const origCleanupWaits = [...cleanupMod.cleanupTiming.waits]
+const origHomeTiming = { ...homeMod.homeTiming }
+
+function setHomeUrl(url: string) {
+  const cur = store.get("settings", "main")
+  store.save("settings", { rent: { ...elasticMod.defaults }, ...cur, id: "main", home: url })
+  homeMod.onAddressChange()
+}
 const refuseSettleFile = `${t3Home}/refuse-settle.json`
 function refuseSettle(threadId: string, times: number, why?: string) {
   const cur: Record<string, { left: number; why?: string }> = existsSync(refuseSettleFile) ? JSON.parse(readFileSync(refuseSettleFile, "utf8")) : {}
@@ -470,6 +479,8 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
   going.probe.running = origRunning
   Object.assign(quests.liveTiming, origLiveTiming)
   cleanupMod.cleanupTiming.waits = [...origCleanupWaits]
+  Object.assign(homeMod.homeTiming, origHomeTiming)
+  setHomeUrl("")
   clearRefuseSettle()
   fullServers = false
   offlineServers = false
@@ -503,6 +514,7 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
     console.error(`FAIL ${name}: ${e instanceof Error ? e.message : e}`)
   } finally {
     fullServers = false
+    offlineServers = false
     for (const id of SERVERS) {
       const s = store.get("server", id)
       if (s) store.show("server", { ...s, load: freshLoad() })
@@ -510,6 +522,8 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
     going.probe.running = origRunning
     Object.assign(quests.liveTiming, origLiveTiming)
     cleanupMod.cleanupTiming.waits = [...origCleanupWaits]
+    Object.assign(homeMod.homeTiming, origHomeTiming)
+    setHomeUrl("")
     clearRefuseSettle()
   }
 }
@@ -3469,6 +3483,506 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
       need(msg.includes("\n5. Proposal: asking — Plan for the asking quest.\n"), `${label}: asking quest must keep plan.summary.\n${msg}`)
       need(msg.includes("\n6. Ready old: push?\n"), `${label}: push? quest without built must show no plan text.\n${msg}`)
       need(!msg.includes("PLAN_PUSH_OLD_MUST_NOT_APPEAR"), `${label}: push? quest without built must not show plan.summary.\n${msg}`)
+    }
+  })
+
+  // --- Quest 11 Task 1: The God's own folder in Git ---
+
+  await scenario("home folder: saving, layout, skills, workspace slug, empty repo, custom branch and first instructions", async c => {
+    need(homeMod.status().state === "off", `Expected folder off before setting url, got ${JSON.stringify(homeMod.status())}`)
+    need(homeMod.FIRST_INSTRUCTIONS.length <= 900, `FIRST_INSTRUCTIONS too long: ${homeMod.FIRST_INSTRUCTIONS.length}`)
+    for (const token of ["[quest 12]", "[pictures 12]", "[logo]", "|", "```chart", "bar ", "line "]) {
+      need(homeMod.FIRST_INSTRUCTIONS.includes(token), `FIRST_INSTRUCTIONS missing expected form: ${token}`)
+    }
+
+    // 1) Completely empty bare repo (0 commits): seeds god/INSTRUCTIONS.md once, and deleting it does not bring it back.
+    const emptyBare = `${root}/repos/home-empty-${++repoSeq}.git`
+    mkdirSync(`${root}/repos`, { recursive: true })
+    gitCmd(["init", "-q", "--bare", "-b", "main", emptyBare])
+    setHomeUrl(emptyBare)
+    await homeMod.refresh()
+
+    const seeded = await homeMod.read("god/INSTRUCTIONS.md")
+    need(seeded && seeded.text === homeMod.FIRST_INSTRUCTIONS, `Expected first instructions seeded, got: ${JSON.stringify(seeded)}`)
+    const gitSeeded = gitCmd(["--git-dir", emptyBare, "show", "main:god/INSTRUCTIONS.md"])
+    need(gitSeeded === homeMod.FIRST_INSTRUCTIONS, "First instructions were not pushed to bare repo.")
+    const seedAuthor = gitCmd(["--git-dir", emptyBare, "log", "-1", "--format=%an <%ae>"]).trim()
+    need(seedAuthor === "Ichor <ichor@localhost>", `Unexpected author: ${seedAuthor}`)
+    const seedBody = gitCmd(["--git-dir", emptyBare, "log", "-1", "--format=%B"])
+    need(seedBody.includes("Ichor-Save: seed-first-instructions"), `Missing Ichor-Save trailer: ${seedBody}`)
+
+    // Owner deletes god/INSTRUCTIONS.md -> refresh must NOT recreate it.
+    const delRes = await homeMod.save([{ op: "remove", path: "god/INSTRUCTIONS.md" }], "Owner removed default instructions", "the owner", "del-inst-1")
+    need(delRes.ok && delRes.pushed, `Expected delete to push: ${JSON.stringify(delRes)}`)
+    await homeMod.refresh()
+    need((await homeMod.read("god/INSTRUCTIONS.md")) === undefined, "Deleted god/INSTRUCTIONS.md must not be recreated.")
+
+    // 2) Custom default branch ("trunk"), layout ops, skills, extra skill files, symlinks, workspace slugs.
+    const trunkBare = `${root}/repos/home-trunk-${++repoSeq}.git`
+    const trunkSeed = `${root}/repos/home-trunk-seed-${repoSeq}`
+    gitCmd(["init", "-q", "--bare", "-b", "trunk", trunkBare])
+    gitCmd(["clone", "-q", trunkBare, trunkSeed])
+    mkdirSync(`${trunkSeed}/skills/extra-skill/scripts`, { recursive: true })
+    mkdirSync(`${trunkSeed}/god/sym-ws`, { recursive: true })
+    writeFileSync(`${trunkSeed}/README.md`, "# Home\n")
+    writeFileSync(`${trunkSeed}/skills/extra-skill/SKILL.md`, "---\nname: extra-skill\ndescription: Skill with helper script\n---\nRun the helper.\n")
+    writeFileSync(`${trunkSeed}/skills/extra-skill/scripts/run.sh`, "#!/bin/sh\necho hi\n")
+    symlinkSync("/etc/hosts", `${trunkSeed}/skills/extra-skill/link.txt`)
+    symlinkSync("/etc/hosts", `${trunkSeed}/god/sym-ws/INSTRUCTIONS.md`)
+    gitCmd(["add", "-A"], trunkSeed)
+    gitCmd(["commit", "-q", "-m", "Seed trunk with skill and symlink"], trunkSeed)
+    gitCmd(["push", "-q", "-u", "origin", "trunk"], trunkSeed)
+    rmSync(trunkSeed, { recursive: true, force: true })
+
+    setHomeUrl(trunkBare)
+    await homeMod.refresh()
+    need(homeMod.status().branch === "trunk" && homeMod.status().state === "ok", `Expected trunk branch ok, got ${JSON.stringify(homeMod.status())}`)
+
+    // Symlinks are ignored in list() and refused in read() and save().
+    const listed = await homeMod.list()
+    need(listed.some(f => f.path === "skills/extra-skill/scripts/run.sh" && f.kind === "skill-file"), `Extra skill file must be listed: ${JSON.stringify(listed)}`)
+    need(!listed.some(f => f.path.includes("link.txt") || f.path.includes("sym-ws")), `Symlinks must never be listed: ${JSON.stringify(listed)}`)
+    need((await homeMod.read("skills/extra-skill/link.txt")) === undefined, "Symlink in skills must not be readable.")
+    need((await homeMod.read("god/sym-ws/INSTRUCTIONS.md")) === undefined, "Symlink in god/ must not be readable.")
+    const extraRead = await homeMod.read("skills/extra-skill/scripts/run.sh")
+    need(extraRead?.text.includes("echo hi"), `Expected extra skill file content, got ${JSON.stringify(extraRead)}`)
+    const writeExtra = await homeMod.save([{ op: "write", path: "skills/extra-skill/scripts/run.sh", text: "nope" }], "Try write extra", "the owner")
+    need(!writeExtra.ok, "Writing extra files inside skills/<name>/ must be refused.")
+    const symSave = await homeMod.save([{ op: "write", path: "god/sym-ws/INSTRUCTIONS.md", text: "overwrite" }], "Try symlink", "the owner")
+    need(!symSave.ok, "Writing through a symlink must be refused.")
+
+    // Workspace folder slugging: stable across rename, unique for duplicate slugs.
+    const p1 = c.project({ name: "My Cool App!" })
+    const p2 = c.project({ name: "my cool app" })
+    const f1 = homeMod.workspaceFolder(p1)
+    const f2 = homeMod.workspaceFolder(p2)
+    need(f1 === "my-cool-app" && f2 === "my-cool-app-2", `Expected distinct slugs my-cool-app and my-cool-app-2, got ${f1} and ${f2}.`)
+    c.store.save("project", { ...c.store.get("project", p1.id)!, name: "Renamed Completely" })
+    need(homeMod.workspaceFolder(c.store.get("project", p1.id)!) === "my-cool-app", "Renaming a workspace must not change Project.folder.")
+
+    // Save workspace instructions + append + replace + valid skill, check author & skills() & history() & versioned read().
+    const s1 = await homeMod.save([
+      { op: "write", path: `god/${f1}/INSTRUCTIONS.md`, text: "Use cards.\n" },
+      { op: "write", path: "skills/check-build/SKILL.md", text: "---\nname: check-build\ndescription: Verify builds before shipping.\n---\nRun bun run check.\n" },
+    ], "Add workspace instructions and skill", "the God of My Cool App", "save-ws-1")
+    need(s1.ok && s1.pushed && !!s1.commit, `Expected save-ws-1 pushed: ${JSON.stringify(s1)}`)
+    const author1 = gitCmd(["--git-dir", trunkBare, "log", "-1", "--format=%an <%ae>", "trunk"]).trim()
+    need(author1 === "the God of My Cool App <ichor@localhost>", `Unexpected author on trunk: ${author1}`)
+
+    const s2 = await homeMod.save([{ op: "append", path: `god/${f1}/INSTRUCTIONS.md`, text: "Show charts.\n" }], "Append chart rule", "the owner", "save-ws-2")
+    need(s2.ok && s2.pushed, `Expected append pushed: ${JSON.stringify(s2)}`)
+    const s3 = await homeMod.save([{ op: "replace", path: `god/${f1}/INSTRUCTIONS.md`, old: "Use cards.", text: "Prefer quest cards." }], "Clarify cards", "the owner", "save-ws-3")
+    need(s3.ok && s3.pushed, `Expected replace pushed: ${JSON.stringify(s3)}`)
+
+    const inst = await homeMod.instructionsFor(c.store.get("project", p1.id)!)
+    need(inst.general === homeMod.FIRST_INSTRUCTIONS && inst.workspace === "Prefer quest cards.\nShow charts.\n", `Unexpected instructionsFor: ${JSON.stringify(inst)}`)
+    const oldVer = await homeMod.read(`god/${f1}/INSTRUCTIONS.md`, s1.commit)
+    need(oldVer?.text === "Use cards.\n", `Versioned read failed: ${JSON.stringify(oldVer)}`)
+    const hist = await homeMod.history(`god/${f1}/INSTRUCTIONS.md`)
+    need(hist.length === 3 && hist[0]!.saveId === "save-ws-3" && hist[2]!.saveId === "save-ws-1", `Unexpected history: ${JSON.stringify(hist)}`)
+    const sk = await homeMod.skills()
+    need(sk.some(x => x.name === "check-build" && x.description === "Verify builds before shipping.") && sk.some(x => x.name === "extra-skill"), `Unexpected skills: ${JSON.stringify(sk)}`)
+
+    // Invalid paths, invalid SKILL.md, >100KB refused.
+    for (const badPath of ["../escape.md", "README.md", "god/UPPER/INSTRUCTIONS.md", "plans/ws/bad.md"]) {
+      const r = await homeMod.save([{ op: "write", path: badPath, text: "x" }], "bad path", "the owner")
+      need(!r.ok, `Expected bad path refused: ${badPath}`)
+    }
+    const badSkillName = await homeMod.save([{ op: "write", path: "skills/foo/SKILL.md", text: "---\nname: bar\ndescription: mismatch\n---\nhi\n" }], "bad skill", "the owner")
+    need(!badSkillName.ok, "Mismatched SKILL.md name must be refused.")
+    const badSkillDesc = await homeMod.save([{ op: "write", path: "skills/foo/SKILL.md", text: `---\nname: foo\ndescription: ${"x".repeat(1025)}\n---\nhi\n` }], "long desc", "the owner")
+    need(!badSkillDesc.ok, "Overlong SKILL.md description must be refused.")
+    const tooBig = await homeMod.save([{ op: "write", path: "god/INSTRUCTIONS.md", text: "a".repeat(101 * 1024) }], "too big", "the owner")
+    need(!tooBig.ok, "Files over 100 KB must be refused.")
+
+    // home.db mode 0600, and file contents never stored in ichor.db.
+    const mode = statSync(`${ichorHome}/home.db`).mode & 0o777
+    need(mode === 0o600, `Expected home.db mode 0600, got ${mode.toString(8)}.`)
+    const storeBytes = [readFileSync(`${ichorHome}/ichor.db`, "utf8"), ...["-wal", "-shm"].map(s => existsSync(`${ichorHome}/ichor.db${s}`) ? readFileSync(`${ichorHome}/ichor.db${s}`, "utf8") : "")].join("\n")
+    need(!storeBytes.includes("Prefer quest cards.") && !storeBytes.includes("Verify builds before shipping."), "Folder contents must never be stored in ichor.db.")
+  })
+
+  await scenario("home folder: two writers on the same file, SKILL.md and change against removal", async () => {
+    const bare = makeBareRepo({
+      "god/INSTRUCTIONS.md": "# Rules\nKeep it clear.\n",
+      "skills/deploy/SKILL.md": "---\nname: deploy\ndescription: Base deploy skill\n---\n# Deploy\nStep 1: check tests.\n",
+      "god/app/INSTRUCTIONS.md": "Base workspace rule.\n",
+    })
+    const baseSha = gitCmd(["--git-dir", bare, "rev-parse", "main"]).trim()
+    setHomeUrl(bare)
+    await homeMod.refresh()
+
+    // 1) Two writers editing god/INSTRUCTIONS.md from the same base commit keep both texts without conflict markers.
+    const wA = await homeMod.save([{ op: "write", path: "god/INSTRUCTIONS.md", text: "# Rules\nKeep it clear.\nWriter A prefers charts.\n", base: baseSha }], "Writer A", "the God of A", "two-a")
+    need(wA.ok && wA.pushed, `Writer A failed: ${JSON.stringify(wA)}`)
+    const wB = await homeMod.save([{ op: "write", path: "god/INSTRUCTIONS.md", text: "# Rules\nKeep it clear.\nWriter B prefers cards.\n", base: baseSha }], "Writer B", "the God of B", "two-b")
+    need(wB.ok && wB.pushed, `Writer B failed: ${JSON.stringify(wB)}`)
+    const mergedInst = gitCmd(["--git-dir", bare, "show", "main:god/INSTRUCTIONS.md"])
+    need(mergedInst.includes("Writer A prefers charts.") && mergedInst.includes("Writer B prefers cards.") && !mergedInst.includes("<<<<<<<"),
+      `Union merge must keep both writers without conflict markers:\n${mergedInst}`)
+
+    // 2) Two separate servers racing at the same time on the same file lose nothing.
+    const otherTmp = mkdtempSync(`${root}/other-srv-`)
+    writeFileSync(`${otherTmp}/.gitconfig`, "[user]\n\tname = Other\n\temail = ichor@localhost\n")
+    const raceCode = `
+      import * as store from ${JSON.stringify(join(import.meta.dir, "../src/store.ts"))}
+      import * as home from ${JSON.stringify(join(import.meta.dir, "../src/home.ts"))}
+      import { defaults } from ${JSON.stringify(join(import.meta.dir, "../src/elastic.ts"))}
+      store.save("server", { id: "gamma", ssh: null, on: true })
+      store.show("server", { id: "gamma", ssh: null, on: true, load: { at: Date.now(), online: true, cores: 4, load1: 0.1, freeGb: 16, totalGb: 32, diskGb: 100 } })
+      store.save("settings", { id: "main", rent: { ...defaults }, home: ${JSON.stringify(bare)} })
+      home.onAddressChange()
+      await home.refresh()
+      const res = await home.save([{ op: "append", path: "god/INSTRUCTIONS.md", text: "From second server.\\n" }], "Second server", "the owner", "race-srv-2")
+      if (!res.ok || !res.pushed) { console.error(res); process.exit(1) }
+    `
+    const pOther = Bun.spawn([process.execPath, "-e", raceCode], {
+      cwd: join(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe",
+      env: { PATH: process.env.PATH!, HOME: otherTmp, ICHOR_HOME: `${otherTmp}/ichor`, T3CODE_HOME: `${otherTmp}/t3` },
+    })
+    const [rHere, otherExit] = await Promise.all([
+      homeMod.save([{ op: "append", path: "god/INSTRUCTIONS.md", text: "From first server.\n" }], "First server", "the owner", "race-srv-1"),
+      pOther.exited,
+    ])
+    need(rHere.ok && rHere.pushed && otherExit === 0, `Concurrent two-server write failed: here=${JSON.stringify(rHere)} other=${otherExit} ${await new Response(pOther.stderr).text()}`)
+    const racedText = gitCmd(["--git-dir", bare, "show", "main:god/INSTRUCTIONS.md"])
+    need(racedText.includes("From first server.") && racedText.includes("From second server."), `Two-server race lost a write:\n${racedText}`)
+
+    // 3) Two writers on SKILL.md (existing AND newly created) keep both bodies and exactly one valid front matter.
+    const skA = await homeMod.save([{ op: "write", path: "skills/deploy/SKILL.md", text: "---\nname: deploy\ndescription: Deploy skill A\n---\n# Deploy\nStep 1: check tests.\nStep 2A: check metrics.\n", base: baseSha }], "Skill A", "the owner", "sk-a")
+    const skB = await homeMod.save([{ op: "write", path: "skills/deploy/SKILL.md", text: "---\nname: deploy\ndescription: Deploy skill B\n---\n# Deploy\nStep 1: check tests.\nStep 2B: verify rollback.\n", base: baseSha }], "Skill B", "the owner", "sk-b")
+    need(skA.ok && skA.pushed && skB.ok && skB.pushed, `SKILL.md concurrent saves failed: ${JSON.stringify({ skA, skB })}`)
+    const mergedSkill = gitCmd(["--git-dir", bare, "show", "main:skills/deploy/SKILL.md"])
+    const parsedSkill = homeMod.parseSkill("skills/deploy/SKILL.md", mergedSkill)
+    need(parsedSkill.ok, `Merged SKILL.md invalid: ${!parsedSkill.ok ? parsedSkill.error : ""}\n${mergedSkill}`)
+    need(mergedSkill.includes("Step 2A: check metrics.") && mergedSkill.includes("Step 2B: verify rollback."), `Merged SKILL.md lost body:\n${mergedSkill}`)
+    need((mergedSkill.match(/^---$/gm)?.length ?? 0) === 2, `Merged SKILL.md must have exactly one front matter block:\n${mergedSkill}`)
+
+    const freshBase = gitCmd(["--git-dir", bare, "rev-parse", "main"]).trim()
+    const nfA = await homeMod.save([{ op: "write", path: "skills/fresh/SKILL.md", text: "---\nname: fresh\ndescription: Fresh A\n---\nBody from A.\n", base: freshBase }], "Fresh A", "the owner", "nf-a")
+    const nfB = await homeMod.save([{ op: "write", path: "skills/fresh/SKILL.md", text: "---\nname: fresh\ndescription: Fresh B\n---\nBody from B.\n", base: freshBase }], "Fresh B", "the owner", "nf-b")
+    need(nfA.ok && nfA.pushed && nfB.ok && nfB.pushed, `New SKILL.md concurrent saves failed: ${JSON.stringify({ nfA, nfB })}`)
+    const mergedFresh = gitCmd(["--git-dir", bare, "show", "main:skills/fresh/SKILL.md"])
+    need(homeMod.parseSkill("skills/fresh/SKILL.md", mergedFresh).ok && mergedFresh.includes("Body from A.") && mergedFresh.includes("Body from B.") && (mergedFresh.match(/^---$/gm)?.length ?? 0) === 2,
+      `Concurrent new SKILL.md must keep both bodies and one front matter:\n${mergedFresh}`)
+
+    // 4) Change against a removal keeps the changed text in both directions.
+    const rmA = await homeMod.save([{ op: "remove", path: "god/app/INSTRUCTIONS.md", base: baseSha }], "Remove app", "the owner", "rm-dir1-a")
+    need(rmA.ok && rmA.pushed, `Expected remove pushed: ${JSON.stringify(rmA)}`)
+    const chB = await homeMod.save([{ op: "write", path: "god/app/INSTRUCTIONS.md", text: "Updated app rule kept.\n", base: baseSha }], "Edit after remote remove", "the owner", "rm-dir1-b")
+    need(chB.ok && chB.pushed, `Expected edit against removal pushed: ${JSON.stringify(chB)}`)
+    need(gitCmd(["--git-dir", bare, "show", "main:god/app/INSTRUCTIONS.md"]) === "Updated app rule kept.\n", "Edit against remote removal must keep changed text.")
+
+    const dir2Base = gitCmd(["--git-dir", bare, "rev-parse", "main"]).trim()
+    const chA2 = await homeMod.save([{ op: "write", path: "god/app/INSTRUCTIONS.md", text: "Remote edit wins over stale remove.\n", base: dir2Base }], "Edit app", "the owner", "rm-dir2-a")
+    need(chA2.ok && chA2.pushed, `Expected edit pushed: ${JSON.stringify(chA2)}`)
+    const rmB2 = await homeMod.save([{ op: "remove", path: "god/app/INSTRUCTIONS.md", base: dir2Base }], "Stale remove", "the owner", "rm-dir2-b")
+    need(rmB2.ok && rmB2.pushed, `Expected stale remove handled cleanly: ${JSON.stringify(rmB2)}`)
+    need(gitCmd(["--git-dir", bare, "show", "main:god/app/INSTRUCTIONS.md"]) === "Remote edit wins over stale remove.\n", "Removal against remote edit must keep changed text.")
+  })
+
+  await scenario("home folder: no network with a restart, growing pauses, and a bad save does not block others", async () => {
+    const bare = makeBareRepo({ "god/INSTRUCTIONS.md": "Original online instruction.\n" })
+    const bareOff = `${bare}.offline`
+    const iso = mkdtempSync(`${root}/offline-iso-`)
+    writeFileSync(`${iso}/.gitconfig`, "[user]\n\tname = Offline\n\temail = ichor@localhost\n")
+
+    const runStep = async (code: string) => {
+      const p = Bun.spawn([process.execPath, "-e", code], {
+        cwd: join(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe",
+        env: { PATH: process.env.PATH!, HOME: iso, ICHOR_HOME: `${iso}/ichor`, T3CODE_HOME: `${iso}/t3` },
+      })
+      const exit = await p.exited
+      const out = await new Response(p.stdout).text(), err = await new Response(p.stderr).text()
+      need(exit === 0, `Offline child failed (exit ${exit}):\nOUT: ${out}\nERR: ${err}`)
+      return out.trim()
+    }
+
+    const preamble = `
+      import * as store from ${JSON.stringify(join(import.meta.dir, "../src/store.ts"))}
+      import * as home from ${JSON.stringify(join(import.meta.dir, "../src/home.ts"))}
+      import { defaults } from ${JSON.stringify(join(import.meta.dir, "../src/elastic.ts"))}
+      store.save("server", { id: "alpha", ssh: null, on: true })
+      store.show("server", { id: "alpha", ssh: null, on: true, load: { at: Date.now(), online: true, cores: 4, load1: 0.1, freeGb: 16, totalGb: 32, diskGb: 100 } })
+      store.save("settings", { id: "main", rent: { ...defaults }, home: ${JSON.stringify(bare)} })
+      home.onAddressChange()
+    `
+
+    // Process 1: sync while online so the clone exists.
+    await runStep(`${preamble}
+      const st = await home.refresh()
+      if (st.state !== "ok") throw new Error("Expected ok: " + JSON.stringify(st))
+    `)
+
+    // Take remote offline by moving the bare repo aside.
+    renameSync(bare, bareOff)
+
+    // Process 2: offline read returns last known state + offline reason; queues 1 permanently bad save + 2 good saves; checks growing pauses.
+    await runStep(`${preamble}
+      home.homeTiming.backoffBaseMs = 200
+      home.homeTiming.backoffMaxMs = 2000
+      const st0 = await home.refresh()
+      if (st0.state !== "offline" || !st0.offline) throw new Error("Expected offline status: " + JSON.stringify(st0))
+      const r0 = await home.read("god/INSTRUCTIONS.md")
+      if (!r0 || r0.text !== "Original online instruction.\\n" || !r0.offline) throw new Error("Offline read failed: " + JSON.stringify(r0))
+
+      const bad = await home.save([{ op: "replace", path: "god/INSTRUCTIONS.md", old: "MISSING_PASSAGE_NEVER_EXISTS", text: "nope" }], "Bad save", "the owner", "off-bad-1")
+      const g1 = await home.save([{ op: "append", path: "god/INSTRUCTIONS.md", text: "Offline line 1.\\n" }], "Offline save 1", "the owner", "off-good-1")
+      const g2 = await home.save([{ op: "append", path: "god/INSTRUCTIONS.md", text: "Offline line 2.\\n" }], "Offline save 2", "the owner", "off-good-2")
+      if (!bad.ok || bad.pushed || !g1.ok || g1.pushed || !g2.ok || g2.pushed) throw new Error("Expected all 3 queued while offline")
+
+      const overlaid = await home.read("god/INSTRUCTIONS.md")
+      if (!overlaid?.text.includes("Offline line 1.") || !overlaid.text.includes("Offline line 2.")) throw new Error("Overlay missing queued saves: " + JSON.stringify(overlaid))
+      if (home.status().pending !== 3) throw new Error("Expected 3 pending, got " + home.status().pending)
+    `)
+
+    // Verify growing backoff on repeated offline retries in Process 3 (after a restart!).
+    await runStep(`${preamble}
+      import { Database } from "bun:sqlite"
+      home.homeTiming.backoffBaseMs = 150
+      home.homeTiming.backoffMaxMs = 2000
+      const db = new Database(${JSON.stringify(`${iso}/ichor/home.db`)})
+      db.run("UPDATE pending SET next_at = 0 WHERE id = 'off-bad-1'")
+      const before = db.query("SELECT tries, next_at FROM pending WHERE id = 'off-bad-1'").get()
+      await home.refresh()
+      const after1 = db.query("SELECT tries, next_at FROM pending WHERE id = 'off-bad-1'").get()
+      const wait1 = after1.next_at - Date.now()
+      db.run("UPDATE pending SET next_at = 0 WHERE id = 'off-bad-1'")
+      await home.refresh()
+      const after2 = db.query("SELECT tries, next_at FROM pending WHERE id = 'off-bad-1'").get()
+      const wait2 = after2.next_at - Date.now()
+      db.close()
+      if (!(after2.tries > after1.tries && wait2 > wait1)) throw new Error("Expected growing backoff: " + JSON.stringify({ before, after1, after2, wait1, wait2 }))
+    `)
+
+    // Restore network and restart in Process 4: bad save fails without blocking good saves 1 & 2, which push in FIFO order!
+    renameSync(bareOff, bare)
+    await runStep(`${preamble}
+      import { Database } from "bun:sqlite"
+      const db = new Database(${JSON.stringify(`${iso}/ichor/home.db`)})
+      db.run("UPDATE pending SET next_at = 0")
+      db.close()
+      const st = await home.refresh()
+      if (st.state !== "ok" || st.pending !== 0) throw new Error("Expected flushed ok state: " + JSON.stringify(st))
+      if (!st.failed.some(f => f.id === "off-bad-1" && f.error.includes("Could not find"))) throw new Error("Expected bad save reported in failed: " + JSON.stringify(st.failed))
+    `)
+
+    const finalContent = gitCmd(["--git-dir", bare, "show", "main:god/INSTRUCTIONS.md"])
+    need(finalContent === "Original online instruction.\nOffline line 1.\nOffline line 2.\n", `Expected FIFO offline saves applied:\n${finalContent}`)
+    const logIds = gitCmd(["--git-dir", bare, "log", "--format=%(trailers:key=Ichor-Save,valueonly=true)", "main"]).trim().split("\n").filter(Boolean)
+    need(logIds[0] === "off-good-2" && logIds[1] === "off-good-1", `Expected FIFO commit order [off-good-2, off-good-1], got ${JSON.stringify(logIds)}`)
+  })
+
+  await scenario("home folder: crash after push never makes a second commit", async () => {
+    const bare = makeBareRepo({ "god/INSTRUCTIONS.md": "Before crash.\n" })
+    const iso = mkdtempSync(`${root}/crash-iso-`)
+    writeFileSync(`${iso}/.gitconfig`, "[user]\n\tname = Crash\n\temail = ichor@localhost\n")
+    const pidFile = `${iso}/child.pid`
+    const hookFired = `${iso}/hook-fired`
+    const hookPath = `${bare}/hooks/post-receive`
+    writeFileSync(hookPath, `#!/usr/bin/env bash
+touch ${JSON.stringify(hookFired)}
+if [ -f ${JSON.stringify(pidFile)} ]; then
+  pid=$(cat ${JSON.stringify(pidFile)})
+  kill -9 "$pid" 2>/dev/null || true
+fi
+`)
+    chmodSync(hookPath, 0o755)
+
+    const preamble = `
+      import * as store from ${JSON.stringify(join(import.meta.dir, "../src/store.ts"))}
+      import * as home from ${JSON.stringify(join(import.meta.dir, "../src/home.ts"))}
+      import { defaults } from ${JSON.stringify(join(import.meta.dir, "../src/elastic.ts"))}
+      store.save("server", { id: "alpha", ssh: null, on: true })
+      store.show("server", { id: "alpha", ssh: null, on: true, load: { at: Date.now(), online: true, cores: 4, load1: 0.1, freeGb: 16, totalGb: 32, diskGb: 100 } })
+      store.save("settings", { id: "main", rent: { ...defaults }, home: ${JSON.stringify(bare)} })
+      home.onAddressChange()
+    `
+
+    // Process 1: writes its own PID, then calls home.save(); bare repo post-receive hook SIGKILLs it after push!
+    const crashChild = Bun.spawn([process.execPath, "-e", `
+      import { writeFileSync } from "node:fs"
+      writeFileSync(${JSON.stringify(pidFile)}, String(process.pid))
+      ${preamble}
+      await home.save([{ op: "append", path: "god/INSTRUCTIONS.md", text: "Pushed before crash.\\n" }], "Save before crash", "the owner", "crash-save-1")
+    `], {
+      cwd: join(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe",
+      env: { PATH: process.env.PATH!, HOME: iso, ICHOR_HOME: `${iso}/ichor`, T3CODE_HOME: `${iso}/t3` },
+    })
+    const exit1 = await crashChild.exited
+    need(existsSync(hookFired), "post-receive hook did not fire.")
+    need(exit1 !== 0, `Expected child to die from SIGKILL, exited with ${exit1}.`)
+
+    const countBeforeRecovery = Number(gitCmd(["--git-dir", bare, "rev-list", "--count", "main"]).trim())
+    need(countBeforeRecovery === 2, `Expected 2 commits (initial + crash-save-1), got ${countBeforeRecovery}.`)
+    const { Database } = await import("bun:sqlite")
+    const checkDb = new Database(`${iso}/ichor/home.db`, { readonly: true })
+    const stuckRow = checkDb.query<{ id: string }, []>("SELECT id FROM pending WHERE id = 'crash-save-1'").get()
+    checkDb.close()
+    need(stuckRow?.id === "crash-save-1", "Pending row must still exist in home.db right after crash.")
+
+    // Remove the killer hook and restart in Process 2: must detect Ichor-Save trailer and make ZERO second commit!
+    rmSync(hookPath, { force: true })
+    const recoverChild = Bun.spawn([process.execPath, "-e", `
+      ${preamble}
+      const st = await home.refresh()
+      if (st.state !== "ok" || st.pending !== 0) { console.error("Recovery failed:", st); process.exit(1) }
+    `], {
+      cwd: join(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe",
+      env: { PATH: process.env.PATH!, HOME: iso, ICHOR_HOME: `${iso}/ichor`, T3CODE_HOME: `${iso}/t3` },
+    })
+    const exit2 = await recoverChild.exited
+    need(exit2 === 0, `Recovery child failed: ${await new Response(recoverChild.stderr).text()}`)
+    const countAfterRecovery = Number(gitCmd(["--git-dir", bare, "rev-list", "--count", "main"]).trim())
+    need(countAfterRecovery === countBeforeRecovery, `Crash recovery made a duplicate commit: before=${countBeforeRecovery} after=${countAfterRecovery}`)
+  })
+
+  await scenario("home folder: refused secret key stores and logs nothing", async () => {
+    const bare = makeBareRepo({ "god/INSTRUCTIONS.md": "Clean.\n" })
+    setHomeUrl(bare)
+    await homeMod.refresh()
+    const headBefore = gitCmd(["--git-dir", bare, "rev-parse", "main"]).trim()
+
+    const secText = ["sk", "live", "HomeSecretText1234567890ab"].join("_")
+    const secWhy = ["ghp", "HomeSecretWhy1234567890"].join("_")
+    const secWho = "password=HomeSecretWho99!"
+
+    const r1 = await homeMod.save([{ op: "append", path: "god/INSTRUCTIONS.md", text: `Use ${secText}\n` }], "Add rule", "the owner", "sec-1")
+    const r2 = await homeMod.save([{ op: "append", path: "god/INSTRUCTIONS.md", text: "Safe line.\n" }], `Why ${secWhy}`, "the owner", "sec-2")
+    const r3 = await homeMod.save([{ op: "append", path: "god/INSTRUCTIONS.md", text: "Safe line.\n" }], "Safe why", secWho, "sec-3")
+
+    for (const [label, r] of [["text", r1], ["why", r2], ["who", r3]] as const) {
+      need(!r.ok && r.secret === true && /secret|key/i.test(r.error), `Expected secret refusal for ${label}: ${JSON.stringify(r)}`)
+    }
+    need(homeMod.status().pending === 0, `Refused secret must not be queued: pending=${homeMod.status().pending}`)
+    need(gitCmd(["--git-dir", bare, "rev-parse", "main"]).trim() === headBefore, "Refused secret must not commit anything.")
+
+    const filesToCheck = [
+      `${ichorHome}/home.db`, `${ichorHome}/home.db-wal`, `${ichorHome}/home.db-shm`,
+      `${ichorHome}/ichor.db`, `${ichorHome}/ichor.db-wal`, `${ichorHome}/ichor.db-shm`,
+    ]
+    const allDisk = filesToCheck.filter(existsSync).map(f => readFileSync(f, "utf8")).join("\n")
+    for (const s of [secText, secWhy, secWho]) {
+      need(!allDisk.includes(s), `Refused secret leaked onto disk: ${s}`)
+    }
+  })
+
+  await scenario("home folder: taking back undoes one save and refuses cleanly on conflict", async () => {
+    const bare = makeBareRepo({ "god/INSTRUCTIONS.md": "Line 1.\n" })
+    setHomeUrl(bare)
+    await homeMod.refresh()
+
+    const c1 = await homeMod.save([{ op: "write", path: "god/INSTRUCTIONS.md", text: "Line 1.\nFrom C1.\n" }], "Change 1", "the owner", "tb-1")
+    const c2 = await homeMod.save([{ op: "write", path: "god/ws/INSTRUCTIONS.md", text: "Workspace note.\n" }], "Change 2", "the owner", "tb-2")
+    const c3 = await homeMod.save([{ op: "write", path: "god/INSTRUCTIONS.md", text: "Line 1.\nFrom C1 edited by C3.\n" }], "Change 3", "the owner", "tb-3")
+    need(c1.ok && c1.commit && c2.ok && c2.commit && c3.ok && c3.commit, "Setup commits for takeBack failed.")
+
+    // Taking back C2 (independent file) succeeds with a new commit.
+    const tb2 = await homeMod.takeBack(c2.commit, "the owner")
+    need(tb2.ok && !!tb2.commit, `Expected takeBack(c2) to succeed: ${JSON.stringify(tb2)}`)
+    need((await homeMod.read("god/ws/INSTRUCTIONS.md")) === undefined, "takeBack(c2) did not undo god/ws/INSTRUCTIONS.md.")
+    need((await homeMod.read("god/INSTRUCTIONS.md"))?.text === "Line 1.\nFrom C1 edited by C3.\n", "takeBack(c2) must leave other files untouched.")
+
+    // Taking back C1 (overwritten by C3) refuses in plain words and changes nothing.
+    const headBefore = gitCmd(["--git-dir", bare, "rev-parse", "main"]).trim()
+    const tb1 = await homeMod.takeBack(c1.commit, "the owner")
+    need(!tb1.ok && /later changes/i.test(tb1.error), `Expected plain-English conflict refusal, got: ${JSON.stringify(tb1)}`)
+    need(gitCmd(["--git-dir", bare, "rev-parse", "main"]).trim() === headBefore, "Failed takeBack must not change repository HEAD.")
+  })
+
+  await scenario("home folder: delivered quest records plan at finish, hides secrets, caps at 40 KB, and never blocks finish", async c => {
+    const homeBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
+    setHomeUrl(homeBare)
+    await homeMod.refresh()
+
+    const p = c.project({ name: "Plan World", push: "alone" })
+    const leaked = ["sk", "live", "PlanSecretLeak1234567890"].join("_")
+    // Seed an already-delivered old quest: finish()/tick() must NOT write a plan for old quests.
+    const oldQ = c.store.save("quest", {
+      id: c.store.newId(), n: 1, project: p.id, title: "Old delivered quest", goal: "Done long ago",
+      state: "delivered", round: 1, at: Date.now() - 10_000, ended: Date.now() - 5_000, closed: true, cleaned: true,
+    })
+
+    c.agent(byRole({
+      leader: json({
+        summary: "Create plan-feature.txt cleanly.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write feature", brief: `Create plan-feature.txt without ${leaked}`, role: "builder", done_means: "plan-feature.txt exists", files: ["plan-feature.txt"], after: [] }],
+        tests: ["plan-feature.txt is present on main"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("plan-feature.txt", "feature ok\n")
+        t.ship("Add plan-feature.txt")
+        return json({ done: true, summary: "Created plan-feature.txt.", checks: [{ what: "read file", passed: true, saw: "feature ok" }] })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Added plan-feature.txt to the repository.", look: "Check plan-feature.txt on main.", evidence: ["Verified plan-feature.txt content on main"], problems: [] }),
+    }))
+
+    const q = c.post(p, { title: "Ship Plan Feature", goal: `Deliver plan-feature.txt (token: ${leaked})` })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(done.planFile === `plans/plan-world/${q.n}-ship-plan-feature.md`, `Unexpected Quest.planFile: ${done.planFile}`)
+
+    // Wait for homeTick() to push the queued plan.
+    await c.waitUntil("plan pushed to home repo", () => homeMod.status().pending === 0 && homeMod.status().state === "ok")
+    const planText = gitCmd(["--git-dir", homeBare, "show", `main:${done.planFile}`])
+    need(planText.includes(`# Quest ${q.n}: Ship Plan Feature`), "Plan missing title.")
+    need(planText.includes("- Date:") && planText.includes(`- Rounds: ${done.round}`) && planText.includes(`- Commit: ${done.commit}`), "Plan missing date, rounds, or commit.")
+    need(planText.includes("Create plan-feature.txt cleanly.") && planText.includes("Write feature") && planText.includes("Created plan-feature.txt."), "Plan missing summary or task details.")
+    need(planText.includes("plan-feature.txt is present on main") && planText.includes("Added plan-feature.txt to the repository.") && planText.includes("Verified plan-feature.txt content on main"), "Plan missing tests, built, or judge proof.")
+    need(!planText.includes(leaked) && planText.includes("(hidden)") && /secret was hidden/i.test(planText), `Plan must hide secrets and note that something was hidden:\n${planText}`)
+    const planTrailer = gitCmd(["--git-dir", homeBare, "log", "-1", "--format=%(trailers:key=Ichor-Save,valueonly=true)", "main", "--", done.planFile!]).trim()
+    need(planTrailer === `plan-${done.id}`, `Unexpected plan trailer: ${planTrailer}`)
+
+    // Quest document holds only planFile, not a copy of the markdown body, and old quest was not written.
+    const rawQuest = JSON.stringify(c.store.get("quest", done.id))
+    need(!rawQuest.includes("## Judge proof"), "Quest document must not duplicate plan file content.")
+    const allFiles = await homeMod.list()
+    need(!allFiles.some(f => f.path.includes(`/${oldQ.n}-old-delivered`)), "Old already-delivered quests must not be written afterwards.")
+
+    // Repeating recordPlan with the same quest id is harmless (no second commit).
+    const commitsBefore = Number(gitCmd(["--git-dir", homeBare, "rev-list", "--count", "main"]).trim())
+    homeMod.recordPlan(c.store.get("project", p.id)!, done, c.tasks(done.id))
+    await homeMod.refresh()
+    const commitsAfter = Number(gitCmd(["--git-dir", homeBare, "rev-list", "--count", "main"]).trim())
+    need(commitsAfter === commitsBefore, `Repeating recordPlan created a duplicate commit: ${commitsBefore} -> ${commitsAfter}`)
+
+    // 40 KB cap check.
+    const hugeQ: Quest = { ...done, id: c.store.newId(), n: 88, title: "Huge Plan Cap" }
+    const hugeTask: Task = { id: `${hugeQ.id}-1`, quest: hugeQ.id, n: 1, title: "Big task", brief: "word ".repeat(15_000), role: "builder", after: [], state: "done", tries: 1, summary: "Done." }
+    const hugePath = homeMod.recordPlan(c.store.get("project", p.id)!, hugeQ, [hugeTask])
+    need(hugePath, "Expected huge plan queued.")
+    await homeMod.refresh()
+    const hugeText = gitCmd(["--git-dir", homeBare, "show", `main:${hugePath}`])
+    need(Buffer.byteLength(hugeText, "utf8") <= 40 * 1024 && hugeText.includes("truncated at 40 KB"), `Plan exceeded 40 KB: ${Buffer.byteLength(hugeText, "utf8")}`)
+
+    // A broken/offline home folder must NEVER hold up finish().
+    const homeBareOff = `${homeBare}.gone`
+    renameSync(homeBare, homeBareOff)
+    try {
+      c.agent(byRole({
+        leader: json({
+          summary: "Add offline-ok.txt.",
+          hard: 1,
+          tasks: [{ n: 1, title: "Write offline-ok", brief: "Create offline-ok.txt", role: "builder", done_means: "offline-ok.txt exists", files: ["offline-ok.txt"], after: [] }],
+          tests: ["offline-ok.txt exists"],
+          ask: false,
+        }),
+        builder: t => {
+          t.write("offline-ok.txt", "ok\n")
+          t.ship("Add offline-ok.txt")
+          return json({ done: true, summary: "Created offline-ok.txt.", checks: [{ what: "read", passed: true, saw: "ok" }] })
+        },
+        check: passCheck,
+        judge: json({ passed: true, evidence: ["offline-ok.txt exists"], problems: [] }),
+      }))
+      const qOff = c.post(c.store.get("project", p.id)!, { title: "Finish While Home Offline", goal: "offline-ok.txt exists" })
+      const doneOff = await c.waitFor(qOff.id, x => x.state === "delivered" && !!x.cleaned)
+      need(doneOff.closed && doneOff.cleaned && !!doneOff.planFile, "Quest must finish cleanly even when home repo is unreachable.")
+      need(homeMod.status().pending >= 1, "Plan queued while home repo is offline should remain pending.")
+    } finally {
+      renameSync(homeBareOff, homeBare)
     }
   })
 } finally {
