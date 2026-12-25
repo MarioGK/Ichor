@@ -530,7 +530,7 @@ function anew() {
   const socket = ws
   ws = undefined
   try { socket?.close() } catch {}
-  onClose(); lost(); tries = 0; open()
+  onClose(); unanswered(); tries = 0; open()
 }
 
 function open() {
@@ -546,7 +546,7 @@ function open() {
     clearTimeout(slow)
     if (ws !== socket) return
     onClose()
-    lost()
+    unanswered()
     dropAsked()
     set({ state: "closed" })
     // A socket does not say why it was refused; a plain request does.
@@ -606,7 +606,7 @@ export function order(name: string, x: object = {}) {
 export type Answer = { ok: true } | { ok: false; why: string; offline?: boolean }
 const answers = new Map<string, (a: Answer) => void>()
 let acks = 0
-const lost = () => { for (const f of [...answers.values()]) f({ ok: false, why: "No connection.", offline: true }) }
+const unanswered = () => { for (const f of [...answers.values()]) f({ ok: false, why: "No connection.", offline: true }) }
 
 /** Sends an order and waits for what Ichor says to it. A refusal is told only here, not in the general notice. */
 export function change(name: string, x: object = {}, ms = 8_000): Promise<Answer> {
