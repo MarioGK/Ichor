@@ -8,10 +8,11 @@ import { useProjectLogoId } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { cachedPlate, cacheKey, measureLogoPlate, resolveGround, useTheme, type PlateKind, type Surface } from "./plate.ts"
 import { isBehind } from "./promises.tsx"
+import { parseRoute, type Route } from "./routes.ts"
 import { sigil, sigils, vacant } from "./sigils.ts"
 
-export { mark }
-export type { Surface }
+export { mark, parseRoute }
+export type { Route, Surface }
 
 // Clean lines in the sharp shapes of the brand.
 const paths = {
@@ -207,15 +208,11 @@ export function Field({ value, save, lines, ...x }: { value: string; save: (v: s
 
 // --- Where the page is ---
 
-export type Route = { at: "home" | "menu" | "w" | "r" | "servers" | "settings"; id: string; view: string; quest: string; target?: string }
 let route: Route, from = ""
 function read(): Route {
   if (route && from === location.hash) return route
   from = location.hash
-  const [at = "", id = "", view = "", quest = "", ...rest] = from.slice(1).split("/")
-  const target = rest.length ? rest.join("/") : undefined
-  return route = at === "w" || at === "r" ? { at, id, view: view || "chat", quest, ...(target && { target }) }
-    : { at: at === "menu" || at === "servers" || at === "settings" ? at : "home", id: "", view: "", quest: "" }
+  return route = parseRoute(from)
 }
 const moved = (f: () => void) => (addEventListener("hashchange", f), () => removeEventListener("hashchange", f))
 export const useRoute = () => useSyncExternalStore(moved, read)

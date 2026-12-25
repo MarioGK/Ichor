@@ -1,7 +1,7 @@
 /** The frame of the page: which workspace or room is open, and what shows when there is nothing to show yet. */
-import { useEffect } from "react"
+import { useEffect, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
-import type { Project } from "../types.ts"
+import type { Project, Room } from "../types.ts"
 import { Board } from "./board.tsx"
 import { Chat } from "./chat.tsx"
 import { Feast } from "./effects.tsx"
@@ -11,6 +11,7 @@ import { questPath } from "./quest.tsx"
 import { QuestPage } from "./questpage.tsx"
 import { useNotify } from "./notify.tsx"
 import { Rail } from "./rail.tsx"
+import { resolveRouteName, routeByName, type PageKind, type RouteName, type ViewKind } from "./routes.ts"
 import { SearchPanel } from "./search.tsx"
 import { Servers } from "./servers.tsx"
 import { Device, RoomSettings, Workspace } from "./settings.tsx"
@@ -38,6 +39,44 @@ function chosen(live: State, route: Route) {
   return { project: first, room: first ? undefined : live.room.filter(r => !r.archived).sort((a, b) => a.name.localeCompare(b.name))[0] }
 }
 
+type PageContext = {
+  live: State
+  route: Route
+  guest: boolean
+  project?: Project
+  room?: Room
+  id?: string
+  backTo: string
+  backLabel: string
+  backShort: string
+}
+
+const renderChatOrEmpty = ({ live, route, guest, project, room, id }: PageContext): ReactNode =>
+  project || room
+    ? <Chat key={id} project={project} room={room} focus={route.view === "chat" && route.quest ? route.quest : undefined} />
+    : <main className="center">{guest ? <NoRooms /> : <Welcome archived={live.project.filter(p => p.archived).sort((a, b) => a.name.localeCompare(b.name))} />}</main>
+
+/** Every routed page is chosen strictly through a Record keyed by the names in `routes.ts`. */
+const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
+  home: renderChatOrEmpty,
+  menu: renderChatOrEmpty,
+  "workspace-chat": renderChatOrEmpty,
+  "workspace-board": renderChatOrEmpty,
+  "workspace-leaders": renderChatOrEmpty,
+  "workspace-tavern": renderChatOrEmpty,
+  "workspace-history": ({ project }) => <main><HistoryRoute key={project!.id} project={project!} /></main>,
+  "workspace-quest": ({ route, project, backTo, backLabel, backShort }) =>
+    <QuestPage key={route.quest} project={project} questId={route.quest} target={route.target} backTo={backTo} backLabel={backLabel} backShort={backShort} />,
+  "workspace-setup": ({ project }) => <main><Workspace key={project!.id} p={project!} /></main>,
+  "room-chat": renderChatOrEmpty,
+  "room-board": renderChatOrEmpty,
+  "room-quest": ({ route, project, room, backTo, backLabel, backShort }) =>
+    <QuestPage key={route.quest} project={project} room={room} questId={route.quest} target={route.target} backTo={backTo} backLabel={backLabel} backShort={backShort} />,
+  "room-setup": ({ room }) => <main><RoomSettings room={room!} /></main>,
+  servers: () => <main><Servers /></main>,
+  settings: () => <main><Device /></main>,
+}
+
 function App() {
   const live = useLive(), route = useRoute()
   const guest = live.me?.role === "guest"
@@ -45,22 +84,20 @@ function App() {
   const id = room?.id ?? project?.id
   const archivedProjects = new Set(live.project.filter(p => p.archived).map(p => p.id))
   const asks = guest ? 0 : live.quest.filter(q => needs(q) && !archivedProjects.has(q.project)).length
-  const page = route.at === "servers" && !guest ? "servers"
-    : route.at === "settings" ? "settings"
-    : route.view === "setup" && id ? "setup"
-    : route.at === "w" && route.view === "history" && !guest && project ? "history"
-    : "chat"
+  const activeRoute = resolveRouteName(route, guest, { project: !!project, room: !!room })
+  const def = routeByName[activeRoute]
+  const page: PageKind = def.page
   const base = room ? `r/${room.id}` : project ? `w/${project.id}` : ""
   if (live.seen && base && (route.at === "w" || route.at === "r") && route.id === id && route.view !== "quest" && route.view !== "setup") {
     lastViews.set(base, route.view || "chat")
   }
-  const questOpen = live.seen && !guest && route.view === "quest" && !!(project || room)
+  const questOpen = live.seen && (activeRoute === "workspace-quest" || activeRoute === "room-quest")
   const prevView = base ? lastViews.get(base) : undefined
   const backTo = prevView === "board" || prevView === "leaders" || prevView === "tavern" || prevView === "history" ? `${base}/${prevView}` : base
   const backLabel = prevView === "board" ? "Back to the quest board" : prevView === "leaders" ? "Back to Leaders" : prevView === "tavern" ? "Back to the tavern" : prevView === "history" ? "Back to History" : room ? "Back to the room" : "Back to the God"
   const backShort = prevView === "board" ? "Board" : prevView === "leaders" ? "Leaders" : prevView === "tavern" ? "Tavern" : prevView === "history" ? "History" : room ? "Room" : "God"
   // A phone shows one thing at a time.
-  const view = route.at === "menu" ? "menu" : page !== "chat" ? "page" : questOpen ? "quest" : ["board", "leaders", "tavern"].includes(route.view) ? "board" : "chat"
+  const view: ViewKind = def.view
 
   useNotify({ live, route, page, view, project, room, asks })
   useEffect(() => { document.title = asks ? `(${asks}) Ichor` : "Ichor" }, [asks])
@@ -87,14 +124,11 @@ function App() {
 
   if (!live.seen) return <Gate live={live} />
 
+  const mainContent = pageRenderers[activeRoute]({ live, route, guest, project, room, id, backTo, backLabel, backShort })
+
   return <div className="app" data-page={page} data-view={view}>
     <Rail route={route} current={page === "chat" || page === "setup" || page === "history" ? id : undefined} />
-    {page === "servers" ? <main><Servers /></main>
-      : page === "settings" ? <main><Device /></main>
-      : page === "setup" ? <main>{room ? <RoomSettings room={room} /> : project && !guest ? <Workspace key={project.id} p={project} /> : null}</main>
-      : page === "history" && project && !guest ? <main><HistoryRoute key={project.id} project={project} /></main>
-      : questOpen ? <QuestPage key={route.quest} project={project} room={room} questId={route.quest} target={route.target} backTo={backTo} backLabel={backLabel} backShort={backShort} />
-      : project || room ? <Chat key={id} project={project} room={room} focus={route.view === "chat" && route.quest ? route.quest : undefined} /> : <main className="center">{guest ? <NoRooms /> : <Welcome archived={live.project.filter(p => p.archived).sort((a, b) => a.name.localeCompare(b.name))} />}</main>}
+    {mainContent}
     {page === "chat" && (project || room) && <aside aria-label="Quest board"><Board project={project} room={room} view={route.view} quest={route.quest} /></aside>}
     <footer className="tabbar">
       <button aria-current={view === "menu" ? "page" : undefined} onClick={() => go("menu")}><Icon name="list" />{guest ? "Rooms" : "Gods"}</button>

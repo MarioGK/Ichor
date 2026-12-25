@@ -31,12 +31,14 @@ ul, ol { list-style: none }
 button, .button, input, select, textarea { font: inherit; color: inherit; background: var(--raise); border: 1px solid var(--seam); border-radius: 10px; padding: 7px 13px; min-height: 36px }
 button, .button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; cursor: pointer; text-decoration: none; font-size: 14px; font-weight: 550 }
 button:hover:not(:disabled), .button:hover { border-color: var(--seam-2) }
-button:disabled { opacity: .4; cursor: default }
+button:disabled { background: var(--raise); border-color: var(--seam); color: var(--dim); opacity: 1; cursor: default }
 :focus-visible { outline: 2px solid var(--bright); outline-offset: 2px }
 .go { background: var(--blood); border-color: var(--blood); color: #fff; box-shadow: inset 0 1px #ffffff2e }
 .go:hover:not(:disabled) { border-color: #ff8a95 }
+.go:disabled { background: var(--raise); border-color: var(--seam); color: var(--dim); box-shadow: none }
 .quiet { background: none; border-color: transparent; color: var(--dim) }
 .quiet:hover:not(:disabled) { color: var(--text); border-color: var(--seam) }
+.quiet:disabled { background: none; border: 1px dashed var(--seam-2); color: var(--dim) }
 [data-armed] { border-color: var(--bright) !important; color: var(--bright) }
 .icon-button { background: none; border-color: transparent; color: var(--dim); width: 38px; height: 38px; min-height: 0; padding: 0; flex: none }
 .icon-button:hover:not(:disabled) { color: var(--text); background: var(--raise) }
@@ -47,7 +49,8 @@ input[type=checkbox], input[type=radio] { width: 17px; height: 17px; min-height:
 input[type=range] { border: 0; background: none; padding: 0; accent-color: var(--blood) }
 ::placeholder { color: var(--dim); opacity: .8 }
 fieldset { border: 0; display: flex; flex-wrap: wrap; gap: 4px 16px } legend { font-size: 13px; color: var(--dim); margin-bottom: 4px }
-.check, .switch { display: flex !important; flex-direction: row !important; align-items: center; gap: 9px !important; min-height: 32px; cursor: pointer; color: var(--text) !important; font-size: 14px !important }
+.check, .switch { display: flex !important; flex-direction: row !important; align-items: center; gap: 9px !important; min-height: 32px; max-width: 100%; min-width: 0; overflow-wrap: anywhere; cursor: pointer; color: var(--text) !important; font-size: 14px !important }
+.check > span { min-width: 0; overflow-wrap: anywhere }
 .switch input { appearance: none; width: 38px; height: 22px; border-radius: 22px; background: var(--seam-2); border: 0; position: relative; padding: 0; transition: background .2s }
 .switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0006; transition: translate .2s }
 .switch input:checked { background: var(--blood) } .switch input:checked::after { translate: 16px }
@@ -633,9 +636,11 @@ aside { border-left: 1px solid var(--seam) }
   .rail > header { min-height: 56px }
   .tabbar { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--seam); padding: 3px 8px calc(3px + env(safe-area-inset-bottom)); grid-row: 2 }
   .tabbar button { flex-direction: column; gap: 1px; background: none; border: 0; color: var(--dim); min-height: 48px; font-size: 11.5px; position: relative }
+  .tabbar button:disabled { background: none; border: 0; color: var(--dim) }
+  .tabbar button:disabled .icon { opacity: .45 }
   .tabbar [aria-current=page] { color: var(--bright) }
   .tabbar .count { position: absolute; top: 3px; left: calc(50% + 6px) }
-  .app:has(.write:focus-within) .tabbar { display: none }
+  .app:has(.write:focus-within, input:not([type=checkbox], [type=radio], [type=range]):focus, textarea:focus) .tabbar { display: none }
   .rail footer { padding-bottom: 6px }
   .stream { padding: 12px 12px 14px }
   .say { width: calc(100% - 16px); margin-bottom: 8px }
@@ -663,14 +668,6 @@ aside { border-left: 1px solid var(--seam) }
   .round-mark { min-height: 40px }
   .notices { top: calc(60px + env(safe-area-inset-top)) }
 }
-@media (pointer: coarse) {
-  input, textarea, select, .write textarea { font-size: 16px }
-  button, .button, select, input:not([type=checkbox], [type=radio], [type=range]) { min-height: 42px }
-  .icon-button, .send { width: 42px; height: 42px; min-height: 0 }
-  .switch input { min-height: 0; height: 22px }
-  .chips .icon-button { width: 32px; height: 32px }
-  .notices button, .quest .open { min-height: 34px }
-}
 
 /* Less motion stands still. */
 @media (prefers-reduced-motion: reduce) {
@@ -681,7 +678,7 @@ aside { border-left: 1px solid var(--seam) }
 
 .habits { display: grid; gap: 10px }
 .habit { background: var(--plate); border: 1px solid var(--seam); border-radius: 13px; padding: 12px 13px; display: grid; gap: 6px; min-width: 0; overflow-wrap: anywhere }
-.habit[data-off] { opacity: .72; border-style: dashed }
+.habit[data-off] { background: color-mix(in srgb, var(--plate) 55%, var(--ground)); border-style: dashed; border-color: var(--seam-2) }
 .habit-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; min-width: 0 }
 .habit-text { font-size: 14.5px; font-weight: 550; min-width: 0; flex: 1; white-space: pre-wrap; overflow-wrap: anywhere }
 .habit-toggle { flex: none; min-height: 24px }
@@ -713,9 +710,6 @@ aside { border-left: 1px solid var(--seam) }
   .outbox li[data-wrong] { flex-wrap: wrap }
   .outbox-actions { margin-left: auto }
 }
-@media (pointer: coarse) {
-  .outbox-actions button { min-height: 34px }
-}
 
 /* --- Open notes, archived spaces and God memory --- */
 
@@ -745,7 +739,7 @@ aside { border-left: 1px solid var(--seam) }
 .chatpane > .outbox { flex: none; width: min(712px, calc(100% - 28px)); margin: 0 auto 8px }
 .panel > .archived-bar { margin-bottom: 14px }
 
-.leader[data-archived] { opacity: .82; border-style: dashed }
+.leader[data-archived] { background: color-mix(in srgb, var(--plate) 55%, var(--ground)); border-style: dashed; border-color: var(--seam-2) }
 .leader-archive { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; border-top: 1px solid var(--seam); padding-top: 8px; margin-top: 2px }
 .leader-archive button { font-size: 13px; min-height: 32px; padding: 3px 10px }
 .archived-fold { margin-top: 16px }
@@ -797,4 +791,20 @@ aside { border-left: 1px solid var(--seam) }
 
 @media (max-width: 759px) {
   .logo-previews { grid-template-columns: 1fr }
+}
+
+/* Touch targets of at least 44 px and >= 16 px inputs on phones and touch devices. */
+@media (max-width: 759px), (pointer: coarse) {
+  input, textarea, select, .write textarea, .leader header input, .leader header input + input { font-size: 16px }
+  button, .button, select, input:not([type=checkbox], [type=radio], [type=range]), .write textarea { min-height: 44px }
+  .icon-button, .send { width: 44px; height: 44px; min-height: 44px }
+  .switch input { min-height: 0; height: 22px }
+  .check, .switch, .habit-toggle { min-height: 44px }
+  .habit-toggle { min-width: 44px; justify-content: center }
+  .qp-back, .row-page, .more-btn, .round-mark, .logo-upload-bar button, .habit-day, .habit > .orders button, .leader-archive button, .known li button, .routines li > div button, .outbox-actions button, .notices button, .quest .open { min-height: 44px }
+  .quest-title-link, .archive-list a { display: inline-flex; align-items: center; min-height: 44px }
+  .way-close, .chips .icon-button { width: 44px; height: 44px; min-height: 44px }
+  /* Not flex, which would take away the triangle that says it opens. */
+  .known summary, .rent summary, .tier summary, .archived-fold > summary { min-height: 44px; padding-block: 12px }
+  .leader header input { min-height: 44px; padding-top: 6px; padding-bottom: 6px }
 }

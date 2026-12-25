@@ -773,6 +773,22 @@
   }
 }
 
+@media (max-width: 759px), (pointer: coarse) {
+  .hist-back,
+  .hist-toggle {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .board-history,
+  .care-history a,
+  .hist-qlink,
+  .hist-quest-link {
+    min-height: 44px;
+  }
+}
+
 /* Fallback media query for browsers/contexts where container width is narrow */
 @media (max-width: 759px) {
   .hist-column {
