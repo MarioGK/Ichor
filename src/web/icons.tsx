@@ -1,8 +1,9 @@
 /**
  * Shared inline SVG icon components backed directly by the forged shape tables
  * in src/web/game/sigil/icons.ts and icons-more.ts (no copied path strings).
- * Colour comes solely from CSS (src/web/icons.css) via currentColor.
+ * One solid colour from CSS (src/web/icons.css) via currentColor; "k" cuts a real hole.
  */
+import { useId } from "react"
 import type { Quest, Role } from "../types.ts"
 import { EXTENDED_UI_SHAPES, type AnyUiIconName, type ExtendedUiIconName } from "./game/sigil/icons-more.ts"
 import {
@@ -18,7 +19,7 @@ export type IconName = AnyUiIconName | "live" | "fresh"
 
 type Spec = { shapes: readonly Shape[]; grid: 24 | 64 }
 
-function Shapes({
+export function IconShapes({
   shapes,
   grid,
   size,
@@ -29,14 +30,26 @@ function Shapes({
   size: number
   className: string
 }) {
+  const rawId = useId()
   const px = Math.max(14, size)
+  if (shapes.some(([key]) => key === "k")) {
+    const maskId = `ic-k-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`
+    return (
+      <svg className={className} width={px} height={px} viewBox={`0 0 ${grid} ${grid}`} aria-hidden="true">
+        <mask id={maskId} maskUnits="userSpaceOnUse" x={0} y={0} width={grid} height={grid}>
+          {shapes.map(([key, d, eo], i) => (
+            <path key={i} d={d} fill={key === "k" ? "#000" : "#fff"} fillRule={eo ? "evenodd" : undefined} />
+          ))}
+        </mask>
+        <rect width={grid} height={grid} mask={`url(#${maskId})`} />
+      </svg>
+    )
+  }
   return (
     <svg className={className} width={px} height={px} viewBox={`0 0 ${grid} ${grid}`} aria-hidden="true">
-      {shapes.map(([key, d, eo], i) =>
-        key === "k" ? null : (
-          <path key={i} d={d} fillRule={eo ? "evenodd" : undefined} />
-        ),
-      )}
+      {shapes.map(([key, d, eo], i) => (
+        <path key={i} className={key} d={d} fillRule={eo ? "evenodd" : undefined} />
+      ))}
     </svg>
   )
 }
@@ -73,15 +86,15 @@ export const ROLE_ICONS: Record<Role, Spec> = {
 
 export function Icon({ name, size = 18, className }: { name: IconName; size?: number; className?: string }) {
   const { shapes, grid } = uiSpec(name)
-  return <Shapes shapes={shapes} grid={grid} size={size} className={className ? `icon ${className}` : "icon"} />
+  return <IconShapes shapes={shapes} grid={grid} size={size} className={className ? `icon ${className}` : "icon"} />
 }
 
 export function StateIcon({ state, size = 16, className }: { state: Quest["state"]; size?: number; className?: string }) {
   const { shapes, grid } = STATE_ICONS[state]
-  return <Shapes shapes={shapes} grid={grid} size={size} className={className ? `state-icon ${className}` : "state-icon"} />
+  return <IconShapes shapes={shapes} grid={grid} size={size} className={className ? `state-icon ${className}` : "state-icon"} />
 }
 
 export function RoleIcon({ role, size = 14, className }: { role: Role; size?: number; className?: string }) {
   const { shapes, grid } = ROLE_ICONS[role]
-  return <Shapes shapes={shapes} grid={grid} size={size} className={className ? `role-icon ${className}` : "role-icon"} />
+  return <IconShapes shapes={shapes} grid={grid} size={size} className={className ? `role-icon ${className}` : "role-icon"} />
 }

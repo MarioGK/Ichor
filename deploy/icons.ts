@@ -18,7 +18,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import type { QuestState, Role } from "../src/types.ts"
 import { EXTENDED_UI_ICON_NAMES } from "../src/web/game/sigil/icons-more.ts"
 import { CLASS_CREST_SHAPES, QUEST_STATE_SHAPES, STEP_SHAPES, UI_ICON_NAMES, type Shape } from "../src/web/game/sigil/icons.ts"
-import { Icon, RoleIcon, StateIcon, type IconName } from "../src/web/icons.tsx"
+import { Icon, IconShapes, RoleIcon, StateIcon, type IconName } from "../src/web/icons.tsx"
 import { findChromium } from "./logo-shots.ts"
 
 const REPO = resolve(import.meta.dir, "..")
@@ -111,12 +111,8 @@ function renderAfterState(state: QuestState, size: number): string {
 function renderAfterRole(role: Role, size: number): string {
   return renderToStaticMarkup(createElement(RoleIcon, { role, size }))
 }
-function renderRawShapes(shapes: readonly Shape[], grid: number, size: number): string {
-  const paths = shapes
-    .filter(([k]) => k !== "k")
-    .map(([, d, eo]) => `<path d="${d}"${eo ? ` fill-rule="evenodd"` : ""}/>`)
-    .join("")
-  return `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 ${grid} ${grid}" aria-hidden="true">${paths}</svg>`
+function renderRawShapes(shapes: readonly Shape[], grid: 24 | 64, size: number): string {
+  return renderToStaticMarkup(createElement(IconShapes, { shapes, grid, size, className: "icon" }))
 }
 
 type CompareRow = {

@@ -1541,18 +1541,20 @@ a.gchat-sline-text {
    ========================================================================== */
 
 @media (prefers-reduced-motion: reduce) {
-  .gchat-working-dots i,
-  .gchat-sign-pulse,
-  .gchat-item[data-flash="true"] {
-    animation: none !important;
-    opacity: 1 !important;
-    transform: none !important;
-  }
+  :root:not([data-motion="anyway"]) {
+    .gchat-working-dots i,
+    .gchat-sign-pulse,
+    .gchat-item[data-flash="true"] {
+      animation: none !important;
+      opacity: 1 !important;
+      transform: none !important;
+    }
 
-  .gchat-icon-btn,
-  .gchat-hud-chip,
-  .gchat-chev-icon {
-    transition: none !important;
+    .gchat-icon-btn,
+    .gchat-hud-chip,
+    .gchat-chev-icon {
+      transition: none !important;
+    }
   }
 }
 

@@ -1,4 +1,4 @@
-/* Forged interface icons: one solid colour (currentColor), no red or grey parts. */
+/* Forged interface icons: one solid colour (currentColor), no red or grey parts, no stroke. */
 .icon,
 .state-icon,
 .role-icon {
@@ -8,7 +8,7 @@
   stroke: none;
 }
 
-:is(.icon, .state-icon, .role-icon) path {
+:is(.icon, .state-icon, .role-icon) :is(.s1, .s2, .s3, .r1, .r2, .r3) {
   fill: currentColor;
   stroke: none;
 }
