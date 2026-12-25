@@ -60,6 +60,7 @@ import { playMomentSound } from "../effects/sound.ts"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks, useOwner } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
 import { LimitModels } from "../model-places.tsx"
+import { changesHref } from "../places.ts"
 import { canOrderSmall, isBehind, shortModel } from "../promises.tsx"
 import { questPath } from "../ui.tsx"
 import { busy, clock, go, isShortCheck, over, safeLink, span, Tile, WorkspaceLogo } from "../ui.tsx"
@@ -1227,6 +1228,7 @@ function CardDetails({ q, tasks }: { q: Quest; tasks: readonly Task[] }) {
   const hasWhy = !!q.why?.trim()
   const hasCommit = !!q.commit
   if (!hasWhy && !hasCommit) return null
+  const scope = { at: "w" as const, id: q.project }
 
   return (
     <details className="gb-details quest-details">
@@ -1239,7 +1241,9 @@ function CardDetails({ q, tasks }: { q: Quest; tasks: readonly Task[] }) {
         {hasCommit && (
           <div className="gb-details-commit">
             <span>Commit </span>
-            <code>{q.commit!.slice(0, 7)}</code>
+            {q.may ? <code>{q.commit!.slice(0, 7)}</code> : <a className="qp-commit-link" href={changesHref(scope, q.id, "quest")}>
+              <code>{q.commit!.slice(0, 7)}</code>
+            </a>}
           </div>
         )}
       </div>

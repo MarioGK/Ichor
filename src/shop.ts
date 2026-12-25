@@ -2,7 +2,7 @@
  * The workshop: installing, compiling, tests and browsers are what fills a server, not writing. So each server does one such job
  * at a time, over all quests and workspaces. Inside a job the independent commands may use all cores. Any server that is on may take a job.
  */
-import { allowed, shopFits } from "./servers.ts"
+import { shopFits, takes } from "./servers.ts"
 import { WAIT_SHOP } from "./status.ts"
 import { all } from "./store.ts"
 import type { Project, Server, WaitCause } from "./types.ts"
@@ -20,7 +20,7 @@ export function shopWaiting(): { project: string; since: number }[] {
   return [...asked].map(([project, since]) => ({ project, since }))
 }
 
-const may = (p: Project) => all("server").filter(s => s.on && allowed(p, s) && (!s.rented || (s.rented.state === "awake" && s.rented.shop)))
+const may = (p: Project) => all("server").filter(s => s.on && takes(p, s) && (!s.rented || (s.rented.state === "awake" && s.rented.shop)))
 
 const idle = (s: Server) => (s.load?.cores ?? 0) - (s.load?.load1 ?? 0)
 /** The servers that could take a job, best first, whether they have one or not. */
