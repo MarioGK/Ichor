@@ -453,7 +453,7 @@ export function buildLocalEntries(opts: {
 
   // --- D. SETTINGS ---
   const settingsItems: { id: string; title: string; snippet: string; keywords: string; ownerOnly?: boolean; dest: string }[] = [
-    { id: "set:device", title: "Device settings", snippet: "Theme, notifications, effects strength and sound.", keywords: "settings device theme dark light sound effects notifications voice", dest: "settings" },
+    { id: "set:device", title: "Device settings", snippet: "Notifications, effects strength and sound.", keywords: "settings device sound effects notifications voice", dest: "settings" },
     { id: "set:effects", title: "Effects & sound", snippet: "Adjust game feel strength (None, Calm, Strong, Wild) and audio.", keywords: "effects sound audio mute volume feel strength calm strong wild haptics", dest: "settings" },
     { id: "set:notify", title: "Notifications", snippet: "Push alerts when a quest needs you or goes live.", keywords: "notifications push alerts bell badge", dest: "settings" },
     { id: "set:add", title: "Add a workspace", snippet: "Connect a Git repository to create a new God.", keywords: "add workspace repository git new god", ownerOnly: true, dest: "" },

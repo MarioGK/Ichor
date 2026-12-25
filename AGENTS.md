@@ -34,7 +34,7 @@ Report the proof first, then at most two sentences. Do not tell what you did.
 
 ## Great on the phone, always
 
-The owner uses Ichor mostly on the phone. A change that shows on a page is done only when it works great there. Run `bun run phone` (also part of `bun run check` where browsers are installed; runs Chromium and, where installed such as on gamma, WebKit) and inspect `$HOME/ichor/shots/phone-sheet.png` (the Angel looks at it and shows it as proof). If an intentional first-page change needs a new weight baseline, run `bun run phone -- --update-budget` to update `deploy/phone-budget.json`. Try it in a browser at 360 and 390 px with touch, dark and light:
+The owner uses Ichor mostly on the phone. A change that shows on a page is done only when it works great there. Run `bun run phone` (also part of `bun run check` where browsers are installed; runs Chromium and, where installed such as on gamma, WebKit) and inspect `$HOME/ichor/shots/phone-sheet.png` (the Angel looks at it and shows it as proof). If an intentional first-page change needs a new weight baseline, run `bun run phone -- --update-budget` to update `deploy/phone-budget.json`. Ichor is always dark: there is no light mode, so write no light styles (`deploy/tests/dark-only.ts` checks it). Try it in a browser at 360 and 390 px with touch:
 
 - Nothing scrolls sideways, nothing is cut off or covered, also by the bar at the bottom, the notch, and the open keyboard.
 - What can be tapped is at least 44 px high and within reach of the thumb. Nothing works only with a mouse, hover or keyboard.

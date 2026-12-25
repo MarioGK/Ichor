@@ -153,13 +153,9 @@ function LogoSection({ p }: { p: Project }) {
     <h2>Logo</h2>
     <p className="dim">{summary}</p>
     <div className="logo-previews" role="group" aria-label="Preview of what is shown now">
-      <div className="logo-preview" data-ground="light">
-        <WorkspaceLogo projectId={p.id} logoId={show?.id} size={48} surface="light" />
-        <div><b>{p.name}</b><small>On light</small></div>
-      </div>
       <div className="logo-preview" data-ground="dark">
         <WorkspaceLogo projectId={p.id} logoId={show?.id} size={48} surface="dark" />
-        <div><b>{p.name}</b><small>On dark</small></div>
+        <div><b>{p.name}</b><small>As shown in Ichor</small></div>
       </div>
     </div>
 
