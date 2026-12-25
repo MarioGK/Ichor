@@ -103,16 +103,24 @@ const serverOf = (s: Server, gods: ReadonlySet<string>): Server => ({
   ...(s.rented && { rented: { instance: "", state: s.rented.state, made: s.rented.made } }),
 })
 
+/** What a God is called: its name, each longer word of it, and its repository. */
+const namesOf = (p: Project) => { const low = p.name.trim().toLowerCase(); return [low, ...low.split(/[^\p{L}\p{N}]+/u), p.url.toLowerCase().replace(/\/+$/, "").split(/[/:]/).at(-1)!.replace(/\.git$/, "")].filter((n, i) => n.length > (i ? 3 : 1)) }
+
 export type Seen = { me: Me; gods: ReadonlySet<string>; people: ReadonlySet<string>; others: readonly string[] }
 /** Whose Gods these are, who else is in them, and the names of the Gods that are not theirs. */
 export function seen(me: Me): Seen {
   const own = godsOf({ id: me.id, owner: false }).filter(p => !p.archived), gods = new Set(own.map(p => p.id))
+  const mine = new Set(own.flatMap(namesOf))
   const owners = gods.size ? all("user").filter(u => u.role === "owner").map(u => u.id) : []
   return {
     me, gods, people: new Set([...own.flatMap(p => p.members ?? []), ...owners]),
-    others: all("project").filter(p => !gods.has(p.id)).map(p => p.name.trim().toLowerCase()).filter(n => n.length > 1),
+    others: [...new Set(all("project").filter(p => !gods.has(p.id)).flatMap(namesOf).filter(n => !mine.has(n)))],
   }
 }
+/** What somebody is for the page. */
+export const roleOf = (me: Me & { owner: boolean }) => me.owner ? "owner" as const : isMember(me) ? "member" as const : "guest" as const
+/** Whether somebody is a member of any God. */
+export const isMember = (me: Me) => seen(me).gods.size > 0
 const names = (s: Seen, text: string) => { const low = text.toLowerCase(); return s.others.some(n => low.includes(n)) }
 /** Somebody who wrote: a person, or one of their Gods. Another God stays unnamed. */
 const writer = (s: Seen, by: string | undefined) => by && get("project", by) && !s.gods.has(by) ? undefined : by

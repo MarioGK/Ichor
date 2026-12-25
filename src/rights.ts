@@ -33,6 +33,7 @@ export const ORDERS = {
   // The God's own folder holds things of all Gods.
   home: owner, "home.list": owner, "home.read": owner, "home.save": owner, "home.history": owner, "home.takeBack": owner, "home.refresh": owner,
   // People and access.
+  "people.add": owner, "people.unadd": owner, "people.remove": owner,
   room: owner, "room.leave": all, "room.invite": owner, "room.add": owner, "room.unadd": owner, "room.kick": owner,
 } as const satisfies Record<string, Right>
 export type OrderName = keyof typeof ORDERS
