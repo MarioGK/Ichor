@@ -96,7 +96,7 @@ export type UiIconName =
   | "next" | "now" | "you" | "keys"
   | "info" | "empty"
 
-const UI_SHAPES: Record<UiIconName, readonly Shape[]> = {
+export const UI_SHAPES: Record<UiIconName, readonly Shape[]> = {
   // --- QUIET MOVES & CHROME (pure cut silver, ZERO red) ---
 
   // Back: forged left chevron blade with chiseled ends
@@ -123,10 +123,9 @@ const UI_SHAPES: Record<UiIconName, readonly Shape[]> = {
     ["s3", "M20.5 7.5L19 5.5L12 13V18Z"],
   ],
 
-  // Clip: open-ended diagonal forged paperclip (pure cut silver)
+  // Clip: open-ended diagonal forged paperclip (heavy >=2.5u bars, >=2.5u gaps)
   clip: [
-    ["s1", "M12.5 2.5H16L21 7.5V11L12.5 19.5H10L18.5 11V8.5L15 5H13.5L5.5 13V15L8.5 18H10.5L15.5 13L17 14.5L11.5 20H7.5L3 15.5V12Z"],
-    ["s3", "M9.5 14L8 12.5L14 6.5L15.5 8L11 12.5Z"],
+    ["s1", "M12.5 16L18.5 10V8L15.5 5H12L5.5 11.5V13L6.5 14L13.5 7L15.5 9L7.5 17H5L2.5 14.5V11L11.5 2H16.5L21.5 7V11L14.5 18Z"],
   ],
 
   // Stop: solid chamfered forged halt square (pure cut silver; form-following bevel)
@@ -136,11 +135,11 @@ const UI_SHAPES: Record<UiIconName, readonly Shape[]> = {
     ["s3", "M16.5 10L19.5 7V17L17 19.5H7L10 16.5H16.5Z"],
   ],
 
-  // Tune: three vertical forged equalizer rails with chiseled knobs (pure cut silver)
+  // Tune: two bold horizontal forged slider rails with chamfered knobs (crisp at 14px)
   tune: [
-    ["s2", "M4.5 3H7.5V10.5H4.5Z M4.5 17.5H7.5V21H4.5Z M10.5 3H13.5V5.5H10.5Z M10.5 12.5H13.5V21H10.5Z M16.5 3H19.5V12.5H16.5Z M16.5 19.5H19.5V21H16.5Z"],
-    ["s1", "M6 11L2.5 14L6 17L9.5 14Z M12 6L8.5 9L12 12L15.5 9Z"],
-    ["s3", "M18 13L14.5 16L18 19L21.5 16Z"],
+    ["s2", "M2.5 6H12V9H2.5Z M19.5 6H21.5V9H19.5Z M2.5 15H4.5V18H2.5Z M12 15H21.5V18H12Z"],
+    ["s1", "M13.5 3H17.5L19 4.5V10.5L17.5 12H13.5L12 10.5V4.5Z"],
+    ["s3", "M6.5 12H10.5L12 13.5V19.5L10.5 21H6.5L5 19.5V13.5Z"],
   ],
 
   // Out: chamfered open-corner portal frame + diagonal exit arrow (pure cut silver)
@@ -281,11 +280,11 @@ const UI_SHAPES: Record<UiIconName, readonly Shape[]> = {
     ["s2", "M10.5 7H13V11.5L16.5 14L15 16L10.5 13Z"],
   ],
 
-  // Repair: mended split iron plate fused by a diagonal arterial weld seam (no cross look!)
+  // Repair: split iron plate bridged by twin forged weld clasps (clear open crack in one colour)
   repair: [
-    ["s1", "M5.5 3.5H13.5L9.5 11.5L12 14L7 20.5H4.5L3 19V6Z"],
-    ["s3", "M17 3.5H19.5L21 5V18L18.5 20.5H10.5L14.5 12.5L12 10Z"],
-    ["r1", "M15 2.5L17.5 4L12.5 11.5L15 14L9 21.5L6.5 20L11.5 12.5L9 10Z"],
+    ["s1", "M4 3H13.5L9.5 10.5L12 13L7 21H4L2.5 19.5V4.5Z"],
+    ["s3", "M17.5 3H20L21.5 4.5V19.5L20 21H11L15 13.5L12.5 11Z"],
+    ["r1", "M9.5 6.5H17V9H9.5Z M7.5 15H15V17.5H7.5Z"],
   ],
 
   // Next: forged right-pointing step arrow with cut shaft (pure cut silver)
@@ -340,7 +339,7 @@ export function uiIcon(name: UiIconName, opts?: SigilOpts): string {
 
 export type QuestStateName = "planned" | "building" | "waiting" | "judging" | "live" | "stuck"
 
-const QUEST_STATE_SHAPES: Record<QuestStateName, readonly Shape[]> = {
+export const QUEST_STATE_SHAPES: Record<QuestStateName, readonly Shape[]> = {
   // Planned (approved): hollow beveled blueprint diamond frame + small inner seed
   planned: [
     ["s1", "M32 4L4 32H14L32 14Z M32 4L46 18L39 25L32 14Z"],
@@ -360,25 +359,25 @@ const QUEST_STATE_SHAPES: Record<QuestStateName, readonly Shape[]> = {
     ["r2", "M51 32H58L43 54H36Z"],
   ],
 
-  // Waiting (approved): forged hourglass with pooled arterial sand cone
+  // Waiting (approved): forged hourglass with heavy beveled frame & pooled sand cone
   waiting: [
-    ["s1", "M12 6H32V12H20L32 29L27 32L14 13V12H12Z"],
-    ["s3", "M32 6H52V12H50V13L37 32L32 29L44 12H32Z"],
-    ["s2", "M27 32L32 35L20 52H32V58H12V52H14V51Z"],
-    ["s3", "M37 32L50 51V52H52V58H32V52H44L32 35Z"],
-    ["r1", "M32 39L23 50H32Z"],
-    ["r2", "M32 39L41 50H32Z"],
+    ["s1", "M10 5H32V13H22L32 27L25 32L12 14V13H10Z"],
+    ["s3", "M32 5H54V13H52V14L39 32L32 27L42 13H32Z"],
+    ["s2", "M25 32L32 37L22 51H32V59H10V51H12V50Z"],
+    ["s3", "M39 32L52 50V51H54V59H32V51H42L32 37Z"],
+    ["r1", "M32 40L24 50H32Z"],
+    ["r2", "M32 40L40 50H32Z"],
   ],
 
-  // Judging (canonical sign for both state & Judge step — scales with open pans!)
+  // Judging (canonical sign for both state & Judge step — heavy scales with open pans!)
   judging: [
-    ["s1", "M32 5L28 12V51L19 57H32Z"],
-    ["s3", "M32 5L36 12V51L45 57H32Z"],
-    ["s1", "M9 17L13 14H51L55 17L51 20H13Z"],
-    ["s2", "M15 21L5 37L9 44H21L25 37ZM15 27L10 36H20Z", 1],
-    ["s3", "M49 21L39 37L43 44H55L59 37ZM49 27L44 36H54Z", 1],
-    ["r1", "M27 15.5H37L32 23Z"],
-    ["r2", "M27 15.5L32 10.5L37 15.5Z"],
+    ["s1", "M32 4L27 11V51L17 58H32Z"],
+    ["s3", "M32 4L37 11V51L47 58H32Z"],
+    ["s1", "M8 17L12 13H52L56 17L52 21H12Z"],
+    ["s2", "M15 21L3 37L8 46H22L27 37ZM15 30L11 37H19Z", 1],
+    ["s3", "M49 21L37 37L42 46H56L61 37ZM49 30L45 37H53Z", 1],
+    ["r1", "M26 15H38L32 24Z"],
+    ["r2", "M26 15L32 9L38 15Z"],
   ],
 
   // Live (canonical sign for both state & Live step — blazing 4-point beacon star!)
@@ -414,14 +413,14 @@ export function questState(state: QuestStateName, opts?: SigilOpts): string {
 
 export type StepName = "plan" | "build" | "check" | "judge" | "live"
 
-const STEP_SHAPES: Record<StepName, readonly Shape[]> = {
-  // Plan (approved): drafting compass with swept arc & arterial pivot
+export const STEP_SHAPES: Record<StepName, readonly Shape[]> = {
+  // Plan (approved): drafting compass with faceted straight-edge arc & heavy legs
   plan: [
-    ["s1", "M26 11L32 5V19H25L12 56L19 54L29 24H32V19Z"],
-    ["s3", "M32 5L38 11V19H35L45 54L52 56L39 19H32Z"],
-    ["s2", "M8 42C16 49 24 52 32 52C40 52 48 49 56 42L53 38C46 44 39 47 32 47C25 47 18 44 11 38Z"],
-    ["r1", "M32 10L27 16L32 22Z"],
-    ["r2", "M32 10L37 16L32 22Z"],
+    ["s1", "M24 11L32 4V21H23L10 58L19 55L29 25H32V21Z"],
+    ["s3", "M32 4L40 11V21H35L45 55L54 58L41 21H32Z"],
+    ["s2", "M6 42L21 53H43L58 42L53 35L41 44H23L11 35Z"],
+    ["r1", "M32 9L26 16L32 23Z"],
+    ["r2", "M32 9L38 16L32 23Z"],
   ],
 
   // Build (approved): angled 45-deg forged smith's hammer + arterial impact spark
@@ -464,7 +463,7 @@ export function stepEmblem(step: StepName, opts?: SigilOpts): string {
 
 export type ClassCrestName = "smith" | "scout" | "healer" | "mason" | "seer" | "warden"
 
-const CLASS_CREST_SHAPES: Record<ClassCrestName, readonly Shape[]> = {
+export const CLASS_CREST_SHAPES: Record<ClassCrestName, readonly Shape[]> = {
   // Smith (approved): solid horned forged anvil + arterial forge-spark
   smith: [
     ["s1", "M4 30H32V52H11L19 42V38L4 34Z"],

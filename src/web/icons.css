@@ -1,0 +1,15 @@
+/* Forged interface icons: one solid colour (currentColor — white on dark), no red or grey facets, no stroke. */
+.icon,
+.state-icon {
+  flex: none;
+  display: inline-block;
+  fill: currentColor;
+  stroke: none;
+}
+
+.icon :is(.s1, .s2, .s3, .r1, .r2, .r3),
+.state-icon :is(.s1, .s2, .s3, .r1, .r2, .r3),
+.role-icon :is(.s1, .s2, .s3, .r1, .r2, .r3) {
+  fill: currentColor;
+  stroke: none;
+}

@@ -7,7 +7,7 @@ Complete craft rules and single catalogue for every UI icon, emblem, Angel of Ju
 | Module | Contents | Load boundary |
 |---|---|---|
 | `src/web/game/sigil/icons.ts` | Palette + `renderSvg`, **33 core UI icons** (23 core + all 10 extra `kit.tsx` Glyphs), **6 quest states**, **5 steps**, **6 class crests**, **32 px `angelSign` / `judgeSign`** | Initial shell (lightweight) |
-| `src/web/game/sigil/icons-more.ts` | **78 extended UI icons** (`anyUiIcon`, total **111 UI icons**) | Lazy: Settings, History, Servers, Rooms, Composer menus |
+| `src/web/game/sigil/icons-more.ts` | **81 extended UI icons** (`anyUiIcon`, total **114 UI icons**) | Lazy: Settings, History, Servers, Rooms, Composer menus |
 | `src/web/game/sigil/levels.ts` | **10 Level Tier Marks** covering `1–50` (one every 5 levels, number stands beside) | Lazy: Heroes & Leader profiles |
 | `src/web/game/sigil/relics.ts` | **10 Large Treasure Cores** (75% of canvas) × **3 quiet bases** × **4 crowns** (`none` + 3 special) × **3 rank metals** (`silver`/`steel`/`glass`) | Lazy: Trophy Hall |
 | `src/web/game/sigil/world.ts` | **All 8 Citadel stages** (`whole`/`cracked`/`night`), **Angel of Judgement (`angel256`/`judge256` & `angel`/`judge`)**, **Map pieces** (5-size place + 10 terrain/banners), **4 engraved Map Grounds**, **8 Empty Place scenes** | Lazy: Atlas map, Angel encounter page, empty views |
@@ -30,7 +30,7 @@ Complete craft rules and single catalogue for every UI icon, emblem, Angel of Ju
 
 ---
 
-## 2. UI Icons Catalogue (111 Drawn: 33 Core + 78 Extended)
+## 2. UI Icons Catalogue (114 Drawn: 33 Core + 81 Extended)
 
 Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keyboard`, `haptics`, `anchor`, `forward`, `settings`-wrench, `approve`, `copied`, `menu-more`, `group`, `skip`, `pause-media`) and added all 13 `origin/ui/game-kit` `Glyph` names (`close`, `down`, `back`, `check`, `bolt`, `clock`, `repair`, `next`, `now`, `you`, `keys`, `info`, `empty`).
 
@@ -53,7 +53,7 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `voice` | Live speech / audio wave | Voice playback bar or active spoken mode | Start recording (`mic`), game SFX (`sound-on`) |
 | `server` | Compute machines | Servers page & host status | Database store (`store`), repository (`repo`) |
 | `gear` | Global Settings | Canonical Settings entry & automated rules | Workspace-only sliders (`tune`), bug repair (`repair`) |
-| `quests` | Quests board | Navigate to quest list / board | Single step (`next`), campaign banner |
+| `quests` | Quests board / posted quest | Navigate to quest list / board, and `posted` quest state (distinct from `asking` diamond at 14 px) | Single step (`next`), campaign banner |
 | `chat` | God or Room thread | Open primary conversation view | Open notes (`note`), notifications (`bell`) |
 | `inbox` | Needs-you queue | Pending asks waiting across workspaces | Archive (`archive`), file download (`download`) |
 | `map` | Blood Atlas view | Open main Atlas map tab | Pin waypoint (`pin`), workspace container (`workspace`) |
@@ -64,15 +64,15 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `check` | Done / verified | Completed line, passed check, confirm (`kit.tsx`) | Live quest beacon (`questState("live")`) |
 | `bolt` | Fast / powered / active | Energy, live pulse, quick action (`kit.tsx`) | Offline fault (`offline`), stuck quest |
 | `clock` | Time & ETA | Running duration or ETA badge (`kit.tsx`) | Full changelog (`history`), recurring habit (`schedule`) |
-| `repair` | Active weld / fix | Repairing a Judge problem or bug (`kit.tsx`) | Global settings (`gear`), build hammer (`step:build`) |
+| `repair` | Active weld / fix | Repairing an Angel problem or bug (`kit.tsx`), and `repair` task role | Global settings (`gear`), build hammer (`step:build`) |
 | `next` | Queued next step | Upcoming line in "Left" list (`kit.tsx`) | Send wish (`send`), external link (`out`) |
 | `now` | Happening right now | Active running line in "Now" list (`kit.tsx`) | Skip/override (`start-anyway`) |
-| `you` | Owner action required | Needs-you banner & card header (`kit.tsx`; gold applied via CSS) | Technical error (`alert`) |
+| `you` | Owner action required | Needs-you banner, card header (`kit.tsx`), and `asking` quest state (gold applied via CSS) | Technical error (`alert`) |
 | `keys` | Keyboard shortcuts | Desktop shortcut legend trigger (`kit.tsx`) | Chat composer (`chat`) |
 | `info` | Developer tooltip | Explain a stat or metric (`kit.tsx`) | Error alert (`alert`), note (`note`) |
 | `empty` | Unlit placeholder glyph | Small inline empty indicator (`kit.tsx`) | Full empty vignette (`emptyScene`) |
 
-### Extended Icons (`icons-more.ts` — 78)
+### Extended Icons (`icons-more.ts` — 81)
 
 | Name | Meaning | When to use | Never use it for |
 |---|---|---|---|
@@ -81,16 +81,18 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `sidebar` | Toggle side panel | Open/close desktop rail or board aside | Diff view (`diff`) |
 | `expand` | Fullscreen / enlarge | Open screenshot lightbox or expand card | External link (`out`) |
 | `collapse` | Shrink / exit full | Minimize card or exit lightbox | Close modal (`close`) |
+| `more` | Overflow menu | Three stacked hard blocks for the chat/header menu button | Main navigation list (`list`) |
 | `citadel` | Focus Citadel | Center Atlas on the Citadel landmark | Home page (`home`) |
 | `judge` | Angel / judgement log | Open Angel encounter log or round summary | Full Angel boss art (`angel()`) |
 | `history` | Past quest log | Open quest times, retries & changelog | Undo typing (`undo`), ETA (`clock`) |
 | `room` | Shared Room | Multi-person room destination | Private God (`chat`), Heroes (`heroes`) |
 | `workspace` | Project container | Workspace / project tile icon | Server host (`server`), file (`file`) |
+| `folder` | God's folder | Open or attach files from the God's folder | Generic file (`file`), archive (`archive`) |
 | `mention` | `@` reference | Insert Leader, member, or quest mention | Link (`link`) |
 | `reply` | Inline reply | Reply to a specific message or problem | Navigate back (`back`), undo (`undo`) |
 | `play` | Play media | Play back a recorded voice note | Resume quest (`resume`) |
 | `waveform-stop` | Discard recording | Throw away active voice recording | Hard-stop quest (`stop`), delete saved (`trash`) |
-| `upload` | Upload asset | Upload logo picture or file | Deploy live (`launch`) |
+| `upload` | Upload asset / pushing | Upload logo picture or file, and `pushing` quest state | Deploy prompt (`launch`) |
 | `download` | Save locally | Download attachment or proof export | Inbox (`inbox`), jump down (`down`) |
 | `pause` | Temporary hold | Pause a quest or server | Permanent stop (`stop`) |
 | `resume` | Continue work | `Go on` or `Use again` on paused item | Retry failure (`retry`), play audio (`play`) |
@@ -102,7 +104,7 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `change-scope` | Redirect quest | `Change something` on running quest | Rename inline (`edit`) |
 | `tidy` | Care: tidy up | `Tidy up now` workspace maintenance | Delete (`trash`), improve (`improve`) |
 | `improve` | Care: improve | `Improve now` architecture/UX pass | Tidy (`tidy`), rank (`rank`) |
-| `launch` | Push live | Deploy passed quest to production | Send message (`send`) |
+| `launch` | Push live | Deploy passed quest to production, and `push?` quest state | Send message (`send`) |
 | `schedule` | Recurring routine | Add/edit scheduled habit (`habits.tsx`) | ETA (`clock`), history (`history`) |
 | `queue` | Waiting outbox | Queued wishes or stacked promises | Main menu (`list`) |
 | `edit` | Inline rename/edit | Edit queued message, Leader name, routine | Redirect quest (`change-scope`) |
@@ -140,10 +142,11 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `rent-cloud` | Cloud rent pool | Rented machines section (`servers.tsx`) | Local server (`server`) |
 | `sleep` | Sleep servers | `Stop and sleep all` rented machines | Dark theme (`theme-dark`), pause (`pause`) |
 | `cost` | Spend readout | Dollar spend or daily limit | Trophy (`trophy`) |
+| `gauge` | Quota / usage dial | Open Quota dialog & account limit meter | Clock / ETA (`clock`), speed relic |
 | `branch` | Git branch | Folded technical branch detail | Map veins (`map`) |
 | `commit` | Git commit | Individual commit proof link | Quest step (`next`) |
 | `diff` | Code changes | Changed lines/files stat | Add (`plus`) |
-| `tests` | Test suite stat | Automated check/test proof readout | Single tick (`check`) |
+| `tests` | Test suite / tester role | Automated check/test proof readout, and `tester` task role | Single tick (`check`) |
 | `round` | Judge round | Round counter (`Round 2`) | Retry (`retry`), refresh (`refresh`) |
 | `repo` | Git repository | Add repository URL field | Generic file (`file`) |
 | `store` | Data store | Store health/connection notice | Server rack (`server`) |
@@ -163,7 +166,7 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 
 | Name | Meaning | When to use | Never use it for |
 |---|---|---|---|
-| `planned` | Hollow blueprint diamond | Quest scoped, not yet building | Empty placeholder (`empty`) |
+| `planned` | Hollow blueprint diamond | Planned quest stage on cards/badges (for compact 14 px `posted` state, `quests` pennant keeps it distinct from `asking`) | Empty placeholder (`empty`) |
 | `building` | Twin drive chevrons | Active code/build underway | Live quest (`live`) |
 | `waiting` | Forged hourglass | Queued, behind another quest, or paused | Stuck/broken (`stuck`) |
 | `judging` / step `judge` | Scales with open pans | Quest with the Angel or judgement step (one sign!) | Angel boss art (`angel()`) |

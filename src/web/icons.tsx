@@ -1,0 +1,86 @@
+/**
+ * Shared inline SVG icon components backed directly by the forged shape tables
+ * in src/web/game/sigil/icons.ts and icons-more.ts (no copied path strings).
+ * Colour comes solely from CSS (src/web/icons.css) via currentColor.
+ */
+import type { Quest, Role } from "../types.ts"
+import { EXTENDED_UI_SHAPES, type AnyUiIconName, type ExtendedUiIconName } from "./game/sigil/icons-more.ts"
+import {
+  CLASS_CREST_SHAPES,
+  QUEST_STATE_SHAPES,
+  STEP_SHAPES,
+  UI_SHAPES,
+  type Shape,
+  type UiIconName,
+} from "./game/sigil/icons.ts"
+
+export type IconName = AnyUiIconName | "live" | "fresh"
+
+type Spec = { shapes: readonly Shape[]; grid: 24 | 64 }
+
+function Shapes({
+  shapes,
+  grid,
+  size,
+  className,
+}: {
+  shapes: readonly Shape[]
+  grid: 24 | 64
+  size: number
+  className: string
+}) {
+  return (
+    <svg className={className} width={size} height={size} viewBox={`0 0 ${grid} ${grid}`} aria-hidden="true">
+      {shapes.map(([key, d, eo], i) =>
+        key === "k" ? null : (
+          <path key={i} className={key} d={d} fillRule={eo ? "evenodd" : undefined} />
+        ),
+      )}
+    </svg>
+  )
+}
+
+function uiSpec(name: IconName): Spec {
+  if (name === "live") return { shapes: QUEST_STATE_SHAPES.live, grid: 64 }
+  if (name === "fresh") return { shapes: EXTENDED_UI_SHAPES.refresh, grid: 24 }
+  if (name in UI_SHAPES) return { shapes: UI_SHAPES[name as UiIconName], grid: 24 }
+  return { shapes: EXTENDED_UI_SHAPES[name as ExtendedUiIconName], grid: 24 }
+}
+
+/** `posted` uses the war-pennant (`quests`) so it stays distinct from `asking` (`you` diamond) at 14 px greyscale. */
+export const STATE_ICONS: Record<Quest["state"], Spec> = {
+  posted: { shapes: UI_SHAPES.quests, grid: 24 },
+  planning: { shapes: STEP_SHAPES.plan, grid: 64 },
+  asking: { shapes: UI_SHAPES.you, grid: 24 },
+  working: { shapes: QUEST_STATE_SHAPES.building, grid: 64 },
+  judging: { shapes: QUEST_STATE_SHAPES.judging, grid: 64 },
+  "push?": { shapes: EXTENDED_UI_SHAPES.launch, grid: 24 },
+  pushing: { shapes: EXTENDED_UI_SHAPES.upload, grid: 24 },
+  going: { shapes: QUEST_STATE_SHAPES.waiting, grid: 64 },
+  delivered: { shapes: QUEST_STATE_SHAPES.live, grid: 64 },
+  stuck: { shapes: QUEST_STATE_SHAPES.stuck, grid: 64 },
+  paused: { shapes: EXTENDED_UI_SHAPES.pause, grid: 24 },
+  stopped: { shapes: UI_SHAPES.stop, grid: 24 },
+}
+
+export const ROLE_ICONS: Record<Role, Spec> = {
+  scout: { shapes: CLASS_CREST_SHAPES.scout, grid: 64 },
+  builder: { shapes: STEP_SHAPES.build, grid: 64 },
+  tester: { shapes: EXTENDED_UI_SHAPES.tests, grid: 24 },
+  repair: { shapes: UI_SHAPES.repair, grid: 24 },
+}
+
+export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
+  const { shapes, grid } = uiSpec(name)
+  return <Shapes shapes={shapes} grid={grid} size={size} className="icon" />
+}
+
+export function StateIcon({ state, size = 16 }: { state: Quest["state"]; size?: number }) {
+  const { shapes, grid } = STATE_ICONS[state]
+  return <Shapes shapes={shapes} grid={grid} size={size} className="state-icon" />
+}
+
+export function RoleIcon({ role, size = 13 }: { role: Role; size?: number }) {
+  const { shapes, grid } = ROLE_ICONS[role]
+  return <Shapes shapes={shapes} grid={grid} size={size} className="role-icon" />
+}

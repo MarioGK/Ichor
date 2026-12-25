@@ -1,0 +1,450 @@
+/**
+ * Verifies the forged icon set and React icon components (Quest 46 Task 1).
+ * Checks all UI icons (core + extended) and all emblems used by StateIcon and RoleIcon:
+ *  1. Required added icons (`folder`, `more`, `gauge`) exist in the set.
+ *  2. Every path uses only straight-edge commands (`M`, `L`, `H`, `V`, `Z`) — no curves (`C`, `S`, `Q`, `T`, `A`).
+ *  3. Every path point lies inside its coordinate grid (`0..24` or `0..64`).
+ *  4. No body is thinner than the model voice icon (`mic` in b54bbaed: 1.8-unit stroke on a 24-unit grid):
+ *     we rasterise each icon in plain TypeScript on a 240x240 grid (10 px per 24-unit), run exact Euclidean
+ *     morphological opening (erode then dilate), and demand:
+ *       - >= 81% ink survives a 1.8-unit brush (the model voice icon itself keeps 99.3%; 19% headroom allows
+ *         sharp pointed tips such as the 4-point `live` beacon star at 82.0%, while catching thin bodies).
+ *       - >= 75% ink survives a 2.2-unit brush (catches narrow bars/slashes that sit just above 1.8u and
+ *         thin out at 14-16 px, such as the pre-repair `mic-off`, `offline`, `tests`, `forget`, `clip`,
+ *         `waiting`, and `plan`).
+ *  5. Every Quest state and every Role has an icon in `src/web/icons.tsx`.
+ *  6. No two icons in the same group (states, roles, tabs, writing box) are almost identical at 14x14 greyscale
+ *     (cosine similarity < 0.90; pre-fix `posted=planned` vs `asking=you` was 0.922).
+ *  7. Rendered `<Icon>`, `<StateIcon>`, and `<RoleIcon>` components have `aria-hidden="true"`, their expected
+ *     class name, no `stroke` attribute, no fixed `fill` on paths, and no `k` paths.
+ */
+import { existsSync, readFileSync } from "node:fs"
+import { join, resolve } from "node:path"
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import type { QuestState, Role } from "../../src/types.ts"
+import * as coreIcons from "../../src/web/game/sigil/icons.ts"
+import * as moreIcons from "../../src/web/game/sigil/icons-more.ts"
+import type { Shape } from "../../src/web/game/sigil/icons.ts"
+
+const REPO = resolve(import.meta.dir, "..", "..")
+
+const ALL_QUEST_STATES: readonly QuestState[] = [
+  "posted", "planning", "asking", "working", "judging", "push?",
+  "pushing", "going", "delivered", "stuck", "paused", "stopped",
+]
+const ALL_ROLES: readonly Role[] = ["scout", "builder", "tester", "repair"]
+
+const SCALE = 10 // 10 px per 24-unit => 240x240 raster
+const SIDE = 24 * SCALE
+
+// Thresholds (documented above):
+// - 1.8u brush = exact stroke width of the model voice icon (`mic` in b54bbaed, 99.3% survival).
+//   81% allows sharp pointed tips (e.g. `live` 4-point beacon star at 82.0%) while catching thin limbs.
+// - 2.2u brush = catches bodies barely wider than 1.8u that lose crispness at 14-16 px.
+//   75% keeps every untouched approved icon (`live` = 75.1%) while failing thin bars (<75%).
+const MIN_SURVIVAL_18 = 0.81
+const MIN_SURVIVAL_22 = 0.75
+// At 14x14 greyscale, two icons in the same group must have cosine similarity < 0.90
+// (two distinct silhouettes; pre-fix `posted=planned` vs `asking=you` reached 0.922).
+const MAX_PAIR_COSINE = 0.90
+
+/** Extracts shapes from an SVG string (fallback when a shape table is not exported, e.g. old commit b1be702e). */
+function shapesFromSvg(svg: string): Shape[] {
+  const out: Shape[] = []
+  for (const m of svg.matchAll(/<path\b([^>]*)\/>/g)) {
+    const attrs = m[1]!
+    const d = attrs.match(/\bd="([^"]+)"/)?.[1]
+    if (!d) continue
+    const cls = (attrs.match(/\bclass="([^"]+)"/)?.[1] ?? "s1") as Shape[0]
+    const eo = /fill-rule="evenodd"/.test(attrs) ? 1 : undefined
+    out.push(eo ? [cls, d, 1] : [cls, d])
+  }
+  return out
+}
+
+function getCoreShapes(): {
+  ui: Record<string, readonly Shape[]>
+  ext: Record<string, readonly Shape[]>
+  questState: Record<string, readonly Shape[]>
+  step: Record<string, readonly Shape[]>
+  crest: Record<string, readonly Shape[]>
+} {
+  const c = coreIcons as Record<string, unknown>
+  const m = moreIcons as Record<string, unknown>
+
+  const ui: Record<string, readonly Shape[]> =
+    (c.UI_SHAPES as Record<string, readonly Shape[]> | undefined) ??
+    Object.fromEntries(coreIcons.UI_ICON_NAMES.map(n => [n, shapesFromSvg(coreIcons.uiIcon(n))]))
+
+  const ext: Record<string, readonly Shape[]> =
+    (m.EXTENDED_UI_SHAPES as Record<string, readonly Shape[]> | undefined) ??
+    Object.fromEntries(moreIcons.EXTENDED_UI_ICON_NAMES.map(n => [n, shapesFromSvg(moreIcons.extendedUiIcon(n))]))
+
+  const questState: Record<string, readonly Shape[]> =
+    (c.QUEST_STATE_SHAPES as Record<string, readonly Shape[]> | undefined) ??
+    Object.fromEntries(coreIcons.QUEST_STATE_NAMES.map(n => [n, shapesFromSvg(coreIcons.questState(n))]))
+
+  const step: Record<string, readonly Shape[]> =
+    (c.STEP_SHAPES as Record<string, readonly Shape[]> | undefined) ??
+    Object.fromEntries(coreIcons.STEP_NAMES.map(n => [n, shapesFromSvg(coreIcons.stepEmblem(n))]))
+
+  const crest: Record<string, readonly Shape[]> =
+    (c.CLASS_CREST_SHAPES as Record<string, readonly Shape[]> | undefined) ??
+    Object.fromEntries(coreIcons.CLASS_CREST_NAMES.map(n => [n, shapesFromSvg(coreIcons.classCrest(n))]))
+
+  return { ui, ext, questState, step, crest }
+}
+
+/** Parses an SVG path into closed polygons (samples C/A too so pre-fix icons can still be measured). */
+function parsePolys(d: string): { polys: [number, number][][]; badCmds: string[] } {
+  const tokens = d.match(/[A-Za-z]|[-+]?(?:\d+\.?\d*|\.\d+)/g) ?? []
+  const polys: [number, number][][] = []
+  const badCmds: string[] = []
+  let cur: [number, number][] = []
+  let x = 0, y = 0, sx = 0, sy = 0, i = 0, cmd = ""
+  const num = () => Number(tokens[i++])
+
+  while (i < tokens.length) {
+    if (/^[A-Za-z]$/.test(tokens[i]!)) {
+      cmd = tokens[i++]!
+      if (!"MLHVZ".includes(cmd)) badCmds.push(cmd)
+    }
+    if (cmd === "M") {
+      if (cur.length > 2) polys.push(cur)
+      x = num(); y = num(); sx = x; sy = y
+      cur = [[x, y]]
+      cmd = "L"
+    } else if (cmd === "L") {
+      x = num(); y = num(); cur.push([x, y])
+    } else if (cmd === "H") {
+      x = num(); cur.push([x, y])
+    } else if (cmd === "V") {
+      y = num(); cur.push([x, y])
+    } else if (cmd === "Z" || cmd === "z") {
+      if (cur.length > 2) polys.push(cur)
+      cur = []; x = sx; y = sy
+    } else if (cmd === "C") {
+      const x1 = num(), y1 = num(), x2 = num(), y2 = num(), x3 = num(), y3 = num()
+      for (let k = 1; k <= 8; k++) {
+        const t = k / 8, mt = 1 - t
+        cur.push([
+          mt * mt * mt * x + 3 * mt * mt * t * x1 + 3 * mt * t * t * x2 + t * t * t * x3,
+          mt * mt * mt * y + 3 * mt * mt * t * y1 + 3 * mt * t * t * y2 + t * t * t * y3,
+        ])
+      }
+      x = x3; y = y3
+    } else if (cmd === "A") {
+      const rx = num(), _ry = num(), _rot = num(), la = num(), sw = num(), ex = num(), ey = num()
+      const mx = (x + ex) / 2, my = (y + ey) / 2
+      const dx = ex - x, dy = ey - y, dl = Math.hypot(dx, dy)
+      const r = Math.max(rx, dl / 2)
+      const h = Math.sqrt(Math.max(0, r * r - (dl / 2) ** 2))
+      const sg = la !== sw ? 1 : -1
+      const cx = mx + sg * (-dy / (dl || 1)) * h
+      const cy = my + sg * (dx / (dl || 1)) * h
+      const a0 = Math.atan2(y - cy, x - cx), a1 = Math.atan2(ey - cy, ex - cx)
+      let da = a1 - a0
+      if (sw && da < 0) da += Math.PI * 2
+      if (!sw && da > 0) da -= Math.PI * 2
+      for (let k = 1; k <= 12; k++) {
+        const a = a0 + (da * k) / 12
+        cur.push([cx + r * Math.cos(a), cy + r * Math.sin(a)])
+      }
+      x = ex; y = ey
+    } else {
+      throw new Error(`Unsupported SVG path command "${cmd}" in "${d}"`)
+    }
+  }
+  if (cur.length > 2) polys.push(cur)
+  return { polys, badCmds }
+}
+
+/** Rasterises a shape list into an NxN binary mask using exact scanline fill (nonzero or evenodd). */
+function rasterize(shapes: readonly Shape[], grid: number, n: number): Uint8Array {
+  const img = new Uint8Array(n * n)
+  const scale = n / grid
+  for (const [k, d, eo] of shapes) {
+    if (k === "k") continue
+    const { polys } = parsePolys(d)
+    const scaled = polys.map(p => p.map(([px, py]) => [px * scale, py * scale] as [number, number]))
+    for (let py = 0; py < n; py++) {
+      const y = py + 0.5
+      const hits: [number, number][] = []
+      for (const poly of scaled) {
+        const len = poly.length
+        for (let i = 0; i < len; i++) {
+          const [x1, y1] = poly[i]!
+          const [x2, y2] = poly[(i + 1) % len]!
+          if ((y1 <= y && y2 > y) || (y2 <= y && y1 > y)) {
+            hits.push([x1 + ((y - y1) * (x2 - x1)) / (y2 - y1), y2 > y1 ? 1 : -1])
+          }
+        }
+      }
+      hits.sort((a, b) => a[0] - b[0])
+      if (eo) {
+        for (let i = 0; i + 1 < hits.length; i += 2) {
+          const x0 = Math.max(0, Math.ceil(hits[i]![0] - 0.5))
+          const x1 = Math.min(n, Math.ceil(hits[i + 1]![0] - 0.5))
+          for (let px = x0; px < x1; px++) img[py * n + px] = 1
+        }
+      } else {
+        let w = 0
+        for (let i = 0; i < hits.length; i++) {
+          const prev = w
+          w += hits[i]![1]
+          if (prev !== 0 && i > 0) {
+            const x0 = Math.max(0, Math.ceil(hits[i - 1]![0] - 0.5))
+            const x1 = Math.min(n, Math.ceil(hits[i]![0] - 0.5))
+            for (let px = x0; px < x1; px++) img[py * n + px] = 1
+          }
+        }
+      }
+    }
+  }
+  return img
+}
+
+// Felzenszwalb-Huttenlocher exact O(N^2) 2D squared Euclidean distance transform.
+const INF = 1e9
+function edt1d(f: Float32Array, n: number, d: Float32Array, v: Int32Array, z: Float32Array) {
+  let k = 0
+  v[0] = 0
+  z[0] = -INF
+  z[1] = INF
+  for (let q = 1; q < n; q++) {
+    let s = ((f[q]! + q * q) - (f[v[k]!]! + v[k]! * v[k]!)) / (2 * q - 2 * v[k]!)
+    while (s <= z[k]!) {
+      k--
+      s = ((f[q]! + q * q) - (f[v[k]!]! + v[k]! * v[k]!)) / (2 * q - 2 * v[k]!)
+    }
+    k++
+    v[k] = q
+    z[k] = s
+    z[k + 1] = INF
+  }
+  k = 0
+  for (let q = 0; q < n; q++) {
+    while (z[k + 1]! < q) k++
+    const dx = q - v[k]!
+    d[q] = dx * dx + f[v[k]!]!
+  }
+}
+
+function edt2d(mask: Uint8Array, n: number, targetVal: number): Float32Array {
+  const g = new Float32Array(n * n)
+  const f = new Float32Array(n)
+  const d = new Float32Array(n)
+  const v = new Int32Array(n)
+  const z = new Float32Array(n + 1)
+  for (let x = 0; x < n; x++) {
+    for (let y = 0; y < n; y++) f[y] = mask[y * n + x] === targetVal ? 0 : INF
+    edt1d(f, n, d, v, z)
+    for (let y = 0; y < n; y++) g[y * n + x] = d[y]!
+  }
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) f[x] = g[y * n + x]!
+    edt1d(f, n, d, v, z)
+    for (let x = 0; x < n; x++) g[y * n + x] = d[x]!
+  }
+  return g
+}
+
+/** Share of foreground ink surviving morphological opening (erode + dilate) with a disk of `brushUnits` diameter. */
+function openingSurvival(img: Uint8Array, n: number, brushUnits: number): number {
+  const r = (brushUnits / 2) * SCALE
+  const r2 = r * r
+  let orig = 0
+  for (let i = 0; i < img.length; i++) if (img[i]) orig++
+  if (!orig) return 0
+  const dBg = edt2d(img, n, 0)
+  const eroded = new Uint8Array(n * n)
+  for (let i = 0; i < img.length; i++) if (dBg[i]! >= r2) eroded[i] = 1
+  const dFg = edt2d(eroded, n, 1)
+  let kept = 0
+  for (let i = 0; i < img.length; i++) if (img[i] && dFg[i]! <= r2) kept++
+  return kept / orig
+}
+
+/** Area-averaged 14x14 greyscale bitmap (values in [0, 1]) for small-size distinctness checks. */
+function raster14Grey(shapes: readonly Shape[], grid: number): Float32Array {
+  const sub = 8
+  const m = 14 * sub
+  const hi = rasterize(shapes, grid, m)
+  const out = new Float32Array(14 * 14)
+  for (let y = 0; y < 14; y++) {
+    for (let x = 0; x < 14; x++) {
+      let sum = 0
+      for (let dy = 0; dy < sub; dy++) {
+        for (let dx = 0; dx < sub; dx++) sum += hi[(y * sub + dy) * m + (x * sub + dx)]!
+      }
+      out[y * 14 + x] = sum / (sub * sub)
+    }
+  }
+  return out
+}
+
+function cosineSim(a: Float32Array, b: Float32Array): number {
+  let dot = 0, na = 0, nb = 0
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i]! * b[i]!
+    na += a[i]! * a[i]!
+    nb += b[i]! * b[i]!
+  }
+  return dot / (Math.sqrt(na * nb) || 1)
+}
+
+// --- Run checks ---
+
+const failures: string[] = []
+const tables = getCoreShapes()
+
+// 1. Required new icons in icons-more.ts
+for (const req of ["folder", "more", "gauge"]) {
+  if (!(req in tables.ext)) failures.push(`Missing required icon "${req}" in src/web/game/sigil/icons-more.ts`)
+}
+
+// 2. Collect every UI icon and every emblem used by StateIcon / RoleIcon
+type Entry = { id: string; shapes: readonly Shape[]; grid: number }
+const entries: Entry[] = [
+  ...Object.entries(tables.ui).map(([k, s]) => ({ id: `ui:${k}`, shapes: s, grid: 24 })),
+  ...Object.entries(tables.ext).map(([k, s]) => ({ id: `ext:${k}`, shapes: s, grid: 24 })),
+  ...(["planned", "building", "waiting", "judging", "live", "stuck"] as const).map(k => ({
+    id: `state:${k}`, shapes: tables.questState[k]!, grid: 64,
+  })),
+  ...(["plan", "build"] as const).map(k => ({
+    id: `step:${k}`, shapes: tables.step[k]!, grid: 64,
+  })),
+  { id: "crest:scout", shapes: tables.crest.scout!, grid: 64 },
+]
+
+// 3. Path commands, grid bounds, and morphological opening thickness checks
+let worst18 = { id: "", val: 1 }
+let worst22 = { id: "", val: 1 }
+
+for (const e of entries) {
+  if (!e.shapes?.length) {
+    failures.push(`${e.id}: empty shapes`)
+    continue
+  }
+  const badCmds = new Set<string>()
+  const oob: string[] = []
+  for (const [key, d] of e.shapes) {
+    if (key === "k") continue
+    const { polys, badCmds: b } = parsePolys(d)
+    for (const c of b) badCmds.add(c)
+    for (const poly of polys) {
+      for (const [px, py] of poly) {
+        if (px < 0 || px > e.grid || py < 0 || py > e.grid) oob.push(`(${px},${py})`)
+      }
+    }
+  }
+  if (badCmds.size) failures.push(`${e.id}: disallowed path commands [${[...badCmds].join(", ")}] (only M L H V Z allowed)`)
+  if (oob.length) failures.push(`${e.id}: coordinates outside 0..${e.grid}: ${oob.slice(0, 4).join(" ")}`)
+
+  const mask = rasterize(e.shapes, e.grid, SIDE)
+  const s18 = openingSurvival(mask, SIDE, 1.8)
+  const s22 = openingSurvival(mask, SIDE, 2.2)
+  if (s18 < worst18.val) worst18 = { id: e.id, val: s18 }
+  if (s22 < worst22.val) worst22 = { id: e.id, val: s22 }
+
+  if (s18 < MIN_SURVIVAL_18) {
+    failures.push(`${e.id}: too thin under 1.8u opening (${(s18 * 100).toFixed(1)}% < ${(MIN_SURVIVAL_18 * 100).toFixed(0)}%)`)
+  }
+  if (s22 < MIN_SURVIVAL_22) {
+    failures.push(`${e.id}: too thin under 2.2u opening (${(s22 * 100).toFixed(1)}% < ${(MIN_SURVIVAL_22 * 100).toFixed(0)}%)`)
+  }
+}
+
+// 4. Component, mapping, and 14x14 greyscale distinctness checks (if src/web/icons.tsx exists)
+const iconsTsxPath = join(REPO, "src/web/icons.tsx")
+if (!existsSync(iconsTsxPath)) {
+  failures.push("src/web/icons.tsx does not exist yet")
+} else {
+  let iconsMod: typeof import("../../src/web/icons.tsx") | undefined
+  try {
+    iconsMod = await import("../../src/web/icons.tsx")
+  } catch (e) {
+    failures.push(`src/web/icons.tsx failed to import: ${e instanceof Error ? e.message : String(e)}`)
+  }
+  if (iconsMod) {
+    const { Icon, StateIcon, RoleIcon, STATE_ICONS, ROLE_ICONS } = iconsMod
+
+  // Check src/web/icons.tsx does not import ui.tsx and does not copy any path
+  const iconsSrc = readFileSync(iconsTsxPath, "utf8")
+  if (/from\s+["']\.\/ui\.tsx["']/.test(iconsSrc)) failures.push("src/web/icons.tsx must not import ui.tsx")
+  if (/\bd="M/.test(iconsSrc)) failures.push("src/web/icons.tsx must not copy path data")
+
+  const checkMarkup = (label: string, html: string, expectedClass: string) => {
+    if (!html.startsWith("<svg ")) failures.push(`${label}: did not render <svg>`)
+    if (!html.includes(`class="${expectedClass}"`) && !html.includes(`class="${expectedClass} `)) {
+      failures.push(`${label}: missing class "${expectedClass}"`)
+    }
+    if (!html.includes('aria-hidden="true"')) failures.push(`${label}: missing aria-hidden="true"`)
+    if (/\bstroke=/.test(html)) failures.push(`${label}: must not set stroke attribute`)
+    if (/<path\b[^>]*\bfill="/.test(html)) failures.push(`${label}: path must not set fixed fill colour`)
+    if (/<path\b[^>]*\bclass="k"/.test(html)) failures.push(`${label}: must skip k shapes`)
+    if (!/<path\b/.test(html)) failures.push(`${label}: rendered zero <path> elements`)
+  }
+
+  for (const name of [...Object.keys(tables.ui), ...Object.keys(tables.ext), "live", "fresh"]) {
+    const html = renderToStaticMarkup(createElement(Icon, { name: name as never, size: 18 }))
+    checkMarkup(`Icon(${name})`, html, "icon")
+  }
+  for (const st of ALL_QUEST_STATES) {
+    if (!STATE_ICONS?.[st]) failures.push(`StateIcon missing Quest state "${st}"`)
+    const html = renderToStaticMarkup(createElement(StateIcon, { state: st, size: 16 }))
+    checkMarkup(`StateIcon(${st})`, html, "state-icon")
+  }
+  for (const role of ALL_ROLES) {
+    if (!ROLE_ICONS?.[role]) failures.push(`RoleIcon missing Role "${role}"`)
+    const html = renderToStaticMarkup(createElement(RoleIcon, { role, size: 13 }))
+    checkMarkup(`RoleIcon(${role})`, html, "role-icon")
+  }
+
+  // 14x14 greyscale distinctness within each UI group
+  const resolveUi = (name: string): { shapes: readonly Shape[]; grid: number } => {
+    if (name === "live") return { shapes: tables.questState.live!, grid: 64 }
+    if (name === "fresh") return { shapes: tables.ext.refresh!, grid: 24 }
+    if (name in tables.ui) return { shapes: tables.ui[name]!, grid: 24 }
+    return { shapes: tables.ext[name]!, grid: 24 }
+  }
+
+  const groups: Record<string, { label: string; shapes: readonly Shape[]; grid: number }[]> = {
+    states: ALL_QUEST_STATES.map(st => ({ label: st, shapes: STATE_ICONS[st].shapes, grid: STATE_ICONS[st].grid })),
+    roles: ALL_ROLES.map(r => ({ label: r, shapes: ROLE_ICONS[r].shapes, grid: ROLE_ICONS[r].grid })),
+    tabs: ["list", "chat", "quests", "map", "heroes", "trophy", "inbox", "server", "gear", "folder", "gauge"]
+      .filter(n => n in tables.ui || n in tables.ext)
+      .map(n => ({ label: n, ...resolveUi(n) })),
+    "writing-box": ["clip", "folder", "mic", "stop", "close", "send"]
+      .filter(n => n in tables.ui || n in tables.ext)
+      .map(n => ({ label: n, ...resolveUi(n) })),
+  }
+
+  for (const [groupName, items] of Object.entries(groups)) {
+    const rasters = items.map(it => ({ label: it.label, g: raster14Grey(it.shapes, it.grid) }))
+    for (let i = 0; i < rasters.length; i++) {
+      for (let j = i + 1; j < rasters.length; j++) {
+        const sim = cosineSim(rasters[i]!.g, rasters[j]!.g)
+        if (sim >= MAX_PAIR_COSINE) {
+          failures.push(
+            `group "${groupName}": "${rasters[i]!.label}" and "${rasters[j]!.label}" are too similar at 14x14 greyscale (cos=${sim.toFixed(3)} >= ${MAX_PAIR_COSINE})`,
+          )
+        }
+      }
+    }
+  }
+  }
+}
+
+if (failures.length) {
+  console.error(`Checked ${entries.length} icons: ${failures.length} failure(s):`)
+  for (const f of failures) console.error(`  - ${f}`)
+  process.exit(1)
+}
+
+console.log(
+  `Checked ${entries.length} icons (${Object.keys(tables.ui).length} core + ${Object.keys(tables.ext).length} extended + 9 emblems), ` +
+  `${ALL_QUEST_STATES.length} states, ${ALL_ROLES.length} roles: all passed ` +
+  `(min 1.8u=${(worst18.val * 100).toFixed(1)}% [${worst18.id}], min 2.2u=${(worst22.val * 100).toFixed(1)}% [${worst22.id}]).`,
+)
