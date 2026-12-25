@@ -151,7 +151,7 @@ export function agentTitle(
     case "check":
       return agent.n !== undefined ? `Check of task ${agent.n}` : "Check"
     case "judge":
-      return agent.round ? `Judge in round ${agent.round}` : "Judge"
+      return agent.round ? `Angel in round ${agent.round}` : "Angel"
     case "short":
       return agent.round ? `Short check in round ${agent.round}` : "Short check"
     case "god":
@@ -371,7 +371,7 @@ function PlanResult({ data, place }: { data: Record<string, unknown>; place?: Pl
         {field && <span className="ag-chip">{field}</span>}
         {hard !== undefined && <span className="ag-chip">Hardness {Math.min(5, Math.max(1, Math.round(hard)))}/5</span>}
         {ask && <span className="ag-chip" data-tone="ask">Asks for your Go</span>}
-        {judgeModel && <code className="ag-chip" title={judgeModel}>Judge: {formatModel(judgeModel)}</code>}
+        {judgeModel && <code className="ag-chip" title={judgeModel}>Angel: {formatModel(judgeModel)}</code>}
       </div>
 
       {summary && <div className="ag-res-lead"><Markdown text={summary} place={place} /></div>}

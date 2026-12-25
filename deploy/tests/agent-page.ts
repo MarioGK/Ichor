@@ -395,7 +395,7 @@ function checkStaticSsr() {
     questUrl: "#w/proj-1/quest/q15",
     now: NOW,
   }))
-  need(judgeHtml.includes("Judge in round 2") && judgeHtml.includes("Failed") && judgeHtml.includes("One must finding remained."), "Judge header/state/why missing")
+  need(judgeHtml.includes("Angel in round 2") && judgeHtml.includes("Failed") && judgeHtml.includes("One must finding remained."), "Judge header/state/why missing")
   need(judgeHtml.includes("Sent back") && judgeHtml.includes("Keep draft on refusal") && judgeHtml.includes("Evidence") && judgeHtml.includes("Wishes checked"), "Judge verdict missing")
 
   // Lost + kept copy of gone server + cut transcript + short check
@@ -646,7 +646,7 @@ const QUEST_THREADS = new Map([
   ["th-leader", "Leader Ada"],
   ["th-running", "Builder of task 2"],
   ["th-waiting", "Builder of task 2"],
-  ["th-failed", "Judge in round 2"],
+  ["th-failed", "Angel in round 2"],
   ["th-lost", "Check of task 2"],
 ])
 
@@ -1247,7 +1247,7 @@ async function checkInBrowser(writeShots: boolean, shotsDir: string) {
     if (writeShots) { await Bun.sleep(120); await cdp.shot(leaderPng) }
 
     await cdp.eval(`window.__agentTest.setMode('failed')`)
-    await waitFor(`document.body.textContent.includes('Judge in round 2') && document.body.textContent.includes('Sent back')`, "Failed Judge rendered")
+    await waitFor(`document.body.textContent.includes('Angel in round 2') && document.body.textContent.includes('Sent back')`, "Failed Judge rendered")
     const judgePng = join(tmp, "judge-failed.png")
     if (writeShots) { await Bun.sleep(120); await cdp.shot(judgePng) }
 

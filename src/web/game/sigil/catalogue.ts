@@ -136,10 +136,10 @@ export const SUBJECT_CATALOGUE: Record<SubjectId, PieceEntry<SubjectId>> = {
   },
   blade: {
     name: "blade",
-    meaning: "A forged double-edged trial sword for the Judge, helper checks, unit tests, and quality gates.",
-    useWhen: "The quest improves the Judge, helper checks, automated tests, or strict pass/fail gates.",
+    meaning: "A forged double-edged trial sword for the Angel, helper checks, unit tests, and quality gates.",
+    useWhen: "The quest improves the Angel, helper checks, automated tests, or strict pass/fail gates.",
     avoidWhen: "The quest is about empirical proof artifacts (use seal) or parallel sandboxes (use crucible).",
-    near: ["judge", "helper check", "helper checks", "check", "checks", "test", "tests", "lamina", "espada", "juiz", "teste", "verificacao", "klinge", "richter", "prufung"],
+    near: ["angel", "judge", "helper check", "helper checks", "check", "checks", "test", "tests", "lamina", "espada", "juiz", "teste", "verificacao", "klinge", "richter", "prufung"],
   },
 
   // ── 13 Real-Quest Subjects ─────────────────────────────────────────────────
@@ -174,7 +174,7 @@ export const SUBJECT_CATALOGUE: Record<SubjectId, PieceEntry<SubjectId>> = {
   wheel: {
     name: "wheel",
     meaning: "An eight-tooth forged iron gear-wheel for retry rounds, continuous loops, and iteration cycles.",
-    useWhen: "The quest governs Judge rounds, retry cycles, or keeping an improving quest moving.",
+    useWhen: "The quest governs Angel rounds, retry cycles, or keeping an improving quest moving.",
     avoidWhen: "The quest is about dependencies between separate quests (use chain).",
     near: ["round", "rounds", "every round", "retry", "loop", "cycle", "iteration", "roda", "rodada", "rodadas", "ciclo", "rad", "runde", "runden", "schleife"],
   },
@@ -757,21 +757,21 @@ export const STATE_CATALOGUE: Record<QuestState, PieceEntry<QuestState>> = {
     name: "planned",
     meaning: "Unlit pewter with a dashed rim: queued and not yet started.",
     useWhen: "The quest is planned or waiting to start.",
-    avoidWhen: "Agents are actively building or judging it.",
+    avoidWhen: "Agents are actively building or with the Angel.",
     near: ["queued", "draft", "waiting", "planejada", "geplant"],
   },
   building: {
     name: "building",
     meaning: "Live silver and arterial red with contour-matched corner forge-ticks: actively being built.",
     useWhen: "A Leader or workers are building the quest right now.",
-    avoidWhen: "The quest is with the Judge or already live.",
+    avoidWhen: "The quest is with the Angel or already live.",
     near: ["active", "running", "working", "construindo", "in arbeit"],
   },
   judge: {
     name: "judge",
-    meaning: "High-contrast silver trial rim with four inward arterial notches: under Judge review.",
-    useWhen: "The Judge is reviewing or fighting the quest.",
-    avoidWhen: "Work has not reached the Judge yet or has already shipped.",
+    meaning: "High-contrast silver trial rim with four inward arterial notches: under Angel review.",
+    useWhen: "The Angel is reviewing or fighting the quest.",
+    avoidWhen: "Work has not reached the Angel yet or has already shipped.",
     near: ["review", "trial", "duel", "juiz", "richter"],
   },
   live: {
@@ -1055,7 +1055,7 @@ export const LEADER_CATALOGUE = [
   "Words: scroll(prompt/copy) quill(questions) book(docs) tag tally(todo) chronicle(history) thread(chat) sign(hints)",
   "Sound: voice(stt) bell(notify) chime(sfx) ear horn(announce) drum(pulse) mute wave(audio)",
   "Visual: eye mirror(truth/diff) canvas(draw) mask(avatar) banner(logo) prism(theme) film(video) frame(screenshot)",
-  "Safety: key(auth) blade(judge/tests) seal(proof) lock(privacy) wall(limits) beacon(health) helm(security) cloak(redact)",
+  "Safety: key(auth) blade(angel/tests) seal(proof) lock(privacy) wall(limits) beacon(health) helm(security) cloak(redact)",
   "Time: hourglass(eta) chain(order/merge) wheel(rounds) anchor(rollback) calendar relay(handoff)",
   "Speed: bolt(hotpath) wing(light/boot) arrow(shortcut) turbine(cache/pool) spark(fx)",
   "Data: vault(folder/git) jar(offline) shelf(library) crystal(schema) ledger(logs) bucket(upload) flask(migrate)",

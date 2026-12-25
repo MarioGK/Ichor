@@ -6,6 +6,7 @@ import { hide } from "../secret.ts"
 import type { Change, Docs, Kind, Leader, Message, Project, Quest, Task, User } from "../types.ts"
 import type { MomentDetail } from "./effects/types.ts"
 import { attach, hasVolatile, HIDDEN_NOTICE, onClose, onGot, onHello as onOutboxHello, onRefused } from "./outbox.ts"
+import { chatMark } from "./seen.ts"
 
 type All = { [K in Kind]: Docs[K][] }
 export type Store = { kind: string; ok: boolean; why?: string }
@@ -39,6 +40,7 @@ export type LiveHello = {
 }
 
 export type Found = { ask: number; hits: Hit[] }
+export type OlderReply = { key: string; to?: string; since?: number; count: number; lost?: boolean }
 export type FolderReply = {
   ask?: number
   homeFiles?: HomeFile[]
@@ -84,6 +86,8 @@ const subscribeQuestTasks = (questId: string) => (f: () => void) => {
   }
 }
 const snapshot = () => now
+export const liveSnapshot = snapshot
+export const onLive = subscribe
 export const useLive = () => useSyncExternalStore(subscribe, snapshot, snapshot)
 export const useAllTasks = () => useSyncExternalStore(subscribeAllTasks, () => allTasks, () => allTasks)
 export function useTasks(questId: string) {
@@ -95,6 +99,35 @@ export const useLeader = (id?: string) => useSyncExternalStore(subscribe, () => 
 export const useProjectArchived = (id?: string) => useSyncExternalStore(subscribe, () => !!(id && projectById.get(id)?.archived), () => !!(id && projectById.get(id)?.archived))
 export const useProjectLogoId = (id?: string) => useSyncExternalStore(subscribe, () => (id ? projectById.get(id)?.logo?.show?.id : undefined), () => (id ? projectById.get(id)?.logo?.show?.id : undefined))
 export const useRole = () => useSyncExternalStore(subscribe, () => now.me?.role, () => now.me?.role)
+
+// Unread marks live apart from `now.user` / `now.me` so `look` never re-renders message lists.
+const marks = new Map<string, number>()
+const markListeners = new Map<string, Set<() => void>>()
+const markValueListeners = new Map<string, Set<(mark: number | undefined) => void>>()
+function subscribeMark(chatKey: string, f: () => void) {
+  let set = markListeners.get(chatKey)
+  if (!set) markListeners.set(chatKey, set = new Set())
+  set.add(f)
+  return () => {
+    set!.delete(f)
+    if (!set!.size) markListeners.delete(chatKey)
+  }
+}
+export const currentMark = (chatKey: string): number | undefined => marks.get(chatKey)
+export function onMark(chatKey: string, f: (mark: number | undefined) => void) {
+  let set = markValueListeners.get(chatKey)
+  if (!set) markValueListeners.set(chatKey, set = new Set())
+  set.add(f)
+  return () => {
+    set!.delete(f)
+    if (!set!.size) markValueListeners.delete(chatKey)
+  }
+}
+export function useMark(chatKey: string): number | undefined {
+  const sub = useCallback((f: () => void) => subscribeMark(chatKey, f), [chatKey])
+  const get = () => marks.get(chatKey)
+  return useSyncExternalStore(sub, get, get)
+}
 
 // Many changes in one moment render once.
 const dirty = new Set<Kind>()
@@ -186,6 +219,7 @@ const helloListeners = new Set<(h: LiveHello) => void>()
 const feastListeners = new Set<(feast: number) => void>()
 const foundListeners = new Set<(f: Found) => void>()
 const folderListeners = new Set<(r: FolderReply) => void>()
+const olderListeners = new Set<(r: OlderReply) => void>()
 
 export const onMoment = (f: (m: MomentDetail) => void) => {
   momentListeners.add(f)
@@ -206,6 +240,46 @@ export const onFound = (f: (found: Found) => void) => {
 export const onFolder = (f: (reply: FolderReply) => void) => {
   folderListeners.add(f)
   return () => { folderListeners.delete(f) }
+}
+export const onOlder = (f: (reply: OlderReply) => void) => {
+  olderListeners.add(f)
+  return () => { olderListeners.delete(f) }
+}
+
+function emitOlder(reply: OlderReply) {
+  for (const f of olderListeners) f(reply)
+}
+
+function onlyLookedOrSeenChanged(old: User | undefined, next: User): boolean {
+  if (!old) return false
+  const keys = new Set([...Object.keys(old), ...Object.keys(next)])
+  for (const k of keys) {
+    if (k === "looked" || k === "seen") continue
+    if ((old as Record<string, unknown>)[k] !== (next as Record<string, unknown>)[k]) return false
+  }
+  return true
+}
+
+function refreshMarks() {
+  const users = [...maps.user.values()]
+  const keys = new Set<string>(marks.keys())
+  for (const k of markListeners.keys()) keys.add(k)
+  for (const k of markValueListeners.keys()) keys.add(k)
+  if (liveMe?.looked) for (const k of Object.keys(liveMe.looked)) keys.add(k)
+  for (const u of users) {
+    if (u.looked) for (const k of Object.keys(u.looked)) keys.add(k)
+  }
+  for (const k of keys) {
+    const prev = marks.get(k)
+    const next = chatMark(liveMe, users, k)
+    if (prev === next) continue
+    if (next === undefined) marks.delete(k)
+    else marks.set(k, next)
+    const ls = markListeners.get(k)
+    if (ls) for (const f of ls) f()
+    const vls = markValueListeners.get(k)
+    if (vls) for (const f of vls) f(next)
+  }
 }
 
 /** Reads the current user's feast watermark from the live user document first, then hello.me. */
@@ -285,7 +359,22 @@ function update() {
 
 let ws: WebSocket | undefined, version = "", tries = 0, again: ReturnType<typeof setTimeout> | undefined
 // Which workspaces, or rooms, were asked for older messages, in the order of the answers.
-let asked: { key: string; to: boolean }[] = []
+type AskedOlder = { key: string; to?: string; since?: number }
+let asked: AskedOlder[] = []
+function dropAsked() {
+  if (!asked.length) return
+  const dropped = asked
+  asked = []
+  for (const req of dropped) {
+    emitOlder({
+      key: req.key,
+      ...(req.to !== undefined ? { to: req.to } : {}),
+      ...(req.since !== undefined ? { since: req.since } : {}),
+      count: 0,
+      lost: true,
+    })
+  }
+}
 let clear: ReturnType<typeof setTimeout> | undefined
 let clearNote: ReturnType<typeof setTimeout> | undefined
 function wrong(text: string) {
@@ -335,6 +424,7 @@ function take(m: Incoming) {
     } else {
       liveMe = undefined
     }
+    refreshMarks()
 
     set({ state: "open", seen: true, me: liveMe, store: m.store, home: m.home, speech: !!m.speech, first: {}, here: {}, hellos: (pending.hellos ?? now.hellos) + 1 })
     onOutboxHello(liveMe?.id)
@@ -366,8 +456,17 @@ function take(m: Incoming) {
     for (const x of m.older) maps.message.set(x.id, x)
     dirty.add("message")
     const req = asked.shift()
-    if (req && !req.to && !m.older.length) set({ first: { ...(pending.first ?? now.first), [req.key]: true } })
-    else set({})
+    if (req && req.to === undefined && req.since === undefined && !m.older.length) {
+      set({ first: { ...(pending.first ?? now.first), [req.key]: true } })
+    } else set({})
+    if (req) {
+      emitOlder({
+        key: req.key,
+        ...(req.to !== undefined ? { to: req.to } : {}),
+        ...(req.since !== undefined ? { since: req.since } : {}),
+        count: m.older.length,
+      })
+    }
   } else if ("kind" in m && kinds[m.kind]) {
     const map = maps[m.kind] as Map<string, { id: string }>
     if ("gone" in m) {
@@ -376,9 +475,14 @@ function take(m: Incoming) {
       if (m.kind === "task" && goneDoc) dirtyTaskQuests.add((goneDoc as Task).quest)
       else if (m.kind === "leader") leaderMapDirty = true
       else if (m.kind === "project") projectMapDirty = true
+      else if (m.kind === "user") refreshMarks()
     } else {
       const old = map.get(m.doc.id)
       map.set(m.doc.id, m.doc)
+      if (m.kind === "user" && onlyLookedOrSeenChanged(old as User | undefined, m.doc)) {
+        refreshMarks()
+        return
+      }
       if (m.kind === "task") {
         dirtyTaskQuests.add(m.doc.quest)
         if (old && (old as Task).quest !== m.doc.quest) dirtyTaskQuests.add((old as Task).quest)
@@ -387,12 +491,15 @@ function take(m: Incoming) {
       } else if (m.kind === "project") {
         projectMapDirty = true
       }
-      if (m.kind === "user" && liveMe && m.doc.id === liveMe.id) {
-        liveMe = { ...liveMe, ...m.doc, role: liveMe.role }
-        set({ me: liveMe })
-        if (typeof m.doc.feast === "number") {
-          for (const f of feastListeners) f(m.doc.feast)
+      if (m.kind === "user") {
+        if (liveMe && m.doc.id === liveMe.id) {
+          liveMe = { ...liveMe, ...m.doc, role: liveMe.role }
+          set({ me: liveMe })
+          if (typeof m.doc.feast === "number" && m.doc.feast !== (old as User | undefined)?.feast) {
+            for (const f of feastListeners) f(m.doc.feast)
+          }
         }
+        refreshMarks()
       }
       if (greeted) {
         if (m.kind === "quest") compareQuest(old as Quest | undefined, m.doc)
@@ -407,13 +514,14 @@ function take(m: Incoming) {
 
 function open() {
   clearTimeout(again); again = undefined
+  dropAsked()
   const socket = ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/live`)
-  asked = []
   socket.onopen = () => { tries = 0 }
   socket.onmessage = e => { try { take(JSON.parse(e.data)) } catch (x) { console.error("Ichor sent something the page cannot read", x) } }
   socket.onclose = () => {
     if (ws !== socket) return
     onClose()
+    dropAsked()
     set({ state: "closed" })
     // A socket does not say why it was refused; a plain request does.
     void fetch("/live").then(r => {
@@ -434,7 +542,7 @@ const HIDDEN_ORDERS = new Set(["quest", "tavern", "memory.add"])
 
 /** Sends an order. False when there is no connection, so that the caller keeps what was written. */
 export function order(name: string, x: object = {}) {
-  const quiet = name === "typing" || name === "push.look" || name === "search" || name === "home.list" || name === "home.read" || name === "home.history" || name === "home.refresh"
+  const quiet = name === "typing" || name === "look" || name === "push.look" || name === "search" || name === "home.list" || name === "home.read" || name === "home.history" || name === "home.refresh"
   if (ws?.readyState !== 1) { if (!quiet) wrong("Ichor is not connected right now. Nothing was sent."); return false }
   if (!quiet) wrong("")
   let body = x as Record<string, unknown>
@@ -451,11 +559,15 @@ export function order(name: string, x: object = {}) {
       notice(HIDDEN_NOTICE)
     }
   }
-  if (name === "older") {
-    const o = body as { project?: string; room?: string; to?: string }
-    asked.push({ key: o.room ?? o.project ?? "", to: !!o.to })
-  }
   ws.send(JSON.stringify({ order: name, ...body }))
+  if (name === "older") {
+    const o = body as { project?: string; room?: string; to?: string; since?: number }
+    asked.push({
+      key: o.room ?? o.project ?? "",
+      ...(typeof o.to === "string" && o.to ? { to: o.to } : {}),
+      ...(typeof o.since === "number" && Number.isFinite(o.since) ? { since: o.since } : {}),
+    })
+  }
   return true
 }
 export const forgetInvite = () => set({ invite: undefined })

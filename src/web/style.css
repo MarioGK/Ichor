@@ -129,13 +129,19 @@ aside { border-left: 1px solid var(--seam) }
 .wordmark { display: flex } .wordmark img { height: auto }
 .rail-list { flex: 1; overflow-y: auto; padding: 4px 8px 12px }
 .rail ul { display: grid; gap: 2px }
-.row-chat { width: 100%; display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; grid-template-areas: "tile name time" "tile second dot"; column-gap: 11px; text-align: left; background: none; border-color: transparent; padding: 8px; border-radius: 13px; font-weight: 400 }
-.row-chat .sigil, .row-chat .logo-tile { grid-area: tile }
-.row-chat b { grid-area: name; font-weight: 600; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.row-chat time { grid-area: time; font-size: 11.5px; color: var(--dim); align-self: center; justify-self: end; font-variant-numeric: tabular-nums }
-.row-chat small { grid-area: second; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.row-chat { width: 100%; display: grid; grid-template-columns: 40px minmax(0, 1fr); column-gap: 11px; align-items: center; text-align: left; background: none; border-color: transparent; padding: 8px; border-radius: 13px; font-weight: 400 }
+.row-chat .row-body { min-width: 0; display: grid; gap: 1px }
+.row-chat .row-top, .row-chat .row-bottom { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.row-chat b { flex: 1; min-width: 0; font-weight: 600; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.row-chat .row-top-right { flex: none; display: inline-flex; align-items: center; gap: 5px }
+.row-chat time { font-size: 11.5px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap }
+.row-key { display: none; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 4px; border: 1px solid var(--seam); border-radius: 5px; font: 600 10.5px/1 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--dim); font-variant-numeric: tabular-nums }
+@media (hover: hover) and (pointer: fine) {
+  .row-key { display: inline-flex }
+}
+.row-chat small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .row-chat small[data-ask] { color: var(--ask); font-weight: 600 }
-.row-chat > i { grid-area: dot; align-self: center; justify-self: end }
+.row-chat .dot { flex: none }
 .row-chat[aria-current=page] { background: var(--raise); box-shadow: inset 0 0 0 1px var(--seam) }
 .row-chat:hover { background: var(--plate) } .row-chat[aria-current=page]:hover { background: var(--raise) }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--blood); box-shadow: 0 0 9px var(--blood) }

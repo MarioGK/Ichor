@@ -4,6 +4,12 @@ import { hide } from "../secret.ts"
 
 export type Target = { project?: string; room?: string }
 export type StoredFile = { id: string; name: string; type: string; size: number }
+export type DraftReply = {
+  message?: string
+  quest?: string
+  who: string
+  text: string
+}
 export type OutboxItem = {
   id: string
   person: string
@@ -12,8 +18,20 @@ export type OutboxItem = {
   text: string
   media?: string[]
   files?: StoredFile[]
+  re?: DraftReply
   at: number
   wrong?: string
+}
+
+export function parseDraftReply(x: unknown): DraftReply | undefined {
+  if (!x || typeof x !== "object" || Array.isArray(x)) return undefined
+  const o = x as Record<string, unknown>
+  const message = typeof o.message === "string" && o.message ? o.message : undefined
+  const quest = typeof o.quest === "string" && o.quest ? o.quest : undefined
+  if (Boolean(message) === Boolean(quest)) return undefined
+  const who = typeof o.who === "string" ? o.who : ""
+  const text = typeof o.text === "string" ? o.text : ""
+  return { ...(message ? { message } : { quest: quest! }), who, text }
 }
 
 export const HIDDEN_NOTICE = "A key was hidden. Ichor does not keep keys or show them to agents."
@@ -58,6 +76,7 @@ function parse(raw: string | null): OutboxItem[] {
       if (o.media !== undefined && (!Array.isArray(o.media) || o.media.some(m => typeof m !== "string"))) continue
       const media = Array.isArray(o.media) && o.media.length ? o.media as string[] : undefined
       const files = Array.isArray(o.files) ? o.files.filter(isFile) : undefined
+      const re = parseDraftReply(o.re)
       const wrong = typeof o.wrong === "string" && o.wrong ? o.wrong : undefined
       out.push({
         id: o.id,
@@ -67,6 +86,7 @@ function parse(raw: string | null): OutboxItem[] {
         text: o.text,
         ...(media ? { media } : {}),
         ...(files?.length ? { files } : {}),
+        ...(re ? { re } : {}),
         at: o.at,
         ...(wrong ? { wrong } : {}),
       })
@@ -160,6 +180,7 @@ function drain() {
     ...(next.target.project ? { project: next.target.project } : {}),
     text: next.text,
     ...(next.media?.length ? { media: next.media } : {}),
+    ...(next.re?.message ? { re: { message: next.re.message } } : next.re?.quest ? { re: { quest: next.re.quest } } : {}),
   })
   if (!ok) { inFlight = undefined; clearTimer(); return }
   inFlight = { id: next.id, sentAt: now }
@@ -228,7 +249,7 @@ export function removeQueued(id: string) {
   drain()
 }
 
-export function enqueue(input: { person?: string; chat: string; target: (text: string) => Target; text: string; files: StoredFile[] }): { ok: true } | { ok: false; note: string } {
+export function enqueue(input: { person?: string; chat: string; target: (text: string) => Target; text: string; files: StoredFile[]; re?: DraftReply }): { ok: true } | { ok: false; note: string } {
   const person = input.person || who
   if (!person) return { ok: false, note: "Still signing in. Try again in a moment." }
   const clean = hide(input.text)
@@ -237,6 +258,8 @@ export function enqueue(input: { person?: string; chat: string; target: (text: s
   const rawTarget = input.target(clean)
   const target: Target = { ...(rawTarget.project ? { project: rawTarget.project } : {}), ...(rawTarget.room ? { room: rawTarget.room } : {}) }
   const media = input.files.length ? input.files.map(f => f.id) : undefined
+  const parsedRe = parseDraftReply(input.re)
+  const re = parsedRe ? { ...parsedRe, text: hide(parsedRe.text) } : undefined
   const item: OutboxItem = {
     id: makeId(at),
     person,
@@ -244,6 +267,7 @@ export function enqueue(input: { person?: string; chat: string; target: (text: s
     target,
     text: clean,
     ...(media ? { media, files: input.files } : {}),
+    ...(re ? { re } : {}),
     at,
   }
   const stored = readStored()

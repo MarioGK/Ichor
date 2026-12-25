@@ -221,6 +221,17 @@ export type Suggest = {
   | { kind: "wish"; text: string; target?: string }
 )
 
+/** What a message answers to: a small snapshot built by the server so the page can show it without loading the original. */
+export type ReplyRef = {
+  message?: string
+  quest?: string
+  project?: string
+  from: "you" | "god" | "quest"
+  by?: string
+  text: string
+  files?: number
+}
+
 export type SavedFile = {
   path: string
   id: string
@@ -239,6 +250,8 @@ export type Message = {
   by?: string
   text: string
   media?: string[]
+  /** What this message answers to. */
+  re?: ReplyRef
   at: number
   /** A person's message is an open note on the God's board until it says what became of it. */
   note?: "open" | "done"
@@ -481,7 +494,7 @@ export type Leader = { id: string; project: string; name: string; field: string;
 /** The board where the Leaders of a workspace talk. */
 export type Tavern = { id: string; project: string; quest?: string; from: string; kind: "leader" | "ichor" | "you" | "god"; text: string; at: number }
 
-export type User = { id: string; name: string; email: string; role: "owner" | "guest"; at: number; seen?: number; feast?: number }
+export type User = { id: string; name: string; email: string; role: "owner" | "guest"; at: number; seen?: number; feast?: number; looked?: Record<string, number> }
 export type Room = { id: string; name: string; owner: string; members: string[]; gods: string[]; at: number; archived?: number; fresh?: Fresh[] }
 export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; room?: string }
 
