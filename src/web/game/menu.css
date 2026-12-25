@@ -421,6 +421,16 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
+.mn-phonebar[data-cols="5"] {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+/* On a phone the menu is a page of its own. */
+@media (max-width: 759px) {
+  .app > .mn-rail { display: none }
+  .app[data-view="menu"] > .mn-rail { display: flex; border: 0 }
+}
+
 .mn-ptab {
   position: relative;
   display: flex;

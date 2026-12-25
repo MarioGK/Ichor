@@ -344,7 +344,25 @@ export function Menu({
           </button>
         )}
 
-        {!guest && <QuotaEntry />}
+        {!guest && (
+          <button
+            type="button"
+            className="mn-foot-btn"
+            aria-current={route.at === "folder" ? "page" : undefined}
+            onClick={() => {
+              feel("switch")
+              nav("folder")
+            }}
+          >
+            <ArtIcon name="store" size={17} tone={tone} />
+            <span>God’s folder</span>
+            <span className="mn-foot-meta" data-tone={live.home?.state === "offline" ? "bad" : undefined}>
+              {live.home?.pending ? `${live.home.pending} waiting` : live.home?.state === "offline" ? "Offline" : ""}
+            </span>
+          </button>
+        )}
+
+        {!guest && <QuotaEntry className="mn-foot-btn" icon={<ArtIcon name="cost" size={17} tone={tone} />} />}
 
         <button
           type="button"
@@ -507,7 +525,7 @@ export function PhoneBar({
         >
           <ArtIcon name="quests" size={18} tone={tone} />
           <span className="mn-ptab-label">Quests</span>
-          {hereRunning > 0 && <span className="mn-ptab-badge" data-tone="run">{hereRunning}</span>}
+          {hereRunning > 0 && <span className="mn-ptab-dot" aria-label={`${hereRunning} running`} />}
         </button>
       </footer>
     )
@@ -574,7 +592,7 @@ export function PhoneBar({
         {hereAsks > 0 ? (
           <span className="mn-ptab-badge" data-tone="you" aria-label={`${hereAsks} need you`}>{hereAsks}</span>
         ) : hereRunning > 0 ? (
-          <span className="mn-ptab-badge" data-tone="run" aria-label={`${hereRunning} running`}>{hereRunning}</span>
+          <span className="mn-ptab-dot" aria-label={`${hereRunning} running`} />
         ) : null}
       </button>
 

@@ -1596,6 +1596,26 @@ a.gb-win-item:hover {
   }
 }
 
+/* Beside the chat the way back is in the head of the chat. */
+@media (min-width: 1180px) {
+  .app[data-view="chat"] .gb-topbar > .back { display: none }
+}
+
+/* On a phone the bar at the bottom has the map and the God. */
+@media (max-width: 759px) {
+  .gb-topbar > .back { display: none }
+}
+
+/* On a phone the numbers are one row that one pushes sideways, and everything is large enough for a thumb. */
+@media (max-width: 759px) {
+  .gb-dev-line { flex-wrap: nowrap; gap: 4px }
+  .gb-dev-items { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 0 6px }
+  .gb-dev-items::-webkit-scrollbar { display: none }
+  .gb-dev-items > * { flex: none }
+  .gb-dev-item, .gb-history-link { flex: none; min-height: 44px }
+  .gb-root .gb-ftab { min-height: 44px }
+}
+
 /* Everything that can be tapped is 44px high where a thumb does the tapping. */
 @media (max-width: 700px), (pointer: coarse) {
   .gb-dev-item, .gb-history-link, .gb-alert-inline, .gb-ftab { min-height: 44px; }

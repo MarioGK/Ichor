@@ -435,6 +435,8 @@ function JudgeRoundFaces({
   }, [rounds, selectedKey])
 
   if (!rounds.length) return null
+  // Other work that goes live first makes the Angel try the same round again. Then every try has its own number.
+  const repeats = new Set(rounds.map(r => r.n)).size < rounds.length
   const active = selectedKey ? rounds.find(r => r.key === selectedKey) : undefined
 
   const move = (idx: number, delta: number) => {
@@ -489,7 +491,7 @@ function JudgeRoundFaces({
                 <span className="jf-face-svg" aria-hidden="true">
                   <img src={svgDataUrl(faceSvg)} width={24} height={24} alt="" draggable={false} />
                 </span>
-                <span className="gk-num">R{r.n}</span>
+                <span className="gk-num">{repeats ? idx + 1 : `R${r.n}`}</span>
               </button>
             </Tip>
           )
@@ -1158,7 +1160,7 @@ export const JudgeFight = memo(function JudgeFight({
           >
             <span className="gk-done-left">
               <Glyph name="check" size={14} className={proven ? "jf-proof-ok" : undefined} />
-              <span>Proof</span>
+              <span>What the Angel tried</span>
               <span className="gk-tab-count" data-tone={proven ? "done" : "calm"}>
                 {evidenceList.length + judgeShots.length}
               </span>

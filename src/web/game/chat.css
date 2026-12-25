@@ -189,6 +189,12 @@
   min-width: 0;
 }
 
+/* The numbers show only where the head has room for them. They are always in the sheet behind the name. */
+.gchat-head { container: gchat-head / inline-size }
+@container gchat-head (max-width: 1080px) {
+  .gchat-devbar { display: none }
+}
+
 .gchat-hud-chip {
   display: inline-flex;
   align-items: center;
@@ -1572,4 +1578,15 @@ a.gchat-sline-text {
   .gchat-chev-icon {
     transition: none !important;
   }
+}
+
+/* On a phone the bar at the bottom has the map. */
+@media (max-width: 759px) {
+  .gchat-map { display: none }
+}
+
+/* Small signs keep their size, and the thumb has room around them. */
+@media (max-width: 759px) {
+  a.gchat-sign { position: relative }
+  a.gchat-sign::after { content: ""; position: absolute; inset: -12px -4px }
 }

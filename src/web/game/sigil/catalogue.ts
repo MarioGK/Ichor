@@ -62,7 +62,7 @@ export const SUBJECT_CATALOGUE: Record<SubjectId, PieceEntry<SubjectId>> = {
     meaning: "A wax-bound forged decree for text, prompts, wording, renaming, and copy.",
     useWhen: "The quest renames labels, shrinks prompts, edits copy, or formats text reports.",
     avoidWhen: "The quest is a checklist/to-do list (use tally) or long documentation (use book).",
-    near: ["prompt", "rename", "wording", "copy", "text", "label", "report", "pergaminho", "texto", "renomear", "relatorio", "schriftrolle", "umbenennen", "bericht", "wortlaut"],
+    near: ["file", "files", "arquivo", "datei", "prompt", "rename", "wording", "copy", "text", "label", "report", "pergaminho", "texto", "renomear", "relatorio", "schriftrolle", "umbenennen", "bericht", "wortlaut"],
   },
   gate: {
     name: "gate",
@@ -971,6 +971,12 @@ function scoreCatalogue<T extends string>(
 /** Drawn, but too weak at small sizes to be chosen. */
 const NOT_CHOSEN = new Set(["pendulum", "comet", "crate", "port"])
 const CHOSEN_FROM = Object.fromEntries(Object.entries(SUBJECT_CATALOGUE).filter(([id]) => !NOT_CHOSEN.has(id))) as typeof SUBJECT_CATALOGUE
+
+/** The subject that the title names clearly, also when nothing says which act it is. */
+export function subjectFor(title: string): SubjectId | undefined {
+  const best = scoreCatalogue(fold(title), "", CHOSEN_FROM)[0]
+  return best && best.score >= 3 ? best.id : undefined
+}
 
 /**
  * Fallback chooser when a Leader did not name a sigil.

@@ -104,8 +104,9 @@ export function angelWords(text: string): string {
     .replace(/\bJudge,\s*round\s+(\d+)/g, "With the Angel, round $1")
     .replace(/\bJudged\b/g, "Checked by the Angel")
     .replace(/\bjudged\b/g, "checked by the Angel")
-    .replace(/\bJudge\b/g, "Angel")
-    .replace(/\bjudge\b/g, "Angel")
+    .replace(/\bA [Jj]udge\b/g, "An Angel")
+    .replace(/\ba [Jj]udge\b/g, "an Angel")
+    .replace(/\b[Jj]udge\b/g, "Angel")
 }
 
 function angelQuestGlance(q: QuestGlance): QuestGlance {

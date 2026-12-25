@@ -134,11 +134,13 @@ src/web/game/sigil/
 
 ---
 
-### Active Artist Assignments (Next 96 Beings → 168 Total)
+### Joined Pantheon Status (146 Approved Across `p1`–`p14`, Ready for `p15`–`p40`)
 
-- **Artist B (`origin/art/leaders-b`) — Packs `p7`–`p10` (48 beings)**: `knights-wardens`, `theatre-carnival`, `hunters-wood`, `birds-storm`, `kings-queens`, `fire-forge`, `dead-spirits`. Export `PACK_P7`..`PACK_P10` from `src/web/game/sigil/packs/p7.ts`..`p10.ts`.
-- **Artist C (`origin/art/leaders-c`) — Packs `p11`–`p14` (48 beings)**: `monks-prophets`, `plague-surgery`, `sea-depth`, `insects-swarm`, `stone-ruin`, `machines-bone`, `childrens-fears`. Export `PACK_P11`..`PACK_P14` from `src/web/game/sigil/packs/p11.ts`..`p14.ts`.
-- **Never reuse** any of the 72 taken names above, never draw an object with eyes, and always supply bespoke `grow: [lv5, lv10, lv20]` + `wonEye` per being.
+- **Core (`p1`–`p6`)**: **72 beings** (36 Human, 36 Monster; 16 earlier object-like pieces redrawn as living beings on [17-somebody-home.png](/home/mariogk/ichor/design/art/leaders/17-somebody-home.png)).
+- **Artist B (`origin/art/leaders-b` → `p7`–`p10`)**: **38 approved / 10 culled** (`wisp`, `shroud`, `shade`, `fletch`, `domino`, `regent`, `sibyl`, `toreo`, `taurus`, `ibis`).
+- **Artist C (`origin/art/leaders-c` → `p11`–`p14`)**: **36 approved / 12 culled** (`tallow`, `chime`, `scribe`, `piet`, `hinge`, `tatter`, `caut`, `quack`, `gnomon`, `myrm`, `splint`, `corbel`).
+- **Total live in `art/leaders`**: **146 unique beings** across 14 lazy-loaded packs (`p1`–`p14`). Proof sheets: [18-jury-approved-146.png](/home/mariogk/ichor/design/art/leaders/18-jury-approved-146.png) and [19-jury-rejected-22.png](/home/mariogk/ichor/design/art/leaders/19-jury-rejected-22.png).
+- **Next artists toward 480**: claim packs `p15`–`p40` (334 more beings), never reuse any of the 146 IDs/names in `being.ts`, and pass every piece through the **"is there somebody at home?"** + `< 75%` 24 px IoU gate.
 
 ## 5. Checklist for Contributing Artists (Every Batch of 12)
 

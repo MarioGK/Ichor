@@ -93,7 +93,7 @@ export function resolveView({
     atlas,
     view,
     showAtlas: view === "atlas",
-    showBoard: page === "chat" && !!(project || room) && !atlas,
+    showBoard: page === "chat" && !!(project || room) && !atlas && !questOpen,
     backTo,
     backLabel,
     backShort,

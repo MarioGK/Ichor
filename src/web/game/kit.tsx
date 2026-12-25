@@ -25,7 +25,7 @@ import { frames, type FrameKind } from "../frames.ts"
 import { sigil as sigilByNumber, vacant as vacantSigil } from "../sigils.ts"
 import { svgUrl, useBeing, useSubject } from "./art.tsx"
 import { beingSvg, loadBeings, registerBeingPack, resolveBeingId, type BeingState } from "./sigil/being.ts"
-import { ACT_CATALOGUE, chooseFor, SUBJECT_CATALOGUE } from "./sigil/catalogue.ts"
+import { ACT_CATALOGUE, chooseFor, subjectFor, SUBJECT_CATALOGUE } from "./sigil/catalogue.ts"
 import {
   classCrest,
   questState,
@@ -246,10 +246,11 @@ export function pickQuestSigil(q: {
   // Only the title counts: every page knows it, so a quest has the same picture everywhere.
   const auto = q.subject && q.act && q.ground ? "none" : chooseFor(q.title ?? "")
   const picked = auto !== "none" ? auto : undefined
-  const hay = (q.title ?? "").toLowerCase()
+  // Nearly every wish names the God, so that word says nothing about it.
+  const hay = (q.title ?? "").toLowerCase().replace(/\bgod\b/g, "")
   const seed = hashStr(q.title || q.id || String(q.n ?? 0))
 
-  let subject: SubjectId | undefined = q.subject ?? picked?.subject
+  let subject: SubjectId | undefined = q.subject ?? picked?.subject ?? subjectFor((q.title ?? "").replace(/\bgod\b/gi, ""))
   if (!subject) {
     let bestScore = 0
     for (const id of SUBJECT_IDS) {
@@ -343,6 +344,16 @@ export function useClock(overrideNow?: number): number {
   return overrideNow ?? live
 }
 
+/** The time in steps of 30 seconds, for estimates: they must move, but not every second. */
+export function useSlowClock(overrideNow?: number): number {
+  const live = useSyncExternalStore(
+    overrideNow === undefined ? subscribeClock : noopSubscribe,
+    () => Math.floor(clockNow / 30_000) * 30_000,
+    () => Math.floor(clockNow / 30_000) * 30_000,
+  )
+  return overrideNow ?? live
+}
+
 export function formatMs(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000))
   if (s < 60) return `${s}s`
@@ -373,13 +384,10 @@ export type EtaWithMid = Eta & { mid?: number }
 export function formatEtaParts(eta: EtaWithMid): { main: string; max?: string } {
   const lo = Math.max(0, Math.round(eta.low))
   const hi = Math.max(lo, Math.round(eta.high))
-  const rawMid =
-    typeof eta.mid === "number" && Number.isFinite(eta.mid)
-      ? Math.max(lo, Math.min(hi, Math.round(eta.mid)))
-      : hi <= lo
-        ? lo
-        : Math.max(lo, Math.round(Math.sqrt(Math.max(1, lo) * Math.max(1, hi))))
   if (hi <= 1) return { main: "under 1 min" }
+  // Without a middle nobody knows more than the end: say only that.
+  if (typeof eta.mid !== "number" || !Number.isFinite(eta.mid)) return { main: `at most ${humanMins(hi)}` }
+  const rawMid = Math.max(lo, Math.min(hi, Math.round(eta.mid)))
   const main = `about ${humanMins(rawMid)}`
   if (hi >= rawMid + 3 && hi > rawMid * 1.15) {
     const cap = hi < 60 && rawMid < 60 ? `at most ${hi}` : `at most ${humanMins(hi)}`
