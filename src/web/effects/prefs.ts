@@ -87,11 +87,3 @@ export function reducedMotion(): boolean {
     return false
   }
 }
-
-export function isLightTheme(): boolean {
-  try {
-    return matchMedia("(prefers-color-scheme: light)").matches
-  } catch {
-    return false
-  }
-}

@@ -150,55 +150,8 @@ export {
 
 const svgToDataUrl = svgUrl
 
-function readThemeMode(): "dark" | "light" {
-  if (typeof document !== "undefined") {
-    const attr = document.documentElement.dataset.theme
-    if (attr === "light" || attr === "dark") return attr
-  }
-  if (typeof matchMedia === "function") {
-    try {
-      if (matchMedia("(prefers-color-scheme: light)").matches) return "light"
-    } catch {}
-  }
-  return "dark"
-}
-
-const themeListeners = new Set<() => void>()
-let themeCurrent: "dark" | "light" = readThemeMode()
-let themeWatched = false
-
-function ensureThemeWatcher() {
-  if (themeWatched || typeof window === "undefined") return
-  themeWatched = true
-  const sync = () => {
-    const next = readThemeMode()
-    if (next !== themeCurrent) {
-      themeCurrent = next
-      for (const f of themeListeners) f()
-    }
-  }
-  try {
-    matchMedia("(prefers-color-scheme: light)").addEventListener("change", sync)
-  } catch {}
-  if (typeof MutationObserver === "function" && typeof document !== "undefined") {
-    new MutationObserver(sync).observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-theme"],
-    })
-  }
-}
-
-export function useThemeMode(): "dark" | "light" {
-  ensureThemeWatcher()
-  return useSyncExternalStore(
-    fn => {
-      themeListeners.add(fn)
-      return () => { themeListeners.delete(fn) }
-    },
-    () => readThemeMode(),
-    () => "dark",
-  )
-}
+/** Ichor is always dark. */
+export const useThemeMode = (): "dark" | "light" => "dark"
 
 // ==========================================================================
 // 2. QUEST SIGIL RESOLVER (maps any QuestGlance to a fitting forged questSigil)
