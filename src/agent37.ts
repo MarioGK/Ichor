@@ -9,8 +9,8 @@ import { all, secret } from "./store.ts"
 const API = process.env.AGENT37_URL ?? "https://api.agent37.com/v1"
 const SANDBOX = process.env.AGENT37_EXEC_URL ?? "https://sandbox.agent37.app/v1"
 
-export type Instance = { id: string; status: string; name?: string | null; metadata?: Record<string, string> | null; resources?: { cpu: number; memory: number; disk: number }; past_due?: boolean }
-export type Billing = { balance_usd: number; past_due: boolean }
+export type Instance = { id: string; status: string; name?: string | null; metadata?: Record<string, string> | null; type?: string; resources?: { cpu: number; memory: number; disk: number }; past_due?: boolean }
+export type Billing = { balance_usd: number; past_due: boolean; /** GB of all machines that may be awake at once. */ memory_limit_gb?: number }
 export type Usage = { instances: { id: string; total_micros: number }[] | null }
 
 export const key = () => secret("AGENT37_KEY")
@@ -23,7 +23,8 @@ export class Refused extends Error {
 const later = (e: unknown) => !(e instanceof Refused) || e.status === 502 || e.status === 503 || e.status === 429 || e.code === "try_again"
 
 async function once<T>(url: string, init: RequestInit, ms: number): Promise<T> {
-  const r = await fetch(url, { ...init, signal: AbortSignal.timeout(ms) })
+  // Without `timeout: false` Bun ends a connection on which nothing came for five minutes, such as a long command.
+  const r = await fetch(url, { ...init, signal: AbortSignal.timeout(ms), timeout: false } as RequestInit)
   const body = await r.json().catch(() => ({})) as any
   if (r.ok) return body as T
   // Errors before the machine is reached are flat, `{ "error": "not_found" }`.
@@ -51,7 +52,9 @@ export const billing = () => call<Billing>("GET", "/billing")
 export const usage = (from: string, to = from) => call<Usage>("GET", `/usage?from=${from}&to=${to}`)
 /** The same `once` within a day makes the same machine, so a lost answer never makes a second one. */
 export const create = (body: object, once: string) => call<Instance>("POST", "/instances", body, { "idempotency-key": once }, 4, 180_000)
-export const start = (id: string) => call<Instance>("POST", `/instances/${encodeURIComponent(id)}/start`)
+/** Right after it fell asleep a machine still writes down its memory, for tens of seconds when it is large. */
+const PATIENT = 7
+export const start = (id: string) => call<Instance>("POST", `/instances/${encodeURIComponent(id)}/start`, undefined, {}, PATIENT, 180_000)
 export async function sleep(id: string) {
   try { await call("POST", `/instances/${encodeURIComponent(id)}/sleep`) } catch (e) {
     // It sleeps, only without its memory.
@@ -59,7 +62,7 @@ export async function sleep(id: string) {
   }
 }
 export async function remove(id: string) {
-  try { await call("DELETE", `/instances/${encodeURIComponent(id)}`) } catch (e) {
+  try { await call("DELETE", `/instances/${encodeURIComponent(id)}`, undefined, {}, PATIENT) } catch (e) {
     if (!(e instanceof Refused && e.status === 404)) throw e
   }
 }
