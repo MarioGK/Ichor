@@ -139,7 +139,8 @@ need(allPrompts.judge.includes('"proof":["P1"]') && /try the real thing/i.test(a
 // 6. Plan proof validation + readProve clamping.
 need(planProofProblems([{ n: 1, title: "S", brief: "Read files", role: "scout" }]).length === 0, "scout needs no proof")
 need(planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder" }]).some(l => l.includes("task 1") && l.includes("no proof")), "builder without proof must fail")
-need(planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "bun test" }] }]).some(l => l.includes("before: true")), "builder without before:true or why must fail")
+need(planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "bun test" }] }]).length === 0, "a command alone is enough")
+need(planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ page: "/" }] }]).some(l => l.includes("needs a command")), "a page without a word about it must fail")
 need(planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "bun test", before: true }] }]).length === 0, "builder with before:true passes")
 need(planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ picture: "page", why: "copy only" }] }]).length === 0, "builder with picture + why passes")
 need(planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "bun test", picture: "page", why: "both" }] }]).some(l => l.includes("exactly one")), "entry with both run and picture must fail")
@@ -176,8 +177,6 @@ need(linesOwner[1]!.includes("bun test auth.test.ts") && linesOwner[1]!.includes
 need(linesOwner[2] === "https://beta.ichor.example/quests/32", `Path look must become live https link: ${linesOwner[2]}`)
 const msgNoLook = deliveryMessage({ ...qDone, look: undefined }, [builder], { live: project.live })
 need(msgNoLook.split("\n").length === 2, `Missing look must omit line 3: ${JSON.stringify(msgNoLook)}`)
-const msgGuest = deliveryMessage({ ...qDone, room: "r1" }, [builder], { live: project.live, guest: true })
-need(!msgGuest.includes("bun test") && msgGuest.includes("1 of 1 proven"), `Room delivery must hide commands: ${msgGuest}`)
 
 // 10. Plans must not name commands that change HOME (then mise does not find bun).
 need(/HOME/.test(allPrompts.leader) && /mise/i.test(allPrompts.leader) && /bun/i.test(allPrompts.leader),

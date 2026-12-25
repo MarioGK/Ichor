@@ -16,7 +16,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import type { Message, Project, Quest, Room, User } from "../../src/types.ts"
+import type { Message, Project, Quest, User } from "../../src/types.ts"
 import {
   defaultPushPrefs,
   getPushState,
@@ -506,11 +506,11 @@ function renderSettings(owner: boolean, over?: Partial<PushState>, iosNeedsInsta
 }
 
 {
-  // Defaults match contract: owner needs on, live off, quiet on 22:00-07:00; guest called on, quiet on.
+  // Defaults match contract: owner needs on, live off, quiet on 22:00-07:00; a member the same, and live on, because it is only of their own wishes.
   const ownerDef = defaultPushPrefs(true)
   need(ownerDef.needs && !ownerDef.live && ownerDef.quiet && ownerDef.from === "22:00" && ownerDef.to === "07:00", `Owner defaults wrong: ${JSON.stringify(ownerDef)}`)
   const guestDef = defaultPushPrefs(false)
-  need(!guestDef.needs && !guestDef.live && guestDef.called && guestDef.quiet && guestDef.from === "22:00" && guestDef.to === "07:00", `Guest defaults wrong: ${JSON.stringify(guestDef)}`)
+  need(guestDef.needs && guestDef.live && guestDef.called && guestDef.quiet && guestDef.from === "22:00" && guestDef.to === "07:00", `Guest defaults wrong: ${JSON.stringify(guestDef)}`)
 
   // Owner settings: exact labels in exact order, no extra choices.
   const ownerHtml = renderSettings(true)
@@ -542,7 +542,9 @@ function renderSettings(owner: boolean, over?: Partial<PushState>, iosNeedsInsta
   const guestHtml = renderSettings(false)
   const guestExpected = [
     "Notify this device when Ichor is closed",
-    "When somebody calls me by name",
+    "When something needs me",
+    "When what I wished for is live",
+    "When somebody answers me or calls me by name",
     "Quiet hours",
     "From",
     "To",
@@ -556,8 +558,8 @@ function renderSettings(owner: boolean, over?: Partial<PushState>, iosNeedsInsta
     pos = idx
   }
   const guestSwitches = guestHtml.match(/role="switch"/g) ?? []
-  eq(guestSwitches.length, 3, "Guest settings must have exactly 3 switches (device, called, quiet)")
-  for (const forbidden of ["When something needs me", "When something is live", "A quest waits", "A quest is stuck", "A quest is delivered", "The God asks"]) {
+  eq(guestSwitches.length, 5, "A member has exactly 5 switches (device, needs, live, called, quiet)")
+  for (const forbidden of ["When something is live", "A quest waits", "A quest is stuck", "A quest is delivered", "The God asks"]) {
     need(!guestHtml.includes(forbidden), `Guest settings must not include "${forbidden}"`)
   }
 
@@ -598,7 +600,6 @@ const pArchived: Project = {
   name: "Old Repo",
   archived: T0 - 10_000,
 }
-const rActive: Room = { id: "r-1", name: "Hall", owner: "u-owner", members: ["u-owner", "u-guest"], gods: ["p-active"], at: T0 - 5000 }
 const ownerUser: User = { id: "u-owner", name: "Owner", email: "owner@example.com", role: "owner", at: T0 - 9000 }
 const guestUser: User = { id: "u-guest", name: "Guest", email: "guest@example.com", role: "guest", at: T0 - 9000 }
 
@@ -634,17 +635,6 @@ const qArchivedStuck: Quest = {
   round: 1,
   at: T0,
 }
-const qRoomPlan: Quest = {
-  id: "q-room",
-  n: 17,
-  project: pActive.id,
-  room: rActive.id,
-  title: "Room plan",
-  goal: "Plan in room",
-  state: "asking",
-  round: 1,
-  at: T0 + 2000,
-}
 
 const messages: Message[] = [
   { id: "m-ask", project: pActive.id, from: "god", text: "Which picture should be the logo?", asks: true, at: T0 + 500 },
@@ -658,7 +648,6 @@ const messages: Message[] = [
     task: [],
     message: messages,
     project: [pActive, pArchived],
-    room: [rActive],
     user: [ownerUser, guestUser],
     settings: [],
   }
@@ -673,12 +662,14 @@ const messages: Message[] = [
   const guestList = liveNeeds({ ...baseLive, me: guestUser })
   eq(guestList.length, 0, "Guest openNeeds count must be 0")
 
-  // Rail grouping: 2 things in p-active -> "2 things need you"; plus 1 in room -> "Needs you".
-  const withRoom = liveNeeds({ ...baseLive, quest: [...baseLive.quest, qRoomPlan], me: ownerUser })
-  eq(withRoom.length, 3, "Expected 3 total needs with room plan")
-  const grouped = groupNeeds(withRoom)
-  eq(grouped.byProject.get(pActive.id), 3, "Workspace row counts its room quest too")
-  eq(grouped.byRoom.get(rActive.id), 1, "Room row count should be 1")
+  // A member has what waits for them: a question by the God to them, and their own wishes; never what waits for the owner.
+  const theirs = liveNeeds({ ...baseLive, me: { ...guestUser, role: "member" }, message: [...messages, { id: "m-to", project: pActive.id, from: "god", text: "Which size?", asks: true, to: guestUser.id, at: T0 + 800 }], quest: [{ ...qModel, id: "q-own", by: guestUser.id, may: ["model"] }, { ...qModel, may: [] }] })
+  eq(theirs.map(n => n.key.split(":").slice(0, 2).join(":")).sort().join(), "ask:m-to,q-own:model", "What waits for a member")
+  eq(liveNeeds({ ...baseLive, me: ownerUser, message: [...messages, { id: "m-to", project: pActive.id, from: "god", text: "Which size?", asks: true, to: guestUser.id, at: T0 + 800 }] }).length, 2, "A question to a member must not wait for the owner")
+
+  // Rail grouping: 2 things in p-active -> "2 things need you".
+  const grouped = groupNeeds(ownerList)
+  eq(grouped.byProject.get(pActive.id), 2, "Workspace row counts what waits there")
   eq(grouped.byProject.get(pArchived.id), undefined, "Archived workspace must have no count")
   eq(needCountLabel(2), "2 things need you", "Plural rail label mismatch")
   eq(needCountLabel(1), "Needs you", "Singular rail label mismatch")
@@ -695,7 +686,6 @@ const messages: Message[] = [
     task: [],
     message: [messages[0]!],
     project: [pActive],
-    room: [rActive],
     user: [ownerUser],
     settings: [],
   })
@@ -760,14 +750,14 @@ const messages: Message[] = [
     "live-* must not close while hidden",
   )
 
-  // call-* closes when its room is opened and visible.
+  // call-* closes when its chat is opened and visible.
   eq(
     shouldCloseNotification(
-      { tag: `call-${rActive.id}`, data: { kind: "called", url: `/#r/${rActive.id}` } },
-      { needs: openList, quests: [qModel, qDelivered], open: { room: rActive.id, chat: rActive.id }, visible: true },
+      { tag: `call-${pActive.id}`, data: { kind: "called", url: `/#w/${pActive.id}/chat/m1` } },
+      { needs: openList, quests: [qModel, qDelivered], open: { project: pActive.id, chat: pActive.id }, visible: true },
     ),
     true,
-    "call-* must close when its room is open and visible",
+    "call-* must close when its chat is open and visible",
   )
 
   // Legacy quest-* and chat-* notifications close once Ichor is open.

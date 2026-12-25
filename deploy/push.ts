@@ -242,7 +242,7 @@ try {
   store.save("user", { id: "owner-ts", name: "Mario", email: "owner@example.com", role: "owner", at: clock })
   store.save("user", { id: "u-ann", name: "Ann", email: "ann@example.com", role: "guest", at: clock })
   store.save("user", { id: "u-annlee", name: "Ann Lee", email: "annlee@example.com", role: "guest", at: clock })
-  const room = store.save("room", { id: "r1", name: "Hall", owner: "owner-ts", members: ["owner-ts", "u-ann", "u-annlee"], gods: [oldProject.id], at: clock })
+  store.savePeople(oldProject.id, ["u-ann", "u-annlee"], [])
   store.save("quest", { id: "q-old", n: 1, project: oldProject.id, title: "Old quest", goal: "old", state: "asking", round: 1, at: clock - 1_000 })
   store.save("message", { id: "m-old", project: oldProject.id, from: "god", text: "Old question?", asks: true, at: clock - 1_000 })
 
@@ -277,12 +277,13 @@ try {
   need(ownerPrefs.needs && !ownerPrefs.live && !ownerPrefs.called && ownerPrefs.quiet && ownerPrefs.from === "22:00" && ownerPrefs.to === "07:00", `Owner v2 defaults wrong: ${JSON.stringify(ownerPrefs)}`)
   await push.subscribe(meOwnerTs, { endpoint: epOwner2, p256dh: browser.p256dh, auth: browser.authB64, tz: "UTC", v: 2 }, clock)
   const annPrefs = await push.subscribe(meAnn, { endpoint: epAnn, p256dh: browser.p256dh, auth: browser.authB64, tz: "UTC", v: 2 }, clock)
-  need(!annPrefs.needs && !annPrefs.live && annPrefs.called && annPrefs.quiet, `Guest v2 defaults wrong: ${JSON.stringify(annPrefs)}`)
+  need(annPrefs.needs && annPrefs.live && annPrefs.called && annPrefs.quiet, `Member defaults wrong: ${JSON.stringify(annPrefs)}`)
   await push.subscribe(meAnnLee, { endpoint: epAnnLee, p256dh: browser.p256dh, auth: browser.authB64, tz: "UTC", v: 2 }, clock)
 
-  // Guest cannot turn on needs or live even by hand; unknown/old pref keys are refused.
-  const forcedGuest = push.setPrefs(meAnn, epAnn, { needs: true, live: true, called: true }, undefined, clock)
-  need(!forcedGuest.needs && !forcedGuest.live && forcedGuest.called, "Guest was able to enable needs or live.")
+  // A member chooses each one alone; unknown/old pref keys are refused.
+  const quietAnn = push.setPrefs(meAnn, epAnn, { needs: false, live: false }, undefined, clock)
+  need(!quietAnn.needs && !quietAnn.live && quietAnn.called, `Choices of a member: ${JSON.stringify(quietAnn)}`)
+  push.setPrefs(meAnn, epAnn, { needs: true, live: true }, undefined, clock)
   let badKeyThrew = false
   try { push.setPrefs(meOwnerKey, epOwner1, { delivered: true }, undefined, clock) } catch { badKeyThrew = true }
   need(badKeyThrew, "Old pref key 'delivered' was not rejected.")
@@ -322,14 +323,14 @@ try {
   await push.flushOnce(clock + push.WAIT_MS, mockSend)
   need(sent.length === 0, "Quest that settled before 2 minutes should send nothing.")
 
-  // 5c. Delivered quest: OFF by default for owner and ALWAYS off for guests; ON sends "Alpha: 'Room widget' is live".
-  const q3 = store.save("quest", { id: "q3", n: 3, project: oldProject.id, room: room.id, title: "Room widget", goal: "g", state: "working", round: 1, at: clock })
-  store.save("quest", { ...q3, state: "delivered", built: "Built the room widget." })
+  // 5c. Delivered quest: OFF by default for the owner, and never told to a member who did not wish for it; ON sends "Alpha: 'Shared widget' is live".
+  const q3 = store.save("quest", { id: "q3", n: 3, project: oldProject.id, title: "Shared widget", goal: "g", state: "working", round: 1, at: clock })
+  store.save("quest", { ...q3, state: "delivered", built: "Built the shared widget." })
   await push.flushOnce(clock + 5_000, mockSend)
   need(sent.length === 0, `Delivered must not notify when live is off: ${JSON.stringify(sent)}`)
 
   push.setPrefs(meOwnerKey, epOwner1, { live: true }, undefined, clock)
-  const q3b = store.save("quest", { id: "q3b", n: 31, project: oldProject.id, room: room.id, title: "Dark mode", goal: "g", state: "working", round: 1, at: clock })
+  const q3b = store.save("quest", { id: "q3b", n: 31, project: oldProject.id, title: "Dark mode", goal: "g", state: "working", round: 1, at: clock })
   store.save("quest", { ...q3b, state: "delivered", built: "Added dark theme." })
   await push.flushOnce(clock + 5_000, mockSend)
   need(
@@ -349,17 +350,17 @@ try {
   clock += 300_000
   const run = { server: "s1", thread: "t1", link: "", model: "a/b", started: clock }
   const noteNoAsk = god.wish(oldProject, { text: "Status?", by: "owner-ts" })
-  god.apply(oldProject, undefined, [noteNoAsk], { reply: "Did you know? All done?", asks: false, notes: [{ id: noteNoAsk.id.slice(-6), became: "answer" }] }, run)
+  god.apply(oldProject, [noteNoAsk], { reply: "Did you know? All done?", asks: false, notes: [{ id: noteNoAsk.id.slice(-6), became: "answer" }] }, run)
   const noteOmitted = god.wish(oldProject, { text: "Old thread", by: "owner-ts" })
-  god.apply(oldProject, undefined, [noteOmitted], { reply: "Line 1.\nShall I also tidy tests?", notes: [{ id: noteOmitted.id.slice(-6), became: "answer" }] }, { ...run, started: run.started + 1 })
+  god.apply(oldProject, [noteOmitted], { reply: "Line 1.\nShall I also tidy tests?", notes: [{ id: noteOmitted.id.slice(-6), became: "answer" }] }, { ...run, started: run.started + 1 })
   const noteFromGod = god.wish(oldProject, { text: "Ping from Beta", by: otherProject.id })
-  god.apply(oldProject, undefined, [noteFromGod], { reply: "Are you sure?", asks: true, notes: [{ id: noteFromGod.id.slice(-6), became: "answer" }] }, { ...run, started: run.started + 2 })
+  god.apply(oldProject, [noteFromGod], { reply: "Are you sure?", asks: true, notes: [{ id: noteFromGod.id.slice(-6), became: "answer" }] }, { ...run, started: run.started + 2 })
   await push.flushOnce(clock, mockSend)
   await push.flushOnce(clock + push.WAIT_MS, mockSend)
   need(sent.length === 0, `Non-asks / omitted-asks / god-to-god should never notify: ${JSON.stringify(sent)}`)
 
   const noteAsk = god.wish(oldProject, { text: "Do something", by: "owner-ts" })
-  god.apply(oldProject, undefined, [noteAsk], { reply: "Which branch should I use?", asks: true, answers: ["main", "dev"], notes: [{ id: noteAsk.id.slice(-6), became: "answer" }] }, { ...run, started: run.started + 3 })
+  god.apply(oldProject, [noteAsk], { reply: "Which branch should I use?", asks: true, answers: ["main", "dev"], notes: [{ id: noteAsk.id.slice(-6), became: "answer" }] }, { ...run, started: run.started + 3 })
   clock += 10_000
   await push.flushOnce(clock, mockSend)
   await push.flushOnce(clock + push.WAIT_MS, mockSend)
@@ -374,13 +375,13 @@ try {
 
   // 5e. Guest @name calls: longest match (Ann Lee vs Ann), own message excluded, owners NEVER get called pushes.
   clock += 300_000
-  store.save("message", { id: "m-call-1", project: oldProject.id, room: room.id, from: "you", by: "u-ann", text: "Hey @Ann Lee and @Mario check this", at: clock })
+  store.save("message", { id: "m-call-1", project: oldProject.id, from: "you", by: "u-ann", text: "Hey @Ann Lee and @Mario check this", at: clock })
   await push.flushOnce(clock + 1_000, mockSend)
   need(
     sent.length === 1
     && sent[0]!.endpoint === epAnnLee
     && sent[0]!.payload.kind === "called"
-    && sent[0]!.payload.tag === `call-${room.id}`
+    && sent[0]!.payload.tag === `call-${oldProject.id}`
     && sent[0]!.payload.badge === 0,
     `Guest @name longest match / owner exclusion failed: ${JSON.stringify(sent)}`,
   )
@@ -444,8 +445,8 @@ try {
 
   // 8. Kicked guest receives nothing even if already queued
   clock += 300_000
-  store.save("message", { id: "m-kick", project: oldProject.id, room: room.id, from: "you", by: "owner-ts", text: "Hey @Ann", at: clock })
-  store.save("room", { ...room, members: room.members.filter(m => m !== "u-ann") })
+  store.save("message", { id: "m-kick", project: oldProject.id, from: "you", by: "owner-ts", text: "Hey @Ann", at: clock })
+  store.savePeople(oldProject.id, ["u-annlee"], [])
   await push.flushOnce(clock + 1_000, mockSend)
   need(!sent.some(s => s.endpoint === epAnn), "Kicked guest still received queued push.")
   sent.length = 0

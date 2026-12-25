@@ -837,7 +837,7 @@ const FRAME_STROKES: Record<Tone, string> = {
  * - kind="judge-emblem": pure judge() from src/web/game/sigil/world.ts
  * - kind="relic": pure relic()/relicPreset() from src/web/game/sigil/world.ts
  * - kind="empty": pure emptyScene() from src/web/game/sigil/world.ts
- * - custom `src` or `vacant` or `room`/`person`/`ichor`: framed sigil SVG
+ * - custom `src` or `vacant` or `person`/`ichor`: framed sigil SVG
  */
 export function SigilFrame({
   sigil,
@@ -948,7 +948,7 @@ export function SigilFrame({
     )
   }
 
-  const fk: FrameKind = kind === "room" ? "room" : kind === "person" ? "person" : kind === "ichor" ? "workspace" : "leader"
+  const fk: FrameKind = kind === "person" ? "person" : kind === "ichor" ? "workspace" : "leader"
   const f = frames[fk]
   const imgSrc = vacant ? vacantSigil : (src ?? sigilByNumber(sigil ?? 1))
   return (

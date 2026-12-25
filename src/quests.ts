@@ -96,6 +96,10 @@ export type Kept = Quest & {
   provedCommit?: string
   /** The exact version that was compiled and tested, and the quests that were in it. */
   tested?: { commit: string; tree: string; ref?: string; with: number[] }
+  /** What a test that runs now is made of. After a restart of Ichor the same version is tested on, and what was finished counts. */
+  trying?: { join: string; commits: string }
+  /** The version that the Angel passed. When only a join with main came after it, the Angel looks at that join alone. */
+  passed?: string
   /** It failed together with others, so it is tried by itself before it goes live. */
   alone?: boolean
   /** True once the current Leader was told once that files from another open quest cannot be waited for. */
@@ -282,7 +286,6 @@ function cutWord(text: string, max: number): string {
 
 function statusOpts(q: Quest, p = get("project", q.project)): SayOpts {
   return {
-    guest: !!q.room,
     ask: p?.push === "ask",
     live: !!p?.live,
     archived: !!p?.archived,
@@ -344,32 +347,31 @@ function reportOf(tasks: Task[]): Quest["report"] {
 
 /** Delivery message: line 1 is what is new, line 2 is proofLine(), line 3 is where to try it (omitted if none). Each <= 200 chars. */
 export function deliveryMessage(
-  q: Pick<Quest, "n" | "title" | "built" | "look" | "room" | "proofs" | "asked" | "report">,
+  q: Pick<Quest, "n" | "title" | "built" | "look" | "proofs" | "asked" | "report">,
   tasks: Task[] = [],
-  opts?: string | { from?: string; live?: string; guest?: boolean },
+  opts?: string | { from?: string; live?: string },
 ): string {
   const from = typeof opts === "string" ? opts : opts?.from
   const live = typeof opts === "string" ? undefined : opts?.live
-  const guest = typeof opts === "string" ? !!q.room : (opts?.guest ?? !!q.room)
   const ws = from ? oneLine(from) : ""
   const head = `${ws ? `${ws}: ` : ""}Quest ${q.n} is delivered: `
   const built = oneLine(q.built ?? "") || oneLine(builtFrom(tasks) ?? "") || oneLine(q.title)
   const room = LINE_MAX - head.length
   const line1 = room > 1 ? `${head}${fitSentences(built, room)}` : cutWord(`${head}${built}`, LINE_MAX)
-  const line2 = q.report ? "The full report is in the quest." : cutWord(proofLine(q as Quest, tasks, guest), LINE_MAX)
+  const line2 = q.report ? "The full report is in the quest." : cutWord(proofLine(q as Quest, tasks), LINE_MAX)
   const look = lookLink(q.look ?? "", live)
   const line3 = look ? cutWord(look, LINE_MAX) : ""
   return line3 ? `${line1}\n${line2}\n${line3}` : `${line1}\n${line2}`
 }
 
 /** A message of Ichor in the God's chat, once for each `id`. No model is needed for it. */
-export function tellChat(id: string, project: string, text: string, x: { room?: string; quest?: string; asks?: boolean; about?: string; media?: string[] } = {}) {
+export function tellChat(id: string, project: string, text: string, x: { quest?: string; asks?: boolean; about?: string; media?: string[]; other?: string } = {}) {
   if (get("message", id)) return
-  const lineAt = x.room ? (get("room", x.room)?.fresh?.at(-1)?.at ?? 0) : (get("project", project)?.fresh?.at(-1)?.at ?? 0)
+  const lineAt = get("project", project)?.fresh?.at(-1)?.at ?? 0
   save("message", { id, project, from: "god", text, at: Math.max(Date.now(), lineAt), ...x })
 }
 const about = (q: Quest, key: string, text: string, detail = "", n = 0, media?: string[]) =>
-  tellChat(`${key}-${q.id}-${(q as Kept).starts ?? 0}-${n}-${hash(detail || text)}`, q.project, text, { room: q.room, quest: q.id, ...(media?.length && !q.room && { media }) })
+  tellChat(`${key}-${q.id}-${(q as Kept).starts ?? 0}-${n}-${hash(detail || text)}`, q.project, text, { quest: q.id, ...(media?.length && { media }) })
 
 function stuck(q: Quest, why: string, cause: StuckCause, change: Partial<Kept> = {}, ...before: Event[]) {
   if (q.state === "stuck") return
@@ -448,12 +450,12 @@ export async function bring(s: Server | undefined, ids: string[] | undefined): P
 const pickFor = (p: Project, tier: Tier, q?: Quest, wanted?: string, instead?: Partial<Record<Tier, string>>) =>
   pick(p, tier, { wanted, own: q?.own, instead: instead ?? q?.instead })
 
-/** Puts the history of this workspace's quests (of a room: only the room's) on a scout's server, and says where. */
+/** Puts the history of this workspace's quests on a scout's server, and says where. */
 async function bringHistory(s: Server, q: Quest): Promise<string> {
-  const quests = all("quest").filter(o => o.project === q.project && (!q.room || o.room === q.room))
+  const quests = all("quest").filter(o => o.project === q.project)
   const paths: string[] = []
   for (const [name, text] of Object.entries(scoutFiles(quests, all("task")))) {
-    const r = await run(s, `set -e; umask 077; d="$HOME/ichor/history/$ID"; mkdir -p "$d"; cat > "$d/.part$$"; mv "$d/.part$$" "$d/$NAME"; echo "$d/$NAME"`, { ID: q.room ?? q.project, NAME: name }, text, 60_000).catch((e): Ran => ({ ok: false, out: "", err: message(e) }))
+    const r = await run(s, `set -e; umask 077; d="$HOME/ichor/history/$ID"; mkdir -p "$d"; cat > "$d/.part$$"; mv "$d/.part$$" "$d/$NAME"; echo "$d/$NAME"`, { ID: q.project, NAME: name }, text, 60_000).catch((e): Ran => ({ ok: false, out: "", err: message(e) }))
     if (!r.ok) return "\nThe history of the earlier quests could not be copied to you; go on without it."
     paths.push(`- ${r.out.trim().split("\n").at(-1)}`)
   }
@@ -549,9 +551,9 @@ export function gitWait(err: string): Wait {
 
 // --- Posting and steering ---
 
-export function post(p: Project, x: { title: string; goal: string; words?: string[]; media?: string[]; room?: string; by?: string; hero?: string; notes?: string[]; fault?: string }): Quest {
+export function post(p: Project, x: { title: string; goal: string; words?: string[]; media?: string[]; by?: string; hero?: string; notes?: string[]; fault?: string }): Quest {
   const n = 1 + Math.max(0, ...all("quest").map(q => q.n)), at = Date.now()
-  const q = save("quest", { id: newId(), n, project: p.id, title: x.title.trim().slice(0, 120) || "Quest", goal: x.goal.trim().slice(0, 8_000), words: x.words, media: x.media, room: x.room, by: x.by, hero: x.hero, notes: x.notes, ...(x.fault && { fault: x.fault }), state: "posted", round: 1, at, events: [{ at, what: "posted" }] } as Kept)
+  const q = save("quest", { id: newId(), n, project: p.id, title: x.title.trim().slice(0, 120) || "Quest", goal: x.goal.trim().slice(0, 8_000), words: x.words, media: x.media, by: x.by, hero: x.hero, notes: x.notes, ...(x.fault && { fault: x.fault }), state: "posted", round: 1, at, events: [{ at, what: "posted" }] } as Kept)
   // A Leader takes it at once. When that fails, the engine tries again.
   try { return claim(p, q) ?? q } catch (e) { console.error("No Leader took quest", n, message(e)); return q }
 }
@@ -646,16 +648,9 @@ export function archiveProject(project: Project) {
   const toStop: Run[] = []
   let god = p.god
   if (god && !god.ended) { toStop.push(god); god = over(god) }
-  let halls = p.halls
-  if (halls) {
-    let changed = false
-    const next: Record<string, Run> = { ...halls }
-    for (const [room, run] of Object.entries(next)) {
-      if (!run.ended) { toStop.push(run); next[room] = over(run); changed = true }
-    }
-    if (changed) halls = next
-  }
-  save("project", { ...p, archived: p.archived ?? now, god, halls, reading: undefined })
+  let memberGod = p.memberGod
+  if (memberGod && !memberGod.ended) { toStop.push(memberGod); memberGod = over(memberGod) }
+  save("project", { ...p, archived: p.archived ?? now, god, memberGod, reading: undefined })
   forgetWaiting(p.id)
 
   for (const q of all("quest") as Kept[]) {
@@ -712,14 +707,14 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
   text = hide(text).trim().slice(0, 20_000)
   if (!text) return q
   if (q.state === "delivered" || q.state === "stopped" || q.state === "pushing" || q.state === "going")
-    return post(p, { title: q.title, goal: `A follow-up to quest ${q.n} "${q.title}", which ${q.state === "pushing" ? "is on its way to the main branch" : q.state === "going" ? "is going live" : `is ${q.state}`}: ${text}`, words: [text], media, room: q.room, by: q.by })
+    return post(p, { title: q.title, goal: `A follow-up to quest ${q.n} "${q.title}", which ${q.state === "pushing" ? "is on its way to the main branch" : q.state === "going" ? "is going live" : `is ${q.state}`}: ${text}`, words: [text], media, by: q.by })
   if (q.help?.question) text = formatOwnerAnswer(q.help.question, text)
   clearQuestHelp(q.id)
   const words = q.words?.includes(text) ? q.words : [...(q.words ?? []), text].slice(-30)
   const allMedia = media?.length ? [...new Set([...(q.media ?? []), ...media])] : q.media
   const last = q.events?.at(-1)
   const events = last?.what === "added" && last.why === clean(text, 300) ? q.events : happened(q, { what: "added", why: text, ...(x.by && { who: x.by }) })
-  const base: Kept = { ...q, words, media: allMedia, events, help: undefined }
+  const base: Kept = { ...q, words, media: allMedia, events, help: undefined, passed: undefined }
   const at = q.state === "paused" ? q.before ?? "working" : q.state
   const to = (state: QuestState) => q.state === "paused" ? { before: state } : { state }
   if (at === "planning") {
@@ -987,7 +982,6 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
       title: `Small things left from quest ${q.n}`,
       goal,
       words: openLater.map(f => f.text),
-      room: q.room,
       by: q.by,
       hero: q.hero,
     })
@@ -997,9 +991,9 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     const s = q.report.suggests[i]
     if (!s || s.quest !== undefined) return
     // What an open quest surely wants already goes into it. Nobody is asked here, so a doubt makes a quest of its own.
-    const open = all("quest").filter(o => o.project === p.id && o.room === q.room && o.id !== q.id && ["posted", "planning", "asking", "working"].includes(o.state))
+    const open = all("quest").filter(o => o.project === p.id && o.id !== q.id && ["posted", "planning", "asking", "working"].includes(o.state))
     const near = doubleOf(s, open, SURE)?.q
-    const made = near ? add(near, `${s.title}: ${s.goal}`) : post(p, { title: s.title, goal: `${s.goal}\n\nSuggested by quest ${q.n} ("${q.title}").`, words: [s.goal], room: q.room, by: q.by, hero: q.hero })
+    const made = near ? add(near, `${s.title}: ${s.goal}`) : post(p, { title: s.title, goal: `${s.goal}\n\nSuggested by quest ${q.n} ("${q.title}").`, words: [s.goal], by: q.by, hero: q.hero })
     set({ report: { ...q.report, suggests: q.report.suggests.map((o, n) => n === i ? { ...o, quest: made.n } : o) } })
   } else if (what === "anyway" && !q.anyway && q.state !== "delivered" && q.state !== "stopped") {
     set({ anyway: true }, ...closeWait(q))
@@ -2208,6 +2202,8 @@ async function joinAll(p: Project, group: Kept[]): Promise<Joined | Wait> {
   const g = await git(p, JOIN_ALL, { LIST: group.map(q => `${q.n} ${q.commit}`).join("\n"), LEAD: String(group[0]!.n) })
   if (!g.ready) return gitWait(g.err)
   const j = g.ok ? readJoin(g.out) : undefined
+  // Kept with the quest while the test runs, so without the long lists of files.
+  if (j) j.said = g.out.split("\n").filter(l => /^@(?!file )/.test(l)).join("\n")
   if (!j) throw new Error(`The finished quests could not be put together: ${g.err}`)
   return j
 }
@@ -2277,7 +2273,7 @@ async function testFailed(p: Project, q: Kept, proofs: Proof[], landing: boolean
 /** Those of a group that seem to have broken the shared test: by their own proofs, and by the files that the output names. */
 async function suspectsOf(proofs: Map<string, Proof[]>, group: Kept[], files: Map<number, string[]>): Promise<Kept[]> {
   const guilty = new Set<number>()
-  const owners = group.map(q => ({ n: q.n, files: files.get(q.n) ?? [] }))
+  const owners = group.map(q => ({ n: q.n, files: files.get(q.n) ?? q.files ?? [] }))
   for (const q of group) for (const pr of proofs.get(q.id) ?? []) if (pr.state === "bad") {
     const alike_ = group.filter(o => proofs.get(o.id)?.some(x => proveKey(x.what) === proveKey(pr.what)))
     if (alike_.length === 1) guilty.add(q.n)
@@ -2299,8 +2295,11 @@ async function sift(p: Project, on: Server, group: Kept[]): Promise<void> {
   const same = (q: Kept) => { const now = fresh(q); return !get("project", p.id)?.archived && now?.state === "judging" && !now.judge && now.commit === q.commit }
   const ready = group.filter(same)
   if (!ready.length) return
-  const j = await joinAll(p, ready)
+  const commits = ready.map(q => `${q.n} ${q.commit}`).join("\n")
+  const was = ready.every(q => q.trying?.commits === commits && q.trying.join === ready[0]!.trying?.join) ? readJoin(ready[0]!.trying!.join) : undefined
+  const j = was ?? await joinAll(p, ready)
   if ("wait" in j) { for (const q of ready) if (same(q)) wait(q, j); return }
+  if (!was && j.said) for (const q of ready) if (same(q)) save("quest", { ...fresh(q)!, trying: { join: j.said, commits } } as Kept)
   // It clashes with the main branch: judging() joins it again and finds the same, so it is solved there.
   for (const q of ready) if (j.clash.has(q.n) && same(q)) clashed(p, q, j)
   const inside = ready.filter(q => (j.in.includes(q.n) || j.there.includes(q.n)) && same(q))
@@ -2317,14 +2316,14 @@ async function sift(p: Project, on: Server, group: Kept[]): Promise<void> {
     for (const q of inside) if (same(q)) {
       const got = proofs.get(q.id)!
       tellParts(q, got)
-      move(fresh(q)!, { proofs: got, provedCommit: q.commit, tested: { commit: j.head, tree: j.tree, ...(j.ref && { ref: j.ref }), with: nums }, why: undefined }, { what: "step", step: "start" })
+      move(fresh(q)!, { proofs: got, provedCommit: q.commit, trying: undefined, tested: { commit: j.head, tree: j.tree, ...(j.ref && { ref: j.ref }), with: nums }, why: undefined }, { what: "step", step: "start" })
     }
     return
   }
   if (inside.length === 1) { if (same(inside[0]!)) await testFailed(p, fresh(inside[0]!)!, proofs.get(inside[0]!.id)!, false); return }
   const [likely, others] = halves(inside, await suspectsOf(proofs, inside, j.files))
   // What they said together says nothing about each one yet.
-  for (const q of inside) if (same(q)) save("quest", { ...fresh(q)!, proofs: q.proofs } as Kept)
+  for (const q of inside) if (same(q)) save("quest", { ...fresh(q)!, proofs: q.proofs, trying: undefined } as Kept)
   await sift(p, on, others)
   await sift(p, on, likely)
 }
@@ -2333,11 +2332,14 @@ async function sift(p: Project, on: Server, group: Kept[]): Promise<void> {
 function testTick(p: Project) {
   const now = Date.now()
   const ready = (all("quest") as Kept[]).filter(q =>
-    q.project === p.id && q.state === "judging" && !q.judge && !q.short && !!q.commit && !q.moved && q.provedCommit !== q.commit
+    q.project === p.id && q.state === "judging" && !q.judge && !q.short && !!q.commit && (!q.moved || !!q.trying) && q.provedCommit !== q.commit
     && !testing.has(q.id) && (fails.get(`test ${q.id}`)?.until ?? 0) <= now && collectQuestProofs(tasksOf(q), q.proofs).runWants.length > 0)
     .sort((a, b) => b.round - a.round || a.at - b.at)
   if (!ready.length) return
-  const group = ready.slice(0, TOGETHER_MOST)
+  // Ichor was started again in the middle of a test: the same quests go on with the same version.
+  const going_ = ready.find(q => q.trying)?.trying?.commits
+  const same = going_ === undefined ? [] : ready.filter(q => q.trying?.commits === going_)
+  const group = same.length && same.length === going_!.split("\n").length ? same : ready.slice(0, TOGETHER_MOST)
   const shop = landWaits.size ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`)
   if (!shop) { for (const q of ready) wait(q, shopWait(p)); return }
   for (const q of group) testing.add(q.id)
@@ -2384,7 +2386,7 @@ async function judging(p: Project, q: Kept) {
   if (!q.judge) {
     let cur = q
     // What was tested goes to the Angel as it is. What reached the main branch since then is joined before going live.
-    if (!cur.commit || (cur.moved && cur.provedCommit !== cur.commit)) {
+    if (!cur.commit || (cur.moved && !cur.trying && cur.provedCommit !== cur.commit)) {
       const movedAt = cur.moved?.at
       // It is judged together with what came to the main branch meanwhile.
       stepEvent(cur, "join")
@@ -2428,7 +2430,7 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
     if (get("project", p.id)?.archived || !beforeJudge || beforeJudge.state !== "judging" || beforeJudge.judge) return
     const starts = (beforeJudge.starts ?? 0) + 1
     const r = await agent(p, "judge", q.id, { title: t3.titles.judge(beforeJudge), base: `origin/${beforeJudge.tested?.commit !== beforeJudge.commit && beforeJudge.tested?.ref ? beforeJudge.tested.ref : B}`, branch: `${B}-judge-${starts}`, media: beforeJudge.media, model: beforeJudge.plan?.judge, instead: beforeJudge.instead,
-      message: files => prompts.judge(p, beforeJudge, { tasks: tasksOf(beforeJudge), known: known(p, beforeJudge, { noLeaderNotes: true }), knows: knows(beforeJudge), files, proofs: proofsText || undefined, with: beforeJudge.tested?.ref ? beforeJudge.tested.with.filter(n => n !== beforeJudge.n) : undefined }) })
+      message: files => prompts.judge(p, beforeJudge, { tasks: tasksOf(beforeJudge), known: known(p, beforeJudge, { noLeaderNotes: true }), knows: knows(beforeJudge), files, proofs: proofsText || undefined, with: beforeJudge.tested?.ref ? beforeJudge.tested.with.filter(n => n !== beforeJudge.n) : undefined, passed: beforeJudge.passed }) })
     if ("wait" in r) return wait(beforeJudge, r)
     // Words that were added meanwhile made a new task, so this judge is one too early.
     const now = fresh(beforeJudge)
@@ -2500,7 +2502,7 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
   const look = oneLine(clean(a.look, 600)) || undefined
   const learned = { memory: texts(a.learned?.memory, 8, 300), skills: list(a.learned?.skills, 4).map(s => ({ name: clean(s?.name, 60), text: clean(s?.text, 1_500) })).filter(s => s.name && s.text) }
   const ev: Event[] = [{ what: "passed", n: after.round, server: judge.server, model: judge.model }, ...(p.push === "alone" ? [{ what: "pushing" as const }] : [])]
-  const next = move(after, { judge, built, look, evidence, ...(asked && { asked }), ...(shots && { shots }), ...(proofs && { proofs }), ...(applied.findings.length && { findings: applied.findings }), left: undefined, learned, tries: 0, state: p.push === "alone" ? "pushing" : "push?", why: undefined }, ...ev)
+  const next = move(after, { judge, built, look, evidence, ...(asked && { asked }), ...(shots && { shots }), ...(proofs && { proofs }), ...(applied.findings.length && { findings: applied.findings }), left: undefined, learned, passed: after.commit, tries: 0, state: p.push === "alone" ? "pushing" : "push?", why: undefined }, ...ev)
   if (next?.state === "push?") {
     const pushLine = next.built ? fitSentences(next.built, LINE_MAX) : ""
     about(next, "push", `${short(next)}${pushLine ? `\n${pushLine}` : ""}`, next.commit ?? "", times(next, "passed"))
@@ -2864,6 +2866,8 @@ function repair(
     short: undefined,
     provedCommit: undefined,
     alone: undefined,
+    trying: undefined,
+    ...(!merge && { passed: undefined }),
     ...(merge && { moved: undefined }),
     tries: 0,
     why: undefined,
@@ -2914,20 +2918,18 @@ function deliver(p: Project, q: Quest): Kept | undefined {
     ? now.proofs.map(pr => pr.what.page && pr.state === "none" && !pr.why ? { ...pr, why: "The workspace has no live address." } : pr)
     : undefined
   const done = writeQuest(now, { built, ...(report && { report }), ...(proofs && { proofs }), state: "delivered", before: undefined, behind: undefined, behindStuck: undefined, ended: Date.now(), why: undefined, closed: false, cleaned: false }, { what: "delivered" })
-  const pic = !done.room
-    ? (done.shots?.find(s => s.by === "judge") ?? done.shots?.find(s => s.by === "builder"))?.id
-    : undefined
+  const pic = (done.shots?.find(s => s.by === "judge") ?? done.shots?.find(s => s.by === "builder"))?.id
   // What the Angel found and what stops nobody becomes one small repair right after.
   // Such a repair makes no further one by itself: what is left then stands on its page.
   if (done.findings?.some(f => f.weight === "later" && f.open) && !(all("quest") as Kept[]).some(o => o.project === done.project && o.laterQuest === done.n)) act(done, "later")
-  about(done, "done", deliveryMessage(done, tasks, { live: p.live, guest: !!done.room }), done.commit ?? "", times(done, "delivered"), pic ? [pic] : undefined)
+  about(done, "done", deliveryMessage(done, tasks, { live: p.live }), done.commit ?? "", times(done, "delivered"), pic ? [pic] : undefined)
   // Another God asked for it: its chat hears it too, without the picture.
   const asker = done.by ? get("project", done.by) : undefined
   for (const id of done.also ?? []) {
     const other = id !== done.by && id !== done.project ? get("project", id) : undefined
-    if (other) tellChat(`told-${done.id}-${id}`, other.id, deliveryMessage(done, tasks, { from: p.name, live: p.live, guest: !!done.room }))
+    if (other) tellChat(`told-${done.id}-${id}`, other.id, deliveryMessage(done, tasks, { from: p.name, live: p.live }), { other: p.id })
   }
-  if (asker) tellChat(`told-${done.id}`, asker.id, deliveryMessage(done, tasks, { from: p.name, live: p.live, guest: !!done.room }))
+  if (asker) tellChat(`told-${done.id}`, asker.id, deliveryMessage(done, tasks, { from: p.name, live: p.live }), { other: p.id })
   return done
 }
 

@@ -1,6 +1,6 @@
 /**
  * Extended forged UI icons (63 icons on 24x24 grid) for secondary screens:
- * Settings, History, Servers, Rooms, Composer controls, Search filters, and Dev stats.
+ * Settings, History, Servers, Composer controls, Search filters, and Dev stats.
  * Kept separate from ./icons.ts so the initial screen stays light.
  *
  * Quiet action icons are pure cut silver (zero red). Arterial red appears ONLY where
@@ -99,7 +99,7 @@ export const EXTENDED_UI_SHAPES: Record<ExtendedUiIconName, readonly Shape[]> = 
     ["s2", "M11.5 8.5H13.5V12.2L16 14L14.8 15.8L11.5 13.5Z"],
   ],
 
-  // Room: arched chamber portal framing twin figures (shared space)
+  // Shared space: arched chamber portal framing twin figures (shared space)
   room: [
     ["s2", "M4 21V9.5L12 3L20 9.5V21H17V10.8L12 6.8L7 10.8V21Z"],
     ["s1", "M9.5 11.5L8 13.5L9.5 15L11 13.5Z M7.5 16H11.5V20.5H7.5Z"],

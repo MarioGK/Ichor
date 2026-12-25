@@ -792,7 +792,6 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 .open-note > header { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap }
 .open-note > header b { font-size: 13.5px; font-weight: 650 }
 .open-note > header .age { margin-left: auto }
-.room-tag { font-size: 11.5px; color: var(--dim); background: var(--raise); border: 1px solid var(--seam); border-radius: 20px; padding: 0 8px; line-height: 1.6 }
 .open-note-text { font-size: 13.5px; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden }
 .open-note-state { display: inline-flex; align-items: center; gap: 6px; font-weight: 600 }
 .open-note-state[data-state=reading] { color: var(--bright) }
