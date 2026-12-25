@@ -554,6 +554,168 @@ try {
     need(sqBeatsWide.found?.path === "public/icon.svg", `Square SVG must still beat wide SVG, got ${sqBeatsWide.found?.path}`)
   }
 
+  // Compound logo/icon/brand/favicon names (colour/shape/variant modifiers) ranked behind exact names,
+  // all offered in settings, and sponsor/partner/foreign names kept unsure.
+  {
+    const compoundPaths = [
+      "logo-icon-blue.svg",
+      "assets/logo_primary.svg",
+      "assets/logo_white.svg",
+      "assets/logo_black.svg",
+      "docs/brand/logo_B_amarelo.svg",
+      "public/logo-vertical.svg",
+      "public/logo-full.svg",
+      "public/logo-color.svg",
+      "public/icon-maskable-512.png",
+      "public/maskable-icon-512x512.png",
+    ]
+    const allCands = logo.candidates(
+      compoundPaths.map((p, i) => entry(p, i + 1, 1000)),
+      { repo: "bryta" },
+    )
+    need(allCands.length === compoundPaths.length, `Expected all ${compoundPaths.length} compound names to match, got ${allCands.map(c => c.path)}`)
+
+    const allCh = logo.choice(
+      allCands.map((cand, i) => ({
+        cand,
+        file: {
+          id: (i + 10).toString(16).padStart(64, "c"),
+          type: cand.path.endsWith(".svg") ? "image/svg+xml" : "image/png",
+          size: 1000,
+          w: cand.path.endsWith("logo-vertical.svg") ? 100 : cand.path.endsWith(".svg") ? 64 : 512,
+          h: cand.path.endsWith("logo-vertical.svg") ? 150 : cand.path.endsWith(".svg") ? 64 : 512,
+          path: cand.path,
+        },
+      })),
+      { repo: "bryta" },
+    )
+    need(allCh.list.length === compoundPaths.length, `All compound logos must appear in settings list: ${allCh.list.map(f => f.path)}`)
+
+    // Exact names (logo, icon, favicon) must rank ahead of compound names.
+    const exactVsCompound = logo.candidates([
+      entry("public/favicon.svg", 1),
+      entry("public/logo-color.svg", 2),
+      entry("public/logo-icon-blue.svg", 3),
+      entry("public/icon-maskable-512.svg", 4),
+      entry("public/maskable-icon-512x512.svg", 5),
+      entry("public/logo.svg", 6),
+    ], { repo: "terrascale" })
+    const exactCh = logo.choice(
+      exactVsCompound.map((cand, i) => ({
+        cand,
+        file: { id: (i + 1).toString(16).padStart(64, "e"), type: "image/svg+xml", size: 800, w: 64, h: 64, path: cand.path },
+      })),
+      { repo: "terrascale" },
+    )
+    need(exactCh.found?.path === "public/logo.svg", `Exact logo.svg must beat compound names, got ${exactCh.found?.path}`)
+    const favIdx = exactCh.list.findIndex(f => f.path === "public/favicon.svg")
+    const colIdx = exactCh.list.findIndex(f => f.path === "public/logo-color.svg")
+    const maskIdx = exactCh.list.findIndex(f => f.path === "public/icon-maskable-512.svg")
+    need(favIdx > 0 && favIdx < colIdx && colIdx < maskIdx, `Exact names must rank ahead of compound names: ${exactCh.list.map(f => f.path)}`)
+
+    // Ku: logo_primary.svg beats logo_black.svg and logo_white.svg, and all three appear in list.
+    const kuCands = logo.candidates([
+      entry("assets/logo_black.svg", 1),
+      entry("assets/logo_white.svg", 2),
+      entry("assets/logo_primary.svg", 3),
+    ], { repo: "ku" })
+    const kuCh = logo.choice(
+      kuCands.map((cand, i) => ({
+        cand,
+        file: { id: (i + 1).toString(16).padStart(64, "k"), type: "image/svg+xml", size: 800, w: 64, h: 64, path: cand.path },
+      })),
+      { repo: "ku" },
+    )
+    need(kuCh.found?.path === "assets/logo_primary.svg" && kuCh.list.length === 3, `Ku primary logo failed: ${JSON.stringify(kuCh)}`)
+
+    // Sponsor, partner, UI icon, and substring non-word names must stay unsure / not match.
+    const foreignCands = logo.candidates([
+      entry("assets/sponsor-logo.svg", 1),
+      entry("assets/logo-sponsor.svg", 2),
+      entry("public/partner-logo.svg", 3),
+      entry("public/logo-partner.svg", 4),
+      entry("assets/icon-arrow.svg", 5),
+      entry("public/icon-x.svg", 6),
+      entry("assets/catalog-blue.svg", 7),
+      entry("assets/silicon-white.svg", 8),
+    ], { repo: "acme" })
+    need(foreignCands.length === 0, `Sponsor/partner/UI/substring names must not match as repo logos: ${foreignCands.map(c => c.path)}`)
+
+    // Even when linked in README with generic "Logo" alt, partner-logo.svg must stay UNSURE.
+    const partnerReadmeCands = logo.candidates([
+      entry("README.md", 1, 100),
+      entry("assets/partner-logo.svg", 2, 800),
+    ], { repo: "acme", texts: { "README.md": "# Acme\n![Logo](assets/partner-logo.svg)\n" } })
+    const partnerReadmeCh = logo.choice([
+      { cand: partnerReadmeCands[0]!, file: { id: "a".repeat(64), type: "image/svg+xml", size: 800, w: 64, h: 64, path: "assets/partner-logo.svg" } },
+    ], { repo: "acme" })
+    need(!partnerReadmeCh.found && partnerReadmeCh.list.length === 1, `README partner-logo.svg must stay UNSURE: ${JSON.stringify(partnerReadmeCh)}`)
+  }
+
+  // Repo-name-only files (base === repo, without logo/icon in name):
+  // sure only when nearly square AND README alt does not say screenshot/diagram/demo/preview; otherwise keep sigil and only offer it.
+  {
+    // 1280x720 screenshot with README alt 'Screenshot of Acme' -> UNSURE, offered in list.
+    const acmeShotCands = logo.candidates([
+      entry("README.md", 1, 100),
+      entry("docs/acme.png", 2, 5000),
+    ], { repo: "acme", texts: { "README.md": "# Acme\n![Screenshot of Acme](docs/acme.png)\n" } })
+    const acmeShotCh = logo.choice([
+      { cand: acmeShotCands[0]!, file: { id: "1".repeat(64), type: "image/png", size: 5000, w: 1280, h: 720, path: "docs/acme.png" } },
+    ], { repo: "acme" })
+    need(!acmeShotCh.found && acmeShotCh.list.length === 1 && acmeShotCh.list[0]!.path === "docs/acme.png", `1280x720 docs/acme.png screenshot must be UNSURE and offered: ${JSON.stringify(acmeShotCh)}`)
+
+    // 1280x720 docs/acme.png even without README -> UNSURE (not nearly square), offered in list.
+    const acmeWideCands = logo.candidates([entry("docs/acme.png", 1, 5000)], { repo: "acme" })
+    const acmeWideCh = logo.choice([
+      { cand: acmeWideCands[0]!, file: { id: "2".repeat(64), type: "image/png", size: 5000, w: 1280, h: 720, path: "docs/acme.png" } },
+    ], { repo: "acme" })
+    need(!acmeWideCh.found && acmeWideCh.list.length === 1, `Wide docs/acme.png without README must be UNSURE: ${JSON.stringify(acmeWideCh)}`)
+
+    // Nearly square docs/acme.png (512x512) with screenshot / diagram / demo / preview alt -> UNSURE, offered in list.
+    for (const alt of ["Screenshot of Acme", "Acme diagram", "Acme demo", "UI preview"]) {
+      const cands = logo.candidates([
+        entry("README.md", 1, 100),
+        entry("docs/acme.png", 2, 4000),
+      ], { repo: "acme", texts: { "README.md": `# Acme\n![${alt}](docs/acme.png)\n` } })
+      const ch = logo.choice([
+        { cand: cands[0]!, file: { id: "3".repeat(64), type: "image/png", size: 4000, w: 512, h: 512, path: "docs/acme.png" } },
+      ], { repo: "acme" })
+      need(!ch.found && ch.list.length === 1, `Square docs/acme.png with alt '${alt}' must be UNSURE: ${JSON.stringify(ch)}`)
+    }
+
+    // Nearly square docs/acme.png referenced as 2nd README image with 'Screenshot of Acme' -> still UNSURE,
+    // and a real public/favicon.png beats it instead of losing to 512 > 32.
+    const acme2ndCands = logo.candidates([
+      entry("README.md", 1, 100),
+      entry("docs/other.png", 2, 1000),
+      entry("docs/acme.png", 3, 4000),
+      entry("public/favicon.png", 4, 500),
+    ], { repo: "acme", texts: { "README.md": "# Acme\n![Intro](docs/other.png)\n![Screenshot of Acme](docs/acme.png)\n" } })
+    const acme2ndCh = logo.choice([
+      { cand: acme2ndCands.find(c => c.path === "docs/acme.png")!, file: { id: "4".repeat(64), type: "image/png", size: 4000, w: 512, h: 512, path: "docs/acme.png" } },
+      { cand: acme2ndCands.find(c => c.path === "public/favicon.png")!, file: { id: "5".repeat(64), type: "image/png", size: 500, w: 32, h: 32, path: "public/favicon.png" } },
+    ], { repo: "acme" })
+    need(acme2ndCh.found?.path === "public/favicon.png" && acme2ndCh.list.length === 2, `public/favicon.png must beat unsure square docs/acme.png screenshot: ${JSON.stringify(acme2ndCh)}`)
+
+    // Nearly square docs/acme.png (256x256) with neutral or no README alt -> CONFIDENT.
+    const acmeSqCands = logo.candidates([
+      entry("README.md", 1, 100),
+      entry("docs/acme.png", 2, 2000),
+    ], { repo: "acme", texts: { "README.md": "# Acme\n![Acme](docs/acme.png)\n" } })
+    const acmeSqCh = logo.choice([
+      { cand: acmeSqCands[0]!, file: { id: "6".repeat(64), type: "image/png", size: 2000, w: 256, h: 256, path: "docs/acme.png" } },
+    ], { repo: "acme" })
+    need(acmeSqCh.found?.path === "docs/acme.png", `Nearly square docs/acme.png without bad alt must be confident: ${JSON.stringify(acmeSqCh)}`)
+
+    // Wide acme-logo.png (300x100) HAS 'logo' in its name -> still CONFIDENT.
+    const acmeLogoCands = logo.candidates([entry("docs/acme-logo.png", 1, 2000)], { repo: "acme" })
+    const acmeLogoCh = logo.choice([
+      { cand: acmeLogoCands[0]!, file: { id: "7".repeat(64), type: "image/png", size: 2000, w: 300, h: 100, path: "docs/acme-logo.png" } },
+    ], { repo: "acme" })
+    need(acmeLogoCh.found?.path === "docs/acme-logo.png", `Wide docs/acme-logo.png must remain confident: ${JSON.stringify(acmeLogoCh)}`)
+  }
+
   // =========================================================================
   // 3. End-to-end scan() on real Git repositories (via src/quests.ts git())
   // =========================================================================
@@ -798,6 +960,65 @@ try {
   })
   const lWideSvg = await logo.scan(makeProject("p-wide-svg", "wide-svg-vs-fav", rWideSvg.url))
   need(lWideSvg?.found?.path === "public/logo.svg" && lWideSvg.show?.path === "public/logo.svg", `300x100 public/logo.svg must beat 16x16 public/favicon.png in scan(): ${JSON.stringify(lWideSvg)}`)
+
+  // 3l-2. Real Git repos for TerraScale, Ku, bryta, sponsor/partner names, and repo-name-only screenshot vs square logo.
+  const rTerraScale = makeRepo(reposDir, "TerraScale", {
+    "logo-icon-blue.svg": makeSvg(64, 64, `<circle cx="32" cy="32" r="24" fill="#1d4ed8"/>`),
+    "README.md": "# TerraScale\n",
+  })
+  const lTerraScale = await logo.scan(makeProject("p-terrascale", "TerraScale", rTerraScale.url))
+  need(
+    lTerraScale?.found?.path === "logo-icon-blue.svg" && lTerraScale.show?.path === "logo-icon-blue.svg" && lTerraScale.list?.length === 1,
+    `TerraScale root logo-icon-blue.svg must be found by itself: ${JSON.stringify(lTerraScale)}`,
+  )
+
+  const rKu = makeRepo(reposDir, "Ku", {
+    "assets/logo_primary.svg": makeSvg(64, 64, `<rect width="64" height="64" fill="#16a34a"/>`),
+    "assets/logo_white.svg": makeSvg(64, 64, `<rect width="64" height="64" fill="#ffffff"/>`),
+    "assets/logo_black.svg": makeSvg(64, 64, `<rect width="64" height="64" fill="#000000"/>`),
+  })
+  const lKu = await logo.scan(makeProject("p-ku", "Ku", rKu.url))
+  need(
+    lKu?.found?.path === "assets/logo_primary.svg" && lKu.show?.path === "assets/logo_primary.svg" && lKu.list?.length === 3,
+    `Ku assets/logo_primary.svg must be found with all 3 in list: ${JSON.stringify(lKu)}`,
+  )
+
+  const rBryta = makeRepo(reposDir, "bryta", {
+    "docs/brand/logo_B_amarelo.svg": makeSvg(64, 64, `<rect width="64" height="64" fill="#eab308"/>`),
+  })
+  const lBryta = await logo.scan(makeProject("p-bryta", "bryta", rBryta.url))
+  need(
+    lBryta?.found?.path === "docs/brand/logo_B_amarelo.svg" && lBryta.show?.path === "docs/brand/logo_B_amarelo.svg" && lBryta.list?.length === 1,
+    `bryta docs/brand/logo_B_amarelo.svg must be found: ${JSON.stringify(lBryta)}`,
+  )
+
+  const rSponsorOnly = makeRepo(reposDir, "sponsor-only", {
+    "assets/sponsor-logo.svg": makeSvg(64, 64, `<circle cx="32" cy="32" r="20" fill="#6366f1"/>`),
+    "public/partner-logo.svg": makeSvg(64, 64, `<circle cx="32" cy="32" r="20" fill="#ec4899"/>`),
+    "README.md": "# App\n![Partner logo](public/partner-logo.svg)\n",
+  })
+  const lSponsorOnly = await logo.scan(makeProject("p-sponsor-only", "sponsor-only", rSponsorOnly.url))
+  need(!lSponsorOnly?.found && !lSponsorOnly?.show, `Sponsor/partner logos must keep sigil: ${JSON.stringify(lSponsorOnly)}`)
+
+  const rAcmeShot = makeRepo(reposDir, "acme", {
+    "README.md": "# Acme\n![Screenshot of Acme](docs/acme.png)\n",
+    "docs/acme.png": makePng(1280, 720),
+  })
+  const lAcmeShot = await logo.scan(makeProject("p-acme-shot", "acme", rAcmeShot.url))
+  need(
+    !lAcmeShot?.found && !lAcmeShot?.show && lAcmeShot?.list?.length === 1 && lAcmeShot.list[0]!.path === "docs/acme.png",
+    `Repo 'acme' 1280x720 docs/acme.png screenshot must keep sigil and offer it in list: ${JSON.stringify(lAcmeShot)}`,
+  )
+
+  const rAcmeSquare = makeRepo(reposDir, "acme-sq", {
+    "README.md": "# Acme Sq\n![Acme Sq](docs/acme-sq.png)\n",
+    "docs/acme-sq.png": makePng(256, 256),
+  })
+  const lAcmeSquare = await logo.scan(makeProject("p-acme-sq", "acme-sq", rAcmeSquare.url))
+  need(
+    lAcmeSquare?.found?.path === "docs/acme-sq.png" && lAcmeSquare.show?.path === "docs/acme-sq.png",
+    `Repo 'acme-sq' square docs/acme-sq.png without bad alt must be found: ${JSON.stringify(lAcmeSquare)}`,
+  )
 
   // =========================================================================
   // 3m. logos() background loop keeps a scheduleNow() request arriving during scan()
