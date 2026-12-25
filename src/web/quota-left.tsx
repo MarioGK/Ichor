@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { formatCountdown } from "../quota-math.ts"
 import type { LeftOf, MemberQuota } from "../quota-member.ts"
+import { onQuota } from "./live.ts"
 import { Button, Meter } from "./game/kit.tsx"
 import type { QuotaDialogProps } from "./quota-entry.tsx"
 import { clock, useNow } from "./ui.tsx"
@@ -32,6 +33,8 @@ export function QuotaDialog({ onClose }: QuotaDialogProps) {
     setFailed(false)
     fetch("/quota").then(async r => { if (!r.ok) throw new Error(); setQuota(await r.json() as MemberQuota) }).catch(() => setFailed(true))
   }
+  // Ichor reads it once for all and sends each change here.
+  useEffect(() => onQuota(q => { if ("left" in q) { setQuota(q.left); setFailed(false) } }), [])
   useEffect(() => {
     const d = ref.current
     if (d && !d.open) try { d.showModal() } catch {}

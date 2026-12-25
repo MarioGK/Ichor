@@ -12,7 +12,7 @@ type Made = { id: string; status: string; type: string; metadata: Record<string,
 const instances: Made[] = []
 const billing = { balance_usd: 25, past_due: false, memory_limit_gb: 40 }
 const did: string[] = [], bodies: Record<string, any>[] = []
-let gate: Promise<void> | undefined, githubTries = 0
+let gate: Promise<void> | undefined, githubTries = 0, keyDead = true
 
 const away = Bun.serve({
   hostname: "127.0.0.1", port: 0,
@@ -21,6 +21,7 @@ const away = Bun.serve({
     if (u.pathname.endsWith("/info/refs")) {
       githubTries++
       if (u.searchParams.get("service") !== "git-receive-pack") return new Response("read only", { status: 200 })
+      if (keyDead) return new Response("Bad credentials", { status: 401 })
       // A public repository: anybody reads it, this key does not write there.
       return new Response("", { status: u.pathname.startsWith("/mine/") ? 200 : 403 })
     }
@@ -77,11 +78,20 @@ try {
   rent()
   const loop = elastic.runElastic({ tickMs: 10, patienceMs: 30, retryMs: 100, lookMs: 60, settleMs: 0, signal: ac.signal })
 
+  // A key that GitHub does not know is said at once and to the owner, also when nothing waits.
+  await until("A dead key is not said at once.", () => state()?.why?.includes("does not know Ichor's key any more"))
+  need(state()?.owner === true, "A dead key does not ask for the owner.")
+  need(!did.includes("create"), "A machine is made with a dead key.")
+  keyDead = false
+  process.env.GITHUB_TOKEN = "g2"
+  await until("A new key does not clear it.", () => !state()?.why)
+
   // A repository that everybody can read and the key cannot write to gets no machine.
   asks = [() => servers.place(theirs)]
   await until("GitHub is not asked before a machine is made.", () => githubTries > 0)
   await Bun.sleep(300)
   need(!did.includes("create"), "A machine is made for a repository that the key cannot write to.")
+  need(state()?.why?.startsWith("c: Ichor's key for GitHub works, but it may not write to public/c") && !state()?.owner, `Too few rights are not said: ${JSON.stringify(state())}`)
 
   // An agent that no rented machine has is no reason to rent one.
   asks = [() => servers.place(mine, undefined, "antigravity/x")]
@@ -117,7 +127,7 @@ try {
   servers.forgetWaiting("b")
   rent({ idle_min: 0.001 })
   await until("An idle machine does not sleep.", () => one().rented!.state === "asleep")
-  need(instances[0]!.status === "sleeping", "It sleeps only in Ichor's own list.")
+  await until("It sleeps only in Ichor's own list.", () => instances[0]!.status === "sleeping")
 
   asks = [() => servers.place(mine, undefined, "claudeAgent/x")]
   rent()
