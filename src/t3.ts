@@ -40,6 +40,7 @@ export const titles = {
   leader: (q: Quest, hero?: Leader | string) => title(`[Q${q.n}][LEADER]`, `${hero ? `${typeof hero === "string" ? hero : hero.name}: ` : ""}${q.title}`),
   party: (q: Quest, t: Task) => title(`[Q${q.n}][T${t.n}][${(t.role ?? "builder").toUpperCase()}]`, t.title),
   check: (q: Quest, t: Task) => title(`[Q${q.n}][T${t.n}][CHECK]`, t.title),
+  shortCheck: (q: Quest) => title(`[Q${q.n}][CHECK]`, q.title),
   judge: (q: Quest) => title(`[Q${q.n}][JUDGE R${q.round}]`, q.title),
 }
 

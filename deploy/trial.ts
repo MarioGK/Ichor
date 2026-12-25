@@ -1242,6 +1242,571 @@ try {
     need(c.mainFile(p, "a.ts") === "1\n" && c.mainFile(p, "b.ts") === "2\n", "Both quests must deliver.")
   })
 
+  await scenario("two overlapping quests side by side", async c => {
+    const roleOf = (title: string): "leader" | "builder" | "check" | "repair" | "judge" => {
+      if (title.includes("[LEADER]")) return "leader"
+      if (title.includes("[JUDGE")) return "judge"
+      if (title.includes("[CHECK]") || title.includes("[HELPER]")) return "check"
+      if (title.includes("[REPAIR]")) return "repair"
+      return "builder"
+    }
+    const tally = (turns: RecordedTurn[]) => {
+      const by = { leader: 0, builder: 0, check: 0, repair: 0, judge: 0 }
+      let chars = 0
+      for (const t of turns) {
+        by[roleOf(t.title)]++
+        chars += t.message.length
+      }
+      const sum = by.leader + by.builder + by.check + by.repair + by.judge
+      return { by, sum, chars }
+    }
+    const runPair = async (mode: "clean" | "conflict") => {
+      const startTurns = c.turns.length
+      const seed = mode === "clean"
+        ? { "shared.txt": "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n" }
+        : { "shared.txt": "header\n" }
+      const p = c.project({ push: "alone" }, seed)
+      let releaseA!: () => void, releaseB1!: () => void
+      const b1Started = new Promise<void>(r => { releaseA = r })
+      const aReachedMain = new Promise<void>(r => { releaseB1 = r })
+
+      c.agent(byRole({
+        leader: t => {
+          const isA = t.message.includes("Quest A side")
+          return json({
+            summary: isA ? "Quest A updates a1, a2 and shared.txt." : "Quest B updates b1, b2 and shared.txt.",
+            hard: 1,
+            tasks: isA
+              ? [
+                  { n: 1, title: "A step one", brief: "Write a1.txt", role: "builder", done_means: "a1.txt exists", files: ["a1.txt", "a3.txt", "a4.txt"], after: [] },
+                  { n: 2, title: "A step two", brief: "Update shared.txt and write a2.txt", role: "builder", done_means: "shared.txt has from-A and a2.txt exists", files: ["shared.txt", "a2.txt"], after: [1] },
+                ]
+              : [
+                  { n: 1, title: "B step one", brief: "Write b1.txt", role: "builder", done_means: "b1.txt exists", files: ["b1.txt", "b3.txt", "b4.txt"], after: [] },
+                  { n: 2, title: "B step two", brief: "Update shared.txt and write b2.txt", role: "builder", done_means: "shared.txt has from-B and b2.txt exists", files: ["shared.txt", "b2.txt"], after: [1] },
+                ],
+            tests: ["All files and both edits in shared.txt exist"],
+            ask: false,
+          })
+        },
+        builder: async t => {
+          if (t.title.includes("A step one")) {
+            await b1Started
+            t.write("a1.txt", "a1\n")
+            t.ship("Add a1.txt")
+            return json({ done: true, summary: "Created a1.txt", checks: [{ what: "cat a1.txt", passed: true, saw: "a1" }] })
+          }
+          if (t.title.includes("A step two")) {
+            const cur = readFileSync(join(t.worktree, "shared.txt"), "utf8")
+            const next = mode === "clean" ? cur.replace("l1\n", "from-A\n") : `${cur}from-A\n`
+            t.write("shared.txt", next)
+            t.write("a2.txt", "a2\n")
+            t.ship("Quest A shared.txt and a2.txt")
+            return json({ done: true, summary: "Updated shared.txt and created a2.txt", checks: [{ what: "cat shared.txt", passed: true, saw: "from-A" }] })
+          }
+          if (t.title.includes("B step one")) {
+            releaseA()
+            await aReachedMain
+            t.write("b1.txt", "b1\n")
+            t.ship("Add b1.txt")
+            return json({ done: true, summary: "Created b1.txt", checks: [{ what: "cat b1.txt", passed: true, saw: "b1" }] })
+          }
+          const cur = readFileSync(join(t.worktree, "shared.txt"), "utf8")
+          const next = mode === "clean" ? cur.replace("l10\n", "from-B\n") : `${cur}from-B\n`
+          t.write("shared.txt", next)
+          t.write("b2.txt", "b2\n")
+          t.ship("Quest B shared.txt and b2.txt")
+          return json({ done: true, summary: "Updated shared.txt and created b2.txt", checks: [{ what: "cat shared.txt", passed: true, saw: "from-B" }] })
+        },
+        check: passCheck,
+        repair: t => {
+          t.git("fetch", "-q", "origin")
+          try { t.git("merge", "-q", "--no-edit", "origin/main") } catch {}
+          t.write("shared.txt", "header\nfrom-A\nfrom-B\n")
+          t.ship("Merge origin/main keeping both sides")
+          return json({ done: true, summary: "Merged origin/main keeping both sides", checks: [{ what: "cat shared.txt", passed: true, saw: "from-A from-B" }] })
+        },
+        judge: json({ passed: true, evidence: ["Both files and shared.txt verified"], problems: [] }),
+      }))
+
+      const qA = c.post(p, { title: `Quest A side (${mode})`, goal: "Quest A side adds a1.txt, a2.txt and from-A in shared.txt" })
+      const qB = c.post(p, { title: `Quest B side (${mode})`, goal: "Quest B side adds b1.txt, b2.txt and from-B in shared.txt" })
+      const doneA = await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+      releaseB1()
+      const doneB = await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+      need(doneA.state === "delivered" && doneB.state === "delivered", `${mode}: both quests must deliver.`)
+      const shared = c.mainFile(p, "shared.txt")
+      need(shared.includes("from-A") && shared.includes("from-B"), `${mode}: both sides must be on main, got: ${shared}`)
+      need(c.mainFile(p, "a1.txt") === "a1\n" && c.mainFile(p, "a2.txt") === "a2\n", `${mode}: A files must be on main.`)
+      need(c.mainFile(p, "b1.txt") === "b1\n" && c.mainFile(p, "b2.txt") === "b2\n", `${mode}: B files must be on main.`)
+      return tally(c.turns.slice(startTurns))
+    }
+
+    const clean = await runPair("clean")
+    const conflict = await runPair("conflict")
+    const total = {
+      leader: clean.by.leader + conflict.by.leader,
+      builder: clean.by.builder + conflict.by.builder,
+      check: clean.by.check + conflict.by.check,
+      repair: clean.by.repair + conflict.by.repair,
+      judge: clean.by.judge + conflict.by.judge,
+      sum: clean.sum + conflict.sum,
+      chars: clean.chars + conflict.chars,
+    }
+    console.log(`MEASURE clean:    turns=${JSON.stringify(clean.by)} sum=${clean.sum} prompt_chars=${clean.chars}`)
+    console.log(`MEASURE conflict: turns=${JSON.stringify(conflict.by)} sum=${conflict.sum} prompt_chars=${conflict.chars}`)
+    console.log(`MEASURE total:    turns=${JSON.stringify({ leader: total.leader, builder: total.builder, check: total.check, repair: total.repair, judge: total.judge })} sum=${total.sum} prompt_chars=${total.chars}`)
+  })
+
+  await scenario("clean early merge needs no repair turn and the running builder gets no message", async c => {
+    const p = c.project({ push: "alone" }, { "shared.txt": "top\n2\n3\n4\n5\nbottom\n" })
+    let releaseA!: () => void, releaseB1!: () => void
+    const b1Running = new Promise<void>(r => { releaseA = r })
+    const b1CanFinish = new Promise<void>(r => { releaseB1 = r })
+    let b1Turns = 0, b2SawFromA = false
+
+    c.agent(byRole({
+      leader: t => {
+        const isA = t.message.includes("Clean early A")
+        return json({
+          summary: isA ? "A updates top of shared.txt." : "B updates b1.txt then bottom of shared.txt.",
+          hard: 1,
+          tasks: isA
+            ? [{ n: 1, title: "A top edit", brief: "Change top in shared.txt", role: "builder", done_means: "shared.txt starts with from-A", files: ["shared.txt", "a1.txt", "a2.txt", "a3.txt"], after: [] }]
+            : [
+                { n: 1, title: "B first task", brief: "Write b1.txt", role: "builder", done_means: "b1.txt exists", files: ["b1.txt", "b2.txt", "b3.txt"], after: [] },
+                { n: 2, title: "B second task", brief: "Change bottom in shared.txt", role: "builder", done_means: "shared.txt ends with from-B", files: ["shared.txt"], after: [1] },
+              ],
+          tests: ["Both sides in shared.txt"],
+          ask: false,
+        })
+      },
+      builder: async t => {
+        if (t.title.includes("A top edit")) {
+          await b1Running
+          const cur = readFileSync(join(t.worktree, "shared.txt"), "utf8")
+          t.write("shared.txt", cur.replace("top\n", "from-A\n"))
+          t.ship("A top edit")
+          return json({ done: true, summary: "Updated top of shared.txt", checks: [{ what: "head -1 shared.txt", passed: true, saw: "from-A" }] })
+        }
+        if (t.title.includes("B first task")) {
+          b1Turns++
+          releaseA()
+          await b1CanFinish
+          t.write("b1.txt", "b1\n")
+          t.ship("Add b1.txt")
+          return json({ done: true, summary: "Created b1.txt", checks: [{ what: "cat b1.txt", passed: true, saw: "b1" }] })
+        }
+        const cur = readFileSync(join(t.worktree, "shared.txt"), "utf8")
+        b2SawFromA = cur.includes("from-A\n")
+        t.write("shared.txt", cur.replace("bottom\n", "from-B\n"))
+        t.ship("B bottom edit")
+        return json({ done: true, summary: "Updated bottom of shared.txt", checks: [{ what: "tail -1 shared.txt", passed: true, saw: "from-B" }] })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["shared.txt verified"], problems: [] }),
+    }))
+
+    const qA = c.post(p, { title: "Clean early A", goal: "Clean early A edits top of shared.txt" })
+    const qB = c.post(p, { title: "Clean early B", goal: "Clean early B adds b1.txt and edits bottom of shared.txt" })
+    await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    // Wait until early merge brought A's commit into qB's branch while B1 is still running.
+    await c.waitUntil("qB branch merged origin/main cleanly", () => {
+      try { return gitCmd(["--git-dir", p.url, "show", `ichor/q${qB.n}:shared.txt`]).includes("from-A") } catch { return false }
+    })
+    releaseB1()
+    const doneB = await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(doneB.state === "delivered", "Quest B must deliver.")
+    need(b1Turns === 1, `Running builder must get no extra message/turn, saw ${b1Turns}.`)
+    need(c.turns.filter(t => t.title.includes("[REPAIR]")).length === 0, "Clean early merge must need no repair turn.")
+    need(b2SawFromA, "Task 2 must start from quest branch already containing A's commit.")
+    const shared = c.mainFile(p, "shared.txt")
+    need(shared.includes("from-A\n") && shared.includes("from-B\n"), `Both sides must be on main, got: ${shared}`)
+  })
+
+  await scenario("conflict makes the merge task before the second task starts", async c => {
+    const p = c.project({ push: "alone" }, { "shared.txt": "base\n" })
+    const order: string[] = []
+    let b2SawBoth = false
+    let pushedOther = false
+    const pushConflictToMain = () => {
+      if (pushedOther) return
+      pushedOther = true
+      const dir = `${root}/repos/early-conflict-${Date.now()}`
+      gitCmd(["clone", "-q", p.url, dir])
+      writeFileSync(join(dir, "shared.txt"), "from-other\n")
+      gitCmd(["commit", "-qam", "Other quest edits shared.txt"], dir)
+      gitCmd(["push", "-q", "origin", "main"], dir)
+      rmSync(dir, { recursive: true, force: true })
+    }
+
+    c.agent(byRole({
+      leader: json({
+        summary: "Edit shared.txt then write b2.txt.",
+        hard: 1,
+        tasks: [
+          { n: 1, title: "Task one", brief: "Write from-B1 to shared.txt", role: "builder", done_means: "shared.txt says from-B1", files: ["shared.txt"], after: [] },
+          { n: 2, title: "Task two", brief: "Write b2.txt", role: "builder", done_means: "b2.txt exists", files: ["b2.txt"], after: [1] },
+        ],
+        tests: ["shared.txt has both sides and b2.txt exists"],
+        ask: false,
+      }),
+      builder: t => {
+        if (t.title.includes("Task one")) {
+          order.push("T1")
+          t.write("shared.txt", "from-B1\n")
+          t.ship("B1 edits shared.txt")
+          return json({ done: true, summary: "Wrote from-B1", checks: [{ what: "cat shared.txt", passed: true, saw: "from-B1" }] })
+        }
+        order.push("T2")
+        const cur = readFileSync(join(t.worktree, "shared.txt"), "utf8")
+        b2SawBoth = cur.includes("from-other") && cur.includes("from-B1")
+        t.write("b2.txt", "b2\n")
+        t.ship("Add b2.txt")
+        return json({ done: true, summary: "Created b2.txt", checks: [{ what: "cat b2.txt", passed: true, saw: "b2" }] })
+      },
+      check: t => {
+        if (t.title.includes("Task one")) pushConflictToMain()
+        return passCheck
+      },
+      repair: t => {
+        order.push("MERGE")
+        t.git("fetch", "-q", "origin")
+        try { t.git("merge", "-q", "--no-edit", "origin/main") } catch {}
+        t.write("shared.txt", "from-other\nfrom-B1\n")
+        t.ship("Solve conflict in shared.txt keeping both sides")
+        return json({ done: true, summary: "Merged origin/main", checks: [{ what: "cat shared.txt", passed: true, saw: "from-other from-B1" }] })
+      },
+      judge: json({ passed: true, evidence: ["shared.txt has both sides and b2.txt exists"], problems: [] }),
+    }))
+
+    const q = c.post(p, { title: "Early conflict quest", goal: "shared.txt keeps both sides and b2.txt exists" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(order.join(",") === "T1,MERGE,T2", `Expected merge task before Task 2 (T1,MERGE,T2), saw ${order.join(",")}.`)
+    need(b2SawBoth, "Task 2 must start with both sides merged in shared.txt.")
+    const tasks = c.tasks(q.id)
+    const mergeTask = tasks.find(t => t.role === "repair")
+    const t2 = tasks.find(t => t.n === 2)
+    need(mergeTask && mergeTask.after.length === 0 && mergeTask.files?.includes("shared.txt"), `Merge task must have after:[] and conflicting files, got ${JSON.stringify(mergeTask)}.`)
+    need(t2 && t2.after.includes(mergeTask.n), `Task 2 must wait on merge task #${mergeTask.n}, got after=${JSON.stringify(t2?.after)}.`)
+    need(done.merges === 1 && done.round === 1, `Expected 1 merge in round 1, saw merges=${done.merges} round=${done.round}.`)
+    need(c.mainFile(p, "shared.txt") === "from-other\nfrom-B1\n" && c.mainFile(p, "b2.txt") === "b2\n", "Merged shared.txt and b2.txt must be on main.")
+  })
+
+  await scenario("builder conflict goes back into the same thread", async c => {
+    const p = c.project({ push: "alone" }, { "shared.txt": "base\n" })
+    let releaseA!: () => void, releaseB!: () => void
+    const bStarted = new Promise<void>(r => { releaseA = r })
+    const bCanShip = new Promise<void>(r => { releaseB = r })
+    let firstThread = "", secondThread = "", secondPrompt = "", bChecks = 0
+
+    c.agent(byRole({
+      leader: t => {
+        const isA = t.message.includes("Builder conflict A")
+        return json({
+          summary: isA ? "A updates shared.txt." : "B updates shared.txt.",
+          hard: 1,
+          tasks: [{ n: 1, title: isA ? "A edit" : "B edit", brief: "Update shared.txt", role: "builder", done_means: "shared.txt updated", files: isA ? ["shared.txt", "a1.txt", "a2.txt", "a3.txt"] : ["shared.txt", "b1.txt", "b2.txt", "b3.txt"], after: [] }],
+          tests: ["shared.txt has both sides"],
+          ask: false,
+        })
+      },
+      builder: async t => {
+        if (t.title.includes("A edit")) {
+          await bStarted
+          t.write("shared.txt", "from-A\n")
+          t.ship("A edit shared.txt")
+          return json({ done: true, summary: "Wrote from-A", checks: [{ what: "cat shared.txt", passed: true, saw: "from-A" }] })
+        }
+        if (t.turn === 1) {
+          firstThread = t.thread
+          releaseA()
+          await bCanShip
+          t.write("shared.txt", "from-B\n")
+          t.ship("B edit shared.txt")
+          return json({ done: true, summary: "Wrote from-B", checks: [{ what: "cat shared.txt", passed: true, saw: "from-B" }] })
+        }
+        secondThread = t.thread
+        secondPrompt = t.message
+        t.git("fetch", "-q", "origin")
+        try { t.git("merge", "-q", "--no-edit", `origin/ichor/q${qB.n}`) } catch {}
+        t.write("shared.txt", "from-A\nfrom-B\n")
+        t.ship("Merge quest branch keeping both sides")
+        return json({ done: true, summary: "Merged both sides", checks: [{ what: "cat shared.txt", passed: true, saw: "from-A from-B" }] })
+      },
+      check: t => {
+        if (t.title.includes("B edit")) bChecks++
+        return passCheck
+      },
+      judge: json({ passed: true, evidence: ["shared.txt has both sides"], problems: [] }),
+    }))
+
+    const qA = c.post(p, { title: "Builder conflict A", goal: "Builder conflict A writes from-A" })
+    const qB = c.post(p, { title: "Builder conflict B", goal: "Builder conflict B writes from-B" })
+    await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    await c.waitUntil("qB branch merged origin/main", () => {
+      try { return gitCmd(["--git-dir", p.url, "show", `ichor/q${qB.n}:shared.txt`]).includes("from-A") } catch { return false }
+    })
+    releaseB()
+    const doneB = await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(doneB.state === "delivered", "Quest B must deliver.")
+    need(firstThread && secondThread === firstThread, `Expected conflict retry in same thread (${firstThread}), got ${secondThread}.`)
+    need(secondPrompt.includes(`origin/ichor/q${qB.n}`) && secondPrompt.includes("shared.txt") && secondPrompt.includes("keep both sides"), `Expected merge instructions in same-thread prompt, got:\n${secondPrompt}`)
+    need(bChecks === 2, `New commit after merge must be checked again (expected 2 checks, saw ${bChecks}).`)
+    const [bTask] = c.tasks(qB.id)
+    need(bTask && bTask.tries === 1 && !bTask.tried?.length, `Builder merge conflict must not count as a failed try, got tries=${bTask?.tries} tried=${JSON.stringify(bTask?.tried)}.`)
+    need(c.mainFile(p, "shared.txt") === "from-A\nfrom-B\n", `Both sides must be on main, got: ${c.mainFile(p, "shared.txt")}`)
+  })
+
+  await scenario("after a passed Judge a clean merge gets one short check and no second Judge", async c => {
+    const p = c.project({ push: "ask" }, { "shared.txt": "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\n", "other.txt": "0\n" })
+    let judgeRuns = 0, shortChecks = 0, shortTitle = "", shortModel = "", shortPrompt = "", checkedHead = ""
+
+    const pushCleanToMain = () => {
+      const dir = `${root}/repos/clean-main-${Date.now()}`
+      gitCmd(["clone", "-q", p.url, dir])
+      const cur = readFileSync(join(dir, "shared.txt"), "utf8")
+      writeFileSync(join(dir, "shared.txt"), cur.replace("l8\n", "from-main\n"))
+      writeFileSync(join(dir, "other.txt"), "1\n")
+      gitCmd(["add", "-A"], dir)
+      gitCmd(["commit", "-q", "-m", "Other quest clean main edit"], dir)
+      gitCmd(["push", "-q", "origin", "main"], dir)
+      rmSync(dir, { recursive: true, force: true })
+    }
+
+    c.agent(byRole({
+      leader: json({
+        summary: "Edit top of shared.txt and add q1.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write q1", brief: "Update shared.txt top and create q1.txt", role: "builder", done_means: "shared.txt has from-Q1 and q1.txt exists", files: ["shared.txt", "q1.txt"], after: [] }],
+        tests: ["shared.txt and q1.txt exist"],
+        ask: false,
+      }),
+      builder: t => {
+        const cur = readFileSync(join(t.worktree, "shared.txt"), "utf8")
+        t.write("shared.txt", cur.replace("l1\n", "from-Q1\n"))
+        t.write("q1.txt", "q1\n")
+        t.ship("Q1 edits shared.txt and q1.txt")
+        return json({ done: true, summary: "Updated shared.txt and added q1.txt", checks: [{ what: "cat q1.txt", passed: true, saw: "q1" }] })
+      },
+      check: t => {
+        if (!t.title.includes("[T")) {
+          shortChecks++
+          shortTitle = t.title
+          shortModel = t.model
+          shortPrompt = t.message
+          checkedHead = t.git("rev-parse", "HEAD").trim()
+        }
+        return passCheck
+      },
+      judge: () => {
+        judgeRuns++
+        return json({ passed: true, evidence: ["q1.txt and shared.txt verified"], problems: [] })
+      },
+    }))
+
+    const q = c.post(p, { title: "Short check pass", goal: "shared.txt has from-Q1 and q1.txt exists" })
+    const waitPush = await c.waitFor(q.id, x => x.state === "push?", 45_000)
+    pushCleanToMain()
+    c.act(waitPush, "push")
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(judgeRuns === 1, `Expected 1 Judge and no second Judge, saw ${judgeRuns}.`)
+    need(shortChecks === 1, `Expected 1 short check, saw ${shortChecks}.`)
+    need(shortTitle.startsWith(`[Q${q.n}][CHECK]`), `Expected [Q${q.n}][CHECK] title, got ${shortTitle}.`)
+    need(shortModel === defaultModels.helper, `Expected helper model for short check, got ${shortModel}.`)
+    need(shortPrompt.includes("shared.txt") && shortPrompt.includes("q1.txt") && shortPrompt.includes("other.txt"), `Short check prompt must list shared, quest and main files:\n${shortPrompt}`)
+    need(shortPrompt.indexOf("shared.txt") < shortPrompt.indexOf("q1.txt") && shortPrompt.indexOf("shared.txt") < shortPrompt.indexOf("other.txt"), "Short check prompt must list shared files first.")
+    need(done.commit === checkedHead && done.commit === c.mainCommit(p), `Main must receive the exact short-checked commit ${checkedHead}, got ${done.commit} / ${c.mainCommit(p)}.`)
+    const shared = c.mainFile(p, "shared.txt")
+    need(shared.includes("from-Q1\n") && shared.includes("from-main\n") && c.mainFile(p, "q1.txt") === "q1\n" && c.mainFile(p, "other.txt") === "1\n", "Both sides must be on main.")
+
+    // Two unusable short check answers fall back to a full Judge.
+    const p2 = c.project({ push: "alone" }, { "a.txt": "0\n" })
+    let j2 = 0, sc2 = 0
+    c.agent(byRole({
+      leader: json({ summary: "Add f.txt.", hard: 1, tasks: [{ n: 1, title: "Add f", brief: "Write f.txt", role: "builder", done_means: "f.txt exists", files: ["f.txt"], after: [] }], tests: ["f.txt exists"], ask: false }),
+      builder: t => { t.write("f.txt", "ok\n"); t.ship("Add f.txt"); return json({ done: true, summary: "Added f.txt", checks: [{ what: "cat f.txt", passed: true, saw: "ok" }] }) },
+      check: t => {
+        if (!t.title.includes("[T")) { sc2++; return "No JSON block in this short check answer." }
+        return passCheck
+      },
+      judge: () => {
+        j2++
+        if (j2 === 1) {
+          const dir = `${root}/repos/unusable-main-${Date.now()}`
+          gitCmd(["clone", "-q", p2.url, dir])
+          writeFileSync(join(dir, "m.txt"), "m\n")
+          gitCmd(["add", "m.txt"], dir)
+          gitCmd(["commit", "-q", "-m", "Main moved"], dir)
+          gitCmd(["push", "-q", "origin", "main"], dir)
+          rmSync(dir, { recursive: true, force: true })
+        }
+        return json({ passed: true, evidence: ["f.txt verified"], problems: [] })
+      },
+    }))
+    const q2 = c.post(p2, { title: "Short check fallback", goal: "f.txt exists" })
+    await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(sc2 === 2 && j2 === 2, `Expected 2 unusable short checks then a 2nd full Judge, saw sc=${sc2} judge=${j2}.`)
+  })
+
+  await scenario("a failing short check never reaches main", async c => {
+    const p = c.project({ push: "alone" }, { "shared.txt": "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\n" })
+    let judgeRuns = 0, shortRuns = 0, failedCommit = "", mainBeforeShort = "", repairRan = false
+
+    c.agent(byRole({
+      leader: json({
+        summary: "Edit l1 of shared.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Edit l1", brief: "Replace l1 with from-Q1", role: "builder", done_means: "shared.txt has from-Q1", files: ["shared.txt"], after: [] }],
+        tests: ["shared.txt has from-Q1 and works with main"],
+        ask: false,
+      }),
+      builder: t => {
+        const cur = readFileSync(join(t.worktree, "shared.txt"), "utf8")
+        t.write("shared.txt", cur.replace("l1\n", "from-Q1\n"))
+        t.ship("Edit l1")
+        return json({ done: true, summary: "Edited l1", checks: [{ what: "cat shared.txt", passed: true, saw: "from-Q1" }] })
+      },
+      check: t => {
+        if (!t.title.includes("[T")) {
+          shortRuns++
+          failedCommit = t.git("rev-parse", "HEAD").trim()
+          return json({ passed: false, checks: [{ what: "bun test", passed: false, saw: "mismatch" }], problems: ["from-Q1 breaks with from-main"] })
+        }
+        return passCheck
+      },
+      repair: t => {
+        repairRan = true
+        need(c.mainCommit(p) === mainBeforeShort && !c.mainFile(p, "shared.txt").includes("from-Q1"),
+          `Failing short check must never push to main (main=${c.mainCommit(p)}, expected=${mainBeforeShort}).`)
+        need(t.message.includes("from-Q1 breaks with from-main"), `Repair must see short check problem:\n${t.message}`)
+        const cur = readFileSync(join(t.worktree, "shared.txt"), "utf8")
+        t.write("shared.txt", cur.replace("from-Q1\n", "from-Q1-fixed\n"))
+        t.ship("Fix short check break")
+        return json({ done: true, summary: "Fixed compatibility with from-main", checks: [{ what: "cat shared.txt", passed: true, saw: "from-Q1-fixed" }] })
+      },
+      judge: () => {
+        judgeRuns++
+        if (judgeRuns === 1) {
+          const dir = `${root}/repos/fail-short-main-${Date.now()}`
+          gitCmd(["clone", "-q", p.url, dir])
+          const cur = readFileSync(join(dir, "shared.txt"), "utf8")
+          writeFileSync(join(dir, "shared.txt"), cur.replace("l8\n", "from-main\n"))
+          gitCmd(["commit", "-qam", "Main changed l8"], dir)
+          gitCmd(["push", "-q", "origin", "main"], dir)
+          mainBeforeShort = gitCmd(["rev-parse", "HEAD"], dir).trim()
+          rmSync(dir, { recursive: true, force: true })
+        }
+        return json({ passed: true, evidence: ["shared.txt verified"], problems: [] })
+      },
+    }))
+
+    const q = c.post(p, { title: "Failing short check", goal: "shared.txt works with main" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(shortRuns === 1 && repairRan && judgeRuns === 2, `Expected 1 short check, repair, and 2nd full Judge, saw short=${shortRuns} repair=${repairRan} judge=${judgeRuns}.`)
+    need(done.round === 1, `Short check failure must not consume a Judge round, saw round=${done.round}.`)
+    need(failedCommit && failedCommit !== done.commit && c.mainCommit(p) === done.commit, "Failing short check commit must differ from delivered commit on main.")
+    const mainText = c.mainFile(p, "shared.txt")
+    need(mainText.includes("from-Q1-fixed\n") && mainText.includes("from-main\n") && !mainText.includes("from-Q1\n"), `Main must have fixed content, got: ${mainText}`)
+  })
+
+  await scenario("the repair prompt lacks the goal and has problem, files and branch", async c => {
+    const GOAL = "SECRET_GOAL_TEXT_MUST_NOT_APPEAR_IN_REPAIR"
+    const OLD_WORD = "OLD_USER_WORD_MUST_NOT_APPEAR_IN_REPAIR"
+    const T1_SUM = "TASK_ONE_SUMMARY_MUST_NOT_APPEAR_IN_REPAIR"
+    const PROBLEM = "UNIQUE_JUDGE_PROBLEM_IN_APP_TS"
+    const p = c.project({ push: "alone" }, { "app.txt": "v0\n" })
+    let repairPrompt = "", repairBranch = "", repairCheckPrompt = ""
+
+    c.agent(byRole({
+      leader: json({
+        summary: "Update app.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Update app", brief: "Write v1 to app.txt", role: "builder", done_means: "app.txt has v1", files: ["app.txt"], after: [] }],
+        tests: ["app.txt has v2"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("app.txt", "v1\n")
+        t.ship("Write v1")
+        return json({ done: true, summary: T1_SUM, checks: [{ what: "cat app.txt", passed: true, saw: "v1" }] })
+      },
+      check: t => {
+        if (t.title.includes("[T2][CHECK]")) repairCheckPrompt = t.message
+        return passCheck
+      },
+      judge: [
+        json({ passed: false, evidence: ["app.txt has v1"], problems: [PROBLEM] }),
+        json({ passed: true, evidence: ["app.txt has v2"], problems: [] }),
+      ],
+      repair: t => {
+        repairPrompt = t.message
+        repairBranch = t.branch
+        t.write("app.txt", "v2\n")
+        t.ship("Fix app.txt")
+        return json({ done: true, summary: "Fixed app.txt", checks: [{ what: "cat app.txt", passed: true, saw: "v2" }] })
+      },
+    }))
+
+    const q = c.post(p, { title: "Brief repair quest", goal: GOAL, words: [OLD_WORD] })
+    await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    const repairTask = c.tasks(q.id).find(t => t.role === "repair")
+    need(repairTask && repairTask.after.length === 0 && repairTask.files?.includes("app.txt"), `Repair task must have after:[] and changed files, got ${JSON.stringify(repairTask)}.`)
+    need(!repairPrompt.includes(GOAL), `Repair prompt must lack the goal:\n${repairPrompt}`)
+    need(!repairPrompt.includes(OLD_WORD), `Repair prompt must lack old words:\n${repairPrompt}`)
+    need(!repairPrompt.includes(T1_SUM), `Repair prompt must lack summaries of earlier tasks:\n${repairPrompt}`)
+    need(repairPrompt.includes(`quest ${q.n}`) && repairPrompt.includes("Brief repair quest"), `Repair prompt must hold quest number and title:\n${repairPrompt}`)
+    need(repairPrompt.includes(PROBLEM) && repairPrompt.includes("app.txt") && repairPrompt.includes(repairBranch) && repairPrompt.includes(`origin/ichor/q${q.n}`),
+      `Repair prompt must hold problem, files, own branch and quest branch:\n${repairPrompt}`)
+    need(repairCheckPrompt && !repairCheckPrompt.includes(GOAL) && repairCheckPrompt.includes(PROBLEM) && repairCheckPrompt.includes("app.txt"),
+      `Check prompt for repair task must omit goal and include problem and files:\n${repairCheckPrompt}`)
+
+    // Also verify a merge repair prompt includes one line each for both quests and lacks the goal.
+    const p2 = c.project({ push: "alone" }, { "m.txt": "base\n" })
+    const GOAL2 = "MERGE_GOAL_SECRET_TEXT"
+    let mergePrompt = "", pushedOther = false
+    c.agent(byRole({
+      leader: json({
+        summary: "Write our change to m.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write m", brief: "Write ours to m.txt", role: "builder", done_means: "m.txt has ours", files: ["m.txt"], after: [] }],
+        tests: ["m.txt has both sides"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("m.txt", "ours\n")
+        t.ship("Write ours")
+        return json({ done: true, summary: "Wrote ours", checks: [{ what: "cat m.txt", passed: true, saw: "ours" }] })
+      },
+      check: () => {
+        if (!pushedOther) {
+          pushedOther = true
+          const dir = `${root}/repos/merge-prompt-${Date.now()}`
+          gitCmd(["clone", "-q", p2.url, dir])
+          writeFileSync(join(dir, "m.txt"), "theirs\n")
+          gitCmd(["commit", "-qam", "Other feature edits m.txt"], dir)
+          gitCmd(["push", "-q", "origin", "main"], dir)
+          rmSync(dir, { recursive: true, force: true })
+        }
+        return passCheck
+      },
+      repair: t => {
+        mergePrompt = t.message
+        t.git("fetch", "-q", "origin")
+        try { t.git("merge", "-q", "--no-edit", "origin/main") } catch {}
+        t.write("m.txt", "theirs\nours\n")
+        t.ship("Merge m.txt keeping both")
+        return json({ done: true, summary: "Merged m.txt", checks: [{ what: "cat m.txt", passed: true, saw: "theirs ours" }] })
+      },
+      judge: json({ passed: true, evidence: ["m.txt has both sides"], problems: [] }),
+    }))
+    const q2 = c.post(p2, { title: "Merge brief quest", goal: GOAL2 })
+    await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(!mergePrompt.includes(GOAL2), `Merge repair prompt must lack the goal:\n${mergePrompt}`)
+    need(mergePrompt.includes("m.txt") && mergePrompt.includes("Other feature edits m.txt") && mergePrompt.includes("Merge brief quest"),
+      `Merge repair prompt must include conflicting file and one line each about both sides:\n${mergePrompt}`)
+  })
+
   await scenario("going live delivers on matching or later main commit, ignores non-main commits", async c => {
     quests.liveTiming.pollMs = 20
     quests.liveTiming.waitMs = 30_000
@@ -1709,7 +2274,8 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
   await scenario("unrelated commit on main while Judge works records merge retry without using a round", async c => {
     const p = c.project({ push: "alone" }, { "base.txt": "base\n" })
     let judgeRuns = 0
-    let secondJudgeSawUnrelated = false
+    let shortChecks = 0
+    let shortCheckSawUnrelated = false
     const pushUnrelatedToMain = () => {
       const dir = `${root}/repos/unrelated-${Date.now()}`
       gitCmd(["clone", "-q", p.url, dir])
@@ -1732,22 +2298,24 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
         t.ship("Add feature.txt")
         return json({ done: true, summary: "Created feature.txt", checks: [{ what: "cat feature.txt", passed: true, saw: "ready" }] })
       },
-      check: passCheck,
-      judge: t => {
-        judgeRuns++
-        if (judgeRuns === 1) {
-          pushUnrelatedToMain()
-          return json({ passed: true, evidence: ["feature.txt says ready"], problems: [] })
+      check: t => {
+        if (!t.title.includes("[T")) {
+          shortChecks++
+          shortCheckSawUnrelated = existsSync(join(t.worktree, "unrelated.txt"))
         }
-        secondJudgeSawUnrelated = existsSync(join(t.worktree, "unrelated.txt"))
-        return json({ passed: true, evidence: ["feature.txt and unrelated.txt are both present"], problems: [] })
+        return passCheck
+      },
+      judge: () => {
+        judgeRuns++
+        if (judgeRuns === 1) pushUnrelatedToMain()
+        return json({ passed: true, evidence: ["feature.txt says ready"], problems: [] })
       },
     }))
     const q = c.post(p, { title: "Feature while main moves", goal: "feature.txt says ready" })
     const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
-    need(judgeRuns === 2, `Expected Judge to run twice after main moved on, saw ${judgeRuns}.`)
-    need(secondJudgeSawUnrelated, "Second Judge run must see the unrelated commit merged from main.")
-    need(done.round === 1, `Re-judging after main moved on must not use a round, saw round ${done.round}.`)
+    need(judgeRuns === 1 && shortChecks === 1, `Expected 1 Judge and 1 short check after main moved on, saw judge=${judgeRuns} short=${shortChecks}.`)
+    need(shortCheckSawUnrelated, "Short check must see the unrelated commit merged from main.")
+    need(done.round === 1, `Short check after main moved on must not use a round, saw round ${done.round}.`)
     need(c.mainFile(p, "feature.txt") === "ready\n" && c.mainFile(p, "unrelated.txt") === "from another commit\n", "Both feature.txt and unrelated.txt must be on main.")
     const movedEvs = (done.events ?? []).filter(e => e.what === "again" && e.who === "judge" && e.cause === "merge")
     need(movedEvs.length === 1 && movedEvs[0]!.why?.includes("main moved on"), `Expected 1 judge merge again event, got ${JSON.stringify(done.events)}.`)
@@ -1756,7 +2324,7 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     need(pMoved.rounds === 1, `Expected past().rounds === 1, got ${pMoved.rounds}.`)
     need(pMoved.merges === 1, `Expected past().merges === 1, got ${pMoved.merges}.`)
     need(pMoved.again.length === 1 && pMoved.again[0]!.who === "judge" && pMoved.again[0]!.cause === "merge", `Expected past().again to record judge merge retry, got ${JSON.stringify(pMoved.again)}.`)
-    need(pMoved.runs.filter(r => r.who === "judge").length === 2, `Expected 2 judge runs in past().runs, got ${JSON.stringify(pMoved.runs)}.`)
+    need(pMoved.runs.filter(r => r.who === "judge").length === 2, `Expected 2 judge/short-check runs in past().runs, got ${JSON.stringify(pMoved.runs)}.`)
     const h = historyMod.history([done], tasks, p.id)
     need(h.reasons.length === 1 && h.reasons[0]!.cause === "merge" && h.reasons[0]!.count === 1, `Expected merge reason count 1, got ${JSON.stringify(h.reasons)}.`)
     need(h.last?.again === 1 && h.last?.merges === 1 && h.last?.byCause.merge === 1, `Expected history().last to count moved-on retry, got ${JSON.stringify(h.last)}.`)
@@ -1803,8 +2371,10 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
           t.ship("Task two conflicting change")
           return json({ done: true, summary: "Wrote two", checks: [{ what: "cat shared.txt", passed: true, saw: "two-conflict" }] })
         }
-        const cur = readFileSync(join(t.worktree, "shared.txt"), "utf8")
-        t.write("shared.txt", `${cur}two\n`)
+        t.git("fetch", "-q", "origin")
+        const qDoc = c.store.get("quest", questId)!
+        try { t.git("merge", "-q", "--no-edit", `origin/ichor/q${qDoc.n}`) } catch {}
+        t.write("shared.txt", "one\ntwo\n")
         t.ship("Task two merged cleanly")
         return json({ done: true, summary: "Appended two", checks: [{ what: "cat shared.txt", passed: true, saw: "one two" }] })
       },

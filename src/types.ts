@@ -178,6 +178,7 @@ export type Task = {
   model?: string
   /** How the judge knows that it is done. */
   done_means?: string
+  files?: string[]
   after: number[]
   state: "waiting" | "running" | "done" | "stuck"
   run?: Run

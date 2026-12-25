@@ -124,17 +124,50 @@ Never push to another branch.`}${shots}
 ${json(shape)}`
 }
 
+export const repair = (p: Project, q: Quest, t: Task, x: {
+  base: string; branch: string; questBranch: string
+  parked?: boolean; conflict?: string
+  added?: string[]; mediaFiles?: string
+  merge?: { other?: string; ours: string }
+}) => {
+  const parked = x.parked
+    ? `Unfinished work of an earlier try is already on this branch (${x.base}). Look at what is there, bring in origin/${x.questBranch} if it moved on, and go on from there.${x.conflict ? ` (Commits on origin/${x.conflict} conflicted with the parked work and were left out; inspect them if needed.)` : ""}`
+    : undefined
+  const wanted = x.merge
+    ? `${x.merge.other ? `- The other change: ${x.merge.other}\n` : ""}- This quest: ${x.merge.ours}`
+    : undefined
+  const files = t.files?.slice(0, 40)
+  const shape = `{"done":true,"summary":"what you did, or what stops you when done is false","checks":[{"what":"the command you ran or what you looked at","passed":true,"saw":"what came out"}],"shots":[]}`
+  return `Do repair task ${t.n} of quest ${q.n} (${q.title}) in the project "${p.name}". You are on the branch ${x.branch}, made from ${x.base} (quest branch origin/${x.questBranch}).
+
+Task: ${t.title}
+${t.brief}
+Done means: ${t.done_means}
+${part("Files:", bullets(files))}${part("What each side wanted:", wanted)}${part("Added by the person since this task was made:", bullets(x.added))}${part("Files sent with it:", x.mediaFiles)}${part("Unfinished work from an earlier try:", parked)}${part("The try before did not work:", t.why)}
+Fix only what is listed above. Run the checks of the repository and look at the result as a user would. Then commit and run: git push -u origin HEAD:${x.branch}
+Never push to another branch.
+If you changed something visible, you may save up to 3 pictures under $HOME/ichor/shots/ (never commit them) and name them in "shots" as {"file":"/absolute/path.png","what":"what it shows"}. Leave "shots" empty when nothing visible changed.
+
+${json(shape)}`
+}
+
 export const check = (p: Project, q: Quest, t: Task, x: { questBranch: string; checks: { what: string; saw: string }[] }) => `You check task ${t.n} of quest ${q.n} in the project "${p.name}". You wrote nothing of this. Change no code, commit nothing and push nothing.
 
-Quest: ${q.title}
-${q.goal}
+Quest: ${q.title}${t.role === "repair" ? "" : `\n${q.goal}`}
 
 Task ${t.n}: ${t.title}
 ${t.brief}
 Done means: ${t.done_means}
-${part("Checks the builder named:", x.checks.map(c => `- ${c.what} -> ${c.saw}`).join("\n"))}
+${t.role === "repair" ? part("Files:", bullets(t.files?.slice(0, 40))) : ""}${part("Checks the builder named:", x.checks.map(c => `- ${c.what} -> ${c.saw}`).join("\n"))}
 Run those checks again yourself, and compare \`git diff origin/${x.questBranch}...HEAD\` with "Done means".
 Fail the task only for what you can show: a command with its output, or a line of the diff. Taste is no reason.
+
+${json(`{"passed":true,"checks":[{"what":"the command you ran or what you looked at","passed":true,"saw":"what came out"}],"problems":["what failed, with the command output or diff line"]}`)}`
+
+export const shortCheck = (p: Project, q: Quest, x: { commit: string; files: { shared: string[]; quest: string[]; main: string[] } }) => `You do a short check of quest ${q.n} (${q.title}) in the project "${p.name}" after a clean merge with origin/${p.branch} at commit ${x.commit}. The Judge already passed the quest before this merge. Change no code, commit nothing and push nothing.
+${part("Files changed on both sides (read these first):", bullets(x.files.shared.slice(0, 40)))}${part("Files changed by this quest:", bullets(x.files.quest.slice(0, 40)))}${part(`Files changed on ${p.branch}:`, bullets(x.files.main.slice(0, 40)))}
+Run the checks of the repository and read the files above (shared files first) to make sure both sides work together.
+Fail only for what you can show: a command with its output, or a real break where the two sides meet.
 
 ${json(`{"passed":true,"checks":[{"what":"the command you ran or what you looked at","passed":true,"saw":"what came out"}],"problems":["what failed, with the command output or diff line"]}`)}`
 
@@ -143,6 +176,14 @@ export const redo = (why: string, branch: string, added?: string[], files = "") 
 ${why}
 ${part("The person also added this meanwhile:", bullets(added))}${part("Files sent with it:", files)}
 Fix it, run the checks again, commit and run: git push -u origin HEAD:${branch}
+Never push to another branch. Then end with the same JSON block as asked before, covering your whole work.`
+
+export const redoMerge = (questBranch: string, files: string[], branch: string, added?: string[], mediaFiles = "") => `Your branch does not merge cleanly with origin/${questBranch}, which moved on meanwhile.
+
+Merge origin/${questBranch} into your branch, solve the conflicts in these files, and keep both sides:
+${files.length ? bullets(files.slice(0, 40)) : "- the conflicting files"}
+${part("The person also added this meanwhile:", bullets(added))}${part("Files sent with it:", mediaFiles)}
+Run the checks again, commit and run: git push -u origin HEAD:${branch}
 Never push to another branch. Then end with the same JSON block as asked before, covering your whole work.`
 
 export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string }) => `You are the judge of quest ${q.n} in the project "${p.name}". Others built it on the branch you are on (compare with origin/${p.branch}). Believe nothing they say: try it yourself. Change no code, commit nothing and push nothing.
