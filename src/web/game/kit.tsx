@@ -1,0 +1,2101 @@
+/**
+ * Shared HUD, forged primitives, glance cards, keyboard navigation, and feel integration for Ichor.
+ * Built strictly on src/web/game/types.ts and src/web/effects/* (no second effects system, no extra libraries).
+ */
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentPropsWithoutRef,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react"
+import { createPortal } from "react-dom"
+import { feel } from "../effects/feel.ts"
+import { POWER, prefs, reducedMotion } from "../effects/prefs.ts"
+import { frames, type FrameKind } from "../frames.ts"
+import { sigil as sigilByNumber, vacant as vacantSigil } from "../sigils.ts"
+import type { Doing, Eta, GodGlance, Line, Move, QuestGlance, Stat, Tone } from "./types.ts"
+
+export type { Doing, Eta, GodGlance, Line, Move, QuestGlance, Stat, Tone }
+
+// ==========================================================================
+// 1. SHARED CLOCK & TIME / NUMBER FORMATTERS (pauses when tab is hidden)
+// ==========================================================================
+
+let clockNow = Date.now()
+let clockTimer: ReturnType<typeof setInterval> | undefined
+const clockListeners = new Set<() => void>()
+
+function startClock() {
+  if (clockTimer !== undefined || (typeof document !== "undefined" && document.hidden)) return
+  clockTimer = setInterval(() => {
+    clockNow = Date.now()
+    for (const f of clockListeners) f()
+  }, 1000)
+}
+
+function stopClock() {
+  if (clockTimer !== undefined) {
+    clearInterval(clockTimer)
+    clockTimer = undefined
+  }
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stopClock()
+    else if (clockListeners.size) {
+      clockNow = Date.now()
+      for (const f of clockListeners) f()
+      startClock()
+    }
+  })
+}
+
+function subscribeClock(fn: () => void) {
+  clockListeners.add(fn)
+  startClock()
+  return () => {
+    clockListeners.delete(fn)
+    if (!clockListeners.size) stopClock()
+  }
+}
+
+/** Shared 1s live clock; pauses automatically while the page is hidden. */
+export function useClock(overrideNow?: number): number {
+  const live = useSyncExternalStore(
+    overrideNow === undefined ? subscribeClock : noopSubscribe,
+    () => clockNow,
+    () => clockNow,
+  )
+  return overrideNow ?? live
+}
+
+const noopSubscribe = () => () => {}
+
+export function formatMs(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000))
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  const remS = s % 60
+  if (m < 60) return remS > 0 && m < 5 ? `${m}m ${remS}s` : `${m}m`
+  const h = Math.floor(m / 60)
+  const remM = m % 60
+  if (h < 24) return remM > 0 ? `${h}h ${remM}m` : `${h}h`
+  return `${Math.round(h / 24)}d`
+}
+
+export function formatSince(since: number, now: number): string {
+  return formatMs(Math.max(0, now - since))
+}
+
+export function formatEta(eta: Eta): string {
+  const lo = Math.max(0, Math.round(eta.low))
+  const hi = Math.max(lo, Math.round(eta.high))
+  if (hi <= 1) return "~1 min"
+  if (lo === hi) return `~${lo} min`
+  return `${lo}–${hi} min`
+}
+
+/** Smoothly counts up/down a number on change; snaps immediately under reduced motion or strength="none". */
+export function useCountUp(target: number, opts?: { duration?: number; sound?: boolean }): number {
+  const [val, setVal] = useState(target)
+  const prevRef = useRef(target)
+
+  useEffect(() => {
+    const from = prevRef.current
+    prevRef.current = target
+    if (from === target) return
+    if (reducedMotion() || POWER[prefs().strength] === 0 || typeof requestAnimationFrame !== "function") {
+      setVal(target)
+      return
+    }
+    const dur = opts?.duration ?? 320
+    const started = performance.now()
+    let raf = 0
+    if (opts?.sound) feel("count", { gesture: false })
+    const step = (now: number) => {
+      const k = Math.min(1, (now - started) / dur)
+      const eased = 1 - (1 - k) ** 3
+      setVal(from + (target - from) * eased)
+      if (k < 1) raf = requestAnimationFrame(step)
+      else setVal(target)
+    }
+    raf = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(raf)
+  }, [target, opts?.duration, opts?.sound])
+
+  return val
+}
+
+export function CountUp({
+  value,
+  format = n => String(Math.round(n)),
+  sound = false,
+  className,
+}: {
+  value: number
+  format?: (n: number) => string
+  sound?: boolean
+  className?: string
+}) {
+  const shown = useCountUp(value, { sound })
+  return <span className={`gk-num${className ? ` ${className}` : ""}`}>{format(shown)}</span>
+}
+
+// ==========================================================================
+// 2. SHARP GEOMETRIC ICONS (no emoji, forged stroke style)
+// ==========================================================================
+
+const GLYPHS = {
+  close: "M6 6l12 12M18 6L6 18",
+  down: "M5 9l7 7 7-7",
+  back: "M15 4l-8 8 8 8",
+  check: "M4.5 12.5l5 5L19.5 7",
+  bolt: "M13 2L4 14h7l-1 8 9-12h-7l1-8z",
+  clock: "M12 3a9 9 0 100 18 9 9 0 000-18z M12 7v5l3.5 2",
+  repair: "M12 3L21 12 12 21 3 12z M12 8v5 M12 15.8v.6",
+  next: "M5 12h14 M13 6l6 6-6 6",
+  now: "M5 5l6 7-6 7 M13 5l6 7-6 7",
+  you: "M12 2L22 12 12 22 2 12z M12 7.5v5 M12 15.8v.8",
+  keys: "M3 6h18v12H3z M7 10h2 M11 10h2 M15 10h2 M8 14h8",
+  info: "M12 3a9 9 0 100 18 9 9 0 000-18z M12 10.5v5.5 M12 7.5v.8",
+  empty: "M12 3L21 12 12 21 3 12z",
+} as const
+
+export type GlyphName = keyof typeof GLYPHS
+
+export function Glyph({ name, size = 15, className }: { name: GlyphName; size?: number; className?: string }) {
+  return (
+    <svg
+      className={`gk-icon${className ? ` ${className}` : ""}`}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+    >
+      <path d={GLYPHS[name]} />
+    </svg>
+  )
+}
+
+// ==========================================================================
+// 3. KEYBOARD SHORTCUT REGISTRY (? opens KeysHelp)
+// ==========================================================================
+
+export type KeyBinding = {
+  /** Key name (e.g. "j", "k", "g", "?", "Escape", "1") */
+  key: string
+  /** Plain description shown in the ? shortcut sheet */
+  label: string
+  /** Optional group name in the ? sheet */
+  group?: string
+  /** Handler; return false to allow default browser behavior */
+  run: (e: KeyboardEvent) => void | boolean
+  /** Allow firing even inside an input/textarea */
+  allowInInput?: boolean
+}
+
+type RegisteredBinding = KeyBinding & { id: string }
+
+const keyBindings = new Map<string, RegisteredBinding>()
+const keyListeners = new Set<() => void>()
+let cachedBindings: RegisteredBinding[] = []
+
+function emitKeys() {
+  cachedBindings = [...keyBindings.values()]
+  for (const f of keyListeners) f()
+}
+
+function subscribeKeys(fn: () => void) {
+  keyListeners.add(fn)
+  return () => {
+    keyListeners.delete(fn)
+  }
+}
+
+function isEditable(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  return !!target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]')
+}
+
+let globalKeyAttached = false
+function attachGlobalKeys() {
+  if (globalKeyAttached || typeof window === "undefined") return
+  globalKeyAttached = true
+  window.addEventListener("keydown", e => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return
+    const editing = isEditable(e.target)
+    // Walk most-recently-registered first so overlays override background shortcuts.
+    const list = cachedBindings
+    for (let i = list.length - 1; i >= 0; i--) {
+      const b = list[i]!
+      if (b.key !== e.key) continue
+      if (editing && !b.allowInInput) continue
+      const res = b.run(e)
+      if (res !== false) e.preventDefault()
+      return
+    }
+  })
+}
+
+/** Register keyboard shortcuts for the current page/component; automatically shown when pressing `?`. */
+export function useKeys(bindings: readonly KeyBinding[], active = true) {
+  const scopeId = useId()
+  const ref = useRef(bindings)
+  ref.current = bindings
+
+  useEffect(() => {
+    if (!active) return
+    attachGlobalKeys()
+    const ids: string[] = []
+    ref.current.forEach((b, i) => {
+      const id = `${scopeId}:${i}`
+      ids.push(id)
+      keyBindings.set(id, {
+        ...b,
+        id,
+        run: e => ref.current[i]?.run(e),
+      })
+    })
+    emitKeys()
+    return () => {
+      for (const id of ids) keyBindings.delete(id)
+      emitKeys()
+    }
+  }, [active, scopeId, bindings.map(b => `${b.key}:${b.label}`).join("|")])
+}
+
+/** Press `?` anywhere to open a forged sheet listing every active shortcut. */
+export function KeysHelp({ extra }: { extra?: readonly { key: string; label: string; group?: string }[] }) {
+  const [open, setOpen] = useState(false)
+  const registered = useSyncExternalStore(subscribeKeys, () => cachedBindings, () => cachedBindings)
+
+  useKeys(
+    [
+      {
+        key: "?",
+        label: "Show keyboard shortcuts",
+        group: "General",
+        run: () => setOpen(v => !v),
+      },
+    ],
+    true,
+  )
+
+  const rows = useMemo(() => {
+    const seen = new Set<string>()
+    const out: { key: string; label: string; group: string }[] = []
+    for (const item of [...registered, ...(extra ?? [])]) {
+      const sig = `${item.key}::${item.label}`
+      if (seen.has(sig)) continue
+      seen.add(sig)
+      out.push({ key: item.key, label: item.label, group: item.group ?? "Page" })
+    }
+    return out
+  }, [registered, extra])
+
+  return (
+    <Sheet open={open} onClose={() => setOpen(false)} title="Keyboard shortcuts" subtitle="Press ? to toggle, Escape to close" tone="calm">
+      <div className="gk-keys-grid">
+        {rows.map(r => (
+          <div className="gk-keys-row" key={`${r.key}:${r.label}`}>
+            <span>{r.label}</span>
+            <span className="gk-keys-combo">
+              <kbd className="gk-kbd">{r.key}</kbd>
+            </span>
+          </div>
+        ))}
+      </div>
+    </Sheet>
+  )
+}
+
+// ==========================================================================
+// 4. PRIMITIVES: Plate, Button, Tag, SigilFrame, Meter, Ring, Tabs, Tip,
+//    Sheet, Empty, Skeleton, Toast, List
+// ==========================================================================
+
+export type PlateProps = {
+  tone?: Tone
+  cut?: "sm" | "md" | "lg"
+  pad?: "sm" | "md" | "lg"
+  flush?: boolean
+  interactive?: boolean
+  selected?: boolean
+  as?: "div" | "section" | "article" | "aside" | "header"
+  children: ReactNode
+} & Omit<ComponentPropsWithoutRef<"div">, "children">
+
+export function Plate({
+  tone = "calm",
+  cut = "md",
+  pad = "md",
+  flush,
+  interactive,
+  selected,
+  as: TagEl = "div",
+  className,
+  children,
+  ...rest
+}: PlateProps) {
+  return (
+    <TagEl
+      {...rest}
+      className={`gk-plate${className ? ` ${className}` : ""}`}
+      data-tone={tone}
+      data-cut={cut}
+      data-pad={pad}
+      data-flush={flush || undefined}
+      data-interactive={interactive || undefined}
+      data-selected={selected || undefined}
+    >
+      <span className="gk-plate-tick" aria-hidden="true" />
+      {children}
+    </TagEl>
+  )
+}
+
+export type ButtonKind = "main" | "quiet" | "danger" | "you"
+
+export type ButtonProps = {
+  kind?: ButtonKind
+  size?: "sm" | "md" | "lg"
+  /** When true (or automatically when kind="danger"), requires a second tap to fire onClick. */
+  asksFirst?: boolean
+  /** Label shown while armed waiting for the second tap. */
+  confirmLabel?: string
+  /** Optional tooltip shown on hover, focus, and touch. */
+  tip?: string
+  shortcut?: string
+  icon?: ReactNode
+  loading?: boolean
+  full?: boolean
+  /** Override the feel sound played on click (defaults to "send" for main/you, "press" otherwise). */
+  feelKind?: "press" | "switch" | "open" | "close" | "tick" | "send" | "arm" | false
+  children: ReactNode
+} & Omit<ComponentPropsWithoutRef<"button">, "children">
+
+export function Button({
+  kind = "quiet",
+  size = "md",
+  asksFirst,
+  confirmLabel,
+  tip,
+  shortcut,
+  icon,
+  loading,
+  full,
+  feelKind,
+  disabled,
+  className,
+  onClick,
+  onBlur,
+  onKeyDown,
+  children,
+  type = "button",
+  ...rest
+}: ButtonProps) {
+  const needsConfirm = asksFirst ?? kind === "danger"
+  const [armed, setArmed] = useState(false)
+  const armTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  const clearArm = useCallback(() => {
+    if (armTimer.current !== undefined) {
+      clearTimeout(armTimer.current)
+      armTimer.current = undefined
+    }
+    setArmed(false)
+  }, [])
+
+  useEffect(() => () => {
+    if (armTimer.current !== undefined) clearTimeout(armTimer.current)
+  }, [])
+
+  const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (disabled || loading) return
+    if (needsConfirm && !armed) {
+      e.preventDefault()
+      setArmed(true)
+      feel("arm", { el: e.currentTarget })
+      armTimer.current = setTimeout(() => setArmed(false), 4000)
+      return
+    }
+    if (armed) clearArm()
+    if (feelKind !== false) {
+      feel(feelKind ?? (kind === "main" || kind === "you" ? "send" : "press"), { el: e.currentTarget })
+    }
+    onClick?.(e)
+  }
+
+  const handleKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (armed && e.key === "Escape") {
+      e.stopPropagation()
+      clearArm()
+      feel("close", { el: e.currentTarget })
+    }
+    onKeyDown?.(e)
+  }
+
+  const handleBlur = (e: React.FocusEvent<HTMLButtonElement>) => {
+    if (armed) clearArm()
+    onBlur?.(e)
+  }
+
+  const btn = (
+    <button
+      {...rest}
+      type={type}
+      disabled={disabled || loading}
+      className={`gk-btn${className ? ` ${className}` : ""}`}
+      data-kind={kind}
+      data-size={size}
+      data-full={full || undefined}
+      data-armed={armed || undefined}
+      aria-live={needsConfirm ? "polite" : undefined}
+      onClick={handleClick}
+      onKeyDown={handleKeyDown}
+      onBlur={handleBlur}
+    >
+      {loading ? <span className="gk-btn-spin" aria-hidden="true" /> : icon}
+      <span className="gk-btn-label">{armed ? (confirmLabel ?? "Tap again") : children}</span>
+      {shortcut && !armed && <kbd className="gk-kbd" aria-hidden="true">{shortcut}</kbd>}
+    </button>
+  )
+
+  return tip ? <Tip text={tip} tone={kind === "you" ? "you" : kind === "danger" ? "bad" : undefined}>{btn}</Tip> : btn
+}
+
+export type TagProps = {
+  tone?: Tone
+  size?: "sm" | "md"
+  pulse?: boolean
+  shape?: "dot" | "check" | "bolt" | "repair" | "none"
+  tip?: string
+  children: ReactNode
+  className?: string
+}
+
+export function Tag({ tone = "calm", size = "sm", pulse, shape = "dot", tip, children, className }: TagProps) {
+  const el = (
+    <span className={`gk-tag${className ? ` ${className}` : ""}`} data-tone={tone} data-size={size} data-pulse={pulse || undefined}>
+      {shape === "dot" && <span className="gk-tag-dot" aria-hidden="true" />}
+      {shape === "check" && <Glyph name="check" size={12} />}
+      {shape === "bolt" && <Glyph name="bolt" size={12} />}
+      {shape === "repair" && <Glyph name="repair" size={12} />}
+      <span className="gk-tag-text">{children}</span>
+    </span>
+  )
+  return tip ? <Tip text={tip} tone={tone}>{el}</Tip> : el
+}
+
+export type SigilRole = FrameKind | Doing["kind"]
+
+function resolveFrameKind(kind: SigilRole): FrameKind {
+  switch (kind) {
+    case "leader":
+    case "builder":
+    case "checker":
+    case "judge":
+      return "leader"
+    case "ichor":
+    case "workspace":
+      return "workspace"
+    case "room":
+      return "room"
+    case "person":
+      return "person"
+  }
+}
+
+export type SigilFrameProps = {
+  sigil?: number
+  src?: string
+  kind?: SigilRole
+  tone?: Tone
+  size?: number
+  level?: number
+  active?: boolean
+  vacant?: boolean
+  label?: string
+  className?: string
+}
+
+const FRAME_STROKES: Record<Tone, string> = {
+  calm: "var(--silver-mid)",
+  run: "var(--blood-bright)",
+  you: "var(--gold)",
+  wait: "var(--wait)",
+  done: "var(--done)",
+  bad: "var(--bad-bright)",
+}
+
+export function SigilFrame({
+  sigil,
+  src,
+  kind = "leader",
+  tone = "calm",
+  size = 38,
+  level,
+  active,
+  vacant,
+  label,
+  className,
+}: SigilFrameProps) {
+  const f = frames[resolveFrameKind(kind)]
+  const imgSrc = vacant ? vacantSigil : (src ?? sigilByNumber(sigil ?? 1))
+  return (
+    <span
+      className={`gk-sigil face${vacant ? " nobody" : ""}${className ? ` ${className}` : ""}`}
+      data-tone={tone}
+      data-active={active || undefined}
+      role={label ? "img" : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
+      style={{ width: size, height: size }}
+    >
+      <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
+        <path
+          d={f.d}
+          fill="#08090c"
+          stroke={FRAME_STROKES[tone]}
+          strokeWidth={2.5}
+          strokeLinejoin="round"
+          strokeDasharray={vacant ? "6 4" : undefined}
+        />
+        <image href={imgSrc} x={f.x} y={f.y} width={f.s} height={f.s} />
+      </svg>
+      {level !== undefined && <span className="gk-sigil-lv" aria-hidden="true">{level}</span>}
+    </span>
+  )
+}
+
+export type ProgressParts = {
+  done: number
+  active?: number
+  repair?: number
+  total: number
+}
+
+export type MeterProps = {
+  /** 0 to 1 progress from real parts. */
+  value: number
+  /** Optional discrete parts (draws real segmented blocks when total <= 12, or layered ratios otherwise). */
+  parts?: ProgressParts
+  tone?: Tone
+  label?: string
+  showPercent?: boolean
+  size?: "sm" | "md"
+  className?: string
+}
+
+export function Meter({ value, parts, tone = "run", label, showPercent, size = "md", className }: MeterProps) {
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0))
+  const pct = Math.round(clamped * 100)
+  const useSegments = parts && parts.total > 0 && parts.total <= 12
+
+  return (
+    <div
+      className={`gk-meter${className ? ` ${className}` : ""}`}
+      data-tone={tone}
+      data-size={size}
+      data-way=""
+      role="progressbar"
+      aria-label={label ?? "Progress"}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={pct}
+    >
+      {(label || showPercent) && (
+        <div className="gk-meter-head">
+          <span>{label ?? ""}</span>
+          {showPercent && (
+            <span className="gk-meter-pct">
+              {parts && parts.total > 0 ? `${parts.done}/${parts.total} · ` : ""}
+              {pct}%
+            </span>
+          )}
+        </div>
+      )}
+      {useSegments ? (
+        <div className="gk-meter-segs">
+          {Array.from({ length: parts.total }, (_, i) => {
+            const done = parts.done
+            const repair = parts.repair ?? 0
+            const active = parts.active ?? 0
+            const s = i < done ? "done" : i < done + repair ? "repair" : i < done + repair + active ? "active" : "next"
+            return <span key={i} className="gk-meter-seg" data-s={s} />
+          })}
+        </div>
+      ) : (
+        <div className="gk-meter-track">
+          {parts && parts.total > 0 && (parts.active ?? 0) > 0 && (
+            <span
+              className="gk-meter-active"
+              style={{ transform: `scaleX(${Math.min(1, (parts.done + (parts.active ?? 0) + (parts.repair ?? 0)) / parts.total)})` }}
+            />
+          )}
+          {parts && parts.total > 0 && (parts.repair ?? 0) > 0 && (
+            <span
+              className="gk-meter-repair"
+              style={{ transform: `scaleX(${Math.min(1, (parts.done + (parts.repair ?? 0)) / parts.total)})` }}
+            />
+          )}
+          <span className="gk-meter-fill" style={{ transform: `scaleX(${clamped})` }} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+export type RingProps = {
+  value: number
+  parts?: ProgressParts
+  tone?: Tone
+  size?: number
+  stroke?: number
+  label?: string
+  sublabel?: string
+  center?: ReactNode
+  className?: string
+}
+
+export function Ring({
+  value,
+  parts,
+  tone = "run",
+  size = 56,
+  stroke = 4.5,
+  label,
+  sublabel,
+  center,
+  className,
+}: RingProps) {
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0))
+  const pct = Math.round(clamped * 100)
+  const r = (size - stroke) / 2
+  const c = 2 * Math.PI * r
+  const offset = c * (1 - clamped)
+
+  return (
+    <div
+      className={`gk-ring${className ? ` ${className}` : ""}`}
+      data-tone={tone}
+      data-goal=""
+      style={{ width: size, height: size }}
+      role="progressbar"
+      aria-label={label ?? "Progress"}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={pct}
+    >
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+        <circle className="gk-ring-track" cx={size / 2} cy={size / 2} r={r} strokeWidth={stroke} />
+        <circle
+          className="gk-ring-fill"
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          strokeWidth={stroke}
+          strokeDasharray={c}
+          strokeDashoffset={offset}
+        />
+      </svg>
+      <div className="gk-ring-center">
+        {center ?? (
+          <div>
+            <div className="gk-ring-val">{parts && parts.total > 0 ? `${parts.done}/${parts.total}` : `${pct}%`}</div>
+            {sublabel && <div className="gk-ring-sub">{sublabel}</div>}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export type TabItem = {
+  id: string
+  label: string
+  count?: number
+  tone?: Tone
+  icon?: ReactNode
+  tip?: string
+  disabled?: boolean
+}
+
+export type TabsProps = {
+  items: readonly TabItem[]
+  value: string
+  onChange: (id: string) => void
+  label: string
+  className?: string
+}
+
+export function Tabs({ items, value, onChange, label, className }: TabsProps) {
+  const btnRefs = useRef<(HTMLButtonElement | null)[]>([])
+
+  const select = (id: string, el?: HTMLElement | null) => {
+    if (id === value) return
+    feel("switch", { el })
+    onChange(id)
+  }
+
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const enabled = items.map((it, i) => ({ it, i })).filter(x => !x.it.disabled)
+    if (!enabled.length) return
+    const curPos = enabled.findIndex(x => x.it.id === value)
+    let nextPos = curPos
+    if (e.key === "ArrowRight") nextPos = (curPos + 1) % enabled.length
+    else if (e.key === "ArrowLeft") nextPos = (curPos - 1 + enabled.length) % enabled.length
+    else if (e.key === "Home") nextPos = 0
+    else if (e.key === "End") nextPos = enabled.length - 1
+    else return
+    e.preventDefault()
+    const target = enabled[nextPos]!
+    const btn = btnRefs.current[target.i]
+    btn?.focus()
+    select(target.it.id, btn)
+  }
+
+  return (
+    <div className={`gk-tabs${className ? ` ${className}` : ""}`} role="tablist" aria-label={label} onKeyDown={onKeyDown}>
+      {items.map((it, i) => {
+        const selected = it.id === value
+        const btn = (
+          <button
+            key={it.id}
+            ref={el => { btnRefs.current[i] = el }}
+            type="button"
+            role="tab"
+            className="gk-tab"
+            aria-selected={selected}
+            tabIndex={selected ? 0 : -1}
+            disabled={it.disabled}
+            data-tone={it.tone ?? "run"}
+            onClick={e => select(it.id, e.currentTarget)}
+          >
+            {it.icon}
+            <span>{it.label}</span>
+            {it.count !== undefined && it.count > 0 && (
+              <span className="gk-tab-count" data-tone={it.tone ?? "calm"}>{it.count}</span>
+            )}
+          </button>
+        )
+        return it.tip ? <Tip key={it.id} text={it.tip} tone={it.tone}>{btn}</Tip> : btn
+      })}
+    </div>
+  )
+}
+
+// --- Tip (hover, keyboard focus, AND touch tap; viewport-clamped portal; screen-reader readout) ---
+
+let tipLiveListener: ((msg: string) => void) | undefined
+function announceTip(msg: string) {
+  tipLiveListener?.(msg)
+}
+
+export type TipProps = {
+  text: string
+  title?: string
+  tone?: Tone
+  /** Optional explicit trigger; if omitted, renders a 44px info button. */
+  children?: ReactNode
+  className?: string
+}
+
+export function Tip({ text, title, tone, children, className }: TipProps) {
+  const tipId = useId()
+  const wrapRef = useRef<HTMLSpanElement | null>(null)
+  const popRef = useRef<HTMLDivElement | null>(null)
+  const [open, setOpen] = useState(false)
+  const [pinned, setPinned] = useState(false)
+  const [pos, setPos] = useState<{ left: number; top: number }>({ left: -9999, top: -9999 })
+
+  const place = useCallback(() => {
+    const anchor = wrapRef.current
+    const pop = popRef.current
+    if (!anchor || !pop) return
+    const ar = anchor.getBoundingClientRect()
+    const pr = pop.getBoundingClientRect()
+    const pad = 10
+    const gap = 8
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    let left = ar.left + ar.width / 2 - pr.width / 2
+    left = Math.max(pad, Math.min(vw - pr.width - pad, left))
+    let top = ar.top - pr.height - gap
+    if (top < pad) top = ar.bottom + gap
+    if (top + pr.height > vh - pad) top = Math.max(pad, vh - pr.height - pad)
+    setPos({ left: Math.round(left), top: Math.round(top) })
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!open) return
+    place()
+  }, [open, text, title, place])
+
+  useEffect(() => {
+    if (!open) return
+    const onScrollOrResize = () => place()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false)
+        setPinned(false)
+      }
+    }
+    const onDocPointer = (e: PointerEvent) => {
+      const target = e.target as Node | null
+      if (wrapRef.current?.contains(target) || popRef.current?.contains(target)) return
+      setOpen(false)
+      setPinned(false)
+    }
+    window.addEventListener("scroll", onScrollOrResize, true)
+    window.addEventListener("resize", onScrollOrResize)
+    window.addEventListener("keydown", onKey)
+    document.addEventListener("pointerdown", onDocPointer, true)
+    return () => {
+      window.removeEventListener("scroll", onScrollOrResize, true)
+      window.removeEventListener("resize", onScrollOrResize)
+      window.removeEventListener("keydown", onKey)
+      document.removeEventListener("pointerdown", onDocPointer, true)
+    }
+  }, [open, place])
+
+  const openReadout = () => {
+    setOpen(true)
+    announceTip(title ? `${title}. ${text}` : text)
+  }
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLSpanElement>) => {
+    if (e.pointerType !== "touch") return
+    // On touch: toggle the tip so users can inspect tooltips without hover!
+    // If the child is an interactive button/link, open briefly alongside its action; if non-interactive, toggle cleanly.
+    const target = e.target as Element | null
+    const interactive = target?.closest("button, a, input, select, textarea")
+    if (!interactive) {
+      e.preventDefault()
+      setPinned(p => {
+        const next = !p
+        setOpen(next)
+        if (next) {
+          feel("press", { silent: true })
+          announceTip(title ? `${title}. ${text}` : text)
+        }
+        return next
+      })
+    } else {
+      openReadout()
+    }
+  }
+
+  if (!text) return <>{children}</>
+
+  const portal =
+    open && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            ref={popRef}
+            id={tipId}
+            role="tooltip"
+            className="gk-tip-pop"
+            data-tone={tone}
+            style={{ left: pos.left, top: pos.top }}
+          >
+            {title && <span className="gk-tip-title">{title}</span>}
+            <span>{text}</span>
+          </div>,
+          document.body,
+        )
+      : null
+
+  return (
+    <>
+      <span
+        ref={wrapRef}
+        className={`gk-tip-wrap${className ? ` ${className}` : ""}`}
+        aria-describedby={open ? tipId : undefined}
+        onMouseEnter={() => { if (!pinned) setOpen(true) }}
+        onMouseLeave={() => { if (!pinned) setOpen(false) }}
+        onFocusCapture={() => openReadout()}
+        onBlurCapture={e => {
+          if (!wrapRef.current?.contains(e.relatedTarget as Node | null)) {
+            setOpen(false)
+            setPinned(false)
+          }
+        }}
+        onPointerDown={onPointerDown}
+      >
+        {children ?? (
+          <button
+            type="button"
+            className="gk-tip-btn"
+            aria-label={title ?? "Details"}
+            aria-expanded={open}
+            onClick={() => {
+              setPinned(p => {
+                const next = !p
+                setOpen(next)
+                if (next) openReadout()
+                return next
+              })
+            }}
+          >
+            <Glyph name="info" size={16} />
+          </button>
+        )}
+      </span>
+      {portal}
+    </>
+  )
+}
+
+/** Visually hidden live region so touched tooltips are always announced by screen readers. */
+export function TipAnnouncer() {
+  const [msg, setMsg] = useState("")
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | undefined
+    tipLiveListener = text => {
+      setMsg("")
+      requestAnimationFrame(() => setMsg(text))
+      if (t !== undefined) clearTimeout(t)
+      t = setTimeout(() => setMsg(""), 4000)
+    }
+    return () => {
+      tipLiveListener = undefined
+      if (t !== undefined) clearTimeout(t)
+    }
+  }, [])
+  return <div className="gk-sr" role="status" aria-live="polite" aria-atomic="true">{msg}</div>
+}
+
+// --- Sheet (bottom sheet on phone with swipe-down & keyboard-open awareness, side drawer on desktop, Escape & focus trap) ---
+
+const FOCUSABLE =
+  'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+
+export type SheetProps = {
+  open: boolean
+  onClose: () => void
+  title: string
+  subtitle?: string
+  tone?: Tone
+  headerExtra?: ReactNode
+  footer?: ReactNode
+  children: ReactNode
+}
+
+export function Sheet({ open, onClose, title, subtitle, tone = "calm", headerExtra, footer, children }: SheetProps) {
+  const titleId = useId()
+  const sheetRef = useRef<HTMLDivElement | null>(null)
+  const triggerRef = useRef<HTMLElement | null>(null)
+  const [dragY, setDragY] = useState(0)
+  const dragStart = useRef<{ y: number; at: number } | null>(null)
+  const [vv, setVv] = useState<{ h?: number; kb: number }>({ kb: 0 })
+
+  // Save triggering element, lock scroll, trap focus, restore focus on close.
+  useEffect(() => {
+    if (!open) return
+    triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    feel("open")
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = "hidden"
+
+    const raf = requestAnimationFrame(() => {
+      const box = sheetRef.current
+      if (!box) return
+      const first = box.querySelector<HTMLElement>(FOCUSABLE)
+      ;(first ?? box).focus({ preventScroll: true })
+    })
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault()
+        e.stopPropagation()
+        feel("close")
+        onClose()
+        return
+      }
+      if (e.key !== "Tab") return
+      const box = sheetRef.current
+      if (!box) return
+      const nodes = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(n => n.offsetParent !== null)
+      if (!nodes.length) {
+        e.preventDefault()
+        box.focus()
+        return
+      }
+      const first = nodes[0]!
+      const last = nodes[nodes.length - 1]!
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === box)) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault()
+        first.focus()
+      }
+    }
+
+    // Track visualViewport for open software keyboards on mobile Safari/Chrome.
+    const updateViewport = () => {
+      const vp = window.visualViewport
+      if (!vp) return
+      const kb = Math.max(0, Math.round(window.innerHeight - vp.height - vp.offsetTop))
+      setVv({ h: Math.round(vp.height), kb })
+    }
+    updateViewport()
+    window.visualViewport?.addEventListener("resize", updateViewport)
+    window.visualViewport?.addEventListener("scroll", updateViewport)
+    window.addEventListener("keydown", onKey, true)
+
+    return () => {
+      cancelAnimationFrame(raf)
+      document.body.style.overflow = prevOverflow
+      window.visualViewport?.removeEventListener("resize", updateViewport)
+      window.visualViewport?.removeEventListener("scroll", updateViewport)
+      window.removeEventListener("keydown", onKey, true)
+      setDragY(0)
+      const ret = triggerRef.current
+      if (ret && ret.isConnected) ret.focus({ preventScroll: true })
+    }
+  }, [open, onClose])
+
+  if (!open || typeof document === "undefined") return null
+
+  const onDragStart = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (window.innerWidth > 760) return
+    dragStart.current = { y: e.clientY, at: performance.now() }
+    e.currentTarget.setPointerCapture?.(e.pointerId)
+  }
+
+  const onDragMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!dragStart.current) return
+    const dy = Math.max(0, e.clientY - dragStart.current.y)
+    setDragY(dy)
+  }
+
+  const onDragEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!dragStart.current) return
+    const dy = Math.max(0, e.clientY - dragStart.current.y)
+    const dt = Math.max(1, performance.now() - dragStart.current.at)
+    dragStart.current = null
+    if (dy > 90 || (dy > 35 && dy / dt > 0.45)) {
+      feel("close")
+      onClose()
+    } else {
+      setDragY(0)
+    }
+  }
+
+  const sheetStyle = {
+    "--gk-vv-h": vv.h ? `${vv.h}px` : undefined,
+    "--gk-kb": `${vv.kb}px`,
+    transform: dragY > 0 ? `translateY(${dragY}px)` : undefined,
+  } as React.CSSProperties
+
+  return createPortal(
+    <div
+      className="gk-sheet-backdrop"
+      onMouseDown={e => {
+        if (e.target === e.currentTarget) {
+          feel("close")
+          onClose()
+        }
+      }}
+    >
+      <div
+        ref={sheetRef}
+        className="gk-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        data-tone={tone}
+        style={sheetStyle}
+      >
+        <div
+          className="gk-sheet-grab-bar"
+          onPointerDown={onDragStart}
+          onPointerMove={onDragMove}
+          onPointerUp={onDragEnd}
+          onPointerCancel={onDragEnd}
+        >
+          <span className="gk-sheet-grab" aria-hidden="true" />
+        </div>
+        <header
+          className="gk-sheet-head"
+          onPointerDown={onDragStart}
+          onPointerMove={onDragMove}
+          onPointerUp={onDragEnd}
+          onPointerCancel={onDragEnd}
+        >
+          <div className="gk-sheet-titles">
+            <h2 id={titleId} className="gk-sheet-title">{title}</h2>
+            {subtitle && <p className="gk-sheet-sub">{subtitle}</p>}
+          </div>
+          {headerExtra}
+          <button
+            type="button"
+            className="gk-sheet-close"
+            aria-label="Close"
+            onClick={() => {
+              feel("close")
+              onClose()
+            }}
+          >
+            <Glyph name="close" size={18} />
+          </button>
+        </header>
+        <div className="gk-sheet-body">{children}</div>
+        {footer && <footer className="gk-sheet-foot">{footer}</footer>}
+      </div>
+    </div>,
+    document.body,
+  )
+}
+
+// --- Empty & Skeleton ---
+
+export function Empty({
+  title,
+  text,
+  tone = "calm",
+  icon,
+  action,
+  className,
+}: {
+  title: string
+  text?: string
+  tone?: Tone
+  icon?: ReactNode
+  action?: ReactNode
+  className?: string
+}) {
+  return (
+    <Plate tone={tone} cut="sm" flush className={className}>
+      <div className="gk-empty">
+        <div className="gk-empty-head">
+          {icon ?? <Glyph name="empty" size={16} />}
+          <span>{title}</span>
+        </div>
+        {text && <p className="gk-empty-text">{text}</p>}
+        {action}
+      </div>
+    </Plate>
+  )
+}
+
+export function Skeleton({
+  kind = "card",
+  lines = 3,
+  width,
+  height,
+  className,
+}: {
+  kind?: "line" | "card" | "stat" | "ring" | "quest"
+  lines?: number
+  width?: number | string
+  height?: number | string
+  className?: string
+}) {
+  if (kind === "line") {
+    return (
+      <span
+        className={`gk-skel${className ? ` ${className}` : ""}`}
+        aria-hidden="true"
+        style={{ width: width ?? "100%", height: height ?? 16 }}
+      />
+    )
+  }
+  if (kind === "ring") {
+    const s = typeof width === "number" ? width : 56
+    return (
+      <span
+        className={`gk-skel${className ? ` ${className}` : ""}`}
+        aria-hidden="true"
+        style={{ width: s, height: s, borderRadius: "50%" }}
+      />
+    )
+  }
+  if (kind === "stat") {
+    return (
+      <div className={`gk-stats${className ? ` ${className}` : ""}`} aria-hidden="true">
+        {Array.from({ length: Math.max(2, lines) }, (_, i) => (
+          <span key={i} className="gk-skel" style={{ height: 48 }} />
+        ))}
+      </div>
+    )
+  }
+  return (
+    <Plate tone="calm" cut="sm" className={className} aria-hidden="true">
+      <div className="gk-skel-stack">
+        <span className="gk-skel" style={{ width: "56%", height: 18 }} />
+        {Array.from({ length: Math.max(1, lines - 1) }, (_, i) => (
+          <span key={i} className="gk-skel" style={{ width: i === lines - 2 ? "72%" : "100%", height: 13 }} />
+        ))}
+      </div>
+    </Plate>
+  )
+}
+
+// --- Toast & ToastStack ---
+
+export type ToastItem = {
+  id: string
+  text: string
+  tone?: Tone
+  action?: { label: string; onClick: () => void }
+}
+
+const toastListeners = new Set<() => void>()
+let toastList: ToastItem[] = []
+let toastSeq = 1
+const toastTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+function emitToasts() {
+  for (const f of toastListeners) f()
+}
+
+export function pushToast(text: string, opts?: { tone?: Tone; ms?: number; action?: ToastItem["action"] }): string {
+  const id = `t${toastSeq++}`
+  const item: ToastItem = { id, text, tone: opts?.tone ?? "calm", action: opts?.action }
+  toastList = [...toastList.slice(-2), item]
+  emitToasts()
+  const ms = opts?.ms ?? 3800
+  if (ms > 0) {
+    toastTimers.set(
+      id,
+      setTimeout(() => dismissToast(id), ms),
+    )
+  }
+  return id
+}
+
+export function dismissToast(id: string) {
+  const timer = toastTimers.get(id)
+  if (timer !== undefined) {
+    clearTimeout(timer)
+    toastTimers.delete(id)
+  }
+  if (!toastList.some(t => t.id === id)) return
+  toastList = toastList.filter(t => t.id !== id)
+  emitToasts()
+}
+
+export function clearToasts() {
+  for (const t of toastTimers.values()) clearTimeout(t)
+  toastTimers.clear()
+  toastList = []
+  emitToasts()
+}
+
+export function Toast({ item, onDismiss }: { item: ToastItem; onDismiss?: (id: string) => void }) {
+  return (
+    <div className="gk-toast" data-tone={item.tone ?? "calm"} role="status" aria-live="polite">
+      <span className="gk-toast-body">{item.text}</span>
+      {item.action && (
+        <Button kind="quiet" size="sm" onClick={item.action.onClick}>
+          {item.action.label}
+        </Button>
+      )}
+      {onDismiss && (
+        <button
+          type="button"
+          className="gk-toast-close"
+          aria-label="Dismiss"
+          onClick={() => {
+            feel("close")
+            onDismiss(item.id)
+          }}
+        >
+          <Glyph name="close" size={14} />
+        </button>
+      )}
+    </div>
+  )
+}
+
+export function ToastStack({ items, onDismiss }: { items?: readonly ToastItem[]; onDismiss?: (id: string) => void }) {
+  const storeItems = useSyncExternalStore(
+    f => {
+      toastListeners.add(f)
+      return () => { toastListeners.delete(f) }
+    },
+    () => toastList,
+    () => toastList,
+  )
+  const list = items ?? storeItems
+  const dismiss = onDismiss ?? dismissToast
+  if (!list.length || typeof document === "undefined") return null
+  return createPortal(
+    <div className="gk-toast-stack" aria-label="Notifications">
+      {list.map(it => <Toast key={it.id} item={it} onDismiss={dismiss} />)}
+    </div>,
+    document.body,
+  )
+}
+
+// --- List with keyboard navigation (ArrowUp/Down, j/k, Home/End, Enter/Space) ---
+
+export type ListProps<T> = {
+  items: readonly T[]
+  keyOf: (item: T) => string
+  renderItem: (item: T, opts: { active: boolean; selected: boolean; index: number }) => ReactNode
+  onSelect?: (item: T) => void
+  selectedKey?: string
+  label: string
+  empty?: ReactNode
+  dense?: boolean
+  className?: string
+}
+
+export function List<T>({
+  items,
+  keyOf,
+  renderItem,
+  onSelect,
+  selectedKey,
+  label,
+  empty,
+  dense,
+  className,
+}: ListProps<T>) {
+  const [activeIndex, setActiveIndex] = useState(0)
+  const itemRefs = useRef<(HTMLDivElement | null)[]>([])
+
+  useEffect(() => {
+    if (activeIndex >= items.length && items.length > 0) setActiveIndex(items.length - 1)
+  }, [items.length, activeIndex])
+
+  useEffect(() => {
+    if (!selectedKey) return
+    const idx = items.findIndex(it => keyOf(it) === selectedKey)
+    if (idx >= 0) setActiveIndex(idx)
+  }, [selectedKey, items, keyOf])
+
+  if (!items.length) return <>{empty ?? null}</>
+
+  const move = (next: number) => {
+    const clamped = Math.max(0, Math.min(items.length - 1, next))
+    setActiveIndex(clamped)
+    const node = itemRefs.current[clamped]
+    if (node) {
+      node.focus()
+      node.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" })
+    }
+    feel("switch", { silent: true })
+  }
+
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const target = e.target as Element | null
+    if (target?.closest("input, textarea, select")) return
+    if (e.key === "ArrowDown" || e.key === "j") {
+      e.preventDefault()
+      move(activeIndex + 1)
+    } else if (e.key === "ArrowUp" || e.key === "k") {
+      e.preventDefault()
+      move(activeIndex - 1)
+    } else if (e.key === "Home") {
+      e.preventDefault()
+      move(0)
+    } else if (e.key === "End") {
+      e.preventDefault()
+      move(items.length - 1)
+    } else if ((e.key === "Enter" || e.key === " ") && target === itemRefs.current[activeIndex]) {
+      e.preventDefault()
+      const it = items[activeIndex]
+      if (it && onSelect) {
+        feel("open", { el: itemRefs.current[activeIndex] })
+        onSelect(it)
+      }
+    }
+  }
+
+  return (
+    <div
+      className={`gk-list${className ? ` ${className}` : ""}`}
+      role="listbox"
+      aria-label={label}
+      data-dense={dense || undefined}
+      onKeyDown={onKeyDown}
+    >
+      {items.map((item, index) => {
+        const k = keyOf(item)
+        const selected = selectedKey === k
+        const active = index === activeIndex
+        return (
+          <div
+            key={k}
+            ref={el => { itemRefs.current[index] = el }}
+            role="option"
+            aria-selected={selected}
+            tabIndex={active ? 0 : -1}
+            className="gk-list-item"
+            onFocus={() => setActiveIndex(index)}
+            onClick={e => {
+              setActiveIndex(index)
+              if (onSelect && !(e.target as Element)?.closest("button, a")) {
+                feel("open", { el: e.currentTarget })
+                onSelect(item)
+              }
+            }}
+          >
+            {renderItem(item, { active, selected, index })}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+// ==========================================================================
+// 5. PAGE HUD SECTIONS: Hud, You, Now, Left, Done, Stats
+// ==========================================================================
+
+export type HudProps = {
+  title: string
+  /** The one sentence explaining what this is. */
+  gets: string
+  state: string
+  tone: Tone
+  eta?: Eta
+  /** 0 to 1 from real finished parts. */
+  progress?: number
+  parts?: ProgressParts
+  why?: string
+  /** Optional prefix badge (e.g. "#14" or campaign name). */
+  crumb?: ReactNode
+  back?: { label: string; onClick: () => void }
+  extra?: ReactNode
+  className?: string
+}
+
+export function Hud({
+  title,
+  gets,
+  state,
+  tone,
+  eta,
+  progress,
+  parts,
+  why,
+  crumb,
+  back,
+  extra,
+  className,
+}: HudProps) {
+  return (
+    <Plate as="header" tone={tone} cut="lg" className={`gk-hud${className ? ` ${className}` : ""}`}>
+      <div className="gk-hud-top">
+        <div className="gk-hud-left">
+          {back && (
+            <Button kind="quiet" size="sm" icon={<Glyph name="back" size={14} />} onClick={back.onClick}>
+              {back.label}
+            </Button>
+          )}
+          {crumb}
+          <Tag
+            tone={tone}
+            size="md"
+            pulse={tone === "run"}
+            shape={tone === "done" ? "check" : tone === "bad" ? "repair" : tone === "you" ? "bolt" : "dot"}
+          >
+            {state}
+          </Tag>
+          {eta && (
+            <Tip text={eta.why ?? `Estimated ${formatEta(eta)} until live.`}>
+              <span className="gk-eta">
+                <Glyph name="clock" size={13} />
+                <span>{formatEta(eta)}</span>
+              </span>
+            </Tip>
+          )}
+        </div>
+        {extra}
+      </div>
+
+      <div className="gk-hud-title-row">
+        <div className="gk-hud-titles">
+          <h1 className="gk-hud-title">{title}</h1>
+          <p className="gk-hud-gets">{gets}</p>
+          {why && <p className="gk-hud-why">{why}</p>}
+        </div>
+        {progress !== undefined && <Ring value={progress} parts={parts} tone={tone} size={56} label={`${title} progress`} />}
+      </div>
+
+      {progress !== undefined && <Meter value={progress} parts={parts} tone={tone} showPercent label="Progress" />}
+    </Plate>
+  )
+}
+
+export type YouProps = {
+  text?: string
+  moves?: readonly Move[]
+  onMove?: (move: Move) => void
+  title?: string
+  busyId?: string
+  disabled?: boolean
+  className?: string
+}
+
+/** The gold plate with what the owner has to do and its buttons. Renders nothing when nothing to do. */
+export function You({ text, moves, onMove, title = "Needs you", busyId, disabled, className }: YouProps) {
+  if (!text && (!moves || !moves.length)) return null
+  return (
+    <Plate as="section" tone="you" cut="md" aria-label={title} className={`gk-you${className ? ` ${className}` : ""}`}>
+      <div className="gk-you-head">
+        <Glyph name="you" size={14} />
+        <span>{title}</span>
+      </div>
+      {text && <p className="gk-you-text">{text}</p>}
+      {moves && moves.length > 0 && (
+        <div className="gk-you-moves">
+          {moves.map(m => (
+            <Button
+              key={m.id}
+              kind={m.asksFirst ? "danger" : m.main ? "you" : "quiet"}
+              asksFirst={m.asksFirst}
+              tip={m.tip}
+              loading={busyId === m.id}
+              disabled={disabled || (busyId !== undefined && busyId !== m.id)}
+              onClick={() => onMove?.(m)}
+            >
+              {m.say}
+            </Button>
+          ))}
+        </div>
+      )}
+    </Plate>
+  )
+}
+
+export type NowProps = {
+  items: readonly Doing[]
+  label?: string
+  now?: number
+  onSelect?: (doing: Doing) => void
+  className?: string
+}
+
+/** Who is at work right now, with live elapsed time moving by itself. */
+export function Now({ items, label = "Now", now: overrideNow, onSelect, className }: NowProps) {
+  const now = useClock(overrideNow)
+  if (!items.length) return null
+
+  return (
+    <section className={`gk-now${className ? ` ${className}` : ""}`} aria-label={label}>
+      <div className="gk-section-head">
+        <span>{label}</span>
+        <span className="gk-num">{items.length} active</span>
+      </div>
+      <div className="gk-now-list">
+        {items.map(d => {
+          const tip = [d.model && `Model: ${d.model}`, d.server && `Server: ${d.server}`].filter(Boolean).join(" · ")
+          const body = (
+            <>
+              <SigilFrame sigil={d.sigil} kind={d.kind} tone="run" size={34} active />
+              <div className="gk-now-body">
+                <div className="gk-now-who">
+                  <span className="gk-now-who-name">{d.who}</span>
+                  <span className="gk-now-kind">{d.kind}</span>
+                </div>
+                <div className="gk-now-does">{d.does}</div>
+              </div>
+              <span className="gk-now-time">
+                <span className="gk-live-pulse" aria-hidden="true" />
+                <span>{formatSince(d.since, now)}</span>
+              </span>
+            </>
+          )
+          const row = onSelect ? (
+            <button
+              key={d.key}
+              type="button"
+              className="gk-now-row"
+              onClick={e => {
+                feel("open", { el: e.currentTarget })
+                onSelect(d)
+              }}
+            >
+              {body}
+            </button>
+          ) : (
+            <div key={d.key} className="gk-now-row">{body}</div>
+          )
+          return tip ? <Tip key={d.key} text={tip} title={`${d.who} (${d.kind})`}>{row}</Tip> : row
+        })}
+      </div>
+    </section>
+  )
+}
+
+export type LeftProps = {
+  items: readonly Line[]
+  eta?: Eta
+  why?: string
+  max?: number
+  label?: string
+  onItem?: (line: Line) => void
+  className?: string
+}
+
+/** The checklist of what is left (at most five lines by default) and when it is live. */
+export function Left({ items, eta, why, max = 5, label = "Left", onItem, className }: LeftProps) {
+  if (!items.length && !why) return null
+  const shown = items.slice(0, max)
+  const extraCount = Math.max(0, items.length - shown.length)
+
+  return (
+    <section className={`gk-left${className ? ` ${className}` : ""}`} aria-label={label}>
+      <div className="gk-section-head">
+        <span>{label}</span>
+        <span className="gk-num">
+          {eta ? `Live in ${formatEta(eta)}` : `${items.length} left`}
+        </span>
+      </div>
+      {why && <p className="gk-hud-why">{why}</p>}
+      <div className="gk-lines">
+        {shown.map(l => {
+          const iconName: GlyphName =
+            l.state === "done" ? "check" : l.state === "now" ? "now" : l.state === "repair" ? "repair" : "next"
+          const content = (
+            <>
+              <span className="gk-line-mark" aria-hidden="true">
+                <Glyph name={iconName} size={14} />
+              </span>
+              <span className="gk-line-text">{l.text}</span>
+              <span className="gk-line-meta">
+                {l.ms !== undefined && <span>{formatMs(l.ms)}</span>}
+              </span>
+            </>
+          )
+          const el = onItem ? (
+            <button
+              key={l.key}
+              type="button"
+              className="gk-line"
+              data-state={l.state}
+              onClick={e => {
+                feel("tick", { el: e.currentTarget })
+                onItem(l)
+              }}
+            >
+              {content}
+            </button>
+          ) : (
+            <div key={l.key} className="gk-line" data-state={l.state}>{content}</div>
+          )
+          return l.proof ? <Tip key={l.key} text={l.proof} title="Proof">{el}</Tip> : el
+        })}
+        {extraCount > 0 && (
+          <div className="gk-line" data-state="next">
+            <span className="gk-line-mark" aria-hidden="true">+</span>
+            <span className="gk-line-text gk-num">+{extraCount} more steps</span>
+            <span className="gk-line-meta" />
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
+
+export type DoneProps = {
+  items: readonly Line[]
+  label?: string
+  defaultOpen?: boolean
+  onItem?: (line: Line) => void
+  className?: string
+}
+
+/** Folded done list with a tabular number; expands cleanly on tap/Enter. */
+export function Done({ items, label = "Done", defaultOpen = false, onItem, className }: DoneProps) {
+  const [open, setOpen] = useState(defaultOpen)
+  const panelId = useId()
+  if (!items.length) return null
+
+  return (
+    <section className={className} aria-label={label}>
+      <button
+        type="button"
+        className="gk-done-toggle"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={e => {
+          const next = !open
+          feel(next ? "open" : "close", { el: e.currentTarget })
+          setOpen(next)
+        }}
+      >
+        <span className="gk-done-left">
+          <Glyph name="check" size={14} />
+          <span>{label}</span>
+          <span className="gk-tab-count" data-tone="done">{items.length}</span>
+        </span>
+        <Glyph name="down" size={14} className="gk-done-chev" />
+      </button>
+      {open && (
+        <div id={panelId} className="gk-done-body gk-lines">
+          {items.map(l => {
+            const content = (
+              <>
+                <span className="gk-line-mark" aria-hidden="true">
+                  <Glyph name="check" size={14} />
+                </span>
+                <span className="gk-line-text">{l.text}</span>
+                <span className="gk-line-meta">
+                  {l.ms !== undefined && <span>{formatMs(l.ms)}</span>}
+                </span>
+              </>
+            )
+            const el = onItem ? (
+              <button
+                key={l.key}
+                type="button"
+                className="gk-line"
+                data-state="done"
+                onClick={e => {
+                  feel("open", { el: e.currentTarget })
+                  onItem(l)
+                }}
+              >
+                {content}
+              </button>
+            ) : (
+              <div key={l.key} className="gk-line" data-state="done">{content}</div>
+            )
+            return l.proof ? <Tip key={l.key} text={l.proof} title="Proof">{el}</Tip> : el
+          })}
+        </div>
+      )}
+    </section>
+  )
+}
+
+export type StatsProps = {
+  items: readonly Stat[]
+  onSelect?: (stat: Stat) => void
+  dense?: boolean
+  label?: string
+  className?: string
+}
+
+/** Developer numbers: tabular, always in the same place, each with a tooltip, one tap opens what is behind it. */
+export function Stats({ items, onSelect, dense, label = "Developer stats", className }: StatsProps) {
+  if (!items.length) return null
+  return (
+    <div className={`gk-stats${className ? ` ${className}` : ""}`} data-dense={dense || undefined} role="group" aria-label={label}>
+      {items.map(s => {
+        const inner = (
+          <>
+            <span className="gk-stat-name">{s.name}</span>
+            <span className="gk-stat-val">{s.value}</span>
+          </>
+        )
+        const cell = onSelect ? (
+          <button
+            type="button"
+            className="gk-stat"
+            data-tone={s.tone ?? "calm"}
+            onClick={e => {
+              feel("open", { el: e.currentTarget })
+              onSelect(s)
+            }}
+          >
+            {inner}
+          </button>
+        ) : (
+          <div className="gk-stat" data-tone={s.tone ?? "calm"} tabIndex={0}>
+            {inner}
+          </div>
+        )
+        return (
+          <Tip key={s.key} text={s.tip} title={s.name} tone={s.tone}>
+            {cell}
+          </Tip>
+        )
+      })}
+    </div>
+  )
+}
+
+// ==========================================================================
+// 6. COMPOSITE GLANCE CARDS: QuestCard (line | card | large) & GodCard
+// ==========================================================================
+
+export type QuestCardSize = "line" | "card" | "large"
+
+export type QuestCardProps = {
+  quest: QuestGlance
+  size?: QuestCardSize
+  onOpen?: (quest: QuestGlance) => void
+  onMove?: (move: Move, quest: QuestGlance) => void
+  onStat?: (stat: Stat, quest: QuestGlance) => void
+  onItem?: (line: Line, quest: QuestGlance) => void
+  onDoing?: (doing: Doing, quest: QuestGlance) => void
+  selected?: boolean
+  now?: number
+  className?: string
+}
+
+function partsOf(q: QuestGlance): ProgressParts | undefined {
+  const done = q.done.length
+  const active = q.left.filter(l => l.state === "now").length
+  const repair = q.left.filter(l => l.state === "repair").length
+  const total = done + q.left.length
+  return total > 0 ? { done, active, repair, total } : undefined
+}
+
+export const QuestCard = memo(function QuestCard({
+  quest,
+  size = "card",
+  onOpen,
+  onMove,
+  onStat,
+  onItem,
+  onDoing,
+  selected,
+  now,
+  className,
+}: QuestCardProps) {
+  const parts = useMemo(() => partsOf(quest), [quest.done, quest.left])
+  const effectiveTone: Tone = quest.you ? "you" : quest.tone
+  const primaryMove = quest.you?.moves.find(m => m.main) ?? quest.you?.moves[0]
+
+  if (size === "line") {
+    return (
+      <Plate
+        as="article"
+        tone={effectiveTone}
+        cut="sm"
+        pad="sm"
+        interactive={!!onOpen}
+        selected={selected}
+        data-quest={quest.id}
+        data-size="line"
+        className={`gk-qcard${className ? ` ${className}` : ""}`}
+        onClick={onOpen ? e => {
+          if ((e.target as Element)?.closest("button, a")) return
+          feel("open", { el: e.currentTarget })
+          onOpen(quest)
+        } : undefined}
+      >
+        <div className="gk-qline">
+          <span className="gk-qnum">#{quest.n}</span>
+          <div className="gk-qline-main">
+            <div className="gk-qline-title">{quest.title}</div>
+            <div className="gk-qline-sub">{quest.you ? quest.you.text : quest.gets}</div>
+          </div>
+          <div className="gk-qline-right">
+            <div className="gk-qline-bar">
+              <Meter value={quest.progress} parts={parts} tone={effectiveTone} size="sm" label={`${quest.title} progress`} />
+            </div>
+            {primaryMove && onMove ? (
+              <Button
+                kind="you"
+                size="sm"
+                tip={primaryMove.tip}
+                onClick={() => onMove(primaryMove, quest)}
+              >
+                {primaryMove.say}
+              </Button>
+            ) : (
+              <Tag tone={effectiveTone} pulse={effectiveTone === "run"} shape={effectiveTone === "done" ? "check" : "dot"}>
+                {quest.eta ? formatEta(quest.eta) : quest.state}
+              </Tag>
+            )}
+          </div>
+        </div>
+      </Plate>
+    )
+  }
+
+  if (size === "large") {
+    return (
+      <div className={`gk-qcard gk-qlarge${className ? ` ${className}` : ""}`} data-quest={quest.id} data-size="large">
+        <Hud
+          title={quest.title}
+          gets={quest.gets}
+          state={quest.state}
+          tone={effectiveTone}
+          eta={quest.eta}
+          progress={quest.progress}
+          parts={parts}
+          why={quest.why}
+          crumb={<span className="gk-qnum">#{quest.n}</span>}
+        />
+        <You
+          text={quest.you?.text}
+          moves={quest.you?.moves}
+          onMove={onMove ? m => onMove(m, quest) : undefined}
+        />
+        <Now items={quest.now} now={now} onSelect={onDoing ? d => onDoing(d, quest) : undefined} />
+        <Left items={quest.left} eta={quest.eta} onItem={onItem ? l => onItem(l, quest) : undefined} />
+        <Done items={quest.done} onItem={onItem ? l => onItem(l, quest) : undefined} />
+        <Stats items={quest.stats} onSelect={onStat ? s => onStat(s, quest) : undefined} />
+      </div>
+    )
+  }
+
+  // Default: "card"
+  const activeWorker = quest.now[0]
+  return (
+    <Plate
+      as="article"
+      tone={effectiveTone}
+      cut="md"
+      interactive={!!onOpen}
+      selected={selected}
+      data-quest={quest.id}
+      data-size="card"
+      className={`gk-qcard gk-qbody${className ? ` ${className}` : ""}`}
+      onClick={onOpen ? e => {
+        if ((e.target as Element)?.closest("button, a")) return
+        feel("open", { el: e.currentTarget })
+        onOpen(quest)
+      } : undefined}
+    >
+      <div className="gk-qhead">
+        <div className="gk-qhead-left">
+          <span className="gk-qnum">#{quest.n}</span>
+          <h3 className="gk-qtitle">{quest.title}</h3>
+        </div>
+        <Tag
+          tone={effectiveTone}
+          pulse={effectiveTone === "run"}
+          shape={effectiveTone === "done" ? "check" : effectiveTone === "bad" ? "repair" : effectiveTone === "you" ? "bolt" : "dot"}
+        >
+          {quest.state}
+        </Tag>
+      </div>
+
+      <p className="gk-qgets">{quest.gets}</p>
+
+      {quest.you && (
+        <div className="gk-qcard-you">
+          <span className="gk-qcard-you-text">{quest.you.text}</span>
+          <div className="gk-you-moves">
+            {quest.you.moves.slice(0, 2).map(m => (
+              <Button
+                key={m.id}
+                kind={m.asksFirst ? "danger" : m.main ? "you" : "quiet"}
+                size="sm"
+                asksFirst={m.asksFirst}
+                tip={m.tip}
+                onClick={() => onMove?.(m, quest)}
+              >
+                {m.say}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {activeWorker && (
+        <div className="gk-qcard-now">
+          <span className="gk-qcard-now-who">
+            <span className="gk-live-pulse" aria-hidden="true" />
+            <span>{activeWorker.who}</span>
+            <span className="gk-now-kind">· {activeWorker.does}</span>
+          </span>
+          {quest.eta && <span className="gk-eta">{formatEta(quest.eta)}</span>}
+        </div>
+      )}
+
+      <Meter value={quest.progress} parts={parts} tone={effectiveTone} size="sm" showPercent label={quest.eta && !activeWorker ? `Live in ${formatEta(quest.eta)}` : undefined} />
+
+      {quest.stats.length > 0 && (
+        <Stats items={quest.stats.slice(0, 4)} dense onSelect={onStat ? s => onStat(s, quest) : undefined} />
+      )}
+    </Plate>
+  )
+})
+
+export type GodCardProps = {
+  god: GodGlance
+  sigil?: number
+  onOpen?: (god: GodGlance) => void
+  onOpenQuest?: (quest: QuestGlance) => void
+  onMove?: (move: Move, quest: QuestGlance) => void
+  onStat?: (stat: Stat, god: GodGlance) => void
+  selected?: boolean
+  compact?: boolean
+  className?: string
+}
+
+export const GodCard = memo(function GodCard({
+  god,
+  sigil = 1,
+  onOpen,
+  onOpenQuest,
+  onMove,
+  onStat,
+  selected,
+  compact,
+  className,
+}: GodCardProps) {
+  const effectiveTone: Tone = god.you.length > 0 ? "you" : god.tone
+  const topYou = god.you[0]
+
+  return (
+    <Plate
+      as="article"
+      tone={effectiveTone}
+      cut="lg"
+      interactive={!!onOpen}
+      selected={selected}
+      className={`gk-gcard${className ? ` ${className}` : ""}`}
+      onClick={onOpen ? e => {
+        if ((e.target as Element)?.closest("button, a")) return
+        feel("open", { el: e.currentTarget })
+        onOpen(god)
+      } : undefined}
+    >
+      <div className="gk-ghead">
+        <div className="gk-gwho">
+          <SigilFrame sigil={sigil} kind="workspace" tone={effectiveTone} size={42} active={god.running.length > 0} />
+          <div className="gk-hud-titles">
+            <h2 className="gk-gname">{god.name}</h2>
+            <p className="gk-gline">{god.line}</p>
+          </div>
+        </div>
+        <Tag tone={effectiveTone} size="md" pulse={god.running.length > 0 && god.you.length === 0}>
+          {god.you.length > 0 ? `${god.you.length} needs you` : god.running.length > 0 ? `${god.running.length} running` : "Quiet"}
+        </Tag>
+      </div>
+
+      <div className="gk-gcounts">
+        <div className="gk-gcount" data-tone={god.you.length > 0 ? "you" : "calm"}>
+          <span className="gk-gcount-n"><CountUp value={god.you.length} /></span>
+          <span className="gk-gcount-l">Needs you</span>
+        </div>
+        <div className="gk-gcount" data-tone={god.running.length > 0 ? "run" : "calm"}>
+          <span className="gk-gcount-n"><CountUp value={god.running.length} /></span>
+          <span className="gk-gcount-l">Running</span>
+        </div>
+        <div className="gk-gcount" data-tone={god.waiting.length > 0 ? "wait" : "calm"}>
+          <span className="gk-gcount-n"><CountUp value={god.waiting.length} /></span>
+          <span className="gk-gcount-l">Waiting</span>
+        </div>
+        <div className="gk-gcount" data-tone={god.lately.length > 0 ? "done" : "calm"}>
+          <span className="gk-gcount-n"><CountUp value={god.lately.length} /></span>
+          <span className="gk-gcount-l">Lately live</span>
+        </div>
+      </div>
+
+      {!compact && topYou && (
+        <QuestCard quest={topYou} size="line" onOpen={onOpenQuest} onMove={onMove} />
+      )}
+
+      {!compact && god.stats.length > 0 && (
+        <Stats items={god.stats} dense onSelect={onStat ? s => onStat(s, god) : undefined} />
+      )}
+    </Plate>
+  )
+})

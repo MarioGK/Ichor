@@ -5,14 +5,52 @@
   --blood: #d41328; --bright: #ff5565; --mine: #2b070d; --mine-seam: #6a111e; --ask: #f2b632; --done: #5ecb98;
   --hist-planning: #8d9ab3; --hist-preparing: #6fb7c4; --hist-building: var(--blood); --hist-repairing: #ff7052; --hist-judging: #d5d9e3;
   --hist-room: #e2a236; --hist-quest: #c48428; --hist-owner: var(--ask); --hist-live: var(--done); --hist-other: #9d856a; --hist-unknown: var(--seam-2);
+  /* Game HUD & kit tokens (dark) */
+  --plate-2: #0f1117; --silver-mid: #788296; --silver: #aab3c5; --silver-bright: #edf0f7;
+  --blood-deep: #4c0610; --blood-mid: #a00d20; --blood-bright: #ff6675; --blood-soft: #1b070b; --blood-border: #8b1322;
+  --gold: #f2b632; --gold-soft: #1f1706; --gold-border: #b88922; --gold-ink: #171000;
+  --done-soft: #091d14; --done-border: #256c4d; --done-ink: #5ecb98;
+  --bad: #e02034; --bad-bright: #ff6b78; --bad-soft: #24080c; --bad-border: #9c1a28;
+  --wait: #9da5b7; --wait-soft: #12151e; --wait-border: #485166;
+  --calm: #8f98ab; --calm-soft: #0e1016; --calm-border: #2f3442;
+  --mono: ui-monospace, "SF Mono", "DejaVu Sans Mono", Menlo, monospace;
+  --cut-sm: 6px; --cut-md: 10px; --cut-lg: 14px;
   font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 @media (prefers-color-scheme: light) {
-  :root {
-    color-scheme: light; --ground: #fff; --plate: #f5f6f8; --raise: #eaecf1; --seam: #dee1e8; --seam-2: #bfc4cf; --text: #15171d; --dim: #565c6b; --bright: #b80f24; --mine: #fcebed; --mine-seam: #efc0c7; --ask: #815200; --done: #0b7045;
+  :root:not([data-theme="dark"]) {
+    color-scheme: light; --ground: #fff; --plate: #f5f6f8; --raise: #eaecf1; --seam: #dee1e8; --seam-2: #bfc4cf; --text: #15171d; --dim: #4c5466; --bright: #b80f24; --mine: #fcebed; --mine-seam: #efc0c7; --ask: #815200; --done: #0b7045;
     --hist-planning: #4e5d78; --hist-preparing: #1f7484; --hist-building: var(--blood); --hist-repairing: #c43c1d; --hist-judging: #2e3442;
     --hist-room: #a36a00; --hist-quest: #b87c14; --hist-owner: var(--ask); --hist-live: var(--done); --hist-other: #75634f; --hist-unknown: var(--seam-2);
+    /* Game HUD & kit tokens (light) */
+    --plate-2: #eef0f5; --silver-mid: #5b6375; --silver: #3f4759; --silver-bright: #141822;
+    --blood-deep: #f9d8dc; --blood-mid: #b30d20; --blood: #be0f23; --blood-bright: #a60c1d; --blood-soft: #fdecef; --blood-border: #d97a86;
+    --gold: #814d00; --gold-soft: #fff5dc; --gold-border: #c17f08; --gold-ink: #ffffff;
+    --done-soft: #e9f7f0; --done-border: #4aa37a; --done-ink: #0a6840;
+    --bad: #b50d20; --bad-bright: #9e0a1b; --bad-soft: #fdecef; --bad-border: #d46a76;
+    --wait: #4a5264; --wait-soft: #eff1f6; --wait-border: #9da6b8;
+    --calm: #4c5466; --calm-soft: #f5f6f8; --calm-border: #c5cbd7;
   }
+}
+:root[data-theme="light"] {
+  color-scheme: light; --ground: #f4f5f8; --plate: #ffffff; --raise: #eaedf3; --seam: #cfd5e0; --seam-2: #96a0b3; --text: #12151d; --dim: #4c5466; --bright: #a60c1d; --mine: #fcebed; --mine-seam: #efc0c7; --ask: #814d00; --done: #0a6840;
+  --plate-2: #f4f6fa; --silver-mid: #5b6375; --silver: #3f4759; --silver-bright: #141822;
+  --blood-deep: #f9d8dc; --blood-mid: #b30d20; --blood: #be0f23; --blood-bright: #a60c1d; --blood-soft: #fdecef; --blood-border: #d97a86;
+  --gold: #814d00; --gold-soft: #fff5dc; --gold-border: #c17f08; --gold-ink: #ffffff;
+  --done-soft: #e9f7f0; --done-border: #4aa37a; --done-ink: #0a6840;
+  --bad: #b50d20; --bad-bright: #9e0a1b; --bad-soft: #fdecef; --bad-border: #d46a76;
+  --wait: #4a5264; --wait-soft: #eff1f6; --wait-border: #9da6b8;
+  --calm: #4c5466; --calm-soft: #f5f6f8; --calm-border: #c5cbd7;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark; --ground: #000; --plate: #0a0b0e; --raise: #14161b; --seam: #23262f; --seam-2: #383d49; --text: #eceef3; --dim: #969cab; --bright: #ff5565; --mine: #2b070d; --mine-seam: #6a111e; --ask: #f2b632; --done: #5ecb98;
+  --plate-2: #0f1117; --silver-mid: #788296; --silver: #aab3c5; --silver-bright: #edf0f7;
+  --blood-deep: #4c0610; --blood-mid: #a00d20; --blood: #d41328; --blood-bright: #ff6675; --blood-soft: #1b070b; --blood-border: #8b1322;
+  --gold: #f2b632; --gold-soft: #1f1706; --gold-border: #b88922; --gold-ink: #171000;
+  --done-soft: #091d14; --done-border: #256c4d; --done-ink: #5ecb98;
+  --bad: #e02034; --bad-bright: #ff6b78; --bad-soft: #24080c; --bad-border: #9c1a28;
+  --wait: #9da5b7; --wait-soft: #12151e; --wait-border: #485166;
+  --calm: #8f98ab; --calm-soft: #0e1016; --calm-border: #2f3442;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0 }
