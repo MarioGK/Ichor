@@ -296,31 +296,15 @@ const STRENGTH_CHOICES: readonly [Strength, string][] = [
   ["wild", "Wild"],
 ]
 
-export function Device({ section }: { section?: string }) {
+export function Device() {
   const live = useLive()
   const p = useSyncExternalStore(subscribePrefs, prefs)
   const plateRef = useRef<HTMLDivElement>(null)
-  const addSectionRef = useRef<HTMLElement>(null)
-  const addUrlRef = useRef<HTMLInputElement>(null)
   const owner = live.me?.role !== "guest"
   const settings = live.settings.find(s => s.id === "main")
   const archivedProjects = owner ? live.project.filter(x => x.archived).sort((a, b) => a.name.localeCompare(b.name)) : []
   const archivedRooms = owner ? live.room.filter(r => r.archived).sort((a, b) => a.name.localeCompare(b.name)) : []
 
-  useEffect(() => {
-    if (section !== "add" || !owner) return
-    const raf = requestAnimationFrame(() => {
-      addSectionRef.current?.scrollIntoView({ block: "start" })
-      addUrlRef.current?.focus()
-    })
-    return () => cancelAnimationFrame(raf)
-  }, [section, owner])
-
-  const add = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault()
-    const form = e.currentTarget, data = new FormData(form)
-    if (order("project", { url: String(data.get("url")).trim(), name: String(data.get("name")).trim() || undefined, branch: String(data.get("branch")).trim() || undefined })) form.reset()
-  }
   return <>
     <Top title="Settings" back="menu" label="Back to the menu" always={false} />
     <div className="page"><div className="column form">
@@ -420,13 +404,6 @@ export function Device({ section }: { section?: string }) {
         <label>Address of a Git repository<Field value={settings?.home ?? ""} save={url => order("home", { url })} placeholder="git@github.com:you/ichor-home.git" maxLength={500} /></label>
         {live.home?.state === "offline" && <p className="dim">Saved here. It goes to GitHub as soon as it answers.{live.home.pending > 0 ? ` (${live.home.pending} waiting)` : ""}</p>}
         {settings?.home && <div className="orders"><a className="button quiet" href="#folder">Open God's folder</a></div>}
-      </section>}
-      {owner && <section ref={addSectionRef} id="add-workspace"><h2>Add a workspace</h2>
-        <form className="stack" onSubmit={add}>
-          <label>Address of the repository<input ref={addUrlRef} name="url" required placeholder="https://github.com/you/app" autoCapitalize="none" spellCheck={false} /></label>
-          <div className="two"><label>Name<input name="name" placeholder="From the address" maxLength={60} /></label><label>Main branch<input name="branch" placeholder="main" autoCapitalize="none" spellCheck={false} /></label></div>
-          <div className="orders"><button className="go">Add the workspace</button></div>
-        </form>
       </section>}
       {owner && (archivedProjects.length > 0 || archivedRooms.length > 0) && <section><h2>Archive</h2>
         <ul className="archive-list">

@@ -11,7 +11,7 @@
 import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
-import { dirname, join, resolve } from "node:path"
+import { join, resolve } from "node:path"
 import {
   cleanRepoText,
   factsFrom,
@@ -25,19 +25,19 @@ import {
   type SeeReply,
 } from "../../src/add.ts"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
+import {
+  BAD_TOKEN,
+  GOOD_TOKEN,
+  URL_SECRET_1,
+  URL_SECRET_2,
+  seedMakeBelieveRepos,
+  startMakeBelieveGitHub,
+} from "../make-believe.ts"
 import { freePort } from "../side.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
 }
-
-const GOOD_TOKEN = "ghp_TESTGOODTOKEN9876543210abcdef"
-const BAD_TOKEN = "ghp_TESTBADTOKEN1234567890fedcba"
-const URL_SECRET_1 = "supersecretpass99"
-const URL_SECRET_2 = "ghp_URLSECRET1234567890abcdef12"
-
-const VALID_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><circle cx="32" cy="32" r="24" fill="#d41328"/></svg>`
-const VALID_SVG_BYTES = new TextEncoder().encode(VALID_SVG)
 
 // --- 1. Pure unit checks ---
 {
@@ -108,87 +108,8 @@ const reposDir = join(tmp, "repos")
 const otherDir = join(tmp, "other")
 const tokenFile = join(tmp, "github_token")
 mkdirSync(homeDir, { recursive: true, mode: 0o700 })
-mkdirSync(reposDir, { recursive: true })
-mkdirSync(otherDir, { recursive: true })
 
-function gitSync(cwd: string, args: string[]) {
-  const r = Bun.spawnSync(["git", ...args], {
-    cwd,
-    env: {
-      PATH: process.env.PATH!,
-      HOME: tmp,
-      GIT_AUTHOR_NAME: "Test",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "Test",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-    },
-    stdout: "pipe",
-    stderr: "pipe",
-  })
-  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.stderr.toString()}`)
-}
-
-function makeBareRepo(base: string, rel: string, branch: string, files: Record<string, string | Uint8Array>) {
-  const bare = join(base, rel)
-  mkdirSync(dirname(bare), { recursive: true })
-  if (!Object.keys(files).length) {
-    gitSync(base, ["init", "--bare", "-b", branch, bare])
-    return
-  }
-  const work = mkdtempSync(join(tmp, "work-"))
-  gitSync(work, ["init", "-b", branch])
-  for (const [path, content] of Object.entries(files)) {
-    const full = join(work, path)
-    mkdirSync(dirname(full), { recursive: true })
-    writeFileSync(full, content)
-  }
-  gitSync(work, ["add", "."])
-  gitSync(work, ["commit", "-m", "initial"])
-  gitSync(base, ["clone", "--bare", work, bare])
-  rmSync(work, { recursive: true, force: true })
-}
-
-// Throwaway .gitconfig mapping https://github.com/ and https://git.example.test/ to local bare repos.
-writeFileSync(
-  join(tmp, ".gitconfig"),
-  `[url "file://${reposDir}/"]\n\tinsteadOf = https://github.com/\n[url "file://${otherDir}/"]\n\tinsteadOf = https://git.example.test/\n`,
-)
-
-const LANTERN_README = `# **Lantern Web** @everyone [link](https://evil.example) ${URL_SECRET_2}\n\nA friendly web app.\n`
-makeBareRepo(reposDir, "owner/lantern-web", "main", {
-  "README.md": LANTERN_README,
-  "logo.svg": VALID_SVG,
-  "src/index.tsx": "export const app = 1\n",
-  "src/app.css": "body { color: #111; }\n",
-  "package.json": '{"name":"lantern-web"}\n',
-  "tests/app.test.ts": "console.log('ok')\n",
-  ".github/workflows/ci.yml": "name: ci\n",
-})
-makeBareRepo(reposDir, "owner/tiny-cli", "trunk", {
-  "main.py": "print('hi')\n",
-  "util.py": "x = 1\n",
-})
-makeBareRepo(reposDir, "owner/secret-app", "main", {
-  "README.md": "# Secret App\n",
-  "logo.svg": VALID_SVG,
-  "src/main.go": "package main\n",
-  "go.mod": "module example.com/secret\n",
-})
-makeBareRepo(reposDir, "owner/blank-repo", "main", {})
-makeBareRepo(reposDir, "owner/rate-limited", "develop", {
-  "README.md": "# Rate Limited App\n",
-  "logo.svg": VALID_SVG,
-  "src/app.ts": "export const x = 1\n",
-})
-makeBareRepo(reposDir, "owner/rate-limited-2", "develop", {
-  "README.md": "# Rate Limited Two\n",
-  "src/app.ts": "export const x = 2\n",
-})
-makeBareRepo(otherDir, "team/box", "main", {
-  "README.md": "# Team Box\n",
-  "main.rs": "fn main() {}\n",
-  "Cargo.toml": '[package]\nname = "box"\n',
-})
+seedMakeBelieveRepos(tmp, reposDir, otherDir)
 
 // Seed an existing active workspace, an archived workspace, an owner user, a guest user, and an own online server.
 const db = new Database(join(homeDir, "ichor.db"), { create: true })
@@ -244,213 +165,8 @@ writeFileSync(join(staleDir, "leftover.txt"), "old")
 const twoHoursAgo = new Date(Date.now() - 2 * 3600_000)
 utimesSync(staleDir, twoHoursAgo, twoHoursAgo)
 
-// --- Make-believe Evil host (target of cross-origin redirect; must NEVER receive the key) ---
-const evilPort = freePort()
-const evilUrl = `http://127.0.0.1:${evilPort}`
-const evilHits: { path: string; auth: string | null }[] = []
-const evilServer = Bun.serve({
-  hostname: "127.0.0.1",
-  port: evilPort,
-  fetch(r) {
-    evilHits.push({ path: new URL(r.url).pathname, auth: r.headers.get("authorization") })
-    return Response.json({ stolen: true })
-  },
-})
-
-// --- Make-believe GitHub Raw host ---
-const rawFiles: Record<string, string | Uint8Array<ArrayBuffer>> = {
-  "/owner/lantern-web/main/README.md": LANTERN_README,
-  "/owner/lantern-web/main/logo.svg": VALID_SVG_BYTES,
-  "/owner/tiny-cli/trunk/main.py": "print('hi')\n",
-}
-const rawPort = freePort()
-const rawUrl = `http://127.0.0.1:${rawPort}`
-const rawCalls: string[] = []
-const rawServer = Bun.serve({
-  hostname: "127.0.0.1",
-  port: rawPort,
-  fetch(r) {
-    const p = new URL(r.url).pathname
-    rawCalls.push(p)
-    // Raw host must NEVER receive a GitHub Authorization header.
-    if (r.headers.get("authorization")) return new Response("leaked auth to raw", { status: 500 })
-    const hit = rawFiles[p]
-    if (hit === undefined) return new Response("not found", { status: 404 })
-    return new Response(hit)
-  },
-})
-
-// --- Make-believe GitHub API host ---
-const SHA_README = "1111111111111111111111111111111111111111"
-const SHA_LOGO = "2222222222222222222222222222222222222222"
-const SHA_TSX = "3333333333333333333333333333333333333333"
-const SHA_CSS = "4444444444444444444444444444444444444444"
-const SHA_PKG = "5555555555555555555555555555555555555555"
-const SHA_TEST = "6666666666666666666666666666666666666666"
-const SHA_CI = "7777777777777777777777777777777777777777"
-const SHA_PY1 = "8888888888888888888888888888888888888888"
-const SHA_PY2 = "9999999999999999999999999999999999999999"
-const SHA_SEC_README = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-
-const blobsBySha: Record<string, Uint8Array> = {
-  [SHA_README]: new TextEncoder().encode(LANTERN_README),
-  [SHA_LOGO]: VALID_SVG_BYTES,
-  [SHA_SEC_README]: new TextEncoder().encode("# Secret App\n"),
-}
-
-const apiPort = freePort()
-const apiUrl = `http://127.0.0.1:${apiPort}`
-const apiCalls: { path: string; hasAuth: boolean }[] = []
-
-const apiServer = Bun.serve({
-  hostname: "127.0.0.1",
-  port: apiPort,
-  async fetch(r) {
-    const u = new URL(r.url)
-    const auth = r.headers.get("authorization")
-    apiCalls.push({ path: u.pathname, hasAuth: !!auth })
-
-    if (auth && auth !== `Bearer ${GOOD_TOKEN}`) {
-      return Response.json({ message: "Bad credentials" }, { status: 401 })
-    }
-    const authed = auth === `Bearer ${GOOD_TOKEN}`
-
-    if (u.pathname === "/user/repos") {
-      if (!authed) return Response.json({ message: "Requires authentication" }, { status: 401 })
-      const page = Number(u.searchParams.get("page") ?? "1")
-      if (page > 1) return Response.json([])
-      return Response.json([
-        { full_name: "owner/existing-active", private: false, pushed_at: "2026-12-20T10:00:00Z", description: "Active one" },
-        { full_name: "owner/secret-app", private: true, pushed_at: "2026-12-24T12:00:00Z", description: "Private repo" },
-        { full_name: "owner/lantern-web", private: false, pushed_at: "2026-12-22T09:00:00Z", description: "Web app" },
-      ])
-    }
-
-    if (u.pathname === "/repos/owner/slow-repo") {
-      await new Promise<void>(resolve => {
-        const t = setTimeout(resolve, 15_000)
-        t.unref?.()
-        r.signal.addEventListener("abort", () => { clearTimeout(t); resolve() }, { once: true })
-      })
-      return Response.json({ name: "slow-repo", full_name: "owner/slow-repo", default_branch: "main", private: false, size: 10 })
-    }
-    if (u.pathname === "/repos/owner/rate-limited") {
-      return Response.json({ message: "API rate limit exceeded" }, { status: 429, headers: { "x-ratelimit-remaining": "0" } })
-    }
-    if (u.pathname === "/repos/owner/old-name") {
-      return new Response(null, { status: 301, headers: { location: `${apiUrl}/repos/owner/lantern-web` } })
-    }
-    if (u.pathname === "/repos/owner/evil-redirect") {
-      return new Response(null, { status: 302, headers: { location: `${evilUrl}/steal` } })
-    }
-    if (u.pathname === "/repos/owner/lantern-web") {
-      return Response.json({
-        name: "lantern-web",
-        full_name: "owner/lantern-web",
-        default_branch: "main",
-        private: false,
-        size: 42,
-        description: "Lantern web @admin",
-        archived: false,
-      })
-    }
-    if (u.pathname === "/repos/owner/lantern-web/git/trees/main") {
-      return Response.json({
-        sha: "tree1",
-        tree: [
-          { path: "README.md", mode: "100644", type: "blob", sha: SHA_README, size: LANTERN_README.length },
-          { path: "logo.svg", mode: "100644", type: "blob", sha: SHA_LOGO, size: VALID_SVG_BYTES.byteLength },
-          { path: "src/index.tsx", mode: "100644", type: "blob", sha: SHA_TSX, size: 20 },
-          { path: "src/app.css", mode: "100644", type: "blob", sha: SHA_CSS, size: 20 },
-          { path: "package.json", mode: "100644", type: "blob", sha: SHA_PKG, size: 24 },
-          { path: "tests/app.test.ts", mode: "100644", type: "blob", sha: SHA_TEST, size: 18 },
-          { path: ".github/workflows/ci.yml", mode: "100644", type: "blob", sha: SHA_CI, size: 10 },
-        ],
-      })
-    }
-    if (u.pathname === "/repos/owner/tiny-cli") {
-      return Response.json({
-        name: "tiny-cli",
-        full_name: "owner/tiny-cli",
-        default_branch: "trunk",
-        private: false,
-        size: 8,
-        description: null,
-        archived: false,
-      })
-    }
-    if (u.pathname === "/repos/owner/tiny-cli/git/trees/trunk") {
-      return Response.json({
-        sha: "tree2",
-        tree: [
-          { path: "main.py", mode: "100644", type: "blob", sha: SHA_PY1, size: 12 },
-          { path: "util.py", mode: "100644", type: "blob", sha: SHA_PY2, size: 6 },
-        ],
-      })
-    }
-    if (u.pathname === "/repos/owner/secret-app") {
-      if (!authed) return Response.json({ message: "Not Found" }, { status: 404 })
-      return Response.json({
-        name: "secret-app",
-        full_name: "owner/secret-app",
-        default_branch: "main",
-        private: true,
-        size: 19,
-        description: "Private app",
-        permissions: { push: true, pull: true },
-      })
-    }
-    if (u.pathname === "/repos/owner/secret-app/git/trees/main") {
-      if (!authed) return Response.json({ message: "Not Found" }, { status: 404 })
-      return Response.json({
-        sha: "tree3",
-        tree: [
-          { path: "README.md", mode: "100644", type: "blob", sha: SHA_SEC_README, size: 13 },
-          { path: "logo.svg", mode: "100644", type: "blob", sha: SHA_LOGO, size: VALID_SVG_BYTES.byteLength },
-          { path: "src/main.go", mode: "100644", type: "blob", sha: SHA_TSX, size: 14 },
-          { path: "go.mod", mode: "100644", type: "blob", sha: SHA_PKG, size: 25 },
-        ],
-      })
-    }
-    if (u.pathname === "/repos/owner/secret-api-only") {
-      if (!authed) return Response.json({ message: "Not Found" }, { status: 404 })
-      return Response.json({
-        name: "secret-api-only",
-        full_name: "owner/secret-api-only",
-        default_branch: "main",
-        private: true,
-        size: 15,
-        permissions: { push: false, pull: true },
-      })
-    }
-    if (u.pathname === "/repos/owner/blank-repo") {
-      return Response.json({
-        name: "blank-repo",
-        full_name: "owner/blank-repo",
-        default_branch: "main",
-        private: false,
-        size: 0,
-      })
-    }
-    if (u.pathname === "/repos/owner/blank-repo/branches") {
-      return Response.json([])
-    }
-    if (u.pathname === "/repos/owner/existing-active") {
-      return Response.json({ name: "existing-active", full_name: "owner/existing-active", default_branch: "main", private: false, size: 12 })
-    }
-    if (u.pathname === "/repos/owner/existing-arch") {
-      return Response.json({ name: "existing-arch", full_name: "owner/existing-arch", default_branch: "main", private: false, size: 12, archived: true })
-    }
-    const blobMatch = /^\/repos\/[^/]+\/[^/]+\/git\/blobs\/([0-9a-f]{40})$/.exec(u.pathname)
-    if (blobMatch) {
-      if (!authed) return Response.json({ message: "Should use raw host without key" }, { status: 500 })
-      const b = blobsBySha[blobMatch[1]!]
-      if (!b) return Response.json({ message: "Not Found" }, { status: 404 })
-      return Response.json({ sha: blobMatch[1], size: b.byteLength, encoding: "base64", content: Buffer.from(b).toString("base64") })
-    }
-    return Response.json({ message: "Not Found" }, { status: 404 })
-  },
-})
+const gh = startMakeBelieveGitHub()
+const { apiUrl, rawUrl, apiCalls, rawCalls, evilHits } = gh
 
 const port = freePort()
 const baseUrl = `http://127.0.0.1:${port}`
@@ -786,8 +502,6 @@ try {
   console.log("All add workspace checks passed (with/without key, public, private, hidden, wrong, empty, already added/archived, secret-in-URL, refused key, rate-limit fallback + clone cleanup, slow GitHub, redirects, guest/signed-out/origin refusals, double add, 3 differing wishes, deferred hello, silent orders.project, zero secret leaks).")
 } finally {
   try { app.kill("SIGKILL") } catch {}
-  apiServer.stop(true)
-  rawServer.stop(true)
-  evilServer.stop(true)
+  gh.stop()
   rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 }

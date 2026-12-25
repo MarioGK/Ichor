@@ -1,11 +1,13 @@
 /** The one endless chat with a God, or a room with several people and Gods. */
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { parseBlocks } from "../blocks.ts"
 import { line, say, usual, type Usual } from "../status.ts"
 import type { Media, Message, Project, Quest, Room, SavedFile, Task, User } from "../types.ts"
+import { FirstWishes } from "./add.tsx"
 import { MessageBlocks } from "./blocks.tsx"
 import { Composer, Outbox } from "./composer.tsx"
 import { order, useAllTasks, useLive, useRole } from "./live.ts"
+import type { Target } from "./outbox.ts"
 import { QuestCard, questPath } from "./quest.tsx"
 import { useJumpSeq } from "./search.tsx"
 import { SuggestionCard } from "./suggestion.tsx"
@@ -151,10 +153,16 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   const typing = (here?.typing ?? []).filter(id => id !== live.me?.id).map(id => nameOf(id) ?? "Somebody")
   const waiting = guest || project?.archived ? 0 : quests.filter(q => needs(q) && !live.project.find(p => p.id === q.project)?.archived).length
   // In a room a message is for the God that is named, else for the first one.
-  const target = (text: string) => room
+  const target = useCallback((text: string): Target => room
     ? { room: room.id, project: (gods.find(p => text.toLowerCase().includes(`@${p.name.toLowerCase()}`)) ?? gods[0])?.id ?? room.gods[0] }
-    : { project: project!.id }
+    : { project: project!.id }, [room, gods, project])
   const chat = room ? `r:${room.id}` : project!.id
+  const sentWishes = useMemo(() => {
+    if (guest || room || archived) return undefined
+    const s = new Set<string>()
+    for (const m of messages) if (m.from === "you" && m.text) s.add(m.text.trim())
+    return s
+  }, [guest, room, archived, messages])
   const typed = useRef(0)
   const title = room ? room.name : project!.name
 
@@ -252,7 +260,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
             <StateLine m={it.message} kind={it.lineKind} q={q} tasks={q ? tasksByQuest.get(q.id) ?? [] : []} project={p} titleOf={tMap ? n => tMap.get(n) : undefined} isLatest={it.isLatest} guest={guest} room={room} />
           </div>
         }
-        return <div key={it.key} className="item" data-msg={it.message.id} data-flash={flashed === it.message.id || undefined}><Bubble m={it.message} users={live.user} projects={live.project} quests={live.quest} media={live.media} meId={live.me?.id} names={named} room={room} guest={guest} follows={it.follows} compactQuests={it.compactQuests} /></div>
+        return <div key={it.key} className="item" data-msg={it.message.id} data-flash={flashed === it.message.id || undefined}><Bubble m={it.message} users={live.user} projects={live.project} quests={live.quest} media={live.media} meId={live.me?.id} names={named} room={room} guest={guest} archived={archived} chat={chat} target={target} sentWishes={sentWishes} follows={it.follows} compactQuests={it.compactQuests} /></div>
       })}
       {thinking.map(({ p, run }) => <p key={p.id} className="thinking" role="status"><i /><i /><i />
         <span>{room ? `The God of ${p.name}` : "The God"} is reading{run.server ? `, on ${run.server}` : ""}</span>
@@ -464,7 +472,7 @@ function Scroll({ children, chatKey, count, first, last, older, focus, focusSeq 
   </div>
 }
 
-const Bubble = memo(function Bubble({ m, users, projects, quests, media, meId, names, room, guest, follows, compactQuests }: { m: Message; users: User[]; projects: Project[]; quests: Quest[]; media: Media[]; meId?: string; names: string[]; room?: Room; guest: boolean; follows: boolean; compactQuests?: readonly string[] }) {
+const Bubble = memo(function Bubble({ m, users, projects, quests, media, meId, names, room, guest, archived, chat, target, sentWishes, follows, compactQuests }: { m: Message; users: User[]; projects: Project[]; quests: Quest[]; media: Media[]; meId?: string; names: string[]; room?: Room; guest: boolean; archived: boolean; chat: string; target: (text: string) => Target; sentWishes?: ReadonlySet<string>; follows: boolean; compactQuests?: readonly string[] }) {
   const inRoom = !!room
   const god = m.from === "god"
   const user = god ? undefined : users.find(u => u.id === m.by)
@@ -479,6 +487,7 @@ const Bubble = memo(function Bubble({ m, users, projects, quests, media, meId, n
       {m.suggest ? <SuggestionCard m={m} /> : m.text && <MessageBlocks text={m.text} names={names} allowBrackets={god} projectId={m.project} projects={projects} quests={quests} room={room} guest={guest} compactQuests={compactQuests} />}
       {m.media?.map(id => <Attachment key={id} id={id} media={media.find(x => x.id === id)} />)}
     </div>
+    {god && !guest && !inRoom && !archived && !!m.wishes?.length && <FirstWishes wishes={m.wishes} chat={chat} target={target} person={meId} sentTexts={sentWishes} />}
     {mine && <p className="meta"><time>{clock(m.at)}</time>{m.habit && <span className="habit-tag">Routine</span>}<Note m={m} projects={projects} quests={quests} room={room} /></p>}
     {!mine && !god && m.note && <p className="meta">{m.habit && <span className="habit-tag">Routine</span>}<Note m={m} projects={projects} quests={quests} room={room} /></p>}
     {god && quest && <p className="meta"><QuestLink q={quest} room={room}>{`Quest ${quest.n}: ${quest.title}`}</QuestLink></p>}

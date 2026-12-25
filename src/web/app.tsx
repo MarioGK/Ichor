@@ -2,6 +2,7 @@
 import { useEffect } from "react"
 import { createRoot } from "react-dom/client"
 import type { Project } from "../types.ts"
+import { AddWorkspace, clearWaitingProject, isWaitingProject, openAdd } from "./add.tsx"
 import { Board } from "./board.tsx"
 import { Chat } from "./chat.tsx"
 import { Feast } from "./effects.tsx"
@@ -42,6 +43,9 @@ function chosen(live: State, route: Route) {
 function App() {
   const live = useLive(), route = useRoute()
   const guest = live.me?.role === "guest"
+  const waitingNew = !guest && route.at === "w" && !!route.id
+    && !live.project.some(p => p.id === route.id)
+    && isWaitingProject(route.id)
   const { project, room } = chosen(live, route)
   const id = room?.id ?? project?.id
   const archivedProjects = new Set(live.project.filter(p => p.archived).map(p => p.id))
@@ -70,6 +74,18 @@ function App() {
   const view = route.at === "menu" ? "menu" : page !== "chat" ? "page" : questOpen ? "quest" : ["board", "leaders", "tavern"].includes(route.view) ? "board" : "chat"
 
   useNotify({ live, route, page, view, project, room, asks })
+  useEffect(() => {
+    if (!live.seen || guest) return
+    if (route.at === "settings" && route.id === "add") {
+      location.replace("#settings")
+      openAdd()
+    }
+  }, [live.seen, guest, route.at, route.id])
+  useEffect(() => {
+    if (route.at === "w" && route.id && live.project.some(p => p.id === route.id)) {
+      clearWaitingProject(route.id)
+    }
+  }, [route.at, route.id, live.project])
   useEffect(() => { document.title = asks ? `(${asks}) Ichor` : "Ichor" }, [asks])
   useEffect(() => {
     if ((route.at === "w" && project && !project.archived && route.id === id) || (route.at === "r" && room && !room.archived && route.id === id)) {
@@ -99,12 +115,13 @@ function App() {
     <Rail route={route} current={page === "chat" || page === "setup" || page === "history" ? id : undefined} />
     {page === "servers" ? <main><Servers /></main>
       : page === "folder" && !guest ? <main><FolderPage key={route.id} path={route.id} /></main>
-      : page === "settings" ? <main><Device section={route.id} /></main>
+      : page === "settings" ? <main><Device /></main>
       : page === "setup" ? <main>{room ? <RoomSettings room={room} /> : project && !guest ? <Workspace key={project.id} p={project} /> : null}</main>
       : page === "history" && project && !guest ? <main><HistoryRoute key={project.id} project={project} /></main>
+      : waitingNew ? <main className="center"><div className="hello"><img src={mark} alt="" width={88} height={88} /><p role="status">Opening your new workspace…</p></div></main>
       : questOpen ? <QuestPage key={route.quest} project={project} room={room} questId={route.quest} target={route.target} backTo={backTo} backLabel={backLabel} backShort={backShort} />
       : project || room ? <Chat key={id} project={project} room={room} focus={route.view === "chat" && route.quest ? route.quest : undefined} /> : <main className="center">{guest ? <NoRooms /> : <Welcome archived={live.project.filter(p => p.archived).sort((a, b) => a.name.localeCompare(b.name))} />}</main>}
-    {page === "chat" && (project || room) && <aside aria-label="Quest board"><Board project={project} room={room} view={route.view} quest={route.quest} /></aside>}
+    {page === "chat" && !waitingNew && (project || room) && <aside aria-label="Quest board"><Board project={project} room={room} view={route.view} quest={route.quest} /></aside>}
     <footer className="tabbar">
       <button aria-current={view === "menu" ? "page" : undefined} onClick={() => go("menu")}>
         <Icon name="list" />{guest ? "Rooms" : "Gods"}
@@ -116,6 +133,7 @@ function App() {
     <Notices live={live} />
     <Share live={live} />
     <SearchPanel project={project} room={room} />
+    <AddWorkspace />
     <Feast />
   </div>
 }
@@ -141,7 +159,7 @@ function Welcome({ archived }: { archived: Project[] }) {
     return <div className="hello">
       <img src={mark} alt="" width={96} height={96} />
       <h2>Every workspace is archived</h2>
-      <p>Nothing runs for an archived workspace. Bring one back, or open Settings to add a new one.</p>
+      <p>Nothing runs for an archived workspace. Bring one back, or add a new one.</p>
       <ul className="archive-list">
         {archived.map(x => <li key={x.id}>
           <Tile kind="workspace" id={x.id} size={32} surface="plate" />
@@ -151,17 +169,14 @@ function Welcome({ archived }: { archived: Project[] }) {
           </div>
         </li>)}
       </ul>
-      <a className="button" href="#settings">Open Settings</a>
+      <button type="button" onClick={() => openAdd()}>Add a workspace</button>
     </div>
   }
   return <div className="hello">
     <img src={mark} alt="" width={96} height={96} />
     <h2>No workspace yet</h2>
-    <p>A workspace is one repository and its God. Give the address of a Git repository to start.</p>
-    <form className="stack" onSubmit={e => { e.preventDefault(); order("project", { url: String(new FormData(e.currentTarget).get("url")).trim() }) }}>
-      <input name="url" required autoFocus placeholder="https://github.com/you/app" aria-label="Address of the repository" autoCapitalize="none" spellCheck={false} />
-      <button className="go">Add the workspace</button>
-    </form>
+    <p>A workspace is one repository and its God. Add a repository to start.</p>
+    <button type="button" className="go" onClick={() => openAdd()}>Add a workspace</button>
   </div>
 }
 

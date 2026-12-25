@@ -5,7 +5,7 @@
  * 3. Touch targets are >= 44px across key pages on a 390px phone with zero horizontal overflow
  * 4. WCAG AA contrast (>= 4.5:1) on disabled primary buttons, turned-off routines, archived Leaders and disabled tabs (dark & light)
  * 5. Search on phone does not crush hit titles next to metadata, and supports toggling between this workspace and All workspaces
- * 6. "+ Add a workspace" opens #settings/add and focuses the Add a workspace URL field
+ * 6. "+ Add a workspace" opens the Add workspace dialog with its field focused and the hash unchanged
  * 7. Escape inside Servers "Add a server" does not kick out to another page; desktop Settings hides phone-only back button
  * 8. A field says "Saved" only when Ichor gives the value back: not for a refused or an empty one
  * 9. A Leader's name and field look different, folds keep their triangle on touch, a long workspace name in search keeps its start
@@ -451,14 +451,18 @@ try {
     await evalPage(`document.querySelector(".search-close").click()`)
   }
 
-  // --- Test E: "+ Add a workspace" goes to #settings/add and focuses the Add a workspace URL input ---
+  // --- Test E: "+ Add a workspace" opens the dialog with field focused and hash unchanged; desktop Settings hides back button ---
   {
     await setViewport(1440, 900, false, "dark")
     await evalPage(`location.hash = "#w/lantern"`)
     await waitFor(`document.querySelector(".rail .add")`, "rail add workspace button")
     await evalPage(`document.querySelector(".rail .add").click()`)
-    await waitFor(`location.hash === "#settings/add" && document.activeElement?.getAttribute("name") === "url"`, "Add a workspace focused")
+    await waitFor(`Boolean(document.querySelector("dialog.add-dialog[open]")) && document.activeElement === document.querySelector("dialog.add-dialog input[role=combobox]") && location.hash === "#w/lantern"`, "Add workspace dialog open and focused with unchanged hash")
+    await pressEscape()
+    await waitFor(`!document.querySelector("dialog.add-dialog[open]") && location.hash === "#w/lantern"`, "Add workspace dialog closed on Escape")
     // Desktop Settings should NOT show a phone-only "< Back to the menu" button
+    await evalPage(`location.hash = "#settings"`)
+    await waitFor(`document.querySelector(".sample-plate")`, "desktop device settings")
     const deskBackVisible = await evalPage<boolean>(`(() => {
       const b = document.querySelector("main .bar-top .back");
       return Boolean(b && getComputedStyle(b).display !== "none");
@@ -543,7 +547,7 @@ try {
   }
 
   ws.close()
-  console.log("All ui-fresh checks passed (phone tabbar counts, asking Plan-first, 44px touch targets, AA contrast, phone search + scope toggle, #settings/add, Escape safety, honest Saved, Leader fields, folds, long names).")
+  console.log("All ui-fresh checks passed (phone tabbar counts, asking Plan-first, 44px touch targets, AA contrast, phone search + scope toggle, Add workspace dialog, Escape safety, honest Saved, Leader fields, folds, long names).")
 } finally {
   await cleanup()
 }

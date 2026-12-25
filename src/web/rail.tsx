@@ -2,6 +2,7 @@
 import { useState } from "react"
 import { plain } from "../blocks.ts"
 import type { Project, Room } from "../types.ts"
+import { openAdd } from "./add.tsx"
 import dark from "./brand/wordmark.svg"
 import light from "./brand/wordmark-light.svg"
 import { order, useLive, type State } from "./live.ts"
@@ -48,7 +49,7 @@ export function Rail({ route, current }: { route: Route; current?: string }) {
         const s = status(p, live), m = latest(live, m => m.project === p.id && !m.room)
         return row("workspace", p.id, `w/${p.id}`, p.name, m ? `${m.from === "you" ? "You: " : ""}${snippet(m, live) || "Attached a file"}` : "Nothing yet", m?.at, s.ask, s.work)
       })}</ul>}
-      {!guest && <button className="quiet add" onClick={() => go("settings/add")}><Icon name="plus" size={15} />Add a workspace</button>}
+      {!guest && <button className="quiet add" onClick={() => openAdd()}><Icon name="plus" size={15} />Add a workspace</button>}
       {(rooms.length > 0 || !guest) && <div className="section"><h2>Rooms</h2>{!guest && <button className="icon-button" aria-label="New room" title="New room" aria-expanded={!!adding} onClick={() => setAdding(adding ? undefined : "room")}><Icon name="plus" size={15} /></button>}</div>}
       {adding && <NewRoom projects={projects} done={() => setAdding(undefined)} />}
       <ul>{rooms.map((r: Room) => {

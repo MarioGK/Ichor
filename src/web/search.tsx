@@ -2,6 +2,7 @@
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import type { Hit, HitKind } from "../search.ts"
 import type { Project, Room } from "../types.ts"
+import { addIsOpen, openAdd, parseRepoInput } from "./add.tsx"
 import { onFound, order, useLive } from "./live.ts"
 import { questPath } from "./quest.tsx"
 import { go, Icon, short, Tile } from "./ui.tsx"
@@ -126,10 +127,11 @@ export function SearchPanel({ project, room }: { project?: Project; room?: Room 
   const listboxId = useId()
   const baseOptId = useId()
 
-  // Global Ctrl+K / Cmd+K works anywhere, including while typing in the composer.
+  // Global Ctrl+K / Cmd+K works anywhere, including while typing in the composer, unless Add workspace is open.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+        if (addIsOpen()) return
         e.preventDefault()
         if (isOpen) {
           inputRef.current?.focus()
@@ -229,8 +231,27 @@ export function SearchPanel({ project, room }: { project?: Project; room?: Room 
     return { groups: grouped, flat: ordered }
   }, [hits])
 
+  // Owner action row: "Add a workspace" when empty or matching add/workspace/repository, or "Add OWNER/NAME" for an address.
+  const addRow = useMemo(() => {
+    if (guest) return
+    const t = query.trim()
+    if (!t) return { title: "Add a workspace", subtitle: "Connect a repository and start its God", prefill: undefined as string | undefined }
+    const repo = parseRepoInput(t)
+    if (repo) return { title: `Add ${repo.label}`, subtitle: "Look at this repository and add it as a workspace", prefill: t }
+    const words = t.toLowerCase().split(/\s+/).filter(Boolean)
+    const primary = ["add", "workspace", "repository"]
+    const matchesWord = (w: string) => primary.some(k => k.startsWith(w) || (w.length >= 3 && k.includes(w)))
+    if (words.length > 0 && words.length <= 4 && words.every(w => (w === "a" ? words.length > 1 : matchesWord(w))) && words.some(matchesWord)) {
+      return { title: "Add a workspace", subtitle: "Connect a repository and start its God", prefill: undefined as string | undefined }
+    }
+    return
+  }, [guest, query])
+
+  const totalOptions = flat.length + (addRow ? 1 : 0)
+  const addIndex = addRow ? flat.length : -1
+
   // Keep active index in bounds and scrolled into view.
-  const safeActive = flat.length ? Math.min(active, flat.length - 1) : -1
+  const safeActive = totalOptions ? Math.min(active, totalOptions - 1) : -1
   const activeOptionId = safeActive >= 0 ? `${baseOptId}-${safeActive}` : undefined
 
   useEffect(() => {
@@ -289,19 +310,28 @@ export function SearchPanel({ project, room }: { project?: Project; room?: Room 
 
   const placeLabel = (h: Hit) => h.room ? (roomNames.get(h.room) ?? "Room") : (projectNames.get(h.project) ?? "")
 
+  const chooseAdd = () => {
+    const prefill = addRow?.prefill
+    closeSearch(false)
+    openAdd(prefill)
+  }
+
   const onInputKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown") {
-      if (!flat.length) return
+      if (!totalOptions) return
       e.preventDefault()
-      setActive(i => (i + 1) % flat.length)
+      setActive(i => (i + 1) % totalOptions)
     } else if (e.key === "ArrowUp") {
-      if (!flat.length) return
+      if (!totalOptions) return
       e.preventDefault()
-      setActive(i => (i - 1 + flat.length) % flat.length)
+      setActive(i => (i - 1 + totalOptions) % totalOptions)
     } else if (e.key === "Enter") {
-      if (safeActive >= 0 && flat[safeActive]) {
+      if (safeActive >= 0 && safeActive < flat.length && flat[safeActive]) {
         e.preventDefault()
         choose(flat[safeActive]!)
+      } else if (addRow && safeActive === addIndex) {
+        e.preventDefault()
+        chooseAdd()
       }
     } else if (e.key === "Escape") {
       e.preventDefault()
@@ -328,7 +358,7 @@ export function SearchPanel({ project, room }: { project?: Project; room?: Room 
           type="text"
           role="combobox"
           aria-autocomplete="list"
-          aria-expanded={flat.length > 0}
+          aria-expanded={totalOptions > 0}
           aria-controls={listboxId}
           aria-activedescendant={activeOptionId}
           aria-label="Search"
@@ -353,10 +383,10 @@ export function SearchPanel({ project, room }: { project?: Project; room?: Room 
       <div className="search-body">
         {disconnected && <p className="search-status search-offline" role="status">No connection. Search works again when Ichor reconnects.</p>}
         {!disconnected && !trimmed && <p className="search-status">{guest ? "Type to search messages and quests in your rooms." : "Type to search messages, quests, tasks, results, tavern and memory. Try q12 for a quest number."}</p>}
-        {!disconnected && trimmed && searching && !flat.length && <p className="search-status" role="status">Searching…</p>}
-        {!disconnected && trimmed && !searching && !flat.length && <p className="search-status" role="status">Nothing found for “{trimmed}”.</p>}
+        {!disconnected && trimmed && searching && !totalOptions && <p className="search-status" role="status">Searching…</p>}
+        {!disconnected && trimmed && !searching && !totalOptions && <p className="search-status" role="status">Nothing found for “{trimmed}”.</p>}
 
-        {flat.length > 0 && <>
+        {totalOptions > 0 && <>
           {searching && !disconnected && <p className="search-updating" role="status">Searching…</p>}
           <div id={listboxId} className="search-results" role="listbox" aria-label="Search results">
             {groups.map(g => {
@@ -397,6 +427,25 @@ export function SearchPanel({ project, room }: { project?: Project; room?: Room 
                 })}
               </div>
             })}
+            {addRow && <div className={flat.length > 0 ? "search-group search-add-row" : "search-group"}>
+              <div
+                id={`${baseOptId}-${addIndex}`}
+                className="search-hit"
+                role="option"
+                aria-selected={safeActive === addIndex}
+                data-active={safeActive === addIndex || undefined}
+                onMouseMove={() => { if (active !== addIndex) setActive(addIndex) }}
+                onClick={chooseAdd}
+              >
+                <Icon name="plus" size={15} />
+                <div className="search-hit-main">
+                  <div className="search-hit-top">
+                    <b className="search-hit-title">{addRow.title}</b>
+                  </div>
+                  <p className="search-snip">{addRow.subtitle}</p>
+                </div>
+              </div>
+            </div>}
           </div>
         </>}
       </div>
