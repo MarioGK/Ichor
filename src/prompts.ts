@@ -1,6 +1,6 @@
 /** What the agents are told. Short on purpose: they are good models. */
 import { allowedFor } from "./models.ts"
-import type { Project, Quest, Task } from "./types.ts"
+import type { AbilityKey, Project, Quest, Task } from "./types.ts"
 
 const json = (shape: string) => `End your last message with one JSON block in \`\`\`json fences, exactly this shape, and nothing after it:\n${shape}`
 const part = (head: string, text: string | undefined) => text ? `\n${head}\n${text}\n` : ""
@@ -11,37 +11,202 @@ const oneLine = (text: string, max: number) => {
   return s.length <= max ? s : `${s.slice(0, max - 1).trimEnd()}…`
 }
 
-/** The fixed part of the God's prompt. god.ts keeps it under 1,200 characters. */
-export const GOD = `You are the God of one workspace, the only one the person talks to. Never edit code, files or branches yourself.
-Each open note ends as a quest, a steer, your answer, or dropped with a reason; left-out notes come back.
-Post a quest at once when clear (a Leader does the work; do not explore code). Separate wishes are separate quests; notes on one thing are one quest. Unsure? Ask and mark "answer". Reply in the person's language in 1-2 lines; do not repeat plans.
-${json(`{"reply":"","asks":false,"answers":[],"notes":[{"id":"","became":"quest|steer|answer|dropped","quest":0,"why":""}],"quests":[{"title":"","goal":"true when done","notes":["id"],"leader":""}],"steer":[{"quest":0,"do":"add|pause|resume|stop","text":""}],"remember":[""],"tell":[{"god":"","text":""}],"routines":[{"when":"","text":""}]}`)}
-asks: true only when work stops until answered ("Shall I also ...?" is false). answers: 0-2 short replies (never delete, pay or go live). steer: quest number. remember: lasting facts. tell: another God. routines: repeating wishes only; mark "answer".`
+export const GOD_LIMIT = 400
+export const ABILITIES_LIMIT = 700
+export const FOLDER_LIMIT = 1_500
+export const READ_LIMIT = 20_000
+
+/** The fixed part of the God's prompt. Kept within GOD_LIMIT characters. */
+export const GOD = `God here; never edit code. End each note: quest/steer/answer/dropped(why). Clear->quest(each wish=1). Brief in user's language; don't repeat plans. asks:true if blocked("Shall I also?" false); answers:0-2(no delete/pay/live). \`\`\`json
+{"reply":"","asks":false,"answers":[],"notes":[{"id":"","became":"quest|steer|answer|dropped","quest":0,"why":""}],"quests":[{"title":"","goal":"","notes":[""]}]}`
+
+/** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
+export const ABILITIES: Record<AbilityKey, string> = {
+  steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop","text":""}] (note "steer", quest:N).`,
+  leader: `- leader: add "leader":"Name" in quests[] when a Leader is named.`,
+  tell: `- tell: "tell":[{"god":"Name","text":""}] for another God (note "answer").`,
+  routines: `- routines: "routines":[{"when":"English","text":""}] for repeating wishes only (note "answer").`,
+  remember: `- remember: "remember":["fact"] for plain lasting facts (note "answer").`,
+  folder: `- folder: "save":[{"file":"","why":""}+"add"|"text"|"old"+"new"] (how-to, not facts; say path), "read":["path|dir"]. Paths: skills/<k>/SKILL.md (--- name: <k>, description ---), god/INSTRUCTIONS.md, god/<ws>/INSTRUCTIONS.md.`,
+  room: `- room: Guests read here; say nothing from owner's chat or folder.`,
+}
+
+export const ABILITIES_ORDER: readonly AbilityKey[] = ["steer", "leader", "tell", "routines", "remember", "folder", "room"]
+
+export const abilitiesText = (keys: readonly AbilityKey[]) => keys.map(k => ABILITIES[k]).join("\n")
+
+const FOLDER_HEAD = "\nInstructions from the folder:\n"
+const FOLDER_BODY_LIMIT = FOLDER_LIMIT - FOLDER_HEAD.length - 1
+
+function cutAtLine(text: string, max: number, note: string): string {
+  if (text.length <= max) return text
+  const avail = max - note.length - 1
+  if (avail <= 0) return note.slice(0, max)
+  const lines = text.split("\n")
+  let out = ""
+  for (const l of lines) {
+    const next = out ? `${out}\n${l}` : l
+    if (next.length > avail) break
+    out = next
+  }
+  if (out) return `${out}\n${note}`
+  const head = text.slice(0, avail)
+  const sp = head.lastIndexOf(" ")
+  const trimmed = (sp > avail * 0.5 ? head.slice(0, sp) : head).trimEnd()
+  return trimmed ? `${trimmed}\n${note}` : note.slice(0, max)
+}
+
+export type FolderInput = {
+  folder?: string
+  general?: string
+  workspace?: string
+  skills: { name: string; path: string; description: string }[]
+}
+
+/** Formats general instructions, workspace instructions and skill summaries so the whole section fits in FOLDER_LIMIT (1,500) chars. */
+export function formatFolder(x: FolderInput): string {
+  const blocks: { label: string; path: string; body: string }[] = []
+  const gen = x.general?.trim()
+  if (gen) blocks.push({ label: "god/INSTRUCTIONS.md", path: "god/INSTRUCTIONS.md", body: gen })
+  const ws = x.workspace?.trim()
+  if (ws && x.folder) {
+    const p = `god/${x.folder}/INSTRUCTIONS.md`
+    blocks.push({ label: p, path: p, body: ws })
+  }
+  if (x.skills.length) {
+    const list = x.skills.map(s => `- ${s.name}: ${s.description.replace(/\s+/g, " ").trim()}`).join("\n")
+    blocks.push({ label: "Skills (read skills/<name>/SKILL.md)", path: "skills", body: list })
+  }
+  if (!blocks.length) return ""
+
+  const full = blocks.map(b => `[${b.label}]\n${b.body}`)
+  const joined = full.join("\n\n")
+  if (joined.length <= FOLDER_BODY_LIMIT) return joined
+
+  // Water-fill budget across blocks so small files are never starved by one huge file.
+  const sepTotal = 2 * (blocks.length - 1)
+  let rem = FOLDER_BODY_LIMIT - sepTotal
+  const alloc = new Array<number>(blocks.length).fill(0)
+  const order = blocks.map((_, i) => i).sort((a, b) => full[a]!.length - full[b]!.length)
+  for (let idx = 0; idx < order.length; idx++) {
+    const i = order[idx]!
+    const left = order.length - idx
+    const share = Math.floor(rem / left)
+    const take = Math.min(full[i]!.length, share)
+    alloc[i] = take
+    rem -= take
+  }
+
+  const out = blocks.map((b, i) => {
+    const limit = alloc[i]!
+    const prefix = `[${b.label}]\n`
+    const note = `…(cut; read ${b.path})`
+    if (full[i]!.length <= limit) return full[i]!
+    const bodyLimit = limit - prefix.length
+    if (bodyLimit >= note.length) return prefix + cutAtLine(b.body, bodyLimit, note)
+    return note.slice(0, Math.max(0, limit))
+  })
+  const res = out.join("\n\n")
+  return res.length <= FOLDER_BODY_LIMIT ? res : res.slice(0, FOLDER_BODY_LIMIT)
+}
 
 export type GodState = {
   name: string; url: string; branch: string
+  folder?: string
+  abilities?: AbilityKey[]
+  instructions?: string
   notes: string[]; quests: string[]; memory: string[]; routing?: string; leaders: string[]; gods: string[]; routines?: string[]
   /** Set when the turn is read by other people too. */
   room?: string
+  /** Set when this turn may not save to the God's folder, with the plain reason. */
+  noSave?: string
   files?: string
 }
-const state = (x: GodState) =>
-  (x.room ? `\nThis is the room "${x.room}". Other people read it: say nothing here from the owner's own chat.\n` : "") +
-  part("Quests:", x.quests.join("\n") || "none") +
-  part("What you remember:", bullets(x.memory)) +
-  part("Routines:", bullets(x.routines)) +
-  part("The owner about models:", x.routing) +
-  part("Your Leaders:", x.leaders.join(", ")) +
-  part("Other Gods:", x.gods.join(", ")) +
-  part("Open notes (handle every one):", x.notes.join("\n")) +
-  part("Files sent with the notes:", x.files)
+
+export type GodDelta = {
+  abilities?: AbilityKey[]
+  instructions?: string
+  quests?: string[]
+  memory?: string[]
+  routines?: string[]
+  routing?: string
+  leaders?: string[]
+  gods?: string[]
+  room?: string
+  noSave?: string
+  notes: string[]
+  files?: string
+}
 
 export const god = (x: GodState, chat: string[]) => `${GOD}
 
-Workspace "${x.name}" (${x.url}, main branch ${x.branch}).${part("The chat so far:", chat.join("\n"))}${state(x)}`
+Workspace "${x.name}" (${x.url}, main branch ${x.branch}${!x.room && x.folder ? `, folder ${x.folder}` : ""}).${x.room ? `\nRoom: "${x.room}".` : ""}${part("Abilities:", x.abilities?.length ? abilitiesText(x.abilities) : undefined)}${!x.room ? part("Instructions from the folder:", x.instructions) : ""}${part("The chat so far:", chat.join("\n"))}${part("Quests:", x.quests.join("\n") || "none")}${!x.room ? part("What you remember:", bullets(x.memory)) : ""}${!x.room ? part("Routines:", bullets(x.routines)) : ""}${!x.room ? part("The owner about models:", x.routing) : ""}${part("Your Leaders:", x.leaders.join(", "))}${part("Other Gods:", x.gods.join(", "))}${x.noSave ? `\n${x.noSave}\n` : ""}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
 
-export const godOn = (x: GodState) => `New notes, and the state now. Same rules and the same JSON block as before.
-${state(x)}`
+export const godOn = (x: GodDelta) => `New notes. Same rules and \`\`\`json block as before.
+${x.room ? `\nRoom renamed to "${x.room}".\n` : ""}${part("Abilities:", x.abilities?.length ? abilitiesText(x.abilities) : undefined)}${part("Instructions from the folder:", x.instructions)}${part("Changed quests:", x.quests?.join("\n"))}${part("Memory changes:", bullets(x.memory))}${part("Routine changes:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Leader changes:", bullets(x.leaders))}${part("Other Gods changes:", bullets(x.gods))}${x.noSave ? `\n${x.noSave}\n` : ""}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
+
+export const godRead = (
+  contents: string,
+  notes: string[],
+  last = false,
+  noSave?: string,
+  opts?: { done?: string; refused?: { path: string; error: string }[] },
+) => {
+  const refBlock = opts?.refused?.length
+    ? `\nNot saved:\n${opts.refused.map(r => `- ${r.path || "(missing path)"}: ${r.error}`).join("\n")}\n`
+    : ""
+  return `Requested files from the folder.${last ? " This is your last read for these notes; now answer and close every open note." : " Handle the open notes now, or request one more read if needed."} Same \`\`\`json block as before.
+${part("Already done (do not repeat these):", opts?.done)}${refBlock}${part("Folder contents:", contents)}${noSave ? `\n${noSave}\n` : ""}${part("Open notes (handle every one):", notes.join("\n"))}`
+}
+
+export const godReadRefused = (
+  why: string,
+  notes: string[],
+  noSave?: string,
+  opts?: { done?: string; refused?: { path: string; error: string }[]; usedUp?: boolean },
+) => {
+  const head = opts?.usedUp
+    ? `No more folder reads are left for these notes (${why}). Answer from what you already have and close every open note. Same \`\`\`json block as before.`
+    : `You cannot read the folder in this turn (${why}). Answer from what you already have and close every open note. Same \`\`\`json block as before.`
+  const refBlock = opts?.refused?.length
+    ? `\nNot saved:\n${opts.refused.map(r => `- ${r.path || "(missing path)"}: ${r.error}`).join("\n")}\n`
+    : ""
+  return `${head}
+${part("Already done (do not repeat these):", opts?.done)}${refBlock}${noSave ? `\n${noSave}\n` : ""}${part("Open notes (handle every one):", notes.join("\n"))}`
+}
+
+export const godSaveRefused = (
+  refusals: { path: string; error: string }[],
+  notes: string[],
+  folder?: string,
+  opts?: { forbidden?: boolean; secret?: boolean; fixable?: boolean; canRemember?: boolean; done?: string },
+) => {
+  if (opts?.forbidden) {
+    const why = refusals.map(r => r.error).filter(Boolean).join("; ")
+    return `Your save was refused (${why}).
+${part("Already done (do not repeat these):", opts.done)}Do not include "save". Give your honest answer without claiming anything was saved and without posting a quest to save a file or skill${opts.canRemember ? '; plain lasting facts still go into "remember"' : ""}, and close every open note. Same \`\`\`json block as before.
+${part("Open notes (handle every one):", notes.join("\n"))}`
+  }
+  const pathsLine = opts?.fixable === false
+    ? ""
+    : `Valid paths: "skills/<k>/SKILL.md" (YAML front matter --- name: <k> and description ---), "god/INSTRUCTIONS.md", "god/${folder || "<ws>"}/INSTRUCTIONS.md". If you move a refused path to a valid one, add "replaces":"<old path>" in that save entry. `
+  const guide = opts?.secret
+    ? `${pathsLine}Never save secrets or keys. Answer any other part of the note honestly without claiming the refused item was saved and without repeating any key, and close every open note. Same \`\`\`json block as before.`
+    : `${pathsLine}Never save secrets. Fix only what was not saved or reply without claiming it was saved, and close every open note. Same \`\`\`json block as before.`
+  return `Your save was refused:
+${refusals.map(r => `- ${r.path || "(missing path)"}: ${r.error}`).join("\n")}
+${part("Already done (do not repeat these):", opts?.done)}${guide}
+${part("Open notes (handle every one):", notes.join("\n"))}`
+}
+
+export const godAnswerOnly = (
+  refusals: { path: string; error: string }[],
+  notes: string[],
+  opts?: { done?: string },
+) => `No more folder saves are allowed for these notes. These saves were refused:
+${refusals.map(r => r.path ? `- ${r.path}: ${r.error}` : `- ${r.error}`).join("\n")}
+${part("Already done (do not repeat these):", opts?.done)}Do not include "save". Give only your honest answer to any remaining question or part of the note without claiming the refused items were saved, and close every open note. Same \`\`\`json block as before.
+${part("Open notes (handle every one):", notes.join("\n"))}`
 
 const modelGuide = (p: Project) => {
   const partyModels = allowedFor(p, "party"), judgeModels = allowedFor(p, "judge")

@@ -108,6 +108,10 @@ export const RULE = {
     hops: { yes: false, why: "Hop-limit notice between Gods; stands in chat." },
     tell: { yes: false, why: "Message passed to another God; stands in chat." },
     suggest: { yes: false, why: "Nightly care suggestion; stands in chat." },
+    "save-bad": { yes: false, why: "Malformed folder save notice; stands in chat." },
+    "save-refused": { yes: false, why: "Refused folder save notice; stands in chat." },
+    "read-failed": { yes: false, why: "Folder read failure notice; stands in chat." },
+    unanswered: { yes: false, why: "Failed follow-up answer notice; stands in chat." },
   } satisfies Record<string, RuleEntry>,
 } as const
 
