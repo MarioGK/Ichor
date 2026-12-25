@@ -38,7 +38,7 @@ export function Board({ project, room, view, quest }: { project?: Project; room?
   )
   return <>
     <header className="bar-top">
-      <button className="icon-button back" aria-label="Back to the chat" onClick={() => go(base)}><Icon name="back" /></button>
+      <button className="icon-button back" aria-label={room ? "Back to the room" : "Back to the God"} onClick={() => go(base)}><Icon name="back" /></button>
       {!room && !guest && project && <span className="board-brand" role="img" aria-label={project.name} title={project.name}><Tile kind="workspace" id={project.id} size={24} /></span>}
       {room || guest ? <h2>Quests</h2> : <nav className="tabs" role="tablist" onKeyDown={keys}>
         {tabs.map(([id, name]) => <button key={id} role="tab" data-tab={id} aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onClick={() => go(`${base}/${id}`)}>{name}</button>)}
@@ -184,7 +184,7 @@ export const QuestsView = memo(function QuestsView({
       <div className="nothing">
         <img src={mark} alt="" width={56} height={56} />
         <h3>The board is empty</h3>
-        <p>Write what you want in the chat. Each wish becomes a quest here.</p>
+        <p>Tell the God what you want. Each wish becomes a quest here.</p>
       </div>
     </>
   }
