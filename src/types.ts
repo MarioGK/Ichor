@@ -1,5 +1,6 @@
 /** Everything that is stored. The page gets the same documents, so there is one model for both. */
 import type { Kind as FileKind } from "./kinds.ts"
+import type { ActionWhat } from "./status.ts"
 import type { ActId, GroundId, SubjectId } from "./web/game/sigil/quest.ts"
 import type { Word } from "./words.ts"
 
@@ -9,10 +10,12 @@ export type Server = {
   ssh: string | null
   on: boolean
   load?: Load
+  /** Only in what a member is sent: how many agents of Gods that are not theirs work there. Never stored. */
+  other?: number
   /** A machine that Ichor rents by itself. Without it the server is an own one. */
   rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string }
 }
-export type Load = { at: number; online: boolean; cores: number; load1: number; freeGb: number; totalGb: number; diskGb?: number; turns?: number; error?: string }
+export type Load = { at: number; online: boolean; cores: number; /** Cores that really work now. */ load1: number; freeGb: number; totalGb: number; diskGb?: number; turns?: number; error?: string }
 
 export type Tier = "god" | "leader" | "party" | "judge" | "helper"
 /** A picture of a workspace. `id` is the sha256 of its bytes in hex. */
@@ -78,6 +81,10 @@ export type Project = {
   fresh?: Fresh[]
   /** Old God threads still being stopped and settled after a fresh start. */
   leaving?: Run[]
+  /** Who may use this God besides the owner: ids of users. Only `access.ts` reads and changes it. */
+  members?: string[]
+  /** Addresses that the owner let in and that have not signed in yet. Only the owner sees them. */
+  expected?: string[]
 }
 
 export type AbilityKey = "steer" | "leader" | "tell" | "routines" | "remember" | "folder" | "room"
@@ -227,6 +234,8 @@ export type Message = {
   back?: boolean
   /** True when the God's reply asks the person something. */
   asks?: boolean
+  /** First wishes to tap in a new workspace. */
+  wishes?: string[]
   /** Up to two short suggested answers for a God question (asks === true). */
   answers?: string[]
   /** Open note id that a God wait message is about; settled once that note is no longer open. */
@@ -239,6 +248,8 @@ export type Message = {
   saved?: SavedFile[]
   /** Dedup guard of actions already applied for this open note, kept so later retries never repeat them. */
   done?: TurnDone
+  /** Internal wake note sent by Ichor to the God when a quest gets stuck. Never leaves the server. */
+  wake?: { quest: string; n: number }
 }
 
 export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "going" | "delivered" | "stopped" | "stuck" | "paused"
@@ -321,6 +332,54 @@ export type Cleanup = {
   left: LeftOver[]
 }
 
+export type QuestHelpThen = {
+  text?: string
+  model?: string
+  tier?: "party" | "judge"
+}
+
+export type QuestHelpTried = {
+  n: number
+  do: string
+  text?: string
+  at: number
+}
+
+export type QuestHelp = {
+  state: "looking" | "waiting" | "asked"
+  /** Counts wakes for this quest, never reused. */
+  n: number
+  reasons: { key: string; tries: number }[]
+  total: number
+  mustAsk?: boolean
+  /** Quest number this stuck quest waits for. */
+  after?: number
+  /** Quest id matching `after`, when known. */
+  afterId?: string
+  /** True when waiting on an urgent Ichor fault quest. */
+  forIchor?: boolean
+  /** Timestamp until which this stuck quest waits. */
+  until?: number
+  /** Repair to perform after waiting completes. */
+  then?: QuestHelpThen
+  /** One-word-answerable question when `state` is `"asked"`. */
+  question?: string
+  /** Short log of what the God already tried for this quest. */
+  tried?: QuestHelpTried[]
+}
+
+export type LostTask = {
+  n: number
+  title: string
+  brief: string
+  done_means?: string
+  files?: string[]
+  model?: string
+  reasons: string[]
+  run?: Run
+  check?: Run
+}
+
 export type Quest = {
   id: string
   n: number
@@ -355,6 +414,14 @@ export type Quest = {
   pushed?: number
   /** What was tried before the new plan. */
   replanned?: string
+  /** Failed tasks of the first plan kept in full for the God if the second plan fails too. */
+  lostTasks?: LostTask[]
+  /** The God's automatic repair state while this quest is stuck (and counts kept across tries). */
+  help?: QuestHelp
+  /** The God's words for the next Leader when replanning smaller. */
+  advice?: string
+  /** Id of the stuck quest that this urgent Ichor quest was made for. */
+  fault?: string
   shots?: Shot[]
   /** The lasting Leader who took it, and whether the God gave it. */
   hero?: string
@@ -403,6 +470,8 @@ export type Quest = {
   at: number
   ended?: number
   events?: Happened[]
+  /** Only in what a member is sent: what they may do with it. Never stored. Without it one may do all. */
+  may?: ActionWhat[]
   /** Path of this quest's delivery plan record in the God's own folder. */
   planFile?: string
 }
@@ -458,10 +527,12 @@ export type Leader = { id: string; project: string; name: string; field: string;
 /** The board where the Leaders of a workspace talk. */
 export type Tavern = { id: string; project: string; quest?: string; from: string; kind: "leader" | "ichor" | "you" | "god"; text: string; at: number }
 
-export type User = { id: string; name: string; email: string; role: "owner" | "guest"; at: number; seen?: number; feast?: number; looked?: Record<string, number> }
+export type User = { id: string; name: string; email: string; role: "owner" | "guest" | /** Only in what the page is told of the one who looks: a guest who belongs to a God. Never stored. */ "member"; at: number; seen?: number; feast?: number; looked?: Record<string, number> }
 export type Room = { id: string; name: string; owner: string; members: string[]; gods: string[]; at: number; archived?: number; fresh?: Fresh[]
   /** Addresses that the owner let in and that have not signed in yet. Only the owner sees them. */
-  expected?: string[] }
+  expected?: string[]
+  /** When its people became people of its God. */
+  moved?: number }
 export type Film = { stills: { id: string; at: number }[]; words?: string; missing?: string[]; length?: number }
 export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; room?: string; kind?: FileKind; odd?: string; macros?: boolean; film?: Film; of?: string }
 

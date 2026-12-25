@@ -24,6 +24,7 @@ import { parseBlocks } from "../../blocks.ts"
 import { provenCount, provenRows } from "../../proven.ts"
 import { snippet as replySnippet } from "../../reply.ts"
 import type { Fresh, Leader, Media, Message as MessageDoc, Project, Quest, ReplyRef, Room, Run, SavedFile, Task, User } from "../../types.ts"
+import { FirstWishes } from "../add.tsx"
 import { MessageBlocks } from "../blocks.tsx"
 import { attachMarked, Composer, focusComposer as focusChatComposer, Outbox, setReply } from "../composer.tsx"
 import { feel } from "../effects/feel.ts"
@@ -31,6 +32,7 @@ import { FileAttachment } from "../filecard.tsx"
 import { FreshHeadActions, FreshLine } from "../fresh.tsx"
 import { ReportView } from "../report.tsx"
 import { currentMark, onLive, onMark, onOlder, order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
+import type { Target } from "../outbox.ts"
 import { isBehind, shortModel } from "../promises.tsx"
 import { CopyNotice, copyTextForMessage, copyTextForQuest, copyToClipboard, draftReplyForMessage, draftReplyForQuest, HoldBar, ItemActions, JumpNotice, messageAuthor, ReplyQuote, useTouchHold, type CopyFeedback, type JumpFeedback } from "../reply.tsx"
 import {
@@ -266,7 +268,7 @@ function deliveryLinesOf(m: MessageDoc): [string, string] | undefined {
 
 export function questTone(q: Quest, owner: boolean, locked?: boolean): Tone {
   if (owner && !locked && needs(q)) return "you"
-  if (q.state === "stuck") return "bad"
+  if (q.state === "stuck") return !owner ? "bad" : q.help?.state === "looking" ? "run" : q.help?.state === "waiting" ? "wait" : "bad"
   if (q.state === "delivered") return "run"
   if (q.state === "paused" || q.state === "stopped" || isBehind(q)) return "wait"
   if (busy(q) || q.state === "posted") return "run"
@@ -1471,6 +1473,10 @@ export type MessageProps = {
   room?: Room
   follows?: boolean
   guest?: boolean
+  archived?: boolean
+  chat?: string
+  target?: (text: string) => Target
+  sentWishes?: ReadonlySet<string>
   needsAnswer?: boolean
   focused?: boolean
   reading?: boolean
@@ -1494,6 +1500,10 @@ export const Message = memo(function Message({
   room,
   follows = false,
   guest = false,
+  archived = false,
+  chat,
+  target,
+  sentWishes,
   needsAnswer = false,
   focused = false,
   reading = false,
@@ -1645,6 +1655,10 @@ export const Message = memo(function Message({
           <Attachment key={id} id={id} media={media.find(x => x.id === id)} onMark={onMark} />
         ))}
       </div>
+
+      {god && !guest && !inRoom && !archived && !!m.wishes?.length && chat && target && (
+        <FirstWishes wishes={m.wishes} chat={chat} target={target} person={meId} sentTexts={sentWishes} />
+      )}
 
       {mine && (
         <p className="gchat-msg-meta">
@@ -2957,7 +2971,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     })
     return {
       messages: msgs,
-      openNotes: msgs.filter(m => m.note === "open"),
+      openNotes: msgs.filter(m => m.note === "open" && !m.wake),
       quests: qs,
       full: fullIds,
       stream: built.stream,
@@ -2998,15 +3012,21 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   const typing = (here?.typing ?? []).filter(id => id !== live.me?.id).map(id => nameOf(id) ?? "Somebody")
   const waitingQuests = guest || project?.archived ? 0 : quests.filter(q => needs(q) && !live.project.find(p => p.id === q.project)?.archived).length
   const waiting = guest || archived ? 0 : Math.max(waitingQuests, gold.length)
-  const target = (text: string) =>
+  const target = useCallback((text: string): Target =>
     room
       ? { room: room.id, project: (gods.find(p => text.toLowerCase().includes(`@${p.name.toLowerCase()}`)) ?? gods[0])?.id ?? room.gods[0] }
-      : { project: project!.id }
+      : { project: project!.id }, [room, gods, project])
   const chat = room ? `r:${room.id}` : project!.id
   const markOnDraft = useCallback(
     (file: File) => attachMarked(chat, room ? { room: room.id } : { project: project!.id }, file),
     [chat, room?.id, project?.id],
   )
+  const sentWishes = useMemo(() => {
+    if (guest || room || archived) return undefined
+    const s = new Set<string>()
+    for (const m of messages) if (m.from === "you" && m.text) s.add(m.text.trim())
+    return s
+  }, [guest, room, archived, messages])
   const chatKey = room ? `r:${room.id}` : `w:${project!.id}`
   const scopeKey = roomId ?? projectId!
   const typed = useRef(0)
@@ -4054,6 +4074,10 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
               room={room}
               follows={it.follows && !newRule}
               guest={guest}
+              archived={archived}
+              chat={chat}
+              target={target}
+              sentWishes={sentWishes}
               needsAnswer={it.needsAnswer}
               compactQuests={it.compactQuests}
               focused={flashed === it.message.id}
@@ -4095,6 +4119,8 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       named,
       jumpTo,
       chat,
+      target,
+      sentWishes,
       onOpenReply,
       markOnDraft,
     ],

@@ -1,0 +1,474 @@
+/* Add a workspace content inside shared game-kit Sheet, plus first-wish buttons in chat. */
+
+.add-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.add-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.add-field-head > label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dim);
+}
+
+.add-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.add-input {
+  width: 100%;
+  min-width: 0;
+  font-size: 16px;
+  min-height: 44px;
+  padding: 9px 44px 9px 12px;
+  background: var(--ground);
+  border: 1px solid var(--seam-2);
+  border-radius: 6px;
+  color: var(--text);
+}
+
+.add-clear {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  translate: 0 -50%;
+  width: 38px;
+  height: 38px;
+}
+
+/* Result / fault card */
+
+.add-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 13px;
+  border-radius: 6px;
+  border: 1px solid var(--seam);
+  background: var(--plate-2);
+  min-width: 0;
+}
+
+.add-card-found {
+  border-color: color-mix(in srgb, var(--done) 42%, var(--seam));
+}
+
+.add-card-fault {
+  border-color: color-mix(in srgb, var(--ask) 55%, var(--seam));
+}
+
+.add-logo-slot {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: inline-grid;
+  place-items: center;
+}
+
+.add-card-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+
+.add-card-top {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.add-card-top b {
+  font-size: 15px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.add-ok {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--done);
+}
+
+.add-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12.5px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.add-about {
+  font-size: 13px;
+  color: var(--dim);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.add-notes {
+  display: grid;
+  gap: 3px;
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--ask);
+  overflow-wrap: anywhere;
+}
+
+.add-fault-text {
+  font-size: 13.5px;
+  line-height: 1.42;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* Repository list */
+
+.add-repos-wrap {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.add-repos {
+  display: grid;
+  gap: 2px;
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--seam);
+  border-radius: 6px;
+  padding: 4px;
+  background: var(--ground);
+}
+
+.add-repo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  min-height: 40px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.add-repo:hover {
+  background: var(--raise);
+}
+
+.add-repo[data-active] {
+  background: var(--raise);
+  border-color: var(--seam-2);
+  box-shadow: inset 3px 0 0 var(--blood);
+}
+
+.add-repo-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.add-repo-name {
+  font-size: 13.5px;
+  font-weight: 550;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.add-tag {
+  flex: none;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--dim);
+  background: var(--plate);
+  border: 1px solid var(--seam);
+  border-radius: 99px;
+  padding: 1px 7px;
+  line-height: 1.45;
+}
+
+.add-tag-there {
+  color: var(--done);
+  border-color: color-mix(in srgb, var(--done) 42%, var(--seam));
+}
+
+.add-repo-time {
+  flex: none;
+  font-size: 12px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.add-more-count,
+.add-hint,
+.add-new-note {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.add-repos-err {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* Without a GitHub key */
+
+.add-nokey {
+  display: grid;
+  gap: 6px;
+}
+
+.add-key-fold summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--dim);
+  display: list-item;
+  padding: 4px 0;
+}
+
+.add-key-fold summary:hover {
+  color: var(--text);
+}
+
+.add-key-fold ol {
+  list-style: decimal;
+  padding-left: 20px;
+  margin-top: 6px;
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--text);
+  line-height: 1.45;
+}
+
+.add-key-fold code {
+  font: .9em var(--mono, ui-monospace, "SF Mono", Menlo, monospace);
+  background: var(--raise);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+/* More choices fold */
+
+.add-more {
+  border: 1px solid var(--seam);
+  border-radius: 6px;
+  background: var(--plate-2);
+  padding: 0 13px;
+  min-width: 0;
+}
+
+.add-more > summary {
+  cursor: pointer;
+  display: list-item;
+  padding: 10px 0;
+  font-size: 13.5px;
+  color: var(--text);
+  min-width: 0;
+}
+
+.add-more-title {
+  font-weight: 600;
+  margin-right: 8px;
+}
+
+.add-more-summary {
+  font-size: 12.5px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.add-more-body {
+  display: grid;
+  gap: 11px;
+  padding: 4px 0 13px;
+  border-top: 1px solid var(--seam);
+}
+
+.add-more-body > label,
+.add-choice-field {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--dim);
+  min-width: 0;
+}
+
+.add-more-body :is(input, select) {
+  color: var(--text);
+  background: var(--ground);
+}
+
+.add-servers {
+  gap: 4px 14px;
+}
+
+/* Footer inside shared Sheet */
+
+.add-foot-inner {
+  width: 100%;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.add-error {
+  font-size: 13px;
+  color: var(--bright);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.add-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+
+.add-submit {
+  min-width: 108px;
+}
+
+/* First wishes under a new God's hello message */
+
+.gchat-msg[data-from="god"]:has(.first-wishes) {
+  width: min(100%, 640px);
+}
+
+.first-wishes {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding-left: 25px;
+  margin-top: 8px;
+}
+
+.wish-btn {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 13px;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  background: var(--plate);
+  border: 1px solid var(--seam-2);
+  border-radius: 3px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.38;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.wish-btn:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--raise);
+  border-color: var(--blood);
+}
+
+.wish-btn[aria-disabled="true"] {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.wish-btn[data-sent] {
+  background: var(--plate);
+  border-color: color-mix(in srgb, var(--done) 42%, var(--seam));
+  color: var(--dim);
+}
+
+.wish-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.wish-sent {
+  flex: none;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--done);
+  white-space: nowrap;
+}
+
+/* Search dialog "Add a workspace" action row */
+
+.search-add-row {
+  margin-top: 4px;
+  border-top: 1px solid var(--seam);
+  padding-top: 6px;
+}
+
+/* Phone & touch overrides */
+
+@media (max-width: 760px) {
+  .add-actions {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .add-actions .gk-tip-wrap,
+  .add-submit {
+    width: 100%;
+  }
+
+  .add-repos {
+    max-height: 210px;
+  }
+
+  .first-wishes {
+    padding-left: 0;
+  }
+}
+
+@media (max-width: 760px), (pointer: coarse) {
+  .add-clear {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+
+  .add-repo {
+    min-height: 44px;
+    padding: 10px 11px;
+  }
+
+  .add-key-fold summary,
+  .add-more > summary {
+    min-height: 44px;
+    padding-block: 11px;
+  }
+}
