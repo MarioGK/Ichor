@@ -143,7 +143,7 @@ function placeSubFromGlance(q: Quest, state: AtlasState, glance: QuestGlance): s
   if (state === "needs-live") return "Ready for live"
   if (state === "needs-model") return "Pick a model"
   if (state === "stuck") return "Stuck"
-  if (state === "live") return "Live"
+  if (state === "live") return q.report ? "Answered" : "Live"
   if (state === "planned") return "Planned"
   if (state === "waiting") return q.state === "paused" ? "Paused" : "Waiting"
 
