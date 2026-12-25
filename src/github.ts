@@ -56,7 +56,7 @@ export function dropApp() {
 /** Why there is no token, in a form that the page can put a button to. */
 export type Lack = "no-app" | "gone" | "not-installed" | "not-chosen" | "waits" | "off" | "rights" | "moved" | "quiet" | "foreign"
 export class NoToken extends Error {
-  constructor(readonly lack: Lack, message: string) { super(message) }
+  constructor(readonly lack: Lack, message: string, /** Where it is installed, when it is. */ readonly at?: Installation) { super(message) }
 }
 const quiet = () => new NoToken("quiet", "GitHub does not answer right now.")
 const gone = () => new NoToken("gone", "GitHub does not know the Ichor app any more.")
@@ -94,9 +94,9 @@ async function asApp(path: string, method?: string, body?: unknown) {
   return r
 }
 
-export type Installation = { id: number; account: string; accountId: number; all: boolean; off: boolean; writes: boolean }
+export type Installation = { id: number; account: string; accountId: number; all: boolean; off: boolean; /** Its page at GitHub, where the owner of the account changes it. */ page?: string }
 function installation(x: any): Installation {
-  return { id: x.id, account: String(x.account?.login ?? x.account?.slug ?? ""), accountId: x.account?.id ?? 0, all: x.repository_selection === "all", off: !!x.suspended_at, writes: x.permissions?.contents === "write" }
+  return { id: x.id, account: String(x.account?.login ?? x.account?.slug ?? ""), accountId: x.account?.id ?? 0, all: x.repository_selection === "all", off: !!x.suspended_at, page: typeof x.html_url === "string" && x.html_url.startsWith(`${web()}/`) ? x.html_url : undefined }
 }
 /** A list of GitHub that has pages. Ten of them are enough for anybody. */
 async function pages(path: string, get: (at: string) => Promise<{ status: number; data: any }>, inside?: string): Promise<any[]> {
@@ -134,15 +134,15 @@ export async function installationOf(repo: string): Promise<Installation> {
   const r = await asApp(`/repos/${repo}/installation`)
   if (r.status === 200) {
     const i = installation(r.data)
-    if (i.off) throw new NoToken("off", `The Ichor app is switched off at ${i.account}.`)
+    if (i.off) throw new NoToken("off", `The Ichor app is switched off at ${i.account}.`, i)
     return i
   }
   if (r.status === 301) throw new NoToken("moved", `${repo} has another name at GitHub now.`)
   if (r.status !== 404) throw quiet()
   const account = repo.split("/")[0]!.toLowerCase()
   const there = (await installations()).find(i => i.account.toLowerCase() === account)
-  if (there?.off) throw new NoToken("off", `The Ichor app is switched off at ${there.account}.`)
-  if (there) throw new NoToken("not-chosen", `The Ichor app is installed on ${there.account}, but ${repo} is not among its repositories.`)
+  if (there?.off) throw new NoToken("off", `The Ichor app is switched off at ${there.account}.`, there)
+  if (there) throw new NoToken("not-chosen", `The Ichor app is installed on ${there.account}, but ${repo} is not among its repositories.`, there)
   if ((await waiting().catch((): string[] => [])).includes(account)) throw new NoToken("waits", `An owner of ${account} still has to approve the Ichor app.`)
   throw new NoToken("not-installed", `The Ichor app is not installed on ${account}.`)
 }
@@ -159,6 +159,8 @@ const making = new Map<string, Promise<string>>()
 /** What was asked for before a change is not kept after it. */
 let turn = 0
 
+/** Another number after each change of the app or of where it is installed, for who keeps an answer. */
+export const appChange = () => turn
 export function forgetAll() {
   turn++
   kept.clear()
@@ -172,7 +174,7 @@ export function forget(repo: string) {
 async function make(repo: string, use: Use): Promise<{ token: string; until: number }> {
   const i = await installationOf(repo)
   const r = await asApp(`/app/installations/${i.id}/access_tokens`, "POST", { repositories: [repo.split("/")[1]], permissions: { contents: use, metadata: "read" } })
-  if (r.status === 422 || r.status === 403) throw new NoToken("rights", `The Ichor app may not ${use} ${repo}.`)
+  if (r.status === 422 || r.status === 403) throw new NoToken("rights", `The Ichor app may not ${use} ${repo}.`, i)
   if (r.status === 404) throw new NoToken("not-installed", `The Ichor app is not installed on ${i.account} any more.`)
   const until = Date.parse(r.data?.expires_at)
   if (r.status !== 201 || typeof r.data?.token !== "string" || !until) throw quiet()

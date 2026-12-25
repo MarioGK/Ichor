@@ -37,7 +37,7 @@ export function fakeGithub(root = "/nowhere") {
   }
   const no = (status: number, message: string) => Response.json({ message }, { status })
   const account = (login: string) => ({ login, id: idOf(login), type: "Organization" })
-  const shown = (i: Installed) => ({ id: i.id, account: account(i.account), repository_selection: i.repos === "all" ? "all" : "selected", suspended_at: i.off ? new Date().toISOString() : null, permissions: { contents: i.rights ?? "write", metadata: "read" } })
+  const shown = (i: Installed) => ({ id: i.id, account: account(i.account), html_url: `${g.url}/organizations/${i.account}/settings/installations/${i.id}`, repository_selection: i.repos === "all" ? "all" : "selected", suspended_at: i.off ? new Date().toISOString() : null, permissions: { contents: i.rights ?? "write", metadata: "read" } })
   const has = (i: Installed, full: string) => i.account.toLowerCase() === full.split("/")[0]!.toLowerCase() && (i.repos === "all" ? g.repos.some(r => r.full.toLowerCase() === full.toLowerCase()) : i.repos.some(r => r.toLowerCase() === full.toLowerCase()))
   const repo = (r: (typeof g.repos)[number]) => ({ id: idOf(r.full), full_name: r.full, name: r.full.split("/")[1], private: r.private, pushed_at: r.pushed, description: null, default_branch: "main", size: 10 })
 
