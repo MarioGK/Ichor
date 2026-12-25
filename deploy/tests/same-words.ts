@@ -267,9 +267,17 @@ for (const q of quests) {
       const pushed = pushById[q.id]
       if (q.state === "asking" || q.state === "push?" || q.state === "stuck" || q.state === "delivered") {
         need(pushed?.owner && pushed?.guest, `Missing push payload for notifying quest ${q.id}`)
-        need(pushed!.owner!.body.includes(expected.now), `Owner notification missing exact same say.now for ${q.id}: ${pushed!.owner!.body}`)
-        const expectedGuest = expectedGuestById.get(q.id)!
-        need(pushed!.guest!.body.includes(expectedGuest.now), `Guest notification missing guest say.now for ${q.id}: ${pushed!.guest!.body}`)
+        eq(pushed!.owner!.title, `Quest ${q.n}: ${q.title}`, `Owner notification title mismatch for ${q.id}`)
+        eq(pushed!.guest!.title, `Quest ${q.n}: ${q.title}`, `Guest notification title mismatch for ${q.id}`)
+        if (q.state === "delivered") {
+          const wantBuilt = (q.built?.trim() ? q.built : expected.now).replace(/\s+/g, " ").trim().slice(0, 300)
+          eq(pushed!.owner!.body, wantBuilt, `Delivered owner notification body mismatch for ${q.id}`)
+          eq(pushed!.guest!.body, wantBuilt, `Delivered guest notification body mismatch for ${q.id}`)
+        } else {
+          need(pushed!.owner!.body.includes(expected.now), `Owner notification missing exact same say.now for ${q.id}: ${pushed!.owner!.body}`)
+          const expectedGuest = expectedGuestById.get(q.id)!
+          need(pushed!.guest!.body.includes(expectedGuest.now), `Guest notification missing guest say.now for ${q.id}: ${pushed!.guest!.body}`)
+        }
         if (q.why && q.why.length >= 16) {
           need(!pushed!.guest!.body.includes(q.why), `Guest notification leaked raw why for ${q.id}`)
         }

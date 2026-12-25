@@ -359,10 +359,10 @@ export function buildPayload(me: Me, kind: QueueKind, data: QueueData): { payloa
       archived: !!proj?.archived,
       title: titleOf,
     })
-    const title = clip(`Quest ${q.n}: ${q.title}`, 120)
+    const title = `Quest ${q.n}: ${q.title}`
     const body = clip(
       isDelivered
-        ? [s.now, q.built].filter(Boolean).join(" ")
+        ? (q.built?.trim() ? q.built : s.now)
         : `${s.now} ${s.you}`,
       300,
     )

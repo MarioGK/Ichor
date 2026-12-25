@@ -343,13 +343,12 @@ try {
   )
   sent.length = 0
 
-  // 5c. Room quest delivered -> owner and guests (default on) receive title + say().now + what was built
-  const q3Deliv = store.save("quest", { ...q3, state: "delivered", why: undefined, built: "Built the room widget.", plan: { summary: "Shipped cleanly", tests: [], risks: [], assumed: [] } })
-  const q3DelivSay = status.say(q3Deliv, [], { ask: true, live: false })
+  // 5c. Room quest delivered -> owner and guests (default on) receive title + what was built (as today)
+  store.save("quest", { ...q3, state: "delivered", why: undefined, built: "Built the room widget.", plan: { summary: "Shipped cleanly", tests: [], risks: [], assumed: [] } })
   await push.flushOnce(Date.now() + 5_000, mockSend)
   need(
     sent.length === 4
-    && sent.every(s => s.payload.title === "Quest 3: Room widget" && s.payload.body === `${q3DelivSay.now} Built the room widget.` && s.urgency === "normal"),
+    && sent.every(s => s.payload.title === "Quest 3: Room widget" && s.payload.body === "Built the room widget." && s.urgency === "normal"),
     `Delivered push wrong: ${JSON.stringify(sent)}`,
   )
   sent.length = 0
@@ -530,19 +529,19 @@ try {
       ask: madeUp.project.push === "ask",
       live: !!madeUp.project.live,
     })
-    const expectedTitle = `Quest ${q.n}: ${q.title}`.replace(/\s+/g, " ").trim().slice(0, 120)
+    const expectedTitle = `Quest ${q.n}: ${q.title}`
     need(ownerBuilt!.payload.title === expectedTitle, `Made-up owner title mismatch for ${q.id}: ${ownerBuilt!.payload.title}`)
     need(guestBuilt!.payload.title === expectedTitle, `Made-up guest title mismatch for ${q.id}: ${guestBuilt!.payload.title}`)
-    need(ownerBuilt!.payload.body.includes(ownerExpected.now), `Made-up owner body missing say().now for ${q.id}: ${ownerBuilt!.payload.body}`)
-    need(guestBuilt!.payload.body.includes(guestExpected.now), `Made-up guest body missing guest say().now for ${q.id}: ${guestBuilt!.payload.body}`)
     if (kind === "delivered") {
       need(ownerBuilt!.urgency === "normal" && guestBuilt!.urgency === "normal", `Delivered urgency wrong for ${q.id}`)
-      if (q.built) {
-        need(ownerBuilt!.payload.body.includes(q.built), `Delivered owner body missing q.built for ${q.id}: ${ownerBuilt!.payload.body}`)
-        need(guestBuilt!.payload.body.includes(q.built), `Delivered guest body missing q.built for ${q.id}: ${guestBuilt!.payload.body}`)
-      }
+      const expectedOwnerBody = (q.built?.trim() ? q.built : ownerExpected.now).replace(/\s+/g, " ").trim().slice(0, 300)
+      const expectedGuestBody = (q.built?.trim() ? q.built : guestExpected.now).replace(/\s+/g, " ").trim().slice(0, 300)
+      need(ownerBuilt!.payload.body === expectedOwnerBody, `Delivered owner body mismatch for ${q.id}: ${ownerBuilt!.payload.body}`)
+      need(guestBuilt!.payload.body === expectedGuestBody, `Delivered guest body mismatch for ${q.id}: ${guestBuilt!.payload.body}`)
     } else {
       need(ownerBuilt!.urgency === "high" && guestBuilt!.urgency === "high", `Urgency wrong for ${q.id}`)
+      need(ownerBuilt!.payload.body.includes(ownerExpected.now), `Made-up owner body missing say().now for ${q.id}: ${ownerBuilt!.payload.body}`)
+      need(guestBuilt!.payload.body.includes(guestExpected.now), `Made-up guest body missing guest say().now for ${q.id}: ${guestBuilt!.payload.body}`)
       need(ownerBuilt!.payload.body.includes(ownerExpected.you), `Made-up owner body missing say().you for ${q.id}: ${ownerBuilt!.payload.body}`)
       need(guestBuilt!.payload.body.includes(guestExpected.you), `Made-up guest body missing guest say().you for ${q.id}: ${guestBuilt!.payload.body}`)
     }
@@ -561,6 +560,15 @@ try {
   }
   need(checkedNotify >= 20, `Expected at least 20 notifying made-up quests, checked ${checkedNotify}`)
   need(guestStuckBodies.size === 1, `Guest stuck notifications must not vary by stuck reason: ${JSON.stringify([...guestStuckBodies])}`)
+
+  // Long title (>120 chars) is not artificially capped, and a delivered quest without `built` falls back to say().now.
+  const qLongAsk = store.save("quest", { ...madeUp.byKey.long_title!, id: "q-long-ask", n: 90, state: "asking", room: madeUpRoom.id })
+  const builtLong = push.buildPayload(meOwnerKey, "waits", { ref: "quest", id: qLongAsk.id, state: "asking" })
+  need(builtLong && builtLong.payload.title === `Quest 90: ${qLongAsk.title}` && builtLong.payload.title.length > 120, `Long title was wrongly capped: ${builtLong?.payload.title}`)
+  const qDelivNoBuilt = store.save("quest", { ...madeUp.byKey.delivered!, id: "q-deliv-nobuilt", n: 91, built: undefined, room: madeUpRoom.id })
+  const builtNoBuilt = push.buildPayload(meOwnerKey, "delivered", { ref: "quest", id: qDelivNoBuilt.id, state: "delivered" })
+  const expectedNoBuilt = status.say(qDelivNoBuilt, [], { ask: madeUp.project.push === "ask", live: !!madeUp.project.live })
+  need(builtNoBuilt && builtNoBuilt.payload.body === expectedNoBuilt.now, `Delivered without built should fall back to say().now: ${builtNoBuilt?.payload.body}`)
 
   push.stop()
 
