@@ -18,7 +18,7 @@
  *    - Immediate model pick on value-holding pickers (staying open at .mp-levels; closing at once when level-less)
  *      and mark-then-confirm on "Allow another model"
  *    - Starring favourites, Details box (.mp-hist-box) with history line, numbers vs "Not enough tasks yet.",
- *      and servers ("on gamma and delta"), while rows themselves stay clean of servers and history line
+ *      and servers ("on delta and gamma"), while rows themselves stay clean of servers and history line
  *    - Limited model warning (still selectable) and unavailable model under maker's Unavailable (disabled with reason)
  *    - Old typed value stays with "Typed by you"; "Another one" validation and entry
  *    - Ready set preview (from -> to and "stays the same"), Cancel and Use this set
@@ -829,7 +829,7 @@ async function runBrowserChecks(writeShots: boolean) {
         hasInUse: text.includes("In use"),
         hasFavs: text.includes("Favourites"),
         hasMakerRows: rowText.includes("Unsigned Model") || rowText.includes("Claude Sonnet 5.6"),
-        rowHasServers: rowText.includes("on gamma and delta"),
+        rowHasServers: rowText.includes("on delta and gamma") || rowText.includes("on gamma and delta"),
         rowHasHistLine: rowText.includes("In this workspace 9 of 11"),
         epsDown: text.includes("Server epsilon did not answer"),
         gammaMore: text.includes("gamma left out 4 more models"),
@@ -849,7 +849,7 @@ async function runBrowserChecks(writeShots: boolean) {
     const neonDetails = await cdp.eval<string>(`document.querySelector(".mp-hist-box")?.textContent || ""`)
     need(neonDetails.includes("In this workspace 9 of 11 tasks passed at the first try"), `Neon details missing history line: ${neonDetails}`)
     need(neonDetails.includes("11") && neonDetails.includes("9 of 11") && neonDetails.includes("4 minutes"), `Neon details numbers wrong: ${neonDetails}`)
-    need(neonDetails.includes("on gamma and delta"), `Neon details missing servers: ${neonDetails}`)
+    need(neonDetails.includes("on delta and gamma"), `Neon details missing servers: ${neonDetails}`)
 
     // Screenshot 1: Desktop dark with Ready Set preview + open popover + Details expanded!
     if (writeShots) {
@@ -875,7 +875,7 @@ async function runBrowserChecks(writeShots: boolean) {
     await cdp.eval(`document.querySelector('[aria-label="Details for Claude Opus 5.6"]').click()`)
     await waitFor(cdp, `document.querySelector(".mp-hist-box")?.textContent?.includes("Not enough tasks yet.")`, "Opus details not enough")
     const opusDetails = await cdp.eval<string>(`document.querySelector(".mp-hist-box")?.textContent || ""`)
-    need(opusDetails.includes("on gamma and delta"), `Opus details missing servers: ${opusDetails}`)
+    need(opusDetails.includes("on delta and gamma"), `Opus details missing servers: ${opusDetails}`)
 
     // Open maker-Acme via rail -> Unsigned Model stands under Unavailable, aria-disabled with reason.
     await openMaker(cdp, "Acme", "Unsigned Model")
