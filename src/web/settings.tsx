@@ -271,7 +271,7 @@ export function RoomSettings({ room }: { room: Room }) {
       <section><h2>People</h2>
         <ul className="people">{[...new Set([room.owner, ...room.members])].map(id => {
           const u = live.user.find(u => u.id === id)
-          return <li key={id}><Person id={id} /><span><b>{u?.name ?? "Somebody"}{id === live.me?.id && " (you)"}</b><small>{id === room.owner ? "Owner" : "Guest"}{live.here[room.id]?.users.includes(id) ? ", here now" : ""}</small></span>
+          return <li key={id}><Person id={id} /><span><b>{u?.name ?? "Somebody"}{id === live.me?.id && " (you)"}</b><small>{id === room.owner || u?.role === "owner" ? "Owner" : "Guest"}{live.here[room.id]?.users.includes(id) ? ", here now" : ""}</small></span>
             {owner && id !== room.owner && <Sure className="quiet" ask="Remove from room?" onYes={() => order("room.kick", { id: room.id, user: id })}>Remove</Sure>}</li>
         })}
           {owner && room.expected?.map(email => <li key={email}><Person id={email} /><span><b>{email}</b><small>Can sign in, has not come yet</small></span>
