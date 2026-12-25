@@ -1,4 +1,5 @@
 /** What the agents are told. Short on purpose: they are good models. */
+import { campaignContext, canCut, type TooBig } from "./campaign.ts"
 import { allowedFor } from "./models.ts"
 import { formatProveList } from "./proving.ts"
 import type { AbilityKey, Project, Quest, Task } from "./types.ts"
@@ -221,6 +222,22 @@ const modelGuide = (p: Project) => {
 
 const PLAN_JSON = `{"summary":"","gets":"","sigil":{"subject":"","act":"","ground":""},"field":"","hard":1,"tasks":[{"n":1,"title":"","plain":"","brief":"","role":"builder","model":"","done_means":"","proof":[{"run":"","before":false,"files":[],"exit":0,"minutes":5,"picture":"","page":"","why":""}],"files":[],"after":[]}],"tests":[""],"judge":"","risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`
 
+const SPLIT_JSON = `{"campaign":"short name","split":[{"n":1,"title":"short","goal":"complete goal with its own 'True when done'","after":[]}],"tavern":[],"helped":[]}`
+
+const SPLIT_RULE = `When the plan needs more than three tasks or about fifteen files, do not plan it — cut it into 2 to 5 smaller goals instead of the plan: each goal is one topic that is useful and live by itself, at most two or three tasks and about ten files; first what the person can see and use soonest, and what all share as a small one before; "after" (earlier n's only) only where one really cannot work without the other, all else side by side; together the goals must carry every point of the wish, nothing left out; name other parts by title, never as "quest 1" (Ichor reads such words as quest numbers). Cut JSON (instead of the plan JSON):
+${SPLIT_JSON}`
+
+type CampaignSibling = Pick<Quest, "id" | "n" | "title" | "state" | "campaign">
+
+const PART_HEAD = "Whole wish and campaign (these words speak about the whole wish; this quest does only its own goal):"
+
+const ownWordsOf = (q: Pick<Quest, "words" | "part">): string[] | undefined => {
+  if (!q.words?.length) return undefined
+  if (!q.part) return q.words
+  const rest = q.words.slice(Math.max(0, q.part.words))
+  return rest.length ? rest : undefined
+}
+
 const PLAN_RULES = `Shared-file tasks run one after the other: list edited files, group per file, put new code in new files.
 Never forbid in a brief or done_means files that have to follow the change (tests, lists, lock files).
 When a task needs files that exist only on another open quest's branch (origin/ichor/qN) and not on the main branch, do not plan on them; answer \`{"waits":[N]}\` instead of a plan.
@@ -247,22 +264,30 @@ export const shorter = (lines: string[], proof: string[] = []) => {
   return `${parts.join("\n\n")}\n\n${fix} and send the whole plan again in the same JSON block as before.`
 }
 
-export const leader = (p: Project, q: Quest, x: { brief: string; tavern: string; files: string; remembered?: string }) =>
-  `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). Read repo and plan only; never edit or push.
+export const askCut = (big: Pick<TooBig, "reasons">) =>
+  `Your plan is big (${big.reasons.join(" and ")}).\n\nCut it into 2 to 5 smaller independent goals using the cut JSON instead of the plan:\n${SPLIT_JSON}\n\nIf it truly cannot be cut (such as one mechanical change over many files), send the same plan again in the plan JSON block as before.`
+
+export const badSplit = (problems: string[]) =>
+  `Your cut cannot be used:\n${problems.map(l => `- ${l}`).join("\n")}\n\nFix these and send the cut again in the same JSON block as before:\n${SPLIT_JSON}`
+
+export const leader = (p: Project, q: Quest, x: { brief: string; tavern: string; files: string; remembered?: string; siblings?: readonly CampaignSibling[]; canCut?: boolean }) => {
+  const allowCut = x.canCut ?? canCut(q)
+  return `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). Read repo and plan only; never edit or push.
 
 ${x.brief}
 
 Quest: ${q.title}
 ${q.goal}
-${part("Words:", bullets(q.words))}${part("God remembers (verify; today wins):", x.remembered)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
+${part("Words:", bullets(ownWordsOf(q)))}${part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: true }))}${part("God remembers (verify; today wins):", x.remembered)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
 Fewest tasks that make sense (1 if small), parallel when files differ; each brief self-contained.
-${PLAN_RULES}
+${PLAN_RULES}${allowCut ? `\n${SPLIT_RULE}` : ""}
 
 ${json(PLAN_JSON)}`
+}
 
 export const replan = (p: Project, q: Quest, x: {
   brief: string; tavern: string; files: string; remembered?: string; questBranch: string
-  done: Task[]; failed: Task[]; left: Task[]; startAt: number
+  done: Task[]; failed: Task[]; left: Task[]; startAt: number; siblings?: readonly CampaignSibling[]
 }) => {
   const doneText = x.done.map(t => `${t.n}. ${t.title}${t.summary ? `: ${t.summary}` : ""}`).join("\n")
   const failedText = x.failed.map(t => {
@@ -279,14 +304,14 @@ ${x.brief}
 
 Quest: ${q.title}
 ${q.goal}
-${part("Words:", bullets(q.words))}${part("God remembers (verify; today wins):", x.remembered)}${part("Done (keep numbers):", doneText)}${part("Failed:", failedText)}${part("Unfinished:", leftText)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
+${part("Words:", bullets(ownWordsOf(q)))}${part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: true }))}${part("God remembers (verify; today wins):", x.remembered)}${part("Done (keep numbers):", doneText)}${part("Failed:", failedText)}${part("Unfinished:", leftText)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
 Avoid what failed; keep done numbers (${x.done.map(t => t.n).join(", ") || "none"}) for "after"; number new tasks from ${x.startAt}.
 ${PLAN_RULES}
 
 ${json(PLAN_JSON)}`
 }
 
-export const party = (p: Project, q: Quest, t: Task, x: { base: string; branch: string; questBranch?: string; parked?: boolean; conflict?: string; afterQuests?: number[]; before: string[]; files: string; known?: string; needsProof?: boolean }) => {
+export const party = (p: Project, q: Quest, t: Task, x: { base: string; branch: string; questBranch?: string; parked?: boolean; conflict?: string; afterQuests?: number[]; before: string[]; files: string; known?: string; needsProof?: boolean; siblings?: readonly CampaignSibling[] }) => {
   const questBranch = x.questBranch ?? x.base.replace(/^origin\//, "")
   const parked = x.parked
     ? `Unfinished work from an earlier try is on ${x.base}; bring in origin/${questBranch} if newer and continue.${x.conflict ? ` (Conflicting commits on origin/${x.conflict} were left out.)` : ""}`
@@ -307,7 +332,7 @@ export const party = (p: Project, q: Quest, t: Task, x: { base: string; branch: 
 
 Quest: ${q.title}
 ${q.goal}
-${part("Words:", bullets(q.words))}
+${part("Words:", bullets(ownWordsOf(q)))}${part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: false }))}
 Task: ${t.title}
 ${t.brief}
 Done means: ${t.done_means}
@@ -397,19 +422,19 @@ ${files.length ? bullets(files.slice(0, 40)) : "- the conflicting files"}
 ${part("Added:", bullets(added))}${part("Files:", mediaFiles)}
 Check \`git diff origin/${questBranch}...HEAD\`: nothing of this task's own work may be gone. Commit, push: git push -u origin HEAD:${branch}. Same JSON block.`
 
-/** Numbered wishes of a quest: 1 is the goal, 2 and up are the person's words in order. */
-export function wishesOf(q: Pick<Quest, "goal" | "words">): { n: number; text: string }[] {
+/** Numbered wishes of a quest: 1 is the goal, 2 and up are the person's words in order (for a cut part, only words added after the cut). */
+export function wishesOf(q: Pick<Quest, "goal" | "words" | "part">): { n: number; text: string }[] {
   const out: { n: number; text: string }[] = []
   const goal = q.goal.trim()
   if (goal) out.push({ n: 1, text: goal })
-  for (const w of q.words ?? []) {
+  for (const w of ownWordsOf(q) ?? []) {
     const s = w.trim()
     if (s) out.push({ n: out.length + 1, text: s })
   }
   return out
 }
 
-export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string }) => {
+export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; siblings?: readonly CampaignSibling[] }) => {
   const wishes = wishesOf(q).map(w => `${w.n}. ${w.text}`).join("\n")
   const earlier = q.findings?.length
     ? q.findings.map(f => `#${f.n} [${f.weight}, ${f.open ? "open" : "repaired"}]: ${f.text}`).join("\n")
@@ -417,7 +442,7 @@ export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; k
   return `You are the Angel, the independent last check. Try quest ${q.n} in "${p.name}" vs origin/${p.branch}. Edit, commit and push nothing.
 
 Quest: ${q.title}
-${part("Wishes (each counts):", wishes)}${part("Proof Ichor ran (do not run again; try the real thing as the owner uses it):", x.proofs)}${part("Earlier findings:", earlier)}${part("The plan took this for granted (words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks & Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}${t.notes?.length ? ` (Notes: ${t.notes.join("; ")})` : ""}`).join("\n"))}${part("Known (hint only; today wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}
+${part("Wishes (each counts):", wishes)}${part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: false }))}${part("Proof Ichor ran (do not run again; try the real thing as the owner uses it):", x.proofs)}${part("Earlier findings:", earlier)}${part("The plan took this for granted (words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks & Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}${t.notes?.length ? ` (Notes: ${t.notes.join("; ")})` : ""}`).join("\n"))}${part("Known (hint only; today wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}
 Check every wish and every test to the end, even after finding a fault, and report all faults at once. Skip re-running Ichor's proofs; try the real thing.
 Pass only if no "must", all wishes met, checks pass, nothing broke, ready live.
 "asked": 1/wish; "proof": proving IDs ([]); replaced -> there:true + reason in saw. When "there": false, set "was" as in "findings" and "plain".

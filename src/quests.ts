@@ -3,6 +3,7 @@
  * Every step is stored before the next one, so a restart goes on where it was. No code and no model runs here.
  */
 import { absentPrompt, findAbsentFiles, isOpenQuest, planPaths, readWaits, splitWaitable } from "./absent.ts"
+import { canCut, hasSplit, orderShifts, readSplit, splitChatMessage, tooBig, type ParsedSplit } from "./campaign.ts"
 import { cleanQuest, due, sweepOld } from "./cleanup.ts"
 import { git, type Git } from "./git.ts"
 import { godFailed, godStep } from "./god.ts"
@@ -518,9 +519,17 @@ export function gitWait(err: string): Wait {
 
 // --- Posting and steering ---
 
-export function post(p: Project, x: { title: string; goal: string; words?: string[]; media?: string[]; room?: string; by?: string; hero?: string; notes?: string[] }): Quest {
+export function post(p: Project, x: { title: string; goal: string; words?: string[]; media?: string[]; room?: string; by?: string; hero?: string; notes?: string[]; campaign?: Quest["campaign"]; after?: number[]; part?: Quest["part"] }): Quest {
   const n = 1 + Math.max(0, ...all("quest").map(q => q.n)), at = Date.now()
-  const q = save("quest", { id: newId(), n, project: p.id, title: x.title.trim().slice(0, 120) || "Quest", goal: x.goal.trim().slice(0, 8_000), words: x.words, media: x.media, room: x.room, by: x.by, hero: x.hero, notes: x.notes, state: "posted", round: 1, at, events: [{ at, what: "posted" }] } as Kept)
+  const q = save("quest", {
+    id: newId(), n, project: p.id,
+    ...(x.campaign && { campaign: x.campaign }),
+    ...(x.after?.length && { after: x.after }),
+    ...(x.part && { part: x.part }),
+    title: x.title.trim().slice(0, 120) || "Quest", goal: x.goal.trim().slice(0, 8_000),
+    words: x.words, media: x.media, room: x.room, by: x.by, hero: x.hero, notes: x.notes,
+    state: "posted", round: 1, at, events: [{ at, what: "posted" }],
+  } as Kept)
   // A Leader takes it at once. When that fails, the engine tries again.
   try { return claim(p, q) ?? q } catch (e) { console.error("No Leader took quest", n, message(e)); return q }
 }
@@ -677,11 +686,18 @@ export function add(quest: Quest, text: string, media?: string[]): Quest {
   if (!text) return q
   if (q.state === "delivered" || q.state === "stopped" || q.state === "pushing" || q.state === "going")
     return post(p, { title: q.title, goal: `A follow-up to quest ${q.n} "${q.title}", which ${q.state === "pushing" ? "is on its way to the main branch" : q.state === "going" ? "is going live" : `is ${q.state}`}: ${text}`, words: [text], media, room: q.room, by: q.by })
-  const words = q.words?.includes(text) ? q.words : [...(q.words ?? []), text].slice(-30)
+  let words = q.words
+  let part = q.part
+  if (!q.words?.includes(text)) {
+    const combined = [...(q.words ?? []), text]
+    const dropped = Math.max(0, combined.length - 30)
+    words = dropped ? combined.slice(dropped) : combined
+    if (part && dropped > 0) part = { ...part, words: Math.max(0, part.words - dropped) }
+  }
   const allMedia = media?.length ? [...new Set([...(q.media ?? []), ...media])] : q.media
   const last = q.events?.at(-1)
   const events = last?.what === "added" && last.why === clean(text, 300) ? q.events : happened(q, { what: "added", why: text })
-  const base: Kept = { ...q, words, media: allMedia, events }
+  const base: Kept = { ...q, words, ...(part && { part }), media: allMedia, events }
   const at = q.state === "paused" ? q.before ?? "working" : q.state
   const to = (state: QuestState) => q.state === "paused" ? { before: state } : { state }
   if (at === "planning") {
@@ -691,7 +707,7 @@ export function add(quest: Quest, text: string, media?: string[]): Quest {
   }
   if (at === "asking") {
     for (const t of tasksOf(q)) if (t.state !== "done") remove("task", t.id)
-    return writeQuest(base, { ...to("planning"), leader: undefined, absentAsked: undefined, why: undefined })
+    return writeQuest(base, { ...to("planning"), leader: undefined, absentAsked: undefined, cutAsked: undefined, why: undefined })
   }
   if (at === "stuck") {
     const tasks = tasksOf(q)
@@ -703,7 +719,7 @@ export function add(quest: Quest, text: string, media?: string[]): Quest {
     const leftTexts = leftProblems(q)
     if (leftTexts.length) addRepairTask(base, leftTexts, { files: q.left?.files })
     if (tasks.length && tasks.every(t => t.state === "done")) addTask(base, added(text))
-    return writeQuest(base, { state: "posted", leader: tasks.length || leftTexts.length ? q.leader : undefined, absentAsked: undefined, judge: undefined, short: undefined, round: 1, merges: 0, found: [], left: undefined, tries: 0, replanned: undefined, pushed: undefined, commit: undefined, provedCommit: undefined, why: undefined })
+    return writeQuest(base, { state: "posted", leader: tasks.length || leftTexts.length ? q.leader : undefined, absentAsked: undefined, cutAsked: undefined, judge: undefined, short: undefined, round: 1, merges: 0, found: [], left: undefined, tries: 0, replanned: undefined, pushed: undefined, commit: undefined, provedCommit: undefined, why: undefined })
   }
   if (at !== "posted") {
     const tasks = tasksOf(q), running = tasks.filter(t => t.state === "running" && t.run && !t.run.ended)
@@ -764,7 +780,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     const leftTexts = leftProblems(q)
     if (leftTexts.length) addRepairTask(q, leftTexts, { files: q.left?.files })
     const clearBegan = !tasks.some(t => t.state === "done") && !hasBegun(q, tasks)
-    claim(p, set({ state: "posted", leader: tasks.length || leftTexts.length ? q.leader : undefined, absentAsked: undefined, judge: undefined, short: undefined, provedCommit: undefined, round: 1, merges: 0, found: [], left: undefined, tries: 0, replanned: undefined, pushed: undefined, resetBranch: undefined, ...(clearBegan && { began: undefined }), ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined }, { what: "resumed" }))
+    claim(p, set({ state: "posted", leader: tasks.length || leftTexts.length ? q.leader : undefined, absentAsked: undefined, cutAsked: undefined, judge: undefined, short: undefined, provedCommit: undefined, round: 1, merges: 0, found: [], left: undefined, tries: 0, replanned: undefined, pushed: undefined, resetBranch: undefined, ...(clearBegan && { began: undefined }), ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined }, { what: "resumed" }))
   } else if (what === "later" && (q.state === "going" || q.state === "delivered") && q.laterQuest === undefined) {
     const openLater = (q.findings ?? []).filter(f => f.weight === "later" && f.open)
     if (!openLater.length) return
@@ -793,7 +809,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
 
 // --- One step of a quest ---
 
-type Plan = { summary?: unknown; gets?: unknown; sigil?: unknown; field?: unknown; hard?: unknown; tasks?: unknown; tests?: unknown; judge?: unknown; risks?: unknown; assumed?: unknown; ask?: unknown; tavern?: unknown; helped?: unknown; waits?: unknown }
+type Plan = { campaign?: unknown; split?: unknown; summary?: unknown; gets?: unknown; sigil?: unknown; field?: unknown; hard?: unknown; tasks?: unknown; tests?: unknown; judge?: unknown; risks?: unknown; assumed?: unknown; ask?: unknown; tavern?: unknown; helped?: unknown; waits?: unknown }
 
 const fmtNum = (n: number) => n.toLocaleString("en-US")
 const measuredLen = (x: unknown) => {
@@ -945,7 +961,7 @@ function describeTried(tasks: Task[]) {
 /** A Leader or a judge that gave nothing to go on with. */
 function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, what: string) {
   void settle(r)
-  const clearAsked = tier === "leader" ? { absentAsked: undefined } : {}
+  const clearAsked = tier === "leader" ? { absentAsked: undefined, cutAsked: undefined } : {}
   if (limitHit(l)) {
     spent(r.model, `${l.why ?? ""} ${l.text}`)
     const why = `The model ${r.model} has reached its limit.`
@@ -1236,6 +1252,94 @@ function holdBehind(
   }
 }
 
+const campaignSiblings = (q: Quest) =>
+  q.campaign ? all("quest").filter(o => o.project === q.project && o.id !== q.id && o.campaign?.id === q.campaign!.id) : []
+
+/** Cuts a quest into 2–5 campaign parts synchronously (crash-safe: creates other parts first, updates original last). */
+function applySplit(p: Project, now: Kept, r: Run, a: Plan, split: ParsedSplit) {
+  const projectQuests = all("quest").filter(o => o.project === p.id) as Kept[]
+  const existingSiblings = projectQuests.filter(o => o.id !== now.id && o.part?.from === now.id)
+  const existingCamp = now.campaign ?? existingSiblings.find(o => o.campaign)?.campaign
+  const campId = existingCamp?.id ?? newId()
+  const campName = existingCamp?.name ?? split.campaign
+  const baseOrder = now.campaign?.order ?? 1
+
+  if (now.campaign) {
+    for (const s of orderShifts(projectQuests, campId, baseOrder, split.parts.length, now.id)) {
+      const target = get("quest", s.id) as Kept | undefined
+      if (target?.campaign) save("quest", { ...target, campaign: { ...target.campaign, order: s.order } } as Kept)
+    }
+  }
+
+  const wholePart = { from: now.id, goal: now.goal, words: now.words?.length ?? 0 }
+  const numByPos = new Map<number, number>([[1, now.n]])
+  const createdIds = new Set<string>()
+  const chatParts: { n: number; title: string; after: number[] }[] = [
+    { n: now.n, title: split.parts[0]!.title, after: [] },
+  ]
+
+  for (let i = 1; i < split.parts.length; i++) {
+    const entry = split.parts[i]!
+    const order = baseOrder + i
+    const translatedAfter = entry.after
+      .map(depPos => numByPos.get(depPos))
+      .filter((n): n is number => n !== undefined)
+    const existingPart = all("quest").find(
+      o => o.project === p.id && o.id !== now.id && o.part?.from === now.id && o.campaign?.order === order,
+    )
+    const made = existingPart ?? post(p, {
+      title: entry.title,
+      goal: entry.goal,
+      words: now.words ? [...now.words] : undefined,
+      media: now.media ? [...now.media] : undefined,
+      room: now.room,
+      by: now.by,
+      notes: now.notes ? [...now.notes] : undefined,
+      campaign: { id: campId, name: campName, order },
+      after: translatedAfter.length ? translatedAfter : undefined,
+      part: wholePart,
+    })
+    numByPos.set(entry.n, made.n)
+    createdIds.add(made.id)
+    chatParts.push({ n: made.n, title: entry.title, after: translatedAfter })
+  }
+
+  const allPartNums = [...numByPos.values()]
+  for (const o of all("quest") as Kept[]) {
+    if (o.project !== p.id || o.id === now.id || createdIds.has(o.id) || o.part?.from === now.id) continue
+    if (!isOpenQuest(o) || !o.after?.includes(now.n)) continue
+    const nextAfter = [...new Set([...o.after, ...allPartNums])].sort((a, b) => a - b)
+    if (!sameNums(o.after, nextAfter)) save("quest", { ...o, after: nextAfter } as Kept)
+  }
+
+  const first = split.parts[0]!
+  const next = move(now, {
+    title: first.title,
+    goal: first.goal,
+    campaign: { id: campId, name: campName, order: baseOrder },
+    part: wholePart,
+    state: "planning",
+    leader: undefined,
+    plan: undefined,
+    files: undefined,
+    cutAsked: undefined,
+    absentAsked: undefined,
+    helped: texts(a.helped, 8, 60),
+    tries: 0,
+    why: undefined,
+  }, ...closeWait(now), { what: "step", step: "branch" })
+  if (!next) return
+
+  if (next.hero) setField(next.hero, a.field)
+  for (const m of list(a.tavern, 4)) {
+    const text = clean(typeof m === "string" ? m : m?.text, 600)
+    if (text && next.hero) speak(p.id, { quest: next.id, from: next.hero, kind: "leader", text })
+  }
+  void settle(r)
+  const msg = splitChatMessage(campName, chatParts)
+  about(next, "cut", msg, `${campId}:${allPartNums.join(",")}`, 0)
+}
+
 async function planning(p: Project, q: Kept) {
   if (get("project", p.id)?.archived) return
   const B = branchOf(q)
@@ -1288,13 +1392,15 @@ fi`
     const base = keepBranch ? `origin/${B}` : `origin/${p.branch}`
     const startAt = highestTask(q, existing) + 1
     const remembered = known(p, q, { leader: hero, godOnly: true })
+    const siblings = campaignSiblings(q)
+    const allowCut = canCut(q, doneTasks.length)
     const r = await agent(p, "leader", q.id, { title: t3.titles.leader(q, hero), base, branch: `${B}-plan-${starts}`, media: q.media, instead: q.instead,
       message: files => keepBranch
-        ? prompts.replan(p, q, { brief: brief(hero, q), remembered, tavern: tavernFor(p, q), files, questBranch: B, done: doneTasks, failed: existing.filter(t => t.state === "stuck"), left: existing.filter(t => t.state !== "done" && t.state !== "stuck"), startAt })
-        : prompts.leader(p, q, { brief: brief(hero, q), remembered, tavern: tavernFor(p, q), files }) })
+        ? prompts.replan(p, q, { brief: brief(hero, q), remembered, tavern: tavernFor(p, q), files, questBranch: B, done: doneTasks, failed: existing.filter(t => t.state === "stuck"), left: existing.filter(t => t.state !== "done" && t.state !== "stuck"), startAt, siblings })
+        : prompts.leader(p, q, { brief: brief(hero, q), remembered, tavern: tavernFor(p, q), files, siblings, canCut: allowCut }) })
     if ("wait" in r) return wait(q, r)
     const now = fresh(q) ?? q
-    if (get("project", p.id)?.archived || !move(q, { leader: r, starts, absentAsked: undefined, threads: withThread(now, r.thread), why: undefined }, ...closeWait(now), { what: "leader", who: hero.id, server: r.server, model: r.model })) return halt(r)
+    if (get("project", p.id)?.archived || !move(q, { leader: r, starts, absentAsked: undefined, cutAsked: undefined, threads: withThread(now, r.thread), why: undefined }, ...closeWait(now), { what: "leader", who: hero.id, server: r.server, model: r.model })) return halt(r)
     return late(q, had, r, keepLeader(q))
   }
   const r = q.leader
@@ -1312,7 +1418,7 @@ fi`
     const { wait: waitNums, cannot } = splitWaitable(cur, active, projectQuests, buildsOnNumbers)
     if (waitNums.length) {
       const after = [...new Set([...(cur.after ?? []), ...waitNums])].sort((a, b) => a - b)
-      const putAside = move(cur, { after, leader: undefined, absentAsked: undefined, tries: 0, state: "planning", why: undefined })
+      const putAside = move(cur, { after, leader: undefined, absentAsked: undefined, cutAsked: undefined, tries: 0, state: "planning", why: undefined })
       if (putAside) void settle(r)
       return true
     }
@@ -1330,6 +1436,43 @@ fi`
     const openSet = new Set(all("quest").filter(o => o.project === p.id && o.id !== now.id && isOpenQuest(o)).map(o => o.n))
     const waitNums = readWaits(a.waits, now.n, openSet)
     if (waitNums.length && await handleAbsent(now, waitNums.map(quest => ({ quest, files: [] })))) return
+  }
+  const existing = tasksOf(now)
+  const doneTasks = existing.filter(t => t.state === "done")
+  const keepBranch = !!now.replanned || doneTasks.length > 0
+  const allowCut = canCut(now, doneTasks.length)
+  if (hasSplit(a)) {
+    if (!allowCut) {
+      const why = now.part
+        ? "This quest is already a part of a cut and cannot be cut again."
+        : "This quest is already being replanned and cannot be cut."
+      return unusable(now, "leader", r, { ...l, why }, "The Leader tried to cut when no cut is allowed")
+    }
+    const splitRes = readSplit(a, now.campaign?.name || now.title)
+    if (!splitRes.ok) {
+      const detail = splitRes.problems.join("; ")
+      const label = "The cut needs changes"
+      const nextTries = (now.tries ?? 0) + 1
+      if (nextTries >= TRIES) return unusable(now, "leader", r, { ...l, why: detail }, label)
+      try {
+        await tellRun(r, () => prompts.badSplit(splitRes.problems), keepLeader(now))
+      } catch {
+        if (get("project", p.id)?.archived) return
+        const cur = fresh(now)
+        if (cur?.state === "planning" && cur.leader && unchanged(cur.leader, r))
+          return unusable(cur, "leader", r, { ...l, why: detail }, label)
+        return
+      }
+      if (get("project", p.id)?.archived) return
+      const cur = fresh(now)
+      if (cur?.state === "planning" && cur.leader?.thread === r.thread) {
+        const why = `${label}: ${detail}`
+        move(cur, { tries: nextTries, why }, { what: "lost", who: "leader", server: r.server, model: r.model, cause: "answer", why })
+      }
+      return
+    }
+    applySplit(p, now, r, a, splitRes.split)
+    return
   }
   const tooLong = planLimits(a)
   const badProof = planProofProblems(a.tasks, PLAN_TASKS_MAX, a.tests)
@@ -1355,11 +1498,17 @@ fi`
     }
     return
   }
-  const existing = tasksOf(now)
-  const doneTasks = existing.filter(t => t.state === "done")
-  const keepBranch = !!now.replanned || doneTasks.length > 0
   const tasks = readTasks(a.tasks, p, keepBranch ? { after: highestTask(now, existing), done: doneTasks.map(t => t.n) } : {})
   if (!tasks.length) return unusable(now, "leader", r, l, "The Leader made no plan")
+  const big = allowCut && !now.cutAsked ? tooBig(tasks) : undefined
+  if (big) {
+    const marked = move(now, { cutAsked: true })
+    if (!marked) return
+    try {
+      await tellRun(r, () => prompts.askCut(big), keepLeader(marked))
+    } catch {}
+    return
+  }
   let latest = now
   if (!now.absentAsked) {
     const paths = planPaths(tasks)
@@ -1398,7 +1547,7 @@ fi`
   const ask = a.ask === true
   const files = [...new Set([...(keepBranch ? latest.files ?? [] : []), ...tasks.flatMap(t => t.files)])]
   const nextState: QuestState = ask ? "asking" : "working"
-  const next = move(latest, { leader: over(r, l.link), absentAsked: undefined, plan, files, helped: texts(a.helped, 8, 60), state: nextState, ...(nextState === "working" && latest.ready === undefined && { ready: Date.now() }), why: undefined, tries: 0 }, ...closeWait(latest), { what: "planned" })
+  const next = move(latest, { leader: over(r, l.link), absentAsked: undefined, cutAsked: undefined, plan, files, helped: texts(a.helped, 8, 60), state: nextState, ...(nextState === "working" && latest.ready === undefined && { ready: Date.now() }), why: undefined, tries: 0 }, ...closeWait(latest), { what: "planned" })
   if (!next) return
   if (next.hero) setField(next.hero, a.field)
   overlap(next)
@@ -1984,7 +2133,7 @@ async function taskStep(questId: string, id: string) {
     const r = await agent(p, "party", q.id, { title: t3.titles.party(q, cur), base, branch, media: isRepair ? (addedWords?.length ? q.media : undefined) : q.media, model: cur.model, instead: q.instead, n: cur.n,
       message: files => isRepair
         ? prompts.repair(p, q, cur, { base, branch, questBranch: B, parked, conflict, added: addedWords?.length ? addedWords : undefined, mediaFiles: files || undefined, merge: cur.merge ? { other: cur.merge.other, ours: questLine(q) } : undefined, tasks: tasksOf(q), needsProof: cur.needsProof })
-        : prompts.party(p, q, cur, { base, branch, questBranch: B, parked, conflict, afterQuests: afterQuests?.length ? afterQuests : undefined, before, known: known(p, q), files, needsProof: cur.needsProof }) })
+        : prompts.party(p, q, cur, { base, branch, questBranch: B, parked, conflict, afterQuests: afterQuests?.length ? afterQuests : undefined, before, known: known(p, q), files, needsProof: cur.needsProof, siblings: campaignSiblings(q) }) })
     const now = get("task", id) as KeptTask | undefined, nq = fresh(q)
     if ("wait" in r) return nq?.state === "working" ? wait(nq, r, id) : undefined
     if (get("project", p.id)?.archived || !now || now.state !== "waiting" || (nq?.state !== "working" && nq?.state !== "paused")) return halt(r)
@@ -2467,7 +2616,7 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
     if (get("project", p.id)?.archived || !beforeJudge || beforeJudge.state !== "judging" || beforeJudge.judge) return
     const starts = (beforeJudge.starts ?? 0) + 1
     const r = await agent(p, "judge", q.id, { title: t3.titles.judge(beforeJudge), base: `origin/${B}`, branch: `${B}-judge-${starts}`, media: beforeJudge.media, model: beforeJudge.plan?.judge, instead: beforeJudge.instead,
-      message: files => prompts.judge(p, beforeJudge, { tasks: tasksOf(beforeJudge), known: known(p, beforeJudge, { noLeaderNotes: true }), knows: knows(beforeJudge), files, proofs: proofsText || undefined }) })
+      message: files => prompts.judge(p, beforeJudge, { tasks: tasksOf(beforeJudge), known: known(p, beforeJudge, { noLeaderNotes: true }), knows: knows(beforeJudge), files, proofs: proofsText || undefined, siblings: campaignSiblings(beforeJudge) }) })
     if ("wait" in r) return wait(beforeJudge, r)
     // Words that were added meanwhile made a new task, so this judge is one too early.
     const now = fresh(beforeJudge)

@@ -349,6 +349,10 @@ export type Quest = {
   behindStuck?: number[]
   /** Numbers of quests that must be on main before this one is planned. */
   after?: number[]
+  /** Set on every quest that came from a Leader's cut: id of the cut quest, the whole wish's goal before the cut, and how many leading `words` belong to the whole wish. */
+  part?: { from: string; goal: string; words: number }
+  /** True once the current Leader thread was already asked once to cut a big plan. */
+  cutAsked?: boolean
   anyway?: boolean
   pushed?: number
   /** What was tried before the new plan. */
