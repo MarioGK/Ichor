@@ -19,6 +19,13 @@ async function open(page: Page, hash: string) {
 }
 const write = (page: Page, id: string, value: string, leave = true) => page.eval(`(() => { const e = ${row(id)}.querySelector("textarea, select, input:not([type=radio], [type=checkbox])"); e.focus(); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), "value").set.call(e, ${q(value)}); e.dispatchEvent(new Event(e.tagName === "SELECT" ? "change" : "input", { bubbles: true })); ${leave ? "e.blur()" : ""} })()`)
 const click = (page: Page, id: string, words?: string) => page.waitFor(`(() => { const e = [...(${row(id)}?.querySelectorAll("input[type=radio], input[type=checkbox], button:not(.gk-tip-btn)") ?? [])].find(e => ${words ? `(e.closest("label")?.innerText ?? e.innerText ?? "").startsWith(${q(words)}) || e.ariaLabel?.includes(${q(words)})` : "true"}); if (!e) return false; e.click(); return true })()`, { label: `${id} ${words ?? ""}` })
+/** Chooses a model by writing it, because no list can be read here. */
+async function model(page: Page, id: string, m: string) {
+  await page.waitFor(`(() => { const t = ${row(id)}?.querySelector(".mp-trigger"); if (!t) return false; t.click(); return true })()`, { label: `the model of ${id}` })
+  await page.waitFor(`(() => { const e = document.querySelector(".mp-manual-input"); if (e) return true; [...document.querySelectorAll("button")].find(b => b.innerText.trim() === "Another one")?.click(); return false })()`, { label: "a field for a model" })
+  await page.eval(`(() => { const e = document.querySelector(".mp-manual-input"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(e, ${q(m)}); e.dispatchEvent(new Event("input", { bubbles: true })) })()`)
+  await page.waitFor(`(() => { const b = document.querySelector(".mp-manual button"); if (!b || b.disabled) return false; b.click(); return true })()`, { label: "Use" })
+}
 async function until(what: string, f: () => unknown, ms = 15_000) { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(40)) if (f()) return void passed++; throw new Error(`Ichor has not stored it: ${what}`) }
 const saved = async (page: Page, id: string) => { await page.waitFor(`["saved", "here"].includes(${row(id)}.dataset.state)`, { label: `${id} says saved`, timeout: 15_000 }); passed++ }
 const P = (id = "cinder") => stored(ichor.home, "project", id), main = () => stored(ichor.home, "settings", "main")
@@ -40,7 +47,7 @@ const everything = () => withPage({}, async page => {
   await open(page, "settings/look"); await click(page, "strength", "Calm"); await saved(page, "strength")
   await click(page, "sound"); await page.waitFor(`!!${row("volume")}`, { label: "loudness" })
   need(await page.eval(`(() => { const p = JSON.parse(localStorage.effects); return p.strength === "calm" && p.sound === true })()`), "The device does not keep it.")
-  need(await page.eval(`[...document.querySelectorAll(".st-tab")].some(e => e.innerText.includes("Calm effects, sound on"))`), "The list does not show the new value.")
+  await page.waitFor(`[...document.querySelectorAll(".st-tab")].some(e => e.innerText.includes("Calm effects, sound on"))`, { label: "the new value in the list", timeout: 1_000 }); passed++
 
   await open(page, "w/cinder/setup/general"); await write(page, "name", "Ember"); await saved(page, "name"); await until("the name", () => P().name === "Ember")
   need(await page.eval(`document.querySelector(".who small").innerText.startsWith("Ember")`), "The new name does not show at once.")
@@ -51,7 +58,7 @@ const everything = () => withPage({}, async page => {
   need(await page.eval(`${row("site")}.querySelector("input").value`) === "http://not-safe.example.com", "What one wrote is gone after a refusal.")
   await click(page, "site", "Leave it"); need(await page.eval(`${row("site")}.querySelector("input").value`) === "https://ember.example.com/health", "It does not go back.")
   await open(page, "w/cinder/setup/models")
-  for (const t of ["god", "leader", "party", "judge", "helper"]) { await write(page, t, `codex/${t}:low`); await until(t, () => P().models[t] === `codex/${t}:low`) }
+  for (const t of ["god", "leader", "party", "judge", "helper"]) { await model(page, t, `codex/${t}:low`); await until(t, () => P().models[t] === `codex/${t}:low`) }
   await click(page, "fallback", "Go on"); await until("the limit", () => P().fallback === "auto"); await write(page, "routing", "Opus plans."); await until("the words", () => P().routing === "Opus plans.")
   await open(page, "w/cinder/setup/servers"); await click(page, "rule", "Only"); await click(page, "servers", "delta"); await until("the servers", () => P().rule === "only" && P().servers.join() === "delta")
   await open(page, "w/cinder/setup/memory"); await write(page, "add", "Ships sail at dawn.", false); await click(page, "add", "Remember"); await until("a note", () => P().memory?.at(-1)?.text === "Ships sail at dawn.")
@@ -82,7 +89,7 @@ const together = () => withPage({}, one => withPage({}, async two => {
   need(a === c && b === c, `They see different names: ${a}, ${b}, and Ichor has ${c}.`)
   // Two different ones of one list at the same moment: both stay.
   await Promise.all([open(one, "w/harbor/setup/models"), open(two, "w/harbor/setup/models")])
-  await Promise.all([write(one, "god", "codex/one:low"), write(two, "helper", "codex/two:low")])
+  await Promise.all([model(one, "god", "codex/one:low"), model(two, "helper", "codex/two:low")])
   await until("both models", () => P("harbor").models.god === "codex/one:low" && P("harbor").models.helper === "codex/two:low")
 
   // Somebody writes while the other one changes it.

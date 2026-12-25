@@ -92,7 +92,7 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 
 @media (min-width: 1000px) { .st-page .back:not(.always) { display: none } }
 /* What was drawn for other pages gets the same measures here. */
-.st-page :is(button, .button) { min-height: 44px; min-width: 44px; white-space: nowrap } .st-page :is(.moment-grid, .logo-upload-bar) button { white-space: normal }
+.st-page :is(button, .button) { min-height: 44px; min-width: 44px } .st-page :is(.orders, .known, .joined, .st-list) :is(button, .button) { white-space: nowrap } .st-page :is(.moment-grid, .logo-upload-bar) button { white-space: normal }
 .st-page .habit > .orders button { min-height: 44px; padding-inline: 12px }
 .st-page .habit-day { min-width: 0; padding: 0 } .st-page .icon-button { width: 44px; height: 44px } .st-page .habit-toggle { min-width: 44px; min-height: 44px; justify-content: flex-end }
 .st-main :is(button, .button, .boxed, .habit, .sample-plate, .logo-choice, .logo-choice-own, .joined input) { border-radius: 3px }
@@ -110,3 +110,8 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
   .st-row { padding-inline: 14px } .st-section > header { padding-inline: 14px } .st-section > :not(header, .st-row) { margin-inline: 14px }
 }
 @media (prefers-reduced-motion: reduce) { .st-row[data-marked] { transition: none } }
+
+/* The models bring fields of their own. */
+.st-main .ms-section { display: contents }
+.ms-tier + .ms-tier > .st-row, .st-row + .ms-routing > .st-row { border-top: 1px solid var(--seam) }
+.st-section > :is(.ms-tier, .ms-routing) { margin: 0 } .st-main .ms-section > .st-note { break-inside: avoid; margin-bottom: 16px }

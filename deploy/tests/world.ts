@@ -438,7 +438,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
     onNavigate: () => {},
     onOrder: () => true,
   })
-  need(settingEntries.some(e => e.kind === "setting" && e.title.includes("Effects")), "Search must find settings")
+  need(settingEntries.some(e => e.kind === "setting" && e.title === "Look and sound"), "Search must find settings")
 
   const angelEntries = buildLocalEntries({
     query: "angel",

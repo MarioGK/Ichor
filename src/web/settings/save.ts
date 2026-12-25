@@ -72,6 +72,7 @@ export class Keeper<T> {
       const here = "here" in a, lost = here && "lost" in a && a.lost
       this.set({ shown: this.has, state: lost ? "lost" : here ? "here" : "saved", before }, lost ? undefined : this.ms.saved)
       clearTimeout(this.forget)
+      kept++; for (const f of lists) f()
       this.forget = setTimeout(() => { this.now = { ...this.now, before: undefined }; this.tell() }, this.ms.undo)
     } else if ("offline" in a && a.offline) this.set({ shown: value, state: "waiting", why: a.why })
     else { this.base = undefined; this.set({ shown: value, state: "wrong", why: a.why }) }
@@ -103,6 +104,10 @@ export class Keeper<T> {
 }
 
 const keepers = new Map<string, Keeper<any>>()
+// The list shows values too, also those that only this device keeps.
+let kept = 0
+const lists = new Set<() => void>()
+export const useKept = () => useSyncExternalStore(f => { lists.add(f); return () => { lists.delete(f) } }, () => kept, () => kept)
 onHello(() => { for (const k of keepers.values()) k.back() })
 // A new version does not load itself over a change that has not arrived.
 holds.add(() => [...keepers.values()].some(k => k.now.state === "waiting" || k.now.state === "saving" || k.now.state === "typing"))

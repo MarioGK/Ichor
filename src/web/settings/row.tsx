@@ -164,6 +164,12 @@ export function Slide({ least = 0, most = 100, unit = "%", done, ...p }: Common<
   </Row>
 }
 
+/** A value with a field of its own. `text` says it in words. */
+export function Any<T>({ draw, text, ...p }: Common<T> & { draw: (v: T, put: (v: T) => void) => ReactNode; text: (v: T) => string }) {
+  const { k, put, row } = useRow(p, text)
+  return <Row {...row} id={undefined}>{draw(k.now.shown, put)}</Row>
+}
+
 /** Anything else: buttons, lists and forms of their own. */
 export function Own({ s, children, side }: { s: Named; children?: ReactNode; side?: ReactNode }) {
   return <Row s={s} side={side}>{children}</Row>

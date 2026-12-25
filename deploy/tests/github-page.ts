@@ -40,6 +40,8 @@ async function sized(page: Page, name: string, next?: string) {
     if (shots) await page.shot(`${shots}/${name}-${s[0]}.png`)
   }
   await size(page, sizes[1])
+  // The list beside it goes first. Before that, everything still stands somewhere else.
+  await page.waitFor(`!document.querySelector(".st-side")`, { label: "the page of the phone" })
   await Bun.sleep(100)
 }
 async function tap(page: Page, words: string) {

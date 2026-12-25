@@ -3,9 +3,11 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import type { Project, Room } from "../../types.ts"
 import { ArtIcon } from "../game/world.tsx"
 import { useLive } from "../live.ts"
+import { usePush } from "../notify.tsx"
 import { go, Icon, mark, Tile } from "../ui.tsx"
 import { find } from "./find.ts"
 import { Space } from "./row.tsx"
+import { useKept } from "./save.ts"
 import { addressOf, roleOf, seesTab, type Place, type Seen, type Tab } from "./tab.ts"
 import { tabs } from "./tabs.ts"
 import "./settings.css"
@@ -79,6 +81,7 @@ function useTarget(box: { current: HTMLElement | null }, key: string, target?: s
 
 export function Settings({ place, p, room, tab, target }: Whose & { tab?: string; target?: string }) {
   const live = useLive(), wide = useWide(), role = roleOf(live)
+  useKept(); usePush()
   const [query, setQuery] = useState(""), list = useRef<HTMLElement>(null), box = useRef<HTMLDivElement>(null)
   const seen: Seen = { live, role, p, room }, here: Whose = { place, p, room }
   const own = tabs.filter(t => t.place === place && seesTab(t, seen))

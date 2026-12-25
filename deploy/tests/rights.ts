@@ -57,6 +57,9 @@ const docs: Record<string, any[]> = {
   db.close()
   mkdirSync(`${home}/media`, { recursive: true }); mkdirSync(`${home}/logos`, { recursive: true })
   for (const m of docs.media!) writeFileSync(`${home}/media/${m.id}`, "pier, seen from deploy@10.9.8.7 beside the QUARRY in /home/keeper/app/secrets/key")
+  // The models as they were last read: one that also another God's machine has, and one that only that machine has.
+  const has = (server: string, ids: string[]) => ({ id: server, at: now, ok: true, more: 0, providers: [{ id: "claudeAgent", driver: "claudeAgent", canRun: true, more: 0, models: ids.map(id => ({ id, key: `claudeAgent/${id}`, name: id, maker: "Anthropic", levels: ["low"], favorite: false })) }] })
+  writeFileSync(`${home}/models.json`, JSON.stringify({ v: 1, servers: [has("delta", ["opus"]), has("rented-2", ["opus", "only-there"])] }))
   for (const c of "abc") writeFileSync(`${home}/logos/${c.repeat(64)}`, "x")
 }
 const app = Bun.spawn([process.execPath, "src/main.ts"], {
@@ -128,6 +131,14 @@ try {
   need(await status("/media/mh") === 200 && await status("/media/mq1") === 404 && await status("/media/nope") === 404 && await status("/media/mq1/view") === 404, "A file of another God opens, or their own does not")
   need(await status(`/logo/harbor/${"b".repeat(64)}`) === 200 && await status(`/logo/quarry/${"c".repeat(64)}`) === 404, "A logo of another God opens, or their own does not")
   need(await status("/logo/quarry", { method: "POST", body: "x" }) === 404 && await status("/logo/nope", { method: "POST", body: "x" }) === 404, "A logo can be sent to another God")
+  // The list of models: only what works for their God, and never read anew by them.
+  const listed = await as("mem", "/models"), list = await listed.json() as { models: { key: string; servers: { id: string }[] }[]; servers: { id: string }[] }
+  need(listed.status === 200 && list.models.map(m => `${m.key} ${m.servers.map(s => s.id)}`).join() === "claudeAgent/opus delta" && list.servers.map(s => s.id).join() === "delta", `A member gets the wrong models: ${JSON.stringify(list)}`)
+  quiet("The models", list)
+  need((await (await as("owner", "/models")).json()).models.length === 2, "The owner misses a model")
+  need(await status("/models/refresh", { method: "POST" }) === 403 && (await as("out", "/models")).status === 403, "Reading the models anew, or the list itself, is open to the wrong people")
+  await mem.refused("model.star", { model: "claudeAgent/opus", on: true }, ONLY)
+  await mem.refused("quest.model", { id: "h1", tier: "party", model: "claudeAgent/opus" }, ONLY)
   const quota = await as("mem", "/quota")
   need(quota.status === 200 && JSON.stringify(await quota.json()) === '{"models":[]}', "A member gets no quota, or more than what is left")
   for (const a of ["refresh", "login", "forget"]) need(await status(`/quota/${a}`, { method: "POST", body: "{}" }) === 403, `A member can do quota/${a}`)
