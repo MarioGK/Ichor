@@ -9,7 +9,7 @@ import type { CommitEntry, HomeFile, HomeStatus, ReadResult } from "../home.ts"
 import type { Project } from "../types.ts"
 import { holds, onFolder, order, useLive } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
-import { clock, day, folderHref, go, Icon, short, Sure } from "./ui.tsx"
+import { clock, day, folderHref, go, Icon, parseRoute, short, Sure } from "./ui.tsx"
 
 export const INSTRUCTIONS_LIMIT = 1_500
 export const SEARCH_THRESHOLD = 6
@@ -326,7 +326,7 @@ export function displayWhy(why: string): string {
 
 // --- Draft persistence in localStorage ---
 
-type SavedDraft = { text: string; why: string; base?: string; at: number }
+type SavedDraft = { text: string; why: string; base?: string; baseText?: string; at: number }
 type NewSkillDraft = { name: string; description: string; body: string; why: string; at: number }
 type NewWsDraft = { workspace: string; text: string; why: string; at: number }
 
@@ -786,6 +786,7 @@ export function FolderPage({ path }: { path: string }) {
   const [generalLength, setGeneralLength] = useState<number | undefined>(undefined)
 
   // Editor state
+  const [editPath, setEditPath] = useState("")
   const [draftText, setDraftText] = useState("")
   const [draftWhy, setDraftWhy] = useState("")
   const [editBaseVersion, setEditBaseVersion] = useState<string | undefined>(undefined)
@@ -830,6 +831,16 @@ export function FolderPage({ path }: { path: string }) {
   const verAskRef = useRef(0)
   const takeBackAskRef = useRef(0)
   const createTargetPathRef = useRef("")
+  const creatingRef = useRef<undefined | "skill" | "ws-inst">(undefined)
+  creatingRef.current = creating
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      createAskRef.current = 0
+    }
+  }, [])
 
   // Hold app auto-reload while the owner has unsaved edits in the editor.
   const hasUnsavedRef = useRef(false)
@@ -887,6 +898,8 @@ export function FolderPage({ path }: { path: string }) {
     setSelectedCommit(undefined)
     setSelectedRead(undefined)
     setHistoryEntries([])
+    setEditPath("")
+    createAskRef.current = 0
     if (isList) {
       setMode("read")
       setFile(undefined)
@@ -940,15 +953,15 @@ export function FolderPage({ path }: { path: string }) {
     }
   }, [creating, wsTarget, wsText, wsWhy])
 
-  // Persist file-edit draft on every change.
+  // Persist file-edit draft on every change, strictly tied to the path it was typed for.
   useEffect(() => {
-    if (mode !== "edit" || !path) return
+    if (mode !== "edit" || !path || editPath !== path) return
     if (draftText !== editBaseText) {
-      writeStorage(draftKey(path), { text: draftText, why: draftWhy, base: editBaseVersion, at: Date.now() } satisfies SavedDraft)
+      writeStorage(draftKey(path), { text: draftText, why: draftWhy, base: editBaseVersion, baseText: editBaseText, at: Date.now() } satisfies SavedDraft)
     } else {
       clearStorage(draftKey(path))
     }
-  }, [mode, path, draftText, draftWhy, editBaseVersion, editBaseText])
+  }, [mode, path, editPath, draftText, draftWhy, editBaseVersion, editBaseText])
 
   // Live updates: refresh automatically when the God or another server changes the folder, without overwriting active edits.
   const prevHomeSigRef = useRef("")
@@ -989,8 +1002,17 @@ export function FolderPage({ path }: { path: string }) {
           setGeneralLength(reply.homeFile ? reply.homeFile.text.length : 0)
         } else if (reply.ask === conflictCheckAskRef.current) {
           const latest = reply.homeFile
-          if (latest && latest.path === path && (latest.text !== editBaseText || (latest.version && latest.version !== "pending" && editBaseVersion && latest.version !== editBaseVersion))) {
-            setConflict(latest)
+          if (latest && latest.path === path) {
+            if (latest.text !== editBaseText) {
+              setConflict(latest)
+            } else {
+              setConflict(undefined)
+              if (latest.version && latest.version !== "pending" && latest.version !== editBaseVersion) {
+                setEditBaseVersion(latest.version)
+              }
+            }
+          } else if (latest === null && editBaseText !== "") {
+            setConflict({ path, text: "", removed: true })
           }
         } else if (reply.ask === verAskRef.current) {
           setSelectedRead(reply.homeFile ?? null)
@@ -1004,14 +1026,17 @@ export function FolderPage({ path }: { path: string }) {
             const saved = readStorage<SavedDraft>(draftKey(path))
             if (saved && saved.text !== got.text) {
               const meta = describeFile(path, projects)
+              const gotVer = got.version && got.version !== "pending" ? got.version : undefined
+              const fileChanged = saved.baseText !== undefined
+                ? saved.baseText !== got.text
+                : !!(saved.base && gotVer && saved.base !== gotVer)
+              setEditPath(path)
               setDraftText(saved.text)
               setDraftWhy(saved.why || meta.defaultWhy)
-              setEditBaseVersion(saved.base !== undefined ? saved.base : (got.version && got.version !== "pending" ? got.version : undefined))
+              setEditBaseVersion(fileChanged ? (saved.base !== undefined ? saved.base : gotVer) : (gotVer ?? saved.base))
               setEditBaseText(got.text)
               setRestoredDraft(true)
-              if (saved.base && got.version && got.version !== "pending" && saved.base !== got.version) {
-                setConflict(got)
-              }
+              if (fileChanged) setConflict(got)
               setMode("edit")
             }
           }
@@ -1037,6 +1062,7 @@ export function FolderPage({ path }: { path: string }) {
             setFile({ path, text: draftText, version: nextVersion })
             setEditBaseText(draftText)
             setEditBaseVersion(res.commit ?? "")
+            setEditPath("")
             setSaveNotice(res.queued ? "" : "Saved.")
             setMode("read")
             fetchFile(path, true)
@@ -1052,10 +1078,16 @@ export function FolderPage({ path }: { path: string }) {
             clearStorage(draftKey("__new_skill__"))
             clearStorage(draftKey("__new_ws_inst__"))
             setCreateError("")
-            setCreating(undefined)
             const createdPath = createTargetPathRef.current
-            if (createdPath) go(`folder/${encodeURIComponent(createdPath)}`)
-            else fetchList()
+            const stillOnCreate = mountedRef.current && isList && !!creatingRef.current && (() => {
+              const cur = parseRoute(location.hash)
+              return cur.at === "folder" && !cur.id
+            })()
+            setCreating(undefined)
+            if (stillOnCreate) {
+              if (createdPath) go(`folder/${encodeURIComponent(createdPath)}`)
+              else fetchList()
+            }
           } else {
             setCreateError(res.error)
           }
@@ -1095,6 +1127,7 @@ export function FolderPage({ path }: { path: string }) {
       setDraftWhy(meta.defaultWhy)
       setRestoredDraft(false)
     }
+    setEditPath(path)
     setEditBaseVersion(curVer)
     setEditBaseText(curText)
     setSaveError("")
@@ -1106,6 +1139,7 @@ export function FolderPage({ path }: { path: string }) {
 
   const cancelEdit = () => {
     clearStorage(draftKey(path))
+    setEditPath("")
     setRestoredDraft(false)
     setConflict(undefined)
     setShowNewer(false)
@@ -1160,6 +1194,15 @@ export function FolderPage({ path }: { path: string }) {
       strict: true,
     })
     if (!sent) setSaving(false)
+    else {
+      // Clear the new-skill draft on server success even if the owner navigated away before the reply.
+      const off = onFolder(r => {
+        if (r.homeSaved && r.ask === ask) {
+          off()
+          if (r.homeSaved.ok) clearStorage(draftKey("__new_skill__"))
+        }
+      })
+    }
   }
 
   const submitNewWsInst = (e: FormEvent) => {
@@ -1188,6 +1231,14 @@ export function FolderPage({ path }: { path: string }) {
       strict: true,
     })
     if (!sent) setSaving(false)
+    else {
+      const off = onFolder(r => {
+        if (r.homeSaved && r.ask === ask) {
+          off()
+          if (r.homeSaved.ok) clearStorage(draftKey("__new_ws_inst__"))
+        }
+      })
+    }
   }
 
   const openHistory = () => {
@@ -1305,7 +1356,7 @@ export function FolderPage({ path }: { path: string }) {
             </label>
             <div className="orders">
               <button type="submit" className="go" disabled={saving}>{saving ? "Saving…" : "Save"}</button>
-              <button type="button" onClick={() => { clearStorage(draftKey("__new_skill__")); setCreating(undefined); setCreateError("") }}>Cancel</button>
+              <button type="button" onClick={() => { createAskRef.current = 0; clearStorage(draftKey("__new_skill__")); setCreating(undefined); setCreateError("") }}>Cancel</button>
             </div>
           </form>
 
@@ -1358,7 +1409,7 @@ export function FolderPage({ path }: { path: string }) {
             </label>
             <div className="orders">
               <button type="submit" className="go" disabled={saving || !wsTarget}>{saving ? "Saving…" : "Save"}</button>
-              <button type="button" onClick={() => { clearStorage(draftKey("__new_ws_inst__")); setCreating(undefined); setCreateError("") }}>Cancel</button>
+              <button type="button" onClick={() => { createAskRef.current = 0; clearStorage(draftKey("__new_ws_inst__")); setCreating(undefined); setCreateError("") }}>Cancel</button>
             </div>
           </form>
 

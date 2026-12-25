@@ -59,6 +59,9 @@ export type ChangeOp =
   | { op: "write"; path: string; text: string; base?: string }
   | { op: "remove"; path: string; base?: string }
 
+/** Pending queue entry: extends ChangeOp with internal metadata when a save builds on top of a pending save. */
+type QueuedOp = ChangeOp & { baseText?: string; supersedes?: string[] }
+
 export type SaveResult =
   | { ok: true; id: string; pushed: boolean; commit?: string; queued?: boolean; offline?: string }
   | { ok: false; error: string; secret?: boolean; conflict?: boolean; latest?: ReadResult }
@@ -335,6 +338,7 @@ db.run(`CREATE TABLE IF NOT EXISTS pending (
 const qInsert = db.query("INSERT OR IGNORE INTO pending (id, url, ops, why, who, at, tries, next_at, dead) VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0)")
 const qById = db.query<PendingRow, [string, string]>("SELECT * FROM pending WHERE url = ? AND id = ?")
 const qDelete = db.query("DELETE FROM pending WHERE url = ? AND id = ?")
+const qUpdateOps = db.query("UPDATE pending SET ops = ? WHERE url = ? AND id = ?")
 const qLiveForUrl = db.query<PendingRow, [string]>("SELECT * FROM pending WHERE url = ? AND dead = 0 ORDER BY seq ASC")
 const qReadyForUrl = db.query<PendingRow, [string, number]>("SELECT * FROM pending WHERE url = ? AND dead = 0 AND next_at <= ? ORDER BY seq ASC LIMIT 1")
 const qFailedForUrl = db.query<PendingRow, [string]>("SELECT * FROM pending WHERE url = ? AND dead = 1 ORDER BY seq DESC LIMIT 20")
@@ -366,6 +370,8 @@ let syncWanted = false
 let syncFails = 0
 let stepChain: Promise<unknown> = Promise.resolve()
 let stepping = false
+let flushingUrl: string | undefined
+let flushingId: string | undefined
 let homeRev = 0
 const homeListeners = new Set<() => void>()
 
@@ -764,12 +770,12 @@ fi
 
 class PermanentError extends Error {}
 
-function notifySavedMessage(saveId: string, update: { pushed?: boolean; error?: string }) {
+function notifySavedMessage(saveId: string, update: { pushed?: boolean; error?: string }, onlyPath?: string) {
   for (const m of all("message")) {
-    if (!m.saved?.some(s => s.id === saveId)) continue
+    if (!m.saved?.some(s => s.id === saveId && (!onlyPath || s.path === onlyPath))) continue
     let changed = false
     const saved = m.saved.map(s => {
-      if (s.id !== saveId) return s
+      if (s.id !== saveId || (onlyPath && s.path !== onlyPath)) return s
       const nextPushed = update.pushed ? true : undefined
       const nextError = update.error || undefined
       if (s.pushed === nextPushed && s.error === nextError) return s
@@ -780,13 +786,20 @@ function notifySavedMessage(saveId: string, update: { pushed?: boolean; error?: 
   }
 }
 
+function notifyRowSavedMessages(rowId: string, ops: QueuedOp[], update: { pushed?: boolean; error?: string }) {
+  notifySavedMessage(rowId, update)
+  for (const op of ops) {
+    for (const sid of op.supersedes ?? []) notifySavedMessage(sid, update, op.path)
+  }
+}
+
 async function flushOne(
   url: string,
   row: PendingRow,
   strict = false,
 ): Promise<{ pushed: boolean; commit?: string; offline?: string; permanent?: string; conflict?: { error: string; latest: ReadResult } }> {
-  let ops: ChangeOp[]
-  try { ops = JSON.parse(row.ops) as ChangeOp[] } catch {
+  let ops: QueuedOp[]
+  try { ops = JSON.parse(row.ops) as QueuedOp[] } catch {
     qMarkDead.run("Corrupted pending save.", url, row.id)
     notifySavedMessage(row.id, { error: "Corrupted pending save." })
     notifyHome()
@@ -794,225 +807,241 @@ async function flushOne(
   }
   if (hasSecretInSave(ops, row.why, row.who)) {
     qDelete.run(url, row.id)
-    notifySavedMessage(row.id, { error: SECRET_REFUSAL })
+    notifyRowSavedMessages(row.id, ops, { error: SECRET_REFUSAL })
     notifyHome()
     return { pushed: false, permanent: SECRET_REFUSAL }
   }
   const opErr = validateOps(ops)
   if (opErr) {
     qMarkDead.run(opErr, url, row.id)
-    notifySavedMessage(row.id, { error: opErr })
+    notifyRowSavedMessages(row.id, ops, { error: opErr })
     notifyHome()
     return { pushed: false, permanent: opErr }
   }
 
-  for (let attempt = 0; attempt < MAX_SAVE_RETRIES; attempt++) {
-    // 1. Fetch newest state, check Ichor-Save trailer, and read affected files + bases.
-    const uniqueBases = new Map<string, string>()
-    for (const op of ops) {
-      if (!uniqueBases.has(op.path)) uniqueBases.set(op.path, op.base ?? "")
-    }
-    const inspectInput = [...uniqueBases.entries()].map(([p, b]) => `${p}|${b}`).join("\n") + "\n"
-    const ins = await homeGit(url, INSPECT_SCRIPT, { SAVE_ID: row.id }, { fetch: true, input: inspectInput, ms: 120_000 })
-    if (!ins.ready || ins.offline) {
-      const reason = ins.offline ?? (ins.err || "Could not reach the folder.")
-      const tries = row.tries + 1
-      qBump.run(tries, Date.now() + backoffMs(tries), reason, url, row.id)
-      lastOffline = reason
-      if (cache && cache.url === url) cache = { ...cache, offline: reason }
-      notifyHome()
-      return { pushed: false, offline: reason }
-    }
-    const already = /^@already ([0-9a-f]{40,64})$/m.exec(ins.out)?.[1]
-    if (already) {
-      qDelete.run(url, row.id)
-      notifySavedMessage(row.id, { pushed: true })
-      await syncNow(url)
-      return { pushed: true, commit: already }
-    }
-
-    const theirsMap = new Map<string, string | null>()
-    const baseMap = new Map<string, string | null>()
-    const symlinks = new Set<string>()
-    for (const line of ins.out.split("\n")) {
-      if (line.startsWith("@symlink\t")) symlinks.add(line.slice("@symlink\t".length))
-      else if (line.startsWith("@theirs\t")) {
-        const [, p = "", b64 = ""] = line.split("\t")
-        theirsMap.set(p, Buffer.from(b64, "base64").toString("utf8"))
-      } else if (line.startsWith("@theirs_none\t")) {
-        theirsMap.set(line.slice("@theirs_none\t".length), null)
-      } else if (line.startsWith("@base\t")) {
-        const [, p = "", b64 = ""] = line.split("\t")
-        baseMap.set(p, Buffer.from(b64, "base64").toString("utf8"))
-      } else if (line.startsWith("@base_none\t")) {
-        baseMap.set(line.slice("@base_none\t".length), null)
-      }
-    }
-
-    // In interactive strict mode (UI editor), report a conflict instead of silently merging when someone else changed the file.
-    if (strict) {
+  flushingUrl = url
+  flushingId = row.id
+  try {
+    for (let attempt = 0; attempt < MAX_SAVE_RETRIES; attempt++) {
+      // 1. Fetch newest state, check Ichor-Save trailer, and read affected files + bases.
+      const uniqueBases = new Map<string, string>()
       for (const op of ops) {
-        if (op.base === undefined) continue
-        const cur = theirsMap.get(op.path) ?? null
-        const baseText = op.base === "" ? null : (baseMap.get(op.path) ?? null)
-        if (op.base !== ins.head && cur !== baseText) {
-          qDelete.run(url, row.id)
-          await syncNow(url)
-          return {
-            pushed: false,
-            conflict: {
-              error: "Somebody else changed this file while you were editing it.",
-              latest: { path: op.path, text: cur ?? "", version: ins.head || undefined },
-            },
-          }
+        if (!uniqueBases.has(op.path)) uniqueBases.set(op.path, op.base ?? "")
+      }
+      const inspectInput = [...uniqueBases.entries()].map(([p, b]) => `${p}|${b}`).join("\n") + "\n"
+      const ins = await homeGit(url, INSPECT_SCRIPT, { SAVE_ID: row.id }, { fetch: true, input: inspectInput, ms: 120_000 })
+      if (!ins.ready || ins.offline) {
+        const reason = ins.offline ?? (ins.err || "Could not reach the folder.")
+        const tries = row.tries + 1
+        qBump.run(tries, Date.now() + backoffMs(tries), reason, url, row.id)
+        lastOffline = reason
+        if (cache && cache.url === url) cache = { ...cache, offline: reason }
+        notifyHome()
+        return { pushed: false, offline: reason }
+      }
+      const already = /^@already ([0-9a-f]{40,64})$/m.exec(ins.out)?.[1]
+      if (already) {
+        qDelete.run(url, row.id)
+        notifyRowSavedMessages(row.id, ops, { pushed: true })
+        await syncNow(url)
+        return { pushed: true, commit: already }
+      }
+
+      const theirsMap = new Map<string, string | null>()
+      const baseMap = new Map<string, string | null>()
+      const symlinks = new Set<string>()
+      for (const line of ins.out.split("\n")) {
+        if (line.startsWith("@symlink\t")) symlinks.add(line.slice("@symlink\t".length))
+        else if (line.startsWith("@theirs\t")) {
+          const [, p = "", b64 = ""] = line.split("\t")
+          theirsMap.set(p, Buffer.from(b64, "base64").toString("utf8"))
+        } else if (line.startsWith("@theirs_none\t")) {
+          theirsMap.set(line.slice("@theirs_none\t".length), null)
+        } else if (line.startsWith("@base\t")) {
+          const [, p = "", b64 = ""] = line.split("\t")
+          baseMap.set(p, Buffer.from(b64, "base64").toString("utf8"))
+        } else if (line.startsWith("@base_none\t")) {
+          baseMap.set(line.slice("@base_none\t".length), null)
         }
       }
-    }
 
-    // 2. Apply operations and 3-way merge where needed.
-    const working = new Map<string, string | null>(theirsMap)
-    const touched = new Set<string>()
-    try {
-      for (const op of ops) {
-        if (symlinks.has(op.path)) throw new PermanentError(`Refused: ${op.path} is a symlink.`)
-        const cur = working.get(op.path) ?? null
-        const hasBase = op.base !== undefined
-        const baseText = hasBase ? (op.base === "" ? null : (baseMap.get(op.path) ?? null)) : undefined
-        touched.add(op.path)
-
-        if (op.op === "append") {
-          const start = cur ?? baseText ?? ""
-          const sep = start.length > 0 && !start.endsWith("\n") && !op.text.startsWith("\n") ? "\n" : ""
-          working.set(op.path, start + sep + op.text)
-        } else if (op.op === "replace") {
-          if (cur !== null && cur.includes(op.old)) {
-            const idx = cur.indexOf(op.old)
-            working.set(op.path, cur.slice(0, idx) + op.text + cur.slice(idx + op.old.length))
-          } else if (cur === null && baseText && baseText.includes(op.old)) {
-            // Change against a removal keeps the changed text.
-            const idx = baseText.indexOf(op.old)
-            working.set(op.path, baseText.slice(0, idx) + op.text + baseText.slice(idx + op.old.length))
-          } else {
-            throw new PermanentError(`Could not find the passage to replace in ${op.path}.`)
-          }
-        } else if (op.op === "remove") {
-          // A change against a removal keeps the changed text.
-          if (hasBase && cur !== null && baseText !== undefined && cur !== baseText) {
-            working.set(op.path, cur)
-          } else {
-            working.set(op.path, null)
-          }
-        } else if (op.op === "write") {
-          if (cur === null) {
-            // Brand new file or change against a removal: keep our text.
-            working.set(op.path, op.text)
-          } else if (!hasBase || (op.base && op.base === ins.head) || (baseText !== undefined && cur === baseText)) {
-            working.set(op.path, op.text)
-          } else if (SKILL_MD_PATH.test(op.path)) {
-            const oursParsed = parseSkill(op.path, op.text)
-            if (!oursParsed.ok) throw new PermanentError(oursParsed.error)
-            const theirsParsed = parseSkill(op.path, cur)
-            const baseParsed = baseText ? parseSkill(op.path, baseText) : undefined
-            if (theirsParsed.ok) {
-              const mergedFront = mergeSkillFrontMatter(op.path, oursParsed, baseParsed, theirsParsed)
-              const mergedBody = await unionMerge(url, oursParsed.body, baseParsed?.ok ? baseParsed.body : "", theirsParsed.body)
-              working.set(op.path, mergedFront + mergedBody)
-            } else {
-              working.set(op.path, op.text)
+      // In interactive strict mode (UI editor), report a conflict instead of silently merging when someone else changed the file.
+      if (strict) {
+        for (const op of ops) {
+          const hasCommitBase = op.base !== undefined
+          if (!hasCommitBase && op.baseText === undefined) continue
+          const cur = theirsMap.get(op.path) ?? null
+          const commitBaseText = hasCommitBase ? (op.base === "" ? null : (baseMap.get(op.path) ?? null)) : undefined
+          const matchesPending = op.baseText !== undefined && cur === op.baseText
+          const changed = hasCommitBase
+            ? (op.base !== ins.head && cur !== commitBaseText && !matchesPending)
+            : !matchesPending
+          if (changed) {
+            qDelete.run(url, row.id)
+            await syncNow(url)
+            return {
+              pushed: false,
+              conflict: {
+                error: "Somebody else changed this file while you were editing it.",
+                latest: { path: op.path, text: cur ?? "", version: ins.head || undefined },
+              },
             }
-          } else {
-            const merged = await unionMerge(url, op.text, baseText ?? "", cur)
-            working.set(op.path, merged)
           }
         }
       }
 
-      // Validate all resulting files before committing.
+      // 2. Apply operations and 3-way merge where needed.
+      const working = new Map<string, string | null>(theirsMap)
+      const touched = new Set<string>()
+      try {
+        for (const op of ops) {
+          if (symlinks.has(op.path)) throw new PermanentError(`Refused: ${op.path} is a symlink.`)
+          const cur = working.get(op.path) ?? null
+          const hasCommitBase = op.base !== undefined
+          const hasAnyBase = hasCommitBase || op.baseText !== undefined
+          const commitBaseText = hasCommitBase ? (op.base === "" ? null : (baseMap.get(op.path) ?? null)) : undefined
+          const mergeBase = hasCommitBase ? commitBaseText : op.baseText
+          const matchesPending = op.baseText !== undefined && cur === op.baseText
+          const unchanged = (hasCommitBase && ((op.base !== "" && op.base === ins.head) || cur === commitBaseText)) || matchesPending
+          touched.add(op.path)
+
+          if (op.op === "append") {
+            const start = cur ?? mergeBase ?? ""
+            const sep = start.length > 0 && !start.endsWith("\n") && !op.text.startsWith("\n") ? "\n" : ""
+            working.set(op.path, start + sep + op.text)
+          } else if (op.op === "replace") {
+            if (cur !== null && cur.includes(op.old)) {
+              const idx = cur.indexOf(op.old)
+              working.set(op.path, cur.slice(0, idx) + op.text + cur.slice(idx + op.old.length))
+            } else if (cur === null && mergeBase && mergeBase.includes(op.old)) {
+              // Change against a removal keeps the changed text.
+              const idx = mergeBase.indexOf(op.old)
+              working.set(op.path, mergeBase.slice(0, idx) + op.text + mergeBase.slice(idx + op.old.length))
+            } else {
+              throw new PermanentError(`Could not find the passage to replace in ${op.path}.`)
+            }
+          } else if (op.op === "remove") {
+            // A change against a removal keeps the changed text.
+            if (hasAnyBase && cur !== null && !unchanged) {
+              working.set(op.path, cur)
+            } else {
+              working.set(op.path, null)
+            }
+          } else if (op.op === "write") {
+            if (cur === null) {
+              // Brand new file or change against a removal: keep our text.
+              working.set(op.path, op.text)
+            } else if (!hasAnyBase || unchanged) {
+              working.set(op.path, op.text)
+            } else if (SKILL_MD_PATH.test(op.path)) {
+              const oursParsed = parseSkill(op.path, op.text)
+              if (!oursParsed.ok) throw new PermanentError(oursParsed.error)
+              const theirsParsed = parseSkill(op.path, cur)
+              const baseParsed = mergeBase ? parseSkill(op.path, mergeBase) : undefined
+              if (theirsParsed.ok) {
+                const mergedFront = mergeSkillFrontMatter(op.path, oursParsed, baseParsed, theirsParsed)
+                const mergedBody = await unionMerge(url, oursParsed.body, baseParsed?.ok ? baseParsed.body : "", theirsParsed.body)
+                working.set(op.path, mergedFront + mergedBody)
+              } else {
+                working.set(op.path, op.text)
+              }
+            } else {
+              const merged = await unionMerge(url, op.text, mergeBase ?? "", cur)
+              working.set(op.path, merged)
+            }
+          }
+        }
+
+        // Validate all resulting files before committing.
+        for (const path of touched) {
+          const val = working.get(path)
+          if (val === null || val === undefined) continue
+          if (Buffer.byteLength(val, "utf8") > MAX_FILE_BYTES) throw new PermanentError(`${path} exceeds the 100 KB limit after merging.`)
+          if (looksSecret(val)) throw new PermanentError(SECRET_REFUSAL)
+          if (SKILL_MD_PATH.test(path)) {
+            const parsed = parseSkill(path, val)
+            if (!parsed.ok) throw new PermanentError(parsed.error)
+          }
+        }
+      } catch (e) {
+        if (e instanceof PermanentError) {
+          if (e.message === SECRET_REFUSAL) qDelete.run(url, row.id)
+          else qMarkDead.run(e.message, url, row.id)
+          notifyRowSavedMessages(row.id, ops, { error: e.message })
+          notifyHome()
+          return { pushed: false, permanent: e.message }
+        }
+        const reason = e instanceof Error ? e.message : String(e)
+        const tries = row.tries + 1
+        qBump.run(tries, Date.now() + backoffMs(tries), reason, url, row.id)
+        notifyHome()
+        return { pushed: false, offline: reason }
+      }
+
+      // 3. Commit and push atomically without force.
+      const manifest: string[] = []
       for (const path of touched) {
         const val = working.get(path)
-        if (val === null || val === undefined) continue
-        if (Buffer.byteLength(val, "utf8") > MAX_FILE_BYTES) throw new PermanentError(`${path} exceeds the 100 KB limit after merging.`)
-        if (looksSecret(val)) throw new PermanentError(SECRET_REFUSAL)
-        if (SKILL_MD_PATH.test(path)) {
-          const parsed = parseSkill(path, val)
-          if (!parsed.ok) throw new PermanentError(parsed.error)
-        }
+        if (val === null || val === undefined) manifest.push(`D|${path}|`)
+        else manifest.push(`W|${path}|${Buffer.from(val, "utf8").toString("base64")}`)
       }
-    } catch (e) {
-      if (e instanceof PermanentError) {
-        if (e.message === SECRET_REFUSAL) qDelete.run(url, row.id)
-        else qMarkDead.run(e.message, url, row.id)
-        notifySavedMessage(row.id, { error: e.message })
+      const expectHead = ins.empty ? "EMPTY" : ins.head
+      const res = await homeGit(
+        url,
+        COMMIT_PUSH_SCRIPT,
+        {
+          SAVE_ID: row.id,
+          EXPECT_HEAD: expectHead,
+          WHY: sanitizeWhy(row.why),
+          GIT_AUTHOR_NAME: sanitizeWho(row.who),
+          GIT_AUTHOR_EMAIL: "ichor@localhost",
+          GIT_COMMITTER_NAME: "Ichor",
+          GIT_COMMITTER_EMAIL: "ichor@localhost",
+        },
+        { fetch: true, input: manifest.join("\n") + "\n", ms: 120_000 },
+      )
+
+      if (!res.ready || res.offline) {
+        const reason = res.offline ?? (res.err || "Could not reach the folder.")
+        const tries = row.tries + 1
+        qBump.run(tries, Date.now() + backoffMs(tries), reason, url, row.id)
+        lastOffline = reason
+        if (cache && cache.url === url) cache = { ...cache, offline: reason }
         notifyHome()
-        return { pushed: false, permanent: e.message }
+        return { pushed: false, offline: reason }
       }
-      const reason = e instanceof Error ? e.message : String(e)
+      const sym = /^@symlink (.+)$/m.exec(res.out)?.[1]
+      if (sym) {
+        const err = `Refused: ${sym} is a symlink.`
+        qMarkDead.run(err, url, row.id)
+        notifyRowSavedMessages(row.id, ops, { error: err })
+        notifyHome()
+        return { pushed: false, permanent: err }
+      }
+      const pushed = /^@(?:pushed|already|noop) ([0-9a-f]{40,64})?$/m.exec(res.out)
+      if (pushed) {
+        qDelete.run(url, row.id)
+        notifyRowSavedMessages(row.id, ops, { pushed: true })
+        await syncNow(url)
+        return { pushed: true, commit: pushed[1] || cache?.head || "" }
+      }
+      if (/^@retry$/m.test(res.out)) continue
+      const perr = /^@pusherr (.*)$/m.exec(res.out)?.[1]?.trim() || res.err || "Push failed."
       const tries = row.tries + 1
-      qBump.run(tries, Date.now() + backoffMs(tries), reason, url, row.id)
-      notifyHome()
-      return { pushed: false, offline: reason }
+      qBump.run(tries, Date.now() + backoffMs(tries), perr, url, row.id)
+      lastOffline = perr
+      if (cache && cache.url === url) cache = { ...cache, offline: perr }
+      return { pushed: false, offline: perr }
     }
 
-    // 3. Commit and push atomically without force.
-    const manifest: string[] = []
-    for (const path of touched) {
-      const val = working.get(path)
-      if (val === null || val === undefined) manifest.push(`D|${path}|`)
-      else manifest.push(`W|${path}|${Buffer.from(val, "utf8").toString("base64")}`)
-    }
-    const expectHead = ins.empty ? "EMPTY" : ins.head
-    const res = await homeGit(
-      url,
-      COMMIT_PUSH_SCRIPT,
-      {
-        SAVE_ID: row.id,
-        EXPECT_HEAD: expectHead,
-        WHY: sanitizeWhy(row.why),
-        GIT_AUTHOR_NAME: sanitizeWho(row.who),
-        GIT_AUTHOR_EMAIL: "ichor@localhost",
-        GIT_COMMITTER_NAME: "Ichor",
-        GIT_COMMITTER_EMAIL: "ichor@localhost",
-      },
-      { fetch: true, input: manifest.join("\n") + "\n", ms: 120_000 },
-    )
-
-    if (!res.ready || res.offline) {
-      const reason = res.offline ?? (res.err || "Could not reach the folder.")
-      const tries = row.tries + 1
-      qBump.run(tries, Date.now() + backoffMs(tries), reason, url, row.id)
-      lastOffline = reason
-      if (cache && cache.url === url) cache = { ...cache, offline: reason }
-      notifyHome()
-      return { pushed: false, offline: reason }
-    }
-    const sym = /^@symlink (.+)$/m.exec(res.out)?.[1]
-    if (sym) {
-      const err = `Refused: ${sym} is a symlink.`
-      qMarkDead.run(err, url, row.id)
-      notifySavedMessage(row.id, { error: err })
-      notifyHome()
-      return { pushed: false, permanent: err }
-    }
-    const pushed = /^@(?:pushed|already|noop) ([0-9a-f]{40,64})?$/m.exec(res.out)
-    if (pushed) {
-      qDelete.run(url, row.id)
-      notifySavedMessage(row.id, { pushed: true })
-      await syncNow(url)
-      return { pushed: true, commit: pushed[1] || cache?.head || "" }
-    }
-    if (/^@retry$/m.test(res.out)) continue
-    const perr = /^@pusherr (.*)$/m.exec(res.out)?.[1]?.trim() || res.err || "Push failed."
+    const reason = "Could not push after several tries because the remote kept changing."
     const tries = row.tries + 1
-    qBump.run(tries, Date.now() + backoffMs(tries), perr, url, row.id)
-    lastOffline = perr
-    if (cache && cache.url === url) cache = { ...cache, offline: perr }
-    return { pushed: false, offline: perr }
+    qBump.run(tries, Date.now() + backoffMs(tries), reason, url, row.id)
+    return { pushed: false, offline: reason }
+  } finally {
+    flushingUrl = undefined
+    flushingId = undefined
   }
-
-  const reason = "Could not push after several tries because the remote kept changing."
-  const tries = row.tries + 1
-  qBump.run(tries, Date.now() + backoffMs(tries), reason, url, row.id)
-  return { pushed: false, offline: reason }
 }
 
 /** Runs one serialized step so ticks, direct saves, and takeBacks never race on pending rows. */
@@ -1064,6 +1093,74 @@ export function checkSave(
   return { ok: true }
 }
 
+const runQueueTx = db.transaction((id: string, url: string, ops: ChangeOp[], why: string, who: string): { ok: true; id: string; inserted: boolean } | { ok: false; error: string } => {
+  const existing = qById.get(url, id)
+  if (existing) {
+    if (existing.dead) return { ok: false, error: existing.error ?? "This save previously failed." }
+    return { ok: true, id, inserted: false }
+  }
+
+  const overlay = overlaidFiles(url)
+  const liveRows = qLiveForUrl.all(url)
+  const seenHead = cache && cache.url === url ? (cache.empty ? "" : cache.head) : undefined
+  const parsedRows = liveRows.map(row => {
+    let rowOps: QueuedOp[] = []
+    try { rowOps = JSON.parse(row.ops) as QueuedOp[] } catch {}
+    return { row, ops: rowOps, dirty: false }
+  })
+
+  const prepared: QueuedOp[] = ops.map(op => {
+    if ((op.op === "write" || op.op === "remove") && op.base === undefined) {
+      const ov = overlay.get(op.path)
+      if (ov?.pending) {
+        const matching = parsedRows.filter(r => r.ops.some(ro => ro.path === op.path))
+        const anyFlushing = matching.some(r => flushingUrl === url && flushingId === r.row.id)
+        if (matching.length && !anyFlushing) {
+          // A save made on top of pending saves replaces them and inherits their original base commit.
+          let inheritedBase: string | undefined
+          let inheritedBaseText: string | undefined
+          const supersedes: string[] = []
+          for (const r of matching) {
+            for (const po of r.ops) {
+              if (po.path !== op.path) continue
+              if (inheritedBase === undefined && inheritedBaseText === undefined) {
+                if (po.base !== undefined) inheritedBase = po.base
+                else if (po.baseText !== undefined) inheritedBaseText = po.baseText
+              }
+              if (po.supersedes) supersedes.push(...po.supersedes)
+            }
+            supersedes.push(r.row.id)
+            r.ops = r.ops.filter(ro => ro.path !== op.path)
+            r.dirty = true
+          }
+          if (inheritedBase === undefined && inheritedBaseText === undefined && seenHead !== undefined) {
+            inheritedBase = seenHead
+          }
+          const uniqSupersedes = [...new Set(supersedes)]
+          return {
+            ...op,
+            ...(inheritedBase !== undefined ? { base: inheritedBase } : {}),
+            baseText: ov.text,
+            ...(uniqSupersedes.length ? { supersedes: uniqSupersedes } : {}),
+          }
+        }
+        return { ...op, baseText: ov.text }
+      }
+      if (seenHead !== undefined) return { ...op, base: seenHead }
+    }
+    return op
+  })
+
+  for (const r of parsedRows) {
+    if (!r.dirty) continue
+    if (r.ops.length === 0) qDelete.run(url, r.row.id)
+    else qUpdateOps.run(JSON.stringify(r.ops), url, r.row.id)
+  }
+
+  qInsert.run(id, url, JSON.stringify(prepared), sanitizeWhy(why), sanitizeWho(who), Date.now())
+  return { ok: true, id, inserted: true }
+})
+
 /** Queues a save synchronously in home.db without waiting for Git. Never stores secrets. */
 export function queueSave(
   ops: ChangeOp[],
@@ -1076,24 +1173,10 @@ export function queueSave(
   if (!checked.ok) return checked
   const url = resetIfUrlChanged()
 
-  const existing = qById.get(url, id)
-  if (existing) {
-    if (existing.dead) return { ok: false, error: existing.error ?? "This save previously failed." }
-    return { ok: true, id }
-  }
-
-  // Record the base commit seen when the save was queued, if the caller did not specify one on write/remove.
-  const seenHead = cache && cache.url === url ? (cache.empty ? "" : cache.head) : undefined
-  const prepared: ChangeOp[] = ops.map(op => {
-    if ((op.op === "write" || op.op === "remove") && op.base === undefined && seenHead !== undefined) {
-      return { ...op, base: seenHead }
-    }
-    return op
-  })
-
-  qInsert.run(id, url, JSON.stringify(prepared), sanitizeWhy(why), sanitizeWho(who), Date.now())
-  notifyHome()
-  return { ok: true, id }
+  const res = runQueueTx(id, url, ops, why, who)
+  if (!res.ok) return res
+  if (res.inserted) notifyHome()
+  return { ok: true, id: res.id }
 }
 
 /**

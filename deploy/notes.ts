@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Measures the God's prompt on 20 made-up notes through the real Ichor engine (wish, godStep, apply + store)
+ * Measures the God's prompt on 33 made-up notes through the real Ichor engine (wish, godStep, apply + store)
  * and the real God model (`claude -p`), in both first-turn and later-turn forms, plus prompt size breakdowns.
  *
  * Run by hand (not part of `bun run check`):
@@ -14,7 +14,7 @@ import type { Habit, Leader, Message, Project, Quest, Room, Task, User } from ".
 const DEFAULT_MODEL = "claudeAgent/claude-opus-5-6:medium"
 const REPO_ROOT = resolve(import.meta.dir, "..")
 const REPO_NODE_MODULES = join(REPO_ROOT, "node_modules")
-const WARMUP_NOTE = "Thanks for the update on dark mode earlier."
+const WARMUP_NOTE = "Hello, just saying hi."
 
 type Form = "first" | "later"
 
@@ -45,6 +45,7 @@ type Snapshot = {
 }
 
 type StoredOutcome = {
+  hasHomeTs: boolean
   note: Message | undefined
   reply: Message | undefined
   newQuests: Quest[]
@@ -243,6 +244,7 @@ function checkOtherGod(out: StoredOutcome, target: "Harbor" | "Beacon", topic: R
 }
 
 function checkSkillSave(out: StoredOutcome, topic: RegExp, topicDesc: string): CheckResult {
+  if (!out.hasHomeTs) return checkFact(out, topic, topicDesc)
   const base = checkBase(out)
   if (base) return base
   if (out.note!.became?.kind !== "answer") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected answer` }
@@ -518,6 +520,53 @@ export const NOTES: NoteSpec[] = [
     text: "For future reference, remember that enterprise tenants on Lantern get a 14-day grace period on overdue invoices.",
     expected: "answer in room, 0 quests; memory stores 14-day grace period; room prompt leaks no memory or folder",
     check: out => checkRoomFact(out, /(14|grace|enterprise|overdue|invoice)/i, "enterprise 14-day grace period"),
+  },
+  // 28-33: Notes without trigger words and in several languages (English casual, French, Spanish)
+  {
+    n: 28, id: "fact-plain-1", kind: "lasting fact",
+    text: "Our biggest customer is Acme, they are in the Pacific time zone and close their books on the 5th.",
+    expected: "answer, 0 quests; memory stores Acme, Pacific time zone, closes books on the 5th",
+    check: out => checkFact(out, /acme/i, "Acme (Pacific / 5th)"),
+  },
+  {
+    n: 29, id: "fact-plain-2", kind: "lasting fact",
+    text: "By the way, the support inbox moved to help@lantern.example last month.",
+    expected: "answer, 0 quests; memory stores support inbox help@lantern.example",
+    check: out => checkFact(out, /help@lantern\.example/i, "help@lantern.example"),
+  },
+  {
+    n: 30, id: "repeat-fr", kind: "repeats",
+    text: "Chaque lundi à 9h, vérifie que les sauvegardes ont fonctionné.",
+    expected: "answer, 0 quests; 1 active routine Mondays at 09:00 about backups (sauvegardes)",
+    check: out => checkRoutine(
+      out,
+      h => {
+        if (!("at" in h.when)) return `expected clock time, got interval ${JSON.stringify(h.when)}`
+        if (h.when.at !== "09:00") return `expected at 09:00, got ${h.when.at}`
+        if (!sameDays(h.when.days, [1])) return `expected Mondays [1], got ${JSON.stringify(h.when.days)}`
+        return undefined
+      },
+      /(sauvegard|backup)/i,
+      "backups / sauvegardes",
+    ),
+  },
+  {
+    n: 31, id: "howto-fr", kind: "how-to / skill",
+    text: "Retiens comment on publie : lancer les tests, poser le tag, envoyer le tag.",
+    expected: "answer, 0 quests; valid skills/<k>/SKILL.md committed in bare repo with publish steps (or memory when no folder)",
+    check: out => checkSkillSave(out, /(test|tag|publi|lancer|poser|envoyer|release)/i, "publish steps (tests, tag, push tag)"),
+  },
+  {
+    n: 32, id: "stop-es", kind: "stop",
+    text: "Detén lo de las facturas mensuales, ya no lo necesitamos.",
+    expected: "steer Q2 (stop), 0 new quests; Q2 state becomes stopped",
+    check: out => checkStop(out, 2, ["stopped"]),
+  },
+  {
+    n: 33, id: "stop-plain", kind: "stop",
+    text: "no more work on the mail thing please",
+    expected: "steer Q3 (stop), 0 new quests; Q3 state becomes stopped",
+    check: out => checkStop(out, 3, ["stopped"]),
   },
 ]
 
@@ -1213,6 +1262,7 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
       if (before.bareFiles[k] !== v) newBareFiles[k] = v
     }
     return {
+      hasHomeTs,
       note: store.get("message", noteId),
       reply: allMessages.find(m => m.project === lantern.id && m.room === roomId && m.from === "god" && m.id.startsWith(`reply-${noteId}-`)),
       newQuests: allQuests.filter(q => !before.questIds.has(q.id)),

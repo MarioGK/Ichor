@@ -43,24 +43,6 @@ export function normalizeSavePath(raw: string): string {
   return trimmed
 }
 
-const normText = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-const hasWord = (haystack: string, word: string) => {
-  const w = normText(word).trim()
-  return w.length >= 2 && new RegExp(`(?<![a-z0-9])${escapeRe(w)}(?![a-z0-9])`).test(haystack)
-}
-const STOP_WORDS = new Set(["the", "for", "and", "with", "from", "into", "onto", "that", "this", "are", "was", "were", "has", "have", "had", "not", "but", "you", "your", "all", "can", "our", "per", "one", "two", "add", "show", "fix", "use", "new"])
-const titleWords = (title: string) =>
-  normText(title).split(/[^a-z0-9]+/).filter(w => w.length >= 3 && !STOP_WORDS.has(w))
-
-const STEER_RE = /\b(quest|quests|missao|missoes|aufgabe|aufgaben|tarea|stop|stopp|pause|pausar|pausier|resume|retom|unpause|cancel|cancelar|abbrech|abort|hold|drop|skip|delay|postpone|instead|actually|change|update|modify|also|too|as well|add to|include|pare|parar|continua|continuar|mudar|muda|alterar|altera|tambem|tambien|auch|aender|wait|never\s*mind|scratch that|forget that|it|that|this|them|isso|esse|essa|disso|ele|ela|das|es)\b/
-const LEADER_RE = /\b(leader|leaders|lider|lideres|anfuhrer|assign\s+to|give\s+(?:this|it|that)\s+to|hand\s+(?:this|it|that)\s+to|pass\s+(?:this|it|that)\s+to)\b/
-const TELL_RE = /\b(other\s+god|another\s+god|god\s+of|other\s+workspace|another\s+workspace|outro\s+deus|deus\s+de|anderer?\s+gott)\b/
-const ROUTINE_RE = /\b(every|each|daily|weekly|hourly|monthly|weekdays?|weekends?|mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?|routine|routines|habit|schedule|scheduled|recurring|repeat|repeats|repeating|periodically|cron|todos?\s+os?\s+dias?|toda[s]?\s+(?:a[s]?\s+)?(?:semana|segunda|terca|quarta|quinta|sexta|sabado|domingo)|a\s+cada|rotina|agend|recorrent|jeden|jede[sr]?|taglich|wochentlich|stundlich|cada\s+dia|semanal|diaria)\b/
-const REMEMBER_RE = /\b(remember|don'?t\s+forget|do\s+not\s+forget|keep\s+in\s+mind|bear\s+in\s+mind|for\s+future|future\s+reference|going\s+forward|from\s+now\s+on|fyi|note\s+that|take\s+note|just\s+so\s+you\s+know|good\s+to\s+know|good\s+to\s+remember|always|never|rule|policy|convention|constraint|fact|memory|lembr|nao\s+esquec|guarda|anot|de\s+agora\s+em\s+diante|saiba\s+que|sempre|nunca|regra|merk|vergiss\s+nicht|immer|nie|regel|recuerd|no\s+olvid)\b/
-const FOLDER_SAVE_RE = /\b(remember\s+how|how\s+we\s+do|how\s+to|save|record|write\s+down|document|skill|skills|instruction|instructions|folder|playbook|checklist|runbook|workflow|process|procedure|guide|steps|convention|style|format|template|when\s+you\s+(?:answer|reply)|from\s+now\s+on|lembr[ae]?\s+como|como\s+(?:a\s+gente\s+|nos\s+)?faz|instruc|habilidad|pasta|salva|anleitung|wie\s+wir|speicher)\b/
-const FOLDER_READ_RE = /\b(read(?:ing)?|look\s+up|what\s+did|what\s+was|last\s+plan|past\s+quest|previous\s+quest|earlier\s+quest|plans?|history|archived|delivered|skills?\/|god\/|plans\/)\b/
-
 /** `halls` are the God's threads of the rooms, so that nothing of the owner's chat is in a thread that guests read. */
 type Kept = Project & { halls?: Record<string, Run> }
 /** `back` is the answer of another God, which is not answered to it again. */
@@ -181,49 +163,16 @@ export function buildTurn(
   const instructions = folderOn ? prompts.formatFolder(folder) : ""
   const folderHash = instructions ? shortHash(instructions) : ""
 
-  // Send each ability only when both state allows it and this turn's notes need it (at most once per thread).
+  // Decide abilities strictly from state, never by guessing at words of the note (sent at most once per thread).
   const trusted = !notes.some(guest)
-  const noteText = normText(notes.map(m => m.text).join("\n"))
   const possible: AbilityKey[] = []
-  if (qInfo.hasOpen && (
-    STEER_RE.test(noteText)
-    || qInfo.open.some(q => hasWord(noteText, String(q.n)) || titleWords(q.title).some(w => hasWord(noteText, w)))
-  )) {
-    possible.push("steer")
-  }
-  if (activeLeaders.length > 0 && (
-    LEADER_RE.test(noteText)
-    || activeLeaders.some(l => hasWord(noteText, l.name))
-  )) {
-    possible.push("leader")
-  }
-  const godNames = Object.values(godMap)
-  if (godNames.length > 0 && (
-    TELL_RE.test(noteText)
-    || godNames.some(name => hasWord(noteText, name))
-  )) {
-    possible.push("tell")
-  }
-  if (!inRoom && !notes.some(m => !!m.habit) && (
-    ROUTINE_RE.test(noteText)
-    || notes.some(m => !!readWhen(m.text))
-  )) {
-    possible.push("routines")
-  }
-  if (trusted && REMEMBER_RE.test(noteText)) {
-    possible.push("remember")
-  }
-  if (folderOn && (
-    FOLDER_SAVE_RE.test(noteText)
-    || FOLDER_READ_RE.test(noteText)
-    || folder.skills.some(s => hasWord(noteText, s.name) || hasWord(noteText, s.name.replaceAll("-", " ")))
-    || (instructions.includes("…(cut; read ") && notes.some(m => m.text.includes("?")))
-  )) {
-    possible.push("folder")
-  }
-  if (inRoom) {
-    possible.push("room")
-  }
+  if (qInfo.hasOpen) possible.push("steer")
+  if (activeLeaders.length > 0) possible.push("leader")
+  if (Object.keys(godMap).length > 0) possible.push("tell")
+  if (!inRoom && !notes.some(m => !!m.habit)) possible.push("routines")
+  if (trusted) possible.push("remember")
+  if (folderOn) possible.push("folder")
+  if (inRoom) possible.push("room")
 
   const noteLines = formatNotes(notes)
 
