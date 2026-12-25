@@ -379,7 +379,7 @@ eq(planLimits({
     `Judge prompt must check every wish and test to the end even after finding a fault:\n${out}`)
   need(/"must": it is broken in normal use, unsafe, untrue, loses data, or a wish is not met/i.test(out) && /only a real fault stops a quest/i.test(out) && /whole check of the repository runs after it is live/i.test(out),
     `Judge prompt must stop only real faults, and say who runs the whole check:\n${out}`)
-  need(/Everything else is "later"/i.test(out) && /several rare/i.test(out),
+  need(/Everything else is "later"/i.test(out) && /rare conditions/i.test(out),
     `Judge prompt must put multi-rare-condition faults in later:\n${out}`)
   need(!/when unsure, use/i.test(out), `Judge prompt must NOT contain 'When unsure, use must':\n${out}`)
   need(!/ALWAYS\s+"?must"?/i.test(out), `Judge prompt must NOT contain 'ALWAYS must, however small':\n${out}`)
@@ -401,7 +401,7 @@ eq(planLimits({
 
   for (const [label, text] of [["leader", leaderOut], ["replan", replanOut]] as const) {
     need(text.includes("one after the other"), `${label} must keep shared-file ordering rule`)
-    need(/final task that only tests everything/i.test(text) && /Angel does that/i.test(text), `${label} must forbid a final test-only task`)
+    need(/No task that only measures, tests, tries out/i.test(text) && /the Angel tries/i.test(text), `${label} must forbid a final test-only task`)
     need(/never tell a builder to merge the main branch/i.test(text) && /Ichor does it/i.test(text), `${label} must forbid telling builders to merge main`)
     need(/new code in new files/i.test(text), `${label} must tell Leaders to put new code in new files where it fits`)
     need(text.includes("your lasting field of work"), `${label} must keep field rule`)

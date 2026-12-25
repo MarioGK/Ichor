@@ -6,7 +6,8 @@
  * - Quiet two-tap Remove; rented machines with inline spend & folded limits.
  * - Orders of today in plain human words.
  */
-import { useMemo, useState, type FormEvent } from "react"
+import { useMemo, useState } from "react"
+import type { OwnUse } from "../../own-use.ts"
 import { isOwner } from "../../rights.ts"
 import { eventReason } from "../../status.ts"
 import type { Server, Settings, Task } from "../../types.ts"
@@ -18,21 +19,9 @@ import { BeingArt } from "./art.tsx"
 import { useArtTone } from "./gate.tsx"
 import { serverGlance } from "./glance.ts"
 import { Button, formatSince, Meter, useClock } from "./kit.tsx"
+import { OwnServerCard } from "./own-server.tsx"
 import { activeDoingAll, angelWords, ArtIcon, hashStr, isSameDay, type ActiveDoingEntry } from "./world.tsx"
 import "./servers.css"
-
-type Limit = Exclude<keyof Settings["rent"], "on">
-
-const LIMITS: [Limit, string, string][] = [
-  ["most", "Machines at the same time", ""],
-  ["day_usd", "Most in a day", "$"],
-  ["month_usd", "Most in a month", "$"],
-  ["cpu", "Processors of each", ""],
-  ["memory_gb", "Memory of each", "GB"],
-  ["disk_gb", "Disk of each", "GB"],
-  ["idle_min", "Sleep after being idle", "minutes"],
-  ["delete_days", "Delete after sleeping", "days"],
-]
 
 export type TodayOrderItem = {
   id: string
@@ -196,12 +185,13 @@ export function buildTodayOrders(live: State, tasks: readonly Task[], now: numbe
 export type ServersProps = {
   live?: State
   tasks?: Task[]
+  own?: OwnUse | null
   now?: number
   onBack?: () => void
   onGo?: (to: string) => void
 }
 
-export function Servers({ live: propLive, tasks: propTasks, now: propNow, onBack, onGo }: ServersProps) {
+export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: propNow, onBack, onGo }: ServersProps) {
   const liveStore = useLive()
   const tasksStore = useAllTasks()
   const live = propLive ?? liveStore
@@ -345,25 +335,25 @@ export function Servers({ live: propLive, tasks: propTasks, now: propNow, onBack
                 </span>
               </div>
 
-              {own.length === 0 ? (
+              {own.length === 0 && (
                 <p style={{ fontSize: 13.5, color: "var(--dim)" }}>
                   {owner ? "No server of your own yet. Work waits until you add one, or turn on renting below." : "No server yet. Work waits until the owner adds one."}
                 </p>
-              ) : (
-                <div className="sv-machines">
-                  {own.map(s => (
-                    <ForgeCard
-                      key={s.id}
-                      s={s}
-                      live={live}
-                      tasks={tasks}
-                      agents={agentsByServer.get(s.id) ?? []}
-                      now={now}
-                      onOpenAgent={a => nav(a.href)}
-                    />
-                  ))}
-                </div>
               )}
+              <div className="sv-machines">
+                {own.map(s => (
+                  <ForgeCard
+                    key={s.id}
+                    s={s}
+                    live={live}
+                    tasks={tasks}
+                    agents={agentsByServer.get(s.id) ?? []}
+                    now={now}
+                    onOpenAgent={a => nav(a.href)}
+                  />
+                ))}
+                <OwnServerCard own={propOwn} now={now} />
+              </div>
             </section>
 
             {/* RENTED FORGES & LIMITS */}
@@ -624,21 +614,6 @@ function RentSection({
   const tone = useArtTone()
   const rent = settings?.rent
   const state = settings?.rent_state
-  const [draft, setDraft] = useState<Partial<Record<Limit, string>>>({})
-
-  const save = (e: FormEvent) => {
-    e.preventDefault()
-    const changed = Object.fromEntries(
-      Object.entries(draft)
-        .filter(([, v]) => v !== "" && Number.isFinite(Number(v)))
-        .map(([k, v]) => [k, Number(v)]),
-    )
-    if (Object.keys(changed).length && order("rent", changed)) {
-      feel("send")
-      setDraft({})
-    }
-  }
-
   return (
     <section className="sv-rent rent" aria-label="Rented machines">
       <div className="sv-sec-head">
@@ -662,6 +637,7 @@ function RentSection({
       )}
 
       {state?.why && !state.halted && <p className="sv-m-error">{state.why}</p>}
+      {live.project.filter(p => !p.archived).flatMap(p => [settings?.rents?.[p.id]?.state?.why, settings?.rents?.[p.id]?.key?.why].filter(Boolean).map(w => <p key={`${p.id} ${w}`} className="sv-m-error">{p.name}: {w}</p>))}
 
       <label className="sv-rent-toggle switch">
         <span>Rent machines when yours are full</span>
@@ -713,41 +689,7 @@ function RentSection({
         </Button>
       </div>
 
-      <details className="sv-limits-fold">
-        <summary>Limits of renting</summary>
-        <form onSubmit={save} style={{ display: "grid", gap: 10 }}>
-          <div className="sv-limits-grid">
-            {LIMITS.map(([k, label, unit]) => (
-              <label key={k} className="sv-field">
-                {label}
-                <span className="sv-limit-input">
-                  <input
-                    className="sv-input"
-                    type="number"
-                    min={0}
-                    step="any"
-                    inputMode="decimal"
-                    value={draft[k] ?? rent?.[k] ?? ""}
-                    placeholder="usual"
-                    onChange={e => setDraft({ ...draft, [k]: e.target.value })}
-                  />
-                  {unit && <small>{unit}</small>}
-                </span>
-              </label>
-            ))}
-          </div>
-          <div className="sv-m-actions">
-            <Button type="submit" kind="main" size="sm" disabled={!Object.keys(draft).length}>
-              Save limits
-            </Button>
-            {Object.keys(draft).length > 0 && (
-              <Button kind="quiet" size="sm" onClick={() => setDraft({})}>
-                Undo typing
-              </Button>
-            )}
-          </div>
-        </form>
-      </details>
+      <div className="sv-m-actions"><a className="gk-btn" data-kind="quiet" href="#settings/rent"><span className="gk-btn-label">Size, limits and money</span></a></div>
     </section>
   )
 }

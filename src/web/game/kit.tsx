@@ -20,6 +20,7 @@ import {
 } from "react"
 import { createPortal } from "react-dom"
 import { feel } from "../effects/feel.ts"
+import { answer } from "../effects/answer.ts"
 import { POWER, prefs, reducedMotion } from "../effects/prefs.ts"
 import { frames, type FrameKind } from "../frames.ts"
 import { sigil as sigilByNumber, vacant as vacantSigil } from "../sigils.ts"
@@ -369,7 +370,7 @@ export function EtaText({ eta, showMax = true, className }: { eta: EtaWithMid; s
 }
 
 /** Smoothly counts up/down a number on change; snaps immediately under reduced motion or strength="none". */
-export function useCountUp(target: number, opts?: { duration?: number; sound?: boolean }): number {
+export function useCountUp(target: number, opts?: { duration?: number; sound?: boolean; el?: { current: HTMLElement | null } }): number {
   const [val, setVal] = useState(target)
   const prevRef = useRef(target)
 
@@ -384,7 +385,8 @@ export function useCountUp(target: number, opts?: { duration?: number; sound?: b
     const dur = opts?.duration ?? 320
     const started = performance.now()
     let raf = 0
-    if (opts?.sound) feel("count", { gesture: false })
+    if (opts?.sound) feel("count", { gesture: false, el: opts.el?.current })
+    else answer("count", opts?.el?.current)
     const step = (now: number) => {
       const k = Math.min(1, (now - started) / dur)
       const eased = 1 - (1 - k) ** 3
@@ -410,8 +412,9 @@ export function CountUp({
   sound?: boolean
   className?: string
 }) {
-  const shown = useCountUp(value, { sound })
-  return <span className={`gk-num${className ? ` ${className}` : ""}`}>{format(shown)}</span>
+  const el = useRef<HTMLSpanElement>(null)
+  const shown = useCountUp(value, { sound, el })
+  return <span ref={el} className={`gk-num gk-count${className ? ` ${className}` : ""}`}>{format(shown)}</span>
 }
 
 // ==========================================================================
@@ -1229,11 +1232,14 @@ export type TipProps = {
   title?: string
   tone?: Tone
   block?: boolean
+  /** What the button of a tip without children is called and shows. */
+  label?: string
+  mark?: ReactNode
   children?: ReactNode
   className?: string
 }
 
-export function Tip({ text, title, tone, block, children, className }: TipProps) {
+export function Tip({ text, title, tone, block, label, mark, children, className }: TipProps) {
   const tipId = useId()
   const wrapRef = useRef<HTMLSpanElement | null>(null)
   const popRef = useRef<HTMLDivElement | null>(null)
@@ -1267,8 +1273,10 @@ export function Tip({ text, title, tone, block, children, className }: TipProps)
   useEffect(() => {
     if (!open) return
     const onScrollOrResize = () => place()
+    // Escape closes only the tip, not the page behind it.
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault()
         setOpen(false)
         setPinned(false)
       }
@@ -1281,12 +1289,12 @@ export function Tip({ text, title, tone, block, children, className }: TipProps)
     }
     window.addEventListener("scroll", onScrollOrResize, true)
     window.addEventListener("resize", onScrollOrResize)
-    window.addEventListener("keydown", onKey)
+    window.addEventListener("keydown", onKey, true)
     document.addEventListener("pointerdown", onDocPointer, true)
     return () => {
       window.removeEventListener("scroll", onScrollOrResize, true)
       window.removeEventListener("resize", onScrollOrResize)
-      window.removeEventListener("keydown", onKey)
+      window.removeEventListener("keydown", onKey, true)
       document.removeEventListener("pointerdown", onDocPointer, true)
     }
   }, [open, place])
@@ -1358,7 +1366,7 @@ export function Tip({ text, title, tone, block, children, className }: TipProps)
           <button
             type="button"
             className="gk-tip-btn"
-            aria-label={title ?? "Details"}
+            aria-label={label ?? title ?? "Details"}
             aria-expanded={open}
             onClick={() => {
               setPinned(p => {
@@ -1369,7 +1377,7 @@ export function Tip({ text, title, tone, block, children, className }: TipProps)
               })
             }}
           >
-            <Glyph name="info" size={16} />
+            {mark ?? <Glyph name="info" size={16} />}
           </button>
         )}
       </span>

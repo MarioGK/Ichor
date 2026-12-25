@@ -12,7 +12,8 @@
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import * as elastic from "../../src/elastic.ts"
-const { defaults: rentDefaults, rentLimit, rentStatus } = elastic
+import { limitOf } from "../../src/rent-money.ts"
+const { defaults: rentDefaults, rentStatus } = elastic
 import { apply, godStep, wish } from "../../src/god.ts"
 import { needsYou, openNeeds, RULE, type Need, type NeedKind } from "../../src/needs.ts"
 import { GOD } from "../../src/prompts.ts"
@@ -647,14 +648,14 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   eq(rentStatus({ hasKey: false, rentOn: true }).owner, true, "elastic missing AGENT37_KEY -> owner:true")
   eq(rentStatus({ hasKey: true, rentOn: true, missing: "No machine can be made. Ichor still needs MODEL_KEY." }).owner, true, "elastic missing relay key -> owner:true")
   eq(rentStatus({ hasKey: true, rentOn: true, pastDue: true }).owner, true, "elastic past due -> owner:true")
-  const monthHit = rentLimit({ day: 0.5, month: 10, more: 0.1, day_usd: 1, month_usd: 10 })
+  const monthHit = limitOf({ day: 0.5, month: 10, more: 0.1, day_usd: 1, month_usd: 10 })
   need(monthHit && monthHit.owner === true, "elastic month limit -> owner:true")
   eq(rentStatus({ hasKey: true, rentOn: true, spent: monthHit }).owner, true, "elastic status month limit -> owner:true")
   eq(rentStatus({ hasKey: true, rentOn: true, barred: monthHit }).owner, true, "elastic status barred month limit -> owner:true")
   const lowBal = { why: "The balance at Agent 37 (0.00 USD) does not cover one day of a machine.", owner: true }
   eq(rentStatus({ hasKey: true, rentOn: true, barred: lowBal }).owner, true, "elastic status barred low balance -> owner:true")
   eq(rentStatus({ hasKey: true, rentOn: false, barred: lowBal }).owner, false, "elastic status barred ignored when rent off -> owner:false")
-  const dayHit = rentLimit({ day: 1, month: 2, more: 0.1, day_usd: 1, month_usd: 10 })
+  const dayHit = limitOf({ day: 1, month: 2, more: 0.1, day_usd: 1, month_usd: 10 })
   need(dayHit && dayHit.owner === false, "elastic day limit -> owner:false")
   eq(rentStatus({ hasKey: true, rentOn: true, spent: dayHit }).owner, false, "elastic status day limit -> owner:false")
   eq(rentStatus({ hasKey: true, rentOn: true, barred: dayHit }).owner, false, "elastic status barred day limit -> owner:false")

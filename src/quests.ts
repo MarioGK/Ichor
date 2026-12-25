@@ -5,6 +5,7 @@
 import { absentPrompt, findAbsentFiles, isOpenQuest, planPaths, readWaits, splitWaitable } from "./absent.ts"
 import { afterLanding, REPAIR_TITLE, repairGoal } from "./after.ts"
 import { cleanQuest, due, sweepOld } from "./cleanup.ts"
+import { HOUR, spent as minutesOf } from "./clock.ts"
 import { git, type Git } from "./git.ts"
 import { godFailed, godStep } from "./god.ts"
 import { probe } from "./going.ts"
@@ -25,7 +26,8 @@ import { changesHome, checksAll, collectQuestProofs, formatProofs, hasRequiredTa
 import { hide } from "./secret.ts"
 import { leftBehind } from "./behind.ts"
 import { leaves, whyHere } from "./spread.ts"
-import { agentsFit, allowed, forgetWaiting, place, run, type Ran } from "./servers.ts"
+import { rentWait } from "./rent-money.ts"
+import { agentsFit, forgetWaiting, place, run, takes, type Ran } from "./servers.ts"
 import { shopFree, shopWait, takeShop } from "./shop.ts"
 import { line as statusLine, inferStuckCause, lookOnly, openWait, say, WAIT_PLACE, type SayOpts } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
@@ -101,6 +103,8 @@ export type Kept = Quest & {
   tested?: { commit: string; tree: string; ref?: string; with: number[] }
   /** What a test that runs now is made of. After a restart of Ichor the same version is tested on, and what was finished counts. */
   trying?: { join: string; commits: string }
+  /** The Leader or the Angel was replaced once because it took too long. */
+  slow?: { leader?: boolean; judge?: boolean }
   /** The version that the Angel passed. When only a join with main came after it, the Angel looks at that join alone. */
   passed?: string
   /** It failed together with others, so it is tried by itself before it goes live. */
@@ -111,6 +115,8 @@ export type Kept = Quest & {
 /** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
 export type KeptRun = Run & { seen?: string }
 export type KeptTask = Task & {
+  /** It was given to another agent once because it took too long. */
+  slow?: boolean
   /** Goes on in the thread of the part that it repairs, while others repair other failures. */
   together?: boolean
   /** Extra proof entries named by the agent, proven together with `prove`. */
@@ -119,7 +125,9 @@ export type KeptTask = Task & {
   proved?: string
   /** Quest-branch head for proving a tester that pushed no branch. */
   proofTarget?: string
-  /** True on Ichor-created tasks where the agent must name proof (repair without failed command, or added wish). */
+  /** A repair of what the shared test found, not of what the Angel found. */
+  tested?: boolean
+  /** True on Ichor-created tasks where the agent must name proof (an added wish). */
   needsProof?: boolean
   /** Pictures named by the builder, taken over before settling the thread. */
   shots?: { file: string; what: string }[]
@@ -223,6 +231,14 @@ function move(from: Quest, change: Partial<Kept>, ...events: Event[]): Kept | un
 function record(q: Quest, ...events: Event[]) {
   const now = fresh(q)
   if (now && events.length) save("quest", { ...now, events: happened(now, ...events) } as Kept)
+}
+
+/** Words of the owner that went to one agent only stand with the quest too. */
+export function keepWords(id: string, text: string) {
+  const q = get("quest", id) as Kept | undefined, last = q?.events?.at(-1), why = clean(text, 300)
+  if (!q) return
+  const words = q.words?.includes(text) ? q.words : [...(q.words ?? []), text].slice(-30)
+  if (words !== q.words || last?.what !== "added" || last.why !== why) writeQuest(q, { words }, { what: "added", why })
 }
 
 /** Records a preparing step before git or agent startup, avoiding duplicates and leaving open waits untouched. */
@@ -556,7 +572,7 @@ export function gitWait(err: string): Wait {
 
 export function post(p: Project, x: { title: string; goal: string; words?: string[]; media?: string[]; by?: string; hero?: string; notes?: string[]; fault?: string }): Quest {
   const n = 1 + Math.max(0, ...all("quest").map(q => q.n)), at = Date.now()
-  const q = save("quest", { id: newId(), n, project: p.id, title: x.title.trim().slice(0, 120) || "Quest", goal: x.goal.trim().slice(0, 8_000), words: x.words, media: x.media, by: x.by, hero: x.hero, notes: x.notes, ...(x.fault && { fault: x.fault }), state: "posted", round: 1, at, events: [{ at, what: "posted" }] } as Kept)
+  const q = save("quest", { id: newId(), n, project: p.id, title: x.title.trim().slice(0, 120) || "Quest", goal: x.goal.trim().slice(0, 8_000), words: x.words, media: x.media, by: x.by, hero: x.hero, notes: x.notes, ...(x.fault && { fault: x.fault }), state: "posted", round: 1, at, clock: { from: at }, events: [{ at, what: "posted" }] } as Kept)
   // A Leader takes it at once. When that fails, the engine tries again.
   try { return claim(p, q) ?? q } catch (e) { console.error("No Leader took quest", n, message(e)); return q }
 }
@@ -571,7 +587,7 @@ function claim(p: Project, q: Quest) {
   return move(q, { hero: hero.id, state: tasks.length ? "working" : "planning", why: undefined }, ...ev)
 }
 
-function addTask(q: Quest, x: Pick<Task, "title" | "brief" | "role" | "done_means" | "files" | "held" | "prove"> & { after?: number[]; merge?: { other?: string }; wordsAt?: number; needsProof?: boolean }): KeptTask {
+function addTask(q: Quest, x: Pick<Task, "title" | "brief" | "role" | "done_means" | "files" | "held" | "prove"> & { after?: number[]; merge?: { other?: string }; wordsAt?: number; needsProof?: boolean; tested?: boolean }): KeptTask {
   const tasks = tasksOf(q), n = 1 + Math.max(highestTask(q, tasks), ...tasks.map(t => t.n))
   const after = x.after ?? (x.role === "repair" ? [] : tasks.map(t => t.n))
   return save("task", { id: `${q.id}-${n}`, quest: q.id, n, ...x, after, state: "waiting", tries: 0 } as KeptTask) as KeptTask
@@ -583,12 +599,12 @@ function addRepairTask(q: Kept, problems: string[], x: { title?: string; files?:
     brief: problems.map(p => `- ${p}`).join("\n"),
     role: "repair",
     done_means: "Each of these is fixed and the checks pass.",
-    // What the shared test found is proven by the next shared test.
-    ...(!x.merge && !x.tested && { needsProof: true }),
+    // What the shared test found is proven by the next shared test, and what the Angel found is tried by the Angel again.
     files: x.files?.length ? x.files.slice(0, 40) : undefined,
     after: [],
     ...(x.merge && { merge: { other: x.other } }),
     wordsAt: q.words?.length ?? 0,
+    ...(x.tested && { tested: true }),
   })
   const run = x.owner?.run
   if (!run) return t
@@ -1031,7 +1047,7 @@ export function setQuestModel(quest: Quest, tier: Exclude<Tier, "god">, chosen: 
 
 // --- One step of a quest ---
 
-type Plan = { summary?: unknown; gets?: unknown; sigil?: unknown; field?: unknown; hard?: unknown; tasks?: unknown; tests?: unknown; judge?: unknown; risks?: unknown; assumed?: unknown; ask?: unknown; tavern?: unknown; helped?: unknown; waits?: unknown }
+type Plan = { summary?: unknown; gets?: unknown; sigil?: unknown; field?: unknown; hard?: unknown; tasks?: unknown; tests?: unknown; judge?: unknown; risks?: unknown; assumed?: unknown; ask?: unknown; tavern?: unknown; helped?: unknown; waits?: unknown; rest?: unknown }
 
 const fmtNum = (n: number) => n.toLocaleString("en-US")
 const measuredLen = (x: unknown) => {
@@ -1322,9 +1338,9 @@ function lineSnapshot(): { quests: Kept[]; lineQuests: LineQuest[]; byId: Map<st
 }
 
 function holdRoom(q: Kept, now: number) {
-  const curWait = openWait(q)
+  const curWait = openWait(q), place = rentWait(q.project) ?? WAIT_PLACE
   const waitEv: Event[] = !curWait.open || curWait.cause !== "room"
-    ? [{ what: "waits", cause: "room", why: WAIT_PLACE }]
+    ? [{ what: "waits", cause: "room", why: place }]
     : []
   const keepReset = !!(q.behind?.length || q.resetBranch)
   if (
@@ -1332,7 +1348,7 @@ function holdRoom(q: Kept, now: number) {
     || !!q.behind?.length
     || !!q.behindStuck?.length
     || (keepReset && !q.resetBranch)
-    || q.why !== WAIT_PLACE
+    || q.why !== place
     || q.wants
     || waitEv.length
   ) {
@@ -1341,7 +1357,7 @@ function holdRoom(q: Kept, now: number) {
       ...(keepReset && { resetBranch: true }),
       behind: undefined,
       behindStuck: undefined,
-      why: WAIT_PLACE,
+      why: place,
     }, ...waitEv)
   }
 }
@@ -1372,7 +1388,7 @@ function admitLine() {
       }, ...closeWait(q))
     } else if (d.action === "named") {
       const blockers = d.blockers.map(n => byProjectN.get(`${q.project}:${n}`)).filter((o): o is Kept => !!o)
-      if (blockers.length) holdBehind(q, blockers, { why: buildsOnWhy(blockers), ...(q.ready === undefined && { ready: now }) })
+      if (blockers.length) holdBehind(q, blockers, { why: buildsOnWhy(blockers), recordWaited: true, ...(q.ready === undefined && { ready: now }) })
     } else {
       holdRoom(q, now)
     }
@@ -1428,7 +1444,8 @@ async function planning(p: Project, q: Kept) {
     const keepBranch = !!q.replanned || !!q.advice || doneTasks.length > 0
     const fromWords = !existing.length && !q.replanned && !q.advice
     if (!q.anyway) {
-      const blockers = buildOnBlockers(q, { afterOnly: !fromWords })
+      // A quest that it builds on by name only has to have a plan: then this one is planned too, and is written the minute the other is live.
+      const blockers = buildOnBlockers(q, { afterOnly: !fromWords }).filter(o => (q.after ?? []).includes(o.n) || !o.plan)
       if (blockers.length) {
         holdBehind(q, blockers, { why: buildsOnWhy(blockers) })
         return
@@ -1474,7 +1491,7 @@ fi`
     const r = await agent(p, "leader", q.id, { title: t3.titles.leader(q, hero), base, branch: `${B}-plan-${starts}`, media: q.media, instead: q.instead,
       message: files => keepBranch
         ? prompts.replan(p, q, { brief: brief(hero, q), remembered, tavern: tavernFor(p, q), files, questBranch: B, done: doneTasks, failed: existing.filter(t => t.state === "stuck"), left: existing.filter(t => t.state !== "done" && t.state !== "stuck"), startAt })
-        : prompts.leader(p, q, { brief: brief(hero, q), remembered, tavern: tavernFor(p, q), files }) })
+        : prompts.leader(p, q, { on: buildOnBlockers(q), brief: brief(hero, q), remembered, tavern: tavernFor(p, q), files }) })
     if ("wait" in r) return wait(q, r)
     const now = fresh(q) ?? q
     if (get("project", p.id)?.archived || !move(q, { leader: r, starts, absentAsked: undefined, threads: withThread(now, r.thread), why: undefined }, ...closeWait(now), { what: "leader", who: hero.id, server: r.server, model: r.model })) return halt(r)
@@ -1484,7 +1501,14 @@ fi`
   const l = await patient(r)
   const now = fresh(q)
   if (get("project", q.project)?.archived || now?.state !== "planning" || !now.leader || !unchanged(now.leader, r)) return
-  if (l.state === "busy") return void (l.link && l.link !== r.link && save("quest", { ...now, leader: { ...now.leader, link: l.link } }))
+  if (l.state === "busy") {
+    if (l.link && l.link !== r.link) save("quest", { ...now, leader: { ...now.leader, link: l.link } })
+    if (!now.slow?.leader && Date.now() - r.started > HOUR.plan) {
+      const why = `The Leader took longer than ${Math.round(HOUR.plan / 60_000)} minutes, so another one plans.`
+      if (move(now, { leader: undefined, slow: { ...now.slow, leader: true }, why }, { what: "lost", who: "leader", server: r.server, model: r.model, cause: "answer", why })) void halt(r)
+    }
+    return
+  }
   const a = l.state === "done" && !limitHit(l) ? t3.answer<Plan>(l.text) : undefined
   if (!a) return unusable(now, "leader", r, l, "The Leader made no plan")
   const handleAbsent = async (cur: Kept, hits: { quest: number; files: string[] }[]): Promise<boolean> => {
@@ -1509,8 +1533,9 @@ fi`
     }
     return false
   }
+  const named = new Set(buildsOnNumbers(now))
   if (!now.absentAsked) {
-    const openSet = new Set(all("quest").filter(o => o.project === p.id && o.id !== now.id && isOpenQuest(o)).map(o => o.n))
+    const openSet = new Set(all("quest").filter(o => o.project === p.id && o.id !== now.id && isOpenQuest(o) && !named.has(o.n)).map(o => o.n))
     const waitNums = readWaits(a.waits, now.n, openSet)
     if (waitNums.length && await handleAbsent(now, waitNums.map(quest => ({ quest, files: [] })))) return
   }
@@ -1555,7 +1580,7 @@ fi`
   let latest = now
   if (!now.absentAsked) {
     const paths = lookOnly(all_) ? [] : planPaths(tasks)
-    const openNums = all("quest").filter(o => o.project === p.id && o.id !== now.id && isOpenQuest(o)).map(o => o.n)
+    const openNums = all("quest").filter(o => o.project === p.id && o.id !== now.id && isOpenQuest(o) && !named.has(o.n)).map(o => o.n)
     if (paths.length && openNums.length) {
       const found = await findAbsentFiles(p, now, paths, openNums, { keepBranch })
       if (get("project", p.id)?.archived) return
@@ -1594,6 +1619,8 @@ fi`
   const next = move(latest, { leader: over(r, l.link), absentAsked: undefined, plan, files, helped: texts(a.helped, 8, 60), advice: undefined, state: nextState, ...(nextState === "working" && latest.ready === undefined && { ready: Date.now() }), why: undefined, tries: 0 }, ...closeWait(latest), { what: "planned" })
   if (!next) return
   if (next.hero) setField(next.hero, a.field)
+  const rest = now.clock?.again ? clean(a.rest, 8_000) : ""
+  if (rest && next.rest?.quest === undefined) nextQuest(p, next, [rest], tasks.map(t => t.title))
   overlap(next)
   for (const m of list(a.tavern, 4)) {
     const text = clean(typeof m === "string" ? m : m?.text, 600)
@@ -1637,8 +1664,26 @@ fi`, { B })
   return "done"
 }
 
+/** A part that only measures or tries out what the others made. Nothing waits for it. */
+const onlyTries = (t: Task, all_: Task[]) => (t.role === "tester" || (t.role !== "scout" && t.role !== "repair" && /^(?:measure|try|test|check|verify|prove|compare|benchmark)\b/i.test(t.title)))
+  && !all_.some(o => o.after.includes(t.n))
+
 async function working(p: Project, q: Kept) {
   if (get("project", p.id)?.archived) return
+  {
+    // When everything else is there, what only measures or tries out is left out: the shared test and the Angel do that.
+    const all_ = tasksOf(q), left = all_.filter(t => t.state !== "done" && onlyTries(t, all_))
+    if (left.length && left.length < all_.length && all_.every(t => t.state === "done" || left.includes(t))) {
+      for (const t of left) {
+        if (t.run && !t.run.ended) void halt(t.run)
+        taskWaits.delete(t.id)
+        remove("task", t.id)
+      }
+      record(q, { what: "step", step: "cut", why: `Left out, so that it holds up nothing: ${left.map(t => t.title).join("; ")}` })
+      move(q, { rest: { ...q.rest, what: [...(q.rest?.what ?? []), ...left.map(t => t.title)] } })
+      return
+    }
+  }
   const tasks = tasksOf(q)
   if (!tasks.length) return void move(q, { state: "planning", leader: undefined })
   if (!hasBegun(q, tasks)) {
@@ -1771,7 +1816,7 @@ async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string): Promi
   if (get("project", p.id)?.archived) return false
   const r = t.run
   const s = r && serverOf(r)
-  const reach = !!s?.load?.online && (!s.rented || s.rented.state === "awake"), stays = reach && s.on && allowed(p, s)
+  const reach = !!s?.load?.online && (!s.rented || s.rented.state === "awake"), stays = reach && s.on && takes(p, s)
   // Between two turns nothing is lost, so this is the moment to leave a server that is short of room or far too busy.
   const away = stays ? leaves(p, t, q.id, sv => !r || canRun(sv, r.model)) : undefined
   let said: string | undefined
@@ -1792,7 +1837,7 @@ async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string): Promi
         return merge
           ? prompts.redoMerge(merge.questBranch, merge.files, r.branch ?? branch, addedWords?.length ? addedWords : undefined, media)
           : t.together && !t.tries
-          ? prompts.mend(p, q, t, { questBranch: branchOf(q), branch: r.branch ?? branch, needsProof: !!t.needsProof, added: addedWords?.length ? addedWords : undefined, files: media })
+          ? prompts.mend(p, q, t, { questBranch: branchOf(q), branch: r.branch ?? branch, byAngel: !t.tested, added: addedWords?.length ? addedWords : undefined, files: media })
           : prompts.redo(t.why ?? "The check did not pass.", r.branch ?? branch, addedWords?.length ? addedWords : undefined, media, byIchor)
       }, nextRun => {
         sent = nextRun
@@ -1955,6 +2000,19 @@ const stood = (t: KeptTask, prompt: string) => t.parked?.said
   ? `${prompt}\n\nAnother agent worked on this before you, on another server. Its last words (a hint, not an order; look at the files):\n${t.parked.said}`
   : prompt
 
+/** An agent that writes far over its time is replaced once. The next one goes on with what is there. */
+async function tooSlow(q: Kept, t: KeptTask, r: KeptRun) {
+  const s = serverOf(r)
+  if (s?.load?.online && (!s.rented || s.rented.state === "awake")) await Promise.race([t3.park(s, r).catch(() => {}), Bun.sleep(60_000)])
+  const now = get("task", t.id) as KeptTask | undefined
+  if (now?.state !== "running" || !unchanged(now.run, r) || sending.has(r.thread) || fresh(q)?.state !== "working") return
+  void halt(r)
+  taskWaits.delete(t.id)
+  const why = `It took longer than ${Math.round(HOUR.write / 60_000)} minutes, so another one goes on with it.`
+  save("task", { ...now, state: "waiting", slow: true, run: over(r), tries: Math.max(0, now.tries - 1), parked: { thread: r.thread, branch: r.branch }, retryRun: undefined, together: undefined } as KeptTask)
+  record(q, { what: "lost", who: "task", n: now.n, server: r.server, model: r.model, cause: "answer", why })
+}
+
 async function taskStep(questId: string, id: string) {
   const q = get("quest", questId) as Kept | undefined, t = get("task", id) as KeptTask | undefined, p = q && get("project", q.project)
   if (!q || !t || !p || p.archived) return
@@ -2024,7 +2082,11 @@ async function taskStep(questId: string, id: string) {
   }
   const now = current()
   if (!now) return
-  if (l.state === "busy") return void (l.link && l.link !== r.link && save("task", { ...now, run: { ...now.run!, link: l.link } }))
+  if (l.state === "busy") {
+    if (l.link && l.link !== r.link) save("task", { ...now, run: { ...now.run!, link: l.link } })
+    if (now.role !== "scout" && !now.slow && Date.now() - r.started > HOUR.write) await tooSlow(q, now, r)
+    return
+  }
   const done = over(r, l.link)
   if (limitHit(l)) {
     spent(r.model, `${l.why ?? ""} ${l.text}`)
@@ -2054,7 +2116,7 @@ async function taskStep(questId: string, id: string) {
     taskWaits.delete(id)
     const tried = [...(now.tried ?? []), clean(why, 10_000)]
     // Whoever wrote it says that the plan's own command is wrong: only a new plan can change that, so no second try is lost.
-    const state = now.tries < TASK_TRIES && !(now.together && !now.needsProof && saidNo) ? "waiting" : "stuck"
+    const state = now.tries < TASK_TRIES && !(now.together && now.tested && saidNo) ? "waiting" : "stuck"
     save("task", { ...now, run: done, why, tried, state, parked: undefined, retryRun: undefined, retryProof: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined } as KeptTask)
     record(q, { what: "again", n: now.n, server: done.server, model: done.model, cause, why })
   }
@@ -2228,9 +2290,10 @@ async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Jo
     const plan = startFirst(collectQuestProofs(tasksOf(now), now.proofs), j.starts, landing)
     const failed = new Set((now.proofs ?? []).filter(pr => pr.state === "bad").map(pr => pr.id))
     const where = plan.runWants.map((full, i) => {
-      // That it fails on the old code was shown before the Angel. Before going live only the new version counts.
+      // That it fails on the old code is shown once. After that only the new version counts.
       const { before: _b, files: _f, ...now_ } = full
-      const w: Prove = landing ? now_ : full
+      const shown = plan.entries[plan.runIndexes[i]!]?.before
+      const w: Prove = landing || (shown && (shown.late || shown.code !== (full.exit ?? 0))) ? now_ : full
       const key = `${proveKey(w)}|${w.before ? `${plan.runBases[i]}|${w.files?.join()}` : ""}|${w.minutes ?? ""}`
       let k = at.get(key)
       if (k === undefined) { k = wants.push(w) - 1; bases.push(plan.runBases[i] === OLD_MAIN ? j.main : plan.runBases[i]); at.set(key, k) }
@@ -2454,7 +2517,14 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
   const l = await patient(r)
   const now = fresh(q)
   if (get("project", q.project)?.archived || now?.state !== "judging" || !now.judge || !unchanged(now.judge, r)) return
-  if (l.state === "busy") return void (l.link && l.link !== r.link && save("quest", { ...now, judge: { ...now.judge, link: l.link } }))
+  if (l.state === "busy") {
+    if (l.link && l.link !== r.link) save("quest", { ...now, judge: { ...now.judge, link: l.link } })
+    if (!now.slow?.judge && Date.now() - r.started > HOUR.angel) {
+      const why = `The Angel took longer than ${Math.round(HOUR.angel / 60_000)} minutes, so another one looks.`
+      if (move(now, { judge: undefined, slow: { ...now.slow, judge: true }, why }, { what: "lost", who: "judge", server: r.server, model: r.model, cause: "answer", why })) void halt(r)
+    }
+    return
+  }
   const a = l.state === "done" && !limitHit(l)
     ? t3.answer<{ passed?: unknown; built?: unknown; customers?: unknown; look?: unknown; evidence?: unknown; asked?: unknown; findings?: unknown; problems?: unknown; gone?: unknown; shots?: unknown; pair?: unknown; learned?: { memory?: unknown; skills?: unknown } }>(l.text)
     : undefined
@@ -2973,15 +3043,15 @@ function deliver(p: Project, q: Quest): Kept | undefined {
   return done
 }
 
-/** It is on the main branch, whatever was pressed meanwhile. */
-function landed(p: Project, group: Kept[], commit?: string) {
+/** It is on the main branch, whatever was pressed meanwhile. `base`: main right before, so that what each quest changed can still be shown later. */
+function landed(p: Project, group: Kept[], commit?: string, base?: string) {
   const proj = get("project", p.id) ?? p
   const on: Kept[] = []
   for (const q of group) {
     const now = fresh(q)
     if (!now || now.state === "delivered" || now.state === "going") continue
     goingState.delete(now.id)
-    on.push(writeQuest(now, { state: "going", commit: commit ?? now.commit, before: undefined, behind: undefined, behindStuck: undefined, short: undefined, moved: undefined, alone: undefined, pushed: Date.now(), why: undefined }, ...closeWait(now)))
+    on.push(writeQuest(now, { state: "going", commit: commit ?? now.commit, ...(base && { base, tip: now.commit }), before: undefined, behind: undefined, behindStuck: undefined, short: undefined, moved: undefined, alone: undefined, pushed: Date.now(), why: undefined }, ...closeWait(now)))
   }
   for (const q of on) markMainMoved(proj, q)
   const last = commit ?? on.at(-1)?.commit
@@ -3014,14 +3084,14 @@ async function land(p: Project) {
   if (!inside.every(same)) return
   const r = await git(p, `git merge-base --is-ancestor "\${COMMIT:?}" "origin/$MAIN" && exit 0
 git cat-file -e "$COMMIT^{commit}" 2>/dev/null || git fetch -q origin "$COMMIT"
-git push -q origin "$COMMIT:refs/heads/$MAIN" && exit 0
+base=$(git rev-parse "origin/$MAIN"); git push -q origin "$COMMIT:refs/heads/$MAIN" && { echo "@base $base"; exit 0; }
 git fetch -q origin; git merge-base --is-ancestor "origin/$MAIN" "$COMMIT" || { echo @moved; exit 0; }
 exit 9`, { COMMIT: j.head })
   if (!r.ready) { for (const q of inside) if (same(q)) wait(fresh(q), gitWait(r.err)); return }
   // Somebody else was faster. Git refused, and the next look joins and tests it with what is new.
   if (/^@moved$/m.test(r.out)) return
   if (!r.ok) { for (const q of inside) if (same(q)) stuck(fresh(q)!, `It could not be pushed: ${r.err}`, "send"); return }
-  landed(p, inside, j.head)
+  landed(p, inside, j.head, /^@base ([0-9a-f]{40,64})$/m.exec(r.out)?.[1])
 }
 
 /** The last test, on exactly the version that goes live. True when it passed. */
@@ -3251,11 +3321,74 @@ async function readQuestNotice(p: Project, q: Kept) {
   save("quest", { ...now, notice: res.notice } as Kept)
 }
 
+// --- The hour ---
+
+/** What does not fit into the hour becomes the next quest, so that nothing of the wish is lost. */
+function nextQuest(p: Project, q: Kept, left: string[], done: string[]): Quest {
+  const made = post(p, {
+    title: `Rest of quest ${q.n}: ${q.title}`, hero: q.hero, words: q.words, media: q.media, by: q.by,
+    goal: `The rest of quest ${q.n}, which goes live first with: ${done.join("; ")}.\n\nLeft of the wish:\n${left.map(l => `- ${l}`).join("\n")}\n\nThe whole wish, to understand it (what quest ${q.n} did is no part of this one):\n${q.goal}`.slice(0, 8_000),
+  })
+  const now = get("quest", made.id) as Kept | undefined
+  if (now) save("quest", { ...now, after: [...new Set([...(now.after ?? []), q.n])] } as Kept)
+  move(q, { rest: { quest: made.n, what: [...((fresh(q) ?? q).rest?.what ?? []), ...left.map(l => oneLine(l).slice(0, 200))] } })
+  return made
+}
+
+/** Keeps the hour: replaces nothing, but decides in time what goes live and what comes next. True when it changed the quest. */
+function keepHour(p: Project, q: Kept): boolean {
+  if (!q.clock) { move(q, { clock: { from: Date.now() } }); return true }
+  const tasks = tasksOf(q) as KeptTask[]
+  if (!["planning", "working", "judging"].includes(q.state) || (tasks.length && lookOnly(tasks))) return false
+  // It has not begun because it waits for the quest that it builds on. There is nothing to cut yet.
+  if (q.behind?.length && !hasBegun(q, tasks)) {
+    if (!q.clock.held) move(q, { clock: { ...q.clock, held: true } })
+    return !q.clock.held
+  }
+  // Now it can begin, and what Ichor decides by the hour counts from here.
+  if (q.clock.held) { move(q, { clock: { from: Date.now(), ...(q.clock.again && { again: q.clock.again }) } }); return true }
+  const t = minutesOf(q)
+  if (t < HOUR.cut) return false
+  const done = tasks.filter(x => x.state === "done" && x.role !== "scout"), open = tasks.filter(x => x.state !== "done" && x.role !== "repair")
+  if (q.state === "working" && t < HOUR.all && done.length && open.length && q.rest?.quest === undefined) {
+    for (const x of open) {
+      if (x.run && !x.run.ended) void halt(x.run)
+      taskWaits.delete(x.id)
+      remove("task", x.id)
+    }
+    const made = nextQuest(p, q, open.map(x => `${x.title}: ${x.brief}`), done.map(x => x.title))
+    const now = fresh(q) ?? q
+    about(now, "cut", `Quest ${q.n} goes live with what is finished. The rest comes right after as quest ${made.n}.`, String(made.n))
+    record(now, { what: "step", step: "cut", why: `The rest becomes quest ${made.n}: ${open.map(x => x.title).join("; ")}` })
+    return true
+  }
+  // All parts are together and tested, or being tested: the Angel still gets its minutes. Everything else ends here.
+  const last = q.state === "judging" && (q.provedCommit === q.commit || testing.has(q.id)) ? HOUR.all + HOUR.angel / 2 : HOUR.all
+  if (t < last) return false
+  const held = q.why ?? (q.state === "judging" ? "The Angel or the test was not through." : open.length ? `Not finished: ${open.map(x => x.title).join("; ")}.` : "It was still being repaired.")
+  const why = `Not done in time: ${Math.round(t / 60_000)} minutes. ${held}`.slice(0, 1_500)
+  if (q.leader && !q.leader.ended) void halt(q.leader)
+  if (q.judge && !q.judge.ended) void halt(q.judge)
+  for (const x of tasks) if (x.state !== "done") {
+    if (x.run && !x.run.ended) void halt(x.run)
+    taskWaits.delete(x.id)
+    save("task", { ...x, state: "stuck", why: "Not done in time.", tried: [...(x.tried ?? []), "Not done in time."], run: x.run && over(x.run) } as KeptTask)
+  }
+  if (q.clock.again) { stuck(q, `Not done in time for the second time. ${why}`, "plans", { judge: undefined, leader: undefined }); return true }
+  const next = move(q, {
+    state: "planning", leader: undefined, judge: undefined, commit: undefined, provedCommit: undefined, tested: undefined, trying: undefined, tries: 0, round: 1, slow: undefined, why: undefined,
+    replanned: `${why} Now plan the smallest part that is useful by itself and can be written in 15 minutes.`, clock: { from: Date.now(), again: 1 },
+  }, ...closeWait(q), { what: "step", step: "cut", why })
+  if (next) about(next, "late", `Quest ${q.n} was not done in an hour, so it starts again smaller. What is finished stays.`, String(next.clock?.from))
+  return true
+}
+
 async function step(q: Kept) {
   const p = get("project", q.project)
   if (q.state === "push?") return p && !p.archived ? readQuestNotice(p, q) : undefined
   if (!p) return stuck(q, "The workspace is gone.", "error")
   if (p.archived) return
+  if (keepHour(p, q)) return
   if (q.state === "posted") return void claim(p, q)
   if (q.state === "planning") return planning(p, q)
   if (q.state === "working") return working(p, q)

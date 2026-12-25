@@ -3,8 +3,9 @@
  * Every command through exec wakes a sleeping machine and so costs money, which is why a machine that Ichor put to
  * sleep is left alone here.
  */
+import { hideKeys, keyOf } from "./rent-keys.ts"
 import type { Ran } from "./servers.ts"
-import { all, secret } from "./store.ts"
+import { all } from "./store.ts"
 
 const API = process.env.AGENT37_URL ?? "https://api.agent37.com/v1"
 const SANDBOX = process.env.AGENT37_EXEC_URL ?? "https://sandbox.agent37.app/v1"
@@ -13,7 +14,8 @@ export type Instance = { id: string; status: string; name?: string | null; metad
 export type Billing = { balance_usd: number; past_due: boolean; /** GB of all machines that may be awake at once. */ memory_limit_gb?: number }
 export type Usage = { instances: { id: string; total_micros: number }[] | null }
 
-export const key = () => secret("AGENT37_KEY")
+/** Which key a call uses, by its id: nothing means the shared one. */
+export type KeyId = string | undefined
 
 export class Refused extends Error {
   constructor(public status: number, public code: string, message: string) { super(message) }
@@ -22,7 +24,13 @@ export class Refused extends Error {
 /** What says "not now" and did nothing. A lost connection or a 502 may have done it, so only what is safe to repeat is. */
 const later = (e: unknown) => !(e instanceof Refused) || e.status === 502 || e.status === 503 || e.status === 429 || e.code === "try_again"
 
-async function once<T>(url: string, init: RequestInit, ms: number): Promise<T> {
+/** Neither what Agent 37 answers nor what a failed fetch says may carry a key on. */
+const once = <T>(url: string, init: RequestInit, ms: number, key: string): Promise<T> => ask<T>(url, init, ms).catch((e: unknown) => {
+  const clean = (x: string) => hideKeys(x.replaceAll(key, "[hidden]"))
+  if (e instanceof Refused) throw new Refused(e.status, clean(e.code), clean(e.message))
+  throw new Error(clean(e instanceof Error ? e.message : String(e)))
+})
+async function ask<T>(url: string, init: RequestInit, ms: number): Promise<T> {
   // Without `timeout: false` Bun ends a connection on which nothing came for five minutes, such as a long command.
   const r = await fetch(url, { ...init, signal: AbortSignal.timeout(ms), timeout: false } as RequestInit)
   const body = await r.json().catch(() => ({})) as any
@@ -41,28 +49,33 @@ async function retry<T>(tries: number, f: () => Promise<T>): Promise<T> {
   }
 }
 
-function call<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}, tries = 4, ms = 90_000) {
-  const k = key()
-  if (!k) throw new Error("The key of Agent 37 is missing (AGENT37_KEY).")
-  return retry(tries, () => once<T>(`${API}${path}`, { method, headers: { authorization: `Bearer ${k}`, ...(body ? { "content-type": "application/json" } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined }, ms))
+const lost = (id: KeyId) => id === undefined ? "The key of Agent 37 is missing (AGENT37_KEY)." : "The key that this machine was made with is gone."
+const send = <T>(k: string, method: string, path: string, body?: unknown, headers: Record<string, string> = {}, tries = 4, ms = 90_000) =>
+  retry(tries, () => once<T>(`${API}${path}`, { method, headers: { authorization: `Bearer ${k}`, ...(body ? { "content-type": "application/json" } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined }, ms, k))
+async function call<T>(id: KeyId, method: string, path: string, body?: unknown, headers: Record<string, string> = {}, tries = 4, ms = 90_000) {
+  const k = keyOf(id)
+  if (!k) throw new Error(lost(id))
+  return send<T>(k, method, path, body, headers, tries, ms)
 }
+/** Whether Agent 37 knows this key: one look at the wallet, which costs and changes nothing. */
+export const tryKey = (key: string) => send<Billing>(key, "GET", "/billing", undefined, {}, 1, 15_000)
 
-export const list = async () => (await call<{ data: Instance[] }>("GET", "/instances")).data
-export const billing = () => call<Billing>("GET", "/billing")
-export const usage = (from: string, to = from) => call<Usage>("GET", `/usage?from=${from}&to=${to}`)
+export const list = async (k: KeyId) => (await call<{ data: Instance[] }>(k, "GET", "/instances")).data
+export const billing = (k: KeyId) => call<Billing>(k, "GET", "/billing")
+export const usage = (k: KeyId, from: string, to = from) => call<Usage>(k, "GET", `/usage?from=${from}&to=${to}`)
 /** The same `once` within a day makes the same machine, so a lost answer never makes a second one. */
-export const create = (body: object, once: string) => call<Instance>("POST", "/instances", body, { "idempotency-key": once }, 4, 180_000)
+export const create = (k: KeyId, body: object, once: string) => call<Instance>(k, "POST", "/instances", body, { "idempotency-key": once }, 4, 180_000)
 /** Right after it fell asleep a machine still writes down its memory, for tens of seconds when it is large. */
 const PATIENT = 7
-export const start = (id: string) => call<Instance>("POST", `/instances/${encodeURIComponent(id)}/start`, undefined, {}, PATIENT, 180_000)
-export async function sleep(id: string) {
-  try { await call("POST", `/instances/${encodeURIComponent(id)}/sleep`) } catch (e) {
+export const start = (k: KeyId, id: string) => call<Instance>(k, "POST", `/instances/${encodeURIComponent(id)}/start`, undefined, {}, PATIENT, 180_000)
+export async function sleep(k: KeyId, id: string) {
+  try { await call(k, "POST", `/instances/${encodeURIComponent(id)}/sleep`) } catch (e) {
     // It sleeps, only without its memory.
     if (!(e instanceof Refused && e.code === "memory_not_saved")) throw e
   }
 }
-export async function remove(id: string) {
-  try { await call("DELETE", `/instances/${encodeURIComponent(id)}`, undefined, {}, PATIENT) } catch (e) {
+export async function remove(k: KeyId, id: string) {
+  try { await call(k, "DELETE", `/instances/${encodeURIComponent(id)}`, undefined, {}, PATIENT) } catch (e) {
     if (!(e instanceof Refused && e.status === 404)) throw e
   }
 }
@@ -71,16 +84,22 @@ export async function remove(id: string) {
 export const wanted = new Set<string>()
 
 /** One command. The `name` makes a resend give the same run instead of a second one. */
-async function command(instance: string, text: string, ms: number) {
-  const k = key()
-  if (!k) throw new Error("The key of Agent 37 is missing (AGENT37_KEY).")
-  const body = JSON.stringify({ command: text, name: crypto.randomUUID() })
-  return retry(5, () => once<{ exit_code: number; stdout: string; stderr: string }>(`${SANDBOX}/instances/${encodeURIComponent(instance)}/exec`, { method: "POST", headers: { "x-agent37-key": k, "content-type": "application/json" }, body }, ms))
+async function command(id: KeyId, instance: string, text: string, ms: number, user?: "root") {
+  const k = keyOf(id)
+  if (!k) throw new Error(lost(id))
+  const body = JSON.stringify({ command: text, name: crypto.randomUUID(), ...(user && { user }) })
+  return retry(5, () => once<{ exit_code: number; stdout: string; stderr: string }>(`${SANDBOX}/instances/${encodeURIComponent(instance)}/exec`, { method: "POST", headers: { "x-agent37-key": k, "content-type": "application/json" }, body }, ms, k))
 }
+
+/** Agent 37 cuts what a command says above 512 KB. More than this is left in a file there and fetched in parts. */
+const SAID = 380_000
+/** Something that only the root of the machine may do, such as installing what a browser needs. */
+export const asRoot = (k: KeyId, instance: string, script: string, ms = 300_000) => command(k, instance, `timeout -k 5 ${Math.ceil(ms / 1000)} bash -c ${`'${script.replaceAll("'", `'\\''`)}'`}`, ms + 15_000, "root")
 
 /** Like `run` of an own server: a login shell, the variables as env, and `input` on standard input. */
 export async function exec(instance: string, script: string, env: Record<string, string> = {}, input = "", ms = 60_000): Promise<Ran> {
-  const at = all("server").find(s => s.rented?.instance === instance)?.rented?.state
+  const rented = all("server").find(s => s.rented?.instance === instance)?.rented, at = rented?.state
+  if (!rented) return { ok: false, out: "", err: "Ichor does not know this machine." }
   if (at === "asleep" || at === "leaving") {
     if (at === "asleep") wanted.add(instance)
     return { ok: false, out: "", err: "This rented machine sleeps." }
@@ -94,13 +113,25 @@ export async function exec(instance: string, script: string, env: Record<string,
     let data = base64(input)
     const parts = data.length > 60_000
     for (let i = 0; parts && i < data.length; i += 60_000) {
-      const r = await command(instance, `umask 077; printf %s ${data.slice(i, i + 60_000)} >> ${file}`, ms)
+      const r = await command(rented.key, instance, `umask 077; printf %s ${data.slice(i, i + 60_000)} >> ${file}`, ms)
       if (r.exit_code !== 0) return { ok: false, out: "", err: r.stderr.slice(-500) }
     }
     if (parts) data = ""
-    const seconds = Math.ceil(ms / 1000)
-    const r = await command(instance, `umask 077; d=$(mktemp -d); ${parts ? `base64 -d ${file} > $d/i; rm -f ${file}` : `printf %s '${data}' | base64 -d > $d/i`}; printf %s '${base64(`${exports}\n${script}`)}' | base64 -d > $d/s; timeout -k 5 ${seconds} bash -l $d/s < $d/i; c=$?; rm -rf $d; exit $c`, ms + 15_000)
-    return { ok: r.exit_code === 0, out: r.stdout, err: r.exit_code === 124 || r.exit_code === 137 ? "It took too long." : r.stderr.trim().split("\n").slice(-4).join("\n") }
+    const seconds = Math.ceil(ms / 1000), mark = `@long-${crypto.randomUUID()}`
+    const r = await command(rented.key, instance, `umask 077; d=$(mktemp -d); ${parts ? `base64 -d ${file} > $d/i; rm -f ${file}` : `printf %s '${data}' | base64 -d > $d/i`}; printf %s '${base64(`${exports}\n${script}`)}' | base64 -d > $d/s; timeout -k 5 ${seconds} bash -l $d/s < $d/i > $d/o; c=$?; n=$(wc -c < $d/o); if [ "$n" -le ${SAID} ]; then cat $d/o; rm -rf $d; else echo "${mark} $n $d/o"; fi; exit $c`, ms + 15_000)
+    const long = r.stdout.startsWith(mark) ? r.stdout.trim().split(" ") : undefined
+    let out = r.stdout
+    if (long) {
+      const parts: Buffer[] = [], [, size, path] = long
+      for (let at = 0; at < Number(size); at += SAID) {
+        const x = await command(rented.key, instance, `tail -c +${at + 1} ${path} | head -c ${SAID} | base64 | tr -d '\\n'`, 60_000)
+        if (x.exit_code !== 0) return { ok: false, out: "", err: "What it said could not be fetched." }
+        parts.push(Buffer.from(x.stdout, "base64"))
+      }
+      void command(rented.key, instance, `rm -rf "$(dirname ${path})"`, 30_000).catch(() => {})
+      out = Buffer.concat(parts).toString()
+    }
+    return { ok: r.exit_code === 0, out, err: r.exit_code === 124 || r.exit_code === 137 ? "It took too long." : r.stderr.trim().split("\n").slice(-4).join("\n") }
   } catch (e) {
     return { ok: false, out: "", err: e instanceof Error ? e.message : String(e) }
   }
