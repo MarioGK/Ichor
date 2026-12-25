@@ -43,6 +43,7 @@ export function Rail({ route, current }: { route: Route; current?: string }) {
     <header><Wordmark />{live.state !== "open" && <small className="ask">Connecting</small>}</header>
     <SearchTrigger />
     <div className="rail-list">
+      {!guest && <div className="section"><h2>Gods</h2></div>}
       {!guest && <ul>{projects.map(p => {
         const s = status(p, live), m = latest(live, m => m.project === p.id && !m.room)
         return row("workspace", p.id, `w/${p.id}`, p.name, m ? `${m.from === "you" ? "You: " : ""}${snippet(m, live) || "Attached a file"}` : "Nothing yet", m?.at, s.ask, s.work)

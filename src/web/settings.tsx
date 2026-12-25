@@ -25,7 +25,7 @@ export function Workspace({ p }: { p: Project }) {
     if (text && order("memory.add", { project: p.id, text })) setNote("")
   }
   return <>
-    <Top title={p.name} back={`w/${p.id}`} label="Back to the chat" icon={<Tile kind="workspace" id={p.id} size={32} />} />
+    <Top title={p.name} back={`w/${p.id}`} label="Back to the God" icon={<Tile kind="workspace" id={p.id} size={32} />} />
     <div className="page"><div className="column form">
       <section><h2>Workspace</h2>
         <label>Name<Field value={p.name} save={name => name && set({ name })} maxLength={60} /></label>
