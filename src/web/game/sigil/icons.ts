@@ -524,62 +524,77 @@ export function classCrest(cls: ClassCrestName, opts?: SigilOpts): string {
 }
 
 // ============================================================================
-// 5. JUDGE SIGN (32x32 compact boss sign for cards, map badges, & strips)
-//    Matches the 128x128 Boss Judge in ./world.ts:
-//    - waiting: closed monolithic cloak + upright horned blade-helm + level scale-crown
-//    - fighting: cloak blades flung wide open, arterial fire burning inside, crown tilted
-//    - beaten: kneeling/split cowl and snapped scales, fire extinguished
+// 5. ANGEL OF JUDGEMENT SIGN (32x32 compact boss sign simplified from 256px)
+//    Exported as both `judgeSign` (preserved name) and `angelSign` (alias).
+//    Silhouettes at 32px:
+//    - waiting:  a closed drop (folded blade-wings cloak, whole halo, level scales)
+//    - fighting: a wide star of wings (3 blade-wings per side, burning halo & chest, swung scales)
+//    - beaten:   a low wide triangle (kneeling frontal, lowered wings, halo ring in front, ember)
 // ============================================================================
 
 export type JudgeState = "waiting" | "fighting" | "beaten"
+export type AngelState = JudgeState
 
 const JUDGE_SIGN_SHAPES: Record<JudgeState, readonly Shape[]> = {
-  // Waiting: closed, upright, looming silhouette — twin horned blade-helm, level scale crown, shut cloak
+  // Waiting: CLOSED DROP — whole forged broken-ring halo, faceless helm, level scales, folded blade-wings cloak
   waiting: [
-    // Sweeping horned scale-crown yoke + hanging closed scale-blades
-    ["s1", "M4 10L11 7L16 3L21 7L28 10L25 13H7Z"],
-    ["s2", "M5 14L2 19L5 22L8 19Z M27 14L24 19L27 22L30 19Z"],
-    // Closed upright armored cloak monolith tapering to razor point
-    ["s1", "M10 14H15V29L10 23Z"],
-    ["s3", "M17 14H22V23L17 29Z"],
-    // Narrow calm arterial visor slit inside closed helm
-    ["r2", "M15 8H17V13H15Z M15.2 15H16.8V26L16 28L15.2 26Z"],
+    // Whole forged steel broken-ring halo behind helm
+    ["s1", "M15 1.5C10 2 7 5.5 7.5 10L9.5 9.5C9.2 6.2 11.4 3.5 15 3.2Z"],
+    ["s2", "M17 1.5C22 2 25 5.5 24.5 10L22.5 9.5C22.8 6.2 20.6 3.5 17 3.2Z"],
+    // Faceless sleek lancet helm (no horns!) + recessed dim slits
+    ["s1", "M16 3L13 5.8L13.5 11L16 12.6L18.5 11L19 5.8ZM14 7.4L16 8.4L18 7.4L17.4 9.6L16 10.2L14.6 9.6Z", 1],
+    ["r2", "M14.4 8L15.7 8.6V9.2L14.6 8.8Z M17.6 8L16.3 8.6V9.2L17.4 8.8Z"],
+    // Level scales as arms
+    ["s1", "M2.5 13L7 11.8H25L29.5 13L25 14.2H7Z"],
+    ["s2", "M5 14.6L2.8 19.2L5 21L7.2 19.2ZM5 16.5L4 18.8H6Z", 1],
+    ["s3", "M27 14.6L24.8 19.2L27 21L29.2 19.2ZM27 16.5L26 18.8H28Z", 1],
+    // Folded blade-wings cloak forming a clean CLOSED DROP (subtle red core inside)
+    ["r2", "M16 14.5L12 20.5L16 30.2L20 20.5Z"],
+    ["s1", "M9 14.5C7 18.5 8.5 23.5 12.6 28L12.2 23.8C10.5 20.8 10.4 17.5 11.2 14.5Z M11.6 14.5C10.8 19 11.8 24.5 15.4 30.8V14.5Z"],
+    ["s2", "M23 14.5C25 18.5 23.5 23.5 19.4 28L19.8 23.8C21.5 20.8 21.6 17.5 20.8 14.5Z M20.4 14.5C21.2 19 20.2 24.5 16.6 30.8V14.5Z"],
   ],
 
-  // Fighting: blades flung wide open with clean negative space, tilted scale-crown, roaring arterial core
+  // Fighting: WIDE STAR OF WINGS — burning red halo, 3 curved blade-wings per side wide open + red fire, swung scales
   fighting: [
-    // Sweeping horned blade-helm open at brow
-    ["s1", "M7 3C6 7 9 10 14 11L16 6L18 11C23 10 26 7 25 3C23 6 20 8 17 8L16 2L15 8C12 8 9 6 7 3Z"],
-    // Dramatic tilted scale-yoke arms (clean air gap above & below!)
-    ["s1", "M2 15L30 9L29 12.5L3 18.5Z"],
-    // Hanging scale-pans pushed cleanly outward
-    ["s2", "M5 18.5L1.5 24L5 27L8.5 24Z M27 13L23.5 18.5L27 21.5L30.5 18.5Z"],
-    // Wide open jagged blade-cloak flaring clearly outside the furnace
-    ["s1", "M11.5 18.5L5.5 29.5L10.5 30L13 23Z"],
-    ["s3", "M20.5 17.5L26.5 29.5L21.5 30L19 22Z"],
-    // Blazing arterial furnace burning inside chest & visor
-    ["r1", "M16 9L13.5 12L16 14L18.5 12Z M16 15.5L12.5 23L16 31L19.5 23Z"],
+    // Burning red broken-ring halo
+    ["r1", "M15 1C9.5 1.5 6 5.5 6.8 10.5L8.8 9.8C8.3 6.2 10.8 3.2 15 2.8Z M17 1C22.5 1.5 26 5.5 25.2 10.5L23.2 9.8C23.7 6.2 21.2 3.2 17 2.8Z"],
+    // Roaring chest furnace & inner wing fire (recessed so all 6 wing tips break free into a star!)
+    ["r1", "M16 14.2L11.5 21L14 27L16 31L18 27L20.5 21Z"],
+    ["r2", "M12 14.5L4.5 10.5L6.5 14.5L11.8 16.5Z M20 14.5L27.5 10.5L25.5 14.5L20.2 16.5Z M12 18L6 23.2L9.2 24.6L13.5 20.2Z M20 18L26 23.2L22.8 24.6L18.5 20.2Z"],
+    // 3 forged-silver blade-wings per side flaring into a WIDE STAR!
+    ["s1", "M12.2 12.8C7.2 9.5 3.8 5.2 1.5 1.8C2.2 7.2 5.6 11.8 11.8 15Z M11.8 16L0.8 17.5L3.4 20.4L12.4 18.2Z M13 19L5.2 30.5L9.5 29.8L14.5 21.4Z"],
+    ["s2", "M19.8 12.8C24.8 9.5 28.2 5.2 30.5 1.8C29.8 7.2 26.4 11.8 20.2 15Z M20.2 16L31.2 17.5L28.6 20.4L19.6 18.2Z M19 19L26.8 30.5L22.5 29.8L17.5 21.4Z"],
+    // Swung tilted weaponized scale-arms
+    ["s1", "M2 14.5L30 9L29.5 11.2L2.5 16.4Z"],
+    ["s2", "M3.5 16.2L1.5 20L3.5 22L5.8 19.8Z M28.5 11L26.5 14.8L28.5 16.8L30.5 14.6Z"],
+    // Bowed faceless helm w/ 2 burning slits
+    ["s1", "M16 4L12 6.8L13 13.5L16 15.6L19 13.5L20 6.8ZM13.2 8.6L16 10.2L18.8 8.6L18 12.2L16 13.4L14 12.2Z", 1],
+    ["r1", "M13.6 9.4L15.6 10.6V11.8L14 10.8Z M18.4 9.4L16.4 10.6V11.8L18 10.8Z"],
   ],
 
-  // Beaten: cleaved low/kneeling helm, snapped scale arms dropped, light gone out (zero bright red!)
+  // Beaten (Satisfied): LOW WIDE TRIANGLE — lowered blade-wings, bowed faceless helm, level scales, intact halo ring in front, small ember
   beaten: [
-    // Cleaved low split helm halves slumped downward
-    ["s2", "M8 10L14 14L13 21L7 19Z"],
-    ["s3", "M24 10L18 14L19 21L25 19Z"],
-    // Broken drooping scale arms slumped to the ground
-    ["s1", "M4 21L13 18L14 22L5 25Z"],
-    ["s3", "M28 21L19 18L18 22L27 25Z"],
-    // Kneeling split cloak base resting low on the floor
-    ["s2", "M7 25H14V29H4Z"],
-    ["s3", "M18 25H25L28 29H18Z"],
-    // Extinguished dark ember scar (r3 only — light gone out)
-    ["r3", "M15 21H17V27H15Z"],
+    // 3 lowered blade-wings per side sweeping down to the ground in a LOW WIDE TRIANGLE!
+    ["s1", "M12.8 10.5C7.8 13.8 4 19.8 1.5 26.5H5.2C7.2 21.2 9.8 16.5 13.4 13.5Z M12.2 15C8.5 18.2 6.4 22.2 6 26.5H9.4C10 22.8 11.4 19 13.4 16.8Z M12.6 19L10.2 26.5H13L14.5 20.8Z"],
+    ["s2", "M19.2 10.5C24.2 13.8 28 19.8 30.5 26.5H26.8C24.8 21.2 22.2 16.5 18.6 13.5Z M19.8 15C23.5 18.2 25.6 22.2 26 26.5H22.6C22 22.8 20.6 19 18.6 16.8Z M19.4 19L21.8 26.5H19L17.5 20.8Z"],
+    // Level scales balanced calmly across lowered shoulders
+    ["s1", "M2.5 16.5L7.5 15.2H24.5L29.5 16.5L24.5 17.8H7.5Z"],
+    ["s2", "M4.5 18L3 21.5L4.5 23L6 21.5Z M27.5 18L26 21.5L27.5 23L29 21.5Z"],
+    // Bowed faceless helm + dim eye line + small chest ember
+    ["s1", "M16 10.5L13 13L13.5 18L16 19.8L18.5 18L19 13Z"],
+    ["r2", "M14.2 15.8H17.8V16.8H14.2Z M15.4 21H16.6V23.8L16 24.6L15.4 23.8Z"],
+    // Intact forged halo ring resting flat on the ground IN FRONT OF HIM!
+    ["s1", "M15 25.8C9.5 26 5.8 27.2 5.8 28.5C5.8 29.8 9.8 31 16 31C22.2 31 26.2 29.8 26.2 28.5C26.2 27.2 22.5 26 17 25.8V27C21.2 27.2 24 27.8 24 28.5C24 29.2 20.5 29.8 16 29.8C11.5 29.8 8 29.2 8 28.5C8 27.8 10.8 27.2 15 27Z"],
   ],
 }
 
 export const JUDGE_STATES: readonly JudgeState[] = ["waiting", "fighting", "beaten"]
+export const ANGEL_STATES: readonly AngelState[] = JUDGE_STATES
 
-/** Renders the compact 32x32 Judge boss sign (for cards, strips, and atlas markers). */
+/** Renders the compact 32x32 Angel of Judgement boss sign (for cards, strips, and atlas markers). */
 export function judgeSign(state: JudgeState, opts?: SigilOpts): string {
   return renderSvg("0 0 32 32", JUDGE_SIGN_SHAPES[state], opts)
 }
+
+/** Alias of `judgeSign` for the Angel of Judgement. */
+export const angelSign = judgeSign

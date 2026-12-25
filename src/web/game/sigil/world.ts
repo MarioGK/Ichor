@@ -12,8 +12,8 @@
 
 import { PALETTES, renderSvg, type Shape, type SigilOpts, type SigilTone } from "./icons.ts"
 
-export type { JudgeState, SigilOpts, SigilTone } from "./icons.ts"
-export { judgeSign } from "./icons.ts"
+export type { AngelState, JudgeState, SigilOpts, SigilTone } from "./icons.ts"
+export { angelSign, judgeSign } from "./icons.ts"
 
 // ============================================================================
 // 1. THE CITADEL — All 8 Stages × 3 States (whole | cracked | night), 160x112
@@ -39,17 +39,21 @@ export const CITADEL_STAGE_NAMES: Record<CitadelStage, string> = {
   8: "Sovereign Citadel",
 }
 
-// Helper to transform a `whole` architectural stage into `night` (brooding iron + lit windows)
+// Night mode preserves full light-and-shadow tower faceting (no flat grey mass!):
+// keeps crisp moonlit `s1` left facets, `s2` mid bevels, and `s3` deep shadows while
+// lighting every keep & tower lancet window brightly in arterial crimson when agents work.
 function toNight(whole: readonly Shape[], extraWindows: readonly Shape[]): Shape[] {
   const out: Shape[] = []
-  for (const [f, d, eo] of whole) {
+  for (let i = 0; i < whole.length; i++) {
+    const [f, d, eo] = whole[i]!
     if (f === "r1" || f === "r2" || f === "r3") {
       out.push(["r1", d, eo])
-    } else if (f === "s1") {
-      // Moonlit upper-left steel drops to cool mid steel so lit arterial windows blaze
-      out.push(["s2", d, eo])
-    } else {
+    } else if (i <= 1 && f === "s2") {
+      // Quiet the lower bedrock plinth lip at night so the moonlit towers & red windows lead
       out.push(["s3", d, eo])
+    } else {
+      // Preserve distinct tower s1 (moonlit left) / s2 (mid) / s3 (shadow right) planes!
+      out.push([f, d, eo])
     }
   }
   return [...out, ...extraWindows]
@@ -282,77 +286,125 @@ export function citadel(stage: CitadelStage, state: CitadelState = "whole", opts
 }
 
 // ============================================================================
-// 2. THE BOSS JUDGE (128x128 hero encounter art — Waiting, Fighting, Beaten)
-//    Monumental, simple, feared: faceless blade-helm with sweeping horns,
-//    scales forged into his crown/shoulders, monolithic blade-cloak body.
-//    - waiting:  closed and upright, cold narrow visor slit
-//    - fighting: cloak blades flung wide open, scales tilted, red furnace roaring inside
-//    - beaten:   kneeling & cleaved in two, broken scales slumped, light gone out
+// 2. THE ANGEL OF JUDGEMENT — 256x256 Master & 128x128 Encounter Art
+//    Exported as both `judge` / `judge256` (preserved names) and `angel` / `angel256`.
+//    No bull horns — terrible and beautiful, direct kin of src/web/brand/icon.svg:
+//    - 3 blade-wings per side (forged silver outside, arterial red inside)
+//    - Broken-ring forged-steel halo standing behind a faceless lancet helm w/ eye slits
+//    - Scales as arms, closed blade body
+//    Silhouettes:
+//    - waiting:  CLOSED DROP (folded blade-wing cloak, whole steel halo, level scales)
+//    - fighting: WIDE STAR OF WINGS (6 curved blades open + red inside, burning halo, chest fire, swung scales)
+//    - beaten:   LOW WIDE TRIANGLE (satisfied, kneeling frontal, wings lowered to ground,
+//                bowed helm, level scales, intact halo ring resting in front, small ember)
 // ============================================================================
 
-const JUDGE_BOSS_SHAPES: Record<"waiting" | "fighting" | "beaten", readonly Shape[]> = {
-  // Waiting: closed, upright, looming iron monolith
+const JUDGE_256_SHAPES: Record<"waiting" | "fighting" | "beaten", readonly Shape[]> = {
+  // Waiting (AW1 + AW3): CLOSED DROP — whole forged steel broken-ring halo, sleek faceless helm,
+  // level scales, 3 curved brand-kin blade-wings per side folded tightly around the blade body!
   waiting: [
-    // Sweeping horned crown-helm (faceless iron brow, arched blade-horns)
-    ["s1", "M38 14C34 26 42 36 56 41L64 26L72 41C86 36 94 26 90 14C87 23 80 29 70 31L64 10L58 31C48 29 41 23 38 14Z"],
-    ["s2", "M50 32L64 26L78 32L73 50L64 55L55 50Z"],
-    // Level monumental scale-yoke spanning his shoulders
-    ["s1", "M12 52L24 44H104L116 52L104 58H24Z"],
-    ["s3", "M24 52H104L116 52L104 58H24Z"],
-    // Closed hanging executioner scale-pans (crisp open cutouts)
-    ["s2", "M22 59L10 81L16 90H28L34 81ZM22 68L16 80H28Z", 1],
-    ["s3", "M106 59L94 81L100 90H112L118 81ZM106 68L100 80H112Z", 1],
-    // Monolithic shut blade-cloak doors tapering down to razor base
-    ["s1", "M40 60H61V118L44 96Z"],
-    ["s2", "M67 60H88L84 96L67 118Z"],
-    ["s3", "M76 60H88L84 96L67 118V102Z"],
-    // Cold narrow arterial slit inside closed visor & seam
-    ["r2", "M62 34H66V50H62Z M62.5 62H65.5V106L64 114L62.5 106Z"],
+    // Whole forged steel broken-ring halo behind the helm
+    ["s1", "M121 10C82 14 58 44 62 78L76 74C73 48 92 26 121 23Z"],
+    ["s2", "M135 10C174 14 198 44 194 78L180 74C183 48 164 26 135 23Z"],
+    ["s3", "M135 10C174 14 198 44 194 78L185 75C188 49 169 25 135 18Z"],
+    // Sleek faceless lancet helm (NO horns!) with true evenodd recessed visor
+    ["s1", "M128 24L104 46L108 86L128 100L148 86L152 46ZM112 58L128 65L144 58L140 74L128 80L116 74Z", 1],
+    ["s3", "M128 24L152 46L148 86L128 100V80L140 74L144 58L128 65Z"],
+    // Cold dim eye slits inside dark visor
+    ["r2", "M115 62L125 66V70L116 67Z M141 62L131 66V70L140 67Z"],
+    // Level scales as arms across shoulders
+    ["s1", "M22 104L58 94H198L234 104L198 112H58Z"],
+    ["s3", "M58 104H234L198 112H58Z"],
+    ["s2", "M40 114L24 152L40 166L56 152ZM40 130L32 149H48Z", 1],
+    ["s3", "M216 114L200 152L216 166L232 152ZM216 130L208 149H224Z", 1],
+    // Inner arterial glow sleeping strictly inside the folded blade-wing seams
+    ["r2", "M128 114L88 164L128 242L168 164Z"],
+    // 3 curved forged-silver blade-wings per side FOLDED tightly into a pure CLOSED DROP!
+    ["s1", "M72 114C56 148 66 190 102 226L98 192C84 166 84 138 90 114Z M94 114C86 152 94 196 123 246V114Z"],
+    ["s2", "M184 114C200 148 190 190 154 226L158 192C172 166 172 138 166 114Z M162 114C170 152 162 196 133 246V114Z"],
+    ["s3", "M162 114C170 152 162 196 133 246V208C152 178 158 146 154 114Z"],
   ],
 
-  // Fighting: open, blades out, scales tilted, red furnace roaring inside!
+  // Fighting (AF4 + AF5): WIDE STAR OF WINGS — same broken-ring halo BURNING RED,
+  // 3 sweeping curved brand-kin blade-wings per side wide open w/ red inside (all 6 tips break free!),
+  // fire roaring in chest, scales swung as weapons, bowed faceless helm w/ 2 burning slits!
   fighting: [
-    // Flared horned battle-helm (split brow revealing fierce burning visor)
-    ["s1", "M32 10C26 24 34 38 52 44L58 32C46 28 40 20 40 10Z M64 6L56 26H72Z"],
-    ["s2", "M96 10C102 24 94 38 76 44L70 32C82 28 88 20 88 10Z"],
-    // Dramatic tilted scale-sword yoke across his unleashed shoulders
-    ["s1", "M8 58L120 34L116 46L12 68Z"],
-    ["s3", "M54 49L120 34L116 46L52 59Z"],
-    // Swinging barbed razor scale-blades hung clear of the wings
-    ["s2", "M18 68L6 91L18 102L30 91ZM18 77L13 89H23Z", 1],
-    ["s3", "M110 46L98 69L110 80L122 69ZM110 55L105 67H115Z", 1],
-    // Armored cloak-doors flung wide open as twin towering jagged executioner wing-blades!
-    ["s1", "M48 62L14 114L34 118L50 86Z"],
-    ["s2", "M80 62L114 114L94 118L78 86Z"],
-    ["s3", "M92 78L114 114L94 118L84 96Z"],
-    // SEARING ARTERIAL FURNACE roaring inside the open chest & blazing helm visor!
-    ["r1", "M64 26L53 38L64 46L75 38Z M64 52L46 84L64 122L82 84Z"],
-    ["r2", "M64 52L82 84L64 122V94L73 82Z"],
+    // Same broken-ring halo BURNING BRIGHT RED behind the bowed helm!
+    ["r1", "M120 6C74 10 46 44 52 84L68 78C64 48 86 24 120 20Z M136 6C182 10 210 44 204 84L188 78C192 48 170 24 136 20Z"],
+    // Roaring arterial fire in chest + red inner blade-wing linings (recessed so all 6 silver tips pierce into a star!)
+    ["r1", "M128 112L90 168L110 218L128 248L146 218L166 168Z"],
+    ["r2", "M98 110L34 74L50 112L94 126Z M158 110L222 74L206 112L162 126Z M98 144L44 186L72 198L108 162Z M158 144L212 186L184 198L148 162Z"],
+    // 3 colossal sweeping curved brand-kin forged-silver blade-wings per side filling the square!
+    ["s1", "M98 100C58 74 28 40 12 10C16 56 44 94 94 120Z M94 126C50 122 18 134 4 152C38 156 70 152 100 142Z M104 152C70 176 46 212 38 246C72 224 96 196 116 168Z"],
+    ["s2", "M158 100C198 74 228 40 244 10C240 56 212 94 162 120Z M162 126C206 122 238 134 252 152C218 156 186 152 156 142Z M152 152C186 176 210 212 218 246C184 224 160 196 140 168Z"],
+    ["s3", "M244 10C240 56 212 94 162 120L168 108C208 82 230 48 244 10Z M252 152C218 156 186 152 156 142L160 134C192 140 222 142 252 152Z"],
+    // Swung tilted weaponized scale-arms slashing across the star!
+    ["s1", "M14 116L242 70L238 86L18 130Z"],
+    ["s3", "M128 93L242 70L238 86L128 108Z"],
+    ["s2", "M26 128L8 160L26 176L44 158ZM26 142L18 156H34Z", 1],
+    ["s3", "M230 84L212 116L230 132L248 114ZM230 98L222 112H238Z", 1],
+    // Same faceless helm BOWED FORWARD with TWO BURNING ARTERIAL SLITS glaring at you!
+    ["s1", "M128 30L94 54L102 108L128 126L154 108L162 54ZM104 68L128 82L152 68L145 98L128 108L111 98Z", 1],
+    ["s3", "M128 30L162 54L154 108L128 126V108L145 98L152 68L128 82Z"],
+    ["r1", "M108 75L124 84V93L111 85Z M148 75L132 84V93L145 85Z"],
   ],
 
-  // Beaten: kneeling low, helm cleanly sword-cleaved down center V-split, broken scales slumped, fire dead!
+  // Beaten / Satisfied (AB4 refined): LOW WIDE TRIANGLE — not broken, satisfied!
+  // Kneels frontal on one knee, 3 blade-wings per side lowered gracefully to the ground around him,
+  // head bowed, scales level & clear, intact forged halo resting as a ring IN FRONT OF HIM, small ember!
   beaten: [
-    // Cleaved, sunken helm halves (clean razor vertical cleft down the brow, right horn snapped!)
-    ["s1", "M34 40C32 52 40 62 58 66L58 38C48 45 41 46 34 40Z"],
-    ["s3", "M92 48C92 58 84 65 70 67L70 40L80 48Z"],
-    // Snapped scale-yoke arms drooping heavy toward the ground
-    ["s1", "M56 70L14 86L18 96L58 81Z"],
-    ["s3", "M72 70L114 86L110 96L70 81Z"],
-    // Fallen scale pans resting tumbled on the floor
-    ["s2", "M18 98L8 112L18 118L28 112Z"],
-    ["s3", "M110 98L100 112L110 118L120 112Z"],
-    // Kneeling split cloak base slumped heavy and low
-    ["s2", "M34 86L58 78V118H24Z"],
-    ["s3", "M94 86L70 78V118H104Z"],
-    // Extinguished dark ember fissure (NO bright r1 red — the fire is dead!)
-    ["r3", "M61 78H67V108L64 115L61 108Z"],
+    // 3 curved blade-wings per side lowered smoothly to the earth forming a pure LOW WIDE TRIANGLE!
+    ["s1", "M102 82C62 110 34 156 14 210H42C58 170 78 130 108 106Z M98 118C70 144 52 176 48 210H74C80 182 92 152 108 132Z M102 152L82 210H102L116 164Z"],
+    ["s2", "M154 82C194 110 222 156 242 210H214C198 170 178 130 148 106Z M158 118C186 144 204 176 208 210H182C176 182 164 152 148 132Z M154 152L174 210H154L140 164Z"],
+    ["s3", "M154 82C194 110 222 156 242 210H222C204 170 184 130 154 106Z"],
+    // Kneeling frontal chest & bent knee + small quiet ember
+    ["s2", "M104 158H124V210H100Z"],
+    ["s3", "M132 158H152L156 210H132Z"],
+    ["r2", "M125 168H131V186L128 192L125 186Z"],
+    // Level scales resting calm & clear across his lowered shoulders (pans hang cleanly outside upper wing slope!)
+    ["s1", "M14 132L56 124H200L242 132L200 140H56Z"],
+    ["s3", "M56 132H242L200 140H56Z"],
+    ["s2", "M28 142L14 170L28 182L42 170ZM28 153L22 167H34Z", 1],
+    ["s3", "M228 142L214 170L228 182L242 170ZM228 153L222 167H234Z", 1],
+    // Same faceless helm BOWED SOLEMNLY (thin dim eye line — satisfied, grants passage!)
+    ["s1", "M128 84L104 104L108 144L128 158L148 144L152 104ZM112 122L128 130L144 122L140 136L128 142L116 136Z", 1],
+    ["s3", "M128 84L152 104L148 144L128 158V142L140 136L144 122L128 130Z"],
+    ["r2", "M115 126L125 130V132.5L116 129Z M141 126L131 130V132.5L140 129Z"],
+    // Same broken-ring forged halo resting INTACT as a flat ring on the ground IN FRONT OF HIM!
+    ["s1", "M120 206C76 207 46 216 46 227C46 238 78 247 128 247C178 247 210 238 210 227C210 216 180 207 136 206V214C170 215 192 221 192 227C192 233 164 239 128 239C92 239 64 233 64 227C64 221 86 215 120 214Z"],
+    ["s3", "M136 206C180 207 210 216 210 227C210 238 178 247 128 247V239C164 239 192 233 192 227C192 221 170 215 136 214Z"],
   ],
 }
 
-/** Renders the 128x128 Boss Judge encounter art (waiting, fighting, or beaten). */
-export function judge(state: "waiting" | "fighting" | "beaten", opts?: SigilOpts): string {
-  return renderSvg("0 0 128 128", JUDGE_BOSS_SHAPES[state], opts)
+/** Renders the full 256x256 Angel of Judgement master illustration (waiting, fighting, or beaten). */
+export function judge256(state: "waiting" | "fighting" | "beaten", opts?: SigilOpts): string {
+  return renderSvg("0 0 256 256", JUDGE_256_SHAPES[state], opts)
 }
+
+/** Alias of `judge256` for the Angel of Judgement. */
+export const angel256 = judge256
+
+// 128x128 encounter art (cleanly simplified half-scale coordinates from the 256px master)
+function scalePathHalf(d: string): string {
+  return d.replace(/-?\d+(?:\.\d+)?/g, (num) => {
+    const half = Math.round((Number(num) / 2) * 2) / 2
+    return String(half)
+  })
+}
+
+const JUDGE_128_SHAPES: Record<"waiting" | "fighting" | "beaten", readonly Shape[]> = {
+  waiting:  JUDGE_256_SHAPES.waiting.map(([f, d, eo]) => eo ? [f, scalePathHalf(d), eo] : [f, scalePathHalf(d)]),
+  fighting: JUDGE_256_SHAPES.fighting.map(([f, d, eo]) => eo ? [f, scalePathHalf(d), eo] : [f, scalePathHalf(d)]),
+  beaten:   JUDGE_256_SHAPES.beaten.map(([f, d, eo]) => eo ? [f, scalePathHalf(d), eo] : [f, scalePathHalf(d)]),
+}
+
+/** Renders the 128x128 Angel of Judgement encounter art (waiting, fighting, or beaten). */
+export function judge(state: "waiting" | "fighting" | "beaten", opts?: SigilOpts): string {
+  return renderSvg("0 0 128 128", JUDGE_128_SHAPES[state], opts)
+}
+
+/** Alias of `judge` for the Angel of Judgement. */
+export const angel = judge
 
 // ============================================================================
 // 3. MAP PIECES — Place in 5 sizes, 2 Gates, Road, Dead End, Fog,
