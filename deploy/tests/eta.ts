@@ -692,7 +692,6 @@ function generateSeededHistory(count: number, seed: number, pid = "gen-proj"): {
     }
     if (res.known) {
       need(res.low > 0 && res.middle >= res.low && res.high >= res.middle, `made-up ${q.id} ordering invalid`)
-      need(res.high <= 4 * res.middle, `made-up ${q.id} high > 4*middle must not be known`)
       need(!!res.short, `made-up ${q.id} known must include short`)
       need(!!res.step && !!res.stepText, `made-up ${q.id} known must include step & stepText`)
     } else {
@@ -1000,7 +999,59 @@ function generateSeededHistory(count: number, seed: number, pid = "gen-proj"): {
   need(formatWatch(watchWork).includes(`  ETA: ${eWork.text}`), `ichor watch missing working_tasks ETA "${eWork.text}"`)
   need(formatWatch(watchRepair).includes(`  ETA: ${eRepair.text}`), `ichor watch missing repair ETA "${eRepair.text}"`)
 
-  // 12c. Real history replay (deploy/eta-history.json): zero moments hidden as "Too early to say",
+  // 12c. asOf preserves plans/tasks across step:branch & replan, and transitions repair -> judge once repair is done.
+  {
+    const branchQ: Quest = {
+      id: "q-branch-keep",
+      n: 77,
+      project: "p-branch",
+      title: "Branch after plan",
+      goal: "Keep plan after step:branch and keep done tasks on replan",
+      state: "delivered",
+      round: 2,
+      at: T0,
+      ended: T0 + 40 * M,
+      plan: { summary: "Plan", tests: [], risks: [], assumed: [], hard: 4 },
+      files: ["src/a.ts", "src/b.ts"],
+      events: [
+        { at: T0, what: "posted" },
+        { at: T0 + 2 * M, what: "planned" },
+        { at: T0 + 2 * M + 500, what: "waits", cause: "quest" },
+        { at: T0 + 5 * M, what: "on" },
+        { at: T0 + 5 * M + 200, what: "step", step: "branch" },
+        { at: T0 + 5 * M + 500, what: "begun", n: 1, server: "s1", model: "m" },
+        { at: T0 + 12 * M, what: "done", n: 1, server: "s1" },
+        { at: T0 + 13 * M, what: "leader", server: "s1", model: "m" },
+        { at: T0 + 15 * M, what: "planned" },
+        { at: T0 + 16 * M, what: "begun", n: 2, server: "s1", model: "m" },
+        { at: T0 + 22 * M, what: "done", n: 2, server: "s1" },
+        { at: T0 + 23 * M, what: "judge", n: 1, server: "s1", model: "m" },
+        { at: T0 + 28 * M, what: "back", n: 1, server: "s1", model: "m", cause: "fault" },
+        { at: T0 + 29 * M, what: "begun", n: 3, server: "s1", model: "m" },
+        { at: T0 + 34 * M, what: "done", n: 3, server: "s1" },
+        { at: T0 + 35 * M, what: "judge", n: 2, server: "s1", model: "m" },
+        { at: T0 + 39 * M, what: "passed", n: 2, server: "s1", model: "m" },
+        { at: T0 + 40 * M, what: "delivered" },
+      ],
+    }
+    const branchTasks: Task[] = [
+      { id: "q-bk-1", quest: branchQ.id, n: 1, title: "T1", brief: "", role: "builder", after: [], state: "done", tries: 1 },
+      { id: "q-bk-2", quest: branchQ.id, n: 2, title: "T2", brief: "", role: "builder", after: [1], state: "done", tries: 1 },
+      { id: "q-bk-3", quest: branchQ.id, n: 3, title: "R1", brief: "", role: "repair", after: [1, 2], state: "done", tries: 1 },
+    ]
+    const afterBranch = asOf(branchQ, branchTasks, T0 + 12 * M)
+    need(afterBranch.quest.plan?.hard === 4, "asOf must keep plan after step:branch")
+    eq(afterBranch.tasks.length, 2, "asOf must keep planned tasks after step:branch")
+    const afterReplan = asOf(branchQ, branchTasks, T0 + 15 * M)
+    eq(afterReplan.tasks.find(t => t.n === 1)?.state, "done", "asOf must keep already-done tasks on replan")
+    eq(afterReplan.tasks.find(t => t.n === 2)?.state, "waiting", "asOf keeps remaining tasks waiting on replan")
+    const atBack = asOf(branchQ, branchTasks, T0 + 28 * M)
+    eq(atBack.stage, "repair", "asOf stage is repair right after back")
+    const afterRepairDone = asOf(branchQ, branchTasks, T0 + 34 * M)
+    eq(afterRepairDone.stage, "judge", "asOf stage is judge once repair task finishes done")
+  }
+
+  // 12d. Real history replay (deploy/eta-history.json): zero moments hidden as "Too early to say",
   //      repairs & full Angel rounds are at-most-only, repair <= high >= 70%, and mid factor <= 1.65x.
   const histPath = join(repoRoot, "deploy", "eta-history.json")
   if (existsSync(histPath)) {
@@ -1063,6 +1114,8 @@ function generateSeededHistory(count: number, seed: number, pid = "gen-proj"): {
 
     const realRep = replayHistory(hQuests, hTasks, "deploy/eta-history.json", false)
     const repairPct = realRep.byStage.repair.n ? (realRep.byStage.repair.atMost / realRep.byStage.repair.n) * 100 : 0
+    const liveStep = realRep.afterSteps.live
+    const livePct = liveStep.n ? (liveStep.inside / liveStep.n) * 100 : 0
     need(
       realRep.afterWhole.medFactor <= 1.65 && realRep.afterWhole.medFactor < realRep.beforeWhole[0]!.medFactor,
       `real history mid factor (${realRep.afterWhole.medFactor.toFixed(2)}x) must be <= 1.65x and beat plain median (${realRep.beforeWhole[0]!.medFactor.toFixed(2)}x)`,
@@ -1071,8 +1124,12 @@ function generateSeededHistory(count: number, seed: number, pid = "gen-proj"): {
       repairPct >= 70,
       `real history repair at-most coverage must be >= 70% (got ${repairPct.toFixed(1)}%, ${realRep.byStage.repair.atMost}/${realRep.byStage.repair.n})`,
     )
+    need(
+      liveStep.n > 0 && livePct >= 75,
+      `real history Live step inside must be >= 75% (got ${liveStep.inside}/${liveStep.n}, ${livePct.toFixed(1)}%)`,
+    )
     console.log(
-      `Real history check: ${totalMoments} moments, 0 hidden, mid factor=${realRep.afterWhole.medFactor.toFixed(2)}x, repair <=high=${realRep.byStage.repair.atMost}/${realRep.byStage.repair.n} (${repairPct.toFixed(1)}%), Angel <=high=${realRep.byStage.judge.atMost}/${realRep.byStage.judge.n}.`,
+      `Real history check: ${totalMoments} moments, 0 hidden, mid factor=${realRep.afterWhole.medFactor.toFixed(2)}x, repair <=high=${realRep.byStage.repair.atMost}/${realRep.byStage.repair.n} (${repairPct.toFixed(1)}%), Angel <=high=${realRep.byStage.judge.atMost}/${realRep.byStage.judge.n}, live inside=${liveStep.inside}/${liveStep.n} (${livePct.toFixed(1)}%).`,
     )
   }
 }

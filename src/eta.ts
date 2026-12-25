@@ -278,6 +278,11 @@ function openWaitOf(q: Pick<Quest, "events">): OpenWait {
 
 // --- Working-time timeline (excludes owner, model limit, and quest waits; includes server waits and getting ready) ---
 
+function isSortedEvents(ev: readonly Happened[]): boolean {
+  for (let i = 1; i < ev.length; i++) if (ev[i]!.at < ev[i - 1]!.at) return false
+  return true
+}
+
 function buildWorkTimeline(
   q: Pick<Quest, "at" | "ended" | "state" | "before" | "pushed" | "events">,
   tasks: readonly Task[],
@@ -285,7 +290,8 @@ function buildWorkTimeline(
 ): TimelineSeg[] {
   const start = q.at
   if (end <= start) return []
-  const rawEvents = [...(q.events ?? [])].sort((a, b) => a.at - b.at)
+  const srcEvents = q.events ?? []
+  const rawEvents = isSortedEvents(srcEvents) ? srcEvents : [...srcEvents].sort((a, b) => a.at - b.at)
   if (!rawEvents.length) {
     return [{ a: start, b: end, work: true, ownerOrLimitOrQuest: false }]
   }
@@ -549,8 +555,24 @@ function parseBehindFromWhy(why?: string): number[] | undefined {
   return nums.length ? nums : undefined
 }
 
+function hasPendingBack(q: Pick<Quest, "events">): boolean {
+  const evs = q.events
+  if (!evs?.length) return false
+  let latestBack = -1
+  let latestClear = -1
+  for (let i = 0; i < evs.length; i++) {
+    const e = evs[i]!
+    if (e.what === "back") {
+      if (e.at >= latestBack) latestBack = e.at
+    } else if (e.what === "done" || e.what === "judge" || e.what === "passed" || e.what === "planned" || e.what === "posted") {
+      if (e.at >= latestClear) latestClear = e.at
+    }
+  }
+  return latestBack >= 0 && latestBack >= latestClear
+}
+
 function stageOfState(
-  q: Pick<Quest, "state" | "round" | "short">,
+  q: Pick<Quest, "state" | "round" | "short" | "events">,
   qTasks: readonly Task[],
   lastBackCause?: Cause,
 ): EtaStage {
@@ -560,7 +582,7 @@ function stageOfState(
   if (q.state === "asking") return "build"
   const open = qTasks.filter(t => t.state !== "done")
   if (!open.length) {
-    if (lastBackCause !== undefined || q.round > 1) return "repair"
+    if (hasPendingBack(q) || (!q.events?.length && (lastBackCause !== undefined || q.round > 1))) return "repair"
     return qTasks.length > 0 ? "judge" : "build"
   }
   if (q.round > 1 || open.every(t => t.role === "repair")) return "repair"
@@ -645,7 +667,9 @@ export function asOf(q: Quest, tasks: readonly Task[], t: number): AsOfResult {
         lastBackCause = undefined
         short = undefined
         openWait = { open: false }
-        taskState.clear()
+        for (const [tn, ts] of taskState) {
+          if (ts.state !== "done") taskState.delete(tn)
+        }
         break
       case "go":
         state = "working"
@@ -1007,7 +1031,8 @@ function extractFacts(q: Quest, qt: readonly Task[]): QuestFacts {
   const timeline = buildWorkTimeline(q, qt, end)
   const fullWorkMs = workMsInRange(timeline, q.at, end)
   const workMinutes = fullWorkMs / MINUTE
-  const evs = [...(q.events ?? [])].sort((a, b) => a.at - b.at)
+  const rawEvs = q.events ?? []
+  const evs = isSortedEvents(rawEvs) ? rawEvs : [...rawEvs].sort((a, b) => a.at - b.at)
   const full = beginsWithPosted(q)
 
   const runs: FastRun[] = []
@@ -1509,9 +1534,9 @@ function computeTaskCritPath(
       const el = Math.max(0, (now - t.check.started) / MINUTE)
       if (model.checkDurs.length) {
         return {
-          lo: condRemaining(model.checkDurs, 1, el, 0.2),
+          lo: condRemaining(model.checkDurs, 1, el, 0.1),
           mid: condRemaining(model.checkDurs, 1, el, 0.5),
-          hi: condRemaining(model.checkDurs, 1, el, 0.8),
+          hi: condRemaining(model.checkDurs, 1, el, 0.85),
         }
       }
       return { lo: Math.max(0.5, 1.5 - el), mid: Math.max(1, 3.5 - el), hi: Math.max(2, 6 - el) }
@@ -1531,15 +1556,15 @@ function computeTaskCritPath(
     if (useElapsed && t.state === "running" && t.run && !t.run.ended) {
       const el = Math.max(0, (now - t.run.started) / MINUTE)
       return {
-        lo: condRemaining(baseTable, mult, el, 0.2),
+        lo: condRemaining(baseTable, mult, el, 0.1),
         mid: condRemaining(baseTable, mult, el, 0.5),
-        hi: condRemaining(baseTable, mult, el, 0.8),
+        hi: condRemaining(baseTable, mult, el, 0.85),
       }
     }
     return {
-      lo: tableQuantile(baseTable, 0.2) * mult,
+      lo: tableQuantile(baseTable, 0.1) * mult,
       mid: tableQuantile(baseTable, 0.5) * mult,
-      hi: tableQuantile(baseTable, 0.8) * mult,
+      hi: tableQuantile(baseTable, 0.85) * mult,
     }
   }
 
@@ -1622,9 +1647,9 @@ export function estimateEta(
   const useHazard = model.useRoundHazard !== false
 
   const liveTable = model.liveDurs.length ? model.liveDurs : DEFAULT_LIVE_TABLE
-  const liveLo = tableQuantile(liveTable, 0.2)
+  const liveLo = tableQuantile(liveTable, 0.1)
   const liveMid = tableQuantile(liveTable, 0.5)
-  const liveHi = Math.max(2, tableQuantile(liveTable, 0.85))
+  const liveHi = Math.max(2, tableQuantile(liveTable, 0.88))
 
   // Pre-plan (posted / planning)
   if (q.state === "posted" || q.state === "planning") {
@@ -1634,12 +1659,12 @@ export function estimateEta(
     const planElapsed = useElapsed && q.leader && !q.leader.ended
       ? Math.max(0, (now - q.leader.started) / MINUTE)
       : (useElapsed ? Math.min(10, workingMs(q, qTasks, q.at, now) / MINUTE) : 0)
-    const pLo = condRemaining(planTable, 1, planElapsed, 0.2)
+    const pLo = condRemaining(planTable, 1, planElapsed, 0.1)
     const pMid = condRemaining(planTable, 1, planElapsed, 0.5)
-    const pHi = condRemaining(planTable, 1, planElapsed, 0.82)
-    const postLo = tableQuantile(postTable, 0.2)
+    const pHi = condRemaining(planTable, 1, planElapsed, 0.85)
+    const postLo = tableQuantile(postTable, 0.1)
     const postMid = tableQuantile(postTable, 0.5)
-    const postHi = tableQuantile(postTable, 0.82)
+    const postHi = tableQuantile(postTable, 0.85)
     const low = Math.max(0, Math.floor(pLo + postLo))
     const rawMid = pMid + postMid
     const dP = Math.max(0, pHi - pMid)
@@ -1677,16 +1702,16 @@ export function estimateEta(
   const hard = q.plan?.hard ?? 3
   const hardMult = useFeatures ? (hard <= 1 ? 0.45 : hard === 2 ? 0.85 : hard === 3 ? 1.0 : hard === 4 ? 1.15 : 1.35) : 1.0
   const fjMed = tableQuantile(model.fromJudgeDurs, 0.5) * Math.max(0.55, hardMult)
-  const fjHi = tableQuantile(model.fromJudgeDurs, 0.80) * Math.max(0.6, hardMult)
+  const fjHi = tableQuantile(model.fromJudgeDurs, 0.85) * Math.max(0.65, hardMult)
 
   // Angel / short check
   if (q.state === "judging") {
     const elapsed = useElapsed && q.judge && !q.judge.ended ? Math.max(0, (now - q.judge.started) / MINUTE) : 0
     if (q.short) {
       const sTable = model.shortCheckDurs.length ? model.shortCheckDurs : DEFAULT_SHORT_TABLE
-      const low = Math.max(0, Math.floor(condRemaining(sTable, 1, elapsed, 0.2) + liveLo))
+      const low = Math.max(0, Math.floor(condRemaining(sTable, 1, elapsed, 0.1) + liveLo))
       const mid = Math.max(1, Math.round(condRemaining(sTable, 1, elapsed, 0.5) + liveMid))
-      const high = Math.max(mid + 1, Math.ceil(condRemaining(sTable, 1, elapsed, 0.85) + liveHi))
+      const high = Math.max(mid + 1, Math.ceil(condRemaining(sTable, 1, elapsed, 0.88) + liveHi))
       return {
         low,
         mid,
@@ -1700,9 +1725,9 @@ export function estimateEta(
     const jPool = (q.round || 1) > 1 && model.fromJudgeAnyDurs.length >= 3
       ? model.fromJudgeAnyDurs
       : model.fromJudgeDurs
-    const low = Math.max(0, Math.floor(condRemaining(model.judgeRoundDurs, 1, elapsed, 0.2) + liveLo))
-    const jRunHi = condRemaining(model.judgeRoundDurs, 1, elapsed, 0.84) + liveHi
-    const jTailHi = condRemaining(jPool, Math.max(0.65, hardMult), elapsed, 0.84)
+    const low = Math.max(0, Math.floor(condRemaining(model.judgeRoundDurs, 1, elapsed, 0.1) + liveLo))
+    const jRunHi = condRemaining(model.judgeRoundDurs, 1, elapsed, 0.88) + liveHi
+    const jTailHi = condRemaining(jPool, Math.max(0.65, hardMult), elapsed, 0.88)
     const high = Math.max(low + 1, Math.ceil(Math.max(jRunHi, jTailHi)))
     return {
       low,
@@ -1714,8 +1739,9 @@ export function estimateEta(
 
   // Working / asking
   const backInfo = inferLastBackInfo(q, now, opts.lastBackCause)
+  const pendingBack = hasPendingBack(q) || (!q.events?.length && (backInfo.cause !== undefined || (q.round || 1) > 1))
   const jScale = hard <= 1 ? 0.6 : 1
-  const jLo = tableQuantile(model.judgeRoundDurs, 0.2) * jScale
+  const jLo = tableQuantile(model.judgeRoundDurs, 0.1) * jScale
 
   const pickRepairTable = () => {
     if (backInfo.cause === "merge" && model.fromRepairJoinDurs.length >= 3) return model.fromRepairJoinDurs
@@ -1725,16 +1751,16 @@ export function estimateEta(
 
   if (!qTasks.length) {
     if (!opts.allowPrePlan) return undefined
-    if (backInfo.cause !== undefined || (q.round || 1) > 1) {
+    if (pendingBack) {
       const repBase = model.repairDurs.length ? model.repairDurs : model.taskDurs
-      const rLo = repBase.length ? tableQuantile(repBase, 0.2) : 2
+      const rLo = repBase.length ? tableQuantile(repBase, 0.1) : 2
       const rMid = repBase.length ? tableQuantile(repBase, 0.5) : 10
-      const rHi = repBase.length ? tableQuantile(repBase, 0.82) : 20
+      const rHi = repBase.length ? tableQuantile(repBase, 0.85) : 20
       const low = Math.max(0, Math.floor(rLo + jLo + liveLo))
       const rssHi = Math.ceil(rMid + fjMed + Math.sqrt(Math.max(0, rHi - rMid) ** 2 + Math.max(0, fjHi - fjMed) ** 2))
       const repTable = pickRepairTable()
       const repElapsed = useElapsed && backInfo.at !== undefined ? Math.max(0, (now - backInfo.at) / MINUTE) : 0
-      const empHi = repTable.length >= 3 ? Math.ceil(condRemaining(repTable, Math.max(0.7, hardMult), repElapsed, 0.85)) : 0
+      const empHi = repTable.length >= 3 ? Math.ceil(condRemaining(repTable, Math.max(0.7, hardMult), repElapsed, 0.88)) : 0
       const high = Math.max(low + 1, rssHi, empHi)
       return {
         low,
@@ -1746,9 +1772,9 @@ export function estimateEta(
     const postTable = model.postPlanDurs.length ? model.postPlanDurs : model.totalWorkDurs
     if (!postTable.length) return undefined
     const el = useElapsed ? Math.max(0, workingMs(q, qTasks, q.at, now) / MINUTE) : 0
-    const low = Math.max(0, Math.floor(condRemaining(postTable, Math.max(0.6, hardMult), el, 0.2)))
+    const low = Math.max(0, Math.floor(condRemaining(postTable, Math.max(0.6, hardMult), el, 0.1)))
     const mid = Math.max(1, Math.round(condRemaining(postTable, Math.max(0.6, hardMult), el, 0.5)))
-    const high = Math.max(mid + 1, Math.ceil(condRemaining(postTable, Math.max(0.6, hardMult), el, 0.82)))
+    const high = Math.max(mid + 1, Math.ceil(condRemaining(postTable, Math.max(0.6, hardMult), el, 0.85)))
     return {
       low,
       ...(high <= 4 * mid || high <= 5 ? { mid } : {}),
@@ -1767,17 +1793,17 @@ export function estimateEta(
   }
 
   if (!open.length) {
-    if (backInfo.cause !== undefined || (q.round || 1) > 1) {
+    if (pendingBack) {
       // Right after `back` before repair task begins.
       const repBase = model.repairDurs.length ? model.repairDurs : model.taskDurs
-      const rLo = repBase.length ? tableQuantile(repBase, 0.2) : 2
+      const rLo = repBase.length ? tableQuantile(repBase, 0.1) : 2
       const rMid = repBase.length ? tableQuantile(repBase, 0.5) : 10
-      const rHi = repBase.length ? tableQuantile(repBase, 0.82) : 20
+      const rHi = repBase.length ? tableQuantile(repBase, 0.85) : 20
       const low = Math.max(0, Math.floor(rLo + jLo + liveLo))
       const rssHi = Math.ceil(rMid + fjMed + Math.sqrt(Math.max(0, rHi - rMid) ** 2 + Math.max(0, fjHi - fjMed) ** 2))
       const repTable = pickRepairTable()
       const repElapsed = useElapsed && backInfo.at !== undefined ? Math.max(0, (now - backInfo.at) / MINUTE) : 0
-      const empHi = repTable.length >= 3 ? Math.ceil(condRemaining(repTable, Math.max(0.7, hardMult), repElapsed, 0.85)) : 0
+      const empHi = repTable.length >= 3 ? Math.ceil(condRemaining(repTable, Math.max(0.7, hardMult), repElapsed, 0.88)) : 0
       const high = Math.max(low + 1, rssHi, empHi)
       return {
         low,
@@ -1786,8 +1812,13 @@ export function estimateEta(
         why: "At most; repair rounds vary too much for one number.",
       }
     }
-    const low = Math.max(0, Math.floor(tableQuantile(model.judgeRoundDurs, 0.2) + liveLo))
-    const high = Math.max(low + 1, Math.ceil(fjHi))
+    const jPool = (q.round || 1) > 1 && model.fromJudgeAnyDurs.length >= 3
+      ? model.fromJudgeAnyDurs
+      : model.fromJudgeDurs
+    const low = Math.max(0, Math.floor(tableQuantile(model.judgeRoundDurs, 0.1) + liveLo))
+    const jRunHi = tableQuantile(model.judgeRoundDurs, 0.88) + liveHi
+    const jTailHi = tableQuantile(jPool, 0.88) * Math.max(0.65, hardMult)
+    const high = Math.max(low + 1, Math.ceil(Math.max(jRunHi, jTailHi)))
     return {
       low,
       high,
@@ -1813,7 +1844,7 @@ export function estimateEta(
     const repTable = pickRepairTable()
     const repElapsed = useElapsed && backInfo.at !== undefined ? Math.max(0, (now - backInfo.at) / MINUTE) : 0
     const empRepairHi = repTable.length >= 3
-      ? Math.ceil(condRemaining(repTable, Math.max(0.7, hardMult), repElapsed, 0.85))
+      ? Math.ceil(condRemaining(repTable, Math.max(0.7, hardMult), repElapsed, 0.88))
       : 0
     const high = Math.max(low + 1, rssHigh, empRepairHi)
     return {
@@ -2042,14 +2073,14 @@ function estimateStepRange(
     return {
       step: "plan",
       midMin: Math.max(1, condRemaining(planTable, 1, el, 0.5)),
-      highMin: Math.max(1, condRemaining(planTable, 1, el, 0.82)),
+      highMin: Math.max(1, condRemaining(planTable, 1, el, 0.85)),
     }
   }
   if (step === "live") {
     const liveTable = model.liveDurs.length ? model.liveDurs : DEFAULT_LIVE_TABLE
     const el = useElapsed && q.pushed && q.state !== "push?" ? Math.max(0, (now - q.pushed) / MINUTE) : 0
     const mid = Math.max(1, Math.round(tableQuantile(liveTable, 0.5) - el))
-    const hi = Math.max(mid, Math.ceil(Math.max(2, tableQuantile(liveTable, 0.85)) - el), 2)
+    const hi = Math.max(mid, Math.ceil(Math.max(2, tableQuantile(liveTable, 0.88)) - el), 2)
     return { step: "live", midMin: mid, highMin: hi }
   }
   if (step === "judge") {
@@ -2060,7 +2091,7 @@ function estimateStepRange(
     return {
       step: "judge",
       midMin: Math.max(1, condRemaining(pool, 1, el, 0.5)),
-      highMin: Math.max(1, condRemaining(pool, 1, el, 0.84)),
+      highMin: Math.max(1, condRemaining(pool, 1, el, 0.88)),
     }
   }
   if (step === "check") {
@@ -2070,7 +2101,7 @@ function estimateStepRange(
     for (let i = 0; i < checking.length; i++) {
       const el = Math.max(0, (now - checking[i]!.check!.started) / MINUTE)
       const m = model.checkDurs.length ? condRemaining(model.checkDurs, 1, el, 0.5) : Math.max(1, 3.5 - el)
-      const h = model.checkDurs.length ? condRemaining(model.checkDurs, 1, el, 0.82) : Math.max(2, 6 - el)
+      const h = model.checkDurs.length ? condRemaining(model.checkDurs, 1, el, 0.85) : Math.max(2, 6 - el)
       if (m > mid) mid = m
       if (h > hi) hi = h
     }
@@ -2083,18 +2114,19 @@ function estimateStepRange(
     return { step: "build", midMin: Math.max(1, bMid), highMin: Math.max(1, bHi) }
   }
   const repBase = model.repairDurs.length ? model.repairDurs : model.taskDurs
-  if (repBase.length && (lastBackCause !== undefined || (q.round || 1) > 1)) {
+  const pendingBack = hasPendingBack(q) || (!q.events?.length && (lastBackCause !== undefined || (q.round || 1) > 1))
+  if (repBase.length && pendingBack) {
     return {
       step: "build",
       midMin: Math.max(1, tableQuantile(repBase, 0.5)),
-      highMin: Math.max(1, tableQuantile(repBase, 0.82)),
+      highMin: Math.max(1, tableQuantile(repBase, 0.85)),
     }
   }
   const jPool = model.judgeRoundDurs.length ? model.judgeRoundDurs : DEFAULT_PLAN_TABLE
   return {
     step: "judge",
     midMin: Math.max(1, tableQuantile(jPool, 0.5)),
-    highMin: Math.max(1, tableQuantile(jPool, 0.84)),
+    highMin: Math.max(1, tableQuantile(jPool, 0.88)),
   }
 }
 
