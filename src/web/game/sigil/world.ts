@@ -12,8 +12,8 @@
 
 import { PALETTES, renderSvg, type Shape, type SigilOpts, type SigilTone } from "./icons.ts"
 
-export type { JudgeState, SigilOpts, SigilTone } from "./icons.ts"
-export { judgeSign } from "./icons.ts"
+export type { AngelState, JudgeState, SigilOpts, SigilTone } from "./icons.ts"
+export { angelSign, judgeSign } from "./icons.ts"
 
 // ============================================================================
 // 1. THE CITADEL — All 8 Stages × 3 States (whole | cracked | night), 160x112
@@ -286,98 +286,103 @@ export function citadel(stage: CitadelStage, state: CitadelState = "whole", opts
 }
 
 // ============================================================================
-// 2. THE BOSS JUDGE — 256x256 Master & 128x128 Encounter Art
-//    Same horned helm, same shoulder scales, same blade body across all 3 states:
-//    - waiting:  upright horned helm, level scales, shut blade-coat, dim visor slits
-//    - fighting: bowed horned helm w/ 2 burning slits, 6-blade coat of swords fanning wide
-//                past roaring inner arterial fire, swung weaponized scales filling the square
-//    - beaten:   on one knee, helm sunk to chest, right horn snapped off on ground,
-//                blades planted deep in the earth clear of the level scales, single last ember
+// 2. THE ANGEL OF JUDGEMENT — 256x256 Master & 128x128 Encounter Art
+//    Exported as both `judge` / `judge256` (preserved names) and `angel` / `angel256`.
+//    No bull horns — terrible and beautiful, direct kin of src/web/brand/icon.svg:
+//    - 3 blade-wings per side (forged silver outside, arterial red inside)
+//    - Broken-ring forged-steel halo standing behind a faceless lancet helm w/ eye slits
+//    - Scales as arms, closed blade body
+//    Silhouettes:
+//    - waiting:  CLOSED DROP (folded blade-wing cloak, whole steel halo, level scales)
+//    - fighting: WIDE STAR OF WINGS (6 curved blades open + red inside, burning halo, chest fire, swung scales)
+//    - beaten:   LOW WIDE TRIANGLE (satisfied, kneeling frontal, wings lowered to ground,
+//                bowed helm, level scales, intact halo ring resting in front, small ember)
 // ============================================================================
 
 const JUDGE_256_SHAPES: Record<"waiting" | "fighting" | "beaten", readonly Shape[]> = {
-  // Waiting (selected from W2 + W4): regal horned crown-helm, level scale-yoke, shut blade-coat
+  // Waiting (AW1 + AW3): CLOSED DROP — whole forged steel broken-ring halo, sleek faceless helm,
+  // level scales, 3 curved brand-kin blade-wings per side folded tightly around the blade body!
   waiting: [
-    // Sweeping razor horns + tall central cathedral crown spire
-    ["s1", "M62 18C52 50 72 78 108 86L116 68C90 60 76 42 76 16Z M128 10L114 58H142Z"],
-    ["s2", "M194 18C204 50 184 78 148 86L140 68C166 60 180 42 180 16Z"],
-    // Sculpted angular knight-mask with true evenodd visor cutout (reads in mono too!)
-    ["s1", "M94 58L128 48L162 58L154 102L128 116L102 102ZM104 72L128 80L152 72L146 92L128 98L110 92Z", 1],
-    ["s3", "M128 48L162 58L154 102L128 116V98L146 92L152 72L128 80Z"],
-    // Two cold dim crimson slits resting in the dark visor
-    ["r2", "M108 77L124 82V86L110 83Z M148 77L132 82V86L146 83Z"],
-    // Broad level scale-yoke spanning his shoulders
-    ["s1", "M16 112L52 94H204L240 112L204 122H52Z"],
-    ["s3", "M52 108H232L204 122H52Z"],
-    // Symmetrical hanging scale-pans with crisp open cutouts
-    ["s2", "M38 122L16 168L38 186L60 168ZM38 140L28 164H48Z", 1],
-    ["s3", "M218 122L196 168L218 186L240 168ZM218 140L208 164H228Z", 1],
-    // Tall monolithic blade-coat closed tightly shut
-    ["s1", "M74 124H123V244L82 194Z"],
-    ["s2", "M133 124H182L174 194L133 244Z"],
-    ["s3", "M154 124H182L174 194L133 244V206Z"],
-    // Sleeping narrow crimson seam inside the shut blade body
-    ["r2", "M125 126H131V224L128 240L125 224Z"],
+    // Whole forged steel broken-ring halo behind the helm
+    ["s1", "M121 10C82 14 58 44 62 78L76 74C73 48 92 26 121 23Z"],
+    ["s2", "M135 10C174 14 198 44 194 78L180 74C183 48 164 26 135 23Z"],
+    ["s3", "M135 10C174 14 198 44 194 78L185 75C188 49 169 25 135 18Z"],
+    // Sleek faceless lancet helm (NO horns!) with true evenodd recessed visor
+    ["s1", "M128 24L104 46L108 86L128 100L148 86L152 46ZM112 58L128 65L144 58L140 74L128 80L116 74Z", 1],
+    ["s3", "M128 24L152 46L148 86L128 100V80L140 74L144 58L128 65Z"],
+    // Cold dim eye slits inside dark visor
+    ["r2", "M115 62L125 66V70L116 67Z M141 62L131 66V70L140 67Z"],
+    // Level scales as arms across shoulders
+    ["s1", "M22 104L58 94H198L234 104L198 112H58Z"],
+    ["s3", "M58 104H234L198 112H58Z"],
+    ["s2", "M40 114L24 152L40 166L56 152ZM40 130L32 149H48Z", 1],
+    ["s3", "M216 114L200 152L216 166L232 152ZM216 130L208 149H224Z", 1],
+    // Inner arterial glow sleeping strictly inside the folded blade-wing seams
+    ["r2", "M128 114L88 164L128 242L168 164Z"],
+    // 3 curved forged-silver blade-wings per side FOLDED tightly into a pure CLOSED DROP!
+    ["s1", "M72 114C56 148 66 190 102 226L98 192C84 166 84 138 90 114Z M94 114C86 152 94 196 123 246V114Z"],
+    ["s2", "M184 114C200 148 190 190 154 226L158 192C172 166 172 138 166 114Z M162 114C170 152 162 196 133 246V114Z"],
+    ["s3", "M162 114C170 152 162 196 133 246V208C152 178 158 146 154 114Z"],
   ],
 
-  // Fighting (synthesizing F2 + F4): huge bowed horned helm w/ 2 burning slits, 6-blade coat
-  // protruding cleanly past roaring inner fire (crisp 6-blade mono silhouette!), swung weapon scales!
+  // Fighting (AF4 + AF5): WIDE STAR OF WINGS — same broken-ring halo BURNING RED,
+  // 3 sweeping curved brand-kin blade-wings per side wide open w/ red inside (all 6 tips break free!),
+  // fire roaring in chest, scales swung as weapons, bowed faceless helm w/ 2 burning slits!
   fighting: [
-    // Roaring arterial furnace burning deep INSIDE the opened coat (kept inset so all 6 sword tips break free!)
-    ["r2", "M128 108L66 172L92 208L128 224L164 208L190 172Z"],
-    ["r1", "M128 118L84 176L108 206L128 220L148 206L172 176Z"],
-    // Six massive forged swords fanning wide out of the opened blade body (3 per side, razor-separated tips!)
-    ["s1", "M104 124L10 168L28 190L110 144Z M112 138L36 218L62 232L118 162Z M120 152L82 248L110 250L126 178Z"],
-    ["s2", "M152 124L246 168L228 190L146 144Z M144 138L220 218L194 232L138 162Z M136 152L174 248L146 250L130 178Z"],
-    ["s3", "M246 168L228 190L146 144L150 134Z M220 218L194 232L138 162L144 154Z M174 248L146 250L130 178L136 172Z"],
-    // Steeply swung war-scale yoke whipping twin weaponized pans clear above the top blades!
-    ["s1", "M12 118L244 64L240 82L16 134Z"],
-    ["s3", "M128 91L244 64L240 82L128 108Z"],
-    ["s2", "M24 132L4 166L24 182L44 162ZM24 146L15 162H33Z", 1],
-    ["s3", "M232 80L212 114L232 130L252 110ZM232 94L223 110H241Z", 1],
-    // Same horned helm BOWED FORWARD AT YOU (dominating, oversized, menacing!)
-    ["s1", "M48 10C34 48 58 84 102 98L110 74C78 62 64 38 66 8Z M128 4L112 56H144Z"],
-    ["s2", "M208 10C222 48 198 84 154 98L146 74C178 62 192 38 190 8Z"],
-    ["s1", "M82 56L128 44L174 56L160 118L128 138L96 118ZM92 74L128 90L164 74L154 110L128 122L102 110Z", 1],
-    ["s3", "M128 44L174 56L160 118L128 138V122L154 110L164 74L128 90Z"],
-    // TWO BURNING ARTERIAL SLITS glaring straight at you!
-    ["r1", "M98 82L122 93V103L102 94Z M158 82L134 93V103L154 94Z"],
+    // Same broken-ring halo BURNING BRIGHT RED behind the bowed helm!
+    ["r1", "M120 6C74 10 46 44 52 84L68 78C64 48 86 24 120 20Z M136 6C182 10 210 44 204 84L188 78C192 48 170 24 136 20Z"],
+    // Roaring arterial fire in chest + red inner blade-wing linings (recessed so all 6 silver tips pierce into a star!)
+    ["r1", "M128 112L90 168L110 218L128 248L146 218L166 168Z"],
+    ["r2", "M98 110L34 74L50 112L94 126Z M158 110L222 74L206 112L162 126Z M98 144L44 186L72 198L108 162Z M158 144L212 186L184 198L148 162Z"],
+    // 3 colossal sweeping curved brand-kin forged-silver blade-wings per side filling the square!
+    ["s1", "M98 100C58 74 28 40 12 10C16 56 44 94 94 120Z M94 126C50 122 18 134 4 152C38 156 70 152 100 142Z M104 152C70 176 46 212 38 246C72 224 96 196 116 168Z"],
+    ["s2", "M158 100C198 74 228 40 244 10C240 56 212 94 162 120Z M162 126C206 122 238 134 252 152C218 156 186 152 156 142Z M152 152C186 176 210 212 218 246C184 224 160 196 140 168Z"],
+    ["s3", "M244 10C240 56 212 94 162 120L168 108C208 82 230 48 244 10Z M252 152C218 156 186 152 156 142L160 134C192 140 222 142 252 152Z"],
+    // Swung tilted weaponized scale-arms slashing across the star!
+    ["s1", "M14 116L242 70L238 86L18 130Z"],
+    ["s3", "M128 93L242 70L238 86L128 108Z"],
+    ["s2", "M26 128L8 160L26 176L44 158ZM26 142L18 156H34Z", 1],
+    ["s3", "M230 84L212 116L230 132L248 114ZM230 98L222 112H238Z", 1],
+    // Same faceless helm BOWED FORWARD with TWO BURNING ARTERIAL SLITS glaring at you!
+    ["s1", "M128 30L94 54L102 108L128 126L154 108L162 54ZM104 68L128 82L152 68L145 98L128 108L111 98Z", 1],
+    ["s3", "M128 30L162 54L154 108L128 126V108L145 98L152 68L128 82Z"],
+    ["r1", "M108 75L124 84V93L111 85Z M148 75L132 84V93L145 85Z"],
   ],
 
-  // Beaten (synthesizing B4 + B2): on one knee, helm sunk to chest, right horn snapped off on ground,
-  // blades planted in earth cleanly inside the level scales (ZERO overlap!), single quiet last ember!
+  // Beaten / Satisfied (AB4 refined): LOW WIDE TRIANGLE — not broken, satisfied!
+  // Kneels frontal on one knee, 3 blade-wings per side lowered gracefully to the ground around him,
+  // head bowed, scales level & clear, intact forged halo resting as a ring IN FRONT OF HIM, small ember!
   beaten: [
-    // Heavy obsidian ground line
-    ["s3", "M16 232H240L228 242H28Z"],
-    // Four blades planted deep into the earth cleanly between his knees & the outer hanging scales
-    ["s1", "M56 154L70 158L66 232H54Z"],
-    ["s2", "M76 170L88 174L84 232H74Z M180 170L168 174L172 232H182Z"],
-    ["s3", "M200 154L186 158L190 232H202Z"],
-    // Dignified kneeling body on ONE KNEE (left knee bent upright, right knee resting on ground)
-    ["s1", "M92 128H124V188L102 198L96 232H84L90 176Z"],
-    ["s2", "M132 128H164L158 194L176 216V232H132Z"],
-    ["s3", "M148 128H164L158 194L176 216V232H150Z"],
-    // Scales LEVEL AT LAST across his lowered shoulders (pans clear at x=30 and x=226!)
-    ["s1", "M14 122L48 112H208L242 122L208 132H48Z"],
-    ["s3", "M48 122H242L208 132H48Z"],
-    ["s2", "M30 134L12 174L30 190L48 174ZM30 150L22 172H38Z", 1],
-    ["s3", "M226 134L208 174L226 190L244 174ZM226 150L218 172H234Z", 1],
-    // Same horned helm SUNK HEAVY ONTO CHEST (left horn intact, right horn snapped clean!)
-    ["s1", "M68 56C58 88 74 114 106 122L114 102C90 94 78 78 80 54Z M128 56L116 94H140Z"],
-    ["s2", "M144 102L164 92L172 102L148 118Z"],
-    ["s1", "M94 94L128 84L162 94L152 140L128 156L104 140ZM104 114L128 126L152 114L146 134L128 144L110 134Z", 1],
-    ["s3", "M128 84L162 94L152 140L128 156V144L146 134L152 114L128 126Z"],
-    // Broken right horn resting solemnly on the ground beside him!
-    ["s1", "M204 224C220 220 230 210 238 196L244 204C234 220 220 230 204 232Z"],
-    // Single quiet last ember glowing beneath his bowed chin (respect, not pity)
-    ["r2", "M124 164H132V182L128 190L124 182Z"],
+    // 3 curved blade-wings per side lowered smoothly to the earth forming a pure LOW WIDE TRIANGLE!
+    ["s1", "M102 82C62 110 34 156 14 210H42C58 170 78 130 108 106Z M98 118C70 144 52 176 48 210H74C80 182 92 152 108 132Z M102 152L82 210H102L116 164Z"],
+    ["s2", "M154 82C194 110 222 156 242 210H214C198 170 178 130 148 106Z M158 118C186 144 204 176 208 210H182C176 182 164 152 148 132Z M154 152L174 210H154L140 164Z"],
+    ["s3", "M154 82C194 110 222 156 242 210H222C204 170 184 130 154 106Z"],
+    // Kneeling frontal chest & bent knee + small quiet ember
+    ["s2", "M104 158H124V210H100Z"],
+    ["s3", "M132 158H152L156 210H132Z"],
+    ["r2", "M125 168H131V186L128 192L125 186Z"],
+    // Level scales resting calm & clear across his lowered shoulders (pans hang cleanly outside upper wing slope!)
+    ["s1", "M14 132L56 124H200L242 132L200 140H56Z"],
+    ["s3", "M56 132H242L200 140H56Z"],
+    ["s2", "M28 142L14 170L28 182L42 170ZM28 153L22 167H34Z", 1],
+    ["s3", "M228 142L214 170L228 182L242 170ZM228 153L222 167H234Z", 1],
+    // Same faceless helm BOWED SOLEMNLY (thin dim eye line — satisfied, grants passage!)
+    ["s1", "M128 84L104 104L108 144L128 158L148 144L152 104ZM112 122L128 130L144 122L140 136L128 142L116 136Z", 1],
+    ["s3", "M128 84L152 104L148 144L128 158V142L140 136L144 122L128 130Z"],
+    ["r2", "M115 126L125 130V132.5L116 129Z M141 126L131 130V132.5L140 129Z"],
+    // Same broken-ring forged halo resting INTACT as a flat ring on the ground IN FRONT OF HIM!
+    ["s1", "M120 206C76 207 46 216 46 227C46 238 78 247 128 247C178 247 210 238 210 227C210 216 180 207 136 206V214C170 215 192 221 192 227C192 233 164 239 128 239C92 239 64 233 64 227C64 221 86 215 120 214Z"],
+    ["s3", "M136 206C180 207 210 216 210 227C210 238 178 247 128 247V239C164 239 192 233 192 227C192 221 170 215 136 214Z"],
   ],
 }
 
-/** Renders the full 256x256 Boss Judge master illustration (waiting, fighting, or beaten). */
+/** Renders the full 256x256 Angel of Judgement master illustration (waiting, fighting, or beaten). */
 export function judge256(state: "waiting" | "fighting" | "beaten", opts?: SigilOpts): string {
   return renderSvg("0 0 256 256", JUDGE_256_SHAPES[state], opts)
 }
+
+/** Alias of `judge256` for the Angel of Judgement. */
+export const angel256 = judge256
 
 // 128x128 encounter art (cleanly simplified half-scale coordinates from the 256px master)
 function scalePathHalf(d: string): string {
@@ -393,10 +398,13 @@ const JUDGE_128_SHAPES: Record<"waiting" | "fighting" | "beaten", readonly Shape
   beaten:   JUDGE_256_SHAPES.beaten.map(([f, d, eo]) => eo ? [f, scalePathHalf(d), eo] : [f, scalePathHalf(d)]),
 }
 
-/** Renders the 128x128 Boss Judge encounter art (waiting, fighting, or beaten). */
+/** Renders the 128x128 Angel of Judgement encounter art (waiting, fighting, or beaten). */
 export function judge(state: "waiting" | "fighting" | "beaten", opts?: SigilOpts): string {
   return renderSvg("0 0 128 128", JUDGE_128_SHAPES[state], opts)
 }
+
+/** Alias of `judge` for the Angel of Judgement. */
+export const angel = judge
 
 // ============================================================================
 // 3. MAP PIECES — Place in 5 sizes, 2 Gates, Road, Dead End, Fog,

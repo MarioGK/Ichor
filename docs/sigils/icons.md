@@ -1,16 +1,16 @@
 # Ichor Forged Asset System & Unified Catalogue
 
-Complete craft rules and single catalogue for every UI icon, emblem, Judge encounter art, Citadel stage, Level mark (1–50), Trophy Hall Relic part, Map piece/ground, and Empty Place scene in Ichor.
+Complete craft rules and single catalogue for every UI icon, emblem, Angel of Judgement encounter art, Citadel stage, Level mark (1–50), Trophy Hall Relic part, Map piece/ground, and Empty Place scene in Ichor.
 
 ## Module Map (Pure Functions, Zero First-Page Bloat)
 
 | Module | Contents | Load boundary |
 |---|---|---|
-| `src/web/game/sigil/icons.ts` | Palette + `renderSvg`, **33 core UI icons** (23 core + all 10 extra `kit.tsx` Glyphs), **6 quest states**, **5 steps**, **6 class crests**, **32 px `judgeSign`** | Initial shell (lightweight) |
+| `src/web/game/sigil/icons.ts` | Palette + `renderSvg`, **33 core UI icons** (23 core + all 10 extra `kit.tsx` Glyphs), **6 quest states**, **5 steps**, **6 class crests**, **32 px `angelSign` / `judgeSign`** | Initial shell (lightweight) |
 | `src/web/game/sigil/icons-more.ts` | **78 extended UI icons** (`anyUiIcon`, total **111 UI icons**) | Lazy: Settings, History, Servers, Rooms, Composer menus |
 | `src/web/game/sigil/levels.ts` | **10 Level Tier Marks** covering `1–50` (one every 5 levels, number stands beside) | Lazy: Heroes & Leader profiles |
 | `src/web/game/sigil/relics.ts` | **10 Large Treasure Cores** (75% of canvas) × **3 quiet bases** × **4 crowns** (`none` + 3 special) × **3 rank metals** (`silver`/`steel`/`glass`) | Lazy: Trophy Hall |
-| `src/web/game/sigil/world.ts` | **All 8 Citadel stages** (`whole`/`cracked`/`night`), **Boss Judge (`256×256` & `128×128`)**, **Map pieces** (5-size place + 10 terrain/banners), **4 engraved Map Grounds**, **8 Empty Place scenes** | Lazy: Atlas map, Judge page, empty views |
+| `src/web/game/sigil/world.ts` | **All 8 Citadel stages** (`whole`/`cracked`/`night`), **Angel of Judgement (`angel256`/`judge256` & `angel`/`judge`)**, **Map pieces** (5-size place + 10 terrain/banners), **4 engraved Map Grounds**, **8 Empty Place scenes** | Lazy: Atlas map, Angel encounter page, empty views |
 
 ---
 
@@ -81,7 +81,7 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `expand` | Fullscreen / enlarge | Open screenshot lightbox or expand card | External link (`out`) |
 | `collapse` | Shrink / exit full | Minimize card or exit lightbox | Close modal (`close`) |
 | `citadel` | Focus Citadel | Center Atlas on the Citadel landmark | Home page (`home`) |
-| `judge` | Judge view / rounds | Open Judge fight log or round summary | Full boss art (`judge()`) |
+| `judge` | Angel / judgement log | Open Angel encounter log or round summary | Full Angel boss art (`angel()`) |
 | `history` | Past quest log | Open quest times, retries & changelog | Undo typing (`undo`), ETA (`clock`) |
 | `room` | Shared Room | Multi-person room destination | Private God (`chat`), Heroes (`heroes`) |
 | `workspace` | Project container | Workspace / project tile icon | Server host (`server`), file (`file`) |
@@ -156,7 +156,7 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 
 ---
 
-## 3. Emblems, Boss Judge & Class Crests
+## 3. Emblems, Angel of Judgement & Class Crests
 
 ### Quest States (`questState`) & Steps (`stepEmblem`)
 
@@ -165,9 +165,9 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `planned` | Hollow blueprint diamond | Quest scoped, not yet building | Empty placeholder (`empty`) |
 | `building` | Twin drive chevrons | Active code/build underway | Live quest (`live`) |
 | `waiting` | Forged hourglass | Queued, behind another quest, or paused | Stuck/broken (`stuck`) |
-| `judging` / step `judge` | Scales with open pans | Quest with the Judge or Judge step (one sign!) | Boss encounter art (`judge()`) |
+| `judging` / step `judge` | Scales with open pans | Quest with the Angel or judgement step (one sign!) | Angel boss art (`angel()`) |
 | `live` / step `live` | Four-point beacon star | Delivered live quest or Live step (one sign!) | Light theme (`theme-light`) |
-| `stuck` | Sheared octagonal seal | Blocked/failed quest needing attention | Paused (`waiting`), Judge fighting |
+| `stuck` | Sheared octagonal seal | Blocked/failed quest needing attention | Paused (`waiting`), Angel fighting |
 | step `plan` | Drafting compass + arc | Step 1: Plan | Quest state `planned` |
 | step `build` | Angled forged war-hammer | Step 2: Build | Smith class crest (anvil) |
 | step `check` | Broad verification blade | Step 3: Check | Final live state (`live`) |
@@ -183,15 +183,15 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `seer` | Forged almond eye + slit iris | Review, foresight, strategy | Search lens |
 | `warden` | Horned bastion shield | Security, tests, safety guards | Generic `shield` UI icon |
 
-### The Boss Judge (`judge256()` 256×256, `judge()` 128×128, `judgeSign()` 32×32)
+### The Angel of Judgement (`angel256`/`judge256` 256×256, `angel`/`judge` 128×128, `angelSign`/`judgeSign` 32×32)
 
-Same horned helm, same shoulder scales, and same blade body across all three states so he is known at once:
+Terrible and beautiful, kin of `src/web/brand/icon.svg`: no bull horns, faceless lancet helm with eye slits, broken-ring forged steel halo, three blade-wings per side (forged silver outside, red inside), scales as arms, closed blade body:
 
-| State | Visual form | When to use | Never use it for |
+| State | 32 px outline & visual form | When to use | Never use it for |
 |---|---|---|---|
-| `waiting` | Upright horned helm, level scales as arms, shut vertical blade-coat, dim visor slits | Before review starts or between rounds | Passive waiting quest (`waiting`) |
-| `fighting` | Helm bowed forward at you with 2 burning red slits, blade body opened into a 6-blade coat of swords with fire between them, scales swung wide as weapons | Active Judge round with open problems | Normal building state |
-| `beaten` | Same being on one knee, helm sunk to chest, right horn broken off beside him on ground, 4 blades stuck in ground clear of level scales, single last ember | Judge passed / quest victory screen | Stuck or crashed quest |
+| `waiting` | **Closed drop** — wings folded around him like a cloak, whole steel halo, level scales; still, holy, dangerous | Before review starts or between rounds | Passive waiting quest (`waiting`) |
+| `fighting` | **Wide star of wings** — 3 blade-wings per side wide open filling the square, red fire inside chest & wings, burning red halo, swung weapon scales | Active Angel judgement round with open problems | Normal building state |
+| `beaten` | **Low wide triangle** — not broken but satisfied: frontal on one knee, wings lowered to the ground around him, head bowed, intact halo resting as a ring in front of him, level scales, small ember | Judgement passed / Angel grants passage | Stuck or crashed quest |
 
 ---
 
@@ -241,7 +241,7 @@ Ten unmistakable heraldic marks—one for every five levels (`levelMark(1..50)` 
 | Core | Treasure | When to use | Never use it for |
 |---|---|---|---|
 | `pages` | Book of Blades | Use when a quest ships a new screen, layout, or visual flow. | Copy-only tweaks (`words`), icons (`pictures`) |
-| `engine` | Beating Iron Heart | Use when a quest builds core runtime logic, orchestration, or infrastructure. | Pure speed tuning (`speed`), storage schema (`data`) |
+| `engine` | Iron Heart of Plates | Use when a quest builds core runtime logic, orchestration, or infrastructure. | Pure speed tuning (`speed`), storage schema (`data`) |
 | `speed` | Winged Arrowhead | Use when a quest cuts latency, boosts frame rate, or shrinks load cost. | New visual pages (`pages`), bug repair (`repair`) |
 | `safety` | Locked Eye | Use when a quest hardens auth, permissions, data safety, or privacy. | General bugfix (`repair`) |
 | `words` | Quill in a Wound | Use when a quest refines copy, docs, prompts, or plain-language clarity. | Artwork (`pictures`), UI layout (`pages`) |
@@ -249,7 +249,7 @@ Ten unmistakable heraldic marks—one for every five levels (`levelMark(1..50)` 
 | `sound` | Forged War-Horn | Use when a quest adds audio effects, voice messages, or sound craft. | Notifications (`people`), speed (`speed`) |
 | `data` | Hourglass of Bone | Use when a quest shapes storage, indexing, sync, search, or state. | Runtime engine (`engine`), auth (`safety`) |
 | `people` | Twin Masks | Use when a quest serves shared rooms, invites, roles, or team workflows. | Auth locks (`safety`), copy (`words`) |
-| `repair` | Sword Mended in Red | Use when a quest fixes a bug, heals a broken flow, or closes a Judge wound. | Brand-new features (`pages`/`engine`) |
+| `repair` | Broken & Mended Slim Sword | Use when a quest fixes a bug, heals a broken flow, or closes an Angel wound. | Brand-new features (`pages`/`engine`) |
 
 ---
 
