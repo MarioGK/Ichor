@@ -59,7 +59,7 @@ Cut the quest into as few tasks as make sense, and let them run side by side whe
 Ichor runs tasks with a shared file one after the other, so name every file a task changes; small tasks on the same file are better as one task.
 "role": "scout" looks and reports and changes nothing, "builder" changes code, "tester" tests what others built. You need no judge: an independent one checks the whole at the end.
 "plain": what the task is for, one sentence for somebody who knows no code, in the language of the person's words.
-"done_means": how a check shows that the task is done. "after": the numbers of the tasks whose result it needs. "files": what it will change. "hard": 1 (trivial) to 5.
+"done_means": how a check shows that the task is done, from the repository and commands alone — never from a picture, a server or the long trial. "after": the numbers of the tasks whose result it needs. "files": what it will change. "hard": 1 (trivial) to 5.
 "ask": true only when a person should see the plan first: it deletes data or a feature that was not named, costs a lot, or you had to guess something important.
 "field": your lasting field of work in one or two words, such as Quest page or Notifications, not a word of this quest's title; keep the present one when it is still right.
 "tavern": only what another Leader needs to know, usually nothing. "helped": the (tag) of each note or skill above that helped you.
@@ -91,7 +91,7 @@ Ichor runs tasks with a shared file one after the other, so name every file a ta
 Finished tasks stay with their numbers (${x.done.map(t => t.n).join(", ") || "none"}); you may name them in "after". Number the new tasks starting from ${x.startAt}.
 "role": "scout" looks and reports and changes nothing, "builder" changes code, "tester" tests what others built. You need no judge: an independent one checks the whole at the end.
 "plain": what the task is for, one sentence for somebody who knows no code, in the language of the person's words.
-"done_means": how a check shows that the task is done. "after": the numbers of the tasks whose result it needs. "files": what it will change. "hard": 1 (trivial) to 5.
+"done_means": how a check shows that the task is done, from the repository and commands alone — never from a picture, a server or the long trial. "after": the numbers of the tasks whose result it needs. "files": what it will change. "hard": 1 (trivial) to 5.
 "ask": true only when a person should see the plan first: it deletes data or a feature that was not named, costs a lot, or you had to guess something important.
 "field": your lasting field of work in one or two words, such as Quest page or Notifications, not a word of this quest's title; keep the present one when it is still right.
 "tavern": only what another Leader needs to know, usually nothing. "helped": the (tag) of each note or skill above that helped you.
@@ -157,13 +157,14 @@ ${json(shape)}`
 
 export const check = (p: Project, q: Quest, t: Task, x: { questBranch: string; checks: { what: string; saw: string }[] }) => `You check task ${t.n} of quest ${q.n} in the project "${p.name}". You wrote nothing of this. Change no code, commit nothing and push nothing.
 
-Quest: ${q.title}${t.role === "repair" ? "" : `\n${q.goal}`}
-
 Task ${t.n}: ${t.title}
 ${t.brief}
 Done means: ${t.done_means}
 ${t.role === "repair" ? part("Files:", bullets(t.files?.slice(0, 40))) : ""}${part("Checks the builder named:", x.checks.map(c => `- ${c.what} -> ${c.saw}`).join("\n"))}
-Run those checks again yourself, and compare \`git diff origin/${x.questBranch}...HEAD\` with "Done means".
+Judge only this task by its brief and "Done means". What belongs to another task is no fault.
+Run the short checks of the repository and the task's own tests, and again those of the builder's checks that are short. Compare \`git diff origin/${x.questBranch}...HEAD\` with "Done means".
+The long trial and measurements with real models are the Judge's: do not run them, and do not fail the task because of them.
+Pictures are on the builder's server: never fail because one is missing on this machine.
 Fail the task only for what you can show: a command with its output, or a line of the diff. Taste is no reason.
 
 ${json(`{"passed":true,"checks":[{"what":"the command you ran or what you looked at","passed":true,"saw":"what came out"}],"problems":["what failed, with the command output or diff line"]}`)}`

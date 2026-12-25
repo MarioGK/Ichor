@@ -1,0 +1,110 @@
+/**
+ * Checks that prompts.check omits quest title, goal and words for both builders and repairs,
+ * keeps task brief, Done means, repair files and builder checks, states the rules on other tasks,
+ * short checks vs. the Judge's long trial and missing pictures, and that leader/replan instruct
+ * Leaders to write Done means from the repository and commands alone.
+ */
+import * as prompts from "../../src/prompts.ts"
+import type { Project, Quest, Task } from "../../src/types.ts"
+
+function need(ok: unknown, what: string): asserts ok {
+  if (!ok) throw new Error(what)
+}
+
+const project: Project = {
+  id: "proj-check",
+  name: "Ichor",
+  url: "https://example.invalid/ichor.git",
+  branch: "main",
+  rule: "any",
+  servers: [],
+  push: "alone",
+  models: { god: "m", leader: "m", party: "m", judge: "m", helper: "m" },
+}
+
+const TITLE_MARK = "QUEST_TITLE_MARK_7f9a"
+const GOAL_MARK = "QUEST_GOAL_MARK_3c2e"
+const WORDS_MARK = "QUEST_WORDS_MARK_8b1d"
+
+const quest: Quest = {
+  id: "q-check",
+  n: 22,
+  project: project.id,
+  title: `Make checks fair ${TITLE_MARK}`,
+  goal: `Ship the whole feature ${GOAL_MARK} across every surface.`,
+  words: [`Also keep ${WORDS_MARK} in mind for the whole quest.`],
+  state: "working",
+  round: 1,
+  at: Date.now(),
+}
+
+const builderTask: Task = {
+  id: "q-check-1",
+  quest: quest.id,
+  n: 1,
+  title: "Add merge-tree pre-check",
+  brief: "BUILDER_BRIEF_MARK: test merge-tree before starting a helper check.",
+  role: "builder",
+  done_means: "BUILDER_DONE_MARK: bun run check passes and merge-tree runs before helper check.",
+  files: ["src/quests.ts"],
+  after: [],
+  state: "running",
+  tries: 1,
+}
+
+const repairTask: Task = {
+  id: "q-check-2",
+  quest: quest.id,
+  n: 2,
+  title: "Bring it together with what others changed",
+  brief: "REPAIR_BRIEF_MARK: solve the conflict in shared.txt without losing either side.",
+  role: "repair",
+  done_means: "REPAIR_DONE_MARK: shared.txt keeps both sides and bun run check passes.",
+  files: ["shared.txt", "src/quests.ts"],
+  after: [],
+  state: "running",
+  tries: 1,
+}
+
+const builderChecks = [{ what: "bun run check", saw: "All test files passed." }]
+
+for (const [label, task] of [["builder", builderTask], ["repair", repairTask]] as const) {
+  const out = prompts.check(project, quest, task, { questBranch: "ichor/q22", checks: builderChecks })
+  need(!out.includes(TITLE_MARK), `${label} check prompt must not include quest title`)
+  need(!out.includes(GOAL_MARK), `${label} check prompt must not include quest goal`)
+  need(!out.includes(WORDS_MARK), `${label} check prompt must not include quest words`)
+  need(out.includes(`Task ${task.n}: ${task.title}`), `${label} check prompt must include task number and title`)
+  need(out.includes(task.brief), `${label} check prompt must include task brief`)
+  need(out.includes(`Done means: ${task.done_means}`), `${label} check prompt must include Done means`)
+  need(out.includes("bun run check -> All test files passed."), `${label} check prompt must include builder checks`)
+  need(/another task is no fault/i.test(out), `${label} check prompt must say work belonging to another task is no fault`)
+  need(/short checks of the repository/i.test(out), `${label} check prompt must ask for short checks of the repository`)
+  need(/long trial/i.test(out) && /Judge/i.test(out), `${label} check prompt must leave the long trial to the Judge`)
+  need(/pictures/i.test(out) && /builder's server/i.test(out) && /never fail/i.test(out), `${label} check prompt must never fail for missing pictures on this machine`)
+  need(out.includes("git diff origin/ichor/q22...HEAD"), `${label} check prompt must compare diff with quest branch`)
+  need(out.includes('"passed":true'), `${label} check prompt must keep JSON shape`)
+  if (label === "repair") {
+    need(out.includes("Files:") && out.includes("- shared.txt"), "repair check prompt must include repair files")
+  }
+}
+
+const leaderPrompt = prompts.leader(project, quest, { brief: "You are a Leader.", tavern: "", files: "" })
+const replanPrompt = prompts.replan(project, quest, {
+  brief: "You are a Leader.",
+  tavern: "",
+  files: "",
+  questBranch: "ichor/q22",
+  done: [],
+  failed: [builderTask],
+  left: [],
+  startAt: 2,
+})
+
+for (const [label, text] of [["leader", leaderPrompt], ["replan", replanPrompt]] as const) {
+  const line = text.split("\n").find(l => l.startsWith('"done_means":'))
+  need(line, `${label} prompt must have a "done_means" line`)
+  need(/repository and commands alone/i.test(line), `${label} done_means rule must require repository and commands alone`)
+  need(/never from a picture/i.test(line) && /server/i.test(line) && /long trial/i.test(line), `${label} done_means rule must forbid picture, server and long trial`)
+}
+
+console.log("All check-prompt checks passed.")
