@@ -13,6 +13,22 @@ const oneLine = (text: string, max: number) => {
   return s.length <= max ? s : `${s.slice(0, max - 1).trimEnd()}…`
 }
 
+/** One constant sentence put into every quest agent prompt so agents make safe assumptions and ask in JSON only when needed. */
+export const ASK_RULE = `If you can go on with a safe assumption, do so and write the assumption down; only when a wrong guess would be costly or cannot be undone, end your message with a json block {"ask":[{"question":"","choices":[""]}],"about":"delete|money|keys|live|other"} instead of the usual one, and never use a question tool.`
+
+/** Sent once when an agent uses a question tool so it repeats the question in the readable JSON form. */
+export const ASK_TOOL = `Ichor cannot read questions of this tool, so this is not an answer yet. Do not use the tool. Ask the same again by ending your message with only this json block, with the full question and its choices:\n\`\`\`json\n{"ask":[{"question":"","choices":[""]}],"about":"delete|money|keys|live|other"}\n\`\`\``
+
+/** Answered agent questions of a quest, included in every agent prompt of that quest. */
+export function answeredQuestions(q: Pick<Quest, "questions">): string | undefined {
+  const list = (q.questions ?? []).filter(x => x.state === "answered" && x.kind === "asked" && x.answer)
+  if (!list.length) return undefined
+  return list.map(x => {
+    const qText = x.parts.map(p => p.text).join(" / ")
+    return `- Q: ${qText}\n  A: ${x.answer}`
+  }).join("\n").slice(-20_000)
+}
+
 export const GOD_LIMIT = 400
 export const ABILITIES_LIMIT = 700
 export const FOLDER_LIMIT = 1_500
@@ -251,9 +267,10 @@ ${x.brief}
 
 Quest: ${q.title}
 ${q.goal}
-${part("Words:", bullets(q.words))}${part("God remembers (verify; today wins):", x.remembered)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
+${part("Words:", bullets(q.words))}${part("Questions already answered:", answeredQuestions(q))}${part("God remembers (verify; today wins):", x.remembered)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
 Fewest tasks that make sense (1 if small), parallel when files differ; each brief self-contained.
 ${PLAN_RULES}
+${ASK_RULE}
 
 ${json(PLAN_JSON)}`
 
@@ -276,9 +293,10 @@ ${x.brief}
 
 Quest: ${q.title}
 ${q.goal}
-${part("Words:", bullets(q.words))}${part("God remembers (verify; today wins):", x.remembered)}${part("Done (keep numbers):", doneText)}${part("Failed:", failedText)}${part("Unfinished:", leftText)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
+${part("Words:", bullets(q.words))}${part("Questions already answered:", answeredQuestions(q))}${part("God remembers (verify; today wins):", x.remembered)}${part("Done (keep numbers):", doneText)}${part("Failed:", failedText)}${part("Unfinished:", leftText)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
 Avoid what failed; keep done numbers (${x.done.map(t => t.n).join(", ") || "none"}) for "after"; number new tasks from ${x.startAt}.
 ${PLAN_RULES}
+${ASK_RULE}
 
 ${json(PLAN_JSON)}`
 }
@@ -308,10 +326,11 @@ ${part("Words:", bullets(q.words))}
 Task: ${t.title}
 ${t.brief}
 Done means: ${t.done_means}
-${part("Proof Ichor will run:", proveList)}${part("Changed since plan:", changed)}${part("Earlier tasks:", x.before.join("\n"))}${part("Known (verify; today wins):", x.known)}${part("Files:", x.files)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why)}
+${part("Proof Ichor will run:", proveList)}${part("Changed since plan:", changed)}${part("Questions already answered:", answeredQuestions(q))}${part("Earlier tasks:", x.before.join("\n"))}${part("Known (verify; today wins):", x.known)}${part("Files:", x.files)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why)}
 ${t.role === "scout" ? "Edit and push nothing; put all findings (file:line or command+output) in summary."
     : `Do only this task, commit, push: git push -u origin HEAD:${x.branch} (no other branch).${proofRule}
 Visible changes: save <=3 screenshots in $HOME/ichor/shots/ (never commit) as {"file":"/abs/path.png","what":"shows"}; else shots:[].`}
+${ASK_RULE}
 
 ${json(shape)}`
 }
@@ -352,9 +371,10 @@ export const repair = (p: Project, q: Quest, t: Task, x: {
 Task: ${t.title}
 ${t.brief}
 Done means: ${t.done_means}
-${part("Proof Ichor will run:", proveList)}${part("Keep these passing:", fullBullets(q.plan?.tests))}${part("Repaired earlier, must not come back:", fullBullets(earlier))}${part("Files:", bullets(files))}${part("What each side wanted:", wanted)}${part("Added:", bullets(x.added))}${part("Files sent:", x.mediaFiles)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why)}
+${part("Proof Ichor will run:", proveList)}${part("Keep these passing:", fullBullets(q.plan?.tests))}${part("Questions already answered:", answeredQuestions(q))}${part("Repaired earlier, must not come back:", fullBullets(earlier))}${part("Files:", bullets(files))}${part("What each side wanted:", wanted)}${part("Added:", bullets(x.added))}${part("Files sent:", x.mediaFiles)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why)}
 Smallest change only. If you change a rule or a prompt, measure again what it was measured by.${mergeCheck}${proofLine ? `\n${proofLine}` : ""}
 Commit and push: git push -u origin HEAD:${x.branch} (no other branch). Visible changes: <=3 shots in $HOME/ichor/shots/ (never commit) as {"file":"/abs/path.png","what":"shows"}.
+${ASK_RULE}
 
 ${json(shape)}`
 }
@@ -367,17 +387,19 @@ export const check = (p: Project, q: Quest, t: Task, x: { questBranch: string; p
 Task ${t.n}: ${t.title}
 ${t.brief}
 Done means: ${t.done_means}
-${t.role === "repair" ? part("Files:", bullets(t.files?.slice(0, 40))) : ""}${part("Proof Ichor ran (do not run again):", x.proofs)}
+${t.role === "repair" ? part("Files:", bullets(t.files?.slice(0, 40))) : ""}${part("Questions already answered:", answeredQuestions(q))}${part("Proof Ichor ran (do not run again):", x.proofs)}
 Check only this task; another task is no fault. Read \`git diff origin/${x.questBranch}...HEAD\` against brief and Done means.
 ${joins(t) ? `This task joins the quest with what went live meanwhile. That may have rewritten the same place, so what this quest does can rightly live in another file or form now. Gone lines are no fault. For each thing you miss, first search the whole repository for what it did (git grep its names, states and words). Fault only what no longer happens, and say what you searched. Commits on origin/${p.branch} newer than this work are no fault: Ichor joins them itself.
 ` : ""}Do not re-run Ichor's proofs or run the Angel's long trial. Pictures are on the builder's server: never fail for missing ones.
 Fail only with proof (diff line or command output); no taste.
+${ASK_RULE}
 
 ${json(`{"passed":true,"problems":["fault with diff line or output"]}`)}`
 
 export const shortCheck = (p: Project, q: Quest, x: { commit: string; files: { shared: string[]; quest: string[]; main: string[] }; proofs?: string }) => `Short check of quest ${q.n} (${q.title}) in "${p.name}" after clean merge with origin/${p.branch} at ${x.commit}. The Angel passed it before merge. Edit, commit and push nothing.
-${part("Proof Ichor ran (do not run again):", x.proofs)}${part("Shared files (read first):", bullets(x.files.shared.slice(0, 40)))}${part("Quest files:", bullets(x.files.quest.slice(0, 40)))}${part(`${p.branch} files:`, bullets(x.files.main.slice(0, 40)))}
+${part("Proof Ichor ran (do not run again):", x.proofs)}${part("Shared files (read first):", bullets(x.files.shared.slice(0, 40)))}${part("Quest files:", bullets(x.files.quest.slice(0, 40)))}${part(`${p.branch} files:`, bullets(x.files.main.slice(0, 40)))}${part("Questions already answered:", answeredQuestions(q))}
 Read the files above (shared first) for breaks where both sides meet; do not re-run Ichor's proofs. Fail only with diff line or output.
+${ASK_RULE}
 
 ${json(`{"passed":true,"problems":["fault with diff line or output"]}`)}`
 
@@ -412,7 +434,7 @@ export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; k
   return `You are the Angel, the independent last check. Try quest ${q.n} in "${p.name}" vs origin/${p.branch}. Edit, commit and push nothing.
 
 Quest: ${q.title}
-${part("Wishes (each counts):", wishes)}${part("Proof Ichor ran (do not run again; try the real thing as the owner uses it):", x.proofs)}${part("Earlier findings:", earlier)}${part("The plan took this for granted (words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks & Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}`).join("\n"))}${part("Known (hint only; today wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}
+${part("Wishes (each counts):", wishes)}${part("Questions already answered:", answeredQuestions(q))}${part("Proof Ichor ran (do not run again; try the real thing as the owner uses it):", x.proofs)}${part("Earlier findings:", earlier)}${part("The plan took this for granted (words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks & Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}`).join("\n"))}${part("Known (hint only; today wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}
 Check every wish and every test to the end, even after finding a fault, and report all faults at once. Skip re-running Ichor's proofs; try the real thing.
 Pass only if no "must", all wishes met, checks pass, nothing broke, ready live.
 "asked": 1/wish; "proof": proving IDs ([]); replaced -> there:true + reason in saw. When "there": false, set "was" as in "findings" and "plain".
@@ -422,6 +444,7 @@ Pass only if no "must", all wishes met, checks pass, nothing broke, ready live.
 "built": plain sentence of what is new (<=160 chars). "look": page/cmd/URL or "".
 Visible changes: shots in $HOME/ichor/shots/ (no commit) as [{"file":"/abs.png","what":""}], else []. When the repo has \`bun run phone\`, run it, look at \`$HOME/ichor/shots/phone-sheet.png\` and put it in "shots".
 "learned": lasting facts ("memory") / proven workflows ("skills"); mostly empty.
+${ASK_RULE}
 
 ${json(`{"passed":true,"built":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"","proof":["P1"],"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later","was":0}],"gone":[],"shots":[],"learned":{"memory":[],"skills":[{"name":"","text":""}]}}`)}`
 }
@@ -430,4 +453,5 @@ export const steer = (text: string, files = "") => `The person added this to the
 
 ${text}
 ${part("Files sent with it:", files)}
+This is not an answer to a question; if you still need an answer, ask again in the same way.
 Take it into account where it concerns your work. Then end with the same JSON block as asked before, covering your whole work.`

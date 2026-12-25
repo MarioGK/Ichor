@@ -99,16 +99,21 @@ export async function watchServers(): Promise<never> {
 export const allowed = (p: Project, s: Server) => p.rule === "any" || p.servers.includes(s.id) === (p.rule === "only")
 
 type Work = { quest?: string; run: Run }
-/** Everything that works now, with the quest it belongs to. */
+/** Everything that works now, with the quest it belongs to. Runs waiting on an open question take no room. */
 function work(): Work[] {
   const over = (id: string) => ["delivered", "stopped", "stuck", "paused", "going"].includes(get("quest", id)?.state ?? "")
+  const openQuestions = new Set(
+    all("quest")
+      .filter(q => q.state !== "delivered" && q.state !== "stopped")
+      .flatMap(q => (q.questions ?? []).filter(x => x.state === "open").map(x => x.thread)),
+  )
   const list: { quest?: string; run?: Run }[] = [
     ...all("project").flatMap(p => [p.god, ...Object.values(p.halls ?? {})].map(run => ({ run }))),
     ...all("quest").filter(q => !over(q.id)).flatMap(q => [{ quest: q.id, run: q.leader }, { quest: q.id, run: q.judge }]),
     ...all("task").filter(t => t.state === "running" && !over(t.quest)).flatMap(t => [{ quest: t.quest, run: t.run }, { quest: t.quest, run: t.check }]),
     ...all("routine").filter(r => r.state === "running").map(r => ({ run: r.run })),
   ]
-  return list.filter((x): x is Work => !!x.run && !x.run.ended)
+  return list.filter((x): x is Work => !!x.run && !x.run.ended && !openQuestions.has(x.run.thread))
 }
 export const running = (server?: string): Run[] => work().map(x => x.run).filter(r => !server || r.server === server)
 

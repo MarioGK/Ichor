@@ -31,6 +31,11 @@ const machines = () => all("server").filter((s): s is Machine => !!s.rented)
 const awake = (s: Machine) => s.rented.state === "awake" || s.rented.state === "making"
 /** Agents at work there. A quest that waits for the owner keeps no machine awake, its thread wakes it later. */
 const busyRuns = (id: string) => running(id).filter(r => !all("quest").some(q => (q.state === "asking" || q.state === "push?" || q.state === "going") && q.leader?.thread === r.thread))
+/** Open agent questions or unsent answers on this server keep an asleep rented machine from being deleted. */
+const hasOpenQuestions = (id: string) => all("quest").some(q =>
+  q.state !== "delivered" && q.state !== "stopped"
+  && (q.questions ?? []).some(x => (x.state === "open" || (x.state === "answered" && !x.sent)) && x.server === id),
+)
 const settings = (): Settings => get("settings", "main") ?? { id: "main", rent: defaults }
 const rent = () => ({ ...defaults, ...settings().rent })
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300)
@@ -440,7 +445,7 @@ function tick(opts: { patienceMs?: number; retryMs?: number; lookMs?: number } =
       return spent
     }
   }
-  const old = list.find(s => s.rented.state === "leaving" || (s.rented.state === "asleep" && !s.rented.why && !busyRuns(s.id).length && now - (s.rented.idle_since ?? now) > rent().delete_days * 86_400_000))
+  const old = list.find(s => s.rented.state === "leaving" || (s.rented.state === "asleep" && !s.rented.why && !busyRuns(s.id).length && !hasOpenQuestions(s.id) && now - (s.rented.idle_since ?? now) > rent().delete_days * 86_400_000))
   if (old && ready) { step(() => leave(old)); return spent }
 
   if (!rent().on || halted || spent || !ready) return spent

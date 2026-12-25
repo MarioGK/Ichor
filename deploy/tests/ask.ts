@@ -1,0 +1,555 @@
+/**
+ * Unit checks for agent questions: parsing, secret/risk detection, prompts,
+ * status/waitsForOwner/needsYou, history owner-time accounting, and server/elastic rules.
+ */
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+// Bun.spawn without `env` in src/servers.ts inherits startup OS environ, so re-exec once in a clean isolated HOME/T3CODE_HOME.
+if (!process.env.ICHOR_ASK_CHILD) {
+  const home = mkdtempSync(join(tmpdir(), "ichor-ask-test-"))
+  try {
+    const res = Bun.spawnSync([process.execPath, import.meta.path], {
+      env: {
+        PATH: process.env.PATH ?? "",
+        HOME: home,
+        ICHOR_HOME: home,
+        T3CODE_HOME: join(home, "t3"),
+        ICHOR_TEST: "1",
+        ICHOR_ASK_CHILD: "1",
+      },
+      stdout: "inherit",
+      stderr: "inherit",
+    })
+    process.exit(res.exitCode || 0)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+}
+
+const home = process.env.ICHOR_HOME!
+
+const {
+  SECRET_CHOICES,
+  SECRET_NOTICE,
+  TRY_AGAIN,
+  answerQuestion,
+  approvalParts,
+  asksForSecret,
+  closeQuestions,
+  ensureQuestionMessage,
+  formatAnswerForAgent,
+  hasUnreadAsk,
+  hear,
+  isRisky,
+  onlyQuestions,
+  openQuestions,
+  parseAsk,
+  questionMessageText,
+  recordQuestion,
+  setMayHold,
+  unheard,
+  unreadParts,
+  waitsForOwner,
+  whoLabel,
+  wordsTotal,
+} = await import("../../src/ask.ts")
+const { past, PARTS } = await import("../../src/history.ts")
+const prompts = await import("../../src/prompts.ts")
+const roomsMod = await import("../../src/rooms.ts")
+const { room, running } = await import("../../src/servers.ts")
+const { badge, line, needsYou, say, taskSay, whoLabel: statusWhoLabel } = await import("../../src/status.ts")
+const store = await import("../../src/store.ts")
+const t3 = await import("../../src/t3.ts")
+import type { Project, Quest, Question, Room, Run, Task, User } from "../../src/types.ts"
+
+function need(ok: unknown, what: string): asserts ok {
+  if (!ok) throw new Error(what)
+}
+function eq<T>(actual: T, expected: T, what: string) {
+  if (actual !== expected) throw new Error(`${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`)
+}
+
+const FORBIDDEN = /\b(branch|branches|commit|commits|committed|merge|merges|merged|merging|push|pushes|pushed|pushing|main|origin|conflict|conflicts|worktree|worktrees|thread|threads|rebase|rebased|rebasing|undefined|nan|t3 code)\b/i
+
+try {
+  // 1. parseAsk: boolean ask ignored, array ask parsed, limits enforced, clean() hides keys, unknown/missing about is risky.
+  eq(parseAsk({ ask: true, tasks: [] }), undefined, "boolean ask=true is not an agent question")
+  eq(parseAsk({ ask: false, tasks: [] }), undefined, "boolean ask=false is not an agent question")
+  eq(parseAsk({ ask: [] }), undefined, "empty ask array is ignored")
+
+  const parsed = parseAsk({
+    ask: [
+      { question: "Pick one?", choices: ["A", "B", "b", "C", "D", "E", "F", "G"] },
+      { question: "Second with sk_live_1234567890abcdef123456?", choices: ["ok"] },
+      { question: "Third?" },
+      { question: "Fourth?" },
+      { question: "Fifth (must be dropped)?" },
+    ],
+    about: "other",
+  })
+  need(parsed, "valid ask array should parse")
+  eq(parsed.parts.length, 4, "parts capped at 4")
+  eq(parsed.parts[0]!.choices.length, 6, "choices capped at 6 and deduplicated")
+  need(!parsed.parts[1]!.text.includes("sk_live_"), "clean() must hide secrets in question text")
+  eq(parsed.about, "other", "known about preserved")
+  eq(isRisky({ about: parsed.about, secret: parsed.secret, kind: "asked" }), false, "about=other non-secret is not risky")
+
+  const unknownAbout = parseAsk({ ask: [{ question: "Do thing?" }], about: "mystery" })
+  need(unknownAbout, "unknown about still parses")
+  eq(unknownAbout.about, "unknown", "unknown about stored as unknown")
+  eq(isRisky({ about: unknownAbout.about, kind: "asked" }), true, "unknown about counts as risky")
+
+  const missingAbout = parseAsk({ ask: [{ question: "Do thing?" }] })
+  need(missingAbout && missingAbout.about === "unknown" && isRisky({ about: missingAbout.about, kind: "asked" }),
+    "missing about counts as risky")
+
+  for (const risky of ["delete", "money", "keys", "live"] as const) {
+    eq(isRisky({ about: risky, kind: "asked" }), true, `about=${risky} is risky`)
+  }
+
+  // 2. Secret detection: positive and negative cases, fixed choices.
+  need(asksForSecret("What is the API key for Stripe?"), "api key detected")
+  need(asksForSecret("Please enter the database password."), "password detected")
+  need(asksForSecret("Share your GitHub token to continue."), "github token detected")
+  need(!asksForSecret("Should id be the primary key or foreign key?"), "primary/foreign key must not trigger secret")
+  need(!asksForSecret("Which shortcut key should open search?"), "shortcut key must not trigger secret")
+  need(!asksForSecret("What max tokens limit should we configure?"), "max tokens must not trigger secret")
+
+  const secAsk = parseAsk({ ask: [{ question: "What is the webhook secret?", choices: ["a", "b", "c"] }], about: "other" })
+  need(secAsk && secAsk.secret === true, "question asking for secret marks secret=true")
+  eq(JSON.stringify(secAsk.parts[0]!.choices), JSON.stringify([...SECRET_CHOICES]), "secret question gets only two fixed choices")
+  eq(isRisky({ about: secAsk.about, secret: secAsk.secret, kind: "asked" }), true, "secret question is risky")
+
+  // 3. Unread & approval parts have plain text (no T3 Code, no thread) and fixed Try again choice.
+  for (const parts of [unreadParts("leader"), unreadParts("task", 2), unreadParts("check", 2), unreadParts("judge"), approvalParts("task", 1)]) {
+    eq(parts.length, 1, "one part")
+    eq(JSON.stringify(parts[0]!.choices), JSON.stringify([TRY_AGAIN]), "fixed Try again choice")
+    need(!/t3 code|\bthread\b/i.test(parts[0]!.text), `plain wording required: ${parts[0]!.text}`)
+  }
+
+  // 4. Prompts: ASK_RULE in all 7 agent prompts, and "Questions already answered" appears when answered.
+  const proj: Project = store.save("project", {
+    id: "p-ask", name: "AskProj", url: "https://example.invalid/ask.git", branch: "main",
+    rule: "any", servers: [], push: "ask",
+    models: { god: "m", leader: "m", party: "m", judge: "m", helper: "m" },
+  })
+  const qBase: Quest = store.save("quest", {
+    id: "q-ask-1", n: 7, project: proj.id, title: "Add dark theme", goal: "Support dark theme",
+    state: "working", round: 1, at: Date.now() - 60_000,
+    questions: [{
+      id: "q-ask-1-q1", n: 1, who: "leader", thread: "thr-l", server: "alpha", at: Date.now() - 50_000,
+      parts: [{ text: "Keep high contrast?", choices: ["Yes", "No"] }],
+      about: "other", kind: "asked", state: "answered", answer: "Yes, AA contrast.", by: "owner", sent: true, ended: Date.now() - 40_000,
+    }],
+  })
+  const task1: Task = store.save("task", {
+    id: "q-ask-1-1", quest: qBase.id, n: 1, title: "Style tokens", brief: "Add tokens", role: "builder",
+    done_means: "Tokens exist", after: [], state: "running", tries: 1,
+    run: { server: "alpha", thread: "thr-b1", link: "t3://x", model: "m", started: Date.now() - 30_000 },
+  })
+  const allPrompts = [
+    ["leader", prompts.leader(proj, qBase, { brief: "Leader", tavern: "", files: "" })],
+    ["replan", prompts.replan(proj, qBase, { brief: "Leader", tavern: "", files: "", questBranch: "ichor/q7", done: [], failed: [], left: [], startAt: 2 })],
+    ["party", prompts.party(proj, qBase, task1, { base: "origin/ichor/q7", branch: "ichor/q7-1", before: [], files: "" })],
+    ["repair", prompts.repair(proj, qBase, { ...task1, role: "repair" }, { base: "origin/ichor/q7", branch: "ichor/q7-1", questBranch: "ichor/q7" })],
+    ["check", prompts.check(proj, qBase, task1, { questBranch: "ichor/q7", proofs: "" })],
+    ["shortCheck", prompts.shortCheck(proj, qBase, { commit: "abc", files: { shared: [], quest: [], main: [] } })],
+    ["judge", prompts.judge(proj, qBase, { tasks: [task1], files: "" })],
+  ] as const
+  for (const [name, text] of allPrompts) {
+    need(text.includes(prompts.ASK_RULE), `${name} prompt missing ASK_RULE`)
+    need(text.includes("Questions already answered:") && text.includes("Keep high contrast?") && text.includes("Yes, AA contrast."),
+      `${name} prompt missing answered questions block`)
+  }
+
+  // 5. Status: waitsForOwner, needsYou, say, badge, taskSay, hold, guest privacy, no forbidden words, unified whoLabel.
+  eq(whoLabel, statusWhoLabel, "ask.ts and status.ts must share one whoLabel function")
+  const now = Date.now()
+  const openBuilderQ: Question = {
+    id: "q-ask-1-q2", n: 2, who: "task", task: 1, thread: "thr-b1", server: "alpha", at: now - 10_000,
+    parts: [{ text: "Use CSS variables?", choices: ["Yes", "No"] }],
+    about: "other", kind: "asked", state: "open",
+  }
+  const qWithOpen: Quest = { ...qBase, questions: [...qBase.questions!, openBuilderQ] }
+  eq(waitsForOwner(qWithOpen, now), true, "waitsForOwner true for open question")
+  eq(needsYou(qWithOpen, now), true, "needsYou matches waitsForOwner")
+  const ownerStatus = say(qWithOpen, [task1], { now })
+  eq(ownerStatus.now, "The builder of task 1 asks you something.", "builder open question wording")
+  eq(ownerStatus.group, "you", "open question group is you")
+  eq(ownerStatus.needs, true, "open question needs=true")
+  need(!FORBIDDEN.test(ownerStatus.now) && !FORBIDDEN.test(ownerStatus.next) && !FORBIDDEN.test(ownerStatus.you) && line(ownerStatus).length <= 160,
+    `owner status clean: ${JSON.stringify(ownerStatus)}`)
+
+  // Exact visible wording across message and status for all four roles.
+  const roleCases: { who: Question["who"]; task?: number; phrase: string }[] = [
+    { who: "task", task: 2, phrase: "The builder of task 2 asks" },
+    { who: "check", task: 2, phrase: "The helper that checks task 2 asks" },
+    { who: "leader", phrase: "The Leader asks" },
+    { who: "judge", phrase: "The Angel asks" },
+  ]
+  for (const rc of roleCases) {
+    const rq: Question = {
+      id: `q-role-${rc.who}`, n: 10, who: rc.who, ...(rc.task !== undefined && { task: rc.task }),
+      thread: `thr-${rc.who}`, server: "alpha", at: now - 1_000,
+      parts: [{ text: "Continue?", choices: ["Yes"] }], about: "other", kind: "asked", state: "open",
+    }
+    const msg = questionMessageText(qBase, rq)
+    const st = say({ ...qBase, questions: [rq] }, [task1], { now })
+    need(msg.includes(`${rc.phrase}:`), `message for ${rc.who} must include "${rc.phrase}:", got:\n${msg}`)
+    need(st.now.startsWith(`${rc.phrase} `), `status for ${rc.who} must start with "${rc.phrase} ", got: ${st.now}`)
+    need(!/\bchat\b|\bthread\b|t3 code|https?:\/\/|t3:\/\//i.test(msg), `message must have no chat/thread/T3 Code/link:\n${msg}`)
+    need(!/\bchat\b|\bthread\b|t3 code|https?:\/\/|t3:\/\//i.test(`${st.now} ${st.next} ${st.you}`), `status must have no chat/thread/T3 Code/link: ${JSON.stringify(st)}`)
+  }
+  need(!/\bchat\b/i.test(ownerStatus.you) && ownerStatus.you.includes("God's conversation"),
+    `owner status must say God's conversation, never chat: ${ownerStatus.you}`)
+  const roomStatus = say({ ...qWithOpen, room: "r-room" }, [task1], { now })
+  need(!/\bchat\b/i.test(roomStatus.you) && roomStatus.you.includes("room"),
+    `room status must say room, never chat: ${roomStatus.you}`)
+  need(!/\bchat\b/i.test(SECRET_NOTICE), `SECRET_NOTICE must never say chat: ${SECRET_NOTICE}`)
+  need(prompts.steer("extra").includes("not an answer to a question"), "prompts.steer must say added words are not an answer to a question")
+  eq(badge(qWithOpen, { now }), "Question", "badge shows Question")
+  eq(taskSay(task1, qWithOpen, [task1]).word, "Asks you", "taskSay shows Asks you")
+
+  const guestStatus = say(qWithOpen, [task1], { guest: true, now })
+  eq(guestStatus.needs, false, "guest needs=false")
+  eq(guestStatus.group, "you", "guest group=you")
+  need(guestStatus.you.includes("owner"), `guest reads owner answers: ${guestStatus.you}`)
+  need(!FORBIDDEN.test(guestStatus.now) && !FORBIDDEN.test(guestStatus.you), "guest status clean")
+
+  // Held question (hold in the future) is not shown yet!
+  const qHeld: Quest = { ...qBase, questions: [{ ...openBuilderQ, hold: now + 30_000 }] }
+  eq(waitsForOwner(qHeld, now), false, "held question does not wait for owner yet")
+  eq(needsYou(qHeld, now), false, "held question needsYou=false")
+  eq(say(qHeld, [task1], { now }).needs, false, "held question say.needs=false")
+  // Once hold time passes, it IS shown!
+  eq(waitsForOwner(qHeld, now + 31_000), true, "expired hold waits for owner")
+
+  // 6. mayHold hook + openQuestions across workspaces & rooms + closeQuestions.
+  setMayHold(() => 30_000)
+  const recHeld = recordQuestion(qBase, {
+    who: "task", task: 1, run: task1.run!, parts: [{ text: "Held question?", choices: [] }],
+    about: "other", kind: "asked",
+  })
+  need(recHeld.created && !!recHeld.question.hold, "mayHold sets hold")
+  need(!store.get("message", `ask-${recHeld.question.id}`), "held question posts no chat message yet")
+  eq(openQuestions(proj.id).length, 0, "openQuestions hides held by default")
+  eq(openQuestions(proj.id, undefined, { includeHeld: true }).length, 1, "openQuestions includeHeld shows held")
+  // After hold expires, ensureQuestionMessage posts it once.
+  const posted = ensureQuestionMessage(recHeld.quest, recHeld.question, recHeld.question.hold! + 1)
+  need(posted && posted.id === `ask-${recHeld.question.id}` && posted.asks === true, "message posted once hold expires")
+  setMayHold(() => false)
+
+  // formatAnswerForAgent: single part, free-form multi-part, numbered multi-part, line-per-part multi-part.
+  eq(formatAnswerForAgent({ ...openBuilderQ, state: "answered", answer: "Yes, use vars" }), "Yes, use vars", "single-part exact words")
+  const multiText = formatAnswerForAgent({
+    ...openBuilderQ,
+    parts: [{ text: "Q1?", choices: [] }, { text: "Q2?", choices: [] }],
+    state: "answered",
+    answer: "A1 and A2",
+  })
+  need(multiText.includes("1. Q1?") && multiText.includes("2. Q2?") && multiText.includes("A1 and A2"), "multi-part includes each question")
+  const numberedMulti = formatAnswerForAgent({
+    ...openBuilderQ,
+    parts: [{ text: "Which color?", choices: [] }, { text: "Which size?", choices: [] }],
+    state: "answered",
+    answer: "1. Dark blue\n2. Large",
+  })
+  eq(numberedMulti, "1. Which color?\nAnswer: Dark blue\n\n2. Which size?\nAnswer: Large", "numbered multi-part pairs each question with its answer")
+  const lineMulti = formatAnswerForAgent({
+    ...openBuilderQ,
+    parts: [{ text: "Which color?", choices: [] }, { text: "Which size?", choices: [] }],
+    state: "answered",
+    answer: "Dark blue\nLarge",
+  })
+  eq(lineMulti, "1. Which color?\nAnswer: Dark blue\n\n2. Which size?\nAnswer: Large", "line-per-part multi-part pairs each question with its answer")
+
+  // hasUnreadAsk: finished answer beats ask for every role.
+  eq(hasUnreadAsk("leader", { ask: [{ question: "Q?" }] }), true, "leader pure ask")
+  eq(hasUnreadAsk("leader", { tasks: [{ n: 1 }], ask: [{ question: "Q?" }] }), false, "leader finished plan beats ask")
+  eq(hasUnreadAsk("task", { ask: [{ question: "Q?" }] }), true, "task pure ask")
+  eq(hasUnreadAsk("task", { done: true, ask: [{ question: "Q?" }] }), false, "task finished done beats ask")
+  eq(hasUnreadAsk("check", { ask: [{ question: "Q?" }] }), true, "check pure ask")
+  eq(hasUnreadAsk("check", { passed: true, ask: [{ question: "Q?" }] }), false, "check finished passed beats ask")
+  eq(hasUnreadAsk("judge", { ask: [{ question: "Q?" }] }), true, "judge pure ask")
+  eq(hasUnreadAsk("judge", { passed: false, ask: [{ question: "Q?" }] }), false, "judge finished verdict beats ask")
+
+  // 7. Servers: open question run takes no room and is excluded from running().
+  store.save("server", { id: "alpha", ssh: null, on: true })
+  store.show("server", { id: "alpha", ssh: null, on: true, load: { at: Date.now(), online: true, cores: 4, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 } })
+  store.save("quest", { ...qWithOpen })
+  need(!running("alpha").some(r => r.thread === "thr-b1"), "open question run excluded from running()")
+  need(room(store.get("server", "alpha")!, qWithOpen.id) > 0, "server still has room")
+  need(onlyQuestions(qWithOpen, [task1]), "onlyQuestions true when only asking task remains")
+
+  // Close open question -> no longer waitsForOwner.
+  eq(closeQuestions(qWithOpen, "Done testing"), 1, "closeQuestions closes 1 open question")
+  eq(waitsForOwner(store.get("quest", qWithOpen.id)!), false, "closed question does not wait for owner")
+
+  // 8. History: asks/answered counts time as owner ONLY when nothing else of the quest ran.
+  const M = 60_000
+  const t0 = now - 30 * M
+  const qHist: Quest = {
+    id: "q-hist", n: 8, project: proj.id, title: "Hist", goal: "Hist", state: "delivered", round: 1,
+    at: t0, ended: t0 + 30 * M,
+    events: [
+      { at: t0, what: "posted" },
+      { at: t0, what: "begun", n: 1, server: "alpha", model: "m" },
+      { at: t0, what: "begun", n: 2, server: "alpha", model: "m" },
+      // 0..5m: both tasks building (5m building)
+      { at: t0 + 5 * M, what: "asks", who: "task", n: 1, why: "Q?" },
+      // 5..10m: task 1 asks, but task 2 is STILL building! -> counts as building (5m building)
+      { at: t0 + 10 * M, what: "done", n: 2, server: "alpha" },
+      // 10..20m: task 2 done, ONLY task 1's question open -> counts as owner (10m owner)
+      { at: t0 + 20 * M, what: "answered", who: "task", n: 1, why: "A" },
+      // 20..25m: task 1 resumes building (5m building)
+      { at: t0 + 25 * M, what: "done", n: 1, server: "alpha" },
+      { at: t0 + 25 * M, what: "judge", n: 1, server: "alpha", model: "m" },
+      { at: t0 + 26 * M, what: "asks", who: "judge", why: "Ship?" },
+      // 26..29m: judge asks, nothing else running -> counts as owner (3m owner)
+      { at: t0 + 29 * M, what: "answered", who: "judge", why: "Yes" },
+      // 29..30m: judge finishes (1m judging)
+      { at: t0 + 30 * M, what: "passed", n: 1, server: "alpha", model: "m" },
+      { at: t0 + 30 * M, what: "delivered" },
+    ],
+  }
+  const h = past(qHist, [], t0 + 30 * M)
+  const sum = PARTS.reduce((acc, k) => acc + h.parts[k], 0)
+  need(Math.abs(sum - 30) < 1e-6, `Parts must add up to 30m, got ${sum}`)
+  need(Math.abs(h.parts.building - 15) < 1e-6, `Expected 15m building (5 + 5 while T2 ran + 5 after answer), got ${h.parts.building}`)
+  need(Math.abs(h.parts.owner - 13) < 1e-6, `Expected 13m owner (10 after T2 finished + 3 during judge ask), got ${h.parts.owner}`)
+  need(Math.abs(h.parts.judging - 2) < 1e-6, `Expected 2m judging (1 before ask + 1 after answer), got ${h.parts.judging}`)
+
+  // 9. Message text has no link, no T3 Code, no thread.
+  const msgText = questionMessageText(qWithOpen, openBuilderQ)
+  need(msgText.includes("Quest 7:") && msgText.includes("Add dark theme") && msgText.includes("Use CSS variables?") && msgText.includes("Yes"),
+    `Message text incomplete:\n${msgText}`)
+  need(!/t3 code|t3:\/\/|https?:\/\/|\bthread\b/i.test(msgText), `Message text has forbidden terms:\n${msgText}`)
+
+  // 10. answerQuestion refuses nonexistent quest/question cleanly.
+  eq(answerQuestion("no-quest", "no-q", "hi", "owner").ok, false, "unknown quest refused")
+  eq(answerQuestion(qWithOpen.id, "no-q", "hi", "owner").ok, false, "unknown question refused")
+
+  // 11. line.ts: a quest with onlyQuestions=true does not hold back overlapping quests.
+  const { reallyWorking } = await import("../../src/line.ts")
+  eq(reallyWorking({ state: "working", begun: true, onlyQuestions: true }), false, "onlyQuestions quest is not reallyWorking")
+  eq(reallyWorking({ state: "working", begun: true, onlyQuestions: false }), true, "active quest without onlyQuestions is reallyWorking")
+
+  // 12. t3.send refuses a waiting thread with t3.Asking unless { answers: true }, on try 1 and on later tries.
+  {
+    const stateFile = join(home, "fake-t3-state.json")
+    const logFile = join(home, "fake-t3-sends.log")
+    const t3Home = process.env.T3CODE_HOME!
+    const fakeT3Dir = join(t3Home, "runtime", "versions", "fake")
+    mkdirSync(join(t3Home, "userdata"), { recursive: true })
+    mkdirSync(fakeT3Dir, { recursive: true })
+    writeFileSync(join(t3Home, "userdata", "server-runtime.json"), JSON.stringify({ serverVersion: "fake" }))
+    const fakeT3 = join(fakeT3Dir, "t3")
+    writeFileSync(fakeT3, `#!${process.execPath}
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs"
+const args = process.argv.slice(2)
+const st = JSON.parse(readFileSync(${JSON.stringify(stateFile)}, "utf8"))
+if (args[0] === "thread" && args[1] === "show") {
+  st.shows = (st.shows ?? 0) + 1
+  const pending = Array.isArray(st.pendingSeq) ? (st.pendingSeq[Math.min(st.shows - 1, st.pendingSeq.length - 1)] ?? 0) : (st.pending ?? 0)
+  writeFileSync(${JSON.stringify(stateFile)}, JSON.stringify(st))
+  console.log(JSON.stringify({
+    thread: {
+      status: pending ? "running" : "completed",
+      link: "t3://fake",
+      updatedAt: new Date().toISOString(),
+      runCount: st.runCount ?? 1,
+      pendingRequestCount: pending,
+      pendingQuestionRequestIds: pending ? ["req-1"] : [],
+    },
+    messages: [],
+  }))
+  process.exit(0)
+}
+if (args[0] === "thread" && args[1] === "send") {
+  const body = await new Response(Bun.stdin.stream()).text()
+  appendFileSync(${JSON.stringify(logFile)}, body + "\\n---\\n")
+  if (st.failFirstSend && !st.failedOnce) {
+    st.failedOnce = true
+    writeFileSync(${JSON.stringify(stateFile)}, JSON.stringify(st))
+    console.error("timed out")
+    process.exit(1)
+  }
+  console.log(JSON.stringify({ ok: true }))
+  process.exit(0)
+}
+process.exit(1)
+`)
+    chmodSync(fakeT3, 0o755)
+    const srv = store.save("server", { id: "local-ask", ssh: null, on: true })
+    const run = { server: srv.id, thread: "thr-wait", link: "t3://fake", model: "m", started: Date.now() }
+
+    // 12a. Pending request on try 1 -> throws t3.Asking and sends nothing.
+    writeFileSync(stateFile, JSON.stringify({ pending: 1, runCount: 1 }))
+    writeFileSync(logFile, "")
+    let threwAsking = false
+    let errSeen: unknown
+    try {
+      await t3.send(run, "extra words", srv)
+    } catch (e) {
+      errSeen = e
+      threwAsking = e instanceof t3.Asking
+    }
+    need(threwAsking, `t3.send must throw t3.Asking when pendingRequestCount > 0 without answers:true, got ${String(errSeen)}`)
+    eq(readFileSync(logFile, "utf8"), "", "t3.send must send nothing when refused")
+
+    // 12b. With { answers: true }, t3.send delivers to the waiting thread.
+    await t3.send(run, "owner answer", srv, { answers: true })
+    need(readFileSync(logFile, "utf8").includes("owner answer"), "t3.send with answers:true must send")
+
+    // 12c. Becomes pending between try 1 (transient failure) and try 2 -> throws t3.Asking on try 2, no 2nd send.
+    writeFileSync(stateFile, JSON.stringify({ pendingSeq: [0, 1], runCount: 1, failFirstSend: true }))
+    writeFileSync(logFile, "")
+    let threwOnRetry = false
+    try {
+      await t3.send(run, "retry words", srv)
+    } catch (e) {
+      threwOnRetry = e instanceof t3.Asking
+    }
+    need(threwOnRetry, "t3.send must check pendingRequestCount before EACH try and throw t3.Asking on try 2")
+    eq(readFileSync(logFile, "utf8").split("---").filter(s => s.trim()).length, 1, "t3.send must not send on try 2 after thread became pending")
+  }
+
+  // 13. Guest view of a quest in src/rooms.ts exposes ONLY the 12 allowed question fields and omits held questions.
+  {
+    const guestUser: User = store.save("user", { id: "u-guest", name: "Guest", email: "g@example.test", role: "guest", at: now })
+    const ownerUser: User = store.save("user", { id: "u-owner", name: "Owner", email: "o@example.test", role: "owner", at: now })
+    const roomDoc: Room = store.save("room", { id: "r-guest-q", name: "Lobby", owner: ownerUser.id, members: [ownerUser.id, guestUser.id], gods: [proj.id], at: now })
+    const roomQuest: Quest = store.save("quest", {
+      id: "q-room-guest", n: 9, project: proj.id, room: roomDoc.id, title: "Room quest", goal: "Secret goal",
+      state: "working", round: 1, at: now - 5_000,
+      questions: [
+        {
+          id: "q-rg-1", n: 1, who: "task", task: 2, thread: "thr-secret-1", server: "alpha-secret",
+          at: now - 4_000, parts: [{ text: "Public open?", choices: ["Yes", "No"] }],
+          about: "other", kind: "asked", secret: false, state: "open",
+        },
+        {
+          id: "q-rg-2", n: 2, who: "leader", thread: "thr-secret-2", server: "alpha-secret",
+          at: now - 3_000, parts: [{ text: "Held by God?", choices: [] }],
+          about: "other", kind: "asked", hold: now + 60_000, state: "open",
+        },
+        {
+          id: "q-rg-3", n: 3, who: "task", task: 2, thread: "thr-secret-3", server: "alpha-secret",
+          at: now - 2_000, parts: [{ text: "Answered Q?", choices: ["A"] }],
+          about: "keys", kind: "asked", secret: true, state: "answered", answer: "In settings", by: "owner",
+          why: "internal-why", sent: true, ended: now - 1_000,
+          ...({ atRunCount: 2, atTextHash: "abc" } as object),
+        } as Question,
+        {
+          id: "q-rg-4", n: 4, who: "check", task: 1, thread: "thr-secret-4", server: "alpha-secret",
+          at: now - 1_500, parts: [{ text: "Closed Q?", choices: [] }],
+          about: "delete", kind: "unread", state: "closed", why: "The agent went on", ended: now - 500,
+        },
+      ],
+    })
+    const guestMe = { id: guestUser.id, name: guestUser.name, email: guestUser.email, role: "guest" as const, owner: false, session: "s-guest" }
+    const view = roomsMod.guest(roomsMod.scope(guestMe), "quest", roomQuest) as Quest | undefined
+    need(view && Array.isArray(view.questions), `Guest quest view must include visible questions: ${JSON.stringify(view)}`)
+    eq(view.questions!.length, 3, "Guest quest view must omit held questions")
+    need(!view.questions!.some(x => x.id === "q-rg-2"), "Held question must be left out of guest view")
+
+    const ALLOWED = ["id", "n", "who", "task", "at", "parts", "kind", "secret", "state", "answer", "by", "ended"]
+    const ALLOWED_SET = new Set(ALLOWED)
+    const FORBIDDEN_KEYS = ["thread", "server", "why", "hold", "about", "sent", "atRunCount", "atTextHash"]
+    for (const qItem of view.questions!) {
+      for (const k of Object.keys(qItem)) {
+        need(ALLOWED_SET.has(k), `Guest question leaked disallowed key "${k}": ${JSON.stringify(qItem)}`)
+      }
+      for (const fk of FORBIDDEN_KEYS) {
+        need(!(fk in qItem), `Guest question must never contain "${fk}"`)
+      }
+    }
+    const fullGuestQ = view.questions!.find(x => x.id === "q-rg-3")!
+    eq(
+      JSON.stringify(Object.keys(fullGuestQ).sort()),
+      JSON.stringify([...ALLOWED].sort()),
+      "Fully populated guest question must have the exact 12 allowed fields",
+    )
+    const rawJson = JSON.stringify(view)
+    for (const secretStr of ["thr-secret", "alpha-secret", "internal-why", "Held by God", "The agent went on"]) {
+      need(!rawJson.includes(secretStr), `Guest quest JSON leaked "${secretStr}": ${rawJson}`)
+    }
+  }
+
+  // 14. wordsTotal, unheard, and hear: >30 words with wordsCut, same number twice, older copy must not lower heard, run without heard.
+  {
+    const baseRun: Run = { server: "alpha", thread: "thr-h", link: "t3://h", model: "m", started: now }
+    const q3: Pick<Quest, "words" | "wordsCut"> = { words: ["w1", "w2", "w3"] }
+    eq(wordsTotal({}), 0, "empty quest wordsTotal is 0")
+    eq(wordsTotal(q3), 3, "3-word quest wordsTotal is 3")
+
+    // Run without heard (stored before this change) counts as told everything.
+    eq(JSON.stringify(unheard(q3, baseRun)), "[]", "run without heard counts as told everything")
+    eq(JSON.stringify(unheard(q3, undefined)), "[]", "undefined run counts as told everything")
+
+    // Starting at heard=0 sees all words; advancing hears them.
+    const r0 = hear(baseRun, 0)
+    eq(r0.heard, 0, "hear initializes heard=0 on new run")
+    eq(JSON.stringify(unheard(q3, r0)), JSON.stringify(["w1", "w2", "w3"]), "heard=0 sees all 3 words")
+    const r2 = hear(r0, 2)
+    eq(r2.heard, 2, "hear advances to 2")
+    eq(JSON.stringify(unheard(q3, r2)), JSON.stringify(["w3"]), "heard=2 leaves only w3")
+    const r3 = hear(r2, 3)
+    eq(JSON.stringify(unheard(q3, r3)), "[]", "heard=3 leaves nothing unheard")
+
+    // Same number twice is idempotent.
+    const r3Again = hear(r3, 3)
+    eq(r3Again.heard, 3, "hear with same number twice keeps heard=3")
+    eq(JSON.stringify(unheard(q3, r3Again)), "[]", "unheard still empty after same number twice")
+
+    // Older copy of the run must not lower heard.
+    const oldCopy = hear(r0, 1)
+    const newer = hear(oldCopy, 3)
+    eq(oldCopy.heard, 1, "hear does not mutate older copy")
+    eq(newer.heard, 3, "newer copy has heard=3")
+    const afterOlder = hear(newer, oldCopy.heard!)
+    eq(afterOlder.heard, 3, "applying older copy's heard must not lower heard")
+    eq(hear(newer, 0).heard, 3, "hear(newer, 0) must not lower heard")
+    eq(hear(newer, -5).heard, 3, "negative n must not lower heard")
+
+    // More than 30 words: Quest.words keeps only the last 30 and Quest.wordsCut counts dropped ones at front.
+    const all35 = Array.from({ length: 35 }, (_, i) => `word-${i + 1}`)
+    const q35: Pick<Quest, "words" | "wordsCut"> = { words: all35.slice(-30), wordsCut: 5 }
+    eq(wordsTotal(q35), 35, "35 total words with wordsCut=5")
+    eq(JSON.stringify(unheard(q35, baseRun)), "[]", "run without heard still told everything even with wordsCut")
+
+    const rAt30 = hear(baseRun, 30)
+    eq(
+      JSON.stringify(unheard(q35, rAt30)),
+      JSON.stringify(["word-31", "word-32", "word-33", "word-34", "word-35"]),
+      "heard=30 with 35 total words returns last 5 words",
+    )
+    const rAt35 = hear(rAt30, 35)
+    eq(JSON.stringify(unheard(q35, rAt35)), "[]", "heard=35 has nothing unheard")
+    eq(hear(rAt35, 35).heard, 35, "same number twice at 35 keeps 35")
+    eq(hear(rAt35, rAt30.heard!).heard, 35, "older copy at 30 must not lower 35")
+
+    // If heard is behind wordsCut, unheard returns all 30 stored words without error.
+    const rBehind = hear(baseRun, 2)
+    const behindWords = unheard(q35, rBehind)
+    eq(behindWords.length, 30, "heard < wordsCut returns all 30 stored words")
+    eq(behindWords[0], "word-6", "first stored word is word-6")
+    eq(behindWords[29], "word-35", "last stored word is word-35")
+
+    // Adding 3 more words (38 total, wordsCut=8) still lets rAt35 see exactly the 3 new words.
+    const all38 = Array.from({ length: 38 }, (_, i) => `word-${i + 1}`)
+    const q38: Pick<Quest, "words" | "wordsCut"> = { words: all38.slice(-30), wordsCut: 8 }
+    eq(wordsTotal(q38), 38, "38 total words with wordsCut=8")
+    eq(
+      JSON.stringify(unheard(q38, rAt35)),
+      JSON.stringify(["word-36", "word-37", "word-38"]),
+      "rAt35 sees only the 3 newly added words after wordsCut grows to 8",
+    )
+  }
+
+  console.log("All ask checks passed (parseAsk, secrets, prompts, status, hold, openQuestions, servers, history, messages, line, t3.send refusal, guest view, unheard/hear/wordsCut).")
+} finally {
+  rmSync(home, { recursive: true, force: true })
+}

@@ -164,7 +164,7 @@ export type RunTurn = {
 }
 
 /** Work of one agent: a thread of T3 Code on one server. */
-export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn }
+export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Pending question request ids stored before sending ASK_TOOL to this thread. */ toolAsked?: string[]; /** True while waiting for the agent's reply after sending ASK_TOOL. */ toolAsking?: boolean; /** How many words of the quest this agent was told, counted over the whole life of the quest. */ heard?: number; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn }
 
 /** A setting change or Ichor wish proposed by nightly care, waiting for the owner to approve or decline. */
 export type Suggest = {
@@ -219,6 +219,8 @@ export type Message = {
   missed?: number
   state?: "failed"
   quest?: string
+  /** The open or answered agent question this message presents. */
+  question?: string
   /** How many Gods passed it on, so that they never talk in circles. */
   hops?: number
   /** The answer of another God, which is not answered to it again. */
@@ -295,9 +297,34 @@ export type WaitCause = "room" | "quest" | "owner" | "limit" | "git"
 export type StuckCause = "plans" | "rounds" | "merge" | "send" | "live" | "answer" | "error"
 export type StepKind = "branch" | "start" | "join" | "send"
 export type MergeFrom = "task" | "quest" | "other" | "clean"
+export type QuestionAbout = "delete" | "money" | "keys" | "live" | "other" | "unknown"
+export type QuestionWho = "leader" | "task" | "check" | "judge"
+export type QuestionKind = "asked" | "unread" | "approval"
+export type QuestionPart = { text: string; choices: string[] }
+export type Question = {
+  id: string
+  n: number
+  who: QuestionWho
+  task?: number
+  thread: string
+  server: string
+  at: number
+  parts: QuestionPart[]
+  about: QuestionAbout
+  kind: QuestionKind
+  secret?: boolean
+  hold?: number
+  state: "open" | "answered" | "closed"
+  answer?: string
+  by?: "owner" | "god"
+  why?: string
+  sent?: boolean
+  ended?: number
+}
+
 export type Happened = {
   at: number
-  what: "posted" | "taken" | "planned" | "go" | "added" | "leader" | "begun" | "check" | "done" | "again" | "lost" | "judge" | "back" | "passed" | "pushing" | "delivered" | "stuck" | "paused" | "resumed" | "stopped" | "waits" | "on" | "step"
+  what: "posted" | "taken" | "planned" | "go" | "added" | "leader" | "begun" | "check" | "done" | "again" | "lost" | "judge" | "back" | "passed" | "pushing" | "delivered" | "stuck" | "paused" | "resumed" | "stopped" | "waits" | "on" | "step" | "asks" | "answered"
   n?: number
   who?: string
   server?: string
@@ -329,6 +356,8 @@ export type Quest = {
   goal: string
   /** The exact words of the person, and what was added later. */
   words?: string[]
+  /** How many old words were cut off at the front of words (which keeps only the last 30). */
+  wordsCut?: number
   media?: string[]
   room?: string
   by?: string
@@ -399,6 +428,8 @@ export type Quest = {
   events?: Happened[]
   /** Path of this quest's delivery plan record in the God's own folder. */
   planFile?: string
+  /** Questions asked by agents of this quest, waiting for or answered by the owner or God. */
+  questions?: Question[]
 }
 
 export type Role = "scout" | "builder" | "tester" | "repair"

@@ -94,7 +94,7 @@ async function titled(s: Server, p: Project, name: string): Promise<Listed[] | u
 
 const GONE = /\bthread\b[^\r\n]*no longer available/i
 
-type Shown = { thread: { status: string; link: string; branch?: string | null; updatedAt: string; runCount?: number; pendingRequestCount?: number }; messages?: { role: string; text: string }[]; error?: unknown }
+type Shown = { thread: { status: string; link: string; branch?: string | null; updatedAt: string; runCount?: number; pendingRequestCount?: number; pendingQuestionRequestIds?: string[] | null }; messages?: { role: string; text: string }[]; error?: unknown }
 async function show(s: Server, thread: string, messages = 0): Promise<Shown | Ran> {
   const r = await cli(s, `"$T3" thread show "$ID" --messages "$N" --json`, { ID: thread, N: `${messages}` }, "", 25_000)
   const d = read(r.out) as Shown | undefined
@@ -140,9 +140,14 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
         // A busy thread cannot change its model, and keeps the one it has until the next time.
         if (!c.ok) console.warn("The God keeps its model for now:", short(c))
         const run = made(old.threadId, old.link)
-        await send(run, x.message, s)
-        const d = await show(s, old.threadId)
-        return { ...run, branch: ("thread" in d && d.thread.branch) || x.branch }
+        try {
+          await send(run, x.message, s)
+          const d = await show(s, old.threadId)
+          return { ...run, branch: ("thread" in d && d.thread.branch) || x.branch }
+        } catch (e) {
+          if (e instanceof Asking) void stop(run).catch(() => {})
+          else throw e
+        }
       }
     }
 
@@ -180,16 +185,52 @@ const at = (r: Pick<Run, "server">) => {
   return s
 }
 
-/** Gives a thread its next message. A busy thread gets it as its next turn. */
-export async function send(r: Run, text: string, s = at(r)) {
+/** Thrown by send() when the target thread has a pending request and the caller did not opt in with answers: true. */
+export class Asking extends Error {
+  readonly pendingRequestCount: number
+  readonly pendingQuestionRequestIds: string[]
+  constructor(pendingRequestCount: number, pendingQuestionRequestIds: string[] = []) {
+    super("The thread waits for an answer to a question.")
+    this.name = "Asking"
+    this.pendingRequestCount = pendingRequestCount
+    this.pendingQuestionRequestIds = pendingQuestionRequestIds
+  }
+}
+
+export type SendOpts = {
+  /** Only callers that answer a pending question (answer delivery, ASK_TOOL, STOP) may pass true. */
+  answers?: boolean
+}
+
+/** Gives a thread its next message. A busy thread gets it as its next turn. Refuses a waiting thread unless opts.answers is true. */
+export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, maybeOpts?: SendOpts) {
+  const s = sOrOpts && "id" in sOrOpts ? sOrOpts : at(r)
+  const opts = sOrOpts && !("id" in sOrOpts) ? sOrOpts : maybeOpts
+  const answers = !!opts?.answers
   fits(text)
-  let before: number | undefined, why = "The server does not answer."
+  let before: number | undefined
+  let beforePending: number | undefined
+  let beforeQIds: string[] | undefined
+  let why = "The server does not answer."
   for (let n = 1; n <= 3; n++) {
     const d = await show(s, r.thread)
     if ("thread" in d) {
+      const curCount = d.thread.runCount ?? 0
+      const curPending = d.thread.pendingRequestCount ?? 0
+      const curQIds = Array.isArray(d.thread.pendingQuestionRequestIds)
+        ? d.thread.pendingQuestionRequestIds.filter((x): x is string => typeof x === "string")
+        : []
       // One more turn than before: the message of a try without an answer did arrive.
-      if (before !== undefined && (d.thread.runCount ?? 0) > before) return
-      before ??= d.thread.runCount ?? 0
+      if (before !== undefined && curCount > before) return
+      // A pending question disappeared after a failed try: do not send again (it would start a new turn).
+      if (beforePending !== undefined && beforePending > 0) {
+        const idsGone = beforeQIds?.length ? beforeQIds.some(id => !curQIds.includes(id)) : false
+        if (curPending < beforePending || idsGone) return
+      }
+      if (curPending > 0 && !answers) throw new Asking(curPending, curQIds)
+      before ??= curCount
+      beforePending ??= curPending
+      beforeQIds ??= curQIds
       const x = await cli(s, `"$T3" thread send "$ID" - --json`, { ID: r.thread }, text)
       if (x.ok) return
       why = short(x)
@@ -203,18 +244,41 @@ export async function send(r: Run, text: string, s = at(r)) {
   throw new Error(`T3 Code on ${r.server} did not take the message: ${why}`)
 }
 
-export type Look = { state: "busy" | "done" | "failed" | "unknown"; text: string; link: string; why?: string; runCount?: number }
+export type Look = {
+  state: "busy" | "done" | "failed" | "unknown" | "asks"
+  text: string
+  link: string
+  why?: string
+  runCount?: number
+  pendingRequestCount?: number
+  pendingQuestionRequestIds?: string[] | null
+  gone?: boolean
+}
 
 export async function look(r: Run): Promise<Look> {
   const d = await show(at(r), r.thread, 1)
   if (!("thread" in d)) {
     const gone = /no longer available/i.test(said(d))
-    return { state: gone ? "failed" : "unknown", text: "", link: r.link, why: gone ? "The thread is gone from T3 Code." : short(d) }
+    return { state: gone ? "failed" : "unknown", text: "", link: r.link, why: gone ? "The thread is gone from T3 Code." : short(d), ...(gone && { gone: true }) }
   }
-  const { status, link, updatedAt, pendingRequestCount, runCount } = d.thread
+  const { status, link, updatedAt, pendingRequestCount, pendingQuestionRequestIds, runCount } = d.thread
   const last = d.messages?.at(-1)
   const text = last?.role === "assistant" ? last.text : ""
-  if (pendingRequestCount) return { state: "failed", text, link, runCount, why: "The agent waits for an answer to a question. Open the thread to give it." }
+  if (pendingRequestCount) {
+    const qIds = Array.isArray(pendingQuestionRequestIds) ? pendingQuestionRequestIds.filter((x): x is string => typeof x === "string") : []
+    const approval = pendingRequestCount > qIds.length
+    return {
+      state: "asks",
+      text,
+      link,
+      runCount,
+      pendingRequestCount,
+      pendingQuestionRequestIds: qIds,
+      why: approval
+        ? "The agent waits for a permission that Ichor cannot give."
+        : "The agent waits for an answer that Ichor cannot read.",
+    }
+  }
   // Without a question, "waiting" is a turn that waits for its own background work and goes on by itself.
   if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link, runCount }
   if (status !== "completed" && status !== "idle") return { state: "failed", text, link, runCount, why: d.error ? JSON.stringify(d.error).slice(0, 300) : `The agent ended with "${status}".` }
@@ -255,12 +319,14 @@ export async function stop(r: Run, onSettled?: (res: Settled) => void): Promise<
       onSettled?.({ ok: false, why: first.why ?? "The server did not answer." })
       return
     }
-    if (first.state !== "busy") {
+    const canSend = first.state === "busy"
+      || (first.state === "asks" && first.pendingRequestCount === 1 && (first.pendingQuestionRequestIds?.length ?? 0) === 1)
+    if (!canSend) {
       const res = await settle(r)
       onSettled?.(res)
       return
     }
-    await send(r, STOP)
+    await send(r, STOP, { answers: true })
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e)
     if (GONE.test(why)) {
@@ -276,7 +342,7 @@ export async function stop(r: Run, onSettled?: (res: Settled) => void): Promise<
       for (const end = Date.now() + stopTiming.waitMs; Date.now() < end;) {
         await Bun.sleep(stopTiming.pollMs)
         const l = await look(r)
-        if (l.state === "done" || l.state === "failed") {
+        if (l.state === "done" || l.state === "failed" || l.state === "asks") {
           const res = await settle(r)
           onSettled?.(res)
           return

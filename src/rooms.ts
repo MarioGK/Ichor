@@ -42,8 +42,8 @@ export function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | u
       return s.rooms.has(id) ? { id, name, owner, members, gods, at, ...(lines && { fresh: lines }) } as Room : undefined
     }
     case "message": {
-      const { id, project, room, from, by, text, media, at, note, became, quest, state, asks, re } = doc as Docs["message"]
-      return inRoom(room) ? { id, project, room, from, by, text, media, at, note, became, quest, state, asks, ...(re && { re }) } as Message : undefined
+      const { id, project, room, from, by, text, media, at, note, became, quest, question, state, asks, re } = doc as Docs["message"]
+      return inRoom(room) ? { id, project, room, from, by, text, media, at, note, became, quest, question, state, asks, ...(re && { re }) } as Message : undefined
     }
     case "user": {
       const { id, name, email, role, at, seen, feast, looked } = doc as Docs["user"]
@@ -52,8 +52,30 @@ export function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | u
         : undefined
     }
     case "quest": {
-      const { id, n, project, room, title, state, plan, built, at, ended } = doc as Docs["quest"]
-      return inRoom(room) ? { id, n, project, room, title, state, at, ended, goal: "", round: 0, built, plan: plan && { summary: plan.summary, tests: [], risks: [], assumed: [] } } as Docs["quest"] : undefined
+      const { id, n, project, room, title, state, plan, built, at, ended, questions } = doc as Docs["quest"]
+      if (!inRoom(room)) return undefined
+      const now = Date.now()
+      const visible = questions
+        ?.filter(q => !(q.hold && q.hold > now))
+        .map(q => ({
+          id: q.id,
+          n: q.n,
+          who: q.who,
+          ...(q.task !== undefined && { task: q.task }),
+          at: q.at,
+          parts: q.parts.map(p => ({ text: p.text, choices: [...p.choices] })),
+          kind: q.kind,
+          ...(q.secret !== undefined && { secret: q.secret }),
+          state: q.state,
+          ...(q.answer !== undefined && { answer: q.answer }),
+          ...(q.by !== undefined && { by: q.by }),
+          ...(q.ended !== undefined && { ended: q.ended }),
+        }))
+      return {
+        id, n, project, room, title, state, at, ended, goal: "", round: 0, built,
+        plan: plan && { summary: plan.summary, tests: [], risks: [], assumed: [] },
+        ...(visible?.length && { questions: visible }),
+      } as Docs["quest"]
     }
     case "media": {
       const { id, name, type, size, by, at, room } = doc as Docs["media"]

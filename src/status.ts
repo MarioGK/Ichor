@@ -5,7 +5,7 @@
 import { inferCause, partialNote, past, stateWord, type Cause, type Who } from "./history.ts"
 import { needsYou } from "./needs.ts"
 export { needsYou, partialNote, stateWord }
-import type { Happened, MergeFrom, Message, Quest, QuestState, Role, StuckCause, Task, WaitCause } from "./types.ts"
+import type { Happened, MergeFrom, Message, Quest, QuestState, Question, QuestionWho, Role, StuckCause, Task, WaitCause } from "./types.ts"
 
 export type StatusGroup = "you" | "run" | "wait" | "done"
 
@@ -115,6 +115,23 @@ const isWaitCause = (x: unknown): x is WaitCause =>
 const isStuckCause = (x: unknown): x is StuckCause =>
   x === "plans" || x === "rounds" || x === "merge" || x === "send" || x === "live" || x === "answer" || x === "error"
 
+/** Open questions on a quest that are currently visible to the owner (not held by the God). */
+export function shownQuestions(q: Pick<Quest, "questions">, now = Date.now()): Question[] {
+  return (q.questions ?? []).filter(x => x.state === "open" && (!x.hold || x.hold <= now))
+}
+
+/** One function deciding whether a quest currently waits for the owner. */
+export function waitsForOwner(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "questions">>, now = Date.now()): boolean {
+  return needsYou(q, now)
+}
+
+/** Plain label for who is asking, shared by messages, cards, and quest pages. */
+export function whoLabel(who: QuestionWho, task?: number): string {
+  if (who === "leader") return "The Leader"
+  if (who === "judge") return "The Angel"
+  if (who === "check") return task !== undefined ? `The helper that checks task ${task}` : "The helper"
+  return task !== undefined ? `The builder of task ${task}` : "The builder"
+}
 /** The open wait from a quest's events, matching src/quests.ts. */
 export function openWait(q: Pick<Quest, "events">): { open: boolean; cause?: WaitCause } {
   const events = q.events ?? []
@@ -779,7 +796,21 @@ export function say(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): Status {
     }
   }
 
-  if (opts.guest) return guestHandlers[q.state](opts)
+  const at = opts.now ?? Date.now()
+  const openQs = q.state !== "delivered" && q.state !== "stopped" ? shownQuestions(q, at) : []
+
+  if (opts.guest) {
+    if (openQs.length > 0 && q.state !== "asking" && q.state !== "push?" && q.state !== "stuck") {
+      return {
+        now: "An agent asks a question.",
+        next: "Work continues once the owner answers.",
+        you: "The owner answers this question.",
+        needs: false,
+        group: "you",
+      }
+    }
+    return guestHandlers[q.state](opts)
+  }
 
   const active = q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused"
   const stateNeeds = q.state === "asking" || q.state === "push?" || q.state === "stuck"
@@ -820,6 +851,26 @@ export function say(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): Status {
   }
 
   const qTasks = tasks.filter(t => t.quest === q.id)
+  if (active && !stateNeeds && openQs.length > 0) {
+    const q0 = openQs[0]!
+    const nowText = openQs.length > 1
+      ? `${openQs.length} agents ask you something.`
+      : q0.kind === "approval"
+        ? `${whoLabel(q0.who, q0.task)} waits for a permission.`
+        : `${whoLabel(q0.who, q0.task)} asks you something.`
+    const place = q.room ? "the room" : "the God's conversation"
+    const youText = openQs.length === 1 && (q0.kind === "unread" || q0.kind === "approval")
+      ? `Answer in ${place} or press Try again.`
+      : `Answer in ${place} or open the quest.`
+    return {
+      now: nowText,
+      next: "Work continues once you answer.",
+      you: youText,
+      needs: true,
+      group: "you",
+    }
+  }
+
   return ownerHandlers[q.state](q, qTasks, opts)
 }
 
@@ -995,12 +1046,13 @@ const stateBadges: Record<QuestState, string> = {
 
 /** Short 1-2 word state sign paired with shape and colour; never repeats say() sentences. */
 export function badge(
-  q: Pick<Quest, "state" | "wants" | "short" | "behind" | "anyway">,
-  opts?: { guest?: boolean },
+  q: Pick<Quest, "state" | "wants" | "short" | "behind" | "anyway" | "questions">,
+  opts?: { guest?: boolean; now?: number },
 ): string {
   if (!opts?.guest && q.wants && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused") {
     return q.wants.models.some(m => m.until === undefined) ? "Model choice" : "Waiting"
   }
+  if (!opts?.guest && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused" && q.state !== "asking" && q.state !== "push?" && q.state !== "stuck" && shownQuestions(q, opts?.now).length > 0) return "Question"
   if (!opts?.guest && (q.state === "planning" || q.state === "working") && !q.anyway && q.behind?.length) return "Waiting"
   if (!opts?.guest && q.state === "judging" && q.short) return "Short check"
   return stateBadges[q.state]
@@ -1355,22 +1407,26 @@ function taskWaitsReason(t: Task, q: Quest, tasks: Task[]): string | undefined {
 export function taskSay(t: Task, q: Quest, tasks: Task[] = []): TaskSay {
   const title = clip(oneLine(t.plain ?? "") || oneLine(t.title), MAX_SENTENCE)
   const who = roleWords[t.role ?? "builder"]
+  const asksOpen = q.state !== "delivered" && q.state !== "stopped"
+    && shownQuestions(q).some(x => x.task === t.n && (x.who === "task" || x.who === "check"))
   const proving = t.proofs?.some(p => p.state === "runs") ?? false
   const word = q.state === "delivered"
     ? "Done"
     : q.state === "stopped"
       ? "Stopped"
-      : proving
-        ? "Being proven"
-        : t.state === "done"
-          ? "Done"
-          : t.check && !t.check.ended
-            ? "Being checked"
-            : t.state === "running"
-              ? "At work"
-              : t.state === "stuck"
-                ? "Stuck"
-                : "Waiting"
+      : asksOpen
+        ? "Asks you"
+        : proving
+          ? "Being proven"
+          : t.state === "done"
+            ? "Done"
+            : t.check && !t.check.ended
+              ? "Being checked"
+              : t.state === "running"
+                ? "At work"
+                : t.state === "stuck"
+                  ? "Stuck"
+                  : "Waiting"
   const result = oneLine(t.result ?? "") ? clip(t.result!, MAX_SENTENCE) : firstSentence(t.summary, MAX_SENTENCE)
   const againText = taskAgainReason(t, q)
   const waitsText = taskWaitsReason(t, q, tasks)

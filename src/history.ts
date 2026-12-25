@@ -397,6 +397,11 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
     let waitCause: WaitCause | "other" | null = null
     const runningTasks = new Map<number, { repairing: boolean }>()
     const seenAgain = new Set<number>()
+    const askingAgents = new Set<string>()
+    const askKey = (e: Happened) => {
+      const w = asWho(e.who)
+      return (w === "task" || w === "check") && e.n !== undefined ? `${w}:${e.n}` : w
+    }
 
     // For partial event streams, seed state from document runs active at `evStart`.
     if (partial) {
@@ -414,12 +419,18 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
 
     const classify = (): Part => {
       if (paused || asking || pushWait || stuck) return "owner"
-      if (runningTasks.size > 0) {
-        for (const v of runningTasks.values()) if (!v.repairing) return "building"
-        return "repairing"
+      let activeBuilding = false
+      let activeRepairing = false
+      for (const [n, v] of runningTasks) {
+        if (askingAgents.has(`task:${n}`) || askingAgents.has(`check:${n}`)) continue
+        if (v.repairing) activeRepairing = true
+        else activeBuilding = true
       }
-      if (judgeRunning) return "judging"
-      if (leaderRunning) return "planning"
+      if (activeBuilding) return "building"
+      if (activeRepairing) return "repairing"
+      if (judgeRunning && !askingAgents.has("judge")) return "judging"
+      if (leaderRunning && !askingAgents.has("leader")) return "planning"
+      if (askingAgents.size > 0) return "owner"
       if (waitCause) {
         if (waitCause === "room") return "room"
         if (waitCause === "quest") return "quest"
@@ -452,6 +463,7 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
           break
         case "leader":
           leaderRunning = true
+          askingAgents.delete("leader")
           preparing = false
           asking = false
           stuck = false
@@ -459,6 +471,8 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
           break
         case "planned": {
           leaderRunning = false
+          askingAgents.delete("leader")
+          for (const k of [...askingAgents]) if (k.startsWith("task:") || k.startsWith("check:")) askingAgents.delete(k)
           preparing = false
           runningTasks.clear()
           const afterIdx = events.findIndex((x, idx) => idx > i && x.what !== "paused" && x.what !== "resumed" && x.what !== "waits" && x.what !== "on" && x.what !== "step")
@@ -495,6 +509,8 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
             const tDoc = taskByN.get(e.n)
             const repairing = tDoc?.role === "repair" || seenAgain.has(e.n) || (partial && (tDoc?.tries ?? 0) > 1)
             runningTasks.set(e.n, { repairing })
+            askingAgents.delete(`task:${e.n}`)
+            askingAgents.delete(`check:${e.n}`)
           }
           preparing = false
           asking = false
@@ -502,37 +518,59 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
           live = false
           break
         case "check":
-          if (e.n !== undefined && !runningTasks.has(e.n)) {
-            const tDoc = taskByN.get(e.n)
-            const repairing = tDoc?.role === "repair" || seenAgain.has(e.n) || (partial && (tDoc?.tries ?? 0) > 1)
-            runningTasks.set(e.n, { repairing })
+          if (e.n !== undefined) {
+            if (!runningTasks.has(e.n)) {
+              const tDoc = taskByN.get(e.n)
+              const repairing = tDoc?.role === "repair" || seenAgain.has(e.n) || (partial && (tDoc?.tries ?? 0) > 1)
+              runningTasks.set(e.n, { repairing })
+            }
+            askingAgents.delete(`task:${e.n}`)
+            askingAgents.delete(`check:${e.n}`)
           }
           preparing = false
           break
         case "done":
-          if (e.n !== undefined) runningTasks.delete(e.n)
+          if (e.n !== undefined) {
+            runningTasks.delete(e.n)
+            askingAgents.delete(`task:${e.n}`)
+            askingAgents.delete(`check:${e.n}`)
+          }
           break
         case "again":
           preparing = false
           if (e.who === "judge") {
             judgeRunning = false
+            askingAgents.delete("judge")
             live = false
             pushWait = false
           } else if (e.n !== undefined) {
             runningTasks.delete(e.n)
+            askingAgents.delete(`task:${e.n}`)
+            askingAgents.delete(`check:${e.n}`)
             seenAgain.add(e.n)
           }
           break
         case "lost": {
           preparing = false
           const w = asWho(e.who)
-          if (w === "leader") leaderRunning = false
-          else if (w === "judge") judgeRunning = false
-          else if ((w === "task" || w === "check") && e.n !== undefined) runningTasks.delete(e.n)
+          if (w === "leader") { leaderRunning = false; askingAgents.delete("leader") }
+          else if (w === "judge") { judgeRunning = false; askingAgents.delete("judge") }
+          else if ((w === "task" || w === "check") && e.n !== undefined) {
+            runningTasks.delete(e.n)
+            askingAgents.delete(`task:${e.n}`)
+            askingAgents.delete(`check:${e.n}`)
+          }
           break
         }
+        case "asks":
+          askingAgents.add(askKey(e))
+          break
+        case "answered":
+          askingAgents.delete(askKey(e))
+          break
         case "judge":
           judgeRunning = true
+          askingAgents.delete("judge")
           preparing = false
           live = false
           pushWait = false
@@ -540,12 +578,14 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
           break
         case "back":
           judgeRunning = false
+          askingAgents.delete("judge")
           preparing = false
           live = false
           pushWait = false
           break
         case "passed": {
           judgeRunning = false
+          askingAgents.delete("judge")
           preparing = false
           const next = events[i + 1]
           if (next?.what === "pushing" && next.at - e.at <= 1_000) pushWait = false
@@ -583,6 +623,7 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
             leaderRunning = false
             judgeRunning = false
             runningTasks.clear()
+            askingAgents.clear()
             live = false
             preparing = false
             waitCause = null
@@ -593,6 +634,7 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
           leaderRunning = false
           judgeRunning = false
           runningTasks.clear()
+          askingAgents.clear()
           live = false
           preparing = false
           waitCause = null
@@ -606,6 +648,7 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
           leaderRunning = false
           judgeRunning = false
           runningTasks.clear()
+          askingAgents.clear()
           live = false
           preparing = false
           waitCause = null

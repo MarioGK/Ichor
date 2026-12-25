@@ -47,6 +47,8 @@ export type LineQuest = {
   conflict?: ConflictRecord
   /** True when the quest's workspace is archived. */
   archived?: boolean
+  /** True when the quest only waits on open agent questions (holds back no overlapping quests). */
+  onlyQuestions?: boolean
 }
 
 export type LineDecision =
@@ -126,11 +128,11 @@ export function isHeld(q: Pick<LineQuest, "anyway" | "behind">): boolean {
   return !q.anyway && !!(q.behind?.length)
 }
 
-/** Whether a quest really works right now: begun, in an active state, not archived, and not itself held. */
+/** Whether a quest really works right now: begun, in an active state, not archived, not itself held, and not waiting only on questions. */
 export function reallyWorking(
-  q: Pick<LineQuest, "state" | "replanned" | "begun" | "anyway" | "behind" | "archived">,
+  q: Pick<LineQuest, "state" | "replanned" | "begun" | "anyway" | "behind" | "archived" | "onlyQuestions">,
 ): boolean {
-  return !q.archived && q.begun && isActiveState(q) && !isHeld(q)
+  return !q.archived && q.begun && isActiveState(q) && !isHeld(q) && !q.onlyQuestions
 }
 
 /** Whether another quest may begin given global running count, server headroom (agentsFit), and begun quests without a live agent yet. */

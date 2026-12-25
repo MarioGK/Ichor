@@ -1,0 +1,501 @@
+/**
+ * Agent questions: parsing JSON asks, secret/risk rules, open-question queries,
+ * crash-safe chat messages, storing answers, and closing questions.
+ */
+import { hide, looksSecret } from "./secret.ts"
+import { shownQuestions, waitsForOwner, whoLabel } from "./status.ts"
+import { all, get, save } from "./store.ts"
+import type { Happened, Message, Quest, Question, QuestionAbout, QuestionKind, QuestionPart, QuestionWho, Run, Task } from "./types.ts"
+
+export { shownQuestions, waitsForOwner, whoLabel }
+
+export const ABOUT_VALUES = ["delete", "money", "keys", "live", "other"] as const
+export const SECRET_CHOICES = ["It is in the settings now", "Go on without it"] as const
+export const TRY_AGAIN = "Try again"
+export const SECRET_NOTICE = "Put keys and passwords in Ichor's settings, not in this conversation."
+
+const MAX_PARTS = 4
+const MAX_CHOICES = 6
+const HOLD_MS = 60_000
+const EVENTS_MAX = 400
+
+/** Timings for watching open questions and retrying answer delivery; replaceable in trials. */
+export const askTiming = { watchMs: 60_000, lostMs: 180_000, retryMs: 2_500 }
+
+/** Internal fields persisted alongside Question for crash-safe delivery. */
+export type KeptQuestion = Question & {
+  atRunCount?: number
+  atTextHash?: string
+}
+
+function cleanText(x: unknown, max = 1_000): string {
+  if (typeof x !== "string") return ""
+  return hide(x.trim().slice(0, max * 2)).trim().slice(0, max)
+}
+
+const NON_SECRET_KEY = /\b(?:primary|foreign|composite|sort|partition|cache|object|json|map|dict|shortcut|hot|arrow|enter|escape|tab|shift|ctrl|alt|meta|keyboard)\s+key\b|\b(?:max|context|input|output|prompt|completion)\s+tokens?\b|\btoken\s+(?:limit|count|budget)\b/gi
+const SECRET_ASK_RE = /\b(?:api[-_ ]?key|secret[-_ ]?key|private[-_ ]?key|access[-_ ]?key|signing[-_ ]?key|encryption[-_ ]?key|ssh[-_ ]?key|master[-_ ]?key|client[-_ ]?secret|webhook[-_ ]?secret|app[-_ ]?secret|password|passphrase|passwd|credentials?|access[-_ ]?token|auth[-_ ]?token|bearer[-_ ]?token|api[-_ ]?token|bot[-_ ]?token|github[-_ ]?token|refresh[-_ ]?token|session[-_ ]?token|oauth[-_ ]?token|personal[-_ ]?access[-_ ]?token|senha|chave[-_ ]?de[-_ ]?api)\b|\b(?:give|provide|enter|paste|share|send|need|what(?:'s| is))\b[^.?!\n]{0,40}\b(?:key|token|secret|password)\b/i
+
+/** True when a question asks the person for a key, password, token, or secret. */
+export function asksForSecret(text: string): boolean {
+  const scrubbed = text.replace(NON_SECRET_KEY, " ")
+  return SECRET_ASK_RE.test(scrubbed)
+}
+
+/** Unknown or missing about counts as risky, as do delete, money, keys, live, secrets, and unread/approval prompts. */
+export function isRisky(q: Pick<Question, "about" | "secret" | "kind">): boolean {
+  return q.about !== "other" || !!q.secret || q.kind !== "asked"
+}
+
+/** Replaceable hook: task 2 lets the God look first through `hold`, a time until which nothing is shown. */
+export const askHooks = {
+  mayHold: (_q: Quest, _question: Question): boolean | number => false,
+}
+
+export function mayHold(q: Quest, question: Question): boolean | number {
+  return askHooks.mayHold(q, question)
+}
+
+export function setMayHold(fn: (q: Quest, question: Question) => boolean | number) {
+  askHooks.mayHold = fn
+}
+
+let onAnswerHook: ((questId: string, questionId: string) => void) | undefined
+/** Registers the engine delivery callback invoked when a non-paused question is answered. */
+export function setAnswerHandler(fn: ((questId: string, questionId: string) => void) | undefined) {
+  onAnswerHook = fn
+}
+
+export function unreadParts(who: QuestionWho, task?: number): QuestionPart[] {
+  return [{ text: `${whoLabel(who, task)} waits for an answer that Ichor cannot read. You can try again.`, choices: [TRY_AGAIN] }]
+}
+
+export function approvalParts(who: QuestionWho, task?: number): QuestionPart[] {
+  return [{ text: `${whoLabel(who, task)} waits for a permission that Ichor cannot give. You can try again.`, choices: [TRY_AGAIN] }]
+}
+
+/**
+ * Parses an agent's JSON ask block. Only an array `ask` is a question (Leader plans use boolean `ask`).
+ * Texts and choices go through clean(). At most 4 parts and 6 choices per part.
+ */
+export function parseAsk(raw: unknown): { parts: QuestionPart[]; about: QuestionAbout; secret?: boolean } | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined
+  const rec = raw as { ask?: unknown; about?: unknown }
+  if (!Array.isArray(rec.ask) || rec.ask.length === 0) return undefined
+
+  const parts: QuestionPart[] = []
+  for (const item of rec.ask.slice(0, MAX_PARTS)) {
+    let text = ""
+    let choices: string[] = []
+    if (typeof item === "string") {
+      text = cleanText(item, 2_000)
+    } else if (item && typeof item === "object" && !Array.isArray(item)) {
+      const obj = item as { question?: unknown; text?: unknown; choices?: unknown }
+      text = cleanText(obj.question ?? obj.text, 2_000)
+      if (Array.isArray(obj.choices)) {
+        const seen = new Set<string>()
+        for (const c of obj.choices) {
+          const s = cleanText(c, 200)
+          if (!s || seen.has(s.toLowerCase())) continue
+          seen.add(s.toLowerCase())
+          choices.push(s)
+          if (choices.length >= MAX_CHOICES) break
+        }
+      }
+    }
+    if (text) parts.push({ text, choices })
+  }
+  if (!parts.length) return undefined
+
+  const rawAbout = typeof rec.about === "string" ? rec.about.trim().toLowerCase() : ""
+  const about: QuestionAbout = (ABOUT_VALUES as readonly string[]).includes(rawAbout)
+    ? (rawAbout as QuestionAbout)
+    : "unknown"
+
+  const secret = about === "keys" || parts.some(p => asksForSecret(p.text))
+  const finalParts = secret
+    ? parts.map((p, i) => ({ text: p.text, choices: i === parts.length - 1 ? [...SECRET_CHOICES] : [] }))
+    : parts
+
+  return { parts: finalParts, about, ...(secret && { secret: true }) }
+}
+
+/** True when a parsed JSON turn holds an unread ask and not a finished role answer (a finished answer beats an ask). */
+export function hasUnreadAsk(who: QuestionWho, raw: unknown): boolean {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false
+  const a = raw as Record<string, unknown>
+  if (who === "leader") {
+    if (Array.isArray(a.tasks) && a.tasks.length > 0) return false
+  } else if (who === "task") {
+    if (typeof a.done === "boolean") return false
+  } else {
+    if (typeof a.passed === "boolean") return false
+  }
+  return !!parseAsk(a)
+}
+
+/** Normalizes pending question request ids for crash-safe comparison. */
+export function normalizeRequestIds(ids: readonly string[] | null | undefined): string[] {
+  if (!Array.isArray(ids)) return []
+  return [...new Set(ids.filter((x): x is string => typeof x === "string" && x.trim().length > 0).map(x => x.trim()))].sort()
+}
+
+export function sameRequestIds(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  if (!a?.length || !b?.length || a.length !== b.length) return false
+  return a.every((x, i) => x === b[i])
+}
+
+/** Total words ever added to a quest, including old ones cut off at the front of Quest.words. */
+export function wordsTotal(q: Pick<Quest, "words" | "wordsCut">): number {
+  return (q.wordsCut ?? 0) + (q.words?.length ?? 0)
+}
+
+/** Stored quest words added after run.heard. A run without heard (stored before this change) counts as told everything. */
+export function unheard(q: Pick<Quest, "words" | "wordsCut">, run?: Pick<Run, "heard">): string[] {
+  if (run?.heard === undefined) return []
+  const words = q.words ?? []
+  if (!words.length) return []
+  const from = Math.max(0, run.heard - (q.wordsCut ?? 0))
+  return words.slice(from)
+}
+
+/** Advances run.heard to n; can only make heard larger, never smaller. */
+export function hear<T extends Pick<Run, "heard">>(run: T, n: number): T {
+  const target = Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0
+  const next = run.heard === undefined ? target : Math.max(run.heard, target)
+  return run.heard === next ? run : { ...run, heard: next }
+}
+
+/** Formats the one short chat message for an open agent question (no link, no "T3 Code", no "thread"). */
+export function questionMessageText(q: Quest, question: Question): string {
+  const title = cleanText(q.title, 120) || "Quest"
+  const head = question.kind === "asked"
+    ? `Quest ${q.n}: ${title} — ${whoLabel(question.who, question.task)} asks:`
+    : `Quest ${q.n}: ${title}`
+  const body = question.parts.map((p, i) => {
+    const prefix = question.parts.length > 1 ? `${i + 1}. ` : ""
+    const lines = [`${prefix}${p.text}`]
+    if (p.choices.length) {
+      lines.push(p.choices.map(c => `- ${c}`).join("\n"))
+    }
+    return lines.join("\n")
+  }).join("\n\n")
+  const secretLine = question.secret ? `\n\n${SECRET_NOTICE}` : ""
+  return `${head}\n${body}${secretLine}`
+}
+
+/** Posts the chat message `ask-${question.id}` once when the question is open and not held. */
+export function ensureQuestionMessage(q: Quest, question: Question, now = Date.now()): Message | undefined {
+  if (question.state !== "open") return undefined
+  if (question.hold && now < question.hold) return undefined
+  const id = `ask-${question.id}`
+  const existing = get("message", id)
+  if (existing) return existing
+  return save("message", {
+    id,
+    project: q.project,
+    ...(q.room && { room: q.room }),
+    from: "god",
+    text: questionMessageText(q, question),
+    asks: true,
+    quest: q.id,
+    question: question.id,
+    at: now,
+  })
+}
+
+/** Ensures chat messages exist for every open, non-held question of a quest (also after restart or crash between saves). */
+export function ensureOpenMessages(q: Quest, now = Date.now()) {
+  if (q.state === "delivered" || q.state === "stopped") return
+  if (get("project", q.project)?.archived) return
+  for (const question of shownQuestions(q, now)) {
+    ensureQuestionMessage(q, question, now)
+  }
+}
+
+/** Lists all open questions, for one workspace/room or across all workspaces when `project` is omitted. */
+export function openQuestions(
+  project?: string,
+  room?: string | null,
+  opts?: { includeHeld?: boolean; now?: number },
+): { quest: Quest; question: Question }[] {
+  const now = opts?.now ?? Date.now()
+  const out: { quest: Quest; question: Question }[] = []
+  for (const q of all("quest")) {
+    if (q.state === "delivered" || q.state === "stopped") continue
+    if (project && q.project !== project) continue
+    if (typeof room === "string" && q.room !== room) continue
+    if (room === null && q.room !== undefined) continue
+    if (get("project", q.project)?.archived) continue
+    if (q.room && get("room", q.room)?.archived) continue
+    const qs = opts?.includeHeld
+      ? (q.questions ?? []).filter(x => x.state === "open")
+      : shownQuestions(q, now)
+    for (const question of qs) out.push({ quest: q, question })
+  }
+  out.sort((a, b) => a.question.at - b.question.at || a.question.id.localeCompare(b.question.id))
+  return out
+}
+
+export function openQuestionForThread(q: Pick<Quest, "questions">, thread: string): KeptQuestion | undefined {
+  return (q.questions as KeptQuestion[] | undefined)?.find(x => x.state === "open" && x.thread === thread)
+}
+
+export function unsentAnswerForThread(q: Pick<Quest, "questions">, thread: string): KeptQuestion | undefined {
+  return (q.questions as KeptQuestion[] | undefined)?.find(x => x.state === "answered" && !x.sent && x.thread === thread)
+}
+
+export function unsentAnswers(q: Pick<Quest, "questions">): KeptQuestion[] {
+  return ((q.questions as KeptQuestion[] | undefined) ?? []).filter(x => x.state === "answered" && !x.sent)
+}
+
+function appendEvent(q: Quest, ev: Omit<Happened, "at">, now = Date.now()): Happened[] {
+  const entry: Happened = { at: now, what: ev.what }
+  if (ev.n !== undefined) entry.n = ev.n
+  if (ev.who) entry.who = ev.who
+  if (ev.server) entry.server = ev.server
+  if (ev.model) entry.model = ev.model
+  if (ev.why) {
+    const w = cleanText(ev.why, 300)
+    if (w) entry.why = w
+  }
+  return [...(q.events ?? []), entry].slice(-EVENTS_MAX)
+}
+
+/** Records a new open question on `q` (deduplicated per thread), records an "asks" event, and posts its chat message unless held. */
+export function recordQuestion(
+  q: Quest,
+  x: {
+    who: QuestionWho
+    task?: number
+    run: Run
+    parts: QuestionPart[]
+    about: QuestionAbout
+    kind: QuestionKind
+    secret?: boolean
+    atRunCount?: number
+    atTextHash?: string
+  },
+): { quest: Quest; question: KeptQuestion; created: boolean } {
+  const cur = get("quest", q.id) ?? q
+  const existing = openQuestionForThread(cur, x.run.thread)
+  if (existing) {
+    ensureQuestionMessage(cur, existing)
+    return { quest: cur, question: existing, created: false }
+  }
+  const now = Date.now()
+  const n = 1 + Math.max(0, ...(cur.questions ?? []).map(item => item.n))
+  const question: KeptQuestion = {
+    id: `${cur.id}-q${n}`,
+    n,
+    who: x.who,
+    ...(x.task !== undefined && { task: x.task }),
+    thread: x.run.thread,
+    server: x.run.server,
+    at: now,
+    parts: x.parts,
+    about: x.about,
+    kind: x.kind,
+    ...(x.secret && { secret: true }),
+    state: "open",
+    ...(x.atRunCount !== undefined && { atRunCount: x.atRunCount }),
+    ...(x.atTextHash && { atTextHash: x.atTextHash }),
+  }
+  if (!isRisky(question)) {
+    const holdRes = mayHold(cur, question)
+    if (typeof holdRes === "number" && Number.isFinite(holdRes) && holdRes > 0) {
+      question.hold = holdRes > now ? holdRes : now + holdRes
+    } else if (holdRes === true) {
+      question.hold = now + HOLD_MS
+    }
+  }
+  const events = appendEvent(cur, {
+    what: "asks",
+    who: x.who,
+    ...(x.task !== undefined && { n: x.task }),
+    why: x.parts[0]?.text,
+  }, now)
+  const saved = save("quest", { ...cur, questions: [...(cur.questions ?? []), question], events })
+  ensureQuestionMessage(saved, question, now)
+  return { quest: saved, question, created: true }
+}
+
+/**
+ * Stores an answer to an open question and triggers delivery when the quest is not paused.
+ * Refuses late/double answers, secrets, and risky answers from the God.
+ */
+export function answerQuestion(
+  questId: string,
+  questionId: string,
+  text: string,
+  by: "owner" | "god",
+  why?: string,
+): { ok: boolean; why?: string } {
+  const q = get("quest", questId)
+  if (!q) return { ok: false, why: "There is no such quest." }
+  if (get("project", q.project)?.archived) return { ok: false, why: "This workspace is archived. Bring it back first." }
+  const list = (q.questions ?? []) as KeptQuestion[]
+  const idx = list.findIndex(x => x.id === questionId)
+  if (idx < 0) return { ok: false, why: "There is no such question." }
+  const question = list[idx]!
+
+  if (q.state === "delivered" || q.state === "stopped") {
+    if (question.state === "open") {
+      closeQuestions(q, q.state === "delivered" ? "The quest is delivered." : "The quest was stopped.")
+    }
+    return { ok: false, why: q.state === "delivered" ? "This quest is already delivered." : "This quest was stopped." }
+  }
+  if (question.state === "answered") return { ok: false, why: "This question was already answered." }
+  if (question.state === "closed") {
+    return { ok: false, why: question.why ? `This question is already closed (${question.why}).` : "This question is already closed." }
+  }
+
+  const trimmed = text.trim().slice(0, 20_000)
+  if (!trimmed) return { ok: false, why: "Write an answer first." }
+  if (looksSecret(trimmed)) return { ok: false, why: SECRET_NOTICE }
+  if (by === "god" && isRisky(question)) return { ok: false, why: "Only the owner can answer this question." }
+
+  const now = Date.now()
+  const updated: KeptQuestion = {
+    ...question,
+    state: "answered",
+    answer: trimmed,
+    by,
+    ...(why ? { why: cleanText(why, 300) } : {}),
+    hold: undefined,
+    ended: now,
+  }
+  const nextQuestions = list.map((x, i) => (i === idx ? updated : x))
+  const events = appendEvent(q, {
+    what: "answered",
+    who: question.who,
+    ...(question.task !== undefined && { n: question.task }),
+    why: trimmed,
+  }, now)
+  save("quest", { ...q, questions: nextQuestions, events })
+
+  if (q.state !== "paused") onAnswerHook?.(q.id, question.id)
+  return { ok: true }
+}
+
+/** Closes open questions on a quest (optionally filtered) and cancels unsent answer deliveries for matching questions. */
+export function closeQuestions(quest: Quest | string, why: string, filter?: (q: Question) => boolean): number {
+  const id = typeof quest === "string" ? quest : quest.id
+  const cur = get("quest", id)
+  if (!cur?.questions?.length) return 0
+  const reason = cleanText(why, 300) || "Closed"
+  const now = Date.now()
+  let closed = 0
+  let changed = false
+  const next = (cur.questions as KeptQuestion[]).map(q => {
+    if (filter && !filter(q)) return q
+    if (q.state === "open") {
+      closed++
+      changed = true
+      return { ...q, state: "closed" as const, why: reason, hold: undefined, ended: now }
+    }
+    if (q.state === "answered" && !q.sent) {
+      changed = true
+      return { ...q, sent: true }
+    }
+    return q
+  })
+  if (changed) save("quest", { ...cur, questions: next })
+  return closed
+}
+
+/** Marks an answered question as sent. */
+export function markQuestionSent(questId: string, questionId: string) {
+  const cur = get("quest", questId)
+  if (!cur?.questions?.length) return
+  let changed = false
+  const next = (cur.questions as KeptQuestion[]).map(q => {
+    if (q.id !== questionId || q.sent) return q
+    changed = true
+    return { ...q, sent: true }
+  })
+  if (changed) save("quest", { ...cur, questions: next })
+}
+
+function splitPartAnswers(answer: string, count: number): string[] | undefined {
+  if (count <= 1) return undefined
+  const lines = answer.split(/\r?\n/)
+  const byNum = new Map<number, string[]>()
+  let cur = 0
+  let hasNumbered = false
+  let leadingText = false
+  for (const rawLine of lines) {
+    const m = /^\s*(\d+)\s*[.):\-]\s*(.*)$/.exec(rawLine)
+    if (m) {
+      const num = Number(m[1])
+      if (num >= 1 && num <= count && !byNum.has(num)) {
+        hasNumbered = true
+        cur = num
+        byNum.set(num, m[2]!.trim() ? [m[2]!.trim()] : [])
+        continue
+      }
+      if (hasNumbered) return undefined
+    }
+    if (cur > 0) {
+      const trimmed = rawLine.trim()
+      if (trimmed) byNum.get(cur)!.push(trimmed)
+    } else if (rawLine.trim()) {
+      leadingText = true
+    }
+  }
+  if (hasNumbered && !leadingText && byNum.size === count) {
+    const out: string[] = []
+    for (let i = 1; i <= count; i++) {
+      const txt = (byNum.get(i) ?? []).join("\n").trim()
+      if (!txt) return undefined
+      out.push(txt)
+    }
+    return out
+  }
+  const nonEmpty = lines.map(l => l.trim()).filter(Boolean)
+  if (!hasNumbered && nonEmpty.length === count) return nonEmpty
+  return undefined
+}
+
+/** Formats the exact answer text sent into the agent's thread (pairing each question with its own answer when available). */
+export function formatAnswerForAgent(question: KeptQuestion, steerBlock?: string): string {
+  const answer = question.answer ?? ""
+  let base: string
+  if (question.parts.length > 1) {
+    const perPart = splitPartAnswers(answer, question.parts.length)
+    base = perPart
+      ? question.parts.map((p, i) => `${i + 1}. ${p.text}\nAnswer: ${perPart[i]!}`).join("\n\n")
+      : `Questions:\n${question.parts.map((p, i) => `${i + 1}. ${p.text}`).join("\n")}\n\nAnswer:\n${answer}`
+  } else {
+    base = answer
+  }
+  return steerBlock ? `${base}\n\n${steerBlock}` : base
+}
+
+/** True when a quest currently has open questions and no other active or ready work left. */
+export function onlyQuestions(q: Quest, tasks = all("task").filter(t => t.quest === q.id)): boolean {
+  const open = (q.questions ?? []).filter(x => x.state === "open")
+  if (!open.length) return false
+  const openThreads = new Set(open.map(x => x.thread))
+  if (q.state === "planning") return !!q.leader && !q.leader.ended && openThreads.has(q.leader.thread)
+  if (q.state === "judging") return !!q.judge && !q.judge.ended && openThreads.has(q.judge.thread)
+  if (q.state === "working") {
+    const done = (n: number) => tasks.find(t => t.n === n)?.state === "done"
+    for (const t of tasks) {
+      if (t.state === "waiting" && t.after.every(done)) return false
+      if (t.state === "running") {
+        if (t.commit && t.checked) return false
+        if (t.check && !t.check.ended) {
+          if (!openThreads.has(t.check.thread)) return false
+        } else if (t.run && !t.run.ended) {
+          if (!openThreads.has(t.run.thread)) return false
+        } else {
+          // Ended builder waiting to start check or merge
+          return false
+        }
+      }
+    }
+    return true
+  }
+  return false
+}

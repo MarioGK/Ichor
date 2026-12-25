@@ -149,9 +149,9 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
     eq(openNeeds({ quests: [qWants, qOwner], messages: [], projects, rooms, users }).length, 0, `openNeeds ${st} must be empty`)
   }
 
-  // 2c. Happened["what"] (all 23)
+  // 2c. Happened["what"] (all 25)
   const evKinds = Object.keys(RULE.event) as Happened["what"][]
-  eq(evKinds.length, 23, "RULE.event must list all 23 Happened['what'] values")
+  eq(evKinds.length, 25, "RULE.event must list all 25 Happened['what'] values")
   for (const what of evKinds) {
     const entry = RULE.event[what]
     need(entry.why.trim().length > 0, `RULE.event.${what} missing why`)
