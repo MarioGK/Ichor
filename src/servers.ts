@@ -58,19 +58,31 @@ function drain(stream: ReadableStream<Uint8Array>) {
   }
 }
 
-const MEASURE = `echo "@load $(cut -d' ' -f1 /proc/loadavg) $(nproc)"
+// The load average also counts what only waits: with many short processes it said "full" while two thirds of the cores were idle.
+const MEASURE = `cpu() { awk '/^cpu /{t=0; for (i=2;i<=9;i++) t+=$i; print t-$5-$6, t; exit}' /proc/stat; }
+a=$(cpu); sleep 1; b=$(cpu)
+echo "@load $(cut -d' ' -f1 /proc/loadavg) $(nproc) $a $b"
 awk '/^MemTotal/{t=$2} /^MemAvailable/{a=$2} END{print "@mem", a, t}' /proc/meminfo
 echo "@disk $(df -Pk "$HOME" | awk 'NR==2{print $4}')"
 echo "@t3 $(curl -s -m 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:3773/)"`
+
+/** How many cores really work, evened out with the measure before. Only a load of several times the cores counts by itself. */
+export function busyCores(cores: number, average: number, ticks: number[], before?: number): number {
+  const [busy0, all0, busy1, all1] = ticks
+  const span = (all1 ?? NaN) - (all0 ?? NaN)
+  if (!(span > 0)) return average
+  const now = Math.max(0, Math.min(1, ((busy1 ?? 0) - (busy0 ?? 0)) / span)) * cores
+  return Math.max(before === undefined ? now : (now + before) / 2, average > cores * 3 ? average / 3 : 0)
+}
 
 // Active turns are left out: T3 Code's command line lists threads of one project at a time, over a second for each.
 async function measure(s: Server): Promise<Load> {
   const at = Date.now()
   const r = await run(s, MEASURE, {}, "", 12_000).catch(e => ({ ok: false, out: "", err: String(e) }))
   const line = (name: string) => r.out.match(new RegExp(`^@${name} (.*)$`, "m"))?.[1]?.split(" ") ?? []
-  const [load1, cores] = line("load"), [free, total] = line("mem"), [disk] = line("disk"), [t3] = line("t3")
+  const [average, cores, ...ticks] = line("load"), [free, total] = line("mem"), [disk] = line("disk"), [t3] = line("t3")
   if (!Number(cores) || !Number(free)) return { at, online: false, cores: 0, load1: 0, freeGb: 0, totalGb: 0, error: r.err || "The server does not answer." }
-  const load: Load = { at, online: true, cores: Number(cores), load1: Number(load1), freeGb: Number(free) / 1048576, totalGb: Number(total) / 1048576, diskGb: disk ? Number(disk) / 1048576 : undefined }
+  const load: Load = { at, online: true, cores: Number(cores), load1: busyCores(Number(cores), Number(average), ticks.map(Number), s.load?.online ? s.load.load1 : undefined), freeGb: Number(free) / 1048576, totalGb: Number(total) / 1048576, diskGb: disk ? Number(disk) / 1048576 : undefined }
   return t3 && t3 !== "000" ? load : { ...load, online: false, error: "T3 Code does not run there." }
 }
 

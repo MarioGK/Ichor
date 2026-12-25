@@ -9,7 +9,7 @@
  * at the size of a plan.
  */
 import { cleanPath, covers, sharedFiles, touches } from "../src/leaders.ts"
-import { commonFiles, decideLine, MIN_RUNNING, type LineQuest } from "../src/line.ts"
+import { decideLine, MIN_RUNNING, type LineQuest } from "../src/line.ts"
 
 const RAW_PATHS = `
 src/types.ts=7/35 README.md=3/13 src/main.ts=6/32 src/quests.ts=14/34 deploy/trial.ts=13/31 src/web/chat.tsx=9/12 src/god.ts=10/14 src/web/app.tsx=9/18 src/web/style.css=4/18 src/web/questpage.tsx=2/9 src/prompts.ts=4/13 src/web/quest.tsx=4/11 src/rooms.ts=6/11 src/web/ui.tsx=7/13 src/web/settings.tsx=8/17 src/web/index.html=3/6 src/web/rail.tsx=2/6 deploy/smoke.ts=1/10 src/web/board.tsx=3/7 src/push.ts=3/7 src/web/composer.tsx=1/1 src/status.ts=1/2 src/web/live.ts=5/10 deploy/push.ts=0/7 package.json=2/3 src/t3.ts=2/4 deploy/made-up.ts src/web/promises.tsx=1/5 deploy/tests/questpage.ts=0/3 deploy/tests/board.ts=0/2 src/servers.ts=1/2 src/web/sw.js src/web/promises.css=0/3 src/web/search.tsx deploy/tests/status.ts=1/2 deploy/ichor.ts=0/2 src/auth.ts=2/3 src/care.ts=2/2 src/web/notify.tsx=0/2 src/media.ts src/history.ts src/web/tasks.tsx=0/1 src/leaders.ts=0/2 src/web/outbox.ts src/models.ts deploy/tests/history.ts src/search.ts src/web/now.css deploy/notes.ts docs/god-prompt.md=1/1 deploy/tests/god-prompt.ts=1/1 deploy/tests/same-words.ts src/secret.ts src/web/share.tsx src/going.ts src/cleanup.ts=0/1 src/web/search.css=1/1 src/web/habits.tsx src/suggest.ts src/web/history.tsx src/web/history.css=0/1 src/elastic.ts=0/1 bun.lock deploy/tests/ui-fresh.ts src/speech.ts src/web/effects src/web/effects.css=0/2 src/web/way.tsx=0/1 src/webpush.ts src/web/app.webmanifest deploy/tests.ts src/schema.ts deploy/tests/habits.ts src/web/suggestion.tsx deploy/tests/suggest.ts deploy/shots.ts src/logo.ts deploy/tests/logo.ts src/git.ts=1/1 src/web/markdown.tsx=1/1 src/ask.ts src/web/question.tsx src/store.ts=0/1 src/web/agent.tsx src/web/changes.tsx src/web/diff.tsx src/web/places.ts src/web/dictation.tsx src/web/voice.css src/web/voice/take.ts src/web/voice/keep.ts deploy/tests/media-page.ts src/web/attach.ts src/web/picture.tsx src/reply.ts src/web/reply.tsx src/web/reply.css src/catalog.ts src/model-list.ts src/web/models.tsx src/web/models.css src/web/now.tsx deploy/tests/check-prompt.ts src/web/servers.tsx=0/2 src/web/atlas/model.ts deploy/tests/atlas-model.ts src/web/atlas/map.tsx deploy/tests/atlas-page.ts src/web/proof.tsx src/web/effects/prefs.ts=0/1 src/web/effects/stage.ts=0/1 deploy/tests/samples deploy/tests/samples/hearing.wav
@@ -308,11 +308,7 @@ export function runReplay() {
   ]
   const allAtOnce = runs(0)
   const everyTwo = runs(2)
-  const common = [...commonFiles(
-    QUESTS.map(q => ({ project: "ichor", state: "working" as const, files: q.files, at: 0, n: q.n })),
-    "ichor",
-  )].sort()
-  return { allAtOnce, everyTwo, common }
+  return { allAtOnce, everyTwo }
 }
 
 export function formatReplay(data = runReplay()): string {
@@ -327,7 +323,6 @@ export function formatReplay(data = runReplay()): string {
     return [title, header, sep, ...lines].join("\n")
   }
   return [
-    `Common files found by counting across all 39 quests (${data.common.length}): ${data.common.join(", ")}`,
     "",
     renderTable("All 39 quests open at once (duration = 4 + 2*tasks):", data.allAtOnce),
     "",

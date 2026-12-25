@@ -10,14 +10,14 @@ import { probe } from "./going.ts"
 import { scoutFiles } from "./history.ts"
 import { homeTick, recordPlan } from "./home.ts"
 import { alike, brief, cleanPath, delivered, heroFor, known, knows, overlap, rested, setField, speak, tavernFor, touches } from "./leaders.ts"
-import { apartBlockers, cleanNonIgnored, conflictPair, decideLine, type ConflictRecord, type LineQuest } from "./line.ts"
 import { canRun } from "./catalog.ts"
+import { decideLine, type LineQuest } from "./line.ts"
 import { bringFiles } from "./files.ts"
 import { allow, clearLimits, LIMIT, limitHit, noServer, pick, spent, type Wait } from "./models.ts"
 import { angelRoom, pictures, taskRoom } from "./proof.ts"
 import * as prompts from "./prompts.ts"
 import { proofLine } from "./proven.ts"
-import { changesHome, collectQuestProofs, formatProofs, hasRequiredTaskProof, mergeProve, mergeQuestProofs, planProofProblems, proofText, prove, readProve } from "./proving.ts"
+import { changesHome, collectQuestProofs, formatProofs, hasRequiredTaskProof, mergeProve, mergeQuestProofs, splitProve, planProofProblems, proofText, prove, readProve } from "./proving.ts"
 import { hide } from "./secret.ts"
 import { agentsFit, allowed, forgetWaiting, place, run, type Ran } from "./servers.ts"
 import { line as statusLine, inferStuckCause, lookOnly, openWait, say, WAIT_PLACE, type SayOpts } from "./status.ts"
@@ -84,12 +84,6 @@ export type Kept = Quest & {
   began?: number
   /** Untouched quest branch must be brought to newest main before the first task starts. */
   resetBranch?: boolean
-  /** Most recent conflicted join with main (non-ignored files, including common ones). */
-  conflict?: ConflictRecord
-  /** Quest numbers kept apart from this quest after consecutive conflicts in the same file. */
-  apart?: number[]
-  /** Files that caused each apart pair, keyed by the other quest's number. */
-  apartFiles?: Record<number, string[]>
   /** Joined commit for which quest.proofs already passed, avoiding repeated joins and proof runs. */
   provedCommit?: string
   /** True once the current Leader was told once that files from another open quest cannot be waited for. */
@@ -1304,9 +1298,6 @@ function lineSnapshot(): { quests: Kept[]; lineQuests: LineQuest[]; byId: Map<st
       anyway: q.anyway,
       behind: q.behind,
       buildsOn: lookOnly(tasks) ? [] : buildsOnNumbers(q),
-      apart: q.apart,
-      apartFiles: q.apartFiles,
-      conflict: q.conflict,
       archived: archived.has(q.project),
     })
   }
@@ -1365,67 +1356,14 @@ function admitLine() {
     } else if (d.action === "named") {
       const blockers = d.blockers.map(n => byProjectN.get(`${q.project}:${n}`)).filter((o): o is Kept => !!o)
       if (blockers.length) holdBehind(q, blockers, { why: buildsOnWhy(blockers), ...(q.ready === undefined && { ready: now }) })
-    } else if (d.action === "files" || d.action === "apart") {
-      const blockers = d.blockers.flatMap(b => {
-        const o = byProjectN.get(`${q.project}:${b.n}`)
-        return o ? [{ q: o, files: b.files }] : []
-      })
-      if (blockers.length) holdBehind(q, blockers.map(b => b.q), {
-        why: behindWhy(blockers),
-        ...(q.ready === undefined && { ready: now }),
-        recordWaited: d.action === "files",
-      })
     } else {
       holdRoom(q, now)
     }
   }
 }
 
-/** Records a conflicted join with main and keeps consecutive conflicting quests in the same file apart. */
-function recordConflict(q: Kept, files: string[]) {
-  const cleaned = cleanNonIgnored(files)
-  if (!cleaned.length) return
-  const allQuests = all("quest") as Kept[]
-  const pair = conflictPair(q, cleaned, allQuests)
-  let maxAt = 0
-  for (const o of allQuests) if (o.project === q.project && o.conflict && o.conflict.at > maxAt) maxAt = o.conflict.at
-  const conflict: ConflictRecord = { at: Math.max(Date.now(), maxAt + 1), files: cleaned }
-  const cur = fresh(q) ?? q
-  if (!pair) {
-    save("quest", { ...cur, conflict } as Kept)
-    return
-  }
-  const other = fresh(pair.other) ?? pair.other
-  const qApart = [...new Set([...(cur.apart ?? []), other.n])].sort((a, b) => a - b)
-  const qApartFiles = { ...(cur.apartFiles ?? {}), [other.n]: pair.files }
-  save("quest", { ...cur, conflict, apart: qApart, apartFiles: qApartFiles } as Kept)
-  const oApart = [...new Set([...(other.apart ?? []), cur.n])].sort((a, b) => a - b)
-  const oApartFiles = { ...(other.apartFiles ?? {}), [cur.n]: pair.files }
-  save("quest", { ...other, apart: oApart, apartFiles: oApartFiles } as Kept)
-}
-
-function apartOf(q: Kept): { q: Kept; files: string[] }[] {
-  const { lineQuests, byId } = lineSnapshot()
-  const lq = lineQuests.find(x => x.id === q.id)
-  if (!lq) return []
-  return apartBlockers(lq, lineQuests).flatMap(b => {
-    const o = byId.get(b.q.id)
-    return o ? [{ q: o, files: b.files }] : []
-  })
-}
-
 const questNumsText = (nums: number[]) =>
   nums.length === 1 ? `quest ${nums[0]}` : `quests ${nums.slice(0, -1).join(", ")} and ${nums.at(-1)}`
-
-function behindWhy(blockers: { q: Quest; files: string[] }[]): string {
-  const nums = blockers.map(b => b.q.n)
-  const files = [...new Set(blockers.flatMap(b => b.files))]
-  const head = nums.length === 1
-    ? `Comes after quest ${nums[0]}: both change`
-    : `Comes after ${questNumsText(nums)}: also change`
-  const what = files.length > 1 ? `${files[0]} and ${files.length - 1} more` : (files[0] ?? "the same files")
-  return `${head} ${what}.`
-}
 
 function buildsOnWhy(blockers: Quest[]): string {
   return `Comes after ${questNumsText(blockers.map(o => o.n))}, which it builds on.`
@@ -1661,9 +1599,7 @@ if git merge -q --no-edit -m "Merge $MAIN into $B" "origin/$MAIN" >/dev/null 2>&
   git push -q origin "HEAD:refs/heads/$B"
   echo @clean
 else
-  git diff --name-only --diff-filter=U | sed 's/^/@file /'
   git merge --abort 2>/dev/null || true
-  printf '@subj %s\\n' "$(git log -1 --format='%s' "origin/$MAIN" 2>/dev/null | head -n 1)"
   echo @conflict
 fi`, { B })
   if (get("project", p.id)?.archived) return "stop"
@@ -1675,72 +1611,9 @@ fi`, { B })
     if ("moved" in clearMoved) move(now, clearMoved)
     return "done"
   }
+  // A clash waits until all parts are built. Then it is solved once, just before the Angel, and not again for each quest that lands meanwhile.
   if (/^@conflict$/m.test(m.out)) {
-    const files = parseFiles(m.out)
-    recordConflict(now, files)
-    const subj = /^@subj (.*)$/m.exec(m.out)?.[1]?.trim() ?? ""
-    const other = now.moved?.by ?? (subj ? `main: ${clean(subj, 180)}` : undefined)
-    const tasks = tasksOf(now) as KeptTask[]
-    const openMerge = tasks.find(t => t.merge && (t.state === "waiting" || t.state === "running"))
-    if (openMerge) {
-      const openWaitOn = new Set<number>()
-      const stack = [...openMerge.after]
-      while (stack.length) {
-        const n = stack.pop()!
-        if (openWaitOn.has(n)) continue
-        openWaitOn.add(n)
-        const dep = tasks.find(x => x.n === n)
-        if (dep) stack.push(...dep.after)
-      }
-      for (const t of tasks) if (t.id !== openMerge.id && !openWaitOn.has(t.n) && t.state === "waiting" && t.tries === 0 && !t.run && !t.after.includes(openMerge.n))
-        save("task", { ...t, after: [...t.after, openMerge.n] } as KeptTask)
-      if ("moved" in clearMoved) move(now, clearMoved)
-      return "done"
-    }
-    const merges = (now.merges ?? 0) + 1
-    const why = `The branch origin/${B} no longer merges with origin/${p.branch}. Merge origin/${p.branch} into your branch and solve the conflicts without losing either side.`
-    const back: Event = { what: "back", n: now.round, cause: "merge", from: mainFrom(now), why }
-    if (merges > MERGES) {
-      stuck(now, `Others changed the same places ${MERGES} times before it was done. Try again when less is going on.`, "merge", {}, back)
-      return "stop"
-    }
-    const conflictFiles = files.map(cleanPath).filter(f => f && f !== ".")
-    const after: number[] = []
-    const held: { n: number; file: string }[] = []
-    for (const t of tasks) {
-      const begunOpen = t.state === "running" || (t.state === "waiting" && (t.tries > 0 || !!t.run))
-      if (!begunOpen || t.role === "scout") continue
-      const tFiles = (t.files ?? []).map(cleanPath).filter(f => f && f !== ".")
-      if (!tFiles.length || !conflictFiles.length) {
-        after.push(t.n)
-        continue
-      }
-      let hit: string | undefined
-      for (const cf of conflictFiles) {
-        for (const tf of tFiles) {
-          if (touches(cf, tf)) { hit = cf.length >= tf.length ? cf : tf; break }
-        }
-        if (hit) break
-      }
-      if (hit) {
-        after.push(t.n)
-        held.push({ n: t.n, file: hit })
-      }
-    }
-    const mt = addTask(now, {
-      title: "Bring it together with what others changed",
-      brief: `- ${why}`,
-      role: "repair",
-      done_means: "Each of these is fixed and the checks pass.",
-      files: files.length ? files : undefined,
-      after,
-      ...(held.length && { held }),
-      merge: { other },
-      wordsAt: now.words?.length ?? 0,
-    })
-    for (const t of tasks) if (t.state === "waiting" && t.tries === 0 && !t.run && !after.includes(t.n) && !t.after.includes(mt.n))
-      save("task", { ...t, after: [...t.after, mt.n] } as KeptTask)
-    move(now, { merges, ...clearMoved }, back)
+    if ("moved" in clearMoved) move(now, clearMoved)
     return "done"
   }
   if (!m.ok) { wait(now, gitWait(m.err)); return "stop" }
@@ -1772,23 +1645,13 @@ async function working(p: Project, q: Kept) {
     if (q.state !== "working") return
   }
   const cur = tasksOf(q)
-  const apart = !q.anyway && q.apart?.length ? apartOf(q) : []
-  if (!apart.length && hasBegun(q, cur) && q.behind?.length) {
+  if (hasBegun(q, cur) && q.behind?.length) {
     // Already begun: NEVER push main over its branch, only clear the wait.
     const cleared = move(q, { behind: undefined, behindStuck: undefined, why: undefined }, ...closeWait(q))
     if (!cleared) return
     q = cleared
   }
   const done = (n: number) => cur.find(t => t.n === n)?.state === "done"
-  if (apart.length) {
-    for (const t of cur) if (t.state === "running" || (t.state === "waiting" && t.role === "repair" && t.after.every(done))) startTask(q.id, t.id)
-    const now = tasksOf(q)
-    const nowDone = (n: number) => now.find(t => t.n === n)?.state === "done"
-    const active = now.some(t => t.state === "running" || busy.has(`task ${t.id}`) || (t.state === "waiting" && t.role === "repair" && t.after.every(nowDone)))
-    if (!active) holdBehind(fresh(q) ?? q, apart.map(b => b.q), { why: behindWhy(apart) })
-    else if (q.behind?.length) move(q, { behind: undefined, behindStuck: undefined, why: undefined }, ...closeWait(q))
-    return
-  }
   for (const t of cur) if (t.state === "running" || (t.state === "waiting" && t.after.every(done))) startTask(q.id, t.id)
   const now = tasksOf(q)
   if (now.every(t => t.state === "done")) {
@@ -2115,15 +1978,18 @@ async function proveTask(p: Project, q: Kept, t: KeptTask, B: string) {
     return finishNoBranch(updated, q0)
   }
 
-  const res = await prove(p, {
+  // The whole check, and what a part after this one runs anyway, need not run here too.
+  const { now: wantNow, later } = splitProve(wants, tasksOf(q0).filter(o => o.n !== t.n && o.state === "waiting" && !o.run))
+  const waitsForAll = later.map((what, i): Proof => ({ id: `P${wantNow.length + i + 1}`, n: t.n, what, state: "none", why: "Runs once for the whole quest, before the Angel." }))
+  const res = !wantNow.length ? { proofs: [] as Proof[] } : await prove(p, {
     quest: q.id,
     commit: target,
     base: t.base,
-    wants,
+    wants: wantNow,
     n: t.n,
     onUpdate: live => {
       const s = same()
-      if (s) save("task", { ...s.cur, proofs: live } as KeptTask)
+      if (s) save("task", { ...s.cur, proofs: [...live, ...waitsForAll] } as KeptTask)
     },
   })
   const s = same()
@@ -2176,7 +2042,7 @@ async function proveTask(p: Project, q: Kept, t: KeptTask, B: string) {
 
   const s3 = same()
   if (!s3) return
-  const updated = save("task", { ...s3.cur, proofs, proved: target } as KeptTask) as KeptTask
+  const updated = save("task", { ...s3.cur, proofs: [...proofs, ...waitsForAll], proved: target } as KeptTask) as KeptTask
   taskWaits.delete(t.id)
   if (s3.nq.state !== "working") return
   if (updated.commit) return startCheck(p, s3.nq, updated, B)
@@ -2292,10 +2158,9 @@ async function taskStep(questId: string, id: string) {
     const tried = [...(now.tried ?? []), clean(why, 10_000)]
     record(q, { what: "again", n: now.n, server: doneCheck.server, model: doneCheck.model, cause: "fault", why })
     if (now.tries >= TASK_TRIES) {
-      if (now.run) void settle(now.run)
-      taskWaits.delete(id)
-      save("task", { ...now, state: "stuck", check: doneCheck, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, shots: undefined, result: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, parked: undefined, why, tried } as KeptTask)
-      return
+      // Ichor's own proofs passed. A second no of the small helper stops nobody: the Angel reads it and decides.
+      const updated = save("task", { ...now, check: doneCheck, checked: clean(`The helper still says no, and the Angel decides: ${why}`, 600), notes: [clean(why, 300)], tried } as KeptTask) as KeptTask
+      return mergeAndFinish(p, q, updated, B)
     }
     const waiting = save("task", { ...now, state: "waiting", check: doneCheck, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, shots: undefined, result: undefined, checkTries: 0, retryRun: !!now.run, retryProof: undefined, parked: undefined, why, tried } as KeptTask) as KeptTask
     if (fresh(q)?.state === "working") {
@@ -3112,7 +2977,6 @@ function repair(
 ) {
   const now = fresh(from)
   if (now?.state !== from.state) return
-  if (merge && extra.files?.length) recordConflict(now, extra.files)
   const roundBump = extra.roundBump ?? !merge
   const merges = (now.merges ?? 0) + (merge ? 1 : 0)
   const found = merge ? now.found : [...(now.found ?? []), `Round ${now.round}: ${problems.join(" ")}`.slice(0, 1_500)]

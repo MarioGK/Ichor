@@ -11,7 +11,7 @@ export type Server = {
   /** A machine that Ichor rents by itself. Without it the server is an own one. */
   rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string }
 }
-export type Load = { at: number; online: boolean; cores: number; load1: number; freeGb: number; totalGb: number; diskGb?: number; turns?: number; error?: string }
+export type Load = { at: number; online: boolean; cores: number; /** Cores that really work now. */ load1: number; freeGb: number; totalGb: number; diskGb?: number; turns?: number; error?: string }
 
 export type Tier = "god" | "leader" | "party" | "judge" | "helper"
 /** A picture of a workspace. `id` is the sha256 of its bytes in hex. */
