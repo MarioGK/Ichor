@@ -70,7 +70,9 @@ export const replan = (p: Project, q: Quest, x: {
   const failedText = x.failed.map(t => {
     const reasons = t.tried?.length ? t.tried : t.why ? [t.why] : ["failed"]
     const branch = t.run?.branch ? ` (branch origin/${t.run.branch})` : ""
-    return `${t.n}. ${t.title}${branch}:\n${reasons.map((r, i) => `   - try ${i + 1}: ${r}`).join("\n")}`
+    const brief = t.brief ? `: ${t.brief}` : ""
+    const doneMeans = t.done_means ? ` (Done means: ${t.done_means})` : ""
+    return `${t.n}. ${t.title}${branch}${brief}${doneMeans}\n${reasons.map((r, i) => `   - try ${i + 1}: ${r}`).join("\n")}`
   }).join("\n") || q.replanned
   const leftText = x.left.map(t => `${t.n}. ${t.title}: ${t.brief}${t.done_means ? ` (Done means: ${t.done_means})` : ""}`).join("\n")
   return `You are the Leader of quest ${q.n} of the project "${p.name}" (main branch ${p.branch}). An earlier plan ran into trouble; make a new plan for only what is left, by another way. You are on the quest branch origin/${x.questBranch}, which already holds the finished work. Read the repository first. You yourself change and push nothing; your builders commit and push.

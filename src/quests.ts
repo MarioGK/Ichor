@@ -736,7 +736,10 @@ async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string): Promi
   }
   if (r) void settle(r)
   const after = get("task", t.id) as KeptTask | undefined
-  if (after && after.state === "waiting") save("task", { ...after, retryRun: undefined } as KeptTask)
+  if (after && after.state === "waiting") {
+    const parked = r && after.retryRun ? { thread: r.thread, branch: r.branch } : after.parked
+    save("task", { ...after, retryRun: undefined, parked } as KeptTask)
+  }
   return false
 }
 

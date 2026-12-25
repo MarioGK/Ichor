@@ -588,7 +588,11 @@ try {
         }),
         t => {
           replanSawKeep = existsSync(join(t.worktree, "keep.txt")) && readFileSync(join(t.worktree, "keep.txt"), "utf8") === "kept\n"
-          replanSawFailed = t.message.includes("approach A broke") && t.message.includes("approach A still broke") && t.message.includes("Created keep.txt")
+          replanSawFailed = t.message.includes("approach A broke")
+            && t.message.includes("approach A still broke")
+            && t.message.includes("Created keep.txt")
+            && t.message.includes("Create risky.txt via approach A")
+            && t.message.includes("risky.txt passes")
           return json({
             summary: "Keep task 1 and finish via alt.txt.",
             hard: 2,
@@ -1264,6 +1268,129 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
 
     const leftoverParked = gitCmd(["--git-dir", p.url, "for-each-ref", "--format=%(refname)", t3.parkedRef({ thread: judgeThread }), `refs/heads/ichor/q${q.n}-*-parked`]).trim()
     need(!leftoverParked, `Expected parked refs and -parked branches to be removed by finish(), still found: ${leftoverParked}`)
+  })
+
+  await scenario("failed check while builder server is off resumes with pushed and parked files", async c => {
+    const p = c.project({ push: "alone" })
+    let builderThread = "", builderServer = ""
+    let sawNewThread = false, sawPushed = false, sawParked = false, sawUnfinishedPrompt = false, sawReason = false
+    c.agent(byRole({
+      leader: json({
+        summary: "Write pushed.txt and parked.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write feature", brief: "Create pushed.txt with v2 and keep parked.txt", role: "builder", done_means: "pushed.txt says pushed-v2 and parked.txt is kept", files: ["pushed.txt", "parked.txt"], after: [] }],
+        tests: ["pushed.txt says pushed-v2 and parked.txt exists"],
+        ask: false,
+      }),
+      builder: [
+        t => {
+          builderThread = t.thread
+          t.write("pushed.txt", "pushed-v1\n")
+          t.ship("Push pushed.txt v1")
+          // Leave an uncommitted file in the worktree to be parked when the server goes off.
+          t.write("parked.txt", "parked-wip\n")
+          return json({ done: true, summary: "Pushed pushed.txt", checks: [{ what: "cat pushed.txt", passed: true, saw: "pushed-v1" }] })
+        },
+        t => {
+          sawNewThread = t.thread !== builderThread && t.turn === 1
+          sawPushed = existsSync(join(t.worktree, "pushed.txt")) && readFileSync(join(t.worktree, "pushed.txt"), "utf8") === "pushed-v1\n"
+          sawParked = existsSync(join(t.worktree, "parked.txt")) && readFileSync(join(t.worktree, "parked.txt"), "utf8") === "parked-wip\n"
+          sawUnfinishedPrompt = /unfinished work/i.test(t.message) && t.message.includes("-parked")
+          sawReason = t.message.includes("pushed.txt needs v2")
+          t.write("pushed.txt", "pushed-v2\n")
+          t.ship("Fix pushed.txt to v2 keeping parked.txt")
+          return json({ done: true, summary: "Fixed pushed.txt and kept parked.txt", checks: [{ what: "cat pushed.txt", passed: true, saw: "pushed-v2" }] })
+        },
+      ],
+      check: [
+        async () => {
+          const builderRun = c.tasks(q.id)[0]?.run
+          need(builderRun, "Expected builder run on task before check fails.")
+          builderServer = builderRun.server
+          const srv = c.store.get("server", builderServer)!
+          const parked = await t3.park(srv, builderRun)
+          need(parked.ok, `Parking builder worktree failed: ${parked.why}`)
+          // Turn off the builder's server while the check fails.
+          c.store.save("server", { ...srv, on: false })
+          return json({ passed: false, checks: [{ what: "cat pushed.txt", passed: false, saw: "pushed-v1" }], problems: ["pushed.txt needs v2"] })
+        },
+        passCheck,
+      ],
+      judge: json({ passed: true, evidence: ["pushed.txt says pushed-v2 and parked.txt is present"], problems: [] }),
+    }))
+    const q = c.post(p, { title: "Check fail with server off", goal: "pushed.txt says pushed-v2 and parked.txt exists" })
+    try {
+      const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+      need(done.state === "delivered", "Quest must deliver on surviving server.")
+      need(sawNewThread, "Next builder must start in a new thread on a surviving server.")
+      need(sawPushed, "Next builder must have the pushed file from the first try.")
+      need(sawParked, "Next builder must have the parked file from the first try.")
+      need(sawUnfinishedPrompt, "Next builder must be told of the unfinished work from the earlier try.")
+      need(sawReason, "Next builder must receive the failed check's reason.")
+      need(c.mainFile(p, "pushed.txt") === "pushed-v2\n" && c.mainFile(p, "parked.txt") === "parked-wip\n", "Both pushed and parked files must land on main.")
+    } finally {
+      if (builderServer) {
+        const srv = c.store.get("server", builderServer)
+        if (srv) {
+          c.store.save("server", { ...srv, on: true })
+          c.store.show("server", { ...srv, on: true, load: freshLoad() })
+        }
+      }
+    }
+  })
+
+  await scenario("repair task failing twice includes the judge's problem in replan prompt", async c => {
+    const p = c.project({ push: "alone" })
+    let replanSawJudgeProblem = false, replanSawDoneMeans = false, replanSawReasons = false
+    c.agent(byRole({
+      leader: [
+        json({
+          summary: "Create app.txt.",
+          hard: 1,
+          tasks: [{ n: 1, title: "Write app", brief: "Create app.txt", role: "builder", done_means: "app.txt exists", files: ["app.txt"], after: [] }],
+          tests: ["app.txt exists with header"],
+          ask: false,
+        }),
+        t => {
+          replanSawJudgeProblem = t.message.includes("Missing header line in app.txt")
+          replanSawDoneMeans = t.message.includes("Each of these is fixed and the checks pass.")
+          replanSawReasons = t.message.includes("repair try 1 failed") && t.message.includes("repair try 2 failed")
+          return json({
+            summary: "Add the missing header line to app.txt.",
+            hard: 1,
+            tasks: [{ n: 3, title: "Add header", brief: "Prepend HEADER line to app.txt", role: "builder", done_means: "app.txt starts with HEADER", files: ["app.txt"], after: [1] }],
+            tests: ["app.txt starts with HEADER"],
+            ask: false,
+          })
+        },
+      ],
+      builder: t => {
+        if (t.title.includes("Write app")) {
+          t.write("app.txt", "body\n")
+          t.ship("Create app.txt")
+          return json({ done: true, summary: "Created app.txt", checks: [{ what: "cat app.txt", passed: true, saw: "body" }] })
+        }
+        t.write("app.txt", `HEADER\n${readFileSync(join(t.worktree, "app.txt"), "utf8")}`)
+        t.ship("Add header to app.txt")
+        return json({ done: true, summary: "Added HEADER to app.txt", checks: [{ what: "head -n 1 app.txt", passed: true, saw: "HEADER" }] })
+      },
+      repair: [
+        json({ done: false, summary: "repair try 1 failed", checks: [] }),
+        json({ done: false, summary: "repair try 2 failed", checks: [] }),
+      ],
+      check: passCheck,
+      judge: [
+        json({ passed: false, evidence: ["app.txt has no header line"], problems: ["Missing header line in app.txt"] }),
+        json({ passed: true, evidence: ["app.txt starts with HEADER"], problems: [] }),
+      ],
+    }))
+    const q = c.post(p, { title: "Replan failed repair", goal: "app.txt starts with HEADER" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(done.state === "delivered", "Quest must deliver after replanning the failed repair.")
+    need(replanSawJudgeProblem, "Replan prompt must include the Judge's problem from the failed repair task's brief.")
+    need(replanSawDoneMeans, "Replan prompt must include done_means of the failed repair task.")
+    need(replanSawReasons, "Replan prompt must include both failure reasons of the repair task.")
+    need(c.mainFile(p, "app.txt") === "HEADER\nbody\n", "Repaired app.txt with HEADER must be on main.")
   })
 } finally {
   cleanup()
