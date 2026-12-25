@@ -25,7 +25,7 @@ import { frames, type FrameKind } from "../frames.ts"
 import { sigil as sigilByNumber, vacant as vacantSigil } from "../sigils.ts"
 import { svgUrl, useBeing, useSubject } from "./art.tsx"
 import { beingSvg, loadBeings, registerBeingPack, resolveBeingId, type BeingState } from "./sigil/being.ts"
-import { ACT_CATALOGUE, chooseFor, SUBJECT_CATALOGUE } from "./sigil/catalogue.ts"
+import { ACT_CATALOGUE, chooseFor, subjectFor, SUBJECT_CATALOGUE } from "./sigil/catalogue.ts"
 import {
   classCrest,
   questState,
@@ -250,7 +250,7 @@ export function pickQuestSigil(q: {
   const hay = (q.title ?? "").toLowerCase().replace(/\bgod\b/g, "")
   const seed = hashStr(q.title || q.id || String(q.n ?? 0))
 
-  let subject: SubjectId | undefined = q.subject ?? picked?.subject
+  let subject: SubjectId | undefined = q.subject ?? picked?.subject ?? subjectFor((q.title ?? "").replace(/\bgod\b/gi, ""))
   if (!subject) {
     let bestScore = 0
     for (const id of SUBJECT_IDS) {
