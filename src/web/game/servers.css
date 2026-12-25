@@ -375,6 +375,216 @@
   border-color: var(--blood);
 }
 
+/* Ichor agent install line, status, folded SSH, and folded join log */
+.sv-agent-form {
+  display: grid;
+  gap: 10px;
+}
+
+.sv-agent-box {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--seam-2);
+  border-radius: 3px;
+  background: var(--ground);
+  min-width: 0;
+}
+
+.sv-agent-box-joined {
+  border-color: var(--done-border);
+  background: var(--done-soft);
+}
+
+.sv-agent-joined {
+  font-size: 14px;
+  color: var(--done);
+}
+
+.sv-code-label {
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.sv-code-label strong {
+  color: var(--text);
+}
+
+.sv-code-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sv-code-pre {
+  flex: 1 1 220px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--seam-2);
+  border-radius: 3px;
+  background: var(--plate);
+  color: var(--text);
+  overflow-x: auto;
+  font: 13px/1.4 var(--mono, ui-monospace, monospace);
+}
+
+.sv-code-pre code {
+  white-space: pre;
+}
+
+.sv-copy-btn {
+  flex: none;
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.sv-code-countdown {
+  font-size: 13px;
+  font-weight: 620;
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+}
+
+.sv-code-note {
+  font-size: 12.5px;
+  color: var(--dim);
+  line-height: 1.4;
+}
+
+.sv-ssh-fold {
+  border-top: 1px solid var(--seam);
+  padding-top: 4px;
+}
+
+.sv-ssh-fold > summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dim);
+}
+
+.sv-ssh-fold > summary:hover {
+  color: var(--text);
+}
+
+.sv-ssh-form {
+  display: grid;
+  gap: 10px;
+  padding-top: 6px;
+}
+
+.sv-agent-line {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--dim);
+}
+
+.sv-agent-line[data-connected="true"] {
+  color: var(--done);
+}
+
+.sv-agent-why {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--gold);
+  overflow-wrap: anywhere;
+}
+
+.sv-joins-fold {
+  border-top: 1px solid var(--seam);
+  padding-top: 6px;
+}
+
+.sv-joins-fold > summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13.5px;
+  font-weight: 640;
+  color: var(--dim);
+  list-style: none;
+}
+
+.sv-joins-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.sv-joins-fold > summary:hover {
+  color: var(--text);
+}
+
+.sv-joins-count {
+  font-size: 12px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.sv-joins-body {
+  padding-top: 8px;
+  display: grid;
+  gap: 8px;
+}
+
+.sv-joins-list {
+  display: grid;
+  gap: 6px;
+}
+
+.sv-join-row {
+  display: grid;
+  gap: 3px;
+  padding: 9px 11px;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--plate);
+  min-width: 0;
+}
+
+.sv-join-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+}
+
+.sv-join-top strong {
+  font-size: 13.5px;
+  font-weight: 660;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.sv-join-top time {
+  font-size: 12px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sv-join-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 7px;
+  font-size: 12.5px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.sv-join-revoked {
+  color: var(--bad-bright);
+}
+
 /* Rented section — quiet hairline layout, no extra boxes */
 .sv-rent {
   display: grid;
