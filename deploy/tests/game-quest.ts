@@ -371,6 +371,16 @@ for (const q of quests) {
   const guestAddHtml = renderPage(byKey.working_tasks, { quests: [...quests, nextQuestObj], messages: addMsgs, guest: true })
   need(!guestAddHtml.includes("gq-additions") && !guestAddHtml.includes("sorting now"),
     "guest view must not show owner addition sorting lines")
+
+  // Victory mode (isLive early return without QuestOrders) renders additions exactly once.
+  const victoryAddMsgs = [
+    { id: "m-vic-next", project: project.id, from: "you" as const, text: "Add webhook retry dashboard", about: victoryQuest.id, note: "done" as const, became: { kind: "quest" as const, quest: nextQuestObj.id }, quest: nextQuestObj.id, at: NOW - 1_000 },
+  ]
+  const victoryAddHtml = renderPage(victoryQuest, { tasks: victoryTasks, quests: [...quests, nextQuestObj], messages: victoryAddMsgs })
+  need((victoryAddHtml.match(/class="gq-additions"/g) ?? []).length === 1,
+    "victory mode must render gq-additions exactly once (no QuestOrders duplicate)")
+  need(victoryAddHtml.includes("Became next quest #91: Webhook retry dashboard"),
+    "victory mode must link to the next quest made from an addition")
 }
 
 console.log(`SSR checks passed (${quests.length + 4} quests, zero repetition, zero T3 links, red-stitch repairs, Victory red-lit, guest isolation).`)

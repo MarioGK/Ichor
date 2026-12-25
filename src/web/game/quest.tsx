@@ -2188,7 +2188,8 @@ export function QuestPageView({
 
             {proofSection}
 
-            {!guest && <QuestAdditionsList additions={additions} />}
+            {/* Victory mode returns early without QuestOrders, so additions render once here. */}
+            {isLive && !guest && <QuestAdditionsList additions={additions} />}
 
             {!guest && q.planFile && (
               <a className="gk-btn gq-plan-file" data-kind="quiet" data-size="md" href={folderHref(q.planFile)}>
