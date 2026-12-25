@@ -173,5 +173,153 @@
   .anyway,
   .shot-close,
   .quest .orders button,
-  .quest .open { min-height: 42px }
+  .quest .open,
+  .suggest-card .orders button { min-height: 42px }
+}
+
+/* --- Nightly improve suggestion cards --- */
+
+.msg:has(> .body > .suggest-card) {
+  width: min(100%, 512px);
+}
+.suggest-card {
+  width: 100%;
+  max-width: 480px;
+  justify-self: stretch;
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--ask) 56%, var(--seam));
+  background: var(--plate);
+  overflow-wrap: anywhere;
+}
+.suggest-card[data-state=open] {
+  box-shadow: inset 3px 0 0 var(--ask);
+}
+.suggest-card[data-state=done] {
+  border-color: color-mix(in srgb, var(--done) 48%, var(--seam));
+  box-shadow: inset 3px 0 0 var(--done);
+}
+.suggest-card[data-state=no] {
+  border-style: dashed;
+  border-color: var(--seam-2);
+  background: color-mix(in srgb, var(--plate) 72%, var(--ground));
+}
+.suggest-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 9px;
+  min-width: 0;
+}
+.suggest-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--ask) 50%, var(--seam));
+  background: color-mix(in srgb, var(--ask) 14%, var(--raise));
+  color: var(--ask);
+}
+.suggest-card[data-state=done] .suggest-badge {
+  border-color: color-mix(in srgb, var(--done) 48%, var(--seam));
+  background: color-mix(in srgb, var(--done) 14%, var(--raise));
+  color: var(--done);
+}
+.suggest-card[data-state=no] .suggest-badge {
+  border-color: var(--seam-2);
+  background: var(--raise);
+  color: var(--dim);
+}
+.suggest-title {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--text);
+  min-width: 0;
+}
+.suggest-diff {
+  display: grid;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--seam);
+  background: var(--ground);
+  min-width: 0;
+}
+.suggest-row {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr);
+  gap: 4px 10px;
+  align-items: baseline;
+  min-width: 0;
+}
+.suggest-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dim);
+}
+.suggest-val {
+  font-size: 13.5px;
+  color: var(--text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.suggest-code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.suggest-to {
+  font-weight: 650;
+}
+.suggest-card[data-state=open] .suggest-to {
+  color: var(--ask);
+}
+.suggest-card[data-state=done] .suggest-to {
+  color: var(--done);
+}
+.suggest-wish {
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.suggest-why {
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.suggest-actions {
+  display: grid;
+  gap: 6px;
+}
+.suggest-wait {
+  font-size: 12px;
+  color: var(--ask);
+}
+.suggest-result {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text);
+  padding-top: 8px;
+  border-top: 1px solid var(--seam);
+  overflow-wrap: anywhere;
+}
+.suggest-card[data-state=done] .suggest-result {
+  color: var(--done);
+}
+.suggest-card[data-state=no] .suggest-result {
+  color: var(--dim);
+}
+@media (max-width: 440px) {
+  .suggest-card { padding: 11px 12px }
+  .suggest-row { grid-template-columns: minmax(0, 1fr); gap: 1px }
 }
