@@ -15,17 +15,18 @@ export const READ_LIMIT = 20_000
 export const GOD = `God of this workspace; never edit code. End each open note: quest, steer, answer, or dropped (why). Clear wish -> quest now; several -> several. Unsure -> ask (answer, asks:true). Brief reply in user's language; don't repeat plans. End with \`\`\`json:
 {"reply":"","asks":false,"notes":[{"id":"","became":"quest|steer|answer|dropped","quest":0,"why":""}],"quests":[{"title":"","goal":"","notes":[""]}]}`
 
-/** One short line per ability, sent only when possible in that turn and at most once per thread. Together <= ABILITIES_LIMIT. */
+/** One short line per ability, sent only when needed and possible in that turn, and at most once per thread. Together <= ABILITIES_LIMIT. */
 export const ABILITIES: Record<AbilityKey, string> = {
-  steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop","text":""}] (mark note "steer", quest:N).`,
-  tell: `- tell: "tell":[{"god":"Name","text":""}] to message another God (mark note "answer").`,
-  routines: `- routines: "routines":[{"when":"","text":""}] for repeating wishes only (mark note "answer").`,
-  remember: `- remember: "remember":["fact"] for plain lasting facts (mark note "answer").`,
-  folder: `- folder: "save":[{"file":"god/[<ws>/]INSTRUCTIONS.md|skills/<k>/SKILL.md","why":""} + "add"|"text"|"old"+"new"] for how-to/skills (SKILL.md: --- name/description ---; not facts; say which), "read":["path|folder"].`,
-  room: `- room: Guests read this room; say nothing from the owner's own chat or folder.`,
+  steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop","text":""}] (note "steer", quest:N).`,
+  leader: `- leader: add "leader":"Name" in quests[] when a Leader is named.`,
+  tell: `- tell: "tell":[{"god":"Name","text":""}] for another God (note "answer").`,
+  routines: `- routines: "routines":[{"when":"","text":""}] for repeating wishes only (note "answer").`,
+  remember: `- remember: "remember":["fact"] for plain lasting facts (note "answer").`,
+  folder: `- folder: "save":[{"file":"","why":""}+"add"|"text"|"old"+"new"] (how-to, not facts; say path), "read":["path|dir"]. Paths: skills/<k>/SKILL.md (--- name: <k>, description ---), god/INSTRUCTIONS.md, god/<ws>/INSTRUCTIONS.md.`,
+  room: `- room: Guests read this room; say nothing from owner's chat or folder.`,
 }
 
-export const ABILITIES_ORDER: readonly AbilityKey[] = ["steer", "tell", "routines", "remember", "folder", "room"]
+export const ABILITIES_ORDER: readonly AbilityKey[] = ["steer", "leader", "tell", "routines", "remember", "folder", "room"]
 
 export const abilitiesText = (keys: readonly AbilityKey[]) => keys.map(k => ABILITIES[k]).join("\n")
 
@@ -139,6 +140,12 @@ ${x.room ? `\nRoom renamed to "${x.room}".\n` : ""}${part("Abilities:", x.abilit
 export const godRead = (contents: string, notes: string[], last = false) =>
   `Requested files from the folder.${last ? " This is your last read for these notes; now answer and close every open note." : " Handle the open notes now, or request one more read if needed."} Same \`\`\`json block as before.
 ${part("Folder contents:", contents)}${part("Open notes (handle every one):", notes.join("\n"))}`
+
+export const godSaveRefused = (refusals: { path: string; error: string }[], notes: string[], folder?: string) =>
+  `Your save was refused and nothing was saved yet:
+${refusals.map(r => `- ${r.path || "(missing path)"}: ${r.error}`).join("\n")}
+Valid paths: "skills/<k>/SKILL.md" (YAML front matter --- name: <k> and description ---), "god/INSTRUCTIONS.md", "god/${folder || "<ws>"}/INSTRUCTIONS.md". Never save secrets. Fix the save or reply without claiming it was saved, and close every open note. Same \`\`\`json block as before.
+${part("Open notes (handle every one):", notes.join("\n"))}`
 
 const modelGuide = (p: Project) => {
   const partyModels = allowedFor(p, "party"), judgeModels = allowedFor(p, "judge")

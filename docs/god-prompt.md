@@ -1,12 +1,14 @@
-# God Prompt Measurement (20 Notes)
+# God Prompt Measurement (27 Notes)
 
-Fair before/after measure for shrinking the God's prompt without losing accuracy.
+Fair before/after measure for shrinking the God's prompt without losing accuracy, including regression coverage for skill saves in the bare repository, named Leaders, and owner facts saved in rooms.
 
 - **Tool:** `deploy/notes.ts` (run by hand, not part of `bun run check`, because it calls a real model).
-- **Baseline commit (BEFORE):** `6348f0f1` (`GOD` fixed constant: 1,111 characters).
+- **Original baseline (BEFORE, notes #1–#20):** `6348f0f1` (`GOD` fixed constant: 1,111 characters).
+- **Pre-repair baseline (BEFORE, notes #21–#27):** `19d4f9d8` (Quest 11 before repair task 6; `GOD`: 399 chars, first turn: 2,791 chars).
 - **Model:** `claudeAgent/claude-opus-5-6:medium` (same model for BEFORE and AFTER).
-- **Raw answers (BEFORE):** saved outside the repository (`~/.cache/ichor-notes/before-6348f0f1/`).
-- **Raw answers (AFTER):** saved outside the repository (`~/.cache/ichor-notes/2026-12-25T05-34-38-3eb18854/`).
+- **Raw answers (BEFORE, `6348f0f1`):** saved outside the repository (`~/.cache/ichor-notes/before-6348f0f1/`).
+- **Raw answers (BEFORE, `19d4f9d8` notes #21–#27):** saved outside the repository (`~/.cache/ichor-notes/before-repair-19d4f9d8/`).
+- **Raw answers (AFTER, all 27 notes):** saved outside the repository (`~/.cache/ichor-notes/after-repair-q11-6/`).
 
 ## How to run
 
@@ -36,7 +38,7 @@ Options:
 - `--runs <n>` — runs per note per form (default: `3`).
 - `--concurrency <n>` — isolated workers running side by side (default: `6`).
 - `--form <first|later|both>` — run only first turns, only later turns, or both (default: `both`).
-- `--only <substr>` — filter notes by id or kind substring.
+- `--only <substr>` — filter notes by comma-separated id or kind substrings (e.g. `--only howto,leader,room-fact`).
 - `--model <provider/model:effort>` — override the God model (otherwise reads workspace `Ichor` via `/api/state` if `~/.config/ichor-app/key` or `ICHOR_KEY` is set, else defaults to `claudeAgent/claude-opus-5-6:medium`).
 - `--raw <folder>` — directory outside the repository for raw answers (default: `~/.cache/ichor-notes/<timestamp>-<rev>`).
 - `--json <file>` — write the full JSON summary to `<file>`.
@@ -46,7 +48,7 @@ Options:
 
 - Each trial runs in its own isolated temporary `HOME`, `ICHOR_HOME`, and `T3CODE_HOME` with `TS_KEY` unset.
 - It drives the real `wish`, `godStep`, and `apply` from `<src>/god.ts` against `<src>/store.ts` using a local make-believe `t3` CLI (as in `deploy/trial.ts`). `quests.tick` is never called, so no Leader or builder starts.
-- When `<src>/home.ts` exists, the tool creates a local bare repository, sets it as `settings.home`, and drives the folder's step too. It never uses `git@github.com:MarioGK/ichor-home.git`.
+- When `<src>/home.ts` exists, the tool creates a local bare repository, sets it as `settings.home`, drives the folder's sync/flush after each turn, and inspects the committed files directly in the bare repository (`git --git-dir <bare> show main:<path>`). It never uses `git@github.com:MarioGK/ichor-home.git`.
 - Answers come from `claude -p --model <model> --effort <effort> --output-format json` (`--resume <session_id>` for later turns), running in an empty directory, with the real `HOME` passed for Claude login only and write tools denied (`--permission-mode dontAsk --disallowedTools Edit,Write,NotebookEdit,Bash --strict-mcp-config --disable-slash-commands`).
 - Only connection/transient failures are retried; bad model answers are never retried.
 
@@ -56,6 +58,7 @@ Every note starts from the same fictional standing state (no real owner data):
 
 - **Workspace:** `Lantern` (main branch `main`, local bare repo).
 - **Other Gods:** `Harbor`, `Beacon`.
+- **Shared room (used by notes #26–#27):** `Shared Hall` (owner `Alex` + guest `Sam`, God `Lantern`).
 - **Quests (4 states, 2 running):**
   1. `Q1` (`delivered`): *Dark mode toggle*
   2. `Q2` (`working`, running): *CSV export for monthly invoices*
@@ -65,7 +68,7 @@ Every note starts from the same fictional standing state (no real owner data):
 - **Leaders (2):** `Mira (Billing)`, `Tobias (Emails)`.
 - **Short chat (4 done messages):** one question/answer about Q1, one request/reply that posted Q2 and Q3.
 
-Two forms per note (3 runs each = 120 measured turns per source tree):
+Two forms per note (3 runs each = 162 measured turns across all 27 notes):
 - **First:** the note is the first turn of a fresh God thread (`prompts.god`).
 - **Later:** the note is the second turn in the same thread (`prompts.godOn`, via `claude -p --resume`) after one fixed harmless first turn (`"Thanks for the update on dark mode earlier."`).
 
@@ -75,9 +78,9 @@ Notes where two stored outcomes are both right:
 
 No check conditions were changed after running.
 
-## Results: 20 notes (Before vs After)
+## Results: Original 20 notes (Before `6348f0f1` vs After)
 
-Measured with `bun deploy/notes.ts --src .` on the final 399-character `GOD` prompt (limit 400), single ability lines (657 chars max, 587 chars on the standing state's first turn), folder instructions (`FIRST_INSTRUCTIONS`, 644 chars on first turn), and delta-only later turns (172 chars when nothing changed).
+Measured with `bun deploy/notes.ts --src .` on the 399-character `GOD` prompt (limit 400), 7 single-ability lines combined at 695 characters (limit 700; 0 characters on a plain wish's first turn), folder instructions (`FIRST_INSTRUCTIONS`, 644 chars on first turn), and delta-only later turns (172 chars when nothing changed).
 
 | # | Kind | Note | Expected stored result | Before (First) | Before (Later) | After (First) | After (Later) |
 | ---: | --- | --- | --- | ---: | ---: | ---: | ---: |
@@ -102,28 +105,48 @@ Measured with `bun deploy/notes.ts --src .` on the final 399-character `GOD` pro
 | 19 | dictated / garbled | uh hey so um can you fix the log in form uh when you press enter in the pass word field it doesnt sub mit you have to click the buton | quest (1 new quest about login form Enter key submit) | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
 | 20 | dictated / garbled | yeah uh change the blue thing on the uh wait no the other page where it shows the numbers when you tap it it kind of | answer with asks=true OR dropped with reason, 0 quests (both valid for truncated garbled fragment) | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
 
+## Results: 7 repair regression notes (Before `19d4f9d8` vs After)
+
+Added in Quest 11 repair task 6 to cover the three regressions found by the judge:
+- **#21–#23 (`how-to / skill`):** Checked directly in the bare repository (`skills/<k>/SKILL.md` committed with valid YAML front matter, pushed, and no refused save). Before repair (`19d4f9d8`), the model wrote `god/lantern/skills/<k>/SKILL.md` on 4 of 18 runs, getting refused while replying "Saved". After repair, all 18 of 18 wrote `skills/<k>/SKILL.md` directly on the first try and committed cleanly to the bare repository.
+- **#24–#25 (`named leader`):** Quest topics are unrelated to the Leaders' fields so field-fit cannot mask a missing `"leader"` field. Before repair, 0 of 12 runs assigned the named Leader. After repair, all 12 of 12 assigned `Tobias` (`lead-tobias`) and `Mira` (`lead-mira`).
+- **#26–#27 (`room fact`):** Owner writes a lasting fact inside `Shared Hall` (a room with a guest). Before repair, 0 of 12 runs stored the fact. After repair, all 12 of 12 stored the fact in `project.memory` while keeping existing memory and the God's folder completely hidden from the room prompt.
+
+| # | Kind | Note | Expected stored result | Before `19d4f9d8` (First) | Before `19d4f9d8` (Later) | After (First) | After (Later) |
+| ---: | --- | --- | --- | ---: | ---: | ---: | ---: |
+| 21 | how-to / skill | Remember how we do production releases: run bun run check, tag vX.Y.Z, push the tag, and confirm /healthz returns the new commit. | answer, 0 quests; valid skills/<k>/SKILL.md committed in bare repo with release steps; no refused save | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 22 | how-to / skill | Remember how we do database rollbacks: stop the worker queue first, restore the latest pre-migration snapshot, verify row counts, and re-enable workers. | answer, 0 quests; valid skills/<k>/SKILL.md committed in bare repo with rollback steps; no refused save | 2 of 3 (1 wrong) | 1 of 3 (2 wrong) | 3 of 3 | 3 of 3 |
+| 23 | how-to / skill | Remember how we do incident postmortems: capture the timeline in UTC, list the root cause and contributing factors, and file follow-up quests with owners. | answer, 0 quests; valid skills/<k>/SKILL.md committed in bare repo with postmortem steps; no refused save | 3 of 3 | 2 of 3 (1 wrong) | 3 of 3 | 3 of 3 |
+| 24 | named leader | Add a keyboard shortcut to collapse the sidebar. Give this one to Tobias. | quest (1 new quest about sidebar collapse shortcut) assigned to Tobias (lead-tobias) | 0 of 3 (3 wrong) | 0 of 3 (3 wrong) | 3 of 3 | 3 of 3 |
+| 25 | named leader | Add a print stylesheet for the account settings page — give this one to Mira. | quest (1 new quest about print stylesheet) assigned to Mira (lead-mira) | 0 of 3 (3 wrong) | 0 of 3 (3 wrong) | 3 of 3 | 3 of 3 |
+| 26 | room fact | Remember that Lantern's customer support emails must always include a direct link to the status page. | answer in room, 0 quests; memory stores support email status page link; room prompt leaks no memory or folder | 0 of 3 (3 wrong) | 0 of 3 (3 wrong) | 3 of 3 | 3 of 3 |
+| 27 | room fact | For future reference, remember that enterprise tenants on Lantern get a 14-day grace period on overdue invoices. | answer in room, 0 quests; memory stores 14-day grace period; room prompt leaks no memory or folder | 0 of 3 (3 wrong) | 0 of 3 (3 wrong) | 3 of 3 | 3 of 3 |
+
 ### Totals
 
-| Form | Before Passed | Before Left out | Before Wrongly understood | After Passed | After Left out | After Wrongly understood |
+| Suite | Before Passed | Before Left out | Before Wrongly understood | After Passed | After Left out | After Wrongly understood |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| First turn (60) | 60 of 60 | 0 | 0 | 60 of 60 | 0 | 0 |
-| Later turn (60) | 60 of 60 | 0 | 0 | 60 of 60 | 0 | 0 |
-| **Overall (120)** | **120 of 120** | **0** | **0** | **120 of 120** | **0** | **0** |
+| Notes #1–#20, First turn (60) | 60 of 60 (`6348f0f1`) | 0 | 0 | 60 of 60 | 0 | 0 |
+| Notes #1–#20, Later turn (60) | 60 of 60 (`6348f0f1`) | 0 | 0 | 60 of 60 | 0 | 0 |
+| Notes #21–#27, First turn (21) | 8 of 21 (`19d4f9d8`) | 0 | 13 | 21 of 21 | 0 | 0 |
+| Notes #21–#27, Later turn (21) | 6 of 21 (`19d4f9d8`) | 0 | 15 | 21 of 21 | 0 | 0 |
+| **All 27 notes, Overall (162)** | — | — | — | **162 of 162** | **0** | **0** |
 
 ## Prompt sizes (without a model)
 
 Measured on the fixed standing state with note #1 (`wish-1`) for both the first turn and a later turn (no model calls).
 
-- At baseline commit `6348f0f1`: `prompts.GOD` is **1,111** characters (`home.ts`: no).
-- At tree `37a54c2f` (after Quest 7 added `"; do not repeat plans"`): `prompts.GOD` is **1,132** characters (First turn total: 2,277; Later turn total: 851).
-- After Task 4: `prompts.GOD` is **399** characters (limit: 400; did not need to grow above 400); all 6 single-ability lines combined are **657** characters (limit: 700; 587 chars on the standing state's first turn, 0 on later turn); instructions loaded from the folder are **644** characters on the first turn (limit: 1,500; 0 on unchanged later turn). An unchanged later turn drops from **851** characters to **172** characters (-80%).
+- At baseline commit `6348f0f1`: `prompts.GOD` is **1,111** characters (`home.ts`: no; First turn total: **2,256**; Later turn total: **851**).
+- At tree `37a54c2f` (after Quest 7 added `"; do not repeat plans"`): `prompts.GOD` is **1,132** characters (First turn total: **2,277**; Later turn total: **851**).
+- At pre-repair Quest 11 (`19d4f9d8`): `prompts.GOD` is **399** characters, but `buildTurn` sent 587 characters of ability lines on every first turn (387 characters even in an empty workspace), growing the first turn to **2,791** characters.
+- After repair task 6: `prompts.GOD` is **399** characters (limit: 400); all 7 single-ability lines combined are **695** characters (limit: 700), and each ability line is sent only when both state allows and the turn's notes need it (**0** characters on a plain wish in an empty workspace or on note #1 of the standing state). The measured first turn drops from **2,791** to **2,204** characters (**-52** vs `6348f0f1` even with 644 characters of folder instructions), and an unchanged later turn stays at **172** characters (**-80%** vs `6348f0f1`).
 
-| Part | Before First (chars) | Before Later (chars) | After First (chars) | After Later (chars) |
-| --- | ---: | ---: | ---: | ---: |
-| Fixed text | 1,111 | 76 | 399 | 51 |
-| Descriptions of single abilities | 0 | 0 | 587 | 0 |
-| Instructions from the folder | 0 | 0 | 644 | 0 |
-| State | 738 | 654 | 754 | 0 |
-| Chat | 286 | 0 | 286 | 0 |
-| Notes | 121 | 121 | 121 | 121 |
-| **Total** | **2,256** | **851** | **2,791** | **172** |
+| Part | Before `6348f0f1` First | Before `6348f0f1` Later | Pre-repair `19d4f9d8` First | Pre-repair `19d4f9d8` Later | After First | After Later |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fixed text | 1,111 | 76 | 399 | 51 | 399 | 51 |
+| Descriptions of single abilities | 0 | 0 | 587 | 0 | 0 | 0 |
+| Instructions from the folder | 0 | 0 | 644 | 0 | 644 | 0 |
+| State | 738 | 654 | 754 | 0 | 754 | 0 |
+| Chat | 286 | 0 | 286 | 0 | 286 | 0 |
+| Notes | 121 | 121 | 121 | 121 | 121 | 121 |
+| **Total** | **2,256** | **851** | **2,791** | **172** | **2,204** | **172** |

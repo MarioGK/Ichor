@@ -25,9 +25,41 @@ if (process.env.ICHOR_DEV && prompts.abilitiesText(prompts.ABILITIES_ORDER).leng
 const MISSES = 3
 const HOPS = 3
 const MAX_READ_TURNS = 2
+const MAX_SAVE_RETRIES = 1
 /** A turn of the God is short. One that hangs would hold up every later message. */
 const TURN_MS = 20 * 60_000
 const NOTES_CHARS = 50_000
+
+const STRAY_SKILL_PATH = /^god\/(?:[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?\/)?skills\/([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)\/SKILL\.md$/i
+const SKILL_CASE_PATH = /^skills\/([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)\/SKILL\.md$/i
+
+/** Maps common model mistakes like god/<ws>/skills/<k>/SKILL.md to skills/<k>/SKILL.md while leaving bad paths (e.g. ../) untouched. */
+export function normalizeSavePath(raw: string): string {
+  const trimmed = raw.trim().replace(/^(?:\.\/|\/)+/, "")
+  const stray = STRAY_SKILL_PATH.exec(trimmed)
+  if (stray) return `skills/${stray[1]!.toLowerCase()}/SKILL.md`
+  const sc = SKILL_CASE_PATH.exec(trimmed)
+  if (sc) return `skills/${sc[1]!.toLowerCase()}/SKILL.md`
+  return trimmed
+}
+
+const normText = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+const hasWord = (haystack: string, word: string) => {
+  const w = normText(word).trim()
+  return w.length >= 2 && new RegExp(`(?<![a-z0-9])${escapeRe(w)}(?![a-z0-9])`).test(haystack)
+}
+const STOP_WORDS = new Set(["the", "for", "and", "with", "from", "into", "onto", "that", "this", "are", "was", "were", "has", "have", "had", "not", "but", "you", "your", "all", "can", "our", "per", "one", "two", "add", "show", "fix", "use", "new"])
+const titleWords = (title: string) =>
+  normText(title).split(/[^a-z0-9]+/).filter(w => w.length >= 3 && !STOP_WORDS.has(w))
+
+const STEER_RE = /\b(quest|quests|missao|missoes|aufgabe|aufgaben|tarea|stop|stopp|pause|pausar|pausier|resume|retom|unpause|cancel|cancelar|abbrech|abort|hold|drop|skip|delay|postpone|instead|actually|change|update|modify|also|too|as well|add to|include|pare|parar|continua|continuar|mudar|muda|alterar|altera|tambem|tambien|auch|aender|wait|never\s*mind|scratch that|forget that|it|that|this|them|isso|esse|essa|disso|ele|ela|das|es)\b/
+const LEADER_RE = /\b(leader|leaders|lider|lideres|anfuhrer|assign\s+to|give\s+(?:this|it|that)\s+to|hand\s+(?:this|it|that)\s+to|pass\s+(?:this|it|that)\s+to)\b/
+const TELL_RE = /\b(other\s+god|another\s+god|god\s+of|other\s+workspace|another\s+workspace|outro\s+deus|deus\s+de|anderer?\s+gott)\b/
+const ROUTINE_RE = /\b(every|each|daily|weekly|hourly|monthly|weekdays?|weekends?|mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?|routine|routines|habit|schedule|scheduled|recurring|repeat|repeats|repeating|periodically|cron|todos?\s+os?\s+dias?|toda[s]?\s+(?:a[s]?\s+)?(?:semana|segunda|terca|quarta|quinta|sexta|sabado|domingo)|a\s+cada|rotina|agend|recorrent|jeden|jede[sr]?|taglich|wochentlich|stundlich|cada\s+dia|semanal|diaria)\b/
+const REMEMBER_RE = /\b(remember|don'?t\s+forget|do\s+not\s+forget|keep\s+in\s+mind|bear\s+in\s+mind|for\s+future|future\s+reference|going\s+forward|from\s+now\s+on|fyi|note\s+that|take\s+note|just\s+so\s+you\s+know|good\s+to\s+know|good\s+to\s+remember|always|never|rule|policy|convention|constraint|fact|memory|lembr|nao\s+esquec|guarda|anot|de\s+agora\s+em\s+diante|saiba\s+que|sempre|nunca|regra|merk|vergiss\s+nicht|immer|nie|regel|recuerd|no\s+olvid)\b/
+const FOLDER_SAVE_RE = /\b(remember\s+how|how\s+we\s+do|how\s+to|save|record|write\s+down|document|skill|skills|instruction|instructions|folder|playbook|checklist|runbook|workflow|process|procedure|guide|steps|convention|style|format|template|when\s+you\s+(?:answer|reply)|from\s+now\s+on|lembr[ae]?\s+como|como\s+(?:a\s+gente\s+|nos\s+)?faz|instruc|habilidad|pasta|salva|anleitung|wie\s+wir|speicher)\b/
+const FOLDER_READ_RE = /\b(read(?:ing)?|look\s+up|what\s+did|what\s+was|last\s+plan|past\s+quest|previous\s+quest|earlier\s+quest|plans?|history|archived|delivered|skills?\/|god\/|plans\/)\b/
 
 /** `halls` are the God's threads of the rooms, so that nothing of the owner's chat is in a thread that guests read. */
 type Kept = Project & { halls?: Record<string, Run> }
@@ -83,15 +115,16 @@ function questEntries(p: Project, room?: string) {
   const mine = all("quest").filter(q => q.project === p.id && (!room || q.room === room)).sort((a, b) => b.n - a.n)
   const ended = (q: Quest) => q.state === "delivered" || q.state === "stopped"
   const oneLine = (s?: string) => s?.replace(/\s+/g, " ").trim().slice(0, 200) ?? ""
-  const hasOpen = mine.some(q => !ended(q))
-  const list = [...mine.filter(q => !ended(q)).slice(0, 30), ...mine.filter(ended).slice(0, 6)]
+  const open = mine.filter(q => !ended(q))
+  const hasOpen = open.length > 0
+  const list = [...open.slice(0, 30), ...mine.filter(ended).slice(0, 6)]
     .map(q => {
       const why = oneLine(q.why)
       const detail = q.state === "asking" ? oneLine(q.plan?.summary)
         : ["push?", "going", "delivered"].includes(q.state) ? oneLine(q.built) : ""
       return { n: String(q.n), line: `${q.n}. ${q.title}: ${q.state}${why ? ` (${why})` : ""}${detail ? ` — ${detail}` : ""}` }
     })
-  return { hasOpen, list }
+  return { hasOpen, open, list }
 }
 
 const chatOf = (p: Project, room: string | undefined, notes: Note[]) => all("message")
@@ -133,8 +166,9 @@ export function buildTurn(
   const routing = inRoom ? "" : (p.routing ?? "").trim()
   const routingHash = routing ? shortHash(routing) : ""
 
+  const activeLeaders = all("leader").filter(l => l.project === p.id && !l.archived)
   const leaderMap: Record<string, string> = {}
-  for (const l of all("leader").filter(l => l.project === p.id && !l.archived)) {
+  for (const l of activeLeaders) {
     leaderMap[l.id] = `${l.name} (${l.field})`
   }
 
@@ -147,14 +181,47 @@ export function buildTurn(
   const instructions = folderOn ? prompts.formatFolder(folder) : ""
   const folderHash = instructions ? shortHash(instructions) : ""
 
-  // Decide abilities strictly from state, never by guessing at words of the note.
+  // Send each ability only when both state allows it and this turn's notes need it (at most once per thread).
+  const trusted = !notes.some(guest)
+  const noteText = normText(notes.map(m => m.text).join("\n"))
   const possible: AbilityKey[] = []
-  if (qInfo.hasOpen) possible.push("steer")
-  if (Object.keys(godMap).length > 0) possible.push("tell")
-  if (!inRoom) {
-    possible.push("routines", "remember")
-    if (folderOn) possible.push("folder")
-  } else {
+  if (qInfo.hasOpen && (
+    STEER_RE.test(noteText)
+    || qInfo.open.some(q => hasWord(noteText, String(q.n)) || titleWords(q.title).some(w => hasWord(noteText, w)))
+  )) {
+    possible.push("steer")
+  }
+  if (activeLeaders.length > 0 && (
+    LEADER_RE.test(noteText)
+    || activeLeaders.some(l => hasWord(noteText, l.name))
+  )) {
+    possible.push("leader")
+  }
+  const godNames = Object.values(godMap)
+  if (godNames.length > 0 && (
+    TELL_RE.test(noteText)
+    || godNames.some(name => hasWord(noteText, name))
+  )) {
+    possible.push("tell")
+  }
+  if (!inRoom && !notes.some(m => !!m.habit) && (
+    ROUTINE_RE.test(noteText)
+    || notes.some(m => !!readWhen(m.text))
+  )) {
+    possible.push("routines")
+  }
+  if (trusted && REMEMBER_RE.test(noteText)) {
+    possible.push("remember")
+  }
+  if (folderOn && (
+    FOLDER_SAVE_RE.test(noteText)
+    || FOLDER_READ_RE.test(noteText)
+    || folder.skills.some(s => hasWord(noteText, s.name) || hasWord(noteText, s.name.replaceAll("-", " ")))
+    || (instructions.includes("…(cut; read ") && notes.some(m => m.text.includes("?")))
+  )) {
+    possible.push("folder")
+  }
+  if (inRoom) {
     possible.push("room")
   }
 
@@ -332,7 +399,7 @@ async function starting(p: Kept) {
         return built.message
       }, r => {
         if (project(p.id)?.archived) { stopped = r; return }
-        setTurn(p, room, { ...r, told: nextTold, reads: undefined }, ids)
+        setTurn(p, room, { ...r, told: nextTold, reads: undefined, saveRetries: undefined }, ids)
       })
       if (stopped) await t3.stop(stopped).catch(() => {})
       return
@@ -358,7 +425,7 @@ async function starting(p: Kept) {
       await t3.stop(run).catch(() => {})
       return
     }
-    setTurn(p, room, { ...run, told: built.told, reads: undefined }, ids)
+    setTurn(p, room, { ...run, told: built.told, reads: undefined, saveRetries: undefined }, ids)
   } catch (e) {
     if (project(p.id)?.archived) return
     if (/limit|quota/i.test(e instanceof Error ? e.message : "")) spent(chosen.model)
@@ -385,6 +452,55 @@ function parseReadTargets(raw: unknown): string[] {
     .map(x => x.trim().slice(0, 240))
 }
 
+type ParsedSave = {
+  rawFile: string
+  filePath: string
+  why: string
+  op?: home.ChangeOp
+  opErr?: string
+}
+
+function parseGodSaves(raw: unknown): ParsedSave[] {
+  const out: ParsedSave[] = []
+  for (const x of list(raw, 10)) {
+    if (!x || typeof x !== "object" || Array.isArray(x)) continue
+    const rawFile = typeof x.file === "string" ? x.file.trim() : typeof x.path === "string" ? x.path.trim() : ""
+    const filePath = normalizeSavePath(rawFile)
+    const rawWhy = typeof x.why === "string" ? x.why.trim() : ""
+    const why = rawWhy || (filePath ? `Update ${filePath}` : "Update God's folder")
+
+    let op: home.ChangeOp | undefined
+    let opErr: string | undefined
+    if (typeof x.old === "string" && x.old.length > 0 && (typeof x.new === "string" || typeof x.text === "string")) {
+      const replacement = typeof x.new === "string" ? x.new : (x.text as string)
+      op = { op: "replace", path: filePath, old: x.old, text: replacement }
+    } else if (typeof x.add === "string" && x.add.length > 0) {
+      op = { op: "append", path: filePath, text: x.add }
+    } else if (typeof x.text === "string") {
+      op = { op: "write", path: filePath, text: x.text }
+    } else {
+      opErr = "Save needs add, text, or old and new."
+    }
+    out.push({ rawFile, filePath, why, op, opErr })
+  }
+  return out
+}
+
+function checkGodSaves(p: Project, raw: unknown): { path: string; error: string; secret?: boolean }[] {
+  const whoName = `the God of ${p.name}`
+  const refusals: { path: string; error: string; secret?: boolean }[] = []
+  for (const entry of parseGodSaves(raw)) {
+    const safePath = looksSecret(entry.filePath) ? "(hidden)" : hide(entry.filePath).slice(0, 120)
+    if (entry.opErr || !entry.op) {
+      refusals.push({ path: safePath, error: entry.opErr ?? "Invalid save." })
+      continue
+    }
+    const res = home.checkSave([entry.op], entry.why, whoName)
+    if (!res.ok) refusals.push({ path: safePath, error: hide(res.error), ...(res.secret && { secret: true }) })
+  }
+  return refusals
+}
+
 async function reading(p: Kept) {
   if (p.archived) return
   const notes = (p.reading ?? []).map(id => get("message", id)).filter((m): m is Note => !!m && m.note === "open")
@@ -407,9 +523,36 @@ async function reading(p: Kept) {
     return
   }
   // A model with nothing left and a server that is gone are not the fault of the notes.
-  if (limitHit(l)) { spent(run.model); return setTurn(now, room, { ...done, told: undefined, reads: undefined }, undefined) }
+  if (limitHit(l)) { spent(run.model); return setTurn(now, room, { ...done, told: undefined, reads: undefined, saveRetries: undefined }, undefined) }
   if (l.lost) { waits(now, notes[0]!, l.why ?? "The server is gone."); return setTurn(now, room, undefined, undefined) }
   const a = l.state === "done" ? t3.answer<Answer>(l.text) : undefined
+
+  // Before applying, if a non-secret folder save would be refused, give the refusal back to the God once so it can fix it or reply honestly.
+  const maySaveNow = !room && !notes.some(guest) && !notes.some(otherGodNote) && !notes.some(m => !!m.habit)
+  if (a && maySaveNow && home.status().state !== "off" && list(a.save, 10).length > 0) {
+    const refusals = checkGodSaves(now, a.save)
+    if (refusals.length > 0 && !refusals.some(r => r.secret)) {
+      const saveKey = notes.map(m => m.id).sort().join(",")
+      const prevRetries = run.saveRetries?.key === saveKey ? run.saveRetries.count : 0
+      if (prevRetries < MAX_SAVE_RETRIES) {
+        const nextRetries = prevRetries + 1
+        let stopped: Run | undefined
+        try {
+          await tellRun(run, () => prompts.godSaveRefused(refusals, formatNotes(notes), home.workspaceFolder(now)), r => {
+            if (project(p.id)?.archived) { stopped = r; return }
+            setTurn(now, room, { ...r, link: l.link || r.link, told: run.told, reads: run.reads, saveRetries: { key: saveKey, count: nextRetries } }, notes.map(m => m.id))
+          })
+          if (stopped) await t3.stop(stopped).catch(() => {})
+          return
+        } catch (e) {
+          if (project(p.id)?.archived) return
+          console.error(`The God of ${p.name} could not retry refused save:`, e instanceof Error ? e.message : e)
+          // Fall through to apply() so refusal notices are still reported cleanly.
+        }
+      }
+    }
+  }
+
   const left = a ? apply(now, room, notes, a, run) : notes
 
   // Folder read follow-up turn: only in the owner's own chat, from a trusted non-God note, max 2 turns per note set.
@@ -428,7 +571,7 @@ async function reading(p: Kept) {
       try {
         await tellRun(run, () => prompts.godRead(contents, formatNotes(left), nextCount >= MAX_READ_TURNS), r => {
           if (project(p.id)?.archived) { stopped = r; return }
-          setTurn(afterRead, room, { ...r, link: l.link || r.link, told: run.told, reads: { key: readKey, count: nextCount } }, left.map(m => m.id))
+          setTurn(afterRead, room, { ...r, link: l.link || r.link, told: run.told, reads: { key: readKey, count: nextCount }, saveRetries: run.saveRetries }, left.map(m => m.id))
         })
         if (stopped) await t3.stop(stopped).catch(() => {})
         return
@@ -440,12 +583,12 @@ async function reading(p: Kept) {
       }
     }
     // More than two read turns for the same notes becomes an ordinary miss and forces full resend next turn.
-    setTurn(now, room, { ...done, told: undefined, reads: undefined }, undefined)
+    setTurn(now, room, { ...done, told: undefined, reads: undefined, saveRetries: undefined }, undefined)
     return miss(now, left, "I asked to read too many times without dealing with it")
   }
 
   // After an unreadable answer or a left-out note, clear `told` so the next turn sends everything in full again.
-  const nextRun: Run = left.length ? { ...done, told: undefined, reads: undefined } : { ...done, reads: undefined }
+  const nextRun: Run = left.length ? { ...done, told: undefined, reads: undefined, saveRetries: undefined } : { ...done, reads: undefined, saveRetries: undefined }
   setTurn(now, room, nextRun, undefined)
   if (left.length) miss(now, left, a ? "I did not deal with it" : l.why ?? "my answer could not be read")
 }
@@ -518,56 +661,50 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
   // Save to the God's own folder (never in rooms, never from guests, other Gods, or routines).
   const savedFiles: SavedFile[] = []
   const savedTexts: string[] = []
+  let refusedSaves = 0
+  let replyText = reply
   if (maySave) {
     let saveIdx = 0
-    for (const x of list(a.save, 10)) {
-      if (!x || typeof x !== "object" || Array.isArray(x)) continue
+    for (const entry of parseGodSaves(a.save)) {
       saveIdx++
-      const rawFile = typeof x.file === "string" ? x.file.trim() : typeof x.path === "string" ? x.path.trim() : ""
-      const rawWhy = typeof x.why === "string" ? x.why.trim() : ""
-      const why = rawWhy || (rawFile ? `Update ${rawFile}` : "Update God's folder")
       const whoName = `the God of ${p.name}`
       const saveId = `god-${first.id}-${run.started}-${saveIdx}`
 
-      let op: home.ChangeOp | undefined
-      let opErr: string | undefined
-      if (typeof x.old === "string" && x.old.length > 0 && (typeof x.new === "string" || typeof x.text === "string")) {
-        const replacement = typeof x.new === "string" ? x.new : (x.text as string)
-        op = { op: "replace", path: rawFile, old: x.old, text: replacement }
-      } else if (typeof x.add === "string" && x.add.length > 0) {
-        op = { op: "append", path: rawFile, text: x.add }
-      } else if (typeof x.text === "string") {
-        op = { op: "write", path: rawFile, text: x.text }
-      } else {
-        opErr = "Save needs add, text, or old and new."
-      }
-
-      if (opErr || !op) {
-        const safePath = looksSecret(rawFile) ? "(hidden)" : hide(rawFile).slice(0, 120)
-        tellChat(`save-bad-${first.id}-${run.started}-${saveIdx}`, p.id, `Could not save ${safePath || "file"}: ${opErr}`)
+      if (entry.opErr || !entry.op) {
+        refusedSaves++
+        const safePath = looksSecret(entry.filePath) ? "(hidden)" : hide(entry.filePath).slice(0, 120)
+        tellChat(`save-bad-${first.id}-${run.started}-${saveIdx}`, p.id, `Could not save ${safePath || "file"}: ${entry.opErr}`)
         continue
       }
 
-      const res = home.queueSave([op], why, whoName, saveId)
+      const res = home.queueSave([entry.op], entry.why, whoName, saveId)
       if (!res.ok) {
-        const safePath = looksSecret(rawFile) ? "(hidden)" : hide(rawFile).slice(0, 120)
+        refusedSaves++
+        const safePath = looksSecret(entry.filePath) ? "(hidden)" : hide(entry.filePath).slice(0, 120)
         tellChat(`save-refused-${first.id}-${run.started}-${saveIdx}`, p.id, `Could not save ${safePath || "file"}: ${hide(res.error)}`)
         continue
       }
-      savedFiles.push({ path: rawFile, id: res.id })
-      if ("text" in op) savedTexts.push(op.text)
+      if (entry.rawFile && entry.rawFile !== entry.filePath && replyText.includes(entry.rawFile)) {
+        replyText = replyText.replaceAll(entry.rawFile, entry.filePath)
+      }
+      savedFiles.push({ path: entry.filePath, id: res.id })
+      if ("text" in entry.op) savedTexts.push(entry.op.text)
     }
   }
 
   const fromPerson = notes.some(m => !otherGodNote(m))
   const asks = !fromPerson ? false : typeof a.asks === "boolean" ? a.asks : undefined
-  if (reply || savedFiles.length) {
+  // A refused save must never stand beside a reply claiming it was saved.
+  const finalReply = refusedSaves > 0
+    ? (savedFiles.length ? `Saved in ${savedFiles.map(s => s.path).join(", ")}.` : "")
+    : replyText
+  if (finalReply || savedFiles.length) {
     save("message", {
       id: `reply-${first.id}-${run.started}`,
       project: p.id,
       room,
       from: "god",
-      text: reply,
+      text: finalReply,
       ...(asks !== undefined && { asks }),
       ...(savedFiles.length && !room && { saved: savedFiles }),
       at: Date.now(),
@@ -576,7 +713,7 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
   // Kick off background push AFTER saving the reply message so Message.saved can be marked pushed cleanly.
   if (savedFiles.length) home.homeTick()
 
-  if (trusted && !room) {
+  if (trusted) {
     const now = project(p.id)!
     const memory = [...(now.memory ?? [])]
     let changed = false

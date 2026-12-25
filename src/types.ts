@@ -46,7 +46,7 @@ export type Project = {
   folder?: string
 }
 
-export type AbilityKey = "steer" | "tell" | "routines" | "remember" | "folder" | "room"
+export type AbilityKey = "steer" | "leader" | "tell" | "routines" | "remember" | "folder" | "room"
 
 /** Short marks of what a God thread has already been told, so later turns send only what changed. */
 export type RunTold = {
@@ -67,7 +67,7 @@ export type RunReads = {
 }
 
 /** Work of one agent: a thread of T3 Code on one server. */
-export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** Short marks of what this God thread was told. */ told?: RunTold; /** Folder read follow-up count for open notes. */ reads?: RunReads }
+export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** Short marks of what this God thread was told. */ told?: RunTold; /** Folder read follow-up count for open notes. */ reads?: RunReads; /** Refused folder save retry count for open notes. */ saveRetries?: RunReads }
 
 /** A setting change or Ichor wish proposed by nightly care, waiting for the owner to approve or decline. */
 export type Suggest = {

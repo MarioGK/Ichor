@@ -1036,6 +1036,34 @@ async function drainReady(url: string, force = false) {
 
 // --- Public API ---
 
+/** Validates a save synchronously without writing to home.db. Catches bad paths, secrets, and invalid SKILL.md early. */
+export function checkSave(
+  ops: ChangeOp[],
+  why: string,
+  who: string,
+): { ok: true } | { ok: false; error: string; secret?: boolean } {
+  const url = resetIfUrlChanged()
+  if (!url) return { ok: false, error: "The God's folder is turned off." }
+  if (hasSecretInSave(ops, why, who)) return { ok: false, secret: true, error: SECRET_REFUSAL }
+  const opErr = validateOps(ops)
+  if (opErr) return { ok: false, error: opErr }
+  if (cache && cache.url === url && !cache.offline) {
+    const curFiles = overlaidFiles(url)
+    for (const op of ops) {
+      if (op.op === "append" && SKILL_MD_PATH.test(op.path) && !curFiles.has(op.path)) {
+        const parsed = parseSkill(op.path, op.text)
+        if (!parsed.ok) return { ok: false, error: parsed.error }
+      } else if (op.op === "replace") {
+        const existing = curFiles.get(op.path)?.text
+        if (existing === undefined || !existing.includes(op.old)) {
+          return { ok: false, error: `Could not find the passage to replace in ${op.path}.` }
+        }
+      }
+    }
+  }
+  return { ok: true }
+}
+
 /** Queues a save synchronously in home.db without waiting for Git. Never stores secrets. */
 export function queueSave(
   ops: ChangeOp[],
@@ -1043,12 +1071,10 @@ export function queueSave(
   who: string,
   id = newId(),
 ): { ok: true; id: string } | { ok: false; error: string; secret?: boolean } {
-  const url = resetIfUrlChanged()
-  if (!url) return { ok: false, error: "The God's folder is turned off." }
   if (!id || typeof id !== "string" || id.length > 120 || /[\x00-\x1f\x7f\s]/.test(id)) return { ok: false, error: "Invalid save id." }
-  if (hasSecretInSave(ops, why, who)) return { ok: false, secret: true, error: SECRET_REFUSAL }
-  const opErr = validateOps(ops)
-  if (opErr) return { ok: false, error: opErr }
+  const checked = checkSave(ops, why, who)
+  if (!checked.ok) return checked
+  const url = resetIfUrlChanged()
 
   const existing = qById.get(url, id)
   if (existing) {

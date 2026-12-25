@@ -39,6 +39,9 @@ try {
     `Ability lines exceed 700 chars: ${allAbilities.length} > ${prompts.ABILITIES_LIMIT}`)
   need(prompts.GOD.includes('"asks":false'), "GOD fixed prompt must include asks field.")
   need(/repeat plans/i.test(prompts.GOD), "GOD fixed prompt must include repeat plans rule.")
+  need(prompts.ABILITIES.folder.includes("skills/<k>/SKILL.md") && !prompts.ABILITIES.folder.includes("god/[<ws>/]INSTRUCTIONS.md|skills"),
+    `ABILITIES.folder must keep skills/<k>/SKILL.md unmistakable: ${prompts.ABILITIES.folder}`)
+  need(prompts.ABILITIES.leader.includes('"leader":"Name"'), `ABILITIES.leader must describe leader field: ${prompts.ABILITIES.leader}`)
 
   // 2. FIRST_INSTRUCTIONS vs src/blocks.ts: every form named is one the chat draws, and all FORMS are covered.
   {
@@ -124,39 +127,51 @@ try {
     folder: "lantern",
   })
 
-  const note1 = god.wish(p, { text: "Hello there", by: owner.id })
+  const note1 = god.wish(p, { text: "Add a pagination control to the audit log table.", by: owner.id })
 
-  // 4. Ability selection strictly by state (never by words of note), and each ability sent at most once per thread.
+  // 4. Ability selection: sent only when state allows AND the turn needs it, and at most once per thread.
   {
-    // Minimal state: no quests, no other Gods, folder off -> only routines + remember.
+    // Empty workspace + plain wish -> 0 abilities sent!
     const t1 = god.buildTurn(p, undefined, [note1], "", { on: false, skills: [] }, undefined)
     need(t1.full === true, "First turn must be full.")
     need(t1.message.startsWith(prompts.GOD), "Full turn must start with GOD fixed text.")
-    need(t1.told.abilities.join(",") === "routines,remember", `Expected only routines,remember; got ${t1.told.abilities.join(",")}`)
-    need(!t1.message.includes("- steer:") && !t1.message.includes("- tell:") && !t1.message.includes("- folder:") && !t1.message.includes("- room:"),
-      `Unexpected abilities in minimal state:\n${t1.message}`)
+    need(t1.told.abilities.length === 0, `Plain wish in empty workspace must send 0 abilities; got ${t1.told.abilities.join(",")}`)
+    need(!t1.message.includes("Abilities:"), `Plain wish in empty workspace must not include Abilities section:\n${t1.message}`)
 
-    // Even if the note says "stop quest 1 and tell Harbor", still NO steer/tell because state has none.
-    const trickyNote = god.wish(p, { text: "Stop quest 1 and tell Harbor to save a skill!", by: owner.id })
+    // Even if the note mentions stopping, telling Harbor, naming Tobias, or saving a skill, state prerequisites still hold!
+    const trickyNote = god.wish(p, { text: "Stop quest 1, give this to Tobias, tell Harbor, and save a skill!", by: owner.id })
     const tTricky = god.buildTurn(p, undefined, [trickyNote], "", { on: false, skills: [] }, undefined)
-    need(tTricky.told.abilities.join(",") === "routines,remember", `Abilities must depend on state, not note words: ${tTricky.told.abilities.join(",")}`)
+    for (const absent of ["steer", "leader", "tell", "folder"]) {
+      need(!tTricky.told.abilities.includes(absent as any), `State prerequisite violated for ${absent}: ${tTricky.told.abilities.join(",")}`)
+    }
 
     // A delivered quest alone is NOT an open quest -> still no steer.
     store.save("quest", { id: "q-done", n: 1, project: p.id, title: "Done", goal: "g", state: "delivered", round: 1, at: 10 })
-    const tDoneOnly = god.buildTurn(p, undefined, [note1], "", { on: false, skills: [] }, t1.told)
+    const stopNote = god.wish(p, { text: "Stop quest 1 now.", by: owner.id })
+    const tDoneOnly = god.buildTurn(p, undefined, [stopNote], "", { on: false, skills: [] }, t1.told)
     need(!tDoneOnly.message.includes("- steer:"), "Delivered quest alone must not trigger steer ability.")
 
-    // Add an open quest, another God, and turn folder on -> steer, tell, folder become possible and appear ONCE!
-    const qOpen: Quest = store.save("quest", { id: "q-open", n: 2, project: p.id, title: "CSV", goal: "g", state: "working", round: 1, at: 20 })
+    // Add an open quest, a Leader, another God, and turn folder on:
+    // A plain wish STILL sends 0 abilities!
+    const qOpen: Quest = store.save("quest", { id: "q-open", n: 2, project: p.id, title: "CSV export", goal: "g", state: "working", round: 1, at: 20 })
     const otherGod = store.save("project", { id: "proj-harbor", name: "Harbor", url: "https://example.invalid/harbor.git", branch: "main", rule: "any", servers: [], push: "ask", models })
+    const tobias: Leader = store.save("leader", { id: "lead-tobias", project: p.id, name: "Tobias", field: "Emails", avatar: 2, xp: 0, level: 1, delivered: 0, memory: [], skills: [], at: 5 })
     const folderSnap = { on: true, folder: "lantern", general: "Be visual.", skills: [{ name: "deploy", path: "skills/deploy/SKILL.md", description: "Deploy safely." }] }
 
-    const t2 = god.buildTurn(p, undefined, [note1], "", folderSnap, t1.told)
+    const tPlainFull = god.buildTurn(p, undefined, [note1], "", folderSnap, undefined)
+    need(tPlainFull.told.abilities.length === 0 && !tPlainFull.message.includes("Abilities:"),
+      `Plain wish in populated workspace must send 0 abilities:\n${tPlainFull.message}`)
+
+    // Turn 2 needing steer, leader, tell, routines, remember, folder -> each appears ONCE!
+    const needAllNote = god.wish(p, {
+      text: "Stop quest 2, give this to Tobias, tell Harbor, every weekday at 09:00 check status, and remember how we do deploys.",
+      by: owner.id,
+    })
+    const t2 = god.buildTurn(p, undefined, [needAllNote], "", folderSnap, t1.told)
     need(!t2.full && t2.message.startsWith("New notes."), "Later turn with told must use delta form.")
-    need(t2.message.includes("- steer:") && t2.message.includes("- tell:") && t2.message.includes("- folder:"),
-      `Newly possible abilities must appear on turn 2:\n${t2.message}`)
-    need(!t2.message.includes("- routines:") && !t2.message.includes("- remember:"),
-      `Already-told abilities must not repeat on turn 2:\n${t2.message}`)
+    for (const k of ["steer", "leader", "tell", "routines", "remember", "folder"]) {
+      need(t2.message.includes(`- ${k}:`), `Needed ability "${k}" missing on turn 2:\n${t2.message}`)
+    }
     need(t2.message.includes("Instructions from the folder:") && t2.message.includes("Be visual."),
       `Changed folder instructions must appear on turn 2:\n${t2.message}`)
 
@@ -169,6 +184,10 @@ try {
       `Unchanged turn 3 sent extra sections:\n${t3.message}`)
     need(t3.message.includes("Open notes (handle every one):"), "Turn 3 must include open notes.")
     need(t3.message.length < 220, `Unchanged later turn should be tiny, got ${t3.message.length} chars:\n${t3.message}`)
+
+    const t3Repeat = god.buildTurn(p, undefined, [needAllNote], "", folderSnap, t2.told)
+    need(!t3Repeat.message.includes("Abilities:"), `Already-told abilities must not repeat:\n${t3Repeat.message}`)
+    void tobias
 
     // 5. Later turn changes: quest change, memory add & forget, routine add & remove, leader add & archive, other God archive, routing set & clear, instructions change & clear.
     const leader: Leader = store.save("leader", { id: "lead-1", project: p.id, name: "Mira", field: "Billing", avatar: 1, xp: 0, level: 1, delivered: 0, memory: [], skills: [], at: 10 })
@@ -184,7 +203,7 @@ try {
       ...folderSnap,
       general: "Be extra visual.",
     }, t3.told)
-    need(t4.message.includes("2. CSV: push? — Built CSV export."), `Changed quest missing:\n${t4.message}`)
+    need(t4.message.includes("2. CSV export: push? — Built CSV export."), `Changed quest missing:\n${t4.message}`)
     need(!t4.message.includes("1. Done:"), `Unchanged quest resent:\n${t4.message}`)
     need(t4.message.includes("Deploy on Tuesdays."), `Added memory missing:\n${t4.message}`)
     need(t4.message.includes("Check queue"), `Added routine missing:\n${t4.message}`)
@@ -219,7 +238,7 @@ try {
       routing: "OWNER_SECRET_ROUTING",
     })
     setHabit({ project: p.id, text: "OWNER_SECRET_HABIT", tz: "UTC", when: { days: [1], at: "08:00" } }, owner.id)
-    const roomNote = god.wish(p, { text: "Hi from guest", by: guest.id, room: room.id })
+    const roomNote = god.wish(p, { text: "Remember that guests love dark mode", by: guest.id, room: room.id })
 
     const r1 = god.buildTurn(store.get("project", p.id)!, room.id, [roomNote], "", folderSnap, undefined)
     need(r1.message.includes("- room:") && r1.told.abilities.includes("room"), `Room turn 1 missing room ability:\n${r1.message}`)
@@ -228,6 +247,41 @@ try {
     }
     const r2 = god.buildTurn(store.get("project", p.id)!, room.id, [roomNote], "", { ...folderSnap, general: "CHANGED_PRIVATE_INST" }, r1.told)
     need(!r2.message.includes("- room:") && !r2.message.includes("CHANGED_PRIVATE_INST"), `Room turn 2 repeated room ability or leaked changed instructions:\n${r2.message}`)
+
+    // Owner in a room (no guest note) asking to remember a fact: memory stays unseen, but remember ability IS sent and apply() stores it!
+    const ownerRoomNote = god.wish(p, { text: "Remember that support emails include the status link.", by: owner.id, room: room.id })
+    const rOwner = god.buildTurn(store.get("project", p.id)!, room.id, [ownerRoomNote], "", folderSnap, r1.told)
+    need(rOwner.message.includes("- remember:") && rOwner.told.abilities.includes("remember"),
+      `Owner room turn asking to remember must get remember ability:\n${rOwner.message}`)
+    for (const secret of ["Be visual.", "OWNER_SECRET_FACT", "OWNER_SECRET_ROUTING", "OWNER_SECRET_HABIT", "- folder:", "- routines:"]) {
+      need(!rOwner.message.includes(secret), `Owner room turn leaked "${secret}":\n${rOwner.message}`)
+    }
+    const fakeRun = { server: "local", thread: "thr-room", link: "t3://test/thr-room", model: models.god, started: Date.now() }
+    god.apply(store.get("project", p.id)!, room.id, [ownerRoomNote], {
+      reply: "Remembered.",
+      asks: false,
+      notes: [{ id: ownerRoomNote.id.slice(-6), became: "answer" }],
+      remember: ["Support emails must include the status page link."],
+    }, fakeRun)
+    need((store.get("project", p.id)!.memory ?? []).some(m => m.text.includes("status page link")),
+      "Owner fact remembered in a room must be stored in project.memory.")
+
+    // Path normalization for stray god/<ws>/skills/<k>/SKILL.md and refused-save reply suppression.
+    need(god.normalizeSavePath("god/lantern/skills/release/SKILL.md") === "skills/release/SKILL.md", "Expected god/<ws>/skills/<k>/SKILL.md to normalize.")
+    need(god.normalizeSavePath("god/skills/release/SKILL.md") === "skills/release/SKILL.md", "Expected god/skills/<k>/SKILL.md to normalize.")
+    need(god.normalizeSavePath("../escape.md") === "../escape.md", "Escape path must not be normalized away.")
+
+    const badSaveNote = god.wish(p, { text: "Remember how we do releases.", by: owner.id })
+    const badRun = { server: "local", thread: "thr-bad-save", link: "t3://test/thr-bad-save", model: models.god, started: Date.now() }
+    god.apply(store.get("project", p.id)!, undefined, [badSaveNote], {
+      reply: "Saved in ../escape.md.",
+      asks: false,
+      notes: [{ id: badSaveNote.id.slice(-6), became: "answer" }],
+      save: [{ file: "../escape.md", text: "nope", why: "Bad path" }],
+    }, badRun)
+    const badMsgs = store.all("message").filter(m => m.project === p.id && m.from === "god" && m.id.includes(badSaveNote.id))
+    need(badMsgs.some(m => m.id.startsWith("save-refused-")), "Refused save must emit refusal notice.")
+    need(!badMsgs.some(m => m.text.includes("Saved in")), `Refused save must never stand beside a Saved reply: ${JSON.stringify(badMsgs)}`)
 
     // Guest view of messages strips `saved`.
     const gScope = rooms.scope({ id: guest.id, owner: false, session: "s" })

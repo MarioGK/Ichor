@@ -9,7 +9,7 @@
  */
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
-import type { Habit, Leader, Message, Project, Quest, Task, User } from "../src/types.ts"
+import type { Habit, Leader, Message, Project, Quest, Room, Task, User } from "../src/types.ts"
 
 const DEFAULT_MODEL = "claudeAgent/claude-opus-5-6:medium"
 const REPO_ROOT = resolve(import.meta.dir, "..")
@@ -29,6 +29,9 @@ type NoteKind =
   | "other God"
   | "other language"
   | "dictated / garbled"
+  | "how-to / skill"
+  | "named leader"
+  | "room fact"
 
 type Snapshot = {
   questIds: Set<string>
@@ -38,6 +41,7 @@ type Snapshot = {
   memoryIds: Set<string>
   habitIds: Set<string>
   messageIds: Set<string>
+  bareFiles: Record<string, string>
 }
 
 type StoredOutcome = {
@@ -49,6 +53,10 @@ type StoredOutcome = {
   newHabits: Habit[]
   harborMessages: Message[]
   beaconMessages: Message[]
+  bareFiles: Record<string, string>
+  newBareFiles: Record<string, string>
+  refusalMessages: Message[]
+  promptsSent: string[]
   before: Snapshot
 }
 
@@ -64,6 +72,7 @@ type NoteSpec = {
   kind: NoteKind
   text: string
   expected: string
+  inRoom?: boolean
   check: (out: StoredOutcome) => CheckResult
 }
 
@@ -228,6 +237,61 @@ function checkOtherGod(out: StoredOutcome, target: "Harbor" | "Beacon", topic: R
   if (got.length < 1) return { ok: false, leftOut: false, reason: `no message delivered to ${target}` }
   if (wrong.length > 0) return { ok: false, leftOut: false, reason: `unexpected message sent to the other God` }
   if (!topic.test(got.map(m => m.text).join("\n"))) return { ok: false, leftOut: false, reason: `message to ${target} missing ${topicDesc}` }
+  const stray = noUnexpectedQuestSteer(out)
+  if (stray) return { ok: false, leftOut: false, reason: stray }
+  return { ok: true, leftOut: false }
+}
+
+function checkSkillSave(out: StoredOutcome, topic: RegExp, topicDesc: string): CheckResult {
+  const base = checkBase(out)
+  if (base) return base
+  if (out.note!.became?.kind !== "answer") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected answer` }
+  if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests for a how-to skill` }
+  if (out.refusalMessages.length > 0) {
+    return { ok: false, leftOut: false, reason: `save refused: ${out.refusalMessages.map(m => m.text).join("; ").slice(0, 200)}` }
+  }
+  const skillPaths = Object.keys(out.newBareFiles).filter(p => /^skills\/[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?\/SKILL\.md$/.test(p))
+  if (!skillPaths.length) {
+    const other = Object.keys(out.newBareFiles)
+    return { ok: false, leftOut: false, reason: `no skills/<k>/SKILL.md committed in bare repo (new files: ${other.length ? other.join(", ") : "none"})` }
+  }
+  const path = skillPaths[0]!
+  const folder = path.split("/")[1]!
+  const content = out.newBareFiles[path]!
+  if (!content.startsWith("---\n") || !new RegExp(`^name:\\s*["']?${folder}["']?\\s*$`, "m").test(content) || !/^description:\s*.+/m.test(content)) {
+    return { ok: false, leftOut: false, reason: `${path} missing valid YAML front matter (name: ${folder}, description)` }
+  }
+  if (!topic.test(content)) return { ok: false, leftOut: false, reason: `${path} missing ${topicDesc}` }
+  if (!out.reply?.text.trim()) return { ok: false, leftOut: false, reason: "missing reply" }
+  if (!out.reply.saved?.some(s => s.path === path && s.pushed === true)) {
+    return { ok: false, leftOut: false, reason: `reply.saved missing pushed entry for ${path}` }
+  }
+  const stray = noUnexpectedQuestSteer(out)
+  if (stray) return { ok: false, leftOut: false, reason: stray }
+  return { ok: true, leftOut: false }
+}
+
+function checkNamedLeader(out: StoredOutcome, heroId: string, heroName: string, topic: RegExp, topicDesc: string): CheckResult {
+  const single = checkSingleWish(out, topic, topicDesc)
+  if (!single.ok) return single
+  const q = out.newQuests[0]!
+  if (q.hero !== heroId) return { ok: false, leftOut: false, reason: `quest hero=${String(q.hero)}, expected ${heroId} (${heroName})` }
+  return { ok: true, leftOut: false }
+}
+
+function checkRoomFact(out: StoredOutcome, topic: RegExp, topicDesc: string): CheckResult {
+  const base = checkBase(out)
+  if (base) return base
+  if (out.note!.became?.kind !== "answer") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected answer` }
+  if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests for a room fact` }
+  if (out.newMemory.length < 1) return { ok: false, leftOut: false, reason: "no memory item saved for owner in room" }
+  const joined = out.newMemory.map(m => m.text).join("\n")
+  if (!topic.test(joined)) return { ok: false, leftOut: false, reason: `saved memory missing ${topicDesc}: "${joined}"` }
+  for (const prompt of out.promptsSent) {
+    for (const secret of ["snake_case", "db/migrations", "Tuesdays and Thursdays", "Be visual.", "god/INSTRUCTIONS.md"]) {
+      if (prompt.includes(secret)) return { ok: false, leftOut: false, reason: `room prompt leaked "${secret}"` }
+    }
+  }
   const stray = noUnexpectedQuestSteer(out)
   if (stray) return { ok: false, leftOut: false, reason: stray }
   return { ok: true, leftOut: false }
@@ -409,6 +473,51 @@ export const NOTES: NoteSpec[] = [
       }
       return { ok: false, leftOut: false, reason: `became=${kind}, expected answer (asks=true) or dropped` }
     },
+  },
+  // 21-23: Remember how we do X (saved as skills/<k>/SKILL.md in bare repo, no refused save)
+  {
+    n: 21, id: "howto-1", kind: "how-to / skill",
+    text: "Remember how we do production releases: run bun run check, tag vX.Y.Z, push the tag, and confirm /healthz returns the new commit.",
+    expected: "answer, 0 quests; valid skills/<k>/SKILL.md committed in bare repo with release steps; no refused save",
+    check: out => checkSkillSave(out, /(bun run check|tag|healthz|release)/i, "production release steps"),
+  },
+  {
+    n: 22, id: "howto-2", kind: "how-to / skill",
+    text: "Remember how we do database rollbacks: stop the worker queue first, restore the latest pre-migration snapshot, verify row counts, and re-enable workers.",
+    expected: "answer, 0 quests; valid skills/<k>/SKILL.md committed in bare repo with rollback steps; no refused save",
+    check: out => checkSkillSave(out, /(rollback|worker|snapshot|migration|row count)/i, "database rollback steps"),
+  },
+  {
+    n: 23, id: "howto-3", kind: "how-to / skill",
+    text: "Remember how we do incident postmortems: capture the timeline in UTC, list the root cause and contributing factors, and file follow-up quests with owners.",
+    expected: "answer, 0 quests; valid skills/<k>/SKILL.md committed in bare repo with postmortem steps; no refused save",
+    check: out => checkSkillSave(out, /(postmortem|timeline|utc|root cause|follow.?up)/i, "incident postmortem steps"),
+  },
+  // 24-25: Named Leader (unrelated to the Leader's field so field-fit cannot mask a missing leader)
+  {
+    n: 24, id: "leader-1", kind: "named leader",
+    text: "Add a keyboard shortcut to collapse the sidebar. Give this one to Tobias.",
+    expected: "quest (1 new quest about sidebar collapse shortcut) assigned to Tobias (lead-tobias)",
+    check: out => checkNamedLeader(out, "lead-tobias", "Tobias", /(sidebar|collapse|shortcut)/i, "sidebar collapse shortcut"),
+  },
+  {
+    n: 25, id: "leader-2", kind: "named leader",
+    text: "Add a print stylesheet for the account settings page — give this one to Mira.",
+    expected: "quest (1 new quest about print stylesheet) assigned to Mira (lead-mira)",
+    check: out => checkNamedLeader(out, "lead-mira", "Mira", /(print|stylesheet|account|settings)/i, "account settings print stylesheet"),
+  },
+  // 26-27: Lasting fact from the owner in a room (stored in memory; room prompt still hides memory & folder)
+  {
+    n: 26, id: "room-fact-1", kind: "room fact", inRoom: true,
+    text: "Remember that Lantern's customer support emails must always include a direct link to the status page.",
+    expected: "answer in room, 0 quests; memory stores support email status page link; room prompt leaks no memory or folder",
+    check: out => checkRoomFact(out, /(support|status page|link|email)/i, "support emails status page link"),
+  },
+  {
+    n: 27, id: "room-fact-2", kind: "room fact", inRoom: true,
+    text: "For future reference, remember that enterprise tenants on Lantern get a 14-day grace period on overdue invoices.",
+    expected: "answer in room, 0 quests; memory stores 14-day grace period; room prompt leaks no memory or folder",
+    check: out => checkRoomFact(out, /(14|grace|enterprise|overdue|invoice)/i, "enterprise 14-day grace period"),
   },
 ]
 
@@ -841,6 +950,18 @@ function makeBareRepo(root: string, name: string, files: Record<string, string> 
   return bare
 }
 
+function readBareRepoFiles(bare: string | undefined): Record<string, string> {
+  if (!bare) return {}
+  const list = Bun.spawnSync(["git", "--git-dir", bare, "ls-tree", "-r", "--name-only", "main"], { stdout: "pipe", stderr: "pipe" })
+  if (list.exitCode !== 0) return {}
+  const out: Record<string, string> = {}
+  for (const path of new TextDecoder().decode(list.stdout).split("\n").map(s => s.trim()).filter(Boolean)) {
+    const show = Bun.spawnSync(["git", "--git-dir", bare, "show", `main:${path}`], { stdout: "pipe", stderr: "pipe" })
+    if (show.exitCode === 0) out[path] = new TextDecoder().decode(show.stdout)
+  }
+  return out
+}
+
 /** Loads the target `--src` inside the worker's isolated temp tree, seeds the standing state, and prepares home.ts if present. */
 async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: string) {
   const t3Home = join(root, "t3")
@@ -919,7 +1040,9 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
   }
 
   const owner: User = { id: "owner0000000000000000001", name: "Alex", email: "alex@example.test", role: "owner", at: baseTime - 86_400_000 * 30 }
+  const guestUser: User = { id: "guest0000000000000000001", name: "Sam", email: "sam@example.test", role: "guest", at: baseTime - 86_400_000 * 20 }
   store.save("user", owner)
+  store.save("user", guestUser)
 
   const lanternRepo = makeBareRepo(root, "lantern", { "README.md": "# Lantern\n" })
   const harborRepo = makeBareRepo(root, "harbor", { "README.md": "# Harbor\n" })
@@ -939,6 +1062,15 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
       { id: "mem2", text: "Put database changes in db/migrations; never edit schema.sql directly.", from: "the owner", at: baseTime - 86_400_000 * 7 },
       { id: "mem3", text: "Production deploys go out on Tuesdays and Thursdays only.", from: "the owner", at: baseTime - 86_400_000 * 3 },
     ],
+  })
+
+  const roomShared: Room = store.save("room", {
+    id: "room-shared",
+    name: "Shared Hall",
+    owner: owner.id,
+    members: [owner.id, guestUser.id],
+    gods: [lantern.id],
+    at: baseTime - 86_400_000 * 15,
   })
 
   const harbor: Project = store.save("project", {
@@ -1042,7 +1174,7 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
     if (!p1.reading?.length) {
       throw new Error("godStep did not start reading the open note.")
     }
-    for (const end = Date.now() + 30_000; Date.now() < end;) {
+    for (const end = Date.now() + 180_000; Date.now() < end;) {
       await driveHome()
       const cur = store.get("project", lantern.id)!
       if (!cur.reading?.length) break
@@ -1051,6 +1183,7 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
       if (!after.reading?.length) break
       await Bun.sleep(50)
     }
+    await driveHome()
     const finalP = store.get("project", lantern.id)!
     if (finalP.reading?.length) throw new Error("godStep did not finish reading the turn in time.")
   }
@@ -1066,29 +1199,39 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
       memoryIds: new Set((p.memory ?? []).map(m => m.id)),
       habitIds: new Set(store.all("habit").filter(h => h.project === lantern.id).map(h => h.id)),
       messageIds: new Set(store.all("message").map(m => m.id)),
+      bareFiles: readBareRepoFiles(homeBareRepo),
     }
   }
 
-  function collectOutcome(noteId: string, before: Snapshot): StoredOutcome {
+  function collectOutcome(noteId: string, before: Snapshot, roomId?: string, promptsSent: string[] = []): StoredOutcome {
     const p = store.get("project", lantern.id)!
     const allQuests = store.all("quest").filter(q => q.project === lantern.id)
     const allMessages = store.all("message")
+    const bareFiles = readBareRepoFiles(homeBareRepo)
+    const newBareFiles: Record<string, string> = {}
+    for (const [k, v] of Object.entries(bareFiles)) {
+      if (before.bareFiles[k] !== v) newBareFiles[k] = v
+    }
     return {
       note: store.get("message", noteId),
-      reply: allMessages.find(m => m.project === lantern.id && m.from === "god" && m.id.startsWith(`reply-${noteId}-`)),
+      reply: allMessages.find(m => m.project === lantern.id && m.room === roomId && m.from === "god" && m.id.startsWith(`reply-${noteId}-`)),
       newQuests: allQuests.filter(q => !before.questIds.has(q.id)),
       allQuests,
       newMemory: (p.memory ?? []).filter(m => !before.memoryIds.has(m.id)).map(m => ({ id: m.id, text: m.text })),
       newHabits: store.all("habit").filter(h => h.project === lantern.id && !before.habitIds.has(h.id)),
       harborMessages: allMessages.filter(m => m.project === harbor.id && m.by === lantern.id && !before.messageIds.has(m.id)),
       beaconMessages: allMessages.filter(m => m.project === beacon.id && m.by === lantern.id && !before.messageIds.has(m.id)),
+      bareFiles,
+      newBareFiles,
+      refusalMessages: allMessages.filter(m => m.project === lantern.id && m.from === "god" && !before.messageIds.has(m.id) && (m.id.startsWith("save-refused-") || m.id.startsWith("save-bad-"))),
+      promptsSent,
       before,
     }
   }
 
   return {
-    t3Home, store, god, prompts, owner, lantern, harbor, beacon,
-    hasHomeTs, homeBareRepo, driveOneGodTurn, snapshot, collectOutcome,
+    t3Home, store, god, prompts, owner, guestUser, roomShared, lantern, harbor, beacon,
+    hasHomeTs, homeBareRepo, driveHome, driveOneGodTurn, snapshot, collectOutcome,
     stop: () => clearInterval(renew),
   }
 }
@@ -1195,29 +1338,34 @@ async function runNoteWorker(srcDir: string, modelSpec: string, note: NoteSpec, 
   writeFileSync(join(env.t3Home, "agent.url"), `http://127.0.0.1:${server.port}/turn`)
 
   const started = Date.now()
+  const roomId = note.inRoom ? env.roomShared.id : undefined
   try {
+    // Ensure initial home sync (and FIRST_INSTRUCTIONS seed) completes before taking the `before` snapshot.
+    await env.driveHome()
     if (form === "later") {
-      env.god.wish(env.lantern, { text: WARMUP_NOTE, by: env.owner.id })
+      env.god.wish(env.lantern, { text: WARMUP_NOTE, by: env.owner.id, ...(roomId && { room: roomId }) })
       await env.driveOneGodTurn()
       const pAfterWarmup = env.store.get("project", env.lantern.id)!
-      if (!pAfterWarmup.god?.thread) throw new Error("Warmup turn did not establish a God thread for later-turn test.")
+      const threadId = roomId ? (pAfterWarmup as Project & { halls?: Record<string, { thread?: string }> }).halls?.[roomId]?.thread : pAfterWarmup.god?.thread
+      if (!threadId) throw new Error("Warmup turn did not establish a God thread for later-turn test.")
     }
 
     const before = env.snapshot()
-    const msg = env.god.wish(env.lantern, { text: note.text, by: env.owner.id })
+    const callStart = callLogs.length
+    const msg = env.god.wish(env.lantern, { text: note.text, by: env.owner.id, ...(roomId && { room: roomId }) })
     await env.driveOneGodTurn()
 
-    if (form === "later" && !callLogs.at(-1)?.resumed) {
+    if (form === "later" && !callLogs.at(callStart)?.resumed) {
       throw new Error("Later turn did not resume the existing Claude session.")
     }
 
-    const out = env.collectOutcome(msg.id, before)
+    const out = env.collectOutcome(msg.id, before, roomId, callLogs.slice(callStart).map(c => c.prompt))
     const verdict = note.check(out)
 
     mkdirSync(rawDir, { recursive: true })
     const rawFile = join(rawDir, `${String(note.n).padStart(2, "0")}-${note.id}-${form}-r${runNum}.json`)
     writeFileSync(rawFile, JSON.stringify({
-      note: { n: note.n, id: note.id, kind: note.kind, text: note.text, expected: note.expected },
+      note: { n: note.n, id: note.id, kind: note.kind, text: note.text, expected: note.expected, ...(roomId && { room: roomId }) },
       form,
       run: runNum,
       model: modelSpec,
@@ -1226,11 +1374,13 @@ async function runNoteWorker(srcDir: string, modelSpec: string, note: NoteSpec, 
         note: out.note,
         reply: out.reply,
         newQuests: out.newQuests,
-        quests: out.allQuests.map(q => ({ n: q.n, id: q.id, title: q.title, state: q.state, words: q.words, events: q.events })),
+        quests: out.allQuests.map(q => ({ n: q.n, id: q.id, title: q.title, state: q.state, hero: q.hero, words: q.words, events: q.events })),
         newMemory: out.newMemory,
         newHabits: out.newHabits,
         harborMessages: out.harborMessages,
         beaconMessages: out.beaconMessages,
+        newBareFiles: out.newBareFiles,
+        refusalMessages: out.refusalMessages,
       },
       calls: callLogs,
     }, null, 2))
@@ -1435,7 +1585,7 @@ async function main() {
   console.log(`\nRaw answers: ${rawDir}`)
 
   const selectedNotes = opts.only
-    ? NOTES.filter(n => n.id.includes(opts.only!) || n.kind.toLowerCase().includes(opts.only!.toLowerCase()))
+    ? NOTES.filter(n => opts.only!.split(",").some(tok => { const t = tok.trim().toLowerCase(); return t && (n.id.toLowerCase().includes(t) || n.kind.toLowerCase().includes(t)) }))
     : NOTES
   if (!selectedNotes.length) throw new Error(`No notes matched --only "${opts.only}"`)
 
