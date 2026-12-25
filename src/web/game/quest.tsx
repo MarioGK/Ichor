@@ -2252,7 +2252,7 @@ export function QuestPageView({
                 </div>
 
                 <div className="gq-hud-main">
-                  <QuestSigilArt q={q} taskCount={tasks.length} size={46} className="face" />
+                  <QuestSigilArt q={q} size={46} className="face" />
                   <div className="gq-hud-titles">
                     <h1 ref={headingRef} tabIndex={-1} className="gq-title">{q.title}</h1>
                     {glance.gets && normProse(angelWords(glance.gets)) !== normProse(q.title) && (

@@ -9,6 +9,7 @@ import { feel } from "../effects/feel.ts"
 import { clearNotice, clearWrong, holds, order, type State } from "../live.ts"
 import { useTheme } from "../plate.ts"
 import { go, mark, short, Tile } from "../ui.tsx"
+import { SvgArt } from "./art.tsx"
 import { Button, Tag } from "./kit.tsx"
 import { uiIcon, type SigilTone } from "./sigil/icons.ts"
 import { citadel, emptyScene, mapGround, type EmptySceneName } from "./sigil/world.ts"
@@ -34,7 +35,7 @@ export function useArtTone(): SigilTone {
 }
 
 function SceneArt({ kind, tone }: { kind: EmptySceneName; tone: SigilTone }) {
-  return <div className="gt-scene" aria-hidden="true" dangerouslySetInnerHTML={{ __html: emptyScene(kind, { tone }) }} />
+  return <div className="gt-scene" aria-hidden="true"><SvgArt svg={emptyScene(kind, { tone })} /></div>
 }
 
 // ==========================================================================
@@ -59,18 +60,14 @@ export function Gate({
     <div className="gt-screen" data-gate={live.state}>
       <div
         className="gt-atlas-bg"
-        aria-hidden="true"
-        dangerouslySetInnerHTML={{ __html: mapGround("rings", { tone }) }}
-      />
+        aria-hidden="true"><SvgArt svg={mapGround("rings", { tone })} /></div>
       <div className="gt-stage">
         {live.state === "closed" ? (
           <SceneArt kind="no-connection" tone={tone} />
         ) : (
           <div
             className="gt-citadel"
-            aria-hidden="true"
-            dangerouslySetInnerHTML={{ __html: citadel(6, "night", { tone }) }}
-          />
+            aria-hidden="true"><SvgArt svg={citadel(6, "night", { tone })} /></div>
         )}
 
         <div className="gt-brand">
@@ -373,7 +370,7 @@ export function Notices({
               ;(onClearNotice ?? clearNotice)()
             }}
           >
-            <span aria-hidden="true" dangerouslySetInnerHTML={{ __html: uiIcon("close", { tone, size: 15 }) }} />
+            <span aria-hidden="true"><SvgArt svg={uiIcon("close", { tone, size: 15 })} /></span>
           </button>
         </div>
       )}
@@ -390,7 +387,7 @@ export function Notices({
               ;(onClearWrong ?? clearWrong)()
             }}
           >
-            <span aria-hidden="true" dangerouslySetInnerHTML={{ __html: uiIcon("close", { tone, size: 15 }) }} />
+            <span aria-hidden="true"><SvgArt svg={uiIcon("close", { tone, size: 15 })} /></span>
           </button>
         </div>
       )}

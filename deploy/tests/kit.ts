@@ -623,7 +623,7 @@ try {
 
     // Verify Live ("done") tag is lit arterial red, NOT green!
     await cdp.eval(pDesk.sessionId, `window.__kitGallery.setTab("cards")`)
-    await Bun.sleep(80)
+    for (let i = 0; i < 100 && !(await cdp.eval<boolean>(pDesk.sessionId, `!!document.querySelector(".gk-tag[data-tone='done']")`)); i++) await Bun.sleep(40)
     const liveRgb = await cdp.eval<number[]>(
       pDesk.sessionId,
       `(() => {

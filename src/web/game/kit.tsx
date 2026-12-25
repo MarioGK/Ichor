@@ -23,8 +23,9 @@ import { feel } from "../effects/feel.ts"
 import { POWER, prefs, reducedMotion } from "../effects/prefs.ts"
 import { frames, type FrameKind } from "../frames.ts"
 import { sigil as sigilByNumber, vacant as vacantSigil } from "../sigils.ts"
+import { svgUrl, useBeing, useSubject } from "./art.tsx"
 import { beingSvg, type BeingState } from "./sigil/being.ts"
-import { ACT_CATALOGUE, SUBJECT_CATALOGUE } from "./sigil/catalogue.ts"
+import { ACT_CATALOGUE, chooseFor, SUBJECT_CATALOGUE } from "./sigil/catalogue.ts"
 import {
   classCrest,
   questState,
@@ -120,16 +121,7 @@ export {
 // 1. PURE SVG DATA-URL CACHE & THEME DETECTION (CSP + DOM-safety audit clean)
 // ==========================================================================
 
-const svgUrlCache = new Map<string, string>()
-
-function svgToDataUrl(svg: string): string {
-  const hit = svgUrlCache.get(svg)
-  if (hit) return hit
-  if (svgUrlCache.size > 512) svgUrlCache.clear()
-  const url = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
-  svgUrlCache.set(svg, url)
-  return url
-}
+const svgToDataUrl = svgUrl
 
 function readThemeMode(): "dark" | "light" {
   if (typeof document !== "undefined") {
@@ -224,10 +216,12 @@ export function pickQuestSigil(q: {
   ground?: GroundId
   sigilState?: SigilQuestState
 }): QuestSigilSpec {
-  const hay = `${q.title ?? ""} ${q.gets ?? ""}`.toLowerCase()
-  const seed = hashStr(`${q.id ?? ""}:${q.n ?? 0}:${q.title ?? ""}`)
+  // Only the title counts: every page knows it, so a quest has the same picture everywhere.
+  const hay = (q.title ?? "").toLowerCase()
+  const seed = hashStr(q.title || q.id || String(q.n ?? 0))
+  const auto = q.subject && q.act && q.ground ? "none" : chooseFor(q.title ?? "")
 
-  let subject: SubjectId | undefined = q.subject
+  let subject: SubjectId | undefined = q.subject ?? (auto === "none" ? undefined : auto.subject)
   if (!subject) {
     let bestScore = 0
     for (const id of SUBJECT_IDS) {
@@ -244,7 +238,7 @@ export function pickQuestSigil(q: {
     subject ??= SUBJECT_IDS[seed % SUBJECT_IDS.length]!
   }
 
-  let act: ActId | undefined = q.act
+  let act: ActId | undefined = q.act ?? (auto === "none" ? undefined : auto.act)
   if (!act) {
     let bestScore = 0
     for (const id of ACT_IDS) {
@@ -261,7 +255,7 @@ export function pickQuestSigil(q: {
     act ??= ACT_IDS[(seed >>> 5) % ACT_IDS.length]!
   }
 
-  const ground: GroundId = q.ground ?? GROUND_IDS[(seed >>> 9) % GROUND_IDS.length]!
+  const ground: GroundId = q.ground ?? (auto === "none" ? undefined : auto.ground) ?? GROUND_IDS[(seed >>> 9) % GROUND_IDS.length]!
   const state: SigilQuestState = q.sigilState ?? toneToSigilState(q.tone, q.state)
   return { subject, act, ground, state }
 }
@@ -896,11 +890,20 @@ export function SigilFrame({
 }: SigilFrameProps) {
   const theme = useThemeMode()
 
+  const drawsBeing = !src && !vacant && (kind === "leader" || kind === "builder" || kind === "checker" || kind === "judge")
+  const beingId = being ?? (sigil !== undefined ? Math.max(0, sigil - 1) : kind === "judge" ? "vesper" : "sable")
+  const beingReady = useBeing(drawsBeing ? beingId : undefined)
+  const spec = useMemo(
+    () => (kind === "quest" && !src && !vacant ? pickQuestSigil({ ...quest, tone: quest?.tone ?? tone }) : undefined),
+    [kind, src, vacant, quest, tone],
+  )
+  const subjectReady = useSubject(spec?.subject)
+
   // Compute pure SVG art URL for all new forged art kinds.
   const art = useMemo<{ url: string; w: number; h: number; isLive?: boolean } | null>(() => {
     if (src || vacant) return null
-    if (kind === "quest") {
-      const spec = pickQuestSigil({ ...quest, tone: quest?.tone ?? tone })
+    if (spec) {
+      if (!subjectReady) return { url: "", w: size, h: size }
       const svg = questSigil(spec.subject, spec.act, spec.ground, spec.state, { theme, size })
       return { url: svgToDataUrl(svg), w: size, h: size, isLive: spec.state === "live" }
     }
@@ -914,8 +917,7 @@ export function SigilFrame({
             : active || tone === "run"
               ? "working"
               : "resting")
-      const id = being ?? (sigil !== undefined ? Math.max(0, sigil - 1) : kind === "judge" ? "vesper" : "sable")
-      const svg = beingSvg(id, level ?? 1, st, { theme, size })
+      const svg = beingSvg(beingId, level ?? 1, st, { theme, size })
       return { url: svgToDataUrl(svg), w: size, h: size, isLive: st === "won" }
     }
     if (kind === "citadel" || kind === "workspace") {
@@ -941,7 +943,7 @@ export function SigilFrame({
       return { url: svgToDataUrl(svg), w, h: size }
     }
     return null
-  }, [src, vacant, kind, quest, tone, theme, size, beingState, active, being, sigil, level, citadelHealth, citadelStage, judgeState, relicProp, emptyKind])
+  }, [src, vacant, kind, spec, subjectReady, beingReady, beingId, tone, theme, size, beingState, active, level, citadelHealth, citadelStage, judgeState, relicProp, emptyKind])
 
   const litGlow = glow ?? (art?.isLive || tone === "done")
 
@@ -956,7 +958,7 @@ export function SigilFrame({
         aria-hidden={label ? undefined : true}
         style={{ width: art.w, height: art.h }}
       >
-        <img className="gk-art-img" src={art.url} width={art.w} height={art.h} alt="" aria-hidden="true" draggable={false} />
+        {art.url && <img className="gk-art-img" src={art.url} width={art.w} height={art.h} alt="" aria-hidden="true" draggable={false} />}
         {level !== undefined && kind !== "leader" && kind !== "builder" && kind !== "checker" && kind !== "judge" && (
           <span className="gk-sigil-lv" aria-hidden="true">{level}</span>
         )}

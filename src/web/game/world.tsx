@@ -13,6 +13,7 @@ import { order, useAllTasks, useLive, type State } from "../live.ts"
 import { shortModel } from "../promises.tsx"
 import { questPath } from "../quest.tsx"
 import { clock, go, over } from "../ui.tsx"
+import { BeingArt, SvgArt } from "./art.tsx"
 import { NoRooms, useArtTone, Welcome } from "./gate.tsx"
 import { godGlance as makeGodGlance, questGlance as makeQuestGlance } from "./glance.ts"
 import {
@@ -25,7 +26,6 @@ import {
   type Move,
   type QuestGlance,
 } from "./kit.tsx"
-import { beingSvg } from "./sigil/being.ts"
 import { anyUiIcon, type AnyUiIconName } from "./sigil/icons-more.ts"
 import { type SigilTone } from "./sigil/icons.ts"
 import { relic, type RelicCore, type RelicCrown, type RelicMetal, type RelicSize } from "./sigil/relics.ts"
@@ -91,9 +91,7 @@ export function ArtIcon({ name, size = 16, tone }: { name: AnyUiIconName; size?:
   return (
     <span
       style={{ display: "inline-flex", width: size, height: size, flex: "none" }}
-      aria-hidden="true"
-      dangerouslySetInnerHTML={{ __html: anyUiIcon(name, { tone: tone ?? autoTone, size }) }}
-    />
+      aria-hidden="true"><SvgArt svg={anyUiIcon(name, { tone: tone ?? autoTone, size })} /></span>
   )
 }
 
@@ -583,9 +581,9 @@ export function World({
 
           <div className="wd-map">
             <div className="wd-map-ground" aria-hidden="true">
-              <div dangerouslySetInnerHTML={{ __html: mapGround("grid", { tone }) }} />
-              <div dangerouslySetInnerHTML={{ __html: mapGround("rings", { tone }) }} />
-              <div dangerouslySetInnerHTML={{ __html: mapGround("veins", { tone }) }} />
+              <div><SvgArt svg={mapGround("grid", { tone })} /></div>
+              <div><SvgArt svg={mapGround("rings", { tone })} /></div>
+              <div><SvgArt svg={mapGround("veins", { tone })} /></div>
             </div>
 
             <div className="wd-citadels">
@@ -612,9 +610,7 @@ export function World({
                     <div className="wd-citadel-art">
                       <div
                         style={{ width: "100%", height: "100%" }}
-                        aria-hidden="true"
-                        dangerouslySetInnerHTML={{ __html: citadel(stage, cState, { tone }) }}
-                      />
+                        aria-hidden="true"><SvgArt svg={citadel(stage, cState, { tone })} /></div>
                       {needsCount > 0 ? (
                         <span className="wd-place-badge" data-tone="you" aria-label={`${needsCount} need you`}>
                           {needsCount}
@@ -670,13 +666,7 @@ export function World({
                     <span
                       className="wd-being-svg"
                       aria-hidden="true"
-                      dangerouslySetInnerHTML={{
-                        __html: beingSvg(a.sigil ?? hashStr(a.who) + 1, a.level ?? 1, "working", {
-                          theme: tone === "light" ? "light" : "dark",
-                          size: 28,
-                        }),
-                      }}
-                    />
+                      ><BeingArt being={a.sigil ?? hashStr(a.who) + 1} level={a.level ?? 1} state={"working"} theme={tone === "light" ? "light" : "dark"} size={28} /></span>
                     <span className="wd-being-text">
                       <span className="wd-being-who">{a.who} · {a.projectName}</span>
                       <span className="wd-being-does">{a.does}</span>
@@ -714,9 +704,7 @@ export function World({
                   >
                     <span
                       className="wd-relic-svg"
-                      aria-hidden="true"
-                      dangerouslySetInnerHTML={{ __html: relicSvgForQuest(quest, tone, 30) }}
-                    />
+                      aria-hidden="true"><SvgArt svg={relicSvgForQuest(quest, tone, 30)} /></span>
                     <span className="wd-relic-body">
                       <span className="wd-relic-title">#{quest.n} {quest.title}</span>
                       <span className="wd-relic-meta">

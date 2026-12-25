@@ -15,8 +15,8 @@ import { triggerMoment } from "../effects/stage.ts"
 import { Markdown } from "../markdown.tsx"
 import { isShortCheck, safeLink, span } from "../ui.tsx"
 import { formatModel } from "../way.tsx"
+import { svgUrl, useSubject } from "./art.tsx"
 import { Button, Glyph, pickQuestSigil, Plate, Tag, Tip, useClock, useThemeMode } from "./kit.tsx"
-import { chooseFor } from "./sigil/catalogue.ts"
 import type { SigilTone } from "./sigil/icons.ts"
 import {
   questSigil,
@@ -61,22 +61,11 @@ export type TryTarget = {
 const SHOT_URL = (id: string) => `/media/${encodeURIComponent(id)}`
 const shotBy = (s: Shot) => (s.by === "judge" ? "Angel" : s.n !== undefined ? `Part #${s.n}` : "Builder")
 
-const SVG_URL_CACHE = new Map<string, string>()
-
-/** Encode a pure forged SVG string as a cached data URL (CSP & DOM-safety audit clean). */
-export function svgDataUrl(svg: string): string {
-  const hit = SVG_URL_CACHE.get(svg)
-  if (hit) return hit
-  if (SVG_URL_CACHE.size > 512) SVG_URL_CACHE.clear()
-  const url = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
-  SVG_URL_CACHE.set(svg, url)
-  return url
-}
+export const svgDataUrl = svgUrl
 
 /** Deterministic compositional sigil recipe for any Quest using the 48x12x6 chooseFor + pickQuestSigil resolver. */
 export function questSigilRecipe(
   q: Pick<Quest, "id" | "n" | "title" | "goal" | "state" | "plan">,
-  taskCount = 0,
 ): { subject: SubjectId; act: ActId; ground: GroundId; state: SigilQuestState } {
   const state: SigilQuestState =
     q.state === "delivered" ? "live"
@@ -84,39 +73,34 @@ export function questSigilRecipe(
     : q.state === "posted" || q.state === "planning" || q.state === "asking" ? "planned"
     : "building"
 
-  const auto = chooseFor(q.title, q.goal ?? "")
-  if (auto !== "none") {
-    const hard = q.plan?.hard ?? 0
-    const ground: GroundId = hard >= 4 || taskCount >= 8 ? "crest" : auto.ground
-    return { subject: auto.subject, act: auto.act, ground, state }
-  }
-  return pickQuestSigil({ id: q.id, n: q.n, title: q.title, gets: q.goal, sigilState: state })
+  return pickQuestSigil({ id: q.id, n: q.n, title: q.title, sigilState: state })
 }
 
 /** Renders a Quest's own forged compositional SVG sigil cleanly in dark or light theme. */
 export const QuestSigilArt = memo(function QuestSigilArt({
   q,
-  taskCount = 0,
   size = 44,
   forceState,
   className,
 }: {
   q: Pick<Quest, "id" | "n" | "title" | "goal" | "state" | "plan">
-  taskCount?: number
   size?: number
   forceState?: SigilQuestState
   className?: string
 }) {
   const theme = useThemeMode()
   const prefix = useId().replace(/[^a-z0-9]/gi, "")
+  const subject = questSigilRecipe(q).subject
+  const ready = useSubject(subject)
   const svg = useMemo(() => {
-    const r = questSigilRecipe(q, taskCount)
+    if (!ready) return ""
+    const r = questSigilRecipe(q)
     return questSigil(r.subject, r.act, r.ground, forceState ?? r.state, {
       theme: theme === "light" ? "light" : "dark",
       size,
       idPrefix: `qs${prefix}`,
     })
-  }, [q.id, q.n, q.title, q.goal, q.state, q.plan?.hard, taskCount, forceState, theme, size, prefix])
+  }, [ready, q.id, q.n, q.title, q.state, forceState, theme, size, prefix])
 
   return (
     <span
@@ -124,7 +108,7 @@ export const QuestSigilArt = memo(function QuestSigilArt({
       style={{ width: size, height: size }}
       aria-hidden="true"
     >
-      <img src={svgDataUrl(svg)} width={size} height={size} alt="" draggable={false} />
+      {svg && <img src={svgUrl(svg)} width={size} height={size} alt="" draggable={false} />}
     </span>
   )
 })
@@ -364,7 +348,7 @@ function JudgeBossStage({
           <span className="jf-scale-bar" aria-hidden="true" />
           <div className="jf-scale-pan" data-wounded={openCount > 0 || undefined}>
             <div className="jf-wounded-sigil">
-              <QuestSigilArt q={q} taskCount={taskCount} size={58} />
+              <QuestSigilArt q={q} size={58} />
               {mustWounds.length > 0 && (
                 <svg className="jf-wound-overlay" viewBox="0 0 64 64" aria-hidden="true">
                   {mustWounds.slice(0, 5).map((w, i) => {
@@ -758,7 +742,7 @@ export const VictoryHero = memo(function VictoryHero({
     >
       <div className="jf-v-top">
         <div className="jf-v-beacon" data-way="" data-goal="">
-          <QuestSigilArt q={q} taskCount={tasks.length} size={88} forceState="live" className="face" />
+          <QuestSigilArt q={q} size={88} forceState="live" className="face" />
         </div>
 
         <div className="jf-v-copy">

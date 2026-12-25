@@ -27,7 +27,7 @@
   overflow: hidden;
 }
 
-.gt-atlas-bg svg {
+.gt-atlas-bg img {
   width: min(920px, 120vmin);
   height: min(920px, 120vmin);
 }
@@ -50,7 +50,7 @@
   place-items: center;
 }
 
-.gt-citadel svg {
+.gt-citadel img {
   width: 100%;
   height: 100%;
   display: block;
@@ -63,7 +63,7 @@
   place-items: center;
 }
 
-.gt-scene svg {
+.gt-scene img {
   width: 100%;
   height: 100%;
   display: block;

@@ -10,9 +10,9 @@ import { feel } from "../effects/feel.ts"
 import { onFound, order, useLive, type State } from "../live.ts"
 import { questPath } from "../quest.tsx"
 import { busy, go, over, short, Tile } from "../ui.tsx"
+import { BeingArt, SvgArt } from "./art.tsx"
 import { useArtTone } from "./gate.tsx"
 import { Button, pushToast, Tag } from "./kit.tsx"
-import { beingSvg } from "./sigil/being.ts"
 import { anyUiIcon, type AnyUiIconName } from "./sigil/icons-more.ts"
 import { uiIcon, type SigilTone } from "./sigil/icons.ts"
 import "./search.css"
@@ -95,9 +95,7 @@ function SearchGlyph({ size = 16, tone, className }: { size?: number; tone: Sigi
     <span
       className={className}
       style={{ display: "inline-flex", width: size, height: size, flex: "none" }}
-      aria-hidden="true"
-      dangerouslySetInnerHTML={{ __html: uiIcon("search", { tone, size }) }}
-    />
+      aria-hidden="true"><SvgArt svg={uiIcon("search", { tone, size })} /></span>
   )
 }
 
@@ -106,9 +104,7 @@ function KindGlyph({ kind, tone, size = 15 }: { kind: SearchGroupKind; tone: Sig
     <span
       className="sr-hit-icon"
       style={{ display: "inline-flex", width: size, height: size, flex: "none" }}
-      aria-hidden="true"
-      dangerouslySetInnerHTML={{ __html: anyUiIcon(KIND_ICONS[kind], { tone, size }) }}
-    />
+      aria-hidden="true"><SvgArt svg={anyUiIcon(KIND_ICONS[kind], { tone, size })} /></span>
   )
 }
 
@@ -853,7 +849,7 @@ export function SearchPanel({ project, room, live: propLive, onOpenQuota }: Sear
               aria-label="Clear search"
               onClick={() => { setQuery(""); inputRef.current?.focus() }}
             >
-              <span aria-hidden="true" dangerouslySetInnerHTML={{ __html: uiIcon("close", { tone, size: 15 }) }} />
+              <span aria-hidden="true"><SvgArt svg={uiIcon("close", { tone, size: 15 })} /></span>
             </button>
           )}
           <Button kind="quiet" size="sm" onClick={() => closeSearch(true)}>Close</Button>
@@ -957,13 +953,7 @@ export function SearchPanel({ project, room, live: propLive, onOpenQuota }: Sear
                               <span
                                 style={{ display: "inline-flex", width: 24, height: 24, flex: "none" }}
                                 aria-hidden="true"
-                                dangerouslySetInnerHTML={{
-                                  __html: beingSvg(entry.sigil, 2, "working", {
-                                    theme: tone === "light" ? "light" : "dark",
-                                    size: 24,
-                                  }),
-                                }}
-                              />
+                                ><BeingArt being={entry.sigil} level={2} state={"working"} theme={tone === "light" ? "light" : "dark"} size={24} /></span>
                             ) : (
                               <KindGlyph kind={entry.kind} tone={tone} size={15} />
                             )}

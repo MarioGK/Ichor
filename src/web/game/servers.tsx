@@ -13,10 +13,10 @@ import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLive, type State } from "../live.ts"
 import { questPath } from "../quest.tsx"
 import { clock, go, money, span } from "../ui.tsx"
+import { BeingArt } from "./art.tsx"
 import { useArtTone } from "./gate.tsx"
 import { serverGlance } from "./glance.ts"
 import { Button, formatSince, Meter, useClock } from "./kit.tsx"
-import { beingSvg } from "./sigil/being.ts"
 import { activeDoingAll, angelWords, ArtIcon, hashStr, isSameDay, type ActiveDoingEntry } from "./world.tsx"
 import "./servers.css"
 
@@ -554,13 +554,7 @@ function ForgeCard({
               <span
                 className="sv-being"
                 aria-hidden="true"
-                dangerouslySetInnerHTML={{
-                  __html: beingSvg(a.sigil ?? hashStr(a.who) + 1, a.level ?? 1, up ? "working" : "resting", {
-                    theme: tone === "light" ? "light" : "dark",
-                    size: 26,
-                  }),
-                }}
-              />
+                ><BeingArt being={a.sigil ?? hashStr(a.who) + 1} level={a.level ?? 1} state={up ? "working" : "resting"} theme={tone === "light" ? "light" : "dark"} size={26} /></span>
               <span className="sv-m-agent-body">
                 <span className="sv-m-agent-who">{a.who} · {a.projectName}</span>
                 <span className="sv-m-agent-does">{a.does}</span>
