@@ -10,7 +10,7 @@ import type { Happened, MergeFrom, Message, Quest, QuestState, Role, StuckCause,
 
 export type StatusGroup = "you" | "run" | "wait" | "done"
 
-export type ActionWhat = "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "change" | "say" | "model" | "later" | "make"
+export type ActionWhat = "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "change" | "say" | "model" | "later" | "make" | "join"
 
 export type StatusAction = {
   what: ActionWhat
@@ -816,6 +816,7 @@ export function say(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): Status {
   return rest
 }
 function sayAll(q: Quest, tasks: Task[], opts: SayOpts): Status {
+  if (q.joined !== undefined && q.state === "stopped") return { now: `Joined with quest ${q.joined}, which does it now.`, next: "Nothing more will run here.", you: "You have nothing to do.", needs: false, group: "done" }
   if (opts.archived) {
     const done = q.state === "delivered" || q.state === "stopped"
     const now = q.state === "delivered"

@@ -30,7 +30,7 @@ const docs: Record<string, any[]> = {
   quest: [
     { id: "h1", n: 1, project: "harbor", title: "Paint the pier", goal: "Blue, by ssh deploy@10.9.8.7 with sk_live_1234567890abcdef from /home/keeper/app/secrets/key", words: ["pier, as in Quarry", "like granite, in mcp:798a0767-1bac-4845-88a3-1e93aea91692"], state: "asking", by: "owner", round: 1, at: now, leader: run("l1"), media: ["mh"], plan: { summary: "Paint", tests: [], risks: [], assumed: [] }, threads: ["thread-secret-x"], cleanup: { tries: 1, at: 1, left: [{ kind: "thread", server: "delta", thread: "thread-secret-y", why: "x" }] }, planFile: "quarry/plan.md" },
     { id: "h2", n: 2, project: "harbor", title: "Mine to go", goal: "g", state: "asking", by: "mem", round: 1, at: now, plan: { summary: "Paint", tests: [], risks: [], assumed: [] } },
-    { id: "h3", n: 3, project: "harbor", title: "Told by another God", goal: "g", state: "delivered", by: "quarry", round: 1, at: now },
+    { id: "h3", n: 3, project: "harbor", title: "Told by another God", goal: "g", state: "delivered", by: "quarry", better: [{ at: 1, text: "Now blue", words: "blue", by: "quarry" }], round: 1, at: now },
     { id: "h4", n: 4, project: "harbor", title: "Passed", goal: "g", state: "push?", by: "mem", round: 1, at: now },
     { id: "q1", n: 5, project: "quarry", title: "Blast granite", goal: "granite", state: "asking", by: "owner", round: 1, at: now, leader: run("l2") }],
   task: [{ id: "th", quest: "h1", n: 1, title: "Brush", brief: "Brush it", after: [], state: "done", tries: 0, run: run("t1", "delta", { ended: 9 }), summary: "Brushed the pier" }, { id: "tq", quest: "q1", n: 1, title: "Drill granite", brief: "granite", after: [], state: "running", tries: 0, run: run("t2") }],

@@ -1322,7 +1322,7 @@ function outcomeStateLabel(q: Quest, guest: boolean): { text: string; tone: Tone
     case "going": return { text: "Going live", tone: "run", pulse: true }
     case "delivered": return { text: "Live", tone: "run", live: true }
     case "paused": return { text: "Paused", tone: "wait" }
-    case "stopped": return { text: "Stopped", tone: "calm" }
+    case "stopped": return { text: q.joined !== undefined ? "Joined" : "Stopped", tone: "calm" }
     case "stuck": return { text: "Stuck", tone: "bad" }
     default: return { text: badge(q, { guest }), tone: "calm" }
   }
@@ -1395,8 +1395,9 @@ export function MessageOutcome({
   if (q) {
     const st = outcomeStateLabel(q, guest)
     const numLabel = guest
-      ? (b.kind === "steer" ? "Added to quest" : "Quest")
-      : (b.kind === "steer" ? `Added to #${q.n}` : `Quest ${q.n}`)
+      ? (b.kind === "steer" ? "Improved" : b.kind === "same" ? "Already a quest" : "Quest")
+      : (b.kind === "steer" ? `Improved #${q.n}` : b.kind === "same" ? `#${q.n} has it` : `Quest ${q.n}`)
+    const also = (b.also ?? []).flatMap(a => { const o = quests.find(x => x.id === a.quest); return o ? [{ o, kind: a.kind }] : [] })
     return (
       <span className="gchat-signs">
         <QuestAnchor q={q} room={room} guest={guest} className="gchat-sign">
@@ -1410,6 +1411,11 @@ export function MessageOutcome({
           />
           <span>{st.text}</span>
         </QuestAnchor>
+        {also.map(({ o, kind }) => (
+          <QuestAnchor key={o.id} q={o} room={room} guest={guest} className="gchat-sign">
+            <span>{kind === "steer" ? "Improved" : kind === "same" ? "Has it" : "Quest"}{guest ? "" : ` #${o.n}`}</span>
+          </QuestAnchor>
+        ))}
       </span>
     )
   }
@@ -1992,7 +1998,7 @@ export const QuestLineView = memo(function QuestLineView({
       title: q.title,
       sigil: q.plan?.sigil,
       tone: (isGoldCard ? "you" : isLiveRow ? (q.state === "stopped" ? "wait" : "done") : isWaitRow ? "wait" : "run") as Tone,
-      state: isLiveRow ? (q.state === "stopped" ? "Stopped" : q.report ? "Answered" : "Live") : (resolvedGlance?.state ?? badge(q, { guest: !owner })),
+      state: isLiveRow ? (q.state === "stopped" ? (q.joined !== undefined ? "Joined" : "Stopped") : q.report ? "Answered" : "Live") : (resolvedGlance?.state ?? badge(q, { guest: !owner })),
     }),
     [q.id, q.n, q.title, q.plan?.sigil, q.state, isGoldCard, isLiveRow, isWaitRow, resolvedGlance?.state, owner],
   )
@@ -2017,7 +2023,7 @@ export const QuestLineView = memo(function QuestLineView({
         </span>
         <span className="gchat-qrow-end">
           {isStopped ? (
-            <span className="gchat-qrow-age">Stopped</span>
+            <span className="gchat-qrow-age">{q.joined !== undefined ? (owner ? `Joined with #${q.joined}` : "Joined") : "Stopped"}</span>
           ) : (
             <span className="gchat-live-mark">
               <span className="gchat-live-dot" aria-hidden="true" />

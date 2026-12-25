@@ -82,7 +82,7 @@ function projectOf(p: Project): Project {
 }
 
 const questOf = (q: Quest): Quest => ({
-  ...deep(pick(q, "id", "n", "project", "campaign", "title", "goal", "words", "media", "state", "before", "why", "wants", "help", "instead", "ready", "behind", "behindStuck",
+  ...deep(pick(q, "id", "n", "project", "campaign", "title", "goal", "wish", "better", "joined", "words", "media", "state", "before", "why", "wants", "help", "instead", "ready", "behind", "behindStuck",
     "after", "anyway", "pushed", "replanned", "shots", "hero", "plan", "built", "look", "round", "merges", "evidence", "proofs", "asked", "files", "notes", "learned",
     "helped", "found", "findings", "left", "laterQuest", "report", "tries", "starts", "closed", "cleaned", "at", "ended", "events")),
   ...pick(q, "commit"),
@@ -162,7 +162,8 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
       const q = doc as Quest
       if (!s.gods.has(q.project)) return
       const by = writer(s, q.by)
-      return { ...once(s, q, () => questOf(q)), ...(by && { by }), may: moves(q, s.me.id) } as Quest
+      const better = q.better?.some(b => b.by && !writer(s, b.by)) ? unname(s, deep(q.better.map(({ by, ...b }) => ({ ...b, ...(writer(s, by) && { by }) })))) : undefined
+      return { ...once(s, q, () => questOf(q)), ...(better && { better }), ...(by && { by }), may: moves(q, s.me.id) } as Quest
     }
     case "task": {
       const t = doc as Task
