@@ -86,6 +86,9 @@ const wish = (project: string | undefined): Size => { const { type = "default", 
 /** What Agent 37 says it has. A type that Ichor does not know is kept as it is: it counts as the dearest. */
 const real = (i: a37.Instance): Size | undefined => i.resources && { type: (i.type ?? "default") as Size["type"], cpu: i.resources.cpu, memory_gb: i.resources.memory, disk_gb: i.resources.disk }
 
+/** The owner chose another size since it was made. It is used up to its next sleep, and then a new one takes its place. */
+const otherSize = (s: Machine) => { const a = size(s), b = wish(s.rented.project); return (a.type ?? "default") !== b.type || a.cpu !== b.cpu || a.memory_gb !== b.memory_gb }
+
 type Count = { day: number; month: number }
 const ledger = { at: 0, of: new Map<string, Count>() }
 const counted = (id: string) => { let c = ledger.of.get(id); if (!c) ledger.of.set(id, c = { day: 0, month: 0 }); return c }
@@ -558,7 +561,7 @@ function laneTick(l: Lane, waiting: Project[], tests: Map<string, number>, now: 
   const sleeper = list.find(s => s.rented.state === "asleep" && fits(s))
   l.limit = !p || !r.on ? undefined
     : key.own && account(key.id).bad ? "key"
-    : spent?.limit ?? l.refused?.spent.limit ?? (!sleeper && list.length >= r.most ? "most" : undefined)
+    : spent?.limit ?? l.refused?.spent.limit ?? (!sleeper && list.length >= r.most && !list.some(s => s.rented.state === "making") ? "most" : undefined)
 
   if (l.problem && now - l.failed > retryMs) l.problem = undefined
   if (l.busy) return
@@ -578,7 +581,7 @@ function laneTick(l: Lane, waiting: Project[], tests: Map<string, number>, now: 
   }
   // With its work saved an outdated one is ended at once, unless somebody still has a thread there.
   const old = list.find(s => s.rented.state === "leaving" || (s.rented.state === "asleep" && !s.rented.why && !busyRuns(s.id).length
-    && (now - (s.rented.idle_since ?? now) > r.delete_days * 86_400_000 || (outdated(s) && !running(s.id).length))))
+    && (now - (s.rented.idle_since ?? now) > r.delete_days * 86_400_000 || ((outdated(s) || otherSize(s)) && !running(s.id).length))))
   if (old && ready) return step(l, () => leave(old))
 
   if (!r.on || halted || spent || !ready) return
