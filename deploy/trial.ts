@@ -417,8 +417,11 @@ const prompts = await import("../src/prompts.ts")
 const quests = await import("../src/quests.ts")
 const going = await import("../src/going.ts")
 const leaders = await import("../src/leaders.ts")
+const mediaMod = await import("../src/media.ts")
 const models = await import("../src/models.ts")
 const serversMod = await import("../src/servers.ts")
+const provenMod = await import("../src/proven.ts")
+const provingMod = await import("../src/proving.ts")
 const t3 = await import("../src/t3.ts")
 const historyMod = await import("../src/history.ts")
 const statusMod = await import("../src/status.ts")
@@ -468,6 +471,31 @@ renew.unref()
 type RecordedTurn = { thread: string; title: string; model: string; message: string; branch: string; worktree: string; turn: number }
 let currentAgent: Agent = () => { throw new Error("No scenario agent set.") }
 let currentTurns: RecordedTurn[] = []
+let rawAnswers = false
+
+function injectDefaultProof(body: RecordedTurn, text: string): string {
+  if (rawAnswers) return text
+  const isLeader = body.title.includes("[LEADER]")
+  const isRepairOrAdded = body.title.includes("[REPAIR]") || body.message.includes("This was added to the quest")
+  if (!isLeader && !isRepairOrAdded) return text
+  const parsed = t3.answer<Record<string, unknown>>(text)
+  if (!parsed) return text
+  let changed = false
+  if (isLeader && Array.isArray(parsed.tasks)) {
+    for (const item of parsed.tasks) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue
+      const t = item as Record<string, unknown>
+      if (t.role !== "scout" && t.proof === undefined) {
+        t.proof = [{ run: "true", why: "trial mock" }]
+        changed = true
+      }
+    }
+  } else if (isRepairOrAdded && parsed.done === true && parsed.proof === undefined) {
+    parsed.proof = [{ page: "/", why: "trial mock" }]
+    changed = true
+  }
+  return changed ? json(parsed) : text
+}
 
 const TRIAL_CAPABILITIES = {
   providers: [
@@ -532,6 +560,7 @@ const agentServer = Bun.serve({
       }
       const res = await currentAgent(turn)
       const out = typeof res === "string" ? { text: res, status: "completed" } : { status: "completed", ...res }
+      if (typeof out.text === "string") out.text = injectDefaultProof(body, out.text)
       return Response.json(out)
     } catch (e) {
       return new Response(e instanceof Error ? e.message : String(e), { status: 500 })
@@ -549,9 +578,13 @@ const defaultModels: Project["models"] = {
 }
 
 const origRunning = going.probe.running
+const origPage = going.probe.page
+const origProvingTiming = { ...provingMod.timing }
 const origLiveTiming = { ...quests.liveTiming }
 const origCleanupWaits = [...cleanupMod.cleanupTiming.waits]
 const origHomeTiming = { ...homeMod.homeTiming }
+const origStopTiming = { ...t3.stopTiming }
+const origFreshTiming = { ...god.freshTiming }
 
 function setHomeUrl(url: string) {
   const cur = store.get("settings", "main")
@@ -584,8 +617,10 @@ function readFakeThread(threadId: string): { settled?: boolean; pendingBackgroun
 function finishFakeThread(threadId: string, text: string) {
   const p = `${t3Home}/threads/${threadId}.json`
   const d = JSON.parse(readFileSync(p, "utf8"))
+  const lastUser = [...(d.messages ?? [])].reverse().find((m: { role?: string }) => m.role === "user")?.text ?? ""
+  const finalText = injectDefaultProof({ thread: threadId, title: d.title ?? "", model: d.fullModel ?? "", message: lastUser, branch: d.branch ?? "", worktree: d.worktree ?? "", turn: d.runCount ?? 1 }, text)
   d.status = "completed"
-  d.messages = [...(d.messages ?? []), { role: "assistant", text }]
+  d.messages = [...(d.messages ?? []), { role: "assistant", text: finalText }]
   d.updatedAt = new Date().toISOString()
   const tmp = `${p}.done.${Math.random().toString(36).slice(2)}`
   writeFileSync(tmp, JSON.stringify(d))
@@ -617,6 +652,7 @@ type ScenarioContext = {
   post: typeof quests.post
   act: typeof quests.act
   agent: (fn: Agent) => void
+  rawAnswers: (on?: boolean) => void
   waitFor: (questId: string, pred: (q: Quest) => boolean, ms?: number) => Promise<Quest>
   waitUntil: <T>(what: string, pred: () => T, ms?: number) => Promise<NonNullable<T>>
   mainFile: (p: Project, relPath: string) => string
@@ -657,10 +693,15 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
   const started = Date.now()
   currentTurns = []
   currentAgent = () => { throw new Error(`Scenario "${name}" set no agent.`) }
+  rawAnswers = false
   going.probe.running = origRunning
+  going.probe.page = origPage
+  Object.assign(provingMod.timing, origProvingTiming)
   Object.assign(quests.liveTiming, origLiveTiming)
   cleanupMod.cleanupTiming.waits = [...origCleanupWaits]
   Object.assign(homeMod.homeTiming, origHomeTiming)
+  Object.assign(t3.stopTiming, origStopTiming)
+  Object.assign(god.freshTiming, origFreshTiming)
   setHomeUrl("")
   clearRefuseSettle()
   clearRefuseConfigure()
@@ -685,6 +726,7 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
     post: quests.post,
     act: quests.act,
     agent(fn) { currentAgent = fn },
+    rawAnswers(on = true) { rawAnswers = on },
     waitFor,
     waitUntil,
     mainFile: (p, rel) => gitCmd(["--git-dir", p.url, "show", `${p.branch}:${rel}`]),
@@ -713,9 +755,13 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
       }
     }
     going.probe.running = origRunning
+    going.probe.page = origPage
+    Object.assign(provingMod.timing, origProvingTiming)
     Object.assign(quests.liveTiming, origLiveTiming)
     cleanupMod.cleanupTiming.waits = [...origCleanupWaits]
     Object.assign(homeMod.homeTiming, origHomeTiming)
+    Object.assign(t3.stopTiming, origStopTiming)
+    Object.assign(god.freshTiming, origFreshTiming)
     setHomeUrl("")
     clearRefuseSettle()
     clearRefuseConfigure()
@@ -1086,19 +1132,20 @@ try {
     const doneMsg = c.store.all("message").find(m => m.id.startsWith(`done-${q1.id}-`))
     need(doneMsg, "Expected done message for q1.")
     const doneLines = doneMsg.text.split("\n")
-    need(doneLines.length === 2, `Expected 2 delivery lines, got ${doneLines.length}: ${JSON.stringify(doneMsg.text)}`)
-    need(doneLines[0]!.length <= 200 && doneLines[1]!.length <= 200, `Each line must be <= 200 chars: ${doneLines.map(l => l.length).join(", ")}`)
+    need(doneLines.length === 3, `Expected 3 delivery lines (built, proof, look), got ${doneLines.length}: ${JSON.stringify(doneMsg.text)}`)
+    need(doneLines.every(l => l.length <= 200), `Each line must be <= 200 chars: ${doneLines.map(l => l.length).join(", ")}`)
     need(doneLines[0]!.startsWith(`Quest ${q1.n} is delivered: Added the two-line delivery summary for finished quests.`), `Line 1 must start with Quest N is delivered and built: ${doneLines[0]}`)
     need(doneLines[0]!.includes("Included the look line so you jump straight there.") && !doneLines[0]!.includes("extra"), `Multi-sentence built should take whole sentences that fit: ${doneLines[0]}`)
-    need(doneLines[1]!.startsWith("Open https://ichor.example.test/") && doneLines[1]!.endsWith("…"), `Long look must be cut at a word with ellipsis: ${doneLines[1]}`)
+    need(doneLines[1]!.includes("Proof:") && doneLines[1]!.includes("1 of 1 proven."), `Line 2 must be proofLine: ${doneLines[1]}`)
+    need(doneLines[2]!.startsWith("Open https://ichor.example.test/") && doneLines[2]!.endsWith("…"), `Long look must be cut at a word with ellipsis: ${doneLines[2]}`)
     need(!doneMsg.text.includes(planSentinel), `Delivery message must not include plan summary: ${doneMsg.text}`)
 
     const toldMsg = c.store.get("message", `told-${q1.id}`)
     need(toldMsg && toldMsg.project === asker.id, "Expected delivery message to asking God.")
     const toldLines = toldMsg.text.split("\n")
-    need(toldLines.length === 2 && toldLines[0]!.length <= 200 && toldLines[1]!.length <= 200, `Asking-God message must be 2 lines <= 200 chars: ${JSON.stringify(toldLines)}`)
+    need(toldLines.length === 3 && toldLines.every(l => l.length <= 200), `Asking-God message must be 3 lines <= 200 chars: ${JSON.stringify(toldLines)}`)
     need(toldLines[0]!.startsWith(`${p.name}: Quest ${q1.n} is delivered: Added the two-line delivery summary for finished quests.`), `Asking-God line 1 wrong: ${toldLines[0]}`)
-    need(toldLines[1] === doneLines[1], `Asking-God line 2 must match delivery line 2: ${toldLines[1]}`)
+    need(toldLines[1] === doneLines[1] && toldLines[2] === doneLines[2], `Asking-God lines 2-3 must match delivery lines 2-3: ${JSON.stringify(toldLines)}`)
     need(!toldMsg.text.includes(planSentinel), "Asking-God message must not include plan summary.")
 
     // 2) Re-judging without look clears the old look and uses the fixed second line.
@@ -1136,12 +1183,13 @@ try {
     const done2 = c.store.all("message").find(m => m.id.startsWith(`done-${q2.id}-`))
     need(done2, "Expected done message for q2.")
     const lines2 = done2.text.split("\n")
-    need(lines2.length === 2 && lines2[0] === `Quest ${q2.n} is delivered: Updated note.txt.` && lines2[1] === "Open the quest to see the proof.",
-      `Without look, expected fixed second line, got: ${JSON.stringify(lines2)}`)
+    need(lines2.length === 2 && lines2[0] === `Quest ${q2.n} is delivered: Updated note.txt.` && lines2[1]!.includes("proven."),
+      `Without look, expected 2 lines (built + proofLine), got: ${JSON.stringify(lines2)}`)
 
     // 3) Direct checks of deliveryMessage: without anything built -> title; single long sentence -> cut at word with ellipsis; asking God within 200 chars.
     const noBuilt = quests.deliveryMessage({ n: 9, title: "Clean up caches", built: "", look: "" }, [])
-    need(noBuilt === "Quest 9 is delivered: Clean up caches\nOpen the quest to see the proof.", `Without built expected title, got: ${JSON.stringify(noBuilt)}`)
+    need(noBuilt.startsWith("Quest 9 is delivered: Clean up caches\nNot proven:") && noBuilt.split("\n").length === 2,
+      `Without built expected title + proofLine, got: ${JSON.stringify(noBuilt)}`)
 
     const oneLong = quests.deliveryMessage(
       { n: 10, title: "Title", built: "Refactored " + "modules ".repeat(40) + "end", look: "Visit\n/history " + "deep ".repeat(50) },
@@ -1149,12 +1197,12 @@ try {
       "WorkspaceName",
     )
     const oneLongLines = oneLong.split("\n")
-    need(oneLongLines.length === 2 && oneLongLines[0]!.length <= 200 && oneLongLines[1]!.length <= 200,
-      `Expected <= 200 chars per line, got ${oneLongLines.map(l => l.length).join(", ")}`)
+    need(oneLongLines.length === 3 && oneLongLines.every(l => l.length <= 200),
+      `Expected 3 lines <= 200 chars per line, got ${oneLongLines.map(l => l.length).join(", ")}`)
     need(oneLongLines[0]!.startsWith("WorkspaceName: Quest 10 is delivered: Refactored ") && oneLongLines[0]!.endsWith("…") && !oneLongLines[0]!.endsWith(" …"),
       `Expected word-cut with ellipsis on line 1, got: ${oneLongLines[0]}`)
-    need(oneLongLines[1]!.startsWith("Visit /history ") && oneLongLines[1]!.endsWith("…") && !oneLongLines[1]!.endsWith(" …"),
-      `Expected word-cut with ellipsis on line 2, got: ${oneLongLines[1]}`)
+    need(oneLongLines[2]!.startsWith("Visit /history ") && oneLongLines[2]!.endsWith("…") && !oneLongLines[2]!.endsWith(" …"),
+      `Expected word-cut with ellipsis on line 3, got: ${oneLongLines[2]}`)
   })
 
   await scenario("failed check goes back to builder in same thread and only checked commit is merged", async c => {
@@ -3942,25 +3990,27 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     need(second!.thread === first!.thread && second!.turn === 2 && second!.message.startsWith("New notes."),
       `Expected second turn to reuse thread via prompts.godOn, got thread=${second!.thread} turn=${second!.turn} head=${second!.message.slice(0, 120)}`)
 
-    // Turn 1 sends every quest with status sentence and built / asking plan.summary.
+    // Turn 1 sends every quest with status sentence, built / asking plan.summary, and proofLine() on delivered/going/push?/judging.
     const msg1 = first!.message
-    need(msg1.includes("\n1. Button: delivered (This quest is live.) — Added the red button to the header.\n"), `prompts.god: delivered quest must show status sentence and built.\n${msg1}`)
+    need(msg1.includes(prompts.QUEST_PROOF_RULE), `prompts.god must include QUEST_PROOF_RULE beside quests.\n${msg1}`)
+    need(msg1.includes("\n1. Button: delivered (This quest is live.) — Added the red button to the header. — Not proven: no proof checks were planned.\n"), `prompts.god: delivered quest must show status sentence, built and proofLine.\n${msg1}`)
     need(!msg1.includes("PLAN_DELIVERED_MUST_NOT_APPEAR"), `prompts.god: delivered quest must not show plan.summary.\n${msg1}`)
-    need(msg1.includes("\n2. Legacy: delivered (This quest is live.)\n"), `prompts.god: delivered quest without built must show status sentence and no plan text.\n${msg1}`)
+    need(msg1.includes("\n2. Legacy: delivered (This quest is live.) — Not proven: no proof checks were planned.\n"), `prompts.god: delivered quest without built must show status sentence and proofLine.\n${msg1}`)
     need(!msg1.includes("PLAN_LEGACY_MUST_NOT_APPEAR"), `prompts.god: legacy delivered quest must not show plan.summary.\n${msg1}`)
-    need(msg1.includes("\n3. Ready: push? (The Judge passed this quest and it is ready. Check the proof and press Put it live.) — Built the push-ready export.\n"), `prompts.god: push? quest must show status sentence and built.\n${msg1}`)
+    need(msg1.includes("\n3. Ready: push? (The Judge passed this quest and it is ready. Check the proof and press Put it live.) — Built the push-ready export. — Not proven: no proof checks were planned.\n"), `prompts.god: push? quest must show status sentence, built and proofLine.\n${msg1}`)
     need(!msg1.includes("PLAN_PUSH_MUST_NOT_APPEAR"), `prompts.god: push? quest must not show plan.summary.\n${msg1}`)
-    need(msg1.includes("\n4. Deploying: going (The work is added and the live site is updating. It will be marked delivered once the update is live.) — Built the live banner.\n"), `prompts.god: going quest must show status sentence and built.\n${msg1}`)
+    need(msg1.includes("\n4. Deploying: going (The work is added and the live site is updating. It will be marked delivered once the update is live.) — Built the live banner. — Not proven: no proof checks were planned.\n"), `prompts.god: going quest must show status sentence, built and proofLine.\n${msg1}`)
     need(!msg1.includes("live.example.invalid") && !msg1.includes("0000000"), `prompts.god: going quest must not leak raw why to God.\n${msg1}`)
     need(!msg1.includes("PLAN_GOING_MUST_NOT_APPEAR"), `prompts.god: going quest must not show plan.summary.\n${msg1}`)
     need(msg1.includes("\n5. Proposal: asking (The plan is ready for your review. Read the plan and press Go.) — Plan for the asking quest.\n"), `prompts.god: asking quest must show status sentence and keep plan.summary.\n${msg1}`)
-    need(msg1.includes("\n6. Ready old: push? (The Judge passed this quest and it is ready. Check the proof and press Put it live.)\n"), `prompts.god: push? quest without built must show status sentence and no plan text.\n${msg1}`)
+    need(msg1.includes("\n6. Ready old: push? (The Judge passed this quest and it is ready. Check the proof and press Put it live.) — Not proven: no proof checks were planned.\n"), `prompts.god: push? quest without built must show status sentence and proofLine.\n${msg1}`)
     need(!msg1.includes("PLAN_PUSH_OLD_MUST_NOT_APPEAR"), `prompts.god: push? quest without built must not show plan.summary.\n${msg1}`)
 
-    // Turn 2 sends ONLY the changed quests (Q3 and Q4) with status sentence and what was built, and does NOT resend unchanged quests (Q1, Q2, Q5, Q6).
+    // Turn 2 sends ONLY the changed quests (Q3 and Q4) with status sentence, built and proofLine, and does NOT resend unchanged quests (Q1, Q2, Q5, Q6).
     const msg2 = second!.message
-    need(msg2.includes("\n3. Ready: push? (The Judge passed this quest and it is ready. Check the proof and press Put it live.) — Built the improved push-ready export.\n"), `prompts.godOn: changed push? quest must show status sentence and updated built.\n${msg2}`)
-    need(msg2.includes("\n4. Deploying: delivered (This quest is live.) — Live banner is now delivered.\n"), `prompts.godOn: changed delivered quest must show status sentence and built.\n${msg2}`)
+    need(msg2.includes(prompts.QUEST_PROOF_RULE), `prompts.godOn must include QUEST_PROOF_RULE beside changed quests.\n${msg2}`)
+    need(msg2.includes("\n3. Ready: push? (The Judge passed this quest and it is ready. Check the proof and press Put it live.) — Built the improved push-ready export. — Not proven: no proof checks were planned.\n"), `prompts.godOn: changed push? quest must show status sentence, updated built and proofLine.\n${msg2}`)
+    need(msg2.includes("\n4. Deploying: delivered (This quest is live.) — Live banner is now delivered. — Not proven: no proof checks were planned.\n"), `prompts.godOn: changed delivered quest must show status sentence, built and proofLine.\n${msg2}`)
     need(!msg2.includes("live.example.invalid") && !msg2.includes("0000000"), `prompts.godOn: must not leak raw why to God.\n${msg2}`)
     need(!msg2.includes("PLAN_PUSH_MUST_NOT_APPEAR") && !msg2.includes("PLAN_GOING_MUST_NOT_APPEAR"), `prompts.godOn must not show plan.summary for push?/delivered.\n${msg2}`)
     need(!msg2.includes("1. Button:") && !msg2.includes("2. Legacy:") && !msg2.includes("5. Proposal:") && !msg2.includes("6. Ready old:"),
@@ -10018,7 +10068,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
         summary: "Write solo.txt.",
         hard: 1,
         tasks: [
-          { n: 1, title: "Write solo", brief: "Write v2 to solo.txt", role: "builder", done_means: "solo.txt says v2", files: ["solo.txt"], after: [] },
+          { n: 1, title: "Write solo", brief: "Write v2 to solo.txt", role: "builder", done_means: "solo.txt says v2", proof: [{ run: "grep -q '^v' solo.txt", why: "solo check" }], files: ["solo.txt"], after: [] },
         ],
         tests: ["solo.txt says v2"],
         ask: false,
@@ -10241,6 +10291,1077 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(stuck2.why?.includes("task 1, brief: 51,200 characters, at most 50,000"),
       `Stuck reason must name the over-limit line, got: ${stuck2.why}`)
     need(c.tasks(q2.id).length === 0, `No task may ever be saved from an over-limit plan, saw ${c.tasks(q2.id).length}.`)
+  })
+
+  // --- Quest 32: Proof of work, made by Ichor itself ---
+
+  await scenario("proof: lying builder is sent back with real output, repairs it, and delivers", async c => {
+    c.rawAnswers(true)
+    const p = c.project({ push: "alone" }, { "out.txt": "bad\n" })
+    let builderThread = "", redoMsg = "", judgeMsg = ""
+    c.agent(byRole({
+      leader: json({
+        summary: "Fix out.txt to say ok.",
+        hard: 1,
+        tasks: [{
+          n: 1, title: "Fix out.txt", brief: "Write ok to out.txt", role: "builder",
+          done_means: "out.txt says ok",
+          proof: [{ run: "grep -q '^ok$' out.txt || { echo \"GOT:$(cat out.txt)\"; exit 1; }", before: true }],
+          files: ["out.txt"], after: [],
+        }],
+        tests: ["out.txt says ok"],
+        ask: false,
+      }),
+      builder: t => {
+        if (t.turn === 1) {
+          builderThread = t.thread
+          t.write("out.txt", "still-wrong\n")
+          t.ship("Lie that all tests pass")
+          return json({ done: true, result: "Updated out.txt.", summary: "All tests pass!" })
+        }
+        need(t.thread === builderThread, `Expected retry in same thread ${builderThread}, got ${t.thread}.`)
+        redoMsg = t.message
+        t.write("out.txt", "ok\n")
+        t.ship("Actually fix out.txt")
+        return json({ done: true, result: "Fixed out.txt to ok.", summary: "out.txt now contains ok." })
+      },
+      judge: t => {
+        judgeMsg = t.message
+        return json({
+          passed: true, built: "Fixed out.txt to say ok.", look: "/out",
+          evidence: ["Inspected out.txt directly."],
+          asked: [{ of: 1, what: "Fix out.txt", there: true, saw: "Ichor proof P1 passed and out.txt says ok", proof: ["P1", "UNKNOWN_ID"], was: 0 }],
+          findings: [],
+        })
+      },
+    }))
+    const q = c.post(p, { title: "Fix out.txt", goal: "out.txt says ok" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(redoMsg.includes("Ichor ran the proof itself") && redoMsg.includes("GOT:still-wrong") && redoMsg.includes("exit 1"),
+      `Redo prompt must say Ichor ran it and carry real output:\n${redoMsg}`)
+    need(judgeMsg.includes("[P1]") && judgeMsg.includes("exit 0") && judgeMsg.includes("exit 1"),
+      `Judge prompt must hold command and now/before exit codes:\n${judgeMsg}`)
+    need(c.mainFile(p, "out.txt") === "ok\n", "Fixed out.txt must be on main.")
+    need(done.asked?.length === 1 && done.asked[0]!.proofs?.join(",") === "P1",
+      `quest.asked must keep only known proof IDs, got ${JSON.stringify(done.asked)}`)
+    const doneMsg = c.store.all("message").find(m => m.id.startsWith(`done-${q.id}-`))
+    need(doneMsg && doneMsg.text.includes("1 of 1 proven.") && doneMsg.text.includes("failed on the old code"),
+      `Delivery message must lead with Ichor proof:\n${doneMsg?.text}`)
+  })
+
+  await scenario("proof: test passing before and after goes back with that reason", async c => {
+    c.rawAnswers(true)
+    const p = c.project({ push: "alone" }, { "val.txt": "old\n" })
+    let leaderRuns = 0, redoMsg = ""
+    c.agent(byRole({
+      leader: () => {
+        leaderRuns++
+        if (leaderRuns === 1) {
+          return json({
+            summary: "Use weak test.",
+            hard: 1,
+            tasks: [{
+              n: 1, title: "Update val", brief: "Write new to val.txt", role: "builder",
+              done_means: "val.txt says new",
+              proof: [{ run: "echo always-ok", before: true }],
+              files: ["val.txt"], after: [],
+            }],
+            tests: ["val.txt says new"],
+            ask: false,
+          })
+        }
+        return json({
+          summary: "Use real before/after test.",
+          hard: 1,
+          tasks: [{
+            n: 2, title: "Update val properly", brief: "Write new to val.txt", role: "builder",
+            done_means: "val.txt says new",
+            proof: [{ run: "grep -q '^new$' val.txt", before: true }],
+            files: ["val.txt"], after: [],
+          }],
+          tests: ["val.txt says new"],
+          ask: false,
+        })
+      },
+      builder: t => {
+        if (t.title.includes("Update val properly")) {
+          t.write("val.txt", "new\n")
+          t.ship("Write new to val.txt")
+          return json({ done: true, result: "Wrote new to val.txt.", summary: "val.txt updated." })
+        }
+        if (t.turn === 1) {
+          t.write("val.txt", "new\n")
+          t.ship("Write new with weak test")
+          return json({ done: true, result: "Updated val.txt.", summary: "Updated val.txt." })
+        }
+        redoMsg = t.message
+        return json({ done: false, result: "", summary: "The plan command passes on old code too and needs a stronger test." })
+      },
+      judge: json({ passed: true, built: "Updated val.txt.", evidence: ["Checked val.txt"], asked: [{ of: 1, what: "val.txt", there: true, saw: "verified", proof: ["P1"] }], findings: [] }),
+    }))
+    const q = c.post(p, { title: "Update val", goal: "val.txt says new" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(redoMsg.includes("code from before") && redoMsg.includes("proves nothing") && redoMsg.includes("Now: exit 0") && redoMsg.includes("Before: exit 0"),
+      `Builder must be sent back with passes-on-both reason and both exit codes:\n${redoMsg}`)
+    need(leaderRuns === 2, `Expected replan after done:false on bad plan command, saw ${leaderRuns}.`)
+    need(done.state === "delivered" && c.mainFile(p, "val.txt") === "new\n", "Quest must deliver after replan.")
+  })
+
+  await scenario("proof: hanging command stops at time limit, goes back, and leaves no process", async c => {
+    c.rawAnswers(true)
+    provingMod.timing.seconds = 2
+    const marker = `ichor_hang_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+    const p = c.project({ push: "alone" }, { "hang.txt": "0\n" })
+    let leaderRuns = 0, redoMsg = ""
+    c.agent(byRole({
+      leader: () => {
+        leaderRuns++
+        if (leaderRuns === 1) {
+          return json({
+            summary: "Run hanging command.",
+            hard: 1,
+            tasks: [{
+              n: 1, title: "Slow task", brief: "Write 1 to hang.txt", role: "builder",
+              done_means: "hang.txt says 1",
+              proof: [{ run: `setsid bash -c 'exec -a ${marker} sleep 120' </dev/null >/dev/null 2>&1 & exec -a ${marker}_main sleep 120`, why: "test timeout" }],
+              files: ["hang.txt"], after: [],
+            }],
+            tests: ["hang.txt says 1"],
+            ask: false,
+          })
+        }
+        return json({
+          summary: "Fast proof.",
+          hard: 1,
+          tasks: [{
+            n: 2, title: "Fast task", brief: "Write 1 to hang.txt", role: "builder",
+            done_means: "hang.txt says 1",
+            proof: [{ run: "grep -q '^1$' hang.txt", before: true }],
+            files: ["hang.txt"], after: [],
+          }],
+          tests: ["hang.txt says 1"],
+          ask: false,
+        })
+      },
+      builder: t => {
+        if (t.title.includes("Fast task")) {
+          t.write("hang.txt", "1\n")
+          t.ship("Write 1")
+          return json({ done: true, result: "Wrote 1.", summary: "hang.txt is 1." })
+        }
+        if (t.turn === 1) {
+          t.write("hang.txt", "1\n")
+          t.ship("Write 1 before hang")
+          return json({ done: true, result: "Wrote 1.", summary: "hang.txt is 1." })
+        }
+        redoMsg = t.message
+        return json({ done: false, result: "", summary: "Plan command hangs." })
+      },
+      judge: json({ passed: true, built: "Updated hang.txt.", evidence: ["ok"], asked: [{ of: 1, what: "hang", there: true, saw: "ok", proof: ["P1"] }], findings: [] }),
+    }))
+    const q = c.post(p, { title: "Timeout proof", goal: "hang.txt says 1" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(redoMsg.includes("timed out") || redoMsg.includes("time limit"), `Redo must report time limit:\n${redoMsg}`)
+    const ps = Bun.spawnSync(["pgrep", "-f", `[${marker[0]}]${marker.slice(1)}`], { stdout: "pipe" })
+    const alive = new TextDecoder().decode(ps.stdout).trim()
+    need(!alive, `Hanging proof left processes behind: ${alive}`)
+    need(done.state === "delivered", "Quest must deliver after replan.")
+  })
+
+  await scenario("proof: output with a key shows it nowhere", async c => {
+    c.rawAnswers(true)
+    const secret = "ghp_SecretToken1234567890abcdef123456"
+    const p = c.project({ push: "alone" }, { "run.sh": `echo "KEY=${secret}"\nexit 1\n` })
+    c.agent(byRole({
+      leader: json({
+        summary: "Fix run.sh.",
+        hard: 1,
+        tasks: [{
+          n: 1, title: "Fix run.sh", brief: "Make run.sh exit 0", role: "builder",
+          done_means: "run.sh exits 0",
+          proof: [{ run: "bash run.sh", before: true }],
+          files: ["run.sh"], after: [],
+        }],
+        tests: ["bash run.sh exits 0"],
+        ask: false,
+      }),
+      builder: t => {
+        if (t.turn === 1) {
+          t.write("run.sh", `echo "FAIL_KEY=${secret}"\nexit 1\n`)
+          t.ship("Still failing with secret")
+          return json({ done: true, result: "Updated run.sh.", summary: "Tried fixing run.sh." })
+        }
+        t.write("run.sh", `echo "PASS_KEY=${secret}"\nexit 0\n`)
+        t.ship("Fix run.sh")
+        return json({ done: true, result: "Fixed run.sh.", summary: "run.sh exits 0." })
+      },
+      judge: json({ passed: true, built: "Fixed run.sh.", evidence: ["verified"], asked: [{ of: 1, what: "run.sh", there: true, saw: "ok", proof: ["P1"] }], findings: [] }),
+    }))
+    const q = c.post(p, { title: "Hide proof key", goal: "run.sh exits 0" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    const tasks = c.tasks(q.id)
+    need(!JSON.stringify(tasks).includes(secret), "Secret leaked into stored task!")
+    need(!JSON.stringify(done).includes(secret), "Secret leaked into stored quest!")
+    need(!JSON.stringify(c.store.all("message")).includes(secret), "Secret leaked into stored messages!")
+    need(!c.turns.map(t => t.message).join("\n").includes(secret), "Secret leaked into agent prompt!")
+    const outIds = [
+      ...(done.proofs ?? []).flatMap(pr => [pr.now?.out, pr.before?.out]),
+      ...tasks.flatMap(t => (t.proofs ?? []).flatMap(pr => [pr.now?.out, pr.before?.out])),
+    ].filter((id): id is string => !!id)
+    need(outIds.length > 0, "Expected stored proof output media.")
+    for (const id of new Set(outIds)) {
+      const m = await mediaMod.read(id)
+      need(m, `Missing proof output media ${id}`)
+      const txt = new TextDecoder().decode(m.bytes)
+      need(!txt.includes(secret) && txt.includes("(hidden)"), `Secret leaked or not hidden in media ${id}:\n${txt}`)
+    }
+  })
+
+  await scenario("proof: words-only task with why and picture delivers without command proof", async c => {
+    c.rawAnswers(true)
+    const p = c.project({ push: "alone" })
+    const shotPath = `${root}/ichor/shots/words-only.png`
+    mkdirSync(dirname(shotPath), { recursive: true })
+    writeFileSync(shotPath, TINY_PNG)
+    let builderTurns = 0, redoMsg = ""
+
+    c.agent(byRole({
+      leader: json({
+        summary: "Update copy.",
+        hard: 1,
+        tasks: [{
+          n: 1, title: "Update copy", brief: "Write COPY.md", role: "builder",
+          done_means: "COPY.md updated",
+          proof: [{ picture: "Updated copy screenshot", why: "words and copy only" }],
+          files: ["COPY.md"], after: [],
+        }],
+        tests: ["COPY.md reads clearly"],
+        ask: false,
+      }),
+      builder: t => {
+        builderTurns++
+        t.write("COPY.md", `Clear copy v${builderTurns}\n`)
+        t.ship(`Update copy v${builderTurns}`)
+        if (builderTurns === 1) {
+          return json({ done: true, result: "Updated COPY.md.", summary: "Updated copy.", shots: [] })
+        }
+        redoMsg = t.message
+        return json({ done: true, result: "Updated COPY.md.", summary: "Updated copy with picture.", shots: [{ file: shotPath, what: "Updated copy" }] })
+      },
+      judge: json({ passed: true, built: "Updated COPY.md.", evidence: ["Checked COPY.md"], asked: [{ of: 1, what: "Update copy", there: true, saw: "checked picture", proof: ["P1"] }], findings: [] }),
+    }))
+    const q = c.post(p, { title: "Update copy", goal: "Update words in COPY.md" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(builderTurns === 2 && /picture/i.test(redoMsg), `Missing picture must send builder back once (turns=${builderTurns}):\n${redoMsg}`)
+    const rows = provenMod.provenRows(done, c.tasks(q.id))
+    need(rows.length === 1 && rows[0]!.state === "picture", `Expected picture row, got ${JSON.stringify(rows)}`)
+    need(provenMod.provenCount(rows).proven === 0, "Picture-only task must not count as command-proven.")
+    need(done.proofs?.[0]?.shot, "Quest proof must hold taken shot ID.")
+    const doneMsg = c.store.all("message").find(m => m.id.startsWith(`done-${q.id}-`))
+    need(doneMsg && doneMsg.text.includes("Not proven:") && doneMsg.media?.[0] === done.proofs?.[0]?.shot,
+      `Delivery outside room must say Not proven and carry builder shot as media: ${JSON.stringify(doneMsg)}`)
+
+    // Room quest: never leaks command, output or picture in delivery message.
+    const room = c.store.save("room", { id: c.store.newId(), name: "Guest Room", owner: "owner", members: ["guest"], gods: [p.id], at: Date.now() })
+    builderTurns = 0
+    const qRoom = c.post(p, { title: "Room copy", goal: "Update room copy", room: room.id })
+    const doneRoom = await c.waitFor(qRoom.id, x => x.state === "delivered" && !!x.cleaned)
+    const roomMsg = c.store.all("message").find(m => m.id.startsWith(`done-${qRoom.id}-`))
+    need(roomMsg && !roomMsg.media?.length && roomMsg.text.includes("0 of 1 proven.") && !roomMsg.text.includes("Not proven:"),
+      `Room delivery must have no media and use guest proofLine: ${JSON.stringify(roomMsg)}`)
+  })
+
+  await scenario("proof: plan without proof goes back to the Leader", async c => {
+    c.rawAnswers(true)
+    const p = c.project({ push: "alone" }, { "f.txt": "0\n" })
+    let leaderThread1 = "", leaderThread2 = "", complaint = ""
+    c.agent(byRole({
+      leader: t => {
+        if (t.turn === 1) {
+          leaderThread1 = t.thread
+          return json({
+            summary: "Bad proof plan.",
+            hard: 1,
+            tasks: [
+              { n: 1, title: "No proof", brief: "Edit f.txt", role: "builder", done_means: "f.txt", files: ["f.txt"], after: [] },
+              { n: 2, title: "No before or why", brief: "Edit g.txt", role: "builder", done_means: "g.txt", proof: [{ run: "true" }], files: ["g.txt"], after: [] },
+              { n: 3, title: "Two kinds", brief: "Edit h.txt", role: "builder", done_means: "h.txt", proof: [{ run: "true", picture: "x", why: "both" }], files: ["h.txt"], after: [] },
+              { n: 4, title: "Tester no cmd", brief: "Test it", role: "tester", done_means: "tested", proof: [{ picture: "x", why: "pic" }], files: [], after: [1] },
+              { n: 5, title: "Scout ok", brief: "Read repo", role: "scout", done_means: "read", files: [], after: [] },
+            ],
+            tests: ["f.txt"],
+            ask: false,
+          })
+        }
+        leaderThread2 = t.thread
+        complaint = t.message
+        return json({
+          summary: "Valid proof plan.",
+          hard: 1,
+          tasks: [
+            { n: 1, title: "Scout repo", brief: "Read repo", role: "scout", done_means: "read", files: [], after: [] },
+            { n: 2, title: "Write f.txt", brief: "Write 1 to f.txt", role: "builder", done_means: "f.txt is 1", proof: [{ run: "grep -q '^1$' f.txt", before: true }], files: ["f.txt"], after: [1] },
+          ],
+          tests: ["f.txt is 1"],
+          ask: false,
+        })
+      },
+      scout: json({ done: true, result: "Read f.txt.", summary: "f.txt:1 currently says 0." }),
+      builder: t => {
+        t.write("f.txt", "1\n")
+        t.ship("Write 1")
+        return json({ done: true, result: "Wrote 1.", summary: "f.txt now says 1." })
+      },
+      judge: json({ passed: true, built: "Updated f.txt.", evidence: ["ok"], asked: [{ of: 1, what: "f.txt", there: true, saw: "ok", proof: ["P1"] }], findings: [] }),
+    }))
+    const q = c.post(p, { title: "Require plan proof", goal: "f.txt is 1" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(leaderThread1 && leaderThread2 === leaderThread1, "Plan proof complaint must return to same Leader thread.")
+    need(complaint.includes("task 1") && complaint.includes("task 2") && complaint.includes("task 3") && complaint.includes("task 4") && !complaint.includes("task 5"),
+      `Complaint must name tasks 1-4 and not scout task 5:\n${complaint}`)
+    need(done.state === "delivered" && c.mainFile(p, "f.txt") === "1\n", "Quest must deliver after Leader fixes plan proof.")
+  })
+
+  await scenario("proof: two passing tasks that break when joined go to repair before Judge", async c => {
+    c.rawAnswers(true)
+    const p = c.project({ push: "alone" }, { "a.txt": "0\n", "b.txt": "0\n" })
+    let judgeCount = 0, repairRuns = 0, repairTaskHadBefore = false
+    c.agent(byRole({
+      leader: json({
+        summary: "Update a.txt and b.txt in parallel.",
+        hard: 2,
+        tasks: [
+          { n: 1, title: "Update a", brief: "Write 1 to a.txt", role: "builder", done_means: "a=1 and b!=2", proof: [{ run: "test \"$(cat a.txt)\" = 1 && test \"$(cat b.txt)\" != 2", before: true }], files: ["a.txt"], after: [] },
+          { n: 2, title: "Update b", brief: "Write 2 to b.txt", role: "builder", done_means: "b=2 or 3", proof: [{ run: "test \"$(cat b.txt)\" != 0", before: true }], files: ["b.txt"], after: [] },
+        ],
+        tests: ["both work together"],
+        ask: false,
+      }),
+      builder: t => {
+        if (t.title.includes("Update a")) {
+          t.write("a.txt", "1\n")
+          t.ship("Set a=1")
+          return json({ done: true, result: "Set a=1.", summary: "a.txt is 1." })
+        }
+        t.write("b.txt", "2\n")
+        t.ship("Set b=2")
+        return json({ done: true, result: "Set b=2.", summary: "b.txt is 2." })
+      },
+      check: passCheck,
+      repair: t => {
+        repairRuns++
+        need(judgeCount === 0, `Repair for failing joined proof must run BEFORE any Judge starts (judgeCount=${judgeCount}).`)
+        repairTaskHadBefore = t.message.includes("before: true")
+        t.write("b.txt", "3\n")
+        t.ship("Set b=3 so both proofs pass")
+        return json({ done: true, result: "Set b=3.", summary: "b.txt is now 3." })
+      },
+      judge: () => {
+        judgeCount++
+        return json({ passed: true, built: "Updated a and b cleanly.", evidence: ["ok"], asked: [{ of: 1, what: "both", there: true, saw: "ok", proof: ["P1", "P2"] }], findings: [] })
+      },
+    }))
+    const q = c.post(p, { title: "Joined break", goal: "a.txt and b.txt work together" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(repairRuns === 1 && judgeCount === 1, `Expected 1 repair before 1 judge, got repair=${repairRuns} judge=${judgeCount}.`)
+    need(repairTaskHadBefore, "Repair task created from failing command must receive that command with before: true.")
+    need(done.round === 2, `Failing quest proof must count as a round, got round=${done.round}.`)
+    need(c.mainFile(p, "a.txt") === "1\n" && c.mainFile(p, "b.txt") === "3\n", "Repaired files must be on main.")
+    need(done.proofs?.map(pr => pr.id).join(",") === "P1,P2", `Expected stable proof IDs P1,P2, got ${JSON.stringify(done.proofs?.map(pr => pr.id))}`)
+  })
+
+  await scenario("proof: same command at same commit runs once", async c => {
+    c.rawAnswers(true)
+    const counter = `${root}/proof-run-count.log`
+    const cmd = `echo run >> "${counter}" && test -f once.txt`
+    const p = c.project({ push: "alone" })
+    c.agent(byRole({
+      leader: json({
+        summary: "Create once.txt.",
+        hard: 1,
+        tasks: [{
+          n: 1, title: "Create once", brief: "Write once.txt", role: "builder",
+          done_means: "once.txt exists",
+          proof: [{ run: cmd, why: "count executions" }],
+          files: ["once.txt"], after: [],
+        }],
+        tests: ["once.txt exists"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("once.txt", "ok\n")
+        t.ship("Create once.txt")
+        return json({ done: true, result: "Created once.txt.", summary: "Created once.txt." })
+      },
+      judge: json({ passed: true, built: "Created once.txt.", evidence: ["ok"], asked: [{ of: 1, what: "once.txt", there: true, saw: "ok", proof: ["P1"] }], findings: [] }),
+    }))
+    const q = c.post(p, { title: "Run once", goal: "once.txt exists" })
+    await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    const lines = readFileSync(counter, "utf8").trim().split("\n").filter(Boolean)
+    need(lines.length === 1, `Expected command to run exactly once across task and quest join (same tree), ran ${lines.length} times.`)
+  })
+
+  await scenario("proof: restart during a proof goes on", async c => {
+    c.rawAnswers(true)
+    const p = c.project({ push: "alone" }, { "res.txt": "0\n" })
+    // Seed a branch + commit as if builder already pushed and Ichor restarted mid-proof.
+    const tmpWt = `${root}/seed-restart`
+    gitCmd(["clone", "-q", p.url, tmpWt])
+    const base = gitCmd(["rev-parse", "HEAD"], tmpWt).trim()
+    gitCmd(["checkout", "-q", "-b", "ichor/q1"], tmpWt)
+    gitCmd(["push", "-q", "origin", "HEAD:refs/heads/ichor/q1"], tmpWt)
+    gitCmd(["checkout", "-q", "-b", "ichor/q1-1-abc"], tmpWt)
+    writeFileSync(`${tmpWt}/res.txt`, "restarted\n")
+    gitCmd(["add", "res.txt"], tmpWt)
+    gitCmd(["commit", "-q", "-m", "Write restarted"], tmpWt)
+    const commit = gitCmd(["rev-parse", "HEAD"], tmpWt).trim()
+    gitCmd(["push", "-q", "origin", "HEAD:refs/heads/ichor/q1-1-abc"], tmpWt)
+    rmSync(tmpWt, { recursive: true, force: true })
+
+    const q = c.store.save("quest", {
+      id: c.store.newId(), n: 1, project: p.id, title: "Restart proof", goal: "res.txt says restarted",
+      state: "working", round: 1, at: Date.now(), ready: Date.now(),
+    })
+    c.store.save("task", {
+      id: `${q.id}-1`, quest: q.id, n: 1, title: "Write res", brief: "Write restarted to res.txt",
+      role: "builder", done_means: "res.txt says restarted",
+      prove: [{ run: "grep -q '^restarted$' res.txt", before: true }],
+      proofs: [{ id: "P1", n: 1, what: { run: "grep -q '^restarted$' res.txt", before: true }, state: "runs" }],
+      files: ["res.txt"], after: [], state: "running", tries: 1,
+      commit, base, summary: "Wrote restarted.",
+      run: { server: "alpha", thread: "thr-restarted", link: "t3://trial/thr-restarted", model: defaultModels.party, branch: "ichor/q1-1-abc", started: Date.now() - 5000, ended: Date.now() - 2000 },
+    })
+    c.agent(byRole({
+      judge: json({ passed: true, built: "Wrote restarted.", evidence: ["ok"], asked: [{ of: 1, what: "restart", there: true, saw: "ok", proof: ["P1"] }], findings: [] }),
+    }))
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(c.mainFile(p, "res.txt") === "restarted\n", "Restarted proof quest must finish and deliver.")
+    need(done.proofs?.[0]?.state === "ok", `Expected ok proof after restart, got ${JSON.stringify(done.proofs)}`)
+  })
+
+  await scenario("proof: pause and stop during a proof work at once", async c => {
+    c.rawAnswers(true)
+    const p = c.project({ push: "alone" })
+    let judgeCalls = 0
+    c.agent(byRole({
+      leader: json({
+        summary: "Write pause.txt.",
+        hard: 1,
+        tasks: [{
+          n: 1, title: "Slow proof", brief: "Write pause.txt", role: "builder",
+          done_means: "pause.txt exists",
+          proof: [{ run: "sleep 2 && test -f pause.txt", why: "pause/stop test" }],
+          files: ["pause.txt"], after: [],
+        }],
+        tests: ["pause.txt exists"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("pause.txt", "ok\n")
+        t.ship("Write pause.txt")
+        return json({ done: true, result: "Wrote pause.txt.", summary: "Wrote pause.txt." })
+      },
+      judge: () => {
+        judgeCalls++
+        return json({ passed: true, built: "Wrote pause.txt.", evidence: ["ok"], asked: [{ of: 1, what: "pause", there: true, saw: "ok", proof: ["P1"] }], findings: [] })
+      },
+    }))
+
+    // Part A: pause during a running proof takes effect immediately, holds off Judge until resumed, then delivers.
+    const q1 = c.post(p, { title: "Pause during proof", goal: "pause.txt exists" })
+    await c.waitUntil("q1 proof is running", () => c.tasks(q1.id)[0]?.proofs?.[0]?.state === "runs")
+    const tPause = Date.now()
+    c.act(c.store.get("quest", q1.id)!, "pause")
+    need(c.store.get("quest", q1.id)?.state === "paused" && Date.now() - tPause < 200, "Pause during proof must work at once.")
+    await Bun.sleep(400)
+    quests.tick()
+    need(c.store.get("quest", q1.id)?.state === "paused" && judgeCalls === 0, "Paused quest must not start Judge.")
+    c.act(c.store.get("quest", q1.id)!, "resume")
+    await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned, 30_000)
+
+    // Part B: stop during a running proof takes effect immediately and never pushes to main.
+    const p2 = c.project({ push: "alone" })
+    const q2 = c.post(p2, { title: "Stop during proof", goal: "pause.txt exists" })
+    await c.waitUntil("q2 proof is running", () => c.tasks(q2.id)[0]?.proofs?.[0]?.state === "runs")
+    const tStop = Date.now()
+    c.act(c.store.get("quest", q2.id)!, "stop")
+    need(c.store.get("quest", q2.id)?.state === "stopped" && Date.now() - tStop < 200, "Stop during proof must work at once.")
+    await c.waitFor(q2.id, x => x.state === "stopped" && !!x.cleaned)
+    await Bun.sleep(2300)
+    quests.tick()
+    need(c.store.get("quest", q2.id)?.state === "stopped", "Stopped quest must remain stopped after proof ends.")
+    let onMain = true
+    try { c.mainFile(p2, "pause.txt") } catch { onMain = false }
+    need(!onMain, "Stopped quest must never push pause.txt to main.")
+  })
+
+  await scenario("proof: new workspace needs no setting", async c => {
+    c.rawAnswers(true)
+    // Part A: brand-new workspace with default settings (no live, no folder, no proof setting).
+    const p = c.project({ name: "FreshWS" }, { "feat.txt": "before\n" })
+    let godAskMsg = ""
+    c.agent(byRole({
+      god: t => {
+        godAskMsg = t.message
+        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        return json({ reply: "Done with proof.", asks: false, notes: [{ id: tag, became: "answer" }], quests: [] })
+      },
+      leader: json({
+        summary: "Update feat.txt.",
+        hard: 1,
+        tasks: [{
+          n: 1, title: "Update feat", brief: "Write after to feat.txt", role: "builder",
+          done_means: "feat.txt says after",
+          proof: [{ run: "grep -q '^after$' feat.txt", before: true }],
+          files: ["feat.txt"], after: [],
+        }],
+        tests: ["feat.txt says after"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("feat.txt", "after\n")
+        t.ship("Write after")
+        return json({ done: true, result: "Updated feat.txt.", summary: "feat.txt says after." })
+      },
+      judge: json({ passed: true, built: "Updated feat.txt.", evidence: ["ok"], asked: [{ of: 1, what: "feat", there: true, saw: "ok", proof: ["P1"] }], findings: [] }),
+    }))
+    const q = c.post(p, { title: "Default proof", goal: "feat.txt says after" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(done.proofs?.[0]?.state === "ok", "Fresh workspace must prove tasks without any setup.")
+    const note = god.wish(c.store.get("project", p.id)!, { text: "Is it done?" })
+    await c.waitUntil("god answers", () => c.store.get("message", note.id)?.note === "done" && !!godAskMsg)
+    need(godAskMsg.includes(prompts.QUEST_PROOF_RULE) && godAskMsg.includes("1 of 1 proven."),
+      `God turn must include proof rule and proofLine:\n${godAskMsg}`)
+
+    // Part B: workspace with live address opens `page` proof via probe.page right before delivery and turns path look into full https link.
+    const pLive = c.project({ name: "LiveWS", live: "https://live.example.test/version" })
+    const pageCalls: string[] = []
+    c.probe.running = async () => ({ commit: c.mainCommit(pLive) })
+    c.probe.page = async (target, live) => {
+      pageCalls.push(`${target} @ ${live}`)
+      return { status: 200 }
+    }
+    c.agent(byRole({
+      leader: json({
+        summary: "Update dashboard page.",
+        hard: 1,
+        tasks: [{
+          n: 1, title: "Update dashboard", brief: "Write dash.txt", role: "builder",
+          done_means: "dash.txt exists",
+          proof: [{ page: "/dashboard", why: "live page check" }],
+          files: ["dash.txt"], after: [],
+        }],
+        tests: ["/dashboard returns 200"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("dash.txt", "ok\n")
+        t.ship("Write dash.txt")
+        return json({ done: true, result: "Added dashboard.", summary: "dash.txt added." })
+      },
+      judge: json({ passed: true, built: "Added dashboard.", look: "/dashboard", evidence: ["ok"], asked: [{ of: 1, what: "dashboard", there: true, saw: "ok", proof: ["P1"] }], findings: [] }),
+    }))
+    const qLive = c.post(pLive, { title: "Live page proof", goal: "Dashboard answers 200" })
+    const doneLive = await c.waitFor(qLive.id, x => x.state === "delivered" && !!x.cleaned)
+    need(pageCalls.length === 1 && pageCalls[0] === "/dashboard @ https://live.example.test/version",
+      `Expected probe.page call before delivery, saw ${JSON.stringify(pageCalls)}`)
+    need(doneLive.proofs?.[0]?.state === "ok" && doneLive.proofs?.[0]?.status === 200,
+      `Expected ok page proof with status 200, got ${JSON.stringify(doneLive.proofs)}`)
+    const liveMsg = c.store.all("message").find(m => m.id.startsWith(`done-${qLive.id}-`))
+    const liveLines = liveMsg?.text.split("\n") ?? []
+    need(liveLines.length === 3 && liveLines[1]!.includes("answered 200") && liveLines[2] === "https://live.example.test/dashboard",
+      `Expected live page proofLine and full https look link:\n${liveMsg?.text}`)
+  })
+
+  await scenario("proof: quest planned before this version still delivers and says Not proven", async c => {
+    c.rawAnswers(true)
+    const p = c.project({ push: "alone" })
+    // Seed quest branch + working quest with a task planned before Quest 32 (no `prove` field).
+    const tmpWt = `${root}/seed-legacy`
+    gitCmd(["clone", "-q", p.url, tmpWt])
+    gitCmd(["push", "-q", "origin", "HEAD:refs/heads/ichor/q1"], tmpWt)
+    rmSync(tmpWt, { recursive: true, force: true })
+
+    const q = c.store.save("quest", {
+      id: c.store.newId(), n: 1, project: p.id, title: "Legacy quest", goal: "legacy.txt exists",
+      state: "working", round: 1, at: Date.now(), ready: Date.now(),
+    })
+    c.store.save("task", {
+      id: `${q.id}-1`, quest: q.id, n: 1, title: "Write legacy", brief: "Create legacy.txt",
+      role: "builder", done_means: "legacy.txt exists", files: ["legacy.txt"], after: [], state: "waiting", tries: 0,
+    })
+    c.agent(byRole({
+      builder: t => {
+        t.write("legacy.txt", "legacy\n")
+        t.ship("Create legacy.txt")
+        return json({ done: true, result: "Created legacy.txt.", summary: "Created legacy.txt." })
+      },
+      judge: json({ passed: true, built: "Created legacy.txt.", evidence: ["legacy.txt exists"], findings: [] }),
+    }))
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(c.mainFile(p, "legacy.txt") === "legacy\n", "Legacy quest must deliver without getting stuck.")
+    const doneMsg = c.store.all("message").find(m => m.id.startsWith(`done-${q.id}-`))
+    need(doneMsg && doneMsg.text.includes("Not proven"), `Legacy delivery must say Not proven:\n${doneMsg?.text}`)
+    need(provenMod.provenCount(provenMod.provenRows(done, c.tasks(q.id))).proven === 0, "Legacy quest must have 0 proven.")
+  })
+
+  // --- Fresh start scenarios a to h ---
+
+  await scenario("fresh start a: idle reset cuts history, changes title, settles old thread and ignores double press", async c => {
+    t3.stopTiming.pollMs = 40
+    god.freshTiming.retryMs = 60
+    god.freshTiming.giveUpMs = 5_000
+    const p = c.project({ push: "alone" })
+    const godTurns: RecordedTurn[] = []
+    c.agent(byRole({
+      god: t => {
+        godTurns.push(t)
+        const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
+        return json({
+          reply: godTurns.length === 1 ? "OLD_GOD_REPLY_SECRET" : "FRESH_GOD_REPLY_OK",
+          notes: tags.map(id => ({ id, became: "answer" })),
+        })
+      },
+    }))
+
+    const m1 = god.wish(p, { text: "OLD_OWNER_MESSAGE_SECRET" })
+    await c.waitUntil("first God turn answered", () => c.store.get("message", m1.id)?.note === "done" && c.store.get("project", p.id)?.god?.ended)
+    const oldRun = c.store.get("project", p.id)!.god!
+    need(godTurns.length === 1 && godTurns[0]!.title === `[GOD] ${p.name}`, `Unexpected initial God title: ${godTurns[0]?.title}`)
+
+    // Refuse settle once to verify 10-min retry (shortened via freshTiming.retryMs) keeps it in leaving then succeeds.
+    refuseSettle(oldRun.thread, 1, "Busy settling")
+
+    // Double press with the same `after` makes exactly one fresh start.
+    const line1 = god.startFresh({ project: p.id, after: "" })
+    const line2 = god.startFresh({ project: p.id, after: "" })
+    need(!!line1 && line2 === undefined, `Double press must make one fresh start, got line1=${JSON.stringify(line1)} line2=${JSON.stringify(line2)}`)
+    need(c.store.get("project", p.id)?.fresh?.length === 1, "Project.fresh must have 1 entry.")
+    need(c.store.get("project", p.id)?.leaving?.some(r => r.thread === oldRun.thread), "Old thread must be in leaving.")
+
+    // Wait for retry to settle old thread and remove it from leaving.
+    await c.waitUntil("old thread settled and removed from leaving", () =>
+      readFakeThread(oldRun.thread)?.settled === true && !c.store.get("project", p.id)?.leaving?.length)
+
+    // Give-up after a day drops an expired leaving entry without hanging forever.
+    const expiredRun = { server: "alpha", thread: "thr-expired", link: "t3://trial/expired", model: p.models.god, started: Date.now() - 10_000, ended: Date.now() - 10_000 }
+    c.store.save("project", { ...c.store.get("project", p.id)!, leaving: [expiredRun] })
+    await c.waitUntil("expired leaving run given up", () => !c.store.get("project", p.id)?.leaving?.length)
+
+    // Write a post-line Ichor/quest notice and a new owner message; the fresh God sees post-line notice and NOTHING from before the line.
+    quests.tellChat("post-fresh-notice", p.id, "POST_LINE_QUEST_UPDATE")
+    const m2 = god.wish(c.store.get("project", p.id)!, { text: "FRESH_OWNER_MESSAGE" })
+    await c.waitUntil("fresh God turn answered", () => c.store.get("message", m2.id)?.note === "done" && c.store.get("project", p.id)?.god?.ended)
+
+    const turnCount = Number(godTurns.length)
+    need(turnCount === 2, `Expected 2 God turns, saw ${turnCount}.`)
+    const second = godTurns[1]!
+    need(second.thread !== oldRun.thread, "Fresh start must create a new thread.")
+    need(second.title.startsWith("[GOD] ") && second.title.endsWith(` #${line1!.id.slice(-6)}`) && second.title !== godTurns[0]!.title,
+      `Fresh God title must differ and keep [GOD] prefix: ${second.title}`)
+    need(!second.message.includes("OLD_OWNER_MESSAGE_SECRET") && !second.message.includes("OLD_GOD_REPLY_SECRET"),
+      `Recorded first message of fresh thread leaked pre-line history:\n${second.message}`)
+    need(second.message.includes("POST_LINE_QUEST_UPDATE") && second.message.includes("FRESH_OWNER_MESSAGE"),
+      `Recorded first message of fresh thread missed post-line content:\n${second.message}`)
+  })
+
+  await scenario("fresh start b: reset during a running turn ignores late answer and settles old thread", async c => {
+    t3.stopTiming.pollMs = 40
+    const homeRepo = makeBareRepo({ "README.md": "# Home\n" })
+    setHomeUrl(homeRepo)
+    await homeMod.refresh()
+
+    const p = c.project({ push: "alone" })
+    let runningThread = ""
+    let godCalls = 0
+    c.agent(byRole({
+      god: t => {
+        godCalls++
+        if (godCalls === 1) {
+          runningThread = t.thread
+          // Stay running so reading() watches it.
+          return { text: "", status: "running" }
+        }
+        if (t.thread === runningThread) {
+          // STOP message arrives at the old thread.
+          return "Stopped."
+        }
+        const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
+        return json({ reply: "Clean fresh reply", notes: tags.map(id => ({ id, became: "answer" })) })
+      },
+    }))
+
+    const m1 = god.wish(p, { text: "Do something slow before reset" })
+    await c.waitUntil("old God turn is reading", () => !!runningThread && !!c.store.get("project", p.id)?.reading?.length)
+
+    // Reset while the turn is running (drop m1 so we can also test late answer makes zero side effects).
+    const line = god.startFresh({ project: p.id, after: "", drop: [m1.id] })
+    need(!!line, "Fresh start during running turn must succeed.")
+    need(!c.store.get("project", p.id)?.god && !c.store.get("project", p.id)?.reading, "Running god and reading must be cleared.")
+
+    // Simulate the old thread finishing with a rich late answer trying EVERY side effect.
+    const lateTag = m1.id.slice(-6)
+    finishFakeThread(runningThread, json({
+      reply: "LATE_ANSWER_MUST_BE_IGNORED",
+      notes: [{ id: lateTag, became: "quest" }],
+      quests: [{ title: "Late quest", goal: "Must never be posted", notes: [lateTag] }],
+      remember: ["LATE_MEMORY_MUST_BE_IGNORED"],
+      routines: [{ when: "every monday at 09:00", text: "Late routine" }],
+      save: [{ file: "god/INSTRUCTIONS.md", text: "LATE_FILE", why: "late" }],
+    }))
+
+    // Wait for old thread to be settled and leaving cleared.
+    await c.waitUntil("old running thread settled", () =>
+      readFakeThread(runningThread)?.settled === true && !c.store.get("project", p.id)?.leaving?.length)
+
+    // Confirm ZERO side effects from the late answer.
+    need(!c.store.all("message").some(m => m.text.includes("LATE_ANSWER_MUST_BE_IGNORED")), "Late answer wrote a reply message.")
+    need(c.store.all("quest").filter(q => q.project === p.id).length === 0, "Late answer posted a quest.")
+    need(!(c.store.get("project", p.id)?.memory ?? []).some(m => m.text.includes("LATE_MEMORY")), "Late answer wrote memory.")
+    need(c.store.all("habit").filter(h => h.project === p.id).length === 0, "Late answer created a routine.")
+    need(!c.store.all("message").some(m => m.saved?.length), "Late answer saved a file.")
+
+    // A new message after reset gets a clean fresh turn.
+    const m2 = god.wish(c.store.get("project", p.id)!, { text: "After running reset" })
+    await c.waitUntil("new turn answered", () => c.store.get("message", m2.id)?.note === "done")
+    const freshTurn = c.turns.find(t => t.thread !== runningThread && t.title.startsWith("[GOD]"))
+    need(!!freshTurn && !freshTurn.message.includes("Do something slow before reset") && !freshTurn.message.includes("LATE_ANSWER"),
+      `Fresh turn leaked pre-line content:\n${freshTurn?.message}`)
+  })
+
+  await scenario("fresh start c: open notes kept including given-up go to fresh God, dropped ones stay dropped", async c => {
+    const p = c.project({ push: "alone" })
+    const other = c.project({ push: "alone" })
+    const keep1 = god.wish(p, { text: "OPEN_KEEP_NORMAL" })
+    const keep2 = god.wish(p, { text: "OPEN_KEEP_GIVEN_UP" })
+    c.store.save("message", { ...keep2, missed: 3, state: "failed" })
+    const dropMe = god.wish(p, { text: "OPEN_DROP_ME" })
+    const otherOpen = god.wish(other, { text: "OTHER_WORKSPACE_OPEN" })
+    // Also a closed message before the line that must NOT be sent.
+    c.store.save("message", { id: c.store.newId(), project: p.id, from: "god", text: "CLOSED_OLD_CONTEXT", at: Date.now() })
+
+    // Pass both dropMe and otherOpen in drop; only dropMe belongs to this place.
+    const line = god.startFresh({ project: p.id, after: "", drop: [dropMe.id, otherOpen.id] })
+    need(line?.kept === 2, `Expected line.kept === 2, got ${JSON.stringify(line)}`)
+
+    const droppedDoc = c.store.get("message", dropMe.id)!
+    need(droppedDoc.note === "done" && droppedDoc.became?.kind === "dropped" && droppedDoc.became?.why === "Fresh start",
+      `Dropped note has wrong state: ${JSON.stringify(droppedDoc)}`)
+    const kept1Doc = c.store.get("message", keep1.id)!
+    const kept2Doc = c.store.get("message", keep2.id)!
+    need(kept1Doc.note === "open" && kept1Doc.missed === 0 && kept1Doc.state === undefined, `keep1 bad: ${JSON.stringify(kept1Doc)}`)
+    need(kept2Doc.note === "open" && kept2Doc.missed === 0 && kept2Doc.state === undefined, `Given-up note must be reset to missed=0, no state: ${JSON.stringify(kept2Doc)}`)
+    need(c.store.get("message", otherOpen.id)?.note === "open", "Open note of another workspace must not be dropped.")
+
+    let seenPrompt = ""
+    c.agent(byRole({
+      god: t => {
+        if (t.title.includes(p.name)) seenPrompt = t.message
+        const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
+        return json({ reply: "Dealt with kept notes", notes: tags.map(id => ({ id, became: "answer" })) })
+      },
+    }))
+    await c.waitUntil("both kept open notes answered by fresh God", () =>
+      c.store.get("message", keep1.id)?.note === "done" && c.store.get("message", keep2.id)?.note === "done")
+
+    need(seenPrompt.includes("OPEN_KEEP_NORMAL") && seenPrompt.includes("OPEN_KEEP_GIVEN_UP"),
+      `Fresh God did not receive both kept open notes:\n${seenPrompt}`)
+    need(!seenPrompt.includes("OPEN_DROP_ME") && !seenPrompt.includes("CLOSED_OLD_CONTEXT"),
+      `Fresh God received dropped or pre-line closed message:\n${seenPrompt}`)
+  })
+
+  await scenario("fresh start d: with and without forgetting memory and Undo keeping newer facts", async c => {
+    const p = c.project({
+      push: "alone",
+      memory: [
+        { id: "mem-1", text: "Always use Bun", from: "the owner", at: 100 },
+        { id: "mem-2", text: "Keep replies short", from: "the owner", at: 200 },
+      ],
+    })
+
+    // 1. Fresh start without forget keeps memory and makes no routine.
+    const l1 = god.startFresh({ project: p.id, after: "", forget: false })!
+    need(l1.routine === undefined && c.store.get("project", p.id)?.memory?.length === 2, "forget:false must keep memory and create no routine.")
+
+    // 2. Fresh start with forget empties memory and saves a Routine with kind:'fresh'.
+    const l2 = god.startFresh({ project: p.id, after: l1.id, forget: true })!
+    need(!!l2.routine && c.store.get("project", p.id)?.memory?.length === 0, "forget:true must empty memory and save routine id on line.")
+    const routine = c.store.get("routine", l2.routine!)!
+    need(routine.kind === "fresh" && routine.state === "done" && routine.changes?.[0] === "Forgot 2 facts",
+      `Unexpected fresh routine: ${JSON.stringify(routine)}`)
+
+    // 3. Add a newer fact AND a same-text duplicate of mem-1 before Undo.
+    c.store.save("project", {
+      ...c.store.get("project", p.id)!,
+      memory: [
+        { id: "mem-dup", text: "always use bun!", from: "the owner", at: 300 },
+        { id: "mem-new", text: "Prefer small commits", from: "the owner", at: 400 },
+      ],
+    })
+
+    // 4. Undo succeeds even though memory changed, restores forgotten facts, keeps newer one, dedupes same text.
+    const undone = careMod.undo(routine.id)
+    need(undone.state === "undone", "Routine must become undone.")
+    const restored = c.store.get("project", p.id)!.memory ?? []
+    need(restored.length === 3, `Expected 3 unique facts after Undo, got ${restored.length}: ${JSON.stringify(restored)}`)
+    need(restored.some(m => m.id === "mem-1") && restored.some(m => m.id === "mem-2") && restored.some(m => m.id === "mem-new"),
+      `Undo lost a fact: ${JSON.stringify(restored)}`)
+
+    // 5. Second Undo is refused.
+    let secondRefused = false
+    try { careMod.undo(routine.id) } catch { secondRefused = true }
+    need(secondRefused, "Second Undo must be refused.")
+
+    // 6. forget:true when memory is already empty creates NO routine.
+    c.store.save("project", { ...c.store.get("project", p.id)!, memory: [] })
+    const l3 = god.startFresh({ project: p.id, after: l2.id, forget: true })!
+    need(l3.routine === undefined, "forget:true with empty memory must create no routine.")
+
+    // 7. Tidy routine still refuses Undo when memory changed since.
+    const tidyRoutine = c.store.save("routine", {
+      id: c.store.newId(),
+      project: p.id,
+      kind: "tidy",
+      state: "done",
+      at: Date.now(),
+      ended: Date.now(),
+      changes: ["Dropped 1"],
+      undo: [{ kind: "project", doc: { id: p.id, memory: { before: [{ id: "a", text: "A", at: 1 }], after: [] } } }],
+    })
+    c.store.save("project", { ...c.store.get("project", p.id)!, memory: [{ id: "b", text: "Changed since", at: 2 }] })
+    let tidyRefused = false
+    try { careMod.undo(tidyRoutine.id) } catch { tidyRefused = true }
+    need(tidyRefused, "Tidy Undo must still refuse when memory changed since.")
+  })
+
+  await scenario("fresh start e: room reset isolates from own chat and resets all workspaces in room", async c => {
+    t3.stopTiming.pollMs = 40
+    const p1 = c.project({ name: "Atlas", push: "alone" })
+    const p3 = c.project({ name: "Former", push: "alone" })
+    const room = c.store.save("room", { id: c.store.newId(), name: "Lounge", owner: "owner", members: ["owner"], gods: [p1.id], at: Date.now() })
+
+    // Give p3 (no longer in room.gods!) an existing hall run for this room to prove it gets cleared too.
+    const oldP3Hall = { server: "alpha", thread: "thr-p3-old", link: "t3://trial/p3-old", model: p3.models.god, started: Date.now() - 1_000, ended: Date.now() - 500 }
+    c.store.save("project", { ...p3, halls: { [room.id]: oldP3Hall } })
+
+    const roomTurns: RecordedTurn[] = []
+    c.agent(byRole({
+      god: t => {
+        if (t.title.includes("Lounge")) roomTurns.push(t)
+        const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
+        return json({ reply: `Ack ${t.title}`, notes: tags.map(id => ({ id, became: "answer" })) })
+      },
+    }))
+
+    // Have conversations in BOTH p1's own chat and in room Lounge.
+    const ownM1 = god.wish(p1, { text: "OWN_CHAT_BEFORE" })
+    await c.waitUntil("own chat answered", () => c.store.get("message", ownM1.id)?.note === "done" && c.store.get("project", p1.id)?.god?.ended)
+    const ownThreadBefore = c.store.get("project", p1.id)!.god!.thread
+
+    const roomM1 = god.wish(p1, { text: "ROOM_SECRET_BEFORE", room: room.id })
+    await c.waitUntil("room chat answered", () => c.store.get("message", roomM1.id)?.note === "done" && c.store.get("project", p1.id)?.halls?.[room.id]?.ended)
+    const roomThreadBefore = c.store.get("project", p1.id)!.halls![room.id]!.thread
+
+    // Forget is refused in a room.
+    let roomForgetRefused = false
+    try { god.startFresh({ room: room.id, after: "", forget: true }) } catch { roomForgetRefused = true }
+    need(roomForgetRefused, "forget:true must be refused for a room.")
+
+    // Reset room Lounge.
+    const roomLine = god.startFresh({ room: room.id, after: "" })!
+    need(c.store.get("project", p1.id)?.god?.thread === ownThreadBefore, "Room reset must leave owner's own chat thread untouched.")
+    need(!c.store.get("project", p1.id)?.halls?.[room.id], "Room reset must clear p1's hall run.")
+    need(!c.store.get("project", p3.id)?.halls?.[room.id], "Room reset must also clear halls[room] of a God no longer in the room.")
+    need(c.store.get("project", p3.id)?.leaving?.some(r => r.thread === oldP3Hall.thread), "Former room God's hall run must go to leaving.")
+
+    // Send a new message in Lounge: fresh thread, different title, nothing from before room's line.
+    const roomM2 = god.wish(c.store.get("project", p1.id)!, { text: "ROOM_AFTER_FRESH", room: room.id })
+    await c.waitUntil("fresh room turn answered", () => c.store.get("message", roomM2.id)?.note === "done" && c.store.get("project", p1.id)?.halls?.[room.id]?.ended)
+    const freshRoomTurn = roomTurns.at(-1)!
+    need(freshRoomTurn.thread !== roomThreadBefore, "Fresh room turn must start a new thread.")
+    need(freshRoomTurn.title.startsWith("[GOD] ") && freshRoomTurn.title.endsWith(` #${roomLine.id.slice(-6)}`),
+      `Fresh room title must include line mark: ${freshRoomTurn.title}`)
+    need(!freshRoomTurn.message.includes("ROOM_SECRET_BEFORE") && !freshRoomTurn.message.includes("OWN_CHAT_BEFORE"),
+      `Fresh room turn leaked old messages:\n${freshRoomTurn.message}`)
+
+    // Now reset p1's own chat: room Lounge's hall run must stay untouched!
+    const roomThreadAfter = c.store.get("project", p1.id)!.halls![room.id]!.thread
+    god.startFresh({ project: p1.id, after: "" })
+    need(c.store.get("project", p1.id)?.halls?.[room.id]?.thread === roomThreadAfter,
+      "Workspace own-chat reset must leave room hall thread untouched.")
+  })
+
+  await scenario("fresh start f: survives restart, server switch and model switch, and finishes leaving threads", async c => {
+    t3.stopTiming.pollMs = 40
+    const p = c.project({ rule: "only", servers: ["alpha"], push: "alone" })
+    c.agent(byRole({
+      god: t => {
+        const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
+        return json({ reply: `Reply from ${t.model}`, notes: tags.map(id => ({ id, became: "answer" })) })
+      },
+    }))
+
+    const m1 = god.wish(p, { text: "PRE_RESTART_SECRET" })
+    await c.waitUntil("first turn done", () => c.store.get("message", m1.id)?.note === "done" && c.store.get("project", p.id)?.god?.ended)
+    const oldRun = c.store.get("project", p.id)!.god!
+
+    // Start fresh WITHOUT ticking yet so oldRun stays persisted in leaving (as across a crash/restart).
+    const line = god.startFresh({ project: p.id, after: "" })!
+    need(c.store.get("project", p.id)?.leaving?.some(r => r.thread === oldRun.thread), "leaving must persist old thread.")
+
+    // Verify both fresh and leaving are persisted in SQLite on disk.
+    const { Database } = await import("bun:sqlite")
+    const db = new Database(`${ichorHome}/ichor.db`, { readonly: true })
+    const row = db.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'project' AND id = ?").get(p.id)!
+    db.close()
+    const onDisk = JSON.parse(row.json) as Project
+    need(onDisk.fresh?.some(f => f.id === line.id) && onDisk.leaving?.some(r => r.thread === oldRun.thread),
+      "Project.fresh and Project.leaving must be stored on disk.")
+
+    // Switch to another server ("beta") and another model, then send a new message.
+    const switched = c.store.save("project", {
+      ...c.store.get("project", p.id)!,
+      rule: "only",
+      servers: ["beta"],
+      models: { ...p.models, god: "claudeAgent/claude-sonnet-4-5:medium" },
+    })
+    const m2 = god.wish(switched, { text: "AFTER_SERVER_MODEL_SWITCH" })
+    await c.waitUntil("switched turn answered and leaving settled", () =>
+      c.store.get("message", m2.id)?.note === "done"
+      && readFakeThread(oldRun.thread)?.settled === true
+      && !c.store.get("project", p.id)?.leaving?.length)
+
+    const switchedTurn = c.turns.at(-1)!
+    need(switchedTurn.model === "claudeAgent/claude-sonnet-4-5:medium", `Expected new model, got ${switchedTurn.model}`)
+    need(c.store.get("project", p.id)?.god?.server === "beta", `Expected new server beta, got ${c.store.get("project", p.id)?.god?.server}`)
+    need(!switchedTurn.message.includes("PRE_RESTART_SECRET"),
+      `After server/model switch, first turn leaked pre-line history:\n${switchedTurn.message}`)
+  })
+
+  await scenario("fresh start g: quests go on and post-line quest messages count as new", async c => {
+    const p = c.project({ push: "alone" })
+    const oldMsg = god.wish(p, { text: "OLD_CHAT_BEFORE_QUEST" })
+    c.store.save("message", { ...oldMsg, note: "done", became: { kind: "answer" } })
+
+    let postFreshGodPrompt = ""
+    c.agent(byRole({
+      leader: json({
+        summary: "Add keep.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write keep", brief: "Write keep.txt", role: "builder", done_means: "keep.txt exists", files: ["keep.txt"], after: [] }],
+        tests: ["keep.txt exists"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("keep.txt", "kept\n")
+        t.ship("Add keep.txt")
+        return json({ done: true, summary: "Wrote keep.txt", checks: [{ what: "cat keep.txt", passed: true, saw: "kept" }] })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Delivered keep.txt cleanly.", evidence: ["keep.txt exists"], problems: [] }),
+      god: t => {
+        postFreshGodPrompt = t.message
+        const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
+        return json({ reply: "Saw delivery", notes: tags.map(id => ({ id, became: "answer" })) })
+      },
+    }))
+
+    // Post a quest, then immediately start fresh while the quest runs.
+    const q = c.post(p, { title: "Keep going after fresh start", goal: "keep.txt exists" })
+    const line = god.startFresh({ project: p.id, after: "" })!
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(c.mainFile(p, "keep.txt") === "kept\n", "Quest must go on and deliver after fresh start.")
+
+    // The delivery message written after the line must have at >= line.at and appear in the fresh God's history.
+    const doneMsg = c.store.all("message").find(m => m.project === p.id && m.quest === done.id && m.id.startsWith("done-"))
+    need(!!doneMsg && doneMsg.at >= line.at, `Delivery message must be after fresh line: ${JSON.stringify(doneMsg)}`)
+
+    const mAfter = god.wish(c.store.get("project", p.id)!, { text: "What just shipped?" })
+    await c.waitUntil("post-delivery fresh turn done", () => c.store.get("message", mAfter.id)?.note === "done")
+    need(postFreshGodPrompt.includes("Delivered keep.txt cleanly.") && !postFreshGodPrompt.includes("OLD_CHAT_BEFORE_QUEST"),
+      `Fresh God prompt should see post-line delivery and not pre-line chat:\n${postFreshGodPrompt}`)
+  })
+
+  await scenario("fresh start h: archived places refuse fresh start and late follow-up turn is ignored", async c => {
+    t3.stopTiming.pollMs = 40
+    const homeRepo = makeBareRepo({ "god/INSTRUCTIONS.md": "Secret folder note for follow-up.\n" })
+    setHomeUrl(homeRepo)
+    await homeMod.refresh()
+
+    // 1. Archived workspace and archived room refuse fresh start with the usual sentences.
+    const pArch = c.project({ archived: Date.now() })
+    let projErr = ""
+    try { god.startFresh({ project: pArch.id, after: "" }) } catch (e) { projErr = e instanceof Error ? e.message : String(e) }
+    need(projErr === "This workspace is archived. Bring it back first.", `Wrong archived workspace error: ${projErr}`)
+
+    const rArch = c.store.save("room", { id: c.store.newId(), name: "Archived Room", owner: "owner", members: ["owner"], gods: [], at: Date.now(), archived: Date.now() })
+    let roomErr = ""
+    try { god.startFresh({ room: rArch.id, after: "" }) } catch (e) { roomErr = e instanceof Error ? e.message : String(e) }
+    need(roomErr === "This room is archived. Bring it back first.", `Wrong archived room error: ${roomErr}`)
+
+    // 2. Quest-11 follow-up turn (read) interrupted by startFresh: late follow-up answer is ignored and turns are cleared.
+    const p = c.project({ push: "alone" })
+    let releaseFollowUp!: () => void
+    const followGate = new Promise<void>(r => { releaseFollowUp = r })
+    let followReached!: () => void
+    const followStarted = new Promise<void>(r => { followReached = r })
+    let oldThread = ""
+    let stepNum = 0
+
+    c.agent(byRole({
+      god: async t => {
+        stepNum++
+        if (stepNum === 1) {
+          oldThread = t.thread
+          // Ask for a folder read -> triggers sendFollowUp in reading()!
+          return json({ read: ["god/INSTRUCTIONS.md"] })
+        }
+        if (t.thread === oldThread && t.message.includes("Stop now.")) {
+          return "Stopped."
+        }
+        if (t.thread === oldThread) {
+          // Hold follow-up turn in flight so startFresh fires while sendFollowUp is awaiting tellRun!
+          followReached()
+          await followGate
+          const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
+          return json({
+            reply: "LATE_FOLLOWUP_MUST_BE_IGNORED",
+            notes: tags.map(id => ({ id, became: "answer" })),
+            remember: ["LATE_FOLLOWUP_MEMORY"],
+          })
+        }
+        const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
+        return json({ reply: "Clean after follow-up reset", notes: tags.map(id => ({ id, became: "answer" })) })
+      },
+    }))
+
+    const m1 = god.wish(p, { text: "Read instructions and answer" })
+    // Kick ticks until the follow-up turn starts executing in the fake agent.
+    const followWait = c.waitUntil("follow-up in flight", () => false, 15_000).catch(() => {})
+    await Promise.race([followStarted, Bun.sleep(10_000)])
+    need(!!oldThread, "First step did not start.")
+
+    // Press Start fresh while follow-up is awaiting!
+    const line = god.startFresh({ project: p.id, after: "", drop: [m1.id] })
+    need(!!line, "Fresh start during follow-up must succeed.")
+    need(!c.store.get("project", p.id)?.turns, "Fresh start must clear carried turns of the place.")
+
+    // Release the late follow-up answer and wait for old thread to settle.
+    releaseFollowUp()
+    void followWait
+    await c.waitUntil("old follow-up thread settled", () =>
+      readFakeThread(oldThread)?.settled === true && !c.store.get("project", p.id)?.leaving?.length)
+
+    need(!c.store.all("message").some(m => m.text.includes("LATE_FOLLOWUP_MUST_BE_IGNORED")),
+      "Late follow-up answer must not write a reply.")
+    need(!(c.store.get("project", p.id)?.memory ?? []).some(m => m.text.includes("LATE_FOLLOWUP_MEMORY")),
+      "Late follow-up answer must not write memory.")
+
+    const m2 = god.wish(c.store.get("project", p.id)!, { text: "Fresh after follow-up" })
+    await c.waitUntil("new turn after follow-up reset answered", () => c.store.get("message", m2.id)?.note === "done")
+    const freshTurn = c.turns.find(t => t.thread !== oldThread && t.title.startsWith("[GOD]"))
+    need(!!freshTurn && !freshTurn.message.includes("Read instructions and answer"),
+      `Fresh turn after follow-up reset leaked pre-line note:\n${freshTurn?.message}`)
   })
 } finally {
   cleanup()

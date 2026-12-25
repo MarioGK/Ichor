@@ -532,6 +532,45 @@ try {
   const renamedLeader = await owner2.until("Leader field was not updated by owner.", m => m.kind === "leader" && m.doc?.id === "l-smoke-1" && m.doc?.field === "Notifications" && m.doc)
   need(renamedLeader.named === "owner", `Changing Leader field via order must set named='owner', got ${renamedLeader.named}.`)
 
+  // Fresh start: guest is refused, owner resets workspace (with forget + Undo) and room (guest sees only [{id, at}], no project.fresh/leaving/routines).
+  const guestWrongsBeforeFresh = guest2.told.filter(m => m.wrong === "Only the owner can do that.").length
+  guest2.order("fresh", { room: room.id, after: "" })
+  guest2.order("fresh", { project: project.id, after: "" })
+  await guest2.until("Guest was not refused fresh orders.", (_, all) =>
+    all.filter(m => m.wrong === "Only the owner can do that.").length >= guestWrongsBeforeFresh + 2)
+
+  // Workspace fresh start with forget + Undo; guest never sees Project.fresh, leaving, or Routine.
+  owner2.order("fresh", { project: project.id, after: "", forget: true })
+  const freshProj = await owner2.until("Workspace fresh start did not add line.", m => m.kind === "project" && m.doc?.id === project.id && m.doc?.fresh?.length === 1 && m.doc)
+  const freshLine = freshProj.fresh[0]
+  need(freshLine.id && typeof freshLine.at === "number" && freshLine.routine && freshProj.memory?.length === 0, `Bad workspace fresh state: ${JSON.stringify(freshProj)}`)
+  need(freshProj.leaving?.some((r: any) => r.thread === "t-owner"), `Expected old god run in leaving, got: ${JSON.stringify(freshProj.leaving)}`)
+  const freshRoutine = await owner2.until("Fresh routine was not created.", m => m.kind === "routine" && m.doc?.id === freshLine.routine && m.doc)
+  need(freshRoutine.kind === "fresh" && freshRoutine.state === "done" && freshRoutine.changes?.[0] === "Forgot 1 fact", `Bad fresh routine: ${JSON.stringify(freshRoutine)}`)
+  owner2.order("routine.undo", { id: freshRoutine.id })
+  const restoredProj = await owner2.until("Undo did not restore workspace memory.", m => m.kind === "project" && m.doc?.id === project.id && m.doc?.memory?.some((x: any) => x.text === "Memory while archived.") && m.doc)
+  need(restoredProj.memory.length === 1, `Expected 1 restored fact, got ${restoredProj.memory.length}`)
+
+  // Room fresh start refuses forget: true, succeeds without forget, and guest sees only room.fresh: [{id, at}].
+  const ownerWrongsBeforeRoomForget = owner2.told.filter(m => m.wrong).length
+  owner2.order("fresh", { room: room.id, after: "", forget: true })
+  await owner2.until("Room fresh with forget was not refused.", (_, all) => all.filter(m => m.wrong).length > ownerWrongsBeforeRoomForget)
+
+  owner2.order("fresh", { room: room.id, after: "" })
+  const ownerFreshRoom = await owner2.until("Room fresh start did not update room.", m => m.kind === "room" && m.doc?.id === room.id && m.doc?.fresh?.length === 1 && m.doc)
+  const guestFreshRoom = await guest2.until("Guest did not receive room fresh line.", m => m.kind === "room" && m.doc?.id === room.id && m.doc?.fresh?.length === 1 && m.doc)
+  need(ownerFreshRoom.fresh[0].kept > 0, `Expected owner room fresh line to record kept open notes, got: ${JSON.stringify(ownerFreshRoom.fresh[0])}`)
+  need(
+    Object.keys(guestFreshRoom.fresh[0]).sort().join(",") === "at,id"
+    && guestFreshRoom.fresh[0].id === ownerFreshRoom.fresh[0].id
+    && guestFreshRoom.fresh[0].at === ownerFreshRoom.fresh[0].at,
+    `Guest room.fresh leaked extra fields: ${JSON.stringify(guestFreshRoom.fresh[0])}`,
+  )
+  // Guest never saw Project.fresh, Project.leaving, or any fresh routine.
+  const guestProjUpdates = guest2.told.filter(m => m.kind === "project" && m.doc?.id === project.id).map(m => m.doc)
+  need(guestProjUpdates.every((p: any) => !("fresh" in p) && !("leaving" in p)), `Guest saw project.fresh or leaving: ${JSON.stringify(guestProjUpdates)}`)
+  need(!guest2.told.some(m => m.kind === "routine"), "Guest must never see routines.")
+
   owner2.close()
   guest2.close()
   console.log("Ichor starts, keeps strangers out, confirms messages, hides keys, manages memory, archives and restores, and its page, files and API work.")

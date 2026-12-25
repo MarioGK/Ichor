@@ -841,7 +841,7 @@ async function runBrowserChecks(writeShots: boolean) {
     // --- A. Owner on Desktop 1440px (dark) ---
     await cdp.send("Page.navigate", { url: `${srv.baseUrl}/open/${srv.key}` })
     await waitFor(cdp, `document.querySelector(".app")`, "owner app mount")
-    await cdp.eval(`location.hash = "w/w-forge"`)
+    await cdp.eval(`location.hash = "w/w-forge/chat"`)
     await waitFor(cdp, `document.querySelector(".mp-head-btn")?.textContent?.includes("Claude Opus 5.6")`, "Forge chat head model loaded")
 
     // Verify repo address stays on desktop, bar-top height is normal, tap target >= 44px.
@@ -973,7 +973,7 @@ async function runBrowserChecks(writeShots: boolean) {
     need(!doneHasModels, "Finished quest must not show Models for this quest")
 
     // --- D. Archived workspace chat head ---
-    await cdp.eval(`location.hash = "w/w-arch"`)
+    await cdp.eval(`location.hash = "w/w-arch/chat"`)
     await waitFor(cdp, `document.querySelector(".mp-head-static")?.textContent?.includes("Gemini Neon, high")`, "Archived workspace shows static model name")
     const archHasBtn = await cdp.eval<boolean>(`Boolean(document.querySelector(".mp-head-btn"))`)
     need(!archHasBtn, "Archived workspace must not show a clickable model button")
@@ -1002,7 +1002,7 @@ async function runBrowserChecks(writeShots: boolean) {
       await cdp.send("Emulation.setDeviceMetricsOverride", { width, height: 780, deviceScaleFactor: 3, mobile: true })
       for (const scheme of ["dark", "light"] as const) {
         await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] })
-        await cdp.eval(`location.hash = "w/w-lantern"`)
+        await cdp.eval(`location.hash = "w/w-lantern/chat"`)
         await waitFor(cdp, `document.querySelector(".mp-head-btn")?.textContent?.includes("extremely-long")`, `Lantern loaded at ${width}px ${scheme}`)
         await Bun.sleep(100)
         const check = await cdp.eval<{ barH: number; whoH: number; tuneH: number; btnH: number; noHoriz: boolean; settingsInView: boolean; singleLine: boolean }>(`(() => {
@@ -1010,7 +1010,7 @@ async function runBrowserChecks(writeShots: boolean) {
           const who = bar.querySelector(".who");
           const btn = bar.querySelector(".mp-head-btn");
           const val = btn.querySelector(".mp-trigger-val");
-          const tune = bar.querySelector('[aria-label^="Settings"]');
+          const tune = bar.querySelector(".fresh-menu-btn") || bar.querySelector('[aria-label^="Settings"]');
           const barRect = bar.getBoundingClientRect();
           const tuneRect = tune.getBoundingClientRect();
           return {
@@ -1034,7 +1034,7 @@ async function runBrowserChecks(writeShots: boolean) {
     // Also test 360px phone dark: tap Lantern chat head -> opens bottom sheet -> change God model -> verify!
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 780, deviceScaleFactor: 3, mobile: true })
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] })
-    await cdp.eval(`location.hash = "w/w-lantern"`)
+    await cdp.eval(`location.hash = "w/w-lantern/chat"`)
     await waitFor(cdp, `document.querySelector(".mp-head-btn")`, "Lantern head button at 360px")
     await cdp.eval(`document.querySelector(".mp-head-btn").click()`)
     await waitFor(cdp, `document.querySelector(".mp-sheet")`, "Phone 360px bottom sheet opened from chat head")

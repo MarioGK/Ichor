@@ -372,6 +372,9 @@ for (const q of quests) {
     need(html.includes(`component-${s.n}-with-a-very-long-filename.tsx`), `retry task ${s.n}: file missing inside Details`)
     need(html.includes(`Helper verified unit checks for task ${s.n}.`), `retry task ${s.n}: checked text missing inside Details`)
     need(html.includes(`Full technical summary for task ${s.n}.`), `retry task ${s.n}: full summary missing inside Details`)
+    need(html.includes("Helper&#x27;s note") || html.includes("Helper's note"), `retry task ${s.n}: expected Helper's note label`)
+    need(html.includes("Note for the next one"), `retry task ${s.n}: expected Note for the next one label`)
+    need(!html.includes('class="checked-tag"'), `retry task ${s.n}: checked-tag must be removed so helper note never looks like proof`)
     need(html.includes(`Detailed brief for task ${s.n}.`), `retry task ${s.n}: brief missing inside Details`)
     need(html.includes(`Checks pass for task ${s.n}.`), `retry task ${s.n}: done_means missing inside Details`)
   }

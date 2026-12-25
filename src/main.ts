@@ -5,7 +5,7 @@ import { bearer, callback, caller, checkOwner, https, live, login, logout, openK
 import { care, careNow, undo } from "./care.ts"
 import { modelList, refreshModels, setStar, watchCatalog } from "./catalog.ts"
 import { defaults, elastic, go, stopAll } from "./elastic.ts"
-import { godModelChanged, wish } from "./god.ts"
+import { godModelChanged, startFresh, wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
 import { habits, removeHabit, setHabit } from "./habits.ts"
 import { history } from "./history.ts"
@@ -16,6 +16,7 @@ import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
 import { MODEL_KEY_RE } from "./model-list.ts"
 import { BALANCED } from "./model-sets.ts"
 import * as push from "./push.ts"
+import * as quota from "./quota.ts"
 import { act, archiveProject, engine, setQuestModel } from "./quests.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
 import * as rooms from "./rooms.ts"
@@ -41,7 +42,7 @@ for (const [path, name] of Object.entries(brand)) files.set(path, { body: Bun.fi
 files.set("/sw.js", { body: Bun.file(new URL("./web/sw.js", import.meta.url)), cache: "no-cache" })
 // Bun's own route for a page takes no headers, so outside of development Ichor bundles the page at its start and sends it itself.
 if (!dev) {
-  const built = await Bun.build({ entrypoints: [fileURLToPath(new URL("./web/index.html", import.meta.url))], minify: true, publicPath: "/", define: { "process.env.NODE_ENV": '"production"' } })
+  const built = await Bun.build({ entrypoints: [fileURLToPath(new URL("./web/index.html", import.meta.url))], splitting: true, minify: true, publicPath: "/", define: { "process.env.NODE_ENV": '"production"' } })
   for (const o of built.outputs) {
     const path = o.path.replace(/^\./, "")
     if (path.endsWith(".html")) files.set("/", { body: o, cache: "no-cache" })
@@ -252,6 +253,21 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     const memory = id(x.memory)
     const next = (p.memory ?? []).filter(m => m.id !== memory)
     if (next.length !== (p.memory ?? []).length) save("project", { ...p, memory: next })
+  },
+  fresh(x, me) {
+    const hasProj = x.project !== undefined
+    const hasRoom = x.room !== undefined
+    if (hasProj === hasRoom) no("Choose a workspace or a room.")
+    const after = x.after === "" ? "" : id(x.after)
+    const drop = opt(x.drop, v => list(v, 500, id))
+    const forget = opt(x.forget, flag)
+    if (hasRoom) {
+      const room = rooms.mine(me, id(x.room))
+      startFresh({ room: room.id, after, drop, forget })
+      return
+    }
+    const p = workspace(x.project)
+    startFresh({ project: p.id, after, drop, forget })
   },
   tavern(x, me) {
     const p = workspace(x.project)
@@ -522,6 +538,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     return toPage()
   }
   if (first === "push" && rest && more === undefined) return push.route(r, rest, ours(r), stopping)
+  if (first === "quota" && more === undefined) return quota.route(r, rest, ours(r), stopping)
   if (path === "/media" && r.method === "POST") {
     if (!ours(r)) return wrong(403, "Wrong origin.")
     const me = session(r)
