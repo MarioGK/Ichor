@@ -77,7 +77,8 @@ for (const q of quests) {
     need(hasText(renderPage(q, { target: "why" }), q.why), `${tag}: raw q.why missing from Developer details`)
   }
   if (q.commit) {
-    need(!html.includes(q.commit), `${tag}: full commit on the page before Developer details is opened`)
+    // A tooltip may hold it; the words on the page show only the short form.
+    need(!html.replace(/<[^>]*>/g, " ").includes(q.commit), `${tag}: full commit on the page before Developer details is opened`)
     need(renderPage(q, { target: "commit" }).includes(q.commit), `${tag}: commit missing from Developer details`)
   }
   if (q.plan && (q.plan.summary || q.plan.assumed?.length || q.plan.risks?.length || q.plan.tests?.length) && q.state !== "delivered") {

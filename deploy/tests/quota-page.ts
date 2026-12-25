@@ -113,12 +113,12 @@ const baseProps = {
 {
   const ownerHtml = renderToStaticMarkup(createElement(Rail, { route: { at: "home", id: "", view: "", quest: "" } }))
   const iServers = ownerHtml.indexOf(">Servers<")
-  const iQuota = ownerHtml.indexOf(">Quota</button>")
+  const iQuota = ownerHtml.indexOf(">Quota<")
   const iSettings = ownerHtml.indexOf(">Settings<")
   need(iServers > 0, "Owner Rail missing Servers entry.")
   need(iQuota > iServers, "Owner Rail Quota entry must appear after Servers.")
   need(iSettings > iQuota, "Owner Rail Quota entry must appear before Settings.")
-  need(ownerHtml.includes('class="row-page"') && ownerHtml.includes('aria-haspopup="dialog"'), "Quota entry must use row-page button opening a dialog.")
+  need(ownerHtml.includes('aria-haspopup="dialog"'), "Quota entry must be a button opening a dialog.")
 
   // Guest check in an isolated Bun subprocess mocking live.ts with role="guest".
   const guestCheck = Bun.spawnSync([

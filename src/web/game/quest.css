@@ -979,9 +979,5 @@ button.gq-line:hover {
 /* The kept plan, as a link that looks and taps like the other quiet buttons. */
 .gq-plan-link { align-self: flex-start; min-height: 44px; text-decoration: none; }
 
-@media (max-width: 700px), (pointer: coarse) {
-  .gq-dev-chip { min-height: 44px; }
-}
-
 /* Gold means only "you are needed". What is not proven yet is plain, and red when the Angel found it missing. */
 .gq-page .proof-section { --ask: var(--dim) }

@@ -19,6 +19,7 @@ import type { Happened, Leader, Project, Quest, Room, Task, Tavern, User } from 
 import { beingStateFor, buildHeroRecord, LeadersView, pickBeingForLeader, TavernFeed } from "../../src/web/game/heroes.tsx"
 import { HistoryPage, HistoryTable, HistoryView } from "../../src/web/game/history.tsx"
 import { buildRelics, oneSentence, relicSpecForQuest, TrophyHallView } from "../../src/web/game/trophies.tsx"
+import { BEING_IDS } from "../../src/web/game/sigil/being.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -998,15 +999,15 @@ try {
     const afterName = await p.evalJs<string>(`document.querySelector(".gh-dossier")?.getAttribute("data-leader") || ""`)
     need(afterName === "lead-kestrel", `Keyboard ArrowDown should immediately flip to lead-kestrel, got ${afterName}`)
 
-    // Change being picker (lazy-loads all 72 beings across 14 worlds)
+    // Change being picker (lazy-loads every being)
     await p.evalJs(`document.querySelector(".gh-change-being").click()`)
     for (let i = 0; i < 40; i++) {
       const c = await p.evalJs<number>(`document.querySelectorAll(".gh-picker-cell").length`)
-      if (c >= 72) break
+      if (c >= BEING_IDS.length) break
       await Bun.sleep(40)
     }
     const pickerCount = await p.evalJs<number>(`document.querySelectorAll(".gh-picker-cell").length`)
-    need(pickerCount === 72, `Change being sheet must offer all 72 beings, got ${pickerCount}`)
+    need(pickerCount === BEING_IDS.length, `Change being sheet must offer all ${BEING_IDS.length} beings, got ${pickerCount}`)
     await p.evalJs(`([...document.querySelectorAll(".gh-picker-cell")].find(b => b.textContent.includes("Kiln"))).click()`)
     await Bun.sleep(120)
     const swappedBeing = await p.evalJs<string>(`document.querySelector(".gh-hero-giant")?.getAttribute("data-being") || ""`)
@@ -1103,7 +1104,7 @@ try {
     need(expandedRows >= 1, "Clicking a History SVG chart bar must expand that quest row in the table")
     await p.close()
   }
-  console.log("Interactive browser tests passed (240px Hero, ArrowDown flip, 72-being picker, quiet Forget, Tavern send, 3-up Trophy shelves + Sheet, History SVG tooltip+click).")
+  console.log("Interactive browser tests passed (240px Hero, ArrowDown flip, every-being picker, quiet Forget, Tavern send, 3-up Trophy shelves + Sheet, History SVG tooltip+click).")
 
   // 2c. 60-quest performance test under 4x CPU throttling
   {
