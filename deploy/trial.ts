@@ -482,6 +482,7 @@ const origCleanupWaits = [...cleanupMod.cleanupTiming.waits]
 const origHomeTiming = { ...homeMod.homeTiming }
 const origStopTiming = { ...t3.stopTiming }
 const origFreshTiming = { ...god.freshTiming }
+const origAboutTiming = { ...god.aboutTiming }
 
 function setHomeUrl(url: string) {
   const cur = store.get("settings", "main")
@@ -592,6 +593,7 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
   Object.assign(homeMod.homeTiming, origHomeTiming)
   Object.assign(t3.stopTiming, origStopTiming)
   Object.assign(god.freshTiming, origFreshTiming)
+  Object.assign(god.aboutTiming, origAboutTiming)
   setHomeUrl("")
   clearRefuseSettle()
   fullServers = false
@@ -642,6 +644,7 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
     Object.assign(homeMod.homeTiming, origHomeTiming)
     Object.assign(t3.stopTiming, origStopTiming)
     Object.assign(god.freshTiming, origFreshTiming)
+    Object.assign(god.aboutTiming, origAboutTiming)
     setHomeUrl("")
     clearRefuseSettle()
   }
@@ -13335,6 +13338,475 @@ process.exit(0)
     need(q3LeaderStarted, "Q3 must plan and deliver after both 2A and 2B deliver.")
     need(c.mainFile(p, "s2a.txt") === "s2a\n" && c.mainFile(p, "s2b.txt") === "s2b\n" && c.mainFile(p, "s3.txt") === "s3\n" && c.mainFile(p, "s4.txt") === "s4\n",
       "All parts and following quests must land on main.")
+  })
+
+  // --- Additions become the next quest (scenarios a to f) ---
+
+  await scenario("addition own topic during working becomes the next quest of the campaign", async c => {
+    const p = c.project({ push: "alone" })
+    let releaseQ1!: () => void
+    const gateQ1 = new Promise<void>(r => { releaseQ1 = r })
+    let q1Building = false
+    const additionWords = "Also build a webhook retry dashboard on a separate settings tab."
+    let q1Number = 0
+
+    c.agent(byRole({
+      god: t => {
+        const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
+        return json({
+          reply: "Created as the next quest in the campaign.",
+          asks: false,
+          notes: tags.map(id => ({ id, became: "quest" })),
+          quests: [{
+            title: "Webhook retry dashboard",
+            goal: "Add a webhook retry dashboard tab in settings.",
+            next: q1Number,
+            notes: tags,
+          }],
+        })
+      },
+      leader: t => {
+        if (t.message.includes("Quest: Webhook retry dashboard")) {
+          return json({
+            summary: "Add retry.txt.", hard: 1,
+            tasks: [{ n: 1, title: "Write retry", brief: "Write retry.txt", role: "builder", done_means: "ok", files: ["retry.txt"], after: [] }],
+            tests: ["ok"], ask: false,
+          })
+        }
+        return json({
+          summary: "Add export.txt.", hard: 1,
+          tasks: [{ n: 1, title: "Write export", brief: "Write export.txt", role: "builder", done_means: "ok", files: ["export.txt"], after: [] }],
+          tests: ["ok"], ask: false,
+        })
+      },
+      builder: async t => {
+        if (t.title.includes("Write export")) {
+          q1Building = true
+          await gateQ1
+          t.write("export.txt", "csv\n")
+          t.ship("export")
+          return json({ done: true, summary: "Wrote export.txt" })
+        }
+        t.write("retry.txt", "retry\n")
+        t.ship("retry")
+        return json({ done: true, summary: "Wrote retry.txt" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Done.", evidence: ["ok"], asked: [{ of: 1, what: "ok", there: true, saw: "ok" }], findings: [] }),
+    }))
+
+    const q1 = c.post(p, { title: "CSV export", goal: "Write export.txt.", words: ["Export invoices as CSV."] })
+    q1Number = q1.n
+    await c.waitUntil("Q1 builder running", () => q1Building, 45_000)
+
+    const wordsBefore = [...(c.store.get("quest", q1.id)?.words ?? [])]
+    const tasksBefore = c.tasks(q1.id).length
+
+    const note = god.wish(c.store.get("project", p.id)!, { text: additionWords })
+    await c.waitUntil("addition note handled", () => c.store.get("message", note.id)?.note === "done", 45_000)
+
+    const allQuests = c.store.all("quest").filter(x => x.project === p.id)
+    need(allQuests.length === 2, `Expected 2 quests after own-topic addition, got ${allQuests.length}`)
+    const q1Now = c.store.get("quest", q1.id)!
+    const q2 = allQuests.find(x => x.id !== q1.id)!
+    need(q1Now.campaign?.id && q1Now.campaign.name === "CSV export" && q1Now.campaign.order === 1,
+      `Q1 must get campaign {name:"CSV export", order:1}, got ${JSON.stringify(q1Now.campaign)}`)
+    need(q2.campaign?.id === q1Now.campaign.id && q2.campaign.name === q1Now.campaign.name && q2.campaign.order === 2,
+      `Q2 must join Q1's campaign at order 2, got ${JSON.stringify(q2.campaign)}`)
+    need(!q2.after?.length, `Q2 must not have after set by itself, got ${JSON.stringify(q2.after)}`)
+    need(q2.words?.includes(additionWords), `Q2 must carry the exact person words, got ${JSON.stringify(q2.words)}`)
+    need(JSON.stringify(q1Now.words) === JSON.stringify(wordsBefore), `Running Q1 must get no new words, got ${JSON.stringify(q1Now.words)}`)
+    need(c.tasks(q1.id).length === tasksBefore, `Running Q1 must get no new task, got ${c.tasks(q1.id).length} vs ${tasksBefore}`)
+
+    releaseQ1()
+    await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+    await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+    need(c.mainFile(p, "export.txt") === "csv\n" && c.mainFile(p, "retry.txt") === "retry\n", "Both quests must deliver to main.")
+  })
+
+  await scenario("addition clarification reaches the running builder and the judge", async c => {
+    const p = c.project({ push: "alone" })
+    const builderTurns: string[] = []
+    let judgePrompt = ""
+    let q1Number = 0
+    const clarifyWords = "Format all CSV dates as YYYY-MM-DD and include a UTF-8 BOM."
+
+    c.agent(byRole({
+      god: t => {
+        const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
+        return json({
+          reply: "Added to quest 1.",
+          asks: false,
+          notes: tags.map(id => ({ id, became: "steer", quest: q1Number })),
+          steer: [{ quest: q1Number, do: "add", text: clarifyWords }],
+        })
+      },
+      leader: json({
+        summary: "Add export.txt.", hard: 1,
+        tasks: [{ n: 1, title: "Write export", brief: "Write export.txt", role: "builder", done_means: "ok", files: ["export.txt"], after: [] }],
+        tests: ["ok"], ask: false,
+      }),
+      builder: t => {
+        builderTurns.push(t.message)
+        if (builderTurns.length === 1) return { text: "", status: "running" }
+        t.write("export.txt", "bom-yyyy-mm-dd\n")
+        t.ship("clarified export")
+        return json({ done: true, summary: "Added UTF-8 BOM and YYYY-MM-DD" })
+      },
+      check: passCheck,
+      judge: t => {
+        judgePrompt = t.message
+        return json({
+          passed: true, built: "Exported with BOM and YYYY-MM-DD.", evidence: ["ok"],
+          asked: [{ of: 1, what: "export", there: true, saw: "ok" }, { of: 2, what: "clarify", there: true, saw: "ok" }],
+          findings: [],
+        })
+      },
+    }))
+
+    const q1 = c.post(p, { title: "CSV export", goal: "Write export.txt.", words: ["Export invoices as CSV."] })
+    q1Number = q1.n
+    await c.waitUntil("builder task running", () => c.tasks(q1.id).some(t => t.state === "running" && !!t.run && !t.run.ended), 45_000)
+
+    const note = god.wish(c.store.get("project", p.id)!, { text: clarifyWords })
+    await c.waitUntil("clarification note steered", () => c.store.get("message", note.id)?.note === "done", 45_000)
+
+    const done = await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+    need(c.store.all("quest").filter(x => x.project === p.id).length === 1, "Clarification must not create a second quest.")
+    need(done.words?.includes(clarifyWords), "Clarification words must be saved on Q1.")
+    need(builderTurns.length >= 2 && builderTurns.some(m => m.includes(clarifyWords)), `Running builder must receive clarification words: ${JSON.stringify(builderTurns)}`)
+    need(judgePrompt.includes(clarifyWords), `Judge must receive clarification words in Wishes:\n${judgePrompt}`)
+    need(c.mainFile(p, "export.txt") === "bom-yyyy-mm-dd\n", "Delivered file must reflect clarified work.")
+  })
+
+  await scenario("addition both kinds from the quest page through act(say)", async c => {
+    const p = c.project({ push: "alone" })
+    const owner = c.store.save("user", { id: "u-page-owner", name: "Owner", email: "o@trial.invalid", role: "owner", at: Date.now() })
+    const builderTurns: string[] = []
+    const godPrompts: string[] = []
+    let csvThread = ""
+    let q1Number = 0
+    const clarifyWords = "Sort CSV rows newest first."
+    const ownTopicWords = "Also add an automatic Slack alert when an invoice is overdue."
+
+    c.agent(byRole({
+      god: t => {
+        godPrompts.push(t.message)
+        const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
+        if (t.message.includes(ownTopicWords)) {
+          // Return quest without explicit `next` as well — `about` alone must link it into Q1's campaign!
+          return json({
+            reply: "Opened as the next quest.",
+            asks: false,
+            notes: tags.map(id => ({ id, became: "quest" })),
+            quests: [{ title: "Slack overdue alerts", goal: "Write slack.txt.", notes: tags }],
+          })
+        }
+        return json({
+          reply: "Added to quest.",
+          asks: false,
+          notes: tags.map(id => ({ id, became: "steer", quest: q1Number })),
+          steer: [{ quest: q1Number, do: "add", text: clarifyWords }],
+        })
+      },
+      leader: t => {
+        if (t.message.includes("Quest: Slack overdue alerts")) {
+          return json({
+            summary: "Write slack.txt.", hard: 1,
+            tasks: [{ n: 1, title: "Write slack", brief: "Write slack.txt", role: "builder", done_means: "ok", files: ["slack.txt"], after: [] }],
+            tests: ["ok"], ask: false,
+          })
+        }
+        return json({
+          summary: "Write csv.txt.", hard: 1,
+          tasks: [{ n: 1, title: "Write csv", brief: "Write csv.txt", role: "builder", done_means: "ok", files: ["csv.txt"], after: [] }],
+          tests: ["ok"], ask: false,
+        })
+      },
+      builder: t => {
+        if (t.title.includes("Write csv")) {
+          builderTurns.push(t.message)
+          csvThread = t.thread
+          if (builderTurns.length === 1) return { text: "", status: "running" }
+          t.write("csv.txt", "sorted\n")
+          t.ship("csv sorted")
+          // Keep thread running until we also send the own-topic addition while Q1 is still working!
+          return { text: "", status: "running" }
+        }
+        t.write("slack.txt", "alert\n")
+        t.ship("slack")
+        return json({ done: true, summary: "Wrote slack.txt" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Done.", evidence: ["ok"], asked: [{ of: 1, what: "ok", there: true, saw: "ok" }], findings: [] }),
+    }))
+
+    const q1 = c.post(p, { title: "CSV export", goal: "Write csv.txt.", words: ["Export CSV."] })
+    q1Number = q1.n
+    await c.waitUntil("builder task running", () => c.tasks(q1.id).some(t => t.state === "running" && !!t.run && !t.run.ended), 45_000)
+
+    // 1. Clarification from quest page via act(say)
+    const r1 = c.act(q1, "say", clarifyWords, owner.id)
+    need(!!r1?.note, "act(say) while working must return { note }")
+    const m1Before = c.store.get("message", r1!.note!)!
+    need(m1Before.about === q1.id && m1Before.by === owner.id && m1Before.note === "open",
+      `Clarification note must carry about and writer: ${JSON.stringify(m1Before)}`)
+    await c.waitUntil("clarification note closed", () => c.store.get("message", r1!.note!)?.note === "done", 45_000)
+    await c.waitUntil("builder got clarification", () => builderTurns.length >= 2 && builderTurns.some(m => m.includes(clarifyWords)), 45_000)
+    const m1After = c.store.get("message", r1!.note!)!
+    need(m1After.became?.kind === "steer" && m1After.became.quest === q1.id, `Expected steer on Q1, got ${JSON.stringify(m1After.became)}`)
+    need(godPrompts.some(pr => pr.includes(`addition to quest ${q1.n}`)), `formatNotes must label addition to quest ${q1.n}`)
+    need(c.store.all("quest").filter(x => x.project === p.id).length === 1, "Clarification must not create a second quest.")
+
+    // 2. Own-topic addition from quest page via act(say)
+    const r2 = c.act(q1, "say", ownTopicWords, owner.id)
+    need(!!r2?.note, "Second act(say) while working must return { note }")
+    await c.waitUntil("own-topic note closed", () => c.store.get("message", r2!.note!)?.note === "done", 45_000)
+    const m2After = c.store.get("message", r2!.note!)!
+    const allQ = c.store.all("quest").filter(x => x.project === p.id)
+    need(allQ.length === 2, `Expected 2 quests after own-topic act(say), got ${allQ.length}`)
+    const q1Now = c.store.get("quest", q1.id)!
+    const q2 = allQ.find(x => x.id !== q1.id)!
+    need(m2After.became?.kind === "quest" && m2After.became.quest === q2.id, `Note must link to new quest Q2: ${JSON.stringify(m2After.became)}`)
+    need(q1Now.campaign?.id && q1Now.campaign.order === 1 && q2.campaign?.id === q1Now.campaign.id && q2.campaign.order === 2,
+      `Expected campaign order 1 and 2, got q1=${JSON.stringify(q1Now.campaign)} q2=${JSON.stringify(q2.campaign)}`)
+    need(!q2.after?.length && q2.words?.includes(ownTopicWords) && !q1Now.words?.includes(ownTopicWords),
+      "Q2 must hold own-topic words with no after, and Q1 must not get own-topic words.")
+
+    finishFakeThread(csvThread, json({ done: true, summary: "Sorted csv" }))
+    await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+    await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+    need(c.mainFile(p, "csv.txt") === "sorted\n" && c.mainFile(p, "slack.txt") === "alert\n", "Both quests must deliver.")
+  })
+
+  await scenario("addition with a God that fails or does not answer lands in the quest once", async c => {
+    const p1 = c.project({ push: "alone" })
+    const p2 = c.project({ push: "alone" })
+    const b1Turns: string[] = [], b2Turns: string[] = []
+    let q1Num = 0, q2Num = 0
+    let godCalls = 0
+    const failWords = "Words when God fails 3 times."
+    const timeoutWords = "Words when God has no server for 10 min."
+
+    c.agent(byRole({
+      god: () => {
+        godCalls++
+        return "unreadable non-json garbage"
+      },
+      leader: json({
+        summary: "Write f.txt.", hard: 1,
+        tasks: [{ n: 1, title: "Write f", brief: "Write f.txt", role: "builder", done_means: "ok", files: ["f.txt"], after: [] }],
+        tests: ["ok"], ask: false,
+      }),
+      builder: t => {
+        if (t.title.includes(`[Q${q1Num}]`)) {
+          b1Turns.push(t.message)
+          if (b1Turns.length === 1) return { text: "", status: "running" }
+          t.write("f.txt", `q1-${b1Turns.length}\n`)
+          t.ship("q1")
+          return json({ done: true, summary: "Done q1" })
+        }
+        b2Turns.push(t.message)
+        if (b2Turns.length === 1) return { text: "", status: "running" }
+        t.write("f.txt", `q2-${b2Turns.length}\n`)
+        t.ship("q2")
+        return json({ done: true, summary: "Done q2" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Done.", evidence: ["ok"], asked: [{ of: 1, what: "ok", there: true, saw: "ok" }], findings: [] }),
+    }))
+
+    // Part 1: God fails all misses -> words fall back into q1 once, closed as steer.
+    const q1 = c.post(p1, { title: "Quest fail god", goal: "Write f.txt.", words: ["Base 1"] })
+    q1Num = q1.n
+    await c.waitUntil("q1 builder running", () => c.tasks(q1.id).some(t => t.state === "running" && !!t.run && !t.run.ended), 45_000)
+    // Make timeout long for Part 1 so fallback happens strictly from 3 misses, not timeout.
+    god.aboutTiming.waitMs = 60_000
+    const r1 = c.act(q1, "say", failWords)
+    need(!!r1?.note, "act(say) on q1 must create note")
+    await c.waitUntil("m1 falls back after misses", () => c.store.get("message", r1!.note!)?.note === "done", 45_000)
+    const m1 = c.store.get("message", r1!.note!)!
+    const q1After = c.store.get("quest", q1.id)!
+    need(godCalls >= 3, `Expected at least 3 failed God attempts before fallback, got ${godCalls}`)
+    need(m1.became?.kind === "steer" && m1.became.quest === q1.id && m1.state === undefined,
+      `Failed-God addition must close as steer on q1: ${JSON.stringify(m1)}`)
+    need((q1After.words ?? []).filter(w => w === failWords).length === 1,
+      `failWords must land in q1 exactly once: ${JSON.stringify(q1After.words)}`)
+    need(!c.store.all("message").some(m => m.id === `missed-${r1!.note}`),
+      "Fallback addition must not emit a failed-note missed chat error.")
+    await c.waitUntil("q1 builder received fallback words", () => b1Turns.some(m => m.includes(failWords)), 45_000)
+
+    // Part 2: God cannot answer at all (all servers full) and 10 min passes -> words land in q2 once.
+    const q2 = c.post(p2, { title: "Quest no server", goal: "Write f.txt.", words: ["Base 2"] })
+    q2Num = q2.n
+    await c.waitUntil("q2 builder running", () => c.tasks(q2.id).some(t => t.state === "running" && !!t.run && !t.run.ended), 45_000)
+    god.aboutTiming.waitMs = 150
+    fullServers = true
+    syncServerLoads()
+    const r2 = c.act(q2, "say", timeoutWords)
+    need(!!r2?.note, "act(say) on q2 must create note")
+    await c.waitUntil("m2 falls back after aboutTiming.waitMs", () => c.store.get("message", r2!.note!)?.note === "done", 45_000)
+    const m2 = c.store.get("message", r2!.note!)!
+    const q2After = c.store.get("quest", q2.id)!
+    need(m2.became?.kind === "steer" && m2.became.quest === q2.id, `Timed-out addition must close as steer on q2: ${JSON.stringify(m2)}`)
+    need((q2After.words ?? []).filter(w => w === timeoutWords).length === 1,
+      `timeoutWords must land in q2 exactly once: ${JSON.stringify(q2After.words)}`)
+    // Extra ticks must never duplicate.
+    quests.tick(); quests.tick()
+    need((c.store.get("quest", q2.id)!.words ?? []).filter(w => w === timeoutWords).length === 1,
+      "Repeated ticks must never add fallback words twice.")
+
+    fullServers = false
+    syncServerLoads()
+    await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+    await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+    need(b2Turns.some(m => m.includes(timeoutWords)), "q2 builder must receive timed-out fallback words.")
+  })
+
+  await scenario("addition while running quest is stopped meanwhile loses nothing", async c => {
+    const p1 = c.project({ push: "alone" })
+    const p2 = c.project({ push: "alone" })
+    let godThread = "", godTag = ""
+    let q1Num = 0
+    const words1 = "Keep this addition even though Q1 stopped."
+    const words2 = "Keep this timed-out addition in the campaign even though Q2 stopped."
+
+    c.agent(byRole({
+      god: t => {
+        godThread = t.thread
+        godTag = /\[([0-9a-f]{6})\]/.exec(t.message)?.[1] ?? ""
+        return { text: "", status: "running" }
+      },
+      leader: t => {
+        const file = t.message.includes("follow-up") ? "follow.txt" : "base.txt"
+        return json({
+          summary: `Write ${file}.`, hard: 1,
+          tasks: [{ n: 1, title: `Write ${file}`, brief: `Write ${file}`, role: "builder", done_means: "ok", files: [file], after: [] }],
+          tests: ["ok"], ask: false,
+        })
+      },
+      builder: t => {
+        if (t.title.includes("Write base.txt")) return { text: "", status: "running" }
+        t.write("follow.txt", "follow\n")
+        t.ship("follow")
+        return json({ done: true, summary: "Wrote follow.txt" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Done.", evidence: ["ok"], asked: [{ of: 1, what: "ok", there: true, saw: "ok" }], findings: [] }),
+    }))
+
+    // Part 1: God answers steer(add) after Q1 (in a campaign) was stopped while the note was open -> follow-up joins campaign!
+    const q1 = c.post(p1, {
+      title: "Stopped mid-note", goal: "Write base.txt.", words: ["Base 1"],
+      campaign: { id: "camp-stop-1", name: "Billing", order: 1 },
+    })
+    q1Num = q1.n
+    await c.waitUntil("q1 building", () => c.tasks(q1.id).some(t => t.state === "running" && !!t.run && !t.run.ended), 45_000)
+    const r1 = c.act(q1, "say", words1)
+    need(!!r1?.note, "act(say) on q1 must create note")
+    await c.waitUntil("god reading m1", () => !!godThread && !!c.store.get("project", p1.id)?.reading?.includes(r1!.note!), 45_000)
+    c.act(q1, "stop")
+    need(c.store.get("quest", q1.id)?.state === "stopped", "q1 must be stopped while note is open")
+    finishFakeThread(godThread, json({
+      reply: "Steered Q1.",
+      asks: false,
+      notes: [{ id: godTag, became: "steer", quest: q1Num }],
+      steer: [{ quest: q1Num, do: "add", text: words1 }],
+    }))
+    await c.waitUntil("m1 closed after q1 stopped", () => c.store.get("message", r1!.note!)?.note === "done", 45_000)
+    const m1 = c.store.get("message", r1!.note!)!
+    const p1Quests = c.store.all("quest").filter(x => x.project === p1.id)
+    need(p1Quests.length === 2, `Expected follow-up quest after stopped Q1, got ${p1Quests.length}`)
+    const follow1 = p1Quests.find(x => x.id !== q1.id)!
+    need(m1.became?.quest === follow1.id, `Closed note must link to follow-up quest: ${JSON.stringify(m1.became)}`)
+    need(follow1.words?.includes(words1), `Follow-up must keep words1: ${JSON.stringify(follow1.words)}`)
+    need(follow1.campaign?.id === "camp-stop-1" && follow1.campaign.order === 2,
+      `Follow-up of stopped campaign quest must join campaign at order 2: ${JSON.stringify(follow1.campaign)}`)
+    await c.waitFor(follow1.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+    need(c.mainFile(p1, "follow.txt") === "follow\n", "Follow-up quest must deliver.")
+
+    // Part 2: Q2 is stopped while note is open AND God never answers (servers full) -> timeout fallback makes follow-up in campaign!
+    const q2 = c.post(p2, {
+      title: "Stopped before timeout", goal: "Write base.txt.", words: ["Base 2"],
+      campaign: { id: "camp-stop-2", name: "Alerts", order: 1 },
+    })
+    await c.waitUntil("q2 building", () => c.tasks(q2.id).some(t => t.state === "running" && !!t.run && !t.run.ended), 45_000)
+    god.aboutTiming.waitMs = 150
+    fullServers = true
+    syncServerLoads()
+    const r2 = c.act(q2, "say", words2)
+    need(!!r2?.note, "act(say) on q2 must create note")
+    c.act(q2, "stop")
+    await c.waitUntil("m2 timed-out fallback after q2 stopped", () => c.store.get("message", r2!.note!)?.note === "done", 45_000)
+    const m2 = c.store.get("message", r2!.note!)!
+    const p2Quests = c.store.all("quest").filter(x => x.project === p2.id)
+    need(p2Quests.length === 2, `Expected follow-up quest after stopped Q2 timeout, got ${p2Quests.length}`)
+    const follow2 = p2Quests.find(x => x.id !== q2.id)!
+    need(m2.became?.kind === "steer" && m2.became.quest === follow2.id, `Timed-out note must link to follow-up: ${JSON.stringify(m2.became)}`)
+    need(follow2.words?.includes(words2) && follow2.campaign?.id === "camp-stop-2" && follow2.campaign.order === 2,
+      `Timed-out follow-up must carry words2 and campaign order 2: ${JSON.stringify(follow2)}`)
+    fullServers = false
+    syncServerLoads()
+    await c.waitFor(follow2.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+  })
+
+  await scenario("addition same answer twice makes one quest", async c => {
+    const p = c.project({ push: "alone" })
+    const q1 = c.store.save("quest", {
+      id: c.store.newId(), n: 1, project: p.id, title: "CSV export", goal: "Export CSV.",
+      words: ["Export CSV."], state: "working", round: 1, at: Date.now(),
+    })
+    const m = god.wish(p, { text: "Also add an overdue invoice Slack alert.", about: q1.id })
+    const tag = m.id.slice(-6)
+    const answer = {
+      reply: "Created as the next quest.",
+      asks: false,
+      notes: [{ id: tag, became: "quest" }],
+      quests: [{ title: "Overdue invoice Slack alert", goal: "Send Slack alert for overdue invoices.", next: q1.n, notes: [tag] }],
+    }
+    const run1 = { server: "alpha", thread: "thr-dup-1", link: "t3://trial/dup-1", model: p.models.god, started: Date.now() }
+    const run2 = { server: "alpha", thread: "thr-dup-2", link: "t3://trial/dup-2", model: p.models.god, started: Date.now() + 5_000 }
+
+    // Apply once -> creates Q2 in Q1's campaign at order 2.
+    god.apply(p, undefined, [m], answer, run1)
+    const after1 = c.store.all("quest").filter(x => x.project === p.id)
+    need(after1.length === 2, `Expected 2 quests after first apply, got ${after1.length}`)
+    const q1After1 = c.store.get("quest", q1.id)!
+    const q2After1 = after1.find(x => x.id !== q1.id)!
+    need(q1After1.campaign?.order === 1 && q2After1.campaign?.id === q1After1.campaign.id && q2After1.campaign.order === 2,
+      `Unexpected campaign after first apply: q1=${JSON.stringify(q1After1.campaign)} q2=${JSON.stringify(q2After1.campaign)}`)
+
+    // Apply exact same answer a second time (fresh run, simulating restart) -> still 2 quests.
+    god.apply(p, undefined, [c.store.get("message", m.id)!], answer, run2)
+    need(c.store.all("quest").filter(x => x.project === p.id).length === 2,
+      "Applying the same answer twice must not create a second quest.")
+
+    // Simulate crash between post() and close() (note still open on restart) -> still 2 quests and note closes.
+    c.store.save("message", { ...c.store.get("message", m.id)!, note: "open", became: undefined })
+    god.apply(p, undefined, [c.store.get("message", m.id)!], answer, { ...run2, started: run2.started + 1_000 })
+    need(c.store.all("quest").filter(x => x.project === p.id).length === 2,
+      "Replaying after crash with note still open must not create a duplicate quest.")
+    need(c.store.get("message", m.id)?.note === "done", "Replayed open note must close cleanly.")
+
+    // Applying a steer(add) answer twice on a stopped quest (after restart) must make only ONE follow-up quest.
+    const qStopped = c.store.save("quest", {
+      id: c.store.newId(), n: 10, project: p.id, title: "Stopped one", goal: "Stopped.",
+      campaign: { id: "camp-dup-stop", name: "Stopped Camp", order: 1 },
+      state: "stopped", round: 1, at: Date.now(),
+    })
+    const mSteer = god.wish(p, { text: "Add extra check to stopped quest.", about: qStopped.id })
+    const sTag = mSteer.id.slice(-6)
+    const steerAnswer = {
+      reply: "Added.",
+      asks: false,
+      notes: [{ id: sTag, became: "steer", quest: qStopped.n }],
+      steer: [{ quest: qStopped.n, do: "add", text: "Extra check" }],
+    }
+    const countBefore = c.store.all("quest").filter(x => x.project === p.id).length
+    god.apply(p, undefined, [mSteer], steerAnswer, run1)
+    god.apply(p, undefined, [c.store.get("message", mSteer.id)!], steerAnswer, run2)
+    const countAfter = c.store.all("quest").filter(x => x.project === p.id).length
+    need(countAfter === countBefore + 1, `Applying steer(add) twice on stopped quest must create 1 follow-up, created ${countAfter - countBefore}`)
   })
 } finally {
   cleanup()

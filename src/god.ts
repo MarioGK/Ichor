@@ -2,6 +2,7 @@
  * The God of a workspace and its board. Every message of a person is an open note the moment it arrives, and only
  * a turn of the God that says what became of it closes it. Ichor keeps the board, not the model.
  */
+import { campaignName, nextOrder } from "./campaign.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
 import * as home from "./home.ts"
 import { alike } from "./leaders.ts"
@@ -66,6 +67,8 @@ const shortHash = (s: string) => Bun.hash(s).toString(36)
 
 /** Timings for settling old God threads after a fresh start; replaceable in trials. */
 export const freshTiming = { retryMs: 10 * 60_000, giveUpMs: 24 * 60 * 60_000 }
+/** How long an addition note (`Message.about`) may stay open before Ichor falls back to add(); replaceable in trials. */
+export const aboutTiming = { waitMs: 10 * 60_000 }
 const leavingBusy = new Set<string>()
 const leavingRetry = new Map<string, number>()
 const runKey = (r: Pick<Run, "server" | "thread">) => `${r.server}:${r.thread}`
@@ -296,11 +299,11 @@ function noSavePromptLine(room: string | undefined, notes: Note[], folderOn?: bo
   return `Folder files only: this turn may not ${action} (${why}).${rememberHint}${questHint}`
 }
 
-export function wish(p: Project, m: { id?: string; text: string; by?: string; room?: string; media?: string[]; re?: ReplyRef; hops?: number; back?: boolean; habit?: string }): Message {
+export function wish(p: Project, m: { id?: string; text: string; by?: string; room?: string; media?: string[]; re?: ReplyRef; about?: string; hops?: number; back?: boolean; habit?: string }): Message {
   const old = m.id ? get("message", m.id) : undefined
   if (old) return old
   if (project(p.id)?.archived ?? p.archived) throw new Error("This workspace is archived. Bring it back first.")
-  return save("message", { id: m.id ?? newId(), project: p.id, from: "you", text: hide(m.text).trim().slice(0, 20_000), by: m.by, room: m.room, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), hops: m.hops, back: m.back, habit: m.habit, at: Math.max(Date.now(), freshAt(p, m.room)), note: "open", missed: 0 } as Note)
+  return save("message", { id: m.id ?? newId(), project: p.id, from: "you", text: hide(m.text).trim().slice(0, 20_000), by: m.by, room: m.room, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, at: Math.max(Date.now(), freshAt(p, m.room)), note: "open", missed: 0 } as Note)
 }
 
 const openNotes = (p: Project) => all("message").filter(m => m.project === p.id && m.note === "open").sort(inOrder) as Note[]
@@ -308,11 +311,38 @@ const openNotes = (p: Project) => all("message").filter(m => m.project === p.id 
 const close = (m: Note, kind: NonNullable<Message["became"]>["kind"], quest?: Quest, why?: string, linkQuest?: string) =>
   save("message", { ...(get("message", m.id) ?? m), note: "done", state: undefined, became: { kind, quest: quest?.id, why }, quest: quest?.id ?? linkQuest } as Note)
 
-/** A note that already made a quest or already travels with one is closed, also when a crash came in between. */
+function aboutQuestOf(p: Project, room: string | undefined, m: Note): Quest | undefined {
+  if (!m.about) return undefined
+  const q = get("quest", m.about)
+  return q && q.project === p.id && (!room || q.room === room) ? q : undefined
+}
+
+/** Fallback for an addition note (`Message.about`) when the God gave up or 10 minutes passed: put words into the quest via add() and close as steer, once. */
+function fallbackAbout(p: Project, m: Note): boolean {
+  const cur = get("message", m.id) as Note | undefined
+  if (!cur || cur.note !== "open" || !cur.about) return false
+  if (project(p.id)?.archived) return false
+  const existing = all("quest").find(q => (q as Quest & { notes?: string[] }).notes?.includes(cur.id))
+  if (existing) {
+    close(cur, "quest", existing)
+    return true
+  }
+  const q = aboutQuestOf(p, cur.room, cur)
+  if (!q) return false
+  const target = add(q, cur.text, cur.media)
+  close(cur, "steer", target)
+  return true
+}
+
+/** A note that already made a quest or already travels with one is closed, also when a crash came in between. Timed-out or given-up addition notes fall back to add(). */
 function settleNotes(p: Project) {
+  const now = Date.now()
   for (const m of openNotes(p)) {
     const q = all("quest").find(q => (q as Quest & { notes?: string[] }).notes?.includes(m.id))
-    if (q) close(m, "quest", q)
+    if (q) { close(m, "quest", q); continue }
+    if (m.about && ((m.missed ?? 0) >= MISSES || now - m.at >= aboutTiming.waitMs)) {
+      fallbackAbout(p, m)
+    }
   }
 }
 
@@ -403,7 +433,9 @@ function noteMedia(p: Project, room: string | undefined, notes: Note[]): string[
 }
 
 function formatNote(p: Project, room: string | undefined, m: Note): string {
-  const head = `[${tag(m.id)}] ${who(m)}: ${m.text.slice(0, 8_000).replaceAll("\n", "\n    ")}${m.media ? ` (with ${m.media.length} file${m.media.length > 1 ? "s" : ""})` : ""}${m.missed ? " (you left this one out before: deal with it now)" : ""}`
+  const aq = aboutQuestOf(p, room, m)
+  const aboutLabel = aq ? ` (addition to quest ${aq.n}, "${aq.title}")` : ""
+  const head = `[${tag(m.id)}] ${who(m)}${aboutLabel}: ${m.text.slice(0, 8_000).replaceAll("\n", "\n    ")}${m.media ? ` (with ${m.media.length} file${m.media.length > 1 ? "s" : ""})` : ""}${m.missed ? " (you left this one out before: deal with it now)" : ""}`
   if (!m.re) return head
   const o = replyOrigin(p, room, m.re)
   const lines = [head, `    Replying to (quoted, not a new wish) — ${o.who}${o.when ? `, ${o.when}` : ""}:`]
@@ -695,7 +727,10 @@ export async function godStep(project_: Project) {
   drainLeaving(p)
   const cur = project(project_.id)
   if (!cur || cur.archived) return
-  return cur.reading?.length ? reading(cur) : starting(cur)
+  settleNotes(cur)
+  const after = project(project_.id)
+  if (!after || after.archived) return
+  return after.reading?.length ? reading(after) : starting(after)
 }
 
 /** Says once for each waiting message why nothing happens. The message stays on the board. */
@@ -1419,6 +1454,7 @@ function miss(p: Project, notes: Note[], why: string) {
     const now = get("message", m.id) as Note | undefined
     if (now?.note !== "open") continue
     const missed = (now.missed ?? 0) + 1
+    if (missed >= MISSES && now.about && fallbackAbout(p, now)) continue
     save("message", { ...now, missed, state: missed >= MISSES ? "failed" : undefined })
     if (missed === MISSES) tellChat(`missed-${m.id}`, p.id, `I could not deal with this message in ${MISSES} tries (${why.slice(0, 200)}): "${m.text.slice(0, 200)}". It stays open on my board. Say it again in other words.`, { room: m.room })
   }
@@ -1444,9 +1480,11 @@ function applyStep(
   const noteOf = (x: unknown) => typeof x === "string" ? byTag.get(x.replace(/[^0-9a-f]/gi, "").slice(-6)) : undefined
   const byNumber = (n: number) => all("quest").find(q => q.n === n && q.project === p.id && (!room || q.room === room))
   const reQuestOf = (m: Note) => {
-    if (!m.re?.quest) return undefined
-    const q = get("quest", m.re.quest)
-    return q && q.project === p.id && (!room || q.room === room) ? q : undefined
+    if (m.re?.quest) {
+      const q = get("quest", m.re.quest)
+      if (q && q.project === p.id && (!room || q.room === room)) return q
+    }
+    return aboutQuestOf(p, room, m)
   }
   const questWords = (m: Note) => {
     if (!m.re) return m.text
@@ -1485,12 +1523,29 @@ function applyStep(
   }
 
   const first = notePool[0] ?? notes[0]!
-  const closed = new Set<string>(notePool.filter(m => (get("message", m.id) ?? m).note === "done").map(m => m.id))
+  const preClosed = new Map<string, Message["became"]>(
+    notePool
+      .map(m => get("message", m.id) ?? m)
+      .filter(m => m.note === "done")
+      .map(m => [m.id, m.became]),
+  )
+  const closed = new Set<string>(preClosed.keys())
   const doneNote = (m: Note, kind: NonNullable<Message["became"]>["kind"], q?: Quest, why?: string, linkQuest?: string) => {
     closed.add(m.id)
     const cur = get("message", m.id) as Note | undefined
     if (cur?.note === "done") return
     close(m, kind, q, why, linkQuest)
+  }
+
+  const ensureCampaignNext = (base: Quest): Quest["campaign"] => {
+    let cur = get("quest", base.id) ?? base
+    let camp = cur.campaign
+    if (!camp) {
+      camp = { id: newId(), name: campaignName(cur.title), order: 1 }
+      cur = save("quest", { ...cur, campaign: camp })
+    }
+    const order = nextOrder(all("quest").filter(o => o.project === p.id), camp.id)
+    return { id: camp.id, name: camp.name, order }
   }
 
   // 1. Apply quests at once and guard against duplicates across steps.
@@ -1502,14 +1557,38 @@ function applyStep(
     if (!from.length) from = notes.length === 1 ? notes : said.filter(s => s.kind === "quest" && !claimed.has(s.m.id)).map(s => s.m)
     if (!title || !goal || !from.length) continue
     for (const m of from) claimed.add(m.id)
+    // Do not create a quest from notes that were already settled as steer/dropped (e.g., after fallback or restart).
+    if (from.every(m => preClosed.has(m.id) && preClosed.get(m.id)?.kind !== "quest")) continue
     const dup = (turn.done.quests ?? []).find(dq =>
       dq.notes.some(id => from.some(m => m.id === id)) && (dq.title.toLowerCase() === title.toLowerCase() || alike(dq.title, title))
     )
-    const existing = dup
+    let existing = dup
       ? all("quest").find(q => q.project === p.id && q.n === dup.n)
       : all("quest").find(q => q.project === p.id && (q.title === title || alike(q.title, title)) && (q as Quest & { notes?: string[] }).notes?.some(id => from.some(m => m.id === id)))
+    if (!existing && wanted.length === 1) {
+      const prevQuestId = from.map(m => preClosed.get(m.id)).find(b => b?.kind === "quest" && b.quest)?.quest
+      if (prevQuestId) existing = get("quest", prevQuestId)
+    }
+    const rawNext = x?.next
+    const nextNum = typeof rawNext === "number" ? rawNext
+      : typeof rawNext === "string" && /^\d+$/.test(rawNext.trim()) ? Number(rawNext.trim())
+      : NaN
+    const nextTarget = Number.isInteger(nextNum) && nextNum > 0 ? byNumber(nextNum) : undefined
+    const aboutTarget = from.map(m => aboutQuestOf(p, room, m)).find((q): q is Quest => !!q)
+    const chainQuest = nextTarget ?? aboutTarget
+    const campaign = !existing && chainQuest ? ensureCampaignNext(chainQuest) : undefined
     const by = from.find(m => m.by)?.by
-    const q = existing ?? post(p, { title, goal, words: from.map(questWords).filter(Boolean), media: noteMedia(p, room, from), room, by, hero: clean(x.leader, 60).replace(/\s*\(.*$/, "") || undefined, notes: from.map(m => m.id) })
+    const q = existing ?? post(p, {
+      title,
+      goal,
+      words: from.map(questWords).filter(Boolean),
+      media: noteMedia(p, room, from),
+      room,
+      by,
+      hero: clean(x.leader, 60).replace(/\s*\(.*$/, "") || undefined,
+      notes: from.map(m => m.id),
+      ...(campaign && { campaign }),
+    })
     if (!existing) {
       turn.done.quests = [...(turn.done.quests ?? []), { n: q.n, title: q.title, notes: from.map(m => m.id) }]
     }
@@ -1526,7 +1605,10 @@ function applyStep(
   for (const n of new Set([...steers.map(s => s.n), ...said.filter(s => s.kind === "steer").map(s => s.quest)])) {
     const q = byNumber(n)
     if (!q) continue
-    const from = said.filter(s => s.kind === "steer" && s.quest === n && !closed.has(s.m.id)).map(s => s.m)
+    const saidForN = said.filter(s => s.kind === "steer" && s.quest === n)
+    const from = saidForN.filter(s => !closed.has(s.m.id)).map(s => s.m)
+    if (saidForN.length > 0 && !from.length) continue
+    if (!from.length && notePool.every(m => closed.has(m.id))) continue
     const todo = steers.filter(s => s.n === n)
     if (!todo.length) todo.push({ n, do: "add", text: "" })
     let now: Quest = q

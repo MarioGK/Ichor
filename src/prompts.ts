@@ -27,13 +27,13 @@ export const GOD = `God here; never edit code. End each note: quest/steer/answer
 
 /** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
 export const ABILITIES: Record<AbilityKey, string> = {
-  steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop","text":""}] (note "steer", quest:N).`,
-  leader: `- leader: add "leader":"Name" in quests[] when a Leader is named.`,
+  steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop","text":""}] ("steer",quest:N); add=same topic, new topic->quests[] with "next":N.`,
+  leader: `- leader: "leader":"Name" in quests[] when named.`,
   tell: `- tell: "tell":[{"god":"Name","text":""}] for another God (note "answer").`,
-  routines: `- routines: "routines":[{"when":"English","text":""}] for repeating wishes only (note "answer").`,
+  routines: `- routines: "routines":[{"when":"English","text":""}] repeating wishes only ("answer").`,
   remember: `- remember: "remember":["fact"] for plain lasting facts (note "answer").`,
   folder: `- folder: "save":[{"file":"","why":""}+"add"|"text"|"old"+"new"] (how-to, not facts; say path), "read":["path|dir"]. Paths: skills/<k>/SKILL.md (--- name: <k>, description ---), god/INSTRUCTIONS.md, god/<ws>/INSTRUCTIONS.md.`,
-  room: `- room: Guests read here; say nothing from owner's chat or folder.`,
+  room: `- room: Guests read; omit owner's chat/folder.`,
 }
 
 export const ABILITIES_ORDER: readonly AbilityKey[] = ["steer", "leader", "tell", "routines", "remember", "folder", "room"]

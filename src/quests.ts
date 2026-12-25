@@ -3,10 +3,10 @@
  * Every step is stored before the next one, so a restart goes on where it was. No code and no model runs here.
  */
 import { absentPrompt, findAbsentFiles, isOpenQuest, planPaths, readWaits, splitWaitable } from "./absent.ts"
-import { canCut, hasSplit, orderShifts, readSplit, splitChatMessage, tooBig, type ParsedSplit } from "./campaign.ts"
+import { canCut, hasSplit, nextOrder, orderShifts, readSplit, sortsThroughGod, splitChatMessage, tooBig, type ParsedSplit } from "./campaign.ts"
 import { cleanQuest, due, sweepOld } from "./cleanup.ts"
 import { git, type Git } from "./git.ts"
-import { godFailed, godStep } from "./god.ts"
+import { godFailed, godStep, wish } from "./god.ts"
 import { probe } from "./going.ts"
 import { homeTick, recordPlan } from "./home.ts"
 import { alike, brief, cleanPath, delivered, heroFor, known, knows, overlap, rested, setField, speak, tavernFor, touches } from "./leaders.ts"
@@ -684,8 +684,20 @@ export function add(quest: Quest, text: string, media?: string[]): Quest {
   if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
   text = hide(text).trim().slice(0, 20_000)
   if (!text) return q
-  if (q.state === "delivered" || q.state === "stopped" || q.state === "pushing" || q.state === "going")
-    return post(p, { title: q.title, goal: `A follow-up to quest ${q.n} "${q.title}", which ${q.state === "pushing" ? "is on its way to the main branch" : q.state === "going" ? "is going live" : `is ${q.state}`}: ${text}`, words: [text], media, room: q.room, by: q.by })
+  if (q.state === "delivered" || q.state === "stopped" || q.state === "pushing" || q.state === "going") {
+    const campaign = q.campaign
+      ? { ...q.campaign, order: nextOrder(all("quest").filter(o => o.project === p.id), q.campaign.id) }
+      : undefined
+    return post(p, {
+      title: q.title,
+      goal: `A follow-up to quest ${q.n} "${q.title}", which ${q.state === "pushing" ? "is on its way to the main branch" : q.state === "going" ? "is going live" : `is ${q.state}`}: ${text}`,
+      words: [text],
+      media,
+      room: q.room,
+      by: q.by,
+      ...(campaign && { campaign }),
+    })
+  }
   let words = q.words
   let part = q.part
   if (!q.words?.includes(text)) {
@@ -737,11 +749,11 @@ export function add(quest: Quest, text: string, media?: string[]): Quest {
 }
 const added = (text: string) => ({ title: "Add what was asked for", brief: `This was added to the quest after the other tasks:\n${text}`, role: "builder" as const, done_means: "What was added is there, and the checks of the repository pass.", needsProof: true })
 
-export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "change" | "say" | "model" | "later" | (string & {}), text = "") {
+export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "change" | "say" | "model" | "later" | (string & {}), text = "", by?: string): { note?: string } | void {
   const q = fresh(quest), p = q && get("project", q.project)
   if (!q || !p) return
   if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
-  text = hide(text).trim().slice(0, 8_000)
+  text = hide(text).trim().slice(0, what === "say" ? 20_000 : 8_000)
   const set = (change: Partial<Kept>, ...events: Event[]) => writeQuest(q, change, ...events)
   const dropWaits = () => { for (const t of tasksOf(q)) taskWaits.delete(t.id) }
   if (what === "go" && q.state === "asking") set({ state: "working", ...(q.ready === undefined && { ready: Date.now() }), why: undefined }, ...closeWait(q), { what: "go" })
@@ -804,7 +816,16 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     for (const k of [...fails.keys()]) if (k.includes(q.id)) fails.delete(k)
     set({ instead: { ...q.instead, [q.wants.tier]: chosen }, why: undefined }, ...closeWait(q))
   } else if (what === "change" && q.state === "asking" && text) add(q, text)
-  else if (what === "say" && text) add(q, text)
+  else if (what === "say" && text) {
+    if (sortsThroughGod(q)) {
+      const writer = by
+        ?? all("user").find(u => u.role === "owner")?.id
+        ?? (q.by && get("user", q.by)?.role !== "guest" ? q.by : undefined)
+      const note = wish(p, { text, by: writer, room: q.room, about: q.id })
+      return { note: note.id }
+    }
+    add(q, text)
+  }
 }
 
 // --- One step of a quest ---

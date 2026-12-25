@@ -227,7 +227,7 @@ export type Message = {
   asks?: boolean
   /** Up to two short suggested answers for a God question (asks === true). */
   answers?: string[]
-  /** Open note id that a God wait message is about; settled once that note is no longer open. */
+  /** On a God wait message: open note id it waits on. On a person's note: quest id this addition is about. */
   about?: string
   /** The habit that sent this message, when it came from an owner routine. */
   habit?: string

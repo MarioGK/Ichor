@@ -27,6 +27,8 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react"
+import { sortsThroughGod } from "../../campaign.ts"
+import { hide } from "../../secret.ts"
 import {
   badge,
   needsYou,
@@ -59,6 +61,7 @@ import { playMomentSound } from "../effects/sound.ts"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
 import { canOrderSmall, isBehind, shortModel } from "../promises.tsx"
+import { questAdditions } from "../quest.tsx"
 import { questPath } from "../ui.tsx"
 import { busy, clock, go, isShortCheck, over, safeLink, span, Tile, WorkspaceLogo } from "../ui.tsx"
 import { roleNames } from "../way.tsx"
@@ -1081,16 +1084,26 @@ function CardActionRow({
   full,
   tell,
   hidePrimary,
+  room,
 }: {
   q: Quest
   status: Status
   full?: boolean
   tell: (what: string, text?: string) => boolean
   hidePrimary?: boolean
+  room?: Room
 }) {
+  const live = useLive()
   const [write, setWrite] = useState<"change" | "add">()
   const [draft, setDraft] = useState("")
+  const [pending, setPending] = useState<string[]>([])
+  useEffect(() => { setPending([]) }, [q.id])
   const mainAction = status.act?.what
+
+  const additions = useMemo(
+    () => (full ? questAdditions(q, live.message, live.quest, room, pending) : []),
+    [full, q, live.message, live.quest, room, pending],
+  )
 
   const hasModelPicker = !!q.wants && !over(q)
   const act = status.act
@@ -1107,12 +1120,14 @@ function CardActionRow({
 
   const showMainHere = !!act && !hidePrimary
   const hasAny = showMainHere || others.length > 0 || showAnyway || showResume || showStoppedAgain || changes || adds || showPause || showStop
-  if (!hasAny && !write) return null
+  if (!hasAny && !write && !additions.length) return null
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
     const text = draft.trim()
-    if (text && tell(write === "change" && q.state === "asking" ? "change" : "say", text)) {
+    const what = write === "change" && q.state === "asking" ? "change" : "say"
+    if (text && tell(what, text)) {
+      if (what === "say" && sortsThroughGod(q)) setPending(p => [...p, hide(text).trim()])
       setDraft("")
       setWrite(undefined)
     }
@@ -1120,7 +1135,7 @@ function CardActionRow({
 
   return (
     <>
-      <div className="gb-actions" data-needs={status.needs || undefined}>
+      {hasAny && <div className="gb-actions" data-needs={status.needs || undefined}>
         {showMainHere && (
           <Button
             kind={status.needs ? "you" : "main"}
@@ -1182,7 +1197,7 @@ function CardActionRow({
             Stop
           </Button>
         )}
-      </div>
+      </div>}
 
       {others.length > 0 && (
         <details className="gb-other-models" open={!act || undefined}>
@@ -1246,6 +1261,30 @@ function CardActionRow({
             </Button>
           </div>
         </form>
+      )}
+
+      {additions.length > 0 && (
+        <div className="quest-additions" role="status" aria-live="polite">
+          {additions.map(a =>
+            a.kind === "sorting" ? (
+              <p key={a.id} className="quest-addition">
+                Addition arrived, sorting now: <span className="quest-addition-words">{a.text}</span>
+              </p>
+            ) : (
+              <p key={a.id} className="quest-addition">
+                {a.href && a.quest ? (
+                  <a href={a.href}>
+                    Became next quest #{a.quest.n}: {a.quest.title}
+                  </a>
+                ) : (
+                  <>
+                    Became the next quest: <span className="quest-addition-words">{a.text}</span>
+                  </>
+                )}
+              </p>
+            ),
+          )}
+        </div>
       )}
     </>
   )
@@ -1534,6 +1573,7 @@ export const QuestCardView = memo(function QuestCardView({
               full={full}
               tell={tell}
               hidePrimary={showPrimaryOnRow}
+              room={room}
             />
           )}
 
