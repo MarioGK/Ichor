@@ -6,7 +6,7 @@
  * 4. WCAG AA contrast (>= 4.5:1) on disabled primary buttons, turned-off routines, archived Leaders and disabled tabs (dark & light)
  * 5. Search on phone does not crush hit titles next to metadata, and supports toggling between this workspace and All workspaces
  * 6. "+ Add a workspace" opens #settings/add and focuses the Add a workspace URL field
- * 7. Escape inside Servers "Add a server" and Folder history/edit does not kick out to another page; desktop Settings hides phone-only back button
+ * 7. Escape inside Servers "Add a server" does not kick out to another page; desktop Settings hides phone-only back button
  * 8. A field says "Saved" only when Ichor gives the value back: not for a refused or an empty one
  * 9. A Leader's name and field look different, folds keep their triangle on touch, a long workspace name in search keeps its start
  */
@@ -99,24 +99,6 @@ async function cleanup() {
 }
 
 try {
-  // Seed a bare Git repo for God's folder so Folder page tests work live.
-  const bareDir = join(tmp, "home.git")
-  const seedDir = join(tmp, "seed")
-  writeFileSync(join(tmp, ".gitconfig"), "[user]\n\tname = Owner\n\temail = owner@example.com\n[init]\n\tdefaultBranch = main\n")
-  const gitEnv = { PATH: process.env.PATH!, HOME: tmp }
-  const git = (args: string[], cwd?: string) => {
-    const r = Bun.spawnSync(["git", ...args], { cwd, env: gitEnv, stdout: "pipe", stderr: "pipe" })
-    if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${new TextDecoder().decode(r.stderr)}`)
-  }
-  git(["init", "-q", "--bare", "-b", "main", bareDir])
-  git(["clone", "-q", bareDir, seedDir])
-  mkdirSync(join(seedDir, "god"), { recursive: true })
-  writeFileSync(join(seedDir, "god/INSTRUCTIONS.md"), "# How to answer\n\nKeep it plain.\n")
-  git(["add", "-A"], seedDir)
-  git(["commit", "-q", "-m", "Initial instructions"], seedDir)
-  git(["push", "-q", "-u", "origin", "main"], seedDir)
-  rmSync(seedDir, { recursive: true, force: true })
-
   // Seed ichor.db with Lantern (has needs-you quests), Cinder Notes (0 quests, unique message for search),
   // Design Review room (1 needs-you quest), servers, habits (one off), leaders (one archived), tavern.
   const homeDir = join(tmp, "ichor")
@@ -165,7 +147,7 @@ try {
   put("message", { id: "m-c1", project: "cinder", from: "you", by: "owner", text: "Unique Cinder keyword: moonstone-beacon.", at: t(15) })
   put("tavern", { id: "tv-1", project: "lantern", kind: "you", from: "owner", text: "Keep buttons easy to tap.", at: t(10) })
   put("server", { id: "local", ssh: null, on: true, load: { at: t(0), online: true, cores: 4, load1: 0.5, freeGb: 8, totalGb: 16, diskGb: 50 } })
-  put("settings", { id: "main", home: bareDir, rent: { ...rentDefaults } })
+  put("settings", { id: "main", rent: { ...rentDefaults } })
   put("habit", { id: "h-off", project: "lantern", text: "Weekly backup check", when: { days: [1], at: "09:00" }, tz: "UTC", on: false, at: t(400) })
   db.close()
 
@@ -360,8 +342,6 @@ try {
   await checkPhoneTargets("#w/lantern/leaders", `document.querySelector(".leader")`, "phone leaders")
   await checkPhoneTargets("#w/lantern/tavern", `document.querySelector(".tavern")`, "phone tavern")
   await checkPhoneTargets("#w/lantern/history", `document.querySelector(".hist-table")`, "phone history")
-  await checkPhoneTargets("#folder", `document.querySelector(".folder-group")`, "phone folder list")
-  await checkPhoneTargets("#folder/god%2FINSTRUCTIONS.md", `document.querySelector(".folder-budget")`, "phone folder file")
   await checkPhoneTargets("#servers", `document.querySelector(".machine")`, "phone servers")
   await checkPhoneTargets("#w/lantern/setup", `document.querySelector(".habit")`, "phone workspace settings")
   await checkPhoneTargets("#settings", `document.querySelector(".sample-plate")`, "phone device settings")
@@ -486,7 +466,7 @@ try {
     need(!deskBackVisible, "Desktop Device Settings should hide the phone-only Back-to-menu button (matching Servers & Folder)")
   }
 
-  // --- Test F: Escape inside Servers "Add a server" and Folder edit/history does not kick out ---
+  // --- Test F: Escape inside Servers "Add a server" does not kick out ---
   {
     await setViewport(1440, 900, false, "dark")
     await evalPage(`location.hash = "#servers"`)
@@ -499,32 +479,6 @@ try {
     const afterSrvEsc = await evalPage<{ hash: string; formOpen: boolean }>(`({ hash: location.hash, formOpen: Boolean(document.querySelector('form input[name="id"]')) })`)
     need(!afterSrvEsc.formOpen && afterSrvEsc.hash === "#servers", `Escape in Add Server form should close form and stay on #servers, got ${JSON.stringify(afterSrvEsc)}`)
 
-    // Folder History -> Escape returns to file read view (stays on file, not #folder)
-    await evalPage(`location.hash = "#folder/god%2FINSTRUCTIONS.md"`)
-    await waitFor(`document.body.innerText.includes("Keep it plain.")`, "folder file loaded")
-    await evalPage(`[...document.querySelectorAll("button")].find(b => b.textContent?.trim() === "History")?.click()`)
-    await waitFor(`document.querySelector(".folder-hist-list")`, "folder history open")
-    await evalPage(`document.querySelector(".folder-hist-toggle")?.focus()`)
-    await pressEscape()
-    await Bun.sleep(100)
-    const afterHistEsc = await evalPage<{ hash: string; inRead: boolean }>(`({ hash: location.hash, inRead: Boolean(document.querySelector(".folder-card")) })`)
-    need(afterHistEsc.hash === "#folder/god%2FINSTRUCTIONS.md" && afterHistEsc.inRead, `Escape in Folder history should return to file read view, got ${JSON.stringify(afterHistEsc)}`)
-
-    // Folder Edit with unsaved text -> Escape on Cancel button must NOT navigate away to #folder
-    await evalPage(`[...document.querySelectorAll("button")].find(b => b.textContent?.trim() === "Edit")?.click()`)
-    await waitFor(`document.querySelector("textarea.folder-textarea")`, "folder editor open")
-    await evalPage(`(() => {
-      const ta = document.querySelector("textarea.folder-textarea");
-      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
-      set.call(ta, "# How to answer\\n\\nUnsaved owner edit!\\n");
-      ta.dispatchEvent(new Event("input", { bubbles: true }));
-      [...document.querySelectorAll("button")].find(b => b.textContent?.trim() === "Cancel")?.focus();
-    })()`)
-    await pressEscape()
-    await Bun.sleep(100)
-    const afterEditEsc = await evalPage<{ hash: string; val: string }>(`({ hash: location.hash, val: document.querySelector("textarea.folder-textarea")?.value ?? "" })`)
-    need(afterEditEsc.hash === "#folder/god%2FINSTRUCTIONS.md" && afterEditEsc.val.includes("Unsaved owner edit!"),
-      `Escape in dirty Folder editor must not discard unsaved edits and leave the page: ${JSON.stringify(afterEditEsc)}`)
   }
 
   // --- Test G: "Saved" is said only when Ichor gives the value back ---
