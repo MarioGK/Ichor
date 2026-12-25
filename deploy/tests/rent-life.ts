@@ -12,6 +12,7 @@ type Made = { id: string; status: string; type: string; metadata: Record<string,
 const instances: Made[] = []
 const billing = { balance_usd: 25, past_due: false, memory_limit_gb: 40 }
 const did: string[] = [], bodies: Record<string, any>[] = []
+const LONG = Buffer.from("äöü€ long output\n".repeat(60_000))
 let gate: Promise<void> | undefined, githubTries = 0, keyDead = true
 
 const away = Bun.serve({
@@ -25,7 +26,16 @@ const away = Bun.serve({
       // A public repository: anybody reads it, this key does not write there.
       return new Response("", { status: u.pathname.startsWith("/mine/") ? 200 : 403 })
     }
-    if (u.pathname.endsWith("/exec")) { await r.json(); return Response.json({ exit_code: 0, stdout: "@load 0.1 8 0 100 1 200\n@mem 30000000 32000000\n@disk 40000000\n@t3 200\n@done\n", stderr: "" }) }
+    if (u.pathname.endsWith("/exec")) {
+      const b = await r.json() as { command: string; user?: string }
+      if (b.user === "root") did.push("root")
+      // One that says more than Agent 37 lets through at once: it is fetched in parts.
+      const inner = Buffer.from(b.command.match(/printf %s '([^']+)' \| base64 -d > \$d\/s/)?.[1] ?? "", "base64").toString(), mark = b.command.match(/@long-[0-9a-f-]+/)?.[0]
+      if (inner.includes("LONG")) return Response.json({ exit_code: 0, stdout: `${mark} ${LONG.length} /tmp/x/o\n`, stderr: "" })
+      const part = b.command.match(/^tail -c \+(\d+) \/tmp\/x\/o \| head -c (\d+)/)
+      if (part) return Response.json({ exit_code: 0, stdout: LONG.subarray(+part[1]! - 1, +part[1]! - 1 + +part[2]!).toString("base64"), stderr: "" })
+      return Response.json({ exit_code: 0, stdout: "@load 0.1 8 0 100 1 200\n@mem 30000000 32000000\n@disk 40000000\n@t3 200\n@done\n", stderr: "" })
+    }
     const [, , , id, what] = u.pathname.split("/")
     if (u.pathname === "/v1/billing") return Response.json(billing)
     if (u.pathname === "/v1/usage") return Response.json({ instances: [] })
@@ -76,7 +86,7 @@ try {
   const until = async (what: string, ok: () => unknown, ms = 6_000) => { for (const end = Date.now() + ms; !ok(); await Bun.sleep(10)) if (Date.now() > end) throw new Error(`${what} ${JSON.stringify({ did, state: state(), rented: rented() })}`) }
 
   rent()
-  const loop = elastic.runElastic({ tickMs: 10, patienceMs: 30, retryMs: 100, lookMs: 60, settleMs: 0, signal: ac.signal })
+  const loop = elastic.runElastic({ tickMs: 10, patienceMs: 30, retryMs: 100, lookMs: 60, settleMs: 0, shopMs: 50, signal: ac.signal })
 
   // A key that GitHub does not know is said at once and to the owner, also when nothing waits.
   await until("A dead key is not said at once.", () => state()?.why?.includes("does not know Ichor's key any more"))
@@ -138,7 +148,33 @@ try {
   servers.forgetWaiting("a")
   rent({ idle_min: 0.001, delete_days: 0 })
   await until("The machine is not deleted.", () => !rented().length && !instances.length)
+
+  // A test that waits for a workshop gets a machine as one more, though agents find room at home.
+  const shop = await import("../../src/shop.ts")
+  const roomy = () => store.save("server", { id: "own", ssh: null, on: true, load: { at: Date.now(), online: true, cores: 8, load1: 1, freeGb: 20, totalGb: 32, diskGb: 50 } })
   clearInterval(keep)
+  roomy()
+  rent({ idle_min: 0.001 })
+  const mine_ = shop.takeShop(mine, "the first test")!
+  need(mine_.server.id === "own", "The first test does not run at home.")
+  let second: ReturnType<typeof shop.takeShop>
+  const ask = setInterval(() => { roomy(); if (rented()[0]?.rented?.state === "awake" && rented()[0]!.on) load(); second ??= shop.takeShop(mine, "the second test") }, 20)
+  await until("No machine is made for a test that waits.", () => second)
+  need(second!.server.rented?.project === "a", "The second test runs somewhere else.")
+  await Bun.sleep(300)
+  need(one().rented!.state === "awake", "The machine falls asleep in the middle of a test.")
+  const { exec } = await import("../../src/agent37.ts")
+  const long = await exec(one().rented!.instance, "echo LONG")
+  need(long.ok && long.out === LONG.toString(), `Long output does not come back whole: ${long.out.length} of ${LONG.toString().length}`)
+  clearInterval(ask)
+  second!.leave(); mine_.leave()
+  await until("It does not sleep after the test.", () => one().rented!.state === "asleep")
+  // Another size: the one that sleeps is ended, so that the next one has it.
+  rent({ idle_min: 5, cpu: 4, memory_gb: 16 })
+  await until("A sleeping machine of another size stays.", () => !rented().length && !instances.length)
+  const before2 = did.length
+  await Bun.sleep(400)
+  need(!did.slice(before2).includes("start"), "It is woken although no test waits any more.")
   ac.abort()
   await loop
   console.log(`The life of a rented machine works: ${did.join(", ")}.`)
