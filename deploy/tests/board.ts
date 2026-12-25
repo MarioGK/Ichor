@@ -84,7 +84,7 @@ for (const q of quests) {
     need(html.includes(`data-quest="${q.id}"`), `${tag}: missing data-quest anchor`)
     need(html.includes(`data-state="${q.state}"`), `${tag}: missing data-state anchor`)
     need(html.includes('class="face"'), `${tag}: missing .face anchor for owner`)
-    for (const stepLabel of ["Plan", "Build", "Check", "Judge", "Live"]) {
+    for (const stepLabel of ["Plan", "Build", "Check", "Angel", "Live"]) {
       need(html.includes(`>${stepLabel}<`), `${tag}: missing step ${stepLabel}`)
     }
     if (q.state !== "delivered" && q.state !== "stopped") {
@@ -145,7 +145,7 @@ for (const q of quests) {
   need(!guestHtml.includes("stepline-usual"), `${gTag}: guest must see no usual times`)
   need(!guestHtml.includes('class="age"'), `${gTag}: guest must see no age`)
   need(!guestHtml.includes("Thread"), `${gTag}: guest must see no thread links`)
-  need(!guestHtml.includes("Taken for granted") && !guestHtml.includes("What the Judge saw"), `${gTag}: guest must see no owner review lists`)
+  need(!guestHtml.includes("Taken for granted") && !guestHtml.includes("What the Angel saw"), `${gTag}: guest must see no owner review lists`)
   if (q.why && q.why.length >= 16) {
     need(!hasText(guestHtml, q.why), `${gTag}: guest leaked raw q.why`)
   }
@@ -192,8 +192,8 @@ for (const q of quests) {
   const pushLive = renderCard("push_ask")
   need(pushLive.includes(">Put it live<"), "push? (live): missing Put it live")
   need(pushLive.includes('class="card-proof"'), "push?: missing proof count line")
-  need(pushLive.includes("What the Judge saw"), "push?: missing What the Judge saw")
-  need(pushLive.indexOf('class="card-proof"') < pushLive.indexOf("What the Judge saw"), "push?: proof count must appear above What the Judge saw")
+  need(pushLive.includes("What the Angel saw"), "push?: missing What the Angel saw")
+  need(pushLive.indexOf('class="card-proof"') < pushLive.indexOf("What the Angel saw"), "push?: proof count must appear above What the Angel saw")
   need(pushLive.includes(">Change something<") && pushLive.includes(">Stop<"), "push?: missing Change something / Stop")
 
   const noLiveProject: Project = { ...project, live: undefined }

@@ -13,7 +13,7 @@ export const TIERS: readonly Tier[] = ["god", "leader", "party", "judge", "helpe
 const RULES: readonly Project["rule"][] = ["any", "only", "but"]
 
 export const tierName = (t: Tier): string =>
-  t === "god" ? "God" : t === "leader" ? "Leader" : t === "party" ? "Party" : t === "judge" ? "Judge" : "Helpers"
+  t === "god" ? "God" : t === "leader" ? "Leader" : t === "party" ? "Party" : t === "judge" ? "Angel" : "Helpers"
 
 export const isArchived = (p?: Project): boolean => Boolean((p as (Project & { archived?: unknown }) | undefined)?.archived)
 

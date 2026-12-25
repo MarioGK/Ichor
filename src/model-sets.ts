@@ -116,7 +116,7 @@ const SET_SPECS: readonly { id: SetId; name: string; about: string; tiers: Recor
   {
     id: "best",
     name: "Best",
-    about: "Strongest available models, with high thinking for Leader and Judge.",
+    about: "Strongest available models, with high thinking for Leader and Angel.",
     tiers: {
       god: { families: ["fable", "opus", "gpt-astra", "gemini-neon", "gpt-sol", "sonnet", "glm", "deepseek-pro"], level: "high" },
       leader: { families: ["fable", "opus", "gpt-astra", "gemini-neon", "gpt-sol", "sonnet", "glm", "deepseek-pro"], level: "max" },
@@ -128,7 +128,7 @@ const SET_SPECS: readonly { id: SetId; name: string; about: string; tiers: Recor
   {
     id: "saving",
     name: "Saving",
-    about: "Light models for Party and Helpers while keeping a strong Judge.",
+    about: "Light models for Party and Helpers while keeping a strong Angel.",
     tiers: {
       god: { families: ["sonnet", "gemini-helium", "gpt-terra", "glm-flash", "deepseek-flash", "gemini-hydrogen", "haiku", "gpt-luna", "gemini-neon", "opus"], level: "low" },
       leader: { families: ["sonnet", "gemini-neon", "gpt-sol", "glm", "gpt-terra", "opus", "deepseek-pro", "gemini-helium"], level: "medium" },
@@ -190,7 +190,7 @@ export function example(list: readonly Pickable[]): string {
 
   const parts: string[] = []
   if (hasNeon) parts.push("Gemini Neon builds: most tasks, pages and pictures, and reviews with fresh eyes.")
-  if (hasOpus) parts.push("Claude Opus plans, judges, and takes what is hard or risky: the engine, saving, security, repairs that failed once.")
+  if (hasOpus) parts.push("Claude Opus plans, is the Angel, and takes what is hard or risky: the engine, saving, security, repairs that failed once.")
   if (hasSonnet) parts.push(`Claude Sonnet tries out what ${hasNeon ? "Neon" : "others"} built and takes medium tasks.`)
   if (hasHaiku) parts.push("Claude Haiku only looks up and runs checks, never the last word.")
   parts.push("When one has reached its limit, take the next one that is free.")

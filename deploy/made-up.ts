@@ -376,7 +376,7 @@ put("working_repair_judge", mkQuest({
   ],
 }), [
   mkTask({ id: "q-wr-1", quest: "q-working-repair", n: 1, title: "Broadcast bookmark changes", state: "done", result: "Tabs listen for storage updates." }),
-  mkTask({ id: "q-wr-2", quest: "q-working-repair", n: 2, title: "Repair what the judge found", plain: "Clear the bookmark badge in other tabs when an item is removed.", role: "repair", state: "running", run: { server: "north", thread: "th-wr-2", link: "", model: "atelier/spark:medium", started: ago(15) } }),
+  mkTask({ id: "q-wr-2", quest: "q-working-repair", n: 2, title: "Repair what the Angel found", plain: "Clear the bookmark badge in other tabs when an item is removed.", role: "repair", state: "running", run: { server: "north", thread: "th-wr-2", link: "", model: "atelier/spark:medium", started: ago(15) } }),
 ])
 
 // 17. Working: joining with other work.
@@ -744,7 +744,7 @@ const pauseBefores: [string, number, QuestState | undefined, string][] = [
   ["paused_planning", 37, "planning", "planning"],
   ["paused_asking", 38, "asking", "review"],
   ["paused_working", 39, "working", "building"],
-  ["paused_judging", 40, "judging", "judging"],
+  ["paused_judging", 40, "judging", "Angel"],
   ["paused_push_ask", 41, "push?", "approval"],
   ["paused_pushing", 42, "pushing", "adding"],
   ["paused_going", 43, "going", "live"],
@@ -772,7 +772,7 @@ const stuckSpecs: [StuckCause, number, string, string][] = [
   ["merge", 47, "Update shared toolbar buttons", "Others changed the same places 6 times before it was done. Try again when less is going on."],
   ["send", 48, "Add compact summary footer", "It could not be pushed: remote rejected non-fast-forward on origin/main."],
   ["live", 49, "Refresh weekly email digest", "It is on main, but lantern.example.invalid still runs deadbeef1 after 30 minutes."],
-  ["answer", 50, "Add spellcheck hint on titles", "The judge gave no verdict with proof"],
+  ["answer", 50, "Add spellcheck hint on titles", "The Angel gave no verdict with proof"],
   ["error", 51, "Import plain text outline", "Unexpected disk read failure while preparing worktree."],
 ]
 for (const [cause, n, title, rawWhy] of stuckSpecs) {
@@ -1206,7 +1206,7 @@ put("proof_legacy", mkQuest({
         of: i,
         what: `Requirement ${i}: verify accessibility detail number ${i} across views`,
         there: true,
-        saw: `Judge manually inspected requirement ${i}.`,
+        saw: `Angel manually inspected requirement ${i}.`,
         proofs: [],
       })
     } else if (i === pictureAt) {
@@ -1328,7 +1328,7 @@ put("proof_long", mkQuest({
       of: 2,
       what: "Ensure a second unusually long unverified requirement with SuperLongCamelCaseIdentifierWithoutSpacesAnywhereInTheText displays Not proven and wraps cleanly without horizontal overflow",
       there: true,
-      saw: "Checked manually on narrow viewport with unbroken_judge_comment_token_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.",
+      saw: "Checked manually on narrow viewport with unbroken_angel_comment_token_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.",
       proofs: [],
     },
   ],

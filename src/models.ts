@@ -128,6 +128,8 @@ export function allow(p: Project, tier: Tier, name: unknown): string | undefined
 
 export type Wait = { wait: string; owner?: boolean; wants?: Quest["wants"]; cause?: WaitCause }
 
+const tierWord = (tier: Tier) => tier === "judge" ? "Angel" : tier
+
 /** The model to use for a tier, or why it waits (and which others the owner may choose). */
 export function pick(p: Project, tier: Tier, x: { wanted?: string; own?: Partial<Record<Tier, string>>; instead?: Partial<Record<Tier, string>> } = {}): { model: string } | Wait {
   const now = Date.now()
@@ -136,7 +138,7 @@ export function pick(p: Project, tier: Tier, x: { wanted?: string; own?: Partial
   const first = list[0]
   const own = x.own?.[tier]?.trim() || undefined
   const want = own ?? allow(p, tier, x.wanted) ?? first
-  if (!want) return { wait: `No model is chosen for the ${tier}. Choose one in the settings of the workspace.`, owner: true, cause: "owner" }
+  if (!want) return { wait: `No model is chosen for the ${tierWord(tier)}. Choose one in the settings of the workspace.`, owner: true, cause: "owner" }
   const until = (m: string) => limitUntil(m, now)
   const free = (m: string) => !until(m)
   if (free(want)) return { model: want }
@@ -148,7 +150,7 @@ export function pick(p: Project, tier: Tier, x: { wanted?: string; own?: Partial
       const borrowed = (["leader", "judge", "god", "party"] as const).map(t => p.models[t]).find(m => m && !list.includes(m) && free(m))
       if (borrowed) return { model: borrowed }
     }
-    return { owner: true, cause: "limit", wait: `Every allowed model for the ${tier} has reached its limit. Allow another one in the settings of the workspace, or wait: I go on as soon as it is back.` }
+    return { owner: true, cause: "limit", wait: `Every allowed model for the ${tierWord(tier)} has reached its limit. Allow another one in the settings of the workspace, or wait: I go on as soon as it is back.` }
   }
   const alt = allow(p, tier, x.instead?.[tier])
   if (alt && free(alt)) return { model: alt }

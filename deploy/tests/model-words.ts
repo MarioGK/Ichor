@@ -115,7 +115,7 @@ const FULL: Pickable[] = [
 {
   const EXACT =
     "Gemini Neon builds: most tasks, pages and pictures, and reviews with fresh eyes. " +
-    "Claude Opus plans, judges, and takes what is hard or risky: the engine, saving, security, repairs that failed once. " +
+    "Claude Opus plans, is the Angel, and takes what is hard or risky: the engine, saving, security, repairs that failed once. " +
     "Claude Sonnet tries out what Neon built and takes medium tasks. " +
     "Claude Haiku only looks up and runs checks, never the last word. " +
     "When one has reached its limit, take the next one that is free. " +

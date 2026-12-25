@@ -13,7 +13,7 @@ const TIERS: readonly [Tier, string, string][] = [
   ["god", "God", "Listens and posts quests"],
   ["leader", "Leader", "Plans and leads"],
   ["party", "Party", "Builds and tests"],
-  ["judge", "Judge", "Tries to break it"],
+  ["judge", "Angel", "Tries to break it"],
   ["helper", "Helpers", "Small jobs on the side"],
 ]
 
@@ -21,7 +21,7 @@ const TIER_NAMES: Record<Tier, string> = {
   god: "God",
   leader: "Leader",
   party: "Party",
-  judge: "Judge",
+  judge: "Angel",
   helper: "Helpers",
 }
 
@@ -370,7 +370,7 @@ export function ModelSettings({
               checked={allowTiers.judge}
               onChange={e => setAllowTiers(prev => ({ ...prev, judge: e.target.checked }))}
             />
-            Judge
+            Angel
           </label>
           <label className="check">
             <input

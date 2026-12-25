@@ -81,7 +81,7 @@ for (const [label, task] of [["builder", builderTask], ["repair", repairTask]] a
   need(!out.includes('"checks":'), `${label} check prompt must not ask for agent-written checks`)
   need(/do not (?:re-)?run/i.test(out), `${label} check prompt must tell helper not to re-run Ichor's proofs`)
   need(/another task is no fault/i.test(out), `${label} check prompt must say work belonging to another task is no fault`)
-  need(/long trial/i.test(out) && /Judge/i.test(out), `${label} check prompt must leave the long trial to the Judge`)
+  need(/long trial/i.test(out) && /Angel/i.test(out), `${label} check prompt must leave the long trial to the Angel`)
   need(/pictures/i.test(out) && /builder's server/i.test(out) && /never fail/i.test(out), `${label} check prompt must never fail for missing pictures on this machine`)
   need(out.includes("git diff origin/ichor/q22...HEAD"), `${label} check prompt must compare diff with quest branch`)
   need(out.includes('"passed":true'), `${label} check prompt must keep JSON shape`)

@@ -48,7 +48,7 @@ export const titles = {
   party: (q: Quest, t: Task) => title(`[Q${q.n}][T${t.n}][${(t.role ?? "builder").toUpperCase()}]`, t.title),
   check: (q: Quest, t: Task) => title(`[Q${q.n}][T${t.n}][CHECK]`, t.title),
   shortCheck: (q: Quest) => title(`[Q${q.n}][CHECK]`, q.title),
-  judge: (q: Quest) => title(`[Q${q.n}][JUDGE R${q.round}]`, q.title),
+  judge: (q: Quest) => title(`[Q${q.n}][ANGEL R${q.round}]`, q.title),
 }
 
 /** The project is on the server, with the newest commits. Starts side by side share one clone, so one at a time fetches. */
@@ -91,7 +91,8 @@ export async function listThreads(s: Server, p: Project): Promise<Listed[] | und
 async function titled(s: Server, p: Project, name: string): Promise<Listed[] | undefined> {
   const list = await listThreads(s, p)
   if (!list) return
-  return list.filter(t => !t.settled && !retired.has(`${s.id} ${t.threadId}`) && t.title === name).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+  const oldName = name.includes("[ANGEL R") ? name.replace("[ANGEL R", "[JUDGE R") : undefined
+  return list.filter(t => !t.settled && !retired.has(`${s.id} ${t.threadId}`) && (t.title === name || (oldName !== undefined && t.title === oldName))).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
 }
 
 const GONE = /\bthread\b[^\r\n]*no longer available/i
