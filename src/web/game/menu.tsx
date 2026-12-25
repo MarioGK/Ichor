@@ -142,6 +142,22 @@ export function Menu({
   const awayServers = live.server.filter(s => s.on && s.load && !s.load.online && !s.rented).length
   const awakeServers = live.server.filter(s => s.on && s.load?.online).length
   const activeAgents = useMemo(() => activeDoingAll(live, tasks, now).length, [live, tasks, now])
+  const scheduleMark = useMemo(() => {
+    if (guest) return undefined
+    const failed = live.schedule.some(s => s.said?.startsWith("Failed"))
+      || (["tidy", "improve", "threads"] as const).some(kind => {
+        const latest = live.routine
+          .filter(r => r.kind === kind && r.state !== "running" && (!r.project || !archivedProjects.has(r.project)))
+          .sort((a, b) => b.at - a.at)[0]
+        return latest?.state === "failed"
+      })
+    if (failed) return { tone: "bad" as const, text: "Failed" }
+    const waiting = live.schedule.some(s =>
+      Object.entries(s.places ?? {}).some(([pid, pl]) => !!pl.waits && !archivedProjects.has(pid)),
+    )
+    if (waiting) return { tone: "you" as const, text: "Waiting" }
+    return undefined
+  }, [guest, live.schedule, live.routine, archivedProjects])
 
   const isWorldPage = route.at === "home" && !current
 
@@ -404,6 +420,26 @@ export function Menu({
             <span className="mn-foot-meta" data-tone={live.home?.state === "offline" ? "bad" : undefined}>
               {live.home?.pending ? `${live.home.pending} waiting` : live.home?.state === "offline" ? "Offline" : ""}
             </span>
+          </button>
+        )}
+
+        {!guest && (
+          <button
+            type="button"
+            className="mn-foot-btn"
+            aria-current={route.at === "schedules" ? "page" : undefined}
+            onClick={() => {
+              feel("switch")
+              nav("schedules")
+            }}
+          >
+            <ArtIcon name="schedule" size={17} tone={tone} />
+            <span>Schedules</span>
+            {scheduleMark && (
+              <span className="mn-foot-meta" data-tone={scheduleMark.tone} data-mark="">
+                {scheduleMark.text}
+              </span>
+            )}
           </button>
         )}
 

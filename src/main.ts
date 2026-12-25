@@ -4,7 +4,7 @@ import type { Server as Listener } from "bun"
 import { invitePerson, movePeople, godsOf, removePerson, uninvitePerson } from "./access.ts"
 import * as add from "./add.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
-import { care, careNow } from "./care.ts"
+import { care } from "./care.ts"
 import { defaults, elastic, go, stopAll } from "./elastic.ts"
 import { startFresh, wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
@@ -351,7 +351,6 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     save("user", old ? { ...old, looked } : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), looked })
   },
   "push.look"(x, me, ws) { push.look(me, text(x.endpoint, 2_000), flag(x.visible), ws) },
-  care: async x => { await careNow(workspace(x.project), one(x.kind, ["tidy", "improve"])) },
   schedule(x) {
     const sid = one(x.id, SCHEDULE_IDS)
     const on = opt(x.on, flag)

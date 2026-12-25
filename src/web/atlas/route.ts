@@ -107,6 +107,6 @@ export function escapeTarget(route: Route, questOpen: boolean, backTo: string): 
     if (route.view && route.view !== homeView) return `${route.at}/${route.id}`
     return undefined
   }
-  if (route.at === "servers" || route.at === "settings") return ""
+  if (route.at === "servers" || route.at === "schedules" || route.at === "settings") return ""
   return undefined
 }

@@ -1,7 +1,7 @@
 /** Single table of all routed pages in Ichor, free of React and of the DOM. */
 
 export type Who = "owner" | "guest" | "both"
-export type PageKind = "chat" | "servers" | "folder" | "settings" | "setup" | "history" | "world"
+export type PageKind = "chat" | "servers" | "folder" | "schedules" | "settings" | "setup" | "history" | "world"
 export type ViewKind = "chat" | "atlas" | "menu" | "board" | "quest" | "page"
 
 export const routes = [
@@ -23,6 +23,7 @@ export const routes = [
   { name: "servers", pattern: "servers", who: "owner", page: "servers", view: "page" },
   { name: "folder", pattern: "folder", who: "owner", page: "folder", view: "page" },
   { name: "folder-file", pattern: "folder/:file", who: "owner", page: "folder", view: "page" },
+  { name: "schedules", pattern: "schedules", who: "owner", page: "schedules", view: "page" },
   { name: "settings", pattern: "settings", who: "both", page: "settings", view: "page" },
 ] as const satisfies readonly {
   name: string
@@ -39,7 +40,7 @@ export const routeByName = Object.fromEntries(routes.map(r => [r.name, r])) as R
 
 export type Route = {
   name: RouteName
-  at: "home" | "menu" | "w" | "r" | "servers" | "folder" | "settings"
+  at: "home" | "menu" | "w" | "r" | "servers" | "folder" | "schedules" | "settings"
   id: string
   view: string
   quest: string
@@ -117,7 +118,7 @@ export function parseRoute(hash: string): Route {
       const quest = params.quest ?? ""
       return { name: def.name, at: head, id, view, quest, matched: true }
     }
-    if (head === "menu" || head === "servers" || head === "settings") {
+    if (head === "menu" || head === "servers" || head === "schedules" || head === "settings") {
       return { name: def.name, at: head, id: "", view: "", quest: "", matched: true }
     }
     return { name: def.name, at: "home", id: "", view: "", quest: "", matched: true }

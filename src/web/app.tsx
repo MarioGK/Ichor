@@ -32,6 +32,7 @@ const QuestPage = later(async () => (await import("./game/quest.tsx")).QuestPage
 const HistoryPage = later(async () => (await import("./game/history.tsx")).HistoryPage, "div")
 const Servers = later(async () => (await import("./game/servers.tsx")).Servers, "div")
 const FolderPage = later(async () => (await import("./folder.tsx")).FolderPage, "div")
+const SchedulesPage = later(async () => (await import("./schedules.tsx")).SchedulesPage, "div")
 const Device = later(async () => (await import("./settings.tsx")).Device, "div")
 const RoomSettings = later(async () => (await import("./settings.tsx")).RoomSettings, "div")
 const Workspace = later(async () => (await import("./settings.tsx")).Workspace, "div")
@@ -101,6 +102,7 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
   servers: () => <main><Servers /></main>,
   folder: ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
   "folder-file": ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
+  schedules: () => <main><SchedulesPage /></main>,
   settings: () => <main><Device /></main>,
 }
 
@@ -160,7 +162,7 @@ function App() {
     return () => removeEventListener("keydown", keys)
   }, [live, route, questOpen, backTo])
 
-  useEffect(() => { if (live.seen) return loadRest([Chat, Board, QuestPage, Servers, HistoryPage, Device, FolderPage]) }, [live.seen])
+  useEffect(() => { if (live.seen) return loadRest([Chat, Board, QuestPage, Servers, HistoryPage, Device, FolderPage, SchedulesPage]) }, [live.seen])
 
   if (!live.seen) return <Gate live={live} />
 

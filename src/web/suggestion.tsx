@@ -1,4 +1,4 @@
-/** Suggestion card rendered inside a God chat bubble when nightly care proposes a setting change or Ichor wish. */
+/** Suggestion card rendered in God chat and on the Schedules page when care proposes a change, rule edit, skill, or wish. */
 import { useEffect, useState } from "react"
 import type { Message, Project, Suggest, Tier } from "../types.ts"
 import { order, useLive } from "./live.ts"
@@ -61,8 +61,13 @@ export function SuggestionCard({ m }: { m: Message }) {
       : s.kind === "servers"
         ? describeServers(s.rule, s.servers)
         : s.kind === "rule"
-          ? s.text || "Remove"
+          ? s.text || "Would be removed"
           : s.text
+
+  const doLabel = s.kind === "skill" ? "Add the skill" : "Do it"
+  const doBusyLabel = s.kind === "skill" ? "Adding…" : "Doing it…"
+  const noLabel = s.kind === "rule" ? "Keep my words" : "No"
+  const noBusyLabel = s.kind === "rule" ? "Keeping…" : "Declining…"
 
   const outcome =
     s.result || (s.state === "done" ? "Done." : "Declined. Ichor will not suggest this again.")
@@ -85,16 +90,39 @@ export function SuggestionCard({ m }: { m: Message }) {
             <p className="suggest-wish">{toValue}</p>
           </div>
         </div>
+      ) : s.kind === "rule" ? (
+        <div className="suggest-diff">
+          <div className="suggest-row">
+            <span className="suggest-label">Your words now</span>
+            <span className="suggest-val">{s.old}</span>
+          </div>
+          <div className="suggest-row">
+            <span className="suggest-label">{s.text ? "New words" : "Change"}</span>
+            <span className={s.text ? "suggest-val suggest-to" : "suggest-val suggest-to suggest-removed"}>
+              {s.text ? s.text : "Would be removed"}
+            </span>
+          </div>
+        </div>
       ) : s.kind === "skill" ? (
         <div className="suggest-diff" data-wish="">
           <div className="suggest-row">
-            <span className="suggest-label">Skill</span>
-            <span className="suggest-val">{s.description}</span>
+            <span className="suggest-label">Name</span>
+            <span className="suggest-val">{s.name}</span>
           </div>
           <div className="suggest-row">
-            <span className="suggest-label">Steps</span>
-            <p className="suggest-wish">{toValue}</p>
+            <span className="suggest-label">What it is for</span>
+            <span className="suggest-val">{s.description}</span>
           </div>
+          {s.from?.length > 0 && (
+            <div className="suggest-row">
+              <span className="suggest-label">From</span>
+              <span className="suggest-val">{s.from.join(", ")}</span>
+            </div>
+          )}
+          <details className="suggest-fold">
+            <summary>Read the skill</summary>
+            <pre className="suggest-skill-text">{s.text}</pre>
+          </details>
         </div>
       ) : (
         <div className="suggest-diff">
@@ -115,10 +143,10 @@ export function SuggestionCard({ m }: { m: Message }) {
         <div className="suggest-actions">
           <div className="orders">
             <button type="button" className="go" disabled={!connected || !!busy} onClick={() => send("do")}>
-              {busy === "do" ? "Doing it…" : "Do it"}
+              {busy === "do" ? doBusyLabel : doLabel}
             </button>
             <button type="button" className="quiet" disabled={!connected || !!busy} onClick={() => send("no")}>
-              {busy === "no" ? "Declining…" : "No"}
+              {busy === "no" ? noBusyLabel : noLabel}
             </button>
           </div>
           {!connected && <small className="suggest-wait" role="status">Waiting for connection…</small>}

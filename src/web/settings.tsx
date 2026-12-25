@@ -1,13 +1,12 @@
 /** Settings of a workspace, of a room, and of this device and account. */
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent, type FormEvent, type ReactNode } from "react"
 import { hide } from "../secret.ts"
-import type { LogoFile, Project, Room, Routine, Tier } from "../types.ts"
+import type { LogoFile, Project, Room, Tier } from "../types.ts"
 import { MOMENTS, noteUserGesture, playPreviewSound, prefs, sampleMoment, savePrefs, subscribePrefs, type Strength } from "./effects.tsx"
 import { FreshSection } from "./fresh.tsx"
-import { Habits } from "./habits.tsx"
 import { forgetInvite, holds, order, useLive } from "./live.ts"
 import { Notifications } from "./notify.tsx"
-import { Field, go, Icon, Known, Person, short, Sigil, size, span, Sure, Tile, WorkspaceLogo, workspaceSigil } from "./ui.tsx"
+import { Field, go, Icon, Known, Person, short, Sigil, size, Sure, Tile, WorkspaceLogo, workspaceSigil } from "./ui.tsx"
 
 const tiers: [Tier, string, string][] = [["god", "God", "Listens and posts quests"], ["leader", "Leader", "Plans and leads"], ["party", "Party", "Builds and tests"], ["judge", "Angel", "Tries to break it"], ["helper", "Helpers", "Small jobs on the side"]]
 const Top = ({ title, back, label, icon, always = true }: { title: string; back: string; label: string; icon?: ReactNode; always?: boolean }) =>
@@ -18,7 +17,6 @@ export function Workspace({ p }: { p: Project }) {
   const [note, setNote] = useState("")
   const set = (x: Partial<Project>) => order("project", { id: p.id, ...x })
   const models = [...new Set(live.project.flatMap(x => [...Object.values(x.models ?? {}), ...Object.values(x.allowed ?? {}).flat()]).filter(Boolean))].sort()
-  const routines = live.routine.filter(r => r.project === p.id).sort((a, b) => b.at - a.at).slice(0, 6)
   const openNotes = live.message.filter(m => m.project === p.id && !m.room && m.note === "open" && !m.wake)
   const memory = [...(p.memory ?? [])].sort((a, b) => b.at - a.at)
   const addMemory = (e: FormEvent) => {
@@ -62,13 +60,12 @@ export function Workspace({ p }: { p: Project }) {
           </div>
         </form>
       </section>
-      <Habits project={p} />
-      <section><h2>Care</h2>
-        <p className="dim">Ichor’s own nightly work: tidying memory and improving skills. Each change can be taken back.</p>
-        <p className="care-history"><a href={`#w/${p.id}/history`}>See the history</a> of quest times, second tries and what changed.</p>
-        <div className="orders"><button disabled={!!p.archived} onClick={() => order("care", { project: p.id, kind: "tidy" })}>Tidy up now</button><button disabled={!!p.archived} onClick={() => order("care", { project: p.id, kind: "improve" })}>Improve now</button></div>
-        {!routines.length && <p><small>Nothing has been done yet.</small></p>}
-        <ul className="routines">{routines.map(r => <RoutineRow key={r.id} r={r} />)}</ul>
+      <section><h2>Routines and care</h2>
+        <p className="dim">Schedules for tightening memory, learning, clearing away threads, and your own recurring wishes live on one page.</p>
+        <div className="orders">
+          <a className="button quiet" href="#schedules">Open Schedules</a>
+          <a className="button quiet" href={`#w/${p.id}/history`}>See the history</a>
+        </div>
       </section>
       <FreshSection project={p} openNotes={openNotes} />
       <section><h2>Archive</h2>
@@ -239,16 +236,6 @@ function Models({ name, what, model, allowed, setModel, setAllowed }: { name: st
       <div className="joined"><input value={text} list="models" spellCheck={false} placeholder="provider/model:effort" aria-label={`Allow another model for ${name}`} onChange={e => write(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); add() } }} /><button type="button" onClick={add} disabled={!text.trim()}>Allow</button></div>
     </details>
   </div>
-}
-
-function RoutineRow({ r }: { r: Routine }) {
-  const label = r.kind === "tidy" ? "Tidy up" : r.kind === "fresh" ? "Fresh start" : r.kind === "threads" ? "Clear threads" : "Improve"
-  return <li data-state={r.state}>
-    <div><b>{label}</b><small>{short(r.at)}{r.state === "running" ? ", under way" : r.state === "failed" ? ", failed" : r.state === "undone" ? ", taken back" : r.ended && r.kind !== "fresh" ? `, took ${span(r.ended - r.at)}` : ""}</small>
-      {r.state === "done" && !!r.undo?.length && <button className="quiet" onClick={() => order("routine.undo", { id: r.id })}>Undo</button>}</div>
-    {r.changes?.length ? <ul>{r.changes.map((c, i) => <li key={i}>{c}</li>)}</ul> : r.state === "done" && <small>Nothing had to change.</small>}
-    {r.why && <p className="why">{r.why}</p>}
-  </li>
 }
 
 export function RoomSettings({ room }: { room: Room }) {

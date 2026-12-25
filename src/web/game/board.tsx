@@ -782,8 +782,13 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
       : s.kind === "servers"
         ? describeServers(s.rule, s.servers)
         : s.kind === "rule"
-          ? s.text || "Remove"
+          ? s.text || "Would be removed"
           : s.text
+
+  const doLabel = s.kind === "skill" ? "Add the skill" : "Do it"
+  const doBusyLabel = s.kind === "skill" ? "Adding…" : "Doing it…"
+  const noLabel = s.kind === "rule" ? "Keep my words" : "No"
+  const noBusyLabel = s.kind === "rule" ? "Keeping…" : "Declining…"
 
   const outcome =
     s.result || (s.state === "done" ? "Done." : "Declined. Ichor will not suggest this again.")
@@ -833,7 +838,7 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
               disabled={!connected || !!busyAct}
               onClick={() => send("do")}
             >
-              {busyAct === "do" ? "Doing it…" : "Do it"}
+              {busyAct === "do" ? doBusyLabel : doLabel}
             </Button>
           </div>
         )}
@@ -852,16 +857,37 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
                 <p className="gb-suggest-val">{toValue}</p>
               </div>
             </div>
+          ) : s.kind === "rule" ? (
+            <div className="gb-suggest-diff">
+              <div className="gb-suggest-row">
+                <span className="gb-suggest-label">Your words now</span>
+                <span className="gb-suggest-val">{s.old}</span>
+              </div>
+              <div className="gb-suggest-row">
+                <span className="gb-suggest-label">{s.text ? "New words" : "Change"}</span>
+                <span className="gb-suggest-val gb-suggest-to">{toValue}</span>
+              </div>
+            </div>
           ) : s.kind === "skill" ? (
             <div className="gb-suggest-diff" data-wish="">
               <div className="gb-suggest-row">
-                <span className="gb-suggest-label">Skill</span>
-                <span className="gb-suggest-val">{s.description}</span>
+                <span className="gb-suggest-label">Name</span>
+                <span className="gb-suggest-val">{s.name}</span>
               </div>
               <div className="gb-suggest-row">
-                <span className="gb-suggest-label">Steps</span>
-                <p className="gb-suggest-val">{toValue}</p>
+                <span className="gb-suggest-label">What it is for</span>
+                <span className="gb-suggest-val">{s.description}</span>
               </div>
+              {s.from?.length > 0 && (
+                <div className="gb-suggest-row">
+                  <span className="gb-suggest-label">From</span>
+                  <span className="gb-suggest-val">{s.from.join(", ")}</span>
+                </div>
+              )}
+              <details className="suggest-fold">
+                <summary>Read the skill</summary>
+                <pre className="suggest-skill-text">{toValue}</pre>
+              </details>
             </div>
           ) : (
             <div className="gb-suggest-diff">
@@ -887,7 +913,7 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
                 disabled={!connected || !!busyAct}
                 onClick={() => send("no")}
               >
-                {busyAct === "no" ? "Declining…" : "No"}
+                {busyAct === "no" ? noBusyLabel : noLabel}
               </Button>
               {!connected && <small className="gb-suggest-wait" role="status">Waiting for connection…</small>}
             </div>

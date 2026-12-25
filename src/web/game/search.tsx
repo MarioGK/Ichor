@@ -459,12 +459,13 @@ export function buildLocalEntries(opts: {
     { id: "set:add", title: "Add a workspace", snippet: "Connect a Git repository to create a new God.", keywords: "add workspace repository git new god", ownerOnly: true, dest: "" },
     { id: "set:archived", title: "Archived workspaces & rooms", snippet: "Restore archived workspaces or rooms.", keywords: "archived restore bring back hidden", ownerOnly: true, dest: "settings" },
     { id: "set:servers", title: "Servers & rented limits", snippet: "Manage own machines, Agent 37 renting, spend caps and sleep timers.", keywords: "servers machines rented agent37 budget limits cpu memory disk ssh", ownerOnly: true, dest: "servers" },
+    { id: "set:schedules", title: "Schedules", snippet: "Tighten memory, learn, clear away threads, and your own recurring routines.", keywords: "schedules routines care tidy improve memory learn threads habits", ownerOnly: true, dest: "schedules" },
   ]
   if (!guest && project) {
     settingsItems.push(
       { id: `set:ws:${project.id}:models`, title: `${project.name} — Models & routing`, snippet: "Configure God, Leader, Party, Angel and Helper models.", keywords: `${project.name} models routing fallback tier god leader angel judge`, ownerOnly: true, dest: `w/${project.id}/setup` },
       { id: `set:ws:${project.id}:logo`, title: `${project.name} — Workspace logo`, snippet: "Choose or upload the workspace icon.", keywords: `${project.name} logo icon picture avatar`, ownerOnly: true, dest: `w/${project.id}/setup` },
-      { id: `set:ws:${project.id}:care`, title: `${project.name} — Nightly care & memory`, snippet: "Run tidy/improve care routines and manage God memory.", keywords: `${project.name} care tidy improve memory habits routines`, ownerOnly: true, dest: `w/${project.id}/setup` },
+      { id: `set:ws:${project.id}:care`, title: `${project.name} — Routines and care`, snippet: "Open Schedules or view quest history and manage God memory.", keywords: `${project.name} care tidy improve memory habits routines schedules`, ownerOnly: true, dest: `w/${project.id}/setup` },
     )
   }
   for (const s of settingsItems) {

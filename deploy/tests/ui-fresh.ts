@@ -335,7 +335,8 @@ try {
   await checkPhoneTargets("#w/lantern/tavern", `document.querySelector(".gh-tavern")`, "phone tavern")
   await checkPhoneTargets("#w/lantern/history", `document.querySelector(".hist-table")`, "phone history")
   await checkPhoneTargets("#servers", `document.querySelector(".machine")`, "phone servers")
-  await checkPhoneTargets("#w/lantern/setup", `document.querySelector(".habit")`, "phone workspace settings")
+  await checkPhoneTargets("#schedules", `document.querySelector(".sched-page .habit")`, "phone schedules")
+  await checkPhoneTargets("#w/lantern/setup", `document.querySelector(".logo-section")`, "phone workspace settings")
   await checkPhoneTargets("#settings", `document.querySelector(".sample-plate")`, "phone device settings")
 
   // --- Test C: WCAG AA contrast (>= 4.5:1) on disabled .go buttons & off/archived cards in dark & light ---
@@ -401,7 +402,8 @@ try {
 
   for (const theme of ["dark", "light"] as const) {
     await checkContrast("#w/lantern/tavern", `document.querySelector(".gh-tavern-form button:disabled")`, theme, ".gh-tavern-form button:disabled", "disabled Tavern Write button")
-    await checkContrast("#w/lantern/setup", `document.querySelector(".habit[data-off]")`, theme, ".habit[data-off], .column button.go", "Workspace Settings off habit & disabled Add")
+    await checkContrast("#schedules", `document.querySelector(".habit[data-off]")`, theme, ".habit[data-off], .sched-page button.go", "Schedules off habit & primary buttons")
+    await checkContrast("#w/lantern/setup", `document.querySelector(".logo-section")`, theme, ".column button.go", "Workspace Settings disabled Add")
   }
 
   // --- Test D: Search phone title layout + "All workspaces" scope toggle ---

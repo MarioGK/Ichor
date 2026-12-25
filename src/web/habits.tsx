@@ -1,14 +1,27 @@
-/** Owner routines ("habits") in workspace settings: list, on/off switch, sentence parser form, manual overrides, and delete. */
+/** Shared schedule time fields and owner routines ("habits"): list row, Run now, last-run outcome, and form. */
 import { useMemo, useState, type FormEvent } from "react"
-import type { Habit, Project, When } from "../types.ts"
+import type { Habit, Message, Project, Quest, When } from "../types.ts"
 import { ALL_DAYS, checkWhen, normalizeWhen, readWhen, sayWhen, validZone } from "../when.ts"
 import { order, useLive } from "./live.ts"
-import { Sure } from "./ui.tsx"
+import { questPath, Sure } from "./ui.tsx"
 
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
-const MAX_HABITS = 20
+export const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
+export const MAX_HABITS = 20
 
-function browserZone() {
+export type WhenMode = "at" | "hours" | "minutes"
+
+export type WhenDraft = {
+  mode: WhenMode
+  days: number[]
+  at: string
+  hours: string
+  minutes: string
+  from: string
+  to: string
+  tz: string
+}
+
+export function browserZone(): string {
   try {
     const z = Intl.DateTimeFormat().resolvedOptions().timeZone
     return validZone(z) ? z : "UTC"
@@ -17,7 +30,7 @@ function browserZone() {
   }
 }
 
-function allZones(): string[] {
+export function allZones(): string[] {
   try {
     const supported = (Intl as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.("timeZone")
     if (supported?.length) return supported
@@ -25,7 +38,7 @@ function allZones(): string[] {
   return ["UTC", "America/Sao_Paulo", "America/New_York", "America/Los_Angeles", "Europe/London", "Europe/Berlin", "Asia/Tokyo"]
 }
 
-function formatRun(at: number, tz: string): string {
+export function formatRun(at: number, tz: string): string {
   try {
     return new Intl.DateTimeFormat([], {
       timeZone: validZone(tz) ? tz : undefined,
@@ -41,106 +54,351 @@ function formatRun(at: number, tz: string): string {
   }
 }
 
-export function Habits({ project }: { project: Project }) {
-  const live = useLive()
-  const list = live.habit.filter(h => h.project === project.id).sort((a, b) => a.at - b.at)
-  const [editing, setEditing] = useState<string | null>(null)
-  const zones = useMemo(allZones, [])
-
-  return <section>
-    <h2>Routines</h2>
-    <p className="dim">Your own recurring wishes, sent to the God on schedule. Care below is Ichor’s own nightly work.</p>
-    <datalist id="ichor-zones">{zones.map(z => <option key={z} value={z} />)}</datalist>
-    {!list.length && <p><small>No routines yet.</small></p>}
-    {list.length > 0 && <ul className="habits">
-      {list.map(h => editing === h.id
-        ? <li key={h.id} className="habit"><HabitForm project={project.id} initial={h} onDone={() => setEditing(null)} /></li>
-        : <HabitRow key={h.id} h={h} onEdit={() => setEditing(h.id)} />)}
-    </ul>}
-    {list.length < MAX_HABITS
-      ? <HabitForm project={project.id} />
-      : <p><small>This workspace has reached the limit of {MAX_HABITS} routines.</small></p>}
-  </section>
+export function clockInZone(at: number, tz: string): string {
+  try {
+    return new Intl.DateTimeFormat([], {
+      timeZone: validZone(tz) ? tz : undefined,
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).format(new Date(at))
+  } catch {
+    return new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+  }
 }
 
-function HabitRow({ h, onEdit }: { h: Habit; onEdit: () => void }) {
-  return <li className="habit" data-off={!h.on || undefined}>
-    <div className="habit-head">
-      <p className="habit-text">{h.text}</p>
-      <label className="switch habit-toggle">
-        <input type="checkbox" role="switch" checked={h.on} aria-label={`${h.on ? "Turn off" : "Turn on"} routine: ${h.text}`}
-          onChange={e => order("habit", { id: h.id, on: e.target.checked })} />
+/** Builds an editable draft from a stored `When` and time zone. */
+export function draftFromWhen(when: When | undefined, tz: string): WhenDraft {
+  if (!when) {
+    return { mode: "at", days: [1, 2, 3, 4, 5], at: "08:00", hours: "6", minutes: "60", from: "", to: "", tz }
+  }
+  if ("at" in when) {
+    return {
+      mode: "at",
+      days: [...when.days],
+      at: when.at,
+      hours: "6",
+      minutes: "60",
+      from: "",
+      to: "",
+      tz,
+    }
+  }
+  const wholeHours = when.every >= 60 && when.every % 60 === 0
+  return {
+    mode: wholeHours ? "hours" : "minutes",
+    days: [...when.days],
+    at: "08:00",
+    hours: wholeHours ? String(when.every / 60) : String(Math.max(1, Math.round(when.every / 60))),
+    minutes: String(when.every),
+    from: when.from ?? "",
+    to: when.to ?? "",
+    tz,
+  }
+}
+
+/** Converts an editable draft back into a `When` and validates both schedule and time zone. */
+export function evaluateDraft(d: WhenDraft): { when: When; error?: string } {
+  const from = d.from.trim()
+  const to = d.to.trim()
+  let when: When
+  let extraError: string | undefined
+
+  if (d.mode === "at") {
+    when = { days: d.days, at: d.at.trim() }
+  } else if (d.mode === "hours") {
+    const raw = d.hours.trim()
+    const n = raw ? Number(raw) : Number.NaN
+    if (!Number.isInteger(n) || n < 1 || n > 24) {
+      extraError = "Choose a whole number of hours between 1 and 24."
+    }
+    when = { days: d.days, every: n * 60, ...(from ? { from } : {}), ...(to ? { to } : {}) }
+  } else {
+    const raw = d.minutes.trim()
+    const n = raw ? Number(raw) : Number.NaN
+    when = { days: d.days, every: n, ...(from ? { from } : {}), ...(to ? { to } : {}) }
+  }
+
+  const whenError = extraError ?? checkWhen(when)
+  const zoneError = validZone(d.tz.trim()) ? undefined : "Enter a valid IANA time zone (for example, America/Sao_Paulo)."
+  return { when, error: whenError ?? zoneError }
+}
+
+/** Shared day-picker, repeat mode (time / hours / minutes), optional window, and time-zone fields. */
+export function WhenFields({
+  draft,
+  onChange,
+  zoneListId = "ichor-zones",
+  disabled,
+}: {
+  draft: WhenDraft
+  onChange: (next: WhenDraft) => void
+  zoneListId?: string
+  disabled?: boolean
+}) {
+  const toggleDay = (d: number) => {
+    const days = draft.days.includes(d)
+      ? draft.days.filter(x => x !== d)
+      : [...draft.days, d].sort((a, b) => a - b)
+    onChange({ ...draft, days })
+  }
+
+  const { when, error } = evaluateDraft(draft)
+
+  return (
+    <>
+      <div className="habit-days" role="group" aria-label="Days of the week">
+        {DAYS.map((name, i) => (
+          <button
+            key={name}
+            type="button"
+            className="habit-day"
+            disabled={disabled}
+            aria-pressed={draft.days.includes(i)}
+            onClick={() => toggleDay(i)}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+      <div className="two">
+        <label>
+          Repeat
+          <select
+            value={draft.mode}
+            disabled={disabled}
+            onChange={e => {
+              const mode = e.target.value as WhenMode
+              const days = draft.days.length ? draft.days : [...ALL_DAYS]
+              onChange({ ...draft, mode, days })
+            }}
+          >
+            <option value="at">At a time</option>
+            <option value="hours">Every N hours</option>
+            <option value="minutes">Every N minutes</option>
+          </select>
+        </label>
+        {draft.mode === "at" ? (
+          <label>
+            Time
+            <input
+              type="time"
+              value={draft.at}
+              disabled={disabled}
+              onChange={e => onChange({ ...draft, at: e.target.value })}
+              required
+            />
+          </label>
+        ) : draft.mode === "hours" ? (
+          <label>
+            Every (hours)
+            <input
+              type="number"
+              min={1}
+              max={24}
+              step={1}
+              inputMode="numeric"
+              value={draft.hours}
+              disabled={disabled}
+              onChange={e => onChange({ ...draft, hours: e.target.value })}
+              required
+            />
+          </label>
+        ) : (
+          <label>
+            Every (minutes)
+            <input
+              type="number"
+              min={15}
+              max={1440}
+              step={1}
+              inputMode="numeric"
+              value={draft.minutes}
+              disabled={disabled}
+              onChange={e => onChange({ ...draft, minutes: e.target.value })}
+              required
+            />
+          </label>
+        )}
+      </div>
+      {draft.mode !== "at" && (
+        <div className="two">
+          <label>
+            From (optional)
+            <input
+              type="time"
+              value={draft.from}
+              disabled={disabled}
+              onChange={e => onChange({ ...draft, from: e.target.value })}
+            />
+          </label>
+          <label>
+            To (optional)
+            <input
+              type="time"
+              value={draft.to}
+              disabled={disabled}
+              onChange={e => onChange({ ...draft, to: e.target.value })}
+            />
+          </label>
+        </div>
+      )}
+      <label>
+        Time zone
+        <input
+          value={draft.tz}
+          list={zoneListId}
+          spellCheck={false}
+          autoCapitalize="none"
+          disabled={disabled}
+          onChange={e => onChange({ ...draft, tz: e.target.value })}
+          required
+        />
       </label>
-    </div>
-    <p className="habit-meta">
-      <span>{sayWhen(h.when)}</span>
-      <span>{h.tz}</span>
-    </p>
-    <p className="habit-runs">
-      <small>{h.last ? `Last: ${formatRun(h.last, h.tz)}` : "Not run yet"}</small>
-      <small>{h.on && h.next ? `Next: ${formatRun(h.next, h.tz)}` : "Off"}</small>
-    </p>
-    {h.skipped && <p className="why">{h.skipped}</p>}
-    <div className="orders">
-      <button type="button" className="quiet" onClick={onEdit}>Change</button>
-      <Sure className="quiet" ask="Delete routine?" onYes={() => order("habit.gone", { id: h.id })}>Delete</Sure>
-    </div>
-  </li>
+      {error ? <p className="why" role="alert">{error}</p> : <small>{sayWhen(when)} · {draft.tz.trim()}</small>}
+    </>
+  )
 }
 
-function HabitForm({ project, initial, onDone }: { project: string; initial?: Habit; onDone?: () => void }) {
+export function HabitRow({
+  h,
+  onEdit,
+  lastMessage,
+  quests,
+  projectArchived,
+  connected = true,
+}: {
+  h: Habit
+  onEdit: () => void
+  lastMessage?: Message
+  quests?: readonly Quest[]
+  projectArchived?: boolean
+  connected?: boolean
+}) {
+  const isOpen = lastMessage?.note === "open"
+  const became = lastMessage?.became
+  const linkedQuest = became?.quest ? quests?.find(q => q.id === became.quest) : undefined
+
+  return (
+    <li className="habit" data-off={!h.on || undefined}>
+      <div className="habit-head">
+        <p className="habit-text">{h.text}</p>
+        <label className="switch habit-toggle">
+          <input
+            type="checkbox"
+            role="switch"
+            checked={h.on}
+            disabled={!connected}
+            aria-label={`${h.on ? "Turn off" : "Turn on"} routine: ${h.text}`}
+            onChange={e => order("habit", { id: h.id, on: e.target.checked })}
+          />
+        </label>
+      </div>
+      <p className="habit-meta">
+        <span>{sayWhen(h.when)}</span>
+        <span>{h.tz}</span>
+      </p>
+      <p className="habit-runs">
+        <small>{h.last ? `Last: ${formatRun(h.last, h.tz)}` : "Not run yet"}</small>
+        <small>{h.on && h.next ? `Next: ${formatRun(h.next, h.tz)}` : "Off"}</small>
+      </p>
+      {lastMessage && (
+        <p className="habit-became">
+          {became?.kind === "quest" ? (
+            <>
+              <span>Last run:</span>
+              {linkedQuest ? (
+                <a href={`#${questPath(linkedQuest)}`}>Quest #{linkedQuest.n}: {linkedQuest.title}</a>
+              ) : (
+                <span>Posted a quest</span>
+              )}
+            </>
+          ) : became?.kind === "steer" ? (
+            <>
+              <span>Last run: steered</span>
+              {linkedQuest ? (
+                <a href={`#${questPath(linkedQuest)}`}>Quest #{linkedQuest.n}: {linkedQuest.title}</a>
+              ) : (
+                <span>a quest</span>
+              )}
+            </>
+          ) : became?.kind === "answer" ? (
+            <>
+              <span>Last run:</span>
+              <a href={`#w/${h.project}/chat/${lastMessage.id}`}>Answered by the God</a>
+            </>
+          ) : became?.kind === "dropped" ? (
+            <span>Last run: dropped{became.why ? ` — ${became.why}` : ""}</span>
+          ) : isOpen ? (
+            <span>Last run: waiting for the God…</span>
+          ) : null}
+        </p>
+      )}
+      {h.skipped && <p className="why">{h.skipped}</p>}
+      <div className="orders">
+        <button
+          type="button"
+          className="go"
+          disabled={!connected || !!projectArchived || isOpen}
+          onClick={() => order("schedule.run", { id: `habit:${h.id}` })}
+        >
+          Run now
+        </button>
+        <button type="button" className="quiet" disabled={!connected} onClick={onEdit}>Change</button>
+        <Sure className="quiet" ask="Delete routine?" onYes={() => order("habit.gone", { id: h.id })}>Delete</Sure>
+      </div>
+    </li>
+  )
+}
+
+export function HabitForm({
+  project,
+  projects,
+  countsByProject,
+  initial,
+  onDone,
+  connected = true,
+  zoneListId = "ichor-zones",
+}: {
+  project?: string
+  projects?: readonly Project[]
+  countsByProject?: ReadonlyMap<string, number>
+  initial?: Habit
+  onDone?: () => void
+  connected?: boolean
+  zoneListId?: string
+}) {
   const defaultTz = useMemo(browserZone, [])
+  const [selectedProject, setSelectedProject] = useState(initial?.project ?? project ?? projects?.[0]?.id ?? "")
   const [sentence, setSentence] = useState("")
   const [wish, setWish] = useState(initial?.text ?? "")
   const [wishEdited, setWishEdited] = useState(!!initial)
-  const [mode, setMode] = useState<"at" | "every">(initial && "every" in initial.when ? "every" : "at")
-  const [days, setDays] = useState<number[]>(initial ? [...initial.when.days] : [1, 2, 3, 4, 5])
-  const [at, setAt] = useState(initial && "at" in initial.when ? initial.when.at : "08:00")
-  const [every, setEvery] = useState(initial && "every" in initial.when ? String(initial.when.every) : "60")
-  const [from, setFrom] = useState(initial && "every" in initial.when ? (initial.when.from ?? "") : "")
-  const [to, setTo] = useState(initial && "every" in initial.when ? (initial.when.to ?? "") : "")
-  const [tz, setTz] = useState(initial?.tz ?? defaultTz)
+  const [draft, setDraft] = useState<WhenDraft>(() => draftFromWhen(initial?.when, initial?.tz ?? defaultTz))
+
+  const targetProject = initial?.project ?? (projects ? (projects.some(p => p.id === selectedProject) ? selectedProject : projects[0]?.id ?? "") : (project ?? ""))
+  const atLimit = !initial && !!targetProject && (countsByProject?.get(targetProject) ?? 0) >= MAX_HABITS
 
   const onSentence = (val: string) => {
     setSentence(val)
     const parsed = readWhen(val)
     if (parsed) {
-      setDays([...parsed.when.days])
-      if ("at" in parsed.when) {
-        setMode("at")
-        setAt(parsed.when.at)
-      } else {
-        setMode("every")
-        setEvery(String(parsed.when.every))
-        setFrom(parsed.when.from ?? "")
-        setTo(parsed.when.to ?? "")
-      }
+      setDraft(prev => ({ ...draftFromWhen(parsed.when, prev.tz) }))
       if (!wishEdited && parsed.rest) setWish(parsed.rest)
     } else if (!wishEdited && !initial) {
       setWish(val.trim())
     }
   }
 
-  const toggleDay = (d: number) => {
-    setDays(prev => prev.includes(d) ? prev.filter(x => x !== d) : [...prev, d].sort((a, b) => a - b))
-  }
-
-  const when: When = mode === "at"
-    ? { days, at }
-    : { days, every: Number(every), ...(from ? { from } : {}), ...(to ? { to } : {}) }
-
-  const whenError = checkWhen(when)
-  const zoneError = validZone(tz.trim()) ? undefined : "Enter a valid IANA time zone (for example, America/Sao_Paulo)."
+  const { when, error } = evaluateDraft(draft)
   const wishText = wish.trim()
-  const problem = whenError ?? zoneError
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (problem || !wishText) return
+    if (!connected || error || !wishText || !targetProject || atLimit) return
     const payload = {
-      ...(initial ? { id: initial.id } : { project, on: true }),
+      ...(initial ? { id: initial.id } : { project: targetProject, on: true }),
       text: wishText,
-      tz: tz.trim(),
+      tz: draft.tz.trim(),
       when: normalizeWhen(when),
     }
     if (!order("habit", payload)) return
@@ -150,87 +408,94 @@ function HabitForm({ project, initial, onDone }: { project: string; initial?: Ha
       setSentence("")
       setWish("")
       setWishEdited(false)
-      setMode("at")
-      setDays([1, 2, 3, 4, 5])
-      setAt("08:00")
-      setEvery("60")
-      setFrom("")
-      setTo("")
-      setTz(defaultTz)
+      setDraft(draftFromWhen(undefined, defaultTz))
     }
   }
 
-  return <form className="stack boxed habit-form" onSubmit={submit}>
-    <label>
-      {initial ? "Replace from a sentence (optional)" : "Routine in one sentence"}
-      <input
-        value={sentence}
-        onChange={e => onSentence(e.target.value)}
-        placeholder="Every weekday at 8, tell me what is open"
-        maxLength={2_000}
-      />
-    </label>
-    <label>
-      Wish sent to the God
-      <input
-        value={wish}
-        onChange={e => { setWish(e.target.value); setWishEdited(true) }}
-        placeholder="Tell me what is open"
-        maxLength={2_000}
-        required
-      />
-    </label>
-    <div className="habit-days" role="group" aria-label="Days of the week">
-      {DAYS.map((name, i) => (
-        <button key={name} type="button" className="habit-day" aria-pressed={days.includes(i)} onClick={() => toggleDay(i)}>
-          {name}
-        </button>
-      ))}
-    </div>
-    <div className="two">
-      <label>
-        Repeat
-        <select value={mode} onChange={e => {
-          const next = e.target.value as "at" | "every"
-          setMode(next)
-          if (!days.length) setDays([...ALL_DAYS])
-        }}>
-          <option value="at">At a time</option>
-          <option value="every">Every N minutes</option>
-        </select>
-      </label>
-      {mode === "at" ? (
+  return (
+    <form className="stack boxed habit-form" onSubmit={submit}>
+      {!initial && projects && (
         <label>
-          Time
-          <input type="time" value={at} onChange={e => setAt(e.target.value)} required />
-        </label>
-      ) : (
-        <label>
-          Every (minutes)
-          <input type="number" min={15} max={1440} step={1} value={every} onChange={e => setEvery(e.target.value)} required />
+          Workspace
+          <select
+            value={targetProject}
+            disabled={!connected}
+            onChange={e => setSelectedProject(e.target.value)}
+            required
+          >
+            {projects.map(p => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
         </label>
       )}
-    </div>
-    {mode === "every" && (
-      <div className="two">
-        <label>
-          From (optional)
-          <input type="time" value={from} onChange={e => setFrom(e.target.value)} />
-        </label>
-        <label>
-          To (optional)
-          <input type="time" value={to} onChange={e => setTo(e.target.value)} />
-        </label>
+      <label>
+        {initial ? "Replace from a sentence (optional)" : "Routine in one sentence"}
+        <input
+          value={sentence}
+          onChange={e => onSentence(e.target.value)}
+          placeholder="Every weekday at 8, tell me what is open"
+          maxLength={2_000}
+          disabled={!connected}
+        />
+      </label>
+      <label>
+        Wish sent to the God
+        <input
+          value={wish}
+          onChange={e => { setWish(e.target.value); setWishEdited(true) }}
+          placeholder="Tell me what is open"
+          maxLength={2_000}
+          disabled={!connected}
+          required
+        />
+      </label>
+      <WhenFields draft={draft} onChange={setDraft} zoneListId={zoneListId} disabled={!connected} />
+      {atLimit && (
+        <p className="why" role="alert">This workspace has reached the limit of {MAX_HABITS} routines.</p>
+      )}
+      <div className="orders">
+        <button type="submit" className="go" disabled={!connected || !!error || !wishText || !targetProject || atLimit}>
+          {initial ? "Save" : "Add routine"}
+        </button>
+        {initial && onDone && <button type="button" className="quiet" onClick={onDone}>Cancel</button>}
       </div>
-    )}
-    <label>
-      Time zone
-      <input value={tz} list="ichor-zones" spellCheck={false} autoCapitalize="none" onChange={e => setTz(e.target.value)} required />
-    </label>
-    {problem ? <p className="why">{problem}</p> : <small>{sayWhen(when)} · {tz.trim()}</small>}
-    <div className="orders">
-      <button type="submit" className="go" disabled={!!problem || !wishText}>{initial ? "Save" : "Add routine"}</button>
-      {initial && onDone && <button type="button" className="quiet" onClick={onDone}>Cancel</button>}
-    </div>
-  </form>
+    </form>
+  )
+}
+
+/** Standalone single-workspace routines section kept exported for compatibility. */
+export function Habits({ project }: { project: Project }) {
+  const live = useLive()
+  const list = live.habit.filter(h => h.project === project.id).sort((a, b) => a.at - b.at)
+  const [editing, setEditing] = useState<string | null>(null)
+  const zones = useMemo(allZones, [])
+  const connected = live.state === "open"
+  const lastMsgByHabit = useMemo(() => {
+    const map = new Map<string, Message>()
+    for (const m of live.message) {
+      if (!m.habit) continue
+      const prev = map.get(m.habit)
+      if (!prev || m.at > prev.at) map.set(m.habit, m)
+    }
+    return map
+  }, [live.message])
+
+  return (
+    <section>
+      <h2>Routines</h2>
+      <datalist id="ichor-zones">{zones.map(z => <option key={z} value={z} />)}</datalist>
+      {!list.length && <p><small>No routines yet.</small></p>}
+      {list.length > 0 && (
+        <ul className="habits">
+          {list.map(h => editing === h.id
+            ? <li key={h.id} className="habit"><HabitForm project={project.id} initial={h} onDone={() => setEditing(null)} connected={connected} /></li>
+            : <HabitRow key={h.id} h={h} onEdit={() => setEditing(h.id)} lastMessage={lastMsgByHabit.get(h.id)} quests={live.quest} projectArchived={!!project.archived} connected={connected} />)}
+        </ul>
+      )}
+      {list.length < MAX_HABITS
+        ? <HabitForm project={project.id} connected={connected} />
+        : <p><small>This workspace has reached the limit of {MAX_HABITS} routines.</small></p>}
+    </section>
+  )
 }
