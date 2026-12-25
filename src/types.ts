@@ -161,6 +161,8 @@ export type RunTurn = {
   follow?: FollowUp
   /** Consecutive failed tries of this multi-step turn (counts toward MISSES even when all notes already closed as quest/steer). */
   missed?: number
+  /** Times the God tried to use a question tool in this turn (capped so it cannot loop forever). */
+  asked?: number
 }
 
 /** Work of one agent: a thread of T3 Code on one server. */

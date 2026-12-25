@@ -857,6 +857,7 @@ async function starting(p: Kept) {
         return
       }
       if (e instanceof Archived || project(p.id)?.archived) return
+      if (e instanceof t3.Asking) void t3.stop(old).catch(() => {})
       console.error(`The God of ${p.name} did not get its old thread:`, e instanceof Error ? e.message : e)
       setTurn(p, room, undefined, undefined)
     }
@@ -1107,6 +1108,7 @@ function cloneTurn(run: Run, notes: Note[]): RunTurn {
         refused: [...(run.turn.refused ?? [])],
         ...(run.turn.follow && { follow: run.turn.follow }),
         ...(run.turn.missed !== undefined && { missed: run.turn.missed }),
+        ...(run.turn.asked !== undefined && { asked: run.turn.asked }),
       }
   for (const id of base.notes) {
     const m = get("message", id) as Note | undefined
@@ -1132,6 +1134,43 @@ function flushTurnNotices(p: Project, room: string | undefined, turn: RunTurn, n
   if (turn.readStopped) {
     tellChat(`read-failed-${first.id}-${turn.started}`, p.id, `Could not read from the folder (${turn.readStopped}).`, { room })
   }
+}
+
+const GOD_ASKS = 2
+
+/** The God has nobody to ask: stop and carry on without turn.missed + 1, at most twice per turn, then fail with a message. */
+function handleGodAsking(
+  p: Kept,
+  room: string | undefined,
+  lane: string,
+  run: KeptRun,
+  notes: Note[],
+  why: string,
+  follow?: FollowUp,
+) {
+  void t3.stop(run).catch(() => {})
+  const base: RunTurn = run.turn
+    ? { ...run.turn, ...(follow && { follow }), pending: undefined }
+    : cloneTurn(run, notes)
+  const asked = base.asked ?? 0
+  if (asked < GOD_ASKS) {
+    setTurn(p, room, undefined, undefined, { lane, turn: { ...base, asked: asked + 1 } })
+    return
+  }
+  const openLeft = notes.filter(m => (get("message", m.id) ?? m).note === "open")
+  if (openLeft.length) {
+    flushTurnNotices(p, room, base, notes)
+    saveNoteGuards(openLeft, base.done)
+    for (const m of openLeft) {
+      const nowM = get("message", m.id) as Note | undefined
+      if (nowM?.note !== "open") continue
+      save("message", { ...nowM, missed: MISSES, state: "failed" })
+      tellChat(`missed-${m.id}`, p.id, `I could not deal with this message (${oneLine(why).slice(0, 200)}): "${m.text.slice(0, 200)}". It stays open on my board. Say it again in other words.`, { room: m.room })
+    }
+    setTurn(p, room, undefined, undefined, { lane, turn: undefined })
+    return
+  }
+  failTurn(p, room, lane, { ...base, missed: MISSES }, notes, why, undefined)
 }
 
 function failTurn(
@@ -1243,6 +1282,10 @@ async function sendFollowUp(p: Kept, room: string | undefined, run: KeptRun, lin
     const cur = project(p.id)
     const curRun = cur && (room ? cur.halls?.[room] : cur.god)
     if (!cur || cur.archived || curRun?.thread !== run.thread || curRun.started !== run.started) return
+    if (e instanceof t3.Asking) {
+      handleGodAsking(cur, room, lane, run, notesForPrompt, "I waited for an answer that Ichor cannot give", follow)
+      return
+    }
     const serverGone = !get("server", run.server) || /\bserver\b[^\r\n]*is gone/i.test(errMsg)
     if (serverGone) {
       if (notesForPrompt[0]) waits(cur, notesForPrompt[0], errMsg)
@@ -1312,6 +1355,10 @@ async function reading(p: Kept) {
       await sendFollowUp(now, room, run, look.link || run.link, lineAtStart)
       return
     }
+    if (look.state === "asks") {
+      handleGodAsking(now, room, lane, run, notes, look.why ?? "I waited for an answer that Ichor cannot give", pending.follow)
+      return
+    }
     if (look.state === "failed" && !sentAlready) {
       if (look.lost) {
         if (notes[0]) waits(now, notes[0], look.why ?? "The server is gone.")
@@ -1359,6 +1406,10 @@ async function reading(p: Kept) {
     waits(now, notes[0]!, l.why ?? "The server is gone.")
     const carried = run.turn ? { ...run.turn, pending: undefined } : undefined
     return setTurn(now, room, undefined, undefined, carried ? { lane, turn: carried } : undefined)
+  }
+  if (l.state === "asks") {
+    handleGodAsking(now, room, lane, run, notes, l.why ?? "I waited for an answer that Ichor cannot give")
+    return
   }
   const a = l.state === "done" ? t3.answer<Answer>(l.text) : undefined
   if (!a) {
