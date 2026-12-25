@@ -8,35 +8,35 @@ import type { BeingPack } from "../types.ts"
 export const PACK_P5: BeingPack = {
   specs: [
     // 6 HUMAN
-    { id: "trapper", name: "Trapper", archetype: "Bear-Trap Hood", world: "hunters-wood", group: "human", finish: "split", mood: "grim", role: "scout", pack: "p5", line: "Fur-tufted hunter cowl over jagged iron trap-jaws; snaps shut on flaky tests." },
+    { id: "trapper", name: "Trapper", archetype: "Pelt-Hooded Hunter", world: "hunters-wood", group: "human", finish: "split", mood: "grim", role: "scout", pack: "p5", line: "Wolf-pelt hood framing a scarred narrow hunter face and jagged jaw-collar; corners flaky bugs." },
     { id: "druid", name: "Druid", archetype: "Living-Bark Mask", world: "hunters-wood", group: "human", finish: "silver", mood: "wise", role: "healer", pack: "p5", line: "Asymmetric oak-bough crown and root beard; heals tangled trees without cutting roots." },
     { id: "tempest", name: "Tempest", archetype: "Lightning-Crest Helm", world: "birds-storm", group: "human", finish: "crimson", mood: "proud", role: "smith", pack: "p5", line: "Jagged twin bolt-fins framing a blazing storm visor; compiles chaos into sharp steel." },
-    { id: "cairn", name: "Cairn", archetype: "Balanced Stone Discs", world: "stone-ruin", group: "human", finish: "silver", mood: "calm", role: "mason", pack: "p5", line: "Stacked weathered cairn stones under a floating capstone; balances heavy loads effortlessly." },
-    { id: "relic", name: "Relic", archetype: "Broken Marble Bust", world: "stone-ruin", group: "human", finish: "split", mood: "sly", role: "warden", pack: "p5", line: "Classical stone mask missing its upper-right temple; exposes the burning core beneath." },
-    { id: "cleaver", name: "Cleaver", archetype: "Shuttered Surgeon", world: "plague-surgery", group: "human", finish: "crimson", mood: "mad", role: "healer", pack: "p5", line: "Bolted iron shutter over the left face and one feverish eye; excises dead weight fast." },
+    { id: "crag", name: "Crag", archetype: "Stone-Beard Sage", world: "stone-ruin", group: "human", finish: "silver", mood: "calm", role: "mason", pack: "p5", line: "Heavy overhanging slate brow and weathered stone beard; holds foundations steady under weight." },
+    { id: "relic", name: "Relic", archetype: "Shattered Emperor", world: "stone-ruin", group: "human", finish: "split", mood: "sly", role: "warden", pack: "p5", line: "Classical marble face blown open at the temple, glaring out with one cold intact eye." },
+    { id: "cleaver", name: "Cleaver", archetype: "Field-Ward Surgeon", world: "plague-surgery", group: "human", finish: "crimson", mood: "mad", role: "healer", pack: "p5", line: "Half-masked crimson battle-surgeon with wild staring eyes and a stitched chin-guard; excises rot fast." },
     // 6 MONSTER
     { id: "boar", name: "Boar", archetype: "Ivory-Tusked Brute", world: "hunters-wood", group: "monster", finish: "crimson", mood: "grim", role: "warden", pack: "p5", line: "Broad snout and huge upward curved ivory tusks; charges straight through stale locks." },
     { id: "stryx", name: "Stryx", archetype: "Barn-Owl Disc", world: "birds-storm", group: "monster", finish: "silver", mood: "wise", role: "seer", pack: "p5", line: "Concentric heart-shaped owl facial disc and huge hypnotic eyes; watches every silent diff." },
     { id: "roc", name: "Roc", archetype: "Storm-Hawk Profile", world: "birds-storm", group: "monster", finish: "split", mood: "proud", role: "scout", pack: "p5", line: "Swept-back eagle crest streaming right with a hooked crimson beak; strikes from altitude." },
     { id: "hornet", name: "Hornet", archetype: "Striped Wasp", world: "insects-swarm", group: "monster", finish: "split", mood: "mad", role: "seer", pack: "p5", line: "Bent elbow-antennae and wrap-around compound eyes; sees every race condition at once." },
     { id: "locust", name: "Locust", archetype: "Arched Carapace", world: "insects-swarm", group: "monster", finish: "silver", mood: "sly", role: "smith", pack: "p5", line: "High dorsal shell-shield over long swept cheek-plates; strips waste down to bare bone." },
-    { id: "stele", name: "Stele", archetype: "Split Obelisk", world: "stone-ruin", group: "monster", finish: "crimson", mood: "calm", role: "mason", pack: "p5", line: "Tall fractured obelisk peak cradling a hovering rune-eye; anchors every schema in stone." },
+    { id: "rune", name: "Rune", archetype: "Obelisk-Crowned Spirit", world: "stone-ruin", group: "monster", finish: "crimson", mood: "calm", role: "mason", pack: "p5", line: "Fractured stone spirit crowned by a cleaved obelisk horn and solemn gazing eyes; carves schemas to last." },
   ],
   sculpts: {
-    // TRAPPER — Wide fur-tufted hood over a toothed iron bear-trap collar clamped across the jaw
+    // TRAPPER (Redrawn as a fierce human wood-hunter in a wolf-pelt cowl, squinting predator eyes & scarred jaw)
     trapper: {
-      lo: "M14 14L24 8H40L50 14L58 29L49 38L56 49L44 58H20L8 49L15 38L6 29Z",
-      mid: "M34 8H40L50 14L58 29L49 38L56 49L44 58H32V42L45 31Z",
-      hi: "M14 14L24 8H34L27 21L6 29L15 38L8 49L20 58H32L21 43Z",
-      red: "M15 21Q32 14 49 21L47 38H17ZM22 46H42L39 54H25Z",
-      voids: "M18 25L30 28.5L28 34.5L18 32ZM46 25L34 28.5L36 34.5L46 32ZM18 41L23 48L27 42L32 49L37 42L41 48L46 41L43 54H21Z",
-      eye: "M20 27L29 29.5L27.5 33L20 31ZM44 27L35 29.5L36.5 33L44 31Z",
-      spark: "M23.5 29.5H26.5V31H23.5ZM37.5 29.5H40.5V31H37.5Z",
-      wonEye: "M20 30Q24.5 33 29 30.5ZM44 30Q39.5 33 35 30.5Z",
+      lo: "M12 7L24 16H40L52 7L51 25L56 39L45 55L32 59L19 55L8 39L13 25Z",
+      mid: "M35 16H40L52 7L51 25L56 39L45 55L32 59V44L44 33Z",
+      hi: "M12 7L24 16H35L28 24L13 25ZM8 39L19 36L24 55L19 55Z",
+      red: "M17 22Q32 16 47 22L45 48L32 55L19 48ZM35 34L43 44L39 46L32 36Z",
+      voids: "M19 27L30 30.5L28 36L19.5 34ZM45 27L34 30.5L36 36L44.5 34ZM23 44L27 49L32 45L37 49L41 44L38 52H26Z",
+      eye: "M21 29L29 31.5L27.5 34.5L21 33ZM43 29L35 31.5L36.5 34.5L43 33Z",
+      spark: "M24 31.5H27V33H24ZM37 31.5H40V33H37Z",
+      wonEye: "M21 32Q25 35 29 32.5ZM43 32Q39 35 35 32.5Z",
       grow: [
-        { lo: "M17 11L13 2L26 9ZM47 11L51 2L38 9Z", hi: "M17 11L13 2L26 9Z", red: "M47 11L51 2L38 9Z" },
-        { lo: "M3 46L10 38L12 56L2 54ZM61 46L54 38L52 56L62 54Z", hi: "M3 46L10 38L12 56L2 54Z", red: "M61 46L54 38L52 56L62 54Z" },
-        { lo: "M2 27L12 10L6 38ZM62 27L52 10L58 38ZM17 57L32 63L47 57Z", hi: "M2 27L12 10L6 38Z", red: "M62 27L52 10L58 38ZM21 57L32 63L43 57Z" },
+        { lo: "M15 22L5 17L10 34ZM49 22L59 17L54 34Z", hi: "M15 22L5 17L10 34Z", red: "M49 22L59 17L54 34Z" },
+        { lo: "M11 45L5 58L24 61L21 52ZM53 45L59 58L40 61L43 52Z", hi: "M11 45L5 58L24 61L21 52Z", red: "M53 45L59 58L40 61L43 52Z" },
+        { lo: "M4 5L22 14L12 24L2 16ZM60 5L42 14L52 24L62 16ZM26 16L32 3L38 16Z", hi: "M4 5L22 14L12 24L2 16Z", red: "M60 5L42 14L52 24L62 16ZM26 16L32 3L38 16Z" },
       ],
     },
 
@@ -74,54 +74,54 @@ export const PACK_P5: BeingPack = {
       ],
     },
 
-    // CAIRN — Balanced sculpted stacked stone cairn discs under a hovering top capstone & serene slit eyes
-    cairn: {
-      lo: "M24 5Q32 2 40 5Q38 11 32 11Q26 11 24 5ZM17 15Q32 11 47 15Q49 22 44 24H20Q15 22 17 15ZM11 27Q32 23 53 27Q55 37 49 41H15Q9 37 11 27ZM16 44H48Q50 54 41 58H23Q14 54 16 44Z",
-      mid: "M33 13Q41 13 47 15Q49 22 44 24H33ZM34 25Q44 25 53 27Q55 37 49 41H34ZM32 44H48Q50 54 41 58H32Z",
-      hi: "M24 5Q32 2 34 4V11Q26 11 24 5ZM17 15Q25 12 33 13V24H20Q15 22 17 15ZM11 27Q22 24 34 25V41H15Q9 37 11 27ZM16 44H32V58H23Q14 54 16 44Z",
-      red: "M20 23.5H44V26.5H20ZM16 40.5H48V43.5H16Z",
-      voids: "M16 30H29V36.5H16ZM35 30H48V36.5H35Z",
-      eye: "M18 31.8H28V34.8H18ZM36 31.8H46V34.8H36Z",
-      spark: "M21.5 32.5H24.5V34H21.5ZM39.5 32.5H42.5V34H39.5Z",
-      wonEye: "M18 33.2H28V34.5H18ZM36 33.2H46V34.5H36Z",
+    // CRAG (Replaced Cairn: ancient stone-bearded sage with heavy overhanging monolith brow, deep calm eyes & fractured slate beard)
+    crag: {
+      lo: "M15 11L32 7L49 11L53 24L47 38L44 52L32 60L20 52L17 38L11 24Z",
+      mid: "M32 7L49 11L53 24L47 38L44 52L32 60V42L43 32Z",
+      hi: "M15 11L32 7L30 23L11 24ZM17 38L28 41L32 60L20 52Z",
+      red: "M28 11L32 23L29 37L34 45L32 58L29 45L26 36L28 22ZM15 23H49V26H15Z",
+      voids: "M16 26L29 28.5L27 35L17 33.5ZM48 26L35 28.5L37 35L47 33.5ZM23 42H41L38 46H26Z",
+      eye: "M18 28L28 30L26.5 33.5L18.5 32.5ZM46 28L36 30L37.5 33.5L45.5 32.5Z",
+      spark: "M22 30H25V32H22ZM39 30H42V32H39Z",
+      wonEye: "M18 31Q23 34 28 31.5ZM46 31Q41 34 36 31.5Z",
       grow: [
-        { lo: "M28 1L32 0L36 1L32 5Z", red: "M28 1L32 0L36 1L32 5Z" },
-        { lo: "M4 31Q6 24 10 31Q8 39 4 31ZM60 31Q58 24 54 31Q56 39 60 31Z", hi: "M4 31Q6 24 10 31Q8 39 4 31Z", red: "M60 31Q58 24 54 31Q56 39 60 31Z" },
-        { lo: "M8 14Q12 6 16 14Q12 20 8 14ZM56 14Q52 6 48 14Q52 20 56 14ZM12 58H52L46 63H18Z", hi: "M8 14Q12 6 16 14Q12 20 8 14ZM12 58H32V63H18Z", red: "M56 14Q52 6 48 14Q52 20 56 14ZM32 58H52L46 63H32Z" },
+        { lo: "M21 9L25 2L39 2L43 9Z", hi: "M21 9L25 2H32V9Z", red: "M32 2H39L43 9H32Z" },
+        { lo: "M16 42L10 56L25 61L21 49ZM48 42L54 56L39 61L43 49Z", hi: "M16 42L10 56L25 61L21 49Z", red: "M48 42L54 56L39 61L43 49Z" },
+        { lo: "M5 17L16 10L11 33L4 29ZM59 17L48 10L53 33L60 29ZM25 56L32 64L39 56Z", hi: "M5 17L16 10L11 33L4 29Z", red: "M59 17L48 10L53 33L60 29ZM25 56L32 64L39 56Z" },
       ],
     },
 
-    // RELIC — Classical marble statue bust missing its entire upper-right temple, revealing blazing crimson core inside
+    // RELIC (Redrawn as a living defiant shattered marble emperor — proud carved brow, narrow glaring intact eye & jagged crimson temple burst)
     relic: {
-      lo: "M19 8L37 9L34 19L42 23L48 21L50 38L43 52L32 59L21 52L14 38L14 19Z",
-      mid: "M34 19L42 23L48 21L50 38L43 52L32 59V41L41 34Z",
-      hi: "M19 8L37 9L34 19L27 27L24 44L32 59L21 52L14 38L14 19Z",
-      red: "M37 9L46 11L48 21L41 24L34 19Z",
-      voids: "M18 28L30 29L28 35H19ZM36 27L46 28L45 35H36ZM26 45H38L35 49H29Z",
-      eye: "M20 29.5L28.5 30.5L27.5 33.5H20ZM37.5 29L44.5 29.5L44 33.5H37.5Z",
-      spark: "M23 31H26V32.5H23ZM40 30.5H42.5V32.5H40Z",
-      wonEye: "M20 31.5H28.5V33H20ZM37.5 31.5H44.5V33H37.5Z",
+      lo: "M15 11L34 7L38 15L49 12L44 24L54 27L47 41L41 54L32 59L21 53L14 39L11 23Z",
+      mid: "M34 15L44 24L54 27L47 41L41 54L32 59V41L41 33Z",
+      hi: "M15 11L34 7L32 23L22 29L21 53L14 39L11 23Z",
+      red: "M34 7L49 12L44 24L54 27L45 33L34 25L32 16Z",
+      voids: "M17 26L30 29.5L28 36L18 34ZM36 27L47 26L45 35L36 35ZM23 44Q32 49 41 44L38 49H26Z",
+      eye: "M19 28.5L29 31L27.5 34.5L19.5 33ZM37.5 28.5L45.5 28L44.5 33.5L37.5 33.5Z",
+      spark: "M23 30.5H26V32.5H23ZM40.5 30H43V32H40.5Z",
+      wonEye: "M19 32Q24 35 29 32.5ZM37.5 32Q41.5 34.5 45.5 32Z",
       grow: [
-        { lo: "M42 5L54 9L48 18L40 13Z", red: "M42 5L54 9L48 18L40 13Z" },
-        { lo: "M10 17L17 7L18 24ZM12 46L17 61H47L52 46L43 54H21Z", hi: "M10 17L17 7L18 24ZM12 46L17 61H32V54H21Z", red: "M32 54H43L52 46L47 61H32Z" },
-        { lo: "M40 1L61 7L57 25L47 21L50 11ZM6 25L14 21L13 44L5 39Z", hi: "M6 25L14 21L13 44L5 39Z", red: "M40 1L61 7L57 25L47 21L50 11Z" },
+        { lo: "M36 3L55 7L48 19L37 14Z", red: "M36 3L55 7L48 19L37 14Z" },
+        { lo: "M7 14L17 9L14 27L5 24ZM16 49L12 61H52L48 49L40 56H24Z", hi: "M7 14L17 9L14 27L5 24ZM16 49L12 61H32V56H24Z", red: "M32 56H40L48 49L52 61H32Z" },
+        { lo: "M42 1L62 9L57 32L47 27L51 14ZM3 26L13 21L13 46L3 41Z", hi: "M3 26L13 21L13 46L3 41Z", red: "M42 1L62 9L57 32L47 27L51 14Z" },
       ],
     },
 
-    // CLEAVER — Asymmetric bolted iron shutter-plate covering the entire left half of the face + one feverish eye on right
+    // CLEAVER (Redrawn as a crazed living battle-surgeon — asymmetric crimson iron cheek-guard, wild staring eyes & stitched chin-strap)
     cleaver: {
-      lo: "M14 11H35L47 16L52 31L46 49L32 58L18 49L12 31Z",
-      mid: "M35 11L47 16L52 31L46 49L32 58V40L43 32Z",
-      hi: "M14 11H34V46L18 49L12 31Z",
-      red: "M34 11L47 16L52 31L46 49L34 56Z",
-      voids: "M17 17H21V21H17ZM17 39H21V43H17ZM36 25L49 28L47 38L36 36ZM27 48H41L38 53H29Z",
-      eye: "M38 28L47.5 30L46 36L38 34.5Z",
-      spark: "M41.5 30.5H44.5V33H41.5Z",
-      wonEye: "M38 32.5Q42.5 35.5 47 33Z",
+      lo: "M19 10Q32 5 45 10L53 23L50 44L39 58H25L14 44L11 23Z",
+      mid: "M32 7Q40 8 45 10L53 23L50 44L39 58H32V40L43 32Z",
+      hi: "M19 10Q26 7 32 7L30 22L11 23ZM14 44L27 42L29 58H25Z",
+      red: "M12 22H33V43L15 44ZM33 38H50L44 53L33 56Z",
+      voids: "M16 25L29 27L28 36L17 35ZM35 25L49 23L47 36L35 35ZM21 44H25V51H21ZM29 45H33V53H29ZM37 44H41V51H37Z",
+      eye: "M18.5 27.5L27.5 29L27 34L19 33.5ZM37 27.5L47 26L45.5 34L37 33.5Z",
+      spark: "M22 29.5H24.5V32H22ZM40.5 28.5H43.5V31.5H40.5Z",
+      wonEye: "M18.5 31.5Q23 34.5 27.5 32ZM37 31.5Q42 34.5 46.5 32Z",
       grow: [
-        { lo: "M8 14H15V46H8Z", hi: "M8 14H15V31H8Z", red: "M8 31H15V46H8Z" },
-        { lo: "M14 5H34V12H14ZM35 52L46 62L55 48L46 47Z", hi: "M14 5H34V12H14Z", red: "M35 52L46 62L55 48L46 47Z" },
-        { lo: "M3 9L14 4V52L4 47ZM49 16L61 24L57 44L47 45Z", hi: "M3 9L14 4V52L4 47Z", red: "M49 16L61 24L57 44L47 45Z" },
+        { lo: "M13 13L7 4L23 9ZM51 13L57 4L41 9Z", hi: "M13 13L7 4L23 9Z", red: "M51 13L57 4L41 9Z" },
+        { lo: "M5 24L13 21V45L6 41ZM59 24L51 21V45L58 41Z", hi: "M5 24L13 21V45L6 41Z", red: "M59 24L51 21V45L58 41Z" },
+        { lo: "M14 49L10 62H54L50 49L40 57H24ZM26 7L32 1L38 7Z", hi: "M14 49L10 62H32V57H24Z", red: "M26 7L32 1L38 7ZM32 57H40L50 49L54 62H32Z" },
       ],
     },
 
@@ -210,20 +210,20 @@ export const PACK_P5: BeingPack = {
       ],
     },
 
-    // STELE — Tall needle-sharp fractured obelisk peak split open down the upper spire by a hovering glowing rune-eye
-    stele: {
-      lo: "M32 3L43 16L47 57H17L21 16Z",
-      mid: "M32 3L43 16L47 57H32V38L41 32Z",
-      hi: "M32 3L21 16L17 57H30L27 36L32 22Z",
-      red: "M21 16L32 8L43 16L45 55H19Z",
-      voids: "M32 10L40 24L32 38L24 24ZM22 43H42V47H22ZM25 50H39V54H25Z",
-      eye: "M32 14L38 24L32 34L26 24Z",
-      spark: "M30.5 24L32 18L33.5 24L32 30Z",
-      wonEye: "M26 24Q32 27.5 38 24Q32 25.5 26 24Z",
+    // RUNE (Replaced Stele: obelisk-crowned ancient stone spirit with real hollowed cheekbones, solemn eyes & carved obelisk horn)
+    rune: {
+      lo: "M32 2L40 16L52 24L47 43L38 58H26L17 43L12 24L24 16Z",
+      mid: "M32 2L40 16L52 24L47 43L38 58H32V42L43 34Z",
+      hi: "M32 2L24 16L12 24L22 28L32 21ZM17 43L27 44L30 58H26Z",
+      red: "M24 16L32 7L40 16L48 27L44 43L32 54L20 43L16 27Z",
+      voids: "M17 29L30 32.5L28 39L18 36.5ZM47 29L34 32.5L36 39L46 36.5ZM32 13L35 20L32 26L29 20ZM26 47H38L35 52H29Z",
+      eye: "M19 31L29 33.5L27.5 37L19.5 35.5ZM45 31L35 33.5L36.5 37L44.5 35.5Z",
+      spark: "M23 33.5H26V35H23ZM38 33.5H41V35H38ZM31 18H33V22H31Z",
+      wonEye: "M19 34.5Q24 37.5 29 35ZM45 34.5Q40 37.5 35 35Z",
       grow: [
-        { lo: "M17 18L9 11L19 32ZM47 18L55 11L45 32Z", hi: "M17 18L9 11L19 32Z", red: "M47 18L55 11L45 32Z" },
-        { lo: "M7 40L17 31V57H9ZM57 40L47 31V57H55Z", hi: "M7 40L17 31V57H9Z", red: "M57 40L47 31V57H55Z" },
-        { lo: "M3 55L8 16L16 26L14 59H50L48 26L56 16L61 55L53 62H11Z", hi: "M3 55L8 16L16 26L14 59H32V62H11Z", red: "M61 55L56 16L48 26L50 59H32V62H53Z" },
+        { lo: "M19 18L11 7L24 14ZM45 18L53 7L40 14Z", hi: "M19 18L11 7L24 14Z", red: "M45 18L53 7L40 14Z" },
+        { lo: "M4 29L14 23L16 46L6 42ZM60 29L50 23L48 46L58 42Z", hi: "M4 29L14 23L16 46L6 42Z", red: "M60 29L50 23L48 46L58 42Z" },
+        { lo: "M2 16L14 5L12 29L2 26ZM62 16L50 5L52 29L62 26ZM21 56L32 63L43 56Z", hi: "M2 16L14 5L12 29L2 26Z", red: "M62 16L50 5L52 29L62 26ZM24 56L32 63L40 56Z" },
       ],
     },
   },
