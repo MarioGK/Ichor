@@ -94,7 +94,8 @@ try {
   process.env.ICHOR_ORIGIN = "https://ichor.example.test"
 
   const pkg = JSON.parse(readFileSync(`${import.meta.dir}/../package.json`, "utf8")) as { dependencies: Record<string, string> }
-  need(Object.keys(pkg.dependencies).sort().join(",") === "@pierre/diffs,@terrascale/sdk,react,react-dom", "package.json has an unexpected dependency.")
+  need(Object.keys(pkg.dependencies).sort().join(",") === "@pierre/diffs,@terrascale/sdk,pdfjs-dist,react,react-dom", "package.json has an unexpected dependency.")
+  need(pkg.dependencies["pdfjs-dist"] === "6.4.299", "pdfjs-dist must be pinned to 6.4.299.")
 
   const prompts = await import("../src/prompts.ts")
   need(prompts.GOD.length <= 400, `GOD prompt is too long: ${prompts.GOD.length} > 400`)
