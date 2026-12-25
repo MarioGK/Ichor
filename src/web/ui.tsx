@@ -8,10 +8,11 @@ import { useProjectLogoId } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { cachedPlate, cacheKey, measureLogoPlate, resolveGround, useTheme, type PlateKind, type Surface } from "./plate.ts"
 import { isBehind } from "./promises.tsx"
+import { folderHref, parseRoute, type Route } from "./routes.ts"
 import { sigil, sigils, vacant } from "./sigils.ts"
 
-export { mark }
-export type { Surface }
+export { folderHref, mark, parseRoute }
+export type { Route, Surface }
 
 // Clean lines in the sharp shapes of the brand.
 const paths = {
@@ -233,38 +234,6 @@ export function Field({ value, save, lines, ...x }: { value: string; save: (v: s
 
 // --- Where the page is ---
 
-export type Route = { at: "home" | "menu" | "w" | "r" | "servers" | "settings" | "folder"; id: string; view: string; quest: string; target?: string; raw?: string }
-
-/** Encodes a folder file path so its slashes survive the hash route reader. */
-export function folderHref(path?: string): string {
-  return path ? `#folder/${encodeURIComponent(path)}` : "#folder"
-}
-
-function decodeSeg(s: string): string {
-  try { return decodeURIComponent(s) } catch { return s }
-}
-
-/** Parses a location hash into a Route, supporting both encoded and plain slashes under #folder/. */
-export function parseRoute(hash: string): Route {
-  const raw = hash.startsWith("#") ? hash.slice(1) : hash
-  if (raw === "folder" || raw.startsWith("folder/")) {
-    const rest = raw.length > 6 ? raw.slice(7) : ""
-    let path = rest
-    try { path = decodeURIComponent(rest) } catch {}
-    path = path.replace(/^\/+/, "").trim()
-    return { at: "folder", id: path, view: "", quest: "", raw }
-  }
-  const qIdx = raw.indexOf("?")
-  const pathPart = qIdx >= 0 ? raw.slice(0, qIdx) : raw
-  const queryPart = qIdx >= 0 ? raw.slice(qIdx) : ""
-  const [at = "", rawId = "", view = "", rawQuest = "", ...rest] = pathPart.split("/")
-  const id = at === "w" || at === "r" ? decodeSeg(rawId) : rawId
-  const quest = at === "w" || at === "r" ? decodeSeg(rawQuest) : rawQuest
-  const target = rest.length ? `${rest.join("/")}${queryPart}` : undefined
-  return at === "w" || at === "r" ? { at, id, view: view || (at === "w" ? "atlas" : "chat"), quest, ...(target && { target }), raw }
-    : at === "settings" ? { at: "settings", id, view: "", quest: "", raw }
-    : { at: at === "menu" || at === "servers" ? at : "home", id: "", view: "", quest: "", raw }
-}
 let route: Route, from = ""
 function read(): Route {
   if (route && from === location.hash) return route

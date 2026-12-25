@@ -288,6 +288,13 @@ function mk(n: number, over: Partial<LineQuest> = {}): LineQuest {
   }
 
   // Three in a chain: (1,2) and (2,3). 1 works -> 2 is held -> held 2 holds nobody -> 3 is NOT held (no circle).
+  // A finished quest does not wait for an older one that is still being built (quest 39 behind quest 28 on 25 December).
+  const finished = { ...pB, open: 0 }
+  eq(apartBlockers(finished, [{ ...pA, open: 4 }, finished]).length, 0, "a finished quest goes first")
+  eq(apartBlockers(finished, [{ ...pA, open: 0 }, finished]).length, 1, "when both are finished the older one goes first")
+  eq(apartBlockers({ ...pB, open: 2 }, [{ ...pA, open: 0 }, pB]).length, 1, "an unfinished one waits as before")
+  eq(apartBlockers({ ...pA, open: 3 }, [{ ...pA, open: 3 }, finished]).length, 0, "and the older one does not wait for it, so there is no circle")
+
   const c1 = mk(1, { begun: true, apart: [2], apartFiles: { 2: ["src/a.ts"] } })
   const c2Held = mk(2, { begun: true, apart: [1, 3], apartFiles: { 1: ["src/a.ts"], 3: ["src/b.ts"] }, behind: [1] })
   const c3 = mk(3, { begun: true, apart: [2], apartFiles: { 2: ["src/b.ts"] } })

@@ -1,15 +1,18 @@
 /** Pure route resolution for Atlas, Chat, Board, QuestPage, and Escape/back navigation. */
 import type { Project, Room } from "../../types.ts"
-import type { Route } from "../ui.tsx"
+import { resolveRouteName, routeByName, type PageKind, type Route, type RouteName, type ViewKind } from "../routes.ts"
 
-export type AppPage = "servers" | "folder" | "settings" | "setup" | "history" | "world" | "chat"
-export type AppView = "menu" | "page" | "quest" | "board" | "atlas" | "chat"
+export type AppPage = PageKind
+export type AppView = ViewKind
 
 export type ResolvedView = {
   id?: string
+  activeRoute: RouteName
   page: AppPage
   base: string
   questOpen: boolean
+  agentOpen: boolean
+  godOpen: boolean
   atlas: boolean
   view: AppView
   showAtlas: boolean
@@ -38,13 +41,10 @@ export function resolveView({
   world?: boolean
 }): ResolvedView {
   const id = room?.id ?? project?.id
-  const page: AppPage = route.at === "servers" && !guest ? "servers"
-    : route.at === "folder" && !guest ? "folder"
-    : route.at === "home" && world && !guest ? "world"
-    : route.at === "settings" ? "settings"
-    : route.view === "setup" && id ? "setup"
-    : route.at === "w" && route.view === "history" && !guest && project ? "history"
-    : "chat"
+  const activeRoute = resolveRouteName(route, guest, { project: !!project, room: !!room })
+  const def = routeByName[activeRoute]
+  // The home page shows every God when there is more than one.
+  const page: AppPage = route.at === "home" && activeRoute === "home" && world && !guest ? "world" : def.page
   const base = room ? `r/${room.id}` : project ? `w/${project.id}` : ""
 
   if (seen && base) {
@@ -55,7 +55,9 @@ export function resolveView({
     }
   }
 
-  const questOpen = seen && !guest && route.view === "quest" && !!(project || room)
+  const questOpen = seen && (activeRoute === "workspace-quest" || activeRoute === "room-quest")
+  const agentOpen = seen && (activeRoute === "workspace-agent" || activeRoute === "room-agent")
+  const godOpen = seen && activeRoute === "workspace-god"
   const prevView = base ? lastViews.get(base) : undefined
   const backTo = prevView === "board" || prevView === "leaders" || prevView === "tavern" || prevView === "trophies" || prevView === "history" || (!room && prevView === "chat")
     ? `${base}/${prevView}`
@@ -77,23 +79,25 @@ export function resolveView({
     : prevView === "chat" ? "God"
     : "Map"
 
-  const atlas = !guest && !!project && !room && page === "chat" && !questOpen && (route.view === "" || route.view === "atlas")
-  const view: AppView = route.at === "menu" ? "menu"
+  const atlas = !guest && !!project && !room && page === "chat" && (activeRoute === "workspace-atlas" || activeRoute === "home" || activeRoute === "menu")
+  const view: AppView = activeRoute === "menu" ? "menu"
     : page !== "chat" ? "page"
-    : questOpen ? "quest"
-    : ["board", "leaders", "tavern", "trophies"].includes(route.view) ? "board"
-    : atlas ? "atlas"
-    : "chat"
+    : def.view === "quest" && !questOpen && !agentOpen ? "chat"
+    : activeRoute === "home" && atlas ? "atlas"
+    : def.view
 
   return {
     id,
+    activeRoute,
     page,
     base,
     questOpen,
+    agentOpen,
+    godOpen,
     atlas,
     view,
     showAtlas: view === "atlas",
-    showBoard: page === "chat" && !!(project || room) && !atlas && !questOpen,
+    showBoard: page === "chat" && !!(project || room) && !atlas && !questOpen && !agentOpen && !godOpen,
     backTo,
     backLabel,
     backShort,
