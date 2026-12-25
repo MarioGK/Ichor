@@ -9,7 +9,7 @@
  */
 import * as going from "../../src/going.ts"
 import * as prompts from "../../src/prompts.ts"
-import { formatProofs, planProofProblems, readProve } from "../../src/proving.ts"
+import { changesHome, formatProofs, planProofProblems, readProve } from "../../src/proving.ts"
 import { deliveryMessage } from "../../src/quests.ts"
 import type { Project, Proof, Quest, Task } from "../../src/types.ts"
 
@@ -180,5 +180,72 @@ const msgNoLook = deliveryMessage({ ...qDone, look: undefined }, [builder], { li
 need(msgNoLook.split("\n").length === 2, `Missing look must omit line 3: ${JSON.stringify(msgNoLook)}`)
 const msgGuest = deliveryMessage({ ...qDone, room: "r1" }, [builder], { live: project.live, guest: true })
 need(!msgGuest.includes("bun test") && msgGuest.includes("1 of 1 proven"), `Room delivery must hide commands: ${msgGuest}`)
+
+// 10. Plans must not name commands that change HOME (then mise does not find bun).
+need(/HOME/.test(allPrompts.leader) && /mise/i.test(allPrompts.leader) && /bun/i.test(allPrompts.leader),
+  `leader prompt must forbid commands that change HOME:\n${allPrompts.leader}`)
+need(/HOME/.test(allPrompts.replan) && /mise/i.test(allPrompts.replan) && /bun/i.test(allPrompts.replan),
+  `replan prompt must forbid commands that change HOME:\n${allPrompts.replan}`)
+
+const badHomeCmds = [
+  "HOME=/tmp/x bun test",
+  "FOO=1 HOME=/tmp/x bun test",
+  "HOME=$(mktemp -d) bun deploy/tests/search.ts",
+  "HOME= bun test",
+  "HOME+=/sub bun test",
+  "export HOME=/tmp/x && bun test",
+  "env HOME=/tmp/x bun test",
+  "env -u HOME bun test",
+  "env --unset=HOME bun test",
+  "env --unset HOME bun test",
+  "env -u FOO -u HOME bun test",
+  "env -i PATH=/bin bun test",
+  "env --ignore-environment bun test",
+  "unset HOME && bun test",
+  "unset FOO HOME; bun test",
+  "bash -c 'HOME=/tmp/x bun test'",
+]
+for (const cmd of badHomeCmds) {
+  need(changesHome(cmd), `changesHome must reject: ${cmd}`)
+}
+
+const okHomeCmds = [
+  "bun run check",
+  "bun deploy/tests/proving.ts",
+  "ICHOR_HOME=/tmp/x bun test",
+  "T3CODE_HOME=/tmp/x bun test",
+  "XDG_CONFIG_HOME=/tmp/x bun test",
+  "HOME_DIR=/tmp/x bun test",
+  'bun test "$HOME/foo"',
+  "env CI=1 grep -i foo bar",
+]
+for (const cmd of okHomeCmds) {
+  need(!changesHome(cmd), `changesHome must allow: ${cmd}`)
+}
+
+const homeBuilderErr = planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "HOME=/tmp/x bun test", before: true }] }])
+need(homeBuilderErr.length === 1 && /task 1, proof 1/.test(homeBuilderErr[0]!) && /HOME/.test(homeBuilderErr[0]!) && /mise/i.test(homeBuilderErr[0]!),
+  `builder HOME= proof must be rejected once with clear reason: ${JSON.stringify(homeBuilderErr)}`)
+const homeTesterErr = planProofProblems([{ n: 2, title: "T", brief: "Test", role: "tester", proof: [{ run: "export HOME=/tmp/x; bun test" }] }])
+need(homeTesterErr.some(l => l.includes("task 2, proof 1") && l.includes("HOME")),
+  `tester HOME= proof must be rejected: ${JSON.stringify(homeTesterErr)}`)
+const homeScoutErr = planProofProblems([{ n: 3, title: "S", brief: "Read", role: "scout", proof: [{ run: "env -u HOME bun test" }] }])
+need(homeScoutErr.some(l => l.includes("task 3, proof 1") && l.includes("HOME")),
+  `scout HOME unset proof must be rejected: ${JSON.stringify(homeScoutErr)}`)
+const homeTestsErr = planProofProblems(
+  [{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "ICHOR_HOME=/tmp/x bun test", before: true }] }],
+  20,
+  ["bun run check", "HOME=/tmp/y bun test"],
+)
+need(homeTestsErr.length === 1 && homeTestsErr[0]!.includes("tests[2]") && homeTestsErr[0]!.includes("HOME"),
+  `plan tests[] changing HOME must be rejected: ${JSON.stringify(homeTestsErr)}`)
+need(
+  planProofProblems(
+    [{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "ICHOR_HOME=/tmp/x bun test", before: true }] }],
+    20,
+    ["bun run check", "T3CODE_HOME=/tmp/y bun test"],
+  ).length === 0,
+  "ICHOR_HOME and T3CODE_HOME must be allowed in plan proof and tests",
+)
 
 console.log("All proof-prompts checks passed.")
