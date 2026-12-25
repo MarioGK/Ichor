@@ -46,13 +46,13 @@ function View() {
       <Num {...keep("day_usd")} least={0} most={1000} before="$" />
       <Num {...keep("month_usd")} least={0} most={10000} before="$" step={5} />
       <Num {...keep("most")} least={0} most={20} />
-      <Num {...keep("all_day_usd")} value={rent.all_day_usd ?? rent.day_usd} usual={rent.day_usd} least={0} most={10000} before="$" />
-      <Num {...keep("all_month_usd")} value={rent.all_month_usd ?? rent.month_usd} usual={rent.month_usd} least={0} most={100000} before="$" step={5} />
+      <Num follows {...keep("all_day_usd")} value={rent.all_day_usd ?? rent.day_usd} usual={rent.day_usd} least={0} most={10000} before="$" />
+      <Num follows {...keep("all_month_usd")} value={rent.all_month_usd ?? rent.month_usd} usual={rent.month_usd} least={0} most={100000} before="$" step={5} />
     </Section>
     <Section title="Size of a machine" note={`${money(hour)} an hour, ${rent.day_usd >= hour * 24 ? "a whole day fits" : `${(rent.day_usd / hour).toFixed(1)} hours a day fit`} your limit`}>
-      <Choice s={S.type} value={type} usual="default" options={kinds} save={t => change("rent", machine(t, rent.cpu, rent.memory_gb, rent.disk_gb))} />
-      <Choice s={S.size} value={size} options={offered(type).map(o => [`${o.cpu}/${o.memory_gb}`, `${o.cpu} processors, ${o.memory_gb} GB`, `${money(hourly({ type, cpu: o.cpu, memory_gb: o.memory_gb, disk_gb: Math.min(rent.disk_gb, o.disk[type]) }))} an hour`] as const)} save={v => { const [cpu, gb] = v.split("/").map(Number) as [number, number]; return change("rent", machine(type, cpu, gb, rent.disk_gb)) }} />
-      <Num {...keep("disk_gb")} least={2} most={SHAPES.find(o => o.cpu === rent.cpu && o.memory_gb === rent.memory_gb)?.disk[type] || 100} unit="GB" step={2} />
+      <Choice follows s={S.type} value={type} usual="default" options={kinds} save={t => change("rent", machine(t, rent.cpu, rent.memory_gb, rent.disk_gb))} />
+      <Choice follows s={S.size} value={size} options={offered(type).map(o => [`${o.cpu}/${o.memory_gb}`, `${o.cpu} processors, ${o.memory_gb} GB`, `${money(hourly({ type, cpu: o.cpu, memory_gb: o.memory_gb, disk_gb: Math.min(rent.disk_gb, o.disk[type]) }))} an hour`] as const)} save={v => { const [cpu, gb] = v.split("/").map(Number) as [number, number]; return change("rent", machine(type, cpu, gb, rent.disk_gb)) }} />
+      <Num follows {...keep("disk_gb")} least={2} most={SHAPES.find(o => o.cpu === rent.cpu && o.memory_gb === rent.memory_gb)?.disk[type] || 100} unit="GB" step={2} />
     </Section>
     <Section title="When there is nothing to do">
       <Num {...keep("idle_min")} least={1} most={10080} unit="minutes" step={5} />

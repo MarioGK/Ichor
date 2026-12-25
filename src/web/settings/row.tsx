@@ -59,11 +59,13 @@ type Common<T> = {
   usual?: T
   /** What has to be confirmed before a dangerous change, or nothing. */
   ask?: (v: T) => string | undefined
+  /** It also changes with another setting beside it. */
+  follows?: boolean
   children?: ReactNode
 }
 /** What every row with a value does. `text` says a value in words. */
-function useRow<T>({ s, value, save, usual, ask, children }: Common<T>, text: (v: T) => string) {
-  const id = useId(), k = useKeeper(`${useContext(Space)}/${s.id}`, value, save)
+function useRow<T>({ s, value, save, usual, ask, follows, children }: Common<T>, text: (v: T) => string) {
+  const id = useId(), k = useKeeper(`${useContext(Space)}/${s.id}`, value, save, follows)
   const [asked, setAsked] = useState<{ v: T; why: string }>()
   const put = (v: T) => { const why = same(v, k.has) ? undefined : ask?.(v); if (why) setAsked({ v, why }); else { setAsked(undefined); void k.keep(v) } }
   const below = <>

@@ -7,7 +7,7 @@ import { findChromium, withPage, type Page } from "../page-kit.ts"
 import { enter, start, stored } from "../settings-kit.ts"
 import { AUDIT, PAGES, size } from "../settings-shots.ts"
 
-let passed = 0
+let passed = 0, seenRent = ""
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what); passed++ }
 if (!findChromium()) { console.log("Settings page: no browser here, skipped."); process.exit(0) }
 const q = JSON.stringify, ichor = await start()
@@ -26,7 +26,7 @@ async function model(page: Page, id: string, m: string) {
   await page.eval(`(() => { const e = document.querySelector(".mp-manual-input"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(e, ${q(m)}); e.dispatchEvent(new Event("input", { bubbles: true })) })()`)
   await page.waitFor(`(() => { const b = document.querySelector(".mp-manual button"); if (!b || b.disabled) return false; b.click(); return true })()`, { label: "Use" })
 }
-async function until(what: string, f: () => unknown, ms = 15_000) { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(40)) if (f()) return void passed++; throw new Error(`Ichor has not stored it: ${what}`) }
+async function until(what: string, f: () => unknown, ms = 15_000) { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(40)) if (f()) return void passed++; throw new Error(`Ichor has not stored it: ${what}. ${seenRent}`) }
 /** It says "Saved" for a moment and offers Undo for longer; both come only after the answer of Ichor. */
 const saved = async (page: Page, id: string) => { await page.waitFor(`["saved", "here"].includes(${row(id)}.dataset.state) || [...${row(id)}.querySelectorAll(".st-undo")].some(b => b.innerText === "Undo")`, { label: `${id} says saved`, timeout: 15_000 }); passed++ }
 const P = (id = "cinder") => stored(ichor.home, "project", id), main = () => stored(ichor.home, "settings", "main")
@@ -39,7 +39,7 @@ const everything = () => withPage({}, async page => {
   for (const [k, v] of Object.entries({ day_usd: 3, month_usd: 40, most: 3, disk_gb: 16, idle_min: 30, delete_days: 7 })) { await write(page, k, `${v}`); await saved(page, k); await until(k, () => main().rent[k] === v) }
   await click(page, "size", "4 processors, 16 GB"); await until("the size", () => main().rent.cpu === 4 && main().rent.memory_gb === 16)
   await click(page, "type", "Fast"); await until("the kind", () => main().rent.type === "performance"); await click(page, "size", "8 processors, 64 GB"); await until("the biggest", () => main().rent.memory_gb === 64); await page.waitFor(`${row("size")}.querySelector("input:checked")?.value === "8/64"`, { label: "the biggest shows" }); await Bun.sleep(100)
-  await click(page, "type", "Shared"); await until("a size that the other kind has", () => main().rent.type === "default" && main().rent.cpu === 2)
+  await click(page, "type", "Shared"); await until("a size that the other kind has", () => { const r = main().rent; if (r.type === "default" && r.cpu === 2) return true; seenRent = JSON.stringify(r); return false })
   await write(page, "all_day_usd", "5"); await until("all together", () => main().rent.all_day_usd === 5)
   await click(page, "most", "more"); await until("one more", () => main().rent.most === 4)
   await click(page, "on"); await page.waitFor(`${row("on")}.innerText.includes("$5.00 a day and $40.00 a month")`, { label: "what renting may cost" })
