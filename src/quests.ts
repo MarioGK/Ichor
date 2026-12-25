@@ -1054,6 +1054,7 @@ function lineSnapshot(): { quests: Kept[]; lineQuests: LineQuest[]; byId: Map<st
       pushed: q.pushed,
       files: q.files,
       tasks: tasks.length,
+      open: tasks.filter(t => t.state !== "done").length,
       hard: q.plan?.hard,
       begun,
       liveAgent: begun && hasLiveAgent(q, tasks),
