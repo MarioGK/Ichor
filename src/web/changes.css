@@ -958,12 +958,11 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="anyway"]) {
   .chg *,
   .chg *::before,
   .chg *::after {
     transition: none !important;
     animation: none !important;
     scroll-behavior: auto !important;
-  }
-}
+  } } }
