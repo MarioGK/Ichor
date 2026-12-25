@@ -404,6 +404,8 @@ export type Quest = {
   wants?: { tier: Tier; model: string; models: { model: string; until?: number }[] }
   /** What the owner chose for this quest. */
   instead?: Partial<Record<Tier, string>>
+  /** Models chosen by the owner for this quest alone. */
+  own?: Partial<Record<Tier, string>>
   /** When it first could begin to work. */
   ready?: number
   /** Numbers of the quests it waits for. */
@@ -552,6 +554,8 @@ export type Settings = {
   rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean; owner?: boolean; since?: number }
   /** Models that have reached their limit. */
   limits?: { model: string; until: number }[]
+  /** Models the owner starred as favourites. Until set, server favourites count. */
+  stars?: string[]
   /** Git address of the God's own folder. Empty or missing means off. */
   home?: string
 }

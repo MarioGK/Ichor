@@ -58,6 +58,7 @@ import { reducedMotion } from "../effects/prefs.ts"
 import { playMomentSound } from "../effects/sound.ts"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
+import { LimitModels } from "../model-places.tsx"
 import { canOrderSmall, isBehind, shortModel } from "../promises.tsx"
 import { questPath } from "../ui.tsx"
 import { busy, clock, go, isShortCheck, over, safeLink, span, Tile, WorkspaceLogo } from "../ui.tsx"
@@ -1094,7 +1095,6 @@ function CardActionRow({
 
   const hasModelPicker = !!q.wants && !over(q)
   const act = status.act
-  const others = hasModelPicker ? q.wants!.models.filter(m => !act || m.model !== act.text) : []
 
   const canOrders = q.state !== "delivered" && (full || canOrderSmall(q))
   const showAnyway = canOrders && isBehind(q) && mainAction !== "anyway"
@@ -1106,7 +1106,7 @@ function CardActionRow({
   const showStop = canOrders && ((full && q.state !== "stopped") || q.state === "stuck")
 
   const showMainHere = !!act && !hidePrimary
-  const hasAny = showMainHere || others.length > 0 || showAnyway || showResume || showAgain || changes || adds || showPause || showStop
+  const hasAny = showMainHere || hasModelPicker || showAnyway || showResume || showAgain || changes || adds || showPause || showStop
   if (!hasAny && !write) return null
 
   const submit = (e: FormEvent) => {
@@ -1184,36 +1184,7 @@ function CardActionRow({
         )}
       </div>
 
-      {others.length > 0 && (
-        <details className="gb-other-models" open={!act || undefined}>
-          <summary>
-            <Glyph name="down" size={13} />
-            <span>Other models</span>
-          </summary>
-          <div className="gb-other-models-list">
-            {others.map(m => {
-              const limited = m.until !== undefined
-              const until = limited ? clock(m.until!) : undefined
-              return (
-                <button
-                  key={m.model}
-                  type="button"
-                  className="gb-model-pick"
-                  disabled={limited}
-                  title={limited ? `${m.model} — at its limit until ${until}` : m.model}
-                  onClick={e => {
-                    feel("send", { el: e.currentTarget })
-                    tell("model", m.model)
-                  }}
-                >
-                  <span>{shortModel(m.model)}</span>
-                  {limited && <small>at limit until {until}</small>}
-                </button>
-              )
-            })}
-          </div>
-        </details>
-      )}
+      <LimitModels q={q} hasMain={!!act} />
 
       {write && (
         <form className="gb-inline-form" onSubmit={submit}>
