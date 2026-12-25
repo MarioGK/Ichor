@@ -25,6 +25,8 @@ const TRIES = 3
 const TASK_TRIES = 2
 const CHECK_TRIES = 2
 const ROUNDS = 3
+/** Other quests that were faster are not this one's fault, so bringing it together with them is no round. It still has an end. */
+const MERGES = 8
 const EVENTS = 200
 const MEDIA_MOST = 100 * 1024 * 1024
 const MEASURING = "The servers are being measured."
@@ -389,7 +391,7 @@ export function add(quest: Quest, text: string, media?: string[]): Quest {
       save("task", { ...t, state: "waiting", tries: 0, tried: undefined, why: undefined, commit: undefined, checked: undefined, checks: undefined, shots: undefined, checkTries: 0, checkStarts: 0, retryRun: undefined, parked: undefined, run: t.run && over(t.run), check: t.check && over(t.check) } as KeptTask)
     }
     if (tasks.length && tasks.every(t => t.state === "done")) addTask(q, added(text))
-    return writeQuest(base, { state: "posted", leader: tasks.length ? q.leader : undefined, judge: undefined, round: 1, found: [], tries: 0, replanned: undefined, pushed: undefined, commit: undefined, why: undefined })
+    return writeQuest(base, { state: "posted", leader: tasks.length ? q.leader : undefined, judge: undefined, round: 1, merges: 0, found: [], tries: 0, replanned: undefined, pushed: undefined, commit: undefined, why: undefined })
   }
   if (at !== "posted") {
     const tasks = tasksOf(q), running = tasks.filter(t => t.state === "running" && t.run && !t.run.ended)
@@ -438,7 +440,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
       if (t.check) void (t.check.ended ? settle(t.check) : halt(t.check))
       save("task", { ...t, state: "waiting", tries: 0, tried: undefined, why: undefined, commit: undefined, checked: undefined, checks: undefined, shots: undefined, checkTries: 0, checkStarts: 0, retryRun: undefined, parked: undefined, run: t.run && over(t.run), check: t.check && over(t.check) } as KeptTask)
     }
-    claim(p, set({ state: "posted", leader: tasks.length ? q.leader : undefined, judge: undefined, round: 1, found: [], tries: 0, replanned: undefined, pushed: undefined, ended: undefined, why: undefined, closed: false, cleaned: false }, { what: "resumed" }))
+    claim(p, set({ state: "posted", leader: tasks.length ? q.leader : undefined, judge: undefined, round: 1, merges: 0, found: [], tries: 0, replanned: undefined, pushed: undefined, ended: undefined, why: undefined, closed: false, cleaned: false }, { what: "resumed" }))
   } else if (what === "anyway" && !q.anyway && q.state !== "delivered" && q.state !== "stopped") {
     set({ anyway: true })
   } else if (what === "model" && q.wants) {
@@ -992,7 +994,7 @@ async function judging(p: Project, q: Kept) {
     const m = await git(p, `git checkout -q -B judge "origin/$B"; git merge -q --no-edit "origin/$MAIN" || { git merge --abort; echo @conflict; exit 9; }
 git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { B })
     if (!m.ready) return wait(q, `Git waits: ${m.err}`)
-    if (/^@conflict$/m.test(m.out)) return repair(q, [`The branch origin/${B} no longer merges with origin/${p.branch}. Merge origin/${p.branch} into your branch and solve the conflicts without losing either side.`])
+    if (/^@conflict$/m.test(m.out)) return repair(q, [`The branch origin/${B} no longer merges with origin/${p.branch}. Merge origin/${p.branch} into your branch and solve the conflicts without losing either side.`], undefined, true)
     const commit = /^@head ([0-9a-f]{40,64})$/m.exec(m.out)?.[1]
     if (!m.ok || !commit) throw new Error(`The quest could not be put together with ${p.branch}: ${m.err}`)
     const starts = ((fresh(q) ?? q).starts ?? 0) + 1
@@ -1044,15 +1046,17 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
 }
 
 /** Back to the party, three rounds, and then to the God with what was tried. */
-function repair(from: Kept, problems: string[], judge?: Run) {
+function repair(from: Kept, problems: string[], judge?: Run, merge = false) {
   const now = fresh(from)
   if (now?.state !== from.state) return
-  const found = [...(now.found ?? []), `Round ${now.round}: ${problems.join(" ")}`.slice(0, 1_500)]
+  const merges = (now.merges ?? 0) + (merge ? 1 : 0)
+  const found = merge ? now.found : [...(now.found ?? []), `Round ${now.round}: ${problems.join(" ")}`.slice(0, 1_500)]
   const back: Event = { what: "back", n: now.round, server: judge?.server, why: problems.join(" ") }
-  if (now.round >= ROUNDS)
+  if (merge && merges > MERGES) return stuck(from, `Others changed the same places ${MERGES} times before it was done. Try again when less is going on.`, { found, judge }, back)
+  if (!merge && now.round >= ROUNDS)
     return stuck(from, `It did not pass in ${ROUNDS} rounds. Tried: ${tasksOf(now).map(t => t.summary ? `${t.title} (${t.summary.slice(0, 120)})` : t.title).join("; ").slice(0, 600)}. Still wrong: ${problems.join(" ")}`, { found, judge }, back)
-  if (move(from, { state: "working", round: now.round + 1, found, judge: undefined, tries: 0, why: undefined }, back))
-    addTask(now, { title: "Repair what the judge found", brief: problems.map(x => `- ${x}`).join("\n"), role: "repair", done_means: "Each of these is fixed and the checks pass." })
+  if (move(from, { state: "working", round: now.round + (merge ? 0 : 1), merges, found, judge: undefined, tries: 0, why: undefined }, back))
+    addTask(now, { title: merge ? `Bring it together with what others changed` : "Repair what the judge found", brief: problems.map(x => `- ${x}`).join("\n"), role: "repair", done_means: "Each of these is fixed and the checks pass." })
 }
 
 const goingState = new Map<string, { at: number; seen?: string }>()

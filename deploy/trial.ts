@@ -22,6 +22,8 @@ if (!root) {
       ICHOR_HOME: `${tmp}/ichor`,
       T3CODE_HOME: `${tmp}/t3`,
       ICHOR_TRIAL_ROOT: tmp,
+      // `bun run trial conflict` runs only the scenarios with that word in their name.
+      ICHOR_TRIAL_ONLY: process.argv.slice(2).join(" "),
       ICHOR_TRIAL_REAL_HOME: process.env.HOME ?? "",
       ICHOR_TRIAL_REAL_T3: process.env.T3CODE_HOME ?? "",
     },
@@ -394,6 +396,7 @@ async function waitFor(questId: string, pred: (q: Quest) => boolean, ms = 30_000
 
 let failed = 0
 async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>) {
+  if (!name.includes(process.env.ICHOR_TRIAL_ONLY ?? "")) return
   const started = Date.now()
   currentTurns = []
   currentAgent = () => { throw new Error(`Scenario "${name}" set no agent.`) }
@@ -1391,6 +1394,44 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     need(replanSawDoneMeans, "Replan prompt must include done_means of the failed repair task.")
     need(replanSawReasons, "Replan prompt must include both failure reasons of the repair task.")
     need(c.mainFile(p, "app.txt") === "HEADER\nbody\n", "Repaired app.txt with HEADER must be on main.")
+  })
+
+  await scenario("conflicts with faster quests are no judge rounds", async c => {
+    const p = c.project({ push: "alone" }, { "note.txt": "start\n" })
+    let others = 0
+    // Somebody else changes the same line on main while the check runs.
+    const other = () => {
+      if (others >= 4) return
+      const dir = `${root}/repos/other-${++others}-${Date.now()}`
+      gitCmd(["clone", "-q", p.url, dir])
+      writeFileSync(join(dir, "note.txt"), `other ${others}\n`)
+      gitCmd(["commit", "-qam", `Other ${others}`], dir)
+      gitCmd(["push", "-q", "origin", "main"], dir)
+      rmSync(dir, { recursive: true, force: true })
+    }
+    c.agent(byRole({
+      leader: json({ summary: "Change note.txt.", hard: 1, tasks: [{ n: 1, title: "Write note.txt", brief: "Write ours", role: "builder", done_means: "note.txt says ours", files: ["note.txt"], after: [] }], tests: ["note.txt says ours"], ask: false }),
+      builder: t => {
+        t.write("note.txt", "ours\n")
+        t.ship("Write note.txt")
+        return json({ done: true, summary: "Wrote note.txt", checks: [{ what: "cat note.txt", passed: true, saw: "ours" }] })
+      },
+      check: () => { other(); return passCheck },
+      repair: t => {
+        need(t.message.includes("no longer merges"), "The repair must be told that it is about a merge.")
+        t.git("fetch", "-q", "origin")
+        t.git("merge", "-q", "-X", "ours", "-m", "Merge main", "origin/main")
+        t.write("note.txt", "ours\n")
+        t.git("push", "-q", "origin", `HEAD:refs/heads/${t.branch}`)
+        return json({ done: true, summary: "Merged main", checks: [{ what: "cat note.txt", passed: true, saw: "ours" }] })
+      },
+      judge: json({ passed: true, evidence: ["note.txt says ours"], problems: [] }),
+    }))
+    const q = c.post(p, { title: "Write note", goal: "note.txt says ours" })
+    const done = await c.waitFor(q.id, x => (x.state === "delivered" && !!x.cleaned) || x.state === "stuck", 60_000)
+    need(done.state === "delivered", `It must be delivered, but is ${done.state}: ${done.why}`)
+    need(done.merges === 4 && done.round === 1, `Expected 4 merges in round 1, saw ${done.merges} in round ${done.round}.`)
+    need(c.mainFile(p, "note.txt") === "ours\n", "The result of the quest must be on main.")
   })
 } finally {
   cleanup()
