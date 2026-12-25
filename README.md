@@ -2,7 +2,7 @@
 
 # Ichor
 
-One God for each of your projects. You write what you want; it makes quests of it. A Leader plans, a party builds side by side on all your servers, a judge tests, and the result goes to the main branch.
+One God for each of your projects. You write what you want; it makes quests of it. A Leader plans, a party builds side by side on all your servers, an Angel tests, and the result goes to the main branch.
 
 Ichor is a companion of [T3 Code](https://github.com/pingdotgg/t3code): every agent is a thread there. Ichor only decides who does what, and where. TypeScript on [Bun](https://bun.sh), one process, no build step. The data is at [TerraScale](https://terrascale.tech), and live in every open page.
 
@@ -19,12 +19,12 @@ bun deploy/atlas-shots.ts       # Blood Atlas browser checks, 4x CPU measurement
 - **The Blood Atlas map is the start page of a God**, showing what runs, what is stuck and what needs you at a glance, with the God's chat and the List one tap away.
 - **On beta** one container follows `main` (`deploy/follow.ts`). A version that does not answer is taken back. `deploy/up.sh` makes the container again, `deploy/switch.sh back` brings the Blood version back.
 - **Delivered means live** when a workspace sets its live address: after pushing to `main`, Ichor watches that address until the pushed commit (or a later one on `main`) is running, and marks the quest stuck after 30 minutes if it is not.
-- **Early merges and short checks.** When a quest reaches `main`, open quests take it in at once, and after a passed Judge a clean merge gets a short check instead of a full new trial.
+- **Early merges and short checks.** When a quest reaches `main`, open quests take it in at once, and after the Angel passes it a clean merge gets a short check instead of a full new trial.
 - **Overlapping and dependent quests wait their turn.** A wish that names an earlier open quest waits for it before planning and before building. Otherwise a quest waits only for quests that are really working right now and touch at least one of the same special files — files touched by more than a third of the workspace's plans (at least four) do not count as special, nor do README, test, trial or smoke files, and one-task trivial quests skip file waits. How many quests run at once has its own server-based limit (at least six; one-task quests and those that have waited over an hour go first; anything waiting for room says "Waits for a free place."). When two quests in a row have a merge conflict in the same file, those two stay apart from then on. Start anyway skips any wait.
 - **Same-file tasks run in order.** When two tasks of one plan name the same file, the engine runs them one after the other instead of at the same time.
 - **Plain status everywhere.** Every quest says in plain words what happens now, what comes next and whether you have to do something, made in one place (`src/status.ts`) for the page, the God, notifications, API and CLI. To keep the card and the quest page easy to follow, several items were removed or moved:
   - the coloured state band was replaced by the plain sentence and the five-step line;
-  - the graph of tasks, the party list and the Judge rounds moved from the card and the top of the quest page into the quest's closed **Details** (together with raw reasons, commit hashes, thread links, leftover work, learned notes, difficulty and the time line);
+  - the graph of tasks, the party list and the Angel rounds moved from the card and the top of the quest page into the quest's closed **Details** (together with raw reasons, commit hashes, thread links, leftover work, learned notes, difficulty and the time line);
   - on the card, raw reasons, commits and thread links moved into closed **Details**, and the plan summary appears only while waiting for **Go**;
   - on the quest page, server, model, branch, commit, tries, files, brief, raw reasons and thread links moved into each task's closed **Details**, the plan starts folded except while waiting for **Go**, and duplicate state badges and "x of y done" counts were removed.
 - **No code and no model runs in Ichor itself.** Git and agents work on the servers of the pool.
