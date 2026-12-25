@@ -1,10 +1,11 @@
 /** The one endless chat with a God, or a room with several people and Gods. */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { parseBlocks } from "../blocks.ts"
 import { line, say, usual, type Usual } from "../status.ts"
-import type { Media, Message, Project, Quest, Room, Task, User } from "../types.ts"
+import type { Media, Message, Project, Quest, Room, SavedFile, Task, User } from "../types.ts"
+import { MessageBlocks } from "./blocks.tsx"
 import { Composer, Outbox } from "./composer.tsx"
 import { order, useAllTasks, useLive, useRole } from "./live.ts"
-import { Markdown } from "./markdown.tsx"
 import { QuestCard, questPath } from "./quest.tsx"
 import { useJumpSeq } from "./search.tsx"
 import { SuggestionCard } from "./suggestion.tsx"
@@ -35,7 +36,7 @@ function deliveryLinesOf(m: Message): [string, string] | undefined {
 
 type StreamEntry =
   | { kind: "day"; key: string; at: number }
-  | { kind: "msg"; key: string; at: number; message: Message; follows: boolean }
+  | { kind: "msg"; key: string; at: number; message: Message; follows: boolean; compactQuests?: readonly string[] }
   | { kind: "line"; key: string; at: number; message: Message; lineKind: StateLineKind; quest?: Quest; isLatest: boolean }
   | { kind: "quest"; key: string; at: number; quest: Quest; attached: boolean; hideBuilt?: boolean }
 
@@ -114,6 +115,26 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
         out.push({ kind: "msg", key: m.id, at: m.at, message: m, follows })
         prevBubble = m
       }
+    }
+    // Ensure a quest never appears as two full QuestCards in the same stream.
+    const shownQuests = new Set<string>()
+    for (const entry of out) if (entry.kind === "quest") shownQuests.add(entry.quest.id)
+    const questByProjN = new Map<string, Quest>()
+    for (const q of live.quest) questByProjN.set(`${q.project}:${q.n}`, q)
+    for (const entry of out) {
+      if (entry.kind !== "msg" || entry.message.from !== "god" || !entry.message.text) continue
+      const compact: string[] = []
+      for (const b of parseBlocks(entry.message.text, { brackets: true })) {
+        if (b.kind !== "quest") continue
+        const q = questByProjN.get(`${entry.message.project}:${b.n}`)
+        if (!q) continue
+        if (shownQuests.has(q.id)) {
+          if (!compact.includes(q.id)) compact.push(q.id)
+        } else {
+          shownQuests.add(q.id)
+        }
+      }
+      if (compact.length) entry.compactQuests = compact
     }
     return { messages: msgs, quests: qs, full: fullIds, stream: out }
   }, [live.message, live.quest, live.first, roomId, projectId, guest, roomGodsKey])
@@ -231,7 +252,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
             <StateLine m={it.message} kind={it.lineKind} q={q} tasks={q ? tasksByQuest.get(q.id) ?? [] : []} project={p} titleOf={tMap ? n => tMap.get(n) : undefined} isLatest={it.isLatest} guest={guest} room={room} />
           </div>
         }
-        return <div key={it.key} className="item" data-msg={it.message.id} data-flash={flashed === it.message.id || undefined}><Bubble m={it.message} users={live.user} projects={live.project} quests={live.quest} media={live.media} meId={live.me?.id} names={named} room={room} follows={it.follows} /></div>
+        return <div key={it.key} className="item" data-msg={it.message.id} data-flash={flashed === it.message.id || undefined}><Bubble m={it.message} users={live.user} projects={live.project} quests={live.quest} media={live.media} meId={live.me?.id} names={named} room={room} guest={guest} follows={it.follows} compactQuests={it.compactQuests} /></div>
       })}
       {thinking.map(({ p, run }) => <p key={p.id} className="thinking" role="status"><i /><i /><i />
         <span>{room ? `The God of ${p.name}` : "The God"} is reading{run.server ? `, on ${run.server}` : ""}</span>
@@ -443,7 +464,7 @@ function Scroll({ children, chatKey, count, first, last, older, focus, focusSeq 
   </div>
 }
 
-const Bubble = memo(function Bubble({ m, users, projects, quests, media, meId, names, room, follows }: { m: Message; users: User[]; projects: Project[]; quests: Quest[]; media: Media[]; meId?: string; names: string[]; room?: Room; follows: boolean }) {
+const Bubble = memo(function Bubble({ m, users, projects, quests, media, meId, names, room, guest, follows, compactQuests }: { m: Message; users: User[]; projects: Project[]; quests: Quest[]; media: Media[]; meId?: string; names: string[]; room?: Room; guest: boolean; follows: boolean; compactQuests?: readonly string[] }) {
   const inRoom = !!room
   const god = m.from === "god"
   const user = god ? undefined : users.find(u => u.id === m.by)
@@ -455,14 +476,20 @@ const Bubble = memo(function Bubble({ m, users, projects, quests, media, meId, n
   return <div className="msg" data-from={mine ? "me" : god || from ? "god" : "them"} data-follows={follows || undefined}>
     {!mine && !follows && <p className="author">{god || from ? <img className="sigil" src={mark} alt="" width={24} height={24} /> : <Person id={user?.id ?? m.by} size={24} />}<b>{author}</b><time>{clock(m.at)}</time></p>}
     <div className="body">
-      {m.suggest ? <SuggestionCard m={m} /> : m.text && <Markdown text={m.text} names={names} />}
+      {m.suggest ? <SuggestionCard m={m} /> : m.text && <MessageBlocks text={m.text} names={names} allowBrackets={god} projectId={m.project} projects={projects} quests={quests} room={room} guest={guest} compactQuests={compactQuests} />}
       {m.media?.map(id => <Attachment key={id} id={id} media={media.find(x => x.id === id)} />)}
     </div>
     {mine && <p className="meta"><time>{clock(m.at)}</time>{m.habit && <span className="habit-tag">Routine</span>}<Note m={m} projects={projects} quests={quests} room={room} /></p>}
     {!mine && !god && m.note && <p className="meta">{m.habit && <span className="habit-tag">Routine</span>}<Note m={m} projects={projects} quests={quests} room={room} /></p>}
     {god && quest && <p className="meta"><QuestLink q={quest} room={room}>{`Quest ${quest.n}: ${quest.title}`}</QuestLink></p>}
+    {god && !guest && !inRoom && !!m.saved?.length && <SavedLine saved={m.saved} />}
   </div>
 })
+
+export function SavedLine({ saved }: { saved?: SavedFile[] }) {
+  if (!saved?.length) return null
+  return <p className="meta saved-line">{saved.map((s, i) => <span key={s.id || `${s.path}-${i}`} className="saved-item">{s.error ? <>Not saved ({s.path}): {s.error}</> : <>Saved in <a href={`#folder/${s.path.split("/").map(encodeURIComponent).join("/")}`}>{s.path}</a>{!s.pushed ? " · waits for GitHub" : null}</>}</span>)}</p>
+}
 
 function QuestLink({ q, room, children }: { q: Quest; room?: Room; children: string }) {
   const role = useRole()

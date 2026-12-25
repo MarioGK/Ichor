@@ -13,7 +13,7 @@ export function shortModel(raw: string): string {
   return i > 0 ? `${last.slice(0, i)}, ${last.slice(i + 1)}` : last
 }
 
-export const isBehind = (q: Quest) => q.state === "working" && !q.anyway && !!q.behind?.length
+export const isBehind = (q: Quest) => (q.state === "planning" || q.state === "working") && !q.anyway && !!q.behind?.length
 
 /** Whether the small card in chat needs the Orders row (MainButton handles model choices). */
 export const canOrderSmall = (q: Quest) => q.state === "asking" || q.state === "push?" || q.state === "stuck" || isBehind(q)
@@ -29,7 +29,7 @@ const shotBy = (s: Shot) => s.by === "judge" ? "Judge" : s.n !== undefined ? `Ta
 const shotUrl = (id: string) => `/media/${encodeURIComponent(id)}`
 
 /** Pictures taken as proof by the Judge or builders, with a modal viewer. */
-export function Shots({ shots }: { shots?: Shot[] }) {
+export function Shots({ shots, heading = true }: { shots?: Shot[]; heading?: boolean }) {
   const [active, setActive] = useState<Shot>()
   const [gone, setGone] = useState<Record<string, true>>({})
   const dialog = useRef<HTMLDialogElement>(null)
@@ -61,7 +61,7 @@ export function Shots({ shots }: { shots?: Shot[] }) {
   const markGone = (id: string) => setGone(g => g[id] ? g : { ...g, [id]: true })
 
   return <div className="shots-wrap">
-    <h4>Pictures</h4>
+    {heading && <h4>Pictures</h4>}
     <div className="shots">
       {shots.map((s, i) => {
         const who = shotBy(s)
