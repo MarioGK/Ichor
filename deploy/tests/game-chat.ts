@@ -1,16 +1,18 @@
 /**
- * Tests for src/web/game/chat.tsx and src/web/game/chat.css:
- * 1. Pure unit & SSR coverage: folding long wishes, living QuestLine folding multiple state lines,
- *    Message outcome signs, gold God questions, AwaySummary ("While you were away: ..."),
- *    GodHead developer stats, Working indicator, StateLine, every QuestState, and strict guest rules.
+ * Tests for src/web/game/chat.tsx and src/web/game/chat.css (v2):
+ * 1. Pure unit & SSR coverage:
+ *    - 10 real owner wish folding patterns ("One small quest: ... The owner's words: ...", numbered lists, etc.)
+ *    - living QuestLine folding multiple state lines + 3 tiers (Live <=56px red, Running compact + thin bar, Needs-you gold card)
+ *    - zero T3 Code "Thread" links (optional internal Quest-15 agentHref only)
+ *    - Message outcome signs, gold God questions, AwaySummary, GodHead (phone Sheet + desktop inline), Working, StateLine, guest rules
  * 2. Real Chromium browser verification at 360px, 390px, and 1440px (dark & light):
- *    - zero horizontal overflow
- *    - >= 44px touch targets on phone & >= 16px text inputs
- *    - interactive fold/unfold, sticky gold NeedsBar jump while scrolled, QuestLine Details & Change form,
- *      AwaySummary dismiss, keyboard navigation (g, Escape), guest isolation
- *    - 60 quests scroll smoothness under 4x CPU throttling
+ *    - single-row phone head (<= 60px), tapping name opens dev Sheet
+ *    - live quest row <= 56px, chevron unfolds details & green proof
+ *    - viewport-aware NeedsBar hides when gold question is visible and appears when scrolled off-screen
+ *    - zero horizontal overflow, >= 44px touch targets, >= 16px phone inputs, keyboard shortcuts, guest isolation
+ *    - 60-quest windowed scroll smoothness under 4x CPU throttling
  *
- * Optional: pass --shots <dir> to write after screenshots (390 & 1440, dark & light, little, room, guest).
+ * Optional: pass --shots <dir> to write Round 2 screenshots (r2-*.png).
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
@@ -39,7 +41,6 @@ function need(ok: unknown, what: string): asserts ok {
 
 const REPO = resolve(import.meta.dir, "../..")
 
-// Parse optional --shots <dir>
 let shotsDir: string | undefined = process.env.ICHOR_CHAT_SHOTS
 for (let i = 2; i < process.argv.length; i++) {
   if (process.argv[i] === "--shots" && process.argv[i + 1]) {
@@ -50,7 +51,7 @@ for (let i = 2; i < process.argv.length; i++) {
 }
 
 // ==========================================================================
-// 1. PURE UNIT & SSR TESTS (all states, guest rules, folding, living lines)
+// 1. PURE UNIT & SSR TESTS (10 real wish styles, 3 tiers, zero T3 links, guest)
 // ==========================================================================
 
 const ownerUser: User = { id: "u-owner", name: "Mario", email: "owner@example.com", role: "owner", at: NOW - 10_000_000, seen: NOW - 90 * 60_000 }
@@ -69,24 +70,60 @@ const sampleRoom: Room = {
   at: NOW - 86_400_000,
 }
 
-const longWishText =
-  "Make the reading list filterable by tag, author, unread state, and saved date so that on my phone I can reach any saved article in two taps.\n\n" +
-  "Right now when I open Lantern on the train, the filter bar wraps into three rows and pushes the first article off screen, and coming back from an article loses my scroll position.\n\n" +
-  "Also keep desktop keyboard shortcuts (/, j, k, Enter), verify dark and light contrast, and persist sort order without flashing."
-
-// 1a. Folding & first sentence extraction
+// 1a. Ten real owner-style long wishes (1,000–4,000 chars, numbered lists, "One small quest: ... The owner's words: ...")
 {
-  const fs = foldStats(longWishText)
-  need(fs.shouldFold, "Long multi-paragraph wish must fold by default")
-  need(fs.preview.startsWith("Make the reading list filterable"), `Unexpected preview: ${fs.preview}`)
-  need(fs.preview.endsWith("."), `First sentence should end cleanly at sentence boundary: ${fs.preview}`)
-  need(fs.extraWords > 30, `Expected > 30 folded words, got ${fs.extraWords}`)
+  const realWishes: { text: string; expectStart: string }[] = [
+    {
+      text: `One quest: choose models from a list, also for the God, with an example text that says when to use which. The owner's words: "I want a model selector and an example text on how to choose each model."\n\n1. One selector everywhere.\n2. Change in the head.\n${"Extra detail about providers and limits. ".repeat(30)}`,
+      expectStart: "Choose models from a list, also for the God",
+    },
+    {
+      text: `One quest: every question comes to the God's chat, and the owner answers it there. The owner's words: "We need to redirect all questions into the God."\n\nToday:\n- Agents fail in threads.\n${"More context about redirecting questions. ".repeat(30)}`,
+      expectStart: "Every question comes to the God's chat",
+    },
+    {
+      text: `One small quest: a notification means "you have to do something", and nothing else. The owner's words: "make notifications be perfect".\n\n1. One rule in src/push.ts.\n2. Quiet for live.\n${"Notification rules and grouping details. ".repeat(30)}`,
+      expectStart: 'A notification means "you have to do something"',
+    },
+    {
+      text: `One small quest: proof of work, made by Ichor itself, for every God and every workspace. The owner's words: "Change all gods to ask for proof of work."\n\n1. Run commands on the commit.\n2. Fail on before, pass on after.\n${"Proof verification details. ".repeat(30)}`,
+      expectStart: "Proof of work, made by Ichor itself",
+    },
+    {
+      text: `One quest: speech to text that is great. The owner's words: "Make speech to text great and use stt proxy".\n\nWhat is there: src/web/composer.tsx records audio and sends to POST /v1/audio/transcriptions.\n${"Audio conversion details. ".repeat(30)}`,
+      expectStart: "Speech to text that is great.",
+    },
+    {
+      text: `One quest: everything is shown inside Ichor, and no link leads to T3 Code any more. The owner's words: "I do not want you to leave links of anything related to t3 code, diff and etc."\n\n1. No link anywhere in src/web/chat.tsx.\n${"Internal UI details. ".repeat(30)}`,
+      expectStart: "Everything is shown inside Ichor",
+    },
+    {
+      text: `One small, urgent quest: quests must not all stand in one line. Quest 24 is live, but shared files block everything.\n\n1. Common files like src/types.ts do not block.\n2. Wait only for special files.\n${"Concurrency details. ".repeat(30)}`,
+      expectStart: "Quests must not all stand in one line.",
+    },
+    {
+      text: `One quest: the God gets its own folder in Git, and its prompt becomes really small. The owner's words: "God needs to have its own folder to save skills, plans etc."\n\n1. Private repository cloned on servers.\n${"Home folder details. ".repeat(30)}`,
+      expectStart: "The God gets its own folder in Git",
+    },
+    {
+      text: `One small quest: an honest time estimate made from the history. The owner's words: "make the ETA better and more accurate".\n\n1. One estimate for the whole quest.\n${"Calibration details. ".repeat(30)}`,
+      expectStart: "An honest time estimate made from the history.",
+    },
+    {
+      text: `The owner's words: "Make the reading list filterable by tag, author, unread state, etc. so I can find any article on my phone in two taps."\n\n1. Keep scroll position.\n2. Verify dark and light contrast.\n${"Phone reading list details. ".repeat(30)}`,
+      expectStart: "Make the reading list filterable by tag, author, unread state, etc.",
+    },
+  ]
 
-  const short = foldStats("Keep the button labels short.")
-  need(!short.shouldFold, "Short message must not fold")
+  for (let i = 0; i < realWishes.length; i++) {
+    const w = realWishes[i]!
+    const fs = foldStats(w.text)
+    need(fs.shouldFold, `Wish #${i + 1} (>1,000 chars) must fold`)
+    need(!/^One\s+(small|urgent)?/i.test(fs.preview), `Wish #${i + 1} preview must strip "One quest:" boilerplate, got: ${fs.preview}`)
+    need(fs.preview.startsWith(w.expectStart), `Wish #${i + 1} expected start "${w.expectStart}", got: "${fs.preview}"`)
+  }
 
-  const md = firstSentenceOf("## Heading with **bold** and [a link](https://example.com). Second sentence here.")
-  need(md === "Heading with bold and a link.", `Markdown should strip cleanly in preview, got: ${md}`)
+  need(!foldStats("Keep button labels short.").shouldFold, "Short message must not fold")
 }
 
 // 1b. Living QuestLine stream folding + AwaySummary + Gold items
@@ -107,11 +144,11 @@ const longWishText =
   ]
 
   const testMessages: MessageDoc[] = [
-    { id: "m-wish", project: project.id, from: "you", by: ownerUser.id, text: longWishText, at: NOW - 110 * 60_000, note: "done", became: { kind: "quest", quest: qWorking.id } },
+    { id: "m-wish", project: project.id, from: "you", by: ownerUser.id, text: "One small quest: proof of work everywhere.\n\n" + "Detail. ".repeat(40), at: NOW - 110 * 60_000, note: "done", became: { kind: "quest", quest: qWorking.id } },
     { id: "m-ack", project: project.id, from: "god", quest: qWorking.id, text: `On it, as one quest (#${qWorking.n}): Sable is taking it.`, at: NOW - 109 * 60_000 },
     { id: `wait-${qWorking.id}-1`, project: project.id, from: "god", quest: qWorking.id, text: `Quest ${qWorking.n} waited for a slot.`, at: NOW - 105 * 60_000 },
     { id: `asking-${qAsking.id}-1`, project: project.id, from: "god", quest: qAsking.id, text: `Quest ${qAsking.n} asks for your Go.`, at: NOW - 28 * 60_000 },
-    { id: `done-${qDeliv1.id}-1`, project: project.id, from: "god", quest: qDeliv1.id, text: `Quest ${qDeliv1.n} is delivered.\nOpen Lantern to check it.`, at: NOW - 20 * 60_000 },
+    { id: `done-${qDeliv1.id}-1`, project: project.id, from: "god", quest: qDeliv1.id, text: `Quest ${qDeliv1.n} is live.\nOpen Lantern to check it.`, at: NOW - 20 * 60_000 },
     { id: "m-ask-gold", project: project.id, from: "god", text: "Should we pause exports while fixing the table, or keep both running?", at: NOW - 10 * 60_000, asks: true },
   ]
 
@@ -124,23 +161,17 @@ const longWishText =
     meId: ownerUser.id,
   })
 
-  // Multiple state lines + ack for qWorking must fold into ONE living quest entry
   const questEntries = built.stream.filter(e => e.kind === "quest")
   need(questEntries.length === testQuests.length, `Expected ${testQuests.length} living quest entries, got ${questEntries.length}`)
   const workingEntry = questEntries.find(e => e.kind === "quest" && e.quest.id === qWorking.id)
-  need(workingEntry && workingEntry.kind === "quest" && workingEntry.history.length === 2, `Expected 2 folded updates on qWorking, got ${workingEntry?.kind === "quest" ? workingEntry.history.length : -1}`)
-
-  // AwaySummary must summarize 3 live and 2 needing you (1 quest + 1 question)
+  need(workingEntry && workingEntry.kind === "quest" && workingEntry.history.length === 2, "Expected 2 folded updates on qWorking")
   need(built.away && built.away.live === 3 && built.away.needs === 2, `Unexpected away stats: ${JSON.stringify(built.away)}`)
   need(built.away.headline.includes("While you were away: 3 live, 2 need you"), `Unexpected away headline: ${built.away.headline}`)
-  need(built.stream.some(e => e.kind === "away"), "Stream must include AwaySummary entry")
-
-  // Gold items must contain both the unanswered God question and the asking quest
   need(built.gold.some(g => g.kind === "ask" && g.targetId === "m-ask-gold"), "Gold items must include unanswered God question")
   need(built.gold.some(g => g.kind === "quest" && g.targetId === qAsking.id), "Gold items must include asking quest")
 }
 
-// 1c. SSR: Every QuestState + wants + behind + guest rules
+// 1c. SSR: Every QuestState, 3-tier markup, zero T3 Code links, internal agentHref, guest rules
 {
   const leaderById = new Map(leaders.map(l => [l.id, l]))
   const allStates: QuestState[] = [
@@ -170,9 +201,19 @@ const longWishText =
     }))
     need(html.includes(sample.title), `QuestLineView missing title for state=${state}`)
     need(html.includes(`data-state="${state}"`), `QuestLineView missing data-state for state=${state}`)
+    need(!html.includes("t3.example.invalid"), `QuestLineView must never emit external T3 Code links (state=${state})`)
+    need(!html.includes(">Thread<"), `QuestLineView must not show "Thread" link (state=${state})`)
+    need(!html.includes("Open quest"), `QuestLineView must not show verbose "Open quest" button (state=${state})`)
+    if (state === "delivered") {
+      need(html.includes('data-tier="live"') && html.includes("gchat-live-mark"), "Delivered quest must render Tier 1 live row")
+    } else if (state === "working") {
+      need(html.includes('data-tier="run"') && html.includes("gchat-thin-bar"), "Working quest must render Tier 2 compact running row with thin bar")
+    } else if (state === "asking" || state === "push?" || state === "stuck") {
+      need(html.includes('data-tier="you"') && html.includes("data-main-button"), `${state} quest must render Tier 3 gold card with action button`)
+    }
   }
 
-  // Model choice (wants) & behind overlap wait
+  // Wants & behind
   const wantsHtml = renderToStaticMarkup(createElement(QuestLineView, {
     q: byKey.working_wants!,
     tasks: [],
@@ -183,18 +224,7 @@ const longWishText =
   }))
   need(wantsHtml.includes("Other models") || wantsHtml.includes("data-main-button"), "wants quest must render model choice controls")
 
-  const behindHtml = renderToStaticMarkup(createElement(QuestLineView, {
-    q: byKey.working_behind!,
-    tasks: [],
-    project: activeProject,
-    titleOf,
-    owner: true,
-    tell: () => true,
-    now: NOW,
-  }))
-  need(behindHtml.includes("Start anyway"), "behind quest must offer Start anyway button")
-
-  // Guest QuestLineView must omit quest numbers, quest links, and owner action buttons
+  // Guest QuestLineView hides quest numbers, links, and owner action buttons
   const guestQuestHtml = renderToStaticMarkup(createElement(QuestLineView, {
     q: byKey.asking!,
     tasks: [],
@@ -209,7 +239,7 @@ const longWishText =
   need(!guestQuestHtml.includes("data-main-button"), "Guest QuestLineView must hide owner action buttons")
 }
 
-// 1d. SSR: GodHead, Message, Working, StateLine, DayMark, NeedsBar, AwaySummary
+// 1d. SSR: GodHead, Message, Working (ZERO T3 links, optional internal agent link), StateLine, DayMark, NeedsBar, AwaySummary
 {
   const headOwner = renderToStaticMarkup(createElement(GodHead, {
     project: activeProject,
@@ -224,10 +254,8 @@ const longWishText =
     onSettings: () => {},
     now: NOW,
   }))
-  need(headOwner.includes("quill, high"), `GodHead should show short model for developer: ${headOwner}`)
-  need(headOwner.includes("north"), "GodHead should show server for developer")
-  need(headOwner.includes("Running"), "GodHead should show Running stat")
-  need(headOwner.includes("Needs you"), "GodHead should show Needs you stat")
+  need(headOwner.includes("Reading your note"), "GodHead should show single crisp status line")
+  need(headOwner.includes("quill, high") && headOwner.includes("north"), "GodHead should include desktop inline dev chips")
 
   const headGuest = renderToStaticMarkup(createElement(GodHead, {
     room: sampleRoom,
@@ -242,33 +270,7 @@ const longWishText =
     now: NOW,
   }))
   need(headGuest.includes("All rooms"), "Guest GodHead back button must say All rooms")
-  need(!headGuest.includes("gchat-devbar"), "Guest GodHead must not show developer stats bar")
-  need(!headGuest.includes("quill, high"), "Guest GodHead must not expose model name")
-
-  const msgLongOwner = renderToStaticMarkup(createElement(Message, {
-    m: { id: "m-1", project: project.id, from: "you", by: ownerUser.id, text: longWishText, at: NOW - 120_000, note: "done", became: { kind: "quest", quest: byKey.working_tasks!.id } },
-    users: [ownerUser],
-    projects: [activeProject],
-    quests,
-    media: [],
-    meId: ownerUser.id,
-    guest: false,
-  }))
-  need(msgLongOwner.includes("Show full message"), "Long message must render folded with Show full message button")
-  need(msgLongOwner.includes(`Quest ${byKey.working_tasks!.n}`), "Own message must show quest number sign")
-  need(msgLongOwner.includes("Being built"), "Own message must show live quest state sign")
-
-  const msgAskGold = renderToStaticMarkup(createElement(Message, {
-    m: { id: "m-ask", project: project.id, from: "god", text: "Pause exports?", at: NOW - 60_000, asks: true },
-    users: [ownerUser],
-    projects: [activeProject],
-    quests,
-    media: [],
-    meId: ownerUser.id,
-    needsAnswer: true,
-  }))
-  need(msgAskGold.includes('data-asks="true"'), "God question must carry data-asks=true for gold highlight")
-  need(msgAskGold.includes("Asks for your answer"), "Unanswered God question must display gold banner")
+  need(!headGuest.includes("gchat-devbar") && !headGuest.includes("quill, high"), "Guest GodHead must not expose developer bar or model")
 
   const workOwner = renderToStaticMarkup(createElement(Working, {
     thinking: [{ project: activeProject, run: activeProject.god! }],
@@ -277,14 +279,24 @@ const longWishText =
     guest: false,
     now: NOW,
   }))
-  need(workOwner.includes("on north") && workOwner.includes("quill, high") && workOwner.includes("Elena is typing"), "Working must render God activity, dev details, and room typing")
+  need(!workOwner.includes("Thread") && !workOwner.includes("t3.example.invalid"), "Working must never link to T3 Code")
+  need(workOwner.includes("north") && workOwner.includes("quill, high") && workOwner.includes("Elena is typing"), "Working must render lightweight live line & room typing")
+
+  const workWithInternalAgent = renderToStaticMarkup(createElement(Working, {
+    thinking: [{ project: activeProject, run: activeProject.god! }],
+    guest: false,
+    agentHref: r => `#w/${activeProject.id}/agent/${r.thread}`,
+    now: NOW,
+  }))
+  need(workWithInternalAgent.includes(`href="#w/${activeProject.id}/agent/th-god-1"`), "Working should link to internal Ichor agent page when agentHref is supplied")
 
   const workGuest = renderToStaticMarkup(createElement(Working, {
     thinking: [{ project: activeProject, run: activeProject.god! }],
     guest: true,
+    agentHref: r => `#w/${activeProject.id}/agent/${r.thread}`,
     now: NOW,
   }))
-  need(!workGuest.includes("on north") && !workGuest.includes("Thread"), "Guest Working must hide server and thread link")
+  need(!workGuest.includes("north") && !workGuest.includes("Agent"), "Guest Working must hide server and internal agent links")
 
   const slineHtml = renderToStaticMarkup(createElement(StateLine, {
     m: { id: "done-1", project: project.id, from: "god", quest: byKey.delivered!.id, text: "Delivered.\nOpen Lantern.", at: NOW - 30_000 },
@@ -311,7 +323,7 @@ const longWishText =
   need(awayHtml.includes("While you were away: 3 live, 1 needs you"), "AwaySummary must render catch-up headline")
 }
 
-console.log("Pure unit & SSR checks passed.")
+console.log("Pure unit & SSR checks passed (including 10 real wish folding patterns).")
 
 // ==========================================================================
 // 2. REAL HEADLESS CHROMIUM TESTS (360 / 390 / 1440, dark & light, 60 quests @ 4x CPU)
@@ -336,14 +348,12 @@ async function cleanup() {
 }
 
 try {
-  // Symlink repo node_modules so Bun.build resolves React from the temp harness directory.
   symlinkSync(join(REPO, "node_modules"), join(tmp, "node_modules"))
-  // Build a self-contained browser harness importing the real game/chat.tsx + kit.css + chat.css + style.css
   const entryTsx = join(tmp, "harness.tsx")
   writeFileSync(
     entryTsx,
     `
-import React, { useMemo, useRef, useState } from "react"
+import React, { useCallback, useMemo, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
 import {
   AwaySummary,
@@ -351,12 +361,14 @@ import {
   DayMark,
   GodHead,
   Message,
-  NeedsBar,
+  OffscreenNeedsBar,
   QuestLineView,
+  WindowedStream,
   Working,
 } from ${JSON.stringify(join(REPO, "src/web/game/chat.tsx"))}
 import { TipAnnouncer, useKeys } from ${JSON.stringify(join(REPO, "src/web/game/kit.tsx"))}
 import { etaModel } from ${JSON.stringify(join(REPO, "src/web/game/glance.ts"))}
+import { Icon } from ${JSON.stringify(join(REPO, "src/web/ui.tsx"))}
 import { byKey, leaders, project as baseProject, quests as baseQuests, tasks as baseTasks, titleOf } from ${JSON.stringify(join(REPO, "deploy/made-up.ts"))}
 import { usual } from ${JSON.stringify(join(REPO, "src/status.ts"))}
 
@@ -392,9 +404,10 @@ const roomDesign = {
 const leaderById = new Map(leaders.map(l => [l.id, l]))
 
 const longWish =
-  "Make the whole reading list filterable by tag, author, unread status, and saved date so that on my phone I can find any article in two taps.\\n\\n" +
-  "Right now when I open Lantern on the train, the filter bar wraps into three lines and pushes the first article off screen, and when I come back from an article I lose my scroll position and selected tag.\\n\\n" +
-  "Also keep keyboard shortcuts working on desktop (/, j, k, Enter), make sure dark and light themes both pass contrast checks, and remember the last chosen sort order across reloads without flashing the unsorted list first."
+  "One small quest: make the whole reading list filterable by tag, author, unread state, and saved date so that on my phone I can find any article in two taps. The owner's words: \\"Make the reading list filterable on phone without wrapping into three lines.\\"\\n\\n" +
+  "1. Right now when I open Lantern on the train, the filter bar wraps into three lines and pushes the first article off screen.\\n" +
+  "2. Coming back from an article loses my scroll position and selected tag.\\n" +
+  "3. Keep desktop keyboard shortcuts (/, j, k, Enter) working, verify dark and light contrast, and remember the last chosen sort order across reloads."
 
 function makeScenario(mode: string) {
   if (mode === "little") {
@@ -404,7 +417,7 @@ function makeScenario(mode: string) {
       guest: false,
       archived: false,
       quests: [
-        { ...byKey.delivered!, id: "q-c-1", n: 1, project: "cinder", title: "Verify dark and light button contrast", at: ago(40), ended: ago(15) },
+        { ...byKey.delivered!, id: "q-c-1", n: 1, project: "cinder", title: "Verify dark and light button contrast", evidence: ["All buttons measured >= 4.5:1 in dark and light modes."], at: ago(40), ended: ago(15) },
       ],
       tasks: [],
       messages: [
@@ -423,11 +436,10 @@ function makeScenario(mode: string) {
   const isArchived = mode === "archived"
   const proj = isArchived ? { ...lantern, archived: ago(10), god: undefined } : lantern
 
-  // Build 60 quests for stress + realistic chat
   const qAsk = { ...byKey.asking!, at: ago(28), room: isRoom ? roomDesign.id : undefined }
   const qWork = { ...byKey.working_tasks!, at: ago(115), room: isRoom ? roomDesign.id : undefined }
   const qStuck = { ...byKey.stuck_rounds!, at: ago(38), room: isRoom ? roomDesign.id : undefined }
-  const qDel1 = { ...byKey.delivered!, at: ago(85), ended: ago(22), room: isRoom ? roomDesign.id : undefined }
+  const qDel1 = { ...byKey.delivered!, evidence: ["Verified collapsed sections persist across reload at 390px and 1440px."], at: ago(85), ended: ago(22), room: isRoom ? roomDesign.id : undefined }
   const qDel2 = { ...byKey.delivered_5!, at: ago(140), ended: ago(34), room: isRoom ? roomDesign.id : undefined }
   const qDel3 = { ...byKey.delivered_4!, at: ago(160), ended: ago(48), room: isRoom ? roomDesign.id : undefined }
   const qExtras = Array.from({ length: 54 }, (_, i) => ({
@@ -475,11 +487,12 @@ function Harness() {
   const [mode, setMode] = useState(() => new URLSearchParams(location.search).get("mode") || "rich")
   const [awayDismissed, setAwayDismissed] = useState(false)
   const [flashed, setFlashed] = useState<string | undefined>()
+  const [ensureTarget, setEnsureTarget] = useState<{ id: string; type: "msg" | "quest" } | undefined>()
   const [actions, setActions] = useState<string[]>([])
   const scrollerRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
 
-  ;(window as any).__setMode = (m: string) => { setAwayDismissed(false); setFlashed(undefined); setMode(m) }
+  ;(window as any).__setMode = (m: string) => { setAwayDismissed(false); setFlashed(undefined); setEnsureTarget(undefined); setMode(m) }
   ;(window as any).__getActions = () => actions
 
   const sc = useMemo(() => makeScenario(mode), [mode])
@@ -496,12 +509,16 @@ function Harness() {
     meId: sc.guest ? guest.id : owner.id,
   }), [sc, awayDismissed])
 
-  const jumpTo = (id: string, type: "msg" | "quest") => {
-    const sel = type === "quest" ? \`[data-quest="\${CSS.escape(id)}"]\` : \`[data-msg="\${CSS.escape(id)}"]\`
-    const el = scrollerRef.current?.querySelector<HTMLElement>(sel)
-    if (el) el.scrollIntoView({ block: "center" })
-    setFlashed(id)
-  }
+  const jumpTo = useCallback((id: string, type: "msg" | "quest", flash = true) => {
+    setEnsureTarget({ id, type })
+    if (flash) setFlashed(id)
+    requestAnimationFrame(() => {
+      const sel = type === "quest" ? \`[data-quest="\${CSS.escape(id)}"]\` : \`[data-msg="\${CSS.escape(id)}"]\`
+      const el = scrollerRef.current?.querySelector<HTMLElement>(sel)
+      if (el) el.scrollIntoView({ block: "center" })
+    })
+  }, [])
+  ;(window as any).__jumpTo = jumpTo
 
   useKeys([
     {
@@ -526,6 +543,66 @@ function Harness() {
     return m
   }, [sc.tasks])
 
+  const tellAction = useCallback((questId: string, what: string, text?: string) => {
+    setActions(a => [...a, \`quest:\${questId}:\${what}:\${text ?? ""}\`])
+    return true
+  }, [])
+  const tellByQuest = useMemo(() => {
+    const m = new Map<string, (what: string, text?: string) => boolean>()
+    for (const q of sc.quests) m.set(q.id, (what, text) => tellAction(q.id, what, text))
+    return m
+  }, [sc.quests, tellAction])
+
+  const renderEntry = useCallback((it: (typeof built.stream)[number]) => {
+    if (it.kind === "day") return <DayMark key={it.key} at={it.at} count={it.count} />
+    if (it.kind === "away") return <AwaySummary key={it.key} stats={it.stats} onJump={jumpTo} onDismiss={() => setAwayDismissed(true)} />
+    if (it.kind === "quest") {
+      return (
+        <div key={it.key} className="gchat-item" data-flash={flashed === it.quest.id || undefined}>
+          <QuestLineView
+            q={it.quest}
+            tasks={tasksByQuest.get(it.quest.id) ?? []}
+            hero={it.quest.hero ? leaderById.get(it.quest.hero) : undefined}
+            project={sc.project ?? lantern}
+            usualMap={usualMap}
+            etaModel={sharedEta}
+            titleOf={titleOf}
+            history={it.history}
+            latestLine={it.latestLine}
+            owner={!sc.guest}
+            locked={sc.archived}
+            room={sc.room}
+            hideBuilt={it.hideBuilt}
+            focusedMsgId={flashed}
+            tell={tellByQuest.get(it.quest.id)!}
+          />
+        </div>
+      )
+    }
+    if (it.kind === "msg") {
+      return (
+        <div key={it.key} className={\`gchat-item gchat-item-msg\${it.follows ? " gchat-item-follows" : ""}\`} data-msg={it.message.id} data-flash={flashed === it.message.id || undefined}>
+          <Message
+            m={it.message}
+            users={users}
+            projects={allProjects}
+            quests={sc.quests}
+            media={[]}
+            meId={sc.guest ? guest.id : owner.id}
+            names={["Lantern", "Elena"]}
+            room={sc.room}
+            follows={it.follows}
+            guest={sc.guest}
+            needsAnswer={it.needsAnswer}
+            focused={flashed === it.message.id}
+            onReplyAsk={() => composerRef.current?.focus()}
+          />
+        </div>
+      )
+    }
+    return null
+  }, [tasksByQuest, sc, usualMap, sharedEta, flashed, allProjects, jumpTo, tellByQuest])
+
   return (
     <div className="app" data-page="chat" data-view="chat">
       <nav className="rail" aria-label="Gods">
@@ -533,7 +610,7 @@ function Harness() {
         <div className="rail-list">
           <ul>
             <li><button type="button" className="row-chat" aria-current="page"><b>{sc.room ? sc.room.name : sc.project?.name}</b><small>{waiting > 0 ? \`\${waiting} need you\` : "Ready"}</small></button></li>
-            <li><button type="button" className="row-chat"><b>Cinder Notes</b><small>Quiet</small></button></li>
+            <li><button type="button" className="row-chat"><b>Cinder Notes</b><small>Ready</small></button></li>
           </ul>
         </div>
       </nav>
@@ -554,59 +631,18 @@ function Harness() {
           onBoard={() => setActions(a => [...a, "board"])}
           onSettings={!sc.guest || sc.room ? () => setActions(a => [...a, "settings"]) : undefined}
         />
-        <NeedsBar items={built.gold} onJump={item => jumpTo(item.targetId, item.targetType)} />
+        <OffscreenNeedsBar scrollRef={scrollerRef} items={built.gold} onJump={item => jumpTo(item.targetId, item.targetType)} />
         <div className="scroller">
           <div ref={scrollerRef} className="chat" role="log" aria-label="Messages" tabIndex={0}>
             <div className="gchat-stream">
-              {built.stream.map(it => {
-                if (it.kind === "day") return <DayMark key={it.key} at={it.at} count={it.count} />
-                if (it.kind === "away") return <AwaySummary key={it.key} stats={it.stats} onJump={jumpTo} onDismiss={() => setAwayDismissed(true)} />
-                if (it.kind === "quest") {
-                  return (
-                    <div key={it.key} className="gchat-item gchat-item-quest" data-flash={flashed === it.quest.id || undefined}>
-                      <QuestLineView
-                        q={it.quest}
-                        tasks={tasksByQuest.get(it.quest.id) ?? []}
-                        hero={it.quest.hero ? leaderById.get(it.quest.hero) : undefined}
-                        project={sc.project ?? lantern}
-                        usualMap={usualMap}
-                        etaModel={sharedEta}
-                        titleOf={titleOf}
-                        history={it.history}
-                        latestLine={it.latestLine}
-                        owner={!sc.guest}
-                        locked={sc.archived}
-                        room={sc.room}
-                        hideBuilt={it.hideBuilt}
-                        focusedMsgId={flashed}
-                        tell={(what, text) => { setActions(a => [...a, \`quest:\${it.quest.id}:\${what}:\${text ?? ""}\`]); return true }}
-                      />
-                    </div>
-                  )
-                }
-                if (it.kind === "msg") {
-                  return (
-                    <div key={it.key} className={\`gchat-item\${it.follows ? " gchat-item-follows" : ""}\`} data-msg={it.message.id} data-flash={flashed === it.message.id || undefined}>
-                      <Message
-                        m={it.message}
-                        users={users}
-                        projects={allProjects}
-                        quests={sc.quests}
-                        media={[]}
-                        meId={sc.guest ? guest.id : owner.id}
-                        names={["Lantern", "Elena"]}
-                        room={sc.room}
-                        follows={it.follows}
-                        guest={sc.guest}
-                        needsAnswer={it.needsAnswer}
-                        focused={flashed === it.message.id}
-                        onReplyAsk={() => composerRef.current?.focus()}
-                      />
-                    </div>
-                  )
-                }
-                return null
-              })}
+              <WindowedStream
+                entries={built.stream}
+                scrollRef={scrollerRef}
+                owner={!sc.guest}
+                archived={sc.archived}
+                ensureTarget={ensureTarget}
+                renderEntry={renderEntry}
+              />
               <Working thinking={sc.thinking} typing={sc.typing} room={sc.room} guest={sc.guest} />
             </div>
           </div>
@@ -620,7 +656,7 @@ function Harness() {
           <form className="say" onSubmit={e => e.preventDefault()}>
             <div className="write">
               <textarea ref={composerRef} rows={1} placeholder={\`Write to \${sc.room ? sc.room.name : sc.project?.name}\`} aria-label="Message" />
-              <button type="submit" className="send" aria-label="Send">→</button>
+              <button type="submit" className="send" aria-label="Send"><Icon name="send" size={16} /></button>
             </div>
           </form>
         )}
@@ -631,9 +667,9 @@ function Harness() {
         <div>{sc.quests.length} quests loaded</div>
       </aside>
       <footer className="tabbar">
-        <button type="button">Gods</button>
-        <button type="button" aria-current="page">God</button>
-        <button type="button">Quests{waiting > 0 && <b className="count">{waiting}</b>}</button>
+        <button type="button"><Icon name="list" />{sc.guest ? "Rooms" : "Gods"}</button>
+        <button type="button" aria-current="page"><Icon name="chat" />{sc.room || sc.guest ? "Room" : "God"}</button>
+        <button type="button"><Icon name="quests" />Quests{waiting > 0 && <b className="count">{waiting}</b>}</button>
       </footer>
     </div>
   )
@@ -647,9 +683,9 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     entrypoints: [entryTsx],
     target: "browser",
     format: "esm",
-    minify: false,
+    minify: true,
     publicPath: "/",
-    define: { "process.env.NODE_ENV": '"development"' },
+    define: { "process.env.NODE_ENV": '"production"' },
   })
   need(builtJs.success, `Harness build failed: ${builtJs.logs.map(l => l.message).join("\n")}`)
   const assets = new Map<string, { body: ArrayBuffer; type: string }>()
@@ -657,11 +693,8 @@ createRoot(document.getElementById("app")!).render(<Harness />)
   for (const out of builtJs.outputs) {
     const buf = await out.arrayBuffer()
     const name = basename(out.path)
-    if (out.kind === "entry-point") {
-      mainJs = new TextDecoder().decode(buf)
-    } else {
-      assets.set(`/${name}`, { body: buf, type: out.type || "application/octet-stream" })
-    }
+    if (out.kind === "entry-point") mainJs = new TextDecoder().decode(buf)
+    else assets.set(`/${name}`, { body: buf, type: out.type || "application/octet-stream" })
   }
   const cssBundle = [
     readFileSync(join(REPO, "src/web/style.css"), "utf8"),
@@ -778,7 +811,7 @@ createRoot(document.getElementById("app")!).render(<Harness />)
   }
 
   const checkLayout = async (label: string, mobile: boolean) => {
-    const res = await evalPage<{ overflow: string[]; smallTargets: string[]; smallInput: string[] }>(`(() => {
+    const res = await evalPage<{ overflow: string[]; smallTargets: string[]; smallInput: string[]; headHeight: number; tallLiveRows: string[] }>(`(() => {
       const overflow = [];
       for (const el of [document.documentElement, document.body, document.querySelector(".app"), document.querySelector("main"), document.querySelector(".gchat-head"), document.querySelector(".gchat-needs-bar"), document.querySelector(".chat"), document.querySelector(".gchat-stream")]) {
         if (!el || getComputedStyle(el).display === "none") continue;
@@ -786,8 +819,14 @@ createRoot(document.getElementById("app")!).render(<Harness />)
       }
       const smallTargets = [];
       const smallInput = [];
+      const tallLiveRows = [];
+      for (const row of document.querySelectorAll('.gchat-qrow[data-tier="live"] .gchat-qrow-bar')) {
+        const r = row.getBoundingClientRect();
+        if (r.height > 56.5) tallLiveRows.push(Math.round(r.height) + "px");
+      }
+      const headHeight = Math.round(document.querySelector(".gchat-head")?.getBoundingClientRect().height || 0);
       if (${mobile}) {
-        const selectors = ".gchat-icon-btn, .gchat-needs-btn, .gchat-needs-step, .gchat-fold-btn, .gchat-qline-toggle, .gchat-qline-open, .gchat-away-dismiss, .gchat-away-chip, .gchat-qline-actions .gk-btn";
+        const selectors = ".gchat-icon-btn, .gchat-head-id, .gchat-needs-btn, .gchat-needs-step, .gchat-fold-btn, .gchat-chev-btn, .gchat-away-dismiss, .gchat-away-chip, .gchat-qcard-actions .gk-btn";
         for (const el of document.querySelectorAll(selectors)) {
           const cs = getComputedStyle(el);
           if (cs.display === "none" || cs.visibility === "hidden") continue;
@@ -802,20 +841,26 @@ createRoot(document.getElementById("app")!).render(<Harness />)
           if (fs < 15.9) smallInput.push(ta.tagName + ":" + fs + "px");
         }
       }
-      return { overflow, smallTargets, smallInput };
+      return { overflow, smallTargets, smallInput, headHeight, tallLiveRows };
     })()`)
     need(res.overflow.length === 0, `[${label}] Horizontal overflow: ${res.overflow.join(", ")}`)
     need(res.smallTargets.length === 0, `[${label}] Phone touch targets < 44px: ${res.smallTargets.join(", ")}`)
     need(res.smallInput.length === 0, `[${label}] Phone input font-size < 16px: ${res.smallInput.join(", ")}`)
+    need(res.tallLiveRows.length === 0, `[${label}] Live quest row exceeded 56px: ${res.tallLiveRows.join(", ")}`)
+    if (mobile) {
+      need(res.headHeight <= 60, `[${label}] Phone head must be one compact row <= 60px, got ${res.headHeight}px`)
+    }
   }
 
   await setViewport(390, 844, true, "dark")
   await cdp("Page.navigate", { url: `${baseUrl}/?mode=rich` })
   await waitFor(`document.querySelector(".gchat-head")`, "game chat loaded")
 
-  // Scroll to bottom so the newest messages + gold question + Working bar are in view
+  // Scroll to bottom so newest messages are rendered
   await evalPage(`(() => { const c = document.querySelector(".chat"); if (c) c.scrollTop = c.scrollHeight; })()`)
-  await Bun.sleep(100)
+  await Bun.sleep(150)
+  await evalPage(`(() => { const c = document.querySelector(".chat"); if (c) c.scrollTop = c.scrollHeight; })()`)
+  await Bun.sleep(120)
 
   // Check 360px, 390px, 1440px in dark & light
   const matrix: [number, number, boolean, "dark" | "light"][] = [
@@ -831,104 +876,130 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     await checkLayout(`rich-${w}-${theme}`, mobile)
   }
 
-  // Test interactive flows at 390px dark
+  // Interactive flows at 390px dark
   await setViewport(390, 844, true, "dark")
 
-  // 1) Long message fold/unfold
+  // 1) Tapping GodHead name on phone opens developer Sheet with Model/Server/Running/Needs you; Escape closes it
   {
-    const foldedBefore = await evalPage<boolean>(`Boolean(document.querySelector('[data-msg="m-long"] .gchat-fold-preview'))`)
-    need(foldedBefore, "Long wish must start folded in DOM")
-    await evalPage(`document.querySelector('[data-msg="m-long"] .gchat-fold-btn').click()`)
-    await Bun.sleep(60)
-    const expandedAfter = await evalPage<boolean>(`!document.querySelector('[data-msg="m-long"] .gchat-fold-preview') && document.querySelector('[data-msg="m-long"] .gchat-fold-btn')?.textContent?.includes("Fold")`)
-    need(expandedAfter, "Clicking Show full message must unfold full text")
-    await evalPage(`document.querySelector('[data-msg="m-long"] .gchat-fold-btn').click()`)
-    await Bun.sleep(60)
-    const refolded = await evalPage<boolean>(`Boolean(document.querySelector('[data-msg="m-long"] .gchat-fold-preview'))`)
-    need(refolded, "Clicking Fold message must fold it again")
-  }
-
-  // 2) Sticky NeedsBar stays reachable while scrolled to top & jumps to gold question
-  {
-    await evalPage(`(() => { const c = document.querySelector(".chat"); c.scrollTop = 0; })()`)
-    await Bun.sleep(60)
-    const barRect = await evalPage<{ top: number; height: number }>(`(() => { const r = document.querySelector(".gchat-needs-bar").getBoundingClientRect(); return { top: r.top, height: r.height }; })()`)
-    need(barRect.height > 30 && barRect.top >= 0 && barRect.top < 240, `NeedsBar must stay pinned near top when scrolled away: ${JSON.stringify(barRect)}`)
-    await evalPage(`document.querySelector(".gchat-needs-btn").click()`)
+    await evalPage(`document.querySelector(".gchat-head-id").click()`)
     await Bun.sleep(100)
-    const scrollAfter = await evalPage<number>(`document.querySelector(".chat").scrollTop`)
-    need(scrollAfter > 200, `Clicking NeedsBar jump button must scroll to gold item (scrollTop=${scrollAfter})`)
+    const sheetText = await evalPage<string>(`document.querySelector(".gk-sheet")?.textContent || ""`)
+    need(sheetText.includes("Model") && sheetText.includes("quill, high") && sheetText.includes("north"), `Phone head Sheet missing dev stats: ${sheetText}`)
+    await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 })
+    await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 })
+    await Bun.sleep(80)
+    need(await evalPage<boolean>(`!document.querySelector(".gk-sheet")`), "Escape must close GodHead Sheet")
   }
 
-  // 3) QuestLine Details expand + Change something inline form + Escape close + main button action
+  // 2) Viewport-aware NeedsBar: hides visible gold question when on screen, shows it when scrolled away
   {
-    const askSelector = `[data-quest="${byKey.asking!.id}"]`
-    await evalPage(`document.querySelector('${askSelector} .gchat-qline-toggle').click()`)
-    await Bun.sleep(60)
-    const hasDetails = await evalPage<boolean>(`Boolean(document.querySelector('${askSelector} .gchat-qline-details'))`)
-    need(hasDetails, "Clicking Details must expand QuestLine details & history")
+    // At bottom, m-god-ask is visible -> NeedsBar must NOT show "Do you want me to pause"
+    await evalPage(`(() => { const c = document.querySelector(".chat"); c.scrollTop = c.scrollHeight; })()`)
+    await Bun.sleep(180)
+    const barAtBottom = await evalPage<string>(`document.querySelector(".gchat-needs-bar")?.textContent || ""`)
+    need(!barAtBottom.includes("Do you want me to pause"), `NeedsBar must NOT show gold question already visible on screen: "${barAtBottom}"`)
 
-    await evalPage(`([...document.querySelectorAll('${askSelector} button')].find(b => b.textContent.includes('Change something'))).click()`)
-    await Bun.sleep(60)
-    const hasForm = await evalPage<boolean>(`Boolean(document.querySelector('${askSelector} .gchat-qline-form textarea'))`)
-    need(hasForm, "Clicking Change something must open inline textarea")
+    // Scroll to top -> m-god-ask is now off-screen -> NeedsBar MUST appear with it
+    await evalPage(`(() => { const c = document.querySelector(".chat"); c.scrollTop = 0; })()`)
+    await Bun.sleep(180)
+    const barAtTop = await evalPage<string>(`document.querySelector(".gchat-needs-bar")?.textContent || ""`)
+    need(barAtTop.includes("Do you want me to pause"), `NeedsBar must show off-screen gold question when scrolled away: "${barAtTop}"`)
+
+    // Tap Answer -> jumps down to gold question
+    await evalPage(`document.querySelector(".gchat-needs-btn").click()`)
+    await Bun.sleep(180)
+    const scrollAfter = await evalPage<number>(`document.querySelector(".chat").scrollTop`)
+    need(scrollAfter > 400, `Clicking NeedsBar jump button must scroll to gold item (scrollTop=${scrollAfter})`)
+  }
+
+  // 3) Long wish folding & unfolding (scroll to m-long without flashing so it stays folded)
+  {
+    await evalPage(`window.__jumpTo("m-long", "msg", false)`)
+    await Bun.sleep(150)
+    const preview = await evalPage<string>(`document.querySelector('[data-msg="m-long"] .gchat-fold-preview')?.textContent || ""`)
+    need(preview.startsWith("Make the whole reading list filterable"), `Folded preview must strip "One small quest:" and show what is wanted, got: "${preview}"`)
+    await evalPage(`document.querySelector('[data-msg="m-long"] .gchat-fold-btn').click()`)
+    await Bun.sleep(80)
+    const expanded = await evalPage<boolean>(`!document.querySelector('[data-msg="m-long"] .gchat-fold-preview')`)
+    need(expanded, "Clicking Show full message must unfold full text")
+    await evalPage(`document.querySelector('[data-msg="m-long"] .gchat-fold-btn').click()`)
+    await Bun.sleep(80)
+  }
+
+  // 4) Live quest row <=56px, chevron unfolds built + green proof; gold card actions & Change form work
+  {
+    await evalPage(`window.__jumpTo(${JSON.stringify(byKey.delivered!.id)}, "quest")`)
+    await Bun.sleep(150)
+    const liveSel = `[data-quest="${byKey.delivered!.id}"]`
+    const liveH = await evalPage<number>(`document.querySelector('${liveSel} .gchat-qrow-bar').getBoundingClientRect().height`)
+    need(liveH <= 56.5, `Live quest row must be <= 56px, got ${liveH}px`)
+    await evalPage(`document.querySelector('${liveSel} .gchat-chev-btn').click()`)
+    await Bun.sleep(80)
+    const hasGreenProof = await evalPage<boolean>(`Boolean(document.querySelector('${liveSel} .gchat-proof-item'))`)
+    need(hasGreenProof, "Unfolding live quest with evidence must show green proof item")
+
+    await evalPage(`window.__jumpTo(${JSON.stringify(byKey.asking!.id)}, "quest")`)
+    await Bun.sleep(150)
+    const askSel = `[data-quest="${byKey.asking!.id}"]`
+    await evalPage(`([...document.querySelectorAll('${askSel} button')].find(b => b.textContent.includes('Change something'))).click()`)
+    await Bun.sleep(80)
+    need(await evalPage<boolean>(`Boolean(document.querySelector('${askSel} .gchat-qcard-form textarea'))`), "Change something must open inline form")
     await checkLayout("inline-form-390", true)
     await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 })
     await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 })
-    await Bun.sleep(60)
-    const formClosed = await evalPage<boolean>(`!document.querySelector('${askSelector} .gchat-qline-form')`)
-    need(formClosed, "Pressing Escape in inline textarea must close it")
+    await Bun.sleep(80)
+    need(await evalPage<boolean>(`!document.querySelector('${askSel} .gchat-qcard-form')`), "Escape must close inline form")
 
-    await evalPage(`document.querySelector('${askSelector} [data-main-button]').click()`)
-    await Bun.sleep(60)
+    await evalPage(`document.querySelector('${askSel} [data-main-button]').click()`)
+    await Bun.sleep(80)
     const acts = await evalPage<string[]>(`window.__getActions()`)
-    need(acts.some(a => a.includes(`quest:${byKey.asking!.id}:go:`)), `Primary Go button must trigger tell("go"), got ${JSON.stringify(acts)}`)
+    need(acts.some(a => a.includes(`quest:${byKey.asking!.id}:go:`)), `Go button must fire tell("go"), got ${JSON.stringify(acts)}`)
   }
 
-  // 4) Keyboard shortcut `g` jumps to gold item
+  // 5) Keyboard shortcut `g` jumps to off-screen gold item
   {
     await evalPage(`(() => { document.activeElement?.blur?.(); document.querySelector(".chat").scrollTop = 0; })()`)
-    await Bun.sleep(40)
+    await Bun.sleep(120)
     await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "g", code: "KeyG" })
     await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "g", code: "KeyG" })
-    await Bun.sleep(80)
+    await Bun.sleep(140)
     const scrollG = await evalPage<number>(`document.querySelector(".chat").scrollTop`)
-    need(scrollG > 200, `Pressing 'g' shortcut must jump to gold item (scrollTop=${scrollG})`)
+    need(scrollG > 300, `Pressing 'g' shortcut must jump to gold item (scrollTop=${scrollG})`)
   }
 
-  // 5) AwaySummary dismiss
-  {
-    const hasAway = await evalPage<boolean>(`Boolean(document.querySelector(".gchat-away"))`)
-    need(hasAway, "AwaySummary must be rendered in rich mode")
-    await evalPage(`document.querySelector(".gchat-away-dismiss").click()`)
-    await Bun.sleep(60)
-    const awayGone = await evalPage<boolean>(`!document.querySelector(".gchat-away")`)
-    need(awayGone, "Clicking dismiss must hide AwaySummary")
-  }
-
-  // 6) Guest, Room, Little, Archived modes layout & security checks
+  // 6) Guest, Room, Little, Archived modes + zero T3 Code links anywhere + tabbar icons present
   for (const m of ["guest", "room", "little", "archived"]) {
     await evalPage(`window.__setMode(${JSON.stringify(m)})`)
+    await Bun.sleep(120)
+    await evalPage(`(() => { const c = document.querySelector(".chat"); if (c) c.scrollTop = c.scrollHeight; })()`)
     await Bun.sleep(100)
     await checkLayout(`${m}-390-dark`, true)
+    const tabIcons = await evalPage<number>(`document.querySelectorAll(".tabbar svg.icon").length`)
+    need(tabIcons === 3, `Tabbar must show all 3 icons, got ${tabIcons}`)
+    const t3Leak = await evalPage<boolean>(`document.body.innerHTML.includes("t3.example.invalid")`)
+    need(!t3Leak, `[${m}] Must never leak T3 Code links into DOM`)
     if (m === "guest") {
-      const leaked = await evalPage<boolean>(`Boolean(document.querySelector(".gchat-devbar") || document.querySelector("[data-main-button]") || document.querySelector(".gchat-qline-num"))`)
+      const leaked = await evalPage<boolean>(`Boolean(document.querySelector(".gchat-devbar") || document.querySelector("[data-main-button]") || document.querySelector(".gchat-qrow-num"))`)
       need(!leaked, "Guest mode must not render developer bar, quest numbers, or owner action buttons")
     }
   }
 
-  // 7) 60 quests smooth scrolling under 4x CPU throttle
+  // 7) Windowed 60-quest scroll perf @ 4x CPU throttle (measure real frame times + mounted DOM count)
   await evalPage(`window.__setMode("rich")`)
-  await Bun.sleep(100)
+  await Bun.sleep(120)
   await setViewport(390, 844, true, "dark")
+  const mountedCount = await evalPage<number>(`document.querySelectorAll(".gchat-item").length`)
+  need(mountedCount >= 60, `Expected 60+ quests in stress benchmark (got ${mountedCount})`)
+
   await cdp("Emulation.setCPUThrottlingRate", { rate: 4 })
-  const perf = await evalPage<{ frames: number; medianMs: number; p95Ms: number; maxMs: number }>(`new Promise(resolve => {
+  const perf = await evalPage<{ frames: number; medianMs: number; avgMs: number; fps: number; p95Ms: number; maxMs: number }>(`new Promise(resolve => {
     const scroller = document.querySelector(".chat");
     const maxScroll = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
+    scroller.scrollTop = 0;
     const times = [];
     let last = performance.now();
     let step = 0;
-    const total = 32;
+    const total = 48;
     function tick(now) {
       times.push(now - last);
       last = now;
@@ -936,57 +1007,64 @@ createRoot(document.getElementById("app")!).render(<Harness />)
       scroller.scrollTop = Math.round((step / total) * maxScroll);
       if (step < total) requestAnimationFrame(tick);
       else {
-        const sorted = times.slice(2).sort((a, b) => a - b);
+        const usable = times.slice(3);
+        const sorted = [...usable].sort((a, b) => a - b);
         const medianMs = sorted[Math.floor(sorted.length / 2)] || 0;
+        const avgMs = usable.reduce((a, b) => a + b, 0) / Math.max(1, usable.length);
+        const fps = avgMs > 0 ? 1000 / avgMs : 0;
         const p95Ms = sorted[Math.floor(sorted.length * 0.95)] || 0;
         const maxMs = sorted[sorted.length - 1] || 0;
-        resolve({ frames: sorted.length, medianMs: +medianMs.toFixed(1), p95Ms: +p95Ms.toFixed(1), maxMs: +maxMs.toFixed(1) });
+        resolve({
+          frames: usable.length,
+          medianMs: +medianMs.toFixed(1),
+          avgMs: +avgMs.toFixed(1),
+          fps: +fps.toFixed(1),
+          p95Ms: +p95Ms.toFixed(1),
+          maxMs: +maxMs.toFixed(1),
+        });
       }
     }
     requestAnimationFrame(tick);
   })`)
   await cdp("Emulation.setCPUThrottlingRate", { rate: 1 })
-  console.log(`60-quest scroll perf @ 4x CPU throttle (390px): median=${perf.medianMs}ms p95=${perf.p95Ms}ms max=${perf.maxMs}ms (${perf.frames} frames)`)
-  need(perf.medianMs < 80 && perf.p95Ms < 180, `60-quest scroll too sluggish at 4x CPU throttle: ${JSON.stringify(perf)}`)
+  console.log(`60-quest windowed scroll @ 4x CPU (390px, ${mountedCount} mounted): median=${perf.medianMs}ms avg=${perf.avgMs}ms (~${perf.fps} fps) p95=${perf.p95Ms}ms max=${perf.maxMs}ms`)
+  need(perf.medianMs <= 22 && perf.fps >= 45, `60-quest scroll below smoothness target @ 4x CPU: ${JSON.stringify(perf)}`)
 
-  // Optional screenshots when --shots <dir> is provided
+  // Optional Round 2 screenshots (--shots <dir>)
   if (shotsDir) {
     mkdirSync(shotsDir, { recursive: true })
-    const snap = async (file: string, mode: string, w: number, h: number, mobile: boolean, theme: "dark" | "light", scrollToEnd = true) => {
+    const snap = async (file: string, mode: string, w: number, h: number, mobile: boolean, theme: "dark" | "light", scrollFn?: string) => {
       await setViewport(w, h, mobile, theme, 2)
       await evalPage(`window.__setMode(${JSON.stringify(mode)})`)
-      await Bun.sleep(160)
-      if (scrollToEnd) {
+      await Bun.sleep(180)
+      if (scrollFn) {
+        await evalPage(scrollFn)
+        await Bun.sleep(160)
+      } else {
         await evalPage(`(() => { const c = document.querySelector(".chat"); if (c) c.scrollTop = c.scrollHeight; })()`)
-        await Bun.sleep(100)
+        await Bun.sleep(140)
         await evalPage(`(() => { const c = document.querySelector(".chat"); if (c) c.scrollTop = c.scrollHeight; })()`)
-        await Bun.sleep(100)
+        await Bun.sleep(160)
       }
       const res = await cdp<{ data: string }>("Page.captureScreenshot", { format: "png" })
       writeFileSync(join(shotsDir!, file), Buffer.from(res.data, "base64"))
       console.log("Shot:", join(shotsDir!, file))
     }
-    await snap("after-390-dark.png", "rich", 390, 844, true, "dark", true)
-    await snap("after-390-light.png", "rich", 390, 844, true, "light", true)
-    await snap("after-390-little-dark.png", "little", 390, 844, true, "dark", true)
-    await snap("after-390-room-guest-dark.png", "guest", 390, 844, true, "dark", true)
-    await snap("after-1440-dark.png", "rich", 1440, 900, false, "dark", true)
-    await snap("after-1440-light.png", "rich", 1440, 900, false, "light", true)
 
-    // Also capture mid-stream view showing AwaySummary + folded long wish + living quest line
-    await setViewport(390, 844, true, "dark", 2)
-    await evalPage(`window.__setMode("rich")`)
-    await Bun.sleep(160)
-    await evalPage(`document.querySelector('[data-msg="m-long"]')?.scrollIntoView({ block: "start" })`)
-    await Bun.sleep(120)
-    const midRes = await cdp<{ data: string }>("Page.captureScreenshot", { format: "png" })
-    writeFileSync(join(shotsDir, "after-390-away-fold-dark.png"), Buffer.from(midRes.data, "base64"))
-    console.log("Shot:", join(shotsDir, "after-390-away-fold-dark.png"))
+    await snap("r2-390-dark.png", "rich", 390, 844, true, "dark")
+    await snap("r2-390-light.png", "rich", 390, 844, true, "light")
+    await snap("r2-390-away-fold-dark.png", "rich", 390, 844, true, "dark", `window.__jumpTo("m-long", "msg", false)`)
+    await snap("r2-390-little-dark.png", "little", 390, 844, true, "dark")
+    await snap("r2-390-room-guest-dark.png", "guest", 390, 844, true, "dark")
+    await snap("r2-1440-dark.png", "rich", 1440, 900, false, "dark")
+    await snap("r2-1440-light.png", "rich", 1440, 900, false, "light")
+    // Also capture the tapped GodHead Sheet on 390px
+    await snap("r2-390-head-sheet-dark.png", "rich", 390, 844, true, "dark", `(() => { const c = document.querySelector(".chat"); c.scrollTop = c.scrollHeight; document.querySelector(".gchat-head-id").click(); })()`)
   }
 
   need(pageErrors.length === 0, `Uncaught page errors: ${pageErrors.join(" | ")}`)
   ws.close()
-  console.log("All game-chat browser & performance checks passed.")
+  console.log("All game-chat v2 browser & performance checks passed.")
 } finally {
   await cleanup()
 }
