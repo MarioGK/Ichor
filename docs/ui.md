@@ -30,6 +30,23 @@ True black, forged silver, arterial red for what lives, one gold that means only
 - Strength None, Calm, Strong, Wild from the settings counts for all of it. With reduced motion nothing moves and nothing is lost.
 - 60 frames on a normal phone with 60 quests; only `transform` and `opacity` move; no big blur; nothing runs while the page is hidden.
 
+## Where the pages are
+
+Since 25 December 2026 every page is in `src/web/game/`. The old files are gone. A branch that still changes one of them moves its change to the new file, in the new look, with the same feature and its test. Never bring an old file back, and never drop the feature because of the conflict.
+
+| Old | New |
+|---|---|
+| `src/web/chat.tsx` | `game/chat.tsx` (rows: `buildChatStream`; a message: `Message`; the head: `GodHead`) |
+| `src/web/board.tsx` | `game/board.tsx`, `game/heroes.tsx` (Leaders, Tavern), `game/trophies.tsx` |
+| `src/web/questpage.tsx` | `game/quest.tsx`, `game/fight.tsx` (the Angel and the proof) |
+| `src/web/rail.tsx` | `game/menu.tsx` (menu and the bar of the phone) |
+| `src/web/search.tsx`, `servers.tsx`, `history.tsx` | `game/search.tsx`, `game/servers.tsx`, `game/history.tsx` |
+| `src/web/share.tsx`, Gate, Welcome, Notices | `game/gate.tsx` |
+
+Not moved: `composer.tsx`, `settings.tsx`, `folder.tsx`, `proof.tsx`, `fresh.tsx`, `quota*.tsx`, `atlas/` (the map).
+
+One truth for each thing: words, time left and "first try" from `glance.ts`; the picture of a quest from `pickQuestSigil`; the face of a Leader is `leader.avatar`; drawn art goes on a page only through `art.tsx`.
+
 ## Rules for the code
 
 - New parts live in `src/web/game/`. `types.ts` is the contract: change it only together with whoever owns `glance.ts`.
