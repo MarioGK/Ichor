@@ -32,19 +32,90 @@ export function block(text: unknown, max = SKILL): string | undefined {
 }
 export const same = (a: string, b: string) => a.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "") === b.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")
 
+const SMALL = new Set((
+  "a an and are as at be been being but by can could did do does for from had has have he her here him his how if in into is it its just " +
+  "may me more most my no not of off on only or our out over same she should so some such than that the their them then there these they this " +
+  "those to too under up us very was we were what when where which while who why will with would you your"
+).split(" "))
+const stems = (text: string) => new Set(
+  (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+    .filter(w => w.length >= 2 && !SMALL.has(w))
+    .map(w => w.slice(0, 6)),
+)
+const nums = (text: string) => [...new Set(text.replace(/(\d),(?=\d{3}\b)/g, "$1").match(/\d+(?:\.\d+)?/g) ?? [])].sort().join(",")
+const negated = (text: string) => /\b(?:not|never|cannot)\b|\p{L}n['’]t\b/iu.test(text)
+
+/** Whether two notes say essentially the same thing in other words. */
+export function alike(a: string, b: string): boolean {
+  if (same(a, b)) return true
+  if (nums(a) !== nums(b) || negated(a) !== negated(b)) return false
+  const A = stems(a), B = stems(b)
+  const min = Math.min(A.size, B.size)
+  if (!min) return false
+  let hit = 0
+  for (const w of A) if (B.has(w)) hit++
+  const union = A.size + B.size - hit
+  return (hit >= 8 && hit * 2 >= min) || (min >= 2 && hit === union) || (hit >= 3 && hit * 4 >= union * 3)
+}
+
+/** Updates a Leader's field from its plan, unless the owner named it or the text is unusable. */
+export function setField(id: string, raw: unknown): Leader | undefined {
+  const l = get("leader", id)
+  if (!l || l.named === "owner" || typeof raw !== "string" || /[\r\n\x00-\x1f\x7f]/.test(raw) || looksSecret(raw)) return l
+  const s = raw.replace(/\s+/g, " ").trim()
+  if (!s || s.length > 30 || s.split(" ").length > 3 || !/\p{L}/u.test(s)) return l
+  const field = s[0]!.toUpperCase() + s.slice(1)
+  if (field === l.field && l.named === "leader") return l
+  return save("leader", { ...l, field, named: "leader" })
+}
+
 // --- Fit by words ---
 
-const PLAIN = new Set(("that with this from when file work task check verify make only quest write test update build please plan keep result into leader each every " +
-  "must should have your then first after before show report output return what there they them their will would could also some more most very just like want " +
-  "need needs does done made add new fix change error page code user users about which where while being because than other over under").split(" "))
-const words = (text: string) => [...new Set((text.toLowerCase().match(/\p{L}[\p{L}\p{N}]{3,}/gu) ?? []).filter(w => !PLAIN.has(w)))]
+const COMMON = new Set([
+  ...SMALL,
+  ..."about add after again all also always any bad because before better change done each every few fix general get got good less let like made make many much must need needs new nothing now old one other own per please put ran report return run saw say see set show still top try two use via want way yes yet output".split(" "),
+])
+const PLAIN = new Set([
+  ...COMMON,
+  ..."file work task check verify quest write test update build plan result leader error page code user users".split(" "),
+])
+const norm = (w: string) =>
+  w.length > 4 && w.endsWith("ies") ? `${w.slice(0, -3)}y`
+  : w.length > 4 && /(?:s|x|z|ch|sh)es$/.test(w) ? w.slice(0, -2)
+  : w.length > 3 && w.endsWith("s") && !w.endsWith("ss") && !w.endsWith("us") && !w.endsWith("is") ? w.slice(0, -1)
+  : w
+const words = (text: string) => [...new Set(
+  (text.toLowerCase().match(/\p{L}[\p{L}\p{N}]{2,}/gu) ?? [])
+    .filter(w => !PLAIN.has(w))
+    .map(norm)
+    .filter(w => !PLAIN.has(w)),
+)]
+const fieldTerms = (text: string) => [...new Set(
+  (text.toLowerCase().match(/\p{L}[\p{L}\p{N}]+/gu) ?? [])
+    .filter(w => !COMMON.has(w))
+    .map(norm)
+    .filter(w => !COMMON.has(w)),
+)]
 const shared = (wanted: Set<string>, text: string) => words(text).filter(w => wanted.has(w)).length
 const about = (q: Quest) => new Set(words(`${q.title} ${q.goal} ${(q.words ?? []).join(" ")} ${q.plan?.summary ?? ""}`))
+const titleGoal = (q: Quest) => new Set(fieldTerms(`${q.title} ${q.goal}`))
 
-function fit(l: Leader, wanted: Set<string>) {
-  return Math.min(1, shared(wanted, l.field)) * 8 +
+function fieldMatch(field: string, qTerms: Set<string>) {
+  const fw = fieldTerms(field)
+  if (!fw.length) return { count: 0, clear: false }
+  const hits = fw.filter(w => qTerms.has(w))
+  if (!hits.length) return { count: 0, clear: false }
+  // A single domain-generic word like "quest" or "page" alone must not make a fit unless the whole multi-word field matched.
+  if (hits.every(w => PLAIN.has(w)) && (fw.length < 2 || hits.length < fw.length)) return { count: 0, clear: false }
+  return { count: hits.length, clear: hits.length * 2 > fw.length }
+}
+
+function fit(l: Leader, wanted: Set<string>, qTerms: Set<string>) {
+  const fm = fieldMatch(l.field, qTerms)
+  const score = fm.count * 8 +
     Math.min(8, l.memory.reduce((n, m) => n + Math.min(2, shared(wanted, m.text)), 0)) +
     Math.min(8, l.skills.reduce((n, s) => n + Math.min(3, shared(wanted, `${s.name} ${s.text}`)), 0))
+  return { score, clear: fm.clear }
 }
 
 export const hard = (q: Quest) => (q.plan?.hard ?? 0) >= 2
@@ -68,11 +139,10 @@ const NAMES = "Ada Bram Cass Dario Elin Faro Greta Hale Ines Juno Kael Liv Mira 
 function recruit(p: Project, q: Quest, crew: Leader[]) {
   const names = NAMES.filter(n => !crew.some(l => l.name === n))
   const faces = Array.from({ length: AVATARS }, (_, i) => i + 1).filter(n => !crew.some(l => l.avatar === n))
-  const word = words(q.title)[0] ?? words(q.goal)[0]
   return save("leader", {
     id: newId(), project: p.id,
     name: names[Math.floor(Math.random() * names.length)] ?? `Leader ${crew.length + 1}`,
-    field: word && !looksSecret(word) ? (word[0]!.toUpperCase() + word.slice(1)).slice(0, 30) : "General",
+    field: "General",
     avatar: faces[Math.floor(Math.random() * faces.length)] ?? 1 + Math.floor(Math.random() * AVATARS),
     xp: 0, level: 1, delivered: 0, memory: [], skills: [], at: Date.now(), quest: q.id,
   })
@@ -89,14 +159,20 @@ export function heroFor(p: Project, q: Quest): Leader {
   const named = q.hero ? crew.find(l => l.id === q.hero || same(l.name, q.hero!)) : undefined
   const load = new Map(crew.map(l => [l.id, holds(l, q.id).length]))
   if (named && !load.get(named.id)) return take(named)
-  const wanted = about(q), isHard = hard(q)
-  const best = (list: Leader[]) => list.map(l => ({ l, f: fit(l, wanted) }))
-    .sort((a, b) => b.f - a.f || (isHard ? b.l.level - a.l.level : 0) || (a.l.rested ?? 0) - (b.l.rested ?? 0) || a.l.at - b.l.at)[0]?.l
-  const free = best(crew.filter(l => !load.get(l.id)))
-  if (free) return take(free)
-  if (crew.length < MOST_LEADERS) return recruit(p, q, allCrew)
-  const least = Math.min(...load.values())
-  return take(best(crew.filter(l => load.get(l.id) === least))!)
+  const wanted = about(q), qTerms = titleGoal(q), isHard = hard(q)
+  const scored = crew.map(l => ({ l, load: load.get(l.id) ?? 0, ...fit(l, wanted, qTerms) }))
+  const best = (list: typeof scored) => list
+    .sort((a, b) => b.score - a.score || (isHard ? b.l.level - a.l.level : 0) || (a.l.rested ?? 0) - (b.l.rested ?? 0) || a.l.at - b.l.at)[0]?.l
+  const freeFit = best(scored.filter(x => x.load === 0 && x.score > 0))
+  if (freeFit) return take(freeFit)
+  const busyClear = best(scored.filter(x => x.load === 1 && x.clear))
+  if (busyClear) return take(busyClear)
+  if (crew.length < MOST_LEADERS) {
+    const fresh = best(scored.filter(x => x.load === 0 && same(x.l.field, "General") && !x.l.memory.length && !x.l.skills.length))
+    return fresh ? take(fresh) : recruit(p, q, allCrew)
+  }
+  const least = Math.min(...scored.map(x => x.load))
+  return take(best(scored.filter(x => x.load === least))!)
 }
 
 /** A quest ended: its Leader is free, or goes back to the other one it holds. */
@@ -129,8 +205,58 @@ export function brief(l: Leader, q: Quest): string {
   return text.slice(0, 1_500)
 }
 
+const KNOWS_MAX = 2_000
+
+/** Notes and skill names a Leader already has, so the Judge does not repeat them (at most 2,000 characters). */
+function leaderKnowledge(l: Leader | undefined): { text: string; notes: string[] } {
+  if (!l) return { text: "", notes: [] }
+  const ordered = [...l.memory].sort((a, b) => (b.used ?? b.at) - (a.used ?? a.at))
+  const uniqueNotes: string[] = []
+  for (const m of ordered) {
+    const t = m.text.trim()
+    if (t && !uniqueNotes.some(x => alike(x, t))) uniqueNotes.push(t)
+  }
+  const skillNames: string[] = []
+  for (const s of l.skills) {
+    const name = s.name.trim()
+    if (name && !skillNames.some(x => same(x, name))) skillNames.push(name)
+  }
+  let skillsLine = ""
+  if (skillNames.length) {
+    let lineText = "Skills:"
+    for (const name of skillNames) {
+      const add = `${lineText === "Skills:" ? " " : ", "}${name}`
+      if (lineText.length + add.length > 500) break
+      lineText += add
+    }
+    if (lineText !== "Skills:") skillsLine = lineText
+  }
+  const lines: string[] = []
+  const notes: string[] = []
+  let used = 0
+  const reserve = skillsLine ? skillsLine.length + 1 : 0
+  const cap = KNOWS_MAX - reserve
+  for (const t of uniqueNotes) {
+    const s = `- ${t}`
+    const need = s.length + (lines.length ? 1 : 0)
+    if (used + need > cap) continue
+    lines.push(s)
+    notes.push(t)
+    used += need
+  }
+  if (skillsLine && used + skillsLine.length + (lines.length ? 1 : 0) <= KNOWS_MAX) lines.push(skillsLine)
+  return { text: lines.join("\n"), notes }
+}
+
+/** What the Leader of a quest already knows (notes and skill names, at most 2,000 characters). */
+export function knows(who: Leader | Quest | undefined): string {
+  if (!who) return ""
+  const l = "memory" in who ? who : who.hero ? get("leader", who.hero) : undefined
+  return leaderKnowledge(l).text
+}
+
 /** Short notes, fitting skills and owner's rules for a quest (at most 1,000 characters, no tags). */
-export function known(p: Project, q: Quest, opts?: { leader?: Leader; godOnly?: boolean }): string {
+export function known(p: Project, q: Quest, opts?: { leader?: Leader; godOnly?: boolean; noLeaderNotes?: boolean }): string {
   const MAX = 1_000
   const l = opts?.leader ?? (q.hero ? get("leader", q.hero) : undefined)
   const wanted = about(q)
@@ -146,13 +272,21 @@ export function known(p: Project, q: Quest, opts?: { leader?: Leader; godOnly?: 
     const lShown = [...lAll.filter(x => x.n), ...lAll.filter(x => !x.n).slice(0, 3)].map(x => x.m.text)
     for (const { m } of [...godAll.filter(x => x.n), ...godNew]) {
       const t = m.text.trim()
-      if (t && !lShown.some(x => same(x, t)) && !noteList.some(x => same(x, t))) noteList.push(t)
+      if (t && !lShown.some(x => alike(x, t)) && !noteList.some(x => alike(x, t))) noteList.push(t)
+    }
+  } else if (opts?.noLeaderNotes) {
+    const already = leaderKnowledge(l).notes
+    const lLeft = rank(l?.memory ?? []).filter(x => x.n && !already.some(y => alike(y, x.m.text)))
+    const fitBoth = [...godAll.filter(x => x.n), ...lLeft].sort((a, b) => b.n - a.n || b.m.at - a.m.at)
+    for (const { m } of [...fitBoth, ...godNew]) {
+      const t = m.text.trim()
+      if (t && !already.some(x => alike(x, t)) && !noteList.some(x => alike(x, t))) noteList.push(t)
     }
   } else {
     const fitBoth = [...godAll.filter(x => x.n), ...rank(l?.memory ?? []).filter(x => x.n)].sort((a, b) => b.n - a.n || b.m.at - a.m.at)
     for (const { m } of [...fitBoth, ...godNew]) {
       const t = m.text.trim()
-      if (t && !noteList.some(x => same(x, t))) noteList.push(t)
+      if (t && !noteList.some(x => alike(x, t))) noteList.push(t)
     }
   }
 
@@ -217,18 +351,38 @@ export function delivered(q: Quest, learned: { memory?: string[]; skills?: { nam
   const meant = (id: string, name: string) => helped.some(h => h === id || h === tag(id) || same(h, name))
   const note = l.memory.find(m => m.at < at && meant(m.id, m.text))
   const tried = l.skills.find(s => !s.tried && meant(s.id, s.name))
-  let memory: Memory[] = l.memory.map(m => m === note ? { ...m, used: at } : m)
-  const skills: Skill[] = l.skills.map(s => meant(s.id, s.name) ? { ...s, tried: s.tried + 1 } : s)
+  const mergeNote = (target: Memory[], m: Memory) => {
+    const i = target.findIndex(x => alike(x.text, m.text))
+    if (i < 0) return void target.push(m)
+    const old = target[i]!
+    const used = old.used && m.used ? Math.max(old.used, m.used) : (old.used ?? m.used)
+    target[i] = { ...old, text: m.text.length > old.text.length ? m.text : old.text, ...(used !== undefined && { used }) }
+  }
+  let memory: Memory[] = []
+  for (const m of l.memory.map(m => m === note ? { ...m, used: at } : m)) mergeNote(memory, m)
+  const skills: Skill[] = []
+  for (const s of l.skills.map(s => meant(s.id, s.name) ? { ...s, tried: s.tried + 1 } : s)) {
+    const i = skills.findIndex(x => same(x.name, s.name) || alike(x.text, s.text))
+    if (i < 0) skills.push(s)
+    else {
+      const old = skills[i]!
+      skills[i] = { ...old, text: s.text.length > old.text.length ? s.text : old.text, tried: Math.max(old.tried, s.tried) }
+    }
+  }
   for (const raw of list(learned.memory)) {
     const text = line(raw)
-    if (text && !memory.some(m => same(m.text, text))) memory.push({ id: newId(), text, from: `quest ${q.n}`, at })
+    if (text) mergeNote(memory, { id: newId(), text, from: `quest ${q.n}`, at })
   }
   for (const raw of list(learned.skills)) {
     const name = line(raw?.name, 60), text = block(raw?.text)
     if (!name || !text) continue
-    const i = skills.findIndex(s => same(s.name, name))
+    const i = skills.findIndex(s => same(s.name, name) || alike(s.text, text))
     if (i < 0) skills.push({ id: newId(), name, text, tried: 0, at })
-    else if (skills[i]!.text !== text) skills[i] = { ...skills[i]!, text, tried: 0, at }
+    else if (alike(skills[i]!.text, text)) {
+      if (text.length > skills[i]!.text.length) skills[i] = { ...skills[i]!, text }
+    } else if (skills[i]!.text !== text) {
+      skills[i] = { ...skills[i]!, text, tried: 0, at }
+    }
   }
   // Skills that were never tried go first.
   while (skills.length > SKILLS) skills.splice(skills.indexOf([...skills].sort((a, b) => a.tried - b.tried || a.at - b.at)[0]!), 1)

@@ -4,7 +4,7 @@
  */
 import { godFailed, godStep } from "./god.ts"
 import { probe } from "./going.ts"
-import { brief, delivered, heroFor, known, overlap, rested, sharedFiles, speak, tavernFor } from "./leaders.ts"
+import { brief, delivered, heroFor, known, knows, overlap, rested, setField, sharedFiles, speak, tavernFor } from "./leaders.ts"
 import { read } from "./media.ts"
 import { allow, clearLimits, LIMIT, limitHit, pick, spent, type Wait } from "./models.ts"
 import { pictures } from "./proof.ts"
@@ -570,7 +570,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
 
 // --- One step of a quest ---
 
-type Plan = { summary?: unknown; hard?: unknown; tasks?: unknown; tests?: unknown; judge?: unknown; risks?: unknown; assumed?: unknown; ask?: unknown; tavern?: unknown; helped?: unknown }
+type Plan = { summary?: unknown; field?: unknown; hard?: unknown; tasks?: unknown; tests?: unknown; judge?: unknown; risks?: unknown; assumed?: unknown; ask?: unknown; tavern?: unknown; helped?: unknown }
 
 /** The tasks of a plan, numbered anew (after `after`, keeping `done` numbers valid in `after`), without waits that could never end. */
 export function readTasks(x: unknown, p?: Project, x2: { after?: number; done?: number[] } = {}) {
@@ -721,6 +721,7 @@ async function planning(p: Project, q: Kept) {
   const nextState: QuestState = ask ? "asking" : "working"
   const next = move(now, { leader: over(r, l.link), plan, files, helped: texts(a.helped, 8, 60), state: nextState, ...(nextState === "working" && now.ready === undefined && { ready: Date.now() }), why: undefined, tries: 0 }, ...closeWait(now), { what: "planned" })
   if (!next) return
+  if (next.hero) setField(next.hero, a.field)
   overlap(next)
   for (const m of list(a.tavern, 4)) {
     const text = clean(typeof m === "string" ? m : m?.text, 600)
@@ -1153,7 +1154,7 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
     if (!m.ok || !commit) throw new Error(`The quest could not be put together with ${p.branch}: ${m.err}`)
     const starts = ((fresh(q) ?? q).starts ?? 0) + 1
     const r = await agent(p, "judge", q.id, { title: t3.titles.judge(q), base: `origin/${B}`, branch: `${B}-judge-${starts}`, media: q.media, model: q.plan?.judge, instead: q.instead,
-      message: files => prompts.judge(p, q, { tasks: tasksOf(q), known: known(p, q), files }) })
+      message: files => prompts.judge(p, q, { tasks: tasksOf(q), known: known(p, q, { noLeaderNotes: true }), knows: knows(q), files }) })
     if ("wait" in r) return wait(q, r)
     // Words that were added meanwhile made a new task, so this judge is one too early.
     const now = fresh(q)

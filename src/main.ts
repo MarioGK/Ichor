@@ -192,7 +192,9 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
   leader(x) {
     const l = hero(x.id)
     const archived = opt(x.archived, flag)
-    save("leader", { ...l, name: opt(x.name, v => line(v, 40)) ?? l.name, field: opt(x.field, v => line(v, 80)) ?? l.field, archived: archived === undefined ? l.archived : archived ? (l.archived ?? Date.now()) : undefined })
+    const field = opt(x.field, v => line(v, 80))
+    const named = field !== undefined && field !== l.field ? "owner" as const : l.named
+    save("leader", { ...l, name: opt(x.name, v => line(v, 40)) ?? l.name, field: field ?? l.field, named, archived: archived === undefined ? l.archived : archived ? (l.archived ?? Date.now()) : undefined })
   },
   "leader.forget"(x) {
     const l = hero(x.id)

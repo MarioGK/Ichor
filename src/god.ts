@@ -3,6 +3,7 @@
  * a turn of the God that says what became of it closes it. Ichor keeps the board, not the model.
  */
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
+import { alike } from "./leaders.ts"
 import { limitHit, pick, spent } from "./models.ts"
 import * as prompts from "./prompts.ts"
 import { act, add, bring, clean, list, patient, post, tellChat, tellRun, type KeptRun } from "./quests.ts"
@@ -281,11 +282,15 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
   if (trusted) {
     const now = project(p.id)!
     const memory = [...(now.memory ?? [])]
+    let changed = false
     for (const raw of list(a.remember, 5)) {
       const text = clean(raw, 300)
-      if (text && !looksSecret(text) && !memory.some(m => m.text.toLowerCase() === text.toLowerCase())) memory.push({ id: newId(), text, from: "the owner", at: Date.now() })
+      if (!text || looksSecret(text)) continue
+      const i = memory.findIndex(m => alike(m.text, text))
+      if (i < 0) { memory.push({ id: newId(), text, from: "the owner", at: Date.now() }); changed = true }
+      else if (text.length > memory[i]!.text.length) { memory[i] = { ...memory[i]!, text }; changed = true }
     }
-    if (memory.length !== (now.memory ?? []).length) save("project", { ...now, memory: memory.slice(-60) })
+    if (changed) save("project", { ...now, memory: memory.slice(-60) })
   }
 
   // Routines are made only for the owner, outside of rooms, and never from a message that itself came from a routine.

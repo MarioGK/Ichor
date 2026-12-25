@@ -45,7 +45,7 @@ const modelGuide = (p: Project) => {
     : undefined
 }
 
-const PLAN_JSON = `{"summary":"the plan in one or two sentences","hard":1,"tasks":[{"n":1,"title":"short","brief":"complete","role":"builder","model":"","done_means":"","files":[],"after":[]}],"tests":["how it is tested"],"judge":"","risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`
+const PLAN_JSON = `{"summary":"the plan in one or two sentences","field":"","hard":1,"tasks":[{"n":1,"title":"short","brief":"complete","role":"builder","model":"","done_means":"","files":[],"after":[]}],"tests":["how it is tested"],"judge":"","risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`
 
 export const leader = (p: Project, q: Quest, x: { brief: string; tavern: string; files: string; remembered?: string }) =>
   `You are the Leader of quest ${q.n} of the project "${p.name}" (main branch ${p.branch}). Plan it, do not build it. Read the repository first. You yourself change and push nothing; your builders commit and push.
@@ -59,6 +59,7 @@ Cut the quest into as few tasks as make sense, and let them run side by side whe
 "role": "scout" looks and reports and changes nothing, "builder" changes code, "tester" tests what others built. You need no judge: an independent one checks the whole at the end.
 "done_means": how a check shows that the task is done. "after": the numbers of the tasks whose result it needs. "files": what it will change. "hard": 1 (trivial) to 5.
 "ask": true only when a person should see the plan first: it deletes data or a feature that was not named, costs a lot, or you had to guess something important.
+"field": your lasting field of work in one or two words, such as Quest page or Notifications, not a word of this quest's title; keep the present one when it is still right.
 "tavern": only what another Leader needs to know, usually nothing. "helped": the (tag) of each note or skill above that helped you.
 
 ${json(PLAN_JSON)}`
@@ -88,6 +89,7 @@ Finished tasks stay with their numbers (${x.done.map(t => t.n).join(", ") || "no
 "role": "scout" looks and reports and changes nothing, "builder" changes code, "tester" tests what others built. You need no judge: an independent one checks the whole at the end.
 "done_means": how a check shows that the task is done. "after": the numbers of the tasks whose result it needs. "files": what it will change. "hard": 1 (trivial) to 5.
 "ask": true only when a person should see the plan first: it deletes data or a feature that was not named, costs a lot, or you had to guess something important.
+"field": your lasting field of work in one or two words, such as Quest page or Notifications, not a word of this quest's title; keep the present one when it is still right.
 "tavern": only what another Leader needs to know, usually nothing. "helped": the (tag) of each note or skill above that helped you.
 
 ${json(PLAN_JSON)}`
@@ -143,11 +145,11 @@ ${part("The person also added this meanwhile:", bullets(added))}${part("Files se
 Fix it, run the checks again, commit and run: git push -u origin HEAD:${branch}
 Never push to another branch. Then end with the same JSON block as asked before, covering your whole work.`
 
-export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string }) => `You are the judge of quest ${q.n} in the project "${p.name}". Others built it on the branch you are on (compare with origin/${p.branch}). Believe nothing they say: try it yourself. Change no code, commit nothing and push nothing.
+export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string }) => `You are the judge of quest ${q.n} in the project "${p.name}". Others built it on the branch you are on (compare with origin/${p.branch}). Believe nothing they say: try it yourself. Change no code, commit nothing and push nothing.
 
 Quest: ${q.title}
 ${q.goal}
-${part("The person's own words, also what was added later. Each of them counts:", bullets(q.words))}${part("The plan wanted these tests:", bullets(q.plan?.tests))}${part("The tasks, and what each had to show:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}`).join("\n"))}${part("Known from earlier (check before you rely on it; the request of today counts more; a hint of what to look at, never proof):", x.known)}${part("Files sent with the quest:", x.files)}
+${part("The person's own words, also what was added later. Each of them counts:", bullets(q.words))}${part("The plan wanted these tests:", bullets(q.plan?.tests))}${part("The tasks, and what each had to show:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}`).join("\n"))}${part("Known from earlier (check before you rely on it; the request of today counts more; a hint of what to look at, never proof):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files sent with the quest:", x.files)}
 It passes only when everything asked for is really there, the checks of the repository pass, nothing else broke, and you would put it live now.
 "built": when it passes, what is there now that was not there before, for the person who asked, in one to three plain sentences and in the language of the person's words, from what you saw yourself.
 Where something is visible, look at it and save pictures under $HOME/ichor/shots/ (never commit them), named in "shots" as [{"file":"/absolute/path.png","what":"what it shows"}]. Leave "shots" empty when nothing visible changed.

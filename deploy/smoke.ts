@@ -428,11 +428,16 @@ try {
   need((await stay(new URL(invite.url).pathname)).status === 303, "Invite link did not work again after restoring room.")
   need((await stay(`/media/${roomFile.id}`, { headers: { cookie: guestCookie } })).status === 200, "Guest could not read room file after restoring room.")
 
-  // Archive and bring back a Leader.
+  // Archive, bring back, and owner-name a Leader's field.
   owner2.order("leader", { id: "l-smoke-1", archived: true })
   await owner2.until("Leader was not archived.", m => m.kind === "leader" && m.doc?.id === "l-smoke-1" && m.doc?.archived)
   owner2.order("leader", { id: "l-smoke-1", archived: false })
-  await owner2.until("Leader was not brought back.", m => m.kind === "leader" && m.doc?.id === "l-smoke-1" && m.doc?.archived === undefined)
+  const unarchivedLeader = await owner2.until("Leader was not brought back.", m => m.kind === "leader" && m.doc?.id === "l-smoke-1" && m.doc?.archived === undefined && m.doc)
+  need(unarchivedLeader.named === undefined, `Archiving/restoring must not set named, got ${unarchivedLeader.named}.`)
+  owner2.order("leader", { id: "l-smoke-1", field: "Testing" })
+  owner2.order("leader", { id: "l-smoke-1", field: "Notifications" })
+  const renamedLeader = await owner2.until("Leader field was not updated by owner.", m => m.kind === "leader" && m.doc?.id === "l-smoke-1" && m.doc?.field === "Notifications" && m.doc)
+  need(renamedLeader.named === "owner", `Changing Leader field via order must set named='owner', got ${renamedLeader.named}.`)
 
   owner2.close()
   guest2.close()
