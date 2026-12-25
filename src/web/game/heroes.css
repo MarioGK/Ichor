@@ -1054,7 +1054,7 @@
 .gh-tavern-form {
   position: sticky;
   /* As low as the padding of the panel reaches, so that nothing shows below it. */
-  bottom: -18px;
+  bottom: -24px;
   z-index: 10;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1105,6 +1105,9 @@
   .gh-topic-link { min-height: 44px; align-items: center }
 }
 
+@media (max-width: 759px) {
+  .gh-tavern-form { bottom: -18px }
+}
 @media (max-width: 480px) {
   .gh-tavern-form { bottom: calc(-16px - env(safe-area-inset-bottom)) }
 }

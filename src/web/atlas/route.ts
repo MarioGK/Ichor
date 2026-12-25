@@ -42,7 +42,7 @@ export function resolveView({
   const activeRoute = resolveRouteName(route, guest, { project: !!project, room: !!room })
   const def = routeByName[activeRoute]
   // The home page shows every God when there is more than one.
-  const page: AppPage = route.at === "home" && world && !guest ? "world" : def.page
+  const page: AppPage = route.at === "home" && activeRoute === "home" && world && !guest ? "world" : def.page
   const base = room ? `r/${room.id}` : project ? `w/${project.id}` : ""
 
   if (seen && base) {
