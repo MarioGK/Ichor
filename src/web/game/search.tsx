@@ -32,7 +32,7 @@ const jumpListeners = new Set<() => void>()
 const subscribeJump = (f: () => void) => (jumpListeners.add(f), () => void jumpListeners.delete(f))
 export const useJumpSeq = () => useSyncExternalStore(subscribeJump, () => jumpSeq, () => jumpSeq)
 
-function emitJump() {
+export function emitJump() {
   jumpSeq++
   for (const f of jumpListeners) f()
 }
