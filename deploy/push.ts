@@ -92,7 +92,7 @@ try {
   process.env.ICHOR_ORIGIN = "https://ichor.example.test"
 
   const pkg = JSON.parse(readFileSync(`${import.meta.dir}/../package.json`, "utf8")) as { dependencies: Record<string, string> }
-  need(Object.keys(pkg.dependencies).sort().join(",") === "@terrascale/sdk,react,react-dom", "package.json has a new dependency.")
+  need(Object.keys(pkg.dependencies).sort().join(",") === "@pierre/diffs,@terrascale/sdk,react,react-dom", "package.json has an unexpected dependency.")
 
   const prompts = await import("../src/prompts.ts")
   need(prompts.GOD.length <= 1_200, `GOD prompt is too long: ${prompts.GOD.length} > 1200`)
