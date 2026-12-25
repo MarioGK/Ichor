@@ -1620,3 +1620,8 @@ a.gb-win-item:hover {
   .gb-history-link, .gb-alert-inline, .gb-ftab { min-height: 44px; }
   .gb-dev-item { min-height: 44px; }
 }
+
+/* A long note or name wraps instead of widening the board. */
+.gb-notes { grid-template-columns: minmax(0, 1fr) }
+.gb-note { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere }
+.gb-note-head > * { min-width: 0; max-width: 100%; white-space: normal }
