@@ -46,6 +46,8 @@ export type Prefs = {
   sound: boolean
   volume: number
   offered: boolean
+  /** "Show effects anyway": effects play in Ichor although the device asks for less motion. */
+  anyway: boolean
 }
 
 export type MomentDetail = {

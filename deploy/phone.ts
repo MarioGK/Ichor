@@ -1419,8 +1419,10 @@ export function waitExprForRoute(
       return opts?.folderEmpty
         ? `${base} && !document.querySelector(".folder-loading") && Boolean(document.querySelector(".folder-card, .folder-empty"))`
         : `${base} && !document.querySelector(".folder-loading") && Boolean(document.querySelector(".folder-card"))`
+    case "settings-effects":
+      return `${base} && Boolean(document.querySelector(".fx-lists"))`
     case "settings":
-      return `${base} && Boolean(document.querySelector(".sample-plate"))`
+      return `${base} && Boolean(document.querySelector(".effects-section"))`
     default:
       return base
   }

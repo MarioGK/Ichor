@@ -1096,8 +1096,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .gh-roster-item {
-    transition: none;
+  :root:not([data-motion="anyway"]) {
+    .gh-roster-item {
+      transition: none;
+    }
   }
 }
 

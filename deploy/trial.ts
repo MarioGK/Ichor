@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { dirname, join } from "node:path"
 import type { Kept } from "../src/quests.ts"
 import type { AlertPayload, ClosePayload, PushPayload } from "../src/push.ts"
-import type { Load, Project, Quest, Task } from "../src/types.ts"
+import type { Load, Project, Quest, Run, Task } from "../src/types.ts"
 import { Q36_BRIEF, Q36_BUILDER_ANSWER, Q36_DONE_MEANS, Q36_LINES, Q36_ONLY_IN_Q19, Q36_TITLE } from "./fixtures/follow.ts"
 import { formatReplay, runReplay } from "./line-replay.ts"
 import { limit, pool, spawnGroup, tracker } from "./side.ts"
@@ -430,6 +430,8 @@ const cleanupMod = await import("../src/cleanup.ts")
 const god = await import("../src/god.ts")
 const prompts = await import("../src/prompts.ts")
 const quests = await import("../src/quests.ts")
+// An end without an answer counts after a quiet minute; here that is short.
+quests.pauseTiming.ms = 300
 const going = await import("../src/going.ts")
 const leaders = await import("../src/leaders.ts")
 const mediaMod = await import("../src/media.ts")
@@ -465,7 +467,9 @@ const SERVERS = ["alpha", "beta"] as const
 let fullServers = false
 let offlineServers = false
 let customLoad: (() => Load) | undefined
-const freshLoad = (): Load => customLoad
+/** Numbers of one server by itself, for trials about busy and calm ones. */
+let customLoadOf: ((id: string) => Load) | undefined
+const freshLoad = (id?: string): Load => id && customLoadOf ? customLoadOf(id) : customLoad
   ? customLoad()
   : offlineServers
     ? { at: Date.now(), online: false, cores: 8, load1: 0, freeGb: 16, totalGb: 32, diskGb: 100, error: "server does not answer" }
@@ -475,7 +479,7 @@ const freshLoad = (): Load => customLoad
 const syncServerLoads = () => {
   for (const id of SERVERS) {
     const s = store.get("server", id)
-    if (s) store.show("server", { ...s, load: freshLoad() })
+    if (s) store.show("server", { ...s, load: freshLoad(s.id) })
   }
 }
 for (const id of SERVERS) {
@@ -485,7 +489,7 @@ for (const id of SERVERS) {
 const renew = setInterval(() => {
   for (const id of SERVERS) {
     const s = store.get("server", id)
-    if (s) store.show("server", { ...s, load: freshLoad() })
+    if (s) store.show("server", { ...s, load: freshLoad(s.id) })
   }
 }, 5_000)
 renew.unref()
@@ -789,7 +793,7 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
       const s = store.get("server", id)
       if (s) {
         if (s.ssh !== null) store.save("server", { ...s, ssh: null })
-        store.show("server", { ...s, ssh: null, load: freshLoad() })
+        store.show("server", { ...s, ssh: null, load: freshLoad(s.id) })
       }
     }
     going.probe.running = origRunning
@@ -3359,6 +3363,53 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
       need(rec && rec.final === true && match.test(rec.why),
         `${label} worktree must be named in cleanup.left (${match}), got ${JSON.stringify(kept)}`)
     }
+  })
+
+  await scenario("a part leaves a far too busy server between two turns with its files and last words", async c => {
+    const p = c.project({ push: "alone" })
+    let first = "", builder = "", kept = false, told = false, tries = 0
+    let moved = undefined as Run | undefined
+    c.agent(byRole({
+      leader: json({
+        summary: "Write one.txt.", hard: 1,
+        tasks: [{ n: 1, title: "Write one", brief: "Create one.txt", role: "builder", done_means: "one.txt says v2", files: ["one.txt"], after: [] }],
+        tests: ["one.txt says v2"], ask: false,
+      }),
+      builder: t => {
+        builder = t.thread
+        t.write("one.txt", "v1\n")
+        t.ship("Add one.txt")
+        t.write("half.txt", "not pushed yet\n")
+        return `I left half.txt for later.\n${json({ done: true, summary: "Added one.txt", checks: [] })}`
+      },
+      repair: t => {
+        need(t.thread !== builder && t.turn === 1, "The part goes on in its old thread.")
+        kept = existsSync(join(t.worktree, "half.txt")) && readFileSync(join(t.worktree, "one.txt"), "utf8") === "v1\n"
+        told = t.message.includes("I left half.txt for later.") && t.message.includes("one.txt needs v2")
+        t.write("one.txt", "v2\n")
+        t.ship("one.txt says v2")
+        return json({ done: true, summary: "one.txt says v2", checks: [] })
+      },
+      judge: () => {
+        if (++tries > 1) {
+          moved = c.tasks(q.id).find(x => x.role === "repair")?.run
+          return json({ passed: true, evidence: ["one.txt says v2"], problems: [] })
+        }
+        first = c.tasks(q.id).find(x => x.n === 1)!.run!.server
+        for (const s of c.store.all("server")) c.store.show("server", { ...s, load: freshLoad(s.id) })
+        return json({ passed: false, evidence: ["one.txt says v1"], problems: ["one.txt needs v2"] })
+      },
+    }))
+    customLoadOf = id => ({ at: Date.now(), online: true, cores: 8, load1: id === first ? 30 : 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
+    const q = c.post(p, { title: "Leave a busy server", goal: "one.txt says v2" })
+    try {
+      const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+      need(moved && moved.server !== first, `The part stayed on the busy server ${first}.`)
+      need(moved.from === first && moved.here?.includes(`${first} was very busy`), `It is not said why it moved: ${JSON.stringify(moved)}`)
+      need(kept, "The file that was not pushed did not come along.")
+      need(told, "The one who goes on does not know the last words and the reason.")
+      need(done.state === "delivered" && c.mainFile(p, "one.txt") === "v2\n", "The quest is not delivered.")
+    } finally { customLoadOf = undefined }
   })
 
   await scenario("a fault found while the builder's server is off resumes with pushed and parked files", async c => {
@@ -7975,12 +8026,11 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(f2 && f2.weight === "must" && !f2.open, `Finding #2 must be repaired must, got ${JSON.stringify(f2)}`)
     need(f3 && f3.weight === "later" && f3.open && f3.text === longLater, `Finding #3 must keep full text open, got ${JSON.stringify(f3)}`)
 
-    // Make a quest of it — twice! Must create exactly one new quest.
-    const countBefore = c.store.all("quest").filter(x => x.project === p.id).length
+    // It became one new quest by itself when this one was live. Pressing it as well makes no second one.
     c.act(done, "later")
     c.act(done, "later")
     const projQuests = c.store.all("quest").filter(x => x.project === p.id)
-    need(projQuests.length === countBefore + 1, `Expected exactly 1 new quest from act('later'), got ${projQuests.length - countBefore}.`)
+    need(projQuests.length === 2, `Expected exactly 1 new quest of what is left, got ${projQuests.length - 1}.`)
     const updatedDone = c.store.get("quest", done.id)!
     const made = projQuests.find(x => x.n === updatedDone.laterQuest)
     need(made && made.title === `Small things left from quest ${done.n}`, `Unexpected later quest: ${JSON.stringify(made)}`)
@@ -11522,6 +11572,45 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     customLoad = undefined
     syncServerLoads()
     await c.waitFor(q3.id, x => x.state === "delivered" && !!x.cleaned)
+  })
+
+  await scenario("only that it starts is tested before going live, and the whole check runs afterwards and becomes one repair", async c => {
+    const log = `${root}/whole.log`
+    const p = c.project({ push: "alone" }, {
+      "scripts/starts.sh": "if [ -f broken-start ]; then echo 'error: it does not start'; exit 1; fi; echo 'It starts.'\n",
+      "Makefile": `check:\n\t@echo run >> ${log}; test ! -f bad.txt || { echo 'error: bad.txt breaks the whole check'; exit 1; }\n`,
+    })
+    const whole = () => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").length : 0
+    let judged = 0, judgePrompt = "", wholeAtJudge = -1, repairGoal = ""
+    c.agent(byRole({
+      leader: t => {
+        const fix = t.message.includes("Repair what the whole check found")
+        if (fix) repairGoal = t.message
+        return json({ summary: "One.", hard: 1, tasks: [{ n: 1, title: fix ? "Fix it" : "Write it", brief: "Do it", role: "builder", done_means: "ok", proof: [{ run: fix ? "test ! -f bad.txt" : "test -f good.txt", before: true }, { run: "make check", why: "the whole check" }], files: [fix ? "bad.txt" : "good.txt"], after: [] }], tests: ["ok"], ask: false })
+      },
+      builder: t => {
+        if (t.title.includes("Fix it")) { t.git("rm", "-q", "bad.txt"); t.ship("Remove bad.txt") }
+        else { t.write("good.txt", "ok\n"); t.write("bad.txt", "bad\n"); t.write("broken-start", "x\n"); t.ship("Write good.txt, and break the start") }
+        return json({ done: true, summary: "Done" })
+      },
+      repair: t => {
+        need(t.message.includes("it does not start") && !t.message.includes("bad.txt breaks"), `The start test must be what failed:\n${t.message}`)
+        t.git("rm", "-q", "broken-start")
+        t.ship("It starts again")
+        return json({ done: true, summary: "It starts" })
+      },
+      judge: t => { judged++; judgePrompt ||= t.message; if (wholeAtJudge < 0) wholeAtJudge = whole(); return json({ passed: true, evidence: ["ok"], problems: [] }) },
+    }))
+    const q = c.post(p, { title: "Starts first", goal: "good.txt is there" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(done.round === 2 && wholeAtJudge === 0, `What does not start goes back, and the whole check does not run before the Angel (round ${done.round}, ran ${wholeAtJudge}).`)
+    need(done.proofs?.some(x => x.id === "P0" && x.state === "ok") && done.proofs.some(x => x.what.run === "make check" && x.state === "waits"), `The quest must show both: ${JSON.stringify(done.proofs)}`)
+    need(judgePrompt.includes("It runs as soon as this is live"), "The Angel must know that the whole check comes later.")
+    const fix = await c.waitUntil("the whole check makes a repair", () => c.store.all("quest").find(x => x.project === p.id && x.title.startsWith("Repair what the whole check found")))
+    await c.waitFor(fix.id, x => x.state === "delivered" && !!x.cleaned)
+    need(repairGoal.includes("bad.txt breaks the whole check"), "The repair must know what failed.")
+    await c.waitUntil("the whole check passes on what is live", () => c.store.get("project", p.id)?.after?.state === "ok")
+    need(c.store.all("quest").filter(x => x.project === p.id).length === 2, "One repair, not more.")
   })
 
   await scenario("two failures of the shared test are repaired at the same time, each by the one who wrote it", async c => {
