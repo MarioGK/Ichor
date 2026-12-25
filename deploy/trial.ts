@@ -13168,6 +13168,535 @@ process.exit(0)
     need(t1?.state === "done" && t1.proofs?.[0]?.state === "ok" && t1.proofs[0].now?.last === "passed alone",
       `Task proof must record the passing alone retry: ${JSON.stringify(t1?.proofs)}`)
   })
+
+  // --- Quest 48 Task 1: Campaigns in the engine and in the God's answer ---
+
+  await scenario("campaign: one that needs another reads cut skill with CUT_FORM and plans B from main with A's change", async c => {
+    const cutSkill = "---\nname: cut-a-wish\ndescription: Cut a multi-part wish into small quests.\n---\nCut one multi-part wish into small quests of one topic each.\n"
+    const otherSkill = "---\nname: notes\ndescription: Formatting notes.\n---\nKeep notes brief.\n"
+    const homeBare = makeBareRepo({
+      "god/INSTRUCTIONS.md": "Be brief.\n",
+      "skills/cut-a-wish/SKILL.md": cutSkill,
+      "skills/notes/SKILL.md": otherSkill,
+    })
+    setHomeUrl(homeBare)
+    await homeMod.refresh()
+
+    const p = c.project({ name: "CampSeq", push: "alone" }, { "shared.txt": "v0\n" })
+    const owner = c.store.save("user", { id: "u-camp-a", name: "Owner", email: "owner-a@test.invalid", role: "owner", at: 1 })
+    const godPrompts: string[] = []
+    let releaseA!: () => void
+    const gateA = new Promise<void>(r => { releaseA = r })
+    let aBuilderStarted = false, bLeaderStarted = false, bLeaderSawA = false
+
+    c.agent(byRole({
+      god: [
+        // Note 1: read an unrelated skill -> follow-up must NOT get CUT_FORM.
+        t => {
+          godPrompts.push(t.message)
+          const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+          return json({ reply: "", asks: false, notes: [{ id: tag, became: "answer" }], read: ["skills/notes/SKILL.md"] })
+        },
+        t => {
+          godPrompts.push(t.message)
+          const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+          return json({ reply: "Checked notes skill.", asks: false, notes: [{ id: tag, became: "answer" }] })
+        },
+        // Note 2: multi-part wish -> read cut-a-wish skill first, no quest yet.
+        t => {
+          godPrompts.push(t.message)
+          return json({ reply: "", asks: false, notes: [], read: ["skills/cut-a-wish/SKILL.md"] })
+        },
+        // Follow-up after reading cut-a-wish -> must include CUT_FORM -> return 2-part campaign with B after A.
+        t => {
+          godPrompts.push(t.message)
+          const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+          return json({
+            reply: "First: shared token store in shared.txt.\nThen: inbox panel on top of it.",
+            asks: false,
+            notes: [{ id: tag, became: "quest" }],
+            quests: [
+              { title: "Shared token store", goal: "Write token-store-ready into shared.txt", campaign: "Inbox", notes: [tag] },
+              // Include self (2) and unknown (99) in after to verify both are ignored while 1 resolves to A.n.
+              { title: "Inbox panel", goal: "Append inbox-panel-ready to shared.txt", campaign: "Inbox", after: [1, 2, 99], notes: [tag] },
+            ],
+          })
+        },
+      ],
+      leader: t => {
+        if (t.message.includes("Quest: Shared token store\n")) {
+          return json({
+            summary: "Add shared token store.",
+            hard: 1,
+            tasks: [{ n: 1, title: "Write shared token store", brief: "Write token-store-ready to shared.txt", role: "builder", done_means: "ok", files: ["shared.txt"], after: [] }],
+            tests: ["ok"],
+            ask: false,
+          })
+        }
+        bLeaderStarted = true
+        bLeaderSawA = readFileSync(join(t.worktree, "shared.txt"), "utf8") === "token-store-ready\n"
+        return json({
+          summary: "Build inbox panel on shared token store.",
+          hard: 1,
+          tasks: [{ n: 1, title: "Build inbox panel", brief: "Append inbox-panel-ready to shared.txt", role: "builder", done_means: "ok", files: ["shared.txt"], after: [] }],
+          tests: ["ok"],
+          ask: false,
+        })
+      },
+      builder: async t => {
+        if (t.title.includes("Write shared token store")) {
+          aBuilderStarted = true
+          await gateA
+          t.write("shared.txt", "token-store-ready\n")
+          t.ship("Add shared token store")
+          return json({ done: true, summary: "Added shared token store." })
+        }
+        const cur = readFileSync(join(t.worktree, "shared.txt"), "utf8")
+        t.write("shared.txt", `${cur}inbox-panel-ready\n`)
+        t.ship("Add inbox panel")
+        return json({ done: true, summary: "Added inbox panel." })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Done.", evidence: ["ok"], findings: [] }),
+    }))
+
+    const note1 = god.wish(p, { text: "Check our notes skill.", by: owner.id })
+    await c.waitUntil("note 1 closes", () => c.store.get("message", note1.id)?.note === "done")
+    need(godPrompts[0]!.includes("- cut:") && godPrompts[0]!.includes("skills/cut-a-wish/SKILL.md"),
+      `First God turn must offer cut ability when skill is present:\n${godPrompts[0]}`)
+    need(!godPrompts[1]!.includes(prompts.CUT_FORM), `Non-cut skill read must NOT include CUT_FORM:\n${godPrompts[1]}`)
+
+    const note2 = god.wish(p, { text: "Add a shared token store and then build the inbox panel on top of it.", by: owner.id })
+    await c.waitUntil("note 2 closes with 2 campaign quests", () =>
+      c.store.get("message", note2.id)?.note === "done"
+      && c.store.all("quest").filter(q => q.project === p.id).length === 2,
+    )
+    need(godPrompts[3]!.includes(prompts.CUT_FORM), `cut-a-wish read follow-up must include CUT_FORM:\n${godPrompts[3]}`)
+
+    const qs = c.store.all("quest").filter(q => q.project === p.id).sort((a, b) => a.n - b.n)
+    const [qA, qB] = [qs[0]!, qs[1]!]
+    need(!!qA.campaign?.id && qA.campaign.id === qB.campaign?.id, `Expected shared campaign id: ${JSON.stringify(qA.campaign)} vs ${JSON.stringify(qB.campaign)}`)
+    need(qA.campaign.name === "Inbox" && qA.campaign.order === 1 && qB.campaign?.order === 2, "Unexpected campaign names/orders.")
+    need(!qA.after?.length && JSON.stringify(qB.after) === JSON.stringify([qA.n]), `Unexpected after: A=${JSON.stringify(qA.after)} B=${JSON.stringify(qB.after)}`)
+    need(qA.whole === 1 && qB.whole === 1, `Expected whole=1 on both campaign quests: A=${qA.whole} B=${qB.whole}`)
+
+    await c.waitUntil("A builder starts", () => aBuilderStarted)
+    const bWait = await c.waitFor(qB.id, x => x.state === "planning" && !!x.behind?.includes(qA.n))
+    need(!bWait.leader && !bLeaderStarted, "B must have no Leader turn while A is open.")
+    need(bWait.why === `Comes after quest ${qA.n}, which it builds on.`, `Unexpected B wait why: ${bWait.why}`)
+
+    // Quest entries for the God name the campaign [Inbox 1 of 2] and [Inbox 2 of 2].
+    const checkTurn = god.buildTurn(c.store.get("project", p.id)!, undefined, [note2], "", { on: true, folder: "campseq", skills: [] }, undefined)
+    need(checkTurn.message.includes("[Inbox 1 of 2]") && checkTurn.message.includes("[Inbox 2 of 2]"),
+      `God questEntries must name campaign:\n${checkTurn.message}`)
+
+    releaseA()
+    await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(bLeaderStarted && bLeaderSawA, "B must be planned from a main that already has A's change.")
+    need(c.mainFile(p, "shared.txt") === "token-store-ready\ninbox-panel-ready\n", `Unexpected shared.txt: ${c.mainFile(p, "shared.txt")}`)
+  })
+
+  await scenario("campaign: independent parts run side by side and similar titles stay separate quests", async c => {
+    const cutSkill = "---\nname: cut-a-wish\ndescription: Cut a multi-part wish.\n---\nSplit into independent parts when possible.\n"
+    const homeBare = makeBareRepo({ "skills/cut-a-wish/SKILL.md": cutSkill })
+    setHomeUrl(homeBare)
+    await homeMod.refresh()
+
+    const p = c.project({ name: "CampSide", push: "alone" }, { "ans.txt": "0\n", "undo.txt": "0\n", "solo.txt": "0\n" })
+    const owner = c.store.save("user", { id: "u-camp-b", name: "Owner", email: "owner-b@test.invalid", role: "owner", at: 1 })
+    let ansRunning = false, undoRunning = false, bothAtOnce = false
+    let releaseBoth!: () => void
+    const bothBarrier = new Promise<void>(r => { releaseBoth = r })
+    const checkBoth = () => { if (ansRunning && undoRunning) { bothAtOnce = true; releaseBoth() } }
+
+    c.agent(byRole({
+      god: [
+        () => json({ reply: "", asks: false, notes: [], read: ["skills/cut-a-wish/SKILL.md"] }),
+        t => {
+          const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+          return json({
+            reply: "Both inbox buttons can run side by side.\nAnswer and undo land independently.",
+            asks: false,
+            notes: [{ id: tag, became: "quest" }],
+            quests: [
+              // Very similar titles where alike(title1, title2) is true!
+              { title: "Inbox quick reply panel", goal: "Write answer-ready into ans.txt", campaign: "Inbox", notes: [tag] },
+              { title: "Inbox quick reply panel undo", goal: "Write undo-ready into undo.txt", campaign: "Inbox", notes: [tag] },
+              // Campaign of one -> must become a normal quest (no campaign, no whole).
+              { title: "Solo tweak", goal: "Write solo-ready into solo.txt", campaign: "Solo", notes: [tag] },
+            ],
+          })
+        },
+      ],
+      leader: t => {
+        const isAns = t.message.includes("Quest: Inbox quick reply panel\n")
+        const isUndo = t.message.includes("Quest: Inbox quick reply panel undo\n")
+        const file = isAns ? "ans.txt" : isUndo ? "undo.txt" : "solo.txt"
+        const title = isAns ? "Build answer" : isUndo ? "Build undo" : "Build solo"
+        return json({
+          summary: title,
+          hard: 1,
+          tasks: [{ n: 1, title, brief: `Write ${file}`, role: "builder", done_means: "ok", files: [file], after: [] }],
+          tests: ["ok"],
+          ask: false,
+        })
+      },
+      builder: async t => {
+        if (t.title.includes("Build answer")) {
+          ansRunning = true
+          checkBoth()
+          await Promise.race([bothBarrier, Bun.sleep(15_000)])
+          t.write("ans.txt", "answer-ready\n")
+          t.ship("Add answer")
+          return json({ done: true, summary: "Added answer." })
+        }
+        if (t.title.includes("Build undo")) {
+          undoRunning = true
+          checkBoth()
+          await Promise.race([bothBarrier, Bun.sleep(15_000)])
+          t.write("undo.txt", "undo-ready\n")
+          t.ship("Add undo")
+          return json({ done: true, summary: "Added undo." })
+        }
+        t.write("solo.txt", "solo-ready\n")
+        t.ship("Add solo")
+        return json({ done: true, summary: "Added solo." })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Done.", evidence: ["ok"], findings: [] }),
+    }))
+
+    const note = god.wish(p, { text: "Add inbox answer and inbox undo buttons, plus a solo tweak.", by: owner.id })
+    await c.waitUntil("all 3 quests posted", () =>
+      c.store.get("message", note.id)?.note === "done"
+      && c.store.all("quest").filter(q => q.project === p.id).length === 3,
+    )
+    const qs = c.store.all("quest").filter(q => q.project === p.id).sort((a, b) => a.n - b.n)
+    const [qAns, qUndo, qSolo] = [qs[0]!, qs[1]!, qs[2]!]
+    need(leaders.alike(qAns.title, qUndo.title), "Test titles must satisfy alike() to prove the dedup trap is fixed.")
+    need(qAns.title === "Inbox quick reply panel" && qUndo.title === "Inbox quick reply panel undo", `Similar titles must stay two quests: ${qs.map(q => q.title).join(", ")}`)
+    need(!!qAns.campaign?.id && qAns.campaign.id === qUndo.campaign?.id && qAns.campaign.order === 1 && qUndo.campaign?.order === 2, "Expected 2-part Inbox campaign.")
+    need(!qSolo.campaign && qSolo.whole === undefined, `Campaign of one must become a normal quest: ${JSON.stringify(qSolo)}`)
+
+    for (const q of qs) await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(bothAtOnce, "Builders of independent campaign quests without after must run at the same moment.")
+    need(c.mainFile(p, "ans.txt") === "answer-ready\n" && c.mainFile(p, "undo.txt") === "undo-ready\n", "Both files must land on main.")
+  })
+
+  await scenario("campaign: stopped in the middle holds dependent quest until restarted or Start anyway while others go on", async c => {
+    const p = c.project({ name: "CampStop", push: "alone" }, { "a.txt": "0\n", "b.txt": "0\n", "c.txt": "0\n", "d.txt": "0\n", "b2.txt": "0\n", "c2.txt": "0\n", "p3.txt": "0\n" })
+    let releaseB!: () => void
+    const gateB = new Promise<void>(r => { releaseB = r })
+    let bBuilderStarted = false, bRuns = 0, cLeaderStarted = false, c2LeaderStarted = false
+
+    c.agent(byRole({
+      leader: t => {
+        if (t.message.includes("Quest: Part C\n")) cLeaderStarted = true
+        if (t.message.includes("Quest: Part C2\n")) c2LeaderStarted = true
+        const tag = t.message.includes("Quest: Part A\n") ? "a"
+          : t.message.includes("Quest: Part B2\n") ? "b2"
+          : t.message.includes("Quest: Part B\n") ? "b"
+          : t.message.includes("Quest: Part C2\n") ? "c2"
+          : t.message.includes("Quest: Part C\n") ? "c"
+          : t.message.includes("Quest: Part D\n") ? "d"
+          : "p3"
+        return json({
+          summary: `Work on ${tag}`,
+          hard: 1,
+          tasks: [{ n: 1, title: `Edit ${tag}`, brief: `Write ${tag}.txt`, role: "builder", done_means: "ok", files: [`${tag}.txt`], after: [] }],
+          tests: ["ok"],
+          ask: false,
+        })
+      },
+      builder: async t => {
+        const m = /Edit (\w+)/.exec(t.title)
+        const tag = m?.[1] ?? "a"
+        if (tag === "b") {
+          bRuns++
+          if (bRuns === 1) {
+            bBuilderStarted = true
+            await gateB
+          }
+        }
+        t.write(`${tag}.txt`, `${tag}-done\n`)
+        t.ship(`Done ${tag}`)
+        return json({ done: true, summary: `Done ${tag}.` })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Done.", evidence: ["ok"], findings: [] }),
+    }))
+
+    const campId = c.store.newId()
+    const qA = c.post(p, { title: "Part A", goal: "Part A writes a.txt", campaign: { id: campId, name: "Flow", order: 1 }, words: ["Whole flow wish"], whole: 1 })
+    const qB = c.post(p, { title: "Part B", goal: "Part B writes b.txt", campaign: { id: campId, name: "Flow", order: 2 }, after: [qA.n], words: ["Whole flow wish"], whole: 1 })
+    const qC = c.post(p, { title: "Part C", goal: "Part C writes c.txt", campaign: { id: campId, name: "Flow", order: 3 }, after: [qB.n], words: ["Whole flow wish"], whole: 1 })
+    const qD = c.post(p, { title: "Part D", goal: "Part D writes d.txt", campaign: { id: campId, name: "Flow", order: 4 }, words: ["Whole flow wish"], whole: 1 })
+
+    // A and D deliver; B starts building, then we stop B.
+    await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    await c.waitFor(qD.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    await c.waitUntil("B builder starts", () => bBuilderStarted)
+    c.act(c.store.get("quest", qB.id)!, "stop")
+    releaseB()
+    await c.waitFor(qB.id, x => x.state === "stopped")
+
+    // C keeps waiting with behindStopped, true plain sentence, needs:true, group:"you", and ZERO Leader turns.
+    const cWait = await c.waitFor(qC.id, x => x.state === "planning" && !!x.behindStopped?.includes(qB.n))
+    need(!cWait.leader && !cLeaderStarted, "C must have no Leader while B is stopped.")
+    const st = statusMod.say(cWait, [], { title: n => c.store.all("quest").find(o => o.project === p.id && o.n === n)?.title })
+    need(st.now === `Comes after quest ${qB.n}, which was stopped.`, `Unexpected stopped now: ${st.now}`)
+    need(st.you === `Start quest ${qB.n} again, or press Start anyway.`, `Unexpected stopped you: ${st.you}`)
+    need(st.needs === true && st.group === "you" && st.act?.what === "anyway" && statusMod.needsYou(cWait) === true,
+      `Unexpected stopped status flags: ${JSON.stringify(st)}`)
+
+    // Start B again -> B delivers -> C automatically runs and delivers, clearing behindStopped.
+    c.act(c.store.get("quest", qB.id)!, "again")
+    await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    const cDone = await c.waitFor(qC.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(cLeaderStarted && !cDone.behind?.length && !cDone.behindStopped?.length, "C must deliver and clear behindStopped after B delivers.")
+
+    // Start anyway frees C2 while B2 stays stopped.
+    const camp2 = c.store.newId()
+    const qB2 = c.post(p, { title: "Part B2", goal: "Part B2 writes b2.txt", campaign: { id: camp2, name: "Alt", order: 1 } })
+    c.act(qB2, "stop")
+    const qC2 = c.post(p, { title: "Part C2", goal: "Part C2 writes c2.txt", campaign: { id: camp2, name: "Alt", order: 2 }, after: [qB2.n] })
+    const c2Wait = await c.waitFor(qC2.id, x => x.state === "planning" && !!x.behindStopped?.includes(qB2.n))
+    need(!c2LeaderStarted, "C2 must wait while B2 is stopped.")
+    c.act(c2Wait, "anyway")
+    const c2Done = await c.waitFor(qC2.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(c2LeaderStarted && c2Done.state === "delivered" && c.store.get("quest", qB2.id)?.state === "stopped",
+      "Start anyway must free C2 while B2 remains stopped.")
+
+    // A stopped quest whose work is already pushed to main holds nobody.
+    const qPushedStop = c.store.save("quest", {
+      id: c.store.newId(), n: 1 + Math.max(0, ...c.store.all("quest").map(q => q.n)), project: p.id,
+      title: "Already pushed stopped", goal: "Already on main", state: "stopped", pushed: Date.now(), round: 1, at: Date.now(),
+    })
+    const qP3 = c.post(p, { title: "Part P3", goal: "Part P3 writes p3.txt", after: [qPushedStop.n] })
+    const p3Done = await c.waitFor(qP3.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(p3Done.state === "delivered" && !p3Done.behindStopped?.length, "Stopped quest with pushed set must hold nobody.")
+  })
+
+  await scenario("campaign: Leader and Angel only judge own part, later addition counts, normal quest keeps same Judge prompt", async c => {
+    c.rawAnswers(true)
+    const p = c.project({ name: "CampScope", push: "alone" }, { "norm.txt": "0\n", "alpha.txt": "0\n", "beta.txt": "0\n" })
+    const seen = {
+      normJudge: "",
+      alphaLeader: "", alphaParty: "", alphaJudge: "",
+      betaLeader: "", betaJudge: "",
+    }
+    const wholeWish = "Build alpha widget in alpha.txt AND build beta widget in beta.txt (also mentions builds on quest 1)"
+
+    c.agent(byRole({
+      leader: t => {
+        if (t.message.includes("Quest: Alpha widget\n")) seen.alphaLeader = t.message
+        if (t.message.includes("Quest: Beta widget\n")) seen.betaLeader = t.message
+        const file = t.message.includes("Quest: Normal quest\n") ? "norm.txt" : t.message.includes("Quest: Alpha widget\n") ? "alpha.txt" : "beta.txt"
+        return json({
+          summary: `Update ${file}`,
+          hard: 1,
+          tasks: [{
+            n: 1, title: `Edit ${file}`, brief: `Write done to ${file}`, role: "builder", done_means: `${file} says done`,
+            proof: [{ run: `grep -q '^done$' ${file}`, before: true }],
+            files: [file], after: [],
+          }],
+          tests: [`grep -q '^done$' ${file}`],
+          ask: false,
+        })
+      },
+      builder: t => {
+        if (t.message.includes("Quest: Alpha widget\n")) seen.alphaParty = t.message
+        const file = t.title.includes("norm.txt") ? "norm.txt" : t.title.includes("alpha.txt") ? "alpha.txt" : "beta.txt"
+        t.write(file, "done\n")
+        t.ship(`Update ${file}`)
+        return json({ done: true, result: `Updated ${file}.`, summary: `Updated ${file}.` })
+      },
+      check: passCheck,
+      judge: t => {
+        if (t.message.includes("Quest: Normal quest\n")) {
+          seen.normJudge = t.message
+          return json({
+            passed: true, built: "Norm done.", evidence: ["P1"],
+            asked: [
+              { of: 1, what: "Write done to norm.txt", there: true, saw: "verified", proof: ["P1"] },
+              { of: 2, what: "Normal user words", there: true, saw: "verified", proof: ["P1"] },
+            ],
+            findings: [{ text: "Minor style nit", plain: "Minor style nit", stops: "later", was: 0 }],
+          })
+        }
+        if (t.message.includes("Quest: Alpha widget\n")) {
+          seen.alphaJudge = t.message
+          // With a later finding, askedUsable() runs: passing ONLY wish 1 proves wishesOf skipped the whole campaign wish!
+          return json({
+            passed: true, built: "Alpha done.", evidence: ["P1"],
+            asked: [{ of: 1, what: "Build alpha widget in alpha.txt", there: true, saw: "verified", proof: ["P1"] }],
+            findings: [{ text: "Alpha nit", plain: "Alpha nit", stops: "later", was: 0 }],
+          })
+        }
+        seen.betaJudge = t.message
+        // Beta got a later addition: both wish 1 (goal) and wish 2 (later addition) must be checked!
+        return json({
+          passed: true, built: "Beta done.", evidence: ["P1"],
+          asked: [
+            { of: 1, what: "Build beta widget in beta.txt", there: true, saw: "verified", proof: ["P1"] },
+            { of: 2, what: "Also add beta keyboard shortcut", there: true, saw: "verified", proof: ["P1"] },
+          ],
+          findings: [{ text: "Beta nit", plain: "Beta nit", stops: "later", was: 0 }],
+        })
+      },
+    }))
+
+    // 1. Normal quest keeps exact same Judge prompt as before (no Campaign section, includes words as wish 2).
+    const qNorm = c.post(p, { title: "Normal quest", goal: "Write done to norm.txt", words: ["Normal user words"] })
+    await c.waitFor(qNorm.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(!seen.normJudge.includes("Campaign:") && seen.normJudge.includes("1. Write done to norm.txt") && seen.normJudge.includes("2. Normal user words"),
+      `Normal quest Judge prompt changed unexpectedly:\n${seen.normJudge}`)
+
+    // 2. Campaign quests: Alpha (part 1) and Beta (part 2, after Alpha) with wholeWish in words & whole=1.
+    const campId = c.store.newId()
+    const qAlpha = c.post(p, {
+      title: "Alpha widget", goal: "Build alpha widget in alpha.txt",
+      words: [wholeWish], whole: 1, campaign: { id: campId, name: "Widgets", order: 1 },
+    })
+    const qBeta = c.post(p, {
+      title: "Beta widget", goal: "Build beta widget in beta.txt",
+      words: [wholeWish], whole: 1, campaign: { id: campId, name: "Widgets", order: 2 }, after: [qAlpha.n],
+    })
+    // Add a later owner addition to Beta while it waits behind Alpha.
+    quests.add(qBeta, "Also add beta keyboard shortcut")
+
+    await c.waitFor(qAlpha.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    await c.waitFor(qBeta.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+
+    // Alpha Leader: Campaign section names part 1 of 2, lists Beta, says Plan ONLY this quest's goal, gives wholeWish for orientation only, and no "The person's own words:".
+    need(seen.alphaLeader.includes('part 1 of 2 in campaign "Widgets"') && seen.alphaLeader.includes(`Quest ${qBeta.n}: Beta widget`) && seen.alphaLeader.includes("Plan ONLY this quest's goal.") && seen.alphaLeader.includes("orientation only") && !seen.alphaLeader.includes("The person's own words:"),
+      `Unexpected Alpha Leader prompt:\n${seen.alphaLeader}`)
+    // Alpha Party: only part + other title + not to do them, NOT the whole wish.
+    need(seen.alphaParty.includes('Part 1 of 2 in campaign "Widgets"') && seen.alphaParty.includes("Beta widget") && !seen.alphaParty.includes("AND build beta widget"),
+      `Unexpected Alpha Party prompt:\n${seen.alphaParty}`)
+    // Alpha Judge: Campaign note says no finding for other part, and Wishes section has ONLY goal (not wholeWish).
+    need(seen.alphaJudge.includes("no finding") && seen.alphaJudge.includes("1. Build alpha widget in alpha.txt") && !seen.alphaJudge.includes("AND build beta widget"),
+      `Unexpected Alpha Judge prompt:\n${seen.alphaJudge}`)
+
+    // Beta Leader & Judge: include later addition, still exclude wholeWish from Wishes.
+    need(seen.betaLeader.includes("The person's own words:") && seen.betaLeader.includes("Also add beta keyboard shortcut"),
+      `Beta Leader must see later addition under The person's own words:\n${seen.betaLeader}`)
+    need(seen.betaJudge.includes("1. Build beta widget in beta.txt") && seen.betaJudge.includes("2. Also add beta keyboard shortcut") && !seen.betaJudge.includes("AND build beta widget"),
+      `Beta Judge must check goal + later addition without wholeWish:\n${seen.betaJudge}`)
+  })
+
+  await scenario("campaign: repeated answer and restart between read and answer make no duplicate quests", async c => {
+    const cutSkill = "---\nname: cut-a-wish\ndescription: Cut a multi-part wish.\n---\nCut into small quests.\n"
+    const homeBare = makeBareRepo({ "skills/cut-a-wish/SKILL.md": cutSkill })
+    setHomeUrl(homeBare)
+    await homeMod.refresh()
+
+    const p = c.project({ name: "CampDedup", push: "alone" }, { "x.txt": "0\n", "y.txt": "0\n" })
+    const owner = c.store.save("user", { id: "u-camp-e", name: "Owner", email: "owner-e@test.invalid", role: "owner", at: 1 })
+    const godPrompts: string[] = []
+    let godCalls = 0
+
+    c.agent(byRole({
+      god: t => {
+        godCalls++
+        godPrompts.push(t.message)
+        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        if (godCalls === 1) {
+          return json({ reply: "", asks: false, notes: [], read: ["skills/cut-a-wish/SKILL.md"] })
+        }
+        if (godCalls === 2) {
+          // Simulate thread/server crash right between the read and the answer so starting() carries the turn via buildCarry!
+          return { status: "failed", text: "", error: "The thread is no longer available." }
+        }
+        return json({
+          reply: "First: answer button.\nThen: undo button.",
+          asks: false,
+          notes: [{ id: tag, became: "quest" }],
+          quests: [
+            { title: "Inbox quick reply panel", goal: "Build answer in x.txt", campaign: "Inbox", notes: [tag] },
+            { title: "Inbox quick reply panel undo", goal: "Build undo in y.txt", campaign: "Inbox", after: [1], notes: [tag] },
+          ],
+        })
+      },
+      leader: () => json({
+        summary: "Plan",
+        hard: 1,
+        tasks: [{ n: 1, title: "Work", brief: "Edit", role: "builder", done_means: "ok", files: ["x.txt"], after: [] }],
+        tests: ["ok"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("x.txt", "1\n")
+        t.ship("Done")
+        return json({ done: true, summary: "Done." })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Done.", evidence: ["ok"], findings: [] }),
+    }))
+
+    const note = god.wish(p, { text: "Add inbox answer and inbox undo.", by: owner.id })
+    await c.waitUntil("note closes after carried restart between read and answer", () =>
+      c.store.get("message", note.id)?.note === "done"
+      && c.store.all("quest").filter(q => q.project === p.id).length === 2,
+    )
+    // Turn 3 was the carried restart turn (buildCarry): must contain BOTH the cut skill content AND CUT_FORM!
+    need(godCalls === 3, `Expected 3 God calls (read, failed follow-up, carried retry), saw ${godCalls}`)
+    need(godPrompts[2]!.includes("Cut into small quests.") && godPrompts[2]!.includes(prompts.CUT_FORM),
+      `Carried turn after restart between read and answer must include cut skill and CUT_FORM:\n${godPrompts[2]}`)
+
+    const curP = c.store.get("project", p.id)!
+    const tag = note.id.slice(-6)
+    const fakeRun = { server: "local", thread: "thr-dup", link: "t3://test/thr-dup", model: curP.models.god, started: Date.now() }
+    const sameAnswer = {
+      reply: "First: answer button.\nThen: undo button.",
+      asks: false,
+      notes: [{ id: tag, became: "quest" }],
+      quests: [
+        { title: "Inbox quick reply panel", goal: "Build answer in x.txt", campaign: "Inbox", notes: [tag] },
+        { title: "Inbox quick reply panel undo", goal: "Build undo in y.txt", campaign: "Inbox", after: [1], notes: [tag] },
+      ],
+    }
+    // Applying the exact same answer again makes no second quest.
+    god.apply(curP, undefined, [c.store.get("message", note.id)!], sameAnswer, fakeRun)
+    need(c.store.all("quest").filter(q => q.project === p.id).length === 2,
+      `Repeating the same campaign answer created duplicate quests: ${c.store.all("quest").filter(q => q.project === p.id).map(q => q.title).join(", ")}`)
+
+    // Applying again with slightly reworded alike title (while exact match claims entry 2 first) makes no duplicate quests.
+    need(leaders.alike("Inbox quick reply panel", "Inbox quick reply panel notes"), "Reworded title must satisfy alike().")
+    god.apply(curP, undefined, [c.store.get("message", note.id)!], {
+      ...sameAnswer,
+      quests: [
+        { title: "Inbox quick reply panel notes", goal: "Build answer in x.txt", campaign: "Inbox", notes: [tag] },
+        { title: "Inbox quick reply panel undo", goal: "Build undo in y.txt", campaign: "Inbox", after: [1], notes: [tag] },
+      ],
+    }, fakeRun)
+    need(c.store.all("quest").filter(q => q.project === p.id).length === 2,
+      `Repeating with alike title created duplicate quests: ${c.store.all("quest").filter(q => q.project === p.id).map(q => q.title).join(", ")}`)
+
+    // Partial crash recovery: quest 1 already posted from note2; re-applying [part1, part2] posts ONLY part 2 with same campaign id & mapped after.
+    const note2 = god.wish(curP, { text: "Second split wish.", by: owner.id })
+    const tag2 = note2.id.slice(-6)
+    const existingCampId = c.store.newId()
+    const part1 = c.post(curP, {
+      title: "Reports: fetch", goal: "Fetch reports", notes: [note2.id], words: [note2.text], whole: 1,
+      campaign: { id: existingCampId, name: "Reports", order: 1 },
+    })
+    god.apply(curP, undefined, [note2], {
+      reply: "First: fetch.\nThen: render.",
+      asks: false,
+      notes: [{ id: tag2, became: "quest" }],
+      quests: [
+        { title: "Reports: fetch", goal: "Fetch reports", campaign: "Reports", notes: [tag2] },
+        { title: "Reports: render", goal: "Render reports", campaign: "Reports", after: [1], notes: [tag2] },
+      ],
+    }, fakeRun)
+    const reportQs = c.store.all("quest").filter(q => q.project === p.id && q.title.startsWith("Reports:"))
+    need(reportQs.length === 2, `Expected 2 Reports quests after partial recovery, got ${reportQs.length}`)
+    const part2 = reportQs.find(q => q.title === "Reports: render")!
+    need(part2.campaign?.id === existingCampId && part2.campaign.order === 2 && JSON.stringify(part2.after) === JSON.stringify([part1.n]),
+      `Partial recovery part 2 must reuse campaign id and map after: ${JSON.stringify(part2)}`)
+  })
 } finally {
   cleanup()
 }

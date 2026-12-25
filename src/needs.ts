@@ -163,7 +163,14 @@ function noticeEntry(id: string): RuleEntry | undefined {
 
 type QuestNeedKind = "plan" | "ready" | "stuck" | "model" | "owner"
 
-function questNeedKind(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "help">>): QuestNeedKind | undefined {
+function behindStoppedNums(q: Pick<Quest, "state"> & Partial<Pick<Quest, "anyway" | "behind" | "behindStopped">>): number[] {
+  if (q.state !== "planning" && q.state !== "working") return []
+  if (q.anyway || !q.behind?.length || !q.behindStopped?.length) return []
+  const behindSet = new Set(q.behind)
+  return [...new Set(q.behindStopped)].filter(n => Number.isFinite(n) && behindSet.has(n)).sort((a, b) => a - b)
+}
+
+function questNeedKind(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "help" | "anyway" | "behind" | "behindStopped">>): QuestNeedKind | undefined {
   if (q.state === "paused" || q.state === "delivered" || q.state === "stopped") return undefined
   if (RULE.questState[q.state].yes) {
     if (q.state === "asking") return "plan"
@@ -176,13 +183,14 @@ function questNeedKind(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "
   if (q.wants) {
     return q.wants.models.some(m => m.until === undefined) ? "model" : undefined
   }
+  if (behindStoppedNums(q).length) return "owner"
   const w = openWait({ events: q.events })
   if (w.open && w.cause && RULE.waitCause[w.cause].yes) return "owner"
   return undefined
 }
 
 /** Whether this quest currently needs the owner's attention. */
-export function needsYou(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "help">>): boolean {
+export function needsYou(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "help" | "anyway" | "behind" | "behindStopped">>): boolean {
   return questNeedKind(q) !== undefined
 }
 
@@ -227,6 +235,8 @@ function openWaitWhy(q: Quest): string {
 }
 
 function ownerWaitKind(q: Quest): string {
+  const stopped = behindStoppedNums(q)
+  if (stopped.length) return `behind-stopped/${stopped.join(",")}`
   const w = oneLine(openWaitWhy(q)).toLowerCase()
   const modelTier = w.match(/no model is chosen for the ([a-z]+)/)?.[1]
   if (w.includes("no model is chosen")) return modelTier ? `no-model/${modelTier}` : "no-model"
@@ -239,6 +249,7 @@ function ownerWaitKind(q: Quest): string {
 function ownerWaitTitle(ws: string, q: Quest): string {
   const reason = ownerWaitKind(q)
   const qt = oneLine(q.title) || "this work"
+  if (reason.startsWith("behind-stopped/")) return framedTitle(`${ws}: '`, qt, "' waits on a stopped quest")
   if (reason === "no-model" || reason.startsWith("no-model/")) return framedTitle(`${ws}: choose a model for '`, qt, "'")
   if (reason === "no-server") return framedTitle(`${ws}: allow a server for '`, qt, "'")
   if (reason === "disk") return framedTitle(`${ws}: free disk space for '`, qt, "'")
