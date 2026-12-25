@@ -18,6 +18,18 @@ The owner wants finished work on `main` and live by itself. Do not ask whether t
 
 Stop and ask only when it deletes data of the owner, costs money, changes who may sign in, or touches keys. Never commit a key.
 
+## Proof, not words
+
+The owner wants proof of the work and no summaries. It counts only when it was run and seen, never because somebody says so. This holds for the God, the Leaders, those who build and check, and the Judge.
+
+- **Everything that is said to be done has its proof beside it:** the exact command, its exit code and the lines of its real output; or a picture of the real page; or the address where it can be tried. Copy the output, never write it from memory.
+- **Show that it was not so before.** A repair: the test fails on the old code and passes on the new. Something new: what one could not do before, done now. Something faster: both times measured, the same way, more than once.
+- **Try the real thing,** the way the owner uses it: the page in a browser, the command, the real service. Types and tests passing is a start, not the proof.
+- **Ask for it.** A plan says for each task how it will be proven. What comes back without proof is not done and goes back. Whoever built something never proves it alone.
+- **"Not proven" is an honest answer.** Say what was not tried and why. "Should work" and "probably" mean not proven.
+
+Report the proof first, then at most two sentences. Do not tell what you did.
+
 ## Great on the phone, always
 
 The owner uses Ichor mostly on the phone. A change that shows on a page is done only when it works great there. Try it in a browser at 360 and 390 px with touch, dark and light:
