@@ -1,0 +1,27 @@
+/* Card for the container running Ichor itself (dark only, no gold). */
+.sv-machines:empty {
+  display: none;
+}
+
+.sv-own {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sv-own[data-short="true"] {
+  border-style: solid;
+  border-color: var(--bad-border);
+  border-left: 3px solid var(--bad);
+  background: var(--bad-soft);
+}
+
+.sv-own[data-stale="true"] {
+  border-style: dashed;
+  border-color: var(--seam-2);
+}
+
+.sv-own-sub {
+  font-size: 12px;
+  color: var(--dim);
+  line-height: 1.25;
+}

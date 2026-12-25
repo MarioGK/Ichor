@@ -11,6 +11,7 @@ import { leaderMoments, questMoments, taskMoments } from "./effects/happened.ts"
 import type { MomentDetail } from "./effects/types.ts"
 import { attach, hasVolatile, HIDDEN_NOTICE, onClose, onGot, onHello as onOutboxHello, onRefused } from "./outbox.ts"
 import type { MemberQuota } from "../quota-member.ts"
+import type { OwnUse } from "../own-use.ts"
 import type { QuotaView } from "../quota-math.ts"
 import { endSaying, forgetSaying, replaces, takePiece, type Piece } from "./saying.ts"
 import { chatMark } from "./seen.ts"
@@ -78,7 +79,7 @@ export type AgentReply = {
 type Part = { kind: Kind; id: string; set: Record<string, unknown>; drop?: string[] }
 /** With `more` only what this page missed, else everything. */
 type Hello = { hello: string; more?: true; gone?: { kind: Kind; id: string }[]; mark?: string; me?: User; docs: Partial<All>; store?: Store; home?: HomeStatus; skillsWaiting?: number; speech?: boolean }
-type Incoming = Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; wrong?: string; again?: boolean } | { wrong: string; id?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: QuotaView } | { left: MemberQuota } | { mark: string } | Part
+type Incoming = Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; wrong?: string; again?: boolean } | { wrong: string; id?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: QuotaView } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
 
 const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, habit: true, settings: true }
 const names = Object.keys(kinds) as Kind[]
@@ -295,6 +296,13 @@ export const onQuota = (f: (q: { quota: QuotaView } | { left: MemberQuota }) => 
   return () => { quotaListeners.delete(f) }
 }
 
+let ownUse: OwnUse | undefined
+const ownListeners = new Set<() => void>()
+const subscribeOwn = (f: () => void) => (ownListeners.add(f), () => void ownListeners.delete(f))
+const ownSnapshot = () => ownUse
+/** Ichor's own container usage, kept apart so 2-second updates only re-render its card. */
+export const useOwn = () => useSyncExternalStore(subscribeOwn, ownSnapshot, ownSnapshot)
+
 function emitOlder(reply: OlderReply) {
   for (const f of olderListeners) f(reply)
 }
@@ -403,6 +411,7 @@ function take(m: Incoming) {
   if ("saying" in m) {
     if (!takePiece(m.saying)) { silent.push(m.saying.key); set({}) }
   } else if ("quota" in m || "left" in m) { for (const f of quotaListeners) f(m) }
+  else if ("own" in m) { ownUse = m.own; for (const f of ownListeners) f() }
   else if ("hello" in m) {
     silent = []; forgetSaying()
     // A new version is live: take it.
@@ -466,7 +475,10 @@ function take(m: Incoming) {
   }
   else if ("here" in m) set({ here: { ...(pending.here ?? now.here), [m.here.project]: { users: m.here.users, typing: m.here.typing } } })
   else if ("store" in m) set({ store: m.store })
-  else if ("role" in m) { if (liveMe) set({ me: liveMe = { ...liveMe, role: m.role } }) }
+  else if ("role" in m) {
+    if (liveMe) set({ me: liveMe = { ...liveMe, role: m.role } })
+    if (m.role === "guest" && ownUse !== undefined) { ownUse = undefined; for (const f of ownListeners) f() }
+  }
   else if ("found" in m) { for (const f of foundListeners) f(m.found) }
   else if ("home" in m || "homeFiles" in m || "homeFile" in m || "homeSaved" in m || "homeHistory" in m || "homeTakeBack" in m) {
     const reply = m as FolderReply

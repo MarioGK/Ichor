@@ -8,6 +8,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { AgentJoinEntry } from "../../agents.ts"
+import type { OwnUse } from "../../own-use.ts"
 import { isOwner } from "../../rights.ts"
 import { eventReason } from "../../status.ts"
 import type { Server, Settings, Task } from "../../types.ts"
@@ -18,6 +19,7 @@ import { BeingArt } from "./art.tsx"
 import { useArtTone } from "./gate.tsx"
 import { serverGlance } from "./glance.ts"
 import { Button, formatSince, Meter, useClock } from "./kit.tsx"
+import { OwnServerCard } from "./own-server.tsx"
 import { activeDoingAll, angelWords, ArtIcon, hashStr, isSameDay, type ActiveDoingEntry } from "./world.tsx"
 import "./servers.css"
 
@@ -183,6 +185,7 @@ export function buildTodayOrders(live: State, tasks: readonly Task[], now: numbe
 export type ServersProps = {
   live?: State
   tasks?: Task[]
+  own?: OwnUse | null
   now?: number
   joins?: AgentJoinEntry[]
   initialCode?: AgentCode & { joined?: boolean }
@@ -348,7 +351,7 @@ function AgentInstallBox({
   )
 }
 
-export function Servers({ live: propLive, tasks: propTasks, now: propNow, joins: propJoins, initialCode, onBack, onGo }: ServersProps) {
+export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: propNow, joins: propJoins, initialCode, onBack, onGo }: ServersProps) {
   const liveStore = useLive()
   const tasksStore = useAllTasks()
   const live = propLive ?? liveStore
@@ -644,33 +647,33 @@ export function Servers({ live: propLive, tasks: propTasks, now: propNow, joins:
                 </span>
               </div>
 
-              {own.length === 0 ? (
+              {own.length === 0 && (
                 <p style={{ fontSize: 13.5, color: "var(--dim)" }}>
                   {owner ? "No server of your own yet. Work waits until you add one, or turn on renting below." : "No server yet. Work waits until the owner adds one."}
                 </p>
-              ) : (
-                <div className="sv-machines">
-                  {own.map(s => (
-                    <ForgeCard
-                      key={s.id}
-                      s={s}
-                      live={live}
-                      tasks={tasks}
-                      agents={agentsByServer.get(s.id) ?? []}
-                      now={now}
-                      codeSlot={codeSlot?.target === "card" && codeSlot.server === s.id ? codeSlot : undefined}
-                      codeJoined={codeSlot?.target === "card" && codeSlot.server === s.id ? codeJoined : false}
-                      onInstallAgent={() => requestAgentCode(s.id, "card")}
-                      onCloseCode={() => setCodeSlot(undefined)}
-                      onRevokeAgent={() => {
-                        order("agent.revoke", { server: s.id })
-                        if (joinsOpen) setTimeout(() => order("agent.list", {}), 120)
-                      }}
-                      onOpenAgent={a => nav(a.href)}
-                    />
-                  ))}
-                </div>
               )}
+              <div className="sv-machines">
+                {own.map(s => (
+                  <ForgeCard
+                    key={s.id}
+                    s={s}
+                    live={live}
+                    tasks={tasks}
+                    agents={agentsByServer.get(s.id) ?? []}
+                    now={now}
+                    codeSlot={codeSlot?.target === "card" && codeSlot.server === s.id ? codeSlot : undefined}
+                    codeJoined={codeSlot?.target === "card" && codeSlot.server === s.id ? codeJoined : false}
+                    onInstallAgent={() => requestAgentCode(s.id, "card")}
+                    onCloseCode={() => setCodeSlot(undefined)}
+                    onRevokeAgent={() => {
+                      order("agent.revoke", { server: s.id })
+                      if (joinsOpen) setTimeout(() => order("agent.list", {}), 120)
+                    }}
+                    onOpenAgent={a => nav(a.href)}
+                  />
+                ))}
+                <OwnServerCard own={propOwn} now={now} />
+              </div>
             </section>
 
             {/* RENTED FORGES & LIMITS */}
