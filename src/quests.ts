@@ -25,7 +25,8 @@ import { changesHome, checksAll, collectQuestProofs, formatProofs, hasRequiredTa
 import { hide } from "./secret.ts"
 import { leftBehind } from "./behind.ts"
 import { leaves, whyHere } from "./spread.ts"
-import { agentsFit, allowed, forgetWaiting, place, run, type Ran } from "./servers.ts"
+import { rentWait } from "./rent-money.ts"
+import { agentsFit, forgetWaiting, place, run, takes, type Ran } from "./servers.ts"
 import { shopFree, shopWait, takeShop } from "./shop.ts"
 import { line as statusLine, inferStuckCause, lookOnly, openWait, say, WAIT_PLACE, type SayOpts } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
@@ -1327,9 +1328,9 @@ function lineSnapshot(): { quests: Kept[]; lineQuests: LineQuest[]; byId: Map<st
 }
 
 function holdRoom(q: Kept, now: number) {
-  const curWait = openWait(q)
+  const curWait = openWait(q), place = rentWait(q.project) ?? WAIT_PLACE
   const waitEv: Event[] = !curWait.open || curWait.cause !== "room"
-    ? [{ what: "waits", cause: "room", why: WAIT_PLACE }]
+    ? [{ what: "waits", cause: "room", why: place }]
     : []
   const keepReset = !!(q.behind?.length || q.resetBranch)
   if (
@@ -1337,7 +1338,7 @@ function holdRoom(q: Kept, now: number) {
     || !!q.behind?.length
     || !!q.behindStuck?.length
     || (keepReset && !q.resetBranch)
-    || q.why !== WAIT_PLACE
+    || q.why !== place
     || q.wants
     || waitEv.length
   ) {
@@ -1346,7 +1347,7 @@ function holdRoom(q: Kept, now: number) {
       ...(keepReset && { resetBranch: true }),
       behind: undefined,
       behindStuck: undefined,
-      why: WAIT_PLACE,
+      why: place,
     }, ...waitEv)
   }
 }
@@ -1767,7 +1768,7 @@ async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string): Promi
   if (get("project", p.id)?.archived) return false
   const r = t.run
   const s = r && serverOf(r)
-  const reach = !!s?.load?.online && (!s.rented || s.rented.state === "awake"), stays = reach && s.on && allowed(p, s)
+  const reach = !!s?.load?.online && (!s.rented || s.rented.state === "awake"), stays = reach && s.on && takes(p, s)
   // Between two turns nothing is lost, so this is the moment to leave a server that is short of room or far too busy.
   const away = stays ? leaves(p, t, q.id, sv => !r || canRun(sv, r.model)) : undefined
   let said: string | undefined

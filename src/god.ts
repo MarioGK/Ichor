@@ -16,7 +16,7 @@ import { act, bring, clean, list, patient, post, tellChat, tellRun, type KeptRun
 import { exact, snippet } from "./reply.ts"
 import { alsoFor, improve, nearLines, naming, postHeld, postNear, stage, twin } from "./same.ts"
 import { hide, looksSecret } from "./secret.ts"
-import { allowed, place } from "./servers.ts"
+import { place, takes } from "./servers.ts"
 import { line as statusLine, say, stateWord } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
 import { applyWakeAnswer, fallbackAsk, formatWakeNote, isWakeActive, writeWakeFiles } from "./stuck.ts"
@@ -812,7 +812,7 @@ async function starting(p: Kept) {
 
   const old = runOf(p, theirs)
   const server = old && get("server", old.server)
-  const canStay = !!old && !!server?.on && !!server.load?.online && allowed(p, server) && canRun(server, chosen.model)
+  const canStay = !!old && !!server?.on && !!server.load?.online && takes(p, server) && canRun(server, chosen.model)
   // It goes on in its old thread when that server still answers, else a new one gets the chat.
   if (canStay && old.model === chosen.model) {
     let stopped: Run | undefined

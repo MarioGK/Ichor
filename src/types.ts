@@ -1,6 +1,7 @@
 /** Everything that is stored. The page gets the same documents, so there is one model for both. */
 import type { Kind as FileKind } from "./kinds.ts"
 import type { RentType, Size } from "./rent-sizes.ts"
+import type { RentLimit } from "./rent-words.ts"
 import type { ActionWhat } from "./status.ts"
 import type { ActId, GroundId, SubjectId } from "./web/game/sigil/quest.ts"
 
@@ -15,7 +16,7 @@ export type Server = {
   /** Only in what a member is sent: how many agents of Gods that are not theirs work there. Never stored. */
   other?: number
   /** A machine that Ichor rents by itself. Without it the server is an own one. */
-  rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** It may compile and test too. */ shop?: boolean }
+  rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** Which key of Agent 37 it was made with, by an id that says nothing. Missing means the shared one. */ key?: string; /** It may compile and test too. */ shop?: boolean }
 }
 export type Load = { at: number; online: boolean; cores: number; /** Cores that really work now. */ load1: number; freeGb: number; totalGb: number; diskGb?: number; turns?: number; error?: string }
 
@@ -621,12 +622,24 @@ export type When = { days: number[]; at: string } | { days: number[]; every: num
 /** One recurring wish of the owner, sent to the workspace's God on schedule. */
 export type Habit = { id: string; project: string; text: string; by: string; on: boolean; tz: string; when: When; at: number; last?: number; next?: number; skipped?: string }
 
+/** What is special for one workspace about rented machines. What is missing is as for all. */
+export type WorkspaceRent = {
+  /** Its own rules. `on: false` means that it rents nothing. */
+  own?: Partial<Settings["rent"]>
+  /** Never the key itself: whether it has an own one, how many machines still run with an older one, and what is wrong with that. */
+  key?: { own: boolean; old?: number; why?: string }
+  /** What it has spent, and why it rents nothing more now. */
+  state?: { at: number; day_usd: number; month_usd: number; balance_usd?: number; why?: string; owner?: boolean; since?: number; limit?: RentLimit }
+}
+
 export type Settings = {
   id: "main"
   /** Rented machines at Agent 37. */
-  rent: { on: boolean; most: number; day_usd: number; month_usd: number; /** What Agent 37 calls the kind of machine. Missing means "default". */ type?: RentType; cpu: number; memory_gb: number; disk_gb: number; idle_min: number; delete_days: number }
+  rent: { on: boolean; most: number; day_usd: number; month_usd: number; /** What Agent 37 calls the kind of machine. Missing means "default". */ type?: RentType; cpu: number; memory_gb: number; disk_gb: number; idle_min: number; delete_days: number; /** The most that all workspaces together may spend. Missing means as much as one. */ all_day_usd?: number; all_month_usd?: number }
+  /** By the id of the workspace. */
+  rents?: Record<string, WorkspaceRent>
   /** What was spent, and what is left, as Agent 37 says it. */
-  rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean; owner?: boolean; since?: number }
+  rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean; owner?: boolean; since?: number; /** The part that belongs to no workspace: from before each had its own count. */ before?: { day_usd: number; month_usd: number } }
   /** Models that have reached their limit. */
   limits?: { model: string; until: number }[]
   /** Models the owner starred as favourites. Until set, server favourites count. */
