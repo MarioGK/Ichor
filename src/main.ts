@@ -104,7 +104,7 @@ function tiers<T>(v: unknown, each: (x: unknown) => T): Partial<Record<Tier, T>>
 const workspace = (v: unknown) => get("project", id(v)) ?? no("There is no such workspace.")
 const quest = (v: unknown) => get("quest", id(v)) ?? no("There is no such quest.")
 const hero = (v: unknown) => get("leader", id(v)) ?? no("There is no such Leader.")
-const WHAT = ["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "say", "model", "later"] as const
+const WHAT = ["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "say", "model", "later", "make"] as const
 
 function setProject(x: Record<string, unknown>) {
   const old = x.id === undefined ? undefined : workspace(x.id)

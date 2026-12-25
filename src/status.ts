@@ -8,7 +8,7 @@ import type { Happened, MergeFrom, Quest, QuestState, Role, StuckCause, Task, Wa
 
 export type StatusGroup = "you" | "run" | "wait" | "done"
 
-export type ActionWhat = "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "change" | "say" | "model" | "later"
+export type ActionWhat = "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "change" | "say" | "model" | "later" | "make"
 
 export type StatusAction = {
   what: ActionWhat
@@ -70,6 +70,11 @@ export type TaskSay = {
 }
 
 export const WAIT_PLACE = "Waits for a free place."
+
+/** A quest that only looks: it changes nothing, so nothing is judged, pushed or put live. */
+export const lookOnly = (tasks: readonly Pick<Task, "role">[]) => tasks.length > 0 && tasks.every(t => t.role === "scout")
+
+const ANSWER = "The answer is here."
 
 const MAX_SENTENCE = 160
 const MIN_USUAL_QUESTS = 5
@@ -757,7 +762,7 @@ export function say(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): Status {
     }
   }
 
-  if (opts.guest) return guestHandlers[q.state](opts)
+  if (opts.guest) return q.state === "delivered" && q.report ? { ...guestHandlers.delivered(opts), now: ANSWER } : guestHandlers[q.state](opts)
 
   if (q.wants && q.state !== "delivered" && q.state !== "stopped") {
     const pick = q.wants.models.find(m => m.until === undefined)
@@ -773,6 +778,10 @@ export function say(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): Status {
   }
 
   const qTasks = tasks.filter(t => t.quest === q.id)
+  if (q.report || (lookOnly(qTasks) && !(!q.anyway && q.behind?.length))) {
+    if (q.state === "delivered") return { ...ownerHandlers.delivered(q, qTasks, opts), now: ANSWER }
+    if (q.state === "working") return { ...ownerHandlers.working(q, qTasks, opts), now: "Looking for the answer.", next: "Then the answer comes here." }
+  }
   return ownerHandlers[q.state](q, qTasks, opts)
 }
 
@@ -999,12 +1008,13 @@ export function steps(q: Quest, tasks: Task[] = [], now = Date.now()): QuestStep
     live: liveStepMs(q, end),
   }
 
-  return STEP_IDS.map(step => {
-    const state = states[step]
+  const looks = lookOnly(qTasks)
+  return STEP_IDS.filter(step => !looks || step === "plan" || step === "build").map(step => {
+    const state = step === "build" && looks && q.state === "delivered" ? "done" : states[step]
     const ms = state === "later" ? undefined : msByStep[step]
     return {
       step,
-      label: STEP_LABELS[step],
+      label: looks && step === "build" ? "Look" : STEP_LABELS[step],
       state,
       ...(ms !== undefined && { ms }),
     }
@@ -1032,6 +1042,7 @@ export function usual(quests: Quest[], tasks: Task[] = [], project?: string): Us
   const eligible = quests.filter(q =>
     (!project || q.project === project)
     && q.state === "delivered"
+    && !q.report
     && beginsWithPosted(q),
   )
   if (eligible.length < MIN_USUAL_QUESTS) return {}

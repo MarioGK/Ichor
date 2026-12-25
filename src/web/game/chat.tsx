@@ -25,6 +25,7 @@ import { MessageBlocks } from "../blocks.tsx"
 import { Composer, Outbox } from "../composer.tsx"
 import { feel } from "../effects/feel.ts"
 import { FreshHeadActions, FreshLine } from "../fresh.tsx"
+import { ReportView } from "../report.tsx"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
 import { isBehind, shortModel } from "../promises.tsx"
 import { questPath } from "../ui.tsx"
@@ -1740,6 +1741,8 @@ export type QuestLineProps = {
   tell: (what: string, text?: string) => boolean
   onOpen?: (q: Quest) => void
   now?: number
+  /** Where the quest with this number is shown, for the report's suggestions. */
+  linkOf?: (n: number) => string | undefined
 }
 
 export const QuestLineView = memo(function QuestLineView({
@@ -1761,6 +1764,7 @@ export const QuestLineView = memo(function QuestLineView({
   tell,
   onOpen,
   now: overrideNow,
+  linkOf,
 }: QuestLineProps) {
   const now = overrideNow ?? (over(q) ? (q.ended ?? q.at) : Date.now())
   const foldId = useId()
@@ -1860,8 +1864,8 @@ export const QuestLineView = memo(function QuestLineView({
 
   const foldDrawer = unfolded && hasFoldContent ? (
     <div id={foldId} className="gchat-qfold">
-      {q.built && <p className="gchat-qfold-built">{q.built}</p>}
-      {(twoLineDone?.[1] || q.look) && <p className="gchat-qfold-look">{twoLineDone?.[1] || q.look}</p>}
+      {q.built && !q.report && <p className="gchat-qfold-built">{q.built}</p>}
+      {!q.report && (twoLineDone?.[1] || q.look) && <p className="gchat-qfold-look">{twoLineDone?.[1] || q.look}</p>}
 
       {owner && !!q.evidence?.length && (
         <div className="gchat-proof-list" aria-label="What the Angel saw" data-proven={proven || undefined}>
@@ -1886,7 +1890,7 @@ export const QuestLineView = memo(function QuestLineView({
 
       {owner && history.length > 0 && (
         <div className="gchat-qfold-history" aria-label="Quest updates">
-          {history.map(hm => (
+          {history.filter(hm => !q.report || stateLineKind(hm) !== "done").map(hm => (
             <div
               key={hm.id}
               className="gchat-qfold-hitem"
@@ -1938,7 +1942,7 @@ export const QuestLineView = memo(function QuestLineView({
       title: q.title,
       sigil: q.plan?.sigil,
       tone: (isGoldCard ? "you" : isLiveRow ? (q.state === "stopped" ? "wait" : "done") : isWaitRow ? "wait" : "run") as Tone,
-      state: isLiveRow ? (q.state === "stopped" ? "Stopped" : "Live") : (resolvedGlance?.state ?? badge(q, { guest: !owner })),
+      state: isLiveRow ? (q.state === "stopped" ? "Stopped" : q.report ? "Answered" : "Live") : (resolvedGlance?.state ?? badge(q, { guest: !owner })),
     }),
     [q.id, q.n, q.title, q.plan?.sigil, q.state, isGoldCard, isLiveRow, isWaitRow, resolvedGlance?.state, owner],
   )
@@ -1967,7 +1971,7 @@ export const QuestLineView = memo(function QuestLineView({
           ) : (
             <span className="gchat-live-mark">
               <span className="gchat-live-dot" aria-hidden="true" />
-              <span>Live</span>
+              <span>{q.report ? "Answered" : "Live"}</span>
             </span>
           )}
           {owner && <QuestAge q={q} now={overrideNow} />}
@@ -1995,6 +1999,7 @@ export const QuestLineView = memo(function QuestLineView({
           )}
           {chevronBtn}
         </div>
+        {q.report && <ReportView report={q.report} canAct={canAct} tell={tell} linkOf={linkOf} />}
         {foldDrawer}
       </article>
     )
@@ -2295,6 +2300,10 @@ export const QuestLine = memo(function QuestLine({
       agentHref={agentHref}
       tell={tell}
       onOpen={onOpen}
+      linkOf={n => {
+        const made = live.quest.find(x => x.project === q.project && x.n === n)
+        return made && `#${questPath(made, room)}`
+      }}
     />
   )
 })

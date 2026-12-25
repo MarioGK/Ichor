@@ -6,7 +6,7 @@
  */
 import { inferCause } from "../../history.ts"
 import { levelOf } from "../../level.ts"
-import { inferStuckCause, needsYou } from "../../status.ts"
+import { inferStuckCause, lookOnly, needsYou } from "../../status.ts"
 import type {
   Finding,
   Happened,
@@ -1105,7 +1105,7 @@ export function etaModel(
   opts: EtaModelOpts = {},
 ): EtaModel {
   let delivered = quests
-    .filter(q => (!project || q.project === project) && q.state === "delivered")
+    .filter(q => (!project || q.project === project) && q.state === "delivered" && !q.report)
     .sort((a, b) => (a.ended ?? a.at) - (b.ended ?? b.at))
   const refNow = opts.now ?? (delivered.length ? (delivered[delivered.length - 1]!.ended ?? delivered[delivered.length - 1]!.at) : 0)
   if (opts.todayOnly) {
@@ -2677,13 +2677,17 @@ function questGlanceInternal(
   const live = !!project?.live
   const ask = project?.push === "ask"
   const archived = !!project?.archived
-  const { state, tone } = buildStateLabel(q, qTasks, an, { live, archived, guest })
+  const looks = !!q.report || lookOnly(qTasks)
+  let { state, tone } = buildStateLabel(q, qTasks, an, { live, archived, guest })
+  if (looks && q.state === "delivered") state = "Answered"
+  if (looks && state === "Being built") state = "Looking"
   const doing = buildDoing(q, qTasks, an, leader, { live, archived, guest })
-  const left = buildLeft(q, qTasks, { ask, live, archived, guest })
+  const left: Line[] = !looks ? buildLeft(q, qTasks, { ask, live, archived, guest })
+    : q.state === "delivered" || q.state === "stopped" ? [] : [{ key: "step-build", text: "Look for the answer", state: "now" }]
   const done = buildDone(q, qTasks, an)
   const you = buildYou(q, { live, archived, guest })
   const why = buildWhy(q, an, bucketNow, { guest, archived, questByN, tasksByQuest, model, slots })
-  const eta = !guest && !archived && model ? estimateEta(q, qTasks, model, bucketNow, slots) : undefined
+  const eta = !guest && !archived && !looks && model ? estimateEta(q, qTasks, model, bucketNow, slots) : undefined
   const progress = buildProgress(q, qTasks)
   const stats = buildQuestStats(q, qTasks, an, doing, { project, guest })
 
