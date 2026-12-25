@@ -2,8 +2,8 @@
  * World: the map of all Gods.
  * Each God stands as a Citadel on an engraved atlas ground (stage by delivered count,
  * cracked when stuck, night-lit windows when agents are at work).
- * Needs stand on top as compact rows where ONLY the action button is gold;
- * active agents form a quiet strip of beings; today's wins appear as small relics.
+ * "Since you left" sits on top when quests went live; needs stand next as compact rows where ONLY the action button is gold;
+ * active agents form a quiet strip of beings.
  */
 import { useEffect, useMemo, useState } from "react"
 import { needsYou } from "../../status.ts"
@@ -13,12 +13,12 @@ import { openAdd } from "../add.tsx"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLive, type State } from "../live.ts"
 import { shortModel } from "../promises.tsx"
-import { questPath } from "../ui.tsx"
-import { clock, go, over } from "../ui.tsx"
+import { go, over, questPath } from "../ui.tsx"
 import { BeingArt, SvgArt } from "./art.tsx"
 import { useArtTone, Welcome } from "./gate.tsx"
 import { godGlance as makeGodGlance, questGlance as makeQuestGlance } from "./glance.ts"
 import {
+  CountUp,
   Button,
   formatSince,
   pushToast,
@@ -28,11 +28,13 @@ import {
   type Move,
   type QuestGlance,
 } from "./kit.tsx"
+import { angelWords, SinceYouLeft } from "./news.tsx"
 import { anyUiIcon, type AnyUiIconName } from "./sigil/icons-more.ts"
 import { type SigilTone } from "./sigil/icons.ts"
-import { relic, type RelicCore, type RelicCrown, type RelicMetal, type RelicSize } from "./sigil/relics.ts"
 import { citadel, mapGround, type CitadelStage, type CitadelState } from "./sigil/world.ts"
 import "./world.css"
+
+export { angelWords }
 
 // ==========================================================================
 // 1. SHARED ART & GLANCE HELPERS (used by world, menu, servers, search)
@@ -65,29 +67,6 @@ export function citadelStageFor(deliveredCount: number): CitadelStage {
   return 1
 }
 
-export function relicCoreForQuest(q: Pick<Quest, "title" | "goal">): RelicCore {
-  const s = `${q.title} ${q.goal}`.toLowerCase()
-  if (/fix|repair|bug|crash|recover|retry|timeout|heal/.test(s)) return "repair"
-  if (/fast|speed|perf|compress|cache|latency|index|throughput/.test(s)) return "speed"
-  if (/auth|safe|security|secret|lock|permission|sign/.test(s)) return "safety"
-  if (/sound|audio|voice|chime|mic/.test(s)) return "sound"
-  if (/icon|logo|image|picture|sigil|art|theme|dark|light|contrast/.test(s)) return "pictures"
-  if (/room|guest|invite|member|team|share/.test(s)) return "people"
-  if (/search|data|store|draft|sync|backup|filter|export/.test(s)) return "data"
-  if (/copy|word|note|doc|text|label|summary/.test(s)) return "words"
-  if (/page|layout|board|tab|scroll|menu|phone|mobile|safari|view/.test(s)) return "pages"
-  return "engine"
-}
-
-export function relicSvgForQuest(q: Pick<Quest, "id" | "n" | "title" | "goal" | "round" | "files">, tone: SigilTone, sizePx = 30): string {
-  const core = relicCoreForQuest(q)
-  const fileCount = q.files?.length ?? 0
-  const relicSize: RelicSize = fileCount >= 8 ? "large" : fileCount >= 3 ? "medium" : "small"
-  const crown: RelicCrown = (q.round ?? 1) <= 1 ? "first-try" : "none"
-  const metal: RelicMetal = (q.round ?? 1) <= 1 ? "silver" : "steel"
-  return relic({ core, size: relicSize, crown, metal }, { tone, size: sizePx })
-}
-
 export function ArtIcon({ name, size = 16, tone }: { name: AnyUiIconName; size?: number; tone?: SigilTone }) {
   const autoTone = useArtTone()
   return (
@@ -95,20 +74,6 @@ export function ArtIcon({ name, size = 16, tone }: { name: AnyUiIconName; size?:
       style={{ display: "inline-flex", width: size, height: size, flex: "none" }}
       aria-hidden="true"><SvgArt svg={anyUiIcon(name, { tone: tone ?? autoTone, size })} /></span>
   )
-}
-
-/** Replaces user-facing "Judge"/"Judging" copy with "Angel" / "With the Angel" (code & data keys stay). */
-export function angelWords(text: string): string {
-  if (!/judg/i.test(text)) return text
-  return text
-    .replace(/\bJudging\b/g, "With the Angel")
-    .replace(/\bjudging\b/g, "with the Angel")
-    .replace(/\bJudge,\s*round\s+(\d+)/g, "With the Angel, round $1")
-    .replace(/\bJudged\b/g, "Checked by the Angel")
-    .replace(/\bjudged\b/g, "checked by the Angel")
-    .replace(/\bA [Jj]udge\b/g, "An Angel")
-    .replace(/\ba [Jj]udge\b/g, "an Angel")
-    .replace(/\b[Jj]udge\b/g, "Angel")
 }
 
 function angelQuestGlance(q: QuestGlance): QuestGlance {
@@ -372,29 +337,6 @@ export function World({
 
   const allDoing = useMemo(() => activeDoingAll(live, tasks, now), [live, tasks, now])
 
-  const deliveredToday = useMemo(() => {
-    const activeIds = new Set(activeProjects.map(p => p.id))
-    const glanceById = new Map<string, QuestGlance>()
-    for (const g of gods) for (const q of g.lately) glanceById.set(q.id, q)
-    return live.quest
-      .filter(q => activeIds.has(q.project) && q.state === "delivered" && isSameDay(q.ended ?? q.at, now))
-      .sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at))
-      .map(q => {
-        const p = projectById.get(q.project)!
-        const glance =
-          glanceById.get(q.id) ??
-          makeQuestGlance(q, {
-            tasks: tasks.filter(t => t.quest === q.id),
-            project: p,
-            quests: live.quest,
-            leaders: live.leader,
-            servers: live.server,
-            now,
-          })
-        return { quest: q, project: p, glance }
-      })
-  }, [activeProjects, gods, live, projectById, tasks, now])
-
   if (!activeProjects.length) {
     return <Welcome archived={archivedProjects} />
   }
@@ -433,7 +375,6 @@ export function World({
             {gods.length} Gods
             {allYou.length > 0 && <> · <span className="wd-head-gold">{allYou.length} need you</span></>}
             {totalRunning > 0 && <> · <span className="wd-head-live">{totalRunning} building</span></>}
-            {deliveredToday.length > 0 && <> · {deliveredToday.length} live today</>}
           </span>
         </div>
         <div className="wd-head-actions">
@@ -459,6 +400,15 @@ export function World({
       </header>
 
       <div className="wd-body">
+        {/* 0. SINCE YOU LEFT — One card for quests that went live since the owner's last "Got it" */}
+        <SinceYouLeft
+          live={live}
+          tasks={tasks}
+          now={now}
+          fromPropLive={propLive !== undefined}
+          onOpenQuest={openQuest}
+        />
+
         {/* 1. NEEDS YOU — Compact rows on dark ground; gold ONLY on count & action button */}
         {allYou.length > 0 && (
           <section className="wd-sec" aria-label="Needs you across all Gods">
@@ -550,6 +500,7 @@ export function World({
                     key={g.id}
                     type="button"
                     className="wd-place"
+                    data-city={g.id}
                     data-cracked={hasStuck || undefined}
                     onClick={() => {
                       feel("open")
@@ -562,11 +513,11 @@ export function World({
                         aria-hidden="true"><SvgArt svg={citadel(stage, cState, { tone })} /></div>
                       {needsCount > 0 ? (
                         <span className="wd-place-badge" data-tone="you" aria-label={`${needsCount} need you`}>
-                          {needsCount}
+                          <CountUp value={needsCount} />
                         </span>
                       ) : g.running.length > 0 ? (
                         <span className="wd-place-badge" data-tone="run" aria-label={`${g.running.length} running`}>
-                          {g.running.length}
+                          <CountUp value={g.running.length} />
                         </span>
                       ) : null}
                     </div>
@@ -574,7 +525,7 @@ export function World({
                     <span className="wd-place-line">{g.line}</span>
                     <span className="wd-place-meta">
                       {isWorking && <span className="wd-live-spark" aria-hidden="true" />}
-                      <span>{deliveredCount} live</span>
+                      <span><CountUp value={deliveredCount} /> live</span>
                       {g.running.length > 0 && <span>· {g.running.length} building</span>}
                     </span>
                   </button>
@@ -584,7 +535,7 @@ export function World({
           </div>
         </section>
 
-        {/* 3. QUIET STRIP OF BEINGS + TODAY'S WINS AS SMALL RELICS */}
+        {/* 3. QUIET STRIP OF BEINGS */}
         <div className="wd-lower">
           <section className="wd-sec" aria-label="Agents at work">
             <div className="wd-sec-head">
@@ -626,45 +577,6 @@ export function World({
               </div>
             ) : (
               <p style={{ fontSize: 13, color: "var(--dim)" }}>No agents running right now.</p>
-            )}
-          </section>
-
-          <section className="wd-sec" aria-label="Live today">
-            <div className="wd-sec-head">
-              <span className="wd-sec-label">
-                <ArtIcon name="trophy" size={14} tone={tone} />
-                <span>Live today</span>
-                <span className="wd-sec-count" data-tone={deliveredToday.length > 0 ? "run" : undefined}>
-                  {deliveredToday.length}
-                </span>
-              </span>
-            </div>
-            {deliveredToday.length > 0 ? (
-              <div className="wd-relics">
-                {deliveredToday.slice(0, 6).map(({ quest, project, glance }) => (
-                  <button
-                    key={quest.id}
-                    type="button"
-                    className="wd-relic-chip"
-                    onClick={() => {
-                      feel("open")
-                      openQuest(glance, project.id)
-                    }}
-                  >
-                    <span
-                      className="wd-relic-svg"
-                      aria-hidden="true"><SvgArt svg={relicSvgForQuest(quest, tone, 30)} /></span>
-                    <span className="wd-relic-body">
-                      <span className="wd-relic-title">#{quest.n} {quest.title}</span>
-                      <span className="wd-relic-meta">
-                        <span className="wd-relic-god">{project.name}</span> · {clock(quest.ended ?? quest.at)}
-                      </span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <p style={{ fontSize: 13, color: "var(--dim)" }}>Nothing went live yet today.</p>
             )}
           </section>
         </div>

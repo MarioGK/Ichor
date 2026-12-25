@@ -2,7 +2,7 @@
  * The workshop: installing, compiling, tests and browsers are what fills a server, not writing. So each server does one such job
  * at a time, over all quests and workspaces. Inside a job the independent commands may use all cores. Any server that is on may take a job.
  */
-import { allowed, shopFits } from "./servers.ts"
+import { shopFits, takes } from "./servers.ts"
 import { WAIT_SHOP } from "./status.ts"
 import { all } from "./store.ts"
 import type { Project, Server, WaitCause } from "./types.ts"
@@ -11,16 +11,19 @@ export type Job = { server: string; project: string; what: string; since: number
 export type Shop = { server: Server; leave: () => void }
 
 const jobs = new Map<string, Job>()
-const asked = new Map<string, number>()
+const asked = new Map<string, { since: number; last: number }>()
+/** Work that did not ask again for so long does not wait any more. */
+const ASKS_MS = 15_000
 
 /** What works now, one for each server at most. */
 export const shopJobs = (): Job[] => [...jobs.values()]
 /** Since when each workspace has work for a workshop and found all of them taken. A rented machine may be worth it then. */
 export function shopWaiting(): { project: string; since: number }[] {
-  return [...asked].map(([project, since]) => ({ project, since }))
+  for (const [project, a] of asked) if (Date.now() - a.last > ASKS_MS) asked.delete(project)
+  return [...asked].map(([project, a]) => ({ project, since: a.since }))
 }
 
-const may = (p: Project) => all("server").filter(s => s.on && allowed(p, s) && (!s.rented || (s.rented.state === "awake" && s.rented.shop)))
+const may = (p: Project) => all("server").filter(s => s.on && takes(p, s) && (!s.rented || (s.rented.state === "awake" && s.rented.shop)))
 
 const idle = (s: Server) => (s.load?.cores ?? 0) - (s.load?.load1 ?? 0)
 /** The servers that could take a job, best first, whether they have one or not. */
@@ -30,7 +33,8 @@ export const shopServers = (p: Project) => may(p).filter(shopFits).sort((a, b) =
 export function takeShop(p: Project, what: string): Shop | undefined {
   const server = shopServers(p).find(s => !jobs.has(s.id))
   if (!server) {
-    if (!asked.has(p.id)) asked.set(p.id, Date.now())
+    const now = Date.now(), a = asked.get(p.id)
+    asked.set(p.id, { since: a && now - a.last <= ASKS_MS ? a.since : now, last: now })
     return
   }
   asked.delete(p.id)
