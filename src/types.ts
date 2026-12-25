@@ -456,7 +456,7 @@ export type Quest = {
   /** Its hour: at most 60 minutes from posting to live. */
   clock?: import("./clock.ts").Clock
   /** What did not fit into the hour, and the quest that does it next. */
-  rest?: { quest: number; what: string[] }
+  rest?: { quest?: number; what: string[] }
   /** Optional campaign grouping this quest into a vein on the Blood Atlas. */
   campaign?: { id: string; name: string; order: number }
   title: string

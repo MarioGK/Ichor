@@ -17,6 +17,7 @@ import { reach } from "./rent-reach.ts"
 import { hourly, type Size } from "./rent-sizes.ts"
 import type { RentLimit } from "./rent-words.ts"
 import { running, takes, wanting } from "./servers.ts"
+import { shopJobs, shopWaiting } from "./shop.ts"
 import { all, get, remove, save, secret } from "./store.ts"
 import { park, stop } from "./t3.ts"
 import type { Project, Server, Settings } from "./types.ts"
@@ -31,6 +32,8 @@ const PATIENCE_MS = 10_000
 /** A new or woken machine needs this long until its load is known. */
 const SETTLE_MS = 90_000
 const RETRY_MS = 5 * 60_000
+/** A test waits so long for the workshop of an own server. Waking a machine takes 15 seconds, making one about a minute. */
+const SHOP_WAKE_MS = 20_000, SHOP_MAKE_MS = 60_000
 const PING_MS = 8 * 60_000
 /** How long a machine can stay awake while Ichor is away: it sleeps by itself after this. */
 const ALONE_MS = 15 * 60_000
@@ -43,6 +46,8 @@ const awake = (s: Machine) => s.rented.state === "awake" || s.rented.state === "
 /** Agents at work there. A quest that waits for the owner keeps no machine awake, its thread wakes it later. */
 const busyRuns = (id: string) => running(id).filter(r => !all("quest").some(q => (q.state === "asking" || q.state === "push?" || q.state === "going") && q.leader?.thread === r.thread))
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300)
+/** Whether somebody needs it awake: an agent, a test, or the preparing of its tools. */
+const inUse = (id: string) => busyRuns(id).length > 0 || shopJobs().some(j => j.server === id) || fitting.has(id)
 /** It was made with a key that its workspace no longer uses: it finishes what it has, and is then ended. */
 const outdated = (s: Machine) => s.rented.key !== keyNow(s.rented.project).id
 
@@ -80,6 +85,9 @@ const size = (s: Machine): Size => s.rented.size ?? rentOf(s.rented.project)
 const wish = (project: string | undefined): Size => { const { type = "default", cpu, memory_gb, disk_gb } = rentOf(project); return { type, cpu, memory_gb, disk_gb } }
 /** What Agent 37 says it has. A type that Ichor does not know is kept as it is: it counts as the dearest. */
 const real = (i: a37.Instance): Size | undefined => i.resources && { type: (i.type ?? "default") as Size["type"], cpu: i.resources.cpu, memory_gb: i.resources.memory, disk_gb: i.resources.disk }
+
+/** The owner chose another size since it was made. It is used up to its next sleep, and then a new one takes its place. */
+const otherSize = (s: Machine) => { const a = size(s), b = wish(s.rented.project); return (a.type ?? "default") !== b.type || a.cpu !== b.cpu || a.memory_gb !== b.memory_gb }
 
 type Count = { day: number; month: number }
 const ledger = { at: 0, of: new Map<string, Count>() }
@@ -275,9 +283,9 @@ const missing = () => {
  */
 const SETUP = `set -e
 umask 077
-export PATH="$HOME/.npm-global/bin:$PATH"
+export PATH="$HOME/.ichor/bin:$HOME/.npm-global/bin:$PATH"
 mkdir -p ~/.ichor ~/.codex ~/.config/opencode
-{ echo 'export PATH="$HOME/.npm-global/bin:$PATH"'
+{ echo 'export PATH="$HOME/.ichor/bin:$HOME/.npm-global/bin:$PATH"'
   for k in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ICHOR_MODEL_KEY; do printf 'export %s=%q\\n' "$k" "\${!k}"; done
 } > ~/.ichor/env.new
 changed=; cmp -s ~/.ichor/env.new ~/.ichor/env || changed=1
@@ -295,6 +303,8 @@ code=$(curl -s -m 20 -o ~/.ichor/models.json -w '%{http_code}' -H "Authorization
 [ "$(command -v t3 claude codex opencode bun | wc -l)" = 5 ] ||
   npm install -g --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code,opencode-ai,bun "t3@$T3_VERSION" @anthropic-ai/claude-code @openai/codex opencode-ai bun >~/.ichor/npm.log 2>&1 ||
   { tail -3 ~/.ichor/npm.log >&2; exit 4; }
+# The one of npm is called bun.exe inside, and a program that looks for itself then finds no bun.
+b=$(readlink -f "$(command -v bun)"); [ "\${b##*/}" = bun ] || { mkdir -p ~/.ichor/bin; cp -f "$b" ~/.ichor/bin/bun.new; mv ~/.ichor/bin/bun.new ~/.ichor/bin/bun; ln -sf bun ~/.ichor/bin/bunx; }
 printf 'model_provider = "ichor"\\n[model_providers.ichor]\\nname = "Ichor"\\nbase_url = "%s/v1"\\nenv_key = "ICHOR_MODEL_KEY"\\nwire_api = "responses"\\n' "$ANTHROPIC_BASE_URL" > ~/.codex/config.toml
 node -e '
 const fs = require("fs"), home = process.env.HOME
@@ -314,6 +324,27 @@ async function setup(instance: string) {
   const token = relay.issue(instance)
   const r = await a37.exec(instance, SETUP, { ICHOR_ORIGIN: origin, ANTHROPIC_BASE_URL: `${origin}/relay/model`, ANTHROPIC_AUTH_TOKEN: token, ICHOR_MODEL_KEY: token, T3_VERSION: process.env.RENT_T3_VERSION || "nightly" }, "", 600_000)
   if (!r.ok) throw new Error(`The machine could not be set up: ${r.err}`)
+}
+
+const SHELL = `ls -d ~/.cache/ms-playwright/chromium_headless_shell-*/chrome*/*headless?shell 2>/dev/null | tail -1`
+/** What tests need beside bun: a browser. Without it the machine is no workshop, because tests would fail there for nothing. */
+async function tools(s: Machine) {
+  const works = () => a37.exec(s.rented.instance, `b=$(${SHELL}); [ -n "$b" ] && "$b" --version`, {}, "", 60_000)
+  if (!(await works()).ok) {
+    const got = await a37.exec(s.rented.instance, "cd ~ && npx -y playwright@latest install --only-shell chromium 2>&1 | tail -3", {}, "", 300_000)
+    const libs = await a37.asRoot(s.rented.key, s.rented.instance, "export DEBIAN_FRONTEND=noninteractive; cd /tmp && npx -y playwright@latest install-deps chromium 2>&1 | tail -3")
+    const r = await works()
+    if (!r.ok) throw new Error(`The browser for tests could not be installed: ${[got.err || got.out, libs.stdout, r.err].map(x => x.trim()).filter(Boolean).join(" / ").slice(-300)}`)
+  }
+  if (get("server", s.id)?.rented?.state === "awake") change(s.id, {}, { shop: true })
+}
+const fitting = new Set<string>()
+/** Makes it a workshop while agents may already write there. */
+function fitOut(id: string) {
+  const s = get("server", id) as Machine | undefined
+  if (!s || s.rented.shop || fitting.has(id)) return
+  fitting.add(id)
+  void tools(s).catch(e => console.error("Agent 37:", why(e))).finally(() => fitting.delete(id))
 }
 
 async function started(key: a37.KeyId, instance: string) {
@@ -351,6 +382,7 @@ async function make(l: Lane, p: Project) {
     if (!halted) await setup(instance)
     if (halted) return
     change(id, { on: true }, { state: "awake", made: Date.now() })
+    fitOut(id)
     l.grown = Date.now()
     l.problem = undefined
   } catch (e) {
@@ -373,13 +405,14 @@ async function wake(l: Lane, s: Machine) {
   a37.wanted.delete(id)
   // What it had before the sleep is over. The setup gives it a new token.
   relay.revoke(id)
-  change(s.id, { on: false }, { state: "making", idle_since: undefined })
+  change(s.id, { on: false }, { state: "making", idle_since: undefined, shop: undefined })
   try {
     await a37.start(k, id)
     await started(k, id)
     if (!halted) await setup(id)
     if (halted) return
     change(s.id, { on: true }, { state: "awake", why: undefined })
+    fitOut(s.id)
     l.grown = Date.now()
     l.problem = undefined
   } catch (e) {
@@ -401,7 +434,7 @@ async function rest(id: string, how: "idle" | "force", patience = 120_000) {
     const r = await Promise.race([park(s, pass).catch(e => ({ ok: false, why: why(e) })), Bun.sleep(patience).then(() => ({ ok: false, why: "Saving the work took too long." }))])
     relay.revoke(s.rented.instance, "park")
     unsaved = r.ok ? undefined : `It is kept: ${r.why ?? "its work could not be saved."}`
-    if (how === "idle" && busyRuns(id).length) return change(id, { on: true }, { idle_since: undefined })
+    if (how === "idle" && inUse(id)) return change(id, { on: true }, { idle_since: undefined })
   }
   // Said before the call, so that nothing wakes it with a command meanwhile.
   change(id, { load: undefined }, { state: "asleep", idle_since: Date.now(), why: unsaved })
@@ -505,10 +538,10 @@ function waitingProjects(now = Date.now()): Project[] {
   return now - w.at < 15_000 ? w.projects.flatMap(id => get("project", id) ?? []) : []
 }
 
-export type Timing = { tickMs?: number; patienceMs?: number; retryMs?: number; lookMs?: number; settleMs?: number }
+export type Timing = { tickMs?: number; patienceMs?: number; retryMs?: number; lookMs?: number; settleMs?: number; shopMs?: number }
 
 /** One look at one workspace: at most one step begins. */
-function laneTick(l: Lane, waiting: Project[], now: number, opts: Timing) {
+function laneTick(l: Lane, waiting: Project[], tests: Map<string, number>, now: number, opts: Timing) {
   const patienceMs = opts.patienceMs ?? PATIENCE_MS, retryMs = opts.retryMs ?? RETRY_MS
   const r = rentOf(l.id), key = keyNow(l.id), list = inLane(l.id)
   // The owner changed a setting: what was refused a moment ago may be allowed now.
@@ -518,14 +551,17 @@ function laneTick(l: Lane, waiting: Project[], now: number, opts: Timing) {
   // Money comes first: at the limit everything of this workspace sleeps. Running programs sleep with it and go on after the wake.
   const due = list.filter(awake).find(s => account(s.rented.key).wallet?.past_due)
   const spent = l.spent = over(l.id, [], 2) ?? (due && { why: PAST_DUE, owner: true, ...(due.rented.key === undefined && { shared: true }) })
-  const p = waiting.find(p => p.id === l.id), fits = (s: Machine) => !!p && takes(p, s)
+  // Tests that wait for a workshop are work for a machine too, once they have waited longer than it takes.
+  const since = tests.get(l.id), test = since === undefined ? undefined : now - since, shops = list.filter(s => s.rented.state === "awake" && s.on)
+  const forTests = test !== undefined && !shops.some(s => s.rented.shop && !shopJobs().some(j => j.server === s.id)) && !shops.some(s => fitting.has(s.id))
+  const p = waiting.find(p => p.id === l.id) ?? (forTests ? get("project", l.id) : undefined), fits = (s: Machine) => !!p && takes(p, s)
   // A workspace whose repository the key cannot write to would get a machine that can do nothing for it.
   const grows = p && key.key && !account(key.id).bad && r.on && reach(p)?.ok && takes(p, { id: "a37-new", ssh: null, on: true, rented: { instance: "", state: "making", made: now, project: p.id, key: key.id } }) ? p : undefined
   l.waitsSince = grows || list.some(fits) ? l.waitsSince || now : 0
   const sleeper = list.find(s => s.rented.state === "asleep" && fits(s))
   l.limit = !p || !r.on ? undefined
     : key.own && account(key.id).bad ? "key"
-    : spent?.limit ?? l.refused?.spent.limit ?? (!sleeper && list.length >= r.most ? "most" : undefined)
+    : spent?.limit ?? l.refused?.spent.limit ?? (!sleeper && list.length >= r.most && !list.some(s => s.rented.state === "making") ? "most" : undefined)
 
   if (l.problem && now - l.failed > retryMs) l.problem = undefined
   if (l.busy) return
@@ -533,7 +569,7 @@ function laneTick(l: Lane, waiting: Project[], now: number, opts: Timing) {
   const ready = now - l.failed > (spent || halted ? 30_000 : retryMs)
 
   for (const s of list.filter(s => s.rented.state === "awake")) {
-    const idle = !busyRuns(s.id).length
+    const idle = !inUse(s.id)
     if (idle && s.rented.idle_since === undefined) change(s.id, {}, { idle_since: now })
     const since = s.rented.idle_since
     // One that was switched off, or whose key is no longer used, takes nothing new and sleeps as soon as it is done.
@@ -545,7 +581,7 @@ function laneTick(l: Lane, waiting: Project[], now: number, opts: Timing) {
   }
   // With its work saved an outdated one is ended at once, unless somebody still has a thread there.
   const old = list.find(s => s.rented.state === "leaving" || (s.rented.state === "asleep" && !s.rented.why && !busyRuns(s.id).length
-    && (now - (s.rented.idle_since ?? now) > r.delete_days * 86_400_000 || (outdated(s) && !running(s.id).length))))
+    && (now - (s.rented.idle_since ?? now) > r.delete_days * 86_400_000 || ((outdated(s) || otherSize(s)) && !running(s.id).length))))
   if (old && ready) return step(l, () => leave(old))
 
   if (!r.on || halted || spent || !ready) return
@@ -553,9 +589,10 @@ function laneTick(l: Lane, waiting: Project[], now: number, opts: Timing) {
   const called = list.find(s => s.rented.state === "asleep" && (a37.wanted.has(s.rented.instance) || busyRuns(s.id).length))
   if (called) return step(l, () => wake(l, called))
 
-  if (!l.waitsSince || now - l.waitsSince < patienceMs || now - l.grown < (opts.settleMs ?? SETTLE_MS)) return
+  const agents = waiting.some(p => p.id === l.id), waited = (n: number) => agents || (test ?? 0) >= Math.min(n, opts.shopMs ?? n)
+  if (!l.waitsSince || now - l.waitsSince < patienceMs || !waited(SHOP_WAKE_MS) || now - l.grown < (opts.settleMs ?? SETTLE_MS)) return
   if (sleeper) step(l, () => wake(l, sleeper))
-  else if (list.length < r.most && grows) step(l, () => make(l, grows))
+  else if (list.length < r.most && grows && waited(SHOP_MAKE_MS)) step(l, () => make(l, grows))
 }
 
 /** What is wrong with an older key, for the settings of its workspace. */
@@ -574,7 +611,7 @@ function tick(opts: Timing) {
   // The tokens of the machines that are awake go on, and what has lost its right is cut off.
   for (const s of awakeOnes) relay.keep(s.rented.instance)
   relay.sweep()
-  for (const s of awakeOnes.filter(s => s.rented.state === "awake" && busyRuns(s.id).length)) {
+  for (const s of awakeOnes.filter(s => s.rented.state === "awake" && inUse(s.id))) {
     if (s.rented.idle_since !== undefined) change(s.id, {}, { idle_since: undefined })
     if (now - (s.rented.pinged ?? 0) > PING_MS) {
       change(s.id, {}, { pinged: now })
@@ -586,9 +623,9 @@ function tick(opts: Timing) {
     const a = account(k)
     if (!a.looking && now - a.looked > (opts.lookMs ?? 60_000)) void look(k, now)
   }
-  const waiting = waitingProjects(now)
+  const waiting = waitingProjects(now), tests = new Map(shopWaiting().map(x => [x.project, x.since]))
   for (const id of laneIds()) {
-    laneTick(lane(id), waiting, now, opts)
+    laneTick(lane(id), waiting, tests, now, opts)
     if (id) olderKeys(id)
   }
 }
