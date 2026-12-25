@@ -1,0 +1,1010 @@
+/* ==========================================================================
+   ICHOR — Final Blood Atlas + Keep Citadel Design System
+   Phone-first (360 px & 390 px) and 1440 px desktop, dark & light,
+   strict reduced-motion compliance, 60 fps on throttled mobile CPUs.
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+  --ground: #000000;
+  --plate: #090a0e;
+  --plate-2: #0f1117;
+  --raise: #161922;
+  --seam: #242936;
+  --seam-2: #3c4355;
+  --silver-mid: #747e93;
+  --silver: #aab3c5;
+  --silver-bright: #edf0f7;
+  --text: #eff1f7;
+  --dim: #9da5b7;
+  --blood-deep: #4c0610;
+  --blood-mid: #a00d20;
+  --blood: #d41328;
+  --blood-bright: #ff4f61;
+  --gold: #f2b632;
+  --gold-soft: rgba(242, 182, 50, 0.14);
+  --gold-border: rgba(242, 182, 50, 0.68);
+  --gold-ink: #171000;
+  --grid-line: rgba(170, 179, 197, 0.06);
+  --ring-line: rgba(170, 179, 197, 0.13);
+  --topo-line: rgba(170, 179, 197, 0.09);
+  --vein-planned: #4c556a;
+  --vein-live: #d41328;
+  --vein-pulse: #ff5d6e;
+  --cit-plinth: #0b0d12;
+  --cit-rock: #141822;
+  --cit-stone: #1d2230;
+  --cit-spire: #232839;
+  --cit-damaged: #181720;
+  --cit-silver: #cfd6e4;
+  --font: system-ui, -apple-system, "Segoe UI", "DejaVu Sans", sans-serif;
+  --mono: ui-monospace, "SF Mono", "DejaVu Sans Mono", Menlo, monospace;
+  --radius-sm: 5px;
+  --radius: 9px;
+  --topbar-h: 52px;
+  --tabbar-h: 58px;
+  --kb-offset: 0px;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --ground: #f4f5f8;
+    --plate: #ffffff;
+    --plate-2: #f8f9fb;
+    --raise: #eaedf3;
+    --seam: #cfd5e0;
+    --seam-2: #96a0b3;
+    --silver-mid: #636c80;
+    --silver: #3f4759;
+    --silver-bright: #141822;
+    --text: #12151d;
+    --dim: #4c5466;
+    --blood-deep: #f9d8dc;
+    --blood-mid: #b30d20;
+    --blood: #be0f23;
+    --blood-bright: #9e0a1b;
+    --gold: #865000;
+    --gold-soft: #fff5dc;
+    --gold-border: #c17f08;
+    --gold-ink: #ffffff;
+    --grid-line: rgba(20, 24, 34, 0.055);
+    --ring-line: rgba(20, 24, 34, 0.12);
+    --topo-line: rgba(20, 24, 34, 0.08);
+    --vein-planned: #8c96aa;
+    --vein-live: #be0f23;
+    --vein-pulse: #de1930;
+    --cit-plinth: #e7ebf2;
+    --cit-rock: #d3d9e6;
+    --cit-stone: #2b3140;
+    --cit-spire: #1f2431;
+    --cit-damaged: #3a2d33;
+    --cit-silver: #7e889c;
+  }
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --ground: #f4f5f8;
+  --plate: #ffffff;
+  --plate-2: #f8f9fb;
+  --raise: #eaedf3;
+  --seam: #cfd5e0;
+  --seam-2: #96a0b3;
+  --silver-mid: #636c80;
+  --silver: #3f4759;
+  --silver-bright: #141822;
+  --text: #12151d;
+  --dim: #4c5466;
+  --blood-deep: #f9d8dc;
+  --blood-mid: #b30d20;
+  --blood: #be0f23;
+  --blood-bright: #9e0a1b;
+  --gold: #865000;
+  --gold-soft: #fff5dc;
+  --gold-border: #c17f08;
+  --gold-ink: #ffffff;
+  --grid-line: rgba(20, 24, 34, 0.055);
+  --ring-line: rgba(20, 24, 34, 0.12);
+  --topo-line: rgba(20, 24, 34, 0.08);
+  --vein-planned: #8c96aa;
+  --vein-live: #be0f23;
+  --vein-pulse: #de1930;
+  --cit-plinth: #e7ebf2;
+  --cit-rock: #d3d9e6;
+  --cit-stone: #2b3140;
+  --cit-spire: #1f2431;
+  --cit-damaged: #3a2d33;
+  --cit-silver: #7e889c;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+
+html, body {
+  min-height: 100%;
+  background: var(--ground);
+  color: var(--text);
+  font: 15px/1.46 var(--font);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body.home-lock {
+  height: 100dvh;
+  overflow: hidden;
+}
+
+a { color: inherit; text-decoration: none; }
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; background: none; border: 1px solid transparent; }
+
+:focus-visible { outline: 2px solid var(--blood-bright); outline-offset: 2px; }
+.btn-gold:focus-visible, [data-gold]:focus-visible { outline-color: var(--gold); }
+
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--mono); font-size: 12px; }
+.muted { color: var(--dim); }
+.gold-text { color: var(--gold); }
+.blood-text { color: var(--blood-bright); }
+
+/* ==========================================================================
+   SHELL, TOPBAR & 4-TAB NAVIGATION (Atlas · God · Heroes · Trophies)
+   ========================================================================== */
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
+
+body.home-lock .shell {
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  height: var(--topbar-h);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  background: color-mix(in srgb, var(--ground) 94%, transparent);
+  border-bottom: 1px solid var(--seam);
+}
+
+.brand-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+}
+
+.brand-mark { width: 26px; height: 26px; flex: none; display: block; }
+.brand-name { font-size: 15px; font-weight: 720; letter-spacing: -0.02em; }
+.brand-sub { font-size: 11.5px; color: var(--dim); display: block; line-height: 1.1; }
+
+.nav-desk {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 10px;
+}
+
+.nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-size: 13.5px;
+  font-weight: 580;
+  color: var(--dim);
+}
+
+.nav-link:hover { color: var(--text); background: var(--raise); }
+.nav-link[aria-current="page"] {
+  color: var(--text);
+  background: var(--plate-2);
+  box-shadow: inset 0 -2px 0 var(--blood);
+}
+
+.nav-link svg {
+  width: 15px; height: 15px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.75;
+  stroke-linecap: square; stroke-linejoin: miter;
+}
+
+.topbar-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pip-gold, .pip-blood {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 750;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.pip-gold { background: var(--gold); color: var(--gold-ink); }
+.pip-blood { background: var(--blood); color: #ffffff; }
+
+/* Buttons (every phone control >= 44px hit height) */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--seam-2);
+  background: var(--raise);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 620;
+  white-space: nowrap;
+}
+
+.btn:hover:not(:disabled) { border-color: var(--silver); }
+.btn:disabled { opacity: 0.45; cursor: default; }
+.btn-sm { min-height: 38px; padding: 0 11px; font-size: 13px; }
+.btn-blood { background: var(--blood); border-color: var(--blood); color: #ffffff; }
+.btn-gold { background: var(--gold); border-color: var(--gold); color: var(--gold-ink); font-weight: 720; }
+.btn-quiet { background: transparent; border-color: var(--seam); color: var(--dim); }
+.btn-quiet:hover:not(:disabled) { color: var(--text); border-color: var(--seam-2); background: var(--plate-2); }
+.btn svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: square; }
+
+/* Engraved plate container */
+.plate {
+  position: relative;
+  background: var(--plate);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-sm);
+}
+
+.plate::before, .plate::after {
+  content: "";
+  position: absolute;
+  width: 6px; height: 6px;
+  pointer-events: none;
+  border-color: var(--silver-mid);
+  border-style: solid;
+  opacity: 0.6;
+}
+.plate::before { top: -1px; left: -1px; border-width: 1.5px 0 0 1.5px; }
+.plate::after { bottom: -1px; right: -1px; border-width: 0 1.5px 1.5px 0; }
+
+.plate-gold { border-color: var(--gold-border); background: linear-gradient(180deg, var(--gold-soft), var(--plate) 65%); }
+.plate-gold::before, .plate-gold::after { border-color: var(--gold); opacity: 1; }
+.plate-blood { border-color: color-mix(in srgb, var(--blood) 62%, var(--seam)); }
+.plate-blood::before, .plate-blood::after { border-color: var(--blood-bright); opacity: 0.9; }
+
+/* 4-Tab Mobile Bottom Bar (hidden on desktop) */
+.tabbar { display: none; }
+
+/* ==========================================================================
+   NEEDS-YOU STRIP (Top of Atlas)
+   ========================================================================== */
+
+.needs-strip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  background: var(--plate);
+  border-bottom: 1px solid var(--seam);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.needs-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 10px;
+  border-right: 1px solid var(--seam);
+  flex: none;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--gold);
+  white-space: nowrap;
+}
+
+.needs-chip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 7px 5px 11px;
+  background: var(--gold-soft);
+  border: 1px solid var(--gold-border);
+  border-radius: var(--radius-sm);
+  flex: 0 1 auto;
+  min-width: 248px;
+  max-width: 390px;
+}
+
+.needs-chip-body { flex: 1; min-width: 0; }
+.needs-chip-title {
+  font-size: 13px; font-weight: 660;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.needs-chip-sub {
+  font-size: 12px; color: var(--dim);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* ==========================================================================
+   SCREEN 1: HOME ATLAS WORKSPACE
+   ========================================================================== */
+
+.atlas-workspace {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 368px;
+  overflow: hidden;
+}
+
+.atlas-stage {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ground);
+  overflow: hidden;
+}
+
+.atlas-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 56px 56px;
+  background-position: center center;
+}
+
+.test-bar {
+  position: absolute;
+  top: 8px;
+  left: 12px;
+  z-index: 16;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px;
+  background: color-mix(in srgb, var(--plate) 94%, transparent);
+  border: 1px solid var(--seam-2);
+  border-radius: var(--radius-sm);
+}
+
+.test-bar button {
+  min-height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dim);
+  border-radius: 3px;
+}
+.test-bar button[aria-pressed="true"] { background: var(--raise); color: var(--text); border-color: var(--seam-2); }
+
+.atlas-canvas-area {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: grid;
+  place-items: center;
+}
+
+#atlas-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  user-select: none;
+}
+
+#fx-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 14;
+}
+
+/* Engraved map primitives */
+.map-ring { fill: none; stroke: var(--ring-line); stroke-width: 1; }
+.map-ring-dashed { fill: none; stroke: var(--ring-line); stroke-width: 1; stroke-dasharray: 3 6; }
+.map-topo { fill: none; stroke: var(--topo-line); stroke-width: 1; }
+
+.vein-bed { fill: none; stroke: var(--seam); stroke-width: 5.5; stroke-linecap: round; }
+.vein-line { fill: none; stroke: var(--vein-planned); stroke-width: 1.8; stroke-linecap: round; }
+.vein-line[data-flow="live"] { stroke: var(--vein-live); stroke-width: 2.5; }
+.vein-line[data-flow="active"] { stroke: var(--blood-mid); stroke-width: 2.4; }
+.vein-line[data-flow="stuck"] { stroke: var(--gold); stroke-width: 2.2; stroke-dasharray: 6 5; }
+
+.vein-pulse {
+  fill: none;
+  stroke: var(--vein-pulse);
+  stroke-width: 2.8;
+  stroke-linecap: round;
+  stroke-dasharray: 12 26;
+  animation: veinFlow 1.7s linear infinite;
+}
+
+.vein-crack {
+  fill: none;
+  stroke: var(--gold);
+  stroke-width: 1.8;
+  stroke-dasharray: 5 4;
+}
+
+.atlas-citadel { cursor: pointer; outline: none; }
+.atlas-citadel:focus-visible { outline: 2px solid var(--gold); }
+
+.place-node { cursor: pointer; outline: none; }
+.place-focus { fill: none; stroke: var(--silver-bright); stroke-width: 1.8; stroke-dasharray: 3 3; opacity: 0; }
+.place-node:focus-visible .place-focus,
+.place-node[data-selected="true"] .place-focus { opacity: 1; }
+.place-node[data-selected="true"] .place-focus { stroke-dasharray: none; }
+.place-node[data-selected="true"][data-needs="true"] .place-focus { stroke: var(--gold); }
+
+.place-beacon {
+  fill: none;
+  stroke: var(--gold);
+  stroke-width: 1.6;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: goldPing 2.4s ease-out infinite;
+}
+
+.label-leader { fill: none; stroke: var(--seam-2); stroke-width: 1.1; stroke-dasharray: 2 2; }
+.label-box {
+  fill: color-mix(in srgb, var(--plate) 94%, transparent);
+  stroke: var(--seam-2);
+  stroke-width: 1.1;
+  cursor: pointer;
+}
+.label-box[data-needs="true"] { stroke: var(--gold-border); }
+.label-box[data-selected="true"] { stroke: var(--silver-bright); stroke-width: 1.5; }
+.label-box[data-selected="true"][data-needs="true"] { stroke: var(--gold); stroke-width: 1.6; }
+
+.label-title { fill: var(--text); font-weight: 640; pointer-events: none; }
+.label-sub { fill: var(--dim); pointer-events: none; }
+.label-sub[data-needs="true"] { fill: var(--gold); font-weight: 680; }
+.label-sub[data-active="true"] { fill: var(--blood-bright); font-weight: 620; }
+
+.hero-pip { fill: var(--plate); stroke: var(--blood-bright); stroke-width: 1.4; }
+
+/* Wish Bar (stays above keyboard on phone, font-size 16px for iOS Safari) */
+.wish-bar-wrap {
+  flex: none;
+  padding: 8px 14px 12px;
+  background: color-mix(in srgb, var(--ground) 92%, transparent);
+  border-top: 1px solid var(--seam);
+  z-index: 22;
+}
+
+.wish-form {
+  max-width: 720px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 12px;
+  background: var(--plate);
+  border: 1px solid var(--seam-2);
+  border-radius: var(--radius-sm);
+}
+
+.wish-form:focus-within { border-color: var(--blood); }
+
+.wish-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  border: 0;
+  background: transparent;
+  outline: none;
+  font-size: 16px; /* Prevents iPhone Safari auto-zoom */
+}
+
+.wish-input::placeholder { color: var(--dim); }
+
+/* Right Panel on Desktop / Bottom Sheet on Phone */
+.atlas-sheet {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--plate);
+  border-left: 1px solid var(--seam);
+  z-index: 30;
+}
+
+.sheet-handle-bar { display: none; }
+
+.sheet-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-bottom: 1px solid var(--seam);
+  flex: none;
+}
+
+.sheet-tab {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 620;
+  color: var(--dim);
+  border-bottom: 2px solid transparent;
+}
+
+.sheet-tab[aria-selected="true"] {
+  color: var(--text);
+  border-bottom-color: var(--blood);
+  background: var(--plate-2);
+}
+
+.sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Shared Plain-Sentence Box */
+.plain-box {
+  display: grid;
+  gap: 7px;
+  padding: 11px 12px;
+  background: var(--plate-2);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-sm);
+}
+
+.plain-box[data-needs="true"] { border-color: var(--gold-border); background: var(--gold-soft); }
+
+.plain-row {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  font-size: 13.5px;
+}
+
+.plain-key { font-size: 12px; font-weight: 700; color: var(--dim); }
+.plain-row[data-gold="true"] .plain-key,
+.plain-row[data-gold="true"] .plain-val { color: var(--gold); font-weight: 660; }
+
+.state-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 650;
+  padding: 3px 8px;
+  border-radius: 3px;
+  border: 1px solid var(--seam-2);
+  background: var(--raise);
+  color: var(--silver-bright);
+  white-space: nowrap;
+}
+
+.state-tag[data-state="live"] {
+  border-color: color-mix(in srgb, var(--blood) 60%, var(--seam));
+  background: color-mix(in srgb, var(--blood) 14%, var(--plate));
+  color: var(--blood-bright);
+}
+.state-tag[data-state="building"] { border-color: var(--blood); color: var(--blood-bright); }
+.state-tag[data-needs="true"] { border-color: var(--gold-border); background: var(--gold-soft); color: var(--gold); }
+
+.actions-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+.hero-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px 5px 6px;
+  background: var(--plate-2);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+}
+
+.chat-list { display: grid; gap: 8px; }
+.chat-msg {
+  display: grid; gap: 3px; padding: 9px 11px;
+  border-radius: var(--radius-sm); border: 1px solid var(--seam);
+  background: var(--plate-2); font-size: 13.5px;
+}
+.chat-msg[data-from="me"] {
+  background: color-mix(in srgb, var(--blood) 14%, var(--plate));
+  border-color: color-mix(in srgb, var(--blood) 45%, var(--seam));
+  margin-left: 16px;
+}
+.chat-head { display: flex; justify-content: space-between; font-size: 12px; color: var(--dim); }
+.chat-head b { color: var(--text); }
+
+/* ==========================================================================
+   INNER PAGES (Quest + Judge, Heroes, Trophies)
+   ========================================================================== */
+
+.page-wrap {
+  width: 100%;
+  max-width: 1200px;
+  min-width: 0;
+  margin: 0 auto;
+  padding: 18px 18px 36px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--seam);
+}
+
+.page-title-group { display: grid; gap: 3px; min-width: 0; }
+.page-title { font-size: 22px; font-weight: 720; letter-spacing: -0.02em; line-height: 1.22; }
+.page-sub { font-size: 14px; color: var(--dim); }
+.section-title { font-size: 15px; font-weight: 680; }
+
+.crumb {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  font-size: 13px; color: var(--dim);
+}
+
+.seg {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: var(--plate);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-sm);
+  padding: 2px;
+  gap: 2px;
+}
+.seg button, .seg a {
+  min-height: 36px;
+  padding: 0 11px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 3px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dim);
+  white-space: nowrap;
+  flex: none;
+}
+.seg [aria-pressed="true"], .seg [aria-current="true"] {
+  background: var(--raise);
+  color: var(--text);
+  border: 1px solid var(--seam-2);
+}
+
+.split-2 { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(290px, 0.9fr); gap: 18px; align-items: start; }
+
+/* Quest Place & Embedded Judge Arena */
+.quest-hero { display: grid; grid-template-columns: 310px minmax(0, 1fr); gap: 18px; padding: 16px; }
+.quest-visual {
+  background: var(--ground);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  display: grid;
+  place-items: center;
+}
+.quest-visual svg { width: 100%; height: auto; max-width: 280px; display: block; }
+
+.task-list { display: grid; gap: 9px; }
+.task-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  padding: 12px 13px;
+  background: var(--plate);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-sm);
+}
+.task-row[data-state="building"] { border-color: color-mix(in srgb, var(--blood) 65%, var(--seam)); box-shadow: inset 3px 0 0 var(--blood); }
+.task-row[data-state="done"] { border-color: color-mix(in srgb, var(--blood) 38%, var(--seam)); }
+.task-title { font-size: 14.5px; font-weight: 650; }
+.task-say { font-size: 13.5px; color: var(--dim); }
+.task-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 3px; font-size: 12.5px; color: var(--dim); }
+
+details.fold { margin-top: 5px; }
+details.fold summary { cursor: pointer; font-size: 12.5px; color: var(--dim); padding: 2px 0; }
+details.fold summary:hover { color: var(--text); }
+.fold-body {
+  margin-top: 6px; padding: 9px 11px;
+  background: var(--plate-2); border: 1px solid var(--seam); border-radius: var(--radius-sm);
+  font-size: 12.5px; color: var(--dim);
+}
+
+.problem-card {
+  padding: 13px 14px;
+  background: var(--plate);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-sm);
+  display: grid;
+  gap: 8px;
+}
+.problem-card[data-status="repairing"] { border-color: var(--blood); box-shadow: inset 3px 0 0 var(--blood); }
+.problem-card[data-status="needs"] { border-color: var(--gold-border); background: linear-gradient(90deg, var(--gold-soft), var(--plate) 65%); box-shadow: inset 3px 0 0 var(--gold); }
+.problem-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+
+/* Heroes & Skill Tree */
+.heroes-layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 18px; align-items: start; }
+.roster-list { display: grid; gap: 8px; }
+.hero-card {
+  width: 100%; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto;
+  gap: 11px; align-items: center; text-align: left;
+  padding: 10px 12px; background: var(--plate); border: 1px solid var(--seam); border-radius: var(--radius-sm);
+}
+.hero-card[aria-selected="true"] { border-color: var(--blood); background: color-mix(in srgb, var(--blood) 10%, var(--plate)); }
+.hero-card[data-choice="true"] { border-color: var(--gold-border); }
+
+.dossier { display: grid; gap: 16px; min-width: 0; }
+.dossier-head { padding: 16px; display: grid; grid-template-columns: 68px minmax(0, 1fr); gap: 14px; align-items: center; }
+.proof-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.proof-cell { padding: 11px 12px; background: var(--plate-2); border: 1px solid var(--seam); border-radius: var(--radius-sm); display: grid; gap: 2px; }
+.proof-val { font-size: 16px; font-weight: 720; }
+.proof-label { font-size: 12px; color: var(--dim); }
+
+.tree-canvas { display: grid; gap: 14px; padding: 14px; background: var(--ground); border: 1px solid var(--seam); border-radius: var(--radius-sm); }
+.tree-tier { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 10px; }
+.skill-node { text-align: left; padding: 12px 13px; border-radius: var(--radius-sm); border: 1px solid var(--seam-2); background: var(--plate); display: grid; gap: 4px; }
+.skill-node[data-state="learned"] { border-color: var(--blood); background: color-mix(in srgb, var(--blood) 13%, var(--plate)); }
+.skill-node[data-state="open"] { border-color: var(--gold); background: var(--gold-soft); }
+.skill-node[data-state="locked"] { opacity: 0.56; border-style: dashed; }
+.skill-node-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; font-weight: 680; }
+.skill-node p { font-size: 13px; color: var(--dim); }
+.tree-connector { display: flex; justify-content: center; height: 20px; }
+.tree-connector svg { width: 220px; height: 20px; overflow: visible; }
+
+/* Trophy Hall */
+.relic-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 12px; min-width: 0; }
+.relic-card { padding: 15px; display: grid; gap: 11px; align-content: start; min-width: 0; }
+.relic-top { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 12px; align-items: center; }
+.relic-plinth { width: 58px; height: 58px; display: grid; place-items: center; background: var(--ground); border: 1px solid color-mix(in srgb, var(--blood) 50%, var(--seam)); border-radius: var(--radius-sm); }
+.relic-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-top: 9px; border-top: 1px solid var(--seam); font-size: 12.5px; color: var(--dim); }
+
+/* Toast */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--tabbar-h) + 16px);
+  transform: translateX(-50%) translateY(10px);
+  z-index: 95;
+  padding: 10px 15px;
+  background: var(--raise);
+  border: 1px solid var(--blood);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 620;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s, transform 0.16s;
+  max-width: calc(100% - 24px);
+}
+.toast[data-show="true"] { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* ==========================================================================
+   MOTION & STRICT REDUCED MOTION (Nothing moves when reduced motion is on)
+   ========================================================================== */
+
+@keyframes veinFlow {
+  from { stroke-dashoffset: 38; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes goldPing {
+  0% { opacity: 0.88; transform: scale(1); }
+  75%, 100% { opacity: 0; transform: scale(1.62); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  .vein-pulse { stroke-dasharray: none; opacity: 0.88; }
+  .place-beacon { opacity: 0.85; transform: scale(1.22); }
+}
+
+/* ==========================================================================
+   PHONE FIRST: 360 px & 390 px (Thumb-first, Bottom Sheet over visible Map)
+   ========================================================================== */
+
+@media (max-width: 900px) {
+  .nav-desk, .brand-sub { display: none; }
+  .topbar { padding: 0 10px; height: 48px; }
+
+  /* 4 bottom tabs: Atlas, God, Heroes, Trophies */
+  .tabbar {
+    position: sticky;
+    bottom: 0;
+    margin-top: auto;
+    z-index: 55;
+    flex: none;
+    height: var(--tabbar-h);
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    background: color-mix(in srgb, var(--ground) 96%, transparent);
+    border-top: 1px solid var(--seam);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .tabbar a, .tabbar button {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    font-size: 11px;
+    font-weight: 620;
+    color: var(--dim);
+    min-height: 48px;
+  }
+
+  .tabbar [aria-current="page"],
+  .tabbar [aria-pressed="true"] { color: var(--text); }
+
+  .tabbar [aria-current="page"]::before,
+  .tabbar [aria-pressed="true"]::before {
+    content: "";
+    position: absolute;
+    top: 0; left: 20%; right: 20%;
+    height: 2px;
+    background: var(--blood);
+  }
+
+  .tabbar svg {
+    width: 18px; height: 18px;
+    fill: none; stroke: currentColor; stroke-width: 1.8;
+    stroke-linecap: square; stroke-linejoin: miter;
+  }
+
+  .tabbar .pip-gold {
+    position: absolute;
+    top: 5px;
+    right: calc(50% - 21px);
+    min-width: 16px; height: 16px; font-size: 10px; padding: 0 3px;
+  }
+
+  /* Home screen stays locked to phone viewport so map + bottom sheet + wish line + 4 tabs fit cleanly! */
+  .needs-strip { padding: 6px 10px; gap: 6px; }
+  .needs-lead { display: none; }
+  .needs-chip { min-width: 244px; max-width: 288px; padding: 5px 6px 5px 9px; gap: 8px; }
+
+  .atlas-workspace {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .atlas-stage {
+    flex: 1;
+    min-height: 0;
+  }
+
+  /* Wish bar sits cleanly above keyboard / bottom tabs */
+  .wish-bar-wrap {
+    padding: 6px 10px 8px;
+    margin-bottom: var(--kb-offset);
+  }
+
+  /* Bottom Sheet on Phone: overlays bottom portion while keeping map & Citadel visible above! */
+  .atlas-sheet {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-height: 44%;
+    border-left: 0;
+    border-top: 1.5px solid var(--seam-2);
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.55);
+    transition: transform 0.18s ease-out;
+  }
+
+  .atlas-sheet[data-sheet-open="false"] {
+    display: none;
+  }
+
+  .atlas-sheet[data-mode="god"] {
+    max-height: 62%;
+  }
+
+  .atlas-sheet[data-mode="citadel"] {
+    max-height: 36%;
+  }
+
+  .sheet-handle-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 12px 2px;
+    flex: none;
+  }
+
+  .sheet-grab {
+    width: 36px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--seam-2);
+    margin: 0 auto;
+  }
+
+  .sheet-close {
+    min-width: 36px;
+    min-height: 36px;
+    display: grid;
+    place-items: center;
+    color: var(--dim);
+    border-radius: var(--radius-sm);
+    font-size: 18px;
+    line-height: 1;
+  }
+
+  .sheet-tabs { display: none; }
+  .sheet-body { padding: 8px 12px 12px; gap: 10px; }
+
+  .page-wrap { padding: 12px 10px 20px; gap: 14px; }
+  .page-title { font-size: 19px; }
+
+  .split-2, .quest-hero, .heroes-layout { grid-template-columns: minmax(0, 1fr); }
+  .quest-hero { padding: 12px; gap: 12px; }
+  .dossier-head { grid-template-columns: 54px minmax(0, 1fr); }
+  .proof-grid { gap: 6px; }
+  .proof-val { font-size: 14.5px; }
+  .task-row { grid-template-columns: 24px minmax(0, 1fr); }
+}

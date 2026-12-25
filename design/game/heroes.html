@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Heroes — Lantern · Ichor</title>
+  <link rel="stylesheet" href="game.css">
+</head>
+<body>
+  <div class="shell">
+    <header id="topbar" class="topbar"></header>
+
+    <main class="page-wrap">
+      <div class="page-head">
+        <div class="page-title-group">
+          <div class="crumb">
+            <a href="index.html" style="font-weight:660;color:var(--text)">&larr; Atlas</a>
+            <span>6 lasting heroes</span>
+          </div>
+          <h1 class="page-title">Heroes &amp; skill tree</h1>
+          <p class="page-sub">Track records come from delivered quests. Picking a skill updates what that hero checks on future quests.</p>
+        </div>
+        <div id="hero-alert"></div>
+      </div>
+
+      <div class="heroes-layout">
+        <section aria-label="Hero roster">
+          <div id="roster" class="roster-list" role="listbox" aria-label="Choose a hero"></div>
+        </section>
+        <section id="dossier" class="dossier" aria-label="Selected hero"></section>
+      </div>
+    </main>
+
+    <nav id="tabbar" class="tabbar" aria-label="Main"></nav>
+  </div>
+
+  <script src="data.js"></script>
+  <script src="game.js"></script>
+  <script>
+    (function () {
+      "use strict";
+      var D = window.GAME_DATA;
+      var UI = window.GAME_UI;
+      var state = D.loadState();
+      var selectedHeroId = "sable";
+
+      function pickSkill(id, name) {
+        state.sableSkill = { id: id, name: name };
+        D.saveState(state);
+        UI.toast("Sable learned " + name + ".");
+        render();
+      }
+
+      function render() {
+        UI.renderChrome("heroes");
+        var choiceOpen = !state.sableSkill;
+        document.getElementById("hero-alert").innerHTML = choiceOpen
+          ? '<span class="state-tag" data-needs="true">Sable Lv 5 · 1 skill choice open</span>'
+          : '<span class="state-tag" data-state="live">Sable learned ' + state.sableSkill.name + "</span>";
+
+        document.getElementById("roster").innerHTML = D.HEROES.map(function (h) {
+          var hasChoice = h.id === "sable" && choiceOpen;
+          var isSel = h.id === selectedHeroId;
+          return (
+            '<button type="button" class="hero-card" role="option" aria-selected="' + isSel + '" data-choice="' + hasChoice + '" data-hid="' + h.id + '">' +
+            D.heroSigilSvg(h.id, 42) +
+            '<div style="min-width:0">' +
+            '<div style="font-size:14.5px;font-weight:680;display:flex;align-items:center;gap:6px">' + h.name +
+            ' <span class="muted" style="font-size:12.5px;font-weight:500">' + h.cls + "</span>" +
+            (hasChoice ? '<span class="pip-gold">1</span>' : "") + "</div>" +
+            '<div class="muted" style="font-size:12.5px">' + h.where + "</div>" +
+            '<div class="mono muted" style="font-size:11px">' + h.model + "</div>" +
+            "</div>" +
+            '<div style="text-align:right">' +
+            '<div class="num" style="font-weight:720;font-size:14.5px">Lv ' + h.level + "</div>" +
+            '<div class="num muted" style="font-size:11.5px">' + h.delivered + " live</div>" +
+            "</div></button>"
+          );
+        }).join("");
+
+        document.querySelectorAll("[data-hid]").forEach(function (b) {
+          b.addEventListener("click", function () { selectedHeroId = b.getAttribute("data-hid"); render(); });
+        });
+
+        var hero = D.HEROES.find(function (x) { return x.id === selectedHeroId; }) || D.HEROES[0];
+        var isSable = hero.id === "sable";
+
+        var tier3Html = (hero.tree.tier3 || []).map(function (node) {
+          var st = node.state;
+          if (isSable && state.sableSkill) st = state.sableSkill.id === node.id ? "learned" : "locked";
+          var badge = st === "open" ? '<span class="pip-gold">Choose</span>' : st === "learned" ? '<span class="blood-text" style="font-size:12px;font-weight:700">Learned</span>' : '<span class="muted" style="font-size:12px">Locked</span>';
+          var tag = st === "open" ? "button" : "div";
+          return (
+            "<" + tag + (st === "open" ? ' type="button" data-pick-skill="' + node.id + '" data-skill-name="' + node.name + '"' : "") + ' class="skill-node" data-state="' + st + '">' +
+            '<div class="skill-node-head"><span>' + node.name + "</span>" + badge + "</div>" +
+            "<p>" + node.desc + "</p>" +
+            "</" + tag + ">"
+          );
+        }).join("");
+
+        var tier4Html = (hero.tree.tier4 || []).length
+          ? '<div class="tree-connector" aria-hidden="true"><svg viewBox="0 0 220 20"><path d="M110 0V20" stroke="var(--seam-2)" stroke-width="1.6" stroke-dasharray="3 3"/></svg></div>' +
+            '<div class="tree-tier">' +
+            hero.tree.tier4.map(function (n) {
+              return '<div class="skill-node" data-state="locked"><div class="skill-node-head"><span>' + n.name + '</span><span class="muted" style="font-size:12px">Lv 6</span></div><p>' + n.desc + "</p></div>";
+            }).join("") + "</div>"
+          : "";
+
+        document.getElementById("dossier").innerHTML =
+          '<article class="plate dossier-head">' +
+          D.heroSigilSvg(hero.id, 64) +
+          '<div style="display:grid;gap:4px;min-width:0">' +
+          '<div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:8px">' +
+          '<h2 style="font-size:20px;font-weight:720">' + hero.name + "</h2>" +
+          '<span class="state-tag">' + hero.cls + " · " + hero.role + " · Lv " + hero.level + "</span>" +
+          "</div>" +
+          '<div class="muted" style="font-size:13.5px">' + hero.where + "</div>" +
+          '<div class="mono muted" style="font-size:11.5px">Model: ' + hero.model + "</div>" +
+          "</div></article>" +
+
+          '<div class="proof-grid">' +
+          '<div class="proof-cell"><span class="proof-val num">' + hero.delivered + '</span><span class="proof-label">Quests live</span></div>' +
+          '<div class="proof-cell"><span class="proof-val">' + hero.passRate + '</span><span class="proof-label">Judge passes</span></div>' +
+          '<div class="proof-cell"><span class="proof-val num">' + hero.avgTime + '</span><span class="proof-label">Median build</span></div>' +
+          "</div>" +
+
+          '<div class="plate" style="padding:12px 14px;display:flex;flex-wrap:wrap;align-items:center;gap:8px">' +
+          '<span class="muted" style="font-size:13px;font-weight:650">Good at:</span>' +
+          hero.strengths.map(function (s) { return '<span class="state-tag">' + s + "</span>"; }).join("") +
+          "</div>" +
+
+          '<article class="plate ' + (isSable && choiceOpen ? "plate-gold" : "") + '" style="padding:16px;display:grid;gap:12px">' +
+          '<div style="display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px">' +
+          '<div><h3 class="section-title">' + hero.name + "'s skill tree</h3>" +
+          '<p class="muted" style="font-size:13px">' +
+          (isSable && choiceOpen ? "Level 5 reached — choose one skill below." : isSable && state.sableSkill ? "Active from next quest: " + state.sableSkill.name + "." : hero.xpNote) +
+          "</p></div>" +
+          (isSable && state.sableSkill ? '<button type="button" id="undo-skill" class="btn btn-quiet btn-sm">Change choice</button>' : "") +
+          "</div>" +
+          '<div class="tree-canvas">' +
+          '<div class="tree-tier"><div class="skill-node" data-state="learned"><div class="skill-node-head"><span>' + hero.tree.root.name + '</span><span class="blood-text" style="font-size:12px;font-weight:700">Learned</span></div><p>' + hero.tree.root.desc + "</p></div></div>" +
+          '<div class="tree-connector" aria-hidden="true"><svg viewBox="0 0 220 20"><path d="M110 0V9L52 20M110 9L168 20" fill="none" stroke="var(--blood)" stroke-width="2"/></svg></div>' +
+          '<div class="tree-tier">' +
+          hero.tree.tier2.map(function (n) {
+            return '<div class="skill-node" data-state="' + n.state + '"><div class="skill-node-head"><span>' + n.name + '</span><span class="blood-text" style="font-size:12px;font-weight:700">' + (n.state === "learned" ? "Learned" : "Locked") + "</span></div><p>" + n.desc + "</p></div>";
+          }).join("") +
+          "</div>" +
+          (tier3Html
+            ? '<div class="tree-connector" aria-hidden="true"><svg viewBox="0 0 220 20"><path d="M52 0L110 10L168 0M110 10L52 20M110 10L168 20" fill="none" stroke="' + (isSable && choiceOpen ? "var(--gold)" : "var(--blood)") + '" stroke-width="2"/></svg></div>' +
+              '<div class="tree-tier">' + tier3Html + "</div>"
+            : "") +
+          tier4Html +
+          "</div></article>";
+
+        document.querySelectorAll("[data-pick-skill]").forEach(function (b) {
+          b.addEventListener("click", function () { pickSkill(b.getAttribute("data-pick-skill"), b.getAttribute("data-skill-name")); });
+        });
+        var undo = document.getElementById("undo-skill");
+        if (undo) undo.addEventListener("click", function () { state.sableSkill = null; D.saveState(state); render(); });
+      }
+
+      render();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,650 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lantern — Ichor</title>
+  <link rel="stylesheet" href="game.css">
+</head>
+<body class="home-lock">
+  <div class="shell">
+    <header id="topbar" class="topbar"></header>
+
+    <!-- Needs-you priority rail (1-tap moves right on top) -->
+    <section id="needs-strip" class="needs-strip" aria-label="Needs you"></section>
+
+    <div class="atlas-workspace">
+      <main class="atlas-stage" aria-label="Lantern map">
+        <!-- Hidden test mode bar (?test=1 only) -->
+        <div id="test-bar" class="test-bar" hidden role="group" aria-label="Layout test presets">
+          <button type="button" data-preset="0">0</button>
+          <button type="button" data-preset="1">1</button>
+          <button type="button" data-preset="3">3</button>
+          <button type="button" data-preset="14">14</button>
+          <button type="button" data-preset="60">60</button>
+          <button type="button" data-preset="camp20">1×20</button>
+          <button type="button" data-preset="long">Long</button>
+        </div>
+
+        <div id="atlas-canvas-area" class="atlas-canvas-area">
+          <svg id="atlas-svg" role="img" aria-label="Engraved map of Lantern quests and Citadel"></svg>
+          <canvas id="fx-canvas" aria-hidden="true"></canvas>
+        </div>
+
+        <!-- Wish line: plain words, stays above phone keyboard -->
+        <div class="wish-bar-wrap">
+          <form id="wish-form" class="wish-form" autocomplete="off">
+            <label for="wish-input" class="sr-only">Tell Lantern what you want</label>
+            <input id="wish-input" class="wish-input" type="text" placeholder="Tell Lantern what you want">
+            <button type="submit" class="btn btn-blood btn-sm">Send</button>
+          </form>
+        </div>
+      </main>
+
+      <!-- Desktop right panel / Phone bottom sheet (keeps map visible above!) -->
+      <aside id="atlas-sheet" class="atlas-sheet" data-sheet-open="false" data-mode="place" aria-label="Details">
+        <div class="sheet-handle-bar">
+          <span style="width:36px" aria-hidden="true"></span>
+          <span class="sheet-grab" aria-hidden="true"></span>
+          <button type="button" id="sheet-close" class="sheet-close" aria-label="Close panel">&times;</button>
+        </div>
+
+        <div class="sheet-tabs" role="tablist">
+          <button type="button" id="tab-detail" class="sheet-tab" role="tab" aria-selected="true">Selected</button>
+          <button type="button" id="tab-god" class="sheet-tab" role="tab" aria-selected="false">God · Lantern</button>
+        </div>
+
+        <div id="sheet-detail" class="sheet-body"></div>
+        <div id="sheet-god" class="sheet-body" hidden></div>
+      </aside>
+    </div>
+
+    <nav id="tabbar" class="tabbar" aria-label="Main"></nav>
+  </div>
+
+  <script src="layout.js"></script>
+  <script src="citadel.js"></script>
+  <script src="data.js"></script>
+  <script src="game.js"></script>
+  <script>
+    (function () {
+      "use strict";
+      var L = window.ATLAS_LAYOUT;
+      var C = window.ATLAS_CITADEL;
+      var D = window.GAME_DATA;
+      var UI = window.GAME_UI;
+
+      var params = new URLSearchParams(location.search);
+      var testMode = params.get("test") === "1";
+      var activePreset = params.get("preset") || "14";
+      var state = D.loadState();
+      var fx = UI.createFx(document.getElementById("fx-canvas"));
+
+      // Selection state: "place" (questId or foldedId), "citadel", or "god"
+      var sheetMode = location.hash === "#god" ? "god" : (params.get("select") === "citadel" ? "citadel" : "place");
+      var selectedId = params.get("select") && params.get("select") !== "citadel"
+        ? params.get("select")
+        : (state.quests.find(function (q) { return q.needs; }) || state.quests[0] || {}).id || null;
+      // On desktop panel is always visible; on phone sheet starts closed unless explicitly opened via tap / ?sheet=1 / #god
+      var phoneSheetOpen = location.hash === "#god" || params.get("sheet") === "1" || params.get("select") === "citadel";
+      var lastLayout = null;
+
+      if (testMode) {
+        var tb = document.getElementById("test-bar");
+        tb.hidden = false;
+        tb.querySelectorAll("[data-preset]").forEach(function (b) {
+          b.setAttribute("aria-pressed", String(b.getAttribute("data-preset") === activePreset));
+          b.addEventListener("click", function () {
+            var p = b.getAttribute("data-preset");
+            var u = new URL(location.href);
+            u.searchParams.set("test", "1");
+            u.searchParams.set("preset", p);
+            location.href = u.toString();
+          });
+        });
+      }
+
+      function isPhoneLayout() {
+        return window.innerWidth <= 900;
+      }
+
+      function burstAt(x, y, color) {
+        var svg = document.getElementById("atlas-svg");
+        var area = document.getElementById("atlas-canvas-area");
+        if (!svg || !area || !lastLayout) return;
+        var sr = svg.getBoundingClientRect();
+        var ar = area.getBoundingClientRect();
+        fx.burst((sr.left - ar.left) + (x / lastLayout.width) * sr.width, (sr.top - ar.top) + (y / lastLayout.height) * sr.height, color);
+      }
+
+      // --- Real 1-Tap Moves ---
+      function approvePlan(qId) {
+        var q = state.quests.find(function (x) { return x.id === qId; });
+        if (!q) return;
+        q.state = "building";
+        q.needs = false;
+        q.now = "Builders started 3 tasks in parallel (~16 min).";
+        q.next = "Judge checks the build, then it goes live by itself.";
+        q.you = "Nothing to do.";
+        state.chat.push({ from: "god", who: "Lantern", time: "Now", text: "Started " + q.title + ". Builders are working on it now." });
+        D.saveState(state);
+        var p = lastLayout && lastLayout.places.find(function (x) { return x.id === qId; });
+        if (p) burstAt(p.x, p.y, "#ff4f61");
+        UI.toast("Started: " + q.title);
+        renderAll();
+      }
+
+      function answerStuck(qId, choiceIdx) {
+        var q = state.quests.find(function (x) { return x.id === qId; });
+        if (!q || !q.choices) return;
+        var pick = q.choices[choiceIdx] || q.choices[0];
+        q.state = "building";
+        q.needs = false;
+        q.choices = null;
+        q.now = pick.reply;
+        q.next = "Judge verifies the fix, then it goes live by itself.";
+        q.you = "Nothing to do.";
+        var waiting = state.quests.find(function (x) { return x.blockedBy === qId; });
+        if (waiting) {
+          waiting.now = "Unblocked — preparing branch from main.";
+          waiting.you = "Nothing to do.";
+        }
+        state.chat.push({ from: "me", who: "You", time: "Now", text: q.title + ": " + pick.label + "." });
+        state.chat.push({ from: "god", who: "Lantern", time: "Now", text: pick.reply + " The Citadel crack is repaired." });
+        D.saveState(state);
+        var p = lastLayout && lastLayout.places.find(function (x) { return x.id === qId; });
+        if (p) burstAt(p.x, p.y, "#f2b632");
+        UI.toast("Repaired — " + pick.label);
+        if (sheetMode === "citadel") renderSheet();
+        renderAll();
+      }
+
+      function putLiveAskMode(qId) {
+        var q = state.quests.find(function (x) { return x.id === qId; });
+        if (!q) return;
+        q.state = "live";
+        q.needs = false;
+        q.justWentLive = true;
+        q.now = "It is live on lantern.example.invalid.";
+        q.next = "Relic saved in Trophy Hall.";
+        q.you = "Tap Try it to see what is new.";
+        D.saveState(state);
+        var p = lastLayout && lastLayout.places.find(function (x) { return x.id === qId; });
+        if (p) burstAt(p.x, p.y, "#ff4f61");
+        UI.toast(q.title + " is live.");
+        renderAll();
+      }
+
+      function sendWish(text) {
+        var clean = (text || "").trim();
+        if (!clean) return;
+        var nextN = state.quests.reduce(function (m, q) { return Math.max(m, q.n || 0); }, 19) + 1;
+        var nq = {
+          id: "q" + nextN,
+          n: nextN,
+          campaign: null,
+          title: clean,
+          state: "building",
+          needs: false,
+          heroes: ["sable"],
+          now: "Sable is planning your wish (~3 min).",
+          next: "Plan will appear in gold for Go.",
+          you: "Nothing yet."
+        };
+        state.quests.push(nq);
+        state.chat.push({ from: "me", who: "You", time: "Now", text: clean });
+        state.chat.push({ from: "god", who: "Lantern", time: "Now", text: "Added \"" + clean + "\" to the map. Sable is planning it now." });
+        D.saveState(state);
+        selectedId = nq.id;
+        sheetMode = "place";
+        phoneSheetOpen = true;
+        renderAll();
+        var p = lastLayout && lastLayout.places.find(function (x) { return x.id === nq.id; });
+        if (p) burstAt(p.x, p.y, "#ff4f61");
+        UI.toast("Sent to Lantern.");
+      }
+
+      // --- Render Needs-You Top Strip ---
+      function renderNeeds() {
+        var el = document.getElementById("needs-strip");
+        var list = state.quests.filter(function (q) { return q.needs; });
+        if (!list.length) {
+          el.hidden = true;
+          return;
+        }
+        el.hidden = false;
+
+        var html = '<div class="needs-lead"><span class="pip-gold">' + list.length + "</span><span>Needs you</span></div>";
+        list.forEach(function (q) {
+          var btn = "";
+          if (q.state === "needs-plan") {
+            btn = '<button type="button" class="btn btn-gold btn-sm" data-top-move="go" data-id="' + q.id + '">Go</button>';
+          } else if (q.state === "needs-live") {
+            btn = '<button type="button" class="btn btn-gold btn-sm" data-top-move="live" data-id="' + q.id + '">Put live</button>';
+          } else if (q.state === "stuck") {
+            btn = '<button type="button" class="btn btn-gold btn-sm" data-top-move="answer" data-id="' + q.id + '">Answer</button>';
+          }
+          html +=
+            '<article class="needs-chip">' +
+            '<div class="needs-chip-body">' +
+            '<div class="needs-chip-title">' + q.title + "</div>" +
+            '<div class="needs-chip-sub">' + q.you + "</div>" +
+            "</div>" + btn + "</article>";
+        });
+
+        el.innerHTML = html;
+        el.querySelectorAll("[data-top-move]").forEach(function (b) {
+          b.addEventListener("click", function () {
+            var kind = b.getAttribute("data-top-move");
+            var id = b.getAttribute("data-id");
+            if (kind === "go") approvePlan(id);
+            else if (kind === "live") putLiveAskMode(id);
+            else if (kind === "answer") {
+              selectedId = id;
+              sheetMode = "place";
+              phoneSheetOpen = true;
+              renderAll();
+            }
+          });
+        });
+      }
+
+      // --- Render Auto-Laid-Out Engraved Blood Atlas + Keep Citadel ---
+      function renderMap() {
+        var area = document.getElementById("atlas-canvas-area");
+        var svg = document.getElementById("atlas-svg");
+        var rect = area.getBoundingClientRect();
+        var W = Math.max(320, Math.round(rect.width || (isPhoneLayout() ? window.innerWidth : window.innerWidth - 368)));
+        var H = Math.max(340, Math.round(rect.height || 520));
+
+        var layout = L.layoutAtlas({
+          campaigns: state.campaigns,
+          quests: state.quests,
+          width: W,
+          height: H
+        });
+        lastLayout = layout;
+
+        svg.setAttribute("viewBox", "0 0 " + layout.width + " " + layout.height);
+
+        var liveCount = state.quests.filter(function (q) { return q.state === "live"; }).length;
+        var stuckCount = state.quests.filter(function (q) { return q.state === "stuck"; }).length;
+
+        var out = [];
+        // Subtle engraved rings & topographic lines (NO compass letters!)
+        var cx = layout.citadel.cx;
+        var cy = layout.citadel.cy;
+        var maxR = Math.min(layout.width, layout.height) * 0.48;
+        out.push('<g aria-hidden="true">');
+        out.push('<circle class="map-ring" cx="' + cx + '" cy="' + cy + '" r="' + Math.round(maxR * 0.45) + '"/>');
+        out.push('<circle class="map-ring-dashed" cx="' + cx + '" cy="' + cy + '" r="' + Math.round(maxR * 0.78) + '"/>');
+        out.push('<circle class="map-ring" cx="' + cx + '" cy="' + cy + '" r="' + Math.round(maxR * 1.08) + '"/>');
+        out.push('<path class="map-topo" d="M0 ' + Math.round(H * 0.28) + " Q" + Math.round(W * 0.3) + " " + Math.round(H * 0.2) + " " + Math.round(W * 0.58) + " " + Math.round(H * 0.26) + " T" + W + " " + Math.round(H * 0.22) + '"/>');
+        out.push('<path class="map-topo" d="M0 ' + Math.round(H * 0.74) + " Q" + Math.round(W * 0.35) + " " + Math.round(H * 0.82) + " " + Math.round(W * 0.65) + " " + Math.round(H * 0.72) + " T" + W + " " + Math.round(H * 0.78) + '"/>');
+        out.push("</g>");
+
+        // Arterial Campaign Veins
+        out.push("<g>");
+        layout.veins.forEach(function (v) {
+          out.push('<path class="vein-bed" d="' + v.d + '"/>');
+          out.push('<path class="vein-line" data-flow="' + v.flow + '" d="' + v.d + '"/>');
+          if (v.flow === "active") {
+            out.push('<path class="vein-pulse" d="' + v.d + '"/>');
+          }
+        });
+        layout.cracks.forEach(function (cr) {
+          out.push('<path class="vein-crack" d="' + cr.d + '"/>');
+        });
+        out.push("</g>");
+
+        // The Keep Citadel in the middle of the map!
+        out.push(C.renderMapCitadel(layout.citadel, liveCount, stuckCount, sheetMode === "citadel" && (!isPhoneLayout() || phoneSheetOpen)));
+
+        // Quest Places & Folded Campaign Pieces
+        out.push("<g>");
+        layout.places.forEach(function (p) {
+          var isSel = sheetMode === "place" && p.id === selectedId && (!isPhoneLayout() || phoneSheetOpen);
+          var r = p.r;
+          out.push(
+            '<g class="place-node" tabindex="0" role="button" data-pid="' + p.id + '" data-needs="' + (!!p.needs) + '" data-selected="' + isSel + '" transform="translate(' + p.x + "," + p.y + ')" aria-label="' + p.title.replace(/"/g, "&quot;") + '">'
+          );
+          // 44px invisible touch hit area
+          out.push('<circle r="22" fill="transparent"/>');
+          if (p.needs) {
+            out.push('<polygon class="place-beacon" points="0,' + (-r - 5) + " " + (r + 5) + ",0 0," + (r + 5) + " " + (-r - 5) + ',0"/>');
+          }
+          out.push('<circle class="place-focus" r="' + (r + 5) + '"/>');
+
+          if (p.kind === "folded-live") {
+            // One lit crimson piece representing finished quests of a long campaign
+            out.push('<polygon points="0,' + (-r) + " " + (r + 3) + ",0 0," + r + " " + (-r - 3) + ',0" fill="var(--blood)" stroke="var(--silver-bright)" stroke-width="1.6"/>');
+            out.push('<text y="3.5" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="750">' + p.count + "</text>");
+          } else if (p.kind === "folded-planned") {
+            out.push('<polygon points="0,' + (-r) + " " + (r + 2) + ",0 0," + r + " " + (-r - 2) + ',0" fill="var(--ground)" stroke="var(--vein-planned)" stroke-width="1.5" stroke-dasharray="3 2"/>');
+            out.push('<text y="3.5" text-anchor="middle" fill="var(--dim)" font-size="9.5" font-weight="700">+' + p.count + "</text>");
+          } else if (p.state === "live") {
+            out.push('<polygon points="0,' + (-r) + " " + r + ",0 0," + r + " " + (-r) + ',0" fill="var(--blood)" stroke="var(--silver-bright)" stroke-width="1.6"/>');
+            out.push('<polygon points="0,' + (-Math.round(r * 0.45)) + " " + Math.round(r * 0.45) + ",0 0," + Math.round(r * 0.45) + " " + (-Math.round(r * 0.45)) + ',0" fill="var(--silver-bright)"/>');
+          } else if (p.state === "building") {
+            out.push('<polygon points="0,' + (-r) + " " + Math.round(r * 0.9) + "," + Math.round(-r * 0.5) + " " + Math.round(r * 0.9) + "," + Math.round(r * 0.5) + " 0," + r + " " + Math.round(-r * 0.9) + "," + Math.round(r * 0.5) + " " + Math.round(-r * 0.9) + "," + Math.round(-r * 0.5) + '" fill="var(--plate)" stroke="var(--blood-bright)" stroke-width="2"/>');
+            out.push('<polygon points="0,' + (-Math.round(r * 0.55)) + " " + Math.round(r * 0.55) + ",0 0," + Math.round(r * 0.55) + " " + (-Math.round(r * 0.55)) + ',0" fill="var(--blood)"/>');
+          } else if (p.state === "judging") {
+            var o = Math.round(r * 0.45);
+            out.push('<polygon points="' + (-o) + "," + (-r) + " " + o + "," + (-r) + " " + r + "," + (-o) + " " + r + "," + o + " " + o + "," + r + " " + (-o) + "," + r + " " + (-r) + "," + o + " " + (-r) + "," + (-o) + '" fill="var(--plate)" stroke="var(--silver-bright)" stroke-width="1.9"/>');
+            var xk = Math.round(r * 0.48);
+            out.push('<path d="M' + (-xk) + " " + (-xk) + "L" + xk + " " + xk + "M" + xk + " " + (-xk) + "L" + (-xk) + " " + xk + '" stroke="var(--blood-bright)" stroke-width="2.1" stroke-linecap="square"/>');
+          } else if (p.state === "stuck") {
+            var o2 = Math.round(r * 0.45);
+            out.push('<polygon points="' + (-o2) + "," + (-r) + " " + o2 + "," + (-r) + " " + r + "," + (-o2) + " " + r + "," + o2 + " " + o2 + "," + r + " " + (-o2) + "," + r + " " + (-r) + "," + o2 + " " + (-r) + "," + (-o2) + '" fill="var(--gold-soft)" stroke="var(--gold)" stroke-width="2.1"/>');
+            out.push('<path d="M-4 -9L3 -1L-3 3L5 10" fill="none" stroke="var(--blood-bright)" stroke-width="2.2" stroke-linecap="square"/>');
+          } else if (p.state === "needs-plan" || p.state === "needs-live") {
+            out.push('<polygon points="0,' + (-r) + " " + r + ",0 0," + r + " " + (-r) + ',0" fill="var(--gold-soft)" stroke="var(--gold)" stroke-width="2.1"/>');
+            out.push('<polygon points="0,' + (-Math.round(r * 0.45)) + " " + Math.round(r * 0.45) + ",0 0," + Math.round(r * 0.45) + " " + (-Math.round(r * 0.45)) + ',0" fill="var(--gold)"/>');
+          } else if (p.state === "waiting") {
+            out.push('<polygon points="0,' + (-r) + " " + r + ",0 0," + r + " " + (-r) + ',0" fill="var(--plate)" stroke="var(--silver-mid)" stroke-width="1.5" stroke-dasharray="3 2"/>');
+            out.push('<line x1="-3.5" y1="-4.5" x2="-3.5" y2="4.5" stroke="var(--silver)" stroke-width="1.7"/>');
+            out.push('<line x1="3.5" y1="-4.5" x2="3.5" y2="4.5" stroke="var(--silver)" stroke-width="1.7"/>');
+          } else {
+            out.push('<polygon points="0,' + (-r + 1) + " " + (r - 1) + ",0 0," + (r - 1) + " " + (-r + 1) + ',0" fill="var(--ground)" stroke="var(--vein-planned)" stroke-width="1.5"/>');
+            out.push('<circle r="2.2" fill="var(--vein-planned)"/>');
+          }
+
+          // Hero initial pip on active/judging/stuck signs
+          if (p.heroes && p.heroes.length && (p.state === "building" || p.state === "judging" || p.state === "stuck")) {
+            var h0 = D.HEROES.find(function (x) { return x.id === p.heroes[0]; });
+            out.push(
+              '<g transform="translate(' + (r + 3) + "," + (-r + 1) + ')">' +
+              '<circle class="hero-pip" r="7"/>' +
+              '<text y="3" text-anchor="middle" fill="var(--silver-bright)" font-size="8.5" font-weight="700">' + (h0 ? h0.name[0] : "H") + "</text>" +
+              "</g>"
+            );
+          }
+          out.push("</g>");
+        });
+        out.push("</g>");
+
+        // Collision-free Labels (ONLY for running, stuck, needs-you — full title on up to 2 lines!)
+        out.push("<g>");
+        layout.labels.forEach(function (lb) {
+          var isSel = sheetMode === "place" && lb.placeId === selectedId && (!isPhoneLayout() || phoneSheetOpen);
+          if (lb.leader) {
+            out.push('<line class="label-leader" x1="' + lb.leader.x1 + '" y1="' + lb.leader.y1 + '" x2="' + lb.leader.x2 + '" y2="' + lb.leader.y2 + '"/>');
+          }
+          out.push('<g data-pid="' + lb.placeId + '" style="cursor:pointer">');
+          out.push('<rect class="label-box" data-needs="' + (!!lb.needs) + '" data-selected="' + isSel + '" x="' + lb.x + '" y="' + lb.y + '" width="' + lb.w + '" height="' + lb.h + '" rx="3"/>');
+          var tx = Math.round(lb.x + lb.w / 2);
+          lb.lines.forEach(function (line, li) {
+            var ty = Math.round(lb.y + 13 + li * lb.lineH);
+            out.push('<text class="label-title" x="' + tx + '" y="' + ty + '" text-anchor="middle" font-size="' + lb.fontSize + '">' + escapeXml(line) + "</text>");
+          });
+          var subY = Math.round(lb.y + lb.h - 6);
+          var isAct = lb.state === "building" || lb.state === "judging";
+          out.push('<text class="label-sub" data-needs="' + (!!lb.needs) + '" data-active="' + (!lb.needs && isAct) + '" x="' + tx + '" y="' + subY + '" text-anchor="middle" font-size="10">' + escapeXml(lb.sub) + "</text>");
+          out.push("</g>");
+        });
+        out.push("</g>");
+
+        if (state.quests.length === 0) {
+          out.push('<text x="' + cx + '" y="' + (cy + layout.citadel.h / 2 + 34) + '" text-anchor="middle" fill="var(--dim)" font-size="13.5">No quests yet — tell Lantern what you want below.</text>');
+        }
+
+        svg.innerHTML = out.join("");
+
+        // Bind place taps & keyboard
+        svg.querySelectorAll("[data-pid]").forEach(function (el) {
+          function openPlace(e) {
+            if (e) e.stopPropagation();
+            selectedId = el.getAttribute("data-pid");
+            sheetMode = "place";
+            phoneSheetOpen = true;
+            renderMap();
+            renderSheet();
+          }
+          el.addEventListener("click", openPlace);
+          el.addEventListener("keydown", function (e) {
+            if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openPlace(e); }
+          });
+        });
+
+        // Bind Citadel tap -> 1-line why cracked + repair button!
+        var cit = svg.querySelector("[data-citadel]");
+        if (cit) {
+          function openCitadel(e) {
+            if (e) e.stopPropagation();
+            sheetMode = "citadel";
+            phoneSheetOpen = true;
+            renderMap();
+            renderSheet();
+          }
+          cit.addEventListener("click", openCitadel);
+          cit.addEventListener("keydown", function (e) {
+            if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openCitadel(e); }
+          });
+        }
+      }
+
+      function escapeXml(s) {
+        return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      }
+
+      // --- Render Bottom Sheet (Phone) / Right Panel (Desktop) ---
+      function renderSheet() {
+        var sheet = document.getElementById("atlas-sheet");
+        var detailEl = document.getElementById("sheet-detail");
+        var godEl = document.getElementById("sheet-god");
+        var tabDetail = document.getElementById("tab-detail");
+        var tabGod = document.getElementById("tab-god");
+
+        sheet.setAttribute("data-mode", sheetMode);
+        sheet.setAttribute("data-sheet-open", String(phoneSheetOpen));
+
+        tabDetail.setAttribute("aria-selected", String(sheetMode !== "god"));
+        tabGod.setAttribute("aria-selected", String(sheetMode === "god"));
+        tabDetail.textContent = sheetMode === "citadel" ? "Citadel" : "Selected place";
+
+        detailEl.hidden = sheetMode === "god";
+        godEl.hidden = sheetMode !== "god";
+
+        // 1. God Chat panel
+        godEl.innerHTML =
+          '<div class="chat-list">' +
+          state.chat.map(function (m) {
+            return (
+              '<div class="chat-msg" data-from="' + m.from + '">' +
+              '<div class="chat-head"><b>' + m.who + '</b><span class="num">' + m.time + "</span></div>" +
+              "<div>" + m.text + "</div></div>"
+            );
+          }).join("") +
+          "</div>";
+
+        // 2. Citadel 1-line crack & repair sheet
+        if (sheetMode === "citadel") {
+          var liveN = state.quests.filter(function (q) { return q.state === "live"; }).length;
+          var stuckQ = state.quests.find(function (q) { return q.state === "stuck"; });
+          if (stuckQ) {
+            detailEl.innerHTML =
+              '<div style="display:grid;gap:10px">' +
+              '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+              '<h2 style="font-size:17px;font-weight:720">Lantern Citadel</h2>' +
+              '<span class="state-tag" data-needs="true">Cracked</span>' +
+              "</div>" +
+              '<p style="font-size:14px">Cracked because <b>' + stuckQ.title + "</b> is stuck: two tabs edited the same bookmark while offline.</p>" +
+              '<div class="actions-row">' +
+              (stuckQ.choices ? stuckQ.choices.map(function (c, i) {
+                return '<button type="button" class="btn btn-gold btn-sm" data-cit-fix="' + i + '">' + c.label + "</button>";
+              }).join("") : '<a class="btn btn-gold btn-sm" href="quest.html?q=' + stuckQ.id + '">Open stuck quest</a>') +
+              "</div></div>";
+            detailEl.querySelectorAll("[data-cit-fix]").forEach(function (b) {
+              b.addEventListener("click", function () {
+                answerStuck(stuckQ.id, Number(b.getAttribute("data-cit-fix")));
+              });
+            });
+          } else {
+            detailEl.innerHTML =
+              '<div style="display:grid;gap:8px">' +
+              '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+              '<h2 style="font-size:17px;font-weight:720">Lantern Citadel</h2>' +
+              '<span class="state-tag" data-state="live">Whole · ' + liveN + " live</span>" +
+              "</div>" +
+              '<p style="font-size:14px;color:var(--dim)">Standing whole with ' + liveN + " delivered quests and nothing stuck.</p>" +
+              '<div class="actions-row"><a class="btn btn-quiet btn-sm" href="trophies.html">Open Trophy Hall</a></div>' +
+              "</div>";
+          }
+          return;
+        }
+
+        // 3. Selected Place (or Folded Live/Planned Piece)
+        var node = lastLayout && lastLayout.places.find(function (x) { return x.id === selectedId; });
+        if (!node && state.quests.length) {
+          selectedId = state.quests[0].id;
+          node = lastLayout && lastLayout.places.find(function (x) { return x.id === selectedId; });
+        }
+        if (!node) {
+          detailEl.innerHTML = '<p class="muted" style="font-size:14px">Tell Lantern what you want below to start your first quest.</p>';
+          return;
+        }
+
+        // Folded piece (e.g. "3 live" or "+4 planned")
+        if (node.kind === "folded-live" || node.kind === "folded-planned") {
+          var included = state.quests.filter(function (q) { return (node.questIds || []).indexOf(q.id) >= 0; });
+          detailEl.innerHTML =
+            '<div style="display:grid;gap:10px">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+            '<h2 style="font-size:17px;font-weight:720">' + node.campaignName + " · " + node.title + "</h2>" +
+            '<span class="state-tag" data-state="' + node.state + '">' + (node.state === "live" ? "Live" : "Planned") + "</span>" +
+            "</div>" +
+            '<div style="display:grid;gap:6px">' +
+            included.map(function (q) {
+              return (
+                '<a href="quest.html?q=' + q.id + '" style="display:flex;justify-content:space-between;gap:8px;padding:9px 10px;background:var(--plate-2);border:1px solid var(--seam);border-radius:var(--radius-sm);font-size:13.5px">' +
+                "<b>" + q.title + '</b><span class="muted">' + (q.state === "live" ? "Live" : "Planned") + "</span></a>"
+              );
+            }).join("") +
+            "</div></div>";
+          return;
+        }
+
+        var q = state.quests.find(function (x) { return x.id === node.id; });
+        if (!q) return;
+
+        // One clear primary button per state
+        var primaryBtn = "";
+        var secondaryBtn = "";
+        if (q.state === "needs-plan") {
+          primaryBtn = '<button type="button" class="btn btn-gold" data-act="go">Go</button>';
+          secondaryBtn = '<a class="btn btn-quiet" href="quest.html?q=' + q.id + '">Open quest</a>';
+        } else if (q.state === "needs-live") {
+          primaryBtn = '<button type="button" class="btn btn-gold" data-act="live">Put live</button>';
+          secondaryBtn = '<a class="btn btn-quiet" href="quest.html?q=' + q.id + '">Open quest</a>';
+        } else if (q.state === "stuck" && q.choices) {
+          primaryBtn = q.choices.map(function (c, i) {
+            return '<button type="button" class="btn btn-gold btn-sm" data-choice="' + i + '">' + c.label + "</button>";
+          }).join("");
+        } else if (q.state === "live") {
+          primaryBtn = '<a class="btn btn-blood" href="quest.html?q=' + q.id + '">Try it</a>';
+        } else {
+          primaryBtn = '<a class="btn btn-blood" href="quest.html?q=' + q.id + '">Open quest</a>';
+        }
+
+        var badgeTxt =
+          q.state === "live" ? "Live"
+            : q.state === "building" ? "Building"
+              : q.state === "judging" ? "Judge, round 2"
+                : q.state === "stuck" ? "Stuck"
+                  : q.state === "needs-plan" ? "Plan ready"
+                    : q.state === "needs-live" ? "Ready to put live"
+                      : q.state === "waiting" ? "Waiting"
+                        : "Planned";
+
+        detailEl.innerHTML =
+          '<div style="display:grid;gap:4px">' +
+          '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+          '<span class="muted" style="font-size:12.5px">' + node.campaignName + "</span>" +
+          '<span class="state-tag" data-state="' + q.state + '" data-needs="' + (!!q.needs) + '">' + badgeTxt + "</span>" +
+          "</div>" +
+          '<h2 style="font-size:18px;font-weight:720;letter-spacing:-0.015em;line-height:1.25">' + q.title + "</h2>" +
+          "</div>" +
+          '<div class="plain-box" data-needs="' + (!!q.needs) + '">' +
+          '<div class="plain-row"><span class="plain-key">Now</span><span class="plain-val">' + q.now + "</span></div>" +
+          '<div class="plain-row"><span class="plain-key">Next</span><span class="plain-val">' + q.next + "</span></div>" +
+          '<div class="plain-row" data-gold="' + (!!q.needs) + '"><span class="plain-key">You</span><span class="plain-val">' + q.you + "</span></div>" +
+          "</div>" +
+          '<div class="actions-row">' + primaryBtn + secondaryBtn + "</div>";
+
+        var gBtn = detailEl.querySelector("[data-act='go']");
+        if (gBtn) gBtn.addEventListener("click", function () { approvePlan(q.id); });
+        var lBtn = detailEl.querySelector("[data-act='live']");
+        if (lBtn) lBtn.addEventListener("click", function () { putLiveAskMode(q.id); });
+        detailEl.querySelectorAll("[data-choice]").forEach(function (b) {
+          b.addEventListener("click", function () { answerStuck(q.id, Number(b.getAttribute("data-choice"))); });
+        });
+      }
+
+      function toggleGod() {
+        if (sheetMode === "god" && phoneSheetOpen && isPhoneLayout()) {
+          phoneSheetOpen = false;
+          sheetMode = "place";
+        } else {
+          sheetMode = "god";
+          phoneSheetOpen = true;
+        }
+        renderAll();
+      }
+
+      function renderAll() {
+        UI.renderChrome(sheetMode === "god" && (!isPhoneLayout() || phoneSheetOpen) ? "god" : "atlas", {
+          onGodClick: toggleGod
+        });
+        renderNeeds();
+        renderMap();
+        renderSheet();
+      }
+
+      document.getElementById("tab-detail").addEventListener("click", function () {
+        if (sheetMode === "god") sheetMode = "place";
+        renderAll();
+      });
+      document.getElementById("tab-god").addEventListener("click", function () {
+        sheetMode = "god";
+        phoneSheetOpen = true;
+        renderAll();
+      });
+      document.getElementById("sheet-close").addEventListener("click", function () {
+        phoneSheetOpen = false;
+        if (sheetMode === "god") sheetMode = "place";
+        renderAll();
+      });
+
+      // Tapping empty map closes phone sheet cleanly
+      document.getElementById("atlas-svg").addEventListener("click", function (e) {
+        if (e.target.id === "atlas-svg" && isPhoneLayout() && phoneSheetOpen) {
+          phoneSheetOpen = false;
+          renderAll();
+        }
+      });
+
+      document.getElementById("wish-form").addEventListener("submit", function (e) {
+        e.preventDefault();
+        var inp = document.getElementById("wish-input");
+        sendWish(inp.value);
+        inp.value = "";
+      });
+
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && phoneSheetOpen) {
+          phoneSheetOpen = false;
+          renderAll();
+        }
+      });
+
+      var resizeTimer = null;
+      window.addEventListener("resize", function () {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(renderMap, 60);
+      });
+
+      renderAll();
+    })();
+  </script>
+</body>
+</html>

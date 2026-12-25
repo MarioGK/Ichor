@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Trophy Hall — Lantern · Ichor</title>
+  <link rel="stylesheet" href="game.css">
+</head>
+<body>
+  <div class="shell">
+    <header id="topbar" class="topbar"></header>
+
+    <main class="page-wrap">
+      <div class="page-head">
+        <div class="page-title-group">
+          <div class="crumb">
+            <a href="index.html" style="font-weight:660;color:var(--text)">&larr; Atlas</a>
+            <span>Delivered quests</span>
+          </div>
+          <h1 class="page-title">Trophy hall</h1>
+          <p class="page-sub">Each live quest leaves one relic: what is new in one sentence, who built it, and when it went live.</p>
+        </div>
+
+        <div class="seg" role="group" aria-label="Filter by campaign">
+          <button type="button" data-camp="all" aria-pressed="true">All</button>
+          <button type="button" data-camp="Reading & Print" aria-pressed="false">Reading &amp; Print</button>
+          <button type="button" data-camp="Sync & Offline" aria-pressed="false">Sync &amp; Offline</button>
+          <button type="button" data-camp="Mobile Touch" aria-pressed="false">Mobile Touch</button>
+          <button type="button" data-camp="Solo" aria-pressed="false">Solo</button>
+        </div>
+      </div>
+
+      <section id="relic-grid" class="relic-grid" aria-label="Relics"></section>
+    </main>
+
+    <nav id="tabbar" class="tabbar" aria-label="Main"></nav>
+  </div>
+
+  <script src="data.js"></script>
+  <script src="game.js"></script>
+  <script>
+    (function () {
+      "use strict";
+      var D = window.GAME_DATA;
+      var UI = window.GAME_UI;
+      var filter = "all";
+
+      function render() {
+        UI.renderChrome("trophies");
+        var list = filter === "all" ? D.RELICS : D.RELICS.filter(function (r) { return r.campaign === filter; });
+
+        document.getElementById("relic-grid").innerHTML = list.map(function (r) {
+          var builders = r.builders.map(function (hid) {
+            var h = D.HEROES.find(function (x) { return x.id === hid; });
+            return '<a href="heroes.html" style="display:inline-flex;align-items:center;gap:5px;color:var(--text);font-weight:600">' + D.heroSigilSvg(hid, 22) + (h ? h.name : hid) + "</a>";
+          }).join("");
+
+          return (
+            '<article class="plate ' + (r.fresh ? "plate-blood" : "") + ' relic-card">' +
+            '<div class="relic-top">' +
+            '<div class="relic-plinth"><svg width="42" height="42" viewBox="0 0 64 64" aria-hidden="true">' + r.glyph + "</svg></div>" +
+            '<div style="display:grid;gap:2px;min-width:0">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px">' +
+            '<span class="muted" style="font-size:12px">' + r.campaign + "</span>" +
+            (r.fresh ? '<span class="pip-blood">Live</span>' : "") +
+            "</div>" +
+            '<h2 style="font-size:16px;font-weight:700">' + r.title + "</h2>" +
+            "</div></div>" +
+            '<p style="font-size:14px">' + r.brought + "</p>" +
+            '<div class="relic-foot">' +
+            '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">' + builders + "</div>" +
+            '<span class="num">' + r.when + "</span>" +
+            "</div>" +
+            '<details class="fold"><summary>Proof &amp; live link</summary><div class="fold-body mono">Commit ' + r.commit + " · " + r.liveUrl + "</div></details>" +
+            "</article>"
+          );
+        }).join("");
+      }
+
+      document.querySelectorAll("[data-camp]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          filter = b.getAttribute("data-camp");
+          document.querySelectorAll("[data-camp]").forEach(function (x) { x.setAttribute("aria-pressed", String(x === b)); });
+          render();
+        });
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quest — Lantern · Ichor</title>
+  <link rel="stylesheet" href="game.css">
+</head>
+<body>
+  <div class="shell">
+    <header id="topbar" class="topbar"></header>
+    <main id="quest-page" class="page-wrap"></main>
+    <nav id="tabbar" class="tabbar" aria-label="Main"></nav>
+  </div>
+
+  <script src="data.js"></script>
+  <script src="game.js"></script>
+  <script>
+    (function () {
+      "use strict";
+      var D = window.GAME_DATA;
+      var UI = window.GAME_UI;
+      var state = D.loadState();
+      var params = new URLSearchParams(location.search);
+      var qId = params.get("q") || "q14";
+      var paused = false;
+      var notes = [];
+
+      function getQuest() {
+        return state.quests.find(function (x) { return x.id === qId; }) || state.quests.find(function (x) { return x.id === "q14"; }) || state.quests[0];
+      }
+
+      // Engraved Judge Fight SVG (Round 2 or Passed Victory)
+      function judgeFightSvg(isVictory, problems) {
+        var split = isVictory ? 14 : 0;
+        var p1Done = isVictory || (problems && problems[0] && problems[0].status === "repaired");
+        var p2Done = isVictory || (problems && problems[1] && problems[1].status === "repaired");
+        var p3Done = isVictory || (problems && problems[2] && problems[2].status === "repaired");
+
+        return (
+          '<svg viewBox="0 0 260 250" role="img" aria-label="' +
+          (isVictory ? "Judge passed — quest is live" : "Judge, round 2: three problems found") + '">' +
+          '<circle cx="130" cy="122" r="106" fill="none" stroke="var(--ring-line)" stroke-width="1"/>' +
+          '<circle cx="130" cy="122" r="92" fill="none" stroke="' + (isVictory ? "var(--blood-bright)" : "var(--silver)") + '" stroke-width="' + (isVictory ? "2.8" : "1.7") + '"' + (isVictory ? "" : ' stroke-dasharray="120 14 120 14 120 14"') + "/>" +
+          '<g transform="translate(' + (-split) + ',0)">' +
+          '<path d="M124 30L78 66L64 122L84 180L124 212V170L98 145L92 122L100 94L124 75Z" fill="var(--plate)" stroke="var(--silver-bright)" stroke-width="2"/>' +
+          '<line x1="48" y1="98" x2="112" y2="98" stroke="var(--silver)" stroke-width="2"/>' +
+          '<polygon points="48,98 36,126 60,126" fill="none" stroke="var(--silver)" stroke-width="1.8"/>' +
+          "</g>" +
+          '<g transform="translate(' + split + ',0)">' +
+          '<path d="M136 30L182 66L196 122L176 180L136 212V170L162 145L168 122L160 94L136 75Z" fill="var(--plate)" stroke="var(--silver-bright)" stroke-width="2"/>' +
+          '<line x1="148" y1="98" x2="212" y2="98" stroke="var(--silver)" stroke-width="2"/>' +
+          '<polygon points="212,98 200,126 224,126" fill="none" stroke="var(--silver)" stroke-width="1.8"/>' +
+          "</g>" +
+          (isVictory
+            ? '<path d="M130 66C141 88 150 106 150 126C150 146 141 162 130 174C119 162 110 146 110 126C110 106 119 88 130 66Z" fill="var(--blood)"/>' +
+              '<path d="M122 124L128 130L140 116" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="square"/>'
+            : '<line x1="130" y1="24" x2="130" y2="220" stroke="var(--silver-bright)" stroke-width="2"/>' +
+              '<polygon points="130,106 144,122 130,138 116,122" fill="var(--blood)" stroke="var(--silver-bright)" stroke-width="1.5"/>') +
+          // 3 problem notches on perimeter
+          '<g transform="translate(64,58)">' +
+          '<polygon points="0,-9 9,0 0,9 -9,0" fill="var(--plate)" stroke="' + (p1Done ? "var(--silver)" : "var(--blood-bright)") + '" stroke-width="2"/>' +
+          '<path d="M-3.5 0L-1 2.8L4.5 -2.8" fill="none" stroke="var(--silver-bright)" stroke-width="1.7"/>' +
+          "</g>" +
+          '<g transform="translate(196,58)">' +
+          '<polygon points="0,-9 9,0 0,9 -9,0" fill="' + (p2Done ? "var(--plate)" : "var(--blood)") + '" stroke="' + (p2Done ? "var(--silver)" : "var(--blood-bright)") + '" stroke-width="2"/>' +
+          (p2Done
+            ? '<path d="M-3.5 0L-1 2.8L4.5 -2.8" fill="none" stroke="var(--silver-bright)" stroke-width="1.7"/>'
+            : '<path d="M-3.5 -3.5L3.5 3.5M3.5 -3.5L-3.5 3.5" stroke="#fff" stroke-width="1.7"/>') +
+          "</g>" +
+          '<g transform="translate(130,214)">' +
+          '<polygon points="0,-10 10,0 0,10 -10,0" fill="' + (p3Done ? "var(--plate)" : "var(--gold-soft)") + '" stroke="' + (p3Done ? "var(--silver)" : "var(--gold)") + '" stroke-width="2.1"/>' +
+          (p3Done
+            ? '<path d="M-3.5 0L-1 2.8L4.5 -2.8" fill="none" stroke="var(--silver-bright)" stroke-width="1.7"/>'
+            : '<circle r="2.8" fill="var(--gold)"/>') +
+          "</g>" +
+          '<text x="130" y="242" text-anchor="middle" fill="' + (isVictory ? "var(--blood-bright)" : "var(--dim)") + '" font-size="11" font-family="var(--mono)">' +
+          (isVictory ? "JUDGE PASSED · LIVE" : "ROUND 2 · 3 FOUND · " + (p3Done ? "2" : "1") + " REPAIRED") +
+          "</text></svg>"
+        );
+      }
+
+      // Zoomed vein medallion for building quests
+      function veinMedallionSvg(q) {
+        return (
+          '<svg viewBox="0 0 280 176" role="img" aria-label="Vein showing ' + q.title + '">' +
+          '<circle cx="140" cy="88" r="74" fill="none" stroke="var(--ring-line)" stroke-width="1"/>' +
+          '<circle cx="140" cy="88" r="46" fill="none" stroke="var(--ring-line)" stroke-width="1" stroke-dasharray="3 5"/>' +
+          '<path class="vein-bed" d="M32 100 Q86 94 140 88"/>' +
+          '<path class="vein-line" data-flow="live" d="M32 100 Q86 94 140 88"/>' +
+          '<path class="vein-pulse" d="M32 100 Q86 94 140 88"/>' +
+          '<path class="vein-bed" d="M140 88 Q194 82 248 76"/>' +
+          '<path class="vein-line" data-flow="planned" d="M140 88 Q194 82 248 76"/>' +
+          '<g transform="translate(32,100)"><polygon points="0,-9 9,0 0,9 -9,0" fill="var(--blood)" stroke="var(--silver-bright)" stroke-width="1.4"/><text y="22" text-anchor="middle" fill="var(--dim)" font-size="10">Live</text></g>' +
+          '<g transform="translate(248,76)"><polygon points="0,-8 8,0 0,8 -8,0" fill="var(--ground)" stroke="var(--vein-planned)" stroke-width="1.4"/><text y="22" text-anchor="middle" fill="var(--dim)" font-size="10">Next</text></g>' +
+          '<g transform="translate(140,88)">' +
+          '<polygon points="0,-22 19,-11 19,11 0,22 -19,11 -19,-11" fill="var(--plate)" stroke="var(--blood-bright)" stroke-width="2.2"/>' +
+          '<polygon points="0,-11 10,0 0,11 -10,0" fill="var(--blood)"/>' +
+          '<text y="38" text-anchor="middle" fill="var(--text)" font-size="11.5" font-weight="700">Building now</text>' +
+          "</g>" +
+          '<g transform="translate(114,48)"><circle class="hero-pip" r="10"/><text y="3.5" text-anchor="middle" fill="var(--silver-bright)" font-size="9.5" font-weight="700">S</text></g>' +
+          '<g transform="translate(166,48)"><circle class="hero-pip" r="10"/><text y="3.5" text-anchor="middle" fill="var(--silver-bright)" font-size="9.5" font-weight="700">C</text></g>' +
+          "</svg>"
+        );
+      }
+
+      function render() {
+        UI.renderChrome("atlas");
+        var q = getQuest();
+        var root = document.getElementById("quest-page");
+        var campObj = D.CAMPAIGNS.find(function (c) { return c.id === q.campaign; });
+        var campName = campObj ? campObj.name : "Solo";
+
+        // 1. JUDGE ROUND 2 QUEST (Judge is part of the quest, NOT a separate tab!)
+        if (q.state === "judging") {
+          var probs = q.problems || [];
+          if (state.q15Answer && probs[2]) {
+            probs[2].status = "repaired";
+            probs[2].note = "Answered (" + state.q15Answer + ") — Bramble repaired and verified.";
+          }
+          var repCount = probs.filter(function (p) { return p.status === "repaired"; }).length;
+          var needsP3 = probs[2] && probs[2].status === "needs";
+
+          root.innerHTML =
+            '<section class="plate ' + (needsP3 ? "plate-gold" : "plate-blood") + ' quest-hero">' +
+            '<div class="quest-visual">' + judgeFightSvg(false, probs) + "</div>" +
+            '<div style="display:grid;gap:12px;align-content:start">' +
+            '<div class="crumb">' +
+            '<a href="index.html" style="font-weight:660;color:var(--text)">&larr; Atlas</a>' +
+            "<span>" + campName + "</span>" +
+            '<span class="state-tag" data-state="judging">With the Judge</span>' +
+            "</div>" +
+            '<h1 class="page-title">' + q.title + "</h1>" +
+            '<p style="font-size:15px;font-weight:660;color:var(--text)">Judge, round 2: 3 problems found, ' + repCount + " repaired</p>" +
+            '<div class="plain-box" data-needs="' + (!!needsP3) + '">' +
+            '<div class="plain-row"><span class="plain-key">Now</span><span class="plain-val">Round 1 found 3 problems (all repaired). Round 2 found 3 new checks: ' + repCount + " repaired, " + (3 - repCount) + " open.</span></div>" +
+            '<div class="plain-row"><span class="plain-key">Next</span><span class="plain-val">Goes live automatically on lantern.example.invalid once all 3 are repaired and re-tested.</span></div>' +
+            '<div class="plain-row" data-gold="' + (!!needsP3) + '"><span class="plain-key">You</span><span class="plain-val">' +
+            (needsP3 ? "Answer problem 3 below so Bramble can finish the repair." : "Nothing to do — Sable is finishing problem 2 automatically.") +
+            "</span></div></div>" +
+            '<p class="muted" style="font-size:12.5px">A round that finds nothing new while open problems remain is never a victory.</p>' +
+            "</div></section>" +
+
+            '<section style="display:grid;gap:10px" aria-label="Judge findings">' +
+            '<h2 class="section-title">Problems found in round 2</h2>' +
+            probs.map(function (p) {
+              var h = D.HEROES.find(function (x) { return x.id === p.who; });
+              var tag = p.status === "repaired" ? "Repaired" : p.status === "needs" ? "Needs your answer" : "Repairing";
+              var choicesHtml = p.status === "needs" && p.choices
+                ? '<div class="actions-row">' + p.choices.map(function (c) {
+                    return '<button type="button" class="btn btn-gold btn-sm" data-p3="' + c + '">' + c + "</button>";
+                  }).join("") + "</div>"
+                : "";
+              return (
+                '<article class="problem-card" data-status="' + p.status + '">' +
+                '<div class="problem-head">' +
+                '<b style="font-size:14.5px">' + p.n + ". " + p.title + "</b>" +
+                '<span class="state-tag" data-state="' + (p.status === "repaired" ? "live" : "building") + '" data-needs="' + (p.status === "needs") + '">' + tag + "</span>" +
+                "</div>" +
+                '<p class="muted" style="font-size:13.5px">' + p.detail + "</p>" +
+                '<div style="display:flex;align-items:center;gap:8px;font-size:13px">' +
+                (h ? D.heroSigilSvg(h.id, 24) : "") +
+                "<span>" + (p.note || "Bramble will apply your choice automatically.") + "</span>" +
+                "</div>" + choicesHtml + "</article>"
+              );
+            }).join("") +
+            "</section>";
+
+          root.querySelectorAll("[data-p3]").forEach(function (b) {
+            b.addEventListener("click", function () {
+              state.q15Answer = b.getAttribute("data-p3");
+              D.saveState(state);
+              UI.toast("Answered: " + state.q15Answer + ". Bramble repaired problem 3.");
+              render();
+            });
+          });
+          return;
+        }
+
+        // 2. MOMENT OF VICTORY (Live quest — happened automatically after Judge passed!)
+        if (q.state === "live" || q.state === "needs-live") {
+          var waitingAsk = q.state === "needs-live";
+          var builders = (q.heroes || []).map(function (hid) {
+            var h = D.HEROES.find(function (x) { return x.id === hid; });
+            return h ? '<a class="hero-chip" href="heroes.html">' + D.heroSigilSvg(h.id, 24) + "<b>" + h.name + "</b></a>" : "";
+          }).join("");
+
+          root.innerHTML =
+            '<section class="plate ' + (waitingAsk ? "plate-gold" : "plate-blood") + ' quest-hero">' +
+            '<div class="quest-visual">' + judgeFightSvg(true, null) + "</div>" +
+            '<div style="display:grid;gap:12px;align-content:start">' +
+            '<div class="crumb">' +
+            '<a href="index.html" style="font-weight:660;color:var(--text)">&larr; Atlas</a>' +
+            "<span>" + campName + "</span>" +
+            '<span class="state-tag" data-state="' + q.state + '" data-needs="' + waitingAsk + '">' + (waitingAsk ? "Ready to put live" : "Live on Lantern") + "</span>" +
+            "</div>" +
+            '<h1 class="page-title">' + q.title + "</h1>" +
+            '<p style="font-size:15px;font-weight:620">' + (q.brought || q.now) + "</p>" +
+            '<div class="plain-box" data-needs="' + waitingAsk + '">' +
+            '<div class="plain-row"><span class="plain-key">Now</span><span class="plain-val">' + q.now + "</span></div>" +
+            '<div class="plain-row"><span class="plain-key">Next</span><span class="plain-val">' + q.next + "</span></div>" +
+            '<div class="plain-row" data-gold="' + waitingAsk + '"><span class="plain-key">You</span><span class="plain-val">' + q.you + "</span></div>" +
+            "</div>" +
+            '<div class="actions-row">' +
+            (waitingAsk
+              ? '<button type="button" id="ask-put-live" class="btn btn-gold">Put live</button>'
+              : '<button type="button" id="try-live-btn" class="btn btn-blood">Try it</button>') +
+            '<a class="btn btn-quiet" href="trophies.html">View in Trophy Hall</a>' +
+            "</div>" +
+            (builders ? '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"><span class="muted" style="font-size:12.5px">Built by:</span>' + builders + "</div>" : "") +
+            '<details class="fold"><summary>Proof &amp; live commit</summary><div class="fold-body mono">Commit ' + (q.commit || "9b4d12e") + " · " + (q.tryUrl || "https://lantern.example.invalid") + "</div></details>" +
+            "</div></section>";
+
+          var tryBtn = document.getElementById("try-live-btn");
+          if (tryBtn) {
+            tryBtn.addEventListener("click", function () {
+              UI.toast("Opened " + (q.tryUrl || "lantern.example.invalid") + " in preview.");
+            });
+          }
+          var plBtn = document.getElementById("ask-put-live");
+          if (plBtn) {
+            plBtn.addEventListener("click", function () {
+              q.state = "live";
+              q.needs = false;
+              q.now = "It is live on lantern.example.invalid.";
+              q.you = "Tap Try it to see what is new.";
+              D.saveState(state);
+              UI.toast("Live on Lantern.");
+              render();
+            });
+          }
+          return;
+        }
+
+        // 3. ACTIVE BUILDING QUEST (default: Quest 14)
+        var tasks = q.tasks || [];
+        var doneN = tasks.filter(function (t) { return t.state === "done"; }).length;
+        var buildN = tasks.filter(function (t) { return t.state === "building"; }).length;
+
+        root.innerHTML =
+          '<section class="plate plate-blood quest-hero">' +
+          '<div class="quest-visual">' + veinMedallionSvg(q) + "</div>" +
+          '<div style="display:grid;gap:12px;align-content:start">' +
+          '<div class="crumb">' +
+          '<a href="index.html" style="font-weight:660;color:var(--text)">&larr; Atlas</a>' +
+          "<span>" + campName + "</span>" +
+          '<span class="state-tag" data-state="building">' + (paused ? "Paused" : "Building · 24 min") + "</span>" +
+          "</div>" +
+          '<h1 class="page-title">' + q.title + "</h1>" +
+          '<div class="plain-box">' +
+          '<div class="plain-row"><span class="plain-key">Now</span><span class="plain-val">' + (paused ? "Paused by you. Builders hold their branches cleanly." : q.now) + "</span></div>" +
+          '<div class="plain-row"><span class="plain-key">Next</span><span class="plain-val">' + q.next + "</span></div>" +
+          '<div class="plain-row"><span class="plain-key">You</span><span class="plain-val">' + (paused ? "Tap Resume whenever you want work to continue." : q.you) + "</span></div>" +
+          "</div>" +
+          '<div class="actions-row">' +
+          '<button type="button" id="pause-quest" class="btn btn-quiet btn-sm">' + (paused ? "Resume" : "Pause") + "</button>" +
+          '<a class="btn btn-quiet btn-sm" href="quest.html?q=q15">See Judge, round 2 (Q15)</a>' +
+          '<a class="btn btn-quiet btn-sm" href="quest.html?q=q12">See live victory (Q12)</a>' +
+          "</div></div></section>" +
+
+          '<div class="split-2">' +
+          '<section style="display:grid;gap:10px" aria-label="Tasks">' +
+          '<div style="display:flex;justify-content:space-between;align-items:baseline">' +
+          '<h2 class="section-title">Tasks</h2>' +
+          '<span class="muted num" style="font-size:13px">' + doneN + " done · " + buildN + " building</span>" +
+          "</div>" +
+          '<div class="task-list">' +
+          tasks.map(function (t) {
+            var h = D.HEROES.find(function (x) { return x.id === t.hero; });
+            var glyph = t.state === "done"
+              ? '<svg width="20" height="20" viewBox="0 0 22 22"><polygon points="11,2 20,11 11,20 2,11" fill="var(--blood)"/><path d="M7.5 11.2L10 13.7L14.8 8.6" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="square"/></svg>'
+              : '<svg width="20" height="20" viewBox="0 0 22 22"><polygon points="11,2 20,11 11,20 2,11" fill="var(--blood-deep)" stroke="var(--blood-bright)" stroke-width="1.8"/><circle cx="11" cy="11" r="3" fill="var(--blood-bright)"/></svg>';
+            return (
+              '<article class="task-row" data-state="' + t.state + '">' +
+              "<div>" + glyph + "</div>" +
+              '<div style="display:grid;gap:3px;min-width:0">' +
+              '<div class="task-title">' + t.n + ". " + t.title + "</div>" +
+              '<div class="task-say">' + t.plain + "</div>" +
+              '<div class="task-meta">' + (h ? "<b>" + h.name + "</b> · " + h.cls + ' <span class="mono">' + h.model + "</span>" : "") + "</div>" +
+              '<details class="fold"><summary>Details</summary><div class="fold-body">' + t.details + "</div></details>" +
+              "</div>" +
+              '<span class="muted num" style="font-size:12px;white-space:nowrap">' + t.time + "</span>" +
+              "</article>"
+            );
+          }).join("") +
+          "</div></section>" +
+
+          '<aside style="display:grid;gap:14px">' +
+          '<div class="plate" style="padding:14px;display:grid;gap:10px">' +
+          '<h2 class="section-title">Heroes at work</h2>' +
+          ["sable", "cinder", "kestrel"].map(function (hid) {
+            var h = D.HEROES.find(function (x) { return x.id === hid; });
+            return (
+              '<a href="heroes.html" style="display:flex;align-items:center;gap:10px;padding:8px;border:1px solid var(--seam);border-radius:var(--radius-sm);background:var(--plate-2)">' +
+              D.heroSigilSvg(h.id, 34) +
+              '<div style="min-width:0"><div style="font-weight:650;font-size:14px">' + h.name + ' <span class="muted" style="font-weight:500;font-size:12.5px">' + h.cls + " · Lv " + h.level + "</span></div>" +
+              '<div class="mono muted">' + h.model + "</div></div></a>"
+            );
+          }).join("") +
+          "</div>" +
+          '<div class="plate" style="padding:14px;display:grid;gap:9px">' +
+          '<h2 class="section-title">Add a note to this quest</h2>' +
+          '<form id="steer-form" style="display:flex;gap:8px">' +
+          '<label for="steer-input" class="sr-only">Note for the builders</label>' +
+          '<input id="steer-input" type="text" placeholder="Tell the builders what to watch" style="flex:1;min-width:0;min-height:42px;padding:0 11px;font-size:16px;background:var(--plate-2);border:1px solid var(--seam-2);border-radius:var(--radius-sm)">' +
+          '<button type="submit" class="btn btn-blood btn-sm">Send</button>' +
+          "</form>" +
+          '<div id="steer-notes" style="display:grid;gap:6px;font-size:13px">' +
+          notes.map(function (n) { return '<div style="padding:7px 9px;background:var(--plate-2);border-left:2px solid var(--blood)">' + n + "</div>"; }).join("") +
+          "</div></div></aside></div>";
+
+        document.getElementById("pause-quest").addEventListener("click", function () {
+          paused = !paused;
+          UI.toast(paused ? "Quest paused." : "Quest resumed.");
+          render();
+        });
+        document.getElementById("steer-form").addEventListener("submit", function (e) {
+          e.preventDefault();
+          var inp = document.getElementById("steer-input");
+          var v = inp.value.trim();
+          if (!v) return;
+          notes.push(v);
+          inp.value = "";
+          UI.toast("Note sent to Sable and Cinder.");
+          render();
+        });
+      }
+
+      render();
+    })();
+  </script>
+</body>
+</html>
