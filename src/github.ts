@@ -124,8 +124,10 @@ export async function reposOf(i: Installation): Promise<any[]> {
 
 // --- Repositories ---
 
-/** `owner/name` in small letters, of an address at GitHub in the forms that Git takes. */
-export const repoOf = (url: string) => /^(?:https:\/\/(?:[^/@]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com(?::22)?\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url)?.[1]?.toLowerCase()
+/** `owner/name` of an address at GitHub, in the forms that Git takes, with the letters as they are written there. */
+export const nameOf = (url: string) => /^(?:https:\/\/(?:[^/@]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com(?::22)?\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url)?.[1]
+/** The same in small letters, for comparing. */
+export const repoOf = (url: string) => nameOf(url)?.toLowerCase()
 /** The workspaces of a repository. Ichor cares for no other one, whoever installs the app. */
 export const workspacesOf = (repo: string): Project[] => all("project").filter(p => !p.archived && repoOf(p.url) === repo.toLowerCase())
 
@@ -192,7 +194,7 @@ export function appToken(repo: string, use: Use): Promise<string> {
   const under = making.get(key)
   if (under) return under
   const began = turn
-  const next = make(name, use).then(x => {
+  const next = make(repo, use).then(x => {
     if (began === turn) kept.set(key, x)
     return x.token
   }, (e: unknown) => {

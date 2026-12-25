@@ -7,12 +7,14 @@ import { Database } from "bun:sqlite"
 import { chmodSync } from "node:fs"
 import { godsOf } from "./access.ts"
 import { https, origin, session, sha, sorry, token, tooMany, type Me } from "./auth.ts"
-import { appToken, ask, forgetAll, hookSecret, keepApp, known, NoToken, repoOf, web, workspacesOf, type Installation, type Lack } from "./github.ts"
+import { appToken, ask, forgetAll, hookSecret, keepApp, known, nameOf, NoToken, web, workspacesOf, type Installation, type Lack } from "./github.ts"
 import { all, home, secret } from "./store.ts"
 import type { Project } from "./types.ts"
 
 const PAGE = "/#settings/github"
 const HOUR = 3_600_000
+/** GitHub sends its events only over https. The tests have a GitHub of their own. */
+const blocked = https || (origin && process.env.ICHOR_TEST) ? undefined : "GitHub needs an https address of Ichor for this (ICHOR_ORIGIN)."
 /** GitHub sends no event larger than this. */
 const HOOK_MOST = 25 * 1024 * 1024
 
@@ -20,7 +22,7 @@ const HOOK_MOST = 25 * 1024 * 1024
 const db = new Database(`${home}/github.db`, { create: true })
 chmodSync(`${home}/github.db`, 0o600)
 db.run("PRAGMA journal_mode = WAL")
-db.run("CREATE TABLE IF NOT EXISTS states (hash TEXT PRIMARY KEY, session TEXT, until INTEGER)")
+db.run("CREATE TABLE IF NOT EXISTS states (hash TEXT PRIMARY KEY, until INTEGER)")
 db.run("CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, at INTEGER)")
 
 // --- What the page shows ---
@@ -36,7 +38,7 @@ type Found = { p: Project; repo?: string; lack?: Lack; why?: string; at?: Instal
 
 /** Whether the app can really write to the repository of a workspace: it asks for the token that the work needs. */
 async function look(p: Project): Promise<Found> {
-  const repo = repoOf(p.url)
+  const repo = nameOf(p.url)
   if (!repo) return { p, lack: "foreign", why: "This repository is not at GitHub." }
   try {
     await appToken(repo, "write")
@@ -79,7 +81,7 @@ async function account(slug: string, name: string, found: Found[]): Promise<Acco
   switch (bad.lack) {
     case "not-installed": case "waits": {
       const to = await installPage(slug, name, repos)
-      out.hint = bad.lack === "waits" ? `Somebody who owns ${out.account} has to say yes at GitHub. It shows here by itself.`
+      out.hint = bad.lack === "waits" ? "As soon as they did, it shows here by itself."
         : to.chosen ? `GitHub has ${names} chosen already. Tap Install there.` : `At GitHub choose “Only select repositories”, then ${names}, and tap Install.`
       out.fix = { label: bad.lack === "waits" ? "Look at GitHub" : `Install on ${out.account}`, url: to.url }
       break
@@ -106,23 +108,21 @@ async function state(me: Me): Promise<State> {
   }
   const out: Extract<State, { role: "owner" }> = {
     role: "owner", key: !!secret("GITHUB_TOKEN"), accounts: [], others: [],
-    ...(!https && { blocked: "GitHub needs an https address of Ichor for this (ICHOR_ORIGIN)." }),
+    ...(blocked && { blocked }),
     ...(app && { app: { name: app.name, owner: app.owner, page: `${web()}/settings/apps/${app.slug}` } }),
   }
-  const found: Found[] = app ? await Promise.all(gods.map(look)) : gods.map(p => ({ p, repo: repoOf(p.url), lack: "no-app" }))
+  const found: Found[] = app ? await Promise.all(gods.map(look)) : gods.map(p => ({ p, repo: nameOf(p.url), lack: "no-app" }))
   out.others = found.filter(f => !f.repo).map(({ p, why }) => ({ id: p.id, name: p.name, works: false, why: why ?? "This repository is not at GitHub." }))
   const at = found.filter(f => f.repo)
   if (!app) return out
   if (at.some(f => f.lack === "gone")) return { ...out, gone: true }
   if (at.some(f => f.lack === "quiet")) out.quiet = true
-  const by = Map.groupBy(at, f => f.repo!.split("/")[0]!)
-  out.accounts = await Promise.all([...by].map(([name, f]) => account(app.slug, nameOf(f[0]!.p, name), f)))
+  const by = Map.groupBy(at, f => f.repo!.split("/")[0]!.toLowerCase())
+  out.accounts = await Promise.all([...by].map(([, f]) => account(app.slug, f[0]!.repo!.split("/")[0]!, f)))
   // What works needs nobody, so it comes last.
   out.accounts.sort((a, b) => Number(a.works) - Number(b.works) || a.account.localeCompare(b.account))
   return out
 }
-/** The account as the workspace writes it, with its large letters. */
-const nameOf = (p: Project, small: string) => { const at = p.url.toLowerCase().lastIndexOf(small); return at < 0 ? small : p.url.slice(at, at + small.length) }
 
 // --- Making the app ---
 
@@ -156,15 +156,15 @@ const toPage = () => new Response(null, { status: 303, headers: { location: PAGE
 const alive = () => ask("/app", { app: true }).then(r => r.status === 200 ? true : r.status === 401 || r.status === 404 ? false : undefined, () => undefined)
 
 /** GitHub takes the app only as a form that the owner's browser sends. This page sends it by itself. */
-async function start(me: Me) {
-  if (!https && !process.env.ICHOR_TEST) return back(400, "GitHub needs an https address of Ichor for this (ICHOR_ORIGIN).")
+async function start() {
+  if (blocked) return back(400, blocked)
   if (known()) {
     const there = await alive()
     if (there !== false) return back(409, there ? "Ichor has its app already." : "GitHub does not answer right now. Try again in a minute.")
   }
   const t = token(), now = Date.now(), nonce = randomBytes(16).toString("base64")
   db.run("DELETE FROM states WHERE until < ?", [now])
-  db.run("INSERT INTO states VALUES (?, ?, ?)", [sha(t), me.session, now + HOUR])
+  db.run("INSERT INTO states VALUES (?, ?)", [sha(t), now + HOUR])
   const body = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="dark"><title>Ichor</title>
 <style>:root{color-scheme:dark;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}body{margin:0;min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:16px;padding:24px;box-sizing:border-box;text-align:center;background:#000;color:#eceef3}p{margin:0}button{min-height:48px;padding:10px 24px;border:0;border-radius:10px;background:#d41328;color:#fff;font:inherit;font-weight:550}</style></head>
 <body><p>To GitHub…</p><form method="post" action="${escape(web())}/settings/apps/new?state=${t}"><input type="hidden" name="manifest" value="${escape(JSON.stringify(manifest(await freeName())))}"><button>Go on to GitHub</button></form>
@@ -181,10 +181,11 @@ async function start(me: Me) {
 const busy = new Set<string>()
 
 /** GitHub sends the owner back here with a code, for which it gives the keys of the new app once. */
-async function made(me: Me, q: URLSearchParams, self: string) {
+async function made(q: URLSearchParams, self: string) {
   const given = q.get("state") ?? "", code = q.get("code") ?? "", hash = sha(given), now = Date.now()
-  const wait = db.query<{ session: string }, [string, number]>("SELECT session FROM states WHERE hash = ? AND until > ?").get(hash, now)
-  if (!wait || wait.session !== me.session) return known() ? toPage() : back(400, "This way back from GitHub is not valid any more. Begin again in Ichor.")
+  // It belongs to the owner and not to one sign-in: a phone may come back in another window, where one signs in again.
+  const wait = db.query("SELECT 1 FROM states WHERE hash = ? AND until > ?").get(hash, now)
+  if (!wait) return known() ? toPage() : back(400, "This way back from GitHub is not valid any more. Begin again in Ichor.")
   if (!/^[\w-]{10,200}$/.test(code)) return back(400, "GitHub did not make the app. Begin again in Ichor.")
   if (busy.has(hash)) return back(409, "Ichor is taking the app over. Wait a moment.")
   busy.add(hash)
@@ -265,13 +266,13 @@ export async function route(r: Request, url: URL, what: string, ours: boolean, s
   if (what === "made" && reads) {
     if (!me) return back(401, "Sign in to Ichor in this browser first. Then go back to this page and load it again.", ["/auth/login", "Sign in"])
     if (!me.owner) return back(403, "Only the owner can do that.")
-    return made(me, url.searchParams, `${url.pathname}${url.search}`)
+    return made(url.searchParams, `${url.pathname}${url.search}`)
   }
   if (what === "make" && post) {
     if (!ours) return new Response("Wrong origin.", { status: 403 })
     if (!me) return back(401, "Sign in first.", ["/auth/login", "Sign in"])
     if (!me.owner) return back(403, "Only the owner can do that.")
-    return start(me)
+    return start()
   }
   return new Response("Nothing here.", { status: 404 })
 }

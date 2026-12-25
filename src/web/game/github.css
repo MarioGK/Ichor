@@ -7,14 +7,15 @@
 .gh-page .why button { min-height: 44px; margin-left: 6px }
 .gh-make { display: grid; gap: 14px }
 .gh-make h2 { font-size: 21px }
-.gh-steps { margin: 0; padding-left: 22px; display: grid; gap: 8px }
+.gh-page form, .gh-make form .gk-btn { width: 100% }
+.gh-steps { margin: 0; padding-left: 22px; list-style: decimal; display: grid; gap: 8px }
 .gh-sum { display: grid; gap: 6px; font-size: 17px }
 .gh-account { display: grid; gap: 12px; padding: 16px; background: var(--plate); border: 1px solid var(--seam) }
 .gh-account ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px }
 .gh-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 12px; align-items: start }
 .gh-row > span { display: grid; gap: 2px; min-width: 0 }
 .gh-row small { color: var(--dim); font-size: 13px }
-.gh-row .gh-state { padding-top: 3px; max-width: 12ch; text-align: right }
+.gh-row .gh-state { padding-top: 3px; white-space: nowrap }
 .gh-row[data-ok] .gh-state { color: var(--text) }
 .gh-mark { margin-top: 2px; fill: none; stroke: var(--text); stroke-width: 2; stroke-linecap: square }
 .gh-foot { display: flex; flex-wrap: wrap; gap: 10px }

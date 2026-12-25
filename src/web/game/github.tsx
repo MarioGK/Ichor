@@ -9,7 +9,7 @@ import "./github.css"
 const Mark = ({ ok }: { ok: boolean }) =>
   <svg className="gh-mark" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d={ok ? "M4 10.5l4 4 8-9" : "M10 4v7.5M10 14.5v1.5"} /></svg>
 
-const Works = ({ ok, unknown }: { ok: boolean; unknown?: boolean }) => <small className="gh-state">{ok ? "Works" : unknown ? "Not known right now" : "Does not work yet"}</small>
+const Works = ({ ok, unknown }: { ok: boolean; unknown?: boolean }) => <small className="gh-state">{ok ? "Works" : unknown ? "Not known right now" : "Not yet"}</small>
 
 function Line({ row, unknown }: { row: Pick<Row, "name" | "repo" | "works" | "why">; unknown?: boolean }) {
   return <li className="gh-row" data-ok={row.works || undefined}>

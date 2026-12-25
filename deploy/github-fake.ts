@@ -96,6 +96,7 @@ export function fakeGithub(root = "/nowhere") {
         g.app = { id: 77, client_id: "Iv23liTest", slug, name }
         return Response.json({ ...g.app, owner: account(g.owner), pem: g.pem, webhook_secret: g.hook, client_secret: "client-secret-never-kept" }, { status: 201 })
       }
+      if (path.startsWith("/apps/")) return path === `/apps/${g.app?.slug}` ? Response.json(g.app) : no(404, "Not Found")
       const user = /^\/users\/([\w-]+)$/.exec(path)
       if (user) return g.repos.some(x => x.full.toLowerCase().startsWith(`${user[1]!.toLowerCase()}/`)) ? Response.json(account(user[1]!)) : no(404, "Not Found")
 

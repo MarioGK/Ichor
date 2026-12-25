@@ -87,7 +87,7 @@ await must(["git", "init", "-q", "-b", "main", "work"])
 await must(["git", "commit", "-q", "--allow-empty", "-m", "first"], `${root}/work`)
 await must(["git", "push", "-q", `${root}/github/owner/one.git`, "main"], `${root}/work`)
 save("settings", { id: "main", rent: { on: true, most: 1, day_usd: 1, month_usd: 1, cpu: 1, memory_gb: 1, disk_gb: 1, idle_min: 1, delete_days: 1 } })
-save("server", { id: "a37-t", ssh: null, on: true, rented: { instance: "i-t", state: "awake", made: 0 } })
+save("server", { id: "a37-t", ssh: null, on: true, rented: { instance: "i-t", state: "awake", made: 0, project: "one" } })
 const mine = relay.issue("i-t"), url = `http://x:${mine}@127.0.0.1:${port}/relay/git/Owner/One.git`
 g.minted.splice(0)
 await must(["git", "clone", "-q", url, "clone"])
