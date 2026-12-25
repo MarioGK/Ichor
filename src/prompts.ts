@@ -362,6 +362,9 @@ Commit and push: git push -u origin HEAD:${x.branch} (no other branch). Visible 
 ${json(shape)}`
 }
 
+/** A task that brings a quest together with what went live meanwhile. */
+const joins = (t: Task) => t.role === "repair" && /no longer merges with origin\//.test(t.brief)
+
 export const check = (p: Project, q: Quest, t: Task, x: { questBranch: string; proofs?: string }) => `Check task ${t.n} of quest ${q.n} in "${p.name}". Edit, commit and push nothing.
 
 Task ${t.n}: ${t.title}
@@ -369,7 +372,8 @@ ${t.brief}
 Done means: ${t.done_means}
 ${t.role === "repair" ? part("Files:", bullets(t.files?.slice(0, 40))) : ""}${part("Proof Ichor ran (do not run again):", x.proofs)}
 Check only this task; another task is no fault. Read \`git diff origin/${x.questBranch}...HEAD\` against brief and Done means.
-Do not re-run Ichor's proofs or run the Angel's long trial. Pictures are on the builder's server: never fail for missing ones.
+${joins(t) ? `This task joins the quest with what went live meanwhile. That may have rewritten the same place, so what this quest does can rightly live in another file or form now. Gone lines are no fault. For each thing you miss, first search the whole repository for what it did (git grep its names, states and words). Fault only what no longer happens, and say what you searched. Commits on origin/${p.branch} newer than this work are no fault: Ichor joins them itself.
+` : ""}Do not re-run Ichor's proofs or run the Angel's long trial. Pictures are on the builder's server: never fail for missing ones.
 More files changed than the brief names is no fault when they had to follow this change (tests, lists, counts, lock files, generated files), even when the brief says to change nothing else: pass and name each with its reason in "notes", not in "problems".
 A change that has nothing to do with the task, or a test loosened, switched off or removed to make it pass, is still a fault.
 Fail only with proof (diff line or command output); no taste.

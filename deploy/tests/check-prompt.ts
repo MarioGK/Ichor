@@ -135,4 +135,14 @@ need(
   "Q36_REFUSAL fixture must match quest 36's refusal word for word",
 )
 
+// A task that joins a quest with what went live is judged by what still happens, not by lines that are gone (quest 51, measured with Haiku on 25 December).
+{
+  const base = { id: "t-join", quest: quest.id, n: 7, title: "Bring it together with what others changed", done_means: "Each of these is fixed and the checks pass.", after: [], state: "running", tries: 0, at: 1 }
+  const join = { ...base, role: "repair", brief: "- The branch origin/ichor/q1 no longer merges with origin/main. Merge origin/main into your branch and solve the conflicts without losing either side." } as unknown as Task
+  const said = prompts.check(project, quest, join, { questBranch: "ichor/q1" })
+  need(said.includes("Gone lines are no fault") && said.includes("Fault only what no longer happens") && said.includes("newer than this work are no fault"), "a join must be judged by what still happens")
+  const other = prompts.check(project, quest, { ...join, brief: "- The button does nothing." } as Task, { questBranch: "ichor/q1" })
+  need(!other.includes("Gone lines are no fault"), "only joins get the rule for joins")
+}
+
 console.log("All check-prompt checks passed.")
