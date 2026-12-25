@@ -3937,7 +3937,7 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
           carePrompt1 = t.message
           return json({
             changes: [
-              { kind: "memory", leader: leaders.tag(leaderId), text: "Verify file contents match done_means before shipping", why: "Q1 failed check once", source: ["Q1-T1"] },
+              { kind: "memory", leader: leaders.tag(leaderId), text: "Verify file contents match done_means before shipping", why: "Q1 failed check once", source: ["Q1-F1"] },
               { kind: "model", tier: "party", model: altParty, why: "Q1 needed a second try on party", source: ["Q1"] },
               { kind: "servers", rule: "only", servers: ["alpha"], why: "Prefer alpha after Q1", source: ["Q1"] },
             ],
