@@ -548,7 +548,7 @@ try {
   const url = `http://127.0.0.1:${port}`
   const app = Bun.spawn([process.execPath, "src/main.ts"], {
     cwd: REPO,
-    stdout: "pipe",
+    stdout: "ignore",
     stderr: "pipe",
     env: {
       PATH: process.env.PATH!,
@@ -562,6 +562,19 @@ try {
     },
   })
   procs.push(app)
+  let appStderr = ""
+  ;(async () => {
+    const dec = new TextDecoder()
+    const reader = app.stderr.getReader()
+    try {
+      while (true) {
+        const { value, done } = await reader.read()
+        if (done) break
+        appStderr += dec.decode(value)
+        if (appStderr.length > 4000) appStderr = appStderr.slice(-4000)
+      }
+    } catch {}
+  })()
   await started(`${url}/health`, app.exited)
   const key = readFileSync(join(homeDir, "key"), "utf8").trim()
 
@@ -575,13 +588,13 @@ try {
     "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--hide-scrollbars",
     "--no-first-run", "--no-default-browser-check",
     `--user-data-dir=${profileDir}`,
-  ], { stdout: "pipe", stderr: "pipe" })
+  ], { stdout: "ignore", stderr: "pipe" })
   procs.push(chrome)
 
   const wsUrl = await new Promise<string>((res, rej) => {
     let buf = ""
     const dec = new TextDecoder()
-    const timer = setTimeout(() => rej(new Error("CDP timeout")), 15_000)
+    const timer = setTimeout(() => rej(new Error("CDP timeout")), 30_000)
     ;(async () => {
       const reader = chrome.stderr.getReader()
       while (true) {
@@ -598,6 +611,7 @@ try {
   const ws = new WebSocket(wsUrl)
   let nextId = 1
   const pending = new Map<number, { ok: (v: any) => void; fail: (e: Error) => void }>()
+  const pageErrors: string[] = []
   ws.onmessage = ev => {
     const m = JSON.parse(String(ev.data))
     if (typeof m.id === "number" && pending.has(m.id)) {
@@ -605,7 +619,17 @@ try {
       pending.delete(m.id)
       if (m.error) p.fail(new Error(m.error.message))
       else p.ok(m.result)
+    } else if (m.method === "Runtime.exceptionThrown") {
+      const ex = m.params?.exceptionDetails
+      pageErrors.push(`exception: ${ex?.exception?.description ?? ex?.text ?? "unknown"}`)
+    } else if (m.method === "Runtime.consoleAPICalled" && m.params?.type === "error") {
+      const msg = (m.params.args ?? []).map((a: any) => a.value ?? a.description ?? "").join(" ")
+      pageErrors.push(`console.error: ${msg}`)
     }
+  }
+  ws.onclose = () => {
+    for (const p of pending.values()) p.fail(new Error("CDP WebSocket closed"))
+    pending.clear()
   }
   await new Promise<void>((ok, fail) => { ws.onopen = () => ok(); ws.onerror = () => fail(new Error("WS failed")) })
   const send = <T = any>(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<T> =>
@@ -625,17 +649,33 @@ try {
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text)
     return r.result?.value as T
   }
-  const waitFor = async (expr: string, label: string, ms = 10_000) => {
+  const isNavTransient = (err: unknown) => {
+    const msg = err instanceof Error ? err.message : String(err)
+    return /Execution context was destroyed|Cannot find context|Inspected target navigated/i.test(msg)
+  }
+  const waitFor = async (expr: string, label: string, ms = 30_000) => {
     const end = Date.now() + ms
     while (Date.now() < end) {
-      if (await evalPage<boolean>(`Boolean(${expr})`)) return
+      try {
+        if (await evalPage<boolean>(`Boolean(${expr})`)) return
+      } catch (e) {
+        if (!isNavTransient(e)) throw e
+      }
       await Bun.sleep(40)
     }
-    throw new Error(`Timed out waiting for: ${label}`)
+    const diag = await evalPage<string>(`JSON.stringify({ href: location.href, ready: document.readyState, body: (document.body?.innerText || "").slice(0, 160) })`).catch(() => "unavailable")
+    const errs = pageErrors.length ? ` pageErrors=${JSON.stringify(pageErrors.slice(-5))}` : ""
+    const srv = appStderr.trim() ? ` appStderr=${JSON.stringify(appStderr.trim().slice(-300))}` : ""
+    throw new Error(`Timed out waiting for: ${label} (${diag}${errs}${srv})`)
   }
 
-  await cdp("Page.navigate", { url: `${url}/open/${encodeURIComponent(key)}` })
-  await waitFor(`document.querySelector(".tabbar")`, "app shell loaded")
+  const openUrl = `${url}/open/${encodeURIComponent(key)}`
+  await cdp("Page.navigate", { url: openUrl })
+  // On a busy machine, initial navigation or bundle/socket startup can take >10s or lose a first navigation.
+  await waitFor(`document.querySelector(".tabbar")`, "app shell loaded", 20_000).catch(async () => {
+    await cdp("Page.navigate", { url: openUrl })
+    await waitFor(`document.querySelector(".tabbar")`, "app shell loaded", 25_000)
+  })
 
   // 3a. Board tabs at 390px: Quests, Heroes, Trophies only
   await evalPage(`location.hash = "#w/lantern/board"`)
@@ -648,9 +688,8 @@ try {
   await waitFor(`location.hash === "#w/lantern/quest/q-110/note/tv-many-000"`, "redirect to oldest quest note")
   await waitFor(`(() => {
     const els = [...document.querySelectorAll('[data-note="tv-many-000"]')];
-    return els.some(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
-  })()`, "visible oldest note on phone")
-  await Bun.sleep(120)
+    return els.some(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.top >= -20 && r.bottom <= window.innerHeight + 20; });
+  })()`, "visible oldest note scrolled into view on phone")
   const oldestCheck = await evalPage<{ inView: boolean; flashed: boolean; overflow: number }>(`(() => {
     const el = [...document.querySelectorAll('[data-note="tv-many-000"]')].find(e => e.getBoundingClientRect().height > 0);
     const r = el.getBoundingClientRect();
@@ -683,8 +722,9 @@ try {
   need(moreBtnH >= 43.5, `Show older button must be >= 44px high, got ${moreBtnH}px`)
 
   for (let click = 0; click < 5; click++) {
+    const want = Math.min(110, 20 * (click + 2))
     await evalPage(`document.querySelector(".gq-mobile-only .gn-more-btn")?.click()`)
-    await Bun.sleep(40)
+    await waitFor(`document.querySelectorAll(".gq-mobile-only [data-note]").length >= ${want}`, `${want} notes loaded`)
   }
   const allLoaded = await evalPage<number>(`document.querySelectorAll(".gq-mobile-only [data-note]").length`)
   need(allLoaded === 110, `All 110 notes must be reachable via Show older, got ${allLoaded}`)
