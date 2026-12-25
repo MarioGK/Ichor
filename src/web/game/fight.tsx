@@ -14,10 +14,11 @@ import { feel } from "../effects/feel.ts"
 import { provenCount, provenRows } from "../../proven.ts"
 import { Markdown } from "../markdown.tsx"
 import { proofShotIds } from "../proof.tsx"
-import { isShortCheck, safeLink, span } from "../ui.tsx"
+import { isShortCheck, span } from "../ui.tsx"
 import { formatModel } from "../way.tsx"
 import { svgUrl, useSubject } from "./art.tsx"
 import { Button, Glyph, pickQuestSigil, Plate, Tag, Tip, useClock, useThemeMode } from "./kit.tsx"
+import { liveTryTarget, type TryTarget } from "./try.ts"
 import type { SigilTone } from "./sigil/icons.ts"
 import {
   questSigil,
@@ -53,11 +54,7 @@ export type Wound = {
   repairTask?: Task
 }
 
-export type TryTarget = {
-  url?: string
-  host?: string
-  place?: string
-}
+export { liveTryTarget, type TryTarget }
 
 const SHOT_URL = (id: string) => `/media/${encodeURIComponent(id)}`
 const shotBy = (s: Shot) => (s.by === "judge" ? "Angel" : s.n !== undefined ? `Part #${s.n}` : "Builder")
@@ -113,28 +110,6 @@ export const QuestSigilArt = memo(function QuestSigilArt({
     </span>
   )
 })
-
-/** Derive a safe site URL & display host from q.look or project.live (stripping health-check suffixes). */
-export function liveTryTarget(q: Quest, project?: Project): TryTarget {
-  const place = q.look?.trim() || undefined
-  const urlInLook = place?.match(/https?:\/\/[^\s)>"'`]+/i)?.[0]
-  const rawUrl = urlInLook ?? project?.live?.trim()
-  const safe = safeLink(rawUrl)
-  if (!safe) return { place }
-  try {
-    const u = new URL(safe)
-    if (!urlInLook && /^\/(?:health|healthz|status|ready|version|api\/health)\/?$/i.test(u.pathname)) {
-      u.pathname = "/"
-      u.search = ""
-      u.hash = ""
-    }
-    const cleanUrl = u.toString().replace(/\/$/, "")
-    const host = u.host + (u.pathname !== "/" ? u.pathname.replace(/\/$/, "") : "")
-    return { url: cleanUrl, host, place }
-  } catch {
-    return { url: safe, host: safe.replace(/^https?:\/\//i, ""), place }
-  }
-}
 
 /** Extract Judge rounds from q.events with clean fallback for older quests that only stored q.found/q.evidence. */
 export function extractJudgeRounds(q: Quest): JudgeRound[] {

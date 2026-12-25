@@ -35,7 +35,7 @@ export function feastUiSnapshot() {
   return cachedUi
 }
 
-function announceQuiet(text: string) {
+export function announceQuiet(text: string) {
   if (quietTimer !== undefined) clearTimeout(quietTimer)
   quietStatus = { text, key: Date.now() }
   notifyUi()

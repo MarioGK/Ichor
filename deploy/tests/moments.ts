@@ -137,7 +137,7 @@ try {
     live.change("quest", "q20", { state: "delivered", ended: now + 4 })
     await page.waitFor(`document.querySelector('#effect[data-name="delivered"]')`, { label: "going live on the city" })
     const near = await page.eval<number>(`(() => { const c = document.querySelector("#effect canvas").getBoundingClientRect(), t = document.querySelector('[data-city="Harbor"]').getBoundingClientRect(); return Math.hypot(c.x + c.width / 2 - t.x - t.width / 2, c.y + c.height / 2 - t.y - t.height / 2) })()`)
-    need(near < 160, `It plays ${Math.round(near)} px beside its city.`)
+    need(near < 40, `It plays ${Math.round(near)} px beside its city.`)
   })
   console.log(`Moments: ${passed} checks passed.`)
 } finally { live.close() }
