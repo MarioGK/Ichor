@@ -24,6 +24,7 @@ const db: DatabaseClient | undefined = terrascale?.db(process.env.TS_DATABASE ??
 
 const file = new Database(`${home}/ichor.db`, { create: true })
 file.run("PRAGMA journal_mode = WAL")
+if (process.env.ICHOR_TEST) file.run("PRAGMA synchronous = OFF")
 file.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
 // What TerraScale does not have yet. `json` is NULL for a document that is gone.
 file.run("CREATE TABLE IF NOT EXISTS outbox (kind TEXT, id TEXT, json TEXT, rev INTEGER, PRIMARY KEY (kind, id))")
