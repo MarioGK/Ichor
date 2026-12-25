@@ -676,6 +676,8 @@ try {
         taFontPx: number
         writeInView: boolean
         chipCount: number
+        overlaps: Array<{ a: number; b: number; px: number }>
+        hiddenMeta: Array<{ index: number; name: string; why: string }>
       }>(`(() => {
         const winW = window.innerWidth;
         const winH = window.innerHeight;
@@ -688,7 +690,10 @@ try {
             smallTargets.push({ label: el.getAttribute('aria-label') || el.className, w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 });
           }
         }
-        const firstChip = document.querySelector('.tray li.chip');
+        const tray = document.querySelector('.tray.chip-tray');
+        if (tray) tray.scrollTop = 0;
+        const chips = [...document.querySelectorAll('.tray li.chip')];
+        const firstChip = chips[0];
         const chipR = firstChip?.getBoundingClientRect();
         const tail = firstChip?.querySelector('.filename-tail');
         const tailR = tail?.getBoundingClientRect();
@@ -697,19 +702,79 @@ try {
         const taFontPx = ta ? parseFloat(getComputedStyle(ta).fontSize) : 0;
         const writeR = document.querySelector('.say .write')?.getBoundingClientRect();
         const writeInView = !!writeR && writeR.bottom <= winH + 2 && writeR.top >= 0;
+
+        // Check that no two chips in the same column overlap
+        const rects = chips.map(li => li.getBoundingClientRect());
+        const overlaps = [];
+        for (let i = 0; i < rects.length; i++) {
+          for (let j = i + 1; j < rects.length; j++) {
+            const a = rects[i], b = rects[j];
+            const xOverlap = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+            const yOverlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+            if (xOverlap > 0.5 && yOverlap > 0.5) {
+              overlaps.push({ a: i, b: j, px: Math.round(yOverlap * 10) / 10 });
+            }
+          }
+        }
+
+        // Scroll to each chip and verify its kind and size are visible and uncovered
+        const hiddenMeta = [];
+        if (tray) {
+          for (let i = 0; i < chips.length; i++) {
+            const li = chips[i];
+            const name = li.querySelector('b')?.textContent || '#' + i;
+            const tr0 = tray.getBoundingClientRect();
+            const lr0 = li.getBoundingClientRect();
+            if (lr0.top < tr0.top || lr0.bottom > tr0.bottom) {
+              tray.scrollTop += (lr0.top - tr0.top) - Math.max(0, (tr0.height - lr0.height) / 2);
+            }
+            const tr = tray.getBoundingClientRect();
+            const lr = li.getBoundingClientRect();
+            for (const [label, sel] of [['kind', '.chip-kind'], ['size', '.chip-size']]) {
+              const el = li.querySelector(sel);
+              if (!el || !(el.textContent || '').trim()) {
+                hiddenMeta.push({ index: i, name, why: label + ' missing' });
+                continue;
+              }
+              const r = el.getBoundingClientRect();
+              if (r.width <= 0 || r.height <= 0) {
+                hiddenMeta.push({ index: i, name, why: label + ' zero size' });
+                continue;
+              }
+              if (r.top < lr.top - 0.5 || r.bottom > lr.bottom + 0.5 || r.left < lr.left - 0.5 || r.right > lr.right + 0.5) {
+                hiddenMeta.push({ index: i, name, why: label + ' clipped by chip' });
+                continue;
+              }
+              if (r.top < tr.top - 0.5 || r.bottom > tr.bottom + 0.5 || r.left < tr.left - 0.5 || r.right > tr.right + 0.5) {
+                hiddenMeta.push({ index: i, name, why: label + ' outside tray' });
+                continue;
+              }
+              const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+              if (!hit || !li.contains(hit)) {
+                hiddenMeta.push({ index: i, name, why: label + ' covered by ' + (hit?.tagName || 'none') + '.' + (hit?.className || '') });
+              }
+            }
+          }
+          tray.scrollTop = 0;
+        }
+
         return {
           docOverflow,
           smallTargets,
           longTailOk,
           taFontPx,
           writeInView,
-          chipCount: document.querySelectorAll('.tray li.chip').length,
+          chipCount: chips.length,
+          overlaps,
+          hiddenMeta,
         };
       })()`)
       check(!geom.docOverflow, `${vp.name} ${theme}: page scrolled sideways: ${JSON.stringify(geom)}`)
       check(geom.smallTargets.length === 0, `${vp.name} ${theme}: tap targets under 44px: ${JSON.stringify(geom.smallTargets)}`)
       check(geom.longTailOk, `${vp.name} ${theme}: 200-char filename ending not visible inside chip: ${JSON.stringify(geom)}`)
       check(geom.writeInView, `${vp.name} ${theme}: composer write bar clipped or off-screen: ${JSON.stringify(geom)}`)
+      check(geom.overlaps.length === 0, `${vp.name} ${theme}: chips overlapped in tray: ${JSON.stringify(geom.overlaps)}`)
+      check(geom.hiddenMeta.length === 0, `${vp.name} ${theme}: chip kind/size not visible after scrolling: ${JSON.stringify(geom.hiddenMeta)}`)
       if (vp.mobile) {
         check(geom.taFontPx >= 16, `${vp.name} ${theme}: textarea font-size ${geom.taFontPx}px < 16px`)
       }
