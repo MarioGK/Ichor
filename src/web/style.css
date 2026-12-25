@@ -269,6 +269,16 @@ aside { border-left: 1px solid var(--seam) }
 .notices button { min-height: 28px; padding: 1px 10px; margin-left: 6px; font-size: 13px }
 .notices .wrong { border-color: var(--bright) }
 
+.share-back { position: fixed; inset: 0; z-index: 45; display: grid; place-items: center; padding: 16px; background: color-mix(in srgb, var(--ground) 72%, transparent) }
+.share { width: min(420px, 100%); max-height: min(86dvh, 620px); display: flex; flex-direction: column; gap: 11px; background: var(--ground); border: 1px solid var(--seam-2); border-radius: 16px; padding: 16px; box-shadow: 0 18px 48px #0009 }
+.share h2 { font-size: 16px }
+.share-preview { display: grid; gap: 8px; max-height: 180px; overflow-y: auto }
+.share-preview p { font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere }
+.share-pics { display: flex; flex-wrap: wrap; gap: 6px }
+.share-pics img { width: 52px; height: 52px; object-fit: cover; border-radius: 8px; border: 1px solid var(--seam) }
+.share-list { flex: 1; min-height: 0; overflow-y: auto; display: grid; gap: 2px }
+.share .orders { justify-content: flex-end }
+
 .feast-place { position: fixed; z-index: 40; inset: 0 0 auto; top: 9dvh; display: grid; justify-items: center; pointer-events: none }
 .feast { display: grid; justify-items: center; gap: 4px; padding: 30px 60px 14px; background: radial-gradient(closest-side, #000000f2 40%, #000000b0 70%, #0000); animation: feast 3.2s both }
 .feast p { background: #000; color: #f4f5f8; border: 1px solid #6a111e; border-radius: 30px; padding: 7px 18px; font-weight: 650; font-size: 14px; white-space: nowrap; box-shadow: 0 0 30px -6px #d41328 }

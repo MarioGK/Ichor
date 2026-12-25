@@ -19,6 +19,7 @@ bun deploy/ichor.ts help        # Ichor on the command line
 - **Overlapping quests wait their turn.** When two plans change much the same files, the later quest waits until the earlier one is out of the way and then starts from the newer main branch, unless you start it anyway.
 - **No code and no model runs in Ichor itself.** Git and agents work on the servers of the pool.
 - **Rented machines never hold a key.** They reach the model proxy and GitHub through `/relay/` (`src/relay.ts`) with a token of their own, which may push only to `ichor/` branches and parked refs. Ichor needs `MODEL_URL`, `MODEL_KEY`, `GITHUB_TOKEN` and `ICHOR_ORIGIN` for it. `bun deploy/relay-test.ts` tries it.
+- **Notifications and sharing** reach your phone or browser when Ichor is closed (turn Web Push on in Settings), and sharing text, links or pictures into the installed app drops them into the composer unsent.
 - **Agents that change Ichor** use the skill `babysit-ichor`: they send the wish to Ichor's own God and stay until it is live.
 
 The version before, written in Blood, is on the branch `blood`.

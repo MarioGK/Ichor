@@ -149,7 +149,7 @@ async function starting(p: Kept) {
   }
 }
 
-type Answer = { reply?: unknown; notes?: unknown; quests?: unknown; steer?: unknown; remember?: unknown; tell?: unknown }
+type Answer = { reply?: unknown; asks?: unknown; notes?: unknown; quests?: unknown; steer?: unknown; remember?: unknown; tell?: unknown }
 
 async function reading(p: Kept) {
   const notes = (p.reading ?? []).map(id => get("message", id)).filter((m): m is Note => !!m && m.note === "open")
@@ -241,7 +241,9 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
   }
 
   const first = notes[0]!
-  if (reply) save("message", { id: `reply-${first.id}-${run.started}`, project: p.id, room, from: "god", text: reply, at: Date.now() })
+  const fromPerson = notes.some(m => !(m.by && project(m.by)) && !m.back)
+  const asks = !fromPerson ? false : typeof a.asks === "boolean" ? a.asks : undefined
+  if (reply) save("message", { id: `reply-${first.id}-${run.started}`, project: p.id, room, from: "god", text: reply, ...(asks !== undefined && { asks }), at: Date.now() })
 
   // Guests do not teach the God about the owner, and do not send it to other workspaces.
   const trusted = !notes.some(guest)

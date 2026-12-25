@@ -9,6 +9,7 @@ import { goodAddress } from "./going.ts"
 import { speak } from "./leaders.ts"
 import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
 import { act, engine } from "./quests.ts"
+import * as push from "./push.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
 import * as rooms from "./rooms.ts"
 import { running, watchServers } from "./servers.ts"
@@ -25,8 +26,9 @@ const models: Project["models"] = { god: "claudeAgent/claude-opus-5-6:medium", l
 // --- The page, and the headers of every answer ---
 
 const files = new Map<string, { body: Blob; cache: string }>()
-const brand = { "/icon.svg": "icon.svg", "/touch.png": "apple-touch-180.png", "/app-192.png": "app-192.png", "/app-512.png": "app-512.png", "/app-maskable-512.png": "app-maskable-512.png" }
+const brand = { "/icon.svg": "icon.svg", "/touch.png": "apple-touch-180.png", "/app-192.png": "app-192.png", "/app-512.png": "app-512.png", "/app-maskable-512.png": "app-maskable-512.png", "/badge.png": "badge-96.png" }
 for (const [path, name] of Object.entries(brand)) files.set(path, { body: Bun.file(new URL(`./web/brand/${name}`, import.meta.url)), cache: "public, max-age=86400" })
+files.set("/sw.js", { body: Bun.file(new URL("./web/sw.js", import.meta.url)), cache: "no-cache" })
 // Bun's own route for a page takes no headers, so outside of development Ichor bundles the page at its start and sends it itself.
 if (!dev) {
   const built = await Bun.build({ entrypoints: [fileURLToPath(new URL("./web/index.html", import.meta.url))], minify: true, publicPath: "/", define: { "process.env.NODE_ENV": '"production"' } })
@@ -127,7 +129,7 @@ function setRent(x: Record<string, unknown>) {
 }
 
 /** What the page can ask for. Each name is one message over the socket. What an order returns goes back to that socket. */
-const orders: Record<string, (x: Record<string, unknown>, me: Me) => unknown> = {
+const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) => unknown> = {
   say(x, me) {
     const words = text(x.text, 20_000).trim()
     const media = opt(x.media, v => list(v, 10, id)) ?? []
@@ -183,13 +185,14 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me) => unknown> = 
     if (old && old.feast === feast) return
     save("user", old ? { ...old, feast } : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), feast })
   },
+  "push.look"(x, me, ws) { push.look(me, text(x.endpoint, 2_000), flag(x.visible), ws) },
   care: async x => { await careNow(workspace(x.project), one(x.kind, ["tidy", "improve"])) },
   "routine.undo": async x => { await undo(id(x.id)) },
   rent: setRent,
   "rent.stop": async () => { await stopAll() },
   "rent.go": () => { go() },
 }
-const GUESTS = new Set(["say", "typing", "room.leave", "older", "feast"])
+const GUESTS = new Set(["say", "typing", "room.leave", "older", "feast", "push.look"])
 
 // --- The API for agents and the CLI, with the key as bearer ---
 
@@ -294,6 +297,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   if (path === "/health") return ready && !stopping ? Response.json({ version, store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })
   const file = reads ? files.get(path) : undefined
   if (file) return new Response(file.body, { headers: { "content-type": file.body.type, "cache-control": file.cache } })
+  if (path === "/share" && r.method === "POST") return new Response(null, { status: 303, headers: { location: "/" } })
   if (!ready) return new Response("Ichor is starting.", { status: 503 })
   const ip = caller(r, s.requestIP(r)?.address ?? "")
   // Rented machines, with tokens of their own and no session.
@@ -318,7 +322,10 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   if (path === "/auth/logout" && r.method === "POST") {
     if (!ours(r)) return new Response("Wrong origin.", { status: 403 })
     const out = logout(r)
-    if (out.me) for (const socket of rooms.sockets()) if (socket.me.id === out.me.id) socket.close()
+    if (out.me) {
+      push.forgetSession(out.me.session)
+      for (const socket of rooms.sockets()) if (socket.me.id === out.me.id) socket.close()
+    }
     return toPage(out.cookie)
   }
   if (path === "/auth/login" && reads) return hurried("login") ? slow() : login()
@@ -340,6 +347,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     if (!me.owner) rooms.join(me.id, rest)
     return toPage()
   }
+  if (first === "push" && rest && more === undefined) return push.route(r, rest, ours(r), stopping)
   if (path === "/media" && r.method === "POST") {
     if (!ours(r)) return wrong(403, "Wrong origin.")
     const me = session(r)
@@ -411,7 +419,7 @@ const server = Bun.serve<Socket>({
         if (!me.owner && !GUESTS.has(order)) no("Only the owner can do that.")
         // Typing has its own brake.
         if (order !== "typing" && tooMany(`order ${me.id}`, me.owner ? 600 : 60)) no("That was too much at once. Wait a moment.")
-        const answer = await orders[order]!(rest, me)
+        const answer = await orders[order]!(rest, me, ws)
         if (answer) ws.send(JSON.stringify(answer))
       } catch (e) {
         const plain = e instanceof Error && e.constructor === Error
@@ -419,7 +427,7 @@ const server = Bun.serve<Socket>({
         ws.send(JSON.stringify({ wrong: plain ? e.message : "That did not work." }))
       }
     },
-    close(ws) { ws.data.off?.() },
+    close(ws) { ws.data.off?.(); push.unlook(ws) },
   },
 })
 const local = `http://127.0.0.1:${server.port}`
@@ -439,6 +447,7 @@ setInterval(() => {
 async function stop() {
   if (stopping) return
   stopping = true
+  push.stop()
   setTimeout(() => process.exit(0), 4_500)
   await settled(4_000)
   server.stop(true)
@@ -449,6 +458,7 @@ process.on("SIGINT", stop)
 
 await openStore()
 checkOwner()
+await push.start()
 if (!get("settings", "main")) save("settings", { id: "main", rent: { ...defaults } })
 if (!all("server").length) {
   // Such as "gamma=user@10.0.0.1,delta=user@10.0.0.2". A name without "=" is this machine.

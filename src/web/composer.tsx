@@ -61,6 +61,20 @@ function drop(chat: string, f: File_) {
   change(chat, { files: box(chat).files.filter(x => x.key !== f.key) })
 }
 
+/** Adds shared text after any existing draft and starts uploading files for a chat, without sending. */
+export function fill(chat: string, target: Target, x: { text?: string; files?: File[] }) {
+  const added = x.text?.trim() ?? ""
+  if (added) {
+    const old = box(chat).text
+    const text = (old.trim() ? `${old.trimEnd()}\n\n${added}` : added).slice(0, 20_000)
+    change(chat, { text, queued: false })
+  }
+  for (const f of x.files ?? []) {
+    if (box(chat).files.length >= 10) { change(chat, { note: "A message takes 10 files at most." }); break }
+    upload(chat, target, f, f.name || `shared.${f.type.split("/")[1] ?? "bin"}`)
+  }
+}
+
 export function Composer({ chat, target, names, placeholder, speech, open, onTyping }: { chat: string; target: (text: string) => Target; names: string[]; placeholder: string; speech: boolean; open: boolean; onTyping?: () => void }) {
   const b = useSyncExternalStore(subscribe, () => box(chat))
   const field = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null)

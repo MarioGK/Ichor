@@ -5,10 +5,13 @@ import { Board } from "./board.tsx"
 import { Chat } from "./chat.tsx"
 import { Feast } from "./effects.tsx"
 import { order, useLive, type State } from "./live.ts"
+import { useNotify } from "./notify.tsx"
 import { Rail } from "./rail.tsx"
 import { Servers } from "./servers.tsx"
 import { Device, RoomSettings, Workspace } from "./settings.tsx"
+import { Share } from "./share.tsx"
 import { go, Icon, mark, needs, useRoute, type Route } from "./ui.tsx"
+import "./worker.ts"
 
 /** The chat that shows: the one in the address, else the last one, else the first. */
 function chosen(live: State, route: Route) {
@@ -28,7 +31,11 @@ function App() {
   const { project, room } = chosen(live, route)
   const id = room?.id ?? project?.id
   const asks = guest ? 0 : live.quest.filter(needs).length
+  const page = route.at === "servers" && !guest ? "servers" : route.at === "settings" ? "settings" : route.view === "setup" && id ? "setup" : "chat"
+  // A phone shows one thing at a time.
+  const view = route.at === "menu" ? "menu" : page !== "chat" ? "page" : ["board", "leaders", "tavern"].includes(route.view) ? "board" : "chat"
 
+  useNotify({ live, route, page, view, project, room, asks })
   useEffect(() => { document.title = asks ? `(${asks}) Ichor` : "Ichor" }, [asks])
   useEffect(() => { if ((route.at === "w" || route.at === "r") && route.id === id) localStorage.setItem("last", `${route.at}/${id}`) }, [route, id])
   useEffect(() => {
@@ -48,10 +55,6 @@ function App() {
 
   if (!live.seen) return <Gate live={live} />
 
-  const page = route.at === "servers" && !guest ? "servers" : route.at === "settings" ? "settings" : route.view === "setup" && id ? "setup" : "chat"
-  // A phone shows one thing at a time.
-  const view = route.at === "menu" ? "menu" : page !== "chat" ? "page" : ["board", "leaders", "tavern"].includes(route.view) ? "board" : "chat"
-
   return <div className="app" data-page={page} data-view={view}>
     <Rail route={route} current={page === "chat" || page === "setup" ? id : undefined} />
     {page === "servers" ? <main><Servers /></main>
@@ -65,6 +68,7 @@ function App() {
       <button aria-current={view === "board" ? "page" : undefined} disabled={!id} onClick={() => go(`${room ? "r" : "w"}/${id}/board`)}><Icon name="quests" />Quests{asks > 0 && <b className="count">{asks}</b>}</button>
     </footer>
     <Notices live={live} />
+    <Share live={live} />
     <Feast />
   </div>
 }
