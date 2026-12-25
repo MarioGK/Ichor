@@ -2,8 +2,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { isDisplayableImage, progressText, type AttachFile } from "./attach.ts"
 import { holds } from "./live.ts"
-import { Mark } from "./mark.tsx"
-import { openPicture } from "./picture.tsx"
+import { quiet } from "./game/later.tsx"
+import { openPicture } from "./picture-open.ts"
 import { Icon, size } from "./ui.tsx"
 
 type Phase = "ready" | "error" | "wait" | "queued" | "prepare" | "stills" | "words" | "finishing" | "up"
@@ -93,6 +93,9 @@ function revealCard(ul: HTMLElement, li: HTMLElement): boolean {
   ul.scrollLeft = next
   return true
 }
+
+// Drawing is large: its file comes when somebody first marks a picture.
+const Mark = quiet(async () => (await import("./mark.tsx")).Mark)
 
 export function Tray({
   files,

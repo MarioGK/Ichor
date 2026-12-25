@@ -2,7 +2,7 @@
 import { Fragment, useState } from "react"
 import type { LeftOver as LeftOverItem, Quest, Shot, Task } from "../types.ts"
 import { order, useRole } from "./live.ts"
-import { openPicture } from "./picture.tsx"
+import { openPicture } from "./picture-open.ts"
 import { Icon, safeLink } from "./ui.tsx"
 
 /** Short readable form of provider/model:effort, e.g. "claude-opus-5-6, high". */
@@ -26,7 +26,7 @@ export function StartAnyway({ q }: { q: Quest }) {
 
 export const taskModel = (t: Task) => t.run?.model || t.model
 
-const shotBy = (s: Shot) => s.by === "judge" ? "Judge" : s.n !== undefined ? `Task ${s.n}` : "Builder"
+const shotBy = (s: Shot) => s.by === "judge" ? "Angel" : s.n !== undefined ? `Task ${s.n}` : "Builder"
 const shotUrl = (id: string) => `/media/${encodeURIComponent(id)}`
 
 /** Pictures taken as proof by the Judge or builders, opened in Ichor's picture viewer with Mark. */

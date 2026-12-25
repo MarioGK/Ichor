@@ -1,0 +1,811 @@
+/* ==========================================================================
+   THE JUDGE'S FIGHT & VICTORY HERO (src/web/game/fight.css)
+   - Boss Judge from sigil/world.ts with quest sigil in his scales & wound marks.
+   - Repairs in arterial red with silver stitch; gold strictly forbidden here.
+   - Live victory is LIT ARTERIAL RED (never green; green ONLY on a passed proof).
+   - Phone: Boss + scales capped <= 1/3 viewport with words right beside it.
+   ========================================================================== */
+
+.jf-qsigil {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  line-height: 0;
+}
+
+.jf-qsigil svg,
+.jf-qsigil img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.jf-stitch-icon {
+  flex: none;
+  display: inline-block;
+}
+
+/* ==========================================================================
+   VICTORY HERO — Best second of the day (LIT ARTERIAL RED!)
+   ========================================================================== */
+
+.jf-victory-hero {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  contain: layout style;
+}
+
+.jf-victory-hero::before {
+  background: var(--blood-bright);
+}
+
+.jf-victory-hero::after {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--blood) 16%, var(--plate)) 0%,
+    var(--plate) 54%
+  );
+}
+
+.jf-v-top {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.jf-v-beacon {
+  display: grid;
+  place-items: center;
+  padding: 8px;
+  border: 1.5px solid var(--blood-bright);
+  background: color-mix(in srgb, var(--blood) 10%, var(--ground));
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+}
+
+.jf-v-copy {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.jf-v-title {
+  font-size: 22px;
+  font-weight: 780;
+  line-height: 1.18;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  outline: none;
+}
+
+.jf-v-title[tabindex="-1"]:focus,
+.jf-v-title[tabindex="-1"]:focus-visible {
+  outline: none;
+}
+
+.jf-v-new {
+  font-size: 15px;
+  line-height: 1.42;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.jf-v-look {
+  font-size: 13px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.jf-v-beaten {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  padding: 6px 8px;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--ground);
+  opacity: 0.85;
+}
+
+.jf-v-beaten svg,
+.jf-v-beaten img {
+  display: block;
+}
+
+.jf-v-beaten-cap {
+  font-size: 10px;
+  font-weight: 680;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+.jf-v-try {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.jf-v-proof {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.jf-v-rounds {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ==========================================================================
+   ACTIVE JUDGE FIGHT ARENA
+   ========================================================================== */
+
+.jf-arena {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  contain: layout style;
+}
+
+.jf-victory::before {
+  background: var(--blood-bright);
+}
+
+.jf-battle-head {
+  display: grid;
+  grid-template-columns: 164px minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.jf-stage {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 8px 6px 10px;
+  border: 1px solid var(--seam-2);
+  border-radius: 3px;
+  background: var(--ground);
+  min-width: 0;
+}
+
+.jf-stage[data-boss="fighting"] {
+  border-color: var(--blood-border);
+}
+
+.jf-boss-figure {
+  display: grid;
+  place-items: center;
+  line-height: 0;
+}
+
+.jf-boss-figure svg,
+.jf-boss-figure img {
+  display: block;
+  width: 128px;
+  height: 128px;
+}
+
+/* Scales holding the quest sigil with wound overlays */
+.jf-scale-rig {
+  width: 100%;
+  display: grid;
+  justify-items: center;
+  padding-top: 2px;
+}
+
+.jf-scale-beam {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  width: 112px;
+  transition: transform 340ms cubic-bezier(0.2, 0.85, 0.25, 1);
+}
+
+.jf-scale-bar {
+  display: block;
+  width: 100%;
+  height: 2px;
+  background: var(--silver);
+}
+
+.jf-scale-pan {
+  position: relative;
+  margin-top: 6px;
+  padding: 5px;
+  border: 1px solid var(--seam-2);
+  border-bottom: 2px solid var(--silver);
+  border-radius: 2px;
+  background: var(--plate);
+}
+
+.jf-scale-pan[data-wounded="true"] {
+  border-color: var(--blood-border);
+  border-bottom-color: var(--blood-bright);
+}
+
+.jf-wounded-sigil {
+  position: relative;
+  width: 58px;
+  height: 58px;
+}
+
+.jf-wound-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.jf-mark-repair {
+  animation: gkPulse 1.6s ease-in-out infinite;
+}
+
+/* Battle copy beside the Judge */
+.jf-copy {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  align-content: start;
+}
+
+.jf-kicker-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.jf-kicker-word {
+  font-size: 11px;
+  font-weight: 760;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--blood-bright);
+}
+
+.jf-live-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.jf-headline {
+  font-size: 18px;
+  font-weight: 760;
+  line-height: 1.22;
+  letter-spacing: -0.015em;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.jf-subline {
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.jf-moment {
+  display: grid;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.jf-moment-v {
+  font-size: 13.5px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.jf-try-link {
+  text-decoration: none;
+}
+
+.jf-try-host {
+  font-size: 12.5px;
+  opacity: 0.92;
+  font-weight: 600;
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ==========================================================================
+   ROUNDS ROW (short row of Judge faces)
+   ========================================================================== */
+
+.jf-rounds-section {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.jf-rounds-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.jf-round-face {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 0 10px 0 8px;
+  border: 1px solid var(--seam-2);
+  border-radius: 3px;
+  background: var(--plate-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 110ms ease, background-color 110ms ease;
+}
+
+.jf-round-face:hover,
+.jf-round-face[aria-expanded="true"] {
+  border-color: var(--silver-bright);
+  background: var(--raise);
+}
+
+.jf-round-face[data-verdict="running"] {
+  border-color: var(--blood-bright);
+  color: var(--blood-bright);
+}
+
+.jf-round-face[data-verdict="back"] {
+  border-color: var(--bad-border);
+  color: var(--text);
+}
+
+.jf-round-face[data-verdict="passed"] {
+  border-color: var(--blood-border);
+  color: var(--text);
+}
+
+.jf-face-svg {
+  display: inline-grid;
+  place-items: center;
+  line-height: 0;
+}
+
+.jf-round-detail {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--seam-2);
+  border-left: 3px solid var(--silver);
+  border-radius: 3px;
+  background: var(--ground);
+  min-width: 0;
+}
+
+.jf-round-detail[data-verdict="passed"] { border-left-color: var(--blood-bright); }
+.jf-round-detail[data-verdict="back"] { border-left-color: var(--bad); }
+.jf-round-detail[data-verdict="running"] { border-left-color: var(--blood); }
+
+.jf-round-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.jf-round-detail-title {
+  display: grid;
+  gap: 2px;
+  font-size: 13.5px;
+}
+
+.jf-round-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.jf-round-why {
+  font-size: 13.5px;
+  line-height: 1.44;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* ==========================================================================
+   WOUNDS LIST (repairs = RED WITH STITCH, zero gold)
+   ========================================================================== */
+
+.jf-wounds-section {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.jf-wounds {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.jf-wound {
+  display: grid;
+  gap: 5px;
+  padding: 9px 11px;
+  border: 1px solid var(--seam);
+  border-left: 3px solid var(--seam-2);
+  border-radius: 3px;
+  background: var(--plate-2);
+  min-width: 0;
+}
+
+.jf-wound[data-wound="open"] {
+  border-color: var(--bad-border);
+  border-left-color: var(--bad);
+  background: var(--bad-soft);
+}
+
+.jf-wound[data-wound="repairing"] {
+  border-color: var(--blood-border);
+  border-left-color: var(--blood-bright);
+  background: var(--blood-soft);
+}
+
+.jf-wound[data-wound="healed"] {
+  border-color: var(--seam);
+  border-left-color: var(--silver-mid);
+  opacity: 0.78;
+}
+
+.jf-wound-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.jf-wound-num {
+  font-size: 12px;
+  font-weight: 740;
+  color: var(--text);
+}
+
+.jf-wound-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 680;
+}
+
+.jf-wound-badge[data-wound="open"] { color: var(--bad-bright); }
+.jf-wound-badge[data-wound="repairing"] { color: var(--blood-bright); }
+.jf-wound-badge[data-wound="healed"] { color: var(--silver); }
+
+.jf-wound-rounds {
+  font-size: 11.5px;
+  color: var(--dim);
+}
+
+.jf-wound-jump {
+  margin-left: auto;
+  min-height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--seam-2);
+  border-radius: 2px;
+  background: var(--raise);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 640;
+  cursor: pointer;
+}
+
+.jf-wound-jump:hover { border-color: var(--blood-bright); }
+
+.jf-wound-text {
+  font-size: 13.5px;
+  line-height: 1.42;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* ==========================================================================
+   PROOF IN PLACE (green check ONLY on passed proof!)
+   ========================================================================== */
+
+.jf-sub-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 740;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.jf-proof-section {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.jf-proof-body,
+.jf-proof-list {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.jf-proof-ok {
+  color: var(--done-ink);
+  flex: none;
+}
+
+.jf-proof-cmd {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--seam);
+  border-left: 2px solid var(--seam-2);
+  border-radius: 3px;
+  background: var(--ground);
+  min-width: 0;
+}
+
+.jf-proof-cmd[data-passed="true"] {
+  border-left-color: var(--done);
+}
+
+.jf-cmd-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 12.5px;
+  font-weight: 640;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.jf-cmd-prompt {
+  color: var(--dim);
+}
+
+.jf-cmd-out {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--dim);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.jf-proof-text {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--seam);
+  border-left: 2px solid var(--seam-2);
+  border-radius: 3px;
+  background: var(--plate-2);
+  font-size: 13.5px;
+  line-height: 1.42;
+  overflow-wrap: anywhere;
+}
+
+.jf-proof-text[data-passed="true"] {
+  border-left-color: var(--done);
+}
+
+.jf-proof-text .jf-proof-ok {
+  margin-top: 3px;
+}
+
+.jf-proof-md {
+  min-width: 0;
+  flex: 1;
+}
+
+/* Proof pictures */
+.jf-shots-wrap {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.jf-shots {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(144px, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+.jf-shot {
+  margin: 0;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--plate-2);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.jf-shot-btn {
+  display: grid;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  min-height: 44px;
+}
+
+.jf-shot-btn img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  background: var(--ground);
+}
+
+.jf-shot-missing {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 10;
+  background: var(--ground);
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.jf-shot-cap {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  min-width: 0;
+}
+
+.jf-shot-what {
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.jf-shot-who {
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.jf-later {
+  display: grid;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--seam);
+  min-width: 0;
+}
+
+.jf-later-list {
+  display: grid;
+  gap: 4px;
+  padding-left: 16px;
+  list-style: disc;
+  font-size: 13.5px;
+  color: var(--dim);
+}
+
+.jf-later-act {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.jf-dim {
+  font-size: 12.5px;
+  color: var(--dim);
+}
+
+.jf-arena[data-flash="true"],
+.jf-victory-hero[data-flash="true"],
+.jf-later[data-flash="true"] {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: 2px;
+}
+
+/* ==========================================================================
+   PHONE: Judge stage <= 1/3 viewport height, words right beside it
+   ========================================================================== */
+
+@media (max-width: 760px) {
+  .jf-battle-head {
+    grid-template-columns: 112px minmax(0, 1fr);
+    align-items: start;
+    gap: 11px;
+  }
+
+  .jf-stage {
+    padding: 5px 4px 7px;
+    gap: 4px;
+  }
+
+  .jf-boss-figure svg,
+  .jf-boss-figure img {
+    width: 88px;
+    height: 88px;
+  }
+
+  .jf-scale-beam {
+    width: 82px;
+  }
+
+  .jf-wounded-sigil {
+    width: 44px;
+    height: 44px;
+  }
+
+  .jf-wounded-sigil .jf-qsigil {
+    width: 44px !important;
+    height: 44px !important;
+  }
+
+  .jf-headline {
+    font-size: 16px;
+  }
+
+  .jf-v-top {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .jf-v-beaten {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 4px 10px;
+  }
+
+  .jf-v-beaten svg,
+  .jf-v-beaten img {
+    width: 34px;
+    height: 34px;
+  }
+
+  .jf-v-title {
+    font-size: 18px;
+  }
+
+  .jf-shots {
+    grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jf-scale-beam,
+  .jf-mark-repair {
+    transition: none !important;
+    animation: none !important;
+  }
+}

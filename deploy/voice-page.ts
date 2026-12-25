@@ -191,7 +191,7 @@ class CDP {
     const diag = await this.eval(`(() => ({
       hash: location.hash,
       state: document.querySelector(".dictation")?.getAttribute("data-state"),
-      val: document.querySelector(".say textarea, .quest form textarea, .tavern form textarea")?.value,
+      val: document.querySelector(".say textarea, .gchat-qcard-form textarea, .gh-tavern-form textarea")?.value,
       status: document.querySelector(".voice-status")?.textContent,
       live: document.querySelector(".voice-live")?.textContent,
       toggle: document.querySelector(".voice-toggle")?.textContent,
@@ -570,7 +570,7 @@ async function main() {
     need(wholeMediaSttCalls === 0, `voice=done upload must not re-transcribe whole file (saw ${wholeMediaSttCalls} calls)`)
 
     // Verify nothing was auto-sent
-    const sentCount1 = await cdp1.eval<number>(`document.querySelectorAll(".msg[data-from=me]").length`)
+    const sentCount1 = await cdp1.eval<number>(`document.querySelectorAll(".gchat-msg[data-from=me]").length`)
     need(sentCount1 === 0, `Nothing must be sent when Send right away is off, saw ${sentCount1}`)
 
     // Verify "As I said it" brings back raw words and "Tidied" switches back
@@ -610,7 +610,7 @@ async function main() {
 
     // Send the message; offer MUST remain visible right after sending!
     await cdp1.eval(`document.querySelector(".say .send").click()`)
-    await cdp1.waitFor("message sent into chat", `document.querySelectorAll(".msg[data-from=me]").length >= 1`, 5_000)
+    await cdp1.waitFor("message sent into chat", `document.querySelectorAll(".gchat-msg[data-from=me]").length >= 1`, 5_000)
     const offerStillThere = await cdp1.eval<boolean>(`!!document.querySelector(".say .voice-offer")?.textContent?.includes("Veloxis")`)
     need(offerStillThere, "Word offer must stay visible right after sending")
 
@@ -802,13 +802,13 @@ async function main() {
       ta.dispatchEvent(new Event("input", { bubbles: true }));
       document.querySelector(".say .voice-auto input[type=checkbox]").click();
     })()`)
-    const beforeAutoMsgs = await cdp1.eval<number>(`document.querySelectorAll(".msg[data-from=me]").length`)
+    const beforeAutoMsgs = await cdp1.eval<number>(`document.querySelectorAll(".gchat-msg[data-from=me]").length`)
     setStt("normal", ["auto sent message"])
     await cdp1.eval(`window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`)
     await cdp1.waitFor("auto-send recording on", `document.querySelector(".say .dictation")?.getAttribute("data-state") === "on"`)
     await Bun.sleep(1_700)
     await cdp1.eval(`window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`)
-    await cdp1.waitFor("message sent automatically", `document.querySelectorAll(".msg[data-from=me]").length > ${beforeAutoMsgs}`, 10_000)
+    await cdp1.waitFor("message sent automatically", `document.querySelectorAll(".gchat-msg[data-from=me]").length > ${beforeAutoMsgs}`, 10_000)
     // Turn Send right away back OFF
     await cdp1.eval(`document.querySelector(".say .voice-auto input[type=checkbox]").click()`)
 
@@ -817,7 +817,7 @@ async function main() {
     // =========================================================================
     // 6A. Room
     await cdp1.eval(`location.hash = "r/room-hall"`)
-    await cdp1.waitFor("room composer ready", `document.querySelector(".bar-top h1")?.textContent === "Public Hall" && !!document.querySelector(".say .voice-btn")`)
+    await cdp1.waitFor("room composer ready", `document.querySelector(".gchat-head-title")?.textContent === "Public Hall" && !!document.querySelector(".say .voice-btn")`)
     setStt("normal", ["room voice check"])
     await cdp1.eval(`window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`)
     await cdp1.waitFor("room recording on", `document.querySelector(".say .dictation")?.getAttribute("data-state") === "on"`)
@@ -829,43 +829,43 @@ async function main() {
     await cdp1.eval(`location.hash = "w/proj-atlas/board"`)
     await cdp1.waitFor("Change something button visible", `!![...document.querySelectorAll("button")].find(b => b.textContent.trim() === "Change something")`)
     await cdp1.eval(`[...document.querySelectorAll("button")].find(b => b.textContent.trim() === "Change something").click()`)
-    await cdp1.waitFor("Change something dictation visible", `!!document.querySelector(".quest form .voice-btn")`)
+    await cdp1.waitFor("Change something dictation visible", `!!document.querySelector(":is(.gb-inline-form, .gchat-qcard-form) .voice-btn")`)
     setStt("normal", ["change the plan for itcher"])
     await cdp1.eval(`(() => {
-      const btn = document.querySelector(".quest form .voice-btn");
+      const btn = document.querySelector(":is(.gb-inline-form, .gchat-qcard-form) .voice-btn");
       const r = btn.getBoundingClientRect();
       btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 7, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
       btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 7, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
     })()`)
-    await cdp1.waitFor("quest change recording on", `document.querySelector(".quest form .dictation")?.getAttribute("data-state") === "on"`)
+    await cdp1.waitFor("quest change recording on", `document.querySelector(":is(.gb-inline-form, .gchat-qcard-form) .dictation")?.getAttribute("data-state") === "on"`)
     await Bun.sleep(1_700)
     await cdp1.eval(`(() => {
-      const btn = document.querySelector(".quest form .voice-stop");
+      const btn = document.querySelector(":is(.gb-inline-form, .gchat-qcard-form) .voice-stop");
       const r = btn.getBoundingClientRect();
       btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 8, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
       btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 8, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
     })()`)
-    await cdp1.waitFor("quest change draft filled", `document.querySelector(".quest form textarea").value.includes("Ichor")`, 8_000)
+    await cdp1.waitFor("quest change draft filled", `document.querySelector(":is(.gb-inline-form, .gchat-qcard-form) textarea").value.includes("Ichor")`, 8_000)
 
     // 6C. Tavern
     await cdp1.eval(`location.hash = "w/proj-atlas/tavern"`)
-    await cdp1.waitFor("tavern dictation visible", `!!document.querySelector(".tavern form .voice-btn")`)
+    await cdp1.waitFor("tavern dictation visible", `!!document.querySelector(".gh-tavern-form .voice-btn")`)
     setStt("normal", ["hello leaders from tavern"])
     await cdp1.eval(`(() => {
-      const btn = document.querySelector(".tavern form .voice-btn");
+      const btn = document.querySelector(".gh-tavern-form .voice-btn");
       const r = btn.getBoundingClientRect();
       btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 9, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
       btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 9, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
     })()`)
-    await cdp1.waitFor("tavern recording on", `document.querySelector(".tavern form .dictation")?.getAttribute("data-state") === "on"`)
+    await cdp1.waitFor("tavern recording on", `document.querySelector(".gh-tavern-form .dictation")?.getAttribute("data-state") === "on"`)
     await Bun.sleep(1_700)
     await cdp1.eval(`(() => {
-      const btn = document.querySelector(".tavern form .voice-stop");
+      const btn = document.querySelector(".gh-tavern-form .voice-stop");
       const r = btn.getBoundingClientRect();
       btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 10, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
       btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 10, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
     })()`)
-    await cdp1.waitFor("tavern draft filled", `document.querySelector(".tavern form textarea").value.toLowerCase().includes("hello leaders")`, 8_000)
+    await cdp1.waitFor("tavern draft filled", `document.querySelector(".gh-tavern-form textarea").value.toLowerCase().includes("hello leaders")`, 8_000)
 
     // Check zero CSP violations or uncaught page errors in session 1
     const errs1 = await cdp1.eval(`({ csp: window.__cspErrors || [], page: window.__pageErrors || [] })`)

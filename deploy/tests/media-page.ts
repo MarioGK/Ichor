@@ -847,10 +847,10 @@ async function main() {
     await page.waitFor(`document.querySelector(".say textarea")?.value === "Please also tighten the header spacing."`, { timeout: 4_000, label: "Existing draft set" })
 
     await page.goto(`${server.url}/#w/proj-1/quest/q-12`)
-    await page.waitFor(`!!document.querySelector(".shots .shot-open")`, { timeout: 10_000, label: "Quest 12 proof shot visible" })
-    need((await page.eval<number>(`document.querySelectorAll(".shot-dialog").length`)) === 0, "Old .shot-dialog still present")
+    await page.waitFor(`!!document.querySelector(".jf-shot-btn")`, { timeout: 10_000, label: "Quest 12 proof shot visible" })
+    need((await page.eval<number>(`document.querySelectorAll(".shot-dialog, .jf-lightbox").length`)) === 0, "Old .shot-dialog still present")
 
-    await clickCenter(page, ".shots .shot-open", { touch: true })
+    await clickCenter(page, ".jf-shot-btn", { touch: true })
     await page.waitFor(`!!document.querySelector(".pic-dialog[open] .pic-photo")`, { timeout: 10_000, label: "Proof shot opened in shared Picture viewer" })
     await clickCenter(page, '.pic-dialog[open] button[aria-label="Mark picture"]', { touch: true })
     await drawOnOpenMark(page, { touch: true })

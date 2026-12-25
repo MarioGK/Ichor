@@ -15,3 +15,6 @@ export function pointsFor(x: { hard: boolean; round: number; skill: boolean; mem
 
 /** A higher level has room for more notes. */
 export const memoryRoom = (level: number) => Math.min(80, 40 + 4 * (Math.max(1, level) - 1))
+
+/** How many faces there are: the beings in src/web/game/sigil/being.ts, counted from 1. A test holds both together. */
+export const AVATARS = 146

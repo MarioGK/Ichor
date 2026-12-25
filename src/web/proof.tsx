@@ -286,7 +286,7 @@ function ProofRowItem({
           </span>}
 
           {row.state === "not" && row.said && (
-            <span className="proof-said">The Judge says: {row.said}</span>
+            <span className="proof-said">The Angel says: {row.said}</span>
           )}
         </span>
         <span className="proof-chevron" aria-hidden="true"><Icon name="down" size={14} /></span>
@@ -352,7 +352,7 @@ function ProofRowItem({
         </div>)}
 
         {row.state !== "not" && row.said && (
-          <p className="proof-said">The Judge says: {row.said}</p>
+          <p className="proof-said">The Angel says: {row.said}</p>
         )}
       </div>
     </details>

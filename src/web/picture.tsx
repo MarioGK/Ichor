@@ -3,16 +3,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { holds } from "./live.ts"
 import { loadPictureImage, Mark, verifyPictureSource } from "./mark.tsx"
 import "./mark.css"
+import { closePicture, openedPicture, subscribePicture, type PictureRequest } from "./picture-open.ts"
 
-export interface PictureRequest {
-  src: string
-  name: string
-  type?: string
-  caption?: string
-  /** Optional Blob/File backing a `blob:` src so bytes can be checked without fetch. */
-  blob?: Blob
-  onMark?: (file: File) => true | string | Promise<true | string>
-}
+export { closePicture, openPicture, type PictureRequest } from "./picture-open.ts"
 
 export interface PictureProps extends PictureRequest {
   onClose: () => void
@@ -29,27 +22,9 @@ type View = {
   stageH: number
 }
 
-// --- Shared host state for opening a picture from anywhere in the app ---
-
-let activePicture: PictureRequest | null = null
-const pictureListeners = new Set<() => void>()
-const subscribePicture = (f: () => void) => (pictureListeners.add(f), () => void pictureListeners.delete(f))
-const tellPicture = () => { for (const f of pictureListeners) f() }
-
-export function openPicture(req: PictureRequest) {
-  activePicture = req
-  tellPicture()
-}
-
-export function closePicture() {
-  if (!activePicture) return
-  activePicture = null
-  tellPicture()
-}
-
 /** Mount once in the app to show any picture opened via `openPicture(...)`. */
 export function Pictures() {
-  const current = useSyncExternalStore(subscribePicture, () => activePicture, () => null)
+  const current = useSyncExternalStore(subscribePicture, openedPicture, () => null)
   useEffect(() => {
     if (!current) return
     const hold = () => true
