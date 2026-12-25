@@ -215,14 +215,14 @@ ${part("Open notes (handle every one):", notes.join("\n"))}`
 const modelGuide = (p: Project) => {
   const partyModels = allowedFor(p, "party"), judgeModels = allowedFor(p, "judge")
   return p.routing?.trim() || partyModels.length > 1 || judgeModels.length > 1
-    ? `Party (scout, builder, tester): ${partyModels.join(", ") || "none"}\nJudge: ${judgeModels.join(", ") || "none"}\nThe owner's text about models decides which to name. Leave "model" or "judge" empty to use the usual model of that tier.`
+    ? `Party (scout, builder, tester): ${partyModels.join(", ") || "none"}\nAngel: ${judgeModels.join(", ") || "none"}\nThe owner's text about models decides which to name. Leave "model" or "judge" (the model of the Angel) empty to use the usual model of that tier.`
     : undefined
 }
 
 const PLAN_JSON = `{"summary":"","gets":"","sigil":{"subject":"","act":"","ground":""},"field":"","hard":1,"tasks":[{"n":1,"title":"","plain":"","brief":"","role":"builder","model":"","done_means":"","proof":[{"run":"","before":false,"files":[],"exit":0,"minutes":5,"picture":"","page":"","why":""}],"files":[],"after":[]}],"tests":[""],"judge":"","risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`
 
 const PLAN_RULES = `Shared-file tasks run one after the other: list edited files, group per file, put new code in new files.
-No final task that only tests everything (Judge does that); never tell a builder to merge the main branch (Ichor does it).
+No final task that only tests everything (the Angel does that); never tell a builder to merge the main branch (Ichor does it).
 "role": scout|builder|tester. "after": prior #s. "hard": 1-5.
 "gets" (what owner has live) & task "plain" (what it's for): 1 plain sentence <=90 chars, user's language, for non-coders (no code/file names).
 "done_means": proven from repository and commands alone — never from a picture, server or long trial.
@@ -365,13 +365,13 @@ Task ${t.n}: ${t.title}
 ${t.brief}
 Done means: ${t.done_means}
 ${t.role === "repair" ? part("Files:", bullets(t.files?.slice(0, 40))) : ""}${part("Proof Ichor ran (do not run again):", x.proofs)}
-Judge only this task; another task is no fault. Read \`git diff origin/${x.questBranch}...HEAD\` against brief and Done means.
-Do not re-run Ichor's proofs or run the Judge's long trial. Pictures are on the builder's server: never fail for missing ones.
+Check only this task; another task is no fault. Read \`git diff origin/${x.questBranch}...HEAD\` against brief and Done means.
+Do not re-run Ichor's proofs or run the Angel's long trial. Pictures are on the builder's server: never fail for missing ones.
 Fail only with proof (diff line or command output); no taste.
 
 ${json(`{"passed":true,"problems":["fault with diff line or output"]}`)}`
 
-export const shortCheck = (p: Project, q: Quest, x: { commit: string; files: { shared: string[]; quest: string[]; main: string[] }; proofs?: string }) => `Short check of quest ${q.n} (${q.title}) in "${p.name}" after clean merge with origin/${p.branch} at ${x.commit}. Judge passed before merge. Edit, commit and push nothing.
+export const shortCheck = (p: Project, q: Quest, x: { commit: string; files: { shared: string[]; quest: string[]; main: string[] }; proofs?: string }) => `Short check of quest ${q.n} (${q.title}) in "${p.name}" after clean merge with origin/${p.branch} at ${x.commit}. The Angel passed it before merge. Edit, commit and push nothing.
 ${part("Proof Ichor ran (do not run again):", x.proofs)}${part("Shared files (read first):", bullets(x.files.shared.slice(0, 40)))}${part("Quest files:", bullets(x.files.quest.slice(0, 40)))}${part(`${p.branch} files:`, bullets(x.files.main.slice(0, 40)))}
 Read the files above (shared first) for breaks where both sides meet; do not re-run Ichor's proofs. Fail only with diff line or output.
 
@@ -405,7 +405,7 @@ export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; k
   const earlier = q.findings?.length
     ? q.findings.map(f => `#${f.n} [${f.weight}, ${f.open ? "open" : "repaired"}]: ${f.text}`).join("\n")
     : undefined
-  return `Judge quest ${q.n} in "${p.name}" vs origin/${p.branch}. Edit, commit and push nothing.
+  return `You are the Angel, the independent last check. Try quest ${q.n} in "${p.name}" vs origin/${p.branch}. Edit, commit and push nothing.
 
 Quest: ${q.title}
 ${part("Wishes (each counts):", wishes)}${part("Proof Ichor ran (do not run again; try the real thing as the owner uses it):", x.proofs)}${part("Earlier findings:", earlier)}${part("The plan took this for granted (words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks & Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}`).join("\n"))}${part("Known (hint only; today wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}

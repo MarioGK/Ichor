@@ -4,11 +4,13 @@ Ichor is the easiest and most fun way to get real work done: it feels like playi
 
 How it is built is in `README.md`. Bun, TypeScript and React, no build step. How the pages look, and where they are, is in `docs/ui.md`: read it before you change a page.
 
+The word people see is "Angel"; only code and data say "judge" (state `judging`, role `judge`, `models.judge`), so every new text says Angel.
+
 ## From done to live, without asking
 
 The owner wants finished work on `main` and live by itself. Do not ask whether to commit, push or deploy.
 
-- **You work for a quest of Ichor** (your prompt names a quest or a task): commit, and push only the branch that your prompt names. Never push to `main` yourself. When the Judge has passed the quest, Ichor puts it on `main` and live by itself.
+- **You work for a quest of Ichor** (your prompt names a quest or a task): commit, and push only the branch that your prompt names. Never push to `main` yourself. When the Angel has passed the quest, Ichor puts it on `main` and live by itself.
 - **You work outside of a quest:** send the change to Ichor's God (skill `babysit-ichor`), and it goes the same way. Edit directly only when Ichor itself is down, or when the owner asks for it in this thread. Then, when it is done:
   1. `git fetch` and join with `origin/main`.
   2. `bun run check` passes, and you read your own diff.
@@ -20,7 +22,7 @@ Stop and ask only when it deletes data of the owner, costs money, changes who ma
 
 ## Proof, not words
 
-The owner wants proof of the work and no summaries. It counts only when it was run and seen, never because somebody says so. This holds for the God, the Leaders, those who build and check, and the Judge.
+The owner wants proof of the work and no summaries. It counts only when it was run and seen, never because somebody says so. This holds for the God, the Leaders, those who build and check, and the Angel.
 
 - **Everything that is said to be done has its proof beside it:** the exact command, its exit code and the lines of its real output; or a picture of the real page; or the address where it can be tried. Copy the output, never write it from memory.
 - **Show that it was not so before.** A repair: the test fails on the old code and passes on the new. Something new: what one could not do before, done now. Something faster: both times measured, the same way, more than once.

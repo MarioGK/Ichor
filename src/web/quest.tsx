@@ -32,7 +32,7 @@ const leaderActivity: Record<Quest["state"], string> = {
   planning: "Plans the way",
   asking: "Waits for your Go",
   working: "Leads the party",
-  judging: "Stands before the Judge",
+  judging: "With the Angel",
   "push?": "Ready to add to the project",
   pushing: "Adds to the project",
   going: "Watches it go live",
@@ -141,7 +141,7 @@ export const QuestCardView = memo(function QuestCardView({
     )}
 
     {owner && q.state === "push?" && !!q.evidence?.length && <div className="quest-decide">
-      <ClampList title="What the Judge saw" items={q.evidence} max={full ? 3 : 1} limitChars={full ? 200 : 140} />
+      <ClampList title="What the Angel saw" items={q.evidence} max={full ? 3 : 1} limitChars={full ? 200 : 140} />
     </div>}
 
     {q.state === "delivered" && !hideBuilt && q.built && (
@@ -168,7 +168,7 @@ function CardDetails({ q, tasks }: { q: Quest; tasks: Task[] }) {
     if (t.run && safeLink(t.run.link)) threads.push({ key: `t-${t.id}`, who: `Task ${t.n}`, run: t.run })
     if (t.check && safeLink(t.check.link)) threads.push({ key: `c-${t.id}`, who: `Check ${t.n}`, run: t.check })
   }
-  if (q.judge && safeLink(q.judge.link)) threads.push({ key: "judge", who: isShortCheck(q) ? "Short check" : "Judge", run: q.judge })
+  if (q.judge && safeLink(q.judge.link)) threads.push({ key: "judge", who: isShortCheck(q) ? "Short check" : "Angel", run: q.judge })
 
   const hasWhy = !!q.why?.trim()
   const hasCommit = !!q.commit
@@ -387,7 +387,7 @@ export const Party = memo(function Party({ q, tasks, hero, large, now }: { q: Qu
     rows.push({
       key: "judge",
       kind: "judge",
-      name: "Judge",
+      name: "Angel",
       what: `Tries to break it, round ${q.round}`,
       run: q.judge,
       active: true,
@@ -510,9 +510,9 @@ export const JudgeRounds = memo(function JudgeRounds({ q, large, showReasons, sh
     refs.current.get(next.key)?.focus()
   }
 
-  return <section className="rounds" data-target="rounds" data-large={large || undefined} aria-label="Judge rounds">
+  return <section className="rounds" data-target="rounds" data-large={large || undefined} aria-label="Angel rounds">
     <div className="rounds-row">
-      <span className="rounds-label">Judge</span>
+      <span className="rounds-label">Angel</span>
       <div className="rounds-marks">
         {rounds.map((r, i) => {
           const isOpen = active?.key === r.key
@@ -525,7 +525,7 @@ export const JudgeRounds = memo(function JudgeRounds({ q, large, showReasons, sh
             data-verdict={r.verdict}
             aria-expanded={isOpen}
             aria-controls={isOpen ? panelId : undefined}
-            aria-label={`Judge round ${r.n}: ${text}${r.why ? `, ${r.why}` : ""}`}
+            aria-label={`Angel round ${r.n}: ${text}${r.why ? `, ${r.why}` : ""}`}
             onClick={() => {
               if (pinnedKey === r.key) { setPinnedKey(null); setDismissedKey(r.key) }
               else { setDismissedKey(null); setPinnedKey(r.key) }
@@ -553,7 +553,7 @@ export const JudgeRounds = memo(function JudgeRounds({ q, large, showReasons, sh
         })}
       </div>
     </div>
-    {active && <div id={panelId} className="round-detail" role="region" aria-label={`Judge round ${active.n} verdict`} data-verdict={active.verdict}>
+    {active && <div id={panelId} className="round-detail" role="region" aria-label={`Angel round ${active.n} verdict`} data-verdict={active.verdict}>
       <header>
         <b>Round {active.n} — {active.verdict === "passed" ? "Passed" : active.verdict === "back" ? "Sent back" : "Trial in progress"}</b>
         {active.server && <small>on {active.server}</small>}
@@ -565,7 +565,7 @@ export const JudgeRounds = memo(function JudgeRounds({ q, large, showReasons, sh
       {active.verdict === "passed" && !!active.evidence?.length && <ul className="qp-list">
         {active.evidence.map((ev, i) => <li key={i}><Markdown text={ev} /></li>)}
       </ul>}
-      {active.verdict === "passed" && !active.evidence?.length && <p className="dim">Passed the Judge.</p>}
+      {active.verdict === "passed" && !active.evidence?.length && <p className="dim">The Angel passed it.</p>}
     </div>}
     {inlineReasons.length > 0 && <ul className="round-reasons">
       {inlineReasons.map(r => <li key={r.key} data-verdict={r.verdict}>
@@ -574,7 +574,7 @@ export const JudgeRounds = memo(function JudgeRounds({ q, large, showReasons, sh
       </li>)}
     </ul>}
     {inlineEvidence.map(r => <div key={`ev-${r.key}`} className="round-evidence" data-target="evidence">
-      <h3>What the Judge saw (Round {r.n})</h3>
+      <h3>What the Angel saw (Round {r.n})</h3>
       <ul className="qp-list">{r.evidence!.map((ev, i) => <li key={i}><Markdown text={ev} /></li>)}</ul>
     </div>)}
   </section>
