@@ -6,6 +6,7 @@ import { hide } from "../secret.ts"
 import type { Change, Docs, Kind, Leader, Message, Project, Quest, Task, User } from "../types.ts"
 import type { MomentDetail } from "./effects/types.ts"
 import { attach, hasVolatile, HIDDEN_NOTICE, onClose, onGot, onHello as onOutboxHello, onRefused } from "./outbox.ts"
+import { endSaying, forgetSaying, replaces, takePiece, type Piece } from "./saying.ts"
 import { chatMark } from "./seen.ts"
 
 type All = { [K in Kind]: Docs[K][] }
@@ -53,7 +54,7 @@ export type FolderReply = {
   home?: HomeStatus
 }
 type Hello = { hello: string; me?: User; docs: Partial<All>; store?: Store; home?: HomeStatus; speech?: boolean }
-type Incoming = Hello | Change | FolderReply | { got: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] }
+type Incoming = Hello | Change | FolderReply | { got: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece }
 
 const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, habit: true, settings: true }
 const names = Object.keys(kinds) as Kind[]
@@ -133,8 +134,11 @@ export function useMark(chatKey: string): number | undefined {
 const dirty = new Set<Kind>()
 let pending: Partial<State> = {}, due: ReturnType<typeof setTimeout> | undefined
 function set(x: Partial<State>) { Object.assign(pending, x); due ??= setTimeout(flush, 4) }
+// Words of a God that are over. They go in the same moment as its message comes, so nothing jumps.
+let silent: string[] = []
 function flush() {
   due = undefined
+  if (silent.length) { const keys = silent; silent = []; queueMicrotask(() => endSaying(keys)) }
   const hasPending = Object.keys(pending).length > 0
   const taskOnly = !hasPending && dirty.size === 1 && dirty.has("task") && !rebuildAllTaskQuests
   let notifiedQuests: string[] | undefined
@@ -397,7 +401,10 @@ attach(payload => {
 }, notice)
 
 function take(m: Incoming) {
-  if ("hello" in m) {
+  if ("saying" in m) {
+    if (!takePiece(m.saying)) { silent.push(m.saying.key); set({}) }
+  } else if ("hello" in m) {
+    silent = []; forgetSaying()
     // A new version is live: take it.
     if (version && version !== m.hello) {
       update()
@@ -480,6 +487,7 @@ function take(m: Incoming) {
     } else {
       const old = map.get(m.doc.id)
       map.set(m.doc.id, m.doc)
+      if (m.kind === "message" && !old && m.doc.from === "god") { const said = replaces(m.doc); if (said) silent.push(said) }
       if (m.kind === "user" && onlyLookedOrSeenChanged(old as User | undefined, m.doc)) {
         refreshMarks()
         return

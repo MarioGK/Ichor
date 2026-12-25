@@ -28,6 +28,7 @@ import * as rooms from "./rooms.ts"
 import { search } from "./search.ts"
 import { hide } from "./secret.ts"
 import { hearing } from "./hear.ts"
+import { hearGods, listenToGods } from "./saying.ts"
 import { running, watchServers } from "./servers.ts"
 import { say } from "./status.ts"
 import { all, get, listen, openStore, remove, save, settled, state, newId } from "./store.ts"
@@ -688,6 +689,8 @@ const server = Bun.serve<Socket>({
       const home = me.owner ? homeFolder.status() : undefined
       ws.send(JSON.stringify({ hello: version, me: { ...user, role: roleOf(me) }, docs: joined.docs, store, ...(home && { home }), speech: speech() }))
       joined.greet()
+      const deaf = hearGods(me, t => { ws.send(t) })
+      ws.data.off = () => { deaf(); joined.off() }
     },
     async message(ws, data) {
       // Signed out or expired meanwhile: nothing more is taken.
@@ -773,5 +776,6 @@ ready = true
 console.log(`Ichor ${version.slice(0, 9)} listens on ${origin || server.url}`)
 if (!process.env.ICHOR_EMPTY) {
   // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
+  listenToGods()
   for (const loop of [watchServers, hearing, engine, care, elastic, habits, logos]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
 }
