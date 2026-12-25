@@ -55,6 +55,7 @@ export function factorError(actualMin: number, midMin: number): number {
 
 export type SanitizedHistory = {
   version: 1
+  capturedFrom?: "live-ichor-api" | "file" | "made-up"
   quests: Quest[]
   tasks: Task[]
 }
@@ -65,7 +66,11 @@ const VALID_WHO = new Set(["leader", "task", "check", "judge"])
  * Strips all private text (titles, goals, words, briefs, reasons, file names, URLs,
  * server names, threads, people) and replaces all IDs with neutral ones.
  */
-export function sanitizeHistory(quests: readonly Quest[], tasks: readonly Task[]): SanitizedHistory {
+export function sanitizeHistory(
+  quests: readonly Quest[],
+  tasks: readonly Task[],
+  capturedFrom?: SanitizedHistory["capturedFrom"],
+): SanitizedHistory {
   const projIds = new Map<string, string>()
   const serverIds = new Map<string, string>()
   const questIds = new Map<string, { id: string; n: number }>()
@@ -197,7 +202,23 @@ export function sanitizeHistory(quests: readonly Quest[], tasks: readonly Task[]
     })
   }
 
-  return { version: 1, quests: outQuests, tasks: outTasks }
+  return { version: 1, ...(capturedFrom && { capturedFrom }), quests: outQuests, tasks: outTasks }
+}
+
+function formatSanitizedJson(data: SanitizedHistory): string {
+  const lines = [
+    "{",
+    `  "version": ${data.version},`,
+    ...(data.capturedFrom ? [`  "capturedFrom": ${JSON.stringify(data.capturedFrom)},`] : []),
+    `  "quests": [`,
+    ...data.quests.map((q, i) => `    ${JSON.stringify(q)}${i + 1 < data.quests.length ? "," : ""}`),
+    `  ],`,
+    `  "tasks": [`,
+    ...data.tasks.map((t, i) => `    ${JSON.stringify(t)}${i + 1 < data.tasks.length ? "," : ""}`),
+    `  ]`,
+    "}",
+  ]
+  return `${lines.join("\n")}\n`
 }
 
 // --- Metrics & Replay Engine ---
@@ -545,6 +566,7 @@ export function formatReport(rep: FullReplayReport): string {
   const lines: string[] = []
   if (rep.madeUp) {
     lines.push("Made-up quests: this proves nothing about the real ones.")
+    lines.push("Not proven on the real quests: no key here.")
   }
   lines.push(`Source: ${rep.source}`)
   lines.push(`Quests: ${rep.totalQuests} total, ${rep.deliveredQuests} delivered, ${rep.qualifyingQuests} starting with posted`)
@@ -692,29 +714,30 @@ async function main(argv: string[]) {
     : (keyFile && existsSync(keyFile) ? readFileSync(keyFile, "utf8") : "")
   ).trim()
 
-  let loaded: { quests: Quest[]; tasks: Task[]; source: string; madeUp: boolean }
+  let loaded: { quests: Quest[]; tasks: Task[]; source: string; madeUp: boolean; kind: SanitizedHistory["capturedFrom"] }
 
   if (fileArg) {
     if (!existsSync(fileArg)) { console.error(`File not found: ${fileArg}`); process.exit(1) }
-    loaded = { ...loadFromFile(fileArg), madeUp: false }
+    loaded = { ...loadFromFile(fileArg), madeUp: false, kind: "file" }
   } else if (key) {
     const live = await loadFromLive(workspaceArg, url, key)
-    loaded = { ...live, madeUp: false }
+    loaded = { ...live, madeUp: false, kind: "live-ichor-api" }
   } else if (existsSync(defaultHistoryFile)) {
     const f = loadFromFile(defaultHistoryFile)
-    loaded = { quests: f.quests, tasks: f.tasks, source: "deploy/eta-history.json", madeUp: false }
+    loaded = { quests: f.quests, tasks: f.tasks, source: "deploy/eta-history.json (sanitized live history snapshot)", madeUp: false, kind: "file" }
   } else {
     loaded = {
       quests: madeUpQuests.filter(q => q.project === madeUpProject.id),
       tasks: madeUpTasks,
       source: "made-up quests (deploy/made-up.ts)",
       madeUp: true,
+      kind: "made-up",
     }
   }
 
   if (saveArg) {
-    const sanitized = sanitizeHistory(loaded.quests, loaded.tasks)
-    writeFileSync(saveArg, JSON.stringify(sanitized, null, 2) + "\n")
+    const sanitized = sanitizeHistory(loaded.quests, loaded.tasks, loaded.kind)
+    writeFileSync(saveArg, formatSanitizedJson(sanitized))
   }
 
   const report = replayHistory(loaded.quests, loaded.tasks, loaded.source, loaded.madeUp)

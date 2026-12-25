@@ -25,7 +25,7 @@ import {
 } from "../../src/eta.ts"
 import { eta, usual } from "../../src/status.ts"
 import type { Happened, Quest, Task } from "../../src/types.ts"
-import { replayHistory, sanitizeHistory } from "../eta.ts"
+import { formatReport, replayHistory, sanitizeHistory } from "../eta.ts"
 import { byKey, NOW, project, quests as madeUpQuests, tasks as madeUpTasks } from "../made-up.ts"
 import { within } from "../pace.ts"
 
@@ -846,6 +846,10 @@ function generateSeededHistory(count: number, seed: number, pid = "gen-proj"): {
     need(out.includes("Source:"), "CLI output names its source")
     need(out.includes("BEFORE:") && out.includes("AFTER:"), "CLI output prints BEFORE and AFTER rows")
     need(out.includes("Inside range") && out.includes("At most kept") && out.includes("Factor") && out.includes("Wide"), "CLI output prints required columns")
+
+    const madeUpRep = formatReport(replayHistory(madeUpQuests, madeUpTasks, "made-up quests (deploy/made-up.ts)", true))
+    need(madeUpRep.startsWith("Made-up quests: this proves nothing about the real ones."), "made-up report starts with clear warning")
+    need(madeUpRep.includes("Not proven on the real quests: no key here."), "made-up report states real quests not proven")
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
