@@ -133,8 +133,8 @@ function Bubble({ m, live, names, inRoom, follows }: { m: Message; live: State; 
       {m.text && <Markdown text={m.text} names={names} />}
       {m.media?.map(id => <Attachment key={id} id={id} media={live.media.find(x => x.id === id)} />)}
     </div>
-    {mine && <p className="meta"><time>{clock(m.at)}</time><Note m={m} live={live} /></p>}
-    {!mine && !god && m.note && <p className="meta"><Note m={m} live={live} /></p>}
+    {mine && <p className="meta"><time>{clock(m.at)}</time>{m.habit && <span className="habit-tag">Routine</span>}<Note m={m} live={live} /></p>}
+    {!mine && !god && m.note && <p className="meta">{m.habit && <span className="habit-tag">Routine</span>}<Note m={m} live={live} /></p>}
     {god && quest && <p className="meta"><QuestLink q={quest}>{`Quest ${quest.n}: ${quest.title}`}</QuestLink></p>}
   </div>
 }

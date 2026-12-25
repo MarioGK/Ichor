@@ -2,6 +2,7 @@
 import { useState, useSyncExternalStore, type FormEvent } from "react"
 import type { Project, Room, Routine, Tier } from "../types.ts"
 import { bloom, play, prefs, savePrefs, subscribePrefs } from "./effects.tsx"
+import { Habits } from "./habits.tsx"
 import { forgetInvite, order, useLive } from "./live.ts"
 import { Notifications } from "./notify.tsx"
 import { Field, go, Icon, Person, short, span, Sure } from "./ui.tsx"
@@ -40,8 +41,9 @@ export function Workspace({ p }: { p: Project }) {
         <label>Which model for what, in your own words<Field lines={3} value={p.routing ?? ""} save={routing => set({ routing })} maxLength={1000} placeholder="For example: Opus plans. Haiku writes small tests." /></label>
         <label>When a model has reached its limit<select value={p.fallback ?? "ask"} onChange={e => set({ fallback: e.target.value as Project["fallback"] })}><option value="ask">Ask me</option><option value="auto">Go on with the next allowed model</option></select></label>
       </section>
+      <Habits project={p} />
       <section><h2>Care</h2>
-        <p className="dim">Every night the workspace tidies its memory and improves its skills. Each change can be taken back.</p>
+        <p className="dim">Ichor’s own nightly work: tidying memory and improving skills. Each change can be taken back.</p>
         <div className="orders"><button onClick={() => order("care", { project: p.id, kind: "tidy" })}>Tidy up now</button><button onClick={() => order("care", { project: p.id, kind: "improve" })}>Improve now</button></div>
         {!routines.length && <p><small>Nothing has been done yet.</small></p>}
         <ul className="routines">{routines.map(r => <RoutineRow key={r.id} r={r} />)}</ul>

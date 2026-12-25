@@ -71,6 +71,8 @@ export type Message = {
   back?: boolean
   /** True when the God's reply asks the person something. */
   asks?: boolean
+  /** The habit that sent this message, when it came from an owner routine. */
+  habit?: string
 }
 
 export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "going" | "delivered" | "stopped" | "stuck" | "paused"
@@ -174,6 +176,10 @@ export type Media = { id: string; name: string; type: string; size: number; by: 
 /** One night's care of a workspace, and how to take it back. */
 export type Routine = { id: string; project: string; kind: "tidy" | "improve"; state: "running" | "done" | "failed" | "undone"; run?: Run; at: number; ended?: number; changes?: string[]; why?: string; undo?: { kind: Kind; doc: unknown }[] }
 
+export type When = { days: number[]; at: string } | { days: number[]; every: number; from?: string; to?: string }
+/** One recurring wish of the owner, sent to the workspace's God on schedule. */
+export type Habit = { id: string; project: string; text: string; by: string; on: boolean; tz: string; when: When; at: number; last?: number; next?: number; skipped?: string }
+
 export type Settings = {
   id: "main"
   /** Rented machines at Agent 37. */
@@ -184,6 +190,6 @@ export type Settings = {
   limits?: { model: string; until: number }[]
 }
 
-export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; settings: Settings }
+export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; habit: Habit; settings: Settings }
 export type Kind = keyof Docs
 export type Change = { [K in Kind]: { kind: K; doc: Docs[K] } }[Kind] | { kind: Kind; gone: string }

@@ -2,6 +2,7 @@
  * The God of a workspace and its board. Every message of a person is an open note the moment it arrives, and only
  * a turn of the God that says what became of it closes it. Ichor keeps the board, not the model.
  */
+import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
 import { looksSecret } from "./leaders.ts"
 import { limitHit, pick, spent } from "./models.ts"
 import * as prompts from "./prompts.ts"
@@ -10,6 +11,7 @@ import { allowed, place } from "./servers.ts"
 import { all, get, newId, save } from "./store.ts"
 import * as t3 from "./t3.ts"
 import type { Message, Project, Quest, Run } from "./types.ts"
+import { checkWhen, readWhen, sayWhen } from "./when.ts"
 
 if (process.env.ICHOR_DEV && prompts.GOD.length > 1_200) throw new Error(`The fixed part of the God's prompt has ${prompts.GOD.length} characters, more than 1200.`)
 
@@ -30,8 +32,12 @@ const tag = (id: string) => id.slice(-6)
 const guest = (m: Message) => !!m.by && get("user", m.by)?.role === "guest"
 const inOrder = (a: Message, b: Message) => a.at - b.at || a.id.localeCompare(b.id)
 
-export function wish(p: Project, m: { text: string; by?: string; room?: string; media?: string[]; hops?: number; back?: boolean }): Message {
-  return save("message", { id: newId(), project: p.id, from: "you", text: m.text.trim().slice(0, 20_000), by: m.by, room: m.room, media: m.media?.length ? m.media : undefined, hops: m.hops, back: m.back, at: Date.now(), note: "open", missed: 0 } as Note)
+export function wish(p: Project, m: { id?: string; text: string; by?: string; room?: string; media?: string[]; hops?: number; back?: boolean; habit?: string }): Message {
+  if (m.id) {
+    const old = get("message", m.id)
+    if (old) return old
+  }
+  return save("message", { id: m.id ?? newId(), project: p.id, from: "you", text: m.text.trim().slice(0, 20_000), by: m.by, room: m.room, media: m.media?.length ? m.media : undefined, hops: m.hops, back: m.back, habit: m.habit, at: Date.now(), note: "open", missed: 0 } as Note)
 }
 
 const openNotes = (p: Project) => all("message").filter(m => m.project === p.id && m.note === "open").sort(inOrder) as Note[]
@@ -80,6 +86,7 @@ function stateOf(p: Project, room: string | undefined, notes: Note[], files: str
     quests: quests(p, room),
     // What Ichor knows about the owner stays out of rooms.
     memory: room ? [] : (p.memory ?? []).slice(-30).map(m => m.text),
+    routines: room ? [] : all("habit").filter(h => h.project === p.id).map(h => `${sayWhen(h.when)} (${h.tz}${h.on ? "" : ", off"}): ${h.text.slice(0, 200)}`),
     routing: room ? undefined : p.routing,
     leaders: all("leader").filter(l => l.project === p.id).map(l => `${l.name} (${l.field})`),
     gods: all("project").filter(x => x.id !== p.id).map(x => x.name),
@@ -149,7 +156,7 @@ async function starting(p: Kept) {
   }
 }
 
-type Answer = { reply?: unknown; asks?: unknown; notes?: unknown; quests?: unknown; steer?: unknown; remember?: unknown; tell?: unknown }
+type Answer = { reply?: unknown; asks?: unknown; notes?: unknown; quests?: unknown; steer?: unknown; remember?: unknown; tell?: unknown; routines?: unknown }
 
 async function reading(p: Kept) {
   const notes = (p.reading ?? []).map(id => get("message", id)).filter((m): m is Note => !!m && m.note === "open")
@@ -255,6 +262,37 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
       if (text && !looksSecret(text) && !memory.some(m => m.text.toLowerCase() === text.toLowerCase())) memory.push({ id: newId(), text, from: "the owner", at: Date.now() })
     }
     if (memory.length !== (now.memory ?? []).length) save("project", { ...now, memory: memory.slice(-60) })
+  }
+
+  // Routines are made only for the owner, outside of rooms, and never from a message that itself came from a routine.
+  if (trusted && !room && !notes.some(m => m.habit)) {
+    const ownerId = notes.find(m => m.by && !project(m.by))?.by ?? all("user").find(u => u.role === "owner")?.id ?? "owner"
+    const tz = defaultZone(ownerId)
+    let idx = 0
+    for (const x of list(a.routines, 5)) {
+      idx++
+      const rawWhen = clean(x?.when, 200), rawText = clean(x?.text, 2_000)
+      if (!rawWhen && !rawText) continue
+      const parsed = (rawWhen ? readWhen(rawWhen) : undefined) ?? (rawText ? readWhen(rawText) : undefined)
+      const wishText = (rawText || parsed?.rest || "").trim()
+      if (!parsed) {
+        tellChat(`habit-bad-${first.id}-${idx}`, p.id, `I could not read when to run that routine ("${rawWhen || rawText}"). Set it in workspace settings.`)
+        continue
+      }
+      const err = checkWhen(parsed.when)
+      if (err) {
+        tellChat(`habit-often-${first.id}-${idx}`, p.id, `I did not set that routine: ${err}`)
+        continue
+      }
+      if (!wishText || looksSecret(wishText)) continue
+      const existing = all("habit").filter(h => h.project === p.id)
+      if (existing.some(h => h.text.toLowerCase() === wishText.toLowerCase() && sayWhen(h.when) === sayWhen(parsed.when))) continue
+      if (existing.length >= MAX_HABITS) {
+        tellChat(`habit-limit-${first.id}-${idx}`, p.id, `This workspace already has ${MAX_HABITS} routines. Remove one in settings before adding another.`)
+        continue
+      }
+      setHabit({ project: p.id, text: wishText, tz, when: parsed.when, on: true }, ownerId)
+    }
   }
 
   const hops = 1 + Math.max(0, ...notes.map(m => m.hops ?? 0))

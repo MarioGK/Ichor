@@ -6,6 +6,7 @@ import { care, careNow, undo } from "./care.ts"
 import { defaults, elastic, go, stopAll } from "./elastic.ts"
 import { wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
+import { habits, removeHabit, setHabit } from "./habits.ts"
 import { speak } from "./leaders.ts"
 import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
 import { act, engine } from "./quests.ts"
@@ -188,6 +189,8 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
   "push.look"(x, me, ws) { push.look(me, text(x.endpoint, 2_000), flag(x.visible), ws) },
   care: async x => { await careNow(workspace(x.project), one(x.kind, ["tidy", "improve"])) },
   "routine.undo": async x => { await undo(id(x.id)) },
+  habit(x, me) { setHabit(x, me.id) },
+  "habit.gone"(x) { removeHabit(id(x.id)) },
   rent: setRent,
   "rent.stop": async () => { await stopAll() },
   "rent.go": () => { go() },
@@ -472,5 +475,5 @@ ready = true
 console.log(`Ichor ${version.slice(0, 9)} listens on ${origin || server.url}`)
 if (!process.env.ICHOR_EMPTY) {
   // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
-  for (const loop of [watchServers, engine, care, elastic]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+  for (const loop of [watchServers, engine, care, elastic, habits]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
 }

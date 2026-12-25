@@ -349,3 +349,22 @@ aside { border-left: 1px solid var(--seam) }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important }
 }
+
+/* --- Owner routines (habits) --- */
+
+.habits { display: grid; gap: 10px }
+.habit { background: var(--plate); border: 1px solid var(--seam); border-radius: 13px; padding: 12px 13px; display: grid; gap: 6px; min-width: 0; overflow-wrap: anywhere }
+.habit[data-off] { opacity: .72; border-style: dashed }
+.habit-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; min-width: 0 }
+.habit-text { font-size: 14.5px; font-weight: 550; min-width: 0; flex: 1; white-space: pre-wrap; overflow-wrap: anywhere }
+.habit-toggle { flex: none; min-height: 24px }
+.habit-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; color: var(--dim) }
+.habit-runs { display: flex; flex-wrap: wrap; gap: 2px 14px }
+.habit > .orders { margin-top: 2px }
+.habit > .orders button { min-height: 30px; padding: 2px 9px; font-size: 13px }
+.habit-form { width: 100%; min-width: 0 }
+.habit-form .two > label { min-width: 0 }
+.habit-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; width: 100% }
+.habit-day { min-width: 0; min-height: 34px; padding: 4px 2px; font-size: 12.5px; font-weight: 550; background: var(--plate); color: var(--dim) }
+.habit-day[aria-pressed=true] { background: var(--mine); border-color: var(--mine-seam); color: var(--text) }
+.habit-tag { color: var(--dim); font-weight: 550 }
