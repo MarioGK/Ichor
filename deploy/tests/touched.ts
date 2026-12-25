@@ -491,6 +491,24 @@ try {
         `Fallback notice must be unsure for all areas and takeBack: ${JSON.stringify(gotNotice)}`)
       assertNoSafe("git fail fallback", gotNotice)
       assertNoSafe("git fail fallback view", noticeMod.noticeOf({ commit: "abcdef1234567890", notice: gotNotice }))
+
+      // A push? quest whose workspace is missing must NEVER become stuck or get why.
+      const qOrphan = store.save("quest", {
+        id: "q-orphan-push",
+        n: 100,
+        project: "missing-workspace-id",
+        title: "Waiting with missing workspace",
+        goal: "Goal",
+        state: "push?",
+        commit: "fedcba0987654321",
+        round: 1,
+        at: Date.now(),
+      })
+      quests.tick()
+      await Bun.sleep(50)
+      const orphanAfter = store.get("quest", qOrphan.id)!
+      need(orphanAfter.state === "push?" && orphanAfter.why === undefined,
+        `push? quest with missing workspace must stay in push? without why: ${JSON.stringify(orphanAfter)}`)
     } finally {
       Object.assign(quests.noticeTiming, origTiming)
     }

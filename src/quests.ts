@@ -3236,13 +3236,13 @@ async function readQuestNotice(p: Project, q: Kept) {
 
 async function step(q: Kept) {
   const p = get("project", q.project)
+  if (q.state === "push?") return p && !p.archived ? readQuestNotice(p, q) : undefined
   if (!p) return stuck(q, "The workspace is gone.", "error")
   if (p.archived) return
   if (q.state === "posted") return void claim(p, q)
   if (q.state === "planning") return planning(p, q)
   if (q.state === "working") return working(p, q)
   if (q.state === "judging") return judging(p, q)
-  if (q.state === "push?") return readQuestNotice(p, q)
   if (q.state === "pushing") return pushing(p, q)
   if (q.state === "going") return going(p, q)
   // A paused quest starts nothing, but what runs may still finish.
@@ -3279,7 +3279,7 @@ export function tick() {
     } else if (q.state === "stuck") {
       if (stuckHelp.on) stuckTick(q)
     } else if (q.state === "push?") {
-      if (q.commit && q.notice?.commit !== q.commit) {
+      if (get("project", q.project) && q.commit && q.notice?.commit !== q.commit) {
         const commit = q.commit
         once(
           `notice ${q.id} ${commit}`,
