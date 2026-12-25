@@ -18,6 +18,7 @@ import { BeingArt, SvgArt } from "./art.tsx"
 import { useArtTone, Welcome } from "./gate.tsx"
 import { godGlance as makeGodGlance, questGlance as makeQuestGlance } from "./glance.ts"
 import {
+  CountUp,
   Button,
   formatSince,
   pushToast,
@@ -499,6 +500,7 @@ export function World({
                     key={g.id}
                     type="button"
                     className="wd-place"
+                    data-city={g.id}
                     data-cracked={hasStuck || undefined}
                     onClick={() => {
                       feel("open")
@@ -511,11 +513,11 @@ export function World({
                         aria-hidden="true"><SvgArt svg={citadel(stage, cState, { tone })} /></div>
                       {needsCount > 0 ? (
                         <span className="wd-place-badge" data-tone="you" aria-label={`${needsCount} need you`}>
-                          {needsCount}
+                          <CountUp value={needsCount} />
                         </span>
                       ) : g.running.length > 0 ? (
                         <span className="wd-place-badge" data-tone="run" aria-label={`${g.running.length} running`}>
-                          {g.running.length}
+                          <CountUp value={g.running.length} />
                         </span>
                       ) : null}
                     </div>
@@ -523,7 +525,7 @@ export function World({
                     <span className="wd-place-line">{g.line}</span>
                     <span className="wd-place-meta">
                       {isWorking && <span className="wd-live-spark" aria-hidden="true" />}
-                      <span>{deliveredCount} live</span>
+                      <span><CountUp value={deliveredCount} /> live</span>
                       {g.running.length > 0 && <span>· {g.running.length} building</span>}
                     </span>
                   </button>
