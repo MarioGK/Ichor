@@ -1,0 +1,502 @@
+/**
+ * Pure rule for what needs the owner: work stands still until the owner answers, decides or repairs.
+ * No store, no DOM; usable on the server and in the browser. Used by the page, icon badge, notifications and inbox.
+ */
+import { openWait, say } from "./status.ts"
+import type { Happened, Kind, Message, Project, Quest, QuestState, Room, Settings, Task, User, WaitCause } from "./types.ts"
+
+export type NeedKind = "plan" | "ready" | "stuck" | "model" | "owner" | "money" | "question" | "unread"
+export type NeedAnswer = { label: string; do: "model" | "again" | "say"; text?: string }
+export type Need = {
+  key: string
+  kind: NeedKind
+  at: number
+  project?: string
+  room?: string
+  quest?: string
+  message?: string
+  title: string
+  body: string
+  url: string
+  answers: NeedAnswer[]
+}
+
+export type RuleEntry = { readonly yes: boolean; readonly why: string }
+
+/**
+ * Exhaustive decision tables over every quest state, wait cause, quest event, document kind and chat notice prefix.
+ * Every entry is typed with `satisfies Record<...>` so TypeScript fails when a new kind is added without deciding it.
+ */
+export const RULE = {
+  questState: {
+    posted: { yes: false, why: "Waiting for a Leader to claim it." },
+    planning: { yes: false, why: "A Leader is writing the plan." },
+    asking: { yes: true, why: "The plan waits for the owner to approve." },
+    working: { yes: false, why: "The team is building the quest." },
+    judging: { yes: false, why: "A Judge is checking the finished work." },
+    pushing: { yes: false, why: "Adding the finished work to the project." },
+    "push?": { yes: true, why: "Finished work waits for the owner to approve." },
+    going: { yes: false, why: "Waiting for the live site to update." },
+    delivered: { yes: false, why: "Finished and delivered; stands in chat." },
+    stopped: { yes: false, why: "Stopped; nothing waits for the owner." },
+    stuck: { yes: true, why: "Work halted and needs the owner to step in." },
+    paused: { yes: false, why: "Paused by the owner; resumes when they want." },
+  } satisfies Record<QuestState, RuleEntry>,
+
+  waitCause: {
+    room: { yes: false, why: "Waits for a free server on its own (unless renting needs the owner)." },
+    quest: { yes: false, why: "Waits for another quest to finish first." },
+    owner: { yes: true, why: "Work cannot go on until the owner fixes or chooses something." },
+    limit: { yes: false, why: "All allowed models hit their limit; retries on its own." },
+    git: { yes: false, why: "Temporary project storage wait; retries on its own." },
+  } satisfies Record<WaitCause, RuleEntry>,
+
+  event: {
+    posted: { yes: false, why: "Quest started; nothing needed from the owner." },
+    taken: { yes: false, why: "A Leader claimed the quest." },
+    planned: { yes: false, why: "Plan written; only asking state needs the owner." },
+    go: { yes: false, why: "Owner approved the plan." },
+    added: { yes: false, why: "Owner added words to the quest." },
+    leader: { yes: false, why: "A Leader started planning." },
+    begun: { yes: false, why: "A task started building." },
+    check: { yes: false, why: "A helper started checking a task." },
+    done: { yes: false, why: "A task finished." },
+    again: { yes: false, why: "Ichor retries a failed or conflicting step itself." },
+    lost: { yes: false, why: "Ichor recovers from a lost server, limit or empty answer itself." },
+    judge: { yes: false, why: "A Judge started checking the quest." },
+    back: { yes: false, why: "Judge sent work back for Ichor to repair itself." },
+    passed: { yes: false, why: "Judge passed; only push? state needs the owner." },
+    pushing: { yes: false, why: "Work is being added to the project." },
+    delivered: { yes: false, why: "Quest delivered; stands in chat." },
+    stuck: { yes: true, why: "Quest halted and needs the owner." },
+    paused: { yes: false, why: "Quest paused by the owner." },
+    resumed: { yes: false, why: "Owner resumed or retried the quest." },
+    stopped: { yes: false, why: "Quest stopped." },
+    waits: { yes: false, why: "Wait recorded; only waitCause owner needs the owner." },
+    on: { yes: false, why: "A wait ended and work continued." },
+    step: { yes: false, why: "Internal progress step." },
+  } satisfies Record<Happened["what"], RuleEntry>,
+
+  doc: {
+    server: { yes: false, why: "Server status changes are handled by Ichor; quest waits surface real blocks." },
+    project: { yes: false, why: "Workspace configuration itself does not stop work." },
+    message: { yes: true, why: "Can be an open God question or an unread failed note." },
+    quest: { yes: true, why: "Can wait on the owner for a plan, approval, model, fix or stuck recovery." },
+    task: { yes: false, why: "Task progress and retries are handled by Ichor until the quest needs the owner." },
+    leader: { yes: false, why: "Leader level and memory are background state." },
+    tavern: { yes: false, why: "Tavern notes are background conversation among Leaders." },
+    user: { yes: false, why: "User profile or presence never stops work." },
+    room: { yes: false, why: "Room membership changes never stop work." },
+    media: { yes: false, why: "Uploaded files never stop work on their own." },
+    routine: { yes: false, why: "Nightly care runs and suggestions stand in chat; work does not stop." },
+    habit: { yes: false, why: "Scheduled routines run on their own." },
+    settings: { yes: true, why: "Rented server billing or missing key can block waiting quests." },
+  } satisfies Record<Kind, RuleEntry>,
+
+  notice: {
+    stuck: { yes: false, why: "Chat mirror of a stuck quest; the quest itself creates the stuck need." },
+    wait: { yes: false, why: "Chat mirror of a quest wait; the quest itself creates any model or owner need." },
+    asking: { yes: false, why: "Chat mirror of plan review; the quest itself creates the plan need." },
+    push: { yes: false, why: "Chat mirror of ready-to-finish; the quest itself creates the ready need." },
+    done: { yes: false, why: "Delivery notice; stands in chat." },
+    told: { yes: false, why: "Cross-workspace delivery notice; stands in chat." },
+    waits: { yes: true, why: "Needs the owner when saved with asks:true and about for an owner-blocked note; otherwise waits on its own." },
+    missed: { yes: false, why: "Chat notice for a failed note; the failed note itself creates the unread need." },
+    "habit-bad": { yes: false, why: "Routine schedule notice; stands in chat." },
+    "habit-often": { yes: false, why: "Routine frequency notice; stands in chat." },
+    "habit-limit": { yes: false, why: "Routine count limit notice; stands in chat." },
+    hops: { yes: false, why: "Hop-limit notice between Gods; stands in chat." },
+    tell: { yes: false, why: "Message passed to another God; stands in chat." },
+    suggest: { yes: false, why: "Nightly care suggestion; stands in chat." },
+  } satisfies Record<string, RuleEntry>,
+} as const
+
+const TITLE_MAX = 90
+const BODY_MAX = 300
+const ANSWER_MAX = 30
+
+const NOTICE_PREFIXES = Object.keys(RULE.notice).sort((a, b) => b.length - a.length) as (keyof typeof RULE.notice)[]
+
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim()
+
+function clipWord(text: string, max: number): string {
+  const s = oneLine(text)
+  if (!s || s.length <= max) return s
+  if (max <= 1) return max === 1 ? "…" : ""
+  const head = s.slice(0, max - 1)
+  if (/\s/.test(s[max - 1]!)) return `${head.trimEnd()}…`
+  const sp = head.lastIndexOf(" ")
+  return `${(sp > 0 ? head.slice(0, sp) : head).trimEnd()}…`
+}
+
+function shortModel(raw: string, max = ANSWER_MAX): string {
+  const s = oneLine(raw)
+  if (!s) return "another model"
+  const last = s.slice(s.lastIndexOf("/") + 1)
+  const colon = last.lastIndexOf(":")
+  const clean = colon > 0 ? `${last.slice(0, colon)} (${last.slice(colon + 1)})` : last
+  return clipWord(clean, max)
+}
+
+function framedTitle(prefix: string, quote: string, suffix: string, max = TITLE_MAX): string {
+  const q = oneLine(quote)
+  const full = `${prefix}${q}${suffix}`
+  if (full.length <= max) return full
+  const room = max - prefix.length - suffix.length
+  if (room >= 8) return `${prefix}${clipWord(q, room)}${suffix}`
+  return clipWord(full, max)
+}
+
+function noticeEntry(id: string): RuleEntry | undefined {
+  for (const p of NOTICE_PREFIXES) {
+    if (id.startsWith(`${p}-`)) return RULE.notice[p]
+  }
+  return undefined
+}
+
+type QuestNeedKind = "plan" | "ready" | "stuck" | "model" | "owner"
+
+function questNeedKind(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events">>): QuestNeedKind | undefined {
+  if (q.state === "paused" || q.state === "delivered" || q.state === "stopped") return undefined
+  if (RULE.questState[q.state].yes) {
+    if (q.state === "asking") return "plan"
+    if (q.state === "push?") return "ready"
+    if (q.state === "stuck") return RULE.event.stuck.yes ? "stuck" : undefined
+  }
+  if (q.wants) {
+    return q.wants.models.some(m => m.until === undefined) ? "model" : undefined
+  }
+  const w = openWait({ events: q.events })
+  if (w.open && w.cause && RULE.waitCause[w.cause].yes) return "owner"
+  return undefined
+}
+
+/** Whether this quest currently needs the owner's attention. */
+export function needsYou(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events">>): boolean {
+  return questNeedKind(q) !== undefined
+}
+
+function personAt(q: Quest): number {
+  let best = -1
+  for (const e of q.events ?? []) {
+    if (e.what === "go" || e.what === "added" || e.what === "resumed") {
+      if (e.at > best) best = e.at
+    }
+  }
+  return best >= 0 ? best : q.at
+}
+
+function questNeedAt(q: Quest, kind: QuestNeedKind): number {
+  const events = q.events ?? []
+  const want = kind === "plan" ? "planned" : kind === "ready" ? "passed" : kind === "stuck" ? "stuck" : "waits"
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i]!.what === want) return events[i]!.at
+  }
+  return q.at
+}
+
+function openWaitAt(q: Quest): number {
+  const events = q.events ?? []
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!
+    if (e.what === "waits") return e.at
+    if (e.what === "on" || e.what === "stopped" || e.what === "delivered" || e.what === "stuck") break
+  }
+  return q.at
+}
+
+function ownerWaitTitle(ws: string, q: Quest): string {
+  const w = oneLine(q.why ?? "").toLowerCase()
+  const qt = oneLine(q.title) || "this work"
+  if (w.includes("no model is chosen")) return framedTitle(`${ws}: choose a model for '`, qt, "'")
+  if (w.includes("allows no server")) return framedTitle(`${ws}: allow a server for '`, qt, "'")
+  if (w.includes("disk is full")) return framedTitle(`${ws}: free disk space for '`, qt, "'")
+  if (/permission denied|authentication failed|could not read username|repository not found/.test(w)) {
+    return framedTitle(`${ws}: fix project access for '`, qt, "'")
+  }
+  return framedTitle(`${ws}: '`, qt, "' is waiting on you")
+}
+
+function questTitle(ws: string, q: Quest, kind: QuestNeedKind, live: boolean): string {
+  const qt = oneLine(q.title) || "this work"
+  if (kind === "plan") return framedTitle(`${ws}: may the team start '`, qt, "'?")
+  if (kind === "ready") return live ? framedTitle(`${ws}: put '`, qt, "' live?") : framedTitle(`${ws}: add '`, qt, "' to the project?")
+  if (kind === "stuck") return framedTitle(`${ws}: '`, qt, "' is stuck. Try again?")
+  if (kind === "model") return framedTitle(`${ws}: which model goes on with '`, qt, "'?")
+  return ownerWaitTitle(ws, q)
+}
+
+function moneyTitle(why: string): string {
+  const w = oneLine(why).toLowerCase()
+  if (w.includes("missing") || w.includes("still needs")) return "Ichor: rented servers need a missing key"
+  if (w.includes("past due")) return "Ichor: rented server account is past due"
+  if (w.includes("month")) return "Ichor: monthly rented server limit reached"
+  return "Ichor: rented servers need your attention"
+}
+
+function reasonWithoutNumbers(raw: string): string {
+  const cleaned = raw.replace(/\d+(?:[.,]\d+)?/g, "").replace(/\s+/g, " ").trim().toLowerCase()
+  return cleaned || "renting"
+}
+
+function questionParts(text: string): { head: string; rest: string } {
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+  if (!lines.length) return { head: "", rest: "" }
+
+  type Segment = { text: string; lineIdx: number }
+  const segments: Segment[] = []
+  for (let i = 0; i < lines.length; i++) {
+    const parts = lines[i]!.split(/(?<=[.!?])\s+|(?<=[。！？])\s*/).map(s => s.trim()).filter(Boolean)
+    for (const part of parts) segments.push({ text: part, lineIdx: i })
+  }
+
+  let qIdx = -1
+  for (let i = segments.length - 1; i >= 0; i--) {
+    if (/[?？]["')\]»”’]*$/.test(segments[i]!.text)) {
+      qIdx = i
+      break
+    }
+  }
+  if (qIdx >= 0) {
+    const head = segments[qIdx]!.text
+    const rest = segments.filter((_, i) => i !== qIdx).map(s => s.text).join(" ")
+    return { head, rest }
+  }
+  return { head: lines[0]!, rest: lines.slice(1).join(" ") }
+}
+
+const inOrder = (a: Message, b: Message) => a.at - b.at || a.id.localeCompare(b.id)
+
+export type OpenNeedsInput = {
+  quests: readonly Quest[]
+  tasks?: readonly Task[]
+  messages: readonly Message[]
+  projects: readonly Project[]
+  rooms?: readonly Room[]
+  users: readonly User[]
+  settings?: Settings
+}
+
+/**
+ * All open items that currently need the owner, oldest first.
+ * Excludes archived workspaces and archived rooms. Reads every yes/no decision from RULE.
+ */
+export function openNeeds(x: OpenNeedsInput): Need[] {
+  const out: Need[] = []
+  const projectById = new Map(x.projects.map(p => [p.id, p]))
+  const roomById = new Map((x.rooms ?? []).map(r => [r.id, r]))
+  const userById = new Map(x.users.map(u => [u.id, u]))
+  const messageById = new Map(x.messages.map(m => [m.id, m]))
+  const tasks = x.tasks ?? []
+
+  const isArchivedPlace = (projectId: string, roomId?: string) =>
+    Boolean(projectById.get(projectId)?.archived) || Boolean(roomId && roomById.get(roomId)?.archived)
+  const isOwnerUser = (by?: string) => !by || by === "owner" || userById.get(by)?.role === "owner"
+  const isPerson = (m: Message) =>
+    m.from === "you" && !m.habit && !m.back && !(m.by && projectById.has(m.by))
+  const wsName = (projectId: string) => oneLine(projectById.get(projectId)?.name ?? "") || "Ichor"
+
+  // 1. Quests: plan, ready, stuck, model, owner
+  const roomWaitQuestAts: number[] = []
+  if (RULE.doc.quest.yes) {
+    const tasksByQuest = new Map<string, Task[]>()
+    for (const t of tasks) {
+      const list = tasksByQuest.get(t.quest)
+      if (list) list.push(t)
+      else tasksByQuest.set(t.quest, [t])
+    }
+    const titleMaps = new Map<string, Map<number, string>>()
+    for (const q of x.quests) {
+      let byN = titleMaps.get(q.project)
+      if (!byN) { byN = new Map(); titleMaps.set(q.project, byN) }
+      byN.set(q.n, q.title)
+    }
+
+    for (const q of x.quests) {
+      if (isArchivedPlace(q.project, q.room)) continue
+      if (q.state !== "paused" && q.state !== "delivered" && q.state !== "stopped") {
+        const ow = openWait(q)
+        if (ow.open && ow.cause === "room") roomWaitQuestAts.push(openWaitAt(q))
+      }
+
+      const kind = questNeedKind(q)
+      if (!kind) continue
+      const p = projectById.get(q.project)
+      const ws = wsName(q.project)
+      const qTasks = tasksByQuest.get(q.id) ?? []
+      const byN = titleMaps.get(q.project)
+      const st = say(q, qTasks, {
+        ask: p?.push === "ask",
+        live: !!p?.live,
+        archived: !!p?.archived,
+        title: n => byN?.get(n),
+      })
+      const detail = kind === "model" && q.wants ? `${q.wants.tier}/${q.wants.model}` : ""
+      const key = `${q.id}:${kind}:${detail}:${personAt(q)}`
+      const title = questTitle(ws, q, kind, !!p?.live)
+      const bodyRaw = kind === "plan"
+        ? (oneLine(q.plan?.summary ?? "") || st.now)
+        : kind === "ready"
+          ? (oneLine(q.built ?? "") || st.now)
+          : kind === "owner"
+            ? `${st.now} ${st.you}`
+            : st.now
+      const body = clipWord(bodyRaw, BODY_MAX)
+      const url = q.room ? `/#r/${q.room}/quest/${q.id}` : `/#w/${q.project}/quest/${q.id}`
+      const answers: NeedAnswer[] = kind === "stuck"
+        ? [{ label: "Try again", do: "again" }]
+        : kind === "model" && q.wants
+          ? q.wants.models
+            .filter(m => m.until === undefined)
+            .slice(0, 2)
+            .map(m => ({ label: shortModel(m.model, ANSWER_MAX), do: "model" as const, text: m.model }))
+          : []
+      out.push({
+        key,
+        kind,
+        at: questNeedAt(q, kind),
+        project: q.project,
+        ...(q.room && { room: q.room }),
+        quest: q.id,
+        title,
+        body,
+        url,
+        answers,
+      })
+    }
+  }
+
+  // 2. Money: rented servers need owner action while renting is on, not halted, and a quest waits for a server
+  if (RULE.doc.settings.yes && x.settings?.rent.on && !x.settings.rent_state?.halted && x.settings.rent_state?.owner === true && roomWaitQuestAts.length > 0) {
+    const rs = x.settings.rent_state
+    const why = oneLine(rs.why ?? "")
+    const key = `money:${reasonWithoutNumbers(why)}`
+    const at = Math.min(...roomWaitQuestAts)
+    out.push({
+      key,
+      kind: "money",
+      at,
+      title: clipWord(moneyTitle(why), TITLE_MAX),
+      body: clipWord(why || "A waiting quest needs a rented server. Check server settings and billing.", BODY_MAX),
+      url: "/#servers",
+      answers: [],
+    })
+  }
+
+  // 3. Messages: open God questions (asks === true) and unread notes (failed open notes + owner waits with about)
+  if (RULE.doc.message.yes && x.messages.length > 0) {
+    // Group person messages per chat in chronological order for fast settling & last-person checks.
+    const personByChat = new Map<string, Message[]>()
+    const chatKeyOf = (m: Message) => m.room ? `r:${m.room}` : `p:${m.project}`
+    for (const m of x.messages) {
+      if (!isPerson(m)) continue
+      const ck = chatKeyOf(m)
+      const list = personByChat.get(ck)
+      if (list) list.push(m)
+      else personByChat.set(ck, [m])
+    }
+    for (const list of personByChat.values()) list.sort(inOrder)
+
+    const emittedNotes = new Set<string>()
+    const waitsByNote = new Map<string, { firstAt: number; latest: Message }>()
+
+    for (const m of x.messages) {
+      if (isArchivedPlace(m.project, m.room)) continue
+
+      // Unread failed person note
+      if (isPerson(m) && m.note === "open" && m.state === "failed") {
+        const ws = wsName(m.project)
+        const url = m.room ? `/#r/${m.room}/chat/${m.id}` : `/#w/${m.project}/chat/${m.id}`
+        emittedNotes.add(m.id)
+        out.push({
+          key: `note:${m.id}`,
+          kind: "unread",
+          at: m.at,
+          project: m.project,
+          ...(m.room && { room: m.room }),
+          message: m.id,
+          title: clipWord(`${ws}: could not read your message`, TITLE_MAX),
+          body: clipWord(m.text, BODY_MAX),
+          url,
+          answers: [],
+        })
+        continue
+      }
+
+      if (m.from !== "god" || m.asks !== true || m.suggest) continue
+      const ruleNotice = noticeEntry(m.id)
+      if (ruleNotice && !ruleNotice.yes) continue
+
+      // Unread owner wait about an open note
+      if (m.about) {
+        const target = messageById.get(m.about)
+        if (!target || target.note !== "open" || target.state === "failed") continue
+        if (isArchivedPlace(target.project, target.room)) continue
+        const prev = waitsByNote.get(m.about)
+        if (!prev) {
+          waitsByNote.set(m.about, { firstAt: m.at, latest: m })
+        } else {
+          const firstAt = Math.min(prev.firstAt, m.at)
+          const latest = inOrder(prev.latest, m) <= 0 ? m : prev.latest
+          waitsByNote.set(m.about, { firstAt, latest })
+        }
+        continue
+      }
+
+      // Open God question
+      const chatPeople = personByChat.get(chatKeyOf(m)) ?? []
+      if (chatPeople.some(o => o.at > m.at)) continue
+      if (m.room) {
+        let lastBefore: Message | undefined
+        for (const o of chatPeople) {
+          if (o.at <= m.at) lastBefore = o
+          else break
+        }
+        if (!lastBefore || !isOwnerUser(lastBefore.by)) continue
+      }
+
+      const ws = wsName(m.project)
+      const { head, rest } = questionParts(m.text)
+      const title = clipWord(head ? `${ws}: ${head}` : `${ws}: question for you`, TITLE_MAX)
+      const body = clipWord(rest || m.text, BODY_MAX)
+      const url = m.room ? `/#r/${m.room}/chat/${m.id}` : `/#w/${m.project}/chat/${m.id}`
+      const answers: NeedAnswer[] = [...new Set(
+        (m.answers ?? []).map(a => clipWord(a, ANSWER_MAX)).filter(Boolean),
+      )].slice(0, 2).map(a => ({ label: a, do: "say" as const, text: a }))
+
+      out.push({
+        key: `ask:${m.id}`,
+        kind: "question",
+        at: m.at,
+        project: m.project,
+        ...(m.room && { room: m.room }),
+        message: m.id,
+        title,
+        body,
+        url,
+        answers,
+      })
+    }
+
+    for (const [noteId, { firstAt, latest }] of waitsByNote) {
+      if (emittedNotes.has(noteId)) continue
+      const ws = wsName(latest.project)
+      const url = latest.room ? `/#r/${latest.room}/chat/${latest.id}` : `/#w/${latest.project}/chat/${latest.id}`
+      out.push({
+        key: `note:${noteId}`,
+        kind: "unread",
+        at: firstAt,
+        project: latest.project,
+        ...(latest.room && { room: latest.room }),
+        message: latest.id,
+        title: clipWord(`${ws}: cannot read your message yet`, TITLE_MAX),
+        body: clipWord(latest.text, BODY_MAX),
+        url,
+        answers: [],
+      })
+    }
+  }
+
+  out.sort((a, b) => a.at - b.at || a.key.localeCompare(b.key))
+  return out
+}

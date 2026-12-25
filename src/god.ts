@@ -118,8 +118,11 @@ export async function godStep(project_: Project) {
 }
 
 /** Says once for each waiting message why nothing happens. The message stays on the board. */
-function waits(p: Project, m: Note, why: string) {
-  tellChat(`waits-${m.id}-${Bun.hash(why).toString(36)}`, p.id, `I cannot read your message yet: ${why.slice(0, 500)} It is safe on my board.`, { room: m.room })
+function waits(p: Project, m: Note, why: string, owner = false) {
+  tellChat(`waits-${m.id}-${Bun.hash(why).toString(36)}`, p.id, `I cannot read your message yet: ${why.slice(0, 500)} It is safe on my board.`, {
+    room: m.room,
+    ...(owner && { asks: true, about: m.id }),
+  })
 }
 
 export function godFailed(p: Project, why: string) {
@@ -142,7 +145,10 @@ async function starting(p: Kept) {
   const notes = [first, ...open.filter(m => m.room === room && m !== first)].filter(m => (size += Math.min(8_000, m.text.length) + 100) < NOTES_CHARS).sort(inOrder)
   const ids = notes.map(m => m.id), media = notes.flatMap(m => m.media ?? [])
   const chosen = pick(p, "god")
-  if ("wait" in chosen) return waits(p, first, chosen.wait)
+  if ("wait" in chosen) {
+    const owner = chosen.cause === "owner" && (!chosen.wants || chosen.wants.models.some(m => m.until === undefined))
+    return waits(p, first, chosen.wait, owner)
+  }
 
   const old = (room ? p.halls?.[room] : p.god) as KeptRun | undefined
   const server = old && get("server", old.server)
@@ -170,7 +176,7 @@ async function starting(p: Kept) {
     }
   }
   const s = place(p)
-  if ("full" in s) return void (s.full !== "The servers are being measured." && waits(p, first, s.full))
+  if ("full" in s) return void (s.full !== "The servers are being measured." && waits(p, first, s.full, s.cause === "owner"))
   const files = await bring(s, media)
   const now = project(p.id)
   if (!now || now.archived || (room && get("room", room)?.archived)) return
@@ -189,7 +195,7 @@ async function starting(p: Kept) {
   }
 }
 
-type Answer = { reply?: unknown; asks?: unknown; notes?: unknown; quests?: unknown; steer?: unknown; remember?: unknown; tell?: unknown; routines?: unknown }
+type Answer = { reply?: unknown; asks?: unknown; answers?: unknown; notes?: unknown; quests?: unknown; steer?: unknown; remember?: unknown; tell?: unknown; routines?: unknown }
 
 async function reading(p: Kept) {
   if (p.archived) return
@@ -283,8 +289,21 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
 
   const first = notes[0]!
   const fromPerson = notes.some(m => !(m.by && project(m.by)) && !m.back)
+  // Keep undefined when omitted until task 2 updates deploy/push.ts (line 373 asserts the old ? fallback); openNeeds requires asks === true.
   const asks = !fromPerson ? false : typeof a.asks === "boolean" ? a.asks : undefined
-  if (reply) save("message", { id: `reply-${first.id}-${run.started}`, project: p.id, room, from: "god", text: reply, ...(asks !== undefined && { asks }), at: Date.now() })
+  const answers = asks === true
+    ? [...new Set(list(a.answers, 10).map(x => clean(x, 30).replace(/\s+/g, " ").trim()).filter(Boolean))].slice(0, 2)
+    : []
+  if (reply) save("message", {
+    id: `reply-${first.id}-${run.started}`,
+    project: p.id,
+    room,
+    from: "god",
+    text: reply,
+    ...(asks !== undefined && { asks }),
+    ...(answers.length > 0 && { answers }),
+    at: Date.now(),
+  })
 
   // Guests do not teach the God about the owner, and do not send it to other workspaces.
   const trusted = !notes.some(guest)

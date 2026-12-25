@@ -185,8 +185,26 @@ const ALL_STATES: readonly QuestState[] = [
   eq(sWants.act?.text, "foundry/anvil:high", "wants picks first model without until")
 
   const sWantsNone = say(byKey.working_wants_none_free!, tasks, { now: NOW })
-  eq(sWantsNone.needs, true, "wants none-free still needs")
+  eq(sWantsNone.needs, false, "wants none-free waits on its own")
+  eq(sWantsNone.group, "wait", "wants none-free group is wait")
   eq(sWantsNone.act, undefined, "wants none-free has no button")
+
+  // Owner wait (openWait cause "owner" without wants) needs the owner in group "you" with a plain sentence
+  const ownerWaitQ: Quest = {
+    ...byKey.working_wait_room!,
+    id: "q-working-owner-wait",
+    why: "No model is chosen for the party. Choose one in the settings of the workspace.",
+    events: [
+      { at: NOW - 10 * 60_000, what: "posted" },
+      { at: NOW - 5 * 60_000, what: "waits", cause: "owner", why: "No model is chosen for the party." },
+    ],
+  }
+  const sOwnerWait = say(ownerWaitQ, tasks, { now: NOW })
+  checkStatus(sOwnerWait, "working_owner_wait")
+  eq(sOwnerWait.needs, true, "owner wait needs")
+  eq(sOwnerWait.group, "you", "owner wait group")
+  eq(needsYou(ownerWaitQ), true, "needsYou owner wait")
+  need(!sOwnerWait.now.includes(ownerWaitQ.why!), "owner wait must not leak raw q.why")
 
   // q.behind includes other quest title and offers Start anyway
   const sBehind = say(byKey.working_behind!, tasks, { title: titleOf, now: NOW })
@@ -309,8 +327,10 @@ const ALL_STATES: readonly QuestState[] = [
   eq(needsYou(byKey.push_ask!), true, "needsYou push?")
   eq(needsYou(byKey.stuck_error!), true, "needsYou stuck")
   eq(needsYou(byKey.working_wants!), true, "needsYou wants")
+  eq(needsYou(byKey.working_wants_none_free!), false, "needsYou wants all limited")
   eq(needsYou(byKey.working_tasks!), false, "needsYou working")
   eq(needsYou(byKey.paused_working!), false, "needsYou paused")
+  eq(needsYou({ state: "paused", wants: byKey.working_wants!.wants }), false, "needsYou ignores wants on paused")
   eq(needsYou({ state: "delivered", wants: byKey.working_wants!.wants }), false, "needsYou ignores wants on delivered")
   eq(needsYou({ state: "stopped", wants: byKey.working_wants!.wants }), false, "needsYou ignores wants on stopped")
 

@@ -160,8 +160,8 @@ export function place(p: Project, quest?: string): Server | { full: string; caus
   if (may.some(s => !s.load && !s.rented)) return { full: "The servers are being measured." }
   // A rented machine would not be in the list of a project that names its servers.
   if (!p.archived && (may.length || p.rule !== "only")) waiting.set(p.id, Date.now())
-  if (!may.length) return { full: "This project allows no server that is on.", cause: "room" }
+  if (!may.length) return { full: "This project allows no server that is on.", cause: "owner" }
   if (!may.some(s => s.load?.online)) return { full: "No server answers.", cause: "room" }
-  if (may.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) return { full: "The disk is full on every server. Free some space.", cause: "room" }
+  if (may.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) return { full: "The disk is full on every server. Free some space.", cause: "owner" }
   return { full: "All servers are full. It starts as soon as one has room.", cause: "room" }
 }

@@ -76,11 +76,36 @@ function count(now = Date.now()) {
   ledger.at = now
 }
 
+export type Spent = { why: string; owner: boolean }
+
+/** Checks whether adding `more` USD crosses the month limit (owner needed) or day limit (resets tomorrow). */
+export function rentLimit(x: { day: number; month: number; more: number; day_usd: number; month_usd: number }): Spent | undefined {
+  if (x.month + x.more >= x.month_usd) return { why: `The limit for this month (${x.month_usd} USD) is used up.`, owner: true }
+  if (x.day + x.more >= x.day_usd) return { why: `The limit for one day (${x.day_usd} USD) is used up.`, owner: false }
+}
+
+/** Decides `rent_state.why` and `rent_state.owner` (true only for missing key, past due, or month limit). */
+export function rentStatus(x: {
+  hasKey: boolean
+  rentOn: boolean
+  halted?: boolean
+  spent?: Spent
+  pastDue?: boolean
+  missing?: string
+  problem?: string
+}): { why?: string; owner: boolean } {
+  if (!x.hasKey) return { why: "The key of Agent 37 is missing (AGENT37_KEY), so no machine is rented.", owner: true }
+  if (x.halted) return { why: "Everything is stopped until you say go.", owner: false }
+  if (x.spent) return x.spent
+  if (x.pastDue) return { why: "The account at Agent 37 is past due.", owner: true }
+  if (x.rentOn && x.missing) return { why: x.missing, owner: true }
+  return { why: x.problem, owner: false }
+}
+
 /** Why the limits do not allow these machines to be awake for some minutes more. */
-function over(instances: string[], minutes: number): string | undefined {
+function over(instances: string[], minutes: number): Spent | undefined {
   const more = instances.reduce((sum, id) => sum + price(id, false) * minutes * 60_000, 0)
-  if (ledger.day + more >= rent().day_usd) return `The limit for one day (${rent().day_usd} USD) is used up.`
-  if (ledger.month + more >= rent().month_usd) return `The limit for this month (${rent().month_usd} USD) is used up.`
+  return rentLimit({ day: ledger.day, month: ledger.month, more, day_usd: rent().day_usd, month_usd: rent().month_usd })
 }
 
 let wallet: a37.Billing | undefined
@@ -88,7 +113,7 @@ let wallet: a37.Billing | undefined
 async function barred(instance: string): Promise<string | undefined> {
   wallet = await a37.billing()
   const limit = over([...machines().filter(awake).map(s => s.rented.instance), instance], rent().idle_min + 5)
-  if (limit) return limit
+  if (limit) return limit.why
   if (wallet.past_due || wallet.balance_usd < price(instance, false) * 86_400_000) return `The balance at Agent 37 (${wallet.balance_usd.toFixed(2)} USD) does not cover one day of a machine.`
 }
 
@@ -105,9 +130,17 @@ let problem: string | undefined
 let halted: boolean | undefined
 let written = ""
 let writtenAt = 0
-function tell(reason: string | undefined) {
-  const x = { at: ledger.at || Date.now(), balance_usd: wallet?.balance_usd, day_usd: +ledger.day.toFixed(6), month_usd: +ledger.month.toFixed(6), why: reason, halted }
-  const print = JSON.stringify([x.balance_usd?.toFixed(2), x.day_usd.toFixed(3), x.month_usd.toFixed(3), x.why, x.halted])
+function tell(reason: string | undefined, owner = false) {
+  const x = {
+    at: ledger.at || Date.now(),
+    balance_usd: wallet?.balance_usd,
+    day_usd: +ledger.day.toFixed(6),
+    month_usd: +ledger.month.toFixed(6),
+    why: reason,
+    halted,
+    ...(owner && { owner: true }),
+  }
+  const print = JSON.stringify([x.balance_usd?.toFixed(2), x.day_usd.toFixed(3), x.month_usd.toFixed(3), x.why, x.halted, x.owner])
   // A write every two seconds would be noise, but the count must survive a restart.
   if (print === written && !(machines().length && Date.now() - writtenAt > 60_000)) return
   written = print
@@ -328,7 +361,8 @@ function tick() {
   }
 
   // Money comes first: at the limit everything sleeps. Running programs sleep with it and go on after the wake.
-  const spent = over(list.filter(awake).map(s => s.rented.instance), 2) ?? (wallet?.past_due ? "The account at Agent 37 is past due." : undefined)
+  const spent: Spent | undefined = over(list.filter(awake).map(s => s.rented.instance), 2)
+    ?? (wallet?.past_due ? { why: "The account at Agent 37 is past due.", owner: true } : undefined)
   const waiting = wanting()
   const projects = now - waiting.at < 15_000 ? waiting.projects.flatMap(id => get("project", id) ?? []) : []
   const fits = (s: Server) => projects.some(p => allowed(p, s))
@@ -379,10 +413,10 @@ export async function elastic(): Promise<never> {
   halted = settings().rent_state?.halted
   for (;;) {
     try {
-      if (a37.key()) {
-        const spent = tick()
-        tell(halted ? "Everything is stopped until you say go." : spent ?? (rent().on ? missing() ?? problem : problem))
-      } else tell("The key of Agent 37 is missing (AGENT37_KEY), so no machine is rented.")
+      const hasKey = !!a37.key()
+      const spent = hasKey ? tick() : undefined
+      const st = rentStatus({ hasKey, rentOn: rent().on, halted, spent, pastDue: wallet?.past_due, missing: rent().on ? missing() : undefined, problem })
+      tell(st.why, st.owner)
     } catch (e) { console.error("Agent 37:", why(e)) }
     await Bun.sleep(TICK_MS)
   }
