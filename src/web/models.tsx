@@ -415,8 +415,29 @@ export type ModelPickProps = {
 
 let sheetCounter = 0
 
+type DesktopPos = { top?: number; bottom?: number; left: number; width: number; maxHeight: number }
+
 function isPhoneViewport(): boolean {
   return typeof window !== "undefined" && window.innerWidth <= PHONE_MAX
+}
+
+function computeDesktopPos(btn: HTMLElement | null): DesktopPos | undefined {
+  if (!btn || typeof window === "undefined") return undefined
+  const rect = btn.getBoundingClientRect()
+  const vw = window.innerWidth
+  const vh = window.innerHeight
+  const width = Math.min(460, vw - 16)
+  const left = Math.max(8, Math.min(rect.left, vw - width - 8))
+  const below = vh - rect.bottom - 14
+  const above = rect.top - 14
+  if (below >= 340 || below >= above) {
+    const top = Math.max(8, Math.round(rect.bottom + 6))
+    const avail = Math.max(0, vh - top - 8)
+    return { top, left: Math.round(left), width: Math.round(width), maxHeight: Math.min(560, avail) }
+  }
+  const bottom = Math.max(8, Math.round(vh - rect.top + 6))
+  const avail = Math.max(0, vh - bottom - 8)
+  return { bottom, left: Math.round(left), width: Math.round(width), maxHeight: Math.min(560, avail) }
 }
 
 export function ModelPick({
@@ -457,7 +478,7 @@ export function ModelPick({
   const [manualOpen, setManualOpen] = useState(() => cat.models.length === 0)
   const [manualText, setManualText] = useState(() => cat.models.length === 0 ? value : "")
   const [manualErr, setManualErr] = useState("")
-  const [pos, setPos] = useState<{ top?: number; bottom?: number; left: number; width: number; maxHeight: number }>()
+  const [pos, setPos] = useState<DesktopPos>()
   const [vv, setVv] = useState<{ height: number; top: number }>()
 
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -534,6 +555,7 @@ export function ModelPick({
     }
     const p = isPhoneViewport()
     setPhone(p)
+    setPos(p ? undefined : computeDesktopPos(triggerRef.current))
     setQuery("")
     setHistoryKey(undefined)
     setManualErr("")
@@ -573,20 +595,7 @@ export function ModelPick({
         setPos(undefined)
         return
       }
-      const btn = triggerRef.current
-      if (!btn) return
-      const rect = btn.getBoundingClientRect()
-      const vw = window.innerWidth
-      const vh = window.innerHeight
-      const width = Math.min(460, vw - 16)
-      const left = Math.max(8, Math.min(rect.left, vw - width - 8))
-      const below = vh - rect.bottom - 14
-      const above = rect.top - 14
-      if (below >= 340 || below >= above) {
-        setPos({ top: Math.round(rect.bottom + 6), left: Math.round(left), width: Math.round(width), maxHeight: Math.max(220, Math.min(560, Math.round(below))) })
-      } else {
-        setPos({ bottom: Math.round(vh - rect.top + 6), left: Math.round(left), width: Math.round(width), maxHeight: Math.max(220, Math.min(560, Math.round(above))) })
-      }
+      setPos(computeDesktopPos(triggerRef.current))
     }
 
     syncPos()
