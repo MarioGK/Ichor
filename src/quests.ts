@@ -277,7 +277,9 @@ export function deliveryMessage(q: Pick<Quest, "n" | "title" | "built" | "look">
 
 /** A message of Ichor in the God's chat, once for each `id`. No model is needed for it. */
 export function tellChat(id: string, project: string, text: string, x: { room?: string; quest?: string } = {}) {
-  if (!get("message", id)) save("message", { id, project, from: "god", text, at: Date.now(), ...x })
+  if (get("message", id)) return
+  const lineAt = x.room ? (get("room", x.room)?.fresh?.at(-1)?.at ?? 0) : (get("project", project)?.fresh?.at(-1)?.at ?? 0)
+  save("message", { id, project, from: "god", text, at: Math.max(Date.now(), lineAt), ...x })
 }
 const about = (q: Quest, key: string, text: string, detail = "", n = 0) =>
   tellChat(`${key}-${q.id}-${(q as Kept).starts ?? 0}-${n}-${hash(detail || text)}`, q.project, text, { room: q.room, quest: q.id })
