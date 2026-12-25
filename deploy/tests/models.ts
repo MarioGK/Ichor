@@ -30,12 +30,15 @@ if (!root) {
 }
 
 const { BALANCED } = await import("../../src/model-sets.ts")
-const push = await import("../../src/push.ts")
+const { openNeeds } = await import("../../src/needs.ts")
 const rooms = await import("../../src/rooms.ts")
 
-// 1. Push never treats model- notices as asks (even if text ended in '?').
-need(!push.isAsk({ id: "model-p1-0-abc", project: "p1", from: "god", text: "From your next message on I think with Foo?", at: Date.now() }),
-  "push.isAsk must return false for model- messages.")
+// 1. A model- notice never needs the owner (even if its text ends in '?'), so it never notifies.
+need(openNeeds({
+  quests: [], users: [],
+  projects: [{ id: "p1", name: "Lantern" } as never],
+  messages: [{ id: "model-p1-0-abc", project: "p1", from: "god", text: "From your next message on I think with Foo?", at: Date.now() }],
+}).length === 0, "A model- message must not be an open need.")
 
 // 2. Guest projection of Quest never includes `own`.
 const guestScope = { me: { id: "g1", owner: false, session: "s1" }, rooms: new Set(["r1"]), gods: new Set(["p1"]), members: new Set(["g1"]) }

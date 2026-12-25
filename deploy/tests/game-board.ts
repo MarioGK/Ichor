@@ -1019,7 +1019,8 @@ try {
   {
     const beforeScroll = await evalPage<number>(`document.querySelector(".gb-panel").scrollTop`)
     await evalPage(`window.__boardTest.finishTask("q-working")`)
-    await Bun.sleep(90)
+    // Wait for the mark itself: a fixed pause is too short when the other check parts load the machine.
+    for (let i = 0; i < 100 && !await evalPage<boolean>(`Boolean(document.querySelector('[data-quest="q-working"][data-part-done="true"]'))`); i++) await Bun.sleep(30)
     const partDone = await evalPage<{ ids: string[]; scroll: number }>(`(() => ({
       ids: [...document.querySelectorAll('[data-quest][data-part-done="true"]')].map(e => e.getAttribute("data-quest")),
       scroll: document.querySelector(".gb-panel").scrollTop,
@@ -1029,8 +1030,11 @@ try {
 
     // Now quest goes live -> moves to Live today and lights up with data-just-live="true"!
     await evalPage(`window.__boardTest.mutateQuest("q-working", "delivered")`)
-    await Bun.sleep(100)
-    const liveMoment = await evalPage<boolean>(`Boolean(document.querySelector('.gb-win-item[data-quest="q-working"][data-just-live="true"]'))`)
+    let liveMoment = false
+    for (let i = 0; i < 100 && !liveMoment; i++) {
+      await Bun.sleep(30)
+      liveMoment = await evalPage<boolean>(`Boolean(document.querySelector('.gb-win-item[data-quest="q-working"][data-just-live="true"]'))`)
+    }
     need(liveMoment, "Quest transitioning to delivered must move to Live today and light up with data-just-live=true")
   }
 
