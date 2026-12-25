@@ -588,7 +588,7 @@ try {
   await waitFor(`!document.querySelector(".gk-sheet[role=dialog]")`, "closed before archiving")
 
   // Archive the only workspace -> Welcome all-archived has "Add a workspace" (not Open Settings), and dialog shows "Bring it back"
-  await evalPage(`location.hash = "#w/${addedId}/setup"`)
+  await evalPage(`location.hash = "#w/${addedId}/setup/archive"`)
   await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent?.trim() === "Archive")`, "workspace setup Archive button")
   await evalPage(`[...document.querySelectorAll("button")].find(b => b.textContent?.trim() === "Archive").click()`)
   await waitFor(`document.querySelector("button[data-armed]")`, "Archive button armed")

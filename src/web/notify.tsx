@@ -3,7 +3,7 @@ import { isOwner } from "../rights.ts"
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react"
 import { openNeeds, type Need } from "../needs.ts"
 import type { Project, Quest } from "../types.ts"
-import { order, useLive, type State } from "./live.ts"
+import { order, type Answer, type State } from "./live.ts"
 import type { Route } from "./ui.tsx"
 import { worker } from "./worker.ts"
 
@@ -35,8 +35,8 @@ const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/
 const SW_VERSION = 2
 
 export const defaultPushPrefs = (owner = true): PushPrefs => ({
-  needs: owner,
-  live: false,
+  needs: true,
+  live: !owner,
   called: true,
   quiet: true,
   from: "22:00",
@@ -61,7 +61,7 @@ export function liveNeeds(
   live: Pick<State, "me" | "quest" | "task" | "message" | "project" | "user" | "settings">,
 ): Need[] {
   if (live.me?.role === "guest") return []
-  const all = openNeeds({
+  return openNeeds({
     quests: live.quest,
     tasks: live.task,
     messages: live.message,
@@ -70,8 +70,6 @@ export function liveNeeds(
     settings: live.settings[0],
     ...(!isOwner(live.me) && { member: live.me?.id }),
   })
-  // Questions and money wait for the owner; a member has what a quest waits for them with.
-  return isOwner(live.me) ? all : all.filter(n => !!n.quest && n.kind !== "question" && n.kind !== "unread")
 }
 
 /** Memoized list of open needs from live documents, computed once per document change. */
@@ -82,11 +80,11 @@ export function useOpenNeeds(live: State): Need[] {
   )
 }
 
-const isIOS = () => typeof navigator !== "undefined" && (
+export const isIOS = () => typeof navigator !== "undefined" && (
   /iPhone|iPad|iPod/.test(navigator.userAgent) ||
   (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
 )
-const isStandalone = () => typeof navigator !== "undefined" && (
+export const isStandalone = () => typeof navigator !== "undefined" && (
   (navigator as Navigator & { standalone?: boolean }).standalone === true ||
   (typeof matchMedia === "function" && matchMedia("(display-mode: standalone)").matches)
 )
@@ -97,7 +95,7 @@ const supported = () => typeof window !== "undefined" &&
   "Notification" in window
 
 const currentPerm = (): PushState["permission"] => supported() ? Notification.permission : "unsupported"
-const timeZone = () => {
+export const timeZone = () => {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" } catch { return "UTC" }
 }
 
@@ -151,6 +149,7 @@ const listeners = new Set<() => void>()
 const subscribe = (f: () => void) => (listeners.add(f), () => void listeners.delete(f))
 const snapshot = () => state
 export const getPushState = snapshot
+export const usePush = () => useSyncExternalStore(subscribe, snapshot, snapshot)
 function set(patch: Partial<PushState>) {
   state = { ...state, ...patch }
   for (const f of listeners) f()
@@ -355,8 +354,8 @@ export async function toggle(want: boolean, owner: boolean) {
   }
 }
 
-async function updatePrefs(patch: Partial<PushPrefs>, owner: boolean) {
-  if (!state.on || !state.endpoint) return
+export async function updatePrefs(patch: Partial<PushPrefs>, owner: boolean): Promise<Answer> {
+  if (!state.on || !state.endpoint) return { ok: false, why: "Notifications are off on this device." }
   const endpoint = state.endpoint
   const seq = ++saveSeq
   set({ prefs: { ...state.prefs, ...patch }, error: "" })
@@ -364,20 +363,20 @@ async function updatePrefs(patch: Partial<PushPrefs>, owner: boolean) {
     const res = await postJson("/push/prefs", { endpoint, prefs: patch, tz: timeZone() })
     if (!res.ok) {
       const msg = await readError(res, "Could not save that change.")
-      if (seq !== saveSeq) return
-      await restoreSaved(endpoint, msg, owner)
-      return
+      if (seq === saveSeq) await restoreSaved(endpoint, "", owner)
+      return { ok: false, why: msg }
     }
     const data = await res.json() as { prefs?: Partial<PushPrefs> }
     const nextPrefs = normalizePrefs(data.prefs, owner)
     if (seq !== saveSeq) {
       set({ savedPrefs: nextPrefs })
-      return
+      return { ok: true }
     }
     set({ prefs: nextPrefs, savedPrefs: nextPrefs, error: "" })
+    return { ok: true }
   } catch {
-    if (seq !== saveSeq) return
-    await restoreSaved(endpoint, "Could not save that change.", owner)
+    if (seq === saveSeq) set({ prefs: state.savedPrefs })
+    return { ok: false, why: "No connection.", offline: true }
   }
 }
 
@@ -401,7 +400,7 @@ async function restoreSaved(endpoint: string, error: string, owner: boolean) {
   set({ prefs: state.savedPrefs, error })
 }
 
-async function sendTest() {
+export async function sendTest() {
   if (!state.on || !state.endpoint || state.testing) return
   set({ testing: true, testMsg: "Sending...", testWrong: false, error: "" })
   try {
@@ -595,134 +594,4 @@ export function useNotify({ live, route, page, view, project, asks }: {
       removeEventListener("focus", onShow)
     }
   }, [])
-}
-
-export type NotificationsViewProps = {
-  owner: boolean
-  state: PushState
-  tz: string
-  iosNeedsInstall: boolean
-  onToggle: (want: boolean) => void
-  onPrefs: (patch: Partial<PushPrefs>) => void
-  onTest: () => void
-}
-
-/** Pure settings section for Web Push on this device so checks can render owner and guest directly. */
-export function NotificationsView({
-  owner,
-  state: s,
-  tz,
-  iosNeedsInstall,
-  onToggle,
-  onPrefs,
-  onTest,
-}: NotificationsViewProps) {
-  const cantPush = !iosNeedsInstall && s.permission === "unsupported"
-  const blocked = !iosNeedsInstall && !cantPush && s.permission === "denied"
-
-  return <section className="notify-section">
-    <h2>Notifications on this device</h2>
-    {iosNeedsInstall ? (
-      <p className="dim">On iPhone and iPad, add Ichor to the home screen first to get notifications.</p>
-    ) : cantPush ? (
-      <p className="dim">This browser cannot show push notifications.</p>
-    ) : blocked ? (
-      <p className="why">Notifications are blocked in this browser. Change that in the browser’s settings for this site.</p>
-    ) : <>
-      <label className="switch">
-        <input
-          type="checkbox"
-          role="switch"
-          checked={s.on}
-          disabled={s.busy}
-          onChange={e => onToggle(e.target.checked)}
-        />
-        Notify this device when Ichor is closed
-      </label>
-      {s.error && <p className="why" role="alert">{s.error}</p>}
-      {s.on && <>
-        {owner ? <>
-          <label className="switch">
-            <input
-              type="checkbox"
-              role="switch"
-              checked={s.prefs.needs}
-              onChange={e => onPrefs({ needs: e.target.checked })}
-            />
-            When something needs me
-          </label>
-          <label className="switch">
-            <input
-              type="checkbox"
-              role="switch"
-              checked={s.prefs.live}
-              onChange={e => onPrefs({ live: e.target.checked })}
-            />
-            When something is live
-          </label>
-        </> : (
-          <label className="switch">
-            <input
-              type="checkbox"
-              role="switch"
-              checked={s.prefs.called}
-              onChange={e => onPrefs({ called: e.target.checked })}
-            />
-            When somebody calls me by name
-          </label>
-        )}
-        <label className="switch">
-          <input
-            type="checkbox"
-            role="switch"
-            checked={s.prefs.quiet}
-            onChange={e => onPrefs({ quiet: e.target.checked })}
-          />
-          Quiet hours
-        </label>
-        {s.prefs.quiet && <div className="two">
-          <label>
-            From
-            <input
-              type="time"
-              value={s.prefs.from}
-              onChange={e => { if (HHMM.test(e.target.value)) onPrefs({ from: e.target.value }) }}
-            />
-          </label>
-          <label>
-            To
-            <input
-              type="time"
-              value={s.prefs.to}
-              onChange={e => { if (HHMM.test(e.target.value)) onPrefs({ to: e.target.value }) }}
-            />
-          </label>
-        </div>}
-        <p className="dim"><small>What comes at night arrives as one message in the morning{s.prefs.quiet ? ` (${tz})` : ""}.</small></p>
-        <div className="orders">
-          <button type="button" disabled={s.busy || s.testing} onClick={onTest}>
-            {s.testing ? "Sending..." : "Send a test"}
-          </button>
-          {s.testMsg && <small role="status" className={s.testWrong ? "why" : undefined}>{s.testMsg}</small>}
-        </div>
-      </>}
-    </>}
-  </section>
-}
-
-/** Settings section for Web Push on this device (owner and guests). */
-export function Notifications() {
-  const live = useLive()
-  const s = useSyncExternalStore(subscribe, snapshot, snapshot)
-  const owner = isOwner(live.me)
-
-  return <NotificationsView
-    owner={owner}
-    state={s}
-    tz={timeZone()}
-    iosNeedsInstall={isIOS() && !isStandalone()}
-    onToggle={want => void toggle(want, owner)}
-    onPrefs={patch => void updatePrefs(patch, owner)}
-    onTest={() => void sendTest()}
-  />
 }

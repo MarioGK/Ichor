@@ -1069,7 +1069,7 @@ try {
     )
 
     // --- 11b. IN SETTINGS: 'Allow another model' adds exactly one chip ---
-    await page.goto(`${srv.url}/#w/w-forge/setup`)
+    await page.goto(`${srv.url}/#w/w-forge/setup/models`)
     await page.waitFor(
       `Boolean(document.querySelector(".ms-section")) && Boolean(document.querySelector('.mp-trigger[aria-label^="Model of the God"]'))`,
       { label: "Check 11: workspace settings loaded with Model of the God trigger" },
@@ -1083,7 +1083,7 @@ try {
     await page.press("Escape")
     await page.waitFor(`!document.querySelector(".mp-popover")`, { label: "settings God popover closed" })
 
-    const partyTierExpr = `[...document.querySelectorAll(".ms-tier")].find(t => t.querySelector(".ms-tier-head b")?.textContent?.trim() === "Party")`
+    const partyTierExpr = `[...document.querySelectorAll(".ms-tier")].find(t => t.querySelector('[data-setting="party"]'))`
     await page.eval(`(() => {
       const tier = ${partyTierExpr};
       if (!tier) throw new Error("Party tier not found in settings");

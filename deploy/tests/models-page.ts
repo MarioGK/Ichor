@@ -251,7 +251,7 @@ const sampleList: ModelList = {
   const railSrc = readFileSync(join(REPO, "src/web/model-rail.ts"), "utf8")
   const levelsSrc = readFileSync(join(REPO, "src/web/model-levels.tsx"), "utf8")
   const settingsSrc = readFileSync(join(REPO, "src/web/model-settings.tsx"), "utf8")
-  const wsSettingsSrc = readFileSync(join(REPO, "src/web/settings.tsx"), "utf8")
+  const wsSettingsSrc = readFileSync(join(REPO, "src/web/settings/tabs/models.tsx"), "utf8")
   for (const [name, src] of [
     ["models.tsx", modelsSrc],
     ["model-rail.ts", railSrc],
@@ -262,9 +262,9 @@ const sampleList: ModelList = {
     need(!src.includes("dangerouslySetInnerHTML"), `${name} must not use dangerouslySetInnerHTML`)
     need(!/\binnerHTML\b|\bDOMParser\b/.test(src), `${name} must not inject raw HTML`)
   }
-  need(wsSettingsSrc.includes("<ModelSettings p={p} />"), "settings.tsx must mount <ModelSettings p={p} />")
-  need(!wsSettingsSrc.includes('<datalist id="models">'), "settings.tsx must remove old datalist")
-  need(!wsSettingsSrc.includes("function Models("), "settings.tsx must remove old Models function")
+  need(wsSettingsSrc.includes("<ModelSettings p={p} />"), "settings/tabs/models.tsx must mount <ModelSettings p={p} />")
+  need(!wsSettingsSrc.includes('<datalist id="models">'), "The old datalist must be gone")
+  need(!wsSettingsSrc.includes("function Models("), "The old Models function must be gone")
 }
 
 // --- 3. SSR rendering checks ---
@@ -380,7 +380,7 @@ const sampleList: ModelList = {
     fallback: "ask",
   }
   const msHtml = renderToStaticMarkup(createElement(ModelSettings, { p: proj, catalog: mockCatalog, history: histStats }))
-  need(msHtml.includes("<h2>Models</h2>"), "ModelSettings must keep Models heading")
+  need(["The God", "The Leader", "The party", "The Angel", "The helpers"].every(n => msHtml.includes(`<h3>${n}</h3>`)), "ModelSettings must name all five roles")
   need(msHtml.includes("Balanced") && msHtml.includes("Best") && msHtml.includes("Saving"), "ModelSettings must show 3 ready sets")
   need(msHtml.includes("The God and the Leaders read this. Only allowed models are used."), "ModelSettings must show who reads routing text")
   need(msHtml.includes("Put in the example"), "ModelSettings must show Put in the example button")
@@ -750,7 +750,7 @@ async function runBrowserChecks(writeShots: boolean) {
     // Sign in and open Forge workspace settings.
     await cdp.send("Page.navigate", { url: `${srv.baseUrl}/open/${srv.key}` })
     await waitFor(cdp, `document.querySelector(".app")`, "app mount")
-    await cdp.eval(`location.hash = "w/w-forge/setup"`)
+    await cdp.eval(`location.hash = "w/w-forge/setup/models"`)
     await waitFor(cdp, `document.querySelector(".ms-section") && document.querySelectorAll(".mp-trigger").length >= 5`, "ModelSettings mounted")
     await waitFor(cdp, `document.querySelector(".ms-set-btn") && !document.querySelector(".ms-set-btn").disabled && document.querySelector(".mp-trigger")?.textContent?.includes("Claude Opus 5.6") && document.querySelector('[aria-label^="Model of the Party"]')?.textContent?.includes("Typed by you")`, "model list loaded")
 
@@ -1116,7 +1116,7 @@ async function runBrowserChecks(writeShots: boolean) {
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false })
     await cdp.send("Page.navigate", { url: `${emptySrv.baseUrl}/open/${emptySrv.key}` })
     await waitFor(cdp, `document.querySelector(".app")`, "empty server app mount")
-    await cdp.eval(`location.hash = "w/w-forge/setup"`)
+    await cdp.eval(`location.hash = "w/w-forge/setup/models"`)
     await waitFor(cdp, `document.querySelector(".ms-section")`, "empty server ModelSettings mounted")
     await cdp.eval(`document.querySelector('[aria-label^="Model of the God"]').click()`)
     await waitFor(cdp, `document.querySelector(".mp-manual-input")`, "manual input automatically open with no list")
