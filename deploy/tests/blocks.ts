@@ -1,5 +1,5 @@
 /**
- * Tests for rich chat blocks (src/blocks.ts, src/web/markdown.tsx, src/web/blocks.tsx, src/web/rail.tsx, src/push.ts):
+ * Tests for rich chat blocks (src/blocks.ts, src/web/markdown.tsx, src/web/blocks.tsx, src/web/game/menu.tsx, src/push.ts):
  * - Pure parsing of all five forms ([quest N], [pictures N], [logo], Markdown tables, bar/line charts)
  * - Malformed forms fall back to plain text or code blocks, never errors or empty boxes
  * - Table caps (<= 12 cols, <= 100 rows), alignment, escaped pipes, inline code pipes
@@ -25,7 +25,7 @@ import {
 import type { Message, Project, Quest, Room } from "../../src/types.ts"
 import { MessageBlocks } from "../../src/web/blocks.tsx"
 import { Markdown } from "../../src/web/markdown.tsx"
-import { snippet } from "../../src/web/rail.tsx"
+import { snippet } from "../../src/web/game/menu.tsx"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -293,7 +293,7 @@ function need(ok: unknown, what: string): asserts ok {
   // Logo via Tile (<svg class="sigil">)
   need(htmlAll.includes('class="md-logo"') && htmlAll.includes('class="sigil"'), "Missing [logo] Tile rendering.")
   // Exactly ONE full QuestCard for q12, plus ONE compact link line for the second [quest 12]
-  const fullCards = htmlAll.match(/<article class="quest"/g)?.length ?? 0
+  const fullCards = htmlAll.match(/<div class="md-quest-card">/g)?.length ?? 0
   const compactRefs = htmlAll.match(/class="md-quest-ref"/g)?.length ?? 0
   need(fullCards === 1, `Expected 1 full QuestCard, got ${fullCards}`)
   need(compactRefs === 1, `Expected 1 compact link line for duplicate [quest 12], got ${compactRefs}`)
@@ -320,7 +320,7 @@ function need(ok: unknown, what: string): asserts ok {
     quests: [q12],
     compactQuests: ["q12"],
   }))
-  need(!htmlCompact.includes('<article class="quest"'), "Must not render full QuestCard when quest is already in stream.")
+  need(!htmlCompact.includes('class="md-quest-card"'), "Must not render full QuestCard when quest is already in stream.")
   need(htmlCompact.includes('class="md-quest-ref"') && htmlCompact.includes("Visual chat blocks"), "Compact quest link line missing.")
 
   // 6c. Person message: tables and charts draw, bracket forms stay plain text
@@ -331,7 +331,7 @@ function need(ok: unknown, what: string): asserts ok {
     projects: [project],
     quests: [q12],
   }))
-  need(!personHtml.includes('<article class="quest"') && !personHtml.includes('class="md-pictures"') && !personHtml.includes('class="md-logo"'), "Person message must not draw bracket forms.")
+  need(!personHtml.includes('class="md-quest-card"') && !personHtml.includes('class="md-pictures"') && !personHtml.includes('class="md-logo"'), "Person message must not draw bracket forms.")
   need(personHtml.includes("[quest 12]") && personHtml.includes("[pictures 12]") && personHtml.includes("[logo]"), "Person message bracket forms must remain plain text.")
   need(personHtml.includes('<table class="md-table">') && personHtml.includes('class="md-chart-svg"'), "Person message must still draw tables and charts.")
 
@@ -347,7 +347,8 @@ function need(ok: unknown, what: string): asserts ok {
   }))
   need(guestHtml.includes("<p>[quest 12]</p>") && !guestHtml.includes("Visual chat blocks"), "Guest saw private quest or its title.")
   need(guestHtml.includes("<p>[pictures 12]</p>") && guestHtml.includes("<p>[pictures 15]</p>"), "Guest must see [pictures N] as plain text when shots are absent.")
-  need(guestHtml.includes('data-guest="true"') && guestHtml.includes("Shared room feature") && !guestHtml.includes('href="#r/r1/quest/q15"'), "Guest room quest card should render in guest mode without links.")
+  need(guestHtml.includes('data-guest="true"') && guestHtml.includes("Shared room feature"), "Guest room quest card should render in guest mode.")
+  need(!/>(?:Go|Start|Go live|Stop|Pause|Change something)</.test(guestHtml), "Guest quest card must offer no commands.")
 
   // 6e. Malformed & missing quest/shots render as plain text or code blocks, never errors or empty boxes
   const badHtml = renderToStaticMarkup(createElement(MessageBlocks, {

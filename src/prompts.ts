@@ -2,6 +2,7 @@
 import { allowedFor } from "./models.ts"
 import { formatProveList } from "./proving.ts"
 import type { AbilityKey, Project, Quest, Task } from "./types.ts"
+import { LEADER_CATALOGUE } from "./web/game/sigil/catalogue.ts"
 
 const json = (shape: string) => `End with one \`\`\`json block, exact shape, nothing after:\n${shape}`
 const part = (head: string, text: string | undefined) => text ? `\n${head}\n${text}\n` : ""
@@ -218,15 +219,18 @@ const modelGuide = (p: Project) => {
     : undefined
 }
 
-const PLAN_JSON = `{"summary":"1-2 sentences","field":"","hard":1,"tasks":[{"n":1,"title":"","plain":"","brief":"","role":"builder","model":"","done_means":"","proof":[{"run":"","before":false,"files":[],"exit":0,"minutes":5,"picture":"","page":"","why":""}],"files":[],"after":[]}],"tests":[""],"judge":"","risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`
+const PLAN_JSON = `{"summary":"","gets":"","sigil":{"subject":"","act":"","ground":""},"field":"","hard":1,"tasks":[{"n":1,"title":"","plain":"","brief":"","role":"builder","model":"","done_means":"","proof":[{"run":"","before":false,"files":[],"exit":0,"minutes":5,"picture":"","page":"","why":""}],"files":[],"after":[]}],"tests":[""],"judge":"","risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`
 
-const PLAN_RULES = `Shared-file tasks run one after the other: list every edited file, group edits per file, put new code in new files.
+const PLAN_RULES = `Shared-file tasks run one after the other: list edited files, group per file, put new code in new files.
 No final task that only tests everything (Judge does that); never tell a builder to merge the main branch (Ichor does it).
-"role": scout (read/report), builder (edit), tester (test). "plain": one plain sentence for non-coders. "after": needed task numbers. "hard": 1-5.
+"role": scout|builder|tester. "after": prior #s. "hard": 1-5.
+"gets" (what owner has live) & task "plain" (what it's for): 1 plain sentence <=90 chars, user's language, for non-coders (no code/file names).
 "done_means": proven from repository and commands alone — never from a picture, server or long trial.
-"proof": how Ichor proves the task (max 6, <=30m; each has exactly one of run, picture, page). Ichor runs each command in a fresh checkout with nothing installed (install what it needs; no running server). Repair/new behaviour: test with before:true + test files (must fail on old code). Words/looks/docs: why + picture or live page. Pure restructuring: run + why. Scout needs none; tester needs run.
-"ask": true only if it deletes unnamed data/features, costs a lot, or relies on a key guess.
-"field": your lasting field of work (1-2 words); keep current if right. "tavern": for other Leaders (usually empty). "helped": helpful (tag)s.`
+"proof": <=6, <=30m; 1 of run|picture|page. Ichor runs each command in a fresh checkout (install deps; no server). Fix/feature: test with before:true + files (fails on old code). Copy/UI/docs: why + picture|page. Refactor: run + why. Scout: none; tester: run.
+"ask": true only if deleting unnamed data/features, costly, or guessing a key.
+"field": your lasting field of work (1-2 words; keep if right). "tavern": for Leaders ([]). "helped": helpful (tag)s.
+"sigil": quest picture from list below, inside the one plan JSON (no 2nd JSON):
+${LEADER_CATALOGUE}`
 
 export const shorter = (lines: string[], proof: string[] = []) => {
   const parts: string[] = []
@@ -404,17 +408,18 @@ export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; k
   return `Judge quest ${q.n} in "${p.name}" vs origin/${p.branch}. Edit, commit and push nothing.
 
 Quest: ${q.title}
-${part("Wishes (numbered; each counts):", wishes)}${part("Proof Ichor ran (do not run again; try the real thing as the owner uses it):", x.proofs)}${part("Earlier findings:", earlier)}${part("The plan took this for granted (words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks and Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}`).join("\n"))}${part("Known (hint only; today wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}
-Check every wish and every test to the end, even after finding a fault, and report all faults at once. Do not re-run Ichor's proofs; try the real thing yourself.
-Pass when no "must" finding, every wish met, checks pass, nothing broke, ready live.
-"asked": one entry per wish; "proof": IDs like ["P1"] that prove this wish ([] if none). Replaced wish -> there:true with reason in saw. When "there": false, set "was" as in "findings" (0 new, else earlier #).
-"findings": "must" only for what is unsafe, loses data, is untrue or broken in normal use (including a failing repository check), or was asked for and is missing. Everything else is "later" (including faults needing several rare conditions). "was" is 0 when new, else the earlier # still/again present.
+${part("Wishes (each counts):", wishes)}${part("Proof Ichor ran (do not run again; try the real thing as the owner uses it):", x.proofs)}${part("Earlier findings:", earlier)}${part("The plan took this for granted (words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks & Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}`).join("\n"))}${part("Known (hint only; today wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}
+Check every wish and every test to the end, even after finding a fault, and report all faults at once. Skip re-running Ichor's proofs; try the real thing.
+Pass only if no "must", all wishes met, checks pass, nothing broke, ready live.
+"asked": 1/wish; "proof": proving IDs ([]); replaced -> there:true + reason in saw. When "there": false, set "was" as in "findings" and "plain".
+"findings": "must" only for what is unsafe, loses data, is untrue or broken in normal use (including a failing repository check), or was asked for and is missing. Everything else is "later" (incl. several rare conditions). "was" is 0 when new, else earlier #.
+"plain" (in "findings" & "asked" with there:false): what is wrong for the owner, <=90 chars, user's language, no file/function names; "text" stays the exact fault to repair.
 "gone": numbers of earlier "later" findings that are no longer there.
-"built": one plain sentence of what is new (<=160 chars). "look": page, command or URL, or empty.
-Visible changes: save screenshots in $HOME/ichor/shots/ (never commit) as [{"file":"/abs/path.png","what":"shows"}]; when the repo has \`bun run phone\`, run it (with WebKit where installed, such as gamma), inspect \`$HOME/ichor/shots/phone-sheet.png\` and include it in "shots"; else [].
-"learned": lasting repo/owner facts ("memory") or proven workflows ("skills"); mostly empty.
+"built": plain sentence of what is new (<=160 chars). "look": page/cmd/URL or "".
+Visible changes: shots in $HOME/ichor/shots/ (no commit) as [{"file":"/abs.png","what":""}], else []. When the repo has \`bun run phone\`, run it, look at \`$HOME/ichor/shots/phone-sheet.png\` and put it in "shots".
+"learned": lasting facts ("memory") / proven workflows ("skills"); mostly empty.
 
-${json(`{"passed":true,"built":"<=160 chars","look":"","evidence":["real check + output"],"asked":[{"of":1,"what":"wish","there":true,"saw":"proof","proof":["P1"],"was":0}],"findings":[{"text":"fault","stops":"must|later","was":0}],"gone":[],"shots":[],"learned":{"memory":[],"skills":[{"name":"","text":""}]}}`)}`
+${json(`{"passed":true,"built":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"","proof":["P1"],"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later","was":0}],"gone":[],"shots":[],"learned":{"memory":[],"skills":[{"name":"","text":""}]}}`)}`
 }
 
 export const steer = (text: string, files = "") => `The person added this to the quest while you work:

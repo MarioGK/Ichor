@@ -1,7 +1,7 @@
 /** Single table of all routed pages in Ichor, free of React and of the DOM. */
 
 export type Who = "owner" | "guest" | "both"
-export type PageKind = "chat" | "servers" | "folder" | "settings" | "setup" | "history"
+export type PageKind = "chat" | "servers" | "folder" | "settings" | "setup" | "history" | "world"
 export type ViewKind = "chat" | "atlas" | "menu" | "board" | "quest" | "page"
 
 export const routes = [
@@ -12,6 +12,7 @@ export const routes = [
   { name: "workspace-board", pattern: "w/:workspace/board", who: "owner", page: "chat", view: "board" },
   { name: "workspace-leaders", pattern: "w/:workspace/leaders", who: "owner", page: "chat", view: "board" },
   { name: "workspace-tavern", pattern: "w/:workspace/tavern", who: "owner", page: "chat", view: "board" },
+  { name: "workspace-trophies", pattern: "w/:workspace/trophies", who: "owner", page: "chat", view: "board" },
   { name: "workspace-history", pattern: "w/:workspace/history", who: "owner", page: "history", view: "page" },
   { name: "workspace-quest", pattern: "w/:workspace/quest/:quest", who: "owner", page: "chat", view: "quest" },
   { name: "workspace-setup", pattern: "w/:workspace/setup", who: "owner", page: "setup", view: "page" },
@@ -130,7 +131,7 @@ export function parseRoute(hash: string): Route {
       const name = `${space}-chat` as RouteName
       if (name in routeByName) return { name, at, id, view: "chat", quest, matched: true }
     }
-    if ((view === "board" || (at === "w" && (view === "leaders" || view === "tavern"))) && segs.length === 4 && quest) {
+    if ((view === "board" || (at === "w" && (view === "leaders" || view === "tavern" || view === "trophies"))) && segs.length === 4 && quest) {
       const name = `${space}-${view}` as RouteName
       if (name in routeByName) return { name, at, id, view, quest, matched: true }
     }

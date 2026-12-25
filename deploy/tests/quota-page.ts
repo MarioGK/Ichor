@@ -39,7 +39,7 @@ import {
   parseZaiQuota,
 } from "../../src/quota-parse.ts"
 import { formatAgePhrase, formatStaleAge, latestReadAt, QuotaContent } from "../../src/web/quota.tsx"
-import { Rail } from "../../src/web/rail.tsx"
+import { Rail } from "../../src/web/game/menu.tsx"
 import { buildFakeRawData, FAKE_SECRETS } from "../quota-fake.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -113,12 +113,12 @@ const baseProps = {
 {
   const ownerHtml = renderToStaticMarkup(createElement(Rail, { route: { name: "home", at: "home", id: "", view: "", quest: "", matched: true } }))
   const iServers = ownerHtml.indexOf(">Servers<")
-  const iQuota = ownerHtml.indexOf(">Quota</button>")
-  const iSettings = ownerHtml.indexOf(">Settings</button>")
+  const iQuota = ownerHtml.indexOf(">Quota<")
+  const iSettings = ownerHtml.indexOf(">Settings<")
   need(iServers > 0, "Owner Rail missing Servers entry.")
   need(iQuota > iServers, "Owner Rail Quota entry must appear after Servers.")
   need(iSettings > iQuota, "Owner Rail Quota entry must appear before Settings.")
-  need(ownerHtml.includes('class="row-page"') && ownerHtml.includes('aria-haspopup="dialog"'), "Quota entry must use row-page button opening a dialog.")
+  need(ownerHtml.includes('aria-haspopup="dialog"'), "Quota entry must be a button opening a dialog.")
 
   // Guest check in an isolated Bun subprocess mocking live.ts with role="guest".
   const guestCheck = Bun.spawnSync([
@@ -139,10 +139,12 @@ const baseProps = {
         }),
         order: () => false,
         holds: new Set(),
+        useAllTasks: () => [],
+        clearNotice: () => {}, clearWrong: () => {},
         useProjectLogoId: () => undefined,
         useRole: () => "guest",
       }));
-      const { Rail } = await import(${JSON.stringify(join(ROOT, "src/web/rail.tsx"))});
+      const { Rail } = await import(${JSON.stringify(join(ROOT, "src/web/game/menu.tsx"))});
       const html = renderToStaticMarkup(createElement(Rail, { route: { name: "home", at: "home", id: "", view: "", quest: "", matched: true } }));
       if (html.includes("Quota")) { console.error("Guest Rail rendered Quota!"); process.exit(1); }
       if (!html.includes("Settings")) { console.error("Guest Rail missing Settings!"); process.exit(1); }

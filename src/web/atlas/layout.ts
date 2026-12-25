@@ -1,7 +1,17 @@
 /**
  * Pure deterministic auto-layout engine for the Blood Atlas.
  * Zero DOM, React, or browser globals. Same input always yields the exact same layout.
- * Guarantees zero overlaps across signs, 44x44 tap areas, citadel, caption, labels, and viewport edges.
+ *
+ * Proximity-ring architecture:
+ * - Citadel sits monumental at the center; rings radiate across the FULL elliptical viewport
+ *   (filling tall phone screens cleanly from top to bottom).
+ * - Closeness to live is readable in 3 seconds:
+ *   Inner ring: Live & With the Angel / Ready for live -> Middle ring: Building / Stuck / Needs you -> Outer rim: Waiting & Planned.
+ * - Giant dependency hubs (>= 5 quests sharing one dependency) fan out 360° around their proximity rings
+ *   instead of collapsing into a knot, while small linked groups (<= 4) stay close neighbors.
+ * - Quest sigils render at ~40px (r=20) inside exact 44x44 touch targets; labels are sleek 2-line max
+ *   (1 line title + 1 line ETA/state), placed only close to their own sigil where there is room.
+ * - Guarantees zero overlaps across signs, 44x44 tap areas, citadel, caption, labels, and viewport edges.
  */
 
 export type AtlasState =
@@ -161,7 +171,7 @@ const HALF_TAP = TAP_SIZE / 2
 const GOLDEN_ANGLE = 2.399963229728653
 
 const PRESET_ANGLES_DESK = [-2.42, -0.18, 1.52, 2.52, -0.92, 0.72, -1.78, 2.02]
-const PRESET_ANGLES_PHONE = [-2.22, -0.54, 1.58, 2.38, 0.78, -1.48, 2.02, -2.72]
+const PRESET_ANGLES_PHONE = [-2.18, -0.62, 1.52, 2.42, 0.72, -1.48, 2.02, -2.72]
 
 function hashStr(str: string): number {
   let h = 2166136261
@@ -245,6 +255,29 @@ function shouldShowLabel(p: Pick<PlaceIn, "state" | "needs">): boolean {
   )
 }
 
+/**
+ * Closeness to live as a normalized ring fraction [0.08..0.95] from the Citadel outward:
+ * - Live sits right at the Citadel walls (0.12)
+ * - Angel (judging) & Ready for live sit on the inner trial ring (0.28)
+ * - Building, Stuck, Needs plan/model, Wishes occupy the active middle band (0.56)
+ * - Waiting sits on the outer waiting ring (0.78)
+ * - Planned sits on the outer rim (0.91)
+ */
+function proximityRingFrac(state: AtlasState): number {
+  switch (state) {
+    case "live": return 0.14
+    case "needs-live": return 0.24
+    case "judging": return 0.30
+    case "stuck": return 0.48
+    case "building": return 0.56
+    case "needs-model":
+    case "needs-plan": return 0.62
+    case "unknown": return 0.68
+    case "waiting": return 0.80
+    case "planned": return 0.92
+  }
+}
+
 /** Lower rank = higher urgency: needs you > stuck > unknown > judging > building > waiting > planned > live. */
 function urgencyRank(p: Pick<PlaceIn, "state" | "needs">): number {
   if (p.needs) {
@@ -296,77 +329,14 @@ function clipTextToWidth(text: string, maxW: number, fontSize: number): string {
   return `${cut}…`
 }
 
-function wrapTitle(title: string, maxLineW: number, fontSize: number, maxLines: 1 | 2 = 2): { lines: string[]; textW: number } {
+function wrapTitle(title: string, maxLineW: number, fontSize: number): { lines: string[]; textW: number } {
   const clean = String(title ?? "").trim().replace(/\s+/g, " ")
   if (!clean) {
     return { lines: ["—"], textW: estimateTextWidth("—", fontSize) }
   }
-
-  const fullW = estimateTextWidth(clean, fontSize)
-  if (fullW <= maxLineW) {
-    return { lines: [clean], textW: fullW }
-  }
-
-  if (maxLines === 1) {
-    const single = clipTextToWidth(clean, maxLineW, fontSize)
-    return { lines: [single], textW: estimateTextWidth(single, fontSize) }
-  }
-
-  const words = clean.split(" ")
-  if (words.length === 1) {
-    // Single giant word: split cleanly across 2 lines, keeping both within maxLineW.
-    let a = ""
-    let idx = 0
-    while (idx < clean.length && estimateTextWidth(a + clean[idx]!, fontSize) <= maxLineW) {
-      a += clean[idx]!
-      idx++
-    }
-    if (!a) {
-      a = clean[0]!
-      idx = 1
-    }
-    const rest = clean.slice(idx)
-    if (!rest) return { lines: [a], textW: estimateTextWidth(a, fontSize) }
-    const b = clipTextToWidth(rest, maxLineW, fontSize)
-    return { lines: [a, b], textW: Math.max(estimateTextWidth(a, fontSize), estimateTextWidth(b, fontSize)) }
-  }
-
-  let best: { l1: string; l2: string; w1: number; w2: number; maxW: number; diff: number } | null = null
-  for (let split = 1; split < words.length; split++) {
-    const l1 = words.slice(0, split).join(" ")
-    const l2 = words.slice(split).join(" ")
-    const w1 = estimateTextWidth(l1, fontSize)
-    const w2 = estimateTextWidth(l2, fontSize)
-    const maxW = Math.max(w1, w2)
-    const diff = Math.abs(w1 - w2)
-    if (
-      !best ||
-      (maxW <= maxLineW && (best.maxW > maxLineW || diff < best.diff)) ||
-      (best.maxW > maxLineW && maxW < best.maxW)
-    ) {
-      best = { l1, l2, w1, w2, maxW, diff }
-    }
-  }
-
-  let line1 = best!.l1
-  let line2 = best!.l2
-  if (best!.w1 > maxLineW) {
-    let cut1 = line1
-    while (estimateTextWidth(cut1, fontSize) > maxLineW && cut1.length > 1) {
-      const sp = cut1.lastIndexOf(" ")
-      cut1 = sp > 0 ? cut1.slice(0, sp) : cut1.slice(0, -1)
-    }
-    const rest = clean.slice(cut1.length).trim()
-    line1 = cut1
-    line2 = rest
-  }
-  if (line2 && estimateTextWidth(line2, fontSize) > maxLineW) {
-    line2 = clipTextToWidth(line2, maxLineW, fontSize)
-  }
-
-  const lines = line2 ? [line1, line2] : [line1]
-  const finalW = lines.reduce((m, l) => Math.max(m, estimateTextWidth(l, fontSize)), 0)
-  return { lines, textW: finalW }
+  // Always 1 crisp title line so title + ETA/status stays strictly <= 2 lines total!
+  const single = clipTextToWidth(clean, maxLineW, fontSize)
+  return { lines: [single], textW: estimateTextWidth(single, fontSize) }
 }
 
 function foldedTitle(count: number, sub: string): string {
@@ -516,13 +486,22 @@ function buildInitialItems(
     out.push(...foldCampaignQuests(c, list, isCompact, places.length))
   }
 
-  // Track lone ids that participate in a link between two lone places so we prefer keeping them unfolded initially.
+  // Only keep small linked chains (<= 4) unfolded automatically; big waiting hubs fold cleanly so they never form knots.
   const soloIdSet = new Set(solos.map(s => s.place.id))
+  const degree = new Map<string, number>()
+  for (const l of links) {
+    if (l.from !== l.to && soloIdSet.has(l.from) && soloIdSet.has(l.to)) {
+      degree.set(l.from, (degree.get(l.from) ?? 0) + 1)
+      degree.set(l.to, (degree.get(l.to) ?? 0) + 1)
+    }
+  }
   const linkedSoloIds = new Set<string>()
   for (const l of links) {
     if (l.from !== l.to && soloIdSet.has(l.from) && soloIdSet.has(l.to)) {
-      linkedSoloIds.add(l.from)
-      linkedSoloIds.add(l.to)
+      if ((degree.get(l.from) ?? 0) <= 3 && (degree.get(l.to) ?? 0) <= 3) {
+        linkedSoloIds.add(l.from)
+        linkedSoloIds.add(l.to)
+      }
     }
   }
 
@@ -530,7 +509,7 @@ function buildInitialItems(
   const planSolos = solos.filter(s => !shouldShowLabel(s.place) && s.place.state === "planned" && !linkedSoloIds.has(s.place.id))
   const waitSolos = solos.filter(s => !shouldShowLabel(s.place) && s.place.state === "waiting" && !linkedSoloIds.has(s.place.id))
 
-  const foldLiveSolos = liveSolos.length > (isPhone ? 2 : 4)
+  const foldLiveSolos = liveSolos.length > (isPhone ? 2 : 3)
   const foldPlanSolos = planSolos.length > (isPhone ? 2 : 3)
   const foldWaitSolos = waitSolos.length > (isPhone ? 2 : 3)
 
@@ -556,7 +535,7 @@ function buildInitialItems(
 }
 
 function itemSlotCost(it: WorkingItem): number {
-  return it.kind === "quest" && shouldShowLabel(it) ? 3.2 : 1
+  return it.kind === "quest" && shouldShowLabel(it) ? 2.4 : 1
 }
 
 function totalSlotCost(items: WorkingItem[]): number {
@@ -584,8 +563,6 @@ function foldItemsDown(items: WorkingItem[], targetSlots: number, forceAtLeastOn
     }
   }
 
-  // 1. Fold least-urgent own quests (kind === "quest") into kind-grouped folded pieces.
-  // Skip folding a singleton unlabeled quest that wouldn't merge with another of its kind (saves 0 slots).
   while (totalSlotCost(next) > targetSlots || (forceAtLeastOne && foldedCount === 0)) {
     const kindCounts = new Map<string, number>()
     for (const it of next) {
@@ -603,7 +580,6 @@ function foldItemsDown(items: WorkingItem[], targetSlots: number, forceAtLeastOn
       const canMerge = (kindCounts.get(k) ?? 0) >= 2
       if (!shouldShowLabel(it) && !canMerge) continue
       const r = urgencyRank(it)
-      // Prefer folding items that merge cleanly over creating a singleton fold of a labeled state
       const effRank = canMerge ? r : r - 0.5
       if (effRank > worstRank || (effRank === worstRank && it.order > worstOrder)) {
         worstRank = effRank
@@ -618,7 +594,6 @@ function foldItemsDown(items: WorkingItem[], targetSlots: number, forceAtLeastOn
     if (forceAtLeastOne && totalSlotCost(next) <= targetSlots) break
   }
 
-  // 2. If still over budget (e.g. many campaign-scoped folds), merge campaign-scoped folds into global kind folds.
   if (totalSlotCost(next) > targetSlots || (forceAtLeastOne && foldedCount === 0)) {
     for (let i = next.length - 1; i >= 0; i--) {
       const it = next[i]!
@@ -631,7 +606,6 @@ function foldItemsDown(items: WorkingItem[], targetSlots: number, forceAtLeastOn
     }
   }
 
-  // 3. Last resort for tiny viewports with 10+ distinct states all folded: merge the two lowest-urgency folds.
   while ((totalSlotCost(next) > targetSlots || (forceAtLeastOne && foldedCount === 0)) && next.length > 1) {
     const foldIndices: number[] = []
     for (let i = 0; i < next.length; i++) {
@@ -661,7 +635,11 @@ function foldItemsDown(items: WorkingItem[], targetSlots: number, forceAtLeastOn
   return next
 }
 
-/** Build connected components of lone items linked via input.links, ordered deterministically by earliest order. */
+/**
+ * Build small connected components of lone items linked via input.links.
+ * Giant fan-out hubs (>= 5 items linked to one common dependency) are intentionally split
+ * so they distribute cleanly around their proximity rings instead of knotting on one side!
+ */
 function loneComponents(loneItems: WorkingItem[], links: LinkIn[]): WorkingItem[][] {
   if (!loneItems.length) return []
   const byInputId = new Map<string, number>()
@@ -695,7 +673,12 @@ function loneComponents(loneItems: WorkingItem[], links: LinkIn[]): WorkingItem[
       }
     }
     groupIdx.sort((a, b) => loneItems[a]!.order - loneItems[b]!.order)
-    comps.push(groupIdx.map(idx => loneItems[idx]!))
+    if (groupIdx.length >= 5) {
+      // Break hub knot: each item gets its own stable angular slot on its proximity ring!
+      for (const idx of groupIdx) comps.push([loneItems[idx]!])
+    } else {
+      comps.push(groupIdx.map(idx => loneItems[idx]!))
+    }
   }
   comps.sort((a, b) => a[0]!.order - b[0]!.order)
   return comps
@@ -715,7 +698,6 @@ function tryPlaceAndLabel(
   const cx = citadel.cx
   const cy = citadel.cy
 
-  // Partition items into campaign streams (preserving campaign order) and lone items.
   const campItemsMap = new Map<string, WorkingItem[]>()
   for (const c of campaigns) campItemsMap.set(c.id, [])
   const loneItems: WorkingItem[] = []
@@ -748,7 +730,7 @@ function tryPlaceAndLabel(
   const minRX = Math.min(availRX, citHalfW + HALF_TAP + 8)
   const minRY = Math.min(availRY, Math.max(citTopExtent, citBottomExtent) + HALF_TAP + 8)
 
-  function pointOnRay(theta: number, t: number): { x: number; y: number } {
+  function pointOnRing(theta: number, t: number): { x: number; y: number } {
     const rx = minRX + (availRX - minRX) * t
     const ry = minRY + (availRY - minRY) * t
     return {
@@ -757,11 +739,13 @@ function tryPlaceAndLabel(
     }
   }
 
-  const signR = isCompact ? 13 : isPhone ? 14 : 15
+  // Quest sigils are ~40px (r = 20) on phone & desktop; 36px on extreme 360x260 compact!
+  const questR = isCompact ? 18 : 20
+  const foldR = isCompact ? 14 : 16
   const positioned: PositionedItem[] = []
   const campVeins: { id: string; campaign: string; fromId: string; toId: string; flow: VeinFlow }[] = []
 
-  // 1. Place campaign items along radiating veins
+  // 1. Place campaign items along radiating campaign sectors (ordered from Citadel outward by closeness to live)
   activeCampaigns.forEach((c, cIdx) => {
     const baseAngle = campAngles[cIdx]!
     const list = campItemsMap.get(c.id)!
@@ -770,18 +754,20 @@ function tryPlaceAndLabel(
 
     list.forEach((it, idx) => {
       const denom = Math.max(m, 3)
-      let frac = clamp((idx + 0.55) / (denom + 0.15), 0.1, 0.96)
+      const seqFrac = clamp((idx + 0.5) / (denom + 0.1), 0.1, 0.95)
+      const ringT = proximityRingFrac(it.state)
+      let frac = clamp(seqFrac * 0.6 + ringT * 0.4, 0.1, 0.95)
       let angleDrift = 0
       if (m > 5) {
         const tMid = idx / Math.max(1, m - 1)
-        angleDrift = (tMid - 0.5) * Math.min(1.15, (m - 4) * 0.13)
-        if (idx % 2 === 1) frac = clamp(frac - 0.03, 0.12, 0.95)
+        angleDrift = (tMid - 0.5) * Math.min(1.1, (m - 4) * 0.13)
+        if (idx % 2 === 1) frac = clamp(frac - 0.04, 0.12, 0.95)
       } else if (m >= 3) {
-        angleDrift = Math.sin((idx + 0.5) * 1.15) * 0.14
+        angleDrift = Math.sin((idx + 0.5) * 1.15) * 0.16
       }
-      const pt = pointOnRay(baseAngle + angleDrift, frac)
+      const pt = pointOnRing(baseAngle + angleDrift, frac)
       const labeled = it.kind === "quest" && shouldShowLabel(it)
-      const r = it.kind === "quest" ? (labeled ? signR + 1 : signR - 1) : Math.max(11, signR - 2)
+      const r = it.kind === "quest" ? questR : foldR
       positioned.push({
         ...it,
         x: pt.x,
@@ -810,12 +796,12 @@ function tryPlaceAndLabel(
     })
   })
 
-  // 2. Place lone items (grouping linked lone items close together, stable golden-angle slots when no campaigns!)
+  // 2. Place lone items on 360° elliptical proximity rings (live inner -> Angel -> building -> waiting -> planned rim)
   const comps = loneComponents(loneItems, links)
   const compBaseAngles: number[] = []
   if (comps.length > 0) {
     if (campAngles.length === 0) {
-      // Stable golden-angle sequence so adding one more lone quest never rotates existing ones!
+      // Stable golden-angle sequence so adding +1 quest never rotates existing places!
       for (let k = 0; k < comps.length; k++) {
         compBaseAngles.push(-2.35 + k * GOLDEN_ANGLE)
       }
@@ -831,7 +817,7 @@ function tryPlaceAndLabel(
       for (let ci = 0; ci < comps.length; ci++) {
         const gap = gaps[ci % gaps.length]!
         const ringIdx = Math.floor(ci / gaps.length)
-        const jitter = ringIdx === 0 ? 0 : (ringIdx % 2 === 0 ? 1 : -1) * Math.min(0.28, gap.span * 0.22)
+        const jitter = ringIdx === 0 ? 0 : (ringIdx % 2 === 0 ? 1 : -1) * Math.min(0.32, gap.span * 0.24)
         compBaseAngles.push(gap.mid + jitter)
       }
     }
@@ -840,19 +826,22 @@ function tryPlaceAndLabel(
       const baseAng = compBaseAngles[ci]!
       const kLen = comp.length
       comp.forEach((it, mi) => {
-        // Put linked partners close along the same ray / tight fan!
         let ang = baseAng
         let frac: number
         if (kLen === 1) {
-          frac = ci % 2 === 0 ? 0.66 : 0.38
+          // Pure proximity ring + tiny deterministic radial jitter so same-ring items stagger cleanly
+          const baseRing = proximityRingFrac(it.state)
+          const jitter = ((ci % 3) - 1) * 0.08
+          frac = clamp(baseRing + jitter, 0.1, 0.96)
         } else {
+          // Keep small linked chains (<= 4) close together along the same ray
           const t = mi / Math.max(1, kLen - 1)
-          frac = clamp(0.22 + t * 0.68, 0.16, 0.94)
-          ang = baseAng + (t - 0.5) * Math.min(0.32, (kLen - 1) * 0.12)
+          frac = clamp(0.24 + t * 0.58, 0.16, 0.92)
+          ang = baseAng + (t - 0.5) * Math.min(0.3, (kLen - 1) * 0.12)
         }
-        const pt = pointOnRay(ang, frac)
+        const pt = pointOnRing(ang, frac)
         const labeled = it.kind === "quest" && shouldShowLabel(it)
-        const r = it.kind === "quest" ? (labeled ? signR + 1 : signR - 1) : Math.max(11, signR - 2)
+        const r = it.kind === "quest" ? questR : foldR
         positioned.push({
           ...it,
           x: pt.x,
@@ -865,12 +854,13 @@ function tryPlaceAndLabel(
     })
   }
 
-  // Build resolved link index pairs among positioned lone items (for gentle attraction & link veins).
+  // Build resolved link index pairs among positioned lone items (only pull small chains, never giant fan-out hubs!)
   const posIdxByInputId = new Map<string, number>()
   for (let i = 0; i < positioned.length; i++) {
     for (const id of positioned[i]!.ids) posIdxByInputId.set(id, i)
   }
-  const loneLinkPairs: [number, number][] = []
+  const posDegree = new Map<number, number>()
+  const rawLoneLinks: [number, number][] = []
   const seenLinkKey = new Set<string>()
   for (const l of links) {
     const a = posIdxByInputId.get(l.from)
@@ -880,17 +870,19 @@ function tryPlaceAndLabel(
     const key = a < b ? `${a}:${b}` : `${b}:${a}`
     if (seenLinkKey.has(key)) continue
     seenLinkKey.add(key)
-    loneLinkPairs.push([a, b])
+    rawLoneLinks.push([a, b])
+    posDegree.set(a, (posDegree.get(a) ?? 0) + 1)
+    posDegree.set(b, (posDegree.get(b) ?? 0) + 1)
   }
+  const smallLinkPairs = rawLoneLinks.filter(([a, b]) => (posDegree.get(a) ?? 0) <= 3 && (posDegree.get(b) ?? 0) <= 3)
 
   // 3. Deterministic repulsion for 44x44 tap boxes against citadel, caption, and each other
-  const citPad = 4
-  const tapGap = isCompact ? 3 : 5
+  const citPad = 5
+  const tapGap = isCompact ? 4 : 8
   const minCenterDist = TAP_SIZE + tapGap
   for (let iter = 0; iter < 70; iter++) {
     let moved = false
 
-    // Push out of citadel.box and citadel.caption
     for (let i = 0; i < positioned.length; i++) {
       const p = positioned[i]!
       const tapBox: Box = { x: p.x - HALF_TAP, y: p.y - HALF_TAP, w: TAP_SIZE, h: TAP_SIZE }
@@ -909,8 +901,8 @@ function tryPlaceAndLabel(
       }
     }
 
-    // Gentle pull between linked lone items so they stay neighbors
-    for (const [ai, bi] of loneLinkPairs) {
+    // Gentle pull ONLY between small linked chains (<= 3 degree) so hub knots never collapse!
+    for (const [ai, bi] of smallLinkPairs) {
       const pa = positioned[ai]!
       const pb = positioned[bi]!
       const dx = pb.x - pa.x
@@ -928,7 +920,7 @@ function tryPlaceAndLabel(
       }
     }
 
-    // Repel overlapping tap boxes (and give extra space between labeled nodes when room exists)
+    // Repel overlapping tap boxes (give generous space between labeled nodes when room exists)
     for (let a = 0; a < positioned.length; a++) {
       for (let b = a + 1; b < positioned.length; b++) {
         const pa = positioned[a]!
@@ -936,7 +928,7 @@ function tryPlaceAndLabel(
         let dx = pb.x - pa.x
         let dy = pb.y - pa.y
         const dist = Math.hypot(dx, dy)
-        const extra = pa.showLabel && pb.showLabel && positioned.length <= 16 ? (isCompact ? 6 : 14) : 0
+        const extra = pa.showLabel && pb.showLabel && positioned.length <= 18 ? (isCompact ? 6 : 16) : 0
         const minD = minCenterDist + extra
         const overlapBox = Math.abs(dx) < TAP_SIZE + 2 && Math.abs(dy) < TAP_SIZE + 2
         if (dist < minD || overlapBox) {
@@ -969,8 +961,7 @@ function tryPlaceAndLabel(
     if (!moved) break
   }
 
-  // 4. Exact integer snapping + strict zero-overlap verification/repair for 44x44 tap boxes & hero badges
-  // Process in order (stable!) so earlier quests stay put while newly added / lower-order ones yield.
+  // 4. Exact integer snapping + strict zero-overlap verification/repair for 44x44 tap boxes & corner badges
   const acceptedObstacles: Box[] = []
   const orderIdx = positioned.map((_, i) => i).sort((a, b) => {
     const pa = positioned[a]!
@@ -978,12 +969,16 @@ function tryPlaceAndLabel(
     return pa.order - pb.order || pa.id.localeCompare(pb.id)
   })
 
-  function heroBoxAt(tx: number, ty: number, r: number): Box {
-    // Matches PlaceSign's .atlas-hero-badge at translate(r - 1, -r + 2) with r=8 circle + 1.5px stroke.
-    const hcx = tx + r - 1
-    const hcy = ty - r + 2
-    const hr = 10
+  function badgeBoxAt(tx: number, ty: number, r: number): Box {
+    // Matches PlaceSign's corner badge at translate(r - 4, -r + 4) with r=8 circle + 1.5px stroke (fits tight!).
+    const hcx = tx + r - 4
+    const hcy = ty - r + 4
+    const hr = 9
     return { x: hcx - hr, y: hcy - hr, w: hr * 2, h: hr * 2 }
+  }
+
+  function hasCornerBadge(p: PositionedItem): boolean {
+    return !!p.hero || p.state === "judging" || p.state === "stuck" || p.state === "waiting" || p.needs
   }
 
   function tapValid(tx: number, ty: number, p: PositionedItem): boolean {
@@ -991,7 +986,7 @@ function tryPlaceAndLabel(
     const box: Box = { x: tx - HALF_TAP, y: ty - HALF_TAP, w: TAP_SIZE, h: TAP_SIZE }
     if (rectsOverlap(box, citadel.box, 2)) return false
     if (rectsOverlap(box, citadel.caption, 2)) return false
-    const hb = p.hero ? heroBoxAt(tx, ty, p.r) : null
+    const hb = hasCornerBadge(p) ? badgeBoxAt(tx, ty, p.r) : null
     if (hb) {
       if (!rectInside(hb, bounds)) return false
       if (rectsOverlap(hb, citadel.box, 2)) return false
@@ -1025,7 +1020,6 @@ function tryPlaceAndLabel(
           }
         }
       }
-      // Exhaustive fine scan if spiral missed a tight pocket
       if (!found) {
         let bestD = Infinity
         for (let gy = minY; gy <= maxY; gy += 6) {
@@ -1050,23 +1044,23 @@ function tryPlaceAndLabel(
     p.x = rx
     p.y = ry
     acceptedObstacles.push({ x: rx - HALF_TAP, y: ry - HALF_TAP, w: TAP_SIZE, h: TAP_SIZE })
-    if (p.hero) acceptedObstacles.push(heroBoxAt(rx, ry, p.r))
+    if (hasCornerBadge(p)) acceptedObstacles.push(badgeBoxAt(rx, ry, p.r))
   }
 
-  // Final tap boxes in positioned[] order, plus hero badge obstacles for collision-free labels
   const tapBoxes: Box[] = positioned.map(p => ({ x: p.x - HALF_TAP, y: p.y - HALF_TAP, w: TAP_SIZE, h: TAP_SIZE }))
-  const heroBoxes: Box[] = positioned.filter(p => !!p.hero).map(p => heroBoxAt(p.x, p.y, p.r))
+  const badgeBoxes: Box[] = positioned.filter(hasCornerBadge).map(p => badgeBoxAt(p.x, p.y, p.r))
 
-  // 5. Collision-free Label Placement (titles >= 13px, sub >= 12px, needs-you first!)
+  // 5. Sleek 2-Line-Max Collision-Free Labels (1 title line >= 13px + 1 ETA/status line >= 12px)
+  // Placed ONLY close to their own sigil where there is room (rest shows on tap; every `needs` always labeled!).
   const labelFont = isCompact ? 13 : isPhone ? 13 : 13.5
   const subFont = 12
-  const lineH = Math.ceil(labelFont * 1.25)
+  const lineH = Math.ceil(labelFont * 1.2)
   const maxLabelW = bounds.right - bounds.left
   const baseMaxLineW = Math.min(
     maxLabelW - 16,
-    isCompact ? Math.min(148, Math.round(W * 0.42)) : isPhone ? Math.min(162, Math.round(W * 0.44)) : Math.min(208, Math.round(W * 0.24)),
+    isCompact ? Math.min(138, Math.round(W * 0.40)) : isPhone ? Math.min(154, Math.round(W * 0.42)) : Math.min(204, Math.round(W * 0.24)),
   )
-  const compactMaxLineW = Math.min(maxLabelW - 16, Math.max(88, Math.round(baseMaxLineW * 0.78)))
+  const compactMaxLineW = Math.min(maxLabelW - 16, Math.max(92, Math.round(baseMaxLineW * 0.80)))
 
   const labelCandidates = positioned
     .filter(p => p.showLabel)
@@ -1082,23 +1076,23 @@ function tryPlaceAndLabel(
 
   function labelBoxCollides(rect: Box): boolean {
     if (!rectInside(rect, bounds)) return true
-    if (rectsOverlap(rect, citadel.box, 2)) return true
-    if (rectsOverlap(rect, citadel.caption, 2)) return true
+    if (rectsOverlap(rect, citadel.box, 3)) return true
+    if (rectsOverlap(rect, citadel.caption, 3)) return true
     for (let i = 0; i < tapBoxes.length; i++) {
       if (rectsOverlap(rect, tapBoxes[i]!, 2)) return true
     }
-    for (let i = 0; i < heroBoxes.length; i++) {
-      if (rectsOverlap(rect, heroBoxes[i]!, 2)) return true
+    for (let i = 0; i < badgeBoxes.length; i++) {
+      if (rectsOverlap(rect, badgeBoxes[i]!, 2)) return true
     }
     for (let j = 0; j < placedLabelBoxes.length; j++) {
-      if (rectsOverlap(rect, placedLabelBoxes[j]!, 2)) return true
+      if (rectsOverlap(rect, placedLabelBoxes[j]!, 3)) return true
     }
     return false
   }
 
   function makeLeader(p: PositionedItem, box: Box): LeaderLine | null {
     const dist = rectDistToPoint(box, p.x, p.y)
-    if (dist <= HALF_TAP + 8) return null
+    if (dist <= HALF_TAP + 10) return null
     return {
       x1: p.x,
       y1: p.y,
@@ -1111,13 +1105,12 @@ function tryPlaceAndLabel(
     const ldr = makeLeader(p, cand)
     if (ldr) {
       for (let j = 0; j < placedLabelBoxes.length; j++) {
-        if (segmentIntersectsRect(ldr.x1, ldr.y1, ldr.x2, ldr.y2, placedLabelBoxes[j]!, 1)) return true
+        if (segmentIntersectsRect(ldr.x1, ldr.y1, ldr.x2, ldr.y2, placedLabelBoxes[j]!, 2)) return true
       }
     }
-    // Also check if placing cand blocks an already-placed label's leader line!
     for (let j = 0; j < labels.length; j++) {
       const prev = labels[j]!.leader
-      if (prev && segmentIntersectsRect(prev.x1, prev.y1, prev.x2, prev.y2, cand, 1)) return true
+      if (prev && segmentIntersectsRect(prev.x1, prev.y1, prev.x2, prev.y2, cand, 2)) return true
     }
     return false
   }
@@ -1127,7 +1120,7 @@ function tryPlaceAndLabel(
     boxW: number,
     boxH: number,
     requireCleanLeader: boolean,
-    allowFullGrid: boolean,
+    allowFarSearch: boolean,
   ): Box | null {
     if (boxW > bounds.right - bounds.left || boxH > bounds.bottom - bounds.top) return null
     const gap = HALF_TAP + 3
@@ -1146,10 +1139,6 @@ function tryPlaceAndLabel(
       { x: p.x - gap - boxW, y: p.y - HALF_TAP },
       { x: p.x + gap, y: p.y - boxH + HALF_TAP },
       { x: p.x + gap, y: p.y - HALF_TAP },
-      { x: p.x + gap, y: p.y + gap },
-      { x: p.x - gap - boxW, y: p.y + gap },
-      { x: p.x + gap, y: p.y - gap - boxH },
-      { x: p.x - gap - boxW, y: p.y - gap - boxH },
     ]
 
     const vx = p.x - cx
@@ -1170,7 +1159,7 @@ function tryPlaceAndLabel(
         const cCenterX = cand.x + boxW / 2 - p.x
         const cCenterY = cand.y + boxH / 2 - p.y
         const outward = (cCenterX * vx + cCenterY * vy) / vLen
-        const sc = d * 2 - outward * 0.12
+        const sc = d * 2 - outward * 0.14
         if (sc < bestScore) {
           bestScore = sc
           best = cand
@@ -1179,11 +1168,13 @@ function tryPlaceAndLabel(
     }
     if (best) return best
 
-    // Local spiral search
-    const maxSearchR = isPhone ? Math.min(150, Math.round(W * 0.44)) : Math.round(Math.max(W, H) * 0.36)
+    // Tight local search (keep labels anchored right beside their own sigil, no far floating boxes!)
+    const maxSearchR = allowFarSearch
+      ? (isPhone ? Math.min(150, Math.round(W * 0.44)) : Math.round(Math.max(W, H) * 0.36))
+      : (isPhone ? 68 : 84)
     for (let rad = gap + 8; rad <= maxSearchR; rad += 10) {
-      for (let step = 0; step < 28; step++) {
-        const a = (step * Math.PI * 2) / 28
+      for (let step = 0; step < 24; step++) {
+        const a = (step * Math.PI * 2) / 24
         const cand: Box = {
           x: Math.round(clamp(p.x + Math.cos(a) * rad - boxW / 2, bounds.left, bounds.right - boxW)),
           y: Math.round(clamp(p.y + Math.sin(a) * rad - boxH / 2, bounds.top, bounds.bottom - boxH)),
@@ -1194,7 +1185,7 @@ function tryPlaceAndLabel(
       }
     }
 
-    if (allowFullGrid) {
+    if (allowFarSearch) {
       let bestGrid: Box | null = null
       let bestDist = Infinity
       const stepX = Math.max(14, Math.round((bounds.right - bounds.left) / 24))
@@ -1220,24 +1211,24 @@ function tryPlaceAndLabel(
   for (const p of labelCandidates) {
     const cleanSub = p.sub ? clipTextToWidth(p.sub, baseMaxLineW, subFont) : ""
     const subW = cleanSub ? estimateTextWidth(cleanSub, subFont) : 0
-    const subBlockH = cleanSub ? subFont + 5 : 0
+    const subBlockH = cleanSub ? subFont + 4 : 0
 
-    // Variant 1: Full up-to-2-line title at readable >=13px font
-    const wrapFull = wrapTitle(p.title, baseMaxLineW, labelFont, 2)
+    // Variant 1: Sleek 2-line label (1 line title >= 13px + 1 line ETA/state >= 12px)
+    const wrapFull = wrapTitle(p.title, baseMaxLineW, labelFont)
     const fullW = Math.min(maxLabelW, Math.max(wrapFull.textW, subW) + 14)
-    const fullH = wrapFull.lines.length * lineH + subBlockH + 10
+    const fullH = lineH + subBlockH + 9
 
     let chosen = searchForBox(p, fullW, fullH, true, false)
     let chosenLines = wrapFull.lines
     let chosenSub = cleanSub
 
-    // Variant 2: Single-line compact label (STILL >=13px title and 12px sub!)
+    // Variant 2: Compact narrower 2-line label
     if (!chosen) {
       const compactSub = p.sub ? clipTextToWidth(p.sub, compactMaxLineW, subFont) : ""
       const cSubW = compactSub ? estimateTextWidth(compactSub, subFont) : 0
-      const wrapOne = wrapTitle(p.title, compactMaxLineW, labelFont, 1)
+      const wrapOne = wrapTitle(p.title, compactMaxLineW, labelFont)
       const oneW = Math.min(maxLabelW, Math.max(wrapOne.textW, cSubW) + 14)
-      const oneH = lineH + (compactSub ? subFont + 5 : 0) + 10
+      const oneH = lineH + (compactSub ? subFont + 4 : 0) + 9
 
       chosen = searchForBox(p, oneW, oneH, true, p.needs)
       if (chosen) {
@@ -1277,7 +1268,6 @@ function tryPlaceAndLabel(
     })
   }
 
-  // Never let labels silently disappear when there are labeled candidates!
   if (labelCandidates.length > 0 && labels.length === 0) {
     return { ok: false, reason: "no-labels" }
   }
@@ -1302,6 +1292,8 @@ function tryPlaceAndLabel(
 
   const placeById = new Map(places.map(p => [p.id, p]))
   const veins: VeinLayout[] = []
+  const connectedToCitadel = new Set<string>()
+  const citAnchor = { x: citadel.cx, y: Math.round(citadel.cy + citadel.h * 0.14) }
 
   const pushCurveVein = (id: string, fromId: string, toId: string, flow: VeinFlow, ax: number, ay: number, bx: number, by: number, curve: number, campaign?: string) => {
     const mx = (ax + bx) / 2
@@ -1321,24 +1313,35 @@ function tryPlaceAndLabel(
   }
 
   for (const v of campVeins) {
-    const a = v.fromId === "citadel" ? { x: citadel.cx, y: Math.round(citadel.cy + citadel.h * 0.12) } : placeById.get(v.fromId)
+    const a = v.fromId === "citadel" ? citAnchor : placeById.get(v.fromId)
     const b = placeById.get(v.toId)
     if (!a || !b) continue
     pushCurveVein(v.id, v.fromId, v.toId, v.flow, a.x, a.y, b.x, b.y, v.fromId === "citadel" ? 0.08 : 0.11, v.campaign)
+    connectedToCitadel.add(v.toId)
   }
 
-  // Link veins between lone places that wait for each other
-  for (const [ai, bi] of loneLinkPairs) {
+  // Link veins between small linked lone chains (never spiderweb a 14-hub!)
+  for (const [ai, bi] of smallLinkPairs) {
     const a = places[ai]!
     const b = places[bi]!
     pushCurveVein(`link-${a.id}-${b.id}`, a.id, b.id, "link", a.x, a.y, b.x, b.y, 0.12)
   }
 
+  // Active lone quests connect with living arterial veins flowing INTO the Citadel (from place -> citadel so light walks inward!)
+  for (const p of places) {
+    if (p.campaign || connectedToCitadel.has(p.id)) continue
+    if (p.state === "building" || p.state === "judging" || p.state === "needs-live" || (p.state === "live" && p.kind === "folded")) {
+      const flow: VeinFlow = p.state === "live" ? "live" : "active"
+      const curve = (hashStr(p.id) % 2 === 0 ? 1 : -1) * 0.09
+      pushCurveVein(`cit-${p.id}`, p.id, "citadel", flow, p.x, p.y, citAnchor.x, citAnchor.y, curve)
+    }
+  }
+
   const cracks: CrackLayout[] = places
     .filter(p => p.state === "stuck")
     .map(p => {
-      const sx = Math.round(citadel.cx + citadel.w * 0.3)
-      const sy = Math.round(citadel.cy + citadel.h * 0.1)
+      const sx = Math.round(citadel.cx + citadel.w * 0.28)
+      const sy = Math.round(citadel.cy + citadel.h * 0.12)
       const mx = Math.round((sx + p.x) / 2)
       const my = Math.round((sy + p.y) / 2)
       return {
@@ -1359,20 +1362,25 @@ export function layoutAtlas(input: AtlasLayoutInput): AtlasLayout {
   const W = Math.max(1, Math.round(input.width))
   const H = Math.max(1, Math.round(input.height))
   const isPhone = W <= 520
-  const isCompact = W <= 420 || H <= 320
+  const isCompact = W <= 420 && H <= 340
 
-  const padX = isCompact ? 4 : isPhone ? 8 : 14
-  const padY = isCompact ? 4 : isPhone ? 8 : 14
+  const padX = isCompact ? 4 : isPhone ? 6 : 14
+  const padY = isCompact ? 4 : isPhone ? 6 : 14
   const bounds: Bounds = { left: padX, top: padY, right: W - padX, bottom: H - padY }
 
   const cx = Math.round(W / 2)
-  const rawCitW = isPhone ? Math.min(W * 0.31, H * 0.34) : Math.min(W * 0.2, H * 0.25)
-  const citW = Math.round(clamp(rawCitW, 74, 188))
-  const citH = Math.round(citW * 0.43)
+  // Larger monumental architectural Citadel (scales smoothly for sigil/world.ts 200x136 aspect)
+  const rawCitW = isCompact
+    ? Math.min(W * 0.26, H * 0.32)
+    : isPhone
+      ? Math.min(W * 0.34, H * 0.27)
+      : Math.min(W * 0.21, H * 0.30)
+  const citW = Math.round(clamp(rawCitW, isCompact ? 76 : 104, 206))
+  const citH = Math.round(citW * (isCompact ? 0.52 : 0.64))
   const capFont = isCompact ? 12 : 12.5
   const capGap = isCompact ? 4 : 6
-  const capH = Math.ceil(capFont * 1.4) + 4
-  const capW = Math.min(Math.max(40, W - padX * 2 - 4), Math.max(citW + 20, Math.round(capFont * 12)))
+  const capH = Math.ceil(capFont * 1.45) + 4
+  const capW = Math.min(Math.max(40, W - padX * 2 - 4), Math.max(citW * 0.85, Math.round(capFont * 11)))
   const unitH = citH + capGap + capH
   const citTop = Math.round((H - unitH) / 2)
   const citCy = Math.round(citTop + citH / 2)
@@ -1405,12 +1413,11 @@ export function layoutAtlas(input: AtlasLayoutInput): AtlasLayout {
     }
   }
 
-  // Space-based initial slot budget so crowded maps fold gracefully before placement even starts
   const usableW = Math.max(44, bounds.right - bounds.left)
   const usableH = Math.max(44, bounds.bottom - bounds.top)
   const citUnitArea = (Math.max(citW, capW) + 12) * (unitH + 12)
   const freeArea = Math.max(0, usableW * usableH - citUnitArea)
-  const slotArea = isCompact ? 5400 : isPhone ? 6000 : 9600
+  const slotArea = isCompact ? 5000 : isPhone ? 5400 : 8800
   let slotBudget = Math.max(4, Math.min(72, Math.floor(freeArea / slotArea)))
 
   let working = buildInitialItems(campaigns, inputPlaces, links, isCompact, isPhone)
@@ -1418,7 +1425,6 @@ export function layoutAtlas(input: AtlasLayoutInput): AtlasLayout {
     working = foldItemsDown(working, slotBudget, false)
   }
 
-  // Adaptive shrink-on-pressure loop: guarantees zero overlaps, zero leader crossings, and every kept `needs` own place has a label.
   for (let attempt = 0; attempt < 48; attempt++) {
     const res = tryPlaceAndLabel(working, campaigns, links, W, H, bounds, citadel, isPhone, isCompact)
     if (res.ok) {
@@ -1442,7 +1448,6 @@ export function layoutAtlas(input: AtlasLayoutInput): AtlasLayout {
     if (working.length === prevLen && nextQuests === prevQuests) break
   }
 
-  // Fallback (only reachable for impossibly tiny viewports < 90px): single folded piece
   const firstSub = inputPlaces[0]!.sub.trim()
   const single = makeFoldedItem("fold-all", inputPlaces[0]!.state, inputPlaces.some(p => p.needs), inputPlaces, 0)
   const lastTry = tryPlaceAndLabel([single], [], [], W, H, bounds, citadel, isPhone, isCompact)
@@ -1472,7 +1477,7 @@ export function layoutAtlas(input: AtlasLayoutInput): AtlasLayout {
       needs: single.needs,
       x: fx,
       y: fy,
-      r: 12,
+      r: 14,
       tap: { x: fx - HALF_TAP, y: fy - HALF_TAP, w: TAP_SIZE, h: TAP_SIZE },
       count: inputPlaces.length,
       ids: inputPlaces.map(p => p.id),

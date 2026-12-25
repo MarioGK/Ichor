@@ -384,7 +384,7 @@ export function buildAuditScript(opts: {
 
     // --- (a) Sideways scrolling of page or main containers ---
     const mainSelectors = [
-      "html", "body", ".app", "main", "aside", ".page", ".panel",
+      "html", "body", ".app", "main", "aside", ".page", ".panel", ".mn-scroll", ".gq-scroll", ".gb-panel", ".wd-page", ".sv-page", ".ghist-column", ".sr-panel", ".sr-body", ".gt-share", ".gt-share-list", ".gt-screen",
       ".rail", ".rail-list", ".chat", ".stream", ".qp-scroll",
       ".search-panel", ".search-body", ".share", ".share-list", ".gate"
     ];
@@ -400,14 +400,14 @@ export function buildAuditScript(opts: {
     }
 
     // --- (b) Touch targets under 44px & (d) text fields under 16px ---
-    const modalRoot = document.querySelector(".search-back, .share-back, dialog[open]");
+    const modalRoot = document.querySelector(".sr-back, .gt-share-back, .gk-sheet-backdrop, dialog[open]");
     const modalOpen = Boolean(modalRoot);
     const auditScope = modalRoot || document;
 
     const isProseLink = el => {
       if (el.tagName !== "A") return false;
       if (el.classList.contains("button") || el.classList.contains("open-note") || el.classList.contains("quest-title-link") || el.classList.contains("hist-qlink") || el.classList.contains("hist-quest-link") || el.classList.contains("attached") || el.classList.contains("shot") || el.classList.contains("md-quest-ref")) return false;
-      if (el.closest(".gate, .care-history, .archive-list")) return false;
+      if (el.closest(".gt-screen, .care-history, .gt-archive-list")) return false;
       if (el.classList.contains("thread")) return true;
       const proseParent = el.closest("p, small, blockquote, td, dd, .quest-details-threads, .leftover, .thinking, .meta");
       if (!proseParent) return false;
@@ -465,7 +465,7 @@ export function buildAuditScript(opts: {
     const inHorizScroller = el => Boolean(el.closest("pre, .md-table-wrap, .hist-table-wrap, .way-scroll"));
 
     const origScrolls = [];
-    for (const sc of document.querySelectorAll(".page, .panel, .rail-list, .chat, .qp-scroll, .search-body, .share-list")) {
+    for (const sc of document.querySelectorAll(".page, .panel, .mn-scroll, .chat, .gq-scroll, .gb-panel, .wd-page, .sv-page, .sr-results, .gt-share-list")) {
       origScrolls.push([sc, sc.scrollTop]);
     }
     const origWinY = window.scrollY;
@@ -485,7 +485,7 @@ export function buildAuditScript(opts: {
         add("clipped", label + " vertical bounds [" + Math.round(r.top) + ".." + Math.round(r.bottom) + "] outside 0.." + vh);
         return;
       }
-      if (tabbarRect && !tabbar.contains(el) && !el.closest(".search-back, .share-back, dialog") && r.bottom > tabbarRect.top + 1.5) {
+      if (tabbarRect && !tabbar.contains(el) && !el.closest(".sr-back, .gt-share-back, .gk-sheet-backdrop, dialog") && r.bottom > tabbarRect.top + 1.5) {
         add("covered", label + " bottom=" + Math.round(r.bottom) + " overlaps tabbar top=" + Math.round(tabbarRect.top));
         return;
       }
@@ -520,7 +520,7 @@ export function buildAuditScript(opts: {
     }
 
     // Explicitly scroll the active scroll container to the very bottom and verify the last control against the bottom bar.
-    const scrollers = [...document.querySelectorAll(".page, .panel, .rail-list, .chat, .qp-scroll, .search-body, .share-list")].filter(el => {
+    const scrollers = [...document.querySelectorAll(".page, .panel, .mn-scroll, .chat, .gq-scroll, .gb-panel, .wd-page, .sv-page, .sr-results, .gt-share-list")].filter(el => {
       const cs = getComputedStyle(el);
       return cs.display !== "none" && cs.visibility !== "hidden" && el.clientHeight > 0;
     });
@@ -744,7 +744,7 @@ export function buildAuditScript(opts: {
 
 /** Finds up to 5 distinct visible text fields on the current page for keyboard testing. */
 const FIND_FIELDS_SCRIPT = `(() => {
-  const modalRoot = document.querySelector(".search-back, .share-back, dialog[open]");
+  const modalRoot = document.querySelector(".sr-back, .gt-share-back, .gk-sheet-backdrop, dialog[open]");
   const scope = modalRoot || document.body;
   const inClosed = el => {
     for (let cur = el; cur && cur.parentElement; cur = cur.parentElement) {
@@ -768,7 +768,7 @@ const FIND_FIELDS_SCRIPT = `(() => {
     const r = el.getBoundingClientRect();
     if (r.width < 1 || r.height < 1) continue;
     // Deduplicate repeating fields (e.g. multiple Leader cards with Name/Field inputs).
-    const formCls = el.closest("form, .joined, .search-head, .leader, .tier, section")?.className || "";
+    const formCls = el.closest("form, .joined, .sr-head, .leader, .tier, section")?.className || "";
     const key = el.tagName + "|" + (el.getAttribute("name") || el.getAttribute("aria-label") || el.className || "") + "|" + formCls;
     if (seenKeys.has(key)) continue;
     seenKeys.add(key);
@@ -781,13 +781,15 @@ const FIND_FIELDS_SCRIPT = `(() => {
 /** Focuses field `idx`, checks visibility inside remaining height `remH`, and checks its send/submit button. */
 function buildKeyboardCheckScript(idx: number, remH: number, width: number): string {
   return `(() => {
-    const modalRoot = document.querySelector(".search-back, .share-back, dialog[open]");
+    const modalRoot = document.querySelector(".sr-back, .gt-share-back, .gk-sheet-backdrop, dialog[open]");
     const scope = modalRoot || document.body;
     const els = scope.querySelectorAll("textarea, input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=button]):not([type=submit]):not([type=reset]):not([type=color])");
     const el = els[${idx}];
     if (!el) return { ok: true, faults: [] };
     el.focus();
     el.scrollIntoView({ block: "center", inline: "nearest" });
+    // A box that sticks to the bottom moves while it is scrolled to; a browser keeps following the field.
+    for (let i = 0; i < 3 && el.getBoundingClientRect().bottom > ${remH}; i++) el.scrollIntoView({ block: "end", inline: "nearest" });
     const faults = [];
     const vh = Math.min(window.innerHeight || ${remH}, ${remH});
     const vw = window.innerWidth || ${width};
@@ -806,11 +808,11 @@ function buildKeyboardCheckScript(idx: number, remH: number, width: number): str
     }
 
     // Find the send/submit button associated with this field (same .write, .joined, .search-head, or form).
-    const nearBox = el.closest(".write, .joined, .search-head");
+    const nearBox = el.closest(".write, .joined, .sr-head");
     const form = el.closest("form");
     let sendBtn = null;
     if (nearBox) {
-      sendBtn = nearBox.querySelector("button.send, button.go, button[type=submit], button:not(.icon-button):not(.search-clear), button:last-of-type");
+      sendBtn = nearBox.querySelector("button.send, button.go, button[type=submit], button:not(.icon-button):not(.sr-clear), button:last-of-type");
     } else if (form) {
       sendBtn = form.querySelector("button.send, button.go, button[type=submit], button:not([type=button])");
     }
@@ -1380,33 +1382,35 @@ export function waitExprForRoute(
   const base = `document.querySelector(".app")?.getAttribute("data-page") === ${JSON.stringify(def.page)} && document.querySelector(".app")?.getAttribute("data-view") === ${JSON.stringify(def.view)}`
   switch (def.name) {
     case "home":
-      return `document.querySelector(".app")?.getAttribute("data-page") === "chat" && ((document.querySelector(".app")?.getAttribute("data-view") === "atlas" && Boolean(document.querySelector(".atlas .atlas-svg"))) || (document.querySelector(".app")?.getAttribute("data-view") === "chat" && Boolean(document.querySelector(".chatpane, .hello"))))`
+      return `Boolean(document.querySelector(".app[data-page=world] .wd-page")) || document.querySelector(".app")?.getAttribute("data-page") === "chat" && ((document.querySelector(".app")?.getAttribute("data-view") === "atlas" && Boolean(document.querySelector(".atlas .atlas-svg"))) || (document.querySelector(".app")?.getAttribute("data-view") === "chat" && Boolean(document.querySelector(".chatpane, .hello, .gt-inline-wrap"))))`
     case "workspace-atlas":
       return `${base} && Boolean(document.querySelector(".atlas .atlas-svg"))`
     case "workspace-chat":
     case "room-chat":
-      return `${base} && Boolean(document.querySelector(".chatpane, .hello"))`
+      return `${base} && Boolean(document.querySelector(".chatpane, .hello, .gt-inline-wrap"))`
     case "menu":
-      return `${base} && Boolean(document.querySelector(".rail-list"))`
+      return `${base} && Boolean(document.querySelector(".mn-rail .mn-row"))`
     case "workspace-board":
-      return `${base} && document.querySelector('.tabs [data-tab="board"]')?.getAttribute("aria-selected") === "true"`
+      return `${base} && document.querySelector('.gb-topbar-tabs [role=tab][aria-selected=true]')?.textContent?.startsWith("Quests") === true`
     case "workspace-leaders":
-      return `${base} && document.querySelector('.tabs [data-tab="leaders"]')?.getAttribute("aria-selected") === "true"`
+      return `${base} && document.querySelector('.gb-topbar-tabs [role=tab][aria-selected=true]')?.textContent?.startsWith("Heroes") === true`
     case "workspace-tavern":
-      return `${base} && document.querySelector('.tabs [data-tab="tavern"]')?.getAttribute("aria-selected") === "true"`
+      return `${base} && document.querySelector('.gb-topbar-tabs [role=tab][aria-selected=true]')?.textContent?.startsWith("Tavern") === true`
+    case "workspace-trophies":
+      return `${base} && document.querySelector('.gb-topbar-tabs [role=tab][aria-selected=true]')?.textContent?.startsWith("Trophies") === true`
     case "workspace-history":
-      return `${base} && Boolean(document.querySelector(".hist-page, .hist-column"))`
+      return `${base} && Boolean(document.querySelector(".hist-page, .ghist-column"))`
     case "workspace-quest":
     case "room-quest":
-      return `${base} && Boolean(document.querySelector(".questpage"))`
+      return `${base} && Boolean(document.querySelector(".gq-page .gq-board"))`
     case "workspace-setup":
       return `${base} && Boolean(document.querySelector(".logo-section"))`
     case "room-board":
-      return `${base} && Boolean(document.querySelector("aside .panel"))`
+      return `${base} && Boolean(document.querySelector("aside .gb-panel"))`
     case "room-setup":
       return `${base} && Boolean(document.querySelector(".people"))`
     case "servers":
-      return `${base} && Boolean(document.querySelector(".rent"))`
+      return `${base} && Boolean(document.querySelector(".sv-page .sv-body"))`
     case "folder":
       return opts?.folderEmpty
         ? `${base} && !document.querySelector(".folder-loading") && Boolean(document.querySelector(".folder-group, .folder-empty"))`
@@ -1520,6 +1524,8 @@ export async function auditPage(
       if (opts.testVisualViewport && page.setFakeVisualViewport) {
         await page.setFakeVisualViewport(remH)
       }
+      // On a busy machine the smaller height arrives late; measuring before that reports a false fault.
+      await page.waitFor(`window.innerHeight <= ${remH}`, "keyboard height", 4_000)
       await Bun.sleep(25)
       const kb = await page.eval<{ ok: boolean; faults: string[] }>(buildKeyboardCheckScript(f.idx, remH, opts.width))
       for (const msg of kb.faults) {
@@ -1540,7 +1546,7 @@ export async function auditPage(
     await page.setFakeVisualViewport(remH)
     await Bun.sleep(50)
     const vvRes = await page.eval<{ ok: boolean; panelH: number; maxH: number }>(`(() => {
-      const p = document.querySelector(".search-panel");
+      const p = document.querySelector(".sr-panel");
       if (!p) return { ok: true, panelH: 0, maxH: ${remH} };
       const r = p.getBoundingClientRect();
       return { ok: r.bottom <= ${remH} + 2, panelH: Math.round(r.height), maxH: ${remH} };
@@ -1694,7 +1700,7 @@ async function runRoutedMatrix(opts: {
 
     if (capturePanels && page.screenshot) {
       // Reset scroll and wait two animation frames so the tile is fully painted before capturing.
-      await page.eval(`(() => { for (const s of document.querySelectorAll(".page, .panel, .rail-list, .qp-scroll")) s.scrollTop = 0; return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`)
+      await page.eval(`(() => { for (const s of document.querySelectorAll(".page, .panel, .mn-scroll, .gq-scroll, .gb-panel, .wd-page, .sv-page, .stream")) s.scrollTop = 0; return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`)
       capturePanels.push({ label: `${role}: ${def.name} (${theme})`, png: await page.screenshot() })
     }
 
@@ -1722,10 +1728,10 @@ async function runRoutedMatrix(opts: {
         page: document.querySelector(".app")?.getAttribute("data-page") ?? null,
         view: document.querySelector(".app")?.getAttribute("data-view") ?? null,
         hasLogo: Boolean(document.querySelector(".logo-section")),
-        hasServers: Boolean(document.querySelector(".rent")),
+        hasServers: Boolean(document.querySelector(".sv-body")),
         hasFolder: Boolean(document.querySelector(".folder-group, .folder-card, .folder-off")),
-        hasQuestPage: Boolean(document.querySelector(".questpage")),
-        hasHistory: Boolean(document.querySelector(".hist-page, .hist-column")),
+        hasQuestPage: Boolean(document.querySelector(".gq-page")),
+        hasHistory: Boolean(document.querySelector(".hist-page, .ghist-column")),
         hasAtlas: Boolean(document.querySelector(".atlas, .atlas-placeholder")),
       })`)
       const leaked =
@@ -1735,7 +1741,7 @@ async function runRoutedMatrix(opts: {
         (def.name === "workspace-setup" && (state.page === "setup" || state.hasLogo)) ||
         (def.name === "workspace-history" && (state.page === "history" || state.hasHistory)) ||
         ((def.name === "workspace-quest" || def.name === "room-quest") && (state.view === "quest" || state.hasQuestPage)) ||
-        ((def.name === "workspace-board" || def.name === "workspace-leaders" || def.name === "workspace-tavern") && state.view === "board") ||
+        ((def.name === "workspace-board" || def.name === "workspace-leaders" || def.name === "workspace-tavern" || def.name === "workspace-trophies") && state.view === "board") ||
         ((def.page !== "chat" || def.view !== "chat") && state.page === def.page && state.view === def.view)
       if (leaked) {
         faults.push({
@@ -1773,7 +1779,7 @@ async function runNonRouteChecks(opts: {
   await httpErrorsPage.clearCookies()
   await httpErrorsPage.setViewport(width, height, theme, safeArea)
   await httpErrorsPage.navigate(`${much.url}/`)
-  await httpErrorsPage.waitFor(`document.querySelector(".gate a.button")`, `locked gate (${ctx})`)
+  await httpErrorsPage.waitFor(`document.querySelector(".gt-screen a.gk-btn")`, `locked gate (${ctx})`)
   await Bun.sleep(40)
   await httpErrorsPage.clearErrors()
   checked++
@@ -1784,7 +1790,7 @@ async function runNonRouteChecks(opts: {
   await httpErrorsPage.clearCookies()
   await httpErrorsPage.setCookie("ichor", much.seeded.noRoomToken, much.url)
   await httpErrorsPage.navigate(`${much.url}/`)
-  await httpErrorsPage.waitFor(`document.querySelector(".gate .hello h2")?.textContent?.includes("No room yet")`, `no-room gate (${ctx})`)
+  await httpErrorsPage.waitFor(`document.querySelector(".gt-stage h2")?.textContent?.includes("No room yet")`, `no-room gate (${ctx})`)
   await Bun.sleep(40)
   await httpErrorsPage.clearErrors()
   checked++
@@ -1815,7 +1821,7 @@ async function runNonRouteChecks(opts: {
   await page.setCookie("ichor", empty.seeded.ownerToken, empty.url)
   await page.setViewport(width, height, theme, safeArea)
   await page.navigate(`${empty.url}/`)
-  await page.waitFor(`document.querySelector(".hello h2")?.textContent?.includes("No workspace yet")`, `no-workspace (${ctx})`)
+  await page.waitFor(`document.querySelector(".gt-stage h2")?.textContent?.includes("Wake your first God")`, `no-workspace (${ctx})`)
   await Bun.sleep(40)
   await page.clearErrors()
   checked++
@@ -1829,17 +1835,17 @@ async function runNonRouteChecks(opts: {
   await page.navigate(`${much.url}/#w/${much.seeded.placeholders.workspace}/chat`)
   await page.waitFor(`document.querySelector(".chatpane")`, `lantern chat before search (${ctx})`)
   await page.eval(`location.hash = "#menu"`)
-  await page.waitFor(`document.querySelector(".search-trigger")`, `menu before search (${ctx})`)
+  await page.waitFor(`document.querySelector(".sr-trigger")`, `menu before search (${ctx})`)
   await page.clearErrors()
-  await page.eval(`document.querySelector(".search-trigger").click()`)
-  await page.waitFor(`document.querySelector(".search-input")`, `search panel open (${ctx})`)
+  await page.eval(`document.querySelector(".sr-trigger").click()`)
+  await page.waitFor(`document.querySelector(".sr-input")`, `search panel open (${ctx})`)
   await page.eval(`(() => {
-    const inp = document.querySelector(".search-input");
+    const inp = document.querySelector(".sr-input");
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
     set.call(inp, "phone");
     inp.dispatchEvent(new Event("input", { bubbles: true }));
   })()`)
-  await page.waitFor(`document.querySelector(".search-hit")`, `search hits (${ctx})`)
+  await page.waitFor(`document.querySelector(".sr-hit")`, `search hits (${ctx})`)
   await Bun.sleep(50)
   checked++
   if (capturePanels && page.screenshot) capturePanels.push({ label: `search (${theme})`, png: await page.screenshot() })
@@ -1853,7 +1859,7 @@ async function runNonRouteChecks(opts: {
     checkKeyboard: true,
     testVisualViewport: page.engine === "webkit",
   }))
-  await page.eval(`document.querySelector(".search-close")?.click()`)
+  await page.eval(`[...document.querySelectorAll(".sr-back button")].find(b => b.textContent.trim() === "Close")?.click()`)
   await Bun.sleep(30)
 
   // 7. share panel (opened via Cache Storage "ichor-share" + focus event)
@@ -1869,12 +1875,12 @@ async function runNonRouteChecks(opts: {
     }), { headers: { "content-type": "application/json" } }));
     window.dispatchEvent(new Event("focus"));
   })()`)
-  await page.waitFor(`document.querySelector(".share-back .share")`, `share panel open (${ctx})`)
+  await page.waitFor(`document.querySelector(".gt-share-back .gt-share")`, `share panel open (${ctx})`)
   await Bun.sleep(50)
   checked++
   if (capturePanels && page.screenshot) capturePanels.push({ label: `share (${theme})`, png: await page.screenshot() })
   faults.push(...await auditPage(page, { pageName: "share", context: ctx, width, height, theme, safeArea }))
-  await page.eval(`document.querySelector(".share .orders button")?.click()`)
+  await page.eval(`document.querySelector(".gt-share-foot button")?.click()`)
 
   return { faults, checked }
 }
