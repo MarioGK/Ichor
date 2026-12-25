@@ -27,7 +27,7 @@ import {
   toggle,
   type PushState,
 } from "../../src/web/notify.tsx"
-import { groupNeeds, needCountLabel } from "../../src/web/game/menu.tsx"
+import { counts, needsLabel } from "../../src/web/counts.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -673,15 +673,24 @@ const messages: Message[] = [
   const guestList = liveNeeds({ ...baseLive, me: guestUser })
   eq(guestList.length, 0, "Guest openNeeds count must be 0")
 
-  // Rail grouping: 2 things in p-active -> "2 things need you"; plus 1 in room -> "Needs you".
-  const withRoom = liveNeeds({ ...baseLive, quest: [...baseLive.quest, qRoomPlan], me: ownerUser })
+  // Menu scope counts from src/web/counts.ts: 2 things in p-active + 1 in room -> 3 on workspace, 1 on room, 0 on archived.
+  const withRoomQuests = [...baseLive.quest, qRoomPlan]
+  const withRoom = liveNeeds({ ...baseLive, quest: withRoomQuests, me: ownerUser })
   eq(withRoom.length, 3, "Expected 3 total needs with room plan")
-  const grouped = groupNeeds(withRoom)
-  eq(grouped.byProject.get(pActive.id), 3, "Workspace row counts its room quest too")
-  eq(grouped.byRoom.get(rActive.id), 1, "Room row count should be 1")
-  eq(grouped.byProject.get(pArchived.id), undefined, "Archived workspace must have no count")
-  eq(needCountLabel(2), "2 things need you", "Plural rail label mismatch")
-  eq(needCountLabel(1), "Needs you", "Singular rail label mismatch")
+  const scoped = counts({
+    projects: baseLive.project,
+    rooms: baseLive.room,
+    quests: withRoomQuests,
+    tasks: baseLive.task,
+    messages: baseLive.message,
+    users: baseLive.user,
+    settings: baseLive.settings[0],
+  })
+  eq(scoped.forProject(pActive.id).needsYou, 3, "Workspace row counts its room quest too")
+  eq(scoped.forRoom(rActive.id).needsYou, 1, "Room row count should be 1")
+  eq(scoped.forProject(pArchived.id).needsYou, 0, "Archived workspace must have no count")
+  eq(needsLabel(2), "2 need you", "Plural needs label mismatch")
+  eq(needsLabel(1), "1 needs you", "Singular needs label mismatch")
 }
 
 // =========================================================================

@@ -4,6 +4,7 @@
  * No React, no fetch, no side effects. Memoized by document references so unchanged
  * inputs return the exact same object.
  */
+import { inferCause } from "../history.ts"
 import { openNeeds, type Need } from "../needs.ts"
 import { say, type StatusGroup } from "../status.ts"
 import type {
@@ -181,6 +182,19 @@ function makeScope(): ScopeCounts {
     doneQuests: [],
     agents: [],
   }
+}
+
+function isJoinTask(t: Task, q: Quest): boolean {
+  if (/bring it together|what others changed|\bjoin\b/i.test(t.title)) return true
+  if (t.role !== "repair" || /repair what the (?:angel|short check) found/i.test(t.title)) return false
+  if (t.state === "done") return false
+  const evs = q.events ?? []
+  for (let i = evs.length - 1; i >= 0; i--) {
+    const e = evs[i]!
+    if (e.what === "back") return inferCause(e) === "merge"
+    if (e.what === "planned" || e.what === "posted") break
+  }
+  return false
 }
 
 function finalizeScope(s: ScopeCounts, guest: boolean): void {
@@ -472,16 +486,16 @@ export function counts(input: CountsInput): Counts {
       const p = projectById.get(q.project)
       const pName = p?.name ?? q.project
       const hero = q.hero ? leaderById.get(q.hero) : undefined
+      const leaderName = hero?.name || "The Leader"
       const heroLevel = hero?.level ?? 1
       const href = questHref(q)
-      const qLabel = clip(q.title, 72) || `Quest ${q.n}`
 
       addAgent(q.leader, `leader:${q.id}`, () => ({
         key: `leader:${q.id}`,
-        who: hero?.name ?? "Leader",
+        who: leaderName,
         ...(hero && { sigil: hero.avatar }),
         kind: "leader",
-        does: q.state === "planning" ? `Plans: ${qLabel}` : `Leads: ${qLabel}`,
+        does: q.replanned ? `${leaderName} writes a second plan` : `${leaderName} writes the plan`,
         since: q.leader!.started,
         model: shortModel(q.leader!.model),
         server: q.leader!.server,
@@ -541,14 +555,14 @@ export function counts(input: CountsInput): Counts {
       for (let j = 0; j < qTasks.length; j++) {
         const t = qTasks[j]!
         if (t.state !== "running") continue
-        const tLabel = clip(t.plain || t.title, 76) || `Part ${t.n}`
+        const joining = isJoinTask(t, q)
 
         if (t.check) {
           addAgent(t.check, `check:${t.id}`, () => ({
             key: `check:${t.id}`,
             who: "Checker",
             kind: "checker",
-            does: `Checks: ${clip(t.title, 76) || `Part ${t.n}`}`,
+            does: joining ? "Verifies the joined work" : `Checks: ${clip(t.title, MAX_LABEL - 8) || `Part ${t.n}`}`,
             since: t.check!.started,
             model: shortModel(t.check!.model),
             server: t.check!.server,
@@ -563,30 +577,48 @@ export function counts(input: CountsInput): Counts {
         }
 
         if (t.run) {
-          const who =
-            t.role === "scout"
-              ? "Scout"
-              : t.role === "tester"
-                ? "Tester"
-                : t.role === "repair"
-                  ? "Repair"
-                  : "Builder"
-          addAgent(t.run, `task:${t.id}`, () => ({
-            key: `task:${t.id}`,
-            who,
-            kind: "builder",
-            does: tLabel,
-            since: t.run!.started,
-            model: shortModel(t.run!.model),
-            server: t.run!.server,
-            projectId: q.project,
-            projectName: pName,
-            questId: q.id,
-            questN: q.n,
-            ...(q.room && { roomId: q.room }),
-            level: heroLevel,
-            href,
-          }))
+          addAgent(t.run, `task:${t.id}`, () => {
+            let who = "Builder"
+            let does: string
+            if (t.role === "repair") {
+              if (joining) {
+                if (hero) {
+                  who = leaderName
+                  does = `${leaderName} joins it with what went live meanwhile`
+                } else {
+                  does = "Joins it with what went live meanwhile"
+                }
+              } else {
+                const plainFix = t.plain ? clip(t.plain, MAX_LABEL - 9) : ""
+                does = plainFix ? `Repairs: ${plainFix}` : "Repairs what the Angel found"
+              }
+            } else if (t.role === "scout") {
+              who = "Scout"
+              does = clip(t.title, MAX_LABEL) || `Part ${t.n}`
+            } else if (t.role === "tester") {
+              who = "Tester"
+              does = clip(t.title, MAX_LABEL) || `Part ${t.n}`
+            } else {
+              does = clip(t.title, MAX_LABEL) || `Part ${t.n}`
+            }
+            return {
+              key: `task:${t.id}`,
+              who,
+              ...(who === leaderName && hero && { sigil: hero.avatar }),
+              kind: who === leaderName && hero ? "leader" : "builder",
+              does,
+              since: t.run!.started,
+              model: shortModel(t.run!.model),
+              server: t.run!.server,
+              projectId: q.project,
+              projectName: pName,
+              questId: q.id,
+              questN: q.n,
+              ...(q.room && { roomId: q.room }),
+              level: heroLevel,
+              href,
+            }
+          })
         }
       }
     }

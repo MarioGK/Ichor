@@ -11,7 +11,6 @@
  */
 import { useEffect, useMemo, useState } from "react"
 import { plain } from "../../blocks.ts"
-import type { Need } from "../../needs.ts"
 import { spaceLine } from "../../status.ts"
 import type { Project, Room, Task } from "../../types.ts"
 import { openAdd } from "../add.tsx"
@@ -46,29 +45,6 @@ function useHalfMinute(override?: number): number {
 }
 
 export const QUOTA_EVENT = "ichor:open-quota"
-
-/** Groups open needs by workspace, room, and server billing once for the whole menu. */
-export function groupNeeds(items: readonly Need[]) {
-  const byProject = new Map<string, number>()
-  const byRoom = new Map<string, number>()
-  let hasMoney = false
-  for (const n of items) {
-    // A quest in a room counts for its room and for its God, so a God's badge agrees with its line.
-    if (n.room) byRoom.set(n.room, (byRoom.get(n.room) ?? 0) + 1)
-    if (n.project) byProject.set(n.project, (byProject.get(n.project) ?? 0) + 1)
-    else if (n.kind === "money") hasMoney = true
-  }
-  return { byProject, byRoom, hasMoney }
-}
-
-export const needCountLabel = (count: number) => count > 1 ? `${count} things need you` : "Needs you"
-
-/** Kept exported with identical signature to src/web/rail.tsx for drop-in compatibility. */
-export const status = (p: Project, live: State) => {
-  const sc = liveCounts(live).forProject(p.id)
-  const reading = (p.god && !p.god.ended ? 1 : 0) + Object.values(p.halls ?? {}).filter(r => !r.ended).length
-  return { ask: sc.needsYou, work: sc.running + reading }
-}
 
 const latestMessage = (live: State, match: (m: State["message"][number]) => boolean) =>
   live.message.reduce<State["message"][number] | undefined>((a, m) => (match(m) && (!a || m.at > a.at) ? m : a), undefined)
