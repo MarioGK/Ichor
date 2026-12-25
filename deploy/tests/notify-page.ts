@@ -677,7 +677,7 @@ const messages: Message[] = [
   const withRoom = liveNeeds({ ...baseLive, quest: [...baseLive.quest, qRoomPlan], me: ownerUser })
   eq(withRoom.length, 3, "Expected 3 total needs with room plan")
   const grouped = groupNeeds(withRoom)
-  eq(grouped.byProject.get(pActive.id), 2, "Workspace row count should be 2")
+  eq(grouped.byProject.get(pActive.id), 3, "Workspace row counts its room quest too")
   eq(grouped.byRoom.get(rActive.id), 1, "Room row count should be 1")
   eq(grouped.byProject.get(pArchived.id), undefined, "Archived workspace must have no count")
   eq(needCountLabel(2), "2 things need you", "Plural rail label mismatch")

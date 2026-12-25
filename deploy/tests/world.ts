@@ -291,6 +291,10 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   const idxAtlas = menuHtml.indexOf("Atlas Search Engine")
   need(idxLantern > 0 && idxAtlas > 0 && idxLantern < idxAtlas, "God needing owner (Lantern) must appear above quiet/running-only God (Atlas)")
   need(menuHtml.includes("need you"), "Menu must show truthful needs-you sentence")
+  // Money blocks no quest: only the one rule knows it, and the menu says it at Servers.
+  const broke = { ...live, settings: [{ ...live.settings[0]!, rent_state: { at: NOW, balance_usd: 0, day_usd: 0, month_usd: 0, why: "Balance is too low for a new server.", owner: true, since: NOW } }] }
+  const brokeHtml = renderToStaticMarkup(createElement(Menu, { route: { at: "home", id: "", view: "", quest: "" }, live: { ...broke, server: [] }, tasks, now: NOW }))
+  need(/mn-foot-meta" data-tone="you">Needs you</.test(brokeHtml), "Menu must show at Servers that money needs the owner")
   const idxServers = menuHtml.indexOf(">Servers<")
   const idxQuota = menuHtml.indexOf(">Quota<")
   const idxSettings = menuHtml.indexOf(">Settings<")

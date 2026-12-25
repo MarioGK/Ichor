@@ -35,8 +35,9 @@ export function groupNeeds(items: readonly Need[]) {
   const byRoom = new Map<string, number>()
   let hasMoney = false
   for (const n of items) {
+    // A quest in a room counts for its room and for its God, so a God's badge agrees with its line.
     if (n.room) byRoom.set(n.room, (byRoom.get(n.room) ?? 0) + 1)
-    else if (n.project) byProject.set(n.project, (byProject.get(n.project) ?? 0) + 1)
+    if (n.project) byProject.set(n.project, (byProject.get(n.project) ?? 0) + 1)
     else if (n.kind === "money") hasMoney = true
   }
   return { byProject, byRoom, hasMoney }
@@ -48,7 +49,7 @@ export const needCountLabel = (count: number) => count > 1 ? `${count} things ne
 export const status = (p: Project, live: State) => {
   const quests = live.quest.filter(q => q.project === p.id)
   const reading = (p.god && !p.god.ended ? 1 : 0) + Object.values(p.halls ?? {}).filter(r => !r.ended).length
-  return { ask: liveNeeds(live).filter(n => !n.room && n.project === p.id).length, work: quests.filter(busy).length + reading }
+  return { ask: liveNeeds(live).filter(n => n.project === p.id).length, work: quests.filter(busy).length + reading }
 }
 
 const latestMessage = (live: State, match: (m: State["message"][number]) => boolean) =>
