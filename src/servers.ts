@@ -242,20 +242,24 @@ export function forgetWaiting(project: string) {
   waiting.delete(project)
 }
 
-/** `model` keeps work away from rented machines that do not have its agent. `ask` only looks and is no work that waits. */
-export function place(p: Project, quest?: string, model?: string, ask = false): Server | { full: string; cause?: WaitCause } {
+/** `model` keeps work away from rented machines that do not have its agent, `can` from servers that do not have the model. `ask` only looks and is no work that waits. */
+export function place(p: Project, quest?: string, model?: string, can?: (s: Server) => boolean, ask = false): Server | { full: string; cause?: WaitCause; none?: boolean } {
   const may = all("server").filter(s => s.on && allowed(p, s) && (!s.rented || rentedCan(model)))
-  const best = bestOf(may.map(s => ({ s, r: room(s, quest) })), quest)
+  const fit = can ? may.filter(can) : may
+  const best = bestOf(fit.map(s => ({ s, r: room(s, quest) })), quest)
   if (best) {
     if (!ask) waiting.delete(p.id)
     return best.s
   }
+  if (can && may.length && !fit.length) {
+    return { full: "No server that this workspace may use has that model. Choose another one in the settings.", cause: "owner", none: true }
+  }
   // Right after a start nothing is measured yet, which is no reason to rent a machine.
-  if (may.some(s => !s.load && !s.rented)) return { full: "The servers are being measured." }
+  if (fit.some(s => !s.load && !s.rented)) return { full: "The servers are being measured." }
   // A rented machine would not be in the list of a project that names its servers.
-  if (!ask && rentedCan(model) && !p.archived && (may.length || p.rule !== "only")) waiting.set(p.id, Date.now())
+  if (!ask && rentedCan(model) && !p.archived && (fit.length || p.rule !== "only")) waiting.set(p.id, Date.now())
   if (!may.length) return { full: "This project allows no server that is on.", cause: "owner" }
-  if (!may.some(s => s.load?.online)) return { full: "No server answers.", cause: "room" }
-  if (may.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) return { full: "The disk is full on every server. Free some space.", cause: "owner" }
+  if (!fit.some(s => s.load?.online)) return { full: "No server answers.", cause: "room" }
+  if (fit.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) return { full: "The disk is full on every server. Free some space.", cause: "owner" }
   return { full: "All servers are full. It starts as soon as one has room.", cause: "room" }
 }

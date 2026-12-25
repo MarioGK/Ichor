@@ -91,6 +91,8 @@ try {
   // A workspace that allows only one server never leaves it.
   server("gamma", { ...calm.gamma, load1: 70 })
   need(!spread.leaves({ ...p, rule: "only", servers: ["gamma"] }, { run: r }, "q"), "A part goes to a server that its workspace does not allow.")
+  // A server that does not have the model is no place to go to.
+  need(!spread.leaves(p, { run: r }, "q", s => s.id === "gamma"), "A part goes to a server that does not have its model.")
   need(!servers.wanting().projects.length, "Only looking for another server counts as waiting work.")
 
   // Why it is there.

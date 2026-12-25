@@ -62,10 +62,10 @@ function full(s: Server, now = Date.now()): boolean {
 
 export type Part = Pick<Task, "run"> & { moves?: number }
 /** Why the next turn of this part should begin on another server, or nothing when it stays. The other server exists and has room. */
-export function leaves(p: Project, t: Part, quest: string): string | undefined {
+export function leaves(p: Project, t: Part, quest: string, can?: (s: Server) => boolean): string | undefined {
   const r = t.run, here = r && get("server", r.server)
   if (!r || !here?.load) return
-  const other = place({ ...p, rule: "only", servers: all("server").filter(s => s.id !== here.id && (p.rule === "any" || p.servers.includes(s.id) === (p.rule === "only"))).map(s => s.id) }, quest, r.model, true)
+  const other = place({ ...p, rule: "only", servers: all("server").filter(s => s.id !== here.id && (p.rule === "any" || p.servers.includes(s.id) === (p.rule === "only"))).map(s => s.id) }, quest, r.model, can, true)
   if ("full" in other) return
   const moves = t.moves ?? 0
   if (full(here) && moves < MOST_FLIGHTS) return `${here.id} was short of memory or disk.`

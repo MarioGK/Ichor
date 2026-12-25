@@ -2,7 +2,7 @@
  * Plays the real Ichor engine through whole quests on this machine, without any model or real T3 Code.
  * Everything lives inside one temporary folder that is removed at the end, also after an error.
  */
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import type { Kept } from "../src/quests.ts"
 import type { AlertPayload, ClosePayload, PushPayload } from "../src/push.ts"
@@ -29,17 +29,33 @@ if (!root) {
     process.exit(1)
   }
 
-  const childEnv = (tmp: string, exact: string) => ({
-    PATH: process.env.PATH!,
-    HOME: tmp,
-    ICHOR_HOME: `${tmp}/ichor`,
-    T3CODE_HOME: `${tmp}/t3`,
-    ICHOR_TEST: "1",
-    ICHOR_TRIAL_ROOT: tmp,
-    ICHOR_TRIAL_EXACT: exact,
-    ICHOR_TRIAL_REAL_HOME: process.env.HOME ?? "",
-    ICHOR_TRIAL_REAL_T3: process.env.T3CODE_HOME ?? "",
-  })
+  const childEnv = (tmp: string, exact: string) => {
+    const binDir = `${tmp}/bin`
+    mkdirSync(binDir, { recursive: true })
+    writeFileSync(`${binDir}/ssh`, `#!/usr/bin/env bash
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--" ]; then shift; break; fi
+  shift
+done
+host="$1"
+shift
+cmd="$1"
+export ICHOR_TRIAL_SERVER="$host"
+exec bash -c "$cmd"
+`)
+    chmodSync(`${binDir}/ssh`, 0o755)
+    return {
+      PATH: `${binDir}:${process.env.PATH!}`,
+      HOME: tmp,
+      ICHOR_HOME: `${tmp}/ichor`,
+      T3CODE_HOME: `${tmp}/t3`,
+      ICHOR_TEST: "1",
+      ICHOR_TRIAL_ROOT: tmp,
+      ICHOR_TRIAL_EXACT: exact,
+      ICHOR_TRIAL_REAL_HOME: process.env.HOME ?? "",
+      ICHOR_TRIAL_REAL_T3: process.env.T3CODE_HOME ?? "",
+    }
+  }
 
   const track = tracker()
   if (matched.length === 1) {
@@ -187,15 +203,27 @@ export function byRole(map: RoleMap): Agent {
 
 const FAKE_T3 = `import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 const home = process.env.T3CODE_HOME!
-const threadsDir = \`\${home}/threads\`, worktreesDir = \`\${home}/worktrees\`
-const projectsFile = \`\${home}/projects.json\`, urlFile = \`\${home}/agent.url\`, refuseFile = \`\${home}/refuse-settle.json\`
+const threadsDir = \`\${home}/threads\`, worktreesDir = \`\${home}/worktrees\`, sessionsDir = \`\${home}/sessions\`
+const projectsFile = \`\${home}/projects.json\`, urlFile = \`\${home}/agent.url\`, refuseFile = \`\${home}/refuse-settle.json\`, refuseCfgFile = \`\${home}/refuse-configure.json\`, limitsFile = \`\${home}/limits.json\`
 mkdirSync(threadsDir, { recursive: true })
 mkdirSync(worktreesDir, { recursive: true })
+mkdirSync(sessionsDir, { recursive: true })
 
 const args = process.argv.slice(2)
 const flag = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined }
 const flags = (name: string) => { const out: string[] = []; for (let i = 0; i < args.length; i++) if (args[i] === name && args[i + 1] !== undefined) out.push(args[i + 1]!); return out }
-const effortOf = () => flags("--option").find(x => x.startsWith("effort="))?.slice(7) ?? ""
+const providerOpt: Record<string, string> = { claudeAgent: "effort", antigravity: "thought_level", opencode: "variant", codex: "reasoningEffort" }
+const optionsOf = (provider: string) => {
+  const want = providerOpt[provider] ?? "effort"
+  const kept: { id: string; value: string }[] = []
+  for (const raw of flags("--option")) {
+    const eq = raw.indexOf("=")
+    if (eq <= 0) continue
+    const id = raw.slice(0, eq), value = raw.slice(eq + 1)
+    if (id === want && value) kept.push({ id, value })
+  }
+  return kept.slice(-1)
+}
 const atomicWrite = (path: string, data: unknown) => { const tmp = \`\${path}.\${process.pid}.\${Math.random().toString(36).slice(2)}\`; writeFileSync(tmp, JSON.stringify(data)); renameSync(tmp, path) }
 const threadPath = (id: string) => \`\${threadsDir}/\${id}.json\`
 const readThread = (id: string) => { const p = threadPath(id); return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : undefined }
@@ -244,15 +272,56 @@ if (cmd === "thread" && sub === "show") {
   process.exit(0)
 }
 
+if (cmd === "auth" && sub === "session" && args[2] === "issue") {
+  const sessionId = \`ses-\${crypto.randomUUID().slice(0, 12)}\`, token = \`tok-\${crypto.randomUUID()}\`, subject = flag("--subject") ?? ""
+  atomicWrite(\`\${sessionsDir}/\${sessionId}.json\`, { sessionId, token, subject })
+  console.log(JSON.stringify({ sessionId, token, subject, scopes: flags("--scope") }))
+  process.exit(0)
+}
+
+if (cmd === "auth" && sub === "session" && args[2] === "revoke") {
+  const sid = args[3]
+  const p = \`\${sessionsDir}/\${sid}.json\`
+  if (sid && existsSync(p)) {
+    const { rmSync } = await import("node:fs")
+    rmSync(p, { force: true })
+  }
+  console.log(JSON.stringify({ ok: true }))
+  process.exit(0)
+}
+
+if (cmd === "mcp" && sub === "url") {
+  const srv = process.env.ICHOR_TRIAL_SERVER ? \`?server=\${encodeURIComponent(process.env.ICHOR_TRIAL_SERVER)}\` : ""
+  const mcpUrl = readFileSync(urlFile, "utf8").trim().replace(/\\/turn$/, \`/mcp\${srv}\`)
+  console.error("Hint: authenticate with a scoped mcp-client bearer token.")
+  console.log(JSON.stringify({ url: mcpUrl }))
+  process.exit(0)
+}
+
+if (cmd === "usage" && sub === "limits") {
+  console.log(existsSync(limitsFile) ? readFileSync(limitsFile, "utf8") : JSON.stringify({ readAt: new Date().toISOString(), cached: true, accounts: [] }))
+  process.exit(0)
+}
+
 if (cmd === "thread" && sub === "configure") {
   const id = args[2]!, d = readThread(id)
   if (!d) { console.error("The thread is no longer available."); process.exit(1) }
-  const provider = flag("--provider") ?? d.provider, model = flag("--model") ?? d.model, effort = effortOf()
-  d.provider = provider; d.model = model; d.effort = effort
+  const nextProvider = flag("--provider"), nextModel = flag("--model")
+  if (!nextProvider && !nextModel) {
+    console.log(JSON.stringify({ instanceId: d.provider, model: d.model, ...(d.options?.length ? { options: d.options } : {}) }))
+    process.exit(0)
+  }
+  const refCfg: string[] = existsSync(refuseCfgFile) ? JSON.parse(readFileSync(refuseCfgFile, "utf8")) : []
+  if (refCfg.includes(id) || refCfg.includes("*")) {
+    console.error("Cannot reconfigure thread with another provider")
+    process.exit(1)
+  }
+  const provider = nextProvider ?? d.provider, model = nextModel ?? d.model, opts = optionsOf(provider), effort = opts[0]?.value ?? ""
+  d.provider = provider; d.model = model; d.options = opts; d.effort = effort
   d.fullModel = \`\${provider}/\${model}\${effort ? \`:\${effort}\` : ""}\`
   d.updatedAt = new Date().toISOString()
   atomicWrite(threadPath(id), d)
-  console.log(JSON.stringify({ ok: true }))
+  console.log(JSON.stringify({ instanceId: d.provider, model: d.model, ...(d.options?.length ? { options: d.options } : {}) }))
   process.exit(0)
 }
 
@@ -282,7 +351,7 @@ if (cmd === "thread" && sub === "settle") {
 
 if (cmd === "thread" && sub === "start") {
   const projectDir = args[2]!, message = await readInput(args[3])
-  const title = flag("--title") ?? "", provider = flag("--provider") ?? "", model = flag("--model") ?? "", effort = effortOf()
+  const title = flag("--title") ?? "", provider = flag("--provider") ?? "", model = flag("--model") ?? "", opts = optionsOf(provider), effort = opts[0]?.value ?? ""
   const base = flag("--worktree") ?? "HEAD", branch = flag("--branch") ?? ""
   const fullModel = \`\${provider}/\${model}\${effort ? \`:\${effort}\` : ""}\`
   const threadId = \`thr-\${crypto.randomUUID().slice(0, 12)}\`
@@ -295,7 +364,7 @@ git -C "$DIR" worktree add -q -B "$BRANCH" "$WT" "$BASE"\`
   const wt = Bun.spawnSync(["bash", "-c", wtScript], { env: { ...process.env, DIR: projectDir, BRANCH: branch, WT: worktree, BASE: base }, stdout: "pipe", stderr: "pipe" })
   if (wt.exitCode !== 0) { console.error(new TextDecoder().decode(wt.stderr) || "worktree add failed"); process.exit(1) }
   const doc: any = {
-    threadId, projectDir, title, provider, model, effort, fullModel, branch, worktree,
+    threadId, projectDir, title, provider, model, options: opts, effort, fullModel, branch, worktree,
     link: \`t3://trial/\${threadId}\`, status: "running", updatedAt: new Date().toISOString(), runCount: 1, pendingRequestCount: 0,
     messages: [{ role: "user", text: message }],
   }
@@ -344,6 +413,7 @@ chmodSync(`${versionDir}/t3`, 0o755)
 
 // Dynamic imports AFTER the isolated environment is in place.
 const store = await import("../src/store.ts")
+const catalogMod = await import("../src/catalog.ts")
 const cleanupMod = await import("../src/cleanup.ts")
 const god = await import("../src/god.ts")
 const prompts = await import("../src/prompts.ts")
@@ -352,6 +422,7 @@ const going = await import("../src/going.ts")
 const leaders = await import("../src/leaders.ts")
 const mediaMod = await import("../src/media.ts")
 const models = await import("../src/models.ts")
+const serversMod = await import("../src/servers.ts")
 const provenMod = await import("../src/proven.ts")
 const provingMod = await import("../src/proving.ts")
 const t3 = await import("../src/t3.ts")
@@ -438,11 +509,50 @@ function injectDefaultProof(body: RecordedTurn, text: string): string {
   return changed ? json(parsed) : text
 }
 
+const TRIAL_CAPABILITIES = {
+  providers: [
+    { providerInstanceId: "claudeAgent", driverKind: "claudeAgent", canRunChildTask: true, constraints: [], models: [
+      { id: "claude-opus-5-6", label: "Claude Opus 5.6", favorite: true, options: [{ id: "effort", values: ["low", "medium", "high", "xhigh", "max"], default: "medium" }] },
+      { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", options: [{ id: "effort", values: ["low", "medium", "high", "xhigh", "max"], default: "high" }] },
+      { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", options: [{ id: "effort", values: ["low", "medium", "high", "xhigh", "max"], default: "medium" }] },
+    ] },
+    { providerInstanceId: "antigravity", driverKind: "antigravity", canRunChildTask: true, constraints: [], models: [
+      { id: "gemini-4-neon", label: "Gemini Neon", favorite: true, options: [{ id: "thought_level", values: ["low", "medium", "high", "xhigh"], default: "high" }] },
+    ] },
+    { providerInstanceId: "opencode", driverKind: "opencode", canRunChildTask: true, constraints: [], models: [
+      { id: "zai-coding-plan/glm-5.4", label: "glm-5.4", options: [{ id: "variant", values: ["t3:default", "low", "high", "max"], default: "t3:default" }] },
+    ] },
+    { providerInstanceId: "codex", driverKind: "codex", canRunChildTask: true, constraints: [], models: [
+      { id: "gpt-6.3-astra", options: [{ id: "reasoningEffort", values: ["low", "medium", "high", "xhigh", "max"], default: "medium" }] },
+    ] },
+  ],
+}
+
+let serverCapabilities: Record<string, { providers: unknown[] }> = {}
 const agentServer = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   async fetch(r) {
     try {
+      const reqUrl = new URL(r.url)
+      if (reqUrl.pathname === "/mcp") {
+        const auth = r.headers.get("authorization") ?? ""
+        const tok = auth.startsWith("Bearer ") ? auth.slice(7) : ""
+        const sd = `${t3Home}/sessions`
+        const sessions: { sessionId: string; token: string; subject: string }[] = existsSync(sd)
+          ? readdirSync(sd).filter(f => f.endsWith(".json")).flatMap(f => { try { return [JSON.parse(readFileSync(`${sd}/${f}`, "utf8"))] } catch { return [] } })
+          : []
+        if (!sessions.some(s => s.token === tok && s.subject === "mcp-client")) return new Response("Unauthorized", { status: 401 })
+        const rpc = await r.json() as { id?: unknown; method?: string; params?: { name?: string } }
+        if (rpc.method === "initialize") return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} } } }, { headers: { "mcp-session-id": "trial-mcp-1" } })
+        if (rpc.method === "notifications/initialized") return new Response(null, { status: 202 })
+        if (rpc.method === "tools/call" && rpc.params?.name === "orchestrator_capabilities") {
+          const srv = reqUrl.searchParams.get("server") ?? ""
+          const caps = (srv && serverCapabilities[srv]) || TRIAL_CAPABILITIES
+          return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: JSON.stringify(caps) }] } })
+        }
+        return Response.json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32601, message: "Unknown method" } })
+      }
       const body = await r.json() as RecordedTurn
       currentTurns.push(body)
       const turn: Turn = {
@@ -495,6 +605,8 @@ function setHomeUrl(url: string) {
   homeMod.onAddressChange()
 }
 const refuseSettleFile = `${t3Home}/refuse-settle.json`
+const refuseConfigureFile = `${t3Home}/refuse-configure.json`
+const limitsDataFile = `${t3Home}/limits.json`
 function refuseSettle(threadId: string, times: number, why?: string) {
   const cur: Record<string, { left: number; why?: string }> = existsSync(refuseSettleFile) ? JSON.parse(readFileSync(refuseSettleFile, "utf8")) : {}
   cur[threadId] = { left: times, ...(why ? { why } : {}) }
@@ -502,6 +614,14 @@ function refuseSettle(threadId: string, times: number, why?: string) {
 }
 function clearRefuseSettle() {
   if (existsSync(refuseSettleFile)) rmSync(refuseSettleFile, { force: true })
+}
+function refuseConfigure(threadId: string) {
+  const cur: string[] = existsSync(refuseConfigureFile) ? JSON.parse(readFileSync(refuseConfigureFile, "utf8")) : []
+  if (!cur.includes(threadId)) cur.push(threadId)
+  writeFileSync(refuseConfigureFile, JSON.stringify(cur))
+}
+function clearRefuseConfigure() {
+  if (existsSync(refuseConfigureFile)) rmSync(refuseConfigureFile, { force: true })
 }
 function readFakeThread(threadId: string): { settled?: boolean; pendingBackgroundTasks?: number } | undefined {
   const p = `${t3Home}/threads/${threadId}.json`
@@ -604,8 +724,15 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
   else process.env.ICHOR_REPO = origIchorRepo
   setHomeUrl("")
   clearRefuseSettle()
+  clearRefuseConfigure()
+  serverCapabilities = {}
+  if (existsSync(limitsDataFile)) rmSync(limitsDataFile, { force: true })
   fullServers = false
   offlineServers = false
+  for (const id of SERVERS) {
+    const s = store.get("server", id)
+    if (s && s.ssh !== null) store.save("server", { ...s, ssh: null })
+  }
   customLoad = undefined
   syncServerLoads()
   const ctx: ScenarioContext = {
@@ -639,10 +766,15 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
   } finally {
     fullServers = false
     offlineServers = false
+    serverCapabilities = {}
+    if (existsSync(limitsDataFile)) rmSync(limitsDataFile, { force: true })
     customLoad = undefined
     for (const id of SERVERS) {
       const s = store.get("server", id)
-      if (s) store.show("server", { ...s, load: freshLoad(s.id) })
+      if (s) {
+        if (s.ssh !== null) store.save("server", { ...s, ssh: null })
+        store.show("server", { ...s, ssh: null, load: freshLoad(s.id) })
+      }
     }
     going.probe.running = origRunning
     going.probe.page = origPage
@@ -657,6 +789,7 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
     else process.env.ICHOR_REPO = origIchorRepo
     setHomeUrl("")
     clearRefuseSettle()
+    clearRefuseConfigure()
   }
 }
 
@@ -893,20 +1026,20 @@ try {
 
     // 3. A wrong old field (e.g. Nothing) is corrected with the Leader's next quest.
     const wrongOld = c.store.save("leader", {
-      id: c.store.newId(), project: p.id, name: "Bram", field: "Nothing", avatar: 3, xp: 0, level: 1, delivered: 1, memory: [], skills: [], at: 100,
+      id: c.store.newId(), project: p.id, name: "Oldfield", field: "Nothing", avatar: 3, xp: 0, level: 1, delivered: 1, memory: [], skills: [], at: 100,
     })
     const q3 = c.post(c.store.get("project", p.id)!, { title: "Improve quest page", goal: "Show timeline on quest page", hero: wrongOld.name })
-    need(q3.hero === wrongOld.id, `Expected named Leader Bram, got ${q3.hero}.`)
+    need(q3.hero === wrongOld.id, `Expected the Leader with the old field, got ${q3.hero}.`)
     await c.waitFor(q3.id, x => x.state === "delivered" && !!x.cleaned)
     const wrongFixed = c.store.get("leader", wrongOld.id)!
     need(wrongFixed.field === "Quest page" && wrongFixed.named === "leader", `Wrong old field must be corrected to Quest page, got ${wrongFixed.field} (${wrongFixed.named}).`)
 
     // 4. A field named by the owner stays untouched by the plan.
     const ownerNamed = c.store.save("leader", {
-      id: c.store.newId(), project: p.id, name: "Cass", field: "Deployments", named: "owner", avatar: 4, xp: 0, level: 1, delivered: 1, memory: [], skills: [], at: 100,
+      id: c.store.newId(), project: p.id, name: "Ownerpick", field: "Deployments", named: "owner", avatar: 4, xp: 0, level: 1, delivered: 1, memory: [], skills: [], at: 100,
     })
     const q4 = c.post(c.store.get("project", p.id)!, { title: "Fix deploy script", goal: "Harden deployment rollout", hero: ownerNamed.name })
-    need(q4.hero === ownerNamed.id, `Expected named Leader Cass, got ${q4.hero}.`)
+    need(q4.hero === ownerNamed.id, `Expected the named Leader, got ${q4.hero}.`)
     await c.waitFor(q4.id, x => x.state === "delivered" && !!x.cleaned)
     const ownerKept = c.store.get("leader", ownerNamed.id)!
     need(ownerKept.field === "Deployments" && ownerKept.named === "owner", `Owner-named field must stay Deployments, got ${ownerKept.field} (${ownerKept.named}).`)
@@ -1345,7 +1478,7 @@ try {
 
   await scenario("limit hit parks worktree automatically and continues on fallback model", async c => {
     const fallbackModel = "claudeAgent/claude-sonnet-5-5:medium"
-    const p = c.project({ push: "alone", fallback: "auto", allowed: { party: [fallbackModel] } })
+    const p = c.project({ push: "alone", fallback: "auto", allowed: { party: [fallbackModel], judge: [fallbackModel] } })
     let sawParked = false, secondModel = ""
     c.agent(byRole({
       leader: json({
@@ -8691,6 +8824,574 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     }
   })
 
+  await scenario("model: God changed between messages, changed back, and during a turn", async c => {
+    await catalogMod.refreshModels()
+    const p = c.project({
+      name: "GodModel",
+      models: { ...defaultModels, god: "claudeAgent/claude-opus-5-6:medium" },
+      memory: [{ id: "mem-keep", text: "Always keep memory intact.", at: Date.now() }],
+    })
+    const existingQuest = c.post(p, { title: "Keep this quest", goal: "Quest stays across God model changes" })
+    c.act(existingQuest, "pause")
+
+    const seen: { thread: string; model: string; message: string; turn: number }[] = []
+    let slowTurn = false
+    c.agent(byRole({
+      god: t => {
+        seen.push({ thread: t.thread, model: t.model, message: t.message, turn: t.turn })
+        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        if (slowTurn) {
+          slowTurn = false
+          return { text: "", status: "running" }
+        }
+        return json({ reply: `Answered by ${t.model}`, asks: false, notes: [{ id: tag, became: "answer" }], quests: [], steer: [], remember: [], tell: [] })
+      },
+    }))
+
+    // Turn 1: initial model.
+    const n1 = god.wish(p, { text: "First question" })
+    await c.waitUntil("turn 1 finishes", () => c.store.get("message", n1.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
+    const after1 = c.store.get("project", p.id)!
+    const firstThread = after1.god!.thread
+    const firstServer = after1.god!.server
+    need(seen[0]?.model === "claudeAgent/claude-opus-5-6:medium", `Expected initial model, got ${seen[0]?.model}`)
+
+    // Change away and change back before next message -> only last line kept, nothing new started!
+    const changeGod = (nextModel: string) => {
+      const cur = c.store.get("project", p.id)!
+      const prev = cur.models.god
+      const saved = c.store.save("project", { ...cur, models: { ...cur.models, god: nextModel } })
+      god.godModelChanged(saved, prev, nextModel)
+    }
+    changeGod("antigravity/gemini-4-neon:low")
+    changeGod("claudeAgent/claude-opus-5-6:medium")
+    const modelLines1 = c.store.all("message").filter(m => m.project === p.id && !m.room && m.id.startsWith("model-"))
+    need(modelLines1.length === 1 && modelLines1[0]!.text === "From your next message on I think with Claude Opus 5.6, medium.",
+      `Expected 1 collapsed model line, got ${JSON.stringify(modelLines1)}`)
+
+    const n1b = god.wish(c.store.get("project", p.id)!, { text: "Same model after change back" })
+    await c.waitUntil("turn 2 finishes", () => c.store.get("message", n1b.id)?.note === "done" && seen.length === 2)
+    need(seen[1]!.thread === firstThread && seen[1]!.turn === 2 && seen[1]!.message.startsWith("New notes."),
+      `Change back before next message must reuse thread via godOn: ${JSON.stringify(seen[1])}`)
+    need(c.store.get("project", p.id)!.god?.server === firstServer, "God must stay on its server.")
+
+    // Change twice before next message -> only last line remains, next turn uses new model & level on same server.
+    changeGod("opencode/zai-coding-plan/glm-5.4:low")
+    changeGod("antigravity/gemini-4-neon:high")
+    const modelLines2 = c.store.all("message").filter(m => m.project === p.id && !m.room && m.id.startsWith("model-"))
+    need(modelLines2.length === 2 && modelLines2.some(m => m.text === "From your next message on I think with Gemini Neon, high.") && !modelLines2.some(m => m.text.includes("GLM-5.4")),
+      `Expected collapsed Gemini Neon line after n1b, got ${JSON.stringify(modelLines2)}`)
+
+    const n2 = god.wish(c.store.get("project", p.id)!, { text: "Second question with Neon" })
+    await c.waitUntil("turn 3 finishes", () => c.store.get("message", n2.id)?.note === "done" && seen.length === 3)
+    need(seen[2]!.model === "antigravity/gemini-4-neon:high", `Expected Gemini Neon high, got ${seen[2]!.model}`)
+    need(c.store.get("project", p.id)!.god?.server === firstServer, "God must stay on its old server when allowed and able.")
+    need(c.store.get("project", p.id)!.god?.thread === firstThread, "God should reuse thread when configure succeeds.")
+    need(c.store.get("project", p.id)!.memory?.some(m => m.id === "mem-keep"), "God memory must stay.")
+    need(!!c.store.get("quest", existingQuest.id), "Workspace quests must stay.")
+
+    // Change during a running turn -> old turn finishes with old model and its answer counts; next message uses new model.
+    slowTurn = true
+    const n3 = god.wish(c.store.get("project", p.id)!, { text: "Slow turn question" })
+    await c.waitUntil("slow turn started", () => seen.length === 4 && (c.store.get("project", p.id)?.reading?.includes(n3.id) ?? false))
+    const midProj = c.store.get("project", p.id)!
+    need(midProj.god?.model === "antigravity/gemini-4-neon:high" && !midProj.god.ended, "Slow turn should still be running with Neon.")
+
+    changeGod("codex/gpt-6.3-astra:xhigh")
+    const midLine = c.store.all("message").filter(m => m.project === p.id && !m.room && m.id.startsWith("model-")).find(m => m.text.includes("GPT-6.3 Astra"))
+    need(midLine?.text === "From your next message on I think with GPT-6.3 Astra, very high.", `Unexpected mid-turn notice: ${midLine?.text}`)
+
+    const tag3 = n3.id.slice(-6)
+    finishFakeThread(midProj.god!.thread, json({ reply: "Mid-turn answer still counts.", asks: false, notes: [{ id: tag3, became: "answer" }], quests: [], steer: [], remember: [], tell: [] }))
+    await c.waitUntil("slow turn answer applied", () => c.store.get("message", n3.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
+    need(c.store.all("message").some(m => m.project === p.id && m.from === "god" && m.text === "Mid-turn answer still counts."),
+      "Answer of the turn under way must be used.")
+
+    const n4 = god.wish(c.store.get("project", p.id)!, { text: "After mid-turn change" })
+    await c.waitUntil("turn 5 finishes", () => c.store.get("message", n4.id)?.note === "done" && seen.length === 5)
+    need(seen[4]!.model === "codex/gpt-6.3-astra:xhigh", `Expected codex/gpt-6.3-astra:xhigh after mid-turn change, got ${seen[4]!.model}`)
+    need(c.store.get("project", p.id)!.god?.server === firstServer, "God stays on same server across mid-turn model change.")
+
+    // Nightly care suggestion changing the God's model posts the chat line once too.
+    const sugMsg = suggestMod.postSuggestion(c.store.get("project", p.id)!, "r-god-sug", 1, {
+      key: "model:god:claudeAgent/claude-opus-5-6:high",
+      kind: "model",
+      tier: "god",
+      model: "claudeAgent/claude-opus-5-6:high",
+      was: "codex/gpt-6.3-astra:xhigh",
+      why: "Opus works well for planning.",
+      state: "open",
+    })
+    suggestMod.answer(sugMsg.id, "do")
+    suggestMod.answer(sugMsg.id, "do") // idempotent second click
+    const sugLines = c.store.all("message").filter(m => m.project === p.id && !m.room && m.id.startsWith("model-") && m.text.includes("Claude Opus 5.6, high"))
+    need(sugLines.length === 1 && sugLines[0]!.text === "From your next message on I think with Claude Opus 5.6, high.",
+      `Suggestion must post God model notice once, got ${JSON.stringify(sugLines)}`)
+  })
+
+  await scenario("model: God provider refuses configure starts new thread with chat and settles old", async c => {
+    await catalogMod.refreshModels()
+    const p = c.project({ name: "GodRefuse", models: { ...defaultModels, god: "claudeAgent/claude-opus-5-6:medium" } })
+    const seen: { thread: string; model: string; message: string }[] = []
+    c.agent(byRole({
+      god: t => {
+        seen.push({ thread: t.thread, model: t.model, message: t.message })
+        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        return json({ reply: seen.length === 1 ? "Noted pineapple-42." : "Remembered.", asks: false, notes: [{ id: tag, became: "answer" }], quests: [], steer: [], remember: [], tell: [] })
+      },
+    }))
+
+    const n1 = god.wish(p, { text: "Remember handshake pineapple-42" })
+    await c.waitUntil("first turn done", () => c.store.get("message", n1.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
+    const oldGod = c.store.get("project", p.id)!.god!
+    refuseConfigure(oldGod.thread)
+
+    const cur = c.store.get("project", p.id)!
+    const saved = c.store.save("project", { ...cur, models: { ...cur.models, god: "antigravity/gemini-4-neon:high" } })
+    god.godModelChanged(saved, cur.models.god, "antigravity/gemini-4-neon:high")
+
+    const n2 = god.wish(saved, { text: "What was our handshake?" })
+    await c.waitUntil("second turn done", () => c.store.get("message", n2.id)?.note === "done" && seen.length === 2)
+    const newGod = c.store.get("project", p.id)!.god!
+    need(newGod.server === oldGod.server, "God must stay on its old server when that server can run the new model.")
+    need(newGod.thread !== oldGod.thread, "Refused configure must start a new God thread.")
+    need(readFakeThread(oldGod.thread)?.settled === true, "Old God thread must be settled.")
+    need(seen[1]!.model === "antigravity/gemini-4-neon:high", `Expected new model on new thread, got ${seen[1]!.model}`)
+    need(seen[1]!.message.includes("pineapple-42") && seen[1]!.message.includes("Noted pineapple-42."),
+      `Chat history must travel to the new God thread:\n${seen[1]!.message}`)
+  })
+
+  await scenario("model: room God follows model change at next message with no line in the room", async c => {
+    await catalogMod.refreshModels()
+    const p = c.project({ name: "RoomGodModel", models: { ...defaultModels, god: "claudeAgent/claude-opus-5-6:medium" } })
+    const room = c.store.save("room", { id: c.store.newId(), name: "Lounge", owner: "owner", members: ["owner", "guest-1"], gods: [p.id], at: Date.now() })
+    const seen: { thread: string; model: string }[] = []
+    c.agent(byRole({
+      god: t => {
+        seen.push({ thread: t.thread, model: t.model })
+        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        return json({ reply: `Room reply from ${t.model}`, asks: false, notes: [{ id: tag, became: "answer" }], quests: [], steer: [], remember: [], tell: [] })
+      },
+    }))
+
+    const r1 = god.wish(p, { text: "Hello in room", room: room.id })
+    await c.waitUntil("room turn 1 done", () => c.store.get("message", r1.id)?.note === "done" && !!c.store.get("project", p.id)?.halls?.[room.id]?.ended)
+    need(seen[0]!.model === "claudeAgent/claude-opus-5-6:medium", `Expected initial room model, got ${seen[0]!.model}`)
+
+    const cur = c.store.get("project", p.id)!
+    const saved = c.store.save("project", { ...cur, models: { ...cur.models, god: "antigravity/gemini-4-neon:high" } })
+    god.godModelChanged(saved, cur.models.god, "antigravity/gemini-4-neon:high")
+
+    need(c.store.all("message").some(m => m.project === p.id && !m.room && m.id.startsWith("model-")), "Workspace own chat must get the model line.")
+    need(!c.store.all("message").some(m => m.room === room.id && m.id.startsWith("model-")), "Room must NEVER get a model-change line.")
+
+    const r2 = god.wish(saved, { text: "Second message in room", room: room.id })
+    await c.waitUntil("room turn 2 done", () => c.store.get("message", r2.id)?.note === "done" && seen.length === 2)
+    need(seen[1]!.model === "antigravity/gemini-4-neon:high", `Room God must use new model on next message, got ${seen[1]!.model}`)
+    need(c.store.get("project", p.id)!.halls?.[room.id]?.model === "antigravity/gemini-4-neon:high", "halls[room] must record new model.")
+    need(!c.store.all("message").some(m => m.room === room.id && m.id.startsWith("model-")), "Room must still have no model line.")
+  })
+
+  await scenario("model: two servers with different models route work and wait without renting when none has it", async c => {
+    for (const id of SERVERS) {
+      const s = c.store.get("server", id)!
+      c.store.save("server", { ...s, ssh: id })
+      c.store.show("server", { ...s, ssh: id, load: freshLoad() })
+    }
+    serverCapabilities = {
+      alpha: {
+        providers: [
+          { providerInstanceId: "claudeAgent", driverKind: "claudeAgent", canRunChildTask: true, constraints: [], models: [
+            { id: "claude-opus-5-6", label: "Claude Opus 5.6", favorite: true, options: [{ id: "effort", values: ["low", "medium", "high", "xhigh", "max"], default: "medium" }] },
+            { id: "claude-opus-5-5", label: "Claude Opus 5.5", options: [{ id: "effort", values: ["low", "medium", "high"], default: "medium" }] },
+            { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", options: [{ id: "effort", values: ["low", "medium", "high"], default: "low" }] },
+          ] },
+          { providerInstanceId: "antigravity", driverKind: "antigravity", canRunChildTask: true, constraints: [], models: [
+            { id: "gemini-4-neon", label: "Gemini Neon", favorite: true, options: [{ id: "thought_level", values: ["low", "medium", "high", "xhigh"], default: "high" }] },
+          ] },
+          { providerInstanceId: "codex", driverKind: "codex", canRunChildTask: false, constraints: ["Codex CLI is not signed in."], models: [] },
+          { providerInstanceId: "cursor", driverKind: "cursor", canRunChildTask: false, constraints: ["Provider instance is disabled."], models: [{ id: "auto", label: "Cursor Auto" }] },
+        ],
+      },
+      beta: {
+        providers: [
+          { providerInstanceId: "claudeAgent", driverKind: "claudeAgent", canRunChildTask: true, constraints: [], models: [
+            { id: "claude-opus-5-6", label: "Claude Opus 5.6", favorite: true, options: [{ id: "effort", values: ["low", "medium", "high", "xhigh", "max"], default: "medium" }] },
+            { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", options: [{ id: "effort", values: ["low", "medium", "high"], default: "low" }] },
+          ] },
+          { providerInstanceId: "codex", driverKind: "codex", canRunChildTask: true, constraints: [], models: [
+            { id: "gpt-6.3-astra", options: [{ id: "reasoningEffort", values: ["low", "medium", "high", "xhigh", "max"], default: "medium" }] },
+          ] },
+        ],
+      },
+    }
+    await catalogMod.refreshModels()
+    need(!catalogMod.canRun("alpha", "codex/gpt-6.3-astra:high") && catalogMod.canRun("beta", "codex/gpt-6.3-astra:high"), "Only beta can run codex.")
+    need(catalogMod.canRun("alpha", "antigravity/gemini-4-neon:high") && !catalogMod.canRun("beta", "antigravity/gemini-4-neon:high"), "Only alpha can run antigravity.")
+    need(catalogMod.canRun("alpha", "claudeAgent/claude-opus-5-5:high") && !catalogMod.canRun("beta", "claudeAgent/claude-opus-5-5:high"), "Only alpha lists claude-opus-5-5.")
+
+    // Part A: party (codex) must run on beta, judge (antigravity) must run on alpha.
+    const p = c.project({
+      push: "alone",
+      models: {
+        god: "antigravity/gemini-4-neon:high",
+        leader: "claudeAgent/claude-opus-5-6:high",
+        party: "codex/gpt-6.3-astra:high",
+        judge: "antigravity/gemini-4-neon:high",
+        helper: "claudeAgent/claude-haiku-5-5:low",
+      },
+    })
+    c.agent(byRole({
+      leader: json({
+        summary: "Write route.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write route", brief: "Create route.txt", role: "builder", done_means: "route.txt exists", files: ["route.txt"], after: [] }],
+        tests: ["route.txt exists"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("route.txt", "routed\n")
+        t.ship("Add route.txt")
+        return json({ done: true, summary: "Created route.txt", checks: [{ what: "read", passed: true, saw: "routed" }] })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Created route.txt.", evidence: ["route.txt exists"], problems: [] }),
+      god: t => {
+        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        return json({ reply: "ok", asks: false, notes: [{ id: tag, became: "answer" }], quests: [], steer: [], remember: [], tell: [] })
+      },
+    }))
+    const q = c.post(p, { title: "Route by model", goal: "route.txt exists" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    const tasks = c.tasks(q.id)
+    need(tasks[0]?.run?.server === "beta" && tasks[0]?.run?.model === "codex/gpt-6.3-astra:high",
+      `Builder must run codex on beta, got ${JSON.stringify(tasks[0]?.run)}`)
+    need(done.judge?.server === "alpha" && done.judge?.model === "antigravity/gemini-4-neon:high",
+      `Judge must run antigravity on alpha, got ${JSON.stringify(done.judge)}`)
+
+    // Part B: God moves from alpha to beta when new model is only on beta, and settles old thread.
+    const g1 = god.wish(p, { text: "God on alpha first" })
+    await c.waitUntil("God turn 1 on alpha", () => c.store.get("message", g1.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
+    const oldGod = c.store.get("project", p.id)!.god!
+    need(oldGod.server === "alpha", `Expected God on alpha, got ${oldGod.server}`)
+    const pMoved = c.store.save("project", { ...c.store.get("project", p.id)!, models: { ...p.models, god: "codex/gpt-6.3-astra:high" } })
+    const g2 = god.wish(pMoved, { text: "God moves to beta" })
+    await c.waitUntil("God turn 2 on beta", () => c.store.get("message", g2.id)?.note === "done" && c.store.get("project", p.id)?.god?.server === "beta")
+    need(readFakeThread(oldGod.thread)?.settled === true, "Old God thread left on alpha must be settled.")
+
+    // Part C: workspace allows servers, none can run the model -> plain owner wait, NO renting!
+    const pOnlyAlpha = c.project({ rule: "only", servers: ["alpha"], models: { ...defaultModels, leader: "codex/gpt-6.3-astra:high" } })
+    serversMod.forgetWaiting(pOnlyAlpha.id)
+    const qNone1 = c.post(pOnlyAlpha, { title: "Missing on allowed server", goal: "never starts" })
+    const w1 = await c.waitFor(qNone1.id, x => !!x.why && x.why.includes("No server that this workspace may use has"))
+    need(w1.why === "No server that this workspace may use has GPT-6.3 Astra. Choose another one in the settings.", `Unexpected wait reason: ${w1.why}`)
+    need(w1.events?.some(e => e.what === "waits" && e.cause === "owner"), `Wait must have cause='owner', got ${JSON.stringify(w1.events)}`)
+    need(!serversMod.wanting().projects.includes(pOnlyAlpha.id), "Missing model on allowed server must NOT request a rented machine.")
+    c.act(w1, "stop")
+
+    const pAnyMissing = c.project({ rule: "any", models: { ...defaultModels, leader: "cursor/auto" } })
+    serversMod.forgetWaiting(pAnyMissing.id)
+    const qNone2 = c.post(pAnyMissing, { title: "Missing on all servers", goal: "never starts" })
+    const w2 = await c.waitFor(qNone2.id, x => !!x.why && x.why.includes("No server that this workspace may use has"))
+    need(w2.why === "No server that this workspace may use has Cursor Auto. Choose another one in the settings.", `Unexpected wait reason: ${w2.why}`)
+    need(w2.events?.some(e => e.what === "waits" && e.cause === "owner"), `Wait must have cause='owner', got ${JSON.stringify(w2.events)}`)
+    need(!serversMod.wanting().projects.includes(pAnyMissing.id), "Missing model across all servers must NOT request a rented machine.")
+    c.act(w2, "stop")
+  })
+
+  await scenario("model: quest own model overrides Leader, can be taken back, and answers a limit wait", async c => {
+    await catalogMod.refreshModels()
+    const sonnet = "claudeAgent/claude-sonnet-5-5:medium"
+    const neon = "antigravity/gemini-4-neon:high"
+    const glm = "opencode/zai-coding-plan/glm-5.4:high"
+    const p = c.project({ push: "alone", fallback: "ask", allowed: { party: [sonnet] } })
+    const builderModels: string[] = []
+    let releaseT1!: () => void
+    const t1Hold = new Promise<void>(r => { releaseT1 = r })
+    let t1Started = false
+
+    c.agent(byRole({
+      leader: json({
+        summary: "Two sequential tasks naming sonnet.",
+        hard: 1,
+        tasks: [
+          { n: 1, title: "Part one", brief: "Write one.txt", role: "builder", model: sonnet, done_means: "one.txt exists", files: ["one.txt"], after: [] },
+          { n: 2, title: "Part two", brief: "Write two.txt", role: "builder", model: sonnet, done_means: "two.txt exists", files: ["two.txt"], after: [1] },
+        ],
+        tests: ["one.txt and two.txt exist"],
+        ask: false,
+      }),
+      builder: async t => {
+        builderModels.push(t.model)
+        if (t.title.includes("Part one")) {
+          t1Started = true
+          await t1Hold
+          t.write("one.txt", "1\n")
+          t.ship("Add one.txt")
+          return json({ done: true, summary: "Wrote one.txt", checks: [{ what: "ok", passed: true, saw: "1" }] })
+        }
+        t.write("two.txt", "2\n")
+        t.ship("Add two.txt")
+        return json({ done: true, summary: "Wrote two.txt", checks: [{ what: "ok", passed: true, saw: "2" }] })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Wrote both files.", evidence: ["both exist"], problems: [] }),
+    }))
+
+    const q = c.post(p, { title: "Own model over Leader", goal: "one.txt and two.txt exist" })
+    // Set quest's own party model (NOT in workspace allowed list!) before builders run.
+    quests.setQuestModel(q, "party", neon)
+    await c.waitUntil("T1 started with own model", () => t1Started)
+    // Take own model back while T1 is running: T1 keeps going, T2 falls back to Leader's choice (sonnet).
+    quests.setQuestModel(q, "party", null)
+    releaseT1()
+    const done1 = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(builderModels.length === 2 && builderModels[0] === neon && builderModels[1] === sonnet,
+      `Expected T1=${neon} (own over Leader), T2=${sonnet} (after null), got ${JSON.stringify(builderModels)}`)
+    let finishedErr = ""
+    try { quests.setQuestModel(done1, "party", neon) } catch (e) { finishedErr = e instanceof Error ? e.message : String(e) }
+    need(finishedErr.includes("finished"), `Finished quest must refuse quest.model, got: ${finishedErr}`)
+
+    // Part B: quest.model answers a limit wait (q.wants) and resumes with the chosen model (even outside allowed).
+    try {
+      const p2 = c.project({ push: "alone", fallback: "ask", models: { ...defaultModels, judge: neon }, allowed: { party: [sonnet] } })
+      const limModels: string[] = []
+      c.agent(byRole({
+        leader: json({
+          summary: "Write ans.txt.",
+          hard: 1,
+          tasks: [{ n: 1, title: "Write ans", brief: "Write ans.txt", role: "builder", done_means: "ans.txt exists", files: ["ans.txt"], after: [] }],
+          tests: ["ans.txt exists"],
+          ask: false,
+        }),
+        builder: [
+          t => {
+            limModels.push(t.model)
+            return { text: "usage limit reached (429)", status: "failed" }
+          },
+          t => {
+            limModels.push(t.model)
+            t.write("ans.txt", "answered\n")
+            t.ship("Add ans.txt")
+            return json({ done: true, summary: "Wrote ans.txt", checks: [{ what: "ok", passed: true, saw: "ok" }] })
+          },
+        ],
+        check: passCheck,
+        judge: json({ passed: true, built: "Wrote ans.txt.", evidence: ["ok"], problems: [] }),
+      }))
+      const q2 = c.post(p2, { title: "Own answers limit", goal: "ans.txt exists" })
+      const waitingQ = await c.waitFor(q2.id, x => x.wants?.tier === "party")
+      quests.setQuestModel(waitingQ, "party", glm)
+      const cleared = c.store.get("quest", q2.id)!
+      need(!cleared.wants && !cleared.why && cleared.own?.party === glm, `quest.model must clear matching wants/why: ${JSON.stringify(cleared)}`)
+      await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned)
+      need(limModels.length === 2 && limModels[0] === defaultModels.party && limModels[1] === glm,
+        `Expected limit recovery with quest own model ${glm}, got ${JSON.stringify(limModels)}`)
+    } finally {
+      models.clearLimits()
+    }
+  })
+
+  await scenario("model: limit of one level counts for all other levels and server limits do not stop pick", async c => {
+    try {
+      // Stored old entry with a level keeps working across all levels of that model.
+      const future = Date.now() + 600_000
+      const curSet = c.store.get("settings", "main") ?? { id: "main" as const, rent: { on: false, most: 0, day_usd: 0, month_usd: 0, cpu: 4, memory_gb: 8, disk_gb: 20, idle_min: 10, delete_days: 3 } }
+      c.store.save("settings", { ...curSet, limits: [{ model: "claudeAgent/claude-opus-5-6:high", until: future }] })
+      const pCheck = c.project({
+        fallback: "ask",
+        models: { ...defaultModels, party: "claudeAgent/claude-opus-5-6:medium" },
+        allowed: { party: ["claudeAgent/claude-opus-5-6:low", "claudeAgent/claude-sonnet-5-5:medium"] },
+      })
+      const askWait = models.pick(pCheck, "party")
+      need("wait" in askWait && askWait.wants?.models.length === 1 && askWait.wants.models[0]!.model === "claudeAgent/claude-sonnet-5-5:medium",
+        `Choice list must exclude other levels of the limited model, got ${JSON.stringify(askWait)}`)
+      const autoPick = models.pick({ ...pCheck, fallback: "auto" }, "party")
+      need("model" in autoPick && autoPick.model === "claudeAgent/claude-sonnet-5-5:medium",
+        `Auto fallback must skip opus:low when opus:high is limited, got ${JSON.stringify(autoPick)}`)
+      models.clearLimits()
+
+      // Server-reported limits in catalog do NOT stop pick().
+      writeFileSync(limitsDataFile, JSON.stringify({
+        readAt: new Date().toISOString(),
+        cached: false,
+        accounts: [{ driver: "claudeAgent", limits: { windows: [{ id: "session", usedPercent: 100, resetsAt: new Date(future).toISOString() }] } }],
+      }))
+      await catalogMod.refreshModels()
+      const cat = catalogMod.modelList()
+      need(cat.models.find(m => m.key === "claudeAgent/claude-opus-5-6")?.servers.some(s => !!s.until), `Catalog should report server limit: ${JSON.stringify(cat.servers)}`)
+      const stillPicked = models.pick(pCheck, "party")
+      need("model" in stillPicked && stillPicked.model === "claudeAgent/claude-opus-5-6:medium",
+        `Server-reported limits must NOT stop pick(), got ${JSON.stringify(stillPicked)}`)
+
+      // End-to-end quest: hitting 429 on opus:high skips opus:medium and runs sonnet:medium.
+      const pRun = c.project({
+        push: "alone",
+        fallback: "auto",
+        models: { ...defaultModels, party: "claudeAgent/claude-opus-5-6:high", judge: "antigravity/gemini-4-neon:high" },
+        allowed: { party: ["claudeAgent/claude-opus-5-6:medium", "claudeAgent/claude-sonnet-5-5:medium"] },
+      })
+      const gotModels: string[] = []
+      c.agent(byRole({
+        leader: json({
+          summary: "Write lv.txt.",
+          hard: 1,
+          tasks: [{ n: 1, title: "Write lv", brief: "Write lv.txt", role: "builder", done_means: "lv.txt exists", files: ["lv.txt"], after: [] }],
+          tests: ["lv.txt exists"],
+          ask: false,
+        }),
+        builder: [
+          t => {
+            gotModels.push(t.model)
+            return { text: "rate limit exceeded (429)", status: "failed" }
+          },
+          t => {
+            gotModels.push(t.model)
+            t.write("lv.txt", "ok\n")
+            t.ship("Add lv.txt")
+            return json({ done: true, summary: "Done", checks: [{ what: "ok", passed: true, saw: "ok" }] })
+          },
+        ],
+        check: passCheck,
+        judge: json({ passed: true, built: "Wrote lv.txt.", evidence: ["ok"], problems: [] }),
+      }))
+      const q = c.post(pRun, { title: "Cross-level limit", goal: "lv.txt exists" })
+      await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+      need(gotModels.length === 2 && gotModels[0] === "claudeAgent/claude-opus-5-6:high" && gotModels[1] === "claudeAgent/claude-sonnet-5-5:medium",
+        `Expected fallback to skip opus:medium and use sonnet:medium, got ${JSON.stringify(gotModels)}`)
+    } finally {
+      models.clearLimits()
+    }
+  })
+
+  await scenario("model: old typed value unknown to every catalog still starts and delivers", async c => {
+    await catalogMod.refreshModels()
+    const oldTyped = "legacyProv/old-typed-model:high"
+    need(catalogMod.canRun("alpha", oldTyped), "Unknown provider must be allowed to run.")
+    const p = c.project({
+      push: "alone",
+      models: { ...defaultModels, god: oldTyped, party: oldTyped },
+    })
+    const seenModels: string[] = []
+    c.agent(byRole({
+      god: t => {
+        seenModels.push(`god:${t.model}`)
+        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        return json({ reply: "Old model works.", asks: false, notes: [{ id: tag, became: "answer" }], quests: [], steer: [], remember: [], tell: [] })
+      },
+      leader: json({
+        summary: "Write legacy.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write legacy", brief: "Write legacy.txt", role: "builder", done_means: "legacy.txt exists", files: ["legacy.txt"], after: [] }],
+        tests: ["legacy.txt exists"],
+        ask: false,
+      }),
+      builder: t => {
+        seenModels.push(`party:${t.model}`)
+        t.write("legacy.txt", "legacy\n")
+        t.ship("Add legacy.txt")
+        return json({ done: true, summary: "Done", checks: [{ what: "ok", passed: true, saw: "ok" }] })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Wrote legacy.txt.", evidence: ["ok"], problems: [] }),
+    }))
+    const n = god.wish(p, { text: "Say hi with old model" })
+    await c.waitUntil("God turn with old model done", () => c.store.get("message", n.id)?.note === "done")
+    const q = c.post(p, { title: "Old typed model", goal: "legacy.txt exists" })
+    await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(seenModels.includes(`god:${oldTyped}`) && seenModels.includes(`party:${oldTyped}`),
+      `Unknown old typed model must arrive intact, got ${JSON.stringify(seenModels)}`)
+  })
+
+  await scenario("model: unlisted model of a known provider starts and runs where its provider can run", async c => {
+    for (const id of SERVERS) {
+      const s = c.store.get("server", id)!
+      c.store.save("server", { ...s, ssh: id })
+      c.store.show("server", { ...s, ssh: id, load: freshLoad() })
+    }
+    serverCapabilities = {
+      alpha: {
+        providers: [
+          { providerInstanceId: "claudeAgent", driverKind: "claudeAgent", canRunChildTask: true, constraints: [], models: [
+            { id: "claude-opus-5-6", label: "Claude Opus 5.6", favorite: true, options: [{ id: "effort", values: ["low", "medium", "high"], default: "medium" }] },
+            { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", options: [{ id: "effort", values: ["low", "medium", "high"], default: "low" }] },
+          ] },
+          { providerInstanceId: "codex", driverKind: "codex", canRunChildTask: false, constraints: ["Codex CLI is not signed in."], models: [] },
+        ],
+      },
+      beta: {
+        providers: [
+          { providerInstanceId: "claudeAgent", driverKind: "claudeAgent", canRunChildTask: true, constraints: [], models: [
+            { id: "claude-opus-5-6", label: "Claude Opus 5.6", favorite: true, options: [{ id: "effort", values: ["low", "medium", "high"], default: "medium" }] },
+          ] },
+          { providerInstanceId: "codex", driverKind: "codex", canRunChildTask: true, constraints: [], models: [
+            { id: "gpt-6.3-astra", options: [{ id: "reasoningEffort", values: ["low", "medium", "high"], default: "medium" }] },
+          ] },
+        ],
+      },
+    }
+    await catalogMod.refreshModels()
+    const unlistedClaude = "claudeAgent/haiku"
+    const unlistedCodex = "codex/gpt-old-alias:high"
+    need(catalogMod.canRun("alpha", unlistedClaude) && catalogMod.canRun("beta", unlistedClaude),
+      "Unlisted claudeAgent/haiku must be allowed on every server where claudeAgent can run.")
+    need(!catalogMod.canRun("alpha", unlistedCodex) && catalogMod.canRun("beta", unlistedCodex),
+      "Unlisted codex model must run only where codex can run (beta), not where codex is signed out (alpha).")
+    need(catalogMod.canRun("alpha", "claudeAgent/claude-haiku-5-5:low") && !catalogMod.canRun("beta", "claudeAgent/claude-haiku-5-5:low"),
+      "Server with complete list lacking a model listed on another server must still be ruled out.")
+
+    const p = c.project({
+      push: "alone",
+      models: {
+        god: unlistedClaude,
+        leader: unlistedClaude,
+        party: unlistedCodex,
+        judge: unlistedClaude,
+        helper: "claudeAgent/claude-haiku-5-5:low",
+      },
+    })
+    const seen: string[] = []
+    c.agent(byRole({
+      god: t => {
+        seen.push(`god:${t.model}`)
+        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        return json({ reply: "Unlisted known provider works.", asks: false, notes: [{ id: tag, became: "answer" }], quests: [], steer: [], remember: [], tell: [] })
+      },
+      leader: t => {
+        seen.push(`leader:${t.model}`)
+        return json({
+          summary: "Write haiku.txt.",
+          hard: 1,
+          tasks: [{ n: 1, title: "Write haiku", brief: "Write haiku.txt", role: "builder", done_means: "haiku.txt exists", files: ["haiku.txt"], after: [] }],
+          tests: ["haiku.txt exists"],
+          ask: false,
+        })
+      },
+      builder: t => {
+        seen.push(`party:${t.model}`)
+        t.write("haiku.txt", "still works\n")
+        t.ship("Add haiku.txt")
+        return json({ done: true, summary: "Done", checks: [{ what: "ok", passed: true, saw: "ok" }] })
+      },
+      check: passCheck,
+      judge: t => {
+        seen.push(`judge:${t.model}`)
+        return json({ passed: true, built: "Wrote haiku.txt.", evidence: ["ok"], problems: [] })
+      },
+    }))
+
+    const n = god.wish(p, { text: "Say hi with claudeAgent/haiku" })
+    await c.waitUntil("God turn with unlisted claudeAgent/haiku done", () => c.store.get("message", n.id)?.note === "done")
+    const q = c.post(p, { title: "Unlisted known provider", goal: "haiku.txt exists" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    const tasks = c.tasks(q.id)
+    need(tasks[0]?.run?.server === "beta" && tasks[0]?.run?.model === unlistedCodex,
+      `Unlisted codex model must route to beta, got ${JSON.stringify(tasks[0]?.run)}`)
+    need(done.judge?.model === unlistedClaude, `Judge model mismatch: ${JSON.stringify(done.judge)}`)
+    need(seen.includes(`god:${unlistedClaude}`) && seen.includes(`leader:${unlistedClaude}`) && seen.includes(`party:${unlistedCodex}`) && seen.includes(`judge:${unlistedClaude}`),
+      `Unlisted models of known providers must run intact, got ${JSON.stringify(seen)}`)
+  })
+
   await scenario("a stuck quest holds overlapping quests until Start anyway or Try again", async c => {
     const shared = [
       "src/main.ts", "src/prompts.ts", "src/quests.ts", "src/types.ts", "src/web/questpage.tsx",
@@ -9789,7 +10490,9 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     }
 
     const fallbackModel = "claudeAgent/claude-sonnet-5-5:medium"
-    const p = c.project({ push: "alone", fallback: "ask", allowed: { party: [fallbackModel] } })
+    // A limit holds for a model at every thinking level, so the builder gets a model that the Leader and the Judge do not use.
+    const models21 = { ...defaultModels, party: "claudeAgent/claude-sonnet-5-6:high" }
+    const p = c.project({ push: "alone", fallback: "ask", models: models21, allowed: { party: [fallbackModel] } })
     let secondModel = ""
     c.agent(byRole({
       leader: json({
