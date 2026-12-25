@@ -49,6 +49,8 @@ export type NeedsStripViewProps = {
   entries: NeedEntry[]
   onOpen: (questId: string) => void
   onAct: (questId: string, act: StatusAction) => void
+  onMore?: () => void
+  moreOpen?: boolean
   initialExpanded?: boolean
 }
 
@@ -80,15 +82,18 @@ export const NeedsStripView = memo(function NeedsStripView({
   entries,
   onOpen,
   onAct,
+  onMore,
+  moreOpen,
   initialExpanded = false,
 }: NeedsStripViewProps) {
   const [expanded, setExpanded] = useState(initialExpanded)
   if (!entries.length) return null
 
   const extra = entries.length - 1
-  const shown = expanded ? entries : [entries[0]!]
+  const isExpanded = onMore ? false : expanded
+  const shown = isExpanded ? entries : [entries[0]!]
 
-  return <section className="atlas-needs" data-expanded={expanded || undefined} aria-label="Needs you">
+  return <section className="atlas-needs" data-expanded={isExpanded || undefined} aria-label="Needs you">
     <div className="atlas-needs-bar">
       <span className="atlas-needs-lead" aria-hidden="true">
         <b className="atlas-needs-count">{entries.length}</b>
@@ -100,24 +105,36 @@ export const NeedsStripView = memo(function NeedsStripView({
       {extra > 0 && <button
         type="button"
         className="atlas-needs-more"
-        aria-expanded={expanded}
-        onClick={() => setExpanded(v => !v)}
+        aria-expanded={onMore ? !!moreOpen : expanded}
+        onClick={() => (onMore ? onMore() : setExpanded(v => !v))}
       >
-        {expanded ? "Less" : `+${extra} more`}
+        {isExpanded ? "Less" : `+${extra} more`}
       </button>}
     </div>
   </section>
 })
 
-export function NeedsStrip({ project, onOpen }: { project: Project; onOpen: (questId: string) => void }) {
+export function NeedsStrip({
+  project,
+  entries: entriesProp,
+  onOpen,
+  onMore,
+  moreOpen,
+}: {
+  project: Project
+  entries?: NeedEntry[]
+  onOpen: (questId: string) => void
+  onMore?: () => void
+  moreOpen?: boolean
+}) {
   const live = useLive()
   const tasks = useAllTasks()
-  const entries = useMemo(
-    () => needsEntries(project, live.quest, tasks),
-    [project, live.quest, tasks],
+  const computed = useMemo(
+    () => (entriesProp ? entriesProp : needsEntries(project, live.quest, tasks)),
+    [entriesProp, project, live.quest, tasks],
   )
   const onAct = (id: string, act: StatusAction) => {
     order("quest", { id, what: act.what, ...(act.text !== undefined ? { text: act.text } : {}) })
   }
-  return <NeedsStripView entries={entries} onOpen={onOpen} onAct={onAct} />
+  return <NeedsStripView entries={computed} onOpen={onOpen} onAct={onAct} onMore={onMore} moreOpen={moreOpen} />
 }
