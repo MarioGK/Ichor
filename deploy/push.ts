@@ -102,11 +102,13 @@ try {
   need(prompts.GOD.includes('"asks":false'), "GOD prompt misses asks field.")
 
   const webpush = await import("../src/webpush.ts")
+  const askMod = await import("../src/ask.ts")
   const auth = await import("../src/auth.ts")
   const store = await import("../src/store.ts")
   const god = await import("../src/god.ts")
   const push = await import("../src/push.ts")
   const status = await import("../src/status.ts")
+  const notifyMod = await import("../src/web/notify.tsx")
   const madeUp = await import("./made-up.ts")
 
   // Verify src/push.ts has no isAsk, no trailing "?" rule, and no own list of quest states (asking/push?/stuck).
@@ -370,6 +372,107 @@ try {
     && sent.every(s => s.payload.kind === "needs" && s.payload.title === "Alpha: Which branch should I use?" && s.payload.url === `/#w/${oldProject.id}/chat/${askMsg.id}` && s.payload.actions?.length === 2),
     `asks=true with answers push wrong: ${JSON.stringify(sent)}`,
   )
+  sent.length = 0
+
+  // 5d-2. Agent question on a quest (with its ask-... message in store) makes ONE notification with the quest-page URL (also in a room), and closes on answer.
+  clock += 300_000
+  const qAgentWs = store.save("quest", {
+    id: "q-agent-ask-ws",
+    n: 41,
+    project: oldProject.id,
+    title: "Choose export layout",
+    goal: "Export layout",
+    state: "working",
+    round: 1,
+    at: clock,
+  })
+  const recWs = askMod.recordQuestion(qAgentWs, {
+    who: "task",
+    task: 1,
+    run: { server: "s1", thread: "thr-ask-ws", link: "", model: "a/b", started: clock },
+    parts: [{ text: "Which columns should appear in the export?", choices: ["All", "Summary"] }],
+    about: "other",
+    kind: "asked",
+  })
+  need(store.get("message", `ask-${recWs.question.id}`), "ask-... conversation mirror message was not saved.")
+  const wsNeedsForQ = push.currentNeeds().filter(n => n.quest === qAgentWs.id || n.message === `ask-${recWs.question.id}`)
+  need(
+    wsNeedsForQ.length === 1
+    && wsNeedsForQ[0]!.kind === "question"
+    && wsNeedsForQ[0]!.quest === qAgentWs.id
+    && wsNeedsForQ[0]!.url === `/#w/${oldProject.id}/quest/${qAgentWs.id}`,
+    `Expected exactly 1 need with workspace quest URL (not 2 with ask-...): ${JSON.stringify(wsNeedsForQ)}`,
+  )
+  await push.flushOnce(clock, mockSend)
+  await push.flushOnce(clock + push.WAIT_MS, mockSend)
+  const wsPushes = sent.filter(s => s.payload.url === `/#w/${oldProject.id}/quest/${qAgentWs.id}`)
+  need(
+    wsPushes.length === 2
+    && wsPushes.every(s => s.payload.kind === "needs" && s.payload.keys?.length === 1 && s.payload.keys[0] === wsNeedsForQ[0]!.key),
+    `Agent question should send 1 notification per owner device with quest URL: ${JSON.stringify(sent)}`,
+  )
+  const wsQTag = wsPushes[0]!.payload.tag as string
+  const wsQKeys = wsPushes[0]!.payload.keys as string[]
+  sent.length = 0
+
+  // Answering the question closes the notification on every device (server close push + client shouldCloseNotification).
+  const ansWs = askMod.answerQuestion(qAgentWs.id, recWs.question.id, "Summary", "owner")
+  need(ansWs.ok, `answerQuestion failed: ${ansWs.why}`)
+  need(push.currentNeeds().filter(n => n.quest === qAgentWs.id || n.message === `ask-${recWs.question.id}`).length === 0,
+    "Answered agent question must leave zero open needs.")
+  need(
+    notifyMod.shouldCloseNotification(
+      { tag: wsQTag, data: { kind: "needs", url: `/#w/${oldProject.id}/quest/${qAgentWs.id}`, keys: wsQKeys } },
+      { needs: push.currentNeeds(), quests: store.all("quest"), open: {}, visible: false },
+    ),
+    "shouldCloseNotification must close the notification on open devices once answered.",
+  )
+  await push.flushOnce(clock + push.WAIT_MS + 1_000, mockSend)
+  need(
+    sent.length === 2 && sent.every(s => s.payload.close === true && s.payload.tags?.includes(wsQTag)),
+    `Answering must send close push to every owner device: ${JSON.stringify(sent)}`,
+  )
+  sent.length = 0
+
+  // Same for a quest in a room: ONE need, and its address is the room quest page `/#r/<room>/quest/<id>`.
+  clock += 300_000
+  const qAgentRoom = store.save("quest", {
+    id: "q-agent-ask-room",
+    n: 42,
+    project: oldProject.id,
+    room: room.id,
+    title: "Room header style",
+    goal: "Room header",
+    state: "working",
+    round: 1,
+    at: clock,
+  })
+  const recRoom = askMod.recordQuestion(qAgentRoom, {
+    who: "leader",
+    run: { server: "s1", thread: "thr-ask-room", link: "", model: "a/b", started: clock },
+    parts: [{ text: "Keep the room title sticky?", choices: ["Yes", "No"] }],
+    about: "other",
+    kind: "asked",
+  })
+  need(store.get("message", `ask-${recRoom.question.id}`), "Room ask-... message was not saved.")
+  const roomNeedsForQ = push.currentNeeds().filter(n => n.quest === qAgentRoom.id || n.message === `ask-${recRoom.question.id}`)
+  need(
+    roomNeedsForQ.length === 1
+    && roomNeedsForQ[0]!.kind === "question"
+    && roomNeedsForQ[0]!.url === `/#r/${room.id}/quest/${qAgentRoom.id}`,
+    `Expected exactly 1 room question need with room quest URL: ${JSON.stringify(roomNeedsForQ)}`,
+  )
+  await push.flushOnce(clock, mockSend)
+  await push.flushOnce(clock + push.WAIT_MS, mockSend)
+  need(
+    sent.length === 2
+    && sent.every(s => s.payload.url === `/#r/${room.id}/quest/${qAgentRoom.id}` && s.payload.keys?.length === 1),
+    `Room agent question push wrong: ${JSON.stringify(sent)}`,
+  )
+  sent.length = 0
+  askMod.answerQuestion(qAgentRoom.id, recRoom.question.id, "Yes", "owner")
+  await push.flushOnce(clock + push.WAIT_MS + 1_000, mockSend)
+  need(sent.length === 2 && sent.every(s => s.payload.close === true), `Room question answer did not close on devices: ${JSON.stringify(sent)}`)
   sent.length = 0
 
   // 5e. Guest @name calls: longest match (Ann Lee vs Ann), own message excluded, owners NEVER get called pushes.

@@ -5,8 +5,8 @@
  */
 import { existsSync, readFileSync } from "node:fs"
 import { tell, type History } from "../src/history.ts"
-import { say, stateWord, taskSay, type Status, type StatusGroup } from "../src/status.ts"
-import type { Message, Project, Quest, Server, Task } from "../src/types.ts"
+import { say, shownQuestions, stateWord, taskSay, whoLabel, type Status, type StatusGroup } from "../src/status.ts"
+import type { Message, Project, Quest, Question, Server, Task } from "../src/types.ts"
 
 export type QuestWithSay = Quest & { say?: Status }
 export type State = { version: string; projects: Project[]; quests: QuestWithSay[]; servers: (Server & { working: number })[] }
@@ -67,6 +67,24 @@ export function formatState(s: State): string {
   return lines.join("\n")
 }
 
+/** Formats open questions on a quest in full for `watch` and `answer`. */
+export function formatQuestions(q: Pick<Quest, "questions">, now?: number): string[] {
+  const open = shownQuestions(q, now)
+  const lines: string[] = []
+  for (const item of open) {
+    lines.push(`  Question ${item.n} (${whoLabel(item.who, item.task)}):`)
+    for (let i = 0; i < item.parts.length; i++) {
+      const p = item.parts[i]!
+      const prefix = item.parts.length > 1 ? `${i + 1}. ` : ""
+      const multi = p.multi && p.choices.length ? " (pick one or more)" : ""
+      lines.push(`    ${prefix}${p.text}${multi}`)
+      for (const c of p.choices) lines.push(`      - ${c}`)
+    }
+    if (item.secret) lines.push("    Put keys and passwords in Ichor's settings, not in this conversation.")
+  }
+  return lines
+}
+
 /** Formats one snapshot of `ichor watch Q`. Contains no running time so change comparison stays stable. */
 export function formatWatch(q: Full, opts: { details?: boolean; project?: Project; peers?: Quest[] } = {}): string {
   const st = statusOf(q, q.tasks, opts.project, opts.peers)
@@ -77,6 +95,7 @@ export function formatWatch(q: Full, opts: { details?: boolean; project?: Projec
     `  You: ${st.you}`,
   ]
   if (opts.details && q.why) lines.push(`  Why: ${q.why}`)
+  for (const qLine of formatQuestions(q)) lines.push(qLine)
   for (const t of q.tasks) {
     const ts = taskSay(t, q, q.tasks)
     lines.push(`  T${t.n} ${t.state}: ${ts.title}${ts.again ? ` — ${ts.again}` : ""}`)
@@ -93,6 +112,7 @@ ichor history [WORKSPACE] [--json]  quest times, retries and what changed
 ichor say WORKSPACE TEXT|-       write to the God, and wait for what became of it
 ichor watch Q [--details]        follow a quest until it is delivered (exit 0) or needs somebody (exit 3); --details adds raw reasons
 ichor quest Q                    everything about a quest, as JSON
+ichor answer Q [N] TEXT          answer an open question on a quest
 ichor go|push|stop|pause|resume|again Q
 ichor anyway Q                   start a quest now without waiting for overlapping quests
 ichor change Q TEXT              ask for another plan
@@ -154,13 +174,44 @@ async function main(argv: string[]) {
       const q = await api<Full>(`/api/quest/${ref}`)
       const now = formatWatch(q, { details })
       if (now !== before) { console.log(`${new Date().toLocaleTimeString("en-GB")} ${now}`); before = now }
-      if (waits.includes(q.state)) {
+      if (waits.includes(q.state) || shownQuestions(q).length > 0) {
         if (q.state === "asking" && q.plan) console.log(`Plan: ${q.plan.summary}\nTaken for granted: ${q.plan.assumed.join("; ") || "nothing"}\nRisks: ${q.plan.risks.join("; ") || "none"}`)
         if (q.state === "delivered") console.log(`Commit ${q.commit}`)
         process.exit(q.state === "delivered" ? 0 : 3)
       }
       await Bun.sleep(3_000)
     }
+  } else if (what === "answer") {
+    const [rawRef, ...words] = rest
+    const ref = rawRef?.replace(/^q/i, "")
+    if (!ref) fail("ichor answer Q [N] TEXT", 2)
+    const q = await api<Full>(`/api/quest/${ref}`)
+    const open: Question[] = shownQuestions(q)
+    if (!open.length) fail("This quest has no open question.")
+    let picked: Question | undefined
+    let answerText = ""
+    if (open.length === 1) {
+      picked = open[0]!
+      const first = words[0] ?? ""
+      if (words.length >= 2 && (first === picked.id || first === `#${picked.n}`)) {
+        answerText = words.slice(1).join(" ").trim()
+      } else {
+        answerText = words.join(" ").trim()
+      }
+      if (!answerText) fail("ichor answer Q [N] TEXT", 2)
+    } else {
+      const first = words[0] ?? ""
+      const numMatch = /^#?(\d+)$/.exec(first)
+      picked = open.find(x => x.id === first) ?? (numMatch ? open.find(x => x.n === Number(numMatch[1])) : undefined)
+      answerText = picked ? words.slice(1).join(" ").trim() : ""
+      if (!picked || !answerText) {
+        console.error(`Several questions are open on Q${q.n}. Give the question number before your answer: ichor answer Q${q.n} N TEXT`)
+        console.error(formatQuestions(q).join("\n"))
+        process.exit(2)
+      }
+    }
+    const updated = await api<QuestWithSay>(`/api/quest/${ref}`, { what: "answer", question: picked.id, text: answerText })
+    console.log(questLine(updated))
   } else if (["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "add", "model"].includes(what)) {
     const [id, ...words] = rest
     console.log(questLine(await api<QuestWithSay>(`/api/quest/${id?.replace(/^q/i, "")}`, { what: what === "add" ? "say" : what, text: words.join(" ") })))

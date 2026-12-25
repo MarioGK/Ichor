@@ -19,7 +19,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react"
-import { badge, line, say, steps, usual, type ActionWhat, type Status, type Usual } from "../../status.ts"
+import { badge, line, say, shownQuestions, steps, usual, whoLabel, type ActionWhat, type Status, type Usual } from "../../status.ts"
 import { parseBlocks } from "../../blocks.ts"
 import { provenCount, provenRows } from "../../proven.ts"
 import { snippet as replySnippet } from "../../reply.ts"
@@ -76,6 +76,7 @@ import {
   WorkspaceLogo,
 } from "../ui.tsx"
 import { etaModel, godGlance, questGlance, type EtaModel } from "./glance.ts"
+import { QuestionCard } from "./question.tsx"
 import {
   Button,
   formatEtaParts,
@@ -358,6 +359,8 @@ export type GoldItem = {
   message?: MessageDoc
 }
 
+const isAgentAskMessage = (m: MessageDoc) => Boolean(m.question || (m.id.startsWith("ask-") && m.quest))
+
 export function collectGoldItems({
   messages,
   quests,
@@ -372,6 +375,11 @@ export function collectGoldItems({
   meId?: string
 }): GoldItem[] {
   const archivedIds = new Set(projects.filter(p => p.archived).map(p => p.id))
+  const questById = new Map(quests.map(q => [q.id, q]))
+  const askMsgByQuestion = new Map<string, MessageDoc>()
+  for (const m of messages) {
+    if (m.question) askMsgByQuestion.set(m.question, m)
+  }
   const out: GoldItem[] = []
 
   let lastMineAt = 0
@@ -382,16 +390,22 @@ export function collectGoldItems({
 
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!
-    if (m.from === "god" && m.asks && !stateLineKind(m) && m.at >= lastMineAt) {
-      out.push({
-        id: `ask-${m.id}`,
-        kind: "ask",
-        label: firstSentenceOf(m.text, 78) || "The God asked a question",
-        detail: "Waiting for your reply",
-        targetId: m.id,
-        targetType: "msg",
-        message: m,
-      })
+    if (m.from === "god" && m.asks && !stateLineKind(m)) {
+      if (isAgentAskMessage(m) && m.quest && questById.has(m.quest)) {
+        // Counted once by the quest below while open, and cleared once answered or closed.
+        continue
+      }
+      if (m.at >= lastMineAt) {
+        out.push({
+          id: `ask-${m.id}`,
+          kind: "ask",
+          label: firstSentenceOf(m.text, 78) || "The God asked a question",
+          detail: "Waiting for your reply",
+          targetId: m.id,
+          targetType: "msg",
+          message: m,
+        })
+      }
     } else if (!guest && m.suggest?.state === "open") {
       out.push({
         id: `sug-${m.id}`,
@@ -410,19 +424,28 @@ export function collectGoldItems({
       .filter(q => needs(q) && !archivedIds.has(q.project))
       .sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
     for (const q of needQuests) {
+      const openQs = shownQuestions(q)
+      const isQuestionOnly = !q.wants && q.state !== "asking" && q.state !== "push?" && q.state !== "stuck" && openQs.length > 0
       const actionHint =
         q.wants ? "Choose a model"
         : q.state === "asking" ? "Review plan and press Go"
         : q.state === "push?" ? "Ready to ship"
-        : "Stuck, needs a decision"
+        : q.state === "stuck" ? "Stuck, needs a decision"
+        : openQs.length > 0
+          ? (openQs.length > 1
+            ? `${openQs.length} questions waiting for your answer`
+            : `${whoLabel(openQs[0]!.who, openQs[0]!.task)} asks you something`)
+          : "Waiting on you"
+      const askMsg = isQuestionOnly ? askMsgByQuestion.get(openQs[0]!.id) : undefined
       out.push({
         id: `q-${q.id}`,
         kind: "quest",
         label: `#${q.n} ${q.title}`,
         detail: actionHint,
-        targetId: q.id,
-        targetType: "quest",
+        targetId: askMsg ? askMsg.id : q.id,
+        targetType: askMsg ? "msg" : "quest",
         quest: q,
+        ...(askMsg && { message: askMsg }),
       })
     }
   }
@@ -447,6 +470,7 @@ export function buildAwayStats({
 }): AwayStats | undefined {
   if (!awaySince || awaySince <= 0) return undefined
   const archivedIds = new Set(projects.filter(p => p.archived).map(p => p.id))
+  const questById = new Map(quests.map(q => [q.id, q]))
   const liveQuests = quests.filter(q => q.state === "delivered" && (q.ended ?? q.at) >= awaySince)
   const needQuests = guest
     ? []
@@ -457,7 +481,9 @@ export function buildAwayStats({
   for (const m of messages) {
     if (m.from !== "god" && (!m.by || m.by === meId) && m.at > lastMineAt) lastMineAt = m.at
   }
-  const questions = messages.filter(m => m.from === "god" && m.asks && !stateLineKind(m) && m.at >= awaySince && m.at >= lastMineAt)
+  const questions = messages.filter(
+    m => m.from === "god" && m.asks && !stateLineKind(m) && !(isAgentAskMessage(m) && m.quest && questById.has(m.quest)) && m.at >= awaySince && m.at >= lastMineAt,
+  )
 
   const totalNeeds = needQuests.length + questions.length
   if (liveQuests.length === 0 && totalNeeds === 0) return undefined
@@ -644,7 +670,14 @@ export function buildChatStream({
       prevBubble = undefined
     } else {
       const m = b.message
-      const needsAnswer = unansweredAskIds.has(m.id) || (m.from === "god" && !!m.asks && focus === m.id)
+      const qForMsg = m.question && m.quest ? questById.get(m.quest) : undefined
+      const needsAnswer = qForMsg
+        ? (() => {
+            if (qForMsg.state === "delivered" || qForMsg.state === "stopped") return false
+            const qn = qForMsg.questions?.find(x => x.id === m.question)
+            return !!qn && qn.state === "open" && (!qn.hold || qn.hold <= Date.now())
+          })()
+        : unansweredAskIds.has(m.id) || (m.from === "god" && !!m.asks && focus === m.id)
       const follows =
         !needsAnswer &&
         !m.asks &&
@@ -1479,8 +1512,11 @@ export type MessageProps = {
   needsAnswer?: boolean
   focused?: boolean
   reading?: boolean
+  connected?: boolean
+  wrong?: string
   compactQuests?: readonly string[]
   defaultExpanded?: boolean
+  onAnswerQuestion?: (questId: string, questionId: string, text: string) => boolean
   onReplyAsk?: (m: MessageDoc) => void
   onOpenReply?: (re: ReplyRef, viaKeyboard?: boolean) => void
 }
@@ -1504,8 +1540,11 @@ export const Message = memo(function Message({
   needsAnswer = false,
   focused = false,
   reading = false,
+  connected = true,
+  wrong,
   compactQuests,
   defaultExpanded = false,
+  onAnswerQuestion,
   onReplyAsk,
   onOpenReply,
 }: MessageProps) {
@@ -1521,7 +1560,8 @@ export const Message = memo(function Message({
       ? (inRoom ? `The God of ${ownProject?.name ?? "a workspace"}` : "God")
       : user?.name ?? "Somebody"
   const quest = m.quest ? quests.find(q => q.id === m.quest) : undefined
-  const isAsk = god && !!m.asks
+  const agentQuestion = m.question && quest ? quest.questions?.find(x => x.id === m.question) : undefined
+  const isAsk = god && !!m.asks && (!agentQuestion || agentQuestion.state === "open")
 
   const fold = useMemo(() => {
     if (m.suggest || !m.text) return { shouldFold: false, preview: "", extraLines: 0, extraWords: 0 }
@@ -1576,7 +1616,7 @@ export const Message = memo(function Message({
       )}
 
       <div className="gchat-msg-body">
-        {isAsk && (
+        {isAsk && !agentQuestion && (
           <div className="gchat-ask-banner">
             <span className="gchat-ask-label">
               <Glyph name="you" size={12} />
@@ -1597,7 +1637,24 @@ export const Message = memo(function Message({
           </div>
         )}
 
-        {m.suggest ? (
+        {agentQuestion && quest ? (
+          <QuestionCard
+            question={agentQuestion}
+            quest={quest}
+            projectName={inRoom ? ownProject?.name : undefined}
+            questHref={!guest ? `#${questPath(quest, room)}` : undefined}
+            owner={!guest}
+            connected={connected}
+            archived={archived}
+            error={wrong}
+            compact
+            onAnswer={(questionId, text) =>
+              onAnswerQuestion
+                ? onAnswerQuestion(quest.id, questionId, text)
+                : order("answer", { quest: quest.id, question: questionId, text })
+            }
+          />
+        ) : m.suggest ? (
           <SuggestionCard m={m} />
         ) : m.text ? (
           isFolded ? (
@@ -1671,7 +1728,7 @@ export const Message = memo(function Message({
         </p>
       )}
 
-      {god && quest && (
+      {god && quest && !agentQuestion && (
         <p className="gchat-msg-meta">
           <QuestAnchor q={quest} room={room} guest={guest} className="gchat-sign">
             <span>{guest ? quest.title : `Quest ${quest.n}: ${quest.title}`}</span>
@@ -4061,6 +4118,8 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
               target={target}
               sentWishes={sentWishes}
               needsAnswer={it.needsAnswer}
+              connected={live.state === "open"}
+              wrong={live.wrong}
               compactQuests={it.compactQuests}
               focused={flashed === it.message.id}
               onReplyAsk={() => (archived ? focusChatComposer(chat) : startReply(it))}
@@ -4096,6 +4155,8 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       live.media,
       live.routine,
       live.me?.id,
+      live.state,
+      live.wrong,
       messages,
       named,
       jumpTo,

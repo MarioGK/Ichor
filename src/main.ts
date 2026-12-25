@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url"
 import type { Server as Listener } from "bun"
 import { invitePerson, movePeople, godsOf, removePerson, uninvitePerson } from "./access.ts"
 import * as add from "./add.ts"
+import { answerQuestion } from "./ask.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { care, careNow, undo } from "./care.ts"
 import { defaults, elastic, go, stopAll } from "./elastic.ts"
@@ -219,6 +220,11 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     return { found: { ask, hits: search(me, { project, room, text: q }) } }
   },
   quest(x) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "") },
+  answer(x) {
+    const q = quest(x.quest)
+    const res = answerQuestion(q.id, id(x.question), text(x.text, 20_000), "owner")
+    if (!res.ok) no(res.why ?? "That could not be answered.")
+  },
   project(x) { setProject(x) },
   logo(x) {
     const p = workspace(x.project)
@@ -525,6 +531,11 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
       const q = find(ref, p)
       if (!q) return missing()
       const x = await body(r)
+      if (x.what === "answer") {
+        const res = answerQuestion(q.id, id(x.question), text(x.text, 20_000), "owner")
+        if (!res.ok) no(res.why ?? "That could not be answered.")
+        return Response.json(withTasks(get("quest", q.id)!))
+      }
       act(q, one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "")
       return Response.json(withTasks(get("quest", q.id)!))
     }
