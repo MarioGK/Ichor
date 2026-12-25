@@ -1,139 +1,129 @@
-# Ichor Quest Sigil Grammar
+# Ichor Quest Sigil Grammar (v2 — Handover Ready)
 
-A quest sigil is not an illustration and not an icon with a corner badge. It is a **forged compositional emblem** built from four layers that lock together as a single piece:
+A quest sigil is not an illustration, not a generic app-store icon, and never an object with a badge stuck in a corner. It is a **forged compositional emblem** built from four layers that lock together as one piece:
 
 ```
-SIGIL = GROUND (plate) + SUBJECT (steel noun) + ACT (arterial verb) + STATE (app overlay)
+SIGIL = GROUND (plate) + SUBJECT (forged steel noun) + ACT (morphology-driven arterial verb) + STATE (app overlay)
 ```
 
 Every piece must sit beside Ichor's brand mark (`src/web/brand/icon.svg`) as if cut by the same hand.
 
 ---
 
-## 1. The Canvas, Grid, and Budgets
+## 1. The Canvas, Grid, Budgets, and Two-Tier Sizing
 
 | Rule | Standard |
 |---|---|
 | Coordinate grid | `viewBox="0 0 64 64"`, points on whole or half units (`0.5` step). |
-| Optical center | `(32, 32)` before Ground seating. |
-| Subject safe box | Main mass inside `16..48` (`~28×28` core), optical area `~280–340 u²` so every subject carries equal visual weight. |
-| Minimum feature width | `>= 2.5 u` (`>= 3 u` preferred) for solid strokes and negative cutouts so nothing collapses at `20 px`. |
-| Shape & byte budget | At most **8 shapes** and **1.2 KB** per individual piece (Round 1 subjects use 4–6 paths and `<= 0.48 KB`). |
-| Forbidden | Soft gradients, blurs, drop shadows, uniform-width line art, text, emoji, realistic detail, tiny dangling blood drops, and gold (`#f2b632`, reserved strictly for "owner must act"). |
+| Subject safe box | Expanded bold mass inside **`12..52`** (`~36–40 u` span) so subjects dominate the plate — never a frame with tiny dirt inside. |
+| Minimum feature width | `>= 3 u` for solid bars and negative cutouts so nothing collapses at `20 px`. |
+| Shape & byte budget | At most **8 shapes** and **1.2 KB** per solo piece (all 48 shipped subjects use **2–6 paths** and **`<= 0.54 KB`**). |
+| Forbidden | Soft gradients, blurs, drop shadows, uniform-width outlines, text, emoji, tiny dangling drops, and gold (`#f2b632`, reserved strictly for "owner must act"). |
+
+### Two-Tier Optical Sizing (Built into `questSigil`)
+`questSigil(subject, act, ground, state, { size })` inspects `size` automatically:
+- **Micro tier (`size <= 28 px`):** Ground bevel thins to a `1.8 u` border (`microInner`), the Subject enlarges (`microScale` `0.88–1.04`), and the Act reduces to **one bold arterial cut, edge, or forged part** (`>= 3.5 u` thick). Judge notches hide at `<= 28 px` so the bright silver rim stays crisp.
+- **Full tier (`size >= 32 px` or omitted):** Full two-tone faceted Ground bevels, full morphology-driven Act with `<mask>` integration, and complete State rim.
 
 ---
 
-## 2. Light, Facets, and Semantic Material Tokens
+## 2. World Character & Material Law
 
-Light is **hard, directional, and always from the upper-left (`-45°`)**. Never draw soft outlines; define form by sharp faceted planes meeting at hard edges.
+Do **not** draw generic UI-kit icons (flat iPhones, cartoon magnifying glasses, bubbly sparkles, scalloped retail badges). Translate every modern concept into Ichor's forged world — **cut blades, horned steel, obsidian blood-glass, altar silhouettes, chain, bone, and wax seals** — while keeping the silhouette **100% recognizable at 20 px without a label**:
+- A phone (`slate`) is a chamfered obsidian scrying-slab with blade-notched corners.
+- A mirror (`mirror`) is a horned gothic scrying glass on an altar foot.
+- A magnifier (`lens`) is a notched blood-glass oculus on a dagger hilt.
+- A chest (`vault`) is a gabled iron reliquary coffer with a diamond blood-lock.
+- A scroll (`scroll`) has spiked iron scroll-rods and rune-carved vellum.
 
-Pieces never hardcode hex colors. They declare one of **7 semantic tone tokens**, resolved at render time by `src/web/game/sigil/quest.ts`:
+### Hard Upper-Left Light (`-45°`) & 7 Semantic Tokens
+Pieces declare tone tokens, never hex codes:
 
-| Token | Meaning | Dark (`building`) | Light (`building`) | Planned (unlit) | Silhouette (`20 px` check) |
-|---|---|---|---|---|---|
-| `hi` | Lit forged silver (upper-left facet) | `#e9edf5` | `#e9edf5` | `#9aa3b2` | `#08090c` |
-| `mid` | Neutral forged silver body | `#9aa3b2` | `#9aa3b2` | `#6c7484` | `#08090c` |
-| `lo` | Shadow forged silver (lower-right) | `#565d6b` | `#565d6b` | `#424854` | `#08090c` |
-| `void` | Carved negative cutout / cavity | `#08090c` | `#0d0f14` | `#08090c` | `#ffffff` |
-| `aHi` | Lit arterial red (upper-left Act facet) | `#f0203a` | `#f0203a` | `#7d8696` | `#08090c` |
-| `aMid` | Shadow arterial red (lower-right Act) | `#b3122a` | `#b3122a` | `#565d6b` | `#08090c` |
-| `aLo` | Deep arterial recess | `#5c0a16` | `#5c0a16` | `#323742` | `#08090c` |
-
-**Material law:** The Subject is **forged silver** (`hi` / `mid` / `lo` + `void`). The Act is **arterial red** (`aHi` / `aMid` / `aLo`). The Ground is **true black obsidian** (`#08090c` / `#0d0f14`) framed by a two-tone faceted steel bevel.
+| Token | Role | Dark (`building`) | Planned (unlit) | Silhouette (`20 px` test) |
+|---|---|---|---|---|
+| `hi` | Lit forged silver (upper-left) | `#e9edf5` | `#9aa3b2` | `#08090c` |
+| `mid` | Neutral forged silver body | `#9aa3b2` | `#6c7484` | `#08090c` |
+| `lo` | Shadow forged silver (lower-right) | `#565d6b` | `#424854` | `#08090c` |
+| `void` | Carved negative cutout / cavity | `#08090c` | `#08090c` | `#ffffff` |
+| `aHi` | Lit arterial red (upper-left Act) | `#f0203a` | `#7d8696` | `#08090c` |
+| `aMid` | Shadow arterial red (lower-right Act) | `#b3122a` | `#565d6b` | `#08090c` |
+| `aLo` | Deep arterial recess | `#5c0a16` | `#323742` | `#08090c` |
 
 ---
 
-## 3. Subject Contract (Sockets)
+## 3. Subject Contract: `form` + `sockets` + Optional `forgePart`
 
-Every Subject declares 7 geometric anchors so any Act can cut, grip, crown, cradle, or orbit it without floating or guessing:
+Every Subject in `src/web/game/sigil/subjects.ts` declares its structural **`form`** so Acts adapt physically instead of repeating one stamp:
+
+| `form` | Use for | Examples |
+|---|---|---|
+| `"flat"` | Slabs, pages, banners, tablets, frames | `map`, `scroll`, `slate`, `banner`, `canvas`, `tally`, `grid`, `window`, `book`, `tag`, `film` |
+| `"standing"` | Upright monuments, vessels, pedestals, battlements | `anvil`, `bell`, `mirror`, `crown`, `vault`, `server`, `tray`, `crucible`, `seal`, `chronicle`, `prism`, `lock`, `wall`, `beacon`, `hand`, `heart` |
+| `"round"` | Circular, radial, or ring forms | `lens`, `eye`, `mask`, `wheel`, `dial`, `coin` |
+| `"open"` | Arches, chains, bridges, split or spanned forms | `voice`, `gate`, `chain`, `thread`, `chime`, `wing`, `bridge`, `dock`, `scale` |
+| `"long"` | Tall slender shafts, weapons, needles | `blade`, `key`, `hourglass`, `quill`, `anchor`, `bolt` |
 
 ```ts
 interface SubjectSockets {
-  heart: [number, number]   // Real structural mass center for mend, sever, seek pip
-  crown: [number, number]   // Top crest where forge carves a notch and erupts
-  flankL: [number, number]  // Left outer silhouette edge for surge, bind, ward
-  flankR: [number, number]  // Right outer silhouette edge for bind, ward
-  base: [number, number]    // Lowest mass point where ward cradles underneath
-  span: [number, number]    // Tight half-extents [rx, ry] for seek and shift framing
-  cutAngle?: number         // Cleavage angle for mend (default -35°); must cross the subject's grain
-  mendOffset?: number       // Staple spacing from heart along cutAngle so both staples hit metal (default 5.2)
+  heart: [number, number]             // Real structural mass center (mend, sever, seek, wake)
+  crown: [number, number]             // Top emergence point (forge, wake)
+  flankL: [number, number]            // Left silhouette edge (surge, bind, ward, merge)
+  flankR: [number, number]            // Right silhouette edge (bind, ward, merge)
+  base: [number, number]              // Lowest anchor (ward cradle)
+  span: [number, number]              // Tight half-extents [rx, ry]
+  cutAngle?: number                   // Break angle perpendicular to grain (e.g. chain: 45, lens: -45)
+  forgePart?: [string, string]        // Optional bespoke [aHi, aMid] missing piece grown in red metal by `forge`
 }
 ```
 
-**Artist rules for sockets:**
-1. `heart` must sit on solid mass (or centered across a ring where `mendOffset` reaches both ring walls, e.g. `lens` uses `mendOffset: 6.8`). Never place `heart` in an empty bottom doorway (`gate` places `heart` on the keystone arch at `[32, 23.5]`).
-2. `cutAngle` must cross **perpendicular** to a diagonal subject's main axis (`chain` runs NE–SW so `cutAngle: 45`; `lens` handle runs NW–SE so `cutAngle: -45`).
-3. `flankL` and `flankR` must lie on the actual silhouette edges near the subject's waist (`key` clamps onto the shaft collar `[27.5, 31]` and `[36.5, 31]`, not empty space beside the shaft).
+**Lessons learned while drawing 48 subjects (follow strictly):**
+1. **Never place a boxy `<rect>` mask over curved or pointed tops** (it chews a flat bite out of `mask` foreheads and `crown` peaks). Always match the `<mask>` polygon tightly to the cutting shape.
+2. **Never let `ward` fill a solid lower mask** — it amputates `lens` handles, `anvil` feet, and `seal` ribbons. Scale the Subject intact (`0.80–0.86`) and wrap its contour cleanly.
+3. **Keep `mend` readable below 40 px:** thin `1.7 u` twin staples vanish at 32 px. Use a `5.2 u` dark fracture filled with a glowing `3 u` arterial weld + a heavy `6 u` perpendicular clamp (`form === "long"` uses a horizontal shaft splint; `open` uses a vertical break + horizontal splice).
+4. **Never make `shift` a circular arrow loop** — on rectangular subjects like `map` it reads as a browser refresh button. Use a `32%`-opacity steel afterimage + masked arterial displacement chevron stepping the bright subject forward.
+5. **Use `sever` ONLY for taking away / removing / silencing.** Everyone reads a diagonal red slash as "off / removed"; document and enforce this in `catalogue.ts`.
+6. **Differentiate sibling silhouettes before committing:** e.g. `server` is horizontal stacked rack blades, so `chronicle` uses three upright leaning vertical tomes; `book` carves a deep lower page-edge groove so it never looks like a plain box at 20 px.
 
 ---
 
-## 4. Act Integration Law (Zero Corner Badges)
+## 4. The 12 Shipped Acts (Morphology Summary)
 
-An Act is NEVER a small icon stamped in a corner. Every Act is a **physical operation** combining three tools:
-1. **Subject micro-transform** (shift or gentle `0.78–0.86` scale) to create natural headroom, wake room, or cradle space inside every Ground.
-2. **SVG `<mask>` negative-space carving** (pure `#000` cutouts on `#fff`, deterministic ID `qm-${subject}-${act}-${ground}` so 60 sigils on one page never collide) so crimson steel visibly bites into, notches, or cleaves the silver metal with a crisp `1.8–3.2 u` dark furrow.
-3. **Arterial faceted geometry** (`aHi` upper-left + `aMid` lower-right) locking directly into the Subject's declared sockets.
-
-### The 8 Round-1 Acts (Orthogonal Topologies)
-
-| Act | Plain meaning | Physical operation on Subject | Topology |
-|---|---|---|---|
-| `forge` | Make new / build | Subject scales `0.84` and drops `+4.2 u`; V-notch carved at `crown`; 4-point crimson star erupts upward from the steel. | Top emergence (`↑`) |
-| `mend` | Repair / fix / heal | `3.8 u` dark fracture slices across `heart` at `cutAngle`; twin crimson staples bridge perpendicular across the crack. | Diagonal suture (`╲` + staples) |
-| `surge` | Speed up / optimize | Subject scales `0.85` and thrusts `+4.6 u` right; twin swept crimson wake-blades bite into the trailing `flankL`. | Left thrust (`→`) |
-| `ward` | Protect / guard / verify | Subject scales `0.78` and lifts `-4.2 u` intact into twin forged crimson bastion jaws cradling `base` (echoes Ichor's brand wings). Mask is a thin halo ONLY along the blade edge — never amputate the subject. | Lower embrace (`⌣`) |
-| `bind` | Connect / link / sync | Subject scales `0.86`; twin crimson conduit clasps bite `1.5 u` onto `flankL` and `flankR` and bridge straight to the Ground's inner walls. | Horizontal bridge (`↔`) |
-| `sever` | Cut away / remove / prune | Long double-bevel crimson blade slices diagonally through a `6.4 u` dark furrow across `heart`, always opposing `mend`'s angle (`+42°` vs `-42°`). | Diagonal slash (`╱`) |
-| `seek` | Find / search / inspect | Subject scales `0.84`; four inward crimson reticle corners frame `span` and a masked crimson diamond seats at `heart`. | Four corners + core (`◆`) |
-| `shift` | Move / replace / rename / reset | Subject scales `0.80`; twin opposing forged crimson sickle-blades orbit clockwise around `span`. | Orbital swap (`↻`) |
+| Act | Plain meaning | How it morphs by Subject `form` |
+|---|---|---|
+| `forge` | Make new / build | Uses bespoke `forgePart` when set; else grows upper-right red corner (`flat`), red cathedral crest (`standing`/`open`), upper-right red arc (`round`), or red spear-tip (`long`). |
+| `mend` | Repair / fix / heal | Glowing arterial weld + heavy clamp across real break: diagonal kintsugi (`flat`/`standing`), tight ring splice (`round`), vertical cleft + horizontal bar (`open`), horizontal shaft splint (`long`). |
+| `surge` | Speed up / optimize | Physically shears Subject (`skewX(-13)`) + trailing wake-blades (`flat`/`standing`/`open`), streams comet-plume (`round`), or cants shaft `+18°` with spine slipstream (`long`). |
+| `ward` | Protect / guard / verify | Armored top+bottom caps (`flat`), twin bastion wing-jaws under `base` (`standing`/`open`), twin perimeter crescent jaws (`round`), or twin vertical scabbard-rails (`long`). |
+| `bind` | Connect / link / sync | Horizontal conduit clasps biting `flankL`/`flankR` to Ground walls; adds wrapped shaft collar on `long`. |
+| `sever` | Take away ONLY | Double-bevel arterial slash cleaving through a `6.6 u` dark furrow opposing `mend`'s angle. |
+| `seek` | Find / show / inspect | 4 cardinal crosshair needles on `round`; 4 corner sight-brackets on angular forms + pierced `heart` diamond. |
+| `shift` | Replace / rename / move | Ghosted shadow-steel echo + masked arterial step-wedge (diagonal `↗` on `flat`/`long`, horizontal `→` on `standing`/`round`/`open`). |
+| `polish` | Clean / refine / clarify | Razor 4-point whetstone corner-glint + honed upper-left bevel (spine gleam on `long`, crescent rim on `round`, L-bevel on angular forms). |
+| `split` | Divide / branch / shard | Vertical crimson wedge driving through `heart`, physically parting left and right masked halves apart (`±2.8 u`). |
+| `merge` | Join / unify / converge | Opposing left & right arterial anvil-wedges pressing inward into a glowing vertical center fusion seam. |
+| `wake` | Trigger / automate | Tight-masked arterial lightning-needle striking `crown` + ignited `heart` diamond. |
 
 ---
 
-## 5. Ground Contract (Plates & Optical Seats)
+## 5. The 6 Shipped Grounds & Optical Seats
 
-Every Ground plate encodes quest size or kind through a distinct outer silhouette inside `2..62`, a two-tone faceted outer bevel (`bevelHi` upper-left, `bevelLo` lower-right), and an obsidian interior (`inner`).
-
-Crucially, each Ground declares its own **optical seat** `(seatX, seatY)`, **`scale`**, horizontal **`walls`** (for `bind`), optional **`wardPinch`** (for tapered bases like `shield`), and **contour-matched state paths** (`buildingTicks`, `judgeNotches`):
-
-| Ground | Silhouette | Quest kind | Optical seat | Scale |
+| Ground | Silhouette | Quest kind | Full seat / scale | Micro seat / scale |
 |---|---|---|---|---|
-| `tile` | Compact chamfered square (`6..58`) | Small, surgical, single-task quest | `(32, 32)` | `0.94` |
-| `hex` | Pointy-top hexagon (`3..61`) | System, engine, workflow, multi-part quest | `(32, 32)` | `0.93` |
-| `shield` | Angular forged heater shield (`5..61`) | Core user-facing feature, UX, or safety guarantee | `(32, 28.5)` | `0.88` (`wardPinch: 2.8`) |
-| `crest` | Stepped citadel medallion (`2..62`) | Flagship, milestone, or identity-defining quest | `(32, 32)` | `0.95` |
+| `tile` | Compact chamfered square (`5..59`) | Small single-task quest | `(32, 32)` / `0.92` | `(32, 32)` / `1.04` |
+| `hex` | Pointy-top Blood Atlas hexagon (`2.5..61.5`) | System, engine, infra, multi-part | `(32, 32)` / `0.90` | `(32, 32)` / `1.00` |
+| `shield` | Forged heater shield (`4.5..61.5`) | Core UX, safety, owner feature | `(32, 30.5)` / `0.88` (`wardPinch: 3.2`) | `(32, 30.5)` / `0.98` |
+| `crest` | Winged sovereign citadel honour-crest (`1.5..62.5`) | Flagship / identity milestone | `(32, 33)` / `0.90` | `(32, 33)` / `1.00` |
+| `diamond` | Chamfered 4-point Blood Atlas lozenge (`2..62`) | Research, review, audit, spike | `(32, 32)` / `0.78` (`wardPinch: 4`) | `(32, 32)` / `0.88` |
+| `arch` | Pointed gothic archway (`2.5..59`) | Shared space, Rooms, team, guests | `(32, 35)` / `0.89` | `(32, 35)` / `0.99` |
 
 ---
 
-## 6. State Overlays (Drawn by the App)
+## 6. Choosing a Sigil & Handover Checklist
 
-States never alter the Subject or Act geometry; they transform the palette and the Ground's outer rim:
-
-- **`planned`** (*Not yet lit*): Palette desaturates to muted pewter; solid bevel hides; outer contour renders as a `2 u` dashed steel rim (`5 3.5`).
-- **`building`** (*Being built*): Live forged silver + arterial red; two `2.6 u` arterial forging ticks hug the Ground's exact upper-left and lower-right bevel corners.
-- **`judge`** (*With the Judge*): High-contrast pure-silver outer trial rim (`#e9edf5` on dark, `#1c2029` on light) with four arterial-red inward cardinal trial notches biting the bevel (echoes the Blood Atlas Judge node).
-- **`live`** (*Shipped & permanently lit*): Brightest silver + solid `2.4 u` arterial-red outer seal + deep crimson-lit obsidian interior (`#26070d`).
-
----
-
-## 7. Honest Awkward Pairs & How the Grammar Avoids Them
-
-All `16 × 8 × 4 = 512` combinations were rendered and visually inspected. Geometrically, **all 512 render cleanly without clipping, amputations, or unreadable collisions**. Five pairs are flagged in `AVOIDED_PAIRS` (`src/web/game/sigil/catalogue.ts`) because they double in meaning or tighten detail at `20 px`:
-
-1. **`lens + seek`** (*semantic double*): Both say "search/inspect". Prefer the thing being searched + `seek` (e.g. `scroll + seek`), or `lens + forge/surge` when building or speeding up search itself.
-2. **`chain + bind`** (*semantic double*): Both say "link together". Prefer the concrete items being connected (`gate + bind`, `voice + bind`), or `chain + ward/surge`.
-3. **`blade + sever`** (*semantic double*): A blade cut by a blade repeats the cutting verb and narrows the vertical shaft. Prefer the target being cut + `sever` (`bell + sever`, `gate + sever`).
-4. **`hourglass + surge`** (*semantic double*): Prefer the concrete thing sped up + `surge` (`blade + surge`, `anvil + surge`); reserve `hourglass + surge` only for timers/ETAs themselves.
-5. **`eye + seek`** (*tight at 20 px*): The `seek` heart-pip replaces the eye's vertical slit; clear at `64 px`, tighter in `20 px` monochrome. Prefer `eye + forge/mend/shift` for media work.
-
-`validateSigilChoice()` checks exact piece names, suggests nearest plain-word matches on typos, and returns a structured warning if a Leader picks an avoided pair.
-
----
-
-## 8. Artist Verification Checklist (Required Before Shipping Any New Piece)
-
-Before adding a Subject, Act, or Ground from [`docs/sigils/plan.md`](plan.md):
-
-1. **Pure 20 px silhouette test**: Render Subject alone in `theme: "silhouette"` (`#08090c` on `#ffffff`) at `20 px`. Someone who does not know its name must recognize it immediately.
-2. **Weight parity**: Place it beside `anvil`, `bell`, `map`, and `key` at `20 px` and `64 px`. Optical fill must match (`~280–340 u²`).
-3. **Full matrix sweep**: Render the new piece against ALL existing Acts and ALL Grounds in headless Chromium (`20, 32, 64, 160 px` on dark `#08090c` and light `#f5f6f8`), inspect every cell visually, and tune sockets (`heart`, `flankL`, `flankR`, `cutAngle`, `mendOffset`) until zero collisions remain.
-4. **Budget gate**: Verify `<= 8` shapes and `<= 1.2 KB` per piece, and confirm 60 composed sigils render in `< 2 ms`.
+- **Planned quests (Leader):** Leader reads `LEADER_CATALOGUE` (`1,726` chars, `< 3,000` budget) and outputs `{ subject, act, ground }`, checked by `validateSigilChoice()`.
+- **Fallback without Leader choice:** `chooseFor(title, goal)` scores EN/PT/DE plain-word vocabularies with whole-word root deduplication, avoids `AVOIDED_PAIRS`, and returns `"none"` rather than guessing wrong.
+- **Before merging any new piece from [`docs/sigils/plan.md`](plan.md):**
+  1. Pass the 20 px black-on-white silhouette test (`theme: "silhouette"`).
+  2. Render against all 12 acts and all 6 grounds in Chromium at `20` (micro), `32`, `64`, and `152 px` on dark & light and visually inspect every cell.
+  3. Add EN, PT, and DE `near` words to `catalogue.ts` and keep `LEADER_CATALOGUE.length < 3000`.
+  4. Run `bun run check` (`deploy/tests/quest-sigils.ts` verifies shape/byte budgets, all combinations, `< 2 ms` for 60 sigils, and `chooseFor`).
