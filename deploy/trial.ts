@@ -443,6 +443,8 @@ const origRunning = going.probe.running
 const origLiveTiming = { ...quests.liveTiming }
 const origCleanupWaits = [...cleanupMod.cleanupTiming.waits]
 const origHomeTiming = { ...homeMod.homeTiming }
+const origStopTiming = { ...t3.stopTiming }
+const origFreshTiming = { ...god.freshTiming }
 
 function setHomeUrl(url: string) {
   const cur = store.get("settings", "main")
@@ -542,6 +544,8 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
   Object.assign(quests.liveTiming, origLiveTiming)
   cleanupMod.cleanupTiming.waits = [...origCleanupWaits]
   Object.assign(homeMod.homeTiming, origHomeTiming)
+  Object.assign(t3.stopTiming, origStopTiming)
+  Object.assign(god.freshTiming, origFreshTiming)
   setHomeUrl("")
   clearRefuseSettle()
   fullServers = false
@@ -585,6 +589,8 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
     Object.assign(quests.liveTiming, origLiveTiming)
     cleanupMod.cleanupTiming.waits = [...origCleanupWaits]
     Object.assign(homeMod.homeTiming, origHomeTiming)
+    Object.assign(t3.stopTiming, origStopTiming)
+    Object.assign(god.freshTiming, origFreshTiming)
     setHomeUrl("")
     clearRefuseSettle()
   }
@@ -9730,6 +9736,465 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       push.stop()
       models.clearLimits()
     }
+  })
+
+  // --- Fresh start scenarios a to h ---
+
+  await scenario("fresh start a: idle reset cuts history, changes title, settles old thread and ignores double press", async c => {
+    t3.stopTiming.pollMs = 40
+    god.freshTiming.retryMs = 60
+    god.freshTiming.giveUpMs = 5_000
+    const p = c.project({ push: "alone" })
+    const godTurns: RecordedTurn[] = []
+    c.agent(byRole({
+      god: t => {
+        godTurns.push(t)
+        const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
+        return json({
+          reply: godTurns.length === 1 ? "OLD_GOD_REPLY_SECRET" : "FRESH_GOD_REPLY_OK",
+          notes: tags.map(id => ({ id, became: "answer" })),
+        })
+      },
+    }))
+
+    const m1 = god.wish(p, { text: "OLD_OWNER_MESSAGE_SECRET" })
+    await c.waitUntil("first God turn answered", () => c.store.get("message", m1.id)?.note === "done" && c.store.get("project", p.id)?.god?.ended)
+    const oldRun = c.store.get("project", p.id)!.god!
+    need(godTurns.length === 1 && godTurns[0]!.title === `[GOD] ${p.name}`, `Unexpected initial God title: ${godTurns[0]?.title}`)
+
+    // Refuse settle once to verify 10-min retry (shortened via freshTiming.retryMs) keeps it in leaving then succeeds.
+    refuseSettle(oldRun.thread, 1, "Busy settling")
+
+    // Double press with the same `after` makes exactly one fresh start.
+    const line1 = god.startFresh({ project: p.id, after: "" })
+    const line2 = god.startFresh({ project: p.id, after: "" })
+    need(!!line1 && line2 === undefined, `Double press must make one fresh start, got line1=${JSON.stringify(line1)} line2=${JSON.stringify(line2)}`)
+    need(c.store.get("project", p.id)?.fresh?.length === 1, "Project.fresh must have 1 entry.")
+    need(c.store.get("project", p.id)?.leaving?.some(r => r.thread === oldRun.thread), "Old thread must be in leaving.")
+
+    // Wait for retry to settle old thread and remove it from leaving.
+    await c.waitUntil("old thread settled and removed from leaving", () =>
+      readFakeThread(oldRun.thread)?.settled === true && !c.store.get("project", p.id)?.leaving?.length)
+
+    // Give-up after a day drops an expired leaving entry without hanging forever.
+    const expiredRun = { server: "alpha", thread: "thr-expired", link: "t3://trial/expired", model: p.models.god, started: Date.now() - 10_000, ended: Date.now() - 10_000 }
+    c.store.save("project", { ...c.store.get("project", p.id)!, leaving: [expiredRun] })
+    await c.waitUntil("expired leaving run given up", () => !c.store.get("project", p.id)?.leaving?.length)
+
+    // Write a post-line Ichor/quest notice and a new owner message; the fresh God sees post-line notice and NOTHING from before the line.
+    quests.tellChat("post-fresh-notice", p.id, "POST_LINE_QUEST_UPDATE")
+    const m2 = god.wish(c.store.get("project", p.id)!, { text: "FRESH_OWNER_MESSAGE" })
+    await c.waitUntil("fresh God turn answered", () => c.store.get("message", m2.id)?.note === "done" && c.store.get("project", p.id)?.god?.ended)
+
+    const turnCount = Number(godTurns.length)
+    need(turnCount === 2, `Expected 2 God turns, saw ${turnCount}.`)
+    const second = godTurns[1]!
+    need(second.thread !== oldRun.thread, "Fresh start must create a new thread.")
+    need(second.title.startsWith("[GOD] ") && second.title.endsWith(` #${line1!.id.slice(-6)}`) && second.title !== godTurns[0]!.title,
+      `Fresh God title must differ and keep [GOD] prefix: ${second.title}`)
+    need(!second.message.includes("OLD_OWNER_MESSAGE_SECRET") && !second.message.includes("OLD_GOD_REPLY_SECRET"),
+      `Recorded first message of fresh thread leaked pre-line history:\n${second.message}`)
+    need(second.message.includes("POST_LINE_QUEST_UPDATE") && second.message.includes("FRESH_OWNER_MESSAGE"),
+      `Recorded first message of fresh thread missed post-line content:\n${second.message}`)
+  })
+
+  await scenario("fresh start b: reset during a running turn ignores late answer and settles old thread", async c => {
+    t3.stopTiming.pollMs = 40
+    const homeRepo = makeBareRepo({ "README.md": "# Home\n" })
+    setHomeUrl(homeRepo)
+    await homeMod.refresh()
+
+    const p = c.project({ push: "alone" })
+    let runningThread = ""
+    let godCalls = 0
+    c.agent(byRole({
+      god: t => {
+        godCalls++
+        if (godCalls === 1) {
+          runningThread = t.thread
+          // Stay running so reading() watches it.
+          return { text: "", status: "running" }
+        }
+        if (t.thread === runningThread) {
+          // STOP message arrives at the old thread.
+          return "Stopped."
+        }
+        const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
+        return json({ reply: "Clean fresh reply", notes: tags.map(id => ({ id, became: "answer" })) })
+      },
+    }))
+
+    const m1 = god.wish(p, { text: "Do something slow before reset" })
+    await c.waitUntil("old God turn is reading", () => !!runningThread && !!c.store.get("project", p.id)?.reading?.length)
+
+    // Reset while the turn is running (drop m1 so we can also test late answer makes zero side effects).
+    const line = god.startFresh({ project: p.id, after: "", drop: [m1.id] })
+    need(!!line, "Fresh start during running turn must succeed.")
+    need(!c.store.get("project", p.id)?.god && !c.store.get("project", p.id)?.reading, "Running god and reading must be cleared.")
+
+    // Simulate the old thread finishing with a rich late answer trying EVERY side effect.
+    const lateTag = m1.id.slice(-6)
+    finishFakeThread(runningThread, json({
+      reply: "LATE_ANSWER_MUST_BE_IGNORED",
+      notes: [{ id: lateTag, became: "quest" }],
+      quests: [{ title: "Late quest", goal: "Must never be posted", notes: [lateTag] }],
+      remember: ["LATE_MEMORY_MUST_BE_IGNORED"],
+      routines: [{ when: "every monday at 09:00", text: "Late routine" }],
+      save: [{ file: "god/INSTRUCTIONS.md", text: "LATE_FILE", why: "late" }],
+    }))
+
+    // Wait for old thread to be settled and leaving cleared.
+    await c.waitUntil("old running thread settled", () =>
+      readFakeThread(runningThread)?.settled === true && !c.store.get("project", p.id)?.leaving?.length)
+
+    // Confirm ZERO side effects from the late answer.
+    need(!c.store.all("message").some(m => m.text.includes("LATE_ANSWER_MUST_BE_IGNORED")), "Late answer wrote a reply message.")
+    need(c.store.all("quest").filter(q => q.project === p.id).length === 0, "Late answer posted a quest.")
+    need(!(c.store.get("project", p.id)?.memory ?? []).some(m => m.text.includes("LATE_MEMORY")), "Late answer wrote memory.")
+    need(c.store.all("habit").filter(h => h.project === p.id).length === 0, "Late answer created a routine.")
+    need(!c.store.all("message").some(m => m.saved?.length), "Late answer saved a file.")
+
+    // A new message after reset gets a clean fresh turn.
+    const m2 = god.wish(c.store.get("project", p.id)!, { text: "After running reset" })
+    await c.waitUntil("new turn answered", () => c.store.get("message", m2.id)?.note === "done")
+    const freshTurn = c.turns.find(t => t.thread !== runningThread && t.title.startsWith("[GOD]"))
+    need(!!freshTurn && !freshTurn.message.includes("Do something slow before reset") && !freshTurn.message.includes("LATE_ANSWER"),
+      `Fresh turn leaked pre-line content:\n${freshTurn?.message}`)
+  })
+
+  await scenario("fresh start c: open notes kept including given-up go to fresh God, dropped ones stay dropped", async c => {
+    const p = c.project({ push: "alone" })
+    const other = c.project({ push: "alone" })
+    const keep1 = god.wish(p, { text: "OPEN_KEEP_NORMAL" })
+    const keep2 = god.wish(p, { text: "OPEN_KEEP_GIVEN_UP" })
+    c.store.save("message", { ...keep2, missed: 3, state: "failed" })
+    const dropMe = god.wish(p, { text: "OPEN_DROP_ME" })
+    const otherOpen = god.wish(other, { text: "OTHER_WORKSPACE_OPEN" })
+    // Also a closed message before the line that must NOT be sent.
+    c.store.save("message", { id: c.store.newId(), project: p.id, from: "god", text: "CLOSED_OLD_CONTEXT", at: Date.now() })
+
+    // Pass both dropMe and otherOpen in drop; only dropMe belongs to this place.
+    const line = god.startFresh({ project: p.id, after: "", drop: [dropMe.id, otherOpen.id] })
+    need(line?.kept === 2, `Expected line.kept === 2, got ${JSON.stringify(line)}`)
+
+    const droppedDoc = c.store.get("message", dropMe.id)!
+    need(droppedDoc.note === "done" && droppedDoc.became?.kind === "dropped" && droppedDoc.became?.why === "Fresh start",
+      `Dropped note has wrong state: ${JSON.stringify(droppedDoc)}`)
+    const kept1Doc = c.store.get("message", keep1.id)!
+    const kept2Doc = c.store.get("message", keep2.id)!
+    need(kept1Doc.note === "open" && kept1Doc.missed === 0 && kept1Doc.state === undefined, `keep1 bad: ${JSON.stringify(kept1Doc)}`)
+    need(kept2Doc.note === "open" && kept2Doc.missed === 0 && kept2Doc.state === undefined, `Given-up note must be reset to missed=0, no state: ${JSON.stringify(kept2Doc)}`)
+    need(c.store.get("message", otherOpen.id)?.note === "open", "Open note of another workspace must not be dropped.")
+
+    let seenPrompt = ""
+    c.agent(byRole({
+      god: t => {
+        if (t.title.includes(p.name)) seenPrompt = t.message
+        const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
+        return json({ reply: "Dealt with kept notes", notes: tags.map(id => ({ id, became: "answer" })) })
+      },
+    }))
+    await c.waitUntil("both kept open notes answered by fresh God", () =>
+      c.store.get("message", keep1.id)?.note === "done" && c.store.get("message", keep2.id)?.note === "done")
+
+    need(seenPrompt.includes("OPEN_KEEP_NORMAL") && seenPrompt.includes("OPEN_KEEP_GIVEN_UP"),
+      `Fresh God did not receive both kept open notes:\n${seenPrompt}`)
+    need(!seenPrompt.includes("OPEN_DROP_ME") && !seenPrompt.includes("CLOSED_OLD_CONTEXT"),
+      `Fresh God received dropped or pre-line closed message:\n${seenPrompt}`)
+  })
+
+  await scenario("fresh start d: with and without forgetting memory and Undo keeping newer facts", async c => {
+    const p = c.project({
+      push: "alone",
+      memory: [
+        { id: "mem-1", text: "Always use Bun", from: "the owner", at: 100 },
+        { id: "mem-2", text: "Keep replies short", from: "the owner", at: 200 },
+      ],
+    })
+
+    // 1. Fresh start without forget keeps memory and makes no routine.
+    const l1 = god.startFresh({ project: p.id, after: "", forget: false })!
+    need(l1.routine === undefined && c.store.get("project", p.id)?.memory?.length === 2, "forget:false must keep memory and create no routine.")
+
+    // 2. Fresh start with forget empties memory and saves a Routine with kind:'fresh'.
+    const l2 = god.startFresh({ project: p.id, after: l1.id, forget: true })!
+    need(!!l2.routine && c.store.get("project", p.id)?.memory?.length === 0, "forget:true must empty memory and save routine id on line.")
+    const routine = c.store.get("routine", l2.routine!)!
+    need(routine.kind === "fresh" && routine.state === "done" && routine.changes?.[0] === "Forgot 2 facts",
+      `Unexpected fresh routine: ${JSON.stringify(routine)}`)
+
+    // 3. Add a newer fact AND a same-text duplicate of mem-1 before Undo.
+    c.store.save("project", {
+      ...c.store.get("project", p.id)!,
+      memory: [
+        { id: "mem-dup", text: "always use bun!", from: "the owner", at: 300 },
+        { id: "mem-new", text: "Prefer small commits", from: "the owner", at: 400 },
+      ],
+    })
+
+    // 4. Undo succeeds even though memory changed, restores forgotten facts, keeps newer one, dedupes same text.
+    const undone = careMod.undo(routine.id)
+    need(undone.state === "undone", "Routine must become undone.")
+    const restored = c.store.get("project", p.id)!.memory ?? []
+    need(restored.length === 3, `Expected 3 unique facts after Undo, got ${restored.length}: ${JSON.stringify(restored)}`)
+    need(restored.some(m => m.id === "mem-1") && restored.some(m => m.id === "mem-2") && restored.some(m => m.id === "mem-new"),
+      `Undo lost a fact: ${JSON.stringify(restored)}`)
+
+    // 5. Second Undo is refused.
+    let secondRefused = false
+    try { careMod.undo(routine.id) } catch { secondRefused = true }
+    need(secondRefused, "Second Undo must be refused.")
+
+    // 6. forget:true when memory is already empty creates NO routine.
+    c.store.save("project", { ...c.store.get("project", p.id)!, memory: [] })
+    const l3 = god.startFresh({ project: p.id, after: l2.id, forget: true })!
+    need(l3.routine === undefined, "forget:true with empty memory must create no routine.")
+
+    // 7. Tidy routine still refuses Undo when memory changed since.
+    const tidyRoutine = c.store.save("routine", {
+      id: c.store.newId(),
+      project: p.id,
+      kind: "tidy",
+      state: "done",
+      at: Date.now(),
+      ended: Date.now(),
+      changes: ["Dropped 1"],
+      undo: [{ kind: "project", doc: { id: p.id, memory: { before: [{ id: "a", text: "A", at: 1 }], after: [] } } }],
+    })
+    c.store.save("project", { ...c.store.get("project", p.id)!, memory: [{ id: "b", text: "Changed since", at: 2 }] })
+    let tidyRefused = false
+    try { careMod.undo(tidyRoutine.id) } catch { tidyRefused = true }
+    need(tidyRefused, "Tidy Undo must still refuse when memory changed since.")
+  })
+
+  await scenario("fresh start e: room reset isolates from own chat and resets all workspaces in room", async c => {
+    t3.stopTiming.pollMs = 40
+    const p1 = c.project({ name: "Atlas", push: "alone" })
+    const p3 = c.project({ name: "Former", push: "alone" })
+    const room = c.store.save("room", { id: c.store.newId(), name: "Lounge", owner: "owner", members: ["owner"], gods: [p1.id], at: Date.now() })
+
+    // Give p3 (no longer in room.gods!) an existing hall run for this room to prove it gets cleared too.
+    const oldP3Hall = { server: "alpha", thread: "thr-p3-old", link: "t3://trial/p3-old", model: p3.models.god, started: Date.now() - 1_000, ended: Date.now() - 500 }
+    c.store.save("project", { ...p3, halls: { [room.id]: oldP3Hall } })
+
+    const roomTurns: RecordedTurn[] = []
+    c.agent(byRole({
+      god: t => {
+        if (t.title.includes("Lounge")) roomTurns.push(t)
+        const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
+        return json({ reply: `Ack ${t.title}`, notes: tags.map(id => ({ id, became: "answer" })) })
+      },
+    }))
+
+    // Have conversations in BOTH p1's own chat and in room Lounge.
+    const ownM1 = god.wish(p1, { text: "OWN_CHAT_BEFORE" })
+    await c.waitUntil("own chat answered", () => c.store.get("message", ownM1.id)?.note === "done" && c.store.get("project", p1.id)?.god?.ended)
+    const ownThreadBefore = c.store.get("project", p1.id)!.god!.thread
+
+    const roomM1 = god.wish(p1, { text: "ROOM_SECRET_BEFORE", room: room.id })
+    await c.waitUntil("room chat answered", () => c.store.get("message", roomM1.id)?.note === "done" && c.store.get("project", p1.id)?.halls?.[room.id]?.ended)
+    const roomThreadBefore = c.store.get("project", p1.id)!.halls![room.id]!.thread
+
+    // Forget is refused in a room.
+    let roomForgetRefused = false
+    try { god.startFresh({ room: room.id, after: "", forget: true }) } catch { roomForgetRefused = true }
+    need(roomForgetRefused, "forget:true must be refused for a room.")
+
+    // Reset room Lounge.
+    const roomLine = god.startFresh({ room: room.id, after: "" })!
+    need(c.store.get("project", p1.id)?.god?.thread === ownThreadBefore, "Room reset must leave owner's own chat thread untouched.")
+    need(!c.store.get("project", p1.id)?.halls?.[room.id], "Room reset must clear p1's hall run.")
+    need(!c.store.get("project", p3.id)?.halls?.[room.id], "Room reset must also clear halls[room] of a God no longer in the room.")
+    need(c.store.get("project", p3.id)?.leaving?.some(r => r.thread === oldP3Hall.thread), "Former room God's hall run must go to leaving.")
+
+    // Send a new message in Lounge: fresh thread, different title, nothing from before room's line.
+    const roomM2 = god.wish(c.store.get("project", p1.id)!, { text: "ROOM_AFTER_FRESH", room: room.id })
+    await c.waitUntil("fresh room turn answered", () => c.store.get("message", roomM2.id)?.note === "done" && c.store.get("project", p1.id)?.halls?.[room.id]?.ended)
+    const freshRoomTurn = roomTurns.at(-1)!
+    need(freshRoomTurn.thread !== roomThreadBefore, "Fresh room turn must start a new thread.")
+    need(freshRoomTurn.title.startsWith("[GOD] ") && freshRoomTurn.title.endsWith(` #${roomLine.id.slice(-6)}`),
+      `Fresh room title must include line mark: ${freshRoomTurn.title}`)
+    need(!freshRoomTurn.message.includes("ROOM_SECRET_BEFORE") && !freshRoomTurn.message.includes("OWN_CHAT_BEFORE"),
+      `Fresh room turn leaked old messages:\n${freshRoomTurn.message}`)
+
+    // Now reset p1's own chat: room Lounge's hall run must stay untouched!
+    const roomThreadAfter = c.store.get("project", p1.id)!.halls![room.id]!.thread
+    god.startFresh({ project: p1.id, after: "" })
+    need(c.store.get("project", p1.id)?.halls?.[room.id]?.thread === roomThreadAfter,
+      "Workspace own-chat reset must leave room hall thread untouched.")
+  })
+
+  await scenario("fresh start f: survives restart, server switch and model switch, and finishes leaving threads", async c => {
+    t3.stopTiming.pollMs = 40
+    const p = c.project({ rule: "only", servers: ["alpha"], push: "alone" })
+    c.agent(byRole({
+      god: t => {
+        const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
+        return json({ reply: `Reply from ${t.model}`, notes: tags.map(id => ({ id, became: "answer" })) })
+      },
+    }))
+
+    const m1 = god.wish(p, { text: "PRE_RESTART_SECRET" })
+    await c.waitUntil("first turn done", () => c.store.get("message", m1.id)?.note === "done" && c.store.get("project", p.id)?.god?.ended)
+    const oldRun = c.store.get("project", p.id)!.god!
+
+    // Start fresh WITHOUT ticking yet so oldRun stays persisted in leaving (as across a crash/restart).
+    const line = god.startFresh({ project: p.id, after: "" })!
+    need(c.store.get("project", p.id)?.leaving?.some(r => r.thread === oldRun.thread), "leaving must persist old thread.")
+
+    // Verify both fresh and leaving are persisted in SQLite on disk.
+    const { Database } = await import("bun:sqlite")
+    const db = new Database(`${ichorHome}/ichor.db`, { readonly: true })
+    const row = db.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'project' AND id = ?").get(p.id)!
+    db.close()
+    const onDisk = JSON.parse(row.json) as Project
+    need(onDisk.fresh?.some(f => f.id === line.id) && onDisk.leaving?.some(r => r.thread === oldRun.thread),
+      "Project.fresh and Project.leaving must be stored on disk.")
+
+    // Switch to another server ("beta") and another model, then send a new message.
+    const switched = c.store.save("project", {
+      ...c.store.get("project", p.id)!,
+      rule: "only",
+      servers: ["beta"],
+      models: { ...p.models, god: "claudeAgent/claude-sonnet-4-5:medium" },
+    })
+    const m2 = god.wish(switched, { text: "AFTER_SERVER_MODEL_SWITCH" })
+    await c.waitUntil("switched turn answered and leaving settled", () =>
+      c.store.get("message", m2.id)?.note === "done"
+      && readFakeThread(oldRun.thread)?.settled === true
+      && !c.store.get("project", p.id)?.leaving?.length)
+
+    const switchedTurn = c.turns.at(-1)!
+    need(switchedTurn.model === "claudeAgent/claude-sonnet-4-5:medium", `Expected new model, got ${switchedTurn.model}`)
+    need(c.store.get("project", p.id)?.god?.server === "beta", `Expected new server beta, got ${c.store.get("project", p.id)?.god?.server}`)
+    need(!switchedTurn.message.includes("PRE_RESTART_SECRET"),
+      `After server/model switch, first turn leaked pre-line history:\n${switchedTurn.message}`)
+  })
+
+  await scenario("fresh start g: quests go on and post-line quest messages count as new", async c => {
+    const p = c.project({ push: "alone" })
+    const oldMsg = god.wish(p, { text: "OLD_CHAT_BEFORE_QUEST" })
+    c.store.save("message", { ...oldMsg, note: "done", became: { kind: "answer" } })
+
+    let postFreshGodPrompt = ""
+    c.agent(byRole({
+      leader: json({
+        summary: "Add keep.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write keep", brief: "Write keep.txt", role: "builder", done_means: "keep.txt exists", files: ["keep.txt"], after: [] }],
+        tests: ["keep.txt exists"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("keep.txt", "kept\n")
+        t.ship("Add keep.txt")
+        return json({ done: true, summary: "Wrote keep.txt", checks: [{ what: "cat keep.txt", passed: true, saw: "kept" }] })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Delivered keep.txt cleanly.", evidence: ["keep.txt exists"], problems: [] }),
+      god: t => {
+        postFreshGodPrompt = t.message
+        const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
+        return json({ reply: "Saw delivery", notes: tags.map(id => ({ id, became: "answer" })) })
+      },
+    }))
+
+    // Post a quest, then immediately start fresh while the quest runs.
+    const q = c.post(p, { title: "Keep going after fresh start", goal: "keep.txt exists" })
+    const line = god.startFresh({ project: p.id, after: "" })!
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(c.mainFile(p, "keep.txt") === "kept\n", "Quest must go on and deliver after fresh start.")
+
+    // The delivery message written after the line must have at >= line.at and appear in the fresh God's history.
+    const doneMsg = c.store.all("message").find(m => m.project === p.id && m.quest === done.id && m.id.startsWith("done-"))
+    need(!!doneMsg && doneMsg.at >= line.at, `Delivery message must be after fresh line: ${JSON.stringify(doneMsg)}`)
+
+    const mAfter = god.wish(c.store.get("project", p.id)!, { text: "What just shipped?" })
+    await c.waitUntil("post-delivery fresh turn done", () => c.store.get("message", mAfter.id)?.note === "done")
+    need(postFreshGodPrompt.includes("Delivered keep.txt cleanly.") && !postFreshGodPrompt.includes("OLD_CHAT_BEFORE_QUEST"),
+      `Fresh God prompt should see post-line delivery and not pre-line chat:\n${postFreshGodPrompt}`)
+  })
+
+  await scenario("fresh start h: archived places refuse fresh start and late follow-up turn is ignored", async c => {
+    t3.stopTiming.pollMs = 40
+    const homeRepo = makeBareRepo({ "god/INSTRUCTIONS.md": "Secret folder note for follow-up.\n" })
+    setHomeUrl(homeRepo)
+    await homeMod.refresh()
+
+    // 1. Archived workspace and archived room refuse fresh start with the usual sentences.
+    const pArch = c.project({ archived: Date.now() })
+    let projErr = ""
+    try { god.startFresh({ project: pArch.id, after: "" }) } catch (e) { projErr = e instanceof Error ? e.message : String(e) }
+    need(projErr === "This workspace is archived. Bring it back first.", `Wrong archived workspace error: ${projErr}`)
+
+    const rArch = c.store.save("room", { id: c.store.newId(), name: "Archived Room", owner: "owner", members: ["owner"], gods: [], at: Date.now(), archived: Date.now() })
+    let roomErr = ""
+    try { god.startFresh({ room: rArch.id, after: "" }) } catch (e) { roomErr = e instanceof Error ? e.message : String(e) }
+    need(roomErr === "This room is archived. Bring it back first.", `Wrong archived room error: ${roomErr}`)
+
+    // 2. Quest-11 follow-up turn (read) interrupted by startFresh: late follow-up answer is ignored and turns are cleared.
+    const p = c.project({ push: "alone" })
+    let releaseFollowUp!: () => void
+    const followGate = new Promise<void>(r => { releaseFollowUp = r })
+    let followReached!: () => void
+    const followStarted = new Promise<void>(r => { followReached = r })
+    let oldThread = ""
+    let stepNum = 0
+
+    c.agent(byRole({
+      god: async t => {
+        stepNum++
+        if (stepNum === 1) {
+          oldThread = t.thread
+          // Ask for a folder read -> triggers sendFollowUp in reading()!
+          return json({ read: ["god/INSTRUCTIONS.md"] })
+        }
+        if (t.thread === oldThread && t.message.includes("Stop now.")) {
+          return "Stopped."
+        }
+        if (t.thread === oldThread) {
+          // Hold follow-up turn in flight so startFresh fires while sendFollowUp is awaiting tellRun!
+          followReached()
+          await followGate
+          const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
+          return json({
+            reply: "LATE_FOLLOWUP_MUST_BE_IGNORED",
+            notes: tags.map(id => ({ id, became: "answer" })),
+            remember: ["LATE_FOLLOWUP_MEMORY"],
+          })
+        }
+        const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
+        return json({ reply: "Clean after follow-up reset", notes: tags.map(id => ({ id, became: "answer" })) })
+      },
+    }))
+
+    const m1 = god.wish(p, { text: "Read instructions and answer" })
+    // Kick ticks until the follow-up turn starts executing in the fake agent.
+    const followWait = c.waitUntil("follow-up in flight", () => false, 15_000).catch(() => {})
+    await Promise.race([followStarted, Bun.sleep(10_000)])
+    need(!!oldThread, "First step did not start.")
+
+    // Press Start fresh while follow-up is awaiting!
+    const line = god.startFresh({ project: p.id, after: "", drop: [m1.id] })
+    need(!!line, "Fresh start during follow-up must succeed.")
+    need(!c.store.get("project", p.id)?.turns, "Fresh start must clear carried turns of the place.")
+
+    // Release the late follow-up answer and wait for old thread to settle.
+    releaseFollowUp()
+    void followWait
+    await c.waitUntil("old follow-up thread settled", () =>
+      readFakeThread(oldThread)?.settled === true && !c.store.get("project", p.id)?.leaving?.length)
+
+    need(!c.store.all("message").some(m => m.text.includes("LATE_FOLLOWUP_MUST_BE_IGNORED")),
+      "Late follow-up answer must not write a reply.")
+    need(!(c.store.get("project", p.id)?.memory ?? []).some(m => m.text.includes("LATE_FOLLOWUP_MEMORY")),
+      "Late follow-up answer must not write memory.")
+
+    const m2 = god.wish(c.store.get("project", p.id)!, { text: "Fresh after follow-up" })
+    await c.waitUntil("new turn after follow-up reset answered", () => c.store.get("message", m2.id)?.note === "done")
+    const freshTurn = c.turns.find(t => t.thread !== oldThread && t.title.startsWith("[GOD]"))
+    need(!!freshTurn && !freshTurn.message.includes("Read instructions and answer"),
+      `Fresh turn after follow-up reset leaked pre-line note:\n${freshTurn?.message}`)
   })
 } finally {
   cleanup()
