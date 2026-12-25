@@ -60,6 +60,7 @@ import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, us
 import { Markdown } from "../markdown.tsx"
 import { LimitModels } from "../model-places.tsx"
 import { changesHref } from "../places.ts"
+import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
 import { canOrderSmall, isBehind, shortModel } from "../promises.tsx"
 import { questPath } from "../ui.tsx"
 import { busy, clock, go, isShortCheck, over, safeLink, span, Tile, WorkspaceLogo } from "../ui.tsx"
@@ -1092,6 +1093,10 @@ function CardActionRow({
 }) {
   const [write, setWrite] = useState<"change" | "add">()
   const [draft, setDraft] = useState("")
+  const draftRef = useRef(draft)
+  draftRef.current = draft
+  const areaRef = useRef<HTMLTextAreaElement>(null)
+  const type = (t: string) => { draftRef.current = t; setDraft(t) }
   const mainAction = status.act?.what
 
   const hasModelPicker = can(q, "model") && !!q.wants && !over(q)
@@ -1106,18 +1111,21 @@ function CardActionRow({
   const showPause = canOrders && can(q, "pause") && full && ["posted", "planning", "working", "judging"].includes(q.state)
   const showStop = canOrders && can(q, "stop") && ((full && q.state !== "stopped") || q.state === "stuck")
 
+  const voice = useQuestVoice(q, write, setWrite, changes, !!adds)
+
   const showMainHere = !!act && !hidePrimary
   const hasAny = showMainHere || hasModelPicker || showAnyway || showResume || showAgain || changes || adds || showPause || showStop
-  if (!hasAny && !write) return null
+  if (!hasAny && !write) return voice.offers
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    const text = draft.trim()
-    if (text && tell(write === "change" && q.state === "asking" ? "change" : "say", text)) {
-      setDraft("")
+  const send = () => {
+    const text = draftRef.current.trim()
+    if (write && text && tell(write === "change" && q.state === "asking" ? "change" : "say", text)) {
+      notifySent(voice.field, text)
+      type("")
       setWrite(undefined)
     }
   }
+  const submit = (e: FormEvent) => { e.preventDefault(); send() }
 
   return (
     <>
@@ -1190,12 +1198,13 @@ function CardActionRow({
       {write && (
         <form className="gb-inline-form" onSubmit={submit}>
           <textarea
+            ref={areaRef}
             name="text"
             rows={3}
             autoFocus
             maxLength={8000}
             value={draft}
-            onChange={e => setDraft(e.target.value)}
+            onChange={e => type(e.target.value)}
             aria-label={write === "change" ? "What to change" : "What to add"}
             placeholder={write === "change" ? "What should be different?" : "What else should the Leader know or do?"}
             onKeyDown={e => {
@@ -1209,6 +1218,7 @@ function CardActionRow({
               }
             }}
           />
+          <Dictation field={voice.field} target={voice.target} value={draft} onChange={type} textarea={areaRef} onSend={send} hideOffer />
           <div className="gb-actions">
             <Button type="submit" kind="main" size="sm" disabled={!draft.trim()}>
               Send
@@ -1219,6 +1229,7 @@ function CardActionRow({
           </div>
         </form>
       )}
+      {voice.offers}
     </>
   )
 }
