@@ -6,6 +6,7 @@ import * as add from "./add.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { care, careNow, undo } from "./care.ts"
 import { defaults, elastic, go, stopAll } from "./elastic.ts"
+import { TYPES } from "./rent-sizes.ts"
 import { startFresh, wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
 import { habits, removeHabit, setHabit } from "./habits.ts"
@@ -152,6 +153,7 @@ function setRent(x: Record<string, unknown>) {
     most: opt(x.most, v => whole(v, 0, 20)) ?? old.most,
     day_usd: opt(x.day_usd, v => num(v, 0, 1_000)) ?? old.day_usd,
     month_usd: opt(x.month_usd, v => num(v, 0, 10_000)) ?? old.month_usd,
+    type: opt(x.type, v => one(v, TYPES)) ?? old.type,
     cpu: opt(x.cpu, v => whole(v, 1, 64)) ?? old.cpu,
     memory_gb: opt(x.memory_gb, v => whole(v, 1, 256)) ?? old.memory_gb,
     disk_gb: opt(x.disk_gb, v => whole(v, 1, 2_000)) ?? old.disk_gb,
