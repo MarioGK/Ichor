@@ -109,8 +109,22 @@ try {
     await plays(page, "back", "q5"); await plays(page, "wound", "q5")
     live.change("quest", "q5", { state: "judging", findings: [f(1, false)] })
     await plays(page, "healed", "q5")
-    // The card moves to another group, and the effect goes with it to its end.
+    // A tap is answered to the eye, on what was tapped.
+    await page.eval(`window.__answers = []; new MutationObserver(l => { for (const n of l.flatMap(m => [...m.addedNodes])) if (n.className === "tap-answer") window.__answers.push([n.dataset.kind, n.getBoundingClientRect().left, n.getBoundingClientRect().top]) }).observe(document.documentElement, { childList: true })`)
+    const at = await page.eval<[number, number, number, number]>(`(() => { const b = document.querySelector('.gb-ftab[data-group="run"]'); b.scrollIntoView({ block: "center" }); const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, r.x, r.y] })()`)
+    await page.tap([at[0], at[1]])
+    await page.waitFor(`window.__answers.length`, { label: "an answer to the tap", timeout: 3000 })
+    const [kind, x, y] = (await page.eval<[string, number, number][]>(`window.__answers`))[0]!
+    need(kind === "switch" && Math.abs(x - at[2]) < 2 && Math.abs(y - at[3]) < 2, `The answer is "${kind}" at ${x}, ${y} and not on the filter at ${at[2]}, ${at[3]}.`)
+    await page.waitFor(`!document.querySelector(".tap-answer")`, { label: "the end of the answer", timeout: 2000 })
+    await page.tap([at[0], at[1]])
+    await Bun.sleep(400)
+
+    // The card moves to another group, and the effect goes with it to its end. The numbers count, and the card is seen moving.
+    await page.eval(`window.__moves = []; { const a = Element.prototype.animate; Element.prototype.animate = function (k, o) { window.__moves.push([this.dataset?.quest ?? this.className, Object.keys(k[0] ?? {}).join()]); return a.call(this, k, o) } }`)
     live.change("quest", "q6", { state: "delivered", ended: now })
+    await page.waitFor(`window.__moves.some(m => m[0] === "q6" && m[1].includes("translate"))`, { label: "the card on its way to the other group", timeout: 5000 })
+    await page.waitFor(`window.__moves.some(m => String(m[0]).includes("gk-count"))`, { label: "a number that counts", timeout: 5000 })
     const went = await plays(page, "delivered", "q6")
     need(went.seen > 1500, `Going live is cut off after ${went.seen} ms.`)
     live.change("quest", "q7", { state: "delivered", ended: now + 1 })

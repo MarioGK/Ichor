@@ -28,15 +28,15 @@ export const MOMENT_FACTS: Record<MomentName, MomentFact> = {
   streak: { tells: "Three quests in a row passed at once", where: `${CARD}, else in the middle` },
 }
 
-export const MOVE_FACTS: Record<MoveFeel, { label: string; tells: string; moves: boolean }> = {
-  press: { label: "Press", tells: "A button is pressed", moves: true },
-  switch: { label: "Switch", tells: "Another page, tab or filter", moves: false },
-  open: { label: "Open", tells: "Something opens", moves: false },
-  close: { label: "Close", tells: "Something closes", moves: false },
-  tick: { label: "Tick", tells: "Something is chosen or done", moves: true },
-  send: { label: "Send", tells: "An order or a message goes out", moves: true },
-  count: { label: "Count", tells: "A number counts up", moves: false },
-  arm: { label: "Sure?", tells: "It asks for a second tap", moves: true },
+export const MOVE_FACTS: Record<MoveFeel, { label: string; tells: string }> = {
+  press: { label: "Press", tells: "A button is pressed" },
+  switch: { label: "Switch", tells: "Another page, tab or filter" },
+  open: { label: "Open", tells: "Something opens" },
+  close: { label: "Close", tells: "Something closes" },
+  tick: { label: "Tick", tells: "Something is chosen or done" },
+  send: { label: "Send", tells: "An order or a message goes out" },
+  count: { label: "Count", tells: "A number counts up" },
+  arm: { label: "Sure?", tells: "It asks for a second tap" },
 }
 
 /** `look`: which piece of the real page is shown (see effects-page.tsx). `once`: it moves one time, else as long as something goes on. */

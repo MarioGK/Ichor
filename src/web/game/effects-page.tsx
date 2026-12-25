@@ -120,9 +120,8 @@ export function EffectsPage() {
   function move(kind: MoveFeel, el: HTMLElement) {
     setAll(false)
     feel(kind, { el, sample: true })
-    const f = MOVE_FACTS[kind], buzz = typeof navigator.vibrate === "function"
-    const still = p.strength === "none" || reducedMotion()
-    setNote(!p.sound && (!f.moves || still) ? `${f.label}: only a sound${buzz && !still ? " and a buzz" : ""}. Turn sound on to hear it.` : `${f.label}: ${f.tells}`)
+    const f = MOVE_FACTS[kind], still = p.strength === "none" || reducedMotion()
+    setNote(still && !p.sound ? `${f.label}: nothing moves, so only its sound is left. Turn sound on to hear it.` : `${f.label}: ${f.tells}`)
     during(kind, 260)
   }
   function motion(f: MotionFact) {
@@ -168,7 +167,7 @@ export function EffectsPage() {
           })}</ul>
         </section>
         <section><h2>Answers to a tap</h2>
-          <ul>{MOVE_FEELS.map(k => <Row key={k} picture={<Play />} name={MOVE_FACTS[k].label} tells={MOVE_FACTS[k].tells} where={MOVE_FACTS[k].moves ? "Moves and sounds" : "Only sounds"} on={on === k} onPlay={el => move(k, el)} right={<><b>{today.moves[k] ?? 0}</b><small>today</small></>} />)}</ul>
+          <ul>{MOVE_FEELS.map(k => <Row key={k} picture={<Play />} name={MOVE_FACTS[k].label} tells={MOVE_FACTS[k].tells} on={on === k} onPlay={el => move(k, k === "count" ? el.querySelector<HTMLElement>(".fx-count b") ?? el : el)} right={<><b>{today.moves[k] ?? 0}</b><small>today</small></>} />)}</ul>
         </section>
         <section><h2>What moves on the pages</h2>
           <ul>{MOTION_FACTS.map(f => <Row key={f.look} picture={<Look look={f.look} on={on === f.look} turn={on === f.look || f.look === "count" ? turn : 0} />} name={f.label} tells={f.tells} where={f.where} on={on === f.look} onPlay={() => motion(f)} />)}</ul>
