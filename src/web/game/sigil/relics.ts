@@ -1,287 +1,273 @@
 /**
- * Ichor Trophy Hall Relic Forge — 8 Bases × 10 Work-Specific Cores × 10 Crowns (800 trophies).
- * Pure functions returning minimal 64x64 SVG strings. Lazy-load only on Trophy Hall views.
+ * Ichor Trophy Hall Relics — Curated Treasures Worth Owning (64x64 grid).
+ * Pure functions returning minimal SVG strings. Lazy-load only on Trophy Hall views.
  *
- * Craft rules honored:
- * - Planes follow the sculpted 3D form (upper-left beveled rim `s1`, main forged body `s2`,
- *   underside/recess shadow `s3`) instead of mechanical left-light / right-dark halves.
- * - Arterial red varies by work kind (edge, weld, blade, wave, conduit, glow) — never a habit diamond.
- * - Socket seams strictly bounded: Base y=44..58, Core y=18..46, Crown y=4..24.
+ * Design philosophy:
+ * - Each of the 10 work-specific CORES fills ~75% of the square (y=6..51) as a bold,
+ *   sculptural treasure of 2-4 iconic shapes (never thin or fussy).
+ * - Quiet, low BASES (y=52..60) mark quest size: small, medium, large.
+ * - Special CROWNS appear ONLY when a quest earned distinction (first-try, great-size, streak)
+ *   and grow directly out of the core instead of floating disconnected above it.
+ * - Three RANK METALS transform any treasure: silver (forged silver), steel (dark tempered steel),
+ *   glass (faceted arterial red glass with forged silver trim).
  */
 
-import { renderSvg, type Shape, type SigilOpts } from "./icons.ts"
-
-export type RelicBase =
-  | "plinth" | "claw" | "anvil" | "pillar"
-  | "bastion" | "keel" | "tripod" | "altar"
+import { PALETTES, type FillKey, type Shape, type SigilOpts, type SigilTone } from "./icons.ts"
 
 export type RelicCore =
   | "pages" | "engine" | "speed" | "safety" | "words"
   | "pictures" | "sound" | "data" | "people" | "repair"
 
-export type RelicCrown =
-  | "horns" | "halo" | "spire" | "wreath" | "crown"
-  | "crest" | "wings" | "antlers" | "eclipse" | "aegis"
+export type RelicSize = "small" | "medium" | "large"
+export type RelicCrown = "none" | "first-try" | "great-size" | "streak"
+export type RelicMetal = "silver" | "steel" | "glass"
 
-export type RelicSpec = { base: RelicBase; core: RelicCore; crown: RelicCrown }
+export type RelicSpec = {
+  core: RelicCore
+  /** Quest size controls the low quiet base. Defaults to "medium". */
+  size?: RelicSize
+  /** Distinction crown growing out of the core. Defaults to "none". */
+  crown?: RelicCrown
+  /** Rank finish material. Defaults to "silver". */
+  metal?: RelicMetal
+}
 
 export type RelicCoreMeta = {
   id: RelicCore
   title: string
+  treasure: string
   when: string
 }
 
 export const RELIC_CORES_META: readonly RelicCoreMeta[] = [
-  { id: "pages",    title: "Pages",    when: "Use when a quest ships a new screen, layout, or visual flow." },
-  { id: "engine",   title: "Engine",   when: "Use when a quest builds core runtime logic, orchestration, or infrastructure." },
-  { id: "speed",    title: "Speed",    when: "Use when a quest cuts latency, boosts frame rate, or shrinks load cost." },
-  { id: "safety",   title: "Safety",   when: "Use when a quest hardens auth, permissions, data safety, or privacy." },
-  { id: "words",    title: "Words",    when: "Use when a quest refines copy, docs, prompts, or plain-language clarity." },
-  { id: "pictures", title: "Pictures", when: "Use when a quest delivers artwork, icons, logos, or media handling." },
-  { id: "sound",    title: "Sound",    when: "Use when a quest adds audio effects, voice messages, or sound craft." },
-  { id: "data",     title: "Data",     when: "Use when a quest shapes storage, indexing, sync, search, or state." },
-  { id: "people",   title: "People",   when: "Use when a quest serves shared rooms, invites, roles, or team workflows." },
-  { id: "repair",   title: "Repair",   when: "Use when a quest fixes a bug, heals a broken flow, or closes a Judge wound." },
+  { id: "pages",    title: "Pages",    treasure: "Book of Blades",          when: "Use when a quest ships a new screen, layout, or visual flow." },
+  { id: "engine",   title: "Engine",   treasure: "Beating Iron Heart",      when: "Use when a quest builds core runtime logic, orchestration, or infrastructure." },
+  { id: "speed",    title: "Speed",    treasure: "Winged Arrowhead",        when: "Use when a quest cuts latency, boosts frame rate, or shrinks load cost." },
+  { id: "safety",   title: "Safety",   treasure: "Locked Eye",              when: "Use when a quest hardens auth, permissions, data safety, or privacy." },
+  { id: "words",    title: "Words",    treasure: "Quill in a Wound",        when: "Use when a quest refines copy, docs, prompts, or plain-language clarity." },
+  { id: "pictures", title: "Pictures", treasure: "Blood Glass Mirror",      when: "Use when a quest delivers artwork, icons, logos, or media handling." },
+  { id: "sound",    title: "Sound",    treasure: "Forged War-Horn",         when: "Use when a quest adds audio effects, voice messages, or sound craft." },
+  { id: "data",     title: "Data",     treasure: "Hourglass of Bone",       when: "Use when a quest shapes storage, indexing, sync, search, or state." },
+  { id: "people",   title: "People",   treasure: "Twin Masks",              when: "Use when a quest serves shared rooms, invites, roles, or team workflows." },
+  { id: "repair",   title: "Repair",   treasure: "Sword Mended in Red",     when: "Use when a quest fixes a bug, heals a broken flow, or closes a Judge wound." },
 ]
 
 // ============================================================================
-// 8 BASES (y = 44..58, sculpted upper rim s1, forged body s2, shadow foot s3)
-// ============================================================================
-
-const RELIC_BASES: Record<RelicBase, readonly Shape[]> = {
-  // 1. Plinth: heavy stepped architectural dais
-  plinth: [
-    ["s1", "M16 45H48L51 48H13Z M11 52H53L55 55H9Z"],
-    ["s2", "M13 48H51V52H13Z"],
-    ["s3", "M9 55H55L53 58H11Z"],
-  ],
-
-  // 2. Claw: twin forged talon-brackets cradling the core
-  claw: [
-    ["s1", "M11 42L16 42L21 49H43L48 42L53 42L46 53H18Z"],
-    ["s2", "M18 51H46L50 57H14Z"],
-    ["s3", "M22 54H42L46 58H18Z"],
-  ],
-
-  // 3. Anvil: horned forge-foot pedestal
-  anvil: [
-    ["s1", "M8 46H56L52 49H12Z"],
-    ["s2", "M14 49H50L46 53L52 58H12L18 53Z"],
-    ["s3", "M22 52H46L52 58H18Z"],
-  ],
-
-  // 4. Pillar: fluted gothic pedestal foot
-  pillar: [
-    ["s1", "M21 44H43L45 47H19Z M15 53H49L51 56H13Z"],
-    ["s2", "M23 47H41L45 53H19Z"],
-    ["s3", "M13 56H51V58H13Z M34 47H41L45 53H36Z"],
-  ],
-
-  // 5. Bastion: crenellated fortress pedestal
-  bastion: [
-    ["s1", "M11 45H18V48H25V45H39V48H46V45H53V51H11Z"],
-    ["s2", "M11 51H53L56 58H8Z"],
-    ["s3", "M38 51H53L56 58H42Z"],
-  ],
-
-  // 6. Keel: sharp sweeping prow-rest stand
-  keel: [
-    ["s1", "M14 45H50L44 51H20Z"],
-    ["s2", "M20 51H44L32 59Z"],
-    ["s3", "M32 51H44L32 59Z M10 55H24L20 58H12Z M40 55H54L52 58H44Z"],
-  ],
-
-  // 7. Tripod: three-footed angled forge brazier legs
-  tripod: [
-    ["s1", "M19 45H45L42 49H22Z"],
-    ["s2", "M20 49L10 58H17L24 51H40L47 58H54L44 49Z"],
-    ["s3", "M29 49H35V58H29Z"],
-  ],
-
-  // 8. Altar: ceremonial sanctuary step with glowing arterial undercut
-  altar: [
-    ["s1", "M15 45H49L46 49H18Z"],
-    ["r2", "M19 49H45V52H19Z"],
-    ["s2", "M11 52H53L56 58H8Z"],
-    ["s3", "M14 55H50L53 58H11Z"],
-  ],
-}
-
-// ============================================================================
-// 10 WORK-SPECIFIC CORES (y = 18..46, form-following steel + varied arterial red)
+// 10 LARGE SCULPTURAL TREASURE CORES (y = 6..51, ~75% of canvas, 2-4 bold shapes)
 // ============================================================================
 
 const RELIC_CORES: Record<RelicCore, readonly Shape[]> = {
-  // 1. Pages: framed angled screen-slate with glowing arterial header edge
+  // 1. Pages — A Book of Blades: open tome whose fanned leaves are razor pointed sword-blades around an arterial spine
   pages: [
-    ["s1", "M16 20H48V24H20V41H16Z"],
-    ["s2", "M16 20H48V44H16ZM21 26V40H43V26Z", 1],
-    ["r1", "M21 22H43V25.5H21Z"],
-    ["s3", "M23 29H39V32H23Z M23 34H34V37H23Z"],
+    // Left fanned razor sword-pages (upper blade + separated lower blade tip)
+    ["s1", "M30 17L12 7L7 23L30 33Z M30 34L4 28L7 47L30 50Z"],
+    // Right fanned razor sword-pages
+    ["s2", "M34 17L52 7L57 23L34 33Z"],
+    ["s3", "M34 34L60 28L57 47L34 50Z"],
+    // Burning arterial binding spine
+    ["r1", "M29.5 11H34.5V51L32 54L29.5 51Z"],
   ],
 
-  // 2. Engine: heavy 6-tooth forged turbine-cog with arterial drive core bar
+  // 2. Engine — A Beating Iron Heart: heavy faceted armored heart with aortic pipes & pulsing arterial cleft
   engine: [
-    ["s1", "M28 19H36L37 23L41 21L46 26L43 30L47 32L43 36L46 40L41 44H23L18 40L21 36L17 32L21 28L18 24L23 21L27 23ZM32 26L26 32L32 38L38 32Z", 1],
-    ["s3", "M38 32L32 38L26 32L21 36L18 40L23 44H41L46 40L43 36L47 32Z"],
-    ["r1", "M28.5 28.5H35.5V35.5H28.5Z"],
+    // Sculpted armored heart body (left lit chamber + upper valve pipes)
+    ["s1", "M22 8H28V16L22 18C12 18 9 29 14 38L32 51L26 32L32 16Z"],
+    // Right chamber & heavy lower-right shadow bevel
+    ["s2", "M32 16L38 11H44V18C54 20 55 31 50 39L32 51Z"],
+    ["s3", "M44 18C54 20 55 31 50 39L32 51L38 34Z"],
+    // Beating arterial crimson ventricle burning inside the forged ribs
+    ["r1", "M32 21L23 30L32 45L41 30Z M26 12H30V18H26Z"],
   ],
 
-  // 3. Speed: swept razor lightning-blade with burning arterial cutting edge
+  // 3. Speed — A Winged Arrowhead: massive upward spearhead fused with sweeping falcon-blade wings
   speed: [
-    ["s1", "M36 18L19 33H30L26 46L45 30H34Z"],
-    ["s3", "M30 33L26 46L45 30H35Z"],
-    ["r1", "M36 18L42 22L36 30H45L36 37L34 30H30Z"],
+    // Swept forged falcon-wings arching wide behind the arrowhead
+    ["s2", "M26 24L4 17L12 31L26 35Z M38 24L60 17L52 31L38 35Z"],
+    ["s3", "M60 17L52 31L38 35L41 27Z"],
+    // Huge razor forged arrowhead piercing straight up
+    ["s1", "M32 6L17 42L28 37L32 50L36 37L47 42Z"],
+    // Blazing arterial velocity fuller slicing down the blade spine
+    ["r1", "M32 12L28 34L32 48L36 34Z"],
   ],
 
-  // 4. Safety: warded octagonal armor-lock with arterial inner bolt
+  // 4. Safety — A Locked Eye: monumental forged almond eye clamped by a heavy iron lock shackle & glowing watcher iris
   safety: [
-    ["s1", "M24 19H40L46 25V37L32 46L18 37V25ZM26 23L22 27V35L32 41L42 35V27L38 23Z", 1],
-    ["s3", "M46 25V37L32 46V41L42 35V27Z"],
-    ["r1", "M29 26H35V33L32 38L29 33Z"],
+    // Bold armored almond eye frame (true evenodd opening!)
+    ["s1", "M5 29L20 13H44L59 29L44 45H20ZM22 19L13 29L22 39H42L51 29L42 19Z", 1],
+    ["s3", "M59 29L44 45H20L24 39H42L51 29Z"],
+    // Fierce arterial watcher-iris glowing wide inside the eye!
+    ["r1", "M32 19L21 29L32 39L43 29Z"],
+    // Heavy iron lock shackle arching above + bolted keyhole plate locking the lower lid
+    ["s1", "M25 14V10L29 6H35L39 10V14H35V11L33.5 9.5H30.5L29 11V14Z M26 32H38V48H26ZM30.5 36V44H33.5V36Z", 1],
   ],
 
-  // 5. Words: sculpted forged calligraphy nib with arterial ink-channel slit
+  // 5. Words — A Quill in a Wound: sweeping silver feather-blade plunged cleanly into a glowing arterial cleft
   words: [
-    ["s1", "M32 18L20 32L25 45H39L44 32Z"],
-    ["s2", "M32 18L44 32L39 45H32V33Z"],
-    ["s3", "M25 41H39V45H25Z"],
-    ["r1", "M30.5 18H33.5V33L32 36L30.5 33Z"],
+    // Glowing arterial ink-wound cleft split across the lower stone
+    ["r1", "M12 41L26 35L48 41L36 49L18 47Z"],
+    ["r2", "M18 47L36 49L48 41L34 45Z"],
+    // Sweeping forged silver feather-blade quill arcing boldly from upper-right into the wound
+    ["s1", "M54 7C41 8 29 18 22 34L20 45L31 38C45 30 53 19 54 7Z"],
+    // Razor dark vane-notch & quill spine shadow
+    ["s3", "M54 7L24 39L31 38C45 30 53 19 54 7Z"],
   ],
 
-  // 6. Pictures: faceted optical lens-prism with arterial horizon edge
+  // 6. Pictures — A Blood Glass Mirror: sculpted horned mirror frame holding faceted crimson glass
   pictures: [
-    ["s1", "M16 32L24 20H40L48 32L40 44H24ZM25.5 24L20.5 32L25.5 40H38.5L43.5 32L38.5 24Z", 1],
-    ["s2", "M23 36L29 28L34 33L38 29L42 36Z"],
-    ["r1", "M22 36H42L38.5 40H25.5Z"],
+    // Faceted arterial blood-glass mirror plate (deep crimson glass + diagonal light glint!)
+    ["r2", "M32 11L17 20V38L32 47L47 38V20Z"],
+    ["r1", "M32 11L17 20V34L42 17Z M22 39L44 24V31L26 43Z"],
+    // Forged horned gothic mirror bezel framing the blood glass
+    ["s1", "M20 7L12 16V40L32 51L52 40V16L44 7L40 13L46 20V37L32 45L18 37V20L24 13Z"],
+    ["s3", "M52 16V40L32 51V45L46 37V20Z"],
   ],
 
-  // 7. Sound: sculpted forged tuning-fork blades with arterial resonance bar
+  // 7. Sound — A Forged War-Horn: sweeping coiled iron oliphant flaring into a roaring arterial bell
   sound: [
-    ["s1", "M20 19H25V33L32 38L39 33V19H44V35L35 42V45H29V42L20 35Z"],
-    ["s3", "M39 19H44V35L35 42V45H32V38L39 33Z"],
-    ["r1", "M28 22H36V25H28Z M26.5 27.5H37.5V30.5H26.5Z M29.5 33H34.5V35.5H29.5Z"],
+    // Sculpted sweeping horn body curving from narrow coiled tail left to wide flared bell right
+    ["s1", "M10 34C8 44 17 50 28 46C39 42 44 33 52 24L40 12C35 22 30 31 22 36C17 39 14 37 15 33L19 30L14 26C11 28 10 31 10 34Z"],
+    ["s3", "M14 45C20 49 27 48 34 43C42 37 47 30 52 24L47 19C41 28 34 36 24 41C20 43 16 44 14 45Z"],
+    // Wide flared arterial crimson horn-mouth blasting outward!
+    ["r1", "M40 11L56 26L46 33L35 21Z"],
+    ["r2", "M43 15L53 25L46 31L38 22Z"],
   ],
 
-  // 8. Data: three stacked beveled crystal-vault strata with arterial conduit vein
+  // 8. Data — An Hourglass of Bone: sculpted rib-arch skeletal frame pinching tight around an arterial sand stream
   data: [
-    ["s1", "M18 22L24 19H40L46 22L40 25H24Z"],
-    ["s2", "M18 29L24 26H40L46 29L40 32H24Z M18 36L24 33H40L46 36L40 39H24Z"],
-    ["s3", "M20 40L24 43H40L44 40L40 45H24Z"],
-    ["r1", "M30 21H34V43H30Z"],
+    // Twin bone-silver sculpted arch pillars + heavy top/bottom bone caps
+    ["s1", "M15 8H49V14H45C45 24 39 29 35 31C39 33 45 38 45 47H49V51H15V47H19C19 38 25 33 29 31C25 29 19 24 19 14H15ZM24 14C24 22 28 26 32 28C36 26 40 22 40 14ZM32 34C28 36 24 40 24 47H40C40 40 36 36 32 34Z", 1],
+    ["s3", "M32 8H49V14H45C45 24 39 29 35 31C39 33 45 38 45 47H49V51H32V47H40C40 40 36 36 32 34V28C36 26 40 22 40 14H32Z"],
+    // Glowing arterial sand pouring down into the lower bone chamber
+    ["r1", "M27 16H37L32 24Z M31 26H33V38H31Z M32 37L24 47H40Z"],
   ],
 
-  // 9. People: two bold overlapping forged rings united by a glowing arterial bridge
+  // 9. People — Twin Masks: proud forged silver mask overlapping a crimson-shadow partner mask
   people: [
-    ["s1", "M14 27L21 20H29L35 26V38L29 44H21L14 37ZM22 25L19 28V36L22 39H28L30 37V27L28 25Z", 1],
-    ["s2", "M50 27L43 20H35L29 26V38L35 44H43L50 37ZM42 25L45 28V36L42 39H36L34 37V27L36 25Z", 1],
-    ["r1", "M28 28H36V36H28Z"],
+    // Rear companion mask (deep crimson & shadow steel, tilted slightly right)
+    ["r2", "M30 14L46 11L56 22L50 44L36 49L28 41ZM35 24L43 26V30L36 28ZM51 23L45 26V30L50 28Z", 1],
+    ["s3", "M46 11L56 22L50 44L36 49L44 36L47 22Z"],
+    // Front forged silver mask (sculpted brow, clean open eyes, tilted slightly left!)
+    ["s1", "M10 17L24 11L38 17L34 43L22 50L11 42ZM14 25L22 28V32L15 30ZM33 25L25 28V32L32 30Z", 1],
+    ["s2", "M24 11L38 17L34 43L22 50V36L31 32L33 25L24 28Z"],
   ],
 
-  // 10. Repair: mended cleaved iron monolith fused by a glowing jagged arterial weld!
+  // 10. Repair — A Sword Mended with Red Seams: grand broadsword shattered into 3 pieces & welded whole in crimson!
   repair: [
-    ["s1", "M20 20H34L27 31L31 36L23 44H19V25Z"],
-    ["s3", "M40 20H45V44H30L37 35L33 30Z"],
-    ["r1", "M36 19L40 21L32 31L36 36L27 45L23 43L31 35L27 30Z"],
+    // Glowing arterial kintsugi weld-seams fusing the three shattered sword segments
+    ["r1", "M24 18L40 24L38 29L22 23Z M22 33L40 39L38 44L20 38Z"],
+    // Top blade tip + middle shattered blade + lower crossguard & hilt (cleanly offset along red welds!)
+    ["s1", "M32 6L24 19L39 24L38 17Z M23 23L38 29L37 38L22 33Z M16 42H48V47H35V52H29V47H16Z"],
+    ["s3", "M32 6L38 17L39 24L32 21.5Z M32 26.5L38 29L37 38L32 36Z M32 42H48V47H35V52H32Z"],
   ],
 }
 
 // ============================================================================
-// 10 CROWNS (y = 4..24 — unified sculpted forms, zero flying loose petals!)
+// 3 QUIET LOW BASES BY QUEST SIZE (y = 52..60 — grounded, never competes w/ core)
+// ============================================================================
+
+const RELIC_BASES: Record<RelicSize, readonly Shape[]> = {
+  small: [
+    ["s2", "M21 54H43L45 58H19Z"],
+    ["s3", "M32 54H43L45 58H32Z"],
+  ],
+  medium: [
+    ["s2", "M16 53H48L51 56H13Z"],
+    ["s3", "M13 56H51L49 60H15Z"],
+  ],
+  large: [
+    ["s1", "M12 52H52L55 55H9Z"],
+    ["s2", "M9 55H55L57 58H7Z"],
+    ["s3", "M7 58H57L54 61H10Z"],
+  ],
+}
+
+// ============================================================================
+// SPECIAL CROWNS — ONLY FOR DISTINCTION, GROWING DIRECTLY OUT OF THE CORE!
 // ============================================================================
 
 const RELIC_CROWNS: Record<RelicCrown, readonly Shape[]> = {
-  // 1. Horns: sweeping forged silver blade-horns + center needle (brand DNA)
-  horns: [
-    ["s1", "M13 8C11 16 15 22 25 24L27 20C20 18 17 13 18 7Z M32 4L29 14H35Z"],
-    ["s2", "M51 8C53 16 49 22 39 24L37 20C44 18 47 13 46 7Z"],
-    ["s3", "M51 8C52 14 49 19 43 22L41 20C46 17 48 13 47 8Z"],
+  none: [],
+  // First-try: sharp twin crest-spires rising straight out of the core's upper shoulders
+  "first-try": [
+    ["s1", "M22 14L27 2L30 14Z M42 14L37 2L34 14Z"],
+    ["s3", "M42 14L37 2L36 14Z"],
   ],
-
-  // 2. Halo: crisp sculpted chevron arch framing the top
-  halo: [
-    ["s1", "M32 5L14 16L18 20L32 11L46 20L50 16Z"],
-    ["s3", "M32 11L46 20L50 16L32 8Z"],
+  // Great-size: sweeping sovereign blade-horns arching directly out from behind the core
+  "great-size": [
+    ["s1", "M12 5C4 16 6 28 18 34L22 26C14 22 13 14 17 5Z"],
+    ["s2", "M52 5C60 16 58 28 46 34L42 26C50 22 51 14 47 5Z"],
   ],
-
-  // 3. Spire: three-pronged gothic cathedral finial
-  spire: [
-    ["s1", "M16 11L21 21H43L48 11L41 15L32 4L23 15Z"],
-    ["s3", "M32 4L41 15L48 11L43 21H32Z"],
-  ],
-
-  // 4. Wreath (NEW — unified forged open-top laurel crescent with 3 sculpted blade-leaves per side)
-  wreath: [
-    ["s1", "M10 11L17 8L19 14L24 17L26 21L17 20L11 16Z M18 6L25 5L26 12L20 12Z"],
-    ["s2", "M54 11L47 8L45 14L40 17L38 21L47 20L53 16Z M46 6L39 5L38 12L44 12Z"],
-    ["s3", "M45 14L53 16L47 20L38 21L40 17Z"],
-  ],
-
-  // 5. Crown: five-point jagged sovereign iron diadem
-  crown: [
-    ["s1", "M14 9L21 15L26 7L32 13L38 7L43 15L50 9L46 21H18Z"],
-    ["s3", "M18 18H46L45 21H19Z M38 7L43 15L50 9L46 21H36Z"],
-  ],
-
-  // 6. Crest: tall twin-edged forged spear-plume
-  crest: [
-    ["s1", "M32 3L24 15L28 21H36L40 15Z"],
-    ["s2", "M18 13L25 18L23 22L15 17Z M46 13L39 18L41 22L49 17Z"],
-    ["s3", "M32 3L40 15L36 21H32Z"],
-  ],
-
-  // 7. Wings: wide outstretched forged falcon-wings
-  wings: [
-    ["s1", "M6 12L17 9L26 17L23 22L10 18Z M16 7L24 8L28 16L22 16Z"],
-    ["s2", "M58 12L47 9L38 17L41 22L54 18Z M48 7L40 8L36 16L42 16Z"],
-    ["s3", "M58 12L54 18L41 22L44 17Z"],
-  ],
-
-  // 8. Antlers: branched forged stag-blade tines
-  antlers: [
-    ["s1", "M14 6L18 6L20 12L25 8L27 11L22 16L27 21H22L15 14Z"],
-    ["s2", "M50 6L46 6L44 12L39 8L37 11L42 16L37 21H42L49 14Z"],
-    ["s3", "M49 14L42 21H39L44 15Z"],
-  ],
-
-  // 9. Eclipse: forged crescent-blade cradling a dark upper void
-  eclipse: [
-    ["s1", "M17 11C17 17 24 21 32 21C40 21 47 17 47 11C43 15 38 17 32 17C26 17 21 15 17 11Z"],
-    ["s2", "M24 8L32 4L40 8L32 12Z"],
-    ["s3", "M32 17C38 17 43 15 47 11C47 17 40 21 32 21Z"],
-  ],
-
-  // 10. Aegis: hooded armored brow-canopy arch
-  aegis: [
-    ["s1", "M14 14L24 6H40L50 14L45 19L38 13H26L19 19Z"],
-    ["s3", "M26 13H38L45 19L41 21L35 16H29L23 21L19 19Z"],
+  // Streak: blazing arterial flame-crest erupting straight from the core's apex
+  streak: [
+    ["r1", "M32 2L25 14L32 18L39 14Z M19 8L24 16L27 13Z M45 8L40 16L37 13Z"],
   ],
 }
 
-export const RELIC_BASES_LIST = Object.keys(RELIC_BASES) as RelicBase[]
+// ============================================================================
+// 3 RANK METALS (silver | steel | glass) mapped cleanly to the 7-color palette
+// ============================================================================
+
+function resolveRelicPalette(tone: SigilTone, metal: RelicMetal): Record<FillKey, string> {
+  const base = PALETTES[tone]
+  if (tone === "mono" || tone === "dim" || metal === "silver") return base
+  if (metal === "steel") {
+    // Dark tempered steel: brooding slate-iron body with crisp arterial glow
+    return tone === "dark"
+      ? { s1: "#9aa3b2", s2: "#565d6b", s3: "#282d38", r1: "#f0203a", r2: "#b3122a", r3: "#5c0a16", k: "#08090c" }
+      : { s1: "#565d6b", s2: "#282d38", s3: "#08090c", r1: "#f0203a", r2: "#b3122a", r3: "#5c0a16", k: "#f5f6f8" }
+  }
+  // Red Glass (mythic rank): faceted arterial crimson glass body + forged silver seams/trim!
+  return tone === "dark"
+    ? { s1: "#f0203a", s2: "#b3122a", s3: "#5c0a16", r1: "#e9edf5", r2: "#9aa3b2", r3: "#565d6b", k: "#08090c" }
+    : { s1: "#f0203a", s2: "#b3122a", s3: "#5c0a16", r1: "#08090c", r2: "#565d6b", r3: "#9aa3b2", k: "#f5f6f8" }
+}
+
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")
+
 export const RELIC_CORES_LIST = Object.keys(RELIC_CORES) as RelicCore[]
-export const RELIC_CROWNS_LIST = Object.keys(RELIC_CROWNS) as RelicCrown[]
+export const RELIC_SIZES_LIST: readonly RelicSize[] = ["small", "medium", "large"]
+export const RELIC_CROWNS_LIST: readonly RelicCrown[] = ["none", "first-try", "great-size", "streak"]
+export const RELIC_METALS_LIST: readonly RelicMetal[] = ["silver", "steel", "glass"]
 
-/** Ten showcase relics—one per kind of work—demonstrating composable parts. */
+/** Ten flagship showcase relics (one per work kind). */
 export const RELIC_SHOWCASE: Record<RelicCore, RelicSpec> = {
-  pages:    { base: "plinth",  core: "pages",    crown: "aegis" },
-  engine:   { base: "anvil",   core: "engine",   crown: "horns" },
-  speed:    { base: "keel",    core: "speed",    crown: "wings" },
-  safety:   { base: "bastion", core: "safety",   crown: "crown" },
-  words:    { base: "pillar",  core: "words",    crown: "wreath" },
-  pictures: { base: "claw",    core: "pictures", crown: "eclipse" },
-  sound:    { base: "tripod",  core: "sound",    crown: "spire" },
-  data:     { base: "plinth",  core: "data",     crown: "halo" },
-  people:   { base: "altar",   core: "people",   crown: "antlers" },
-  repair:   { base: "anvil",   core: "repair",   crown: "crest" },
+  pages:    { core: "pages",    size: "medium", crown: "none",       metal: "silver" },
+  engine:   { core: "engine",   size: "large",  crown: "great-size", metal: "steel" },
+  speed:    { core: "speed",    size: "small",  crown: "first-try",  metal: "silver" },
+  safety:   { core: "safety",   size: "medium", crown: "none",       metal: "steel" },
+  words:    { core: "words",    size: "small",  crown: "none",       metal: "silver" },
+  pictures: { core: "pictures", size: "medium", crown: "streak",     metal: "silver" },
+  sound:    { core: "sound",    size: "medium", crown: "none",       metal: "silver" },
+  data:     { core: "data",     size: "large",  crown: "none",       metal: "steel" },
+  people:   { core: "people",   size: "medium", crown: "none",       metal: "silver" },
+  repair:   { core: "repair",   size: "large",  crown: "streak",     metal: "glass" },
 }
 
-/** Composes any Trophy Hall relic from 1 of 8 bases × 1 of 10 cores × 1 of 10 crowns (64x64). */
-export function relic(spec: RelicSpec, opts?: SigilOpts): string {
+/** Renders a Trophy Hall Relic treasure (64x64). */
+export function relic(spec: RelicSpec, opts: SigilOpts = {}): string {
+  const tone = opts.tone ?? "dark"
+  const metal = spec.metal ?? "silver"
+  const size = spec.size ?? "medium"
+  const crown = spec.crown ?? "none"
+  const pal = resolveRelicPalette(tone, metal)
+
   const shapes: Shape[] = [
-    ...RELIC_BASES[spec.base],
-    ...RELIC_CROWNS[spec.crown],
+    ...RELIC_CROWNS[crown],
+    ...RELIC_BASES[size],
     ...RELIC_CORES[spec.core],
   ]
-  return renderSvg("0 0 64 64", shapes, opts)
+
+  const attrs = [`xmlns="http://www.w3.org/2000/svg"`, `viewBox="0 0 64 64"`]
+  if (opts.size !== undefined) attrs.push(`width="${opts.size}"`, `height="${opts.size}"`)
+  if (opts.className) attrs.push(`class="${esc(opts.className)}"`)
+  if (opts.label) attrs.push(`role="img"`, `aria-label="${esc(opts.label)}"`)
+  else attrs.push(`aria-hidden="true"`)
+
+  let body = ""
+  for (let i = 0; i < shapes.length; i++) {
+    const [k, d, eo] = shapes[i]!
+    if (tone === "mono" && k === "k") continue
+    body += `<path class="${k}" d="${d}" fill="${pal[k]}"${eo ? ` fill-rule="evenodd"` : ""}/>`
+  }
+  return `<svg ${attrs.join(" ")}>${body}</svg>`
 }

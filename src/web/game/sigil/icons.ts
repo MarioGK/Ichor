@@ -524,56 +524,69 @@ export function classCrest(cls: ClassCrestName, opts?: SigilOpts): string {
 }
 
 // ============================================================================
-// 5. JUDGE SIGN (32x32 compact boss sign for cards, map badges, & strips)
-//    Matches the 128x128 Boss Judge in ./world.ts:
-//    - waiting: closed monolithic cloak + upright horned blade-helm + level scale-crown
-//    - fighting: cloak blades flung wide open, arterial fire burning inside, crown tilted
-//    - beaten: kneeling/split cowl and snapped scales, fire extinguished
+// 5. JUDGE SIGN (32x32 compact boss sign simplified directly from the 256px Boss)
+//    Same horned helm, same shoulder scales, same blade body across all 3 states:
+//    - waiting:  upright horned helm, level scales, shut vertical blade-coat
+//    - fighting: bowed helm w/ 2 burning slits, 4-blade coat fanned wide + fire, swung scales
+//    - beaten:   kneeling low, sunk helm, broken right horn on floor, planted blades, level scales
 // ============================================================================
 
 export type JudgeState = "waiting" | "fighting" | "beaten"
 
 const JUDGE_SIGN_SHAPES: Record<JudgeState, readonly Shape[]> = {
-  // Waiting: closed, upright, looming silhouette — twin horned blade-helm, level scale crown, shut cloak
+  // Waiting: upright horned helm, level scales, shut monolithic blade body
   waiting: [
-    // Sweeping horned scale-crown yoke + hanging closed scale-blades
-    ["s1", "M4 10L11 7L16 3L21 7L28 10L25 13H7Z"],
-    ["s2", "M5 14L2 19L5 22L8 19Z M27 14L24 19L27 22L30 19Z"],
-    // Closed upright armored cloak monolith tapering to razor point
-    ["s1", "M10 14H15V29L10 23Z"],
-    ["s3", "M17 14H22V23L17 29Z"],
-    // Narrow calm arterial visor slit inside closed helm
-    ["r2", "M15 8H17V13H15Z M15.2 15H16.8V26L16 28L15.2 26Z"],
+    // Sweeping horns + central spire + angular mask
+    ["s1", "M7.5 2.5C6.5 6.5 9 10 13.5 11L14.5 8.5C11.5 7.5 9.5 5.5 9.5 2Z M16 1.5L14.2 7.5H17.8Z"],
+    ["s2", "M24.5 2.5C25.5 6.5 23 10 18.5 11L17.5 8.5C20.5 7.5 22.5 5.5 22.5 2Z"],
+    ["s1", "M11.5 7.5L16 6L20.5 7.5L19.5 13L16 14.5L12.5 13ZM13 9.5L15.5 10.5V11.8L13.5 11ZM19 9.5L16.5 10.5V11.8L18.5 11Z", 1],
+    // Level scale-yoke + open hanging pans
+    ["s1", "M2 14L6.5 12H25.5L30 14L25.5 15.5H6.5Z"],
+    ["s2", "M5 16L2 21.5L5 24L8 21.5ZM5 18.5L3.6 21H6.4Z", 1],
+    ["s3", "M27 16L24 21.5L27 24L30 21.5ZM27 18.5L25.6 21H28.4Z", 1],
+    // Closed blade-coat monolith + calm sleeping crimson seam
+    ["s1", "M9.5 16H15.2V30.5L10.5 24.5Z"],
+    ["s3", "M16.8 16H22.5L21.5 24.5L16.8 30.5Z"],
+    ["r2", "M15.4 16.5H16.6V28.5L16 30L15.4 28.5Z"],
   ],
 
-  // Fighting: blades flung wide open with clean negative space, tilted scale-crown, roaring arterial core
+  // Fighting: bowed horned helm w/ 2 burning slits, fanned blade-coat + fire inside, swung weapon scales
   fighting: [
-    // Sweeping horned blade-helm open at brow
-    ["s1", "M7 3C6 7 9 10 14 11L16 6L18 11C23 10 26 7 25 3C23 6 20 8 17 8L16 2L15 8C12 8 9 6 7 3Z"],
-    // Dramatic tilted scale-yoke arms (clean air gap above & below!)
-    ["s1", "M2 15L30 9L29 12.5L3 18.5Z"],
-    // Hanging scale-pans pushed cleanly outward
-    ["s2", "M5 18.5L1.5 24L5 27L8.5 24Z M27 13L23.5 18.5L27 21.5L30.5 18.5Z"],
-    // Wide open jagged blade-cloak flaring clearly outside the furnace
-    ["s1", "M11.5 18.5L5.5 29.5L10.5 30L13 23Z"],
-    ["s3", "M20.5 17.5L26.5 29.5L21.5 30L19 22Z"],
-    // Blazing arterial furnace burning inside chest & visor
-    ["r1", "M16 9L13.5 12L16 14L18.5 12Z M16 15.5L12.5 23L16 31L19.5 23Z"],
+    // Burning arterial furnace deep between the fanned swords (tips protrude beyond fire!)
+    ["r1", "M16 14L9 23L16 28.5L23 23Z"],
+    // 4 bold fanned swords opening wide from the blade body
+    ["s1", "M13.5 15.5L2 22.5L5 25.5L14.5 19Z M14.8 18.5L8.5 30.5L12.5 31L15.6 21.5Z"],
+    ["s2", "M18.5 15.5L30 22.5L27 25.5L17.5 19Z M17.2 18.5L23.5 30.5L19.5 31L16.4 21.5Z"],
+    // Tilted weaponized scale-arms swung outward
+    ["s1", "M1.5 14.5L30.5 8.5L30 11L2 16.8Z"],
+    ["s2", "M3.5 16.5L1 21L4 23.5L6.5 20.5Z M28.5 11L26 15.5L29 18L31 15Z"],
+    // Large bowed horned helm staring straight at you!
+    ["s1", "M6.5 1.5C5 6 7.5 10 13 11.5L14 8.5C10.5 7.5 8.5 5 8.8 1.5Z M16 1L14 7.5H18Z"],
+    ["s2", "M25.5 1.5C27 6 24.5 10 19 11.5L18 8.5C21.5 7.5 23.5 5 23.2 1.5Z"],
+    ["s1", "M10.5 7.5L16 6L21.5 7.5L20 14.5L16 16.5L12 14.5ZM12 9.8L15.4 11.4V13L12.5 11.8ZM20 9.8L16.6 11.4V13L19.5 11.8Z", 1],
+    // Two burning arterial eye-slits!
+    ["r1", "M12.2 10L15.3 11.5V12.8L12.7 11.8Z M19.8 10L16.7 11.5V12.8L19.3 11.8Z"],
   ],
 
-  // Beaten: cleaved low/kneeling helm, snapped scale arms dropped, light gone out (zero bright red!)
+  // Beaten: kneeling low, helm sunk to chest, right horn snapped on floor, blades planted, scales level, last ember
   beaten: [
-    // Cleaved low split helm halves slumped downward
-    ["s2", "M8 10L14 14L13 21L7 19Z"],
-    ["s3", "M24 10L18 14L19 21L25 19Z"],
-    // Broken drooping scale arms slumped to the ground
-    ["s1", "M4 21L13 18L14 22L5 25Z"],
-    ["s3", "M28 21L19 18L18 22L27 25Z"],
-    // Kneeling split cloak base resting low on the floor
-    ["s2", "M7 25H14V29H4Z"],
-    ["s3", "M18 25H25L28 29H18Z"],
-    // Extinguished dark ember scar (r3 only — light gone out)
-    ["r3", "M15 21H17V27H15Z"],
+    // Ground line + broken right horn lying on the floor
+    ["s3", "M2 29H30L28.5 30.5H3.5Z"],
+    ["s1", "M24.5 28C26.5 27.5 28 26.2 29 24.5L30 25.5C28.8 27.5 27 28.8 24.5 29Z"],
+    // Planted swords stuck upright in the earth flanking his knees
+    ["s2", "M7.5 19L9.5 19.8L9 29H7Z M24.5 19L22.5 19.8L23 29H25Z"],
+    // Kneeling body on one knee
+    ["s1", "M10.5 16.5H15.5V29H9.5L10.5 22Z"],
+    ["s3", "M16.5 16.5H21.5L22.5 26L24 29H16.5Z"],
+    // Level scales calm across lowered shoulders (clear of planted blades!)
+    ["s1", "M2 15.5L6.5 14H25.5L30 15.5L25.5 17H6.5Z"],
+    ["s2", "M4 17.2L1.5 22L4 24L6.5 22Z M28 17.2L25.5 22L28 24L30.5 22Z"],
+    // Sunk helm (left horn whole, right horn broken stub)
+    ["s1", "M8.5 7.5C7.5 11.5 9.5 14.5 13 15.5L14 13C11 12 9.8 10 10 7.2Z M16 7.5L14.5 12H17.5Z"],
+    ["s2", "M18 13L20.5 11.8L21.5 13L18.5 15Z"],
+    ["s1", "M12 12L16 11L20 12L18.8 17.8L16 19.5L13.2 17.8Z"],
+    // Single quiet last ember
+    ["r2", "M15.4 20.5H16.6V23.5L16 24.5L15.4 23.5Z"],
   ],
 }
 
