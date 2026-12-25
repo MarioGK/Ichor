@@ -1,7 +1,7 @@
 /** Single table of all routed pages in Ichor, free of React and of the DOM. */
 
 export type Who = "owner" | "guest" | "both"
-export type PageKind = "chat" | "servers" | "settings" | "setup" | "history"
+export type PageKind = "chat" | "servers" | "folder" | "settings" | "setup" | "history"
 export type ViewKind = "chat" | "menu" | "board" | "quest" | "page"
 
 export const routes = [
@@ -19,6 +19,8 @@ export const routes = [
   { name: "room-quest", pattern: "r/:room/quest/:quest", who: "owner", page: "chat", view: "quest" },
   { name: "room-setup", pattern: "r/:room/setup", who: "both", page: "setup", view: "page" },
   { name: "servers", pattern: "servers", who: "owner", page: "servers", view: "page" },
+  { name: "folder", pattern: "folder", who: "owner", page: "folder", view: "page" },
+  { name: "folder-file", pattern: "folder/:file", who: "owner", page: "folder", view: "page" },
   { name: "settings", pattern: "settings", who: "both", page: "settings", view: "page" },
 ] as const satisfies readonly {
   name: string
@@ -35,12 +37,17 @@ export const routeByName = Object.fromEntries(routes.map(r => [r.name, r])) as R
 
 export type Route = {
   name: RouteName
-  at: "home" | "menu" | "w" | "r" | "servers" | "settings"
+  at: "home" | "menu" | "w" | "r" | "servers" | "folder" | "settings"
   id: string
   view: string
   quest: string
   target?: string
   matched: boolean
+}
+
+/** Encodes a folder file path so its slashes survive the hash route reader. */
+export function folderHref(path?: string): string {
+  return path ? `#folder/${encodeURIComponent(path)}` : "#folder"
 }
 
 export function canSee(name: RouteName, guest: boolean): boolean {
@@ -81,9 +88,16 @@ function matchPattern(pattern: string, segs: string[]): Record<string, string> |
   return params
 }
 
-/** Parses a location hash strictly against the `routes` table. Unknown addresses fall back to `home` (`matched: false`). */
+/** Parses a URL hash strictly against the `routes` table. Unknown addresses fall back to `home` (`matched: false`). */
 export function parseRoute(hash: string): Route {
   const raw = hash.startsWith("#") ? hash.slice(1) : hash
+  if (raw === "folder" || raw.startsWith("folder/")) {
+    const rest = raw.length > 6 ? raw.slice(7) : ""
+    let path = rest
+    try { path = decodeURIComponent(rest) } catch {}
+    path = path.replace(/^\/+/, "").trim()
+    return { name: path ? "folder-file" : "folder", at: "folder", id: path, view: "", quest: "", matched: true }
+  }
   const trimmed = raw.replace(/\/+$/, "")
   if (!trimmed) {
     return { name: "home", at: "home", id: "", view: "", quest: "", matched: true }

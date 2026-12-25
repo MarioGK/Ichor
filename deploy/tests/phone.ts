@@ -40,7 +40,7 @@ function need(ok: unknown, what: string): asserts ok {
   need(/Record<\s*RouteName\s*,/.test(appSrc), "src/web/app.tsx must choose pages through a Record<RouteName, ...>")
 
   // Every route in the table parses back to its own name when filled with made-up values.
-  const sampleValues = { workspace: "lantern", room: "room-design", quest: "q-1" }
+  const sampleValues = { workspace: "lantern", room: "room-design", quest: "q-1", file: "god/INSTRUCTIONS.md" }
   for (const def of routes) {
     const filled = fillRoute(def.pattern, sampleValues)
     const parsed = parseRoute(filled ? `#${filled}` : "")
@@ -51,6 +51,7 @@ function need(ok: unknown, what: string): asserts ok {
   need(parseRoute("#w/lantern/chat/m1").name === "workspace-chat", "message focus route must map to workspace-chat")
   need(parseRoute("#w/lantern/quest/q1/task/t1").target === "task/t1", "quest target sub-path must be preserved")
   need(parseRoute("#settings/add").name === "settings" && parseRoute("#settings/add").id === "add", "#settings/add must parse as settings")
+  need(parseRoute("#folder/god/INSTRUCTIONS.md").name === "folder-file" && parseRoute("#folder/god/INSTRUCTIONS.md").id === "god/INSTRUCTIONS.md", "plain #folder path must parse as folder-file")
 
   // Unknown addresses not in the table open no dedicated page (`matched: false`, falls back to home).
   for (const bad of ["#does-not-exist", "#w/lantern/does-not-exist", "#r/room-design/leaders", "#r/room-design/history", "#w/lantern/quest"]) {

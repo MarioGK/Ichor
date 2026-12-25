@@ -5,6 +5,7 @@ import type { Project, Room } from "../types.ts"
 import { Board } from "./board.tsx"
 import { Chat } from "./chat.tsx"
 import { Feast } from "./effects.tsx"
+import { FolderPage } from "./folder.tsx"
 import { HistoryPage } from "./history.tsx"
 import { clearNotice, clearWrong, order, useAllTasks, useLive, type State } from "./live.ts"
 import { questPath } from "./quest.tsx"
@@ -74,6 +75,8 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
     <QuestPage key={route.quest} project={project} room={room} questId={route.quest} target={route.target} backTo={backTo} backLabel={backLabel} backShort={backShort} />,
   "room-setup": ({ room }) => <main><RoomSettings room={room!} /></main>,
   servers: () => <main><Servers /></main>,
+  folder: ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
+  "folder-file": ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
   settings: ({ route }) => <main><Device section={route.id} /></main>,
 }
 
@@ -119,6 +122,7 @@ function App() {
         if (p) { e.preventDefault(); go(`w/${p.id}`) }
       } else if (e.key === "Escape" && !e.defaultPrevented && !(e.target as Element | null)?.closest?.("input, textarea, select")) {
         if (questOpen) go(backTo)
+        else if (route.at === "folder") go(route.id ? "folder" : "")
         else if (route.view && route.view !== "chat") go(`${route.at}/${route.id}`)
         else if (route.at === "servers" || route.at === "settings") go("")
       }

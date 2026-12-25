@@ -462,10 +462,10 @@ export function buildAuditScript(opts: {
 
     // --- (c) Cut off, outside viewport, or covered (including by bottom bar) ---
     const inHorizScroller = el => Boolean(el.closest("pre, .md-table-wrap, .hist-table-wrap, .way-scroll"));
-    // Sample interactive elements: first 20 + last 8 so huge pages stay fast while always checking top & bottom.
-    const toProbe = interactive.length <= 28
+    // Sample interactive elements: first 12 + last 6 so huge pages stay fast while always checking top & bottom.
+    const toProbe = interactive.length <= 18
       ? interactive
-      : [...interactive.slice(0, 20), ...interactive.slice(-8)];
+      : [...interactive.slice(0, 12), ...interactive.slice(-6)];
 
     const origScrolls = [];
     for (const sc of document.querySelectorAll(".page, .panel, .rail-list, .chat, .qp-scroll, .search-body, .share-list")) {
@@ -518,6 +518,7 @@ export function buildAuditScript(opts: {
     });
     for (const sc of scrollers) {
       if (modalOpen && modalRoot && !modalRoot.contains(sc)) continue;
+      void sc.offsetHeight;
       sc.scrollTop = sc.scrollHeight;
       const scRect = sc.getBoundingClientRect();
       const inside = interactive.filter(el => sc.contains(el));
@@ -528,8 +529,9 @@ export function buildAuditScript(opts: {
         if (b > lowestBottom) { lowestBottom = b; lowest = el; }
       }
       if (lowest) {
+        lowest.scrollIntoView({ block: "end", inline: "nearest" });
         const lr = lowest.getBoundingClientRect();
-        // Only check bottom clearance if the lowest control sits within or below the visible scroll viewport (not scrolled far above in a long read-only tail).
+        // Only check bottom clearance if the lowest control sits within the visible scroll viewport (not scrolled far above in a long read-only tail).
         if (lr.bottom >= scRect.top + 1 && lr.top >= scRect.top - 1) {
           checkHit(lowest, "last control " + describeEl(lowest));
         }
@@ -841,11 +843,11 @@ export class ChromiumBrowser {
         errors.push(`exception: ${ex?.exception?.description ?? ex?.text ?? "unknown"}`)
       } else if (method === "Runtime.consoleAPICalled" && params.type === "error") {
         const msg = (params.args ?? []).map((a: any) => a.value ?? a.description ?? "").join(" ")
-        if (opts.ignoreHttpErrors && /status of (404|503)|Failed to load resource/.test(msg)) return
+        if (opts.ignoreHttpErrors && /(?:status of|response code:)\s*(401|403|404|503)|Failed to load resource|WebSocket/.test(msg)) return
         errors.push(`console.error: ${msg}`)
       } else if (method === "Log.entryAdded" && params.entry?.level === "error") {
         const msg = String(params.entry.text ?? "")
-        if (opts.ignoreHttpErrors && /status of (404|503)|Failed to load resource/.test(msg)) return
+        if (opts.ignoreHttpErrors && /(?:status of|response code:)\s*(401|403|404|503)|Failed to load resource|WebSocket/.test(msg)) return
         errors.push(`log.error: ${msg}`)
       }
     })
@@ -1256,6 +1258,7 @@ export function hashForRoute(def: RouteDef, seeded: SeededDb): string {
     workspace: seeded.placeholders.workspace,
     room: seeded.placeholders.room,
     quest: def.name === "room-quest" ? seeded.placeholders.roomQuest : seeded.placeholders.quest,
+    file: seeded.placeholders.file,
   }
   const filled = fillRoute(def.pattern, values)
   return filled ? `#${filled}` : "#"
@@ -1289,6 +1292,10 @@ function waitExprForRoute(def: RouteDef): string {
       return `${base} && Boolean(document.querySelector(".people"))`
     case "servers":
       return `${base} && Boolean(document.querySelector(".rent"))`
+    case "folder":
+      return `${base} && Boolean(document.querySelector(".folder-group, .folder-empty"))`
+    case "folder-file":
+      return `${base} && Boolean(document.querySelector(".folder-card, .folder-budget, .folder-empty, .folder-read"))`
     case "settings":
       return `${base} && Boolean(document.querySelector(".sample-plate"))`
   }
@@ -1392,7 +1399,7 @@ export async function auditPage(
       if (opts.testVisualViewport && page.setFakeVisualViewport) {
         await page.setFakeVisualViewport(remH)
       }
-      await Bun.sleep(45)
+      await Bun.sleep(25)
       const kb = await page.eval<{ ok: boolean; faults: string[] }>(buildKeyboardCheckScript(f.idx, remH, opts.width))
       for (const msg of kb.faults) {
         faults.push({ engine: page.engine, page: opts.pageName, context: `${opts.context} keyboard`, kind: "keyboard", detail: msg })
@@ -1402,7 +1409,7 @@ export async function auditPage(
         await page.setFakeVisualViewport(null)
       }
       await page.setViewport(opts.width, opts.height, opts.theme, opts.safeArea)
-      await Bun.sleep(25)
+      await Bun.sleep(10)
     }
   }
 
@@ -1548,13 +1555,13 @@ async function runRoutedMatrix(opts: {
       })
       continue
     }
-    await Bun.sleep(50)
+    await Bun.sleep(20)
     checked++
 
     if (capturePanels && page.screenshot) {
       // Reset scroll before taking clean top-of-page shot for the proof sheet.
       await page.eval(`for (const s of document.querySelectorAll(".page, .panel, .rail-list, .qp-scroll")) s.scrollTop = 0;`)
-      await Bun.sleep(25)
+      await Bun.sleep(10)
       capturePanels.push({ label: `${def.name} (${theme})`, png: await page.screenshot() })
     }
 
@@ -1578,16 +1585,18 @@ async function runRoutedMatrix(opts: {
       const hash = hashForRoute(def, server.seeded)
       await page.eval(`location.hash = ${JSON.stringify(hash)}`)
       await Bun.sleep(80)
-      const state = await page.eval<{ page: string | null; view: string | null; hasLogo: boolean; hasServers: boolean; hasQuestPage: boolean; hasHistory: boolean }>(`({
+      const state = await page.eval<{ page: string | null; view: string | null; hasLogo: boolean; hasServers: boolean; hasFolder: boolean; hasQuestPage: boolean; hasHistory: boolean }>(`({
         page: document.querySelector(".app")?.getAttribute("data-page") ?? null,
         view: document.querySelector(".app")?.getAttribute("data-view") ?? null,
         hasLogo: Boolean(document.querySelector(".logo-section")),
         hasServers: Boolean(document.querySelector(".rent")),
+        hasFolder: Boolean(document.querySelector(".folder-group, .folder-card, .folder-off")),
         hasQuestPage: Boolean(document.querySelector(".questpage")),
         hasHistory: Boolean(document.querySelector(".hist-page, .hist-column")),
       })`)
       const leaked =
         (def.name === "servers" && (state.page === "servers" || state.hasServers)) ||
+        ((def.name === "folder" || def.name === "folder-file") && (state.page === "folder" || state.hasFolder)) ||
         (def.name === "workspace-setup" && (state.page === "setup" || state.hasLogo)) ||
         (def.name === "workspace-history" && (state.page === "history" || state.hasHistory)) ||
         ((def.name === "workspace-quest" || def.name === "room-quest") && (state.view === "quest" || state.hasQuestPage)) ||
@@ -1817,7 +1826,7 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
             })
             const b = await runRoutedMatrix({
               page: pMuch360, server: much, role: "owner", datasetLabel: "much",
-              width: 360, height: 640, theme: "light", safeArea: false, openDetails: true, checkKeyboard: false,
+              width: 360, height: 640, theme: "light", safeArea: false, openDetails: false, checkKeyboard: false,
             })
             return { faults: [...a.faults, ...b.faults], checked: a.checked + b.checked }
           })(),

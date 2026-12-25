@@ -8,10 +8,10 @@ import { useProjectLogoId } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { cachedPlate, cacheKey, measureLogoPlate, resolveGround, useTheme, type PlateKind, type Surface } from "./plate.ts"
 import { isBehind } from "./promises.tsx"
-import { parseRoute, type Route } from "./routes.ts"
+import { folderHref, parseRoute, type Route } from "./routes.ts"
 import { sigil, sigils, vacant } from "./sigils.ts"
 
-export { mark, parseRoute }
+export { folderHref, mark, parseRoute }
 export type { Route, Surface }
 
 // Clean lines in the sharp shapes of the brand.
@@ -22,6 +22,7 @@ const paths = {
   tune: "M4 7h9M19 7h1M4 17h1M11 17h9M16 4v6M8 14v6", server: "M4 4h16v6H4zM4 14h16v6H4zM7 7h3M7 17h3",
   gear: "M12 2l3 3h4v4l3 3-3 3v4h-4l-3 3-3-3H5v-4l-3-3 3-3V5h4z M12 9l3 3-3 3-3-3z",
   out: "M10 5H4v15h15v-6 M14 4h6v6 M20 4l-9 9", file: "M6 3h9l4 4v14H6z M14 3v5h5",
+  folder: "M3 6h7l2 2h9v11H3z",
   quests: "M5 21V3 M5 4h14l-4 4.5 4 4.5H5", chat: "M3 4h18v13h-9l-6 4v-4H3z", list: "M4 6h16M4 12h16M4 18h16",
 }
 export const Icon = ({ name, size = 18 }: { name: keyof typeof paths; size?: number }) =>

@@ -5,8 +5,8 @@
  */
 import { Database } from "bun:sqlite"
 import { createHash, randomBytes } from "node:crypto"
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
 import { defaults as rentDefaults } from "../src/elastic.ts"
 import type { Habit, Leader, Message, Project, Quest, Room, Routine, Server, Settings, Task, Tavern, User } from "../src/types.ts"
 import { byKey, leaders as baseLeaders, project as baseProject, quests as baseQuests, tasks as baseTasks } from "./made-up.ts"
@@ -25,7 +25,34 @@ export type SeededDb = {
     room: string
     quest: string
     roomQuest: string
+    file: string
   }
+}
+
+function seedFolderRepo(ichorHome: string, files: Record<string, string>): string {
+  const bareDir = join(ichorHome, "home.git")
+  const seedDir = join(ichorHome, "home-seed")
+  const gitHome = join(ichorHome, "git-home")
+  mkdirSync(gitHome, { recursive: true })
+  writeFileSync(join(gitHome, ".gitconfig"), "[user]\n\tname = Owner\n\temail = owner@example.invalid\n[init]\n\tdefaultBranch = main\n")
+  const gitEnv = { PATH: process.env.PATH!, HOME: gitHome }
+  const git = (args: string[], cwd?: string) => {
+    const r = Bun.spawnSync(["git", ...args], { cwd, env: gitEnv, stdout: "pipe", stderr: "pipe" })
+    if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${new TextDecoder().decode(r.stderr)}`)
+  }
+  git(["init", "-q", "--bare", "-b", "main", bareDir])
+  git(["clone", "-q", bareDir, seedDir])
+  for (const [rel, content] of Object.entries(files)) {
+    const full = join(seedDir, rel)
+    mkdirSync(dirname(full), { recursive: true })
+    writeFileSync(full, content)
+  }
+  git(["add", "-A"], seedDir)
+  git(["commit", "-q", "-m", "Seed made-up folder files"], seedDir)
+  git(["push", "-q", "-u", "origin", "main"], seedDir)
+  rmSync(seedDir, { recursive: true, force: true })
+  rmSync(gitHome, { recursive: true, force: true })
+  return bareDir
 }
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex")
@@ -93,7 +120,7 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
       ownerToken,
       guestToken,
       noRoomToken,
-      placeholders: { workspace: "", room: "", quest: "", roomQuest: "" },
+      placeholders: { workspace: "", room: "", quest: "", roomQuest: "", file: "" },
     }
   }
 
@@ -184,6 +211,7 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
         room: room.id,
         quest: qWorkspace.id,
         roomQuest: qRoom.id,
+        file: "god/INSTRUCTIONS.md",
       },
     }
   }
@@ -589,8 +617,16 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
   ]
   for (const s of servers) put("server", s)
 
+  const muchHomeRepo = seedFolderRepo(ichorHome, {
+    "god/INSTRUCTIONS.md": `# How to answer\n\nKeep answers plain, visual, and readable on 360px and 390px phone screens.\n\nToken check: ${longUnbroken}\n`,
+    "god/lantern/INSTRUCTIONS.md": "# Lantern instructions\n\nPrefer quest cards, compact tables, and short sentences.\n",
+    "skills/mobile-checks/SKILL.md": "---\nname: mobile-checks\ndescription: Verify 360px and 390px touch targets, contrast, and zero horizontal overflow\n---\n\n# Steps\n\n1. Check both dark and light themes.\n2. Verify every button and summary is at least 44px tall.\n",
+    "plans/lantern/1-phone-test.md": "# Plan for Quest 1\n\nAdd automated phone checks across every routed page.\n",
+  })
+
   const settings: Settings = {
     id: "main",
+    home: muchHomeRepo,
     rent: { ...rentDefaults, on: true, most: 4, day_usd: 25, month_usd: 200 },
     rent_state: { at: now, balance_usd: 142.5, day_usd: 6.4, month_usd: 84.2 },
   }
@@ -625,6 +661,7 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
       room: "room-design",
       quest: byKey.working_tasks!.id,
       roomQuest: "q-room-ask",
+      file: "god/INSTRUCTIONS.md",
     },
   }
 }
