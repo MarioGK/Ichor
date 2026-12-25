@@ -81,7 +81,7 @@ export async function ask(path: string, by: { token?: string; app?: boolean; met
 const b64 = (x: unknown) => Buffer.from(JSON.stringify(x)).toString("base64url")
 /** The app's own proof, good for nine minutes. GitHub takes ten at most, and its clock may be behind. */
 function jwt() {
-  if (!app) throw new NoToken("no-app", "The Ichor app is not made yet.")
+  if (!app) throw new NoToken("no-app", "The Ichor app is not made yet: open Settings, then GitHub.")
   signer ??= createPrivateKey(app.pem)
   const now = Math.floor(Date.now() / 1000)
   const text = `${b64({ alg: "RS256", typ: "JWT" })}.${b64({ iat: now - 60, exp: now + 540, iss: app.client || String(app.id) })}`

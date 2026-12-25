@@ -408,7 +408,9 @@ async function git(r: Request, url: URL, t: Token, s: Server): Promise<Response>
   }
   if (from.status !== 200) {
     cut(c)
-    return no("git", from.status === 404 ? 404 : from.status === 401 || from.status === 403 ? 403 : 502, `GitHub refused ${name} (${from.status}). ${way.why ?? "Try again, or look at GitHub in the settings of Ichor."}`)
+    // The words say which way was tried: the Ichor app, or the personal key and why the app could not be used.
+    const why = from.status === 401 && way.by === "key" ? `GitHub does not know Ichor's key any more (401). ${way.why ?? ""}` : `GitHub refused ${name} (${from.status}). ${way.why ?? "Try again, or look at GitHub in the settings of Ichor."}`
+    return no("git", from.status === 404 ? 404 : from.status === 401 || from.status === 403 ? 403 : 502, why)
   }
   return passOn(c, from, chosen(from.headers, /^content-type$/))
 }
