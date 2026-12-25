@@ -249,7 +249,18 @@ export function SearchPanel({ project, room }: { project?: Project; room?: Room 
       } else {
         const q = live.quest.find(x => x.id === qid)
         const r = hit.room ? live.room.find(x => x.id === hit.room) : undefined
-        dest = q ? questPath(q, r) : hit.room ? `r/${hit.room}/quest/${qid}` : `w/${hit.project}/quest/${qid}`
+        const base = q ? questPath(q, r) : hit.room ? `r/${hit.room}/quest/${qid}` : `w/${hit.project}/quest/${qid}`
+        if (hit.kind === "task") {
+          dest = `${base}/task/${encodeURIComponent(hit.id)}`
+        } else if (hit.kind === "result") {
+          dest = hit.id.startsWith("task:")
+            ? `${base}/task/${encodeURIComponent(hit.id.slice(5))}`
+            : `${base}/result`
+        } else if (q?.plan?.summary && query.trim() && q.plan.summary.toLowerCase().includes(query.trim().toLowerCase()) && ![q.title, q.goal, ...(q.words ?? [])].some(s => s.toLowerCase().includes(query.trim().toLowerCase()))) {
+          dest = `${base}/plan`
+        } else {
+          dest = base
+        }
       }
     } else if (hit.kind === "tavern") {
       dest = `w/${hit.project}/tavern/${hit.id}`

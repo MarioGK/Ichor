@@ -6,34 +6,25 @@ import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, us
 import { Markdown } from "./markdown.tsx"
 import { MainButton, NowNext, StepLine } from "./now.tsx"
 import { canOrderSmall, isBehind, StartAnyway } from "./promises.tsx"
-import { busy, Face, Icon, isShortCheck, needs, over, safeLink, span, State, StateIcon, Sure, useNow } from "./ui.tsx"
+import { busy, Face, Icon, isShortCheck, over, safeLink, span, State, StateIcon, Sure, useNow } from "./ui.tsx"
 import { formatModel, RoleIcon, roleNames, Way } from "./way.tsx"
 
 export const questPath = (q: Quest, room?: Room) => room ? `r/${room.id}/quest/${q.id}` : `w/${q.project}/quest/${q.id}`
 
 export const Thread = ({ run }: { run: Run }) => safeLink(run.link)
   ? <a className="thread" href={safeLink(run.link)} target="_blank" rel="noreferrer" aria-label="Open the thread in T3 Code" title="Open the thread in T3 Code">Thread<Icon name="out" size={12} /></a> : null
-export function Since({ run }: { run: Run }) { const now = useNow(); return <>{span((run.ended ?? now) - run.started)}</> }
+export function Since({ run, now }: { run: Run; now?: number }) {
+  if (run.ended !== undefined) return <>{span(Math.max(0, run.ended - run.started))}</>
+  if (now !== undefined) return <>{span(Math.max(0, now - run.started))}</>
+  return <SinceLive run={run} />
+}
+function SinceLive({ run }: { run: Run }) { const now = useNow(); return <>{span(Math.max(0, (run.ended ?? now) - run.started))}</> }
 export function Age({ q, now }: { q: Quest; now?: number }) {
   if (now !== undefined) return q.at ? <small className="age">{span(Math.max(0, (q.ended ?? now) - q.at))}</small> : null
   if (over(q) && q.ended !== undefined) return q.at ? <small className="age">{span(Math.max(0, q.ended - q.at))}</small> : null
   return <AgeLive q={q} />
 }
 function AgeLive({ q }: { q: Quest }) { const now = useNow(); return q.at ? <small className="age">{span(Math.max(0, (q.ended ?? now) - q.at))}</small> : null }
-
-/** Kept exported for questpage.tsx until task 4 rebuilds it. */
-export function StateBand({ q, owner, locked, tell, large }: { q: Quest; owner: boolean; locked?: boolean; tell: (what: string, text?: string) => boolean; large?: boolean }) {
-  const showCta = owner && !locked && needs(q) && !q.wants
-  return <div className="quest-band" data-large={large || undefined}>
-    <State q={q} guest={!owner} large />
-    <div className="quest-band-side">
-      <Age q={q} />
-      {showCta && q.state === "asking" && <button className="go quest-cta" onClick={() => tell("go")}>Go</button>}
-      {showCta && q.state === "push?" && <button className="go quest-cta" onClick={() => tell("push")}>Push it</button>}
-      {showCta && q.state === "stuck" && <button className="go quest-cta" onClick={() => tell("again")}>Try again</button>}
-    </div>
-  </div>
-}
 
 const leaderActivity: Record<Quest["state"], string> = {
   posted: "Ready to claim",
@@ -335,7 +326,7 @@ export function Orders({
 }
 
 /** Everybody who stands in the party now: Leader with picture, running tasks, and active Judge. */
-export const Party = memo(function Party({ q, tasks, hero, large }: { q: Quest; tasks: Task[]; hero?: Leader; large?: boolean }) {
+export const Party = memo(function Party({ q, tasks, hero, large, now }: { q: Quest; tasks: Task[]; hero?: Leader; large?: boolean; now?: number }) {
   if (over(q)) return null
   type Row = { key: string; kind: "leader" | "task" | "helper" | "judge"; role?: Role; name: string; what: string; run?: Run; active?: boolean }
   const rows: Row[] = []
@@ -397,7 +388,7 @@ export const Party = memo(function Party({ q, tasks, hero, large }: { q: Quest; 
   if (!rows.length) return null
 
   const activeCount = rows.filter(r => r.active).length
-  return <section className="party-box" data-large={large || undefined} aria-label="The party">
+  return <section className="party-box" data-target="party" data-large={large || undefined} aria-label="The party">
     <header className="section-label"><span>Party</span>{activeCount > 0 && <small>{activeCount} active</small>}</header>
     <ul className="party">
       {rows.map(r => <li key={r.key} data-kind={r.kind} data-active={r.active || undefined}>
@@ -415,7 +406,7 @@ export const Party = memo(function Party({ q, tasks, hero, large }: { q: Quest; 
           <p className="party-what">{r.what}</p>
           {r.run && <small className="party-meta">
             <span>on {r.run.server}</span>
-            <span><Since run={r.run} /></span>
+            <span><Since run={r.run} now={now} /></span>
             {r.run.model && <code title={r.run.model}>{formatModel(r.run.model)}</code>}
           </small>}
         </div>
@@ -479,7 +470,7 @@ export function extractRounds(q: Quest): RoundMark[] {
   return legacy
 }
 
-export const JudgeRounds = memo(function JudgeRounds({ q, large, showReasons }: { q: Quest; large?: boolean; showReasons?: boolean }) {
+export const JudgeRounds = memo(function JudgeRounds({ q, large, showReasons, showEvidence, now }: { q: Quest; large?: boolean; showReasons?: boolean; showEvidence?: boolean; now?: number }) {
   const rounds = useMemo(() => extractRounds(q), [q])
   const [pinnedKey, setPinnedKey] = useState<string | null>(null)
   const [focusedKey, setFocusedKey] = useState<string | null>(null)
@@ -496,6 +487,7 @@ export const JudgeRounds = memo(function JudgeRounds({ q, large, showReasons }: 
   const activeKey = pinnedKey ?? (focusedKey && focusedKey !== dismissedKey ? focusedKey : null)
   const active = activeKey ? rounds.find(r => r.key === activeKey) : undefined
   const inlineReasons = showReasons ? rounds.filter(r => r.why && r.key !== active?.key) : []
+  const inlineEvidence = showEvidence ? rounds.filter(r => r.verdict === "passed" && !!r.evidence?.length && r.key !== active?.key) : []
 
   const close = (key?: string) => {
     setPinnedKey(null)
@@ -510,7 +502,7 @@ export const JudgeRounds = memo(function JudgeRounds({ q, large, showReasons }: 
     refs.current.get(next.key)?.focus()
   }
 
-  return <section className="rounds" data-large={large || undefined} aria-label="Judge rounds">
+  return <section className="rounds" data-target="rounds" data-large={large || undefined} aria-label="Judge rounds">
     <div className="rounds-row">
       <span className="rounds-label">Judge</span>
       <div className="rounds-marks">
@@ -557,13 +549,13 @@ export const JudgeRounds = memo(function JudgeRounds({ q, large, showReasons }: 
       <header>
         <b>Round {active.n} — {active.verdict === "passed" ? "Passed" : active.verdict === "back" ? "Sent back" : "Trial in progress"}</b>
         {active.server && <small>on {active.server}</small>}
-        {active.run && <small><Since run={active.run} /></small>}
+        {active.run && <small><Since run={active.run} now={now} /></small>}
         {active.run && <Thread run={active.run} />}
         <button type="button" className="icon-button way-close" aria-label="Close round details" onClick={() => close(active.key)}><Icon name="close" size={14} /></button>
       </header>
       {active.why && <div className="why"><Markdown text={active.why} /></div>}
-      {active.verdict === "passed" && !!active.evidence?.length && <ul>
-        {active.evidence.slice(0, 4).map((ev, i) => <li key={i}><Markdown text={ev} /></li>)}
+      {active.verdict === "passed" && !!active.evidence?.length && <ul className="qp-list">
+        {active.evidence.map((ev, i) => <li key={i}><Markdown text={ev} /></li>)}
       </ul>}
       {active.verdict === "passed" && !active.evidence?.length && <p className="dim">Passed the Judge.</p>}
     </div>}
@@ -573,6 +565,10 @@ export const JudgeRounds = memo(function JudgeRounds({ q, large, showReasons }: 
         <div className="why"><Markdown text={r.why!} /></div>
       </li>)}
     </ul>}
+    {inlineEvidence.map(r => <div key={`ev-${r.key}`} className="round-evidence" data-target="evidence">
+      <h3>What the Judge saw (Round {r.n})</h3>
+      <ul className="qp-list">{r.evidence!.map((ev, i) => <li key={i}><Markdown text={ev} /></li>)}</ul>
+    </div>)}
   </section>
 })
 

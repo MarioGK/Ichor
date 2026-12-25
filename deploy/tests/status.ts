@@ -11,10 +11,12 @@ import { CAUSES, type Cause } from "../../src/history.ts"
 import {
   again,
   badge,
+  eventReason,
   inferStuckCause,
   line,
   needsYou,
   openWait,
+  partialNote,
   say,
   steps,
   taskSay,
@@ -498,4 +500,34 @@ const ALL_STATES: readonly QuestState[] = [
   need(!!uMadeUp.plan && !!uMadeUp.build && !!uMadeUp.check && !!uMadeUp.judge && !!uMadeUp.live, "made-up.ts provides usual() for all 5 steps")
 }
 
-console.log("All status checks passed (made-up.ts, all 12 states, waits, pauses, stuck, guests, again, taskSay, steps, usual).")
+// 9. eventReason() for timeline events and partialNote for quests without early events.
+{
+  checkSentence(partialNote, "partialNote")
+  const sampleEvents: Happened[] = [
+    { at: NOW, what: "again", n: 1, cause: "merge", from: "quest", why: "Your branch does not merge with origin/main." },
+    { at: NOW, what: "again", who: "leader", cause: "limit", why: "model limit" },
+    { at: NOW, what: "again", who: "check", n: 1, cause: "server", why: "server died" },
+    { at: NOW, what: "again", who: "judge", cause: "answer", why: "no verdict" },
+    { at: NOW, what: "back", n: 1, cause: "fault", why: "Broken button" },
+    { at: NOW, what: "lost", who: "task", n: 2, cause: "server", why: "server lost" },
+    { at: NOW, what: "stuck", cause: "send", why: "git push rejected" },
+    { at: NOW, what: "waits", cause: "room", why: "All servers are full" },
+    { at: NOW, what: "waits", cause: "quest", why: "After quest 1" },
+    { at: NOW, what: "waits", cause: "owner", why: "waiting" },
+    { at: NOW, what: "waits", cause: "limit", why: "limit" },
+    { at: NOW, what: "waits", cause: "git", why: "lock busy" },
+    { at: NOW, what: "waits" },
+  ]
+  const repairTask: Task = { id: "tr", quest: "q", n: 2, title: "Fix", brief: "b", role: "repair", after: [], state: "running", tries: 2 }
+  for (const e of sampleEvents) {
+    const r = eventReason(e, [repairTask])
+    need(r !== undefined, `eventReason missing for ${e.what}/${e.cause}`)
+    checkSentence(r, `eventReason(${e.what}/${e.cause})`)
+  }
+  eq(eventReason(sampleEvents[0]!, [repairTask]), "Another quest changed the same file, so it is being joined again.", "eventReason merge quest")
+  eq(eventReason(sampleEvents[5]!, [repairTask]), "The server stopped answering, so this repair moved to another.", "eventReason repair lost")
+  eq(eventReason({ at: NOW, what: "posted" }), undefined, "eventReason returns undefined for posted")
+  eq(eventReason({ at: NOW, what: "added", why: "Please add dark mode" }), undefined, "eventReason returns undefined for owner note")
+}
+
+console.log("All status checks passed (made-up.ts, all 12 states, waits, pauses, stuck, guests, again, taskSay, steps, usual, eventReason).")

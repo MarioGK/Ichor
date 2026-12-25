@@ -2,7 +2,8 @@
  * Pure quest and task status in plain words, for somebody who knows no Git.
  * Runs on the server, in the browser and in deploy/ichor.ts; imports only types and src/history.ts.
  */
-import { inferCause, past, type Cause, type Who } from "./history.ts"
+import { inferCause, partialNote, past, type Cause, type Who } from "./history.ts"
+export { partialNote }
 import type { Happened, MergeFrom, Quest, QuestState, Role, StuckCause, Task, WaitCause } from "./types.ts"
 
 export type StatusGroup = "you" | "run" | "wait" | "done"
@@ -1097,4 +1098,35 @@ export function taskSay(t: Task, q: Quest, tasks: Task[] = []): TaskSay {
     ...(againText && { again: againText }),
     ...(waitsText && { waits: waitsText }),
   }
+}
+
+const eventWaitReasons: Record<WaitCause, string> = {
+  room: "Waiting for a free server.",
+  quest: "Waiting for another quest to finish first.",
+  owner: "Waiting for you.",
+  limit: "Waiting for a model limit to reset.",
+  git: "Waiting for the project storage.",
+}
+
+/** Plain-language reason for a timeline event (again, back, lost, stuck, waits). */
+export function eventReason(e: Happened, tasks: Task[] = []): string | undefined {
+  if (e.what === "again" || e.what === "lost") {
+    const t = e.n !== undefined ? tasks.find(x => x.n === e.n) : undefined
+    const who: AgainWho = e.who === "leader" || e.who === "judge" || e.who === "check"
+      ? e.who
+      : t?.role === "repair"
+        ? "repair"
+        : "task"
+    return again({ who, cause: inferCause(e), from: e.from })
+  }
+  if (e.what === "back") {
+    return again({ who: "judge", cause: inferCause(e), from: e.from })
+  }
+  if (e.what === "stuck") {
+    return stuckNow[inferStuckCause({ events: [e], why: e.why })]
+  }
+  if (e.what === "waits") {
+    return isWaitCause(e.cause) ? eventWaitReasons[e.cause] : "Waiting before continuing."
+  }
+  return undefined
 }

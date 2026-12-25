@@ -134,13 +134,14 @@ export function Field({ value, save, lines, ...x }: { value: string; save: (v: s
 
 // --- Where the page is ---
 
-export type Route = { at: "home" | "menu" | "w" | "r" | "servers" | "settings"; id: string; view: string; quest: string }
+export type Route = { at: "home" | "menu" | "w" | "r" | "servers" | "settings"; id: string; view: string; quest: string; target?: string }
 let route: Route, from = ""
 function read(): Route {
   if (route && from === location.hash) return route
   from = location.hash
-  const [at = "", id = "", view = "", quest = ""] = from.slice(1).split("/")
-  return route = at === "w" || at === "r" ? { at, id, view: view || "chat", quest }
+  const [at = "", id = "", view = "", quest = "", ...rest] = from.slice(1).split("/")
+  const target = rest.length ? rest.join("/") : undefined
+  return route = at === "w" || at === "r" ? { at, id, view: view || "chat", quest, ...(target && { target }) }
     : { at: at === "menu" || at === "servers" || at === "settings" ? at : "home", id: "", view: "", quest: "" }
 }
 const moved = (f: () => void) => (addEventListener("hashchange", f), () => removeEventListener("hashchange", f))

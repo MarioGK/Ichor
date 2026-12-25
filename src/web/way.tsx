@@ -1,9 +1,9 @@
 /** The way of a quest's tasks: blood fills from start to delivery, parallel tasks stand side by side, and every task opens inline. */
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
-import type { Quest, Role, Run, Task } from "../types.ts"
+import { taskSay } from "../status.ts"
+import type { Quest, Role, Task } from "../types.ts"
 import { Markdown } from "./markdown.tsx"
-import { TaskCheck, taskModel } from "./promises.tsx"
-import { busy, Icon, safeLink, span, useNow } from "./ui.tsx"
+import { Icon } from "./ui.tsx"
 
 export const roleNames: Record<Role, string> = { scout: "Scout", builder: "Builder", tester: "Tester", repair: "Repair" }
 const roleShort: Record<Role, string> = { scout: "Scout", builder: "Build", tester: "Test", repair: "Repair" }
@@ -23,34 +23,6 @@ export function formatModel(model?: string) {
   const clean = slash >= 0 ? model.slice(slash + 1) : model
   const colon = clean.lastIndexOf(":")
   return colon > 0 ? `${clean.slice(0, colon)} (${clean.slice(colon + 1)})` : clean
-}
-
-function RunTime({ run }: { run: Run }) {
-  const now = useNow()
-  return <>{span((run.ended ?? now) - run.started)}</>
-}
-
-export const taskStateWord = (t: Task, delivered: boolean) => {
-  if (delivered || t.state === "done") return "done"
-  if (t.check && !t.check.ended) return "being checked"
-  if (t.state === "running") return "at work"
-  if (t.state === "stuck") return "stuck"
-  return t.after.length ? `waiting for ${t.after.join(", ")}` : "waiting"
-}
-
-const emptyWords: Record<Quest["state"], string> = {
-  posted: "No plan yet",
-  planning: "Planning the way",
-  asking: "Plan ready",
-  working: "At work",
-  judging: "Trial by the Judge",
-  "push?": "Ready to push",
-  pushing: "Pushing to main",
-  going: "Going live",
-  delivered: "Delivered",
-  stuck: "Stuck",
-  paused: "Paused",
-  stopped: "Stopped",
 }
 
 type Flow = "done" | "running" | "stuck" | undefined
@@ -74,10 +46,21 @@ function computeStages(tasks: Task[]): Task[][] {
   return cols.filter(Boolean).map(c => c.sort((a, b) => a.n - b.n))
 }
 
-export const Way = memo(function Way({ tasks, state, compact, guest, large }: { tasks: Task[]; state: Quest["state"]; compact?: boolean; guest?: boolean; large?: boolean }) {
+export const Way = memo(function Way({
+  tasks,
+  state,
+  q,
+  compact,
+  large,
+}: {
+  tasks: Task[]
+  state: Quest["state"]
+  q?: Quest
+  compact?: boolean
+  large?: boolean
+}) {
   const delivered = state === "delivered"
   const goalState = delivered ? "done" : state === "judging" || state === "pushing" || state === "push?" || state === "going" ? "running" : state === "stuck" ? "stuck" : "waiting"
-  const emptyFlow: Flow = delivered ? "done" : busy({ state } as Quest) || state === "push?" ? "running" : state === "stuck" ? "stuck" : undefined
 
   const wrapRef = useRef<HTMLDivElement>(null)
   const graphRef = useRef<HTMLDivElement>(null)
@@ -104,15 +87,8 @@ export const Way = memo(function Way({ tasks, state, compact, guest, large }: { 
     maxParallel > 4
   )
 
-  useEffect(() => {
-    const el = wrapRef.current
-    if (!el) return
-    const measure = () => setWidth(el.clientWidth)
-    measure()
-    const ro = new ResizeObserver(measure)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
+  const shownN = hovered ?? pinned ?? (focused !== null && focused !== dismissed ? focused : null)
+  const activeTask = shownN !== null ? tasks.find(t => t.n === shownN) : undefined
 
   // Clear selection if the task no longer exists.
   useEffect(() => {
@@ -120,9 +96,6 @@ export const Way = memo(function Way({ tasks, state, compact, guest, large }: { 
     if (focused !== null && !tasks.some(t => t.n === focused)) setFocused(null)
     if (hovered !== null && !tasks.some(t => t.n === hovered)) setHovered(null)
   }, [tasks, pinned, focused, hovered])
-
-  const shownN = hovered ?? pinned ?? (focused !== null && focused !== dismissed ? focused : null)
-  const activeTask = shownN !== null ? tasks.find(t => t.n === shownN) : undefined
 
   useEffect(() => { setFullResult(false) }, [activeTask?.n])
 
@@ -225,34 +198,41 @@ export const Way = memo(function Way({ tasks, state, compact, guest, large }: { 
 
   const hasTasks = tasks.length > 0
   useEffect(() => {
+    const el = wrapRef.current
+    if (!el || !hasTasks) return
+    let raf = 0
+    const sync = () => {
+      const nextW = el.clientWidth
+      if (nextW > 0) setWidth(nextW)
+      measureRef.current()
+    }
+    sync()
+    const ro = new ResizeObserver(sync)
+    ro.observe(el)
     const g = graphRef.current
-    if (!g || !hasTasks) return
-    const ro = new ResizeObserver(() => measureRef.current())
-    ro.observe(g)
-    return () => ro.disconnect()
+    if (g) ro.observe(g)
+    // When rendered inside a closed <details>, re-measure as soon as it opens.
+    const details = el.closest("details")
+    const onToggle = () => {
+      if (!details?.open) return
+      cancelAnimationFrame(raf)
+      raf = requestAnimationFrame(() => {
+        sync()
+        raf = requestAnimationFrame(sync)
+      })
+    }
+    details?.addEventListener("toggle", onToggle)
+    return () => {
+      cancelAnimationFrame(raf)
+      ro.disconnect()
+      details?.removeEventListener("toggle", onToggle)
+    }
   }, [hasTasks])
 
-  if (!tasks.length) {
-    return <div ref={wrapRef} className="way way-empty" data-way="" data-state={state} data-compact={compact || undefined} data-large={large || undefined}>
-      <div className="way-empty-track" role="img" aria-label={`The way: ${emptyWords[state]}`}>
-        <span className="way-start" data-way-start="" aria-hidden="true">
-          <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 1.5L10.5 6 2 10.5z" /></svg>
-        </span>
-        <span className="way-empty-bar" data-flow={emptyFlow}>
-          <span className="way-empty-label">{emptyWords[state]}</span>
-        </span>
-        <span className="way-goal" data-goal="" data-task={goalState} title={delivered ? "Delivered" : "Delivery"} aria-hidden="true">
-          <svg width="24" height="24" viewBox="0 0 24 24">
-            <path className="gem" d="M12 2L22 12 12 22 2 12z" />
-            <path className="tick" d="M8 12.2l2.6 2.7 5.4-5.7" />
-          </svg>
-        </span>
-      </div>
-    </div>
-  }
+  if (!tasks.length) return null
 
-  const doneCount = delivered ? tasks.length : tasks.filter(t => t.state === "done").length
-  const runningCount = delivered ? 0 : tasks.filter(t => t.state === "running").length
+  const statusQuest = q ?? ({ id: tasks[0]!.quest, state } as Quest)
+  const wordOf = (t: Task) => taskSay(t, statusQuest, tasks).word
 
   const moveFocus = (fromN: number, delta: number) => {
     const idx = ordered.findIndex(t => t.n === fromN)
@@ -285,16 +265,12 @@ export const Way = memo(function Way({ tasks, state, compact, guest, large }: { 
   const longSummary = summary.length > 260 || summary.split("\n").length > 5
   const shownSummary = longSummary && !fullResult ? `${summary.slice(0, 240).trimEnd()}…` : summary
 
-  return <div ref={wrapRef} className="way" data-way="" data-dir={vertical ? "vertical" : "horizontal"} data-compact={compact || undefined} data-large={large || undefined}>
+  return <div ref={wrapRef} className="way" data-way="" data-target="way" data-dir={vertical ? "vertical" : "horizontal"} data-compact={compact || undefined} data-large={large || undefined}>
     <div className="way-head">
-      <span className="way-title">The way</span>
-      <span className="way-counts">
-        <b>{doneCount}/{tasks.length}</b> done
-        {runningCount > 0 && <> · <span className="way-live">{runningCount} running</span></>}
-      </span>
+      <span className="way-title">Task graph</span>
     </div>
 
-    <div ref={graphRef} className="way-graph" role="group" aria-label={`The way: ${doneCount} of ${tasks.length} tasks done`}>
+    <div ref={graphRef} className="way-graph" role="group" aria-label={`Task graph (${tasks.length} tasks)`}>
       {box.w > 0 && box.h > 0 && <svg className="way-lines" width={box.w} height={box.h} viewBox={`0 0 ${box.w} ${box.h}`} aria-hidden="true">
         {box.lines.map(l => <path key={l.key} d={l.d} className="way-line" data-flow={l.flow} data-lit={l.lit || undefined} />)}
       </svg>}
@@ -315,10 +291,8 @@ export const Way = memo(function Way({ tasks, state, compact, guest, large }: { 
             const label = [
               `Task ${t.n}: ${t.title}`,
               roleNames[role],
-              taskStateWord(t, delivered),
-              t.run?.server ? `on ${t.run.server}` : "",
-              t.tries > 1 ? `try ${t.tries}` : "",
-            ].filter(Boolean).join(", ")
+              wordOf(t),
+            ].join(", ")
 
             return <button
               key={t.id}
@@ -378,7 +352,7 @@ export const Way = memo(function Way({ tasks, state, compact, guest, large }: { 
       </span>
     </div>
 
-    {activeTask && <div id={panelId} className="way-detail" role="region" aria-label={`Task ${activeTask.n} details`} data-task={delivered ? "done" : activeTask.state}
+    {activeTask && <div id={panelId} className="way-detail" role="region" aria-label={`Task ${activeTask.n} in graph`} data-task={delivered ? "done" : activeTask.state}
       onKeyDown={e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePanel() } }}>
       <header className="way-detail-head">
         <div>
@@ -388,33 +362,21 @@ export const Way = memo(function Way({ tasks, state, compact, guest, large }: { 
           <p className="way-detail-title">{activeTask.title}</p>
         </div>
         <div className="way-detail-actions">
-          <span className="way-pill" data-task={delivered ? "done" : activeTask.state}>{taskStateWord(activeTask, delivered)}</span>
-          <button type="button" className="icon-button way-close" aria-label="Close task details" onClick={closePanel}><Icon name="close" size={14} /></button>
+          <span className="way-pill" data-task={delivered ? "done" : activeTask.state}>{wordOf(activeTask)}</span>
+          <button type="button" className="icon-button way-close" aria-label="Close task preview" onClick={closePanel}><Icon name="close" size={14} /></button>
         </div>
       </header>
 
-      <dl className="way-facts">
-        <div>
-          <dt>Who</dt>
-          <dd>{roleNames[activeTask.role ?? "builder"]}{!guest && taskModel(activeTask) ? <> · <code title={taskModel(activeTask)}>{formatModel(taskModel(activeTask))}</code></> : ""}</dd>
-        </div>
-        {!guest && activeTask.run?.server && <div><dt>Server</dt><dd>{activeTask.run.server}</dd></div>}
-        {activeTask.run && <div><dt>Time</dt><dd><RunTime run={activeTask.run} /></dd></div>}
-        {activeTask.tries > 0 && <div><dt>Tries</dt><dd>{activeTask.tries}</dd></div>}
+      {(activeTask.after.length > 0 || !!activeTask.held?.length) && <dl className="way-facts">
         {activeTask.after.length > 0 && <div><dt>After</dt><dd>{activeTask.after.map(n => `#${n}`).join(", ")}</dd></div>}
-        {!guest && activeTask.run && safeLink(activeTask.run.link) && <div>
-          <dt>Thread</dt>
-          <dd><a className="thread" href={safeLink(activeTask.run.link)} target="_blank" rel="noreferrer">Open thread<Icon name="out" size={12} /></a></dd>
-        </div>}
-      </dl>
+        {!!activeTask.held?.length && <div><dt>Held for file</dt><dd>{activeTask.held.map(h => `#${h.n} (${h.file})`).join(", ")}</dd></div>}
+      </dl>}
 
-      {!guest && <TaskCheck t={activeTask} />}
-      {activeTask.why && <p className="why">{activeTask.why}</p>}
       {summary && <div className="way-result">
         <Markdown text={shownSummary} />
         {longSummary && <button type="button" className="quiet more-btn" aria-expanded={fullResult} onClick={() => setFullResult(v => !v)}>{fullResult ? "Show less" : "Show all"}</button>}
       </div>}
-      {!summary && !activeTask.why && activeTask.done_means && <p className="way-hint"><b>Done means:</b> {activeTask.done_means}</p>}
+      {!summary && activeTask.done_means && <p className="way-hint"><b>Done means:</b> {activeTask.done_means}</p>}
     </div>}
   </div>
 })
