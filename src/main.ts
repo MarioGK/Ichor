@@ -313,7 +313,10 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   if (path === "/auth/logout" && r.method === "POST") {
     if (!ours(r)) return new Response("Wrong origin.", { status: 403 })
     const out = logout(r)
-    if (out.me) for (const socket of rooms.sockets()) if (socket.me.id === out.me.id) socket.close()
+    if (out.me) {
+      push.forgetSession(out.me.session)
+      for (const socket of rooms.sockets()) if (socket.me.id === out.me.id) socket.close()
+    }
     return toPage(out.cookie)
   }
   if (path === "/auth/login" && reads) return hurried("login") ? slow() : login()

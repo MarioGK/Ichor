@@ -39,7 +39,7 @@ export function pushHost(endpoint: string): string | undefined {
   const auth = endpoint.slice(8).split(/[/?#]/, 1)[0] ?? ""
   const host = u.hostname
   if (!auth || auth.toLowerCase() !== host) return
-  if (host === "fcm.googleapis.com" || host === "updates.push.services.mozilla.com" || host === "web.push.apple.com") return host
+  if (host === "fcm.googleapis.com" || host === "jmt17.google.com" || host === "updates.push.services.mozilla.com" || host === "web.push.apple.com") return host
   if (/^[a-z0-9-]+\.push\.apple\.com$/.test(host)) return host
   if (/^[a-z0-9-]+\.notify\.windows\.com$/.test(host)) return host
 }

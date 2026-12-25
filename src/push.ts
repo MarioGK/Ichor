@@ -50,6 +50,7 @@ const qSaveKey = db.query("INSERT OR IGNORE INTO push_keys VALUES ('vapid', ?, ?
 const qDevice = db.query<DeviceRow, [string]>("SELECT * FROM push_devices WHERE id = ?")
 const qAllDevices = db.query<DeviceRow, []>("SELECT * FROM push_devices")
 const qUserDevices = db.query<{ id: string }, [string]>("SELECT id FROM push_devices WHERE user = ? ORDER BY at ASC")
+const qSessionDevices = db.query<{ id: string }, [string]>("SELECT id FROM push_devices WHERE session = ?")
 const qSaveDevice = db.query(`INSERT INTO push_devices VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT (id) DO UPDATE SET user = excluded.user, session = excluded.session, endpoint = excluded.endpoint,
   p256dh = excluded.p256dh, auth = excluded.auth, tz = excluded.tz, prefs = excluded.prefs, at = excluded.at`)
@@ -198,6 +199,11 @@ function deleteDevice(id: string) {
   qDelDevice.run(id)
   httpSeen.delete(id)
   for (const set of wsSeen.values()) set.delete(id)
+}
+
+/** Deletes all push devices and queued notifications bound to a session (explicit sign-out). */
+export function forgetSession(session: string) {
+  for (const d of qSessionDevices.all(session)) deleteDevice(d.id)
 }
 
 export async function subscribe(

@@ -111,27 +111,36 @@ try {
     "https://web.push.apple.com/Q1234",
     "https://api.push.apple.com/3/device/abc",
     "https://wns2-am3p.notify.windows.com/w/?token=abc",
+    "https://jmt17.google.com/fcm/send/abc",
   ]
   for (const ep of allowed) need(webpush.pushHost(ep), `Allowed endpoint refused: ${ep}`)
 
   const refused = [
     "http://fcm.googleapis.com/fcm/send/abc",
+    "http://jmt17.google.com/fcm/send/abc",
     "https://user:pass@fcm.googleapis.com/fcm/send/abc",
     "https://user@fcm.googleapis.com/fcm/send/abc",
     "https://fcm.googleapis.com:8443/fcm/send/abc",
     "https://fcm.googleapis.com:443/fcm/send/abc",
+    "https://jmt17.google.com:443/fcm/send/abc",
     `https://fcm.googleapis.com/${"a".repeat(2000)}`,
     "https://127.0.0.1/push",
     "https://localhost/push",
     "https://evil.example.com/push",
     "https://fcm.googleapis.com.evil.com/push",
     "https://sub.fcm.googleapis.com/push",
+    "https://jmt17.google.com.evil.com/fcm/send/abc",
+    "https://sub.jmt17.google.com/fcm/send/abc",
+    "https://google.com/fcm/send/abc",
+    "https://www.google.com/fcm/send/abc",
+    "https://fcm.google.com/fcm/send/abc",
     "https://a.b.push.apple.com/push",
     "https://push.apple.com/push",
     "https://a.b.notify.windows.com/push",
     "https://notify.windows.com/push",
     "https://bad_host.notify.windows.com/push",
     "https://fcm.googleapis.com./push",
+    "https://jmt17.google.com./fcm/send/abc",
     "javascript:alert(1)",
     "",
   ]
@@ -462,10 +471,10 @@ try {
     hostname: "127.0.0.1", port: 0,
     async fetch(r) {
       const path = new URL(r.url).pathname
-      if (path === "/oauth/userinfo") return Response.json({ sub: "guest-1", email: "guest@example.com", email_verified: true, name: "Guest" })
+      if (path === "/oauth/userinfo") return Response.json({ sub: "owner-ts", email: "owner@example.com", email_verified: true, name: "Owner" })
       const form = new URLSearchParams(await r.text())
       if (path !== "/oauth/token" || createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") !== asked.get("code_challenge")) return new Response(null, { status: 400 })
-      const claims = { iss: `http://127.0.0.1:${fakeTs!.port}`, aud: "ichor", exp: Date.now() / 1000 + 60, sub: "guest-1", nonce: asked.get("nonce") }
+      const claims = { iss: `http://127.0.0.1:${fakeTs!.port}`, aud: "ichor", exp: Date.now() / 1000 + 60, sub: "owner-ts", nonce: asked.get("nonce") }
       return Response.json({ access_token: "token", id_token: `x.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.x` })
     },
   })
@@ -579,16 +588,52 @@ try {
   })
   need(stAfter410.subscribed === false, "Device still subscribed after 410.")
 
-  // Sign-out stops queued notifications
+  // Sign-out removes the session's push_devices and push_queue rows, keeps other sessions' devices, and requires a tap after signing in again
   pushReplyStatus = 201
   need((await postPush(ownerCookie, "subscribe", { endpoint: realEp, keys: { p256dh: browser.p256dh, auth: browser.authB64 }, tz: "UTC" })).ok, "Re-subscribe failed.")
+  const otherOwnerCookie = cookieOf(await fetch(`${url}/open/${subKey}`, { redirect: "manual" }), "ichor")
+  const jmtEp = "https://jmt17.google.com/fcm/send/abc"
+  const jmtDevId = createHash("sha256").update(jmtEp).digest("hex")
+  need((await postPush(otherOwnerCookie, "subscribe", { endpoint: jmtEp, keys: { p256dh: browser.p256dh, auth: browser.authB64 }, tz: "UTC" })).ok, "jmt17.google.com subscribe failed.")
+  need((await postPush(otherOwnerCookie, "test", { endpoint: jmtEp })).ok, "jmt17.google.com test push failed.")
+  const jmtHit = await waitFor("jmt17.google.com test push did not arrive.", () => received.shift())
+  await verifyVapid(jmtHit.headers.get("authorization") ?? "", pubKey1, "https://jmt17.google.com", "mailto:ichor@example.com")
+  const jmtMsg = JSON.parse(await decryptAes128Gcm(jmtHit.body, browser))
+  need(jmtMsg.test === true, "Bad jmt17.google.com test payload.")
+  need((await postPush(otherOwnerCookie, "subscribe", { endpoint: "https://jmt17.google.com.evil.com/fcm/send/abc", keys: { p256dh: browser.p256dh, auth: browser.authB64 } })).status === 400, "jmt17 lookalike was not refused.")
   const authDb2 = new Database(`${subHome}/auth.db`)
   authDb2.run("INSERT OR REPLACE INTO push_queue VALUES (?, 'quest-q1', ?, 'waits', ?, 0)", [devId, JSON.stringify({ ref: "quest", id: "q1", state: "asking" }), Date.now() + 500])
   authDb2.close()
   const out = await fetch(`${url}/auth/logout`, { method: "POST", headers: { cookie: ownerCookie, origin: url }, redirect: "manual" })
   need(out.status === 303, "Logout failed.")
+  const authDbAfterLogout = new Database(`${subHome}/auth.db`, { readonly: true })
+  need(!authDbAfterLogout.query("SELECT 1 FROM push_devices WHERE id = ?").get(devId), "push_devices row remained after /auth/logout.")
+  need(!authDbAfterLogout.query("SELECT 1 FROM push_queue WHERE device = ?").get(devId), "push_queue row remained after /auth/logout.")
+  need(!!authDbAfterLogout.query("SELECT 1 FROM push_devices WHERE id = ?").get(jmtDevId), "Other session's push_devices row was wrongly removed on /auth/logout.")
+  authDbAfterLogout.close()
   await Bun.sleep(1_500)
   need(received.length === 0, "Notification was sent after sign-out.")
+  const ownerCookieAfterSignIn = cookieOf(await fetch(`${url}/open/${subKey}`, { redirect: "manual" }), "ichor")
+  need(ownerCookieAfterSignIn, "Re-sign-in failed.")
+  const statusAfterSignIn = await (await postPush(ownerCookieAfterSignIn, "status", { endpoint: realEp })).json() as { subscribed: boolean }
+  need(statusAfterSignIn.subscribed === false, "Expected subscribed:false after /auth/logout and signing in again.")
+
+  // Renewed sign-in via /auth/callback (which calls logout() internally) must keep the device subscribed
+  const oauthSignIn = async (existingCookie?: string) => {
+    const start = await fetch(`${url}/auth/login`, { redirect: "manual" })
+    const loginCookie = cookieOf(start, "ichor-login")
+    asked = new URL(start.headers.get("location") ?? url).searchParams
+    const cookie = existingCookie ? `${existingCookie}; ${loginCookie}` : loginCookie
+    const back = await fetch(`${url}/auth/callback?code=1&state=${asked.get("state")}`, { headers: { cookie }, redirect: "manual" })
+    need(back.status === 303, "OAuth callback failed.")
+    return cookieOf(back, "ichor")
+  }
+  const oauthCookie1 = await oauthSignIn()
+  const renewEp = "https://updates.push.services.mozilla.com/wpush/v2/renew-device"
+  need((await postPush(oauthCookie1, "subscribe", { endpoint: renewEp, keys: { p256dh: browser.p256dh, auth: browser.authB64 }, tz: "UTC" })).ok, "OAuth subscribe failed.")
+  const oauthCookie2 = await oauthSignIn(oauthCookie1)
+  const statusAfterRenew = await (await postPush(oauthCookie2, "status", { endpoint: renewEp })).json() as { subscribed: boolean }
+  need(statusAfterRenew.subscribed === true, "Renewed sign-in via /auth/callback lost the push device.")
 
   console.log("Web Push works: VAPID, aes128gcm, allowlist, all five kinds, guest limits, visibility, quiet hours, replacement, retries, 410 removal, sign-out and restart.")
 } catch (e) {
