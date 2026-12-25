@@ -86,6 +86,8 @@ export type RunTold = {
 export type RunReads = {
   key: string
   count: number
+  /** Plain refusal lines from unfixable save attempts (forbidden turn or secret key), carried into the retried reply. */
+  refused?: string[]
 }
 
 /** Work of one agent: a thread of T3 Code on one server. */

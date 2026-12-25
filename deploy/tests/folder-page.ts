@@ -9,7 +9,7 @@
  */
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import type { CommitEntry, HomeFile, HomeStatus, ReadResult } from "../../src/home.ts"
+import { FIRST_INSTRUCTIONS, type CommitEntry, type HomeFile, type HomeStatus, type ReadResult } from "../../src/home.ts"
 import type { Project } from "../../src/types.ts"
 import {
   diffLines,
@@ -167,6 +167,33 @@ const T = Date.parse("2026-06-15T14:30:00Z")
   need(instHtml.includes(`${instText.length} of ${INSTRUCTIONS_LIMIT.toLocaleString("en-US")} characters read in one turn`), "Instructions view missing 1,500-char usage budget.")
   need(instHtml.includes('role="meter"') && instHtml.includes('aria-valuemax="1500"'), "Instructions budget missing accessible meter.")
   checkNoGitJargon(instHtml, "instructions read view")
+
+  // FIRST_INSTRUCTIONS (and older god/INSTRUCTIONS.md with literal ```chart) render the last bullet cleanly without flipped code tags.
+  const firstInstHtml = renderToStaticMarkup(createElement(FileReadView, {
+    path: "god/INSTRUCTIONS.md",
+    file: { path: "god/INSTRUCTIONS.md", text: FIRST_INSTRUCTIONS, version: "abcdef123456" },
+    projects,
+    onEdit: () => {},
+    onHistory: () => {},
+  }))
+  need(firstInstHtml.includes("<code>chart</code>") && firstInstHtml.includes("<code>bar Title</code>")
+    && firstInstHtml.includes("<code>line Title</code>") && firstInstHtml.includes("<code>label: number</code>"),
+    `FIRST_INSTRUCTIONS chart bullet did not render inline code spans cleanly:\n${firstInstHtml}`)
+  need(!firstInstHtml.includes("<code> or </code>") && !firstInstHtml.includes("<code>, followed by </code>"),
+    `FIRST_INSTRUCTIONS flipped code tags:\n${firstInstHtml}`)
+
+  const legacyInst = FIRST_INSTRUCTIONS.replace("A fenced `chart` block", "A fenced ```chart block")
+  const legacyInstHtml = renderToStaticMarkup(createElement(FileReadView, {
+    path: "god/INSTRUCTIONS.md",
+    file: { path: "god/INSTRUCTIONS.md", text: legacyInst, version: "abcdef123456" },
+    projects,
+    onEdit: () => {},
+    onHistory: () => {},
+  }))
+  need(legacyInstHtml.includes("<code>bar Title</code>") && legacyInstHtml.includes("<code>line Title</code>") && legacyInstHtml.includes("<code>label: number</code>"),
+    `Legacy triple-backtick chart bullet did not render inline code spans cleanly:\n${legacyInstHtml}`)
+  need(!legacyInstHtml.includes("<code> or </code>") && !legacyInstHtml.includes("<code>, followed by </code>"),
+    `Legacy triple-backtick chart bullet flipped code tags:\n${legacyInstHtml}`)
 }
 
 // 5. History view: date, who, why, added/removed diff, "File then" tab, Take back button, and server error display.

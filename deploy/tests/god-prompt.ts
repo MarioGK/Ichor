@@ -245,6 +245,9 @@ try {
 
     const r1 = god.buildTurn(store.get("project", p.id)!, room.id, [roomNote], "", folderSnap, undefined)
     need(r1.message.includes("- room:") && r1.told.abilities.includes("room"), `Room turn 1 missing room ability:\n${r1.message}`)
+    need(r1.message.includes("Folder files only: this turn may not read or save files in the folder (saving is not allowed in rooms)."),
+      `Room guest turn missing folder-files-only restriction:\n${r1.message}`)
+    need(!r1.message.includes('go into "remember"'), `Room guest turn must not mention remember:\n${r1.message}`)
     for (const secret of ["Be visual.", "deploy", "Deploy safely.", "OWNER_SECRET_FACT", "OWNER_SECRET_ROUTING", "OWNER_SECRET_HABIT", "folder lantern", "- folder:", "- remember:", "- routines:", "Instructions from the folder:"]) {
       need(!r1.message.includes(secret), `Room turn 1 leaked "${secret}":\n${r1.message}`)
     }
@@ -256,6 +259,8 @@ try {
     const rOwner = god.buildTurn(store.get("project", p.id)!, room.id, [ownerRoomNote], "", folderSnap, r1.told)
     need(rOwner.message.includes("- remember:") && rOwner.told.abilities.includes("remember"),
       `Owner room turn asking to remember must get remember ability:\n${rOwner.message}`)
+    need(rOwner.message.includes('Folder files only: this turn may not read or save files in the folder (saving is not allowed in rooms). Plain lasting facts still go into "remember".'),
+      `Owner room turn must clarify folder files only and remember still works:\n${rOwner.message}`)
     for (const secret of ["Be visual.", "OWNER_SECRET_FACT", "OWNER_SECRET_ROUTING", "OWNER_SECRET_HABIT", "- folder:", "- routines:"]) {
       need(!rOwner.message.includes(secret), `Owner room turn leaked "${secret}":\n${rOwner.message}`)
     }
@@ -286,15 +291,19 @@ try {
     need(badMsgs.some(m => m.id.startsWith("save-refused-")), "Refused save must emit refusal notice.")
     need(!badMsgs.some(m => m.text.includes("Saved in")), `Refused save must never stand beside a Saved reply: ${JSON.stringify(badMsgs)}`)
 
-    // A turn that may not save (routine, another God, room, folder off) is told so and is not offered saving.
+    // A turn that may not save (routine, another God, room, folder off) is told so (folder files only, remember still works, no quest for saves) and is not offered saving.
     const activeHarbor = store.save("project", { id: "proj-harbor-2", name: "Harbor2", url: "https://example.invalid/h2.git", branch: "main", rule: "any", servers: [], push: "ask", models })
     const habitTurnNote = god.wish(p, { text: "Check release queue.", by: owner.id, habit: "hab-test" })
     const tHabitFull = god.buildTurn(store.get("project", p.id)!, undefined, [habitTurnNote], "", folderSnap, undefined)
     need(!tHabitFull.message.includes("- folder:") && !tHabitFull.told.abilities.includes("folder"), `Routine first turn must not be offered folder:\n${tHabitFull.message}`)
-    need(tHabitFull.message.includes("This turn may not save to the folder (routine notes cannot save)."), `Routine first turn must be told it cannot save:\n${tHabitFull.message}`)
+    need(tHabitFull.message.includes('Folder files only: this turn may not save files in the folder (routine notes cannot save). Plain lasting facts still go into "remember".')
+      && tHabitFull.message.includes("answer that the owner must ask for it, not by posting a quest."),
+      `Routine first turn must state folder-files-only, remember still works, and not to post a quest:\n${tHabitFull.message}`)
     const tHabitDelta = god.buildTurn(store.get("project", p.id)!, undefined, [habitTurnNote], "", folderSnap, t2.told)
-    need(!tHabitDelta.message.includes("- folder:") && tHabitDelta.message.includes("This turn may not save to the folder (routine notes cannot save)."),
-      `Routine later turn must be told it cannot save:\n${tHabitDelta.message}`)
+    need(!tHabitDelta.message.includes("- folder:")
+      && tHabitDelta.message.includes('Folder files only: this turn may not save files in the folder (routine notes cannot save). Plain lasting facts still go into "remember".')
+      && tHabitDelta.message.includes("not by posting a quest."),
+      `Routine later turn must state folder-files-only, remember still works, and not to post a quest:\n${tHabitDelta.message}`)
 
     // Owner turn right after a routine first turn (which didn't offer folder) DOES receive the folder ability once.
     const tOwnerAfterHabit = god.buildTurn(store.get("project", p.id)!, undefined, [note1], "", folderSnap, tHabitFull.told)
@@ -304,8 +313,14 @@ try {
     const otherGodTurnNote = god.wish(p, { text: "How do you release?", by: activeHarbor.id })
     const tOtherGod = god.buildTurn(store.get("project", p.id)!, undefined, [otherGodTurnNote], "", folderSnap, undefined)
     need(!tOtherGod.message.includes("- folder:") && !tOtherGod.told.abilities.includes("folder"), `Other God turn must not be offered folder:\n${tOtherGod.message}`)
-    need(tOtherGod.message.includes("This turn may not read or save the folder (notes from another God cannot save)."),
-      `Other God turn must be told it cannot read or save:\n${tOtherGod.message}`)
+    need(tOtherGod.message.includes('Folder files only: this turn may not read or save files in the folder (notes from another God cannot save). Plain lasting facts still go into "remember".')
+      && tOtherGod.message.includes("answer that the owner must ask for it, not by posting a quest."),
+      `Other God turn must state folder-files-only, remember still works, and not to post a quest:\n${tOtherGod.message}`)
+
+    // godSaveRefused for forbidden turns leaks no folder paths or workspace slug.
+    const forbiddenRefusePrompt = prompts.godSaveRefused([{ path: "", error: "notes from another God cannot save" }], ["[123456] The God of Harbor: hi"], undefined, { forbidden: true, canRemember: true })
+    need(!forbiddenRefusePrompt.includes("skills/<k>/SKILL.md") && !forbiddenRefusePrompt.includes("god/INSTRUCTIONS.md") && forbiddenRefusePrompt.includes('Do not include "save"') && forbiddenRefusePrompt.includes('go into "remember"'),
+      `Unexpected forbidden godSaveRefused prompt:\n${forbiddenRefusePrompt}`)
 
     // If a non-saving turn (or malformed save) claims a save anyway, reply is suppressed and one plain refusal line is posted.
     const habitSaveRun = { server: "local", thread: "thr-hab-save", link: "t3://test/thr-hab-save", model: models.god, started: Date.now() + 1 }

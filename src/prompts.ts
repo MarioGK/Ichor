@@ -148,11 +148,29 @@ export const godReadRefused = (why: string, notes: string[], noSave?: string) =>
   `You cannot read the folder in this turn (${why}). Answer from what you already have and close every open note. Same \`\`\`json block as before.
 ${noSave ? `\n${noSave}\n` : ""}${part("Open notes (handle every one):", notes.join("\n"))}`
 
-export const godSaveRefused = (refusals: { path: string; error: string }[], notes: string[], folder?: string) =>
-  `Your save was refused and nothing was saved yet:
-${refusals.map(r => `- ${r.path || "(missing path)"}: ${r.error}`).join("\n")}
-Valid paths: "skills/<k>/SKILL.md" (YAML front matter --- name: <k> and description ---), "god/INSTRUCTIONS.md", "god/${folder || "<ws>"}/INSTRUCTIONS.md". Never save secrets. Fix the save or reply without claiming it was saved, and close every open note. Same \`\`\`json block as before.
+export const godSaveRefused = (
+  refusals: { path: string; error: string }[],
+  notes: string[],
+  folder?: string,
+  opts?: { forbidden?: boolean; secret?: boolean; fixable?: boolean; canRemember?: boolean },
+) => {
+  if (opts?.forbidden) {
+    const why = refusals.map(r => r.error).filter(Boolean).join("; ")
+    return `Your save was refused and nothing was saved (${why}).
+Do not include "save". Give your honest answer without claiming anything was saved and without posting a quest to save a file or skill${opts.canRemember ? '; plain lasting facts still go into "remember"' : ""}, and close every open note. Same \`\`\`json block as before.
 ${part("Open notes (handle every one):", notes.join("\n"))}`
+  }
+  const pathsLine = opts?.fixable === false
+    ? ""
+    : `Valid paths: "skills/<k>/SKILL.md" (YAML front matter --- name: <k> and description ---), "god/INSTRUCTIONS.md", "god/${folder || "<ws>"}/INSTRUCTIONS.md". `
+  const guide = opts?.secret
+    ? `${pathsLine}Never save secrets or keys. Answer any other part of the note honestly without claiming the refused item was saved and without repeating any key, and close every open note. Same \`\`\`json block as before.`
+    : `${pathsLine}Never save secrets. Fix the save or reply without claiming it was saved, and close every open note. Same \`\`\`json block as before.`
+  return `Your save was refused and nothing was saved yet:
+${refusals.map(r => `- ${r.path || "(missing path)"}: ${r.error}`).join("\n")}
+${guide}
+${part("Open notes (handle every one):", notes.join("\n"))}`
+}
 
 const modelGuide = (p: Project) => {
   const partyModels = allowedFor(p, "party"), judgeModels = allowedFor(p, "judge")

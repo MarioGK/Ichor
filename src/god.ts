@@ -79,10 +79,16 @@ function readForbiddenWhy(room: string | undefined, notes: Note[], folderOn?: bo
 function noSavePromptLine(room: string | undefined, notes: Note[], folderOn?: boolean): string | undefined {
   const why = saveForbiddenWhy(room, notes, folderOn)
   if (!why) return undefined
-  if (!room && (notes.some(guest) || notes.some(otherGodNote))) {
-    return `This turn may not read or save the folder (${why}).`
-  }
-  return `This turn may not save to the folder (${why}).`
+  const canRead = !readForbiddenWhy(room, notes, folderOn)
+  const canRemember = !notes.some(guest)
+  const action = canRead ? "save files in the folder" : "read or save files in the folder"
+  const rememberHint = canRemember ? ' Plain lasting facts still go into "remember".' : ""
+  const questHint = folderOn === false
+    ? " If asked to save a file or skill to the folder, answer that the folder is turned off, not by posting a quest."
+    : room
+      ? " If asked to save a file or skill to the folder, answer that the owner must ask outside a room, not by posting a quest."
+      : " If asked to save a file or skill to the folder, answer that the owner must ask for it, not by posting a quest."
+  return `Folder files only: this turn may not ${action} (${why}).${rememberHint}${questHint}`
 }
 
 export function wish(p: Project, m: { id?: string; text: string; by?: string; room?: string; media?: string[]; hops?: number; back?: boolean; habit?: string }): Message {
@@ -534,21 +540,43 @@ async function reading(p: Kept) {
   if (l.lost) { waits(now, notes[0]!, l.why ?? "The server is gone."); return setTurn(now, room, undefined, undefined) }
   const a = l.state === "done" ? t3.answer<Answer>(l.text) : undefined
 
-  // Before applying, if a non-secret folder save would be refused, give the refusal back to the God once so it can fix it or reply honestly.
+  // Before applying, if any folder save would be refused (including forbidden turns and secret keys),
+  // give the refusal back to the God once in the same thread (never repeating keys, never leaking folder paths)
+  // so it can fix a valid save or reply honestly without losing its answer.
   const folderReady = home.status().state !== "off"
   const noSaveNow = noSavePromptLine(room, notes, folderReady)
-  if (a && !noSaveNow && hasSaveAttempt(a.save)) {
-    const refusals = checkGodSaves(now, a.save)
-    if (refusals.length > 0 && !refusals.some(r => r.secret)) {
+  const forbiddenWhy = saveForbiddenWhy(room, notes, folderReady)
+  if (a && hasSaveAttempt(a.save)) {
+    const refusals: { path: string; error: string; secret?: boolean }[] = forbiddenWhy
+      ? [{ path: "", error: forbiddenWhy }]
+      : checkGodSaves(now, a.save)
+    if (refusals.length > 0) {
       const saveKey = notes.map(m => m.id).sort().join(",")
       const prevRetries = run.saveRetries?.key === saveKey ? run.saveRetries.count : 0
       if (prevRetries < MAX_SAVE_RETRIES) {
         const nextRetries = prevRetries + 1
+        const unfixable = forbiddenWhy
+          ? [room ? `Not saved: ${forbiddenWhy}.` : `Not saved to the folder: ${forbiddenWhy}.`]
+          : refusals.filter(r => r.secret).map(r => r.path ? `Not saved (${r.path}): ${r.error}` : `Not saved to the folder: ${r.error}`)
+        const carried = unfixable.length ? unfixable : run.saveRetries?.key === saveKey ? run.saveRetries.refused : undefined
+        const hasSecret = refusals.some(r => r.secret)
+        const hasFixable = !forbiddenWhy && refusals.some(r => !r.secret)
         let stopped: Run | undefined
         try {
-          await tellRun(run, () => prompts.godSaveRefused(refusals, formatNotes(notes), home.workspaceFolder(now)), r => {
+          await tellRun(run, () => prompts.godSaveRefused(refusals, formatNotes(notes), forbiddenWhy ? undefined : home.workspaceFolder(now), {
+            forbidden: !!forbiddenWhy,
+            secret: hasSecret,
+            fixable: hasFixable,
+            canRemember: !notes.some(guest),
+          }), r => {
             if (project(p.id)?.archived) { stopped = r; return }
-            setTurn(now, room, { ...r, link: l.link || r.link, told: run.told, reads: run.reads, saveRetries: { key: saveKey, count: nextRetries } }, notes.map(m => m.id))
+            setTurn(now, room, {
+              ...r,
+              link: l.link || r.link,
+              told: run.told,
+              reads: run.reads,
+              saveRetries: { key: saveKey, count: nextRetries, ...(carried?.length && { refused: carried }) },
+            }, notes.map(m => m.id))
           })
           if (stopped) await t3.stop(stopped).catch(() => {})
           return
@@ -625,7 +653,7 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
 
   const closed = new Set<string>()
   const done = (m: Note, kind: NonNullable<Message["became"]>["kind"], q?: Quest, why?: string) => { closed.add(m.id); close(m, kind, q, why) }
-  const reply = clean(a.reply, 8_000)
+  const reply = hide(clean(a.reply, 8_000))
 
   const claimed = new Set(wanted.flatMap(x => list(x?.notes, 100).flatMap(id => noteOf(id)?.id ?? [])))
   for (const x of wanted) {
@@ -712,6 +740,10 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
 
   const fromPerson = notes.some(m => !otherGodNote(m))
   const asks = !fromPerson ? false : typeof a.asks === "boolean" ? a.asks : undefined
+  const saveKey = notes.map(m => m.id).sort().join(",")
+  const carriedRefusals = refusalLines.length === 0 && run.saveRetries?.key === saveKey
+    ? (run.saveRetries.refused ?? [])
+    : []
   // A reply must never claim a save that did not happen, whatever the reason.
   const finalReply = refusalLines.length > 0
     ? (savedFiles.length ? `Saved in ${savedFiles.map(s => s.path).join(", ")}.` : "")
@@ -727,6 +759,9 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
       ...(savedFiles.length && !room && { saved: savedFiles }),
       at: Date.now(),
     })
+  }
+  for (let i = 0; i < carriedRefusals.length; i++) {
+    tellChat(`save-refused-${first.id}-${run.started}-r${i + 1}`, p.id, carriedRefusals[i]!, { room })
   }
   // Kick off background push AFTER saving the reply message so Message.saved can be marked pushed cleanly.
   if (savedFiles.length) home.homeTick()
@@ -789,8 +824,9 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
     wish(other, { text, by: p.id, hops })
   }
   // What another God asked gets one answer back.
-  const answerBack = refusalLines.length > 0
-    ? [finalReply, ...refusalLines].filter(Boolean).join("\n")
+  const allRefusals = [...refusalLines, ...carriedRefusals]
+  const answerBack = allRefusals.length > 0
+    ? [finalReply, ...allRefusals].filter(Boolean).join("\n")
     : finalReply
   for (const id of new Set(notes.filter(m => closed.has(m.id) && !m.back && m.by).map(m => m.by!))) {
     const asker = project(id)

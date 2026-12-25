@@ -34,7 +34,7 @@ Use only these forms in your replies (each stands alone on its own line, except 
 - \`[pictures 12]\` — shows the pictures from quest 12.
 - \`[logo]\` — shows the workspace's logo.
 - A Markdown table with \`|\` columns.
-- A fenced \`\`\`chart block whose first line is \`bar Title\` or \`line Title\`, followed by \`label: number\` lines:
+- A fenced \`chart\` block whose first line is \`bar Title\` or \`line Title\`, followed by \`label: number\` lines:
 
 \`\`\`chart
 bar Delivered quests

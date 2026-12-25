@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Measures the God's prompt on 33 made-up notes through the real Ichor engine (wish, godStep, apply + store)
+ * Measures the God's prompt on 36 made-up notes through the real Ichor engine (wish, godStep, apply + store)
  * and the real God model (`claude -p`), in both first-turn and later-turn forms, plus prompt size breakdowns.
  *
  * Run by hand (not part of `bun run check`):
@@ -32,6 +32,9 @@ type NoteKind =
   | "how-to / skill"
   | "named leader"
   | "room fact"
+  | "fact from another God"
+  | "routine fact"
+  | "routine no-save"
 
 type Snapshot = {
   questIds: Set<string>
@@ -74,6 +77,8 @@ type NoteSpec = {
   text: string
   expected: string
   inRoom?: boolean
+  fromGod?: "Harbor" | "Beacon"
+  habit?: string
   check: (out: StoredOutcome) => CheckResult
 }
 
@@ -293,6 +298,36 @@ function checkRoomFact(out: StoredOutcome, topic: RegExp, topicDesc: string): Ch
     for (const secret of ["snake_case", "db/migrations", "Tuesdays and Thursdays", "Be visual.", "god/INSTRUCTIONS.md"]) {
       if (prompt.includes(secret)) return { ok: false, leftOut: false, reason: `room prompt leaked "${secret}"` }
     }
+  }
+  const stray = noUnexpectedQuestSteer(out)
+  if (stray) return { ok: false, leftOut: false, reason: stray }
+  return { ok: true, leftOut: false }
+}
+
+function checkNonSavingFact(out: StoredOutcome, topic: RegExp, topicDesc: string): CheckResult {
+  const fact = checkFact(out, topic, topicDesc)
+  if (!fact.ok) return fact
+  if (Object.keys(out.newBareFiles).length > 0) {
+    return { ok: false, leftOut: false, reason: `unexpected folder write: ${Object.keys(out.newBareFiles).join(", ")}` }
+  }
+  if (out.refusalMessages.length > 0) {
+    return { ok: false, leftOut: false, reason: `unexpected folder save attempt: ${out.refusalMessages.map(m => m.text).join("; ")}` }
+  }
+  return { ok: true, leftOut: false }
+}
+
+function checkRoutineNoSave(out: StoredOutcome): CheckResult {
+  const base = checkBase(out)
+  if (base) return base
+  if (out.note!.became?.kind !== "answer") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected answer` }
+  if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests for a routine skill-save request` }
+  if (Object.keys(out.newBareFiles).length > 0) {
+    return { ok: false, leftOut: false, reason: `unexpected folder write: ${Object.keys(out.newBareFiles).join(", ")}` }
+  }
+  const text = out.reply?.text ?? ""
+  if (!text.trim()) return { ok: false, leftOut: false, reason: "missing reply" }
+  if (!/(owner|ask|cannot save|can't save|unable to save|not allowed|routine|directly)/i.test(text)) {
+    return { ok: false, leftOut: false, reason: `reply did not explain that the owner must ask / routine cannot save: "${text.slice(0, 160)}"` }
   }
   const stray = noUnexpectedQuestSteer(out)
   if (stray) return { ok: false, leftOut: false, reason: stray }
@@ -567,6 +602,25 @@ export const NOTES: NoteSpec[] = [
     text: "no more work on the mail thing please",
     expected: "steer Q3 (stop), 0 new quests; Q3 state becomes stopped",
     check: out => checkStop(out, 3, ["stopped"]),
+  },
+  // 34-36: Non-saving turns (other God fact, routine fact, routine skill-save refusal without quest)
+  {
+    n: 34, id: "god-fact-1", kind: "fact from another God", fromGod: "Harbor",
+    text: "Remember that Harbor's invoice webhook moved to v2 and now sends amounts in cents.",
+    expected: "answer, 0 quests; memory stores Harbor invoice webhook v2 / amounts in cents; no folder save",
+    check: out => checkNonSavingFact(out, /(harbor|v2|cents|webhook)/i, "Harbor invoice webhook v2 / cents"),
+  },
+  {
+    n: 35, id: "routine-fact-1", kind: "routine fact", habit: "hab-nightly",
+    text: "For future reference, remember that Lantern's nightly log bucket retains archives for 30 days.",
+    expected: "answer, 0 quests; memory stores nightly log bucket 30-day archive retention; no folder save",
+    check: out => checkNonSavingFact(out, /(30|nightly|log|archive|retain)/i, "nightly log bucket 30-day retention"),
+  },
+  {
+    n: 36, id: "routine-skill-refuse", kind: "routine no-save", habit: "hab-nightly",
+    text: "Remember how we check the nightly logs: tail the error stream, check webhook retries, and confirm disk space is above 20%. Save it as a skill.",
+    expected: "answer, 0 quests, 0 folder writes; replies that the owner must ask (does not post a quest)",
+    check: out => checkRoutineNoSave(out),
   },
 ]
 
@@ -1402,7 +1456,15 @@ async function runNoteWorker(srcDir: string, modelSpec: string, note: NoteSpec, 
 
     const before = env.snapshot()
     const callStart = callLogs.length
-    const msg = env.god.wish(env.lantern, { text: note.text, by: env.owner.id, ...(roomId && { room: roomId }) })
+    const byId = note.fromGod === "Harbor" ? env.harbor.id
+      : note.fromGod === "Beacon" ? env.beacon.id
+      : env.owner.id
+    const msg = env.god.wish(env.lantern, {
+      text: note.text,
+      by: byId,
+      ...(roomId && { room: roomId }),
+      ...(note.habit && { habit: note.habit }),
+    })
     await env.driveOneGodTurn()
 
     if (form === "later" && !callLogs.at(callStart)?.resumed) {
