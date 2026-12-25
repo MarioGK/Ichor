@@ -43,6 +43,8 @@ Since 25 December 2026 every page is in `src/web/game/`. The old files are gone.
 | `src/web/search.tsx`, `servers.tsx`, `history.tsx` | `game/search.tsx`, `game/servers.tsx` (`game/own-server.tsx`), `game/history.tsx` |
 | `src/web/share.tsx`, Gate, Welcome, Notices | `game/gate.tsx` |
 
+People who share a God are in `src/web/people.tsx`; the head of the chat says who else is here.
+
 Not moved: `composer.tsx`, `settings.tsx`, `folder.tsx`, `proof.tsx`, `fresh.tsx`, `quota*.tsx`, `atlas/` (the map).
 
 Icons are one colour: white, near black on a light page (`docs/sigils/icons.md`). Colour belongs to quest pictures, beings and the citadel.

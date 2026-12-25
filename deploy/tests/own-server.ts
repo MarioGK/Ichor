@@ -215,7 +215,7 @@ const docs: Array<{ kind: string; id: string; doc: Record<string, unknown> }> = 
   { kind: "user", id: "mem", doc: { id: "mem", name: "Mem", email: "mem@example.invalid", role: "guest", at: 1 } },
   { kind: "user", id: "guest", doc: { id: "guest", name: "Guest", email: "guest@example.invalid", role: "guest", at: 1 } },
   { kind: "project", id: "harbor", doc: { id: "harbor", name: "Harbor", url: "https://example.invalid/harbor.git", branch: "main", rule: "any", servers: [], push: "ask", models, members: ["mem"] } },
-  { kind: "room", id: "r1", doc: { id: "r1", name: "Hall", owner: "owner", members: ["owner", "guest"], gods: ["harbor"], at: 1 } },
+  { kind: "project", id: "attic", doc: { id: "attic", name: "Attic", url: "https://example.invalid/attic.git", branch: "main", rule: "any", servers: [], push: "ask", models, members: ["guest"], archived: 1 } },
   { kind: "server", id: "gamma", doc: { id: "gamma", ssh: "ops@10.9.8.7", on: true, load: { at: now, online: true, cores: 16, load1: 3.2, freeGb: 42, totalGb: 64, diskGb: 180, turns: 1 } } },
   { kind: "server", id: "delta", doc: { id: "delta", ssh: "ops@delta", on: true, load: { at: now, online: true, cores: 8, load1: 1.6, freeGb: 20, totalGb: 32, diskGb: 95, turns: 0 } } },
 ]
@@ -272,7 +272,7 @@ try {
   const ownerHello = await wsOwner.wait(m => m.docs && m)
   const memHello = await wsMem.wait(m => m.docs && m)
   const guestHello = await wsGuest.wait(m => m.docs && m)
-  ok("owner, member, and room-only guest connect to /live", !!ownerHello && !!memHello && !!guestHello)
+  ok("owner, member, and guest without an open God connect to /live", !!ownerHello && !!memHello && !!guestHello && guestHello.me?.role === "guest")
   ok("hello.docs.server never includes beta", !ownerHello?.docs?.server?.some((s: any) => s.id === "beta"))
 
   const ownerOwn = await wsOwner.wait(m => m.own)

@@ -1105,7 +1105,7 @@ function recordFacts(url: string, facts: Facts) {
     if (repoKey(p.url) !== key) continue
     pendingHello.delete(projectId)
     // Do not overwrite the hello if the person has written already.
-    if (all("message").some(m => m.project === p.id && !m.room && m.from === "you")) continue
+    if (all("message").some(m => m.project === p.id && m.from === "you")) continue
     const old = get("message", `hello-${p.id}`)
     if (!old) continue
     save("message", {

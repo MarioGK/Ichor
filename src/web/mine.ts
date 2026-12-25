@@ -26,7 +26,7 @@ export function useWithMine(live: State): Message[] {
     // The clock of a phone can be behind: one's own newest message still stands last.
     const last = live.message.reduce((n, m) => Math.max(n, m.at), 0)
     return [...live.message, ...mine.map((m, n): Message => ({
-      id: m.id, project: m.target.project ?? "", ...(m.target.room && { room: m.target.room }), from: "you", by: m.person, text: m.text, at: Math.max(m.at, last + 1 + n),
+      id: m.id, project: m.target.project ?? "", from: "you", by: m.person, text: m.text, at: Math.max(m.at, last + 1 + n),
       ...(m.media && { media: m.media }),
       ...(m.re && { re: { ...(m.re.message && { message: m.re.message }), ...(m.re.quest && { quest: m.re.quest }), from: m.re.quest && !m.re.message ? "quest" : live.message.find(x => x.id === m.re!.message)?.from === "god" ? "god" : "you", text: m.re.text } }),
     }))]

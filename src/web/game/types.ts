@@ -11,7 +11,7 @@ export type Move = { id: string; say: string; tip: string; main?: boolean; asksF
 export type Eta = { low: number; high: number; mid?: number; at: number; why?: string }
 
 /** Somebody at work right now. */
-export type Doing = { key: string; who: string; sigil?: number; kind: "leader" | "builder" | "checker" | "judge" | "ichor"; does: string; since: number; model?: string; server?: string }
+export type Doing = { key: string; who: string; sigil?: number; kind: "leader" | "builder" | "checker" | "judge" | "ichor"; does: string; since: number; model?: string; server?: string; /** Why it works on that server, with the one it came from. */ here?: string }
 
 /** One line that is still to do, or was done. */
 export type Line = { key: string; text: string; state: "now" | "next" | "done" | "repair"; ms?: number; proof?: string }
