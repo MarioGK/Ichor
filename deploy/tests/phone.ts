@@ -44,7 +44,7 @@ function need(ok: unknown, what: string): asserts ok {
   need(/Record<\s*RouteName\s*,/.test(appSrc), "src/web/app.tsx must choose pages through a Record<RouteName, ...>")
 
   // Every route in the table parses back to its own name when filled with made-up values.
-  const sampleValues = { workspace: "lantern", room: "room-design", quest: "q-1", file: "god/INSTRUCTIONS.md" }
+  const sampleValues = { workspace: "lantern", quest: "q-1", file: "god/INSTRUCTIONS.md" }
   for (const def of routes) {
     const filled = fillRoute(def.pattern, sampleValues)
     const parsed = parseRoute(filled ? `#${filled}` : "")
@@ -58,7 +58,7 @@ function need(ok: unknown, what: string): asserts ok {
   need(parseRoute("#folder/god/INSTRUCTIONS.md").name === "folder-file" && parseRoute("#folder/god/INSTRUCTIONS.md").id === "god/INSTRUCTIONS.md", "plain #folder path must parse as folder-file")
 
   // Unknown addresses not in the table open no dedicated page (`matched: false`, falls back to home).
-  for (const bad of ["#does-not-exist", "#w/lantern/does-not-exist", "#r/room-design/leaders", "#r/room-design/history", "#w/lantern/quest"]) {
+  for (const bad of ["#does-not-exist", "#w/lantern/does-not-exist", "#r/room-design", "#r/room-design/board", "#w/lantern/quest"]) {
     const p = parseRoute(bad)
     need(!p.matched && p.name === "home", `Unknown address ${bad} must not match any route, got ${JSON.stringify(p)}`)
   }
@@ -68,7 +68,7 @@ function need(ok: unknown, what: string): asserts ok {
     if (!canSee(def.name, true)) {
       const filled = fillRoute(def.pattern, sampleValues)
       const parsed = parseRoute(`#${filled}`)
-      const resolved = resolveRouteName(parsed, true, { project: true, room: true })
+      const resolved = resolveRouteName(parsed, true, { project: true })
       need(resolved === "home", `Guest must not resolve owner-only route "${def.name}", got "${resolved}"`)
     }
   }
@@ -288,8 +288,8 @@ try {
   const tiles = new Set(res.sheetTiles ?? [])
   for (const def of routes) {
     need(tiles.has(`owner: ${def.name} (dark)`) && tiles.has(`owner: ${def.name} (light)`), `Proof sheet missing owner dark/light for ${def.name}`)
-    if (canSee(def.name, true)) {
-      need(tiles.has(`guest: ${def.name} (dark)`) && tiles.has(`guest: ${def.name} (light)`), `Proof sheet missing guest dark/light for ${def.name}`)
+    if (canSee(def.name, false, true)) {
+      need(tiles.has(`member: ${def.name} (dark)`) && tiles.has(`member: ${def.name} (light)`), `Proof sheet missing member dark/light for ${def.name}`)
     }
   }
   for (const nr of NON_ROUTE_PAGES) {

@@ -1,7 +1,7 @@
 /**
  * Reproducible real-browser verification and screenshot generator for workspace logos (Quest 10 Task 2).
  * Seeds a temporary ICHOR_HOME with 6 workspaces (coloured SVG, black SVG, white SVG, wide wordmark,
- * no logo, and a 404 broken logo) plus a multi-workspace room, starts Ichor with ICHOR_EMPTY=1,
+ * no logo, and a 404 broken logo) starts Ichor with ICHOR_EMPTY=1,
  * verifies every view, contrast plates in light/dark, 390px phone layout, and all 4 settings choices
  * across reload in headless Chromium, and writes 3 composite PNGs to $HOME/ichor/shots/.
  *
@@ -305,15 +305,6 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     ]
     for (const p of projects) putDoc.run("project", p.id, JSON.stringify(p))
 
-    putDoc.run("room", "r-guild", JSON.stringify({
-      id: "r-guild",
-      name: "Guild Hall",
-      owner: "owner",
-      members: ["owner"],
-      gods: ["w-amber", "w-obsidian", "w-ivory", "w-hearth"],
-      at: NOW - 7200_000,
-    }))
-
     for (const l of [
       { id: "l-amber", project: "w-amber", name: "Sable", field: "Interface", avatar: 3, xp: 45, level: 3, delivered: 3, memory: [], skills: [], at: NOW - 86400_000, quest: "q-amber-1" },
       { id: "l-obs", project: "w-obsidian", name: "Flint", field: "Core", avatar: 7, xp: 20, level: 2, delivered: 2, memory: [], skills: [], at: NOW - 86400_000, quest: "q-obs-1" },
@@ -350,17 +341,17 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
         events: [{ at: NOW - 2400_000, what: "posted" }, { at: NOW - 2300_000, what: "leader", who: "l-obs", server: "gamma" }, { at: NOW - 2000_000, what: "begun", n: 1, server: "gamma" }],
       },
       {
-        id: "q-room-1", n: 5, project: "w-amber", room: "r-guild", title: "Coordinate shared theme tokens",
+        id: "q-more-1", n: 5, project: "w-amber", title: "Coordinate shared theme tokens",
         goal: "Align tokens across Amber and Obsidian.",
         state: "working", round: 1, hero: "l-amber", at: NOW - 1500_000,
       },
       {
-        id: "q-room-2", n: 3, project: "w-obsidian", room: "r-guild", title: "Export high-contrast icons",
+        id: "q-more-2", n: 3, project: "w-obsidian", title: "Export high-contrast icons",
         goal: "Provide crisp icons for Obsidian.",
         state: "posted", round: 0, at: NOW - 1200_000,
       },
       {
-        id: "q-room-3", n: 1, project: "w-ivory", room: "r-guild", title: "Add ivory moonlight accent",
+        id: "q-more-3", n: 1, project: "w-ivory", title: "Add ivory moonlight accent",
         goal: "Add subtle light accent.",
         state: "delivered", round: 1, at: NOW - 4000_000, ended: NOW - 3200_000,
         built: "Added moonlight accent to Ivory.",
@@ -370,7 +361,7 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     for (const t of [
       { id: "t-amber-2-1", quest: "q-amber-2", n: 1, title: "Build index", brief: "Build index", role: "builder", after: [], state: "done", tries: 1 },
       { id: "t-obs-1-1", quest: "q-obs-1", n: 1, title: "Adjust seams", brief: "Adjust seams", role: "builder", after: [], state: "running", tries: 1, run: { server: "gamma", thread: "t1", link: "", model: "claude/sonnet:medium", started: NOW - 2000_000 } },
-      { id: "t-room-1-1", quest: "q-room-1", n: 1, title: "Sync palette", brief: "Sync palette", role: "builder", after: [], state: "running", tries: 1 },
+      { id: "t-more-1-1", quest: "q-more-1", n: 1, title: "Sync palette", brief: "Sync palette", role: "builder", after: [], state: "running", tries: 1 },
     ]) putDoc.run("task", t.id, JSON.stringify(t))
 
     for (const m of [
@@ -380,8 +371,8 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
       { id: "000000000000000000000004", project: "w-ivory", from: "you", by: "owner", text: "Check white logo contrast on light mode.", at: NOW - 2100_000, note: "done", became: { kind: "answer" } },
       { id: "000000000000000000000005", project: "w-meridian", from: "you", by: "owner", text: "Keep the wide wordmark crisp.", at: NOW - 1900_000, note: "done", became: { kind: "answer" } },
       { id: "000000000000000000000006", project: "w-hearth", from: "you", by: "owner", text: "No logo in repo yet — keep the sigil.", at: NOW - 1700_000, note: "done", became: { kind: "answer" } },
-      { id: "000000000000000000000007", project: "w-amber", room: "r-guild", from: "you", by: "owner", text: "Shared skylight coordination across workspaces in the guild.", at: NOW - 1600_000, note: "done", became: { kind: "quest", quest: "q-room-1" } },
-      { id: "000000000000000000000008", project: "w-amber", room: "r-guild", from: "god", text: "Coordinating Amber and Obsidian in Guild Hall.", at: NOW - 1550_000 },
+      { id: "000000000000000000000007", project: "w-amber", from: "you", by: "owner", text: "Shared skylight coordination.", at: NOW - 1600_000, note: "done", became: { kind: "quest", quest: "q-more-1" } },
+      { id: "000000000000000000000008", project: "w-amber", from: "god", text: "Coordinating Amber and Obsidian.", at: NOW - 1550_000 },
     ]) putDoc.run("message", m.id, JSON.stringify(m))
 
     putDoc.run("tavern", "tv-1", JSON.stringify({
@@ -566,27 +557,12 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     const deskLightPng = join(tmp, "desk-light.png")
     if (writeShots) await cdp.shot(deskLightPng)
 
-    // 3. Check Notes via old Tavern link (God keeps sigil), NewRoom list, Room board, Quest pages, History, Room settings, Search.
+    // 3. Check Notes via old Tavern link (God keeps sigil), Quest pages, History, Search.
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] })
     await nav(`${baseUrl}/#w/w-amber/tavern/tv-1`)
     await waitFor(`document.querySelector(".gn-row[data-kind=god] img")`, "Notes God sigil rendered")
     const godInNote = await cdp.eval<boolean>(`!(document.querySelector(".gn-row[data-kind=god] img")?.getAttribute("src") || "").includes("/logo/")`)
     need(godInNote, "God in notes must keep its own sigil")
-
-    // NewRoom workspace list in rail
-    await cdp.eval(`document.querySelector('button[aria-label="New room"]').click()`)
-    await waitFor(`document.querySelectorAll(".rail fieldset .mn-check .logo-tile img").length >= 3`, "NewRoom shows small workspace logos")
-    await cdp.eval(`document.querySelector('button[aria-label="New room"]').click()`)
-
-    // Room board quest cards
-    await nav(`${baseUrl}/#r/r-guild/board`)
-    await waitFor(`document.querySelectorAll(".gb-space .logo-tile img").length >= 2`, "Room quest cards show workspace logos")
-
-    // Quest page from room & from workspace
-    await nav(`${baseUrl}/#r/r-guild/quest/q-room-1`)
-    await waitFor(`document.querySelector(".gq-crumb .logo-tile img")`, "Quest page from room shows workspace logo")
-    const qpRoomSrc = await cdp.eval<string>(`document.querySelector(".gq-crumb .logo-tile img")?.getAttribute("src") || ""`)
-    need(qpRoomSrc.includes("/logo/w-amber/"), `Quest page from room must show quest workspace logo, got ${qpRoomSrc}`)
 
     await nav(`${baseUrl}/#w/w-obsidian/quest/q-obs-1`)
     await waitFor(`document.querySelector(".gq-crumb .logo-tile img")`, "Quest page shows workspace logo in crumb")
@@ -595,11 +571,7 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     await nav(`${baseUrl}/#w/w-amber/history`)
     await waitFor(`document.querySelector(".bar-top .logo-tile img")`, "History page shows workspace logo in head")
 
-    // Room settings workspace list
-    await nav(`${baseUrl}/#r/r-guild/setup`)
-    await waitFor(`document.querySelectorAll("fieldset .check .logo-tile img").length >= 3`, "Room settings shows small workspace logos")
-
-    // Search hits: workspace hit gets logo, room hit keeps room name only
+    // Search hits show the logo of their workspace
     await nav(`${baseUrl}/#w/w-amber/chat`)
     await Bun.sleep(100)
     await cdp.eval(`document.querySelector(".sr-trigger").click()`)
@@ -611,18 +583,8 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
       inp.dispatchEvent(new Event("input", { bubbles: true }));
     })()`)
     await waitFor(`document.querySelectorAll(".sr-hit").length >= 2`, "Search hits arrived")
-    const searchCheck = await cdp.eval<{ wsWithLogo: number; roomWithLogo: number; roomTextOnly: number }>(`(() => {
-      let wsWithLogo = 0, roomWithLogo = 0, roomTextOnly = 0;
-      for (const hit of document.querySelectorAll(".sr-hit")) {
-        const place = hit.querySelector(".sr-hit-place");
-        const text = place?.textContent?.trim() || "";
-        const hasLogo = !!place?.querySelector(".logo-tile, svg.sigil");
-        if (text === "Guild Hall") { if (hasLogo) roomWithLogo++; else roomTextOnly++; }
-        else if (text && hasLogo) wsWithLogo++;
-      }
-      return { wsWithLogo, roomWithLogo, roomTextOnly };
-    })()`)
-    need(searchCheck.wsWithLogo >= 1 && searchCheck.roomWithLogo === 0 && searchCheck.roomTextOnly >= 1, `Search hit logo check failed: ${JSON.stringify(searchCheck)}`)
+    const withLogo = await cdp.eval<number>(`[...document.querySelectorAll(".sr-hit .sr-hit-place")].filter(p => p.textContent.trim() && p.querySelector(".logo-tile, svg.sigil")).length`)
+    need(withLogo >= 1, "Search hits show no workspace logo")
     await cdp.eval(`[...document.querySelectorAll(".sr-head button")].find(b => b.textContent?.trim() === "Close").click()`)
 
     // 4. Settings Logo section: previews, exact 36x36 choice tiles, refusal, and all 4 choices + reload persistence.
@@ -700,7 +662,7 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     await cdp.send("Page.reload")
     await waitFor(`document.querySelector('input[type="radio"][value="auto"]')?.checked && document.querySelector('.bar-top .logo-tile img')?.getAttribute("src")?.includes("${fColored.id}")`, "auto choice persisted after reload")
 
-    // 5. Phone width (390 px): rail dark/light, workspace board without breaking tabs, room board.
+    // 5. Phone width (390 px): rail dark/light, workspace board without breaking tabs.
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] })
     await nav(`${baseUrl}/#menu`)
@@ -728,12 +690,6 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     if (writeShots) await cdp.shot(phoneBoardDark)
 
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] })
-    await nav(`${baseUrl}/#r/r-guild/board`)
-    await waitFor(`document.querySelectorAll(".gb-space .logo-tile img").length >= 2`, "390px room board light")
-    await Bun.sleep(200)
-    const phoneRoomLight = join(tmp, "phone-room-light.png")
-    if (writeShots) await cdp.shot(phoneRoomLight)
-
     await nav(`${baseUrl}/#menu`)
     await waitFor(`document.querySelector(".rail .mn-row")`, "390px rail light")
     await Bun.sleep(200)
@@ -781,14 +737,13 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
       )
       await compose(
         join(shotsDir, "q10-2-phone-390.png"),
-        "Phone width (390 px) — Rail (dark/light), Workspace board & Room board",
+        "Phone width (390 px) — Rail (dark/light), Workspace board",
         [
           { label: "Rail — Dark (390 px)", file: phoneRailDark, w: 390, h: 844 },
           { label: "Rail — Light (390 px)", file: phoneRailLight, w: 390, h: 844 },
           { label: "Workspace Board — Dark (390 px)", file: phoneBoardDark, w: 390, h: 844 },
-          { label: "Room Board — Light (390 px)", file: phoneRoomLight, w: 390, h: 844 },
         ],
-        4,
+        3,
       )
       await compose(
         join(shotsDir, "q10-2-settings-logo.png"),
@@ -821,6 +776,6 @@ if (import.meta.main) {
     else if (a === "--no-shots") writeShots = false
   }
   const shots = await verifyLogosInBrowser({ writeShots, shotsDir: outDir })
-  console.log("Browser verification passed: rail, board, chat head, tavern, room board, quest page, history, search, settings, 390px phone, plates, sigil fallback, and all 4 settings choices across reload.")
+  console.log("Browser verification passed: rail, board, chat head, tavern, quest page, history, search, settings, 390px phone, plates, sigil fallback, and all 4 settings choices across reload.")
   if (shots.length) console.log("Saved shots:\n" + shots.join("\n"))
 }

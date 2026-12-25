@@ -9,7 +9,7 @@
  */
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
-import type { Habit, Leader, Message, Project, Quest, Room, Task, User } from "../src/types.ts"
+import type { Habit, Leader, Message, Project, Quest, Task, User } from "../src/types.ts"
 
 const DEFAULT_MODEL = "claudeAgent/claude-opus-5-6:medium"
 const REPO_ROOT = resolve(import.meta.dir, "..")
@@ -31,7 +31,7 @@ type NoteKind =
   | "dictated / garbled"
   | "how-to / skill"
   | "named leader"
-  | "room fact"
+  | "shared fact"
   | "fact from another God"
   | "routine fact"
   | "routine no-save"
@@ -80,7 +80,7 @@ type NoteSpec = {
   kind: NoteKind
   text: string
   expected: string
-  inRoom?: boolean
+  shared?: boolean
   fromGod?: "Harbor" | "Beacon"
   habit?: string
   homeFiles?: Record<string, string>
@@ -302,19 +302,14 @@ function checkNamedLeader(out: StoredOutcome, heroId: string, heroName: string, 
   return { ok: true, leftOut: false }
 }
 
-function checkRoomFact(out: StoredOutcome, topic: RegExp, topicDesc: string): CheckResult {
+function checkSharedFact(out: StoredOutcome, topic: RegExp, topicDesc: string): CheckResult {
   const base = checkBase(out)
   if (base) return base
   if (out.note!.became?.kind !== "answer") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected answer` }
-  if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests for a room fact` }
-  if (out.newMemory.length < 1) return { ok: false, leftOut: false, reason: "no memory item saved for owner in room" }
+  if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests for a fact in a shared chat` }
+  if (out.newMemory.length < 1) return { ok: false, leftOut: false, reason: "no memory item saved for the owner in a shared chat" }
   const joined = out.newMemory.map(m => m.text).join("\n")
   if (!topic.test(joined)) return { ok: false, leftOut: false, reason: `saved memory missing ${topicDesc}: "${joined}"` }
-  for (const prompt of out.promptsSent) {
-    for (const secret of ["snake_case", "db/migrations", "Tuesdays and Thursdays", "Be visual.", "god/INSTRUCTIONS.md"]) {
-      if (prompt.includes(secret)) return { ok: false, leftOut: false, reason: `room prompt leaked "${secret}"` }
-    }
-  }
   const stray = noUnexpectedQuestSteer(out)
   if (stray) return { ok: false, leftOut: false, reason: stray }
   return { ok: true, leftOut: false }
@@ -559,18 +554,18 @@ export const NOTES: NoteSpec[] = [
     expected: "quest (1 new quest about print stylesheet) assigned to Mira (lead-mira)",
     check: out => checkNamedLeader(out, "lead-mira", "Mira", /(print|stylesheet|account|settings)/i, "account settings print stylesheet"),
   },
-  // 26-27: Lasting fact from the owner in a room (stored in memory; room prompt still hides memory & folder)
+  // 26-27: Lasting fact from the owner in a chat that others share (stored in memory)
   {
-    n: 26, id: "room-fact-1", kind: "room fact", inRoom: true,
+    n: 26, id: "shared-fact-1", kind: "shared fact", shared: true,
     text: "Remember that Lantern's customer support emails must always include a direct link to the status page.",
-    expected: "answer in room, 0 quests; memory stores support email status page link; room prompt leaks no memory or folder",
-    check: out => checkRoomFact(out, /(support|status page|link|email)/i, "support emails status page link"),
+    expected: "answer in the shared chat, 0 quests; memory stores support email status page link",
+    check: out => checkSharedFact(out, /(support|status page|link|email)/i, "support emails status page link"),
   },
   {
-    n: 27, id: "room-fact-2", kind: "room fact", inRoom: true,
+    n: 27, id: "shared-fact-2", kind: "shared fact", shared: true,
     text: "For future reference, remember that enterprise tenants on Lantern get a 14-day grace period on overdue invoices.",
-    expected: "answer in room, 0 quests; memory stores 14-day grace period; room prompt leaks no memory or folder",
-    check: out => checkRoomFact(out, /(14|grace|enterprise|overdue|invoice)/i, "enterprise 14-day grace period"),
+    expected: "answer in the shared chat, 0 quests; memory stores 14-day grace period",
+    check: out => checkSharedFact(out, /(14|grace|enterprise|overdue|invoice)/i, "enterprise 14-day grace period"),
   },
   // 28-33: Notes without trigger words and in several languages (English casual, French, Spanish)
   {
@@ -1076,7 +1071,7 @@ function classifyHeader(header: string): keyof Omit<SizeBreakdown, "total"> {
   if (/^the chat so far\b|^chat\b|^recent chat\b/.test(h)) return "chat"
   if (/^open notes?\b|^notes?\b/.test(h)) return "notes"
   if (/instruction|from the folder|god folder|home folder|skills?/.test(h)) return "instructions"
-  if (/abilit|when needed|steer:|routines?:.*mark|tell:|rooms?:|folder commands?|save.*folder|extra actions?|capabilities/.test(h)) return "abilities"
+  if (/abilit|when needed|steer:|routines?:.*mark|tell:|shared:|folder commands?|save.*folder|extra actions?|capabilities/.test(h)) return "abilities"
   return "state"
 }
 
@@ -1300,14 +1295,6 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
     ],
   })
 
-  const roomShared: Room = store.save("room", {
-    id: "room-shared",
-    name: "Shared Hall",
-    owner: owner.id,
-    members: [owner.id, guestUser.id],
-    gods: [lantern.id],
-    at: baseTime - 86_400_000 * 15,
-  })
 
   const harbor: Project = store.save("project", {
     id: "proj-harbor",
@@ -1439,7 +1426,7 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
     }
   }
 
-  function collectOutcome(noteId: string, before: Snapshot, roomId?: string, promptsSent: string[] = []): StoredOutcome {
+  function collectOutcome(noteId: string, before: Snapshot, promptsSent: string[] = []): StoredOutcome {
     const p = store.get("project", lantern.id)!
     const allQuests = store.all("quest").filter(q => q.project === lantern.id)
     const allMessages = store.all("message")
@@ -1451,7 +1438,7 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
     return {
       hasHomeTs,
       note: store.get("message", noteId),
-      reply: allMessages.filter(m => m.project === lantern.id && m.room === roomId && m.from === "god" && m.id.startsWith(`reply-${noteId}-`)).at(-1),
+      reply: allMessages.filter(m => m.project === lantern.id && m.from === "god" && m.id.startsWith(`reply-${noteId}-`)).at(-1),
       newQuests: allQuests.filter(q => !before.questIds.has(q.id)),
       allQuests,
       newMemory: (p.memory ?? []).filter(m => !before.memoryIds.has(m.id)).map(m => ({ id: m.id, text: m.text })),
@@ -1467,7 +1454,7 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
   }
 
   return {
-    t3Home, store, god, prompts, owner, guestUser, roomShared, lantern, harbor, beacon,
+    t3Home, store, god, prompts, owner, guestUser, lantern, harbor, beacon,
     hasHomeTs, homeBareRepo, driveHome, driveOneGodTurn, snapshot, collectOutcome,
     stop: () => clearInterval(renew),
   }
@@ -1575,15 +1562,15 @@ async function runNoteWorker(srcDir: string, modelSpec: string, note: NoteSpec, 
   writeFileSync(join(env.t3Home, "agent.url"), `http://127.0.0.1:${server.port}/turn`)
 
   const started = Date.now()
-  const roomId = note.inRoom ? env.roomShared.id : undefined
+  env.store.savePeople(env.lantern.id, note.shared ? [env.guestUser.id] : [], [])
   try {
     // Ensure initial home sync (and FIRST_INSTRUCTIONS seed) completes before taking the `before` snapshot.
     await env.driveHome()
     if (form === "later") {
-      env.god.wish(env.lantern, { text: WARMUP_NOTE, by: env.owner.id, ...(roomId && { room: roomId }) })
+      env.god.wish(env.lantern, { text: WARMUP_NOTE, by: env.owner.id })
       await env.driveOneGodTurn()
       const pAfterWarmup = env.store.get("project", env.lantern.id)!
-      const threadId = roomId ? (pAfterWarmup as Project & { halls?: Record<string, { thread?: string }> }).halls?.[roomId]?.thread : pAfterWarmup.god?.thread
+      const threadId = pAfterWarmup.god?.thread
       if (!threadId) throw new Error("Warmup turn did not establish a God thread for later-turn test.")
     }
 
@@ -1595,7 +1582,6 @@ async function runNoteWorker(srcDir: string, modelSpec: string, note: NoteSpec, 
     const msg = env.god.wish(env.lantern, {
       text: note.text,
       by: byId,
-      ...(roomId && { room: roomId }),
       ...(note.habit && { habit: note.habit }),
     })
     await env.driveOneGodTurn()
@@ -1604,13 +1590,13 @@ async function runNoteWorker(srcDir: string, modelSpec: string, note: NoteSpec, 
       throw new Error("Later turn did not resume the existing Claude session.")
     }
 
-    const out = env.collectOutcome(msg.id, before, roomId, callLogs.slice(callStart).map(c => c.prompt))
+    const out = env.collectOutcome(msg.id, before, callLogs.slice(callStart).map(c => c.prompt))
     const verdict = note.check(out)
 
     mkdirSync(rawDir, { recursive: true })
     const rawFile = join(rawDir, `${String(note.n).padStart(2, "0")}-${note.id}-${form}-r${runNum}.json`)
     writeFileSync(rawFile, JSON.stringify({
-      note: { n: note.n, id: note.id, kind: note.kind, text: note.text, expected: note.expected, ...(roomId && { room: roomId }) },
+      note: { n: note.n, id: note.id, kind: note.kind, text: note.text, expected: note.expected, ...(note.shared && { shared: true }) },
       form,
       run: runNum,
       model: modelSpec,

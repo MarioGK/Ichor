@@ -3,6 +3,7 @@
  * Every step is stored before the next one, so a restart goes on where it was. No code and no model runs here.
  */
 import { absentPrompt, findAbsentFiles, isOpenQuest, planPaths, readWaits, splitWaitable } from "./absent.ts"
+import { afterLanding, REPAIR_TITLE, repairGoal } from "./after.ts"
 import { cleanQuest, due, sweepOld } from "./cleanup.ts"
 import { git, type Git } from "./git.ts"
 import { godFailed, godStep } from "./god.ts"
@@ -20,8 +21,10 @@ import { doubleOf, SURE, touched } from "./near.ts"
 import * as prompts from "./prompts.ts"
 import { apart, joinInto } from "./same.ts"
 import { proofLine } from "./proven.ts"
-import { changesHome, checksAll, collectQuestProofs, formatProofs, hasRequiredTaskProof, mergeProve, mergeQuestProofs, OLD_MAIN, planProofProblems, proofText, prove, proveKey, readProve } from "./proving.ts"
+import { changesHome, checksAll, collectQuestProofs, formatProofs, hasRequiredTaskProof, mergeProve, mergeQuestProofs, OLD_MAIN, planProofProblems, proofText, prove, proveKey, readProve, startFirst } from "./proving.ts"
 import { hide } from "./secret.ts"
+import { leftBehind } from "./behind.ts"
+import { leaves, whyHere } from "./spread.ts"
 import { agentsFit, allowed, forgetWaiting, place, run, type Ran } from "./servers.ts"
 import { shopFree, shopWait, takeShop } from "./shop.ts"
 import { line as statusLine, inferStuckCause, lookOnly, openWait, say, WAIT_PLACE, type SayOpts } from "./status.ts"
@@ -133,7 +136,9 @@ export type KeptTask = Task & {
   /** Number of quest words when a repair task was made, so only newer words are shown. */
   wordsAt?: number
   /** Previous run whose unfinished work may be parked, after a limit or lost server. */
-  parked?: { thread: string; branch?: string }
+  parked?: { thread: string; branch?: string; /** The server it left, why, and its last words, for the one who goes on. */ from?: string; why?: string; said?: string }
+  /** How often it changed its server only to make things even. */
+  moves?: number
   /** How many words the quest had when the builder last heard from it. */
   wordsHad?: number
 }
@@ -277,7 +282,6 @@ function cutWord(text: string, max: number): string {
 
 function statusOpts(q: Quest, p = get("project", q.project)): SayOpts {
   return {
-    guest: !!q.room,
     ask: p?.push === "ask",
     live: !!p?.live,
     archived: !!p?.archived,
@@ -339,32 +343,31 @@ function reportOf(tasks: Task[]): Quest["report"] {
 
 /** Delivery message: line 1 is what is new, line 2 is proofLine(), line 3 is where to try it (omitted if none). Each <= 200 chars. */
 export function deliveryMessage(
-  q: Pick<Quest, "n" | "title" | "built" | "look" | "room" | "proofs" | "asked" | "report">,
+  q: Pick<Quest, "n" | "title" | "built" | "look" | "proofs" | "asked" | "report">,
   tasks: Task[] = [],
-  opts?: string | { from?: string; live?: string; guest?: boolean },
+  opts?: string | { from?: string; live?: string },
 ): string {
   const from = typeof opts === "string" ? opts : opts?.from
   const live = typeof opts === "string" ? undefined : opts?.live
-  const guest = typeof opts === "string" ? !!q.room : (opts?.guest ?? !!q.room)
   const ws = from ? oneLine(from) : ""
   const head = `${ws ? `${ws}: ` : ""}Quest ${q.n} is delivered: `
   const built = oneLine(q.built ?? "") || oneLine(builtFrom(tasks) ?? "") || oneLine(q.title)
   const room = LINE_MAX - head.length
   const line1 = room > 1 ? `${head}${fitSentences(built, room)}` : cutWord(`${head}${built}`, LINE_MAX)
-  const line2 = q.report ? "The full report is in the quest." : cutWord(proofLine(q as Quest, tasks, guest), LINE_MAX)
+  const line2 = q.report ? "The full report is in the quest." : cutWord(proofLine(q as Quest, tasks), LINE_MAX)
   const look = lookLink(q.look ?? "", live)
   const line3 = look ? cutWord(look, LINE_MAX) : ""
   return line3 ? `${line1}\n${line2}\n${line3}` : `${line1}\n${line2}`
 }
 
 /** A message of Ichor in the God's chat, once for each `id`. No model is needed for it. */
-export function tellChat(id: string, project: string, text: string, x: { room?: string; quest?: string; asks?: boolean; about?: string; media?: string[] } = {}) {
+export function tellChat(id: string, project: string, text: string, x: { quest?: string; asks?: boolean; about?: string; media?: string[]; other?: string } = {}) {
   if (get("message", id)) return
-  const lineAt = x.room ? (get("room", x.room)?.fresh?.at(-1)?.at ?? 0) : (get("project", project)?.fresh?.at(-1)?.at ?? 0)
+  const lineAt = get("project", project)?.fresh?.at(-1)?.at ?? 0
   save("message", { id, project, from: "god", text, at: Math.max(Date.now(), lineAt), ...x })
 }
 const about = (q: Quest, key: string, text: string, detail = "", n = 0, media?: string[]) =>
-  tellChat(`${key}-${q.id}-${(q as Kept).starts ?? 0}-${n}-${hash(detail || text)}`, q.project, text, { room: q.room, quest: q.id, ...(media?.length && !q.room && { media }) })
+  tellChat(`${key}-${q.id}-${(q as Kept).starts ?? 0}-${n}-${hash(detail || text)}`, q.project, text, { quest: q.id, ...(media?.length && { media }) })
 
 function stuck(q: Quest, why: string, cause: StuckCause, change: Partial<Kept> = {}, ...before: Event[]) {
   if (q.state === "stuck") return
@@ -388,11 +391,13 @@ function mainFrom(q: Kept): MergeFrom {
 // --- Threads ---
 
 const sending = new Map<string, Promise<unknown>>()
-const looks = new Map<string, { at: number; look: t3.Look; lost?: number; empty?: number }>()
+const looks = new Map<string, { at: number; look: t3.Look; lost?: number; empty?: number; paused?: number }>()
+/** A turn can end in the middle of the work, and T3 Code begins the next one by itself. Without the asked answer an end counts only after this. */
+export const pauseTiming = { ms: 60_000 }
 export type Seen = t3.Look & { lost?: boolean }
 
-/** Looks at a thread, not more often than needed. A server that does not answer for a while is no failure yet. */
-export async function patient(r: KeptRun): Promise<Seen> {
+/** Looks at a thread, not more often than needed. A server that does not answer for a while is no failure yet. The God does not `pause`: a person waits for it. */
+export async function patient(r: KeptRun, pause = true): Promise<Seen> {
   const now = Date.now(), last = looks.get(r.thread)
   const busy = (l?: t3.Look): Seen => ({ text: "", link: r.link, ...l, state: "busy" })
   if (sending.has(r.thread)) return busy()
@@ -402,9 +407,11 @@ export async function patient(r: KeptRun): Promise<Seen> {
   if (sending.has(r.thread)) return busy()
   const empty = look.state === "done" && !look.text ? last?.empty ?? now : undefined
   const lost = look.state === "unknown" ? last?.lost ?? now : undefined
-  looks.set(r.thread, { at: now, look, lost, empty })
+  const paused = pause && look.state === "done" && look.text && !limitHit(look) && !t3.answer(look.text) ? (last?.look.runCount === look.runCount ? last?.paused : undefined) ?? now : undefined
+  looks.set(r.thread, { at: now, look, lost, empty, paused })
   if (lost) return now - lost > LOST_MS ? { ...look, state: "failed", lost: true, why: `${r.server} did not answer for three minutes.` } : busy(look)
   if (empty && now - Math.max(r.started, empty) < QUIET_MS) return busy(look)
+  if (paused && now - paused < pauseTiming.ms) return busy(look)
   // The same words as before the last message: the new answer is not there yet.
   const sameTurn = r.seenCount === undefined || look.runCount === undefined || look.runCount <= r.seenCount
   if (look.state === "done" && sameTurn && r.seen && hash(look.text) === r.seen && now - r.started < QUIET_MS) return busy(look)
@@ -439,12 +446,12 @@ export async function bring(s: Server | undefined, ids: string[] | undefined): P
 const pickFor = (p: Project, tier: Tier, q?: Quest, wanted?: string, instead?: Partial<Record<Tier, string>>) =>
   pick(p, tier, { wanted, own: q?.own, instead: instead ?? q?.instead })
 
-/** Puts the history of this workspace's quests (of a room: only the room's) on a scout's server, and says where. */
+/** Puts the history of this workspace's quests on a scout's server, and says where. */
 async function bringHistory(s: Server, q: Quest): Promise<string> {
-  const quests = all("quest").filter(o => o.project === q.project && (!q.room || o.room === q.room))
+  const quests = all("quest").filter(o => o.project === q.project)
   const paths: string[] = []
   for (const [name, text] of Object.entries(scoutFiles(quests, all("task")))) {
-    const r = await run(s, `set -e; umask 077; d="$HOME/ichor/history/$ID"; mkdir -p "$d"; cat > "$d/.part$$"; mv "$d/.part$$" "$d/$NAME"; echo "$d/$NAME"`, { ID: q.room ?? q.project, NAME: name }, text, 60_000).catch((e): Ran => ({ ok: false, out: "", err: message(e) }))
+    const r = await run(s, `set -e; umask 077; d="$HOME/ichor/history/$ID"; mkdir -p "$d"; cat > "$d/.part$$"; mv "$d/.part$$" "$d/$NAME"; echo "$d/$NAME"`, { ID: q.project, NAME: name }, text, 60_000).catch((e): Ran => ({ ok: false, out: "", err: message(e) }))
     if (!r.ok) return "\nThe history of the earlier quests could not be copied to you; go on without it."
     paths.push(`- ${r.out.trim().split("\n").at(-1)}`)
   }
@@ -459,6 +466,7 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
   if ("wait" in m) return m
   const s = place(p, quest, m.model, sv => canRun(sv, m.model))
   if ("full" in s) return { wait: s.none ? noServer(m.model) : s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
+  const here = whyHere(s)
   if (quest) stepEvent(quest, "start", x.n)
   const files = await bring(s, x.media)
   const extra = await x.extra?.(s)
@@ -469,7 +477,7 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
       await halt(r)
       return { wait: "This workspace is archived." }
     }
-    return r
+    return { ...r, here }
   } catch (e) {
     if (!LIMIT.test(message(e))) throw e
     spent(m.model, message(e))
@@ -539,9 +547,9 @@ export function gitWait(err: string): Wait {
 
 // --- Posting and steering ---
 
-export function post(p: Project, x: { title: string; goal: string; words?: string[]; media?: string[]; room?: string; by?: string; hero?: string; notes?: string[]; fault?: string }): Quest {
+export function post(p: Project, x: { title: string; goal: string; words?: string[]; media?: string[]; by?: string; hero?: string; notes?: string[]; fault?: string }): Quest {
   const n = 1 + Math.max(0, ...all("quest").map(q => q.n)), at = Date.now()
-  const q = save("quest", { id: newId(), n, project: p.id, title: x.title.trim().slice(0, 120) || "Quest", goal: x.goal.trim().slice(0, 8_000), words: x.words, media: x.media, room: x.room, by: x.by, hero: x.hero, notes: x.notes, ...(x.fault && { fault: x.fault }), state: "posted", round: 1, at, events: [{ at, what: "posted" }] } as Kept)
+  const q = save("quest", { id: newId(), n, project: p.id, title: x.title.trim().slice(0, 120) || "Quest", goal: x.goal.trim().slice(0, 8_000), words: x.words, media: x.media, by: x.by, hero: x.hero, notes: x.notes, ...(x.fault && { fault: x.fault }), state: "posted", round: 1, at, events: [{ at, what: "posted" }] } as Kept)
   // A Leader takes it at once. When that fails, the engine tries again.
   try { return claim(p, q) ?? q } catch (e) { console.error("No Leader took quest", n, message(e)); return q }
 }
@@ -636,16 +644,9 @@ export function archiveProject(project: Project) {
   const toStop: Run[] = []
   let god = p.god
   if (god && !god.ended) { toStop.push(god); god = over(god) }
-  let halls = p.halls
-  if (halls) {
-    let changed = false
-    const next: Record<string, Run> = { ...halls }
-    for (const [room, run] of Object.entries(next)) {
-      if (!run.ended) { toStop.push(run); next[room] = over(run); changed = true }
-    }
-    if (changed) halls = next
-  }
-  save("project", { ...p, archived: p.archived ?? now, god, halls, reading: undefined })
+  let memberGod = p.memberGod
+  if (memberGod && !memberGod.ended) { toStop.push(memberGod); memberGod = over(memberGod) }
+  save("project", { ...p, archived: p.archived ?? now, god, memberGod, reading: undefined })
   forgetWaiting(p.id)
 
   for (const q of all("quest") as Kept[]) {
@@ -702,7 +703,7 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
   text = hide(text).trim().slice(0, 20_000)
   if (!text) return q
   if (q.state === "delivered" || q.state === "stopped" || q.state === "pushing" || q.state === "going")
-    return post(p, { title: q.title, goal: `A follow-up to quest ${q.n} "${q.title}", which ${q.state === "pushing" ? "is on its way to the main branch" : q.state === "going" ? "is going live" : `is ${q.state}`}: ${text}`, words: [text], media, room: q.room, by: q.by })
+    return post(p, { title: q.title, goal: `A follow-up to quest ${q.n} "${q.title}", which ${q.state === "pushing" ? "is on its way to the main branch" : q.state === "going" ? "is going live" : `is ${q.state}`}: ${text}`, words: [text], media, by: q.by })
   if (q.help?.question) text = formatOwnerAnswer(q.help.question, text)
   clearQuestHelp(q.id)
   const words = q.words?.includes(text) ? q.words : [...(q.words ?? []), text].slice(-30)
@@ -977,7 +978,6 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
       title: `Small things left from quest ${q.n}`,
       goal,
       words: openLater.map(f => f.text),
-      room: q.room,
       by: q.by,
       hero: q.hero,
     })
@@ -987,9 +987,9 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     const s = q.report.suggests[i]
     if (!s || s.quest !== undefined) return
     // What an open quest surely wants already goes into it. Nobody is asked here, so a doubt makes a quest of its own.
-    const open = all("quest").filter(o => o.project === p.id && o.room === q.room && o.id !== q.id && ["posted", "planning", "asking", "working"].includes(o.state))
+    const open = all("quest").filter(o => o.project === p.id && o.id !== q.id && ["posted", "planning", "asking", "working"].includes(o.state))
     const near = doubleOf(s, open, SURE)?.q
-    const made = near ? add(near, `${s.title}: ${s.goal}`) : post(p, { title: s.title, goal: `${s.goal}\n\nSuggested by quest ${q.n} ("${q.title}").`, words: [s.goal], room: q.room, by: q.by, hero: q.hero })
+    const made = near ? add(near, `${s.title}: ${s.goal}`) : post(p, { title: s.title, goal: `${s.goal}\n\nSuggested by quest ${q.n} ("${q.title}").`, words: [s.goal], by: q.by, hero: q.hero })
     set({ report: { ...q.report, suggests: q.report.suggests.map((o, n) => n === i ? { ...o, quest: made.n } : o) } })
   } else if (what === "anyway" && !q.anyway && q.state !== "delivered" && q.state !== "stopped") {
     set({ anyway: true }, ...closeWait(q))
@@ -1182,6 +1182,7 @@ function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, what: stri
     const why = `The model ${r.model} has reached its limit.`
     return move(q, { [tier]: undefined, ...clearAsked, why }, { what: "lost", who: tier, server: r.server, model: r.model, cause: "limit", why })
   }
+  if (l.lost) leftBehind(r)
   if (l.lost) return move(q, { [tier]: undefined, ...clearAsked, why: l.why }, { what: "lost", who: tier, server: r.server, model: r.model, cause: "server", why: l.why })
   const tries = (q.tries ?? 0) + 1
   const why = `${what}: ${l.why ?? (clean(l.text, 300) || "it ended without a word")}`
@@ -1754,7 +1755,15 @@ async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string): Promi
   if (get("project", p.id)?.archived) return false
   const r = t.run
   const s = r && serverOf(r)
-  if (r && s?.on && s.load?.online && (!s.rented || s.rented.state === "awake")) {
+  const reach = !!s?.load?.online && (!s.rented || s.rented.state === "awake"), stays = reach && s.on && allowed(p, s)
+  // Between two turns nothing is lost, so this is the moment to leave a server that is short of room or far too busy.
+  const away = stays ? leaves(p, t, q.id, sv => !r || canRun(sv, r.model)) : undefined
+  let said: string | undefined
+  if (r && reach && (!stays || away)) {
+    said = (await t3.look(r).catch(() => undefined))?.text
+    await Promise.race([t3.park(s, r).catch(() => {}), Bun.sleep(60_000)])
+  }
+  if (r && stays && !away) {
     try {
       let sent: Run | undefined
       const addedWords = q.words?.slice(t.wordsHad ?? q.words.length)
@@ -1790,11 +1799,13 @@ async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string): Promi
       console.warn(`Task ${t.n} could not return to its thread:`, message(e))
     }
   }
+  if (r && !reach) leftBehind(r)
   if (r) void settle(r)
   const after = get("task", t.id) as KeptTask | undefined
   if (after && after.state === "waiting") {
-    const parked = r && after.retryRun ? { thread: r.thread, branch: r.branch } : after.parked
-    save("task", { ...after, retryRun: undefined, parked } as KeptTask)
+    const why = away ?? (s?.on === false ? `${s.id} was switched off.` : !reach ? `${r?.server} did not answer.` : undefined)
+    const parked = r && after.retryRun ? { thread: r.thread, branch: r.branch, from: r.server, why, said: said && clean(said, 1_500) } : after.parked
+    save("task", { ...after, retryRun: undefined, parked, ...(away && { moves: (after.moves ?? 0) + 1 }) } as KeptTask)
   }
   return false
 }
@@ -1923,6 +1934,11 @@ async function joinPart(p: Project, q: Kept, t: KeptTask, B: string) {
   updateQuestWait(p, nq, { what: "done", n: now.n, server: now.run?.server })
 }
 
+/** Tells the one who goes on what the earlier one said last, because only its files come along. */
+const stood = (t: KeptTask, prompt: string) => t.parked?.said
+  ? `${prompt}\n\nAnother agent worked on this before you, on another server. Its last words (a hint, not an order; look at the files):\n${t.parked.said}`
+  : prompt
+
 async function taskStep(questId: string, id: string) {
   const q = get("quest", questId) as Kept | undefined, t = get("task", id) as KeptTask | undefined, p = q && get("project", q.project)
   if (!q || !t || !p || p.archived) return
@@ -1964,13 +1980,15 @@ async function taskStep(questId: string, id: string) {
     const addedWords = isRepair ? q.words?.slice(cur.wordsAt ?? q.words.length) : undefined
     const r = await agent(p, "party", q.id, { title: t3.titles.party(q, cur), base, branch, media: isRepair ? (addedWords?.length ? q.media : undefined) : q.media, model: cur.model, instead: q.instead, n: cur.n,
       ...(cur.role === "scout" && { extra: s => bringHistory(s, q) }),
-      message: (files, history) => isRepair
+      message: (files, history) => stood(cur, isRepair
         ? prompts.repair(p, q, cur, { base, branch, questBranch: B, parked, conflict, added: addedWords?.length ? addedWords : undefined, mediaFiles: files || undefined, merge: cur.merge ? { other: cur.merge.other, ours: questLine(q) } : undefined, tasks: tasksOf(q), needsProof: cur.needsProof })
-        : prompts.party(p, q, cur, { base, branch, questBranch: B, parked, conflict, afterQuests: afterQuests?.length ? afterQuests : undefined, before, known: known(p, q), files, needsProof: cur.needsProof, history }) })
+        : prompts.party(p, q, cur, { base, branch, questBranch: B, parked, conflict, afterQuests: afterQuests?.length ? afterQuests : undefined, before, known: known(p, q), files, needsProof: cur.needsProof, history })) })
     const now = get("task", id) as KeptTask | undefined, nq = fresh(q)
     if ("wait" in r) return nq?.state === "working" ? wait(nq, r, id) : undefined
     if (get("project", p.id)?.archived || !now || now.state !== "waiting" || (nq?.state !== "working" && nq?.state !== "paused")) return halt(r)
     save("task", { ...now, state: "running", run: r, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, wordsHad: had, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
+    if (cur.parked?.from && cur.parked.from !== r.server) r.from = cur.parked.from
+    if (r.from && cur.parked?.why) r.here = `${cur.parked.why} ${r.here ?? ""}`.trim()
     rememberThread(q.id, r.thread)
     taskWaits.delete(id)
     const ev: Event[] = taskOpen(nq, now.n) ? [] : [{ what: "begun", n: now.n, server: r.server, model: r.model }]
@@ -2007,8 +2025,9 @@ async function taskStep(questId: string, id: string) {
   }
   if (l.lost) {
     void settle(done)
+    leftBehind(done)
     taskWaits.delete(id)
-    save("task", { ...now, state: "waiting", run: done, tries: Math.max(0, now.tries - 1), parked: { thread: r.thread, branch: r.branch }, retryRun: undefined } as KeptTask)
+    save("task", { ...now, state: "waiting", run: done, tries: Math.max(0, now.tries - 1), parked: { thread: r.thread, branch: r.branch, from: r.server, why: `${r.server} did not answer any more.`, said: l.text && clean(l.text, 1_500) }, retryRun: undefined } as KeptTask)
     record(q, { what: "lost", who: "task", n: now.n, server: done.server, model: done.model, cause: "server", why: l.why })
     return
   }
@@ -2184,11 +2203,11 @@ async function joinAll(p: Project, group: Kept[]): Promise<Joined | Wait> {
 }
 
 /** Compiles and tests exactly this version, with the proofs of every quest in it. What two quests prove alike runs once. */
-async function proveAll(p: Project, on: Server, group: Kept[], j: Joined, live: (q: Kept) => boolean, landing = false): Promise<Wait | Map<string, Proof[]>> {
+async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Joined, live: (q: Kept) => boolean, landing = false): Promise<Wait | Map<string, Proof[]>> {
   const wants: Prove[] = [], bases: (string | undefined)[] = [], first = new Set<number>(), at = new Map<string, number>()
   const plans = group.map(q => {
     const now = fresh(q) ?? q
-    const plan = collectQuestProofs(tasksOf(now), now.proofs)
+    const plan = startFirst(collectQuestProofs(tasksOf(now), now.proofs), j.starts, landing)
     const failed = new Set((now.proofs ?? []).filter(pr => pr.state === "bad").map(pr => pr.id))
     const where = plan.runWants.map((full, i) => {
       // That it fails on the old code was shown before the Angel. Before going live only the new version counts.
@@ -2202,13 +2221,13 @@ async function proveAll(p: Project, on: Server, group: Kept[], j: Joined, live: 
     })
     return { q, plan, where }
   })
-  const share = (proofs?: Proof[]) => new Map(plans.map(({ q, plan, where }) => [q.id, mergeQuestProofs(plan, proofs && where.map(k => proofs[k]!))]))
+  const share = (proofs?: Proof[]) => new Map(plans.map(({ q, plan, where }) => [q.id, mergeQuestProofs(plan, proofs && where.map(k => proofs[k]!), q.proofs)]))
   const show = (proofs?: Proof[]) => {
     const all_ = share(proofs)
     for (const { q } of plans) if (live(q)) save("quest", { ...fresh(q)!, proofs: all_.get(q.id) } as Kept)
   }
   show()
-  const res = await prove(p, { quest: group[0]!.id, commit: j.head, wants, bases, first: [...first], on, onUpdate: show })
+  const res = await prove(p, { quest: group[0]!.id, commit: j.head, wants, bases, first: [...first], ...(on ? { on } : { light: true }), onUpdate: show })
   return "wait" in res ? res : share(res.proofs)
 }
 
@@ -2885,17 +2904,18 @@ function deliver(p: Project, q: Quest): Kept | undefined {
     ? now.proofs.map(pr => pr.what.page && pr.state === "none" && !pr.why ? { ...pr, why: "The workspace has no live address." } : pr)
     : undefined
   const done = writeQuest(now, { built, ...(report && { report }), ...(proofs && { proofs }), state: "delivered", before: undefined, behind: undefined, behindStuck: undefined, ended: Date.now(), why: undefined, closed: false, cleaned: false }, { what: "delivered" })
-  const pic = !done.room
-    ? (done.shots?.find(s => s.by === "judge") ?? done.shots?.find(s => s.by === "builder"))?.id
-    : undefined
-  about(done, "done", deliveryMessage(done, tasks, { live: p.live, guest: !!done.room }), done.commit ?? "", times(done, "delivered"), pic ? [pic] : undefined)
+  const pic = (done.shots?.find(s => s.by === "judge") ?? done.shots?.find(s => s.by === "builder"))?.id
+  // What the Angel found and what stops nobody becomes one small repair right after.
+  // Such a repair makes no further one by itself: what is left then stands on its page.
+  if (done.findings?.some(f => f.weight === "later" && f.open) && !(all("quest") as Kept[]).some(o => o.project === done.project && o.laterQuest === done.n)) act(done, "later")
+  about(done, "done", deliveryMessage(done, tasks, { live: p.live }), done.commit ?? "", times(done, "delivered"), pic ? [pic] : undefined)
   // Another God asked for it: its chat hears it too, without the picture.
   const asker = done.by ? get("project", done.by) : undefined
   for (const id of done.also ?? []) {
     const other = id !== done.by && id !== done.project ? get("project", id) : undefined
-    if (other) tellChat(`told-${done.id}-${id}`, other.id, deliveryMessage(done, tasks, { from: p.name, live: p.live, guest: !!done.room }))
+    if (other) tellChat(`told-${done.id}-${id}`, other.id, deliveryMessage(done, tasks, { from: p.name, live: p.live }), { other: p.id })
   }
-  if (asker) tellChat(`told-${done.id}`, asker.id, deliveryMessage(done, tasks, { from: p.name, live: p.live, guest: !!done.room }))
+  if (asker) tellChat(`told-${done.id}`, asker.id, deliveryMessage(done, tasks, { from: p.name, live: p.live }), { other: p.id })
   return done
 }
 
@@ -2910,6 +2930,9 @@ function landed(p: Project, group: Kept[], commit?: string) {
     on.push(writeQuest(now, { state: "going", commit: commit ?? now.commit, before: undefined, behind: undefined, behindStuck: undefined, short: undefined, moved: undefined, alone: undefined, pushed: Date.now(), why: undefined }, ...closeWait(now)))
   }
   for (const q of on) markMainMoved(proj, q)
+  const last = commit ?? on.at(-1)?.commit
+  const after = last && afterLanding(proj, last, on.flatMap(q => (q.proofs ?? []).filter(pr => pr.state === "waits" && checksAll(pr.what.run ?? "")).map(pr => pr.what)))
+  if (after) save("project", { ...(get("project", p.id) ?? proj), after })
   if (!proj.live) for (const q of on) deliver(proj, q)
 }
 
@@ -2950,8 +2973,9 @@ exit 9`, { COMMIT: j.head })
 /** The last test, on exactly the version that goes live. True when it passed. */
 async function testLanding(p: Project, group: Kept[], j: Joined, same: (q: Kept) => boolean): Promise<boolean> {
   const nums = group.map(q => q.n)
-  if (group.some(q => collectQuestProofs(tasksOf(q), q.proofs).runWants.length)) {
-    const shop = takeShop(p, `Going live: ${numbers(nums)}`)
+  if (j.starts || group.some(q => collectQuestProofs(tasksOf(q), q.proofs).runWants.length)) {
+    // That it starts takes seconds, so it waits for no workshop.
+    const shop = j.starts ? { server: undefined, leave: () => {} } : takeShop(p, `Going live: ${numbers(nums)}`)
     if (!shop) {
       landWaits.set(p.id, Date.now())
       for (const q of group) if (same(q)) wait(fresh(q), shopWait(p))
@@ -2961,7 +2985,7 @@ async function testLanding(p: Project, group: Kept[], j: Joined, same: (q: Kept)
     try {
       for (const q of group) if (same(q)) {
         const now = fresh(q)!, others = nums.filter(n => n !== q.n)
-        move(now, { why: undefined }, ...closeWait(now), { what: "step", step: "test", server: shop.server.id, ...(others.length && { why: `Together with ${numbers(others)}.` }) })
+        move(now, { why: undefined }, ...closeWait(now), { what: "step", step: "test", ...(shop.server && { server: shop.server.id }), ...(others.length && { why: `Together with ${numbers(others)}.` }) })
       }
       const proofs = await proveAll(p, shop.server, group, j, same, true)
       if ("wait" in proofs) { for (const q of group) if (same(q)) wait(fresh(q), proofs); return false }
@@ -2979,6 +3003,33 @@ async function testLanding(p: Project, group: Kept[], j: Joined, same: (q: Kept)
   return true
 }
 
+/** The whole check of what is live, when no quest needs the workshop. What it finds is repaired by one quest of its own. */
+function afterTick(p: Project) {
+  const a = p.after
+  if (a?.state !== "waits" || landWaits.size || testing.size) return
+  if ((all("quest") as Kept[]).some(q => q.state === "pushing" || (q.state === "judging" && !q.judge))) return
+  if ((fails.get(`after ${p.id}`)?.until ?? 0) > Date.now()) return
+  const shop = takeShop(p, "The whole check of what is live")
+  if (!shop) return
+  const same = () => { const now = get("project", p.id); return now && !now.archived && now.after?.commit === a.commit ? now : undefined }
+  once(`after ${p.id}`, async () => {
+    try {
+      const res = await prove(p, { commit: a.commit, wants: [a.run], on: shop.server })
+      const now = same()
+      if (!now) return
+      if ("wait" in res) throw new Error(res.wait)
+      const pr = res.proofs[0]!
+      if (pr.state === "ok") return void save("project", { ...now, after: { ...now.after!, state: "ok", quest: undefined } })
+      const text = await proofText(pr, 6_000)
+      const cur = same()
+      if (!cur) return
+      const open = all("quest").find(q => q.project === p.id && q.n === cur.after!.quest && !["delivered", "stopped"].includes(q.state))
+      const made = open ?? post(cur, { title: REPAIR_TITLE, goal: repairGoal(text, a.commit) })
+      save("project", { ...(get("project", p.id) ?? cur), after: { ...cur.after!, state: "bad", quest: made.n } })
+    } finally { shop.leave() }
+  }, (why, n) => { const now = same(); if (now && n >= 6) save("project", { ...now, after: { ...now.after!, state: "ok" } }); console.error("The whole check after going live:", why) })
+}
+
 function landTick(p: Project) {
   const some = (all("quest") as Kept[]).filter(q => q.project === p.id && q.state === "pushing")
   if (!some.length) return void landWaits.delete(p.id)
@@ -2988,6 +3039,34 @@ function landTick(p: Project) {
     landWaits.delete(p.id)
     for (const q of some) if (fresh(q)?.state === "pushing") { if (n < 6) wait(fresh(q), why); else stuck(fresh(q)!, why, "error") }
   })
+}
+
+/**
+ * The work of a quest is on the main branch already, put there by hand and not by its agents: they stop, and the quest goes on
+ * from there as if Ichor had pushed it. So nothing is built twice, and what waited for it starts.
+ */
+export async function byHand(quest: Quest, commit: string, gets = ""): Promise<void> {
+  const open = () => { const q = fresh(quest); return q && !["delivered", "stopped", "going", "pushing"].includes(q.state) ? q : undefined }
+  const p = get("project", quest.project)
+  if (!p || p.archived || !open()) throw new Error("This quest is over or goes live already.")
+  if (!/^[0-9a-f]{7,64}$/.test(commit)) throw new Error("That is no commit.")
+  const g = await git(p, `git fetch -q origin; c=$(git rev-parse -q --verify "$COMMIT^{commit}") && git merge-base --is-ancestor "$c" "origin/$MAIN" && echo "@on $c"`, { COMMIT: commit })
+  const full = /^@on ([0-9a-f]{40,64})$/m.exec(g.out)?.[1], q = open()
+  if (!g.ready) throw new Error(gitWait(g.err).wait)
+  if (!full) throw new Error(`This commit is not on ${p.branch}.`)
+  if (!q) throw new Error("This quest is over or goes live already.")
+  clearQuestHelp(q.id)
+  goingState.delete(q.id)
+  const done = (r: Run | undefined) => { if (r && !r.ended) void halt(r); return r && (r.ended ? r : over(r)) }
+  for (const t of tasksOf(q)) if (t.state !== "done") {
+    taskWaits.delete(t.id)
+    save("task", { ...t, state: "done", why: undefined, commit: full, summary: "Finished by hand, together with the rest.", run: done(t.run), check: done(t.check) })
+  }
+  writeQuest(q, {
+    state: "going", commit: full, pushed: Date.now(), leader: done(q.leader), judge: done(q.judge), short: undefined, moved: undefined, left: undefined,
+    before: undefined, behind: undefined, behindStuck: undefined, help: undefined, advice: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined,
+    ...(clean(gets, 600) && { built: clean(gets, 600) }),
+  }, ...closeWait(q), { what: "pushing" })
 }
 
 async function going(p: Project, q: Kept) {
@@ -3154,6 +3233,7 @@ export function tick() {
   const open = all("project").filter(p => !p.archived)
   for (const p of open) landTick(p)
   for (const p of open) testTick(p)
+  for (const p of open) afterTick(p)
 }
 
 export async function engine(): Promise<never> {

@@ -1511,9 +1511,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .quota-spin,
-  .quota-chev {
-    animation: none !important;
-    transition: none !important;
+  :root:not([data-motion="anyway"]) {
+    .quota-spin,
+    .quota-chev {
+      animation: none !important;
+      transition: none !important;
+    }
   }
 }

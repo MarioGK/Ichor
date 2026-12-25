@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 import { keep, read } from "./media.ts"
 import { hide } from "./secret.ts"
 import { run } from "./servers.ts"
-import { shopWait, takeShop, type Shop } from "./shop.ts"
+import { shopServers, shopWait, takeShop, type Shop } from "./shop.ts"
 import { all, get } from "./store.ts"
 import type { Project, Proof, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
 
@@ -303,7 +303,7 @@ if [ -z "\${AGAIN:-}" ]; then
   if [ -s "$root/done/$KEY" ]; then cat "$root/done/$KEY"; rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"; exit 0; fi
 fi
 waited=0
-while :; do
+while [ "$JOB" != light ]; do
   exec 7>"$shop/lock"; flock 7
   other=0
   for f in "$shop"/run-*; do
@@ -658,6 +658,11 @@ export function verdict(what: Prove, now: ProofRun, before?: ProofRun): { state:
   return { state: "ok" }
 }
 
+const lightShop = (p: Project): Shop | { wait: string; cause?: WaitCause } => {
+  const server = shopServers(p)[0]
+  return server ? { server, leave: () => {} } : shopWait(p)
+}
+
 /** Waits for a free workshop. */
 async function shopFor(p: Project, what: string): Promise<Shop | { wait: string; cause?: WaitCause }> {
   for (const end = Date.now() + timing.shopWaitMs; ;) {
@@ -676,7 +681,7 @@ async function shopFor(p: Project, what: string): Promise<Shop | { wait: string;
  */
 export async function prove(
   p: Project,
-  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; on?: Server; onUpdate?: (proofs: Proof[]) => void },
+  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; onUpdate?: (proofs: Proof[]) => void },
 ): Promise<{ wait: string; cause?: WaitCause } | { proofs: Proof[] }> {
   const wants = x.wants ?? []
   if (!wants.length) return { proofs: [] }
@@ -702,10 +707,10 @@ export async function prove(
 
   const baseOf = (i: number) => { const b = x.bases ? x.bases[i] : x.base; return wants[i]!.run && wants[i]!.before && validRef(b) ? b : undefined }
   const qn = x.quest ? get("quest", x.quest)?.n : undefined
-  const shop = x.on ? { server: x.on, leave: () => {} } : await shopFor(p, qn ? `Quest ${qn}` : "proof")
+  const shop = x.on ? { server: x.on, leave: () => {} } : x.light ? lightShop(p) : await shopFor(p, qn ? `Quest ${qn}` : "proof")
   if ("wait" in shop) return shop
   const server = shop.server
-  const job = `${repoId(p.id)}:${x.commit}`
+  const job = x.light ? "light" : `${repoId(p.id)}:${x.commit}`
   try {
     // Validate `files` paths up front and gather unique valid paths to resolve in `commit`.
     const pathErrors = new Map<number, string>()
@@ -1158,6 +1163,8 @@ export type QuestProofPlan = {
     status?: number
     why?: string
     base?: string
+    /** It runs when the quest is live. */
+    after?: boolean
   }[]
   /** Indices into `entries` that are command runs to execute at the quest commit. */
   runIndexes: number[]
@@ -1238,8 +1245,27 @@ export function collectQuestProofs(tasks: readonly Task[], existing?: readonly P
   return { entries, runIndexes, runWants, runBases, runIds }
 }
 
+/**
+ * Before going live only one thing counts for the whole: that it starts. With such a test in the repository, the whole check of the
+ * parts runs afterwards. `only` leaves out the tests of the parts too, when the Angel has seen them pass already.
+ */
+export function startFirst(plan: QuestProofPlan, starts: string | undefined, only = false): QuestProofPlan {
+  if (!starts) return plan
+  const keep = plan.runIndexes.map((_, i) => i).filter(i => !only && !checksAll(plan.runWants[i]!.run ?? ""))
+  const what: Prove = { run: starts, minutes: 3, why: "It starts." }
+  const entries = [{ id: "P0", what }, ...plan.entries.filter(e => e.id !== "P0").map(e => checksAll(e.what.run ?? "") ? { ...e, after: true } : e)]
+  const at = (i: number) => entries.findIndex(e => e.id === plan.runIds[i])
+  return {
+    entries,
+    runIndexes: [0, ...keep.map(at)],
+    runWants: [what, ...keep.map(i => plan.runWants[i]!)],
+    runBases: [undefined, ...keep.map(i => plan.runBases[i])],
+    runIds: ["P0", ...keep.map(i => plan.runIds[i]!)],
+  }
+}
+
 /** Merges `prove()` output (or live updates) back into the full quest proof list, carrying over `before`, picture and page entries. */
-export function mergeQuestProofs(plan: QuestProofPlan, ran?: readonly Proof[]): Proof[] {
+export function mergeQuestProofs(plan: QuestProofPlan, ran?: readonly Proof[], had?: readonly Proof[]): Proof[] {
   const byRunIdx = new Map<number, Proof>()
   if (ran) {
     for (let r = 0; r < plan.runIndexes.length; r++) {
@@ -1257,6 +1283,10 @@ export function mergeQuestProofs(plan: QuestProofPlan, ran?: readonly Proof[]): 
         ...(e.before && { before: e.before }),
       }
     }
+    if (e.after) return { id: e.id, ...(e.n !== undefined && { n: e.n }), what: e.what, state: "waits", why: "It runs as soon as this is live." }
+    // Not asked for this time: what it said the last time stands.
+    const before = had?.find(p => p.id === e.id)
+    if (before && e.what.run && !plan.runIds.includes(e.id)) return before
     return {
       id: e.id,
       ...(e.n !== undefined && { n: e.n }),

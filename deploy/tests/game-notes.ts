@@ -3,7 +3,7 @@
  * - Checks old-link parsing and Board tabs first (before importing new modules) so it fails
  *   for those exact reasons on the old code rather than for a missing file.
  * - Covers: quest without notes, quest with only notes, quest with 110 notes (newest first,
- *   20 at a time, all 110 reachable, link to oldest), running/stopped/live/room quests,
+ *   20 at a time, all 110 reachable, link to oldest), running/stopped/live quests,
  *   History notes without a quest and with a missing quest, empty workspace History,
  *   archived workspace, guest isolation, no-note-lost partition invariant, every old link form.
  * - Where Chromium is installed, opens real old links at 390 px and checks visibility,
@@ -15,7 +15,7 @@ import { createServer } from "node:net"
 import { basename, join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import type { Leader, Project, Quest, Room, Task, Tavern, User } from "../../src/types.ts"
+import type { Leader, Project, Quest, Task, Tavern, User } from "../../src/types.ts"
 import { resolveView } from "../../src/web/atlas/route.ts"
 import * as boardMod from "../../src/web/game/board.tsx"
 import { HistoryPage } from "../../src/web/game/history.tsx"
@@ -90,9 +90,9 @@ const REPO = resolve(import.meta.dir, "../..")
 
   // 1e. Guests get nothing from old Tavern or History note links
   need(!canSee("workspace-history", true), "Guest must never see workspace-history")
-  need(resolveRouteName(rTavern, true, { project: true, room: true }) === "home", "Guest on #w/ID/tavern must fall back to home")
-  need(resolveRouteName(rTavernNote, true, { project: true, room: true }) === "home", "Guest on #w/ID/tavern/NOTE must fall back to home")
-  need(resolveRouteName(rHistNotes, true, { project: true, room: true }) === "home", "Guest on #w/ID/history/notes must fall back to home")
+  need(resolveRouteName(rTavern, true, { project: true }) === "home", "Guest on #w/ID/tavern must fall back to home")
+  need(resolveRouteName(rTavernNote, true, { project: true }) === "home", "Guest on #w/ID/tavern/NOTE must fall back to home")
+  need(resolveRouteName(rHistNotes, true, { project: true }) === "home", "Guest on #w/ID/history/notes must fall back to home")
 }
 
 // ==========================================================================
@@ -133,15 +133,6 @@ const otherProject: Project = {
   ...project,
   id: "cinder",
   name: "Cinder",
-}
-
-const room: Room = {
-  id: "r-design",
-  name: "Design Hall",
-  owner: "u-owner",
-  members: ["u-owner", "u-guest"],
-  gods: [project.id],
-  at: ago(5000),
 }
 
 const owner: User = { id: "u-owner", name: "Mario", email: "mario@example.invalid", role: "owner", at: ago(10_000) }
@@ -237,19 +228,7 @@ const qLive: Quest = {
   ended: ago(520),
 }
 
-const qRoom: Quest = {
-  id: "q-room",
-  n: 6,
-  project: project.id,
-  room: room.id,
-  title: "Room quest with note",
-  goal: "Belongs to Design Hall.",
-  state: "working",
-  round: 1,
-  at: ago(240),
-}
-
-const allQuests: Quest[] = [qNone, qOnlyNotes, qMany, qStopped, qLive, qRoom]
+const allQuests: Quest[] = [qNone, qOnlyNotes, qMany, qStopped, qLive]
 const allTasks: Task[] = [
   {
     id: "t-many-1",
@@ -279,7 +258,6 @@ const storedNotes: Tavern[] = [
   { id: "tv-only-1", project: project.id, quest: qOnlyNotes.id, from: "lead-kestrel", kind: "leader", text: "Sole detail on this quest.", at: ago(170) },
   { id: "tv-stopped-1", project: project.id, quest: qStopped.id, from: "ichor", kind: "ichor", text: "Note on stopped quest.", at: ago(460) },
   { id: "tv-live-1", project: project.id, quest: qLive.id, from: "lead-sable", kind: "leader", text: "Note on live quest.", at: ago(530) },
-  { id: "tv-room-1", project: project.id, quest: qRoom.id, from: "god", kind: "god", text: "Note on room quest.", at: ago(210) },
   { id: "tv-loose-old", project: project.id, from: "u-owner", kind: "you", text: "General loose note (older).", at: ago(900) },
   { id: "tv-loose-new", project: project.id, from: "lead-sable", kind: "leader", text: "General loose note (newer).", at: ago(40) },
   { id: "tv-missing-q", project: project.id, quest: "q-deleted-999", from: "lead-kestrel", kind: "leader", text: "Orphan note whose quest is gone.", at: ago(120) },
@@ -316,14 +294,13 @@ const storedNotes: Tavern[] = [
 // 2b. Every form of old link resolved via pure resolveNoteRoute
 {
   const res = (noteId?: string, questId?: string) =>
-    resolveNoteRoute({ projectId: project.id, noteId, questId, entries: storedNotes, quests: allQuests, rooms: [room] })
+    resolveNoteRoute({ projectId: project.id, noteId, questId, entries: storedNotes, quests: allQuests })
 
   need(res(undefined) === "w/lantern/history/notes", `w/ID/tavern -> ${res(undefined)}`)
   need(res("notes") === "w/lantern/history/notes", `w/ID/history/notes -> ${res("notes")}`)
   need(res("tv-many-000") === "w/lantern/quest/q-110/note/tv-many-000", `quest note -> ${res("tv-many-000")}`)
   need(res("tv-live-1") === "w/lantern/quest/q-live/note/tv-live-1", `live quest note -> ${res("tv-live-1")}`)
   need(res("tv-stopped-1") === "w/lantern/quest/q-stopped/note/tv-stopped-1", `stopped quest note -> ${res("tv-stopped-1")}`)
-  need(res("tv-room-1") === "r/r-design/quest/q-room/note/tv-room-1", `room quest note -> ${res("tv-room-1")}`)
   need(res("tv-loose-new") === "w/lantern/history/tv-loose-new", `loose note -> ${res("tv-loose-new")}`)
   need(res("tv-missing-q") === "w/lantern/history/tv-missing-q", `missing-quest note -> ${res("tv-missing-q")}`)
   need(res("tv-does-not-exist") === "w/lantern/history/notes", `unknown note -> ${res("tv-does-not-exist")}`)
@@ -334,7 +311,7 @@ const storedNotes: Tavern[] = [
   need(vOld.page === "history" && vOld.view === "page" && !vOld.showBoard, `Expected history view for #w/lantern/tavern, got ${JSON.stringify(vOld)}`)
 }
 
-// 2c. Quest page SSR checks: no notes, only notes, 110 notes (closed/open/oldest), stopped, live, room, guest
+// 2c. Quest page SSR checks: no notes, only notes, 110 notes (closed/open/oldest), stopped, live, guest
 {
   const renderQ = (q: Quest, extra: Partial<Parameters<typeof QuestPageView>[0]> = {}) =>
     renderToStaticMarkup(createElement(QuestPageView, {
@@ -389,10 +366,9 @@ const storedNotes: Tavern[] = [
   const manyOldest = renderQ(qMany, { target: "note/tv-many-000" })
   need(manyOldest.includes("Quest 110 note number 0"), "Link to oldest note (tv-many-000) must include and render it")
 
-  // Stopped, Live (delivered), and Room quests
+  // Stopped and Live (delivered) quests
   need(renderQ(qStopped, { target: "note/tv-stopped-1" }).includes("Note on stopped quest."), "Stopped quest must show its notes")
   need(renderQ(qLive, { target: "note/tv-live-1" }).includes("Note on live quest."), "Live quest must open Victory details & Notes fold and show its notes")
-  need(renderQ(qRoom, { room, target: "note/tv-room-1" }).includes("Note on room quest."), "Room quest must show its notes")
 
   // Guest gets NO notes even if passed
   const guestHtml = renderQ(qMany, { guest: true, target: "note/tv-many-109" })
@@ -535,7 +511,6 @@ try {
   put("project", { ...otherProject, archived: ago(100) })
   put("user", owner)
   put("user", { id: "u-guest", name: "Clara", email: "clara@example.invalid", role: "guest", at: ago(5000) })
-  put("room", room)
   for (const l of leaders) put("leader", l)
   for (const q of allQuests) put("quest", q)
   for (const t of allTasks) put("task", t)
@@ -729,11 +704,7 @@ try {
   const allLoaded = await evalPage<number>(`document.querySelectorAll(".gq-mobile-only [data-note]").length`)
   need(allLoaded === 110, `All 110 notes must be reachable via Show older, got ${allLoaded}`)
 
-  // 3d. Old link to room quest note & live quest note
-  await evalPage(`location.hash = "#w/lantern/tavern/tv-room-1"`)
-  await waitFor(`location.hash === "#r/r-design/quest/q-room/note/tv-room-1"`, "room quest old link redirect")
-  await waitFor(`[...document.querySelectorAll('[data-note="tv-room-1"]')].some(e => e.getBoundingClientRect().height > 0)`, "room quest note visible")
-
+  // 3d. Old link to live quest note
   await evalPage(`location.hash = "#w/lantern/tavern/tv-live-1"`)
   await waitFor(`location.hash === "#w/lantern/quest/q-live/note/tv-live-1"`, "live quest old link redirect")
   await waitFor(`[...document.querySelectorAll('[data-note="tv-live-1"]')].some(e => e.getBoundingClientRect().height > 0)`, "live quest note visible")
@@ -789,7 +760,7 @@ try {
   need(!hasArchForm, "Archived workspace must hide note composer")
 
   ws.close()
-  console.log("Live 390px Chromium checks passed (3 tabs, oldest of 110 notes visible + Back works, 110 pagination, room & live quest links, History fold + draft persistence + submit, unknown link, archived).")
+  console.log("Live 390px Chromium checks passed (3 tabs, oldest of 110 notes visible + Back works, 110 pagination, live quest link, History fold + draft persistence + submit, unknown link, archived).")
 } finally {
   await cleanup()
 }
