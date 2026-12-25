@@ -96,6 +96,7 @@ export function fakeGithub(root = "/nowhere") {
         g.app = { id: 77, client_id: "Iv23liTest", slug, name }
         return Response.json({ ...g.app, owner: account(g.owner), pem: g.pem, webhook_secret: g.hook, client_secret: "client-secret-never-kept" }, { status: 201 })
       }
+      if (path.startsWith("/apps/")) return path === `/apps/${g.app?.slug}` ? Response.json(g.app) : no(404, "Not Found")
       const user = /^\/users\/([\w-]+)$/.exec(path)
       if (user) return g.repos.some(x => x.full.toLowerCase().startsWith(`${user[1]!.toLowerCase()}/`)) ? Response.json(account(user[1]!)) : no(404, "Not Found")
 
@@ -105,6 +106,7 @@ export function fakeGithub(root = "/nowhere") {
         const list = g.repos.filter(x => minted.repos.includes(x.full.toLowerCase())), page = Number(u.searchParams.get("page") ?? 1)
         return Response.json({ total_count: list.length, repositories: list.slice((page - 1) * 100, page * 100).map(repo) })
       }
+      if (path.startsWith("/repos/") && auth && !minted && !isApp(auth)) return no(401, "Bad credentials")
       const one = /^\/repos\/([^/]+\/[^/]+)$/.exec(path)
       if (one) {
         const x = g.repos.find(x => x.full.toLowerCase() === one[1]!.toLowerCase())
