@@ -13,6 +13,7 @@
  *   bun deploy/tests/world.ts
  *   bun deploy/tests/world.ts --shots ~/ichor/shots/ui-world
  */
+import { parseRoute } from "../../src/web/routes.ts"
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { createElement } from "react"
@@ -282,7 +283,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
 
   // 2a. Menu: needs-you Gods sorted first, truthful sentence, Quota slot between Servers and Settings
   const menuHtml = renderToStaticMarkup(createElement(Menu, {
-    route: { at: "home", id: "", view: "", quest: "" },
+    route: parseRoute(""),
     live,
     tasks,
     now: NOW,
@@ -293,7 +294,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   need(menuHtml.includes("need you"), "Menu must show truthful needs-you sentence")
   // Money blocks no quest: only the one rule knows it, and the menu says it at Servers.
   const broke = { ...live, settings: [{ ...live.settings[0]!, rent_state: { at: NOW, balance_usd: 0, day_usd: 0, month_usd: 0, why: "Balance is too low for a new server.", owner: true, since: NOW } }] }
-  const brokeHtml = renderToStaticMarkup(createElement(Menu, { route: { at: "home", id: "", view: "", quest: "" }, live: { ...broke, server: [] }, tasks, now: NOW }))
+  const brokeHtml = renderToStaticMarkup(createElement(Menu, { route: parseRoute(""), live: { ...broke, server: [] }, tasks, now: NOW }))
   need(/mn-foot-meta" data-tone="you">Needs you</.test(brokeHtml), "Menu must show at Servers that money needs the owner")
   const idxServers = menuHtml.indexOf(">Servers<")
   const idxQuota = menuHtml.indexOf(">Quota<")
@@ -306,7 +307,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
     me: { id: "u-guest", name: "Elena", email: "elena@example.com", role: "guest", at: NOW },
   }
   const guestMenuHtml = renderToStaticMarkup(createElement(Menu, {
-    route: { at: "menu", id: "", view: "", quest: "" },
+    route: parseRoute("menu"),
     live: guestLive,
     tasks,
     now: NOW,
@@ -318,7 +319,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
 
   // 2c. PhoneBar: owner gets 4 tabs in a workspace (Gods, Map, God, Quests; no duplicate Servers/Search) and one more when Inbox is wired; guest gets 3 tabs
   const ownerBar = renderToStaticMarkup(createElement(PhoneBar, {
-    route: { at: "w", id: "lantern", view: "chat", quest: "" },
+    route: parseRoute("w/lantern/chat"),
     view: "chat",
     project: live.project.find(p => p.id === "lantern"),
     live,
@@ -327,7 +328,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   need(!ownerBar.includes("Servers") && !ownerBar.includes("Search"), "Phone bar must not duplicate Servers or Search from Menu")
 
   const ownerBarWithInbox = renderToStaticMarkup(createElement(PhoneBar, {
-    route: { at: "w", id: "lantern", view: "chat", quest: "" },
+    route: parseRoute("w/lantern/chat"),
     view: "chat",
     project: live.project.find(p => p.id === "lantern"),
     live,
@@ -337,7 +338,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   need(ownerBarWithInbox.includes('data-cols="5"') && ownerBarWithInbox.includes("Inbox"), "Phone bar supports the Inbox tab when wired")
 
   const guestBar = renderToStaticMarkup(createElement(PhoneBar, {
-    route: { at: "r", id: "r-design", view: "chat", quest: "" },
+    route: parseRoute("r/r-design/chat"),
     view: "chat",
     room: live.room[0],
     live: guestLive,

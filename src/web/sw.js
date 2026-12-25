@@ -39,7 +39,7 @@ const OFFLINE_HTML = `<!doctype html>
 body{min-height:100dvh;display:grid;align-content:center;justify-items:center;gap:14px;padding:24px;text-align:center;background:var(--ground);color:var(--text)}
 h1{font-size:26px;font-weight:600;letter-spacing:.34em;margin-right:-.34em}
 p{color:var(--dim);max-width:34ch}
-button{font:inherit;font-size:14px;font-weight:550;color:#fff;background:var(--blood);border:1px solid var(--blood);border-radius:10px;padding:9px 20px;min-height:42px;cursor:pointer;box-shadow:inset 0 1px #ffffff2e}
+button{font:inherit;font-size:14px;font-weight:550;color:#fff;background:var(--blood);border:1px solid var(--blood);border-radius:10px;padding:9px 20px;min-height:44px;cursor:pointer;box-shadow:inset 0 1px #ffffff2e}
 button:hover{border-color:#ff8a95}
 button:focus-visible{outline:2px solid var(--bright);outline-offset:2px}
 #said{font-size:13px;min-height:1.5em}
