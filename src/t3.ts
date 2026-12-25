@@ -87,7 +87,7 @@ async function titled(s: Server, p: Project, name: string): Promise<Listed[] | u
   return list.filter(t => !t.settled && t.title === name).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
 }
 
-const GONE = /no longer available|not found|does not exist|no such thread|unknown thread/i
+const GONE = /\bthread\b[^\r\n]*no longer available/i
 
 type Shown = { thread: { status: string; link: string; branch?: string | null; updatedAt: string; runCount?: number; pendingRequestCount?: number }; messages?: { role: string; text: string }[]; error?: unknown }
 async function show(s: Server, thread: string, messages = 0): Promise<Shown | Ran> {

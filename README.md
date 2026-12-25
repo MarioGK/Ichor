@@ -23,6 +23,7 @@ bun deploy/ichor.ts help        # Ichor on the command line
 - **History** (`bun deploy/ichor.ts history [WORKSPACE]` and the History page in each workspace) shows where each quest's time went, the most frequent reasons for a second try, and what changed against the ten quests before.
 - **Nightly improve suggestions** read that history and propose at most three changes — a Leader's skill or memory (with Undo), a workspace setting, or a wish for Ichor itself — as cards in the chat with **Do it** and **No**, never applied by themselves and never repeated after a **No**.
 - **Search** (`Ctrl+K` or the field in the menu) searches messages, quests, tasks, results, the tavern and memory as you type, and jumps straight there; guests find only what they may see.
+- **Cleanup** removes worktrees of a finished quest when everything in them is saved elsewhere; the others and any unsettled threads stay and are named on the quest page.
 - **Owner routines** in workspace settings send a recurring wish in plain words to the God on a schedule with time zone, on and off switch, and last and next run (at most every 15 minutes, never twice after a restart).
 - **Agents that change Ichor** use the skill `babysit-ichor`: they send the wish to Ichor's own God and stay until it is live.
 

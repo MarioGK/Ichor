@@ -89,7 +89,7 @@ check_wt() {
   fi
 
   # Rule 3: clean git status and no ignored .env* file with content (node_modules may go).
-  st=$(git -C "$w" status --porcelain 2>/dev/null) || { printf '@kept %s\\t%s\\n' "Git could not read its status" "$w"; return 0; }
+  st=$(git -C "$w" status --porcelain --untracked-files=all 2>/dev/null) || { printf '@kept %s\\t%s\\n' "Git could not read its status" "$w"; return 0; }
   if [ -n "$st" ]; then
     printf '@kept %s\\t%s\\n' "has uncommitted changes" "$w"
     return 0
@@ -99,8 +99,7 @@ check_wt() {
   if [ -n "$env_files" ]; then
     while IFS= read -r f; do
       [ -n "$f" ] || continue
-      case "$f" in *.example|*.sample|*.template) continue ;; esac
-      if [ -s "$w/$f" ] && ! cmp -s "$w/$f" "$d/$f" 2>/dev/null; then
+      if [ -s "$w/$f" ]; then
         lost="$lost$f "
       fi
     done <<< "$env_files"
@@ -156,7 +155,7 @@ function parseLine(line: string, prefix: string): { head: string; path: string }
 
 /**
  * Settles all unsettled [Q<n>] threads and removes safe worktrees across own servers that are on.
- * With `once: true`, runs a single pass for an older already-cleaned quest without scheduling retries.
+ * With `once: true`, runs the first pass for an older already-cleaned quest and hands retryable left-overs to finish().
  */
 export async function cleanQuest(q: Quest, opts: { once?: boolean } = {}): Promise<void> {
   const start = stillOver(q.id, q.state, q.ended)
@@ -263,7 +262,12 @@ export async function cleanQuest(q: Quest, opts: { once?: boolean } = {}): Promi
 
   if (opts.once) {
     if (!latest.cleaned || latest.cleanup) return
-    save("quest", { ...latest, cleanup: { tries: 1, at: now, left: keptLeft } })
+    const waitMs = hasRetryable ? cleanupTiming.waits[0] : undefined
+    if (waitMs !== undefined) {
+      save("quest", { ...latest, closed: true, cleaned: false, cleanup: { tries: 1, at: now, next: now + waitMs, left: keptLeft } })
+    } else {
+      save("quest", { ...latest, cleanup: { tries: 1, at: now, left: keptLeft } })
+    }
     return
   }
 
