@@ -37,7 +37,7 @@ import {
   type StepName,
   type UiIconName,
 } from "./sigil/icons.ts"
-import { levelMark, rankOfLevel, type RankIndex } from "./sigil/levels.ts"
+import { levelMark, levelTierMark, tierOfLevel, type LevelTier } from "./sigil/levels.ts"
 import { PACK_P1 } from "./sigil/packs/p1.ts"
 import {
   ACT_IDS,
@@ -51,11 +51,16 @@ import {
 } from "./sigil/quest.ts"
 import { relic, RELIC_SHOWCASE, type RelicCore, type RelicSpec } from "./sigil/relics.ts"
 import {
+  angel,
+  angel256,
+  angelSign,
   citadel,
   emptyScene,
   judge,
+  judge256,
   mapGround,
   mapPiece,
+  type AngelState,
   type CitadelStage,
   type CitadelState,
   type EmptySceneName,
@@ -86,6 +91,7 @@ export function relicPreset(name: RelicPresetName, opts?: Parameters<typeof reli
 
 export type {
   ActId,
+  AngelState,
   BeingState,
   CitadelStage,
   CitadelState,
@@ -96,13 +102,13 @@ export type {
   GodGlance,
   GroundId,
   JudgeState,
+  LevelTier,
   Line,
   MapGroundKind,
   MapPieceName,
   Move,
   QuestGlance,
   QuestStateName,
-  RankIndex,
   RelicCore,
   RelicSpec,
   SigilQuestState,
@@ -114,21 +120,26 @@ export type {
 }
 
 export {
+  angel,
+  angel256,
+  angelSign,
   beingSvg,
   chooseFor,
   citadel,
   classCrest,
   emptyScene,
   judge,
+  judge256,
   levelMark,
+  levelTierMark,
   loadBeings,
   mapGround,
   mapPiece,
   questSigil,
   questState,
-  rankOfLevel,
   relic,
   stepEmblem,
+  tierOfLevel,
   uiIcon,
 }
 
@@ -830,6 +841,7 @@ export type SigilRole =
   | Doing["kind"]
   | "quest"
   | "citadel"
+  | "angel"
   | "judge-emblem"
   | "relic"
   | "empty"
@@ -957,8 +969,10 @@ export function SigilFrame({
       const svg = citadel(citadelStage, health, { tone: theme, active: active ?? tone !== "calm", size: w })
       return { url: svgToDataUrl(svg), w, h: size, isLive: tone === "done" }
     }
-    if (kind === "judge-emblem") {
-      const svg = judge(judgeState, { tone: theme, active: judgeState !== "waiting", size })
+    if (kind === "judge-emblem" || kind === "angel") {
+      const svg = size >= 96
+        ? angel256(judgeState, { tone: theme, active: judgeState !== "waiting", size })
+        : angel(judgeState, { tone: theme, active: judgeState !== "waiting", size })
       return { url: svgToDataUrl(svg), w: size, h: size, isLive: judgeState === "beaten" }
     }
     if (kind === "relic") {
