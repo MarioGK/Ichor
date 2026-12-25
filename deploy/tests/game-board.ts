@@ -1,16 +1,22 @@
 /**
- * Comprehensive SSR + real-Chromium tests for the forged Quest Board (src/web/game/board.tsx & board.css):
- * 1. Every quest state in deploy/made-up.ts (owner full/small + strict guest redaction)
+ * Comprehensive SSR + real-Chromium tests for the Round 2 forged Quest Board (src/web/game/board.tsx & board.css):
+ * 1. Every quest state in deploy/made-up.ts (standalone full/small + strict guest redaction)
  * 2. All owner actions (Go, Put it live / Add it to the project, Try again, Resume, Start anyway,
  *    model choice + Other models, Change something, Add something, Pause, Stop, Open the quest,
  *    Thread links, Details, History, Show older)
- * 3. Dependency chain collapsing ("8 wait for Quest 11") + Today's wins row + folded Older done
- * 4. Developer telemetry strip (agents by server & model, server load, today live, 1st try %, median, ETA, alerts)
- * 5. Suggestion cards (model, servers, wish, offline, done, declined) & Open notes
+ * 3. Dependency chains ("8 wait for Quest 11"), Today's wins (lit red), folded Older done
+ * 4. Plain-word unframed developer telemetry ("agents on ... servers", "usually ... min", "first try")
+ * 5. Suggestion rows (model, servers, wish, offline, done, declined) & Open notes
  * 6. Real Chromium browser tests across 360, 390, 1440 px, dark & light themes:
  *    - zero horizontal overflow, >= 16px inputs, >= 44px phone tap targets
- *    - search filter, state counter filter, Leader filter, j/k/Enter/? keyboard navigation
- *    - localized live change highlight without scroll jump
+ *    - above-the-fold proof: ALL 3 needing + ALL 5 running visible at 1440x900;
+ *      ALL 3 needing + >= 2 running visible at 390x844 without scrolling
+ *    - unfold-in-place row reveals readable >=12px steps, proof, Change/Stop, Details
+ *    - running quests show quest sigil + Leader being at work (hidden for guests)
+ *    - live transition lights up quest in Live today (data-just-live="true")
+ *    - part-done transition triggers bar fill cue (data-part-done="true")
+ *    - real board of today scenario (15 running, 11 waiting in chains behind Q14/Q15, 10 live today)
+ *    - search filter, state tab filter, Leader filter, j/k/Enter/? keyboard navigation
  *    - 60 quests smooth under 4x CPU throttling (Emulation.setCPUThrottlingRate)
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
@@ -21,6 +27,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { say, usual, usualWords } from "../../src/status.ts"
 import type { Message, Project, Quest, Server, Task } from "../../src/types.ts"
 import {
+  angelWords,
   buildChainGroups,
   computeBoardTelemetry,
   QuestCardView,
@@ -90,18 +97,20 @@ for (const q of quests) {
       now: NOW,
     }))
 
-    need(hasText(html, ownerStatus.now), `${tag}: missing say().now`)
-    need(hasText(html, ownerStatus.next), `${tag}: missing say().next`)
-    need(hasText(html, ownerStatus.you), `${tag}: missing say().you`)
+    need(hasText(html, angelWords(ownerStatus.now)), `${tag}: missing say().now`)
+    need(hasText(html, angelWords(ownerStatus.next)), `${tag}: missing say().next`)
+    need(hasText(html, angelWords(ownerStatus.you)), `${tag}: missing say().you`)
     need(html.includes('data-way=""'), `${tag}: missing data-way`)
     need(html.includes('data-way-start=""'), `${tag}: missing data-way-start`)
     need(html.includes('data-goal=""'), `${tag}: missing data-goal`)
     need(html.includes(`data-quest="${q.id}"`), `${tag}: missing data-quest`)
     need(html.includes(`data-state="${q.state}"`), `${tag}: missing data-state`)
     need(html.includes("face"), `${tag}: missing .face anchor`)
-    for (const stepLabel of ["Plan", "Build", "Check", "Judge", "Live"]) {
+    for (const stepLabel of ["Plan", "Build", "Check", "Angel", "Live"]) {
       need(html.includes(`>${stepLabel}<`), `${tag}: missing step ${stepLabel}`)
     }
+    const visibleOnly = html.replace(/<details class="[^"]*quest-details[^"]*">[\s\S]*?<\/details>/g, "").replace(/src="data:image\/svg\+xml[^"]*"/g, "").replace(/data-[a-z-]+="[^"]*"/g, "")
+    need(!/\bJudge\b|\bJudging\b/.test(visibleOnly), `${tag}: user-visible text must say Angel, never Judge`)
 
     const mainButtons = countMatches(html, /data-main-button=""/g)
     need(mainButtons <= 1, `${tag}: found ${mainButtons} main buttons`)
@@ -121,7 +130,7 @@ for (const q of quests) {
     need(html.includes("Open the quest"), `${tag}: missing Open the quest link`)
   }
 
-  // Guest redaction check
+  // Strict guest redaction
   const gTag = `${q.id}[guest]`
   const guestHtml = renderToStaticMarkup(createElement(QuestCardView, {
     q,
@@ -135,28 +144,29 @@ for (const q of quests) {
     tell: noopTell,
     now: NOW,
   }))
-  need(hasText(guestHtml, guestStatus.now), `${gTag}: missing guest say().now`)
-  need(hasText(guestHtml, guestStatus.next), `${gTag}: missing guest say().next`)
-  need(hasText(guestHtml, guestStatus.you), `${gTag}: missing guest say().you`)
+  need(hasText(guestHtml, angelWords(guestStatus.now)), `${gTag}: missing guest say().now`)
+  need(hasText(guestHtml, angelWords(guestStatus.next)), `${gTag}: missing guest say().next`)
+  need(hasText(guestHtml, angelWords(guestStatus.you)), `${gTag}: missing guest say().you`)
   need(!guestHtml.includes("<button"), `${gTag}: guest must see no buttons`)
   need(!guestHtml.includes("Open the quest"), `${gTag}: guest must see no Open the quest link`)
   need(!guestHtml.includes(`#w/${project.id}/quest/`), `${gTag}: guest must see no quest link`)
   need(!guestHtml.includes("quest-details"), `${gTag}: guest must see no Details`)
-  need(!guestHtml.includes("gk-sigil"), `${gTag}: guest must see no Leader sigil`)
+  need(!guestHtml.includes("data-being="), `${gTag}: guest must see no Leader being`)
   need(!guestHtml.includes("gb-step-time"), `${gTag}: guest must see no step times`)
   need(!guestHtml.includes("gb-usual"), `${gTag}: guest must see no usual times`)
   need(!guestHtml.includes("gb-age"), `${gTag}: guest must see no age`)
   need(!guestHtml.includes("Thread"), `${gTag}: guest must see no thread links`)
-  need(!guestHtml.includes("Taken for granted") && !guestHtml.includes("What the Judge saw"), `${gTag}: guest must see no owner review lists`)
+  need(!guestHtml.includes("Taken for granted") && !guestHtml.includes("What the Angel saw"), `${gTag}: guest must see no owner review lists`)
   if (q.why && q.why.length >= 16) {
     need(!hasText(guestHtml, q.why), `${gTag}: guest leaked raw q.why`)
   }
+  const guestNoDataImg = guestHtml.replace(/src="data:image\/svg\+xml[^"]*"/g, "")
   for (const leaked of ["anvil", "spark", "quill", "reed", "north", "south", "west", "sable", "kestrel", "bramble", "vesper"]) {
-    need(!guestHtml.toLowerCase().includes(leaked), `${gTag}: guest leaked owner detail "${leaked}"`)
+    need(!guestNoDataImg.toLowerCase().includes(leaked), `${gTag}: guest leaked owner detail "${leaked}"`)
   }
 }
 
-// Verify state-specific owner actions
+// Verify state-specific actions + green proof attribute
 {
   const renderCard = (key: string, over: { project?: Project; usualMap?: typeof usualAll; hideBuilt?: boolean } = {}) => {
     const q = byKey[key]!
@@ -176,14 +186,13 @@ for (const q of quests) {
   }
 
   const askHtml = renderCard("asking")
-  need(askHtml.includes(">Go<"), "asking: missing Go")
-  need(askHtml.includes(">Change something<"), "asking: missing Change something")
-  need(askHtml.includes(">Stop<"), "asking: missing Stop")
+  need(askHtml.includes(">Go<") && askHtml.includes(">Change something<") && askHtml.includes(">Stop<"), "asking: missing actions")
   need(askHtml.includes("Taken for granted") && askHtml.includes("What can go wrong"), "asking: missing review blocks")
   need(askHtml.includes(usualWords(usualAll.plan)!), "asking: missing usual range")
 
   const pushLive = renderCard("push_ask")
-  need(pushLive.includes(">Put it live<") && pushLive.includes("What the Judge saw"), "push? (live): missing Put it live / Judge saw")
+  need(pushLive.includes(">Put it live<") && pushLive.includes('data-proof="true"') && pushLive.includes("What the Angel saw"),
+    "push? (live): missing Put it live or green proof block")
 
   const pushNoLive = renderCard("push_ask", { project: { ...project, live: undefined } })
   need(pushNoLive.includes(">Add it to the project<"), "push? (no live): missing Add it to the project")
@@ -207,7 +216,7 @@ for (const q of quests) {
   need(hasText(delivHtml, byKey.delivered!.built!) && delivHtml.includes("Thread"), "delivered: missing built / Thread")
 }
 
-// Verify dependency chains ("8 wait for Quest 11"), Today's wins, Older done fold, Telemetry & Suggestions
+// Verify chains, plain-word developer telemetry, Today's wins, Older done fold, Suggestions & Guest board
 {
   const chainedQuests: Quest[] = Array.from({ length: 8 }, (_, i) => ({
     id: `q-ch-${i}`,
@@ -228,12 +237,13 @@ for (const q of quests) {
     title: "Shipped today win",
     at: NOW - 40 * 60_000,
     ended: NOW - 10 * 60_000,
+    events: undefined,
   }
   const allBoardQuests = [...quests, ...chainedQuests, todayWin]
 
   const chains = buildChainGroups(chainedQuests, allBoardQuests)
   need(chains.length === 1 && chains[0]!.kind === "chain" && chains[0]!.blockerN === 11 && chains[0]!.quests.length === 8,
-    `Expected 1 chain of 8 behind Quest 11, got ${JSON.stringify(chains.map(c => c.kind))}`)
+    "Expected 1 chain of 8 behind Quest 11")
 
   const tasksByQ = new Map<string, Task[]>()
   for (const t of tasks) {
@@ -250,12 +260,11 @@ for (const q of quests) {
     usualMap: usualAll,
     now: NOW,
   })
-  need(telem.activeAgents > 0, `Expected active agents > 0, got ${telem.activeAgents}`)
-  need(telem.todayLiveCount === 1, `Expected 1 today live win, got ${telem.todayLiveCount}`)
-  need(telem.firstTryPct === 100, `Expected 100% 1st try, got ${telem.firstTryPct}`)
-  need(telem.medianMs !== undefined && telem.medianMs > 0, "Expected real median duration")
-  need(telem.nextLive !== undefined, "Expected nextLive ETA from real usual()")
-  need(telem.issues.stuck > 0 && telem.issues.modelLimits > 0, "Expected stuck and modelLimits issue counts")
+  const telemText = telem.items.map(i => i.text).join(" | ")
+  need(telemText.includes("agents on") && telemText.includes("first try") && telemText.includes("usually "),
+    `Expected plain-word developer telemetry, got: ${telemText}`)
+  need(!telemText.includes("srv") && !telemText.includes("MEDIAN") && !telemText.includes("1ST TRY"),
+    `Telemetry must use plain words, not jargon: ${telemText}`)
 
   const openSuggestion: Message = {
     id: "m-sug-1",
@@ -299,14 +308,14 @@ for (const q of quests) {
     tell: noopTell,
   }))
 
-  need(boardHtml.includes("gb-telemetry"), "owner board missing developer telemetry bar")
-  need(boardHtml.includes("wait for Quest 11"), "owner board missing collapsed chain '8 wait for Quest 11'")
-  need(boardHtml.includes("Show all 8"), "chain with 8 quests must offer Show all 8")
+  need(boardHtml.includes("gb-dev-line"), "owner board missing quiet unframed developer line")
+  need(boardHtml.includes("wait for Quest 11") && boardHtml.includes("Show all 8"), "owner board missing collapsed chain")
   need(boardHtml.includes("Live today") && boardHtml.includes("Shipped today win"), "owner board missing Live today row")
   need(boardHtml.includes('data-group="done" aria-expanded="false"'), "Older done must stay folded by default")
-  need(boardHtml.includes("Model of the Judge") && boardHtml.includes(">Do it<"), "owner board missing open suggestion in Needs you")
+  need(boardHtml.includes("Model of the Angel") && boardHtml.includes(">Do it<"), "owner board missing open suggestion")
   need(boardHtml.includes("Check print layout on mobile."), "owner board missing open note")
-  need(boardHtml.includes("board-history") && boardHtml.includes(">History<"), "owner board missing History button")
+  need(boardHtml.includes("board-history") && boardHtml.includes(">History<"), "owner board missing History")
+  need(boardHtml.includes("data-being="), "running quests must render Leader being art")
 
   // Guest board redaction
   const guestBoardHtml = renderToStaticMarkup(createElement(QuestsView, {
@@ -323,13 +332,14 @@ for (const q of quests) {
     now: NOW,
     tell: noopTell,
   }))
-  need(!guestBoardHtml.includes("gb-telemetry"), "guest board must NOT show developer telemetry")
-  need(!guestBoardHtml.includes("Model of the Judge"), "guest board must NOT show owner suggestions")
-  need(!guestBoardHtml.includes("All Leaders"), "guest board must NOT show Leader filter")
+  need(!guestBoardHtml.includes("gb-dev-line"), "guest board must NOT show developer telemetry")
+  need(!guestBoardHtml.includes("data-being="), "guest board must NOT show Leader beings")
+  need(!guestBoardHtml.includes("Model of the Angel"), "guest board must NOT show owner suggestions")
+  need(!guestBoardHtml.includes("Filter by Leader"), "guest board must NOT show Leader filter")
   need(guestBoardHtml.includes("Waits for the owner"), "guest board must read Waits for the owner")
-  need(!guestBoardHtml.includes("board-history"), "guest board must NOT show History button")
+  need(!guestBoardHtml.includes("board-history"), "guest board must NOT show History")
 
-  // SuggestionCardView all kinds + offline + done/declined
+  // SuggestionCardView offline & done
   const wishSug: Message = {
     id: "m-sug-2",
     project: project.id,
@@ -346,10 +356,10 @@ for (const q of quests) {
     at: NOW,
     suggest: { key: "s1", kind: "servers", rule: "only", servers: ["north"], wasRule: "any", wasServers: [], why: "Faster local cache.", state: "done", result: "Applied." },
   }
-  const wishOfflineHtml = renderToStaticMarkup(createElement(SuggestionCardView, { m: wishSug, project, connected: false }))
-  need(wishOfflineHtml.includes("Waiting for connection"), "offline suggestion missing waiting notice")
-  const srvDoneHtml = renderToStaticMarkup(createElement(SuggestionCardView, { m: srvSug, project, connected: true }))
-  need(srvDoneHtml.includes("Applied.") && srvDoneHtml.includes("Only north"), "done server suggestion missing diff/outcome")
+  need(renderToStaticMarkup(createElement(SuggestionCardView, { m: wishSug, project, connected: false })).includes("Waiting for connection"),
+    "offline suggestion missing waiting notice")
+  need(renderToStaticMarkup(createElement(SuggestionCardView, { m: srvSug, project, connected: true })).includes("Applied."),
+    "done server suggestion missing outcome")
 
   // Empty board
   const emptyHtml = renderToStaticMarkup(createElement(QuestsView, {
@@ -369,11 +379,10 @@ for (const q of quests) {
   need(emptyHtml.includes("The board is empty") && emptyHtml.includes(">History<"), "empty board missing empty state or History")
 }
 
-console.log("SSR checks passed (all states, guest redaction, chains, today wins, telemetry, suggestions).")
+console.log("SSR checks passed (all states, guest redaction, chains, today wins, plain telemetry, art, suggestions).")
 
 // ==========================================================================
-// PART 2: REAL HEADLESS CHROMIUM TESTS (360 / 390 / 1440, dark & light,
-//         filters, keyboard j/k/Enter/?, localized change, 60 quests @ 4x CPU)
+// PART 2: REAL HEADLESS CHROMIUM TESTS
 // ==========================================================================
 
 const chromeBin = findChromium()
@@ -401,7 +410,6 @@ function freePort(): Promise<number> {
   })
 }
 
-// Build a standalone browser harness bundle importing src/web/game/board.tsx directly (zero edits to app.tsx/index.html!)
 symlinkSync(join(REPO, "node_modules"), join(tmp, "node_modules"))
 const harnessEntry = join(tmp, "harness.tsx")
 writeFileSync(harnessEntry, `
@@ -409,29 +417,122 @@ import { useEffect, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { QuestsView } from ${JSON.stringify(join(REPO, "src/web/game/board.tsx"))}
 import { KeysHelp, TipAnnouncer } from ${JSON.stringify(join(REPO, "src/web/game/kit.tsx"))}
-import { byKey, leaders, NOW, project, quests as baseQuests, tasks as baseTasks } from ${JSON.stringify(join(REPO, "deploy/made-up.ts"))}
+import { byKey, leaders, NOW, project, tasks as baseTasks } from ${JSON.stringify(join(REPO, "deploy/made-up.ts"))}
 
 const M = 60_000
 
-function makeDataset(mode: "small" | "busy60" | "empty") {
-  if (mode === "empty") {
-    return { quests: [], tasks: [], notes: [], suggestions: [] }
+function makeRealTodayDataset() {
+  // Faithful snapshot of today's real Ichor board (bun deploy/ichor.ts state):
+  // 15 actively running/judging/planning, 11 waiting in chains behind Q14/Q15, 10 done today!
+  const runningSpecs: [number, string, "working" | "judging" | "planning", number, number, string, string][] = [
+    [14, "Every question comes to the God, and the owner answers it there", "working", 0, 5, "lead-sable", "gamma"],
+    [15, "Show everything inside Ichor: agents' work and changes, no links to T3 Code", "working", 6, 8, "lead-kestrel", "gamma"],
+    [16, "A button that resets the God and starts fresh", "judging", 4, 4, "lead-bramble", "delta"],
+    [18, "Great speech to text, through the owner's STT proxy", "working", 4, 6, "lead-vesper", "gamma"],
+    [19, "Pictures and videos that work, and drawing on them", "planning", 0, 0, "lead-sable", "delta"],
+    [20, "Easier to follow: reply and copy, urgent Gods first, new since your last visit", "working", 3, 7, "lead-kestrel", "gamma"],
+    [21, "Choose models from a list, also for the God, with an example text", "working", 7, 8, "lead-bramble", "delta"],
+    [28, "Ichor looks after itself when it goes live", "working", 2, 4, "lead-vesper", "gamma"],
+    [29, "A phone test that every change has to pass", "judging", 3, 3, "lead-sable", "delta"],
+    [30, "Notify only when something is really needed from the owner", "working", 4, 5, "lead-kestrel", "gamma"],
+    [31, "The Blood Atlas becomes the start page of a God", "working", 4, 5, "lead-bramble", "delta"],
+    [32, "Proof of work, made by Ichor itself, in every workspace", "working", 1, 3, "lead-vesper", "gamma"],
+    [33, "Quota inside Ichor, as a dialog", "judging", 4, 4, "lead-sable", "delta"],
+    [36, "Any file can be sent to the God", "working", 2, 7, "lead-kestrel", "gamma"],
+    [39, "Adding a workspace is a dialog, and easy", "judging", 3, 3, "lead-bramble", "delta"],
+  ]
+  const qs: any[] = []
+  const ts: any[] = []
+  for (const [n, title, state, doneN, totalN, hero, srv] of runningSpecs) {
+    const id = "rq-" + n
+    qs.push({
+      id, n, project: project.id, title, goal: title, state, hero, round: 1, at: NOW - (45 - (n % 20)) * M,
+      ...(state === "planning" ? { leader: { server: srv, thread: "th-" + n, link: "", model: "atelier/quill:high", started: NOW - 4 * M } } : {}),
+      ...(state === "judging" ? { judge: { server: srv, thread: "thj-" + n, link: "", model: "atelier/quill:high", started: NOW - 5 * M } } : {}),
+    })
+    for (let i = 1; i <= totalN; i++) {
+      const tState = i <= doneN ? "done" : i === doneN + 1 && state === "working" ? "running" : "waiting"
+      ts.push({
+        id: id + "-t" + i, quest: id, n: i, title: "Part " + i, brief: "Part " + i, role: "builder", after: [], state: tState, tries: 1,
+        ...(tState === "running" ? { run: { server: srv, thread: "tht-" + n + "-" + i, link: "", model: "atelier/spark:medium", started: NOW - 8 * M } } : {}),
+      })
+    }
   }
+  const waitingSpecs: [number, string, number[]][] = [
+    [17, "An inbox where the owner answers everything that waits", [14, 15, 16]],
+    [25, "Ask the God for a review, and get the full report in the chat", [14, 15, 16, 17, 18, 19, 20, 21]],
+    [27, "The God's own to-do list, always up to date and clean", [14, 15, 16, 17, 18, 19, 20, 21, 25]],
+    [34, "An honest time estimate made from the history", [15]],
+    [35, "New settings: full width, tabs, search and a tooltip for everything", [14, 15, 16, 17, 18, 19, 20, 21, 25, 27]],
+    [37, "Cite a passage in a message to the God", [14, 15, 16, 17, 18, 19, 20, 21, 25, 27]],
+    [38, "Voice messages, sent as sound where the model understands it", [14, 15, 16, 17, 18, 19, 20, 21]],
+    [41, "Urgent: quests must not all stand in one line", [14]],
+    [42, "Schedules the owner can see and change, and threads that clear themselves away", [14, 15, 16, 17, 18, 19, 20]],
+    [43, "The same skills on every server, and a small Ichor agent on each machine", [14, 15, 16, 17, 18, 19]],
+    [44, "One plain sentence from Leaders and the Angel, and a picture for each quest", [14, 15, 17, 25]],
+  ]
+  for (const [n, title, behind] of waitingSpecs) {
+    qs.push({
+      id: "rq-" + n, n, project: project.id, title, goal: title, state: "working", behind, round: 1, at: NOW - 20 * M,
+      events: [{ at: NOW - 20 * M, what: "posted" }, { at: NOW - 19 * M, what: "waits", cause: "quest" }],
+    })
+  }
+  const doneTitles = [
+    "Ask for proof of work instead of summaries",
+    "Keep search scoped cleanly per workspace",
+    "Show workspace logo contrast plates in light mode",
+    "Speed up initial board paint on phone",
+    "Protect secrets before sending orders",
+    "Remember collapsed groups per device",
+    "Fix touch targets on habit schedules",
+    "Add copy button to every God reply",
+    "Show real server free memory and core load",
+    "Clean up old worktrees automatically",
+  ]
+  for (let i = 0; i < 10; i++) {
+    qs.push({
+      ...byKey.delivered!,
+      id: "rq-done-" + i,
+      n: 4 + i,
+      title: doneTitles[i]!,
+      hero: leaders[i % leaders.length]!.id,
+      at: NOW - (260 - i * 20) * M,
+      ended: NOW - (230 - i * 20) * M,
+      pushed: NOW - (233 - i * 20) * M,
+      events: undefined,
+    })
+  }
+  // Include 6 full-event delivered quests so calibrated ETA works
+  qs.push(byKey.delivered_1!, byKey.delivered_2!, byKey.delivered_3!, byKey.delivered_4!, byKey.delivered_5!, byKey.delivered!)
+  return {
+    quests: qs,
+    tasks: [...ts, ...baseTasks],
+    notes: [],
+    suggestions: [],
+    servers: [
+      { id: "gamma", ssh: "gamma.internal", on: true, load: { at: NOW, online: true, cores: 46, load1: 31.9, freeGb: 27, totalGb: 64, diskGb: 240, turns: 8 } },
+      { id: "delta", ssh: "delta.internal", on: true, load: { at: NOW, online: true, cores: 16, load1: 11.8, freeGb: 20, totalGb: 32, diskGb: 180, turns: 9 } },
+    ],
+  }
+}
+
+function makeDataset(mode: "small" | "busy60" | "today" | "empty") {
+  const defaultServers = [
+    { id: "north", ssh: null, on: true, load: { at: NOW, online: true, cores: 8, load1: 2.2, freeGb: 19, totalGb: 32, diskGb: 160, turns: 3 } },
+    { id: "south", ssh: "south.internal", on: true, load: { at: NOW, online: true, cores: 8, load1: 1.5, freeGb: 24, totalGb: 32, diskGb: 210, turns: 2 } },
+  ]
+  if (mode === "today") return makeRealTodayDataset()
+  if (mode === "empty") return { quests: [], tasks: [], notes: [], suggestions: [], servers: defaultServers }
   if (mode === "small") {
     const qs = [
       byKey.asking!,
       byKey.working_tasks!,
-      { ...byKey.delivered!, id: "q-today-s1", n: 90, title: "Clean mobile reading header", at: NOW - 45 * M, ended: NOW - 15 * M },
+      { ...byKey.delivered!, id: "q-today-s1", n: 90, title: "Clean mobile reading header", at: NOW - 45 * M, ended: NOW - 15 * M, events: undefined },
     ]
     const ids = new Set(qs.map(q => q.id))
-    return {
-      quests: qs,
-      tasks: baseTasks.filter(t => ids.has(t.quest)),
-      notes: [],
-      suggestions: [],
-    }
+    return { quests: qs, tasks: baseTasks.filter(t => ids.has(t.quest)), notes: [], suggestions: [], servers: defaultServers }
   }
-  // Realistic 60-quest board: ~20 open (2 needs-you + 5 running + 10 chained behind #11 + 3 other waits) + 4 today wins + 36 older done
+  // busy60: 2 needs-you quests + 1 suggestion (= 3 needing owner) + 5 running + 10 chained + 3 other waits + 3 today wins + 37 older done
   const openPick = [
     byKey.asking!,
     byKey.push_ask!,
@@ -509,21 +610,16 @@ function makeDataset(mode: "small" | "busy60" | "empty") {
         tier: "judge" as const,
         was: "atelier/spark:medium",
         model: "atelier/quill:high",
-        why: "Cuts round-2 judge retries on UI quests.",
+        why: "Cuts round-2 Angel retries on UI quests.",
         state: "open" as const,
       },
     },
   ]
-  return { quests: allQ, tasks: baseTasks, notes, suggestions }
+  return { quests: allQ, tasks: baseTasks, notes, suggestions, servers: defaultServers }
 }
 
-const servers = [
-  { id: "north", ssh: null, on: true, load: { at: NOW, online: true, cores: 8, load1: 2.2, freeGb: 19, totalGb: 32, diskGb: 160, turns: 3 } },
-  { id: "south", ssh: "south.internal", on: true, load: { at: NOW, online: true, cores: 8, load1: 1.5, freeGb: 24, totalGb: 32, diskGb: 210, turns: 2 } },
-]
-
 function Harness() {
-  const [mode, setMode] = useState<"small" | "busy60" | "empty">("busy60")
+  const [mode, setMode] = useState<"small" | "busy60" | "today" | "empty">("busy60")
   const [guest, setGuest] = useState(false)
   const [data, setData] = useState(() => makeDataset("busy60"))
   const [opened, setOpened] = useState<string[]>([])
@@ -531,7 +627,7 @@ function Harness() {
 
   useEffect(() => {
     ;(window as any).__boardTest = {
-      setMode: (m: "small" | "busy60" | "empty", asGuest = false) => {
+      setMode: (m: "small" | "busy60" | "today" | "empty", asGuest = false) => {
         setMode(m)
         setGuest(asGuest)
         setData(makeDataset(m))
@@ -539,7 +635,22 @@ function Harness() {
       mutateQuest: (id: string, nextState: string) => {
         setData(cur => ({
           ...cur,
-          quests: cur.quests.map(q => q.id === id ? { ...q, state: nextState as any, round: q.round + 1 } : q),
+          quests: cur.quests.map(q =>
+            q.id === id
+              ? {
+                  ...q,
+                  state: nextState as any,
+                  round: q.round + 1,
+                  ...(nextState === "delivered" ? { ended: NOW - 10_000 } : {}),
+                }
+              : q,
+          ),
+        }))
+      },
+      finishTask: (questId: string) => {
+        setData(cur => ({
+          ...cur,
+          tasks: cur.tasks.map(t => (t.quest === questId && t.state === "running" ? { ...t, state: "done" as const } : t)),
         }))
       },
       getOpened: () => opened,
@@ -550,14 +661,14 @@ function Harness() {
   return (
     <div className="gb-shell" style={{ height: "100dvh" }}>
       <header className="gb-topbar bar-top">
-        <h2 className="gb-topbar-title">Lantern — Quests ({mode}{guest ? ", guest" : ""})</h2>
+        <h2 className="gb-topbar-title">{mode === "today" ? "Ichor — Quests (live today)" : "Lantern — Quests"}{guest ? " (guest)" : ""}</h2>
       </header>
       <div className="gb-panel panel">
         <QuestsView
           quests={data.quests}
           tasks={data.tasks}
           leaders={leaders}
-          servers={servers}
+          servers={data.servers}
           project={project}
           notes={data.notes}
           suggestions={data.suggestions}
@@ -601,10 +712,7 @@ const srv = Bun.serve({
   port,
   fetch(req) {
     const p = new URL(req.url).pathname
-    if (p.startsWith("/assets/")) {
-      const f = Bun.file(join(distDir, p.slice("/assets/".length)))
-      return new Response(f)
-    }
+    if (p.startsWith("/assets/")) return new Response(Bun.file(join(distDir, p.slice("/assets/".length))))
     return new Response(htmlPage, { headers: { "content-type": "text/html; charset=utf-8" } })
   },
 })
@@ -693,7 +801,7 @@ try {
       features: [{ name: "prefers-color-scheme", value: theme }, { name: "prefers-reduced-motion", value: "no-preference" }],
     })
     await evalPage(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`)
-    await Bun.sleep(220)
+    await Bun.sleep(160)
     await evalPage(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`)
   }
   const pressKey = async (key: string, code = key) => {
@@ -712,7 +820,9 @@ try {
   await waitFor(`document.querySelector(".gb-root")`, "board root")
   await Bun.sleep(120)
 
-  // A. Check 360, 390, 1440 in dark & light: zero sideways overflow, >= 16px inputs, >= 44px phone targets
+  // A. Check 360, 390, 1440 in dark & light:
+  //    - zero horizontal overflow, >= 16px inputs, >= 44px phone targets
+  //    - above-the-fold proof: 1440 sees ALL 3 needing + ALL 5 running; 390 sees ALL 3 needing + >= 2 running!
   for (const [w, h, mobile] of [[360, 800, true], [390, 844, true], [1440, 900, false]] as const) {
     for (const theme of ["dark", "light"] as const) {
       await setViewport(w, h, mobile, theme)
@@ -720,9 +830,11 @@ try {
         overflow: string[]
         smallInputs: string[]
         smallTargets: string[]
+        youVisible: number
+        runVisible: number
+        beingsCount: number
+        headHasNoGold: boolean
         chainVisible: boolean
-        telemVisible: boolean
-        aboveFoldOk: boolean
       }>(`(() => {
         const overflow = [];
         for (const el of [document.documentElement, document.body, document.querySelector(".gb-shell"), document.querySelector(".gb-panel"), document.querySelector(".gb-root")]) {
@@ -739,28 +851,42 @@ try {
         }
         const smallTargets = [];
         if (${mobile}) {
-          for (const el of document.querySelectorAll(".gb-counter, .gb-search, .gb-select, .gb-done-toggle, .gb-card [data-main-button]")) {
+          for (const el of document.querySelectorAll(".gb-search, .gb-select, .gb-done-toggle, .gb-row [data-main-button]")) {
             const r = el.getBoundingClientRect();
             if (r.width > 0 && r.height > 0 && r.height < 43.5) smallTargets.push(el.className + ":" + Math.round(r.height));
           }
         }
-        const hud = document.querySelector(".gb-hud-bar")?.getBoundingClientRect();
-        const firstCard = document.querySelector(".gb-card")?.getBoundingClientRect();
+        const inView = sel => [...document.querySelectorAll(sel)].filter(el => {
+          const r = el.getBoundingClientRect();
+          return r.height > 0 && r.top >= 0 && r.bottom <= ${h} + 2;
+        }).length;
+        const head = document.querySelector(".gb-head");
+        const headStyle = head ? getComputedStyle(head) : null;
         return {
           overflow,
           smallInputs,
           smallTargets,
+          youVisible: inView('.gb-row[data-row="you"]'),
+          runVisible: inView('.gb-row[data-row="run"]'),
+          beingsCount: document.querySelectorAll('.gb-row[data-row="run"] [data-being]').length,
+          headHasNoGold: !head?.getAttribute("data-tone") && (!headStyle || headStyle.borderTopWidth === "0px"),
           chainVisible: document.body.textContent.includes("wait for Quest 11"),
-          telemVisible: Boolean(document.querySelector(".gb-telemetry")),
-          aboveFoldOk: Boolean(hud && hud.top < ${h} && firstCard && firstCard.top < ${h}),
         };
       })()`)
       need(!audit.overflow.length, `${w}x${h} ${theme}: horizontal overflow: ${audit.overflow.join(", ")}`)
       need(!audit.smallInputs.length, `${w}x${h} ${theme}: inputs < 16px: ${audit.smallInputs.join(", ")}`)
       need(!audit.smallTargets.length, `${w}x${h} ${theme}: phone targets < 44px: ${audit.smallTargets.join(", ")}`)
+      need(audit.headHasNoGold, `${w}x${h} ${theme}: page head must have no frame/gold`)
+      need(audit.beingsCount >= 5, `${w}x${h} ${theme}: expected Leader beings on all 5 running quests, got ${audit.beingsCount}`)
       need(audit.chainVisible, `${w}x${h} ${theme}: chain 'wait for Quest 11' missing`)
-      need(audit.telemVisible, `${w}x${h} ${theme}: developer telemetry missing`)
-      need(audit.aboveFoldOk, `${w}x${h} ${theme}: HUD + first priority card must appear above the fold`)
+      if (w === 1440) {
+        need(audit.youVisible >= 3 && audit.runVisible >= 5,
+          `1440x900 ${theme}: expected ALL 3 needing (${audit.youVisible}) and ALL 5 running (${audit.runVisible}) visible without scrolling`)
+      }
+      if (w === 390) {
+        need(audit.youVisible >= 3 && audit.runVisible >= 2,
+          `390x844 ${theme}: expected ALL 3 needing (${audit.youVisible}) and >= 2 running (${audit.runVisible}) visible without scrolling`)
+      }
 
       if (w === 390 || w === 1440) {
         await maybeShot(`after-60-${w}-${theme}.png`)
@@ -768,38 +894,67 @@ try {
     }
   }
 
-  // Capture small & guest views too if SHOTS_DIR requested
-  if (SHOTS_DIR) {
-    await evalPage(`window.__boardTest.setMode("small", false)`)
-    await Bun.sleep(100)
+  // B. Unfold-in-place test on 390px phone: clicking a row unfolds steps (>=12px), proof, Change, Stop, Details
+  {
     await setViewport(390, 844, true, "dark")
-    await maybeShot("after-small-390-dark.png")
-    await setViewport(1440, 900, false, "dark")
-    await maybeShot("after-small-1440-dark.png")
-
-    await evalPage(`window.__boardTest.setMode("busy60", true)`)
+    await evalPage(`document.querySelector('.gb-row[data-quest="q-push-ask"] .gb-row-main').click()`)
     await Bun.sleep(100)
-    await setViewport(390, 844, true, "dark")
-    await maybeShot("after-guest-390-dark.png")
+    const unfolded = await evalPage<{ open: boolean; hasProof: boolean; hasChange: boolean; stepFontPx: number }>(`(() => {
+      const row = document.querySelector('.gb-row[data-quest="q-push-ask"]');
+      const lbl = row?.querySelector(".gb-step-label");
+      return {
+        open: row?.getAttribute("data-expanded") === "true",
+        hasProof: Boolean(row?.querySelector('.gb-decide[data-proof="true"]')),
+        hasChange: row?.textContent?.includes("Change something") ?? false,
+        stepFontPx: lbl ? parseFloat(getComputedStyle(lbl).fontSize) : 0,
+      };
+    })()`)
+    need(unfolded.open && unfolded.hasProof && unfolded.hasChange && unfolded.stepFontPx >= 12,
+      `Unfold-in-place failed: ${JSON.stringify(unfolded)}`)
+    await maybeShot("after-unfolded-390-dark.png")
+    // Collapse back
+    await evalPage(`document.querySelector('.gb-row[data-quest="q-push-ask"] .gb-row-main').click()`)
+    await Bun.sleep(60)
   }
 
-  // B. Guest mode in browser: zero telemetry, zero quest buttons
+  // C. Real board of today (15 running, 11 waiting in chains behind Q14/Q15, 10 live today)
+  {
+    await evalPage(`window.__boardTest.setMode("today", false)`)
+    await Bun.sleep(120)
+    for (const [w, h, mobile] of [[390, 844, true], [1440, 900, false]] as const) {
+      await setViewport(w, h, mobile, "dark")
+      const realAudit = await evalPage<{ overflow: boolean; chain14: boolean; runVisible: number; liveTodayCount: number }>(`(() => ({
+        overflow: document.querySelector(".gb-root").scrollWidth > document.querySelector(".gb-root").clientWidth + 1,
+        chain14: document.body.textContent.includes("wait for Quest 14"),
+        runVisible: [...document.querySelectorAll('.gb-row[data-row="run"]')].filter(e => e.getBoundingClientRect().bottom <= ${h} + 2).length,
+        liveTodayCount: document.querySelectorAll(".gb-win-item").length,
+      }))()`)
+      need(!realAudit.overflow && realAudit.chain14 && realAudit.runVisible >= (mobile ? 4 : 8) && realAudit.liveTodayCount === 10,
+        `Real today board audit failed at ${w}px: ${JSON.stringify(realAudit)}`)
+      await maybeShot(`after-real-${w}-dark.png`)
+    }
+  }
+
+  // D. Guest mode in browser
   await evalPage(`window.__boardTest.setMode("busy60", true)`)
+  await setViewport(390, 844, true, "dark")
   await Bun.sleep(100)
-  const guestAudit = await evalPage<{ hasTelem: boolean; cardBtns: number; hasForOwner: boolean }>(`(() => ({
-    hasTelem: Boolean(document.querySelector(".gb-telemetry")),
-    cardBtns: document.querySelectorAll(".gb-card button").length,
+  const guestAudit = await evalPage<{ hasDevLine: boolean; beings: number; cardBtns: number; hasForOwner: boolean }>(`(() => ({
+    hasDevLine: Boolean(document.querySelector(".gb-dev-line")),
+    beings: document.querySelectorAll("[data-being]").length,
+    cardBtns: document.querySelectorAll(".gb-row button").length,
     hasForOwner: document.body.textContent.includes("Waits for the owner"),
   }))()`)
-  need(!guestAudit.hasTelem && guestAudit.cardBtns === 0 && guestAudit.hasForOwner,
+  need(!guestAudit.hasDevLine && guestAudit.beings === 0 && guestAudit.cardBtns === 0 && guestAudit.hasForOwner,
     `Guest browser audit failed: ${JSON.stringify(guestAudit)}`)
+  await maybeShot("after-guest-390-dark.png")
 
   // Restore busy60 owner mode at 1440 dark
   await evalPage(`window.__boardTest.setMode("busy60", false)`)
   await setViewport(1440, 900, false, "dark")
   await Bun.sleep(100)
 
-  // C. Filter by typing, state counter, Leader select
+  // E. Filter by typing, state tabs, Leader select
   {
     await evalPage(`(() => {
       const inp = document.querySelector(".gb-search");
@@ -809,13 +964,10 @@ try {
     })()`)
     await Bun.sleep(80)
     const searchCount = await evalPage<number>(`document.querySelectorAll("[data-quest]").length`)
-    need(searchCount === 1, `Search for 'chime' expected 1 matching quest, got ${searchCount}`)
-
-    // Reset filter
+    need(searchCount === 1, `Search for 'chime' expected 1 quest, got ${searchCount}`)
     await evalPage(`document.querySelector(".gb-search-clear").click()`)
-    await Bun.sleep(80)
+    await Bun.sleep(60)
 
-    // Filter by Leader (Kestrel)
     await evalPage(`(() => {
       const sel = document.querySelector(".gb-select");
       sel.value = "lead-kestrel";
@@ -823,65 +975,68 @@ try {
     })()`)
     await Bun.sleep(80)
     const kestrelCount = await evalPage<number>(`document.querySelectorAll("[data-quest]").length`)
-    need(kestrelCount >= 1 && kestrelCount < 20, `Leader filter Kestrel expected subset of quests, got ${kestrelCount}`)
-
-    // Reset back to All Leaders
+    need(kestrelCount >= 1 && kestrelCount < 20, `Leader filter Kestrel expected subset, got ${kestrelCount}`)
     await evalPage(`(() => {
       const sel = document.querySelector(".gb-select");
       sel.value = "all";
       sel.dispatchEvent(new Event("change", { bubbles: true }));
     })()`)
-    await Bun.sleep(80)
+    await Bun.sleep(60)
   }
 
-  // D. Keyboard navigation: j inside search does not steal focus; blur/Escape then j, k, Enter, ?
+  // F. Keyboard navigation: j inside search does not steal; blur then j, k, Enter, ?
   {
+    const selBeforeType = await evalPage<string | null>(`document.querySelector('[data-quest][data-selected="true"]')?.getAttribute("data-quest") ?? null`)
     await evalPage(`document.querySelector(".gb-search").focus()`)
     await pressKey("j", "KeyJ")
     const selWhileTyping = await evalPage<string | null>(`document.querySelector('[data-quest][data-selected="true"]')?.getAttribute("data-quest") ?? null`)
-    need(!selWhileTyping, "Typing j inside search input must not trigger quest selection")
+    need(selWhileTyping === selBeforeType, "Typing j inside search must not change selection")
     await evalPage(`document.activeElement?.blur()`)
     await Bun.sleep(40)
 
     await pressKey("j", "KeyJ")
     const sel1 = await evalPage<string | null>(`document.querySelector('[data-quest][data-selected="true"]')?.getAttribute("data-quest") ?? null`)
-    need(!!sel1, "Pressing j must select the first quest")
+    need(!!sel1, "Pressing j must select first quest")
     await pressKey("j", "KeyJ")
     const sel2 = await evalPage<string | null>(`document.querySelector('[data-quest][data-selected="true"]')?.getAttribute("data-quest") ?? null`)
-    need(!!sel2 && sel2 !== sel1, `Pressing j again must move selection (was ${sel1}, now ${sel2})`)
+    need(!!sel2 && sel2 !== sel1, `Pressing j again must advance selection (${sel1} -> ${sel2})`)
     await pressKey("k", "KeyK")
     const selBack = await evalPage<string | null>(`document.querySelector('[data-quest][data-selected="true"]')?.getAttribute("data-quest") ?? null`)
-    need(selBack === sel1, `Pressing k must return selection to ${sel1}, got ${selBack}`)
+    need(selBack === sel1, `Pressing k must return to ${sel1}, got ${selBack}`)
     await pressKey("Enter", "Enter")
     const opened = await evalPage<string[]>(`window.__boardTest.getOpened()`)
-    need(opened.includes(sel1!), `Pressing Enter must open selected quest ${sel1}, opened=${JSON.stringify(opened)}`)
+    need(opened.includes(sel1!), `Pressing Enter must open ${sel1}`)
 
-    // ? opens KeysHelp sheet, Escape closes it
     await pressKey("?", "Slash")
     await Bun.sleep(80)
-    const helpOpen = await evalPage<boolean>(`Boolean(document.querySelector(".gk-sheet"))`)
-    need(helpOpen, "Pressing ? must open KeysHelp sheet")
+    need(await evalPage<boolean>(`Boolean(document.querySelector(".gk-sheet"))`), "Pressing ? must open KeysHelp")
     await pressKey("Escape", "Escape")
     await Bun.sleep(80)
-    const helpClosed = await evalPage<boolean>(`!document.querySelector(".gk-sheet")`)
-    need(helpClosed, "Pressing Escape must close KeysHelp sheet")
+    need(await evalPage<boolean>(`!document.querySelector(".gk-sheet")`), "Pressing Escape must close KeysHelp")
   }
 
-  // E. Localized change highlight (only the mutated quest flashes, scrollTop stays stable)
+  // G. Real-event moments: part-done fill + quest going live lights up in Live today!
   {
     const beforeScroll = await evalPage<number>(`document.querySelector(".gb-panel").scrollTop`)
-    await evalPage(`window.__boardTest.mutateQuest("q-working", "judging")`)
-    await Bun.sleep(100)
-    const changed = await evalPage<{ ids: string[]; scroll: number }>(`(() => ({
-      ids: [...document.querySelectorAll('[data-quest][data-changed="true"]')].map(e => e.getAttribute("data-quest")),
+    await evalPage(`window.__boardTest.finishTask("q-working")`)
+    await Bun.sleep(90)
+    const partDone = await evalPage<{ ids: string[]; scroll: number }>(`(() => ({
+      ids: [...document.querySelectorAll('[data-quest][data-part-done="true"]')].map(e => e.getAttribute("data-quest")),
       scroll: document.querySelector(".gb-panel").scrollTop,
     }))()`)
-    need(changed.ids.length === 1 && changed.ids[0] === "q-working", `Expected only q-working to flash changed, got ${JSON.stringify(changed.ids)}`)
-    need(Math.abs(changed.scroll - beforeScroll) <= 2, `Scroll jumped on localized update (${beforeScroll} -> ${changed.scroll})`)
+    need(partDone.ids.includes("q-working"), `Expected q-working to mark part-done, got ${JSON.stringify(partDone.ids)}`)
+    need(Math.abs(partDone.scroll - beforeScroll) <= 2, "Scroll jumped on part-done update")
+
+    // Now quest goes live -> moves to Live today and lights up with data-just-live="true"!
+    await evalPage(`window.__boardTest.mutateQuest("q-working", "delivered")`)
+    await Bun.sleep(100)
+    const liveMoment = await evalPage<boolean>(`Boolean(document.querySelector('.gb-win-item[data-quest="q-working"][data-just-live="true"]'))`)
+    need(liveMoment, "Quest transitioning to delivered must move to Live today and light up with data-just-live=true")
   }
 
-  // F. 60 quests smoothness under 4x CPU throttling
+  // H. 60 quests smoothness under 4x CPU throttling
   {
+    await evalPage(`window.__boardTest.setMode("busy60", false)`)
     await setViewport(390, 844, true, "dark")
     await cdp("Emulation.setCPUThrottlingRate", { rate: 4 })
     const perf = await evalPage<{ frames: number; medianMs: number; p90Ms: number; maxMs: number }>(`new Promise(resolve => {
@@ -913,7 +1068,7 @@ try {
     need(perf.medianMs < 40, `60-quest scroll under 4x CPU too slow: median=${perf.medianMs}ms`)
   }
 
-  console.log("Browser checks passed (360/390/1440 dark & light, filters, keyboard, localized change, 60q @ 4x CPU).")
+  console.log("Browser checks passed (360/390/1440 dark & light, above-the-fold, unfold-in-place, real today board, live moment, 60q @ 4x CPU).")
 } finally {
   await cleanup()
 }

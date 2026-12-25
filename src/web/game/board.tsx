@@ -1,19 +1,19 @@
 /**
- * Forged Quest Board & Command View for a God or Room.
+ * Forged Quest Board & Command View for a God or Room (Round 2).
  * Drop-in replacement for src/web/board.tsx (quests part), src/web/quest.tsx (card),
- * src/web/suggestion.tsx, and open notes, built strictly on src/web/game/kit.tsx and types.ts.
+ * src/web/suggestion.tsx, and open notes, built on src/web/game/kit.tsx, glance.ts,
+ * sigil/being.ts (Leader beings at work), and sigil/quest.ts (compositional quest sigils).
  *
- * Answers in one glance (390px without scrolling, dense strategy-game HUD at 1440px):
- * - What needs the owner right now (gold, action right on the card)
- * - What runs and who does it (active workers with live elapsed timers, progress & real ETA)
- * - What waits and for what (chains collapsed as "8 wait for Quest 11", compact rows)
- * - What went live today (short row of today's wins; older done folded)
- * - When the next quest goes live (real usual()-based ETA, never invented)
- * - Is anything wrong (stuck quests, failed notes, offline servers, model limits)
- * - Developer telemetry in one quiet line on top with tooltips (agents by server & model,
- *   server load, live today, first-try Judge pass rate, median duration)
- * - Instant filter by typing, state, and Leader; keyboard navigation (j, k, Enter, /, ?, 1-5)
- * - Localized change feedback on the exact card that updates, without layout jumping.
+ * Design laws:
+ * - Phone (390x844) & desktop (1440x900) without scrolling: one plain summary line,
+ *   compact Needs You rows with the one gold button, then Running rows (Leader being +
+ *   quest sigil + who works with it + filling crimson line), then Waiting chains,
+ *   then Live today (lit red). Clicking any row unfolds it in place.
+ * - Quiet unframed developer line in plain words ("5 agents on 3 servers", "usually 35 min")
+ *   with tooltips; counts live in the compact filter tabs.
+ * - Gold strictly for what the owner must do; arterial red for running & live; green only for proof.
+ * - Real-event feedback: small sound & bar fill when a part finishes; one big lit-red moment
+ *   when a quest moves into Live today.
  */
 import {
   memo,
@@ -33,11 +33,9 @@ import {
   steps,
   usual,
   usualWords,
-  type ActionWhat,
   type QuestStep,
   type Status,
   type StatusGroup,
-  type StepId,
   type Usual,
 } from "../../status.ts"
 import type {
@@ -54,30 +52,24 @@ import type {
   User,
 } from "../../types.ts"
 import { Board as LegacyBoard } from "../board.tsx"
-import { feel } from "../effects/feel.ts"
+import { feel, vibrateMoment } from "../effects/feel.ts"
 import { reducedMotion } from "../effects/prefs.ts"
+import { playMomentSound } from "../effects/sound.ts"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
 import { canOrderSmall, isBehind, shortModel } from "../promises.tsx"
 import { questPath } from "../quest.tsx"
 import { busy, clock, go, isShortCheck, over, safeLink, span, Tile, WorkspaceLogo } from "../ui.tsx"
 import { roleNames } from "../way.tsx"
-import {
-  etaModel,
-  questGlance,
-  type EtaModel,
-} from "./glance.ts"
+import { etaModel, questGlance, type EtaModel } from "./glance.ts"
 import {
   Button,
-  CountUp,
   Empty,
-  formatEta,
   formatMs,
   formatSince,
   Glyph,
   KeysHelp,
   Meter,
-  Plate,
   SigilFrame,
   Tabs,
   Tag,
@@ -87,13 +79,12 @@ import {
   useKeys,
   type Doing,
   type Eta,
-  type Line,
-  type Move,
   type ProgressParts,
   type QuestGlance,
-  type Stat,
   type Tone,
 } from "./kit.tsx"
+import type { BeingState } from "./sigil/being.ts"
+import type { QuestState as ArtQuestState } from "./sigil/quest.ts"
 
 export { questPath }
 
@@ -108,8 +99,93 @@ const BOARD_TABS = [
 export type StateFilter = "all" | StatusGroup
 
 // ==========================================================================
-// 1. PURE GLANCE, CHAIN, DONE-SPLIT & DEVELOPER TELEMETRY CALCULATIONS
-//    (Ready to delegate straight to src/web/game/glance.ts once merged.)
+// 1. ART ADAPTERS (delegated to kit.tsx SigilFrame)
+// ==========================================================================
+
+/** Translates user-facing "Judge" wording to "Angel" while keeping data/code names intact. */
+export function angelWords(s: string): string {
+  if (!/judg/i.test(s)) return s
+  return s
+    .replace(/\bJudging\b/g, "With the Angel")
+    .replace(/\bjudging\b/g, "with the Angel")
+    .replace(/\bA Judge\b/g, "An Angel")
+    .replace(/\ba Judge\b/g, "an Angel")
+    .replace(/\bJudge\b/g, "Angel")
+    .replace(/\bjudge\b/g, "Angel")
+}
+
+function artStateForQuest(q: Quest): ArtQuestState {
+  if (q.state === "delivered") return "live"
+  if (q.state === "judging" || q.state === "push?") return "judge"
+  if (q.state === "working" || q.state === "planning" || q.state === "pushing" || q.state === "going") return "building"
+  return "planned"
+}
+
+function beingStateForQuest(q: Quest): BeingState {
+  if (q.state === "delivered") return "won"
+  if (q.state === "judging" || q.state === "stuck") return "fighting"
+  if (busy(q)) return "working"
+  return "resting"
+}
+
+const QuestArt = memo(function QuestArt({
+  q,
+  size = 36,
+}: {
+  q: Quest
+  size?: number
+}) {
+  const artState = artStateForQuest(q)
+  const tone: Tone =
+    artState === "live"
+      ? "done"
+      : q.state === "asking" || q.state === "push?" || q.state === "stuck"
+        ? "you"
+        : artState === "building" || artState === "judge"
+          ? "run"
+          : "wait"
+  return (
+    <SigilFrame
+      kind="quest"
+      quest={{ id: q.id, n: q.n, title: q.title, state: artState, tone }}
+      tone={tone}
+      size={size}
+      className="gb-art-svg"
+    />
+  )
+})
+
+const BeingArt = memo(function BeingArt({
+  hero,
+  state,
+  size = 24,
+  className,
+}: {
+  hero?: Leader
+  state: BeingState
+  size?: number
+  className?: string
+}) {
+  const being = hero ? (hero.name || hero.avatar || 1) : 1
+  const lv = Math.max(1, Math.min(5, hero?.level ?? 1))
+  const tone: Tone = state === "won" ? "done" : state === "working" || state === "fighting" ? "run" : "calm"
+  return (
+    <span data-being={hero?.name ?? String(being)} data-being-state={state} className={className} style={{ display: "inline-flex", lineHeight: 0 }}>
+      <SigilFrame
+        kind="leader"
+        being={being}
+        beingState={state}
+        level={lv}
+        tone={tone}
+        size={size}
+        active={state === "working" || state === "fighting"}
+      />
+    </span>
+  )
+})
+
+// ==========================================================================
+// 2. PURE GLANCE, ETA ("about X min"), CHAINS, DONE-SPLIT & TELEMETRY
 // ==========================================================================
 
 function isSameDay(a: number, b: number): boolean {
@@ -127,6 +203,21 @@ function median(values: number[]): number | undefined {
   const s = [...values].sort((a, b) => a - b)
   const mid = Math.floor(s.length / 2)
   return s.length % 2 === 1 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2
+}
+
+/** Single-number plain ETA ("about 2 min"), using glance.ts `mid` when present, else midpoint of low/high. */
+export function etaMidMinutes(eta: Eta): number {
+  const maybeMid = (eta as Eta & { mid?: number }).mid
+  if (typeof maybeMid === "number" && Number.isFinite(maybeMid)) return Math.max(1, Math.round(maybeMid))
+  return Math.max(1, Math.round((eta.low + eta.high) / 2))
+}
+
+export function formatAboutEta(eta: Eta): string {
+  const m = etaMidMinutes(eta)
+  if (m < 60) return `about ${m} min`
+  const h = Math.floor(m / 60)
+  const rem = m % 60
+  return rem > 0 ? `about ${h}h ${rem}m` : `about ${h}h`
 }
 
 function projectServersFor(project: Project | undefined, servers: readonly Server[]): Server[] {
@@ -190,9 +281,9 @@ export function activeDoingOf(q: Quest, qTasks: readonly Task[], hero?: Leader):
   } else if (q.judge && !q.judge.ended) {
     out.push({
       key: `${q.id}:judge`,
-      who: q.round > 1 ? `Judge R${q.round}` : "Judge",
+      who: q.round > 1 ? `Angel R${q.round}` : "Angel",
       kind: "judge",
-      does: `Trying the whole quest`,
+      does: "Trying the whole quest",
       since: q.judge.started,
       model: q.judge.model,
       server: q.judge.server,
@@ -201,7 +292,6 @@ export function activeDoingOf(q: Quest, qTasks: readonly Task[], hero?: Leader):
   return out
 }
 
-/** Real ETA in minutes from usual() step timings and steps(). Returns undefined when usual() has no real basis. */
 export function estimateQuestEta(
   q: Quest,
   qSteps: readonly QuestStep[],
@@ -228,11 +318,10 @@ export function estimateQuestEta(
     low: lo,
     high: hi,
     at: now + Math.round(((lo + hi) / 2) * 60_000),
-    why: `Based on recent delivered quests in this workspace.`,
+    why: "Based on recent delivered quests in this workspace.",
   }
 }
 
-/** Computes real 0..1 progress from finished steps and tasks, never from elapsed time alone. */
 export function questProgress(q: Quest, qTasks: readonly Task[], qSteps: readonly QuestStep[]): { value: number; parts: ProgressParts } {
   if (q.state === "delivered") {
     return { value: 1, parts: { done: 5, active: 0, repair: 0, total: 5 } }
@@ -258,16 +347,15 @@ export function questProgress(q: Quest, qTasks: readonly Task[], qSteps: readonl
 }
 
 export function toneFor(q: Quest, status: Status, owner: boolean): Tone {
-  if (owner && status.needs) return q.state === "stuck" ? "you" : "you"
+  if (owner && status.needs) return "you"
   if (q.state === "stuck") return "bad"
-  if (q.state === "delivered") return "done"
+  if (q.state === "delivered") return "run" // Live is lit red, not green
   if (q.state === "stopped") return "calm"
   if (status.group === "run") return "run"
   if (status.group === "wait") return "wait"
   return status.group === "you" ? "you" : "calm"
 }
 
-/** Converts a live Quest into the shared QuestGlance contract using src/web/game/glance.ts. */
 export function questToGlance(
   q: Quest,
   qTasks: readonly Task[],
@@ -285,7 +373,7 @@ export function questToGlance(
     now: number
   },
 ): { glance: QuestGlance; status: Status; qSteps: QuestStep[]; parts: ProgressParts } {
-  const status = say(q, [...qTasks], {
+  const rawStatus = say(q, [...qTasks], {
     guest: !opts.owner,
     ask: opts.project ? opts.project.push === "ask" : undefined,
     live: !!opts.project?.live,
@@ -293,7 +381,15 @@ export function questToGlance(
     title: opts.titleOf,
     now: opts.now,
   })
-  const qSteps = steps(q, [...qTasks], opts.now)
+  const status: Status = {
+    ...rawStatus,
+    now: angelWords(rawStatus.now),
+    next: angelWords(rawStatus.next),
+    you: angelWords(rawStatus.you),
+  }
+  const qSteps = steps(q, [...qTasks], opts.now).map(s =>
+    s.step === "judge" ? { ...s, label: "Angel" } : s,
+  )
   const { parts } = questProgress(q, qTasks, qSteps)
   const rawGlance = questGlance(q, {
     tasks: qTasks,
@@ -311,6 +407,9 @@ export function questToGlance(
     : undefined
   const glance: QuestGlance = {
     ...rawGlance,
+    gets: angelWords(rawGlance.gets),
+    state: angelWords(rawGlance.state),
+    now: rawGlance.now.map(w => ({ ...w, who: angelWords(w.who), does: angelWords(w.does) })),
     tone,
     eta,
   }
@@ -332,10 +431,6 @@ export type WaitChainGroup =
       quest: Quest
     }
 
-/**
- * Collapses repetitive waiting lines ("Comes after quest 11, 14, 15...") into readable
- * dependency chains ("8 wait for Quest 11"), keeping standalone waits as compact single rows.
- */
 export function buildChainGroups(waitingQuests: readonly Quest[], allQuests: readonly Quest[]): WaitChainGroup[] {
   const byN = new Map<number, Quest>()
   for (const q of allQuests) {
@@ -397,8 +492,8 @@ export function splitDoneQuests(doneQuests: readonly Quest[], now: number): { to
 
 export type TelemetryItem = {
   key: string
-  label: string
-  value: string
+  text: string
+  title: string
   tip: string
   tone?: Tone
 }
@@ -427,7 +522,7 @@ function passedFirstTry(q: Quest): boolean {
   return true
 }
 
-/** Computes the developer telemetry bar + next-live ETA + problem detector from live board docs. */
+/** Computes plain-word developer telemetry ("5 agents on 3 servers", "usually 35 min") + calibrated next-live ETA. */
 export function computeBoardTelemetry({
   quests,
   tasksByQuest,
@@ -473,20 +568,20 @@ export function computeBoardTelemetry({
   }
 
   const serverPairs = [...byServer.entries()].sort((a, b) => b[1].count - a[1].count || a[0].localeCompare(b[0]))
-  const agentsVal = activeAgents === 0
-    ? "0"
+  const agentsText = activeAgents === 0
+    ? "0 agents"
     : serverPairs.length === 1
-      ? `${activeAgents} · ${serverPairs[0]![0]}`
-      : `${activeAgents} · ${serverPairs.length} srv`
+      ? `${activeAgents} ${activeAgents === 1 ? "agent" : "agents"} on ${serverPairs[0]![0]}`
+      : `${activeAgents} agents on ${serverPairs.length} servers`
   const agentsTip = activeAgents === 0
-    ? "No agents running in this board right now."
+    ? "No agents working on this board right now."
     : serverPairs
         .map(([s, d]) => `${s} (${d.count}): ${[...d.models.entries()].map(([m, c]) => `${m} ×${c}`).join(", ")}`)
-        .join(" | ")
+        .join(" · ")
 
   // 2. Server load
   const relevantServers = projectServersFor(project, servers)
-  const onlineServers = relevantServers.filter(s => s.load ? s.load.online : true)
+  const onlineServers = relevantServers.filter(s => (s.load ? s.load.online : true))
   const offlineServers = relevantServers.filter(s => s.load && !s.load.online)
   const loadedServers = onlineServers.filter(s => s.load && s.load.cores > 0)
   let loadPct: number | undefined
@@ -495,13 +590,13 @@ export function computeBoardTelemetry({
     const sumCores = loadedServers.reduce((acc, s) => acc + Math.max(1, s.load!.cores), 0)
     loadPct = Math.round((sumLoad / sumCores) * 100)
   }
-  const loadVal = !relevantServers.length
-    ? "—"
+  const loadText = !relevantServers.length
+    ? "no servers"
     : offlineServers.length > 0
-      ? `${offlineServers.length} off · ${onlineServers.length}/${relevantServers.length}`
+      ? `${offlineServers.length} offline`
       : loadPct !== undefined
-        ? `${loadPct}% · ${onlineServers.length}/${relevantServers.length}`
-        : `${onlineServers.length}/${relevantServers.length} up`
+        ? `load ${loadPct}%`
+        : `${onlineServers.length} servers up`
   const loadTip = !relevantServers.length
     ? "No servers reported."
     : relevantServers
@@ -509,35 +604,41 @@ export function computeBoardTelemetry({
           if (!s.load) return `${s.id}: enabled`
           if (!s.load.online) return `${s.id}: offline${s.load.error ? ` (${s.load.error})` : ""}`
           const pct = Math.round((s.load.load1 / Math.max(1, s.load.cores)) * 100)
-          return `${s.id}: ${pct}% (${s.load.load1.toFixed(1)}/${s.load.cores}c, ${s.load.freeGb}/${s.load.totalGb} GB free${s.load.turns !== undefined ? `, ${s.load.turns} turns` : ""})`
+          return `${s.id}: ${pct}% (${s.load.load1.toFixed(1)} of ${s.load.cores} cores, ${s.load.freeGb}/${s.load.totalGb} GB free${s.load.turns !== undefined ? `, ${s.load.turns} at work` : ""})`
         })
-        .join(" | ")
+        .join(" · ")
   const loadTone: Tone = offlineServers.length > 0 || (loadPct !== undefined && loadPct >= 85) ? "bad" : "calm"
 
-  // 3. Quests live today
+  // 3. Live today
   const delivered = quests.filter(q => q.state === "delivered")
   const todayDelivered = delivered.filter(q => isSameDay(q.ended ?? q.at, now))
+  const todayText = `${todayDelivered.length} live today`
   const todayTip = todayDelivered.length
     ? `Went live today: ${todayDelivered.slice(0, 6).map(q => `#${q.n} ${q.title}`).join(", ")}${todayDelivered.length > 6 ? ` (+${todayDelivered.length - 6} more)` : ""}`
     : "No quests have gone live today yet."
 
-  // 4. Passed Judge on 1st try
+  // 4. First try pass rate
   const firstTryCount = delivered.filter(passedFirstTry).length
   const firstTryPct = delivered.length > 0 ? Math.round((firstTryCount / delivered.length) * 100) : undefined
+  const firstTryText = firstTryPct !== undefined ? `${firstTryPct}% first try` : "no trials yet"
   const firstTryTip = delivered.length > 0
-    ? `${firstTryCount} of ${delivered.length} delivered quests passed the Judge on round 1.`
+    ? `${firstTryCount} of ${delivered.length} delivered quests passed the Angel on the first try.`
     : "No delivered quests yet."
 
-  // 5. Median end-to-end duration
+  // 5. Usual (median) duration
   const durations = delivered
     .map(q => (q.ended !== undefined && q.at ? Math.max(0, q.ended - q.at) : undefined))
     .filter((d): d is number => d !== undefined && d > 0)
   const medianMs = median(durations)
+  const medianMin = medianMs !== undefined ? Math.max(1, Math.round(medianMs / 60_000)) : undefined
+  const medianText = medianMin !== undefined
+    ? `usually ${medianMin < 60 ? `${medianMin} min` : formatMs(medianMs!)}`
+    : "time unknown"
   const medianTip = medianMs !== undefined
     ? `Median time from wish to live across ${durations.length} delivered quests.`
-    : "Not enough delivered quests to compute a median duration."
+    : "Not enough delivered quests to measure usual time."
 
-  // 6. Soonest ETA among actively running quests (uses calibrated glance.ts EtaModel when available)
+  // 6. Soonest ETA among actively running quests
   let nextLive: { eta: Eta; quest: Quest } | undefined
   for (const q of quests) {
     if (!busy(q) || q.wants || openWait(q).open) continue
@@ -553,13 +654,12 @@ export function computeBoardTelemetry({
     })
     const rawEta = g.eta ?? estimateQuestEta(q, steps(q, qTasks, now), usualMap, now)
     if (!rawEta) continue
-    const eta: Eta = rawEta.low === 0 && rawEta.high > 0 ? { ...rawEta, low: 1 } : rawEta
-    if (!nextLive || eta.at < nextLive.eta.at) {
-      nextLive = { eta, quest: q }
+    if (!nextLive || rawEta.at < nextLive.eta.at) {
+      nextLive = { eta: rawEta, quest: q }
     }
   }
 
-  // 7. Problems ("is anything wrong?")
+  // 7. Problems
   const stuck = quests.filter(q => q.state === "stuck").length
   const modelLimits = quests.filter(q => !over(q) && !!q.wants).length
   const failedNotes = notes.filter(m => m.state === "failed").length
@@ -570,11 +670,11 @@ export function computeBoardTelemetry({
   if (failedNotes > 0) issueParts.push(`${failedNotes} note unanswered`)
 
   const items: TelemetryItem[] = [
-    { key: "agents", label: "Agents", value: agentsVal, tip: agentsTip, tone: activeAgents > 0 ? "run" : "calm" },
-    { key: "load", label: "Load", value: loadVal, tip: loadTip, tone: loadTone },
-    { key: "today", label: "Today", value: String(todayDelivered.length), tip: todayTip, tone: todayDelivered.length > 0 ? "done" : "calm" },
-    { key: "first", label: "1st try", value: firstTryPct !== undefined ? `${firstTryPct}%` : "—", tip: firstTryTip, tone: firstTryPct !== undefined && firstTryPct >= 80 ? "done" : "calm" },
-    { key: "median", label: "Median", value: medianMs !== undefined ? formatMs(medianMs) : "—", tip: medianTip, tone: "calm" },
+    { key: "agents", text: agentsText, title: "Agents at work", tip: agentsTip, tone: activeAgents > 0 ? "run" : "calm" },
+    { key: "load", text: loadText, title: "Server load", tip: loadTip, tone: loadTone },
+    { key: "today", text: todayText, title: "Live today", tip: todayTip, tone: "calm" },
+    { key: "first", text: firstTryText, title: "First-try passes", tip: firstTryTip, tone: "calm" },
+    { key: "median", text: medianText, title: "Usual time", tip: medianTip, tone: "calm" },
   ]
 
   return {
@@ -590,7 +690,7 @@ export function computeBoardTelemetry({
       offlineServers: offlineServers.length,
       modelLimits,
       total: stuck + failedNotes + offlineServers.length + modelLimits,
-      summary: issueParts.join(" · "),
+      summary: issueParts.join(", "),
     },
   }
 }
@@ -601,6 +701,7 @@ function buildSummarySentence({
   waitCount,
   chains,
   todayCount,
+  nextLive,
   guest,
   openSuggestions,
 }: {
@@ -609,6 +710,7 @@ function buildSummarySentence({
   waitCount: number
   chains: readonly WaitChainGroup[]
   todayCount: number
+  nextLive?: { eta: Eta; quest: Quest }
   guest?: boolean
   openSuggestions: number
 }): string {
@@ -618,25 +720,26 @@ function buildSummarySentence({
     parts.push(guest ? `${totalNeeds} for the owner` : `${totalNeeds} ${totalNeeds === 1 ? "needs" : "need"} you`)
   }
   if (runCount > 0) parts.push(`${runCount} running`)
-  const biggestChain = chains.find((c): c is Extract<WaitChainGroup, { kind: "chain" }> => c.kind === "chain")
-  if (biggestChain) {
-    parts.push(`${biggestChain.quests.length} wait for Quest ${biggestChain.blockerN}`)
-  } else if (waitCount > 0) {
-    parts.push(`${waitCount} ${guest ? "queued" : "waiting"}`)
+  if (!guest && nextLive) {
+    parts.push(`next live in ${formatAboutEta(nextLive.eta)}`)
+  } else {
+    const biggestChain = chains.find((c): c is Extract<WaitChainGroup, { kind: "chain" }> => c.kind === "chain")
+    if (biggestChain) parts.push(`${biggestChain.quests.length} wait for Quest ${biggestChain.blockerN}`)
+    else if (waitCount > 0) parts.push(`${waitCount} ${guest ? "queued" : "waiting"}`)
   }
-  if (todayCount > 0) parts.push(`${todayCount} live today`)
+  if (parts.length < 3 && todayCount > 0) parts.push(`${todayCount} live today`)
   if (!parts.length) return "All quiet on this board."
-  const joined = parts.join(" · ")
+  const joined = parts.join(", ")
   return `${joined[0]!.toUpperCase()}${joined.slice(1)}.`
 }
 
 // ==========================================================================
-// 2. SMALL BOARD-SPECIFIC GEOMETRIC GLYPHS (matching kit.tsx 1.85 stroke)
+// 3. SMALL GEOMETRIC GLYPHS
 // ==========================================================================
 
 function SearchGlyph() {
   return (
-    <svg className="gk-icon" width={15} height={15} viewBox="0 0 24 24" aria-hidden="true">
+    <svg className="gk-icon" width={14} height={14} viewBox="0 0 24 24" aria-hidden="true">
       <path d="M11 4a7 7 0 100 14 7 7 0 000-14z M20 20l-4.2-4.2" />
     </svg>
   )
@@ -651,11 +754,11 @@ function ChainGlyph() {
 }
 
 // ==========================================================================
-// 3. SUGGESTION CARD (Forged replacement for src/web/suggestion.tsx)
+// 4. SUGGESTION ROW / CARD (Drop-in replacement for src/web/suggestion.tsx)
 // ==========================================================================
 
 const tierLabel = (t: Tier): string =>
-  t === "god" ? "God" : t === "leader" ? "Leader" : t === "party" ? "Party" : t === "judge" ? "Judge" : "Helpers"
+  t === "god" ? "God" : t === "leader" ? "Leader" : t === "party" ? "Party" : t === "judge" ? "Angel" : "Helpers"
 
 function describeServers(rule: Project["rule"] | undefined, servers: readonly string[] | undefined): string {
   const r = rule ?? "any"
@@ -681,12 +784,14 @@ export type SuggestionCardViewProps = {
   m: Message
   project?: Project
   connected?: boolean
+  compact?: boolean
   onAct?: (id: string, what: "do" | "no") => boolean
 }
 
-export function SuggestionCardView({ m, project, connected = true, onAct }: SuggestionCardViewProps) {
+export function SuggestionCardView({ m, project, connected = true, compact, onAct }: SuggestionCardViewProps) {
   const s = m.suggest
   const [busyAct, setBusyAct] = useState<"do" | "no" | null>(null)
+  const [open, setOpen] = useState(!compact)
 
   useEffect(() => {
     setBusyAct(null)
@@ -716,77 +821,102 @@ export function SuggestionCardView({ m, project, connected = true, onAct }: Sugg
   const outcome =
     s.result || (s.state === "done" ? "Done." : "Declined. Ichor will not suggest this again.")
 
-  const tone: Tone = s.state === "open" ? "you" : s.state === "done" ? "done" : "calm"
+  const shortLine =
+    s.kind === "wish"
+      ? toValue
+      : `${fromValue} → ${toValue}`
 
   return (
-    <Plate
-      as="article"
-      tone={tone}
-      cut="md"
-      className="suggest-card gb-suggest"
+    <article
+      className="gb-row suggest-card"
+      data-row={s.state === "open" ? "you" : "done"}
       data-state={s.state}
       data-kind={s.kind}
+      data-expanded={open || undefined}
       aria-label={`${suggestStateLabel(s.state)}: ${suggestTitleOf(s)}`}
     >
-      <header className="gb-suggest-head">
-        <strong className="gb-suggest-title">{suggestTitleOf(s)}</strong>
-        <Tag tone={tone} shape={s.state === "done" ? "check" : s.state === "open" ? "bolt" : "dot"}>
-          {suggestStateLabel(s.state)}
-        </Tag>
-      </header>
+      <div className="gb-row-top">
+        <span className="gb-art-svg" aria-hidden="true" style={{ width: 32, height: 32, color: s.state === "open" ? "var(--gold)" : "var(--dim)" }}>
+          <Glyph name="bolt" size={18} />
+        </span>
 
-      {s.kind === "wish" ? (
-        <div className="gb-suggest-diff" data-wish="">
-          <div className="gb-suggest-row">
-            <span className="gb-suggest-label">Target</span>
-            <span className="gb-suggest-val">{s.target || "Ichor"}</span>
+        <button
+          type="button"
+          className="gb-row-main"
+          aria-expanded={open}
+          onClick={() => {
+            feel(open ? "close" : "open")
+            setOpen(v => !v)
+          }}
+        >
+          <span className="gb-row-head">
+            <span className="gb-row-title">{suggestTitleOf(s)}</span>
+          </span>
+          <span className="gb-row-why">{s.why || shortLine}</span>
+        </button>
+
+        {s.state === "open" && (
+          <div className="gb-row-act">
+            <Button
+              kind="you"
+              size="sm"
+              loading={busyAct === "do"}
+              disabled={!connected || !!busyAct}
+              onClick={() => send("do")}
+            >
+              {busyAct === "do" ? "Doing it…" : "Do it"}
+            </Button>
           </div>
-          <div className="gb-suggest-row">
-            <span className="gb-suggest-label">Wish</span>
-            <p className="gb-suggest-val">{toValue}</p>
-          </div>
-        </div>
-      ) : (
-        <div className="gb-suggest-diff">
-          <div className="gb-suggest-row">
-            <span className="gb-suggest-label">Now</span>
-            <span className={s.kind === "model" ? "gb-suggest-val gk-mono" : "gb-suggest-val"}>{fromValue}</span>
-          </div>
-          <div className="gb-suggest-row">
-            <span className="gb-suggest-label">Proposed</span>
-            <span className={s.kind === "model" ? "gb-suggest-val gb-suggest-to gk-mono" : "gb-suggest-val gb-suggest-to"}>{toValue}</span>
-          </div>
+        )}
+      </div>
+
+      {open && (
+        <div className="gb-row-detail">
+          {s.kind === "wish" ? (
+            <div className="gb-suggest-diff" data-wish="">
+              <div className="gb-suggest-row">
+                <span className="gb-suggest-label">Target</span>
+                <span className="gb-suggest-val">{s.target || "Ichor"}</span>
+              </div>
+              <div className="gb-suggest-row">
+                <span className="gb-suggest-label">Wish</span>
+                <p className="gb-suggest-val">{toValue}</p>
+              </div>
+            </div>
+          ) : (
+            <div className="gb-suggest-diff">
+              <div className="gb-suggest-row">
+                <span className="gb-suggest-label">Now</span>
+                <span className={s.kind === "model" ? "gb-suggest-val gk-mono" : "gb-suggest-val"}>{fromValue}</span>
+              </div>
+              <div className="gb-suggest-row">
+                <span className="gb-suggest-label">Proposed</span>
+                <span className={s.kind === "model" ? "gb-suggest-val gb-suggest-to gk-mono" : "gb-suggest-val gb-suggest-to"}>{toValue}</span>
+              </div>
+            </div>
+          )}
+
+          {s.why && <p className="gb-suggest-why">{s.why}</p>}
+
+          {s.state === "open" ? (
+            <div className="gb-actions">
+              <Button
+                kind="quiet"
+                size="sm"
+                loading={busyAct === "no"}
+                disabled={!connected || !!busyAct}
+                onClick={() => send("no")}
+              >
+                {busyAct === "no" ? "Declining…" : "No"}
+              </Button>
+              {!connected && <small className="gb-suggest-wait" role="status">Waiting for connection…</small>}
+            </div>
+          ) : (
+            <p className="gb-suggest-result" role="status">{outcome}</p>
+          )}
         </div>
       )}
-
-      {s.why && <p className="gb-suggest-why">{s.why}</p>}
-
-      {s.state === "open" ? (
-        <div className="gb-actions">
-          <Button
-            kind="you"
-            size="sm"
-            loading={busyAct === "do"}
-            disabled={!connected || !!busyAct}
-            onClick={() => send("do")}
-          >
-            {busyAct === "do" ? "Doing it…" : "Do it"}
-          </Button>
-          <Button
-            kind="quiet"
-            size="sm"
-            loading={busyAct === "no"}
-            disabled={!connected || !!busyAct}
-            onClick={() => send("no")}
-          >
-            {busyAct === "no" ? "Declining…" : "No"}
-          </Button>
-          {!connected && <small className="gb-suggest-wait" role="status">Waiting for connection…</small>}
-        </div>
-      ) : (
-        <p className="gb-suggest-result" role="status">{outcome}</p>
-      )}
-    </Plate>
+    </article>
   )
 }
 
@@ -794,17 +924,11 @@ export function SuggestionCardView({ m, project, connected = true, onAct }: Sugg
 export function SuggestionCard({ m }: { m: Message }) {
   const live = useLive()
   const project = live.project.find(p => p.id === m.project)
-  return (
-    <SuggestionCardView
-      m={m}
-      project={project}
-      connected={live.state === "open"}
-    />
-  )
+  return <SuggestionCardView m={m} project={project} connected={live.state === "open"} />
 }
 
 // ==========================================================================
-// 4. QUEST CARD SUB-PIECES (Clamps, Steps, Active Workers, MainButton, Orders, Details)
+// 5. QUEST ROW & UNFOLDED DETAIL SUB-PIECES
 // ==========================================================================
 
 function Clamp({ text, limit, className }: { text: string; limit: number; className?: string }) {
@@ -859,7 +983,7 @@ const LiveWorkers = memo(function LiveWorkers({
   if (!items.length) return null
   return (
     <div className="gb-workers" aria-label="Active agents">
-      {items.slice(0, 3).map(d => {
+      {items.slice(0, 4).map(d => {
         const tip = [d.model && `Model: ${shortModel(d.model)}`, d.server && `Server: ${d.server}`].filter(Boolean).join(" · ")
         const row = (
           <div key={d.key} className="gb-worker">
@@ -875,11 +999,65 @@ const LiveWorkers = memo(function LiveWorkers({
         )
         return tip ? <Tip key={d.key} text={tip} title={d.who}>{row}</Tip> : row
       })}
-      {items.length > 3 && (
-        <small className="gk-num" style={{ color: "var(--dim)" }}>+{items.length - 3} more active</small>
+      {items.length > 4 && (
+        <small className="gk-num" style={{ color: "var(--dim)" }}>+{items.length - 4} more active</small>
       )}
     </div>
   )
+})
+
+/** Compact live party summary on a running row: Leader + who works with it + ticking time. */
+const RunningPartySummary = memo(function RunningPartySummary({
+  hero,
+  workers,
+  statusNow,
+  eta,
+  owner,
+  now: overrideNow,
+}: {
+  hero?: Leader
+  workers: readonly Doing[]
+  statusNow: string
+  eta?: Eta
+  owner: boolean
+  now?: number
+}) {
+  const now = useClock(overrideNow)
+  if (!owner) {
+    return <span className="gb-row-why">{statusNow}</span>
+  }
+  const oldestSince = workers.length ? Math.min(...workers.map(w => w.since)) : undefined
+  const helpers = workers.filter(w => w.kind !== "leader")
+  const partyNames = [
+    hero?.name,
+    helpers.length === 1
+      ? helpers[0]!.who
+      : helpers.length > 1
+        ? `${helpers.length} at work`
+        : undefined,
+  ].filter(Boolean)
+  // Keep compact status crisp when badge already shows With the Angel / Planning / Going live
+  const compactNow = statusNow
+    .replace(/^(?:An Angel|A Judge) is trying the whole quest(?: \(round \d+\))?\.?$/i, "Trial in progress")
+    .replace(/^A Leader is writing the plan\.?$/i, "Writing plan")
+    .replace(/^The work is added and the live site is updating\.?$/i, "Updating live site")
+  const tip = workers.length
+    ? workers
+        .map(w => `${w.who}: ${w.does}${w.server ? ` on ${w.server}` : ""}${w.model ? ` (${shortModel(w.model)})` : ""}`)
+        .join(" · ")
+    : undefined
+
+  const content = (
+    <span className="gb-row-party">
+      <span className="gb-row-party-who">
+        <span className="gk-live-pulse" aria-hidden="true" />
+        <span>{partyNames.length ? `${partyNames.join(" + ")} · ${compactNow}` : compactNow}</span>
+      </span>
+      {oldestSince !== undefined && <span className="gb-row-time">{formatSince(oldestSince, now)}</span>}
+      {eta && <span className="gb-row-eta">· {formatAboutEta(eta)}</span>}
+    </span>
+  )
+  return tip ? <Tip text={tip} title="At work now">{content}</Tip> : content
 })
 
 function CardAge({ q, now: overrideNow }: { q: Quest; now?: number }) {
@@ -889,6 +1067,7 @@ function CardAge({ q, now: overrideNow }: { q: Quest; now?: number }) {
   return <small className="gb-age">{span(Math.max(0, end - q.at))}</small>
 }
 
+/** Readable step words (>=12.5px) — rendered ONLY inside unfolded rows or standalone full cards. */
 function CardStepLine({
   q,
   qSteps,
@@ -935,17 +1114,18 @@ function CardStepLine({
   )
 }
 
-/** Combined single-row primary + secondary actions so cards stay tight and scannable on phone & desktop. */
 function CardActionRow({
   q,
   status,
   full,
   tell,
+  hidePrimary,
 }: {
   q: Quest
   status: Status
   full?: boolean
   tell: (what: string, text?: string) => boolean
+  hidePrimary?: boolean
 }) {
   const [write, setWrite] = useState<"change" | "add">()
   const [draft, setDraft] = useState("")
@@ -964,7 +1144,8 @@ function CardActionRow({
   const showPause = canOrders && full && ["posted", "planning", "working", "judging"].includes(q.state)
   const showStop = canOrders && full && q.state !== "stopped"
 
-  const hasAny = !!act || others.length > 0 || showAnyway || showResume || showStoppedAgain || changes || adds || showPause || showStop
+  const showMainHere = !!act && !hidePrimary
+  const hasAny = showMainHere || others.length > 0 || showAnyway || showResume || showStoppedAgain || changes || adds || showPause || showStop
   if (!hasAny && !write) return null
 
   const submit = (e: FormEvent) => {
@@ -979,7 +1160,7 @@ function CardActionRow({
   return (
     <>
       <div className="gb-actions" data-needs={status.needs || undefined}>
-        {act && (
+        {showMainHere && (
           <Button
             kind={status.needs ? "you" : "main"}
             data-main-button=""
@@ -1120,7 +1301,7 @@ function CardDetails({ q, tasks }: { q: Quest; tasks: readonly Task[] }) {
     addRun(`t-${t.id}`, `Task ${t.n}`, t.run)
     addRun(`c-${t.id}`, `Check ${t.n}`, t.check)
   }
-  addRun("judge", isShortCheck(q) ? "Short check" : "Judge", q.judge)
+  addRun("judge", isShortCheck(q) ? "Short check" : "Angel", q.judge)
 
   const hasWhy = !!q.why?.trim()
   const hasCommit = !!q.commit
@@ -1158,7 +1339,8 @@ function CardDetails({ q, tasks }: { q: Quest; tasks: readonly Task[] }) {
 }
 
 // ==========================================================================
-// 5. QUEST CARD (Drop-in replacement for src/web/quest.tsx's QuestCardView/QuestCard)
+// 6. QUEST ROW / CARD (Compact row on the board that unfolds in place;
+//    full card when rendered standalone in chat or SSR)
 // ==========================================================================
 
 export type QuestCardViewProps = {
@@ -1177,7 +1359,10 @@ export type QuestCardViewProps = {
   chosen?: boolean
   selected?: boolean
   changed?: boolean
-  compact?: boolean
+  partDone?: boolean
+  /** When true (on the board), renders as a compact row that unfolds in place on click. */
+  expandable?: boolean
+  defaultExpanded?: boolean
   room?: Room
   hideBuilt?: boolean
   tell: (what: string, text?: string) => boolean
@@ -1185,7 +1370,6 @@ export type QuestCardViewProps = {
   onSelect?: (q: Quest) => void
 }
 
-/** Pure forged quest card preserving every action, state, anchor, and guest redaction rule. */
 export const QuestCardView = memo(function QuestCardView({
   q,
   tasks,
@@ -1202,7 +1386,9 @@ export const QuestCardView = memo(function QuestCardView({
   chosen,
   selected,
   changed,
-  compact,
+  partDone,
+  expandable = false,
+  defaultExpanded,
   room,
   hideBuilt,
   tell,
@@ -1210,13 +1396,16 @@ export const QuestCardView = memo(function QuestCardView({
   onSelect,
 }: QuestCardViewProps) {
   const canAct = owner && !locked
-  const cardRef = useRef<HTMLDivElement | null>(null)
+  const rowRef = useRef<HTMLElement | null>(null)
   const refNow = overrideNow ?? q.ended ?? q.at
+  const [expanded, setExpanded] = useState(() => defaultExpanded ?? (!expandable || !!chosen))
 
   useEffect(() => {
-    if (!chosen || !full) return
-    cardRef.current?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" })
-  }, [chosen, full])
+    if (chosen) {
+      if (expandable) setExpanded(true)
+      rowRef.current?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" })
+    }
+  }, [chosen, expandable])
 
   const { glance, status, qSteps, parts } = useMemo(
     () =>
@@ -1237,192 +1426,192 @@ export const QuestCardView = memo(function QuestCardView({
 
   const href = `#${questPath(q, room)}`
   const showNeeds = canAct && status.needs
-  const tone = glance.tone
-  const tagShape =
-    tone === "done" ? "check" : q.state === "stuck" ? "repair" : showNeeds ? "bolt" : "dot"
+  const rowKind: StatusGroup = status.group
+  const isOpen = !expandable || expanded
+  const primaryAct = canAct ? status.act : undefined
+  const showPrimaryOnRow = expandable && !!primaryAct
+  const rowTone: Tone = showNeeds ? "you" : rowKind === "run" ? "run" : rowKind === "wait" ? "wait" : "calm"
 
-  // Compact waiting/done card variant (for dense waiting section when not expanded)
-  if (compact && status.group === "wait") {
-    return (
-      <Plate
-        as="article"
-        tone={tone}
-        cut="sm"
-        pad="sm"
-        selected={selected || chosen}
-        className="gb-card"
-        data-quest={q.id}
-        data-state={q.state}
-        data-group={status.group}
-        data-compact="true"
-        data-chosen={chosen || undefined}
-        data-changed={changed || undefined}
-        data-guest={!owner || undefined}
-        onClick={e => {
-          if ((e.target as Element)?.closest("button, a, summary, details, textarea, input")) return
-          onSelect?.(q)
-        }}
-      >
-        {changed && <span className="gb-card-flash" aria-hidden="true" />}
-        <div className="gb-card-head">
-          {owner && (
-            <SigilFrame
-              sigil={hero?.avatar}
-              vacant={!hero}
-              kind="leader"
-              tone={tone}
-              size={30}
-            />
-          )}
-          <div className="gb-card-id">
-            <div className="gb-card-meta">
-              {room && project && (
-                <span className="gb-space">
-                  <WorkspaceLogo projectId={project.id} logoId={project.logo?.show?.id} size={15} surface="plate" />
-                  <span>{project.name}</span>
-                </span>
-              )}
-              {q.n !== undefined && <span className="gb-qnum">#{q.n}</span>}
-              <Tag tone={tone} shape={tagShape}>{glance.state}</Tag>
-              {owner && <CardAge q={q} now={overrideNow} />}
-            </div>
-            <h3 className="gb-card-title">
-              {owner ? <a href={href} aria-current={chosen ? "page" : undefined}>{q.title}</a> : q.title}
-            </h3>
-          </div>
-        </div>
-        <div className="gb-status">
-          <p className="gb-status-now">{status.now}</p>
-        </div>
-        {canAct && <CardActionRow q={q} status={status} full={full} tell={tell} />}
-        {owner && (
-          <div className="gb-card-foot">
-            <a className="gb-open-link" href={href} aria-current={chosen ? "page" : undefined}>
-              Open the quest
-            </a>
-          </div>
-        )}
-        {owner && <CardDetails q={q} tasks={tasks} />}
-      </Plate>
-    )
+  const toggleOpen = () => {
+    onSelect?.(q)
+    if (!expandable) return
+    const next = !expanded
+    feel(next ? "open" : "close")
+    setExpanded(next)
   }
 
+  const rowSummary = (
+    <>
+      <div className="gb-row-head">
+        {room && project && (
+          <span className="gb-space">
+            <WorkspaceLogo projectId={project.id} logoId={project.logo?.show?.id} size={14} surface="plate" />
+            <span>{project.name}</span>
+          </span>
+        )}
+        {q.n !== undefined && <span className="gb-qnum">#{q.n}</span>}
+        <span className="gb-row-title">{q.title}</span>
+      </div>
+
+      {rowKind === "run" ? (
+        <RunningPartySummary
+          hero={owner ? hero : undefined}
+          workers={owner ? glance.now : []}
+          statusNow={status.now}
+          eta={owner ? glance.eta : undefined}
+          owner={owner}
+          now={overrideNow}
+        />
+      ) : (
+        <span className="gb-row-why">{status.now}</span>
+      )}
+    </>
+  )
+
   return (
-    <div ref={cardRef} style={{ minWidth: 0 }}>
-      <Plate
-        as="article"
-        tone={tone}
-        cut={showNeeds ? "md" : "sm"}
-        pad={full ? "sm" : "sm"}
-        selected={selected || chosen}
-        className="gb-card"
-        data-quest={q.id}
-        data-state={q.state}
-        data-group={status.group}
-        data-needs={showNeeds || undefined}
-        data-full={full || undefined}
-        data-chosen={chosen || undefined}
-        data-changed={changed || undefined}
-        data-guest={!owner || undefined}
-        onClick={e => {
-          if ((e.target as Element)?.closest("button, a, summary, details, textarea, input")) return
-          onSelect?.(q)
-        }}
-      >
-        {changed && <span className="gb-card-flash" aria-hidden="true" />}
+    <article
+      ref={rowRef}
+      className="gb-row"
+      data-quest={q.id}
+      data-state={q.state}
+      data-group={status.group}
+      data-row={rowKind}
+      data-needs={showNeeds || undefined}
+      data-full={full || undefined}
+      data-chosen={chosen || undefined}
+      data-selected={selected || chosen || undefined}
+      data-changed={changed || undefined}
+      data-part-done={partDone || undefined}
+      data-expanded={isOpen || undefined}
+      data-guest={!owner || undefined}
+    >
+      {changed && <span className="gb-row-flash" aria-hidden="true" />}
 
-        <header className="gb-card-head">
-          {owner && (
-            <SigilFrame
-              sigil={hero?.avatar}
-              vacant={!hero}
-              kind="leader"
-              tone={tone}
-              size={full ? 38 : 32}
-              active={status.group === "run"}
-            />
+      {/* Compact Row Top: Quest Art (+ Leader Being on Running) | Title & 1-line status | Primary Action */}
+      <div className="gb-row-top">
+        <div className="gb-row-art">
+          <QuestArt q={q} size={rowKind === "run" ? 36 : 34} />
+          {owner && rowKind === "run" && (
+            <span className="gb-being-badge" title={hero ? `${hero.name} (Lv ${hero.level})` : "Leader at work"}>
+              <BeingArt hero={hero} state={beingStateForQuest(q)} size={22} />
+            </span>
           )}
-          <div className="gb-card-id">
-            <div className="gb-card-meta">
-              {room && project && (
-                <span className="gb-space">
-                  <WorkspaceLogo projectId={project.id} logoId={project.logo?.show?.id} size={15} surface="plate" />
-                  <span>{project.name}</span>
-                </span>
-              )}
-              {q.n !== undefined && <span className="gb-qnum">Quest {q.n}</span>}
-              <Tag tone={tone} pulse={status.group === "run"} shape={tagShape}>
-                {glance.state}
-              </Tag>
-              {owner && glance.eta && (
-                <Tip text={glance.eta.why ?? `Estimated ${formatEta(glance.eta)} until live.`}>
-                  <span className="gk-eta">
-                    <Glyph name="clock" size={12} />
-                    <span>{formatEta(glance.eta)}</span>
-                  </span>
-                </Tip>
-              )}
-              {owner && <CardAge q={q} now={overrideNow} />}
-            </div>
-            <h3 className="gb-card-title">
-              {owner ? <a href={href} aria-current={chosen ? "page" : undefined}>{q.title}</a> : q.title}
-            </h3>
-          </div>
-        </header>
-
-        <div className="gb-status" aria-live="polite" aria-atomic="true">
-          <p className="gb-status-now">{status.now}</p>
-          <p className="gb-status-next">{status.next}</p>
-          <p className="gb-status-you" data-calm={!status.needs || undefined}>{status.you}</p>
+          {owner && rowKind !== "run" && !isOpen && (
+            <span className="face" aria-hidden="true" />
+          )}
         </div>
 
-        {owner && glance.now.length > 0 && <LiveWorkers items={glance.now} now={overrideNow} />}
-
-        <Meter value={glance.progress} parts={parts} tone={tone} size="sm" />
-
-        <CardStepLine q={q} qSteps={qSteps} usualMap={usualMap} guest={!owner} />
-
-        {q.state === "asking" && q.plan?.summary && (
-          <Clamp text={q.plan.summary} className="gb-summary" limit={full ? 360 : 180} />
-        )}
-
-        {owner && q.state === "asking" && q.plan && (q.plan.assumed.length > 0 || q.plan.risks.length > 0) && (
-          <div className="gb-decide">
-            <ClampList title="Taken for granted" items={q.plan.assumed} max={full ? 6 : 2} limitChars={full ? 180 : 120} />
-            <ClampList title="What can go wrong" items={q.plan.risks} max={full ? 6 : 2} limitChars={full ? 180 : 120} />
+        {expandable && owner ? (
+          <button
+            type="button"
+            className="gb-row-main"
+            aria-expanded={isOpen}
+            onClick={toggleOpen}
+          >
+            {rowSummary}
+          </button>
+        ) : (
+          <div className="gb-row-main" onClick={expandable ? toggleOpen : () => onSelect?.(q)}>
+            {rowSummary}
           </div>
         )}
 
-        {owner && q.state === "push?" && !!q.evidence?.length && (
-          <div className="gb-decide">
-            <ClampList title="What the Judge saw" items={q.evidence} max={full ? 3 : 1} limitChars={full ? 200 : 140} />
+        <div className="gb-row-act">
+          {showPrimaryOnRow ? (
+            <Button
+              kind={showNeeds ? "you" : "main"}
+              size="sm"
+              data-main-button=""
+              tip={status.next}
+              onClick={() => tell(primaryAct.what, primaryAct.text)}
+            >
+              {primaryAct.label}
+            </Button>
+          ) : rowKind === "run" ? (
+            <Tag tone="run" pulse shape="dot">{glance.state}</Tag>
+          ) : !isOpen ? (
+            <Tag tone={rowTone} shape={showNeeds ? "bolt" : "dot"}>{glance.state}</Tag>
+          ) : null}
+        </div>
+      </div>
+
+      {/* In compact row mode: ONLY the thin filling line (no tiny unreadable step words!) */}
+      {rowKind !== "done" && (
+        <div className="gb-row-bar">
+          <Meter value={glance.progress} parts={parts} tone={rowTone} size="sm" />
+        </div>
+      )}
+
+      {/* Unfolded in-place detail card (or always open for standalone QuestCardView) */}
+      {isOpen && (
+        <div className="gb-row-detail">
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              {owner && (
+                <BeingArt hero={hero} state={beingStateForQuest(q)} size={28} />
+              )}
+              <Tag tone={rowTone} pulse={rowKind === "run"} shape={showNeeds ? "bolt" : "dot"}>
+                {glance.state}
+              </Tag>
+              {owner && hero && <small style={{ color: "var(--silver)", fontWeight: 600 }}>{hero.name}</small>}
+            </div>
+            {owner && <CardAge q={q} now={overrideNow} />}
           </div>
-        )}
 
-        {q.state === "delivered" && !hideBuilt && q.built && (
-          <Clamp text={q.built} className="gb-summary" limit={full ? 360 : 180} />
-        )}
-
-        {canAct && (
-          <CardActionRow
-            q={q}
-            status={status}
-            full={full}
-            tell={tell}
-          />
-        )}
-
-        {owner && (
-          <div className="gb-card-foot">
-            <a className="gb-open-link" href={href} aria-current={chosen ? "page" : undefined}>
-              Open the quest
-            </a>
+          <div className="gb-status" aria-live="polite" aria-atomic="true">
+            <p className="gb-status-now">{status.now}</p>
+            <p className="gb-status-next">{status.next}</p>
+            <p className="gb-status-you" data-calm={!status.needs || undefined}>{status.you}</p>
           </div>
-        )}
 
-        {owner && <CardDetails q={q} tasks={tasks} />}
-      </Plate>
-    </div>
+          {owner && glance.now.length > 0 && <LiveWorkers items={glance.now} now={overrideNow} />}
+
+          <CardStepLine q={q} qSteps={qSteps} usualMap={usualMap} guest={!owner} />
+
+          {q.state === "asking" && q.plan?.summary && (
+            <Clamp text={q.plan.summary} className="gb-summary" limit={full ? 360 : 180} />
+          )}
+
+          {owner && q.state === "asking" && q.plan && (q.plan.assumed.length > 0 || q.plan.risks.length > 0) && (
+            <div className="gb-decide">
+              <ClampList title="Taken for granted" items={q.plan.assumed} max={full ? 6 : 2} limitChars={full ? 180 : 120} />
+              <ClampList title="What can go wrong" items={q.plan.risks} max={full ? 6 : 2} limitChars={full ? 180 : 120} />
+            </div>
+          )}
+
+          {/* Green is strictly for proof! */}
+          {owner && q.state === "push?" && !!q.evidence?.length && (
+            <div className="gb-decide" data-proof="true">
+              <ClampList title="What the Angel saw" items={q.evidence} max={full ? 3 : 1} limitChars={full ? 200 : 140} />
+            </div>
+          )}
+
+          {q.state === "delivered" && !hideBuilt && q.built && (
+            <Clamp text={q.built} className="gb-summary" limit={full ? 360 : 180} />
+          )}
+
+          {canAct && (
+            <CardActionRow
+              q={q}
+              status={status}
+              full={full}
+              tell={tell}
+              hidePrimary={showPrimaryOnRow}
+            />
+          )}
+
+          {owner && (
+            <div className="gb-card-foot">
+              <a className="gb-open-link" href={href} aria-current={chosen ? "page" : undefined}>
+                Open the quest
+              </a>
+            </div>
+          )}
+
+          {owner && <CardDetails q={q} tasks={tasks} />}
+        </div>
+      )}
+    </article>
   )
 })
 
@@ -1433,7 +1622,8 @@ export const QuestCard = memo(function QuestCard({
   chosen,
   selected,
   changed,
-  compact,
+  partDone,
+  expandable,
   room,
   hideBuilt,
   project: projectProp,
@@ -1446,7 +1636,8 @@ export const QuestCard = memo(function QuestCard({
   chosen?: boolean
   selected?: boolean
   changed?: boolean
-  compact?: boolean
+  partDone?: boolean
+  expandable?: boolean
   room?: Room
   hideBuilt?: boolean
   project?: Project
@@ -1479,6 +1670,8 @@ export const QuestCard = memo(function QuestCard({
       tasks={tasks}
       hero={hero}
       project={project}
+      allQuests={live.quest}
+      servers={live.server}
       usualMap={usualMap}
       titleOf={titleOf}
       owner={owner}
@@ -1487,7 +1680,8 @@ export const QuestCard = memo(function QuestCard({
       chosen={chosen}
       selected={selected}
       changed={changed}
-      compact={compact}
+      partDone={partDone}
+      expandable={expandable}
       room={room}
       hideBuilt={hideBuilt}
       tell={tell}
@@ -1497,7 +1691,7 @@ export const QuestCard = memo(function QuestCard({
 })
 
 // ==========================================================================
-// 6. DEPENDENCY CHAIN PLATE ("8 wait for Quest 11")
+// 7. DEPENDENCY CHAIN ("8 wait for Quest 11")
 // ==========================================================================
 
 const ChainPlate = memo(function ChainPlate({
@@ -1538,9 +1732,12 @@ const ChainPlate = memo(function ChainPlate({
           : "wait"
     : "wait"
 
+  const chainSet = useMemo(() => new Set([chain.blockerN, ...chain.extraBlockers]), [chain.blockerN, chain.extraBlockers])
+
   return (
-    <Plate as="section" tone="wait" cut="sm" pad="sm" className="gb-chain" data-chain={chain.blockerN}>
+    <section className="gb-chain" data-chain={chain.blockerN}>
       <div className="gb-chain-head">
+        {bq && <QuestArt q={bq} size={28} />}
         <div className="gb-chain-main">
           <div className="gb-chain-title">
             <ChainGlyph />
@@ -1549,22 +1746,17 @@ const ChainPlate = memo(function ChainPlate({
             </span>
             {bq && (
               <Tag tone={blockerTone} pulse={blockerTone === "run"}>
-                {badge(bq, { guest: !owner })}
+                {angelWords(badge(bq, { guest: !owner }))}
               </Tag>
             )}
           </div>
           {(bq || chain.extraBlockers.length > 0) && (
             <p className="gb-chain-blocker">
-              {bq && (
-                blockerHref ? (
-                  <a href={blockerHref}>{bq.title}</a>
-                ) : (
-                  <span>{bq.title}</span>
-                )
-              )}
+              {bq && (blockerHref ? <a href={blockerHref}>{bq.title}</a> : <span>{bq.title}</span>)}
               {chain.extraBlockers.length > 0 && (
                 <span>
-                  {bq ? " · " : ""}Also behind {chain.extraBlockers.map(n => `#${n}`).join(", ")}
+                  {bq ? " · " : ""}Also behind {chain.extraBlockers.slice(0, 4).map(n => `#${n}`).join(", ")}
+                  {chain.extraBlockers.length > 4 ? ` +${chain.extraBlockers.length - 4}` : ""}
                 </span>
               )}
             </p>
@@ -1586,7 +1778,6 @@ const ChainPlate = memo(function ChainPlate({
         {shown.map(q => {
           const href = `#${questPath(q, room)}`
           const isSel = q.id === selectedId || q.id === chosen
-          const chainSet = new Set([chain.blockerN, ...chain.extraBlockers])
           const extraForRow = (q.behind ?? []).filter(n => !chainSet.has(n))
           return (
             <div
@@ -1612,39 +1803,33 @@ const ChainPlate = memo(function ChainPlate({
                   </span>
                 )}
               </div>
-              {owner && !locked && (
+              {owner && !locked && isBehind(q) && (
                 <div className="gb-wait-row-acts">
-                  {isBehind(q) && (
-                    <Button
-                      kind="quiet"
-                      size="sm"
-                      tip="Start building now without waiting for the blocker quest."
-                      onClick={() => tell(q.id, "anyway")}
-                    >
-                      Start anyway
-                    </Button>
-                  )}
+                  <Button
+                    kind="quiet"
+                    size="sm"
+                    tip="Start building now without waiting for the blocker quest."
+                    onClick={() => tell(q.id, "anyway")}
+                  >
+                    Start anyway
+                  </Button>
                 </div>
               )}
             </div>
           )
         })}
         {hiddenCount > 0 && (
-          <Button
-            kind="quiet"
-            size="sm"
-            onClick={() => setExpanded(true)}
-          >
+          <Button kind="quiet" size="sm" onClick={() => setExpanded(true)}>
             +{hiddenCount} more waiting for Quest {chain.blockerN}
           </Button>
         )}
       </div>
-    </Plate>
+    </section>
   )
 })
 
 // ==========================================================================
-// 7. OPEN NOTES SECTION (Forged replacement for OpenNotes in src/web/board.tsx)
+// 8. OPEN NOTES SECTION
 // ==========================================================================
 
 export function OpenNotesSection({
@@ -1672,7 +1857,7 @@ export function OpenNotesSection({
       <div className="gb-section-head">
         <h2 className="gb-section-title">
           <span>Open notes</span>
-          <span className="gk-tab-count">{notes.length}</span>
+          <span className="gb-ftab-n">{notes.length}</span>
         </h2>
       </div>
       <ul className="gb-notes open-notes">
@@ -1698,7 +1883,7 @@ export function OpenNotesSection({
                 <header className="gb-note-head">
                   <b>{who}</b>
                   {roomName && <Tag tone="calm">{roomName}</Tag>}
-                  <small className="gb-age">{span(Math.max(0, now - m.at))} ago</small>
+                  <small className="gb-age" style={{ marginLeft: "auto" }}>{span(Math.max(0, now - m.at))} ago</small>
                 </header>
                 <p className="gb-note-text">{m.text.trim() || "Attached a file"}</p>
                 <small className="gb-note-state" data-state={state}>{label}</small>
@@ -1712,7 +1897,7 @@ export function OpenNotesSection({
 }
 
 // ==========================================================================
-// 8. PURE QUESTS BOARD VIEW (QuestsView)
+// 9. PURE QUESTS BOARD VIEW (QuestsView)
 // ==========================================================================
 
 export type QuestsViewProps = {
@@ -1778,9 +1963,11 @@ export const QuestsView = memo(function QuestsView({
   const [leaderFilter, setLeaderFilter] = useState<string>("all")
   const [selectedId, setSelectedId] = useState<string | undefined>(chosen || undefined)
 
-  // Localized change tracking: highlight ONLY the specific card whose state/progress/round changed.
-  const prevFingerprints = useRef<Map<string, string>>(new Map())
+  // Real-event transition tracking: localized card flash, part-done sound, and live-victory moment!
+  const prevStateRef = useRef<Map<string, { state: Quest["state"]; doneTasks: number; fp: string }>>(new Map())
   const [changedIds, setChangedIds] = useState<Record<string, true>>({})
+  const [partDoneIds, setPartDoneIds] = useState<Record<string, true>>({})
+  const [justLiveIds, setJustLiveIds] = useState<Record<string, true>>({})
 
   const projectById = useMemo(() => {
     const m = new Map<string, Project>()
@@ -1832,43 +2019,83 @@ export const QuestsView = memo(function QuestsView({
     return m
   }, [guest, allQuests, quests, tasks, project])
 
-  // Track localized per-quest state changes without re-rendering or jumping untouched cards.
+  // Detect live changes: part done (small sound + bar fill), quest goes live (ONE big lit-red moment), localized card flash.
   useEffect(() => {
-    const next = new Map<string, string>()
+    const next = new Map<string, { state: Quest["state"]; doneTasks: number; fp: string }>()
     const newlyChanged: string[] = []
+    const newlyPartDone: string[] = []
+    const newlyLive: string[] = []
+
     for (const q of quests) {
       const qTasks = tasksByQuest.get(q.id) ?? []
       const doneT = qTasks.filter(t => t.state === "done").length
       const runT = qTasks.filter(t => t.state === "running").length
       const fp = `${q.state}|${q.round}|${doneT}/${qTasks.length}|${runT}|${q.wants?.model ?? ""}|${q.anyway ? 1 : 0}`
-      next.set(q.id, fp)
-      const prev = prevFingerprints.current.get(q.id)
-      if (prev !== undefined && prev !== fp) newlyChanged.push(q.id)
+      next.set(q.id, { state: q.state, doneTasks: doneT, fp })
+      const prev = prevStateRef.current.get(q.id)
+      if (!prev) continue
+      if (prev.fp !== fp) newlyChanged.push(q.id)
+      if (doneT > prev.doneTasks) newlyPartDone.push(q.id)
+      if (prev.state !== "delivered" && q.state === "delivered") newlyLive.push(q.id)
     }
-    prevFingerprints.current = next
-    if (!newlyChanged.length) return
-    setChangedIds(cur => {
-      const copy = { ...cur }
-      for (const id of newlyChanged) copy[id] = true
-      return copy
-    })
-    const timer = setTimeout(() => {
-      setChangedIds(cur => {
+    prevStateRef.current = next
+
+    if (newlyLive.length) {
+      playMomentSound("live")
+      vibrateMoment("live")
+      setJustLiveIds(cur => {
         const copy = { ...cur }
-        for (const id of newlyChanged) delete copy[id]
+        for (const id of newlyLive) copy[id] = true
         return copy
       })
-    }, 1600)
+    } else if (newlyPartDone.length) {
+      feel("tick", { gesture: false })
+      setPartDoneIds(cur => {
+        const copy = { ...cur }
+        for (const id of newlyPartDone) copy[id] = true
+        return copy
+      })
+    }
+
+    if (!newlyChanged.length && !newlyPartDone.length && !newlyLive.length) return
+    if (newlyChanged.length) {
+      setChangedIds(cur => {
+        const copy = { ...cur }
+        for (const id of newlyChanged) copy[id] = true
+        return copy
+      })
+    }
+    const timer = setTimeout(() => {
+      if (newlyChanged.length) {
+        setChangedIds(cur => {
+          const copy = { ...cur }
+          for (const id of newlyChanged) delete copy[id]
+          return copy
+        })
+      }
+      if (newlyPartDone.length) {
+        setPartDoneIds(cur => {
+          const copy = { ...cur }
+          for (const id of newlyPartDone) delete copy[id]
+          return copy
+        })
+      }
+      if (newlyLive.length) {
+        setJustLiveIds(cur => {
+          const copy = { ...cur }
+          for (const id of newlyLive) delete copy[id]
+          return copy
+        })
+      }
+    }, 2000)
     return () => clearTimeout(timer)
   }, [quests, tasksByQuest])
 
-  // Open owner suggestions (never shown to guests or in rooms)
   const openSuggestions = useMemo(
     () => (guest || inRoom ? [] : suggestions.filter(m => m.suggest?.state === "open")),
     [guest, inRoom, suggestions],
   )
 
-  // Unfiltered grouping for counts, telemetry, and summary sentence
   const allGrouped = useMemo(() => {
     const latest = (a: Quest, b: Quest) => (b.n ?? 0) - (a.n ?? 0)
     const doneNewest = (a: Quest, b: Quest) =>
@@ -1897,7 +2124,6 @@ export const QuestsView = memo(function QuestsView({
     return { buckets, statusById }
   }, [quests, projectById, titleByProject, tasksByQuest, guest, overrideNow])
 
-  // Developer telemetry (owner only)
   const telemetry = useMemo(() => {
     if (guest) return undefined
     return computeBoardTelemetry({
@@ -1912,7 +2138,6 @@ export const QuestsView = memo(function QuestsView({
     })
   }, [guest, quests, tasksByQuest, servers, project, notes, usualByProject, etaModelByProject, refNow])
 
-  // Leader filter options (owner only)
   const leaderOptions = useMemo(() => {
     if (guest) return []
     const counts = new Map<string, number>()
@@ -1928,7 +2153,6 @@ export const QuestsView = memo(function QuestsView({
     return items
   }, [guest, quests, leaderById])
 
-  // Apply text + state + leader filters
   const qNorm = query.trim().toLowerCase()
   const isFiltered = !!qNorm || stateFilter !== "all" || leaderFilter !== "all"
 
@@ -2005,7 +2229,6 @@ export const QuestsView = memo(function QuestsView({
   const visibleOlderDone = effectiveDoneOpen ? (showAllDone ? olderDone : olderDone.slice(0, DONE_PAGE)) : []
   const hiddenOlderDone = effectiveDoneOpen ? Math.max(0, olderDone.length - visibleOlderDone.length) : 0
 
-  // Ordered flat list of currently navigable quests for j / k / Enter keyboard navigation
   const navigableQuests = useMemo(() => {
     const list: Quest[] = []
     list.push(...filtered.you)
@@ -2089,10 +2312,11 @@ export const QuestsView = memo(function QuestsView({
         waitCount: allGrouped.buckets.wait.length,
         chains: allWaitGroups,
         todayCount: allTodayWins.length,
+        nextLive: telemetry?.nextLive,
         guest,
         openSuggestions: openSuggestions.length,
       }),
-    [allGrouped.buckets, allWaitGroups, allTodayWins.length, guest, openSuggestions.length],
+    [allGrouped.buckets, allWaitGroups, allTodayWins.length, telemetry?.nextLive, guest, openSuggestions.length],
   )
 
   const handleTell = useCallback(
@@ -2102,12 +2326,12 @@ export const QuestsView = memo(function QuestsView({
 
   const historyBtn =
     !guest && !room && project && onHistory ? (
-      <Button kind="quiet" size="sm" className="board-history" onClick={onHistory}>
+      <button type="button" className="gb-history-link board-history" onClick={onHistory}>
         History
-      </Button>
+      </button>
     ) : null
 
-  const cardNode = (q: Quest, compact?: boolean) => {
+  const rowNode = (q: Quest) => {
     const p = projectById.get(q.project)
     const tMap = titleByProject.get(q.project)
     const titleOf = (n: number) => tMap?.get(n)
@@ -2128,10 +2352,12 @@ export const QuestsView = memo(function QuestsView({
         owner={owner}
         locked={!!p?.archived}
         full
-        compact={compact}
+        expandable
+        defaultExpanded={q.id === chosen}
         chosen={q.id === chosen}
         selected={q.id === selectedId}
         changed={!!changedIds[q.id]}
+        partDone={!!partDoneIds[q.id]}
         room={room}
         tell={(what, text) => handleTell(q.id, what, text)}
         now={overrideNow}
@@ -2140,23 +2366,22 @@ export const QuestsView = memo(function QuestsView({
     )
   }
 
-  // Empty board state (still shows developer telemetry & History for owner)
+  // Empty board state
   if (!quests.length && !notes.length && !openSuggestions.length) {
     return (
       <div className="gb-root board-quests">
         {owner && telemetry && (
-          <div className="gb-telemetry" aria-label="Board telemetry">
-            <div className="gb-telem-items">
+          <div className="gb-dev-line" role="region" aria-label="Developer telemetry">
+            <div className="gb-dev-items">
               {telemetry.items.map(it => (
-                <Tip key={it.key} text={it.tip} title={it.label} tone={it.tone}>
-                  <button type="button" className="gb-telem-item" data-tone={it.tone ?? "calm"}>
-                    <span className="gb-telem-k">{it.label}</span>
-                    <span className="gb-telem-v">{it.value}</span>
+                <Tip key={it.key} text={it.tip} title={it.title} tone={it.tone}>
+                  <button type="button" className="gb-dev-item" data-telem={it.key} data-tone={it.tone ?? "calm"}>
+                    {it.text}
                   </button>
                 </Tip>
               ))}
             </div>
-            {historyBtn && <div className="gb-telem-tools">{historyBtn}</div>}
+            {historyBtn}
           </div>
         )}
         <Empty
@@ -2174,125 +2399,82 @@ export const QuestsView = memo(function QuestsView({
   const hasMainCol = filtered.you.length > 0 || openSuggestions.length > 0 || notes.length > 0 || filtered.run.length > 0
   const hasSideCol = waitGroups.length > 0 || todayWins.length > 0 || olderDone.length > 0
   const splitDesktop = hasMainCol && hasSideCol
-  const hudTone: Tone =
-    owner && youTotal > 0
-      ? "you"
-      : telemetry && telemetry.issues.total > 0
-        ? "bad"
-        : allGrouped.buckets.run.length > 0
-          ? "run"
-          : "calm"
 
-  const toggleFilter = (next: StateFilter) => {
-    feel("switch")
-    setStateFilter(cur => (cur === next ? "all" : next))
-  }
+  const filterTabs: { id: StateFilter; label: string; count?: number; tone?: Tone }[] = [
+    { id: "all", label: "All", count: quests.length + openSuggestions.length },
+    { id: "you", label: guest ? "For owner" : "Needs you", count: youTotal, tone: youTotal > 0 ? "you" : undefined },
+    { id: "run", label: "Running", count: allGrouped.buckets.run.length, tone: allGrouped.buckets.run.length > 0 ? "run" : undefined },
+    { id: "wait", label: "Waiting", count: allGrouped.buckets.wait.length },
+    { id: "done", label: "Done", count: allGrouped.buckets.done.length },
+  ]
 
   return (
     <div className="gb-root board-quests" data-guest={guest || undefined}>
-      {/* 1. Quiet Developer Telemetry Line (owner only, tabular figures with tap/hover tooltips) */}
-      {owner && telemetry && (
-        <div className="gb-telemetry" role="region" aria-label="Developer telemetry">
-          <div className="gb-telem-items">
-            {telemetry.items.map(it => (
-              <Tip key={it.key} text={it.tip} title={it.label} tone={it.tone}>
-                <button
-                  type="button"
-                  className="gb-telem-item"
-                  data-telem={it.key}
-                  data-tone={it.tone ?? "calm"}
-                >
-                  <span className="gb-telem-k">{it.label}</span>
-                  <span className="gb-telem-v">{it.value}</span>
-                </button>
-              </Tip>
+      {/* UNFRAMED TOP COMMAND HEAD (zero gold, zero frame) */}
+      <header className="gb-head" aria-label="Board summary">
+        {/* 1. Quiet developer line without a frame, plain words with tooltips */}
+        {owner && telemetry && (
+          <div className="gb-dev-line" role="region" aria-label="Developer telemetry">
+            <div className="gb-dev-items">
+              {telemetry.items.map(it => (
+                <Tip key={it.key} text={it.tip} title={it.title} tone={it.tone}>
+                  <button
+                    type="button"
+                    className="gb-dev-item"
+                    data-telem={it.key}
+                    data-tone={it.tone ?? "calm"}
+                  >
+                    {it.text}
+                  </button>
+                </Tip>
+              ))}
+            </div>
+            {historyBtn}
+          </div>
+        )}
+
+        {/* 2. One line for the whole board */}
+        <div className="gb-summary-row">
+          <p className="gb-summary-line">{summaryLine}</p>
+          {owner && telemetry && telemetry.issues.total > 0 && (
+            <button
+              type="button"
+              className="gb-alert-inline"
+              onClick={() => {
+                feel("switch")
+                setStateFilter("you")
+              }}
+            >
+              <Glyph name="repair" size={12} />
+              <span>{telemetry.issues.summary}</span>
+            </button>
+          )}
+        </div>
+
+        {/* 3. Filter tabs (counts live here!) + 16px search + Leader select */}
+        <div className="gb-filter-bar">
+          <div className="gb-state-tabs" role="group" aria-label="Filter by state">
+            {filterTabs.map(t => (
+              <button
+                key={t.id}
+                type="button"
+                className="gb-ftab"
+                data-group={t.id}
+                aria-pressed={stateFilter === t.id}
+                onClick={() => {
+                  feel("switch")
+                  setStateFilter(cur => (cur === t.id && t.id !== "all" ? "all" : t.id))
+                }}
+              >
+                <span>{t.label}</span>
+                {t.count !== undefined && t.count > 0 && (
+                  <span className="gb-ftab-n" data-tone={t.tone}>{t.count}</span>
+                )}
+              </button>
             ))}
           </div>
-          {historyBtn && <div className="gb-telem-tools">{historyBtn}</div>}
-        </div>
-      )}
 
-      {/* 2. 5-Second Command Glance HUD + State Counters + Search & Leader Filter */}
-      <Plate as="section" tone={hudTone} cut="md" pad="sm" className="gb-hud-bar" aria-label="Board summary">
-        <div className="gb-hud-top">
-          <div className="gb-hud-copy">
-            <p className="gb-hud-line">{summaryLine}</p>
-            <div className="gb-hud-sub">
-              {owner && telemetry?.nextLive && (
-                <Tip
-                  text={`Closest to live: Quest #${telemetry.nextLive.quest.n} (${telemetry.nextLive.quest.title}). ${telemetry.nextLive.eta.why ?? ""}`}
-                  title="Next live ETA"
-                >
-                  <span className="gb-next-live">
-                    <Glyph name="clock" size={13} />
-                    <span>Next live in {formatEta(telemetry.nextLive.eta)}</span>
-                  </span>
-                </Tip>
-              )}
-              {owner && telemetry && telemetry.issues.total > 0 && (
-                <button
-                  type="button"
-                  className="gb-alert-btn"
-                  onClick={() => {
-                    feel("switch")
-                    setStateFilter("you")
-                  }}
-                >
-                  <Glyph name="repair" size={13} />
-                  <span>{telemetry.issues.summary}</span>
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* 4 forged quick-glance counters that also act as 1-tap state filters */}
-        <div className="gb-counters" role="group" aria-label="Filter by state">
-          <button
-            type="button"
-            className="gb-counter"
-            data-tone={youTotal > 0 ? "you" : "calm"}
-            aria-pressed={stateFilter === "you"}
-            onClick={() => toggleFilter("you")}
-          >
-            <span className="gb-counter-n"><CountUp value={youTotal} /></span>
-            <span className="gb-counter-l">{guest ? "For owner" : "Needs you"}</span>
-          </button>
-          <button
-            type="button"
-            className="gb-counter"
-            data-tone={allGrouped.buckets.run.length > 0 ? "run" : "calm"}
-            aria-pressed={stateFilter === "run"}
-            onClick={() => toggleFilter("run")}
-          >
-            <span className="gb-counter-n"><CountUp value={allGrouped.buckets.run.length} /></span>
-            <span className="gb-counter-l">Running</span>
-          </button>
-          <button
-            type="button"
-            className="gb-counter"
-            data-tone={allGrouped.buckets.wait.length > 0 ? "wait" : "calm"}
-            aria-pressed={stateFilter === "wait"}
-            onClick={() => toggleFilter("wait")}
-          >
-            <span className="gb-counter-n"><CountUp value={allGrouped.buckets.wait.length} /></span>
-            <span className="gb-counter-l">Waiting</span>
-          </button>
-          <button
-            type="button"
-            className="gb-counter"
-            data-tone={allTodayWins.length > 0 ? "done" : "calm"}
-            aria-pressed={stateFilter === "done"}
-            onClick={() => toggleFilter("done")}
-          >
-            <span className="gb-counter-n"><CountUp value={allGrouped.buckets.done.length} /></span>
-            <span className="gb-counter-l">Done</span>
-          </button>
-        </div>
-
-        {/* Filter bar: 16px search + Leader select (owner only) + keyboard hint */}
-        {quests.length > 0 && (
-          <div className="gb-filters">
+          <div className="gb-filter-inputs">
             <div className="gb-search-wrap">
               <span className="gb-search-icon"><SearchGlyph /></span>
               <input
@@ -2307,7 +2489,7 @@ export const QuestsView = memo(function QuestsView({
                     else e.currentTarget.blur()
                   }
                 }}
-                placeholder="Filter quests…"
+                placeholder="Filter…"
                 aria-label="Filter quests"
                 autoCapitalize="none"
                 spellCheck={false}
@@ -2337,7 +2519,7 @@ export const QuestsView = memo(function QuestsView({
                   setLeaderFilter(e.target.value)
                 }}
               >
-                <option value="all">All Leaders</option>
+                <option value="all">Leaders</option>
                 {leaderOptions.map(l => (
                   <option key={l.id} value={l.id}>
                     {l.name} ({l.count})
@@ -2361,11 +2543,11 @@ export const QuestsView = memo(function QuestsView({
             )}
 
             <span className="gb-filter-hint" aria-hidden="true">
-              <kbd className="gk-kbd">j</kbd>/<kbd className="gk-kbd">k</kbd> move · <kbd className="gk-kbd">Enter</kbd> open · <kbd className="gk-kbd">?</kbd> keys
+              <kbd className="gk-kbd">j</kbd>/<kbd className="gk-kbd">k</kbd> · <kbd className="gk-kbd">Enter</kbd> · <kbd className="gk-kbd">?</kbd>
             </span>
           </div>
-        )}
-      </Plate>
+        </div>
+      </header>
 
       {/* Filtered empty state */}
       {isFiltered && totalMatches === 0 && !openSuggestions.length ? (
@@ -2388,7 +2570,7 @@ export const QuestsView = memo(function QuestsView({
         />
       ) : (
         <div className="gb-deck" data-split={splitDesktop || undefined}>
-          {/* PRIMARY COMMAND COLUMN: Needs you (+ suggestions), Open notes, Running */}
+          {/* PRIMARY COMMAND COLUMN: Needs you (+ suggestions), Running (the heart!), Open notes */}
           {hasMainCol && (
             <div className="gb-col-main">
               {(filtered.you.length > 0 || (openSuggestions.length > 0 && (stateFilter === "all" || stateFilter === "you"))) && (
@@ -2400,13 +2582,13 @@ export const QuestsView = memo(function QuestsView({
                       data-needs={!guest || undefined}
                     >
                       <span>{youTitle}</span>
-                      <span className="gk-tab-count" data-tone="you">
+                      <span className="gb-ftab-n" data-tone="you">
                         {filtered.you.length + (stateFilter === "all" || stateFilter === "you" ? openSuggestions.length : 0)}
                       </span>
                     </h2>
                   </div>
-                  <div className="gb-cards" data-cols={filtered.you.length + openSuggestions.length >= 2 ? "2" : undefined}>
-                    {filtered.you.map(q => cardNode(q))}
+                  <div className="gb-rows">
+                    {filtered.you.map(q => rowNode(q))}
                     {(stateFilter === "all" || stateFilter === "you")
                       && openSuggestions.map(m => (
                         <SuggestionCardView
@@ -2414,9 +2596,24 @@ export const QuestsView = memo(function QuestsView({
                           m={m}
                           project={projectById.get(m.project)}
                           connected={connected}
+                          compact
                           onAct={onSuggest}
                         />
                       ))}
+                  </div>
+                </section>
+              )}
+
+              {filtered.run.length > 0 && (
+                <section className="gb-section" aria-label="Running">
+                  <div className="gb-section-head">
+                    <h2 className="gb-section-title group-head" data-group="run">
+                      <span>Running</span>
+                      <span className="gb-ftab-n" data-tone="run">{filtered.run.length}</span>
+                    </h2>
+                  </div>
+                  <div className="gb-rows" data-cols={filtered.run.length >= 2 ? "2" : undefined}>
+                    {filtered.run.map(q => rowNode(q))}
                   </div>
                 </section>
               )}
@@ -2432,90 +2629,21 @@ export const QuestsView = memo(function QuestsView({
                   now={overrideNow}
                 />
               )}
-
-              {filtered.run.length > 0 && (
-                <section className="gb-section" aria-label="Running">
-                  <div className="gb-section-head">
-                    <h2 className="gb-section-title group-head" data-group="run">
-                      <span>Running</span>
-                      <span className="gk-tab-count" data-tone="run">{filtered.run.length}</span>
-                    </h2>
-                    {owner && telemetry?.nextLive && (
-                      <span className="gb-section-meta">Next live {formatEta(telemetry.nextLive.eta)}</span>
-                    )}
-                  </div>
-                  <div className="gb-cards" data-cols={filtered.run.length >= 2 ? "2" : undefined}>
-                    {filtered.run.map(q => cardNode(q))}
-                  </div>
-                </section>
-              )}
             </div>
           )}
 
-          {/* SECONDARY TACTICAL RAIL: Today's Wins (short row), Waiting & Chains, Folded Older Done */}
+          {/* SECONDARY TACTICAL RAIL: Waiting & Chains, Today's Wins (lit red!), Folded Older Done */}
           {hasSideCol && (
             <div className="gb-col-side">
-              {todayWins.length > 0 && (
-                <section className="gb-section" aria-label="Live today">
-                  <div className="gb-section-head">
-                    <h2 className="gb-section-title" data-group="done">
-                      <Glyph name="check" size={13} />
-                      <span>Live today</span>
-                      <span className="gk-tab-count" data-tone="done">{todayWins.length}</span>
-                    </h2>
-                  </div>
-                  <div className="gb-wins-row">
-                    {todayWins.map(q => {
-                      const href = `#${questPath(q, room)}`
-                      const dur = q.ended && q.at ? formatMs(Math.max(0, q.ended - q.at)) : undefined
-                      const isSel = q.id === selectedId || q.id === chosen
-                      const inner = (
-                        <>
-                          <div className="gb-win-top">
-                            <span>#{q.n} · Live</span>
-                            {owner && dur && <span>{dur}</span>}
-                          </div>
-                          <span className="gb-win-title">{q.title}</span>
-                        </>
-                      )
-                      return owner ? (
-                        <a
-                          key={q.id}
-                          href={href}
-                          className="gb-win-item"
-                          data-quest={q.id}
-                          data-state={q.state}
-                          data-group="done"
-                          data-selected={isSel || undefined}
-                          onClick={() => setSelectedId(q.id)}
-                        >
-                          {inner}
-                        </a>
-                      ) : (
-                        <div
-                          key={q.id}
-                          className="gb-win-item"
-                          data-quest={q.id}
-                          data-state={q.state}
-                          data-group="done"
-                        >
-                          {inner}
-                        </div>
-                      )
-                    })}
-                  </div>
-                </section>
-              )}
-
               {waitGroups.length > 0 && (
                 <section className="gb-section" aria-label="Waiting">
                   <div className="gb-section-head">
                     <h2 className="gb-section-title group-head" data-group="wait">
                       <span>Waiting</span>
-                      <span className="gk-tab-count">{filtered.wait.length}</span>
+                      <span className="gb-ftab-n">{filtered.wait.length}</span>
                     </h2>
                   </div>
-                  <div className="gb-cards">
+                  <div className="gb-rows">
                     {waitGroups.map(item =>
                       item.kind === "chain" ? (
                         <ChainPlate
@@ -2531,9 +2659,68 @@ export const QuestsView = memo(function QuestsView({
                           onSelect={q => setSelectedId(q.id)}
                         />
                       ) : (
-                        cardNode(item.quest, true)
+                        rowNode(item.quest)
                       ),
                     )}
+                  </div>
+                </section>
+              )}
+
+              {/* Live today: LIT ARTERIAL RED (not green!), with the one big moment when a quest goes live */}
+              {todayWins.length > 0 && (
+                <section className="gb-section" aria-label="Live today">
+                  <div className="gb-section-head">
+                    <h2 className="gb-section-title" data-group="live">
+                      <span className="gk-live-pulse" aria-hidden="true" />
+                      <span>Live today</span>
+                      <span className="gb-ftab-n" data-tone="run">{todayWins.length}</span>
+                    </h2>
+                  </div>
+                  <div className="gb-wins-row">
+                    {todayWins.map(q => {
+                      const href = `#${questPath(q, room)}`
+                      const dur = q.ended && q.at ? formatMs(Math.max(0, q.ended - q.at)) : undefined
+                      const isSel = q.id === selectedId || q.id === chosen
+                      const justLive = !!justLiveIds[q.id]
+                      const inner = (
+                        <>
+                          <QuestArt q={q} size={26} />
+                          <div className="gb-win-body">
+                            <div className="gb-win-top">
+                              <span>#{q.n} · Live</span>
+                              {owner && dur && <span>{dur}</span>}
+                            </div>
+                            <span className="gb-win-title">{q.title}</span>
+                          </div>
+                        </>
+                      )
+                      return owner ? (
+                        <a
+                          key={q.id}
+                          href={href}
+                          className="gb-win-item"
+                          data-quest={q.id}
+                          data-state={q.state}
+                          data-group="done"
+                          data-selected={isSel || undefined}
+                          data-just-live={justLive || undefined}
+                          onClick={() => setSelectedId(q.id)}
+                        >
+                          {inner}
+                        </a>
+                      ) : (
+                        <div
+                          key={q.id}
+                          className="gb-win-item"
+                          data-quest={q.id}
+                          data-state={q.state}
+                          data-group="done"
+                          data-just-live={justLive || undefined}
+                        >
+                          {inner}
+                        </div>
+                      )
+                    })}
                   </div>
                 </section>
               )}
@@ -2554,20 +2741,15 @@ export const QuestsView = memo(function QuestsView({
                     <span className="gb-done-left">
                       <Glyph name="check" size={14} />
                       <span>{todayWins.length > 0 ? "Older done" : "Done"}</span>
-                      <span className="gk-tab-count done-count">{olderDone.length}</span>
+                      <span className="gb-ftab-n done-count">{olderDone.length}</span>
                     </span>
                     <Glyph name="down" size={14} className="gb-done-chev" />
                   </button>
                   {effectiveDoneOpen && (
-                    <div className="gb-cards">
-                      {visibleOlderDone.map(q => cardNode(q))}
+                    <div className="gb-rows">
+                      {visibleOlderDone.map(q => rowNode(q))}
                       {hiddenOlderDone > 0 && (
-                        <Button
-                          kind="quiet"
-                          size="sm"
-                          className="show-older"
-                          onClick={() => setAllDone(true)}
-                        >
+                        <Button kind="quiet" size="sm" className="show-older" onClick={() => setAllDone(true)}>
                           Show {hiddenOlderDone} older
                         </Button>
                       )}
@@ -2584,7 +2766,7 @@ export const QuestsView = memo(function QuestsView({
 })
 
 // ==========================================================================
-// 9. BOARD SHELL (Drop-in replacement for src/web/board.tsx's Board)
+// 10. BOARD SHELL (Drop-in replacement for src/web/board.tsx's Board)
 // ==========================================================================
 
 export function Board({
@@ -2607,7 +2789,6 @@ export function Board({
   const roomId = room?.id
   const projectId = project?.id
 
-  // Keep Leaders & Tavern tabs 100% functional until their game pages are plugged in.
   if (tab === "leaders" || tab === "tavern") {
     return <LegacyBoard project={project} room={room} view={view} quest={quest} />
   }
@@ -2674,7 +2855,7 @@ export function Board({
 
       <div className="gb-panel panel">
         {archived && (
-          <Plate tone="wait" cut="sm" pad="sm" className="gb-archived archived-bar" role="status" style={{ marginBottom: 10 }}>
+          <div className="gb-archived archived-bar" role="status" style={{ marginBottom: 8 }}>
             <p>
               {room
                 ? "This room is archived. Nobody can write here. Quests that were under way go on."
@@ -2689,7 +2870,7 @@ export function Board({
                 Bring it back
               </Button>
             )}
-          </Plate>
+          </div>
         )}
 
         <QuestsView
