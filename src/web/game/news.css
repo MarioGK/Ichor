@@ -240,7 +240,7 @@
   .nw-row-gets {
     font-size: 13px;
     line-height: 1.28;
-    -webkit-line-clamp: 1;
+    -webkit-line-clamp: 3;
   }
 
   .nw-try {

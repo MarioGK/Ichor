@@ -395,6 +395,7 @@ async function auditNewsPage(page: BrowserPage, label: string, width: number, he
   const res = await page.eval<{
     overflow: string[]
     smallTargets: string[]
+    clippedGets: string[]
     badContrast: string[]
     linkInsideButton: number
     hasGoodNotRight: boolean
@@ -412,6 +413,14 @@ async function auditNewsPage(page: BrowserPage, label: string, width: number, he
       const r = el.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) continue;
       if (r.height < 43.5) smallTargets.push((el.textContent || el.className).trim().slice(0, 28) + ":" + Math.round(r.height) + "px");
+    }
+    const clippedGets = [];
+    for (const el of document.querySelectorAll(".nw-row-gets")) {
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") continue;
+      if (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1) {
+        clippedGets.push((el.textContent || "").trim().slice(0, 44) + ":" + el.scrollHeight + ">" + el.clientHeight);
+      }
     }
     const linkInsideButton = document.querySelectorAll("button a, a button").length;
 
@@ -457,11 +466,12 @@ async function auditNewsPage(page: BrowserPage, label: string, width: number, he
     const cardBtns = [...document.querySelectorAll(".nw-card button, .nw-card a")].map(b => (b.textContent || "").trim());
     const hasGoodNotRight = cardBtns.some(t => t === "Good" || t === "Not right");
     const hasLiveToday = (document.querySelector(".wd-page")?.textContent || "").includes("Live today");
-    return { overflow, smallTargets, badContrast, linkInsideButton, hasGoodNotRight, hasLiveToday };
+    return { overflow, smallTargets, clippedGets, badContrast, linkInsideButton, hasGoodNotRight, hasLiveToday };
   })()`)
 
   need(res.overflow.length === 0, `[${label}] Sideways overflow: ${res.overflow.join(", ")}`)
   need(res.smallTargets.length === 0, `[${label}] Tap targets < 44px: ${res.smallTargets.join(", ")}`)
+  need(res.clippedGets.length === 0, `[${label}] News sentence cut off: ${res.clippedGets.join(", ")}`)
   need(res.badContrast.length === 0, `[${label}] Contrast < 4.5:1: ${res.badContrast.join(", ")}`)
   eq(res.linkInsideButton, 0, `[${label}] Link must not sit inside a button`)
   eq(res.hasGoodNotRight, false, `[${label}] Must have no Good or Not right buttons`)
