@@ -122,7 +122,7 @@ for (const q of quests) {
   for (const [field, value] of raw) {
     need(!hasText(html, value), `q-working-4: raw ${field} on the page before the part is opened: ${value}`)
     need(hasText(opened, value), `q-working-4: raw ${field} missing in the opened part: ${value}`)
-    need(!hasText(renderPage(qWork, { target: "task/q-working-4", guest: true }), value) || field === "why" || field === "tried[0]",
+    need(!hasText(renderPage(qWork, { target: "task/q-working-4", guest: true }), value),
       `q-working-4: guest sees ${field}`)
   }
   need(!opened.includes(t4.run.link), "q-working-4: no T3 links")
