@@ -969,22 +969,38 @@ function tryPlaceAndLabel(
     if (!moved) break
   }
 
-  // 4. Exact integer snapping + strict zero-overlap verification/repair for 44x44 tap boxes
+  // 4. Exact integer snapping + strict zero-overlap verification/repair for 44x44 tap boxes & hero badges
   // Process in order (stable!) so earlier quests stay put while newly added / lower-order ones yield.
-  const acceptedTapBoxes: Box[] = []
+  const acceptedObstacles: Box[] = []
   const orderIdx = positioned.map((_, i) => i).sort((a, b) => {
     const pa = positioned[a]!
     const pb = positioned[b]!
     return pa.order - pb.order || pa.id.localeCompare(pb.id)
   })
 
-  function tapValid(tx: number, ty: number): boolean {
+  function heroBoxAt(tx: number, ty: number, r: number): Box {
+    // Matches PlaceSign's .atlas-hero-badge at translate(r - 1, -r + 2) with r=8 circle + 1.5px stroke.
+    const hcx = tx + r - 1
+    const hcy = ty - r + 2
+    const hr = 10
+    return { x: hcx - hr, y: hcy - hr, w: hr * 2, h: hr * 2 }
+  }
+
+  function tapValid(tx: number, ty: number, p: PositionedItem): boolean {
     if (tx < minX || tx > maxX || ty < minY || ty > maxY) return false
     const box: Box = { x: tx - HALF_TAP, y: ty - HALF_TAP, w: TAP_SIZE, h: TAP_SIZE }
     if (rectsOverlap(box, citadel.box, 2)) return false
     if (rectsOverlap(box, citadel.caption, 2)) return false
-    for (let j = 0; j < acceptedTapBoxes.length; j++) {
-      if (rectsOverlap(box, acceptedTapBoxes[j]!, 1)) return false
+    const hb = p.hero ? heroBoxAt(tx, ty, p.r) : null
+    if (hb) {
+      if (!rectInside(hb, bounds)) return false
+      if (rectsOverlap(hb, citadel.box, 2)) return false
+      if (rectsOverlap(hb, citadel.caption, 2)) return false
+    }
+    for (let j = 0; j < acceptedObstacles.length; j++) {
+      const ob = acceptedObstacles[j]!
+      if (rectsOverlap(box, ob, 1)) return false
+      if (hb && rectsOverlap(hb, ob, 1)) return false
     }
     return true
   }
@@ -994,7 +1010,7 @@ function tryPlaceAndLabel(
     let rx = Math.round(clamp(p.x, minX, maxX))
     let ry = Math.round(clamp(p.y, minY, maxY))
 
-    if (!tapValid(rx, ry)) {
+    if (!tapValid(rx, ry, p)) {
       let found: { x: number; y: number } | null = null
       const maxRad = Math.ceil(Math.hypot(W, H))
       for (let rad = 6; rad <= maxRad && !found; rad += 8) {
@@ -1003,7 +1019,7 @@ function tryPlaceAndLabel(
           const ang = (s * Math.PI * 2) / steps
           const nx = Math.round(clamp(rx + Math.cos(ang) * rad, minX, maxX))
           const ny = Math.round(clamp(ry + Math.sin(ang) * rad, minY, maxY))
-          if (tapValid(nx, ny)) {
+          if (tapValid(nx, ny, p)) {
             found = { x: nx, y: ny }
             break
           }
@@ -1014,7 +1030,7 @@ function tryPlaceAndLabel(
         let bestD = Infinity
         for (let gy = minY; gy <= maxY; gy += 6) {
           for (let gx = minX; gx <= maxX; gx += 6) {
-            if (tapValid(gx, gy)) {
+            if (tapValid(gx, gy, p)) {
               const d = Math.hypot(gx - rx, gy - ry)
               if (d < bestD) {
                 bestD = d
@@ -1033,11 +1049,13 @@ function tryPlaceAndLabel(
 
     p.x = rx
     p.y = ry
-    acceptedTapBoxes.push({ x: rx - HALF_TAP, y: ry - HALF_TAP, w: TAP_SIZE, h: TAP_SIZE })
+    acceptedObstacles.push({ x: rx - HALF_TAP, y: ry - HALF_TAP, w: TAP_SIZE, h: TAP_SIZE })
+    if (p.hero) acceptedObstacles.push(heroBoxAt(rx, ry, p.r))
   }
 
-  // Final tap boxes in positioned[] order
+  // Final tap boxes in positioned[] order, plus hero badge obstacles for collision-free labels
   const tapBoxes: Box[] = positioned.map(p => ({ x: p.x - HALF_TAP, y: p.y - HALF_TAP, w: TAP_SIZE, h: TAP_SIZE }))
+  const heroBoxes: Box[] = positioned.filter(p => !!p.hero).map(p => heroBoxAt(p.x, p.y, p.r))
 
   // 5. Collision-free Label Placement (titles >= 13px, sub >= 12px, needs-you first!)
   const labelFont = isCompact ? 13 : isPhone ? 13 : 13.5
@@ -1068,6 +1086,9 @@ function tryPlaceAndLabel(
     if (rectsOverlap(rect, citadel.caption, 2)) return true
     for (let i = 0; i < tapBoxes.length; i++) {
       if (rectsOverlap(rect, tapBoxes[i]!, 2)) return true
+    }
+    for (let i = 0; i < heroBoxes.length; i++) {
+      if (rectsOverlap(rect, heroBoxes[i]!, 2)) return true
     }
     for (let j = 0; j < placedLabelBoxes.length; j++) {
       if (rectsOverlap(rect, placedLabelBoxes[j]!, 2)) return true

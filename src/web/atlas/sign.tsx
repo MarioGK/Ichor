@@ -53,7 +53,7 @@ function SignBody({ place }: { place: PlaceLayout }) {
         strokeDasharray={needs ? undefined : "3 2"}
       />
       <text className="atlas-fold-count" y="4" textAnchor="middle" fill={textFill} fontSize={12}>
-        {state === "planned" ? `+${count}` : count}
+        {state === "planned" ? `+${count}` : state === "unknown" ? (count === 1 ? "?" : `${count}?`) : count}
       </text>
     </>
   }
@@ -222,9 +222,9 @@ export const PlaceSign = memo(function PlaceSign({
     <SignBody place={place} />
 
     {heroAvatar !== undefined && (
-      <g className="atlas-hero-badge" transform={`translate(${r + 4},${-r + 1})`}>
-        <circle className="atlas-hero-pip" r="9" />
-        <image href={sigil(heroAvatar)} x="-6.5" y="-6.5" width="13" height="13" />
+      <g className="atlas-hero-badge" transform={`translate(${r - 1},${-r + 2})`}>
+        <circle className="atlas-hero-pip" r="8" />
+        <image href={sigil(heroAvatar)} x="-5.5" y="-5.5" width="11" height="11" />
       </g>
     )}
   </g>
