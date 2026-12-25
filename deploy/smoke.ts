@@ -4,6 +4,7 @@
 import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { AVATARS } from "../src/level.ts"
 import { hide, looksSecret } from "../src/secret.ts"
 import { say } from "../src/status.ts"
 import type { Quest } from "../src/types.ts"
@@ -531,6 +532,12 @@ try {
   owner2.order("leader", { id: "l-smoke-1", field: "Notifications" })
   const renamedLeader = await owner2.until("Leader field was not updated by owner.", m => m.kind === "leader" && m.doc?.id === "l-smoke-1" && m.doc?.field === "Notifications" && m.doc)
   need(renamedLeader.named === "owner", `Changing Leader field via order must set named='owner', got ${renamedLeader.named}.`)
+
+  // The owner chooses the face of a Leader, and it is kept. A face that nobody drew is refused.
+  owner2.order("leader", { id: "l-smoke-1", avatar: AVATARS })
+  await owner2.until("The chosen face was not saved.", m => m.kind === "leader" && m.doc?.id === "l-smoke-1" && m.doc?.avatar === AVATARS)
+  owner2.order("leader", { id: "l-smoke-1", avatar: AVATARS + 1 })
+  await owner2.until("A face that does not exist was not refused.", m => m.wrong === "There is no such face.")
 
   // Fresh start: guest is refused, owner resets workspace (with forget + Undo) and room (guest sees only [{id, at}], no project.fresh/leaving/routines).
   const guestWrongsBeforeFresh = guest2.told.filter(m => m.wrong === "Only the owner can do that.").length

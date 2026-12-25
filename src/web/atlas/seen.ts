@@ -35,13 +35,64 @@ export function latestUnseenReply(projectId: string, messages: Message[], seenAt
   return newest
 }
 
-/** Plain one-line preview of a God answer for the Atlas banner. */
+const TABLE_SEP_RE = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*$/
+
+/** Convert Markdown tables into plain readable prose so the banner never shows "| Quest | What you get |---|". */
+function flattenMarkdownTables(text: string): string {
+  const lines = text.split(/\r?\n/)
+  const out: string[] = []
+  let i = 0
+
+  while (i < lines.length) {
+    const line = lines[i]!
+    const next = lines[i + 1]
+    // Detect standard GFM table: header row with pipes followed by |---|---| separator
+    if (line.includes("|") && next !== undefined && TABLE_SEP_RE.test(next)) {
+      i += 2 // skip header and separator rows
+      const rowPhrases: string[] = []
+      while (i < lines.length && lines[i]!.includes("|") && !TABLE_SEP_RE.test(lines[i]!)) {
+        const cells = lines[i]!
+          .trim()
+          .replace(/^\|/, "")
+          .replace(/\|$/, "")
+          .split("|")
+          .map(c => c.trim())
+          .filter(Boolean)
+        if (cells.length) {
+          rowPhrases.push(cells.length >= 2 ? `${cells[0]} — ${cells.slice(1).join(", ")}` : cells[0]!)
+        }
+        i++
+      }
+      if (rowPhrases.length) out.push(rowPhrases.join("; "))
+      continue
+    }
+    if (TABLE_SEP_RE.test(line)) {
+      i++
+      continue
+    }
+    // Single stray pipe-formatted line without a separator
+    if (/^\s*\|.*\|\s*$/.test(line)) {
+      const cells = line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim()).filter(Boolean)
+      if (cells.length) out.push(cells.join(" — "))
+      i++
+      continue
+    }
+    out.push(line)
+    i++
+  }
+
+  return out.join(" ")
+}
+
+/** Plain one-line preview of a God answer for the Atlas banner (tables converted to words, never raw pipes). */
 export function oneLineReply(m: Message): string {
   const raw = m.text.trim() || m.suggest?.why || "New answer from the God"
-  return raw
-    .replace(/```[\s\S]*?```/g, " ")
+  const noCode = raw.replace(/```[\s\S]*?```/g, " ")
+  const flat = flattenMarkdownTables(noCode)
+  return flat
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/[*`#>]/g, "")
+    .replace(/\s*\|\s*/g, " — ")
     .replace(/\s+/g, " ")
     .trim()
 }
