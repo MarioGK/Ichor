@@ -9,7 +9,8 @@ Ichor is a companion of [T3 Code](https://github.com/pingdotgg/t3code): every ag
 ```sh
 bun install
 bun run dev                     # http://127.0.0.1:4100, reloads while you write; without TS_KEY the data stays in a local file
-bun run check                   # types, and a start with an empty home
+bun run starts                  # what every version must pass before it goes live: it starts and serves its page, in seconds
+bun run check                   # types and all tests; runs after going live and holds up nobody
 bun run phone                   # phone audit across Chromium + WebKit (on gamma); writes $HOME/ichor/shots/phone-sheet.png (`--update-budget` updates deploy/phone-budget.json)
 bun run ship "what changed"     # check, commit, push; main goes live on beta by itself, in seconds
 bun deploy/ichor.ts help        # Ichor on the command line
