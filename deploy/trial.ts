@@ -12630,6 +12630,135 @@ process.exit(0)
         `Long finding plain must be cut to <= 90 chars: ${JSON.stringify(fLater)}`)
     }
   })
+  const lookPlan = (...tasks: object[]) => json({ summary: "Only look.", hard: 1, tasks, ask: false })
+  const scoutTask = (n: number, title: string, model?: string) => ({ n, title, brief: `Look at ${title}`, role: "scout", done_means: "A report.", files: ["README.md"], after: [], ...(model && { model }) })
+  const scoutSays = (short: string, text: string, suggests: object[] = []) => json({ done: true, result: short, summary: text, suggests })
+  const noCodeWork = (c: ScenarioContext) => need(!c.turns.some(t => /\[(JUDGE|BUILDER|CHECK)/.test(t.title)), `No Judge, builder or check may run: ${c.turns.map(t => t.title).join(", ")}`)
+
+  await scenario("look only: one scout answers, with no Judge, no push and nothing moved", async c => {
+    const p = c.project({ push: "ask", live: "https://live.example.test" })
+    const other = c.store.save("quest", { id: "other-open", n: 90, project: p.id, title: "Other", goal: "Waits.", state: "asking", round: 1, at: Date.now(), files: ["README.md"] })
+    const before = c.mainCommit(p)
+    let prompt = "", history = ""
+    c.agent(byRole({
+      leader: lookPlan(scoutTask(1, "the readme")),
+      scout: t => {
+        prompt = t.message
+        history = [...t.message.matchAll(/^- (\/\S+)$/gm)].map(m => readFileSync(m[1]!, "utf8")).join("\n")
+        return scoutSays("The readme is short.", "## Readme\nIt has one line (README.md:1).", [{ title: "Grow the readme", goal: "Say what this is." }])
+      },
+    }))
+    const q = c.post(p, { title: "Review the readme", goal: "Is the readme good?" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    noCodeWork(c)
+    need(c.mainCommit(p) === before && !done.commit && !done.pushed, "Nothing may reach main.")
+    need(!(c.store.get("quest", other.id) as Kept).moved, "Another quest must not hear that main moved.")
+    need(!done.files?.length, `A scout's files hold up nobody: ${done.files}`)
+    need(done.report?.short === "The readme is short." && done.built === done.report.short && done.report.text.startsWith("## Readme") && !done.report.parts, `Report: ${JSON.stringify(done.report)}`)
+    const said = c.store.all("message").find(m => m.quest === q.id && m.id.startsWith("done-"))
+    need(said?.text === `Quest ${done.n} is delivered: The readme is short.\nThe full report is in the quest.`, `Chat line: ${said?.text}`)
+    need(prompt.includes("history.txt") && prompt.includes("quests.json") && history.includes('"title": "Other"'), `The scout must get the history files:\n${prompt}`)
+    c.act(done, "make", "0")
+    c.act(c.store.get("quest", q.id)!, "make", "0")
+    const made = c.store.all("quest").filter(x => x.title === "Grow the readme")
+    need(made.length === 1 && c.store.get("quest", q.id)!.report!.suggests[0]!.quest === made[0]!.n, `A suggestion makes exactly one quest, made ${made.length}.`)
+  })
+
+  await scenario("look only: three scouts with own models and one summary", async c => {
+    const models = ["claudeAgent/claude-opus-5-6:high", "claudeAgent/claude-sonnet-5-6:high", "claudeAgent/claude-haiku-5-5:low"]
+    const p = c.project({ allowed: { party: models } })
+    const long = "word ".repeat(9_000)
+    let joinPrompt = ""
+    c.agent(byRole({
+      leader: lookPlan(...models.map((m, i) => scoutTask(i + 1, `eye ${i + 1}`, m))),
+      scout: t => {
+        if (!t.title.includes("Join")) return scoutSays(`Eye ${t.title.slice(-1)} saw it.`, `REPORT-${t.title.slice(-1)} ${long}`)
+        joinPrompt = t.message
+        return scoutSays("Two agree, one does not.", "They differ on the readme.")
+      },
+    }))
+    const q = c.post(p, { title: "Three reviews", goal: "Review it three times." })
+    const done = await c.waitFor(q.id, x => x.state === "delivered")
+    noCodeWork(c)
+    need(c.tasks(q.id).length === 4 && c.tasks(q.id)[3]!.after.join() === "1,2,3", "One summary scout after the three.")
+    need(done.report?.short === "Two agree, one does not." && done.report.parts?.length === 3, `Report: ${done.report?.short}`)
+    need(done.report.parts.map(x => x.model).join() === models.join(), `Parts name the model that ran: ${done.report.parts.map(x => x.model)}`)
+    need([1, 2, 3].every(n => joinPrompt.includes(`REPORT-${n}`)) && joinPrompt.length < 80_000, `The summary reads all three within the limit: ${joinPrompt.length}`)
+  })
+
+  await scenario("look only: a failed scout gets a new plan that keeps finished reports, then it is stuck", async c => {
+    const p = c.project()
+    let leaders = 0
+    c.agent(byRole({
+      leader: () => ++leaders === 1 ? lookPlan(scoutTask(1, "good"), scoutTask(2, "bad")) : lookPlan(scoutTask(3, "bad again")),
+      scout: t => t.title.includes("good") ? scoutSays("Fine.", "GOOD-REPORT") : json({ done: false, result: "", summary: "I could not look." }),
+    }))
+    const q = c.post(p, { title: "Fails", goal: "Look." })
+    const stuck = await c.waitFor(q.id, x => x.state === "stuck", 60_000)
+    noCodeWork(c)
+    need(leaders === 2 && !stuck.report && c.tasks(q.id).some(t => t.summary === "GOOD-REPORT" && t.state === "done"), `Kept report: ${JSON.stringify(c.tasks(q.id).map(t => [t.n, t.state]))}`)
+  })
+
+  await scenario("look only: a long report is cut visibly, without keys, and a room guest gets it without models and numbers", async c => {
+    const p = c.project()
+    const key = "ghp_" + "a1B2c3D4".repeat(5).slice(0, 36)
+    const room = c.store.save("room", { id: "look-room", name: "Room", owner: "owner", members: ["look-guest"], gods: [p.id], at: Date.now() })
+    c.store.save("quest", { id: "not-in-room", n: 80, project: p.id, title: "OWNER-ONLY", goal: "Private.", state: "delivered", round: 1, at: 1 })
+    let history = ""
+    c.agent(byRole({
+      leader: lookPlan(scoutTask(1, "all of it")),
+      scout: t => {
+        history = [...t.message.matchAll(/^- (\/\S+)$/gm)].map(m => readFileSync(m[1]!, "utf8")).join("\n")
+        return scoutSays("Long.", `key ${key}\n${"line of the report\n".repeat(2_000)}`, Array.from({ length: 10 }, (_, i) => ({ title: `Idea ${i}`, goal: `Do ${i}.` })))
+      },
+    }))
+    const q = c.post(p, { title: "Long look", goal: `Tell all. ${key}`, room: room.id })
+    const done = await c.waitFor(q.id, x => x.state === "delivered")
+    const r = done.report!
+    need(r.text.length === 20_000 && r.text.endsWith("**Cut here: the report was longer.**"), `Cut: ${r.text.length}`)
+    need(r.suggests.length === 8 && !JSON.stringify(done.report).includes(key), "At most 8 suggestions, and no key.")
+    need(history.includes("Long look") && !history.includes("OWNER-ONLY") && !history.includes(key), "A room's quest gets only the room's quests, without keys.")
+    const roomsMod = await import("../src/rooms.ts")
+    const seen = roomsMod.guest(roomsMod.scope({ id: "look-guest", owner: false, session: "s" }), "quest", done) as Quest
+    need(seen.report?.short === "Long." && seen.report.text === r.text, "A guest gets the report.")
+    need(seen.report.suggests.every(x => !("quest" in x)) && !JSON.stringify(seen.report).includes("claude"), "A guest gets no model and no quest number.")
+    need(/const GUESTS = new Set\((?![^\n]*"quest")/.test(readFileSync(join(import.meta.dir, "../src/main.ts"), "utf8")), "The server must refuse a guest's quest order.")
+  })
+
+  await scenario("the God's copy of the code follows main, and says so when it cannot", async c => {
+    const p = c.project()
+    const turns: RecordedTurn[] = []
+    c.agent(byRole({
+      god: t => {
+        turns.push(t)
+        return json({ reply: "ok", notes: [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => ({ id: m[1], became: "answer" })) })
+      },
+    }))
+    const ask = async (text: string) => {
+      const m = god.wish(c.store.get("project", p.id)!, { text })
+      await c.waitUntil(`turn for ${text}`, () => c.store.get("message", m.id)?.note === "done" && c.store.get("project", p.id)?.god?.ended)
+      return turns.at(-1)!
+    }
+    const advance = (file: string) => {
+      const dir = `${root}/repos/adv-${file}`
+      gitCmd(["clone", "-q", p.url, dir])
+      writeFileSync(`${dir}/${file}`, `${file}\n`)
+      gitCmd(["add", "-A"], dir)
+      gitCmd(["commit", "-q", "-m", file], dir)
+      gitCmd(["push", "-q", "origin", "main"], dir)
+    }
+    const first = await ask("one")
+    advance("new.txt")
+    const second = await ask("two")
+    need(second.thread === first.thread && existsSync(`${second.worktree}/new.txt`), "The old thread's copy must have the new commit.")
+    need(!second.message.includes("may be old"), "No warning when it worked.")
+    writeFileSync(`${second.worktree}/mine.txt`, "local\n")
+    gitCmd(["add", "-A"], second.worktree)
+    gitCmd(["commit", "-q", "-m", "local"], second.worktree)
+    advance("later.txt")
+    const third = await ask("three")
+    need(third.message.includes("may be old") && existsSync(`${third.worktree}/mine.txt`) && !existsSync(`${third.worktree}/later.txt`), "Nothing is thrown away, and the God is told.")
+  })
 
   await scenario("proof: failing proof retries once alone and plans cannot change HOME", async c => {
     c.rawAnswers(true)
