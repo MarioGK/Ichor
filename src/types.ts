@@ -83,7 +83,7 @@ export type Project = {
   expected?: string[]
 }
 
-export type AbilityKey = "steer" | "leader" | "tell" | "routines" | "remember" | "folder" | "room"
+export type AbilityKey = "steer" | "leader" | "tell" | "routines" | "remember" | "folder" | "cut" | "room"
 
 /** Short marks of what a God thread has already been told, so later turns send only what changed. */
 export type RunTold = {
@@ -386,6 +386,8 @@ export type Quest = {
   goal: string
   /** The exact words of the person, and what was added later. */
   words?: string[]
+  /** How many of the first `words` are the wish of the whole campaign and not of this quest alone. */
+  whole?: number
   media?: string[]
   room?: string
   by?: string
@@ -404,6 +406,8 @@ export type Quest = {
   behind?: number[]
   /** Numbers in `behind` that are stuck. */
   behindStuck?: number[]
+  /** Numbers in `behind` that were stopped. */
+  behindStopped?: number[]
   /** Numbers of quests that must be on main before this one is planned. */
   after?: number[]
   anyway?: boolean
