@@ -2,7 +2,7 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { can } from "../rights.ts"
 import { canBeFirst, say, usual, type ActionWhat, type Usual } from "../status.ts"
-import type { Leader, Project, Quest, Role, Room, Run, Task } from "../types.ts"
+import type { Leader, Project, Quest, Role, Run, Task } from "../types.ts"
 import { FirstMark } from "./game/kit.tsx"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
@@ -55,7 +55,6 @@ export type QuestCardViewProps = {
   locked?: boolean
   full?: boolean
   chosen?: boolean
-  room?: Room
   hideBuilt?: boolean
   tell: (what: string, text?: string) => boolean
   now?: number
@@ -73,7 +72,6 @@ export const QuestCardView = memo(function QuestCardView({
   locked,
   full,
   chosen,
-  room,
   hideBuilt,
   tell,
   now,
@@ -98,7 +96,7 @@ export const QuestCardView = memo(function QuestCardView({
     [q, tasks, owner, project?.push, project?.live, locked, titleOf, now],
   )
 
-  const href = `#${questPath(q, room)}`
+  const href = `#${questPath(q)}`
   const showNeeds = canAct && status.needs
   const isFirst = canAct && !!q.first && !over(q)
 
@@ -118,7 +116,6 @@ export const QuestCardView = memo(function QuestCardView({
       {owner && <span className="face"><Face leader={hero} size={full ? 40 : 34} /></span>}
       <div className="quest-id">
         <div className="quest-card-meta">
-          {room && project && <span className="quest-space"><WorkspaceLogo projectId={project.id} logoId={project.logo?.show?.id} size={16} surface="plate" /><span>{project.name}</span></span>}
           {q.n !== undefined && <span className="quest-card-num">Quest {q.n}</span>}
           {isFirst && <FirstMark />}
           <State q={q} guest={!owner} waiting={status.group === "wait"} />
@@ -196,7 +193,6 @@ export const QuestCard = memo(function QuestCard({
   q,
   full,
   chosen,
-  room,
   hideBuilt,
   guest,
   project: projectProp,
@@ -206,7 +202,6 @@ export const QuestCard = memo(function QuestCard({
   q: Quest
   full?: boolean
   chosen?: boolean
-  room?: Room
   hideBuilt?: boolean
   guest?: boolean
   project?: Project
@@ -243,7 +238,7 @@ export const QuestCard = memo(function QuestCard({
     locked={locked}
     full={full}
     chosen={chosen}
-    room={room}
+   
     hideBuilt={hideBuilt}
     tell={tell}
   />

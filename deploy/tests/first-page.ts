@@ -433,7 +433,6 @@ function renderSheet(q: Quest, opts: { archived?: boolean } = {}) {
     leaders,
     project,
     notes: [],
-    inRoom: false,
     chosen: "",
     guest: false,
     now: NOW,
@@ -473,7 +472,6 @@ function renderSheet(q: Quest, opts: { archived?: boolean } = {}) {
     leaders,
     project,
     notes: [],
-    inRoom: false,
     chosen: "",
     guest: false,
     now: NOW,
@@ -514,7 +512,6 @@ function renderSheet(q: Quest, opts: { archived?: boolean } = {}) {
     project,
     projects: [project, otherProject],
     notes: [],
-    inRoom: false,
     chosen: "",
     guest: false,
     now: NOW,
@@ -538,7 +535,7 @@ function renderSheet(q: Quest, opts: { archived?: boolean } = {}) {
     const rows = db.query("SELECT json FROM docs WHERE kind = 'quest'").all() as { json: string }[]
     const taskRows = db.query("SELECT json FROM docs WHERE kind = 'task'").all() as { json: string }[]
     db.close()
-    const seededQuests = rows.map(r => JSON.parse(r.json) as Quest).filter(q => q.project === "lantern" && !q.room)
+    const seededQuests = rows.map(r => JSON.parse(r.json) as Quest).filter(q => q.project === "lantern")
     const seededTasks = taskRows.map(r => JSON.parse(r.json) as Task)
     const waitingLine = seededQuests.filter(q => q.id.startsWith("q-line-"))
     need(waitingLine.length === 14, `phone-data.ts (much): expected 14 waiting line quests, got ${waitingLine.length}`)

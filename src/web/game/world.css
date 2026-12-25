@@ -493,52 +493,6 @@
   font-weight: 640;
 }
 
-/* Guest rooms list */
-.wd-rooms {
-  display: grid;
-  gap: 6px;
-}
-
-.wd-room-row {
-  width: 100%;
-  min-height: 48px;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 11px;
-  border: 1px solid var(--seam);
-  border-radius: 3px;
-  background: var(--plate);
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-}
-
-.wd-room-row:hover {
-  border-color: var(--seam-2);
-  background: var(--raise);
-}
-
-.wd-room-body {
-  min-width: 0;
-  display: grid;
-  gap: 1px;
-}
-
-.wd-room-body b {
-  font-size: 14px;
-  font-weight: 660;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wd-room-body small {
-  font-size: 12px;
-  color: var(--dim);
-}
-
 @media (min-width: 1020px) {
   .wd-lower {
     grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);

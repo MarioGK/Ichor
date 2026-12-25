@@ -1106,24 +1106,26 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .atlas-vein-pulse,
-  .atlas-vein-spark,
-  .atlas-live-wave,
-  .atlas-beacon,
-  .atlas-fresh-ring {
-    animation: none !important;
-  }
+  :root:not([data-motion="anyway"]) {
+    .atlas-vein-pulse,
+    .atlas-vein-spark,
+    .atlas-live-wave,
+    .atlas-beacon,
+    .atlas-fresh-ring {
+      animation: none !important;
+    }
 
-  .atlas-vein-spark {
-    display: none;
-  }
+    .atlas-vein-spark {
+      display: none;
+    }
 
-  .atlas-vein-pulse {
-    opacity: 0.32;
-  }
+    .atlas-vein-pulse {
+      opacity: 0.32;
+    }
 
-  .atlas-beacon {
-    opacity: 0.55;
+    .atlas-beacon {
+      opacity: 0.55;
+    }
   }
 }
 

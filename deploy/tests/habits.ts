@@ -314,40 +314,31 @@ try {
   need(recoverExit === 0, `Recovery child failed with exit code ${recoverExit}`)
   removeHabit(sigHabit.id)
 
-  // 13. God apply(): owner note makes habit (using newest zone), guest/room/habit-origin makes none, bad/too-often replies in chat.
+  // 13. God apply(): owner note makes habit (using newest zone), member/habit-origin makes none, bad/too-often replies in chat.
   const fakeRun: Run = { server: "s1", thread: "t1", link: "", model: "a/b:low", started: Date.now() }
 
   // Guest note -> must NOT create a habit.
   const guestMsg = wish(p, { text: "Every day at 9, report status", by: "guest-1" })
-  apply(p, undefined, [guestMsg], {
+  apply(p, [guestMsg], {
     reply: "Noted.",
     notes: [{ id: guestMsg.id.slice(-6), became: "answer" }],
     routines: [{ when: "every day at 9", text: "report status" }],
   }, fakeRun)
   need(all("habit").filter(x => x.project === p.id).length === 0, "A guest's note must not create a routine.")
 
-  // Room note (even by owner) -> must NOT create a habit.
-  const roomMsg = wish(p, { text: "Every day at 9, report status", by: "owner-1", room: "room-1" })
-  apply(p, "room-1", [roomMsg], {
-    reply: "Noted.",
-    notes: [{ id: roomMsg.id.slice(-6), became: "answer" }],
-    routines: [{ when: "every day at 9", text: "report status" }],
-  }, fakeRun)
-  need(all("habit").filter(x => x.project === p.id).length === 0, "A room message must not create a routine.")
-
   // Message that itself came from a habit -> must NOT create a habit.
   const habitOriginMsg = wish(p, { text: "Every day at 9, make another routine", by: "owner-1", habit: "some-habit" })
-  apply(p, undefined, [habitOriginMsg], {
+  apply(p, [habitOriginMsg], {
     reply: "Done.",
     notes: [{ id: habitOriginMsg.id.slice(-6), became: "answer" }],
     routines: [{ when: "every day at 9", text: "make another routine" }],
   }, fakeRun)
   need(all("habit").filter(x => x.project === p.id).length === 0, "A habit-origin message must not create a routine.")
 
-  // Trusted owner note outside rooms -> creates habit using owner's newest habit zone.
+  // Trusted owner note -> creates habit using owner's newest habit zone.
   const seed = setHabit({ project: p.id, text: "Seed zone", tz: "America/Sao_Paulo", when: { days: [1], at: "07:00" } }, "owner-1", Date.parse("2026-05-01T08:00:00Z"))
   const ownerMsg = wish(p, { text: "Every weekday at 8, tell me what is open", by: "owner-1" })
-  apply(p, undefined, [ownerMsg], {
+  apply(p, [ownerMsg], {
     reply: "I will check every weekday at 08:00.",
     notes: [{ id: ownerMsg.id.slice(-6), became: "answer" }],
     routines: [{ when: "every weekday at 8", text: "tell me what is open" }],
@@ -359,7 +350,7 @@ try {
   // Unparseable & too-often from God -> plain lines in chat, no new habits.
   const beforeCount = all("habit").length
   const badMsg = wish(p, { text: "Sometimes check things", by: "owner-1" })
-  apply(p, undefined, [badMsg], {
+  apply(p, [badMsg], {
     reply: "Okay.",
     notes: [{ id: badMsg.id.slice(-6), became: "answer" }],
     routines: [

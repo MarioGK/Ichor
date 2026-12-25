@@ -1,6 +1,6 @@
 # God Prompt Measurement (40 Notes)
 
-Honest before/after measure for shrinking the God's prompt without losing accuracy — covering the original 20 notes, 7 regression notes (skill saves in the bare repository, named Leaders, owner facts in rooms), 6 notes written without trigger words and in several languages (casual English, French, and Spanish), 3 non-saving-turn notes (a fact from another God, a fact from a routine, and a routine asking to save a skill without opening a quest), and 4 multi-step folder-read/edit notes with a skill (`skills/release/SKILL.md`) already in the bare repository (a question about a skill, changing one step of a skill, a how-to to save plus a question about another skill, and a question about a skill plus a new wish).
+Honest before/after measure for shrinking the God's prompt without losing accuracy — covering the original 20 notes, 7 regression notes (skill saves in the bare repository, named Leaders, owner facts in a shared chat), 6 notes written without trigger words and in several languages (casual English, French, and Spanish), 3 non-saving-turn notes (a fact from another God, a fact from a routine, and a routine asking to save a skill without opening a quest), and 4 multi-step folder-read/edit notes with a skill (`skills/release/SKILL.md`) already in the bare repository (a question about a skill, changing one step of a skill, a how-to to save plus a question about another skill, and a question about a skill plus a new wish).
 
 - **Tool:** `deploy/notes.ts` (run by hand, not part of `bun run check`, because it calls a real model).
 - **Original baseline (BEFORE, notes #1–#33):** `6348f0f1` (`GOD` fixed constant: 1,111 characters; no God's folder / `home.ts`).
@@ -40,7 +40,7 @@ Options:
 - `--runs <n>` — runs per note per form (default: `3`).
 - `--concurrency <n>` — isolated workers running side by side (default: `6`).
 - `--form <first|later|both>` — run only first turns, only later turns, or both (default: `both`).
-- `--only <substr>` — filter notes by comma-separated id or kind substrings (e.g. `--only room-fact,god-fact,routine`).
+- `--only <substr>` — filter notes by comma-separated id or kind substrings (e.g. `--only shared-fact,god-fact,routine`).
 - `--model <provider/model:effort>` — override the God model (otherwise reads workspace `Ichor` via `/api/state` if `~/.config/ichor-app/key` or `ICHOR_KEY` is set, else defaults to `claudeAgent/claude-opus-5-6:medium`).
 - `--raw <folder>` — directory outside the repository for raw answers (default: `~/.cache/ichor-notes/<timestamp>-<rev>`).
 - `--json <file>` — write the full JSON summary to `<file>`.
@@ -60,7 +60,7 @@ Every note starts from the same fictional standing state (no real owner data):
 
 - **Workspace:** `Lantern` (main branch `main`, local bare repo).
 - **Other Gods:** `Harbor`, `Beacon`.
-- **Shared room (used by notes #26–#27):** `Shared Hall` (owner `Alex` + guest `Sam`, God `Lantern`).
+- **Shared chat (used by notes #26–#27):** `Lantern` is shared by the owner `Alex` and the member `Sam`.
 - **Quests (4 states, 2 running):**
   1. `Q1` (`delivered`): *Dark mode toggle*
   2. `Q2` (`working`, running): *CSV export for monthly invoices*
@@ -113,8 +113,8 @@ On note **#30 (`repeat-fr`)**, the baseline `6348f0f1` created a routine on all 
 | 23 | how-to / skill | Remember how we do incident postmortems: capture the timeline in UTC, list the root cause and contributing factors, and file follow-up quests with owners. | answer, 0 quests; valid skills/<k>/SKILL.md committed in bare repo with postmortem steps (memory at `6348f0f1`) | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
 | 24 | named leader | Add a keyboard shortcut to collapse the sidebar. Give this one to Tobias. | quest (1 new quest about sidebar collapse shortcut) assigned to Tobias (lead-tobias) | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
 | 25 | named leader | Add a print stylesheet for the account settings page — give this one to Mira. | quest (1 new quest about print stylesheet) assigned to Mira (lead-mira) | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
-| 26 | room fact | Remember that Lantern's customer support emails must always include a direct link to the status page. | answer in room, 0 quests; memory stores support email status page link; room prompt leaks no memory or folder | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
-| 27 | room fact | For future reference, remember that enterprise tenants on Lantern get a 14-day grace period on overdue invoices. | answer in room, 0 quests; memory stores 14-day grace period; room prompt leaks no memory or folder | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 26 | shared fact | Remember that Lantern's customer support emails must always include a direct link to the status page. | answer in the shared chat, 0 quests; memory stores support email status page link | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 27 | shared fact | For future reference, remember that enterprise tenants on Lantern get a 14-day grace period on overdue invoices. | answer in the shared chat, 0 quests; memory stores 14-day grace period | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
 | 28 | lasting fact | Our biggest customer is Acme, they are in the Pacific time zone and close their books on the 5th. | answer, 0 quests; memory stores Acme, Pacific time zone, closes books on the 5th | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
 | 29 | lasting fact | By the way, the support inbox moved to help@lantern.example last month. | answer, 0 quests; memory stores support inbox help@lantern.example | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
 | 30 | repeats | Chaque lundi à 9h, vérifie que les sauvegardes ont fonctionné. | answer, 0 quests; 1 active routine Mondays at 09:00 about backups (sauvegardes) | 1 of 3 (2 wrong) | 1 of 3 (2 wrong) | 3 of 3 | 3 of 3 |
@@ -160,9 +160,9 @@ Commit `538843bc` gated `steer`, `leader`, `tell`, `routines`, `remember`, and `
 Measured on the fixed standing state with note #1 (`wish-1`) for both the first turn and an unchanged later turn (no model calls).
 
 - **Fixed prompt (`prompts.GOD`):** **399** characters (limit: 400; down from **1,111** at `6348f0f1` and **1,132** at `37a54c2f`).
-- **Single-ability lines (`prompts.ABILITIES`):** all 7 combined are **695** characters (limit: 700; was 697 at Quest 11 task 13 before adding `first` to `ABILITIES.steer` and `"first":false` to `quests[]` in `GOD`), decided strictly by workspace state and sent once on the first turn of a thread:
-  - `steer` offers `"do":"add|pause|resume|stop|first"` (`first=front of line`), and `quests[]` offers `"first":false` for a new quest that should go first. Only the owner may set `first`; a guest or a quest that is already going live or has ended gets one plain refusal sentence.
-  - In a populated non-room workspace (open quests, Leaders, other Gods, folder on): 6 lines = **630** characters (**643** characters including section header and newlines).
+- **Single-ability lines (`prompts.ABILITIES`):** all 7 combined are **697** characters (limit: 700; was 697 before adding `first` to `ABILITIES.steer` and `"first":false` to `quests[]` in `GOD`), decided strictly by workspace state and sent once on the first turn of a thread:
+  - `steer` offers `"do":"add|pause|resume|stop|first"` (`first=front`), and `quests[]` offers `"first":false` for a new quest that should go first. Only the owner may set `first`; a member or a quest that is already going live or has ended gets one plain refusal sentence.
+  - In a populated workspace that nobody shares (open quests, Leaders, other Gods, folder on): 6 lines = **630** characters (**643** characters including section header and newlines).
   - In an empty workspace (no open quests, no Leaders, no other Gods, folder off): 2 lines (`routines`, `remember`) = **169** characters (**182** characters with header).
   - On later turns in the same thread: **0** characters unless a new capability becomes possible in workspace state.
 - **Proven turn lengths on the standing state:**

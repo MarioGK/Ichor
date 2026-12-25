@@ -144,7 +144,7 @@
   background: var(--plate);
 }
 
-/* God & Room rows — always calm on ground; gold is ONLY the waiting count badge */
+/* Rows of Gods — always calm on ground; gold is ONLY the waiting count badge */
 .mn-list {
   display: grid;
   gap: 2px;
@@ -290,59 +290,7 @@
   background: var(--plate);
 }
 
-/* Inline new room form */
-.mn-new-room {
-  display: grid;
-  gap: 9px;
-  margin: 4px 0 6px;
-  padding: 10px;
-  border: 1px solid var(--seam-2);
-  border-radius: 3px;
-  background: var(--plate);
-}
 
-.mn-new-room input[type="text"] {
-  width: 100%;
-  min-height: 44px;
-  padding: 0 10px;
-  border: 1px solid var(--seam-2);
-  border-radius: 3px;
-  background: var(--ground);
-  color: var(--text);
-  font: 500 16px/1.2 inherit;
-}
-
-.mn-new-room fieldset {
-  border: 0;
-  display: grid;
-  gap: 5px;
-}
-
-.mn-new-room legend {
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--dim);
-  margin-bottom: 4px;
-}
-
-.mn-check {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  font-size: 13.5px;
-  color: var(--text);
-  cursor: pointer;
-}
-
-.mn-check input {
-  width: 18px;
-  height: 18px;
-  accent-color: var(--blood);
-  flex: none;
-}
 
 /* Footer: Servers -> Quota -> Settings */
 .mn-foot {

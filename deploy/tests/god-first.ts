@@ -30,7 +30,7 @@ try {
   const prompts = await import("../../src/prompts.ts")
   const god = await import("../../src/god.ts")
   const quests = await import("../../src/quests.ts")
-  const rooms = await import("../../src/rooms.ts")
+  const shared = await import("../../src/shared.ts")
   const status = await import("../../src/status.ts")
   const store = await import("../../src/store.ts")
   type Project = import("../../src/types.ts").Project
@@ -51,19 +51,16 @@ try {
   need(prompts.GOD.includes('"first":false'),
     `GOD fixed prompt must include "first":false in quests[]: ${prompts.GOD}`)
 
-  // Fixtures: owner, guest, two workspaces (Alpha, Beta), and a room in Alpha.
+  // Fixtures: owner, non-owner member, and two workspaces (Alpha shared with member, Beta).
   const owner = store.save("user", { id: "u-owner", name: "Alex", email: "alex@test.invalid", role: "owner", at: NOW })
   const guestUser = store.save("user", { id: "u-guest", name: "Sam", email: "sam@test.invalid", role: "guest", at: NOW })
   const alpha: Project = store.save("project", {
     id: "proj-alpha", name: "Alpha", url: "https://example.invalid/alpha.git", branch: "main",
-    rule: "any", servers: [], push: "ask", live: "https://alpha.test.invalid/version", models,
+    rule: "any", servers: [], push: "ask", live: "https://alpha.test.invalid/version", models, members: [guestUser.id],
   })
   const beta: Project = store.save("project", {
     id: "proj-beta", name: "Beta", url: "https://example.invalid/beta.git", branch: "main",
     rule: "any", servers: [], push: "ask", models,
-  })
-  const room = store.save("room", {
-    id: "room-hall", name: "Shared Hall", owner: owner.id, members: [owner.id, guestUser.id], gods: [alpha.id], at: NOW,
   })
 
   const mkTask = (q: Quest, n = 1) => store.save("task", {
@@ -96,7 +93,7 @@ try {
   {
     const note = god.wish(alpha, { id: "a00000000000000000000001", text: "Put quest 3 first", by: owner.id })
     const run: Run = { server: "local", thread: "thr-1", link: "t3://1", model: models.god, started: NOW + 1 }
-    const left = god.apply(alpha, undefined, [note], {
+    const left = god.apply(alpha, [note], {
       reply: "Sure, I moved quest 3 to the front.",
       asks: false,
       notes: [{ id: note.id.slice(-6), became: "steer", quest: 3 }],
@@ -128,10 +125,10 @@ try {
   })
   mkTask(q4)
   {
-    const re = rooms.resolveReply({ quest: q4.id }, { project: alpha.id })!
+    const re = shared.resolveReply({ id: owner.id, owner: true, session: "" }, { quest: q4.id }, alpha.id)!
     const note = god.wish(alpha, { id: "a00000000000000000000002", text: "this first", by: owner.id, re })
     const run: Run = { server: "local", thread: "thr-2", link: "t3://2", model: models.god, started: NOW + 2 }
-    const left = god.apply(alpha, undefined, [note], {
+    const left = god.apply(alpha, [note], {
       reply: "Moving it up.",
       asks: false,
       notes: [{ id: note.id.slice(-6), became: "steer", quest: 0 }],
@@ -155,7 +152,7 @@ try {
   {
     const note = god.wish(alpha, { id: "a00000000000000000000003", text: "Build CSV export on quest 1, and this one first", by: owner.id })
     const run: Run = { server: "local", thread: "thr-3", link: "t3://3", model: models.god, started: NOW + 3 }
-    const left = god.apply(alpha, undefined, [note], {
+    const left = god.apply(alpha, [note], {
       reply: "Started a quest for CSV export.",
       asks: false,
       notes: [{ id: note.id.slice(-6), became: "quest" }],
@@ -177,7 +174,7 @@ try {
     // Several entries carry "first":true -> only the first entry counts.
     const multiNote = god.wish(alpha, { id: "a00000000000000000000004", text: "Make A and B, both first", by: owner.id })
     const multiRun: Run = { server: "local", thread: "thr-4", link: "t3://4", model: models.god, started: NOW + 4 }
-    const multiLeft = god.apply(alpha, undefined, [multiNote], {
+    const multiLeft = god.apply(alpha, [multiNote], {
       reply: "Started both quests.",
       asks: false,
       notes: [{ id: multiNote.id.slice(-6), became: "quest" }],
@@ -223,7 +220,7 @@ try {
     quests: [],
   }
   {
-    const left = god.apply(beta, undefined, [betaNote], betaAns, betaRun)
+    const left = god.apply(beta, [betaNote], betaAns, betaRun)
     eq(left.length, 0, "Beta first steer closes note")
     const markedAll = store.all("quest").filter(q => q.first !== undefined)
     eq(markedAll.length, 1, "only one quest across all Gods may hold the mark")
@@ -242,7 +239,7 @@ try {
   {
     let writes = 0
     const off = store.listen(ch => { if (ch.kind === "quest" || ch.kind === "message") writes++ })
-    const leftAgain = god.apply(beta, undefined, [betaNote], betaAns, betaRun)
+    const leftAgain = god.apply(beta, [betaNote], betaAns, betaRun)
     off()
     eq(leftAgain.length, 0, "repeated apply() leaves no open notes")
     eq(writes, 0, "repeated apply() of same answer performs 0 quest/message writes")
@@ -266,7 +263,7 @@ try {
         refused: [],
       },
     }
-    god.apply(beta, undefined, [followNote], {
+    god.apply(beta, [followNote], {
       reply: "Only quest 20 is waiting.",
       asks: false,
       notes: [{ id: followNote.id.slice(-6), became: "answer" }],
@@ -277,17 +274,17 @@ try {
     eq(store.get("quest", qb2.id)!.first, undefined, "turn.done.steers must not re-apply first to quest 21")
   }
 
-  // 7. Guest in a room changes nothing (for both steer and new quest with first:true) and is told only the owner can choose this.
+  // 7. Non-owner member changes nothing (for both steer and new quest with first:true) and is told only the owner can choose this.
   const qRoom = store.save("quest", {
-    id: "q-room-1", n: 30, project: alpha.id, room: room.id, title: "Room widget", goal: "Add room widget",
+    id: "q-room-1", n: 30, project: alpha.id, title: "Room widget", goal: "Add room widget",
     state: "working", round: 1, at: NOW - 2_000, why: status.WAIT_PLACE,
     events: [{ at: NOW - 2_000, what: "posted" }, { at: NOW - 1_500, what: "waits", cause: "room", why: status.WAIT_PLACE }],
   })
   mkTask(qRoom)
   {
-    const guestNote = god.wish(alpha, { id: "a00000000000000000000007", text: "Put quest 30 first please", by: guestUser.id, room: room.id })
+    const guestNote = god.wish(alpha, { id: "a00000000000000000000007", text: "Put quest 30 first please", by: guestUser.id })
     const guestRun: Run = { server: "local", thread: "thr-room-1", link: "t3://r1", model: models.god, started: NOW + 7 }
-    const left = god.apply(alpha, room.id, [guestNote], {
+    const left = god.apply(alpha, [guestNote], {
       reply: "Quest 30 is now first!",
       asks: false,
       notes: [{ id: guestNote.id.slice(-6), became: "steer", quest: 30 }],
@@ -295,7 +292,7 @@ try {
       quests: [],
     }, guestRun)
     eq(left.length, 0, "guest first steer closes note")
-    eq(store.get("quest", qRoom.id)!.first, undefined, "guest must never set mark on room quest")
+    eq(store.get("quest", qRoom.id)!.first, undefined, "guest must never set mark on shared quest")
     eq(store.get("quest", qRoom.id)!.words, undefined, "guest 'first' must not add words to quest")
     need(!!store.get("quest", q3.id)!.first, "guest must never clear or move owner's existing mark")
     const replies = godRepliesFor(alpha.id, guestNote.id)
@@ -303,10 +300,10 @@ try {
     need(/only the owner/i.test(replies[0]!.text), `guest refusal must say only the owner can choose this: ${replies[0]!.text}`)
     need(!replies[0]!.text.includes("now first"), `guest refusal must not repeat false claim: ${replies[0]!.text}`)
 
-    // Guest asks for a new quest with "first":true -> quest is created, mark is NOT set, owner's mark stays, guest is told.
-    const guestNewNote = god.wish(alpha, { id: "a00000000000000000000008", text: "Add room search, and this one first", by: guestUser.id, room: room.id })
+    // Non-owner asks for a new quest with "first":true -> quest is created, mark is NOT set, owner's mark stays, member is told.
+    const guestNewNote = god.wish(alpha, { id: "a00000000000000000000008", text: "Add room search, and this one first", by: guestUser.id })
     const guestNewRun: Run = { server: "local", thread: "thr-room-2", link: "t3://r2", model: models.god, started: NOW + 8 }
-    const leftNew = god.apply(alpha, room.id, [guestNewNote], {
+    const leftNew = god.apply(alpha, [guestNewNote], {
       reply: "Started room search and put it first!",
       asks: false,
       notes: [{ id: guestNewNote.id.slice(-6), became: "quest" }],
@@ -336,7 +333,7 @@ try {
     })
     const note = god.wish(alpha, { id: `b0000000000000000000000${idx}`, text: `Put quest ${qEnded.n} first`, by: owner.id })
     const run: Run = { server: "local", thread: `thr-end-${idx}`, link: `t3://e${idx}`, model: models.god, started: NOW + 10 + idx }
-    const left = god.apply(alpha, undefined, [note], {
+    const left = god.apply(alpha, [note], {
       reply: `Quest ${qEnded.n} is now first!`,
       asks: false,
       notes: [{ id: note.id.slice(-6), became: "steer", quest: qEnded.n }],

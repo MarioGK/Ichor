@@ -5,7 +5,7 @@
  * - single global mark across projects, switching mark (including to a quest behind the old one), duplicate marks
  * - delivery and stop clear first/firstFor (going keeps it), circles end, anyway ignores deps, stuck blocker yields room
  * - server place() claim in src/servers.ts (holds allowed servers, ignores disallowed & no-quest calls, clears on grant/end/timeout)
- * - plain sentences, length limits, canBeFirst(), act, and guest redaction in src/status.ts and src/rooms.ts
+ * - plain sentences, length limits, canBeFirst(), act, and member/guest redaction in src/status.ts and src/member.ts
  */
 import { HELP } from "../ichor.ts"
 import {
@@ -18,7 +18,7 @@ import {
 } from "../../src/first.ts"
 import { decideLine, WAIT_PLACE, type LineQuest } from "../../src/line.ts"
 import { act, tick } from "../../src/quests.ts"
-import { guest, scope } from "../../src/rooms.ts"
+import { member, seen } from "../../src/member.ts"
 import { claimTiming, clearFirstClaim, firstClaimActive, place, SHORT_MEMORY } from "../../src/servers.ts"
 import { canBeFirst, line as statusLine, say, type Status } from "../../src/status.ts"
 import * as store from "../../src/store.ts"
@@ -458,13 +458,18 @@ function simulateStartOrder(initial: LineQuest[]): number[] {
   need(!canBeFirst({ ...baseQ, behind: [30] }, [waitTask], { archived: true }), "canBeFirst false for archived")
   need(!canBeFirst({ ...baseQ, state: "delivered" }, []), "canBeFirst false when delivered")
 
-  // Guest redaction: rooms.guest() strips first & firstFor; say(guest:true) hides them.
-  const room = store.save("room", { id: "rm-1", name: "Room", owner: "owner", members: ["owner", "u-guest"], gods: ["p1"], at: NOW })
-  const qRoomMarked: Quest = { ...qFirstRoom, room: room.id, firstFor: 99 }
-  const gView = guest(scope({ id: "u-guest", owner: false, session: "" }), "quest", qRoomMarked) as Quest | undefined
-  need(!!gView, "guest sees quest in their room")
-  eq(gView!.first, undefined, "guest doc must not contain first")
-  eq(gView!.firstFor, undefined, "guest doc must not contain firstFor")
+  // Member & guest redaction: member() strips first & firstFor and excludes "first" from may; say(guest:true) hides them.
+  store.save("project", {
+    id: "p1", name: "One", url: "https://example.invalid/p1.git", branch: "main", rule: "any", servers: [], push: "alone",
+    models: { god: "m/g:low", leader: "m/l:low", party: "m/p:low", judge: "m/j:low", helper: "m/h:low" },
+    members: ["u-guest"],
+  })
+  const qMemberMarked: Quest = { ...qFirstRoom, firstFor: 99 }
+  const mView = member(seen({ id: "u-guest" }), "quest", qMemberMarked) as Quest | undefined
+  need(!!mView, "member sees quest in their shared God")
+  eq(mView!.first, undefined, "member doc must not contain first")
+  eq(mView!.firstFor, undefined, "member doc must not contain firstFor")
+  need(!mView!.may?.includes("first"), "member may must not include first")
   const gStatus = say(qFirstRoom, [waitTask], { guest: true, now: NOW })
   need(!gStatus.now.includes("First in line") && gStatus.act === undefined, `guest status hides first: ${JSON.stringify(gStatus)}`)
 

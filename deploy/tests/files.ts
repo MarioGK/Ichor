@@ -1,6 +1,6 @@
 /**
  * End-to-end server test for arbitrary file uploads, safe serving, cached /view,
- * guest room isolation, legacy media safety, pdf.js allowlist, and page bundle/CSP invariants.
+ * a member's files, legacy media safety, pdf.js allowlist, and page bundle/CSP invariants.
  * Runs against real src/main.ts via startIchor() with throwaway data and no browser.
  */
 import { createHash } from "node:crypto"
@@ -222,11 +222,10 @@ async function postMedia(
   cookie: string,
   name: string,
   body: Uint8Array | BodyInit,
-  opts: { project?: string; room?: string; contentType?: string } = {},
+  opts: { project?: string; contentType?: string } = {},
 ): Promise<Response> {
   const qs = new URLSearchParams({ name })
-  if (opts.room) qs.set("room", opts.room)
-  else qs.set("project", opts.project ?? "proj_files")
+  qs.set("project", opts.project ?? "proj_files")
   return fetch(`${ichor.url}/media?${qs.toString()}`, {
     method: "POST",
     body: body as BodyInit,
@@ -242,7 +241,7 @@ async function uploadOrFail(
   cookie: string,
   name: string,
   bytes: Uint8Array,
-  opts: { project?: string; room?: string; contentType?: string } = {},
+  opts: { project?: string; contentType?: string } = {},
 ): Promise<Media> {
   const res = await postMedia(cookie, name, bytes, opts)
   if (!res.ok) {
@@ -665,22 +664,22 @@ try {
   }
 
   // ---------------------------------------------------------------------------
-  // 5. Guest room rights: guest of room A gets room A file + kind + /view,
-  //    and gets 404 for room B's file + /view and for workspace files + /view
+  // 5. A member gets the files of their God with kind and /view, and 404 for those of every other God
   // ---------------------------------------------------------------------------
   {
     const ownerWs = connectLive(ichor.port, ownerCookie)
     try {
       await ownerWs.until("Owner WS hello did not arrive.", m => m.docs)
-      ownerWs.order("room", { name: "Room A", gods: [] })
-      const roomA = await ownerWs.until("Room A was not created.", m => m.kind === "room" && m.doc?.name === "Room A" && m.doc)
-      ownerWs.order("room", { name: "Room B", gods: [] })
-      const roomB = await ownerWs.until("Room B was not created.", m => m.kind === "room" && m.doc?.name === "Room B" && m.doc)
-      ownerWs.order("room.invite", { id: roomA.id })
-      const invite = await ownerWs.until("Room A invite did not arrive.", m => m.invite?.room === roomA.id && m.invite)
+      const make = async (name: string) => {
+        ownerWs.order("project", { name, url: `https://example.invalid/${name.toLowerCase()}.git` })
+        return await ownerWs.until(`${name} was not created.`, m => m.kind === "project" && m.doc?.name === name && m.doc)
+      }
+      const godA = await make("Alder"), godB = await make("Birch")
+      ownerWs.order("people.add", { project: godA.id, email: "guest@example.com" })
+      await ownerWs.until("Nobody was let in.", m => m.kind === "project" && m.doc?.id === godA.id && m.doc?.expected?.length === 1)
 
-      // Guest signs in through invite link + fake OAuth callback
-      const start = await stay(new URL(invite.url).pathname)
+      // They sign in with that address, over a made-up TerraScale
+      const start = await stay("/auth/login")
       const loginCookie = cookieOf(start, "ichor-login")
       asked = new URL(start.headers.get("location") ?? ichor.url).searchParams
       const back = await stay(`/auth/callback?code=1&state=${asked.get("state")}`, { headers: { cookie: loginCookie } })
@@ -693,33 +692,33 @@ try {
 
         const briefSpec = manifest.find(s => s.file === "brief.docx")!
         const briefBytes = new Uint8Array(readFileSync(join(sampleDir, briefSpec.file)))
-        const fileA = await uploadOrFail(ownerCookie, "brief.docx", briefBytes, { room: roomA.id })
-        const fileB = await uploadOrFail(ownerCookie, "secret.docx", briefBytes, { room: roomB.id })
+        const fileA = await uploadOrFail(ownerCookie, "brief.docx", briefBytes, { project: godA.id })
+        const fileB = await uploadOrFail(ownerCookie, "secret.docx", briefBytes, { project: godB.id })
 
-        // Guest WS receives room A's media doc WITH kind, never room B's
+        // Guest WS receives God A's media doc WITH kind, never God B's
         const guestMediaA = await guestWs.until(
-          "Guest did not receive room A media with kind.",
+          "Guest did not receive God A media with kind.",
           m => m.kind === "media" && m.doc?.id === fileA.id && m.doc,
         )
         need(guestMediaA.kind === "word", `Guest media doc missing kind="word": ${JSON.stringify(guestMediaA)}`)
-        need(!guestWs.told.some(m => m.kind === "media" && m.doc?.id === fileB.id), "Guest saw room B media over WS.")
+        need(!guestWs.told.some(m => m.kind === "media" && m.doc?.id === fileB.id), "Guest saw God B media over WS.")
 
-        // Guest gets room A file and /view
+        // Guest gets God A file and /view
         const gA = await fetch(`${ichor.url}/media/${fileA.id}`, { headers: { cookie: guestCookie } })
         need(gA.status === 200 && Buffer.from(new Uint8Array(await gA.arrayBuffer())).equals(briefBytes),
-          `Guest could not read room A file (status ${gA.status}).`)
+          `Guest could not read God A file (status ${gA.status}).`)
         const gAView = await fetch(`${ichor.url}/media/${fileA.id}/view`, { headers: { cookie: guestCookie } })
         need(gAView.status === 200 && (gAView.headers.get("cache-control") ?? "").includes("no-store"),
-          `Guest could not read room A /view (status ${gAView.status}).`)
+          `Guest could not read God A /view (status ${gAView.status}).`)
         const gABody = await gAView.json() as Readable
         need(gABody.kind === "word" && gABody.text.includes(briefSpec.codeWord),
-          `Guest room A /view missing code word: ${JSON.stringify(gABody)}`)
+          `Guest God A /view missing code word: ${JSON.stringify(gABody)}`)
 
-        // Guest of room A gets 404 for room B's file and /view, and for owner workspace file and /view
+        // A member of God A gets 404 for God B's file and /view, and for owner workspace file and /view
         need((await stay(`/media/${fileB.id}`, { headers: { cookie: guestCookie } })).status === 404,
-          "Guest read file of another room.")
+          "Guest read file of another God.")
         need((await stay(`/media/${fileB.id}/view`, { headers: { cookie: guestCookie } })).status === 404,
-          "Guest read /view of another room.")
+          "Guest read /view of another God.")
         const ownerOnlyId = uploaded[0]!.media.id
         need((await stay(`/media/${ownerOnlyId}`, { headers: { cookie: guestCookie } })).status === 404,
           "Guest read owner workspace file.")
@@ -888,7 +887,7 @@ try {
   }
 
   console.log(
-    `All files server checks passed (${uploaded.length} uploaded cases, headers + ?download=1 + Range + /api/media, /view + /health, guest room isolation + rate limit, legacy media, pdf.js allowlist, CSP + bundle check).`,
+    `All files server checks passed (${uploaded.length} uploaded cases, headers + ?download=1 + Range + /api/media, /view + /health, members + rate limit, legacy media, pdf.js allowlist, CSP + bundle check).`,
   )
 } finally {
   await ichor.close()

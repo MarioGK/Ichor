@@ -18,7 +18,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { basename, join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import type { Message as MessageDoc, Project, Quest, QuestState, Room, Task, User } from "../../src/types.ts"
+import type { Message as MessageDoc, Project, Quest, QuestState, Task, User } from "../../src/types.ts"
 import {
   AwaySummary,
   buildChatStream,
@@ -60,14 +60,6 @@ const activeProject: Project = {
   ...project,
   god: { server: "north", thread: "th-god-1", link: "https://t3.example.invalid/god", model: "atelier/quill:high", started: NOW - 95_000 },
   reading: ["m-open-1"],
-}
-const sampleRoom: Room = {
-  id: "room-design",
-  name: "Design Review",
-  owner: ownerUser.id,
-  members: [ownerUser.id, guestUser.id],
-  gods: [activeProject.id],
-  at: NOW - 86_400_000,
 }
 
 // 1a. Ten real owner-style long wishes (1,000–4,000 chars, numbered lists, "One small quest: ... The owner's words: ...")
@@ -245,12 +237,10 @@ const sampleRoom: Room = {
     tasks: [],
     project: activeProject,
     owner: false,
-    room: sampleRoom,
     tell: () => true,
     now: NOW,
   }))
   need(!guestQuestHtml.includes(`#${byKey.asking!.n}`), "Guest QuestLineView must hide quest number")
-  need(!guestQuestHtml.includes(`#r/${sampleRoom.id}/quest/`), "Guest QuestLineView must hide quest link")
   need(!guestQuestHtml.includes("data-main-button"), "Guest QuestLineView must hide owner action buttons")
 }
 
@@ -272,30 +262,29 @@ const sampleRoom: Room = {
   need(headOwner.includes("Reading your note"), "GodHead should show single crisp status line")
   need(headOwner.includes("quill, high") && headOwner.includes("north"), "GodHead should include desktop inline dev chips")
 
-  const headGuest = renderToStaticMarkup(createElement(GodHead, {
-    room: sampleRoom,
-    gods: [activeProject],
-    members: [{ id: guestUser.id, name: "Elena", here: true, isMe: true }],
-    quests,
-    thinking: [{ project: activeProject, run: activeProject.god! }],
-    waiting: 2,
-    guest: true,
-    onBack: () => {},
-    onBoard: () => {},
-    now: NOW,
-  }))
-  need(headGuest.includes("All rooms"), "Guest GodHead back button must say All rooms")
+  // Shared with others: who else is here stands in the head, and the God is said to read, not "your note".
+  const people = [{ id: ownerUser.id, name: "Mario", here: true, isMe: true }, { id: guestUser.id, name: "Elena", here: true, isMe: false }]
+  const head = (x: object) => renderToStaticMarkup(createElement(GodHead, { project: activeProject, gods: [activeProject], members: people, quests: [], thinking: [], waiting: 0, onBack: () => {}, onBoard: () => {}, now: NOW, ...x }))
+  need(head({}).includes("Elena is here too"), "The head must say who else is here")
+  need(head({ thinking: [{ project: activeProject, run: activeProject.god! }] }).includes("The God is reading"), "In a shared chat the God reads, whoever wrote")
+  need(!head({ members: people.map(p => ({ ...p, here: p.isMe })) }).includes("here too"), "Nobody else is here")
+  const headGuest = head({ guest: true })
   need(!headGuest.includes("gchat-devbar") && !headGuest.includes("quill, high"), "Guest GodHead must not expose developer bar or model")
+
+  // Who wrote it: name and picture for others, and a question to the owner that a member can only wait for.
+  const say = (m: object, meId: string) => renderToStaticMarkup(createElement(Message, { m: { id: "x", project: activeProject.id, from: "you", text: "Hello", at: NOW, ...m } as MessageDoc, users: [ownerUser, guestUser], projects: [activeProject], quests: [], media: [], meId }))
+  need(say({ by: guestUser.id }, ownerUser.id).includes(guestUser.name) && say({ by: ownerUser.id }, guestUser.id).includes(ownerUser.name), "A message of somebody else must say who wrote it")
+  need(say({ by: guestUser.id }, guestUser.id).includes('data-from="me"'), "One's own message stands on one's own side")
+  need(say({ from: "god", asks: true }, guestUser.id).includes("Waits for the owner") && !say({ from: "god", asks: true }, ownerUser.id).includes("Waits for the owner"), "A member must see that a question waits for the owner")
 
   const workOwner = renderToStaticMarkup(createElement(Working, {
     thinking: [{ project: activeProject, run: activeProject.god! }],
     typing: ["Elena"],
-    room: sampleRoom,
     guest: false,
     now: NOW,
   }))
   need(!workOwner.includes("Thread") && !workOwner.includes("t3.example.invalid"), "Working must never link to T3 Code")
-  need(workOwner.includes("north") && workOwner.includes("quill, high") && workOwner.includes("Elena is typing"), "Working must render lightweight live line & room typing")
+  need(workOwner.includes("north") && workOwner.includes("quill, high") && workOwner.includes("Elena is typing"), "Working must render lightweight live line & typing")
 
   const workWithInternalAgent = renderToStaticMarkup(createElement(Working, {
     thinking: [{ project: activeProject, run: activeProject.god! }],
@@ -408,14 +397,6 @@ const cinder = {
   god: undefined,
   reading: undefined,
 }
-const roomDesign = {
-  id: "room-design",
-  name: "Design Review",
-  owner: owner.id,
-  members: [owner.id, guest.id],
-  gods: [lantern.id],
-  at: ago(5000),
-}
 const leaderById = new Map(leaders.map(l => [l.id, l]))
 
 const longWish =
@@ -428,7 +409,6 @@ function makeScenario(mode: string) {
   if (mode === "little") {
     return {
       project: cinder,
-      room: undefined,
       guest: false,
       archived: false,
       quests: [
@@ -447,21 +427,20 @@ function makeScenario(mode: string) {
   }
 
   const isGuest = mode === "guest"
-  const isRoom = mode === "room" || isGuest
+  const isShared = mode === "shared" || isGuest
   const isArchived = mode === "archived"
   const proj = isArchived ? { ...lantern, archived: ago(10), god: undefined } : lantern
 
-  const qAsk = { ...byKey.asking!, at: ago(28), room: isRoom ? roomDesign.id : undefined }
-  const qWork = { ...byKey.working_tasks!, at: ago(115), room: isRoom ? roomDesign.id : undefined }
-  const qStuck = { ...byKey.stuck_rounds!, at: ago(38), room: isRoom ? roomDesign.id : undefined }
-  const qDel1 = { ...byKey.delivered!, evidence: ["Verified collapsed sections persist across reload at 390px and 1440px."], at: ago(85), ended: ago(22), room: isRoom ? roomDesign.id : undefined }
-  const qDel2 = { ...byKey.delivered_5!, at: ago(140), ended: ago(34), room: isRoom ? roomDesign.id : undefined }
-  const qDel3 = { ...byKey.delivered_4!, at: ago(160), ended: ago(48), room: isRoom ? roomDesign.id : undefined }
+  const qAsk = { ...byKey.asking!, at: ago(28) }
+  const qWork = { ...byKey.working_tasks!, at: ago(115) }
+  const qStuck = { ...byKey.stuck_rounds!, at: ago(38) }
+  const qDel1 = { ...byKey.delivered!, evidence: ["Verified collapsed sections persist across reload at 390px and 1440px."], at: ago(85), ended: ago(22) }
+  const qDel2 = { ...byKey.delivered_5!, at: ago(140), ended: ago(34) }
+  const qDel3 = { ...byKey.delivered_4!, at: ago(160), ended: ago(48) }
   const qExtras = Array.from({ length: 54 }, (_, i) => ({
     id: \`q-bulk-\${i + 1}\`,
     n: 100 + i + 1,
     project: lantern.id,
-    room: isRoom ? roomDesign.id : undefined,
     title: \`Harden weekly sync pipeline step \${i + 1}\`,
     goal: \`Ensure step \${i + 1} completes cleanly.\`,
     state: (i % 7 === 0 ? "working" : "delivered") as "working" | "delivered",
@@ -473,20 +452,20 @@ function makeScenario(mode: string) {
 
   const allQ = [...qExtras, qDel3, qDel2, qWork, qDel1, qStuck, qAsk]
   const msgs = [
-    { id: "m-long", project: lantern.id, room: isRoom ? roomDesign.id : undefined, from: "you" as const, by: owner.id, text: longWish, at: ago(120), note: "done" as const, became: { kind: "quest" as const, quest: qWork.id } },
-    { id: "m-ack-work", project: lantern.id, room: isRoom ? roomDesign.id : undefined, from: "god" as const, quest: qWork.id, text: \`On it, as one quest (#\${qWork.n}): Sable is planning the filter bar and scroll memory.\`, at: ago(119) },
-    { id: \`wait-\${qWork.id}-1\`, project: lantern.id, room: isRoom ? roomDesign.id : undefined, from: "god" as const, quest: qWork.id, text: \`Quest \${qWork.n} waited for a free slot.\`, at: ago(110) },
-    { id: \`done-\${qDel1.id}-1\`, project: lantern.id, room: isRoom ? roomDesign.id : undefined, from: "god" as const, quest: qDel1.id, text: \`Quest \${qDel1.n} is live: Remember collapsed sections across visits.\\nOpen Lantern to see collapsed state persist.\`, at: ago(22) },
-    { id: "m-stuck-q", project: lantern.id, room: isRoom ? roomDesign.id : undefined, from: "you" as const, by: owner.id, text: "Check why the judge rejected the drag-and-drop sort.", at: ago(42), note: "done" as const, became: { kind: "quest" as const, quest: qStuck.id } },
-    { id: \`stuck-\${qStuck.id}-1\`, project: lantern.id, room: isRoom ? roomDesign.id : undefined, from: "god" as const, quest: qStuck.id, text: \`Quest \${qStuck.n} did not pass in 3 rounds.\`, at: ago(38) },
-    { id: \`asking-\${qAsk.id}-1\`, project: lantern.id, room: isRoom ? roomDesign.id : undefined, from: "god" as const, quest: qAsk.id, text: \`Quest \${qAsk.n} asks for your Go.\`, at: ago(28) },
-    { id: "m-god-ask", project: lantern.id, room: isRoom ? roomDesign.id : undefined, from: "god" as const, text: "Do you want me to pause the weekly export while we fix the table layout, or keep both running in parallel?", at: ago(8), asks: true },
-    { id: "m-open", project: lantern.id, room: isRoom ? roomDesign.id : undefined, from: "you" as const, by: isGuest ? guest.id : owner.id, text: "Keep both running, prioritize the mobile filter bar first.", at: ago(10), note: "open" as const },
+    { id: "m-long", project: lantern.id, from: "you" as const, by: owner.id, text: longWish, at: ago(120), note: "done" as const, became: { kind: "quest" as const, quest: qWork.id } },
+    { id: "m-ack-work", project: lantern.id, from: "god" as const, quest: qWork.id, text: \`On it, as one quest (#\${qWork.n}): Sable is planning the filter bar and scroll memory.\`, at: ago(119) },
+    { id: \`wait-\${qWork.id}-1\`, project: lantern.id, from: "god" as const, quest: qWork.id, text: \`Quest \${qWork.n} waited for a free slot.\`, at: ago(110) },
+    { id: \`done-\${qDel1.id}-1\`, project: lantern.id, from: "god" as const, quest: qDel1.id, text: \`Quest \${qDel1.n} is live: Remember collapsed sections across visits.\\nOpen Lantern to see collapsed state persist.\`, at: ago(22) },
+    { id: "m-stuck-q", project: lantern.id, from: "you" as const, by: owner.id, text: "Check why the judge rejected the drag-and-drop sort.", at: ago(42), note: "done" as const, became: { kind: "quest" as const, quest: qStuck.id } },
+    { id: \`stuck-\${qStuck.id}-1\`, project: lantern.id, from: "god" as const, quest: qStuck.id, text: \`Quest \${qStuck.n} did not pass in 3 rounds.\`, at: ago(38) },
+    { id: \`asking-\${qAsk.id}-1\`, project: lantern.id, from: "god" as const, quest: qAsk.id, text: \`Quest \${qAsk.n} asks for your Go.\`, at: ago(28) },
+    { id: "m-god-ask", project: lantern.id, from: "god" as const, text: "Do you want me to pause the weekly export while we fix the table layout, or keep both running in parallel?", at: ago(8), asks: true },
+    { id: "m-open", project: lantern.id, from: "you" as const, by: isGuest ? guest.id : owner.id, text: "Keep both running, prioritize the mobile filter bar first.", at: ago(10), note: "open" as const },
   ]
 
   return {
-    project: isRoom ? undefined : proj,
-    room: isRoom ? roomDesign : undefined,
+    project: proj,
+    shared: isShared,
     guest: isGuest,
     archived: isArchived,
     quests: allQ,
@@ -494,7 +473,7 @@ function makeScenario(mode: string) {
     messages: msgs,
     awaySince: ago(90),
     thinking: isArchived ? [] : [{ project: proj, run: lantern.god! }],
-    typing: isRoom ? ["Elena"] : [],
+    typing: isShared ? ["Elena"] : [],
   }
 }
 
@@ -586,7 +565,6 @@ function Harness() {
             latestLine={it.latestLine}
             owner={!sc.guest}
             locked={sc.archived}
-            room={sc.room}
             hideBuilt={it.hideBuilt}
             focusedMsgId={flashed}
             tell={tellByQuest.get(it.quest.id)!}
@@ -605,7 +583,6 @@ function Harness() {
             media={[]}
             meId={sc.guest ? guest.id : owner.id}
             names={["Lantern", "Elena"]}
-            room={sc.room}
             follows={it.follows}
             guest={sc.guest}
             needsAnswer={it.needsAnswer}
@@ -624,7 +601,7 @@ function Harness() {
         <header><span style={{ fontWeight: 700, letterSpacing: "0.08em", paddingLeft: 8 }}>ICHOR</span></header>
         <div className="rail-list">
           <ul>
-            <li><button type="button" className="row-chat" aria-current="page"><b>{sc.room ? sc.room.name : sc.project?.name}</b><small>{waiting > 0 ? \`\${waiting} need you\` : "Ready"}</small></button></li>
+            <li><button type="button" className="row-chat" aria-current="page"><b>{sc.project?.name}</b><small>{waiting > 0 ? \`\${waiting} need you\` : "Ready"}</small></button></li>
             <li><button type="button" className="row-chat"><b>Cinder Notes</b><small>Ready</small></button></li>
           </ul>
         </div>
@@ -632,9 +609,8 @@ function Harness() {
       <main className="chatpane gchat">
         <GodHead
           project={sc.project}
-          room={sc.room}
           gods={[sc.project ?? lantern]}
-          members={sc.room ? [{ id: owner.id, name: "Mario", here: true, isMe: !sc.guest }, { id: guest.id, name: "Elena", here: true, isMe: sc.guest }] : []}
+          members={sc.shared ? [{ id: owner.id, name: "Mario", here: true, isMe: !sc.guest }, { id: guest.id, name: "Elena", here: true, isMe: sc.guest }] : []}
           quests={sc.quests}
           tasks={sc.tasks}
           usualMap={usualMap}
@@ -644,14 +620,14 @@ function Harness() {
           archived={sc.archived}
           onBack={() => setActions(a => [...a, "back"])}
           onBoard={() => setActions(a => [...a, "board"])}
-          onSettings={!sc.guest || sc.room ? () => setActions(a => [...a, "settings"]) : undefined}
+          onSettings={!sc.guest ? () => setActions(a => [...a, "settings"]) : undefined}
         />
         <OffscreenNeedsBar scrollRef={scrollerRef} items={built.gold} onJump={item => jumpTo(item.targetId, item.targetType)} />
         <div className="scroller">
           <div ref={scrollerRef} className="chat" role="log" aria-label="Messages" tabIndex={0}>
             <div className="gchat-stream">
               <StreamRows entries={built.stream} renderEntry={renderEntry} />
-              <Working thinking={sc.thinking} typing={sc.typing} room={sc.room} guest={sc.guest} />
+              <Working thinking={sc.thinking} typing={sc.typing} guest={sc.guest} />
             </div>
           </div>
         </div>
@@ -663,7 +639,7 @@ function Harness() {
         ) : (
           <form className="say" onSubmit={e => e.preventDefault()}>
             <div className="write">
-              <textarea ref={composerRef} rows={1} placeholder={\`Write to \${sc.room ? sc.room.name : sc.project?.name}\`} aria-label="Message" />
+              <textarea ref={composerRef} rows={1} placeholder={\`Write to \${sc.project?.name}\`} aria-label="Message" />
               <button type="submit" className="send" aria-label="Send"><Icon name="send" size={16} /></button>
             </div>
           </form>
@@ -675,8 +651,8 @@ function Harness() {
         <div>{sc.quests.length} quests loaded</div>
       </aside>
       <footer className="tabbar">
-        <button type="button"><Icon name="list" />{sc.guest ? "Rooms" : "Gods"}</button>
-        <button type="button" aria-current="page"><Icon name="chat" />{sc.room || sc.guest ? "Room" : "God"}</button>
+        <button type="button"><Icon name="list" />Gods</button>
+        <button type="button" aria-current="page"><Icon name="chat" />God</button>
         <button type="button"><Icon name="quests" />Quests{waiting > 0 && <b className="count">{waiting}</b>}</button>
       </footer>
     </div>
@@ -975,8 +951,8 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     need(scrollG > 300, `Pressing 'g' shortcut must jump to gold item (scrollTop=${scrollG})`)
   }
 
-  // 6) Guest, Room, Little, Archived modes + zero T3 Code links anywhere + tabbar icons present
-  for (const m of ["guest", "room", "little", "archived"]) {
+  // 6) Guest, Shared, Little, Archived modes + zero T3 Code links anywhere + tabbar icons present
+  for (const m of ["guest", "shared", "little", "archived"]) {
     await evalPage(`window.__setMode(${JSON.stringify(m)})`)
     await Bun.sleep(120)
     await evalPage(`(() => { const c = document.querySelector(".chat"); if (c) c.scrollTop = c.scrollHeight; })()`)
@@ -1064,7 +1040,7 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     await snap("r2-390-light.png", "rich", 390, 844, true, "light")
     await snap("r2-390-away-fold-dark.png", "rich", 390, 844, true, "dark", `window.__jumpTo("m-long", "msg", false)`)
     await snap("r2-390-little-dark.png", "little", 390, 844, true, "dark")
-    await snap("r2-390-room-guest-dark.png", "guest", 390, 844, true, "dark")
+    await snap("r2-390-shared-guest-dark.png", "guest", 390, 844, true, "dark")
     await snap("r2-1440-dark.png", "rich", 1440, 900, false, "dark")
     await snap("r2-1440-light.png", "rich", 1440, 900, false, "light")
     // Also capture the tapped GodHead Sheet on 390px

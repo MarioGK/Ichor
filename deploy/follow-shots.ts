@@ -77,15 +77,8 @@ const docs: SeedDoc[] = [
     },
   },
   {
-    kind: "room",
-    doc: {
-      id: "room-studio",
-      name: "Studio Floor",
-      owner: "owner",
-      members: ["owner", "guest-1"],
-      gods: ["lantern", "bramble"],
-      at: ago(500),
-    },
+    kind: "project",
+    doc: { ...sampleProject, id: "studio", name: "Studio Floor", url: "https://example.invalid/studio.git", live: undefined, archived: undefined, members: ["guest-1"] },
   },
   ...leaders.slice(0, 2).map(l => ({ kind: "leader", doc: l })),
   // Urgent quest on Lantern
@@ -167,7 +160,7 @@ const docs: SeedDoc[] = [
   { kind: "message", doc: { id: "m-cinder", project: "cinder", from: "you", by: "owner", text: "Please add plain-text export.", at: ago(25) } },
   { kind: "message", doc: { id: "done-q-cinder-done-0-0-bbb", project: "cinder", from: "god", quest: "q-cinder-done", text: "Delivered Export plain notes.", at: ago(12) } },
   { kind: "message", doc: { id: "m-quill", project: "quill", from: "you", by: "owner", text: "Keep ledger columns aligned to the right.", at: ago(55) } },
-  { kind: "message", doc: { id: "m-studio", project: "lantern", room: "room-studio", from: "you", by: "guest-1", text: "Ready to review the spacing notes.", at: ago(9) } },
+  { kind: "message", doc: { id: "m-studio", project: "studio", from: "you", by: "guest-1", text: "Ready to review the spacing notes.", at: ago(9) } },
   { kind: "server", doc: { id: "local", ssh: null, on: true, load: { at: ago(0), online: true, cores: 4, load1: 0.4, freeGb: 8, totalGb: 16, diskGb: 50 } } },
   { kind: "settings", doc: { id: "main", rent: { ...rentDefaults } } },
 ]
