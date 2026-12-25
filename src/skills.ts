@@ -440,8 +440,25 @@ if [ "$last_line" != "END" ]; then
   exit 1
 fi
 
-# Clean up any stale staging/removal folders left by an interrupted prior run (safe under flock).
+# Recover any interrupted fallback swap before cleaning up stale staging/removal folders (safe under flock).
 if [ -d "$HOME/${CANONICAL_DIR}" ]; then
+  for sw in "$HOME/${CANONICAL_DIR}"/.ichor-swap.*; do
+    [ -d "$sw" ] || continue
+    sw_base="\${sw##*/}"
+    sw_rest="\${sw_base#.ichor-swap.}"
+    sw_name="\${sw_rest%.*}"
+    sw_target="$HOME/${CANONICAL_DIR}/$sw_name"
+    if [ -n "$sw_name" ] && [ ! -e "$sw_target" ] && [ ! -L "$sw_target" ]; then
+      if [ -d "$sw/old" ]; then
+        mv -n -T "$sw/old" "$sw_target" 2>/dev/null || true
+      elif [ -d "$sw/dir" ]; then
+        mv -n -T "$sw/dir" "$sw_target" 2>/dev/null || true
+      fi
+    fi
+    if [ -e "$sw_target" ] || [ -L "$sw_target" ]; then
+      rm -rf "$sw" 2>/dev/null || true
+    fi
+  done
   rm -rf "$HOME/${CANONICAL_DIR}"/.ichor-tmp.* "$HOME/${CANONICAL_DIR}"/.ichor-rm.* 2>/dev/null || true
 fi
 
@@ -598,13 +615,13 @@ while IFS=' ' read -r cmd a1 a2 a3 a4 a5; do
       mkdir -p "$HOME/.claude/skills" "$HOME/.gemini/config/skills"
       l1="$HOME/.claude/skills/$name"
       l2="$HOME/.gemini/config/skills/$name"
-      if ! ln -s "../../.agents/skills/$name" "$l1" 2>/dev/null; then
+      if ! ln -s -T "../../.agents/skills/$name" "$l1" 2>/dev/null; then
         mv -T "$target" "$stage/rollback" 2>/dev/null || true
         rm -rf "$stage"
         printf '@foreign\\t%s\\tlink_exists\\n' "$name"
         continue
       fi
-      if ! ln -s "../../../.agents/skills/$name" "$l2" 2>/dev/null; then
+      if ! ln -s -T "../../../.agents/skills/$name" "$l2" 2>/dev/null; then
         rm -f -- "$l1"
         mv -T "$target" "$stage/rollback" 2>/dev/null || true
         rm -rf "$stage"
@@ -626,7 +643,7 @@ while IFS=' ' read -r cmd a1 a2 a3 a4 a5; do
         printf '@tampered\\t%s\\n' "$name"
         continue
       fi
-      stage=$(mktemp -d "$HOME/${CANONICAL_DIR}/.ichor-tmp.XXXXXX")
+      stage=$(mktemp -d "$HOME/${CANONICAL_DIR}/.ichor-swap.$name.XXXXXX")
       mkdir -p "$stage/dir"
       if ! (umask 022; printf '%s' "$tar_b64" | base64 -d | tar --no-same-owner -xf - -C "$stage/dir"); then
         rm -rf "$stage"
@@ -639,22 +656,33 @@ while IFS=' ' read -r cmd a1 a2 a3 a4 a5; do
         printf '@error\\t%s\\thash_mismatch\\n' "$name"
         exit 1
       fi
-      if ! mv -T "$target" "$stage/old"; then
+      # Prefer single-syscall RENAME_EXCHANGE (zero window where $target is absent).
+      # On older coreutils without --exchange, ignore HUP/PIPE across the two renames and keep old/dir in
+      # .ichor-swap.<name>.* so an abrupt kill between the two renames restores old instead of deleting it.
+      trap '' HUP PIPE
+      if mv --exchange -T "$stage/dir" "$target" 2>/dev/null; then
         rm -rf "$stage"
-        printf '@error\\t%s\\tswap_old_failed\\n' "$name"
-        exit 1
-      fi
-      if ! mv -T "$stage/dir" "$target"; then
-        mv -T "$stage/old" "$target" 2>/dev/null || true
+      else
+        if ! mv -T "$target" "$stage/old"; then
+          trap - HUP PIPE
+          rm -rf "$stage"
+          printf '@error\\t%s\\tswap_old_failed\\n' "$name"
+          exit 1
+        fi
+        if ! mv -T "$stage/dir" "$target"; then
+          mv -T "$stage/old" "$target" 2>/dev/null || true
+          trap - HUP PIPE
+          rm -rf "$stage"
+          printf '@error\\t%s\\tswap_new_failed\\n' "$name"
+          exit 1
+        fi
         rm -rf "$stage"
-        printf '@error\\t%s\\tswap_new_failed\\n' "$name"
-        exit 1
       fi
-      rm -rf "$stage"
       state_hash["$name"]="$new_hash"
       state_commit["$name"]="$commit"
       dirty=1
       write_manifest
+      trap - HUP PIPE
       printf '@updated\\t%s\\t%s\\n' "$name" "$new_hash"
     fi
   fi

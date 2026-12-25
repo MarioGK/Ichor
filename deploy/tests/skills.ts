@@ -50,6 +50,7 @@ if (!process.env.ICHOR_SKILLS_CHILD) {
   writeFileSync(join(hostHome, ".gitconfig"), "[user]\n\tname = Test\n\temail = test@localhost\n")
 
   const realTar = Bun.which("tar") ?? "/usr/bin/tar"
+  const realMv = Bun.which("mv") ?? "/usr/bin/mv"
   const sshBin = join(binDir, "ssh")
   writeFileSync(
     sshBin,
@@ -94,7 +95,7 @@ if [ -f "$sroot/$host.cut" ]; then
   exit $rc
 fi
 if [ -f "$sroot/$host.race" ]; then
-  race_name=$(cat "$sroot/$host.race")
+  race_spec=$(cat "$sroot/$host.race")
   wdir=$(mktemp -d)
   cat > "$wdir/tar" <<WRAP
 #!/usr/bin/env bash
@@ -102,12 +103,45 @@ ${realTar} "\\$@"
 rc=\\$?
 if [ -f "$sroot/$host.race" ]; then
   rm -f "$sroot/$host.race"
-  mkdir -p "$hdir/.agents/skills/$race_name"
-  printf -- '---\\nname: %s\\ndescription: Foreign folder appeared mid-install\\n---\\nFOREIGN SURVIVOR\\n' "$race_name" > "$hdir/.agents/skills/$race_name/SKILL.md"
+  IFS=':' read -r race_dir race_name <<< "$race_spec"
+  mkdir -p "$hdir/\\$race_dir/\\$race_name"
+  printf -- '---\\nname: %s\\ndescription: Foreign folder appeared mid-install\\n---\\nFOREIGN SURVIVOR\\n' "\\$race_name" > "$hdir/\\$race_dir/\\$race_name/SKILL.md"
 fi
 exit \\$rc
 WRAP
   chmod +x "$wdir/tar"
+  export HOME="$hdir"
+  export PATH="$wdir:$PATH"
+  bash -c "$cmd"
+  rc=$?
+  rm -rf "$wdir"
+  exit $rc
+fi
+if [ -f "$sroot/$host.kill_swap" ]; then
+  wdir=$(mktemp -d)
+  cat > "$wdir/mv" <<WRAP
+#!/usr/bin/env bash
+for arg in "\\$@"; do
+  if [ "\\$arg" = "--exchange" ]; then
+    exit 1
+  fi
+done
+${realMv} "\\$@"
+rc=\\$?
+if [ -f "$sroot/$host.kill_swap" ]; then
+  for arg in "\\$@"; do
+    case "\\$arg" in
+      */.ichor-swap.*/old)
+        rm -f "$sroot/$host.kill_swap"
+        kill -9 \\$PPID 2>/dev/null || true
+        exit 137
+        ;;
+    esac
+  done
+fi
+exit \\$rc
+WRAP
+  chmod +x "$wdir/mv"
   export HOME="$hdir"
   export PATH="$wdir:$PATH"
   bash -c "$cmd"
@@ -578,23 +612,58 @@ try {
   need(readFileSync(join(ownBHome, ".agents/skills/show-finished-work/SKILL.md"), "utf8") === "EDITED BY SOMEONE ON OWN-B\n", "Modified Ichor skill on own-b must stay untouched!")
   need(existsSync(join(ownBHome, ".claude/skills/show-finished-work")), "Modified Ichor skill symlink on own-b must stay untouched!")
 
-  // Scenario 7: A folder that appears DURING the install survives untouched!
+  // Scenario 7: A folder that appears DURING the install (in .agents/skills, .claude/skills, OR .gemini/config/skills) survives untouched!
   pushCommit(dir => {
-    mkdirSync(join(dir, "skills/race-skill"), { recursive: true })
-    writeFileSync(join(dir, "skills/race-skill/SKILL.md"), makeSkillMd("race-skill", "Race test skill.", "FROM ICHOR\n"))
-  }, "Add race-skill", "the owner")
+    for (const nm of ["race-skill", "race-claude", "race-gemini"]) {
+      mkdirSync(join(dir, `skills/${nm}`), { recursive: true })
+      writeFileSync(join(dir, `skills/${nm}/SKILL.md`), makeSkillMd(nm, "Race test skill.", "FROM ICHOR\n"))
+    }
+  }, "Add race test skills", "the owner")
   await homeMod.refresh()
-  const raceHash = skillsMod.text("race-skill")!.hash
-  need(skillsMod.accept("race-skill", raceHash).ok, "Accept race-skill failed")
-  writeFileSync(join(serversRoot, "own-a.race"), "race-skill")
+
+  // 7a) Folder appears in ~/.agents/skills/race-skill mid-install.
+  need(skillsMod.accept("race-skill", skillsMod.text("race-skill")!.hash).ok, "Accept race-skill failed")
+  writeFileSync(join(serversRoot, "own-a.race"), ".agents/skills:race-skill")
   await skillsMod.bring(store.get("server", "own-a")!)
   need(
     readFileSync(join(ownAHome, ".agents/skills/race-skill/SKILL.md"), "utf8").includes("FOREIGN SURVIVOR"),
-    "Folder that appeared during install must survive untouched!",
+    "Folder that appeared in .agents/skills during install must survive untouched!",
   )
-  need(!existsSync(join(ownAHome, ".claude/skills/race-skill")), "Aborted race install must not leave stray symlinks.")
-  const manAfterRace = JSON.parse(readFileSync(join(ownAHome, ".ichor/skills.json"), "utf8"))
-  need(!manAfterRace.skills["race-skill"], "Manifest must not claim folder that appeared during install.")
+  need(!existsSync(join(ownAHome, ".claude/skills/race-skill")), "Aborted .agents race install must not leave .claude symlink.")
+  need(!existsSync(join(ownAHome, ".gemini/config/skills/race-skill")), "Aborted .agents race install must not leave .gemini/config symlink.")
+  need(!JSON.parse(readFileSync(join(ownAHome, ".ichor/skills.json"), "utf8")).skills["race-skill"], "Manifest must not claim .agents race folder.")
+
+  // 7b) Folder appears in ~/.claude/skills/race-claude mid-install (ln -s -T must NOT create link inside it!).
+  need(skillsMod.accept("race-claude", skillsMod.text("race-claude")!.hash).ok, "Accept race-claude failed")
+  writeFileSync(join(serversRoot, "own-a.race"), ".claude/skills:race-claude")
+  await skillsMod.bring(store.get("server", "own-a")!)
+  need(
+    readFileSync(join(ownAHome, ".claude/skills/race-claude/SKILL.md"), "utf8").includes("FOREIGN SURVIVOR"),
+    "Folder that appeared in .claude/skills during install must survive untouched!",
+  )
+  need(
+    JSON.stringify(readdirSync(join(ownAHome, ".claude/skills/race-claude"))) === JSON.stringify(["SKILL.md"]),
+    `ln must not write inside .claude/skills/race-claude: ${JSON.stringify(readdirSync(join(ownAHome, ".claude/skills/race-claude")))}`,
+  )
+  need(!existsSync(join(ownAHome, ".agents/skills/race-claude")), "Aborted .claude race install must roll back .agents/skills/race-claude.")
+  need(!existsSync(join(ownAHome, ".gemini/config/skills/race-claude")), "Aborted .claude race install must not leave .gemini/config symlink.")
+  need(!JSON.parse(readFileSync(join(ownAHome, ".ichor/skills.json"), "utf8")).skills["race-claude"], "Manifest must not claim .claude race folder.")
+
+  // 7c) Folder appears in ~/.gemini/config/skills/race-gemini mid-install (ln -s -T must NOT create link inside it!).
+  need(skillsMod.accept("race-gemini", skillsMod.text("race-gemini")!.hash).ok, "Accept race-gemini failed")
+  writeFileSync(join(serversRoot, "own-a.race"), ".gemini/config/skills:race-gemini")
+  await skillsMod.bring(store.get("server", "own-a")!)
+  need(
+    readFileSync(join(ownAHome, ".gemini/config/skills/race-gemini/SKILL.md"), "utf8").includes("FOREIGN SURVIVOR"),
+    "Folder that appeared in .gemini/config/skills during install must survive untouched!",
+  )
+  need(
+    JSON.stringify(readdirSync(join(ownAHome, ".gemini/config/skills/race-gemini"))) === JSON.stringify(["SKILL.md"]),
+    `ln must not write inside .gemini/config/skills/race-gemini: ${JSON.stringify(readdirSync(join(ownAHome, ".gemini/config/skills/race-gemini")))}`,
+  )
+  need(!existsSync(join(ownAHome, ".agents/skills/race-gemini")), "Aborted .gemini/config race install must roll back .agents/skills/race-gemini.")
+  need(!existsSync(join(ownAHome, ".claude/skills/race-gemini")), "Aborted .gemini/config race install must roll back .claude/skills/race-gemini.")
+  need(!JSON.parse(readFileSync(join(ownAHome, ".ichor/skills.json"), "utf8")).skills["race-gemini"], "Manifest must not claim .gemini/config race folder.")
 
   // Scenario 8: A cut install (truncated transfer AND SIGKILL mid-tar) leaves NO half skill!
   pushCommit(dir => {
@@ -628,12 +697,37 @@ try {
     writeFileSync(join(dir, "skills/cut-skill/SKILL.md"), makeSkillMd("cut-skill", "Cut test v2.", "V2 COMPLETE\n"))
   }, "Update cut-skill v2", "the owner")
   await homeMod.refresh()
-  need(skillsMod.accept("cut-skill", skillsMod.text("cut-skill")!.hash).ok, "Accept cut-skill v2 failed")
+  const cutHash2 = skillsMod.text("cut-skill")!.hash
+  need(skillsMod.accept("cut-skill", cutHash2).ok, "Accept cut-skill v2 failed")
   writeFileSync(join(serversRoot, "own-b.kill_tar"), "1")
   let killUpdThrew = false
   try { await skillsMod.bring(store.get("server", "own-b")!) } catch { killUpdThrew = true }
   need(killUpdThrew, "Killed update must throw.")
   need(readFileSync(join(ownBHome, ".agents/skills/cut-skill/SKILL.md"), "utf8").includes("V1 COMPLETE"), "Killed update must leave v1 intact.")
+
+  // 8c) Fallback swap (no mv --exchange): SIGKILL right between moving old aside and moving new in!
+  // Next bring() must recover old from .ichor-swap.* (never delete it) and complete the update cleanly.
+  writeFileSync(join(serversRoot, "own-b.kill_swap"), "1")
+  let killSwapThrew = false
+  try { await skillsMod.bring(store.get("server", "own-b")!) } catch { killSwapThrew = true }
+  need(killSwapThrew, "Killed mid-swap update must throw.")
+  const swapDirs = readdirSync(join(ownBHome, ".agents/skills")).filter(f => f.startsWith(".ichor-swap.cut-skill."))
+  need(swapDirs.length === 1 && existsSync(join(ownBHome, ".agents/skills", swapDirs[0]!, "old/SKILL.md")), `Expected preserved .ichor-swap.cut-skill.*/old, found: ${JSON.stringify(swapDirs)}`)
+  await skillsMod.bring(store.get("server", "own-b")!)
+  need(readFileSync(join(ownBHome, ".agents/skills/cut-skill/SKILL.md"), "utf8").includes("V2 COMPLETE"), "Recovery after mid-swap kill must leave v2 complete (not neither old nor new)!")
+  const manAfterSwap = JSON.parse(readFileSync(join(ownBHome, ".ichor/skills.json"), "utf8"))
+  need(manAfterSwap.skills["cut-skill"]?.hash === cutHash2, `Manifest must have cut-skill v2 after recovery: ${JSON.stringify(manAfterSwap.skills["cut-skill"])}`)
+  need(!readdirSync(join(ownBHome, ".agents/skills")).some(f => f.startsWith(".ichor-swap.")), "Recovery must clean up .ichor-swap.* once target is in place.")
+
+  // 8d) Update via mv --exchange -T on a host that supports it (single-syscall atomic swap to v3).
+  pushCommit(dir => {
+    writeFileSync(join(dir, "skills/cut-skill/SKILL.md"), makeSkillMd("cut-skill", "Cut test v3.", "V3 COMPLETE\n"))
+  }, "Update cut-skill v3", "the owner")
+  await homeMod.refresh()
+  const cutHash3 = skillsMod.text("cut-skill")!.hash
+  need(skillsMod.accept("cut-skill", cutHash3).ok, "Accept cut-skill v3 failed")
+  await skillsMod.bring(store.get("server", "own-b")!)
+  need(readFileSync(join(ownBHome, ".agents/skills/cut-skill/SKILL.md"), "utf8").includes("V3 COMPLETE"), "Atomic exchange update to v3 failed.")
 
   // Scenario 9: `take()` — secret refused & never logged/stored; too large / non-plain / too many refused; >20 files succeeds!
   const fakeKey = ["sk", "live", "TakeSkillSecretValue12345678"].join("_")
