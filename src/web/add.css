@@ -362,7 +362,7 @@
 
 /* First wishes under a new God's hello message */
 
-.msg[data-from=god]:has(.first-wishes) {
+.gchat-msg[data-from="god"]:has(.first-wishes) {
   width: min(100%, 640px);
 }
 
@@ -371,8 +371,8 @@
   gap: 8px;
   width: 100%;
   min-width: 0;
-  padding-left: 32px;
-  margin-top: 6px;
+  padding-left: 25px;
+  margin-top: 8px;
 }
 
 .wish-btn {
@@ -386,7 +386,7 @@
   text-align: left;
   background: var(--plate);
   border: 1px solid var(--seam-2);
-  border-radius: 12px;
+  border-radius: 3px;
   color: var(--text);
   font-size: 14px;
   font-weight: 500;
@@ -395,9 +395,14 @@
   overflow-wrap: anywhere;
 }
 
-.wish-btn:hover:not(:disabled) {
+.wish-btn:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--raise);
   border-color: var(--blood);
+}
+
+.wish-btn[aria-disabled="true"] {
+  opacity: 0.65;
+  cursor: default;
 }
 
 .wish-btn[data-sent] {

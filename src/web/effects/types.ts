@@ -82,7 +82,7 @@ export const MOMENTS: readonly MomentInfo[] = [
   { name: "posted", label: "Posted", small: true, alwaysStatus: false },
   { name: "taken", label: "Taken", small: true, alwaysStatus: false },
   { name: "task", label: "Task done", small: true, alwaysStatus: false },
-  { name: "judge", label: "Judge begins", small: true, alwaysStatus: false },
+  { name: "judge", label: "Angel begins", small: true, alwaysStatus: false },
   { name: "back", label: "Sent back", small: true, alwaysStatus: false },
   { name: "asks", label: "Waits for you", small: false, alwaysStatus: true },
   { name: "passed", label: "Passed", small: true, alwaysStatus: false },
@@ -110,13 +110,13 @@ export function wordsFor(d: MomentDetail): string {
     case "task":
       return d.taskN !== undefined ? `Task ${d.taskN} done` : "Task done"
     case "judge":
-      return `Trial by the Judge`
+      return `Trial by the Angel`
     case "back":
-      return `Sent back by the Judge`
+      return `Sent back by the Angel`
     case "asks":
       return `${q} waits for your Go`
     case "passed":
-      return `${q} passed the Judge`
+      return `${q} passed the Angel`
     case "delivered":
       if ((d.count ?? 1) > 1) return `${d.count} quests are delivered`
       return d.questN !== undefined ? `Quest ${d.questN} is delivered` : "A quest is delivered"

@@ -139,6 +139,8 @@ export function startMakeBelieveGitHub(opts: { extraRepos?: MockUserRepo[] } = {
   const rawFiles: Record<string, string | Uint8Array<ArrayBuffer>> = {
     "/owner/lantern-web/main/README.md": LANTERN_README,
     "/owner/lantern-web/main/logo.svg": VALID_SVG_BYTES,
+    "/owner/slow-see/main/README.md": "# Slow See\n",
+    "/owner/slow-see/main/logo.svg": VALID_SVG_BYTES,
     "/owner/tiny-cli/trunk/main.py": "print('hi')\n",
     "/owner/blank-repo/main/README.md": "# Blank Repo\n\nNow with a README.\n",
   }
@@ -193,6 +195,55 @@ export function startMakeBelieveGitHub(opts: { extraRepos?: MockUserRepo[] } = {
           r.signal.addEventListener("abort", () => { clearTimeout(t); resolve() }, { once: true })
         })
         return Response.json({ name: "slow-repo", full_name: "owner/slow-repo", default_branch: "main", private: false, size: 10 })
+      }
+      if (u.pathname === "/repos/owner/slow-ok") {
+        await new Promise<void>(resolve => {
+          const t = setTimeout(resolve, 450)
+          t.unref?.()
+          r.signal.addEventListener("abort", () => { clearTimeout(t); resolve() }, { once: true })
+        })
+        return Response.json({
+          name: "slow-ok",
+          full_name: "owner/slow-ok",
+          default_branch: "main",
+          private: false,
+          size: 12,
+          description: "Slow but reachable repo",
+        })
+      }
+      if (u.pathname === "/repos/owner/slow-ok/git/trees/main") {
+        return Response.json({
+          sha: "tree-slow-ok",
+          tree: [
+            { path: "README.md", mode: "100644", type: "blob", sha: SHA_SEC_README, size: 13 },
+            { path: "test.js", mode: "100644", type: "blob", sha: SHA_TEST, size: 18 },
+          ],
+        })
+      }
+      if (u.pathname === "/repos/owner/slow-see") {
+        return Response.json({
+          name: "slow-see",
+          full_name: "owner/slow-see",
+          default_branch: "main",
+          private: false,
+          size: 14,
+          description: "Fast look, slow tree",
+        })
+      }
+      if (u.pathname === "/repos/owner/slow-see/git/trees/main") {
+        await new Promise<void>(resolve => {
+          const t = setTimeout(resolve, 800)
+          t.unref?.()
+          r.signal.addEventListener("abort", () => { clearTimeout(t); resolve() }, { once: true })
+        })
+        return Response.json({
+          sha: "tree-slow-see",
+          tree: [
+            { path: "README.md", mode: "100644", type: "blob", sha: SHA_SEC_README, size: 13 },
+            { path: "logo.svg", mode: "100644", type: "blob", sha: SHA_LOGO, size: VALID_SVG_BYTES.byteLength },
+            { path: "index.ts", mode: "100644", type: "blob", sha: SHA_TSX, size: 20 },
+          ],
+        })
       }
       if (u.pathname === "/repos/owner/rate-limited") {
         return Response.json({ message: "API rate limit exceeded" }, { status: 429, headers: { "x-ratelimit-remaining": "0" } })

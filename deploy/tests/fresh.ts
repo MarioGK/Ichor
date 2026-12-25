@@ -253,7 +253,7 @@ try {
   await ownerPage.cdp("Page.navigate", { url: `${url}/open/${encodeURIComponent(key)}` })
   await ownerPage.waitFor(`document.querySelector(".who h1")?.textContent === "Lantern"`, "owner Lantern loaded")
   await ownerPage.evalPage(`location.hash = "#w/p-main/chat"`)
-  await ownerPage.waitFor(`document.querySelector(".chatpane .who h1")?.textContent === "Lantern"`, "owner Lantern chat loaded")
+  await ownerPage.waitFor(`document.querySelector(".chatpane .gchat-head-title")?.textContent === "Lantern"`, "owner Lantern chat loaded")
 
   // 1. Desktop head shows "Start fresh" button + tune button; phone menu is hidden.
   {
@@ -271,7 +271,7 @@ try {
   // 2. Archived workspace hides Start fresh in head and settings.
   {
     await ownerPage.evalPage(`location.hash = "#w/p-arch/chat"`)
-    await ownerPage.waitFor(`document.querySelector(".chatpane .who h1")?.textContent === "Old Archive"`, "archived workspace")
+    await ownerPage.waitFor(`document.querySelector(".chatpane .gchat-head-title")?.textContent === "Old Archive"`, "archived workspace")
     const hasFresh = await ownerPage.evalPage<boolean>(`Boolean(document.querySelector(".fresh-head-btn, .fresh-menu-btn"))`)
     need(!hasFresh, "Archived workspace must not show Start fresh button.")
     await ownerPage.evalPage(`location.hash = "#w/p-arch/setup"`)
@@ -332,7 +332,7 @@ try {
     // Open menu and close via outside click.
     await ownerPage.evalPage(`document.querySelector(".fresh-menu-btn").click()`)
     await ownerPage.waitFor(`document.querySelector(".fresh-menu")`, "menu reopened")
-    await ownerPage.evalPage(`document.querySelector(".who h1").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))`)
+    await ownerPage.evalPage(`document.querySelector(".gchat-head-title").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))`)
     await ownerPage.waitFor(`!document.querySelector(".fresh-menu")`, "menu closed on outside click")
   }
 
@@ -385,20 +385,20 @@ try {
   await ownerPage.waitFor(`document.querySelector(".fresh-line")?.textContent?.includes("Memory restored")`, "Undo restored memory")
 
   // Search still finds pre-line message and jumping to it reveals it above the line!
-  await ownerPage.evalPage(`document.querySelector(".search-trigger").click()`)
-  await ownerPage.waitFor(`document.querySelector(".search-input")`, "search open")
+  await ownerPage.evalPage(`document.querySelector(".sr-trigger").click()`)
+  await ownerPage.waitFor(`document.querySelector(".sr-input")`, "search open")
   await ownerPage.evalPage(`(() => {
-    const inp = document.querySelector(".search-input");
+    const inp = document.querySelector(".sr-input");
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(inp, "obsidian-compass");
     inp.dispatchEvent(new Event("input", { bubbles: true }));
   })()`)
-  await ownerPage.waitFor(`document.querySelector(".search-hit")`, "search hit for pre-line message")
-  await ownerPage.evalPage(`document.querySelector(".search-hit").click()`)
+  await ownerPage.waitFor(`document.querySelector(".sr-hit")`, "search hit for pre-line message")
+  await ownerPage.evalPage(`document.querySelector(".sr-hit").click()`)
   await ownerPage.waitFor(`document.body.innerText.includes("obsidian-compass") && document.querySelector('[data-msg="m-old-1"]')`, "search revealed pre-line message")
 
   // 6. Room: dialog does NOT offer memory checkbox; fresh start creates line; guest sees ONLY the line (no button, no menu, no Undo).
   await ownerPage.evalPage(`location.hash = "#r/r-hall"`)
-  await ownerPage.waitFor(`document.querySelector(".who h1")?.textContent === "Hall"`, "owner in Hall")
+  await ownerPage.waitFor(`document.querySelector(".gchat-head-title")?.textContent === "Hall"`, "owner in Hall")
   await ownerPage.evalPage(`document.querySelector(".fresh-head-btn").click()`)
   await ownerPage.waitFor(`document.querySelector("dialog.fresh-dialog[open]")`, "room dialog open")
   const roomDlgText = await ownerPage.evalPage<string>(`document.querySelector("dialog.fresh-dialog").textContent || ""`)

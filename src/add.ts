@@ -390,9 +390,10 @@ export function factsFrom(
 
     if (
       lowerParts.slice(0, -1).some(seg => seg === "test" || seg === "tests" || seg === "__tests__" || seg === "spec" || seg === "specs" || seg === "e2e") ||
-      /\.(test|spec)\.[^.]+$/.test(base) ||
-      /_(test|spec)\.[^.]+$/.test(base) ||
-      /^test_[^.]+/.test(base)
+      /\.(tests?|specs?)\.[^.]+$/.test(base) ||
+      /_(tests?|specs?)\.[^.]+$/.test(base) ||
+      /^tests?_[^.]+/.test(base) ||
+      /^(?:tests?|specs?)\.(?:[cm]?[jt]sx?|py|rb|go|rs|sh|bash|php|java|kts?|swift|cs|c|cc|cpp|cxx|dart|exs?|zig|blood|lua)$/.test(base)
     ) {
       hasTests = true
     }

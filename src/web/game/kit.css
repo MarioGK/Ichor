@@ -1024,10 +1024,10 @@
 .gk-toast-stack {
   position: fixed;
   z-index: 85;
-  left: 50%;
-  bottom: calc(16px + env(safe-area-inset-bottom));
-  transform: translateX(-50%);
-  width: min(440px, calc(100vw - 24px));
+  /* From above: below are the box to write in and the bar of the phone. */
+  top: calc(66px + env(safe-area-inset-top));
+  right: 12px;
+  width: min(400px, calc(100vw - 24px));
   display: grid;
   gap: 8px;
   pointer-events: none;
@@ -1038,7 +1038,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 12px;
+  padding: 4px 4px 4px 14px;
   border-radius: 3px;
   border: 1px solid var(--gk-border, var(--seam-2));
   border-left: 3px solid var(--gk-accent, var(--blood));
@@ -1192,11 +1192,12 @@
   z-index: 1;
 }
 
-/* Row 1: single compact row (back, sigil, state, time, optional extra) */
+/* Row 1: single compact row (back, sigil, state, time, optional extra) — never clips ETA mid-word */
 .gk-hud-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 7px;
+  gap: 4px 7px;
   min-width: 0;
   min-height: 44px;
 }
@@ -1224,11 +1225,11 @@
 
 .gk-hud-status {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 7px;
+  gap: 3px 7px;
   min-width: 0;
-  flex: 1;
-  overflow: hidden;
+  flex: 1 1 auto;
 }
 
 .gk-hud-extra {
@@ -1264,20 +1265,24 @@
 
 .gk-eta {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 5px;
+  gap: 1px 5px;
   color: var(--text);
   font-size: 12.5px;
   font-weight: 660;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  text-transform: none;
+  letter-spacing: 0;
   min-width: 0;
+  max-width: 100%;
 }
 
 .gk-eta-max {
   font-size: 11px;
   font-weight: 500;
   color: var(--dim);
+  white-space: nowrap;
 }
 
 /* ==========================================================================
@@ -1586,10 +1591,10 @@ button.gk-line:focus-visible {
   transform: rotate(180deg);
 }
 
-/* STATS — flat engraved developer ledger on the ground (NO boxes!) */
+/* STATS — flat engraved left-aligned key/value list on the ground (NO boxes, NO grid holes) */
 .gk-stats {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   border-top: 1px solid var(--seam);
 }
@@ -1604,11 +1609,12 @@ button.gk-line:focus-visible {
 
 .gk-stat {
   display: grid;
-  gap: 1px;
-  align-content: center;
-  min-height: 44px;
+  grid-template-columns: 78px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 10px;
+  min-height: 36px;
   min-width: 0;
-  padding: 6px 8px 6px 4px;
+  padding: 6px 4px;
   border: 0;
   border-bottom: 1px solid var(--seam);
   border-radius: 0;
@@ -1978,6 +1984,7 @@ button.gk-stat:focus-visible {
 /* Touch / Phone guarantees (>= 44px tap targets, compact Hud <= 230px, zero sideways scroll) */
 @media (max-width: 760px), (pointer: coarse) {
   .gk-btn[data-size="sm"],
+  .gk-stat,
   .gk-stats[data-dense="true"] .gk-stat,
   .gk-toast-close {
     min-height: 44px;
@@ -2046,4 +2053,24 @@ button.gk-stat:focus-visible {
   .gk-hud-edge::after {
     display: none;
   }
+}
+
+/* A page that is still on its way */
+.gk-later {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  padding: 24px;
+  text-align: center;
+  color: var(--dim);
+}
+.gk-later > div { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center }
+
+/* Icons have one colour. On red they are white in both themes, on gold as dark as the words beside them. */
+.gk-btn[data-kind="main"] img.gk-art-img { filter: brightness(0) invert(1) }
+.gk-btn[data-kind="you"] img.gk-art-img { filter: brightness(0) }
+@media (prefers-color-scheme: light) {
+  .gk-btn[data-kind="you"] img.gk-art-img { filter: brightness(0) invert(1) }
 }

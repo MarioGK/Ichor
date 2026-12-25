@@ -94,6 +94,17 @@ function need(ok: unknown, what: string): asserts ok {
   const lines = tWeb.split("\n")
   need(lines.length >= 2 && lines.length <= 4, `Hello text must be 2-4 lines, got ${lines.length}`)
 
+  // Root/standalone test files (e.g. sindresorhus/slugify's test.js, plus test.ts, tests.py, spec.js) must count as tests.
+  for (const tf of ["test.js", "test.ts", "tests.py", "spec.js", "src/test.js"]) {
+    const ft = factsFrom(["README.md", "index.js", "package.json", tf])
+    need(ft.hasTests, `factsFrom must count ${tf} as tests`)
+    const ht = helloText("slugify", ft)
+    need(!ht.includes("no tests") && ht.includes("tests"), `helloText for ${tf} must not say no tests: ${ht}`)
+    const hw = helloWishes(ft)
+    need(!hw.some(w => w.includes("Add automated tests")), `helloWishes for ${tf} must not offer Add automated tests: ${JSON.stringify(hw)}`)
+  }
+  need(!factsFrom(["README.md", "index.js", "test.txt", "test.md"]).hasTests, "Non-code test.txt/test.md must not count as tests")
+
   const lsr = parseLsRemote("ref: refs/heads/trunk\tHEAD\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tHEAD\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\trefs/heads/trunk\n")
   need(!lsr.empty && lsr.branch === "trunk", `parseLsRemote failed: ${JSON.stringify(lsr)}`)
   need(parseLsRemote("").empty, "Empty ls-remote should be empty")
@@ -220,12 +231,19 @@ const setToken = (tok?: string) => {
 }
 
 try {
-  for (let i = 0; i < 300; i++) {
-    if (await fetch(`${baseUrl}/health`).then(r => r.ok, () => false)) break
-    need(app.exitCode === null, "Ichor exited before ready.")
-    await Bun.sleep(25)
+  const startDeadline = Date.now() + 60_000
+  const keyPath = join(homeDir, "key")
+  let ready = false
+  while (Date.now() < startDeadline) {
+    if (await fetch(`${baseUrl}/health`).then(r => r.ok, () => false) && existsSync(keyPath)) {
+      ready = true
+      break
+    }
+    need(app.exitCode === null, `Ichor exited before ready (code ${app.exitCode}).`)
+    await Bun.sleep(50)
   }
-  const ownerKey = readFileSync(join(homeDir, "key"), "utf8").trim()
+  need(ready, `Ichor did not start within 60 s (${baseUrl}/health).`)
+  const ownerKey = readFileSync(keyPath, "utf8").trim()
   const openRes = await fetch(`${baseUrl}/open/${encodeURIComponent(ownerKey)}`, { redirect: "manual" })
   const setCookie = openRes.headers.get("set-cookie") ?? ""
   const ownerCookie = setCookie.split(";")[0]!

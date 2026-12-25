@@ -12,10 +12,10 @@ import { join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { Project, Quest, Room } from "../../src/types.ts"
-import { HistoryPage } from "../../src/web/history.tsx"
+import { HistoryPage } from "../../src/web/game/history.tsx"
 import { GROUNDS, needsPlate, plateFor, resolveGround, type RGB } from "../../src/web/plate.ts"
 import { QuestCardView } from "../../src/web/quest.tsx"
-import { QuestPageView } from "../../src/web/questpage.tsx"
+import { QuestPageView } from "../../src/web/game/quest.tsx"
 import { WorkspaceLogo } from "../../src/web/ui.tsx"
 import { findChromium, verifyLogosInBrowser } from "../logo-shots.ts"
 
@@ -232,8 +232,8 @@ function walkFiles(dir: string): string[] {
   }
 
   // history.tsx must stay pure (no imports from live.ts or ui.tsx).
-  const historySrc = readFileSync(join(webDir, "history.tsx"), "utf8")
-  need(!/from\s+["']\.\/(?:live|ui)\.tsx?["']/.test(historySrc), "src/web/history.tsx must not import live.ts or ui.tsx")
+  const historySrc = readFileSync(join(webDir, "game/history.tsx"), "utf8")
+  need(!/from\s+["']\.\.\/(?:live|ui)\.tsx?["']/.test(historySrc), "src/web/game/history.tsx must not import live.ts or ui.tsx")
 
   // ui.tsx renders workspace logos strictly via <img>.
   const uiSrc = readFileSync(join(webDir, "ui.tsx"), "utf8")
@@ -289,7 +289,7 @@ function walkFiles(dir: string): string[] {
     q, tasks: [], project: projWithLogo, room, leaders: [], users: [], media: [],
     backTo: "r/r1/board", backLabel: "Back", backShort: "Board", tell: () => true, now: 2000,
   }))
-  need(qpHtml.includes('class="qp-crumb"') && qpHtml.includes(`/logo/p-logo/${logoId}`), "QuestPageView crumb must include the quest workspace's logo")
+  need(qpHtml.includes('class="gq-crumb"') && qpHtml.includes(`/logo/p-logo/${logoId}`), "QuestPageView crumb must include the quest workspace's logo")
 
   // HistoryPage renders optional picture prop beside the name in the head.
   const histHtml = renderToStaticMarkup(createElement(HistoryPage, {
