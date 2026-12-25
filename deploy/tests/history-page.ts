@@ -6,7 +6,7 @@
  */
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { CAUSES, causeWords, history, past } from "../../src/history.ts"
+import { CAUSES, causeWords, history, partialNote, partWords, past } from "../../src/history.ts"
 import type { Happened, Project, Quest, Task } from "../../src/types.ts"
 import { HistoryPage, HistoryTable, HistoryView } from "../../src/web/history.tsx"
 
@@ -88,7 +88,8 @@ function checkAllBarsAddUp(html: string, expectedBars: number, label: string) {
 {
   const fullEvents: Happened[] = [
     { at: min(0), what: "posted" },
-    { at: min(0), what: "leader", who: "h1", server: "gamma", model: "claude/opus:high" },
+    { at: min(0), what: "step", step: "branch" },
+    { at: min(1), what: "leader", who: "h1", server: "gamma", model: "claude/opus:high" },
     { at: min(5), what: "planned" },
     { at: min(9), what: "go" }, // 4m owner
     { at: min(9), what: "waits", cause: "quest", why: "After quest 1." },
@@ -218,9 +219,12 @@ function checkAllBarsAddUp(html: string, expectedBars: number, label: string) {
   // Every bar has its minutes text and parts add up to the whole
   checkAllBarsAddUp(html, 6, "rich dataset")
 
-  // Quest without events shows 'not known'
+  // Quest without events shows 'not known' and notes early steps were not written down
   need(html.includes("not known"), "Missing 'not known' inside dashed segment for quest without events.")
   need(html.includes("Not known 17 min") && html.includes("Not known 25 min"), "Missing 'Not known' minutes text for quests without events.")
+  need(html.includes(partialNote), "Missing one-line note that early steps were not written down for old quests.")
+  // New preparing ("Getting ready") part has its own SVG pattern and label
+  need(html.includes("-preparing\"") && html.includes(partWords.preparing), "Missing 'Getting ready' pattern and label on History page.")
 
   // Multi-day duration formatted cleanly
   need(html.includes("3 days 4 h"), "Multi-day quest duration missing.")
@@ -280,9 +284,10 @@ function checkAllBarsAddUp(html: string, expectedBars: number, label: string) {
   need(page13Html.includes("Compared the last 10 quests with the 3 before."), "13 quests must say how many earlier quests were compared.")
   checkAllBarsAddUp(page13Html, 10, "13 quests HistoryPage")
 
-  // 1 quest -> nothing earlier to compare yet
+  // 1 quest -> nothing earlier to compare yet, and no partial note when first event is posted
   const page1Html = renderToStaticMarkup(createElement(HistoryPage, { project, quests: quests60.slice(0, 1), tasks: [], now: min(7000) }))
   need(page1Html.includes("nothing earlier to compare yet"), "1 quest must say there is nothing earlier to compare yet.")
+  need(!page1Html.includes(partialNote), "Quest starting with posted must not show missing-early-steps note.")
   checkAllBarsAddUp(page1Html, 1, "1 quest HistoryPage")
 }
 

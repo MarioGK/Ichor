@@ -1,0 +1,484 @@
+/**
+ * Checks for src/status.ts over all of deploy/made-up.ts and every who/cause/from pair:
+ * - no sentence empty, none with a forbidden Git word or "undefined", none longer than 160 chars
+ * - exact sentences for main states, buttons, model choices, pauses, waits and stuck reasons
+ * - guests see no reason, server, model or button (state alone)
+ * - usual() silent below 5 qualifying quests and present at 5, no percentages
+ * - steps() times (overlapping runs counted once, check-only time, judge+short, last pushing->delivered)
+ * - taskSay() plain/result fallbacks, held waits, and plain retry reasons
+ */
+import { CAUSES, type Cause } from "../../src/history.ts"
+import {
+  again,
+  inferStuckCause,
+  line,
+  needsYou,
+  openWait,
+  say,
+  steps,
+  taskSay,
+  usual,
+  usualWords,
+  type AgainWho,
+  type Status,
+} from "../../src/status.ts"
+import type { Happened, MergeFrom, Quest, QuestState, StuckCause, Task } from "../../src/types.ts"
+import { byKey, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
+
+function need(ok: unknown, what: string): asserts ok {
+  if (!ok) throw new Error(what)
+}
+
+function eq<T>(actual: T, expected: T, what: string) {
+  if (actual !== expected) throw new Error(`${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`)
+}
+
+const FORBIDDEN = /\b(branch|branches|commit|commits|committed|merge|merges|merged|merging|push|pushes|pushed|pushing|main|origin|conflict|conflicts|worktree|worktrees|thread|threads|rebase|rebased|rebasing|undefined|nan)\b/i
+
+function checkSentence(text: string, label: string) {
+  need(typeof text === "string" && text.trim().length > 0, `${label}: sentence must not be empty`)
+  need(text.length <= 160, `${label}: too long (${text.length} > 160): ${text}`)
+  const bad = FORBIDDEN.exec(text)
+  need(!bad, `${label}: contains forbidden word "${bad?.[0]}" in "${text}"`)
+}
+
+function checkStatus(s: Status, label: string) {
+  checkSentence(s.now, `${label}.now`)
+  checkSentence(s.next, `${label}.next`)
+  checkSentence(s.you, `${label}.you`)
+  checkSentence(line(s), `${label}.line`)
+  if (s.act) {
+    checkSentence(s.act.label, `${label}.act.label`)
+    need(
+      ["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "say", "model"].includes(s.act.what),
+      `${label}.act.what unknown: ${s.act.what}`,
+    )
+  }
+}
+
+const ALL_STATES: readonly QuestState[] = [
+  "posted", "planning", "asking", "working", "judging", "pushing",
+  "push?", "going", "delivered", "stopped", "stuck", "paused",
+]
+
+// 1. Verify made-up.ts covers all 12 QuestStates and every quest passes all sentence checks across all option modes.
+{
+  const seenStates = new Set(quests.map(q => q.state))
+  for (const st of ALL_STATES) need(seenStates.has(st), `deploy/made-up.ts missing QuestState: ${st}`)
+
+  for (const q of quests) {
+    const qTasks = tasks.filter(t => t.quest === q.id)
+    const ownerLive = say(q, qTasks, { ask: true, live: true, title: titleOf, now: NOW })
+    const ownerNoLive = say(q, qTasks, { ask: false, live: false, title: titleOf, now: NOW })
+    const archived = say(q, qTasks, { archived: true, title: titleOf, now: NOW })
+    const guestLive = say(q, qTasks, { guest: true, ask: true, live: true, title: titleOf, now: NOW })
+    const guestNoLive = say(q, qTasks, { guest: true, ask: false, live: false, title: titleOf, now: NOW })
+    const guestArchived = say(q, qTasks, { guest: true, archived: true, title: titleOf, now: NOW })
+
+    checkStatus(ownerLive, `${q.id}[owner,live]`)
+    checkStatus(ownerNoLive, `${q.id}[owner,no-live]`)
+    checkStatus(archived, `${q.id}[archived]`)
+    checkStatus(guestLive, `${q.id}[guest,live]`)
+    checkStatus(guestNoLive, `${q.id}[guest,no-live]`)
+    checkStatus(guestArchived, `${q.id}[guest,archived]`)
+
+    // Owner non-archived needs matches needsYou(q) everywhere.
+    eq(ownerLive.needs, needsYou(q), `${q.id} needs matches needsYou`)
+    eq(ownerNoLive.needs, needsYou(q), `${q.id} no-live needs matches needsYou`)
+    eq(archived.needs, false, `${q.id} archived never needs`)
+    eq(archived.act, undefined, `${q.id} archived never has button`)
+    eq(guestLive.needs, false, `${q.id} guest never needs`)
+    eq(guestLive.act, undefined, `${q.id} guest never has button`)
+    eq(guestNoLive.needs, false, `${q.id} guest no-live never needs`)
+    eq(guestNoLive.act, undefined, `${q.id} guest no-live never has button`)
+
+    // Never leak raw q.why into status sentences.
+    if (q.why && q.why.length >= 16) {
+      need(!ownerLive.now.includes(q.why), `${q.id} leaked raw q.why into now`)
+      need(!guestLive.now.includes(q.why), `${q.id} leaked raw q.why into guest now`)
+    }
+
+    // Check every taskSay for this quest.
+    for (const t of qTasks) {
+      const ts = taskSay(t, q, qTasks)
+      checkSentence(ts.title, `${t.id}.title`)
+      checkSentence(ts.who, `${t.id}.who`)
+      checkSentence(ts.word, `${t.id}.word`)
+      if (ts.result !== undefined) checkSentence(ts.result, `${t.id}.result`)
+      if (ts.again !== undefined) checkSentence(ts.again, `${t.id}.again`)
+      if (ts.waits !== undefined) checkSentence(ts.waits, `${t.id}.waits`)
+    }
+  }
+}
+
+// 2. Every (who, cause, from) pair for again(): non-empty, <= 160, no forbidden words, exact merge wording.
+{
+  const whos: readonly AgainWho[] = ["leader", "task", "check", "judge", "repair"]
+  const froms: readonly (MergeFrom | undefined)[] = [undefined, "task", "quest", "other"]
+  for (const who of whos) {
+    for (const cause of CAUSES) {
+      for (const from of froms) {
+        const text = again({ who, cause, from })
+        checkSentence(text, `again(${who},${cause},${from ?? "none"})`)
+      }
+    }
+  }
+  eq(
+    again({ who: "task", cause: "merge", from: "quest" }),
+    "Another quest changed the same file, so it is being joined again.",
+    "again merge from quest exact sentence",
+  )
+  need(again({ who: "task", cause: "merge", from: "task" }).toLowerCase().includes("another task"), "again merge from task mentions another task")
+  need(again({ who: "task", cause: "merge", from: "other" }).toLowerCase().includes("project changed"), "again merge from other mentions project changed")
+  const generalMerge = again({ who: "task", cause: "merge" })
+  need(!generalMerge.toLowerCase().includes("another task") && !generalMerge.toLowerCase().includes("another quest"),
+    `again merge without from must stay general: ${generalMerge}`)
+}
+
+// 3. Exact sentences and actions for main states and special cases.
+{
+  // Working: 3 of 5 tasks done, 2 being built.
+  const qWork = byKey.working_tasks!
+  const sWork = say(qWork, tasks, { ask: true, live: true, title: titleOf, now: NOW })
+  eq(sWork.now, "3 of 5 tasks are done, 2 are being built.", "working 3 of 5 now")
+  eq(sWork.next, "Then a Judge tries the whole.", "working 3 of 5 next")
+  eq(sWork.you, "You have nothing to do.", "working 3 of 5 you")
+  eq(sWork.needs, false, "working needs")
+  eq(sWork.group, "run", "working group")
+  eq(sWork.act, undefined, "working act")
+  eq(line(sWork), "3 of 5 tasks are done, 2 are being built. Then a Judge tries the whole.", "working line")
+
+  // Asking
+  const sAsk = say(byKey.asking!, tasks, { ask: true, live: true, title: titleOf, now: NOW })
+  eq(sAsk.you, "Read the plan and press Go.", "asking you")
+  eq(sAsk.needs, true, "asking needs")
+  eq(sAsk.group, "you", "asking group")
+  eq(sAsk.act?.what, "go", "asking act.what")
+  eq(sAsk.act?.label, "Go", "asking act.label")
+
+  // push? with live address vs without live address
+  const sPushLive = say(byKey.push_ask!, tasks, { ask: true, live: true, now: NOW })
+  eq(sPushLive.needs, true, "push? live needs")
+  eq(sPushLive.group, "you", "push? live group")
+  eq(sPushLive.act?.what, "push", "push? live act.what")
+  eq(sPushLive.act?.label, "Put it live", "push? live act.label")
+
+  const sPushNoLive = say(byKey.push_ask!, tasks, { ask: true, live: false, now: NOW })
+  eq(sPushNoLive.needs, true, "push? no-live needs")
+  eq(sPushNoLive.group, "you", "push? no-live group")
+  eq(sPushNoLive.act?.what, "push", "push? no-live act.what")
+  eq(sPushNoLive.act?.label, "Add it to the project", "push? no-live act.label")
+
+  // q.wants picks first model without a limit
+  const sWants = say(byKey.working_wants!, tasks, { now: NOW })
+  eq(sWants.needs, true, "wants needs")
+  eq(sWants.group, "you", "wants group")
+  eq(sWants.act?.what, "model", "wants act.what")
+  eq(sWants.act?.text, "foundry/anvil:high", "wants picks first model without until")
+
+  const sWantsNone = say(byKey.working_wants_none_free!, tasks, { now: NOW })
+  eq(sWantsNone.needs, true, "wants none-free still needs")
+  eq(sWantsNone.act, undefined, "wants none-free has no button")
+
+  // q.behind includes other quest title and offers Start anyway
+  const sBehind = say(byKey.working_behind!, tasks, { title: titleOf, now: NOW })
+  eq(sBehind.group, "wait", "behind group")
+  need(sBehind.now.includes("Quest 14") && sBehind.now.includes("Redesign the weekly reading progress view"), `behind missing title: ${sBehind.now}`)
+  eq(sBehind.act?.what, "anyway", "behind act.what")
+
+  // q.behind with very long title stays <= 160
+  const sBehindLong = say(byKey.working_behind_long!, tasks, { title: titleOf, now: NOW })
+  need(sBehindLong.now.includes("Quest 22"), `behind long missing Quest 22: ${sBehindLong.now}`)
+  checkStatus(sBehindLong, "behind_long")
+
+  // Only checks running
+  const sChecks = say(byKey.working_checks_only!, tasks, { now: NOW })
+  eq(sChecks.now, "2 of 3 tasks are done, 1 is being checked.", "checks only now")
+  eq(sChecks.group, "run", "checks only group")
+
+  // Repairing after Judge vs joining with other work
+  const sRepair = say(byKey.working_repair_judge!, tasks, { now: NOW })
+  need(sRepair.now.toLowerCase().includes("repair") && sRepair.now.includes("Judge"), `repair after Judge now wrong: ${sRepair.now}`)
+  const sJoin = say(byKey.working_joining!, tasks, { now: NOW })
+  need(sJoin.now.toLowerCase().includes("join"), `joining now wrong: ${sJoin.now}`)
+
+  // Short check after Judge (q.short)
+  const sShort = say(byKey.judging_short!, tasks, { now: NOW })
+  need(sShort.now.toLowerCase().includes("short check"), `short check now wrong: ${sShort.now}`)
+  eq(sShort.group, "run", "short check group")
+
+  // Waits: server, limit, git
+  need(say(byKey.working_wait_room!, tasks, { now: NOW }).now.toLowerCase().includes("server"), "wait room mentions server")
+  eq(say(byKey.working_wait_room!, tasks, { now: NOW }).group, "wait", "wait room group")
+  need(say(byKey.working_wait_limit!, tasks, { now: NOW }).now.toLowerCase().includes("limit"), "wait limit mentions limit")
+  eq(say(byKey.working_wait_limit!, tasks, { now: NOW }).group, "wait", "wait limit group")
+  const sWaitGit = say(byKey.working_wait_git!, tasks, { now: NOW })
+  eq(sWaitGit.group, "wait", "wait git group")
+  need(!/\bgit\b/i.test(sWaitGit.now), `wait git must not use Git jargon: ${sWaitGit.now}`)
+
+  // Paused in each q.before state has a distinct, clear sentence and Resume button
+  const pauseKeys = ["paused_posted", "paused_planning", "paused_asking", "paused_working", "paused_judging", "paused_push_ask", "paused_pushing", "paused_going", "paused_bare"]
+  const pauseNows = new Set<string>()
+  for (const k of pauseKeys) {
+    const sp = say(byKey[k]!, tasks, { now: NOW })
+    eq(sp.group, "wait", `${k} group`)
+    eq(sp.needs, false, `${k} needs`)
+    eq(sp.act?.what, "resume", `${k} act.what`)
+    pauseNows.add(sp.now)
+  }
+  eq(pauseNows.size, pauseKeys.length, "every paused q.before state has its own sentence")
+
+  // Stuck for every explicit StuckCause AND every legacy fixed quests.ts sentence
+  const stuckCauses: readonly StuckCause[] = ["plans", "rounds", "merge", "send", "live", "answer", "error"]
+  const stuckNows = new Set<string>()
+  for (const c of stuckCauses) {
+    const q = byKey[`stuck_${c}`]!
+    eq(inferStuckCause(q), c, `explicit stuck cause ${c}`)
+    const ss = say(q, tasks, { now: NOW })
+    eq(ss.needs, true, `stuck_${c} needs`)
+    eq(ss.group, "you", `stuck_${c} group`)
+    eq(ss.act?.what, "again", `stuck_${c} act.what`)
+    stuckNows.add(ss.now)
+  }
+  eq(stuckNows.size, stuckCauses.length, "every stuck cause has its own distinct sentence")
+
+  eq(inferStuckCause(byKey.stuck_legacy_plans!), "plans", "legacy plans")
+  eq(inferStuckCause(byKey.stuck_legacy_rounds!), "rounds", "legacy rounds")
+  eq(inferStuckCause(byKey.stuck_legacy_merge!), "merge", "legacy merge")
+  eq(inferStuckCause(byKey.stuck_legacy_send!), "send", "legacy send")
+  eq(inferStuckCause(byKey.stuck_legacy_live!), "live", "legacy live")
+  eq(inferStuckCause(byKey.stuck_legacy_answer!), "answer", "legacy answer")
+  eq(inferStuckCause(byKey.stuck_legacy_unknown!), "error", "legacy unknown falls back to error")
+}
+
+// 4. Guests see no reason, server, model or button: identical state => identical guest output.
+{
+  const gStuck1 = say(byKey.stuck_plans!, tasks, { guest: true, now: NOW })
+  const gStuck2 = say(byKey.stuck_live!, tasks, { guest: true, now: NOW })
+  const gStuck3 = say(byKey.stuck_legacy_unknown!, tasks, { guest: true, now: NOW })
+  eq(JSON.stringify(gStuck1), JSON.stringify(gStuck2), "guests see same sentence for any stuck reason")
+  eq(JSON.stringify(gStuck1), JSON.stringify(gStuck3), "guests see same sentence for legacy stuck")
+  need(gStuck1.you.toLowerCase().includes("owner"), `guest stuck must say owner decides: ${gStuck1.you}`)
+
+  const gWork1 = say(byKey.working_tasks!, tasks, { guest: true, now: NOW })
+  const gWork2 = say(byKey.working_wants!, tasks, { guest: true, now: NOW })
+  const gWork3 = say(byKey.working_behind!, tasks, { guest: true, title: titleOf, now: NOW })
+  const gWork4 = say(byKey.working_wait_room!, tasks, { guest: true, now: NOW })
+  eq(JSON.stringify(gWork1), JSON.stringify(gWork2), "guests see no wants/model reason")
+  eq(JSON.stringify(gWork1), JSON.stringify(gWork3), "guests see no behind/quest reason")
+  eq(JSON.stringify(gWork1), JSON.stringify(gWork4), "guests see no server wait reason")
+  need(!gWork2.now.includes("anvil") && !gWork2.you.includes("anvil"), "guest sees no model name")
+  need(!gWork4.now.includes("server"), "guest sees no server wait")
+
+  const gJudge1 = say(byKey.judging!, tasks, { guest: true, now: NOW })
+  const gJudge2 = say(byKey.judging_short!, tasks, { guest: true, now: NOW })
+  eq(JSON.stringify(gJudge1), JSON.stringify(gJudge2), "guests see judging from state alone")
+
+  const gAsk = say(byKey.asking!, tasks, { guest: true, now: NOW })
+  need(gAsk.you.toLowerCase().includes("owner"), "guest asking says owner decides")
+  eq(gAsk.act, undefined, "guest asking has no button")
+}
+
+// 5. needsYou() and openWait()
+{
+  eq(needsYou(byKey.asking!), true, "needsYou asking")
+  eq(needsYou(byKey.push_ask!), true, "needsYou push?")
+  eq(needsYou(byKey.stuck_error!), true, "needsYou stuck")
+  eq(needsYou(byKey.working_wants!), true, "needsYou wants")
+  eq(needsYou(byKey.working_tasks!), false, "needsYou working")
+  eq(needsYou(byKey.paused_working!), false, "needsYou paused")
+  eq(needsYou({ state: "delivered", wants: byKey.working_wants!.wants }), false, "needsYou ignores wants on delivered")
+  eq(needsYou({ state: "stopped", wants: byKey.working_wants!.wants }), false, "needsYou ignores wants on stopped")
+
+  const owOpen = openWait(byKey.working_wait_room!)
+  eq(owOpen.open, true, "openWait open")
+  eq(owOpen.cause, "room", "openWait cause room")
+  eq(openWait(byKey.working_tasks!).open, false, "openWait closed when no waits")
+  eq(openWait({ events: [{ at: 1, what: "waits", cause: "git" }, { at: 2, what: "on" }] }).open, false, "openWait closed by on")
+  eq(openWait({ events: [{ at: 1, what: "waits", cause: "room" }, { at: 2, what: "stuck" }] }).open, false, "openWait closed by stuck")
+}
+
+// 6. taskSay() fallbacks, held waits, and plain retry reasons.
+{
+  // Plain + result used directly
+  const qW = byKey.working_tasks!
+  const wTasks = tasks.filter(t => t.quest === qW.id)
+  const ts1 = taskSay(wTasks[0]!, qW, wTasks)
+  eq(ts1.title, wTasks[0]!.plain!, "taskSay uses plain")
+  eq(ts1.who, "Scout", "taskSay scout role")
+  eq(ts1.word, "Done", "taskSay done word")
+  eq(ts1.result, wTasks[0]!.result!, "taskSay uses result")
+  eq(ts1.again, undefined, "taskSay no again for single try")
+
+  // Fallback to first sentence of summary
+  const ts3 = taskSay(wTasks[2]!, qW, wTasks)
+  eq(ts3.result, "Arrow keys now step through each day and announce the minutes.", "taskSay falls back to first sentence of summary")
+
+  // Retried task with merge from quest gives exact plain reason, never raw message
+  const ts4 = taskSay(wTasks[3]!, qW, wTasks)
+  eq(ts4.again, "Another quest changed the same file, so it is being joined again.", "taskSay plain retry reason")
+  eq(ts4.word, "At work", "taskSay running word")
+
+  // Fallback to title when plain is omitted
+  const qLeg = byKey.delivered_legacy!
+  const legTask = tasks.find(t => t.quest === qLeg.id)!
+  const tsLeg = taskSay(legTask, qLeg, [legTask])
+  eq(tsLeg.title, legTask.title, "taskSay falls back to title")
+  eq(tsLeg.result, "Added light and dark tokens for all panels.", "taskSay legacy summary first sentence")
+
+  // Held behind another task because of same file
+  const qAsk = byKey.asking!
+  const askTasks = tasks.filter(t => t.quest === qAsk.id)
+  const tsHeld = taskSay(askTasks[1]!, qAsk, askTasks)
+  need(tsHeld.waits?.includes("task 1") && tsHeld.waits.includes("src/settings.ts"), `taskSay held wait wrong: ${tsHeld.waits}`)
+
+  // Once task 1 is done, held wait clears to quest wait
+  const askDone1 = [{ ...askTasks[0]!, state: "done" as const }, askTasks[1]!]
+  const tsHeldCleared = taskSay(askTasks[1]!, qAsk, askDone1)
+  need(!tsHeldCleared.waits?.includes("task 1"), `held wait must clear when task 1 is done: ${tsHeldCleared.waits}`)
+}
+
+// 7. steps() times: overlapping runs counted once, check-only time, judge+short, last pushing->delivered.
+{
+  const M = 60_000
+  const T0 = Date.parse("2026-06-10T10:00:00Z")
+  const m = (x: number) => T0 + x * M
+  const events: Happened[] = [
+    { at: m(0), what: "posted" },
+    { at: m(0), what: "leader", server: "north", model: "atelier/quill:high" },
+    { at: m(5), what: "planned" }, // Plan = 5m
+    { at: m(5), what: "begun", n: 1, server: "north", model: "atelier/spark:medium" },
+    { at: m(7), what: "begun", n: 2, server: "south", model: "atelier/spark:medium" },
+    { at: m(11), what: "check", n: 2, server: "west", model: "atelier/reed:low" }, // T2 check overlaps T1 build 11..15
+    { at: m(15), what: "done", n: 1, server: "north" }, // Build union = [5..15] = 10m!
+    { at: m(18), what: "done", n: 2, server: "south" }, // Check-only = [15..18] = 3m!
+    { at: m(18), what: "judge", n: 1, server: "south", model: "atelier/quill:high" },
+    { at: m(23), what: "passed", n: 1, server: "south", model: "atelier/quill:high" }, // Judge #1 = 5m
+    { at: m(23), what: "pushing" }, // First pushing (reverted by re-judge)
+    { at: m(25), what: "again", who: "judge", cause: "merge", from: "quest" },
+    { at: m(26), what: "judge", n: 1, server: "west", model: "atelier/reed:low" }, // Short check = 2m
+    { at: m(28), what: "passed", n: 1, server: "west", model: "atelier/reed:low" },
+    { at: m(28), what: "pushing" }, // Last pushing -> delivered = 4m
+    { at: m(32), what: "delivered" },
+  ]
+  const q: Quest = {
+    id: "q-steps-test",
+    n: 99,
+    project: project.id,
+    title: "Step timing verification",
+    goal: "Check step calculations",
+    state: "delivered",
+    round: 1,
+    at: m(0),
+    ended: m(32),
+    events,
+  }
+  const ts: Task[] = [
+    { id: "q-steps-test-1", quest: q.id, n: 1, title: "T1", brief: "b", after: [], state: "done", tries: 1 },
+    { id: "q-steps-test-2", quest: q.id, n: 2, title: "T2", brief: "b", after: [], state: "done", tries: 1 },
+  ]
+  const st = steps(q, ts, m(32))
+  eq(st.map(s => s.step).join(","), "plan,build,check,judge,live", "steps order")
+  eq(st.map(s => s.label).join(","), "Plan,Build,Check,Judge,Live", "steps labels")
+  eq(st.every(s => s.state === "done"), true, "delivered steps all done")
+  eq(st[0]!.ms, 5 * M, "plan ms = 5m")
+  eq(st[1]!.ms, 10 * M, "build union ms = 10m (overlapping runs counted once)")
+  eq(st[2]!.ms, 3 * M, "check-only ms = 3m (excludes overlap with task 1)")
+  eq(st[3]!.ms, 7 * M, "judge + short check ms = 7m (5m + 2m)")
+  eq(st[4]!.ms, 4 * M, "live ms = 4m (from LAST pushing to delivered)")
+
+  // Check active step states across lifecycle
+  eq(steps(byKey.planning!, tasks, NOW)[0]!.state, "now", "planning step is now")
+  eq(steps(byKey.working_tasks!, tasks, NOW)[1]!.state, "now", "working build step is now")
+  eq(steps(byKey.working_checks_only!, tasks, NOW)[2]!.state, "now", "checks-only check step is now")
+  eq(steps(byKey.judging!, tasks, NOW)[3]!.state, "now", "judging step is now")
+  eq(steps(byKey.going!, tasks, NOW)[4]!.state, "now", "going live step is now")
+  eq(steps(byKey.stuck_plans!, tasks, NOW)[0]!.state, "stuck", "stuck_plans step is stuck")
+  eq(steps(byKey.stuck_rounds!, tasks, NOW)[3]!.state, "stuck", "stuck_rounds step is stuck")
+  eq(steps(byKey.stuck_live!, tasks, NOW)[4]!.state, "stuck", "stuck_live step is stuck")
+}
+
+// 8. usual() silent with 4 qualifying quests, present with 5, middle half rounded to whole minutes, no percentages.
+{
+  const M = 60_000
+  const T0 = Date.parse("2026-06-01T00:00:00Z")
+  const mkDelivered = (
+    idx: number,
+    dur: { plan: number; build: number; check?: number; judge: number; live: number },
+    over: Partial<Quest> = {},
+  ): Quest => {
+    const t0 = T0 + idx * 500 * M
+    const t1 = t0 + dur.plan * M
+    const t2 = t1 + dur.build * M
+    const t3 = t2 + (dur.check ?? 0) * M
+    const t4 = t3 + dur.judge * M
+    const t5 = t4 + dur.live * M
+    const events: Happened[] = [
+      { at: t0, what: "posted" },
+      { at: t0, what: "leader", server: "north", model: "m" },
+      { at: t1, what: "planned" },
+      { at: t1, what: "begun", n: 1, server: "north", model: "m" },
+      ...(dur.check !== undefined ? [{ at: t2, what: "check" as const, n: 1, server: "south", model: "m" }] : []),
+      { at: t3, what: "done", n: 1, server: "north" },
+      { at: t3, what: "judge", n: 1, server: "south", model: "m" },
+      { at: t4, what: "passed", n: 1, server: "south", model: "m" },
+      { at: t4, what: "pushing" },
+      { at: t5, what: "delivered" },
+    ]
+    return {
+      id: `u-${idx}`,
+      n: idx,
+      project: "p-usual",
+      title: `Usual ${idx}`,
+      goal: "g",
+      state: "delivered",
+      round: 1,
+      at: t0,
+      ended: t5,
+      events,
+      ...over,
+    }
+  }
+
+  const five = [
+    mkDelivered(1, { plan: 5, build: 10, check: 2, judge: 4, live: 3 }),
+    mkDelivered(2, { plan: 5, build: 20, check: 4, judge: 6, live: 3 }),
+    mkDelivered(3, { plan: 5, build: 30, check: 6, judge: 8, live: 3 }),
+    mkDelivered(4, { plan: 5, build: 40, check: 8, judge: 10, live: 3 }),
+    mkDelivered(5, { plan: 5, build: 50, judge: 12, live: 3 }), // no check step -> only 4 quests have check
+  ]
+
+  // 4 qualifying quests -> silent!
+  const u4 = usual(five.slice(0, 4), [], "p-usual")
+  eq(Object.keys(u4).length, 0, "usual() must be silent with 4 quests")
+  eq(usualWords(u4.build), undefined, "usualWords(undefined) is undefined")
+
+  // 4 qualifying + 1 without "posted" first event + 1 stopped + 1 other project -> still silent!
+  const nonQualifying = [
+    ...five.slice(0, 4),
+    mkDelivered(6, { plan: 5, build: 30, judge: 8, live: 3 }, { events: [{ at: T0 + 3000 * M, what: "planned" }, { at: T0 + 3030 * M, what: "delivered" }] }),
+    mkDelivered(7, { plan: 5, build: 30, judge: 8, live: 3 }, { state: "stopped" }),
+    mkDelivered(8, { plan: 5, build: 30, judge: 8, live: 3 }, { project: "other-project" }),
+  ]
+  eq(Object.keys(usual(nonQualifying, [], "p-usual")).length, 0, "usual() ignores non-posted, stopped and other-project quests")
+
+  // 5 qualifying quests -> present for plan/build/judge/live, silent for check (only 4 had check)!
+  const u5 = usual(five, [], "p-usual")
+  eq(u5.build?.low, 20, "build Q1 = 20")
+  eq(u5.build?.high, 40, "build Q3 = 40")
+  eq(usualWords(u5.build), "usually 20 to 40 min", "usualWords range")
+  eq(usualWords(u5.plan), "usually 5 min", "usualWords equal ends gives one number")
+  eq(usualWords(u5.live), "usually 3 min", "usualWords live equal ends")
+  eq(u5.check, undefined, "check stays silent with only 4 quests having check")
+  for (const r of Object.values(u5)) {
+    const w = usualWords(r)!
+    checkSentence(w, "usualWords")
+    need(!w.includes("%"), `usualWords must never include percentages: ${w}`)
+  }
+
+  // Also works directly on made-up.ts (6 qualifying delivered quests)
+  const uMadeUp = usual(quests, tasks, project.id)
+  need(!!uMadeUp.plan && !!uMadeUp.build && !!uMadeUp.check && !!uMadeUp.judge && !!uMadeUp.live, "made-up.ts provides usual() for all 5 steps")
+}
+
+console.log("All status checks passed (made-up.ts, all 12 states, waits, pauses, stuck, guests, again, taskSay, steps, usual).")

@@ -1,0 +1,1074 @@
+/**
+ * Pure quest and task status in plain words, for somebody who knows no Git.
+ * Runs on the server, in the browser and in deploy/ichor.ts; imports only types and src/history.ts.
+ */
+import { inferCause, past, type Cause, type Who } from "./history.ts"
+import type { Happened, MergeFrom, Quest, QuestState, Role, StuckCause, Task, WaitCause } from "./types.ts"
+
+export type StatusGroup = "you" | "run" | "wait" | "done"
+
+export type ActionWhat = "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "change" | "say" | "model"
+
+export type StatusAction = {
+  what: ActionWhat
+  text?: string
+  label: string
+}
+
+export type Status = {
+  now: string
+  next: string
+  you: string
+  needs: boolean
+  group: StatusGroup
+  act?: StatusAction
+}
+
+export type SayOpts = {
+  guest?: boolean
+  ask?: boolean
+  live?: boolean
+  archived?: boolean
+  title?: (n: number) => string | undefined
+  now?: number
+}
+
+export type StepId = "plan" | "build" | "check" | "judge" | "live"
+export type StepState = "done" | "now" | "later" | "stuck"
+
+export type QuestStep = {
+  step: StepId
+  label: string
+  state: StepState
+  ms?: number
+}
+
+export type UsualRange = {
+  low: number
+  high: number
+  count: number
+}
+
+export type Usual = Partial<Record<StepId, UsualRange>>
+
+export type AgainWho = Who | "repair"
+
+export type AgainInput = {
+  who: AgainWho
+  cause: Cause
+  from?: MergeFrom
+}
+
+export type TaskSay = {
+  title: string
+  who: string
+  word: string
+  result?: string
+  again?: string
+  waits?: string
+}
+
+const MAX_SENTENCE = 160
+const MIN_USUAL_QUESTS = 5
+
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim()
+
+function clip(text: string, max: number): string {
+  const s = oneLine(text)
+  if (!s || s.length <= max) return s
+  if (max <= 1) return max === 1 ? "…" : ""
+  const head = s.slice(0, max - 1)
+  if (/\s/.test(s[max - 1]!)) return `${head.trimEnd()}…`
+  const sp = head.lastIndexOf(" ")
+  return `${(sp > 0 ? head.slice(0, sp) : head).trimEnd()}…`
+}
+
+function firstSentence(text?: string, max = MAX_SENTENCE): string | undefined {
+  const s = oneLine(text ?? "")
+  if (!s) return undefined
+  const m = /^.+?[.!?](?=\s|$)|^.+?[。！？]/.exec(s)
+  return clip(m ? m[0]! : s, max)
+}
+
+function shortModel(raw: string, max = 40): string {
+  const s = oneLine(raw)
+  if (!s) return "another model"
+  const last = s.slice(s.lastIndexOf("/") + 1)
+  const colon = last.lastIndexOf(":")
+  const clean = colon > 0 ? `${last.slice(0, colon)} (${last.slice(colon + 1)})` : last
+  return clip(clean, max)
+}
+
+function joinList(items: string[]): string {
+  if (items.length <= 1) return items[0] ?? ""
+  if (items.length === 2) return `${items[0]} and ${items[1]}`
+  return `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`
+}
+
+const isWaitCause = (x: unknown): x is WaitCause =>
+  x === "room" || x === "quest" || x === "owner" || x === "limit" || x === "git"
+
+const isStuckCause = (x: unknown): x is StuckCause =>
+  x === "plans" || x === "rounds" || x === "merge" || x === "send" || x === "live" || x === "answer" || x === "error"
+
+/** Whether this quest currently needs the owner's attention (matches ui.tsx needs() and push.ts badgeOf). */
+export function needsYou(q: Pick<Quest, "state" | "wants">): boolean {
+  return q.state === "asking"
+    || q.state === "push?"
+    || q.state === "stuck"
+    || (!!q.wants && q.state !== "delivered" && q.state !== "stopped")
+}
+
+/** The open wait from a quest's events, matching src/quests.ts. */
+export function openWait(q: Pick<Quest, "events">): { open: boolean; cause?: WaitCause } {
+  const events = q.events ?? []
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!
+    if (e.what === "waits") return { open: true, ...(isWaitCause(e.cause) && { cause: e.cause }) }
+    if (e.what === "on" || e.what === "stopped" || e.what === "delivered" || e.what === "stuck") return { open: false }
+  }
+  return { open: false }
+}
+
+/** Infers why a quest got stuck from its latest stuck event or fixed quests.ts wording. */
+export function inferStuckCause(q: Pick<Quest, "events" | "why">): StuckCause {
+  const events = q.events ?? []
+  let stuckEv: Happened | undefined
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i]!.what === "stuck") {
+      stuckEv = events[i]!
+      break
+    }
+  }
+  if (stuckEv && isStuckCause(stuckEv.cause)) return stuckEv.cause
+  const w = oneLine(stuckEv?.why ?? q.why ?? "").toLowerCase()
+  if (!w) return "error"
+  if (w.includes("both plans failed") || w.includes("no new plan came")) return "plans"
+  if (/did not pass in \d+ rounds/.test(w)) return "rounds"
+  if (w.includes("changed the same places") || w.includes("no longer merges") || w.includes("does not merge")) return "merge"
+  if (w.includes("could not be pushed")) return "send"
+  if ((w.includes("still runs") || w.includes("does not answer")) && w.includes("after 30 minutes")) return "live"
+  if (
+    w.includes("gave no verdict")
+    || w.includes("without a result")
+    || w.includes("without a word")
+    || w.includes("no usable answer")
+    || w.includes("reported nothing")
+  ) return "answer"
+  return "error"
+}
+
+// --- Plain reasons for a new try ---
+
+const mergeReasons: Record<MergeFrom | "any", string> = {
+  task: "Another task in this quest changed the same file, so it is being joined again.",
+  quest: "Another quest changed the same file, so it is being joined again.",
+  other: "The project changed meanwhile, so this work is being joined again.",
+  any: "The same file changed meanwhile, so this work is being joined again.",
+}
+
+const againTable: Record<AgainWho, Record<Cause, string>> = {
+  leader: {
+    fault: "The first plan did not work out, so the Leader is trying again.",
+    merge: mergeReasons.any,
+    limit: "The Leader's model reached its limit, so it is trying again.",
+    server: "The server stopped answering, so planning moved to another.",
+    answer: "The Leader gave no usable plan, so it is trying again.",
+  },
+  task: {
+    fault: "A check found a problem, so this task is being tried again.",
+    merge: mergeReasons.any,
+    limit: "The model reached its limit, so this task is being tried again.",
+    server: "The server stopped answering, so this task moved to another.",
+    answer: "The builder gave no usable result, so this task is being tried again.",
+  },
+  repair: {
+    fault: "The repair did not pass all checks, so it is being tried again.",
+    merge: mergeReasons.any,
+    limit: "The model reached its limit, so this repair is being tried again.",
+    server: "The server stopped answering, so this repair moved to another.",
+    answer: "The repair gave no usable result, so this repair is being tried again.",
+  },
+  check: {
+    fault: "The check did not pass, so the task is being tried again.",
+    merge: mergeReasons.any,
+    limit: "The helper's model reached its limit, so the check is running again.",
+    server: "The server stopped answering, so the check moved to another.",
+    answer: "The helper gave no usable answer, so the check is running again.",
+  },
+  judge: {
+    fault: "The Judge found a problem, so the work is being repaired.",
+    merge: mergeReasons.any,
+    limit: "The Judge's model reached its limit, so the check is running again.",
+    server: "The server stopped answering, so the Judge moved to another.",
+    answer: "The Judge gave no usable verdict, so it is running again.",
+  },
+}
+
+/** Plain sentence for why an agent or task is trying again. */
+export function again({ who, cause, from }: AgainInput): string {
+  if (cause === "merge") return mergeReasons[from ?? "any"]
+  return againTable[who][cause]
+}
+
+// --- Quest status sentences ---
+
+const stuckNow: Record<StuckCause, string> = {
+  plans: "Two plans failed, so the quest stopped and needs your help.",
+  rounds: "The quest did not pass the Judge after several rounds.",
+  merge: "Other work kept changing the same files before this could finish.",
+  send: "The finished work could not be added to the project.",
+  live: "The work was added, but the live site did not update in time.",
+  answer: "An agent stopped giving usable answers, so the quest halted.",
+  error: "Something went wrong and the quest could not continue.",
+}
+
+const pausedBeforeNow: Record<QuestState, string> = {
+  posted: "Paused before a Leader picked it up.",
+  planning: "Paused while a Leader was planning.",
+  asking: "Paused while waiting for you to review the plan.",
+  working: "Paused while the team was building.",
+  judging: "Paused while a Judge was checking the work.",
+  "push?": "Paused while ready to be added to the project.",
+  pushing: "Paused while adding the work to the project.",
+  going: "Paused while waiting for the live site.",
+  delivered: "Paused after delivery.",
+  stopped: "Paused after being stopped.",
+  stuck: "Paused while stuck.",
+  paused: "This quest is paused.",
+}
+
+const waitByCause: Record<WaitCause, Record<"posted" | "planning" | "working" | "judging" | "short" | "pushing", string>> = {
+  room: {
+    posted: "Waiting for a free server before planning begins.",
+    planning: "Waiting for a free server so the Leader can plan.",
+    working: "Waiting for a free server to run the next task.",
+    judging: "Waiting for a free server so the Judge can run.",
+    short: "Waiting for a free server to run the short check.",
+    pushing: "Waiting for a free server to finish adding the work.",
+  },
+  limit: {
+    posted: "Waiting for a model limit to reset before planning.",
+    planning: "Waiting for a model limit to reset so the Leader can plan.",
+    working: "Waiting for a model limit to reset before the next task.",
+    judging: "Waiting for a model limit to reset so the Judge can run.",
+    short: "Waiting for a model limit to reset before the short check.",
+    pushing: "Waiting for a model limit to reset before finishing.",
+  },
+  git: {
+    posted: "Waiting for the project storage before planning.",
+    planning: "Waiting for the project storage before planning.",
+    working: "Waiting for the project storage before the next task.",
+    judging: "Waiting for the project storage before the Judge runs.",
+    short: "Waiting for the project storage before the short check.",
+    pushing: "Waiting for the project storage to add the finished work.",
+  },
+  quest: {
+    posted: "Waiting for another quest to finish first.",
+    planning: "Waiting for another quest before planning.",
+    working: "Waiting for another quest to finish first.",
+    judging: "Waiting for another quest before the Judge runs.",
+    short: "Waiting for another quest before the short check.",
+    pushing: "Waiting for another quest before adding the work.",
+  },
+  owner: {
+    posted: "Waiting for you before planning can begin.",
+    planning: "Waiting for you before planning continues.",
+    working: "Waiting for you before the next task starts.",
+    judging: "Waiting for you before the Judge runs.",
+    short: "Waiting for you before the short check.",
+    pushing: "Waiting for you before adding the work.",
+  },
+}
+
+const genericWait: Record<"posted" | "planning" | "working" | "judging" | "short" | "pushing", string> = {
+  posted: "Waiting before planning can begin.",
+  planning: "Waiting before the Leader can plan.",
+  working: "Waiting before the next task can start.",
+  judging: "Waiting before the Judge can start.",
+  short: "Waiting before the short check can start.",
+  pushing: "Waiting to add the finished work to the project.",
+}
+
+function behindSentence(nums: number[] | undefined, title?: (n: number) => string | undefined): string | undefined {
+  const unique = [...new Set(nums ?? [])].filter(n => Number.isFinite(n))
+  if (!unique.length) return undefined
+  const suffix = " to finish first."
+  // Keep under 115 chars so line(say) stays under 160 chars together with `next`.
+  const budget = 115
+  if (unique.length === 1) {
+    const n = unique[0]!
+    const prefix = `Waiting for Quest ${n}`
+    const rawTitle = oneLine(title?.(n) ?? "")
+    const room = budget - prefix.length - suffix.length - 3
+    if (rawTitle && room >= 12) return `${prefix} (${clip(rawTitle, room)})${suffix}`
+    return `${prefix}${suffix}`
+  }
+  const withTitles = unique.map(n => {
+    const raw = oneLine(title?.(n) ?? "")
+    return raw ? `Quest ${n} (${clip(raw, 28)})` : `Quest ${n}`
+  })
+  const full = `Waiting for ${joinList(withTitles)}${suffix}`
+  if (full.length <= budget) return full
+  const plain = `Waiting for ${joinList(unique.map(n => `Quest ${n}`))}${suffix}`
+  if (plain.length <= budget) return plain
+  return clip(`Waiting for ${unique.length} earlier quests${suffix}`, budget)
+}
+
+function nextAfterJudge(opts: SayOpts, guest?: boolean): string {
+  if (guest) {
+    if (opts.ask) return "Then the owner decides when to finish it."
+    return opts.live ? "Then it goes live." : "Then it is added to the project."
+  }
+  if (opts.ask) return "If it passes, you decide when to finish it."
+  return opts.live ? "If it passes, it goes live." : "If it passes, it is added to the project."
+}
+
+type GuestFn = (opts: SayOpts) => Status
+
+const guestHandlers: Record<QuestState, GuestFn> = {
+  posted: () => ({
+    now: "This quest is waiting to start.",
+    next: "Next, a Leader will plan the work.",
+    you: "You have nothing to do.",
+    needs: false,
+    group: "wait",
+  }),
+  planning: () => ({
+    now: "A Leader is planning this quest.",
+    next: "Then the plan is reviewed or building begins.",
+    you: "You have nothing to do.",
+    needs: false,
+    group: "run",
+  }),
+  asking: () => ({
+    now: "The plan is ready for review.",
+    next: "Work starts once the owner approves.",
+    you: "The owner decides whether to start.",
+    needs: false,
+    group: "wait",
+  }),
+  working: () => ({
+    now: "The team is working on this quest.",
+    next: "Then a Judge tries the whole.",
+    you: "You have nothing to do.",
+    needs: false,
+    group: "run",
+  }),
+  judging: opts => ({
+    now: "A Judge is checking the finished work.",
+    next: nextAfterJudge(opts, true),
+    you: "You have nothing to do.",
+    needs: false,
+    group: "run",
+  }),
+  "push?": opts => ({
+    now: "The work passed the Judge and is ready.",
+    next: opts.live ? "It goes live once the owner approves." : "It is added to the project once the owner approves.",
+    you: "The owner decides when to finish it.",
+    needs: false,
+    group: "wait",
+  }),
+  pushing: opts => ({
+    now: "The finished work is being added to the project.",
+    next: opts.live ? "Then it goes live." : "It will be finished shortly.",
+    you: "You have nothing to do.",
+    needs: false,
+    group: "run",
+  }),
+  going: () => ({
+    now: "The finished work is going live.",
+    next: "It will be finished once the update is live.",
+    you: "You have nothing to do.",
+    needs: false,
+    group: "run",
+  }),
+  delivered: opts => ({
+    now: opts.live ? "This quest is live." : "This quest was added to the project.",
+    next: "Nothing more to do.",
+    you: "You have nothing to do.",
+    needs: false,
+    group: "done",
+  }),
+  stopped: () => ({
+    now: "This quest was stopped.",
+    next: "Nothing more will run.",
+    you: "The owner decides whether to start it again.",
+    needs: false,
+    group: "done",
+  }),
+  stuck: () => ({
+    now: "This quest is stuck.",
+    next: "It waits until the owner steps in.",
+    you: "The owner decides what to do next.",
+    needs: false,
+    group: "wait",
+  }),
+  paused: () => ({
+    now: "This quest is paused.",
+    next: "It waits until the owner resumes it.",
+    you: "The owner decides when to resume it.",
+    needs: false,
+    group: "wait",
+  }),
+}
+
+function lastEvent(q: Quest): Happened | undefined {
+  const ev = q.events
+  if (!ev?.length) return undefined
+  let best = ev[0]!
+  for (let i = 1; i < ev.length; i++) if (ev[i]!.at >= best.at) best = ev[i]!
+  return best
+}
+
+function isJoinRepair(q: Quest, repairs: Task[]): boolean {
+  if (repairs.some(t => /bring it together|what others changed|join/i.test(t.title))) return true
+  const events = q.events ?? []
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!
+    if (e.what === "back") return inferCause(e) === "merge"
+    if (e.what === "planned" || e.what === "posted") break
+  }
+  return false
+}
+
+type OwnerFn = (q: Quest, qTasks: Task[], opts: SayOpts) => Status
+
+const ownerHandlers: Record<QuestState, OwnerFn> = {
+  posted: (q, _qTasks, opts) => {
+    const w = openWait(q)
+    const now = w.open
+      ? (w.cause === "quest" ? behindSentence(q.behind, opts.title) : undefined) ?? (w.cause ? waitByCause[w.cause].posted : genericWait.posted)
+      : "Waiting for a Leader to pick up this quest."
+    return {
+      now,
+      next: "Next, a Leader will plan the work.",
+      you: "You have nothing to do.",
+      needs: false,
+      group: "wait",
+    }
+  },
+
+  planning: (q, _qTasks, opts) => {
+    const w = openWait(q)
+    if (w.open) {
+      const now = (w.cause === "quest" ? behindSentence(q.behind, opts.title) : undefined)
+        ?? (w.cause ? waitByCause[w.cause].planning : genericWait.planning)
+      return {
+        now,
+        next: "Then the plan is reviewed or building begins.",
+        you: "You have nothing to do.",
+        needs: false,
+        group: "wait",
+      }
+    }
+    return {
+      now: "A Leader is writing the plan.",
+      next: "Then the plan is reviewed or building begins.",
+      you: "You have nothing to do.",
+      needs: false,
+      group: "run",
+    }
+  },
+
+  asking: () => ({
+    now: "The plan is ready for your review.",
+    next: "Once you press Go, the team starts building.",
+    you: "Read the plan and press Go.",
+    needs: true,
+    group: "you",
+    act: { what: "go", label: "Go" },
+  }),
+
+  working: (q, qTasks, opts) => {
+    const next = "Then a Judge tries the whole."
+    if (!q.anyway && q.behind?.length) {
+      return {
+        now: behindSentence(q.behind, opts.title) ?? "Waiting for another quest to finish first.",
+        next: "Then the team starts building.",
+        you: "You have nothing to do, or press Start anyway.",
+        needs: false,
+        group: "wait",
+        act: { what: "anyway", label: "Start anyway" },
+      }
+    }
+
+    const total = qTasks.length
+    const done = qTasks.filter(t => t.state === "done").length
+    const running = qTasks.filter(t => t.state === "running")
+    const checking = running.filter(t => t.check && !t.check.ended)
+    const building = running.filter(t => !(t.check && !t.check.ended))
+    const activeRepairs = running.filter(t => t.role === "repair")
+    const pendingRepairs = qTasks.filter(t => t.role === "repair" && t.state !== "done")
+
+    if (!running.length) {
+      const w = openWait(q)
+      if (w.open) {
+        const now = (w.cause === "quest" ? behindSentence(q.behind, opts.title) : undefined)
+          ?? (w.cause ? waitByCause[w.cause].working : genericWait.working)
+        return { now, next, you: "You have nothing to do.", needs: false, group: "wait" }
+      }
+      const last = lastEvent(q)
+      if (last?.what === "step" && last.step === "join") {
+        return { now: "Joining finished work with other changes.", next, you: "You have nothing to do.", needs: false, group: "run" }
+      }
+      if (pendingRepairs.length) {
+        const now = isJoinRepair(q, pendingRepairs)
+          ? "Preparing to join this quest with other changes."
+          : "Preparing repairs for what the Judge found."
+        return { now, next, you: "You have nothing to do.", needs: false, group: "run" }
+      }
+      if (!total) {
+        return { now: "Preparing the tasks for this quest.", next, you: "You have nothing to do.", needs: false, group: "run" }
+      }
+      const now = done === total
+        ? `All ${total} ${total === 1 ? "task is" : "tasks are"} done, preparing for the Judge.`
+        : `${done} of ${total} tasks are done, preparing the next.`
+      return { now, next, you: "You have nothing to do.", needs: false, group: "run" }
+    }
+
+    // Active repair or join tasks (when all currently running tasks are repair tasks).
+    if (activeRepairs.length === running.length) {
+      const joining = isJoinRepair(q, activeRepairs)
+      const onlyChecks = checking.length === running.length
+      const now = joining
+        ? (onlyChecks ? "Checking the joined changes." : "Joining this quest with other changes in the project.")
+        : (onlyChecks
+            ? "Checking the repairs made after the Judge."
+            : activeRepairs.length === 1
+              ? "Repairing what the Judge found."
+              : `Repairing what the Judge found (${activeRepairs.length} tasks at work).`)
+      return { now, next, you: "You have nothing to do.", needs: false, group: "run" }
+    }
+
+    // Only helper checks running.
+    if (checking.length === running.length) {
+      const now = total === 1 && done === 0
+        ? "1 task is being checked."
+        : total > 0
+          ? `${done} of ${total} tasks are done, ${checking.length === 1 ? "1 is" : `${checking.length} are`} being checked.`
+          : "Checking the finished task work."
+      return { now, next, you: "You have nothing to do.", needs: false, group: "run" }
+    }
+
+    // Normal building (possibly alongside checks).
+    const now = total === 1 && done === 0 && checking.length === 0
+      ? "1 task is being built."
+      : checking.length > 0
+        ? `${done} of ${total} tasks are done, ${building.length} being built, ${checking.length} checked.`
+        : `${done} of ${total} tasks are done, ${building.length === 1 ? "1 is" : `${building.length} are`} being built.`
+    return { now, next, you: "You have nothing to do.", needs: false, group: "run" }
+  },
+
+  judging: (q, _qTasks, opts) => {
+    const next = nextAfterJudge(opts, false)
+    const w = openWait(q)
+    const short = !!q.short
+    if (w.open) {
+      const kind = short ? "short" : "judging"
+      const now = w.cause ? waitByCause[w.cause][kind] : genericWait[kind]
+      return { now, next, you: "You have nothing to do.", needs: false, group: "wait" }
+    }
+    if (short) {
+      return {
+        now: "Other work landed meanwhile, so a short check is running.",
+        next,
+        you: "You have nothing to do.",
+        needs: false,
+        group: "run",
+      }
+    }
+    const last = lastEvent(q)
+    if (!q.judge && last?.what === "step" && last.step === "join") {
+      return {
+        now: "Joining finished work with other changes before the Judge runs.",
+        next,
+        you: "You have nothing to do.",
+        needs: false,
+        group: "run",
+      }
+    }
+    const now = q.round > 1
+      ? `A Judge is trying the whole quest (round ${q.round}).`
+      : "A Judge is trying the whole quest."
+    return { now, next, you: "You have nothing to do.", needs: false, group: "run" }
+  },
+
+  "push?": (_q, _qTasks, opts) => {
+    const label = opts.live ? "Put it live" : "Add it to the project"
+    return {
+      now: "The Judge passed this quest and it is ready.",
+      next: opts.live ? "Once you approve, it will be added and go live." : "Once you approve, it will be added to the project.",
+      you: `Check the proof and press ${label}.`,
+      needs: true,
+      group: "you",
+      act: { what: "push", label },
+    }
+  },
+
+  pushing: (q, _qTasks, opts) => {
+    const next = opts.live ? "Then it waits for the live site to update." : "It will be marked delivered once added."
+    const w = openWait(q)
+    if (w.open) {
+      const now = w.cause ? waitByCause[w.cause].pushing : genericWait.pushing
+      return { now, next, you: "You have nothing to do.", needs: false, group: "wait" }
+    }
+    return {
+      now: "Adding the finished work to the project.",
+      next,
+      you: "You have nothing to do.",
+      needs: false,
+      group: "run",
+    }
+  },
+
+  going: () => ({
+    now: "The work is added and the live site is updating.",
+    next: "It will be marked delivered once the update is live.",
+    you: "You have nothing to do.",
+    needs: false,
+    group: "run",
+  }),
+
+  delivered: (_q, _qTasks, opts) => ({
+    now: opts.live ? "This quest is live." : "This quest was added to the project.",
+    next: "Nothing more to do.",
+    you: "You have nothing to do.",
+    needs: false,
+    group: "done",
+  }),
+
+  stopped: () => ({
+    now: "This quest was stopped.",
+    next: "Nothing more will run unless you start it again.",
+    you: "You have nothing to do.",
+    needs: false,
+    group: "done",
+  }),
+
+  stuck: q => ({
+    now: stuckNow[inferStuckCause(q)],
+    next: "It stays halted until you try again or stop it.",
+    you: "Open the quest to see what failed, then press Try again.",
+    needs: true,
+    group: "you",
+    act: { what: "again", label: "Try again" },
+  }),
+
+  paused: q => ({
+    now: q.before ? pausedBeforeNow[q.before] : "This quest is paused.",
+    next: "When you resume, it continues from where it paused.",
+    you: "Press Resume when you want it to continue.",
+    needs: false,
+    group: "wait",
+    act: { what: "resume", label: "Resume" },
+  }),
+}
+
+/** One place that turns stored quest state into what happens now, what comes next, and what you have to do. */
+export function say(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): Status {
+  if (opts.archived) {
+    const done = q.state === "delivered" || q.state === "stopped"
+    const now = q.state === "delivered"
+      ? "This workspace is archived. This quest was delivered."
+      : q.state === "stopped"
+        ? "This workspace is archived. This quest was stopped."
+        : "This workspace is archived, so this quest is on hold."
+    return {
+      now,
+      next: "Nothing runs while the workspace is archived.",
+      you: opts.guest
+        ? "The owner decides whether to restore it."
+        : done
+          ? "Restore the workspace if you want to work here again."
+          : "Restore the workspace to continue this quest.",
+      needs: false,
+      group: done ? "done" : "wait",
+    }
+  }
+
+  if (opts.guest) return guestHandlers[q.state](opts)
+
+  if (q.wants && q.state !== "delivered" && q.state !== "stopped") {
+    const pick = q.wants.models.find(m => m.until === undefined)
+    const label = pick ? `Use ${shortModel(pick.model)}` : undefined
+    return {
+      now: "The current model reached its limit, so a choice is needed.",
+      next: "Once you choose a model, work continues.",
+      you: label ? clip(`Choose a model to continue, or press ${label}.`, MAX_SENTENCE) : "All allowed models are at their limit; wait for one to reset.",
+      needs: true,
+      group: "you",
+      ...(pick && label && { act: { what: "model", text: pick.model, label } }),
+    }
+  }
+
+  const qTasks = tasks.filter(t => t.quest === q.id)
+  return ownerHandlers[q.state](q, qTasks, opts)
+}
+
+/** One short line for the command line, chat and notifications. */
+export function line(s: Status): string {
+  if (s.needs) return clip(`${s.now} ${s.you}`, MAX_SENTENCE)
+  if (s.group === "done") return clip(s.now, MAX_SENTENCE)
+  return clip(`${s.now} ${s.next}`, MAX_SENTENCE)
+}
+
+// --- Steps and usual times ---
+
+const STEP_IDS: readonly StepId[] = ["plan", "build", "check", "judge", "live"]
+const STEP_LABELS: Record<StepId, string> = {
+  plan: "Plan",
+  build: "Build",
+  check: "Check",
+  judge: "Judge",
+  live: "Live",
+}
+
+type Interval = [number, number]
+
+function mergeIntervals(raw: Interval[]): Interval[] {
+  const valid = raw.filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0] || x[1] - y[1])
+  if (!valid.length) return []
+  const out: Interval[] = [[valid[0]![0], valid[0]![1]]]
+  for (let i = 1; i < valid.length; i++) {
+    const [a, b] = valid[i]!
+    const last = out[out.length - 1]!
+    if (a <= last[1]) last[1] = Math.max(last[1], b)
+    else out.push([a, b])
+  }
+  return out
+}
+
+function unionMs(intervals: Interval[]): number {
+  let sum = 0
+  for (const [a, b] of mergeIntervals(intervals)) sum += b - a
+  return sum
+}
+
+/** Returns sub-intervals of `a` not covered by `b` (both assumed merged and sorted). */
+function subtractIntervals(a: Interval[], b: Interval[]): Interval[] {
+  if (!a.length || !b.length) return a
+  const out: Interval[] = []
+  let j = 0
+  for (const [start, end] of a) {
+    let cur = start
+    while (j < b.length && b[j]![1] <= cur) j++
+    let k = j
+    while (k < b.length && b[k]![0] < end) {
+      const [bs, be] = b[k]!
+      if (bs > cur) out.push([cur, bs])
+      cur = Math.max(cur, be)
+      if (cur >= end) break
+      k++
+    }
+    if (cur < end) out.push([cur, end])
+  }
+  return out
+}
+
+function stepStatesFor(q: Quest, qTasks: Task[]): Record<StepId, StepState> {
+  const eff: QuestState = q.state === "paused" ? (q.before ?? "working") : q.state
+  const make = (current: number, kind: "now" | "stuck"): Record<StepId, StepState> => ({
+    plan: 0 < current ? "done" : 0 === current ? kind : "later",
+    build: 1 < current ? "done" : 1 === current ? kind : "later",
+    check: 2 < current ? "done" : 2 === current ? kind : "later",
+    judge: 3 < current ? "done" : 3 === current ? kind : "later",
+    live: 4 < current ? "done" : 4 === current ? kind : "later",
+  })
+
+  switch (eff) {
+    case "posted":
+    case "planning":
+    case "asking":
+      return make(0, "now")
+    case "working": {
+      const running = qTasks.filter(t => t.state === "running")
+      const onlyChecks = running.length > 0 && running.every(t => t.check && !t.check.ended)
+      return make(onlyChecks ? 2 : 1, "now")
+    }
+    case "judging":
+      return make(3, "now")
+    case "push?":
+    case "pushing":
+    case "going":
+      return make(4, "now")
+    case "delivered":
+      return { plan: "done", build: "done", check: "done", judge: "done", live: "done" }
+    case "stuck": {
+      const cause = inferStuckCause(q)
+      const events = q.events ?? []
+      if (cause === "live" || cause === "send" || q.pushed !== undefined) return make(4, "stuck")
+      const hasJudgeLater = (() => {
+        for (let i = events.length - 1; i >= 0; i--) {
+          const w = events[i]!.what
+          if (w === "judge" || w === "back" || w === "passed") return true
+          if (w === "begun" || w === "check") return false
+        }
+        return false
+      })()
+      if (cause === "rounds" || hasJudgeLater || q.judge || q.evidence?.length || q.found?.length) return make(3, "stuck")
+      if (cause === "plans" || (!qTasks.length && !q.plan)) return make(0, "stuck")
+      const stuckInCheck = qTasks.some(t => t.check && !t.check.ended)
+      if (stuckInCheck) return make(2, "stuck")
+      return make(1, "stuck")
+    }
+    case "stopped": {
+      const events = q.events ?? []
+      if (q.pushed !== undefined || events.some(e => e.what === "pushing" || e.what === "passed") || q.evidence?.length) {
+        return { plan: "done", build: "done", check: "done", judge: "done", live: "later" }
+      }
+      if (q.judge || events.some(e => e.what === "judge")) {
+        return { plan: "done", build: "done", check: "done", judge: "later", live: "later" }
+      }
+      if (qTasks.length && qTasks.every(t => t.state === "done")) {
+        return { plan: "done", build: "done", check: "later", judge: "later", live: "later" }
+      }
+      if (q.plan || events.some(e => e.what === "planned") || qTasks.length > 0) {
+        return { plan: "done", build: "later", check: "later", judge: "later", live: "later" }
+      }
+      return { plan: "later", build: "later", check: "later", judge: "later", live: "later" }
+    }
+    case "paused":
+      return make(1, "now")
+  }
+}
+
+function liveStepMs(q: Quest, end: number): number | undefined {
+  const events = [...(q.events ?? [])].sort((a, b) => a.at - b.at)
+  let lastPushIdx = -1
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i]!.what === "pushing") {
+      lastPushIdx = i
+      break
+    }
+  }
+  if (lastPushIdx >= 0) {
+    const pushAt = events[lastPushIdx]!.at
+    const after = events.slice(lastPushIdx + 1)
+    const reverted = after.some(e =>
+      e.what === "judge" || e.what === "back" || e.what === "begun" || e.what === "leader"
+      || (e.what === "again" && e.who === "judge"),
+    )
+    if (!reverted) {
+      if (q.state === "delivered") {
+        const deliv = after.find(e => e.what === "delivered")
+        const to = deliv ? deliv.at : (q.ended ?? end)
+        return Math.max(0, to - pushAt)
+      }
+      if (q.state === "pushing" || q.state === "going") {
+        return Math.max(0, end - pushAt)
+      }
+      if (q.state === "stuck") {
+        const st = after.find(e => e.what === "stuck")
+        return Math.max(0, (st ? st.at : end) - pushAt)
+      }
+    }
+  }
+  if (q.pushed !== undefined) {
+    if (q.state === "delivered") return Math.max(0, (q.ended ?? end) - q.pushed)
+    if (q.state === "going") return Math.max(0, end - q.pushed)
+  }
+  return undefined
+}
+
+/** The 5 steps of a quest (Plan, Build, Check, Judge, Live), with real measured time per step. */
+export function steps(q: Quest, tasks: Task[] = [], now = Date.now()): QuestStep[] {
+  const qTasks = tasks.filter(t => t.quest === q.id)
+  const p = past(q, qTasks, now)
+  const end = Math.max(q.at, q.ended ?? now)
+  const states = stepStatesFor(q, qTasks)
+
+  const leaderRuns: Interval[] = []
+  const taskRuns: Interval[] = []
+  const checkRuns: Interval[] = []
+  const judgeRuns: Interval[] = []
+
+  for (const r of p.runs) {
+    const iv: Interval = [r.started, Math.max(r.started, r.ended ?? end)]
+    if (r.who === "leader") leaderRuns.push(iv)
+    else if (r.who === "task") taskRuns.push(iv)
+    else if (r.who === "check") checkRuns.push(iv)
+    else if (r.who === "judge") judgeRuns.push(iv)
+  }
+
+  const mergedTasks = mergeIntervals(taskRuns)
+  const mergedChecks = mergeIntervals(checkRuns)
+  const soloChecks = subtractIntervals(mergedChecks, mergedTasks)
+
+  const msByStep: Record<StepId, number | undefined> = {
+    plan: leaderRuns.length ? unionMs(leaderRuns) : undefined,
+    build: taskRuns.length ? unionMs(mergedTasks) : undefined,
+    check: soloChecks.length ? unionMs(soloChecks) : (checkRuns.length && states.check === "now" ? 0 : undefined),
+    judge: judgeRuns.length ? unionMs(judgeRuns) : undefined,
+    live: liveStepMs(q, end),
+  }
+
+  return STEP_IDS.map(step => {
+    const state = states[step]
+    const ms = state === "later" ? undefined : msByStep[step]
+    return {
+      step,
+      label: STEP_LABELS[step],
+      state,
+      ...(ms !== undefined && { ms }),
+    }
+  })
+}
+
+function quartile(sorted: number[], p: number): number {
+  const pos = (sorted.length - 1) * p
+  const lo = Math.floor(pos)
+  const hi = Math.ceil(pos)
+  if (lo === hi) return sorted[lo]!
+  return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (pos - lo)
+}
+
+function beginsWithPosted(q: Quest): boolean {
+  const ev = q.events
+  if (!ev?.length) return false
+  let first = ev[0]!
+  for (let i = 1; i < ev.length; i++) if (ev[i]!.at < first.at) first = ev[i]!
+  return first.what === "posted"
+}
+
+/** Usual time range (middle half, whole minutes) per step from at least 5 delivered quests starting with "posted". */
+export function usual(quests: Quest[], tasks: Task[] = [], project?: string): Usual {
+  const eligible = quests.filter(q =>
+    (!project || q.project === project)
+    && q.state === "delivered"
+    && beginsWithPosted(q),
+  )
+  if (eligible.length < MIN_USUAL_QUESTS) return {}
+
+  const byQuest = new Map<string, Task[]>()
+  for (const t of tasks) {
+    const list = byQuest.get(t.quest)
+    if (list) list.push(t)
+    else byQuest.set(t.quest, [t])
+  }
+
+  const samples: Record<StepId, number[]> = { plan: [], build: [], check: [], judge: [], live: [] }
+  for (const q of eligible) {
+    const st = steps(q, byQuest.get(q.id) ?? [], q.ended ?? q.at)
+    for (const s of st) {
+      if (s.ms !== undefined) samples[s.step].push(s.ms / 60_000)
+    }
+  }
+
+  const out: Usual = {}
+  for (const step of STEP_IDS) {
+    const list = samples[step]
+    if (list.length < MIN_USUAL_QUESTS) continue
+    list.sort((a, b) => a - b)
+    const low = Math.max(0, Math.round(quartile(list, 0.25)))
+    const high = Math.max(low, Math.round(quartile(list, 0.75)))
+    out[step] = { low, high, count: list.length }
+  }
+  return out
+}
+
+/** Turns a usual step range into plain words like "usually 20 to 40 min". */
+export function usualWords(range?: UsualRange): string | undefined {
+  if (!range) return undefined
+  const low = Math.max(0, Math.round(range.low))
+  const high = Math.max(low, Math.round(range.high))
+  if (high === 0) return "usually under 1 min"
+  if (low === high) return `usually ${low} min`
+  if (low === 0) return `usually up to ${high} min`
+  return `usually ${low} to ${high} min`
+}
+
+// --- Plain task descriptions ---
+
+const roleWords: Record<Role, string> = {
+  scout: "Scout",
+  builder: "Builder",
+  tester: "Tester",
+  repair: "Repair",
+}
+
+const taskWaitByQuestCause: Record<WaitCause, string> = {
+  room: "Waits for a free server.",
+  limit: "Waits for a model limit to reset.",
+  git: "Waits for the project storage.",
+  quest: "Waits for another quest to finish first.",
+  owner: "Waits for you.",
+}
+
+function taskAgainReason(t: Task, q: Quest): string | undefined {
+  const events = q.events ?? []
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!
+    if (e.n !== t.n) continue
+    if (e.what === "again" || (e.what === "lost" && (e.who === "task" || e.who === "check"))) {
+      const who: AgainWho = t.role === "repair" ? "repair" : e.who === "check" ? "check" : "task"
+      return again({ who, cause: inferCause(e), from: e.from })
+    }
+  }
+  if (t.tries > 1 || t.tried?.length || (t.state === "stuck" && t.why)) {
+    const rawWhy = t.tried?.at(-1) ?? t.why ?? ""
+    const cause = inferCause({ at: 0, what: "again", why: rawWhy })
+    const who: AgainWho = t.role === "repair" ? "repair" : "task"
+    return again({ who, cause })
+  }
+  return undefined
+}
+
+function taskWaitsReason(t: Task, q: Quest, tasks: Task[]): string | undefined {
+  if (t.state !== "waiting" || q.state === "delivered" || q.state === "stopped") return undefined
+  const byN = new Map(tasks.filter(x => x.quest === t.quest).map(x => [x.n, x]))
+
+  const pendingHeld = (t.held ?? []).filter(h => byN.get(h.n)?.state !== "done")
+  if (pendingHeld.length === 1) {
+    const h = pendingHeld[0]!
+    const file = oneLine(h.file)
+    return file
+      ? clip(`Waits for task ${h.n} because both change ${clip(file, 60)}.`, MAX_SENTENCE)
+      : `Waits for task ${h.n} because both change the same file.`
+  }
+  if (pendingHeld.length > 1) {
+    const nums = [...new Set(pendingHeld.map(h => h.n))]
+    return clip(`Waits for tasks ${joinList(nums.map(String))} because they change the same files.`, MAX_SENTENCE)
+  }
+
+  const pendingAfter = [...new Set(t.after)].filter(n => byN.get(n)?.state !== "done")
+  if (pendingAfter.length === 1) return `Waits for task ${pendingAfter[0]} to finish.`
+  if (pendingAfter.length > 1) return clip(`Waits for tasks ${joinList(pendingAfter.map(String))} to finish.`, MAX_SENTENCE)
+
+  if (q.state === "asking") return "Waits for you to approve the plan."
+  if (q.state === "paused") return "Paused with the quest."
+  if (q.wants) return "Waits for you to choose a model."
+  if (!q.anyway && q.behind?.length) return "Waits for another quest to finish first."
+  const w = openWait(q)
+  if (w.open && w.cause) return taskWaitByQuestCause[w.cause]
+  return "Ready to start when a server is free."
+}
+
+/** Plain-language summary of one task in a quest checklist. */
+export function taskSay(t: Task, q: Quest, tasks: Task[] = []): TaskSay {
+  const title = clip(oneLine(t.plain ?? "") || oneLine(t.title), MAX_SENTENCE)
+  const who = roleWords[t.role ?? "builder"]
+  const word = q.state === "delivered" || t.state === "done"
+    ? "Done"
+    : q.state === "stopped"
+      ? "Stopped"
+      : t.check && !t.check.ended
+        ? "Being checked"
+        : t.state === "running"
+          ? "At work"
+          : t.state === "stuck"
+            ? "Stuck"
+            : "Waiting"
+  const result = oneLine(t.result ?? "") ? clip(t.result!, MAX_SENTENCE) : firstSentence(t.summary, MAX_SENTENCE)
+  const againText = taskAgainReason(t, q)
+  const waitsText = taskWaitsReason(t, q, tasks)
+
+  return {
+    title,
+    who,
+    word,
+    ...(result && { result }),
+    ...(againText && { again: againText }),
+    ...(waitsText && { waits: waitsText }),
+  }
+}

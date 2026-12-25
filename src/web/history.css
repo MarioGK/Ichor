@@ -215,6 +215,7 @@
 }
 
 .hist-seg[data-part=planning], .hist-swatch[data-part=planning] { border-color: var(--hist-planning); background: color-mix(in srgb, var(--hist-planning) 16%, var(--ground)) }
+.hist-seg[data-part=preparing], .hist-swatch[data-part=preparing] { border-color: var(--hist-preparing); background: color-mix(in srgb, var(--hist-preparing) 16%, var(--ground)) }
 .hist-seg[data-part=building], .hist-swatch[data-part=building] { border-color: var(--hist-building); background: var(--hist-building) }
 .hist-seg[data-part=repairing], .hist-swatch[data-part=repairing] { border-color: var(--hist-repairing); background: color-mix(in srgb, var(--hist-repairing) 22%, var(--ground)) }
 .hist-seg[data-part=judging], .hist-swatch[data-part=judging] { border-color: var(--hist-judging); background: color-mix(in srgb, var(--hist-judging) 12%, var(--ground)) }
@@ -262,6 +263,12 @@
   height: 10px;
   border-radius: 2px;
   border-width: 1px;
+}
+
+.hist-partial-note {
+  font-size: 12px;
+  color: var(--dim);
+  line-height: 1.35;
 }
 
 /* --- Quests table (desktop) --- */
@@ -788,6 +795,7 @@
 @media (forced-colors: active) {
   :root {
     --hist-planning: CanvasText;
+    --hist-preparing: CanvasText;
     --hist-building: Highlight;
     --hist-repairing: CanvasText;
     --hist-judging: CanvasText;

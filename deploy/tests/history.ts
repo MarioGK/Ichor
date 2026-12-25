@@ -5,7 +5,7 @@
  */
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
-import { bar, causeWords, history, PARTS, partWords, past, tell, type Part } from "../../src/history.ts"
+import { bar, causeWords, history, inferCause, partialNote, PARTS, partMarks, partWords, past, tell, type Part } from "../../src/history.ts"
 import type { Happened, Quest, Task } from "../../src/types.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -134,6 +134,8 @@ function mkTask(over: Partial<Task> & { id: string; quest: string; n: number }):
   need(res.runs.length === 3, `Expected 3 runs from docs, got ${res.runs.length}`)
   const txt = tell(history([q], tasks, "p1"))
   need(txt.includes(partWords.unknown) && txt.includes("?"), `tell() for old quest must show Not known and ?: ${txt}`)
+  need(res.partial === true, "old quest without events must have partial: true")
+  need(txt.includes(partialNote), `tell() for old quest must say early steps were not written down: ${txt}`)
 }
 
 // 3. Half events: events only cover the second half; first half comes from doc runs + unknown.
@@ -170,6 +172,9 @@ function mkTask(over: Partial<Task> & { id: string; quest: string; n: number }):
   near(res.parts.live, 2, "half live")
   near(res.parts.unknown, 6, "half unknown (2 + 2 + 2)")
   need(res.runs.length === 3, `Expected 3 runs (doc leader, doc task, event judge), got ${res.runs.length}`)
+  need(res.partial === true, "half-event quest not starting with posted must have partial: true")
+  const halfTxt = tell(history([q], tasks, "p1"))
+  need(halfTxt.includes(partialNote), `tell() for half-event quest must note missing early steps: ${halfTxt}`)
 }
 
 // 4. Legacy `again` and `back` events without `cause` infer from fixed quests.ts sentences.
@@ -191,6 +196,46 @@ function mkTask(over: Partial<Task> & { id: string; quest: string; n: number }):
   })
   const res = past(q, [])
   need(res.again.map(a => a.cause).join(",") === "merge,merge,server,answer,fault", `Wrong inferred causes: ${res.again.map(a => a.cause)}`)
+  need(inferCause({ at: min(1), what: "again", why: "The branch moved on." }) === "merge", "exported inferCause merge")
+  need(inferCause({ at: min(1), what: "again", cause: "limit" }) === "limit", "exported inferCause explicit")
+}
+
+// 4b. New "preparing" ("Getting ready") part after "step" events, with its own mark; parts still add up.
+{
+  const events: Happened[] = [
+    { at: min(0), what: "posted" },
+    { at: min(0), what: "step", step: "branch" },
+    { at: min(2), what: "leader", who: "h1", server: "gamma", model: "m" }, // 2m preparing
+    { at: min(6), what: "planned" }, // 4m planning
+    { at: min(6), what: "step", step: "start" },
+    { at: min(7), what: "waits", cause: "room", why: "All servers are full." }, // 1m preparing
+    { at: min(10), what: "on" }, // 3m room wait (overrides preparing)
+    { at: min(11), what: "begun", n: 1, server: "gamma", model: "m" }, // 1m preparing after wait ends
+    { at: min(19), what: "done", n: 1, server: "gamma" }, // 8m building
+    { at: min(19), what: "step", step: "join" },
+    { at: min(21), what: "judge", n: 1, server: "delta", model: "m" }, // 2m preparing
+    { at: min(25), what: "passed", n: 1, server: "delta", model: "m" }, // 4m judging
+    { at: min(25), what: "pushing" },
+    { at: min(25), what: "step", step: "send" },
+    { at: min(27), what: "delivered" }, // 2m live (live overrides preparing)
+  ]
+  const q = mkQuest({ id: "q-prep", n: 24, title: "Preparing step timing", at: min(0), ended: min(27), events })
+  const res = past(q, [mkTask({ id: "q-prep-1", quest: "q-prep", n: 1 })])
+  near(res.minutes, 27, "preparing minutes")
+  near(sumParts(res.parts), 27, "preparing parts sum")
+  near(res.parts.preparing, 6, "preparing total (2 + 1 + 1 + 2)")
+  near(res.parts.planning, 4, "preparing planning")
+  near(res.parts.room, 3, "preparing room wait")
+  near(res.parts.building, 8, "preparing building")
+  near(res.parts.judging, 4, "preparing judging")
+  near(res.parts.live, 2, "preparing live")
+  near(res.parts.unknown, 0, "preparing unknown = 0")
+  need(res.partial === undefined, "quest starting with posted must not be partial")
+  need(partWords.preparing === "Getting ready", "preparing label")
+  need(new Set(PARTS.map(p => partMarks[p])).size === PARTS.length, "every part must have its own unique mark")
+  const txt = tell(history([q], [], "p1"))
+  need(txt.includes("Getting ready") && txt.includes(partMarks.preparing), `tell() must show Getting ready and its mark:\n${txt}`)
+  need(!txt.includes(partialNote), `tell() must not show partial note when first event is posted:\n${txt}`)
 }
 
 // 5. Paused in the middle: pause overrides running task, and a task finishing during pause stays done after resume.
