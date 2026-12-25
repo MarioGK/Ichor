@@ -20,6 +20,7 @@ import {
 } from "react"
 import { badge, line, say, steps, usual, type ActionWhat, type Status, type Usual } from "../../status.ts"
 import { parseBlocks } from "../../blocks.ts"
+import { provenCount, provenRows } from "../../proven.ts"
 import type { Fresh, Leader, Media, Message as MessageDoc, Project, Quest, Room, Run, SavedFile, Task, User } from "../../types.ts"
 import { MessageBlocks } from "../blocks.tsx"
 import { Composer, Outbox } from "../composer.tsx"
@@ -2033,16 +2034,20 @@ export const QuestLineView = memo(function QuestLineView({
     (owner && (history.length > 0 || !!q.built || !!q.look || !!q.why?.trim() || !!q.evidence?.length || (resolvedGlance?.stats.length ?? 0) > 0 || agentLinks.length > 0)) ||
     (!owner && (!!q.built || !!q.look))
 
+  // Green is for what Ichor ran itself; the Angel's own words stay plain.
+  const counted = owner && unfolded || q.state === "push?" ? provenCount(provenRows(q, tasks)) : undefined
+  const proven = !!counted && counted.all > 0 && counted.proven === counted.all
+
   const foldDrawer = unfolded && hasFoldContent ? (
     <div id={foldId} className="gchat-qfold">
       {q.built && <p className="gchat-qfold-built">{q.built}</p>}
       {(twoLineDone?.[1] || q.look) && <p className="gchat-qfold-look">{twoLineDone?.[1] || q.look}</p>}
 
       {owner && !!q.evidence?.length && (
-        <div className="gchat-proof-list" aria-label="Verified proof">
+        <div className="gchat-proof-list" aria-label="What the Angel saw" data-proven={proven || undefined}>
           {q.evidence.slice(0, 4).map((ev, i) => (
             <div key={i} className="gchat-proof-item">
-              <Glyph name="check" size={13} />
+              <Glyph name={proven ? "check" : "next"} size={13} />
               <span>{firstSentenceOf(ev, 160)}</span>
             </div>
           ))}
@@ -2280,10 +2285,10 @@ export const QuestLineView = memo(function QuestLineView({
         )}
 
         {q.state === "push?" && !!q.evidence?.length && (
-          <div className="gchat-proof-list" aria-label="Verified proof">
+          <div className="gchat-proof-list" aria-label="What the Angel saw" data-proven={proven || undefined}>
             {q.evidence.slice(0, 2).map((ev, i) => (
               <div key={i} className="gchat-proof-item">
-                <Glyph name="check" size={13} />
+                <Glyph name={proven ? "check" : "next"} size={13} />
                 <span>{firstSentenceOf(ev, 140)}</span>
               </div>
             ))}
@@ -2409,7 +2414,9 @@ export const QuestLine = memo(function QuestLine({
   focusedMsgId,
   agentHref,
   onOpen,
+  guest,
 }: {
+  guest?: boolean
   q: Quest
   room?: Room
   hideBuilt?: boolean
@@ -2425,7 +2432,7 @@ export const QuestLine = memo(function QuestLine({
   onOpen?: (q: Quest) => void
 }) {
   const role = useRole()
-  const owner = role !== "guest"
+  const owner = guest !== undefined ? !guest : role !== "guest"
   const locked = useProjectArchived(q.project)
   const tasks = useTasks(q.id)
   const hero = useLeader(q.hero)
