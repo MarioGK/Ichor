@@ -7,6 +7,7 @@ import dark from "./brand/wordmark.svg"
 import light from "./brand/wordmark-light.svg"
 import { order, useLive, type State } from "./live.ts"
 import { liveNeeds, useOpenNeeds } from "./notify.tsx"
+import { QuotaEntry } from "./quota-entry.tsx"
 import { SearchTrigger } from "./search.tsx"
 import { busy, go, Icon, short, Tile, type Route } from "./ui.tsx"
 
@@ -87,6 +88,7 @@ export function Rail({ route, current }: { route: Route; current?: string }) {
     <footer>
       {!guest && <button className="row-page" aria-current={route.at === "folder" ? "page" : undefined} onClick={() => go("folder")}><Icon name="folder" />God's folder{live.home?.state === "offline" ? <small data-ask="">{live.home.pending ? `${live.home.pending} waiting` : "Offline"}</small> : live.home?.pending ? <small>{live.home.pending} waiting</small> : null}</button>}
       {!guest && <button className="row-page" aria-current={route.at === "servers" ? "page" : undefined} onClick={() => go("servers")}><Icon name="server" />Servers<small data-ask={away > 0 || hasMoney || undefined}>{away ? `${away} away` : hasMoney ? "Needs you" : awake ? `${awake} awake` : ""}</small></button>}
+      {!guest && <QuotaEntry />}
       <button className="row-page" aria-current={route.at === "settings" ? "page" : undefined} onClick={() => go("settings")}><Icon name="gear" />Settings</button>
     </footer>
   </nav>
