@@ -22,7 +22,7 @@ export type QuestGlance = {
   /** What the owner gets, one sentence without any word of a programmer. */
   gets: string
   tone: Tone
-  /** The state in two or three words: "Being built", "Judge, round 2", "Live". */
+  /** The state in two or three words: "Being built", "Angel, round 2", "Live". */
   state: string
   eta?: Eta
   now: Doing[]
