@@ -308,7 +308,8 @@ export async function patient(r: KeptRun): Promise<Seen> {
   if (lost) return now - lost > LOST_MS ? { ...look, state: "failed", lost: true, why: `${r.server} did not answer for three minutes.` } : busy(look)
   if (empty && now - Math.max(r.started, empty) < QUIET_MS) return busy(look)
   // The same words as before the last message: the new answer is not there yet.
-  if (look.state === "done" && r.seen && hash(look.text) === r.seen && now - r.started < QUIET_MS) return busy(look)
+  const sameTurn = r.seenCount === undefined || look.runCount === undefined || look.runCount <= r.seenCount
+  if (look.state === "done" && sameTurn && r.seen && hash(look.text) === r.seen && now - r.started < QUIET_MS) return busy(look)
   if (look.state !== "busy") looks.delete(r.thread)
   return look
 }
@@ -319,7 +320,7 @@ export function tellRun(r: Run, text: () => Promise<string> | string, keep: (r: 
     const before = await t3.look(r)
     await t3.send(r, await text())
     looks.delete(r.thread)
-    keep({ ...r, started: Date.now(), ended: undefined, seen: before.text ? hash(before.text) : undefined } as KeptRun)
+    keep({ ...r, started: Date.now(), ended: undefined, seen: before.text ? hash(before.text) : undefined, seenCount: before.runCount } as KeptRun)
   })
   sending.set(r.thread, next)
   return next.finally(() => { if (sending.get(r.thread) === next) sending.delete(r.thread) })

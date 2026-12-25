@@ -90,6 +90,29 @@ export type RefusedSave = {
   forbidden?: boolean
   badPath?: boolean
   malformed?: boolean
+  /** Hash of the refused body text (never set for secrets) to match a corrected badPath save to its own refusal. */
+  textHash?: string
+  /** Hashes of normalized non-empty body lines (never set for secrets) to match slightly edited badPath retries. */
+  lineHashes?: string[]
+}
+
+export type FollowUp =
+  | { kind: "read"; targets: string[]; last: boolean }
+  | { kind: "read-refused"; why: string; usedUp: boolean }
+  | { kind: "save-refused"; forbidden: boolean; secret: boolean; fixable: boolean }
+  | { kind: "answer-only" }
+
+export type PendingFollow = {
+  follow: FollowUp
+  notes: string[]
+  /** Hash of the already-applied answer text so a restart can tell whether the follow-up already ran. */
+  seen?: string
+  /** T3 thread runCount when the already-applied turn finished. */
+  runCount?: number
+  /** How many times sending this pending follow-up failed. */
+  tries?: number
+  /** Earliest timestamp to retry sending after a failed send. */
+  retryAt?: number
 }
 
 export type TurnDone = {
@@ -114,14 +137,18 @@ export type RunTurn = {
   readStopped?: string
   /** Save-refusal follow-up turns already taken for this turn (at most 1). */
   saveRetries: number
+  /** Set once saves are stopped for this turn and the God was given an answer-only follow-up. */
+  saveStopped?: boolean
   /** Side effects already applied in earlier steps of this turn (survives restart). */
   done: TurnDone
   /** Still-unresolved refused saves from earlier steps of this turn. */
   refused: RefusedSave[]
+  /** Follow-up persisted together with applied actions before anything is awaited, cleared once sent. */
+  pending?: PendingFollow
 }
 
 /** Work of one agent: a thread of T3 Code on one server. */
-export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn }
+export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn }
 
 /** A setting change or Ichor wish proposed by nightly care, waiting for the owner to approve or decline. */
 export type Suggest = {
