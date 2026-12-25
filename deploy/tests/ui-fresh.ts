@@ -257,42 +257,36 @@ try {
   await cdp("Page.navigate", { url: `${url}/open/${encodeURIComponent(key)}` })
   await waitFor(`document.querySelector(".tabbar")`, "app shell loaded")
 
-  // --- Test A: Phone tabbar per-workspace/room Quests badge & Gods elsewhere indicator ---
+  // --- Test A: Phone tabbar per-workspace/room Map/Quests badge & Gods elsewhere indicator ---
   {
-    // In Cinder Notes (0 quests needing you, while Lantern has 2 and Design Review has 1 -> 3 total elsewhere)
-    await evalPage(`location.hash = "#w/cinder"`)
-    await waitFor(`document.querySelector(".who h1")?.textContent === "Cinder Notes"`, "Cinder chat")
-    const cinderTab = await evalPage<{ questsBadge: string | null; godsElsewhere: boolean }>(`(() => {
+    const tabState = () => evalPage<{ badge: string | null; godsElsewhere: boolean }>(`(() => {
       const btns = [...document.querySelectorAll(".tabbar button")];
+      const badgeBtn = btns.find(b => /^(Map|Quests)/i.test((b.textContent || "").trim()));
       return {
-        questsBadge: btns[2]?.querySelector(".count")?.textContent ?? null,
+        badge: badgeBtn?.querySelector(".count")?.textContent ?? null,
         godsElsewhere: Boolean(btns[0]?.querySelector(".tab-dot, .count")),
       };
     })()`)
-    need(cinderTab.questsBadge === null, `Cinder Notes (0 quests) must show no badge on Quests tab, got ${JSON.stringify(cinderTab.questsBadge)}`)
+
+    // In Cinder Notes (0 quests needing you, while Lantern has 2 and Design Review has 1 -> 3 total elsewhere)
+    await evalPage(`location.hash = "#w/cinder"`)
+    await waitFor(`document.querySelector(".who h1")?.textContent === "Cinder Notes"`, "Cinder atlas")
+    const cinderTab = await tabState()
+    need(cinderTab.badge === null, `Cinder Notes (0 quests) must show no badge on Map tab, got ${JSON.stringify(cinderTab.badge)}`)
     need(cinderTab.godsElsewhere, `Cinder Notes must show an elsewhere indicator on Gods tab when Lantern needs you`)
 
     // In Design Review (1 quest needing you in this room, 2 in Lantern elsewhere)
     await evalPage(`location.hash = "#r/room-design"`)
     await waitFor(`document.querySelector(".who h1")?.textContent === "Design Review"`, "Room chat")
-    const roomTab = await evalPage<{ questsBadge: string | null; godsElsewhere: boolean }>(`(() => {
-      const btns = [...document.querySelectorAll(".tabbar button")];
-      return {
-        questsBadge: btns[2]?.querySelector(".count")?.textContent ?? null,
-        godsElsewhere: Boolean(btns[0]?.querySelector(".tab-dot, .count")),
-      };
-    })()`)
-    need(roomTab.questsBadge === "1", `Design Review must show 1 on Quests tab, got ${JSON.stringify(roomTab.questsBadge)}`)
+    const roomTab = await tabState()
+    need(roomTab.badge === "1", `Design Review must show 1 on Quests tab, got ${JSON.stringify(roomTab.badge)}`)
     need(roomTab.godsElsewhere, `Design Review must show an elsewhere indicator on Gods tab when Lantern needs you`)
 
-    // In Lantern (2 workspace quests + 1 room quest belonging to lantern = 3 quests on Lantern's board)
+    // In Lantern (2 workspace quests + 1 room quest belonging to lantern = 3 quests needing you)
     await evalPage(`location.hash = "#w/lantern"`)
-    await waitFor(`document.querySelector(".who h1")?.textContent === "Lantern"`, "Lantern chat")
-    const lanternTab = await evalPage<{ questsBadge: string | null }>(`(() => {
-      const btns = [...document.querySelectorAll(".tabbar button")];
-      return { questsBadge: btns[2]?.querySelector(".count")?.textContent ?? null };
-    })()`)
-    need(lanternTab.questsBadge === "3", `Lantern must show 3 on Quests tab, got ${JSON.stringify(lanternTab.questsBadge)}`)
+    await waitFor(`document.querySelector(".who h1")?.textContent === "Lantern"`, "Lantern atlas")
+    const lanternTab = await tabState()
+    need(lanternTab.badge === "3", `Lantern must show 3 on Map tab, got ${JSON.stringify(lanternTab.badge)}`)
   }
 
   // --- Test B: Touch targets >= 44px & zero horizontal overflow at 390px ---
@@ -336,7 +330,8 @@ try {
   }
 
   await checkPhoneTargets("#menu", `document.querySelector(".rail-list")`, "phone menu")
-  await checkPhoneTargets("#w/lantern", `document.querySelector(".say")`, "phone chat")
+  await checkPhoneTargets("#w/lantern", `document.querySelector(".atlas-svg")`, "phone atlas")
+  await checkPhoneTargets("#w/lantern/chat", `document.querySelector(".chatpane .say")`, "phone chat")
   await checkPhoneTargets("#w/lantern/board", `document.querySelector(".board-quests")`, "phone board")
   await checkPhoneTargets(`#w/lantern/quest/${byKey.working_tasks!.id}`, `document.querySelector(".questpage .task-list")`, "phone quest page")
   await checkPhoneTargets("#w/lantern/leaders", `document.querySelector(".leader")`, "phone leaders")
