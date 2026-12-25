@@ -101,6 +101,9 @@ export function resolveView({
 export function escapeTarget(route: Route, questOpen: boolean, backTo: string): string | undefined {
   if (questOpen) return backTo
   if (route.at === "folder") return route.id ? "folder" : ""
+  // From a tab of the settings to their list, and from there away.
+  if (route.view === "setup" && route.quest) return `w/${route.id}/setup`
+  if (route.at === "settings" && route.id) return "settings"
   if (route.at === "w") {
     if (route.view && route.view !== "atlas") return `w/${route.id}`
     return undefined

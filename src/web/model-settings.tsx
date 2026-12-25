@@ -6,17 +6,23 @@ import { isThere, label, splitModel } from "../model-words.ts"
 import { hide } from "../secret.ts"
 import type { Project, Tier } from "../types.ts"
 import { isOwner } from "../rights.ts"
-import { order, useLive } from "./live.ts"
+import { change, useLive } from "./live.ts"
 import { joinWords, ModelPick, useModels, type ModelsHook } from "./models.tsx"
-import { Field, Icon } from "./ui.tsx"
+import { Any, Choice, Own, Section, Text } from "./settings/row.tsx"
+import { items } from "./settings/tab.ts"
+import { Icon } from "./ui.tsx"
 
-const TIERS: readonly [Tier, string, string][] = [
-  ["god", "God", "Listens and posts quests"],
-  ["leader", "Leader", "Plans and leads"],
-  ["party", "Party", "Builds and tests"],
-  ["judge", "Angel", "Tries to break it"],
-  ["helper", "Helpers", "Small jobs on the side"],
-]
+export const MODEL_ITEMS = items({
+  sets: { name: "Ready sets", what: "Fills all five roles at once. You see what changes before it does.", help: "Best thinks longest, Saving uses the least of your quota, Balanced is in between. You can change each role afterwards.", words: "preset balanced best saving quick" },
+  god: { name: "The God", what: "Listens to you and makes quests of your wishes.", help: "Understanding you matters more here than speed.", words: "model ai claude gpt" },
+  leader: { name: "The Leader", what: "Plans a quest and leads its party.", help: "A good plan saves many tries, so take a strong one.", words: "model ai plan" },
+  party: { name: "The party", what: "Builds and tests. It does most of the work.", help: "This one uses most of your quota.", words: "model ai builder worker" },
+  judge: { name: "The Angel", what: "Tries to break what was built, before it goes live.", help: "Another maker than that of the party sees other faults.", words: "model ai check test" },
+  helper: { name: "The helpers", what: "Do small jobs on the side.", help: "A quick and cheap one is enough.", words: "model ai small" },
+  fallback: { name: "When a model has reached its limit", what: "Go on with another one, or wait for the owner.", help: "The allowed models follow in their order. If none is allowed, one of another role is borrowed, so that the work never stands still.", words: "quota limit replace switch fallback" },
+  routing: { name: "Which model for what", what: "The God and the Leaders read this. Only allowed models are used.", help: "In your own words, such as: Opus plans, Haiku writes small tests.", words: "rules instructions choose routing", who: "owner" },
+})
+const TIERS: readonly [Tier, string][] = [["god", "God"], ["leader", "Leader"], ["party", "Party"], ["judge", "Angel"], ["helper", "Helpers"]]
 
 const TIER_NAMES: Record<Tier, string> = {
   god: "God",
@@ -38,13 +44,11 @@ export function ModelSettings({
   p,
   catalog,
   history,
-  save,
 }: {
   p: Project
   /** Optional overrides for tests. */
   catalog?: ModelsHook
   history?: Record<string, ModelStats>
-  save?: (patch: Partial<Project>) => boolean
 }) {
   const fetched = useModels()
   // The words about models speak for the owner, so only the owner writes them.
@@ -59,7 +63,10 @@ export function ModelSettings({
   })
   const [dupNote, setDupNote] = useState<Partial<Record<Tier, string>>>({})
 
-  const send = (x: Partial<Project>) => save ? save(x) : order("project", { id: p.id, ...x })
+  const [why, setWhy] = useState("")
+  const keep = (x: object) => change("project", { id: p.id, ...x })
+  // For what is no field: a refusal shows here, and nothing is lost by it.
+  const send = async (x: Partial<Project>) => { const a = await keep(x); setWhy(a.ok ? "" : a.why) }
 
   const hasAvailable = useMemo(() => cat.models.some(isThere), [cat.models])
   const readySets = useMemo(() => sets(cat.models), [cat.models])
@@ -92,13 +99,13 @@ export function ModelSettings({
       if (!d.same && d.to) nextModels[d.tier] = d.to
     }
     if (Object.keys(nextModels).length) {
-      send({ models: nextModels as Project["models"] })
+      void send({ models: nextModels as Project["models"] })
     }
     setPreviewId(undefined)
   }
 
   const setTierAllowed = (tier: Tier, list: string[]) => {
-    send({ allowed: { ...p.allowed, [tier]: list } })
+    void send({ allowed: { [tier]: list } })
   }
 
   const addAllowed = (tier: Tier, m: string) => {
@@ -135,11 +142,11 @@ export function ModelSettings({
       setConfirmReplace(true)
       return
     }
-    send({ routing: exampleText })
+    void send({ routing: exampleText })
   }
 
   const confirmPutExample = () => {
-    send({ routing: exampleText })
+    void send({ routing: exampleText })
     setConfirmReplace(false)
   }
 
@@ -168,7 +175,7 @@ export function ModelSettings({
     if (allowTiers.helper) chosenTiers.push("helper")
     if (!chosenTiers.length) return
 
-    const nextAllowed: Partial<Record<Tier, string[]>> = { ...p.allowed }
+    const nextAllowed: Partial<Record<Tier, string[]>> = {}
     for (const tier of chosenTiers) {
       const cur = [...(p.allowed?.[tier] ?? [])]
       const haveKeys = new Set([p.models[tier], ...cur].filter(Boolean).map(x => splitModel(x).key))
@@ -181,86 +188,17 @@ export function ModelSettings({
       }
       nextAllowed[tier] = cur
     }
-    send({ allowed: nextAllowed })
+    void send({ allowed: nextAllowed })
   }
 
   const anyTierTicked = allowTiers.party || allowTiers.judge || allowTiers.helper
 
-  return <section className="ms-section">
-    <h2>Models</h2>
-
-    <div className="ms-sets">
-      <div className="ms-sets-grid" role="group" aria-label="Ready model sets">
-        {readySets.map(s => (
-          <button
-            key={s.id}
-            type="button"
-            className="ms-set-btn"
-            aria-pressed={previewId === s.id}
-            disabled={!hasAvailable}
-            onClick={() => setPreviewId(cur => cur === s.id ? undefined : s.id)}
-          >
-            <b>{s.name}</b>
-            <small>{s.about}</small>
-          </button>
-        ))}
-      </div>
-      {!hasAvailable && !cat.loading && (
-        <p className="dim">Ready sets appear once the model list is read. You can still type any model below.</p>
-      )}
-      {previewSet && <div className="ms-preview" role="region" aria-label={`Preview of ${previewSet.name} set`}>
-        <div className="ms-preview-head">
-          <b>{previewSet.name}</b>
-          <small>{previewSet.about}</small>
-        </div>
-        <ul className="ms-diff">
-          {previewDiff.map(d => (
-            <li key={d.tier}>
-              <span className="ms-diff-tier">{TIER_NAMES[d.tier]}</span>
-              {d.same ? (
-                <span className="ms-diff-same">{displayChip(d.from) || "None"} — stays the same</span>
-              ) : (
-                <>
-                  <span className="ms-diff-from">{displayChip(d.from) || "None"}</span>
-                  <span className="ms-diff-arrow" aria-hidden="true">→</span>
-                  <span className="ms-diff-to">{displayChip(d.to)}</span>
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
-        <div className="orders">
-          <button
-            type="button"
-            className="go"
-            disabled={previewDiff.every(d => d.same)}
-            onClick={applySet}
-          >
-            Use this set
-          </button>
-          <button type="button" className="quiet" onClick={() => setPreviewId(undefined)}>Cancel</button>
-        </div>
-      </div>}
-    </div>
-
-    {TIERS.map(([tier, name, what]) => {
+  const tierRow = ([tier, name]: readonly [Tier, string]) => {
       const allowed = p.allowed?.[tier] ?? []
-      return <div key={tier} className="ms-tier tier">
-        <div className="ms-tier-head">
-          <b>{name}</b>
-          <small>{what}</small>
-        </div>
-        <ModelPick
-          value={p.models[tier] ?? ""}
-          onPick={m => { if (m) send({ models: { [tier]: m } as Project["models"] }) }}
-          label={`Model of the ${name}`}
-          tier={tier}
-          project={p.id}
-          first={inUse}
-          catalog={catalog}
-          history={history}
-        />
-        <details>
+      return <div key={tier} className="ms-tier">
+        <Any s={MODEL_ITEMS[tier]} value={p.models[tier] ?? ""} text={m => label(m, cat.models) || m} save={m => keep({ models: { [tier]: m } })}
+          draw={(m, put) => <ModelPick value={m} onPick={m => { if (m) put(m) }} label={`Model of the ${name}`} tier={tier} project={p.id} first={inUse} catalog={catalog} history={history} />}>
+        <details className="st-fold">
           <summary>{allowed.length ? `${allowed.length} more allowed` : "No other model allowed"}</summary>
           <div className="ms-allowed">
             {allowed.length > 0 && <ul className="ms-chips">
@@ -322,24 +260,75 @@ export function ModelSettings({
             {dupNote[tier] && <p className="dim">{dupNote[tier]}</p>}
           </div>
         </details>
+        </Any>
       </div>
-    })}
+  }
 
+  return <div className="ms-section">
+    {why && <p className="st-note" data-bad="" role="alert">Not saved. {why}</p>}
+    <Section><Own s={MODEL_ITEMS.sets}>
+    <div className="ms-sets">
+      <div className="ms-sets-grid" role="group" aria-label="Ready model sets">
+        {readySets.map(s => (
+          <button
+            key={s.id}
+            type="button"
+            className="ms-set-btn"
+            aria-pressed={previewId === s.id}
+            disabled={!hasAvailable}
+            onClick={() => setPreviewId(cur => cur === s.id ? undefined : s.id)}
+          >
+            <b>{s.name}</b>
+            <small>{s.about}</small>
+          </button>
+        ))}
+      </div>
+      {!hasAvailable && !cat.loading && (
+        <p className="dim">Ready sets appear once the model list is read. You can still type any model below.</p>
+      )}
+      {previewSet && <div className="ms-preview" role="region" aria-label={`Preview of ${previewSet.name} set`}>
+        <div className="ms-preview-head">
+          <b>{previewSet.name}</b>
+          <small>{previewSet.about}</small>
+        </div>
+        <ul className="ms-diff">
+          {previewDiff.map(d => (
+            <li key={d.tier}>
+              <span className="ms-diff-tier">{TIER_NAMES[d.tier]}</span>
+              {d.same ? (
+                <span className="ms-diff-same">{displayChip(d.from) || "None"} — stays the same</span>
+              ) : (
+                <>
+                  <span className="ms-diff-from">{displayChip(d.from) || "None"}</span>
+                  <span className="ms-diff-arrow" aria-hidden="true">→</span>
+                  <span className="ms-diff-to">{displayChip(d.to)}</span>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+        <div className="orders">
+          <button
+            type="button"
+            className="go"
+            disabled={previewDiff.every(d => d.same)}
+            onClick={applySet}
+          >
+            Use this set
+          </button>
+          <button type="button" className="quiet" onClick={() => setPreviewId(undefined)}>Cancel</button>
+        </div>
+      </div>}
+    </div>
+
+    </Own></Section>
+    <Section title="Understand and plan">{TIERS.slice(0, 2).map(tierRow)}</Section>
+    <Section title="Build and check">{TIERS.slice(2).map(tierRow)}</Section>
+
+    <Section title="When it gets tight">
+      <Choice s={MODEL_ITEMS.fallback} value={p.fallback ?? "ask"} usual="ask" options={[["ask", owner ? "Ask me" : "Ask the owner"], ["auto", "Go on with another"]]} save={fallback => keep({ fallback })} />
     {owner && <div className="ms-routing">
-      <label>
-        Which model for what, in your own words
-        <Field
-          lines={3}
-          value={routingText}
-          save={routing => {
-            setConfirmReplace(false)
-            return send({ routing }) ? hide(routing) : undefined
-          }}
-          maxLength={1000}
-          placeholder="For example: Opus plans. Haiku writes small tests."
-        />
-      </label>
-      <p className="dim">The God and the Leaders read this. Only allowed models are used.</p>
+      <Text s={MODEL_ITEMS.routing} value={routingText} lines={4} max={1000} placeholder="For example: Opus plans. Haiku writes small tests." save={routing => { setConfirmReplace(false); return keep({ routing: hide(routing) }) }}>
       <div className="ms-routing-bar">
         {confirmReplace ? (
           <div className="notice ms-confirm" role="region" aria-label="Confirm replacing text">
@@ -390,15 +379,8 @@ export function ModelSettings({
           </button>
         </div>
       </div>}
+      </Text>
     </div>}
-
-    <label>
-      When a model has reached its limit
-      <select value={p.fallback ?? "ask"} onChange={e => send({ fallback: e.target.value as Project["fallback"] })}>
-        <option value="ask">{owner ? "Ask me" : "Ask the owner"}</option>
-        <option value="auto">Go on with another model</option>
-      </select>
-    </label>
-    <p className="dim">At a limit the allowed models follow. If none is allowed, "Go on with another model" borrows the model of another role, so that the work never stands still.</p>
-  </section>
+    </Section>
+  </div>
 }

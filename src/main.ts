@@ -141,7 +141,8 @@ function setProject(x: Record<string, unknown>) {
   if (x.servers !== undefined) change.servers = list(x.servers, 100, s => match(s, SERVER, "That is no server."))
   if (x.push !== undefined) change.push = one(x.push, ["alone", "ask"])
   if (x.live !== undefined) { const s = text(x.live, 2_000).trim(); change.live = s ? goodAddress(s) : undefined }
-  if (x.allowed !== undefined) change.allowed = tiers(x.allowed, v => list(v, 20, model))
+  // Only the named ones change, so that two people who each change another one keep both.
+  if (x.allowed !== undefined) change.allowed = { ...old?.allowed, ...tiers(x.allowed, v => list(v, 20, model)) }
   if (x.routing !== undefined) change.routing = hide(text(x.routing, 2_000)).slice(0, 2_000)
   if (x.fallback !== undefined) change.fallback = one(x.fallback, ["auto", "ask"])
   const archived = opt(x.archived, flag)
@@ -686,10 +687,12 @@ const server = Bun.serve<Socket>({
       if (!me) return ws.close(4001, "Sign in again.")
       // Asks whether the connection still lives, which a phone that slept does not know.
       if (data === "?") return void ws.send(JSON.stringify({ mark: ws.data.mark?.() }))
-      let sayId: string | undefined
+      let sayId: string | undefined, ack: string | undefined
       try {
         const x = JSON.parse(String(data))
-        const { order, ...rest } = x ?? {}
+        const { order, ack: asked, ...rest } = x ?? {}
+        // Who sends an order with an `ack` hears whether it was done. A change in the settings says "Saved" only then.
+        if (typeof asked === "string" && /^[\w-]{1,40}$/.test(asked)) ack = asked
         if (order === "say" && typeof rest.id === "string" && rest.id.length <= 80) sayId = rest.id
         if (stopping) again("Ichor is restarting. Send it again in a moment.")
         if (typeof order !== "string" || !Object.hasOwn(orders, order)) no("Ichor does not know that.")
@@ -698,11 +701,12 @@ const server = Bun.serve<Socket>({
         if (order !== "typing" && order !== "search" && tooMany(`order ${me.id}`, me.owner ? 600 : 60)) again("That was too much at once. Wait a moment.")
         const answer = await orders[order as OrderName](rest, me, ws)
         if (answer) ws.send(JSON.stringify(answer))
+        if (ack) ws.send(JSON.stringify({ ack }))
       } catch (e) {
         const retry = e instanceof Retry
         const plain = retry || (e instanceof Error && e.constructor === Error)
         if (!plain) console.error(e)
-        ws.send(JSON.stringify({ wrong: plain ? e.message : "That did not work.", ...(sayId && { id: sayId, ...(retry && { again: true }) }) }))
+        ws.send(JSON.stringify({ ...(ack && { ack, again: retry }), wrong: plain ? e.message : "That did not work.", ...(sayId && { id: sayId, ...(retry && { again: true }) }) }))
       }
     },
     close(ws) { ws.data.off?.(); push.unlook(ws) },
