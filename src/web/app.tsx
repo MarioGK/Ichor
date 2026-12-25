@@ -1,10 +1,13 @@
 /** The frame of the page: which workspace or room is open, and what shows when there is nothing to show yet. */
 import { useEffect } from "react"
 import { createRoot } from "react-dom/client"
+import type { Project } from "../types.ts"
 import { Board } from "./board.tsx"
 import { Chat } from "./chat.tsx"
 import { Feast } from "./effects.tsx"
-import { order, useLive, type State } from "./live.ts"
+import { HistoryPage } from "./history.tsx"
+import { order, useAllTasks, useLive, type State } from "./live.ts"
+import { questPath } from "./quest.tsx"
 import { QuestPage } from "./questpage.tsx"
 import { useNotify } from "./notify.tsx"
 import { Rail } from "./rail.tsx"
@@ -12,7 +15,7 @@ import { SearchPanel } from "./search.tsx"
 import { Servers } from "./servers.tsx"
 import { Device, RoomSettings, Workspace } from "./settings.tsx"
 import { Share } from "./share.tsx"
-import { go, Icon, mark, needs, useRoute, type Route } from "./ui.tsx"
+import { go, Icon, mark, needs, useNow, useRoute, type Route } from "./ui.tsx"
 import "./worker.ts"
 
 // Remember where the person came from before opening a quest page, per workspace or room.
@@ -36,16 +39,20 @@ function App() {
   const { project, room } = chosen(live, route)
   const id = room?.id ?? project?.id
   const asks = guest ? 0 : live.quest.filter(needs).length
-  const page = route.at === "servers" && !guest ? "servers" : route.at === "settings" ? "settings" : route.view === "setup" && id ? "setup" : "chat"
+  const page = route.at === "servers" && !guest ? "servers"
+    : route.at === "settings" ? "settings"
+    : route.view === "setup" && id ? "setup"
+    : route.at === "w" && route.view === "history" && !guest && project ? "history"
+    : "chat"
   const base = room ? `r/${room.id}` : project ? `w/${project.id}` : ""
   if (live.seen && base && (route.at === "w" || route.at === "r") && route.id === id && route.view !== "quest" && route.view !== "setup") {
     lastViews.set(base, route.view || "chat")
   }
   const questOpen = live.seen && !guest && route.view === "quest" && !!(project || room)
   const prevView = base ? lastViews.get(base) : undefined
-  const backTo = prevView === "board" || prevView === "leaders" || prevView === "tavern" ? `${base}/${prevView}` : base
-  const backLabel = prevView === "board" ? "Back to the quest board" : prevView === "leaders" ? "Back to Leaders" : prevView === "tavern" ? "Back to the tavern" : "Back to the chat"
-  const backShort = prevView === "board" ? "Board" : prevView === "leaders" ? "Leaders" : prevView === "tavern" ? "Tavern" : "Chat"
+  const backTo = prevView === "board" || prevView === "leaders" || prevView === "tavern" || prevView === "history" ? `${base}/${prevView}` : base
+  const backLabel = prevView === "board" ? "Back to the quest board" : prevView === "leaders" ? "Back to Leaders" : prevView === "tavern" ? "Back to the tavern" : prevView === "history" ? "Back to History" : "Back to the chat"
+  const backShort = prevView === "board" ? "Board" : prevView === "leaders" ? "Leaders" : prevView === "tavern" ? "Tavern" : prevView === "history" ? "History" : "Chat"
   // A phone shows one thing at a time.
   const view = route.at === "menu" ? "menu" : page !== "chat" ? "page" : questOpen ? "quest" : ["board", "leaders", "tavern"].includes(route.view) ? "board" : "chat"
 
@@ -71,10 +78,11 @@ function App() {
   if (!live.seen) return <Gate live={live} />
 
   return <div className="app" data-page={page} data-view={view}>
-    <Rail route={route} current={page === "chat" || page === "setup" ? id : undefined} />
+    <Rail route={route} current={page === "chat" || page === "setup" || page === "history" ? id : undefined} />
     {page === "servers" ? <main><Servers /></main>
       : page === "settings" ? <main><Device /></main>
       : page === "setup" ? <main>{room ? <RoomSettings room={room} /> : project && !guest ? <Workspace key={project.id} p={project} /> : null}</main>
+      : page === "history" && project && !guest ? <main><HistoryRoute key={project.id} project={project} /></main>
       : questOpen ? <QuestPage key={route.quest} project={project} room={room} questId={route.quest} backTo={backTo} backLabel={backLabel} backShort={backShort} />
       : project || room ? <Chat key={id} project={project} room={room} focus={route.view === "chat" && route.quest ? route.quest : undefined} /> : <main className="center">{guest ? <NoRooms /> : <Welcome />}</main>}
     {page === "chat" && (project || room) && <aside aria-label="Quest board"><Board project={project} room={room} view={route.view} quest={route.quest} /></aside>}
@@ -127,6 +135,22 @@ function Notices({ live }: { live: State }) {
     {live.update && <p role="status">A new version is ready. <button onClick={() => location.reload()}>Reload</button></p>}
     {live.wrong && <p className="wrong" role="alert">{live.wrong}</p>}
   </div>
+}
+
+function HistoryRoute({ project }: { project: Project }) {
+  const live = useLive()
+  const tasks = useAllTasks()
+  const tick = useNow()
+  const hasRunning = live.quest.some(q => q.project === project.id && q.state !== "delivered" && q.state !== "stopped")
+  const now = hasRunning ? Math.floor(tick / 5_000) * 5_000 : undefined
+  return <HistoryPage
+    project={project}
+    quests={live.quest}
+    tasks={tasks}
+    now={now}
+    onBack={() => go(`w/${project.id}`)}
+    questHref={q => `#${questPath(q as Parameters<typeof questPath>[0])}`}
+  />
 }
 
 createRoot(document.getElementById("app")!).render(<App />)

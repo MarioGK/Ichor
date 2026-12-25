@@ -35,15 +35,20 @@ export function Board({ project, room, view, quest }: { project?: Project; room?
       </nav>}
     </header>
     <div className="panel">
-      {tab === "board" ? <Quests quests={boardQuests} chosen={quest} guest={guest} room={room} />
+      {tab === "board" ? <Quests quests={boardQuests} chosen={quest} guest={guest} room={room} project={project} />
         : tab === "leaders" ? <Leaders project={project!} chosen={quest} /> : <TavernView project={project!} chosen={quest} />}
     </div>
   </>
 }
 
 /** All quest cards share one parent so changing state reorders a card without remounting it. */
-const Quests = memo(function Quests({ quests, chosen, guest, room }: { quests: Quest[]; chosen: string; guest?: boolean; room?: Room }) {
+const Quests = memo(function Quests({ quests, chosen, guest, room, project }: { quests: Quest[]; chosen: string; guest?: boolean; room?: Room; project?: Project }) {
   const [all, setAll] = useState(false)
+  const historyTool = !guest && !room && project ? (
+    <div className="board-tools">
+      <button type="button" className="quiet board-history" onClick={() => go(`w/${project.id}/history`)}>History</button>
+    </div>
+  ) : null
   const { flat, hidden } = useMemo(() => {
     const latest = (a: Quest, b: Quest) => (b.n ?? 0) - (a.n ?? 0)
     const delivered = quests.filter(q => q.state === "delivered").sort((a, b) => (b.ended ?? 0) - (a.ended ?? 0))
@@ -67,9 +72,10 @@ const Quests = memo(function Quests({ quests, chosen, guest, room }: { quests: Q
     }
     return { flat: nodes, hidden: h }
   }, [quests, chosen, guest, room, all])
-  if (!quests.length) return <div className="nothing"><img src={mark} alt="" width={56} height={56} /><h3>The board is empty</h3><p>Write what you want in the chat. Each wish becomes a quest here.</p></div>
+  if (!quests.length) return <>{historyTool}<div className="nothing"><img src={mark} alt="" width={56} height={56} /><h3>The board is empty</h3><p>Write what you want in the chat. Each wish becomes a quest here.</p></div></>
 
   return <div className="board-quests">
+    {historyTool}
     {flat}
     {!all && hidden > 0 && <button className="quiet show-older" onClick={() => setAll(true)}>Show {hidden} older</button>}
   </div>

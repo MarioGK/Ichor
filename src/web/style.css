@@ -3,10 +3,16 @@
   color-scheme: dark;
   --ground: #000; --plate: #0a0b0e; --raise: #14161b; --seam: #23262f; --seam-2: #383d49; --text: #eceef3; --dim: #969cab;
   --blood: #d41328; --bright: #ff5565; --mine: #2b070d; --mine-seam: #6a111e; --ask: #f2b632; --done: #5ecb98;
+  --hist-planning: #8d9ab3; --hist-building: var(--blood); --hist-repairing: #ff7052; --hist-judging: #d5d9e3;
+  --hist-room: #e2a236; --hist-quest: #c48428; --hist-owner: var(--ask); --hist-live: var(--done); --hist-other: #9d856a; --hist-unknown: var(--seam-2);
   font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 @media (prefers-color-scheme: light) {
-  :root { color-scheme: light; --ground: #fff; --plate: #f5f6f8; --raise: #eaecf1; --seam: #dee1e8; --seam-2: #bfc4cf; --text: #15171d; --dim: #565c6b; --bright: #b80f24; --mine: #fcebed; --mine-seam: #efc0c7; --ask: #815200; --done: #0b7045 }
+  :root {
+    color-scheme: light; --ground: #fff; --plate: #f5f6f8; --raise: #eaecf1; --seam: #dee1e8; --seam-2: #bfc4cf; --text: #15171d; --dim: #565c6b; --bright: #b80f24; --mine: #fcebed; --mine-seam: #efc0c7; --ask: #815200; --done: #0b7045;
+    --hist-planning: #4e5d78; --hist-building: var(--blood); --hist-repairing: #c43c1d; --hist-judging: #2e3442;
+    --hist-room: #a36a00; --hist-quest: #b87c14; --hist-owner: var(--ask); --hist-live: var(--done); --hist-other: #75634f; --hist-unknown: var(--seam-2);
+  }
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0 }

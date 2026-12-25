@@ -20,6 +20,10 @@ bun deploy/ichor.ts help        # Ichor on the command line
 - **No code and no model runs in Ichor itself.** Git and agents work on the servers of the pool.
 - **Rented machines never hold a key.** They reach the model proxy and GitHub through `/relay/` (`src/relay.ts`) with a token of their own, which may push only to `ichor/` branches and parked refs. Ichor needs `MODEL_URL`, `MODEL_KEY`, `GITHUB_TOKEN` and `ICHOR_ORIGIN` for it. `bun deploy/relay-test.ts` tries it.
 - **Notifications and sharing** reach your phone or browser when Ichor is closed (turn Web Push on in Settings), and sharing text, links or pictures into the installed app drops them into the composer unsent.
+- **History** (`bun deploy/ichor.ts history [WORKSPACE]` and the History page in each workspace) shows where each quest's time went, the most frequent reasons for a second try, and what changed against the ten quests before.
+- **Nightly improve suggestions** read that history and propose at most three changes — a Leader's skill or memory (with Undo), a workspace setting, or a wish for Ichor itself — as cards in the chat with **Do it** and **No**, never applied by themselves and never repeated after a **No**.
+- **Search** (`Ctrl+K` or the field in the menu) searches messages, quests, tasks, results, the tavern and memory as you type, and jumps straight there; guests find only what they may see.
+- **Owner routines** in workspace settings send a recurring wish in plain words to the God on a schedule with time zone, on and off switch, and last and next run (at most every 15 minutes, never twice after a restart).
 - **Agents that change Ichor** use the skill `babysit-ichor`: they send the wish to Ichor's own God and stay until it is live.
 
 The version before, written in Blood, is on the branch `blood`.

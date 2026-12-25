@@ -44,6 +44,7 @@ export function Workspace({ p }: { p: Project }) {
       <Habits project={p} />
       <section><h2>Care</h2>
         <p className="dim">Ichor’s own nightly work: tidying memory and improving skills. Each change can be taken back.</p>
+        <p className="care-history"><a href={`#w/${p.id}/history`}>See the history</a> of quest times, second tries and what changed.</p>
         <div className="orders"><button onClick={() => order("care", { project: p.id, kind: "tidy" })}>Tidy up now</button><button onClick={() => order("care", { project: p.id, kind: "improve" })}>Improve now</button></div>
         {!routines.length && <p><small>Nothing has been done yet.</small></p>}
         <ul className="routines">{routines.map(r => <RoutineRow key={r.id} r={r} />)}</ul>
