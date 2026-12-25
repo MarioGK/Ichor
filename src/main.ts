@@ -38,6 +38,7 @@ const files = new Map<string, { body: Blob; cache: string }>()
 const brand = { "/icon.svg": "icon.svg", "/touch.png": "apple-touch-180.png", "/app-192.png": "app-192.png", "/app-512.png": "app-512.png", "/app-maskable-512.png": "app-maskable-512.png", "/badge.png": "badge-96.png" }
 for (const [path, name] of Object.entries(brand)) files.set(path, { body: Bun.file(new URL(`./web/brand/${name}`, import.meta.url)), cache: "public, max-age=86400" })
 files.set("/sw.js", { body: Bun.file(new URL("./web/sw.js", import.meta.url)), cache: "no-cache" })
+files.set("/voice-worklet.js", { body: Bun.file(new URL("./web/voice/worklet.js", import.meta.url)), cache: "no-cache" })
 // Bun's own route for a page takes no headers, so outside of development Ichor bundles the page at its start and sends it itself.
 if (!dev) {
   const built = await Bun.build({ entrypoints: [fileURLToPath(new URL("./web/index.html", import.meta.url))], minify: true, publicPath: "/", define: { "process.env.NODE_ENV": '"production"' } })
@@ -203,12 +204,97 @@ function addWord(x: Record<string, unknown>) {
   save("settings", { ...cur, id: "main", words })
 }
 
+function setWord(x: Record<string, unknown>) {
+  const word = line(x.word, 80)
+  const heard = x.heard === undefined ? [] : typeof x.heard === "string" ? [line(x.heard, 80)] : list(x.heard, 20, h => line(h, 80))
+  const entry = cleanWordEntry({ word, heard })
+  const was = opt(x.was, v => line(v, 80))
+  const replace = opt(x.replace, flag) ?? false
+  const cur = get("settings", "main") ?? { id: "main" as const, rent: { ...defaults } }
+  const existing = [...(cur.words ?? [])]
+  if (was !== undefined || replace) {
+    const oldKey = fold(was ?? word)
+    const newKey = fold(entry.word)
+    const idx = existing.findIndex(e => fold(e.word) === oldKey)
+    const filtered = existing.filter((e, i) => i === idx || fold(e.word) !== newKey)
+    const pos = filtered.findIndex(e => fold(e.word) === oldKey)
+    if (pos >= 0) filtered[pos] = entry
+    else filtered.push(entry)
+    save("settings", { ...cur, id: "main", words: mergeWords(filtered) })
+    return
+  }
+  save("settings", { ...cur, id: "main", words: mergeWords([...existing, entry]) })
+}
+
+function removeWord(x: Record<string, unknown>) {
+  const key = fold(line(x.word, 80))
+  const cur = get("settings", "main")
+  if (!cur?.words?.length) return
+  const next = cur.words.filter(e => fold(e.word) !== key)
+  if (next.length !== cur.words.length) save("settings", { ...cur, id: "main", words: next })
+}
+
+// Late background transcriptions for audio uploaded with voice=later, when transcription finishes before `say` arrives.
+const lateVoice = new Map<string, { text: string; at: number }>()
+const LATE_VOICE_TTL = 10 * 60_000
+
+function combineLateText(existing: string, added: string): string {
+  const a = existing.trim(), b = added.trim()
+  if (!b) return existing
+  if (!a) return b.slice(0, 20_000)
+  if (fold(a).includes(fold(b))) return existing
+  return `${a}\n\n${b}`.slice(0, 20_000)
+}
+
+function pruneLateVoice() {
+  if (lateVoice.size <= 50) return
+  const now = Date.now()
+  for (const [k, v] of lateVoice) if (now - v.at > LATE_VOICE_TTL) lateVoice.delete(k)
+}
+
+function scheduleLateVoice(mediaId: string, opts: { me: Me; project?: string; room?: string }) {
+  const delays = [0, 2_000, 6_000, 15_000]
+  void (async () => {
+    for (let i = 0; i < delays.length; i++) {
+      if (stopping) return
+      if (delays[i]! > 0) await Bun.sleep(delays[i]!)
+      if (stopping) return
+      try {
+        const raw = await transcribe(mediaId, opts)
+        const trimmed = raw.trim()
+        if (!trimmed) return
+        const tidied = await makeRight([{ text: trimmed }], opts).then(r => r.text, () => trimmed)
+        const text = hide(tidied || trimmed).trim().slice(0, 20_000)
+        if (!text) return
+        const msg = all("message").find(m => m.media?.includes(mediaId))
+        if (msg) {
+          const next = combineLateText(msg.text, text)
+          if (next !== msg.text) save("message", { ...msg, text: next })
+        } else {
+          pruneLateVoice()
+          lateVoice.set(mediaId, { text, at: Date.now() })
+        }
+        return
+      } catch (e) {
+        if (i === delays.length - 1) console.error("Voice later:", e instanceof Error ? e.message : e)
+      }
+    }
+  })()
+}
+
 /** What the page can ask for. Each name is one message over the socket. What an order returns goes back to that socket. */
 const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) => unknown> = {
   say(x, me) {
     const mid = opt(x.id, msgId)
-    const words = text(x.text, 20_000).trim()
+    let words = text(x.text, 20_000).trim()
     const media = opt(x.media, v => list(v, 10, id)) ?? []
+    for (const m of media) {
+      const ready = lateVoice.get(m)
+      if (ready) {
+        lateVoice.delete(m)
+        words = combineLateText(words, ready.text)
+      }
+    }
     if (!words && !media.length) {
       if (mid) no("Say something.")
       return
@@ -315,6 +401,8 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
   "rent.go": () => { go() },
   words: setWords,
   "word.add": addWord,
+  word: setWord,
+  "word.gone": removeWord,
 }
 const GUESTS = new Set(["say", "typing", "room.leave", "older", "search", "feast", "push.look"])
 
@@ -615,7 +703,12 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     // A large file over a phone connection takes a while.
     s.timeout(r, 255)
     const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, room, project })
-    if (!speech() || !file.type.startsWith("audio/")) return Response.json(file)
+    const voiceMode = q.get("voice")
+    if (!speech() || !file.type.startsWith("audio/") || voiceMode === "done") return Response.json(file)
+    if (voiceMode === "later") {
+      scheduleLateVoice(file.id, { me, project, room })
+      return Response.json(file)
+    }
     // The recording is kept, whether or not the speech service can read it.
     const heard = await transcribe(file.id, { me, project, room }).catch((e: unknown) => { console.error("Voice:", e instanceof Error ? e.message : e); return undefined })
     return Response.json({ ...file, text: heard })
