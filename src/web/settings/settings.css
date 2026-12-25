@@ -96,7 +96,7 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 .st-page .habit > .orders button { min-height: 44px; padding-inline: 12px }
 .st-page .habit-day { min-width: 0; padding: 0 } .st-page .icon-button { width: 44px; height: 44px } .st-page .habit-toggle { min-width: 44px; min-height: 44px; justify-content: flex-end }
 .st-main :is(button, .button, .boxed, .habit, .sample-plate, .logo-choice, .logo-choice-own, .joined input) { border-radius: 3px }
-.st-main .stack { margin: 0 } .st-main .habit-form { margin-top: 4px }
+.st-main .stack { margin-block: 0 } .st-row > .st-what + .stack { margin-top: 10px } .st-main .habit-form { margin-top: 4px }
 @media (max-width: 999px) {
   .st-side { width: 100%; border: 0; padding: 12px 12px 24px }
   .st-group[data-open] { background: none; border-color: transparent }
@@ -109,7 +109,7 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
   .st-main { padding: 14px 12px 32px }
   .st-row { padding-inline: 14px } .st-section > header { padding-inline: 14px } .st-section > :not(header, .st-row) { margin-inline: 14px }
 }
-@media (prefers-reduced-motion: reduce) { .st-row[data-marked] { transition: none } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="anyway"]) { .st-row[data-marked] { transition: none } .st-row[data-state=saving] .st-said > span { animation: none } } }
 
 /* The models bring fields of their own. */
 .st-main .ms-section { display: contents }

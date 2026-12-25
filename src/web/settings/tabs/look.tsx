@@ -23,7 +23,7 @@ function View() {
       <Switch s={S.sound} value={p.sound} usual={false} save={v => { noteUserGesture(); const kept = keep("sound", v); if (v) playPreviewSound("taken"); return kept }} />
       {p.sound && <Slide s={S.volume} value={p.volume} usual={60} save={v => keep("volume", v)} done={() => playPreviewSound("task")} />}
     </Section>
-    <Section><Own s={S.all}><a className="button" href="#settings/effects">See and play them all</a></Own></Section>
+    <Section><Own s={S.all}><a className="button" href="#settings/effects">See and play all effects</a></Own></Section>
   </>
 }
 export const look: Tab = { id: "look", place: "ichor", name: "Look and sound", what: "How much moves, and what you hear.", icon: "effects", scope: "Only this device", who: "all", items: S, now: () => { const p = prefs(); return `${strengths.find(s => s[0] === p.strength)![1]} effects, sound ${p.sound ? "on" : "off"}` }, View }
