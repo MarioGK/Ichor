@@ -13,7 +13,7 @@ The owner wants finished work on `main` and live by itself. Do not ask whether t
 - **You work for a quest of Ichor** (your prompt names a quest or a task): commit, and push only the branch that your prompt names. Never push to `main` yourself. When the Angel has passed the quest, Ichor puts it on `main` and live by itself.
 - **You work outside of a quest:** send the change to Ichor's God (skill `babysit-ichor`), and it goes the same way. Edit directly only when Ichor itself is down, or when the owner asks for it in this thread. Then, when it is done:
   1. `git fetch` and join with `origin/main`.
-  2. `bun run check` passes, and you read your own diff.
+  2. The tests that concern your change pass, `bun run starts` passes, and you read your own diff. All tests run after it is live.
   3. Commit, with a message that says what is different for the owner, and push to `main`. Never force.
   4. `bun deploy/ichor.ts live COMMIT` waits until it runs on beta, about 20 seconds. Then try the change on the live page.
   5. When it is broken there: `git revert`, push, and say so.
