@@ -1,10 +1,13 @@
 /**
  * Pure Blood Atlas data model: turns live Ichor documents into layoutAtlas() input,
- * per-place sheet details, citadel counts, screen-reader reading list, and a cheap change key.
+ * per-place sheet details, questGlance ETA/state sublines (Angel words, never Judge),
+ * citadel counts, screen-reader reading list, and a cheap change key.
  * Zero DOM, React, or browser globals.
  */
-import { badge, needsYou, say, type Status } from "../../status.ts"
-import type { Leader, Message, Project, Quest, Task } from "../../types.ts"
+import { needsYou, say, type Status } from "../../status.ts"
+import type { Leader, Message, Project, Quest, Server, Task } from "../../types.ts"
+import { etaModel, questGlance } from "../game/glance.ts"
+import type { QuestGlance } from "../game/types.ts"
 import type { OutboxItem } from "../outbox.ts"
 import type { AtlasState, CampaignIn, LinkIn, PlaceIn } from "./layout.ts"
 
@@ -15,6 +18,7 @@ export type AtlasModelInput = {
   messages: Message[]
   sending: OutboxItem[]
   leaders: Leader[]
+  servers?: Server[]
   now?: number
 }
 
@@ -30,6 +34,7 @@ export type AtlasQuestPlace = {
   state: AtlasState
   needs: boolean
   status: Status
+  glance: QuestGlance
   hero?: string
   campaign?: { id: string; name: string; order: number }
 }
@@ -69,6 +74,7 @@ export type AtlasListEntry = {
 export type AtlasCitadelInfo = {
   delivered: number
   stuck: number
+  active: number
   stuckIds: string[]
 }
 
@@ -81,12 +87,84 @@ export type AtlasModel = {
   byId: Record<string, AtlasPlaceDetail>
   /** Quests needing the owner, in priority order, for the top strip. */
   needs: AtlasQuestPlace[]
-  /** Citadel growth and damage counts. */
+  /** Citadel growth, activity, and damage counts. */
   citadel: AtlasCitadelInfo
   /** Same map places in plain reading order (needs, stuck, running, waiting, planned, finished) for screen readers. */
   list: AtlasListEntry[]
   /** Cheap fingerprint that changes only when what is drawn on the map would change. */
   modelKey: string
+}
+
+/** Replace any remaining user-facing "Judge"/"Judging" words with "Angel" / "With the Angel". */
+export function angelCopy(text: string): string {
+  if (!/judg/i.test(text)) return text
+  return text
+    .replace(/\bThe Judge\b/g, "The Angel")
+    .replace(/\bthe Judge\b/g, "the Angel")
+    .replace(/\bA Judge\b/g, "An Angel")
+    .replace(/\ba Judge\b/g, "an Angel")
+    .replace(/\bJudge,\s*round\s+(\d+)/g, "Angel, round $1")
+    .replace(/\bJudging\b/g, "With the Angel")
+    .replace(/\bjudging\b/g, "with the Angel")
+    .replace(/\bJudged\b/g, "Checked by the Angel")
+    .replace(/\bjudged\b/g, "checked by the Angel")
+    .replace(/\bJudge\b/g, "Angel")
+    .replace(/\bjudge\b/g, "Angel")
+}
+
+/** Single compact ETA string ("~25 min" or "~1 h 10 m") for a map label subline. */
+export function compactEta(eta: QuestGlance["eta"], short = false): string | undefined {
+  if (!eta) return undefined
+  const unit = short ? "m" : " min"
+  if (eta.mid !== undefined && Number.isFinite(eta.mid) && eta.mid > 0) {
+    const m = Math.max(1, Math.round(eta.mid))
+    if (m < 60) return `~${m}${unit}`
+    const h = Math.floor(m / 60)
+    const rem = m % 60
+    return rem > 0 ? `~${h}h ${rem}m` : `~${h}h`
+  }
+  if (Number.isFinite(eta.high) && eta.high > 0) {
+    const hi = Math.max(1, Math.round(eta.high))
+    if (hi < 60) return `<${hi}${unit}`
+    const h = Math.floor(hi / 60)
+    const rem = hi % 60
+    return rem > 0 ? `<${h}h ${rem}m` : `<${h}h`
+  }
+  return undefined
+}
+
+/** Crisp 1-line label subline: shows what it does now or time left ("~25 min", "Angel · <21m"), never "Judge". */
+function placeSubFromGlance(q: Quest, state: AtlasState, glance: QuestGlance): string {
+  const etaStr = compactEta(glance.eta)
+  const etaShort = compactEta(glance.eta, true)
+  const st = angelCopy(glance.state)
+
+  if (state === "needs-plan") return "Plan ready"
+  if (state === "needs-live") return "Ready for live"
+  if (state === "needs-model") return "Pick a model"
+  if (state === "stuck") return "Stuck"
+  if (state === "live") return "Live"
+  if (state === "planned") return "Planned"
+  if (state === "waiting") return q.state === "paused" ? "Paused" : "Waiting"
+
+  if (state === "judging") {
+    const roundTag = q.round > 1 ? `Angel R${q.round}` : "Angel"
+    return etaShort ? `${roundTag} · ${etaShort}` : (q.round > 1 ? `Angel, round ${q.round}` : "With the Angel")
+  }
+
+  // Building / Planning / Pushing / Going live
+  if (q.state === "planning") return etaShort ? `Plan · ${etaShort}` : "Planning"
+  if (q.state === "pushing" || q.state === "going") return "Going live"
+  if (st === "Joining") return etaShort ? `Joining · ${etaShort}` : "Joining"
+  if (st === "Repairing") return etaShort ? `Repair · ${etaShort}` : "Repairing"
+  if (etaStr) return etaStr
+  if (st === "Quick check") return st
+  const firstDoing = glance.now[0]?.does
+  if (firstDoing) {
+    const short = angelCopy(firstDoing).replace(/\.$/, "")
+    if (short.length <= 22) return short
+  }
+  return st || "Building"
 }
 
 function atlasStateOf(q: Quest): AtlasState {
@@ -154,13 +232,14 @@ function needsSubOrder(s: AtlasState): number {
 /** Cheap fingerprint of what actually affects the map drawing (ignoring live ticks and non-visual fields). */
 export function modelKey(m: Pick<AtlasModel, "campaigns" | "places" | "links" | "citadel">): string {
   const parts: string[] = [
-    `C:${m.citadel.delivered}/${m.citadel.stuck}`,
+    `C:${m.citadel.delivered}/${m.citadel.stuck}/${m.citadel.active}`,
   ]
   for (const c of m.campaigns) {
     parts.push(`G:${c.id}=${c.name}`)
   }
   for (const p of m.places) {
-    parts.push(`P:${p.id}|${p.state}|${p.needs ? 1 : 0}|${p.campaign ?? ""}|${p.hero ?? ""}|${p.title}|${p.sub}`)
+    // Exclude time-only ETA drift from layout fingerprint so live ticks never trigger layout churn!
+    parts.push(`P:${p.id}|${p.state}|${p.needs ? 1 : 0}|${p.campaign ?? ""}|${p.hero ?? ""}|${p.title}`)
   }
   for (const l of m.links) {
     parts.push(`L:${l.from}>${l.to}`)
@@ -170,7 +249,7 @@ export function modelKey(m: Pick<AtlasModel, "campaigns" | "places" | "links" | 
 
 /** Builds the Blood Atlas model for a workspace from live Ichor documents. */
 export function atlasModel(input: AtlasModelInput): AtlasModel {
-  const { project, quests, tasks, messages, sending, leaders, now } = input
+  const { project, quests, tasks, messages, sending, leaders, servers, now } = input
   const archived = !!project.archived
 
   const projectQuests = quests.filter(q => q.project === project.id)
@@ -214,22 +293,46 @@ export function atlasModel(input: AtlasModelInput): AtlasModel {
   const loneQuests: Quest[] = []
 
   let delivered = 0
+  let active = 0
   const stuckIds: string[] = []
   const needsList: AtlasQuestPlace[] = []
 
   const questPlaceIn = new Map<string, PlaceIn>()
 
+  // Build ETA model ONCE across all delivered quests & tasks of this workspace so every active quest gets real ETAs ("~25 min")!
+  const projectEtaModel = etaModel(projectQuests, tasks, project.id, tasksByQuest, { now })
+
   for (const q of mapQuests) {
     const state = atlasStateOf(q)
     const needs = archived ? false : needsYou(q)
-    const sub = badge(q)
-    const status = say(q, tasksByQuest.get(q.id) ?? [], {
+    const qTasks = tasksByQuest.get(q.id) ?? []
+    const rawStatus = say(q, qTasks, {
       ask: project.push === "ask",
       live: !!project.live,
       archived,
       title: n => titleByN.get(n),
       now,
     })
+    const status: Status = {
+      ...rawStatus,
+      now: angelCopy(rawStatus.now),
+      next: angelCopy(rawStatus.next),
+      you: angelCopy(rawStatus.you),
+      ...(rawStatus.why ? { why: angelCopy(rawStatus.why) } : {}),
+    }
+
+    const glance = questGlance(q, {
+      tasks: qTasks,
+      project,
+      quests: projectQuests,
+      leaders,
+      servers,
+      etaModel: projectEtaModel,
+      now,
+      guest: false,
+    })
+
+    const sub = placeSubFromGlance(q, state, glance)
 
     // Hero is the id of the Leader of q.hero, only while the quest is at work.
     const atWork = !archived && (state === "building" || state === "judging")
@@ -237,6 +340,7 @@ export function atlasModel(input: AtlasModelInput): AtlasModel {
 
     if (q.state === "delivered") delivered++
     if (q.state === "stuck") stuckIds.push(q.id)
+    if (atWork) active++
 
     const detail: AtlasQuestPlace = {
       kind: "quest",
@@ -248,6 +352,7 @@ export function atlasModel(input: AtlasModelInput): AtlasModel {
       state,
       needs,
       status,
+      glance,
       ...(hero ? { hero } : {}),
       ...(q.campaign ? { campaign: q.campaign } : {}),
     }
@@ -308,7 +413,6 @@ export function atlasModel(input: AtlasModelInput): AtlasModel {
   for (const s of sending) {
     if (s.target.project !== project.id) continue
     if (seenWishIds.has(s.id) || questNoteIds.has(s.id)) continue
-    // If the server already stored a message with this id (and it wasn't open), it's handled or became a quest.
     const stored = msgById.get(s.id)
     if (stored) continue
     seenWishIds.add(s.id)
@@ -423,11 +527,10 @@ export function atlasModel(input: AtlasModelInput): AtlasModel {
     const db = byId[b.id]!
     if (da.kind === "quest" && db.kind === "quest") return db.n - da.n || a.id.localeCompare(b.id)
     if (da.kind === "wish" && db.kind === "wish") return da.at - db.at || a.id.localeCompare(b.id)
-    // Quests before wishes within running
     return da.kind === "quest" ? -1 : 1
   })
 
-  const citadel: AtlasCitadelInfo = { delivered, stuck: stuckIds.length, stuckIds }
+  const citadel: AtlasCitadelInfo = { delivered, stuck: stuckIds.length, active, stuckIds }
   const key = modelKey({ campaigns, places, links, citadel })
 
   return {

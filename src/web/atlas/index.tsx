@@ -1,18 +1,33 @@
-/** The Blood Atlas: start page of a God (head, needs strip, engraved SVG map, sheet/panel, unseen God reply, shared Composer). */
+/**
+ * The Blood Atlas: start page of a God (kit.tsx head, needs strip, engraved SVG map with forged quest sigils
+ * and growing Citadel, 1440px godGlance command panel / phone bottom sheet, clean unseen God reply, shared Composer).
+ */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { StatusAction } from "../../status.ts"
 import type { Project, Quest } from "../../types.ts"
 import { Composer, Outbox } from "../composer.tsx"
+import { Button, Glyph, Tag, useClock } from "../game/kit.tsx"
+import type { Doing } from "../game/types.ts"
+import { isSameDay, projectGodGlance } from "../game/world.tsx"
 import { order, useAllTasks, useLive } from "../live.ts"
 import { useOutbox } from "../outbox.ts"
-import { go, Icon, Tile } from "../ui.tsx"
+import { questPath } from "../quest.tsx"
+import { go, Tile } from "../ui.tsx"
 import css from "./atlas.css" with { type: "text" }
 import type { AtlasState, PlaceLayout } from "./layout.ts"
 import { AtlasMap } from "./map.tsx"
-import { atlasModel } from "./model.ts"
+import { angelCopy, atlasModel, compactEta } from "./model.ts"
 import { needsEntries, NeedsStrip } from "./needs.tsx"
 import { chatSeenAt, latestUnseenReply, oneLineReply } from "./seen.ts"
-import { AtlasSheetView, type SheetData, type WishStatusKind } from "./sheet.tsx"
+import {
+  AtlasSheetView,
+  type CitadelOverview,
+  type LiveTodayItem,
+  type NextLiveItem,
+  type ServerSummaryItem,
+  type SheetData,
+  type WishStatusKind,
+} from "./sheet.tsx"
 
 const EMPTY_NAMES: string[] = []
 const WIDE_QUERY = "(min-width: 1180px)"
@@ -57,6 +72,7 @@ export default function Atlas({ project }: { project: Project }) {
   const outbox = useOutbox()
   const wide = useIsWide()
   const pageHidden = usePageHidden()
+  const clockNow = useClock()
 
   const [selection, setSelection] = useState<Selection>(null)
   const [announcement, setAnnouncement] = useState("")
@@ -80,8 +96,9 @@ export default function Atlas({ project }: { project: Project }) {
       messages: live.message,
       sending,
       leaders: live.leader,
+      servers: live.server,
     }),
-    [project, live.quest, tasks, live.message, sending, live.leader],
+    [project, live.quest, tasks, live.message, sending, live.leader, live.server],
   )
 
   const stripEntries = useMemo(
@@ -89,12 +106,16 @@ export default function Atlas({ project }: { project: Project }) {
     [project, live.quest, tasks],
   )
 
-  const leaderAvatars = useMemo(() => {
-    const out: Record<string, number> = {}
+  const { leaderAvatars, leaderNames } = useMemo(() => {
+    const avatars: Record<string, number> = {}
+    const names: Record<string, string> = {}
     for (const l of live.leader) {
-      if (l.project === project.id) out[l.id] = l.avatar
+      if (l.project === project.id) {
+        avatars[l.id] = l.avatar
+        names[l.id] = l.name
+      }
     }
-    return out
+    return { leaderAvatars: avatars, leaderNames: names }
   }, [live.leader, project.id])
 
   const questById = useMemo(() => {
@@ -116,6 +137,85 @@ export default function Atlas({ project }: { project: Project }) {
     [project.id, live.message],
   )
 
+  // Rich God Glance developer command overview for the 1440px default / Citadel side panel
+  const { citadelOverview, runningCount } = useMemo(() => {
+    const glance = projectGodGlance(project, live, tasks, clockNow)
+    const nowItems: Doing[] = []
+    const nowQuestByKey: Record<string, string> = {}
+    const serverHits = new Map<string, number>()
+
+    // Active agents across all running quests of this God (identify which quest each Angel/agent is on!)
+    for (const qg of glance.running) {
+      for (const d of qg.now) {
+        const key = `${qg.id}:${d.key}`
+        const whoClean = angelCopy(d.who)
+        const doesClean = angelCopy(d.does)
+        const genericDoes = /^the angel tries everything/i.test(doesClean) || /^joins it with/i.test(doesClean)
+        const who = d.kind === "judge" ? `Angel · #${qg.n}` : whoClean
+        const does = genericDoes ? `${qg.title}` : doesClean
+        nowItems.push({ ...d, key, who, does })
+        nowQuestByKey[key] = qg.id
+        if (d.server) serverHits.set(d.server, (serverHits.get(d.server) ?? 0) + 1)
+      }
+    }
+    nowItems.sort((a, b) => a.since - b.since)
+
+    // Next to go live: Angel / going-live first, then lowest ETA
+    const nextLive: NextLiveItem[] = glance.running
+      .map(qg => {
+        const detail = model.byId[qg.id]
+        const st: AtlasState = detail?.kind === "quest" ? detail.state : "building"
+        const etaMin = qg.eta?.mid ?? qg.eta?.high ?? (st === "judging" ? 15 : 999)
+        return {
+          id: qg.id,
+          n: qg.n,
+          title: qg.title,
+          state: st,
+          stateText: angelCopy(qg.state),
+          eta: compactEta(qg.eta),
+          etaMin,
+        }
+      })
+      .sort((a, b) => {
+        const aScore = (a.state === "judging" ? -20 : 0) + a.etaMin
+        const bScore = (b.state === "judging" ? -20 : 0) + b.etaMin
+        return aScore - bScore || b.n - a.n
+      })
+      .slice(0, 6)
+
+    // Quests delivered today
+    const liveToday: LiveTodayItem[] = []
+    for (const q of questById.values()) {
+      if (q.state !== "delivered") continue
+      const at = q.ended ?? q.at
+      if (!isSameDay(at, clockNow)) continue
+      liveToday.push({ id: q.id, n: q.n, title: q.title, at, href: questPath(q) })
+    }
+    liveToday.sort((a, b) => b.at - a.at)
+
+    // Servers carrying work or available in fleet
+    const servers: ServerSummaryItem[] = live.server
+      .map(s => ({
+        name: s.id,
+        up: s.on && (s.load ? s.load.online : true),
+        active: serverHits.get(s.id) ?? 0,
+        busy: s.load?.turns ?? 0,
+      }))
+      .sort((a, b) => b.active - a.active || Number(b.up) - Number(a.up) || a.name.localeCompare(b.name))
+      .slice(0, 6)
+
+    const overview: CitadelOverview = {
+      now: nowItems.slice(0, 12),
+      nowQuestByKey,
+      nextLive,
+      liveToday: liveToday.slice(0, 5),
+      servers,
+      stats: glance.stats,
+      clockNow,
+    }
+    return { citadelOverview: overview, runningCount: glance.running.length }
+  }, [project, live, tasks, clockNow, model.byId, questById])
+
   // Politely announce whenever a new quest enters "Needs you"
   const prevNeedsRef = useRef<Set<string> | null>(null)
   useEffect(() => {
@@ -133,7 +233,6 @@ export default function Atlas({ project }: { project: Project }) {
     )
   }, [stripEntries])
 
-  // Find a quest made from a wish message (if it converted while the wish sheet is open)
   const findQuestFromWish = useCallback((messageId: string): Quest | undefined => {
     for (const q of questById.values()) {
       if (q.notes?.includes(messageId) && model.byId[q.id]) return q
@@ -146,7 +245,6 @@ export default function Atlas({ project }: { project: Project }) {
     return undefined
   }, [questById, model.byId, live.message, project.id])
 
-  // Keep selection valid as live updates arrive: upgrade wish -> quest, close when chosen quest leaves the map
   useEffect(() => {
     if (!selection) return
     if (selection.kind === "quest") {
@@ -197,7 +295,6 @@ export default function Atlas({ project }: { project: Project }) {
     }
   }, [])
 
-  // Escape closes the sheet and prevents app.tsx from navigating away
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return
@@ -260,7 +357,6 @@ export default function Atlas({ project }: { project: Project }) {
     order("quest", { id, what: act.what, ...(act.text !== undefined ? { text: act.text } : {}) })
   }, [])
 
-  // Build pure SheetData from explicit selection, or desktop default (first needing quest, else citadel)
   const buildQuestSheet = (questId: string): SheetData | null => {
     const detail = model.byId[questId]
     const quest = questById.get(questId)
@@ -269,6 +365,7 @@ export default function Atlas({ project }: { project: Project }) {
       kind: "quest",
       quest,
       status: detail.status,
+      glance: detail.glance,
       archived: !!project.archived,
       campaignName: detail.campaign?.name,
     }
@@ -288,6 +385,7 @@ export default function Atlas({ project }: { project: Project }) {
       delivered: model.citadel.delivered,
       stuck,
       archived: !!project.archived,
+      overview: citadelOverview,
     }
   }
 
@@ -363,7 +461,7 @@ export default function Atlas({ project }: { project: Project }) {
       sheetData = { kind: "needs", entries: stripEntries }
     }
   } else if (wide) {
-    // From 1180 px: right panel is always there; without a choice show first needs-you quest, else citadel.
+    // From 1180px: right panel shows first needing quest if any, else the full God Glance developer command panel!
     sheetData = (stripEntries[0] ? buildQuestSheet(stripEntries[0].id) : null) ?? buildCitadelSheet()
   }
 
@@ -376,30 +474,54 @@ export default function Atlas({ project }: { project: Project }) {
       : sheetData?.kind === "citadel" ? "citadel"
       : null
 
+  const cleanRepo = project.url?.replace(/^(https:\/\/|ssh:\/\/|git@)/, "").replace(/\.git$/, "")
+
   return <main className="atlas" data-hidden={pageHidden || undefined}>
     <style>{css}</style>
-    <header className="bar-top">
-      <button type="button" className="icon-button back" aria-label="All Gods" onClick={() => go("menu")}>
-        <Icon name="back" />
-      </button>
+    <header className="bar-top atlas-head">
+      <Button
+        kind="quiet"
+        size="sm"
+        className="back atlas-head-icon"
+        aria-label="All Gods"
+        icon={<Glyph name="back" size={16} />}
+        onClick={() => go("menu")}
+      >
+        {""}
+      </Button>
       <Tile kind="workspace" id={project.id} />
       <div className="who">
-        <h1>{project.name}</h1>
-        <small>{project.url?.replace(/^(https:\/\/|ssh:\/\/|git@)/, "").replace(/\.git$/, "")}</small>
+        <div className="atlas-who-line">
+          <h1>{project.name}</h1>
+          {runningCount > 0 && (
+            <Tag tone="run" size="sm" pulse>
+              {runningCount} active
+            </Tag>
+          )}
+        </div>
+        {cleanRepo && <small>{cleanRepo}</small>}
       </div>
       <nav className="atlas-nav" aria-label="Workspace views">
-        <a className="button quiet" href={`#w/${project.id}/chat`}><Icon name="chat" size={16} />God</a>
-        <a className="button quiet" href={`#w/${project.id}/board`}><Icon name="quests" size={16} />List</a>
+        <a className="gk-btn" data-kind="quiet" data-size="sm" href={`#w/${project.id}/chat`}>
+          <Glyph name="chat" size={15} />
+          <span>God</span>
+        </a>
+        <a className="gk-btn" data-kind="quiet" data-size="sm" href={`#w/${project.id}/board`}>
+          <Glyph name="quests" size={15} />
+          <span>List</span>
+        </a>
       </nav>
-      <button
-        type="button"
-        className="icon-button"
+      <Button
+        kind="quiet"
+        size="sm"
+        className="atlas-head-icon"
         aria-label="Settings of the workspace"
         title="Workspace settings"
+        icon={<Glyph name="tune" size={16} />}
         onClick={() => go(`w/${project.id}/setup`)}
       >
-        <Icon name="tune" />
-      </button>
+        {""}
+      </Button>
     </header>
 
     <NeedsStrip
@@ -416,6 +538,7 @@ export default function Atlas({ project }: { project: Project }) {
           project={project}
           model={model}
           leaderAvatars={leaderAvatars}
+          leaderNames={leaderNames}
           selectedId={sheetOpen ? activeSelectedId : null}
           announcement={announcement}
           onSelectPlace={selectPlace}
@@ -425,7 +548,7 @@ export default function Atlas({ project }: { project: Project }) {
         />
 
         {unseen && <a className="atlas-reply" href={`#w/${project.id}/chat/${unseen.id}`}>
-          <Icon name="chat" size={15} />
+          <Glyph name="chat" size={14} />
           <span className="atlas-reply-who">God</span>
           <span className="atlas-reply-text">{oneLineReply(unseen)}</span>
         </a>}
@@ -434,7 +557,9 @@ export default function Atlas({ project }: { project: Project }) {
           <Outbox chat={project.id} open={live.state === "open"} />
           <div className="archived-bar" role="status">
             <p>This workspace is archived. Nothing runs.</p>
-            <button type="button" className="go" onClick={() => order("project", { id: project.id, archived: false })}>Bring it back</button>
+            <Button kind="main" size="sm" onClick={() => order("project", { id: project.id, archived: false })}>
+              Bring it back
+            </Button>
           </div>
         </> : <Composer
           chat={project.id}

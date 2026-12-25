@@ -1,8 +1,10 @@
-/** What needs the owner at the top of the Blood Atlas. Matches 'Needs you' on the quest board. */
+/** What needs the owner at the top of the Blood Atlas, using kit.tsx (Button, Glyph, Tag). Gold lives ONLY here and on waiting places. */
 import { memo, useMemo, useState } from "react"
 import { say, type Status, type StatusAction } from "../../status.ts"
 import type { Project, Quest, Task } from "../../types.ts"
+import { Button, Glyph } from "../game/kit.tsx"
 import { order, useAllTasks, useLive } from "../live.ts"
+import { angelCopy } from "./model.ts"
 
 export type NeedEntry = {
   id: string
@@ -13,7 +15,7 @@ export type NeedEntry = {
   status: Status
 }
 
-/** Same rule and order as 'Needs you' in src/web/board.tsx for the owner of `project`. */
+/** Same rule and order as 'Needs you' in src/web/game/board.tsx for the owner of `project`. */
 export function needsEntries(project: Project, quests: Quest[], tasks: Task[], now?: number): NeedEntry[] {
   const projectQuests = quests.filter(q => q.project === project.id)
   const tasksByQuest = new Map<string, Task[]>()
@@ -30,7 +32,7 @@ export function needsEntries(project: Project, quests: Quest[], tasks: Task[], n
 
   const out: NeedEntry[] = []
   for (const q of projectQuests) {
-    const status = say(q, tasksByQuest.get(q.id) ?? [], {
+    const raw = say(q, tasksByQuest.get(q.id) ?? [], {
       guest: false,
       ask: project.push === "ask",
       live: !!project.live,
@@ -38,7 +40,14 @@ export function needsEntries(project: Project, quests: Quest[], tasks: Task[], n
       title: titleOf,
       now,
     })
-    if (!status.needs) continue
+    if (!raw.needs) continue
+    const status: Status = {
+      ...raw,
+      now: angelCopy(raw.now),
+      next: angelCopy(raw.next),
+      you: angelCopy(raw.you),
+      ...(raw.why ? { why: angelCopy(raw.why) } : {}),
+    }
     out.push({ id: q.id, n: q.n ?? 0, title: q.title, you: status.you, act: status.act, status })
   }
   out.sort((a, b) => b.n - a.n)
@@ -68,13 +77,16 @@ function NeedRow({
       <span className="atlas-need-title">{entry.title}</span>
       <span className="atlas-need-you">{entry.you}</span>
     </button>
-    {entry.act && <button
-      type="button"
-      className="atlas-need-act"
-      onClick={() => onAct(entry.id, entry.act!)}
-    >
-      {entry.act.label}
-    </button>}
+    {entry.act && (
+      <Button
+        kind="you"
+        size="sm"
+        className="atlas-need-act"
+        onClick={() => onAct(entry.id, entry.act!)}
+      >
+        {angelCopy(entry.act.label)}
+      </Button>
+    )}
   </article>
 }
 
@@ -96,20 +108,24 @@ export const NeedsStripView = memo(function NeedsStripView({
   return <section className="atlas-needs" data-expanded={isExpanded || undefined} aria-label="Needs you">
     <div className="atlas-needs-bar">
       <span className="atlas-needs-lead" aria-hidden="true">
+        <Glyph name="you" size={13} />
         <b className="atlas-needs-count">{entries.length}</b>
         <span>Needs you</span>
       </span>
       <div className="atlas-needs-list">
         {shown.map(entry => <NeedRow key={entry.id} entry={entry} onOpen={onOpen} onAct={onAct} />)}
       </div>
-      {extra > 0 && <button
-        type="button"
-        className="atlas-needs-more"
-        aria-expanded={onMore ? !!moreOpen : expanded}
-        onClick={() => (onMore ? onMore() : setExpanded(v => !v))}
-      >
-        {isExpanded ? "Less" : `+${extra} more`}
-      </button>}
+      {extra > 0 && (
+        <Button
+          kind="quiet"
+          size="sm"
+          className="atlas-needs-more"
+          aria-expanded={onMore ? !!moreOpen : expanded}
+          onClick={() => (onMore ? onMore() : setExpanded(v => !v))}
+        >
+          {isExpanded ? "Less" : `+${extra} more`}
+        </Button>
+      )}
     </div>
   </section>
 })
