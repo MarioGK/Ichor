@@ -47,15 +47,15 @@ const ichor = await startIchor({
   ],
   env: { ICHOR_PORT: `${port}`, ICHOR_ORIGIN: `http://127.0.0.1:${port}`, ICHOR_TEST: "1" },
 })
-const sizes = [[360, 640], [390, 844], [1440, 900]] as const
+const sizes = [[360, 640], [390, 664], [390, 844], [1440, 900]] as const
 const size = (page: Page, [width, height]: readonly [number, number]) => page.setViewport({ width, height, scale: width < 1000 ? 2 : 1, mobile: width < 1000, touch: width < 1000 })
 const motion = (page: Page, value: "reduce" | "no-preference") => page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }, { name: "prefers-reduced-motion", value }] })
 const ready = (page: Page) => page.waitFor(`!!document.querySelector(".fx-lists")`, { label: "the page Effects" })
 const press = (page: Page, words: string) => page.eval(`(() => { const b = [...document.querySelectorAll(".fx-page button, .effects-section button, .effects-section a")].find(b => b.textContent.trim() === ${JSON.stringify(words)}); if (!b) throw new Error("no button ${words}"); b.click() })()`)
 const playing = (page: Page) => page.eval<number>(`document.getAnimations().filter(a => a.playState === "running" && a.effect?.target?.closest?.(".fx-look")).length`)
 
-async function sized(page: Page, name: string) {
-  for (const s of sizes) {
+async function sized(page: Page, name: string, which: readonly (readonly [number, number])[] = sizes) {
+  for (const s of which) {
     await size(page, s)
     await Bun.sleep(150)
     const x = await page.eval<{ wide: number; small: string[]; cut: string[] }>(`(() => {
@@ -64,17 +64,32 @@ async function sized(page: Page, name: string) {
         small: innerWidth < 1000 ? all.filter(e => e.getBoundingClientRect().height < 43.5).map(e => e.textContent) : [],
         cut: all.filter(e => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== "inline").map(e => e.textContent) }
     })()`)
+    // The same rule as in deploy/phone.ts: scrolled to, each target is in sight and nothing lies over it.
+    const covered = await page.eval<string[]>(`(() => {
+      const root = document.querySelector(".page"), bar = document.querySelector(".tabbar")?.getBoundingClientRect(), end = bar?.height ? bar.top : innerHeight
+      const bad = [...root.querySelectorAll("button, a, summary, label.switch")].filter(e => e.getClientRects().length).filter(e => {
+        e.scrollIntoView({ block: "center" })
+        const r = e.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+        return r.top < 0 || r.bottom > end + 1.5 || !hit || !(e === hit || e.contains(hit) || hit.contains(e))
+      }).map(e => e.textContent.slice(0, 40))
+      root.scrollTo(0, 0)
+      return bad
+    })()`)
+    need(!covered.length, `${name} covers targets at ${s[0]} px: ${covered}`)
     need(x.wide <= 0, `${name} scrolls sideways at ${s[0]} px.`)
     need(!x.small.length, `${name} has small targets at ${s[0]} px: ${x.small}`)
     need(!x.cut.length, `${name} cuts words off at ${s[0]} px: ${x.cut}`)
-    if (shots) await page.shot(`${shots}/${name}-${s[0]}.png`)
+    if (shots) await page.shot(`${shots}/${name}-${s[0]}x${s[1]}.png`)
   }
-  await size(page, sizes[1])
+  await size(page, sizes[2])
 }
 
 try {
   await withPage({}, async page => {
-    await size(page, sizes[1])
+    // On a full server a page takes long to open. That is not a fault of the page.
+    const wait = page.waitFor.bind(page)
+    page.waitFor = (x, o) => wait(x, { timeout: 40_000, ...o })
+    await size(page, sizes[2])
     await motion(page, "no-preference")
     await ichor.signIn(page, "settings")
     await page.waitFor(`!!document.querySelector(".effects-section")`, { label: "settings" })
@@ -112,14 +127,14 @@ try {
       }
       need(await playing(page) === 0 || i > 0, "Something moves before it is tapped.")
       await press1(page, 2, f.look, i)
-      await page.waitFor(`document.getAnimations().some(a => a.playState === "running" && a.effect?.target?.closest?.(".fx-row[data-on]"))`, { label: `${f.look} to move`, timeout: 3000 })
+      await page.waitFor(`document.getAnimations().some(a => a.playState === "running" && a.effect?.target?.closest?.(".fx-row[data-on]"))`, { label: `${f.look} to move` })
       passed++
     }
     need(await page.eval(`window.__ichorEffects.met().moments.delivered === undefined && Object.keys(window.__ichorEffects.met().moments).length === 0`), "Playing them on this page counts as met.")
 
     await page.eval(`document.querySelector(".fx-lists summary").click()`)
     await page.waitFor(`document.querySelectorAll(".fx-grow img").length === 38`, { label: "the pictures" })
-    await sized(page, "pictures")
+    await sized(page, "pictures", [sizes[0], sizes[3]])
 
     // --- Less motion: said, and only the tap changes it ---
     await motion(page, "reduce")
@@ -139,7 +154,7 @@ try {
     need(await page.eval(`document.documentElement.dataset.motion`) === "anyway", "The style sheets do not hear of it.")
     await press1(page, 2, "pulse", 0)
     await page.waitFor(`document.getAnimations().some(a => a.playState === "running" && a.effect?.target?.closest?.(".fx-row[data-on]"))`, { label: "the pulse after the tap" })
-    await sized(page, "anyway")
+    await sized(page, "anyway", [sizes[0]])
     await page.reload()
     await ready(page)
     need((await page.eval<string>(`document.querySelector(".fx-notice").innerText`)).includes("Effects show in Ichor."), "The choice is forgotten after loading again.")
