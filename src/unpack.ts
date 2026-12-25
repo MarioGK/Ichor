@@ -31,6 +31,14 @@ export type SafeUnpackResult = {
   listTruncated?: boolean
   overLimit?: string
   error?: string
+  timedOut?: boolean
+}
+
+export type ZipCountPeek = {
+  files: number
+  total: number
+  exact: boolean
+  overLimit?: string
 }
 
 type WireHeader = {
@@ -57,12 +65,134 @@ const MAX_HEADER_BYTES = 2 * 1024 * 1024
 const MAX_STDOUT_BYTES = 24 * 1024 * 1024
 const MAX_STDERR_BYTES = 64 * 1024
 
+const SIG_EOCD = 0x06054b50
+const SIG_ZIP64_LOCATOR = 0x07064b50
+const SIG_ZIP64_EOCD = 0x06064b50
+const SIG_CD = 0x02014b50
+const MAX_PEEK_TAIL_BYTES = 65_535 + 22
+const MAX_PEEK_CD_BYTES = 512 * 1024
+const MAX_PEEK_HEADERS = MAX_INSPECT_ENTRIES
+
+/**
+ * Cheap, bounded look at the end of a zip (EOCD + bounded central-directory header walk)
+ * that never decompresses anything and is never trusted to allow unsafe unpacking.
+ * Returns undefined for malformed or non-zip data so the isolated worker can handle it.
+ */
+export function peekZipFileCount(bytes: Uint8Array, maxFiles = DEFAULT_MAX_FILES): ZipCountPeek | undefined {
+  if (bytes.length < 22) return undefined
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const minPos = Math.max(0, bytes.length - MAX_PEEK_TAIL_BYTES)
+  let eocdPos = -1
+  for (let i = bytes.length - 22; i >= minPos; i--) {
+    if (view.getUint32(i, true) === SIG_EOCD) {
+      const commentLen = view.getUint16(i + 20, true)
+      if (i + 22 + commentLen === bytes.length) {
+        eocdPos = i
+        break
+      }
+    }
+  }
+  if (eocdPos < 0) return undefined
+
+  const diskNum = view.getUint16(eocdPos + 4, true)
+  const cdDisk = view.getUint16(eocdPos + 6, true)
+  let totalEntries = view.getUint16(eocdPos + 10, true)
+  let cdSize = view.getUint32(eocdPos + 12, true)
+  let cdOffset = view.getUint32(eocdPos + 16, true)
+  const needsZip64 =
+    diskNum === 0xffff || cdDisk === 0xffff || totalEntries === 0xffff
+    || cdSize === 0xffffffff || cdOffset === 0xffffffff
+
+  let usedZip64 = false
+  if (eocdPos >= 20 && view.getUint32(eocdPos - 20, true) === SIG_ZIP64_LOCATOR) {
+    const loc = eocdPos - 20
+    const z64Disk = view.getUint32(loc + 4, true)
+    const z64OffBig = view.getBigUint64(loc + 8, true)
+    const totalDisks = view.getUint32(loc + 16, true)
+    if (z64Disk !== 0 || totalDisks > 1 || z64OffBig > BigInt(Number.MAX_SAFE_INTEGER)) return undefined
+    const z64Off = Number(z64OffBig)
+    if (z64Off + 56 <= bytes.length && view.getUint32(z64Off, true) === SIG_ZIP64_EOCD) {
+      const totBig = view.getBigUint64(z64Off + 32, true)
+      const szBig = view.getBigUint64(z64Off + 40, true)
+      const offBig = view.getBigUint64(z64Off + 48, true)
+      if (
+        totBig > BigInt(Number.MAX_SAFE_INTEGER)
+        || szBig > BigInt(Number.MAX_SAFE_INTEGER)
+        || offBig > BigInt(Number.MAX_SAFE_INTEGER)
+      ) {
+        return undefined
+      }
+      totalEntries = Number(totBig)
+      cdSize = Number(szBig)
+      cdOffset = Number(offBig)
+      usedZip64 = true
+    } else if (needsZip64) {
+      return undefined
+    }
+  }
+  if (!usedZip64 && (diskNum !== 0 || cdDisk !== 0)) return undefined
+
+  if (cdSize === 0 && totalEntries === 0) {
+    return { files: 0, total: 0, exact: true }
+  }
+  if (cdOffset > bytes.length || cdOffset + cdSize > bytes.length) return undefined
+
+  const end = cdOffset + cdSize
+  const scanEnd = Math.min(end, cdOffset + MAX_PEEK_CD_BYTES)
+  let pos = cdOffset
+  let scanned = 0
+  let files = 0
+
+  while (pos + 46 <= scanEnd && scanned < MAX_PEEK_HEADERS) {
+    if (view.getUint32(pos, true) !== SIG_CD) return undefined
+    const versionMadeBy = view.getUint16(pos + 4, true)
+    const nameLen = view.getUint16(pos + 28, true)
+    const extraLen = view.getUint16(pos + 30, true)
+    const commentLen = view.getUint16(pos + 32, true)
+    const extAttr = view.getUint32(pos + 38, true)
+    const next = pos + 46 + nameLen + extraLen + commentLen
+    if (next > end) return undefined
+
+    const endsWithSlash = nameLen > 0 && bytes[pos + 46 + nameLen - 1] === 0x2f
+    const hostOs = versionMadeBy >> 8
+    const unixType = (extAttr >>> 16) & 0o170000
+    const isDir =
+      endsWithSlash
+      || ((hostOs === 3 || hostOs === 19) && unixType === 0o040000)
+      || (hostOs === 0 && (extAttr & 0x10) !== 0)
+
+    scanned++
+    if (!isDir) files++
+    pos = next
+  }
+
+  const exact = pos === end
+  const total = exact ? scanned : Math.max(scanned, totalEntries)
+  if (files > maxFiles) {
+    const overLimit = exact
+      ? `Not unpacked: zip has ${files.toLocaleString("en-US")} files (limit is ${maxFiles} files); only the list is shown.`
+      : `Not unpacked: zip has over ${maxFiles.toLocaleString("en-US")} files (limit is ${maxFiles} files); only the list is shown.`
+    return { files, total, exact, overLimit }
+  }
+  if (!exact && scanned >= MAX_PEEK_HEADERS) {
+    const overLimit = `Not unpacked: zip has ${total.toLocaleString("en-US")} entries (limit is ${maxFiles} files); only the list is shown.`
+    return { files, total, exact: false, overLimit }
+  }
+  return { files, total, exact }
+}
+
 // ---------------------------------------------------------------------------
 // Parent-side concurrency pool, clean environment, and /proc/<pid>/statm RSS
 // ---------------------------------------------------------------------------
 
 let activeWorkers = 0
+let spawnedWorkers = 0
 const waitQueue: (() => void)[] = []
+
+/** Total number of unpack worker child processes started in this parent process. */
+export function unpackWorkerCount(): number {
+  return spawnedWorkers
+}
 
 function acquireSlot(): Promise<void> {
   if (activeWorkers < MAX_CONCURRENT) {
@@ -169,8 +299,8 @@ async function readStreamBounded(
   return { data: out, overflow }
 }
 
-function fail(error: string): SafeUnpackResult {
-  return { ok: false, entries: [], list: [], bad: [], total: 0, error }
+function fail(error: string, timedOut?: boolean): SafeUnpackResult {
+  return { ok: false, entries: [], list: [], bad: [], total: 0, error, ...(timedOut ? { timedOut: true } : {}) }
 }
 
 function parseWire(buf: Uint8Array): SafeUnpackResult {
@@ -217,17 +347,14 @@ function parseWire(buf: Uint8Array): SafeUnpackResult {
   }
 }
 
-/**
- * Unpacks a zip file inside an isolated child process with clean env, concurrency cap,
- * wall-clock timeout, and RSS memory limit. Never throws.
- */
-export async function unpackSafe(file: string, opts?: SafeUnpackOptions): Promise<SafeUnpackResult> {
-  const maxFiles = opts?.maxFiles ?? DEFAULT_MAX_FILES
-  const maxEntryBytes = opts?.maxEntryBytes ?? DEFAULT_MAX_ENTRY_BYTES
-  const maxTotalBytes = opts?.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES
-  const timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS
-  const maxRssBytes = opts?.maxRssBytes ?? DEFAULT_MAX_RSS_BYTES
-  const absFile = resolve(file)
+async function unpackOnce(
+  absFile: string,
+  maxFiles: number,
+  maxEntryBytes: number,
+  maxTotalBytes: number,
+  timeoutMs: number,
+  maxRssBytes: number,
+): Promise<SafeUnpackResult> {
   const workerCwd = parse(import.meta.filename).root || dirname(import.meta.dir)
 
   await acquireSlot()
@@ -244,6 +371,7 @@ export async function unpackSafe(file: string, opts?: SafeUnpackOptions): Promis
           env: buildChildEnv(),
         },
       )
+      spawnedWorkers++
     } catch {
       return fail("Could not start the zip unpacker process.")
     }
@@ -278,7 +406,7 @@ export async function unpackSafe(file: string, opts?: SafeUnpackOptions): Promis
       ])
 
       if (killReason === "timeout") {
-        return fail("Unpacking this zip took too long and was stopped.")
+        return fail("Unpacking this zip took too long and was stopped.", true)
       }
       if (killReason === "memory") {
         return fail("Unpacking this zip used too much memory and was stopped.")
@@ -303,6 +431,23 @@ export async function unpackSafe(file: string, opts?: SafeUnpackOptions): Promis
   } finally {
     releaseSlot()
   }
+}
+
+/**
+ * Unpacks a zip file inside an isolated child process with clean env, concurrency cap,
+ * wall-clock timeout, and RSS memory limit. Retries once only if killed for time. Never throws.
+ */
+export async function unpackSafe(file: string, opts?: SafeUnpackOptions): Promise<SafeUnpackResult> {
+  const maxFiles = opts?.maxFiles ?? DEFAULT_MAX_FILES
+  const maxEntryBytes = opts?.maxEntryBytes ?? DEFAULT_MAX_ENTRY_BYTES
+  const maxTotalBytes = opts?.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES
+  const timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  const maxRssBytes = opts?.maxRssBytes ?? DEFAULT_MAX_RSS_BYTES
+  const absFile = resolve(file)
+
+  const first = await unpackOnce(absFile, maxFiles, maxEntryBytes, maxTotalBytes, timeoutMs, maxRssBytes)
+  if (!first.timedOut) return first
+  return unpackOnce(absFile, maxFiles, maxEntryBytes, maxTotalBytes, timeoutMs, maxRssBytes)
 }
 
 // ---------------------------------------------------------------------------
@@ -388,6 +533,24 @@ function unpackInWorker(
         total: info.total,
         listTruncated: true,
         overLimit: `Not unpacked: zip has ${info.total.toLocaleString("en-US")} entries (limit is ${maxFiles} files); only the list is shown.`,
+      },
+      payloads: [],
+    }
+  }
+
+  const peek = peekZipFileCount(bytes, maxFiles)
+  if (peek?.overLimit) {
+    const bad: BadEntry[] = info.entries
+      .filter(e => e.bad)
+      .map(e => ({ path: e.path, size: e.size, reason: e.bad! }))
+    return {
+      header: {
+        ok: true,
+        entries: [],
+        list: info.entries,
+        bad,
+        total: info.total,
+        overLimit: peek.overLimit,
       },
       payloads: [],
     }

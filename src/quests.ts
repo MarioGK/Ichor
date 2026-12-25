@@ -16,7 +16,7 @@ import * as prompts from "./prompts.ts"
 import { proofLine } from "./proven.ts"
 import { collectQuestProofs, formatProofs, hasRequiredTaskProof, mergeProve, mergeQuestProofs, planProofProblems, proofText, prove, readProve } from "./proving.ts"
 import { hide } from "./secret.ts"
-import { agentsFit, allowed, forgetWaiting, place, run, type Ran } from "./servers.ts"
+import { agentsFit, allowed, forgetWaiting, place, type Ran } from "./servers.ts"
 import { line as statusLine, openWait, say, WAIT_PLACE, type SayOpts } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
 import * as t3 from "./t3.ts"
@@ -45,7 +45,6 @@ export const PLAN_TASKS_MAX = 20
 /** Other quests that were faster are not this one's fault, so bringing it together with them is no round. It still has an end. */
 const MERGES = 8
 const EVENTS = 400
-const MEDIA_MOST = 100 * 1024 * 1024
 const MEASURING = "The servers are being measured."
 
 /** Timings for watching a live deployment; replaceable in trials. */
