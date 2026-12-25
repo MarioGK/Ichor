@@ -732,6 +732,8 @@ function describeServers(rule: Project["rule"] | undefined, servers: readonly st
 function suggestTitleOf(s: Suggest): string {
   if (s.kind === "model") return `Model of the ${tierLabel(s.tier)}`
   if (s.kind === "servers") return "Servers"
+  if (s.kind === "rule") return `Rule in ${s.place}`
+  if (s.kind === "skill") return `Skill "${s.name}"`
   return `Wish for ${s.target || "Ichor"}`
 }
 
@@ -770,14 +772,18 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
       ? (s.was ?? project?.models?.[s.tier] ?? "none") || "none"
       : s.kind === "servers"
         ? describeServers(s.wasRule ?? project?.rule, s.wasServers ?? project?.servers)
-        : undefined
+        : s.kind === "rule"
+          ? s.old
+          : undefined
 
   const toValue =
     s.kind === "model"
       ? s.model
       : s.kind === "servers"
         ? describeServers(s.rule, s.servers)
-        : s.text
+        : s.kind === "rule"
+          ? s.text || "Remove"
+          : s.text
 
   const outcome =
     s.result || (s.state === "done" ? "Done." : "Declined. Ichor will not suggest this again.")
@@ -785,7 +791,9 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
   const shortLine =
     s.kind === "wish"
       ? toValue
-      : `${fromValue} → ${toValue}`
+      : s.kind === "skill"
+        ? s.description
+        : `${fromValue} → ${toValue}`
 
   return (
     <article
@@ -841,6 +849,17 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
               </div>
               <div className="gb-suggest-row">
                 <span className="gb-suggest-label">Wish</span>
+                <p className="gb-suggest-val">{toValue}</p>
+              </div>
+            </div>
+          ) : s.kind === "skill" ? (
+            <div className="gb-suggest-diff" data-wish="">
+              <div className="gb-suggest-row">
+                <span className="gb-suggest-label">Skill</span>
+                <span className="gb-suggest-val">{s.description}</span>
+              </div>
+              <div className="gb-suggest-row">
+                <span className="gb-suggest-label">Steps</span>
                 <p className="gb-suggest-val">{toValue}</p>
               </div>
             </div>

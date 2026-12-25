@@ -176,7 +176,7 @@ try {
   const sees = await guest.until("A guest gets no live connection.", m => m.docs && m)
   need(!("home" in sees), `Guest hello must not carry a home field: ${JSON.stringify(sees.home)}`)
   need(sees.me.role === "guest" && sees.docs.room.length === 1, "The guest is not in the room.")
-  need(["project", "message", "server", "quest", "task", "leader", "tavern", "routine", "habit", "settings"].every(k => !sees.docs[k].length), "A guest sees the owner's workspace.")
+  need(["project", "message", "server", "quest", "task", "leader", "tavern", "routine", "habit", "schedule", "settings"].every(k => !sees.docs[k].length), "A guest sees the owner's workspace.")
   need(!JSON.stringify(sees).includes("owners-own") && !JSON.stringify(sees).includes("Only for the owner"), "A guest sees the owner's words.")
 
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64")

@@ -132,7 +132,7 @@ const baseProps = {
         useLive: () => ({
           server: [], project: [], message: [], quest: [], task: [], leader: [], tavern: [], user: [],
           room: [{ id: "r1", name: "Guest Room", owner: "owner", members: ["g1"], gods: [], at: 1 }],
-          media: [], routine: [], habit: [], settings: [],
+          media: [], routine: [], habit: [], schedule: [], settings: [],
           state: "open", seen: true, wrong: "", note: "", speech: false, here: {}, update: false,
           first: {}, version: "test", hellos: 1,
           me: { id: "g1", name: "Guest", email: "guest@example.com", role: "guest", at: 1, seen: 1 },

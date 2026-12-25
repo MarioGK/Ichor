@@ -2,8 +2,10 @@
  * Plays the real Ichor engine through whole quests on this machine, without any model or real T3 Code.
  * Everything lives inside one temporary folder that is removed at the end, also after an error.
  */
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { Database } from "bun:sqlite"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { pathToFileURL } from "node:url"
 import type { Kept } from "../src/quests.ts"
 import type { AlertPayload, ClosePayload, PushPayload } from "../src/push.ts"
 import type { Load, Project, Quest, Task } from "../src/types.ts"
@@ -17,10 +19,24 @@ const root = process.env.ICHOR_TRIAL_ROOT
 if (!root) {
   // Bun.spawn without `env` inherits the startup OS environ, not later mutations to process.env.
   // Run each scenario in its own clean, isolated environment and remove every temporary folder on exit.
-  const src = readFileSync(import.meta.path, "utf8")
-  const allNames = [...src.matchAll(/^\s*await scenario\("([^"]+)"/gm)].map(m => m[1]!)
-  need(allNames.length > 0, "No scenarios found in deploy/trial.ts.")
-  need(new Set(allNames).size === allNames.length, "Duplicate scenario name in deploy/trial.ts.")
+  const trialDir = join(import.meta.dir, "trials")
+  const extraFiles = existsSync(trialDir)
+    ? readdirSync(trialDir).filter(f => f.endsWith(".ts")).sort().map(f => join(trialDir, f))
+    : []
+  const allNames: string[] = []
+  const seenNames = new Set<string>()
+  const scanFile = (file: string) => {
+    const src = readFileSync(file, "utf8")
+    for (const m of src.matchAll(/^\s*await (?:kit\.)?scenario\("([^"]+)"/gm)) {
+      const name = m[1]!
+      need(!seenNames.has(name), `Duplicate scenario name "${name}" in ${file}.`)
+      seenNames.add(name)
+      allNames.push(name)
+    }
+  }
+  scanFile(import.meta.path)
+  for (const file of extraFiles) scanFile(file)
+  need(allNames.length > 0, "No scenarios found in deploy/trial.ts or deploy/trials/*.ts.")
 
   const filter = process.argv.slice(2).join(" ")
   const matched = filter ? allNames.filter(n => n.includes(filter)) : allNames
@@ -185,12 +201,15 @@ export function byRole(map: RoleMap): Agent {
   }
 }
 
-const FAKE_T3 = `import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+const FAKE_T3 = `import { Database } from "bun:sqlite"
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 const home = process.env.T3CODE_HOME!
 const threadsDir = \`\${home}/threads\`, worktreesDir = \`\${home}/worktrees\`
 const projectsFile = \`\${home}/projects.json\`, urlFile = \`\${home}/agent.url\`, refuseFile = \`\${home}/refuse-settle.json\`
+const stateDbFile = \`\${home}/userdata/statev2.sqlite\`
 mkdirSync(threadsDir, { recursive: true })
 mkdirSync(worktreesDir, { recursive: true })
+mkdirSync(\`\${home}/userdata\`, { recursive: true })
 
 const args = process.argv.slice(2)
 const flag = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined }
@@ -200,6 +219,7 @@ const atomicWrite = (path: string, data: unknown) => { const tmp = \`\${path}.\$
 const threadPath = (id: string) => \`\${threadsDir}/\${id}.json\`
 const readThread = (id: string) => { const p = threadPath(id); return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : undefined }
 const readInput = async (arg: string | undefined) => arg === "-" ? await Bun.stdin.text() : (arg ?? "")
+const readProjects = (): { id?: string; dir: string; title: string }[] => existsSync(projectsFile) ? JSON.parse(readFileSync(projectsFile, "utf8")) : []
 
 async function askAgent(payload: Record<string, unknown>) {
   const endpoint = readFileSync(urlFile, "utf8").trim()
@@ -211,21 +231,50 @@ async function askAgent(payload: Record<string, unknown>) {
 const [cmd, sub] = args
 if (cmd === "project" && sub === "add") {
   const dir = args[2]!, title = flag("--title") ?? ""
-  const list: { dir: string; title: string }[] = existsSync(projectsFile) ? JSON.parse(readFileSync(projectsFile, "utf8")) : []
+  const list = readProjects()
   if (list.some(p => p.dir === dir)) { console.error("ProjectAlreadyExists"); process.exit(1) }
-  list.push({ dir, title })
+  const id = \`proj-\${crypto.randomUUID().slice(0, 8)}\`
+  list.push({ id, dir, title })
   atomicWrite(projectsFile, list)
+  const db = new Database(stateDbFile, { create: true })
+  try {
+    db.run("CREATE TABLE IF NOT EXISTS projection_projects (project_id TEXT PRIMARY KEY, title TEXT, workspace_root TEXT, deleted_at TEXT, archived_at TEXT)")
+    db.run("INSERT INTO projection_projects (project_id, title, workspace_root, deleted_at, archived_at) VALUES (?, ?, ?, NULL, NULL) ON CONFLICT(project_id) DO UPDATE SET title=excluded.title, workspace_root=excluded.workspace_root", [id, title, dir])
+  } finally { db.close() }
   process.exit(0)
 }
 
 if (cmd === "thread" && sub === "list") {
   const project = flag("--project")
+  const projects = readProjects()
+  const matchedProj = project ? projects.find(p => p.dir === project || p.id === project) : undefined
   const out = []
   for (const name of readdirSync(threadsDir)) {
     if (!name.endsWith(".json")) continue
     const d = JSON.parse(readFileSync(\`\${threadsDir}/\${name}\`, "utf8"))
-    if (project && d.projectDir !== project) continue
-    out.push({ threadId: d.threadId, title: d.title, status: d.status, link: d.link, updatedAt: d.updatedAt, settled: !!d.settled, pendingBackgroundTasks: d.pendingBackgroundTasks ?? 0 })
+    if (project) {
+      const hit = d.projectDir === project
+        || (d.projectId && d.projectId === project)
+        || (matchedProj && ((matchedProj.dir && d.projectDir === matchedProj.dir) || (matchedProj.id && d.projectId === matchedProj.id)))
+      if (!hit) continue
+    }
+    const proj = projects.find(p => (d.projectId && p.id === d.projectId) || (d.projectDir && p.dir === d.projectDir))
+    out.push({
+      threadId: d.threadId,
+      projectId: d.projectId || proj?.id || "",
+      title: d.title,
+      status: d.status,
+      link: d.link,
+      createdAt: d.createdAt ?? d.updatedAt,
+      updatedAt: d.updatedAt,
+      settled: !!d.settled,
+      pendingBackgroundTasks: d.pendingBackgroundTasks ?? 0,
+      waitingForInput: !!d.waitingForInput || (d.pendingRequestCount ?? 0) > 0,
+      blockedOnThreadWait: !!d.blockedOnThreadWait,
+      pinned: !!d.pinned,
+      snoozed: !!d.snoozed,
+      parentThreadId: d.parentThreadId ?? null,
+    })
   }
   console.log(JSON.stringify(out))
   process.exit(0)
@@ -259,6 +308,10 @@ if (cmd === "thread" && sub === "configure") {
 if (cmd === "thread" && sub === "settle") {
   const id = args[2]!, d = readThread(id)
   if (!d) { console.error("The thread is no longer available."); process.exit(1) }
+  if (["running", "starting", "queued", "preparing", "waiting"].includes(d.status)) {
+    console.error("Cannot settle thread: thread is currently running")
+    process.exit(1)
+  }
   const rules: Record<string, { left: number; why?: string }> = existsSync(refuseFile) ? JSON.parse(readFileSync(refuseFile, "utf8")) : {}
   const rule = rules[id]
   if (rule && (rule.left < 0 || rule.left > 0)) {
@@ -280,6 +333,16 @@ if (cmd === "thread" && sub === "settle") {
   process.exit(0)
 }
 
+if (cmd === "thread" && sub === "unsettle") {
+  const id = args[2]!, d = readThread(id)
+  if (!d) { console.error("The thread is no longer available."); process.exit(1) }
+  d.settled = false
+  d.updatedAt = new Date().toISOString()
+  atomicWrite(threadPath(id), d)
+  console.log(JSON.stringify({ ok: true }))
+  process.exit(0)
+}
+
 if (cmd === "thread" && sub === "start") {
   const projectDir = args[2]!, message = await readInput(args[3])
   const title = flag("--title") ?? "", provider = flag("--provider") ?? "", model = flag("--model") ?? "", effort = effortOf()
@@ -294,9 +357,12 @@ old=$(git -C "$DIR" worktree list --porcelain | awk -v b="refs/heads/$BRANCH" '$
 git -C "$DIR" worktree add -q -B "$BRANCH" "$WT" "$BASE"\`
   const wt = Bun.spawnSync(["bash", "-c", wtScript], { env: { ...process.env, DIR: projectDir, BRANCH: branch, WT: worktree, BASE: base }, stdout: "pipe", stderr: "pipe" })
   if (wt.exitCode !== 0) { console.error(new TextDecoder().decode(wt.stderr) || "worktree add failed"); process.exit(1) }
+  const proj = readProjects().find(p => p.dir === projectDir)
+  const nowIso = new Date().toISOString()
   const doc: any = {
-    threadId, projectDir, title, provider, model, effort, fullModel, branch, worktree,
-    link: \`t3://trial/\${threadId}\`, status: "running", updatedAt: new Date().toISOString(), runCount: 1, pendingRequestCount: 0,
+    threadId, projectId: proj?.id ?? "", projectDir, title, provider, model, effort, fullModel, branch, worktree,
+    link: \`t3://trial/\${threadId}\`, status: "running", createdAt: nowIso, updatedAt: nowIso, runCount: 1, pendingRequestCount: 0,
+    waitingForInput: false, blockedOnThreadWait: false, pinned: false, snoozed: false, parentThreadId: null,
     messages: [{ role: "user", text: message }],
   }
   atomicWrite(threadPath(threadId), doc)
@@ -304,6 +370,7 @@ git -C "$DIR" worktree add -q -B "$BRANCH" "$WT" "$BASE"\`
   doc.status = reply.status ?? "completed"
   doc.error = reply.error
   doc.pendingRequestCount = reply.pendingRequestCount ?? 0
+  doc.waitingForInput = doc.pendingRequestCount > 0
   if (doc.status !== "running" && reply.text !== undefined) doc.messages.push({ role: "assistant", text: reply.text })
   doc.updatedAt = new Date().toISOString()
   atomicWrite(threadPath(threadId), doc)
@@ -364,6 +431,11 @@ const homeMod = await import("../src/home.ts")
 const elasticMod = await import("../src/elastic.ts")
 const stuckMod = await import("../src/stuck.ts")
 const searchMod = await import("../src/search.ts")
+const schedulesMod = await import("../src/schedules.ts")
+const threadsMod = await import("../src/threads.ts")
+const habitsMod = await import("../src/habits.ts")
+const whenMod = await import("../src/when.ts")
+const serversMod = await import("../src/servers.ts")
 const stuckFixtures = await import("./fixtures/stuck.ts")
 
 function assertPartsAddUp(q: Quest, tasks: Task[]) {
@@ -501,9 +573,109 @@ function refuseSettle(threadId: string, times: number, why?: string) {
 function clearRefuseSettle() {
   if (existsSync(refuseSettleFile)) rmSync(refuseSettleFile, { force: true })
 }
-function readFakeThread(threadId: string): { settled?: boolean; pendingBackgroundTasks?: number } | undefined {
+function readFakeThread(threadId: string): { settled?: boolean; pendingBackgroundTasks?: number; status?: string; title?: string; [k: string]: unknown } | undefined {
   const p = `${t3Home}/threads/${threadId}.json`
   return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : undefined
+}
+type SeedProject = { id: string; dir: string; title?: string; deletedAt?: string | null; archivedAt?: string | null }
+function seedProject(p: SeedProject) {
+  const projectsFile = `${t3Home}/projects.json`
+  const list: { id?: string; dir: string; title: string }[] = existsSync(projectsFile) ? JSON.parse(readFileSync(projectsFile, "utf8")) : []
+  const title = p.title ?? p.id
+  const entry = { id: p.id, dir: p.dir, title }
+  const idx = list.findIndex(x => x.id === p.id || x.dir === p.dir)
+  if (idx >= 0) list[idx] = entry
+  else list.push(entry)
+  writeFileSync(projectsFile, JSON.stringify(list))
+
+  const dbPath = `${t3Home}/userdata/statev2.sqlite`
+  mkdirSync(dirname(dbPath), { recursive: true })
+  const db = new Database(dbPath, { create: true })
+  try {
+    db.run("CREATE TABLE IF NOT EXISTS projection_projects (project_id TEXT PRIMARY KEY, title TEXT, workspace_root TEXT, deleted_at TEXT, archived_at TEXT)")
+    db.run(
+      "INSERT INTO projection_projects (project_id, title, workspace_root, deleted_at, archived_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET title=excluded.title, workspace_root=excluded.workspace_root, deleted_at=excluded.deleted_at, archived_at=excluded.archived_at",
+      [p.id, title, p.dir, p.deletedAt ?? null, p.archivedAt ?? null],
+    )
+  } finally {
+    db.close()
+  }
+  return entry
+}
+type SeedThread = {
+  threadId?: string
+  id?: string
+  projectId?: string
+  projectDir?: string
+  title?: string
+  status?: string
+  branch?: string | null
+  worktree?: string
+  link?: string
+  createdAt?: string | number
+  updatedAt?: string | number
+  settled?: boolean
+  pendingBackgroundTasks?: number
+  pendingRequestCount?: number
+  waitingForInput?: boolean
+  blockedOnThreadWait?: boolean
+  pinned?: boolean
+  snoozed?: boolean
+  parentThreadId?: string | null
+  provider?: string
+  model?: string
+  effort?: string
+  runCount?: number
+  messages?: { role: string; text: string }[]
+  error?: unknown
+}
+function seedThread(t: SeedThread) {
+  const threadId = t.threadId ?? t.id ?? `thr-${crypto.randomUUID().slice(0, 12)}`
+  const iso = (v: string | number | undefined, fallback: string) =>
+    v === undefined ? fallback : typeof v === "number" ? new Date(v).toISOString() : v
+  const nowIso = new Date().toISOString()
+  const createdAt = iso(t.createdAt, nowIso)
+  const updatedAt = iso(t.updatedAt, createdAt)
+  const threadsDir = `${t3Home}/threads`
+  mkdirSync(threadsDir, { recursive: true })
+  const projectsFile = `${t3Home}/projects.json`
+  const projects: { id?: string; dir: string; title: string }[] = existsSync(projectsFile) ? JSON.parse(readFileSync(projectsFile, "utf8")) : []
+  const byId = t.projectId ? projects.find(x => x.id === t.projectId) : undefined
+  const byDir = t.projectDir ? projects.find(x => x.dir === t.projectDir) : undefined
+  const projectDir = t.projectDir ?? byId?.dir ?? ""
+  const projectId = t.projectId ?? byDir?.id ?? ""
+  const provider = t.provider ?? "claudeAgent"
+  const model = t.model ?? "claude-opus-5-6"
+  const effort = t.effort ?? ""
+  const doc = {
+    threadId,
+    projectId,
+    projectDir,
+    title: t.title ?? "Untitled thread",
+    provider,
+    model,
+    effort,
+    fullModel: `${provider}/${model}${effort ? `:${effort}` : ""}`,
+    branch: t.branch ?? null,
+    worktree: t.worktree ?? "",
+    link: t.link ?? `t3://trial/${threadId}`,
+    status: t.status ?? "completed",
+    createdAt,
+    updatedAt,
+    settled: !!t.settled,
+    pendingBackgroundTasks: t.pendingBackgroundTasks ?? 0,
+    pendingRequestCount: t.pendingRequestCount ?? (t.waitingForInput ? 1 : 0),
+    waitingForInput: !!t.waitingForInput,
+    blockedOnThreadWait: !!t.blockedOnThreadWait,
+    pinned: !!t.pinned,
+    snoozed: !!t.snoozed,
+    parentThreadId: t.parentThreadId ?? null,
+    runCount: t.runCount ?? 1,
+    messages: t.messages ?? [],
+    ...(t.error !== undefined ? { error: t.error } : {}),
+  }
+  writeFileSync(`${threadsDir}/${threadId}.json`, JSON.stringify(doc))
+  return doc
 }
 function finishFakeThread(threadId: string, text: string) {
   const p = `${t3Home}/threads/${threadId}.json`
@@ -13168,6 +13340,59 @@ process.exit(0)
     need(t1?.state === "done" && t1.proofs?.[0]?.state === "ok" && t1.proofs[0].now?.last === "passed alone",
       `Task proof must record the passing alone retry: ${JSON.stringify(t1?.proofs)}`)
   })
+
+  // Load and run modular scenarios in deploy/trials/*.ts.
+  const trialDir = join(import.meta.dir, "trials")
+  if (existsSync(trialDir)) {
+    const kit = {
+      scenario,
+      byRole,
+      seq,
+      json,
+      need,
+      gitCmd,
+      makeBareRepo,
+      readFakeThread,
+      finishFakeThread,
+      refuseSettle,
+      setHomeUrl,
+      seedThread,
+      seedProject,
+      t3Home,
+      root,
+      store,
+      cleanup: cleanupMod,
+      god,
+      prompts,
+      quests,
+      going,
+      leaders,
+      media: mediaMod,
+      models,
+      proven: provenMod,
+      proving: provingMod,
+      t3,
+      history: historyMod,
+      status: statusMod,
+      care: careMod,
+      suggest: suggestMod,
+      rooms: roomsMod,
+      home: homeMod,
+      elastic: elasticMod,
+      stuck: stuckMod,
+      search: searchMod,
+      schedules: schedulesMod,
+      threads: threadsMod,
+      habits: habitsMod,
+      when: whenMod,
+      servers: serversMod,
+    }
+    const extraFiles = readdirSync(trialDir).filter(f => f.endsWith(".ts")).sort()
+    for (const file of extraFiles) {
+      const mod = await import(pathToFileURL(join(trialDir, file)).href) as { default?: (k: typeof kit) => Promise<void> }
+      if (typeof mod.default === "function") await mod.default(kit)
+    }
+  }
 } finally {
   cleanup()
 }

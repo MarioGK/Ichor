@@ -119,6 +119,15 @@ export function keyOf(s: Pick<Suggest, "kind"> & Record<string, unknown>): strin
     const names = rule === "any" ? [] : [...new Set((Array.isArray(s.servers) ? s.servers : []).map(String))].sort()
     return `servers:${rule}:${names.join(",")}`
   }
+  if (s.kind === "rule") {
+    const place = String(s.place ?? "").trim()
+    const oldText = String(s.old ?? "").trim().toLowerCase().replace(/\s+/g, " ").slice(0, 120)
+    return `rule:${place}:${oldText}`
+  }
+  if (s.kind === "skill") {
+    const name = String(s.name ?? "").trim().toLowerCase().replace(/\s+/g, " ").slice(0, 80)
+    return `skill:${name}`
+  }
   const words = meaningfulWords(String(s.text ?? ""))
   if (words.length) return `wish:${words.slice(0, 12).join("-")}`
   return `wish:${String(s.text ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 80)}`
@@ -164,6 +173,13 @@ export function plainText(s: Suggest): string {
   if (s.kind === "servers") {
     return `Suggestion: change servers from ${describeServers(s.wasRule ?? "any", s.wasServers ?? [])} to ${describeServers(s.rule, s.servers)}. ${why}`
   }
+  if (s.kind === "rule") {
+    const change = s.text ? `to "${s.text}"` : "by removing it"
+    return `Suggestion: change rule in ${s.place} from "${s.old}" ${change}. ${why}`
+  }
+  if (s.kind === "skill") {
+    return `Suggestion: add skill "${s.name}" (${s.description}). ${why}`
+  }
   return `Suggestion: send a wish to ${s.target || "Ichor"}: "${s.text}". ${why}`
 }
 
@@ -171,6 +187,8 @@ export function plainText(s: Suggest): string {
 export function careLine(s: Suggest): string {
   if (s.kind === "model") return `Suggested: ${tierName(s.tier)} model ${s.was || "none"} → ${s.model} (${s.why})`
   if (s.kind === "servers") return `Suggested: servers ${describeServers(s.wasRule ?? "any", s.wasServers ?? [])} → ${describeServers(s.rule, s.servers)} (${s.why})`
+  if (s.kind === "rule") return `Suggested: rule in ${s.place} — "${short(s.old)}" (${s.why})`
+  if (s.kind === "skill") return `Suggested: skill "${short(s.name, 60)}" (${s.why})`
   return `Suggested: wish for ${s.target || "Ichor"} — "${short(s.text)}" (${s.why})`
 }
 
@@ -276,6 +294,8 @@ export function promptLine(s: Suggest): string {
   const status = s.state === "no" ? "refused" : s.state
   if (s.kind === "model") return `- [${status}] model ${s.tier} -> ${s.model} (${s.why})`
   if (s.kind === "servers") return `- [${status}] servers ${describeServers(s.rule, s.servers)} (${s.why})`
+  if (s.kind === "rule") return `- [${status}] rule ${s.place} "${short(s.old, 120)}" (${s.why})`
+  if (s.kind === "skill") return `- [${status}] skill "${short(s.name, 80)}" (${s.why})`
   return `- [${status}] wish "${short(s.text, 140)}" (${s.why})`
 }
 
@@ -323,6 +343,8 @@ export function answer(id: string, what: "do" | "no"): Message {
     const newDesc = describeServers(s.rule, servers)
     save("project", { ...p, rule: s.rule, servers })
     result = `Changed servers from ${oldDesc} to ${newDesc}.`
+  } else if (s.kind === "rule" || s.kind === "skill") {
+    throw new Error("This suggestion is not possible yet.")
   } else {
     const want = repoKey(ichorRepo())
     const matches = all("project").filter(x => repoKey(x.url) === want)

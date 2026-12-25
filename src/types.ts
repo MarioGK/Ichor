@@ -10,6 +10,8 @@ export type Server = {
   load?: Load
   /** A machine that Ichor rents by itself. Without it the server is an own one. */
   rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string }
+  /** Owner's own quiet threads on this server: off when missing. */
+  quiet?: { on: boolean; days: number }
 }
 export type Load = { at: number; online: boolean; cores: number; /** Cores that really work now. */ load1: number; freeGb: number; totalGb: number; diskGb?: number; turns?: number; error?: string }
 
@@ -140,6 +142,7 @@ export type TurnDone = {
   saveKeys?: string[]
   remember?: string[]
   routines?: string[]
+  schedules?: string[]
   tell?: { god: string; text: string }[]
 }
 
@@ -182,6 +185,8 @@ export type Suggest = {
   | { kind: "model"; tier: Tier; model: string; was?: string }
   | { kind: "servers"; rule: Project["rule"]; servers: string[]; wasRule?: Project["rule"]; wasServers?: string[] }
   | { kind: "wish"; text: string; target?: string }
+  | { kind: "rule"; place: string; old: string; text?: string; note?: string }
+  | { kind: "skill"; name: string; description: string; text: string; from: string[] }
 )
 
 /** What a message answers to: a small snapshot built by the server so the page can show it without loading the original. */
@@ -513,8 +518,8 @@ export type Task = {
 }
 
 /** Something learned. Only what a check can point at. */
-export type Memory = { id: string; text: string; from?: string; at: number; used?: number }
-export type Skill = { id: string; name: string; text: string; tried: number; at: number }
+export type Memory = { id: string; text: string; from?: string; at: number; used?: number; said?: boolean }
+export type Skill = { id: string; name: string; text: string; tried: number; at: number; from?: string }
 /** A lasting Leader. The level comes from delivered quests, tried skills and memory that helped. */
 export type Leader = { id: string; project: string; name: string; field: string; named?: "leader" | "owner"; avatar: number; xp: number; level: number; delivered: number; memory: Memory[]; skills: Skill[]; at: number; quest?: string; rested?: number; /** Quests that already counted, so that none counts twice. */ done?: string[]; archived?: number }
 
@@ -529,12 +534,45 @@ export type Room = { id: string; name: string; owner: string; members: string[];
   moved?: number }
 export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; room?: string; kind?: FileKind; odd?: string; macros?: boolean }
 
-/** One night's care of a workspace, or a fresh-start memory clear, and how to take it back. */
-export type Routine = { id: string; project: string; kind: "tidy" | "improve" | "fresh"; state: "running" | "done" | "failed" | "undone"; run?: Run; at: number; ended?: number; changes?: string[]; why?: string; undo?: { kind: Kind; doc: unknown }[] }
+/** One run of care, thread cleanup, or a fresh-start memory clear, and how to take it back. */
+export type Routine = {
+  id: string
+  project: string
+  kind: "tidy" | "improve" | "fresh" | "threads"
+  state: "running" | "done" | "failed" | "undone"
+  run?: Run
+  at: number
+  ended?: number
+  changes?: string[]
+  why?: string
+  undo?: { kind: Kind; doc: unknown }[]
+  threads?: { server: string; thread: string; title: string; own?: boolean }[]
+  folder?: { save: string }
+  seen?: string
+}
 
 export type When = { days: number[]; at: string } | { days: number[]; every: number; from?: string; to?: string }
 /** One recurring wish of the owner, sent to the workspace's God on schedule. */
 export type Habit = { id: string; project: string; text: string; by: string; on: boolean; tz: string; when: When; at: number; last?: number; next?: number; skipped?: string }
+
+export type ScheduleId = "memory" | "learn" | "threads"
+export type SchedulePlace = { waits?: { since: number; why: string }; skipped?: { at: number; why: string } }
+export type ScheduleOwn = { at: number; quiet: number; days: number; why?: string }
+/** One built-in schedule owned by Ichor: memory tightening, learning, or clearing away threads. */
+export type Schedule = {
+  id: ScheduleId
+  on: boolean
+  tz: string
+  when: When
+  from: number
+  slot?: number
+  next?: number
+  last?: number
+  said?: string
+  places?: Record<string, SchedulePlace>
+  keep?: string[]
+  own?: Record<string, ScheduleOwn>
+}
 
 export type Settings = {
   id: "main"
@@ -548,6 +586,6 @@ export type Settings = {
   home?: string
 }
 
-export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; habit: Habit; settings: Settings }
+export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; habit: Habit; schedule: Schedule; settings: Settings }
 export type Kind = keyof Docs
 export type Change = { [K in Kind]: { kind: K; doc: Docs[K] } }[Kind] | { kind: Kind; gone: string }

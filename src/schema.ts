@@ -18,6 +18,7 @@ export const collections = {
   media: defineCollection({ name: "media", mode: "hybrid", fields: { rev, name: field.text(), type: field.text(), at } }),
   routine: defineCollection({ name: "routines", mode: "hybrid", fields: { rev, project, kind: field.text(), state: field.text(), at } }),
   habit: defineCollection({ name: "habits", mode: "hybrid", fields: { rev, project, on: field.bool(), at } }),
+  schedule: defineCollection({ name: "schedules", mode: "hybrid", fields: { rev, on: field.bool() } }),
   settings: defineCollection({ name: "settings", mode: "hybrid", fields: { rev } }),
 } satisfies Record<Kind, unknown>
 export const kinds = Object.keys(collections) as Kind[]

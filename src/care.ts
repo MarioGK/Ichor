@@ -7,7 +7,7 @@ import { history, stateWord, tell } from "./history.ts"
 import { block, line, looksSecret, NOTE, same, SKILL, SKILLS, tag } from "./leaders.ts"
 import { memoryRoom } from "./level.ts"
 import { allowed, place, room } from "./servers.ts"
-import { all, get, newId, save } from "./store.ts"
+import { all, get, newId, remove, save } from "./store.ts"
 import {
   careLine,
   describeServers,
@@ -23,10 +23,10 @@ import {
 import * as t3 from "./t3.ts"
 import type { Leader, Memory, Project, Routine, Run, Skill, Suggest } from "./types.ts"
 
-const TICK_MS = 5 * 60_000
 const LOOK_MS = 3_000
 const LONGEST_MS = 10 * 60_000
 const MAX_ASK = 29_500
+const MAX_ROUTINES = 40
 
 type Care = Routine["kind"]
 type Owner = { kind: "project" | "leader"; id: string; name: string; level?: number; memory: Memory[]; skills: Skill[] }
@@ -52,13 +52,44 @@ const lessons = (p: string) => {
     .slice(0, 10)
 }
 
-function idle(p: Project) {
-  const cur = get("project", p.id)
-  const quests = all("quest").filter(q => q.project === p.id)
-  const ids = new Set(quests.map(q => q.id))
-  const turns = [cur?.god, ...Object.values(cur?.halls ?? {})]
-  return !turns.some(r => r && !r.ended) && !quests.some(q => ["posted", "planning", "working", "judging", "pushing", "going"].includes(q.state))
-    && !all("task").some(t => t.state === "running" && ids.has(t.quest)) && !all("routine").some(r => r.project === p.id && r.state === "running")
+/** Keeps at most the 40 newest routines per kind and workspace, never dropping a running one. */
+export function pruneRoutines(project: string, kind: Care) {
+  const list = ofProject(project, kind)
+  if (list.length <= MAX_ROUTINES) return
+  let kept = 0
+  for (const r of list) {
+    if (r.state === "running") { kept++; continue }
+    if (kept < MAX_ROUTINES) { kept++; continue }
+    remove("routine", r.id)
+  }
+}
+
+const QUEST_BUSY: Partial<Record<string, string>> = {
+  posted: "is waiting to be planned",
+  planning: "is being planned",
+  working: "is being built",
+  judging: "is with the Angel",
+  pushing: "is being pushed",
+  going: "is going live",
+}
+
+/** Returns a plain reason why the workspace is not quiet, or undefined when it is ready for care. */
+export function idle(p: Project, opts?: { force?: boolean }): string | undefined {
+  const cur = get("project", p.id) ?? p
+  const turns = [cur.god, ...Object.values(cur.halls ?? {})]
+  if (turns.some(r => r && !r.ended)) return "The God is in a turn"
+  if (all("routine").some(r => r.project === p.id && r.state === "running")) return "Another routine is running here"
+  if (opts?.force) return undefined
+  const quests = all("quest").filter(q => q.project === p.id).sort((a, b) => a.n - b.n)
+  const active = quests.find(q => QUEST_BUSY[q.state])
+  if (active) return `Quest ${active.n} ${QUEST_BUSY[active.state]}`
+  const byId = new Map(quests.map(q => [q.id, q]))
+  const runningTask = all("task").find(t => t.state === "running" && byId.has(t.quest))
+  if (runningTask) {
+    const q = byId.get(runningTask.quest)
+    return q ? `Quest ${q.n} is being built` : "A task is running"
+  }
+  return undefined
 }
 
 /** Why there is nothing to do, or nothing. */
@@ -342,7 +373,7 @@ export function undo(routine: Routine | string) {
 const update = (r: Routine, change: Partial<Routine>) => save("routine", { ...(get("routine", r.id) ?? r), ...change })
 
 /** Own servers only: care is never worth renting a machine. */
-function ownServer(p: Project) {
+export function ownServer(p: Project) {
   const own = all("server").filter(s => !s.rented && allowed(p, s) && room(s) > 0)
   if (!own.length) return
   const s = place({ ...p, rule: "only", servers: own.map(s => s.id) })
@@ -377,11 +408,17 @@ async function finish(r: Routine, run: Run) {
       if (!a || !(r.kind === "tidy" ? "join" in a || "drop" in a : "changes" in a || "skills" in a))
         throw new Error("The agent did not answer in the form that was asked.")
       const done = apply(p, r, a)
-      return update(r, { state: "done", ended: Date.now(), run: { ...run, link, ended: Date.now() }, ...done })
+      const ended = Math.max(Date.now(), r.at)
+      const saved = update(r, { state: "done", ended, run: { ...run, link, ended }, ...done })
+      pruneRoutines(r.project, r.kind)
+      return saved
     }
   } catch (e) {
     if (get("routine", r.id)?.state !== "running" || get("project", r.project)?.archived) { stopped = true; return }
-    return update(r, { state: "failed", ended: Date.now(), run: { ...run, link, ended: Date.now() }, why: String(e instanceof Error ? e.message : e).slice(0, 300) })
+    const ended = Math.max(Date.now(), r.at)
+    const saved = update(r, { state: "failed", ended, run: { ...run, link, ended }, why: String(e instanceof Error ? e.message : e).slice(0, 300) })
+    pruneRoutines(r.project, r.kind)
+    return saved
   } finally {
     if (!stopped) await t3.settle({ ...run, link })
   }
@@ -393,19 +430,24 @@ async function start(r: Routine, p: Project, server: NonNullable<ReturnType<type
     run = await t3.start(server, p, { title: `[CARE] ${p.name}: ${r.kind === "tidy" ? "Tidy up" : "Improve"}`, message, model: p.models.helper, base: `origin/${p.branch}`, branch: `ichor/care-${newId().slice(-6)}` })
   } catch (e) {
     if (get("routine", r.id)?.state !== "running") return
-    return update(r, { state: "failed", ended: Date.now(), why: String(e instanceof Error ? e.message : e).slice(0, 300) })
+    const saved = update(r, { state: "failed", ended: Math.max(Date.now(), r.at), why: String(e instanceof Error ? e.message : e).slice(0, 300) })
+    pruneRoutines(r.project, r.kind)
+    return saved
   }
   const cur = get("routine", r.id)
   if (get("project", p.id)?.archived || cur?.state !== "running") {
     await t3.stop(run).catch(() => {})
-    return update(r, { state: "failed", ended: cur?.ended ?? Date.now(), run: { ...run, ended: Date.now() }, why: cur?.why ?? "The workspace was archived." })
+    const ended = cur?.ended ?? Math.max(Date.now(), r.at)
+    const saved = update(r, { state: "failed", ended, run: { ...run, ended }, why: cur?.why ?? "The workspace was archived." })
+    pruneRoutines(r.project, r.kind)
+    return saved
   }
   update(r, { run })
   return finish(r, run)
 }
 
 /** Starts a routine now. It throws when that cannot be, and `done` ends when the routine does. */
-export function begin(p: Project, kind: Care) {
+export function begin(p: Project, kind: Care, opts?: { at?: number }) {
   if (get("project", p.id)?.archived ?? p.archived) throw new Error("This workspace is archived. Bring it back first.")
   if (kind !== "tidy" && kind !== "improve") throw new Error("There is no such routine.")
   if (all("routine").some(r => r.project === p.id && r.state === "running")) throw new Error("A routine of this workspace runs already.")
@@ -414,7 +456,8 @@ export function begin(p: Project, kind: Care) {
   const server = ownServer(p)
   if (!server) throw new Error("No own server has room now. Care never uses a rented one.")
   const message = ask(p, kind)
-  const routine = save("routine", { id: newId(), project: p.id, kind, state: "running", at: Date.now() })
+  const routine = save("routine", { id: newId(), project: p.id, kind, state: "running", at: opts?.at ?? Date.now() })
+  pruneRoutines(p.id, kind)
   return { routine, done: start(routine, p, server, message) }
 }
 
@@ -424,32 +467,17 @@ export function careNow(p: Project, kind: Care): Routine {
   return routine
 }
 
-const day = (at: number) => new Date(at).toLocaleDateString("en-CA")
-
-/** One look at the clock: between 03:00 and 05:00 in TZ, each routine at most once a day in a workspace where nothing runs. */
-export async function night(now = Date.now()) {
-  const hour = new Date(now).getHours()
-  if (hour < 3 || hour >= 5) return
-  for (const p of all("project")) {
-    if (p.archived) continue
-    for (const kind of ["tidy", "improve"] as const) {
-      // What was done today is stored, so a restart does not do it again.
-      if (ofProject(p.id, kind).some(r => day(r.at) === day(now)) || !idle(p) || nothing(p, kind) || !ownServer(p)) continue
-      try { await begin(p, kind).done } catch (e) { console.error(`Care of ${p.name} failed`, e) }
-    }
-  }
-}
-
-export async function care(): Promise<never> {
-  // What ran when Ichor stopped goes on; what had no thread yet is lost.
-  for (const r of all("routine").filter(r => r.state === "running"))
-    if (get("project", r.project)?.archived) {
+/** Picks up routines that were still running when Ichor stopped. Scheduling itself lives in src/schedules.ts. */
+export function care(): void {
+  for (const r of all("routine").filter(r => r.state === "running")) {
+    if (r.project && get("project", r.project)?.archived) {
       if (r.run && !r.run.ended) void t3.stop(r.run).catch(() => {})
-      update(r, { state: "failed", ended: Date.now(), run: r.run ? { ...r.run, ended: r.run.ended ?? Date.now() } : undefined, why: "The workspace was archived." })
-    } else if (r.run) void finish(r, r.run).catch(e => console.error("A routine failed", e))
-    else update(r, { state: "failed", ended: Date.now(), why: "Ichor was restarted before the agent began." })
-  for (;;) {
-    await night().catch(e => console.error("The nightly care failed", e))
-    await Bun.sleep(TICK_MS)
+      update(r, { state: "failed", ended: Math.max(Date.now(), r.at), run: r.run ? { ...r.run, ended: r.run.ended ?? Date.now() } : undefined, why: "The workspace was archived." })
+    } else if (r.run) {
+      void finish(r, r.run).catch(e => console.error("A routine failed", e))
+    } else {
+      update(r, { state: "failed", ended: Math.max(Date.now(), r.at), why: "Ichor was restarted before the agent began." })
+    }
+    pruneRoutines(r.project, r.kind)
   }
 }

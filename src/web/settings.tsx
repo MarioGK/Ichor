@@ -242,7 +242,7 @@ function Models({ name, what, model, allowed, setModel, setAllowed }: { name: st
 }
 
 function RoutineRow({ r }: { r: Routine }) {
-  const label = r.kind === "tidy" ? "Tidy up" : r.kind === "fresh" ? "Fresh start" : "Improve"
+  const label = r.kind === "tidy" ? "Tidy up" : r.kind === "fresh" ? "Fresh start" : r.kind === "threads" ? "Clear threads" : "Improve"
   return <li data-state={r.state}>
     <div><b>{label}</b><small>{short(r.at)}{r.state === "running" ? ", under way" : r.state === "failed" ? ", failed" : r.state === "undone" ? ", taken back" : r.ended && r.kind !== "fresh" ? `, took ${span(r.ended - r.at)}` : ""}</small>
       {r.state === "done" && !!r.undo?.length && <button className="quiet" onClick={() => order("routine.undo", { id: r.id })}>Undo</button>}</div>

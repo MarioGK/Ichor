@@ -17,6 +17,8 @@ function describeServers(rule: Project["rule"] | undefined, servers: readonly st
 function titleOf(s: Suggest): string {
   if (s.kind === "model") return `Model of the ${tierLabel(s.tier)}`
   if (s.kind === "servers") return "Servers"
+  if (s.kind === "rule") return `Rule in ${s.place}`
+  if (s.kind === "skill") return `Skill "${s.name}"`
   return `Wish for ${s.target || "Ichor"}`
 }
 
@@ -49,14 +51,18 @@ export function SuggestionCard({ m }: { m: Message }) {
       ? (s.was ?? project?.models?.[s.tier] ?? "none") || "none"
       : s.kind === "servers"
         ? describeServers(s.wasRule ?? project?.rule, s.wasServers ?? project?.servers)
-        : undefined
+        : s.kind === "rule"
+          ? s.old
+          : undefined
 
   const toValue =
     s.kind === "model"
       ? s.model
       : s.kind === "servers"
         ? describeServers(s.rule, s.servers)
-        : s.text
+        : s.kind === "rule"
+          ? s.text || "Remove"
+          : s.text
 
   const outcome =
     s.result || (s.state === "done" ? "Done." : "Declined. Ichor will not suggest this again.")
@@ -76,6 +82,17 @@ export function SuggestionCard({ m }: { m: Message }) {
           </div>
           <div className="suggest-row">
             <span className="suggest-label">Wish</span>
+            <p className="suggest-wish">{toValue}</p>
+          </div>
+        </div>
+      ) : s.kind === "skill" ? (
+        <div className="suggest-diff" data-wish="">
+          <div className="suggest-row">
+            <span className="suggest-label">Skill</span>
+            <span className="suggest-val">{s.description}</span>
+          </div>
+          <div className="suggest-row">
+            <span className="suggest-label">Steps</span>
             <p className="suggest-wish">{toValue}</p>
           </div>
         </div>

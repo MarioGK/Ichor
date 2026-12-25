@@ -4,7 +4,7 @@ import type { Server as Listener } from "bun"
 import { invitePerson, movePeople, godsOf, removePerson, uninvitePerson } from "./access.ts"
 import * as add from "./add.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
-import { care, careNow, undo } from "./care.ts"
+import { care, careNow } from "./care.ts"
 import { defaults, elastic, go, stopAll } from "./elastic.ts"
 import { startFresh, wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
@@ -22,6 +22,7 @@ import { act, archiveProject, engine } from "./quests.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
 import { lookKey } from "./reply.ts"
 import * as rooms from "./rooms.ts"
+import { ensureDefaults, runNow, SCHEDULE_IDS, schedules, setSchedule, takeBack } from "./schedules.ts"
 import { search } from "./search.ts"
 import { hide } from "./secret.ts"
 import { running, watchServers } from "./servers.ts"
@@ -240,6 +241,14 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     if (get("server", name)?.rented) no("This server is rented. Stop renting, and Ichor ends it itself.")
     remove("server", name)
   },
+  "server.quiet"(x) {
+    const old = get("server", id(x.id)) ?? no("There is no such server.")
+    if (old.rented) no("Only your own servers can settle your own threads.")
+    const on = flag(x.on)
+    const days = x.days === undefined ? (old.quiet?.days ?? 7) : num(x.days, 1, 365)
+    if (!Number.isInteger(days)) no("Days must be a whole number from 1 to 365.")
+    save("server", { ...old, quiet: { on, days } })
+  },
   leader(x) {
     const l = hero(x.id)
     const archived = opt(x.archived, flag)
@@ -259,7 +268,7 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     if (!note) no("That needs to be one line of text.")
     const memory = [...(p.memory ?? [])]
     if (memory.some(m => m.text.toLowerCase() === note.toLowerCase())) return
-    memory.push({ id: newId(), text: note, from: "the owner", at: Date.now() })
+    memory.push({ id: newId(), text: note, from: "the owner", at: Date.now(), said: true })
     save("project", { ...p, memory: memory.slice(-60) })
   },
   "memory.forget"(x) {
@@ -343,7 +352,20 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
   },
   "push.look"(x, me, ws) { push.look(me, text(x.endpoint, 2_000), flag(x.visible), ws) },
   care: async x => { await careNow(workspace(x.project), one(x.kind, ["tidy", "improve"])) },
-  "routine.undo": async x => { await undo(id(x.id)) },
+  schedule(x) {
+    const sid = one(x.id, SCHEDULE_IDS)
+    const on = opt(x.on, flag)
+    const tz = opt(x.tz, v => text(v, 80))
+    setSchedule({ id: sid, ...(on !== undefined && { on }), ...(tz !== undefined && { tz }), ...(x.when !== undefined && { when: x.when }) })
+  },
+  "schedule.run": async x => {
+    const sid = typeof x.id === "string" && ((SCHEDULE_IDS as readonly string[]).includes(x.id) || /^habit:[\w.-]{1,80}$/.test(x.id))
+      ? x.id
+      : no("There is no such schedule.")
+    const project = opt(x.project, v => workspace(v).id)
+    await runNow(sid, project)
+  },
+  "routine.undo": async x => { await takeBack(id(x.id)) },
   suggestion(x) { answerSuggestion(id(x.id), one(x.what, ["do", "no"])) },
   habit(x, me) { setHabit(x, me.id) },
   "habit.gone"(x) { removeHabit(id(x.id)) },
@@ -754,6 +776,7 @@ await push.start()
 const curSettings = get("settings", "main")
 if (!curSettings) save("settings", { id: "main", rent: { ...defaults }, ...(!process.env.ICHOR_EMPTY && { home: DEFAULT_HOME }) })
 else if (!process.env.ICHOR_EMPTY && curSettings.home === undefined) save("settings", { ...curSettings, home: DEFAULT_HOME })
+ensureDefaults()
 if (!all("server").length) {
   // Such as "gamma=user@10.0.0.1,delta=user@10.0.0.2". A name without "=" is this machine.
   for (const part of (process.env.ICHOR_SERVERS ?? (process.env.ICHOR_EMPTY ? "" : "gamma,delta=delta")).split(",")) {
@@ -765,6 +788,7 @@ if (!all("server").length) {
 ready = true
 console.log(`Ichor ${version.slice(0, 9)} listens on ${origin || server.url}`)
 if (!process.env.ICHOR_EMPTY) {
+  care()
   // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
-  for (const loop of [watchServers, engine, care, elastic, habits, logos]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+  for (const loop of [watchServers, engine, elastic, habits, logos, schedules]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
 }
