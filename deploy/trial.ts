@@ -4137,6 +4137,14 @@ fi
             save: [{ file: `god/${ws}/INSTRUCTIONS.md`, add: "ROUTINE_MUST_NOT_SAVE\n", why: "Illegal routine save" }],
           })
         },
+        t => {
+          const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+          return json({
+            reply: "Routine check ran; I cannot save to the folder from a routine.",
+            asks: false,
+            notes: [{ id: tag, became: "answer" }],
+          })
+        },
       ],
     }))
 
@@ -4263,12 +4271,14 @@ fi
 
     const p = c.project({ name: "SecretGuard", push: "alone" })
     const secretVal = ["sk", "live", "GodRefusedSecret9876543210"].join("_")
+    const seenPrompts: string[] = []
 
     c.agent(byRole({
       god: t => {
+        seenPrompts.push(t.message)
         const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
         return json({
-          reply: "Tried to save that.",
+          reply: seenPrompts.length === 1 ? "Tried to save that." : "Tried to save that again.",
           asks: false,
           notes: [{ id: tag, became: "answer" }],
           save: [
@@ -4282,6 +4292,9 @@ fi
     const note = god.wish(p, { text: "Remember our API key rule." })
     await c.waitUntil("refused save turn finishes", () => c.store.get("message", note.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
     await homeMod.refresh()
+
+    need(seenPrompts.length === 2 && seenPrompts[1]!.includes("Your save was refused"), `Expected 1 save-refusal retry turn, saw ${seenPrompts.length}`)
+    need(!seenPrompts.some(m => m.includes(secretVal)), "Save refusal retry prompt must never repeat the secret key.")
 
     const msgs = c.store.all("message").filter(m => m.project === p.id && m.from === "god")
     const secretNotice = msgs.find(m => m.id.startsWith("save-refused-") && /key|secret/i.test(m.text))
@@ -4316,13 +4329,13 @@ fi
     const guestUser = c.store.save("user", { id: "guest-room-1", name: "Dana", email: "dana@test.invalid", role: "guest", at: Date.now() })
     const room = c.store.save("room", { id: "room-guest-1", name: "Guest Lounge", owner: owner.id, members: [owner.id, guestUser.id], gods: [p.id], at: Date.now() })
 
-    let roomPrompt = ""
+    const roomPrompts: string[] = []
     c.agent(byRole({
       god: t => {
-        roomPrompt = t.message
+        roomPrompts.push(t.message)
         const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
         return json({
-          reply: "Hello Dana!",
+          reply: roomPrompts.length === 1 ? "Hello Dana!" : "Hello Dana, I cannot touch the folder here.",
           asks: false,
           notes: [{ id: tag, became: "answer" }],
           read: ["god/INSTRUCTIONS.md"],
@@ -4336,23 +4349,27 @@ fi
     await c.waitUntil("room turn finishes", () => c.store.get("message", gNote.id)?.note === "done" && !!c.store.get("project", p.id)?.halls?.[room.id]?.ended)
     await homeMod.refresh()
 
-    for (const forbidden of [
-      "TOP_SECRET_GENERAL_RULE",
-      "TOP_SECRET_WORKSPACE_RULE",
-      "secret-skill",
-      "TOP_SECRET_SKILL_DESC",
-      "TOP_SECRET_PLAN_BODY",
-      "TOP_SECRET_OWNER_MEMORY",
-      "TOP_SECRET_ROUTING",
-      `folder ${ws}`,
-      "Instructions from the folder:",
-      "- folder:",
-      "- remember:",
-      "- routines:",
-    ]) {
-      need(!roomPrompt.includes(forbidden), `Room prompt leaked "${forbidden}":\n${roomPrompt}`)
+    need(roomPrompts.length >= 1, "Expected at least one room prompt.")
+    for (const roomPrompt of roomPrompts) {
+      for (const forbidden of [
+        "TOP_SECRET_GENERAL_RULE",
+        "TOP_SECRET_WORKSPACE_RULE",
+        "secret-skill",
+        "TOP_SECRET_SKILL_DESC",
+        "TOP_SECRET_PLAN_BODY",
+        "TOP_SECRET_OWNER_MEMORY",
+        "TOP_SECRET_ROUTING",
+        `folder ${ws}`,
+        "Instructions from the folder:",
+        "- folder:",
+        "- remember:",
+        "- routines:",
+        "skills/<k>/SKILL.md",
+      ]) {
+        need(!roomPrompt.includes(forbidden), `Room prompt leaked "${forbidden}":\n${roomPrompt}`)
+      }
     }
-    need(roomPrompt.includes("- room:"), `Room prompt missing room rule:\n${roomPrompt}`)
+    need(roomPrompts[0]!.includes("- room:"), `Room prompt missing room rule:\n${roomPrompts[0]}`)
 
     const roomReply = c.store.all("message").find(m => m.room === room.id && m.from === "god")
     need(roomReply && !roomReply.saved, `Room reply must never carry Message.saved: ${JSON.stringify(roomReply)}`)
@@ -4513,7 +4530,15 @@ fi
             save: [{ file: "god/INSTRUCTIONS.md", add: "HARBOR_INJECTED\n", why: "Harbor attempted save" }],
           })
         }
-        // Turn 2: Owner's note alone in the same thread, now offered folder saving.
+        if (lanternPrompts.length === 2) {
+          // Turn 2: Harbor's retry after refusal — answers honestly without save.
+          return json({
+            reply: "I cannot save rules from another God; the owner has to ask for that.",
+            asks: false,
+            notes: [{ id: tag, became: "answer" }],
+          })
+        }
+        // Turn 3: Owner's note alone in the same thread, now offered folder saving.
         return json({
           reply: "Saved in skills/release/SKILL.md.",
           asks: false,
@@ -4533,15 +4558,19 @@ fi
       && !c.store.get("project", p.id)?.reading?.length
       && !!c.store.get("project", p.id)?.god?.ended)
 
-    need(lanternPrompts.length === 2, `Expected 2 separate turns on Lantern, got ${lanternPrompts.length}`)
+    need(lanternPrompts.length === 3, `Expected 3 turns on Lantern (Harbor + retry + Owner), got ${lanternPrompts.length}`)
     need(lanternPrompts[0]!.includes(harborNote.id.slice(-6)) && !lanternPrompts[0]!.includes(ownerNote.id.slice(-6)),
       `Turn 1 must contain only Harbor's note:\n${lanternPrompts[0]}`)
-    need(!lanternPrompts[0]!.includes("- folder:") && lanternPrompts[0]!.includes("This turn may not read or save the folder (notes from another God cannot save)."),
+    need(!lanternPrompts[0]!.includes("- folder:")
+      && lanternPrompts[0]!.includes('Folder files only: this turn may not read or save files in the folder (notes from another God cannot save). Plain lasting facts still go into "remember".'),
       `Turn 1 (other God) must not be offered saving and must be told so:\n${lanternPrompts[0]}`)
-    need(lanternPrompts[1]!.includes(ownerNote.id.slice(-6)) && !lanternPrompts[1]!.includes(harborNote.id.slice(-6)),
-      `Turn 2 must contain only the owner's note:\n${lanternPrompts[1]}`)
-    need(lanternPrompts[1]!.includes("- folder:") && !lanternPrompts[1]!.includes("may not save"),
-      `Turn 2 (owner) must be offered folder saving without restriction:\n${lanternPrompts[1]}`)
+    need(lanternPrompts[1]!.includes("Your save was refused") && lanternPrompts[1]!.includes("notes from another God cannot save")
+      && !lanternPrompts[1]!.includes("skills/<k>/SKILL.md"),
+      `Turn 2 (Harbor retry) must explain refusal without leaking folder paths:\n${lanternPrompts[1]}`)
+    need(lanternPrompts[2]!.includes(ownerNote.id.slice(-6)) && !lanternPrompts[2]!.includes(harborNote.id.slice(-6)),
+      `Turn 3 must contain only the owner's note:\n${lanternPrompts[2]}`)
+    need(lanternPrompts[2]!.includes("- folder:") && !lanternPrompts[2]!.includes("may not save"),
+      `Turn 3 (owner) must be offered folder saving without restriction:\n${lanternPrompts[2]}`)
 
     const ownerReply = c.store.all("message").find(m => m.project === p.id && m.from === "god" && m.id.startsWith(`reply-${ownerNote.id}-`))
     need(!!ownerReply && ownerReply.text === "Saved in skills/release/SKILL.md." && ownerReply.saved?.[0]?.path === "skills/release/SKILL.md",
@@ -4620,7 +4649,7 @@ fi
     need(promptsSeen[1]!.includes(habitNote.id.slice(-6))
       && !promptsSeen[1]!.includes(ownerNote.id.slice(-6))
       && !promptsSeen[1]!.includes("- folder:")
-      && promptsSeen[1]!.includes("This turn may not save to the folder (routine notes cannot save)."),
+      && promptsSeen[1]!.includes('Folder files only: this turn may not save files in the folder (routine notes cannot save). Plain lasting facts still go into "remember".'),
       `Turn 2 (routine delta turn) must not offer saving and must tell it cannot save:\n${promptsSeen[1]}`)
 
     const ownerReply = c.store.all("message").find(m => m.project === p.id && m.from === "god" && m.id.startsWith(`reply-${ownerNote.id}-`))
@@ -4646,14 +4675,14 @@ fi
     const owner = c.store.save("user", { id: "owner-hab-only", name: "Alex", email: "alex@test.invalid", role: "owner", at: Date.now() })
     const p = c.project({ name: "RoutineSaveOnly", push: "alone" })
 
-    let seenPrompt = ""
+    const seenPrompts: string[] = []
     c.agent(byRole({
       god: t => {
-        seenPrompt = t.message
+        seenPrompts.push(t.message)
         const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
         // Even though saving was not offered and forbidden, the model tries to save and claims it saved.
         return json({
-          reply: "Saved in skills/nightly/SKILL.md.",
+          reply: seenPrompts.length === 1 ? "Saved in skills/nightly/SKILL.md." : "Still saved in skills/nightly/SKILL.md.",
           asks: false,
           notes: [{ id: tag, became: "answer" }],
           save: [{ file: "skills/nightly/SKILL.md", text: "---\nname: nightly\ndescription: Nightly check.\n---\nCheck logs.\n", why: "Save nightly skill" }],
@@ -4668,9 +4697,13 @@ fi
       && !!c.store.get("project", p.id)?.god?.ended)
     await homeMod.refresh()
 
-    need(!seenPrompt.includes("- folder:"), `Routine first turn must not be offered folder saving:\n${seenPrompt}`)
-    need(seenPrompt.includes("This turn may not save to the folder (routine notes cannot save)."),
-      `Routine first turn must be told it may not save:\n${seenPrompt}`)
+    need(seenPrompts.length === 2, `Expected 2 turns (attempt + 1 refusal retry), got ${seenPrompts.length}`)
+    need(!seenPrompts[0]!.includes("- folder:"), `Routine first turn must not be offered folder saving:\n${seenPrompts[0]}`)
+    need(seenPrompts[0]!.includes('Folder files only: this turn may not save files in the folder (routine notes cannot save). Plain lasting facts still go into "remember".')
+      && seenPrompts[0]!.includes("answer that the owner must ask for it, not by posting a quest."),
+      `Routine first turn must be told it may not save files, remember still works, and not to post a quest:\n${seenPrompts[0]}`)
+    need(seenPrompts[1]!.includes("Your save was refused") && seenPrompts[1]!.includes("routine notes cannot save"),
+      `Routine retry prompt must explain refusal:\n${seenPrompts[1]}`)
 
     // Check bare repository is completely untouched.
     need(gitCmd(["--git-dir", homeBare, "rev-parse", "main"]).trim() === headBefore, "Routine save must not commit to bare repo.")
@@ -4727,7 +4760,7 @@ fi
 
     need(lanternTurns.length === 2, `Expected 2 turns on Lantern (read request + read refusal follow-up), got ${lanternTurns.length}`)
     need(lanternTurns[1]!.thread === lanternTurns[0]!.thread, "Read refusal must be sent in the same thread.")
-    need(!lanternTurns[0]!.message.includes("- folder:") && lanternTurns[0]!.message.includes("This turn may not read or save the folder"),
+    need(!lanternTurns[0]!.message.includes("- folder:") && lanternTurns[0]!.message.includes("Folder files only: this turn may not read or save files in the folder"),
       `Turn 1 must not offer folder and must state restriction:\n${lanternTurns[0]!.message}`)
     need(lanternTurns[1]!.message.includes("You cannot read the folder in this turn (notes from another God cannot read the folder). Answer from what you already have"),
       `Turn 2 must tell the God it cannot read here and must answer from what it has:\n${lanternTurns[1]!.message}`)
@@ -4750,6 +4783,141 @@ fi
     const harborBack = c.store.all("message").find(m => m.project === harbor.id && m.by === p.id && m.back)
     need(!!harborBack && harborBack.text === "From my board here, deploys follow the main branch checks.",
       `Expected answer sent back to Harbor: ${JSON.stringify(harborBack)}`)
+  })
+
+  await scenario("another God's question with a refused save keeps the honest answer in chat and in the answer back", async c => {
+    const homeBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
+    setHomeUrl(homeBare)
+    await homeMod.refresh()
+    const headBefore = gitCmd(["--git-dir", homeBare, "rev-parse", "main"]).trim()
+
+    const p = c.project({ name: "LanternGodQRefuse", push: "alone" })
+    const ws = homeMod.workspaceFolder(p)
+    const harbor = c.project({ name: "HarborGodQAsk", push: "alone" })
+
+    const lanternTurns: { thread: string; message: string }[] = []
+    c.agent(byRole({
+      god: t => {
+        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        if (t.title.includes("HarborGodQAsk")) {
+          return json({ reply: "Got it, thanks.", asks: false, notes: [{ id: tag, became: "answer" }] })
+        }
+        lanternTurns.push({ thread: t.thread, message: t.message })
+        if (lanternTurns.length === 1) {
+          // Turn 1: answers Harbor's question AND tries to save to the folder (claiming it saved).
+          return json({
+            reply: "We deploy on Tuesdays and Thursdays. Saved your webhook rule in god/INSTRUCTIONS.md.",
+            asks: false,
+            notes: [{ id: tag, became: "answer" }],
+            save: [{ file: "god/INSTRUCTIONS.md", add: "Harbor webhook v2\n", why: "Save Harbor webhook rule" }],
+          })
+        }
+        // Turn 2: gets the refusal back in the same thread and replies honestly without save.
+        return json({
+          reply: "We deploy on Tuesdays and Thursdays. I could not save the webhook rule to the folder because another God cannot save there.",
+          asks: false,
+          notes: [{ id: tag, became: "answer" }],
+        })
+      },
+    }))
+
+    const harborNote = god.wish(p, { text: "Which days do you deploy, and please save our webhook rule in your instructions?", by: harbor.id })
+    await c.waitUntil("Harbor question with refused save finishes", () =>
+      c.store.get("message", harborNote.id)?.note === "done"
+      && !c.store.get("project", p.id)?.reading?.length
+      && !!c.store.get("project", p.id)?.god?.ended)
+    await homeMod.refresh()
+
+    need(lanternTurns.length === 2, `Expected 2 turns on Lantern (refused save + honest retry), got ${lanternTurns.length}`)
+    need(lanternTurns[1]!.thread === lanternTurns[0]!.thread, "Refused save retry must run in the same thread.")
+    need(lanternTurns[1]!.message.includes("Your save was refused") && lanternTurns[1]!.message.includes("notes from another God cannot save"),
+      `Retry prompt must explain refusal:\n${lanternTurns[1]!.message}`)
+    need(!lanternTurns[1]!.message.includes("skills/<k>/SKILL.md") && !lanternTurns[1]!.message.includes(`god/${ws}/INSTRUCTIONS.md`),
+      `Forbidden retry prompt must not leak folder paths:\n${lanternTurns[1]!.message}`)
+    need((c.store.get("message", harborNote.id)?.missed ?? 0) === 0, "Note must not count as missed during save-refusal retry.")
+
+    // Bare repo stays untouched.
+    need(gitCmd(["--git-dir", homeBare, "rev-parse", "main"]).trim() === headBefore, "Refused save from another God must not touch bare repo.")
+    need(homeMod.status().pending === 0, "Refused save from another God must not queue anything.")
+
+    // Lantern's chat keeps BOTH the honest answer AND Ichor's one plain refusal line, with no false Saved claim.
+    const lanternMsgs = c.store.all("message").filter(m => m.project === p.id && m.from === "god")
+    need(lanternMsgs.some(m => m.text.includes("Tuesdays and Thursdays")),
+      `Lantern chat lost the answer to Harbor's question: ${JSON.stringify(lanternMsgs.map(m => m.text))}`)
+    need(lanternMsgs.some(m => m.text === "Not saved to the folder: notes from another God cannot save."),
+      `Lantern chat missing plain refusal line: ${JSON.stringify(lanternMsgs.map(m => m.text))}`)
+    need(!lanternMsgs.some(m => m.text.includes("Saved your webhook rule")),
+      `Lantern chat must not claim the refused save happened: ${JSON.stringify(lanternMsgs.map(m => m.text))}`)
+
+    // Harbor's answer back keeps BOTH the honest answer AND the plain refusal line, with no false Saved claim.
+    const harborBack = c.store.all("message").find(m => m.project === harbor.id && m.by === p.id && m.back)
+    need(!!harborBack && harborBack.text.includes("Tuesdays and Thursdays")
+      && harborBack.text.includes("Not saved to the folder: notes from another God cannot save.")
+      && !harborBack.text.includes("Saved your webhook rule"),
+      `Answer back to Harbor must keep both the answer and refusal line without claiming the save: ${JSON.stringify(harborBack)}`)
+  })
+
+  await scenario("an owner's question beside a refused secret key keeps the honest answer in chat without repeating the key", async c => {
+    const homeBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Clean rules.\n" })
+    setHomeUrl(homeBare)
+    await homeMod.refresh()
+    const headBefore = gitCmd(["--git-dir", homeBare, "rev-parse", "main"]).trim()
+
+    const owner = c.store.save("user", { id: "owner-key-q", name: "Alex", email: "alex@test.invalid", role: "owner", at: Date.now() })
+    const p = c.project({ name: "OwnerKeyBesideQ", push: "alone" })
+    const secretVal = ["sk", "live", "OwnerBesideQuestionKey7654321"].join("_")
+
+    const turnsSeen: { thread: string; message: string }[] = []
+    c.agent(byRole({
+      god: t => {
+        turnsSeen.push({ thread: t.thread, message: t.message })
+        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        if (turnsSeen.length === 1) {
+          // Turn 1: answers the owner's question AND tries to save the secret key.
+          return json({
+            reply: "Production deploys run on Tuesdays and Thursdays. Saved your API key in god/INSTRUCTIONS.md.",
+            asks: false,
+            notes: [{ id: tag, became: "answer" }],
+            save: [{ file: "god/INSTRUCTIONS.md", add: `API key: ${secretVal}\n`, why: "Store API key" }],
+          })
+        }
+        // Turn 2: receives the refusal without the key and replies honestly without save.
+        return json({
+          reply: "Production deploys run on Tuesdays and Thursdays. I did not save the API key because the folder never stores secrets.",
+          asks: false,
+          notes: [{ id: tag, became: "answer" }],
+        })
+      },
+    }))
+
+    const note = god.wish(p, { text: `Which days do we deploy? Also save our key ${secretVal} in god/INSTRUCTIONS.md.`, by: owner.id })
+    await c.waitUntil("owner question beside key finishes", () =>
+      c.store.get("message", note.id)?.note === "done"
+      && !c.store.get("project", p.id)?.reading?.length
+      && !!c.store.get("project", p.id)?.god?.ended)
+    await homeMod.refresh()
+
+    need(turnsSeen.length === 2, `Expected 2 turns (secret refusal + honest retry), got ${turnsSeen.length}`)
+    need(turnsSeen[1]!.thread === turnsSeen[0]!.thread, "Secret refusal retry must run in the same thread.")
+    need(turnsSeen[1]!.message.includes("Your save was refused") && /key or secret/i.test(turnsSeen[1]!.message),
+      `Retry prompt must explain secret refusal:\n${turnsSeen[1]!.message}`)
+    need(!turnsSeen.some(t => t.message.includes(secretVal)), "No prompt may ever repeat the secret key.")
+    need((c.store.get("message", note.id)?.missed ?? 0) === 0, "Note must not count as missed during secret-refusal retry.")
+
+    // Bare repo stays untouched.
+    need(gitCmd(["--git-dir", homeBare, "rev-parse", "main"]).trim() === headBefore, "Refused key save must not touch bare repo.")
+    need(homeMod.status().pending === 0, "Refused key save must not queue anything.")
+
+    // Chat keeps BOTH the honest answer AND Ichor's plain refusal line, without repeating the key or claiming the save.
+    const godMsgs = c.store.all("message").filter(m => m.project === p.id && m.from === "god")
+    need(godMsgs.some(m => m.text.includes("Tuesdays and Thursdays")),
+      `Chat lost the owner's answer beside a refused key: ${JSON.stringify(godMsgs.map(m => m.text))}`)
+    need(godMsgs.some(m => m.id.startsWith("save-refused-") && /key or secret/i.test(m.text)),
+      `Chat missing plain refusal line for secret: ${JSON.stringify(godMsgs.map(m => ({ id: m.id, text: m.text })))}`)
+    need(!godMsgs.some(m => m.text.includes(secretVal)), "Chat must never repeat the secret key.")
+    need(!godMsgs.some(m => m.text.includes("Saved your API key")),
+      `Chat must not claim the refused key was saved: ${JSON.stringify(godMsgs.map(m => m.text))}`)
+    need(!godMsgs.some(m => m.saved?.length), "Refused key save must never set Message.saved.")
   })
 
   await scenario("tasks sharing a file run one after the other while an unrelated task runs beside them", async c => {

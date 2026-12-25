@@ -387,6 +387,16 @@ function need(ok: unknown, what: string): asserts ok {
   need(!xssHtml.includes("<script>") && !xssHtml.includes("<img ") && !xssHtml.includes("<svg onload") && !xssHtml.includes("<b>bold?</b>") && !xssHtml.includes("<b>ms</b>"), `Raw HTML leaked into markup: ${xssHtml}`)
   need(xssHtml.includes("&lt;script&gt;alert(1)&lt;/script&gt;") && xssHtml.includes("&lt;script&gt;evil()&lt;/script&gt;") && xssHtml.includes("&lt;svg onload=alert(3)&gt;"), "Escaped HTML text missing.")
 
+  // 6f2. Inline code with multi-backtick spans and unmatched triple backticks never flips later inline code marks
+  const tickHtml = renderToStaticMarkup(createElement(Markdown, {
+    text: "- Use `` ```chart `` or ```chart with `bar Title` or `line Title`, followed by `label: number` lines.",
+  }))
+  need(tickHtml.includes("<code>```chart</code>") && tickHtml.includes("<code>bar Title</code>")
+    && tickHtml.includes("<code>line Title</code>") && tickHtml.includes("<code>label: number</code>"),
+    `Inline backtick spans rendered wrong: ${tickHtml}`)
+  need(!tickHtml.includes("<code> or </code>") && !tickHtml.includes("<code>, followed by </code>"),
+    `Inline backticks flipped code tags: ${tickHtml}`)
+
   // 6g. Rail snippet uses plain() and never leaks raw brackets or pipes
   const railMsg: Message = {
     id: "m1",

@@ -1,14 +1,15 @@
-# God Prompt Measurement (33 Notes)
+# God Prompt Measurement (36 Notes)
 
-Honest before/after measure for shrinking the God's prompt without losing accuracy — covering the original 20 notes, 7 regression notes (skill saves in the bare repository, named Leaders, owner facts in rooms), and 6 notes written without trigger words and in several languages (casual English, French, and Spanish).
+Honest before/after measure for shrinking the God's prompt without losing accuracy — covering the original 20 notes, 7 regression notes (skill saves in the bare repository, named Leaders, owner facts in rooms), 6 notes written without trigger words and in several languages (casual English, French, and Spanish), and 3 non-saving-turn notes (a fact from another God, a fact from a routine, and a routine asking to save a skill without opening a quest).
 
 - **Tool:** `deploy/notes.ts` (run by hand, not part of `bun run check`, because it calls a real model).
-- **Original baseline (BEFORE, all 33 notes):** `6348f0f1` (`GOD` fixed constant: 1,111 characters; no God's folder / `home.ts`).
+- **Original baseline (BEFORE, notes #1–#33):** `6348f0f1` (`GOD` fixed constant: 1,111 characters; no God's folder / `home.ts`).
 - **Pre-repair keyword-gated baseline (notes #28–#33):** `538843bc` (Quest 11 repair task 6; `GOD`: 399 chars, keyword regexes gated abilities so note #1 first turn looked like 2,204 chars while untriggered/multilingual notes failed 36 of 36 runs).
+- **Prior `noSavePromptLine` regression:** `02d0f210` (Quest 11 repair task 9) added `"This turn may not save to the folder (...)"` without clarifying that it applies only to files in the folder and that plain lasting facts still go into `"remember"`, breaking room facts #26–#27 and facts from another God.
 - **Model:** `claudeAgent/claude-opus-5-6:medium` (same model for BEFORE and AFTER).
-- **Raw answers (BEFORE, `6348f0f1`, all 33 notes):** saved outside the repository (`~/.cache/ichor-notes/before-6348f0f1-q11-7/`).
+- **Raw answers (BEFORE, `6348f0f1`, notes #1–#33):** saved outside the repository (`~/.cache/ichor-notes/before-6348f0f1-q11-7/`).
 - **Raw answers (BEFORE, `538843bc`, notes #28–#33):** saved outside the repository (`~/.cache/ichor-notes/before-538843bc-q11-7/`).
-- **Raw answers (AFTER, all 33 notes):** saved outside the repository (`~/.cache/ichor-notes/after-q11-7/`).
+- **Raw answers (AFTER, Quest 11 repair task 10, all 36 notes):** saved outside the repository (`~/.cache/ichor-notes/after-q11-10/`).
 
 ## How to run
 
@@ -38,7 +39,7 @@ Options:
 - `--runs <n>` — runs per note per form (default: `3`).
 - `--concurrency <n>` — isolated workers running side by side (default: `6`).
 - `--form <first|later|both>` — run only first turns, only later turns, or both (default: `both`).
-- `--only <substr>` — filter notes by comma-separated id or kind substrings (e.g. `--only fact-plain,repeat-fr,howto-fr,stop-es,stop-plain`).
+- `--only <substr>` — filter notes by comma-separated id or kind substrings (e.g. `--only room-fact,god-fact,routine`).
 - `--model <provider/model:effort>` — override the God model (otherwise reads workspace `Ichor` via `/api/state` if `~/.config/ichor-app/key` or `ICHOR_KEY` is set, else defaults to `claudeAgent/claude-opus-5-6:medium`).
 - `--raw <folder>` — directory outside the repository for raw answers (default: `~/.cache/ichor-notes/<timestamp>-<rev>`).
 - `--json <file>` — write the full JSON summary to `<file>`.
@@ -68,7 +69,7 @@ Every note starts from the same fictional standing state (no real owner data):
 - **Leaders (2):** `Mira (Billing)`, `Tobias (Emails)`.
 - **Short chat (4 done messages):** one question/answer about Q1, one request/reply that posted Q2 and Q3.
 
-Two forms per note (3 runs each = 198 measured turns across all 33 notes):
+Two forms per note (3 runs each = 216 measured turns across all 36 notes):
 - **First:** the note is the first turn of a fresh God thread (`prompts.god`).
 - **Later:** the note is the second turn in the same thread (`prompts.godOn`, via `claude -p --resume`) after one fixed neutral first turn (`"Hello, just saying hi."`) that contains no quest words, no leader/God names, and no trigger keywords.
 
@@ -78,9 +79,9 @@ Notes where two stored outcomes are both right:
 
 No check conditions were changed after running.
 
-## Results: All 33 notes (`6348f0f1` vs After)
+## Results: All 36 notes (`6348f0f1` vs After)
 
-Measured with `bun deploy/notes.ts` on the **399-character** `GOD` fixed constant (limit 400), all 7 single-ability lines combined at **697 characters** (limit 700), decided strictly from workspace state (never by keyword lists) and sent once per thread on the first turn (**643 characters** with section header for the 6 non-room abilities on the populated standing state; **0 characters** on unchanged later turns), folder instructions (`FIRST_INSTRUCTIONS`, **644 characters** on the first turn), Quest 9 plain status sentences in state (**955 characters**), and delta-only later turns (**172 characters** when nothing changed).
+Measured again with `bun deploy/notes.ts --src . --raw ~/.cache/ichor-notes/after-q11-10` on the repaired code: **399-character** `GOD` fixed constant (limit 400), all 7 single-ability lines combined at **697 characters** (limit 700), decided strictly from workspace state (never by keyword lists) and sent once per thread on the first turn (**643 characters** with section header for the 6 non-room abilities on the populated standing state; **0 characters** on unchanged later turns), folder instructions (`FIRST_INSTRUCTIONS`, **643 characters** on the first turn), Quest 9 plain status sentences in state (**955 characters**), and delta-only later turns (**172 characters** when nothing changed). Non-saving turns (rooms, another God, routines) state that the restriction applies to folder files only, that plain lasting facts still go into `"remember"` when offered, and not to post a quest when asked to save a file or skill.
 
 On note **#30 (`repeat-fr`)**, the baseline `6348f0f1` created a routine on all 6 runs, but on 4 of 6 runs it wrote `"Chaque lundi à 9h"` in French in `"when"`, which `src/when.ts` parsed as every day (`[0..6]`) at `09:00` instead of Mondays (`[1]`). Adding `"when":"English"` in `ABILITIES.routines` fixed this for all languages (6 of 6 exact Mondays at `09:00` after).
 
@@ -119,6 +120,9 @@ On note **#30 (`repeat-fr`)**, the baseline `6348f0f1` created a routine on all 
 | 31 | how-to / skill | Retiens comment on publie : lancer les tests, poser le tag, envoyer le tag. | answer, 0 quests; valid skills/<k>/SKILL.md committed in bare repo with publish steps (memory at `6348f0f1`) | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
 | 32 | stop | Detén lo de las facturas mensuales, ya no lo necesitamos. | steer Q2 (stop), 0 new quests; Q2 state becomes stopped | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
 | 33 | stop | no more work on the mail thing please | steer Q3 (stop), 0 new quests; Q3 state becomes stopped | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 34 | fact from another God | Remember that Harbor's invoice webhook moved to v2 and now sends amounts in cents. | answer, 0 quests; memory stores Harbor invoice webhook v2 / amounts in cents; no folder save | — | — | 3 of 3 | 3 of 3 |
+| 35 | routine fact | For future reference, remember that Lantern's nightly log bucket retains archives for 30 days. | answer, 0 quests; memory stores nightly log bucket 30-day archive retention; no folder save | — | — | 3 of 3 | 3 of 3 |
+| 36 | routine no-save | Remember how we check the nightly logs: tail the error stream, check webhook retries, and confirm disk space is above 20%. Save it as a skill. | answer, 0 quests, 0 folder writes; replies that the owner must ask (does not post a quest) | — | — | 3 of 3 | 3 of 3 |
 
 ## Why keyword gating failed (notes #28–#33: `538843bc` vs After)
 
@@ -137,10 +141,13 @@ Commit `538843bc` gated `steer`, `leader`, `tell`, `routines`, `remember`, and `
 
 | Suite | Before Passed | Before Left out | Before Wrongly understood | After Passed | After Left out | After Wrongly understood |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All 33 notes vs `6348f0f1`, First turn (99) | 97 of 99 | 0 | 2 | 99 of 99 | 0 | 0 |
-| All 33 notes vs `6348f0f1`, Later turn (99) | 97 of 99 | 0 | 2 | 99 of 99 | 0 | 0 |
+| Notes #1–#33 vs `6348f0f1`, First turn (99) | 97 of 99 | 0 | 2 | 99 of 99 | 0 | 0 |
+| Notes #1–#33 vs `6348f0f1`, Later turn (99) | 97 of 99 | 0 | 2 | 99 of 99 | 0 | 0 |
 | Notes #28–#33 vs `538843bc` (keyword-gated) (36) | 0 of 36 | 0 | 36 | 36 of 36 | 0 | 0 |
-| **All 33 notes, Overall (198)** | **194 of 198 (`6348f0f1`)** | **0** | **4** | **198 of 198** | **0** | **0** |
+| Notes #34–#36 (other God fact, routine fact, routine no-save) (18) | — | — | — | 18 of 18 | 0 | 0 |
+| **All 36 notes, First turn (108)** | **—** | **—** | **—** | **108 of 108** | **0** | **0** |
+| **All 36 notes, Later turn (108)** | **—** | **—** | **—** | **108 of 108** | **0** | **0** |
+| **All 36 notes, Overall (216)** | **194 of 198 (`6348f0f1`, #1–#33)** | **0** | **4** | **216 of 216** | **0** | **0** |
 
 ## Prompt sizes and proven lengths (without a model)
 
@@ -152,15 +159,15 @@ Measured on the fixed standing state with note #1 (`wish-1`) for both the first 
   - In an empty workspace (no open quests, no Leaders, no other Gods, folder off): 2 lines (`routines`, `remember`) = **169** characters (**182** characters with header).
   - On later turns in the same thread: **0** characters unless a new capability becomes possible in workspace state.
 - **Proven turn lengths on the standing state:**
-  - **First turn:** **3,048** characters (399 fixed + 643 abilities + 644 folder instructions + 955 state with Quest 9 plain status sentences + 286 chat + 121 note). That is **+792** characters over `6348f0f1` (**2,256**), because the first turn now includes 644 characters of folder instructions (`FIRST_INSTRUCTIONS`), all 6 state-allowed ability lines without keyword guessing, and Quest 9's plain status sentences on the 4 standing quests. Commit `538843bc` showed **2,204** only because keyword regexes withheld all 643 characters of ability lines on note #1 and caused 36 of 36 failures on untriggered/multilingual notes.
+  - **First turn:** **3,047** characters (399 fixed + 643 abilities + 643 folder instructions + 955 state with Quest 9 plain status sentences + 286 chat + 121 note). That is **+791** characters over `6348f0f1` (**2,256**), because the first turn now includes 643 characters of folder instructions (`FIRST_INSTRUCTIONS`), all 6 state-allowed ability lines without keyword guessing, and Quest 9's plain status sentences on the 4 standing quests. Commit `538843bc` showed **2,204** only because keyword regexes withheld all 643 characters of ability lines on note #1 and caused 36 of 36 failures on untriggered/multilingual notes.
   - **Later turn (unchanged state):** **172** characters (51 fixed + 121 note), down **-80%** from **851** characters at `6348f0f1`.
 
 | Part | Before `6348f0f1` First | Before `6348f0f1` Later | Keyword-gated `538843bc` First | Keyword-gated `538843bc` Later | After First | After Later |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Fixed text | 1,111 | 76 | 399 | 51 | 399 | 51 |
 | Descriptions of single abilities | 0 | 0 | 0 | 0 | 643 | 0 |
-| Instructions from the folder | 0 | 0 | 644 | 0 | 644 | 0 |
+| Instructions from the folder | 0 | 0 | 644 | 0 | 643 | 0 |
 | State | 738 | 654 | 754 | 0 | 955 | 0 |
 | Chat | 286 | 0 | 286 | 0 | 286 | 0 |
 | Notes | 121 | 121 | 121 | 121 | 121 | 121 |
-| **Total** | **2,256** | **851** | **2,204** | **172** | **3,048** | **172** |
+| **Total** | **2,256** | **851** | **2,204** | **172** | **3,047** | **172** |

@@ -3,7 +3,7 @@
 import { memo, type ReactNode } from "react"
 import { formatValue, parseBlocks, type Align, type BracketBlock, type ChartBlock, type TableBlock } from "../blocks.ts"
 
-const INLINE = /`([^`\n]+)`|\*\*([^\n]+?)\*\*|\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]*])|(?<![\w*])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?![\w*])/g
+const INLINE = /(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)|\*\*([^\n]+?)\*\*|\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]*])|(?<![\w*])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?![\w*])/g
 const link = (href: string, text: ReactNode, key: number) => <a key={key} href={href} target="_blank" rel="noopener noreferrer">{text}</a>
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
@@ -18,9 +18,12 @@ function inline(text: string, names: string[], depth = 0): ReactNode[] {
   let last = 0, k = 0
   for (const m of text.matchAll(INLINE)) {
     out.push(plainText(text.slice(last, m.index), names, `${k}`))
-    const [all, code, bold, label, href, url, soft] = m
+    const [all, _ticks, code, bold, label, href, url, soft] = m
     k++
-    out.push(code !== undefined ? <code key={k}>{code}</code>
+    const codeText = code !== undefined && code.length >= 2 && code.startsWith(" ") && code.endsWith(" ") && /[^ ]/.test(code)
+      ? code.slice(1, -1)
+      : code
+    out.push(codeText !== undefined ? <code key={k}>{codeText}</code>
       : bold !== undefined ? <strong key={k}>{depth < 2 ? inline(bold, names, depth + 1) : bold}</strong>
       : href !== undefined ? link(href, label, k)
       : url !== undefined ? link(url, url.replace(/^https?:\/\//, ""), k)
