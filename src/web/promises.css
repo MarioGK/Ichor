@@ -130,7 +130,7 @@
   .shot-close,
   .quest .orders button,
   .quest .open,
-  .suggest-card .orders button { min-height: 42px }
+  .suggest-card .orders button { min-height: 44px }
 }
 
 /* --- Nightly improve suggestion cards --- */

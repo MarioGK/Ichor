@@ -10,8 +10,8 @@ import { Notifications } from "./notify.tsx"
 import { Field, go, Icon, Known, Person, short, Sigil, size, span, Sure, Tile, WorkspaceLogo, workspaceSigil } from "./ui.tsx"
 
 const tiers: [Tier, string, string][] = [["god", "God", "Listens and posts quests"], ["leader", "Leader", "Plans and leads"], ["party", "Party", "Builds and tests"], ["judge", "Judge", "Tries to break it"], ["helper", "Helpers", "Small jobs on the side"]]
-const Top = ({ title, back, label, icon }: { title: string; back: string; label: string; icon?: ReactNode }) =>
-  <header className="bar-top"><button className="icon-button back always" aria-label={label} title={label} onClick={() => go(back)}><Icon name="back" /></button>{icon}<h1>{title}</h1></header>
+const Top = ({ title, back, label, icon, always = true }: { title: string; back: string; label: string; icon?: ReactNode; always?: boolean }) =>
+  <header className="bar-top"><button className={always ? "icon-button back always" : "icon-button back"} aria-label={label} title={label} onClick={() => go(back)}><Icon name="back" /></button>{icon}<h1>{title}</h1></header>
 
 export function Workspace({ p }: { p: Project }) {
   const live = useLive()
@@ -29,12 +29,12 @@ export function Workspace({ p }: { p: Project }) {
     <Top title={p.name} back={`w/${p.id}`} label="Back to the God" icon={<Tile kind="workspace" id={p.id} size={32} />} />
     <div className="page"><div className="column form">
       <section><h2>Workspace</h2>
-        <label>Name<Field value={p.name} save={name => name && set({ name })} maxLength={60} /></label>
-        <label>Address of the repository<Field value={p.url} save={url => url && set({ url })} /></label>
-        <label>Main branch<Field value={p.branch} save={branch => branch && set({ branch })} /></label>
-        <label>When a quest passes<select value={p.push} onChange={e => set({ push: e.target.value as Project["push"] })}><option value="alone">Push to {p.branch} by itself</option><option value="ask">Ask me first</option></select></label>
-        <label>Address that says which commit runs<Field value={p.live ?? ""} save={live => set({ live })} maxLength={500} placeholder="https://app.example.com/health" /></label>
-        <p className="dim">For a project that deploys itself; a quest is then delivered only when its commit runs.</p>
+        <label>Name<Field value={p.name} save={name => name ? set({ name }) : null} maxLength={60} /></label>
+        <label>Address of the repository<Field value={p.url} save={url => url ? set({ url }) : null} /></label>
+        <label>Main branch<Field value={p.branch} save={branch => branch ? set({ branch }) : null} /></label>
+        <label>When a quest passes<select value={p.push} onChange={e => set({ push: e.target.value as Project["push"] })}><option value="alone">Add to {p.branch} by itself</option><option value="ask">Ask me first</option></select></label>
+        <label>Live site health address<Field value={p.live ?? ""} save={live => set({ live })} maxLength={500} placeholder="https://app.example.com/health" /></label>
+        <p className="dim">For a project that deploys itself; a quest finishes only when the live site runs the new version.</p>
       </section>
       <LogoSection p={p} />
       <section><h2>Servers</h2>
@@ -234,7 +234,7 @@ function Models({ name, what, model, allowed, setModel, setAllowed }: { name: st
   const [text, write] = useState("")
   const add = () => { const m = text.trim(); if (m && !allowed.includes(m)) setAllowed([...allowed, m]); write("") }
   return <div className="tier">
-    <label><span>{name}<small>{what}</small></span><Field value={model} save={m => m && setModel(m)} list="models" aria-label={`Model of the ${name}`} placeholder="provider/model:effort" /></label>
+    <label><span>{name}<small>{what}</small></span><Field value={model} save={m => m ? setModel(m) : null} list="models" aria-label={`Model of the ${name}`} placeholder="provider/model:effort" /></label>
     <details>
       <summary>{allowed.length ? `${allowed.length} more allowed` : "No other model allowed"}</summary>
       <ul className="chips">{allowed.map(m => <li key={m}>{m}<button type="button" className="icon-button" aria-label={`Do not allow ${m}`} onClick={() => setAllowed(allowed.filter(x => x !== m))}><Icon name="close" size={12} /></button></li>)}</ul>
@@ -262,7 +262,7 @@ export function RoomSettings({ room }: { room: Room }) {
     <Top title={room.name} back={`r/${room.id}`} label="Back to the room" />
     <div className="page"><div className="column form">
       {owner && <section><h2>Room</h2>
-        <label>Name<Field value={room.name} save={name => name && order("room", { id: room.id, name })} maxLength={60} /></label>
+        <label>Name<Field value={room.name} save={name => name ? order("room", { id: room.id, name }) : null} maxLength={60} /></label>
         <fieldset><legend>Gods in it</legend>{gods.map(p => <label key={p.id} className="check"><input type="checkbox" checked={room.gods.includes(p.id)} onChange={e => order("room", { id: room.id, gods: e.target.checked ? [...room.gods, p.id] : room.gods.filter(x => x !== p.id) })} /><Tile kind="workspace" id={p.id} size={20} /><span>{p.name}</span></label>)}</fieldset>
       </section>}
       <section><h2>People</h2>
@@ -297,20 +297,32 @@ const STRENGTH_CHOICES: readonly [Strength, string][] = [
   ["wild", "Wild"],
 ]
 
-export function Device() {
+export function Device({ section }: { section?: string }) {
   const live = useLive()
   const p = useSyncExternalStore(subscribePrefs, prefs)
   const plateRef = useRef<HTMLDivElement>(null)
+  const addSectionRef = useRef<HTMLElement>(null)
+  const addUrlRef = useRef<HTMLInputElement>(null)
   const owner = live.me?.role !== "guest"
   const archivedProjects = owner ? live.project.filter(x => x.archived).sort((a, b) => a.name.localeCompare(b.name)) : []
   const archivedRooms = owner ? live.room.filter(r => r.archived).sort((a, b) => a.name.localeCompare(b.name)) : []
+
+  useEffect(() => {
+    if (section !== "add" || !owner) return
+    const raf = requestAnimationFrame(() => {
+      addSectionRef.current?.scrollIntoView({ block: "start" })
+      addUrlRef.current?.focus()
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [section, owner])
+
   const add = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const form = e.currentTarget, data = new FormData(form)
     if (order("project", { url: String(data.get("url")).trim(), name: String(data.get("name")).trim() || undefined, branch: String(data.get("branch")).trim() || undefined })) form.reset()
   }
   return <>
-    <Top title="Settings" back="menu" label="Back to the menu" />
+    <Top title="Settings" back="menu" label="Back to the menu" always={false} />
     <div className="page"><div className="column form">
       <Notifications />
       <VoiceSettings />
@@ -404,9 +416,9 @@ export function Device() {
           ))}
         </div>
       </section>
-      {owner && <section><h2>Add a workspace</h2>
+      {owner && <section ref={addSectionRef} id="add-workspace"><h2>Add a workspace</h2>
         <form className="stack" onSubmit={add}>
-          <label>Address of the repository<input name="url" required placeholder="https://github.com/you/app" autoCapitalize="none" spellCheck={false} /></label>
+          <label>Address of the repository<input ref={addUrlRef} name="url" required placeholder="https://github.com/you/app" autoCapitalize="none" spellCheck={false} /></label>
           <div className="two"><label>Name<input name="name" placeholder="From the address" maxLength={60} /></label><label>Main branch<input name="branch" placeholder="main" autoCapitalize="none" spellCheck={false} /></label></div>
           <div className="orders"><button className="go">Add the workspace</button></div>
         </form>
