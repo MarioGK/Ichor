@@ -5,7 +5,7 @@
 import { cleanQuest, due, sweepOld } from "./cleanup.ts"
 import { godFailed, godStep } from "./god.ts"
 import { probe } from "./going.ts"
-import { brief, cleanPath, delivered, heroFor, known, knows, overlap, rested, setField, sharedFiles, speak, tavernFor, touches } from "./leaders.ts"
+import { alike, brief, cleanPath, delivered, heroFor, known, knows, overlap, rested, setField, sharedFiles, speak, tavernFor, touches } from "./leaders.ts"
 import { read } from "./media.ts"
 import { allow, clearLimits, LIMIT, limitHit, pick, spent, type Wait } from "./models.ts"
 import { pictures } from "./proof.ts"
@@ -1728,7 +1728,60 @@ function checkProblems(a: { problems?: unknown; checks?: unknown }): string[] {
   return [...probs, ...badChecks]
 }
 
-type RawFinding = { text: string; weight: "must" | "later"; was?: number }
+type RawFinding = { text: string; weight: "must" | "later"; was?: number; asked?: { of?: number; what: string; saw: string } }
+
+const REPEAT_STOP = new Set(
+  "a an and are as at be been being but by can could did do does for from had has have in into is it its just no not of on only or see still that the their them then there these they this those to was were what when where which while who why will with above below also".split(" "),
+)
+const REPEAT_GENERIC = new Set(
+  "absent broken bug bugs error errors fail failed failing fails failure finding findings fix fixed issue issues missing problem problems working works wrong".split(" "),
+)
+
+function repeatTokens(s: string): string[] {
+  return [...new Set(
+    (s.toLowerCase().match(/[\p{L}\p{N}]+(?:[._/-][\p{L}\p{N}]+)*/gu) ?? [])
+      .filter(w => !REPEAT_STOP.has(w) && (w.length >= 2 || /^\d+$/.test(w))),
+  )]
+}
+
+const stemToken = (w: string) =>
+  w.length > 4 && w.endsWith("ies") ? `${w.slice(0, -3)}y`
+  : w.length > 4 && /(?:s|x|z|ch|sh)es$/.test(w) ? w.slice(0, -2)
+  : w.length > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1)
+  : w
+
+function covers(short: string, long: string): boolean {
+  const ns = normFinding(short), nl = normFinding(long)
+  if (!ns || !nl) return false
+  if (ns === nl) return true
+  const st = repeatTokens(short)
+  const nonGeneric = st.filter(w => !REPEAT_GENERIC.has(w))
+  if (!nonGeneric.length) return false
+  const lt = repeatTokens(long)
+  if (!lt.length) return false
+  const lSet = new Set(lt)
+  const lStem = new Set(lt.map(stemToken))
+  const lPref = new Set(lt.filter(w => w.length >= 6).map(w => w.slice(0, 6)))
+  const has = (w: string) => lSet.has(w) || lStem.has(stemToken(w)) || (w.length >= 6 && lPref.has(w.slice(0, 6)))
+  if (st.some(w => /^\d+$/.test(w) && !lSet.has(w))) return false
+  if (ns.length >= 10 && nl.includes(ns)) return true
+  let hit = 0, ngHit = 0
+  for (const w of st) {
+    if (!has(w)) continue
+    hit++
+    if (!REPEAT_GENERIC.has(w)) ngHit++
+  }
+  return (nonGeneric.length >= 2 && ngHit * 4 >= nonGeneric.length * 3)
+    || (nonGeneric.length === 1 && ngHit === 1 && st.length >= 2 && hit === st.length)
+}
+
+function askedRepeatsFinding(asked: { what: string; saw: string }, text: string, findingText: string): boolean {
+  if (normFinding(text) === normFinding(findingText)) return true
+  if (covers(asked.saw, findingText) || covers(findingText, asked.saw)) return true
+  if (covers(findingText, `${asked.what} ${asked.saw}`)) return true
+  if (asked.saw.length <= 2_000 && findingText.length <= 2_000 && alike(asked.saw, findingText)) return true
+  return false
+}
 
 function readRawFindings(a: { findings?: unknown; problems?: unknown }): RawFinding[] {
   const out: RawFinding[] = []
@@ -1761,14 +1814,15 @@ function readMissingAsked(raw: unknown): RawFinding[] {
   const out: RawFinding[] = []
   for (const item of list(raw, FINDINGS_MAX)) {
     if (!item || typeof item !== "object") continue
-    const rec = item as { of?: unknown; what?: unknown; there?: unknown; saw?: unknown }
+    const rec = item as { of?: unknown; what?: unknown; there?: unknown; saw?: unknown; was?: unknown }
     if (rec.there === true) continue
     const what = clean(rec.what, FINDING_MAX)
     const saw = clean(rec.saw, FINDING_MAX)
     const ofN = typeof rec.of === "number" && Number.isInteger(rec.of) && rec.of > 0 ? rec.of : undefined
+    const was = typeof rec.was === "number" && Number.isInteger(rec.was) && rec.was >= 0 ? rec.was : undefined
     const label = what || (ofN ? `wish ${ofN}` : "something asked for")
     const text = clean(`Asked for and not there: ${label}${saw ? ` (${saw})` : ""}`, FINDING_MAX)
-    if (text) out.push({ text, weight: "must" })
+    if (text) out.push({ text, weight: "must", was, asked: { of: ofN, what, saw } })
   }
   return out
 }
@@ -1799,15 +1853,30 @@ function applyFindings(
   gone: Set<number>,
   closeUnmentionedMusts: boolean,
 ): { findings: Finding[]; musts: { n: number; text: string; isNew: boolean }[]; hasLaterGiven: boolean } {
-  const findings: Finding[] = (earlier ?? []).map(f => ({ ...f, rounds: [...f.rounds] }))
+  const findings: Finding[] = (earlier ?? []).map(f => ({
+    ...f,
+    rounds: [...f.rounds],
+    ...(f.wishes?.length && { wishes: [...f.wishes] }),
+  }))
   const earlierByN = new Map(findings.map(f => [f.n, f]))
   const earlierByNorm = new Map(findings.map(f => [normFinding(f.text), f]))
+  const earlierByWish = new Map<number, Finding[]>()
+  for (const f of findings) {
+    for (const w of f.wishes ?? []) {
+      const arr = earlierByWish.get(w)
+      if (arr) arr.push(f)
+      else earlierByWish.set(w, [f])
+    }
+  }
   let nextN = 1 + Math.max(0, ...findings.map(f => f.n))
 
-  type Merged = { text: string; weight: "must" | "later"; prev?: Finding; isNew: boolean }
+  type Merged = { text: string; weight: "must" | "later"; prev?: Finding; isNew: boolean; fromAsked: boolean; wishes: number[] }
   const merged: Merged[] = []
   const mergedByNorm = new Map<string, Merged>()
+  const pushWish = (list: number[], ofN?: number) => { if (ofN !== undefined && !list.includes(ofN)) list.push(ofN) }
+
   for (const item of incoming) {
+    if (item.asked) continue
     const norm = normFinding(item.text)
     if (!norm) continue
     const byWas = item.was !== undefined && item.was > 0 ? earlierByN.get(item.was) : undefined
@@ -1828,7 +1897,59 @@ function applyFindings(
         cur.isNew = false
       }
     } else {
-      const m: Merged = { text: item.text, weight: item.weight, prev, isNew: itemIsNew }
+      const m: Merged = { text: item.text, weight: item.weight, prev, isNew: itemIsNew, fromAsked: false, wishes: [] }
+      merged.push(m)
+      mergedByNorm.set(norm, m)
+    }
+  }
+
+  const usedWishPrev = new Set<number>()
+  for (const item of incoming) {
+    if (!item.asked) continue
+    const norm = normFinding(item.text)
+    if (!norm) continue
+    const byWas = item.was !== undefined && item.was > 0 ? earlierByN.get(item.was) : undefined
+    const byNorm = earlierByNorm.get(norm)
+    const sameRoundMust = merged.find(m => !m.fromAsked && m.weight === "must" && askedRepeatsFinding(item.asked!, item.text, m.text))
+    if (sameRoundMust) {
+      pushWish(sameRoundMust.wishes, item.asked.of)
+      if ((item.was !== undefined && item.was > 0) || byNorm) {
+        sameRoundMust.isNew = false
+        if (!sameRoundMust.prev) sameRoundMust.prev = byWas ?? byNorm
+      }
+      continue
+    }
+
+    let prev: Finding | undefined
+    let itemIsNew: boolean
+    if (item.was !== undefined && item.was > 0) {
+      prev = byWas ?? byNorm
+      itemIsNew = false
+    } else if (item.was === 0) {
+      prev = byNorm
+      itemIsNew = !prev
+    } else {
+      const byWish = item.asked.of !== undefined ? earlierByWish.get(item.asked.of) : undefined
+      const picked = byWish?.find(f => f.open && !usedWishPrev.has(f.n)) ?? byWish?.find(f => !usedWishPrev.has(f.n)) ?? byWish?.[0]
+      prev = byNorm ?? picked
+      if (picked && prev === picked) usedWishPrev.add(picked.n)
+      itemIsNew = !prev && item.asked.of !== undefined
+    }
+
+    const cur = mergedByNorm.get(norm)
+    if (cur) {
+      if (!cur.prev && prev) cur.prev = prev
+      pushWish(cur.wishes, item.asked.of)
+      if (cur.weight !== "must") {
+        cur.text = item.text
+        cur.weight = "must"
+        cur.isNew = !cur.prev && itemIsNew
+      } else {
+        cur.isNew = cur.isNew && itemIsNew
+      }
+    } else {
+      const wishes = item.asked.of !== undefined ? [item.asked.of] : []
+      const m: Merged = { text: item.text, weight: "must", prev, isNew: itemIsNew, fromAsked: true, wishes }
       merged.push(m)
       mergedByNorm.set(norm, m)
     }
@@ -1844,6 +1965,11 @@ function applyFindings(
   const musts: { n: number; text: string; isNew: boolean }[] = []
   let hasLaterGiven = false
 
+  const addWishes = (entry: Finding, ws: number[]) => {
+    if (!ws.length) return
+    entry.wishes = [...new Set([...(entry.wishes ?? []), ...ws])]
+  }
+
   for (const m of merged) {
     let entry: Finding
     if (m.prev && !claimedEarlier.has(m.prev.n) && !(m.weight === "later" && m.prev.weight === "must" && mustClaims.has(m.prev.n))) {
@@ -1852,9 +1978,11 @@ function applyFindings(
       if (!entry.rounds.includes(round)) entry.rounds.push(round)
       entry.open = true
       if (m.weight === "must") entry.weight = "must"
+      addWishes(entry, m.wishes)
       claimedEarlier.add(m.prev.n)
     } else {
       entry = { n: nextN++, text: m.text, weight: m.weight, rounds: [round], open: true }
+      addWishes(entry, m.wishes)
       findings.push(entry)
     }
     mentioned.add(entry.n)

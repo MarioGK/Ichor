@@ -123,6 +123,8 @@ export type Finding = {
   weight: "must" | "later"
   rounds: number[]
   open: boolean
+  /** Wish numbers from `asked` that were missing with this finding. */
+  wishes?: number[]
 }
 export type Shot = { id: string; what: string; by: "judge" | "builder"; n?: number }
 export type FailCause = "fault" | "merge" | "limit" | "server" | "answer"
