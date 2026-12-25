@@ -102,7 +102,7 @@ const watch = (f: () => void) => {
   timer ??= setInterval(() => { tick = Date.now(); for (const g of ticking) g() }, 1000)
   return () => { ticking.delete(f); if (!ticking.size) { clearInterval(timer); timer = undefined } }
 }
-export const useNow = () => useSyncExternalStore(watch, () => tick)
+export const useNow = () => useSyncExternalStore(watch, () => tick, () => tick)
 
 const hash = (s: string) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h) }
 const pick = (id: string) => sigils[hash(id) % sigils.length]!

@@ -43,9 +43,9 @@ const leaderActivity: Record<Quest["state"], string> = {
 }
 
 /** `full` is the card on the board. In the chat it is smaller and leads to the quest page. */
-export const QuestCard = memo(function QuestCard({ q, full, chosen, room, hideBuilt }: { q: Quest; full?: boolean; chosen?: boolean; room?: Room; hideBuilt?: boolean }) {
+export const QuestCard = memo(function QuestCard({ q, full, chosen, room, hideBuilt, guest }: { q: Quest; full?: boolean; chosen?: boolean; room?: Room; hideBuilt?: boolean; guest?: boolean }) {
   const role = useRole()
-  const owner = role !== "guest"
+  const owner = guest !== undefined ? !guest : role !== "guest"
   const locked = useProjectArchived(q.project)
   const canAct = owner && !locked
   const tasks = useTasks(q.id)

@@ -1,0 +1,78 @@
+/** Renders rich chat forms inside a message bubble: live quest cards, quest pictures, workspace logo, tables and charts. */
+import { Fragment } from "react"
+import type { BracketBlock } from "../blocks.ts"
+import type { Project, Quest, Room } from "../types.ts"
+import { Markdown } from "./markdown.tsx"
+import { Shots } from "./promises.tsx"
+import { QuestCard, questPath } from "./quest.tsx"
+import { StateIcon, stateWord, Tile } from "./ui.tsx"
+
+export type MessageBlocksProps = {
+  text: string
+  names?: string[]
+  /** True for God messages; false for people so bracket forms stay plain text. */
+  allowBrackets?: boolean
+  projectId?: string
+  projects?: Project[]
+  quests?: Quest[]
+  room?: Room
+  guest?: boolean
+  /** Quest IDs that already have a full QuestCard elsewhere in the stream. */
+  compactQuests?: readonly string[]
+}
+
+function QuestRef({ q, room, guest }: { q: Quest; room?: Room; guest?: boolean }) {
+  const inner = <>
+    <StateIcon state={q.state} size={14} />
+    <span className="md-quest-ref-n">{q.n !== undefined ? `Quest ${q.n}` : "Quest"}</span>
+    <span className="md-quest-ref-title">{q.title}</span>
+    <span className="md-quest-ref-state">{stateWord(q, guest)}</span>
+  </>
+  if (guest) return <div className="md-quest-ref" data-state={q.state}>{inner}</div>
+  return <a className="md-quest-ref" data-state={q.state} href={`#${questPath(q, room)}`}>{inner}</a>
+}
+
+export function MessageBlocks({
+  text,
+  names = [],
+  allowBrackets = false,
+  projectId,
+  projects = [],
+  quests = [],
+  room,
+  guest = false,
+  compactQuests,
+}: MessageBlocksProps) {
+  if (!allowBrackets) return <Markdown text={text} names={names} />
+
+  const seen = new Set<string>(compactQuests ?? [])
+  const findQuest = (n: number) => projectId
+    ? quests.find(q => q.project === projectId && q.n === n)
+    : undefined
+
+  const renderBracket = (b: BracketBlock, key: string) => {
+    if (b.kind === "quest") {
+      const q = findQuest(b.n)
+      if (!q) return <p key={key}>{b.raw}</p>
+      const questRoom = room && q.room === room.id ? room : undefined
+      if (seen.has(q.id)) return <QuestRef key={key} q={q} room={questRoom} guest={guest} />
+      seen.add(q.id)
+      return <div key={key} className="md-quest-card"><QuestCard q={q} room={questRoom} guest={guest} /></div>
+    }
+    if (b.kind === "pictures") {
+      const q = findQuest(b.n)
+      if (!q || !q.shots?.length) return <p key={key}>{b.raw}</p>
+      return <div key={key} className="md-pictures"><Shots shots={q.shots} heading={false} /></div>
+    }
+    if (b.kind === "logo") {
+      const project = projectId ? projects.find(p => p.id === projectId) : undefined
+      if (!project) return <p key={key}>{b.raw}</p>
+      return <div key={key} className="md-logo" role="img" aria-label={`${project.name} logo`}>
+        <Tile kind="workspace" id={project.id} />
+      </div>
+    }
+    return <Fragment key={key} />
+  }
+
+  return <Markdown text={text} names={names} renderBracket={renderBracket} />
+}

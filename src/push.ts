@@ -1,5 +1,6 @@
 /** Web Push devices, preferences, quiet hours, visibility and the delivery queue. Everything stays in auth.db. */
 import { db, https, live, origin, session, sha, tooMany, type Me } from "./auth.ts"
+import { lastTextEndsWithQuestion, plain } from "./blocks.ts"
 import * as rooms from "./rooms.ts"
 import { all, get, listen } from "./store.ts"
 import type { Change, Message, Quest, QuestState, Room } from "./types.ts"
@@ -288,8 +289,7 @@ export function isAsk(m: Message): boolean {
   if (m.from !== "god") return false
   if (typeof m.asks === "boolean") return m.asks
   if (m.quest) return false
-  const last = m.text.trimEnd().split("\n").at(-1)?.trimEnd() ?? ""
-  return last.endsWith("?")
+  return lastTextEndsWithQuestion(m.text, true)
 }
 
 const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -385,7 +385,14 @@ function buildPayload(me: Me, kind: QueueKind, data: QueueData): { payload: Push
     tag = `chat-${m.room ?? m.project}`
   }
   const url = m.room ? `/#r/${m.room}` : `/#w/${m.project}`
-  return { payload: { title, body: clip(m.text, 300), tag, url, badge: badgeOf(me), kind }, urgency: "high" }
+  const questTitle = (n: number) => {
+    if (!m.project) return undefined
+    const rawQ = all("quest").find(q => q.project === m.project && q.n === n)
+    const visible = rawQ ? rooms.view(me, "quest", rawQ) : undefined
+    return visible?.title
+  }
+  const body = clip(plain(m.text, { brackets: m.from === "god", questTitle, workspace: p?.name }), 300)
+  return { payload: { title, body, tag, url, badge: badgeOf(me), kind }, urgency: "high" }
 }
 
 // --- Store listener ---

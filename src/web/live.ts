@@ -71,15 +71,16 @@ const subscribeQuestTasks = (questId: string) => (f: () => void) => {
   }
 }
 const snapshot = () => now
-export const useLive = () => useSyncExternalStore(subscribe, snapshot)
-export const useAllTasks = () => useSyncExternalStore(subscribeAllTasks, () => allTasks)
+export const useLive = () => useSyncExternalStore(subscribe, snapshot, snapshot)
+export const useAllTasks = () => useSyncExternalStore(subscribeAllTasks, () => allTasks, () => allTasks)
 export function useTasks(questId: string) {
   const sub = useCallback((f: () => void) => subscribeQuestTasks(questId)(f), [questId])
-  return useSyncExternalStore(sub, () => tasksByQuest.get(questId) ?? EMPTY_TASKS)
+  const get = () => tasksByQuest.get(questId) ?? EMPTY_TASKS
+  return useSyncExternalStore(sub, get, get)
 }
-export const useLeader = (id?: string) => useSyncExternalStore(subscribe, () => (id ? leaderById.get(id) : undefined))
-export const useProjectArchived = (id?: string) => useSyncExternalStore(subscribe, () => !!(id && projectById.get(id)?.archived))
-export const useRole = () => useSyncExternalStore(subscribe, () => now.me?.role)
+export const useLeader = (id?: string) => useSyncExternalStore(subscribe, () => (id ? leaderById.get(id) : undefined), () => (id ? leaderById.get(id) : undefined))
+export const useProjectArchived = (id?: string) => useSyncExternalStore(subscribe, () => !!(id && projectById.get(id)?.archived), () => !!(id && projectById.get(id)?.archived))
+export const useRole = () => useSyncExternalStore(subscribe, () => now.me?.role, () => now.me?.role)
 
 // Many changes in one moment render once.
 const dirty = new Set<Kind>()
@@ -397,9 +398,11 @@ function open() {
 }
 // Somebody who comes back to the page does not wait for the next try.
 const nudge = () => { if (again && !document.hidden) { tries = 0; open() } }
-addEventListener("online", nudge)
-document.addEventListener("visibilitychange", nudge)
-open()
+if (typeof document !== "undefined") {
+  addEventListener("online", nudge)
+  document.addEventListener("visibilitychange", nudge)
+  open()
+}
 
 const HIDDEN_ORDERS = new Set(["quest", "tavern", "memory.add"])
 
