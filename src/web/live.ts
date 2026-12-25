@@ -53,7 +53,7 @@ export type FolderReply = {
   home?: HomeStatus
 }
 type Hello = { hello: string; me?: User; docs: Partial<All>; store?: Store; home?: HomeStatus; speech?: boolean }
-type Incoming = Hello | Change | FolderReply | { got: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { found: Found } | { store: Store }
+type Incoming = Hello | Change | FolderReply | { got: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] }
 
 const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, habit: true, settings: true }
 const names = Object.keys(kinds) as Kind[]
@@ -446,6 +446,7 @@ function take(m: Incoming) {
   else if ("here" in m) set({ here: { ...(pending.here ?? now.here), [m.here.room]: { users: m.here.users, typing: m.here.typing } } })
   else if ("invite" in m) set({ invite: m.invite })
   else if ("store" in m) set({ store: m.store })
+  else if ("role" in m) { if (liveMe) set({ me: liveMe = { ...liveMe, role: m.role } }) }
   else if ("found" in m) { for (const f of foundListeners) f(m.found) }
   else if ("home" in m || "homeFiles" in m || "homeFile" in m || "homeSaved" in m || "homeHistory" in m || "homeTakeBack" in m) {
     const reply = m as FolderReply
