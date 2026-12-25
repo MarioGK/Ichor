@@ -5,6 +5,11 @@ import type { Project, Quest, Task } from "./types.ts"
 const json = (shape: string) => `End your last message with one JSON block in \`\`\`json fences, exactly this shape, and nothing after it:\n${shape}`
 const part = (head: string, text: string | undefined) => text ? `\n${head}\n${text}\n` : ""
 const bullets = (list: string[] | undefined) => list?.map(x => `- ${x}`).join("\n").slice(-30_000)
+const fullBullets = (list: string[] | undefined) => list?.length ? list.map(x => `- ${x}`).join("\n") : undefined
+const oneLine = (text: string, max: number) => {
+  const s = text.replace(/\s+/g, " ").trim()
+  return s.length <= max ? s : `${s.slice(0, max - 1).trimEnd()}…`
+}
 
 /** The fixed part of the God's prompt. god.ts keeps it under 1,200 characters. */
 export const GOD = `You are the God of one workspace, the only one the person talks to. Never change code, files or branches yourself.
@@ -45,24 +50,32 @@ const modelGuide = (p: Project) => {
     : undefined
 }
 
-const PLAN_JSON = `{"summary":"the plan in one or two sentences","field":"","hard":1,"tasks":[{"n":1,"title":"short","plain":"what it is for, one plain sentence","brief":"complete","role":"builder","model":"","done_means":"","files":[],"after":[]}],"tests":["how it is tested"],"judge":"","risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`
+const PLAN_JSON = `{"summary":"plan in 1-2 sentences","field":"","hard":1,"tasks":[{"n":1,"title":"short","plain":"one plain sentence","brief":"complete","role":"builder","model":"","done_means":"","files":[],"after":[]}],"tests":["how to test"],"judge":"","risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`
+
+const PLAN_RULES = `Ichor runs tasks sharing a file one after the other, so list every file a task changes; group small edits to one file into one task. Put new code in new files where it fits.
+Never add a final task that only tests everything (the Judge does that), and never tell a builder to merge the main branch (Ichor does it).
+"role": "scout" reads and reports only, "builder" edits code, "tester" tests others' work; an independent Judge checks the whole at the end.
+"plain": one plain sentence of what the task is for, in the person's language, for someone who knows no code.
+"done_means": how a check proves the task done, from the repository and commands alone — never from a picture, a server or the long trial. "after": task numbers it needs first. "files": files it edits. "hard": 1 (trivial) to 5.
+"ask": true only when a person must review first: deletes unnamed data or features, costs a lot, or relies on a key guess.
+"field": your lasting field of work in 1-2 words (e.g. Quest page, Notifications), not from this quest's title; keep the current one if still right.
+"tavern": only what other Leaders need to know, usually empty. "helped": each (tag) above that helped.`
+
+export const shorter = (lines: string[]) => `Your plan is over the limit:
+${lines.map(l => `- ${l}`).join("\n")}
+
+Use fewer words or split the task so every part fits, and send the whole plan again in the same JSON block as before.`
 
 export const leader = (p: Project, q: Quest, x: { brief: string; tavern: string; files: string; remembered?: string }) =>
-  `You are the Leader of quest ${q.n} of the project "${p.name}" (main branch ${p.branch}). Plan it, do not build it. Read the repository first. You yourself change and push nothing; your builders commit and push.
+  `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). Plan only; read the repository first. Change and push nothing yourself; builders commit and push.
 
 ${x.brief}
 
 Quest: ${q.title}
 ${q.goal}
-${part("The person's own words:", bullets(q.words))}${part("What the God remembers (check before you rely on it; the request of today counts more):", x.remembered)}${part("New in the tavern, where the Leaders talk:", x.tavern)}${part("The owner about which model does what:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files sent with it:", x.files)}
-Cut the quest into as few tasks as make sense, and let them run side by side where they touch different files. A small quest is one task. Each task goes to one agent on some server, in a fresh checkout: its brief must say everything it needs.
-Ichor runs tasks with a shared file one after the other, so name every file a task changes; small tasks on the same file are better as one task.
-"role": "scout" looks and reports and changes nothing, "builder" changes code, "tester" tests what others built. You need no judge: an independent one checks the whole at the end.
-"plain": what the task is for, one sentence for somebody who knows no code, in the language of the person's words.
-"done_means": how a check shows that the task is done, from the repository and commands alone — never from a picture, a server or the long trial. "after": the numbers of the tasks whose result it needs. "files": what it will change. "hard": 1 (trivial) to 5.
-"ask": true only when a person should see the plan first: it deletes data or a feature that was not named, costs a lot, or you had to guess something important.
-"field": your lasting field of work in one or two words, such as Quest page or Notifications, not a word of this quest's title; keep the present one when it is still right.
-"tavern": only what another Leader needs to know, usually nothing. "helped": the (tag) of each note or skill above that helped you.
+${part("The person's own words:", bullets(q.words))}${part("God remembers (verify before relying on it; today's request wins):", x.remembered)}${part("New in the tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
+Use as few tasks as make sense (a small quest is one task), parallel where files differ. Each runs in a fresh checkout, so its brief must be self-contained.
+${PLAN_RULES}
 
 ${json(PLAN_JSON)}`
 
@@ -79,22 +92,15 @@ export const replan = (p: Project, q: Quest, x: {
     return `${t.n}. ${t.title}${branch}${brief}${doneMeans}\n${reasons.map((r, i) => `   - try ${i + 1}: ${r}`).join("\n")}`
   }).join("\n") || q.replanned
   const leftText = x.left.map(t => `${t.n}. ${t.title}: ${t.brief}${t.done_means ? ` (Done means: ${t.done_means})` : ""}`).join("\n")
-  return `You are the Leader of quest ${q.n} of the project "${p.name}" (main branch ${p.branch}). An earlier plan ran into trouble; make a new plan for only what is left, by another way. You are on the quest branch origin/${x.questBranch}, which already holds the finished work. Read the repository first. You yourself change and push nothing; your builders commit and push.
+  return `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). An earlier plan ran into trouble; plan ONLY what is left, by another way, on origin/${x.questBranch} (which holds finished work). Read the repository first. Change and push nothing yourself; builders commit and push.
 
 ${x.brief}
 
 Quest: ${q.title}
 ${q.goal}
-${part("The person's own words:", bullets(q.words))}${part("What the God remembers (check before you rely on it; the request of today counts more):", x.remembered)}${part("Finished tasks (already on the quest branch; keep their work and numbers):", doneText)}${part("What failed and why:", failedText)}${part("What was still left unfinished:", leftText)}${part("New in the tavern, where the Leaders talk:", x.tavern)}${part("The owner about which model does what:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files sent with it:", x.files)}
-Plan ONLY what is left, by another way that avoids what failed above. Do not redo finished tasks.
-Ichor runs tasks with a shared file one after the other, so name every file a task changes; small tasks on the same file are better as one task.
-Finished tasks stay with their numbers (${x.done.map(t => t.n).join(", ") || "none"}); you may name them in "after". Number the new tasks starting from ${x.startAt}.
-"role": "scout" looks and reports and changes nothing, "builder" changes code, "tester" tests what others built. You need no judge: an independent one checks the whole at the end.
-"plain": what the task is for, one sentence for somebody who knows no code, in the language of the person's words.
-"done_means": how a check shows that the task is done, from the repository and commands alone — never from a picture, a server or the long trial. "after": the numbers of the tasks whose result it needs. "files": what it will change. "hard": 1 (trivial) to 5.
-"ask": true only when a person should see the plan first: it deletes data or a feature that was not named, costs a lot, or you had to guess something important.
-"field": your lasting field of work in one or two words, such as Quest page or Notifications, not a word of this quest's title; keep the present one when it is still right.
-"tavern": only what another Leader needs to know, usually nothing. "helped": the (tag) of each note or skill above that helped you.
+${part("The person's own words:", bullets(q.words))}${part("God remembers (verify before relying on it; today's request wins):", x.remembered)}${part("Finished tasks (keep their work and numbers):", doneText)}${part("What failed and why:", failedText)}${part("Still unfinished:", leftText)}${part("New in the tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
+Plan ONLY what is left, avoiding what failed; do not redo finished tasks. Finished tasks keep their numbers (${x.done.map(t => t.n).join(", ") || "none"}) and may appear in "after"; number new tasks from ${x.startAt}.
+${PLAN_RULES}
 
 ${json(PLAN_JSON)}`
 }
@@ -133,6 +139,7 @@ export const repair = (p: Project, q: Quest, t: Task, x: {
   parked?: boolean; conflict?: string
   added?: string[]; mediaFiles?: string
   merge?: { other?: string; ours: string }
+  tasks?: Task[]
 }) => {
   const parked = x.parked
     ? `Unfinished work of an earlier try is already on this branch (${x.base}). Look at what is there, bring in origin/${x.questBranch} if it moved on, and go on from there.${x.conflict ? ` (Commits on origin/${x.conflict} conflicted with the parked work and were left out; inspect them if needed.)` : ""}`
@@ -141,16 +148,25 @@ export const repair = (p: Project, q: Quest, t: Task, x: {
     ? `${x.merge.other ? `- The other change: ${x.merge.other}\n` : ""}- This quest: ${x.merge.ours}`
     : undefined
   const files = t.files?.slice(0, 40)
-  const shape = `{"done":true,"result":"one plain sentence of what is there now, at most 160 characters","summary":"what you did, or what stops you when done is false","checks":[{"what":"the command you ran or what you looked at","passed":true,"saw":"what came out"}],"shots":[]}`
-  return `Do repair task ${t.n} of quest ${q.n} (${q.title}) in the project "${p.name}". You are on the branch ${x.branch}, made from ${x.base} (quest branch origin/${x.questBranch}).
+  const pendingBriefs = [t.brief, ...(x.tasks ?? []).filter(o => o.role === "repair" && o.state !== "done").map(o => o.brief)]
+  const earlier = (q.findings ?? [])
+    .filter(f => f.weight === "must" && f.text
+      && !q.left?.findings.includes(f.n)
+      && !pendingBriefs.some(b => b.includes(f.text)))
+    .map(f => oneLine(f.text, 200))
+  const mergeCheck = x.merge
+    ? `\nAfter the merge, compare \`git diff origin/${p.branch}...HEAD\` with \`git diff origin/${p.branch}...origin/${x.questBranch}\`: nothing of this quest may be gone.`
+    : ""
+  const shape = `{"done":true,"result":"what is there now, <=160 chars","summary":"what you did, or why done is false","checks":[{"what":"command or check","passed":true,"saw":"output"}],"shots":[]}`
+  return `Repair task ${t.n} of quest ${q.n} (${q.title}) in "${p.name}". Branch ${x.branch} from ${x.base} (quest branch origin/${x.questBranch}).
 
 Task: ${t.title}
 ${t.brief}
 Done means: ${t.done_means}
-${part("Files:", bullets(files))}${part("What each side wanted:", wanted)}${part("Added by the person since this task was made:", bullets(x.added))}${part("Files sent with it:", x.mediaFiles)}${part("Unfinished work from an earlier try:", parked)}${part("The try before did not work:", t.why)}
-Fix only what is listed above. Run the checks of the repository and look at the result as a user would. Then commit and run: git push -u origin HEAD:${x.branch}
-Never push to another branch.
-If you changed something visible, you may save up to 3 pictures under $HOME/ichor/shots/ (never commit them) and name them in "shots" as {"file":"/absolute/path.png","what":"what it shows"}. Leave "shots" empty when nothing visible changed.
+${part("Keep these passing:", fullBullets(q.plan?.tests))}${part("Repaired earlier, must not come back:", fullBullets(earlier))}${part("Files:", bullets(files))}${part("What each side wanted:", wanted)}${part("Added since this task was made:", bullets(x.added))}${part("Files sent:", x.mediaFiles)}${part("Unfinished work from an earlier try:", parked)}${part("Previous try failed:", t.why)}
+Make the smallest change that fixes the task, nothing else. If you change a rule or a prompt, measure again what it was measured by.${mergeCheck}
+Run repository checks, verify as a user would, commit, and run: git push -u origin HEAD:${x.branch} (never push to another branch).
+For visible changes, save up to 3 screenshots under $HOME/ichor/shots/ (never commit) as {"file":"/abs/path.png","what":"shows"}; else leave "shots" empty.
 
 ${json(shape)}`
 }
@@ -188,6 +204,7 @@ export const redoMerge = (questBranch: string, files: string[], branch: string, 
 Merge origin/${questBranch} into your branch, solve the conflicts in these files, and keep both sides:
 ${files.length ? bullets(files.slice(0, 40)) : "- the conflicting files"}
 ${part("The person also added this meanwhile:", bullets(added))}${part("Files sent with it:", mediaFiles)}
+After the merge, check \`git diff origin/${questBranch}...HEAD\`: nothing of this task's own work may be gone.
 Run the checks again, commit and run: git push -u origin HEAD:${branch}
 Never push to another branch. Then end with the same JSON block as asked before, covering your whole work.`
 
@@ -208,20 +225,21 @@ export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; k
   const earlier = q.findings?.length
     ? q.findings.map(f => `#${f.n} [${f.weight}, ${f.open ? "open" : "repaired"}]: ${f.text}`).join("\n")
     : undefined
-  return `You are the judge of quest ${q.n} in the project "${p.name}". Others built it on the branch you are on (compare with origin/${p.branch}). Believe nothing they say: try it yourself. Change no code, commit nothing and push nothing.
+  return `Judge quest ${q.n} in "${p.name}" on this branch (compare with origin/${p.branch}). Trust nothing claimed: verify yourself. Edit, commit and push nothing.
 
 Quest: ${q.title}
-${part("What was asked for (numbered; each counts):", wishes)}${part("Earlier findings:", earlier)}${part("The plan wanted these tests:", bullets(q.plan?.tests))}${part("The tasks, and what each had to show:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}`).join("\n"))}${part("Known from earlier (check before you rely on it; the request of today counts more; a hint of what to look at, never proof):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files sent with the quest:", x.files)}
-It passes when there is no "must" finding, everything asked for is really there, the checks of the repository pass, nothing else broke, and you would put it live now.
+${part("What was asked for (numbered; each counts):", wishes)}${part("Earlier findings:", earlier)}${part("The plan took this for granted (where it differs from the person's words, the words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks and Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}`).join("\n"))}${part("Known from earlier (hint only, never proof; today's request wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}
+Check every wish and every test to the end before answering, even after finding a fault, and report all faults at once.
+Passes when there is no "must" finding, every wish is met, repository checks pass, nothing else broke, and you would put it live now.
 "asked": every numbered wish above needs at least one entry; a wish that later words replaced is "there": true with that reason in "saw". When "there": false, set "was" as in "findings" (0 when new, else the earlier finding number).
-"findings": for each finding, "stops" is "must" (something asked for is missing, wrong, unsafe or broken) or "later" (small and nothing breaks). Whatever is unsafe, untrue or loses data is ALWAYS "must", however small. When unsure, use "must". "was" is 0 when new, else the number of the earlier finding that is still there or came back; what remains of a repaired finding but is a different problem is new (0).
+"findings": "stops" is "must" only for what is unsafe, loses data, is untrue or broken in normal use (including a failing repository check), or was asked for and is missing. Everything else is "later", including a fault needing several rare conditions at once. "was" is 0 when new, else the number of the earlier finding that is still there or came back; what remains of a repaired finding but is a different problem is new (0).
 "gone": numbers of earlier "later" findings that are no longer there.
-"built": when it passes, what is there now that was not there before, for the person who asked, in one plain sentence of at most 160 characters and in the language of the person's words, from what you saw yourself.
-"look": where the person sees the result, as a page, a command or an address, in one short line, empty when there is no useful place.
-Where something is visible, look at it and save pictures under $HOME/ichor/shots/ (never commit them), named in "shots" as [{"file":"/absolute/path.png","what":"what it shows"}]. Leave "shots" empty when nothing visible changed.
-"learned": only what will help on a later quest here, mostly nothing. "memory": short facts about this repository or the owner. "skills": a way of working that proved itself.
+"built": on pass, what is newly there in one plain sentence (<=160 chars), in the person's language, from what you saw.
+"look": one short line for where to see it (page, command or URL), or empty.
+For visible changes, inspect and save screenshots under $HOME/ichor/shots/ (never commit) as [{"file":"/abs/path.png","what":"shows"}]; else leave "shots" empty.
+"learned": only lasting help for later quests (mostly empty). "memory": short repo/owner facts. "skills": proven workflows.
 
-${json(`{"passed":true,"built":"what is there now, in one plain sentence of at most 160 characters","look":"where to see it, or empty","evidence":["what you ran or looked at, and what came out"],"asked":[{"of":1,"what":"one thing that was asked for","there":true,"saw":"what you ran or saw","was":0}],"findings":[{"text":"what must change, exact enough to repair it","stops":"must|later","was":0}],"gone":[],"shots":[],"learned":{"memory":[],"skills":[{"name":"","text":""}]}}`)}`
+${json(`{"passed":true,"built":"what is there now, <=160 chars","look":"where to see it, or empty","evidence":["what you ran/saw and output"],"asked":[{"of":1,"what":"one wish","there":true,"saw":"what you ran or saw","was":0}],"findings":[{"text":"exact fault to repair","stops":"must|later","was":0}],"gone":[],"shots":[],"learned":{"memory":[],"skills":[{"name":"","text":""}]}}`)}`
 }
 
 export const steer = (text: string, files = "") => `The person added this to the quest while you work:
