@@ -497,7 +497,7 @@ const built = await Bun.build({
   entrypoints: [harnessTsx],
   outdir: join(tmp, "dist"),
   target: "browser",
-  splitting: false,
+  splitting: true,
 })
 if (!built.success) {
   throw new Error(`Harness build failed: ${built.logs.map(l => l.message).join("\n")}`)
@@ -520,8 +520,13 @@ const server = Bun.serve({
   hostname: "127.0.0.1",
   fetch(req) {
     const u = new URL(req.url)
-    if (u.pathname === "/bundle.js") return new Response(bundleJs, { headers: { "content-type": "application/javascript; charset=utf-8" } })
-    if (u.pathname === "/bundle.css") return new Response(combinedCss, { headers: { "content-type": "text/css; charset=utf-8" } })
+    const cache = "public, max-age=3600"
+    if (u.pathname === "/bundle.js") return new Response(bundleJs, { headers: { "content-type": "application/javascript; charset=utf-8", "cache-control": cache } })
+    if (u.pathname.endsWith(".js")) {
+      const distFile = join(tmp, "dist", u.pathname.replace(/^\/+/, ""))
+      if (existsSync(distFile)) return new Response(readFileSync(distFile), { headers: { "content-type": "application/javascript; charset=utf-8", "cache-control": cache } })
+    }
+    if (u.pathname === "/bundle.css") return new Response(combinedCss, { headers: { "content-type": "text/css; charset=utf-8", "cache-control": cache } })
     if (u.pathname.startsWith("/media/")) return new Response(sampleShotSvg, { headers: { "content-type": "image/svg+xml" } })
     if (u.pathname.endsWith(".svg")) {
       const distFile = join(tmp, "dist", u.pathname.replace(/^\/+/, ""))
@@ -574,7 +579,7 @@ try {
   ws.onmessage = ev => {
     const m = JSON.parse(String(ev.data))
     if (m.method === "Runtime.exceptionThrown") {
-      pageErrors.push(m.params?.exceptionDetails?.text ?? "Runtime exception")
+      pageErrors.push(m.params?.exceptionDetails?.exception?.description?.slice(0, 300) ?? m.params?.exceptionDetails?.text ?? "Runtime exception")
     }
     if (typeof m.id === "number" && pending.has(m.id)) {
       const p = pending.get(m.id)!
@@ -606,13 +611,17 @@ try {
     await evalPage(`document.documentElement.dataset.theme = "${theme}"`)
   }
 
+  let navSeq = 0
   const loadScenario = async (s: string, stress = false) => {
-    await cdp("Page.navigate", { url: `http://127.0.0.1:${port}/?s=${s}${stress ? "&stress=1" : ""}` })
-    for (let i = 0; i < 80; i++) {
-      const ok = await evalPage<boolean>(`Boolean(document.querySelector(".gq-page h1"))`)
-      if (ok) break
+    const seq = ++navSeq
+    await cdp("Page.navigate", { url: `http://127.0.0.1:${port}/?s=${s}${stress ? "&stress=1" : ""}&nav=${seq}` })
+    let loaded = false
+    for (const end = Date.now() + 15_000; Date.now() < end;) {
+      const ok = await evalPage<boolean>(`location.search.includes("nav=${seq}") && Boolean(document.querySelector(".gq-page h1"))`).catch(() => false)
+      if (ok) { loaded = true; break }
       await Bun.sleep(30)
     }
+    need(loaded, `Scenario ${s} did not mount within 15s`)
     await Bun.sleep(100)
   }
 

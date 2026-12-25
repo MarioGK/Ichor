@@ -104,7 +104,7 @@ const allPrompts = {
   tester: prompts.party(project, quest, tester, { base: "origin/ichor/q32", branch: "ichor/q32-2", before: [], files: "" }),
   scout: prompts.party(project, quest, scout, { base: "origin/ichor/q32", branch: "ichor/q32-3", before: [], files: "" }),
   repair: prompts.repair(project, quest, repairTask, { base: "origin/ichor/q32", branch: "ichor/q32-4", questBranch: "ichor/q32", needsProof: true }),
-  mend: prompts.mend(project, quest, { ...repairTask, why: "$ bun test\nNow: exit 1" }, { questBranch: "ichor/q32", branch: "ichor/q32-1", needsProof: false }),
+  mend: prompts.mend(project, quest, { ...repairTask, why: "$ bun test\nNow: exit 1" }, { questBranch: "ichor/q32", branch: "ichor/q32-1", byAngel: false }),
   redo: prompts.redo("exit 1", "ichor/q32-1", undefined, "", true),
   judge: prompts.judge(project, quest, { tasks: [builder], files: "", proofs: formatted }),
 }

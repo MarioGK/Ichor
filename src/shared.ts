@@ -6,6 +6,7 @@ import type { Me } from "./auth.ts"
 import { cut, fitCites, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, MAX_CITES_TOTAL, standsInMarkdown } from "./cite.ts"
 import { wish } from "./god.ts"
 import { mark, missed, told, toldOwner } from "./feed.ts"
+import { forOwner } from "./owner-view.ts"
 import { member, roleOf, seen, type Seen } from "./member.ts"
 import { snippet } from "./reply.ts"
 import { hide } from "./secret.ts"
@@ -58,6 +59,7 @@ export function docsFor(me: Me): { [K in Kind]: Docs[K][] } {
     let docs: Docs[Kind][] = all(k)
     if (k === "message") docs = (docs as Message[]).filter(m => !m.wake)
     if (s) docs = docs.flatMap(d => (partOf(s, k, d) as Docs[Kind]) ?? [])
+    else docs = docs.map(d => forOwner(k, d))
     if (k === "message") docs = newest(docs as Message[])
     return [k, docs]
   })) as unknown as { [K in Kind]: Docs[K][] }
@@ -68,7 +70,7 @@ export function docsFor(me: Me): { [K in Kind]: Docs[K][] } {
  *  When `since` gives a time, brings everything from a little before the first message with `at > since` up to `before`, newest 5,000 if more. */
 export function older(me: Me, project: string, before: number, to?: string, since?: number): Message[] {
   const p = myGod(me, project).id, s = me.owner ? undefined : seen(me)
-  const chat = all("message").flatMap(m => m.wake || m.project !== p ? [] : s ? (partOf(s, "message", m) as Message | undefined) ?? [] : m)
+  const chat = all("message").flatMap(m => m.wake || m.project !== p ? [] : s ? (partOf(s, "message", m) as Message | undefined) ?? [] : forOwner("message", m))
     .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
   if (!to && since === undefined) return chat.filter(m => m.at < before).slice(-PAGE)
   const hit = chat.findIndex(m => to ? m.id === to : m.at > since!)
@@ -134,7 +136,7 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
   // A page of an older version says no `since`, and gets whole documents.
   const parts = typeof since === "string"
   const feed = me.owner ? undefined : memberFeed(me, send, parts)
-  const peer: Peer = { me, send, close, see: feed ? c => feed.see(c) : (c, text) => send(parts ? text() : JSON.stringify(c)) }
+  const peer: Peer = { me, send, close, see: feed ? c => feed.see(c) : (c, text) => send(parts ? text() : JSON.stringify("gone" in c ? c : { kind: c.kind, doc: forOwner(c.kind, c.doc) })) }
   const docs = feed ? feed.start() : docsFor(me), sees = () => feed?.sees() ?? "owner"
   const less = missed(since, sees(), docs, me.owner)
   peers.add(peer)
@@ -153,7 +155,8 @@ const people = new Map<string, string>()
 listen(c => {
   if (c.kind === "message" && (("doc" in c && c.doc.wake) || ("gone" in c && c.gone.startsWith("wake-")))) return
   let text: string | undefined
-  const whole = () => (text ??= toldOwner(c))
+  const owners = "gone" in c ? c : { kind: c.kind, doc: forOwner(c.kind, c.doc) } as Change
+  const whole = () => (text ??= toldOwner(owners))
   // What was told before has to be right, also while no page of the owner is open.
   whole()
   for (const p of [...peers]) try { p.see(c, whole) } catch (e) { console.error("A socket missed a change", e); p.close() }
