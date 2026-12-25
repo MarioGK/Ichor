@@ -33,7 +33,7 @@ const DEFAULT_BIG_WISH =
   "1. A wish with several parts becomes a campaign: a row of small quests, each with one topic that is useful for itself, at most two or three parts and about ten files, and goes live alone. The God says it in two lines: what comes first, what then. The map draws the campaign as a vein. " +
   "2. The order is set by the God: after only where one really needs the other; all else side by side. Quests of a campaign that wait are not planned before their turn. " +
   "3. The Leader is the second guard: when its plan needs more than three parts or about fifteen files, it answers with the cut, and Ichor makes the quests from it, without asking. " +
-  "4. A quest that grows by additions of the owner: an addition with a topic of its own becomes the next quest of the campaign instead of making the running one longer. " +
+  "4. A quest that grows by additions of the owner: an addition with a topic of its own becomes the next quest of the campaign. " +
   "5. How the God cuts is a skill in its folder with good and bad examples from this workspace history, and the nightly learning improves it by what was quick and what was not. " +
   "Proof: ten real wishes through the real God model as a table, and trials."
 
@@ -296,23 +296,25 @@ const ALLOWED_TOOLS = [
   "Read",
   "Grep",
   "Glob",
-  "Bash(git status*)",
-  "Bash(git log*)",
-  "Bash(git show*)",
-  "Bash(git diff*)",
-  "Bash(git grep*)",
-  "Bash(git ls-files*)",
-  "Bash(git ls-tree*)",
-  "Bash(git rev-parse*)",
-  "Bash(git rev-list*)",
-  "Bash(git branch --list*)",
-  "Bash(git branch -l*)",
-  "Bash(git branch -a*)",
-  "Bash(git branch -r*)",
-  "Bash(git branch -v*)",
-  "Bash(git branch --show-current*)",
-  "Bash(git cat-file*)",
-  "Bash(git shortlog*)",
+  "Bash(git status)",
+  "Bash(git status *)",
+  "Bash(git log)",
+  "Bash(git log *)",
+  "Bash(git show)",
+  "Bash(git show *)",
+  "Bash(git diff)",
+  "Bash(git diff *)",
+  "Bash(git grep *)",
+  "Bash(git ls-files)",
+  "Bash(git ls-files *)",
+  "Bash(git ls-tree *)",
+  "Bash(git rev-parse *)",
+  "Bash(git rev-list *)",
+  "Bash(git branch --list)",
+  "Bash(git branch --show-current)",
+  "Bash(git cat-file *)",
+  "Bash(git shortlog)",
+  "Bash(git shortlog *)",
 ].join(",")
 
 const DISALLOWED_TOOLS = [
@@ -323,6 +325,11 @@ const DISALLOWED_TOOLS = [
   "WebSearch",
   "Agent",
   "Task",
+  "Bash(git *--output*)",
+  "Bash(git *--ext-diff*)",
+  "Bash(git *--textconv*)",
+  "Bash(git *--open-files-in-pager*)",
+  "Bash(git grep *-O*)",
   "Bash(git push*)",
   "Bash(git commit*)",
   "Bash(git add*)",
@@ -344,13 +351,72 @@ const DISALLOWED_TOOLS = [
   "Bash(git clone*)",
   "Bash(git init*)",
   "Bash(git worktree*)",
+  "Bash(git restore*)",
+  "Bash(git revert*)",
+  "Bash(git apply*)",
+  "Bash(git am*)",
+  "Bash(git update-ref*)",
+  "Bash(git update-index*)",
+  "Bash(git symbolic-ref*)",
   "Bash(git branch -d*)",
   "Bash(git branch -D*)",
   "Bash(git branch -m*)",
   "Bash(git branch -M*)",
   "Bash(git branch -c*)",
+  "Bash(git branch -C*)",
   "Bash(git branch -f*)",
+  "Bash(git branch -v*)",
+  "Bash(git branch -u*)",
+  "Bash(git branch --delete*)",
+  "Bash(git branch --force*)",
+  "Bash(git branch --move*)",
+  "Bash(git branch --copy*)",
+  "Bash(git branch --set-upstream*)",
+  "Bash(git branch --unset-upstream*)",
+  "Bash(git branch --edit-description*)",
 ].join(",")
+
+function installReadOnlyGit(root: string): string {
+  const realGit = Bun.which("git")
+  if (!realGit) throw new Error("Could not find git on PATH.")
+  const binDir = join(root, "ro-bin")
+  mkdirSync(binDir, { recursive: true })
+  const shim = `#!/usr/bin/env bash
+set -euo pipefail
+real_git=${JSON.stringify(realGit)}
+sub="\${1:-}"
+case "$sub" in
+  status|log|show|diff|grep|ls-files|ls-tree|rev-parse|rev-list|cat-file|shortlog)
+    shift
+    for arg in "$@"; do
+      case "$arg" in
+        --output|--output=*|--ext-diff|--textconv|--open-files-in-pager|-O|-O*)
+          echo "Refused: read-only git does not allow '$arg'." >&2
+          exit 126
+          ;;
+      esac
+    done
+    exec "$real_git" --no-optional-locks "$sub" "$@"
+    ;;
+  branch)
+    shift
+    if [ "$#" -eq 1 ] && { [ "$1" = "--show-current" ] || [ "$1" = "--list" ]; }; then
+      exec "$real_git" --no-optional-locks branch "$1"
+    fi
+    echo "Refused: read-only git branch allows only --show-current or --list." >&2
+    exit 126
+    ;;
+  *)
+    echo "Refused: read-only git does not allow '$sub'." >&2
+    exit 126
+    ;;
+esac
+`
+  const gitPath = join(binDir, "git")
+  writeFileSync(gitPath, shim)
+  chmodSync(gitPath, 0o755)
+  return binDir
+}
 
 const TRANSIENT_ERROR =
   /timed? ?out|econn|enotfound|eai_again|etimedout|socket|network|connection (refused|reset|closed)|fetch failed|5\d\d|502|503|504|529|overloaded|rate.?limit|429|temporar|broken pipe|tls|ssl|stream/i
@@ -362,6 +428,7 @@ async function callClaude(
   modelSpec: string,
   worktreeCwd: string,
   realHome: string,
+  roBinDir: string,
   resumeSession?: string,
 ): Promise<{ text: string; sessionId?: string; rawStdout: string; rawStderr: string; durationMs: number; attempts: number }> {
   const m = parseModelSpec(modelSpec)
@@ -386,8 +453,9 @@ async function callClaude(
     ...(resumeSession ? ["--resume", resumeSession] : []),
   ]
   // Real HOME is passed ONLY to the claude process for its login; TS_KEY/ICHOR_HOME/T3CODE_HOME stay unset.
+  // Prepend read-only git wrapper on PATH so mutating git flags/subcommands fail even if invoked directly.
   const env: Record<string, string> = {
-    PATH: process.env.PATH ?? "",
+    PATH: `${roBinDir}:${process.env.PATH ?? ""}`,
     HOME: realHome,
     TERM: "dumb",
   }
@@ -554,7 +622,8 @@ async function runWorker(caseKind: CaseKind, runNum: number, modelSpec: string, 
   gitCmd(["init", "-q", "--bare", "-b", "main", `--object-format=${objectFormat}`, bareOrigin])
   gitCmd(["push", "-q", bareOrigin, `${commit}:refs/heads/main`], REPO_ROOT)
 
-  // Install fake T3 CLI inside isolated T3CODE_HOME.
+  // Install fake T3 CLI inside isolated T3CODE_HOME and read-only git wrapper for claude -p.
+  const roBinDir = installReadOnlyGit(root)
   const versionDir = join(t3Home, "runtime", "versions", "cut")
   mkdirSync(join(t3Home, "userdata"), { recursive: true })
   mkdirSync(versionDir, { recursive: true })
@@ -626,7 +695,7 @@ async function runWorker(caseKind: CaseKind, runNum: number, modelSpec: string, 
     activeTurns++
     try {
       const prevSession = sessions.get(body.thread)
-      const res = await callClaude(body.message, body.model, body.worktree, realHome, prevSession)
+      const res = await callClaude(body.message, body.model, body.worktree, realHome, roBinDir, prevSession)
       if (res.sessionId) sessions.set(body.thread, res.sessionId)
       callLogs.push({
         thread: body.thread,
