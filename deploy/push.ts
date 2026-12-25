@@ -96,7 +96,7 @@ try {
   need(Object.keys(pkg.dependencies).sort().join(",") === "@pierre/diffs,@terrascale/sdk,react,react-dom", "package.json has an unexpected dependency.")
 
   const prompts = await import("../src/prompts.ts")
-  need(prompts.GOD.length <= 1_200, `GOD prompt is too long: ${prompts.GOD.length} > 1200`)
+  need(prompts.GOD.length <= 400, `GOD prompt is too long: ${prompts.GOD.length} > 400`)
   need(prompts.GOD.includes('"asks":false'), "GOD prompt misses asks field.")
 
   const webpush = await import("../src/webpush.ts")

@@ -576,7 +576,7 @@ export function agentsOfQuest(q: Quest, tasks = all("task").filter(t => t.quest 
 /** All known God turns of a workspace in order of start, synthesizing from live `god`/`halls` if legacy. */
 export function turnsOfProject(p: Project): KeptTurn[] {
   const byStarted = new Map<number, KeptTurn>()
-  for (const t of (p.turns ?? []) as KeptTurn[]) byStarted.set(t.started, t)
+  for (const t of (p.godTurns ?? []) as KeptTurn[]) byStarted.set(t.started, t)
 
   const addFallback = (r: Run | undefined, room?: string) => {
     if (!r?.thread || byStarted.has(r.started)) return
@@ -670,11 +670,11 @@ function saveProjectTurns(p: Project, turns: KeptTurn[]) {
   const kept = sorted.length > MAX_TURNS ? sorted.slice(-MAX_TURNS) : sorted
   const latest = get("project", p.id)
   if (!latest) return
-  if (JSON.stringify(latest.turns ?? []) === JSON.stringify(kept)) return
+  if (JSON.stringify(latest.godTurns ?? []) === JSON.stringify(kept)) return
   const key = `project:${p.id}`
   savingSelf.add(key)
   try {
-    const updated = { ...latest, turns: kept }
+    const updated = { ...latest, godTurns: kept }
     prevProjects.set(p.id, snapProject(updated))
     saveQuiet("project", updated)
   } finally {
@@ -895,7 +895,7 @@ function onProjectChange(p: Project) {
   const prev = prevProjects.get(p.id)
   prevProjects.set(p.id, snapProject(p))
 
-  const turns = [...((p.turns ?? []) as KeptTurn[])]
+  const turns = [...((p.godTurns ?? []) as KeptTurn[])]
   let changed = false
   const toCapture: number[] = []
 
@@ -1089,7 +1089,7 @@ async function runQuestCapture(questId: string, thread: string): Promise<"done" 
 async function runGodCapture(projectId: string, started: number): Promise<"done" | "retry" | "gone"> {
   const p = get("project", projectId)
   if (!p) return "done"
-  const turns = [...((p.turns ?? []) as KeptTurn[])]
+  const turns = [...((p.godTurns ?? []) as KeptTurn[])]
   const idx = turns.findIndex(t => t.started === started)
   if (idx < 0) return "done"
   const turn = turns[idx]!
@@ -1100,8 +1100,8 @@ async function runGodCapture(projectId: string, started: number): Promise<"done"
   if (!res.ok) {
     if (res.gone) {
       const curP = get("project", projectId)
-      if (curP?.turns) {
-        const curTurns = [...(curP.turns as KeptTurn[])]
+      if (curP?.godTurns) {
+        const curTurns = [...(curP.godTurns as KeptTurn[])]
         const curIdx = curTurns.findIndex(t => t.started === started)
         if (curIdx >= 0 && !curTurns[curIdx]!.missing) {
           curTurns[curIdx] = { ...curTurns[curIdx]!, missing: true }
@@ -1117,7 +1117,7 @@ async function runGodCapture(projectId: string, started: number): Promise<"done"
 
   const curP = get("project", projectId)
   if (!curP) return "done"
-  const curTurns = [...((curP.turns ?? []) as KeptTurn[])]
+  const curTurns = [...((curP.godTurns ?? []) as KeptTurn[])]
   const curIdx = curTurns.findIndex(t => t.started === started)
   if (curIdx < 0) return "done"
   const cur = curTurns[curIdx]!
@@ -1186,7 +1186,7 @@ export function agentsTick(now = Date.now()) {
     }
   }
   for (const p of all("project")) {
-    for (const t of (p.turns ?? []) as KeptTurn[]) {
+    for (const t of (p.godTurns ?? []) as KeptTurn[]) {
       if (t.state !== "running") continue
       const key = `g:${p.id}:${t.started}`
       const last = lastRefresh.get(key) ?? t.capturedAt ?? t.started
@@ -1263,9 +1263,9 @@ function reconcileOnStart() {
         if (!run.ended) active.set(`${run.started}\0${run.thread}`, { run, room })
       }
     }
-    if (!p.turns?.length && !active.size) continue
+    if (!p.godTurns?.length && !active.size) continue
 
-    const turns = [...((p.turns ?? []) as KeptTurn[])]
+    const turns = [...((p.godTurns ?? []) as KeptTurn[])]
     let changed = false
     for (const { run, room } of active.values()) {
       if (!turns.some(t => t.started === run.started && t.thread === run.thread)) {

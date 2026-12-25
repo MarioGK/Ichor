@@ -58,7 +58,7 @@ function stripRun(r?: Run): Run | undefined {
 }
 
 /**
- * Browser border for the owner: strips Run.link, cleanup.left[].link, Quest.agents and Project.turns,
+ * Browser border for the owner: strips Run.link, cleanup.left[].link, Quest.agents, Project.turns and Project.godTurns,
  * and scrubs legacy engine-written mentions of T3 Code without mutating stored documents or a person's words.
  * Server documents stay untouched so server settings keep their T3 Code diagnostics.
  */
@@ -66,8 +66,8 @@ export function forOwner<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
   switch (kind) {
     case "project": {
       const p = doc as Docs["project"]
-      if (!p.god && !p.halls && !p.turns) return doc
-      const { turns: _, ...rest } = p
+      if (!p.god && !p.halls && !p.turns && !p.godTurns) return doc
+      const { turns: _t, godTurns: _gt, ...rest } = p
       const halls = p.halls
         ? Object.fromEntries(Object.entries(p.halls).map(([r, run]) => [r, stripRun(run)!]))
         : undefined

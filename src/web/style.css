@@ -152,12 +152,17 @@ aside { border-left: 1px solid var(--seam) }
 .state-line[data-kind=done] { border-color: color-mix(in srgb, var(--done) 42%, var(--seam)); background: color-mix(in srgb, var(--done) 8%, var(--plate)) }
 .state-line[data-kind=done] .state-icon { color: var(--done) }
 .state-line[data-kind=wait] .state-icon { color: var(--dim) }
-.msg { max-width: min(100%, 640px); min-width: 0; align-self: flex-start; display: grid; gap: 3px; contain: layout style }
-.msg .body { display: grid; gap: 8px; min-width: 0; justify-items: start }
+.msg { max-width: min(100%, 640px); min-width: 0; align-self: flex-start; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; contain: layout style }
+.msg .body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; max-width: 100%; justify-items: start }
 .msg[data-from=me] { align-self: flex-end; justify-items: end; max-width: min(88%, 560px) }
 .msg[data-from=me] .body { background: var(--mine); border: 1px solid var(--mine-seam); border-radius: 16px 16px 5px 16px; padding: 9px 14px }
 .msg[data-from=them] .body { background: var(--raise); border-radius: 5px 16px 16px 16px; padding: 9px 14px }
 .msg[data-from=god] .body { padding: 1px 0 1px 32px }
+.msg[data-from=god]:has(.md-table-wrap, .md-chart, .md-pictures, .md-quest-card, .md-quest-ref) { width: min(100%, 640px) }
+.msg[data-from=god]:has(.md-table-wrap, .md-chart, .md-pictures, .md-quest-card, .md-quest-ref) .body { width: 100% }
+.msg[data-from=me]:has(.md-table-wrap, .md-chart) { width: min(88%, 560px) }
+.msg[data-from=them]:has(.md-table-wrap, .md-chart) { width: min(100%, 560px) }
+.msg:has(.md-table-wrap, .md-chart) .body { width: 100% }
 .author { display: flex; align-items: center; gap: 8px; font-size: 13px } .author b { font-weight: 650 }
 .author time, .meta time { font-size: 11.5px; color: var(--dim); font-variant-numeric: tabular-nums }
 .meta { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 3px 9px; font-size: 12px; color: var(--dim) }
@@ -166,13 +171,58 @@ aside { border-left: 1px solid var(--seam) }
 .note-open::before { content: ""; display: inline-block; width: 6px; height: 6px; border: 1.5px solid var(--ask); rotate: 45deg; margin-right: 6px }
 .note-open { color: var(--ask) } .note-failed { color: var(--bright); font-weight: 650 } .note-failed::before { content: "✕ " }
 
-.md { display: grid; gap: 8px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; justify-items: stretch }
+.md { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; width: 100%; min-width: 0; max-width: 100%; overflow-wrap: anywhere; justify-items: stretch }
 .md p { white-space: pre-wrap } .md ul { list-style: none; display: grid; gap: 3px } .md ul li { position: relative; padding-left: 16px } .md ul li::before { content: ""; position: absolute; left: 2px; top: .62em; width: 5px; height: 5px; background: var(--blood); rotate: 45deg }
 .md ol { list-style: decimal; padding-left: 22px; display: grid; gap: 3px }
 .md code { font: .9em ui-monospace, "SF Mono", Menlo, monospace; background: var(--raise); border-radius: 5px; padding: 1px 5px }
 .md pre { background: var(--plate); border: 1px solid var(--seam); border-radius: 10px; padding: 10px 12px; overflow-x: auto; max-width: 100% } .md pre code { background: none; padding: 0; overflow-wrap: normal; white-space: pre; font-size: 13px }
 [data-from=me] .md code, [data-from=them] .md code { background: #00000038 }
 .mention { color: var(--bright); font-weight: 650 }
+
+/* --- Rich chat blocks: tables, charts, quest cards, pictures and workspace logo --- */
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0 }
+
+.md-table-wrap { width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--seam); border-radius: 11px; background: var(--plate) }
+.md-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 13.5px; text-align: left; overflow-wrap: normal }
+.md-table th, .md-table td { padding: 7px 11px; border-top: 1px solid var(--seam); vertical-align: top }
+.md-table thead th { border-top: 0; background: var(--raise); font-size: 12.5px; font-weight: 650; color: var(--dim); white-space: nowrap }
+.md-table th[data-align=center], .md-table td[data-align=center] { text-align: center }
+.md-table th[data-align=right], .md-table td[data-align=right] { text-align: right; font-variant-numeric: tabular-nums }
+.md-table td { overflow-wrap: break-word; max-width: 280px }
+[data-from=me] .md-table-wrap, [data-from=them] .md-table-wrap { background: var(--ground) }
+
+.md-chart { width: 100%; max-width: min(100%, 480px); min-width: 0; margin: 0; padding: 11px 12px 9px; border: 1px solid var(--seam); border-radius: 12px; background: var(--plate); display: grid; gap: 6px }
+[data-from=me] .md-chart, [data-from=them] .md-chart { background: var(--ground) }
+.md-chart-title { font-size: 13.5px; font-weight: 650; color: var(--text); line-height: 1.3; overflow-wrap: anywhere }
+.md-chart-svg { display: block; width: 100%; height: auto; overflow: visible }
+.md-chart-grid { stroke: var(--seam); stroke-width: 1 }
+.md-chart-axis { stroke: var(--seam-2); stroke-width: 1.25 }
+.md-chart-bar { fill: var(--blood) }
+.md-chart-bar-neg { fill: var(--ask) }
+.md-chart-bar-zero { fill: var(--seam-2) }
+.md-chart-area { fill: var(--blood); fill-opacity: .13 }
+.md-chart-line { fill: none; stroke: var(--blood); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round }
+.md-chart-dot { fill: var(--plate); stroke: var(--blood); stroke-width: 2 }
+[data-from=me] .md-chart-dot, [data-from=them] .md-chart-dot { fill: var(--ground) }
+.md-chart-label { fill: var(--text); font-size: 11px; font-weight: 500 }
+.md-chart-val { fill: var(--text); font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums }
+.md-chart-tick { fill: var(--dim); font-size: 10px; font-variant-numeric: tabular-nums }
+
+.md-quest-card { width: 100%; max-width: min(100%, 480px); min-width: 0 }
+.md-quest-card .quest { width: 100% }
+.md-quest-ref { display: inline-flex; align-items: center; gap: 8px; max-width: min(100%, 480px); min-width: 0; padding: 6px 11px; border-radius: 10px; border: 1px solid var(--seam); background: var(--plate); text-decoration: none; font-size: 13px; color: var(--text); justify-self: start }
+a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
+.md-quest-ref .state-icon { flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: square; stroke-linejoin: miter; color: var(--bright) }
+.md-quest-ref[data-state=asking] .state-icon, .md-quest-ref[data-state="push?"] .state-icon, .md-quest-ref[data-state=stuck] .state-icon { color: var(--ask) }
+.md-quest-ref[data-state=delivered] .state-icon { color: var(--done) }
+.md-quest-ref[data-state=paused] .state-icon, .md-quest-ref[data-state=stopped] .state-icon, .md-quest-ref[data-state=posted] .state-icon { color: var(--dim) }
+.md-quest-ref-n { flex: none; font-weight: 650; color: var(--dim); font-variant-numeric: tabular-nums }
+.md-quest-ref-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550 }
+.md-quest-ref-state { flex: none; font-size: 12px; color: var(--dim); white-space: nowrap }
+
+.md-pictures { width: 100%; max-width: min(100%, 520px); min-width: 0 }
+.md-logo { display: inline-flex; align-items: center; justify-self: start; padding: 2px 0 }
 
 .shot img { display: block; max-width: min(100%, 360px); max-height: 320px; border-radius: 11px; border: 1px solid var(--seam) }
 .msg audio { width: min(280px, 100%); height: 40px } .msg video { max-width: min(100%, 420px); max-height: 320px; border-radius: 11px; background: #000 }
@@ -700,6 +750,12 @@ aside { border-left: 1px solid var(--seam) }
 .habit-day { min-width: 0; min-height: 34px; padding: 4px 2px; font-size: 12.5px; font-weight: 550; background: var(--plate); color: var(--dim) }
 .habit-day[aria-pressed=true] { background: var(--mine); border-color: var(--mine-seam); color: var(--text) }
 .habit-tag { color: var(--dim); font-weight: 550 }
+.saved-item { max-width: 100%; min-width: 0; overflow-wrap: anywhere }
+.saved-line a { text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere }
+@media (max-width: 759px), (pointer: coarse) {
+  .md-quest-ref { min-height: 44px; padding: 10px 12px }
+  .saved-line a { display: inline-flex; align-items: center; min-height: 44px; padding: 10px 2px; vertical-align: middle; max-width: 100% }
+}
 
 /* --- Outbox and calm notices --- */
 
