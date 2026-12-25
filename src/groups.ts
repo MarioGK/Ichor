@@ -23,6 +23,17 @@ const ICONS: Record<SubjectId, string> = {
   badge: "badge-check", purse: "wallet", receipt: "receipt", gem: "gem", deed: "file-text", bar: "piggy-bank", dice: "dices", pawn: "gamepad-2", trophy: "trophy", owl: "graduation-cap",
   maze: "puzzle", kite: "wind", harp: "guitar", deck: "layers", roof: "house", bed: "bed", bowl: "utensils", leaf: "leaf", drop: "droplet", sun: "sun", pill: "pill",
 }
+/** What a title says plainly goes first. Words are matched from their beginning. */
+const WORDS: [RegExp, string][] = [
+  [/\b(urgent|dringend|urgente)/i, "siren"], [/\b(quota|limit|credit|money|cost|price|billing)/i, "coins"], [/\b(estimate|eta\b|how long|time left)/i, "hourglass"],
+  [/\b(schedule|routine|calendar|every day|nightly)/i, "calendar-clock"], [/\b(cite|quote|quotation|reply|replies|passage)/i, "quote"], [/\b(icon|sigil|symbol|logo)/i, "shapes"],
+  [/\b(picture|image|photo|draw|video)/i, "palette"], [/\b(fast|faster|speed|quick|slow|seconds)/i, "zap"], [/\b(cut|cuts|split|splits|too big|smaller)\b/i, "scissors"],
+  [/\b(count|counts|number|numbers|statistic|score)/i, "hash"], [/\b(customer|client|user test|shop)/i, "store"], [/\b(tavern|chat|talk|message)/i, "messages-square"],
+  [/\b(skill|learn|lesson|memory)/i, "graduation-cap"], [/\b(question|asks?|answer)/i, "circle-question-mark"], [/\b(to-?do|checklist|list of)/i, "list-checks"], [/\b(model|models|choose|choice)\b/i, "sliders-horizontal"],
+  [/\b(stuck|stands still|stand still|stall|repair|broken|bug|fix|fault|error)/i, "wrench"], [/\b(server|servers|machine|fleet|beta|gamma|delta)\b/i, "server"], [/\b(phone|iphone|android|mobile|touch)/i, "smartphone"],
+  [/\b(inside|everything|transparen|overview|glance)/i, "eye"], [/\b(member|people|person|guest|team|invite|room)/i, "users"], [/\b(key|login|sign[ -]?in|password|token|access)/i, "key-round"], [/\b(test|check|proof|prove|review|angel|judge)/i, "badge-check"],
+  [/\b(search|find)/i, "search"], [/\b(file|files|folder|attach|upload|document)/i, "folder"], [/\b(notif|push|alert|remind)/i, "bell"], [/\b(sound|voice|music|audio|speak)/i, "audio-lines"], [/\b(map|atlas|page|board|menu|design|look)/i, "layout-grid"],
+]
 /** Ordered so that quests beside each other look different. */
 const COLORS = ["red", "sky", "amber", "violet", "emerald", "pink", "blue", "orange", "teal", "purple", "lime", "rose", "cyan", "yellow", "indigo", "green", "fuchsia"] as const
 
@@ -31,11 +42,11 @@ export type Group = { id: string; name: string; icon: { kind: "lucide"; name: st
 export function groupOf(q: Pick<Quest, "id" | "n" | "title">): Group {
   const h = createHash("sha256").update(`ichor quest ${q.id}`).digest("hex")
   const title = q.title.replace(/\s+/g, " ").trim(), name = `#${q.n} ${title}`
-  const subject = chooseFor(q.title)
+  const word = WORDS.find(([r]) => r.test(title))?.[1], subject = word ? "none" : chooseFor(q.title)
   return {
     id: `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`,
     name: name.length <= 60 ? name : `${name.slice(0, 59).trimEnd()}…`,
-    icon: { kind: "lucide", name: subject === "none" ? "swords" : ICONS[subject.subject], color: COLORS[q.n % COLORS.length]! },
+    icon: { kind: "lucide", name: word ?? (subject === "none" ? "swords" : ICONS[subject.subject]), color: COLORS[q.n % COLORS.length]! },
   }
 }
 

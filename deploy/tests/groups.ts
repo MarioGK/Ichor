@@ -13,6 +13,7 @@ ok("a group has the number and the name of its quest", g.name === "#12 Search fi
 ok("its id is a UUID, and the same each time", /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/.test(g.id) && groupOf({ ...a }).id === g.id)
 ok("two quests never share a group, and look different beside each other", groupOf(b).id !== g.id && groupOf(b).icon.color !== g.icon.color)
 ok("icon and colour have the form that T3 Code takes", Array.from({ length: 60 }, (_, n) => groupOf({ id: `${n}`, n, title: "x" })).every(x => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(x.icon.name) && COLORS.includes(x.icon.color)))
+ok("the icon fits the title", [["An honest time estimate", "hourglass"], ["Cite a passage in a message", "quote"], ["Urgent: servers are full", "siren"], ["The God cuts a big wish", "scissors"], ["Xyz", "swords"]].every(([t, i]) => groupOf({ id: "x", n: 1, title: t! }).icon.name === i))
 ok("a long name is cut", groupOf({ id: "c", n: 1, title: "word ".repeat(60) }).name.length <= 60)
 const all = [titles.leader(a, "Mira"), titles.party(a, { n: 1, title: "t" } as never), titles.check(a, { n: 1, title: "t" } as never), titles.shortCheck(a), titles.judge(a)]
 ok("Leader, builders, checks and Angel get the same line", new Set(all.map(t => groupLine({ id: "p" }, t))).size === 1 && groupLine({ id: "p" }, all[0]!).includes(g.id))
