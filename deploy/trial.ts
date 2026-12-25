@@ -547,7 +547,10 @@ type ScenarioContext = {
   probe: typeof going.probe
 }
 
-async function waitUntil<T>(what: string, pred: () => T, ms = 30_000): Promise<NonNullable<T>> {
+/** An answer that comes is taken at once. The time only ends what hangs, so a full server gets enough of it. */
+const PATIENCE = 90_000
+
+async function waitUntil<T>(what: string, pred: () => T, ms = PATIENCE): Promise<NonNullable<T>> {
   for (const end = Date.now() + ms; Date.now() < end;) {
     quests.tick()
     const v = pred()
@@ -557,7 +560,7 @@ async function waitUntil<T>(what: string, pred: () => T, ms = 30_000): Promise<N
   throw new Error(`Timed out waiting for: ${what}`)
 }
 
-async function waitFor(questId: string, pred: (q: Quest) => boolean, ms = 30_000): Promise<Quest> {
+async function waitFor(questId: string, pred: (q: Quest) => boolean, ms = PATIENCE): Promise<Quest> {
   try {
     return await waitUntil(`quest ${questId}`, () => {
       const q = store.get("quest", questId)
