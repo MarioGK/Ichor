@@ -264,6 +264,7 @@ chmodSync(`${versionDir}/t3`, 0o755)
 
 // Dynamic imports AFTER the isolated environment is in place.
 const store = await import("../src/store.ts")
+const god = await import("../src/god.ts")
 const quests = await import("../src/quests.ts")
 const going = await import("../src/going.ts")
 const leaders = await import("../src/leaders.ts")
@@ -1525,6 +1526,69 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     need(toldMsg2 && toldMsg2.project === asker.id, "Expected delivery message to asking God for q2.")
     need(toldMsg2.text.includes(fallbackBuilt) && !toldMsg2.text.includes(planSummary2) && !toldMsg2.text.includes("Second sentence") && !toldMsg2.text.includes("Scout inspected"),
       `Fallback asking-God message wrong: ${toldMsg2.text}`)
+  })
+
+  await scenario("God prompts show built for delivered, push? and going quests, and plan.summary only for asking", async c => {
+    const p = c.project({ name: "GodBuilt", push: "alone", live: "https://live.example.invalid/version" })
+    c.probe.running = async () => ({ commit: "0000000" })
+    const now = Date.now()
+    const plan = (summary: string) => ({ summary, tests: [], risks: [], assumed: [] })
+    c.store.save("quest", { id: c.store.newId(), n: 1, project: p.id, title: "Button", goal: "Add red button", state: "delivered", round: 1, at: now, ended: now, closed: true, cleaned: true, built: "Added the red button to the header.", plan: plan("PLAN_DELIVERED_MUST_NOT_APPEAR") })
+    c.store.save("quest", { id: c.store.newId(), n: 2, project: p.id, title: "Legacy", goal: "Delivered earlier", state: "delivered", round: 1, at: now, ended: now, closed: true, cleaned: true, plan: plan("PLAN_LEGACY_MUST_NOT_APPEAR") })
+    c.store.save("quest", { id: c.store.newId(), n: 3, project: p.id, title: "Ready", goal: "Wait for push", state: "push?", round: 1, at: now, built: "Built the push-ready export.", plan: plan("PLAN_PUSH_MUST_NOT_APPEAR") })
+    c.store.save("quest", { id: c.store.newId(), n: 4, project: p.id, title: "Deploying", goal: "Go live", state: "going", round: 1, at: now, pushed: now, commit: c.mainCommit(p), built: "Built the live banner.", plan: plan("PLAN_GOING_MUST_NOT_APPEAR") })
+    c.store.save("quest", { id: c.store.newId(), n: 5, project: p.id, title: "Proposal", goal: "Wait for go", state: "asking", round: 1, at: now, plan: plan("Plan for the asking quest.") })
+    c.store.save("quest", { id: c.store.newId(), n: 6, project: p.id, title: "Ready old", goal: "Wait for push without built", state: "push?", round: 1, at: now, plan: plan("PLAN_PUSH_OLD_MUST_NOT_APPEAR") })
+
+    const seen: { thread: string; turn: number; message: string }[] = []
+    c.agent(byRole({
+      god: [
+        t => {
+          seen.push({ thread: t.thread, turn: t.turn, message: t.message })
+          const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+          return json({ reply: "Turn 1 answer.", asks: false, notes: [{ id: tag, became: "answer" }], quests: [], steer: [], remember: [], tell: [] })
+        },
+        t => {
+          seen.push({ thread: t.thread, turn: t.turn, message: t.message })
+          const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+          return json({ reply: "Turn 2 answer.", asks: false, notes: [{ id: tag, became: "answer" }], quests: [], steer: [], remember: [], tell: [] })
+        },
+      ],
+    }))
+
+    const note1 = god.wish(p, { text: "What was built in quest 1?" })
+    await c.waitUntil("first God turn finishes", () => {
+      const m = c.store.get("message", note1.id)
+      const proj = c.store.get("project", p.id)
+      return m?.note === "done" && !!proj?.god?.ended
+    })
+
+    const note2 = god.wish(p, { text: "And what else is on the board?" })
+    await c.waitUntil("second God turn finishes", () => {
+      const m = c.store.get("message", note2.id)
+      const proj = c.store.get("project", p.id)
+      return m?.note === "done" && !!proj?.god?.ended && seen.length === 2
+    })
+
+    need(seen.length === 2, `Expected 2 God turns, saw ${seen.length}.`)
+    const [first, second] = seen
+    need(first!.turn === 1 && first!.message.includes('Workspace "GodBuilt"'), `Expected first turn to use prompts.god, got: ${first!.message.slice(0, 200)}`)
+    need(second!.thread === first!.thread && second!.turn === 2 && second!.message.startsWith("New notes, and the state now."),
+      `Expected second turn to reuse thread via prompts.godOn, got thread=${second!.thread} turn=${second!.turn} head=${second!.message.slice(0, 120)}`)
+
+    for (const [label, msg] of [["prompts.god", first!.message], ["prompts.godOn", second!.message]] as const) {
+      need(msg.includes("\n1. Button: delivered — Added the red button to the header.\n"), `${label}: delivered quest must show built.\n${msg}`)
+      need(!msg.includes("PLAN_DELIVERED_MUST_NOT_APPEAR"), `${label}: delivered quest must not show plan.summary.\n${msg}`)
+      need(msg.includes("\n2. Legacy: delivered\n"), `${label}: delivered quest without built must show no plan text after delivered.\n${msg}`)
+      need(!msg.includes("PLAN_LEGACY_MUST_NOT_APPEAR"), `${label}: legacy delivered quest must not show plan.summary.\n${msg}`)
+      need(msg.includes("\n3. Ready: push? — Built the push-ready export.\n"), `${label}: push? quest must show built.\n${msg}`)
+      need(!msg.includes("PLAN_PUSH_MUST_NOT_APPEAR"), `${label}: push? quest must not show plan.summary.\n${msg}`)
+      need(/\n4\. Deploying: going(?: \([^)]*\))? — Built the live banner\.\n/.test(msg), `${label}: going quest must show built.\n${msg}`)
+      need(!msg.includes("PLAN_GOING_MUST_NOT_APPEAR"), `${label}: going quest must not show plan.summary.\n${msg}`)
+      need(msg.includes("\n5. Proposal: asking — Plan for the asking quest.\n"), `${label}: asking quest must keep plan.summary.\n${msg}`)
+      need(msg.includes("\n6. Ready old: push?\n"), `${label}: push? quest without built must show no plan text.\n${msg}`)
+      need(!msg.includes("PLAN_PUSH_OLD_MUST_NOT_APPEAR"), `${label}: push? quest without built must not show plan.summary.\n${msg}`)
+    }
   })
 } finally {
   cleanup()
