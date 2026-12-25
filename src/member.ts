@@ -1,0 +1,179 @@
+/** What a member of a God gets of each document. Every field is named, so a new one stays unseen until somebody decides.
+ *  What they may do is in `rights.ts`; who is a member is in `access.ts`. */
+import { createHash } from "node:crypto"
+import { godsOf } from "./access.ts"
+import { moves } from "./rights.ts"
+import { hide } from "./secret.ts"
+import { running } from "./servers.ts"
+import { all, get } from "./store.ts"
+import type { Docs, Kind, LogoFile, Media, Project, Quest, Run, Server, Task } from "./types.ts"
+
+type Me = { id: string }
+export const OTHER_AWAY = "This server does not answer."
+
+/** Takes the named fields that are there. */
+function pick<T extends object, const K extends keyof T>(x: T, ...keys: K[]): Pick<T, K> {
+  const out = {} as Pick<T, K>
+  for (const k of keys) if (x[k] !== undefined) out[k] = x[k]
+  return out
+}
+
+// --- Words: no key, no address of a machine, and no path to a secret ---
+
+const LOGIN_AT = /\b[a-z_][\w.-]{0,31}@(?:\d{1,3}(?:\.\d{1,3}){3}|[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:local|lan|internal|ts\.net))(?![\w-])/gi
+const INNER_IP = /\b(?:10|127|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))(?:\.\d{1,3}){2,3}(?::\d{1,5})?\b/g
+const SECRET_PATH = /(?:~|\/)[\w./~-]*\/(?:secrets?|\.ssh|\.aws|\.config|credentials?)(?:\/[\w./-]*)?/gi
+export function clean(text: string): string {
+  let out = hide(text).replace(SECRET_PATH, "(hidden)").replace(LOGIN_AT, "(a server)").replace(INNER_IP, "(a server)")
+  for (const s of all("server")) {
+    if (s.ssh && s.ssh !== s.id && s.ssh.length > 3) out = out.replaceAll(s.ssh, s.id)
+    if (out.includes(`@${s.id}`)) out = out.replace(new RegExp(`[\\w.-]+@${s.id}(?![\\w-])`, "g"), s.id)
+    if (s.rented?.instance) out = out.replaceAll(s.rented.instance, s.id)
+  }
+  return out
+}
+/** Cleans every text in a value. */
+function deep<T>(v: T): T {
+  if (typeof v === "string") return clean(v) as T
+  if (Array.isArray(v)) return v.map(deep) as T
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)])) as T
+  return v
+}
+
+/** An agent at work, without its thread in T3 Code: only a mark that keeps two of them apart. */
+const agent = (r: Run | undefined): Run | undefined => r && {
+  ...pick(r, "server", "model", "branch", "started", "ended"),
+  thread: createHash("sha256").update(r.thread).digest("hex").slice(0, 12), link: "",
+} as Run
+const file = (f: LogoFile): LogoFile => pick(f, "id", "type", "size", "w", "h", "path")
+
+// --- Each kind of document. The same for every member, so it is made once for each version of a document. ---
+
+const made = new WeakMap<object, unknown>()
+function once<T extends object>(doc: T, make: () => T): T {
+  let v = made.get(doc) as T | undefined
+  if (!v) made.set(doc, v = make())
+  return v
+}
+
+function projectOf(p: Project): Project {
+  const { logo } = p
+  return {
+    ...deep(pick(p, "id", "name", "branch", "rule", "servers", "push", "live", "models", "allowed", "fallback", "archived")),
+    ...(p.memory && { memory: p.memory.map(m => deep(pick(m, "id", "text", "from", "at"))) }),
+    ...(p.god && { god: agent(p.god) }),
+    ...(p.fresh && { fresh: p.fresh.map(f => pick(f, "id", "at")) }),
+    ...(logo && { logo: {
+      ...pick(logo, "pick", "mark", "at"), ...(logo.show && { show: file(logo.show) }), ...(logo.icon && { icon: file(logo.icon) }),
+      ...(logo.found && { found: file(logo.found) }), ...(logo.own && { own: file(logo.own) }), ...(logo.list && { list: logo.list.map(file) }),
+    } }),
+  } as Project
+}
+
+const questOf = (q: Quest): Quest => ({
+  ...deep(pick(q, "id", "n", "project", "campaign", "title", "goal", "words", "media", "state", "before", "why", "wants", "instead", "ready", "behind", "behindStuck",
+    "after", "anyway", "pushed", "replanned", "shots", "hero", "plan", "built", "look", "round", "merges", "evidence", "proofs", "asked", "files", "notes", "learned",
+    "helped", "found", "findings", "left", "laterQuest", "report", "tries", "starts", "closed", "cleaned", "at", "ended", "events")),
+  ...pick(q, "commit"),
+  ...(q.leader && { leader: agent(q.leader) }), ...(q.judge && { judge: agent(q.judge) }),
+  ...(q.short && { short: { ...pick(q.short, "judged", "tries", "checks", "commit", "files"), ...(q.short.by && { by: agent(q.short.by) }) } }),
+}) as Quest
+
+const taskOf = (t: Task): Task => ({
+  ...deep(pick(t, "id", "quest", "n", "title", "plain", "brief", "role", "model", "done_means", "prove", "proofs", "files", "after", "held", "state", "tries", "tried",
+    "result", "summary", "suggests", "why", "notes")),
+  ...pick(t, "base", "commit", "checked"),
+  ...(t.run && { run: agent(t.run) }), ...(t.check && { check: agent(t.check) }),
+}) as Task
+
+/** How many agents of Gods that are not theirs work on a server. Only the number: no name, no quest. */
+function otherWork(server: string, gods: ReadonlySet<string>): number {
+  const own = new Set<Run>()
+  const add = (r?: Run) => { if (r) own.add(r) }
+  for (const p of all("project")) if (gods.has(p.id)) { add(p.god); for (const r of Object.values(p.halls ?? {})) add(r) }
+  for (const q of all("quest")) if (gods.has(q.project)) { add(q.leader); add(q.judge) }
+  for (const t of all("task")) if (gods.has(get("quest", t.quest)?.project ?? "")) { add(t.run); add(t.check) }
+  for (const r of all("routine")) if (gods.has(r.project)) add(r.run)
+  return running(server).filter(r => !own.has(r)).length
+}
+
+const serverOf = (s: Server, gods: ReadonlySet<string>): Server => ({
+  id: s.id, ssh: null, on: s.on, other: otherWork(s.id, gods),
+  ...(s.load && { load: { ...pick(s.load, "at", "online", "cores", "load1", "freeGb", "totalGb", "diskGb"), ...(s.load.error && { error: OTHER_AWAY }) } }),
+  ...(s.rented && { rented: { instance: "", state: s.rented.state, made: s.rented.made } }),
+})
+
+/** What a God is called: its name, each longer word of it, and its repository. */
+const namesOf = (p: Project) => { const low = p.name.trim().toLowerCase(); return [low, ...low.split(/[^\p{L}\p{N}]+/u), p.url.toLowerCase().replace(/\/+$/, "").split(/[/:]/).at(-1)!.replace(/\.git$/, "")].filter((n, i) => n.length > (i ? 3 : 1)) }
+
+export type Seen = { me: Me; gods: ReadonlySet<string>; people: ReadonlySet<string>; others: readonly string[] }
+/** Whose Gods these are, who else is in them, and the names of the Gods that are not theirs. */
+export function seen(me: Me): Seen {
+  const own = godsOf({ id: me.id, owner: false }).filter(p => !p.archived), gods = new Set(own.map(p => p.id))
+  const mine = new Set(own.flatMap(namesOf))
+  const owners = gods.size ? all("user").filter(u => u.role === "owner").map(u => u.id) : []
+  return {
+    me, gods, people: new Set([...own.flatMap(p => p.members ?? []), ...owners]),
+    others: [...new Set(all("project").filter(p => !gods.has(p.id)).flatMap(namesOf).filter(n => !mine.has(n)))],
+  }
+}
+/** What somebody is for the page. */
+export const roleOf = (me: Me & { owner: boolean }) => me.owner ? "owner" as const : isMember(me) ? "member" as const : "guest" as const
+/** Whether somebody is a member of any God. */
+export const isMember = (me: Me) => seen(me).gods.size > 0
+const names = (s: Seen, text: string) => { const low = text.toLowerCase(); return s.others.some(n => low.includes(n)) }
+/** Somebody who wrote: a person, or one of their Gods. Another God stays unnamed. */
+const writer = (s: Seen, by: string | undefined) => by && get("project", by) && !s.gods.has(by) ? undefined : by
+
+/** A document as a member may see it, or undefined for nothing. Messages and rooms are decided in `rooms.ts`. */
+export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undefined {
+  if (!s.gods.size) return
+  switch (kind) {
+    case "project": {
+      if (!s.gods.has(doc.id)) return
+      const p = once(doc as Project, () => projectOf(doc as Project))
+      return p.memory?.some(m => names(s, m.text)) ? { ...p, memory: p.memory.filter(m => !names(s, m.text)) } as Project : p
+    }
+    case "quest": {
+      const q = doc as Quest
+      if (!s.gods.has(q.project)) return
+      const by = writer(s, q.by)
+      return { ...once(q, () => questOf(q)), ...(by && { by }), may: moves(q, s.me.id) } as Quest
+    }
+    case "task": {
+      const t = doc as Task
+      return s.gods.has(get("quest", t.quest)?.project ?? "") ? once(t, () => taskOf(t)) : undefined
+    }
+    case "server": return serverOf(doc as Server, s.gods)
+    case "leader": {
+      const l = doc as Docs["leader"]
+      if (!s.gods.has(l.project)) return
+      return once(l, () => deep(pick(l, "id", "project", "name", "field", "named", "avatar", "xp", "level", "delivered", "memory", "skills", "at", "quest", "rested", "done", "archived")) as Docs["leader"])
+    }
+    case "tavern": {
+      const t = doc as Docs["tavern"]
+      return s.gods.has(t.project) ? once(t, () => deep(pick(t, "id", "project", "quest", "from", "kind", "text", "at")) as Docs["tavern"]) : undefined
+    }
+    case "routine": {
+      const r = doc as Docs["routine"]
+      if (!s.gods.has(r.project)) return
+      return once(r, () => ({ ...deep(pick(r, "id", "project", "kind", "state", "at", "ended", "changes", "why")), ...(r.run && { run: agent(r.run) }) }) as Docs["routine"])
+    }
+    case "habit": {
+      const h = doc as Docs["habit"]
+      return s.gods.has(h.project) ? once(h, () => deep(pick(h, "id", "project", "text", "by", "on", "tz", "when", "at", "last", "next", "skipped")) as Docs["habit"]) : undefined
+    }
+    case "media": {
+      const m = doc as Media
+      return !m.room && !!m.project && s.gods.has(m.project) ? once(m, () => pick(m, "id", "name", "type", "size", "by", "at", "project", "kind", "odd", "macros") as Media) : undefined
+    }
+    case "user": {
+      const u = doc as Docs["user"]
+      return s.people.has(u.id) && u.id !== s.me.id ? { ...pick(u, "id", "name", "role", "at", "seen"), email: "" } as Docs["user"] : undefined
+    }
+    // Money, the God's folder and the models at their limit are the owner's.
+    case "settings": case "message": case "room": return
+    default: return undecided(kind)
+  }
+}
+const undecided = (_: never): undefined => undefined
