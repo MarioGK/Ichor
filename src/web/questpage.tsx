@@ -4,7 +4,7 @@ import type { Happened, Leader, Project, Quest, Role, Room, Task, User } from ".
 import { Attachment } from "./chat.tsx"
 import { order, useLeader, useLive, useProjectArchived, useTasks } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
-import { Shots, TaskCheck, taskModel, Wants } from "./promises.tsx"
+import { LeftOver, Shots, TaskCheck, taskModel, Wants } from "./promises.tsx"
 import { JudgeRounds, Orders, Party, Since, StateBand, Thread, Way } from "./quest.tsx"
 import { clock, day, Face, go, Icon, mark, needs, span, words } from "./ui.tsx"
 import { formatModel, RoleIcon, roleNames, taskStateWord } from "./way.tsx"
@@ -242,6 +242,7 @@ export function QuestPage({ project, room, questId, backTo, backLabel, backShort
             {q.why && <div className="why qp-why"><Markdown text={q.why} /></div>}
             {!locked && <Wants q={q} />}
             {!locked && <Orders q={q} full tell={tell} />}
+            <LeftOver q={q} />
           </div>
         </section>
 

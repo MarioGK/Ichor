@@ -106,6 +106,18 @@ export type Happened = {
   cause?: FailCause | WaitCause
   why?: string
 }
+export type LeftOver =
+  | { kind: "thread"; server: string; thread: string; title?: string; link?: string; why: string }
+  | { kind: "worktree"; server: string; path: string; why: string; final?: boolean }
+  | { kind: "server"; server: string; why: string }
+
+export type Cleanup = {
+  tries: number
+  at: number
+  next?: number
+  left: LeftOver[]
+}
+
 export type Quest = {
   id: string
   n: number
@@ -162,6 +174,7 @@ export type Quest = {
   /** The Leader has its points and is free; then the threads and branches are cleared away. */
   closed?: boolean
   cleaned?: boolean
+  cleanup?: Cleanup
   at: number
   ended?: number
   events?: Happened[]

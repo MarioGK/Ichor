@@ -125,7 +125,7 @@ export function byRole(map: RoleMap): Agent {
 const FAKE_T3 = `import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 const home = process.env.T3CODE_HOME!
 const threadsDir = \`\${home}/threads\`, worktreesDir = \`\${home}/worktrees\`
-const projectsFile = \`\${home}/projects.json\`, urlFile = \`\${home}/agent.url\`
+const projectsFile = \`\${home}/projects.json\`, urlFile = \`\${home}/agent.url\`, refuseFile = \`\${home}/refuse-settle.json\`
 mkdirSync(threadsDir, { recursive: true })
 mkdirSync(worktreesDir, { recursive: true })
 
@@ -161,9 +161,8 @@ if (cmd === "thread" && sub === "list") {
   for (const name of readdirSync(threadsDir)) {
     if (!name.endsWith(".json")) continue
     const d = JSON.parse(readFileSync(\`\${threadsDir}/\${name}\`, "utf8"))
-    if (d.settled) continue
     if (project && d.projectDir !== project) continue
-    out.push({ threadId: d.threadId, title: d.title, status: d.status, link: d.link, updatedAt: d.updatedAt })
+    out.push({ threadId: d.threadId, title: d.title, status: d.status, link: d.link, updatedAt: d.updatedAt, settled: !!d.settled, pendingBackgroundTasks: d.pendingBackgroundTasks ?? 0 })
   }
   console.log(JSON.stringify(out))
   process.exit(0)
@@ -196,7 +195,24 @@ if (cmd === "thread" && sub === "configure") {
 
 if (cmd === "thread" && sub === "settle") {
   const id = args[2]!, d = readThread(id)
-  if (d) { d.settled = true; d.updatedAt = new Date().toISOString(); atomicWrite(threadPath(id), d) }
+  if (!d) { console.error("The thread is no longer available."); process.exit(1) }
+  const rules: Record<string, { left: number; why?: string }> = existsSync(refuseFile) ? JSON.parse(readFileSync(refuseFile, "utf8")) : {}
+  const rule = rules[id]
+  if (rule && (rule.left < 0 || rule.left > 0)) {
+    if (rule.left > 0) {
+      rule.left--
+      if (rule.left === 0) delete rules[id]
+      atomicWrite(refuseFile, rules)
+    }
+    d.pendingBackgroundTasks = 1
+    atomicWrite(threadPath(id), d)
+    console.error(rule.why ?? "Cannot settle thread: still running background agents or commands")
+    process.exit(1)
+  }
+  d.settled = true
+  d.pendingBackgroundTasks = 0
+  d.updatedAt = new Date().toISOString()
+  atomicWrite(threadPath(id), d)
   console.log(JSON.stringify({ ok: true }))
   process.exit(0)
 }
@@ -265,6 +281,7 @@ chmodSync(`${versionDir}/t3`, 0o755)
 
 // Dynamic imports AFTER the isolated environment is in place.
 const store = await import("../src/store.ts")
+const cleanupMod = await import("../src/cleanup.ts")
 const god = await import("../src/god.ts")
 const quests = await import("../src/quests.ts")
 const going = await import("../src/going.ts")
@@ -350,6 +367,20 @@ const defaultModels: Project["models"] = {
 
 const origRunning = going.probe.running
 const origLiveTiming = { ...quests.liveTiming }
+const origCleanupWaits = [...cleanupMod.cleanupTiming.waits]
+const refuseSettleFile = `${t3Home}/refuse-settle.json`
+function refuseSettle(threadId: string, times: number, why?: string) {
+  const cur: Record<string, { left: number; why?: string }> = existsSync(refuseSettleFile) ? JSON.parse(readFileSync(refuseSettleFile, "utf8")) : {}
+  cur[threadId] = { left: times, ...(why ? { why } : {}) }
+  writeFileSync(refuseSettleFile, JSON.stringify(cur))
+}
+function clearRefuseSettle() {
+  if (existsSync(refuseSettleFile)) rmSync(refuseSettleFile, { force: true })
+}
+function readFakeThread(threadId: string): { settled?: boolean; pendingBackgroundTasks?: number } | undefined {
+  const p = `${t3Home}/threads/${threadId}.json`
+  return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : undefined
+}
 let repoSeq = 0
 
 function makeBareRepo(files: Record<string, string> = { "README.md": "# Trial\n" }): string {
@@ -417,6 +448,8 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
   currentAgent = () => { throw new Error(`Scenario "${name}" set no agent.`) }
   going.probe.running = origRunning
   Object.assign(quests.liveTiming, origLiveTiming)
+  cleanupMod.cleanupTiming.waits = [...origCleanupWaits]
+  clearRefuseSettle()
   const ctx: ScenarioContext = {
     project(overrides = {}, seedFiles) {
       const id = overrides.id ?? store.newId()
@@ -452,6 +485,8 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
     }
     going.probe.running = origRunning
     Object.assign(quests.liveTiming, origLiveTiming)
+    cleanupMod.cleanupTiming.waits = [...origCleanupWaits]
+    clearRefuseSettle()
   }
 }
 
@@ -2105,6 +2140,250 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
 
     const leftoverParked = gitCmd(["--git-dir", p.url, "for-each-ref", "--format=%(refname)", t3.parkedRef({ thread: judgeThread }), `refs/heads/ichor/q${q.n}-*-parked`]).trim()
     need(!leftoverParked, `Expected parked refs and -parked branches to be removed by finish(), still found: ${leftoverParked}`)
+  })
+
+  await scenario("a refused thread is settled at a later try and only then cleaned is true", async c => {
+    cleanupMod.cleanupTiming.waits = [180, 180, 180]
+    const p = c.project({ push: "alone" })
+    let builderThread = "", builderWorktree = ""
+    c.agent(byRole({
+      leader: json({
+        summary: "Write late.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write late", brief: "Create late.txt", role: "builder", done_means: "late.txt exists", files: ["late.txt"], after: [] }],
+        tests: ["late.txt exists"],
+        ask: false,
+      }),
+      builder: t => {
+        builderThread = t.thread
+        builderWorktree = t.worktree
+        // Keep builder thread unsettled during mergeAndFinish too.
+        refuseSettle(t.thread, 5)
+        t.write("late.txt", "late\n")
+        t.ship("Add late.txt")
+        return json({ done: true, summary: "Created late.txt", checks: [{ what: "cat late.txt", passed: true, saw: "late" }] })
+      },
+      check: passCheck,
+      judge: () => {
+        // Set exact remaining refusals for finish() tries 1 and 2; try 3 will succeed.
+        refuseSettle(builderThread, 2)
+        return json({ passed: true, evidence: ["late.txt exists"], problems: [] })
+      },
+    }))
+
+    const q = c.post(p, { title: "Late settle", goal: "late.txt exists" })
+    const afterTry1 = await c.waitFor(q.id, x => x.state === "delivered" && (x.cleanup?.tries ?? 0) === 1)
+    need(!afterTry1.cleaned, "cleaned must remain false while a refused thread is waiting to retry.")
+    need(!!afterTry1.cleanup?.next && afterTry1.cleanup.next > Date.now(), `Expected future next retry time, got ${JSON.stringify(afterTry1.cleanup)}`)
+    need(afterTry1.cleanup.left.some(x => x.kind === "thread" && x.thread === builderThread && x.why.includes("still running background agents or commands")),
+      `Expected refused thread in cleanup.left, got ${JSON.stringify(afterTry1.cleanup.left)}`)
+    need(existsSync(builderWorktree), "Worktree of an unsettled thread must not be removed yet.")
+
+    // Ticking before cleanup.next must not run finish() again.
+    for (let i = 0; i < 3; i++) { quests.tick(); await Bun.sleep(15) }
+    need(c.store.get("quest", q.id)?.cleanup?.tries === 1, "finish() must not run before cleanup.next.")
+
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(done.cleanup?.tries === 3, `Expected 3 cleanup tries, saw ${done.cleanup?.tries}.`)
+    need(done.cleanup.next === undefined && done.cleanup.left.length === 0, `Expected empty left and no next after settling, got ${JSON.stringify(done.cleanup)}`)
+    need(readFakeThread(builderThread)?.settled === true, "Refused thread must now be settled.")
+    need(!existsSync(builderWorktree), "Builder worktree must be removed once its thread settles.")
+  })
+
+  await scenario("a thread that always refuses ends as a stored left-over", async c => {
+    cleanupMod.cleanupTiming.waits = [30, 30, 30]
+    const p = c.project({ push: "alone" })
+    let builderThread = "", builderWorktree = ""
+    c.agent(byRole({
+      leader: json({
+        summary: "Write stuck-thread.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write file", brief: "Create stuck-thread.txt", role: "builder", done_means: "stuck-thread.txt exists", files: ["stuck-thread.txt"], after: [] }],
+        tests: ["stuck-thread.txt exists"],
+        ask: false,
+      }),
+      builder: t => {
+        builderThread = t.thread
+        builderWorktree = t.worktree
+        refuseSettle(t.thread, -1)
+        t.write("stuck-thread.txt", "ok\n")
+        t.ship("Add stuck-thread.txt")
+        return json({ done: true, summary: "Created stuck-thread.txt", checks: [{ what: "cat stuck-thread.txt", passed: true, saw: "ok" }] })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["stuck-thread.txt exists"], problems: [] }),
+    }))
+
+    const q = c.post(p, { title: "Always refused thread", goal: "stuck-thread.txt exists" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(done.cleanup?.tries === 4 && done.cleanup.next === undefined, `Expected 4 tries and no next, got ${JSON.stringify(done.cleanup)}`)
+    const leftThread = done.cleanup.left.find(x => x.kind === "thread" && x.thread === builderThread)
+    need(leftThread?.kind === "thread" && leftThread.why.includes("still running background agents or commands") && !!leftThread.link && !!leftThread.title?.startsWith(`[Q${q.n}]`),
+      `Expected stored left-over thread with link and title, got ${JSON.stringify(done.cleanup.left)}`)
+    need(existsSync(builderWorktree), "Worktree of a thread that never settled must remain on disk.")
+    const chatMsgs = c.store.all("message").filter(m => m.quest === q.id && /left over|not settled/i.test(m.text))
+    need(chatMsgs.length === 0, `Cleanup left-overs must not post chat messages, saw: ${JSON.stringify(chatMsgs)}`)
+  })
+
+  await scenario("safe worktrees are gone while uncommitted, unpushed, ignored .env and outside ones stay and are named", async c => {
+    const p = c.project({ push: "alone" }, { "README.md": "# Trial\n", ".gitignore": "node_modules/\n.env\n" })
+    const projDir = `${root}/ichor/projects/${p.id}`
+    let safeWt = "", dirtyWt = "", unpushedWt = "", outsideWt = "", siblingWt = "", envWt = "", builderWt = ""
+
+    c.agent(byRole({
+      leader: json({
+        summary: "Write clean.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write clean", brief: "Create clean.txt", role: "builder", done_means: "clean.txt exists", files: ["clean.txt"], after: [] }],
+        tests: ["clean.txt exists"],
+        ask: false,
+      }),
+      builder: t => {
+        builderWt = t.worktree
+        // node_modules inside a safe worktree may go.
+        mkdirSync(join(t.worktree, "node_modules/pkg"), { recursive: true })
+        writeFileSync(join(t.worktree, "node_modules/pkg/index.js"), "export default 1\n")
+        t.write("clean.txt", "clean\n")
+        t.ship("Add clean.txt")
+        return json({ done: true, summary: "Created clean.txt", checks: [{ what: "cat clean.txt", passed: true, saw: "clean" }] })
+      },
+      check: passCheck,
+      judge: () => {
+        const qNum = q.n
+        safeWt = `${t3Home}/worktrees/q${qNum}-safe`
+        dirtyWt = `${t3Home}/worktrees/q${qNum}-dirty`
+        unpushedWt = `${t3Home}/worktrees/q${qNum}-unpushed`
+        outsideWt = `${root}/outside-q${qNum}-wt`
+        siblingWt = `${t3Home}/worktrees-sibling/q${qNum}-sib`
+        envWt = `${t3Home}/worktrees/q${qNum}-env`
+        mkdirSync(dirname(siblingWt), { recursive: true })
+
+        gitCmd(["worktree", "add", "-q", "-b", `ichor/q${qNum}-safe`, safeWt, "origin/main"], projDir)
+        mkdirSync(join(safeWt, "node_modules/demo"), { recursive: true })
+        writeFileSync(join(safeWt, "node_modules/demo/a.js"), "1\n")
+
+        gitCmd(["worktree", "add", "-q", "-b", `ichor/q${qNum}-dirty`, dirtyWt, "origin/main"], projDir)
+        writeFileSync(join(dirtyWt, "uncommitted.txt"), "unsaved\n")
+
+        gitCmd(["worktree", "add", "-q", "-b", `ichor/q${qNum}-unpushed`, unpushedWt, "origin/main"], projDir)
+        writeFileSync(join(unpushedWt, "local-only.txt"), "not pushed\n")
+        gitCmd(["add", "local-only.txt"], unpushedWt)
+        gitCmd(["commit", "-q", "-m", "Local unpushed commit"], unpushedWt)
+
+        gitCmd(["worktree", "add", "-q", "-b", `ichor/q${qNum}-outside`, outsideWt, "origin/main"], projDir)
+        gitCmd(["worktree", "add", "-q", "-b", `ichor/q${qNum}-sib`, siblingWt, "origin/main"], projDir)
+
+        gitCmd(["worktree", "add", "-q", "-b", `ichor/q${qNum}-env`, envWt, "origin/main"], projDir)
+        writeFileSync(join(envWt, ".env"), "LOCAL_VALUE=123\n")
+
+        return json({ passed: true, evidence: ["clean.txt exists"], problems: [] })
+      },
+    }))
+
+    const q = c.post(p, { title: "Worktree safety rules", goal: "clean.txt exists" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(done.cleanup?.tries === 1 && done.cleanup.next === undefined, `Rule-kept worktrees must be final on try 1, got ${JSON.stringify(done.cleanup)}`)
+    need(!existsSync(safeWt), `Safe worktree should be removed: ${safeWt}`)
+    need(!existsSync(builderWt), `Builder worktree with node_modules should be removed: ${builderWt}`)
+
+    const kept = done.cleanup.left.filter(x => x.kind === "worktree")
+    for (const [label, wtPath, match] of [
+      ["uncommitted", dirtyWt, /uncommitted/i],
+      ["unpushed", unpushedWt, /not on origin/i],
+      ["outside", outsideWt, /outside/i],
+      ["sibling prefix", siblingWt, /outside/i],
+      ["ignored .env", envWt, /\.env/i],
+    ] as const) {
+      need(existsSync(wtPath), `${label} worktree must stay on disk: ${wtPath}`)
+      const rec = kept.find(x => x.path === wtPath)
+      need(rec && rec.final === true && !!rec.server && match.test(rec.why),
+        `${label} worktree must be stored in cleanup.left with server, path and reason, got ${JSON.stringify(kept)}`)
+    }
+  })
+
+  await scenario("worktree of quest 10 is untouched when quest 1 is cleaned", async c => {
+    const p = c.project({ push: "alone" })
+    const projDir = `${root}/ichor/projects/${p.id}`
+    mkdirSync(dirname(projDir), { recursive: true })
+    gitCmd(["clone", "-q", p.url, projDir])
+
+    const wtQ1 = `${t3Home}/worktrees/q1-safe-only`
+    const wtQ10 = `${t3Home}/worktrees/q10-safe-other`
+    const wtGod = `${t3Home}/worktrees/god-keep`
+    const wtCare = `${t3Home}/worktrees/care-keep`
+    const wtDetached = `${t3Home}/worktrees/detached-keep`
+    gitCmd(["worktree", "add", "-q", "-b", "ichor/q1-1-safe", wtQ1, "origin/main"], projDir)
+    gitCmd(["worktree", "add", "-q", "-b", "ichor/q10-1-safe", wtQ10, "origin/main"], projDir)
+    gitCmd(["worktree", "add", "-q", "-b", "ichor/god-1", wtGod, "origin/main"], projDir)
+    gitCmd(["worktree", "add", "-q", "-b", "ichor/care-1", wtCare, "origin/main"], projDir)
+    gitCmd(["worktree", "add", "-q", "--detach", wtDetached, "origin/main"], projDir)
+
+    // Seed an unsettled [Q1] thread and an unsettled [Q10] thread on this project.
+    const tQ1 = `thr-q1-${c.store.newId()}`
+    const tQ10 = `thr-q10-${c.store.newId()}`
+    mkdirSync(`${t3Home}/threads`, { recursive: true })
+    writeFileSync(`${t3Home}/threads/${tQ1}.json`, JSON.stringify({
+      threadId: tQ1, projectDir: projDir, title: "[Q1][T1][BUILDER] First", status: "completed",
+      link: `t3://trial/${tQ1}`, branch: "ichor/q1-1-safe", worktree: wtQ1, updatedAt: new Date().toISOString(), settled: false,
+    }))
+    writeFileSync(`${t3Home}/threads/${tQ10}.json`, JSON.stringify({
+      threadId: tQ10, projectDir: projDir, title: "[Q10][T1][BUILDER] Tenth", status: "completed",
+      link: `t3://trial/${tQ10}`, branch: "ichor/q10-1-safe", worktree: wtQ10, updatedAt: new Date().toISOString(), settled: false,
+    }))
+
+    const q1 = c.store.save("quest", {
+      id: c.store.newId(), n: 1, project: p.id, title: "Quest one", goal: "Clean only q1",
+      state: "delivered", round: 1, at: Date.now() - 10_000, ended: Date.now(), closed: true, cleaned: false,
+    })
+    const done = await c.waitFor(q1.id, x => !!x.cleaned)
+    need(!existsSync(wtQ1), "Quest 1 safe worktree must be removed.")
+    need(readFakeThread(tQ1)?.settled === true, "Quest 1 thread must be settled.")
+    need(existsSync(wtQ10), "Quest 10 worktree must be untouched when quest 1 is cleaned.")
+    need(readFakeThread(tQ10)?.settled === false, "Quest 10 thread must remain unsettled when quest 1 is cleaned.")
+    need(existsSync(wtGod) && existsSync(wtCare) && existsSync(wtDetached), "God, care and detached worktrees must stay untouched.")
+    need(done.cleanup?.left.length === 0, `Quest 1 cleanup.left must not list other quests or god/care/detached, got ${JSON.stringify(done.cleanup?.left)}`)
+  })
+
+  await scenario("an old cleaned quest is done once and not twice", async c => {
+    const p = c.project({ push: "alone" })
+    const projDir = `${root}/ichor/projects/${p.id}`
+    mkdirSync(dirname(projDir), { recursive: true })
+    gitCmd(["clone", "-q", p.url, projDir])
+
+    // Push a remote branch for an old stopped quest; sweepOld must NOT delete it.
+    gitCmd(["push", "-q", "origin", "origin/main:refs/heads/ichor/q42-1-keep"], projDir)
+    const wtOld = `${t3Home}/worktrees/q42-old-safe`
+    gitCmd(["worktree", "add", "-q", "-b", "ichor/q42-1-keep", wtOld, "origin/ichor/q42-1-keep"], projDir)
+
+    const tOld = `thr-q42-${c.store.newId()}`
+    mkdirSync(`${t3Home}/threads`, { recursive: true })
+    writeFileSync(`${t3Home}/threads/${tOld}.json`, JSON.stringify({
+      threadId: tOld, projectDir: projDir, title: "[Q42][T1][BUILDER] Old work", status: "completed",
+      link: `t3://trial/${tOld}`, branch: "ichor/q42-1-keep", worktree: wtOld, updatedAt: new Date().toISOString(), settled: false,
+    }))
+
+    const qOld = c.store.save("quest", {
+      id: c.store.newId(), n: 42, project: p.id, title: "Old stopped quest", goal: "Swept once",
+      state: "stopped", round: 1, at: Date.now() - 86_400_000, ended: Date.now() - 80_000_000, closed: true, cleaned: true,
+    })
+
+    const swept = await c.waitFor(qOld.id, x => !!x.cleanup)
+    need(swept.cleaned === true && swept.cleanup?.tries === 1 && swept.cleanup.next === undefined,
+      `Expected old quest cleaned once with record, got ${JSON.stringify(swept.cleanup)}`)
+    need(readFakeThread(tOld)?.settled === true, "Old quest's unsettled thread must be settled.")
+    need(!existsSync(wtOld), "Old quest's safe worktree must be removed.")
+    const remoteRef = gitCmd(["--git-dir", p.url, "for-each-ref", "--format=%(refname)", "refs/heads/ichor/q42-1-keep"]).trim()
+    need(remoteRef === "refs/heads/ichor/q42-1-keep", `Remote branch of old stopped quest must NOT be deleted, got: ${remoteRef}`)
+
+    // Add another safe worktree afterwards and tick repeatedly: the cleanup record must prevent a second run.
+    const wtLater = `${t3Home}/worktrees/q42-later`
+    gitCmd(["worktree", "add", "-q", "-b", "ichor/q42-2-later", wtLater, "origin/main"], projDir)
+    let saves = 0
+    const off = c.store.listen(ch => { if (ch.kind === "quest" && "doc" in ch && ch.doc.id === qOld.id) saves++ })
+    for (let i = 0; i < 6; i++) { quests.tick(); await Bun.sleep(40) }
+    off()
+    need(saves === 0, `Old cleaned quest must not be cleaned twice (saw ${saves} saves).`)
+    need(existsSync(wtLater), "Second pass must not run once cleanup record exists.")
   })
 
   await scenario("failed check while builder server is off resumes with pushed and parked files", async c => {

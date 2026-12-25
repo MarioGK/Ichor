@@ -1,7 +1,7 @@
 /** Engine promises on the page: model choices, overlap waits, run models, task checks and proof pictures. */
-import { useEffect, useRef, useState } from "react"
-import type { Quest, Run, Shot, Task, Tier } from "../types.ts"
-import { order } from "./live.ts"
+import { Fragment, useEffect, useRef, useState } from "react"
+import type { LeftOver as LeftOverItem, Quest, Run, Shot, Task, Tier } from "../types.ts"
+import { order, useRole } from "./live.ts"
 import { clock, Icon, safeLink, span, useNow } from "./ui.tsx"
 
 const tiers: Record<Tier, string> = { god: "God", leader: "Leader", party: "party", judge: "Judge", helper: "helper" }
@@ -171,4 +171,85 @@ export function Shots({ shots }: { shots?: Shot[] }) {
       </div>}
     </dialog>
   </div>
+}
+
+type LeftGroup = {
+  key: string
+  kind: LeftOverItem["kind"]
+  server: string
+  singular: string
+  plural: string
+  count: number
+  links: { href: string; title: string }[]
+}
+
+function threadPhrase(why: string): [string, string] {
+  if (/still running|background/i.test(why)) return ["still runs something", "still run something"]
+  return ["is not settled", "are not settled"]
+}
+
+function worktreePhrase(why: string): [string, string] {
+  if (/uncommitted|unpushed|not on origin|\.env|not saved/i.test(why)) return ["is not saved", "are not saved"]
+  if (/outside/i.test(why)) return ["is outside T3 Code", "are outside T3 Code"]
+  if (/locked/i.test(why)) return ["is locked", "are locked"]
+  if (/thread is not settled/i.test(why)) return ["waits for its thread", "wait for their threads"]
+  return ["was kept", "were kept"]
+}
+
+function summarizeLeft(items: LeftOverItem[]): { groups: LeftGroup[]; detail: string } {
+  const byKey = new Map<string, LeftGroup>()
+  const lines: string[] = []
+  for (const item of items) {
+    if (item.kind === "thread") {
+      const [singular, plural] = threadPhrase(item.why)
+      const key = `thread:${item.server}:${singular}`
+      const g = byKey.get(key) ?? { key, kind: "thread", server: item.server, singular, plural, count: 0, links: [] }
+      g.count++
+      const href = safeLink(item.link)
+      if (href) g.links.push({ href, title: item.title ? `${item.title} (${item.thread})` : item.thread })
+      byKey.set(key, g)
+      lines.push(`${item.server}: ${item.title ? `${item.title} (${item.thread})` : item.thread} — ${item.why}`)
+    } else if (item.kind === "worktree") {
+      const [singular, plural] = worktreePhrase(item.why)
+      const key = `worktree:${item.server}:${singular}`
+      const g = byKey.get(key) ?? { key, kind: "worktree", server: item.server, singular, plural, count: 0, links: [] }
+      g.count++
+      byKey.set(key, g)
+      lines.push(`${item.server}: ${item.path} — ${item.why}`)
+    } else {
+      const key = `server:${item.server}`
+      const g = byKey.get(key) ?? { key, kind: "server", server: item.server, singular: "did not answer", plural: "did not answer", count: 0, links: [] }
+      g.count++
+      byKey.set(key, g)
+      lines.push(`${item.server}: ${item.why}`)
+    }
+  }
+  return { groups: [...byKey.values()], detail: lines.join("\n") }
+}
+
+/** One line for threads or worktrees left behind after cleanup finishes. Shown only to the owner. */
+export function LeftOver({ q }: { q: Quest }) {
+  const role = useRole()
+  if (role === "guest") return null
+  if (q.state !== "delivered" && q.state !== "stopped") return null
+  if (!q.cleaned || q.cleanup?.next || !q.cleanup?.left?.length) return null
+  const { groups, detail } = summarizeLeft(q.cleanup.left)
+  return <p className="leftover" title={detail}>
+    <span className="leftover-tag">Left over:</span>{" "}
+    {groups.map((g, i) => {
+      const text = g.kind === "server"
+        ? `server ${g.server} did not answer`
+        : `${g.count} ${g.kind}${g.count === 1 ? "" : "s"} on ${g.server} ${g.count === 1 ? g.singular : g.plural}`
+      return <Fragment key={g.key}>
+        {i > 0 && ", "}
+        <span>{text}</span>
+        {g.links.map((l, j) => <Fragment key={l.href + j}>
+          {" "}
+          <a className="thread" href={l.href} target="_blank" rel="noreferrer" title={`Open ${l.title} in T3 Code`}>
+            {g.links.length === 1 ? "Thread" : `Thread ${j + 1}`}<Icon name="out" size={12} />
+          </a>
+        </Fragment>)}
+      </Fragment>
+    })}.
+  </p>
 }

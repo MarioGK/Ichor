@@ -62,20 +62,45 @@ async function ready(s: Server, p: Project) {
   }
 }
 
-type Listed = { threadId: string; title: string; status: string; link: string; updatedAt: string }
-/** The threads of the project with this title, newest first. `undefined` means that the server did not say. */
-async function titled(s: Server, p: Project, name: string): Promise<Listed[] | undefined> {
-  const r = await cli(s, `${FOLDER}; "$T3" thread list --project "$d" --json`, { ID: p.id }, "", 30_000)
+export type Listed = {
+  threadId: string
+  title: string
+  status: string
+  link: string
+  updatedAt: string
+  settled?: boolean
+  pendingBackgroundTasks?: number
+}
+
+/** Every thread of the project on this server, including settled ones. `undefined` means that the server did not say. */
+export async function listThreads(s: Server, p: Project): Promise<Listed[] | undefined> {
+  const r = await cli(s, `${FOLDER}; [ -d "$d/.git" ] || { echo '[]'; exit 0; }; "$T3" thread list --project "$d" --json`, { ID: p.id }, "", 30_000)
   const list = r.ok ? read(r.out, "[") : undefined
   if (!Array.isArray(list)) return
-  return (list as Listed[]).filter(t => t.title === name).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+  return list as Listed[]
 }
+
+/** The unsettled threads of the project with this title, newest first. `undefined` means that the server did not say. */
+async function titled(s: Server, p: Project, name: string): Promise<Listed[] | undefined> {
+  const list = await listThreads(s, p)
+  if (!list) return
+  return list.filter(t => !t.settled && t.title === name).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+}
+
+const GONE = /no longer available|not found|does not exist|no such thread|unknown thread/i
 
 type Shown = { thread: { status: string; link: string; branch?: string | null; updatedAt: string; runCount?: number; pendingRequestCount?: number }; messages?: { role: string; text: string }[]; error?: unknown }
 async function show(s: Server, thread: string, messages = 0): Promise<Shown | Ran> {
   const r = await cli(s, `"$T3" thread show "$ID" --messages "$N" --json`, { ID: thread, N: `${messages}` }, "", 25_000)
   const d = read(r.out) as Shown | undefined
   return d?.thread ? d : r
+}
+
+/** The branch of a thread: string when known, null when the thread is gone, undefined when unknown or the server did not say. */
+export async function threadBranch(s: Server, thread: string): Promise<string | null | undefined> {
+  const d = await show(s, thread, 0)
+  if (!("thread" in d)) return GONE.test(said(d)) ? null : undefined
+  return d.thread.branch || undefined
 }
 
 /** A thread with this title on this branch: the start of an earlier try that did get through. */
@@ -144,7 +169,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
   } finally { free() }
 }
 
-const at = (r: Run) => {
+const at = (r: Pick<Run, "server">) => {
   const s = all("server").find(s => s.id === r.server)
   if (!s) throw new Error(`The server ${r.server} is gone.`)
   return s
@@ -193,12 +218,22 @@ export async function look(r: Run): Promise<Look> {
   return { state: "done", text, link }
 }
 
-/** Puts a finished thread out of the way in T3 Code. A running one stays. */
-export async function settle(r: Run): Promise<void> {
+export type Settled = { ok: boolean; why?: string }
+
+/** Puts a finished thread out of the way in T3 Code. A running one stays. A missing thread counts as settled. */
+export async function settle(r: Pick<Run, "server" | "thread"> & Partial<Run>): Promise<Settled> {
   try {
     const x = await cli(at(r), `"$T3" thread settle "$ID"`, { ID: r.thread }, "", 30_000)
-    if (!x.ok) console.warn(`The thread ${r.thread} on ${r.server} is not settled:`, short(x))
-  } catch (e) { console.warn("Not settled:", e instanceof Error ? e.message : e) }
+    if (x.ok) return { ok: true }
+    const why = short(x)
+    if (GONE.test(said(x))) return { ok: true }
+    console.warn(`The thread ${r.thread} on ${r.server} is not settled:`, why)
+    return { ok: false, why }
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e)
+    console.warn("Not settled:", why)
+    return { ok: false, why }
+  }
 }
 
 const STOP = "Stop now. The work was stopped by its owner. Do not go on with it, start nothing new, push nothing, and answer with one short sentence."
@@ -208,14 +243,14 @@ const STOP = "Stop now. The work was stopped by its owner. Do not go on with it,
  */
 export async function stop(r: Run): Promise<void> {
   try {
-    if ((await look(r)).state !== "busy") return settle(r)
+    if ((await look(r)).state !== "busy") { await settle(r); return }
     await send(r, STOP)
   } catch (e) { return void console.warn("Not stopped:", e instanceof Error ? e.message : e) }
   void (async () => {
     for (const end = Date.now() + 30 * 60_000; Date.now() < end;) {
       await Bun.sleep(10_000)
       const l = await look(r)
-      if (l.state === "done" || l.state === "failed") return settle(r)
+      if (l.state === "done" || l.state === "failed") { await settle(r); return }
     }
   })().catch(e => console.warn("Not settled after the stop:", e instanceof Error ? e.message : e))
 }

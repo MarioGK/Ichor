@@ -2,6 +2,7 @@
  * The way of a quest: a Leader claims it, plans, a party works, a judge tries it, and then it is on the main branch.
  * Every step is stored before the next one, so a restart goes on where it was. No code and no model runs here.
  */
+import { cleanQuest, due, sweepOld } from "./cleanup.ts"
 import { godFailed, godStep } from "./god.ts"
 import { probe } from "./going.ts"
 import { brief, delivered, heroFor, known, knows, overlap, rested, setField, sharedFiles, speak, tavernFor } from "./leaders.ts"
@@ -252,7 +253,7 @@ export function tellRun(r: Run, text: () => Promise<string> | string, keep: (r: 
 }
 
 // Both may throw at once, when the server is gone.
-const settle = (r: Run) => Promise.resolve().then(() => t3.settle(r)).then(() => {}, () => {})
+const settle = (r: Run) => t3.settle(r).then(() => {}, () => {})
 const halt = (r: Run) => Promise.resolve().then(() => t3.stop(r)).then(() => {}, e => console.error("A thread could not be stopped:", message(e)))
 const over = (r: Run, link = r.link): Run => ({ ...r, link, ended: Date.now() })
 const serverOf = (r: Run): Server | undefined => get("server", r.server)
@@ -575,7 +576,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     dropWaits()
     goingState.delete(q.id)
     const why = q.state === "going" ? `It is on ${p.branch}; stopped waiting for it to go live.` : undefined
-    set({ state: "stopped", before: undefined, behind: undefined, ended: Date.now(), why, closed: false, cleaned: false }, { what: "stopped", ...(why && { why }) })
+    set({ state: "stopped", before: undefined, behind: undefined, ended: Date.now(), why, closed: false, cleaned: false, cleanup: undefined }, { what: "stopped", ...(why && { why }) })
   } else if (what === "pause" && ["posted", "planning", "asking", "working", "judging", "push?"].includes(q.state)) set({ state: "paused", before: q.state }, { what: "paused" })
   else if (what === "resume" && q.state === "paused") { clearLimits(); dropWaits(); set({ state: q.before ?? "working", before: undefined, why: undefined }, ...closeWait(q), { what: "resumed" }) }
   else if (what === "again" && (q.state === "stuck" || q.state === "stopped")) {
@@ -584,8 +585,8 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     goingState.delete(q.id)
     for (const k of [...fails.keys()]) if (k.includes(q.id)) fails.delete(k)
     if (q.pushed && q.commit) {
-      if (p.live) set({ state: "going", pushed: Date.now(), ended: undefined, why: undefined, closed: false, cleaned: false }, { what: "resumed" }, { what: "pushing" })
-      else deliver(p, q)
+      if (p.live) set({ state: "going", pushed: Date.now(), ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined }, { what: "resumed" }, { what: "pushing" })
+      else deliver(p, set({ cleanup: undefined }))
       return
     }
     const tasks = tasksOf(q)
@@ -594,7 +595,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
       if (t.check) void (t.check.ended ? settle(t.check) : halt(t.check))
       save("task", { ...t, state: "waiting", tries: 0, tried: undefined, why: undefined, commit: undefined, checked: undefined, checks: undefined, shots: undefined, checkTries: 0, checkStarts: 0, retryRun: undefined, retryMerge: undefined, mergeTries: 0, parked: undefined, run: t.run && over(t.run), check: t.check && over(t.check) } as KeptTask)
     }
-    claim(p, set({ state: "posted", leader: tasks.length ? q.leader : undefined, judge: undefined, short: undefined, round: 1, merges: 0, found: [], tries: 0, replanned: undefined, pushed: undefined, ended: undefined, why: undefined, closed: false, cleaned: false }, { what: "resumed" }))
+    claim(p, set({ state: "posted", leader: tasks.length ? q.leader : undefined, judge: undefined, short: undefined, round: 1, merges: 0, found: [], tries: 0, replanned: undefined, pushed: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined }, { what: "resumed" }))
   } else if (what === "anyway" && !q.anyway && q.state !== "delivered" && q.state !== "stopped") {
     set({ anyway: true }, ...closeWait(q))
   } else if (what === "model" && q.wants) {
@@ -1608,39 +1609,48 @@ git merge-base --is-ancestor "$COMMIT" "$c" && git merge-base --is-ancestor "$c"
   }
 }
 
-/** After a quest ended: the Leader is free, the threads are settled, and a delivered branch goes away. */
+/** After a quest ended: the Leader is free, the branches are handled, and threads and safe worktrees are cleared away. */
 async function finish(q: Kept) {
   const p = get("project", q.project)
   if (p?.archived) return
-  if (!q.closed) {
-    if (q.state === "delivered") delivered(q, { ...q.learned, helped: q.helped })
-    rested(q)
-    q = save("quest", { ...fresh(q)!, closed: true } as Kept) as Kept
+  let cur = fresh(q)
+  if (!cur || (cur.state !== "delivered" && cur.state !== "stopped") || !due(cur)) return
+  if (!cur.closed) {
+    if (cur.state === "delivered") delivered(cur, { ...cur.learned, helped: cur.helped })
+    rested(cur)
+    cur = fresh(cur)
+    if (!cur || (cur.state !== "delivered" && cur.state !== "stopped")) return
+    cur = save("quest", { ...cur, closed: true } as Kept) as Kept
   }
-  const tasks = tasksOf(q) as KeptTask[]
-  const runs = [q.leader, q.judge, ...tasks.flatMap(t => [t.run, t.check])].filter((r): r is Run => !!r)
-  if (q.state === "stopped") {
+  const tasks = tasksOf(cur) as KeptTask[]
+  const runs = [cur.leader, cur.judge, ...tasks.flatMap(t => [t.run, t.check])].filter((r): r is Run => !!r)
+  if (cur.state === "stopped" && !cur.cleanup) {
     await Promise.all(runs.filter(r => !r.ended).map(halt))
-    for (const t of tasksOf(q)) if (t.state === "running") save("task", { ...t, state: "waiting", run: t.run && over(t.run), check: t.check && over(t.check) })
-    const now = fresh(q)
-    if (now?.state !== "stopped") return
-    q = save("quest", { ...now, leader: now.leader && over(now.leader), judge: now.judge && over(now.judge) } as Kept) as Kept
+    cur = fresh(cur)
+    if (cur?.state !== "stopped") return
+    for (const t of tasksOf(cur)) if (t.state === "running") save("task", { ...t, state: "waiting", run: t.run && over(t.run), check: t.check && over(t.check) })
+    cur = save("quest", { ...cur, leader: cur.leader && over(cur.leader), judge: cur.judge && over(cur.judge) } as Kept) as Kept
   }
-  const threadIds = [...new Set([
-    ...runs.map(r => r.thread),
-    ...tasks.flatMap(t => t.parked ? [t.parked.thread] : []),
-    ...(q.threads ?? []),
-  ])]
-  const parked = threadIds.map(thread => t3.parkedRef({ thread })).join(" ")
-  if (q.state === "delivered" && p) {
-    const r = await git(p, `refs=$(git for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/origin/$B" "refs/remotes/origin/$B-*"); [ -z "$refs" ] || git push -q origin --delete $refs\n${t3.DROP_PARKED}`, { B: branchOf(q), PARKED: parked })
-    if (!r.ok) throw new Error(`The branches of quest ${q.n} are still there: ${r.err}`)
-  } else if (q.state === "stopped" && p) {
-    const r = await git(p, `refs=$(git for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/origin/$B-*-parked"); [ -z "$refs" ] || git push -q origin --delete $refs\n${t3.DROP_PARKED}`, { B: branchOf(q), PARKED: parked })
-    if (!r.ok) throw new Error(`Parked refs of quest ${q.n} are still there: ${r.err}`)
+  if (!cur.cleanup && p) {
+    cur = fresh(cur)
+    if (!cur || (cur.state !== "delivered" && cur.state !== "stopped")) return
+    const threadIds = [...new Set([
+      ...runs.map(r => r.thread),
+      ...tasks.flatMap(t => t.parked ? [t.parked.thread] : []),
+      ...(cur.threads ?? []),
+    ])]
+    const parked = threadIds.map(thread => t3.parkedRef({ thread })).join(" ")
+    if (cur.state === "delivered") {
+      const r = await git(p, `refs=$(git for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/origin/$B" "refs/remotes/origin/$B-*"); [ -z "$refs" ] || git push -q origin --delete $refs\n${t3.DROP_PARKED}`, { B: branchOf(cur), PARKED: parked })
+      if (!r.ok) throw new Error(`The branches of quest ${cur.n} are still there: ${r.err}`)
+    } else if (cur.state === "stopped") {
+      const r = await git(p, `refs=$(git for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/origin/$B-*-parked"); [ -z "$refs" ] || git push -q origin --delete $refs\n${t3.DROP_PARKED}`, { B: branchOf(cur), PARKED: parked })
+      if (!r.ok) throw new Error(`Parked refs of quest ${cur.n} are still there: ${r.err}`)
+    }
   }
-  await Promise.all(runs.map(settle))
-  move(q, { cleaned: true })
+  cur = fresh(cur)
+  if (!cur || (cur.state !== "delivered" && cur.state !== "stopped")) return
+  await cleanQuest(cur)
 }
 
 async function step(q: Kept) {
@@ -1679,7 +1689,8 @@ export function tick() {
     if (get("project", q.project)?.archived) continue
     if (q.state === "delivered" || q.state === "stopped") {
       // After many tries it is left as it is: a branch too many harms nobody.
-      if (!q.cleaned) once(`end ${q.id}`, () => finish(q), (_, n) => { if (n >= 30) move(q, { cleaned: true }) })
+      if (!q.cleaned) { if (due(q)) once(`end ${q.id}`, () => finish(q), (_, n) => { if (n >= 30) move(q, { cleaned: true }) }) }
+      else if (!q.cleanup) once("end-old", () => sweepOld(q), () => {})
     } else if (["posted", "planning", "working", "judging", "pushing", "going", "paused"].includes(q.state))
       once(`quest ${q.id}`, () => step(q), (why, n) => { if (n < 6) wait(fresh(q), why); else stuck(fresh(q) ?? q, why) })
   }

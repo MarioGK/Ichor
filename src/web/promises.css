@@ -323,3 +323,22 @@
   .suggest-card { padding: 11px 12px }
   .suggest-row { grid-template-columns: minmax(0, 1fr); gap: 1px }
 }
+
+/* --- Cleanup left-over line --- */
+
+.leftover {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--dim);
+  padding-top: 8px;
+  border-top: 1px solid var(--seam);
+  overflow-wrap: anywhere;
+}
+.leftover-tag {
+  color: var(--ask);
+  font-weight: 600;
+}
+.leftover .thread {
+  vertical-align: baseline;
+  color: var(--text);
+}
