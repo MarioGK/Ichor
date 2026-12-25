@@ -400,7 +400,7 @@ function GalleryApp() {
 
                 <strong style={{ fontSize: 13 }}>Forged Glyphs (icons.ts)</strong>
                 <div className="gal-row">
-                  {(["back", "plus", "close", "down", "send", "quests", "map", "heroes", "trophy", "search", "voice", "server", "settings"] as const).map(n => (
+                  {(["back", "plus", "close", "down", "send", "quests", "map", "heroes", "trophy", "search", "voice", "server", "gear"] as const).map(n => (
                     <span key={n} title={n} style={{ display: "inline-grid", placeItems: "center", width: 32, height: 32, border: "1px solid var(--seam)", borderRadius: 2 }}>
                       <Glyph name={n} size={18} />
                     </span>
@@ -664,7 +664,7 @@ function GalleryApp() {
           <div className="gal-grid-2">
             <Empty
               title="No quests waiting on you"
-              scene="quests"
+              scene="no-quests"
               text="Everything assigned to Lantern is running on its own. Tell Lantern what you want next whenever you are ready."
               action={<Button kind="main" onClick={() => pushToast("Ready for a new wish", { tone: "run" })}>New quest</Button>}
             />
