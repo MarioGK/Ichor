@@ -13,6 +13,7 @@
 import { createHash } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
+import { freePort } from "../side.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -438,7 +439,7 @@ const hero: Leader = save("leader", {
 
   // Live server test: guest cannot send `suggestion` order; owner can.
   const liveTmp = mkdtempSync("/tmp/ichor-suggest-live-")
-  const port = 22_000 + Math.floor(Math.random() * 18_000)
+  const port = freePort()
   const url = `http://127.0.0.1:${port}`
   const cwd = join(import.meta.dir, "../..")
   let asked = new URLSearchParams()
