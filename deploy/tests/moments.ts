@@ -1,0 +1,158 @@
+/**
+ * The moments of quests are met: they play once, where the quest is seen, and what one missed plays in short when one comes back.
+ * A real browser with a made-up live connection. `ONLY=rules` checks the rules alone.
+ */
+import { newsSince, questMoments, streakOf, taskMoments, tellsStreak } from "../../src/web/effects/happened.ts"
+import type { Quest, Task } from "../../src/types.ts"
+import { fakeLive, god, leader, part, quest } from "../fake-live.ts"
+import { findChromium, withPage, type Page } from "../page-kit.ts"
+
+let passed = 0
+function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what); passed++ }
+const names = (old: object | undefined, now: object, others: object[] = []) => questMoments(old as Quest | undefined, now as Quest, others as Quest[]).map(m => m.count && m.count > 1 ? `${m.name} ${m.count}` : m.name).join(", ")
+const f = (n: number, open: boolean, weight = "must") => ({ n, text: "x", weight, rounds: [1], open })
+const same = (is: string, want: string, what: string) => need(is === want, `${what}: "${is}" instead of "${want}"`)
+
+same(names(undefined, quest(1, "A", "posted")), "posted", "A new quest")
+same(names(quest(1, "A", "judging"), quest(1, "A", "working", { findings: [f(1, true), f(2, true), f(3, true, "later")] })), "back, wound 2", "Sent back with two faults")
+same(names(quest(1, "A", "judging", { findings: [f(1, true), f(2, true)] }), quest(1, "A", "judging", { findings: [f(1, false), f(2, true)] })), "healed", "One fault is repaired")
+same(names(quest(1, "A", "judging"), quest(1, "A", "push?")), "passed, asks", "Passed, and waits for the owner")
+same(names(quest(1, "A", "working"), quest(1, "A", "working")), "", "Nothing happened")
+const won = (n: number, more: object = {}) => quest(n, "A", "delivered", { ended: n * 1000, ...more })
+same(names(quest(3, "A", "pushing"), won(3), [won(1), won(2), quest(9, "B", "delivered", { ended: 1 })]), "delivered, streak 3", "The third in a row")
+same(names(quest(4, "A", "pushing"), won(4), [won(1), won(2), won(3)]), "delivered", "The fourth in a row is no news")
+need(streakOf(won(3) as unknown as Quest, [won(1), won(2, { round: 2 })] as unknown as Quest[]) === 1 && streakOf(won(3, { round: 2 }) as unknown as Quest, []) === 0, "A second round does not end the streak.")
+need([1, 2, 3, 4, 5, 6, 10].filter(tellsStreak).join() === "3,5,10", "The streak is told at the wrong numbers.")
+const t = (n: number, s: string) => part(1, n, s) as unknown as Task
+need(taskMoments(t(1, "running"), t(1, "done"), undefined, [t(1, "done"), t(2, "running")])[0]?.name === "vein", "A part does not fill its vein.")
+need(taskMoments(t(2, "running"), t(2, "done"), undefined, [t(1, "done"), t(2, "done")])[0]?.name === "task", "The last part does not say that all are done.")
+need(!taskMoments(t(1, "done"), t(1, "done"), undefined, []).length, "A part that was done is done again.")
+const news = newsSince([won(1), won(5), quest(6, "A", "asking", { events: [{ at: 900, what: "waits" }] }), quest(7, "A", "working", { events: [{ at: 900, what: "done", n: 1 }] }), quest(8, "A", "working", { events: [{ at: 10, what: "done", n: 1 }] })] as unknown as Quest[], 2000, 500)
+same(news.map(n => `${n.quest} ${n.kind}`).sort().join(), "q5 live,q6 you,q7 part", "What is news")
+need(!newsSince([won(5)] as unknown as Quest[], undefined, 500).length, "The first visit ever plays the whole past.")
+if (process.env.ONLY === "rules") { console.log(`Moments: ${passed} rules hold.`); process.exit(0) }
+if (!findChromium()) { console.log("Moments: no browser here, only the rules were checked."); process.exit(0) }
+
+const now = Date.now(), hours = 3600e3
+const live = await fakeLive({
+  user: [{ id: "me", name: "Olive", email: "o@example.invalid", role: "owner", at: 1, feast: now - 2 * hours }],
+  project: [god("Lantern"), god("Harbor")], leader: [leader("Sable", "Lantern")],
+  quest: [
+    quest(1, "Lantern", "delivered", { ended: now - 1 * hours, round: 2 }), quest(2, "Lantern", "delivered", { ended: now - .5 * hours, round: 2 }),
+    quest(3, "Lantern", "asking", { plan: { summary: "s", tests: [], risks: [], assumed: [] }, events: [{ at: now - 1 * hours, what: "planned" }] }),
+    quest(4, "Lantern", "working", { hero: "Sable" }), quest(5, "Lantern", "judging"), quest(6, "Lantern", "pushing"), quest(7, "Lantern", "pushing"), quest(8, "Lantern", "pushing"),
+    quest(20, "Harbor", "pushing"),
+  ],
+  task: [part(4, 1, "running"), part(4, 2, "waiting"), part(5, 1, "done")],
+})
+const played = (page: Page) => page.eval<{ name: string; questId?: string }[]>(`window.__ichorEffects.status().played.map(p => ({ name: p.name, questId: p.questId }))`)
+/** Waits until it plays, then until it is over, and says how long it was seen. */
+async function plays(page: Page, name: string, questId: string) {
+  const before = Date.now()
+  await page.waitFor(`document.querySelector('#effect[data-name="${name}"]')`, { label: `${name} of ${questId}`, timeout: 15_000 })
+  const at = Date.now()
+  await page.waitFor(`!document.querySelector('#effect[data-name="${name}"]')`, { label: `the end of ${name}`, timeout: 20_000 })
+  need((await played(page)).some(p => p.name === name && p.questId === questId), `${name} plays for another quest.`)
+  return { waited: at - before, seen: Date.now() - at }
+}
+
+try {
+  await withPage({}, async page => {
+    const wait = page.waitFor.bind(page)
+    page.waitFor = (x, o) => wait(x, { timeout: 40_000, interval: 25, ...o })
+    await page.setViewport({ width: 390, height: 844, scale: 1, mobile: true, touch: true })
+    await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] })
+    await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `if (sessionStorage.getItem("away")) { sessionStorage.removeItem("away"); localStorage.setItem("effects-here", String(Date.now() - 2 * 3600e3)) } window.__lights = []; document.addEventListener("DOMContentLoaded", () => new MutationObserver(l => { for (const n of l.flatMap(m => [...m.addedNodes])) if (n.className === "back-lights") for (const e of n.children) window.__lights.push([Math.round(performance.now()), e.dataset.tone]) }).observe(document.documentElement, { childList: true }))` })
+    await page.goto(`${live.url}/`)
+    await page.waitFor(`!!document.querySelector(".app")`, { label: "the first page" })
+
+    // --- Back after two hours ---
+    const lights = `document.querySelectorAll(".back-light").length`
+    const cameBack = async (hash: string) => {
+      await page.eval(`location.hash = ${JSON.stringify(hash)}`)
+      await page.eval(`sessionStorage.setItem("away", "1")`)
+      await page.reload()
+    }
+    // The first opening has played on the first page already; this person starts anew.
+    live.quietly("user", "me", { feast: now - 2 * hours })
+    await cameBack("w/Lantern/board")
+    const said = () => page.eval<string>(`window.__lights.map(l => l[1]).sort().join()`)
+    await page.waitFor(`window.__lights.length >= 1`, { label: "the lights of what happened" })
+    need(await page.eval<boolean>(`getComputedStyle(document.querySelector(".back-lights")).pointerEvents === "none"`), "The lights take taps away.")
+    const began = Date.now()
+    await page.waitFor(`${lights} === 0`, { label: "the end of the lights" })
+    need(Date.now() - began < 5000, `The lights take ${Date.now() - began} ms.`)
+    same(await said(), "you", "What is in sight")
+    await page.eval(`document.querySelector('.gb-win-item[data-quest="q1"]').scrollIntoView({ block: "center" })`)
+    await page.waitFor(`window.__lights.length >= 3`, { label: "what went live, once one scrolls there" })
+    same(await said(), "live,live,you", "What lights up in all")
+    need(Number(live.get("user", "me").feast) >= now - .5 * hours, "It is not kept that this person has seen it.")
+    await cameBack("w/Lantern/board")
+    await page.waitFor(`document.querySelectorAll('[data-quest="q1"]').length`, { label: "the board" })
+    await Bun.sleep(1500)
+    await page.eval(`document.querySelector('.gb-win-item[data-quest="q1"]').scrollIntoView({ block: "center" })`)
+    await Bun.sleep(1200)
+    need(!(await said()).includes("live"), "What went live lights up a second time.")
+
+    // Any tap ends it.
+    live.quietly("user", "me", { feast: now - 2 * hours })
+    await cameBack("w/Lantern/board")
+    await page.waitFor(`${lights} >= 1`, { label: "the lights again" })
+    await page.eval(`document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))`)
+    need(await page.eval(`${lights} === 0`), "A tap does not end the lights.")
+
+    // --- While one looks: on the board ---
+    live.change("task", "t4-1", { state: "done" })
+    const vein = await plays(page, "vein", "q4")
+    need(vein.waited < 3000, `A part that is done shows after ${vein.waited} ms.`)
+    live.change("quest", "q5", { state: "working", findings: [f(1, true)] })
+    await plays(page, "back", "q5"); await plays(page, "wound", "q5")
+    live.change("quest", "q5", { state: "judging", findings: [f(1, false)] })
+    await plays(page, "healed", "q5")
+    // A tap is answered to the eye, on what was tapped.
+    await page.eval(`window.__answers = []; new MutationObserver(l => { for (const n of l.flatMap(m => [...m.addedNodes])) if (n.className === "tap-answer") window.__answers.push([n.dataset.kind, n.getBoundingClientRect().left, n.getBoundingClientRect().top]) }).observe(document.documentElement, { childList: true })`)
+    const at = await page.eval<[number, number, number, number]>(`(() => { const b = document.querySelector('.gb-ftab[data-group="run"]'); b.scrollIntoView({ block: "center" }); const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, r.x, r.y] })()`)
+    await page.tap([at[0], at[1]])
+    await page.waitFor(`window.__answers.length`, { label: "an answer to the tap", timeout: 3000 })
+    const [kind, x, y] = (await page.eval<[string, number, number][]>(`window.__answers`))[0]!
+    need(kind === "switch" && Math.abs(x - at[2]) < 2 && Math.abs(y - at[3]) < 2, `The answer is "${kind}" at ${x}, ${y} and not on the filter at ${at[2]}, ${at[3]}.`)
+    await page.waitFor(`!document.querySelector(".tap-answer")`, { label: "the end of the answer", timeout: 2000 })
+    await page.tap([at[0], at[1]])
+    await Bun.sleep(400)
+
+    // The card moves to another group, and the effect goes with it to its end. The numbers count, and the card is seen moving.
+    await page.eval(`window.__moves = []; { const a = Element.prototype.animate; Element.prototype.animate = function (k, o) { window.__moves.push([this.dataset?.quest ?? this.className, Object.keys(k[0] ?? {}).join()]); return a.call(this, k, o) } }`)
+    live.change("quest", "q6", { state: "delivered", ended: now })
+    await page.waitFor(`window.__moves.some(m => m[0] === "q6" && m[1].includes("translate"))`, { label: "the card on its way to the other group", timeout: 5000 })
+    await page.waitFor(`window.__moves.some(m => String(m[0]).includes("gk-count"))`, { label: "a number that counts", timeout: 5000 })
+    const went = await plays(page, "delivered", "q6")
+    need(went.seen > 1500, `Going live is cut off after ${went.seen} ms.`)
+    live.change("quest", "q7", { state: "delivered", ended: now + 1 })
+    await plays(page, "delivered", "q7")
+    live.change("quest", "q8", { state: "delivered", ended: now + 2 })
+    await plays(page, "delivered", "q8"); await plays(page, "streak", "q8")
+
+    // --- On the page of a quest each plays once ---
+    await page.eval(`location.hash = "w/Lantern/quest/q4"`)
+    await page.waitFor(`!!document.querySelector('.gq-page[data-quest="q4"]')`, { label: "the page of the quest" })
+    const n = (await played(page)).length
+    live.change("quest", "q4", { state: "judging" })
+    await plays(page, "judge", "q4")
+    await Bun.sleep(700)
+    same((await played(page)).slice(n).map(p => p.name).join(), "judge", "What plays when the Angel comes")
+    live.change("quest", "q4", { state: "delivered", ended: now + 3, round: 2 })
+    await plays(page, "live", "q4")
+    await Bun.sleep(700)
+    same((await played(page)).slice(n).map(p => p.name).join(), "judge,live", "What plays when it goes live")
+
+    // --- On the map of all Gods it plays on the city ---
+    await page.eval(`location.hash = ""`)
+    await page.waitFor(`!!document.querySelector('[data-city="Harbor"]')`, { label: "the city" })
+    live.change("quest", "q20", { state: "delivered", ended: now + 4 })
+    await page.waitFor(`document.querySelector('#effect[data-name="delivered"]')`, { label: "going live on the city" })
+    await page.waitFor(`(() => { const c = document.querySelector("#effect canvas").getBoundingClientRect(), t = document.querySelector('[data-city="Harbor"]').getBoundingClientRect(); return Math.hypot(c.x + c.width / 2 - t.x - t.width / 2, c.y + c.height / 2 - t.y - t.height / 2) })() < 40`, { label: "going live on its own city", timeout: 2500 })
+    same(await page.eval(`document.querySelector("#effect .effect-words").textContent`), "#20 is live", "The words on the city")
+    if (process.env.SHOTS) { await Bun.sleep(500); await page.shot(`${process.env.SHOTS}/city.png`) }
+  })
+  console.log(`Moments: ${passed} checks passed.`)
+} finally { live.close() }

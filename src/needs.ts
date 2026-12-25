@@ -336,6 +336,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
 
   // 1. Quests: plan, ready, stuck, model, owner
   const roomWaitQuestAts: number[] = []
+  const roomWaitOf = new Map<string, number>()
   const titleMaps = new Map<string, Map<number, string>>()
   for (const q of x.quests) {
     let byN = titleMaps.get(q.project)
@@ -354,7 +355,10 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       if (isArchivedPlace(q.project)) continue
       if (q.state !== "paused" && q.state !== "delivered" && q.state !== "stopped") {
         const ow = openWait(q)
-        if (ow.open && ow.cause === "room") roomWaitQuestAts.push(openWaitAt(q))
+        if (ow.open && ow.cause === "room") {
+          roomWaitQuestAts.push(openWaitAt(q))
+          roomWaitOf.set(q.project, Math.min(roomWaitOf.get(q.project) ?? Infinity, openWaitAt(q)))
+        }
       }
 
       const kind = questNeedKind(q)
@@ -423,6 +427,24 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       url: "/#servers",
       answers: [],
     })
+  }
+
+  // The same for one workspace: its own limit of a month, or its own key that Agent 37 refuses.
+  if (!x.member && RULE.doc.settings.yes && x.settings?.rent.on && !x.settings.rent_state?.halted) {
+    for (const [project, at] of roomWaitOf) {
+      const s = x.settings.rents?.[project]?.state
+      if (!s?.owner) continue
+      const name = projectById.get(project)?.name ?? "Workspace"
+      out.push({
+        key: `money:${project}:${reasonWithoutNumbers(oneLine(s.why ?? ""))}:${s.since ?? utcMonth(s.at)}`,
+        kind: "money",
+        at,
+        title: clipWord(s.limit === "month" || /month/i.test(s.why ?? "") ? `${name}: its limit for rented machines this month is reached` : /key/i.test(s.why ?? "") ? `${name}: Agent 37 refuses its key` : `${name}: rented machines need your attention`, TITLE_MAX),
+        body: clipWord(oneLine(s.why ?? ""), BODY_MAX),
+        url: `/#w/${project}/setup`,
+        answers: [],
+      })
+    }
   }
 
   // 3. Messages: open God questions (asks === true) and unread notes (failed open notes + owner waits with about)
