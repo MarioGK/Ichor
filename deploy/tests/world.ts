@@ -356,15 +356,17 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   need(worldHtml.includes("data-being="), "World must render active agents as sculptural beings")
   need(worldHtml.includes("Faster offline draft recovery"), "World must show quest that went live today as relic")
   need(worldHtml.includes("Choose model"), "Choose-model quest with all limits hit must offer 'Choose model' as primary button, never 'Pause'")
+  need(!/\bJudge\b|\bJudging\b/.test(worldHtml), "World must say Angel, never Judge/Judging")
 
   // 2e. Servers: one line of numbers without stat boxes, single away fault (no quadruple banner), beings on machines, human-word orders
   const ordersToday = buildTodayOrders(live, tasks, NOW)
   need(ordersToday.length >= 4, `Expected >= 4 today orders, got ${ordersToday.length}`)
-  need(!ordersToday.some(o => o.cause.includes("Sending judged changes to main")), "Orders of today must use plain human words")
+  need(!ordersToday.some(o => /\bJudge\b|\bjudged\b/i.test(`${o.title} ${o.cause}`)), "Orders of today must say Angel, never Judge/judged")
   const serversHtml = renderToStaticMarkup(createElement(Servers, { live, tasks, now: NOW }))
   need(!serversHtml.includes("Server unreachable"), "Servers must not duplicate the away fault in an extra top plate")
   need(serversHtml.includes("SSH connection timed out"), "Servers must show away error on the broken forge")
   need(serversHtml.includes("At work"), "Servers must list agents as beings on each machine")
+  need(serversHtml.includes("Angel") && !/\bJudge\b|\bJudging\b/.test(serversHtml), "Servers must say Angel, never Judge/Judging")
   need(serversHtml.includes("Orders of today"), "Servers must show Orders of today")
   need(serversHtml.includes("Stop and sleep all"), "Servers must keep Stop and sleep all")
   need(serversHtml.includes("Limits of renting"), "Servers must keep Limits of renting")
@@ -424,6 +426,17 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
     onOrder: () => true,
   })
   need(settingEntries.some(e => e.kind === "setting" && e.title.includes("Effects")), "Search must find settings")
+
+  const angelEntries = buildLocalEntries({
+    query: "angel",
+    live,
+    project: live.project.find(p => p.id === "lantern"),
+    searchAll: true,
+    onNavigate: () => {},
+    onOrder: () => true,
+  })
+  need(angelEntries.some(e => e.kind === "move" && e.title.includes("Watch the Angel")), "Search must include Angel moves for quests with the Angel")
+  need(!angelEntries.some(e => /\bJudge\b|\bJudging\b/.test(`${e.title} ${e.snippet} ${e.badge ?? ""}`)), "Search results must say Angel, never Judge")
 
   const guestSearchEntries = buildLocalEntries({
     query: "open servers",

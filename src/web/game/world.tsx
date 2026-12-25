@@ -97,8 +97,40 @@ export function ArtIcon({ name, size = 16, tone }: { name: AnyUiIconName; size?:
   )
 }
 
+/** Replaces user-facing "Judge"/"Judging" copy with "Angel" / "With the Angel" (code & data keys stay). */
+export function angelWords(text: string): string {
+  if (!/judg/i.test(text)) return text
+  return text
+    .replace(/\bJudging\b/g, "With the Angel")
+    .replace(/\bjudging\b/g, "with the Angel")
+    .replace(/\bJudge,\s*round\s+(\d+)/g, "With the Angel, round $1")
+    .replace(/\bJudged\b/g, "Checked by the Angel")
+    .replace(/\bjudged\b/g, "checked by the Angel")
+    .replace(/\bJudge\b/g, "Angel")
+    .replace(/\bjudge\b/g, "Angel")
+}
+
+function angelQuestGlance(q: QuestGlance): QuestGlance {
+  return {
+    ...q,
+    gets: angelWords(q.gets),
+    state: angelWords(q.state),
+    why: q.why ? angelWords(q.why) : undefined,
+    now: q.now.map(d => ({ ...d, who: angelWords(d.who), does: angelWords(d.does) })),
+    left: q.left.map(l => ({ ...l, text: angelWords(l.text), proof: l.proof ? angelWords(l.proof) : undefined })),
+    done: q.done.map(l => ({ ...l, text: angelWords(l.text), proof: l.proof ? angelWords(l.proof) : undefined })),
+    you: q.you
+      ? {
+          text: angelWords(q.you.text),
+          moves: q.you.moves.map(m => ({ ...m, say: angelWords(m.say), tip: angelWords(m.tip) })),
+        }
+      : undefined,
+    stats: q.stats.map(s => ({ ...s, name: angelWords(s.name), value: angelWords(s.value), tip: angelWords(s.tip) })),
+  }
+}
+
 export function projectGodGlance(p: Project, live: State, tasks: readonly Task[], now: number): GodGlance {
-  return makeGodGlance(p, {
+  const g = makeGodGlance(p, {
     quests: live.quest,
     tasks,
     leaders: live.leader,
@@ -106,6 +138,15 @@ export function projectGodGlance(p: Project, live: State, tasks: readonly Task[]
     now,
     guest: live.me?.role === "guest",
   })
+  return {
+    ...g,
+    line: angelWords(g.line),
+    you: g.you.map(angelQuestGlance),
+    running: g.running.map(angelQuestGlance),
+    waiting: g.waiting.map(angelQuestGlance),
+    lately: g.lately.map(angelQuestGlance),
+    stats: g.stats.map(s => ({ ...s, name: angelWords(s.name), value: angelWords(s.value), tip: angelWords(s.tip) })),
+  }
 }
 
 export type ActiveDoingEntry = Doing & {
@@ -190,6 +231,8 @@ export function activeDoingAll(live: State, tasks: readonly Task[], now = Date.n
     for (const d of g.now) {
       out.push({
         ...d,
+        who: angelWords(d.who),
+        does: angelWords(d.does),
         projectId: p.id,
         projectName: p.name,
         questId: q.id,

@@ -27,17 +27,16 @@ import { beingSvg, type BeingState } from "./sigil/being.ts"
 import { ACT_CATALOGUE, SUBJECT_CATALOGUE } from "./sigil/catalogue.ts"
 import {
   classCrest,
-  levelMark,
   questState,
   stepEmblem,
   uiIcon,
   UI_ICON_NAMES,
   type ClassCrestName,
-  type LevelMarkNum,
   type QuestStateName,
   type StepName,
   type UiIconName,
 } from "./sigil/icons.ts"
+import { levelMark, type LevelTier as LevelMarkNum } from "./sigil/levels.ts"
 import {
   ACT_IDS,
   GROUND_IDS,
@@ -48,21 +47,29 @@ import {
   type QuestState as SigilQuestState,
   type SubjectId,
 } from "./sigil/quest.ts"
+import { relic, type RelicSpec } from "./sigil/relics.ts"
 import {
   citadel,
   emptyScene,
   judge,
   mapPiece,
-  relic,
-  relicPreset,
-  type CitadelHealth,
   type CitadelStage,
+  type CitadelState as CitadelHealth,
   type EmptySceneName,
   type JudgeState,
   type MapPieceName,
-  type RelicPresetName,
-  type RelicSpec,
 } from "./sigil/world.ts"
+
+type RelicPresetName = "sovereign" | "warden" | "forge" | "triumph"
+const RELIC_PRESET_MAP: Record<RelicPresetName, RelicSpec> = {
+  sovereign: { core: "engine", size: "large", crown: "first-try", metal: "glass" },
+  warden: { core: "safety", size: "medium", crown: "first-try", metal: "silver" },
+  forge: { core: "repair", size: "medium", crown: "none", metal: "steel" },
+  triumph: { core: "speed", size: "large", crown: "streak", metal: "glass" },
+}
+function relicPreset(name: RelicPresetName, opts?: Parameters<typeof relic>[1]): string {
+  return relic(RELIC_PRESET_MAP[name], opts)
+}
 import type { Doing, Eta, GodGlance, Line, Move, QuestGlance, Stat, Tone } from "./types.ts"
 
 export type {
@@ -884,7 +891,7 @@ export function SigilFrame({
   citadelHealth,
   judgeState = "fighting",
   relic: relicProp = "sovereign",
-  emptyKind = "quests",
+  emptyKind = "no-quests",
   glow,
 }: SigilFrameProps) {
   const theme = useThemeMode()
@@ -1573,7 +1580,7 @@ export function Empty({
   text,
   tone = "calm",
   icon,
-  scene = "quests",
+  scene = "no-quests",
   action,
   className,
 }: {

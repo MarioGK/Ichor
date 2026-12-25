@@ -17,7 +17,7 @@ import { useArtTone } from "./gate.tsx"
 import { serverGlance } from "./glance.ts"
 import { Button, formatSince, Meter, useClock } from "./kit.tsx"
 import { beingSvg } from "./sigil/being.ts"
-import { activeDoingAll, ArtIcon, hashStr, isSameDay, type ActiveDoingEntry } from "./world.tsx"
+import { activeDoingAll, angelWords, ArtIcon, hashStr, isSameDay, type ActiveDoingEntry } from "./world.tsx"
 import "./servers.css"
 
 type Limit = Exclude<keyof Settings["rent"], "on">
@@ -87,15 +87,15 @@ export function buildTodayOrders(live: State, tasks: readonly Task[], now: numbe
           break
         case "pushing":
           title = `Shipping #${q.n}: ${q.title}`
-          cause = "Judge passed it; putting it live now."
+          cause = "The Angel passed it; putting it live now."
           break
         case "passed":
-          title = `Judge passed #${q.n}: ${q.title}`
+          title = `Angel passed #${q.n}: ${q.title}`
           cause = q.state === "push?" ? "Ready for your go-live tap." : "Moving straight to live."
           break
         case "back":
-          title = `Judge asked #${q.n} for fixes`
-          cause = detail || "Opened a repair pass before the next round."
+          title = `Angel asked #${q.n} for fixes`
+          cause = detail ? angelWords(detail) : "Opened a repair pass before the next round."
           break
         case "delivered":
           title = `#${q.n} went live: ${q.title}`
@@ -103,11 +103,11 @@ export function buildTodayOrders(live: State, tasks: readonly Task[], now: numbe
           break
         case "stuck":
           title = `#${q.n} got stuck`
-          cause = detail || q.why || "Stopped until you retry or steer it."
+          cause = angelWords(detail || q.why || "Stopped until you retry or steer it.")
           break
         case "waits":
           title = `#${q.n} waited`
-          cause = detail || ev.why || "All machines were busy."
+          cause = angelWords(detail || ev.why || "All machines were busy.")
           break
       }
       if (title) {

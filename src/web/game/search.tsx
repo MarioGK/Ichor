@@ -188,6 +188,23 @@ const VERB_MATCHERS: { verb: MoveVerb; re: RegExp; label: string; asksFirst?: bo
   { verb: "open", re: /^(?:open|jump|show)\s+(?:quest\s+|q|#)(\d+)$/i, label: "Open", allowed: () => true },
 ]
 
+function plainState(q: Quest): string {
+  switch (q.state) {
+    case "judging": return q.round > 1 ? `With the Angel, round ${q.round}` : "With the Angel"
+    case "asking": return "Plan ready"
+    case "push?": return "Ready to go live"
+    case "working": return "Building"
+    case "planning": return "Planning"
+    case "delivered": return "Live"
+    case "paused": return "Paused"
+    case "stuck": return "Stuck"
+    case "stopped": return "Stopped"
+    case "pushing":
+    case "going": return "Going live"
+    default: return "Waiting"
+  }
+}
+
 export function buildLocalEntries(opts: {
   query: string
   live: State
@@ -244,7 +261,7 @@ export function buildLocalEntries(opts: {
             id: `move:q:${vm.verb}:${q.id}`,
             kind: "move",
             title: `${vm.label} Quest #${q.n}: ${q.title}`,
-            snippet: vm.verb === "open" ? `Jump straight to Quest #${q.n} in ${pName}.` : `Run "${vm.label}" on Quest #${q.n} (${q.state}) in ${pName}.`,
+            snippet: vm.verb === "open" ? `Jump straight to Quest #${q.n} in ${pName}.` : `Run "${vm.label}" on Quest #${q.n} (${plainState(q)}) in ${pName}.`,
             badge: vm.asksFirst ? "Confirm" : "Move",
             place: pName,
             projectId: q.project,
@@ -283,6 +300,26 @@ export function buildLocalEntries(opts: {
             },
           })
         }
+      }
+    }
+
+    // A4. "Angel" / "with the angel" quick moves to jump to quests currently with the Angel
+    if (qNorm && /\bangel\b/.test(qNorm)) {
+      const angelQuests = live.quest.filter(q => !projectMap.get(q.project)?.archived && q.state === "judging")
+      for (const q of angelQuests.slice(0, 5)) {
+        const pName = projectMap.get(q.project)?.name ?? ""
+        const r = q.room ? roomMap.get(q.room) : undefined
+        const dest = questPath(q, r)
+        out.push({
+          id: `move:angel:${q.id}`,
+          kind: "move",
+          title: `Watch the Angel on #${q.n}: ${q.title}`,
+          snippet: q.round > 1 ? `The Angel tries everything, round ${q.round} (${pName}).` : `With the Angel in ${pName}.`,
+          badge: "Move",
+          place: pName,
+          projectId: q.project,
+          run: () => onNavigate(dest),
+        })
       }
     }
 
@@ -345,7 +382,8 @@ export function buildLocalEntries(opts: {
   // --- B. LOCAL QUESTS (0ms, works offline too) ---
   for (const q of scopeQuests) {
     const pName = q.room ? (roomMap.get(q.room)?.name ?? "Room") : (projectMap.get(q.project)?.name ?? "")
-    const hay = fold(`#${q.n} q${q.n} ${q.title} ${q.goal} ${q.state} ${q.built ?? ""}`)
+    const stateText = plainState(q)
+    const hay = fold(`#${q.n} q${q.n} ${q.title} ${q.goal} ${q.state} ${stateText} ${q.built ?? ""}`)
     const match = (qNum !== undefined && q.n === qNum) || tokens.every(t => hay.includes(t))
     if (!match) continue
     const r = q.room ? roomMap.get(q.room) : undefined
@@ -357,7 +395,7 @@ export function buildLocalEntries(opts: {
       title: `Quest #${q.n}: ${q.title}`,
       snippet: snip,
       marks: findMarks(snip, raw),
-      badge: q.state,
+      badge: stateText,
       place: pName,
       projectId: q.room ? undefined : q.project,
       isRoom: !!q.room,
@@ -403,7 +441,7 @@ export function buildLocalEntries(opts: {
   ]
   if (!guest && project) {
     settingsItems.push(
-      { id: `set:ws:${project.id}:models`, title: `${project.name} — Models & routing`, snippet: "Configure God, Leader, Party, Judge and Helper models.", keywords: `${project.name} models routing fallback tier god leader judge`, ownerOnly: true, dest: `w/${project.id}/setup` },
+      { id: `set:ws:${project.id}:models`, title: `${project.name} — Models & routing`, snippet: "Configure God, Leader, Party, Angel and Helper models.", keywords: `${project.name} models routing fallback tier god leader angel judge`, ownerOnly: true, dest: `w/${project.id}/setup` },
       { id: `set:ws:${project.id}:logo`, title: `${project.name} — Workspace logo`, snippet: "Choose or upload the workspace icon.", keywords: `${project.name} logo icon picture avatar`, ownerOnly: true, dest: `w/${project.id}/setup` },
       { id: `set:ws:${project.id}:care`, title: `${project.name} — Nightly care & memory`, snippet: "Run tidy/improve care routines and manage God memory.", keywords: `${project.name} care tidy improve memory habits routines`, ownerOnly: true, dest: `w/${project.id}/setup` },
     )
