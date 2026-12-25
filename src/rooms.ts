@@ -3,8 +3,9 @@
 // read every workspace. The server holds the live store and sends each socket only what that user may see.
 import { db, sha, token, type Me } from "./auth.ts"
 import { wish } from "./god.ts"
-import { isStateLine, snippet } from "./reply.ts"
+import { snippet } from "./reply.ts"
 import { hide } from "./secret.ts"
+import { isStateLine } from "./status.ts"
 import { all, get, listen, newId, save } from "./store.ts"
 import { kinds } from "./schema.ts"
 import type { Change, Docs, Kind, LogoFile, Message, ReplyRef, Room } from "./types.ts"

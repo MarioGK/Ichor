@@ -1,6 +1,6 @@
 /**
  * Checks for server-side replies, quoted context, room routing, unread marks (`look`), and `older` with `since`:
- * - pure `src/reply.ts` helpers (`snippet`, `exact`, `isStateLine`, `lookKey`) with no server/React imports
+ * - pure `src/reply.ts` helpers (`snippet`, `exact`, `lookKey`) with no server/React imports, `isStateLine` from `src/status.ts`, and `prompts.GOD` length guard
  * - real server over `/live` and `POST /api/say` with owner (2 sockets) and 2 guests (guest1 with 2 sockets):
  *   - server builds `re` snapshot ignoring spoofed client fields; supports messages, quests, and state lines
  *   - cross-scope refusals in both directions (chat <-> room, workspace <-> workspace, room <-> room),
@@ -17,7 +17,9 @@
 import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
-import { exact, isStateLine, lookKey, snippet } from "../../src/reply.ts"
+import * as prompts from "../../src/prompts.ts"
+import { exact, lookKey, snippet } from "../../src/reply.ts"
+import { isStateLine } from "../../src/status.ts"
 import type { Message, Project, Quest } from "../../src/types.ts"
 import { freePort } from "../side.ts"
 
@@ -67,6 +69,9 @@ need(!isStateLine({ id: "reply-abc-123", from: "god", quest: "q1" }), "reply- is
 need(!isStateLine({ id: "stuck-q1-0-0-abc", from: "you", quest: "q1" }), "person message is not a state line")
 need(!isStateLine({ id: "stuck-q1-0-0-abc", from: "god" }), "missing quest is not a state line")
 need(lookKey({ project: "p1" }) === "w:p1" && lookKey({ room: "r1" }) === "r:r1", "lookKey mismatch")
+
+const cap = (prompts as { GOD_LIMIT?: number }).GOD_LIMIT ?? 1_132
+need(prompts.GOD.length <= cap, `prompts.GOD has ${prompts.GOD.length} characters, exceeding cap ${cap}.`)
 
 // --- 2. Real server over /live and /api/say ---
 

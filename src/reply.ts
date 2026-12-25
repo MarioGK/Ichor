@@ -1,12 +1,4 @@
 /** Pure helpers for replies and unread marks. Shared by the server and the page (no server or React imports). */
-import type { Message } from "./types.ts"
-
-export const STATE_LINE = /^(stuck|wait|asking|push|done)-/
-
-/** True when a message is a God's state line that belongs to a quest. */
-export function isStateLine(m: Pick<Message, "id" | "from" | "quest">): boolean {
-  return m.from === "god" && !!m.quest && STATE_LINE.test(m.id)
-}
 
 /** Storage key in `User.looked` for a workspace (`w:<id>`) or room (`r:<id>`). */
 export function lookKey(x: { project?: string; room?: string }): string {
