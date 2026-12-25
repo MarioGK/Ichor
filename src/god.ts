@@ -2,6 +2,7 @@
  * The God of a workspace and its board. Every message of a person is an open note the moment it arrives, and only
  * a turn of the God that says what became of it closes it. Ichor keeps the board, not the model.
  */
+import { createHash } from "node:crypto"
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
 import * as home from "./home.ts"
 import { alike } from "./leaders.ts"
@@ -15,6 +16,7 @@ import { all, get, newId, save } from "./store.ts"
 import * as t3 from "./t3.ts"
 import type { AbilityKey, FollowUp, Fresh, Message, PendingFollow, Project, Quest, RefusedSave, Run, RunTold, RunTurn, SavedFile, TurnDone } from "./types.ts"
 import { checkWhen, readWhen, sayWhen } from "./when.ts"
+import { fold } from "./words.ts"
 
 if (process.env.ICHOR_DEV && prompts.GOD.length > prompts.GOD_LIMIT) {
   throw new Error(`The fixed part of the God's prompt has ${prompts.GOD.length} characters, more than ${prompts.GOD_LIMIT}.`)
@@ -296,6 +298,68 @@ export function wish(p: Project, m: { id?: string; text: string; by?: string; ro
   if (old) return old
   if (project(p.id)?.archived ?? p.archived) throw new Error("This workspace is archived. Bring it back first.")
   return save("message", { id: m.id ?? newId(), project: p.id, from: "you", text: hide(m.text).trim().slice(0, 20_000), by: m.by, room: m.room, media: m.media?.length ? m.media : undefined, hops: m.hops, back: m.back, habit: m.habit, at: Math.max(Date.now(), freshAt(p, m.room)), note: "open", missed: 0 } as Note)
+}
+
+export function combineLateText(existing: string, added: string): string {
+  const a = existing.trim(), b = added.trim()
+  if (!b) return existing
+  if (!a) return b.slice(0, 20_000)
+  if (fold(a).includes(fold(b))) return existing
+  return `${a}\n\n${b}`.slice(0, 20_000)
+}
+
+const lateNoteId = (msgId: string, mediaId: string, projectId: string) =>
+  createHash("sha256").update(`late-voice:${msgId}:${mediaId}:${projectId}`).digest("hex").slice(0, 24)
+
+const namesGod = (text: string, name: string) =>
+  new RegExp(`(^|[\\s(,:;])@${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_-])`, "iu").test(text)
+
+/**
+ * Delivers late-transcribed text for a recording `mediaId` to the message(s) carrying it.
+ * - If a message's note is still open and no God turn is reading or carrying it, writes the words into that message.
+ * - If the God has already dealt with it or is reading/carrying it now, gives the words to the God once as a new note
+ *   in the same chat or room.
+ * Returns true if at least one message carrying `mediaId` was found; false if `say` has not arrived yet.
+ */
+export function deliverVoiceText(mediaId: string, rawText: string): boolean {
+  const text = hide(rawText).trim().slice(0, 20_000)
+  const msgs = all("message").filter(m => m.media?.includes(mediaId))
+  if (!msgs.length) return false
+  if (!text) return true
+
+  for (const msg of msgs) {
+    const p = msg.project ? project(msg.project) : undefined
+    const canWish = !!p && !p.archived && (!msg.room || !get("room", msg.room)?.archived)
+
+    if (!msg.note || !p) {
+      const next = combineLateText(msg.text, text)
+      if (next !== msg.text) save("message", { ...msg, text: next })
+      if (msg.room && !msg.note) {
+        const room = get("room", msg.room)
+        if (room && !room.archived) {
+          for (const gid of room.gods) {
+            const g = project(gid)
+            if (g && !g.archived && namesGod(text, g.name)) {
+              wish(g, { id: lateNoteId(msg.id, mediaId, g.id), text, by: msg.by, room: msg.room })
+            }
+          }
+        }
+      }
+      continue
+    }
+
+    const beingRead = !!p.reading?.includes(msg.id)
+      || Object.values(p.turns ?? {}).some(t => t.notes.includes(msg.id))
+    const stillWaiting = msg.note === "open" && (msg.missed ?? 0) < MISSES && !beingRead
+    if (stillWaiting || !canWish) {
+      const next = combineLateText(msg.text, text)
+      if (next !== msg.text) save("message", { ...msg, text: next })
+      continue
+    }
+
+    wish(p, { id: lateNoteId(msg.id, mediaId, p.id), text, by: msg.by, room: msg.room })
+  }
+  return true
 }
 
 const openNotes = (p: Project) => all("message").filter(m => m.project === p.id && m.note === "open").sort(inOrder) as Note[]

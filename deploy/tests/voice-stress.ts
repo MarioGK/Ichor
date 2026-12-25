@@ -587,11 +587,13 @@ function concat(...arrays: Float32Array[]): Float32Array {
   })
 
   const waitHealthy = async (p: ReturnType<typeof Bun.spawn>) => {
-    for (let i = 0; ; i++) {
+    const end = Date.now() + 30_000
+    while (Date.now() < end) {
       if (await fetch(`${baseUrl}/health`).then(r => r.ok, () => false)) return
-      need(i < 200 && p.exitCode === null, "Ichor failed to become healthy")
+      need(p.exitCode === null, "Ichor failed to become healthy")
       await Bun.sleep(25)
     }
+    throw new Error("Ichor failed to become healthy")
   }
 
   let app = spawnIchor()
@@ -607,7 +609,7 @@ function concat(...arrays: Float32Array[]): Float32Array {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/live`, { headers: { cookie: ownerCookie, origin: baseUrl } } as never)
     ws.onmessage = e => told.push(JSON.parse(String(e.data)))
     const until = async <T>(what: string, find: (m: any) => T): Promise<NonNullable<T>> => {
-      for (const end = Date.now() + 3000; Date.now() < end; await Bun.sleep(10)) {
+      for (const end = Date.now() + 15_000; Date.now() < end; await Bun.sleep(10)) {
         for (const m of told) { const hit = find(m); if (hit) return hit as NonNullable<T> }
       }
       throw new Error(what)

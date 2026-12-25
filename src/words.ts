@@ -107,6 +107,7 @@ const COMMON = new Set([
   "ports", "hosts", "nodes", "peers", "roles", "steps", "hints", "flags", "marks", "slots", "gates", "locks",
   "pipes", "chars", "terms", "codes", "types", "kinds", "cards", "trees", "grids", "cells", "boxes", "pills",
   "chips", "rings", "waves", "water", "drank", "drink", "echo", "apple", "bread", "coffee", "sugar", "chair",
+  "core", "eco", "eye", "eyes", "ico", "intel",
 
   // Portuguese function & core words (folded: accents stripped)
   "que", "nao", "com", "uma", "para", "por", "mais", "como", "mas", "foi", "sao", "tem", "seu", "sua", "seus", "suas",
@@ -751,6 +752,94 @@ function replaceWords(text: string, words: Word[]): string {
   return out.join("")
 }
 
+// --- Protection of file names, links, paths and code ---
+
+const MASK_OPEN = "\uE100"
+const MASK_CLOSE = "\uE101"
+const FILE_EXT = "ts|tsx|js|jsx|mjs|cjs|mts|cts|json|jsonc|jsonl|yaml|yml|toml|ini|cfg|conf|env|lock|md|mdx|txt|csv|tsv|xml|html|htm|css|scss|sass|less|svg|ico|png|jpg|jpeg|gif|webp|avif|heic|bmp|pdf|doc|docx|xls|xlsx|ppt|pptx|wav|mp3|ogg|opus|flac|m4a|aac|mp4|webm|mov|mkv|avi|zip|tar|gz|tgz|bz2|xz|7z|rar|sh|bash|zsh|fish|ps1|bat|cmd|py|rb|go|rs|java|kt|kts|swift|dart|c|h|cc|cpp|hpp|cs|php|lua|sql|db|sqlite|wasm|proto|graphql|gql|tf|tfvars|hcl|vue|svelte|astro|blood|ex|exs|erl|clj|scala|zig|nim|jl|dockerfile|makefile|gitignore|log|bak|tmp|pem|crt|key|pub|diff|patch|map"
+
+const PROTECTED_RE = new RegExp(
+  [
+    // Fenced or inline code
+    "```[\\s\\S]*?```",
+    "`[^`\\n]+`",
+    // Full URLs and www links
+    "\\b(?:https?|ftp|ssh|ws|wss):\\/\\/[^\\s<>()[\\]\"'`]+",
+    "\\bwww\\.[^\\s<>()[\\]\"'`]+",
+    // Git SSH URLs and email addresses
+    "\\b[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+(?::[\\w./-]+)?",
+    // Rooted, relative, or multi-segment file paths
+    "(?:(?<=^|[\\s([{\"'`]))(?:\\.{1,2}|~)?\\/[\\w./-]+",
+    "\\b[\\w.-]+(?:\\/[\\w.-]+){2,}",
+    `\\b[\\w.-]+\\/[\\w.-]+\\.(?:${FILE_EXT})\\b`,
+    // Dotfiles and file names with common extensions
+    "(?:(?<=^|[\\s([{\"'`]))\\.[a-z][a-z0-9._-]*\\b",
+    `\\b[\\w-]+(?:\\.[\\w-]+)*\\.(?:${FILE_EXT})\\b`,
+    // Function calls, snake_case identifiers, dotted code chains, and CLI flags
+    "\\b[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*\\([^)\\n]*\\)",
+    "\\b[A-Za-z_]\\w*_\\w+\\b",
+    "\\b[a-z_][\\w$]*\\.[a-z_][\\w$]*\\.[A-Za-z_][\\w$]*\\b",
+    "(?:(?<=^|[\\s([{\"'`]))--[a-z][a-z0-9-]*\\b",
+  ].join("|"),
+  "gi",
+)
+
+function encodeMaskIndex(n: number): string {
+  const hex = n.toString(16)
+  let out = MASK_OPEN
+  for (let i = 0; i < hex.length; i++) out += String.fromCharCode(0xE110 + parseInt(hex[i]!, 16))
+  return out + MASK_CLOSE
+}
+
+function decodeMaskIndex(encoded: string): number {
+  let n = 0
+  for (let i = 0; i < encoded.length; i++) n = n * 16 + (encoded.charCodeAt(i) - 0xE110)
+  return n
+}
+
+function splitTrailingPunct(raw: string): [string, string] {
+  if (raw.startsWith("`")) return [raw, ""]
+  let core = raw
+  let trail = ""
+  while (core.length > 1) {
+    const last = core[core.length - 1]!
+    if (last === "." || last === "," || last === ";" || last === ":" || last === "!" || last === "?") {
+      trail = last + trail
+      core = core.slice(0, -1)
+    } else if (last === ")" && !core.includes("(")) {
+      trail = last + trail
+      core = core.slice(0, -1)
+    } else {
+      break
+    }
+  }
+  return [core, trail]
+}
+
+function maskProtected(text: string, saved: string[]): string {
+  if (!text || text.includes(MASK_OPEN)) return text
+  return text.replace(PROTECTED_RE, match => {
+    const [core, trail] = splitTrailingPunct(match)
+    if (!core) return match
+    // Avoid swallowing mashed sentences like "Done.Go" or "Ready.Less" (TitleCase after a period) as filenames.
+    if (!/[/:`@(_]/.test(core) && !core.startsWith(".") && !core.startsWith("--")) {
+      const dot = core.lastIndexOf(".")
+      if (dot > 0 && /^[A-Z][a-z]+$/.test(core.slice(dot + 1))) return match
+    }
+    const idx = saved.length
+    saved.push(core)
+    return encodeMaskIndex(idx) + trail
+  })
+}
+
+function unmaskProtected(text: string, saved: string[]): string {
+  if (!saved.length || !text.includes(MASK_OPEN)) return text
+  return text.replace(/\uE100([\uE110-\uE11F]+)\uE101/g, (m, digits: string) => {
+    const idx = decodeMaskIndex(digits)
+    return idx >= 0 && idx < saved.length ? saved[idx]! : m
+  })
+}
+
 // --- Punctuation, spaces and capitalization tidying ---
 
 function tidy(text: string, words: Word[]): string {
@@ -775,9 +864,9 @@ function tidy(text: string, words: Word[]): string {
   s = s.replace(/([.!?])\s*,/g, "$1")
   // Leading stray punctuation
   s = s.replace(/^[,;:]+\s*/, "")
-  // Ensure single space after comma/semicolon/sentence punctuation when followed by a letter (skip URLs, decimals, filenames like main.ts)
-  s = s.replace(/([,;:!?])([\p{L}])/gu, "$1 $2")
-  s = s.replace(/([a-zà-ÿ0-9])\.([\p{Lu}])/gu, "$1. $2")
+  // Ensure single space after comma/semicolon/sentence punctuation when followed by a letter or masked token
+  s = s.replace(/([,;:!?])([\p{L}\uE100])/gu, "$1 $2")
+  s = s.replace(/([a-zà-ÿ0-9\uE101])\.([\p{Lu}])/gu, "$1. $2")
   s = s.replaceAll(ELLIPSIS, "...")
   s = s.replace(/[ \t]{2,}/g, " ").trim()
   if (!s) return ""
@@ -801,16 +890,18 @@ function tidy(text: string, words: Word[]): string {
 /** Applies fixed deterministic rules to dictated parts: fillers out, vocabulary replacements, tidied spaces/punctuation/capitals. */
 export function right(parts: Part[], words: Word[]): string {
   if (!Array.isArray(parts) || !parts.length) return ""
+  const saved: string[] = []
   const cleanedParts: string[] = []
   for (const part of parts) {
     if (!part || typeof part.text !== "string") continue
-    const stripped = stripFillers(part.text, part.lang).trim()
+    const masked = maskProtected(part.text, saved)
+    const stripped = stripFillers(masked, part.lang).trim()
     if (stripped) cleanedParts.push(stripped)
   }
   if (!cleanedParts.length) return ""
   const joined = cleanedParts.join(" ")
   const replaced = replaceWords(joined, words)
-  return tidy(replaced, words)
+  return unmaskProtected(tidy(replaced, words), saved)
 }
 
 // --- One-tap word-list offer ---

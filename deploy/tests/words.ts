@@ -132,6 +132,24 @@ const cases: [string, Part[], string][] = [
     [{ text: "uh, hmm", lang: "en" }, { text: "  ", lang: "pt" }],
     "",
   ],
+  [
+    "Never change or split file names, links, paths, and code even when a heard-as word is inside them",
+    [{ text: "Change favicon.ico, main.ts, src/web/app.tsx, https://itcher.example/favicon.ico?v=2&lang=en, git@github.com:MarioGK/ichor.git, `itcher`, and checkTakeLimit() on itcher.", lang: "en" }],
+    "Change favicon.ico, main.ts, src/web/app.tsx, https://itcher.example/favicon.ico?v=2&lang=en, git@github.com:MarioGK/ichor.git, `itcher`, and checkTakeLimit() on Ichor.",
+  ],
+  [
+    "File name at start of sentence stays lowercase",
+    [{ text: "main.ts and src/web/app.tsx work with itcher.", lang: "en" }],
+    "main.ts and src/web/app.tsx work with Ichor.",
+  ],
+  [
+    "Ordinary English and Portuguese sentences with core, icon, eco, eye, ico, i-core stay intact",
+    [
+      { text: "The core icon has an eco mode, catches the eye, uses an ico file, and runs on Intel i-core.", lang: "en" },
+      { text: "O core do sistema tem um ícone novo, modo eco e arquivo favicon.ico.", lang: "pt" },
+    ],
+    "The core icon has an eco mode, catches the eye, uses an ico file, and runs on Intel i-core. O core do sistema tem um ícone novo, modo eco e arquivo favicon.ico.",
+  ],
 ]
 
 for (const [label, parts, want] of cases) {
@@ -141,6 +159,18 @@ for (const [label, parts, want] of cases) {
   const twice = right([{ text: got }], vocab)
   need(twice === got, `[${label}] not idempotent:\n  once:  ${JSON.stringify(got)}\n  twice: ${JSON.stringify(twice)}`)
 }
+
+// Even if an owner custom word explicitly lists "ico" or "ts", filenames/paths/links/code stay protected!
+const riskyVocab: Word[] = [
+  { word: "Ichor", heard: ["ico", "itcher"] },
+  { word: "TypeScript", heard: ["ts"] },
+  { word: "WebApp", heard: ["web", "app"] },
+]
+need(
+  right([{ text: "Change favicon.ico, main.ts, and src/web/app.tsx for itcher.", lang: "en" }], riskyVocab)
+    === "Change favicon.ico, main.ts, and src/web/app.tsx for Ichor.",
+  "Protected filenames/paths were altered by risky vocabulary entries.",
+)
 
 // Ambiguous near-match must not guess when two targets are equally close
 const ambigVocab: Word[] = [

@@ -625,13 +625,14 @@ async function startIchor(appDir: string, speechFile: string, ichorHome: string,
     }
   })()
 
-  for (let i = 0; ; i++) {
+  const healthEnd = Date.now() + 30_000
+  while (true) {
     if (await fetch(`${baseUrl}/health`).then(r => r.ok, () => false)) break
     if (app.exitCode !== null) {
       await readStderr
       throw new Error(`Ichor exited early (code ${app.exitCode}): ${stderrTail}`)
     }
-    if (i > 400) {
+    if (Date.now() >= healthEnd) {
       app.kill()
       throw new Error(`Ichor did not become healthy in time. ${stderrTail}`)
     }

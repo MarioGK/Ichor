@@ -451,9 +451,10 @@ async function main() {
 
   try {
     // Wait for Ichor health
-    for (let i = 0; ; i++) {
+    const healthEnd = Date.now() + 30_000
+    while (true) {
       if (await fetch(`${ichorUrl}/health`).then(r => r.ok, () => false)) break
-      need(i < 300 && app.exitCode === null, "Ichor did not start")
+      need(Date.now() < healthEnd && app.exitCode === null, "Ichor did not start")
       await Bun.sleep(50)
     }
 
