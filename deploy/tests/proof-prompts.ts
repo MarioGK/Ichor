@@ -1,0 +1,184 @@
+/**
+ * Checks for quest 32 proof prompts, plan proof validation, page host checks and delivery messages:
+ * - GOD fixed prompt <= 400 chars and QUEST_PROOF_RULE <= 140 chars beside quests (not in GOD)
+ * - No prompt asks for agent-written "checks"
+ * - Every prompt asks for proof (leader, replan, builder, tester, scout, repair, check, shortCheck, redo, judge)
+ * - Judge's prompt holds command, exit codes (now and before), time and real output from Ichor
+ * - planProofProblems catches missing proof, builder without before:true or why, invalid entries, tester without run, allows scout
+ * - going.page enforces https on live host and public addresses
+ */
+import * as going from "../../src/going.ts"
+import * as prompts from "../../src/prompts.ts"
+import { formatProofs, planProofProblems, readProve } from "../../src/proving.ts"
+import { deliveryMessage } from "../../src/quests.ts"
+import type { Project, Proof, Quest, Task } from "../../src/types.ts"
+
+function need(ok: unknown, what: string): asserts ok {
+  if (!ok) throw new Error(what)
+}
+
+const project: Project = {
+  id: "proj-proof",
+  name: "Ichor",
+  url: "https://example.invalid/ichor.git",
+  branch: "main",
+  rule: "any",
+  servers: [],
+  push: "alone",
+  live: "https://beta.ichor.example/version",
+  models: { god: "m", leader: "m", party: "m", judge: "m", helper: "m" },
+}
+
+const quest: Quest = {
+  id: "q-proof",
+  n: 32,
+  project: project.id,
+  title: "Proof of work",
+  goal: "Make Ichor run proof commands itself.",
+  words: ["Show proof first."],
+  plan: { summary: "Run proof commands", tests: ["bun test"], risks: [], assumed: [] },
+  state: "judging",
+  round: 1,
+  at: Date.now(),
+}
+
+const builder: Task = {
+  id: "t-1",
+  quest: quest.id,
+  n: 1,
+  title: "Run tests",
+  brief: "Implement feature",
+  role: "builder",
+  done_means: "bun test passes",
+  prove: [{ run: "bun test auth.test.ts", before: true, files: ["auth.test.ts"] }],
+  files: ["src/auth.ts"],
+  after: [],
+  state: "done",
+  tries: 1,
+}
+const tester: Task = { ...builder, id: "t-2", n: 2, role: "tester", title: "Test auth" }
+const scout: Task = { ...builder, id: "t-3", n: 3, role: "scout", title: "Scout auth", prove: undefined }
+const repairTask: Task = { ...builder, id: "t-4", n: 4, role: "repair", title: "Repair auth", prove: undefined }
+
+// 1. GOD fixed text <= 400 chars, proof rule <= 140 chars beside quests (not in GOD).
+need(prompts.GOD.length <= 400 && prompts.GOD_LIMIT === 400, `GOD exceeds 400 chars: ${prompts.GOD.length}`)
+need(prompts.QUEST_PROOF_RULE.length <= 140 && prompts.QUEST_PROOF_RULE_LIMIT === 140,
+  `QUEST_PROOF_RULE exceeds 140 chars: ${prompts.QUEST_PROOF_RULE.length}`)
+need(!prompts.GOD.includes(prompts.QUEST_PROOF_RULE), "Proof rule must be beside the list of quests, not in GOD.")
+need(/Not proven/i.test(prompts.QUEST_PROOF_RULE) && /proof/i.test(prompts.QUEST_PROOF_RULE),
+  `QUEST_PROOF_RULE must mention proof and Not proven: ${prompts.QUEST_PROOF_RULE}`)
+
+const godFirst = prompts.god({
+  name: project.name, url: project.url, branch: project.branch,
+  notes: ["[123456] Owner: Is it done?"],
+  quests: ["32. Proof: delivered (Done.) — Proof: `bun test` passed in 1 s. 1 of 1 proven."],
+  memory: [], leaders: [], gods: [],
+}, [])
+const godLater = prompts.godOn({
+  quests: ["32. Proof: delivered (Done.) — Proof: `bun test` passed in 1 s. 1 of 1 proven."],
+  notes: ["[123456] Owner: Is it done?"],
+})
+need(godFirst.includes(prompts.QUEST_PROOF_RULE), `First God turn must include QUEST_PROOF_RULE:\n${godFirst}`)
+need(godLater.includes(prompts.QUEST_PROOF_RULE), `Later God turn with changed quests must include QUEST_PROOF_RULE:\n${godLater}`)
+
+// 2. Format real proof with command, exit codes (now + before), time and last lines; verify Judge prompt holds them.
+const sampleProofs: Proof[] = [
+  {
+    id: "P1",
+    n: 1,
+    what: { run: "bun test auth.test.ts", before: true, files: ["auth.test.ts"] },
+    state: "ok",
+    now: { key: "k1", commit: "aaaaaaa", tree: "ttttttt", code: 0, ms: 1200, at: 1, server: "alpha", last: "1 pass, 0 fail" },
+    before: { key: "k0", commit: "bbbbbbb", tree: "sssssss", code: 1, ms: 900, at: 1, server: "alpha", last: "FAIL expected 401" },
+  },
+]
+const formatted = await formatProofs(sampleProofs, 600)
+need(formatted.length <= 600, `Each formatted proof must be <= 600 chars, got ${formatted.length}`)
+need(formatted.includes("[P1]") && formatted.includes("bun test auth.test.ts") && formatted.includes("exit 0") && formatted.includes("exit 1") && formatted.includes("1 pass, 0 fail"),
+  `Formatted proof missing command/exit codes/output:\n${formatted}`)
+
+const allPrompts = {
+  leader: prompts.leader(project, quest, { brief: "Leader", tavern: "", files: "" }),
+  replan: prompts.replan(project, quest, { brief: "Leader", tavern: "", files: "", questBranch: "ichor/q32", done: [builder], failed: [repairTask], left: [], startAt: 2 }),
+  builder: prompts.party(project, quest, builder, { base: "origin/ichor/q32", branch: "ichor/q32-1", before: [], files: "" }),
+  tester: prompts.party(project, quest, tester, { base: "origin/ichor/q32", branch: "ichor/q32-2", before: [], files: "" }),
+  scout: prompts.party(project, quest, scout, { base: "origin/ichor/q32", branch: "ichor/q32-3", before: [], files: "" }),
+  repair: prompts.repair(project, quest, repairTask, { base: "origin/ichor/q32", branch: "ichor/q32-4", questBranch: "ichor/q32", needsProof: true }),
+  check: prompts.check(project, quest, builder, { questBranch: "ichor/q32", proofs: formatted }),
+  shortCheck: prompts.shortCheck(project, quest, { commit: "aaaaaaa", files: { shared: ["src/auth.ts"], quest: [], main: [] }, proofs: formatted }),
+  redo: prompts.redo("exit 1", "ichor/q32-1", undefined, "", true),
+  judge: prompts.judge(project, quest, { tasks: [builder], files: "", proofs: formatted }),
+}
+
+// 3. No prompt asks for checks written by an agent.
+for (const [name, text] of Object.entries(allPrompts)) {
+  need(!text.includes('"checks":'), `Prompt "${name}" must not ask for agent-written "checks":\n${text}`)
+  need(!/Checks the builder named/i.test(text), `Prompt "${name}" must not show builder-written checks:\n${text}`)
+}
+
+// 4. Each prompt asks for proof (and scout asks for file:line or command+output).
+need(allPrompts.leader.includes('"proof":[') && /Ichor runs each command/i.test(allPrompts.leader), "leader must ask for proof")
+need(allPrompts.replan.includes('"proof":[') && /Ichor runs each command/i.test(allPrompts.replan), "replan must ask for proof")
+need(/Ichor runs the proof itself/i.test(allPrompts.builder) && allPrompts.builder.includes("bun test auth.test.ts"), "builder must see Ichor runs proof and commands")
+need(/Ichor runs the proof itself/i.test(allPrompts.tester) && allPrompts.tester.includes("bun test auth.test.ts"), "tester must see Ichor runs proof and commands")
+need(/file:line/i.test(allPrompts.scout) && /command\+output/i.test(allPrompts.scout), "scout must back claims with file:line or command+output")
+need(/before:true/i.test(allPrompts.repair) && /Ichor runs it/i.test(allPrompts.repair), "repair must ask for proof")
+need(allPrompts.check.includes(formatted) && /do not (?:re-)?run/i.test(allPrompts.check), "check must include Ichor proof and not re-run")
+need(allPrompts.shortCheck.includes(formatted) && /do not (?:re-)?run/i.test(allPrompts.shortCheck), "shortCheck must include Ichor proof and not re-run")
+need(/Ichor ran the proof itself/i.test(allPrompts.redo), "redo must say Ichor ran the proof itself")
+
+// 5. Judge prompt holds command, exit codes (now and before), time, output, and asks for "proof":["P1"] on asked.
+need(allPrompts.judge.includes("[P1]")
+  && allPrompts.judge.includes("bun test auth.test.ts")
+  && allPrompts.judge.includes("exit 0")
+  && allPrompts.judge.includes("exit 1")
+  && allPrompts.judge.includes("1.2s")
+  && allPrompts.judge.includes("1 pass, 0 fail"),
+  `Judge prompt must hold command, exit codes, time and output:\n${allPrompts.judge}`)
+need(allPrompts.judge.includes('"proof":["P1"]') && /try the real thing/i.test(allPrompts.judge),
+  `Judge prompt must ask for proof IDs on asked and trying the real thing:\n${allPrompts.judge}`)
+
+// 6. Plan proof validation + readProve clamping.
+need(planProofProblems([{ n: 1, title: "S", brief: "Read files", role: "scout" }]).length === 0, "scout needs no proof")
+need(planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder" }]).some(l => l.includes("task 1") && l.includes("no proof")), "builder without proof must fail")
+need(planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "bun test" }] }]).some(l => l.includes("before: true")), "builder without before:true or why must fail")
+need(planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "bun test", before: true }] }]).length === 0, "builder with before:true passes")
+need(planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ picture: "page", why: "copy only" }] }]).length === 0, "builder with picture + why passes")
+need(planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "bun test", picture: "page", why: "both" }] }]).some(l => l.includes("exactly one")), "entry with both run and picture must fail")
+need(planProofProblems([{ n: 1, title: "T", brief: "Test", role: "tester", proof: [{ picture: "page", why: "no cmd" }] }]).some(l => l.includes("tester needs")), "tester without run must fail")
+need(planProofProblems([{ n: 1, title: "T", brief: "Test", role: "tester", proof: [{ run: "bun test" }] }]).length === 0, "tester with run passes")
+const clamped = readProve(Array.from({ length: 8 }, (_, i) => ({ run: `cmd ${i}`, minutes: 90, why: "ok" })))
+need(clamped.length === 6 && clamped.every(p => p.minutes === 30), `Expected max 6 entries with minutes clamped to 30, got ${JSON.stringify(clamped)}`)
+
+// 7. shorter() carries both over-limit and proof complaints in one message.
+const combined = prompts.shorter(["task 1, brief: 50,001 characters, at most 50,000"], ["task 1: has no proof"])
+need(combined.includes("over the limit") && combined.includes("needs valid proof") && combined.includes("task 1: has no proof"),
+  `Combined shorter() must carry both complaints:\n${combined}`)
+
+// 8. going.page rejects non-https, wrong host, and local addresses.
+const wrongHost = await going.page("https://evil.example/secret", "https://beta.ichor.example/version")
+need("why" in wrongHost && /beta\.ichor\.example/.test(wrongHost.why), `Wrong host must be refused: ${JSON.stringify(wrongHost)}`)
+const httpUrl = await going.page("http://beta.ichor.example/page", "https://beta.ichor.example/version")
+need("why" in httpUrl && /https/i.test(httpUrl.why), `HTTP must be refused: ${JSON.stringify(httpUrl)}`)
+const localLive = await going.page("/ok", "https://127.0.0.1/version")
+need("why" in localLive, `Local live host must be refused: ${JSON.stringify(localLive)}`)
+
+// 9. deliveryMessage: 2 lines without look, 3 lines with look, path resolved to live https link, guest hides commands.
+const qDone: Quest = {
+  ...quest,
+  built: "Added proof runner.",
+  look: "/quests/32",
+  proofs: sampleProofs,
+  asked: [{ of: 1, what: "Run proofs", there: true, saw: "ran", proofs: ["P1"] }],
+}
+const msgOwner = deliveryMessage(qDone, [builder], { live: project.live })
+const linesOwner = msgOwner.split("\n")
+need(linesOwner.length === 3 && linesOwner.every(l => l.length <= 200), `Expected 3 lines <= 200 chars: ${JSON.stringify(linesOwner)}`)
+need(linesOwner[1]!.includes("bun test auth.test.ts") && linesOwner[1]!.includes("1 of 1 proven"), `Line 2 must be proofLine: ${linesOwner[1]}`)
+need(linesOwner[2] === "https://beta.ichor.example/quests/32", `Path look must become live https link: ${linesOwner[2]}`)
+const msgNoLook = deliveryMessage({ ...qDone, look: undefined }, [builder], { live: project.live })
+need(msgNoLook.split("\n").length === 2, `Missing look must omit line 3: ${JSON.stringify(msgNoLook)}`)
+const msgGuest = deliveryMessage({ ...qDone, room: "r1" }, [builder], { live: project.live, guest: true })
+need(!msgGuest.includes("bun test") && msgGuest.includes("1 of 1 proven"), `Room delivery must hide commands: ${msgGuest}`)
+
+console.log("All proof-prompts checks passed.")
