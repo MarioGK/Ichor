@@ -197,9 +197,9 @@ for (const q of quests) {
 
   const app = Bun.spawn([process.execPath, "src/main.ts"], { cwd, env, stdout: "pipe", stderr: "pipe" })
   try {
-    for (let i = 0; ; i++) {
+    for (const end = Date.now() + 30_000; ; ) {
       if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break
-      need(i < 600 && app.exitCode === null, "Local Ichor did not start for same-words check.")
+      need(Date.now() < end && app.exitCode === null, `Local Ichor did not start for same-words check (exit=${app.exitCode}).`)
       await Bun.sleep(25)
     }
     const key = readFileSync(`${tmp}/key`, "utf8").trim()
@@ -245,27 +245,38 @@ for (const q of quests) {
     // Build Web Push payloads for every made-up quest in a child process reading the exact same seeded DB.
     const pushScript = Bun.spawnSync([process.execPath, "-e", `
       import { openStore } from "./src/store.ts"
-      import { buildPayload } from "./src/push.ts"
+      import { buildLiveItem, currentNeeds, decide, defaultPrefs, WAIT_MS } from "./src/push.ts"
       import { quests } from "./deploy/made-up.ts"
       await openStore()
-      const owner = { id: "owner", owner: true, session: "s-owner" }
-      const guest = { id: "u-guest", owner: false, session: "s-guest" }
+      const allNeeds = currentNeeds()
+      const needByQuest = new Map(allNeeds.filter(n => n.quest).map(n => [n.quest, n]))
+      const now = Date.UTC(2026, 5, 1, 12, 0, 0)
+      const ownerDev = {
+        id: "dev-owner", owner: true, endpoint: "https://fcm.googleapis.com/fcm/send/o",
+        tz: "UTC", v: 2, prefs: { ...defaultPrefs(true), quiet: false }, visible: false, closesToday: 0,
+      }
+      const ownerLiveDev = { ...ownerDev, prefs: { ...ownerDev.prefs, live: true } }
+      const guestDev = {
+        id: "dev-guest", owner: false, endpoint: "https://fcm.googleapis.com/fcm/send/g",
+        tz: "UTC", v: 2, prefs: { ...defaultPrefs(false), quiet: false }, visible: false, closesToday: 0,
+      }
       const out = {}
       for (const q of quests) {
-        const kind = q.state === "asking" || q.state === "push?" ? "waits"
-          : q.state === "stuck" ? "stuck"
-          : q.state === "delivered" ? "delivered"
-          : undefined
-        if (!kind) continue
-        out[q.id] = {
-          owner: buildPayload(owner, kind, { ref: "quest", id: q.id, state: q.state })?.payload,
-          guest: buildPayload(guest, kind, { ref: "quest", id: q.id, state: q.state })?.payload,
-        }
+        const n = needByQuest.get(q.id)
+        const ownerNeed = n ? decide({ now, device: ownerDev, needs: [n], seen: new Map([[n.key, now - WAIT_MS]]), told: [] }).send?.payload : undefined
+        const liveItem = q.state === "delivered" ? buildLiveItem(q) : undefined
+        const ownerLive = liveItem ? decide({ now, device: ownerLiveDev, needs: [], seen: new Map(), told: [], lives: [liveItem] }).send?.payload : undefined
+        const guestRes = n ? decide({ now, device: guestDev, needs: [n], seen: new Map([[n.key, now - WAIT_MS]]), told: [] }).send?.payload : undefined
+        out[q.id] = { need: n, owner: ownerNeed ?? ownerLive, guest: guestRes }
       }
       console.log(JSON.stringify(out))
     `], { cwd, env, stdout: "pipe", stderr: "pipe" })
     need(pushScript.exitCode === 0, `Push payload check failed: ${new TextDecoder().decode(pushScript.stderr)}`)
-    const pushById = JSON.parse(new TextDecoder().decode(pushScript.stdout)) as Record<string, { owner?: { title: string; body: string }; guest?: { title: string; body: string } }>
+    const pushById = JSON.parse(new TextDecoder().decode(pushScript.stdout)) as Record<string, {
+      need?: { title: string; body: string; kind: string }
+      owner?: { title: string; body: string; kind: string }
+      guest?: { title: string; body: string }
+    }>
 
     // Cross-check EVERY made-up quest across /api/state, /api/quest, `ichor state` CLI, and Web Push notification.
     for (const q of quests) {
@@ -290,22 +301,22 @@ for (const q of quests) {
       }
 
       const pushed = pushById[q.id]
-      if (q.state === "asking" || q.state === "push?" || q.state === "stuck" || q.state === "delivered") {
-        need(pushed?.owner && pushed?.guest, `Missing push payload for notifying quest ${q.id}`)
-        eq(pushed!.owner!.title, `Quest ${q.n}: ${q.title}`, `Owner notification title mismatch for ${q.id}`)
-        eq(pushed!.guest!.title, `Quest ${q.n}: ${q.title}`, `Guest notification title mismatch for ${q.id}`)
-        if (q.state === "delivered") {
-          const wantBuilt = (q.built?.trim() ? q.built : expected.now).replace(/\s+/g, " ").trim().slice(0, 300)
-          eq(pushed!.owner!.body, wantBuilt, `Delivered owner notification body mismatch for ${q.id}`)
-          eq(pushed!.guest!.body, wantBuilt, `Delivered guest notification body mismatch for ${q.id}`)
-        } else {
-          need(pushed!.owner!.body.includes(expected.now), `Owner notification missing exact same say.now for ${q.id}: ${pushed!.owner!.body}`)
-          const expectedGuest = expectedGuestById.get(q.id)!
-          need(pushed!.guest!.body.includes(expectedGuest.now), `Guest notification missing guest say.now for ${q.id}: ${pushed!.guest!.body}`)
+      need(!pushed?.guest, `Guest must never receive a quest notification for ${q.id}`)
+      if (pushed?.need) {
+        need(pushed.owner, `Missing owner push payload for needing quest ${q.id}`)
+        eq(pushed.owner!.title, pushed.need.title, `Owner notification title must match openNeeds for ${q.id}`)
+        eq(pushed.owner!.body, pushed.need.body, `Owner notification body must match openNeeds for ${q.id}`)
+        need(!/^Quest \d+/.test(pushed.owner!.title), `Owner notification title must not start with Quest N for ${q.id}: ${pushed.owner!.title}`)
+        if (pushed.need.kind === "stuck" || pushed.need.kind === "model" || pushed.need.kind === "owner") {
+          need(pushed.owner!.body.includes(expected.now), `Owner notification missing exact say.now for ${q.id}: ${pushed.owner!.body}`)
         }
-        if (q.why && q.why.length >= 16) {
-          need(!pushed!.guest!.body.includes(q.why), `Guest notification leaked raw why for ${q.id}`)
-        }
+      } else if (q.state === "delivered") {
+        need(pushed?.owner && pushed.owner.kind === "live", `Missing opt-in live payload for delivered quest ${q.id}`)
+        need(pushed!.owner!.title.startsWith(`${project.name}: '`) && pushed!.owner!.title.endsWith("' is live"), `Live title format wrong for ${q.id}: ${pushed!.owner!.title}`)
+        const wantBuilt = (q.built?.trim() ? q.built : expected.now).replace(/\s+/g, " ").trim()
+        need(pushed!.owner!.body.length <= 300 && wantBuilt.startsWith(pushed!.owner!.body.replace(/…$/, "")), `Live body mismatch for ${q.id}: ${pushed!.owner!.body}`)
+      } else {
+        need(!pushed?.owner, `Non-needing quest ${q.id} (${q.state}) must not produce a push notification`)
       }
     }
 

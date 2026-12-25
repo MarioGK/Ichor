@@ -3,7 +3,8 @@
  * Runs on the server, in the browser and in deploy/ichor.ts; imports only types and src/history.ts.
  */
 import { inferCause, partialNote, past, stateWord, type Cause, type Who } from "./history.ts"
-export { partialNote, stateWord }
+import { needsYou } from "./needs.ts"
+export { needsYou, partialNote, stateWord }
 import type { Happened, MergeFrom, Quest, QuestState, Role, StuckCause, Task, WaitCause } from "./types.ts"
 
 export type StatusGroup = "you" | "run" | "wait" | "done"
@@ -113,14 +114,6 @@ const isWaitCause = (x: unknown): x is WaitCause =>
 
 const isStuckCause = (x: unknown): x is StuckCause =>
   x === "plans" || x === "rounds" || x === "merge" || x === "send" || x === "live" || x === "answer" || x === "error"
-
-/** Whether this quest currently needs the owner's attention (matches ui.tsx needs() and push.ts badgeOf). */
-export function needsYou(q: Pick<Quest, "state" | "wants">): boolean {
-  return q.state === "asking"
-    || q.state === "push?"
-    || q.state === "stuck"
-    || (!!q.wants && q.state !== "delivered" && q.state !== "stopped")
-}
 
 /** The open wait from a quest's events, matching src/quests.ts. */
 export function openWait(q: Pick<Quest, "events">): { open: boolean; cause?: WaitCause } {
@@ -735,6 +728,35 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
   }),
 }
 
+function ownerWaitYou(q: Quest): string {
+  const w = oneLine(q.why ?? "").toLowerCase()
+  if (w.includes("no model is chosen")) return "Choose a model in workspace settings so work can continue."
+  if (w.includes("allows no server")) return "Allow an active server in workspace settings so work can continue."
+  if (w.includes("disk is full")) return "Free some disk space on a server so work can continue."
+  if (/permission denied|authentication failed|could not read username|repository not found/.test(w)) {
+    return "Check project access or sign-in so work can continue."
+  }
+  return "Open workspace settings to fix what holds this quest up."
+}
+
+function ownerWaitNext(q: Quest, opts: SayOpts): string {
+  if (q.state === "posted") return "Next, a Leader will plan the work."
+  if (q.state === "planning") return "Then the plan is reviewed or building begins."
+  if (q.state === "working") return "Then the Angel tries the whole."
+  if (q.state === "judging") return nextAfterJudge(opts, false)
+  if (q.state === "pushing") return opts.live ? "Then it waits for the live site to update." : "It will be marked delivered once added."
+  return "It will be marked delivered once the update is live."
+}
+
+function ownerWaitNow(q: Quest): string {
+  if (q.state === "posted") return waitByCause.owner.posted
+  if (q.state === "planning") return waitByCause.owner.planning
+  if (q.state === "working") return waitByCause.owner.working
+  if (q.state === "judging") return q.short ? waitByCause.owner.short : waitByCause.owner.judging
+  if (q.state === "pushing") return waitByCause.owner.pushing
+  return "Waiting for you before going live."
+}
+
 /** One place that turns stored quest state into what happens now, what comes next, and what you have to do. */
 export function say(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): Status {
   if (opts.archived) {
@@ -759,16 +781,41 @@ export function say(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): Status {
 
   if (opts.guest) return guestHandlers[q.state](opts)
 
-  if (q.wants && q.state !== "delivered" && q.state !== "stopped") {
+  const active = q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused"
+  const stateNeeds = q.state === "asking" || q.state === "push?" || q.state === "stuck"
+
+  if (active && !stateNeeds && q.wants) {
     const pick = q.wants.models.find(m => m.until === undefined)
-    const label = pick ? `Use ${shortModel(pick.model)}` : undefined
+    if (pick) {
+      const label = `Use ${shortModel(pick.model)}`
+      return {
+        now: "The current model reached its limit, so a choice is needed.",
+        next: "Once you choose a model, work continues.",
+        you: clip(`Choose a model to continue, or press ${label}.`, MAX_SENTENCE),
+        needs: true,
+        group: "you",
+        act: { what: "model", text: pick.model, label },
+      }
+    }
     return {
-      now: "The current model reached its limit, so a choice is needed.",
-      next: "Once you choose a model, work continues.",
-      you: label ? clip(`Choose a model to continue, or press ${label}.`, MAX_SENTENCE) : "All allowed models are at their limit; wait for one to reset.",
-      needs: true,
-      group: "you",
-      ...(pick && label && { act: { what: "model", text: pick.model, label } }),
+      now: "All allowed models reached their limit.",
+      next: "Work continues on its own once a limit resets.",
+      you: "You have nothing to do, or allow another model in settings.",
+      needs: false,
+      group: "wait",
+    }
+  }
+
+  if (active && !stateNeeds) {
+    const w = openWait(q)
+    if (w.open && w.cause === "owner") {
+      return {
+        now: ownerWaitNow(q),
+        next: ownerWaitNext(q, opts),
+        you: ownerWaitYou(q),
+        needs: true,
+        group: "you",
+      }
     }
   }
 
@@ -803,7 +850,9 @@ export function badge(
   q: Pick<Quest, "state" | "wants" | "short" | "behind" | "anyway">,
   opts?: { guest?: boolean },
 ): string {
-  if (!opts?.guest && q.wants && q.state !== "delivered" && q.state !== "stopped") return "Model choice"
+  if (!opts?.guest && q.wants && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused") {
+    return q.wants.models.some(m => m.until === undefined) ? "Model choice" : "Waiting"
+  }
   if (!opts?.guest && (q.state === "planning" || q.state === "working") && !q.anyway && q.behind?.length) return "Waiting"
   if (!opts?.guest && q.state === "judging" && q.short) return "Short check"
   return stateBadges[q.state]
