@@ -45,3 +45,32 @@ export type GodGlance = {
   you: QuestGlance[]; running: QuestGlance[]; waiting: QuestGlance[]; lately: QuestGlance[]
   stats: Stat[]
 }
+
+export type LeaderGlance = {
+  id: string; name: string; field: string; sigil: number; tone: Tone
+  /** Short state word: "Planning", "Leading", "Resting", "Archived". */
+  state: string
+  /** Plain sentence about what this Leader is doing now. */
+  now: string
+  /** Active quest when this Leader is on one. */
+  quest?: { id: string; n: number; title: string }
+  /** Quests this Leader finished, latest first. */
+  did: Line[]
+  /** Level, XP, deliveries, skills and remembered notes. */
+  stats: Stat[]
+}
+
+export type ServerGlance = {
+  id: string; tone: Tone
+  /** Short state word: "Busy", "Free", "Full", "Paused", "Away", "Measuring", "Asleep", "Starting", "Leaving". */
+  state: string
+  /** Plain sentence about what this machine is doing now. */
+  now: string
+  rented: boolean
+  /** Agents currently running on this machine. */
+  running: Doing[]
+  /** Recent finished work on this machine, latest first. */
+  did: Line[]
+  /** Agents, processor load, memory, disk and host type. */
+  stats: Stat[]
+}
