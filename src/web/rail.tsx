@@ -30,7 +30,7 @@ export function Rail({ route, current }: { route: Route; current?: string }) {
     <li key={id}><button className="row-chat" aria-current={current === id ? "page" : undefined} onClick={() => go(to)}>
       <Tile kind={kind} id={id} surface={current === id ? "raise" : "ground"} />
       <b>{name}</b>{at ? <time>{short(at)}</time> : <time />}
-      <small data-ask={ask > 0 || undefined}>{ask ? (ask > 1 ? `${ask} quests need you` : "Needs you") : second}</small>
+      <small data-ask={ask > 0 || undefined}>{ask ? (ask > 1 ? `${ask} need you` : "Needs you") : second}</small>
       {(ask || work) ? <i className="dot" data-ask={ask > 0 || undefined} title={ask ? "Needs you" : "Work runs"} aria-label={ask ? "Needs you" : "Work runs"} role="img" /> : <i />}
     </button></li>
 
@@ -43,7 +43,7 @@ export function Rail({ route, current }: { route: Route; current?: string }) {
         const s = status(p, live), m = latest(live, m => m.project === p.id && !m.room)
         return row("workspace", p.id, `w/${p.id}`, p.name, m ? `${m.from === "you" ? "You: " : ""}${snippet(m.text) || "Attached a file"}` : "Nothing yet", m?.at, s.ask, s.work)
       })}</ul>}
-      {!guest && <button className="quiet add" onClick={() => go("settings")}><Icon name="plus" size={15} />Add a workspace</button>}
+      {!guest && <button className="quiet add" onClick={() => go("settings/add")}><Icon name="plus" size={15} />Add a workspace</button>}
       {(rooms.length > 0 || !guest) && <div className="section"><h2>Rooms</h2>{!guest && <button className="icon-button" aria-label="New room" title="New room" aria-expanded={!!adding} onClick={() => setAdding(adding ? undefined : "room")}><Icon name="plus" size={15} /></button>}</div>}
       {adding && <NewRoom projects={projects} done={() => setAdding(undefined)} />}
       <ul>{rooms.map((r: Room) => {
