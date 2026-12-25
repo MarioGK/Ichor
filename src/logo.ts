@@ -846,14 +846,12 @@ const FRAMEWORK_NAMES = new Set([
 ])
 const FRAMEWORK_HASH_OWNERS: Record<string, readonly string[]> = {
   // Vite (create-vite)
-  "61bc9a161de58248288e6905425d7180f0624c2865007b97d763fdac12043a66": ["vite"], // public/favicon.svg (Vite 6+)
-  "4a748afd443918bb16591c834c401dae33e87861ab5dbad0811c3a3b4a9214fb": ["vite"], // public/vite.svg (Vite 4-6)
+  "61bc9a161de58248288e6905425d7180f0624c2865007b97d763fdac12043a66": ["vite"], // public/favicon.svg (Vite 8+)
+  "4a748afd443918bb16591c834c401dae33e87861ab5dbad0811c3a3b4a9214fb": ["vite"], // public/vite.svg (Vite 3-7)
   "17e50649ce0babbf448e8a728d4475192b60b4d096a7d9414df727128435519e": ["vite"], // src/favicon.svg (Vite 2)
-  "79964f4b906c081a953b838d0e5b4e4c1d18a9622a33a5c449b1793e189566e2": ["vite"], // public/vite.svg variant
   // Next.js (create-next-app)
   "c28fdd2a4f31e2dc64f653962286da5c82a4cdfc518b242d32812c624e9a19a4": ["next", "nextjs", "next-js", "vercel"], // app/favicon.ico & public/favicon.ico (Next 15+)
   "2b8ad2d33455a8f736fc3a8ebf8f0bdea8848ad4c0db48a2833bd0f9cd775932": ["next", "nextjs", "next-js", "vercel"], // app/favicon.ico & public/favicon.ico (Next 13-15)
-  "55995dfad6ecb4945a1e856ddca03c5e16aa5bf13fd21b4df6a74ae79357bcfc": ["next", "nextjs", "next-js"], // public/next.svg
   "f081337b2fee635b455b63275406a3e7f39d6a014e25ad90dab5a67e62a12ac4": ["vercel", "next", "nextjs", "next-js"], // public/vercel.svg
   // Create React App
   "3d10f7da6c603178340081668c4ac5b3ae9743ca9a262ab0fcd312fbb9f48bdd": ["react", "create-react-app"], // public/favicon.ico
@@ -884,7 +882,6 @@ const FRAMEWORK_HASH_OWNERS: Record<string, readonly string[]> = {
   // Gatsby
   "3046660f71962450db77df27f0cc7b5ffa4a1c4bb5090a6f73f4315eb8e1926f": ["gatsby"], // src/images/gatsby-icon.png
   // Expo
-  "119462bb78eb240a65c869fc067ee599639b3cb5a41953f25c07b17d2a8c7e0f": ["expo"], // assets/icon.png
   "a4e030697a7571b3e95d31860e4da55d2f98e5e861e2b55e414f45a8556828ba": ["expo"], // assets/favicon.png
   // SolidStart
   "22b961653f6ad3887172b907e0299390c640ef904ac81f2c469c15c362beb8a7": ["solid", "solidstart", "solid-start"], // public/favicon.ico
