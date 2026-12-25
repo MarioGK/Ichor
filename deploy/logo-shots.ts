@@ -545,11 +545,9 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     const deskDarkPng = join(tmp, "desk-dark.png")
     if (writeShots) await cdp.shot(deskDarkPng)
 
-    // 2. Live switch to light mode (prefers-color-scheme: light) without reloading.
+    // 2. A phone that is set to light changes nothing: Ichor is always dark.
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] })
-    // The plates follow the theme a moment later, longer on a busy machine.
-    await waitFor(`[...document.querySelectorAll(".rail .mn-row")].some(b => b.querySelector(".mn-row-name")?.textContent?.trim() === "Obsidian" && b.querySelector(".logo-tile") && !b.querySelector(".logo-tile").hasAttribute("data-plate"))`, "light plates")
-    await Bun.sleep(100)
+    await Bun.sleep(400)
     const lightRail = await cdp.eval<Record<string, { kind: string; plate: string | null }>>(`(() => {
       const out = {};
       for (const btn of document.querySelectorAll(".rail .mn-row")) {
@@ -560,11 +558,9 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
       }
       return out;
     })()`)
-    need(lightRail.Amber?.plate === null, `Amber light plate mismatch: ${JSON.stringify(lightRail.Amber)}`)
-    need(lightRail.Obsidian?.plate === null, `Obsidian light plate mismatch: ${JSON.stringify(lightRail.Obsidian)}`)
-    need(lightRail.Ivory?.plate === "dark", `Ivory light plate mismatch: ${JSON.stringify(lightRail.Ivory)}`)
-    need(lightRail.Meridian?.plate === null, `Meridian light plate mismatch: ${JSON.stringify(lightRail.Meridian)}`)
-    need(lightRail.Hearth?.kind === "sigil" && lightRail.Zephyr?.kind === "sigil", "Sigil workspaces must stay sigils in light mode")
+    for (const name of ["Amber", "Obsidian", "Ivory", "Meridian", "Hearth", "Zephyr"])
+      need(lightRail[name]?.kind === darkRail[name]?.kind && lightRail[name]?.plate === darkRail[name]?.plate, `${name} changed on a phone that is set to light: ${JSON.stringify(lightRail[name])}`)
+    need(await cdp.eval<string>("getComputedStyle(document.body).backgroundColor") === "rgb(0, 0, 0)", "The page must stay black on a phone that is set to light")
 
     const deskLightPng = join(tmp, "desk-light.png")
     if (writeShots) await cdp.shot(deskLightPng)
