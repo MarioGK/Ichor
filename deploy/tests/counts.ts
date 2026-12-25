@@ -17,7 +17,7 @@ import { atlasModel } from "../../src/web/atlas/model.ts"
 import { needsEntries, NeedsStripView } from "../../src/web/atlas/needs.tsx"
 import { AtlasSheetView, type CitadelOverview } from "../../src/web/atlas/sheet.tsx"
 import * as BoardMod from "../../src/web/game/board.tsx"
-import { buildAwayStats, collectGoldItems, GodHead } from "../../src/web/game/chat.tsx"
+import { buildAwayStats, collectGoldItems, GodHead, NeedsBar } from "../../src/web/game/chat.tsx"
 import { serverGlance } from "../../src/web/game/glance.ts"
 import { HistoryPage, HistoryTable } from "../../src/web/game/history.tsx"
 import { Menu } from "../../src/web/game/menu.tsx"
@@ -89,6 +89,16 @@ function extractButtonsContaining(html: string, needle: string): string {
     if (m[0].includes(needle)) return m[0]
   }
   return ""
+}
+
+function readNeedsBarNumbers(html: string): { needs: number; full: string; shortN: number; step: string } {
+  if (!html) return { needs: 0, full: "", shortN: 0, step: "" }
+  const full = html.match(/class="gchat-needs-badge-full"[^>]*>([^<]*)</)?.[1]?.trim() ?? ""
+  const shortN = Number(html.match(/class="gchat-needs-badge-short"[^>]*>(\d+)</)?.[1] ?? 0)
+  const step = html.match(/class="gchat-needs-step"[^>]*>([^<]*)</)?.[1]?.trim() ?? ""
+  const m = full.match(/^(\d+)\s+needs?\s+you$/i)
+  const needs = m ? Number(m[1]) : full === "Needs you" ? 1 : shortN
+  return { needs, full, shortN, step }
 }
 
 const NOW = Date.parse("2026-06-15T14:00:00Z")
@@ -1011,6 +1021,81 @@ const southGlance = serverGlance(live.server[1]!, {
 const { counts, liveCounts } = await import("../../src/web/counts.ts")
 const sharedCounts = liveCounts(live, tasks, NOW)
 
+// Chat NeedsBar (Lantern, Forge, Guild Hall) using counts.ts scope
+const lanternScope = sharedCounts.forProject(lantern.id)
+const forgeScope = sharedCounts.forProject(forge.id)
+const hallScope = sharedCounts.forRoom(hall.id)
+
+const lanternGold = collectGoldItems({
+  messages: lanternMsgs,
+  quests: lanternQuests,
+  projects: live.project,
+  rooms: live.room,
+  tasks,
+  users: live.user,
+  settings: live.settings[0],
+  guest: false,
+  meId: live.me?.id,
+  now: NOW,
+  scope: lanternScope,
+})
+const forgeGold = collectGoldItems({
+  messages: forgeMsgs,
+  quests: forgeQuests,
+  projects: live.project,
+  rooms: live.room,
+  tasks,
+  users: live.user,
+  settings: live.settings[0],
+  guest: false,
+  meId: live.me?.id,
+  now: NOW,
+  scope: forgeScope,
+})
+const hallGold = collectGoldItems({
+  messages: hallMsgs,
+  quests: hallQuests,
+  projects: live.project,
+  rooms: live.room,
+  tasks,
+  users: live.user,
+  settings: live.settings[0],
+  guest: false,
+  meId: live.me?.id,
+  now: NOW,
+  scope: hallScope,
+})
+
+const lanternBarHtml = renderToStaticMarkup(createElement(NeedsBar, {
+  items: lanternGold,
+  total: lanternScope.needsYou,
+  onJump: () => {},
+}))
+const lanternOffscreenBarHtml = renderToStaticMarkup(createElement(NeedsBar, {
+  items: lanternGold.slice(1),
+  total: lanternScope.needsYou,
+  onJump: () => {},
+}))
+const lanternUnscopedBarHtml = renderToStaticMarkup(createElement(NeedsBar, {
+  items: lanternGold.slice(1),
+  onJump: () => {},
+}))
+const forgeBarHtml = renderToStaticMarkup(createElement(NeedsBar, {
+  items: forgeGold,
+  total: forgeScope.needsYou,
+  onJump: () => {},
+}))
+const hallBarHtml = renderToStaticMarkup(createElement(NeedsBar, {
+  items: hallGold,
+  total: hallScope.needsYou,
+  onJump: () => {},
+}))
+const barLantern = readNeedsBarNumbers(lanternBarHtml)
+const barLanternOffscreen = readNeedsBarNumbers(lanternOffscreenBarHtml)
+const barLanternUnscoped = readNeedsBarNumbers(lanternUnscopedBarHtml)
+const barForge = readNeedsBarNumbers(forgeBarHtml)
+const barHall = readNeedsBarNumbers(hallBarHtml)
+
 const renderHistoryFor = (p: Project) => {
   const pageHtml = renderToStaticMarkup(createElement(HistoryPage as any, {
     project: p,
@@ -1087,6 +1172,7 @@ console.log([
   row("Lantern", "Citadel", citadelLantern),
   row("Lantern", "Board", boardLantern),
   row("Lantern", "Chat head", chatLantern.status),
+  row("Lantern", "Chat bar", { needs: barLantern.needs }),
   row("Lantern", "Map head", { needs: mapLantern.stripNeeds, running: mapLantern.headRunning }),
   row("Lantern", "Map citadel", { agents: mapLantern.nowAgents }),
   row("Lantern", "History", { needs: histLantern.youBadges, running: histLantern.runBadges, waiting: histLantern.waitBadges }),
@@ -1096,6 +1182,7 @@ console.log([
   row("Forge", "Citadel", citadelForge),
   row("Forge", "Board", boardForge),
   row("Forge", "Chat head", chatForge.status),
+  row("Forge", "Chat bar", { needs: barForge.needs }),
   row("Forge", "Map head", { needs: mapForge.stripNeeds, running: mapForge.headRunning }),
   row("Forge", "Map citadel", { agents: mapForge.nowAgents }),
   row("Forge", "History", { needs: histForge.youBadges, running: histForge.runBadges, waiting: histForge.waitBadges }),
@@ -1104,6 +1191,7 @@ console.log([
   row("Guild Hall", "Menu row", menuHall),
   row("Guild Hall", "Board", boardHall),
   row("Guild Hall", "Chat head", chatHall.status),
+  row("Guild Hall", "Chat bar", { needs: barHall.needs }),
   "+------------+--------------+---------+---------+---------+---------+",
 ].join("\n"))
 
@@ -1220,6 +1308,66 @@ for (const [surface, got] of [
 need(chatHall.chipRunning === EXPECTED.hall.running, `Guild Hall Chat head Running chip=${chatHall.chipRunning}, expected ${EXPECTED.hall.running}`)
 need(chatHall.chipWaiting === EXPECTED.hall.waiting, `Guild Hall Chat head Waiting chip=${chatHall.chipWaiting}, expected ${EXPECTED.hall.waiting}`)
 need(chatHall.chipNeeds === EXPECTED.hall.needs, `Guild Hall Chat head Needs you chip=${chatHall.chipNeeds}, expected ${EXPECTED.hall.needs}`)
+
+// Chat NeedsBar: uses scope.needsYou / scope.needs (includes unread notes, excludes suggestions & archived rooms, never labels off-screen count 'need you')
+{
+  need(lanternGold.length === EXPECTED.lantern.needs, `Lantern chat gold items=${lanternGold.length}, expected ${EXPECTED.lantern.needs}`)
+  need(lanternGold.some(g => g.kind === "unread" && g.targetId === "m-l-unread"), "Lantern chat NeedsBar items must include unread note m-l-unread")
+  need(lanternGold.some(g => g.kind === "ask" && g.targetId === "m-l-question"), "Lantern chat NeedsBar items must include God question m-l-question")
+  need(!lanternGold.some(g => g.targetId === "m-l-suggest"), "Lantern chat NeedsBar must NOT include open suggestion m-l-suggest")
+  need(!lanternGold.some(g => g.targetId === "q-l-arch-room"), "Lantern chat NeedsBar must NOT include archived-room quest q-l-arch-room")
+  need(barLantern.needs === EXPECTED.lantern.needs && barLantern.full === "6 need you" && barLantern.shortN === EXPECTED.lantern.needs, `Lantern Chat NeedsBar mismatch: ${JSON.stringify(barLantern)}`)
+  need(barLanternOffscreen.needs === EXPECTED.lantern.needs && barLanternOffscreen.full === "6 need you" && barLanternOffscreen.shortN === EXPECTED.lantern.needs, `Lantern off-screen NeedsBar must still show 6 need you (not 5): ${JSON.stringify(barLanternOffscreen)}`)
+  need(barLanternOffscreen.step === "1/5", `Lantern off-screen NeedsBar stepper must show 1/5, got "${barLanternOffscreen.step}"`)
+  need(!/\b5\s+needs?\s+you\b/i.test(stripTags(lanternOffscreenBarHtml)), `Lantern off-screen NeedsBar must not label 5 off-screen items 'need you': ${stripTags(lanternOffscreenBarHtml)}`)
+  need(barLanternUnscoped.full === "Needs you" && barLanternUnscoped.shortN === 0 && !/\b\d+\s+needs?\s+you\b/i.test(barLanternUnscoped.full), `Unscoped off-screen NeedsBar must not label off-screen count 'need you': ${JSON.stringify(barLanternUnscoped)}`)
+
+  need(forgeGold.length === EXPECTED.forge.needs && barForge.needs === EXPECTED.forge.needs, `Forge Chat NeedsBar mismatch: items=${forgeGold.length}, bar=${JSON.stringify(barForge)}`)
+  need(hallGold.length === EXPECTED.hall.needs && barHall.needs === EXPECTED.hall.needs, `Guild Hall Chat NeedsBar mismatch: items=${hallGold.length}, bar=${JSON.stringify(barHall)}`)
+
+  // A God with ONLY an open suggestion must have 0 needs and no NeedsBar
+  const sugOnlyProj: Project = { ...baseProject, id: "sug-only", name: "Quiet God", archived: undefined }
+  const sugOnlyMsg: Message = {
+    id: "m-sug-only",
+    project: sugOnlyProj.id,
+    from: "god",
+    text: "Use a faster model.",
+    at: ago(5),
+    suggest: {
+      key: "sug-only-1",
+      kind: "model",
+      tier: "judge",
+      model: "atelier/quill:high",
+      why: "Faster checks.",
+      state: "open",
+    },
+  }
+  const sugOnlyScope = counts({
+    projects: [sugOnlyProj],
+    quests: [],
+    tasks: [],
+    messages: [sugOnlyMsg],
+    users: live.user,
+    now: NOW,
+  }).forProject(sugOnlyProj.id)
+  const sugOnlyGold = collectGoldItems({
+    messages: [sugOnlyMsg],
+    quests: [],
+    projects: [sugOnlyProj],
+    tasks: [],
+    users: live.user,
+    guest: false,
+    meId: live.me?.id,
+    now: NOW,
+    scope: sugOnlyScope,
+  })
+  const sugOnlyBarHtml = renderToStaticMarkup(createElement(NeedsBar, {
+    items: sugOnlyGold,
+    total: sugOnlyScope.needsYou,
+    onJump: () => {},
+  }))
+  need(sugOnlyScope.needsYou === 0 && sugOnlyGold.length === 0 && sugOnlyBarHtml === "", `Suggestion-only God must have no NeedsBar, got items=${sugOnlyGold.length} html="${sugOnlyBarHtml}"`)
+}
 
 // buildAwayStats uses counts.ts for its running and needs numbers
 {
@@ -1367,6 +1515,19 @@ need(chatHall.chipNeeds === EXPECTED.hall.needs, `Guild Hall Chat head Needs you
   })))
   need(guestChatHead.includes("1 running"), `Guest room chat head must show running count: "${guestChatHead}"`)
   need(!/\bneeds?\s+you\b|\bagents?\b|for the owner/i.test(guestChatHead), `Guest room chat head leaked owner counts: "${guestChatHead}"`)
+  const guestHallGold = collectGoldItems({
+    messages: hallMsgs,
+    quests: hallQuests,
+    projects: guestLive.project,
+    rooms: guestLive.room,
+    tasks,
+    users: guestLive.user,
+    guest: true,
+    meId: guestLive.me?.id,
+    now: NOW,
+    scope: gc.forRoom(hall.id),
+  })
+  need(guestHallGold.length === 0, `Guest chat NeedsBar must have 0 items, got ${guestHallGold.length}`)
 }
 
 console.log("All counts.ts checks passed (Menu, Start, Boards, Chat heads, Map head & citadel, Servers, History, conservation, money need, away server, archived places, guest privacy).")
