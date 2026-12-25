@@ -857,7 +857,9 @@ async function starting(p: Kept) {
       setTurn(p, theirs, undefined, undefined)
     }
   }
-  const s = canStay && old.model !== chosen.model ? server! : place(p, undefined, chosen.model, sv => canRun(sv, chosen.model))
+  // Its thread goes on for days, so it lives on a rented machine only where no own server is allowed.
+  const ownMay = all("server").some(sv => sv.on && !sv.rented && takes(p, sv))
+  const s = canStay && old.model !== chosen.model ? server! : place(p, undefined, chosen.model, sv => canRun(sv, chosen.model) && (!sv.rented || !ownMay))
   if ("full" in s) return void (s.full !== "The servers are being measured." && waits(p, first, s.none ? noServer(chosen.model) : s.full, s.cause === "owner"))
   const [files, folder, wakeDir] = await Promise.all([
     bring(s, media),
