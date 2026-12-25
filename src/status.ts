@@ -324,29 +324,52 @@ const genericWait: Record<"posted" | "planning" | "working" | "judging" | "short
   pushing: "Waiting to add the finished work to the project.",
 }
 
-function behindSentence(nums: number[] | undefined, title?: (n: number) => string | undefined): string | undefined {
+function behindSentence(nums: number[] | undefined, stuckNums?: number[]): string | undefined {
   const unique = [...new Set(nums ?? [])].filter(n => Number.isFinite(n))
   if (!unique.length) return undefined
-  const suffix = " to finish first."
+  const stuckSet = new Set((stuckNums ?? []).filter(n => unique.includes(n)))
+  const stuck = unique.filter(n => stuckSet.has(n))
   // Keep under 115 chars so line(say) stays under 160 chars together with `next`.
   const budget = 115
+  let text: string
   if (unique.length === 1) {
     const n = unique[0]!
-    const prefix = `Waiting for Quest ${n}`
-    const rawTitle = oneLine(title?.(n) ?? "")
-    const room = budget - prefix.length - suffix.length - 3
+    text = stuck.length ? `Comes after quest ${n}, which is stuck.` : `Comes after quest ${n}.`
+  } else {
+    const base = `Comes after quests ${joinList(unique.map(String))}`
+    if (!stuck.length) text = `${base}.`
+    else if (stuck.length === unique.length) text = `${base}, which are stuck.`
+    else if (stuck.length === 1) text = `${base} (quest ${stuck[0]} is stuck).`
+    else text = `${base} (quests ${joinList(stuck.map(String))} are stuck).`
+  }
+  if (text.length <= budget) return text
+  return stuck.length
+    ? clip(`Comes after ${unique.length} earlier quests (${stuck.length} stuck).`, budget)
+    : clip(`Comes after ${unique.length} earlier quests.`, budget)
+}
+
+function behindYou(q: Pick<Quest, "behind" | "behindStuck">, opts: SayOpts): string {
+  const unique = [...new Set(q.behind ?? [])].filter(n => Number.isFinite(n))
+  const stuck = [...new Set(q.behindStuck ?? [])].filter(n => unique.includes(n))
+  if (!stuck.length) return "You have nothing to do, or press Start anyway."
+  const suffix = " on, or press Start anyway."
+  if (stuck.length === 1) {
+    const n = stuck[0]!
+    const prefix = `Help quest ${n}`
+    const rawTitle = oneLine(opts.title?.(n) ?? "")
+    const room = Math.min(50, MAX_SENTENCE - prefix.length - suffix.length - 3)
     if (rawTitle && room >= 12) return `${prefix} (${clip(rawTitle, room)})${suffix}`
     return `${prefix}${suffix}`
   }
-  const withTitles = unique.map(n => {
-    const raw = oneLine(title?.(n) ?? "")
-    return raw ? `Quest ${n} (${clip(raw, 28)})` : `Quest ${n}`
+  const withTitles = stuck.map(n => {
+    const raw = oneLine(opts.title?.(n) ?? "")
+    return raw ? `quest ${n} (${clip(raw, 28)})` : `quest ${n}`
   })
-  const full = `Waiting for ${joinList(withTitles)}${suffix}`
-  if (full.length <= budget) return full
-  const plain = `Waiting for ${joinList(unique.map(n => `Quest ${n}`))}${suffix}`
-  if (plain.length <= budget) return plain
-  return clip(`Waiting for ${unique.length} earlier quests${suffix}`, budget)
+  const full = `Help ${joinList(withTitles)}${suffix}`
+  if (full.length <= MAX_SENTENCE) return full
+  const plain = `Help quests ${joinList(stuck.map(String))}${suffix}`
+  if (plain.length <= MAX_SENTENCE) return plain
+  return clip(`Help the stuck quests${suffix}`, MAX_SENTENCE)
 }
 
 function nextAfterJudge(opts: SayOpts, guest?: boolean): string {
@@ -469,10 +492,10 @@ function isJoinRepair(q: Quest, repairs: Task[]): boolean {
 type OwnerFn = (q: Quest, qTasks: Task[], opts: SayOpts) => Status
 
 const ownerHandlers: Record<QuestState, OwnerFn> = {
-  posted: (q, _qTasks, opts) => {
+  posted: (q, _qTasks, _opts) => {
     const w = openWait(q)
     const now = w.open
-      ? (w.cause === "quest" ? behindSentence(q.behind, opts.title) : undefined) ?? (w.cause ? waitByCause[w.cause].posted : genericWait.posted)
+      ? (w.cause === "quest" ? behindSentence(q.behind, q.behindStuck) : undefined) ?? (w.cause ? waitByCause[w.cause].posted : genericWait.posted)
       : "Waiting for a Leader to pick up this quest."
     return {
       now,
@@ -484,9 +507,19 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
   },
 
   planning: (q, _qTasks, opts) => {
+    if (!q.anyway && q.behind?.length) {
+      return {
+        now: behindSentence(q.behind, q.behindStuck) ?? "Waiting for another quest before planning.",
+        next: "Then a Leader will plan the work.",
+        you: behindYou(q, opts),
+        needs: false,
+        group: "wait",
+        act: { what: "anyway", label: "Start anyway" },
+      }
+    }
     const w = openWait(q)
     if (w.open) {
-      const now = (w.cause === "quest" ? behindSentence(q.behind, opts.title) : undefined)
+      const now = (w.cause === "quest" ? behindSentence(q.behind, q.behindStuck) : undefined)
         ?? (w.cause ? waitByCause[w.cause].planning : genericWait.planning)
       return {
         now,
@@ -518,9 +551,9 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
     const next = "Then a Judge tries the whole."
     if (!q.anyway && q.behind?.length) {
       return {
-        now: behindSentence(q.behind, opts.title) ?? "Waiting for another quest to finish first.",
+        now: behindSentence(q.behind, q.behindStuck) ?? "Waiting for another quest to finish first.",
         next: "Then the team starts building.",
-        you: "You have nothing to do, or press Start anyway.",
+        you: behindYou(q, opts),
         needs: false,
         group: "wait",
         act: { what: "anyway", label: "Start anyway" },
@@ -538,7 +571,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
     if (!running.length) {
       const w = openWait(q)
       if (w.open) {
-        const now = (w.cause === "quest" ? behindSentence(q.behind, opts.title) : undefined)
+        const now = (w.cause === "quest" ? behindSentence(q.behind, q.behindStuck) : undefined)
           ?? (w.cause ? waitByCause[w.cause].working : genericWait.working)
         return { now, next, you: "You have nothing to do.", needs: false, group: "wait" }
       }
@@ -914,7 +947,7 @@ export function badge(
   opts?: { guest?: boolean },
 ): string {
   if (!opts?.guest && q.wants && q.state !== "delivered" && q.state !== "stopped") return "Model choice"
-  if (!opts?.guest && q.state === "working" && !q.anyway && q.behind?.length) return "Waiting"
+  if (!opts?.guest && (q.state === "planning" || q.state === "working") && !q.anyway && q.behind?.length) return "Waiting"
   if (!opts?.guest && q.state === "judging" && q.short) return "Short check"
   return stateBadges[q.state]
 }

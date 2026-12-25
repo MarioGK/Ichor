@@ -205,16 +205,58 @@ const ALL_STATES: readonly QuestState[] = [
   eq(sWantsNone.needs, true, "wants none-free still needs")
   eq(sWantsNone.act, undefined, "wants none-free has no button")
 
-  // q.behind includes other quest title and offers Start anyway
+  // q.behind uses one plain line without title and offers Start anyway
   const sBehind = say(byKey.working_behind!, tasks, { title: titleOf, now: NOW })
   eq(sBehind.group, "wait", "behind group")
-  need(sBehind.now.includes("Quest 14") && sBehind.now.includes("Redesign the weekly reading progress view"), `behind missing title: ${sBehind.now}`)
+  eq(sBehind.now, "Comes after quest 14.", "behind plain sentence without title")
+  eq(sBehind.you, "You have nothing to do, or press Start anyway.", "behind you")
   eq(sBehind.act?.what, "anyway", "behind act.what")
+  eq(sBehind.act?.label, "Start anyway", "behind act.label")
 
-  // q.behind with very long title stays <= 160
+  // q.behind with two quests
+  const sBehindTwo = say({ ...byKey.working_behind!, behind: [11, 12] }, tasks, { title: titleOf, now: NOW })
+  eq(sBehindTwo.now, "Comes after quests 11 and 12.", "two behind quests")
+  checkStatus(sBehindTwo, "behind_two")
+
+  // q.behind when stuck: plain stuck line, and `you` names short title + Start anyway
+  const sBehindStuck = say({ ...byKey.working_behind!, behind: [14], behindStuck: [14] }, tasks, { title: titleOf, now: NOW })
+  eq(sBehindStuck.group, "wait", "stuck behind group")
+  eq(sBehindStuck.now, "Comes after quest 14, which is stuck.", "stuck behind now")
+  need(
+    sBehindStuck.you.includes("Help quest 14")
+    && sBehindStuck.you.includes("Redesign the weekly reading progress view")
+    && sBehindStuck.you.includes("Start anyway"),
+    `stuck behind you wrong: ${sBehindStuck.you}`,
+  )
+  eq(sBehindStuck.act?.what, "anyway", "stuck behind act.what")
+  checkStatus(sBehindStuck, "behind_stuck")
+
+  // q.behind with very long title stays <= 160 (both normal and stuck)
   const sBehindLong = say(byKey.working_behind_long!, tasks, { title: titleOf, now: NOW })
-  need(sBehindLong.now.includes("Quest 22"), `behind long missing Quest 22: ${sBehindLong.now}`)
+  eq(sBehindLong.now, "Comes after quest 22.", "behind long plain sentence")
   checkStatus(sBehindLong, "behind_long")
+  const sBehindLongStuck = say({ ...byKey.working_behind_long!, behindStuck: [22] }, tasks, { title: titleOf, now: NOW })
+  eq(sBehindLongStuck.now, "Comes after quest 22, which is stuck.", "behind long stuck now")
+  need(sBehindLongStuck.you.includes("Help quest 22") && sBehindLongStuck.you.includes("Start anyway"), `behind long stuck you: ${sBehindLongStuck.you}`)
+  checkStatus(sBehindLongStuck, "behind_long_stuck")
+
+  // planning behind (builds on an open quest): plain line, Start anyway, Waiting badge, hidden from guests
+  const qPlanBehind: Quest = { ...byKey.planning!, leader: undefined, behind: [14] }
+  const sPlanBehind = say(qPlanBehind, tasks, { title: titleOf, now: NOW })
+  eq(sPlanBehind.group, "wait", "planning behind group")
+  eq(sPlanBehind.now, "Comes after quest 14.", "planning behind now")
+  eq(sPlanBehind.act?.what, "anyway", "planning behind act.what")
+  eq(badge(qPlanBehind), "Waiting", "planning behind badge")
+  eq(badge(qPlanBehind, { guest: true }), "Plan", "guest hides planning behind badge")
+  eq(
+    JSON.stringify(say(qPlanBehind, tasks, { guest: true, title: titleOf, now: NOW })),
+    JSON.stringify(say(byKey.planning!, tasks, { guest: true, now: NOW })),
+    "guests see no planning behind reason",
+  )
+  checkStatus(sPlanBehind, "planning_behind")
+  const sPlanBehindStuck = say({ ...qPlanBehind, behindStuck: [14] }, tasks, { title: titleOf, now: NOW })
+  eq(sPlanBehindStuck.now, "Comes after quest 14, which is stuck.", "planning behind stuck now")
+  checkStatus(sPlanBehindStuck, "planning_behind_stuck")
 
   // Only checks running
   const sChecks = say(byKey.working_checks_only!, tasks, { now: NOW })
