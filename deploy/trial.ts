@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { dirname, join } from "node:path"
 import type { Kept } from "../src/quests.ts"
 import type { AlertPayload, ClosePayload, PushPayload } from "../src/push.ts"
-import type { Load, Project, Quest, Task } from "../src/types.ts"
+import type { Load, Project, Quest, Run, Task } from "../src/types.ts"
 import { Q36_BRIEF, Q36_BUILDER_ANSWER, Q36_DONE_MEANS, Q36_LINES, Q36_ONLY_IN_Q19, Q36_TITLE } from "./fixtures/follow.ts"
 import { formatReplay, runReplay } from "./line-replay.ts"
 import { limit, pool, spawnGroup, tracker } from "./side.ts"
@@ -3331,7 +3331,8 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
 
   await scenario("a part leaves a far too busy server between two turns with its files and last words", async c => {
     const p = c.project({ push: "alone" })
-    let first = "", builder = "", kept = false, told = false, tries = 0, from: string | undefined, here: string | undefined
+    let first = "", builder = "", kept = false, told = false, tries = 0
+    let moved = undefined as Run | undefined
     c.agent(byRole({
       leader: json({
         summary: "Write one.txt.", hard: 1,
@@ -3345,20 +3346,19 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
         t.write("half.txt", "not pushed yet\n")
         return `I left half.txt for later.\n${json({ done: true, summary: "Added one.txt", checks: [] })}`
       },
-      repair: async t => {
+      repair: t => {
         need(t.thread !== builder && t.turn === 1, "The part goes on in its old thread.")
         kept = existsSync(join(t.worktree, "half.txt")) && readFileSync(join(t.worktree, "one.txt"), "utf8") === "v1\n"
         told = t.message.includes("I left half.txt for later.") && t.message.includes("one.txt needs v2")
-        // The builder begins a moment before its new run is written down.
-        const run = await c.waitUntil("the new run", () => c.tasks(q.id).find(x => x.run?.from)?.run)
-        ;({ from, here } = run)
-        need(run.server !== first, `The part stayed on the busy server ${first}.`)
         t.write("one.txt", "v2\n")
         t.ship("one.txt says v2")
         return json({ done: true, summary: "one.txt says v2", checks: [] })
       },
       judge: () => {
-        if (++tries > 1) return json({ passed: true, evidence: ["one.txt says v2"], problems: [] })
+        if (++tries > 1) {
+          moved = c.tasks(q.id).find(x => x.role === "repair")?.run
+          return json({ passed: true, evidence: ["one.txt says v2"], problems: [] })
+        }
         first = c.tasks(q.id).find(x => x.n === 1)!.run!.server
         for (const s of c.store.all("server")) c.store.show("server", { ...s, load: freshLoad(s.id) })
         return json({ passed: false, evidence: ["one.txt says v1"], problems: ["one.txt needs v2"] })
@@ -3368,7 +3368,8 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     const q = c.post(p, { title: "Leave a busy server", goal: "one.txt says v2" })
     try {
       const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
-      need(from === first && here?.includes(`${first} was very busy`), `It is not said why it moved: from ${from}, ${here}`)
+      need(moved && moved.server !== first, `The part stayed on the busy server ${first}.`)
+      need(moved.from === first && moved.here?.includes(`${first} was very busy`), `It is not said why it moved: ${JSON.stringify(moved)}`)
       need(kept, "The file that was not pushed did not come along.")
       need(told, "The one who goes on does not know the last words and the reason.")
       need(done.state === "delivered" && c.mainFile(p, "one.txt") === "v2\n", "The quest is not delivered.")
