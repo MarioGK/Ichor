@@ -24,6 +24,8 @@ const paths = {
   out: "M10 5H4v15h15v-6 M14 4h6v6 M20 4l-9 9", file: "M6 3h9l4 4v14H6z M14 3v5h5",
   folder: "M3 6h7l2 2h9v11H3z",
   quests: "M5 21V3 M5 4h14l-4 4.5 4 4.5H5", chat: "M3 4h18v13h-9l-6 4v-4H3z", list: "M4 6h16M4 12h16M4 18h16",
+  more: "M11 5h2v2h-2z M11 11h2v2h-2z M11 17h2v2h-2z",
+  fresh: "M4 12a8 8 0 1 1 2.4 5.7M4 7v5h5",
 }
 export const Icon = ({ name, size = 18 }: { name: keyof typeof paths; size?: number }) =>
   <svg className="icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"><path d={paths[name]} /></svg>
