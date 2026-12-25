@@ -1,5 +1,5 @@
 /**
- * Runs Ichor and puts every commit of main live: gets it, checks it, switches to it, and goes back when it does not answer.
+ * Runs Ichor and puts every commit of main live: gets it, tries that it starts, switches to it, and goes back when it does not answer.
  * Nothing is built. The old version runs until the new one is checked, so the pause is only the restart.
  */
 import { $ } from "bun"
@@ -38,9 +38,9 @@ async function get(commit: string) {
   if (existsSync(dir)) return
   rmSync(`${dir}.part`, { recursive: true, force: true })
   await $`git init -q --object-format=${commit.length === 64 ? "sha256" : "sha1"} ${dir}.part && git -C ${dir}.part fetch -q --depth 1 ${repo} ${commit} && git -C ${dir}.part checkout -q FETCH_HEAD`
-  // Its test runs beside the live version and must not see the secrets.
+  // It starts beside the live version, with an empty home, and must not see the secrets. All other tests run elsewhere and hold up nobody.
   const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, TMPDIR: "/tmp" }
-  await $`bun install --frozen-lockfile --silent && bun run check`.cwd(`${dir}.part`).env(env)
+  await $`bun install --frozen-lockfile --silent && bun deploy/starts.ts`.cwd(`${dir}.part`).env(env)
   renameSync(`${dir}.part`, dir)
 }
 
@@ -65,5 +65,5 @@ for (;;) {
       if (!same(me, `${root}/${commit}/deploy/follow.ts`) && process.env.ICHOR_RELEASES) { await stop(); process.exit(0) }
     } catch (e) { bad.set(commit, Date.now()); rmSync(`${root}/${commit}.part`, { recursive: true, force: true }); say(`${commit.slice(0, 9)} is not live: ${e instanceof Error ? e.message : e}`) }
   }
-  await Bun.sleep(3_000)
+  await Bun.sleep(2_000)
 }
