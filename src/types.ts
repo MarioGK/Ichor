@@ -286,6 +286,8 @@ export type Settings = {
   rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean }
   /** Models that have reached their limit. */
   limits?: { model: string; until: number }[]
+  /** Models the owner starred as favourites. Until set, server favourites count. */
+  stars?: string[]
 }
 
 export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; habit: Habit; settings: Settings }
