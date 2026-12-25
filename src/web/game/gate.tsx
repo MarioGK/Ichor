@@ -1,21 +1,44 @@
 /**
- * Gate, first start, offline, new version, not found, empty states, Notices, and Share dialog.
- * Drop-in replacements for Gate, NoRooms, Welcome, Notices (app.tsx) and Share (share.tsx).
+ * Gate title screen, first start, offline, new version, not found, empty scenes, Notices & Share.
+ * Uses the night Citadel and empty scenes from src/web/game/sigil/world.ts and icons from icons.ts.
  */
 import { useEffect, useRef, useState } from "react"
 import type { Project } from "../../types.ts"
 import { fill, type Target } from "../composer.tsx"
 import { feel } from "../effects/feel.ts"
 import { clearNotice, clearWrong, holds, order, type State } from "../live.ts"
+import { useTheme } from "../plate.ts"
 import { go, mark, short, Tile } from "../ui.tsx"
-import { Button, Glyph, Plate, Tag } from "./kit.tsx"
+import { Button, Tag } from "./kit.tsx"
+import { uiIcon, type SigilTone } from "./sigil/icons.ts"
+import { citadel, emptyScene, mapGround, type EmptySceneName } from "./sigil/world.ts"
 import "./gate.css"
 
-const ICHOR_ONE_LINE =
-  "Ichor turns your repositories into AI Gods that plan, build, judge and ship quests while you steer."
+const TITLE_SENTENCE = "Say what you want. Your God gets it built, tested and live."
+
+export function useArtTone(): SigilTone {
+  const mediaTheme = useTheme()
+  const [explicit, setExplicit] = useState<string | undefined>(() =>
+    typeof document !== "undefined" ? document.documentElement.dataset.theme : undefined,
+  )
+  useEffect(() => {
+    if (typeof document === "undefined" || typeof MutationObserver === "undefined") return
+    const sync = () => setExplicit(document.documentElement.dataset.theme)
+    sync()
+    const obs = new MutationObserver(sync)
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] })
+    return () => obs.disconnect()
+  }, [])
+  const theme = explicit === "light" || explicit === "dark" ? explicit : mediaTheme
+  return theme === "light" ? "light" : "dark"
+}
+
+function SceneArt({ kind, tone }: { kind: EmptySceneName; tone: SigilTone }) {
+  return <div className="gt-scene" aria-hidden="true" dangerouslySetInnerHTML={{ __html: emptyScene(kind, { tone }) }} />
+}
 
 // ==========================================================================
-// 1. GATE — Title screen feel for opening, signing in, no room, or offline
+// 1. GATE — Game title screen: night citadel, mark, one sentence, one button
 // ==========================================================================
 
 export function Gate({
@@ -25,6 +48,7 @@ export function Gate({
   live: State
   onRetry?: () => void
 }) {
+  const tone = useArtTone()
   const retry = () => {
     feel("press")
     if (onRetry) onRetry()
@@ -33,67 +57,63 @@ export function Gate({
 
   return (
     <div className="gt-screen" data-gate={live.state}>
-      <Plate tone={live.state === "locked" ? "run" : live.state === "closed" ? "wait" : "calm"} cut="lg" pad="lg" className="gt-card">
-        <div className="gt-hero">
-          <div className="gt-emblem" data-live={live.state === "opening" || undefined}>
-            <span className="gt-emblem-ring" aria-hidden="true" />
-            <img src={mark} alt="" width={74} height={74} />
-          </div>
-          <h1 className="gt-title">ICHOR</h1>
+      <div
+        className="gt-atlas-bg"
+        aria-hidden="true"
+        dangerouslySetInnerHTML={{ __html: mapGround("rings", { tone }) }}
+      />
+      <div className="gt-stage">
+        {live.state === "closed" ? (
+          <SceneArt kind="no-connection" tone={tone} />
+        ) : (
+          <div
+            className="gt-citadel"
+            aria-hidden="true"
+            dangerouslySetInnerHTML={{ __html: citadel(6, "night", { tone }) }}
+          />
+        )}
 
-          {live.state === "noroom" ? (
-            <NoRooms inline />
-          ) : live.state === "locked" ? (
-            <>
-              <p className="gt-lead">{ICHOR_ONE_LINE}</p>
-              <p className="gt-dim">Sign in with TerraScale to open your command deck. Only you and invited guests get in.</p>
-              <div className="gt-actions">
-                <a className="gk-btn" data-kind="main" data-size="lg" href="/auth/login" onClick={() => feel("send")}>
-                  <span className="gk-btn-label">Sign in with TerraScale</span>
-                </a>
-              </div>
-              <div className="gt-pillars" aria-label="What Ichor does">
-                <div className="gt-pillar">
-                  <b>One-tap steer</b>
-                  <small>Gold alerts surface only what waits on you.</small>
-                </div>
-                <div className="gt-pillar">
-                  <b>Live Judge rounds</b>
-                  <small>Watch builders and Judges work with real proof.</small>
-                </div>
-                <div className="gt-pillar">
-                  <b>Built for phone</b>
-                  <small>Command any repo from one thumb in seconds.</small>
-                </div>
-              </div>
-            </>
-          ) : live.state === "closed" ? (
-            <>
-              <Tag tone="wait" size="md">No connection</Tag>
-              <p className="gt-lead">Ichor cannot reach the server right now and is trying again automatically.</p>
-              <div className="gt-works">
-                <span className="gt-works-head">What still works offline</span>
-                <ul>
-                  <li><span className="gt-works-dot" aria-hidden="true" />Read already-loaded quests, plans and messages</li>
-                  <li><span className="gt-works-dot" aria-hidden="true" />Search locally by quest number, hero or setting</li>
-                  <li><span className="gt-works-dot" aria-hidden="true" />Write drafts — they stay safe and send when back</li>
-                </ul>
-              </div>
-              <div className="gt-actions">
-                <Button kind="quiet" onClick={retry}>Try now</Button>
-              </div>
-            </>
-          ) : (
-            <>
-              <p className="gt-lead">{ICHOR_ONE_LINE}</p>
-              <div className="gt-loader" role="progressbar" aria-label="Opening Ichor">
-                <span className="gt-loader-bar" />
-              </div>
-              <p className="gt-dim" role="status">Waking your Gods…</p>
-            </>
-          )}
+        <div className="gt-brand">
+          <img src={mark} alt="" width={34} height={34} />
+          <h1 className="gt-title">ICHOR</h1>
         </div>
-      </Plate>
+
+        {live.state === "noroom" ? (
+          <NoRooms inline />
+        ) : live.state === "locked" ? (
+          <>
+            <p className="gt-lead">{TITLE_SENTENCE}</p>
+            <div className="gt-actions">
+              <a className="gk-btn" data-kind="main" data-size="lg" href="/auth/login" onClick={() => feel("send")}>
+                <span className="gk-btn-label">Sign in with TerraScale</span>
+              </a>
+            </div>
+          </>
+        ) : live.state === "closed" ? (
+          <>
+            <p className="gt-lead">No connection right now. Trying again.</p>
+            <div className="gt-works">
+              <span className="gt-works-head">What still works offline</span>
+              <ul>
+                <li><span className="gt-works-dot" aria-hidden="true" />Read loaded quests, plans and messages</li>
+                <li><span className="gt-works-dot" aria-hidden="true" />Search quests, heroes and settings locally</li>
+                <li><span className="gt-works-dot" aria-hidden="true" />Write drafts — they send when you are back</li>
+              </ul>
+            </div>
+            <div className="gt-actions">
+              <Button kind="quiet" onClick={retry}>Try now</Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="gt-lead">{TITLE_SENTENCE}</p>
+            <div className="gt-loader" role="progressbar" aria-label="Opening Ichor">
+              <span className="gt-loader-bar" />
+            </div>
+            <p className="gt-dim" role="status">Waking your Gods…</p>
+          </>
+        )}
+      </div>
     </div>
   )
 }
@@ -103,22 +123,19 @@ export function Gate({
 // ==========================================================================
 
 export function NoRooms({ inline }: { inline?: boolean }) {
+  const tone = useArtTone()
   const content = (
-    <div className="gt-hero">
-      <Tag tone="wait" size="md">Guest access</Tag>
+    <div className="gt-stage">
+      {!inline && <SceneArt kind="no-heroes" tone={tone} />}
       <h2 className="gt-subtitle">No room yet</h2>
-      <p className="gt-dim">You are signed in, but you are not in any room yet. Ask the owner for an invitation link to join a shared space.</p>
+      <p className="gt-dim">You are signed in, but you are in no room yet. Ask the owner for an invitation link.</p>
       <form method="post" action="/auth/logout" className="gt-actions">
         <Button type="submit" kind="quiet">Sign out</Button>
       </form>
     </div>
   )
   if (inline) return content
-  return (
-    <div className="gt-inline-wrap">
-      <Plate tone="wait" cut="lg" pad="lg" className="gt-card">{content}</Plate>
-    </div>
-  )
+  return <div className="gt-inline-wrap">{content}</div>
 }
 
 // ==========================================================================
@@ -134,101 +151,90 @@ export function Welcome({
   onAdd?: (url: string) => void
   onRestore?: (id: string) => void
 }) {
+  const tone = useArtTone()
   const [url, setUrl] = useState("")
 
   if (archived.length > 0) {
     return (
       <div className="gt-inline-wrap">
-        <Plate tone="wait" cut="lg" pad="lg" className="gt-card">
-          <div className="gt-hero">
-            <div className="gt-emblem">
-              <span className="gt-emblem-ring" aria-hidden="true" />
-              <img src={mark} alt="" width={74} height={74} />
-            </div>
-            <Tag tone="wait" size="md">All archived</Tag>
-            <h2 className="gt-subtitle">Every workspace is archived</h2>
-            <p className="gt-dim">Nothing runs for an archived workspace. Bring one back to resume its God, or add a new repository.</p>
-            <ul className="gt-archive-list">
-              {archived.map(x => (
-                <li key={x.id} className="gt-archive-item">
-                  <Tile kind="workspace" id={x.id} size={36} surface="plate" />
-                  <div className="gt-archive-info">
-                    <a href={`#w/${x.id}`}>{x.name}</a>
-                    {x.archived ? <small>Archived {short(x.archived)}</small> : null}
-                  </div>
-                  <Button
-                    kind={archived.length === 1 ? "main" : "quiet"}
-                    size="sm"
-                    onClick={() => {
-                      if (onRestore) onRestore(x.id)
-                      else order("project", { id: x.id, archived: false })
-                    }}
-                  >
-                    Bring back
-                  </Button>
-                </li>
-              ))}
-            </ul>
-            <div className="gt-actions">
-              <Button kind="quiet" onClick={() => go("settings")}>Open Settings</Button>
-              <Button kind="quiet" onClick={() => go("settings/add")}>Add a workspace</Button>
-            </div>
+        <div className="gt-stage">
+          <SceneArt kind="archive" tone={tone} />
+          <h2 className="gt-subtitle">Every workspace is archived</h2>
+          <p className="gt-dim">Nothing runs while archived. Bring one back, or add a new repository.</p>
+          <ul className="gt-archive-list">
+            {archived.map(x => (
+              <li key={x.id} className="gt-archive-item">
+                <Tile kind="workspace" id={x.id} size={34} surface="ground" />
+                <div className="gt-archive-info">
+                  <a href={`#w/${x.id}`}>{x.name}</a>
+                  {x.archived ? <small>Archived {short(x.archived)}</small> : null}
+                </div>
+                <Button
+                  kind={archived.length === 1 ? "main" : "quiet"}
+                  size="sm"
+                  onClick={() => {
+                    if (onRestore) onRestore(x.id)
+                    else order("project", { id: x.id, archived: false })
+                  }}
+                >
+                  Bring back
+                </Button>
+              </li>
+            ))}
+          </ul>
+          <div className="gt-actions">
+            <Button kind="quiet" onClick={() => go("settings")}>Open Settings</Button>
+            <Button kind="quiet" onClick={() => go("settings/add")}>Add a workspace</Button>
           </div>
-        </Plate>
+        </div>
       </div>
     )
   }
 
   return (
     <div className="gt-inline-wrap">
-      <Plate tone="run" cut="lg" pad="lg" className="gt-card">
-        <div className="gt-hero">
-          <div className="gt-emblem" data-live="true">
-            <span className="gt-emblem-ring" aria-hidden="true" />
-            <img src={mark} alt="" width={74} height={74} />
-          </div>
-          <Tag tone="run" size="md">First start</Tag>
-          <h2 className="gt-subtitle">Wake your first God</h2>
-          <p className="gt-lead">{ICHOR_ONE_LINE}</p>
-          <p className="gt-dim">First step: paste a Git repository URL below. Ichor clones it and starts its God.</p>
-          <form
-            className="gt-form"
-            onSubmit={e => {
-              e.preventDefault()
-              const trimmed = url.trim()
-              if (!trimmed) return
-              feel("send")
-              if (onAdd) onAdd(trimmed)
-              else order("project", { url: trimmed })
-            }}
-          >
-            <label>
-              Repository address
-              <input
-                name="url"
-                className="gt-input"
-                required
-                autoFocus
-                value={url}
-                onChange={e => setUrl(e.target.value)}
-                placeholder="https://github.com/you/app"
-                aria-label="Address of the repository"
-                autoCapitalize="none"
-                spellCheck={false}
-              />
-            </label>
-            <Button type="submit" kind="main" size="lg" full disabled={!url.trim()}>
-              Add the workspace
-            </Button>
-          </form>
-        </div>
-      </Plate>
+      <div className="gt-stage">
+        <SceneArt kind="first-start" tone={tone} />
+        <h2 className="gt-subtitle">Wake your first God</h2>
+        <p className="gt-lead">{TITLE_SENTENCE}</p>
+        <p className="gt-dim">Paste a Git repository address to start.</p>
+        <form
+          className="gt-form"
+          onSubmit={e => {
+            e.preventDefault()
+            const trimmed = url.trim()
+            if (!trimmed) return
+            feel("send")
+            if (onAdd) onAdd(trimmed)
+            else order("project", { url: trimmed })
+          }}
+        >
+          <label>
+            Repository address
+            <input
+              name="url"
+              className="gt-input"
+              required
+              autoFocus
+              value={url}
+              onChange={e => setUrl(e.target.value)}
+              placeholder="https://github.com/you/app"
+              aria-label="Address of the repository"
+              autoCapitalize="none"
+              spellCheck={false}
+            />
+          </label>
+          <Button type="submit" kind="main" size="lg" full disabled={!url.trim()}>
+            Add the workspace
+          </Button>
+        </form>
+      </div>
     </div>
   )
 }
 
 // ==========================================================================
-// 4. NOT FOUND & NEW VERSION — Clean recovery pages
+// 4. NOT FOUND & NEW VERSION
 // ==========================================================================
 
 export function NotFound({
@@ -242,42 +248,39 @@ export function NotFound({
   onHome?: () => void
   onSearch?: () => void
 }) {
+  const tone = useArtTone()
   const what = kind === "workspace" ? "workspace" : kind === "room" ? "room" : kind === "quest" ? "quest" : "place"
   return (
     <div className="gt-inline-wrap">
-      <Plate tone="wait" cut="lg" pad="lg" className="gt-card" role="status">
-        <div className="gt-hero">
-          <Tag tone="wait" size="md">Not found</Tag>
-          <h2 className="gt-subtitle">That {what} is not here</h2>
-          <p className="gt-dim">
-            {name ? `“${name}” may have been archived, removed, or moved.` : `This link does not match any active ${what}.`}
-          </p>
-          <div className="gt-actions">
-            <Button kind="main" onClick={() => (onHome ? onHome() : go(""))}>Back to All Gods</Button>
-            {onSearch && <Button kind="quiet" onClick={onSearch}>Search</Button>}
-          </div>
+      <div className="gt-stage" role="status">
+        <SceneArt kind="no-result" tone={tone} />
+        <h2 className="gt-subtitle">That {what} is not here</h2>
+        <p className="gt-dim">
+          {name ? `“${name}” may have been archived, removed, or moved.` : `This link does not match any active ${what}.`}
+        </p>
+        <div className="gt-actions">
+          <Button kind="main" onClick={() => (onHome ? onHome() : go(""))}>Back to All Gods</Button>
+          {onSearch && <Button kind="quiet" onClick={onSearch}>Search</Button>}
         </div>
-      </Plate>
+      </div>
     </div>
   )
 }
 
 export function NewVersion({ onReload }: { onReload?: () => void }) {
   return (
-    <Plate tone="done" cut="md" pad="sm" role="status" aria-live="polite">
-      <div className="gt-notice" data-tone="done" style={{ border: 0, boxShadow: "none", padding: 0, background: "transparent" }}>
-        <div className="gt-notice-body">
-          <strong>A new version of Ichor is ready</strong>
-          <span className="gt-notice-sub">Finish your draft or reload now to switch cleanly.</span>
-        </div>
-        <Button kind="main" size="sm" onClick={() => (onReload ? onReload() : location.reload())}>Reload</Button>
+    <div className="gt-notice" data-tone="run" role="status" aria-live="polite">
+      <div className="gt-notice-body">
+        <strong>A new version of Ichor is ready</strong>
+        <span className="gt-notice-sub">Finish typing or reload now.</span>
       </div>
-    </Plate>
+      <Button kind="main" size="sm" onClick={() => (onReload ? onReload() : location.reload())}>Reload</Button>
+    </div>
   )
 }
 
 // ==========================================================================
-// 5. NOTICES — Persistent state banners (offline, new version, store, errors)
+// 5. NOTICES — Persistent banners (offline, new version, store, errors)
 // ==========================================================================
 
 export function Notices({
@@ -291,6 +294,7 @@ export function Notices({
   onClearNotice?: () => void
   onClearWrong?: () => void
 }) {
+  const tone = useArtTone()
   const hasAny =
     live.state === "locked" ||
     live.state === "noroom" ||
@@ -308,7 +312,7 @@ export function Notices({
         <div className="gt-notice" data-tone="you" role="alert">
           <div className="gt-notice-body">
             <strong>You are signed out.</strong>
-            <span className="gt-notice-sub">Showing what was loaded last. Sign in to send orders.</span>
+            <span className="gt-notice-sub">Showing what was loaded last.</span>
           </div>
           <div className="gt-notice-act">
             <a className="gk-btn" data-kind="you" data-size="sm" href="/auth/login">
@@ -319,7 +323,7 @@ export function Notices({
       )}
 
       {live.state === "noroom" && (
-        <div className="gt-notice" data-tone="wait" role="alert">
+        <div className="gt-notice" data-tone="calm" role="alert">
           <div className="gt-notice-body">
             <strong>You are no longer in any room.</strong>
             <span className="gt-notice-sub">Showing what was loaded last.</span>
@@ -328,7 +332,7 @@ export function Notices({
       )}
 
       {live.state === "closed" && (
-        <div className="gt-notice" data-tone="wait" role="status">
+        <div className="gt-notice" data-tone="calm" role="status">
           <div className="gt-notice-body">
             <strong>No connection — trying again.</strong>
             <span className="gt-notice-sub">Reading, local search and draft messages still work.</span>
@@ -337,16 +341,16 @@ export function Notices({
       )}
 
       {live.state === "open" && live.store && !live.store.ok && (
-        <div className="gt-notice" data-tone="wait" role="status" title={live.store.why}>
+        <div className="gt-notice" data-tone="calm" role="status" title={live.store.why}>
           <div className="gt-notice-body">
-            <strong>The store is not answering.</strong>
-            <span className="gt-notice-sub">Changes are kept locally and sent when it returns.</span>
+            <strong>The store does not answer.</strong>
+            <span className="gt-notice-sub">Changes are kept and sent when it returns.</span>
           </div>
         </div>
       )}
 
       {live.update && (
-        <div className="gt-notice" data-tone="done" role="status">
+        <div className="gt-notice" data-tone="run" role="status">
           <div className="gt-notice-body">
             <strong>A new version is ready.</strong>
             <span className="gt-notice-sub">Waiting until you finish typing, or reload now.</span>
@@ -369,7 +373,7 @@ export function Notices({
               ;(onClearNotice ?? clearNotice)()
             }}
           >
-            <Glyph name="close" size={15} />
+            <span aria-hidden="true" dangerouslySetInnerHTML={{ __html: uiIcon("close", { tone, size: 15 }) }} />
           </button>
         </div>
       )}
@@ -386,7 +390,7 @@ export function Notices({
               ;(onClearWrong ?? clearWrong)()
             }}
           >
-            <Glyph name="close" size={15} />
+            <span aria-hidden="true" dangerouslySetInnerHTML={{ __html: uiIcon("close", { tone, size: 15 }) }} />
           </button>
         </div>
       )}
@@ -395,7 +399,7 @@ export function Notices({
 }
 
 // ==========================================================================
-// 6. SHARE — Phone share-target picker (exact parity with src/web/share.tsx)
+// 6. SHARE — Phone share-target picker (100% parity with src/web/share.tsx)
 // ==========================================================================
 
 const SHARE_CACHE = "ichor-share"
@@ -555,52 +559,50 @@ export function Share({ live }: { live: State }) {
 
   return (
     <div className="gt-share-back" onMouseDown={e => { if (e.target === e.currentTarget) void cancel() }}>
-      <Plate tone="run" cut="lg" className="gt-share">
-        <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="share-title" tabIndex={-1} onKeyDown={onKeyDown} style={{ display: "flex", flexDirection: "column", gap: 12, minHeight: 0, maxHeight: "100%" }}>
-          <div className="gt-share-head">
-            <h2 id="share-title">Share into Ichor</h2>
-            <Tag tone="calm">Draft only</Tag>
-          </div>
-          {(pending.text || pending.files.length > 0 || pending.skipped.length > 0) && (
-            <div className="gt-share-preview">
-              {pending.text && <p>{pending.text}</p>}
-              {pending.files.length > 0 && (
-                <ul className="gt-share-pics">
-                  {pending.files.map((f, i) => (
-                    <li key={i}>{f.preview ? <img src={f.preview} alt={f.file.name} /> : <small>{f.file.name}</small>}</li>
-                  ))}
-                </ul>
-              )}
-              {pending.skipped.length > 0 && (
-                <p className="gt-dim" style={{ color: "var(--gold)" }}>
-                  Left out: {pending.skipped.map(s => `${s.name} (${s.why})`).join(", ")}.
-                </p>
-              )}
-            </div>
-          )}
-          {choices.length > 0 ? (
-            <ul className="gt-share-list">
-              {choices.map((c, i) => (
-                <li key={`${c.kind}/${c.id}`}>
-                  <button type="button" className="gt-share-row" disabled={busy} onClick={() => void pick(c)}>
-                    <Tile kind={c.kind === "r" ? "room" : "workspace"} id={c.id} size={36} surface="plate" />
-                    <span className="gt-share-row-info">
-                      <b>{c.name}</b>
-                      <small>{c.kind === "r" ? "Room" : "God"}</small>
-                    </span>
-                    {i === 0 && `${c.kind}/${c.id}` === last && <Tag tone="calm">Last used</Tag>}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="gt-dim">No workspace or room to share into yet.</p>
-          )}
-          <div className="gt-share-foot">
-            <Button kind="quiet" disabled={busy} onClick={() => void cancel()}>Cancel</Button>
-          </div>
+      <div ref={dialog} className="gt-share" role="dialog" aria-modal="true" aria-labelledby="share-title" tabIndex={-1} onKeyDown={onKeyDown}>
+        <div className="gt-share-head">
+          <h2 id="share-title">Share into Ichor</h2>
+          <Tag tone="calm">Draft only</Tag>
         </div>
-      </Plate>
+        {(pending.text || pending.files.length > 0 || pending.skipped.length > 0) && (
+          <div className="gt-share-preview">
+            {pending.text && <p>{pending.text}</p>}
+            {pending.files.length > 0 && (
+              <ul className="gt-share-pics">
+                {pending.files.map((f, i) => (
+                  <li key={i}>{f.preview ? <img src={f.preview} alt={f.file.name} /> : <small>{f.file.name}</small>}</li>
+                ))}
+              </ul>
+            )}
+            {pending.skipped.length > 0 && (
+              <p className="gt-dim" style={{ color: "var(--gold)" }}>
+                Left out: {pending.skipped.map(s => `${s.name} (${s.why})`).join(", ")}.
+              </p>
+            )}
+          </div>
+        )}
+        {choices.length > 0 ? (
+          <ul className="gt-share-list">
+            {choices.map((c, i) => (
+              <li key={`${c.kind}/${c.id}`}>
+                <button type="button" className="gt-share-row" disabled={busy} onClick={() => void pick(c)}>
+                  <Tile kind={c.kind === "r" ? "room" : "workspace"} id={c.id} size={34} surface="plate" />
+                  <span className="gt-share-row-info">
+                    <b>{c.name}</b>
+                    <small>{c.kind === "r" ? "Room" : "God"}</small>
+                  </span>
+                  {i === 0 && `${c.kind}/${c.id}` === last && <Tag tone="calm">Last used</Tag>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="gt-dim">No workspace or room to share into yet.</p>
+        )}
+        <div className="gt-share-foot">
+          <Button kind="quiet" disabled={busy} onClick={() => void cancel()}>Cancel</Button>
+        </div>
+      </div>
     </div>
   )
 }

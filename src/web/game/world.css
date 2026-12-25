@@ -1,6 +1,7 @@
 /* ==========================================================================
-   ICHOR GAME — World (All Gods at a Glance)
-   Dense strategy command map at 1440px, thumb-first 5-second glance at 390px.
+   ICHOR GAME — World Map (All Gods as Citadels on Engraved Ground)
+   Calm dark ground, short <=64px head, gold ONLY on waiting counts & action
+   buttons, lit red for live work & relics, zero four-box stat cards per God.
    ========================================================================== */
 
 .wd-page {
@@ -8,49 +9,83 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 16px 20px calc(24px + env(safe-area-inset-bottom));
   background: var(--ground);
   color: var(--text);
+  display: flex;
+  flex-direction: column;
 }
 
-.wd-shell {
+/* Short head: <= 64px on desktop */
+.wd-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 54px;
+  max-height: 64px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--seam);
+  background: var(--ground);
+}
+
+.wd-head-left {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.wd-head-title {
+  font-size: 18px;
+  font-weight: 740;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+  flex: none;
+}
+
+.wd-head-summary {
+  font-size: 13px;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.wd-head-gold {
+  color: var(--gold);
+  font-weight: 700;
+}
+
+.wd-head-live {
+  color: var(--blood-bright);
+  font-weight: 660;
+}
+
+.wd-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.wd-body {
+  flex: 1;
   width: 100%;
   max-width: 1440px;
   margin: 0 auto;
+  padding: 14px 20px calc(22px + env(safe-area-inset-bottom));
   display: grid;
   gap: 16px;
+  align-content: start;
 }
 
-.wd-hud-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.wd-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-}
-
-.wd-main {
-  display: grid;
-  gap: 16px;
-  min-width: 0;
-}
-
-.wd-side {
-  display: grid;
-  gap: 14px;
-  min-width: 0;
-}
-
-/* Section headers */
+/* Section header (quiet, hairline, zero box chrome) */
 .wd-sec {
   display: grid;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -59,166 +94,406 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-width: 0;
 }
 
-.wd-sec-title {
+.wd-sec-label {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12px;
+  gap: 7px;
+  font-size: 11px;
   font-weight: 760;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--dim);
 }
 
-.wd-sec-title[data-tone="you"] {
-  color: var(--gold);
+.wd-sec-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 760;
+  font-size: 11.5px;
+  padding: 1px 6px;
+  border-radius: 2px;
 }
 
-.wd-sec-title[data-tone="run"] {
+.wd-sec-count[data-tone="you"] {
+  background: var(--gold);
+  color: var(--gold-ink);
+}
+
+.wd-sec-count[data-tone="run"] {
   color: var(--blood-bright);
 }
 
-.wd-sec-title[data-tone="done"] {
-  color: var(--done-ink);
-}
-
-/* Needs-you priority band */
-.wd-you-list {
-  display: grid;
-  gap: 8px;
-  min-width: 0;
-}
-
-.wd-you-row {
+/* 1. NEEDS YOU — Compact neutral rows, gold ONLY on the action button */
+.wd-needs {
   display: grid;
   gap: 4px;
-  contain: layout style;
 }
 
-/* Prevent kit.tsx Meter label from wrapping vertically inside the 52px line-card bar */
-.wd-you-list .gk-qline-bar .gk-meter-head,
-.wd-gods .gk-qline-bar .gk-meter-head {
-  display: none;
-}
-
-.wd-you-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-  padding: 0 2px;
-}
-
-.wd-you-god {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--gold);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Gods atlas grid */
-.wd-gods {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  min-width: 0;
-}
-
-.wd-god-wrap {
-  min-width: 0;
-  contain: layout style;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 220px;
-}
-
-/* Keep the 4 GodCard count labels untruncated in 2-up desktop grids */
-.wd-gods .gk-gcounts {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-/* Went live today list */
-.wd-live-list {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-}
-
-.wd-live-row {
-  width: 100%;
-  min-height: 48px;
+.wd-need-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
-  padding: 9px 11px;
-  border: 1px solid var(--done-border);
-  border-left: 3px solid var(--done);
+  min-height: 46px;
+  padding: 6px 10px;
+  border: 1px solid var(--seam);
   border-radius: 3px;
-  background: var(--plate-2);
-  color: var(--text);
-  text-align: left;
+  background: var(--plate);
   cursor: pointer;
+  text-align: left;
+  contain: layout style;
 }
 
-.wd-live-row:hover {
-  border-color: var(--done);
-  background: var(--raise);
+.wd-need-row:hover {
+  border-color: var(--seam-2);
+  background: var(--plate-2);
 }
 
-.wd-live-row:focus-visible {
-  outline: 2px solid var(--done);
-  outline-offset: 2px;
+.wd-need-num {
+  font: 700 12px/1 var(--mono, ui-monospace, monospace);
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.wd-live-body {
+.wd-need-main {
   min-width: 0;
-  display: grid;
-  gap: 2px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
-.wd-live-title {
+.wd-need-god {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--silver);
+  white-space: nowrap;
+  flex: none;
+}
+
+.wd-need-title {
   font-size: 13.5px;
   font-weight: 660;
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+  flex: 1 1 180px;
 }
 
-.wd-live-sub {
+.wd-need-why {
   font-size: 12px;
   color: var(--dim);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  max-width: 34ch;
 }
 
-.wd-live-meta {
+.wd-need-act {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 2. WORLD MAP — Engraved atlas plane holding each God as a Citadel */
+.wd-map {
+  position: relative;
+  isolation: isolate;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--ground);
+  padding: 18px 16px 16px;
+  overflow: hidden;
+}
+
+.wd-map-ground {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
   display: grid;
-  justify-items: end;
-  gap: 2px;
+  grid-template-columns: repeat(3, 1fr);
+  opacity: 0.42;
+}
+
+.wd-map-ground svg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.wd-citadels {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px 20px;
+  align-items: end;
+}
+
+.wd-place {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 6px;
+  padding: 12px 10px 10px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  transition: transform 100ms ease-out, border-color 110ms ease, background-color 110ms ease;
+  contain: layout style;
+}
+
+.wd-place:hover {
+  border-color: var(--seam-2);
+  background: color-mix(in srgb, var(--plate) 78%, transparent);
+  transform: translateY(-2px);
+}
+
+.wd-place:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: 2px;
+}
+
+.wd-place[data-cracked="true"]:hover {
+  border-color: var(--bad-border);
+  background: color-mix(in srgb, var(--bad-soft) 45%, transparent);
+}
+
+.wd-citadel-art {
+  position: relative;
+  width: min(176px, 100%);
+  aspect-ratio: 160 / 112;
+  display: grid;
+  place-items: center;
+}
+
+.wd-citadel-art svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.wd-place-badge {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 2px;
+  display: inline-grid;
+  place-items: center;
+  font: 760 12px/1 var(--mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+.wd-place-badge[data-tone="you"] {
+  background: var(--gold);
+  color: var(--gold-ink);
+}
+
+.wd-place-badge[data-tone="run"] {
+  background: var(--blood);
+  color: #ffffff;
+}
+
+.wd-place-name {
+  font-size: 15px;
+  font-weight: 720;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.wd-place-line {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--dim);
+  max-width: 28ch;
+  overflow-wrap: anywhere;
+}
+
+.wd-place-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.wd-live-spark {
+  width: 6px;
+  height: 6px;
+  background: var(--blood);
+  transform: rotate(45deg);
+  flex: none;
+}
+
+/* 3. BOTTOM TWO-COLUMN STRIP: Quiet strip of beings + Today's wins as relics */
+.wd-lower {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+/* Quiet strip of agent beings */
+.wd-beings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wd-being-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 5px 10px 5px 6px;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--plate);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.wd-being-chip:hover {
+  border-color: var(--seam-2);
+  background: var(--raise);
+}
+
+.wd-being-svg {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+
+.wd-being-svg svg {
+  width: 28px;
+  height: 28px;
+  display: block;
+}
+
+.wd-being-text {
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+
+.wd-being-who {
+  font-size: 12.5px;
+  font-weight: 660;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 22ch;
+}
+
+.wd-being-does {
   font-size: 11.5px;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 28ch;
+}
+
+.wd-being-time {
+  font: 660 11.5px/1 var(--mono, ui-monospace, monospace);
+  color: var(--blood-bright);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+
+/* Today's wins as small relics */
+.wd-relics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wd-relic-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 46px;
+  max-width: 100%;
+  padding: 5px 11px 5px 7px;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--plate);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.wd-relic-chip:hover {
+  border-color: var(--blood-border);
+  background: var(--raise);
+}
+
+.wd-relic-svg {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+
+.wd-relic-svg svg {
+  width: 30px;
+  height: 30px;
+  display: block;
+}
+
+.wd-relic-body {
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+
+.wd-relic-title {
+  font-size: 12.5px;
+  font-weight: 660;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 30ch;
+}
+
+.wd-relic-meta {
+  font-size: 11px;
   color: var(--dim);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.wd-live-god {
-  color: var(--done-ink);
-  font-weight: 650;
+.wd-relic-god {
+  color: var(--blood-bright);
+  font-weight: 640;
 }
 
-/* Rooms quick strip */
+/* Guest rooms list */
 .wd-rooms {
   display: grid;
   gap: 6px;
@@ -234,14 +509,14 @@
   padding: 8px 11px;
   border: 1px solid var(--seam);
   border-radius: 3px;
-  background: var(--plate-2);
+  background: var(--plate);
   color: var(--text);
   text-align: left;
   cursor: pointer;
 }
 
 .wd-room-row:hover {
-  border-color: var(--silver);
+  border-color: var(--seam-2);
   background: var(--raise);
 }
 
@@ -252,7 +527,7 @@
 }
 
 .wd-room-body b {
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 660;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -262,40 +537,77 @@
 .wd-room-body small {
   font-size: 12px;
   color: var(--dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.wd-side .gk-now > .gk-section-head {
-  display: none;
-}
-
-/* Desktop strategy layout (>= 1080px): use full width like a command map */
-@media (min-width: 1080px) {
-  .wd-grid {
-    grid-template-columns: minmax(0, 1.65fr) minmax(320px, 0.92fr);
+@media (min-width: 1020px) {
+  .wd-lower {
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
     gap: 18px;
-  }
-
-  .wd-gods {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .wd-side {
-    position: sticky;
-    top: 0;
   }
 }
 
 @media (max-width: 759px) {
-  .wd-page {
-    padding: 12px 12px calc(18px + env(safe-area-inset-bottom));
+  .wd-head {
+    max-height: none;
+    padding: 8px 12px;
+    flex-wrap: wrap;
   }
-  .wd-shell {
+
+  .wd-head-summary {
+    display: none;
+  }
+
+  .wd-body {
+    padding: 10px 12px calc(18px + env(safe-area-inset-bottom));
     gap: 12px;
   }
-  .wd-grid {
-    gap: 12px;
+
+  .wd-need-row {
+    padding: 7px 9px;
+    gap: 8px;
+  }
+
+  .wd-need-main {
+    display: grid;
+    gap: 1px;
+  }
+
+  .wd-need-title {
+    flex: initial;
+  }
+
+  .wd-need-why {
+    display: none;
+  }
+
+  .wd-map {
+    padding: 10px 8px;
+  }
+
+  /* At 390x844: 2 citadels side-by-side so needs + at least 2 Gods show without scrolling */
+  .wd-citadels {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .wd-place {
+    padding: 8px 6px;
+    gap: 4px;
+  }
+
+  .wd-citadel-art {
+    width: 126px;
+  }
+
+  .wd-place-name {
+    font-size: 13.5px;
+  }
+
+  .wd-place-line {
+    font-size: 11.5px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
   }
 }

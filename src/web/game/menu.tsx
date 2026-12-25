@@ -2,10 +2,12 @@
  * Menu at the side (desktop & phone #menu) and truthful bottom bar on the phone.
  * Drop-in replacement for src/web/rail.tsx and app.tsx's phone tabbar.
  *
- * - Each God has its picture (logo or SigilFrame) and one true sentence ("3 being built, 1 needs you").
- * - What needs the owner always rises to the top.
- * - Footer order: Servers, Quota (dedicated slot between Servers and Settings), Settings.
- * - Phone bottom bar: at most 5 tabs showing real numbers (needs you, running, away servers).
+ * Round 2 discipline:
+ * - Entries stay calmly on the dark/light ground (no gold plates on rows).
+ * - Gold is ONLY the small waiting count badge.
+ * - Footer: Servers, Quota (dedicated slot between Servers and Settings), Settings.
+ * - Phone bottom bar: Gods, God, Quests (and Inbox when Quest 17 wires onOpenInbox) — at most 4.
+ *   Servers, Quota, Settings, and Search live in the menu without duplicating the bottom bar.
  */
 import { useEffect, useMemo, useState } from "react"
 import type { Project, Room, Task } from "../../types.ts"
@@ -14,10 +16,11 @@ import light from "../brand/wordmark-light.svg"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLive, type State } from "../live.ts"
 import { shortModel } from "../promises.tsx"
-import { busy, go, Icon, needs, short, WorkspaceLogo, type Route } from "../ui.tsx"
-import { Button, Plate, Sheet, SigilFrame, Tag, useClock } from "./kit.tsx"
-import { openSearch, SearchTrigger } from "./search.tsx"
-import { activeDoingAll, godSigilNumber, projectGodGlance, sortGods } from "./world.tsx"
+import { busy, go, needs, short, WorkspaceLogo, type Route } from "../ui.tsx"
+import { useArtTone } from "./gate.tsx"
+import { Button, Sheet, SigilFrame, Tag, useClock } from "./kit.tsx"
+import { SearchTrigger } from "./search.tsx"
+import { activeDoingAll, ArtIcon, godSigilNumber, projectGodGlance, sortGods } from "./world.tsx"
 import "./menu.css"
 
 export const QUOTA_EVENT = "ichor:open-quota"
@@ -44,25 +47,11 @@ function Wordmark() {
   )
 }
 
-function NavIcon({ kind, size = 17 }: { kind: "world" | "quota" | "search"; size?: number }) {
-  const d =
-    kind === "world"
-      ? "M12 2.5L21.5 12 12 21.5 2.5 12z M12 7v10 M7 12h10"
-      : kind === "quota"
-        ? "M4 18h16 M6 14V9 M12 14V5 M18 14v-3"
-        : "M10.5 4a6.5 6.5 0 100 13 6.5 6.5 0 000-13z M15.5 15.5L20.5 20.5"
-  return (
-    <svg className="gk-icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <path d={d} />
-    </svg>
-  )
-}
-
-function GodPicture({ p, tone, active, surface }: { p: Project; tone: "run" | "you" | "wait" | "done" | "bad" | "calm"; active: boolean; surface: "ground" | "raise" }) {
+function GodPicture({ p, active, surface }: { p: Project; active: boolean; surface: "ground" | "raise" }) {
   if (p.logo?.show?.id) {
-    return <WorkspaceLogo projectId={p.id} logoId={p.logo.show.id} size={38} surface={surface} />
+    return <WorkspaceLogo projectId={p.id} logoId={p.logo.show.id} size={36} surface={surface} />
   }
-  return <SigilFrame sigil={godSigilNumber(p.id)} kind="workspace" tone={tone} size={38} active={active} />
+  return <SigilFrame sigil={godSigilNumber(p.id)} kind="workspace" tone={active ? "run" : "calm"} size={36} active={active} />
 }
 
 // ==========================================================================
@@ -98,13 +87,13 @@ export function Menu({
   const live = propLive ?? liveStore
   const tasks = propTasks ?? tasksStore
   const now = useClock(propNow)
+  const tone = useArtTone()
   const nav = onGo ?? go
   const guest = live.me?.role === "guest"
 
   const [addingRoom, setAddingRoom] = useState(false)
   const [quotaSheetOpen, setQuotaSheetOpen] = useState(false)
 
-  // Listen for Search -> "open quota" event when no external quota handler is wired yet.
   useEffect(() => {
     const onEv = () => {
       if (onOpenQuota) onOpenQuota()
@@ -166,7 +155,7 @@ export function Menu({
     [mainSettings?.limits, now],
   )
   const computedQuotaSummary =
-    quotaSummary ?? (activeLimits.length > 0 ? `${activeLimits.length} limited` : "OK")
+    quotaSummary ?? (activeLimits.length > 0 ? `${activeLimits.length} limited` : "")
   const hasQuotaAlert = quotaAlert ?? activeLimits.length > 0
 
   const isWorldPage = route.at === "home" && !current
@@ -193,19 +182,18 @@ export function Menu({
       <SearchTrigger />
 
       <div className="mn-scroll">
-        {/* World overview button when owner has more than one God */}
+        {/* World map button — calm on ground, gold ONLY on waiting count */}
         {!guest && sortedGods.length > 1 && (
           <button
             type="button"
             className="mn-world-btn"
-            data-tone={totalAsks > 0 ? "you" : totalRunning > 0 ? "run" : "calm"}
             aria-current={isWorldPage ? "page" : undefined}
             onClick={() => {
               feel("switch")
               nav("")
             }}
           >
-            <NavIcon kind="world" size={18} />
+            <ArtIcon name="map" size={18} tone={tone} />
             <span className="mn-world-body">
               <span>All Gods</span>
               <span className="mn-world-sub">
@@ -224,7 +212,7 @@ export function Menu({
           </button>
         )}
 
-        {/* GODS (needs-you first!) */}
+        {/* GODS (needs-you first, calm on ground) */}
         {!guest && (
           <>
             <div className="mn-sec-head">
@@ -235,7 +223,7 @@ export function Menu({
               {sortedGods.map(g => {
                 const p = projectMap.get(g.id)!
                 const isSelected = current === g.id
-                const tone = g.you.length > 0 ? "you" : g.running.length > 0 ? "run" : g.tone
+                const isRunning = g.running.length > 0 || (!!p.god && !p.god.ended)
                 const latestMsg = latestMessage(live, m => m.project === g.id && !m.room)
                 const latestQuestAt = live.quest.reduce((max, q) => (q.project === g.id && q.at > max ? q.at : max), 0)
                 const lastAt = Math.max(latestMsg?.at ?? 0, latestQuestAt) || undefined
@@ -244,14 +232,13 @@ export function Menu({
                     <button
                       type="button"
                       className="mn-row"
-                      data-tone={tone}
                       aria-current={isSelected ? "page" : undefined}
                       onClick={() => {
                         feel("switch")
                         nav(`w/${g.id}`)
                       }}
                     >
-                      <GodPicture p={p} tone={tone} active={g.running.length > 0 || (!!p.god && !p.god.ended)} surface={isSelected ? "raise" : "ground"} />
+                      <GodPicture p={p} active={isRunning} surface={isSelected ? "raise" : "ground"} />
                       <span className="mn-row-body">
                         <span className="mn-row-name">{g.name}</span>
                         <span className="mn-row-line">{g.line}</span>
@@ -279,7 +266,7 @@ export function Menu({
                 nav("settings/add")
               }}
             >
-              <Icon name="plus" size={15} />
+              <ArtIcon name="plus" size={14} tone={tone} />
               <span>Add a workspace</span>
             </button>
           </>
@@ -302,7 +289,7 @@ export function Menu({
                     setAddingRoom(v => !v)
                   }}
                 >
-                  <Icon name="plus" size={15} />
+                  <ArtIcon name="plus" size={15} tone={tone} />
                 </button>
               )}
             </div>
@@ -310,20 +297,18 @@ export function Menu({
             <ul className="mn-list">
               {sortedRooms.map(({ room: r, ask, work, second, at }) => {
                 const isSelected = current === r.id
-                const tone = ask > 0 ? "you" : work > 0 ? "run" : "calm"
                 return (
                   <li key={r.id}>
                     <button
                       type="button"
                       className="mn-row"
-                      data-tone={tone}
                       aria-current={isSelected ? "page" : undefined}
                       onClick={() => {
                         feel("switch")
                         nav(`r/${r.id}`)
                       }}
                     >
-                      <SigilFrame sigil={godSigilNumber(r.id)} kind="room" tone={tone} size={38} active={work > 0} />
+                      <SigilFrame sigil={godSigilNumber(r.id)} kind="room" tone={work > 0 ? "run" : "calm"} size={36} active={work > 0} />
                       <span className="mn-row-body">
                         <span className="mn-row-name">{r.name}</span>
                         <span className="mn-row-line">{second}</span>
@@ -357,7 +342,7 @@ export function Menu({
               nav("servers")
             }}
           >
-            <Icon name="server" size={17} />
+            <ArtIcon name="server" size={17} tone={tone} />
             <span>Servers</span>
             <span
               className="mn-foot-meta"
@@ -369,7 +354,7 @@ export function Menu({
                   ? `${awakeServers} up · ${activeAgents} active`
                   : awakeServers > 0
                     ? `${awakeServers} awake`
-                    : "None"}
+                    : ""}
             </span>
           </button>
         )}
@@ -386,11 +371,13 @@ export function Menu({
               else setQuotaSheetOpen(true)
             }}
           >
-            <NavIcon kind="quota" size={17} />
+            <ArtIcon name="cost" size={17} tone={tone} />
             <span>Quota</span>
-            <span className="mn-foot-meta" data-tone={hasQuotaAlert ? "you" : undefined}>
-              {computedQuotaSummary}
-            </span>
+            {computedQuotaSummary && (
+              <span className="mn-foot-meta" data-tone={hasQuotaAlert ? "you" : undefined}>
+                {computedQuotaSummary}
+              </span>
+            )}
           </button>
         )}
 
@@ -403,12 +390,11 @@ export function Menu({
             nav("settings")
           }}
         >
-          <Icon name="gear" size={17} />
+          <ArtIcon name="gear" size={17} tone={tone} />
           <span>Settings</span>
         </button>
       </footer>
 
-      {/* Lightweight fallback sheet until the dedicated Quota dialog quest plugs into onOpenQuota */}
       <Sheet
         open={quotaSheetOpen}
         onClose={() => setQuotaSheetOpen(false)}
@@ -435,55 +421,52 @@ export function Menu({
   )
 }
 
-/** Drop-in alias for src/web/rail.tsx */
 export const Rail = Menu
 
 function NewRoomForm({ projects, done }: { projects: Project[]; done: () => void }) {
   return (
-    <Plate tone="calm" cut="sm" pad="sm">
-      <form
-        className="mn-new-room"
-        onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); done() } }}
-        onSubmit={e => {
-          e.preventDefault()
-          const form = new FormData(e.currentTarget)
-          const name = String(form.get("name")).trim()
-          if (name && order("room", { name, gods: form.getAll("god") })) {
-            feel("send")
-            done()
-          }
-        }}
-      >
-        <input
-          type="text"
-          name="name"
-          autoFocus
-          required
-          maxLength={60}
-          placeholder="Name of the room"
-          aria-label="Name of the room"
-        />
-        <fieldset>
-          <legend>Gods in it</legend>
-          {projects.map((p, i) => (
-            <label key={p.id} className="mn-check">
-              <input type="checkbox" name="god" value={p.id} defaultChecked={!i} />
-              <SigilFrame sigil={godSigilNumber(p.id)} kind="workspace" size={20} />
-              <span>{p.name}</span>
-            </label>
-          ))}
-        </fieldset>
-        <div style={{ display: "flex", gap: 8 }}>
-          <Button type="submit" kind="main" size="sm">Make room</Button>
-          <Button kind="quiet" size="sm" onClick={done}>Cancel</Button>
-        </div>
-      </form>
-    </Plate>
+    <form
+      className="mn-new-room"
+      onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); done() } }}
+      onSubmit={e => {
+        e.preventDefault()
+        const form = new FormData(e.currentTarget)
+        const name = String(form.get("name")).trim()
+        if (name && order("room", { name, gods: form.getAll("god") })) {
+          feel("send")
+          done()
+        }
+      }}
+    >
+      <input
+        type="text"
+        name="name"
+        autoFocus
+        required
+        maxLength={60}
+        placeholder="Name of the room"
+        aria-label="Name of the room"
+      />
+      <fieldset>
+        <legend>Gods in it</legend>
+        {projects.map((p, i) => (
+          <label key={p.id} className="mn-check">
+            <input type="checkbox" name="god" value={p.id} defaultChecked={!i} />
+            <SigilFrame sigil={godSigilNumber(p.id)} kind="workspace" size={20} />
+            <span>{p.name}</span>
+          </label>
+        ))}
+      </fieldset>
+      <div style={{ display: "flex", gap: 8 }}>
+        <Button type="submit" kind="main" size="sm">Make room</Button>
+        <Button kind="quiet" size="sm" onClick={done}>Cancel</Button>
+      </div>
+    </form>
   )
 }
 
 // ==========================================================================
-// 2. PHONE BOTTOM BAR — At most 5 truthful tabs with tabular counts
+// 2. PHONE BOTTOM BAR — Gods, God, Quests (+ Inbox when Quest 17 adds it)
 // ==========================================================================
 
 export type PhoneBarProps = {
@@ -492,9 +475,11 @@ export type PhoneBarProps = {
   project?: Project
   room?: Room
   live?: State
-  tasks?: Task[]
+  /** Plugged in by Quest 17 when the Inbox page lands; omitted until then so there are 3 tabs (max 4). */
+  onOpenInbox?: () => void
+  inboxCount?: number
+  inboxActive?: boolean
   onGo?: (to: string) => void
-  onOpenSearch?: () => void
 }
 
 export function PhoneBar({
@@ -503,16 +488,15 @@ export function PhoneBar({
   project,
   room,
   live: propLive,
-  tasks: propTasks,
+  onOpenInbox,
+  inboxCount = 0,
+  inboxActive,
   onGo,
-  onOpenSearch,
 }: PhoneBarProps) {
   const liveStore = useLive()
-  const tasksStore = useAllTasks()
   const live = propLive ?? liveStore
-  const tasks = propTasks ?? tasksStore
+  const tone = useArtTone()
   const nav = onGo ?? go
-  const triggerSearch = onOpenSearch ?? openSearch
   const guest = live.me?.role === "guest"
 
   const id = room?.id ?? project?.id
@@ -532,6 +516,7 @@ export function PhoneBar({
       : project
         ? live.quest.filter(q => q.project === project.id && busy(q)).length
         : 0
+
   const inSpace = route.at === "w" || route.at === "r"
   const elsewhereAsks = Math.max(0, totalAsks - hereAsks)
   const worldBadge = inSpace && (view === "chat" || view === "board" || view === "quest") ? elsewhereAsks : totalAsks
@@ -545,9 +530,6 @@ export function PhoneBar({
         })
       : !!(project?.god && !project.god.ended)
 
-  const awayServers = guest ? 0 : live.server.filter(s => s.on && s.load && !s.load.online && !s.rented).length
-  const activeAgents = useMemo(() => (guest ? 0 : activeDoingAll(live, tasks).length), [guest, live, tasks])
-
   if (guest) {
     return (
       <footer className="tabbar mn-phonebar" data-cols="3" aria-label="Navigation">
@@ -557,7 +539,7 @@ export function PhoneBar({
           aria-current={view === "menu" ? "page" : undefined}
           onClick={() => { feel("switch"); nav("menu") }}
         >
-          <Icon name="list" size={18} />
+          <ArtIcon name="room" size={18} tone={tone} />
           <span className="mn-ptab-label">Rooms</span>
         </button>
         <button
@@ -567,7 +549,7 @@ export function PhoneBar({
           disabled={!id}
           onClick={() => { feel("switch"); nav(`r/${id}`) }}
         >
-          <Icon name="chat" size={18} />
+          <ArtIcon name="chat" size={18} tone={tone} />
           <span className="mn-ptab-label">Room</span>
           {godReading && <span className="mn-ptab-dot" aria-label="God is reading" />}
         </button>
@@ -578,7 +560,7 @@ export function PhoneBar({
           disabled={!id}
           onClick={() => { feel("switch"); nav(`r/${id}/board`) }}
         >
-          <Icon name="quests" size={18} />
+          <ArtIcon name="quests" size={18} tone={tone} />
           <span className="mn-ptab-label">Quests</span>
           {hereRunning > 0 && <span className="mn-ptab-badge" data-tone="run">{hereRunning}</span>}
         </button>
@@ -586,21 +568,23 @@ export function PhoneBar({
     )
   }
 
+  const cols = onOpenInbox ? 4 : 3
+
   return (
-    <footer className="tabbar mn-phonebar" data-cols="5" aria-label="Navigation">
+    <footer className="tabbar mn-phonebar" data-cols={cols} aria-label="Navigation">
       <button
         type="button"
         className="mn-ptab"
         aria-current={view === "menu" || route.at === "home" ? "page" : undefined}
         onClick={() => { feel("switch"); nav("menu") }}
       >
-        <NavIcon kind="world" size={18} />
+        <ArtIcon name="map" size={18} tone={tone} />
         <span className="mn-ptab-label">Gods</span>
         {worldBadge > 0 && (
           <span
             className="mn-ptab-badge"
             data-tone="you"
-            aria-label={`${worldBadge} waiting in other spaces`}
+            aria-label={`${worldBadge} waiting`}
           >
             {worldBadge}
           </span>
@@ -610,11 +594,11 @@ export function PhoneBar({
       <button
         type="button"
         className="mn-ptab"
-        aria-current={view === "chat" && !!id ? "page" : undefined}
+        aria-current={view === "chat" && inSpace && !!id ? "page" : undefined}
         disabled={!id}
         onClick={() => { feel("switch"); nav(`${room ? "r" : "w"}/${id}`) }}
       >
-        <Icon name="chat" size={18} />
+        <ArtIcon name="chat" size={18} tone={tone} />
         <span className="mn-ptab-label">{room ? "Room" : "God"}</span>
         {godReading && <span className="mn-ptab-dot" aria-label="God is reading" />}
       </button>
@@ -626,7 +610,7 @@ export function PhoneBar({
         disabled={!id}
         onClick={() => { feel("switch"); nav(`${room ? "r" : "w"}/${id}/board`) }}
       >
-        <Icon name="quests" size={18} />
+        <ArtIcon name="quests" size={18} tone={tone} />
         <span className="mn-ptab-label">Quests</span>
         {hereAsks > 0 ? (
           <span className="mn-ptab-badge" data-tone="you" aria-label={`${hereAsks} need you`}>{hereAsks}</span>
@@ -635,29 +619,20 @@ export function PhoneBar({
         ) : null}
       </button>
 
-      <button
-        type="button"
-        className="mn-ptab"
-        aria-current={route.at === "servers" ? "page" : undefined}
-        onClick={() => { feel("switch"); nav("servers") }}
-      >
-        <Icon name="server" size={18} />
-        <span className="mn-ptab-label">Servers</span>
-        {awayServers > 0 ? (
-          <span className="mn-ptab-badge" data-tone="bad" aria-label={`${awayServers} servers away`}>{awayServers}</span>
-        ) : activeAgents > 0 ? (
-          <span className="mn-ptab-badge" data-tone="run" aria-label={`${activeAgents} agents running`}>{activeAgents}</span>
-        ) : null}
-      </button>
-
-      <button
-        type="button"
-        className="mn-ptab"
-        onClick={() => triggerSearch()}
-      >
-        <NavIcon kind="search" size={18} />
-        <span className="mn-ptab-label">Search</span>
-      </button>
+      {onOpenInbox && (
+        <button
+          type="button"
+          className="mn-ptab"
+          aria-current={inboxActive ? "page" : undefined}
+          onClick={() => { feel("switch"); onOpenInbox() }}
+        >
+          <ArtIcon name="inbox" size={18} tone={tone} />
+          <span className="mn-ptab-label">Inbox</span>
+          {inboxCount > 0 && (
+            <span className="mn-ptab-badge" data-tone="you">{inboxCount}</span>
+          )}
+        </button>
+      )}
     </footer>
   )
 }

@@ -279,7 +279,7 @@
 
 .sr-hit[data-move="true"][data-active="true"] {
   border-left-color: var(--gold);
-  background: var(--gold-soft);
+  background: var(--raise);
 }
 
 .sr-hit[data-armed="true"] {

@@ -311,49 +311,60 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   need(!guestMenuHtml.includes(">Servers<"), "Guest menu must not show Servers")
   need(guestMenuHtml.includes("Design &amp; Ship"), "Guest menu must show shared room")
 
-  // 2c. PhoneBar: owner gets 5 tabs with truthful badges, guest gets 3 tabs
+  // 2c. PhoneBar: owner gets 3 tabs (Gods, God, Quests; no duplicate Servers/Search) and 4 when Inbox is wired; guest gets 3 tabs
   const ownerBar = renderToStaticMarkup(createElement(PhoneBar, {
     route: { at: "w", id: "lantern", view: "chat", quest: "" },
     view: "chat",
     project: live.project.find(p => p.id === "lantern"),
     live,
-    tasks,
   }))
-  need(ownerBar.includes('data-cols="5"'), "Owner phone bar must have 5 tabs")
-  need(ownerBar.includes("Servers") && ownerBar.includes("Search"), "Owner phone bar must include Servers and Search")
+  need(ownerBar.includes('data-cols="3"'), "Owner phone bar must have 3 tabs until Inbox (Q17) is wired")
+  need(!ownerBar.includes("Servers") && !ownerBar.includes("Search"), "Phone bar must not duplicate Servers or Search from Menu")
+
+  const ownerBarWithInbox = renderToStaticMarkup(createElement(PhoneBar, {
+    route: { at: "w", id: "lantern", view: "chat", quest: "" },
+    view: "chat",
+    project: live.project.find(p => p.id === "lantern"),
+    live,
+    onOpenInbox: () => {},
+    inboxCount: 2,
+  }))
+  need(ownerBarWithInbox.includes('data-cols="4"') && ownerBarWithInbox.includes("Inbox"), "Phone bar supports 4th Inbox tab when wired")
 
   const guestBar = renderToStaticMarkup(createElement(PhoneBar, {
     route: { at: "r", id: "r-design", view: "chat", quest: "" },
     view: "chat",
     room: live.room[0],
     live: guestLive,
-    tasks,
   }))
   need(guestBar.includes('data-cols="3"'), "Guest phone bar must have 3 tabs")
   need(!guestBar.includes("Servers"), "Guest phone bar must not include Servers")
 
-  // 2d. World: needs-you band on top, all Gods, active agents, went live today
+  // 2d. World: map of citadels, compact needs on top, Choose model main button (not Pause), beings strip, relics for live today
   const worldHtml = renderToStaticMarkup(createElement(World, {
     live,
     tasks,
     now: NOW,
     autoRedirectSingle: false,
   }))
-  const idxYou = worldHtml.indexOf("Needs you (")
-  const idxGods = worldHtml.indexOf("Gods (3)")
+  const idxYou = worldHtml.indexOf("Needs you")
+  const idxMap = worldHtml.indexOf("wd-citadels")
   const idxAgents = worldHtml.indexOf("Agents at work")
-  const idxLiveToday = worldHtml.indexOf("Live today (")
-  need(idxYou > 0 && idxGods > idxYou, "World must show Needs You above Gods")
+  const idxLiveToday = worldHtml.indexOf("Live today")
+  need(idxYou > 0 && idxMap > idxYou, "World must show Needs You above the Citadels world map")
   need(idxAgents > 0 && idxLiveToday > 0, "World must show Agents at work and Live today")
-  need(worldHtml.includes("Faster offline draft recovery"), "World must show quest that went live today")
+  need(worldHtml.includes("data-being="), "World must render active agents as sculptural beings")
+  need(worldHtml.includes("Faster offline draft recovery"), "World must show quest that went live today as relic")
+  need(worldHtml.includes("Choose model"), "Choose-model quest with all limits hit must offer 'Choose model' as primary button, never 'Pause'")
 
-  // 2e. Servers: own machines, away warning, per-machine agents, rented machines, today's orders
+  // 2e. Servers: one line of numbers without stat boxes, single away fault (no quadruple banner), beings on machines, human-word orders
   const ordersToday = buildTodayOrders(live, tasks, NOW)
   need(ordersToday.length >= 4, `Expected >= 4 today orders, got ${ordersToday.length}`)
+  need(!ordersToday.some(o => o.cause.includes("Sending judged changes to main")), "Orders of today must use plain human words")
   const serversHtml = renderToStaticMarkup(createElement(Servers, { live, tasks, now: NOW }))
-  need(serversHtml.includes("Server unreachable"), "Servers must highlight away server at top")
-  need(serversHtml.includes("SSH connection timed out"), "Servers must show away error")
-  need(serversHtml.includes("Running here"), "Servers must list agents running on each machine")
+  need(!serversHtml.includes("Server unreachable"), "Servers must not duplicate the away fault in an extra top plate")
+  need(serversHtml.includes("SSH connection timed out"), "Servers must show away error on the broken forge")
+  need(serversHtml.includes("At work"), "Servers must list agents as beings on each machine")
   need(serversHtml.includes("Orders of today"), "Servers must show Orders of today")
   need(serversHtml.includes("Stop and sleep all"), "Servers must keep Stop and sleep all")
   need(serversHtml.includes("Limits of renting"), "Servers must keep Limits of renting")
@@ -435,7 +446,8 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
 
   // 2g. Gate, Welcome, NoRooms, NotFound, NewVersion, Notices
   const gateLocked = renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state: "locked" } }))
-  need(gateLocked.includes("Sign in with TerraScale") && gateLocked.includes("AI Gods"), "Locked gate must explain Ichor in one sentence and offer Sign in")
+  need(gateLocked.includes("Sign in with TerraScale") && gateLocked.includes("Say what you want. Your God gets it built, tested and live."), "Locked gate must show the night citadel title screen with one sentence and one button")
+  need(!gateLocked.includes("gt-pillars") && !gateLocked.includes("One-tap steer"), "Gate must not show advertising boxes")
   const gateClosed = renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state: "closed" } }))
   need(gateClosed.includes("What still works offline"), "Offline gate must explain what still works")
   const gateOpening = renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state: "opening" } }))
@@ -559,7 +571,6 @@ function Harness() {
         project={scene === "guest" ? undefined : activeProject}
         room={scene === "guest" ? activeRoom : undefined}
         live={live}
-        tasks={BASE.tasks}
         onGo={nav}
       />
       <Notices live={live} />
@@ -736,6 +747,12 @@ createRoot(document.getElementById("app")!).render(<Harness />)
         })()`)
         need(overflow.scrollW <= overflow.innerW + 1, `Horizontal overflow on ${scene} (${vp.name} ${theme}): scrollW=${overflow.scrollW} > innerW=${overflow.innerW}`)
         need(overflow.badInputs === 0, `Input font-size < 16px on phone ${scene} (${vp.name} ${theme})`)
+
+        // Check desktop head height <= 64px on World & Servers
+        if (!vp.mobile && (scene === "world" || scene === "servers")) {
+          const headH = await evalPage<number>(`Math.round(document.querySelector(".wd-head, .sv-head")?.getBoundingClientRect().height || 0)`)
+          need(headH > 0 && headH <= 64, `Desktop head on ${scene} must be <= 64px, got ${headH}px`)
+        }
 
         // Save after screenshots at 390 & 1440
         if (SHOTS_DIR && (vp.w === 390 || vp.w === 1440)) {

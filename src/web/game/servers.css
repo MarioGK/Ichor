@@ -1,6 +1,8 @@
 /* ==========================================================================
-   ICHOR GAME — Servers (Base Machines, Active Agents, Rented Pool & Today's Orders)
-   Dense two-column strategy base view at 1440px, thumb-first single column at 390px.
+   ICHOR GAME — Servers as Forges of the Base (Round 2)
+   Short <=64px head, one line of numbers without boxes, neutral forged steel
+   for working machines, red frame ONLY on what is broken (once!), agents as
+   sculptural beings, human-language orders of today.
    ========================================================================== */
 
 .sv-page {
@@ -8,27 +10,81 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 16px 20px calc(24px + env(safe-area-inset-bottom));
   background: var(--ground);
   color: var(--text);
+  display: flex;
+  flex-direction: column;
 }
 
-.sv-shell {
-  width: 100%;
-  max-width: 1440px;
-  margin: 0 auto;
-  display: grid;
-  gap: 16px;
+/* Short head: <= 64px on desktop */
+.sv-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 54px;
+  max-height: 64px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--seam);
+}
+
+.sv-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sv-head-title {
+  font-size: 18px;
+  font-weight: 740;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
 }
 
 .sv-back-phone {
   display: none;
 }
 
+.sv-body {
+  flex: 1;
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 12px 20px calc(24px + env(safe-area-inset-bottom));
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+
+/* One clean line of numbers without boxes */
+.sv-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-size: 13.5px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--seam);
+}
+
+.sv-line strong {
+  color: var(--text);
+  font-weight: 660;
+}
+
+.sv-line-bad {
+  color: var(--bad-bright);
+  font-weight: 660;
+}
+
 .sv-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
+  gap: 18px;
   align-items: start;
 }
 
@@ -56,22 +112,18 @@
 .sv-sec-title {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12px;
+  gap: 7px;
+  font-size: 11px;
   font-weight: 760;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--dim);
 }
 
-.sv-sec-title[data-tone="run"] { color: var(--blood-bright); }
-.sv-sec-title[data-tone="you"] { color: var(--gold); }
-.sv-sec-title[data-tone="bad"] { color: var(--bad-bright); }
-
-/* Machine grid */
+/* Machine cards — neutral forged steel for working; red ONLY for broken/away */
 .sv-machines {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
   gap: 12px;
   min-width: 0;
 }
@@ -80,7 +132,24 @@
   display: grid;
   gap: 10px;
   align-content: start;
+  padding: 14px 15px;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--plate);
   contain: layout style;
+}
+
+.sv-machine[data-down="true"] {
+  border-style: dashed;
+  border-color: var(--seam-2);
+}
+
+/* Red plate ONLY for broken / unreachable machine */
+.sv-machine[data-away="true"] {
+  border-style: solid;
+  border-color: var(--bad-border);
+  border-left: 3px solid var(--bad);
+  background: var(--bad-soft);
 }
 
 .sv-mhead {
@@ -98,11 +167,20 @@
 }
 
 .sv-mname {
-  font-size: 16px;
-  font-weight: 740;
-  letter-spacing: -0.01em;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 15.5px;
+  font-weight: 720;
   color: var(--text);
-  overflow-wrap: anywhere;
+}
+
+.sv-live-dot {
+  width: 7px;
+  height: 7px;
+  background: var(--blood);
+  transform: rotate(45deg);
+  flex: none;
 }
 
 .sv-mssh {
@@ -113,9 +191,26 @@
   white-space: nowrap;
 }
 
+.sv-mstate {
+  font-size: 12px;
+  font-weight: 660;
+  color: var(--dim);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.sv-mstate[data-live="true"] {
+  color: var(--blood-bright);
+}
+
+.sv-mstate[data-away="true"] {
+  color: var(--bad-bright);
+}
+
+/* Two meters (CPU + Memory) + quiet disk text */
 .sv-meters {
   display: grid;
-  gap: 8px;
+  gap: 7px;
 }
 
 .sv-disk-row {
@@ -125,31 +220,27 @@
   gap: 8px;
   font-size: 12px;
   color: var(--dim);
-}
-
-.sv-disk-val {
-  font-weight: 680;
-  color: var(--text);
   font-variant-numeric: tabular-nums;
 }
 
 .sv-disk-val[data-hot="true"] {
   color: var(--gold);
+  font-weight: 700;
 }
 
-/* Agents running inside a machine card */
+/* Agents as sculptural beings inside each forge (quiet rows, no red alarm boxes) */
 .sv-m-agents {
   display: grid;
-  gap: 5px;
-  padding-top: 6px;
+  gap: 4px;
+  padding-top: 8px;
   border-top: 1px solid var(--seam);
 }
 
 .sv-m-agents-head {
   font-size: 11px;
-  font-weight: 720;
-  text-transform: uppercase;
+  font-weight: 700;
   letter-spacing: 0.06em;
+  text-transform: uppercase;
   color: var(--dim);
 }
 
@@ -157,13 +248,12 @@
   width: 100%;
   min-height: 44px;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border: 1px solid var(--blood-border);
-  border-left: 2.5px solid var(--blood);
-  border-radius: 2px;
+  gap: 9px;
+  padding: 5px 7px;
+  border: 1px solid transparent;
+  border-radius: 3px;
   background: var(--plate-2);
   color: var(--text);
   text-align: left;
@@ -171,8 +261,22 @@
 }
 
 .sv-m-agent:hover {
-  border-color: var(--blood-bright);
+  border-color: var(--seam-2);
   background: var(--raise);
+}
+
+.sv-being {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.sv-being svg {
+  width: 26px;
+  height: 26px;
+  display: block;
 }
 
 .sv-m-agent-body {
@@ -183,7 +287,7 @@
 
 .sv-m-agent-who {
   font-size: 12.5px;
-  font-weight: 680;
+  font-weight: 650;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -198,20 +302,16 @@
 }
 
 .sv-m-agent-time {
-  font: 660 11.5px/1 var(--mono, ui-monospace, monospace);
+  font: 640 11.5px/1 var(--mono, ui-monospace, monospace);
   color: var(--blood-bright);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.sv-m-why {
+.sv-m-error {
   font-size: 12.5px;
   line-height: 1.4;
-  color: var(--gold);
-  padding: 7px 9px;
-  border: 1px solid var(--gold-border);
-  border-radius: 2px;
-  background: var(--gold-soft);
+  color: var(--bad-bright);
   overflow-wrap: anywhere;
 }
 
@@ -225,11 +325,15 @@
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
-  padding-top: 4px;
+  padding-top: 2px;
 }
 
-/* Add server form */
-.sv-form {
+/* Add server inline form */
+.sv-form-box {
+  padding: 14px 15px;
+  border: 1px solid var(--seam-2);
+  border-radius: 3px;
+  background: var(--plate);
   display: grid;
   gap: 10px;
 }
@@ -264,69 +368,61 @@
   border-color: var(--blood);
 }
 
-/* Rented section */
+/* Rented section — quiet hairline layout, no extra boxes */
+.sv-rent {
+  display: grid;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--seam);
+}
+
 .sv-rent-toggle {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 46px;
-  padding: 8px 12px;
-  border: 1px solid var(--seam);
-  border-radius: 3px;
-  background: var(--plate-2);
+  min-height: 44px;
+  padding: 6px 0;
   cursor: pointer;
 }
 
 .sv-rent-toggle span {
   font-size: 14px;
-  font-weight: 620;
+  font-weight: 600;
   color: var(--text);
 }
 
-.sv-costs {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.sv-halted {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: 10px;
-}
-
-.sv-cost {
-  display: grid;
-  gap: 5px;
   padding: 10px 12px;
-  border: 1px solid var(--seam);
+  border: 1px solid var(--bad-border);
+  border-left: 3px solid var(--bad);
   border-radius: 3px;
-  background: var(--plate-2);
-  min-width: 0;
+  background: var(--bad-soft);
+  font-size: 13.5px;
 }
 
-.sv-cost-label {
-  font-size: 11px;
-  font-weight: 720;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+.sv-spend-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  font-size: 13px;
   color: var(--dim);
+  font-variant-numeric: tabular-nums;
 }
 
-.sv-cost-val {
-  font-size: 20px;
-  font-weight: 760;
-  font-variant-numeric: tabular-nums;
+.sv-spend-line strong {
   color: var(--text);
-  line-height: 1.1;
-}
-
-.sv-cost-cap {
-  font-size: 11.5px;
-  color: var(--dim);
-  font-variant-numeric: tabular-nums;
+  font-weight: 700;
 }
 
 .sv-limits-fold {
-  border: 1px solid var(--seam);
-  border-radius: 3px;
-  background: var(--plate-2);
-  padding: 4px 12px 10px;
+  border-top: 1px solid var(--seam);
+  padding-top: 4px;
 }
 
 .sv-limits-fold summary {
@@ -335,15 +431,19 @@
   align-items: center;
   cursor: pointer;
   font-size: 13.5px;
-  font-weight: 660;
+  font-weight: 620;
+  color: var(--dim);
+}
+
+.sv-limits-fold summary:hover {
   color: var(--text);
 }
 
 .sv-limits-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
   gap: 10px;
-  margin-top: 8px;
+  margin: 8px 0 10px;
 }
 
 .sv-limit-input {
@@ -358,20 +458,17 @@
   white-space: nowrap;
 }
 
-/* Today's orders with what they cause */
+/* Right column: Agents strip + Human-language Orders of today */
 .sv-orders {
   display: grid;
-  gap: 6px;
+  gap: 2px;
 }
 
 .sv-order {
   display: grid;
-  gap: 4px;
-  padding: 9px 11px;
-  border: 1px solid var(--seam);
-  border-left: 3px solid var(--gk-accent, var(--silver-mid));
-  border-radius: 3px;
-  background: var(--plate-2);
+  gap: 3px;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--seam);
   min-width: 0;
 }
 
@@ -384,14 +481,14 @@
 }
 
 .sv-order-title {
-  font-size: 13.5px;
-  font-weight: 660;
+  font-size: 13px;
+  font-weight: 640;
   color: var(--text);
   overflow-wrap: anywhere;
 }
 
 .sv-order-time {
-  font: 600 11.5px/1 var(--mono, ui-monospace, monospace);
+  font: 580 11.5px/1 var(--mono, ui-monospace, monospace);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -407,33 +504,31 @@
 .sv-order-foot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-top: 2px;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--dim);
 }
 
 .sv-order-link {
-  font-size: 12px;
-  font-weight: 640;
-  color: var(--blood-bright);
+  font-size: 11.5px;
+  font-weight: 620;
+  color: var(--silver);
   background: transparent;
   border: 0;
-  padding: 4px 0;
+  padding: 2px 0;
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
-.sv-side .gk-now > .gk-section-head {
-  display: none;
+.sv-order-link:hover {
+  color: var(--text);
 }
 
-/* Desktop 1440px strategy base layout */
 @media (min-width: 1080px) {
   .sv-grid {
-    grid-template-columns: minmax(0, 1.55fr) minmax(340px, 0.95fr);
-    gap: 18px;
+    grid-template-columns: minmax(0, 1.5fr) minmax(320px, 0.95fr);
+    gap: 22px;
   }
 
   .sv-side {
@@ -443,15 +538,16 @@
 }
 
 @media (max-width: 759px) {
-  .sv-page {
-    padding: 12px 12px calc(18px + env(safe-area-inset-bottom));
+  .sv-head {
+    max-height: none;
+    padding: 8px 12px;
+  }
+
+  .sv-body {
+    padding: 10px 12px calc(18px + env(safe-area-inset-bottom));
   }
 
   .sv-back-phone {
     display: inline-flex;
-  }
-
-  .sv-costs {
-    grid-template-columns: 1fr;
   }
 }

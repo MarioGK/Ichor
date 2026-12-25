@@ -10,7 +10,11 @@ import { feel } from "../effects/feel.ts"
 import { onFound, order, useLive, type State } from "../live.ts"
 import { questPath } from "../quest.tsx"
 import { busy, go, over, short, Tile } from "../ui.tsx"
-import { Button, Glyph, pushToast, SigilFrame, Tag } from "./kit.tsx"
+import { useArtTone } from "./gate.tsx"
+import { Button, pushToast, Tag } from "./kit.tsx"
+import { beingSvg } from "./sigil/being.ts"
+import { anyUiIcon, type AnyUiIconName } from "./sigil/icons-more.ts"
+import { uiIcon, type SigilTone } from "./sigil/icons.ts"
 import "./search.css"
 
 // ==========================================================================
@@ -74,39 +78,46 @@ const GROUP_LABELS: Record<SearchGroupKind, string> = {
   memory: "Memory",
 }
 
-const KIND_PATHS: Record<SearchGroupKind, string> = {
-  move: "M13 2L4 14h7l-1 8 9-12h-7l1-8z",
-  quest: "M5 21V3 M5 4h14l-4 4.5 4 4.5H5",
-  hero: "M12 3l8 4v6c0 4.5-3.4 7.5-8 9-4.6-1.5-8-4.5-8-9V7l8-4z",
-  setting: "M12 2l3 3h4v4l3 3-3 3v4h-4l-3 3-3-3H5v-4l-3-3 3-3V5h4z M12 9l3 3-3 3-3-3z",
-  message: "M3 4h18v13h-9l-6 4v-4H3z",
-  task: "M4 7h4v4H4z M12 9h8 M4 15h4v4H4z M12 17h8",
-  result: "M12 2.5L21.5 12 12 21.5 2.5 12z M8.5 12.2l2.4 2.4 4.8-4.8",
-  tavern: "M5 5h14v11H5z M8 9h8 M8 12.5h5 M9 16v4 M15 16v4",
-  memory: "M12 3l8 9-8 9-8-9z M12 8.5v7 M8.5 12h7",
+const KIND_ICONS: Record<SearchGroupKind, AnyUiIconName> = {
+  move: "bolt",
+  quest: "quests",
+  hero: "heroes",
+  setting: "gear",
+  message: "chat",
+  task: "list",
+  result: "trophy",
+  tavern: "room",
+  memory: "note",
 }
 
-function SearchGlyph({ size = 16, className }: { size?: number; className?: string }) {
+function SearchGlyph({ size = 16, tone, className }: { size?: number; tone: SigilTone; className?: string }) {
   return (
-    <svg className={`gk-icon${className ? ` ${className}` : ""}`} width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M10.5 4a6.5 6.5 0 100 13 6.5 6.5 0 000-13z M15.5 15.5L20.5 20.5" />
-    </svg>
+    <span
+      className={className}
+      style={{ display: "inline-flex", width: size, height: size, flex: "none" }}
+      aria-hidden="true"
+      dangerouslySetInnerHTML={{ __html: uiIcon("search", { tone, size }) }}
+    />
   )
 }
 
-function KindGlyph({ kind, size = 15 }: { kind: SearchGroupKind; size?: number }) {
+function KindGlyph({ kind, tone, size = 15 }: { kind: SearchGroupKind; tone: SigilTone; size?: number }) {
   return (
-    <svg className="gk-icon sr-hit-icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <path d={KIND_PATHS[kind]} />
-    </svg>
+    <span
+      className="sr-hit-icon"
+      style={{ display: "inline-flex", width: size, height: size, flex: "none" }}
+      aria-hidden="true"
+      dangerouslySetInnerHTML={{ __html: anyUiIcon(KIND_ICONS[kind], { tone, size }) }}
+    />
   )
 }
 
 export function SearchTrigger({ label = "Search or move…" }: { label?: string }) {
+  const tone = useArtTone()
   return (
     <div className="sr-trigger-wrap">
       <button type="button" className="sr-trigger" onClick={openSearch} aria-label="Search">
-        <SearchGlyph size={15} />
+        <SearchGlyph size={15} tone={tone} />
         <span className="sr-trigger-text">{label}</span>
         <kbd className="sr-trigger-kbd">{isApple ? "⌘K" : "Ctrl K"}</kbd>
       </button>
@@ -466,6 +477,7 @@ export function SearchPanel({ project, room, live: propLive, onOpenQuota }: Sear
   const open = useSyncExternalStore(subscribeOpen, () => isOpen, () => isOpen)
   const liveStore = useLive()
   const live = propLive ?? liveStore
+  const tone = useArtTone()
   const guest = live.me?.role === "guest"
 
   const [query, setQuery] = useState("")
@@ -775,7 +787,7 @@ export function SearchPanel({ project, room, live: propLive, onOpenQuota }: Sear
         style={vvHeight ? { ["--sr-vh" as string]: `${vvHeight}px` } : undefined}
       >
         <div className="sr-head">
-          <SearchGlyph size={17} className="sr-head-icon" />
+          <SearchGlyph size={17} tone={tone} className="sr-head-icon" />
           <input
             ref={inputRef}
             autoFocus
@@ -803,7 +815,7 @@ export function SearchPanel({ project, room, live: propLive, onOpenQuota }: Sear
               aria-label="Clear search"
               onClick={() => { setQuery(""); inputRef.current?.focus() }}
             >
-              <Glyph name="close" size={15} />
+              <span aria-hidden="true" dangerouslySetInnerHTML={{ __html: uiIcon("close", { tone, size: 15 }) }} />
             </button>
           )}
           <Button kind="quiet" size="sm" onClick={() => closeSearch(true)}>Close</Button>
@@ -883,7 +895,7 @@ export function SearchPanel({ project, room, live: propLive, onOpenQuota }: Sear
                   return (
                     <div key={g.kind} className="sr-group" role="group" aria-labelledby={labelId}>
                       <div id={labelId} className="sr-group-head" data-kind={g.kind} role="presentation">
-                        <KindGlyph kind={g.kind} size={13} />
+                        <KindGlyph kind={g.kind} tone={tone} size={13} />
                         <span>{GROUP_LABELS[g.kind]}</span>
                         <small>{g.items.length}</small>
                       </div>
@@ -904,9 +916,18 @@ export function SearchPanel({ project, room, live: propLive, onOpenQuota }: Sear
                             onClick={() => executeEntry(entry)}
                           >
                             {entry.sigil !== undefined ? (
-                              <SigilFrame sigil={entry.sigil} kind="leader" tone={selected ? "run" : "calm"} size={24} />
+                              <span
+                                style={{ display: "inline-flex", width: 24, height: 24, flex: "none" }}
+                                aria-hidden="true"
+                                dangerouslySetInnerHTML={{
+                                  __html: beingSvg(entry.sigil, 2, "working", {
+                                    theme: tone === "light" ? "light" : "dark",
+                                    size: 24,
+                                  }),
+                                }}
+                              />
                             ) : (
-                              <KindGlyph kind={entry.kind} size={15} />
+                              <KindGlyph kind={entry.kind} tone={tone} size={15} />
                             )}
                             <div className="sr-hit-main">
                               <div className="sr-hit-top">
