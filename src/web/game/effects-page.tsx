@@ -134,7 +134,7 @@ export function EffectsPage() {
   }
 
   return <>
-    <header className="bar-top"><button className="icon-button back always" aria-label="Back to the settings" title="Back to the settings" onClick={() => go("settings")}><Icon name="back" /></button><h1>Effects</h1></header>
+    <header className="bar-top"><button className="icon-button back always" aria-label="Back to the settings" title="Back to the settings" onClick={() => go("settings/look")}><Icon name="back" /></button><h1>Effects</h1></header>
     <div className="page"><div className="fx-page">
       <div className="fx-side">
         <MotionNotice onShow={() => { requestAnimationFrame(() => moment("delivered")) }} />

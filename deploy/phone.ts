@@ -1407,7 +1407,7 @@ export function waitExprForRoute(
     case "workspace-god":
       return `${base} && Boolean(document.querySelector(".agentpage [data-agent-view][data-role] .ag-scroll"))`
     case "workspace-setup":
-      return `${base} && Boolean(document.querySelector(".logo-section"))`
+      return `${base} && Boolean(document.querySelector(".st-side .st-tab"))`
     case "servers":
       return `${base} && Boolean(document.querySelector(".sv-page .sv-body"))`
     case "folder":
@@ -1421,7 +1421,7 @@ export function waitExprForRoute(
     case "settings-effects":
       return `${base} && Boolean(document.querySelector(".fx-lists"))`
     case "settings":
-      return `${base} && Boolean(document.querySelector(".effects-section"))`
+      return `${base} && Boolean(document.querySelector(".st-side .st-tab"))`
     default:
       return base
   }

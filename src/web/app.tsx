@@ -37,10 +37,8 @@ const AgentPage = later(async () => (await import("./agent.tsx")).AgentPage, "di
 const HistoryPage = later(async () => (await import("./game/history.tsx")).HistoryPage, "div")
 const Servers = later(async () => (await import("./game/servers.tsx")).Servers, "div")
 const FolderPage = later(async () => (await import("./folder.tsx")).FolderPage, "div")
-const Device = later(async () => (await import("./settings.tsx")).Device, "div")
+const SettingsPage = later(async () => (await import("./settings/index.tsx")).Settings, "div")
 const EffectsPage = later(async () => (await import("./game/effects-page.tsx")).EffectsPage, "div")
-const GithubPage = later(async () => (await import("./game/github.tsx")).GithubPage, "div")
-const Workspace = later(async () => (await import("./settings.tsx")).Workspace, "div")
 
 function labelForBack(to: string, live: State): string {
   const clean = to.startsWith("#") ? to.slice(1) : to
@@ -148,13 +146,12 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
       backTo={godBackTo}
       backLabel={godBackLabel}
     />,
-  "workspace-setup": ({ project }) => <main><Workspace key={project!.id} p={project!} /></main>,
+  "workspace-setup": ({ route, project }) => <main><SettingsPage place="god" p={project!} tab={route.quest} target={route.target} /></main>,
   servers: () => <main><Servers /></main>,
   folder: ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
   "folder-file": ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
-  settings: () => <main><Device /></main>,
+  settings: ({ route }) => <main><SettingsPage place="ichor" tab={route.id} target={route.target} /></main>,
   "settings-effects": () => <main><EffectsPage /></main>,
-  "settings-github": () => <main><GithubPage /></main>,
 }
 
 function App() {
@@ -250,7 +247,7 @@ function App() {
     return () => removeEventListener("keydown", keys)
   }, [live, route, questOpen, agentOpen, godRouteOpen, place, backTo, agentBackTo, godBackTo])
 
-  useEffect(() => { if (live.seen) return loadRest([Chat, Board, QuestPage, Servers, HistoryPage, Device, FolderPage]) }, [live.seen])
+  useEffect(() => { if (live.seen) return loadRest([Chat, Board, QuestPage, Servers, HistoryPage, SettingsPage, FolderPage]) }, [live.seen])
 
   if (!live.seen) return <Gate live={live} />
 
