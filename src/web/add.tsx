@@ -444,6 +444,8 @@ export function AddWorkspace() {
       lookAbortRef.current?.abort()
       seeAbortRef.current?.abort()
       reposAbortRef.current?.abort()
+      lookSeqRef.current++
+      setLookState(prev => (prev.kind === "looking" ? { kind: "idle" } : prev))
       return
     }
     setAddError("")
@@ -452,7 +454,7 @@ export function AddWorkspace() {
     const trimmed = draft.text.trim()
     const forced = lookNowSeq !== lastLookNowRef.current
     lastLookNowRef.current = lookNowSeq
-    if (trimmed && (forced || (parseRepoInput(trimmed) && (lookState.kind === "idle" || lookState.query !== trimmed)))) {
+    if (trimmed && (forced || (parseRepoInput(trimmed) && (lookState.kind === "idle" || lookState.kind === "looking" || lookState.query !== trimmed)))) {
       void runLook(trimmed)
     } else if (!trimmed) {
       setLookState({ kind: "idle" })
@@ -979,6 +981,8 @@ export function AddWorkspace() {
 
 // --- First wishes under a new workspace's hello message ---
 
+const WISH_COOLDOWN_MS = 1000
+
 export function FirstWishes({
   wishes,
   chat,
@@ -994,6 +998,12 @@ export function FirstWishes({
 }) {
   const outbox = useOutbox()
   const tappedRef = useRef(new Set<string>())
+  const cooldownUntilRef = useRef(0)
+  const cooldownTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const [cooling, setCooling] = useState(false)
+
+  useEffect(() => () => clearTimeout(cooldownTimerRef.current), [])
+
   const queuedTexts = useMemo(() => {
     const s = new Set<string>()
     for (const o of outbox) {
@@ -1005,13 +1015,20 @@ export function FirstWishes({
   const sendWish = (wish: string) => {
     const key = wish.trim()
     if (!key) return
+    const now = Date.now()
+    if (now < cooldownUntilRef.current) return
     if (sentTexts?.has(key) || queuedTexts.has(key) || tappedRef.current.has(key)) return
     tappedRef.current.add(key)
     const res = enqueue({ person, chat, target, text: wish, files: [] })
     if (!res.ok) {
       tappedRef.current.delete(key)
       notice(res.note)
+      return
     }
+    cooldownUntilRef.current = now + WISH_COOLDOWN_MS
+    setCooling(true)
+    clearTimeout(cooldownTimerRef.current)
+    cooldownTimerRef.current = setTimeout(() => setCooling(false), WISH_COOLDOWN_MS)
   }
 
   return <div className="first-wishes" role="group" aria-label="First wishes">
@@ -1022,7 +1039,7 @@ export function FirstWishes({
         key={`${i}:${key}`}
         type="button"
         className="wish-btn"
-        disabled={sent}
+        disabled={sent || cooling}
         data-sent={sent || undefined}
         onClick={() => sendWish(wish)}
       >
