@@ -307,6 +307,23 @@ const content = (x: (Memory | Skill)[]) => JSON.stringify(x.map(i => [i.id, "nam
 export function undo(routine: Routine | string) {
   const r = get("routine", typeof routine === "string" ? routine : routine.id)
   if (!r || r.state !== "done" || !r.undo?.length) throw new Error("There is nothing to take back here.")
+  if (r.kind === "fresh") {
+    const parts = r.undo.map(u => {
+      const kind = u.kind as "project" | "leader", part = u.doc as Undo
+      const now = get(kind, part.id) as { memory?: Memory[] } | undefined
+      if (!now) throw new Error("There is nothing to take back here.")
+      if (!part.memory) return { kind, id: part.id }
+      const merged: Memory[] = []
+      const addUnique = (m: Memory) => {
+        if (!merged.some(x => x.id === m.id || same(x.text, m.text))) merged.push(m)
+      }
+      for (const m of part.memory.before) addUnique(m)
+      for (const m of now.memory ?? []) addUnique(m)
+      return { kind, id: part.id, memory: merged }
+    })
+    for (const x of parts) put(x.kind, x.id, x)
+    return save("routine", { ...r, state: "undone" })
+  }
   const parts = r.undo.map(u => {
     const kind = u.kind as "project" | "leader", part = u.doc as Undo
     const now = get(kind, part.id) as { memory?: Memory[]; skills?: Skill[] } | undefined
