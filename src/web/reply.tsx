@@ -36,6 +36,7 @@ export function messageAuthor(
   m: Message,
   ctx: { users: readonly User[]; projects: readonly Project[]; meId?: string; room?: Room },
 ): string {
+  if (m.todo) return "Ichor"
   const god = m.from === "god"
   const fromProj = m.by ? ctx.projects.find(p => p.id === m.by) : undefined
   const mine = !god && !fromProj && (!m.by || m.by === ctx.meId)

@@ -8,7 +8,7 @@ import { createHash, randomBytes } from "node:crypto"
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { defaults as rentDefaults } from "../src/elastic.ts"
-import type { Habit, Leader, Message, Project, Quest, Room, Routine, Server, Settings, Task, Tavern, User } from "../src/types.ts"
+import type { Habit, Leader, Message, Project, Quest, Room, Routine, Server, Settings, Task, Tavern, Todo, User } from "../src/types.ts"
 import { byKey, leaders as baseLeaders, project as baseProject, quests as baseQuests, tasks as baseTasks } from "./made-up.ts"
 
 export type DatasetKind = "little" | "much" | "empty"
@@ -199,6 +199,44 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
     put("task", tWorkspace)
     put("task", tRoom)
     for (const m of msgs) put("message", m)
+    const littleTodos: Todo[] = [
+      {
+        id: "td-lit-1",
+        project: proj.id,
+        text: "Send the weekend summary once quest 1 is live",
+        by: "god",
+        from: "m-lit-1",
+        state: "open",
+        when: { after: qWorkspace.id },
+        order: 1,
+        at: min(21),
+        changed: min(21),
+      },
+      {
+        id: "td-lit-2",
+        project: proj.id,
+        text: "Check the study timer chime on phone speakers",
+        by: "you",
+        state: "open",
+        order: 2,
+        at: min(10),
+        changed: min(10),
+        due: { at: min(5), why: "now" },
+      },
+      {
+        id: "td-lit-3",
+        project: proj.id,
+        text: "Verify mute button label",
+        by: "god",
+        state: "done",
+        order: 3,
+        at: min(200),
+        changed: min(30),
+        ended: min(30),
+        closed: "Done by the God",
+      },
+    ]
+    for (const td of littleTodos) put("todo", td)
     put("settings", { id: "main", rent: { ...rentDefaults } } satisfies Settings)
     db.close()
 
@@ -650,6 +688,91 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
     { id: "rt-3", project: "lantern", kind: "tidy", state: "undone", at: min(2_400), ended: min(2_392), changes: ["Shortened Sable's first skill description."] },
   ]
   for (const r of routines) put("routine", r)
+
+  const muchTodos: Todo[] = [
+    {
+      id: "td-much-1",
+      project: "lantern",
+      text: "Send the release notes once the delivered quest is live",
+      by: "god",
+      from: "m-001",
+      state: "open",
+      when: { after: byKey.delivered!.id },
+      order: 1,
+      at: min(90),
+      changed: min(90),
+      due: { at: min(15), why: "live", quest: byKey.delivered!.id },
+    },
+    {
+      id: "td-much-2",
+      project: "lantern",
+      text: `Audit long unbroken token in to-do row: ${longUnbroken}`,
+      by: "you",
+      state: "open",
+      when: { at: now + 24 * 3_600_000 },
+      order: 2,
+      at: min(60),
+      changed: min(60),
+    },
+    {
+      id: "td-much-3",
+      project: "lantern",
+      text: "Check follow-up tasks tied to working quest",
+      by: "god",
+      from: "m-002",
+      state: "open",
+      when: { with: byKey.working_tasks!.id },
+      order: 3,
+      at: min(40),
+      changed: min(40),
+    },
+    {
+      id: "td-much-4",
+      project: "lantern",
+      text: "Confirm dark contrast after layout pass",
+      by: "god",
+      state: "done",
+      order: 4,
+      at: min(800),
+      changed: min(120),
+      ended: min(120),
+      closed: `Quest ${byKey.delivered!.n} is live`,
+    },
+    {
+      id: "td-much-5",
+      project: "lantern",
+      text: "Old draft reminder no longer needed",
+      by: "you",
+      state: "dropped",
+      order: 5,
+      at: min(1_200),
+      changed: min(240),
+      ended: min(240),
+      closed: "Dropped by the owner",
+    },
+  ]
+  for (const td of muchTodos) put("todo", td)
+
+  put("message", {
+    id: "m-todo-line-1",
+    project: "lantern",
+    from: "god",
+    text: "Added to-do: Send the release notes once the delivered quest is live",
+    todos: [
+      { what: "added", text: "Send the release notes once the delivered quest is live" },
+      { what: "done", text: "Confirm dark contrast after layout pass" },
+    ],
+    at: min(12),
+  } satisfies Message)
+  put("message", {
+    id: "m-todo-wake-1",
+    project: "lantern",
+    from: "you",
+    text: "To-do [much-1]: Send the release notes once the delivered quest is live\nWhy now: quest is live.",
+    todo: { id: "td-much-1", why: "live" },
+    note: "open",
+    at: min(11),
+  } satisfies Message)
 
   db.close()
 

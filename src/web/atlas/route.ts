@@ -55,10 +55,11 @@ export function resolveView({
 
   const questOpen = seen && (activeRoute === "workspace-quest" || activeRoute === "room-quest")
   const prevView = base ? lastViews.get(base) : undefined
-  const backTo = prevView === "board" || prevView === "leaders" || prevView === "tavern" || prevView === "trophies" || prevView === "history" || (!room && prevView === "chat")
+  const backTo = prevView === "board" || prevView === "todo" || prevView === "leaders" || prevView === "tavern" || prevView === "trophies" || prevView === "history" || (!room && prevView === "chat")
     ? `${base}/${prevView}`
     : base
   const backLabel = prevView === "board" ? "Back to the quest board"
+    : prevView === "todo" ? "Back to To-do"
     : prevView === "leaders" ? "Back to the Heroes"
     : prevView === "trophies" ? "Back to the Trophy hall"
     : prevView === "tavern" ? "Back to the tavern"
@@ -67,6 +68,7 @@ export function resolveView({
     : prevView === "chat" ? "Back to the God"
     : "Back to the map"
   const backShort = prevView === "board" ? "Board"
+    : prevView === "todo" ? "To-do"
     : prevView === "leaders" ? "Heroes"
     : prevView === "trophies" ? "Trophies"
     : prevView === "tavern" ? "Tavern"

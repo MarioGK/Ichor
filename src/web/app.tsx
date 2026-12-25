@@ -86,6 +86,7 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
   "workspace-atlas": renderHomeOrAtlas,
   "workspace-chat": renderChatOrEmpty,
   "workspace-board": renderChatOrEmpty,
+  "workspace-todo": renderChatOrEmpty,
   "workspace-leaders": renderChatOrEmpty,
   "workspace-tavern": renderChatOrEmpty,
   "workspace-trophies": renderChatOrEmpty,
@@ -122,7 +123,7 @@ function App() {
   const workspaceTabs = !guest && !!project && !room && !waitingNew
   const chatShown = live.seen && workspaceTabs && (view === "chat" || (view === "board" && typeof innerWidth === "number" && innerWidth >= 1180))
   const lastGodAt = chatShown && project
-    ? live.message.reduce((max, m) => (m.project === project.id && !m.room && m.from === "god" && !m.quest && m.at > max ? m.at : max), 0)
+    ? live.message.reduce((max, m) => (m.project === project.id && !m.room && m.from === "god" && !m.quest && !m.todos?.length && m.at > max ? m.at : max), 0)
     : 0
 
   useNotify({ live, route, page, view, project, room, asks })

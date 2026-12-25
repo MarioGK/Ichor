@@ -10,6 +10,7 @@ export const routes = [
   { name: "workspace-atlas", pattern: "w/:workspace", who: "owner", page: "chat", view: "atlas" },
   { name: "workspace-chat", pattern: "w/:workspace/chat", who: "owner", page: "chat", view: "chat" },
   { name: "workspace-board", pattern: "w/:workspace/board", who: "owner", page: "chat", view: "board" },
+  { name: "workspace-todo", pattern: "w/:workspace/todo", who: "owner", page: "chat", view: "board" },
   { name: "workspace-leaders", pattern: "w/:workspace/leaders", who: "owner", page: "chat", view: "board" },
   { name: "workspace-tavern", pattern: "w/:workspace/tavern", who: "owner", page: "chat", view: "board" },
   { name: "workspace-trophies", pattern: "w/:workspace/trophies", who: "owner", page: "chat", view: "board" },
@@ -131,7 +132,7 @@ export function parseRoute(hash: string): Route {
       const name = `${space}-chat` as RouteName
       if (name in routeByName) return { name, at, id, view: "chat", quest, matched: true }
     }
-    if ((view === "board" || (at === "w" && (view === "leaders" || view === "tavern" || view === "trophies"))) && segs.length === 4 && quest) {
+    if ((view === "board" || (at === "w" && (view === "todo" || view === "leaders" || view === "tavern" || view === "trophies"))) && segs.length === 4 && quest) {
       const name = `${space}-${view}` as RouteName
       if (name in routeByName) return { name, at, id, view, quest, matched: true }
     }

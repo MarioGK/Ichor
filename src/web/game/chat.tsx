@@ -23,7 +23,7 @@ import { badge, line, say, steps, usual, type ActionWhat, type Status, type Usua
 import { parseBlocks } from "../../blocks.ts"
 import { provenCount, provenRows } from "../../proven.ts"
 import { snippet as replySnippet } from "../../reply.ts"
-import type { Fresh, Leader, Media, Message as MessageDoc, Project, Quest, ReplyRef, Room, Run, SavedFile, Task, User } from "../../types.ts"
+import type { Fresh, Leader, Media, Message as MessageDoc, Project, Quest, ReplyRef, Room, Run, SavedFile, Task, Todo, User } from "../../types.ts"
 import { FirstWishes } from "../add.tsx"
 import { MessageBlocks } from "../blocks.tsx"
 import { Composer, focusComposer as focusChatComposer, Outbox, setReply } from "../composer.tsx"
@@ -56,6 +56,7 @@ import {
   type Visit,
 } from "../seen.ts"
 import { questPath } from "../ui.tsx"
+import { summarizeTodoLines, todoLineLabel, wakeTodoTitle } from "../todo.tsx"
 import { useJumpSeq } from "./search.tsx"
 import { SuggestionCard } from "../suggestion.tsx"
 import {
@@ -334,6 +335,8 @@ export type ChatStreamEntry =
   | { kind: "day"; key: string; at: number; count: number }
   | { kind: "away"; key: string; at: number; stats: AwayStats }
   | { kind: "fresh"; key: string; at: number; line: Fresh }
+  | { kind: "todo-line"; key: string; at: number; message: MessageDoc }
+  | { kind: "todo-wake"; key: string; at: number; message: MessageDoc }
   | { kind: "msg"; key: string; at: number; message: MessageDoc; follows: boolean; needsAnswer: boolean; compactQuests?: readonly string[] }
   | { kind: "line"; key: string; at: number; message: MessageDoc; lineKind: StateLineKind; quest?: Quest; isLatest: boolean }
   | {
@@ -376,7 +379,7 @@ export function collectGoldItems({
 
   let lastMineAt = 0
   for (const m of messages) {
-    const isMine = m.from !== "god" && (!m.by || m.by === meId)
+    const isMine = m.from !== "god" && !m.todo && !m.wake && !m.todos?.length && (!m.by || m.by === meId)
     if (isMine && m.at > lastMineAt) lastMineAt = m.at
   }
 
@@ -561,6 +564,8 @@ export function buildChatStream({
 
   type Base =
     | { kind: "fresh"; at: number; id: string; line: Fresh }
+    | { kind: "todo-line"; at: number; id: string; message: MessageDoc }
+    | { kind: "todo-wake"; at: number; id: string; message: MessageDoc }
     | { kind: "msg"; at: number; id: string; message: MessageDoc }
     | { kind: "orphan-line"; at: number; id: string; message: MessageDoc; lineKind: StateLineKind }
     | { kind: "quest"; at: number; id: string; quest: Quest; history: MessageDoc[]; latestLine?: { message: MessageDoc; kind: StateLineKind } }
@@ -568,6 +573,14 @@ export function buildChatStream({
   const base: Base[] = fresh.map(f => ({ kind: "fresh", at: f.at, id: f.id, line: f }))
   for (const m of sortedMsgs) {
     if (foldedMsgIds.has(m.id)) continue
+    if (m.todos?.length) {
+      if (!guest && !m.room) base.push({ kind: "todo-line", at: m.at, id: m.id, message: m })
+      continue
+    }
+    if (m.todo) {
+      if (!guest && !m.room) base.push({ kind: "todo-wake", at: m.at, id: m.id, message: m })
+      continue
+    }
     const lk = stateLineKind(m)
     if (lk) base.push({ kind: "orphan-line", at: m.at, id: m.id, message: m, lineKind: lk })
     else base.push({ kind: "msg", at: m.at, id: m.id, message: m })
@@ -585,7 +598,7 @@ export function buildChatStream({
 
   const dayCounts = new Map<string, number>()
   for (const b of base) {
-    if (b.at === Number.MAX_SAFE_INTEGER || b.kind === "fresh") continue
+    if (b.at === Number.MAX_SAFE_INTEGER || b.kind === "fresh" || b.kind === "todo-line") continue
     const ds = new Date(b.at).toDateString()
     dayCounts.set(ds, (dayCounts.get(ds) ?? 0) + 1)
   }
@@ -616,7 +629,13 @@ export function buildChatStream({
       prevBubble = undefined
     }
 
-    if (b.kind === "quest") {
+    if (b.kind === "todo-line") {
+      // A to-do change line must not break bubble grouping.
+      out.push({ kind: "todo-line", key: b.message.id, at: b.at, message: b.message })
+    } else if (b.kind === "todo-wake") {
+      out.push({ kind: "todo-wake", key: b.message.id, at: b.at, message: b.message })
+      prevBubble = undefined
+    } else if (b.kind === "quest") {
       const twoLineDone =
         b.latestLine?.kind === "done" &&
         b.quest.state === "delivered" &&
@@ -1755,6 +1774,84 @@ export const StateLine = memo(function StateLine({
   )
 })
 
+/** Compact collapsible line in chat for to-do list changes (not a bubble, never shown to guests or in rooms). */
+export const TodoChangeLine = memo(function TodoChangeLine({
+  m,
+  projectId,
+  defaultOpen = false,
+}: {
+  m: MessageDoc
+  projectId: string
+  defaultOpen?: boolean
+}) {
+  const [open, setOpen] = useState(defaultOpen)
+  const items = m.todos ?? []
+  if (!items.length) return null
+  const summary = summarizeTodoLines(items) || m.text || "To-do updated"
+  return (
+    <div className="gchat-todo-line" data-todo-line="" data-msg={m.id}>
+      <button
+        type="button"
+        className="gchat-todo-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen(v => !v)}
+      >
+        <span className="gchat-todo-toggle-text">{summary}</span>
+        <time className="gchat-sline-time">{clock(m.at)}</time>
+        <span className="gchat-todo-chev" aria-hidden="true">{open ? "▾" : "▸"}</span>
+      </button>
+      {open && (
+        <div className="gchat-todo-details">
+          <ul className="gchat-todo-items">
+            {items.map((it, i) => (
+              <li key={`${it.what}-${i}`} className="gchat-todo-item">
+                <span className="gchat-todo-what">{todoLineLabel(it.what)}:</span>
+                <span>{it.text}</span>
+              </li>
+            ))}
+          </ul>
+          <a className="gchat-todo-open-link" href={`#w/${projectId}/todo`}>
+            Open To-do
+          </a>
+        </div>
+      )}
+    </div>
+  )
+})
+
+/** Compact line in chat for a to-do wake note from Ichor (not an owner bubble, keeps its note state). */
+export const TodoWakeLine = memo(function TodoWakeLine({
+  m,
+  todos,
+  projects,
+  quests,
+  room,
+  guest,
+}: {
+  m: MessageDoc
+  todos?: readonly Todo[]
+  projects: readonly Project[]
+  quests: readonly Quest[]
+  room?: Room
+  guest: boolean
+}) {
+  if (guest || room) return null
+  const title = wakeTodoTitle(m, todos)
+  return (
+    <div className="gchat-sline gchat-todo-wake" data-todo-wake="" data-msg={m.id}>
+      <div className="gchat-sline-body">
+        <span className="gchat-sline-text">Due: {title}</span>
+        {(m.note || m.became || m.state === "failed") && (
+          <div className="gchat-todo-wake-meta">
+            <MessageOutcome m={m} projects={projects} quests={quests} room={room} guest={guest} />
+          </div>
+        )}
+      </div>
+      <time className="gchat-sline-time">{clock(m.at)}</time>
+    </div>
+  )
+})
+
 // ==========================================================================
 // 8. QUEST LINE — 3 lightweight tiers:
 //    - Live: single <=56px row (picture, title <=2 lines, glowing red "Live", age, chevron)
@@ -2424,7 +2521,7 @@ export const Working = memo(function Working({
 // 10. DROP-IN CHAT PAGE — Windowed stream + viewport-aware NeedsBar + Scroll
 // ==========================================================================
 
-type ActionableEntry = Exclude<ChatStreamEntry, { kind: "day" } | { kind: "fresh" } | { kind: "away" }>
+type ActionableEntry = Exclude<ChatStreamEntry, { kind: "day" } | { kind: "fresh" } | { kind: "away" } | { kind: "todo-line" }>
 
 type JumpTarget = {
   key: string
@@ -3006,7 +3103,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   const sentWishes = useMemo(() => {
     if (guest || room || archived) return undefined
     const s = new Set<string>()
-    for (const m of messages) if (m.from === "you" && m.text) s.add(m.text.trim())
+    for (const m of messages) if (m.from === "you" && !m.todo && !m.todos?.length && m.text) s.add(m.text.trim())
     return s
   }, [guest, room, archived, messages])
   const chatKey = room ? `r:${room.id}` : `w:${project!.id}`
@@ -3017,7 +3114,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   const { heldKey, clearHold } = useTouchHold({ streamRef: streamInnerRef, scrollRef, chatKey })
 
   const itemEntries = useMemo(
-    () => stream.filter((it): it is ActionableEntry => it.kind !== "day" && it.kind !== "fresh" && it.kind !== "away"),
+    () => stream.filter((it): it is ActionableEntry => it.kind !== "day" && it.kind !== "fresh" && it.kind !== "away" && it.kind !== "todo-line"),
     [stream],
   )
   const seenEntries = useMemo<SeenEntry[]>(() => {
@@ -3584,6 +3681,17 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
         copyLabel: `Copy ${label}`,
       }
     }
+    if (it.kind === "todo-wake") {
+      const title = `Due: ${wakeTodoTitle(it.message, live.todo)}`
+      return {
+        who: "Ichor",
+        preview: replySnippet(title, 80),
+        isMine: false,
+        itemLabel: `Ichor: ${title}`,
+        replyLabel: `Reply to ${title}`,
+        copyLabel: `Copy ${title}`,
+      }
+    }
     const m = it.message
     const god = m.from === "god"
     const fromProj = m.by ? projectById.get(m.by) : undefined
@@ -3600,7 +3708,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       replyLabel: isMine ? "Reply to your message" : `Reply to ${who}`,
       copyLabel: isMine ? "Copy your message" : `Copy message from ${who}`,
     }
-  }, [guest, live.user, live.project, live.media, live.me?.id, projectById, room])
+  }, [guest, live.user, live.project, live.media, live.todo, live.me?.id, projectById, room])
 
   const startReply = useCallback((it: ActionableEntry) => {
     if (archived) return
@@ -3937,6 +4045,10 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       if (it.kind === "away") {
         return <AwaySummary key={it.key} stats={it.stats} onJump={jumpTo} onDismiss={() => setAwayDismissed(true)} />
       }
+      if (it.kind === "todo-line") {
+        if (guest || room) return null
+        return <TodoChangeLine key={it.key} m={it.message} projectId={it.message.project} />
+      }
 
       const info = entryInfo(it)
       const showTools = hoveredKey === it.key || focusedKey === it.key
@@ -4035,6 +4147,30 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
           </Fragment>
         )
       }
+      if (it.kind === "todo-wake") {
+        if (guest || room) return null
+        return (
+          <Fragment key={it.key}>
+            {newRule}
+            <div
+              {...itemProps}
+              className="gchat-item gchat-item-line"
+              data-msg={it.message.id}
+              data-flash={flashed === it.key ? "true" : undefined}
+            >
+              {tools}
+              <TodoWakeLine
+                m={it.message}
+                todos={live.todo}
+                projects={live.project}
+                quests={live.quest}
+                room={room}
+                guest={guest}
+              />
+            </div>
+          </Fragment>
+        )
+      }
       return (
         <Fragment key={it.key}>
           {newRule}
@@ -4095,6 +4231,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       live.project,
       live.quest,
       live.media,
+      live.todo,
       live.routine,
       live.me?.id,
       messages,

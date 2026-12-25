@@ -1392,6 +1392,8 @@ export function waitExprForRoute(
       return `${base} && Boolean(document.querySelector(".mn-rail .mn-row"))`
     case "workspace-board":
       return `${base} && document.querySelector('.gb-topbar-tabs [role=tab][aria-selected=true]')?.textContent?.startsWith("Quests") === true`
+    case "workspace-todo":
+      return `${base} && document.querySelector('.gb-topbar-tabs [role=tab][aria-selected=true]')?.textContent?.startsWith("To-do") === true`
     case "workspace-leaders":
       return `${base} && document.querySelector('.gb-topbar-tabs [role=tab][aria-selected=true]')?.textContent?.startsWith("Heroes") === true`
     case "workspace-tavern":
