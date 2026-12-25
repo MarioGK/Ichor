@@ -1605,3 +1605,12 @@ a.gb-win-item:hover {
 @media (max-width: 759px) {
   .gb-topbar > .back { display: none }
 }
+
+/* On a phone the numbers are one row that one pushes sideways, and everything is large enough for a thumb. */
+@media (max-width: 759px) {
+  .gb-dev-line { flex-wrap: nowrap; gap: 4px }
+  .gb-dev-items { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 0 6px }
+  .gb-dev-items::-webkit-scrollbar { display: none }
+  .gb-dev-item, .gb-history-link { flex: none; min-height: 44px }
+  .gb-root .gb-ftab { min-height: 44px }
+}

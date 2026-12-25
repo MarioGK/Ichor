@@ -1577,3 +1577,9 @@ a.gchat-sline-text {
 @media (max-width: 759px) {
   .gchat-map { display: none }
 }
+
+/* Small signs keep their size, and the thumb has room around them. */
+@media (max-width: 759px) {
+  a.gchat-sign { position: relative }
+  a.gchat-sign::after { content: ""; position: absolute; inset: -12px -4px }
+}
