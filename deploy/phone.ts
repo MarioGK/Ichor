@@ -1637,7 +1637,7 @@ function defaultSheetPath(): string {
 async function runRoutedMatrix(opts: {
   page: PageHandle
   server: RunningIchor
-  role: "owner" | "guest"
+  role: "owner" | "guest" | "member"
   datasetLabel: string
   width: number
   height: number
@@ -1652,7 +1652,7 @@ async function runRoutedMatrix(opts: {
   const faults: PhoneFault[] = []
   let checked = 0
   const guest = role === "guest"
-  const token = guest ? server.seeded.guestToken : server.seeded.ownerToken
+  const token = guest ? server.seeded.guestToken : role === "member" ? server.seeded.memberToken : server.seeded.ownerToken
 
   await page.clearCookies()
   await page.setCookie("ichor", token, server.url)
@@ -1663,7 +1663,8 @@ async function runRoutedMatrix(opts: {
   await page.waitFor(`!document.querySelector(".notices p[role=alert]")`, `${datasetLabel} ${role} socket open`)
   await page.clearErrors()
 
-  const allowedRoutes = routes.filter(r => canSee(r.name, guest))
+  // A member is in no room here, so only the pages of their God are looked at.
+  const allowedRoutes = routes.filter(r => canSee(r.name, guest, role === "member") && !(role === "member" && r.pattern.startsWith("r/")))
   for (const def of allowedRoutes) {
     const hash = hashForRoute(def, server.seeded)
     await page.eval(`location.hash = ${JSON.stringify(hash)}`)
@@ -2007,7 +2008,12 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
               page: pGuest, server: little, role: "guest", datasetLabel: "little",
               width: 390, height: 664, theme: "dark", safeArea: true, openDetails: false, checkKeyboard: false,
             })
-            return { faults: [...a.faults, ...b.faults, ...c.faults], checked: a.checked + b.checked + c.checked }
+            // Member: every page of their God, with much in it.
+            const d = await runRoutedMatrix({
+              page: pGuest, server: much, role: "member", datasetLabel: "much",
+              width: 360, height: 640, theme: "dark", safeArea: true, openDetails: true, checkKeyboard: true,
+            })
+            return { faults: [...a.faults, ...b.faults, ...c.faults, ...d.faults], checked: a.checked + b.checked + c.checked + d.checked }
           })(),
           // Non-routed pages & panels: 390x664 light + 360x640 dark (both captured for sheet)
           (async () => {

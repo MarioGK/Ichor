@@ -6,6 +6,8 @@
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import type { Hit, HitKind } from "../../search.ts"
 import type { Project, Quest, Room } from "../../types.ts"
+import { can, isOwner } from "../../rights.ts"
+import type { ActionWhat } from "../../status.ts"
 import { addIsOpen, openAdd, parseRepoInput } from "../add.tsx"
 import { feel } from "../effects/feel.ts"
 import { onFound, order, useLive, type State } from "../live.ts"
@@ -216,7 +218,7 @@ export function buildLocalEntries(opts: {
 }): SearchEntry[] {
   const { query, live, project, room, searchAll, onNavigate, onOrder, onQuota, onAdd } = opts
   const runAdd = (prefill?: string) => (onAdd ? onAdd(prefill) : openAdd(prefill))
-  const guest = live.me?.role === "guest"
+  const guest = live.me?.role === "guest", owner = isOwner(live.me)
   const raw = query.trim()
   const qNorm = fold(raw)
   const out: SearchEntry[] = []
@@ -249,7 +251,7 @@ export function buildLocalEntries(opts: {
         const targetNum = numMatch ? Number(numMatch[1]) : undefined
         const targetNorm = fold(target)
         const matched = live.quest
-          .filter(q => !projectMap.get(q.project)?.archived && vm.allowed(q))
+          .filter(q => !projectMap.get(q.project)?.archived && vm.allowed(q) && (vm.verb === "open" || can(q, vm.verb as ActionWhat)))
           .filter(q => (targetNum !== undefined ? q.n === targetNum : fold(q.title).includes(targetNorm)))
           .slice(0, 5)
 
@@ -331,8 +333,9 @@ export function buildLocalEntries(opts: {
       { id: "move:nav:settings", title: "Open Settings", snippet: "Device appearance, effects, sound, notifications and archived spaces.", keywords: "open settings preferences theme sound notifications", run: () => onNavigate("settings") },
       { id: "move:nav:add-ws", title: "Add a workspace", snippet: "Connect a repository and start its God.", keywords: "add workspace new god repo repository clone", run: () => runAdd() },
     ]
+    if (!owner) navMoves.pop()
     if (!raw) {
-      out.push({
+      if (owner) out.push({
         id: "move:nav:add-ws",
         kind: "move",
         title: "Add a workspace",
@@ -341,7 +344,7 @@ export function buildLocalEntries(opts: {
         run: () => runAdd(),
       })
     } else {
-      const repo = parseRepoInput(raw)
+      const repo = owner ? parseRepoInput(raw) : undefined
       if (repo) {
         out.push({
           id: "move:nav:add-repo",
@@ -459,7 +462,7 @@ export function buildLocalEntries(opts: {
     { id: "set:notify", title: "Notifications", snippet: "Push alerts when a quest needs you or goes live.", keywords: "notifications push alerts bell badge", dest: "settings" },
     { id: "set:add", title: "Add a workspace", snippet: "Connect a Git repository to create a new God.", keywords: "add workspace repository git new god", ownerOnly: true, dest: "" },
     { id: "set:archived", title: "Archived workspaces & rooms", snippet: "Restore archived workspaces or rooms.", keywords: "archived restore bring back hidden", ownerOnly: true, dest: "settings" },
-    { id: "set:servers", title: "Servers & rented limits", snippet: "Manage own machines, Agent 37 renting, spend caps and sleep timers.", keywords: "servers machines rented agent37 budget limits cpu memory disk ssh", ownerOnly: true, dest: "servers" },
+    { id: "set:servers", title: "Servers & rented limits", snippet: owner ? "Manage own machines, Agent 37 renting, spend caps and sleep timers." : "How full they are, and what works there.", keywords: "servers machines rented agent37 budget limits cpu memory disk ssh", ownerOnly: true, dest: "servers" },
   ]
   if (!guest && project) {
     settingsItems.push(
@@ -469,7 +472,7 @@ export function buildLocalEntries(opts: {
     )
   }
   for (const s of settingsItems) {
-    if (s.ownerOnly && guest) continue
+    if (s.ownerOnly && (guest || (!owner && (s.id === "set:add" || s.id === "set:archived")))) continue
     const hay = fold(`${s.title} ${s.snippet} ${s.keywords}`)
     if (!tokens.every(t => hay.includes(t))) continue
     out.push({

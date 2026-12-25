@@ -5,6 +5,7 @@
  */
 import * as a37 from "./agent37.ts"
 import { origin } from "./auth.ts"
+import { ready } from "./github.ts"
 import * as relay from "./relay.ts"
 import { reach } from "./rent-reach.ts"
 import { hourly, type Size } from "./rent-sizes.ts"
@@ -162,6 +163,15 @@ export function rentSince(
 
 let problem: string | undefined
 let refused: { spent: Spent; instance: string } | undefined
+/** Why the repositories cannot be reached. A dead key stops every workspace, so it is said at once and not only when work waits. */
+function unreachable(waiting: Project[]): Spent | undefined {
+  const dead = all("project").filter(p => !p.archived).map(reach).find(r => r?.dead)
+  if (dead) return { why: dead.why!, owner: true }
+  for (const p of waiting) {
+    const r = reach(p)
+    if (r && !r.ok) return { why: `${p.name}: ${r.why}`, owner: false }
+  }
+}
 let halted: boolean | undefined
 let written = ""
 let writtenAt = 0
@@ -192,7 +202,7 @@ function tell(reason: string | undefined, owner = false) {
 /** What Ichor itself needs, to lend it to the machines through the relay. */
 const NEEDS = { MODEL_URL: "the address of your model proxy", MODEL_KEY: "the key of your model proxy", GITHUB_TOKEN: "a token for GitHub" }
 const missing = () => {
-  const lacking = Object.entries(NEEDS).filter(([name]) => !secret(name)).map(([name, what]) => `${what} (${name})`)
+  const lacking = Object.entries(NEEDS).filter(([name]) => name === "GITHUB_TOKEN" ? !ready() : !secret(name)).map(([name, what]) => `${what} (${name})`)
   if (!origin) lacking.unshift("the address under which machines reach it (ICHOR_ORIGIN)")
   if (lacking.length) return `No machine can be made. Ichor still needs ${new Intl.ListFormat("en").format(lacking)}.`
 }
@@ -221,8 +231,8 @@ git config --global user.email >/dev/null || git config --global user.email icho
 printf '%s://ichor:%s@%s\\n' "\${ICHOR_ORIGIN%%://*}" "$ICHOR_MODEL_KEY" "\${ICHOR_ORIGIN#*://}" > ~/.git-credentials
 code=$(curl -s -m 20 -o ~/.ichor/models.json -w '%{http_code}' -H "Authorization: Bearer $ICHOR_MODEL_KEY" "$ANTHROPIC_BASE_URL/v1/models") || true
 [ "$code" = 200 ] || { echo "The machine cannot use the models through Ichor at $ICHOR_ORIGIN (HTTP $code)." >&2; exit 3; }
-command -v t3 claude codex opencode >/dev/null && [ "$(command -v t3 claude codex opencode | wc -l)" = 4 ] ||
-  npm install -g --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code,opencode-ai "t3@$T3_VERSION" @anthropic-ai/claude-code @openai/codex opencode-ai >~/.ichor/npm.log 2>&1 ||
+[ "$(command -v t3 claude codex opencode bun | wc -l)" = 5 ] ||
+  npm install -g --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code,opencode-ai,bun "t3@$T3_VERSION" @anthropic-ai/claude-code @openai/codex opencode-ai bun >~/.ichor/npm.log 2>&1 ||
   { tail -3 ~/.ichor/npm.log >&2; exit 4; }
 printf 'model_provider = "ichor"\\n[model_providers.ichor]\\nname = "Ichor"\\nbase_url = "%s/v1"\\nenv_key = "ICHOR_MODEL_KEY"\\nwire_api = "responses"\\n' "$ANTHROPIC_BASE_URL" > ~/.codex/config.toml
 node -e '
@@ -385,6 +395,11 @@ let grown = 0
 let looked = 0
 let compared = 0
 
+function waitingProjects(now = Date.now()): Project[] {
+  const w = wanting()
+  return now - w.at < 15_000 ? w.projects.flatMap(id => get("project", id) ?? []) : []
+}
+
 function tick(opts: { patienceMs?: number; retryMs?: number; lookMs?: number; settleMs?: number } = {}) {
   const patienceMs = opts.patienceMs ?? PATIENCE_MS
   const retryMs = opts.retryMs ?? RETRY_MS
@@ -410,8 +425,7 @@ function tick(opts: { patienceMs?: number; retryMs?: number; lookMs?: number; se
   // Money comes first: at the limit everything sleeps. Running programs sleep with it and go on after the wake.
   const spent: Spent | undefined = over(list.filter(awake).map(s => s.rented.instance), 2)
     ?? (wallet?.past_due ? { why: "The account at Agent 37 is past due.", owner: true } : undefined)
-  const waiting = wanting()
-  const projects = now - waiting.at < 15_000 ? waiting.projects.flatMap(id => get("project", id) ?? []) : []
+  const projects = waitingProjects(now)
   const fits = (s: Server) => projects.some(p => allowed(p, s))
   // A workspace whose repository the key cannot write to would get a machine that can do nothing for it.
   const grows = projects.filter(p => allowed(p, { id: "a37-new", ssh: null, on: true, rented: { instance: "", state: "making", made: now, project: p.id } }) && reach(p)?.ok)
@@ -479,7 +493,7 @@ export async function runElastic(opts: { tickMs?: number; patienceMs?: number; r
         rentOn: rent().on,
         halted,
         spent,
-        barred: refused?.spent,
+        barred: refused?.spent ?? (hasKey && rent().on ? unreachable(waitingProjects()) : undefined),
         pastDue,
         missing: rent().on ? missing() : undefined,
         problem,
