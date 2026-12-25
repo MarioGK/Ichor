@@ -4,14 +4,17 @@ import type { Server as Listener } from "bun"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { care, careNow, undo } from "./care.ts"
 import { defaults, elastic, go, stopAll } from "./elastic.ts"
+import { handleFilm } from "./film.ts"
 import { startFresh, wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
 import { habits, removeHabit, setHabit } from "./habits.ts"
+import { heifFiles } from "./heif.ts"
 import { history } from "./history.ts"
 import * as homeFolder from "./home.ts"
 import { speak } from "./leaders.ts"
 import { chooseLogo, logos, LogoTooBig, serveLogo, uploadOwn } from "./logo.ts"
 import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
+import { parts } from "./parts.ts"
 import * as push from "./push.ts"
 import * as quota from "./quota.ts"
 import { act, archiveProject, engine } from "./quests.ts"
@@ -39,6 +42,7 @@ const files = new Map<string, { body: Blob; cache: string }>()
 const brand = { "/icon.svg": "icon.svg", "/touch.png": "apple-touch-180.png", "/app-192.png": "app-192.png", "/app-512.png": "app-512.png", "/app-maskable-512.png": "app-maskable-512.png", "/badge.png": "badge-96.png" }
 for (const [path, name] of Object.entries(brand)) files.set(path, { body: Bun.file(new URL(`./web/brand/${name}`, import.meta.url)), cache: "public, max-age=86400" })
 files.set("/sw.js", { body: Bun.file(new URL("./web/sw.js", import.meta.url)), cache: "no-cache" })
+for (const [p, f] of heifFiles) files.set(p, f)
 // Bun's own route for a page takes no headers, so outside of development Ichor bundles the page at its start and sends it itself.
 if (!dev) {
   const built = await Bun.build({ entrypoints: [fileURLToPath(new URL("./web/index.html", import.meta.url))], minify: true, publicPath: "/", define: { "process.env.NODE_ENV": '"production"' } })
@@ -551,6 +555,23 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     // The recording is kept, whether or not the speech service can read it.
     const heard = await transcribe(file.id).catch((e: unknown) => { console.error("Voice:", e instanceof Error ? e.message : e); return undefined })
     return Response.json({ ...file, text: heard })
+  }
+  if (first === "media" && rest === "up" && extra === undefined) {
+    if (r.method !== "GET" && r.method !== "HEAD" ? !ours(r) : r.headers.has("origin") && !ours(r)) return wrong(403, "Wrong origin.")
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    return parts(r, me, { stopping, timeout: sec => s.timeout(r, sec) })
+  }
+  if (first === "media" && rest && more === "film" && extra === undefined && r.method === "POST") {
+    if (!ours(r)) return wrong(403, "Wrong origin.")
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    if (stopping) return wrong(503, "Ichor is restarting.")
+    if (tooMany(`film ${me.id}`, me.owner ? 600 : 60)) return wrong(429, "That was too much at once. Wait a moment.")
+    s.timeout(r, 255)
+    const rawTimeout = Number(process.env.ICHOR_SPEECH_TIMEOUT_MS)
+    const transcribeTimeoutMs = Number.isFinite(rawTimeout) && rawTimeout >= 500 ? rawTimeout : 25_000
+    return handleFilm(r, me, rest, { transcribeTimeoutMs })
   }
   if (first === "media" && rest && more === undefined && reads) {
     const me = session(r)

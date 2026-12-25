@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { badge, eventReason, partialNote, say, usual, type Usual } from "../status.ts"
 import type { Happened, Leader, Media, Project, Quest, Room, Task, User } from "../types.ts"
 import { Attachment } from "./chat.tsx"
+import { attachMarked } from "./composer.tsx"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useTasks } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { MainButton, NowNext, StepLine } from "./now.tsx"
@@ -404,6 +405,12 @@ export function QuestPageView({
   }
 
   const canAct = !locked
+  const markProof = canAct
+    ? (file: File) => attachMarked(q.project, { project: q.project }, file, {
+        prefix: q.n !== undefined ? `About quest ${q.n}, "${q.title}": ` : `About "${q.title}": `,
+        open: `w/${q.project}`,
+      })
+    : undefined
   const showNeeds = canAct && status.needs
   const delivered = q.state === "delivered"
   const showShotsInHero = (delivered || q.state === "push?") && !!q.shots?.length
@@ -536,14 +543,14 @@ export function QuestPageView({
                 <Markdown text={q.look} />
               </div>}
               {!!q.shots?.length && <div className="qp-shots">
-                <Shots shots={q.shots} />
+                <Shots shots={q.shots} onMark={markProof} />
               </div>}
             </div>}
 
             {delivered && q.planFile && <div className="qp-plan-link-row"><a className="button quiet qp-plan-link" href={folderHref(q.planFile)}><Icon name="folder" size={15} />Plan in the folder</a></div>}
 
             {!delivered && showShotsInHero && <div className="qp-delivered" data-target="shots">
-              <Shots shots={q.shots} />
+              <Shots shots={q.shots} onMark={markProof} />
             </div>}
           </div>
         </section>
@@ -575,7 +582,7 @@ export function QuestPageView({
           {!!q.media?.length && <div className="qp-sub">
             <h3>Files</h3>
             <ul className="qp-media">
-              {q.media.map(id => <li key={id}><Attachment id={id} media={media.find(x => x.id === id)} /></li>)}
+              {q.media.map(id => <li key={id}><Attachment id={id} media={media.find(x => x.id === id)} onMark={markProof} /></li>)}
             </ul>
           </div>}
         </section>}
@@ -667,7 +674,7 @@ export function QuestPageView({
             </div>}
 
             {hasDetailShots && <div className="qp-detail-block" data-target="shots">
-              <Shots shots={q.shots} />
+              <Shots shots={q.shots} onMark={markProof} />
             </div>}
 
             <LeftOver q={q} />

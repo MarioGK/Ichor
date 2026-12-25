@@ -1,11 +1,13 @@
 /** Where a message is written: the text stays as a draft, files go up at once, and sending does not wait for them. */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { hide } from "../secret.ts"
+import { attachActive, startAttach, type AttachFile } from "./attach.ts"
 import { holds, useLive } from "./live.ts"
 import { enqueue, makeId, removeQueued, useOutbox, type OutboxItem, type Target } from "./outbox.ts"
-import { Icon, size } from "./ui.tsx"
+import { Tray } from "./tray.tsx"
+import { go, Icon } from "./ui.tsx"
 
-type File_ = { key: string; name: string; type: string; size: number; id?: string; part: number; preview?: string; error?: string; stop?: () => void }
+type File_ = AttachFile
 type Box = { text: string; files: File_[]; queued: boolean; note: string }
 export type { Target }
 
@@ -14,13 +16,32 @@ const boxes = new Map<string, Box>()
 const listeners = new Set<() => void>()
 const subscribe = (f: () => void) => (listeners.add(f), () => void listeners.delete(f))
 const sends = new Map<string, () => void>()
+let speechOn = false
+let unloading = false
+if (typeof addEventListener === "function") {
+  addEventListener("pagehide", () => { unloading = true })
+  addEventListener("pageshow", () => { unloading = false })
+}
+let pendingFocus: { chat: string; atEndOfFirstLine?: boolean } | undefined
+
 function box(chat: string): Box {
   let b = boxes.get(chat)
   if (!b) {
     let files: File_[] = [], text = ""
     try {
       const raw = JSON.parse(localStorage.getItem(`files ${chat}`) ?? "[]")
-      if (Array.isArray(raw)) files = raw.filter(f => f && typeof f === "object" && typeof f.id === "string").map(f => ({ ...f, part: 1 }))
+      if (Array.isArray(raw)) {
+        files = raw.flatMap((f): File_[] => {
+          if (!f || typeof f !== "object") return []
+          if (typeof f.id === "string" && f.pending !== true) {
+            return [{ key: typeof f.key === "string" ? f.key : makeId(), name: String(f.name ?? "file"), type: String(f.type ?? "application/octet-stream"), size: Number(f.size ?? 0), id: f.id, ready: true, part: 1, ...(typeof f.quiet === "string" && { quiet: f.quiet }) }]
+          }
+          if (f.pending === true) {
+            return [{ key: typeof f.key === "string" ? f.key : makeId(), name: String(f.name ?? "file"), type: String(f.type ?? "application/octet-stream"), size: Number(f.size ?? 0), ready: false, part: 0, error: "This file was still on its way. Choose it again.", retry: false }]
+          }
+          return []
+        })
+      }
     } catch {}
     try { text = localStorage.getItem(`draft ${chat}`) ?? "" } catch {}
     boxes.set(chat, b = { text, files, queued: false, note: "" })
@@ -30,44 +51,86 @@ function box(chat: string): Box {
 function change(chat: string, x: Partial<Box>) {
   const next = { ...box(chat), ...x }
   boxes.set(chat, next)
-  try {
+  if (!unloading) try {
     const draft = hide(next.text)
     if (draft) localStorage.setItem(`draft ${chat}`, draft); else localStorage.removeItem(`draft ${chat}`)
-    const done = next.files.filter(f => f.id).map(({ key, name, type, size, id }) => ({ key, name, type, size, id }))
-    if (done.length) localStorage.setItem(`files ${chat}`, JSON.stringify(done)); else localStorage.removeItem(`files ${chat}`)
+    const saved: Record<string, unknown>[] = []
+    for (const f of next.files) {
+      if (f.ready && f.id) saved.push({ key: f.key, name: f.name, type: f.type, size: f.size, id: f.id, ...(f.quiet && { quiet: f.quiet }) })
+      else if (!f.ready && !f.error) saved.push({ key: f.key, name: f.name, type: f.type, size: f.size, pending: true })
+    }
+    if (saved.length) localStorage.setItem(`files ${chat}`, JSON.stringify(saved)); else localStorage.removeItem(`files ${chat}`)
   } catch {}
   for (const f of listeners) f()
-  if (next.queued && next.files.every(f => f.id)) sends.get(chat)?.()
+  if (next.queued && next.files.every(f => f.ready)) sends.get(chat)?.()
 }
 let recording = false
-holds.add(() => recording || [...boxes.values()].some(b => b.files.some(f => !f.id && !f.error)))
+holds.add(() => recording || attachActive() || [...boxes.values()].some(b => b.files.some(f => !f.ready && !f.error)))
 const patch = (chat: string, key: string, x: Partial<File_>) => change(chat, { files: box(chat).files.map(f => f.key === key ? { ...f, ...x } : f) })
 
-/** Sends one file. The answer of the server may carry the words of a recording. */
-function upload(chat: string, target: Target, file: Blob, name: string, heard?: (text?: string) => void) {
-  const key = makeId(), type = file.type || "application/octet-stream"
-  const x = new XMLHttpRequest()
-  const where = target.room ? `room=${encodeURIComponent(target.room)}` : `project=${encodeURIComponent(target.project!)}`
-  change(chat, { note: "", files: [...box(chat).files, { key, name, type, size: file.size, part: 0, preview: /^(image|video)\//.test(type) ? URL.createObjectURL(file) : undefined, stop: () => x.abort() }] })
-  x.open("POST", `/media?name=${encodeURIComponent(name)}&${where}`)
-  x.setRequestHeader("content-type", type)
-  x.upload.onprogress = e => { if (e.lengthComputable) patch(chat, key, { part: e.loaded / e.total }) }
-  const failed = (why: string) => { change(chat, { queued: false }); patch(chat, key, { error: why }) }
-  x.onerror = () => failed("The upload did not get through.")
-  x.onload = () => {
-    let r: any
-    try { r = JSON.parse(x.responseText) } catch {}
-    const id = r?.id ?? r?.media?.id
-    if (x.status >= 300 || typeof id !== "string") return failed(r?.wrong ?? r?.error ?? (x.responseText.slice(0, 200) || `Ichor did not take the file (${x.status}).`))
-    patch(chat, key, { id, part: 1 })
-    heard?.(typeof r.text === "string" ? r.text : r.media?.text)
-  }
-  x.send(file)
+/** Runs one file through look, prepare, upload, and (for videos) stills and words. */
+function upload(chat: string, target: Target, file: Blob, name: string, heard?: (text?: string) => void, opts?: { skipPrepare?: boolean }) {
+  const key = makeId()
+  const source = file instanceof File ? file : new File([file], name, { type: file.type || "application/octet-stream" })
+  const stop = startAttach({
+    chat,
+    target,
+    file: source,
+    name,
+    skipPrepare: opts?.skipPrepare,
+    speechEnabled: () => speechOn,
+    heard,
+    patch: x => patch(chat, key, x),
+    onError: (why, canRetry) => { change(chat, { queued: false }); patch(chat, key, { error: why, retry: canRetry, label: undefined }) },
+  })
+  change(chat, {
+    note: "",
+    files: [...box(chat).files, { key, name, type: source.type || "application/octet-stream", size: source.size, ready: false, part: 0, label: "Waiting…", source, target, skipPrepare: opts?.skipPrepare, heard, stop }],
+  })
+}
+function retry(chat: string, f: File_) {
+  if (!f.source || !f.target) return
+  if (f.preview) URL.revokeObjectURL(f.preview)
+  const stop = startAttach({
+    chat,
+    target: f.target,
+    file: f.source,
+    name: f.source.name || f.name,
+    skipPrepare: f.skipPrepare,
+    speechEnabled: () => speechOn,
+    heard: f.heard,
+    patch: x => patch(chat, f.key, x),
+    onError: (why, canRetry) => { change(chat, { queued: false }); patch(chat, f.key, { error: why, retry: canRetry, label: undefined }) },
+  })
+  patch(chat, f.key, { name: f.source.name || f.name, type: f.source.type || f.type, size: f.source.size, id: undefined, ready: false, part: 0, label: "Waiting…", quiet: undefined, preview: undefined, blob: undefined, error: undefined, retry: undefined, stop })
 }
 function drop(chat: string, f: File_) {
   f.stop?.()
   if (f.preview) URL.revokeObjectURL(f.preview)
-  change(chat, { files: box(chat).files.filter(x => x.key !== f.key) })
+  const next = box(chat).files.filter(x => x.key !== f.key)
+  change(chat, { files: next, ...(box(chat).queued && !next.length && !box(chat).text.trim() ? { queued: false } : {}) })
+}
+
+/** Attaches a marked picture copy without resizing or re-encoding it again, with an optional quest prefix line. */
+export function attachMarked(chat: string, target: Target, file: File, opts?: { prefix?: string; open?: string }): true | string {
+  const cur = box(chat)
+  if (cur.files.length >= 10) return "A message takes 10 files at most. Remove one first."
+  if (opts?.prefix) {
+    const old = cur.text
+    const trimmedPrefix = opts.prefix.trimEnd()
+    const nextText = !old.trim()
+      ? opts.prefix
+      : old.startsWith(trimmedPrefix)
+        ? old
+        : `${opts.prefix}\n${old}`.slice(0, 20_000)
+    if (nextText !== old) change(chat, { text: nextText, queued: false })
+  }
+  upload(chat, target, file, file.name, undefined, { skipPrepare: true })
+  if (opts?.open) {
+    pendingFocus = { chat, atEndOfFirstLine: !!opts.prefix }
+    go(opts.open)
+  }
+  return true
 }
 
 export function Outbox({ chat, open, onEdit }: { chat: string; open: boolean; onEdit?: (m: OutboxItem) => void }) {
@@ -124,6 +187,23 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
   const [at, setAt] = useState<{ from: number; word: string; on: number } | undefined>()
   const found = at ? names.filter(n => n.toLowerCase().startsWith(at.word.toLowerCase())).slice(0, 6) : []
   const live = useLive()
+  speechOn = speech
+
+  useEffect(() => {
+    if (pendingFocus?.chat !== chat) return
+    const want = pendingFocus
+    pendingFocus = undefined
+    requestAnimationFrame(() => {
+      const t = field.current
+      if (!t) return
+      t.focus()
+      if (want.atEndOfFirstLine) {
+        const nl = t.value.indexOf("\n")
+        const pos = nl === -1 ? t.value.length : nl
+        t.selectionStart = t.selectionEnd = pos
+      }
+    })
+  }, [chat, b.text])
 
   const add = (files: Iterable<File>) => {
     for (const f of files) {
@@ -135,7 +215,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
   const send = () => {
     const now = box(chat), text = now.text.trim(), media = now.files.filter(f => !f.error)
     if (!text && !media.length) return
-    if (media.some(f => !f.id)) return change(chat, { queued: true })
+    if (media.some(f => !f.ready)) return change(chat, { queued: true })
     if (now.files.some(f => f.error)) return change(chat, { queued: false, note: "Remove the file that failed, then send." })
     const res = enqueue({
       person: live.me?.id,
@@ -161,7 +241,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     removeQueued(m.id)
     const files: File_[] = (m.media ?? []).map(id => {
       const info = m.files?.find(f => f.id === id) ?? live.media.find(x => x.id === id)
-      return { key: makeId(), id, name: info?.name ?? "Attached file", type: info?.type ?? "application/octet-stream", size: info?.size ?? 0, part: 1 }
+      return { key: makeId(), id, name: info?.name ?? "Attached file", type: info?.type ?? "application/octet-stream", size: info?.size ?? 0, ready: true, part: 1 }
     })
     change(chat, { text: m.text, files, queued: false, note: "" })
     requestAnimationFrame(() => field.current?.focus())
@@ -206,20 +286,13 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     requestAnimationFrame(() => { t.focus(); t.selectionStart = t.selectionEnd = at!.from + name.length + 1 })
   }
 
-  return <form className="say" onSubmit={e => { e.preventDefault(); send() }}>
+  return <form className="say" onMouseDown={e => { if ((e.target as Element).closest("button")) e.preventDefault() }} onSubmit={e => { e.preventDefault(); send() }}>
     {dragging && <div className="drop">Drop to attach</div>}
     {found.length > 0 && <ul className="mentions" role="listbox" aria-label="People and Gods">
       {found.map((n, i) => <li key={n} role="option" aria-selected={i === at!.on}><button type="button" tabIndex={-1} onMouseDown={e => { e.preventDefault(); pick(n) }}>@{n}</button></li>)}
     </ul>}
     <Outbox chat={chat} open={open} onEdit={editQueued} />
-    {b.files.length > 0 && <ul className="tray" aria-label="Attached">
-      {b.files.map(f => <li key={f.key} data-wrong={f.error ? true : undefined}>
-        {f.preview && f.type.startsWith("image/") ? <img src={f.preview} alt="" /> : f.preview ? <video src={f.preview} muted preload="metadata" /> : f.id && f.type.startsWith("image/") ? <img src={`/media/${f.id}`} alt="" /> : <span className="kind"><Icon name={f.type.startsWith("audio/") ? "mic" : "file"} /></span>}
-        <span className="what"><b>{f.name}</b><small>{f.error ?? (f.id ? size(f.size) : `Uploading, ${Math.round(f.part * 100)}%`)}</small></span>
-        {!f.id && !f.error && <i style={{ width: `${f.part * 100}%` }} />}
-        <button type="button" className="icon-button" aria-label={`Remove ${f.name}`} onClick={() => drop(chat, f)}><Icon name="close" size={14} /></button>
-      </li>)}
-    </ul>}
+    <Tray files={b.files} onDrop={f => drop(chat, f)} onRetry={f => retry(chat, f)} onAttachMarked={file => attachMarked(chat, target(box(chat).text), file)} />
     <div className="write">
       <input ref={picker} type="file" multiple hidden onChange={e => { add(e.target.files ?? []); e.target.value = "" }} />
       <button type="button" className="icon-button" aria-label="Attach files" title="Attach files" onClick={() => picker.current!.click()}><Icon name="clip" /></button>

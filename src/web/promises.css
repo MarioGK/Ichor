@@ -92,42 +92,10 @@
   text-align: center;
 }
 
-/* --- Picture modal dialog --- */
-
-.shot-dialog {
-  margin: auto;
-  padding: 0;
-  border: 1px solid var(--seam-2);
-  border-radius: 15px;
-  background: var(--plate);
-  color: var(--text);
-  max-width: min(92vw, 920px);
-  max-height: 90dvh;
-  overflow: auto;
-  box-shadow: 0 20px 54px #000b;
-}
-.shot-dialog::backdrop { background: #000c }
-.shot-viewer { display: grid; gap: 10px; padding: 12px 14px 14px }
-.shot-viewer-head { display: flex; align-items: center; justify-content: space-between; gap: 10px }
-.shot-close { min-height: 36px; padding: 6px 12px; font-size: 13.5px }
-.shot-viewer img {
-  display: block;
-  max-width: 100%;
-  max-height: 72dvh;
-  width: auto;
-  height: auto;
-  margin: 0 auto;
-  border-radius: 9px;
-  border: 1px solid var(--seam);
-  background: var(--ground);
-}
-.shot-viewer-cap { font-size: 13.5px; color: var(--text); line-height: 1.4; overflow-wrap: anywhere }
-
 /* --- Touch-friendly button height on phones --- */
 
 @media (max-width: 759px), (pointer: coarse) {
   .anyway,
-  .shot-close,
   .quest .orders button,
   .quest .open,
   .suggest-card .orders button { min-height: 44px }
