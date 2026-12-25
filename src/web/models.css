@@ -1003,15 +1003,17 @@ body[data-mp-open="1"] .panel {
 /* --- Reduced motion & high contrast --- */
 
 @media (prefers-reduced-motion: reduce) {
-  .mp-backdrop,
-  .mp-popover,
-  .mp-sheet,
-  .mp-rail-bar,
-  .mp-panel *,
-  .mp-panel *::before,
-  .mp-panel *::after {
-    animation: none !important;
-    transition: none !important;
+  :root:not([data-motion="anyway"]) {
+    .mp-backdrop,
+    .mp-popover,
+    .mp-sheet,
+    .mp-rail-bar,
+    .mp-panel *,
+    .mp-panel *::before,
+    .mp-panel *::after {
+      animation: none !important;
+      transition: none !important;
+    }
   }
 }
 

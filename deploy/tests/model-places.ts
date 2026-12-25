@@ -7,24 +7,26 @@
  *    - Workspace chat head: owner sees model button, reading notice while God turn active, archived workspace static
  *    - Room chat head: owner sees single-God and multi-God entries with God name prefix and "everywhere" notice;
  *      guest renders empty string (no name, no button, no empty space)
- *    - Quest's own models: pre-plan shows Leader/Party/Judge/Helpers; post-plan hides Leader; own override shows
+ *    - Quest's own models: pre-plan shows Leader/Party/Angel/Helpers; post-plan hides Leader; own override shows
  *      "As in the workspace"; finished quests (delivered/stopped), archived workspaces and guests hide it
- *    - Waiting quest at a limit: MainButton keeps say().act and adds "Other models" ModelPick with allowed models
- *      on top (`first`), each with "At its limit until ...", and the rest of the catalog below
+ *    - Waiting quest at a limit: MainButton keeps say().act and adds "Other models" ModelPick with Allowed models
+ *      on top (`first`), each with "At its limit until ...", and the maker rail for the rest of the catalog
  * 3. Real headless Chromium verification (360px, 390px, 1440px, dark & light, long model name, owner & guest):
  *    - 360px phone: chat head does not wrap, overflow or grow taller; long model name shortens with ellipsis;
  *      tap target >= 44px high; bottom sheet opens cleanly
- *    - Workspace chat head: changing God model persists, server posts one chat line, no duplicate client notice;
+ *    - Workspace chat head: clicking a model takes it at once with its fitting level and stays open at .mp-levels;
+ *      picking a level closes; server ends with ONE chat line (replacing the earlier one), no duplicate client notice;
  *      while God is reading, selector says "The answer under way still comes from ..."
  *    - Archived workspace: model name shows without a button
  *    - Multi-God room (owner): both Gods shown with names, selector says "This changes the God of ... everywhere,
- *      not only in this room.", changing shows notice() for owner alone and persists
+ *      not only in this room.", maker rail reaches Anthropic models, changing shows notice() for owner alone and persists
  *    - Room (guest): sees no model name, no button, no empty space, and makes ZERO requests to /models
- *    - Quest page: closed "Models for this quest" near Threads, hides Leader after plan, sets and takes back
- *      ("As in the workspace") a quest's own model, absent on finished quest
+ *    - Quest page: closed "Models for this quest" near Threads, hides Leader after plan, maker rail reaches Google models,
+ *      sets and takes back ("As in the workspace") a quest's own model, absent on finished quest
  *    - Waiting quest at a limit (in small card & quest page): "Other models" opens without triggering a card behind
  *      it and is not clipped by card overflow; allowed limited models appear on top with "At its limit until ...";
- *      choosing a model sends quest.model and ends the wait
+ *      clicking a model only marks it (.mp-use-btn says "Use anyway" when limited, "Use" otherwise); maker rail
+ *      reaches OpenAI models and .mp-use-btn sends quest.model and ends the wait
  *    - Optional --shots flag saves 3 PNGs under $HOME/ichor/shots/
  */
 import { Database } from "bun:sqlite"
@@ -381,9 +383,10 @@ function makeCatalog(list: ModelList = sampleList): ModelsHook {
     `Open LimitModels must show Allowed models on top with At its limit until: ${limitOpenHtml}`)
   const allowedIdx = limitOpenHtml.indexOf("Allowed models")
   const opusIdx = limitOpenHtml.indexOf("Claude Opus 5.6")
-  const astraIdx = limitOpenHtml.indexOf("GPT-6.3 Astra")
-  need(allowedIdx > 0 && opusIdx > allowedIdx && astraIdx > opusIdx,
-    "Allowed models from q.wants.models must appear before the rest of the catalog")
+  need(allowedIdx > 0 && opusIdx > allowedIdx,
+    "Allowed models from q.wants.models must appear under Allowed models")
+  need(limitOpenHtml.includes("mp-rail") && limitOpenHtml.includes('data-rail="maker-OpenAI"') && !limitOpenHtml.includes("GPT-6.3 Astra"),
+    "Open LimitModels must show maker rail for the rest of the catalog instead of listing non-allowed makers on opening")
 
   const qWantsNone: Quest = {
     ...qWants,
@@ -459,6 +462,21 @@ async function waitFor(cdp: CDP, expr: string, what: string, ms = 8_000) {
     await Bun.sleep(60)
   }
   throw new Error(`Timed out waiting for: ${what}`)
+}
+
+async function openMaker(cdp: CDP, maker: string, expectText?: string) {
+  const sel = `button.mp-rail-btn[data-rail="maker-${maker}"]`
+  const ok = await cdp.eval<boolean>(`(() => {
+    const b = document.querySelector(${JSON.stringify(sel)});
+    if (!b) return false;
+    b.click();
+    return true;
+  })()`)
+  need(ok, `Maker rail button not found: ${sel}`)
+  if (expectText) {
+    await waitFor(cdp, `[...document.querySelectorAll(".mp-row")].some(r => (r.textContent || "").includes(${JSON.stringify(expectText)}))`,
+      `maker ${maker} list shows ${expectText}`)
+  }
 }
 
 async function startLiveServer() {
@@ -875,15 +893,30 @@ async function runBrowserChecks(writeShots: boolean) {
       await cdp.shot(join(shotsDir, "model-places-desktop-dark.png"))
     }
 
-    // Change Forge's God model to Gemini Neon, high -> server writes one chat line, NO second client .notices toast!
-    await waitFor(cdp, `[...document.querySelectorAll(".mp-popover .mp-row")].some(r => r.textContent.includes("Gemini Neon"))`, "the list has Gemini Neon")
-    await cdp.eval(`[...document.querySelectorAll(".mp-popover .mp-row")].find(r => r.textContent.includes("Gemini Neon")).click()`)
+    // Change Forge's God model to Gemini Neon, high -> click takes Gemini Neon with medium at once (picker stays open),
+    // level click sets high and closes; server ends with ONE chat line (replacing the earlier one), NO second client toast!
+    await waitFor(cdp, `[...document.querySelectorAll(".mp-popover .mp-row")].some(r => (r.textContent || "").includes("Gemini Neon"))`, "the opening list has Gemini Neon")
+    await cdp.eval(`[...document.querySelectorAll(".mp-popover .mp-row")].find(r => (r.textContent || "").includes("Gemini Neon")).click()`)
     await waitFor(cdp, `document.querySelector(".mp-levels")?.textContent?.includes("Gemini Neon")`, "Neon levels shown")
-    await cdp.eval(`[...document.querySelectorAll(".mp-level-btn")].find(b => b.textContent.includes("High")).click()`)
+    await waitFor(cdp, `document.querySelector(".mp-head-btn")?.textContent?.includes("Gemini Neon, medium")`,
+      "Forge God updated at once to Gemini Neon, medium while picker stayed open")
+    const neonRadioOk = await cdp.eval<boolean>(`(() => {
+      const med = [...document.querySelectorAll(".mp-level-btn")].find(b => (b.textContent || "").includes("Medium"));
+      return Boolean(med && med.getAttribute("role") === "radio" && med.getAttribute("aria-checked") === "true");
+    })()`)
+    need(neonRadioOk, "Medium level button must have role=radio and aria-checked=true")
+    await cdp.eval(`[...document.querySelectorAll(".mp-level-btn")].find(b => (b.textContent || "").includes("High")).click()`)
     await waitFor(cdp, `!document.querySelector(".mp-popover")`, "popover closed")
     await waitFor(cdp, `document.querySelector(".mp-head-btn")?.textContent?.includes("Gemini Neon, high")`, "Forge God updated in head")
     await waitFor(cdp, `document.querySelector(".gchat-stream")?.textContent?.includes("From your next message on I think with Gemini Neon, high.")`,
       "Server posted one chat line in workspace chat")
+    const chatLines = await cdp.eval<{ text: string; count: number }>(`(() => {
+      const text = document.querySelector(".gchat-stream")?.textContent || "";
+      const matches = text.match(/From your next message on I think with/g) || [];
+      return { text, count: matches.length };
+    })()`)
+    need(chatLines.count === 1 && !chatLines.text.includes("Gemini Neon, medium"),
+      `Changing God model then level must end with ONE chat line (the last one), saw count=${chatLines.count}`)
     const workspaceToast = await cdp.eval<string>(`document.querySelector(".gt-notices")?.textContent || ""`)
     need(!workspaceToast.includes("thinks with"), `Workspace chat must not show a second client notice, saw: ${workspaceToast}`)
 
@@ -896,29 +929,39 @@ async function runBrowserChecks(writeShots: boolean) {
     })()`)
     await cdp.eval(`document.querySelector('[data-quest="q-wants"] .mp-limit-trigger').click()`)
     await waitFor(cdp, `document.querySelector(".mp-popover")`, "Limit selector opened from quest card")
-    const cardChecks = await cdp.eval<{ stayed: boolean; inBody: boolean; notClipped: boolean; allowedTop: boolean; hasUntil: boolean; hasRest: boolean }>(`(() => {
+    const cardChecks = await cdp.eval<{ stayed: boolean; inBody: boolean; notClipped: boolean; allowedTop: boolean; hasUntil: boolean; hasOpenAiRail: boolean }>(`(() => {
       const pop = document.querySelector(".mp-popover");
       const popRect = pop.getBoundingClientRect();
       const text = pop.textContent || "";
-      const groups = [...pop.querySelectorAll(".mp-group-head")].map(el => el.textContent);
+      const groups = [...pop.querySelectorAll(".mp-group-head")].map(el => (el.textContent || "").trim());
       return {
         stayed: location.hash === window.__hashBefore && !document.querySelector(".gq-page"),
         inBody: pop.parentElement === document.body,
         notClipped: popRect.height >= 200 && popRect.width >= 300,
-        allowedTop: groups[0] === "Allowed models",
+        allowedTop: Boolean(groups[0]?.includes("Allowed models")),
         hasUntil: text.includes("At its limit until"),
-        hasRest: text.includes("GPT-6.3 Astra"),
+        hasOpenAiRail: Boolean(pop.querySelector('button.mp-rail-btn[data-rail="maker-OpenAI"]')),
       };
     })()`)
     need(cardChecks.stayed, "Clicking Other models must not open the quest card behind it")
     need(cardChecks.inBody && cardChecks.notClipped, "Limit selector popover must portal to document.body and not be cut off by card overflow")
-    need(cardChecks.allowedTop && cardChecks.hasUntil && cardChecks.hasRest,
-      `Limit selector groups/limits/rest wrong: ${JSON.stringify(cardChecks)}`)
+    need(cardChecks.allowedTop && cardChecks.hasUntil && cardChecks.hasOpenAiRail,
+      `Limit selector groups/limits/rail wrong: ${JSON.stringify(cardChecks)}`)
 
-    // Choose GPT-6.3 Astra (outside allowed!) -> sends quest.model, ends the wait!
-    await cdp.eval(`[...document.querySelectorAll(".mp-popover .mp-row")].find(r => r.textContent.includes("GPT-6.3 Astra")).click()`)
-    await waitFor(cdp, `document.querySelector(".mp-levels")?.textContent?.includes("GPT-6.3 Astra")`, "Astra levels shown")
-    await cdp.eval(`[...document.querySelectorAll(".mp-level-btn")].find(b => b.textContent.includes("High")).click()`)
+    // At a limit, clicking a limited model only marks it and .mp-use-btn says "Use anyway".
+    await cdp.eval(`[...document.querySelectorAll(".mp-popover .mp-row")].find(r => (r.textContent || "").includes("Claude Opus 5.6")).click()`)
+    await waitFor(cdp, `document.querySelector(".mp-use-btn")?.textContent?.includes("Use anyway")`, "Limited model marked with Use anyway button")
+    const stillWaitingAfterLimited = await cdp.eval<boolean>(`Boolean(document.querySelector(".mp-popover")) && Boolean(document.querySelector('[data-quest="q-wants"] .mp-limit-trigger'))`)
+    need(stillWaitingAfterLimited, "Clicking a limited model at a limit must only mark it without ending the wait")
+
+    // Choose GPT-6.3 Astra via OpenAI maker rail (outside allowed!) -> click only marks it, .mp-use-btn ("Use") finishes and ends the wait!
+    await openMaker(cdp, "OpenAI", "GPT-6.3 Astra")
+    await cdp.eval(`[...document.querySelectorAll(".mp-popover .mp-row")].find(r => (r.textContent || "").includes("GPT-6.3 Astra")).click()`)
+    await waitFor(cdp, `document.querySelector(".mp-levels")?.textContent?.includes("GPT-6.3 Astra") && document.querySelector(".mp-use-btn")?.textContent?.trim() === "Use"`,
+      "Astra marked with levels and Use button")
+    const stillWaitingAfterAstra = await cdp.eval<boolean>(`Boolean(document.querySelector(".mp-popover")) && Boolean(document.querySelector('[data-quest="q-wants"] .mp-limit-trigger'))`)
+    need(stillWaitingAfterAstra, "Clicking GPT-6.3 Astra at a limit must only mark it without ending the wait")
+    await cdp.eval(`document.querySelector(".mp-use-btn").click()`)
     await waitFor(cdp, `!document.querySelector(".mp-popover")`, "Limit popover closed")
     await waitFor(cdp, `!document.querySelector('[data-quest="q-wants"] .mp-limit-trigger')`, "Choosing model ends the limit wait")
 
@@ -952,9 +995,10 @@ async function runBrowserChecks(writeShots: boolean) {
 
     await cdp.eval(`document.querySelector('.mp-qm-row[data-tier="party"] .mp-trigger').click()`)
     await waitFor(cdp, `document.querySelector(".mp-popover")`, "Quest Party model selector open")
-    await cdp.eval(`[...document.querySelectorAll(".mp-popover .mp-row")].find(r => r.textContent.includes("Gemini Helium")).click()`)
+    await openMaker(cdp, "Google", "Gemini Helium")
+    await cdp.eval(`[...document.querySelectorAll(".mp-popover .mp-row")].find(r => (r.textContent || "").includes("Gemini Helium")).click()`)
     await waitFor(cdp, `document.querySelector(".mp-levels")?.textContent?.includes("Gemini Helium")`, "Helium levels shown")
-    await cdp.eval(`[...document.querySelectorAll(".mp-level-btn")].find(b => b.textContent.includes("Medium")).click()`)
+    await cdp.eval(`[...document.querySelectorAll(".mp-level-btn")].find(b => (b.textContent || "").includes("Medium")).click()`)
     await waitFor(cdp, `!document.querySelector(".mp-popover")`, "Quest Party selector closed")
     await waitFor(cdp, `document.querySelector('.mp-qm-row[data-tier="party"] .mp-qm-reset')?.textContent?.includes("As in the workspace")`,
       "Own Party model saved and As in the workspace button appeared")
@@ -1000,9 +1044,10 @@ async function runBrowserChecks(writeShots: boolean) {
     await waitFor(cdp, `document.querySelector(".mp-popover")`, "Room Forge popover open")
     const roomWarn = await cdp.eval<boolean>(`document.querySelector(".mp-popover").textContent.includes("This changes the God of Forge everywhere, not only in this room.")`)
     need(roomWarn, "Room selector must state it changes the God everywhere")
-    await cdp.eval(`[...document.querySelectorAll(".mp-popover .mp-row")].find(r => r.textContent.includes("Claude Haiku 5.5")).click()`)
+    await openMaker(cdp, "Anthropic", "Claude Haiku 5.5")
+    await cdp.eval(`[...document.querySelectorAll(".mp-popover .mp-row")].find(r => (r.textContent || "").includes("Claude Haiku 5.5")).click()`)
     await waitFor(cdp, `document.querySelector(".mp-levels")?.textContent?.includes("Claude Haiku 5.5")`, "Haiku levels shown")
-    await cdp.eval(`[...document.querySelectorAll(".mp-level-btn")].find(b => b.textContent.includes("Low")).click()`)
+    await cdp.eval(`[...document.querySelectorAll(".mp-level-btn")].find(b => (b.textContent || "").includes("Low")).click()`)
     await waitFor(cdp, `!document.querySelector(".mp-popover")`, "Room popover closed")
     await waitFor(cdp, `document.querySelector(".gt-notices")?.textContent?.includes("God of Forge thinks with Claude Haiku 5.5, low")`,
       "Room model change must show short notice() to owner")
