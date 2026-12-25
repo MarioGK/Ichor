@@ -31,7 +31,7 @@ import { hearOwn, ownName } from "./own.ts"
 import { hearQuota, quotas } from "./quota-live.ts"
 import { act, archiveProject, byHand, engine, setQuestModel } from "./quests.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
-import { lookKey } from "./reply.ts"
+import { lookKey, NEWS_KEY } from "./reply.ts"
 import { inside, isMember, roleOf, seen } from "./member.ts"
 import type { OrderName } from "./rights.ts"
 import * as shared from "./shared.ts"
@@ -142,7 +142,8 @@ function setProject(x: Record<string, unknown>) {
   if (x.servers !== undefined) change.servers = list(x.servers, 100, s => match(s, SERVER, "That is no server."))
   if (x.push !== undefined) change.push = one(x.push, ["alone", "ask"])
   if (x.live !== undefined) { const s = text(x.live, 2_000).trim(); change.live = s ? goodAddress(s) : undefined }
-  if (x.allowed !== undefined) change.allowed = tiers(x.allowed, v => list(v, 20, model))
+  // Only the named ones change, so that two people who each change another one keep both.
+  if (x.allowed !== undefined) change.allowed = { ...old?.allowed, ...tiers(x.allowed, v => list(v, 20, model)) }
   if (x.routing !== undefined) change.routing = hide(text(x.routing, 2_000)).slice(0, 2_000)
   if (x.fallback !== undefined) change.fallback = one(x.fallback, ["auto", "ask"])
   const archived = opt(x.archived, flag)
@@ -294,9 +295,45 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
   feast(x, me) {
     const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
     const old = get("user", me.id)
+    let seedNews: number | undefined
+    if (me.owner) {
+      const owners = all("user").filter(u => u.role === "owner" || u.id === me.id)
+      const hasNews = owners.some(u => typeof u.looked?.[NEWS_KEY] === "number")
+      if (!hasNews) {
+        let bestFeast: number | undefined
+        for (const u of owners) {
+          if (typeof u.feast === "number" && (bestFeast === undefined || u.feast > bestFeast)) bestFeast = u.feast
+        }
+        seedNews = bestFeast ?? at
+      }
+    }
     const feast = Math.max(old?.feast ?? 0, at)
-    if (old && old.feast === feast) return
-    save("user", old ? { ...old, feast } : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), feast })
+    if (seedNews === undefined && old && old.feast === feast) return
+    const looked = seedNews !== undefined ? { ...old?.looked, [NEWS_KEY]: seedNews } : old?.looked
+    save(
+      "user",
+      old
+        ? { ...old, feast, ...(looked !== undefined && { looked }) }
+        : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), feast, ...(looked !== undefined && { looked }) },
+    )
+  },
+  news(x, me) {
+    const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
+    const old = get("user", me.id)
+    let prev: number | undefined = typeof old?.looked?.[NEWS_KEY] === "number" ? old.looked[NEWS_KEY] : undefined
+    for (const u of all("user")) {
+      if (u.role !== "owner" && u.id !== me.id) continue
+      const v = u.looked?.[NEWS_KEY]
+      if (typeof v === "number" && (prev === undefined || v > prev)) prev = v
+    }
+    if (prev !== undefined && at <= prev) return
+    const looked = { ...old?.looked, [NEWS_KEY]: at }
+    save(
+      "user",
+      old
+        ? { ...old, looked }
+        : { id: me.id, name: "", email: "", role: "owner", at: Date.now(), looked },
+    )
   },
   look(x, me) {
     const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
@@ -307,7 +344,7 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     const prev = old?.looked?.[key] ?? 0
     const next = Math.max(prev, at)
     if (next <= prev) return
-    const looked = Object.fromEntries(Object.entries(old?.looked ?? {}).filter(([k, v]) => typeof v === "number" && k.startsWith("w:") && get("project", k.slice(2))))
+    const looked = Object.fromEntries(Object.entries(old?.looked ?? {}).filter(([k, v]) => typeof v === "number" && (k === NEWS_KEY || (k.startsWith("w:") && get("project", k.slice(2))))))
     looked[key] = next
     save("user", old ? { ...old, looked } : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), looked })
   },
@@ -691,10 +728,12 @@ const server = Bun.serve<Socket>({
       if (!me) return ws.close(4001, "Sign in again.")
       // Asks whether the connection still lives, which a phone that slept does not know.
       if (data === "?") return void ws.send(JSON.stringify({ mark: ws.data.mark?.() }))
-      let sayId: string | undefined
+      let sayId: string | undefined, ack: string | undefined
       try {
         const x = JSON.parse(String(data))
-        const { order, ...rest } = x ?? {}
+        const { order, ack: asked, ...rest } = x ?? {}
+        // Who sends an order with an `ack` hears whether it was done. A change in the settings says "Saved" only then.
+        if (typeof asked === "string" && /^[\w-]{1,40}$/.test(asked)) ack = asked
         if (order === "say" && typeof rest.id === "string" && rest.id.length <= 80) sayId = rest.id
         if (stopping) again("Ichor is restarting. Send it again in a moment.")
         if (typeof order !== "string" || !Object.hasOwn(orders, order)) no("Ichor does not know that.")
@@ -703,11 +742,12 @@ const server = Bun.serve<Socket>({
         if (order !== "typing" && order !== "search" && tooMany(`order ${me.id}`, me.owner ? 600 : 60)) again("That was too much at once. Wait a moment.")
         const answer = await orders[order as OrderName](rest, me, ws)
         if (answer) ws.send(JSON.stringify(answer))
+        if (ack) ws.send(JSON.stringify({ ack }))
       } catch (e) {
         const retry = e instanceof Retry
         const plain = retry || (e instanceof Error && e.constructor === Error)
         if (!plain) console.error(e)
-        ws.send(JSON.stringify({ wrong: plain ? e.message : "That did not work.", ...(sayId && { id: sayId, ...(retry && { again: true }) }) }))
+        ws.send(JSON.stringify({ ...(ack && { ack, again: retry }), wrong: plain ? e.message : "That did not work.", ...(sayId && { id: sayId, ...(retry && { again: true }) }) }))
       }
     },
     close(ws) { ws.data.off?.(); push.unlook(ws) },
