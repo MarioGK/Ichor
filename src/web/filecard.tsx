@@ -83,13 +83,12 @@ type ViewerModule = typeof import("./viewer.tsx")
 
 type HostState = {
   mod: ViewerModule | null
-  css: string | null
   pending: ViewerFile | null
   error: string | null
 }
 
-let host: HostState = { mod: null, css: null, pending: null, error: null }
-let loadPromise: Promise<{ mod: ViewerModule; css: string }> | null = null
+let host: HostState = { mod: null, pending: null, error: null }
+let loadPromise: Promise<ViewerModule> | null = null
 let requestSeq = 0
 let savedFocus: HTMLElement | null = null
 
@@ -98,17 +97,13 @@ const subscribeHost = (fn: () => void) => (hostListeners.add(fn), () => void hos
 const snapshotHost = () => host
 const emitHost = () => { for (const fn of hostListeners) fn() }
 
-function ensureViewer(): Promise<{ mod: ViewerModule; css: string }> {
-  if (host.mod && host.css !== null) return Promise.resolve({ mod: host.mod, css: host.css })
+function ensureViewer(): Promise<ViewerModule> {
+  if (host.mod) return Promise.resolve(host.mod)
   if (!loadPromise) {
-    loadPromise = Promise.all([
-      import("./viewer.tsx"),
-      import("./viewer.css", { with: { type: "text" } }),
-    ]).then(([mod, cssMod]) => {
-      const css = typeof cssMod.default === "string" ? cssMod.default : ""
-      host = { ...host, mod, css }
+    loadPromise = import("./viewer.tsx").then(mod => {
+      host = { ...host, mod }
       emitHost()
-      return { mod, css }
+      return mod
     }).catch(err => {
       loadPromise = null
       throw err
@@ -128,7 +123,7 @@ function cancelPending() {
 
 /** Opens a file in the in-chat viewer, loading the viewer module on first use. */
 export function openViewer(file: ViewerFile): void {
-  if (host.mod && host.css !== null) {
+  if (host.mod) {
     host.mod.openFile(file)
     return
   }
@@ -139,7 +134,7 @@ export function openViewer(file: ViewerFile): void {
   host = { ...host, pending: file, error: null }
   emitHost()
 
-  void ensureViewer().then(({ mod }) => {
+  void ensureViewer().then(mod => {
     if (requestSeq !== mySeq) return
     const target = savedFocus
     savedFocus = null
@@ -158,7 +153,7 @@ export function openViewer(file: ViewerFile): void {
 
 /** Mounted once in `app.tsx` beside `<Share />`. Loads `viewer.tsx` only when a file is opened. */
 export function Files() {
-  const { mod, css, pending, error } = useSyncExternalStore(subscribeHost, snapshotHost, snapshotHost)
+  const { mod, pending, error } = useSyncExternalStore(subscribeHost, snapshotHost, snapshotHost)
   const fallbackRef = useRef<HTMLDivElement>(null)
 
   // While the viewer module itself is still loading (or failed), capture Escape so the page behind never moves.
@@ -183,7 +178,6 @@ export function Files() {
   const ViewerFiles = mod?.Files
   return (
     <>
-      {css ? <style>{css}</style> : null}
       {ViewerFiles ? <ViewerFiles /> : null}
       {pending && !ViewerFiles ? (
         <div

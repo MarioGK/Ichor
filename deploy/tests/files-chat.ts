@@ -662,14 +662,21 @@ try {
     }
     bCheck(await page.eval<boolean>(`window.__ichorXss === undefined && document.title !== "PWNED"`), `No XSS after opening ${item.name}`)
 
-    // Capture desktop viewer shots on brief.docx (dark & light)
-    if (shotsDir && item.name === "brief.docx") {
-      await page.shot(join(shotsDir, "files-viewer-1440-dark.png"))
-      await page.setTheme("light")
-      await Bun.sleep(100)
-      await page.shot(join(shotsDir, "files-viewer-1440-light.png"))
-      await page.setTheme("dark")
-      await Bun.sleep(80)
+    // Capture desktop viewer shots on brief.docx (dark & light) and verify viewer.css is loaded
+    if (item.name === "brief.docx") {
+      const styled = await page.eval<boolean>(`(() => {
+        const back = document.querySelector('.vf-back');
+        return !!back && getComputedStyle(back).position === 'fixed';
+      })()`)
+      bCheck(styled, "viewer.css styles must be active on opened viewer")
+      if (shotsDir) {
+        await page.shot(join(shotsDir, "files-viewer-1440-dark.png"))
+        await page.setTheme("light")
+        await Bun.sleep(100)
+        await page.shot(join(shotsDir, "files-viewer-1440-light.png"))
+        await page.setTheme("dark")
+        await Bun.sleep(80)
+      }
     }
 
     await closeViewerViaButton(page)
