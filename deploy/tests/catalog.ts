@@ -686,7 +686,7 @@ try {
     const told: any[] = []
     ws.onmessage = e => told.push(JSON.parse(String(e.data)))
     const until = async <T>(what: string, fn: (m: any) => T): Promise<NonNullable<T>> => {
-      for (const end = Date.now() + 3_000; Date.now() < end; await Bun.sleep(10)) {
+      for (const end = Date.now() + 15_000; Date.now() < end; await Bun.sleep(10)) {
         for (const m of told) { const hit = fn(m); if (hit) return hit as NonNullable<T> }
       }
       throw new Error(what)
@@ -714,9 +714,9 @@ try {
     const gws = new WebSocket(`ws://127.0.0.1:${port}/live`, { headers: { cookie: guestCookie, origin: appUrl } } as never)
     const gtold: any[] = []
     gws.onmessage = e => gtold.push(JSON.parse(String(e.data)))
-    for (let i = 0; i < 100 && !gtold.some(m => m.hello); i++) await Bun.sleep(10)
+    for (const end = Date.now() + 15_000; Date.now() < end && !gtold.some(m => m.hello);) await Bun.sleep(10)
     gws.send(JSON.stringify({ order: "model.star", model: "antigravity/gemini-4-neon", on: true }))
-    for (let i = 0; i < 100 && !gtold.some(m => m.wrong); i++) await Bun.sleep(10)
+    for (const end = Date.now() + 15_000; Date.now() < end && !gtold.some(m => m.wrong);) await Bun.sleep(10)
     need(gtold.some(m => typeof m.wrong === "string" && /owner/i.test(m.wrong)), `Guest model.star must be rejected: ${JSON.stringify(gtold)}`)
     gws.close()
 

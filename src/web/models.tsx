@@ -430,14 +430,18 @@ function computeDesktopPos(btn: HTMLElement | null): DesktopPos | undefined {
   const left = Math.max(8, Math.min(rect.left, vw - width - 8))
   const below = vh - rect.bottom - 14
   const above = rect.top - 14
-  if (below >= 340 || below >= above) {
+  if (below >= 340) {
     const top = Math.max(8, Math.round(rect.bottom + 6))
     const avail = Math.max(0, vh - top - 8)
     return { top, left: Math.round(left), width: Math.round(width), maxHeight: Math.min(560, avail) }
   }
-  const bottom = Math.max(8, Math.round(vh - rect.top + 6))
-  const avail = Math.max(0, vh - bottom - 8)
-  return { bottom, left: Math.round(left), width: Math.round(width), maxHeight: Math.min(560, avail) }
+  if (above >= 340) {
+    const bottom = Math.max(8, Math.round(vh - rect.top + 6))
+    const avail = Math.max(0, vh - bottom - 8)
+    return { bottom, left: Math.round(left), width: Math.round(width), maxHeight: Math.min(560, avail) }
+  }
+  // A low window: neither side has room, so the panel lies over the button and uses the window.
+  return { top: 8, left: Math.round(left), width: Math.round(width), maxHeight: Math.min(560, Math.max(0, vh - 16)) }
 }
 
 export function ModelPick({

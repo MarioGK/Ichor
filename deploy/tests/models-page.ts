@@ -648,6 +648,7 @@ async function startIchor(opts: { seedCatalog: boolean }) {
 async function runBrowserChecks(writeShots: boolean) {
   const chromeBin = findChromium()
   if (!chromeBin) {
+    need(process.env.ICHOR_BROWSER !== "1", "ICHOR_BROWSER=1 asks for the browser step, but no Chromium was found.")
     console.log("Chromium not installed; browser step skipped.")
     return
   }
@@ -738,6 +739,43 @@ async function runBrowserChecks(writeShots: boolean) {
     await waitFor(cdp, `!document.querySelector(".mp-popover")`, "Party popover closed on Escape")
     const focusReturned = await cdp.eval<boolean>(`document.activeElement?.getAttribute("aria-label")?.startsWith("Model of the Party")`)
     need(focusReturned, "Focus must return to trigger button on Escape")
+
+    // A low window: placed before it is mounted, inside the window, with rows one can see.
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 420, deviceScaleFactor: 2, mobile: false })
+    await cdp.eval(`(() => {
+      const btn = document.querySelector('[aria-label^="Model of the God"]');
+      btn.scrollIntoView({ block: "center" });
+      window.__firstStyle = null;
+      const seen = new MutationObserver(records => {
+        for (const node of records.flatMap(r => [...r.addedNodes])) {
+          const panel = node instanceof Element && (node.matches(".mp-popover") ? node : node.querySelector(".mp-popover"));
+          if (!panel) continue;
+          window.__firstStyle = { top: panel.style.top, bottom: panel.style.bottom, left: panel.style.left, width: panel.style.width };
+          seen.disconnect();
+          return;
+        }
+      });
+      seen.observe(document.body, { childList: true, subtree: true });
+      btn.click();
+    })()`)
+    await waitFor(cdp, `document.querySelector(".mp-popover") && window.__firstStyle`, "God popover open in a low window")
+    await Bun.sleep(200) // the opening animation moves the panel a few pixels
+    const low = await cdp.eval<{ first: { top: string; bottom: string; left: string; width: string }; top: number; bottom: number; left: number; right: number; vw: number; vh: number; rows: number }>(`(() => {
+      const panel = document.querySelector(".mp-popover");
+      const r = panel.getBoundingClientRect();
+      const body = panel.querySelector(".mp-body").getBoundingClientRect();
+      const rows = [...panel.querySelectorAll(".mp-row")].filter(row => {
+        const b = row.getBoundingClientRect();
+        return b.top >= body.top && b.bottom <= body.bottom;
+      }).length;
+      return { first: window.__firstStyle, top: r.top, bottom: r.bottom, left: r.left, right: r.right, vw: window.innerWidth, vh: window.innerHeight, rows };
+    })()`)
+    need((low.first.top || low.first.bottom) && low.first.left && low.first.width, `Low window: panel must be placed when first inserted, saw ${JSON.stringify(low)}`)
+    need(low.top >= 0 && low.left >= 0 && low.right <= low.vw && low.bottom <= low.vh, `Low window: panel must stay inside the window, saw ${JSON.stringify(low)}`)
+    need(low.rows >= 2, `Low window: at least two whole rows must be visible, saw ${JSON.stringify(low)}`)
+    await cdp.key("Escape", "Escape")
+    await waitFor(cdp, `!document.querySelector(".mp-popover")`, "low window popover closed on Escape")
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false })
 
     // Open God picker, verify popover stays inside viewport, search by typing, history, star, limited, unavailable.
     await cdp.eval(`document.querySelector('[aria-label^="Model of the God"]').click()`)

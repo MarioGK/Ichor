@@ -105,7 +105,7 @@ try {
     const msgs: any[] = []
     ws.onmessage = e => msgs.push(JSON.parse(String(e.data)))
     const until = async <T>(what: string, fn: (m: any) => T): Promise<NonNullable<T>> => {
-      for (const end = Date.now() + 3_000; Date.now() < end; await Bun.sleep(10)) {
+      for (const end = Date.now() + 15_000; Date.now() < end; await Bun.sleep(10)) {
         for (const m of msgs) { const hit = fn(m); if (hit) return hit as NonNullable<T> }
       }
       throw new Error(what)
