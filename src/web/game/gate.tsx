@@ -3,7 +3,7 @@
  * Uses the night Citadel and empty scenes from src/web/game/sigil/world.ts and icons from icons.ts.
  */
 import { useEffect, useRef, useState } from "react"
-import { kindOf, label, type Kind } from "../../kinds.ts"
+import type { Kind } from "../../kinds.ts"
 import type { Project } from "../../types.ts"
 import { fill, type Target } from "../composer.tsx"
 import { feel } from "../effects/feel.ts"
@@ -471,6 +471,7 @@ async function readPending(): Promise<Pending | undefined> {
     let meta: Stored
     try { meta = await metaRes.json() as Stored } catch { await caches.delete(SHARE_CACHE).catch(() => {}); return }
     if (typeof meta.at !== "number" || Date.now() - meta.at > DAY) { await caches.delete(SHARE_CACHE).catch(() => {}); return }
+    const { kindOf, label } = await import("../../kinds.ts")
     const text = combine(typeof meta.title === "string" ? meta.title : "", typeof meta.text === "string" ? meta.text : "", typeof meta.url === "string" ? meta.url : "")
     const files: PendingFile[] = []
     let unnamedFile = 0
