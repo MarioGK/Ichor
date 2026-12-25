@@ -10,6 +10,7 @@
 import { CAUSES, type Cause } from "../../src/history.ts"
 import {
   again,
+  badge,
   inferStuckCause,
   line,
   needsYou,
@@ -277,6 +278,22 @@ const ALL_STATES: readonly QuestState[] = [
   const gAsk = say(byKey.asking!, tasks, { guest: true, now: NOW })
   need(gAsk.you.toLowerCase().includes("owner"), "guest asking says owner decides")
   eq(gAsk.act, undefined, "guest asking has no button")
+  eq(gAsk.group, "you", "guest asking groups under Waits for the owner")
+  eq(say(byKey.push_ask!, tasks, { guest: true, now: NOW }).group, "you", "guest push? groups under Waits for the owner")
+  eq(gStuck1.group, "you", "guest stuck groups under Waits for the owner")
+
+  // badge() never uses forbidden Git words, never repeats say() sentences, and leaks nothing to guests.
+  for (const q of quests) {
+    const ownerBadge = badge(q)
+    const guestBadge = badge(q, { guest: true })
+    checkSentence(ownerBadge, `${q.id}.badge`)
+    checkSentence(guestBadge, `${q.id}.guestBadge`)
+    const stOwner = say(q, tasks.filter(t => t.quest === q.id), { ask: true, live: true, title: titleOf, now: NOW })
+    need(ownerBadge !== stOwner.now && ownerBadge !== stOwner.next && ownerBadge !== stOwner.you, `${q.id} badge must not repeat say()`)
+  }
+  eq(badge(byKey.working_wants!, { guest: true }), badge(byKey.working_tasks!, { guest: true }), "guest badge hides wants")
+  eq(badge(byKey.working_behind!, { guest: true }), badge(byKey.working_tasks!, { guest: true }), "guest badge hides behind")
+  eq(badge(byKey.judging_short!, { guest: true }), badge(byKey.judging!, { guest: true }), "guest badge hides short check")
 }
 
 // 5. needsYou() and openWait()

@@ -1,9 +1,11 @@
-/** A quest as a card: state first, the way of its tasks, the party, the Judge's rounds, and what a person can do. */
+/** A quest as a card: title with Leader sigil, NowNext, StepLine, one main button, quiet other actions, link to the quest, and closed Details. */
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
-import type { Leader, Quest, Role, Room, Run, Task } from "../types.ts"
-import { order, useLeader, useProjectArchived, useRole, useTasks } from "./live.ts"
+import { say, usual, type ActionWhat, type Usual } from "../status.ts"
+import type { Leader, Project, Quest, Role, Room, Run, Task } from "../types.ts"
+import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
-import { canOrderSmall, isBehind, StartAnyway, Wants } from "./promises.tsx"
+import { MainButton, NowNext, StepLine } from "./now.tsx"
+import { canOrderSmall, isBehind, StartAnyway } from "./promises.tsx"
 import { busy, Face, Icon, isShortCheck, needs, over, safeLink, span, State, StateIcon, Sure, useNow } from "./ui.tsx"
 import { formatModel, RoleIcon, roleNames, Way } from "./way.tsx"
 
@@ -12,8 +14,14 @@ export const questPath = (q: Quest, room?: Room) => room ? `r/${room.id}/quest/$
 export const Thread = ({ run }: { run: Run }) => safeLink(run.link)
   ? <a className="thread" href={safeLink(run.link)} target="_blank" rel="noreferrer" aria-label="Open the thread in T3 Code" title="Open the thread in T3 Code">Thread<Icon name="out" size={12} /></a> : null
 export function Since({ run }: { run: Run }) { const now = useNow(); return <>{span((run.ended ?? now) - run.started)}</> }
-export function Age({ q }: { q: Quest }) { const now = useNow(); return q.at ? <small className="age">{span((q.ended ?? now) - q.at)}</small> : null }
+export function Age({ q, now }: { q: Quest; now?: number }) {
+  if (now !== undefined) return q.at ? <small className="age">{span(Math.max(0, (q.ended ?? now) - q.at))}</small> : null
+  if (over(q) && q.ended !== undefined) return q.at ? <small className="age">{span(Math.max(0, q.ended - q.at))}</small> : null
+  return <AgeLive q={q} />
+}
+function AgeLive({ q }: { q: Quest }) { const now = useNow(); return q.at ? <small className="age">{span(Math.max(0, (q.ended ?? now) - q.at))}</small> : null }
 
+/** Kept exported for questpage.tsx until task 4 rebuilds it. */
 export function StateBand({ q, owner, locked, tell, large }: { q: Quest; owner: boolean; locked?: boolean; tell: (what: string, text?: string) => boolean; large?: boolean }) {
   const showCta = owner && !locked && needs(q) && !q.wants
   return <div className="quest-band" data-large={large || undefined}>
@@ -42,14 +50,41 @@ const leaderActivity: Record<Quest["state"], string> = {
   stopped: "Stopped",
 }
 
-/** `full` is the card on the board. In the chat it is smaller and leads to the quest page. */
-export const QuestCard = memo(function QuestCard({ q, full, chosen, room, hideBuilt }: { q: Quest; full?: boolean; chosen?: boolean; room?: Room; hideBuilt?: boolean }) {
-  const role = useRole()
-  const owner = role !== "guest"
-  const locked = useProjectArchived(q.project)
+export type QuestCardViewProps = {
+  q: Quest
+  tasks: Task[]
+  hero?: Leader
+  project?: Project
+  usualMap?: Usual
+  titleOf?: (n: number) => string | undefined
+  owner: boolean
+  locked?: boolean
+  full?: boolean
+  chosen?: boolean
+  room?: Room
+  hideBuilt?: boolean
+  tell: (what: string, text?: string) => boolean
+  now?: number
+}
+
+/** Pure card view so tests can render every state directly without browser globals. */
+export const QuestCardView = memo(function QuestCardView({
+  q,
+  tasks,
+  hero,
+  project,
+  usualMap,
+  titleOf,
+  owner,
+  locked,
+  full,
+  chosen,
+  room,
+  hideBuilt,
+  tell,
+  now,
+}: QuestCardViewProps) {
   const canAct = owner && !locked
-  const tasks = useTasks(q.id)
-  const hero = useLeader(q.hero)
   const card = useRef<HTMLElement>(null)
 
   useEffect(() => {
@@ -57,61 +92,157 @@ export const QuestCard = memo(function QuestCard({ q, full, chosen, room, hideBu
     card.current?.scrollIntoView({ block: "nearest" })
   }, [chosen, full])
 
-  const tell = useCallback((what: string, text?: string) => order("quest", { id: q.id, what, text }), [q.id])
+  const status = useMemo(
+    () => say(q, tasks, {
+      guest: !owner,
+      ask: project ? project.push === "ask" : undefined,
+      live: !!project?.live,
+      archived: !!locked,
+      title: titleOf,
+      now,
+    }),
+    [q, tasks, owner, project?.push, project?.live, locked, titleOf, now],
+  )
+
   const href = `#${questPath(q, room)}`
-  const showCta = canAct && needs(q)
-  const summary = q.state === "delivered" ? (hideBuilt ? undefined : q.built) : q.plan?.summary
+  const showNeeds = canAct && status.needs
 
   return <article
     ref={card}
     className="quest"
     data-quest={q.id}
     data-state={q.state}
-    data-needs={showCta || undefined}
+    data-group={status.group}
+    data-needs={showNeeds || undefined}
     data-full={full || undefined}
     data-chosen={chosen || undefined}
     data-guest={!owner || undefined}
   >
-    <StateBand q={q} owner={owner} locked={locked} tell={tell} />
-
-    <header className="quest-head">
-      {owner && <span className="face"><Face leader={hero} size={full ? 42 : 34} /></span>}
+    <header className="quest-card-top">
+      {owner && <span className="face"><Face leader={hero} size={full ? 40 : 34} /></span>}
       <div className="quest-id">
+        <div className="quest-card-meta">
+          {q.n !== undefined && <span className="quest-card-num">Quest {q.n}</span>}
+          <State q={q} guest={!owner} waiting={status.group === "wait"} />
+          {owner && <Age q={q} now={now} />}
+        </div>
         <h3>{owner ? <a className="quest-title-link" href={href} aria-current={chosen ? "page" : undefined}>{q.title}</a> : q.title}</h3>
-        <small className="quest-sub">
-          {q.n !== undefined && <span>Quest {q.n}</span>}
-          {owner && (hero
-            ? <span>{hero.name}, Lv {hero.level}</span>
-            : q.state === "posted" ? <span>Waits for a Leader</span> : null)}
-          {q.commit && q.state === "delivered" && <code>{q.commit.slice(0, 7)}</code>}
-        </small>
       </div>
     </header>
 
-    {q.why && !over(q) && <Clamp text={q.why} className="why" limit={full ? 320 : 180} plain />}
+    <NowNext status={status} />
 
-    {summary && (full || q.state === "asking" || q.state === "delivered" || !owner) &&
-      <Clamp text={summary} className="quest-summary" limit={full ? 360 : 180} />}
+    <StepLine q={q} tasks={tasks} usualMap={usualMap} guest={!owner} now={now} />
 
-    <Way tasks={tasks} state={q.state} compact={!full} guest={!owner} />
+    {q.state === "asking" && q.plan?.summary && (
+      <Clamp text={q.plan.summary} className="quest-summary" limit={full ? 360 : 180} />
+    )}
 
-    {q.state === "asking" && q.plan && (q.plan.assumed.length > 0 || q.plan.risks.length > 0) && <div className="quest-decide">
+    {owner && q.state === "asking" && q.plan && (q.plan.assumed.length > 0 || q.plan.risks.length > 0) && <div className="quest-decide">
       <ClampList title="Taken for granted" items={q.plan.assumed} max={full ? 6 : 2} limitChars={full ? 180 : 120} />
       <ClampList title="What can go wrong" items={q.plan.risks} max={full ? 6 : 2} limitChars={full ? 180 : 120} />
     </div>}
 
-    {q.state === "push?" && !!q.evidence?.length && <div className="quest-decide">
+    {owner && q.state === "push?" && !!q.evidence?.length && <div className="quest-decide">
       <ClampList title="What the Judge saw" items={q.evidence} max={full ? 3 : 1} limitChars={full ? 200 : 140} />
     </div>}
 
-    {full && owner && <Party q={q} tasks={tasks} hero={hero} />}
-    {full && owner && <JudgeRounds q={q} />}
+    {q.state === "delivered" && !hideBuilt && q.built && (
+      <Clamp text={q.built} className="quest-summary" limit={full ? 360 : 180} />
+    )}
 
-    {canAct && <Wants q={q} />}
-    {canAct && <Orders q={q} full={full} tell={tell} />}
+    <MainButton q={q} status={status} tell={tell} canAct={canAct} />
 
-    {owner && <a className="button quiet open" href={href} aria-current={chosen ? "page" : undefined}>Open the quest</a>}
+    {canAct && <Orders q={q} full={full} tell={tell} mainAction={status.act?.what} quiet />}
+
+    {owner && <div className="quest-card-foot">
+      <a className="button quiet open" href={href} aria-current={chosen ? "page" : undefined}>Open the quest</a>
+    </div>}
+
+    {owner && <CardDetails q={q} tasks={tasks} />}
   </article>
+})
+
+/** Raw text, thread links, and commit stay reachable under "Details", closed at first. */
+function CardDetails({ q, tasks }: { q: Quest; tasks: Task[] }) {
+  const threads: { key: string; who: string; run: Run }[] = []
+  if (q.leader && safeLink(q.leader.link)) threads.push({ key: "leader", who: "Leader", run: q.leader })
+  for (const t of tasks) {
+    if (t.run && safeLink(t.run.link)) threads.push({ key: `t-${t.id}`, who: `Task ${t.n}`, run: t.run })
+    if (t.check && safeLink(t.check.link)) threads.push({ key: `c-${t.id}`, who: `Check ${t.n}`, run: t.check })
+  }
+  if (q.judge && safeLink(q.judge.link)) threads.push({ key: "judge", who: isShortCheck(q) ? "Short check" : "Judge", run: q.judge })
+
+  const hasWhy = !!q.why?.trim()
+  const hasCommit = !!q.commit
+  if (!hasWhy && !threads.length && !hasCommit) return null
+
+  return <details className="quest-details">
+    <summary><Icon name="down" size={13} />Details</summary>
+    <div className="quest-details-body">
+      {hasWhy && <p className="quest-details-why">{q.why}</p>}
+      {threads.length > 0 && <div className="quest-details-threads">
+        {threads.map(th => <span key={th.key}>{th.who} <Thread run={th.run} /></span>)}
+      </div>}
+      {hasCommit && <div className="quest-details-commit"><span>Commit</span> <code>{q.commit!.slice(0, 7)}</code></div>}
+    </div>
+  </details>
+}
+
+/** `full` is the card on the board. In the chat it is smaller and leads to the quest page. */
+export const QuestCard = memo(function QuestCard({
+  q,
+  full,
+  chosen,
+  room,
+  hideBuilt,
+  project: projectProp,
+  usualMap: usualProp,
+  titleOf: titleProp,
+}: {
+  q: Quest
+  full?: boolean
+  chosen?: boolean
+  room?: Room
+  hideBuilt?: boolean
+  project?: Project
+  usualMap?: Usual
+  titleOf?: (n: number) => string | undefined
+}) {
+  const role = useRole()
+  const owner = role !== "guest"
+  const locked = useProjectArchived(q.project)
+  const tasks = useTasks(q.id)
+  const hero = useLeader(q.hero)
+  const live = useLive()
+  const allTasks = useAllTasks()
+  const project = projectProp ?? live.project.find(p => p.id === q.project)
+  const usualMap = useMemo(
+    () => usualProp ?? (owner ? usual(live.quest, allTasks, q.project) : undefined),
+    [usualProp, owner, live.quest, allTasks, q.project],
+  )
+  const titleOf = useMemo(() => {
+    if (titleProp) return titleProp
+    const byN = new Map(live.quest.filter(x => x.project === q.project && x.n !== undefined).map(x => [x.n!, x.title]))
+    return (n: number) => byN.get(n)
+  }, [titleProp, live.quest, q.project])
+  const tell = useCallback((what: string, text?: string) => order("quest", { id: q.id, what, text }), [q.id])
+
+  return <QuestCardView
+    q={q}
+    tasks={tasks}
+    hero={hero}
+    project={project}
+    usualMap={usualMap}
+    titleOf={titleOf}
+    owner={owner}
+    locked={locked}
+    full={full}
+    chosen={chosen}
+    room={room}
+    hideBuilt={hideBuilt}
+    tell={tell}
+  />
 })
 
 function Clamp({ text, limit, className, plain }: { text: string; limit: number; className?: string; plain?: boolean }) {
@@ -139,28 +270,41 @@ function ClampList({ title, items, max, limitChars = 150 }: { title: string; ite
   </div>
 }
 
-export function Orders({ q, full, tell }: { q: Quest; full?: boolean; tell: (what: string, text?: string) => boolean }) {
+export function Orders({
+  q,
+  full,
+  tell,
+  mainAction,
+  quiet,
+}: {
+  q: Quest
+  full?: boolean
+  tell: (what: string, text?: string) => boolean
+  mainAction?: ActionWhat
+  quiet?: boolean
+}) {
   const [write, setWrite] = useState<"change" | "add">()
   const [draft, setDraft] = useState("")
   if (q.state === "delivered" || (!full && !canOrderSmall(q))) return null
+  const showAnyway = isBehind(q) && mainAction !== "anyway"
+  const showResume = q.state === "paused" && mainAction !== "resume" && (full || !quiet)
+  const showStoppedAgain = full && q.state === "stopped"
   const changes = q.state === "asking" || q.state === "push?" || q.state === "stuck"
   const adds = full && (busy(q) || q.state === "posted" || q.state === "paused")
-  const hasRow = isBehind(q)
-    || (full && (q.state === "paused" || q.state === "stopped"))
-    || changes || adds
-    || (full && ["posted", "planning", "working", "judging"].includes(q.state))
-    || (full && q.state !== "stopped")
+  const showPause = full && ["posted", "planning", "working", "judging"].includes(q.state)
+  const showStop = full && q.state !== "stopped"
+  const hasRow = showAnyway || showResume || showStoppedAgain || changes || adds || showPause || showStop
   if (!hasRow && !write) return null
 
   return <>
     <div className="orders">
-      <StartAnyway q={q} />
-      {q.state === "paused" && <button className="go" onClick={() => tell("resume")}>Go on</button>}
-      {q.state === "stopped" && <button className="go" onClick={() => tell("again")}>Try again</button>}
-      {changes && <button aria-expanded={write === "change"} onClick={() => setWrite(write === "change" ? undefined : "change")}>Change something</button>}
-      {adds && <button aria-expanded={write === "add"} onClick={() => setWrite(write === "add" ? undefined : "add")}>Add something</button>}
-      {full && ["posted", "planning", "working", "judging"].includes(q.state) && <button onClick={() => tell("pause")}>Pause</button>}
-      {full && q.state !== "stopped" && <Sure className="quiet" ask="Stop it?" onYes={() => tell("stop")}>Stop</Sure>}
+      {showAnyway && <StartAnyway q={q} />}
+      {showResume && <button type="button" className={quiet ? undefined : "go"} onClick={() => tell("resume")}>Go on</button>}
+      {showStoppedAgain && <button type="button" className={quiet ? undefined : "go"} onClick={() => tell("again")}>Try again</button>}
+      {changes && <button type="button" aria-expanded={write === "change"} onClick={() => setWrite(write === "change" ? undefined : "change")}>Change something</button>}
+      {adds && <button type="button" aria-expanded={write === "add"} onClick={() => setWrite(write === "add" ? undefined : "add")}>Add something</button>}
+      {showPause && <button type="button" onClick={() => tell("pause")}>Pause</button>}
+      {showStop && <Sure className="quiet" ask="Stop it?" onYes={() => tell("stop")}>Stop</Sure>}
     </div>
     {write && <form className="stack" onSubmit={e => {
       e.preventDefault()

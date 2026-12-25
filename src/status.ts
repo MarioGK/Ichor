@@ -346,7 +346,7 @@ const guestHandlers: Record<QuestState, GuestFn> = {
     next: "Work starts once the owner approves.",
     you: "The owner decides whether to start.",
     needs: false,
-    group: "wait",
+    group: "you",
   }),
   working: () => ({
     now: "The team is working on this quest.",
@@ -367,7 +367,7 @@ const guestHandlers: Record<QuestState, GuestFn> = {
     next: opts.live ? "It goes live once the owner approves." : "It is added to the project once the owner approves.",
     you: "The owner decides when to finish it.",
     needs: false,
-    group: "wait",
+    group: "you",
   }),
   pushing: opts => ({
     now: "The finished work is being added to the project.",
@@ -402,7 +402,7 @@ const guestHandlers: Record<QuestState, GuestFn> = {
     next: "It waits until the owner steps in.",
     you: "The owner decides what to do next.",
     needs: false,
-    group: "wait",
+    group: "you",
   }),
   paused: () => ({
     now: "This quest is paused.",
@@ -711,6 +711,32 @@ export function line(s: Status): string {
   if (s.needs) return clip(`${s.now} ${s.you}`, MAX_SENTENCE)
   if (s.group === "done") return clip(s.now, MAX_SENTENCE)
   return clip(`${s.now} ${s.next}`, MAX_SENTENCE)
+}
+
+const stateBadges: Record<QuestState, string> = {
+  posted: "New",
+  planning: "Plan",
+  asking: "Plan ready",
+  working: "Building",
+  judging: "Judging",
+  "push?": "Ready",
+  pushing: "Finishing",
+  going: "Going live",
+  delivered: "Delivered",
+  stopped: "Stopped",
+  stuck: "Stuck",
+  paused: "Paused",
+}
+
+/** Short 1-2 word state sign paired with shape and colour; never repeats say() sentences. */
+export function badge(
+  q: Pick<Quest, "state" | "wants" | "short" | "behind" | "anyway">,
+  opts?: { guest?: boolean },
+): string {
+  if (!opts?.guest && q.wants && q.state !== "delivered" && q.state !== "stopped") return "Model choice"
+  if (!opts?.guest && q.state === "working" && !q.anyway && q.behind?.length) return "Waiting"
+  if (!opts?.guest && q.state === "judging" && q.short) return "Short check"
+  return stateBadges[q.state]
 }
 
 // --- Steps and usual times ---
