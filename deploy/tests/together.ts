@@ -1,7 +1,7 @@
 /** Who broke a shared test, how a group is halved, what Git says about joining, and one job at a time in each workshop. */
-import { ONLY_WRITE, party, repair } from "../../src/prompts.ts"
+import { judge, ONLY_WRITE, party, repair } from "../../src/prompts.ts"
 import { afterLanding } from "../../src/after.ts"
-import { collectQuestProofs, mergeQuestProofs, startFirst } from "../../src/proving.ts"
+import { checksAll, collectQuestProofs, mergeQuestProofs, startFirst } from "../../src/proving.ts"
 import { shopJobs, shopWait, shopWaiting, takeShop } from "../../src/shop.ts"
 import { WAIT_SHOP } from "../../src/status.ts"
 import * as store from "../../src/store.ts"
@@ -104,6 +104,14 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
   const a = afterLanding({}, "c1", [{ run: "bun run check", before: true }], 5)!
   eq(a, { commit: "c1", run: { run: "bun run check" }, at: 5, state: "waits" }, "it runs on what is live")
   eq(afterLanding({ after: { ...a, state: "bad", quest: 7 } }, "c2", [], 6), { ...a, commit: "c2", at: 6, quest: 7 }, "the newest version counts, and the open repair is kept")
+}
+
+{
+  const p = store.get("project", "a")!, q = { id: "q", n: 5, project: "a", title: "T", goal: "G", state: "judging", round: 1, at: 1 } as Quest
+  need(judge(p, q, { tasks: [], files: "", passed: "abc123" }).includes("git diff abc123..HEAD"), "after a join the Angel looks at the join alone")
+  need(!judge(p, q, { tasks: [], files: "" }).includes("You passed this quest already"), "else it looks at everything")
+  for (const run of ["bun deploy/check.ts", "bun run phone", "bun deploy/tests.ts", "bun run check"]) need(checksAll(run), `${run} is a whole check`)
+  for (const run of ["bun deploy/tests/a.ts", "bun run phone --only menu", "bun deploy/trial.ts x"]) need(!checksAll(run), `${run} is one test`)
 }
 
 for (const b of ["ichor/q5-1-11oab", "ichor/q12-13-3blyn"]) need(writerSays(b, {}), `${b} only writes`)
