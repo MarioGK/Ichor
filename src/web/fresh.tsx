@@ -271,22 +271,3 @@ export function FreshLine({ line, routine, guest }: { line: Fresh; routine?: Rou
     </div>}
   </div>
 }
-
-/** Small "Start fresh" section inside Workspace settings (owner only, hidden when archived). */
-export function FreshSection({ project, openNotes }: { project: Project; openNotes: readonly Message[] }) {
-  const [open, setOpen] = useState(false)
-  if (project.archived) return null
-  return <section className="fresh-section">
-    <h2>Start fresh</h2>
-    <p className="dim">Begin a new conversation with the God of this workspace. Older messages stay stored, and quests go on.</p>
-    <button type="button" onClick={() => setOpen(true)}>Start fresh</button>
-    <FreshDialog
-      open={open}
-      onClose={() => setOpen(false)}
-      project={project}
-      openNotes={openNotes}
-      factCount={project.memory?.length ?? 0}
-      currentFreshId={project.fresh?.at(-1)?.id ?? ""}
-    />
-  </section>
-}
