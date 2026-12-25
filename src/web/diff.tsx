@@ -25,7 +25,7 @@ import {
   type WorkerInitializationRenderOptions,
   type WorkerPoolOptions,
 } from "@pierre/diffs/react"
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import "./diff.css"
 import { DIFF_WORKER_URL, isSupportedDiffLang } from "./diff-langs.ts"
 import { useTheme } from "./plate.ts"
@@ -55,6 +55,8 @@ export type DiffFileProps = {
   loadFiles?: LoadDiffFiles
   /** Highlighted line number (addition side) or explicit line range. */
   markedLine?: number | SelectedLineRange | null
+  /** Increment to scroll the marked line into view (including inside virtualized files). */
+  scrollToMarked?: number
   /** Show the file header bar (defaults to true). */
   header?: boolean
   /** Show line numbers (defaults to true). */
@@ -79,6 +81,8 @@ export type DiffListItem = {
   name?: string
   folded?: boolean
   markedLine?: number | SelectedLineRange | null
+  scrollToMarked?: number
+  header?: boolean
   loadFiles?: LoadDiffFiles
   /** Rendered instead of a diff when a file has no text patch (e.g. binary or image). */
   fallback?: ReactNode
@@ -421,6 +425,44 @@ function PlainFallback({ text, wrap, className }: { text: string; wrap?: boolean
 
 // --- Public components ---
 
+function estimateMarkedRow(file: FileDiffMetadata, range: SelectedLineRange, style: "unified" | "split"): number | null {
+  const target = range.start
+  const isDel = range.side === "deletions"
+  let separators = 0
+  for (const h of file.hunks) {
+    if (h.collapsedBefore > 0) separators++
+    const start = isDel ? h.deletionStart : h.additionStart
+    const count = isDel ? h.deletionCount : h.additionCount
+    if (count > 0 && target >= start && target < start + count) {
+      const base = style === "split" ? h.splitLineStart : h.unifiedLineStart
+      const span = style === "split" ? h.splitLineCount : h.unifiedLineCount
+      const ratio = count > 1 ? (target - start) / count : 0
+      return base + Math.round(ratio * span) + separators * 1.5
+    }
+  }
+  return null
+}
+
+function findMarkedElement(root: ShadowRoot | null | undefined, range: SelectedLineRange): HTMLElement | null {
+  if (!root) return null
+  const sel = root.querySelector<HTMLElement>("[data-selected-line]")
+  if (sel) return sel
+  const line = range.start
+  const side = range.side
+  if (side === "deletions") {
+    const del =
+      root.querySelector<HTMLElement>(`[data-deletions] [data-line="${line}"]`) ??
+      root.querySelector<HTMLElement>(`[data-line="${line}"][data-line-type="change-deletion"]`)
+    if (del) return del
+  } else if (side === "additions") {
+    const add =
+      root.querySelector<HTMLElement>(`[data-additions] [data-line="${line}"]`) ??
+      root.querySelector<HTMLElement>(`[data-line="${line}"][data-line-type="change-addition"]`)
+    if (add) return add
+  }
+  return root.querySelector<HTMLElement>(`[data-line="${line}"]`)
+}
+
 function DiffFileInner({
   patch,
   fileDiff: providedDiff,
@@ -430,6 +472,7 @@ function DiffFileInner({
   folded = false,
   loadFiles,
   markedLine,
+  scrollToMarked,
   header = true,
   lineNumbers = true,
   expandUnchanged = false,
@@ -439,6 +482,7 @@ function DiffFileInner({
   className,
 }: Omit<DiffFileProps, "scrollContainer" | "virtualize">) {
   const theme = useTheme()
+  const wrapRef = useRef<HTMLDivElement>(null)
 
   // Keep parsed FileDiffMetadata identity stable so loadDiffFiles hydration persists across re-renders.
   const parsed = useMemo(() => {
@@ -474,12 +518,55 @@ function DiffFileInner({
 
   const selectedLines = useMemo(() => toSelectedLines(markedLine), [markedLine])
 
+  useEffect(() => {
+    if (!scrollToMarked || !selectedLines || folded || !parsed || !wrapRef.current) return
+    let cancelled = false
+    let raf1 = 0
+    let raf2 = 0
+    const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    const behavior: ScrollBehavior = reduce ? "auto" : "smooth"
+
+    const tryDirect = (b: ScrollBehavior) => {
+      const el = findMarkedElement(wrapRef.current?.querySelector("diffs-container")?.shadowRoot, selectedLines)
+      if (!el) return false
+      el.scrollIntoView({ block: "center", behavior: b })
+      return true
+    }
+
+    raf1 = requestAnimationFrame(() => {
+      if (cancelled || !wrapRef.current) return
+      if (tryDirect(behavior)) return
+      const row = estimateMarkedRow(parsed, selectedLines, style)
+      if (row == null) {
+        wrapRef.current.scrollIntoView({ block: "start", behavior })
+        return
+      }
+      const root = findScrollRoot(wrapRef.current)
+      const approxY = Math.max(0, row * 20)
+      if (root instanceof Document) {
+        const top = wrapRef.current.getBoundingClientRect().top + window.scrollY + approxY - window.innerHeight / 2
+        window.scrollTo({ top: Math.max(0, top), behavior: "auto" })
+      } else {
+        const top = wrapRef.current.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop + approxY - root.clientHeight / 2
+        root.scrollTo({ top: Math.max(0, top), behavior: "auto" })
+      }
+      raf2 = requestAnimationFrame(() => {
+        if (!cancelled) tryDirect("auto")
+      })
+    })
+    return () => {
+      cancelled = true
+      cancelAnimationFrame(raf1)
+      cancelAnimationFrame(raf2)
+    }
+  }, [scrollToMarked, selectedLines, folded, parsed, style])
+
   if (!parsed) {
     return <PlainFallback text={patch ?? ""} wrap={wrap} className={className} />
   }
 
   return (
-    <div className={className ? `ichor-diff ${className}` : "ichor-diff"} data-theme={theme}>
+    <div ref={wrapRef} className={className ? `ichor-diff ${className}` : "ichor-diff"} data-theme={theme}>
       <FileDiff
         fileDiff={parsed}
         options={options}
@@ -530,6 +617,8 @@ export function DiffList({
                 wrap={wrap}
                 folded={item.folded}
                 markedLine={item.markedLine}
+                scrollToMarked={item.scrollToMarked}
+                header={item.header}
                 loadFiles={item.loadFiles}
                 renderHeaderPrefix={item.renderHeaderPrefix}
                 renderHeaderMetadata={item.renderHeaderMetadata}
