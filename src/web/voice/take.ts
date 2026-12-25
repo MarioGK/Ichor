@@ -2,7 +2,8 @@
  * Browser voice recording and transcription engine.
  * Manages one active recording at a time across the page, cuts speech at pauses,
  * sends 16 kHz mono WAV pieces to POST /voice (max 2 in flight, in-order display,
- * early previews, retry with backoff), keeps raw sound in IndexedDB every second,
+ * one early preview for the first words, retry with backoff), waits out a used-up quota and
+ * joins the waiting pieces meanwhile, keeps raw sound in IndexedDB every second,
  * resumes unfinished takes after reload, and cleans up all browser resources on exit.
  */
 import { useEffect, useSyncExternalStore } from "react"
@@ -47,11 +48,15 @@ export type Voice = {
   quiet?: boolean
   whole?: boolean
   resumed?: boolean
+  /** The speech service is used up: the text comes by itself, not before this time. */
+  later?: number
 }
 
 const MAX_IN_FLIGHT = 2
-const EARLY_DELAY_MS = 3_600   // first live preview at 3.6 s so long opening clauses show live words without duplicating short 3 s sentences
-const EARLY_REPEAT_MS = 8_000  // once words are flowing, only preview long uncut clauses (>8 s) to protect shared proxy
+const EARLY_DELAY_MS = 3_200   // the one preview of a take, so that the first words show within ~4.5 s
+const EARLY_PAUSE_MS = 200     // no preview once a pause began: the piece itself may be about to go
+const QUOTA_KEY = "ichor.voice.usedUntil"
+const QUOTA_MOST_MS = 3_600_000
 const EARLY_COOLDOWN_429_MS = 30_000
 const WORKLET_WATCHDOG_MS = 2_000
 const QUIET_MS = 5_000
@@ -160,7 +165,7 @@ type ActiveSession = {
   gotWorkletFrame: boolean
   allSamplesZero: boolean
   lastHeardAt: number
-  lastEarlySentAt: number
+  previewed: boolean
   earlyInFlight: boolean
   earlyAbort?: AbortController
   tickTimer?: ReturnType<typeof setInterval>
@@ -196,6 +201,12 @@ let last429At = 0
 let recovering429 = false
 let globalRetryUntil = 0
 let retryTimer: ReturnType<typeof setTimeout> | undefined
+/**
+ * Set from an answer with used: true until a real piece succeeds again. Nothing is asked before
+ * this time, whatever the network or the page do, and it is kept so that a reload knows it too.
+ */
+let usedUntil = readUsedUntil()
+let usedSince = 0
 let globalListenersAttached = false
 
 const tabLocks = new Map<string, () => void>()
@@ -238,6 +249,65 @@ async function isLockedByOtherTab(takeId: string): Promise<boolean> {
 
 let dropped: DroppedSnapshot | null = null
 let undoTimer: ReturnType<typeof setTimeout> | undefined
+
+function readUsedUntil(): number {
+  try {
+    const at = Number(localStorage.getItem(QUOTA_KEY))
+    if (Number.isFinite(at) && at > 0) return Math.min(at, Date.now() + QUOTA_MOST_MS)
+  } catch {}
+  return 0
+}
+
+function setUsedUntil(at: number) {
+  usedUntil = at
+  try {
+    if (at) localStorage.setItem(QUOTA_KEY, String(at))
+    else localStorage.removeItem(QUOTA_KEY)
+  } catch {}
+  for (const rec of takes.values()) rec.snapshot = buildSnapshot(rec)
+  notify()
+}
+
+function quotaUsed(retrySec: number) {
+  usedSince = Date.now()
+  setUsedUntil(Math.max(usedUntil, usedSince + Math.min(QUOTA_MOST_MS, (retrySec > 0 ? retrySec : 60) * 1000)))
+}
+
+/** A real piece succeeded. An answer to a request from before the refusal says nothing about now. */
+function quotaBack(sentAt: number) {
+  if (!usedUntil || sentAt < usedSince) return
+  for (const rec of takes.values()) {
+    for (const p of rec.pieces) if (!p.done) p.nextTryAt = 0
+  }
+  setUsedUntil(0)
+}
+
+/**
+ * While the service is used up, neighbouring pieces that still wait become one of at most 20 s, so
+ * that fewer requests are needed later. The new piece is the unbroken stretch of the kept sound
+ * from the start of the first to the end of the last: every sample once, silence between included.
+ */
+function joinWaiting(rec: TakeRecord) {
+  if (rec.whole || rec.state === "failed") return
+  const waits = (p: PieceRecord) => !p.done && !p.inFlight
+  let joined = false
+  for (let i = 0; i + 1 < rec.pieces.length;) {
+    const a = rec.pieces[i]!, b = rec.pieces[i + 1]!
+    if (!waits(a) || !waits(b) || b.endSample - a.startSample > MAX_WAV_SAMPLES) { i++; continue }
+    a.endSample = b.endSample
+    a.samples = undefined
+    a.tries = Math.max(a.tries, b.tries)
+    a.nextTryAt = Math.max(a.nextTryAt, b.nextTryAt)
+    rec.pieces.splice(i + 1, 1)
+    joined = true
+  }
+  if (!joined) return
+  rec.pieces.forEach((p, n) => { p.n = n })
+  rec.early = undefined
+  touch(rec)
+  // One record, one write: a reload finds either the old cut or the new one.
+  void persistTakeMeta(rec)
+}
 
 // Prevent live.ts from auto-reloading the page during a recording, upload, or memory-only take.
 holds.add(() => {
@@ -379,6 +449,9 @@ function finalizeSnapshot(rec: TakeRecord, parts: VoicePart[]): Voice {
     ...(rec.quiet ? { quiet: true } : {}),
     ...(rec.whole ? { whole: true } : {}),
     ...(rec.resumed ? { resumed: true } : {}),
+    ...(usedUntil && !rec.whole && (rec.state === "on" ? usedUntil > Date.now() : rec.state === "ending" || rec.state === "waits")
+      ? { later: usedUntil }
+      : {}),
   }
 }
 
@@ -629,7 +702,7 @@ function reconcileState(rec: TakeRecord) {
   const now = Date.now()
   const anyWaiting = rec.pieces.some(p => !p.done && !p.inFlight && (p.nextTryAt > now || p.tries > 0))
   const offline = typeof navigator !== "undefined" && navigator.onLine === false
-  if (anyWaiting || offline) {
+  if (anyWaiting || offline || (usedUntil && rec.pieces.some(p => !p.done && !p.inFlight))) {
     rec.state = "waits"
     if (offline && !rec.why) rec.why = WHY_OFFLINE
   } else {
@@ -645,6 +718,7 @@ function pump() {
   }
 
   const now = Date.now()
+  if (usedUntil > now) for (const t of takes.values()) joinWaiting(t)
   const offline = typeof navigator !== "undefined" && navigator.onLine === false
   if (offline) {
     for (const t of takes.values()) {
@@ -658,13 +732,20 @@ function pump() {
 
   const ordered = [...takes.values()].sort((a, b) => a.since - b.since || a.id.localeCompare(b.id))
   let earliestWait = Infinity
+  if (usedUntil > now) {
+    const pending = ordered.filter(t => !t.whole && t.state !== "failed" && t.pieces.some(p => !p.done))
+    for (const t of pending) if (t.finished) reconcileState(t)
+    if (pending.length) scheduleRetry(usedUntil)
+    else clearRetryTimerIfIdle()
+    return
+  }
   // After a 429, probe with 1 in-flight piece until a 200 succeeds so we don't re-trigger rate limits.
-  const limit = recovering429 ? 1 : MAX_IN_FLIGHT
+  const limit = recovering429 || usedUntil ? 1 : MAX_IN_FLIGHT
 
   while (inFlightCount < limit) {
     let picked: { rec: TakeRecord; piece: PieceRecord } | undefined
 
-    for (const rec of ordered) {
+    search: for (const rec of ordered) {
       if (rec.whole || rec.state === "failed") continue
       for (const piece of rec.pieces) {
         if (piece.done || piece.inFlight) continue
@@ -674,6 +755,8 @@ function pump() {
           break
         }
         if (readyAt < earliestWait) earliestWait = readyAt
+        // After a used-up quota the oldest piece tries first, and no other overtakes it.
+        if (usedUntil) break search
       }
       if (picked) break
     }
@@ -698,9 +781,12 @@ async function sendPiece(rec: TakeRecord, piece: PieceRecord) {
   piece.abort = controller
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
 
+  const sentAt = Date.now()
   try {
     let samples = piece.samples
     if (!samples) {
+      // The sound of a joined piece is read from what is kept, which must hold all that was heard.
+      if (active?.rec === rec) void flushSessionPcm(active)
       const full = await readPcm(rec.id)
       const start = Math.max(0, Math.min(piece.startSample, full.length))
       const end = Math.max(start, Math.min(piece.endSample, full.length))
@@ -728,6 +814,7 @@ async function sendPiece(rec: TakeRecord, piece: PieceRecord) {
 
     if (res.ok) {
       recovering429 = false
+      quotaBack(sentAt)
       piece.rawText = typeof body?.text === "string" ? body.text.trim() : ""
       piece.lang = typeof body?.lang === "string" && body.lang.trim() ? body.lang.trim() : undefined
       piece.done = true
@@ -776,6 +863,13 @@ async function sendPiece(rec: TakeRecord, piece: PieceRecord) {
     // Retryable status (429, 503, 500, 502, 504, etc.)
     piece.tries++
     const retrySec = parseRetrySeconds(res, body)
+    if (res.status === 429 && body?.used === true) {
+      quotaUsed(retrySec)
+      piece.nextTryAt = usedUntil
+      rec.why = undefined
+      reconcileState(rec)
+      return
+    }
     const delay = retrySec > 0 ? Math.max(500, retrySec * 1000) : backoffMs(piece.tries)
     const retryAt = Date.now() + delay
     piece.nextTryAt = retryAt
@@ -808,7 +902,7 @@ async function sendPiece(rec: TakeRecord, piece: PieceRecord) {
 
 async function sendEarlyPreview(sess: ActiveSession) {
   if (active !== sess || sess.stopping || sess.rec.whole || sess.earlyInFlight) return
-  if (inFlightCount > 0 || hasQueuedRealPieces()) return
+  if (usedUntil || inFlightCount > 0 || hasQueuedRealPieces()) return
   const now = Date.now()
   if (now - last429At < EARLY_COOLDOWN_429_MS || now < globalRetryUntil) return
   if (typeof navigator !== "undefined" && navigator.onLine === false) return
@@ -818,7 +912,8 @@ async function sendEarlyPreview(sess: ActiveSession) {
 
   const pieceIndex = sess.rec.pieces.length
   sess.earlyInFlight = true
-  sess.lastEarlySentAt = now
+  sess.previewed = true
+  sess.cutter.wait()
   const controller = new AbortController()
   sess.earlyAbort = controller
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
@@ -835,10 +930,16 @@ async function sendEarlyPreview(sess: ActiveSession) {
       signal: controller.signal,
     })
 
-    if (active !== sess || sess.stopping || !takes.has(sess.rec.id)) return
-
     let body: Record<string, unknown> | undefined
     try { body = await res.json() as Record<string, unknown> } catch {}
+
+    // A used-up quota counts even when the recording has already stopped.
+    if (res.status === 429 && body?.used === true) {
+      quotaUsed(parseRetrySeconds(res, body))
+      pump()
+      return
+    }
+    if (active !== sess || sess.stopping || !takes.has(sess.rec.id)) return
 
     if (res.status === 429) {
       last429At = Date.now()
@@ -1011,6 +1112,9 @@ async function finishSession(sess: ActiveSession, reasonWhy?: string) {
   teardownAudioGraph(sess)
   emitLevel(0)
 
+  // Keep the last moment of sound now: a joined piece may be read from it at once.
+  void flushSessionPcm(sess)
+
   // Flush final speech piece immediately so Stop finishes quickly.
   if (!rec.whole) {
     const tailPieces = sess.cutter.flush()
@@ -1135,6 +1239,7 @@ async function loadPersonTakes(person: string): Promise<void> {
       const tailStart = pieces.length > 0 ? pieces[pieces.length - 1]!.endSample : 0
       if (pcm.length > tailStart) {
         const cutter = new Cutter()
+        cutter.wait()
         const tail = pcm.subarray(tailStart)
         const { pieces: mid } = cutter.push(tail)
         const end = cutter.flush()
@@ -1326,7 +1431,7 @@ export async function start(x: { field: string; person: string; target: Target; 
     gotWorkletFrame: false,
     allSamplesZero: true,
     lastHeardAt: now,
-    lastEarlySentAt: 0,
+    previewed: false,
     earlyInFlight: false,
     cleanupListeners: [],
     stopping: false,
@@ -1495,7 +1600,7 @@ export async function start(x: { field: string; person: string; target: Target; 
               nextTryAt: 0,
             })
           }
-          sess.lastEarlySentAt = 0
+          sess.cutter.wait()
           touch(rec)
           void flushSessionPcm(sess)
           pump()
@@ -1607,20 +1712,20 @@ export async function start(x: { field: string; person: string; target: Target; 
 
     if (changed) touch(rec)
 
-    // Early preview: 3.6 s before any firm words arrive so words appear while speaking,
-    // then 8 s cadence once words are flowing to avoid overloading the shared proxy on long dictations.
-    const hasFirm = rec.pieces.some(p => p.done && p.rawText?.trim())
-    const earlyWait = hasFirm || sess.lastEarlySentAt > 0 ? EARLY_REPEAT_MS : EARLY_DELAY_MS
+    // One early preview, only for the opening words: every later request is a real piece.
     if (
       !rec.whole &&
+      !sess.previewed &&
+      !usedUntil &&
+      rec.pieces.length === 0 &&
       !sess.earlyInFlight &&
       inFlightCount === 0 &&
       !hasQueuedRealPieces() &&
       !recovering429 &&
       tNow - last429At >= EARLY_COOLDOWN_429_MS &&
       tNow >= globalRetryUntil &&
-      tNow - sess.lastEarlySentAt >= earlyWait &&
-      sess.cutter.activeDurationMs() >= earlyWait
+      sess.cutter.activeDurationMs() >= EARLY_DELAY_MS &&
+      sess.cutter.pauseMs() < EARLY_PAUSE_MS
     ) {
       void sendEarlyPreview(sess)
     }
@@ -1713,6 +1818,7 @@ export function undo(): boolean {
     const tailStart = rec.pieces.length > 0 ? rec.pieces[rec.pieces.length - 1]!.endSample : 0
     if (snap.pcm.length > tailStart) {
       const cutter = new Cutter()
+      cutter.wait()
       const tail = snap.pcm.subarray(tailStart)
       const { pieces: mid } = cutter.push(tail)
       const end = cutter.flush()

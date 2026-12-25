@@ -2,7 +2,7 @@
  * Pure 16 kHz speech detector and utterance cutter. No browser globals.
  * Learns the background noise spectrum, ignores steady noise (fan, car), clicks and breath,
  * catches soft speech, cuts at ~0.4 s pauses with ~0.2 s real sound before and after,
- * joins very short bits to the next utterance, and cuts continuous speech around 12 s
+ * joins very short bits to the next utterance, gathers ~7 s per piece once wait() was called, and cuts continuous speech around 12 s
  * at the quietest dip with ~0.6 s of overlap.
  */
 
@@ -15,6 +15,8 @@ const POST_PAD_FRAMES = 10     // 0.2 s real sound after speech
 const PAUSE_FRAMES = 25        // 0.50 s pause triggers a cut for normal speech (avoids splitting brief mid-sentence commas)
 const SHORT_SPEECH_FRAMES = 50 // < 1.0 s of speech is a short bit (joins filler/clause fragments to the next utterance)
 const SHORT_PAUSE_FRAMES = 65  // wait up to 1.3 s to join a very short bit with the next speech
+const FULL_SPEECH_FRAMES = 350 // 7 s: what a patient cutter gathers before a short pause cuts
+const LONG_PAUSE_FRAMES = 100  // 2 s: a patient cutter cuts here however little was said
 const FORCE_TRIGGER_FRAMES = 620 // 12.4 s triggers a quietest-dip cut around 12 s
 const FORCE_SEARCH_START = 480   // search from 9.6 s
 const FORCE_SEARCH_END = 605     // search up to 12.1 s
@@ -197,6 +199,8 @@ export class Cutter {
   private activeSpeechRms = 0
   private activeVoicedFrames = 0
   private activeStrongFrames = 0
+  private activeSpokenFrames = 0
+  private patient = false
   private activeOverlapped = false
   private overlapPrefixFrames = 0
   private newVoicedAfterOverlap = 0
@@ -261,6 +265,19 @@ export class Cutter {
     }
   }
 
+  /**
+   * From now on gather longer pieces. Every piece is one request to a shared speech service,
+   * so only the opening words are cut at the first short pause.
+   */
+  wait(): void {
+    this.patient = true
+  }
+
+  /** How long the current utterance has been quiet, or 0 while speaking and when idle. */
+  pauseMs(): number {
+    return this.inSpeech ? this.pauseFrames * 20 : 0
+  }
+
   /** Duration in ms of the currently active uncut speech segment, or 0 if idle. */
   activeDurationMs(): number {
     return this.inSpeech ? this.active.length * 20 : 0
@@ -314,6 +331,7 @@ export class Cutter {
     this.activeSpeechRms = 0
     this.activeVoicedFrames = 0
     this.activeStrongFrames = 0
+    this.activeSpokenFrames = 0
     this.activeOverlapped = false
     this.overlapPrefixFrames = 0
     this.newVoicedAfterOverlap = 0
@@ -488,6 +506,7 @@ export class Cutter {
     // Currently in active speech:
     this.active.push(stored)
     const activeIdx = this.active.length - 1
+    if (voiced || continuation) this.activeSpokenFrames++
     if (voiced) {
       this.activeVoicedFrames++
       if (strong) this.activeStrongFrames++
@@ -508,9 +527,11 @@ export class Cutter {
       this.unvoicedRun++
     }
 
-    // Check pause cut (~0.4 s for normal utterances, ~1.3 s for very short bits so they join the next word)
+    // Pause cut: at first ~0.5 s (~1.3 s for very short bits, so they join the next word). A patient
+    // cutter does that only once the piece is full enough, and otherwise needs a long pause.
     const isShort = this.activeVoicedFrames < SHORT_SPEECH_FRAMES && this.active.length < 75
-    const pauseNeed = isShort ? SHORT_PAUSE_FRAMES : PAUSE_FRAMES
+    const pauseNeed = !this.patient ? (isShort ? SHORT_PAUSE_FRAMES : PAUSE_FRAMES)
+      : this.activeSpokenFrames >= FULL_SPEECH_FRAMES ? PAUSE_FRAMES : LONG_PAUSE_FRAMES
     if (this.pauseFrames >= pauseNeed) {
       const end = Math.min(this.active.length, this.lastSpeechIdx + 1 + POST_PAD_FRAMES)
       const tail = this.active.slice(end)
@@ -566,6 +587,7 @@ export class Cutter {
         }
       }
       if (this.lastSpeechIdx < 0) this.lastSpeechIdx = remaining.length - 1
+      this.activeSpokenFrames = this.activeVoicedFrames
       this.pauseFrames = Math.max(0, remaining.length - 1 - this.lastSpeechIdx)
     }
 
@@ -585,6 +607,7 @@ export class Cutter {
     this.overlapPrefixFrames = 0
     this.activeVoicedFrames = 0
     this.activeStrongFrames = 0
+    this.activeSpokenFrames = 0
     this.newVoicedAfterOverlap = 0
     this.newStrongAfterOverlap = 0
     this.activeSpeechRms = 0
@@ -594,6 +617,7 @@ export class Cutter {
       const f = this.active[i]!
       if (f.voiced) {
         this.activeVoicedFrames++
+        this.activeSpokenFrames++
         this.newVoicedAfterOverlap++
         if (f.strong) {
           this.activeStrongFrames++
