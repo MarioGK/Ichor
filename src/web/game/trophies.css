@@ -1,0 +1,488 @@
+/* ==========================================================================
+   TROPHY HALL — Delivered Quests as Relics (Centerpiece + Month/Campaign Grid)
+   Sharp forged plinths, arterial crimson for the newest relic, tabular dates,
+   phone-first (360/390) and dense 3-column hall at 1440 px.
+   ========================================================================== */
+
+.gt-wrap {
+  width: 100%;
+  max-width: 1360px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  padding-bottom: calc(32px + env(safe-area-inset-bottom));
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.gt-head {
+  display: grid;
+  gap: 12px;
+}
+
+.gt-head-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gt-head-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.gt-head-titles {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.gt-title {
+  font-size: 21px;
+  font-weight: 740;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.gt-sub {
+  font-size: 13.5px;
+  color: var(--dim);
+  line-height: 1.4;
+}
+
+.gt-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gt-filters > .gk-tabs {
+  flex: 1 1 260px;
+}
+
+.gt-month-select-wrap {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+}
+
+.gt-month-select {
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: 16px; /* Prevents iPhone Safari zoom */
+  font-weight: 600;
+  border-radius: 3px;
+  border: 1px solid var(--seam-2);
+  background: var(--plate-2);
+  color: var(--text);
+  width: auto;
+  cursor: pointer;
+}
+
+.gt-month-select:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: 2px;
+}
+
+/* --- Centerpiece Stage: the newest relic stands in the middle --- */
+
+.gt-centerpiece-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.gt-stage-flank {
+  display: none;
+}
+
+@container (min-width: 960px) {
+  .gt-centerpiece-stage {
+    grid-template-columns: minmax(48px, 1fr) minmax(560px, 740px) minmax(48px, 1fr);
+  }
+
+  .gt-stage-flank {
+    display: block;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--blood-border), transparent);
+  }
+}
+
+.gt-centerpiece {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.gt-center-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.gt-qnum {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--dim);
+  font-family: var(--mono, ui-monospace, monospace);
+}
+
+.gt-when {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+.gt-center-hero {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  min-width: 0;
+}
+
+.gt-plinth {
+  display: inline-grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  background: var(--ground);
+  border: 1px solid var(--blood-border);
+  border-radius: 3px;
+  flex: none;
+}
+
+.gt-plinth-sm {
+  width: 48px;
+  height: 48px;
+  border-color: var(--seam-2);
+}
+
+.gt-center-copy {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gt-center-title {
+  font-size: 19px;
+  font-weight: 740;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.gt-title-link {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.gt-title-link:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--blood);
+  text-underline-offset: 3px;
+}
+
+.gt-brought {
+  font-size: 14.5px;
+  line-height: 1.45;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.gt-try-hint {
+  font-size: 13px;
+  color: var(--dim);
+  border-left: 2px solid var(--blood);
+  padding-left: 9px;
+  overflow-wrap: anywhere;
+}
+
+.gt-center-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--seam);
+}
+
+.gt-leader-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gt-leader-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  font-size: 13px;
+  color: var(--dim);
+  text-decoration: none;
+}
+
+.gt-leader-chip strong,
+.gt-leader-chip span {
+  color: var(--text);
+  font-weight: 620;
+}
+
+.gt-leader-chip:hover span {
+  text-decoration: underline;
+  text-decoration-color: var(--blood);
+  text-underline-offset: 2px;
+}
+
+.gt-meta-dim {
+  font-size: 12.5px;
+  color: var(--dim);
+}
+
+.gt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+/* --- Month Sections & Dense Grid --- */
+
+.gt-month-section {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.gt-month-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--seam);
+}
+
+.gt-month-head h2 {
+  font-size: 14px;
+  font-weight: 740;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--silver);
+}
+
+.gt-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+
+@container (min-width: 660px) {
+  .gt-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 1040px) {
+  .gt-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.gt-card {
+  display: grid;
+  grid-template-rows: auto 1fr auto auto;
+  gap: 10px;
+  min-width: 0;
+}
+
+.gt-card-top {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  min-width: 0;
+}
+
+.gt-card-titles {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gt-card-kicker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.gt-campaign {
+  font-size: 11.5px;
+  font-weight: 660;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gt-card-title {
+  font-size: 15.5px;
+  font-weight: 700;
+  line-height: 1.28;
+  overflow-wrap: anywhere;
+}
+
+.gt-card-brought {
+  font-size: 13.5px;
+  line-height: 1.44;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.gt-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--seam);
+}
+
+.gt-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.gt-more {
+  display: flex;
+  justify-content: center;
+}
+
+/* --- Sheet body --- */
+
+.gt-sheet-body {
+  display: grid;
+  gap: 12px;
+}
+
+.gt-sheet-label {
+  font-size: 11.5px;
+  font-weight: 740;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dim);
+  margin-bottom: 4px;
+}
+
+.gt-sheet-text {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.gt-sheet-dim {
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.gt-proof-section {
+  display: grid;
+  gap: 8px;
+}
+
+.gt-proof-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gt-evidence-list {
+  display: grid;
+  gap: 6px;
+}
+
+.gt-evidence-list li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  padding: 8px 10px;
+  background: var(--plate-2);
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.gt-evidence-list .gk-icon {
+  color: var(--done);
+  margin-top: 2px;
+}
+
+@media (max-width: 520px) {
+  .gt-head .gk-stats[data-dense="true"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .gt-head .gk-stats[data-dense="true"] > .gk-tip-wrap {
+    display: block;
+    width: 100%;
+  }
+
+  .gt-head .gk-stats[data-dense="true"] .gk-stat {
+    width: 100%;
+    min-height: 36px;
+    justify-content: space-between;
+  }
+
+  .gt-month-select-wrap,
+  .gt-month-select {
+    width: 100%;
+  }
+
+  .gt-center-hero {
+    grid-template-columns: 56px minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .gt-plinth {
+    width: 56px;
+    height: 56px;
+  }
+
+  .gt-center-foot .gt-actions {
+    width: 100%;
+  }
+
+  .gt-center-foot .gt-actions > * {
+    flex: 1 1 auto;
+  }
+}

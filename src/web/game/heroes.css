@@ -1,0 +1,856 @@
+/* ==========================================================================
+   HEROES & TAVERN — Character-select Roster, Hero Dossier, and Short Tavern
+   Uses Ichor game kit tokens & sharp cut-corner frames. Phone-first (360/390)
+   and dense 2-column strategy HUD at 1440 px. Zero sideways scroll.
+   ========================================================================== */
+
+.gh-page {
+  width: 100%;
+  max-width: 1360px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding-bottom: calc(28px + env(safe-area-inset-bottom));
+}
+
+.gh-page-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.gh-wrap {
+  width: 100%;
+  max-width: 1360px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+/* --- Compact Top HUD --- */
+
+.gh-head {
+  display: grid;
+  gap: 12px;
+}
+
+.gh-head-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gh-head-titles {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.gh-title {
+  font-size: 20px;
+  font-weight: 740;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.gh-sub {
+  font-size: 13.5px;
+  color: var(--dim);
+  line-height: 1.4;
+}
+
+.gh-head-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+/* --- 2-Column Roster + Dossier Layout --- */
+
+.gh-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  min-width: 0;
+}
+
+@container (min-width: 820px) {
+  .gh-layout {
+    grid-template-columns: 356px minmax(0, 1fr);
+    gap: 18px;
+  }
+}
+
+.gh-roster-col {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.gh-col-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.gh-col-head h2 {
+  font-size: 12.5px;
+  font-weight: 720;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.gh-col-head span {
+  font-size: 12.5px;
+  color: var(--dim);
+}
+
+/* Roster card */
+
+.gh-roster-card {
+  width: 100%;
+  min-height: 44px;
+}
+
+.gh-roster-card[data-archived="true"] {
+  opacity: 0.78;
+}
+
+.gh-roster-card[data-flash="true"],
+.gh-dossier[data-flash="true"] .gh-dossier-card {
+  box-shadow: 0 0 0 2px var(--gold);
+}
+
+.gh-roster-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+}
+
+.gh-roster-mid {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gh-roster-name-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 7px;
+  min-width: 0;
+}
+
+.gh-roster-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.gh-roster-field {
+  font-size: 12.5px;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gh-roster-doing {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--dim);
+  min-width: 0;
+}
+
+.gh-roster-doing > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gh-roster-doing[data-tone="run"] {
+  color: var(--text);
+}
+
+.gh-roster-doing[data-tone="you"] {
+  color: var(--gold);
+  font-weight: 600;
+}
+
+.gh-live-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--blood);
+}
+
+.gh-live-dot[data-tone="you"] {
+  background: var(--gold);
+}
+
+.gh-roster-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+  font-size: 11.5px;
+  color: var(--dim);
+}
+
+.gh-roster-elapsed {
+  font-size: 11.5px;
+  color: var(--blood-bright);
+  font-weight: 680;
+  white-space: nowrap;
+}
+
+.gh-roster-right {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  flex: none;
+}
+
+.gh-lv-badge {
+  font-size: 13.5px;
+  font-weight: 740;
+  color: var(--text);
+}
+
+.gh-to-next {
+  font-size: 11px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+/* Archived fold */
+
+.gh-archived-fold {
+  border-top: 1px solid var(--seam);
+  padding-top: 8px;
+}
+
+.gh-archived-sum {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 4px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 620;
+  color: var(--dim);
+  list-style: none;
+}
+
+.gh-archived-sum::-webkit-details-marker {
+  display: none;
+}
+
+.gh-archived-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.gh-archived-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  min-height: 44px;
+}
+
+/* --- Selected Hero Dossier --- */
+
+.gh-dossier-anchor {
+  min-width: 0;
+  scroll-margin-top: 12px;
+}
+
+.gh-dossier {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+
+.gh-dossier-card {
+  display: grid;
+  gap: 12px;
+}
+
+.gh-dossier-top {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+}
+
+.gh-dossier-id {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gh-field-row {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.gh-field input {
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  font-size: 16px; /* Prevents iPhone Safari zoom */
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  margin-left: -10px;
+}
+
+.gh-field input:hover,
+.gh-field input:focus {
+  border-color: var(--seam-2);
+  background: var(--plate-2);
+}
+
+.gh-field-name input {
+  font-weight: 740;
+  font-size: 18px;
+}
+
+.gh-field-role input {
+  color: var(--dim);
+  font-size: 16px;
+}
+
+.gh-dossier-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.gh-xp-pill {
+  font-size: 12px;
+  font-weight: 620;
+  color: var(--dim);
+  padding: 2px 7px;
+  border: 1px solid var(--seam);
+  border-radius: 2px;
+  background: var(--plate-2);
+}
+
+.gh-ring-lv {
+  display: grid;
+  place-items: center;
+  line-height: 1;
+}
+
+.gh-ring-num {
+  font-size: 17px;
+  font-weight: 760;
+  color: var(--text);
+}
+
+.gh-ring-lbl {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--dim);
+  margin-top: 1px;
+}
+
+.gh-xp-bar-wrap {
+  min-width: 0;
+}
+
+/* Live Current Quest Strip */
+
+.gh-now-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--plate-2);
+}
+
+.gh-now-strip[data-tone="run"] {
+  border-color: var(--blood-border);
+  background: var(--blood-soft);
+}
+
+.gh-now-strip[data-tone="you"] {
+  border-color: var(--gold-border);
+  background: var(--gold-soft);
+}
+
+.gh-now-strip-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.gh-now-strip-k {
+  font-size: 11px;
+  font-weight: 740;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--dim);
+  flex: none;
+}
+
+.gh-quest-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 650;
+  font-size: 14px;
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--blood);
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.gh-now-idle {
+  font-size: 13.5px;
+  color: var(--dim);
+}
+
+.gh-now-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--blood-bright);
+  flex: none;
+}
+
+/* Real Track Record 3-cell grid */
+
+.gh-record-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.gh-record-grid > .gk-tip-wrap {
+  display: block;
+  width: 100%;
+}
+
+.gh-record-cell {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+}
+
+.gh-record-val {
+  font-size: 18px;
+  font-weight: 740;
+  line-height: 1.2;
+  color: var(--text);
+}
+
+.gh-record-lbl {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+/* Good at strip */
+
+.gh-good-at {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.gh-good-at-k {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--dim);
+}
+
+.gh-good-at-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+
+.gh-muted {
+  font-size: 13px;
+  color: var(--dim);
+}
+
+/* Skills & Memory 2-col on wide desktop */
+
+.gh-knowledge-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+@container (min-width: 960px) {
+  .gh-knowledge-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.gh-know-card {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+
+.gh-know-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 1px solid var(--seam);
+  padding-bottom: 8px;
+}
+
+.gh-know-head h3 {
+  font-size: 14.5px;
+  font-weight: 720;
+}
+
+.gh-know-sub {
+  font-size: 12px;
+  color: var(--dim);
+  margin-top: 2px;
+}
+
+.gh-know-empty {
+  font-size: 13.5px;
+  color: var(--dim);
+  padding: 4px 0;
+}
+
+.gh-know-list {
+  display: grid;
+  gap: 10px;
+}
+
+.gh-know-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  padding-top: 10px;
+  border-top: 1px solid var(--seam);
+  min-width: 0;
+}
+
+.gh-know-item:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.gh-know-body {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
+.gh-know-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.gh-know-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+/* Archive bar */
+
+.gh-archive-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gh-archive-note {
+  font-size: 13px;
+  color: var(--dim);
+}
+
+/* ==========================================================================
+   TAVERN
+   ========================================================================== */
+
+.gh-tavern {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+.gh-tavern-list {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.gh-tavern-entry {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gh-tavern-entry[data-flash="true"] .gh-said-plate {
+  box-shadow: 0 0 0 2px var(--gold);
+}
+
+.gh-day {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--dim);
+  margin: 4px 0 2px;
+}
+
+.gh-day::before,
+.gh-day::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--seam);
+}
+
+.gh-said {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  min-width: 0;
+}
+
+.gh-ichor-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--seam-2);
+  border-radius: 3px;
+  background: var(--ground);
+}
+
+.gh-said-main {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.gh-said-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.gh-said-author {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.gh-said-role {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.gh-said-time {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--dim);
+}
+
+.gh-said-topic {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  background: var(--plate-2);
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  font-size: 12.5px;
+  min-width: 0;
+}
+
+.gh-said-topic > .gk-tip-wrap {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.gh-topic-link {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  color: var(--text);
+  font-weight: 620;
+  text-decoration: none;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.gh-topic-num {
+  flex: none;
+  white-space: nowrap;
+  color: var(--blood-bright);
+  font-weight: 720;
+}
+
+.gh-topic-title {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.gh-topic-link:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--blood);
+  text-underline-offset: 2px;
+}
+
+.gh-said-text {
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.gh-tavern-entry[data-kind="ichor"] .gh-said-text {
+  color: var(--dim);
+}
+
+/* Sticky phone-safe composer */
+
+.gh-tavern-form {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+  padding: 10px 0 calc(8px + env(safe-area-inset-bottom));
+  background: var(--ground);
+  border-top: 1px solid var(--seam);
+}
+
+.gh-tavern-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  font-size: 16px; /* Prevents iOS Safari zoom */
+  line-height: 1.4;
+  border-radius: 3px;
+  border: 1px solid var(--seam-2);
+  background: var(--plate);
+  color: var(--text);
+  resize: none;
+}
+
+.gh-tavern-input:focus {
+  border-color: var(--blood);
+  outline: none;
+}
+
+/* Phone tight adjustments (360 / 390 px) */
+
+@media (max-width: 520px) {
+  .gh-head .gk-stats[data-dense="true"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .gh-head .gk-stats[data-dense="true"] > .gk-tip-wrap {
+    display: block;
+    width: 100%;
+  }
+
+  .gh-head .gk-stats[data-dense="true"] .gk-stat {
+    width: 100%;
+    min-height: 36px;
+    justify-content: space-between;
+  }
+
+  .gh-dossier-top {
+    grid-template-columns: 56px minmax(0, 1fr) auto;
+    gap: 10px;
+  }
+
+  .gh-record-grid {
+    gap: 7px;
+  }
+
+  .gh-record-val {
+    font-size: 16px;
+  }
+
+  .gh-tavern-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gh-tavern-form .gk-btn {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gh-roster-card,
+  .gh-dossier-card {
+    transition: none;
+  }
+}
