@@ -305,6 +305,7 @@ export function AddWorkspace() {
   const seeAbortRef = useRef<AbortController | undefined>(undefined)
   const reposAbortRef = useRef<AbortController | undefined>(undefined)
   const lookSeqRef = useRef(0)
+  const seeSeqRef = useRef(0)
   const lastLookNowRef = useRef(0)
 
   const [reposState, setReposState] = useState<{ loading: boolean; data?: ReposReply; error?: string }>({ loading: false })
@@ -369,12 +370,35 @@ export function AddWorkspace() {
     }
   }, [])
 
+  // Fetch logo & file count via POST /add/see, ignoring late answers from older requests.
+  const runSee = useCallback((url: string, branch: string) => {
+    seeAbortRef.current?.abort()
+    const seeSeq = ++seeSeqRef.current
+    const lookSeq = lookSeqRef.current
+    const seeAc = new AbortController()
+    seeAbortRef.current = seeAc
+    fetch("/add/see", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url, branch }),
+      signal: seeAc.signal,
+    })
+      .then(async r => {
+        if (!r.ok || seeSeq !== seeSeqRef.current || lookSeq !== lookSeqRef.current || seeAc.signal.aborted) return
+        const see = await r.json().catch(() => null) as SeeReply | null
+        if (!see || seeSeq !== seeSeqRef.current || lookSeq !== lookSeqRef.current || seeAc.signal.aborted) return
+        setSeeData(see)
+      })
+      .catch(() => {})
+  }, [])
+
   // Look at a repository via POST /add/look, then POST /add/see.
   const runLook = useCallback(async (raw: string, fresh = false) => {
     const query = raw.trim()
     clearTimeout(debounceRef.current)
     lookAbortRef.current?.abort()
     seeAbortRef.current?.abort()
+    seeSeqRef.current++
     setAddError("")
     if (!query) {
       lookSeqRef.current++
@@ -415,27 +439,13 @@ export function AddWorkspace() {
       if (!draft.branchTouched && body.branch) setDraft({ branch: body.branch })
 
       if (!body.there && body.url) {
-        const seeAc = new AbortController()
-        seeAbortRef.current = seeAc
-        fetch("/add/see", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ url: body.url, branch: body.branch ?? "main" }),
-          signal: seeAc.signal,
-        })
-          .then(async r => {
-            if (!r.ok || seq !== lookSeqRef.current || seeAc.signal.aborted) return
-            const see = await r.json().catch(() => null) as SeeReply | null
-            if (!see || seq !== lookSeqRef.current || seeAc.signal.aborted) return
-            setSeeData(see)
-          })
-          .catch(() => {})
+        runSee(body.url, body.branch ?? "main")
       }
     } catch (e) {
       if ((e as Error)?.name === "AbortError" || seq !== lookSeqRef.current) return
       setLookState({ kind: "fault", query, text: "No connection. Could not look at this repository right now." })
     }
-  }, [])
+  }, [runSee])
 
   // On open: load repos, and auto-look if opened with text or a complete draft address.
   useEffect(() => {
@@ -445,6 +455,7 @@ export function AddWorkspace() {
       seeAbortRef.current?.abort()
       reposAbortRef.current?.abort()
       lookSeqRef.current++
+      seeSeqRef.current++
       setLookState(prev => (prev.kind === "looking" ? { kind: "idle" } : prev))
       return
     }
@@ -456,11 +467,13 @@ export function AddWorkspace() {
     lastLookNowRef.current = lookNowSeq
     if (trimmed && (forced || (parseRepoInput(trimmed) && (lookState.kind === "idle" || lookState.kind === "looking" || lookState.query !== trimmed)))) {
       void runLook(trimmed)
+    } else if (trimmed && lookState.kind === "found" && lookState.query === trimmed && !seeData && !lookState.look.there && lookState.look.url) {
+      runSee(lookState.look.url, lookState.look.branch ?? "main")
     } else if (!trimmed) {
       setLookState({ kind: "idle" })
       setSeeData(undefined)
     }
-  }, [open, owner, lookNowSeq, loadRepos, runLook])
+  }, [open, owner, lookNowSeq, loadRepos, runLook, runSee])
 
   // Cleanup timers/requests on unmount.
   useEffect(() => () => {
@@ -532,6 +545,7 @@ export function AddWorkspace() {
       lookAbortRef.current?.abort()
       seeAbortRef.current?.abort()
       lookSeqRef.current++
+      seeSeqRef.current++
       setLookState({ kind: "idle" })
       setSeeData(undefined)
       pastedRef.current = false
@@ -548,6 +562,7 @@ export function AddWorkspace() {
       lookAbortRef.current?.abort()
       seeAbortRef.current?.abort()
       lookSeqRef.current++
+      seeSeqRef.current++
       setLookState({ kind: "idle" })
       setSeeData(undefined)
     }
@@ -998,6 +1013,7 @@ export function FirstWishes({
 }) {
   const outbox = useOutbox()
   const tappedRef = useRef(new Set<string>())
+  const btnRefs = useRef<(HTMLButtonElement | null)[]>([])
   const cooldownUntilRef = useRef(0)
   const cooldownTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [cooling, setCooling] = useState(false)
@@ -1012,7 +1028,9 @@ export function FirstWishes({
     return s
   }, [outbox, chat, person])
 
-  const sendWish = (wish: string) => {
+  const shown = wishes.slice(0, 3)
+
+  const sendWish = (wish: string, index: number) => {
     const key = wish.trim()
     if (!key) return
     const now = Date.now()
@@ -1025,23 +1043,41 @@ export function FirstWishes({
       notice(res.note)
       return
     }
+    if (document.activeElement === btnRefs.current[index]) {
+      for (let step = 1; step < shown.length; step++) {
+        const j = (index + step) % shown.length
+        const nextKey = shown[j]!.trim()
+        if (!nextKey || sentTexts?.has(nextKey) || queuedTexts.has(nextKey) || tappedRef.current.has(nextKey)) continue
+        const nextBtn = btnRefs.current[j]
+        if (nextBtn && !nextBtn.disabled) {
+          nextBtn.focus({ preventScroll: true })
+          break
+        }
+      }
+    }
     cooldownUntilRef.current = now + WISH_COOLDOWN_MS
     setCooling(true)
     clearTimeout(cooldownTimerRef.current)
-    cooldownTimerRef.current = setTimeout(() => setCooling(false), WISH_COOLDOWN_MS)
+    cooldownTimerRef.current = setTimeout(() => {
+      cooldownUntilRef.current = 0
+      setCooling(false)
+    }, WISH_COOLDOWN_MS)
   }
 
   return <div className="first-wishes" role="group" aria-label="First wishes">
-    {wishes.slice(0, 3).map((wish, i) => {
+    {shown.map((wish, i) => {
       const key = wish.trim()
       const sent = Boolean(sentTexts?.has(key) || queuedTexts.has(key))
+      const paused = !sent && cooling
       return <button
+        ref={el => { btnRefs.current[i] = el }}
         key={`${i}:${key}`}
         type="button"
         className="wish-btn"
-        disabled={sent || cooling}
+        disabled={sent}
+        aria-disabled={paused || undefined}
         data-sent={sent || undefined}
-        onClick={() => sendWish(wish)}
+        onClick={() => sendWish(wish, i)}
       >
         <span className="wish-text">{wish}</span>
         {sent && <span className="wish-sent">Sent</span>}
