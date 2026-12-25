@@ -7,7 +7,7 @@ import { order, useAllTasks, useLive } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { QuestCard, QuestCardView } from "./quest.tsx"
 import { useJumpSeq } from "./search.tsx"
-import { clock, day, Face, Field, go, Icon, Known, mark, over, Person, span, Sure, useNow } from "./ui.tsx"
+import { clock, day, Face, Field, go, Icon, Known, mark, over, Person, span, Sure, Tile, useNow } from "./ui.tsx"
 
 const tabs = [["board", "Quests"], ["leaders", "Leaders"], ["tavern", "Tavern"]] as const
 const DONE_PAGE = 6
@@ -39,6 +39,7 @@ export function Board({ project, room, view, quest }: { project?: Project; room?
   return <>
     <header className="bar-top">
       <button className="icon-button back" aria-label="Back to the chat" onClick={() => go(base)}><Icon name="back" /></button>
+      {!room && !guest && project && <span className="board-brand" role="img" aria-label={project.name} title={project.name}><Tile kind="workspace" id={project.id} size={24} /></span>}
       {room || guest ? <h2>Quests</h2> : <nav className="tabs" role="tablist" onKeyDown={keys}>
         {tabs.map(([id, name]) => <button key={id} role="tab" data-tab={id} aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onClick={() => go(`${base}/${id}`)}>{name}</button>)}
       </nav>}

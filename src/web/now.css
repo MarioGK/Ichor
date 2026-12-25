@@ -341,6 +341,21 @@
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
+.quest-space {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  min-width: 0;
+  max-width: 100%;
+}
+.quest-space > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .quest-card-meta .age {
   margin-left: auto;
 }

@@ -3,7 +3,7 @@
  * expandable run and retry details, and the most frequent reasons for a second try.
  * Kept pure (no browser-only imports) so it also renders with react-dom/server in checks.
  */
-import { Fragment, useId, useMemo, useRef, useState } from "react"
+import { Fragment, useId, useMemo, useRef, useState, type ReactNode } from "react"
 import { causeWords, history, partialNote, PARTS, partWords, past, type History, type Part, type Past, type Reason, type Who } from "../history.ts"
 import type { Project, Quest, QuestState, Task } from "../types.ts"
 
@@ -596,10 +596,11 @@ export type HistoryPageProps = {
   now?: number
   onBack?: () => void
   questHref?: (q: { id: string; project: string; n: number }) => string
+  picture?: ReactNode
 }
 
 /** Full routed page `w/<project>/history` for the owner. Computes history() live with useMemo. */
-export function HistoryPage({ project, quests, tasks, now, onBack, questHref }: HistoryPageProps) {
+export function HistoryPage({ project, quests, tasks, now, onBack, questHref, picture }: HistoryPageProps) {
   const stableNow = useRef(Date.now()).current
   const clockNow = now ?? stableNow
 
@@ -631,6 +632,7 @@ export function HistoryPage({ project, quests, tasks, now, onBack, questHref }: 
           <path d="M15 4l-8 8 8 8" />
         </svg>
       </button>
+      {picture}
       <div className="who">
         <h1>History</h1>
         <small>{project.name}</small>

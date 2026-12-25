@@ -43,7 +43,7 @@ button:disabled { opacity: .4; cursor: default }
 input, textarea, select { width: 100%; background: var(--plate); font-weight: 400 }
 input:focus, textarea:focus, select:focus { border-color: var(--seam-2) }
 textarea { resize: vertical; line-height: 1.45 }
-input[type=checkbox] { width: 17px; height: 17px; min-height: 0; accent-color: var(--blood); flex: none }
+input[type=checkbox], input[type=radio] { width: 17px; height: 17px; min-height: 0; accent-color: var(--blood); flex: none }
 input[type=range] { border: 0; background: none; padding: 0; accent-color: var(--blood) }
 ::placeholder { color: var(--dim); opacity: .8 }
 fieldset { border: 0; display: flex; flex-wrap: wrap; gap: 4px 16px } legend { font-size: 13px; color: var(--dim); margin-bottom: 4px }
@@ -86,7 +86,7 @@ aside { border-left: 1px solid var(--seam) }
 .rail-list { flex: 1; overflow-y: auto; padding: 4px 8px 12px }
 .rail ul { display: grid; gap: 2px }
 .row-chat { width: 100%; display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; grid-template-areas: "tile name time" "tile second dot"; column-gap: 11px; text-align: left; background: none; border-color: transparent; padding: 8px; border-radius: 13px; font-weight: 400 }
-.row-chat .sigil { grid-area: tile }
+.row-chat .sigil, .row-chat .logo-tile { grid-area: tile }
 .row-chat b { grid-area: name; font-weight: 600; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .row-chat time { grid-area: time; font-size: 11.5px; color: var(--dim); align-self: center; justify-self: end; font-variant-numeric: tabular-nums }
 .row-chat small { grid-area: second; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
@@ -105,6 +105,12 @@ aside { border-left: 1px solid var(--seam) }
 
 .sigil { flex: none; display: block }
 .face { flex: none; display: inline-flex; align-items: center; justify-content: center }
+
+.logo-tile { flex: none; display: inline-grid; place-items: center; border-radius: 22%; overflow: hidden; box-sizing: border-box; line-height: 0 }
+.logo-tile img { display: block; width: 100%; height: 100%; object-fit: contain }
+.logo-tile[data-plate=light] { background: #ebedf2; border: 1px solid #cfd4df; padding: max(2px, calc(var(--logo-s, 40px) * .12)) }
+.logo-tile[data-plate=dark] { background: #171a21; border: 1px solid #0000002e; padding: max(2px, calc(var(--logo-s, 40px) * .12)) }
+.board-brand { flex: none; display: inline-flex; align-items: center; justify-content: center }
 
 /* --- The chat --- */
 
@@ -204,8 +210,8 @@ aside { border-left: 1px solid var(--seam) }
 
 /* --- Quests --- */
 
-.tabs { flex: 1; display: flex; gap: 4px }
-.tabs button { background: none; border-color: transparent; color: var(--dim); position: relative } .tabs [aria-selected=true] { color: var(--text) } .tabs [aria-selected=true]::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: -13px; height: 2px; background: var(--blood) }
+.tabs { flex: 1; min-width: 0; display: flex; gap: 4px }
+.tabs button { background: none; border-color: transparent; color: var(--dim); position: relative; white-space: nowrap } .tabs [aria-selected=true] { color: var(--text) } .tabs [aria-selected=true]::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: -13px; height: 2px; background: var(--blood) }
 
 .board-quests { display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px }
 .board-quests > .quest { content-visibility: auto; contain-intrinsic-size: auto 300px }
@@ -440,7 +446,8 @@ aside { border-left: 1px solid var(--seam) }
 
 .questpage { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column }
 .qp-back { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px 5px 6px; min-height: 36px; margin-left: -6px; font-size: 14px; font-weight: 600; color: var(--text) }
-.qp-crumb { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; color: var(--dim) }
+.qp-crumb { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 7px; font-size: 13.5px; color: var(--dim) }
+.qp-crumb > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0 }
 
 .qp-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 20px 28px; container-type: inline-size }
 .qp-body { max-width: 960px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; overflow-wrap: anywhere }
@@ -562,11 +569,11 @@ aside { border-left: 1px solid var(--seam) }
 .column { max-width: 860px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px; padding-bottom: 20px }
 .column.form { max-width: 620px }
 .column section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; align-content: start; justify-items: start }
-.column section > :is(h2, label, .grid, .stack, .costs, details, .notice, .two, ul, .tier, fieldset, .stop-all) { justify-self: stretch }
+.column section > :is(h2, label, .grid, .stack, .costs, details, .notice, .two, ul, .tier, fieldset, .stop-all, .logo-previews) { justify-self: stretch }
 .column section > h2 { font-size: 16px; border-bottom: 1px solid var(--seam); padding-bottom: 7px }
 .column label { display: grid; gap: 5px; font-size: 13px; color: var(--dim) }
 .column label :is(input, select, textarea) { color: var(--text) }
-.column label > span { display: flex; gap: 8px; align-items: baseline } .column label > span small { font-size: 12px }
+.column label:not(.logo-choice):not(.check) > span { display: flex; gap: 8px; align-items: baseline } .column label:not(.logo-choice):not(.check) > span small { font-size: 12px }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 10px }
 .machine { align-content: start }
 .machine[data-down] { border-style: dashed } .machine[data-away] { border-color: color-mix(in srgb, var(--ask) 62%, transparent) }
@@ -633,6 +640,7 @@ aside { border-left: 1px solid var(--seam) }
   .stream { padding: 12px 12px 14px }
   .say { width: calc(100% - 16px); margin-bottom: 8px }
   .page { padding: 14px 12px } .panel { padding: 12px 10px }
+  .tabs button { padding: 7px 9px }
   .tabs [aria-selected=true]::after { bottom: -9px }
   .two { grid-template-columns: 1fr }
   .costs b { font-size: 19px }
@@ -657,7 +665,7 @@ aside { border-left: 1px solid var(--seam) }
 }
 @media (pointer: coarse) {
   input, textarea, select, .write textarea { font-size: 16px }
-  button, .button, select, input:not([type=checkbox], [type=range]) { min-height: 42px }
+  button, .button, select, input:not([type=checkbox], [type=radio], [type=range]) { min-height: 42px }
   .icon-button, .send { width: 42px; height: 42px; min-height: 0 }
   .switch input { min-height: 0; height: 22px }
   .chips .icon-button { width: 32px; height: 32px }
@@ -755,4 +763,38 @@ aside { border-left: 1px solid var(--seam) }
 @media (max-width: 759px) {
   .chatpane > .archived-bar { width: calc(100% - 16px); margin-bottom: 8px }
   .chatpane > .outbox { width: calc(100% - 16px); margin-bottom: 6px }
+}
+
+/* --- Workspace logo settings --- */
+
+.logo-previews { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
+.logo-preview { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 13px; border: 1px solid var(--seam); min-width: 0 }
+.logo-preview[data-ground=light] { background: #f5f6f8; color: #15171d; border-color: #dee1e8 }
+.logo-preview[data-ground=light] small { color: #565c6b }
+.logo-preview[data-ground=dark] { background: #0a0b0e; color: #eceef3; border-color: #23262f }
+.logo-preview[data-ground=dark] small { color: #969cab }
+.logo-preview > div { display: grid; min-width: 0 }
+.logo-preview b { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+
+.logo-choices { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px }
+.logo-choices legend { margin-bottom: 2px }
+.logo-choice { display: flex !important; flex-direction: row !important; align-items: center; gap: 11px !important; padding: 9px 12px; border-radius: 12px; background: var(--plate); border: 1px solid var(--seam); cursor: pointer; color: var(--text) !important; font-size: 14px !important; min-width: 0; transition: border-color .15s, background .15s }
+.logo-choice:hover { border-color: var(--seam-2) }
+.logo-choice[data-selected], .logo-choice-own[data-selected] { border-color: var(--blood); background: color-mix(in srgb, var(--blood) 8%, var(--plate)) }
+.logo-choice:has(input:focus-visible) { outline: 2px solid var(--bright); outline-offset: 2px }
+.logo-choice-text { display: grid; gap: 1px; flex: 1; min-width: 0 }
+.logo-choice-text b { font-weight: 600; font-size: 14px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.logo-choice-text small { font-size: 12.5px; color: var(--dim); line-height: 1.35; overflow-wrap: anywhere }
+
+.logo-choice-own { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 9px 12px; border-radius: 12px; background: var(--plate); border: 1px solid var(--seam); min-width: 0 }
+.logo-choice-own:hover { border-color: var(--seam-2) }
+.logo-choice-own-radio { flex: 1 1 220px; padding: 0; border: 0; background: none; border-radius: 8px }
+.logo-choice-own-radio[data-disabled] { cursor: default }
+.logo-choice-own-radio:hover { border-color: transparent }
+.logo-placeholder { flex: none; width: 36px; height: 36px; border-radius: 22%; border: 1.5px dashed var(--seam-2); display: inline-grid; place-items: center; color: var(--dim); background: var(--ground) }
+.logo-upload-bar { flex: none; display: flex; align-items: center; margin-left: auto }
+.logo-upload-bar button { min-height: 34px; padding: 4px 12px; font-size: 13px }
+
+@media (max-width: 759px) {
+  .logo-previews { grid-template-columns: 1fr }
 }

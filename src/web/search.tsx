@@ -4,7 +4,7 @@ import type { Hit, HitKind } from "../search.ts"
 import type { Project, Room } from "../types.ts"
 import { onFound, order, useLive } from "./live.ts"
 import { questPath } from "./quest.tsx"
-import { go, Icon, short } from "./ui.tsx"
+import { go, Icon, short, Tile } from "./ui.tsx"
 
 // --- Shared open/close state and jump signal ---
 
@@ -378,7 +378,7 @@ export function SearchPanel({ project, room }: { project?: Project; room?: Room 
                         <b className="search-hit-title">{titleText}</b>
                         <span className="search-hit-meta">
                           {(hit.kind === "task" || hit.kind === "result") && hit.n !== undefined && <span>Q{hit.n}</span>}
-                          {place && <span>{place}</span>}
+                          {place && <span className="search-hit-place">{!hit.room && hit.project && <Tile kind="workspace" id={hit.project} size={16} surface={selected ? "raise" : "ground"} />}<span>{place}</span></span>}
                           {hit.at > 0 && <time>{short(hit.at)}</time>}
                         </span>
                       </div>

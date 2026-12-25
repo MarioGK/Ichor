@@ -132,7 +132,7 @@ function Welcome({ archived }: { archived: Project[] }) {
       <p>Nothing runs for an archived workspace. Bring one back, or open Settings to add a new one.</p>
       <ul className="archive-list">
         {archived.map(x => <li key={x.id}>
-          <Tile kind="workspace" id={x.id} size={32} />
+          <Tile kind="workspace" id={x.id} size={32} surface="plate" />
           <span><a href={`#w/${x.id}`}><b>{x.name}</b></a>{x.archived ? <small>Archived {short(x.archived)}</small> : null}</span>
           <div className="orders">
             <button className={archived.length === 1 ? "go" : undefined} onClick={() => order("project", { id: x.id, archived: false })}>Bring back</button>
@@ -176,6 +176,7 @@ function HistoryRoute({ project }: { project: Project }) {
     quests={live.quest}
     tasks={tasks}
     now={now}
+    picture={<Tile kind="workspace" id={project.id} size={36} />}
     onBack={() => go(`w/${project.id}`)}
     questHref={q => `#${questPath(q as Parameters<typeof questPath>[0])}`}
   />
