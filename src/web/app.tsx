@@ -2,13 +2,14 @@
 import { useEffect, useState, type ComponentType, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 import type { Project, Room } from "../types.ts"
+import { AddWorkspace, clearWaitingProject, isWaitingProject, openAdd } from "./add.tsx"
 import { AtlasHost } from "./atlas/host.tsx"
 import { escapeTarget, resolveView } from "./atlas/route.ts"
 import { markChatSeen } from "./atlas/seen.ts"
 import { Feast } from "./effects.tsx"
 import { Files } from "./filecard.tsx"
 import { Gate, NoRooms, NotFound, Notices, Share, Welcome } from "./game/gate.tsx"
-import { ToastStack } from "./game/kit.tsx"
+import { TipAnnouncer, ToastStack } from "./game/kit.tsx"
 import { later, loadRest } from "./game/later.tsx"
 import { Menu, PhoneBar } from "./game/menu.tsx"
 import { openSearch, SearchPanel } from "./game/search.tsx"
@@ -17,7 +18,7 @@ import { useAllTasks, useLive, type State } from "./live.ts"
 import { useNotify, useOpenNeeds } from "./notify.tsx"
 import { shownProject } from "./order.ts"
 import { type RouteName } from "./routes.ts"
-import { go, needs, questPath, Tile, useNow, useRoute, type Route } from "./ui.tsx"
+import { go, mark, questPath, Tile, useNow, useRoute, type Route } from "./ui.tsx"
 import "./worker.ts"
 
 // Remember where the person came from before opening a quest page, per workspace or room.
@@ -100,12 +101,15 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
   servers: () => <main><Servers /></main>,
   folder: ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
   "folder-file": ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
-  settings: ({ route }) => <main><Device section={route.id} /></main>,
+  settings: () => <main><Device /></main>,
 }
 
 function App() {
   const live = useLive(), route = useRoute()
   const guest = live.me?.role === "guest"
+  const waitingNew = !guest && route.at === "w" && !!route.id
+    && !live.project.some(p => p.id === route.id)
+    && isWaitingProject(route.id)
   const { project, room } = chosen(live, route)
   const archivedProjects = new Set(live.project.filter(p => p.archived).map(p => p.id))
   const asks = useOpenNeeds(live).length
@@ -115,13 +119,25 @@ function App() {
     route, seen: live.seen, guest, project, room, lastViews,
     world: live.project.filter(p => !p.archived).length > 1,
   })
-  const workspaceTabs = !guest && !!project && !room
+  const workspaceTabs = !guest && !!project && !room && !waitingNew
   const chatShown = live.seen && workspaceTabs && (view === "chat" || (view === "board" && typeof innerWidth === "number" && innerWidth >= 1180))
   const lastGodAt = chatShown && project
     ? live.message.reduce((max, m) => (m.project === project.id && !m.room && m.from === "god" && !m.quest && m.at > max ? m.at : max), 0)
     : 0
 
   useNotify({ live, route, page, view, project, room, asks })
+  useEffect(() => {
+    if (!live.seen || guest) return
+    if (route.at === "settings" && route.id === "add") {
+      location.replace("#settings")
+      openAdd()
+    }
+  }, [live.seen, guest, route.at, route.id])
+  useEffect(() => {
+    if (route.at === "w" && route.id && live.project.some(p => p.id === route.id)) {
+      clearWaitingProject(route.id)
+    }
+  }, [route.at, route.id, live.project])
   useEffect(() => { if (chatShown && project) markChatSeen(project.id, lastGodAt) }, [chatShown, project?.id, lastGodAt])
   useEffect(() => { document.title = asks ? `(${asks}) Ichor` : "Ichor" }, [asks])
   useEffect(() => {
@@ -148,19 +164,22 @@ function App() {
 
   if (!live.seen) return <Gate live={live} />
 
-  const mainContent = missing ? <main className="center"><NotFound kind={route.at === "r" ? "room" : "workspace"} onSearch={openSearch} /></main>
+  const mainContent = waitingNew ? <main className="center"><div className="hello"><img src={mark} alt="" width={88} height={88} /><p role="status">Opening your new workspace…</p></div></main>
+    : missing ? <main className="center"><NotFound kind={route.at === "r" ? "room" : "workspace"} onSearch={openSearch} /></main>
     : pageRenderers[activeRoute]({ live, route, guest, project, room, id, page, showAtlas, atlas, backTo, backLabel, backShort })
 
   return <div className="app" data-page={page} data-view={view}>
     <Menu route={route} current={page === "chat" || page === "setup" || page === "history" ? id : undefined} />
     {mainContent}
-    {showBoard && <aside aria-label="Quest board"><Board project={project} room={room} view={route.view} quest={route.quest} /></aside>}
+    {showBoard && !waitingNew && <aside aria-label="Quest board"><Board project={project} room={room} view={route.view} quest={route.quest} /></aside>}
     <PhoneBar route={route} view={view} project={project} room={room} />
     <Notices live={live} />
     <WaitingVoice route={route} project={project} room={room} view={view} speech={!!live.speech} />
     <Share live={live} />
     <Files />
     <SearchPanel project={project} room={room} />
+    <AddWorkspace />
+    <TipAnnouncer />
     <Feast />
     <ToastStack />
   </div>

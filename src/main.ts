@@ -1,6 +1,7 @@
 /** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
 import { fileURLToPath } from "node:url"
 import type { Server as Listener } from "bun"
+import * as add from "./add.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { care, careNow, undo } from "./care.ts"
 import { defaults, elastic, go, stopAll } from "./elastic.ts"
@@ -136,12 +137,12 @@ function setProject(x: Record<string, unknown>) {
   const chosen = opt(x.models, v => tiers(v, model))
   if (old) {
     const next: Project = { ...old, ...change, models: { ...old.models, ...chosen }, archived: archived === undefined ? old.archived : archived ? (old.archived ?? Date.now()) : undefined }
-    if (archived === true) return void archiveProject(next)
-    return void save("project", next)
+    if (archived === true) { archiveProject(next); return next }
+    return save("project", next)
   }
   const url = change.url ?? no("Give the address of a Git repository.")
   const name = change.name ?? (url.replace(/\/+$/, "").split(/[/:]/).at(-1)!.replace(/\.git$/, "").slice(0, 80) || "Workspace")
-  save("project", { branch: "main", rule: "any", servers: [], push: "ask", ...change, id: newId(), name, url, models: { ...models, ...chosen }, ...(archived ? { archived: Date.now() } : {}) })
+  return save("project", { branch: "main", rule: "any", servers: [], push: "ask", ...change, id: newId(), name, url, models: { ...models, ...chosen }, ...(archived ? { archived: Date.now() } : {}) })
 }
 
 function setRent(x: Record<string, unknown>) {
@@ -437,7 +438,7 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     return { found: { ask, hits: search(me, { project, room, text: q }) } }
   },
   quest(x) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "") },
-  project: setProject,
+  project(x) { setProject(x) },
   logo(x) {
     const p = workspace(x.project)
     const pick = one(x.pick, ["auto", "file", "own", "none"])
@@ -827,6 +828,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     return toPage()
   }
   if (first === "push" && rest && more === undefined) return push.route(r, rest, ours(r), stopping)
+  if (first === "add" && rest && more === undefined) { s.timeout(r, 90); return add.route(r, rest, ours(r), stopping, setProject) }
   if (first === "quota" && more === undefined) return quota.route(r, rest, ours(r), stopping)
   if (path === "/voice/words" && reads) {
     const sfs = r.headers.get("sec-fetch-site")

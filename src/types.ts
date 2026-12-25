@@ -227,6 +227,8 @@ export type Message = {
   back?: boolean
   /** True when the God's reply asks the person something. */
   asks?: boolean
+  /** First wishes to tap in a new workspace. */
+  wishes?: string[]
   /** Up to two short suggested answers for a God question (asks === true). */
   answers?: string[]
   /** Open note id that a God wait message is about; settled once that note is no longer open. */
