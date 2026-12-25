@@ -304,9 +304,14 @@ try {
     const newSecret = await req("/add/new", { method: "POST", cookie: ownerCookie, body: { url: `https://${URL_SECRET_2}@github.com/owner/lantern-web` } })
     need(newSecret.status === 400 && newSecret.json.wrong?.includes("Take the key out of the address"), `POST /add/new with secret must be 400: ${newSecret.text}`)
 
-    // Empty repository.
+    // Empty repository -> owner adds a README -> looking again immediately sees it (not cached for 10 min).
     const lookEmpty = await req("/add/look", { method: "POST", cookie: ownerCookie, body: { text: "owner/blank-repo" } })
     need(lookEmpty.status === 200 && !lookEmpty.json.ok && lookEmpty.json.fault?.kind === "empty", `Empty repo failed: ${lookEmpty.text}`)
+    gh.setBlankReady(true)
+    const lookEmptyAgain = await req("/add/look", { method: "POST", cookie: ownerCookie, body: { text: "owner/blank-repo" } })
+    need(lookEmptyAgain.status === 200 && lookEmptyAgain.json.ok && lookEmptyAgain.json.branch === "main" && lookEmptyAgain.json.sizeKb === 4,
+      `Empty repo must become reachable immediately on look again after adding README: ${lookEmptyAgain.text}`)
+    gh.setBlankReady(false)
 
     // Already added (active and archived).
     const lookActive = await req("/add/look", { method: "POST", cookie: ownerCookie, body: { text: "owner/existing-active" } })
@@ -425,12 +430,18 @@ try {
       && lookApiOnly.json.notes?.some((n: string) => /only read/i.test(n)),
       `Private API-only server/read-only notes missing: ${lookApiOnly.text}`)
 
-    // Private without access (with key) -> hidden with different text from without key.
+    // Private without access (with key) -> hidden with different text from without key,
+    // then owner gives access -> looking again immediately sees it (404 not cached for 10 min).
     const lookHiddenKey = await req("/add/look", { method: "POST", cookie: ownerCookie, body: { text: "owner/secret-locked" } })
     need(lookHiddenKey.status === 200 && !lookHiddenKey.json.ok && lookHiddenKey.json.fault?.kind === "hidden",
       `Private without access (with key) failed: ${lookHiddenKey.text}`)
     need(lookHiddenKey.json.fault.text !== lookHiddenNoKey.json.fault.text,
       "Hidden fault text must differ with and without a GitHub key")
+    gh.setLockedAccessible(true)
+    const lookUnlocked = await req("/add/look", { method: "POST", cookie: ownerCookie, body: { text: "owner/secret-locked" } })
+    need(lookUnlocked.status === 200 && lookUnlocked.json.ok && lookUnlocked.json.private === true,
+      `Locked repo must become reachable immediately on look again after granting access: ${lookUnlocked.text}`)
+    gh.setLockedAccessible(false)
 
     // Same-origin redirect (renamed repo) follows with key.
     const lookRenamed = await req("/add/look", { method: "POST", cookie: ownerCookie, body: { text: "owner/old-name" } })

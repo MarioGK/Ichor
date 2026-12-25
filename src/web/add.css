@@ -1,88 +1,20 @@
-/* Add a workspace dialog (centered desktop panel, mobile bottom sheet) and first-wish buttons in chat. */
-
-@keyframes add-enter {
-  from { opacity: 0; translate: 0 var(--add-enter-y, 10px) }
-  to { opacity: 1; translate: 0 0 }
-}
-
-.add-dialog {
-  padding: 0;
-  margin: auto;
-  width: min(560px, calc(100vw - 32px));
-  max-width: calc(100vw - 32px);
-  max-height: min(86dvh, 720px);
-  background: var(--ground);
-  color: var(--text);
-  border: 1px solid var(--seam-2);
-  border-radius: 16px;
-  box-shadow: 0 22px 60px #000a;
-  overflow: hidden;
-}
-
-.add-dialog[open] {
-  display: flex;
-  flex-direction: column;
-  animation: add-enter .16s ease-out;
-}
-
-.add-dialog::backdrop {
-  background: color-mix(in srgb, var(--ground) 72%, transparent);
-}
-
-.add-sheet {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  max-height: inherit;
-  width: 100%;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.add-head {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 12px 10px 12px 18px;
-  border-bottom: 1px solid var(--seam);
-  background: var(--plate);
-}
-
-.add-head h2 {
-  font-size: 16px;
-  font-weight: 650;
-  letter-spacing: -.01em;
-}
-
-.add-close {
-  width: 44px;
-  height: 44px;
-  min-height: 44px;
-}
-
-.add-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  padding: 16px 18px 18px;
-  display: grid;
-  align-content: start;
-  gap: 14px;
-  min-width: 0;
-}
+/* Add a workspace content inside shared game-kit Sheet, plus first-wish buttons in chat. */
 
 .add-field {
   display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.add-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 6px;
   min-width: 0;
 }
 
-.add-field > label {
+.add-field-head > label {
   font-size: 13px;
   font-weight: 600;
   color: var(--dim);
@@ -101,14 +33,10 @@
   font-size: 16px;
   min-height: 44px;
   padding: 9px 44px 9px 12px;
-  background: var(--plate);
+  background: var(--ground);
   border: 1px solid var(--seam-2);
-  border-radius: 11px;
+  border-radius: 6px;
   color: var(--text);
-}
-
-.add-input:focus {
-  border-color: var(--seam-2);
 }
 
 .add-clear {
@@ -127,9 +55,9 @@
   align-items: flex-start;
   gap: 12px;
   padding: 12px 13px;
-  border-radius: 13px;
+  border-radius: 6px;
   border: 1px solid var(--seam);
-  background: var(--plate);
+  background: var(--plate-2);
   min-width: 0;
 }
 
@@ -227,9 +155,9 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--seam);
-  border-radius: 12px;
+  border-radius: 6px;
   padding: 4px;
-  background: var(--plate);
+  background: var(--ground);
 }
 
 .add-repo {
@@ -239,7 +167,7 @@
   gap: 10px;
   padding: 8px 10px;
   min-height: 40px;
-  border-radius: 9px;
+  border-radius: 4px;
   border: 1px solid transparent;
   cursor: pointer;
   min-width: 0;
@@ -276,7 +204,7 @@
   font-size: 11.5px;
   font-weight: 600;
   color: var(--dim);
-  background: var(--ground);
+  background: var(--plate);
   border: 1px solid var(--seam);
   border-radius: 99px;
   padding: 1px 7px;
@@ -344,9 +272,9 @@
 }
 
 .add-key-fold code {
-  font: .9em ui-monospace, "SF Mono", Menlo, monospace;
+  font: .9em var(--mono, ui-monospace, "SF Mono", Menlo, monospace);
   background: var(--raise);
-  border-radius: 5px;
+  border-radius: 4px;
   padding: 1px 5px;
 }
 
@@ -354,8 +282,8 @@
 
 .add-more {
   border: 1px solid var(--seam);
-  border-radius: 12px;
-  background: var(--plate);
+  border-radius: 6px;
+  background: var(--plate-2);
   padding: 0 13px;
   min-width: 0;
 }
@@ -387,7 +315,8 @@
   border-top: 1px solid var(--seam);
 }
 
-.add-more-body > label {
+.add-more-body > label,
+.add-choice-field {
   display: grid;
   gap: 4px;
   font-size: 13px;
@@ -395,7 +324,7 @@
   min-width: 0;
 }
 
-.add-more-body > label :is(input, select) {
+.add-more-body :is(input, select) {
   color: var(--text);
   background: var(--ground);
 }
@@ -404,15 +333,13 @@
   gap: 4px 14px;
 }
 
-/* Sticky footer */
+/* Footer inside shared Sheet */
 
-.add-foot {
-  flex: none;
+.add-foot-inner {
+  width: 100%;
   display: grid;
   gap: 8px;
-  padding: 11px 18px 13px;
-  border-top: 1px solid var(--seam);
-  background: var(--plate);
+  min-width: 0;
 }
 
 .add-error {
@@ -431,7 +358,6 @@
 
 .add-submit {
   min-width: 108px;
-  min-height: 40px;
 }
 
 /* First wishes under a new God's hello message */
@@ -501,40 +427,15 @@
   padding-top: 6px;
 }
 
-/* Phone bottom sheet & touch targets */
+/* Phone & touch overrides */
 
-@media (max-width: 759px) {
-  .add-dialog {
-    --add-enter-y: 24px;
-    position: fixed;
-    inset: auto 0 var(--add-kb, 0px) 0;
-    margin: 0;
-    width: 100%;
-    max-width: 100%;
-    max-height: min(92dvh, calc(var(--add-vh, 100dvh) - 12px));
-    border: 0;
-    border-top: 1px solid var(--seam-2);
-    border-radius: 18px 18px 0 0;
-    box-shadow: 0 -16px 44px #000a;
-  }
-
-  .add-head {
-    padding: 10px calc(8px + env(safe-area-inset-right)) 10px calc(16px + env(safe-area-inset-left));
-  }
-
-  .add-body {
-    padding: 14px calc(16px + env(safe-area-inset-right)) 16px calc(16px + env(safe-area-inset-left));
-  }
-
-  .add-foot {
-    padding: 10px calc(16px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
-  }
-
+@media (max-width: 760px) {
   .add-actions {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
   }
 
+  .add-actions .gk-tip-wrap,
   .add-submit {
     width: 100%;
   }
@@ -548,7 +449,7 @@
   }
 }
 
-@media (max-width: 759px), (pointer: coarse) {
+@media (max-width: 760px), (pointer: coarse) {
   .add-clear {
     width: 44px;
     height: 44px;
@@ -564,17 +465,5 @@
   .add-more > summary {
     min-height: 44px;
     padding-block: 11px;
-  }
-
-  .add-submit,
-  .add-cancel,
-  .add-retry {
-    min-height: 44px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .add-dialog[open] {
-    animation: none;
   }
 }

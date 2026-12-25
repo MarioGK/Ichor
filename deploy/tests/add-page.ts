@@ -243,7 +243,14 @@ try {
   need(!welcomeCheck.hasForm && welcomeCheck.hasBtn, `Empty Welcome must have one Add a workspace button and no form: ${JSON.stringify(welcomeCheck)}`)
 
   await evalPage(`[...document.querySelectorAll(".hello button")].find(b => b.textContent?.trim() === "Add a workspace").click()`)
-  await waitFor(`document.querySelector("dialog.add-dialog[open]") && document.activeElement === document.querySelector(".add-input")`, "dialog opened from empty Ichor")
+  await waitFor(`document.querySelector(".gk-sheet[role=dialog]") && document.activeElement === document.querySelector(".add-input")`, "sheet opened from empty Ichor")
+  need(await evalPage<boolean>(`!document.querySelector("dialog.add-dialog") && Boolean(document.querySelector(".gk-sheet .gk-btn.add-submit")) && Boolean(document.querySelector(".gk-sheet .gk-tip-btn"))`),
+    "Dialog must be built on shared Sheet, Button, and Tip from game kit (no second <dialog>)")
+  // Verify shared Tip opens on click and closes on Escape/outside
+  await evalPage(`document.querySelector(".gk-sheet .gk-tip-btn").click()`)
+  await waitFor(`document.querySelector(".gk-tip-pop[role=tooltip]")`, "shared Tip tooltip opens on click")
+  await evalPage(`document.querySelector(".gk-sheet .gk-tip-btn").click()`)
+  await waitFor(`!document.querySelector(".gk-tip-pop[role=tooltip]")`, "shared Tip tooltip closes on second click")
   need(await evalPage<string>(`location.hash`) === "", "Opening dialog from empty Ichor must not change hash")
 
   // --- 2. Without a GitHub key: quiet line + fold, NO field for the key ---
@@ -268,36 +275,44 @@ try {
   // Ctrl+K while dialog is open must NOT open Search
   await pressKey("k", "KeyK", 75, 2) // 2 = Ctrl
   await Bun.sleep(100)
-  need(await evalPage<boolean>(`!document.querySelector(".search-panel") && Boolean(document.querySelector("dialog.add-dialog[open]"))`),
+  need(await evalPage<boolean>(`!document.querySelector(".search-panel") && Boolean(document.querySelector(".gk-sheet[role=dialog]"))`),
     "Ctrl+K must do nothing while Add workspace dialog is open")
 
   // Escape closes dialog, keeps text, leaves hash unchanged
   await pressKey("Escape", "Escape", 27)
-  await waitFor(`!document.querySelector("dialog.add-dialog[open]")`, "closed on Escape")
+  await waitFor(`!document.querySelector(".gk-sheet[role=dialog]")`, "closed on Escape")
   need(await evalPage<string>(`location.hash`) === "", "Hash must stay unchanged after Escape")
 
   // Reopen -> draft text kept!
   await evalPage(`[...document.querySelectorAll(".hello button")].find(b => b.textContent?.trim() === "Add a workspace").click()`)
-  await waitFor(`document.querySelector("dialog.add-dialog[open]") && document.querySelector(".add-input")?.value === "owner/lantern-web"`, "reopened with draft kept after Escape")
+  await waitFor(`document.querySelector(".gk-sheet[role=dialog]") && document.querySelector(".add-input")?.value === "owner/lantern-web"`, "reopened with draft kept after Escape")
 
   // Browser Back closes dialog, keeps text, leaves hash unchanged
   await evalPage(`history.back()`)
-  await waitFor(`!document.querySelector("dialog.add-dialog[open]")`, "closed on Back")
+  await waitFor(`!document.querySelector(".gk-sheet[role=dialog]")`, "closed on Back")
   need(await evalPage<string>(`location.hash`) === "", "Hash must stay unchanged after Back")
 
   // Reopen -> outside tap / backdrop click closes dialog and keeps text
   await evalPage(`[...document.querySelectorAll(".hello button")].find(b => b.textContent?.trim() === "Add a workspace").click()`)
-  await waitFor(`document.querySelector("dialog.add-dialog[open]") && document.querySelector(".add-input")?.value === "owner/lantern-web"`, "reopened after Back")
+  await waitFor(`document.querySelector(".gk-sheet[role=dialog]") && document.querySelector(".add-input")?.value === "owner/lantern-web"`, "reopened after Back")
   await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: 10, y: 10, button: "left", clickCount: 1 })
   await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: 10, y: 10, button: "left", clickCount: 1 })
-  await waitFor(`!document.querySelector("dialog.add-dialog[open]")`, "closed on outside backdrop click")
+  await waitFor(`!document.querySelector(".gk-sheet[role=dialog]")`, "closed on outside backdrop click")
   need(await evalPage<string>(`location.hash`) === "", "Hash must stay unchanged after backdrop click")
 
   // Reopen and verify draft kept
   await evalPage(`[...document.querySelectorAll(".hello button")].find(b => b.textContent?.trim() === "Add a workspace").click()`)
-  await waitFor(`document.querySelector("dialog.add-dialog[open]") && document.querySelector(".add-input")?.value === "owner/lantern-web"`, "reopened after backdrop click")
+  await waitFor(`document.querySelector(".gk-sheet[role=dialog]") && document.querySelector(".add-input")?.value === "owner/lantern-web"`, "reopened after backdrop click")
 
-  // --- 4. Four kinds WITHOUT a key: private without access, wrong, secret in URL, public ---
+  // --- 4. Four kinds WITHOUT a key: empty + Look again recovery, private without access, wrong, secret in URL, public ---
+  await setInput(".add-input", "owner/blank-repo")
+  await pressKey("Enter", "Enter", 13)
+  await waitFor(`document.querySelector(".add-fault-text")?.textContent?.includes("no commits yet")`, "empty repo fault")
+  gh.setBlankReady(true)
+  await evalPage(`document.querySelector(".add-retry").click()`)
+  await waitFor(`document.querySelector(".add-card-found")?.textContent?.includes("Ichor can reach it")`, "Look again finds repo after README added")
+  gh.setBlankReady(false)
+
   await setInput(".add-input", "owner/secret-locked")
   await pressKey("Enter", "Enter", 13)
   await waitFor(`document.querySelector(".add-card-fault")`, "private without access fault (no key)")
@@ -392,9 +407,9 @@ try {
 
   // --- 6. #settings/add opens dialog and becomes #settings; Settings has NO address form ---
   await evalPage(`location.hash = "#settings/add"`)
-  await waitFor(`location.hash === "#settings" && Boolean(document.querySelector("dialog.add-dialog[open]"))`, "#settings/add opens dialog and becomes #settings")
+  await waitFor(`location.hash === "#settings" && Boolean(document.querySelector(".gk-sheet[role=dialog]"))`, "#settings/add opens dialog and becomes #settings")
   await pressKey("Escape", "Escape", 27)
-  await waitFor(`!document.querySelector("dialog.add-dialog[open]")`, "closed after #settings/add")
+  await waitFor(`!document.querySelector(".gk-sheet[role=dialog]")`, "closed after #settings/add")
   const settingsForm = await evalPage<boolean>(`Boolean(document.querySelector("#add-workspace, main form input[name=url]"))`)
   need(!settingsForm, "Settings page must no longer have an Add a workspace form")
 
@@ -402,17 +417,17 @@ try {
   await evalPage(`location.hash = ${JSON.stringify(addedHash)}`)
   await waitFor(`document.querySelector(".rail .add")`, "rail add button")
   await evalPage(`document.querySelector(".rail .add").click()`)
-  await waitFor(`document.querySelector("dialog.add-dialog[open]") && location.hash === ${JSON.stringify(addedHash)}`, "opened from menu rail")
+  await waitFor(`document.querySelector(".gk-sheet[role=dialog]") && location.hash === ${JSON.stringify(addedHash)}`, "opened from menu rail")
   await pressKey("Escape", "Escape", 27)
-  await waitFor(`!document.querySelector("dialog.add-dialog[open]")`, "closed after rail open")
+  await waitFor(`!document.querySelector(".gk-sheet[role=dialog]")`, "closed after rail open")
 
   // Search empty -> "Add a workspace" via Enter
   await evalPage(`document.querySelector(".search-trigger").click()`)
   await waitFor(`document.querySelector(".search-input") && document.body.innerText.includes("Add a workspace")`, "search empty shows Add a workspace")
   await pressKey("Enter", "Enter", 13)
-  await waitFor(`!document.querySelector(".search-panel") && Boolean(document.querySelector("dialog.add-dialog[open]"))`, "search empty Enter opens dialog")
+  await waitFor(`!document.querySelector(".search-panel") && Boolean(document.querySelector(".gk-sheet[role=dialog]"))`, "search empty Enter opens dialog")
   await pressKey("Escape", "Escape", 27)
-  await waitFor(`!document.querySelector("dialog.add-dialog[open]")`, "closed after search empty open")
+  await waitFor(`!document.querySelector(".gk-sheet[role=dialog]")`, "closed after search empty open")
 
   // Search owner/name -> "Add owner/tiny-cli" via ArrowDown + Enter -> prefills and looks!
   await evalPage(`document.querySelector(".search-trigger").click()`)
@@ -421,7 +436,7 @@ try {
   await waitFor(`document.body.innerText.includes("Add owner/tiny-cli")`, "search shows Add owner/tiny-cli")
   await pressKey("ArrowDown", "ArrowDown", 40)
   await pressKey("Enter", "Enter", 13)
-  await waitFor(`!document.querySelector(".search-panel") && Boolean(document.querySelector("dialog.add-dialog[open]")) && document.querySelector(".add-input")?.value === "owner/tiny-cli"`, "search owner/name opens dialog prefilled")
+  await waitFor(`!document.querySelector(".search-panel") && Boolean(document.querySelector(".gk-sheet[role=dialog]")) && document.querySelector(".add-input")?.value === "owner/tiny-cli"`, "search owner/name opens dialog prefilled")
   await waitFor(`document.querySelector(".add-card-found")?.textContent?.includes("trunk")`, "prefilled tiny-cli auto-looked")
 
   // --- 8. Already added (active -> Open NAME; archived -> Bring it back) without key ---
@@ -429,7 +444,7 @@ try {
   await pressKey("Enter", "Enter", 13)
   await waitFor(`document.querySelector(".add-submit")?.textContent?.includes("Open lantern-web")`, "already added active shows Open NAME")
   await pressKey("Escape", "Escape", 27)
-  await waitFor(`!document.querySelector("dialog.add-dialog[open]")`, "closed before archiving")
+  await waitFor(`!document.querySelector(".gk-sheet[role=dialog]")`, "closed before archiving")
 
   // Archive the only workspace -> Welcome all-archived has "Add a workspace" (not Open Settings), and dialog shows "Bring it back"
   await evalPage(`location.hash = "#w/${addedId}/setup"`)
@@ -447,12 +462,12 @@ try {
   need(archWelcome.hasAdd && !archWelcome.hasOpenSettings, `All-archived Welcome must show Add a workspace instead of Open Settings: ${JSON.stringify(archWelcome)}`)
 
   await evalPage(`[...document.querySelectorAll(".hello button")].find(b => b.textContent?.trim() === "Add a workspace").click()`)
-  await waitFor(`document.querySelector("dialog.add-dialog[open]")`, "dialog from all-archived Welcome")
+  await waitFor(`document.querySelector(".gk-sheet[role=dialog]")`, "dialog from all-archived Welcome")
   await setInput(".add-input", "owner/lantern-web")
   await pressKey("Enter", "Enter", 13)
   await waitFor(`document.querySelector(".add-submit")?.textContent?.trim() === "Bring it back"`, "archived repo shows Bring it back")
   await evalPage(`document.querySelector(".add-submit").click()`)
-  await waitFor(`!document.querySelector("dialog.add-dialog[open]") && document.querySelector(".who h1")?.textContent === "lantern-web"`, "Bring it back restored and opened workspace")
+  await waitFor(`!document.querySelector(".gk-sheet[role=dialog]") && document.querySelector(".who h1")?.textContent === "lantern-web"`, "Bring it back restored and opened workspace")
 
   // --- 9. WITH a GitHub key: repo list, 50-row cap, filter, keyboard-only, all 4 repo kinds + screenshots ---
   setToken(GOOD_TOKEN)
@@ -525,27 +540,36 @@ try {
       await setViewport(1440, 900, false, theme)
       await shoot(`dialog-fault-1440-${theme}`)
     }
+    await setViewport(1440, 900, false, "dark")
   }
 
-  // --- 10. Responsive checks at 360, 390, and 1440 px, dark and light ---
+  // Grant access to secret-locked -> click Look again -> immediately reachable (404 not cached)
+  gh.setLockedAccessible(true)
+  await evalPage(`document.querySelector(".add-retry").click()`)
+  await waitFor(`document.querySelector(".add-card-found")?.textContent?.includes("Ichor can reach it")`, "Look again finds private repo after granting access")
+  gh.setLockedAccessible(false)
+
+  // --- 10. Responsive checks at 360, 390, 390 with open keyboard, and 1440 px, dark and light ---
   // Put dialog in "found" state with list visible for thorough layout check
   await setInput(".add-input", "owner/tiny-cli")
   await pressKey("Enter", "Enter", 13)
   await waitFor(`document.querySelector(".add-card-found")`, "found state for responsive checks")
 
-  const viewports: { w: number; h: number; mobile: boolean }[] = [
+  const viewports: { w: number; h: number; mobile: boolean; kb?: boolean }[] = [
     { w: 360, h: 740, mobile: true },
     { w: 390, h: 844, mobile: true },
+    { w: 390, h: 480, mobile: true, kb: true },
     { w: 1440, h: 900, mobile: false },
   ]
   for (const vp of viewports) {
     for (const theme of ["dark", "light"] as const) {
       await setViewport(vp.w, vp.h, vp.mobile, theme)
       await Bun.sleep(60)
-      const dialogAudit = await evalPage<{ overflow: string[]; small: string[]; inputFont: number; addVisible: boolean }>(`(() => {
-        const d = document.querySelector("dialog.add-dialog");
+      if (SHOTS_DIR && vp.kb && theme === "dark") await shoot("dialog-keyboard-390-dark")
+      const dialogAudit = await evalPage<{ overflow: string[]; small: string[]; inputFont: number; inputVisible: boolean; addVisible: boolean }>(`(() => {
+        const d = document.querySelector(".gk-sheet[role=dialog]");
         const overflow = [];
-        for (const el of [document.documentElement, d, d.querySelector(".add-sheet"), d.querySelector(".add-body")]) {
+        for (const el of [document.documentElement, d, d.querySelector(".gk-sheet-body")]) {
           if (!el) continue;
           if (el.scrollWidth > el.clientWidth + 1) overflow.push(el.className + "(" + el.scrollWidth + ">" + el.clientWidth + ")");
         }
@@ -563,20 +587,23 @@ try {
         }
         const inp = d.querySelector(".add-input");
         const inputFont = parseFloat(getComputedStyle(inp).fontSize);
+        const ir = inp.getBoundingClientRect();
+        const inputVisible = ir.top >= 0 && ir.bottom <= window.innerHeight + 1;
         const sub = d.querySelector(".add-submit").getBoundingClientRect();
-        const addVisible = sub.top >= 0 && sub.bottom <= window.innerHeight + 1 && sub.height >= (${vp.mobile} ? 43.5 : 36);
-        return { overflow, small, inputFont, addVisible };
+        const addVisible = sub.top >= 0 && sub.bottom <= window.innerHeight + 1 && sub.height >= 43.5;
+        return { overflow, small, inputFont, inputVisible, addVisible };
       })()`)
-      need(dialogAudit.overflow.length === 0, `Dialog overflow at ${vp.w}px ${theme}: ${dialogAudit.overflow.join(", ")}`)
-      need(dialogAudit.small.length === 0, `Dialog targets < 44px at ${vp.w}px ${theme}: ${dialogAudit.small.join(", ")}`)
-      need(dialogAudit.inputFont >= 16, `Repository input fontSize must be >= 16px at ${vp.w}px ${theme}, got ${dialogAudit.inputFont}`)
-      need(dialogAudit.addVisible, `Add button must remain visible at bottom of sheet at ${vp.w}px ${theme}`)
+      need(dialogAudit.overflow.length === 0, `Dialog overflow at ${vp.w}x${vp.h} ${theme}: ${dialogAudit.overflow.join(", ")}`)
+      need(dialogAudit.small.length === 0, `Dialog targets < 44px at ${vp.w}x${vp.h} ${theme}: ${dialogAudit.small.join(", ")}`)
+      need(dialogAudit.inputFont >= 16, `Repository input fontSize must be >= 16px at ${vp.w}x${vp.h} ${theme}, got ${dialogAudit.inputFont}`)
+      need(dialogAudit.inputVisible, `Repository input must stay visible at ${vp.w}x${vp.h} ${theme}`)
+      need(dialogAudit.addVisible, `Add button must remain visible at bottom of sheet at ${vp.w}x${vp.h} ${theme}`)
     }
   }
 
   // Close dialog and check hello + 3 wishes at 360, 390, 1440 px dark & light
   await pressKey("Escape", "Escape", 27)
-  await waitFor(`!document.querySelector("dialog.add-dialog[open]")`, "dialog closed for chat responsive checks")
+  await waitFor(`!document.querySelector(".gk-sheet[role=dialog]")`, "dialog closed for chat responsive checks")
 
   for (const vp of viewports) {
     for (const theme of ["dark", "light"] as const) {

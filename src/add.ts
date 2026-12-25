@@ -132,9 +132,7 @@ function cacheSet<T>(map: Map<string, Timed<T>>, key: string, value: T, max: num
 }
 
 type RawRepo = Omit<Repo, "there">
-type CachedGhRepo =
-  | { status: 200; data: GhRepoData; empty?: boolean }
-  | { status: 404 }
+type CachedGhRepo = { status: 200; data: GhRepoData }
 
 const reposCache = new Map<string, Timed<RawRepo[]>>()
 const ghRepoCache = new Map<string, Timed<CachedGhRepo>>()
@@ -792,7 +790,7 @@ function hiddenFault(hasKey: boolean): Fault {
   }
 }
 
-async function lookRepo(rawText: unknown): Promise<Look> {
+async function lookRepo(rawText: unknown, opts: { fresh?: boolean } = {}): Promise<Look> {
   const parsed = parseAddress(rawText)
   if (!parsed.ok) return { ok: false, fault: { kind: parsed.kind, text: parsed.text } }
 
@@ -806,7 +804,7 @@ async function lookRepo(rawText: unknown): Promise<Look> {
     const base = ghBase()
     const { owner, repo } = parsed.github
     const repoCacheKey = `${token ? sha(token) : ""}\0${base}\0${owner.toLowerCase()}/${repo.toLowerCase()}`
-    const cached = cacheGet(ghRepoCache, repoCacheKey, LOOK_CACHE_MS)
+    const cached = opts.fresh ? undefined : cacheGet(ghRepoCache, repoCacheKey, LOOK_CACHE_MS)
 
     let apiStatus = 0
     let apiData: GhRepoData | undefined
@@ -816,10 +814,7 @@ async function lookRepo(rawText: unknown): Promise<Look> {
 
     if (cached) {
       apiStatus = cached.status
-      if (cached.status === 200) {
-        apiData = cached.data
-        apiEmpty = cached.empty
-      }
+      apiData = cached.data
     } else {
       const apiUrl = `${base}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`
       const res = await safeFetch(apiUrl, { token, timeoutMs: Math.min(deadline - Date.now(), API_CALL_MS) })
@@ -853,12 +848,16 @@ async function lookRepo(rawText: unknown): Promise<Look> {
               }
             }
           }
-          cacheSet(ghRepoCache, repoCacheKey, { status: 200, data: apiData, empty: apiEmpty }, 100, LOOK_CACHE_MS)
+          if (apiEmpty === true) {
+            ghRepoCache.delete(repoCacheKey)
+          } else {
+            cacheSet(ghRepoCache, repoCacheKey, { status: 200, data: apiData }, 100, LOOK_CACHE_MS)
+          }
         }
       } else {
         apiTimeout = !!res.timeout
         if (res.status === 404) {
-          cacheSet(ghRepoCache, repoCacheKey, { status: 404 }, 100, LOOK_CACHE_MS)
+          ghRepoCache.delete(repoCacheKey)
         }
       }
     }
@@ -910,6 +909,7 @@ async function lookRepo(rawText: unknown): Promise<Look> {
           }
           const sawEmpty = checks.some(c => c.res.ok && c.res.empty)
           if (sawEmpty) {
+            ghRepoCache.delete(repoCacheKey)
             return {
               ok: false,
               url,
@@ -1395,7 +1395,7 @@ export async function route(
 
   const x = await readJson(r)
   if (action === "look") {
-    return Response.json(await lookRepo(x.text))
+    return Response.json(await lookRepo(x.text, { fresh: x.fresh === true }))
   }
   if (action === "see") {
     const res = await seeRepo(x.url, x.branch)
