@@ -3,6 +3,7 @@
  * Every step is stored before the next one, so a restart goes on where it was. No code and no model runs here.
  */
 import { absentPrompt, findAbsentFiles, isOpenQuest, planPaths, readWaits, splitWaitable } from "./absent.ts"
+import { fitAddText } from "./cite.ts"
 import { cleanQuest, due, sweepOld } from "./cleanup.ts"
 import { git, type Git } from "./git.ts"
 import { godFailed, godStep } from "./god.ts"
@@ -692,7 +693,7 @@ export function add(quest: Quest, text: string, media?: string[]): Quest {
   const q = fresh(quest), p = q && get("project", q.project)
   if (!q || !p) return quest
   if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
-  text = hide(text).trim().slice(0, 20_000)
+  text = fitAddText(hide(text).trim(), 20_000)
   if (!text) return q
   if (q.state === "delivered" || q.state === "stopped" || q.state === "pushing" || q.state === "going")
     return post(p, { title: q.title, goal: `A follow-up to quest ${q.n} "${q.title}", which ${q.state === "pushing" ? "is on its way to the main branch" : q.state === "going" ? "is going live" : `is ${q.state}`}: ${text}`, words: [text], media, room: q.room, by: q.by })

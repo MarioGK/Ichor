@@ -2,6 +2,7 @@
  * The God of a workspace and its board. Every message of a person is an open note the moment it arrives, and only
  * a turn of the God that says what became of it closes it. Ichor keeps the board, not the model.
  */
+import { citePreview, formatCites, formatMessageCites } from "./cite.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
 import * as home from "./home.ts"
 import { alike } from "./leaders.ts"
@@ -16,7 +17,7 @@ import { line as statusLine, say, stateWord } from "./status.ts"
 import { all, get, newId, save } from "./store.ts"
 import { applyWakeAnswer, fallbackAsk, formatWakeNote, isWakeActive, writeWakeFiles } from "./stuck.ts"
 import * as t3 from "./t3.ts"
-import type { AbilityKey, FollowUp, Fresh, Message, PendingFollow, Project, Quest, RefusedSave, ReplyRef, Run, RunTold, RunTurn, SavedFile, TurnDone } from "./types.ts"
+import type { AbilityKey, Cite, FollowUp, Fresh, Message, PendingFollow, Project, Quest, RefusedSave, ReplyRef, Run, RunTold, RunTurn, SavedFile, TurnDone } from "./types.ts"
 import { checkWhen, readWhen, sayWhen } from "./when.ts"
 
 if (process.env.ICHOR_DEV && prompts.GOD.length > prompts.GOD_LIMIT) {
@@ -300,11 +301,11 @@ function noSavePromptLine(room: string | undefined, notes: Note[], folderOn?: bo
   return `Folder files only: this turn may not ${action} (${why}).${rememberHint}${questHint}`
 }
 
-export function wish(p: Project, m: { id?: string; text: string; by?: string; room?: string; media?: string[]; re?: ReplyRef; hops?: number; back?: boolean; habit?: string }): Message {
+export function wish(p: Project, m: { id?: string; text: string; by?: string; room?: string; media?: string[]; re?: ReplyRef; cites?: Cite[]; hops?: number; back?: boolean; habit?: string }): Message {
   const old = m.id ? get("message", m.id) : undefined
   if (old) return old
   if (project(p.id)?.archived ?? p.archived) throw new Error("This workspace is archived. Bring it back first.")
-  return save("message", { id: m.id ?? newId(), project: p.id, from: "you", text: hide(m.text).trim().slice(0, 20_000), by: m.by, room: m.room, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), hops: m.hops, back: m.back, habit: m.habit, at: Math.max(Date.now(), freshAt(p, m.room)), note: "open", missed: 0 } as Note)
+  return save("message", { id: m.id ?? newId(), project: p.id, from: "you", text: hide(m.text).trim().slice(0, 20_000), by: m.by, room: m.room, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.cites?.length && { cites: m.cites }), hops: m.hops, back: m.back, habit: m.habit, at: Math.max(Date.now(), freshAt(p, m.room)), note: "open", missed: 0 } as Note)
 }
 
 const openNotes = (p: Project) => all("message").filter(m => m.project === p.id && m.note === "open").sort(inOrder) as Note[]
@@ -412,14 +413,20 @@ function noteMedia(p: Project, room: string | undefined, notes: Note[]): string[
 
 function formatNote(p: Project, room: string | undefined, m: Note, wakeDir?: string): string {
   const body = m.wake ? formatWakeNote(m, wakeDir) : m.text.slice(0, 8_000)
-  const head = `[${tag(m.id)}] ${who(m)}: ${body.replaceAll("\n", "\n    ")}${m.media ? ` (with ${m.media.length} file${m.media.length > 1 ? "s" : ""})` : ""}${m.missed ? " (you left this one out before: deal with it now)" : ""}`
-  if (!m.re || m.wake) return head
-  const o = replyOrigin(p, room, m.re)
-  const lines = [head, `    Replying to (quoted, not a new wish) — ${o.who}${o.when ? `, ${o.when}` : ""}:`]
-  const quoted = exact(o.rawText)
-  if (quoted) lines.push(`    > ${quoted.replaceAll("\n", "\n    > ")}`)
-  if (o.fileNames.length) lines.push(`    Quoted files: ${o.fileNames.join(", ")}`)
-  if (m.re.quest && (!o.origQuest || o.origQuest.project === p.id)) lines.push("    Steer that quest or answer; a new quest only when they clearly ask for something separate.")
+  const head = `[${tag(m.id)}] ${who(m)}:${body ? ` ${body.replaceAll("\n", "\n    ")}` : ""}${m.media ? ` (with ${m.media.length} file${m.media.length > 1 ? "s" : ""})` : ""}${m.missed ? " (you left this one out before: deal with it now)" : ""}`
+  if (m.wake || (!m.re && !m.cites?.length)) return head
+  const lines = [head]
+  if (m.re) {
+    const o = replyOrigin(p, room, m.re)
+    lines.push(`    Replying to (quoted, not a new wish) — ${o.who}${o.when ? `, ${o.when}` : ""}:`)
+    const quoted = exact(o.rawText)
+    if (quoted) lines.push(`    > ${quoted.replaceAll("\n", "\n    > ")}`)
+    if (o.fileNames.length) lines.push(`    Quoted files: ${o.fileNames.join(", ")}`)
+    if (m.re.quest && (!o.origQuest || o.origQuest.project === p.id)) lines.push("    Steer that quest or answer; a new quest only when they clearly ask for something separate.")
+  }
+  if (m.cites?.length) {
+    lines.push(formatCites(m.cites, { indent: "    " }))
+  }
   return lines.join("\n")
 }
 
@@ -470,11 +477,19 @@ function reHint(p: Project, room: string | undefined, m: Message): string {
   return ` (re ${target}${bit ? `: "${bit}"` : m.re.files ? ` [${m.re.files} file${m.re.files > 1 ? "s" : ""}]` : ""})`
 }
 
+function citeHint(m: Message): string {
+  if (!m.cites?.length) return ""
+  const first = m.cites[0]!
+  const bit = snippet(first.text, 50)
+  const extra = m.cites.length > 1 ? ` +${m.cites.length - 1} more` : ""
+  return ` (cited ${first.where}${bit ? `: "${bit}"` : ""}${extra})`
+}
+
 const chatOf = (p: Project, room: string | undefined, notes: Note[]) => {
   const after = freshAt(p, room)
   return all("message")
     .filter(m => !m.wake && (room ? m.room === room : m.project === p.id && !m.room) && m.at >= after && m.note !== "open" && !notes.some(n => n.id === m.id))
-    .sort(inOrder).slice(-30).map(m => `${who(m)}${reHint(p, room, m)}: ${m.text.slice(0, 1_000)}`)
+    .sort(inOrder).slice(-30).map(m => `${who(m)}${reHint(p, room, m)}${citeHint(m)}: ${m.text.slice(0, 1_000)}`)
 }
 
 export type BuiltTurn = {
@@ -1187,7 +1202,7 @@ function failTurn(
         tellChat(
           `unanswered-${first.id}-${cleanTurn.started}`,
           p.id,
-          `I could not answer the question in "${oneLine(first.text).slice(0, 200)}" (${oneLine(why).slice(0, 200)}). Ask it again.`,
+          `I could not answer the question in "${oneLine(first.text || citePreview(first.cites)).slice(0, 200)}" (${oneLine(why).slice(0, 200)}). Ask it again.`,
           { room },
         )
       }
@@ -1464,7 +1479,7 @@ function miss(p: Project, notes: Note[], why: string) {
       if (missed >= MISSES) fallbackAsk(now.wake.quest, now.wake.n)
       continue
     }
-    if (missed === MISSES) tellChat(`missed-${m.id}`, p.id, `I could not deal with this message in ${MISSES} tries (${why.slice(0, 200)}): "${m.text.slice(0, 200)}". It stays open on my board. Say it again in other words.`, { room: m.room })
+    if (missed === MISSES) tellChat(`missed-${m.id}`, p.id, `I could not deal with this message in ${MISSES} tries (${why.slice(0, 200)}): "${(m.text || citePreview(m.cites)).slice(0, 200)}". It stays open on my board. Say it again in other words.`, { room: m.room })
   }
 }
 
@@ -1492,16 +1507,36 @@ function applyStep(
     const q = get("quest", m.re.quest)
     return q && q.project === p.id && (!room || q.room === room) ? q : undefined
   }
-  const questWords = (m: Note) => {
-    if (!m.re) return m.text
-    const o = replyOrigin(p, room, m.re)
-    const qText = exact(o.rawText, 400).trim()
-    const quote = qText
-      ? `[In reply to ${o.shortWho}: ${qText}]`
-      : o.fileNames.length
-        ? `[In reply to ${o.shortWho}: ${o.fileNames.join(", ")}]`
-        : `[In reply to ${o.shortWho}]`
-    return m.text ? `${m.text}\n${quote}` : quote
+  const citeQuestOf = (m: Note) => {
+    if (!m.cites?.length) return undefined
+    const ids = [...new Set(m.cites.map(c => c.quest).filter((id): id is string => !!id))]
+    if (ids.length !== 1) return undefined
+    const q = get("quest", ids[0]!)
+    return q && q.project === p.id && (!room || q.room === room) ? q : undefined
+  }
+  const questWords = (m: Note, maxTotal = 20_000) => {
+    let base = m.text
+    if (m.re) {
+      const o = replyOrigin(p, room, m.re)
+      const qText = exact(o.rawText, 400).trim()
+      const quote = qText
+        ? `[In reply to ${o.shortWho}: ${qText}]`
+        : o.fileNames.length
+          ? `[In reply to ${o.shortWho}: ${o.fileNames.join(", ")}]`
+          : `[In reply to ${o.shortWho}]`
+      base = base ? `${base}\n${quote}` : quote
+    }
+    if (!m.cites?.length) return base
+    return formatMessageCites(base, m.cites, maxTotal)
+  }
+  const joinQuestWords = (notesList: Note[], maxTotal = 20_000) => {
+    if (!notesList.length) return ""
+    if (notesList.length === 1) return questWords(notesList[0]!, maxTotal)
+    const joined = notesList.map(m => questWords(m, maxTotal)).filter(Boolean).join("\n")
+    if (joined.length <= maxTotal) return joined
+    const plainParts = notesList.map(m => questWords({ ...m, cites: undefined }, maxTotal)).filter(Boolean).join("\n")
+    const allCites = notesList.flatMap(m => m.cites ?? [])
+    return allCites.length ? formatMessageCites(plainParts, allCites, maxTotal) : plainParts.slice(0, maxTotal)
   }
 
   const fallbackQuests = new Set<number>()
@@ -1511,7 +1546,7 @@ function applyStep(
     const kind = String(x.became)
     let qn = Number(x.quest)
     if (kind === "steer" && !byNumber(qn)) {
-      const rq = reQuestOf(m)
+      const rq = reQuestOf(m) ?? citeQuestOf(m)
       if (rq) { qn = rq.n; fallbackQuests.add(rq.n) }
     }
     return [{ m, kind, quest: qn, why: clean(x.why, 300) }]
@@ -1553,7 +1588,7 @@ function applyStep(
       ? all("quest").find(q => q.project === p.id && q.n === dup.n)
       : all("quest").find(q => q.project === p.id && (q.title === title || alike(q.title, title)) && (q as Quest & { notes?: string[] }).notes?.some(id => from.some(m => m.id === id)))
     const by = from.find(m => m.by)?.by
-    const q = existing ?? post(p, { title, goal, words: from.map(questWords).filter(Boolean), media: noteMedia(p, room, from), room, by, hero: clean(x.leader, 60).replace(/\s*\(.*$/, "") || undefined, notes: from.map(m => m.id) })
+    const q = existing ?? post(p, { title, goal, words: from.map(m => questWords(m)).filter(Boolean), media: noteMedia(p, room, from), room, by, hero: clean(x.leader, 60).replace(/\s*\(.*$/, "") || undefined, notes: from.map(m => m.id) })
     if (!existing) {
       turn.done.quests = [...(turn.done.quests ?? []), { n: q.n, title: q.title, notes: from.map(m => m.id) }]
     }
@@ -1575,7 +1610,7 @@ function applyStep(
     if (!todo.length) todo.push({ n, do: "add", text: "" })
     let now: Quest = q
     for (const s of todo) {
-      const steerText = s.do === "add" ? (from.map(questWords).filter(Boolean).join("\n") || s.text) : undefined
+      const steerText = s.do === "add" ? (joinQuestWords(from) || s.text) : undefined
       const already = (turn.done.steers ?? []).some(ds =>
         ds.quest === n && ds.do === s.do && (
           s.do !== "add"

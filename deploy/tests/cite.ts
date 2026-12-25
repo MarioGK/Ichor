@@ -1,0 +1,790 @@
+/**
+ * Checks for server-side cited passages (`Message.cites`):
+ * - pure `src/cite.ts` helpers (limits, cutting at word boundaries, total budget water-fill,
+ *   readable formatting, add() 20k fitting, and Markdown matching against real `<Markdown>` output)
+ * - real server over `/live` and `POST /api/say` with owner and guests:
+ *   - every supported place (messages, state lines, quests, quest parts, tasks), multiple cites with comments,
+ *     combined with `re`, cites-only messages, resend confirmation, and Quest 15 (agent/turn/change) plain refusal
+ *   - spoofed client `where`, `from`, `by`, `project`, `of` are ignored
+ *   - room scope rules for both owner and guest (only room messages and room quest title/plan.summary/built;
+ *     passage must stand in visible text; owner chat, tasks, changes, agents, turns, private quest parts,
+ *     hidden link targets and invented passages are all refused finally with the exact same sentence)
+ *   - multi-God copies carry identical cites; cites never change room God routing
+ *   - guest receives cites only in own rooms; secrets in passages and comments are hidden
+ *   - 11 cites refused; 50,000-character passage cut to <= 2,000 with `of`; 10 long cites water-filled to <= 12,000
+ * - `god.ts`, `quests.ts`, `push.ts`, `needs.ts` and `prompts.GOD` unchanged:
+ *   - prints the exact block that the God gets (message, task, changed line with commit, cut passage, comments)
+ *   - `m.text` slicing never cuts into cites; `chatOf` gets a short hint only; `NOTES_CHARS` counts cites
+ *   - `post()` and `add()` carry exact words + cites block; cites-only messages work; `add()` shortens only passages
+ *     when > 20,000 chars; single cited quest steers when quest number is invalid; dedup guards keep working
+ *   - push & needs show `Cited: ...` instead of an empty line for cites-only messages
+ */
+import { Database } from "bun:sqlite"
+import { createHash } from "node:crypto"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import {
+  CITE_HEADER,
+  MAX_CITE_CHARS,
+  MAX_CITE_NOTE,
+  MAX_CITES,
+  MAX_CITES_TOTAL,
+  citePreview,
+  cut,
+  fitAddText,
+  fitCites,
+  formatChangeWhere,
+  formatCites,
+  formatMessageCites,
+  standsInMarkdown,
+} from "../../src/cite.ts"
+import type { Cite, Message, Project, Quest, Task } from "../../src/types.ts"
+import { Markdown } from "../../src/web/markdown.tsx"
+import { freePort } from "../side.ts"
+
+function need(ok: unknown, what: string): asserts ok {
+  if (!ok) throw new Error(what)
+}
+
+function htmlVisibleText(html: string): string {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, "")
+    .replace(/<title[\s\S]*?<\/title>/gi, "")
+    .replace(/<\/(?:p|li|tr|h[1-6]|pre|div|figcaption|th|td)>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replaceAll("&amp;", "&")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#x27;", "'")
+    .replaceAll("&#39;", "'")
+    .replace(/\n{2,}/g, "\n")
+    .trim()
+}
+
+// --- 1. Pure src/cite.ts checks ---
+
+const citeSrc = readFileSync(`${import.meta.dir}/../../src/cite.ts`, "utf8")
+need(!/from\s+["']react["']|from\s+["']\.\/(store|auth|rooms|god|main|quests|media|push)\.ts["']/.test(citeSrc),
+  "src/cite.ts must stay pure with no server or React imports.")
+
+need(MAX_CITES === 10 && MAX_CITE_CHARS === 2_000 && MAX_CITES_TOTAL === 12_000 && MAX_CITE_NOTE === 500,
+  `Unexpected limits: ${JSON.stringify({ MAX_CITES, MAX_CITE_CHARS, MAX_CITES_TOTAL, MAX_CITE_NOTE })}`)
+
+{
+  const short = "Keep the font readable."
+  const cShort = cut(short)
+  need(cShort.text === short && cShort.of === undefined, `Short cut failed: ${JSON.stringify(cShort)}`)
+
+  const longPassage = Array.from({ length: 1_200 }, (_, i) => `word${String(i).padStart(4, "0")}`).join(" ")
+  need(longPassage.length > 8_400, "Test passage must exceed 8,400 chars.")
+  const exact8400 = longPassage.slice(0, 8_400).trimEnd()
+  const cLong = cut(exact8400)
+  need(cLong.text.length <= MAX_CITE_CHARS && cLong.text.includes(" [...] "), `cut() failed: len=${cLong.text.length}`)
+  need(cLong.of === exact8400.length, `cut().of mismatch: expected ${exact8400.length}, got ${cLong.of}`)
+  const [head = "", tail = ""] = cLong.text.split(" [...] ")
+  need(exact8400.startsWith(head) && exact8400.endsWith(tail), "cut() must keep beginning and end.")
+  need(exact8400[head.length] === " " && exact8400[exact8400.length - tail.length - 1] === " ", "cut() must cut at word boundaries.")
+
+  // fitCites water-fills to 12,000 while keeping short passages intact.
+  const tenCites: Cite[] = [
+    { from: "you", where: "Short", text: "Short passage stays intact." },
+    ...Array.from({ length: 9 }, (_, i) => ({
+      from: "god" as const,
+      where: `Long ${i + 1}`,
+      text: Array.from({ length: 280 }, (_, j) => `item${i}_${j}`).join(" "),
+    })),
+  ]
+  const fitted = fitCites(tenCites)
+  const totalLen = fitted.reduce((s, c) => s + c.text.length, 0)
+  need(totalLen <= MAX_CITES_TOTAL, `fitCites exceeded ${MAX_CITES_TOTAL}: ${totalLen}`)
+  need(fitted[0]!.text === "Short passage stays intact." && fitted[0]!.of === undefined, "fitCites must not cut short passages.")
+  need(fitted.slice(1).every(c => c.of !== undefined && c.of > c.text.length && c.text.includes("[...]")), "fitCites must mark cut passages with of.")
+
+  // formatCites cut notice, numbering, commit, quotation, comment, and single header.
+  const sampleBlock = formatCites([
+    { from: "god", where: "The God, 14:05 UTC", text: cLong.text, of: cLong.of, note: "Trim this." },
+    {
+      from: "quest",
+      quest: "q12",
+      change: { view: "quest", path: "src/a.ts", line: 10, to: 14, side: "new", commit: "abc1234def56" },
+      where: formatChangeWhere({ view: "quest", path: "src/a.ts", line: 10, to: 14, side: "new", commit: "abc1234def56" }, { n: 12 }),
+      text: "const size = 14\nconst pad = 8",
+      note: "Use 16 here.",
+    },
+  ])
+  need(sampleBlock.split(CITE_HEADER).length === 2, "formatCites must say quoted-not-wishes header exactly once.")
+  need(sampleBlock.includes(`cut: ${cLong.text.length.toLocaleString("en-US")} of ${cLong.of!.toLocaleString("en-US")} characters`),
+    `Missing cut notice:\n${sampleBlock}`)
+  need(sampleBlock.includes("2. src/a.ts, lines 10 to 14, changes of quest 12 (commit abc1234def56):"),
+    `Missing file/line/commit header:\n${sampleBlock}`)
+  need(sampleBlock.includes("> const size = 14\n> const pad = 8"), `Missing indented multiline quotation:\n${sampleBlock}`)
+  need(sampleBlock.includes("Person's comment: Use 16 here."), `Missing marked comment:\n${sampleBlock}`)
+  need(citePreview([{ from: "god", where: "The God", text: "Hello cited world" }]) === "Cited: Hello cited world", "citePreview mismatch.")
+
+  // formatMessageCites & fitAddText preserve person's words and comments when > 20,000 chars.
+  const personWords = "PERSON_START " + "keep ".repeat(3_400) + "PERSON_END"
+  const bigCites: Cite[] = [
+    { from: "god", where: "The God, 14:05 UTC", text: Array.from({ length: 260 }, (_, i) => `alpha${i}`).join(" "), note: "COMMENT_ONE_INTACT" },
+    { from: "quest", where: "Quest 12: Larger font, task 3", text: Array.from({ length: 260 }, (_, i) => `beta${i}`).join(" "), note: "COMMENT_TWO_INTACT" },
+  ]
+  const combined = formatMessageCites(personWords, bigCites, 20_000)
+  need(combined.length <= 20_000, `formatMessageCites exceeded 20,000: ${combined.length}`)
+  need(combined.includes("PERSON_START") && combined.includes("PERSON_END"), "formatMessageCites cut person's words!")
+  need(combined.includes("COMMENT_ONE_INTACT") && combined.includes("COMMENT_TWO_INTACT"), "formatMessageCites cut comments!")
+  need(combined.includes("[...]") && /cut: [\d,]+ of [\d,]+ characters/.test(combined), "formatMessageCites must show cut notice.")
+
+  const rawTooLong = `${personWords}\n${formatCites(bigCites)}`
+  need(rawTooLong.length > 20_000, "Raw add text should exceed 20,000 chars.")
+  const fittedAdd = fitAddText(rawTooLong, 20_000)
+  need(fittedAdd.length <= 20_000, `fitAddText exceeded 20,000: ${fittedAdd.length}`)
+  need(fittedAdd.includes("PERSON_START") && fittedAdd.includes("PERSON_END"), "fitAddText cut person's words!")
+  need(fittedAdd.includes("COMMENT_ONE_INTACT") && fittedAdd.includes("COMMENT_TWO_INTACT"), "fitAddText cut comments!")
+  need(/cut: [\d,]+ of [\d,]+ characters/.test(fittedAdd), "fitAddText must show cut notice.")
+
+  // Real <Markdown> component matching: links, bare URLs, bold, italic, inline code, lists, fenced code, table.
+  const mdSource = [
+    "## Release checklist",
+    "",
+    "Read [the deployment guide](https://hidden-target.example/secret-slug) and visit https://ichor.example/live/status for **bold *nested italic* and `inline_code`**.",
+    "",
+    "- First bullet item with **strong** words",
+    "- Second bullet item",
+    "  continued on next line",
+    "",
+    "1. Ordered step one",
+    "2. Ordered step two",
+    "",
+    "```typescript",
+    "const fontSize = 16",
+    "const lineHeight = 1.4",
+    "```",
+    "",
+    "| Metric | Value |",
+    "| --- | ---: |",
+    "| Latency | 42ms |",
+  ].join("\n")
+
+  const renderedHtml = renderToStaticMarkup(createElement(Markdown, { text: mdSource }))
+  const renderedVisible = htmlVisibleText(renderedHtml)
+  need(standsInMarkdown(renderedVisible, mdSource), `Full rendered <Markdown> text must match source.\nVisible:\n${renderedVisible}`)
+  for (const snippetText of [
+    "Release checklist",
+    "the deployment guide and visit ichor.example/live/status",
+    "bold nested italic and inline_code",
+    "First bullet item with strong words",
+    "Second bullet item\ncontinued on next line",
+    "Ordered step one\nOrdered step two",
+    "const fontSize = 16\nconst lineHeight = 1.4",
+    "Metric\nValue\nLatency\n42ms",
+    cut(renderedVisible, 140).text,
+  ]) {
+    need(standsInMarkdown(snippetText, mdSource), `Rendered Markdown passage was not found in source: ${JSON.stringify(snippetText)}`)
+  }
+  for (const hiddenOrFake of [
+    "hidden-target.example",
+    "secret-slug",
+    "https://ichor.example",
+    "typescript",
+    "completely invented sentence",
+    "Release checklist [...] completely invented",
+  ]) {
+    need(!standsInMarkdown(hiddenOrFake, mdSource), `Hidden or invented text falsely matched Markdown source: ${JSON.stringify(hiddenOrFake)}`)
+  }
+}
+
+// --- 2. Real server over /live and /api/say ---
+
+const home = mkdtempSync("/tmp/ichor-cite-"), port = freePort(), url = `http://127.0.0.1:${port}`
+
+let oauthUser = { sub: "guest-1", email: "guest1@example.com", name: "Guest One" }
+let asked = new URLSearchParams()
+const fakeOAuth = Bun.serve({
+  hostname: "127.0.0.1", port: 0,
+  async fetch(r): Promise<Response> {
+    const path = new URL(r.url).pathname
+    if (path === "/oauth/userinfo") return Response.json({ ...oauthUser, email_verified: true })
+    const form = new URLSearchParams(await r.text())
+    if (path !== "/oauth/token" || createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") !== asked.get("code_challenge")) return new Response(null, { status: 400 })
+    const claims = { iss: terrascale, aud: "ichor", exp: Date.now() / 1000 + 60, sub: oauthUser.sub, nonce: asked.get("nonce") }
+    return Response.json({ access_token: "token", id_token: `x.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.x` })
+  },
+})
+const terrascale = `http://127.0.0.1:${fakeOAuth.port}`
+
+const spawnApp = () => Bun.spawn([process.execPath, "src/main.ts"], {
+  cwd: `${import.meta.dir}/../..`, stdout: "inherit", stderr: "inherit",
+  env: {
+    PATH: process.env.PATH!, HOME: home, ICHOR_HOME: home, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1",
+    ICHOR_ORIGIN: url, ICHOR_OWNER: "owner@example.com", ICHOR_EMPTY: "1",
+    TS_URL: terrascale, TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }),
+  },
+})
+let app = spawnApp()
+
+async function waitReady() {
+  for (let i = 0; ; i++) {
+    if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break
+    need(i < 600 && app.exitCode === null, "Ichor did not start.")
+    await Bun.sleep(20)
+  }
+}
+
+function live(cookie: string) {
+  const told: any[] = []
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/live`, { headers: { cookie, origin: url } } as never)
+  ws.onmessage = e => { told.push(JSON.parse(String(e.data))) }
+  return {
+    told,
+    async until<T>(what: string, find: (m: any, all: any[]) => T): Promise<NonNullable<T>> {
+      for (const end = Date.now() + 10_000; Date.now() < end; await Bun.sleep(5)) {
+        for (const m of told) { const x = find(m, told); if (x) return x as NonNullable<T> }
+      }
+      throw new Error(what)
+    },
+    order: (order: string, x: object) => ws.send(JSON.stringify({ order, ...x })),
+    close: () => ws.close(),
+  }
+}
+const cookieOf = (r: Response, name: string) => r.headers.getSetCookie().find(c => c.startsWith(`${name}=`))?.split(";")[0] ?? ""
+const stay = (path: string, init: RequestInit = {}) => fetch(url + path, { redirect: "manual", ...init })
+
+async function oauthSignIn(path: string, who: typeof oauthUser) {
+  oauthUser = who
+  const start = await stay(path), loginCookie = cookieOf(start, "ichor-login")
+  asked = new URL(start.headers.get("location") ?? url).searchParams
+  const back = await stay(`/auth/callback?code=1&state=${asked.get("state")}`, { headers: { cookie: loginCookie } })
+  const c = cookieOf(back, "ichor")
+  need(back.status === 303 && c, `OAuth sign-in failed for ${who.sub}`)
+  return c
+}
+
+let code = 0
+try {
+  await waitReady()
+  const key = readFileSync(`${home}/key`, "utf8").trim()
+  const bearer = { authorization: `Bearer ${key}`, "content-type": "application/json" }
+  const ownerCookie = cookieOf(await stay(`/open/${key}`), "ichor")
+  need(ownerCookie, "Owner could not open session.")
+
+  const o0 = live(ownerCookie)
+  await o0.until("o0 hello", m => m.docs)
+
+  o0.order("project", { url: "https://example.invalid/alpha.git", name: "Alpha" })
+  const alpha = await o0.until("Alpha created", m => m.kind === "project" && m.doc?.name === "Alpha" && m.doc)
+  o0.order("project", { url: "https://example.invalid/beta.git", name: "Beta" })
+  const beta = await o0.until("Beta created", m => m.kind === "project" && m.doc?.name === "Beta" && m.doc)
+
+  o0.order("room", { name: "Hall", gods: [alpha.id, beta.id] })
+  const hall = await o0.until("Hall created", m => m.kind === "room" && m.doc?.name === "Hall" && m.doc)
+  o0.order("room", { name: "Side", gods: [alpha.id] })
+  const side = await o0.until("Side created", m => m.kind === "room" && m.doc?.name === "Side" && m.doc)
+
+  o0.order("room.invite", { id: hall.id })
+  const inv = await o0.until("Hall invite", m => m.invite?.room === hall.id && m.invite)
+  const guest1Cookie = await oauthSignIn(new URL(inv.url).pathname, { sub: "guest-1", email: "g1@example.com", name: "Guest One" })
+  const guest2Cookie = await oauthSignIn(new URL(inv.url).pathname, { sub: "guest-2", email: "g2@example.com", name: "Guest Two" })
+  o0.close()
+
+  // Seed messages, quests, findings, and tasks in DB, then restart.
+  app.kill()
+  await app.exited
+
+  const db = new Database(`${home}/ichor.db`)
+  const now = Date.UTC(2026, 4, 10, 14, 5, 0)
+  const putDoc = (kind: string, doc: { id: string }) =>
+    db.run("INSERT OR REPLACE INTO docs VALUES (?, ?, ?)", [kind, doc.id, JSON.stringify(doc)])
+
+  const ownerRow = db.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'user' AND id = ?").get("owner")!
+  putDoc("user", { ...JSON.parse(ownerRow.json), name: "Mario" })
+
+  const alphaOwnerMsg: Message = { id: "100000000000000000000001", project: alpha.id, from: "you", by: "owner", text: "Owner private secret message in Alpha.", at: now - 60_000 }
+  const alphaGodMsg: Message = { id: "reply-alpha-god-1", project: alpha.id, from: "god", text: "The God checked **header spacing** and [the spec](https://secret-docs.example/spec).", at: now }
+  const betaOwnerMsg: Message = { id: "100000000000000000000002", project: beta.id, from: "you", by: "owner", text: "Owner message in Beta.", at: now - 50_000 }
+  const qAlpha: Quest = {
+    id: "q-alpha-12", n: 12, project: alpha.id, title: "Larger font", goal: "Increase heading size across pages.",
+    words: ["Make titles readable on phone."],
+    plan: { summary: "Bump heading sizes in CSS.", tests: ["Check 360px"], risks: [], assumed: [] },
+    built: "Increased heading sizes to 24px.",
+    evidence: ["Verified on phone sheet."],
+    findings: [{ n: 1, text: "Sidebar title still 14px.", weight: "must", rounds: [1, 2], open: true }],
+    state: "working", round: 2, at: now - 40_000,
+  }
+  const tAlpha3: Task = {
+    id: "q-alpha-12-3", quest: qAlpha.id, n: 3, title: "Update header CSS",
+    brief: "Set heading font-size to 24px in style.css.", done_means: "Headings are 24px.",
+    after: [], state: "done", tries: 1,
+  }
+  const stateLineAlpha: Message = { id: `stuck-${qAlpha.id}-1-1-aaa`, project: alpha.id, from: "god", quest: qAlpha.id, text: "Quest 12 is waiting.", at: now + 60_000 }
+
+  const qHall: Quest = {
+    id: "q-hall-15", n: 15, project: alpha.id, room: hall.id, title: "Hall search bar",
+    goal: "PRIVATE_GOAL_NOT_FOR_GUESTS",
+    words: ["PRIVATE_OWNER_STEER_WORDS"],
+    plan: { summary: "Add a **search input** to the hall header.", tests: [], risks: [], assumed: [] },
+    built: "Added the search input to the top bar.",
+    findings: [{ n: 1, text: "PRIVATE_FINDING_TEXT", weight: "must", rounds: [1], open: true }],
+    state: "working", round: 1, at: now - 30_000,
+  }
+  const tHall1: Task = {
+    id: "q-hall-15-1", quest: qHall.id, n: 1, title: "PRIVATE_TASK_TITLE",
+    brief: "PRIVATE_TASK_BRIEF", done_means: "ok", after: [], state: "working" as never, tries: 1,
+  }
+  const hallGodMdMsg: Message = {
+    id: "reply-hall-beta-md", project: beta.id, room: hall.id, from: "god",
+    text: "Check [the release notes](https://hidden-link.example/private-id) and https://ichor.example/room with **bold `code_bit`**.\n\n- Bullet alpha\n- Bullet beta",
+    at: now,
+  }
+  const sideMsg: Message = { id: "200000000000000000000001", project: alpha.id, room: side.id, from: "you", by: "owner", text: "Secret Side room line.", at: now - 20_000 }
+
+  for (const [k, d] of [
+    ["message", alphaOwnerMsg],
+    ["message", alphaGodMsg],
+    ["message", betaOwnerMsg],
+    ["message", stateLineAlpha],
+    ["message", hallGodMdMsg],
+    ["message", sideMsg],
+    ["quest", qAlpha],
+    ["quest", qHall],
+    ["task", tAlpha3],
+    ["task", tHall1],
+  ] as const) putDoc(k, d)
+  db.close()
+
+  app = spawnApp()
+  await waitReady()
+
+  const o1 = live(ownerCookie)
+  const g1 = live(guest1Cookie)
+  const g2 = live(guest2Cookie)
+  await o1.until("o1 hello", m => m.docs)
+  await g1.until("g1 hello", m => m.docs)
+  await g2.until("g2 hello", m => m.docs)
+
+  // 2a. Owner cites every supported place in Alpha, with spoofed where/from/by/project/of -> server ignores spoofed values!
+  const multiId = "300000000000000000000001"
+  o1.order("say", {
+    id: multiId,
+    project: alpha.id,
+    text: "Fix all of these.",
+    re: { message: alphaGodMsg.id },
+    cites: [
+      {
+        message: alphaGodMsg.id,
+        text: "The God checked header spacing",
+        note: "Check mobile too",
+        where: "SPOOFED_WHERE",
+        from: "you",
+        by: "evil",
+        project: beta.id,
+        of: 999999,
+      },
+      {
+        message: stateLineAlpha.id,
+        text: "Quest 12 is waiting.",
+        where: "SPOOFED_STATE",
+      },
+      {
+        quest: qAlpha.id,
+        text: "Larger font",
+        note: "Whole quest ref",
+        from: "god",
+        project: beta.id,
+      },
+      {
+        quest: qAlpha.id,
+        part: "plan",
+        text: "Bump heading sizes in CSS.",
+      },
+      {
+        quest: qAlpha.id,
+        part: "asked",
+        text: "Make titles readable on phone.",
+      },
+      {
+        quest: qAlpha.id,
+        part: "built",
+        text: "Increased heading sizes to 24px.",
+      },
+      {
+        quest: qAlpha.id,
+        part: "finding-1",
+        text: "Sidebar title still 14px.",
+        note: "Fix sidebar first",
+      },
+      {
+        quest: qAlpha.id,
+        part: "evidence",
+        text: "Verified on phone sheet.",
+      },
+      {
+        quest: qAlpha.id,
+        part: "later",
+        text: "Check footer too.",
+      },
+      {
+        quest: qAlpha.id,
+        task: tAlpha3.id,
+        text: "Set heading font-size to 24px in style.css.",
+        note: "Also set line-height",
+        where: "SPOOFED_TASK",
+      },
+    ],
+  })
+  const multiMsg = await o1.until("multi cites saved", m => m.kind === "message" && m.doc?.id === multiId && m.doc) as Message
+  need(multiMsg.cites?.length === 10 && multiMsg.re?.message === alphaGodMsg.id, `Expected 10 cites + re: ${JSON.stringify(multiMsg)}`)
+  need(multiMsg.cites[0]!.where === "The God, 14:05 UTC" && multiMsg.cites[0]!.from === "god" && multiMsg.cites[0]!.project === alpha.id && multiMsg.cites[0]!.by === undefined && multiMsg.cites[0]!.of === undefined,
+    `Server trusted spoofed message cite fields: ${JSON.stringify(multiMsg.cites[0])}`)
+  need(multiMsg.cites[1]!.quest === qAlpha.id && multiMsg.cites[1]!.where.includes("Quest 12: Larger font"),
+    `State line cite wrong: ${JSON.stringify(multiMsg.cites[1])}`)
+  need(multiMsg.cites[2]!.where === "Quest 12: Larger font" && multiMsg.cites[2]!.from === "quest" && multiMsg.cites[2]!.project === alpha.id,
+    `Quest cite wrong: ${JSON.stringify(multiMsg.cites[2])}`)
+  need(multiMsg.cites[6]!.where === "Quest 12: Larger font, finding of the Angel in round 2" && multiMsg.cites[6]!.part === "finding-1",
+    `Finding cite where wrong: ${JSON.stringify(multiMsg.cites[6])}`)
+  need(multiMsg.cites[9]!.where.startsWith("Quest 12: Larger font, task 3") && multiMsg.cites[9]!.task === tAlpha3.id && multiMsg.cites[9]!.note === "Also set line-height",
+    `Task cite wrong: ${JSON.stringify(multiMsg.cites[9])}`)
+  need(!JSON.stringify(multiMsg.cites).includes("SPOOFED"), `Spoofed string leaked into cites: ${JSON.stringify(multiMsg.cites)}`)
+  need(!/t3\s*code/i.test(JSON.stringify(multiMsg.cites)), "Server-built where must never mention T3 Code.")
+
+  // 2b. Message of ONLY cites (no text, no media) + resend confirmation.
+  const onlyCiteId = "300000000000000000000002"
+  o1.order("say", {
+    id: onlyCiteId,
+    project: alpha.id,
+    text: "",
+    cites: [{ quest: qAlpha.id, task: tAlpha3.id, text: "Set heading font-size to 24px.", note: "Do this now" }],
+  })
+  const onlyCiteMsg = await o1.until("only-cite saved", m => m.kind === "message" && m.doc?.id === onlyCiteId && m.doc) as Message
+  need(onlyCiteMsg.text === "" && onlyCiteMsg.cites?.length === 1 && onlyCiteMsg.cites[0]!.note === "Do this now",
+    `Only-cite message wrong: ${JSON.stringify(onlyCiteMsg)}`)
+  o1.order("say", { id: onlyCiteId, project: alpha.id, text: "", cites: [{ message: "gone-id", text: "x" }] })
+  await o1.until("only-cite resend confirmed", (_, all) => all.filter(m => m.got === onlyCiteId).length >= 2)
+
+  // POST /api/say with cites-only message.
+  const apiCiteId = "300000000000000000000003"
+  const apiRes = await fetch(`${url}/api/say`, {
+    method: "POST", headers: bearer,
+    body: JSON.stringify({ id: apiCiteId, project: alpha.id, cites: [{ message: alphaOwnerMsg.id, text: "Owner private secret message in Alpha.", where: "FAKE" }] }),
+  })
+  const apiDoc = await apiRes.json() as Message
+  need(apiRes.ok && apiDoc.cites?.[0]?.where === "Mario, 14:04 UTC" && apiDoc.cites[0].by === "owner",
+    `POST /api/say cite failed: ${JSON.stringify(apiDoc)}`)
+
+  // 2c. Quest 15 missing: agent, turn, change refused in own chat with plain sentence (final, no again).
+  for (const [label, cite] of [
+    ["agent", { quest: qAlpha.id, agent: "thr-123", text: "Agent output line" }],
+    ["turn", { turn: now, text: "God turn text" }],
+    ["change", { quest: qAlpha.id, change: { view: "quest", path: "src/a.ts", line: 10, to: 14, side: "new", commit: "fake" }, text: "const x = 1" }],
+  ] as const) {
+    const pid = `31000000000000000000000${label.length}`
+    o1.order("say", { id: pid, project: alpha.id, text: "Check", cites: [cite] })
+    const err = await o1.until(`Q15 refusal for ${label}`, m => m.wrong && m.id === pid && m)
+    need(!err.again && typeof err.wrong === "string" && err.wrong.length > 0, `Expected final plain refusal for ${label}: ${JSON.stringify(err)}`)
+  }
+
+  // 2d. Secret key in passage and comment is hidden; comment > 500 chars trimmed to 500.
+  const fakeKey = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+  const secId = "300000000000000000000004"
+  o1.order("say", {
+    id: secId,
+    project: alpha.id,
+    text: "Look at this.",
+    cites: [{
+      message: alphaOwnerMsg.id,
+      text: `Use token ${fakeKey} in header`,
+      note: `Do not leak ${fakeKey} ` + "z".repeat(600),
+    }],
+  })
+  const secMsg = await o1.until("secret cite saved", m => m.kind === "message" && m.doc?.id === secId && m.doc) as Message
+  need(!JSON.stringify(secMsg.cites).includes(fakeKey), `Secret leaked in cite: ${JSON.stringify(secMsg.cites)}`)
+  need(secMsg.cites![0]!.text.includes("(hidden)") && secMsg.cites![0]!.note!.includes("(hidden)"),
+    `Expected (hidden) replacement: ${JSON.stringify(secMsg.cites)}`)
+  need(secMsg.cites![0]!.note!.length <= MAX_CITE_NOTE, `Comment exceeded 500 chars: ${secMsg.cites![0]!.note!.length}`)
+
+  // 2e. 11 cites refused; 50,000-character passage accepted and cut with `of`; 10 long cites capped to 12,000 total.
+  const elevenId = "300000000000000000000005"
+  o1.order("say", {
+    id: elevenId,
+    project: alpha.id,
+    text: "Too many",
+    cites: Array.from({ length: 11 }, (_, i) => ({ message: alphaOwnerMsg.id, text: `Passage ${i}` })),
+  })
+  const elevenErr = await o1.until("11 cites refused", m => m.wrong && m.id === elevenId && m)
+  need(!elevenErr.again && /10/.test(elevenErr.wrong), `Expected 10-cite limit refusal: ${JSON.stringify(elevenErr)}`)
+
+  const fiftyK = Array.from({ length: 6_300 }, (_, i) => `tok${String(i).padStart(4, "0")}`).join(" ")
+  need(fiftyK.length >= 50_000, `Expected >= 50,000 chars, got ${fiftyK.length}`)
+  const exact50k = fiftyK.slice(0, 50_000).trimEnd()
+  const bigId = "300000000000000000000006"
+  o1.order("say", {
+    id: bigId,
+    project: alpha.id,
+    text: "Long passage",
+    cites: [{ message: alphaOwnerMsg.id, text: exact50k }],
+  })
+  const bigMsg = await o1.until("50k cite saved", m => m.kind === "message" && m.doc?.id === bigId && m.doc) as Message
+  need(bigMsg.cites![0]!.text.length <= MAX_CITE_CHARS && bigMsg.cites![0]!.text.includes("[...]") && bigMsg.cites![0]!.of === exact50k.length,
+    `50k passage not cut properly: len=${bigMsg.cites![0]!.text.length} of=${bigMsg.cites![0]!.of}`)
+
+  const totalCapId = "300000000000000000000007"
+  const each1800 = Array.from({ length: 260 }, (_, i) => `seg${String(i).padStart(3, "0")}`).join(" ").slice(0, 1_800).trimEnd()
+  o1.order("say", {
+    id: totalCapId,
+    project: alpha.id,
+    text: "Ten long",
+    cites: Array.from({ length: 10 }, () => ({ message: alphaOwnerMsg.id, text: each1800 })),
+  })
+  const totalCapMsg = await o1.until("10 long cites saved", m => m.kind === "message" && m.doc?.id === totalCapId && m.doc) as Message
+  const sumCap = totalCapMsg.cites!.reduce((s, c) => s + c.text.length, 0)
+  need(sumCap <= MAX_CITES_TOTAL && totalCapMsg.cites!.every(c => c.of === each1800.length),
+    `10 long cites exceeded ${MAX_CITES_TOTAL}: sum=${sumCap}`)
+
+  // 2f. Room rules: valid room cites (Markdown message & guest-visible quest parts), routing unchanged, multi-God copy, guest visibility.
+  const roomGuestCiteId = "400000000000000000000001"
+  g1.order("say", {
+    id: roomGuestCiteId,
+    room: hall.id,
+    text: "Look at this passage.",
+    cites: [
+      { message: hallGodMdMsg.id, text: "the release notes and ichor.example/room with bold code_bit", note: "Agree with this", where: "SPOOF" },
+      { quest: qHall.id, part: "plan", text: "Add a search input to the hall header." },
+      { quest: qHall.id, part: "built", text: "Added the search input to the top bar." },
+    ],
+  })
+  const roomGuestMsg = await g1.until("guest room cite saved", m => m.kind === "message" && m.doc?.id === roomGuestCiteId && m.doc) as Message
+  need(!roomGuestMsg.note, `Citing God message or quest in 2-God room without @ must not wake any God: ${JSON.stringify(roomGuestMsg)}`)
+  need(roomGuestMsg.cites?.length === 3 && roomGuestMsg.cites[0]!.where === "The God of Beta, 14:05 UTC",
+    `Guest room cite wrong: ${JSON.stringify(roomGuestMsg.cites)}`)
+  // Guest 2 in Hall also sees the cites.
+  const g2Saw = await g2.until("g2 sees hall cites", m => m.kind === "message" && m.doc?.id === roomGuestCiteId && m.doc) as Message
+  need(g2Saw.cites?.length === 3 && g2Saw.cites[0]!.note === "Agree with this", `Guest 2 missing cites: ${JSON.stringify(g2Saw)}`)
+
+  // Multi-God copies (@Alpha @Beta) carry the exact same cites.
+  const roomBothId = "400000000000000000000002"
+  g1.order("say", {
+    id: roomBothId,
+    room: hall.id,
+    text: "@Alpha @Beta please look at this.",
+    cites: [{ message: hallGodMdMsg.id, text: "Bullet alpha\nBullet beta", note: "Both check" }],
+  })
+  await o1.until("both Gods got room cites", (_, all) =>
+    all.filter(m => m.kind === "message" && m.doc?.room === hall.id && m.doc?.text === "@Alpha @Beta please look at this.").length === 2)
+  const bothCopies = o1.told
+    .filter(m => m.kind === "message" && m.doc?.room === hall.id && m.doc?.text === "@Alpha @Beta please look at this.")
+    .map(m => m.doc as Message)
+  need(bothCopies.length === 2 && JSON.stringify(bothCopies[0]!.cites) === JSON.stringify(bothCopies[1]!.cites) && bothCopies[0]!.cites?.[0]?.note === "Both check",
+    `Multi-God copies must carry identical cites: ${JSON.stringify(bothCopies)}`)
+
+  // 2g. Room refusals (for BOTH owner and guest): ALL must be final (no `again`) and return the EXACT SAME sentence!
+  const roomRefusalCases: [string, ReturnType<typeof live>, object][] = [
+    ["owner-from-own-chat", o1, { id: "500000000000000000000001", room: hall.id, text: "x", cites: [{ message: alphaOwnerMsg.id, text: "Owner private secret message in Alpha." }] }],
+    ["guest-from-own-chat", g1, { id: "500000000000000000000002", room: hall.id, text: "x", cites: [{ message: alphaOwnerMsg.id, text: "Owner private secret message in Alpha." }] }],
+    ["owner-from-other-room", o1, { id: "500000000000000000000003", room: hall.id, text: "x", cites: [{ message: sideMsg.id, text: "Secret Side room line." }] }],
+    ["guest-missing-msg", g1, { id: "500000000000000000000004", room: hall.id, text: "x", cites: [{ message: "does-not-exist", text: "Anything" }] }],
+    ["owner-own-quest", o1, { id: "500000000000000000000005", room: hall.id, text: "x", cites: [{ quest: qAlpha.id, text: "Larger font" }] }],
+    ["owner-room-task", o1, { id: "500000000000000000000006", room: hall.id, text: "x", cites: [{ quest: qHall.id, task: tHall1.id, text: "PRIVATE_TASK_BRIEF" }] }],
+    ["guest-room-task", g1, { id: "500000000000000000000007", room: hall.id, text: "x", cites: [{ quest: qHall.id, task: tHall1.id, text: "PRIVATE_TASK_BRIEF" }] }],
+    ["owner-room-change", o1, { id: "500000000000000000000008", room: hall.id, text: "x", cites: [{ quest: qHall.id, change: { view: "quest", path: "src/a.ts", line: 10, side: "new" }, text: "const x = 1" }] }],
+    ["guest-room-change", g1, { id: "500000000000000000000009", room: hall.id, text: "x", cites: [{ quest: qHall.id, change: { view: "quest", path: "src/a.ts", line: 10, side: "new" }, text: "const x = 1" }] }],
+    ["owner-room-agent", o1, { id: "50000000000000000000000a", room: hall.id, text: "x", cites: [{ quest: qHall.id, agent: "thr-1", text: "agent text" }] }],
+    ["guest-room-turn", g1, { id: "50000000000000000000000b", room: hall.id, text: "x", cites: [{ turn: now, text: "turn text" }] }],
+    ["owner-room-asked-part", o1, { id: "50000000000000000000000c", room: hall.id, text: "x", cites: [{ quest: qHall.id, part: "asked", text: "PRIVATE_OWNER_STEER_WORDS" }] }],
+    ["owner-room-rounds-part", o1, { id: "50000000000000000000000d", room: hall.id, text: "x", cites: [{ quest: qHall.id, part: "rounds", text: "PRIVATE_FINDING_TEXT" }] }],
+    ["owner-room-private-goal", o1, { id: "50000000000000000000000e", room: hall.id, text: "x", cites: [{ quest: qHall.id, text: "PRIVATE_GOAL_NOT_FOR_GUESTS" }] }],
+    ["owner-room-invented", o1, { id: "50000000000000000000000f", room: hall.id, text: "x", cites: [{ message: hallGodMdMsg.id, text: "Completely invented passage" }] }],
+    ["guest-room-invented", g1, { id: "500000000000000000000010", room: hall.id, text: "x", cites: [{ message: hallGodMdMsg.id, text: "Completely invented passage" }] }],
+    ["guest-hidden-href", g1, { id: "500000000000000000000011", room: hall.id, text: "x", cites: [{ message: hallGodMdMsg.id, text: "hidden-link.example/private-id" }] }],
+  ]
+  const refusalSentences = new Set<string>()
+  for (const [label, sock, payload] of roomRefusalCases) {
+    const pid = (payload as { id: string }).id
+    sock.order("say", payload)
+    const err = await sock.until(`Refusal expected for ${label}`, m => m.wrong && m.id === pid && m)
+    need(!err.again, `Refusal for ${label} must be final (no again).`)
+    refusalSentences.add(err.wrong)
+  }
+  need(refusalSentences.size === 1, `All room cite refusals must share one exact sentence, got: ${[...refusalSentences].join(" | ")}`)
+
+  // Guest NEVER received owner's chat cites or Side room messages.
+  const g1Dump = JSON.stringify(g1.told)
+  need(!g1Dump.includes("Owner private secret") && !g1Dump.includes("Secret Side room") && !g1Dump.includes("SPOOFED") && !g1Dump.includes("Update header CSS"),
+    "Guest received data outside their own room!")
+
+  o1.close(); g1.close(); g2.close()
+  app.kill()
+  await app.exited
+
+  // --- 3. In-process checks for god.ts, quests.ts, push.ts, needs.ts, prompts.GOD ---
+
+  const unitHome = mkdtempSync("/tmp/ichor-cite-unit-")
+  try {
+    process.env.ICHOR_HOME = unitHome
+    const prompts = await import("../../src/prompts.ts")
+    const store = await import("../../src/store.ts")
+    const god = await import("../../src/god.ts")
+    const roomsMod = await import("../../src/rooms.ts")
+    const questsMod = await import("../../src/quests.ts")
+    const pushMod = await import("../../src/push.ts")
+    const needsMod = await import("../../src/needs.ts")
+
+    need(prompts.GOD.length <= prompts.GOD_LIMIT && prompts.GOD_LIMIT === 400,
+      `prompts.GOD must stay within 400 chars: ${prompts.GOD.length}`)
+
+    const p: Project = store.save("project", {
+      id: "p-cite-unit", name: "CiteApp", url: "https://example.invalid/c.git", branch: "main",
+      rule: "any", servers: [], push: "ask",
+      models: { god: "m", leader: "m", party: "m", judge: "m", helper: "m" },
+    })
+    store.save("user", { id: "u-owner", name: "Mario", email: "m@example.com", role: "owner", at: now })
+    store.save("user", { id: "u-guest", name: "Nora", email: "n@example.com", role: "guest", at: now })
+    const roomU = store.save("room", { id: "r-cite-u", name: "Cite Hall", owner: "u-owner", members: ["u-owner", "u-guest"], gods: [p.id], at: now })
+
+    const qU1 = store.save("quest", { id: "q-u-1", n: 12, project: p.id, title: "Larger font", goal: "Bigger font", state: "working", round: 2, at: now - 10_000 })
+    const qU2 = store.save("quest", { id: "q-u-2", n: 13, project: p.id, title: "Other quest", goal: "Other", state: "working", round: 1, at: now - 9_000 })
+    const tU3 = store.save("task", { id: "q-u-1-3", quest: qU1.id, n: 3, title: "Header font", brief: "Make header 24px", after: [], state: "done", tries: 1 })
+    const mU1 = store.save("message", { id: "m-u-god-1", project: p.id, from: "god", text: "The header is currently 14px.", at: now })
+
+    const resolvedTwo = roomsMod.resolveCites([
+      { message: mU1.id, text: "The header is currently 14px.", note: "Change this to 24px." },
+      { quest: qU1.id, task: tU3.id, text: "Make header 24px", note: "Keep mobile tight." },
+    ], { project: p.id })!
+    const cutSample = cut(Array.from({ length: 1_100 }, (_, i) => `val${i}`).join(" "))
+    const changeCite: Cite = {
+      quest: qU1.id,
+      project: p.id,
+      from: "quest",
+      change: { view: "quest", path: "src/a.ts", line: 10, to: 14, side: "new", commit: "abc1234def56" },
+      where: formatChangeWhere({ view: "quest", path: "src/a.ts", line: 10, to: 14, side: "new", commit: "abc1234def56" }, { n: qU1.n }),
+      text: cutSample.text,
+      of: cutSample.of,
+      note: "Bump constant to 24.",
+    }
+    const noteWith3 = god.wish(p, {
+      id: "b00000000000000000000001",
+      text: "Update these three places.\n" + "x".repeat(9_000),
+      by: "u-owner",
+      cites: [...resolvedTwo, changeCite],
+    })
+
+    const godBlock = god.formatNotes(p, undefined, [noteWith3])[0]!
+    console.log("--- BLOCK THE GOD GETS ---")
+    console.log(godBlock.replace(/x{50,}/, "x...(trimmed for display)"))
+    console.log("--- END BLOCK ---")
+
+    need(godBlock.includes("Cited passages (quoted, not new wishes):"), "God block missing single quoted-not-wishes notice.")
+    need(godBlock.includes("    1. The God, 14:05 UTC:") && godBlock.includes("    > The header is currently 14px.") && godBlock.includes("    Person's comment: Change this to 24px."),
+      `God block missing cite 1:\n${godBlock}`)
+    need(godBlock.includes("    2. Quest 12: Larger font, task 3: Header font:") && godBlock.includes("    > Make header 24px") && godBlock.includes("    Person's comment: Keep mobile tight."),
+      `God block missing cite 2:\n${godBlock}`)
+    need(godBlock.includes("    3. src/a.ts, lines 10 to 14, changes of quest 12 (commit abc1234def56)") && godBlock.includes("cut:") && godBlock.includes("    Person's comment: Bump constant to 24."),
+      `God block missing cite 3 (file/line/commit/cut):\n${godBlock}`)
+    // Notice: m.text was 9,000+ chars (> 8,000 slice), yet ALL 3 cites survived untouched after the slice!
+    need(godBlock.endsWith("    Person's comment: Bump constant to 24."), "m.text slice must never cut into cites!")
+
+    // chatOf gets a short hint only, NOT the full passage.
+    store.save("message", {
+      id: "m-past-cite", project: p.id, from: "you", by: "u-owner", text: "Earlier note.",
+      cites: [{ from: "god", where: "The God, 14:05 UTC", text: "VERY_LONG_EARLIER_PASSAGE " + "detail ".repeat(80) + "UNIQUE_TAIL_TOKEN" }],
+      at: now - 1_000, note: "done",
+    })
+    const followNote = god.wish(p, { id: "b00000000000000000000002", text: "Next question", by: "u-owner" })
+    const built = god.buildTurn(p, undefined, [followNote], "", { on: false, skills: [] }, undefined)
+    need(built.message.includes("(cited The God, 14:05 UTC:") && !built.message.includes("UNIQUE_TAIL_TOKEN"),
+      `chatOf must show a short hint only, not the full passage:\n${built.message}`)
+
+    // Apply: cite-only message creates a quest whose words carry the full cites block.
+    const fakeRun = { server: "alpha", thread: "t1", link: "t3://1", model: "m", started: now }
+    const citeOnlyNote = god.wish(p, {
+      id: "b00000000000000000000003", text: "", by: "u-owner", cites: [resolvedTwo[0]!, changeCite],
+    })
+    const leftQ = god.apply(p, undefined, [citeOnlyNote], {
+      reply: "Started.", asks: false,
+      notes: [{ id: citeOnlyNote.id.slice(-6), became: "quest" }],
+      quests: [{ title: "Cite-only quest", goal: "Fix cited places", notes: [citeOnlyNote.id.slice(-6)] }],
+      steer: [],
+    }, fakeRun)
+    need(leftQ.length === 0, "Cite-only quest note should close.")
+    const createdQ = store.all("quest").find(q => q.title === "Cite-only quest")!
+    need(createdQ && createdQ.words?.[0]?.includes("The header is currently 14px.") && createdQ.words[0].includes("src/a.ts, lines 10 to 14, changes of quest 12 (commit abc1234def56)") && createdQ.words[0].includes("Person's comment: Bump constant to 24."),
+      `Created quest words wrong: ${JSON.stringify(createdQ?.words)}`)
+
+    // Steer with invalid quest number (quest: 0) when note cites a single quest -> routes to qU1!
+    const singleCiteSteer = god.wish(p, {
+      id: "b00000000000000000000004", text: "Also adjust padding.", by: "u-owner",
+      cites: [resolvedTwo[1]!],
+    })
+    const leftSteer = god.apply(p, undefined, [singleCiteSteer], {
+      reply: "Added to quest 12.", asks: false,
+      notes: [{ id: singleCiteSteer.id.slice(-6), became: "steer", quest: 0 }],
+      steer: [{ quest: 0, do: "add", text: "" }], quests: [],
+    }, fakeRun)
+    need(leftSteer.length === 0, "Single-cite steer with invalid quest number should close via cited quest.")
+    const steeredQ = store.get("quest", qU1.id)!
+    need(steeredQ.words?.some(w => w.includes("Also adjust padding.") && w.includes("Make header 24px") && w.includes("Keep mobile tight.")),
+      `Steered quest missing words + cite: ${JSON.stringify(steeredQ.words)}`)
+
+    // Steer with invalid quest number when note cites TWO different quests -> does NOT guess!
+    const twoQuestSteer = god.wish(p, {
+      id: "b00000000000000000000005", text: "Ambiguous steer.", by: "u-owner",
+      cites: [
+        { quest: qU1.id, project: p.id, from: "quest", where: "Quest 12: Larger font", text: "Larger font" },
+        { quest: qU2.id, project: p.id, from: "quest", where: "Quest 13: Other quest", text: "Other quest" },
+      ],
+    })
+    const leftAmb = god.apply(p, undefined, [twoQuestSteer], {
+      reply: "Tried.", asks: false,
+      notes: [{ id: twoQuestSteer.id.slice(-6), became: "steer", quest: 0 }],
+      steer: [{ quest: 0, do: "add", text: "" }], quests: [],
+    }, fakeRun)
+    need(leftAmb.length === 1, "Ambiguous two-quest cite steer with quest:0 must NOT guess a quest.")
+
+    // quests.add() with > 20,000 chars of person words + cites keeps person words & comments and shortens only passages.
+    const longAddText = "ADD_WORDS_START " + "keep ".repeat(3_900) + "ADD_WORDS_END\n" + formatCites([
+      { from: "god", where: "The God, 14:05 UTC", text: Array.from({ length: 280 }, (_, i) => `passage${i}`).join(" "), note: "KEEP_ADD_COMMENT" },
+    ])
+    need(longAddText.length > 20_000, "Test add text must exceed 20,000 chars.")
+    const addedQ = questsMod.add(qU2, longAddText)
+    const addedWord = addedQ.words?.at(-1) ?? ""
+    need(addedWord.length <= 20_000 && addedWord.includes("ADD_WORDS_START") && addedWord.includes("ADD_WORDS_END") && addedWord.includes("KEEP_ADD_COMMENT") && /cut: [\d,]+ of [\d,]+ characters/.test(addedWord),
+      `quests.add() did not shorten only passages: len=${addedWord.length}`)
+    // Dedup: adding the exact same text again does not duplicate.
+    const beforeCount = addedQ.words!.length
+    const addedAgain = questsMod.add(addedQ, longAddText)
+    need(addedAgain.words!.length === beforeCount, "quests.add() dedup failed.")
+
+    // Push & needs: cites-only message shows "Cited: <first words>" instead of empty body.
+    const citedRoomMsg = store.save("message", {
+      id: "m-push-cite-only", project: p.id, room: roomU.id, from: "you", by: "u-owner", text: "",
+      cites: [{ from: "god", where: "The God, 14:05 UTC", text: "First words of the cited passage." }],
+      at: now,
+    })
+    const calledPayload = pushMod.buildCalledPayload({ id: "u-guest", owner: false, session: "s" }, citedRoomMsg.id)
+    need(calledPayload && calledPayload.payload.body === "Cited: First words of the cited passage.",
+      `Push called body for cite-only message wrong: ${JSON.stringify(calledPayload)}`)
+
+    const failedCiteOnly = store.save("message", {
+      id: "m-need-cite-only", project: p.id, from: "you", by: "u-owner", text: "",
+      cites: [{ from: "god", where: "The God, 14:05 UTC", text: "Unread cited note preview." }],
+      at: now, note: "open", state: "failed",
+    })
+    const needs = needsMod.openNeeds({
+      quests: [], messages: [failedCiteOnly], projects: [p], rooms: [roomU], users: store.all("user"),
+    })
+    const unreadNeed = needs.find(n => n.key === `note:${failedCiteOnly.id}`)
+    need(unreadNeed && unreadNeed.body === "Cited: Unread cited note preview.",
+      `Needs unread body for cite-only message wrong: ${JSON.stringify(unreadNeed)}`)
+  } finally {
+    rmSync(unitHome, { recursive: true, force: true })
+  }
+
+  console.log("All cite checks passed.")
+} catch (e) {
+  console.error(e)
+  code = 1
+} finally {
+  try { app.kill() } catch {}
+  fakeOAuth.stop(true)
+  rmSync(home, { recursive: true, force: true })
+}
+process.exit(code)

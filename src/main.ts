@@ -5,6 +5,7 @@ import { invitePerson, movePeople, godsOf, removePerson, uninvitePerson } from "
 import * as add from "./add.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { care, careNow, undo } from "./care.ts"
+import { MAX_CITES } from "./cite.ts"
 import { defaults, elastic, go, stopAll } from "./elastic.ts"
 import { startFresh, wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
@@ -117,6 +118,49 @@ function replyTarget(v: unknown): rooms.ReplyInput {
   if (r.message !== undefined) return { message: match(r.message, /^[\w.-]{1,120}$/, rooms.BAD_REPLY) }
   return { quest: match(r.quest, /^[\w.-]{1,120}$/, rooms.BAD_REPLY) }
 }
+function citeChange(v: unknown): NonNullable<rooms.CiteInput["change"]> {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return no(rooms.BAD_CITE)
+  const c = v as Record<string, unknown>
+  const view = match(c.view, /^[\w.-]{1,60}$/, rooms.BAD_CITE)
+  const path = typeof c.path === "string" && c.path.length >= 1 && c.path.length <= 400 ? c.path : no(rooms.BAD_CITE)
+  const line = typeof c.line === "number" && Number.isInteger(c.line) && c.line >= 1 && c.line <= 10_000_000 ? c.line : no(rooms.BAD_CITE)
+  const to = c.to === undefined ? undefined
+    : typeof c.to === "number" && Number.isInteger(c.to) && c.to >= line && c.to <= 10_000_000 ? c.to : no(rooms.BAD_CITE)
+  const side = c.side === "new" || c.side === "old" ? c.side : no(rooms.BAD_CITE)
+  return { view, path, line, ...(to !== undefined && { to }), side }
+}
+function citeTargets(v: unknown): rooms.CiteInput[] {
+  if (!Array.isArray(v)) return no(rooms.BAD_CITE)
+  if (v.length > MAX_CITES) return no("At most 10 passages can be cited in one message.")
+  return v.map(item => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return no(rooms.BAD_CITE)
+    const r = item as Record<string, unknown>
+    const passage = typeof r.text === "string" && r.text.length <= 100_000 && r.text.trim().length > 0 ? r.text : no(rooms.BAD_CITE)
+    const note = r.note === undefined ? undefined
+      : typeof r.note === "string" && r.note.length <= 5_000 ? r.note : no("A citation comment is too long.")
+    const message = r.message === undefined ? undefined : match(r.message, /^[\w.-]{1,120}$/, rooms.BAD_CITE)
+    const quest = r.quest === undefined ? undefined : match(r.quest, /^[\w.-]{1,120}$/, rooms.BAD_CITE)
+    const part = r.part === undefined ? undefined : match(r.part, /^[a-z][a-z0-9:_-]{0,40}$/, rooms.BAD_CITE)
+    const task = r.task === undefined ? undefined : match(r.task, /^[\w.-]{1,120}$/, rooms.BAD_CITE)
+    const agent = r.agent === undefined ? undefined : match(r.agent, /^[\w.:-]{1,120}$/, rooms.BAD_CITE)
+    const turn = r.turn === undefined ? undefined
+      : typeof r.turn === "number" && Number.isInteger(r.turn) && r.turn >= 0 ? r.turn : no(rooms.BAD_CITE)
+    const change = r.change === undefined ? undefined : citeChange(r.change)
+    const of = typeof r.of === "number" && Number.isInteger(r.of) && r.of > 0 && r.of <= 1_000_000 ? r.of : undefined
+    return {
+      ...(message !== undefined && { message }),
+      ...(quest !== undefined && { quest }),
+      ...(part !== undefined && { part }),
+      ...(task !== undefined && { task }),
+      ...(agent !== undefined && { agent }),
+      ...(turn !== undefined && { turn }),
+      ...(change !== undefined && { change }),
+      text: passage,
+      ...(of !== undefined && { of }),
+      ...(note !== undefined && { note }),
+    }
+  })
+}
 const WHAT = ["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "say", "model", "later", "make"] as const
 
 function setProject(x: Record<string, unknown>) {
@@ -188,17 +232,18 @@ function parseHomeOp(v: unknown): homeFolder.ChangeOp {
 const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) => unknown> = {
   say(x, me) {
     const mid = opt(x.id, msgId)
-    const words = text(x.text, 20_000).trim()
+    const words = x.text === undefined ? "" : text(x.text, 20_000).trim()
     const media = opt(x.media, v => list(v, 10, id)) ?? []
     const re = opt(x.re, replyTarget)
-    if (!words && !media.length) {
+    const rawCites = opt(x.cites, citeTargets)
+    if (!words && !media.length && !rawCites?.length) {
       if (mid) no("Say something.")
       return
     }
     // Every word to a God starts agents, so a guest has a limit.
     if (!me.owner && tooMany(`say ${me.id}`, 20)) again("That was too much at once. Wait a moment.")
     if (x.room !== undefined) {
-      rooms.say(me, { id: mid, room: id(x.room), project: opt(x.project, id), text: words, media, re })
+      rooms.say(me, { id: mid, room: id(x.room), project: opt(x.project, id), text: words, media, re, cites: rawCites })
       return mid ? { got: mid } : undefined
     }
     if (!me.owner) no("Write in one of your rooms.")
@@ -206,7 +251,8 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     if (mid && get("message", mid)) return { got: mid }
     if (media.some(m => !get("media", m))) no("That file is not there.")
     const reply = rooms.resolveReply(re, { project: p.id })
-    wish(p, { id: mid, text: words, by: me.id, media: media.length ? media : undefined, re: reply })
+    const cites = rooms.resolveCites(rawCites, { project: p.id })
+    wish(p, { id: mid, text: words, by: me.id, media: media.length ? media : undefined, re: reply, cites })
     return mid ? { got: mid } : undefined
   },
   older: (x, me) => ({ older: rooms.older(me, me.owner && x.room === undefined ? { project: workspace(x.project).id } : { room: id(x.room) }, num(x.before, 0, Number.MAX_SAFE_INTEGER), opt(x.to, id), opt(x.since, v => num(v, 0, Number.MAX_SAFE_INTEGER))) }),
@@ -518,8 +564,11 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
       const mid = opt(x.id, msgId)
       const existing = mid ? get("message", mid) : undefined
       if (existing) return Response.json(existing)
+      const words = x.text === undefined ? "" : text(x.text, 20_000).trim()
       const re = rooms.resolveReply(opt(x.re, replyTarget), { project: to.id })
-      return Response.json(wish(to, { id: mid, text: text(x.text, 20_000).trim() || no("Say something."), re }))
+      const cites = rooms.resolveCites(opt(x.cites, citeTargets), { project: to.id })
+      if (!words && !cites?.length) no("Say something.")
+      return Response.json(wish(to, { id: mid, text: words, re, cites }))
     }
     if (what === "quest") {
       const q = find(ref, p)

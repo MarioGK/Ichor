@@ -3,13 +3,14 @@
 // read every workspace. The server holds the live store and sends each socket only what that user may see.
 import * as access from "./access.ts"
 import { db, sha, signedInAs, token, type Me } from "./auth.ts"
+import { cut, fitCites, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, MAX_CITES_TOTAL, standsInMarkdown } from "./cite.ts"
 import { wish } from "./god.ts"
 import { snippet } from "./reply.ts"
 import { hide } from "./secret.ts"
 import { isStateLine } from "./status.ts"
 import { all, get, listen, newId, save } from "./store.ts"
 import { kinds } from "./schema.ts"
-import type { Change, Docs, Kind, LogoFile, Message, ReplyRef, Room } from "./types.ts"
+import type { Change, Cite, CiteChange, Docs, Kind, LogoFile, Message, Quest, ReplyRef, Room, Task } from "./types.ts"
 
 /** The newest messages that a page starts with, for each workspace or room. The rest comes when it is asked for. */
 const PAGE = 300
@@ -45,8 +46,8 @@ export function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | u
     case "message": {
       const m = doc as Docs["message"]
       if (m.wake) return
-      const { id, project, room, from, by, text, media, at, note, became, quest, state, asks, re } = m
-      return inRoom(room) ? { id, project, room, from, by, text, media, at, note, became, quest, state, asks, ...(re && { re }) } as Message : undefined
+      const { id, project, room, from, by, text, media, at, note, became, quest, state, asks, re, cites } = m
+      return inRoom(room) ? { id, project, room, from, by, text, media, at, note, became, quest, state, asks, ...(re && { re }), ...(cites && { cites }) } as Message : undefined
     }
     case "user": {
       const { id, name, email, role, at, seen, feast, looked } = doc as Docs["user"]
@@ -337,46 +338,247 @@ export const names = (text: string, name: string) => new RegExp(`(^|[\\s(,:;])@$
 const derived = (id: string, project: string) => id.slice(0, 12) + sha(`${id}:${project}`).slice(0, 12)
 
 export type ReplyInput = { message: string; quest?: undefined } | { quest: string; message?: undefined }
+export type CiteInput = {
+  message?: string
+  quest?: string
+  part?: string
+  task?: string
+  agent?: string
+  turn?: number
+  change?: Omit<CiteChange, "commit">
+  text: string
+  of?: number
+  note?: string
+}
+
 /** Same sentence for missing and out-of-scope reply targets so nobody can probe. */
 export const BAD_REPLY = "What you replied to is not here."
+/** Same sentence for missing, out-of-scope, disallowed and non-matching cite targets so nobody can probe. */
+export const BAD_CITE = "What you cited is not here."
+/** Plain sentence when citing Quest 15 items (agent work, turns, changes) while Quest 15 is not in this checkout. */
+export const NO_Q15_CITE = "Citing agent work, turns or changes is not available yet."
 
-/** Looks up the reply target within the chat's scope and builds the server-trusted snapshot. */
-export function resolveReply(input: ReplyInput | undefined, x: { project?: string; room?: string }): ReplyRef | undefined {
-  if (!input) return undefined
+type ResolvedTarget =
+  | { kind: "message"; message: Message; questId?: string; project?: string; from: "you" | "god"; by?: string }
+  | { kind: "quest"; quest: Quest; project: string; from: "quest" }
+
+/** Shared pointer resolver used by both `re` and `cites`: enforces workspace and room scope in one place. */
+export function resolveTarget(input: ReplyInput, x: { project?: string; room?: string }, badError: string): ResolvedTarget {
   if (input.message !== undefined) {
     const m = get("message", input.message)
-    if (!m || m.wake) throw new Error(BAD_REPLY)
-    if (x.room !== undefined ? m.room !== x.room : m.project !== x.project || !!m.room) throw new Error(BAD_REPLY)
+    if (!m || m.wake) throw new Error(badError)
+    if (x.room !== undefined ? m.room !== x.room : m.project !== x.project || !!m.room) throw new Error(badError)
     let questId: string | undefined
     if (isStateLine(m) && m.quest) {
       const q = get("quest", m.quest)
       if (!q || (x.room !== undefined ? q.room === x.room : q.project === x.project)) questId = m.quest
     }
-    return {
-      message: m.id,
-      ...(questId && { quest: questId }),
-      ...(m.project && { project: m.project }),
-      from: m.from,
-      ...(m.by && { by: m.by }),
-      text: snippet(m.text),
-      ...(m.media?.length && { files: m.media.length }),
-    }
+    return { kind: "message", message: m, questId, project: m.project || undefined, from: m.from, by: m.by }
   }
   const q = get("quest", input.quest!)
-  if (!q) throw new Error(BAD_REPLY)
-  if (x.room !== undefined ? q.room !== x.room : q.project !== x.project) throw new Error(BAD_REPLY)
-  const qMedia = x.room !== undefined ? (q.media ?? []).filter(id => get("media", id)?.room === x.room) : (q.media ?? [])
+  if (!q) throw new Error(badError)
+  if (x.room !== undefined ? q.room !== x.room : q.project !== x.project) throw new Error(badError)
+  return { kind: "quest", quest: q, project: q.project, from: "quest" }
+}
+
+/** Looks up the reply target within the chat's scope and builds the server-trusted snapshot. */
+export function resolveReply(input: ReplyInput | undefined, x: { project?: string; room?: string }): ReplyRef | undefined {
+  if (!input) return undefined
+  const t = resolveTarget(input, x, BAD_REPLY)
+  if (t.kind === "message") {
+    return {
+      message: t.message.id,
+      ...(t.questId && { quest: t.questId }),
+      ...(t.project && { project: t.project }),
+      from: t.from,
+      ...(t.by && { by: t.by }),
+      text: snippet(t.message.text),
+      ...(t.message.media?.length && { files: t.message.media.length }),
+    }
+  }
+  const qMedia = x.room !== undefined ? (t.quest.media ?? []).filter(id => get("media", id)?.room === x.room) : (t.quest.media ?? [])
   return {
-    quest: q.id,
-    project: q.project,
+    quest: t.quest.id,
+    project: t.project,
     from: "quest",
-    text: snippet(q.title),
+    text: snippet(t.quest.title),
     ...(qMedia.length && { files: qMedia.length }),
   }
 }
 
-/** A message in a room. A God hears it when it is named, or when it is the only one there. Replies route to the quest's or message's God. */
-export function say(me: Me, x: { id?: string; room: string; project?: string; text: string; media: string[]; re?: ReplyInput }) {
+const ROOM_QUEST_PARTS = new Set(["plan", "built"])
+const alnum = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")
+
+function hhmmUtc(at: number): string {
+  return `${new Date(at).toISOString().slice(11, 16)} UTC`
+}
+
+function messageWhere(m: Message, questId: string | undefined, roomId: string | undefined): string {
+  const time = hhmmUtc(m.at)
+  let whoLabel: string
+  if (m.from === "god") {
+    const room = roomId ? get("room", roomId) : undefined
+    const proj = m.project ? get("project", m.project) : undefined
+    const baseGod = room && room.gods.length > 1 && proj ? `The God of ${proj.name}` : "The God"
+    const q = questId ? get("quest", questId) : undefined
+    whoLabel = q ? `${baseGod} (Quest ${q.n}: ${snippet(q.title, 60)})` : baseGod
+  } else {
+    const user = m.by ? get("user", m.by) : undefined
+    const other = !user?.name && m.by ? get("project", m.by) : undefined
+    whoLabel = user?.name?.trim() || (other ? `The God of ${other.name}` : "Person")
+  }
+  return `${whoLabel}, ${time}`
+}
+
+function questPartLabel(q: Quest, part: string): string {
+  const finding = /^finding[:-](\d+)$/.exec(part)
+  if (finding) {
+    const f = q.findings?.find(x => x.n === Number(finding[1]))
+    const round = f?.rounds.at(-1)
+    return round ? `finding of the Angel in round ${round}` : "finding of the Angel"
+  }
+  switch (part) {
+    case "plan": return "plan"
+    case "asked": return "what was asked"
+    case "built": return "what was built"
+    case "rounds": return q.findings?.length
+      ? `finding of the Angel${q.round ? ` in round ${q.round}` : ""}`
+      : `Angel round ${q.round || 1}`
+    case "evidence": return "evidence of the Angel"
+    case "later": return "later findings of the Angel"
+    case "proof": return "proof"
+    case "report": return "report"
+    case "why": return "status"
+    case "learned": return "learned"
+    case "timeline": return "timeline"
+    case "leftover": return "leftover work"
+    case "party": return "party"
+    case "way": return "tasks"
+    case "details": return "details"
+    case "shots": return "pictures"
+    case "threads": return "threads"
+    case "commit": return "commit"
+    case "hardness": return "difficulty"
+    default: return part
+  }
+}
+
+function questWhere(q: Quest, part?: string, task?: Task): string {
+  const head = `Quest ${q.n}: ${snippet(q.title, 80)}`
+  if (task) return `${head}, task ${task.n}${task.title ? `: ${snippet(task.title, 50)}` : ""}`
+  if (part) return `${head}, ${questPartLabel(q, part)}`
+  return head
+}
+
+function matchesRoomQuest(passage: string, q: Quest, part: string | undefined): boolean {
+  if (part === "plan") return !!q.plan?.summary && standsInMarkdown(passage, q.plan.summary)
+  if (part === "built") return !!q.built && standsInMarkdown(passage, q.built)
+  const visible = [q.title, q.plan?.summary, q.built].filter((s): s is string => !!s && s.trim().length > 0)
+  if (!visible.length) return false
+  if (standsInMarkdown(passage, visible.join("\n"))) return true
+  const needle = alnum(passage)
+  return !!needle && alnum(q.title).includes(needle)
+}
+
+/** Resolves and validates cited passages within the chat's scope, building server-trusted snapshots and hiding secrets. */
+export function resolveCites(inputs: readonly CiteInput[] | undefined, x: { project?: string; room?: string }): Cite[] | undefined {
+  if (!inputs?.length) return undefined
+  if (inputs.length > MAX_CITES) throw new Error("At most 10 passages can be cited in one message.")
+  const inRoom = x.room !== undefined
+  const out: Cite[] = []
+
+  for (const input of inputs) {
+    const rawText = input.text.replace(/\r\n?/g, "\n").trim()
+    if (!rawText) throw new Error(BAD_CITE)
+
+    let base: Omit<Cite, "text" | "of" | "note">
+    if (inRoom) {
+      if (input.task !== undefined || input.agent !== undefined || input.turn !== undefined || input.change !== undefined) {
+        throw new Error(BAD_CITE)
+      }
+      if ((input.message !== undefined) === (input.quest !== undefined)) throw new Error(BAD_CITE)
+      if (input.message !== undefined) {
+        if (input.part !== undefined) throw new Error(BAD_CITE)
+        const t = resolveTarget({ message: input.message }, { room: x.room }, BAD_CITE)
+        if (t.kind !== "message") throw new Error(BAD_CITE)
+        if (!standsInMarkdown(rawText, t.message.text)) throw new Error(BAD_CITE)
+        base = {
+          message: t.message.id,
+          ...(t.questId && { quest: t.questId }),
+          ...(t.project && { project: t.project }),
+          from: t.from,
+          ...(t.by && { by: t.by }),
+          where: messageWhere(t.message, t.questId, x.room),
+        }
+      } else {
+        if (input.part !== undefined && !ROOM_QUEST_PARTS.has(input.part)) throw new Error(BAD_CITE)
+        const t = resolveTarget({ quest: input.quest! }, { room: x.room }, BAD_CITE)
+        if (t.kind !== "quest") throw new Error(BAD_CITE)
+        if (!matchesRoomQuest(rawText, t.quest, input.part)) throw new Error(BAD_CITE)
+        base = {
+          quest: t.quest.id,
+          project: t.project,
+          from: "quest",
+          ...(input.part && { part: input.part }),
+          where: questWhere(t.quest, input.part),
+        }
+      }
+    } else {
+      if (input.agent !== undefined || input.turn !== undefined || input.change !== undefined) {
+        throw new Error(NO_Q15_CITE)
+      }
+      if ((input.message !== undefined) === (input.quest !== undefined)) throw new Error(BAD_CITE)
+      if (input.message !== undefined) {
+        if (input.part !== undefined || input.task !== undefined) throw new Error(BAD_CITE)
+        const t = resolveTarget({ message: input.message }, { project: x.project }, BAD_CITE)
+        if (t.kind !== "message") throw new Error(BAD_CITE)
+        base = {
+          message: t.message.id,
+          ...(t.questId && { quest: t.questId }),
+          ...(t.project && { project: t.project }),
+          from: t.from,
+          ...(t.by && { by: t.by }),
+          where: messageWhere(t.message, t.questId, undefined),
+        }
+      } else {
+        const t = resolveTarget({ quest: input.quest! }, { project: x.project }, BAD_CITE)
+        if (t.kind !== "quest") throw new Error(BAD_CITE)
+        let task: Task | undefined
+        if (input.task !== undefined) {
+          task = get("task", input.task)
+          if (!task || task.quest !== t.quest.id) throw new Error(BAD_CITE)
+        }
+        base = {
+          quest: t.quest.id,
+          project: t.project,
+          from: "quest",
+          ...(input.part && { part: input.part }),
+          ...(task && { task: task.id }),
+          where: questWhere(t.quest, input.part, task),
+        }
+      }
+    }
+
+    const hiddenText = hide(rawText).replace(/\r\n?/g, "\n").trim()
+    if (!hiddenText) throw new Error(BAD_CITE)
+    const clientOf = typeof input.of === "number" && Number.isInteger(input.of) && input.of > hiddenText.length && input.of <= 1_000_000 && hiddenText.includes("[...]")
+      ? input.of
+      : undefined
+    const cutRes = cut(hiddenText, MAX_CITE_CHARS, clientOf)
+    const note = input.note !== undefined ? hide(input.note).replace(/\r\n?/g, "\n").trim().slice(0, MAX_CITE_NOTE) : ""
+    out.push({
+      ...base,
+      text: cutRes.text,
+      ...(cutRes.of !== undefined && { of: cutRes.of }),
+      ...(note && { note }),
+    })
+  }
+
+  return fitCites(out, MAX_CITES_TOTAL, MAX_CITE_CHARS)
+}
+
+/** A message in a room. A God hears it when it is named, or when it is the only one there. Replies route to the quest's or message's God; cites do not change routing. */
+export function say(me: Me, x: { id?: string; room: string; project?: string; text: string; media: string[]; re?: ReplyInput; cites?: CiteInput[] }) {
   const old = x.id ? get("message", x.id) : undefined
   if (old && !me.owner && old.by === me.id && old.room === x.room) return
   let room = mine(me, x.room)
@@ -384,6 +586,7 @@ export function say(me: Me, x: { id?: string; room: string; project?: string; te
   if (room.archived) throw new Error("This room is archived. Bring it back first.")
   if (x.media.some(id => get("media", id)?.room !== room.id)) throw new Error("That file does not belong to this room.")
   const re = resolveReply(x.re, { room: room.id })
+  const cites = resolveCites(x.cites, { room: room.id })
   const text = hide(x.text).trim().slice(0, 20_000)
   // The others have to know who spoke.
   if (me.owner) room = add(room, me.id)
@@ -405,7 +608,7 @@ export function say(me: Me, x: { id?: string; room: string; project?: string; te
   const media = x.media.length ? x.media : undefined
   if (asked.length) {
     // Derived ids go first and the page's own id last, so a resend after a crash completes what is missing.
-    for (const p of asked.slice(1)) wish(p, { id: x.id ? derived(x.id, p.id) : undefined, text, by: me.id, room: room.id, media, re })
-    wish(asked[0]!, { id: x.id, text, by: me.id, room: room.id, media, re })
-  } else save("message", { id: x.id ?? newId(), project: (gods.find(p => p.id === x.project) ?? gods[0])?.id ?? "", room: room.id, from: "you", by: me.id, text, media, ...(re && { re }), at: Math.max(Date.now(), room.fresh?.at(-1)?.at ?? 0) })
+    for (const p of asked.slice(1)) wish(p, { id: x.id ? derived(x.id, p.id) : undefined, text, by: me.id, room: room.id, media, re, cites })
+    wish(asked[0]!, { id: x.id, text, by: me.id, room: room.id, media, re, cites })
+  } else save("message", { id: x.id ?? newId(), project: (gods.find(p => p.id === x.project) ?? gods[0])?.id ?? "", room: room.id, from: "you", by: me.id, text, media, ...(re && { re }), ...(cites && { cites }), at: Math.max(Date.now(), room.fresh?.at(-1)?.at ?? 0) })
 }

@@ -195,6 +195,34 @@ export type ReplyRef = {
   files?: number
 }
 
+/** A cited range of changed lines (Quest 15). */
+export type CiteChange = {
+  view: string
+  path: string
+  line: number
+  to?: number
+  side: "new" | "old"
+  commit?: string
+}
+
+/** One cited passage attached to a message: pointer, server-built place snapshot, passage and optional comment. */
+export type Cite = {
+  message?: string
+  quest?: string
+  project?: string
+  from: "you" | "god" | "quest"
+  by?: string
+  part?: string
+  task?: string
+  agent?: string
+  turn?: number
+  change?: CiteChange
+  where: string
+  text: string
+  of?: number
+  note?: string
+}
+
 export type SavedFile = {
   path: string
   id: string
@@ -215,6 +243,8 @@ export type Message = {
   media?: string[]
   /** What this message answers to. */
   re?: ReplyRef
+  /** Cited passages attached to this message. */
+  cites?: Cite[]
   at: number
   /** A person's message is an open note on the God's board until it says what became of it. */
   note?: "open" | "done"
