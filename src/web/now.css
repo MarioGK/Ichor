@@ -123,59 +123,22 @@
   width: 18px;
   height: 18px;
   flex: none;
+  color: var(--dim);
 }
-.step-mark svg {
-  display: block;
-  overflow: visible;
+.step-mark[data-step-state=done] {
+  color: var(--blood);
 }
-
-/* Distinct shapes and colours per step state */
-.step-mark[data-step-state=later] .step-shape {
-  fill: var(--ground);
-  stroke: var(--seam-2);
-  stroke-width: 1.6;
+.step-mark[data-step-state=now] {
+  color: var(--bright);
 }
-.stepline-wrap[data-large] .step-mark[data-step-state=later] .step-shape {
-  fill: var(--plate);
-}
-
-.step-mark[data-step-state=done] .step-shape {
-  fill: var(--blood);
-  stroke: var(--blood);
-  stroke-width: 1.5;
-}
-.step-mark[data-step-state=done] .step-glyph {
-  fill: none;
-  stroke: #fff;
-  stroke-width: 2;
-  stroke-linecap: square;
-  stroke-linejoin: miter;
-}
-
-.step-mark[data-step-state=now] .step-shape {
-  fill: var(--ground);
-  stroke: var(--bright);
-  stroke-width: 1.9;
-}
-.stepline-wrap[data-large] .step-mark[data-step-state=now] .step-shape {
-  fill: var(--plate);
-}
-.step-mark[data-step-state=now] .step-core {
-  fill: var(--bright);
+.step-mark[data-step-state=now] .icon {
   animation: beat 1.8s infinite;
 }
-
-.step-mark[data-step-state=stuck] .step-shape {
-  fill: color-mix(in srgb, var(--ask) 18%, var(--ground));
-  stroke: var(--ask);
-  stroke-width: 1.8;
-  stroke-dasharray: 3 2;
+.step-mark[data-step-state=stuck] {
+  color: var(--ask);
 }
-.step-mark[data-step-state=stuck] .step-glyph {
-  fill: none;
-  stroke: var(--ask);
-  stroke-width: 2;
-  stroke-linecap: square;
+.step-mark[data-step-state=later] {
+  color: var(--dim);
 }
 
 .step-label {
@@ -586,61 +549,33 @@
   width: 18px;
   height: 18px;
   flex: none;
+  color: var(--dim);
 }
-.task-mark svg {
-  display: block;
-  overflow: visible;
+.task-mark[data-task=done] {
+  color: var(--blood);
 }
-.task-mark[data-task=waiting] .tm-shape,
-.task-mark[data-task=stopped] .tm-shape {
-  fill: var(--ground);
-  stroke: var(--seam-2);
-  stroke-width: 1.6;
+.task-mark[data-task=running] {
+  color: var(--bright);
 }
-.task-mark[data-task=done] .tm-shape {
-  fill: var(--blood);
-  stroke: var(--blood);
-  stroke-width: 1.5;
-}
-.task-mark[data-task=done] .tm-glyph {
-  fill: none;
-  stroke: #fff;
-  stroke-width: 2;
-  stroke-linecap: square;
-  stroke-linejoin: miter;
-}
-.task-mark[data-task=running] .tm-shape {
-  fill: var(--ground);
-  stroke: var(--bright);
-  stroke-width: 1.8;
-}
-.task-mark[data-task=running] .tm-core {
-  fill: var(--bright);
+.task-mark[data-task=running] .icon {
   animation: beat 1.8s infinite;
 }
-.task-mark[data-task=checking] .tm-shape {
-  fill: color-mix(in srgb, var(--blood) 14%, var(--ground));
-  stroke: var(--bright);
-  stroke-width: 1.7;
+.task-mark[data-task=checking] {
+  color: var(--bright);
 }
-.task-mark[data-task=checking] .tm-glyph {
-  fill: none;
-  stroke: var(--bright);
-  stroke-width: 1.9;
-  stroke-linecap: square;
-  stroke-linejoin: miter;
+.task-mark[data-task=stuck] {
+  color: var(--ask);
 }
-.task-mark[data-task=stuck] .tm-shape {
-  fill: color-mix(in srgb, var(--ask) 16%, var(--ground));
-  stroke: var(--ask);
-  stroke-width: 1.7;
-  stroke-dasharray: 3 2;
+.task-mark[data-task=waiting],
+.task-mark[data-task=stopped] {
+  color: var(--dim);
 }
-.task-mark[data-task=stuck] .tm-glyph {
-  fill: none;
-  stroke: var(--ask);
-  stroke-width: 2;
-  stroke-linecap: square;
+
+@media (prefers-reduced-motion: reduce) {
+  .step-mark[data-step-state=now] .icon,
+  .task-mark[data-task=running] .icon {
+    animation: none;
+  }
 }
 
 .task-main {

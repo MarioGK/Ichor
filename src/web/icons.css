@@ -1,6 +1,7 @@
 /* Forged interface icon facets: shades of currentColor; arterial red only where active, live, or recording. */
 .icon,
-.state-icon {
+.state-icon,
+.role-icon {
   flex: none;
   display: inline-block;
   fill: currentColor;
@@ -25,8 +26,8 @@
 :is(.icon, .state-icon, .role-icon) .r2 { fill: var(--ic-r2); stroke: none }
 :is(.icon, .state-icon, .role-icon) .r3 { fill: var(--ic-r3); stroke: none }
 
-/* Red only where something is on: current page/tab, recording, or live state. */
-:is([aria-current="page"], .rec, [data-live]) :is(.icon, .state-icon, .role-icon) {
+/* Red only where something is on: current page/tab, recording, live state, running step, or running task. */
+:is([aria-current="page"], .rec, [data-live], .step-mark[data-step-state="now"], .task-mark[data-task="running"]) :is(.icon, .state-icon, .role-icon) {
   --ic-r1: var(--blood);
   --ic-r2: color-mix(in srgb, var(--blood) 80%, transparent);
   --ic-r3: color-mix(in srgb, var(--blood) 62%, transparent);

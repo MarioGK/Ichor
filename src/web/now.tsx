@@ -21,6 +21,7 @@ export const NowNext = memo(function NowNext({ status, large }: { status: Status
 )
 
 function StepMark({ step, state }: { step: QuestStep["step"]; state: QuestStep["state"] }) {
+  const name = state === "done" ? "check" : state === "now" ? "now" : state === "stuck" ? "alert" : "empty"
   return <span
     className="step-mark"
     data-step-state={state}
@@ -28,21 +29,7 @@ function StepMark({ step, state }: { step: QuestStep["step"]; state: QuestStep["
     data-goal={step === "live" ? "" : undefined}
     aria-hidden="true"
   >
-    <svg width="18" height="18" viewBox="0 0 18 18">
-      {state === "done" && <>
-        <path className="step-shape" d="M9 1.5L16.5 9 9 16.5 1.5 9z" />
-        <path className="step-glyph" d="M5.6 9.2l2.2 2.2 4.6-4.8" />
-      </>}
-      {state === "now" && <>
-        <path className="step-shape" d="M9 1.5L16.5 9 9 16.5 1.5 9z" />
-        <path className="step-core" d="M9 5.5L12.5 9 9 12.5 5.5 9z" />
-      </>}
-      {state === "stuck" && <>
-        <path className="step-shape" d="M9 1.5L15.2 4.8v8.4L9 16.5 2.8 13.2V4.8z" />
-        <path className="step-glyph" d="M9 5.4v4.2 M9 11.8v1" />
-      </>}
-      {state === "later" && <path className="step-shape" d="M9 2.5L15.5 9 9 15.5 2.5 9z" />}
-    </svg>
+    <Icon name={name} size={18} />
   </span>
 }
 
@@ -158,7 +145,7 @@ export function MainButton({
         {act.label}
       </button>}
       {others.length > 0 && <details className="other-models" open={!act || undefined}>
-        <summary><Icon name="down" size={13} />Other models</summary>
+        <summary><Icon name="down" size={14} />Other models</summary>
         <div className="other-models-list">
           {others.map(m => {
             const limited = m.until !== undefined

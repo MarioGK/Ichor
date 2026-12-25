@@ -29,8 +29,9 @@ function Shapes({
   size: number
   className: string
 }) {
+  const px = Math.max(14, size)
   return (
-    <svg className={className} width={size} height={size} viewBox={`0 0 ${grid} ${grid}`} aria-hidden="true">
+    <svg className={className} width={px} height={px} viewBox={`0 0 ${grid} ${grid}`} aria-hidden="true">
       {shapes.map(([key, d, eo], i) =>
         key === "k" ? null : (
           <path key={i} className={key} d={d} fillRule={eo ? "evenodd" : undefined} />
@@ -70,17 +71,17 @@ export const ROLE_ICONS: Record<Role, Spec> = {
   repair: { shapes: UI_SHAPES.repair, grid: 24 },
 }
 
-export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
+export function Icon({ name, size = 18, className }: { name: IconName; size?: number; className?: string }) {
   const { shapes, grid } = uiSpec(name)
-  return <Shapes shapes={shapes} grid={grid} size={size} className="icon" />
+  return <Shapes shapes={shapes} grid={grid} size={size} className={className ? `icon ${className}` : "icon"} />
 }
 
-export function StateIcon({ state, size = 16 }: { state: Quest["state"]; size?: number }) {
+export function StateIcon({ state, size = 16, className }: { state: Quest["state"]; size?: number; className?: string }) {
   const { shapes, grid } = STATE_ICONS[state]
-  return <Shapes shapes={shapes} grid={grid} size={size} className="state-icon" />
+  return <Shapes shapes={shapes} grid={grid} size={size} className={className ? `state-icon ${className}` : "state-icon"} />
 }
 
-export function RoleIcon({ role, size = 13 }: { role: Role; size?: number }) {
+export function RoleIcon({ role, size = 14, className }: { role: Role; size?: number; className?: string }) {
   const { shapes, grid } = ROLE_ICONS[role]
-  return <Shapes shapes={shapes} grid={grid} size={size} className="role-icon" />
+  return <Shapes shapes={shapes} grid={grid} size={size} className={className ? `role-icon ${className}` : "role-icon"} />
 }

@@ -18,6 +18,7 @@
  *  7. Rendered `<Icon>`, `<StateIcon>`, and `<RoleIcon>` components have `aria-hidden="true"`, their expected
  *     class name, no `stroke` attribute, no fixed `fill` on paths, and no `k` paths.
  */
+import { Glob } from "bun"
 import { existsSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { createElement } from "react"
@@ -400,6 +401,19 @@ if (!existsSync(iconsTsxPath)) {
     if (!ROLE_ICONS?.[role]) failures.push(`RoleIcon missing Role "${role}"`)
     const html = renderToStaticMarkup(createElement(RoleIcon, { role, size: 13 }))
     checkMarkup(`RoleIcon(${role})`, html, "role-icon")
+    if (!html.includes('width="14"') || !html.includes('height="14"')) {
+      failures.push(`RoleIcon(${role}): size < 14 must clamp to 14 px`)
+    }
+  }
+  {
+    const smallIcon = renderToStaticMarkup(createElement(Icon, { name: "check", size: 11 }))
+    if (!smallIcon.includes('width="14"') || !smallIcon.includes('height="14"')) {
+      failures.push("Icon(check, 11): size < 14 must clamp to 14 px")
+    }
+    const smallState = renderToStaticMarkup(createElement(StateIcon, { state: "working", size: 12 }))
+    if (!smallState.includes('width="14"') || !smallState.includes('height="14"')) {
+      failures.push("StateIcon(working, 12): size < 14 must clamp to 14 px")
+    }
   }
 
   // 14x14 greyscale distinctness within each UI group
@@ -434,6 +448,86 @@ if (!existsSync(iconsTsxPath)) {
       }
     }
   }
+  }
+}
+
+// 5. Source scan over src/web/**/*.{ts,tsx,css} outside icons.tsx, game/, sigils/, brand/:
+//    Fail on:
+//    - an <svg> with a square viewBox <= 24 (charts, patterns, way-lines, 64-grid sigils and maps pass)
+//    - a cross, tick or emoji character used as an icon
+//    - a round line cap on an icon class
+{
+  const GUIDANCE = "use Icon from src/web/icons.tsx; names and meanings are in docs/sigils/icons.md"
+  const ICON_CHAR_RE = /[\u2713-\u2718\u274C\u274E\u2705\u2611]|\p{Extended_Pictographic}/u
+  const VIEWBOX_RE = /viewBox\s*=\s*(?:\{\s*)?["'`]\s*0\s+0\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s*["'`]/g
+  const ICON_SELECTOR_RE = /(?:^|[\s,+>~:(])\.[a-z0-9_-]*(?:icon|mark|glyph|chev|spin|chip-svg|fc-svg|way-start|way-goal)(?:$|[\s,+>~:.[)])/i
+  const NON_ICON_SELECTOR_RE = /\.(?:md-chart|atlas-|way-line)/i
+
+  const files = [...new Glob("src/web/**/*.{ts,tsx,css}").scanSync(REPO)]
+    .map(f => f.replaceAll("\\", "/"))
+    .filter(f =>
+      f !== "src/web/icons.tsx"
+      && !f.startsWith("src/web/game/")
+      && !f.startsWith("src/web/sigils/")
+      && !f.startsWith("src/web/brand/"),
+    )
+    .sort()
+
+  const lineAt = (src: string, idx: number) => src.slice(0, idx).split("\n").length
+
+  for (const rel of files) {
+    const src = readFileSync(join(REPO, rel), "utf8")
+    const lines = src.split("\n")
+
+    // (a) Cross, tick or emoji characters used as an icon
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i]!.match(ICON_CHAR_RE)
+      if (m) {
+        failures.push(`${rel}:${i + 1}: icon character "${m[0]}" found; ${GUIDANCE}`)
+      }
+    }
+
+    if (rel.endsWith(".ts") || rel.endsWith(".tsx")) {
+      // (b) <svg> with square viewBox <= 24
+      for (const m of src.matchAll(VIEWBOX_RE)) {
+        const w = Number(m[1]), h = Number(m[2])
+        if (w === h && w > 0 && w <= 24) {
+          const before = src.slice(Math.max(0, m.index! - 240), m.index!)
+          const lastTag = before.lastIndexOf("<")
+          const tagHead = lastTag >= 0 ? before.slice(lastTag) : ""
+          if (/^<(?:pattern|marker)\b/i.test(tagHead)) continue
+          const line = lineAt(src, m.index!)
+          failures.push(`${rel}:${line}: hand-drawn svg with viewBox="0 0 ${w} ${h}"; ${GUIDANCE}`)
+        }
+      }
+
+      // (c) Round line cap on an icon element in TS/TSX
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]!
+        if (/(?:strokeLinecap|stroke-linecap)\s*=\s*["']round["']/i.test(line)) {
+          const ctx = lines.slice(Math.max(0, i - 6), i + 1).join(" ")
+          if (ICON_SELECTOR_RE.test(ctx) || /className\s*=\s*["'][^"']*(?:icon|mark|glyph)/i.test(ctx)) {
+            failures.push(`${rel}:${i + 1}: round line cap on icon; ${GUIDANCE}`)
+          }
+        }
+      }
+    }
+
+    if (rel.endsWith(".css")) {
+      // (c) Round line cap on an icon class in CSS
+      const noComments = src.replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, " "))
+      for (const m of noComments.matchAll(/stroke-linecap\s*:\s*round\b/gi)) {
+        const idx = m.index!
+        const openBrace = noComments.lastIndexOf("{", idx)
+        if (openBrace < 0) continue
+        const prevClose = Math.max(noComments.lastIndexOf("}", openBrace), noComments.lastIndexOf(";", openBrace))
+        const selector = noComments.slice(prevClose + 1, openBrace).trim()
+        if (ICON_SELECTOR_RE.test(selector) && !NON_ICON_SELECTOR_RE.test(selector)) {
+          const line = lineAt(src, idx)
+          failures.push(`${rel}:${line}: round line cap on icon selector "${selector}"; ${GUIDANCE}`)
+        }
+      }
+    }
   }
 }
 

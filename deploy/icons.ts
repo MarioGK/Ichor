@@ -211,7 +211,7 @@ const compareRows: CompareRow[] = [
     label: "quest:back",
     source: "quest.tsx",
     before: sz => oldSvg(oldQuestBackD, "0 0 12 12", sz, 1.8),
-    after: sz => renderAfterUi("reply", sz),
+    after: sz => renderAfterUi("retry", sz),
   },
   // All 12 Quest states
   ...(Object.keys(oldStateShapes) as QuestState[]).map(st => ({

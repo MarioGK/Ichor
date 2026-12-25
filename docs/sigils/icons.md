@@ -41,9 +41,9 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `back` | Return one screen up | Board→God, Quest→Board, Settings→Menu | Undo edit (`undo`), collapse drawer (`down`) |
 | `plus` | Create or add | Add workspace, room, server, note, routine, invite | Positive diff (`diff`), healer crest |
 | `close` | Dismiss or remove chip | Close modal/notice/search/lightbox, remove chip | Delete permanent record (`trash`), halt agent (`stop`) |
-| `down` | Expand or jump down | Fold toggle, jump to newest messages | Download file (`download`), sort descending (`sort`) |
+| `down` | Expand or jump down | Fold toggle, collapsed Quota drawer, jump to newest messages | Download file (`download`), sort descending (`sort`) |
 | `list` | Menu / list view | Switch to Gods/Rooms menu or list layout | Ordered tasks (`queue`), sort (`sort`) |
-| `stop` | Hard halt | Stop quest, stop recording, stop all rented servers | Pause temporarily (`pause`), dismiss (`close`) |
+| `stop` | Hard halt | Stop quest, stop recording, stop all rented servers, stopped task mark | Pause temporarily (`pause`), dismiss (`close`) |
 | `clip` | Attach files | Attach files in composer | Copy link (`link`), pin item (`pin`) |
 | `out` | Open externally | External URL or T3 Code thread link | Export bundle (`export`), upload (`upload`) |
 | `tune` | Workspace/room calibration | Workspace or room setup sliders & model tuning | Global app settings (`gear`), search filter (`filter`) |
@@ -61,16 +61,16 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `trophy` | Trophy Hall | Open delivered relics hall | Leader rank (`rank`), live star (`live`) |
 | `search` | Search overlay | Open or run search across workspaces | Filter pills (`filter`), info tooltip (`info`) |
 | `picture` | Image or screenshot | Pick/upload/view screenshot or custom logo | Generic file (`file`), workspace hex (`workspace`) |
-| `check` | Done / verified | Completed line, passed check, confirm (`kit.tsx`) | Live quest beacon (`questState("live")`) |
+| `check` | Done / verified | Completed line, done step/task/node mark, passed check or Angel round, proven row, confirm (`kit.tsx`) | Live quest beacon (`questState("live")`) |
 | `bolt` | Fast / powered / active | Energy, live pulse, quick action (`kit.tsx`) | Offline fault (`offline`), stuck quest |
 | `clock` | Time & ETA | Running duration or ETA badge (`kit.tsx`) | Full changelog (`history`), recurring habit (`schedule`) |
 | `repair` | Active weld / fix | Repairing an Angel problem or bug (`kit.tsx`), and `repair` task role | Global settings (`gear`), build hammer (`step:build`) |
-| `next` | Queued next step | Upcoming line in "Left" list (`kit.tsx`) | Send wish (`send`), external link (`out`) |
-| `now` | Happening right now | Active running line in "Now" list (`kit.tsx`) | Skip/override (`start-anyway`) |
+| `next` | Queued next step / start | Upcoming line in "Left" list (`kit.tsx`), and task graph start (`way.tsx`) | Send wish (`send`), external link (`out`) |
+| `now` | Happening right now | Active running line (`kit.tsx`), active step (`now.tsx`), running task (`tasks.tsx`), running proof (`proof.tsx`) | Skip/override (`start-anyway`) |
 | `you` | Owner action required | Needs-you banner, card header (`kit.tsx`), and `asking` quest state (gold applied via CSS) | Technical error (`alert`) |
 | `keys` | Keyboard shortcuts | Desktop shortcut legend trigger (`kit.tsx`) | Chat composer (`chat`) |
 | `info` | Developer tooltip | Explain a stat or metric (`kit.tsx`) | Error alert (`alert`), note (`note`) |
-| `empty` | Unlit placeholder glyph | Small inline empty indicator (`kit.tsx`) | Full empty vignette (`emptyScene`) |
+| `empty` | Unlit placeholder glyph | Small inline empty indicator (`kit.tsx`), later step (`now.tsx`), waiting task (`tasks.tsx`) | Full empty vignette (`emptyScene`) |
 
 ### Extended Icons (`icons-more.ts` — 81)
 
@@ -83,7 +83,7 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `collapse` | Shrink / exit full | Minimize card or exit lightbox | Close modal (`close`) |
 | `more` | Overflow menu | Three stacked hard blocks for the chat/header menu button | Main navigation list (`list`) |
 | `citadel` | Focus Citadel | Center Atlas on the Citadel landmark | Home page (`home`) |
-| `judge` | Angel / judgement log | Open Angel encounter log or round summary | Full Angel boss art (`angel()`) |
+| `judge` | Angel / judgement log | Open Angel encounter log, round summary, or in-trial Angel round mark | Full Angel boss art (`angel()`) |
 | `history` | Past quest log | Open quest times, retries & changelog | Undo typing (`undo`), ETA (`clock`) |
 | `room` | Shared Room | Multi-person room destination | Private God (`chat`), Heroes (`heroes`) |
 | `workspace` | Project container | Workspace / project tile icon | Server host (`server`), file (`file`) |
@@ -96,7 +96,7 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `download` | Save locally | Download attachment or proof export | Inbox (`inbox`), jump down (`down`) |
 | `pause` | Temporary hold | Pause a quest or server | Permanent stop (`stop`) |
 | `resume` | Continue work | `Go on` or `Use again` on paused item | Retry failure (`retry`), play audio (`play`) |
-| `retry` | Try again | Retry a stuck/failed quest or check | Reload app (`refresh`), undo (`undo`) |
+| `retry` | Try again | Retry a stuck/failed quest or check, or sent-back Angel round (`quest.tsx`) | Reload app (`refresh`), undo (`undo`) |
 | `start-anyway` | Override queue | `Start anyway` on waiting quest | Normal resume (`resume`) |
 | `decline` | Refuse suggestion | `No` on an optional suggestion | Close dialog (`close`), delete (`trash`) |
 | `make-quest` | Promote to quest | `Make a quest of it` follow-up | Generic add (`plus`) |
@@ -131,7 +131,7 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `sign-in` | Authenticate | `Sign in with TerraScale` | External link (`out`) |
 | `sign-out` | Leave / log out | Sign out or `Leave the room` | Close modal (`close`) |
 | `lock` | Access boundary | Signed-out or read-only guest lock | Stuck quest (`stuck`) |
-| `shield` | Safety / proof | Permission guard or security check | Warden crest (`classCrest("warden")`) |
+| `shield` | Safety / proof | Permission guard, security check, or checking task mark (`tasks.tsx`) | Warden crest (`classCrest("warden")`) |
 | `bell` | Push alerts | Enable or test push notifications | Game SFX (`sound-on`) |
 | `bell-off` | Muted alerts | Silenced push notifications | Muted SFX (`sound-off`) |
 | `sound-on` | Game audio on | Forged sound effects enabled | Voice wave (`voice`), push (`bell`) |
@@ -151,11 +151,11 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `repo` | Git repository | Add repository URL field | Generic file (`file`) |
 | `store` | Data store | Store health/connection notice | Server rack (`server`) |
 | `offline` | Disconnected | No network / offline outbox | Locked auth (`lock`), stopped (`stop`) |
-| `refresh` | Reload version | Reload when new Ichor build is ready | Retry quest (`retry`) |
+| `refresh` | Reload / refresh | Reload when new Ichor build is ready, or refresh Quota readings (`quota.tsx`) | Retry quest (`retry`) |
 | `theme-dark` | Obsidian theme | Switch to dark mode | Sleep machines (`sleep`) |
 | `theme-light` | Paper theme | Switch to light mode | Live quest (`live`) |
 | `effects` | FX strength | `None / Calm / Strong / Wild` selector | Improve (`improve`), live (`live`) |
-| `alert` | System fault | Error banner or limit warning (non-gold) | Needs-you gold prompt (`you`) |
+| `alert` | System fault / stuck | Error banner, limit warning, stuck step/task/node mark, or unverified proof (`proof.tsx`) | Needs-you gold prompt (`you`) |
 | `rank` | Level summary | Compact XP/level stat readout | Specific `levelMark(1..50)` |
 
 ---
@@ -170,7 +170,7 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `building` | Twin drive chevrons | Active code/build underway | Live quest (`live`) |
 | `waiting` | Forged hourglass | Queued, behind another quest, or paused | Stuck/broken (`stuck`) |
 | `judging` / step `judge` | Scales with open pans | Quest with the Angel or judgement step (one sign!) | Angel boss art (`angel()`) |
-| `live` / step `live` | Four-point beacon star | Delivered live quest or Live step (one sign!) | Light theme (`theme-light`) |
+| `live` / step `live` | Four-point beacon star | Delivered live quest, Live step, or task graph delivery goal (`way.tsx`) | Light theme (`theme-light`) |
 | `stuck` | Sheared octagonal seal | Blocked/failed quest needing attention | Paused (`waiting`), Angel fighting |
 | step `plan` | Drafting compass + arc | Step 1: Plan | Quest state `planned` |
 | step `build` | Angled forged war-hammer | Step 2: Build | Smith class crest (anvil) |

@@ -8,17 +8,9 @@ import { Icon } from "./ui.tsx"
 
 export type { DraftReply }
 
-export const ReplyIcon = ({ size = 14 }: { size?: number }) => (
-  <svg className="icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M9 14L4 9l5-5 M4 9h10.5a5.5 5.5 0 015.5 5.5V20" />
-  </svg>
-)
+export const ReplyIcon = ({ size = 14 }: { size?: number }) => <Icon name="reply" size={size} />
 
-export const CopyIcon = ({ size = 14 }: { size?: number }) => (
-  <svg className="icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M9 9h11v11H9z M5 15H4V4h11v1" />
-  </svg>
-)
+export const CopyIcon = ({ size = 14 }: { size?: number }) => <Icon name="copy" size={size} />
 
 function fileNamesOf(ids: readonly string[] | undefined, media: readonly Media[]): string[] {
   if (!ids?.length) return []
@@ -279,12 +271,12 @@ export function ItemActions({
     <div className="msg-actions" role="group" aria-label="Message actions">
       {canReply && (
         <button type="button" className="msg-act" aria-label={replyLabel} title="Reply (R)" onClick={onReply}>
-          <ReplyIcon size={13} />
+          <ReplyIcon size={14} />
           <span>Reply</span>
         </button>
       )}
       <button type="button" className="msg-act" aria-label={copyLabel} title="Copy (C)" onClick={onCopy}>
-        <CopyIcon size={13} />
+        <CopyIcon size={14} />
         <span>Copy</span>
       </button>
     </div>
