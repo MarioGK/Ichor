@@ -341,6 +341,59 @@ try {
     todos.todosDue(base + 3 * HOUR + 5_000)
     eq(store.get("todo", tFuture.id)!.state, "dropped", "scan finishes crash-interrupted wake close")
     eq(store.get("todo", tFuture.id)!.closed, "No longer needed", "scan preserves drop reason")
+
+    // Crash safety for keep-with-new-when & owner reschedule: closeTodoWakeNotes uses kind:"answer" (not "dropped")
+    // and runs AFTER save("todo", ...), so a crash never drops an open to-do.
+    const tKeepCrash = store.save("todo", {
+      id: "td-keep-crash", project: pOther.id, text: "Reschedule safely", by: "god", state: "open",
+      when: { now: true }, order: 50, at: base + 4 * HOUR, changed: base + 4 * HOUR,
+    })
+    const wKeep = todos.todosDue(base + 4 * HOUR + 1_000).find(m => m.todo?.id === tKeepCrash.id)!
+    need(wKeep && store.get("todo", tKeepCrash.id)!.due?.note === wKeep.id, "keep-crash todo wakes")
+
+    // 1) Simulate crash if closeTodoWakeNotes(..., "answer") ran while todo.due still pointed to wake note:
+    //    todosDue must treat it as in-doubt and keep it OPEN (never dropped!).
+    todos.closeTodoWakeNotes(tKeepCrash.id, "To-do updated by the God", "answer")
+    eq(store.get("message", wKeep.id)!.became?.kind, "answer", "keep/reschedule wake close must not use kind:dropped")
+    todos.todosDue(base + 4 * HOUR + 2_000)
+    const afterInDoubt = store.get("todo", tKeepCrash.id)!
+    eq(afterInDoubt.state, "open", "crash during keep/reschedule must keep to-do open, never dropped")
+    eq(afterInDoubt.due, undefined, "in-doubt recovery clears due")
+
+    // 2) Simulate crash between save("todo", { when: future, due: undefined }) and closeTodoWakeNotes:
+    //    next todosDue closes orphaned wake note while keeping the to-do open with its new schedule.
+    const futureTs = base + 10 * HOUR
+    const tOrphan = store.save("todo", {
+      id: "td-orphan-wake", project: pOther.id, text: "Orphan wake cleanup", by: "god", state: "open",
+      when: { now: true }, order: 51, at: base + 4 * HOUR + 3_000, changed: base + 4 * HOUR + 3_000,
+    })
+    const wOrphan = todos.todosDue(base + 4 * HOUR + 4_000).find(m => m.todo?.id === tOrphan.id)!
+    need(wOrphan && store.get("message", wOrphan.id)!.note === "open", "orphan wake created open")
+    // Save updated todo (clearing due) without closing wake note yet (simulating crash right after save)
+    store.save("todo", { ...store.get("todo", tOrphan.id)!, when: { at: futureTs }, due: undefined, changed: base + 4 * HOUR + 5_000 })
+    todos.todosDue(base + 4 * HOUR + 6_000)
+    eq(store.get("todo", tOrphan.id)!.state, "open", "todo stays open with future schedule after orphan cleanup")
+    need(store.get("todo", tOrphan.id)!.when && "at" in store.get("todo", tOrphan.id)!.when! && (store.get("todo", tOrphan.id)!.when as { at: number }).at === futureTs, "future schedule preserved")
+    eq(store.get("message", wOrphan.id)!.note, "done", "todosDue closes orphaned open wake note")
+
+    // 3) Normal keep-with-new-when from another turn and owner reschedule both close the old wake note as non-dropped and keep todo open.
+    const tReschedGod = store.save("todo", {
+      id: "td-resched-god", project: pOther.id, text: "Check next year", by: "god", state: "open",
+      when: { now: true }, order: 52, at: base + 4 * HOUR + 7_000, changed: base + 4 * HOUR + 7_000,
+    })
+    const wReschedGod = todos.todosDue(base + 4 * HOUR + 8_000).find(m => m.todo?.id === tReschedGod.id)!
+    const mOtherTurn = god.wish(pOther, { text: "Push that to next year.", by: owner.id, at: base + 4 * HOUR + 9_000 })
+    god.apply(pOther, undefined, [mOtherTurn], {
+      reply: "Rescheduled.",
+      asks: false,
+      notes: [{ id: mOtherTurn.id.slice(-6), became: "answer" }],
+      todo: [{ id: tReschedGod.id.slice(-6), do: "keep", when: "2027-01-05 09:00" }],
+    }, mkRun(base + 4 * HOUR + 9_000), base + 4 * HOUR + 9_000)
+    const afterReschedGod = store.get("todo", tReschedGod.id)!
+    eq(afterReschedGod.state, "open", "keep-with-new-when keeps todo open")
+    eq(afterReschedGod.due, undefined, "keep-with-new-when clears due")
+    eq(store.get("message", wReschedGod.id)!.note, "done", "keep-with-new-when closes old wake note")
+    eq(store.get("message", wReschedGod.id)!.became?.kind, "answer", "keep-with-new-when closes old wake note as answer, not dropped")
   }
 
   // --- 8. No doubles: normalised text, alike(), numbers/names distinct, ended from same message, TurnDone ---

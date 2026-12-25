@@ -149,18 +149,26 @@ function buildWakeText(t: Todo, why: TodoDueWhy, quest?: Quest): string {
   return lines.join("\n")
 }
 
-/** Closes any open wake message belonging to this to-do. */
-export function closeTodoWakeNotes(todoId: string, why: string) {
+/** Closes any open wake message belonging to this to-do (except `keepNoteId`). Call AFTER saving the to-do update so a crash never mis-settles it. */
+export function closeTodoWakeNotes(
+  todoId: string,
+  why: string,
+  kind: "answer" | "dropped" = "answer",
+  extraNoteId?: string,
+  keepNoteId?: string,
+) {
   const t = get("todo", todoId)
   const noteIds = new Set<string>()
+  if (extraNoteId) noteIds.add(extraNoteId)
   if (t?.due?.note) noteIds.add(t.due.note)
   for (const m of all("message")) {
     if (m.todo?.id === todoId && m.note === "open") noteIds.add(m.id)
   }
   for (const id of noteIds) {
+    if (id === keepNoteId) continue
     const m = get("message", id)
     if (!m || m.note !== "open") continue
-    save("message", { ...m, note: "done", state: undefined, became: { kind: "dropped", why } })
+    save("message", { ...m, note: "done", state: undefined, became: { kind, why } })
   }
 }
 
@@ -296,7 +304,7 @@ export function todosDue(now = Date.now()): Message[] {
 
       // 1. Ended to-dos: keep for 7 days under "Done", then remove.
       if (t.state !== "open") {
-        if (t.due?.note) closeTodoWakeNotes(t.id, "To-do is closed")
+        closeTodoWakeNotes(t.id, "To-do is closed", "dropped", t.due?.note)
         if (now - (t.ended ?? t.changed) >= KEEP_ENDED_MS) remove("todo", t.id)
         continue
       }
@@ -305,7 +313,7 @@ export function todosDue(now = Date.now()): Message[] {
       if (t.when && "with" in t.when) {
         const q = get("quest", t.when.with)
         if (q && q.state === "delivered") {
-          closeTodoWakeNotes(t.id, `Quest ${q.n} is live`)
+          const oldNote = t.due?.note
           save("todo", {
             ...t,
             state: "done",
@@ -314,6 +322,7 @@ export function todosDue(now = Date.now()): Message[] {
             changed: now,
             closed: `Quest ${q.n} is live`,
           })
+          closeTodoWakeNotes(t.id, `Quest ${q.n} is live`, "dropped", oldNote)
           lines.push({ what: "done", text: t.text })
           continue
         }
@@ -342,53 +351,49 @@ export function todosDue(now = Date.now()): Message[] {
         continue
       }
 
-      // 4. Open and not yet due: check triggers from `when` or 3-day undated age.
+      // 4. Open and not yet due: check triggers from `when` or 3-day undated age, then close any orphaned wake note.
+      let wokeId: string | undefined
       if (t.when && "with" in t.when) {
         const q = get("quest", t.when.with)
         if (!q || q.state === "stopped") {
           const { wake, created } = makeDueAndWake(p, t, "stopped", `stopped:${t.when.with}:${q?.ended ?? 0}`, now, q, t.when.with)
+          wokeId = wake.id
           if (created) wakes.push(wake)
           lines.push({ what: "due", text: t.text })
         }
-        continue
-      }
-
-      if (t.when && "after" in t.when) {
+      } else if (t.when && "after" in t.when) {
         const q = get("quest", t.when.after)
         if (q && q.state === "delivered") {
           const { wake, created } = makeDueAndWake(p, t, "live", `live:${q.id}`, now, q, q.id)
+          wokeId = wake.id
           if (created) wakes.push(wake)
           lines.push({ what: "due", text: t.text })
         } else if (!q || q.state === "stopped") {
           const { wake, created } = makeDueAndWake(p, t, "stopped", `stopped:${t.when.after}:${q?.ended ?? 0}`, now, q, t.when.after)
+          wokeId = wake.id
           if (created) wakes.push(wake)
           lines.push({ what: "due", text: t.text })
         }
-        continue
-      }
-
-      if (t.when && "at" in t.when) {
+      } else if (t.when && "at" in t.when) {
         if (t.when.at <= now) {
           const { wake, created } = makeDueAndWake(p, t, "time", `time:${t.when.at}`, now)
+          wokeId = wake.id
           if (created) wakes.push(wake)
           lines.push({ what: "due", text: t.text })
         }
-        continue
-      }
-
-      if (t.when && "now" in t.when) {
+      } else if (t.when && "now" in t.when) {
         const { wake, created } = makeDueAndWake(p, t, "now", `now:${t.changed}`, now)
+        wokeId = wake.id
         if (created) wakes.push(wake)
         lines.push({ what: "due", text: t.text })
-        continue
-      }
-
-      // No date (`when` undefined): ask once after 3 days unchanged.
-      if (!t.when && t.asked === undefined && now - t.changed >= OLD_MS) {
+      } else if (!t.when && t.asked === undefined && now - t.changed >= OLD_MS) {
+        // No date (`when` undefined): ask once after 3 days unchanged.
         const { wake, created } = makeDueAndWake(p, t, "old", `old:${t.id}`, now)
+        wokeId = wake.id
         if (created) wakes.push(wake)
         lines.push({ what: "due", text: t.text })
       }
+      closeTodoWakeNotes(t.id, "To-do is no longer due", "answer", undefined, wokeId)
     }
 
     if (lines.length) emitTodoLine(p.id, lines, now)
@@ -528,13 +533,17 @@ function cleanGodTodoText(raw: unknown): string | undefined {
 
 function findTodoById(projectId: string, rawId: unknown): Todo | undefined {
   if (typeof rawId !== "string") return undefined
-  const trimmed = rawId.trim()
+  const trimmed = rawId.trim().replace(/^\[|\]$/g, "").trim()
   if (!trimmed) return undefined
   const direct = get("todo", trimmed)
   if (direct && direct.project === projectId) return direct
+  const todos = projectTodos(projectId)
+  const low = trimmed.toLowerCase()
+  const byExactTag = todos.find(t => t.state === "open" && todoTag(t.id).toLowerCase() === low)
+    ?? todos.find(t => todoTag(t.id).toLowerCase() === low)
+  if (byExactTag) return byExactTag
   const hex = trimmed.replace(/[^0-9a-f]/gi, "").slice(-6).toLowerCase()
   if (hex.length < 4) return undefined
-  const todos = projectTodos(projectId)
   return todos.find(t => t.state === "open" && todoTag(t.id).toLowerCase() === hex)
     ?? todos.find(t => todoTag(t.id).toLowerCase() === hex)
 }
@@ -613,9 +622,7 @@ export function applyGodTodos(
       if (action === "done" || action === "drop") {
         const nextState = action === "done" ? "done" as const : "dropped" as const
         const what = action === "done" ? "done" as const : "dropped" as const
-        if (!opts.inWakeTurn || opts.wakeTodoId !== existing.id) {
-          closeTodoWakeNotes(existing.id, action === "done" ? "Done by the God" : "Dropped by the God")
-        }
+        const oldNote = existing.due?.note
         save("todo", {
           ...existing,
           state: nextState,
@@ -624,6 +631,9 @@ export function applyGodTodos(
           changed: now,
           closed: rawWhy || (action === "done" ? "Done by the God" : "Dropped by the God"),
         })
+        if (!opts.inWakeTurn || opts.wakeTodoId !== existing.id) {
+          closeTodoWakeNotes(existing.id, action === "done" ? "Done by the God" : "Dropped by the God", "dropped", oldNote)
+        }
         lines.push({ what, text: existing.text })
         if (!doneTodos.some(d => d.id === existing.id && d.what === what)) doneTodos.push({ id: existing.id, what, text: existing.text })
         applied++
@@ -644,9 +654,7 @@ export function applyGodTodos(
       const contentChanged = nextText !== existing.text || !sameWhen(nextWhen, existing.when)
       const clearDue = !!existing.due && (action === "keep" || parsedWhen.specified)
       if (contentChanged || clearDue) {
-        if (clearDue && (!opts.inWakeTurn || opts.wakeTodoId !== existing.id)) {
-          closeTodoWakeNotes(existing.id, "To-do updated by the God")
-        }
+        const oldNote = existing.due?.note
         save("todo", {
           ...existing,
           text: nextText,
@@ -654,6 +662,9 @@ export function applyGodTodos(
           ...(clearDue ? { due: undefined } : {}),
           changed: now,
         })
+        if (clearDue && (!opts.inWakeTurn || opts.wakeTodoId !== existing.id)) {
+          closeTodoWakeNotes(existing.id, "To-do updated by the God", "answer", oldNote)
+        }
         if (contentChanged) {
           lines.push({ what: "changed", text: nextText })
           if (!doneTodos.some(d => d.id === existing.id && d.what === "changed" && d.text === nextText)) {
@@ -681,9 +692,7 @@ export function applyGodTodos(
       if (openMatch.touched !== undefined && openMatch.touched > opts.turnStarted) continue
       const nextState = action === "done" ? "done" as const : "dropped" as const
       const what = action === "done" ? "done" as const : "dropped" as const
-      if (!opts.inWakeTurn || opts.wakeTodoId !== openMatch.id) {
-        closeTodoWakeNotes(openMatch.id, action === "done" ? "Done by the God" : "Dropped by the God")
-      }
+      const oldNote = openMatch.due?.note
       save("todo", {
         ...openMatch,
         state: nextState,
@@ -692,6 +701,9 @@ export function applyGodTodos(
         changed: now,
         closed: rawWhy || (action === "done" ? "Done by the God" : "Dropped by the God"),
       })
+      if (!opts.inWakeTurn || opts.wakeTodoId !== openMatch.id) {
+        closeTodoWakeNotes(openMatch.id, action === "done" ? "Done by the God" : "Dropped by the God", "dropped", oldNote)
+      }
       lines.push({ what, text: openMatch.text })
       if (!doneTodos.some(d => d.id === openMatch.id && d.what === what)) doneTodos.push({ id: openMatch.id, what, text: openMatch.text })
       applied++
@@ -724,13 +736,18 @@ export function applyGodTodos(
       const nextText = parsedText
       const changed = nextText !== openMatch.text || !sameWhen(nextWhen, openMatch.when)
       if (changed) {
+        const clearDue = parsedWhen.specified && !!openMatch.due
+        const oldNote = openMatch.due?.note
         save("todo", {
           ...openMatch,
           text: nextText,
           when: nextWhen,
-          ...(parsedWhen.specified && openMatch.due ? { due: undefined } : {}),
+          ...(clearDue ? { due: undefined } : {}),
           changed: now,
         })
+        if (clearDue && (!opts.inWakeTurn || opts.wakeTodoId !== openMatch.id)) {
+          closeTodoWakeNotes(openMatch.id, "To-do updated by the God", "answer", oldNote)
+        }
         lines.push({ what: "changed", text: nextText })
         if (!doneTodos.some(d => d.id === openMatch.id && d.what === "changed" && d.text === nextText)) {
           doneTodos.push({ id: openMatch.id, what: "changed", text: nextText })
@@ -838,8 +855,13 @@ export function setOwnerTodo(x: Record<string, unknown>, now = Date.now()): Todo
     let due = old.due
     let ended = old.ended
     let closed = old.closed
+    let closeWake: { why: string; kind: "answer" | "dropped"; note?: string } | undefined
     if (nextState === "done" || nextState === "dropped") {
-      closeTodoWakeNotes(old.id, nextState === "done" ? "Owner marked to-do done" : "Owner dropped to-do")
+      closeWake = {
+        why: nextState === "done" ? "Owner marked to-do done" : "Owner dropped to-do",
+        kind: "dropped",
+        note: old.due?.note,
+      }
       due = undefined
       ended = now
       closed = nextState === "done" ? "Done by the owner" : "Dropped by the owner"
@@ -848,7 +870,7 @@ export function setOwnerTodo(x: Record<string, unknown>, now = Date.now()): Todo
       ended = undefined
       closed = undefined
     } else if (whenChanged && !sameWhen(nextWhen, old.when)) {
-      closeTodoWakeNotes(old.id, "Owner changed to-do schedule")
+      closeWake = { why: "Owner changed to-do schedule", kind: "answer", note: old.due?.note }
       due = undefined
     }
 
@@ -880,6 +902,7 @@ export function setOwnerTodo(x: Record<string, unknown>, now = Date.now()): Todo
       touched: now,
       news,
     })
+    if (closeWake) closeTodoWakeNotes(old.id, closeWake.why, closeWake.kind, closeWake.note)
 
     const lineWhat: TodoLine["what"] = nextState !== old.state
       ? (nextState === "done" ? "done" : nextState === "dropped" ? "dropped" : "changed")
@@ -898,19 +921,19 @@ export function setOwnerTodo(x: Record<string, unknown>, now = Date.now()): Todo
   const existing = todosNow.find(t => t.state === "open" && sameTodo(t.text, text))
   if (existing) {
     const nextWhen = x.when !== undefined ? when : existing.when
-    if (x.when !== undefined && !sameWhen(nextWhen, existing.when)) {
-      closeTodoWakeNotes(existing.id, "Owner changed to-do schedule")
-    }
+    const resched = x.when !== undefined && !sameWhen(nextWhen, existing.when)
+    const oldNote = existing.due?.note
     const w = sayTodoWhen(nextWhen, { tz, quest: questLookup })
     const saved = save("todo", {
       ...existing,
       text,
       when: nextWhen,
-      ...(x.when !== undefined && !sameWhen(nextWhen, existing.when) ? { due: undefined } : {}),
+      ...(resched ? { due: undefined } : {}),
       changed: now,
       touched: now,
       news: `Owner updated: "${text}"${w ? ` (${w})` : ""}`.slice(0, 240),
     })
+    if (resched) closeTodoWakeNotes(existing.id, "Owner changed to-do schedule", "answer", oldNote)
     emitTodoLine(p.id, [{ what: "changed", text: saved.text }], now)
     return saved
   }
