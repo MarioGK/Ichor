@@ -8,7 +8,7 @@ import { createHash, randomBytes } from "node:crypto"
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { defaults as rentDefaults } from "../src/elastic.ts"
-import type { Habit, Leader, Message, Project, Quest, Room, Routine, Server, Settings, Task, Tavern, User } from "../src/types.ts"
+import type { Habit, Leader, Message, Project, Quest, Routine, Server, Settings, Task, Tavern, User } from "../src/types.ts"
 import { byKey, leaders as baseLeaders, project as baseProject, quests as baseQuests, tasks as baseTasks } from "./made-up.ts"
 
 export type DatasetKind = "little" | "much" | "empty"
@@ -18,14 +18,16 @@ export type SeededDb = {
   ownerEmail: string
   ownerToken: string
   guestToken: string
-  noRoomToken: string
+  /** Somebody who belongs to the first God and to no other. */
+  memberToken: string
+  noGodToken: string
   hasFolder: boolean
   /** Placeholder values used to fill `src/web/routes.ts` patterns. */
   placeholders: {
     workspace: string
-    room: string
     quest: string
-    roomQuest: string
+    thread: string
+    turn: string
     file: string
   }
 }
@@ -79,7 +81,8 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
   const ownerEmail = "owner@example.invalid"
   const ownerToken = tok()
   const guestToken = tok()
-  const noRoomToken = tok()
+  const memberToken = tok()
+  const noGodToken = tok()
 
   // Seed auth.db with cookie sessions (via "ts", never using /open).
   const authPath = join(ichorHome, "auth.db")
@@ -90,7 +93,8 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
   const until = Date.now() + 7 * 86_400_000
   auth.run("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?)", [sha(ownerToken), "owner", ownerEmail, "ts", until])
   auth.run("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?)", [sha(guestToken), "guest-maren", "maren@example.invalid", "ts", until])
-  auth.run("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?)", [sha(noRoomToken), "guest-noroom", "noroom@example.invalid", "ts", until])
+  auth.run("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?)", [sha(memberToken), "member-ines", "ines@example.invalid", "ts", until])
+  auth.run("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?)", [sha(noGodToken), "guest-nogod", "nogod@example.invalid", "ts", until])
   auth.close()
 
   // Seed ichor.db with documents.
@@ -107,9 +111,18 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
   const users: User[] = [
     { id: "owner", name: "Owner", email: ownerEmail, role: "owner", at: min(10_000), seen: now },
     { id: "guest-maren", name: "Maren Lind", email: "maren@example.invalid", role: "guest", at: min(5_000), seen: min(2) },
-    { id: "guest-noroom", name: "Orin Vale", email: "noroom@example.invalid", role: "guest", at: min(4_000), seen: min(10) },
+    { id: "member-ines", name: "Ines Arvid", email: "ines@example.invalid", role: "guest", at: min(4_500), seen: min(3) },
+    { id: "guest-nogod", name: "Orin Vale", email: "nogod@example.invalid", role: "guest", at: min(4_000), seen: min(10) },
   ]
   for (const u of users) put("user", u)
+
+  const writeTranscript = (id: string, messages: { turn: number; who: "told" | "owner" | "agent"; text: string; result?: Record<string, unknown> }[]) => {
+    const dir = join(ichorHome, "transcripts")
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const raw = JSON.stringify({ v: 1, size: 320, messages })
+    writeFileSync(join(dir, id), Bun.gzipSync(Buffer.from(raw, "utf8")))
+    return Buffer.byteLength(raw, "utf8")
+  }
 
   if (kind === "empty") {
     const settings: Settings = { id: "main", rent: { ...rentDefaults } }
@@ -120,39 +133,52 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
       ownerEmail,
       ownerToken,
       guestToken,
-      noRoomToken,
+      memberToken,
+      noGodToken,
       hasFolder: false,
-      placeholders: { workspace: "", room: "", quest: "", roomQuest: "", file: "" },
+      placeholders: { workspace: "", quest: "", thread: "", turn: "", file: "" },
     }
   }
 
   if (kind === "little") {
+    const godStarted = min(21)
+    const trWSize = writeTranscript("tr-lit-w", [
+      { turn: 1, who: "told", text: "Add a mute toggle to the timer settings." },
+      { turn: 1, who: "agent", text: "Added the mute toggle and verified narrow screens.", result: { done: true, result: "Added mute toggle to timer settings." } },
+    ])
+    const trRSize = writeTranscript("tr-lit-r", [
+      { turn: 1, who: "told", text: "Keep weekend schedule cards readable at 360px." },
+      { turn: 1, who: "agent", text: "Formatted weekend schedule rows cleanly for phones.", result: { done: true, result: "Formatted weekend rows." } },
+    ])
+    const trGodSize = writeTranscript("tr-lit-god", [
+      { turn: 1, who: "told", text: "Owner wrote: Add a gentle chime when a study timer ends." },
+      { turn: 1, who: "agent", text: "Posted Quest 1 and asked a Leader to plan it.", result: { reply: "Posted quest 1 and asked a Leader to plan it." } },
+    ])
     const proj: Project = {
       ...baseProject,
       id: "lantern",
       name: "Lantern",
       url: "https://example.invalid/lantern.git",
+      members: ["member-ines"],
       memory: [],
+      godTurns: [
+        { started: godStarted, ended: godStarted + 12_000, thread: "th-lit-god", server: "north", model: "atelier/quill:high", state: "done", transcript: "tr-lit-god", size: trGodSize },
+      ],
     }
-    const room: Room = {
-      id: "room-hearth",
-      name: "Hearth",
-      owner: "owner",
-      members: ["owner", "guest-maren"],
-      gods: ["lantern"],
-      at: min(500),
-    }
+    const hearth: Project = { ...proj, id: "hearth", name: "Hearth", url: "https://example.invalid/hearth.git", members: ["guest-maren"] }
     const qWorkspace: Quest = {
       ...byKey.asking!,
       id: "q-little-w",
       project: proj.id,
       n: 1,
       at: min(20),
+      agents: [
+        { thread: "th-lw-1", role: "builder", n: 1, server: "north", model: "atelier/spark:medium", started: min(18), ended: min(14), state: "done", transcript: "tr-lit-w", size: trWSize },
+      ],
     }
-    const qRoom: Quest = {
+    const qHearth: Quest = {
       id: "q-little-r",
-      project: proj.id,
-      room: room.id,
+      project: hearth.id,
       n: 2,
       title: "Show weekend schedule in Hearth",
       goal: "Make the weekend schedule clear on small screens.",
@@ -160,6 +186,9 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
       round: 1,
       at: min(12),
       events: [{ at: min(12), what: "posted" }],
+      agents: [
+        { thread: "th-lr-1", role: "builder", n: 1, server: "north", model: "atelier/spark:medium", started: min(8), ended: min(4), state: "done", transcript: "tr-lit-r", size: trRSize },
+      ],
     }
     const tWorkspace: Task = {
       id: "t-little-w-1",
@@ -173,9 +202,9 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
       state: "waiting",
       tries: 1,
     }
-    const tRoom: Task = {
+    const tHearth: Task = {
       id: "t-little-r-1",
-      quest: qRoom.id,
+      quest: qHearth.id,
       n: 1,
       title: "Format weekend rows",
       plain: "Format weekend rows for narrow viewports.",
@@ -189,15 +218,15 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
     const msgs: Message[] = [
       { id: "m-lit-1", project: proj.id, from: "you", by: "owner", text: "Add a gentle chime when a study timer ends.", at: min(22), note: "done", became: { kind: "quest", quest: qWorkspace.id } },
       { id: "m-lit-2", project: proj.id, from: "god", text: "Posted quest 1 and asked a Leader to plan it.", quest: qWorkspace.id, at: min(21) },
-      { id: "m-lit-r1", project: proj.id, room: room.id, from: "you", by: "guest-maren", text: "Could Hearth show the weekend schedule cleanly?", at: min(15), note: "done", became: { kind: "quest", quest: qRoom.id } },
-      { id: "m-lit-r2", project: proj.id, room: room.id, from: "god", text: "Posted the quest for Hearth.", quest: qRoom.id, at: min(14) },
+      { id: "m-lit-r1", project: hearth.id, from: "you", by: "guest-maren", text: "Could Hearth show the weekend schedule cleanly?", at: min(15), note: "done", became: { kind: "quest", quest: qHearth.id } },
+      { id: "m-lit-r2", project: hearth.id, from: "god", text: "Posted the quest for Hearth.", quest: qHearth.id, at: min(14) },
     ]
     put("project", proj)
-    put("room", room)
+    put("project", hearth)
     put("quest", qWorkspace)
-    put("quest", qRoom)
+    put("quest", qHearth)
     put("task", tWorkspace)
-    put("task", tRoom)
+    put("task", tHearth)
     for (const m of msgs) put("message", m)
     put("settings", { id: "main", rent: { ...rentDefaults } } satisfies Settings)
     db.close()
@@ -207,19 +236,20 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
       ownerEmail,
       ownerToken,
       guestToken,
-      noRoomToken,
+      memberToken,
+      noGodToken,
       hasFolder: false,
       placeholders: {
         workspace: proj.id,
-        room: room.id,
         quest: qWorkspace.id,
-        roomQuest: qRoom.id,
+        thread: "th-lw-1",
+        turn: String(godStarted),
         file: "god/INSTRUCTIONS.md",
       },
     }
   }
 
-  // --- MUCH dataset: dense workspaces, rooms, quests, messages, long names, long unbroken words, code, tables ---
+  // --- MUCH dataset: dense workspaces, quests, messages, long names, long unbroken words, code, tables ---
 
   const fAmber = writeLogoFile(ichorHome, SVG_AMBER, "public/logo.svg")
   const fInk = writeLogoFile(ichorHome, SVG_INK, "assets/logo-dark.svg")
@@ -248,14 +278,51 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
     "| Search latency | 18 ms | 14 ms | -22.2% | north-primary-eu | Indexed quests, tasks and tavern |",
   ].join("\n")
 
+  const muchGodStarted = min(18)
+  const trMuchWSize = writeTranscript("tr-much-w", [
+    { turn: 1, who: "told", text: `Update the weekly reading progress layout and keep unbroken tokens like ${longUnbroken} inside 360px screens.` },
+    {
+      turn: 1,
+      who: "agent",
+      text: `Updated the chart header and verified 360 px and 390 px layouts.\n\n${wideCode}\n\n${wideTable}`,
+      result: {
+        done: true,
+        result: "Updated the weekly reading progress view with zero horizontal overflow.",
+        summary: "Checked 360px and 390px in dark and light themes.",
+      },
+    },
+  ])
+  const trMuchRSize = writeTranscript("tr-much-r", [
+    { turn: 1, who: "told", text: `Create print media rules for shared reading notes without overflowing ${longUnbroken}.` },
+    {
+      turn: 1,
+      who: "agent",
+      text: "Added print rules and wrapped long headings in shared reading notes.",
+      result: { done: true, result: "Added print stylesheet for shared reading notes." },
+    },
+  ])
+  const trMuchGodSize = writeTranscript("tr-much-god", [
+    { turn: 1, who: "told", text: `Owner wrote: Audit phone layouts and long identifiers like ${longUnbroken}.` },
+    {
+      turn: 1,
+      who: "agent",
+      text: "Reviewed the open quests and checked phone contrast across dark and light themes.",
+      result: { reply: "Posted the phone audit quest and updated the board." },
+    },
+  ])
+
   const lanternProject: Project = {
     ...baseProject,
     id: "lantern",
     name: "Lantern Reading Studio",
+    members: ["member-ines"],
     url: "https://example.invalid/atelier-collective/lantern-reading-studio-monorepo.git",
     live: "https://lantern-studio.example.invalid/health",
     routing: "Use Quill for planning and judging. Use Spark for UI builders. Use Reed for focused unit tests.",
     logo: { pick: "auto", show: fAmber, found: fAmber, list: [fAmber, fInk, fChalk], mark: "m-much", commit: "a".repeat(40), at: min(120) },
+    godTurns: [
+      { started: muchGodStarted, ended: muchGodStarted + 15_000, thread: "th-much-god", server: "north", model: "atelier/quill:high", state: "done", transcript: "tr-much-god", size: trMuchGodSize },
+    ],
     memory: [
       { id: "mem-1", text: "Keep every tap target at least 44 px tall on phones, including icon buttons and summary rows.", from: "the owner", at: min(400) },
       { id: "mem-2", text: `Never let unbroken identifiers like \`${longUnbroken}\` force sideways scrolling on narrow screens.`, from: "Quest 4", at: min(300) },
@@ -276,21 +343,10 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
   ]
   for (const p of projects) put("project", p)
 
-  const rooms: Room[] = [
-    {
-      id: "room-design",
-      name: "Design Review And Cross-Studio Mobile Architecture Sync",
-      owner: "owner",
-      members: ["owner", "guest-maren", "guest-tomas", "guest-linnea"],
-      gods: ["lantern", "cinder", "quill-long"],
-      at: min(2_000),
-    },
-    { id: "room-hearth", name: "Hearth Support", owner: "owner", members: ["owner", "guest-maren"], gods: ["lantern"], at: min(1_500) },
-    { id: "room-longword", name: "RoomWithAnUnbrokenTitleSupercalifragilisticexpialidocious", owner: "owner", members: ["owner", "guest-maren"], gods: ["cinder"], at: min(1_200) },
-    { id: "room-release", name: "Release Check-In", owner: "owner", members: ["owner"], gods: ["lantern", "harbor"], at: min(900) },
-    { id: "room-old", name: "Archived Autumn Sprint", owner: "owner", members: ["owner"], gods: ["lantern"], archived: min(6_000), at: min(10_000) },
-  ]
-  for (const r of rooms) put("room", r)
+  // Gods that several people share: many people, a very long name, and one word that cannot be broken.
+  const shared = (id: string, name: string, members: string[]): Project => ({ ...lanternProject, id, name, url: `https://example.invalid/${id}.git`, members, memory: [], fresh: undefined })
+  put("project", shared("design", "Design Review And Cross-Studio Mobile Architecture Sync", ["guest-maren", "guest-tomas", "guest-linnea", "member-ines"]))
+  put("project", shared("longword", "GodWithAnUnbrokenTitleSupercalifragilisticexpialidocious", ["guest-maren"]))
 
   // All made-up quests (covering every state, wait, pause, stuck, delivered, legacy) shifted near current time
   const shift = now - Math.max(...baseQuests.map(q => q.ended ?? q.at)) - 5 * 60_000
@@ -306,18 +362,22 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
       leader: shiftRun(q.leader),
       judge: shiftRun(q.judge),
       events: q.events?.map(e => ({ ...e, at: e.at + shift })),
+      ...(q.id === byKey.working_tasks!.id ? {
+        agents: [
+          { thread: "th-much-w-4", role: "builder", n: 4, server: "north", model: "atelier/spark:medium", branch: "ichor/q14-4-streak", started: min(14), ended: min(6), state: "done", transcript: "tr-much-w", size: trMuchWSize },
+        ],
+      } : {}),
     })
   }
   for (const t of baseTasks) {
     put("task", { ...t, run: shiftRun(t.run), check: shiftRun(t.check) })
   }
 
-  // Room quests in multiple states so room board & room quest page are richly populated.
-  const roomQuests: Quest[] = [
+  // Quests of the shared God in several states, so that its board and quest pages are full too.
+  const sharedQuests: Quest[] = [
     {
-      id: "q-room-ask",
-      project: "lantern",
-      room: "room-design",
+      id: "q-shared-ask",
+      project: "design",
       n: 60,
       title: "Print shared reading notes cleanly across narrow and wide phone screens",
       goal: "Add a clean print layout and verify that long headings never overflow horizontally.",
@@ -337,14 +397,16 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
         hard: 2,
       },
       events: [{ at: min(25), what: "posted" }, { at: min(20), what: "planned" }],
+      agents: [
+        { thread: "th-much-r-1", role: "builder", n: 1, server: "north", model: "atelier/spark:medium", started: min(19), ended: min(15), state: "done", transcript: "tr-much-r", size: trMuchRSize },
+      ],
     },
     {
-      id: "q-room-work",
-      project: "cinder",
-      room: "room-design",
+      id: "q-shared-work",
+      project: "design",
       n: 61,
-      title: `Compact room header for ${longUnbroken.slice(0, 36)}`,
-      goal: "Keep the room header tidy when many people and Gods are listed.",
+      title: `Compact chat header for ${longUnbroken.slice(0, 36)}`,
+      goal: "Keep the chat header tidy when many people and Gods are listed.",
       state: "working",
       hero: "lead-kestrel",
       round: 1,
@@ -352,12 +414,11 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
       events: [{ at: min(40), what: "posted" }, { at: min(35), what: "begun", n: 1 }],
     },
     {
-      id: "q-room-done",
-      project: "quill-long",
-      room: "room-design",
+      id: "q-shared-done",
+      project: "design",
       n: 62,
-      title: "Sync room bookmarks on reconnect",
-      goal: "Keep room bookmarks up to date after a drop.",
+      title: "Sync bookmarks on reconnect",
+      goal: "Keep bookmarks up to date after a drop.",
       state: "delivered",
       hero: "lead-bramble",
       built: "Re-synced bookmarks automatically after websocket reconnect.",
@@ -367,10 +428,10 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
       events: [{ at: min(400), what: "posted" }, { at: min(360), what: "delivered" }],
     },
   ]
-  for (const rq of roomQuests) put("quest", rq)
+  for (const rq of sharedQuests) put("quest", rq)
   put("task", {
-    id: "t-room-ask-1",
-    quest: "q-room-ask",
+    id: "t-shared-ask-1",
+    quest: "q-shared-ask",
     n: 1,
     title: "Add print layout stylesheet",
     plain: "Add clean print rules for shared reading notes.",
@@ -381,10 +442,10 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
     tries: 1,
   } satisfies Task)
   put("task", {
-    id: "t-room-work-1",
-    quest: "q-room-work",
+    id: "t-shared-work-1",
+    quest: "q-shared-work",
     n: 1,
-    title: "Trim overflow on room members strip",
+    title: "Trim overflow on the strip of members",
     plain: "Keep member names from overflowing narrow screens.",
     brief: "Ensure `.members` truncates cleanly.",
     role: "builder",
@@ -570,20 +631,19 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
     at: min(12),
   })
 
-  // 310 room messages so guest & owner both see rich room chat + "Show earlier messages"
+  // 310 messages of the shared chat so that a member and the owner both see much + "Show earlier messages"
   for (let i = 0; i < 310; i++) {
-    const id = `m-room-${String(i).padStart(4, "0")}`
+    const id = `m-shared-${String(i).padStart(4, "0")}`
     const isGod = i % 5 === 0
     const by = isGod ? undefined : i % 3 === 0 ? "guest-maren" : i % 3 === 1 ? "guest-tomas" : "owner"
     const text = i === 308
-      ? `Testing wide code in a room:\n${wideCode}`
+      ? `Testing wide code in a shared chat:\n${wideCode}`
       : i === 309
-        ? `Unbroken token in room: ${longUnbroken}`
-        : `Room note ${i}: checking how multi-person replies wrap on narrow screens.`
+        ? `Unbroken token in the chat: ${longUnbroken}`
+        : `Shared note ${i}: checking how multi-person replies wrap on narrow screens.`
     put("message", {
       id,
-      project: "lantern",
-      room: "room-design",
+      project: "design",
       from: isGod ? "god" : "you",
       ...(by ? { by } : {}),
       ...(i === 307 ? { note: "open" as const } : {}),
@@ -658,13 +718,14 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
     ownerEmail,
     ownerToken,
     guestToken,
-    noRoomToken,
+    memberToken,
+    noGodToken,
     hasFolder: true,
     placeholders: {
       workspace: lanternProject.id,
-      room: "room-design",
       quest: byKey.working_tasks!.id,
-      roomQuest: "q-room-ask",
+      thread: "th-much-w-4",
+      turn: String(muchGodStarted),
       file: "god/INSTRUCTIONS.md",
     },
   }

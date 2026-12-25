@@ -404,13 +404,13 @@
   overflow-wrap: anywhere;
   line-height: 1.4;
 }
-.quest-details-threads {
+.quest-details-agents {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 12px;
   align-items: center;
 }
-.quest-details-threads span {
+.quest-details-agents span {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -910,8 +910,220 @@
   font-weight: 650;
   color: var(--dim);
 }
+.round-reason-head,
+.round-evidence-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+/* --- Quest page 4-tab bar (Quest, Agents, Changes, Proof) --- */
+
+.qp-tabs-bar {
+  flex: none;
+  border-bottom: 1px solid var(--seam);
+  background: var(--ground);
+  padding: 0 18px;
+}
+.qp-tabs {
+  max-width: 960px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+.qp-tabs button {
+  position: relative;
+  min-height: 40px;
+  padding: 6px 6px;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  color: var(--dim);
+  font-size: 13.5px;
+  font-weight: 600;
+  justify-content: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.qp-tabs button:hover {
+  color: var(--text);
+}
+.qp-tabs button[aria-selected=true] {
+  color: var(--text);
+}
+.qp-tabs button[aria-selected=true]::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 0;
+  height: 2px;
+  background: var(--blood);
+}
+.qp-tabs button:focus-visible {
+  outline-offset: -3px;
+}
+
+/* --- Quick line on Quest leading to Changes & Proof --- */
+
+.qp-quick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--seam);
+}
+.qp-quick-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--seam);
+  background: var(--ground);
+  color: var(--dim);
+  font-size: 13px;
+  text-decoration: none;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.qp-quick-link b {
+  color: var(--text);
+  font-weight: 600;
+}
+.qp-quick-link:hover {
+  border-color: var(--seam-2);
+  background: var(--raise);
+  color: var(--text);
+}
+
+/* --- Per-task in-Ichor links (Open, Open the check, Changes, Not saved yet) --- */
+
+.task-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 3px;
+}
+.task-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 3px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--seam);
+  background: var(--plate);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 550;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.task-link:hover {
+  border-color: var(--seam-2);
+  background: var(--raise);
+}
+.task-link-open {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--ask) 65%, var(--seam));
+  color: var(--ask);
+}
+.task-link-open:hover {
+  border-color: var(--ask);
+}
+
+/* --- Proof & Changes tabs --- */
+
+.qp-proof-tab {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+}
+.qp-proof-empty {
+  text-align: center;
+  padding: 24px 18px;
+}
+.qp-proof-checks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.qp-proof-check {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--seam);
+  background: var(--ground);
+  min-width: 0;
+}
+.qp-proof-check-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  font-size: 13.5px;
+}
+.qp-proof-check-head b {
+  font-weight: 650;
+  color: var(--text);
+}
+.qp-proof-check-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.qp-proof-cmds {
+  display: grid;
+  gap: 6px;
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+}
+.qp-proof-cmd {
+  display: grid;
+  gap: 3px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--plate);
+  border: 1px solid var(--seam);
+  font-size: 13px;
+}
+.qp-proof-cmd-what {
+  font-weight: 600;
+  color: var(--text);
+}
+.qp-proof-cmd-saw {
+  color: var(--dim);
+}
+.qp-changes-tab {
+  min-width: 0;
+}
 
 @media (max-width: 759px) {
+  .qp-tabs-bar {
+    padding: 0 8px;
+  }
+  .qp-tabs button {
+    font-size: 13px;
+    padding: 6px 4px;
+  }
+  .qp-scroll {
+    padding: 12px 12px 24px;
+  }
   .stepline-wrap {
     padding: 8px 6px;
   }
@@ -940,6 +1152,9 @@
   .quest-details > summary,
   .task-details > summary,
   .qp-fold-head,
+  .qp-tabs button,
+  .qp-quick-link,
+  .task-link,
   .done-toggle,
   .show-older,
   .board-history,

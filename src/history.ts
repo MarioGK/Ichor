@@ -761,7 +761,7 @@ function describeChanges(last: Summary | null, before: Summary | null): string[]
 /** Summarizes delivered and stopped quests (newest first) for one workspace (or all when project is omitted). */
 export function history(quests: Quest[], tasks: Task[], project?: string, now = Date.now()): History {
   const filtered = quests
-    .filter(q => (!project || q.project === project) && (q.state === "delivered" || q.state === "stopped"))
+    .filter(q => (!project || q.project === project) && (q.state === "delivered" || q.state === "stopped") && q.joined === undefined)
     .sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || b.n - a.n)
 
   const byQuest = new Map<string, Task[]>()

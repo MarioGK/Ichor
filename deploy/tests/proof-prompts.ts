@@ -104,8 +104,7 @@ const allPrompts = {
   tester: prompts.party(project, quest, tester, { base: "origin/ichor/q32", branch: "ichor/q32-2", before: [], files: "" }),
   scout: prompts.party(project, quest, scout, { base: "origin/ichor/q32", branch: "ichor/q32-3", before: [], files: "" }),
   repair: prompts.repair(project, quest, repairTask, { base: "origin/ichor/q32", branch: "ichor/q32-4", questBranch: "ichor/q32", needsProof: true }),
-  check: prompts.check(project, quest, builder, { questBranch: "ichor/q32", proofs: formatted }),
-  shortCheck: prompts.shortCheck(project, quest, { commit: "aaaaaaa", files: { shared: ["src/auth.ts"], quest: [], main: [] }, proofs: formatted }),
+  mend: prompts.mend(project, quest, { ...repairTask, why: "$ bun test\nNow: exit 1" }, { questBranch: "ichor/q32", branch: "ichor/q32-1", byAngel: false }),
   redo: prompts.redo("exit 1", "ichor/q32-1", undefined, "", true),
   judge: prompts.judge(project, quest, { tasks: [builder], files: "", proofs: formatted }),
 }
@@ -119,12 +118,11 @@ for (const [name, text] of Object.entries(allPrompts)) {
 // 4. Each prompt asks for proof (and scout asks for file:line or command+output).
 need(allPrompts.leader.includes('"proof":[') && /Ichor runs each command/i.test(allPrompts.leader), "leader must ask for proof")
 need(allPrompts.replan.includes('"proof":[') && /Ichor runs each command/i.test(allPrompts.replan), "replan must ask for proof")
-need(/Ichor runs the proof itself/i.test(allPrompts.builder) && allPrompts.builder.includes("bun test auth.test.ts"), "builder must see Ichor runs proof and commands")
-need(/Ichor runs the proof itself/i.test(allPrompts.tester) && allPrompts.tester.includes("bun test auth.test.ts"), "tester must see Ichor runs proof and commands")
+need(/Ichor will run, once all tasks are together/i.test(allPrompts.builder) && allPrompts.builder.includes("bun test auth.test.ts"), "builder must see Ichor runs proof and commands")
+need(/Ichor will run, once all tasks are together/i.test(allPrompts.tester) && allPrompts.tester.includes("bun test auth.test.ts"), "tester must see Ichor runs proof and commands")
 need(/file:line/i.test(allPrompts.scout) && /command\+output/i.test(allPrompts.scout), "scout must back claims with file:line or command+output")
 need(/before:true/i.test(allPrompts.repair) && /Ichor runs it/i.test(allPrompts.repair), "repair must ask for proof")
-need(allPrompts.check.includes(formatted) && /do not (?:re-)?run/i.test(allPrompts.check), "check must include Ichor proof and not re-run")
-need(allPrompts.shortCheck.includes(formatted) && /do not (?:re-)?run/i.test(allPrompts.shortCheck), "shortCheck must include Ichor proof and not re-run")
+need(/compiled and tested everything once/.test(allPrompts.mend) && allPrompts.mend.includes("Now: exit 1") && /git merge origin\/ichor\/q32/.test(allPrompts.mend), "a repair in the same thread must say what failed and take in the quest first")
 need(/Ichor ran the proof itself/i.test(allPrompts.redo), "redo must say Ichor ran the proof itself")
 
 // 5. Judge prompt holds command, exit codes (now and before), time, output, and asks for "proof":["P1"] on asked.
@@ -141,7 +139,8 @@ need(allPrompts.judge.includes('"proof":["P1"]') && /try the real thing/i.test(a
 // 6. Plan proof validation + readProve clamping.
 need(planProofProblems([{ n: 1, title: "S", brief: "Read files", role: "scout" }]).length === 0, "scout needs no proof")
 need(planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder" }]).some(l => l.includes("task 1") && l.includes("no proof")), "builder without proof must fail")
-need(planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "bun test" }] }]).some(l => l.includes("before: true")), "builder without before:true or why must fail")
+need(planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "bun test" }] }]).length === 0, "a command alone is enough")
+need(planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ page: "/" }] }]).some(l => l.includes("needs a command")), "a page without a word about it must fail")
 need(planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "bun test", before: true }] }]).length === 0, "builder with before:true passes")
 need(planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ picture: "page", why: "copy only" }] }]).length === 0, "builder with picture + why passes")
 need(planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "bun test", picture: "page", why: "both" }] }]).some(l => l.includes("exactly one")), "entry with both run and picture must fail")
@@ -178,8 +177,6 @@ need(linesOwner[1]!.includes("bun test auth.test.ts") && linesOwner[1]!.includes
 need(linesOwner[2] === "https://beta.ichor.example/quests/32", `Path look must become live https link: ${linesOwner[2]}`)
 const msgNoLook = deliveryMessage({ ...qDone, look: undefined }, [builder], { live: project.live })
 need(msgNoLook.split("\n").length === 2, `Missing look must omit line 3: ${JSON.stringify(msgNoLook)}`)
-const msgGuest = deliveryMessage({ ...qDone, room: "r1" }, [builder], { live: project.live, guest: true })
-need(!msgGuest.includes("bun test") && msgGuest.includes("1 of 1 proven"), `Room delivery must hide commands: ${msgGuest}`)
 
 // 10. Plans must not name commands that change HOME (then mise does not find bun).
 need(/HOME/.test(allPrompts.leader) && /mise/i.test(allPrompts.leader) && /bun/i.test(allPrompts.leader),

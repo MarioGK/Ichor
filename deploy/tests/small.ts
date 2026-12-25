@@ -248,11 +248,11 @@ try {
     })
     const n1 = store.save("message", { id: "m-s-000001", project: p.id, from: "you", text: "Change button colour", at: 1_700_000_100_000, note: "open", missed: 0 })
     const n2 = store.save("message", { id: "m-s-000002", project: p.id, from: "you", text: "Make it red", at: 1_700_000_200_000, note: "open", missed: 0 })
-    const turn = god.buildTurn(p, undefined, [n1, n2], "", { on: false, skills: [] }, undefined)
+    const turn = god.buildTurn(p, [n1, n2], "", { on: false, skills: [] }, undefined)
     need(turn.told.abilities.includes("small") && turn.message.includes("- small:"), "small ability must be sent in empty workspace")
 
     const fakeRun = { server: "s1", thread: "thr-g1", link: "", model: "a/b:medium", started: Date.now() }
-    god.apply(p, undefined, [n1, n2], {
+    god.apply(p, [n1, n2], {
       reply: "On it.",
       asks: false,
       notes: [
@@ -268,7 +268,7 @@ try {
 
     // When a Leader is named alongside small:true, small must NOT be set.
     const n3 = store.save("message", { id: "m-s-000003", project: p.id, from: "you", text: "Give this to Ada", at: 1_700_000_300_000, note: "open", missed: 0 })
-    god.apply(p, undefined, [n3], {
+    god.apply(p, [n3], {
       reply: "Sent to Ada.",
       asks: false,
       notes: [{ id: n3.id.slice(-6), became: "quest" }],
