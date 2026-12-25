@@ -73,7 +73,7 @@ function writeRel(base: string, rel: string, content: string) {
 }
 
 // Import Ichor modules only inside the isolated child so store.ts and media.ts use ICHOR_HOME.
-const { failedLines, prove, proofText, timing, verdict } = await import("../../src/proving.ts")
+const { checksAll, collectQuestProofs, failedLines, prove, proofText, splitProve, timing, verdict } = await import("../../src/proving.ts")
 const { proofLine, provenCount, provenRows } = await import("../../src/proven.ts")
 const { read } = await import("../../src/media.ts")
 const { get, remove, save, show } = await import("../../src/store.ts")
@@ -918,6 +918,20 @@ console.log("final tail marker");
   eq(rBoth.proofs[0]!.state, "bad", "pass-both is bad")
   const bothHits = readFileSync(bothLog, "utf8").trim().split("\n").filter(Boolean)
   eq(bothHits.length, 2, `pass-both must run only once for now + once for before (no retry), got ${bothHits.length}`)
+}
+
+// The whole check runs once for the quest, and what a later part proves anyway is not run twice.
+{
+  for (const run of ["bun run check", "bun install --frozen-lockfile && bun run check", "npm test", "make check", "cargo test", "go test ./..."]) need(checksAll(run), `${run} checks everything`)
+  for (const run of ["bun deploy/tests/line.ts", "bun run check --help | grep x", "bun run trial \"live lane\"", "npm test -- one.test.ts", "bun test src/a.test.ts"]) need(!checksAll(run), `${run} checks one thing`)
+  const wants = [{ run: "bun a.ts", before: true }, { run: "bun run check" }, { run: "bun b.ts" }, { page: "#menu", why: "seen" }]
+  const alone = splitProve(wants)
+  eq(alone.now.map(w => w.run ?? w.page).join(), "bun a.ts,bun b.ts,#menu", "a part runs its own tests")
+  eq(alone.later.map(w => w.run).join(), "bun run check", "the whole check waits for the quest")
+  eq(splitProve(wants, [{ prove: [{ run: "bun b.ts" }, { run: "bun a.ts" }] }]).now.map(w => w.run ?? w.page).join(), "bun a.ts,#menu", "what a later part runs is left to it, but never a test that must fail on the old code")
+  const later = { id: "P2", n: 1, what: { run: "bun run check" }, state: "none" as const, why: "Runs once for the whole quest, before the Angel." }
+  const plan = collectQuestProofs([{ n: 1, state: "done", proofs: [later] } as unknown as Task, { n: 2, state: "done", proofs: [later] } as unknown as Task])
+  eq(plan.runWants.map(w => w.run).join(), "bun run check", "the quest runs it exactly once")
 }
 
 clearInterval(renewLoad)
