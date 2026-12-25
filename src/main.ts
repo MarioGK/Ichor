@@ -278,19 +278,17 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
   "people.remove"(x) { access.removePerson(workspace(x.project).id, id(x.user)) },
   typing(x, me) { shared.typing(me, id(x.project)) },
   feast(x, me) {
-    const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
+    const now = Date.now()
+    const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), now)
     const old = get("user", me.id)
+    const mine = all("user").filter(u => u.id === me.id || (me.owner && u.role === "owner"))
     let seedNews: number | undefined
-    if (me.owner) {
-      const owners = all("user").filter(u => u.role === "owner" || u.id === me.id)
-      const hasNews = owners.some(u => typeof u.looked?.[NEWS_KEY] === "number")
-      if (!hasNews) {
-        let bestFeast: number | undefined
-        for (const u of owners) {
-          if (typeof u.feast === "number" && (bestFeast === undefined || u.feast > bestFeast)) bestFeast = u.feast
-        }
-        seedNews = bestFeast ?? at
+    if (!mine.some(u => typeof u.looked?.[NEWS_KEY] === "number")) {
+      let bestFeast: number | undefined
+      for (const u of mine) {
+        if (typeof u.feast === "number" && (bestFeast === undefined || u.feast > bestFeast)) bestFeast = u.feast
       }
+      seedNews = bestFeast ?? (me.owner ? at : now)
     }
     const feast = Math.max(old?.feast ?? 0, at)
     if (seedNews === undefined && old && old.feast === feast) return
@@ -299,17 +297,20 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
       "user",
       old
         ? { ...old, feast, ...(looked !== undefined && { looked }) }
-        : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), feast, ...(looked !== undefined && { looked }) },
+        : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: now, feast, ...(looked !== undefined && { looked }) },
     )
   },
   news(x, me) {
+    if (!me.owner && !isMember(me)) no("Only the owner can do that.")
     const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
     const old = get("user", me.id)
     let prev: number | undefined = typeof old?.looked?.[NEWS_KEY] === "number" ? old.looked[NEWS_KEY] : undefined
-    for (const u of all("user")) {
-      if (u.role !== "owner" && u.id !== me.id) continue
-      const v = u.looked?.[NEWS_KEY]
-      if (typeof v === "number" && (prev === undefined || v > prev)) prev = v
+    if (me.owner) {
+      for (const u of all("user")) {
+        if (u.role !== "owner" && u.id !== me.id) continue
+        const v = u.looked?.[NEWS_KEY]
+        if (typeof v === "number" && (prev === undefined || v > prev)) prev = v
+      }
     }
     if (prev !== undefined && at <= prev) return
     const looked = { ...old?.looked, [NEWS_KEY]: at }
@@ -317,7 +318,7 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
       "user",
       old
         ? { ...old, looked }
-        : { id: me.id, name: "", email: "", role: "owner", at: Date.now(), looked },
+        : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), looked },
     )
   },
   look(x, me) {
