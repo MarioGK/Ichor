@@ -208,10 +208,25 @@ const sampleRoom: Room = {
       need(html.includes('data-tier="live"') && html.includes("gchat-live-mark"), "Delivered quest must render Tier 1 live row")
     } else if (state === "working") {
       need(html.includes('data-tier="run"') && html.includes("gchat-thin-bar"), "Working quest must render Tier 2 compact running row with thin bar")
+    } else if (state === "judging") {
+      need(html.includes("Angel") && !/\bJudge\b/i.test(html), `judging UI must say Angel, not Judge: ${html}`)
     } else if (state === "asking" || state === "push?" || state === "stuck") {
       need(html.includes('data-tier="you"') && html.includes("data-main-button"), `${state} quest must render Tier 3 gold card with action button`)
     }
   }
+
+  // MessageOutcome for judging round 2 says "Angel, round 2" while old stored message text stays verbatim
+  const angelMsgHtml = renderToStaticMarkup(createElement(Message, {
+    m: { id: "m-angel-check", project: project.id, from: "you", by: ownerUser.id, text: "Old message mentioning judge stays unchanged.", at: NOW - 30_000, note: "done", became: { kind: "quest", quest: byKey.judging_round2!.id } },
+    users: [ownerUser],
+    projects: [activeProject],
+    quests,
+    media: [],
+    meId: ownerUser.id,
+    guest: false,
+  }))
+  need(angelMsgHtml.includes("Angel, round 2"), `Judging round 2 outcome sign must say Angel, round 2: ${angelMsgHtml}`)
+  need(angelMsgHtml.includes("Old message mentioning judge stays unchanged."), "Old message text must remain unchanged")
 
   // Wants & behind
   const wantsHtml = renderToStaticMarkup(createElement(QuestLineView, {

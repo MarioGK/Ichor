@@ -93,6 +93,16 @@ function hashSigil(id: string): number {
   return (Math.abs(h) % 24) + 1
 }
 
+/** Normalizes UI-generated status labels to "Angel" (never applied to stored old messages). */
+function asAngel(s: string): string {
+  if (!s || !/judg/i.test(s)) return s
+  return s
+    .replace(/\bJudging\b/g, "With the Angel")
+    .replace(/\bjudging\b/g, "with the Angel")
+    .replace(/\bJudge\b/g, "Angel")
+    .replace(/\bjudge\b/g, "Angel")
+}
+
 /** Formats ETA using `mid` / `at most` from glance.ts v2 via kit's formatEtaParts. */
 export function formatEtaBrief(eta: Eta): string {
   return formatEtaParts(eta).main
@@ -1439,7 +1449,7 @@ function outcomeStateLabel(q: Quest, guest: boolean): { text: string; tone: Tone
     case "posted": return { text: "Posted", tone: "run", pulse: true }
     case "planning": return { text: "Planning", tone: "run", pulse: true }
     case "working": return { text: isBehind(q) ? "Queued" : "Being built", tone: isBehind(q) ? "wait" : "run", pulse: !isBehind(q) }
-    case "judging": return { text: isShortCheck(q) ? "Checking" : `Judge r${q.round}`, tone: "run", pulse: true }
+    case "judging": return { text: isShortCheck(q) ? "Checking" : q.round > 1 ? `Angel, round ${q.round}` : "With the Angel", tone: "run", pulse: true }
     case "pushing": return { text: "Shipping", tone: "run", pulse: true }
     case "going": return { text: "Going live", tone: "run", pulse: true }
     case "delivered": return { text: "Live", tone: "run", live: true }
@@ -1790,7 +1800,7 @@ export const StateLine = memo(function StateLine({
     )
   }
   const words = isLatest && q
-    ? line(
+    ? asAngel(line(
         say(q, tasks, {
           guest,
           ask: project ? project.push === "ask" : undefined,
@@ -1799,7 +1809,7 @@ export const StateLine = memo(function StateLine({
           title: titleOf,
           now,
         }),
-      )
+      ))
     : firstStoredLine(m) || (q ? (q.n !== undefined && !guest ? `Quest ${q.n}: ${q.title}` : q.title) : "Quest updated")
   const iconState = isLatest && q ? q.state : stateLineToQuestState[kind]
   const href = q && !guest ? `#${questPath(q, room)}` : undefined
@@ -1953,7 +1963,7 @@ export const QuestLineView = memo(function QuestLineView({
     }
     add("leader", "Leader", q.leader)
     for (const t of tasks) add(`t-${t.id}`, `Task ${t.n}`, t.run)
-    add("judge", isShortCheck(q) ? "Check" : "Judge", q.judge)
+    add("judge", isShortCheck(q) ? "Check" : "Angel", q.judge)
     return out
   }, [owner, agentHref, unfolded, q, tasks])
 
@@ -2104,8 +2114,8 @@ export const QuestLineView = memo(function QuestLineView({
 
   // --- TIER 2: RUNNING / WAITING QUEST -> Compact living row + 1-line status + thin 3px bar + ETA ---
   if (!isGoldCard) {
-    const nowText = status?.now || resolvedGlance?.gets || badge(q, { guest: !owner })
-    const rightLabel = eta ? formatEtaBrief(eta) : (resolvedGlance?.state || badge(q, { guest: !owner }))
+    const nowText = asAngel(status?.now || resolvedGlance?.gets || badge(q, { guest: !owner }))
+    const rightLabel = eta ? formatEtaBrief(eta) : asAngel(resolvedGlance?.state || badge(q, { guest: !owner }))
     const rowContent = (
       <>
         <SigilFrame
@@ -2195,7 +2205,7 @@ export const QuestLineView = memo(function QuestLineView({
                 {q.n !== undefined && <span className="gchat-qrow-num">#{q.n}</span>}
                 {q.title}
               </span>
-              <span className="gchat-qcard-you">{status?.you || status?.now || ""}</span>
+              <span className="gchat-qcard-you">{asAngel(status?.you || status?.now || "")}</span>
             </span>
           </a>
           {chevronBtn}
