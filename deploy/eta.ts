@@ -1,20 +1,32 @@
+#!/usr/bin/env bun
 /**
- * Replays delivered quests in strict chronological order (zero peeking into the future),
- * compares multiple ETA methods in a table (median factor error of `mid`, 8-in-10 `<= high`,
- * and range width), and reports the kept model from src/web/game/glance.ts alongside today's
- * usual() baseline from src/status.ts.
+ * Replays delivered quests in strict chronological order (zero future leakage),
+ * compares BEFORE baselines (old usual() step ranges, all-quest median, like-sized quests)
+ * against AFTER (the automatically chosen estimator from src/eta.ts & src/status.ts)
+ * and all candidate ways, counting both moments and each quest once.
  *
- * Usage: bun deploy/eta.ts [dir]
+ * Usage: bun run eta [WORKSPACE] [--file F] [--save F] [--json]
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs"
-import { join } from "node:path"
-import { inferCause, past } from "../src/history.ts"
-import { steps, usual } from "../src/status.ts"
-import type { Quest, Task } from "../src/types.ts"
-import { estimateEta, etaModel } from "../src/web/game/glance.ts"
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import {
+  asOf,
+  beginsWithPosted,
+  buildForecast,
+  estimateOwn,
+  WAY_IDS,
+  WAY_LABELS,
+  workingMs,
+  type EtaStepId,
+  type WayId,
+} from "../src/eta.ts"
+import { steps, usual, type StepId } from "../src/status.ts"
+import type { Happened, Project, Quest, Run, Task } from "../src/types.ts"
+import { project as madeUpProject, quests as madeUpQuests, tasks as madeUpTasks } from "./made-up.ts"
 
 export type RawQuestFile = Quest & { tasks?: Task[]; say?: unknown }
 
+/** Loads raw `r*.raw` quest dumps from a directory (kept for gallery & glance tests). */
 export function loadRawQuests(dir = "/tmp/quest-review"): { quests: Quest[]; tasks: Task[] } {
   if (!existsSync(dir)) return { quests: [], tasks: [] }
   const files = readdirSync(dir)
@@ -34,530 +46,683 @@ export function loadRawQuests(dir = "/tmp/quest-review"): { quests: Quest[]; tas
   return { quests, tasks }
 }
 
-const workMinutesOf = (p: ReturnType<typeof past>) =>
-  p.parts.planning + p.parts.preparing + p.parts.building + p.parts.repairing + p.parts.judging + p.parts.live
-
-function beginsWithPosted(q: Quest): boolean {
-  const ev = q.events
-  if (!ev?.length) return false
-  let first = ev[0]!
-  for (let i = 1; i < ev.length; i++) if (ev[i]!.at < first.at) first = ev[i]!
-  return first.what === "posted"
-}
-
-const medianOf = (xs: number[]): number => {
-  if (!xs.length) return 0
-  const s = [...xs].sort((a, b) => a - b)
-  const mid = Math.floor(s.length / 2)
-  return s.length % 2 === 1 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2
-}
-
-/** Factor error between real and predicted working minutes (1.0 = exact, whole-minute floor). */
+/** Factor error between real and predicted working minutes (1.0 = exact, 1-min floor). */
 export function factorError(actualMin: number, midMin: number): number {
   const a = Math.max(1, actualMin)
   const m = Math.max(1, midMin)
   return Math.max(a / m, m / a)
 }
 
-type StageKey = "working" | "repair" | "judging" | "short" | "pushing"
-
-type Checkpoint = {
-  questN: number
-  stage: StageKey
-  label: string
-  at: number
-  actualMin: number
-  qSnap: Quest
-  visibleTasks: Task[]
+export type SanitizedHistory = {
+  version: 1
+  quests: Quest[]
+  tasks: Task[]
 }
 
-function buildCheckpoints(delivered: readonly Quest[], tasks: readonly Task[]): Checkpoint[] {
-  const out: Checkpoint[] = []
-  for (const q of delivered) {
-    if (!beginsWithPosted(q)) continue
-    const evs = [...(q.events ?? [])].sort((a, b) => a.at - b.at)
-    const qt = tasks.filter(t => t.quest === q.id)
-    const end = q.ended ?? q.at
-    const fullWork = workMinutesOf(past(q, qt, end))
+const VALID_WHO = new Set(["leader", "task", "check", "judge"])
 
-    type RawCp = {
-      stage: StageKey
-      label: string
-      at: number
-      state: Quest["state"]
-      round: number
-      short?: boolean
-      judgeStart?: number
-      pushed?: number
+/**
+ * Strips all private text (titles, goals, words, briefs, reasons, file names, URLs,
+ * server names, threads, people) and replaces all IDs with neutral ones.
+ */
+export function sanitizeHistory(quests: readonly Quest[], tasks: readonly Task[]): SanitizedHistory {
+  const projIds = new Map<string, string>()
+  const serverIds = new Map<string, string>()
+  const questIds = new Map<string, { id: string; n: number }>()
+  const questNumByProject = new Map<string, Map<number, number>>()
+
+  const neutralProject = (pid: string): string => {
+    let v = projIds.get(pid)
+    if (!v) {
+      v = `p${projIds.size + 1}`
+      projIds.set(pid, v)
     }
-    const rawCps: RawCp[] = []
-    const doneNs = new Set<number>()
-    let round = 1
-    let isShort = false
-
-    for (const e of evs) {
-      if (e.what === "planned") {
-        isShort = false
-        rawCps.push({ stage: "working", label: "working:start", at: e.at, state: "working", round })
-      } else if (e.what === "begun" && e.n !== undefined) {
-        const t = qt.find(x => x.n === e.n)
-        if (t?.run?.ended && t.run.ended - t.run.started > 12 * 60_000) {
-          const midAt = Math.round((t.run.started + t.run.ended) / 2)
-          const st: StageKey = t.role === "repair" || round > 1 ? "repair" : "working"
-          rawCps.push({ stage: st, label: `${st}:run`, at: midAt, state: "working", round })
-        }
-      } else if (e.what === "done" && e.n !== undefined) {
-        doneNs.add(e.n)
-        if (qt.some(t => t.role !== "repair" && !doneNs.has(t.n))) {
-          const st: StageKey = round > 1 ? "repair" : "working"
-          rawCps.push({ stage: st, label: `${st}:mid`, at: e.at, state: "working", round })
-        }
-      } else if (e.what === "again" && e.who === "judge" && e.cause === "merge" && e.from === "clean") {
-        isShort = true
-      } else if (e.what === "judge") {
-        const st: StageKey = isShort ? "short" : "judging"
-        rawCps.push({
-          stage: st,
-          label: isShort ? "short" : `judging:r${round}`,
-          at: e.at,
-          state: "judging",
-          round,
-          short: isShort,
-          judgeStart: e.at,
-        })
-      } else if (e.what === "back") {
-        isShort = false
-        if (inferCause(e) !== "merge") round++
-        rawCps.push({ stage: "repair", label: `repair:r${round}`, at: e.at, state: "working", round })
-      } else if (e.what === "pushing") {
-        isShort = false
-        rawCps.push({ stage: "pushing", label: "pushing", at: e.at, state: "pushing", round, pushed: e.at })
-      }
-    }
-
-    rawCps.sort((a, b) => a.at - b.at)
-    for (const cp of rawCps) {
-      const doneAtCp = new Set<number>()
-      for (const e of evs) if (e.at <= cp.at && e.what === "done" && e.n !== undefined) doneAtCp.add(e.n)
-      const visibleTasks: Task[] = qt
-        .filter(t => t.role !== "repair" || (t.run && t.run.started <= cp.at + 60_000))
-        .map(t => ({
-          ...t,
-          state: doneAtCp.has(t.n)
-            ? "done"
-            : t.run && t.run.started <= cp.at
-              ? "running"
-              : "waiting",
-          run: t.run && t.run.started <= cp.at
-            ? { ...t.run, ended: t.run.ended && t.run.ended <= cp.at ? t.run.ended : undefined }
-            : undefined,
-          check: t.check && t.check.started <= cp.at
-            ? { ...t.check, ended: t.check.ended && t.check.ended <= cp.at ? t.check.ended : undefined }
-            : undefined,
-        }))
-      if (cp.stage === "repair" && !visibleTasks.some(t => t.state !== "done")) {
-        visibleTasks.push({
-          id: `${q.id}-repair-snap`,
-          quest: q.id,
-          n: 999,
-          title: "Repair what the judge found",
-          brief: "",
-          role: "repair",
-          after: [],
-          state: "waiting",
-          tries: 0,
-        })
-      }
-
-      const qSnap: Quest = {
-        ...q,
-        state: cp.state,
-        round: cp.round,
-        short: cp.short ? { judged: q.commit ?? "judged" } : undefined,
-        ended: undefined,
-        pushed: cp.pushed,
-        judge: cp.judgeStart
-          ? { server: "s", thread: "th", link: "", model: "m", started: cp.judgeStart }
-          : undefined,
-        events: evs.filter(e => e.at <= cp.at),
-      }
-      const beforeWork = workMinutesOf(past({ ...q, ended: undefined }, qt, cp.at))
-      const actualMin = Math.max(0, fullWork - beforeWork)
-      out.push({ questN: q.n, stage: cp.stage, label: cp.label, at: cp.at, actualMin, qSnap, visibleTasks })
-    }
+    return v
   }
-  return out
-}
-
-// --- Experimental candidate methods for comparison table ---
-
-type Sample = { v: number; w: number }
-function wq(items: Sample[], p: number): number {
-  if (!items.length) return 0
-  if (items.length === 1) return items[0]!.v
-  const s = [...items].sort((a, b) => a.v - b.v)
-  const tot = s.reduce((a, x) => a + x.w, 0)
-  if (tot <= 0) return 0
-  let cum = 0
-  for (let i = 0; i < s.length; i++) {
-    const prev = cum
-    cum += s[i]!.w
-    const mid = (prev + cum) / 2
-    if (mid / tot >= p) {
-      if (i === 0) return s[0]!.v
-      const pm = (prev - s[i - 1]!.w / 2) / tot
-      const cm = mid / tot
-      return s[i - 1]!.v + (s[i]!.v - s[i - 1]!.v) * Math.max(0, Math.min(1, cm > pm ? (p - pm) / (cm - pm) : 0))
+  const neutralServer = (s?: string): string => {
+    if (!s) return "s1"
+    let v = serverIds.get(s)
+    if (!v) {
+      v = `s${serverIds.size + 1}`
+      serverIds.set(s, v)
     }
+    return v
   }
-  return s[s.length - 1]!.v
-}
-
-export type MethodRow = {
-  name: string
-  n: number
-  midCount: number
-  medFactor: number
-  leHighPct: number
-  questLeHighPct: number
-  inRangePct: number
-  medWidth: number
-  byStageFactor: Partial<Record<StageKey, number>>
-}
-
-function evaluateMethods(delivered: readonly Quest[], tasks: readonly Task[], cps: readonly Checkpoint[], slots = 2): MethodRow[] {
-  // Precompute per-quest stage remaining samples for plain-median baseline.
-  const qStageRem = new Map<string, Partial<Record<StageKey, number>>>()
-  for (const q of delivered) {
-    if (!beginsWithPosted(q)) continue
-    const qt = tasks.filter(t => t.quest === q.id)
-    const evs = [...(q.events ?? [])].sort((a, b) => a.at - b.at)
-    const fullWork = workMinutesOf(past(q, qt, q.ended ?? q.at))
-    const remAt = (at: number) => Math.max(0.2, fullWork - workMinutesOf(past({ ...q, ended: undefined }, qt, at)))
-    const entry: Partial<Record<StageKey, number>> = {}
-    const pl = evs.find(e => e.what === "planned")
-    if (pl) entry.working = remAt(pl.at)
-    const fj = evs.find(e => e.what === "judge")
-    if (fj) entry.judging = remAt(fj.at)
-    const fb = evs.find(e => e.what === "back" && inferCause(e) !== "merge")
-    if (fb) entry.repair = remAt(fb.at)
-    const lp = [...evs].reverse().find(e => e.what === "pushing")
-    if (lp) entry.pushing = remAt(lp.at)
-    qStageRem.set(q.id, entry)
-  }
-
-  const runVariant = (
-    name: string,
-    evalCp: (cp: Checkpoint, prior: Quest[]) => { low: number; mid?: number; high: number } | undefined,
-  ): MethodRow => {
-    const factors: number[] = []
-    const widths: number[] = []
-    const stFactors: Record<StageKey, number[]> = { working: [], repair: [], judging: [], short: [], pushing: [] }
-    const perQuest = new Map<number, { hit: number; tot: number }>()
-    let n = 0
-    let leHi = 0
-    let inRg = 0
-    for (const cp of cps) {
-      const prior = delivered.filter(o => o.id !== cp.qSnap.id && (o.ended ?? o.at) <= cp.at)
-      const est = evalCp(cp, prior)
-      if (!est) continue
-      n++
-      const pq = perQuest.get(cp.questN) ?? { hit: 0, tot: 0 }
-      pq.tot++
-      if (cp.actualMin <= est.high) { leHi++; pq.hit++ }
-      perQuest.set(cp.questN, pq)
-      if (cp.actualMin >= est.low && cp.actualMin <= est.high) inRg++
-      widths.push(est.high - est.low)
-      if (est.mid !== undefined) {
-        const f = factorError(cp.actualMin, est.mid)
-        factors.push(f)
-        stFactors[cp.stage].push(f)
-      }
-    }
-    let qRateSum = 0
-    for (const pq of perQuest.values()) qRateSum += pq.hit / pq.tot
-    const questLeHighPct = perQuest.size ? (qRateSum / perQuest.size) * 100 : 0
-    const byStageFactor: Partial<Record<StageKey, number>> = {}
-    for (const k of ["working", "repair", "judging", "short", "pushing"] as const) {
-      if (stFactors[k].length) byStageFactor[k] = medianOf(stFactors[k])
-    }
+  const cleanRun = (r?: Run): Run | undefined => {
+    if (!r) return undefined
     return {
-      name,
-      n,
-      midCount: factors.length,
-      medFactor: medianOf(factors),
-      leHighPct: n ? (leHi / n) * 100 : 0,
-      questLeHighPct,
-      inRangePct: n ? (inRg / n) * 100 : 0,
-      medWidth: medianOf(widths),
-      byStageFactor,
+      server: neutralServer(r.server),
+      thread: "",
+      link: "",
+      model: r.model || "",
+      started: r.started,
+      ...(r.ended !== undefined && { ended: r.ended }),
     }
   }
 
-  const forceMid = (est: { low: number; mid?: number; high: number } | undefined) =>
-    est ? { ...est, mid: est.mid ?? Math.max(1, Math.round((est.low + est.high) * 0.45)) } : undefined
+  const sortedQuests = [...quests].sort((a, b) => (a.ended ?? a.at) - (b.ended ?? b.at) || a.n - b.n)
+  for (let i = 0; i < sortedQuests.length; i++) {
+    const q = sortedQuests[i]!
+    const pn = neutralProject(q.project)
+    const numMap = questNumByProject.get(pn) ?? new Map<number, number>()
+    const nn = numMap.size + 1
+    numMap.set(q.n, nn)
+    questNumByProject.set(pn, numMap)
+    questIds.set(q.id, { id: `${pn}-q${nn}`, n: nn })
+  }
 
-  const rows: MethodRow[] = []
+  const outQuests: Quest[] = []
+  for (let i = 0; i < sortedQuests.length; i++) {
+    const q = sortedQuests[i]!
+    const pn = neutralProject(q.project)
+    const qInfo = questIds.get(q.id)!
+    const numMap = questNumByProject.get(pn)!
+    const remapNums = (nums?: number[]) => {
+      if (!nums?.length) return undefined
+      const mapped = nums.map(n => numMap.get(n)).filter((n): n is number => n !== undefined)
+      return mapped.length ? mapped : undefined
+    }
+    const events: Happened[] | undefined = q.events?.map(e => ({
+      at: e.at,
+      what: e.what,
+      ...(e.n !== undefined && { n: e.n }),
+      ...(e.who && VALID_WHO.has(e.who) && { who: e.who }),
+      ...(e.server && { server: neutralServer(e.server) }),
+      ...(e.model && { model: e.model }),
+      ...(e.cause && { cause: e.cause }),
+      ...(e.step && { step: e.step }),
+      ...(e.from && { from: e.from }),
+    }))
+    const behind = remapNums(q.behind)
+    const after = remapNums(q.after)
+    outQuests.push({
+      id: qInfo.id,
+      n: qInfo.n,
+      project: pn,
+      title: "",
+      goal: "",
+      state: q.state,
+      ...(q.before && { before: q.before }),
+      round: q.round,
+      ...(q.merges !== undefined && { merges: q.merges }),
+      ...(q.ready !== undefined && { ready: q.ready }),
+      ...(behind && { behind }),
+      ...(after && { after }),
+      ...(q.anyway && { anyway: true }),
+      ...(q.pushed !== undefined && { pushed: q.pushed }),
+      ...(q.plan && {
+        plan: {
+          summary: "",
+          tests: [],
+          risks: [],
+          assumed: [],
+          ...(q.plan.hard !== undefined && { hard: q.plan.hard }),
+        },
+      }),
+      ...(q.files?.length && { files: q.files.map((_, idx) => `f${idx + 1}`) }),
+      ...(q.leader && { leader: cleanRun(q.leader) }),
+      ...(q.judge && { judge: cleanRun(q.judge) }),
+      ...(q.short && { short: { judged: "1", ...(q.short.by && { by: cleanRun(q.short.by) }) } }),
+      at: q.at,
+      ...(q.ended !== undefined && { ended: q.ended }),
+      ...(events && { events }),
+    })
+  }
 
-  // 1. Plain stage median baseline (equal weight per stage).
-  rows.push(
-    runVariant("1. Plain stage median", (cp, prior) => {
-      if (prior.filter(beginsWithPosted).length < 4) return undefined
-      const vals: Sample[] = []
-      for (const q of prior) {
-        const v = qStageRem.get(q.id)?.[cp.stage]
-        if (v !== undefined) vals.push({ v, w: 1 })
-      }
-      if (vals.length < 3) return undefined
-      const lo = Math.max(0, Math.floor(wq(vals, 0.2)))
-      const mid = Math.max(1, Math.round(wq(vals, 0.5)))
-      const hi = Math.max(mid, Math.ceil(wq(vals, 0.8)))
-      return { low: lo, mid, high: hi }
-    }),
-  )
+  const outTasks: Task[] = []
+  const seenPerQuest = new Map<string, number>()
+  for (let i = 0; i < tasks.length; i++) {
+    const t = tasks[i]!
+    const qInfo = questIds.get(t.quest)
+    if (!qInfo) continue
+    const seq = (seenPerQuest.get(qInfo.id) ?? 0) + 1
+    seenPerQuest.set(qInfo.id, seq)
+    const run = cleanRun(t.run)
+    const check = cleanRun(t.check)
+    outTasks.push({
+      id: `${qInfo.id}-t${seq}`,
+      quest: qInfo.id,
+      n: t.n,
+      title: "",
+      brief: "",
+      ...(t.role && { role: t.role }),
+      ...(t.model && { model: t.model }),
+      ...(t.files?.length && { files: t.files.map((_, idx) => `f${idx + 1}`) }),
+      after: [...t.after],
+      ...(t.held?.length && { held: t.held.map((h, idx) => ({ n: h.n, file: `f${idx + 1}` })) }),
+      state: t.state,
+      tries: t.tries,
+      ...(run && { run }),
+      ...(check && { check }),
+    })
+  }
 
-  // 2. DAG seq+par only (uniform task median, equal weights, no features/elapsed/hazard).
-  rows.push(
-    runVariant("2. DAG seq+par (uniform)", (cp, prior) => {
-      const m = etaModel(prior, tasks, cp.qSnap.project, undefined, {
-        now: cp.at, equalWeights: true, useTaskFeatures: false, useElapsed: false, useRoundHazard: false,
-      })
-      return forceMid(estimateEta(cp.qSnap, cp.visibleTasks, m, cp.at, slots))
-    }),
-  )
-
-  // 3. + Task features (role, model, brief size, file count, difficulty).
-  rows.push(
-    runVariant("3. + Task features", (cp, prior) => {
-      const m = etaModel(prior, tasks, cp.qSnap.project, undefined, {
-        now: cp.at, equalWeights: true, useTaskFeatures: true, useElapsed: false, useRoundHazard: false,
-      })
-      return forceMid(estimateEta(cp.qSnap, cp.visibleTasks, m, cp.at, slots))
-    }),
-  )
-
-  // 4. + Elapsed survival (running step time spent).
-  rows.push(
-    runVariant("4. + Elapsed survival", (cp, prior) => {
-      const m = etaModel(prior, tasks, cp.qSnap.project, undefined, {
-        now: cp.at, equalWeights: true, useTaskFeatures: true, useElapsed: true, useRoundHazard: false,
-      })
-      return forceMid(estimateEta(cp.qSnap, cp.visibleTasks, m, cp.at, slots))
-    }),
-  )
-
-  // 5. + Round & findings hazard (all signals, equal weights).
-  rows.push(
-    runVariant("5. + Round hazard (equal)", (cp, prior) => {
-      const m = etaModel(prior, tasks, cp.qSnap.project, undefined, {
-        now: cp.at, equalWeights: true, useTaskFeatures: true, useElapsed: true, useRoundHazard: true,
-      })
-      return forceMid(estimateEta(cp.qSnap, cp.visibleTasks, m, cp.at, slots))
-    }),
-  )
-
-  // 6. + Age decay (4h half-life, newer quests count much more).
-  rows.push(
-    runVariant("6. + Age 4h half-life", (cp, prior) => {
-      const m = etaModel(prior, tasks, cp.qSnap.project, undefined, { now: cp.at, ageHalfLifeHours: 4 })
-      return forceMid(estimateEta(cp.qSnap, cp.visibleTasks, m, cp.at, slots))
-    }),
-  )
-
-  // 7. Today only (same UTC calendar day).
-  rows.push(
-    runVariant("7. Today only (same day)", (cp, prior) => {
-      const m = etaModel(prior, tasks, cp.qSnap.project, undefined, { now: cp.at, todayOnly: true })
-      return forceMid(estimateEta(cp.qSnap, cp.visibleTasks, m, cp.at, slots))
-    }),
-  )
-
-  // 8. Kept (glance.ts): DAG + features + elapsed + hazard + rank decay 0.96 + at-most gate (>1.6).
-  rows.push(
-    runVariant("8. Kept (glance.ts)", (cp, prior) => {
-      const m = etaModel(prior, tasks, cp.qSnap.project, undefined, { now: cp.at })
-      return estimateEta(cp.qSnap, cp.visibleTasks, m, cp.at, slots)
-    }),
-  )
-
-  return rows
+  return { version: 1, quests: outQuests, tasks: outTasks }
 }
 
-export type CheckpointResult = {
-  questN: number
-  stage: StageKey
-  label: string
-  actualMin: number
-  low: number
-  mid?: number
-  high: number
-  leHigh: boolean
-  inRange: boolean
-  factor?: number
+// --- Metrics & Replay Engine ---
+
+const STEP_IDS: readonly StepId[] = ["plan", "build", "check", "judge", "live"]
+const STEP_LABELS: Record<StepId, string> = {
+  plan: "Plan",
+  build: "Build",
+  check: "Check",
+  judge: "Angel",
+  live: "Live",
 }
 
-export type ReplayReport = {
+const medianOf = (xs: readonly number[]): number => {
+  if (!xs.length) return 0
+  const s = [...xs].sort((a, b) => a - b)
+  const mid = Math.floor(s.length / 2)
+  return s.length % 2 === 1 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2
+}
+
+export type EvalRow = {
+  way: string
+  n: number
+  inside: number
+  atMost: number
+  questsN: number
+  questInsidePct: number
+  questAtMostPct: number
+  medFactor: number
+  medWide: number
+}
+
+export type QuestReplayLine = {
+  n: number
+  way: WayId
+  toldLowMin: number
+  toldMidMin: number
+  toldHighMin: number
+  realMin: number
+  inside: boolean
+  momentsInside: number
+  momentsTotal: number
+}
+
+export type FullReplayReport = {
+  source: string
+  madeUp: boolean
   totalQuests: number
   deliveredQuests: number
-  baselineHits: number
-  baselineTotal: number
-  baselineNonLiveHits: number
-  baselineNonLiveTotal: number
-  methods: MethodRow[]
-  results: CheckpointResult[]
-  leHighHits: number
-  inRangeHits: number
-  total: number
-  abstained: number
-  medFactor: number
-  medWidthMin: number
-  avgWidthMin: number
-  byStage: Record<string, { leHigh: number; inRange: number; total: number; medFactor?: number; medWidth: number }>
+  qualifyingQuests: number
+  beforeWhole: EvalRow[]
+  afterWhole: EvalRow
+  allWays: EvalRow[]
+  beforeSteps: Record<StepId, EvalRow>
+  afterSteps: Record<StepId, EvalRow>
+  perQuest: QuestReplayLine[]
+  aimReachedMoments: boolean
+  aimReachedQuests: boolean
 }
 
-export function replayEta(quests: readonly Quest[], tasks: readonly Task[], slots = 2): ReplayReport {
-  const delivered = quests
-    .filter(q => q.state === "delivered")
-    .sort((a, b) => (a.ended ?? a.at) - (b.ended ?? b.at))
+type MomentEval = {
+  questN: number
+  at: number
+  kind: "posted" | "planned" | "done" | "judge" | "back" | "passed"
+  step: EtaStepId
+  actualMin: number
+  actualStepMin: number
+  lowMin: number
+  midMin: number
+  highMin: number
+  stepMidMin: number
+  stepHighMin: number
+  way: WayId
+}
 
-  // Old usual() baseline.
-  let baselineHits = 0
-  let baselineTotal = 0
-  let baselineNonLiveHits = 0
-  let baselineNonLiveTotal = 0
-  for (let i = 0; i < delivered.length; i++) {
-    const prior = delivered.slice(0, i)
-    const u = usual(prior, tasks as Task[])
-    const q = delivered[i]!
-    const qt = tasks.filter(t => t.quest === q.id)
+function summarizeMoments(way: string, items: readonly MomentEval[]): EvalRow {
+  const n = items.length
+  let inside = 0
+  let atMost = 0
+  const factors: number[] = []
+  const widths: number[] = []
+  const byQ = new Map<number, { inCnt: number; hiCnt: number; tot: number }>()
+
+  for (let i = 0; i < n; i++) {
+    const it = items[i]!
+    const isIn = it.actualMin >= it.lowMin && it.actualMin <= it.highMin
+    const isHi = it.actualMin <= it.highMin
+    if (isIn) inside++
+    if (isHi) atMost++
+    factors.push(factorError(it.actualMin, it.midMin))
+    widths.push(it.highMin / Math.max(0.1, it.midMin))
+    const pq = byQ.get(it.questN) ?? { inCnt: 0, hiCnt: 0, tot: 0 }
+    pq.tot++
+    if (isIn) pq.inCnt++
+    if (isHi) pq.hiCnt++
+    byQ.set(it.questN, pq)
+  }
+
+  let qInSum = 0
+  let qHiSum = 0
+  for (const pq of byQ.values()) {
+    qInSum += pq.inCnt / pq.tot
+    qHiSum += pq.hiCnt / pq.tot
+  }
+  const questsN = byQ.size
+  return {
+    way,
+    n,
+    inside,
+    atMost,
+    questsN,
+    questInsidePct: questsN ? (qInSum / questsN) * 100 : 0,
+    questAtMostPct: questsN ? (qHiSum / questsN) * 100 : 0,
+    medFactor: medianOf(factors),
+    medWide: medianOf(widths),
+  }
+}
+
+/**
+ * Replays delivered quests strictly chronologically: at each moment (posted, planned,
+ * each task done, each Angel start, each back, passed), uses ONLY quests ended <= moment.at.
+ */
+export function replayHistory(
+  quests: readonly Quest[],
+  tasks: readonly Task[],
+  source: string,
+  madeUp = false,
+): FullReplayReport {
+  const delivered = quests
+    .filter(q => q.state === "delivered" && !q.report)
+    .sort((a, b) => (a.ended ?? a.at) - (b.ended ?? b.at) || a.n - b.n)
+  const qualifying = delivered.filter(beginsWithPosted)
+
+  const tasksByQuest = new Map<string, Task[]>()
+  for (const t of tasks) {
+    const arr = tasksByQuest.get(t.quest)
+    if (arr) arr.push(t)
+    else tasksByQuest.set(t.quest, [t])
+  }
+
+  // BEFORE: old usual() step ranges at the start of each step (strictly prior quests only).
+  const oldStepEvals: Record<StepId, MomentEval[]> = { plan: [], build: [], check: [], judge: [], live: [] }
+  for (let i = 0; i < qualifying.length; i++) {
+    const q = qualifying[i]!
+    const prior = qualifying.filter(o => o.id !== q.id && (o.ended ?? o.at) <= q.at)
+    const u = usual(prior, tasks as Task[], q.project)
+    const qt = tasksByQuest.get(q.id) ?? []
     const st = steps(q, qt, q.ended ?? q.at)
     for (const s of st) {
       const r = u[s.step]
       if (!r || s.ms === undefined) continue
-      const actual = s.ms / 60_000
-      const rounded = Math.round(actual)
-      baselineTotal++
-      if (actual >= r.low && actual <= r.high) baselineHits++
-      if (s.step !== "live") {
-        baselineNonLiveTotal++
-        if (rounded >= r.low && rounded <= r.high) baselineNonLiveHits++
+      const actualMin = s.ms / 60_000
+      const midMin = Math.max(0.5, (r.low + r.high) / 2)
+      oldStepEvals[s.step].push({
+        questN: q.n,
+        at: q.at,
+        kind: "posted",
+        step: s.step,
+        actualMin,
+        actualStepMin: actualMin,
+        lowMin: r.low,
+        midMin,
+        highMin: Math.max(r.high, midMin),
+        stepMidMin: midMin,
+        stepHighMin: Math.max(r.high, midMin),
+        way: "median",
+      })
+    }
+  }
+
+  // AFTER + all candidate ways across all replay moments.
+  const chosenEvals: MomentEval[] = []
+  const byWayEvals: Record<WayId, MomentEval[]> = {
+    median: [],
+    size: [],
+    "parts-eq": [],
+    "parts-r90": [],
+    "parts-r80": [],
+    "mc-r90": [],
+    "mc-r80": [],
+  }
+  const afterStepEvals: Record<StepId, MomentEval[]> = { plan: [], build: [], check: [], judge: [], live: [] }
+  const perQuest: QuestReplayLine[] = []
+
+  const REPLAY_KINDS = new Set(["posted", "planned", "done", "judge", "back", "passed"])
+
+  for (let i = 0; i < qualifying.length; i++) {
+    const q = qualifying[i]!
+    const qt = tasksByQuest.get(q.id) ?? []
+    const end = q.ended ?? q.at
+    const evs = [...(q.events ?? [])].sort((a, b) => a.at - b.at)
+    const seen = new Set<string>()
+    const qChosen: MomentEval[] = []
+
+    for (let k = 0; k < evs.length; k++) {
+      const e = evs[k]!
+      if (!REPLAY_KINDS.has(e.what)) continue
+      const mk = `${e.what}:${e.at}`
+      if (seen.has(mk)) continue
+      seen.add(mk)
+
+      const prior = delivered.filter(o => o.id !== q.id && (o.ended ?? o.at) <= e.at)
+      const fc = buildForecast(prior, tasks, q.project)
+      if (!fc) continue
+
+      const snap = asOf(q, qt, e.at)
+      const actualMin = Math.max(0.1, workingMs(q, qt, e.at, end) / 60_000)
+
+      // Compute actual remaining working time for the current step.
+      const stepEndAt = (() => {
+        if (e.what === "posted") return evs.find(x => x.at > e.at && x.what === "planned")?.at ?? end
+        if (snap.stage === "plan") return evs.find(x => x.at > e.at && x.what === "planned")?.at ?? end
+        if (snap.stage === "build" || snap.stage === "repair") {
+          return evs.find(x => x.at > e.at && (x.what === "judge" || x.what === "passed" || x.what === "delivered"))?.at ?? end
+        }
+        if (snap.stage === "judge" || snap.stage === "short") {
+          return evs.find(x => x.at > e.at && (x.what === "passed" || x.what === "back" || x.what === "delivered"))?.at ?? end
+        }
+        return end
+      })()
+      const actualStepMin = Math.max(0.1, workingMs(q, qt, e.at, Math.max(e.at, stepEndAt)) / 60_000)
+
+      const chosenEst = estimateOwn(snap.quest, snap.tasks, fc, e.at, undefined, snap.lastBackCause)
+      const cEv: MomentEval = {
+        questN: q.n,
+        at: e.at,
+        kind: e.what as MomentEval["kind"],
+        step: chosenEst.step,
+        actualMin,
+        actualStepMin,
+        lowMin: chosenEst.lowMs / 60_000,
+        midMin: chosenEst.middleMs / 60_000,
+        highMin: chosenEst.highMs / 60_000,
+        stepMidMin: chosenEst.stepMiddleMs / 60_000,
+        stepHighMin: chosenEst.stepHighMs / 60_000,
+        way: chosenEst.way,
+      }
+      chosenEvals.push(cEv)
+      qChosen.push(cEv)
+
+      // Step evaluation at start of each step (posted -> plan, planned -> build, judge -> judge, passed -> live).
+      if (
+        (e.what === "posted" && chosenEst.step === "plan")
+        || (e.what === "planned" && chosenEst.step === "build")
+        || (e.what === "judge" && chosenEst.step === "judge")
+        || (e.what === "passed" && chosenEst.step === "live")
+      ) {
+        const sLow = Math.max(0.1, cEv.stepMidMin * (cEv.lowMin / Math.max(0.1, cEv.midMin)))
+        afterStepEvals[chosenEst.step].push({
+          ...cEv,
+          actualMin: actualStepMin,
+          lowMin: sLow,
+          midMin: cEv.stepMidMin,
+          highMin: cEv.stepHighMin,
+        })
+      }
+
+      for (let wi = 0; wi < WAY_IDS.length; wi++) {
+        const wid = WAY_IDS[wi]!
+        const est = estimateOwn(snap.quest, snap.tasks, fc, e.at, wid, snap.lastBackCause)
+        byWayEvals[wid].push({
+          questN: q.n,
+          at: e.at,
+          kind: e.what as MomentEval["kind"],
+          step: est.step,
+          actualMin,
+          actualStepMin,
+          lowMin: est.lowMs / 60_000,
+          midMin: est.middleMs / 60_000,
+          highMin: est.highMs / 60_000,
+          stepMidMin: est.stepMiddleMs / 60_000,
+          stepHighMin: est.stepHighMs / 60_000,
+          way: wid,
+        })
       }
     }
-  }
 
-  const cps = buildCheckpoints(delivered, tasks)
-  const methods = evaluateMethods(delivered, tasks, cps, slots)
-
-  const results: CheckpointResult[] = []
-  let abstained = 0
-  const byStageRaw: Record<string, { leHigh: number; inRange: number; total: number; factors: number[]; widths: number[] }> = {}
-
-  for (const cp of cps) {
-    const prior = delivered.filter(o => o.id !== cp.qSnap.id && (o.ended ?? o.at) <= cp.at)
-    const model = etaModel(prior, tasks, cp.qSnap.project, undefined, { now: cp.at })
-    const est = estimateEta(cp.qSnap, cp.visibleTasks, model, cp.at, slots)
-    if (!est) { abstained++; continue }
-    const leHigh = cp.actualMin <= est.high
-    const inRange = cp.actualMin >= est.low && cp.actualMin <= est.high
-    const factor = est.mid !== undefined ? factorError(cp.actualMin, est.mid) : undefined
-    results.push({
-      questN: cp.questN,
-      stage: cp.stage,
-      label: cp.label,
-      actualMin: cp.actualMin,
-      low: est.low,
-      mid: est.mid,
-      high: est.high,
-      leHigh,
-      inRange,
-      factor,
-    })
-    const cur = byStageRaw[cp.stage] ?? { leHigh: 0, inRange: 0, total: 0, factors: [], widths: [] }
-    cur.total++
-    if (leHigh) cur.leHigh++
-    if (inRange) cur.inRange++
-    if (factor !== undefined) cur.factors.push(factor)
-    cur.widths.push(est.high - est.low)
-    byStageRaw[cp.stage] = cur
-  }
-
-  const total = results.length
-  const leHighHits = results.filter(r => r.leHigh).length
-  const inRangeHits = results.filter(r => r.inRange).length
-  const allFactors = results.map(r => r.factor).filter((f): f is number => f !== undefined)
-  const allWidths = results.map(r => r.high - r.low)
-  const byStage: ReplayReport["byStage"] = {}
-  for (const [k, v] of Object.entries(byStageRaw)) {
-    byStage[k] = {
-      leHigh: v.leHigh,
-      inRange: v.inRange,
-      total: v.total,
-      ...(v.factors.length > 0 && { medFactor: medianOf(v.factors) }),
-      medWidth: medianOf(v.widths),
+    if (qChosen.length) {
+      const rep = qChosen.find(m => m.kind === "planned") ?? qChosen[0]!
+      const momentsInside = qChosen.filter(m => m.actualMin >= m.lowMin && m.actualMin <= m.highMin).length
+      perQuest.push({
+        n: q.n,
+        way: rep.way,
+        toldLowMin: rep.lowMin,
+        toldMidMin: rep.midMin,
+        toldHighMin: rep.highMin,
+        realMin: rep.actualMin,
+        inside: rep.actualMin >= rep.lowMin && rep.actualMin <= rep.highMin,
+        momentsInside,
+        momentsTotal: qChosen.length,
+      })
     }
   }
 
+  const allWays = WAY_IDS.map(wid => summarizeMoments(WAY_LABELS[wid], byWayEvals[wid]))
+  const beforeWhole = [
+    summarizeMoments("BEFORE: All-quest median", byWayEvals.median),
+    summarizeMoments("BEFORE: Like-sized quests", byWayEvals.size),
+  ]
+  const afterWhole = summarizeMoments("AFTER: Chosen way", chosenEvals)
+
+  const beforeSteps = {} as Record<StepId, EvalRow>
+  const afterSteps = {} as Record<StepId, EvalRow>
+  for (const st of STEP_IDS) {
+    beforeSteps[st] = summarizeMoments(`BEFORE usual() ${STEP_LABELS[st]}`, oldStepEvals[st])
+    afterSteps[st] = summarizeMoments(`AFTER chosen ${STEP_LABELS[st]}`, afterStepEvals[st])
+  }
+
+  const momentInsidePct = afterWhole.n ? (afterWhole.inside / afterWhole.n) * 100 : 0
   return {
+    source,
+    madeUp,
     totalQuests: quests.length,
     deliveredQuests: delivered.length,
-    baselineHits,
-    baselineTotal,
-    baselineNonLiveHits,
-    baselineNonLiveTotal,
-    methods,
-    results,
-    leHighHits,
-    inRangeHits,
-    total,
-    abstained,
-    medFactor: medianOf(allFactors),
-    medWidthMin: medianOf(allWidths),
-    avgWidthMin: total ? allWidths.reduce((a, b) => a + b, 0) / total : 0,
-    byStage,
+    qualifyingQuests: qualifying.length,
+    beforeWhole,
+    afterWhole,
+    allWays,
+    beforeSteps,
+    afterSteps,
+    perQuest,
+    aimReachedMoments: afterWhole.n > 0 && momentInsidePct >= 80,
+    aimReachedQuests: afterWhole.questsN > 0 && afterWhole.questInsidePct >= 80,
   }
 }
 
-if (import.meta.main) {
-  const defaultDir = existsSync("/tmp/quest-review/fresh") ? "/tmp/quest-review/fresh" : "/tmp/quest-review"
-  const dir = process.argv[2] ?? defaultDir
-  const { quests, tasks } = loadRawQuests(dir)
-  if (!quests.length) {
-    console.error(`No r*.raw quest files found in ${dir}`)
-    process.exit(1)
-  }
-  const rep = replayEta(quests, tasks)
-  console.log(`Loaded ${rep.totalQuests} quests (${rep.deliveredQuests} delivered) from ${dir}\n`)
+// --- Formatting tables ---
 
-  console.log("Method comparison (chronological replay, zero future leakage):")
-  console.log("  Method                     |  N | MidN | MedFactor | <=Hi(cp) | <=Hi(q) | MedW | By stage (work / rep  / judg / shrt / push)")
-  console.log("  " + "-".repeat(122))
-  for (const m of rep.methods) {
-    const st = (["working", "repair", "judging", "short", "pushing"] as const)
-      .map(k => m.byStageFactor[k] !== undefined ? m.byStageFactor[k]!.toFixed(2).padStart(4) : "   -")
-      .join(" / ")
-    console.log(
-      `  ${m.name.padEnd(26)} | ${String(m.n).padStart(2)} | ${String(m.midCount).padStart(4)} | ${m.medFactor.toFixed(2).padStart(9)} | ${m.leHighPct.toFixed(0).padStart(7)}% | ${m.questLeHighPct.toFixed(0).padStart(6)}% | ${m.medWidth.toFixed(0).padStart(3)}m | ${st}`,
-    )
-  }
-
-  console.log("")
-  const lePct = rep.total ? ((rep.leHighHits / rep.total) * 100).toFixed(1) : "0.0"
-  const rgPct = rep.total ? ((rep.inRangeHits / rep.total) * 100).toFixed(1) : "0.0"
-  console.log(
-    `Kept model (glance.ts): mid median factor=${rep.medFactor.toFixed(2)} (on ${rep.results.filter(r => r.mid !== undefined).length}/${rep.total} checkpoints), <=high=${rep.leHighHits}/${rep.total} (${lePct}%), [low,high]=${rep.inRangeHits}/${rep.total} (${rgPct}%), median width=${rep.medWidthMin.toFixed(0)}m (${rep.abstained} early checkpoints abstained)`,
-  )
-  console.log("  By stage:")
-  for (const k of ["working", "short", "pushing", "repair", "judging"] as const) {
-    const s = rep.byStage[k]
-    if (!s) continue
-    const midStr = s.medFactor !== undefined ? `midFactor=${s.medFactor.toFixed(2)}` : "at-most only (mid omitted; >1.6)"
-    console.log(
-      `    ${k.padEnd(8)} n=${String(s.total).padEnd(2)} <=high=${s.leHigh}/${s.total} (${((s.leHigh / s.total) * 100).toFixed(0)}%)  medWidth=${s.medWidth.toFixed(0).padStart(3)}m  ${midStr}`,
-    )
-  }
-  console.log("")
-  const basePct = rep.baselineNonLiveTotal ? ((rep.baselineNonLiveHits / rep.baselineNonLiveTotal) * 100).toFixed(1) : "0.0"
-  console.log(
-    `Old usual() baseline (status.ts): ${rep.baselineNonLiveHits}/${rep.baselineNonLiveTotal} (${basePct}%) rounded non-live steps; ${rep.baselineHits}/${rep.baselineTotal} exact all-step checks`,
-  )
+function fmtPct(num: number, den: number): string {
+  if (!den) return "  -   "
+  return `${((num / den) * 100).toFixed(0).padStart(3)}%`
 }
+
+function fmtRow(r: EvalRow): string {
+  const insideStr = r.n ? `${String(r.inside).padStart(3)}/${String(r.n).padEnd(3)} (${fmtPct(r.inside, r.n)})` : "     -      "
+  const qInStr = r.questsN ? `${r.questInsidePct.toFixed(0).padStart(3)}%` : "  -"
+  const hiStr = r.n ? `${String(r.atMost).padStart(3)}/${String(r.n).padEnd(3)} (${fmtPct(r.atMost, r.n)})` : "     -      "
+  const qHiStr = r.questsN ? `${r.questAtMostPct.toFixed(0).padStart(3)}%` : "  -"
+  const facStr = r.n ? `${r.medFactor.toFixed(2).padStart(5)}x` : "    - "
+  const wideStr = r.n ? `${r.medWide.toFixed(2).padStart(5)}x` : "    - "
+  return `  ${r.way.padEnd(28)} | ${String(r.n).padStart(3)} | ${insideStr} | ${qInStr.padStart(5)} | ${hiStr} | ${qHiStr.padStart(5)} | ${facStr} | ${wideStr}`
+}
+
+export function formatReport(rep: FullReplayReport): string {
+  const lines: string[] = []
+  if (rep.madeUp) {
+    lines.push("Made-up quests: this proves nothing about the real ones.")
+  }
+  lines.push(`Source: ${rep.source}`)
+  lines.push(`Quests: ${rep.totalQuests} total, ${rep.deliveredQuests} delivered, ${rep.qualifyingQuests} starting with posted`)
+  lines.push("")
+
+  const header = "  Way                          |   N | Inside range   | Quest | At most kept   | Quest | Factor |  Wide"
+  const rule = "  " + "-".repeat(header.length - 2)
+
+  lines.push("Whole quest (BEFORE vs AFTER):")
+  lines.push(header)
+  lines.push(rule)
+  for (const r of rep.beforeWhole) lines.push(fmtRow(r))
+  lines.push(fmtRow(rep.afterWhole))
+  lines.push("")
+
+  lines.push("By step (BEFORE usual() vs AFTER chosen):")
+  lines.push(header)
+  lines.push(rule)
+  for (const st of STEP_IDS) {
+    const b = rep.beforeSteps[st]
+    const a = rep.afterSteps[st]
+    if (!b.n && !a.n) continue
+    lines.push(fmtRow(b))
+    lines.push(fmtRow(a))
+  }
+  lines.push("")
+
+  lines.push("All ways tried (whole quest):")
+  lines.push(header)
+  lines.push(rule)
+  for (const r of rep.allWays) lines.push(fmtRow(r))
+  lines.push("")
+
+  if (rep.perQuest.length) {
+    lines.push("Per quest (at planned / first estimable moment):")
+    for (const q of rep.perQuest) {
+      const mark = q.inside ? "in " : "OUT"
+      const mPct = q.momentsTotal ? Math.round((q.momentsInside / q.momentsTotal) * 100) : 0
+      lines.push(
+        `  Q${String(q.n).padStart(3)} [${mark}] told ${Math.round(q.toldLowMin)}..${Math.round(q.toldMidMin)}..${Math.round(q.toldHighMin)} min, real ${q.realMin.toFixed(1)} min (${q.momentsInside}/${q.momentsTotal} moments ${mPct}%, way ${q.way})`,
+      )
+    }
+    lines.push("")
+  }
+
+  const mPct = rep.afterWhole.n ? ((rep.afterWhole.inside / rep.afterWhole.n) * 100).toFixed(1) : "0.0"
+  const qPct = rep.afterWhole.questInsidePct.toFixed(1)
+  if (rep.aimReachedMoments && rep.aimReachedQuests) {
+    lines.push(`Aim of 8 of 10 inside the range reached (moments: ${mPct}%, counting each quest once: ${qPct}%).`)
+  } else {
+    lines.push(`Aim of 8 of 10 inside the range was NOT reached (moments: ${mPct}%, counting each quest once: ${qPct}%).`)
+  }
+
+  return lines.join("\n")
+}
+
+// --- Live API & file loading ---
+
+type LiveState = { projects: Project[]; quests: Quest[] }
+type LiveQuestFull = Quest & { tasks?: Task[] }
+
+async function loadFromLive(workspaceArg: string | undefined, url: string, key: string): Promise<{ quests: Quest[]; tasks: Task[]; source: string }> {
+  const headers = { authorization: `Bearer ${key}` }
+  const getJson = async <T>(path: string): Promise<T> => {
+    const r = await fetch(`${url}${path}`, { headers, signal: AbortSignal.timeout(20_000) })
+    if (!r.ok) throw new Error(`Ichor ${path} returned ${r.status}`)
+    return (await r.json()) as T
+  }
+  const state = await getJson<LiveState>("/api/state")
+  let proj: Project | undefined
+  if (workspaceArg) {
+    proj = state.projects.find(p => p.id === workspaceArg)
+      ?? state.projects.find(p => !p.archived && p.name.toLowerCase() === workspaceArg.toLowerCase())
+      ?? state.projects.find(p => p.name.toLowerCase() === workspaceArg.toLowerCase())
+    if (!proj) throw new Error(`There is no workspace named ${workspaceArg}.`)
+  } else {
+    const counts = new Map<string, number>()
+    for (const q of state.quests) {
+      if (q.state === "delivered") counts.set(q.project, (counts.get(q.project) ?? 0) + 1)
+    }
+    proj = [...state.projects].sort((a, b) => (counts.get(b.id) ?? 0) - (counts.get(a.id) ?? 0))[0]
+  }
+  if (!proj) return { quests: [], tasks: [], source: `live Ichor (${url})` }
+
+  const pQuests = state.quests.filter(q => q.project === proj!.id)
+  const quests: Quest[] = []
+  const tasks: Task[] = []
+  const batchSize = 8
+  for (let i = 0; i < pQuests.length; i += batchSize) {
+    const chunk = pQuests.slice(i, i + batchSize)
+    const fulls = await Promise.all(chunk.map(q => getJson<LiveQuestFull>(`/api/quest/${q.id}`)))
+    for (const fq of fulls) {
+      const { tasks: ts, ...rest } = fq
+      quests.push(rest as Quest)
+      for (const t of ts ?? []) tasks.push(t)
+    }
+  }
+  return { quests, tasks, source: `live Ichor (${proj.name}, ${url})` }
+}
+
+function loadFromFile(path: string): { quests: Quest[]; tasks: Task[]; source: string } {
+  const st = statSync(path)
+  if (st.isDirectory()) {
+    const raw = loadRawQuests(path)
+    return { ...raw, source: `file: ${path}` }
+  }
+  const parsed = JSON.parse(readFileSync(path, "utf8")) as { quests?: Quest[]; tasks?: Task[] }
+  return {
+    quests: parsed.quests ?? [],
+    tasks: parsed.tasks ?? [],
+    source: `file: ${path}`,
+  }
+}
+
+async function main(argv: string[]) {
+  let fileArg: string | undefined
+  let saveArg: string | undefined
+  let asJson = false
+  let workspaceArg: string | undefined
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!
+    if (a === "--file") {
+      fileArg = argv[++i]
+      if (!fileArg) { console.error("--file requires a path"); process.exit(2) }
+    } else if (a === "--save") {
+      saveArg = argv[++i]
+      if (!saveArg) { console.error("--save requires a path"); process.exit(2) }
+    } else if (a === "--json") {
+      asJson = true
+    } else if (!a.startsWith("-")) {
+      workspaceArg = a
+    } else {
+      console.error(`Unknown option: ${a}`)
+      process.exit(2)
+    }
+  }
+
+  const root = dirname(import.meta.dir)
+  const defaultHistoryFile = join(root, "deploy", "eta-history.json")
+  const url = (process.env.ICHOR_URL ?? "https://ichor.mariogk.com").replace(/\/$/, "")
+  const keyFile = process.env.HOME ? join(process.env.HOME, ".config", "ichor-app", "key") : ""
+  const key = (process.env.ICHOR_KEY !== undefined
+    ? process.env.ICHOR_KEY
+    : (keyFile && existsSync(keyFile) ? readFileSync(keyFile, "utf8") : "")
+  ).trim()
+
+  let loaded: { quests: Quest[]; tasks: Task[]; source: string; madeUp: boolean }
+
+  if (fileArg) {
+    if (!existsSync(fileArg)) { console.error(`File not found: ${fileArg}`); process.exit(1) }
+    loaded = { ...loadFromFile(fileArg), madeUp: false }
+  } else if (key) {
+    const live = await loadFromLive(workspaceArg, url, key)
+    loaded = { ...live, madeUp: false }
+  } else if (existsSync(defaultHistoryFile)) {
+    const f = loadFromFile(defaultHistoryFile)
+    loaded = { quests: f.quests, tasks: f.tasks, source: "deploy/eta-history.json", madeUp: false }
+  } else {
+    loaded = {
+      quests: madeUpQuests.filter(q => q.project === madeUpProject.id),
+      tasks: madeUpTasks,
+      source: "made-up quests (deploy/made-up.ts)",
+      madeUp: true,
+    }
+  }
+
+  if (saveArg) {
+    const sanitized = sanitizeHistory(loaded.quests, loaded.tasks)
+    writeFileSync(saveArg, JSON.stringify(sanitized, null, 2) + "\n")
+  }
+
+  const report = replayHistory(loaded.quests, loaded.tasks, loaded.source, loaded.madeUp)
+  if (asJson) {
+    console.log(JSON.stringify(report, null, 2))
+  } else {
+    console.log(formatReport(report))
+  }
+}
+
+if (import.meta.main) await main(process.argv.slice(2))

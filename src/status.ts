@@ -1,10 +1,12 @@
 /**
- * Pure quest and task status in plain words, for somebody who knows no Git.
- * Runs on the server, in the browser and in deploy/ichor.ts; imports only types and src/history.ts.
+ * Pure quest and task status and time estimates in plain words, for somebody who knows no Git.
+ * Runs on the server, in the browser and in deploy/ichor.ts; imports only types, src/history.ts,
+ * src/needs.ts and src/eta.ts.
  */
+import { asOf, buildForecast, estimateOwn, estimateWithBehind, workingMs, type Forecast } from "./eta.ts"
 import { inferCause, partialNote, past, stateWord, type Cause, type Who } from "./history.ts"
 import { needsYou } from "./needs.ts"
-export { needsYou, partialNote, stateWord }
+export { needsYou, partialNote, stateWord, type Forecast }
 import type { Happened, MergeFrom, Message, Quest, QuestState, Role, StuckCause, Task, WaitCause } from "./types.ts"
 
 export type StatusGroup = "you" | "run" | "wait" | "done"
@@ -51,7 +53,35 @@ export type UsualRange = {
   count: number
 }
 
-export type Usual = Partial<Record<StepId, UsualRange>>
+export type Usual = Partial<Record<StepId, UsualRange>> & {
+  forecast?: Forecast
+}
+
+export type EtaOpts = {
+  now?: number
+  live?: boolean
+  guest?: boolean
+  archived?: boolean
+}
+
+export type StepEta = {
+  step: StepId
+  middle: number
+  high: number
+}
+
+export type QuestEta = {
+  known: boolean
+  middle: number
+  low: number
+  high: number
+  step?: StepEta
+  waitsFor?: number
+  text: string
+  stepText?: string
+  short?: string
+  longer?: string
+}
 
 export type AgainWho = Who | "repair"
 
@@ -1308,6 +1338,8 @@ export function usual(quests: Quest[], tasks: Task[] = [], project?: string): Us
     const high = Math.max(low, Math.round(quartile(list, 0.75)))
     out[step] = { low, high, count: list.length }
   }
+  const forecast = buildForecast(quests, tasks, project)
+  if (forecast) out.forecast = forecast
   return out
 }
 
@@ -1320,6 +1352,200 @@ export function usualWords(range?: UsualRange): string | undefined {
   if (low === high) return `usually ${low} min`
   if (low === 0) return `usually up to ${high} min`
   return `usually ${low} to ${high} min`
+}
+
+// --- Honest time estimates (ETA) ---
+
+const TEN_MIN_MS = 10 * 60_000
+const TOO_EARLY = "Too early to say"
+
+function roundEtaMinutes(ms: number): number {
+  const raw = Math.max(1, Math.round(ms / 60_000))
+  return raw >= 20 ? Math.round(raw / 5) * 5 : raw
+}
+
+function fmtEtaMinutes(mins: number): string {
+  if (mins < 60) return `${mins} min`
+  const h = Math.floor(mins / 60)
+  const rem = mins % 60
+  return rem ? `${h} h ${rem}` : `${h} h`
+}
+
+function longerCauseFromEvent(e: Happened, firstPlannedAt?: number): string | undefined {
+  if (e.what === "back") {
+    return inferCause(e) === "merge"
+      ? "Takes longer: other work had to be joined"
+      : "Takes longer: the Angel found something"
+  }
+  if (e.what === "again") {
+    const c = inferCause(e)
+    if (c === "merge") return "Takes longer: other work had to be joined"
+    if (c === "server") return "Takes longer: a server stopped answering"
+    if (c === "limit") return "Takes longer: a model reached its limit"
+    if (e.who === "leader") return "Takes longer: a new plan was needed"
+    return "Takes longer: a check found a problem"
+  }
+  if (e.what === "lost") {
+    const c = inferCause(e)
+    if (c === "server") return "Takes longer: a server stopped answering"
+    if (c === "limit") return "Takes longer: a model reached its limit"
+    return undefined
+  }
+  if (e.what === "waits") {
+    if (e.cause === "limit") return "Takes longer: a model reached its limit"
+    if (e.cause === "quest") return "Takes longer: it waits for another quest"
+    return undefined
+  }
+  if (e.what === "planned" && firstPlannedAt !== undefined && e.at > firstPlannedAt) {
+    return "Takes longer: a new plan was needed"
+  }
+  return undefined
+}
+
+function detectLonger(
+  q: Quest,
+  qTasks: Task[],
+  forecast: Forecast,
+  est: ReturnType<typeof estimateWithBehind>,
+  now: number,
+): string | undefined {
+  const evs = (q.events ?? []).filter(e => e.at <= now).sort((a, b) => a.at - b.at)
+  const firstPlanned = evs.find(e => e.what === "planned")
+  const firstPlannedAt = firstPlanned?.at
+
+  // 1. Check whether any single delay event moved the middle end by at least 10 min and 20 percent.
+  for (let i = evs.length - 1; i >= 0; i--) {
+    const e = evs[i]!
+    const label = longerCauseFromEvent(e, firstPlannedAt)
+    if (!label || e.at <= q.at) continue
+    const beforeSnap = asOf(q, qTasks, e.at - 1)
+    const afterSnap = asOf(q, qTasks, e.at)
+    const beforeEst = estimateOwn(beforeSnap.quest, beforeSnap.tasks, forecast, e.at - 1, est.way, beforeSnap.lastBackCause)
+    const afterEst = e.what === "waits" && e.cause === "quest"
+      ? estimateWithBehind(afterSnap.quest, afterSnap.tasks, forecast, e.at, est.way)
+      : estimateOwn(afterSnap.quest, afterSnap.tasks, forecast, e.at, est.way, afterSnap.lastBackCause)
+    const jump = afterEst.middleMs - beforeEst.middleMs
+    if (jump >= TEN_MIN_MS && jump >= 0.2 * Math.max(1, beforeEst.middleMs)) {
+      return label
+    }
+  }
+
+  // Also check if an active behind-quest wait itself moved the middle end by >= 10 min and >= 20 percent.
+  if (est.waitsForMs !== undefined && est.waitsForMs >= TEN_MIN_MS) {
+    const ownMid = Math.max(1, est.middleMs - est.waitsForMs)
+    if (est.waitsForMs >= 0.2 * ownMid) {
+      return "Takes longer: it waits for another quest"
+    }
+  }
+
+  // 2. Check whether present middle end is later than the upper end told when the plan was made.
+  if (firstPlannedAt !== undefined && firstPlannedAt <= now) {
+    const planSnap = asOf(q, qTasks, firstPlannedAt)
+    const base = estimateOwn(planSnap.quest, planSnap.tasks, forecast, firstPlannedAt, est.way, planSnap.lastBackCause)
+    const elapsedWork = workingMs(q, qTasks, firstPlannedAt, now)
+    if (elapsedWork + est.middleMs > base.highMs) {
+      for (let i = evs.length - 1; i >= 0; i--) {
+        const e = evs[i]!
+        if (e.at < firstPlannedAt) break
+        const label = longerCauseFromEvent(e, firstPlannedAt)
+        if (label) return label
+      }
+      if (!q.anyway && q.behind?.length && est.waitsForMs) return "Takes longer: it waits for another quest"
+      if (q.wants) return "Takes longer: a model reached its limit"
+      return "Takes longer: this step takes more time than usual"
+    }
+  }
+
+  return undefined
+}
+
+/**
+ * Honest time estimate for an open quest from workspace history, in plain English.
+ * Returns undefined for guests, archived workspaces, and delivered, stopped, stuck or paused quests.
+ */
+export function eta(
+  q: Quest,
+  tasks: Task[] = [],
+  usualMap?: Usual,
+  opts: EtaOpts = {},
+): QuestEta | undefined {
+  if (opts.guest || opts.archived) return undefined
+  if (q.state === "delivered" || q.state === "stopped" || q.state === "stuck" || q.state === "paused") {
+    return undefined
+  }
+
+  const forecast = usualMap?.forecast
+  if (!forecast) {
+    return { known: false, middle: 0, low: 0, high: 0, text: TOO_EARLY }
+  }
+
+  const now = opts.now ?? Date.now()
+  const qTasks = tasks.filter(t => t.quest === q.id)
+  const est = estimateWithBehind(q, qTasks, forecast, now)
+
+  if (
+    est.blockedUnknown
+    || !Number.isFinite(est.middleMs)
+    || !Number.isFinite(est.lowMs)
+    || !Number.isFinite(est.highMs)
+    || est.middleMs <= 0
+    || est.lowMs <= 0
+    || est.highMs > 4 * est.middleMs
+  ) {
+    return { known: false, middle: 0, low: 0, high: 0, text: TOO_EARLY }
+  }
+
+  const lead = opts.live ? "Live" : "Done"
+  const midMin = roundEtaMinutes(est.middleMs)
+  const highMin = Math.max(midMin, roundEtaMinutes(est.highMs))
+  const midStr = fmtEtaMinutes(midMin)
+  const highStr = fmtEtaMinutes(highMin)
+
+  const w = openWait(q)
+  const ownerFirst = q.state === "asking"
+    || q.state === "push?"
+    || !!q.wants
+    || (w.open && w.cause === "owner")
+
+  let text: string
+  if (ownerFirst) {
+    text = q.state === "asking"
+      ? `${lead} about ${midStr} after your Go`
+      : `${lead} about ${midStr} after you decide`
+  } else if (est.waitsForMs !== undefined && est.waitsForMs > 0 && est.waitsForQuestN !== undefined) {
+    const waitStr = fmtEtaMinutes(roundEtaMinutes(est.waitsForMs))
+    text = `${lead} in about ${midStr}, at most ${highStr}, with about ${waitStr} of waiting for Quest ${est.waitsForQuestN}`
+  } else {
+    text = `${lead} in about ${midStr}, at most ${highStr}`
+  }
+  text = clip(text, MAX_SENTENCE)
+
+  const stepMidMin = roundEtaMinutes(est.stepMiddleMs)
+  const stepHighMin = Math.max(stepMidMin, roundEtaMinutes(est.stepHighMs))
+  const step: StepEta = {
+    step: est.step,
+    middle: est.stepMiddleMs,
+    high: est.stepHighMs,
+  }
+  const stepText = clip(
+    `${STEP_LABELS[est.step]}: about ${fmtEtaMinutes(stepMidMin)} more, at most ${fmtEtaMinutes(stepHighMin)}`,
+    MAX_SENTENCE,
+  )
+  const short = `about ${midStr}`
+  const longer = detectLonger(q, qTasks, forecast, est, now)
+
+  return {
+    known: true,
+    middle: est.middleMs,
+    low: est.lowMs,
+    high: est.highMs,
+    step,
+    ...(est.waitsForMs !== undefined && est.waitsForMs > 0 && { waitsFor: est.waitsForMs }),
+    text,
+    stepText,
+    short,
+    ...(longer && { longer }),
+  }
 }
 
 // --- Plain task descriptions ---

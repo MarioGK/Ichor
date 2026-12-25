@@ -648,6 +648,7 @@ const ALL_STATES: readonly QuestState[] = [
   // 4 qualifying quests -> silent!
   const u4 = usual(five.slice(0, 4), [], "p-usual")
   eq(Object.keys(u4).length, 0, "usual() must be silent with 4 quests")
+  eq(u4.forecast, undefined, "usual() must have no forecast with 4 quests")
   eq(usualWords(u4.build), undefined, "usualWords(undefined) is undefined")
 
   // 4 qualifying + 1 without "posted" first event + 1 stopped + 1 other project -> still silent!
@@ -667,7 +668,10 @@ const ALL_STATES: readonly QuestState[] = [
   eq(usualWords(u5.plan), "usually 5 min", "usualWords equal ends gives one number")
   eq(usualWords(u5.live), "usually 3 min", "usualWords live equal ends")
   eq(u5.check, undefined, "check stays silent with only 4 quests having check")
-  for (const r of Object.values(u5)) {
+  need(u5.forecast !== undefined && u5.forecast.count === 5, "usual() carries forecast at 5 qualifying quests")
+  for (const step of ["plan", "build", "check", "judge", "live"] as const) {
+    const r = u5[step]
+    if (!r) continue
     const w = usualWords(r)!
     checkSentence(w, "usualWords")
     need(!w.includes("%"), `usualWords must never include percentages: ${w}`)
