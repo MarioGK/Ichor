@@ -638,8 +638,126 @@ try {
       entry("public/icon-x.svg", 6),
       entry("assets/catalog-blue.svg", 7),
       entry("assets/silicon-white.svg", 8),
+      entry("assets/icons/icon-box.svg", 9),
+      entry("assets/icons/icon-shield.svg", 10),
+      entry("assets/icons/icon-text.svg", 11),
+      entry("assets/icons/icon-line.svg", 12),
+      entry("assets/icons/icon-circle.svg", 13),
+      entry("assets/icons/icon-dark-mode.svg", 14),
+      entry("assets/icons/text-icon.svg", 15),
+      entry("assets/icons/border-icon.svg", 16),
     ], { repo: "acme" })
     need(foreignCands.length === 0, `Sponsor/partner/UI/substring names must not match as repo logos: ${foreignCands.map(c => c.path)}`)
+
+    // Icon-only names with allowed modifiers (repo, app/pwa/maskable, colour, light/dark, size) stay sure when alone,
+    // but NEVER when several different icon-<word> files lie in the same folder.
+    for (const p of [
+      "logo-icon-blue.svg",
+      "public/icon-maskable-512.png",
+      "public/maskable-icon-512x512.png",
+      "public/icon-pwa-192.png",
+      "public/icon-app.png",
+      "public/icon-blue.svg",
+      "public/acme-icon-blue.svg",
+      "public/icon-dark.svg",
+    ]) {
+      const soloCands = logo.candidates([entry(p, 1, 1000)], { repo: "acme" })
+      need(soloCands.length === 1, `Expected ${p} to match when alone, got ${JSON.stringify(soloCands)}`)
+      const soloCh = logo.choice([
+        {
+          cand: soloCands[0]!,
+          file: { id: "a".repeat(64), type: p.endsWith(".svg") ? "image/svg+xml" : "image/png", size: 1000, w: 512, h: 512, path: p },
+        },
+      ], { repo: "acme" })
+      need(soloCh.found?.path === p, `Expected ${p} to be sure when alone, got ${JSON.stringify(soloCh)}`)
+    }
+
+    const iconFolderCands = logo.candidates([
+      entry("assets/icons/icon-search.svg", 1),
+      entry("assets/icons/icon-user.svg", 2),
+      entry("assets/icons/icon-menu.svg", 3),
+      entry("assets/icons/icon-blue.svg", 4),
+      entry("assets/icons/icon-dark.svg", 5),
+      entry("assets/icons/icon-app.svg", 6),
+      entry("assets/icons/icon-acme.svg", 7),
+    ], { repo: "acme" })
+    const iconFolderCh = logo.choice(
+      iconFolderCands.map((cand, i) => ({
+        cand,
+        file: { id: (i + 1).toString(16).padStart(64, "b"), type: "image/svg+xml", size: 600, w: 64, h: 64, path: cand.path },
+      })),
+      { repo: "acme" },
+    )
+    need(!iconFolderCh.found, `Icon-only files in a folder with several icon-<word> files must stay UNSURE: ${JSON.stringify(iconFolderCh)}`)
+
+    // Exact-named PNG must beat compound-named SVG and UI icons; within exact names SVG stays preferred.
+    {
+      const c1 = logo.candidates([
+        entry("public/logo.png", 1, 4000),
+        entry("assets/icons/icon-box.svg", 2, 800),
+      ], { repo: "acme" })
+      const ch1 = logo.choice(
+        c1.map((cand, i) => ({
+          cand,
+          file: { id: (i + 1).toString(16).padStart(64, "1"), type: cand.path.endsWith(".svg") ? "image/svg+xml" : "image/png", size: cand.size, w: 512, h: 512, path: cand.path },
+        })),
+        { repo: "acme" },
+      )
+      need(ch1.found?.path === "public/logo.png", `public/logo.png must beat assets/icons/icon-box.svg, got ${JSON.stringify(ch1)}`)
+
+      const c2 = logo.candidates([
+        entry("public/logo.png", 1, 4000),
+        entry("public/logo-color.svg", 2, 800),
+      ], { repo: "acme" })
+      const ch2 = logo.choice([
+        { cand: c2.find(c => c.path === "public/logo.png")!, file: { id: "1".repeat(64), type: "image/png", size: 4000, w: 512, h: 512, path: "public/logo.png" } },
+        { cand: c2.find(c => c.path === "public/logo-color.svg")!, file: { id: "2".repeat(64), type: "image/svg+xml", size: 800, w: 64, h: 64, path: "public/logo-color.svg" } },
+      ], { repo: "acme" })
+      need(ch2.found?.path === "public/logo.png" && ch2.list.length === 2, `Exact public/logo.png must beat compound public/logo-color.svg: ${JSON.stringify(ch2)}`)
+
+      const c3 = logo.candidates([
+        entry("public/icon-512.png", 1, 4000),
+        entry("apple-touch-icon.png", 2, 2000),
+        entry("public/icons/icon-circle.svg", 3, 800),
+      ], { repo: "acme" })
+      const ch3 = logo.choice(
+        c3.map((cand, i) => ({
+          cand,
+          file: {
+            id: (i + 1).toString(16).padStart(64, "3"),
+            type: cand.path.endsWith(".svg") ? "image/svg+xml" : "image/png",
+            size: cand.size,
+            w: cand.path === "public/icon-512.png" ? 512 : 180,
+            h: cand.path === "public/icon-512.png" ? 512 : 180,
+            path: cand.path,
+          },
+        })),
+        { repo: "acme" },
+      )
+      need(ch3.found?.path === "public/icon-512.png", `public/icon-512.png + apple-touch-icon.png next to icon-circle.svg must give public/icon-512.png: ${JSON.stringify(ch3)}`)
+
+      const c4 = logo.candidates([
+        entry("public/icon-512.png", 1, 4000),
+        entry("apple-touch-icon.png", 2, 2000),
+        entry("public/icon-maskable.svg", 3, 800),
+      ], { repo: "acme" })
+      const ch4 = logo.choice([
+        { cand: c4.find(c => c.path === "public/icon-512.png")!, file: { id: "1".repeat(64), type: "image/png", size: 4000, w: 512, h: 512, path: "public/icon-512.png" } },
+        { cand: c4.find(c => c.path === "apple-touch-icon.png")!, file: { id: "2".repeat(64), type: "image/png", size: 2000, w: 180, h: 180, path: "apple-touch-icon.png" } },
+        { cand: c4.find(c => c.path === "public/icon-maskable.svg")!, file: { id: "3".repeat(64), type: "image/svg+xml", size: 800, w: 64, h: 64, path: "public/icon-maskable.svg" } },
+      ], { repo: "acme" })
+      need(ch4.found?.path === "public/icon-512.png", `Exact public/icon-512.png must beat compound public/icon-maskable.svg: ${JSON.stringify(ch4)}`)
+
+      const c5 = logo.candidates([
+        entry("public/logo.png", 1, 4000),
+        entry("public/favicon.svg", 2, 800),
+      ], { repo: "acme" })
+      const ch5 = logo.choice([
+        { cand: c5.find(c => c.path === "public/logo.png")!, file: { id: "1".repeat(64), type: "image/png", size: 4000, w: 512, h: 512, path: "public/logo.png" } },
+        { cand: c5.find(c => c.path === "public/favicon.svg")!, file: { id: "2".repeat(64), type: "image/svg+xml", size: 800, w: 64, h: 64, path: "public/favicon.svg" } },
+      ], { repo: "acme" })
+      need(ch5.found?.path === "public/favicon.svg", `Within exact names SVG must stay preferred over PNG: ${JSON.stringify(ch5)}`)
+    }
 
     // Even when linked in README with generic "Logo" alt, partner-logo.svg must stay UNSURE.
     const partnerReadmeCands = logo.candidates([
@@ -990,6 +1108,64 @@ try {
   need(
     lBryta?.found?.path === "docs/brand/logo_B_amarelo.svg" && lBryta.show?.path === "docs/brand/logo_B_amarelo.svg" && lBryta.list?.length === 1,
     `bryta docs/brand/logo_B_amarelo.svg must be found: ${JSON.stringify(lBryta)}`,
+  )
+
+  // 3l-3. Real Git repos with UI icon sets: with public/logo.png -> finds public/logo.png; icons only -> keeps sigil.
+  const uiIconFiles: Record<string, RepoFile> = {
+    "assets/icons/icon-search.svg": makeSvg(24, 24, `<circle cx="10" cy="10" r="6" fill="none" stroke="#111"/>`),
+    "assets/icons/icon-user.svg": makeSvg(24, 24, `<circle cx="12" cy="8" r="4" fill="#111"/>`),
+    "assets/icons/icon-menu.svg": makeSvg(24, 24, `<rect x="3" y="6" width="18" height="2" fill="#111"/>`),
+    "assets/icons/icon-box.svg": makeSvg(24, 24, `<rect x="4" y="4" width="16" height="16" fill="#111"/>`),
+    "assets/icons/icon-shield.svg": makeSvg(24, 24, `<polygon points="12,2 20,6 20,14 12,22 4,14 4,6" fill="#111"/>`),
+    "assets/icons/icon-text.svg": makeSvg(24, 24, `<rect x="4" y="4" width="16" height="3" fill="#111"/>`),
+  }
+  const rUiWithLogo = makeRepo(reposDir, "ui-icons-with-logo", {
+    "public/logo.png": png512,
+    ...uiIconFiles,
+  })
+  const lUiWithLogo = await logo.scan(makeProject("p-ui-with-logo", "ui-icons-with-logo", rUiWithLogo.url))
+  need(
+    lUiWithLogo?.found?.path === "public/logo.png" && lUiWithLogo.show?.path === "public/logo.png",
+    `Repo with public/logo.png + UI icons must find public/logo.png: ${JSON.stringify(lUiWithLogo)}`,
+  )
+
+  const rUiOnly = makeRepo(reposDir, "ui-icons-only", uiIconFiles)
+  const lUiOnly = await logo.scan(makeProject("p-ui-only", "ui-icons-only", rUiOnly.url))
+  need(
+    !lUiOnly?.found && !lUiOnly?.show,
+    `Repo with only UI icons must keep sigil: ${JSON.stringify(lUiOnly)}`,
+  )
+
+  const rIcon512VsCircle = makeRepo(reposDir, "icon512-vs-circle", {
+    "public/icon-512.png": png512,
+    "apple-touch-icon.png": makePng(180, 180),
+    "public/icons/icon-circle.svg": makeSvg(24, 24, `<circle cx="12" cy="12" r="8" fill="#111"/>`),
+  })
+  const lIcon512VsCircle = await logo.scan(makeProject("p-icon512-circle", "icon512-vs-circle", rIcon512VsCircle.url))
+  need(
+    lIcon512VsCircle?.found?.path === "public/icon-512.png" && lIcon512VsCircle.show?.path === "public/icon-512.png",
+    `public/icon-512.png + apple-touch-icon.png next to public/icons/icon-circle.svg must give public/icon-512.png: ${JSON.stringify(lIcon512VsCircle)}`,
+  )
+
+  const rUiColorIcons = makeRepo(reposDir, "ui-color-icons", {
+    "assets/icons/icon-search.svg": makeSvg(24, 24, `<circle cx="10" cy="10" r="6" fill="#111"/>`),
+    "assets/icons/icon-blue.svg": makeSvg(24, 24, `<rect x="4" y="4" width="16" height="16" fill="#2563eb"/>`),
+    "assets/icons/icon-dark.svg": makeSvg(24, 24, `<rect x="4" y="4" width="16" height="16" fill="#111827"/>`),
+  })
+  const lUiColorIcons = await logo.scan(makeProject("p-ui-color-icons", "ui-color-icons", rUiColorIcons.url))
+  need(
+    !lUiColorIcons?.found && !lUiColorIcons?.show,
+    `Folder with several icon-<word> files including blue/dark must keep sigil: ${JSON.stringify(lUiColorIcons)}`,
+  )
+
+  const rMaskablePng = makeRepo(reposDir, "maskable-pwa", {
+    "public/icon-maskable-512.png": png512,
+    "public/maskable-icon-512x512.png": makePng(512, 512),
+  })
+  const lMaskablePng = await logo.scan(makeProject("p-maskable-pwa", "maskable-pwa", rMaskablePng.url))
+  need(
+    (lMaskablePng?.found?.path === "public/icon-maskable-512.png" || lMaskablePng?.found?.path === "public/maskable-icon-512x512.png") && !!lMaskablePng?.show,
+    `Maskable PWA icons must still be found: ${JSON.stringify(lMaskablePng)}`,
   )
 
   const rSponsorOnly = makeRepo(reposDir, "sponsor-only", {

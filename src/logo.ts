@@ -425,6 +425,8 @@ export type Candidate = {
   namedLogo: boolean
   /** True when matched only because the filename equals the repository name, without logo/icon/brand/favicon. */
   repoNameOnly?: boolean
+  /** True when matched only by an icon-anchor filename inside a folder with several different icon-<word> files. */
+  iconSetUnsure?: boolean
   /** True when referenced in the README with alt text describing a logo or icon. */
   readmeLogoAlt?: boolean
   /** True when referenced in the README with alt text saying screenshot, diagram, demo or preview. */
@@ -578,9 +580,7 @@ const DARK_VARIANT_WORDS = new Set([
   "mono", "monochrome", "monocromatico", "monocromatica", "grayscale", "greyscale", "gray", "grey", "cinza", "gris", "grau",
   "onlight", "lightbg",
 ])
-const LOGO_MODIFIER_WORDS = new Set([
-  // Secondary brand/shape nouns
-  "mark", "symbol", "emblem", "monogram", "glyph", "lockup", "signet", "crest", "app", "site", "web", "pwa",
+const COLOR_WORDS = new Set([
   // Colours (English, Portuguese, Spanish, French, German)
   "color", "colour", "colored", "coloured", "colorful", "colourful", "multicolor", "multicolour", "fullcolor", "fullcolour",
   "gradient", "rgb", "cmyk", "tint", "tinted",
@@ -594,20 +594,32 @@ const LOGO_MODIFIER_WORDS = new Set([
   "amarillo", "amarilla", "rojo", "roja", "morado", "morada", "naranja", "dorado", "dorada", "plateado", "plateada",
   "jaune", "rouge", "bleu", "bleue", "vert", "verte", "dore", "argente",
   "gelb", "rot", "blau", "gruen", "grun", "lila", "braun", "silber",
+])
+const SIZE_WORDS = new Set([
+  "small", "sm", "medium", "md", "large", "lg", "big", "xl", "xxl", "tiny", "micro", "mini",
+  "hd", "hi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi", "retina", "hires", "lowres",
+])
+const ICON_EXTRA_WORDS = new Set(["app", "pwa", "maskable"])
+const LOGO_MODIFIER_WORDS = new Set([
+  ...COLOR_WORDS,
+  ...SIZE_WORDS,
+  ...ICON_EXTRA_WORDS,
+  // Secondary brand/shape nouns
+  "mark", "symbol", "emblem", "monogram", "glyph", "lockup", "signet", "crest", "site", "web",
   // Role / prominence
   "primary", "secondary", "main", "default", "official", "standard", "alt", "alternate", "alternative",
   "principal", "secundario", "secundaria", "padrao", "oficial", "original", "classic", "modern", "new", "current", "final",
   "positive", "positivo", "positiva",
   // Shape / orientation / layout / style / PWA mask
   "full", "completo", "completa", "vertical", "horizontal", "stacked", "inline", "compact", "compacto", "compacta",
-  "minimal", "mini", "simple", "simples", "simplified", "short", "long", "wide", "tall", "narrow",
-  "small", "sm", "medium", "md", "large", "lg", "big", "xl", "xxl", "tiny", "micro", "expanded", "extended", "condensed",
+  "minimal", "simple", "simples", "simplified", "short", "long", "wide", "tall", "narrow",
+  "expanded", "extended", "condensed",
   "text", "notext", "only", "solo", "alone",
   "square", "quadrado", "quadrada", "round", "rounded", "redondo", "redonda", "circle", "circular", "circulo",
   "pill", "oval", "hex", "hexagon", "diamond", "shield", "box", "boxed", "framed", "border", "bordered", "padded", "padding",
-  "maskable", "mask", "any", "adaptive", "transparent", "transparente", "alpha", "clear",
+  "mask", "any", "adaptive", "transparent", "transparente", "alpha", "clear",
   "solid", "solido", "solida", "filled", "fill", "outline", "outlined", "stroke", "line", "flat", "plain", "clean",
-  "glossy", "3d", "2d", "vector", "svg", "png", "hd", "hi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi", "retina", "hires", "lowres",
+  "glossy", "3d", "2d", "vector", "svg", "png",
   // Connectors used in variant names (logo-on-dark, logo-no-bg, logo-sem-fundo, logo-dark-mode)
   "on", "bg", "background", "fundo", "mode", "theme", "tema", "sem", "no", "with", "com",
 ])
@@ -618,6 +630,7 @@ const NON_OWNER_WORDS = new Set([
   "customer", "customers", "investor", "investors", "contributor", "contributors",
   "press", "media", "badge", "badges", "award", "awards", "cert", "certified",
 ])
+const SIZE_TOKEN = /^(?:x?\d{2,4}(?:px)?|\d{1,4}x\d{1,4}|[1-4]x)$/
 const SIZE_OR_VER_TOKEN = /^(?:x?\d{2,4}(?:px)?|\d{1,4}x\d{1,4}|[1-4]x|v\d{1,2})$/
 
 function hasNonOwnerWord(path: string): boolean {
@@ -627,7 +640,22 @@ function hasNonOwnerWord(path: string): boolean {
   return stem.split(/[-_.\s]+/).some(t => NON_OWNER_WORDS.has(t))
 }
 
-function matchLogoName(path: string, repo: string): { rank: number; variant: Variant; repoNameOnly?: boolean } | undefined {
+/** Returns the sorted non-size word key for `icon-<word>` / `<word>-icon` files, used to spot UI icon folders. */
+function iconWordKey(path: string): string | undefined {
+  const file = path.split("/").at(-1) ?? ""
+  const dot = file.lastIndexOf(".")
+  const stem = (dot > 0 ? file.slice(0, dot) : file).toLowerCase().replace(/@[1-4]x$/, "")
+  const { base } = normalizeStem(path)
+  if (base === "apple-touch-icon" || base === "apple-touch-icon-precomposed" || base === "android-chrome" || base === "app-icon") return
+  const tokens = stem.split(/[-_.\s]+/).filter(Boolean)
+  if (!tokens.includes("icon")) return
+  if (tokens.some(t => t !== "icon" && COMPOUND_ANCHOR_RANK[t] !== undefined)) return
+  const rest = tokens.filter(t => t !== "icon" && !SIZE_OR_VER_TOKEN.test(t))
+  if (!rest.length) return
+  return rest.sort().join("-")
+}
+
+function matchLogoName(path: string, repo: string): { rank: number; variant: Variant; repoNameOnly?: boolean; iconOnly?: boolean } | undefined {
   const { base, variant } = normalizeStem(path)
   if (!base) return
   const r = repo.toLowerCase().replace(/_/g, "-").replace(/[^a-z0-9-]/g, "")
@@ -636,8 +664,8 @@ function matchLogoName(path: string, repo: string): { rank: number; variant: Var
   // Exact names (ranks 0..5)
   if (base === "logo" || base === "logomark") return { rank: 0, variant }
   if (r && (base === `${r}-logo` || base === `logo-${r}` || (rCompact && base === `${rCompact}logo`))) return { rank: 0, variant }
-  if (base === "icon") return { rank: 1, variant }
-  if (r && (base === `${r}-icon` || base === `icon-${r}`)) return { rank: 1, variant }
+  if (base === "icon") return { rank: 1, variant, iconOnly: true }
+  if (r && (base === `${r}-icon` || base === `icon-${r}`)) return { rank: 1, variant, iconOnly: true }
   if (base === "brand" || base === "mark") return { rank: 2, variant }
   if (base === "app-icon" || base === "appicon" || base === "android-chrome") return { rank: 3, variant }
   if (base === "apple-touch-icon" || base === "apple-touch-icon-precomposed") return { rank: 4, variant }
@@ -648,14 +676,17 @@ function matchLogoName(path: string, repo: string): { rank: number; variant: Var
   if (tokens.length >= 2) {
     let bestAnchor = Infinity
     let hasMonogramAnchor = false
+    let hasNonIconAnchor = false
     for (const t of tokens) {
       const ar = COMPOUND_ANCHOR_RANK[t]
       if (ar !== undefined) {
         if (ar < bestAnchor) bestAnchor = ar
         if (LOGO_MONOGRAM_ANCHORS.has(t)) hasMonogramAnchor = true
+        if (t !== "icon") hasNonIconAnchor = true
       }
     }
     if (bestAnchor < Infinity) {
+      const iconOnly = !hasNonIconAnchor
       const repoTokens = r ? r.split("-").filter(Boolean) : []
       let rest = tokens
       if (repoTokens.length) {
@@ -690,12 +721,17 @@ function matchLogoName(path: string, repo: string): { rank: number; variant: Var
           if (compoundVariant === "neutral") compoundVariant = "dark"
           continue
         }
+        if (iconOnly) {
+          if (ICON_EXTRA_WORDS.has(t) || COLOR_WORDS.has(t) || SIZE_WORDS.has(t) || SIZE_TOKEN.test(t)) continue
+          allAllowed = false
+          break
+        }
         if (LOGO_MODIFIER_WORDS.has(t) || SIZE_OR_VER_TOKEN.test(t)) continue
         if (t.length === 1 && /^[a-z]$/.test(t) && (hasMonogramAnchor || (r && t === r[0]))) continue
         allAllowed = false
         break
       }
-      if (allAllowed) return { rank: bestAnchor, variant: compoundVariant }
+      if (allAllowed) return { rank: bestAnchor, variant: compoundVariant, ...(iconOnly && { iconOnly: true }) }
     }
   }
 
@@ -890,8 +926,27 @@ export function candidates(
   const repo = (opts.repo ?? "").toLowerCase()
   const textMap = opts.texts instanceof Map ? opts.texts : new Map(Object.entries(opts.texts ?? {}))
   const byPath = new Map<string, TreeEntry>()
+  const iconKeysByDir = new Map<string, Set<string>>()
   for (const e of entries) {
-    if (IMAGE_EXTS.has(extOf(e.path)) && !hasExcludedDir(e.path)) byPath.set(e.path, e)
+    if (IMAGE_EXTS.has(extOf(e.path)) && !hasExcludedDir(e.path)) {
+      byPath.set(e.path, e)
+      const key = iconWordKey(e.path)
+      if (key) {
+        const d = dirOf(e.path)
+        let set = iconKeysByDir.get(d)
+        if (!set) { set = new Set(); iconKeysByDir.set(d, set) }
+        set.add(key)
+      }
+    }
+  }
+  const iconSetDirs = new Set<string>()
+  for (const [d, keys] of iconKeysByDir) {
+    if (keys.size < 2) continue
+    const isLightDarkPair =
+      keys.size === 2 &&
+      [...keys].some(k => LIGHT_VARIANT_WORDS.has(k)) &&
+      [...keys].some(k => DARK_VARIANT_WORDS.has(k))
+    if (!isLightDarkPair) iconSetDirs.add(d)
   }
 
   const found = new Map<string, Candidate>()
@@ -906,7 +961,9 @@ export function candidates(
     readmeLogoAlt?: boolean,
     repoNameOnly?: boolean,
     readmeNonLogoAlt?: boolean,
+    iconSetUnsure?: boolean,
   ) => {
+    const explicitLink = source === "manifest" || source === "html-icon" || source === "html-touch"
     const prev = found.get(entry.path)
     if (!prev) {
       found.set(entry.path, {
@@ -914,6 +971,7 @@ export function candidates(
         nameRank, placeRank, variant, sources: [source], namedLogo,
         ...(pkg && { pkg }),
         ...(repoNameOnly && { repoNameOnly: true }),
+        ...(iconSetUnsure && !explicitLink && { iconSetUnsure: true }),
         ...(readmeLogoAlt && { readmeLogoAlt: true }),
         ...(readmeNonLogoAlt && { readmeNonLogoAlt: true }),
       })
@@ -924,17 +982,23 @@ export function candidates(
     if (placeRank < prev.placeRank) { prev.placeRank = placeRank; prev.pkg = pkg }
     if (namedLogo) { prev.namedLogo = true; delete prev.repoNameOnly }
     else if (repoNameOnly && !prev.namedLogo) prev.repoNameOnly = true
+    if (explicitLink) delete prev.iconSetUnsure
+    else if (iconSetUnsure && !prev.sources.some(s => s === "manifest" || s === "html-icon" || s === "html-touch")) {
+      prev.iconSetUnsure = true
+    }
     if (readmeLogoAlt) prev.readmeLogoAlt = true
     if (readmeNonLogoAlt) prev.readmeNonLogoAlt = true
   }
 
   // 1. Direct filename matches in allowed places.
   for (const e of byPath.values()) {
-    const place = matchPlace(dirOf(e.path))
+    const d = dirOf(e.path)
+    const place = matchPlace(d)
     if (!place) continue
     const named = matchLogoName(e.path, repo)
     if (!named) continue
-    add(e, "name", named.rank, place.placeRank, named.variant, !named.repoNameOnly, place.pkg, false, named.repoNameOnly)
+    const inIconSet = !!named.iconOnly && iconSetDirs.has(d)
+    add(e, "name", named.rank, place.placeRank, named.variant, !named.repoNameOnly, place.pkg, false, named.repoNameOnly, false, inIconSet)
   }
 
   // 2. Web manifests and index.html in allowed places, and root README.
@@ -1011,6 +1075,12 @@ export function candidates(
     const aRepoUnsure = a.repoNameOnly && a.readmeNonLogoAlt ? 1 : 0
     const bRepoUnsure = b.repoNameOnly && b.readmeNonLogoAlt ? 1 : 0
     if (aRepoUnsure !== bRepoUnsure) return aRepoUnsure - bRepoUnsure
+    const aIconSetUnsure = a.iconSetUnsure ? 1 : 0
+    const bIconSetUnsure = b.iconSetUnsure ? 1 : 0
+    if (aIconSetUnsure !== bIconSetUnsure) return aIconSetUnsure - bIconSetUnsure
+    const aGroup = nameGroup(a.nameRank)
+    const bGroup = nameGroup(b.nameRank)
+    if (aGroup !== bGroup) return aGroup - bGroup
     const aSvg = extOf(a.path) === "svg" ? 0 : 1
     const bSvg = extOf(b.path) === "svg" ? 0 : 1
     if (aSvg !== bSvg) return aSvg - bSvg
@@ -1110,11 +1180,15 @@ function shapeOf(f: LogoFile): { tier: number; nearlySquare: boolean } | undefin
   return undefined
 }
 
+/** Name specificity group: 0 exact names (0..5), 1 compound names (6..9), 2 repo-name-only / manifest / readme (10+). */
+const nameGroup = (rank: number) => (rank <= 5 ? 0 : rank <= 9 ? 1 : 2)
+
 type Ranked = {
   item: CandidateFile
   shapeTier: number
   nearlySquare: boolean
   framework: boolean
+  iconSetUnsure: boolean
   readmeUnnamed: boolean
   repoNameUnsure: boolean
   minDim: number
@@ -1124,10 +1198,17 @@ type Ranked = {
 
 function compareRanked(a: Ranked, b: Ranked): number {
   if (a.framework !== b.framework) return a.framework ? 1 : -1
+  // Icon-only candidates sitting in a folder with several different icon-<word> files rank behind confident logos.
+  if (a.iconSetUnsure !== b.iconSetUnsure) return a.iconSetUnsure ? 1 : -1
   // Unsure repo-name-only pictures (non-square or screenshot/diagram/demo/preview alt) rank behind confident logos.
   if (a.repoNameUnsure !== b.repoNameUnsure) return a.repoNameUnsure ? 1 : -1
   // README-only unnamed pictures always rank behind every named, manifest or index.html icon (for SVG too).
   if (a.readmeUnnamed !== b.readmeUnnamed) return a.readmeUnnamed ? 1 : -1
+  // Exact logo/icon/brand/favicon names always rank ahead of compound names and unnamed manifest/repo-only files;
+  // within each group SVG stays preferred over rasters.
+  const aGroup = nameGroup(a.item.cand.nameRank)
+  const bGroup = nameGroup(b.item.cand.nameRank)
+  if (aGroup !== bGroup) return aGroup - bGroup
   if (a.shapeTier !== b.shapeTier) return a.shapeTier - b.shapeTier
   // Within square rasters: prefer the largest square picture first, then name, place and variant.
   if (a.shapeTier === 2) {
@@ -1165,6 +1246,7 @@ export function choice(items: readonly CandidateFile[], opts: { repo?: string } 
       shapeTier: sh.tier,
       nearlySquare: sh.nearlySquare,
       framework: isFrameworkDefault(item.cand.path, item.file.id, repo),
+      iconSetUnsure: !!item.cand.iconSetUnsure,
       readmeUnnamed: isReadmeOnlyUnnamed(item.cand),
       repoNameUnsure: !!item.cand.repoNameOnly && (!sh.nearlySquare || !!item.cand.readmeNonLogoAlt),
       minDim,
@@ -1191,19 +1273,23 @@ export function choice(items: readonly CandidateFile[], opts: { repo?: string } 
   let unsure = false
   // 1. Known starter-template default of a framework.
   if (top.framework) unsure = true
-  // 2. Picture known only from the README and not named like a logo must be really about square
+  // 2. Icon-only filename inside a folder with several different icon-<word> files.
+  if (!unsure && top.iconSetUnsure) unsure = true
+  // 3. Picture known only from the README and not named like a logo must be really about square
   //    and have further evidence (such as alt text naming the repo or a plain logo/icon word).
   if (!unsure && top.readmeUnnamed && !(top.nearlySquare && top.item.cand.readmeLogoAlt)) {
     unsure = true
   }
-  // 3. Picture named only like the repository (without logo/icon/brand/favicon) must be nearly square
+  // 4. Picture named only like the repository (without logo/icon/brand/favicon) must be nearly square
   //    and must not have screenshot/diagram/demo/preview README alt text.
   if (!unsure && top.repoNameUnsure) {
     unsure = true
   }
-  // 4. Monorepo has different non-framework logos in several packages and nothing at root or usual place.
+  // 5. Monorepo has different non-framework logos in several packages and nothing at root or usual place.
   const nonFramework = unique.filter(r => !r.framework)
-  const confidentLogos = nonFramework.filter(r => !r.repoNameUnsure && (!r.readmeUnnamed || (r.nearlySquare && !!r.item.cand.readmeLogoAlt)))
+  const confidentLogos = nonFramework.filter(
+    r => !r.iconSetUnsure && !r.repoNameUnsure && (!r.readmeUnnamed || (r.nearlySquare && !!r.item.cand.readmeLogoAlt)),
+  )
   if (!unsure && top.item.cand.pkg && !confidentLogos.some(r => !r.item.cand.pkg)) {
     const otherPkg = confidentLogos.some(r => r.item.cand.pkg && r.item.cand.pkg !== top.item.cand.pkg && r.item.file.id !== top.item.file.id)
     if (otherPkg) unsure = true
