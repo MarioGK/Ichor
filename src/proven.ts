@@ -103,7 +103,7 @@ export function provenRows(q: Quest, tasks: Task[]): Row[] {
 
       let why: string
       if (!a.there) {
-        why = "Not there according to the judge."
+        why = "Not there according to the Angel."
       } else if (!ids.length) {
         why = "No proof was named for this."
       } else if (!matched.length) {

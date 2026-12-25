@@ -14,7 +14,7 @@ import { openSearch, SearchPanel } from "./game/search.tsx"
 import { World } from "./game/world.tsx"
 import { useAllTasks, useLive, type State } from "./live.ts"
 import { questPath } from "./ui.tsx"
-import { useNotify } from "./notify.tsx"
+import { useNotify, useOpenNeeds } from "./notify.tsx"
 import { go, needs, Tile, useNow, useRoute, type Route } from "./ui.tsx"
 import "./worker.ts"
 
@@ -59,7 +59,7 @@ function App() {
   const guest = live.me?.role === "guest"
   const { project, room } = chosen(live, route)
   const archivedProjects = new Set(live.project.filter(p => p.archived).map(p => p.id))
-  const asks = guest ? 0 : live.quest.filter(q => needs(q) && !archivedProjects.has(q.project)).length
+  const asks = useOpenNeeds(live).length
   // An address that names a God or a room that is not there says so, instead of showing another one.
   const missing = live.seen && (route.at === "w" || route.at === "r") && !!route.id && !project && !room
   const { id, page, questOpen, atlas, view, showAtlas, showBoard, backTo, backLabel, backShort } = resolveView({

@@ -660,6 +660,7 @@ function buildSummarySentence({
   nextLive,
   guest,
   openSuggestions,
+  limitWaits = 0,
 }: {
   youCount: number
   runCount: number
@@ -669,6 +670,8 @@ function buildSummarySentence({
   nextLive?: { eta: Eta; quest: Quest }
   guest?: boolean
   openSuggestions: number
+  /** Quests that stand still because a model has nothing left. */
+  limitWaits?: number
 }): string {
   const parts: string[] = []
   const totalNeeds = youCount + (guest ? 0 : openSuggestions)
@@ -676,7 +679,9 @@ function buildSummarySentence({
     parts.push(guest ? `${totalNeeds} for the owner` : `${totalNeeds} ${totalNeeds === 1 ? "needs" : "need"} you`)
   }
   if (runCount > 0) parts.push(`${runCount} running`)
-  if (!guest && nextLive) {
+  if (!runCount && limitWaits > 0) {
+    parts.push(`${limitWaits} ${limitWaits === 1 ? "waits" : "wait"} until a model has its limit back`)
+  } else if (!guest && nextLive) {
     parts.push(`next live in ${formatAboutEta(nextLive.eta)}`)
   } else {
     const biggestChain = chains.find((c): c is Extract<WaitChainGroup, { kind: "chain" }> => c.kind === "chain")
@@ -2243,6 +2248,7 @@ export const QuestsView = memo(function QuestsView({
         nextLive: telemetry?.nextLive,
         guest,
         openSuggestions: openSuggestions.length,
+        limitWaits: allGrouped.buckets.wait.filter(q => openWait(q).cause === "limit").length,
       }),
     [allGrouped.buckets, allWaitGroups, allTodayWins.length, telemetry?.nextLive, guest, openSuggestions.length],
   )

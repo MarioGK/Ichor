@@ -49,7 +49,7 @@ export const RELIC_CORES_META: readonly RelicCoreMeta[] = [
   { id: "sound",    title: "Sound",    treasure: "Forged War-Horn",         when: "Use when a quest adds audio effects, voice messages, or sound craft." },
   { id: "data",     title: "Data",     treasure: "Hourglass of Bone",       when: "Use when a quest shapes storage, indexing, sync, search, or state." },
   { id: "people",   title: "People",   treasure: "Twin Masks",              when: "Use when a quest serves shared rooms, invites, roles, or team workflows." },
-  { id: "repair",   title: "Repair",   treasure: "Sword Mended in Red",     when: "Use when a quest fixes a bug, heals a broken flow, or closes a Judge wound." },
+  { id: "repair",   title: "Repair",   treasure: "Sword Mended in Red",     when: "Use when a quest fixes a bug, heals a broken flow, or closes an Angel wound." },
 ]
 
 // ============================================================================

@@ -893,6 +893,12 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
   .logo-previews { grid-template-columns: 1fr }
 }
 
+/* --- Notifications on this device --- */
+
+.notify-section .switch, .notify-section .orders button { min-height: 44px }
+.notify-section .two > label { min-width: 0 }
+.notify-section input[type=time] { font-size: 16px; min-height: 44px; min-width: 0 }
+
 /* Touch targets of at least 44 px on phones and touch devices. */
 @media (max-width: 759px), (pointer: coarse) {
   input, textarea, select, .write textarea { font-size: 16px }
