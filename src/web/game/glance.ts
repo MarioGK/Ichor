@@ -1726,7 +1726,7 @@ function buildWhy(
 
   const campName = campaignNameOf(q)
 
-  if (q.state === "working" && !q.anyway && q.behind?.length) {
+  if ((q.state === "planning" || q.state === "working") && !q.anyway && q.behind?.length) {
     if (campName) return campaignWaitingWhy(campName, q.behind, now, opts)
     return behindWhySentence(q.behind, an.openWait.at ?? q.ready, now, opts.questByN, opts.tasksByQuest, opts.model, opts.slots)
   }

@@ -989,3 +989,6 @@ button.gq-line:hover {
     transition: none !important;
   }
 }
+
+/* The kept plan, as a link that looks and taps like the other quiet buttons. */
+.gq-plan-link { align-self: flex-start; min-height: 44px; text-decoration: none; }

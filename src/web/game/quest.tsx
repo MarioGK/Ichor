@@ -31,11 +31,12 @@ import { Markdown } from "../markdown.tsx"
 import { hasLeftOver, isBehind, shortModel, taskModel } from "../promises.tsx"
 import { questPath } from "../quest.tsx"
 import { useJumpSeq } from "./search.tsx"
-import { busy, clock, day, go, isShortCheck, mark, over, span, WorkspaceLogo } from "../ui.tsx"
+import { busy, clock, day, folderHref, go, isShortCheck, mark, over, span, WorkspaceLogo } from "../ui.tsx"
 import { formatModel, RoleIcon } from "../way.tsx"
 import {
   JudgeFight,
   ProofEntry,
+  otherShots,
   ProofShots,
   QuestSigilArt,
   shouldShowJudgeFight,
@@ -1078,14 +1079,14 @@ const PartsMap = memo(function PartsMap({
 
             {selectedTask.checked && (
               <div className="gq-part-block">
-                <span className="gq-kicker">Proof & check</span>
-                <ProofEntry text={selectedTask.checked} passed={!selectedTask.checked.startsWith("Nobody else")} />
+                <span className="gq-kicker">Helper's note</span>
+                <ProofEntry text={selectedTask.checked} />
               </div>
             )}
 
             {selectedTask.summary && (
               <div className="gq-part-block">
-                <span className="gq-kicker">Output summary</span>
+                <span className="gq-kicker">Note for the next one</span>
                 <Markdown text={selectedTask.summary} />
               </div>
             )}
@@ -1167,7 +1168,6 @@ const PartsMap = memo(function PartsMap({
               text: `#${t.n} ${ts.title}`,
               state: "done" as const,
               ms,
-              proof: ts.result,
             }
           })}
           onItem={line => {
@@ -1276,7 +1276,7 @@ function QuestOrders({
   const showStoppedAgain = q.state === "stopped"
   const showChanges = (q.state === "asking" || q.state === "push?" || q.state === "stuck") && !youIds.has("change")
   const showAdds = busy(q) || q.state === "posted" || q.state === "paused"
-  const showPause = ["posted", "planning", "working", "judging"].includes(q.state)
+  const showPause = ["posted", "planning", "working", "judging"].includes(q.state) && !youIds.has("pause")
   const showStop = q.state !== "stopped" && q.state !== "delivered" && !youIds.has("stop")
   const showModels = !!(q.wants && !over(q))
 
@@ -1787,7 +1787,8 @@ export function QuestPageView({
   // Live is LIT ARTERIAL RED ("run"), NEVER green! Gold ("you") ONLY when owner must act.
   const effectiveTone: Tone = glance.you ? "you" : isLive ? "run" : glance.tone
   const showFight = !isLive && shouldShowJudgeFight(q)
-  const showStandaloneShots = !isLive && !showFight && !!q.shots?.length
+  const looseShots = otherShots(q, tasks)
+  const showStandaloneShots = !isLive && !showFight && looseShots.length > 0
 
   const hasAsked = !!(q.goal || q.words?.length || q.media?.length)
   const hasPlan = !!(q.plan && (q.plan.summary || q.plan.assumed?.length || q.plan.risks?.length || q.plan.tests?.length))
@@ -2146,6 +2147,12 @@ export function QuestPageView({
 
             {proofSection}
 
+            {!guest && q.planFile && (
+              <a className="gk-btn gq-plan-link" data-kind="quiet" data-size="sm" href={folderHref(q.planFile)}>
+                Plan in the folder
+              </a>
+            )}
+
             {/* Quiet developer line (no 9-box table!) */}
             {!guest && <QuietDevLine chips={devChips} onSelect={handleDevJump} />}
 
@@ -2394,7 +2401,7 @@ export function QuestPageView({
                 <StepBreakdown stepList={stepList} usualMap={usualMap} guest={guest} />
                 {showStandaloneShots && (
                   <Plate tone="calm" cut="md" className="gq-side-card">
-                    <ProofShots shots={q.shots} label="Pictures" />
+                    <ProofShots shots={looseShots} label="Pictures" />
                   </Plate>
                 )}
                 {devDetailsSection}
@@ -2447,7 +2454,7 @@ export function QuestPageView({
               <StepBreakdown stepList={stepList} usualMap={usualMap} guest={guest} />
               {showStandaloneShots && (
                 <Plate tone="calm" cut="md" className="gq-side-card">
-                  <ProofShots shots={q.shots} label="Pictures" />
+                  <ProofShots shots={looseShots} label="Pictures" />
                 </Plate>
               )}
               {devDetailsSection}
