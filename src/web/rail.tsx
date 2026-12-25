@@ -11,7 +11,8 @@ const Wordmark = () => <picture className="wordmark"><source srcSet={light} medi
 
 export const status = (p: Project, live: State) => {
   const quests = live.quest.filter(q => q.project === p.id)
-  return { ask: quests.filter(needs).length, work: quests.filter(busy).length + (p.god && !p.god.ended ? 1 : 0) }
+  const reading = (p.god && !p.god.ended ? 1 : 0) + Object.values(p.halls ?? {}).filter(r => !r.ended).length
+  return { ask: quests.filter(needs).length, work: quests.filter(busy).length + reading }
 }
 const latest = (live: State, match: (m: State["message"][number]) => boolean) => live.message.reduce<State["message"][number] | undefined>((a, m) => match(m) && (!a || m.at > a.at) ? m : a, undefined)
 const snippet = (text: string) => text.replace(/[*`#>]|\[|\]\([^)]*\)/g, "").replace(/\s+/g, " ").trim().slice(0, 80)
@@ -20,8 +21,8 @@ export function Rail({ route, current }: { route: Route; current?: string }) {
   const live = useLive()
   const guest = live.me?.role === "guest"
   const [adding, setAdding] = useState<"room">()
-  const projects = guest ? [] : [...live.project].sort((a, b) => a.name.localeCompare(b.name))
-  const rooms = [...live.room].sort((a, b) => a.name.localeCompare(b.name))
+  const projects = guest ? [] : live.project.filter(p => !p.archived).sort((a, b) => a.name.localeCompare(b.name))
+  const rooms = live.room.filter(r => !r.archived).sort((a, b) => a.name.localeCompare(b.name))
   const away = live.server.filter(s => s.on && s.load && !s.load.online && !s.rented).length
   const awake = live.server.filter(s => s.on && s.load?.online).length
 
@@ -46,8 +47,11 @@ export function Rail({ route, current }: { route: Route; current?: string }) {
       {adding && <NewRoom projects={projects} done={() => setAdding(undefined)} />}
       <ul>{rooms.map((r: Room) => {
         const m = latest(live, m => m.room === r.id), who = m && (m.from === "god" ? "God" : m.by === live.me?.id ? "You" : live.user.find(u => u.id === m.by)?.name)
-        const ask = guest ? 0 : live.quest.filter(q => q.room === r.id && needs(q)).length
-        return row("room", r.id, `r/${r.id}`, r.name, m ? `${who ? `${who}: ` : ""}${snippet(m.text) || "Attached a file"}` : "Nothing yet", m?.at, ask, live.quest.filter(q => q.room === r.id && busy(q)).length)
+        const active = (id: string) => !live.project.find(p => p.id === id)?.archived
+        const ask = guest ? 0 : live.quest.filter(q => q.room === r.id && needs(q) && active(q.project)).length
+        const reading = r.gods.filter(id => { const p = live.project.find(x => x.id === id && !x.archived); const run = p?.halls?.[r.id]; return !!run && !run.ended }).length
+        const work = live.quest.filter(q => q.room === r.id && busy(q) && active(q.project)).length + reading
+        return row("room", r.id, `r/${r.id}`, r.name, m ? `${who ? `${who}: ` : ""}${snippet(m.text) || "Attached a file"}` : "Nothing yet", m?.at, ask, work)
       })}</ul>
     </div>
     <footer>

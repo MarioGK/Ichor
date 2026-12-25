@@ -10,11 +10,12 @@ import { habits, removeHabit, setHabit } from "./habits.ts"
 import { history } from "./history.ts"
 import { speak } from "./leaders.ts"
 import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
-import { act, engine } from "./quests.ts"
 import * as push from "./push.ts"
+import { act, archiveProject, engine } from "./quests.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
 import * as rooms from "./rooms.ts"
 import { search } from "./search.ts"
+import { hide } from "./secret.ts"
 import { running, watchServers } from "./servers.ts"
 import { all, get, listen, openStore, remove, save, settled, state, newId } from "./store.ts"
 import { answer as answerSuggestion } from "./suggest.ts"
@@ -70,10 +71,14 @@ function ours(r: Request) {
 
 // --- What an order may hold: every field is checked, and nothing unknown gets into a document ---
 
+/** A temporary refusal of "say", so the page knows to try again. */
+class Retry extends Error {}
 const no = (why: string): never => { throw new Error(why) }
+const again = (why: string): never => { throw new Retry(why) }
 const text = (v: unknown, max: number) => typeof v === "string" && v.length <= max ? v : no("That text is missing or too long.")
 const match = (v: unknown, form: RegExp, why: string) => typeof v === "string" && form.test(v) ? v : no(why)
 const id = (v: unknown) => match(v, /^[\w.-]{1,80}$/, "That is not there.")
+const msgId = (v: unknown) => match(v, /^[0-9a-f]{24}$/, "That is no message id.")
 const line = (v: unknown, max: number) => { const s = text(v, max).trim(); return s && !/[\x00-\x1f\x7f]/.test(s) ? s : no("That needs to be one line of text.") }
 const one = <const T extends string>(v: unknown, list: readonly T[]) => list.includes(v as T) ? v as T : no("That is none of the choices.")
 const list = <T>(v: unknown, max: number, each: (x: unknown) => T) => Array.isArray(v) && v.length <= max ? v.map(each) : no("That is no list, or too long a one.")
@@ -106,13 +111,18 @@ function setProject(x: Record<string, unknown>) {
   if (x.push !== undefined) change.push = one(x.push, ["alone", "ask"])
   if (x.live !== undefined) { const s = text(x.live, 2_000).trim(); change.live = s ? goodAddress(s) : undefined }
   if (x.allowed !== undefined) change.allowed = tiers(x.allowed, v => list(v, 20, model))
-  if (x.routing !== undefined) change.routing = text(x.routing, 2_000)
+  if (x.routing !== undefined) change.routing = hide(text(x.routing, 2_000)).slice(0, 2_000)
   if (x.fallback !== undefined) change.fallback = one(x.fallback, ["auto", "ask"])
+  const archived = opt(x.archived, flag)
   const chosen = opt(x.models, v => tiers(v, model))
-  if (old) return void save("project", { ...old, ...change, models: { ...old.models, ...chosen } })
+  if (old) {
+    const next: Project = { ...old, ...change, models: { ...old.models, ...chosen }, archived: archived === undefined ? old.archived : archived ? (old.archived ?? Date.now()) : undefined }
+    if (archived === true) return void archiveProject(next)
+    return void save("project", next)
+  }
   const url = change.url ?? no("Give the address of a Git repository.")
   const name = change.name ?? (url.replace(/\/+$/, "").split(/[/:]/).at(-1)!.replace(/\.git$/, "").slice(0, 80) || "Workspace")
-  save("project", { branch: "main", rule: "any", servers: [], push: "ask", ...change, id: newId(), name, url, models: { ...models, ...chosen } })
+  save("project", { branch: "main", rule: "any", servers: [], push: "ask", ...change, id: newId(), name, url, models: { ...models, ...chosen }, ...(archived ? { archived: Date.now() } : {}) })
 }
 
 function setRent(x: Record<string, unknown>) {
@@ -135,16 +145,24 @@ function setRent(x: Record<string, unknown>) {
 /** What the page can ask for. Each name is one message over the socket. What an order returns goes back to that socket. */
 const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) => unknown> = {
   say(x, me) {
+    const mid = opt(x.id, msgId)
     const words = text(x.text, 20_000).trim()
     const media = opt(x.media, v => list(v, 10, id)) ?? []
-    if (!words && !media.length) return
+    if (!words && !media.length) {
+      if (mid) no("Say something.")
+      return
+    }
     // Every word to a God starts agents, so a guest has a limit.
-    if (!me.owner && tooMany(`say ${me.id}`, 20)) no("That was too much at once. Wait a moment.")
-    if (x.room !== undefined) return rooms.say(me, { room: id(x.room), project: opt(x.project, id), text: words, media })
+    if (!me.owner && tooMany(`say ${me.id}`, 20)) again("That was too much at once. Wait a moment.")
+    if (x.room !== undefined) {
+      rooms.say(me, { id: mid, room: id(x.room), project: opt(x.project, id), text: words, media })
+      return mid ? { got: mid } : undefined
+    }
     if (!me.owner) no("Write in one of your rooms.")
     const p = workspace(x.project)
     if (media.some(m => !get("media", m))) no("That file is not there.")
-    wish(p, { text: words, by: me.id, media: media.length ? media : undefined })
+    wish(p, { id: mid, text: words, by: me.id, media: media.length ? media : undefined })
+    return mid ? { got: mid } : undefined
   },
   older: (x, me) => ({ older: rooms.older(me, me.owner && x.room === undefined ? { project: workspace(x.project).id } : { room: id(x.room) }, num(x.before, 0, Number.MAX_SAFE_INTEGER), opt(x.to, id)) }),
   search(x, me) {
@@ -173,15 +191,35 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
   },
   leader(x) {
     const l = hero(x.id)
-    save("leader", { ...l, name: opt(x.name, v => line(v, 40)) ?? l.name, field: opt(x.field, v => line(v, 80)) ?? l.field })
+    const archived = opt(x.archived, flag)
+    save("leader", { ...l, name: opt(x.name, v => line(v, 40)) ?? l.name, field: opt(x.field, v => line(v, 80)) ?? l.field, archived: archived === undefined ? l.archived : archived ? (l.archived ?? Date.now()) : undefined })
   },
   "leader.forget"(x) {
     const l = hero(x.id)
     const memory = opt(x.memory, id), skill = opt(x.skill, id)
     save("leader", { ...l, memory: l.memory.filter(m => m.id !== memory), skills: l.skills.filter(s => s.id !== skill) })
   },
-  tavern(x, me) { speak(workspace(x.project).id, { from: me.id, kind: "you", text: text(x.text, 2_000) }) },
-  room(x, me) { rooms.setRoom(me, { id: opt(x.id, id), name: opt(x.name, v => line(v, 80)), gods: opt(x.gods, v => list(v, 10, id)) }) },
+  "memory.add"(x) {
+    const p = workspace(x.project)
+    const note = hide(text(x.text, 2_000)).replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 300).trim()
+    if (!note) no("That needs to be one line of text.")
+    const memory = [...(p.memory ?? [])]
+    if (memory.some(m => m.text.toLowerCase() === note.toLowerCase())) return
+    memory.push({ id: newId(), text: note, from: "the owner", at: Date.now() })
+    save("project", { ...p, memory: memory.slice(-60) })
+  },
+  "memory.forget"(x) {
+    const p = workspace(x.project)
+    const memory = id(x.memory)
+    const next = (p.memory ?? []).filter(m => m.id !== memory)
+    if (next.length !== (p.memory ?? []).length) save("project", { ...p, memory: next })
+  },
+  tavern(x, me) {
+    const p = workspace(x.project)
+    if (p.archived) no("This workspace is archived. Bring it back first.")
+    speak(p.id, { from: me.id, kind: "you", text: text(x.text, 2_000) })
+  },
+  room(x, me) { rooms.setRoom(me, { id: opt(x.id, id), name: opt(x.name, v => line(v, 80)), gods: opt(x.gods, v => list(v, 10, id)), archived: opt(x.archived, flag) }) },
   "room.leave"(x, me) { rooms.remove(rooms.mine(me, id(x.id)).id, me.id) },
   "room.invite"(x, me) {
     const room = rooms.mine(me, id(x.id))
@@ -212,7 +250,9 @@ const GUESTS = new Set(["say", "typing", "room.leave", "older", "search", "feast
 // --- The API for agents and the CLI, with the key as bearer ---
 
 const OWNER: Me = { id: "owner", owner: true, session: "" }
-const byName = (ref: unknown) => typeof ref === "string" ? get("project", ref) ?? all("project").find(p => p.name === ref) : undefined
+const byName = (ref: unknown) => typeof ref === "string"
+  ? get("project", ref) ?? all("project").find(p => p.name === ref && !p.archived) ?? all("project").find(p => p.name === ref)
+  : undefined
 function find(ref: string, p?: Project): Quest | undefined {
   return get("quest", ref) ?? (/^\d+$/.test(ref) ? all("quest").find(q => q.n === Number(ref) && (!p || q.project === p.id)) : undefined)
 }
@@ -294,7 +334,7 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
     if (what === "say" && !ref) {
       const x = await body(r)
       const to = byName(x.project) ?? no("There is no such workspace.")
-      return Response.json(wish(to, { text: text(x.text, 20_000).trim() || no("Say something.") }))
+      return Response.json(wish(to, { id: opt(x.id, msgId), text: text(x.text, 20_000).trim() || no("Say something.") }))
     }
     if (what === "quest") {
       const q = find(ref, p)
@@ -431,20 +471,23 @@ const server = Bun.serve<Socket>({
       // Signed out or expired meanwhile: nothing more is taken.
       const me = live(ws.data.me.session)
       if (!me) return ws.close(4001, "Sign in again.")
+      let sayId: string | undefined
       try {
-        if (stopping) no("Ichor is restarting. Send it again in a moment.")
         const x = JSON.parse(String(data))
         const { order, ...rest } = x ?? {}
+        if (order === "say" && typeof rest.id === "string" && rest.id.length <= 80) sayId = rest.id
+        if (stopping) again("Ichor is restarting. Send it again in a moment.")
         if (typeof order !== "string" || !Object.hasOwn(orders, order)) no("Ichor does not know that.")
         if (!me.owner && !GUESTS.has(order)) no("Only the owner can do that.")
         // Typing and search have their own brakes.
-        if (order !== "typing" && order !== "search" && tooMany(`order ${me.id}`, me.owner ? 600 : 60)) no("That was too much at once. Wait a moment.")
+        if (order !== "typing" && order !== "search" && tooMany(`order ${me.id}`, me.owner ? 600 : 60)) again("That was too much at once. Wait a moment.")
         const answer = await orders[order]!(rest, me, ws)
         if (answer) ws.send(JSON.stringify(answer))
       } catch (e) {
-        const plain = e instanceof Error && e.constructor === Error
+        const retry = e instanceof Retry
+        const plain = retry || (e instanceof Error && e.constructor === Error)
         if (!plain) console.error(e)
-        ws.send(JSON.stringify({ wrong: plain ? e.message : "That did not work." }))
+        ws.send(JSON.stringify({ wrong: plain ? e.message : "That did not work.", ...(sayId && { id: sayId, ...(retry && { again: true }) }) }))
       }
     },
     close(ws) { ws.data.off?.(); push.unlook(ws) },

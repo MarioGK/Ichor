@@ -40,6 +40,8 @@ export type Project = {
   halls?: Record<string, Run>
   /** The notes that the God's present turn has in front of it. */
   reading?: string[]
+  /** When the workspace was archived. Nothing runs while this is set. */
+  archived?: number
 }
 
 /** Work of one agent: a thread of T3 Code on one server. */
@@ -136,6 +138,8 @@ export type Quest = {
   /** The lasting Leader who took it, and whether the God gave it. */
   hero?: string
   plan?: { summary: string; tests: string[]; risks: string[]; assumed: string[]; hard?: number; judge?: string }
+  /** What was built, from the judge or from the done tasks. */
+  built?: string
   leader?: Run
   judge?: Run
   round: number
@@ -190,13 +194,13 @@ export type Task = {
 export type Memory = { id: string; text: string; from?: string; at: number; used?: number }
 export type Skill = { id: string; name: string; text: string; tried: number; at: number }
 /** A lasting Leader. The level comes from delivered quests, tried skills and memory that helped. */
-export type Leader = { id: string; project: string; name: string; field: string; avatar: number; xp: number; level: number; delivered: number; memory: Memory[]; skills: Skill[]; at: number; quest?: string; rested?: number; /** Quests that already counted, so that none counts twice. */ done?: string[] }
+export type Leader = { id: string; project: string; name: string; field: string; avatar: number; xp: number; level: number; delivered: number; memory: Memory[]; skills: Skill[]; at: number; quest?: string; rested?: number; /** Quests that already counted, so that none counts twice. */ done?: string[]; archived?: number }
 
 /** The board where the Leaders of a workspace talk. */
 export type Tavern = { id: string; project: string; quest?: string; from: string; kind: "leader" | "ichor" | "you" | "god"; text: string; at: number }
 
 export type User = { id: string; name: string; email: string; role: "owner" | "guest"; at: number; seen?: number; feast?: number }
-export type Room = { id: string; name: string; owner: string; members: string[]; gods: string[]; at: number }
+export type Room = { id: string; name: string; owner: string; members: string[]; gods: string[]; at: number; archived?: number }
 export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; room?: string }
 
 /** One night's care of a workspace, and how to take it back. */

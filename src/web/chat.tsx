@@ -1,7 +1,7 @@
 /** The one endless chat with a God, or a room with several people and Gods. */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import type { Media, Message, Project, Quest, Room, User } from "../types.ts"
-import { Composer } from "./composer.tsx"
+import { Composer, Outbox } from "./composer.tsx"
 import { order, useLive, useRole } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { QuestCard, questPath } from "./quest.tsx"
@@ -43,7 +43,7 @@ type StreamEntry =
   | { kind: "line"; key: string; at: number; message: Message; lineKind: StateLineKind; quest?: Quest; isLatest: boolean }
   | { kind: "quest"; key: string; at: number; quest: Quest; attached: boolean }
 
-const godBusy = (p?: Project) => !!p?.god && !p.god.ended
+const turnOf = (p: Project, room?: Room) => room ? p.halls?.[room.id] : p.god
 
 export function Chat({ project, room, focus }: { project?: Project; room?: Room; focus?: string }) {
   const live = useLive()
@@ -52,7 +52,8 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   const [flashed, setFlashed] = useState<string>()
   const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const fetchedFocus = useRef<string | undefined>(undefined)
-  const gods = room ? room.gods.map(id => live.project.find(p => p.id === id)).filter((p): p is Project => !!p) : project ? [project] : []
+  const archived = !!(room ? room.archived : project?.archived)
+  const gods = room ? room.gods.map(id => live.project.find(p => p.id === id && !p.archived)).filter((p): p is Project => !!p) : project ? [project] : []
   const members = room ? [...new Set([room.owner, ...room.members])] : []
   const roomId = room?.id
   const projectId = project?.id
@@ -126,14 +127,15 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   )
   // Nobody calls themself.
   const names = named.filter(n => n !== live.me?.name)
-  const thinking = gods.filter(p => godBusy(p) && messages.some(m => m.project === p.id && m.note === "open"))
+  const thinking = gods.flatMap(p => { const run = turnOf(p, room); return run && !run.ended ? [{ p, run }] : [] })
   const here = room ? live.here[room.id] : undefined
   const typing = (here?.typing ?? []).filter(id => id !== live.me?.id).map(id => nameOf(id) ?? "Somebody")
-  const waiting = guest ? 0 : quests.filter(needs).length
+  const waiting = guest || project?.archived ? 0 : quests.filter(q => needs(q) && !live.project.find(p => p.id === q.project)?.archived).length
   // In a room a message is for the God that is named, else for the first one.
   const target = (text: string) => room
     ? { room: room.id, project: (gods.find(p => text.toLowerCase().includes(`@${p.name.toLowerCase()}`)) ?? gods[0])?.id ?? room.gods[0] }
     : { project: project!.id }
+  const chat = room ? `r:${room.id}` : project!.id
   const typed = useRef(0)
   const title = room ? room.name : project!.name
 
@@ -192,16 +194,22 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
         if (it.kind === "line") return <div key={it.key} className="item item-line" data-msg={it.message.id} data-flash={flashed === it.message.id || undefined}><StateLine m={it.message} kind={it.lineKind} q={it.quest} isLatest={it.isLatest} guest={guest} room={room} /></div>
         return <div key={it.key} className="item" data-msg={it.message.id} data-flash={flashed === it.message.id || undefined}><Bubble m={it.message} users={live.user} projects={live.project} quests={live.quest} media={live.media} meId={live.me?.id} names={named} room={room} follows={it.follows} /></div>
       })}
-      {thinking.map(p => <p key={p.id} className="thinking" role="status"><i /><i /><i />
-        <span>{room ? `The God of ${p.name}` : "The God"} is reading, on {p.god!.server}</span>
-        {safeLink(p.god!.link) && <a className="thread" href={safeLink(p.god!.link)} target="_blank" rel="noreferrer">Thread<Icon name="out" size={12} /></a>}
+      {thinking.map(({ p, run }) => <p key={p.id} className="thinking" role="status"><i /><i /><i />
+        <span>{room ? `The God of ${p.name}` : "The God"} is reading{run.server ? `, on ${run.server}` : ""}</span>
+        {safeLink(run.link) && <a className="thread" href={safeLink(run.link)} target="_blank" rel="noreferrer">Thread<Icon name="out" size={12} /></a>}
       </p>)}
       {typing.length > 0 && <p className="typing" role="status">{typing.join(", ")} {typing.length === 1 ? "is" : "are"} typing</p>}
     </Scroll>
 
-    <Composer chat={room ? `r:${room.id}` : project!.id} target={target} names={names} speech={live.speech} open={live.state === "open"}
+    {archived ? <>
+      <Outbox chat={chat} open={live.state === "open"} />
+      <div className="archived-bar" role="status">
+        <p>{room ? "This room is archived. Nobody can write here. Quests that were under way go on." : "This workspace is archived. Nothing runs."}</p>
+        {!guest && <button className="go" onClick={() => order(room ? "room" : "project", { id: room ? room.id : project!.id, archived: false })}>Bring it back</button>}
+      </div>
+    </> : <Composer chat={chat} target={target} names={names} speech={live.speech} open={live.state === "open"}
       placeholder={!room ? `Write to ${title}` : gods.length > 1 ? `@${gods[0]!.name} asks its God` : "Write here"}
-      onTyping={room ? () => { if (Date.now() - typed.current > 2000 && live.state === "open") { typed.current = Date.now(); order("typing", { room: room.id }) } } : undefined} />
+      onTyping={room ? () => { if (Date.now() - typed.current > 2000 && live.state === "open") { typed.current = Date.now(); order("typing", { room: room.id }) } } : undefined} />}
   </main>
 }
 
@@ -382,7 +390,9 @@ function QuestLink({ q, room, children }: { q: Quest; room?: Room; children: str
 /** What became of a message: still open on the God's board, or a quest, an answer or a reason why not. */
 function Note({ m, projects, quests, room }: { m: Message; projects: Project[]; quests: Quest[]; room?: Room }) {
   if (m.state === "failed") return <span className="note-failed">Not answered</span>
-  if (m.note === "open") return <span className="note-open">{projects.find(p => p.id === m.project)?.god && m.missed ? "Open, the God is asked again" : "Open"}</span>
+  const p = projects.find(p => p.id === m.project)
+  const run = m.room ? p?.halls?.[m.room] : p?.god
+  if (m.note === "open") return <span className="note-open">{run && m.missed ? "Open, the God is asked again" : "Open"}</span>
   const b = m.became
   if (!b) return null
   const q = b.quest ? quests.find(q => q.id === b.quest) : undefined

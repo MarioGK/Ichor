@@ -13,7 +13,6 @@ import {
   describeServers,
   existingSuggestions,
   ichorWorkspace,
-  isArchived,
   knownModels,
   ownServers,
   postSuggestion,
@@ -34,7 +33,7 @@ type Owner = { kind: "project" | "leader"; id: string; name: string; level?: num
 type Part<T> = { before: T[]; after: T[] }
 type Undo = { id: string; memory?: Part<Memory>; skills?: Part<Skill> }
 
-const leaders = (p: string) => all("leader").filter(l => l.project === p).sort((a, b) => a.at - b.at)
+const leaders = (p: string) => all("leader").filter(l => l.project === p && !l.archived).sort((a, b) => a.at - b.at)
 const owners = (p: Project): Owner[] => [
   { kind: "project", id: p.id, name: p.name, memory: get("project", p.id)?.memory ?? [], skills: [] },
   ...leaders(p.id).map((l: Leader) => ({ kind: "leader" as const, id: l.id, name: l.name, level: l.level, memory: l.memory, skills: l.skills })),
@@ -54,10 +53,11 @@ const lessons = (p: string) => {
 }
 
 function idle(p: Project) {
+  const cur = get("project", p.id)
   const quests = all("quest").filter(q => q.project === p.id)
   const ids = new Set(quests.map(q => q.id))
-  const god = get("project", p.id)?.god
-  return !(god && !god.ended) && !quests.some(q => ["posted", "planning", "working", "judging", "pushing", "going"].includes(q.state))
+  const turns = [cur?.god, ...Object.values(cur?.halls ?? {})]
+  return !turns.some(r => r && !r.ended) && !quests.some(q => ["posted", "planning", "working", "judging", "pushing", "going"].includes(q.state))
     && !all("task").some(t => t.state === "running" && ids.has(t.quest)) && !all("routine").some(r => r.project === p.id && r.state === "running")
 }
 
@@ -168,7 +168,7 @@ Ichor workspace for wishes: ${ichor ? ichor.name : "none (do not propose wish)"}
   )
 
   const recentSec = clipSection(
-    `## Last quests since last improve\n${lessons(p.id).map(q => `Quest ${q.n} (${q.state}, ${q.round} judge rounds${q.hero && get("leader", q.hero) ? `, Leader [${tag(q.hero)}]` : ""}): ${q.title}. ${q.goal.slice(0, 260)}${q.why ? `\n  Why: ${q.why.slice(0, 260)}` : ""}${q.evidence?.length ? `\n  Evidence: ${q.evidence.join("; ").slice(0, 320)}` : ""}`).join("\n") || "None."}`,
+    `## Last quests since last improve\n${lessons(p.id).map(q => `Quest ${q.n} (${q.state}, ${q.round} judge rounds${q.hero && get("leader", q.hero) && !get("leader", q.hero)!.archived ? `, Leader [${tag(q.hero)}]` : ""}): ${q.title}. ${q.goal.slice(0, 260)}${q.why ? `\n  Why: ${q.why.slice(0, 260)}` : ""}${q.evidence?.length ? `\n  Evidence: ${q.evidence.join("; ").slice(0, 320)}` : ""}`).join("\n") || "None."}`,
     4_000,
   )
 
@@ -334,12 +334,16 @@ function ownServer(p: Project) {
 
 /** Waits for the answer of the run, then changes what it said. Also used to go on after a restart. */
 async function finish(r: Routine, run: Run) {
-  let link = run.link, silent = 0
+  let link = run.link, silent = 0, stopped = false
   try {
     for (;;) {
       await Bun.sleep(LOOK_MS)
+      const cur = get("routine", r.id)
+      if (!cur || cur.state !== "running" || get("project", r.project)?.archived) { stopped = true; return }
       const l = await t3.look(run).catch(e => ({ state: "unknown" as const, text: "", link, why: String(e) }))
       link = l.link || link
+      const now = get("routine", r.id), p = get("project", r.project)
+      if (!now || now.state !== "running" || p?.archived) { stopped = true; return }
       silent = l.state === "unknown" ? silent || Date.now() : 0
       if (silent && Date.now() - silent > 180_000) throw new Error(`${run.server} did not answer for three minutes.`)
       // A thread that has just been started can look finished before it began.
@@ -351,17 +355,18 @@ async function finish(r: Routine, run: Run) {
       }
       if (l.state === "failed") throw new Error(l.why ?? "The agent failed.")
       const a = t3.answer<object>(l.text)
-      const p = get("project", r.project)
       if (!p) throw new Error("The workspace is gone.")
+      if (p.archived || get("routine", r.id)?.state !== "running") { stopped = true; return }
       if (!a || !(r.kind === "tidy" ? "join" in a || "drop" in a : "changes" in a || "skills" in a))
         throw new Error("The agent did not answer in the form that was asked.")
       const done = apply(p, r, a)
       return update(r, { state: "done", ended: Date.now(), run: { ...run, link, ended: Date.now() }, ...done })
     }
   } catch (e) {
+    if (get("routine", r.id)?.state !== "running" || get("project", r.project)?.archived) { stopped = true; return }
     return update(r, { state: "failed", ended: Date.now(), run: { ...run, link, ended: Date.now() }, why: String(e instanceof Error ? e.message : e).slice(0, 300) })
   } finally {
-    await t3.settle({ ...run, link })
+    if (!stopped) await t3.settle({ ...run, link })
   }
 }
 
@@ -370,7 +375,13 @@ async function start(r: Routine, p: Project, server: NonNullable<ReturnType<type
   try {
     run = await t3.start(server, p, { title: `[CARE] ${p.name}: ${r.kind === "tidy" ? "Tidy up" : "Improve"}`, message, model: p.models.helper, base: `origin/${p.branch}`, branch: `ichor/care-${newId().slice(-6)}` })
   } catch (e) {
+    if (get("routine", r.id)?.state !== "running") return
     return update(r, { state: "failed", ended: Date.now(), why: String(e instanceof Error ? e.message : e).slice(0, 300) })
+  }
+  const cur = get("routine", r.id)
+  if (get("project", p.id)?.archived || cur?.state !== "running") {
+    await t3.stop(run).catch(() => {})
+    return update(r, { state: "failed", ended: cur?.ended ?? Date.now(), run: { ...run, ended: Date.now() }, why: cur?.why ?? "The workspace was archived." })
   }
   update(r, { run })
   return finish(r, run)
@@ -378,6 +389,7 @@ async function start(r: Routine, p: Project, server: NonNullable<ReturnType<type
 
 /** Starts a routine now. It throws when that cannot be, and `done` ends when the routine does. */
 export function begin(p: Project, kind: Care) {
+  if (get("project", p.id)?.archived ?? p.archived) throw new Error("This workspace is archived. Bring it back first.")
   if (kind !== "tidy" && kind !== "improve") throw new Error("There is no such routine.")
   if (all("routine").some(r => r.project === p.id && r.state === "running")) throw new Error("A routine of this workspace runs already.")
   const why = nothing(p, kind)
@@ -401,18 +413,23 @@ const day = (at: number) => new Date(at).toLocaleDateString("en-CA")
 export async function night(now = Date.now()) {
   const hour = new Date(now).getHours()
   if (hour < 3 || hour >= 5) return
-  for (const p of all("project")) for (const kind of ["tidy", "improve"] as const) {
-    if (isArchived(p)) continue
-    // What was done today is stored, so a restart does not do it again.
-    if (ofProject(p.id, kind).some(r => day(r.at) === day(now)) || !idle(p) || nothing(p, kind) || !ownServer(p)) continue
-    try { await begin(p, kind).done } catch (e) { console.error(`Care of ${p.name} failed`, e) }
+  for (const p of all("project")) {
+    if (p.archived) continue
+    for (const kind of ["tidy", "improve"] as const) {
+      // What was done today is stored, so a restart does not do it again.
+      if (ofProject(p.id, kind).some(r => day(r.at) === day(now)) || !idle(p) || nothing(p, kind) || !ownServer(p)) continue
+      try { await begin(p, kind).done } catch (e) { console.error(`Care of ${p.name} failed`, e) }
+    }
   }
 }
 
 export async function care(): Promise<never> {
   // What ran when Ichor stopped goes on; what had no thread yet is lost.
   for (const r of all("routine").filter(r => r.state === "running"))
-    if (r.run) void finish(r, r.run).catch(e => console.error("A routine failed", e))
+    if (get("project", r.project)?.archived) {
+      if (r.run && !r.run.ended) void t3.stop(r.run).catch(() => {})
+      update(r, { state: "failed", ended: Date.now(), run: r.run ? { ...r.run, ended: r.run.ended ?? Date.now() } : undefined, why: "The workspace was archived." })
+    } else if (r.run) void finish(r, r.run).catch(e => console.error("A routine failed", e))
     else update(r, { state: "failed", ended: Date.now(), why: "Ichor was restarted before the agent began." })
   for (;;) {
     await night().catch(e => console.error("The nightly care failed", e))

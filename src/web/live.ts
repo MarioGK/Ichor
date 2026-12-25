@@ -1,8 +1,10 @@
 /** The documents of the server, live. */
 import { useCallback, useSyncExternalStore } from "react"
 import type { Hit } from "../search.ts"
-import type { Change, Docs, Kind, Leader, Message, Quest, Task, User } from "../types.ts"
+import { hide } from "../secret.ts"
+import type { Change, Docs, Kind, Leader, Message, Project, Quest, Task, User } from "../types.ts"
 import type { MomentDetail } from "./effects/types.ts"
+import { attach, hasVolatile, HIDDEN_NOTICE, onClose, onGot, onHello as onOutboxHello, onRefused } from "./outbox.ts"
 
 type All = { [K in Kind]: Docs[K][] }
 export type Store = { kind: string; ok: boolean; why?: string }
@@ -13,6 +15,7 @@ export type State = All & {
   /** A first `hello` came, so there is something to show even without a connection. */
   seen: boolean
   wrong: string
+  note: string
   me?: User
   store?: Store
   speech: boolean
@@ -35,7 +38,7 @@ export type LiveHello = {
 
 export type Found = { ask: number; hits: Hit[] }
 type Hello = { hello: string; me?: User; docs: Partial<All>; store?: Store; speech?: boolean }
-type Incoming = Hello | Change | { wrong: string } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { found: Found } | { store: Store }
+type Incoming = Hello | Change | { got: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { found: Found } | { store: Store }
 
 const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, habit: true, settings: true }
 const names = Object.keys(kinds) as Kind[]
@@ -46,11 +49,13 @@ const EMPTY_TASKS: Task[] = []
 let tasksByQuest = new Map<string, Task[]>()
 let allTasks: Task[] = []
 let leaderById = new Map<string, Leader>()
+let projectById = new Map<string, Project>()
 const dirtyTaskQuests = new Set<string>()
 let rebuildAllTaskQuests = false
 let leaderMapDirty = false
+let projectMapDirty = false
 
-let now: State = { ...lists(), state: "opening", seen: false, wrong: "", speech: false, here: {}, update: false, first: {}, version: "", hellos: 0 }
+let now: State = { ...lists(), state: "opening", seen: false, wrong: "", note: "", speech: false, here: {}, update: false, first: {}, version: "", hellos: 0 }
 const listeners = new Set<() => void>()
 const questTaskListeners = new Map<string, Set<() => void>>()
 const allTaskListeners = new Set<() => void>()
@@ -73,6 +78,7 @@ export function useTasks(questId: string) {
   return useSyncExternalStore(sub, () => tasksByQuest.get(questId) ?? EMPTY_TASKS)
 }
 export const useLeader = (id?: string) => useSyncExternalStore(subscribe, () => (id ? leaderById.get(id) : undefined))
+export const useProjectArchived = (id?: string) => useSyncExternalStore(subscribe, () => !!(id && projectById.get(id)?.archived))
 export const useRole = () => useSyncExternalStore(subscribe, () => now.me?.role)
 
 // Many changes in one moment render once.
@@ -136,6 +142,10 @@ function flush() {
   if (leaderMapDirty) {
     leaderMapDirty = false
     leaderById = new Map(maps.leader)
+  }
+  if (projectMapDirty) {
+    projectMapDirty = false
+    projectById = new Map(maps.project)
   }
   dirty.clear(); pending = {}; now = next
   for (const f of listeners) f()
@@ -257,17 +267,31 @@ let ws: WebSocket | undefined, version = "", tries = 0, again: ReturnType<typeof
 // Which workspaces, or rooms, were asked for older messages, in the order of the answers.
 let asked: { key: string; to: boolean }[] = []
 let clear: ReturnType<typeof setTimeout> | undefined
+let clearNote: ReturnType<typeof setTimeout> | undefined
 function wrong(text: string) {
   set({ wrong: text })
   clearTimeout(clear)
   if (text) clear = setTimeout(() => set({ wrong: "" }), 9000)
 }
+export function notice(text: string) {
+  set({ note: text })
+  clearTimeout(clearNote)
+  if (text) clearNote = setTimeout(() => set({ note: "" }), 8000)
+}
+
+holds.add(hasVolatile)
+attach(payload => {
+  if (ws?.readyState !== 1) return false
+  try { ws.send(JSON.stringify(payload)); return true } catch { return false }
+}, notice)
 
 function take(m: Incoming) {
   if ("hello" in m) {
     // A new version is live: take it.
-    if (version && version !== m.hello) update()
-    else version = m.hello
+    if (version && version !== m.hello) {
+      update()
+      if (!writing()) return
+    } else version = m.hello
     set({ version })
 
     const reconnect = greeted
@@ -281,6 +305,7 @@ function take(m: Incoming) {
     }
     rebuildAllTaskQuests = true
     leaderMapDirty = true
+    projectMapDirty = true
 
     if (m.me) {
       const doc = maps.user.get(m.me.id)
@@ -290,6 +315,7 @@ function take(m: Incoming) {
     }
 
     set({ state: "open", seen: true, me: liveMe, store: m.store, speech: !!m.speech, first: {}, here: {}, hellos: (pending.hellos ?? now.hellos) + 1 })
+    onOutboxHello(liveMe?.id)
 
     const delivered = [...maps.quest.values()].filter(q => q.state === "delivered")
     const newlyDelivered = reconnect
@@ -300,7 +326,11 @@ function take(m: Incoming) {
       : []
     const helloInfo: LiveHello = { reconnect, feast: currentFeast(), delivered, newlyDelivered }
     for (const f of helloListeners) f(helloInfo)
-  } else if ("wrong" in m) wrong(m.wrong)
+  } else if ("got" in m) onGot(m.got)
+  else if ("wrong" in m) {
+    if (m.id) onRefused(m.id, m.wrong, !!m.again)
+    else wrong(m.wrong)
+  }
   else if ("here" in m) set({ here: { ...(pending.here ?? now.here), [m.here.room]: { users: m.here.users, typing: m.here.typing } } })
   else if ("invite" in m) set({ invite: m.invite })
   else if ("store" in m) set({ store: m.store })
@@ -318,6 +348,7 @@ function take(m: Incoming) {
       map.delete(m.gone)
       if (m.kind === "task" && goneDoc) dirtyTaskQuests.add((goneDoc as Task).quest)
       else if (m.kind === "leader") leaderMapDirty = true
+      else if (m.kind === "project") projectMapDirty = true
     } else {
       const old = map.get(m.doc.id)
       map.set(m.doc.id, m.doc)
@@ -326,6 +357,8 @@ function take(m: Incoming) {
         if (old && (old as Task).quest !== m.doc.quest) dirtyTaskQuests.add((old as Task).quest)
       } else if (m.kind === "leader") {
         leaderMapDirty = true
+      } else if (m.kind === "project") {
+        projectMapDirty = true
       }
       if (m.kind === "user" && liveMe && m.doc.id === liveMe.id) {
         liveMe = { ...liveMe, ...m.doc, role: liveMe.role }
@@ -353,6 +386,7 @@ function open() {
   socket.onmessage = e => { try { take(JSON.parse(e.data)) } catch (x) { console.error("Ichor sent something the page cannot read", x) } }
   socket.onclose = () => {
     if (ws !== socket) return
+    onClose()
     set({ state: "closed" })
     // A socket does not say why it was refused; a plain request does.
     void fetch("/live").then(r => {
@@ -367,16 +401,32 @@ addEventListener("online", nudge)
 document.addEventListener("visibilitychange", nudge)
 open()
 
+const HIDDEN_ORDERS = new Set(["quest", "tavern", "memory.add"])
+
 /** Sends an order. False when there is no connection, so that the caller keeps what was written. */
 export function order(name: string, x: object = {}) {
   const quiet = name === "typing" || name === "push.look" || name === "search"
   if (ws?.readyState !== 1) { if (!quiet) wrong("Ichor is not connected right now. Nothing was sent."); return false }
   if (!quiet) wrong("")
+  let body = x as Record<string, unknown>
+  if (HIDDEN_ORDERS.has(name) && typeof body.text === "string") {
+    const clean = hide(body.text)
+    if (clean !== body.text) {
+      body = { ...body, text: clean }
+      notice(HIDDEN_NOTICE)
+    }
+  } else if (name === "project" && typeof body.routing === "string") {
+    const clean = hide(body.routing)
+    if (clean !== body.routing) {
+      body = { ...body, routing: clean }
+      notice(HIDDEN_NOTICE)
+    }
+  }
   if (name === "older") {
-    const o = x as { project?: string; room?: string; to?: string }
+    const o = body as { project?: string; room?: string; to?: string }
     asked.push({ key: o.room ?? o.project ?? "", to: !!o.to })
   }
-  ws.send(JSON.stringify({ order: name, ...x }))
+  ws.send(JSON.stringify({ order: name, ...body }))
   return true
 }
 export const forgetInvite = () => set({ invite: undefined })

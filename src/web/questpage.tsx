@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef } from "react"
 import type { Happened, Leader, Project, Quest, Role, Room, Task, User } from "../types.ts"
 import { Attachment } from "./chat.tsx"
-import { order, useLeader, useLive, useTasks } from "./live.ts"
+import { order, useLeader, useLive, useProjectArchived, useTasks } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { Shots, TaskCheck, taskModel, Wants } from "./promises.tsx"
 import { JudgeRounds, Orders, Party, Since, StateBand, Thread, Way } from "./quest.tsx"
@@ -151,6 +151,7 @@ export function QuestPage({ project, room, questId, backTo, backLabel, backShort
   const live = useLive()
   const headingRef = useRef<HTMLHeadingElement>(null)
   const q = live.quest.find(x => x.id === questId && (room ? x.room === room.id : x.project === project?.id))
+  const locked = useProjectArchived(q?.project)
   const tasks = useTasks(questId)
   const hero = useLeader(q?.hero)
   const scopeName = room ? room.name : project?.name ?? ""
@@ -184,7 +185,7 @@ export function QuestPage({ project, room, questId, backTo, backLabel, backShort
   }
 
   const tell = (what: string, text?: string) => order("quest", { id: q.id, what, text })
-  const showCta = needs(q)
+  const showCta = !locked && needs(q)
   const delivered = q.state === "delivered"
   const doneCount = delivered ? tasks.length : tasks.filter(t => t.state === "done").length
   const hasGoalBlock = !!(q.goal || q.words?.length || q.media?.length)
@@ -211,9 +212,13 @@ export function QuestPage({ project, room, questId, backTo, backLabel, backShort
 
     <div className="qp-scroll">
       <div className="qp-body">
+        {locked && <div className="archived-bar" role="status">
+          <p>This workspace is archived. Nothing runs.</p>
+          <button className="go" onClick={() => order("project", { id: q.project, archived: false })}>Bring it back</button>
+        </div>}
         {/* 1. The state, large, with what the person can do */}
         <section className="qp-hero" aria-label="Quest state">
-          <StateBand q={q} owner tell={tell} large />
+          <StateBand q={q} owner locked={locked} tell={tell} large />
           <div className="qp-hero-inner">
             <div className="qp-head">
               <span className="face"><Face leader={hero} size={50} /></span>
@@ -228,9 +233,10 @@ export function QuestPage({ project, room, questId, backTo, backLabel, backShort
                 </small>
               </div>
             </div>
+            {delivered && q.built && <div className="qp-built"><span className="qp-kicker">What was built</span><Markdown text={q.built} /></div>}
             {q.why && <div className="why qp-why"><Markdown text={q.why} /></div>}
-            <Wants q={q} />
-            <Orders q={q} full tell={tell} />
+            {!locked && <Wants q={q} />}
+            {!locked && <Orders q={q} full tell={tell} />}
           </div>
         </section>
 

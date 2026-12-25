@@ -1,9 +1,10 @@
 /** The lasting Leaders of a workspace: who takes a quest, what they know, how they grow, and the tavern where they talk. */
 import { levelOf, memoryRoom, pointsFor } from "./level.ts"
+import { hide, looksSecret } from "./secret.ts"
 import { all, get, newId, save } from "./store.ts"
 import type { Leader, Memory, Project, Quest, Skill, Tavern } from "./types.ts"
 
-export { levelOf }
+export { levelOf, looksSecret }
 
 export const MOST_LEADERS = 8
 export const NOTE = 300
@@ -19,20 +20,6 @@ const DAY = 86_400_000
 type Hero = Leader & { done?: string[] }
 
 // --- Text from agents is untrusted ---
-
-const SECRET = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY/,
-  /\b(sk|rk|pk)[-_](live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}/,
-  /\b(gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_)[A-Za-z0-9_-]{10,}/,
-  /\b(AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[0-9A-Za-z_-]{30,}/,
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}/,
-  /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@/i,
-  /\bbearer\s+(?=[A-Za-z._~+\/=-]*\d)[A-Za-z0-9._~+\/=-]{16,}/i,
-  /(pass(word|wd|phrase)?|secret|token|api[ _-]?key|access[ _-]?key|_key|credential)s?["'`]?\s*(\bis\b|=|:)\s*["'`]?(?=[^\s"'`]*[0-9!@#$%^&*+])[^\s"'`]{6,}/i,
-  // A long mix of large and small letters and digits is a key far more often than a word.
-  /\b(?=[A-Za-z0-9_+=-]*[a-z])(?=[A-Za-z0-9_+=-]*[A-Z])(?=[A-Za-z0-9_+=-]*\d)[A-Za-z0-9_+=-]{32,}/,
-]
-export const looksSecret = (text: string) => SECRET.some(r => r.test(text))
 
 /** One line of at most `max` characters, or nothing when it is no text or holds a key. */
 export function line(text: unknown, max = NOTE): string | undefined {
@@ -93,11 +80,12 @@ function recruit(p: Project, q: Quest, crew: Leader[]) {
 
 /** Gives the quest to one Leader at once. It never waits, so two quests cannot get the same free one. */
 export function heroFor(p: Project, q: Quest): Leader {
-  const crew = team(p.id)
+  const allCrew = team(p.id)
   const take = (l: Leader) => l.quest === q.id ? l : save("leader", { ...l, quest: q.id })
-  const has = crew.find(l => l.quest === q.id)
-  if (has) return has
-  // Who the God named, or who had it before.
+  const has = allCrew.find(l => l.quest === q.id || (q.hero && l.id === q.hero))
+  if (has) return take(has)
+  const crew = allCrew.filter(l => !l.archived)
+  // Who the God named, among those not archived.
   const named = q.hero ? crew.find(l => l.id === q.hero || same(l.name, q.hero!)) : undefined
   const load = new Map(crew.map(l => [l.id, holds(l, q.id).length]))
   if (named && !load.get(named.id)) return take(named)
@@ -106,7 +94,7 @@ export function heroFor(p: Project, q: Quest): Leader {
     .sort((a, b) => b.f - a.f || (isHard ? b.l.level - a.l.level : 0) || (a.l.rested ?? 0) - (b.l.rested ?? 0) || a.l.at - b.l.at)[0]?.l
   const free = best(crew.filter(l => !load.get(l.id)))
   if (free) return take(free)
-  if (crew.length < MOST_LEADERS) return recruit(p, q, crew)
+  if (crew.length < MOST_LEADERS) return recruit(p, q, allCrew)
   const least = Math.min(...load.values())
   return take(best(crew.filter(l => load.get(l.id) === least))!)
 }
@@ -139,6 +127,79 @@ export function brief(l: Leader, q: Quest): string {
     if (left > 80) add(head + (s.text.length > left ? `${s.text.slice(0, left - 1)}…` : s.text))
   }
   return text.slice(0, 1_500)
+}
+
+/** Short notes, fitting skills and owner's rules for a quest (at most 1,000 characters, no tags). */
+export function known(p: Project, q: Quest, opts?: { leader?: Leader; godOnly?: boolean }): string {
+  const MAX = 1_000
+  const l = opts?.leader ?? (q.hero ? get("leader", q.hero) : undefined)
+  const wanted = about(q)
+  const rank = (list: Memory[]) => list.map(m => ({ m, n: shared(wanted, m.text) })).sort((a, b) => b.n - a.n || b.m.at - a.m.at)
+
+  // Guests read what comes back into a room, so the God's memory stays out of room quests.
+  const godAll = q.room ? [] : rank(p.memory ?? [])
+  const godNew = godAll.filter(x => !x.n).slice(0, 3)
+
+  const noteList: string[] = []
+  if (opts?.godOnly) {
+    const lAll = rank(l?.memory ?? [])
+    const lShown = [...lAll.filter(x => x.n), ...lAll.filter(x => !x.n).slice(0, 3)].map(x => x.m.text)
+    for (const { m } of [...godAll.filter(x => x.n), ...godNew]) {
+      const t = m.text.trim()
+      if (t && !lShown.some(x => same(x, t)) && !noteList.some(x => same(x, t))) noteList.push(t)
+    }
+  } else {
+    const fitBoth = [...godAll.filter(x => x.n), ...rank(l?.memory ?? []).filter(x => x.n)].sort((a, b) => b.n - a.n || b.m.at - a.m.at)
+    for (const { m } of [...fitBoth, ...godNew]) {
+      const t = m.text.trim()
+      if (t && !noteList.some(x => same(x, t))) noteList.push(t)
+    }
+  }
+
+  const skills = opts?.godOnly ? [] : (l?.skills ?? [])
+    .map(s => ({ s, n: shared(wanted, `${s.name} ${s.text}`) }))
+    .filter(x => x.n)
+    .sort((a, b) => b.n - a.n || b.s.at - a.s.at)
+    .slice(0, 2)
+
+  const rawRouting = opts?.godOnly ? "" : (p.routing ?? "").trim()
+  const routing = rawRouting.length > 300 ? `${rawRouting.slice(0, 299).trimEnd()}…` : rawRouting
+  const rulesLine = routing ? `Owner's rules: ${routing}` : ""
+
+  const lines: string[] = []
+  let used = 0
+  const push = (s: string, limit = MAX) => {
+    const need = s.length + (lines.length ? 1 : 0)
+    if (used + need > limit) return false
+    lines.push(s)
+    used += need
+    return true
+  }
+
+  // Reserve room for rules and fitting skills so notes do not crowd them out.
+  const rulesReserve = rulesLine ? rulesLine.length + 1 : 0
+  const skillNeed = skills.length
+    ? Math.min(350, skills.reduce((n, { s }) => n + `Skill ${s.name}: ${s.text.trim()}`.length + 1, 0))
+    : 0
+  const noteCap = MAX - rulesReserve - skillNeed
+
+  for (const t of noteList) push(`- ${t}`, noteCap)
+
+  for (let i = 0; i < skills.length; i++) {
+    const { s } = skills[i]!
+    const next = skills[i + 1]?.s
+    const avail = MAX - used - rulesReserve
+    const reserveNext = next && avail >= 200 ? Math.min(`Skill ${next.name}: ${next.text.trim()}`.length + 1, Math.floor(avail / 2)) : 0
+    const share = avail - reserveNext
+    const sep = lines.length ? 1 : 0
+    const head = `Skill ${s.name}: `, body = s.text.trim()
+    const left = share - sep - head.length
+    if (left <= 0 || (body.length > left && left < 40)) continue
+    push(head + (body.length > left ? `${body.slice(0, left - 1).trimEnd()}…` : body), MAX - rulesReserve)
+  }
+
+  if (rulesLine) push(rulesLine, MAX)
+  return lines.join("\n")
 }
 
 /** Keeps the most useful: what helped or is new. */
@@ -181,9 +242,9 @@ export function delivered(q: Quest, learned: { memory?: string[]; skills?: { nam
 
 const tavern = (project: string) => all("tavern").filter(t => t.project === project).sort((a, b) => a.at - b.at)
 
-/** Writes into the tavern. Nothing comes back when it is refused: empty, a key, said before, or the quest has used up its share. */
+/** Writes into the tavern. A person's keys are hidden; a Leader's message is refused when empty, a key, said before, or over its share. */
 export function speak(p: string, x: { quest?: string; from: string; kind: Tavern["kind"]; text: string }): Tavern | undefined {
-  const text = line(x.text, x.kind === "you" ? 1_000 : 600)
+  const text = x.kind === "you" ? hide(x.text).replace(/\s+/g, " ").trim().slice(0, 1_000).trim() : line(x.text, 600)
   if (!text) return
   if (x.kind === "leader") {
     const before = tavern(p).filter(t => t.kind === "leader" && t.quest === x.quest && (x.quest || t.at > Date.now() - DAY))

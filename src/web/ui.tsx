@@ -3,6 +3,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import type { Leader, Quest } from "../types.ts"
 import mark from "./brand/icon.svg"
 import { frames, frameStyle, type FrameKind } from "./frames.ts"
+import { Markdown } from "./markdown.tsx"
 import { stateExtra } from "./promises.tsx"
 import { sigil, sigils, vacant } from "./sigils.ts"
 
@@ -127,11 +128,26 @@ export function Sure({ children, ask, onYes, className }: { children: ReactNode;
   return <button type="button" className={className} data-armed={armed || undefined} onClick={() => { if (armed) onYes(); arm(!armed) }}>{armed ? ask : children}</button>
 }
 
+export function Known({ title, empty, items, forget, open }: { title?: string; empty: string; items: { id: string; name?: string; text: string; note?: string }[]; forget: (id: string) => void; open?: boolean }) {
+  const list = !items.length ? <p><small>{empty}</small></p>
+    : <ul className="known">{items.map(x => <li key={x.id}>
+      <div>{x.name && <b>{x.name}</b>}<Markdown text={x.text} />{x.note && <small>{x.note}</small>}</div>
+      <Sure className="quiet" ask="Forget it?" onYes={() => forget(x.id)}>Forget</Sure>
+    </li>)}</ul>
+  return title ? <details className="known" open={open || undefined}><summary>{title} <span>{items.length}</span></summary>{list}</details> : list
+}
+
 /** A field that saves when somebody leaves it or presses Enter, and takes what others change meanwhile. */
-export function Field({ value, save, lines, ...x }: { value: string; save: (v: string) => void; lines?: number; placeholder?: string; "aria-label"?: string; inputMode?: "numeric" | "decimal"; maxLength?: number; list?: string }) {
+export function Field({ value, save, lines, ...x }: { value: string; save: (v: string) => unknown; lines?: number; placeholder?: string; "aria-label"?: string; inputMode?: "numeric" | "decimal"; maxLength?: number; list?: string }) {
   const [text, write] = useState(value)
   useEffect(() => write(value), [value])
-  const done = () => { if (text.trim() !== value.trim()) save(text.trim()) }
+  const done = () => {
+    const trimmed = text.trim()
+    if (trimmed !== value.trim()) {
+      const next = save(trimmed)
+      if (typeof next === "string") write(next)
+    }
+  }
   const props = { ...x, value: text, spellCheck: !!lines, onBlur: done, onChange: (e: { target: { value: string } }) => write(e.target.value) }
   return lines ? <textarea {...props} rows={lines} />
     : <input {...props} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { write(value); e.stopPropagation() } }} />

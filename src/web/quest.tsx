@@ -1,7 +1,7 @@
 /** A quest as a card: state first, the way of its tasks, the party, the Judge's rounds, and what a person can do. */
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import type { Leader, Quest, Role, Room, Run, Task } from "../types.ts"
-import { order, useLeader, useRole, useTasks } from "./live.ts"
+import { order, useLeader, useProjectArchived, useRole, useTasks } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { canOrderSmall, isBehind, StartAnyway, Wants } from "./promises.tsx"
 import { busy, Face, Icon, needs, over, safeLink, span, State, StateIcon, Sure, useNow } from "./ui.tsx"
@@ -14,8 +14,8 @@ export const Thread = ({ run }: { run: Run }) => safeLink(run.link)
 export function Since({ run }: { run: Run }) { const now = useNow(); return <>{span((run.ended ?? now) - run.started)}</> }
 export function Age({ q }: { q: Quest }) { const now = useNow(); return q.at ? <small className="age">{span((q.ended ?? now) - q.at)}</small> : null }
 
-export function StateBand({ q, owner, tell, large }: { q: Quest; owner: boolean; tell: (what: string, text?: string) => boolean; large?: boolean }) {
-  const showCta = owner && needs(q) && !q.wants
+export function StateBand({ q, owner, locked, tell, large }: { q: Quest; owner: boolean; locked?: boolean; tell: (what: string, text?: string) => boolean; large?: boolean }) {
+  const showCta = owner && !locked && needs(q) && !q.wants
   return <div className="quest-band" data-large={large || undefined}>
     <State q={q} guest={!owner} large />
     <div className="quest-band-side">
@@ -46,6 +46,8 @@ const leaderActivity: Record<Quest["state"], string> = {
 export const QuestCard = memo(function QuestCard({ q, full, chosen, room }: { q: Quest; full?: boolean; chosen?: boolean; room?: Room }) {
   const role = useRole()
   const owner = role !== "guest"
+  const locked = useProjectArchived(q.project)
+  const canAct = owner && !locked
   const tasks = useTasks(q.id)
   const hero = useLeader(q.hero)
   const card = useRef<HTMLElement>(null)
@@ -57,7 +59,8 @@ export const QuestCard = memo(function QuestCard({ q, full, chosen, room }: { q:
 
   const tell = useCallback((what: string, text?: string) => order("quest", { id: q.id, what, text }), [q.id])
   const href = `#${questPath(q, room)}`
-  const showCta = owner && needs(q)
+  const showCta = canAct && needs(q)
+  const summary = q.state === "delivered" ? q.built : q.plan?.summary
 
   return <article
     ref={card}
@@ -69,7 +72,7 @@ export const QuestCard = memo(function QuestCard({ q, full, chosen, room }: { q:
     data-chosen={chosen || undefined}
     data-guest={!owner || undefined}
   >
-    <StateBand q={q} owner={owner} tell={tell} />
+    <StateBand q={q} owner={owner} locked={locked} tell={tell} />
 
     <header className="quest-head">
       {owner && <span className="face"><Face leader={hero} size={full ? 42 : 34} /></span>}
@@ -87,8 +90,8 @@ export const QuestCard = memo(function QuestCard({ q, full, chosen, room }: { q:
 
     {q.why && !over(q) && <Clamp text={q.why} className="why" limit={full ? 320 : 180} plain />}
 
-    {q.plan?.summary && (full || q.state === "asking" || !owner) &&
-      <Clamp text={q.plan.summary} className="quest-summary" limit={full ? 360 : 180} />}
+    {summary && (full || q.state === "asking" || q.state === "delivered" || !owner) &&
+      <Clamp text={summary} className="quest-summary" limit={full ? 360 : 180} />}
 
     <Way tasks={tasks} state={q.state} compact={!full} guest={!owner} />
 
@@ -104,8 +107,8 @@ export const QuestCard = memo(function QuestCard({ q, full, chosen, room }: { q:
     {full && owner && <Party q={q} tasks={tasks} hero={hero} />}
     {full && owner && <JudgeRounds q={q} />}
 
-    {owner && <Wants q={q} />}
-    {owner && <Orders q={q} full={full} tell={tell} />}
+    {canAct && <Wants q={q} />}
+    {canAct && <Orders q={q} full={full} tell={tell} />}
 
     {owner && <a className="button quiet open" href={href} aria-current={chosen ? "page" : undefined}>Open the quest</a>}
   </article>

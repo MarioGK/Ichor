@@ -1,11 +1,12 @@
 /** Settings of a workspace, of a room, and of this device and account. */
 import { useRef, useState, useSyncExternalStore, type FormEvent } from "react"
+import { hide } from "../secret.ts"
 import type { Project, Room, Routine, Tier } from "../types.ts"
 import { MOMENTS, noteUserGesture, playPreviewSound, prefs, sampleMoment, savePrefs, subscribePrefs, type Strength } from "./effects.tsx"
 import { Habits } from "./habits.tsx"
 import { forgetInvite, order, useLive } from "./live.ts"
 import { Notifications } from "./notify.tsx"
-import { Field, go, Icon, Person, short, span, Sure } from "./ui.tsx"
+import { Field, go, Icon, Known, Person, short, span, Sure, Tile } from "./ui.tsx"
 
 const tiers: [Tier, string, string][] = [["god", "God", "Listens and posts quests"], ["leader", "Leader", "Plans and leads"], ["party", "Party", "Builds and tests"], ["judge", "Judge", "Tries to break it"], ["helper", "Helpers", "Small jobs on the side"]]
 const Top = ({ title, back, label }: { title: string; back: string; label: string }) =>
@@ -13,9 +14,16 @@ const Top = ({ title, back, label }: { title: string; back: string; label: strin
 
 export function Workspace({ p }: { p: Project }) {
   const live = useLive()
+  const [note, setNote] = useState("")
   const set = (x: Partial<Project>) => order("project", { id: p.id, ...x })
   const models = [...new Set(live.project.flatMap(x => [...Object.values(x.models ?? {}), ...Object.values(x.allowed ?? {}).flat()]).filter(Boolean))].sort()
   const routines = live.routine.filter(r => r.project === p.id).sort((a, b) => b.at - a.at).slice(0, 6)
+  const memory = [...(p.memory ?? [])].sort((a, b) => b.at - a.at)
+  const addMemory = (e: FormEvent) => {
+    e.preventDefault()
+    const text = note.trim()
+    if (text && order("memory.add", { project: p.id, text })) setNote("")
+  }
   return <>
     <Top title={p.name} back={`w/${p.id}`} label="Back to the chat" />
     <div className="page"><div className="column form">
@@ -38,16 +46,35 @@ export function Workspace({ p }: { p: Project }) {
         <datalist id="models">{models.map(m => <option key={m} value={m} />)}</datalist>
         {tiers.map(([tier, name, what]) => <Models key={tier} name={name} what={what} model={p.models[tier] ?? ""} allowed={p.allowed?.[tier] ?? []}
           setModel={m => set({ models: { [tier]: m } as Project["models"] })} setAllowed={list => set({ allowed: { ...p.allowed, [tier]: list } })} />)}
-        <label>Which model for what, in your own words<Field lines={3} value={p.routing ?? ""} save={routing => set({ routing })} maxLength={1000} placeholder="For example: Opus plans. Haiku writes small tests." /></label>
+        <label>Which model for what, in your own words<Field lines={3} value={p.routing ?? ""} save={routing => set({ routing }) ? hide(routing) : undefined} maxLength={1000} placeholder="For example: Opus plans. Haiku writes small tests." /></label>
         <label>When a model has reached its limit<select value={p.fallback ?? "ask"} onChange={e => set({ fallback: e.target.value as Project["fallback"] })}><option value="ask">Ask me</option><option value="auto">Go on with the next allowed model</option></select></label>
+      </section>
+      <section><h2>What the God remembers</h2>
+        <p className="dim">These notes also reach the agents of this workspace’s quests, but not those of quests from rooms.</p>
+        <Known empty="Nothing remembered yet." items={memory.map(m => ({ id: m.id, text: m.text, note: [m.from, m.at ? short(m.at) : ""].filter(Boolean).join(", ") }))} forget={id => order("memory.forget", { project: p.id, memory: id })} />
+        <form className="stack" onSubmit={addMemory}>
+          <div className="joined">
+            <input value={note} maxLength={300} placeholder="Add a note for the God" aria-label="Add a note for the God" onChange={e => setNote(e.target.value)} />
+            <button className="go" disabled={!note.trim()}>Add</button>
+          </div>
+        </form>
       </section>
       <Habits project={p} />
       <section><h2>Care</h2>
         <p className="dim">Ichor’s own nightly work: tidying memory and improving skills. Each change can be taken back.</p>
         <p className="care-history"><a href={`#w/${p.id}/history`}>See the history</a> of quest times, second tries and what changed.</p>
-        <div className="orders"><button onClick={() => order("care", { project: p.id, kind: "tidy" })}>Tidy up now</button><button onClick={() => order("care", { project: p.id, kind: "improve" })}>Improve now</button></div>
+        <div className="orders"><button disabled={!!p.archived} onClick={() => order("care", { project: p.id, kind: "tidy" })}>Tidy up now</button><button disabled={!!p.archived} onClick={() => order("care", { project: p.id, kind: "improve" })}>Improve now</button></div>
         {!routines.length && <p><small>Nothing has been done yet.</small></p>}
         <ul className="routines">{routines.map(r => <RoutineRow key={r.id} r={r} />)}</ul>
+      </section>
+      <section><h2>Archive</h2>
+        {p.archived ? <>
+          <p className="dim">This workspace is archived. Nothing runs for it, and everything goes on when it is brought back.</p>
+          <button className="go" onClick={() => order("project", { id: p.id, archived: false })}>Bring it back</button>
+        </> : <>
+          <p className="dim">Nothing runs for an archived workspace. Its agents are stopped, an agent in the middle of a turn ends that turn first, and everything goes on when it is brought back.</p>
+          <Sure ask="Archive this workspace?" onYes={() => order("project", { id: p.id, archived: true })}>Archive</Sure>
+        </>}
       </section>
     </div></div>
   </>
@@ -80,12 +107,13 @@ export function RoomSettings({ room }: { room: Room }) {
   const owner = live.me?.role !== "guest"
   const invite = live.invite?.room === room.id ? live.invite.url : undefined
   const [copied, setCopied] = useState(false)
+  const gods = live.project.filter(p => !p.archived).sort((a, b) => a.name.localeCompare(b.name))
   return <>
     <Top title={room.name} back={`r/${room.id}`} label="Back to the room" />
     <div className="page"><div className="column form">
       {owner && <section><h2>Room</h2>
         <label>Name<Field value={room.name} save={name => name && order("room", { id: room.id, name })} maxLength={60} /></label>
-        <fieldset><legend>Gods in it</legend>{live.project.map(p => <label key={p.id} className="check"><input type="checkbox" checked={room.gods.includes(p.id)} onChange={e => order("room", { id: room.id, gods: e.target.checked ? [...room.gods, p.id] : room.gods.filter(x => x !== p.id) })} />{p.name}</label>)}</fieldset>
+        <fieldset><legend>Gods in it</legend>{gods.map(p => <label key={p.id} className="check"><input type="checkbox" checked={room.gods.includes(p.id)} onChange={e => order("room", { id: room.id, gods: e.target.checked ? [...room.gods, p.id] : room.gods.filter(x => x !== p.id) })} />{p.name}</label>)}</fieldset>
       </section>}
       <section><h2>People</h2>
         <ul className="people">{[...new Set([room.owner, ...room.members])].map(id => {
@@ -99,6 +127,15 @@ export function RoomSettings({ room }: { room: Room }) {
             <div className="joined"><input readOnly value={invite} aria-label="Invitation link" onFocus={e => e.target.select()} /><button onClick={() => void navigator.clipboard.writeText(invite).then(() => setCopied(true), () => setCopied(false))}>{copied ? "Copied" : "Copy"}</button></div></div>}
         </> : <Sure ask="Yes, leave this room" onYes={() => { if (order("room.leave", { id: room.id })) go("menu") }}>Leave the room</Sure>}
       </section>
+      {owner && <section><h2>Archive</h2>
+        {room.archived ? <>
+          <p className="dim">This room is archived. Nobody can write here, and guests do not see it until it is back. Quests that were under way go on.</p>
+          <button className="go" onClick={() => order("room", { id: room.id, archived: false })}>Bring it back</button>
+        </> : <>
+          <p className="dim">Nobody can write in an archived room, and guests do not see it until it is back. Quests that were under way go on.</p>
+          <Sure ask="Archive this room?" onYes={() => order("room", { id: room.id, archived: true })}>Archive</Sure>
+        </>}
+      </section>}
     </div></div>
   </>
 }
@@ -115,6 +152,8 @@ export function Device() {
   const p = useSyncExternalStore(subscribePrefs, prefs)
   const plateRef = useRef<HTMLDivElement>(null)
   const owner = live.me?.role !== "guest"
+  const archivedProjects = owner ? live.project.filter(x => x.archived).sort((a, b) => a.name.localeCompare(b.name)) : []
+  const archivedRooms = owner ? live.room.filter(r => r.archived).sort((a, b) => a.name.localeCompare(b.name)) : []
   const add = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const form = e.currentTarget, data = new FormData(form)
@@ -220,6 +259,26 @@ export function Device() {
           <div className="two"><label>Name<input name="name" placeholder="From the address" maxLength={60} /></label><label>Main branch<input name="branch" placeholder="main" autoCapitalize="none" spellCheck={false} /></label></div>
           <div className="orders"><button className="go">Add the workspace</button></div>
         </form>
+      </section>}
+      {owner && (archivedProjects.length > 0 || archivedRooms.length > 0) && <section><h2>Archive</h2>
+        <ul className="archive-list">
+          {archivedProjects.map(x => <li key={x.id}>
+            <Tile kind="workspace" id={x.id} size={32} />
+            <span><a href={`#w/${x.id}`}><b>{x.name}</b></a><small>Workspace{x.archived ? `, archived ${short(x.archived)}` : ""}</small></span>
+            <div className="orders">
+              <a className="button quiet" href={`#w/${x.id}`}>Read</a>
+              <button onClick={() => order("project", { id: x.id, archived: false })}>Bring back</button>
+            </div>
+          </li>)}
+          {archivedRooms.map(r => <li key={r.id}>
+            <Tile kind="room" id={r.id} size={32} />
+            <span><a href={`#r/${r.id}`}><b>{r.name}</b></a><small>Room{r.archived ? `, archived ${short(r.archived)}` : ""}</small></span>
+            <div className="orders">
+              <a className="button quiet" href={`#r/${r.id}`}>Read</a>
+              <button onClick={() => order("room", { id: r.id, archived: false })}>Bring back</button>
+            </div>
+          </li>)}
+        </ul>
       </section>}
       <section><h2>Account</h2>
         {live.me && <ul className="people"><li><Person id={live.me.id} /><span><b>{live.me.name || "The owner"}</b><small>{live.me.email ? `${live.me.email}, ` : ""}{live.me.role === "guest" ? "guest" : "owner"}</small></span></li></ul>}

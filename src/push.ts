@@ -317,7 +317,9 @@ export function calledUsers(room: Room, text: string): Set<string> {
 }
 
 const clip = (s: string, max: number) => s.replace(/\s+/g, " ").trim().slice(0, max)
-const badgeOf = (me: Me) => me.owner ? all("quest").filter(q => q.state === "asking" || q.state === "push?" || q.state === "stuck").length : 0
+const badgeOf = (me: Me) => me.owner
+  ? all("quest").filter(q => !get("project", q.project)?.archived && (q.state === "asking" || q.state === "push?" || q.state === "stuck" || (!!q.wants && q.state !== "delivered" && q.state !== "stopped"))).length
+  : 0
 
 function buildPayload(me: Me, kind: QueueKind, data: QueueData): { payload: PushPayload; urgency: Urgency } | undefined {
   if (kind === "test" || data.ref === "test") {
@@ -336,7 +338,7 @@ function buildPayload(me: Me, kind: QueueKind, data: QueueData): { payload: Push
   }
   if (data.ref === "quest") {
     const raw = get("quest", data.id)
-    if (!raw) return
+    if (!raw || get("project", raw.project)?.archived) return
     if (kind !== "delivered" && raw.state !== data.state) return
     const q = rooms.view(me, "quest", raw)
     if (!q) return
@@ -346,14 +348,14 @@ function buildPayload(me: Me, kind: QueueKind, data: QueueData): { payload: Push
       body = clip([q.title, q.plan?.summary].filter(Boolean).join(" — "), 300)
     } else if (raw.state === "push?") {
       title = me.owner ? `Quest ${q.n} is ready, waits for your push` : `Quest ${q.n} is ready, waits for the owner`
-      body = clip([q.title, q.plan?.summary].filter(Boolean).join(" — "), 300)
+      body = clip([q.title, q.built].filter(Boolean).join(" — "), 300)
     } else if (raw.state === "stuck") {
       title = `Quest ${q.n} is stuck`
       // Guest views never carry `why` or `goal`.
       body = clip([q.title, q.why].filter(Boolean).join(" — "), 300)
     } else if (kind === "delivered" || raw.state === "delivered") {
       title = `Quest ${q.n} is delivered`
-      body = clip([q.title, q.plan?.summary].filter(Boolean).join(" — "), 300)
+      body = clip([q.title, q.built].filter(Boolean).join(" — "), 300)
     } else return
     const url = me.owner ? `/#w/${q.project}/board/${q.id}` : `/#r/${q.room}/board/${q.id}`
     return { payload: { title, body, tag: `quest-${q.id}`, url, badge: badgeOf(me), kind }, urgency: kind === "delivered" ? "normal" : "high" }
@@ -362,8 +364,8 @@ function buildPayload(me: Me, kind: QueueKind, data: QueueData): { payload: Push
   if (!raw || isOwnMessage(me, raw)) return
   if (raw.room) {
     const rawRoom = get("room", raw.room)
-    if (!rawRoom || !isMember(me, rawRoom)) return
-  } else if (!me.owner) return
+    if (!rawRoom || rawRoom.archived || !isMember(me, rawRoom)) return
+  } else if (!me.owner || get("project", raw.project)?.archived) return
   const m = rooms.view(me, "message", raw)
   if (!m) return
   const rawProject = m.project ? get("project", m.project) : undefined
@@ -399,7 +401,7 @@ function enqueue(d: DeviceRow, tag: string, data: QueueData, kind: PushKind, pre
 function onQuest(q: Quest) {
   const prev = questStates.get(q.id)
   questStates.set(q.id, q.state)
-  if (prev === q.state) return
+  if (prev === q.state || get("project", q.project)?.archived) return
   // Ignore old quests that arrive on a reconnect to TerraScale without a prior state.
   if (prev === undefined && Date.now() - (q.ended ?? q.at) > OLD_MESSAGE_MS) return
   const kind: PushKind | undefined =
@@ -425,6 +427,7 @@ function onMessage(m: Message) {
   if (Date.now() - m.at > OLD_MESSAGE_MS) return
   const asks = isAsk(m)
   const room = m.room ? get("room", m.room) : undefined
+  if (m.room ? room?.archived : get("project", m.project)?.archived) return
   const called = room ? calledUsers(room, m.text) : undefined
   if (!asks && (!called || !called.size)) return
   const data: QueueData = { ref: "message", id: m.id }

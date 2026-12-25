@@ -120,8 +120,8 @@ export function Share({ live }: { live: State }) {
 
   const guest = live.me?.role === "guest"
   const choices: Choice[] = [
-    ...(guest ? [] : [...live.project].sort((a, b) => a.name.localeCompare(b.name)).map(p => ({ kind: "w" as const, id: p.id, name: p.name, gods: [] as string[] }))),
-    ...[...live.room].sort((a, b) => a.name.localeCompare(b.name)).map(r => ({ kind: "r" as const, id: r.id, name: r.name, gods: r.gods })),
+    ...(guest ? [] : live.project.filter(p => !p.archived).sort((a, b) => a.name.localeCompare(b.name)).map(p => ({ kind: "w" as const, id: p.id, name: p.name, gods: [] as string[] }))),
+    ...live.room.filter(r => !r.archived).sort((a, b) => a.name.localeCompare(b.name)).map(r => ({ kind: "r" as const, id: r.id, name: r.name, gods: r.gods })),
   ]
   const last = localStorage.getItem("last") ?? ""
   const lastAt = choices.findIndex(c => `${c.kind}/${c.id}` === last)
@@ -141,7 +141,7 @@ export function Share({ live }: { live: State }) {
     if (!pending || busy) return
     setBusy(true)
     const chat = c.kind === "r" ? `r:${c.id}` : c.id
-    const target: Target = c.kind === "r" ? { room: c.id, project: c.gods[0] } : { project: c.id }
+    const target: Target = c.kind === "r" ? { room: c.id, project: c.gods.find(id => !live.project.find(p => p.id === id)?.archived) ?? c.gods[0] } : { project: c.id }
     fill(chat, target, { text: pending.text, files: pending.files.map(f => f.file) })
     go(`${c.kind}/${c.id}`)
     // Remove the waiting share only after the composer holds the text and has started uploading.
