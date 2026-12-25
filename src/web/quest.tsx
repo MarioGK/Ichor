@@ -4,7 +4,7 @@ import { sortsThroughGod } from "../additions.ts"
 import { can } from "../rights.ts"
 import { hide } from "../secret.ts"
 import { say, usual, type ActionWhat, type Usual } from "../status.ts"
-import type { Leader, Message, Project, Quest, Role, Room, Run, Task } from "../types.ts"
+import type { Leader, Message, Project, Quest, Role, Run, Task } from "../types.ts"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { MainButton, NowNext, StepLine } from "./now.tsx"
@@ -29,7 +29,6 @@ export function questAdditions(
   q: Pick<Quest, "id" | "words">,
   messages: readonly Message[] = [],
   quests: readonly Quest[] = [],
-  room?: Room,
   pending: readonly string[] = [],
 ): QuestAddition[] {
   const out: QuestAddition[] = []
@@ -51,7 +50,7 @@ export function questAdditions(
           kind: "next",
           text: m.text,
           quest: target,
-          href: target ? `#${questPath(target, room)}` : undefined,
+          href: target ? `#${questPath(target)}` : undefined,
         })
       }
     }
@@ -105,7 +104,6 @@ export type QuestCardViewProps = {
   locked?: boolean
   full?: boolean
   chosen?: boolean
-  room?: Room
   messages?: Message[]
   quests?: Quest[]
   hideBuilt?: boolean
@@ -125,7 +123,6 @@ export const QuestCardView = memo(function QuestCardView({
   locked,
   full,
   chosen,
-  room,
   messages,
   quests,
   hideBuilt,
@@ -152,7 +149,7 @@ export const QuestCardView = memo(function QuestCardView({
     [q, tasks, owner, project?.push, project?.live, locked, titleOf, now],
   )
 
-  const href = `#${questPath(q, room)}`
+  const href = `#${questPath(q)}`
   const showNeeds = canAct && status.needs
 
   return <article
@@ -170,7 +167,6 @@ export const QuestCardView = memo(function QuestCardView({
       {owner && <span className="face"><Face leader={hero} size={full ? 40 : 34} /></span>}
       <div className="quest-id">
         <div className="quest-card-meta">
-          {room && project && <span className="quest-space"><WorkspaceLogo projectId={project.id} logoId={project.logo?.show?.id} size={16} surface="plate" /><span>{project.name}</span></span>}
           {q.n !== undefined && <span className="quest-card-num">Quest {q.n}</span>}
           <State q={q} guest={!owner} waiting={status.group === "wait"} />
           {owner && <Age q={q} now={now} />}
@@ -206,7 +202,7 @@ export const QuestCardView = memo(function QuestCardView({
 
     <MainButton q={q} status={status} tell={tell} canAct={canAct} />
 
-    {canAct && <Orders q={q} full={full} tell={tell} mainAction={status.act?.what} quiet messages={messages} quests={quests} room={room} />}
+    {canAct && <Orders q={q} full={full} tell={tell} mainAction={status.act?.what} quiet messages={messages} quests={quests} />}
 
     {owner && <div className="quest-card-foot">
       <a className="button quiet open" href={href} aria-current={chosen ? "page" : undefined}>Open the quest</a>
@@ -247,7 +243,6 @@ export const QuestCard = memo(function QuestCard({
   q,
   full,
   chosen,
-  room,
   messages,
   quests,
   hideBuilt,
@@ -259,7 +254,6 @@ export const QuestCard = memo(function QuestCard({
   q: Quest
   full?: boolean
   chosen?: boolean
-  room?: Room
   messages?: Message[]
   quests?: Quest[]
   hideBuilt?: boolean
@@ -298,9 +292,8 @@ export const QuestCard = memo(function QuestCard({
     locked={locked}
     full={full}
     chosen={chosen}
-    room={room}
-    messages={live.message}
-    quests={live.quest}
+    messages={messages ?? live.message}
+    quests={quests ?? live.quest}
     hideBuilt={hideBuilt}
     tell={tell}
   />
@@ -339,7 +332,6 @@ export function Orders({
   quiet,
   messages: messagesProp,
   quests: questsProp,
-  room,
 }: {
   q: Quest
   full?: boolean
@@ -348,7 +340,6 @@ export function Orders({
   quiet?: boolean
   messages?: readonly Message[]
   quests?: readonly Quest[]
-  room?: Room
 }) {
   const live = useLive()
   const [write, setWrite] = useState<"change" | "add">()
@@ -359,8 +350,8 @@ export function Orders({
   const messages = messagesProp ?? live.message
   const quests = questsProp ?? live.quest
   const additions = useMemo(
-    () => questAdditions(q, messages, quests, room, pending),
-    [q, messages, quests, room, pending],
+    () => questAdditions(q, messages, quests, pending),
+    [q, messages, quests, pending],
   )
 
   const canButtons = q.state !== "delivered" && (full || canOrderSmall(q))

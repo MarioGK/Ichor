@@ -1,5 +1,5 @@
 /**
- * Forged Quest Board & Command View for a God or Room (Round 2).
+ * Forged Quest Board & Command View for a God (Round 2).
  * Drop-in replacement for src/web/board.tsx (quests part), src/web/quest.tsx (card),
  * src/web/suggestion.tsx, and open notes, built on src/web/game/kit.tsx, glance.ts,
  * sigil/being.ts (Leader beings at work), and sigil/quest.ts (compositional quest sigils).
@@ -48,7 +48,6 @@ import type {
   Message,
   Project,
   Quest,
-  Room,
   Run,
   Server,
   Suggest,
@@ -1086,14 +1085,12 @@ function CardActionRow({
   full,
   tell,
   hidePrimary,
-  room,
 }: {
   q: Quest
   status: Status
   full?: boolean
   tell: (what: string, text?: string) => boolean
   hidePrimary?: boolean
-  room?: Room
 }) {
   const live = useLive()
   const [write, setWrite] = useState<"change" | "add">()
@@ -1103,8 +1100,8 @@ function CardActionRow({
   const mainAction = status.act?.what
 
   const additions = useMemo(
-    () => (full ? questAdditions(q, live.message, live.quest, room, pending) : []),
-    [full, q, live.message, live.quest, room, pending],
+    () => (full ? questAdditions(q, live.message, live.quest, pending) : []),
+    [full, q, live.message, live.quest, pending],
   )
 
   const hasModelPicker = can(q, "model") && !!q.wants && !over(q)
@@ -1311,7 +1308,6 @@ export type QuestCardViewProps = {
   /** When true (on the board), renders as a compact row that unfolds in place on click. */
   expandable?: boolean
   defaultExpanded?: boolean
-  room?: Room
   hideBuilt?: boolean
   tell: (what: string, text?: string) => boolean
   now?: number
@@ -1337,7 +1333,6 @@ export const QuestCardView = memo(function QuestCardView({
   partDone,
   expandable = false,
   defaultExpanded,
-  room,
   hideBuilt,
   tell,
   now: overrideNow,
@@ -1372,7 +1367,7 @@ export const QuestCardView = memo(function QuestCardView({
     [q, tasks, hero, project, allQuests, servers, modelProp, usualMap, titleOf, owner, locked, refNow],
   )
 
-  const href = `#${questPath(q, room)}`
+  const href = `#${questPath(q)}`
   const showNeeds = canAct && status.needs
   const rowKind: StatusGroup = status.group
   const isOpen = !expandable || expanded
@@ -1391,12 +1386,6 @@ export const QuestCardView = memo(function QuestCardView({
   const rowSummary = (
     <>
       <div className="gb-row-head">
-        {room && project && (
-          <span className="gb-space">
-            <WorkspaceLogo projectId={project.id} logoId={project.logo?.show?.id} size={14} surface="plate" />
-            <span>{project.name}</span>
-          </span>
-        )}
         {q.n !== undefined && <span className="gb-qnum">#{q.n}</span>}
         <span className="gb-row-title">{q.title}</span>
       </div>
@@ -1545,7 +1534,6 @@ export const QuestCardView = memo(function QuestCardView({
               full={full}
               tell={tell}
               hidePrimary={showPrimaryOnRow}
-              room={room}
             />
           )}
 
@@ -1573,7 +1561,6 @@ export const QuestCard = memo(function QuestCard({
   changed,
   partDone,
   expandable,
-  room,
   hideBuilt,
   project: projectProp,
   usualMap: usualProp,
@@ -1587,7 +1574,6 @@ export const QuestCard = memo(function QuestCard({
   changed?: boolean
   partDone?: boolean
   expandable?: boolean
-  room?: Room
   hideBuilt?: boolean
   project?: Project
   usualMap?: Usual
@@ -1631,7 +1617,7 @@ export const QuestCard = memo(function QuestCard({
       changed={changed}
       partDone={partDone}
       expandable={expandable}
-      room={room}
+     
       hideBuilt={hideBuilt}
       tell={tell}
       onSelect={onSelect}
@@ -1647,7 +1633,6 @@ const ChainPlate = memo(function ChainPlate({
   chain,
   owner,
   locked,
-  room,
   chosen,
   selectedId,
   forceExpand,
@@ -1657,7 +1642,6 @@ const ChainPlate = memo(function ChainPlate({
   chain: Extract<WaitChainGroup, { kind: "chain" }>
   owner: boolean
   locked?: boolean
-  room?: Room
   chosen: string
   selectedId?: string
   forceExpand?: boolean
@@ -1670,7 +1654,7 @@ const ChainPlate = memo(function ChainPlate({
   const shown = isOpen ? chain.quests : chain.quests.slice(0, CHAIN_PREVIEW)
   const hiddenCount = Math.max(0, chain.quests.length - shown.length)
   const bq = chain.blockerQuest
-  const blockerHref = owner && bq ? `#${questPath(bq, room)}` : undefined
+  const blockerHref = owner && bq ? `#${questPath(bq)}` : undefined
   const blockerTone: Tone = bq
     ? needsYou(bq)
       ? "you"
@@ -1725,7 +1709,7 @@ const ChainPlate = memo(function ChainPlate({
 
       <div className="gb-chain-list">
         {shown.map(q => {
-          const href = `#${questPath(q, room)}`
+          const href = `#${questPath(q)}`
           const isSel = q.id === selectedId || q.id === chosen
           const extraForRow = (q.behind ?? []).filter(n => !chainSet.has(n))
           return (
@@ -1783,17 +1767,13 @@ const ChainPlate = memo(function ChainPlate({
 
 export function OpenNotesSection({
   notes,
-  inRoom,
   projects,
-  rooms,
   users,
   me,
   now: overrideNow,
 }: {
   notes: readonly Message[]
-  inRoom: boolean
   projects?: readonly Project[]
-  rooms?: readonly Room[]
   users?: readonly User[]
   me?: User
   now?: number
@@ -1819,19 +1799,15 @@ export function OpenNotesSection({
             : !m.by || m.by === me?.id
               ? "You"
               : user?.name ?? "Somebody"
-          const roomName = !inRoom && m.room ? rooms?.find(r => r.id === m.room)?.name : undefined
-          const reading =
-            !!proj?.reading?.includes(m.id)
-            || (me?.role === "guest" && !!m.room && !!proj?.halls?.[m.room] && !proj.halls[m.room]!.ended)
+          const reading = !!proj?.reading?.includes(m.id)
           const state = reading ? "reading" : m.state === "failed" ? "failed" : "waiting"
           const label = reading ? "The God is reading" : m.state === "failed" ? "Not answered" : "Waits"
-          const to = m.room ? `r/${m.room}` : `w/${m.project}/chat/${m.id}`
+          const to = `w/${m.project}/chat/${m.id}`
           return (
             <li key={m.id}>
               <a className="gb-note open-note" href={`#${to}`} data-state={state}>
                 <header className="gb-note-head">
                   <b>{who}</b>
-                  {roomName && <Tag tone="calm">{roomName}</Tag>}
                   <small className="gb-age" style={{ marginLeft: "auto" }}>{span(Math.max(0, now - m.at))} ago</small>
                 </header>
                 <p className="gb-note-text">{m.text.trim() || "Attached a file"}</p>
@@ -1859,12 +1835,9 @@ export type QuestsViewProps = {
   notes: Message[]
   suggestions?: Message[]
   users?: User[]
-  rooms?: Room[]
   me?: User
-  inRoom: boolean
   chosen: string
   guest?: boolean
-  room?: Room
   project?: Project
   connected?: boolean
   initialDoneOpen?: boolean
@@ -1887,12 +1860,9 @@ export const QuestsView = memo(function QuestsView({
   notes,
   suggestions = [],
   users,
-  rooms,
   me,
-  inRoom,
   chosen,
   guest,
-  room,
   project,
   connected = true,
   initialDoneOpen,
@@ -2041,8 +2011,8 @@ export const QuestsView = memo(function QuestsView({
   }, [quests, tasksByQuest])
 
   const openSuggestions = useMemo(
-    () => (guest || inRoom || !isOwnerHere ? [] : suggestions.filter(m => m.suggest?.state === "open")),
-    [guest, inRoom, isOwnerHere, suggestions],
+    () => (guest || !isOwnerHere ? [] : suggestions.filter(m => m.suggest?.state === "open")),
+    [guest, isOwnerHere, suggestions],
   )
 
   const allGrouped = useMemo(() => {
@@ -2195,9 +2165,9 @@ export const QuestsView = memo(function QuestsView({
     (q: Quest) => {
       if (!owner) return
       if (onOpenQuest) onOpenQuest(q)
-      else go(questPath(q, room))
+      else go(questPath(q))
     },
-    [owner, onOpenQuest, room],
+    [owner, onOpenQuest],
   )
 
   const moveSelection = useCallback(
@@ -2275,7 +2245,7 @@ export const QuestsView = memo(function QuestsView({
   )
 
   const historyBtn =
-    !guest && !room && project && onHistory ? (
+    !guest && project && onHistory ? (
       <button type="button" className="gb-history-link board-history" onClick={onHistory}>
         History
       </button>
@@ -2308,7 +2278,7 @@ export const QuestsView = memo(function QuestsView({
         selected={q.id === selectedId}
         changed={!!changedIds[q.id]}
         partDone={!!partDoneIds[q.id]}
-        room={room}
+       
         tell={(what, text) => handleTell(q.id, what, text)}
         now={overrideNow}
         onSelect={item => setSelectedId(item.id)}
@@ -2571,9 +2541,7 @@ export const QuestsView = memo(function QuestsView({
               {notes.length > 0 && stateFilter === "all" && !qNorm && (
                 <OpenNotesSection
                   notes={notes}
-                  inRoom={inRoom}
                   projects={projects ?? (project ? [project] : undefined)}
-                  rooms={rooms ?? (room ? [room] : undefined)}
                   users={users}
                   me={me}
                   now={overrideNow}
@@ -2601,7 +2569,7 @@ export const QuestsView = memo(function QuestsView({
                           chain={item}
                           owner={owner}
                           locked={!!project?.archived}
-                          room={room}
+                         
                           chosen={chosen}
                           selectedId={selectedId}
                           forceExpand={!!qNorm}
@@ -2628,7 +2596,7 @@ export const QuestsView = memo(function QuestsView({
                   </div>
                   <div className="gb-wins-row">
                     {todayWins.map(q => {
-                      const href = `#${questPath(q, room)}`
+                      const href = `#${questPath(q)}`
                       const dur = q.ended && q.at ? formatMs(Math.max(0, q.ended - q.at)) : undefined
                       const isSel = q.id === selectedId || q.id === chosen
                       const justLive = !!justLiveIds[q.id]
@@ -2721,45 +2689,42 @@ export const QuestsView = memo(function QuestsView({
 
 export function Board({
   project,
-  room,
   view,
   quest,
 }: {
   project?: Project
-  room?: Room
   view: string
   quest: string
 }) {
   const live = useLive()
   const allTasks = useAllTasks()
   const guest = live.me?.role === "guest"
-  const archived = !!(room ? room.archived : project?.archived)
-  const tab = !guest && project && !room && BOARD_TABS.some(t => t.id === view) ? view : "board"
-  const base = room ? `r/${room.id}` : `w/${project!.id}`
-  const roomId = room?.id
+  const archived = !!project?.archived
+  const tab = !guest && project && BOARD_TABS.some(t => t.id === view) ? view : "board"
+  const base = `w/${project!.id}`
   const projectId = project?.id
 
   const notes = useMemo(
     () =>
       live.message
-        .filter(m => m.from === "you" && m.note === "open" && !m.wake && (roomId ? m.room === roomId : m.project === projectId))
+        .filter(m => m.from === "you" && m.note === "open" && !m.wake && m.project === projectId)
         .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)),
-    [live.message, roomId, projectId],
+    [live.message, projectId],
   )
 
   const suggestions = useMemo(
     () =>
-      guest || roomId
+      guest
         ? []
         : live.message
-            .filter(m => m.project === projectId && !m.room && m.suggest?.state === "open")
+            .filter(m => m.project === projectId && m.suggest?.state === "open")
             .sort((a, b) => b.at - a.at),
-    [live.message, guest, roomId, projectId],
+    [live.message, guest, projectId],
   )
 
   const boardQuests = useMemo(
-    () => live.quest.filter(q => (roomId ? q.room === roomId : q.project === projectId)),
-    [live.quest, roomId, projectId],
+    () => live.quest.filter(q => q.project === projectId),
+    [live.quest, projectId],
   )
 
   const boardLeaders = useMemo(
@@ -2774,18 +2739,18 @@ export function Board({
           kind="quiet"
           size="sm"
           className="back"
-          aria-label={room ? "Back to the room" : "Back to the map"}
+          aria-label="Back to the map"
           icon={<Glyph name="back" size={16} />}
           onClick={() => go(base)}
         >
-          {room ? "Room" : "Map"}
+          Map
         </Button>
-        {!room && !guest && project && (
+        {!guest && project && (
           <span className="board-brand" role="img" aria-label={project.name} title={project.name}>
             <Tile kind="workspace" id={project.id} size={24} />
           </span>
         )}
-        {room || guest ? (
+        {guest ? (
           <h2 className="gb-topbar-title">Quests</h2>
         ) : (
           <div className="gb-topbar-tabs">
@@ -2803,15 +2768,13 @@ export function Board({
         {archived && (
           <div className="gb-archived archived-bar" role="status" style={{ marginBottom: 8 }}>
             <p>
-              {room
-                ? "This room is archived. Nobody can write here. Quests that were under way go on."
-                : "This workspace is archived. Nothing runs."}
+              This workspace is archived. Nothing runs.
             </p>
             {!guest && (
               <Button
                 kind="main"
                 size="sm"
-                onClick={() => order(room ? "room" : "project", { id: room ? room.id : project!.id, archived: false })}
+                onClick={() => order("project", { id: project!.id, archived: false })}
               >
                 Bring it back
               </Button>
@@ -2832,16 +2795,14 @@ export function Board({
           notes={notes}
           suggestions={suggestions}
           users={live.user}
-          rooms={live.room}
           me={live.me}
-          inRoom={!!room}
           chosen={quest}
           guest={guest}
-          room={room}
+         
           project={project}
           connected={live.state === "open"}
           onHistory={project ? () => go(`w/${project.id}/history`) : undefined}
-          onOpenQuest={q => go(questPath(q, room))}
+          onOpenQuest={q => go(questPath(q))}
         />}
       </div>
 

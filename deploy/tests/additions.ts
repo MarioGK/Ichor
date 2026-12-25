@@ -141,7 +141,7 @@ try {
     const p2 = store.save("project", { ...proj, id: "p-same-camp", name: "SameCamp" })
     const qLate = store.save("quest", { ...plainQuest, id: "q-late-1", n: 401, project: p2.id, title: "Invoice export", goal: "Export CSV.", state: "judging" })
     const aboutNote = god.wish(p2, { text: "Add Slack alerts for overdue bills.", by: ownerUser.id, about: qLate.id })
-    const lines = same.nearLines(p2, undefined, [aboutNote])
+    const lines = same.nearLines(p2, [aboutNote])
     need(lines.some(l => l.startsWith(`${qLate.n}. Invoice export [nearly live`)),
       `nearLines must include Message.about quest even with different words: ${JSON.stringify(lines)}`)
 
@@ -153,7 +153,7 @@ try {
     const qRun = store.save("quest", { ...plainQuest, id: "q-run-1", n: 410, project: p2.id, title: "CSV export", goal: "Export CSV.", state: "working" })
     const mAbout = god.wish(p2, { text: "Build webhook retry log", by: ownerUser.id, about: qRun.id })
     const run = { server: "local", thread: "t-add-1", link: "", model: "m", started: Date.now() }
-    god.apply(p2, undefined, [mAbout], {
+    god.apply(p2, [mAbout], {
       reply: "Opened as next quest.",
       asks: false,
       notes: [{ id: mAbout.id.slice(-6), became: "quest" }],
@@ -166,7 +166,7 @@ try {
 
     // Reply in chat (m.re.quest) -> joins same campaign at order 3.
     const mReply = god.wish(p2, { text: "Also export audit trail", by: ownerUser.id, re: { quest: qRun.id, from: "god", text: "CSV export" } })
-    god.apply(p2, undefined, [mReply], {
+    god.apply(p2, [mReply], {
       reply: "Opened.",
       asks: false,
       notes: [{ id: mReply.id.slice(-6), became: "quest" }],
@@ -178,12 +178,12 @@ try {
 
     // Unrelated quest posted via postNear without Held.chain must NOT get a campaign.
     const qOther = store.save("quest", { ...plainQuest, id: "q-other-1", n: 420, project: p2.id, title: "Settings tabs", goal: "Tabs in settings.", state: "working" })
-    const unrelated = same.postNear(p2, { title: "Download all data as zip", goal: "Zip download button.", words: ["zip"], notes: ["n-unrel"], near: qOther.n }, undefined, "Exports data instead of tabs.")
+    const unrelated = same.postNear(p2, { title: "Download all data as zip", goal: "Zip download button.", words: ["zip"], notes: ["n-unrel"], near: qOther.n }, "Exports data instead of tabs.")
     need(!unrelated.campaign && !store.get("quest", qOther.id)?.campaign,
       `Unrelated postNear without chain must not create a campaign: ${JSON.stringify(unrelated.campaign)}`)
 
     // Linked quest posted via postNear WITH Held.chain joins the linked quest's campaign.
-    const linked = same.postNear(p2, { title: "Settings audit log", goal: "Audit log for settings.", words: ["audit"], notes: ["n-linked"], near: qOther.n, chain: qOther.id }, undefined, "Separate topic.")
+    const linked = same.postNear(p2, { title: "Settings audit log", goal: "Audit log for settings.", words: ["audit"], notes: ["n-linked"], near: qOther.n, chain: qOther.id }, "Separate topic.")
     const qOtherNow = store.get("quest", qOther.id)!
     need(qOtherNow.campaign?.order === 1 && linked.campaign?.id === qOtherNow.campaign.id && linked.campaign.order === 2,
       `Linked postNear with Held.chain must join campaign: qOther=${JSON.stringify(qOtherNow.campaign)} linked=${JSON.stringify(linked.campaign)}`)
@@ -196,7 +196,7 @@ try {
     { id: "m-next", project: proj.id, from: "you", text: "Add Slack overdue alerts", about: qWorkAct.id, note: "done", became: { kind: "quest", quest: qNextTarget.id }, quest: qNextTarget.id, at: 200 },
     { id: "m-same", project: proj.id, from: "you", text: "Use UTF-8 BOM", about: qWorkAct.id, note: "done", became: { kind: "steer", quest: qWorkAct.id }, quest: qWorkAct.id, at: 300 },
   ]
-  const rows = questAdditions(qWorkAct, uiMsgs, [qWorkAct, qNextTarget], undefined, ["Add webhook retries", "Fresh optimistic addition"])
+  const rows = questAdditions(qWorkAct, uiMsgs, [qWorkAct, qNextTarget], ["Add webhook retries", "Fresh optimistic addition"])
   need(rows.length === 3, `Expected 3 visible addition rows (1 open, 1 next, 1 unique pending), got ${JSON.stringify(rows)}`)
   need(rows[0]!.kind === "sorting" && rows[0]!.text === "Add webhook retries", "Open addition must show sorting line")
   need(rows[1]!.kind === "next" && rows[1]!.quest?.id === qNextTarget.id && rows[1]!.href?.includes(qNextTarget.id),

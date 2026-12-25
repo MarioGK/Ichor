@@ -722,21 +722,20 @@ try {
     ws.send(JSON.stringify({ order: "server", id: "alpha", ssh: "alpha", on: true }))
     ws.send(JSON.stringify({ order: "server", id: "beta", ssh: "beta", on: true }))
     await until("beta saved", m => m.kind === "server" && m.doc?.id === "beta")
-    ws.send(JSON.stringify({ order: "room", name: "Guests", gods: [] }))
-    const roomDoc = await until("room created", m => m.kind === "room" && m.doc?.name === "Guests" && m.doc)
-    ws.send(JSON.stringify({ order: "room.invite", id: roomDoc.id }))
-    const invite = await until("invite url", m => m.invite?.url)
-
-    // Sign in guest via OAuth invite.
-    const j1 = await stay(new URL(invite).pathname)
+    // Somebody is let into a God and signs in.
+    ws.send(JSON.stringify({ order: "project", name: "Harbor", url: "https://example.invalid/harbor.git" }))
+    const harbor = await until("workspace made", m => m.kind === "project" && m.doc?.name === "Harbor" && m.doc)
+    ws.send(JSON.stringify({ order: "people.add", project: harbor.id, email: "guest@example.com" }))
+    await until("person let in", m => m.kind === "project" && m.doc?.expected?.length)
+    const j1 = await stay("/auth/login")
     const oauthCookie = cookieOf(j1, "ichor-login")
     asked = new URL(j1.headers.get("location")!).searchParams
     const cb = await stay(`/auth/callback?code=ok&state=${asked.get("state")}`, { headers: { cookie: oauthCookie } })
     const guestCookie = cookieOf(cb, "ichor")
     need(guestCookie, "Guest sign-in failed.")
 
-    // Guest gets 403 on GET /models and POST /models/refresh, and error on model.star!
-    need((await stay("/models", { headers: { cookie: guestCookie } })).status === 403, "Guest GET /models must be 403.")
+    // A member reads the list, but never reads it anew and sets no stars. Taken out of their God, the list is closed too.
+    need((await stay("/models", { headers: { cookie: guestCookie } })).status === 200, "A member must see the models.")
     need((await stay("/models/refresh", { method: "POST", headers: { cookie: guestCookie, origin: appUrl } })).status === 403, "Guest POST /models/refresh must be 403.")
     const gws = new WebSocket(`ws://127.0.0.1:${port}/live`, { headers: { cookie: guestCookie, origin: appUrl } } as never)
     const gtold: any[] = []
@@ -746,6 +745,10 @@ try {
     for (const end = Date.now() + 15_000; Date.now() < end && !gtold.some(m => m.wrong);) await Bun.sleep(10)
     need(gtold.some(m => typeof m.wrong === "string" && /owner/i.test(m.wrong)), `Guest model.star must be rejected: ${JSON.stringify(gtold)}`)
     gws.close()
+    told.length = 0
+    ws.send(JSON.stringify({ order: "people.remove", project: harbor.id, user: "guest-1" }))
+    await until("person taken out", m => m.kind === "project" && m.doc?.id === harbor.id && !m.doc.members?.length)
+    need((await stay("/models", { headers: { cookie: guestCookie } })).status === 403, "Somebody without a God must not see the models.")
 
     // Owner POST /models/refresh & GET /models work!
     const refRes = await stay("/models/refresh", { method: "POST", headers: { cookie: ownerCookie, origin: appUrl } })

@@ -370,8 +370,8 @@ function checkCommon(out: StoredOutcome, expectedDo: CaseSpec["expectedDo"], opt
   }
 
   if (!out.fixMsg) return `missing fix chat message fix-${out.quest.id}-${out.wakeN}`
-  if (out.fixMsg.from !== "god" || out.fixMsg.quest !== out.quest.id || out.fixMsg.room !== undefined) {
-    return `invalid fix chat metadata: from=${out.fixMsg.from} quest=${out.fixMsg.quest} room=${String(out.fixMsg.room)}`
+  if (out.fixMsg.from !== "god" || out.fixMsg.quest !== out.quest.id) {
+    return `invalid fix chat metadata: from=${out.fixMsg.from} quest=${out.fixMsg.quest}`
   }
   const lines = out.fixMsg.text.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
   if (lines.length === 0 || lines.length > 2) {

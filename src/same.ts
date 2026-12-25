@@ -29,14 +29,14 @@ export function stage(q: Quest, tasks: readonly Task[] = tasksOf(q), now = Date.
   return "open"
 }
 
-const inPlace = (p: Project, room?: string) => all("quest").filter(q => q.project === p.id && (!room || q.room === room))
+const inPlace = (p: Project) => all("quest").filter(q => q.project === p.id)
 const name = (id?: string) => id ? get("user", id)?.name ?? (get("project", id) ? `the God of ${get("project", id)!.name}` : "") : "the owner"
 const short = (text: string, most: number) => { const s = text.replace(/\s+/g, " ").trim(); return s.length > most ? `${s.slice(0, most - 1).trimEnd()}…` : s }
 const SAYS: Record<Stage, string> = { open: "open, still takes more", late: "nearly live, too late to change: a new quest builds on it", live: "LIVE", stopped: "STOPPED, nobody does it" }
 
 /** The quests of this God that a message may be about: number, title, what it wants, and how far it is. */
-export function nearLines(p: Project, room: string | undefined, notes: readonly { text: string; by?: string; re?: { quest?: string }; about?: string }[], now = Date.now()): string[] {
-  const there = inPlace(p, room).filter(q => q.state !== "delivered" && q.state !== "stopped" || now - (q.ended ?? q.at) < WEEK)
+export function nearLines(p: Project, notes: readonly { text: string; by?: string; re?: { quest?: string }; about?: string }[], now = Date.now()): string[] {
+  const there = inPlace(p).filter(q => q.state !== "delivered" && q.state !== "stopped" || now - (q.ended ?? q.at) < WEEK)
   if (!there.length) return []
   const found = new Map<string, Quest>()
   const take = (q?: Quest) => { if (q && found.size < NEAR + 4) found.set(q.id, q) }
@@ -54,7 +54,7 @@ export function nearLines(p: Project, room: string | undefined, notes: readonly 
   return [...found.values()].map(q => {
     const tasks = tasksOf(q), at = stage(q, tasks, now)
     const wants = q.better?.length ? `${q.better.at(-1)!.text} ${q.wish ?? q.goal}` : q.goal
-    const doing = at === "open" || at === "late" ? ` Now: ${line(say(q, tasks, { ask: p.push === "ask", live: !!p.live, guest: !!room, title: n => titles.get(n) }))}` : ""
+    const doing = at === "open" || at === "late" ? ` Now: ${line(say(q, tasks, { ask: p.push === "ask", live: !!p.live, title: n => titles.get(n) }))}` : ""
     const whose = member && (!q.by || get("user", q.by)?.role === "owner") && at === "open" ? " Wished by the owner: when a member wants the opposite, change nothing and ask the owner (asks:true)." : ""
     const eta = model && estimateEta(q, tasks, model, now)
     const when = eta ? ` Live in at most about ${eta.high > 90 ? `${Math.ceil(eta.high / 60)} hours` : `${Math.ceil(eta.high / 5) * 5} minutes`}.` : ""
@@ -63,16 +63,16 @@ export function nearLines(p: Project, room: string | undefined, notes: readonly 
 }
 
 /** An open quest that a new one would double. Those cut from the same message on purpose do not count. */
-export function twin(p: Project, room: string | undefined, x: { title: string; goal: string; words?: string[]; notes?: string[] }, except: ReadonlySet<number> = new Set()) {
+export function twin(p: Project, x: { title: string; goal: string; words?: string[]; notes?: string[] }, except: ReadonlySet<number> = new Set()) {
   const own = new Set(x.notes)
-  const there = inPlace(p, room).filter(q => !except.has(q.n) && !q.notes?.some(n => own.has(n)) && stage(q) !== "live" && stage(q) !== "stopped")
+  const there = inPlace(p).filter(q => !except.has(q.n) && !q.notes?.some(n => own.has(n)) && stage(q) !== "live" && stage(q) !== "stopped")
   return doubleOf(x, there, DOUBLE)?.q
 }
 
 /** A new quest for something that is live or was stopped names the old one, also when the God left that out. */
-export function naming(p: Project, room: string | undefined, x: { title: string; goal: string; words?: string[] }, said?: number): string {
+export function naming(p: Project, x: { title: string; goal: string; words?: string[] }, said?: number): string {
   if (/\bquests? #?\d+|#\d+/i.test(`${x.title}\n${x.goal}`)) return x.goal
-  const there = inPlace(p, room), over = there.filter(q => q.state === "delivered" || q.state === "stopped")
+  const there = inPlace(p), over = there.filter(q => q.state === "delivered" || q.state === "stopped")
   const old = there.find(q => q.n === said) ?? doubleOf(x, over, DOUBLE)?.q ?? nearest(`${x.title} ${(x.words ?? []).join(" ").slice(0, 400)}`, over, 1).find(n => n.title > 0.9)?.q
   return old ? `${x.goal}\n\nNear: quest ${old.n} ("${old.title}"), which ${old.state === "delivered" ? "is live" : old.state === "stopped" ? "was stopped" : "is open"}.` : x.goal
 }
@@ -103,7 +103,7 @@ export function improve(q: Quest, x: { text: string; change?: string; media?: st
   if (at !== "open") {
     const how = at === "late" ? "is nearly live" : at === "live" ? "is live" : "was stopped"
     const campaign = joinCampaign(p, now)
-    return post(p, { title: at === "late" ? `${now.title}: the next step` : now.title, goal: `Builds on quest ${now.n} ("${now.title}"), which ${how}. What is wanted now:\n${change}`, words: [x.text], media: x.media, room: now.room, by: x.by ?? now.by, ...(campaign && { campaign }) })
+    return post(p, { title: at === "late" ? `${now.title}: the next step` : now.title, goal: `Builds on quest ${now.n} ("${now.title}"), which ${how}. What is wanted now:\n${change}`, words: [x.text], media: x.media, by: x.by ?? now.by, ...(campaign && { campaign }) })
   }
   if (now.better?.some(b => b.words === hide(x.text).trim().slice(0, 20_000))) return now
   const wish = now.wish ?? now.goal
@@ -144,13 +144,13 @@ export function apart(from: Quest) {
 // --- What Ichor held back ---
 
 /** Posts what was held back and never answered: no wish is lost, and the quest says which one is near. */
-export function postHeld(p: Project, turn: RunTurn | undefined, room?: string): Quest[] {
-  return (turn?.held ?? []).flatMap(h => all("quest").some(q => q.project === p.id && q.title === h.title && q.notes?.some(n => h.notes.includes(n))) ? [] : [postNear(p, h, room)])
+export function postHeld(p: Project, turn: RunTurn | undefined): Quest[] {
+  return (turn?.held ?? []).flatMap(h => all("quest").some(q => q.project === p.id && q.title === h.title && q.notes?.some(n => h.notes.includes(n))) ? [] : [postNear(p, h)])
 }
-export const postNear = (p: Project, h: Held, room?: string, why = "") => {
+export const postNear = (p: Project, h: Held, why = "") => {
   const near = all("quest").find(q => q.project === p.id && q.n === h.near)
   const named = !near || new RegExp(`(?<!\\d)${h.near}(?!\\d)`).test(h.goal)
   const chain = h.chain ? get("quest", h.chain) : undefined
-  const campaign = chain && chain.project === p.id && (!room || chain.room === room) ? joinCampaign(p, chain) : undefined
-  return post(p, { title: h.title, goal: named && !why ? h.goal : `${h.goal}\n\nNear to quest ${h.near}${near ? ` ("${near.title}")` : ""}, and something else${why ? `: ${why}` : ""}. Leave to that quest what it does.`, words: h.words, media: h.media, room, by: h.by, hero: h.hero, notes: h.notes, ...(campaign && { campaign }) })
+  const campaign = chain && chain.project === p.id ? joinCampaign(p, chain) : undefined
+  return post(p, { title: h.title, goal: named && !why ? h.goal : `${h.goal}\n\nNear to quest ${h.near}${near ? ` ("${near.title}")` : ""}, and something else${why ? `: ${why}` : ""}. Leave to that quest what it does.`, words: h.words, media: h.media, by: h.by, hero: h.hero, notes: h.notes, ...(campaign && { campaign }) })
 }

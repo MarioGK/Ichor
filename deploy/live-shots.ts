@@ -16,7 +16,7 @@ try {
     const p = await launchPage({ viewport: view })
     pages[n] = [name, user, p]
     await p.cdp("Network.setCookie", { name: "ichor", value: user, url: x.url })
-    await p.goto(`${x.url}/#r/r1`)
+    await p.goto(`${x.url}/#w/harbor/chat`)
     await p.waitFor(`!!document.querySelector(".gchat-working")`, { timeout: 40_000 }).catch(async e => { await p.shot(`${out}/${name}-wrong.png`); throw e })
     stage(`${name} is open`)
   }))
