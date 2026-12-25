@@ -42,7 +42,13 @@ need(openNeeds({
 }).length === 0, "A model- message must not be an open need.")
 
 // 2. Guest projection of Quest never includes `own`.
-const guestScope = { me: { id: "g1", owner: false, session: "s1" }, rooms: new Set(["r1"]), gods: new Set(["p1"]), members: new Set(["g1"]) }
+const guestScope = {
+  me: { id: "g1", owner: false, session: "s1" },
+  rooms: new Set(["r1"]),
+  gods: new Set(["p1"]),
+  members: new Set(["g1"]),
+  seen: { me: { id: "g1" }, gods: new Set<string>(), people: new Set<string>(), others: [] },
+}
 const guestQuest = rooms.guest(guestScope, "quest", {
   id: "q1", n: 1, project: "p1", room: "r1", title: "T", goal: "G", state: "working", round: 1, at: Date.now(),
   own: { party: "antigravity/gemini-4-neon:high" },

@@ -2,6 +2,7 @@
 import { fileURLToPath } from "node:url"
 import type { Server as Listener } from "bun"
 import { invitePerson, movePeople, godsOf, removePerson, uninvitePerson } from "./access.ts"
+import { allow } from "./allow.ts"
 import * as add from "./add.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { care, careNow, undo } from "./care.ts"
@@ -24,6 +25,8 @@ import * as quota from "./quota.ts"
 import { act, archiveProject, engine, setQuestModel } from "./quests.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
 import { lookKey } from "./reply.ts"
+import { isMember, roleOf, seen } from "./member.ts"
+import type { OrderName } from "./rights.ts"
 import * as rooms from "./rooms.ts"
 import { search } from "./search.ts"
 import { hide } from "./secret.ts"
@@ -188,7 +191,7 @@ function parseHomeOp(v: unknown): homeFolder.ChangeOp {
 }
 
 /** What the page can ask for. Each name is one message over the socket. What an order returns goes back to that socket. */
-const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) => unknown> = {
+const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknown) => unknown> = {
   say(x, me) {
     const mid = opt(x.id, msgId)
     const words = text(x.text, 20_000).trim()
@@ -349,7 +352,11 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
   care: async x => { await careNow(workspace(x.project), one(x.kind, ["tidy", "improve"])) },
   "routine.undo": async x => { await undo(id(x.id)) },
   suggestion(x) { answerSuggestion(id(x.id), one(x.what, ["do", "no"])) },
-  habit(x, me) { setHabit(x, me.id) },
+  habit(x, me) {
+    const h = setHabit(x, me.id)
+    // The God trusts a routine as much as whoever wrote it, so words of a member never go out as the owner's.
+    if (!me.owner && h.by !== me.id) save("habit", { ...h, by: me.id })
+  },
   "habit.gone"(x) { removeHabit(id(x.id)) },
   rent: setRent,
   "rent.stop": async () => { await stopAll() },
@@ -390,7 +397,6 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     return { ...(ask !== undefined && { ask }), home: await homeFolder.refresh() }
   },
 }
-const GUESTS = new Set(["say", "typing", "room.leave", "older", "search", "feast", "look", "push.look"])
 
 // --- The API for agents and the CLI, with the key as bearer ---
 
@@ -639,9 +645,9 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     if (!ours(r)) return wrong(403, "Wrong origin.")
     const me = session(r)
     if (!me) return wrong(401, "Sign in first.")
-    if (!me.owner) return wrong(403, "Only the owner can do that.")
+    if (!me.owner && !seen(me).gods.has(rest)) return isMember(me) ? wrong(404, "There is no such workspace.") : wrong(403, "Only the owner can do that.")
     if (stopping) return wrong(503, "Ichor is restarting.")
-    if (tooMany(`logo ${me.id}`, 60)) return wrong(429, "That was too much at once. Wait a moment.")
+    if (tooMany(`logo ${me.id}`, me.owner ? 60 : 10)) return wrong(429, "That was too much at once. Wait a moment.")
     if (!get("project", rest)) return wrong(404, "There is no such workspace.")
     return Response.json(await uploadOwn(r, rest))
   }
@@ -702,7 +708,7 @@ const server = Bun.serve<Socket>({
       const user = get("user", me.id) ?? { id: me.id, name: "", email: "", at: 0 }
       const store = { kind: state.kind, ok: state.ok, why: me.owner ? state.why : undefined }
       const home = me.owner ? homeFolder.status() : undefined
-      ws.send(JSON.stringify({ hello: version, me: { ...user, role: me.owner ? "owner" : "guest" }, docs: joined.docs, store, ...(home && { home }), speech: speech() }))
+      ws.send(JSON.stringify({ hello: version, me: { ...user, role: roleOf(me) }, docs: joined.docs, store, ...(home && { home }), speech: speech() }))
       joined.greet()
     },
     async message(ws, data) {
@@ -716,10 +722,10 @@ const server = Bun.serve<Socket>({
         if (order === "say" && typeof rest.id === "string" && rest.id.length <= 80) sayId = rest.id
         if (stopping) again("Ichor is restarting. Send it again in a moment.")
         if (typeof order !== "string" || !Object.hasOwn(orders, order)) no("Ichor does not know that.")
-        if (!me.owner && !GUESTS.has(order)) no("Only the owner can do that.")
+        if (!me.owner) allow(me, order as OrderName, rest)
         // Typing and search have their own brakes.
         if (order !== "typing" && order !== "search" && tooMany(`order ${me.id}`, me.owner ? 600 : 60)) again("That was too much at once. Wait a moment.")
-        const answer = await orders[order]!(rest, me, ws)
+        const answer = await orders[order as OrderName](rest, me, ws)
         if (answer) ws.send(JSON.stringify(answer))
       } catch (e) {
         const retry = e instanceof Retry
