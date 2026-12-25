@@ -530,6 +530,32 @@ console.log("final tail marker");
   need(peak >= 2 && peak <= 3, `server concurrency peak must be between 2 and 3, got ${peak}`)
 }
 
+// --- 13b. A fresh copy gets its packages first, and a command that changes HOME still finds its programs ---
+{
+  writeRel(workRepo, "dep/package.json", JSON.stringify({ name: "proof-dep", version: "1.0.0", main: "index.js" }))
+  writeRel(workRepo, "dep/index.js", "module.exports = 'from-package';\n")
+  writeRel(workRepo, "package.json", JSON.stringify({ name: "proof-app", private: true, dependencies: { "proof-dep": "file:./dep" } }))
+  writeRel(workRepo, ".gitignore", "node_modules\n")
+  writeRel(workRepo, "uses-dep.js", "console.log(require('proof-dep'));\n")
+  // As on our servers: small starters that find the real program only in their own home.
+  mkdirSync(`${root}/shims`, { recursive: true })
+  writeFileSync(`${root}/shims/mise`, `#!/bin/sh\n[ "$1" = bin-paths ] && [ "$HOME" = "${root}" ] && echo "${dirname(process.execPath)}"\nexit 0\n`, { mode: 0o755 })
+  writeFileSync(`${root}/shims/bun`, `#!/bin/sh\n[ "$HOME" = "${root}" ] && exec "${process.execPath}" "$@"\necho "mise ERROR bun is not a mise bin" >&2\nexit 1\n`, { mode: 0o755 })
+  writeFileSync(`${root}/.bash_profile`, `export PATH="${root}/shims:$PATH"\n`)
+  const lock = Bun.spawnSync([process.execPath, "install"], { cwd: workRepo, stdout: "pipe", stderr: "pipe" })
+  eq(lock.exitCode, 0, `bun install in the test repository: ${new TextDecoder().decode(lock.stderr)}`)
+  git(["add", "."], workRepo)
+  git(["commit", "-q", "-m", "use a package"], workRepo)
+  const withDep = git(["rev-parse", "HEAD"], workRepo)
+  git(["push", "-q", "origin", "HEAD:with-package"], workRepo)
+  const r = await prove(project, { commit: withDep, wants: [{ run: "test -d node_modules/proof-dep && bun uses-dep.js" }, { run: "HOME=$(mktemp -d) bun uses-dep.js" }] })
+  need("proofs" in r, "proofs with a package ran")
+  for (const x of r.proofs) {
+    eq(x.state, "ok", `${x.what.run}: ${x.why ?? ""} ${x.now?.last ?? ""}`)
+    eq(x.now!.last, "from-package", "the package was really there")
+  }
+}
+
 // --- 14. Server failures, rented exclusion, and no-room waits ---
 {
   // Replace local server with an unreachable SSH server -> must return wait, never bad.
