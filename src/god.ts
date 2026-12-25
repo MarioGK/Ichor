@@ -887,7 +887,7 @@ async function starting(p: Kept) {
       setTurn(p, room, undefined, undefined)
     }
   }
-  const s = place(p)
+  const s = place(p, undefined, chosen.model)
   if ("full" in s) return void (s.full !== "The servers are being measured." && waits(p, first, s.full, s.cause === "owner"))
   const [files, folder, wakeDir] = await Promise.all([
     bring(s, media),
