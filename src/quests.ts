@@ -12,7 +12,7 @@ import { alike, brief, cleanPath, delivered, heroFor, known, knows, overlap, res
 import { apartBlockers, cleanNonIgnored, conflictPair, decideLine, type ConflictRecord, type LineQuest } from "./line.ts"
 import { read } from "./media.ts"
 import { allow, clearLimits, LIMIT, limitHit, pick, spent, type Wait } from "./models.ts"
-import { pictures } from "./proof.ts"
+import { angelRoom, pictures, taskRoom } from "./proof.ts"
 import * as prompts from "./prompts.ts"
 import { proofLine } from "./proven.ts"
 import { changesHome, collectQuestProofs, formatProofs, hasRequiredTaskProof, mergeProve, mergeQuestProofs, planProofProblems, proofText, prove, readProve } from "./proving.ts"
@@ -336,7 +336,7 @@ export function deliveryMessage(
 }
 
 /** A message of Ichor in the God's chat, once for each `id`. No model is needed for it. */
-export function tellChat(id: string, project: string, text: string, x: { room?: string; quest?: string; media?: string[] } = {}) {
+export function tellChat(id: string, project: string, text: string, x: { room?: string; quest?: string; asks?: boolean; about?: string; media?: string[] } = {}) {
   if (get("message", id)) return
   const lineAt = x.room ? (get("room", x.room)?.fresh?.at(-1)?.at ?? 0) : (get("project", project)?.fresh?.at(-1)?.at ?? 0)
   save("message", { id, project, from: "god", text, at: Math.max(Date.now(), lineAt), ...x })
@@ -423,7 +423,7 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
   const m = pick(p, tier, { wanted: x.model, instead: x.instead })
   if ("wait" in m) return m
   const s = place(p, quest)
-  if ("full" in s) return { wait: s.full, ...(s.cause && { cause: s.cause }) }
+  if ("full" in s) return { wait: s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
   if (quest) stepEvent(quest, "start", x.n)
   const files = await bring(s, x.media)
   if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
@@ -507,6 +507,14 @@ function wait(q: Quest | undefined, w: Wait | string, taskId?: string) {
 
 // --- Git ---
 // Git helpers live in src/git.ts and are re-exported above.
+
+const GIT_AUTH = /permission denied|authentication failed|could not read username|repository not found/i
+
+/** A Git wait gets cause "owner" when the error is about rights or sign-in; other Git errors stay "git". */
+export function gitWait(err: string): Wait {
+  const owner = GIT_AUTH.test(err)
+  return { wait: `Git waits: ${err}`, cause: owner ? "owner" : "git", ...(owner && { owner: true }) }
+}
 
 // --- Posting and steering ---
 
@@ -1266,7 +1274,7 @@ elif [ "\${MERGE_MAIN:-0}" = "1" ]; then
 fi`
       : `git push -q -f origin "refs/remotes/origin/$MAIN:refs/heads/$B"`, { B, ...(mergeMain && { MERGE_MAIN: "1" }) })
     if (get("project", p.id)?.archived) return
-    if (!made.ready) return wait(q, { wait: `Git waits: ${made.err}`, cause: "git" })
+    if (!made.ready) return wait(q, gitWait(made.err))
     if (!made.ok) throw new Error(`The branch of the quest could not be made: ${made.err}`)
     let hero = q.hero ? get("leader", q.hero) : undefined
     if (!hero) {
@@ -1420,7 +1428,7 @@ else
   echo @conflict
 fi`, { B })
   if (get("project", p.id)?.archived) return "stop"
-  if (!m.ready) { wait(fresh(q), { wait: `Git waits: ${m.err}`, cause: "git" }); return "stop" }
+  if (!m.ready) { wait(fresh(q), gitWait(m.err)); return "stop" }
   const now = fresh(q)
   if (!now || now.state !== "working") return "stop"
   const clearMoved = now.moved?.at === movedAt ? { moved: undefined } : {}
@@ -1496,7 +1504,7 @@ fi`, { B })
     move(now, { merges, ...clearMoved }, back)
     return "done"
   }
-  if (!m.ok) { wait(now, { wait: `Git waits: ${m.err}`, cause: "git" }); return "stop" }
+  if (!m.ok) { wait(now, gitWait(m.err)); return "stop" }
   return "done"
 }
 
@@ -1511,7 +1519,7 @@ async function working(p: Project, q: Kept) {
       stepEvent(q, "branch")
       const r = await git(p, `git push -q -f origin "refs/remotes/origin/$MAIN:refs/heads/$B"`, { B: branchOf(q) })
       if (get("project", p.id)?.archived) return
-      if (!r.ready) return wait(q, { wait: `Git waits: ${r.err}`, cause: "git" })
+      if (!r.ready) return wait(q, gitWait(r.err))
       if (!r.ok) throw new Error(`The branch of the quest could not be updated: ${r.err}`)
       const cleared = move(q, { resetBranch: undefined, behind: undefined, behindStuck: undefined, moved: undefined, why: undefined }, ...closeWait(q))
       if (!cleared) return
@@ -1582,14 +1590,13 @@ function readShots(x: unknown): { file: string; what: string }[] | undefined {
   return out.length ? out : undefined
 }
 
-/** Takes pictures named by a builder/repair/tester into q.shots (up to 3 per task, 5 across all builders, 8 total). Never throws. */
+/** Takes pictures named by a builder/repair/tester into q.shots, as many as taskRoom() allows. Never throws. */
 async function takeShots(q: Quest, p: Project, t: KeptTask) {
   if (!t.shots?.length || !t.run) return
   const before = fresh(q)
   if (!before) return
   const existing = before.shots ?? []
-  if (existing.some(s => s.by === "builder" && s.n === t.n)) return
-  const room = Math.min(3, 5 - existing.filter(s => s.by === "builder").length, 8 - existing.length)
+  const room = taskRoom(existing, t.n)
   if (room <= 0) return
   const taken = await Promise.race([
     pictures(t.run, p.id, t.shots, room).catch(e => { console.warn("Proof skipped:", message(e)); return [] }),
@@ -1599,8 +1606,7 @@ async function takeShots(q: Quest, p: Project, t: KeptTask) {
   const now = fresh(q)
   if (!now) return
   const cur = now.shots ?? []
-  if (cur.some(s => s.by === "builder" && s.n === t.n)) return
-  const left = Math.min(3, 5 - cur.filter(s => s.by === "builder").length, 8 - cur.length)
+  const left = taskRoom(cur, t.n)
   if (left <= 0) return
   const added = taken.slice(0, left).map(s => ({ id: s.id, what: s.what, by: "builder" as const, n: t.n }))
   save("quest", { ...now, shots: [...cur, ...added] })
@@ -1740,7 +1746,7 @@ if [ "$rc" -eq 1 ] && [[ "\${parts[0]:-}" =~ ^[0-9a-f]{40,64}$ ]]; then
   fi
 fi`, { COMMIT: commit, B })
     if (get("project", p.id)?.archived) return
-    if (!m.ready) return wait(fresh(q), { wait: `Git waits: ${m.err}`, cause: "git" }, t.id)
+    if (!m.ready) return wait(fresh(q), gitWait(m.err), t.id)
     const ahead = /^@ahead (.*)$/m.exec(m.out)
     if (ahead) noteAhead(q, ahead[1] ?? "")
     const now = get("task", t.id) as KeptTask | undefined, nq = fresh(q)
@@ -1784,13 +1790,13 @@ git push -q origin "HEAD:refs/heads/$B"
 git merge-base --is-ancestor "origin/$MAIN" HEAD 2>/dev/null || printf '@ahead %s\\n' "$(git log -1 --format='%s' "origin/$MAIN" 2>/dev/null | head -n 1)"`,
     { COMMIT: t.commit, B, N: `${q.n}`, TITLE: t.title })
   if (get("project", p.id)?.archived) return
-  if (!m.ready) return wait(fresh(q), { wait: `Git waits: ${m.err}`, cause: "git" }, t.id)
+  if (!m.ready) return wait(fresh(q), gitWait(m.err), t.id)
   const ahead = /^@ahead (.*)$/m.exec(m.out)
   if (ahead) noteAhead(q, ahead[1] ?? "")
   const now = get("task", t.id) as KeptTask | undefined, qs = fresh(q)?.state
   if (!now || now.state !== "running" || now.commit !== t.commit || now.checked !== t.checked || (qs !== "working" && qs !== "paused")) return
   if (/^@conflict$/m.test(m.out)) return taskMergeConflict(p, fresh(q) ?? q, now, B, m.out)
-  if (!m.ok) return wait(fresh(q), { wait: `Git waits: ${m.err}`, cause: "git" }, t.id)
+  if (!m.ok) return wait(fresh(q), gitWait(m.err), t.id)
   await takeShots(q, p, now)
   const after = get("task", t.id) as KeptTask | undefined
   if (get("project", p.id)?.archived || !after || after.state !== "running" || after.commit !== t.commit || after.checked !== t.checked) return
@@ -1958,7 +1964,7 @@ async function taskStep(questId: string, id: string) {
       const parkedBranch = `${branch}-parked`
       stepEvent(q, "branch", cur.n)
       const pk = await git(p, t3.PICKUP, { B, NEW: parkedBranch, PARKED: t3.parkedRef(cur.parked), OLD: cur.parked.branch ?? "" })
-      if (!pk.ready) return wait(fresh(q), { wait: `Git waits: ${pk.err}`, cause: "git" }, id)
+      if (!pk.ready) return wait(fresh(q), gitWait(pk.err), id)
       if (!pk.ok) throw new Error(`Parked work could not be picked up: ${pk.err}`)
       if (/^@from /m.test(pk.out)) {
         base = `origin/${parkedBranch}`
@@ -2149,7 +2155,7 @@ else
     echo "@qhead $h"
   fi
 fi`, { T: r.branch ?? "", B, MUST: now.role === "tester" ? "" : "1" })
-  if (!res.ready) return wait(fresh(q), { wait: `Git waits: ${res.err}`, cause: "git" }, id)
+  if (!res.ready) return wait(fresh(q), gitWait(res.err), id)
   // Written into while git resolved the branch: its next answer counts.
   if (!current()) return
   if (!res.ok) return again(res.err, "fault")
@@ -2384,7 +2390,7 @@ git diff --name-only "$base" "$X" | sed 's/^/@quest /'
 git diff --name-only "$base" "origin/$MAIN" | sed 's/^/@main /'
 echo "@head $head"`, { X, B })
   if (get("project", p.id)?.archived) return
-  if (!m.ready) return wait(fresh(q), { wait: `Git waits: ${m.err}`, cause: "git" })
+  if (!m.ready) return wait(fresh(q), gitWait(m.err))
   const now = fresh(q)
   if (!now || now.state !== "pushing" || now.commit !== X) return
   const from = mainFrom(now)
@@ -2432,7 +2438,7 @@ if ! git merge -q --no-edit "origin/$MAIN" >/dev/null 2>&1; then
 fi
 git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { B })
       if (get("project", p.id)?.archived) return
-      if (!m.ready) return wait(cur, { wait: `Git waits: ${m.err}`, cause: "git" })
+      if (!m.ready) return wait(cur, gitWait(m.err))
       if (/^@conflict$/m.test(m.out)) {
         const latest = fresh(cur) ?? cur
         const files = parseFiles(m.out)
@@ -2508,7 +2514,7 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
   const judgeShots = readShots(a.shots)
   let takenShots: { id: string; what: string }[] = []
   if (judgeShots?.length) {
-    const room = 8 - (fresh(now)?.shots ?? []).length
+    const room = angelRoom(fresh(now)?.shots ?? [])
     if (room > 0) {
       takenShots = await Promise.race([
         pictures(judge, p.id, judgeShots, room).catch(e => { console.warn("Proof skipped:", message(e)); return [] }),
@@ -2520,7 +2526,7 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
   const after = fresh(now)
   if (get("project", q.project)?.archived || after?.state !== "judging" || !after.judge || !unchanged(after.judge, r)) return
   const existingShots = after.shots ?? []
-  const left = 8 - existingShots.length
+  const left = angelRoom(existingShots)
   const addedShots = left > 0 ? takenShots.slice(0, left).map(s => ({ id: s.id, what: s.what, by: "judge" as const })) : []
   const shots = addedShots.length ? [...existingShots, ...addedShots] : undefined
   const built = clean(a.built, 600) || builtFrom(tasksOf(after))
@@ -2941,7 +2947,7 @@ git push -q origin "$COMMIT:refs/heads/$MAIN" && exit 0
 git fetch -q origin; git merge-base --is-ancestor "origin/$MAIN" "$COMMIT" || echo @moved
 exit 9`, { COMMIT: q.commit })
   if (get("project", p.id)?.archived) return
-  if (!r.ready) return wait(q, { wait: `Git waits: ${r.err}`, cause: "git" })
+  if (!r.ready) return wait(q, gitWait(r.err))
   if (!r.ok && /^@moved$/m.test(r.out)) return onMainMoved(p, q)
   if (!r.ok) return stuck(q, `It could not be pushed: ${r.err}`, "send")
   // It is on the main branch, whatever was pressed meanwhile.
