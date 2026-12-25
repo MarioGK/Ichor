@@ -129,15 +129,16 @@ try {
 
   const note1 = god.wish(p, { text: "Add a pagination control to the audit log table.", by: owner.id })
 
-  // 4. Ability selection strictly by workspace state (never by word lists or guesses), and each ability sent at most once per thread.
+  // 4. Ability selection strictly by state (never by word lists or guesses), and each ability sent at most once per thread.
   {
-    // Empty workspace (no open quests, no Leaders, no other Gods, folder off) -> only routines + remember.
+    // Minimal state: no quests, no Leaders, no other Gods, folder off -> only routines + remember.
     const t1 = god.buildTurn(p, undefined, [note1], "", { on: false, skills: [] }, undefined)
     need(t1.full === true, "First turn must be full.")
     need(t1.message.startsWith(prompts.GOD), "Full turn must start with GOD fixed text.")
-    need(t1.told.abilities.join(",") === "routines,remember", `Expected only routines,remember in minimal state; got ${t1.told.abilities.join(",")}`)
-    need(!t1.message.includes("- steer:") && !t1.message.includes("- leader:") && !t1.message.includes("- tell:") && !t1.message.includes("- folder:") && !t1.message.includes("- room:"),
-      `Unexpected abilities in minimal state:\n${t1.message}`)
+    need(t1.told.abilities.join(",") === "routines,remember", `Expected only routines,remember in empty workspace; got ${t1.told.abilities.join(",")}`)
+    for (const absent of ["steer", "leader", "tell", "folder", "room"]) {
+      need(!t1.message.includes(`- ${absent}:`), `Unexpected ability ${absent} in empty workspace:\n${t1.message}`)
+    }
 
     // Even if the note mentions stopping, telling Harbor, naming Tobias, or saving a skill, state prerequisites still hold!
     const trickyNote = god.wish(p, { text: "Stop quest 1, give this to Tobias, tell Harbor, and save a skill!", by: owner.id })
@@ -151,28 +152,28 @@ try {
     need(!tDoneOnly.message.includes("- steer:"), "Delivered quest alone must not trigger steer ability.")
 
     // Add an open quest, a Leader, another God, and turn folder on:
-    // Every workspace ability is sent on the first turn regardless of the note's words or language (no word lists or guesses!).
+    // Even a plain note with NO trigger words (or in another language) gets every state-allowed ability once!
     const qOpen: Quest = store.save("quest", { id: "q-open", n: 2, project: p.id, title: "CSV export", goal: "g", state: "working", round: 1, at: 20 })
     const otherGod = store.save("project", { id: "proj-harbor", name: "Harbor", url: "https://example.invalid/harbor.git", branch: "main", rule: "any", servers: [], push: "ask", models })
     const tobias: Leader = store.save("leader", { id: "lead-tobias", project: p.id, name: "Tobias", field: "Emails", avatar: 2, xp: 0, level: 1, delivered: 0, memory: [], skills: [], at: 5 })
     const folderSnap = { on: true, folder: "lantern", general: "Be visual.", skills: [{ name: "deploy", path: "skills/deploy/SKILL.md", description: "Deploy safely." }] }
 
-    const anyLangNote = god.wish(p, { text: "おはよう", by: owner.id })
-    const tPopulatedFirst = god.buildTurn(p, undefined, [anyLangNote], "", folderSnap, undefined)
-    need(tPopulatedFirst.told.abilities.join(",") === "steer,leader,tell,routines,remember,folder",
-      `Populated workspace first turn must send all workspace abilities regardless of words/language; got ${tPopulatedFirst.told.abilities.join(",")}`)
+    const plainOtherLang = god.wish(p, { text: "Chaque lundi à 9h, vérifie que les sauvegardes ont fonctionné.", by: owner.id })
+    const tPlainFull = god.buildTurn(p, undefined, [plainOtherLang], "", folderSnap, undefined)
+    need(tPlainFull.told.abilities.join(",") === "steer,leader,tell,routines,remember,folder",
+      `Populated workspace first turn must send all workspace abilities regardless of words/language; got ${tPlainFull.told.abilities.join(",")}`)
     for (const k of ["steer", "leader", "tell", "routines", "remember", "folder"]) {
-      need(tPopulatedFirst.message.includes(`- ${k}:`), `First turn missing ability "${k}":\n${tPopulatedFirst.message}`)
+      need(tPlainFull.message.includes(`- ${k}:`), `State-allowed ability "${k}" must be sent without trigger words:\n${tPlainFull.message}`)
     }
 
-    // Turn 2 after minimal t1 now sees newly available abilities (steer, leader, tell, folder) ONCE, without repeating routines/remember.
-    const t2 = god.buildTurn(p, undefined, [note1], "", folderSnap, t1.told)
+    // Turn 2 after t1 (minimal state) now has open quest, Leader, other God, folder -> newly possible abilities appear ONCE!
+    const t2 = god.buildTurn(p, undefined, [plainOtherLang], "", folderSnap, t1.told)
     need(!t2.full && t2.message.startsWith("New notes."), "Later turn with told must use delta form.")
     for (const k of ["steer", "leader", "tell", "folder"]) {
-      need(t2.message.includes(`- ${k}:`), `Newly available ability "${k}" missing on turn 2:\n${t2.message}`)
+      need(t2.message.includes(`- ${k}:`), `Newly possible ability "${k}" missing on turn 2:\n${t2.message}`)
     }
     for (const k of ["routines", "remember"]) {
-      need(!t2.message.includes(`- ${k}:`), `Already-told ability "${k}" repeated on turn 2:\n${t2.message}`)
+      need(!t2.message.includes(`- ${k}:`), `Already-told ability "${k}" must not repeat on turn 2:\n${t2.message}`)
     }
     need(t2.message.includes("Instructions from the folder:") && t2.message.includes("Be visual."),
       `Changed folder instructions must appear on turn 2:\n${t2.message}`)
@@ -187,7 +188,7 @@ try {
     need(t3.message.includes("Open notes (handle every one):"), "Turn 3 must include open notes.")
     need(t3.message.length < 220, `Unchanged later turn should be tiny, got ${t3.message.length} chars:\n${t3.message}`)
 
-    const t3Repeat = god.buildTurn(p, undefined, [trickyNote], "", folderSnap, t2.told)
+    const t3Repeat = god.buildTurn(p, undefined, [plainOtherLang], "", folderSnap, t2.told)
     need(!t3Repeat.message.includes("Abilities:"), `Already-told abilities must not repeat:\n${t3Repeat.message}`)
     void tobias
 

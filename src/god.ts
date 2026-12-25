@@ -172,7 +172,7 @@ export function buildTurn(
   const instructions = folderOn ? prompts.formatFolder(folder) : ""
   const folderHash = instructions ? shortHash(instructions) : ""
 
-  // Send each ability whenever workspace state allows it (never by word lists or guesses), at most once per thread.
+  // Decide abilities strictly from state, never by guessing at words of the note (sent at most once per thread).
   const trusted = !notes.some(guest)
   const possible: AbilityKey[] = []
   if (qInfo.hasOpen) possible.push("steer")

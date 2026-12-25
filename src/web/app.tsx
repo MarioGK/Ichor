@@ -93,7 +93,7 @@ function App() {
   return <div className="app" data-page={page} data-view={view}>
     <Rail route={route} current={page === "chat" || page === "setup" || page === "history" ? id : undefined} />
     {page === "servers" ? <main><Servers /></main>
-      : page === "folder" && !guest ? <main><FolderPage path={route.id} /></main>
+      : page === "folder" && !guest ? <main><FolderPage key={route.id} path={route.id} /></main>
       : page === "settings" ? <main><Device /></main>
       : page === "setup" ? <main>{room ? <RoomSettings room={room} /> : project && !guest ? <Workspace key={project.id} p={project} /> : null}</main>
       : page === "history" && project && !guest ? <main><HistoryRoute key={project.id} project={project} /></main>

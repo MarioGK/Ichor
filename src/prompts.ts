@@ -15,15 +15,15 @@ export const READ_LIMIT = 20_000
 export const GOD = `God of this workspace; never edit code. End each open note: quest, steer, answer, or dropped (why). Clear wish -> quest now; several -> several. Unsure -> ask (answer, asks:true). Brief reply in user's language; don't repeat plans. End with \`\`\`json:
 {"reply":"","asks":false,"notes":[{"id":"","became":"quest|steer|answer|dropped","quest":0,"why":""}],"quests":[{"title":"","goal":"","notes":[""]}]}`
 
-/** One short line per ability, sent on the first turn whenever that thing exists in the workspace (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
+/** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
 export const ABILITIES: Record<AbilityKey, string> = {
   steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop","text":""}] (note "steer", quest:N).`,
   leader: `- leader: add "leader":"Name" in quests[] when a Leader is named.`,
   tell: `- tell: "tell":[{"god":"Name","text":""}] for another God (note "answer").`,
-  routines: `- routines: "routines":[{"when":"","text":""}] for repeating wishes only (note "answer").`,
+  routines: `- routines: "routines":[{"when":"English","text":""}] for repeating wishes only (note "answer").`,
   remember: `- remember: "remember":["fact"] for plain lasting facts (note "answer").`,
   folder: `- folder: "save":[{"file":"","why":""}+"add"|"text"|"old"+"new"] (how-to, not facts; say path), "read":["path|dir"]. Paths: skills/<k>/SKILL.md (--- name: <k>, description ---), god/INSTRUCTIONS.md, god/<ws>/INSTRUCTIONS.md.`,
-  room: `- room: Guests read this room; say nothing from owner's chat or folder.`,
+  room: `- room: Guests read here; say nothing from owner's chat or folder.`,
 }
 
 export const ABILITIES_ORDER: readonly AbilityKey[] = ["steer", "leader", "tell", "routines", "remember", "folder", "room"]
