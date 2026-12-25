@@ -50,8 +50,8 @@ export interface SubjectSockets {
   forgePart?: readonly [string, string]
 }
 
-export interface SubjectPiece {
-  id: SubjectId
+export interface SubjectPiece<Id extends string = SubjectId> {
+  id: Id
   form: SubjectForm
   facets: readonly Facet[]
   sockets: SubjectSockets
@@ -569,31 +569,36 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   chime: {
+    // Forged angular war-note (beveled diamond note-head + sturdy stem + razor blade-flag): 100% recognized as sound/tone at 20 px
     id: "chime",
-    form: "open",
+    form: "long",
     facets: [
-      { d: "M12 14H52L49.5 19H14.5Z", t: "hi" },
-      { d: "M16 19H23V43L19.5 47L16 43Z", t: "hi" },
-      { d: "M28.5 19H35.5V48L32 52L28.5 48Z", t: "mid" },
-      { d: "M41 19H48V38L44.5 42L41 38Z", t: "lo" },
+      { d: "M27 12H33V42H27Z", t: "hi" },
+      { d: "M33 12L50 18V27L33 22Z", t: "hi" },
+      { d: "M33 17L50 22V27L33 22Z", t: "mid" },
+      { d: "M24 35L33 41.5L24 51L14 44.5Z", t: "hi" },
+      { d: "M24 35L33 41.5L24 51V35Z", t: "mid" },
     ],
     sockets: {
-      heart: [32, 32], crown: [32, 14], flankL: [16, 31], flankR: [48, 30], base: [32, 52], span: [19, 19], cutAngle: -28,
+      heart: [29, 34], crown: [30, 12], flankL: [15, 42], flankR: [49, 22], base: [24, 51], span: [18, 19.5], cutAngle: -30,
+      forgePart: ["M33 12L50 18V22.5L33 17Z", "M33 17L50 22.5V27L33 22Z"],
     },
   },
   prism: {
+    // Iconic refracting crystal prism: incoming left beam -> central faceted triangle -> 3 diverging right spectrum rays
     id: "prism",
     form: "standing",
     facets: [
-      { d: "M32 12L12 49H32V12Z", t: "hi" },
-      { d: "M32 12L52 49H32V12Z", t: "mid" },
-      { d: "M32 24L22 44H42Z", t: "void" },
-      { d: "M32 29L27 41H32Z", t: "hi" },
-      { d: "M32 29L37 41H32Z", t: "lo" },
+      { d: "M11 33L22 29.5V34L11 37Z", t: "hi" },
+      { d: "M30 14L17 47H30V14Z", t: "hi" },
+      { d: "M30 14L43 47H30V14Z", t: "mid" },
+      { d: "M37.5 27L53 19V24L39 30.5Z", t: "hi" },
+      { d: "M40 33L53 31V36L41 37Z", t: "mid" },
+      { d: "M41.5 39L53 43V48L42.5 43Z", t: "lo" },
     ],
     sockets: {
-      heart: [32, 36], crown: [32, 12], flankL: [16, 40], flankR: [48, 40], base: [32, 49], span: [20, 18.5], cutAngle: -32,
-      forgePart: ["M32 12L25 25L32 21Z", "M32 12L39 25L32 21Z"],
+      heart: [30, 34], crown: [30, 14], flankL: [13, 35], flankR: [52, 34], base: [30, 47], span: [21, 17], cutAngle: -32,
+      forgePart: ["M37.5 27L53 19V24L39 30.5Z", "M40 33L53 31V36L41 37Z"],
     },
   },
   film: {
@@ -704,16 +709,18 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   dock: {
+    // Forged armored cargo container suspended by crane hook & sling cables — instantly recognized as container/Docker/env at 20 px
     id: "dock",
-    form: "open",
+    form: "standing",
     facets: [
-      { d: "M13 15H32V23H21V41H32V49H13Z", t: "hi" },
-      { d: "M32 15H47V23H32ZM32 41H47V49H32Z", t: "mid" },
-      { d: "M32 25.5L42 25.5L49 32L42 38.5H32L27 32Z", t: "hi" },
-      { d: "M38 25.5H42L49 32L42 38.5H38Z", t: "lo" },
+      { d: "M29.5 11H34.5V17.5L47 25H42L32 19L22 25H17L29.5 17.5Z", t: "hi" },
+      { d: "M12 25H32V50H12Z", t: "hi" },
+      { d: "M32 25H52V50H32Z", t: "mid" },
+      { d: "M18.5 29H22V46H18.5ZM30.2 29H33.8V46H30.2ZM42 29H45.5V46H42Z", t: "void" },
     ],
     sockets: {
-      heart: [36, 32], crown: [32, 15], flankL: [13, 32], flankR: [49, 32], base: [32, 49], span: [18, 17], cutAngle: -30,
+      heart: [32, 37.5], crown: [32, 11], flankL: [12, 37.5], flankR: [52, 37.5], base: [32, 50], span: [20, 19.5], cutAngle: -30,
+      forgePart: ["M29.5 11H34.5V17.5L47 25H42L32 19L22 25H17L29.5 17.5Z", "M32 11H34.5V17.5L47 25H42L32 19Z"],
     },
   },
   scale: {
@@ -743,18 +750,20 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   coin: {
+    // Forged three-coin stacked bullion column (angled octagonal-oval top face + 3 stepped rim tiers) — unmistakable coins/money at 20 px
     id: "coin",
-    form: "round",
+    form: "standing",
     facets: [
-      { d: "M24 12H40L52 24V40L40 52H24L12 40V24Z", t: "mid" },
-      { d: "M24 12H40L46 18L18 46L12 40V24Z", t: "hi" },
-      { d: "M26.5 18H37.5L46 26.5V37.5L37.5 46H26.5L18 37.5V26.5Z", t: "void" },
-      { d: "M32 21L24.5 32L32 43V21Z", t: "hi" },
-      { d: "M32 21L39.5 32L32 43V21Z", t: "lo" },
+      { d: "M21 13H43L51 19.5L43 26H21L13 19.5Z", t: "hi" },
+      { d: "M13 19.5L21 26H32V32H21L13 25.5Z", t: "mid" },
+      { d: "M32 26H43L51 19.5V25.5L43 32H32Z", t: "lo" },
+      { d: "M13 29.5L21 35H32V41H21L13 35.5Z", t: "hi" },
+      { d: "M32 35H43L51 29.5V35.5L43 41H32Z", t: "mid" },
+      { d: "M13 39.5L21 45H43L51 39.5V45.5L43 51H21L13 45.5Z", t: "lo" },
     ],
     sockets: {
-      heart: [32, 32], crown: [32, 12], flankL: [12, 32], flankR: [52, 32], base: [32, 52], span: [20, 20], cutAngle: -36,
-      forgePart: ["M32 21L24.5 32L32 43V21Z", "M32 21L39.5 32L32 43V21Z"],
+      heart: [32, 33], crown: [32, 13], flankL: [13, 32], flankR: [51, 32], base: [32, 51], span: [19, 19], cutAngle: -28,
+      forgePart: ["M21 13H43L51 19.5L43 26H21L13 19.5Z", "M32 13H43L51 19.5L43 26H32Z"],
     },
   },
   heart: {

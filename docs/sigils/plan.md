@@ -1,8 +1,9 @@
 # Full Quest Sigil Plan: 120 Subjects × 16 Acts × 6 Grounds (Handover Split)
 
 **Current status on `art/quests`:**
-- **Shipped & verified:** `48` Subjects × `12` Acts × `6` Grounds = **3,456 combinations** (all 6 Grounds done!).
-- **Remaining to reach full set (`120 × 16 × 6 = 11,520`):** `72` Subjects (split evenly: **Artist A = 36**, **Artist B = 36**) + `4` Acts (`teach`, `grow`, `weigh`, `seal`).
+- **Shipped & verified:** `81` Subjects (`48` core + `33` Artist A in lazy `subjects-a.ts`) × `14` Acts (including `teach`, `grow`) × `6` Grounds = **6,804 combinations**.
+- **Omitted by strict 9/10 jury gate (3 from Artist A):** `sundial` (read as sailboat at 20 px), `spur` (read as bug/spider at 20 px), `bellows` (read as paper plane at 20 px).
+- **In parallel on `art/quests-b` (Artist B):** `36` Subjects in `subjects-b.ts` + `2` Acts (`weigh`, `seal`). Do not touch Artist B's names here.
 
 Every new piece must follow [`docs/sigils/grammar.md`](grammar.md) verbatim (12..52 box, `<= 8` shapes, `<= 1.2 KB`, `form` + `sockets`, optional `forgePart`, EN/PT/DE `near` words, 20 px silhouette + Chromium matrix check).
 

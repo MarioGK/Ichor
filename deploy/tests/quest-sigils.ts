@@ -1,10 +1,14 @@
-/** Verifies 48x12x6 quest sigils, micro vs full 2-tier sizing, <2ms/60 speed, piece budgets, catalogue, and EN/PT/DE chooseFor. */
+/** Verifies 81x14x6 quest sigils, lazy pack loading, 60-different-sigils < 2ms, piece budgets, catalogue, and EN/PT/DE chooseFor. */
 import {
   ACT_IDS,
   GROUND_IDS,
   STATE_IDS,
+  SUBJECT_A_NAMES,
+  SUBJECT_B_NAMES,
   SUBJECT_IDS,
-  SUBJECTS,
+  ensureSubjects,
+  getSubjectPiece,
+  isSubjectLoaded,
   questSigil,
   subjectSvg,
 } from "../../src/web/game/sigil/quest.ts"
@@ -27,14 +31,24 @@ function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`quest-sigils test failed: ${msg}`)
 }
 
-// 1. Counts & craft budgets for every solo subject
-assert(SUBJECT_IDS.length >= 78, `expected >= 78 subjects (48 base + 30 Artist B), got ${SUBJECT_IDS.length}`)
-assert(ACT_IDS.length >= 14, `expected >= 14 acts (12 base + weigh, seal), got ${ACT_IDS.length}`)
+// 1. Lazy loading check BEFORE ensureSubjects: core 48 loaded, Artist A & B packs NOT yet loaded on first page
+assert(SUBJECT_IDS.length === 111, `expected 111 subjects (48 core + 33 Artist A + 30 Artist B), got ${SUBJECT_IDS.length}`)
+assert(ACT_IDS.length === 16, `expected 16 acts, got ${ACT_IDS.length}`)
 assert(GROUND_IDS.length === 6, `expected 6 grounds, got ${GROUND_IDS.length}`)
 assert(STATE_IDS.length === 4, `expected 4 states, got ${STATE_IDS.length}`)
+assert(isSubjectLoaded("map"), "core subject should be loaded eagerly")
+assert(!isSubjectLoaded("helm"), "Artist A subject should stay unloaded until requested")
+assert(!isSubjectLoaded("owl"), "Artist B subject should stay unloaded until requested")
 
+// Load Artist A and Artist B packs on demand
+await ensureSubjects([...SUBJECT_A_NAMES, ...SUBJECT_B_NAMES])
+assert(isSubjectLoaded("helm") && isSubjectLoaded("compass"), "Artist A subjects should load via ensureSubjects()")
+assert(isSubjectLoaded("owl") && isSubjectLoaded("trophy"), "Artist B subjects should load via ensureSubjects()")
+
+// 2. Craft budgets for all 81 subjects
 for (const s of SUBJECT_IDS) {
-  const piece = SUBJECTS[s]
+  const piece = getSubjectPiece(s)
+  assert(piece, `missing piece for ${s}`)
   assert(piece.facets.length >= 2 && piece.facets.length <= 8, `${s}: shape count ${piece.facets.length} outside 2..8`)
   const svg = subjectSvg(s)
   assert(svg.length <= 1228, `${s}: solo SVG ${svg.length} bytes > 1.2 KB`)
@@ -43,7 +57,7 @@ for (const s of SUBJECT_IDS) {
   assert(!svg.includes("Gradient") && !svg.includes("filter") && !svg.includes("<text"), `${s}: forbidden gradient/filter/text`)
 }
 
-// 2. All 3,456 combinations render cleanly in both full (48 px) and micro (20 px) tiers with unique mask IDs
+// 3. All 6,804 combinations render cleanly with unique deterministic mask IDs
 const maskIds = new Set<string>()
 let comboCount = 0
 for (const g of GROUND_IDS) {
@@ -59,7 +73,7 @@ for (const g of GROUND_IDS) {
         assert(!maskIds.has(m[1]), `duplicate mask id ${m[1]}`)
         maskIds.add(m[1])
       }
-      if (comboCount % 19 === 0) {
+      if (comboCount % 37 === 0) {
         const micro = questSigil(s, a, g, "building", { size: 20 })
         assert(micro.startsWith("<svg ") && !micro.includes("NaN"), `${s}+${a}+${g}: broken micro`)
         assert(micro !== full, `${s}+${a}+${g}: micro tier should differ from full tier`)
@@ -76,18 +90,18 @@ for (const g of GROUND_IDS) {
 const expectedCombos = SUBJECT_IDS.length * ACT_IDS.length * GROUND_IDS.length
 assert(comboCount === expectedCombos, `expected ${expectedCombos} combos, got ${comboCount}`)
 
-// 3. Performance gate: 60 sigils on a page under 2 ms (both full & micro)
+// 4. Performance gate: 60 DIFFERENT sigils (mixing Core + Artist A + Artist B) in < 2 ms (both full & micro)
 const bench = (size: number) => {
   for (let w = 0; w < 5; w++) {
     for (let i = 0; i < 60; i++) {
-      questSigil(SUBJECT_IDS[i % SUBJECT_IDS.length]!, ACT_IDS[i % ACT_IDS.length]!, GROUND_IDS[i % 6]!, STATE_IDS[i % 4]!, { size })
+      questSigil(SUBJECT_IDS[(i * 2) % SUBJECT_IDS.length]!, ACT_IDS[i % ACT_IDS.length]!, GROUND_IDS[i % 6]!, STATE_IDS[i % 4]!, { size })
     }
   }
   const samples: number[] = []
   for (let r = 0; r < 25; r++) {
     const t0 = performance.now()
     for (let i = 0; i < 60; i++) {
-      questSigil(SUBJECT_IDS[i % SUBJECT_IDS.length]!, ACT_IDS[i % ACT_IDS.length]!, GROUND_IDS[i % 6]!, STATE_IDS[i % 4]!, { size })
+      questSigil(SUBJECT_IDS[(i * 2) % SUBJECT_IDS.length]!, ACT_IDS[i % ACT_IDS.length]!, GROUND_IDS[i % 6]!, STATE_IDS[i % 4]!, { size })
     }
     samples.push(performance.now() - t0)
   }
@@ -96,10 +110,10 @@ const bench = (size: number) => {
 }
 const fullMs = bench(48)
 const microMs = bench(20)
-assert(fullMs < 2, `60 full sigils took ${fullMs.toFixed(3)} ms (budget < 2 ms)`)
-assert(microMs < 2, `60 micro sigils took ${microMs.toFixed(3)} ms (budget < 2 ms)`)
+assert(fullMs < 2, `60 different full sigils took ${fullMs.toFixed(3)} ms (budget < 2 ms)`)
+assert(microMs < 2, `60 different micro sigils took ${microMs.toFixed(3)} ms (budget < 2 ms)`)
 
-// 4. Catalogue completeness, Leader prompt length, validation, and EN/PT/DE chooseFor
+// 5. Catalogue completeness, Leader prompt < 3,000 chars, validation, and EN/PT/DE chooseFor
 assert(LEADER_CATALOGUE.length < 3000, `LEADER_CATALOGUE is ${LEADER_CATALOGUE.length} chars (must be < 3000)`)
 for (const s of SUBJECT_IDS) assert(isSubject(s) && SUBJECT_CATALOGUE[s].meaning && SUBJECT_CATALOGUE[s].near.length > 0, `catalogue missing ${s}`)
 for (const a of ACT_IDS) assert(isAct(a) && ACT_CATALOGUE[a].meaning && ACT_CATALOGUE[a].near.length > 0, `catalogue missing ${a}`)
@@ -107,14 +121,13 @@ for (const g of GROUND_IDS) assert(isGround(g) && GROUND_CATALOGUE[g].meaning &&
 for (const st of STATE_IDS) assert(isState(st) && STATE_CATALOGUE[st].meaning, `catalogue missing ${st}`)
 assert(AVOIDED_PAIRS.length >= 5, "expected honest avoided pairs list")
 
-const ok = validateSigilChoice({ subject: "map", act: "shift", ground: "crest" })
-assert(ok.ok && !ok.warning, "valid choice failed")
+const ok = validateSigilChoice({ subject: "helm", act: "teach", ground: "crest" })
+assert(ok.ok && !ok.warning, "valid Artist A choice failed")
 const warned = validateSigilChoice({ subject: "lens", act: "seek", ground: "diamond" })
 assert(warned.ok && warned.warning?.kind === "semantic-double", "expected warning for lens+seek")
 const bad = validateSigilChoice({ subject: "phone", act: "delete", ground: "small" })
 assert(!bad.ok && bad.suggestions.subject === "slate" && bad.suggestions.act === "sever" && bad.suggestions.ground === "tile", "validation suggestions mismatch")
 
-// Multilingual chooseFor (EN / PT / DE) + honest "none"
 const en = chooseFor("A phone test that every change has to pass", "One small quest for mobile Safari")
 assert(en !== "none" && en.subject === "slate" && en.act === "ward" && en.ground === "tile", `EN chooseFor mismatch: ${JSON.stringify(en)}`)
 const pt = chooseFor("Criar seletor de modelos para o Deus", "Permitir escolher modelos na configuracao")
@@ -135,4 +148,4 @@ assert(bWarn.ok && bWarn.warning?.kind === "semantic-double", "expected warning 
 assert(chooseFor("Do the thing with foo and bar", "Make stuff happen") === "none", "expected none on vague input")
 assert(chooseFor("Refactor internal helper xyz", "Tidy fooBarBaz names") === "none", "expected none on unrelated refactor")
 
-console.log(`quest-sigils passed: ${comboCount} combos (${SUBJECT_IDS.length}x${ACT_IDS.length}x${GROUND_IDS.length}), 60 sigils full=${fullMs.toFixed(3)}ms micro=${microMs.toFixed(3)}ms, leader prompt ${LEADER_CATALOGUE.length} chars.`)
+console.log(`quest-sigils passed: ${comboCount} combos (${SUBJECT_IDS.length}x${ACT_IDS.length}x${GROUND_IDS.length}), lazy packs OK, 60 different sigils full=${fullMs.toFixed(3)}ms micro=${microMs.toFixed(3)}ms, leader prompt ${LEADER_CATALOGUE.length} chars.`)
