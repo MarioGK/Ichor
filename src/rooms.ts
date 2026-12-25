@@ -327,12 +327,13 @@ export function resolveReply(input: ReplyInput | undefined, x: { project?: strin
   const q = get("quest", input.quest!)
   if (!q) throw new Error(BAD_REPLY)
   if (x.room !== undefined ? q.room !== x.room : q.project !== x.project) throw new Error(BAD_REPLY)
+  const qMedia = x.room !== undefined ? (q.media ?? []).filter(id => get("media", id)?.room === x.room) : (q.media ?? [])
   return {
     quest: q.id,
     project: q.project,
     from: "quest",
     text: snippet(q.title),
-    ...(q.media?.length && { files: q.media.length }),
+    ...(qMedia.length && { files: qMedia.length }),
   }
 }
 

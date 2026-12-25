@@ -9945,13 +9945,25 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(crossErr === roomsMod.BAD_REPLY, `Expected cross-chat refusal, got: ${crossErr}`)
 
     const promptsByGod: Record<string, string[]> = { GodAlpha: [], GodBeta: [] }
+    const ownChatPrompts: string[] = []
     c.agent(byRole({
       god: t => {
         const who = t.title.includes("GodAlpha") ? "GodAlpha" : "GodBeta"
-        promptsByGod[who]!.push(t.message)
+        const inRoom = t.title.includes("Dual Hall")
         const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        if (!inRoom) {
+          ownChatPrompts.push(t.message)
+          const qn = Number(t.message.match(/For quest (\d+):/)?.[1] ?? 0)
+          return json({
+            reply: `Steered quest ${qn}.`, asks: false,
+            notes: [{ id: tag, became: "steer", quest: qn }],
+            steer: [{ quest: qn, do: "add", text: "" }], quests: [],
+          })
+        }
+        promptsByGod[who]!.push(t.message)
         return json({ reply: `${who} heard you.`, asks: false, notes: [{ id: tag, became: "answer" }], quests: [], steer: [] })
       },
+      leader: () => ({ text: "", status: "running" }),
     }))
 
     // 1) Guest replies to GodBeta's message with nobody named -> ONLY GodBeta hears it.
@@ -9972,6 +9984,41 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       "Room God prompts must never leak raw stuck why.")
     need(promptsByGod.GodBeta![1]!.includes('quest 5 "Room quest A"'),
       `Derived copy to GodBeta must carry the quest quote.\n${promptsByGod.GodBeta![1]}`)
+
+    // 3) Owner steers a room quest without a plan from their own chat; guest replies to it in the room -> room God must not see own-chat words.
+    const qNoPlan = c.store.save("quest", {
+      id: "q-dual-noplan", n: 6, project: godA.id, room: room.id, title: "Room quest without plan", goal: "PRIVATE_NOPLAN_GOAL",
+      state: "paused", before: "planning", round: 1, at: now - 15_000,
+    })
+    const ownSteer = god.wish(c.store.get("project", godA.id)!, { id: "630000000000000000000005", text: "For quest 6: PRIVATE_OWN_CHAT_STEER", by: "owner" })
+    await c.waitUntil("Owner steer closes on quest 6", () => c.store.get("message", ownSteer.id)?.note === "done" && !!c.store.get("project", godA.id)?.god?.ended)
+    need(c.store.get("quest", qNoPlan.id)?.words?.some(w => w.includes("PRIVATE_OWN_CHAT_STEER")), "Expected own-chat steer in quest 6 words.")
+
+    const r3 = "630000000000000000000006"
+    roomsMod.say(guestMe, { id: r3, room: room.id, text: "How is quest 6 going?", media: [], re: { quest: qNoPlan.id } })
+    await c.waitUntil("GodAlpha finishes room turn for quest 6", () => c.store.get("message", r3)?.note === "done" && promptsByGod.GodAlpha!.length === 2)
+    need(promptsByGod.GodAlpha![1]!.includes('quest 6 "Room quest without plan"') && promptsByGod.GodAlpha![1]!.includes("    > Room quest without plan"),
+      `Room God prompt should quote quest 6 title:\n${promptsByGod.GodAlpha![1]}`)
+    need(!promptsByGod.GodAlpha![1]!.includes("PRIVATE_OWN_CHAT_STEER") && !promptsByGod.GodAlpha![1]!.includes("PRIVATE_NOPLAN_GOAL"),
+      `Room God prompt leaked owner own-chat steer words:\n${promptsByGod.GodAlpha![1]}`)
+
+    // 4) Owner steers a delivered room quest from their own chat (creating a follow-up that keeps the room); guest replies to the follow-up -> no leak.
+    const qDone = c.store.save("quest", {
+      id: "q-dual-done", n: 7, project: godA.id, room: room.id, title: "Delivered room quest", goal: "Original room goal",
+      built: "Shipped original room quest.", state: "delivered", round: 1, at: now - 10_000,
+    })
+    const ownFollow = god.wish(c.store.get("project", godA.id)!, { id: "630000000000000000000007", text: "For quest 7: PRIVATE_DELIVERED_FOLLOWUP", by: "owner" })
+    await c.waitUntil("Owner follow-up closes on quest 7", () => c.store.get("message", ownFollow.id)?.note === "done" && !!c.store.get("project", godA.id)?.god?.ended)
+    const qFollow = c.store.all("quest").find(q => q.id !== qDone.id && q.project === godA.id && q.room === room.id && q.title === "Delivered room quest")!
+    need(qFollow && qFollow.words?.some(w => w.includes("PRIVATE_DELIVERED_FOLLOWUP")), `Expected follow-up room quest with owner words: ${JSON.stringify(qFollow)}`)
+
+    const r4 = "630000000000000000000008"
+    roomsMod.say(guestMe, { id: r4, room: room.id, text: "What is in this follow-up?", media: [], re: { quest: qFollow.id } })
+    await c.waitUntil("GodAlpha finishes room turn for follow-up", () => c.store.get("message", r4)?.note === "done" && promptsByGod.GodAlpha!.length === 3)
+    need(promptsByGod.GodAlpha![2]!.includes(`quest ${qFollow.n} "Delivered room quest"`) && promptsByGod.GodAlpha![2]!.includes("    > Delivered room quest"),
+      `Room God prompt should quote follow-up title:\n${promptsByGod.GodAlpha![2]}`)
+    need(!promptsByGod.GodAlpha![2]!.includes("PRIVATE_DELIVERED_FOLLOWUP"),
+      `Room God prompt leaked follow-up own-chat words:\n${promptsByGod.GodAlpha![2]}`)
   })
 
   // --- Quest 32: Proof of work, made by Ichor itself ---

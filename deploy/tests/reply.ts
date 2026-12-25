@@ -17,7 +17,6 @@
 import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
-import * as prompts from "../../src/prompts.ts"
 import { exact, lookKey, snippet } from "../../src/reply.ts"
 import { isStateLine } from "../../src/status.ts"
 import type { Message, Project, Quest } from "../../src/types.ts"
@@ -69,9 +68,6 @@ need(!isStateLine({ id: "reply-abc-123", from: "god", quest: "q1" }), "reply- is
 need(!isStateLine({ id: "stuck-q1-0-0-abc", from: "you", quest: "q1" }), "person message is not a state line")
 need(!isStateLine({ id: "stuck-q1-0-0-abc", from: "god" }), "missing quest is not a state line")
 need(lookKey({ project: "p1" }) === "w:p1" && lookKey({ room: "r1" }) === "r:r1", "lookKey mismatch")
-
-const cap = (prompts as { GOD_LIMIT?: number }).GOD_LIMIT ?? 1_132
-need(prompts.GOD.length <= cap, `prompts.GOD has ${prompts.GOD.length} characters, exceeding cap ${cap}.`)
 
 // --- 2. Real server over /live and /api/say ---
 
@@ -480,6 +476,9 @@ try {
   const unitHome = mkdtempSync("/tmp/ichor-reply-unit-")
   try {
     process.env.ICHOR_HOME = unitHome
+    const prompts = await import("../../src/prompts.ts")
+    const cap = (prompts as { GOD_LIMIT?: number }).GOD_LIMIT ?? 1_132
+    need(prompts.GOD.length <= cap, `prompts.GOD has ${prompts.GOD.length} characters, exceeding cap ${cap}.`)
     const store = await import("../../src/store.ts")
     const god = await import("../../src/god.ts")
     const roomsMod = await import("../../src/rooms.ts")
@@ -555,6 +554,116 @@ try {
     need(madeQ && madeQ.words?.[0]?.includes("Make this one bigger") && madeQ.words?.[0]?.includes("[In reply to Alice: First line\nSecond line of original]"),
       `Created quest words wrong: ${JSON.stringify(madeQ?.words)}`)
     need(madeQ.media?.includes(origMedia.id), `Created quest missing original media: ${JSON.stringify(madeQ.media)}`)
+
+    // Room quest privacy: a room quest without a plan steered from the owner's own chat, and the follow-up of a delivered room quest,
+    // must never leak owner's own-chat words (or private media count) into a room God's prompt or into questWords().
+    store.save("user", { id: "u-guest", name: "Nora", email: "n@example.com", role: "guest", at: now })
+    const roomUnit = store.save("room", { id: "r-unit", name: "Unit Hall", owner: "u-alice", members: ["u-alice", "u-guest"], gods: [p.id], at: now })
+    const privMedia = store.save("media", { id: "med-priv", name: "secret-spec.png", type: "image/png", size: 12, by: "u-alice", at: now, project: p.id })
+
+    // (a) Room quest without a plan or built, steered from the owner's own chat.
+    const nextQuestN = () => 1 + Math.max(0, ...store.all("quest").map(q => q.n))
+    const nNoPlan = nextQuestN()
+    const qRoomNoPlan = store.save("quest", {
+      id: "q-room-noplan", n: nNoPlan, project: p.id, room: roomUnit.id, title: "Room search bar",
+      goal: "PRIVATE_ROOM_GOAL_TEXT", state: "planning", round: 1, at: now - 4_000,
+    })
+    const ownerSteerRoomQ = god.wish(p, {
+      id: "a00000000000000000000004", text: `For quest ${nNoPlan}: PRIVATE_OWN_CHAT_STEER_SECRET`, by: "u-alice", media: [privMedia.id],
+    })
+    const leftSteerRoom = god.apply(p, undefined, [ownerSteerRoomQ], {
+      reply: `Steered quest ${nNoPlan}.`, asks: false,
+      notes: [{ id: ownerSteerRoomQ.id.slice(-6), became: "steer", quest: nNoPlan }],
+      steer: [{ quest: nNoPlan, do: "add", text: "" }], quests: [],
+    }, fakeRun)
+    need(leftSteerRoom.length === 0, "Owner steer of room quest should close.")
+    const qRoomSteered = store.get("quest", qRoomNoPlan.id)!
+    need(qRoomSteered.words?.some(w => w.includes("PRIVATE_OWN_CHAT_STEER_SECRET")),
+      `Expected own-chat steer in quest.words: ${JSON.stringify(qRoomSteered.words)}`)
+
+    const reRoomNoPlan = roomsMod.resolveReply({ quest: qRoomNoPlan.id }, { room: roomUnit.id })!
+    need(reRoomNoPlan.files === undefined, `Room quest reply must not count owner private media: ${JSON.stringify(reRoomNoPlan)}`)
+    const guestReplyNoPlan = god.wish(p, { id: "a00000000000000000000005", room: roomUnit.id, text: "Any update on search?", by: "u-guest", re: reRoomNoPlan })
+    const formattedNoPlan = god.formatNotes(p, roomUnit.id, [guestReplyNoPlan])[0]!
+    need(formattedNoPlan.includes(`quest ${nNoPlan} "Room search bar"`) && formattedNoPlan.includes("    > Room search bar"),
+      `Room quest quote must include title:\n${formattedNoPlan}`)
+    need(!formattedNoPlan.includes("PRIVATE_OWN_CHAT_STEER_SECRET") && !formattedNoPlan.includes("PRIVATE_ROOM_GOAL_TEXT"),
+      `Room God prompt leaked private own-chat words or goal:\n${formattedNoPlan}`)
+    need(!formattedNoPlan.includes("secret-spec.png"), `Room God prompt leaked private media name:\n${formattedNoPlan}`)
+
+    // Applying the guest's reply as a new quest in the room must also not copy private words via questWords().
+    const leftGuestNoPlan = god.apply(p, roomUnit.id, [guestReplyNoPlan], {
+      reply: "Opened a note for you.", asks: false,
+      notes: [{ id: guestReplyNoPlan.id.slice(-6), became: "quest" }],
+      quests: [{ title: "Guest room follow-up", goal: "Handle guest question", notes: [guestReplyNoPlan.id.slice(-6)] }],
+      steer: [],
+    }, fakeRun)
+    need(leftGuestNoPlan.length === 0, "Guest reply quest should close.")
+    const guestMadeQ = store.all("quest").find(q => q.title === "Guest room follow-up")!
+    need(guestMadeQ && !guestMadeQ.words?.some(w => w.includes("PRIVATE_OWN_CHAT_STEER_SECRET") || w.includes("PRIVATE_ROOM_GOAL_TEXT")),
+      `questWords() leaked private own-chat words into room quest: ${JSON.stringify(guestMadeQ?.words)}`)
+
+    // (b) Follow-up of a delivered room quest created by add() from the owner's own chat.
+    const nDelivered = nextQuestN()
+    const qRoomDelivered = store.save("quest", {
+      id: "q-room-done", n: nDelivered, project: p.id, room: roomUnit.id, title: "Room footer links",
+      goal: "Add footer links", built: "Added footer links for guests.", state: "delivered", round: 1, at: now - 3_000,
+    })
+    const ownerFollowRoomQ = god.wish(p, {
+      id: "a00000000000000000000006", text: `For quest ${nDelivered}: PRIVATE_DELIVERED_FOLLOWUP_SECRET`, by: "u-alice",
+    })
+    const leftFollow = god.apply(p, undefined, [ownerFollowRoomQ], {
+      reply: `Started a follow-up to quest ${nDelivered}.`, asks: false,
+      notes: [{ id: ownerFollowRoomQ.id.slice(-6), became: "steer", quest: nDelivered }],
+      steer: [{ quest: nDelivered, do: "add", text: "" }], quests: [],
+    }, fakeRun)
+    need(leftFollow.length === 0, "Owner follow-up steer of delivered room quest should close.")
+    const qFollowUp = store.all("quest").find(q => q.id !== qRoomDelivered.id && q.room === roomUnit.id && q.title === "Room footer links")!
+    need(qFollowUp && qFollowUp.words?.some(w => w.includes("PRIVATE_DELIVERED_FOLLOWUP_SECRET")),
+      `Expected follow-up room quest with owner words: ${JSON.stringify(qFollowUp)}`)
+
+    const reFollowUp = roomsMod.resolveReply({ quest: qFollowUp.id }, { room: roomUnit.id })!
+    const guestReplyFollow = god.wish(p, { id: "a00000000000000000000007", room: roomUnit.id, text: "Can we include Help link?", by: "u-guest", re: reFollowUp })
+    const formattedFollow = god.formatNotes(p, roomUnit.id, [guestReplyFollow])[0]!
+    need(formattedFollow.includes("    > Room footer links"), `Follow-up room quest quote must include title:\n${formattedFollow}`)
+    need(!formattedFollow.includes("PRIVATE_DELIVERED_FOLLOWUP_SECRET"),
+      `Room God prompt leaked follow-up own-chat words:\n${formattedFollow}`)
+
+    const leftGuestFollow = god.apply(p, roomUnit.id, [guestReplyFollow], {
+      reply: "Added your request.", asks: false,
+      notes: [{ id: guestReplyFollow.id.slice(-6), became: "steer", quest: qFollowUp.n }],
+      steer: [{ quest: qFollowUp.n, do: "add", text: "" }], quests: [],
+    }, fakeRun)
+    need(leftGuestFollow.length === 0, "Guest reply steer on follow-up quest should close.")
+    const updatedFollow = store.get("quest", qFollowUp.id)!
+    const guestWord = updatedFollow.words?.find(w => w.includes("Can we include Help link?"))
+    need(guestWord && !guestWord.includes("PRIVATE_DELIVERED_FOLLOWUP_SECRET"),
+      `questWords() leaked follow-up own-chat words on steer: ${JSON.stringify(guestWord)}`)
+
+    // (c) Room quest with plan.summary or built still quotes title + built/plan.summary, and never words.
+    const qRoomPlan = store.save("quest", {
+      id: "q-room-plan", n: nextQuestN(), project: p.id, room: roomUnit.id, title: "Room dark mode",
+      goal: "PRIVATE_GOAL_PLAN", words: ["PRIVATE_WORDS_PLAN"],
+      plan: { summary: "Add a dark theme toggle.", tests: [], risks: [], assumed: [] },
+      state: "asking", round: 1, at: now - 2_000,
+    })
+    const guestReplyPlan = god.wish(p, {
+      id: "a00000000000000000000008", room: roomUnit.id, text: "Looks good!", by: "u-guest",
+      re: roomsMod.resolveReply({ quest: qRoomPlan.id }, { room: roomUnit.id })!,
+    })
+    const formattedPlan = god.formatNotes(p, roomUnit.id, [guestReplyPlan])[0]!
+    need(formattedPlan.includes("    > Room dark mode\n    > Add a dark theme toggle."),
+      `Room quest with plan.summary must quote title and summary:\n${formattedPlan}`)
+    need(!formattedPlan.includes("PRIVATE_WORDS_PLAN") && !formattedPlan.includes("PRIVATE_GOAL_PLAN"),
+      `Room quest with plan.summary leaked private text:\n${formattedPlan}`)
+
+    const guestReplyBuilt = god.wish(p, {
+      id: "a00000000000000000000009", room: roomUnit.id, text: "Nice work!", by: "u-guest",
+      re: roomsMod.resolveReply({ quest: qRoomDelivered.id }, { room: roomUnit.id })!,
+    })
+    const formattedBuilt = god.formatNotes(p, roomUnit.id, [guestReplyBuilt])[0]!
+    need(formattedBuilt.includes("    > Room footer links\n    > Added footer links for guests."),
+      `Delivered room quest must quote title and built:\n${formattedBuilt}`)
   } finally {
     rmSync(unitHome, { recursive: true, force: true })
   }

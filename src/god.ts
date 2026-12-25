@@ -381,7 +381,7 @@ function replyOrigin(p: Project, room: string | undefined, re: ReplyRef) {
     ? origMsg.text
     : origQuest
       ? (room
-          ? [origQuest.title, origQuest.built || origQuest.plan?.summary || origQuest.words?.join("\n")].filter(Boolean).join("\n")
+          ? [origQuest.title, origQuest.built || origQuest.plan?.summary].filter(Boolean).join("\n")
           : [origQuest.title, origQuest.goal].filter(Boolean).join("\n"))
       : re.text
 
