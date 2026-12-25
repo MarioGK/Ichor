@@ -15,8 +15,11 @@
  *  5. Every Quest state and every Role has an icon in `src/web/icons.tsx`.
  *  6. No two icons in the same group (states, roles, tabs, writing box) are almost identical at 14x14 greyscale
  *     (cosine similarity < 0.90; pre-fix `posted=planned` vs `asking=you` was 0.922).
- *  7. Rendered `<Icon>`, `<StateIcon>`, and `<RoleIcon>` components have `aria-hidden="true"`, their expected
- *     class name, no `stroke` attribute, no fixed `fill` on paths, and no `k` paths.
+ *  7. Rendered `<Icon>`, `<StateIcon>`, `<RoleIcon>`, `renderIcon`, and `src/web/icons.css` draw every icon in
+ *     one solid colour with zero opacity/shading/red parts, cut `k` shapes out as real `<mask>` holes, keep
+ *     `aria-hidden="true"`, and have no stroke.
+ *  8. No leftover hand-drawn line icons (`viewBox <= 24`), tick/cross/emoji icon characters, or round line caps
+ *     anywhere in `src/web/` (including `src/web/game/`, excluding only `icons.tsx`, `game/sigil/`, `sigils/`, `brand/`).
  */
 import { Glob } from "bun"
 import { existsSync, readFileSync } from "node:fs"
@@ -161,12 +164,12 @@ function parsePolys(d: string): { polys: [number, number][][]; badCmds: string[]
   return { polys, badCmds }
 }
 
-/** Rasterises a shape list into an NxN binary mask using exact scanline fill (nonzero or evenodd). */
+/** Rasterises a shape list into an NxN binary mask using exact scanline fill (`k` cuts a real hole). */
 function rasterize(shapes: readonly Shape[], grid: number, n: number): Uint8Array {
   const img = new Uint8Array(n * n)
   const scale = n / grid
   for (const [k, d, eo] of shapes) {
-    if (k === "k") continue
+    const val = k === "k" ? 0 : 1
     const { polys } = parsePolys(d)
     const scaled = polys.map(p => p.map(([px, py]) => [px * scale, py * scale] as [number, number]))
     for (let py = 0; py < n; py++) {
@@ -187,7 +190,7 @@ function rasterize(shapes: readonly Shape[], grid: number, n: number): Uint8Arra
         for (let i = 0; i + 1 < hits.length; i += 2) {
           const x0 = Math.max(0, Math.ceil(hits[i]![0] - 0.5))
           const x1 = Math.min(n, Math.ceil(hits[i + 1]![0] - 0.5))
-          for (let px = x0; px < x1; px++) img[py * n + px] = 1
+          for (let px = x0; px < x1; px++) img[py * n + px] = val
         }
       } else {
         let w = 0
@@ -197,7 +200,7 @@ function rasterize(shapes: readonly Shape[], grid: number, n: number): Uint8Arra
           if (prev !== 0 && i > 0) {
             const x0 = Math.max(0, Math.ceil(hits[i - 1]![0] - 0.5))
             const x1 = Math.min(n, Math.ceil(hits[i]![0] - 0.5))
-            for (let px = x0; px < x1; px++) img[py * n + px] = 1
+            for (let px = x0; px < x1; px++) img[py * n + px] = val
           }
         }
       }
@@ -357,7 +360,53 @@ for (const e of entries) {
   }
 }
 
-// 4. Component, mapping, and 14x14 greyscale distinctness checks (if src/web/icons.tsx exists)
+// 4. One-colour CSS & SVG check, component checks, k-hole mask check, and 14x14 greyscale distinctness
+const iconsCssPath = join(REPO, "src/web/icons.css")
+if (!existsSync(iconsCssPath)) {
+  failures.push("src/web/icons.css does not exist")
+} else {
+  const cssNoComments = readFileSync(iconsCssPath, "utf8").replace(/\/\*[\s\S]*?\*\//g, "")
+  if (/color-mix\s*\(/i.test(cssNoComments)) {
+    failures.push("src/web/icons.css: must not use color-mix() (icons must be one solid colour, no grey or faded parts)")
+  }
+  if (/(?:^|[\s;{])(?:fill-|stroke-)?opacity\s*:/i.test(cssNoComments)) {
+    failures.push("src/web/icons.css: must not set opacity on icons (icons must be one solid colour)")
+  }
+  if (/var\(\s*--blood\b/i.test(cssNoComments)) {
+    failures.push("src/web/icons.css: must not colour icon parts with var(--blood) (no red parts inside icons)")
+  }
+  for (const m of cssNoComments.matchAll(/\bfill\s*:\s*([^;}\n]+)/gi)) {
+    const val = m[1]!.trim()
+    if (val !== "currentColor") {
+      failures.push(`src/web/icons.css: disallowed fill "${val}" (every icon part must be currentColor)`)
+    }
+  }
+  for (const m of cssNoComments.matchAll(/\bstroke\s*:\s*([^;}\n]+)/gi)) {
+    const val = m[1]!.trim()
+    if (val !== "none") {
+      failures.push(`src/web/icons.css: disallowed stroke "${val}" (icons must have stroke: none)`)
+    }
+  }
+}
+
+{
+  const checkRenderedSingleColor = (label: string, svg: string) => {
+    const visible = svg.replace(/<mask\b[\s\S]*?<\/mask>/g, "")
+    if (/\b(?:fill-opacity|stroke-opacity|opacity)=|color-mix\s*\(/i.test(visible)) {
+      failures.push(`${label}: rendered SVG must not use opacity or color-mix`)
+    }
+    const fills = new Set([...visible.matchAll(/\bfill="([^"]+)"/g)].map(m => m[1]!).filter(f => f !== "none"))
+    if (fills.size !== 1) {
+      failures.push(`${label}: expected exactly 1 solid fill colour, got [${[...fills].join(", ")}]`)
+    }
+  }
+  for (const n of coreIcons.UI_ICON_NAMES) checkRenderedSingleColor(`uiIcon(${n})`, coreIcons.uiIcon(n))
+  for (const n of moreIcons.EXTENDED_UI_ICON_NAMES) checkRenderedSingleColor(`extendedUiIcon(${n})`, moreIcons.extendedUiIcon(n))
+  for (const n of coreIcons.QUEST_STATE_NAMES) checkRenderedSingleColor(`questState(${n})`, coreIcons.questState(n))
+  for (const n of coreIcons.STEP_NAMES) checkRenderedSingleColor(`stepEmblem(${n})`, coreIcons.stepEmblem(n))
+  for (const n of coreIcons.CLASS_CREST_NAMES) checkRenderedSingleColor(`classCrest(${n})`, coreIcons.classCrest(n))
+}
+
 const iconsTsxPath = join(REPO, "src/web/icons.tsx")
 if (!existsSync(iconsTsxPath)) {
   failures.push("src/web/icons.tsx does not exist yet")
@@ -382,10 +431,42 @@ if (!existsSync(iconsTsxPath)) {
       failures.push(`${label}: missing class "${expectedClass}"`)
     }
     if (!html.includes('aria-hidden="true"')) failures.push(`${label}: missing aria-hidden="true"`)
-    if (/\bstroke=/.test(html)) failures.push(`${label}: must not set stroke attribute`)
-    if (/<path\b[^>]*\bfill="/.test(html)) failures.push(`${label}: path must not set fixed fill colour`)
-    if (/<path\b[^>]*\bclass="k"/.test(html)) failures.push(`${label}: must skip k shapes`)
-    if (!/<path\b/.test(html)) failures.push(`${label}: rendered zero <path> elements`)
+    const visible = html.replace(/<mask\b[\s\S]*?<\/mask>/g, "")
+    if (/\bstroke=/.test(visible)) failures.push(`${label}: must not set stroke attribute`)
+    if (/\b(?:fill-opacity|stroke-opacity|opacity)=/.test(visible)) failures.push(`${label}: must not set opacity`)
+    if (/\bstyle=/.test(visible)) failures.push(`${label}: must not set inline style`)
+    if (/<path\b[^>]*\bfill="/.test(visible)) failures.push(`${label}: path must not set fixed fill colour`)
+    if (/<path\b[^>]*\bclass="k"/.test(visible)) failures.push(`${label}: k shape must be cut via <mask>, not rendered as a path`)
+    if (!/<(?:path|rect)\b/.test(visible)) failures.push(`${label}: rendered zero visible shapes`)
+  }
+
+  // Verify `k` shapes are cut out as real `<mask>` holes (not dropped)
+  const { IconShapes } = iconsMod as { IconShapes?: typeof import("../../src/web/icons.tsx").IconShapes }
+  if (typeof IconShapes !== "function") {
+    failures.push("src/web/icons.tsx must export IconShapes to verify k-hole cutout rendering")
+  } else {
+    const holeShapes: readonly Shape[] = [
+      ["s1", "M2 2H22V22H2Z"],
+      ["k", "M8 8H16V16H8Z"],
+    ]
+    const holeHtml = renderToStaticMarkup(createElement(IconShapes, { shapes: holeShapes, grid: 24, size: 18, className: "icon" }))
+    checkMarkup("IconShapes(k-hole)", holeHtml, "icon")
+    const maskMatch = holeHtml.match(/<mask\b[^>]*id="([^"]+)"/)
+    if (!maskMatch) {
+      failures.push("IconShapes(k-hole): k shape must be cut out with a <mask>, not dropped")
+    } else {
+      const maskId = maskMatch[1]!
+      const maskBody = holeHtml.match(/<mask\b[\s\S]*?<\/mask>/)?.[0] ?? ""
+      if (!maskBody.includes('d="M2 2H22V22H2Z"') || !maskBody.includes('fill="#fff"')) {
+        failures.push("IconShapes(k-hole): solid shape missing white mask fill")
+      }
+      if (!maskBody.includes('d="M8 8H16V16H8Z"') || !maskBody.includes('fill="#000"')) {
+        failures.push("IconShapes(k-hole): k shape missing black mask hole fill")
+      }
+      if (!holeHtml.includes(`mask="url(#${maskId})"`)) {
+        failures.push(`IconShapes(k-hole): visible rect missing mask="url(#${maskId})"`)
+      }
+    }
   }
 
   for (const name of [...Object.keys(tables.ui), ...Object.keys(tables.ext), "live", "fresh"]) {
@@ -451,7 +532,7 @@ if (!existsSync(iconsTsxPath)) {
   }
 }
 
-// 5. Source scan over src/web/**/*.{ts,tsx,css} outside icons.tsx, game/, sigils/, brand/:
+// 5. Source scan over src/web/**/*.{ts,tsx,css} outside icons.tsx, game/sigil/, sigils/, brand/:
 //    Fail on:
 //    - an <svg> with a square viewBox <= 24 (charts, patterns, way-lines, 64-grid sigils and maps pass)
 //    - a cross, tick or emoji character used as an icon
@@ -467,7 +548,7 @@ if (!existsSync(iconsTsxPath)) {
     .map(f => f.replaceAll("\\", "/"))
     .filter(f =>
       f !== "src/web/icons.tsx"
-      && !f.startsWith("src/web/game/")
+      && !f.startsWith("src/web/game/sigil/")
       && !f.startsWith("src/web/sigils/")
       && !f.startsWith("src/web/brand/"),
     )
