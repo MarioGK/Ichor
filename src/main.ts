@@ -8,8 +8,8 @@ import { bearer, callback, caller, checkOwner, https, live, login, logout, openK
 import { care, careNow, undo } from "./care.ts"
 import { behind } from "./behind.ts"
 import { refreshModels, setStar, watchCatalog } from "./catalog.ts"
-import { defaults, elastic, go, stopAll } from "./elastic.ts"
-import { TYPES } from "./rent-sizes.ts"
+import { defaults, elastic, forgetMachine, go, stopAll } from "./elastic.ts"
+import { dropRentKey, setRent, setRentKey, setRentOf } from "./rent-orders.ts"
 import { godModelChanged, startFresh, wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
 import * as githubApp from "./github-app.ts"
@@ -159,24 +159,6 @@ function setProject(x: Record<string, unknown>) {
   return save("project", { branch: "main", rule: "any", servers: [], push: "ask", ...change, id: newId(), name, url, models: { ...BALANCED, ...chosen }, ...(archived ? { archived: Date.now() } : {}) })
 }
 
-function setRent(x: Record<string, unknown>) {
-  const old = get("settings", "main")?.rent ?? defaults
-  const whole = (v: unknown, least: number, most: number) => Math.round(num(v, least, most))
-  const rent: Settings["rent"] = {
-    on: opt(x.on, flag) ?? old.on,
-    most: opt(x.most, v => whole(v, 0, 20)) ?? old.most,
-    day_usd: opt(x.day_usd, v => num(v, 0, 1_000)) ?? old.day_usd,
-    month_usd: opt(x.month_usd, v => num(v, 0, 10_000)) ?? old.month_usd,
-    type: opt(x.type, v => one(v, TYPES)) ?? old.type,
-    cpu: opt(x.cpu, v => whole(v, 1, 64)) ?? old.cpu,
-    memory_gb: opt(x.memory_gb, v => whole(v, 1, 256)) ?? old.memory_gb,
-    disk_gb: opt(x.disk_gb, v => whole(v, 1, 2_000)) ?? old.disk_gb,
-    idle_min: opt(x.idle_min, v => whole(v, 1, 10_080)) ?? old.idle_min,
-    delete_days: opt(x.delete_days, v => whole(v, 0, 365)) ?? old.delete_days,
-  }
-  save("settings", { ...get("settings", "main"), id: "main", rent })
-}
-
 const GIT_URL = /^(?=.{1,500}$)(https:\/\/|git@|ssh:\/\/)[^\s'"]+$/
 const HOME_SHA = /^[0-9a-f]{7,64}$/i
 
@@ -245,7 +227,7 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
   "server.gone"(x) {
     const name = id(x.id)
     // Without its document nobody would end the machine, and it would go on costing money.
-    if (get("server", name)?.rented) no("This server is rented. Stop renting, and Ichor ends it itself.")
+    if (get("server", name)?.rented) return forgetMachine(name)
     remove("server", name)
   },
   leader(x) {
@@ -355,6 +337,9 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
   },
   "habit.gone"(x) { removeHabit(id(x.id)) },
   rent: setRent,
+  "rent.of": setRentOf,
+  "rent.key": x => setRentKey(x),
+  "rent.key.gone": x => dropRentKey(x),
   "rent.stop": async () => { await stopAll() },
   "rent.go": () => { go() },
   "model.star"(x) { setStar(match(x.model, MODEL_KEY_RE, "A model is written as provider/model."), flag(x.on)) },
