@@ -2,7 +2,7 @@
 
 Ichor is the easiest and most fun way to get real work done: it feels like playing a game, while something that matters is delivered. Every part must make the work quicker, clearer or easier. What is only decoration, or costs an extra tap, stays out.
 
-How it is built is in `README.md`. Bun, TypeScript and React, no build step.
+How it is built is in `README.md`. Bun, TypeScript and React, no build step. How the pages look, and where they are, is in `docs/ui.md`: read it before you change a page.
 
 ## From done to live, without asking
 

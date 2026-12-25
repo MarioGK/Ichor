@@ -17,7 +17,7 @@ import { basename, join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
-import { QuestPageView } from "../../src/web/questpage.tsx"
+import { QuestPageView } from "../../src/web/game/quest.tsx"
 import { parseRoute } from "../../src/web/ui.tsx"
 import { findChromium } from "../logo-shots.ts"
 import { byKey, leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
@@ -57,13 +57,13 @@ function need(ok: unknown, what: string): asserts ok {
 
   const askHtml = renderQ(byKey.asking!)
   const askPlanIdx = askHtml.indexOf('data-target="plan"')
-  const askTasksIdx = askHtml.indexOf('aria-label="Tasks"')
+  const askTasksIdx = askHtml.indexOf('aria-label="Parts map"')
   need(askPlanIdx > 0 && askTasksIdx > 0 && askPlanIdx < askTasksIdx,
     `asking quest page must show Plan before Tasks so "Read the plan and press Go" leads straight into the plan (plan=${askPlanIdx}, tasks=${askTasksIdx})`)
 
   const workHtml = renderQ(byKey.working_tasks!)
-  const workTasksIdx = workHtml.indexOf('aria-label="Tasks"')
-  const workAskedIdx = workHtml.indexOf('data-target="asked"')
+  const workTasksIdx = workHtml.indexOf('aria-label="Parts map"')
+  const workAskedIdx = workHtml.lastIndexOf('data-target="asked"')
   need(workTasksIdx > 0 && workAskedIdx > workTasksIdx, "working quest page should keep Tasks near the top")
 }
 
@@ -261,32 +261,32 @@ try {
   {
     const tabState = () => evalPage<{ badge: string | null; godsElsewhere: boolean }>(`(() => {
       const btns = [...document.querySelectorAll(".tabbar button")];
-      const badgeBtn = btns.find(b => /^(Map|Quests)/i.test((b.textContent || "").trim()));
+      const badgeBtn = btns.find(b => /^Quests/i.test((b.textContent || "").trim()));
       return {
-        badge: badgeBtn?.querySelector(".count")?.textContent ?? null,
-        godsElsewhere: Boolean(btns[0]?.querySelector(".tab-dot, .count")),
+        badge: badgeBtn?.querySelector('[data-tone="you"]')?.textContent ?? null,
+        godsElsewhere: Boolean(btns[0]?.querySelector('[data-tone="you"]')),
       };
     })()`)
 
     // In Cinder Notes (0 quests needing you, while Lantern has 2 and Design Review has 1 -> 3 total elsewhere)
     await evalPage(`location.hash = "#w/cinder"`)
-    await waitFor(`document.querySelector(".who h1")?.textContent === "Cinder Notes"`, "Cinder atlas")
+    await waitFor(`document.querySelector(".who h1, .gchat-head-title")?.textContent === "Cinder Notes"`, "Cinder atlas")
     const cinderTab = await tabState()
-    need(cinderTab.badge === null, `Cinder Notes (0 quests) must show no badge on Map tab, got ${JSON.stringify(cinderTab.badge)}`)
+    need(cinderTab.badge === null, `Cinder Notes (0 quests) must show no badge on Quests tab, got ${JSON.stringify(cinderTab.badge)}`)
     need(cinderTab.godsElsewhere, `Cinder Notes must show an elsewhere indicator on Gods tab when Lantern needs you`)
 
     // In Design Review (1 quest needing you in this room, 2 in Lantern elsewhere)
     await evalPage(`location.hash = "#r/room-design"`)
-    await waitFor(`document.querySelector(".who h1")?.textContent === "Design Review"`, "Room chat")
+    await waitFor(`document.querySelector(".who h1, .gchat-head-title")?.textContent === "Design Review"`, "Room chat")
     const roomTab = await tabState()
     need(roomTab.badge === "1", `Design Review must show 1 on Quests tab, got ${JSON.stringify(roomTab.badge)}`)
     need(roomTab.godsElsewhere, `Design Review must show an elsewhere indicator on Gods tab when Lantern needs you`)
 
     // In Lantern (2 workspace quests + 1 room quest belonging to lantern = 3 quests needing you)
     await evalPage(`location.hash = "#w/lantern"`)
-    await waitFor(`document.querySelector(".who h1")?.textContent === "Lantern"`, "Lantern atlas")
+    await waitFor(`document.querySelector(".who h1, .gchat-head-title")?.textContent === "Lantern"`, "Lantern atlas")
     const lanternTab = await tabState()
-    need(lanternTab.badge === "3", `Lantern must show 3 on Map tab, got ${JSON.stringify(lanternTab.badge)}`)
+    need(lanternTab.badge === "3", `Lantern must show 3 on Quests tab, got ${JSON.stringify(lanternTab.badge)}`)
   }
 
   // --- Test B: Touch targets >= 44px & zero horizontal overflow at 390px ---
@@ -297,7 +297,7 @@ try {
     await Bun.sleep(100)
     const audit = await evalPage<{ overflow: string[]; small: string[] }>(`(() => {
       const overflow = [];
-      for (const el of [document.documentElement, document.body, document.querySelector(".app"), document.querySelector("main"), document.querySelector("aside"), document.querySelector(".page"), document.querySelector(".panel"), document.querySelector(".qp-scroll")]) {
+      for (const el of [document.documentElement, document.body, document.querySelector(".app"), document.querySelector("main"), document.querySelector("aside"), document.querySelector(".page"), document.querySelector(".panel"), document.querySelector(".gq-scroll")]) {
         if (!el || getComputedStyle(el).display === "none") continue;
         if (el.scrollWidth > el.clientWidth + 1) overflow.push(el.tagName + "." + el.className + "(" + el.scrollWidth + ">" + el.clientWidth + ")");
       }
@@ -329,13 +329,13 @@ try {
     need(audit.small.length === 0, `${name}: touch targets < 44px on 390px phone: ${audit.small.slice(0, 10).join("; ")}`)
   }
 
-  await checkPhoneTargets("#menu", `document.querySelector(".rail-list")`, "phone menu")
+  await checkPhoneTargets("#menu", `document.querySelector(".mn-list")`, "phone menu")
   await checkPhoneTargets("#w/lantern", `document.querySelector(".atlas-svg")`, "phone atlas")
   await checkPhoneTargets("#w/lantern/chat", `document.querySelector(".chatpane .say")`, "phone chat")
   await checkPhoneTargets("#w/lantern/board", `document.querySelector(".board-quests")`, "phone board")
-  await checkPhoneTargets(`#w/lantern/quest/${byKey.working_tasks!.id}`, `document.querySelector(".questpage .task-list")`, "phone quest page")
-  await checkPhoneTargets("#w/lantern/leaders", `document.querySelector(".leader")`, "phone leaders")
-  await checkPhoneTargets("#w/lantern/tavern", `document.querySelector(".tavern")`, "phone tavern")
+  await checkPhoneTargets(`#w/lantern/quest/${byKey.working_tasks!.id}`, `document.querySelector(".gq-page .gq-parts")`, "phone quest page")
+  await checkPhoneTargets("#w/lantern/leaders", `document.querySelector(".gh-stage-info")`, "phone leaders")
+  await checkPhoneTargets("#w/lantern/tavern", `document.querySelector(".gh-tavern")`, "phone tavern")
   await checkPhoneTargets("#w/lantern/history", `document.querySelector(".hist-table")`, "phone history")
   await checkPhoneTargets("#servers", `document.querySelector(".machine")`, "phone servers")
   await checkPhoneTargets("#w/lantern/setup", `document.querySelector(".habit")`, "phone workspace settings")
@@ -403,7 +403,7 @@ try {
   }
 
   for (const theme of ["dark", "light"] as const) {
-    await checkContrast("#w/lantern/tavern", `document.querySelector(".tavern button.go")`, theme, ".tavern button.go", "disabled Tavern Write button")
+    await checkContrast("#w/lantern/tavern", `document.querySelector(".gh-tavern-form button:disabled")`, theme, ".gh-tavern-form button:disabled", "disabled Tavern Write button")
     await checkContrast("#w/lantern/setup", `document.querySelector(".habit[data-off]")`, theme, ".habit[data-off], .column button.go", "Workspace Settings off habit & disabled Add")
   }
 
@@ -413,24 +413,24 @@ try {
     await evalPage(`location.hash = "#w/lantern"`)
     await waitFor(`document.querySelector(".say")`, "lantern chat before search")
     await evalPage(`location.hash = "#menu"`)
-    await waitFor(`document.querySelector(".search-trigger")`, "search trigger")
-    await evalPage(`document.querySelector(".search-trigger").click()`)
-    await waitFor(`document.querySelector(".search-input")`, "search panel")
+    await waitFor(`document.querySelector(".sr-trigger")`, "search trigger")
+    await evalPage(`document.querySelector(".sr-trigger").click()`)
+    await waitFor(`document.querySelector(".sr-input")`, "search panel")
 
     // Type "weekly" -> title width on 390px phone must not be crushed below 240px by inline meta
     await evalPage(`(() => {
-      const inp = document.querySelector(".search-input");
+      const inp = document.querySelector(".sr-input");
       const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
       set.call(inp, "weekly");
       inp.dispatchEvent(new Event("input", { bubbles: true }));
     })()`)
-    await waitFor(`document.querySelector(".search-hit-title")`, "weekly hit")
-    const titleW = await evalPage<number>(`document.querySelector(".search-hit-title").getBoundingClientRect().width`)
+    await waitFor(`document.querySelector(".sr-hit-title")`, "weekly hit")
+    const titleW = await evalPage<number>(`document.querySelector(".sr-hit-title").getBoundingClientRect().width`)
     need(titleW >= 240, `Phone search hit title is crushed (${Math.round(titleW)}px < 240px)`)
 
     // Scope switcher: search for Cinder Notes unique word ("moonstone-beacon")
     await evalPage(`(() => {
-      const inp = document.querySelector(".search-input");
+      const inp = document.querySelector(".sr-input");
       const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
       set.call(inp, "moonstone-beacon");
       inp.dispatchEvent(new Event("input", { bubbles: true }));
@@ -438,20 +438,20 @@ try {
     await waitFor(`document.body.innerText.includes("Nothing found")`, "scoped nothing found")
     // Click "All workspaces" scope button
     await evalPage(`(() => {
-      const btn = [...document.querySelectorAll(".search-scope button")].find(b => /all/i.test(b.textContent || ""));
+      const btn = [...document.querySelectorAll(".sr-scope-btn")].find(b => /all/i.test(b.textContent || ""));
       if (!btn) throw new Error("Missing All workspaces scope toggle in search");
       btn.click();
     })()`)
-    await waitFor(`document.querySelectorAll(".search-hit").length > 0 && document.body.innerText.includes("moonstone-beacon")`, "all-workspaces search hit")
-    await evalPage(`document.querySelector(".search-close").click()`)
+    await waitFor(`document.querySelectorAll(".sr-hit").length > 0 && document.body.innerText.includes("moonstone-beacon")`, "all-workspaces search hit")
+    await evalPage(`[...document.querySelectorAll(".sr-head button")].find(b => b.textContent?.trim() === "Close").click()`)
   }
 
   // --- Test E: "+ Add a workspace" opens the dialog with field focused and hash unchanged; desktop Settings hides back button ---
   {
     await setViewport(1440, 900, false, "dark")
     await evalPage(`location.hash = "#w/lantern"`)
-    await waitFor(`document.querySelector(".rail .add")`, "rail add workspace button")
-    await evalPage(`document.querySelector(".rail .add").click()`)
+    await waitFor(`document.querySelector(".rail .mn-add")`, "rail add workspace button")
+    await evalPage(`document.querySelector(".rail .mn-add").click()`)
     await waitFor(`Boolean(document.querySelector(".gk-sheet[role=dialog]")) && document.activeElement === document.querySelector(".gk-sheet[role=dialog] input[role=combobox]") && location.hash === "#w/lantern"`, "Add workspace sheet open and focused with unchanged hash")
     await pressEscape()
     await waitFor(`!document.querySelector(".gk-sheet[role=dialog]") && location.hash === "#w/lantern"`, "Add workspace sheet closed on Escape")
@@ -470,7 +470,7 @@ try {
     await setViewport(1440, 900, false, "dark")
     await evalPage(`location.hash = "#servers"`)
     await waitFor(`document.querySelector(".machine")`, "servers page")
-    await evalPage(`[...document.querySelectorAll("button")].find(b => b.textContent?.includes("Add a server"))?.click()`)
+    await evalPage(`[...document.querySelectorAll("button")].find(b => b.textContent?.includes("Add server"))?.click()`)
     await waitFor(`document.querySelector('form input[name="id"]')`, "add server form")
     await evalPage(`[...document.querySelectorAll("form button")].find(b => b.textContent?.trim() === "Cancel")?.focus()`)
     await pressEscape()
@@ -484,7 +484,7 @@ try {
   {
     await setViewport(1440, 900, false, "dark")
     await evalPage(`location.hash = "#w/cinder/setup"`)
-    await waitFor(`document.querySelector(".who h1, .bar-top h1")?.textContent === "Cinder Notes" && document.querySelector(".column.form .field-wrap input")`, "Cinder settings")
+    await waitFor(`document.querySelector(".gchat-head-title, .who h1, .bar-top h1")?.textContent === "Cinder Notes" && document.querySelector(".column.form .field-wrap input")`, "Cinder settings")
     // Watches every "Saved" that appears, however short.
     await evalPage(`(() => {
       window.savedSeen = 0;
@@ -499,7 +499,7 @@ try {
       window.valueOf_ = label => [...document.querySelectorAll(".column.form label")].find(l => l.textContent.startsWith(label)).querySelector("input").value;
     })()`)
     await evalPage(`fill("Live site health address", "x y")`)
-    await waitFor(`document.querySelector(".notices .wrong")`, "the refusal of a bad address")
+    await waitFor(`document.querySelector(".gt-notice[data-tone=bad]")`, "the refusal of a bad address")
     await Bun.sleep(250)
     need(await evalPage<number>(`window.savedSeen`) === 0, `A refused address must not say "Saved"`)
     await evalPage(`fill("Name", "")`)
@@ -507,38 +507,34 @@ try {
     const emptied = await evalPage<{ seen: number; name: string }>(`({ seen: window.savedSeen, name: valueOf_("Name") })`)
     need(emptied.seen === 0 && emptied.name === "Cinder Notes", `An emptied name must come back and not say "Saved", got ${JSON.stringify(emptied)}`)
     await evalPage(`fill("Name", "Cinder Book")`)
-    await waitFor(`window.savedSeen > 0 && document.querySelector(".bar-top h1, .who h1")?.textContent === "Cinder Book"`, `"Saved" after the new name came back`)
+    await waitFor(`window.savedSeen > 0 && document.querySelector(".bar-top h1, .who h1, .gchat-head-title")?.textContent === "Cinder Book"`, `"Saved" after the new name came back`)
   }
 
   // --- Test H: Leader fields, fold triangles and a long name in search ---
   {
     await setViewport(390, 844, true, "dark")
     await evalPage(`location.hash = "#w/lantern/leaders"`)
-    await waitFor(`document.querySelectorAll(".leader header input").length >= 2 && document.querySelector(".known summary")`, "leaders on the phone")
-    const lead = await evalPage<{ name: string; field: string; summaries: string[] }>(`(() => {
-      const [a, b] = document.querySelectorAll(".leader header input");
-      return {
-        name: getComputedStyle(a).fontWeight, field: getComputedStyle(b).fontWeight,
-        summaries: [...document.querySelectorAll(".known summary, .archived-fold > summary")].map(x => getComputedStyle(x).display),
-      };
-    })()`)
-    need(Number(lead.name) >= 600 && Number(lead.field) < 600, `A Leader's name is bold and the field is not, got ${JSON.stringify(lead)}`)
-    need(lead.summaries.length > 0 && lead.summaries.every(d => d === "list-item"), `Folds must keep their triangle on touch, got ${JSON.stringify(lead.summaries)}`)
+    await waitFor(`document.querySelector(".gh-field-role input") && document.querySelector(".gh-archived-sum")`, "heroes on the phone")
+    const lead = await evalPage<{ name: string; field: string; fold: string }>(`(() => ({
+      name: getComputedStyle(document.querySelector(".gh-field-name input")).fontWeight,
+      field: getComputedStyle(document.querySelector(".gh-field-role input")).fontWeight,
+      fold: getComputedStyle(document.querySelector(".gh-archived-sum")).display,
+    }))()`)
+    need(Number(lead.name) >= 600 && Number(lead.field) < Number(lead.name), `A Leader's name is bold and the field is not, got ${JSON.stringify(lead)}`)
 
     await evalPage(`location.hash = "#w/quill"`)
-    await waitFor(`document.querySelector(".who h1")?.textContent.startsWith("Quill")`, "Quill chat")
+    await waitFor(`document.querySelector(".who h1, .gchat-head-title")?.textContent.startsWith("Quill")`, "Quill chat")
     await evalPage(`location.hash = "#menu"`)
-    await waitFor(`document.querySelector(".search-trigger")`, "search trigger")
-    await evalPage(`document.querySelector(".search-trigger").click()`)
-    await waitFor(`document.querySelector(".search-scope button")`, "search scope")
-    const scope = await evalPage<{ starts: boolean; dots: boolean; wide: number }>(`(() => {
-      const box = document.querySelector(".search-scope"), b = box.querySelector("button"), t = document.createRange();
+    await waitFor(`document.querySelector(".sr-trigger")`, "search trigger")
+    await evalPage(`document.querySelector(".sr-trigger").click()`)
+    await waitFor(`document.querySelector(".sr-scope-btn")`, "search scope")
+    const scope = await evalPage<{ starts: boolean; dots: boolean; wide: number; high: number }>(`(() => {
+      const box = document.querySelector(".sr-scope"), b = box.querySelector("button"), t = document.createRange();
       t.selectNodeContents(b);
-      const s = b.querySelector("span");
-      return { starts: t.getBoundingClientRect().left >= b.getBoundingClientRect().left, dots: !!s && getComputedStyle(s).textOverflow === "ellipsis" && s.scrollWidth > s.clientWidth, wide: box.scrollWidth - box.clientWidth };
+      return { starts: t.getBoundingClientRect().left >= b.getBoundingClientRect().left, dots: getComputedStyle(b).textOverflow === "ellipsis" && b.scrollWidth > b.clientWidth, wide: box.scrollWidth - box.clientWidth, high: b.getBoundingClientRect().height };
     })()`)
-    need(scope.starts && scope.dots && scope.wide <= 0, `A long workspace name in search keeps its start and ends with dots, got ${JSON.stringify(scope)}`)
-    await evalPage(`document.querySelector(".search-close").click()`)
+    need(scope.starts && scope.dots && scope.wide <= 0 && scope.high >= 44, `A long workspace name in search keeps its start and ends with dots, got ${JSON.stringify(scope)}`)
+    await evalPage(`[...document.querySelectorAll(".sr-head button")].find(b => b.textContent?.trim() === "Close").click()`)
   }
 
   ws.close()

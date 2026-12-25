@@ -12,7 +12,7 @@
  * - Optional ICHOR_SHOTS=<dir> saves screenshots of dialog (list, found, fault) and hello at 390 and 1440, dark and light
  */
 import { Database } from "bun:sqlite"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
 import { findChromium } from "../logo-shots.ts"
@@ -115,12 +115,19 @@ try {
     },
   })
   procs.push(app)
-  for (let i = 0; i < 300; i++) {
-    if (await fetch(`${baseUrl}/health`).then(r => r.ok, () => false)) break
-    need(app.exitCode === null, "Ichor exited before ready.")
-    await Bun.sleep(25)
+  const startDeadline = Date.now() + 60_000
+  const keyPath = join(homeDir, "key")
+  let ready = false
+  while (Date.now() < startDeadline) {
+    if (await fetch(`${baseUrl}/health`).then(r => r.ok, () => false) && existsSync(keyPath)) {
+      ready = true
+      break
+    }
+    need(app.exitCode === null, `Ichor exited before ready (code ${app.exitCode}).`)
+    await Bun.sleep(50)
   }
-  const ownerKey = readFileSync(join(homeDir, "key"), "utf8").trim()
+  need(ready, `Ichor did not start within 60 s (${baseUrl}/health).`)
+  const ownerKey = readFileSync(keyPath, "utf8").trim()
 
   const profileDir = join(tmp, "chrome")
   mkdirSync(profileDir, { recursive: true })
@@ -156,6 +163,7 @@ try {
   let nextId = 1
   const pending = new Map<number, { ok: (v: any) => void; fail: (e: Error) => void }>()
   const addResponses: string[] = []
+  const addRequests: string[] = []
   const trackedRequests = new Map<string, string>()
 
   ws.onmessage = ev => {
@@ -167,7 +175,10 @@ try {
       else p.ok(m.result)
       return
     }
-    if (m.method === "Network.responseReceived") {
+    if (m.method === "Network.requestWillBeSent") {
+      const u = String(m.params?.request?.url ?? "")
+      if (u.includes("/add/")) addRequests.push(u)
+    } else if (m.method === "Network.responseReceived") {
       const u = String(m.params?.response?.url ?? "")
       if (u.includes("/add/")) trackedRequests.set(m.params.requestId, u)
     } else if (m.method === "Network.loadingFinished") {
@@ -212,7 +223,16 @@ try {
     })
   }
   const pressKey = async (key: string, code: string, vk: number, modifiers = 0) => {
-    await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers })
+    const text = key === "Enter" ? "\r" : key === " " ? " " : undefined
+    await cdp("Input.dispatchKeyEvent", {
+      type: text ? "keyDown" : "rawKeyDown",
+      key,
+      code,
+      windowsVirtualKeyCode: vk,
+      nativeVirtualKeyCode: vk,
+      modifiers,
+      ...(text ? { text, unmodifiedText: text } : {}),
+    })
     await cdp("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers })
   }
   const setInput = async (selector: string, value: string) => {
@@ -234,15 +254,16 @@ try {
   // --- 1. Empty Ichor: Welcome has no form, button opens dialog ---
   await setViewport(1440, 900, false, "dark")
   await cdp("Page.navigate", { url: `${baseUrl}/open/${encodeURIComponent(ownerKey)}` })
-  await waitFor(`document.querySelector(".hello h2")?.textContent?.includes("No workspace yet")`, "empty Ichor Welcome")
+  await waitFor(`document.querySelector(".gt-stage h2")?.textContent?.includes("Wake your first God")`, "empty Ichor Welcome")
 
   const welcomeCheck = await evalPage<{ hasForm: boolean; hasBtn: boolean }>(`({
-    hasForm: Boolean(document.querySelector(".hello form, .hello input")),
-    hasBtn: [...document.querySelectorAll(".hello button")].some(b => b.textContent?.trim() === "Add a workspace"),
+    hasForm: Boolean(document.querySelector(".gt-stage form, .gt-stage input")),
+    hasBtn: [...document.querySelectorAll(".gt-stage button")].some(b => b.textContent?.trim() === "Add a workspace"),
   })`)
   need(!welcomeCheck.hasForm && welcomeCheck.hasBtn, `Empty Welcome must have one Add a workspace button and no form: ${JSON.stringify(welcomeCheck)}`)
 
-  await evalPage(`[...document.querySelectorAll(".hello button")].find(b => b.textContent?.trim() === "Add a workspace").click()`)
+  const clickWelcomeAdd = () => evalPage(`[...document.querySelectorAll(".gt-stage button")].find(b => b.textContent?.trim() === "Add a workspace").click()`)
+  await clickWelcomeAdd()
   await waitFor(`document.querySelector(".gk-sheet[role=dialog]") && document.activeElement === document.querySelector(".add-input")`, "sheet opened from empty Ichor")
   need(await evalPage<boolean>(`!document.querySelector("dialog.add-dialog") && Boolean(document.querySelector(".gk-sheet .gk-btn.add-submit")) && Boolean(document.querySelector(".gk-sheet .gk-tip-btn"))`),
     "Dialog must be built on shared Sheet, Button, and Tip from game kit (no second <dialog>)")
@@ -275,7 +296,7 @@ try {
   // Ctrl+K while dialog is open must NOT open Search
   await pressKey("k", "KeyK", 75, 2) // 2 = Ctrl
   await Bun.sleep(100)
-  need(await evalPage<boolean>(`!document.querySelector(".search-panel") && Boolean(document.querySelector(".gk-sheet[role=dialog]"))`),
+  need(await evalPage<boolean>(`!document.querySelector(".sr-panel") && Boolean(document.querySelector(".gk-sheet[role=dialog]"))`),
     "Ctrl+K must do nothing while Add workspace dialog is open")
 
   // Escape closes dialog, keeps text, leaves hash unchanged
@@ -284,7 +305,7 @@ try {
   need(await evalPage<string>(`location.hash`) === "", "Hash must stay unchanged after Escape")
 
   // Reopen -> draft text kept!
-  await evalPage(`[...document.querySelectorAll(".hello button")].find(b => b.textContent?.trim() === "Add a workspace").click()`)
+  await clickWelcomeAdd()
   await waitFor(`document.querySelector(".gk-sheet[role=dialog]") && document.querySelector(".add-input")?.value === "owner/lantern-web"`, "reopened with draft kept after Escape")
 
   // Browser Back closes dialog, keeps text, leaves hash unchanged
@@ -293,7 +314,7 @@ try {
   need(await evalPage<string>(`location.hash`) === "", "Hash must stay unchanged after Back")
 
   // Reopen -> outside tap / backdrop click closes dialog and keeps text
-  await evalPage(`[...document.querySelectorAll(".hello button")].find(b => b.textContent?.trim() === "Add a workspace").click()`)
+  await clickWelcomeAdd()
   await waitFor(`document.querySelector(".gk-sheet[role=dialog]") && document.querySelector(".add-input")?.value === "owner/lantern-web"`, "reopened after Back")
   await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: 10, y: 10, button: "left", clickCount: 1 })
   await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: 10, y: 10, button: "left", clickCount: 1 })
@@ -301,8 +322,37 @@ try {
   need(await evalPage<string>(`location.hash`) === "", "Hash must stay unchanged after backdrop click")
 
   // Reopen and verify draft kept
-  await evalPage(`[...document.querySelectorAll(".hello button")].find(b => b.textContent?.trim() === "Add a workspace").click()`)
+  await clickWelcomeAdd()
   await waitFor(`document.querySelector(".gk-sheet[role=dialog]") && document.querySelector(".add-input")?.value === "owner/lantern-web"`, "reopened after backdrop click")
+
+  // Closing while looking at a slow repo and reopening must NOT stay stuck on "Looking at repository…"
+  await setInput(".add-input", "owner/slow-ok")
+  await pressKey("Enter", "Enter", 13)
+  await waitFor(`document.querySelector(".add-card-looking") && document.querySelector(".add-submit")?.disabled`, "slow-ok entered looking state")
+  await pressKey("Escape", "Escape", 27)
+  await waitFor(`!document.querySelector(".gk-sheet[role=dialog]")`, "closed while looking at slow-ok")
+  await clickWelcomeAdd()
+  await waitFor(`document.querySelector(".gk-sheet[role=dialog]") && document.querySelector(".add-input")?.value === "owner/slow-ok"`, "reopened after closing mid-look")
+  await waitFor(`Boolean(document.querySelector(".add-card-found")) && !document.querySelector(".add-submit")?.disabled`, "reopened slow-ok finishes looking and enables Add", 4_000)
+
+  // Closing after found while /add/see (logo & file count) is still in flight, then reopening, asks /add/see again and shows both
+  await setInput(".add-input", "owner/slow-see")
+  await pressKey("Enter", "Enter", 13)
+  await waitFor(`document.querySelector(".add-card-found") && document.querySelector(".add-card-found")?.textContent?.includes("slow-see")`, "slow-see reached found state")
+  const beforeClose = await evalPage<{ hasFiles: boolean; hasLogo: boolean }>(`({
+    hasFiles: Boolean(document.querySelector(".add-facts")?.textContent?.includes("file")),
+    hasLogo: Boolean(document.querySelector(".add-logo-slot img")),
+  })`)
+  need(!beforeClose.hasFiles && !beforeClose.hasLogo, `Expected /add/see to still be in flight before close, got ${JSON.stringify(beforeClose)}`)
+  await pressKey("Escape", "Escape", 27)
+  await waitFor(`!document.querySelector(".gk-sheet[role=dialog]")`, "closed while /add/see was in flight")
+  const reqsBeforeReopen = addRequests.length
+  await clickWelcomeAdd()
+  await waitFor(`document.querySelector(".gk-sheet[role=dialog]") && document.querySelector(".add-input")?.value === "owner/slow-see" && Boolean(document.querySelector(".add-card-found"))`, "reopened with slow-see still found")
+  await waitFor(`Boolean(document.querySelector(".add-facts")?.textContent?.includes("3 files")) && Boolean(document.querySelector(".add-logo-slot img")?.src?.startsWith("data:image/svg+xml"))`, "file count and logo appeared after reopening", 4_000)
+  const afterReopen = addRequests.slice(reqsBeforeReopen)
+  need(afterReopen.some(u => u.endsWith("/add/see")), `Expected /add/see on reopen, saw: ${JSON.stringify(afterReopen)}`)
+  need(!afterReopen.some(u => u.endsWith("/add/look")), `Reopen after found must ask only /add/see (not /add/look), saw: ${JSON.stringify(afterReopen)}`)
 
   // --- 4. Four kinds WITHOUT a key: empty + Look again recovery, private without access, wrong, secret in URL, public ---
   await setInput(".add-input", "owner/blank-repo")
@@ -383,22 +433,86 @@ try {
     await setViewport(1440, 900, false, "dark")
   }
 
-  // --- 5. First wishes: one tap sends exactly one message, second tap sends nothing, survives reload ---
+  // --- 5. First wishes: double-tapping same spot on phone (150-390ms apart) sends 1 wish; remaining wishes work after ~1s; keyboard focus kept; survives reload ---
   const firstWishText = await evalPage<string>(`document.querySelector(".wish-btn .wish-text")?.textContent?.trim() || ""`)
   need(firstWishText.length > 10, `Expected real wish text, got ${JSON.stringify(firstWishText)}`)
-  await evalPage(`(() => {
-    const b = document.querySelector(".wish-btn");
-    b.click();
-    b.click();
-  })()`)
-  await waitFor(`document.querySelector(".wish-btn")?.disabled && document.querySelectorAll('.msg[data-from="me"]').length === 1`, "wish sent once and disabled")
-  await Bun.sleep(200)
-  const sentCountBeforeReload = await evalPage<number>(`document.querySelectorAll('.msg[data-from="me"]').length`)
-  need(sentCountBeforeReload === 1, `Second tap on wish must send nothing more, got ${sentCountBeforeReload} messages`)
 
-  // Reload and confirm wish stays Sent + disabled (state comes from messages)
+  await setViewport(390, 844, true, "dark")
+  await Bun.sleep(100)
+  const tapPoint = await evalPage<{ x: number; y: number; topBefore: number }>(`(() => {
+    const b = document.querySelector(".wish-btn");
+    const r = b.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), topBefore: r.top };
+  })()`)
+  const tapAt = async (x: number, y: number) => {
+    await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y, radiusX: 10, radiusY: 10, force: 1, id: 1 }] })
+    await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+  }
+  await tapAt(tapPoint.x, tapPoint.y)
+  await waitFor(`document.querySelectorAll('.gchat-msg[data-from="me"]').length === 1`, "first wish sent on phone tap")
+  await Bun.sleep(220)
+  const shiftInfo = await evalPage<{ movedPx: number; hitText: string }>(`(() => {
+    const b0 = document.querySelector(".wish-btn");
+    const el = document.elementFromPoint(${tapPoint.x}, ${tapPoint.y})?.closest(".wish-btn");
+    return {
+      movedPx: Math.round(${tapPoint.topBefore} - b0.getBoundingClientRect().top),
+      hitText: el?.querySelector(".wish-text")?.textContent?.trim() || "",
+    };
+  })()`)
+  need(shiftInfo.movedPx > 20, `Expected sent message to shift wishes up on phone, moved only ${shiftInfo.movedPx}px`)
+  await tapAt(tapPoint.x, tapPoint.y)
+  await Bun.sleep(250)
+  const sentCountAfterDoubleTap = await evalPage<number>(`document.querySelectorAll('.gchat-msg[data-from="me"]').length`)
+  need(sentCountAfterDoubleTap === 1, `Double tap at same phone spot must send 1 wish (shifted ${shiftInfo.movedPx}px, spot now over ${JSON.stringify(shiftInfo.hitText)}), got ${sentCountAfterDoubleTap} messages`)
+
+  // After the 1s pause ends, first stays Sent and remaining wishes can be tapped again.
+  await waitFor(`(() => {
+    const bs = [...document.querySelectorAll(".wish-btn")];
+    return Boolean(bs[0]?.disabled && bs[0]?.textContent?.includes("Sent"))
+      && bs.slice(1).every(b => !b.disabled && b.getAttribute("aria-disabled") !== "true");
+  })()`, "remaining wishes unblocked after 1s pause while first stays Sent", 2_500)
+
+  // Activate second wish via keyboard and verify focus stays inside .first-wishes during pause.
+  await evalPage(`document.querySelectorAll(".wish-btn")[1].focus()`)
+  await pressKey("Enter", "Enter", 13)
+  await waitFor(`document.querySelectorAll('.gchat-msg[data-from="me"]').length === 2`, "second wish sent via keyboard after 1s pause")
+  const duringPause = await evalPage<{ activeTag: string; activeInWishes: boolean; thirdBlocked: boolean; firstSent: boolean; secondSent: boolean }>(`(() => {
+    const bs = [...document.querySelectorAll(".wish-btn")];
+    const ae = document.activeElement;
+    return {
+      activeTag: ae ? ae.tagName : "",
+      activeInWishes: Boolean(ae && ae.closest && ae.closest(".first-wishes")),
+      thirdBlocked: Boolean(bs[2]?.disabled || bs[2]?.getAttribute("aria-disabled") === "true"),
+      firstSent: Boolean(bs[0]?.disabled && bs[0]?.textContent?.includes("Sent")),
+      secondSent: Boolean(bs[1]?.disabled && bs[1]?.textContent?.includes("Sent")),
+    };
+  })()`)
+  need(duringPause.activeInWishes && duringPause.activeTag !== "BODY", `Keyboard focus must not be lost while wishes are paused, got ${JSON.stringify(duringPause)}`)
+  need(duringPause.thirdBlocked && duringPause.firstSent && duringPause.secondSent, `Expected sent wishes to stay Sent and third blocked during pause: ${JSON.stringify(duringPause)}`)
+
+  await pressKey("Enter", "Enter", 13)
+  await Bun.sleep(150)
+  const afterBlockedEnter = await evalPage<{ count: number; activeInWishes: boolean }>(`({
+    count: document.querySelectorAll('.gchat-msg[data-from="me"]').length,
+    activeInWishes: Boolean(document.activeElement?.closest?.(".first-wishes")),
+  })`)
+  need(afterBlockedEnter.count === 2 && afterBlockedEnter.activeInWishes, `Blocked Enter during pause must not send or lose focus: ${JSON.stringify(afterBlockedEnter)}`)
+
+  await waitFor(`(() => {
+    const bs = [...document.querySelectorAll(".wish-btn")];
+    return Boolean(bs[0]?.disabled && bs[0]?.textContent?.includes("Sent"))
+      && Boolean(bs[1]?.disabled && bs[1]?.textContent?.includes("Sent"))
+      && !bs[2]?.disabled && bs[2]?.getAttribute("aria-disabled") !== "true";
+  })()`, "third wish unblocked after second 1s pause", 2_500)
+
+  await setViewport(1440, 900, false, "dark")
+  await Bun.sleep(80)
+
+  // Reload and confirm sent wishes stay Sent + disabled (state comes from messages)
+  const sentBeforeReload = await evalPage<number>(`document.querySelectorAll('.gchat-msg[data-from="me"]').length`)
+  need(sentBeforeReload === 2, `Expected 2 sent wishes before reload, got ${sentBeforeReload}`)
   await cdp("Page.reload")
-  await waitFor(`document.querySelectorAll(".wish-btn").length === 3 && document.querySelectorAll('.msg[data-from="me"]').length === 1`, "reloaded chat with hello + sent message")
+  await waitFor(`document.querySelectorAll(".wish-btn").length === 3 && document.querySelectorAll('.gchat-msg[data-from="me"]').length === 2`, "reloaded chat with hello + sent messages")
   const wishAfterReload = await evalPage<{ disabled: boolean; sent: boolean }>(`(() => {
     const b = document.querySelector(".wish-btn");
     return { disabled: Boolean(b?.disabled), sent: b?.textContent?.includes("Sent") || false };
@@ -415,28 +529,28 @@ try {
 
   // --- 7. Opens from Menu rail and from Search (empty & owner/name via keyboard) ---
   await evalPage(`location.hash = ${JSON.stringify(addedHash)}`)
-  await waitFor(`document.querySelector(".rail .add")`, "rail add button")
-  await evalPage(`document.querySelector(".rail .add").click()`)
+  await waitFor(`document.querySelector(".rail .mn-add")`, "rail add button")
+  await evalPage(`document.querySelector(".rail .mn-add").click()`)
   await waitFor(`document.querySelector(".gk-sheet[role=dialog]") && location.hash === ${JSON.stringify(addedHash)}`, "opened from menu rail")
   await pressKey("Escape", "Escape", 27)
   await waitFor(`!document.querySelector(".gk-sheet[role=dialog]")`, "closed after rail open")
 
   // Search empty -> "Add a workspace" via Enter
-  await evalPage(`document.querySelector(".search-trigger").click()`)
-  await waitFor(`document.querySelector(".search-input") && document.body.innerText.includes("Add a workspace")`, "search empty shows Add a workspace")
+  await evalPage(`document.querySelector(".sr-trigger").click()`)
+  await waitFor(`document.querySelector(".sr-input") && document.body.innerText.includes("Add a workspace")`, "search empty shows Add a workspace")
   await pressKey("Enter", "Enter", 13)
-  await waitFor(`!document.querySelector(".search-panel") && Boolean(document.querySelector(".gk-sheet[role=dialog]"))`, "search empty Enter opens dialog")
+  await waitFor(`!document.querySelector(".sr-panel") && Boolean(document.querySelector(".gk-sheet[role=dialog]"))`, "search empty Enter opens dialog")
   await pressKey("Escape", "Escape", 27)
   await waitFor(`!document.querySelector(".gk-sheet[role=dialog]")`, "closed after search empty open")
 
   // Search owner/name -> "Add owner/tiny-cli" via ArrowDown + Enter -> prefills and looks!
-  await evalPage(`document.querySelector(".search-trigger").click()`)
-  await waitFor(`document.querySelector(".search-input")`, "search open for owner/name")
-  await setInput(".search-input", "owner/tiny-cli")
+  await evalPage(`document.querySelector(".sr-trigger").click()`)
+  await waitFor(`document.querySelector(".sr-input")`, "search open for owner/name")
+  await setInput(".sr-input", "owner/tiny-cli")
   await waitFor(`document.body.innerText.includes("Add owner/tiny-cli")`, "search shows Add owner/tiny-cli")
   await pressKey("ArrowDown", "ArrowDown", 40)
   await pressKey("Enter", "Enter", 13)
-  await waitFor(`!document.querySelector(".search-panel") && Boolean(document.querySelector(".gk-sheet[role=dialog]")) && document.querySelector(".add-input")?.value === "owner/tiny-cli"`, "search owner/name opens dialog prefilled")
+  await waitFor(`!document.querySelector(".sr-panel") && Boolean(document.querySelector(".gk-sheet[role=dialog]")) && document.querySelector(".add-input")?.value === "owner/tiny-cli"`, "search owner/name opens dialog prefilled")
   await waitFor(`document.querySelector(".add-card-found")?.textContent?.includes("trunk")`, "prefilled tiny-cli auto-looked")
 
   // --- 8. Already added (active -> Open NAME; archived -> Bring it back) without key ---
@@ -454,24 +568,24 @@ try {
   await evalPage(`document.querySelector("button[data-armed]").click()`)
   await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent?.trim() === "Bring it back")`, "workspace archived")
   await evalPage(`location.hash = ""`)
-  await waitFor(`document.querySelector(".hello h2")?.textContent?.includes("Every workspace is archived")`, "all-archived Welcome")
+  await waitFor(`document.querySelector(".gt-stage h2")?.textContent?.includes("Every workspace is archived")`, "all-archived Welcome")
   const archWelcome = await evalPage<{ hasAdd: boolean; hasOpenSettings: boolean }>(`({
-    hasAdd: [...document.querySelectorAll(".hello button")].some(b => b.textContent?.trim() === "Add a workspace"),
-    hasOpenSettings: Boolean([...document.querySelectorAll(".hello a, .hello button")].find(el => el.textContent?.includes("Open Settings"))),
+    hasAdd: [...document.querySelectorAll(".gt-stage button")].some(b => b.textContent?.trim() === "Add a workspace"),
+    hasOpenSettings: Boolean([...document.querySelectorAll(".gt-stage a, .gt-stage button")].find(el => el.textContent?.includes("Open Settings"))),
   })`)
   need(archWelcome.hasAdd && !archWelcome.hasOpenSettings, `All-archived Welcome must show Add a workspace instead of Open Settings: ${JSON.stringify(archWelcome)}`)
 
-  await evalPage(`[...document.querySelectorAll(".hello button")].find(b => b.textContent?.trim() === "Add a workspace").click()`)
+  await clickWelcomeAdd()
   await waitFor(`document.querySelector(".gk-sheet[role=dialog]")`, "dialog from all-archived Welcome")
   await setInput(".add-input", "owner/lantern-web")
   await pressKey("Enter", "Enter", 13)
   await waitFor(`document.querySelector(".add-submit")?.textContent?.trim() === "Bring it back"`, "archived repo shows Bring it back")
   await evalPage(`document.querySelector(".add-submit").click()`)
-  await waitFor(`!document.querySelector(".gk-sheet[role=dialog]") && document.querySelector(".who h1")?.textContent === "lantern-web"`, "Bring it back restored and opened workspace")
+  await waitFor(`!document.querySelector(".gk-sheet[role=dialog]") && document.querySelector(".gchat-head-title, .who h1")?.textContent === "lantern-web"`, "Bring it back restored and opened workspace")
 
   // --- 9. WITH a GitHub key: repo list, 50-row cap, filter, keyboard-only, all 4 repo kinds + screenshots ---
   setToken(GOOD_TOKEN)
-  await evalPage(`document.querySelector(".rail .add").click()`)
+  await evalPage(`document.querySelector(".rail .mn-add").click()`)
   await waitFor(`document.querySelectorAll(".add-repo").length === 50`, "50 capped repo rows loaded with key")
   const listInfo = await evalPage<{ first: string; more: string; hasAlready: boolean; hasPrivate: boolean }>(`({
     first: document.querySelector(".add-repo .add-repo-name")?.textContent || "",
@@ -565,6 +679,10 @@ try {
     for (const theme of ["dark", "light"] as const) {
       await setViewport(vp.w, vp.h, vp.mobile, theme)
       await Bun.sleep(60)
+      await waitFor(`(() => {
+        const d = document.querySelector(".gk-sheet[role=dialog]");
+        return Boolean(d) && d.getAnimations().every(a => a.playState !== "running");
+      })()`, `sheet settled at ${vp.w}x${vp.h} ${theme}`)
       if (SHOTS_DIR && vp.kb && theme === "dark") await shoot("dialog-keyboard-390-dark")
       const dialogAudit = await evalPage<{ overflow: string[]; small: string[]; inputFont: number; inputVisible: boolean; addVisible: boolean }>(`(() => {
         const d = document.querySelector(".gk-sheet[role=dialog]");

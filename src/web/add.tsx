@@ -306,6 +306,7 @@ export function AddWorkspace() {
   const reposAbortRef = useRef<AbortController | undefined>(undefined)
   const lookSeqRef = useRef(0)
   const lastLookNowRef = useRef(0)
+  const seeCompletedForRef = useRef<string | undefined>(undefined)
 
   const [reposState, setReposState] = useState<{ loading: boolean; data?: ReposReply; error?: string }>({ loading: false })
   const [lookState, setLookState] = useState<LookState>({ kind: "idle" })
@@ -369,12 +370,34 @@ export function AddWorkspace() {
     }
   }, [])
 
+  const runSee = useCallback((url: string, branch: string, seq: number) => {
+    seeAbortRef.current?.abort()
+    const seeAc = new AbortController()
+    seeAbortRef.current = seeAc
+    const key = `${url}\0${branch}`
+    fetch("/add/see", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url, branch }),
+      signal: seeAc.signal,
+    })
+      .then(async r => {
+        if (!r.ok || seq !== lookSeqRef.current || seeAc.signal.aborted) return
+        const see = await r.json().catch(() => null) as SeeReply | null
+        if (!see || seq !== lookSeqRef.current || seeAc.signal.aborted) return
+        seeCompletedForRef.current = key
+        setSeeData(see)
+      })
+      .catch(() => {})
+  }, [])
+
   // Look at a repository via POST /add/look, then POST /add/see.
   const runLook = useCallback(async (raw: string, fresh = false) => {
     const query = raw.trim()
     clearTimeout(debounceRef.current)
     lookAbortRef.current?.abort()
     seeAbortRef.current?.abort()
+    seeCompletedForRef.current = undefined
     setAddError("")
     if (!query) {
       lookSeqRef.current++
@@ -415,27 +438,13 @@ export function AddWorkspace() {
       if (!draft.branchTouched && body.branch) setDraft({ branch: body.branch })
 
       if (!body.there && body.url) {
-        const seeAc = new AbortController()
-        seeAbortRef.current = seeAc
-        fetch("/add/see", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ url: body.url, branch: body.branch ?? "main" }),
-          signal: seeAc.signal,
-        })
-          .then(async r => {
-            if (!r.ok || seq !== lookSeqRef.current || seeAc.signal.aborted) return
-            const see = await r.json().catch(() => null) as SeeReply | null
-            if (!see || seq !== lookSeqRef.current || seeAc.signal.aborted) return
-            setSeeData(see)
-          })
-          .catch(() => {})
+        runSee(body.url, body.branch ?? "main", seq)
       }
     } catch (e) {
       if ((e as Error)?.name === "AbortError" || seq !== lookSeqRef.current) return
       setLookState({ kind: "fault", query, text: "No connection. Could not look at this repository right now." })
     }
-  }, [])
+  }, [runSee])
 
   // On open: load repos, and auto-look if opened with text or a complete draft address.
   useEffect(() => {
@@ -444,6 +453,8 @@ export function AddWorkspace() {
       lookAbortRef.current?.abort()
       seeAbortRef.current?.abort()
       reposAbortRef.current?.abort()
+      lookSeqRef.current++
+      setLookState(prev => (prev.kind === "looking" ? { kind: "idle" } : prev))
       return
     }
     setAddError("")
@@ -452,13 +463,19 @@ export function AddWorkspace() {
     const trimmed = draft.text.trim()
     const forced = lookNowSeq !== lastLookNowRef.current
     lastLookNowRef.current = lookNowSeq
-    if (trimmed && (forced || (parseRepoInput(trimmed) && (lookState.kind === "idle" || lookState.query !== trimmed)))) {
+    if (trimmed && (forced || (parseRepoInput(trimmed) && (lookState.kind === "idle" || lookState.kind === "looking" || lookState.query !== trimmed)))) {
       void runLook(trimmed)
+    } else if (trimmed && lookState.kind === "found" && lookState.query === trimmed && !lookState.look.there && lookState.look.url) {
+      const branch = lookState.look.branch ?? "main"
+      if (seeCompletedForRef.current !== `${lookState.look.url}\0${branch}`) {
+        runSee(lookState.look.url, branch, lookSeqRef.current)
+      }
     } else if (!trimmed) {
+      seeCompletedForRef.current = undefined
       setLookState({ kind: "idle" })
       setSeeData(undefined)
     }
-  }, [open, owner, lookNowSeq, loadRepos, runLook])
+  }, [open, owner, lookNowSeq, loadRepos, runLook, runSee])
 
   // Cleanup timers/requests on unmount.
   useEffect(() => () => {
@@ -529,6 +546,7 @@ export function AddWorkspace() {
     if (!trimmed) {
       lookAbortRef.current?.abort()
       seeAbortRef.current?.abort()
+      seeCompletedForRef.current = undefined
       lookSeqRef.current++
       setLookState({ kind: "idle" })
       setSeeData(undefined)
@@ -545,6 +563,7 @@ export function AddWorkspace() {
     } else if (lookState.kind !== "idle") {
       lookAbortRef.current?.abort()
       seeAbortRef.current?.abort()
+      seeCompletedForRef.current = undefined
       lookSeqRef.current++
       setLookState({ kind: "idle" })
       setSeeData(undefined)
@@ -638,6 +657,7 @@ export function AddWorkspace() {
         return
       }
       clearDraft()
+      seeCompletedForRef.current = undefined
       setLookState({ kind: "idle" })
       setSeeData(undefined)
       setAdding(false)
@@ -652,6 +672,7 @@ export function AddWorkspace() {
 
   const openExisting = (id: string) => {
     clearDraft()
+    seeCompletedForRef.current = undefined
     setLookState({ kind: "idle" })
     setSeeData(undefined)
     closeAdd({ keepHistory: true, restoreFocus: false })
@@ -664,6 +685,7 @@ export function AddWorkspace() {
       return
     }
     clearDraft()
+    seeCompletedForRef.current = undefined
     setLookState({ kind: "idle" })
     setSeeData(undefined)
     closeAdd({ keepHistory: true, restoreFocus: false })
@@ -979,6 +1001,8 @@ export function AddWorkspace() {
 
 // --- First wishes under a new workspace's hello message ---
 
+const WISH_COOLDOWN_MS = 1000
+
 export function FirstWishes({
   wishes,
   chat,
@@ -993,7 +1017,14 @@ export function FirstWishes({
   sentTexts?: ReadonlySet<string>
 }) {
   const outbox = useOutbox()
+  const groupRef = useRef<HTMLDivElement>(null)
   const tappedRef = useRef(new Set<string>())
+  const cooldownUntilRef = useRef(0)
+  const cooldownTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const [cooling, setCooling] = useState(false)
+
+  useEffect(() => () => clearTimeout(cooldownTimerRef.current), [])
+
   const queuedTexts = useMemo(() => {
     const s = new Set<string>()
     for (const o of outbox) {
@@ -1002,19 +1033,32 @@ export function FirstWishes({
     return s
   }, [outbox, chat, person])
 
-  const sendWish = (wish: string) => {
+  const sendWish = (wish: string, idx: number, btn?: HTMLButtonElement | null) => {
     const key = wish.trim()
     if (!key) return
+    const now = Date.now()
+    if (now < cooldownUntilRef.current) return
     if (sentTexts?.has(key) || queuedTexts.has(key) || tappedRef.current.has(key)) return
     tappedRef.current.add(key)
     const res = enqueue({ person, chat, target, text: wish, files: [] })
     if (!res.ok) {
       tappedRef.current.delete(key)
       notice(res.note)
+      return
     }
+    if (btn && document.activeElement === btn && groupRef.current) {
+      const buttons = [...groupRef.current.querySelectorAll<HTMLButtonElement>(".wish-btn")]
+      const next = buttons.find((b, bi) => bi > idx && !b.disabled && !b.hasAttribute("data-sent"))
+        ?? buttons.find((b, bi) => bi !== idx && !b.disabled && !b.hasAttribute("data-sent"))
+      next?.focus({ preventScroll: true })
+    }
+    cooldownUntilRef.current = now + WISH_COOLDOWN_MS
+    setCooling(true)
+    clearTimeout(cooldownTimerRef.current)
+    cooldownTimerRef.current = setTimeout(() => setCooling(false), WISH_COOLDOWN_MS)
   }
 
-  return <div className="first-wishes" role="group" aria-label="First wishes">
+  return <div ref={groupRef} className="first-wishes" role="group" aria-label="First wishes">
     {wishes.slice(0, 3).map((wish, i) => {
       const key = wish.trim()
       const sent = Boolean(sentTexts?.has(key) || queuedTexts.has(key))
@@ -1023,8 +1067,9 @@ export function FirstWishes({
         type="button"
         className="wish-btn"
         disabled={sent}
+        aria-disabled={!sent && cooling ? true : undefined}
         data-sent={sent || undefined}
-        onClick={() => sendWish(wish)}
+        onClick={e => sendWish(wish, i, e.currentTarget)}
       >
         <span className="wish-text">{wish}</span>
         {sent && <span className="wish-sent">Sent</span>}

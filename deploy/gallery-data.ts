@@ -12,8 +12,8 @@ export const sampleQuests: readonly QuestGlance[] = [
     title: "Long essay table of contents",
     gets: "Long articles get a sticky table of contents that jumps to any heading in one tap.",
     tone: "run",
-    state: "Judge, round 2",
-    eta: { low: 4, high: 8, at: BASE_NOW + 6 * 60e3, why: "2 of 3 Judge wounds repaired; 1 waits on your choice." },
+    state: "Angel, round 2",
+    eta: { low: 4, high: 8, mid: 6, at: BASE_NOW + 6 * 60e3, why: "2 of 3 Angel wounds repaired; 1 waits on your choice." },
     now: [
       { key: "d1", who: "Sable", sigil: 1, kind: "builder", does: "Repairing mobile drawer focus return", since: BASE_NOW - 142_000, model: "atelier/quill:high", server: "forge-2" },
       { key: "d2", who: "Bramble", sigil: 7, kind: "judge", does: "Re-checking 6-column print layout", since: BASE_NOW - 58_000, model: "atelier/quill:high", server: "forge-1" },
@@ -40,7 +40,7 @@ export const sampleQuests: readonly QuestGlance[] = [
     why: "Round 2 found 3 wounds: 1 repaired, 1 being repaired now, 1 needs your answer.",
     progress: 0.62,
     stats: [
-      { key: "round", name: "Round", value: "2", tip: "Second Judge trial round.", tone: "run" },
+      { key: "round", name: "Round", value: "2", tip: "Second Angel trial round.", tone: "run" },
       { key: "parts", name: "Parts", value: "3 / 7", tip: "Three steps verified, four remaining." },
       { key: "agents", name: "Agents", value: "2 live", tip: "Sable (builder) and Bramble (judge) are active.", tone: "run" },
       { key: "model", name: "Model", value: "quill:high", tip: "Primary leader model for this quest." },
@@ -71,7 +71,7 @@ export const sampleQuests: readonly QuestGlance[] = [
     ],
     progress: 0.45,
     stats: [
-      { key: "round", name: "Round", value: "1", tip: "First build pass before Judge." },
+      { key: "round", name: "Round", value: "1", tip: "First build pass before Angel." },
       { key: "parts", name: "Parts", value: "2 / 5", tip: "Two of five parts finished." },
       { key: "agents", name: "Agents", value: "1 live", tip: "Cinder is building now.", tone: "run" },
       { key: "tests", name: "Checks", value: "11 / 11", tip: "All unit checks passing so far.", tone: "done" },
@@ -112,11 +112,11 @@ export const sampleQuests: readonly QuestGlance[] = [
     done: [
       { key: "d1", text: "Add print stylesheet for A4 and Letter margins", state: "done", ms: 190_000, proof: "Verified in PDF print preview." },
       { key: "d2", text: "Keep headings with following paragraph across page breaks", state: "done", ms: 140_000, proof: "Tested on 14-page essay." },
-      { key: "d3", text: "Judge passed at the first try", state: "done", ms: 210_000, proof: "0 wounds across 12 checks." },
+      { key: "d3", text: "Angel passed at the first try", state: "done", ms: 210_000, proof: "0 wounds across 12 checks." },
     ],
     progress: 1,
     stats: [
-      { key: "round", name: "Round", value: "1st try", tip: "Passed Judge on the very first round.", tone: "done" },
+      { key: "round", name: "Round", value: "1st try", tip: "Passed Angel on the very first round.", tone: "done" },
       { key: "parts", name: "Parts", value: "3 / 3", tip: "All parts live in production." },
       { key: "tests", name: "Checks", value: "24 / 24", tip: "All automated and visual checks passed.", tone: "done" },
       { key: "diff", name: "Changes", value: "+184 -19", tip: "Small, focused patch." },
@@ -147,7 +147,7 @@ export const sampleQuests: readonly QuestGlance[] = [
     why: "Kestrel paused because overwriting offline edits could lose notes.",
     progress: 0.35,
     stats: [
-      { key: "round", name: "Round", value: "1", tip: "Paused before Judge." },
+      { key: "round", name: "Round", value: "1", tip: "Paused before Angel." },
       { key: "tests", name: "Checks", value: "4 / 5", tip: "Conflict resolution test awaits policy choice.", tone: "bad" },
     ],
   },
@@ -216,7 +216,7 @@ export const sampleGods: readonly GodGlance[] = [
     waiting: [sampleQuests[2]!],
     lately: [sampleQuests[3]!],
     stats: [
-      { key: "streak", name: "Streak", value: "4 first-try", tip: "Four consecutive quests passed Judge on round 1.", tone: "done" },
+      { key: "streak", name: "Streak", value: "4 first-try", tip: "Four consecutive quests passed Angel on round 1.", tone: "done" },
       { key: "heroes", name: "Heroes", value: "6 active", tip: "Six lasting heroes assigned to Lantern." },
       { key: "median", name: "Median", value: "14 min", tip: "Median time from Go to Live over the last 10 quests." },
       { key: "server", name: "Nodes", value: "3 / 3 up", tip: "All build nodes healthy.", tone: "done" },
@@ -296,7 +296,7 @@ export function makeStressQuests(count = 60): QuestGlance[] {
       progress: prog,
       stats: [
         { key: "parts", name: "Parts", value: `${doneN}/${total}`, tip: "Finished parts." },
-        { key: "round", name: "Round", value: String((i % 2) + 1), tip: "Judge round." },
+        { key: "round", name: "Round", value: String((i % 2) + 1), tip: "Angel round." },
       ],
     })
   }

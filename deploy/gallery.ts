@@ -8,7 +8,6 @@ import type { Project } from "../src/types.ts"
 import { etaModel, questGlance } from "../src/web/game/glance.ts"
 import type { QuestGlance } from "../src/web/game/types.ts"
 import { loadRawQuests } from "./eta.ts"
-import galleryHtml from "./gallery.html"
 import { leaders as madeUpLeaders, NOW as madeUpNow, project as madeUpProject, quests as madeUpQuests, tasks as madeUpTasks } from "./made-up.ts"
 
 let port = 0
@@ -91,9 +90,6 @@ export async function startGallery(requestedPort = 0) {
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: requestedPort,
-    routes: {
-      "/__raw": galleryHtml,
-    },
     fetch(req) {
       const url = new URL(req.url)
       if (url.pathname === "/real-glances.json") {
