@@ -547,7 +547,9 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
 
     // 2. Live switch to light mode (prefers-color-scheme: light) without reloading.
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] })
-    await Bun.sleep(250)
+    // The plates follow the theme a moment later, longer on a busy machine.
+    await waitFor(`[...document.querySelectorAll(".rail .mn-row")].some(b => b.querySelector(".mn-row-name")?.textContent?.trim() === "Obsidian" && b.querySelector(".logo-tile") && !b.querySelector(".logo-tile").hasAttribute("data-plate"))`, "light plates")
+    await Bun.sleep(100)
     const lightRail = await cdp.eval<Record<string, { kind: string; plate: string | null }>>(`(() => {
       const out = {};
       for (const btn of document.querySelectorAll(".rail .mn-row")) {
