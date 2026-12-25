@@ -16,7 +16,7 @@ export const SETTINGS = ["name", "rule", "servers", "models", "allowed", "fallba
 
 export const ORDERS = {
   // Talking and looking.
-  say: all, older: all, search: all, typing: all, feast: all, look: all, "push.look": all,
+  say: all, older: all, search: all, typing: all, feast: all, news: owner, look: all, "push.look": all,
   // The daily work.
   quest: member("quest", "id", "what", "text"),
   project: member("project", "id", ...SETTINGS),
@@ -27,7 +27,8 @@ export const ORDERS = {
   habit: member("habit", "id", "project", "text", "on", "tz", "when"),
   "habit.gone": member("habit", "id"),
   // Servers and money.
-  "server.gone": owner, "server.quiet": owner, rent: owner, "rent.stop": owner, "rent.go": owner,
+  "agent.say": owner,
+  "server.gone": owner, "server.quiet": owner, rent: owner, "rent.of": owner, "rent.key": owner, "rent.key.gone": owner, "rent.stop": owner, "rent.go": owner,
   // Models: quest overrides and favourite stars stay owner-only.
   "quest.model": owner, "model.star": owner,
   // Memory and schedules: adding to memory (the God trusts it like the owner's words), taking it away, schedules, starting afresh, and what the nightly care suggests or did.

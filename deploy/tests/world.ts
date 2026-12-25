@@ -325,7 +325,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   const memberBar = renderToStaticMarkup(createElement(PhoneBar, { route: parseRoute("w/lantern/chat"), view: "chat", project: memberLive.project[0], live: memberLive }))
   need(memberBar.includes('data-cols="4"') && memberBar.includes(">God<") && memberBar.includes(">Map<"), "A member must have the same tabs as the owner")
 
-  // 2d. World: map of citadels, compact needs on top, no model choice when none is free, beings strip, relics for live today
+  // 2d. World: map of citadels, compact needs on top, no model choice when none is free, beings strip, no Live today
   await loadAllBeings()
   const worldHtml = renderToStaticMarkup(createElement(World, {
     live,
@@ -336,11 +336,26 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   const idxYou = worldHtml.indexOf("Needs you")
   const idxMap = worldHtml.indexOf("wd-citadels")
   const idxAgents = worldHtml.indexOf("Agents at work")
-  const idxLiveToday = worldHtml.indexOf("Live today")
   need(idxYou > 0 && idxMap > idxYou, "World must show Needs You above the Citadels world map")
-  need(idxAgents > 0 && idxLiveToday > 0, "World must show Agents at work and Live today")
+  need(idxAgents > 0, "World must show Agents at work")
+  need(!worldHtml.includes("Live today"), "World must not show Live today")
+  need(!worldHtml.includes("Since you left"), "World must not show Since you left without a news mark")
   need(worldHtml.includes("data-being="), "World must render active agents as sculptural beings")
-  need(worldHtml.includes("Faster offline draft recovery"), "World must show quest that went live today as relic")
+  // With a news mark, Since you left sits above Needs you
+  const liveWithNews: State = {
+    ...live,
+    me: { ...live.me!, looked: { news: NOW - 100 * 60_000 } },
+    user: live.user.map(u => (u.id === live.me!.id ? { ...u, looked: { news: NOW - 100 * 60_000 } } : u)),
+  }
+  const worldWithNews = renderToStaticMarkup(createElement(World, {
+    live: liveWithNews,
+    tasks,
+    now: NOW,
+    autoRedirectSingle: false,
+  }))
+  const idxNews = worldWithNews.indexOf("Since you left")
+  const idxYouAfterNews = worldWithNews.indexOf("Needs you")
+  need(idxNews > 0 && idxYouAfterNews > idxNews, "Since you left must appear above Needs you")
   // All allowed models at their limit: nothing to choose, so it does not ask the owner. One free model: it does.
   const noneFree = live.quest.find(q => q.id === "q-working-wants-none")!
   const oneFree = live.quest.find(q => q.id === "q-working-wants")!

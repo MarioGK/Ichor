@@ -1,6 +1,7 @@
 /** Everything that is stored. The page gets the same documents, so there is one model for both. */
 import type { Kind as FileKind } from "./kinds.ts"
 import type { RentType, Size } from "./rent-sizes.ts"
+import type { RentLimit } from "./rent-words.ts"
 import type { ActionWhat } from "./status.ts"
 import type { ActId, GroundId, SubjectId } from "./web/game/sigil/quest.ts"
 
@@ -15,7 +16,7 @@ export type Server = {
   /** Only in what a member is sent: how many agents of Gods that are not theirs work there. Never stored. */
   other?: number
   /** A machine that Ichor rents by itself. Without it the server is an own one. */
-  rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** It may compile and test too. */ shop?: boolean }
+  rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** Which key of Agent 37 it was made with, by an id that says nothing. Missing means the shared one. */ key?: string; /** It may compile and test too. */ shop?: boolean }
   /** Owner's own quiet threads on this server: off when missing. */
   quietThreads?: { on: boolean; days: number }
 }
@@ -69,6 +70,8 @@ export type Project = {
   /** What the God has to remember about the owner and the project. */
   memory?: Memory[]
   god?: Run
+  /** The last 40 turns of the God. Stripped from browser sockets. */
+  godTurns?: GodTurn[]
   /** The God's second thread, for every turn with a member's words. Nothing from the folder or from other Gods was ever in it. */
   memberGod?: Run
   /** The notes that the God's present turn has in front of it. */
@@ -196,6 +199,46 @@ export type RunTurn = {
 /** Work of one agent: a thread of T3 Code on one server. */
 export type Run = { server: string; /** Why it works there, and the server that its work came from. */ here?: string; from?: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn }
 
+export type AgentRole = "leader" | "builder" | "scout" | "tester" | "repair" | "check" | "judge" | "short"
+export type AgentState = "running" | "done" | "failed" | "lost" | "stopped"
+
+/** One agent that worked on a quest (one thread). Kept on Quest.agents, stripped from browser sockets. */
+export type AgentRun = {
+  thread: string
+  role: AgentRole
+  /** Task number, for party tasks and task checks. */
+  n?: number
+  /** Judge round, for Judge and short check runs. */
+  round?: number
+  server: string
+  model: string
+  branch?: string
+  started: number
+  ended?: number
+  state: AgentState
+  /** Short plain reason when failed, lost or stopped. */
+  why?: string
+  /** Kept gzipped transcript id and uncompressed text size. */
+  transcript?: string
+  size?: number
+  cut?: boolean
+}
+
+/** One turn of a workspace's God (owner chat or a room). Kept on Project.godTurns, stripped from browser sockets. */
+export type GodTurn = {
+  started: number
+  ended?: number
+  thread: string
+  server: string
+  model: string
+  room?: string
+  state: AgentState
+  why?: string
+  transcript?: string
+  size?: number
+  cut?: boolean
+}
+
 /** A setting change or Ichor wish proposed by nightly care, waiting for the owner to approve or decline. */
 export type Suggest = {
   key: string
@@ -258,6 +301,8 @@ export type Message = {
   back?: boolean
   /** True when the God's reply asks the person something. */
   asks?: boolean
+  /** The `started` timestamp of the God turn that produced this reply. */
+  turn?: number
   /** Whom it asks, when that is a member. Without it a question is for the owner. */
   to?: string
   /** Another God that this was written to or answers. Only who belongs to that one too may read it. */
@@ -334,7 +379,7 @@ export type Proof = {
 export type FailCause = "fault" | "merge" | "limit" | "server" | "answer"
 export type WaitCause = "room" | "quest" | "owner" | "limit" | "git"
 export type StuckCause = "plans" | "rounds" | "merge" | "send" | "live" | "answer" | "error"
-export type StepKind = "branch" | "start" | "join" | "test" | "send"
+export type StepKind = "branch" | "start" | "join" | "test" | "send" | "cut"
 export type MergeFrom = "task" | "quest" | "other" | "clean"
 export type Happened = {
   at: number
@@ -412,6 +457,10 @@ export type Quest = {
   id: string
   n: number
   project: string
+  /** Its hour: at most 60 minutes from posting to live. */
+  clock?: import("./clock.ts").Clock
+  /** What did not fit into the hour, and the quest that does it next. */
+  rest?: { quest: number; what: string[] }
   /** Optional campaign grouping this quest into a vein on the Blood Atlas. */
   campaign?: { id: string; name: string; order: number }
   title: string
@@ -475,11 +524,17 @@ export type Quest = {
   /** How often it was brought together with what others changed meanwhile. */
   merges?: number
   evidence?: string[]
+  /** Base commit on main before the quest's changes, kept so diffs work after branches are deleted. */
+  base?: string
   /** Proofs run at the quest's joined commit. */
   proofs?: Proof[]
   /** Judge's check of each numbered wish, and which proofs back it. */
   asked?: { of: number; what: string; there: boolean; saw: string; proofs?: string[] }[]
   commit?: string
+  /** The quest's own last commit, when `commit` is the one that it reached main with, together with others. */
+  tip?: string
+  /** Every agent that worked on this quest (at most 120). Stripped from browser sockets. */
+  agents?: AgentRun[]
   /** Files that it changes, to notice when two quests touch the same. */
   files?: string[]
   /** The notes that it was made from. */
@@ -533,7 +588,7 @@ export type Task = {
   prove?: Prove[]
   /** Proofs run by Ichor for this task. */
   proofs?: Proof[]
-  /** The commit that the task's work began from. */
+  /** Base commit on the quest branch before this task's changes, kept for proving and diffs after branches are deleted. */
   base?: string
   files?: string[]
   after: number[]
@@ -610,12 +665,24 @@ export type Schedule = {
   own?: Record<string, ScheduleOwn>
 }
 
+/** What is special for one workspace about rented machines. What is missing is as for all. */
+export type WorkspaceRent = {
+  /** Its own rules. `on: false` means that it rents nothing. */
+  own?: Partial<Settings["rent"]>
+  /** Never the key itself: whether it has an own one, how many machines still run with an older one, and what is wrong with that. */
+  key?: { own: boolean; old?: number; why?: string }
+  /** What it has spent, and why it rents nothing more now. */
+  state?: { at: number; day_usd: number; month_usd: number; balance_usd?: number; why?: string; owner?: boolean; since?: number; limit?: RentLimit }
+}
+
 export type Settings = {
   id: "main"
   /** Rented machines at Agent 37. */
-  rent: { on: boolean; most: number; day_usd: number; month_usd: number; /** What Agent 37 calls the kind of machine. Missing means "default". */ type?: RentType; cpu: number; memory_gb: number; disk_gb: number; idle_min: number; delete_days: number }
+  rent: { on: boolean; most: number; day_usd: number; month_usd: number; /** What Agent 37 calls the kind of machine. Missing means "default". */ type?: RentType; cpu: number; memory_gb: number; disk_gb: number; idle_min: number; delete_days: number; /** The most that all workspaces together may spend. Missing means as much as one. */ all_day_usd?: number; all_month_usd?: number }
+  /** By the id of the workspace. */
+  rents?: Record<string, WorkspaceRent>
   /** What was spent, and what is left, as Agent 37 says it. */
-  rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean; owner?: boolean; since?: number }
+  rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean; owner?: boolean; since?: number; /** The part that belongs to no workspace: from before each had its own count. */ before?: { day_usd: number; month_usd: number } }
   /** Models that have reached their limit. */
   limits?: { model: string; until: number }[]
   /** Models the owner starred as favourites. Until set, server favourites count. */

@@ -280,6 +280,7 @@ ${x.brief}
 Quest: ${q.title}
 ${q.goal}
 ${part("Words:", bullets(q.words))}${part("God remembers (verify; today wins):", x.remembered)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
+Plan so that the quest is live within 60 minutes of being posted: 5 for the plan, about 15 of writing, then test, Angel, repair.
 1 task if small, else as many side by side as the files allow; each brief self-contained.
 ${PLAN_RULES}
 
@@ -305,10 +306,11 @@ ${x.brief}
 Quest: ${q.title}
 ${q.goal}
 ${part("Words:", bullets(q.words))}${part("God remembers (verify; today wins):", x.remembered)}${part("Done (keep numbers):", doneText)}${part("Failed:", failedText)}${part("Unfinished:", leftText)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
-Avoid what failed; keep done numbers (${x.done.map(t => t.n).join(", ") || "none"}) for "after"; number new tasks from ${x.startAt}.
+${q.clock?.again ? `This quest had its hour and was not done. Plan only the smallest part that is useful by itself now, written in 15 minutes by a few side by side. Put everything else of the wish into "rest" (one text, a goal of its own, with "True when done"): Ichor makes the next quest of it, so nothing gets lost.
+` : ""}Avoid what failed; keep done numbers (${x.done.map(t => t.n).join(", ") || "none"}) for "after"; number new tasks from ${x.startAt}.
 ${PLAN_RULES}
 
-${json(PLAN_JSON)}`
+${json(q.clock?.again ? PLAN_JSON.replace('"ask":false', '"rest":"","ask":false') : PLAN_JSON)}`
 }
 
 /** Writing is what agents do side by side. What fills the servers happens in one place, once. */
@@ -376,7 +378,7 @@ export const repair = (p: Project, q: Quest, t: Task, x: {
     ? "Ichor runs the proof above when all repairs are together (you may add more in \"proof\")."
     : x.merge
       ? ""
-      : t.brief.includes("$ ") && !x.needsProof
+      : t.brief.includes("$ ")
         ? "Ichor runs everything again when all repairs are together."
         : "In \"proof\", add a test command with before:true (fails on old code) or why + picture/page; Ichor runs it when all repairs are together."
   const shape = `{"done":true,"result":"one plain sentence, <=160 chars","summary":"one sentence for next worker, <=300 chars","proof":[],"shots":[]}`
@@ -394,12 +396,12 @@ ${json(shape)}`
 }
 
 /** Back to the one who wrote it, while others repair the rest. */
-export const mend = (p: Project, q: Quest, t: Task, x: { questBranch: string; branch: string; needsProof: boolean; added?: string[]; files?: string }) => `All tasks of quest ${q.n} (${q.title}) are together now on origin/${x.questBranch}, with the newest ${p.branch}. ${x.needsProof ? "The Angel tried it and found this in your part:" : "Ichor compiled and tested everything once, and this failed in your part:"}
+export const mend = (p: Project, q: Quest, t: Task, x: { questBranch: string; branch: string; byAngel: boolean; added?: string[]; files?: string }) => `All tasks of quest ${q.n} (${q.title}) are together now on origin/${x.questBranch}, with the newest ${p.branch}. ${x.byAngel ? "The Angel tried it and found this in your part:" : "Ichor compiled and tested everything once, and this failed in your part:"}
 
 ${t.why ?? t.brief}
 ${part("Files changed so far:", bullets(t.files?.slice(0, 40)))}${part("Added:", bullets(x.added))}${part("Files:", x.files)}
-First: git fetch origin && git merge origin/${x.questBranch}. Then repair the cause with the smallest change. Others repair the other faults at the same moment, so touch only what this needs. Still only write: install, compile and run nothing; think it through to the end instead, because Ichor tests all repairs together, once.${x.needsProof ? `
-In "proof", add a test command with before:true (fails on the code before your repair) or why + picture/page.` : `
+First: git fetch origin && git merge origin/${x.questBranch}. Then repair the cause with the smallest change. Others repair the other faults at the same moment, so touch only what this needs. Still only write: install, compile and run nothing; think it through to the end instead, because Ichor tests all repairs together, once.${x.byAngel ? `
+Where a test could have shown it, write that test too and name it in "proof" with before:true; then the Angel tries it again.` : `
 When a test itself is wrong, put the test right, never weaker. When the command of the plan is wrong, change nothing and answer done:false with the right command in "summary".`}
 Commit, push: git push -u origin HEAD:${x.branch}. Same JSON block as before.`
 
@@ -436,6 +438,9 @@ export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; k
 Quest: ${q.title}
 ${part("Wishes (each counts):", wishes)}${part("Proof Ichor ran (do not run again; try the real thing as the owner uses it):", x.proofs)}${part("Earlier findings:", earlier)}${part("The plan took this for granted (words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks & Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}${t.notes?.length ? ` (Notes: ${t.notes.join("; ")})` : ""}`).join("\n"))}${part("Known (hint only; today wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}${x.with?.length ? `
 This copy also holds ${x.with.length === 1 ? `quest ${x.with[0]}` : `quests ${x.with.join(", ")}`}, tested together with yours. Only quest ${q.n} is yours: its own change is git diff origin/${p.branch}...origin/ichor/q${q.n}.
+` : ""}${q.rest ? `
+This was moved to quest ${q.rest.quest} and is no fault here ("there": true, "saw": "moved to quest ${q.rest.quest}"):
+${bullets(q.rest.what)}
 ` : ""}${x.passed ? `
 You passed this quest already at commit ${x.passed}. Since then it was only joined with what others brought to ${p.branch}. So this is a short look: read git diff ${x.passed}..HEAD where both sides changed the same files, see that nothing of either side is gone there and that this quest still does its main thing once, and answer. "asked" stays as before (there:true, saw: "as before, the join kept it") for what the join did not touch.
 ` : ""}

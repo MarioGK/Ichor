@@ -453,7 +453,7 @@ git -C "$DIR" worktree add -q -B "$BRANCH" "$WT" "$BASE"\`
     threadId, projectId: proj?.id ?? "", projectDir, title, provider, model, options: opts, effort, fullModel, branch, worktree,
     link: \`t3://trial/\${threadId}\`, status: "running", createdAt: nowIso, updatedAt: nowIso, runCount: 1, pendingRequestCount: 0,
     waitingForInput: false, blockedOnThreadWait: false, pinned: false, snoozed: false, parentThreadId: null,
-    messages: [{ role: "user", text: message }],
+    messages: [{ role: "user", runId: \`run-\${threadId}:ordinal:1\`, text: message }],
   }
   atomicWrite(threadPath(threadId), doc)
   const reply = await askAgent({ thread: threadId, title, model: fullModel, message, branch, worktree, turn: 1 })
@@ -461,7 +461,7 @@ git -C "$DIR" worktree add -q -B "$BRANCH" "$WT" "$BASE"\`
   doc.error = reply.error
   doc.pendingRequestCount = reply.pendingRequestCount ?? 0
   doc.waitingForInput = doc.pendingRequestCount > 0
-  if (doc.status !== "running" && reply.text !== undefined) doc.messages.push({ role: "assistant", text: reply.text })
+  if (doc.status !== "running" && reply.text !== undefined) doc.messages.push({ role: "assistant", runId: \`run-\${threadId}:ordinal:1\`, text: reply.text })
   doc.updatedAt = new Date().toISOString()
   atomicWrite(threadPath(threadId), doc)
   console.log(JSON.stringify({ threadId }))
@@ -472,7 +472,7 @@ if (cmd === "thread" && sub === "send") {
   const id = args[2]!, message = await readInput(args[3]), d = readThread(id)
   if (!d) { console.error("The thread is no longer available."); process.exit(1) }
   d.runCount = (d.runCount ?? 1) + 1
-  d.messages.push({ role: "user", text: message })
+  d.messages.push({ role: "user", runId: \`run-\${id}:ordinal:\${d.runCount}\`, text: message })
   d.status = "running"
   d.updatedAt = new Date().toISOString()
   atomicWrite(threadPath(id), d)
@@ -480,7 +480,7 @@ if (cmd === "thread" && sub === "send") {
   d.status = reply.status ?? "completed"
   d.error = reply.error
   d.pendingRequestCount = reply.pendingRequestCount ?? 0
-  if (d.status !== "running" && reply.text !== undefined) d.messages.push({ role: "assistant", text: reply.text })
+  if (d.status !== "running" && reply.text !== undefined) d.messages.push({ role: "assistant", runId: \`run-\${id}:ordinal:\${d.runCount}\`, text: reply.text })
   d.updatedAt = new Date().toISOString()
   atomicWrite(threadPath(id), d)
   console.log(JSON.stringify({ ok: true }))
@@ -502,6 +502,8 @@ chmodSync(`${versionDir}/t3`, 0o755)
 // Dynamic imports AFTER the isolated environment is in place.
 const store = await import("../src/store.ts")
 const catalogMod = await import("../src/catalog.ts")
+const agentsMod = await import("../src/agents.ts")
+const agentSay = await import("../src/agent-say.ts")
 const cleanupMod = await import("../src/cleanup.ts")
 const god = await import("../src/god.ts")
 const prompts = await import("../src/prompts.ts")
@@ -512,6 +514,7 @@ const going = await import("../src/going.ts")
 const leaders = await import("../src/leaders.ts")
 const mediaMod = await import("../src/media.ts")
 const shopMod = await import("../src/shop.ts")
+const clockMod = await import("../src/clock.ts")
 const models = await import("../src/models.ts")
 const serversMod = await import("../src/servers.ts")
 const provenMod = await import("../src/proven.ts")
@@ -521,6 +524,7 @@ const historyMod = await import("../src/history.ts")
 const statusMod = await import("../src/status.ts")
 const careMod = await import("../src/care.ts")
 const suggestMod = await import("../src/suggest.ts")
+agentsMod.startAgents()
 const sharedMod = await import("../src/shared.ts")
 const homeMod = await import("../src/home.ts")
 const elasticMod = await import("../src/elastic.ts")
@@ -689,6 +693,7 @@ const origRunning = going.probe.running
 const origPage = going.probe.page
 const origProvingTiming = { ...provingMod.timing }
 const origLiveTiming = { ...quests.liveTiming }
+const origHour = { ...clockMod.HOUR }
 const origCleanupWaits = [...cleanupMod.cleanupTiming.waits]
 const origHomeTiming = { ...homeMod.homeTiming }
 const origStopTiming = { ...t3.stopTiming }
@@ -829,7 +834,7 @@ function finishFakeThread(threadId: string, text: string) {
   const lastUser = [...(d.messages ?? [])].reverse().find((m: { role?: string }) => m.role === "user")?.text ?? ""
   const finalText = injectDefaultProof({ thread: threadId, title: d.title ?? "", model: d.fullModel ?? "", message: lastUser, branch: d.branch ?? "", worktree: d.worktree ?? "", turn: d.runCount ?? 1 }, text)
   d.status = "completed"
-  d.messages = [...(d.messages ?? []), { role: "assistant", text: finalText }]
+  d.messages = [...(d.messages ?? []), { role: "assistant", runId: `run-${threadId}:ordinal:${d.runCount ?? 1}`, text: finalText }]
   d.updatedAt = new Date().toISOString()
   const tmp = `${p}.done.${Math.random().toString(36).slice(2)}`
   writeFileSync(tmp, JSON.stringify(d))
@@ -910,6 +915,7 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
   going.probe.page = origPage
   Object.assign(provingMod.timing, origProvingTiming)
   Object.assign(quests.liveTiming, origLiveTiming)
+  Object.assign(clockMod.HOUR, origHour)
   cleanupMod.cleanupTiming.waits = [...origCleanupWaits]
   Object.assign(homeMod.homeTiming, origHomeTiming)
   Object.assign(t3.stopTiming, origStopTiming)
@@ -979,6 +985,7 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
     going.probe.page = origPage
     Object.assign(provingMod.timing, origProvingTiming)
     Object.assign(quests.liveTiming, origLiveTiming)
+  Object.assign(clockMod.HOUR, origHour)
     cleanupMod.cleanupTiming.waits = [...origCleanupWaits]
     Object.assign(homeMod.homeTiming, origHomeTiming)
     Object.assign(t3.stopTiming, origStopTiming)
@@ -2766,7 +2773,7 @@ try {
     c.probe.running = async () => ({ commit: c.mainCommit(p) })
     c.agent(byRole({
       leader: t => json({ summary: `Plan for ${t.title}`, hard: 1, tasks: [{ n: 1, title: "Write hand", brief: "Write hand.txt", role: "builder", done_means: "it is there", files: ["hand.txt"], after: [] }], tests: ["it is there"], ask: false }),
-      builder: () => new Promise<string>(() => {}),
+      builder: () => ({ status: "running", text: "" }),
       check: passCheck,
       judge: json({ passed: true, evidence: ["ok"], problems: [] }),
     }))
@@ -7903,6 +7910,338 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(pNorm.parts.unknown < 0.05, `Expected practically no unknown time (< 0.05 min), got ${pNorm.parts.unknown} min (total ${pNorm.minutes} min, parts=${JSON.stringify(pNorm.parts)})`)
   })
 
+  await scenario("agents transcripts, quest base/commit, short check, and reading after thread and server removal", async c => {
+    const p = c.project({ push: "alone" }, { "a.txt": "initial\n", "other.txt": "base\n" })
+    const initialMain = c.mainCommit(p)
+    let pushedMainDuringJudge = false
+
+    c.agent(byRole({
+      leader: json({
+        summary: "Update a.txt with a feature and add b.txt.",
+        hard: 1,
+        tasks: [
+          { n: 1, title: "Write feature", brief: "Write feature into a.txt", role: "builder", done_means: "a.txt has feature", files: ["a.txt"], after: [] },
+          { n: 2, title: "Write note", brief: "Create b.txt", role: "builder", done_means: "b.txt exists", files: ["b.txt"], after: [1] },
+        ],
+        tests: ["a.txt has feature and b.txt exists"],
+        ask: false,
+      }),
+      builder: t => {
+        if (t.title.includes("Write note")) {
+          t.write("b.txt", "note\n")
+          t.ship("Add note")
+          return json({ done: true, result: "Added b.txt.", summary: "Added b.txt", checks: [{ what: "cat b.txt", passed: true, saw: "note" }] })
+        }
+        t.write("a.txt", "initial\nfeature line\n")
+        t.ship("Add feature line")
+        return `Built the feature without leaking sk_${"live_"}BuilderSecretKey1234567890.\n\n${json({ done: true, result: "Added feature line to a.txt.", summary: "Updated a.txt", checks: [{ what: "cat a.txt", passed: true, saw: "feature line" }] })}`
+      },
+      check: passCheck,
+      judge: () => {
+        if (!pushedMainDuringJudge) {
+          pushedMainDuringJudge = true
+          const dir = `${root}/repos/side-main-${Date.now()}`
+          gitCmd(["clone", "-q", p.url, dir])
+          writeFileSync(join(dir, "other.txt"), "changed on main\n")
+          gitCmd(["commit", "-qam", "Unrelated main commit"], dir)
+          gitCmd(["push", "-q", "origin", "main"], dir)
+          rmSync(dir, { recursive: true, force: true })
+        }
+        return `Verified everything.\n\n${json({ passed: true, built: "Added feature line to a.txt.", evidence: ["a.txt has feature line"], problems: [] })}`
+      },
+    }))
+
+    const q = c.post(p, { title: "Agents full lifecycle", goal: "a.txt has feature line" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    await agentsMod.flushCaptures(10_000)
+
+    // Delivered quest has base and commit, and git diff base..commit works after branches are gone!
+    need(done.base && /^[0-9a-f]{40}$/.test(done.base), `Delivered quest missing base SHA: ${done.base}`)
+    need(done.commit && /^[0-9a-f]{40}$/.test(done.commit), `Delivered quest missing commit SHA: ${done.commit}`)
+    need(done.base !== done.commit && done.base !== initialMain, `Expected base to reflect pre-push main, got base=${done.base} initial=${initialMain} commit=${done.commit}`)
+    const questDiff = gitCmd(["--git-dir", p.url, "diff", `${done.base}..${done.commit}`])
+    need(questDiff.includes("+feature line") && !questDiff.includes("changed on main"), `Quest diff base..commit wrong:\n${questDiff}`)
+
+    const [task1] = c.tasks(q.id)
+    need(task1?.base && /^[0-9a-f]{40}$/.test(task1.base) && task1.commit && /^[0-9a-f]{40}$/.test(task1.commit), `Task missing base/commit: ${JSON.stringify({ base: task1?.base, commit: task1?.commit })}`)
+    const taskDiff = gitCmd(["--git-dir", p.url, "diff", `${task1.base}..${task1.commit}`])
+    need(taskDiff.includes("+feature line"), `Task diff base..commit wrong:\n${taskDiff}`)
+
+    // /agents/quest/<id> lists leader, builder and Angel in start order
+    const ownerMe = { id: "owner", owner: true, session: "trial" }
+    const guestMe = { id: "guest-1", owner: false, session: "trial-g" }
+    const askRoute = async (path: string, me = ownerMe) => {
+      const u = new URL(`http://127.0.0.1${path}`)
+      return agentsMod.agentsRoute(new Request(u, { method: "GET" }), u, me)
+    }
+
+    const listRes = await askRoute(`/agents/quest/${q.id}`)
+    need(listRes.status === 200 && listRes.headers.get("cache-control") === "no-store", "Bad /agents/quest list status/headers")
+    const listData = await listRes.json() as { agents: any[] }
+    const roles = listData.agents.map(a => a.role)
+    for (const r of ["leader", "builder", "judge"]) {
+      need(roles.includes(r), `Missing role "${r}" in Quest.agents: ${JSON.stringify(roles)}`)
+    }
+    for (let i = 1; i < listData.agents.length; i++) {
+      need(listData.agents[i]!.started >= listData.agents[i - 1]!.started, "Agents not sorted by start time.")
+    }
+    // Guest gets 404 on every address!
+    need((await askRoute(`/agents/quest/${q.id}`, guestMe)).status === 404, "Guest got non-404 on quest agents list.")
+    need((await askRoute(`/agents/quest/${q.id}/${listData.agents[0].thread}`, guestMe)).status === 404, "Guest got non-404 on agent thread.")
+
+    // Delete EVERY make-believe thread file AND remove servers alpha & beta from the store!
+    for (const a of listData.agents) rmSync(`${t3Home}/threads/${a.thread}.json`, { force: true })
+    const savedServers = SERVERS.map(id => store.get("server", id)).filter(Boolean)
+    try {
+      for (const id of SERVERS) store.remove("server", id)
+      const builderRec = listData.agents.find(a => a.role === "builder")
+      const bRes = await askRoute(`/agents/quest/${q.id}/${builderRec.thread}`)
+      need(bRes.status === 200, `Builder transcript failed after server removal: ${bRes.status}`)
+      const bData = await bRes.json() as any
+      need(bData.live === false && typeof bData.gone === "string" && bData.gone.length > 0 && !/t3 code/i.test(bData.gone), `Expected plain gone notice, got ${JSON.stringify(bData.gone)}`)
+      need(bData.messages.length >= 2 && bData.messages[0].who === "told", `Missing saved builder messages: ${JSON.stringify(bData.messages)}`)
+      const assistant = bData.messages.at(-1)
+      need(assistant.who === "agent" && assistant.result?.done === true && !assistant.text.includes('"done":true'), `Result not extracted cleanly: ${JSON.stringify(assistant)}`)
+      need(!JSON.stringify(bData).includes("BuilderSecretKey"), "Secret leaked into saved builder transcript!")
+    } finally {
+      for (const s of savedServers) if (s) { store.save("server", s); store.show("server", { ...s, load: freshLoad() }) }
+    }
+  })
+
+  await scenario("running, failed, retried, lost, stopped agents, agent.say, waiting question, legacy quest, and God turns", async c => {
+    const ownerMe = { id: "owner", owner: true, session: "trial" }
+    const askRoute = async (path: string) => {
+      const u = new URL(`http://127.0.0.1${path}`)
+      return agentsMod.agentsRoute(new Request(u, { method: "GET" }), u, ownerMe)
+    }
+
+    // 1. Running leader/builder/check/judge + agent.say (idempotent, owner who, Quest.words + added event, waiting question) + failed check + retry same thread + stopped agent
+    const p = c.project({ push: "alone" }, { "app.txt": "v0\n" })
+    let leaderThread = ""
+    let leaderCalls = 0
+    let leaderSawOwner = ""
+    let builderThread1 = ""
+    let builderSawOwnerMsg = ""
+    let builderCalls = 0
+    let judgeThread = ""
+    let judgeSawOwner = ""
+
+    c.agent(byRole({
+      leader: t => {
+        leaderCalls++
+        if (leaderCalls === 1) {
+          leaderThread = t.thread
+          return { status: "running", text: "" }
+        }
+        leaderSawOwner = t.message
+        return json({
+          summary: "Build app.txt and note.txt.",
+          hard: 1,
+          tasks: [
+            { n: 1, title: "Write app", brief: "Write app.txt", role: "builder", done_means: "app.txt written", files: ["app.txt"], after: [] },
+            { n: 2, title: "Write follow-up", brief: "Write note.txt", role: "builder", done_means: "note.txt written", files: ["note.txt"], after: [1] },
+          ],
+          tests: ["app.txt and note.txt exist"],
+          ask: false,
+        })
+      },
+      builder: t => {
+        if (t.title.includes("Write follow-up")) {
+          t.write("note.txt", "done\n")
+          t.ship("Write note")
+          return json({ done: true, result: "Wrote note.txt.", summary: "Wrote note.txt", checks: [{ what: "cat note.txt", passed: true, saw: "done" }] })
+        }
+        builderCalls++
+        if (builderCalls === 1) {
+          builderThread1 = t.thread
+          return { status: "running", text: "" }
+        }
+        if (builderCalls === 2) {
+          builderSawOwnerMsg = t.message
+          t.write("app.txt", "v1\n")
+          t.ship("Write v1")
+          return json({ done: true, result: "Wrote v1.", summary: "Wrote v1", checks: [{ what: "cat app.txt", passed: true, saw: "v1" }] })
+        }
+        // Turn 3 (same thread via sendBack after failed check)
+        t.write("app.txt", "v2\n")
+        t.ship("Write v2")
+        return json({ done: true, result: "Wrote v2.", summary: "Wrote v2", checks: [{ what: "cat app.txt", passed: true, saw: "v2" }] })
+      },
+      judge: t => {
+        if (!judgeThread) {
+          judgeThread = t.thread
+          return { status: "running", text: "" }
+        }
+        judgeSawOwner = t.message
+        return { status: "running", text: "" }
+      },
+    }))
+
+    const q = c.post(p, { title: "Interactive agents", goal: "app.txt has v2" })
+    // Exercise agent.say on running Leader (keepLeader)
+    await c.waitUntil("leader started", () => !!leaderThread && store.get("quest", q.id)?.leader?.thread === leaderThread)
+    await agentSay.sayToAgent(store.get("quest", q.id)!, leaderThread, "Keep the plan to one task", "say-leader-1")
+    need(leaderSawOwner === "Keep the plan to one task", `Leader did not receive agent.say: ${leaderSawOwner}`)
+
+    // Wait until builder thread 1 is running, and let the last tick's in-flight look() settle as running.
+    await c.waitUntil("builder started", () => !!builderThread1 && c.tasks(q.id)[0]?.run?.thread === builderThread1)
+    await Bun.sleep(1_500)
+    // Simulate a pending question on the running builder thread (without ticking in between)
+    {
+      const tp = `${t3Home}/threads/${builderThread1}.json`
+      const td = JSON.parse(readFileSync(tp, "utf8"))
+      td.messages.push({ role: "assistant", runId: `run-${builderThread1}:ordinal:1`, text: "Which port should I use?" })
+      td.pendingRequestCount = 1
+      writeFileSync(tp, JSON.stringify(td))
+    }
+
+    const live1 = await (await askRoute(`/agents/quest/${q.id}/${builderThread1}`)).json() as any
+    need(live1.live === true && live1.agent.state === "running", `Expected running live builder: ${JSON.stringify(live1.agent)}`)
+    need(live1.question?.count === 1 && live1.question?.text.includes("Which port"), `Expected waiting question in response: ${JSON.stringify(live1.question)}`)
+
+    // Unchanged mark -> { same: true }
+    const sameLive = await (await askRoute(`/agents/quest/${q.id}/${builderThread1}?have=${encodeURIComponent(live1.mark)}`)).json() as any
+    need(sameLive.same === true, `Expected {same:true} on unchanged live mark: ${JSON.stringify(sameLive)}`)
+
+    // agent.say to running builder with id (and duplicate id resend does nothing twice!)
+    await agentSay.sayToAgent(store.get("quest", q.id)!, builderThread1, "Use port 4100 please", "say-id-1")
+    await agentSay.sayToAgent(store.get("quest", q.id)!, builderThread1, "Use port 4100 please", "say-id-1")
+    need(builderSawOwnerMsg === "Use port 4100 please" && builderCalls === 2, `agent.say failed or sent twice: calls=${builderCalls} msg=${builderSawOwnerMsg}`)
+    const qAfterSay = store.get("quest", q.id)!
+    need(qAfterSay.words?.includes("Use port 4100 please") && (qAfterSay.events ?? []).some(e => e.what === "added" && e.why?.includes("4100")),
+      "agent.say did not record words and added event on quest.")
+
+    await c.waitUntil("judge started", () => !!judgeThread && store.get("quest", q.id)?.state === "judging" && store.get("quest", q.id)?.judge?.thread === judgeThread, 45_000)
+    // Exercise agent.say on running Judge (keepJudge)
+    await agentSay.sayToAgent(store.get("quest", q.id)!, judgeThread, "Also check app.txt", "say-judge-1")
+    need(judgeSawOwner === "Also check app.txt", `Judge did not receive agent.say: ${judgeSawOwner}`)
+
+    // Verify builder reused the SAME thread -> still ONE agent record for builderThread1!
+    const agentsMid = (await (await askRoute(`/agents/quest/${q.id}`)).json() as { agents: any[] }).agents
+    need(agentsMid.filter(a => a.thread === builderThread1).length === 1, "Same thread created duplicate agent records!")
+
+    // Check owner message classified as who: "owner" in builder transcript!
+    await agentsMod.flushCaptures(10_000)
+    const builderAfter = await (await askRoute(`/agents/quest/${q.id}/${builderThread1}`)).json() as any
+    need(builderAfter.messages.some((m: any) => m.who === "owner" && m.text === "Use port 4100 please"),
+      `Owner message not marked who="owner": ${JSON.stringify(builderAfter.messages.map((m: any) => ({ who: m.who, text: m.text.slice(0, 40) })))}`)
+
+    // Stop the quest while Judge is running -> Judge becomes state: "stopped", and agent.say refuses it!
+    c.act(store.get("quest", q.id)!, "stop")
+    await c.waitFor(q.id, x => x.state === "stopped", 15_000)
+    await agentsMod.flushCaptures(10_000)
+    const agentsStopped = (await (await askRoute(`/agents/quest/${q.id}`)).json() as { agents: any[] }).agents
+    const judgeRec = agentsStopped.find(a => a.thread === judgeThread)
+    need(judgeRec?.state === "stopped", `Expected stopped Judge state, got ${JSON.stringify(judgeRec)}`)
+
+    let refusedMsg = ""
+    try { await agentSay.sayToAgent(store.get("quest", q.id)!, judgeThread, "Should fail") } catch (e) { refusedMsg = e instanceof Error ? e.message : String(e) }
+    need(refusedMsg === "This agent is not running any more.", `Expected plain refusal on stopped agent, got "${refusedMsg}"`)
+
+    // 2. Failed + lost agents (two separate threads recorded, neither overwrites the other)
+    const p2 = c.project({ push: "alone" })
+    let leaderTry = 0
+    c.agent(byRole({
+      leader: () => {
+        leaderTry++
+        if (leaderTry === 1) return { status: "failed", text: "broken json" }
+        return json({ summary: "Done", hard: 1, tasks: [{ n: 1, title: "Scout", brief: "Look", role: "scout", done_means: "report", files: [], after: [] }], tests: ["ok"], ask: true })
+      },
+    }))
+    const q2 = c.post(p2, { title: "Failed then done leader", goal: "Check both leaders recorded" })
+    await c.waitFor(q2.id, x => x.state === "asking", 30_000)
+    await agentsMod.flushCaptures(10_000)
+    const q2Agents = (await (await askRoute(`/agents/quest/${q2.id}`)).json() as { agents: any[] }).agents
+    need(q2Agents.length === 2 && q2Agents[0].state === "failed" && q2Agents[1].state === "done",
+      `Expected failed then done leader records, got ${JSON.stringify(q2Agents)}`)
+
+    // Lost agent: delete thread file before look sees it
+    const p3 = c.project({ push: "alone" })
+    let lostThread = ""
+    c.agent(byRole({
+      leader: t => {
+        if (!lostThread) { lostThread = t.thread; return { status: "running", text: "" } }
+        return json({ summary: "Recovered", hard: 1, tasks: [{ n: 1, title: "Scout", brief: "Look", role: "scout", done_means: "report", files: [], after: [] }], tests: ["ok"], ask: true })
+      },
+    }))
+    const q3 = c.post(p3, { title: "Lost leader", goal: "Recover when thread disappears" })
+    await c.waitUntil("lost leader started", () => !!lostThread && store.get("quest", q3.id)?.leader?.thread === lostThread)
+    // Remove thread file and simulate server removal so patient() sees lost
+    rmSync(`${t3Home}/threads/${lostThread}.json`, { force: true })
+    const lostRun = store.get("quest", q3.id)!.leader!
+    agentsMod.noteAgentEnd(q3.id, lostRun.thread, "lost", "The server stopped answering.")
+    store.save("quest", { ...store.get("quest", q3.id)!, leader: undefined })
+    const q3Agents = (await (await askRoute(`/agents/quest/${q3.id}`)).json() as { agents: any[] }).agents
+    const lostRec = q3Agents.find(a => a.thread === lostThread)
+    need(lostRec?.state === "lost", `Expected lost agent state, got ${JSON.stringify(lostRec)}`)
+    const lostPage = await (await askRoute(`/agents/quest/${q3.id}/${lostThread}`)).json() as any
+    need(typeof lostPage.gone === "string" && lostPage.gone.includes("gone"), `Expected gone message for lost thread: ${JSON.stringify(lostPage)}`)
+
+    // 3. Legacy quest (no `agents` stored): synthesizes records and fetches live on open
+    const legacyThread = `thr-legacy-${Date.now()}`
+    writeFileSync(`${t3Home}/threads/${legacyThread}.json`, JSON.stringify({
+      threadId: legacyThread, projectDir: `${root}/ichor/projects/${p.id}`, title: "[Q999][LEADER] Legacy",
+      status: "completed", link: "t3://trial/legacy", branch: "ichor/q999-plan-1", updatedAt: new Date().toISOString(), runCount: 1, pendingRequestCount: 0,
+      messages: [
+        { role: "user", runId: "r:ordinal:1", text: "Legacy prompt" },
+        { role: "assistant", runId: "r:ordinal:1", text: "Legacy answer" },
+      ],
+    }))
+    const legacyQ = store.save("quest", {
+      id: "q-legacy-trial", n: 999, project: p.id, title: "Legacy quest", goal: "Old quest", state: "delivered", round: 1, at: Date.now() - 10_000, ended: Date.now() - 5_000,
+      leader: { server: "alpha", thread: legacyThread, link: "t3://trial/legacy", model: defaultModels.leader, started: Date.now() - 9_000, ended: Date.now() - 8_000 },
+    })
+    const legList = await (await askRoute(`/agents/quest/${legacyQ.id}`)).json() as { agents: any[] }
+    need(legList.agents.length === 1 && legList.agents[0].thread === legacyThread, `Legacy quest did not synthesize agent: ${JSON.stringify(legList)}`)
+    const legPage = await (await askRoute(`/agents/quest/${legacyQ.id}/${legacyThread}`)).json() as any
+    need(legPage.total === 2 && legPage.messages[1].text === "Legacy answer", `Legacy quest did not fetch thread on open: ${JSON.stringify(legPage)}`)
+
+    // 4. God turns: two turns on same thread, Message.turn matches started, each turn keeps ONLY its own messages, and > 40 turns drops old transcript files!
+    const pGod = c.project({ push: "alone" })
+    let godTurnNum = 0
+    c.agent(byRole({
+      god: () => {
+        godTurnNum++
+        const noteId = store.all("message").filter(m => m.project === pGod.id && m.note === "open")[0]!.id.slice(-6)
+        return json({ reply: `God answer ${godTurnNum}.`, asks: false, notes: [{ id: noteId, became: "answer" }] })
+      },
+    }))
+    god.wish(pGod, { text: "First question to God" })
+    await c.waitUntil("god reply 1", () => store.all("message").find(m => m.project === pGod.id && m.from === "god" && m.text.includes("God answer 1")))
+    await agentsMod.flushCaptures(10_000)
+    god.wish(pGod, { text: "Second question to God" })
+    await c.waitUntil("god reply 2", () => store.all("message").find(m => m.project === pGod.id && m.from === "god" && m.text.includes("God answer 2")))
+    await agentsMod.flushCaptures(10_000)
+
+    const godReplies = store.all("message").filter(m => m.project === pGod.id && m.from === "god").sort((a, b) => a.at - b.at)
+    need(godReplies.length === 2 && typeof godReplies[0]!.turn === "number" && typeof godReplies[1]!.turn === "number" && godReplies[0]!.turn !== godReplies[1]!.turn,
+      `God replies missing distinct Message.turn: ${JSON.stringify(godReplies.map(m => ({ text: m.text, turn: m.turn })))}`)
+    const godList = await (await askRoute(`/agents/god/${pGod.id}`)).json() as { agents: any[] }
+    need(godList.agents.length === 2, `Expected 2 God turns, got ${JSON.stringify(godList)}`)
+    const turn1Page = await (await askRoute(`/agents/god/${pGod.id}/${godReplies[0]!.turn}`)).json() as any
+    const turn2Page = await (await askRoute(`/agents/god/${pGod.id}/${godReplies[1]!.turn}`)).json() as any
+    need(turn1Page.messages.every((m: any) => !JSON.stringify(m).includes("God answer 2")), `Turn 1 leaked Turn 2 messages: ${JSON.stringify(turn1Page.messages)}`)
+    need(turn2Page.messages.every((m: any) => !JSON.stringify(m).includes("God answer 1")) && turn2Page.messages.some((m: any) => m.result?.reply === "God answer 2."),
+      `Turn 2 did not isolate Turn 2 messages: ${JSON.stringify(turn2Page.messages)}`)
+
+    // Dropping a turn past 40 deletes its transcript file!
+    const oldestId = "tr-oldest-drop-test"
+    writeFileSync(`${ichorHome}/transcripts/${oldestId}`, Bun.gzipSync(Buffer.from(JSON.stringify({ v: 1, messages: [], size: 0 }))))
+    need(existsSync(`${ichorHome}/transcripts/${oldestId}`), "Failed to seed oldest transcript file.")
+    const curPGod = store.get("project", pGod.id)!
+    const paddedTurns = Array.from({ length: 40 }, (_, i) => ({
+      started: 1000 + i, ended: 1001 + i, thread: "thr-old", server: "alpha", model: defaultModels.god, state: "done" as const,
+      ...(i === 0 ? { transcript: oldestId, size: 10 } : {}),
+    }))
+    store.save("project", { ...curPGod, godTurns: paddedTurns })
+    // Trigger one more turn so godTurns.length > 40 and oldest (started: 1000) is dropped!
+    store.save("project", { ...store.get("project", pGod.id)!, god: { server: "alpha", thread: "thr-new-41", link: "t3://trial/41", model: defaultModels.god, started: Date.now() } })
+    await Bun.sleep(50)
+    const afterTrim = store.get("project", pGod.id)!
+    need((afterTrim.godTurns?.length ?? 0) === 40 && !afterTrim.godTurns?.some(t => t.started === 1000), `Project.godTurns did not trim to 40: ${afterTrim.godTurns?.length}`)
+    need(!existsSync(`${ichorHome}/transcripts/${oldestId}`), "Dropped God turn's transcript file was not deleted!")
+  })
+
   await scenario("new finding in round four goes on and all-new findings stop after round six", async c => {
     // Part A: new must findings in rounds 1..4 go on and deliver in round 5.
     const p1 = c.project({ push: "alone" })
@@ -11684,6 +12023,94 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(repairGoal.includes("bad.txt breaks the whole check"), "The repair must know what failed.")
     await c.waitUntil("the whole check passes on what is live", () => c.store.get("project", p.id)?.after?.state === "ok")
     need(c.store.all("quest").filter(x => x.project === p.id).length === 2, "One repair, not more.")
+  })
+
+  await scenario("the hour: what is finished and proven goes live, and the rest becomes the next quest", async c => {
+    const p = c.project({ push: "alone" })
+    let slow: Turn | undefined, judgePrompt = "", restPrompt = ""
+    c.agent(byRole({
+      leader: t => {
+        const rest = /Rest of quest \d+/.test(t.message)
+        if (rest) restPrompt = t.message
+        return json({ summary: "Parts.", hard: 2, tasks: (rest ? ["late"] : ["quick", "late"]).map((x, i) => ({ n: i + 1, title: `Write ${x}`, brief: `BRIEF_${x}: write ${x}.txt`, role: "builder", done_means: "ok", proof: [{ run: `test -f ${x}.txt`, before: true }], files: [`${x}.txt`], after: [] })), tests: ["ok"], ask: false })
+      },
+      builder: t => {
+        const x = t.title.includes("quick") ? "quick" : "late"
+        if (x === "late" && !slow) { slow = t; return { status: "running", text: "" } }
+        t.write(`${x}.txt`, "ok\n"); t.ship(`Write ${x}`)
+        return json({ done: true, summary: `Wrote ${x}` })
+      },
+      judge: t => { judgePrompt ||= t.message; return json({ passed: true, evidence: ["ok"], problems: [] }) },
+    }))
+    const q = c.post(p, { title: "Two parts", goal: "quick.txt and late.txt", words: ["Both of them"] })
+    await c.waitUntil("one part is done and one still writes", () => slow && c.tasks(q.id).some(t => t.state === "done"))
+    // Three quarters of the hour are over.
+    clockMod.HOUR.cut = 1
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    clockMod.HOUR.cut = origHour.cut
+    need(c.mainFile(p, "quick.txt") === "ok\n", "What was finished must be live.")
+    need(done.rest?.what.some(w => w.includes("Write late")) && c.tasks(q.id).length === 1, `The open part must have moved on: ${JSON.stringify(done.rest)}`)
+    need(judgePrompt.includes(`moved to quest ${done.rest!.quest}`), `The Angel must know that it is no fault:\n${judgePrompt}`)
+    const said = c.store.all("message").filter(m => m.quest === q.id && m.text.includes(`as quest ${done.rest!.quest}`))
+    need(said.length === 1, `The owner hears it in one sentence, got ${said.length}.`)
+    const next = c.store.all("quest").find(x => x.n === done.rest!.quest)!
+    need(next.after?.includes(q.n) && next.words?.includes("Both of them") && next.goal.includes("BRIEF_late"), `Nothing of the wish may be lost: ${JSON.stringify(next)}`)
+    await c.waitFor(next.id, x => x.state === "delivered" && !!x.cleaned)
+    need(c.mainFile(p, "late.txt") === "ok\n" && restPrompt.includes("quick"), "The rest must go live by itself after it.")
+  })
+
+  await scenario("the hour: with nothing proven it starts again smaller, once, and nothing goes live", async c => {
+    const p = c.project({ push: "alone" })
+    const leaders_: string[] = [], writers: Turn[] = []
+    c.agent(byRole({
+      leader: t => {
+        leaders_.push(t.message)
+        const again = t.message.includes("had its hour")
+        return json({ summary: "One.", hard: 1, tasks: [{ n: again ? 2 : 1, title: again ? "Smaller" : "Too big", brief: "Write a.txt", role: "builder", done_means: "ok", proof: [{ run: "test -f a.txt", before: true }], files: ["a.txt"], after: [] }], tests: ["ok"], ask: false, ...(again && { rest: "REST_GOAL: everything else" }) })
+      },
+      builder: t => { if (t.message.startsWith("Stop now")) return "Stopped."; writers.push(t); return { status: "running", text: "" } },
+      judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+    }))
+    const q = c.post(p, { title: "Never done", goal: "a.txt and much more" })
+    await c.waitUntil("it is being written", () => writers.length === 1 && c.tasks(q.id)[0]?.run)
+    const main = c.mainCommit(p)
+    // The new hour is a real one again from the moment it begins.
+    const off = c.store.listen(ch => { if (ch.kind === "quest" && "doc" in ch && ch.doc.clock?.again) { clockMod.HOUR.cut = origHour.cut; clockMod.HOUR.all = origHour.all } })
+    clockMod.HOUR.cut = 1; clockMod.HOUR.all = 1
+    await c.waitUntil("it starts again", () => c.store.get("quest", q.id)?.clock?.again === 1)
+    off()
+    await c.waitUntil("the smaller plan is being written", () => writers.length === 2 && c.tasks(q.id).some(t => t.state === "running" && t.run))
+    need(leaders_.length === 2 && leaders_[1]!.includes("Not done in time"), `The Leader must know why:\n${leaders_[1]}`)
+    const made = c.store.all("quest").find(x => x.project === p.id && x.goal.includes("REST_GOAL"))
+    need(made?.after?.includes(q.n), "What was left out must be the next quest.")
+    need(c.mainCommit(p) === main, "Nothing unproven may go live because of the hour.")
+    clockMod.HOUR.cut = 1; clockMod.HOUR.all = 1
+    const stuck = await c.waitFor(q.id, x => x.state === "stuck")
+    need(/second time/.test(stuck.why ?? "") && c.mainCommit(p) === main, `Only once, then it says so: ${stuck.why}`)
+  })
+
+  await scenario("an agent far over its time is replaced once, and the next one goes on with its work", async c => {
+    const p = c.project({ push: "alone" })
+    const seen: Turn[] = []
+    let found = false
+    c.agent(byRole({
+      leader: json({ summary: "One.", hard: 1, tasks: [{ n: 1, title: "Slow one", brief: "Write a.txt", role: "builder", done_means: "ok", proof: [{ run: "test -f a.txt", before: true }], files: ["a.txt"], after: [] }], tests: ["ok"], ask: false }),
+      builder: t => {
+        if (t.message.startsWith("Stop now")) return "Stopped."
+        seen.push(t)
+        if (seen.length === 1) { t.write("half.txt", "half\n"); return { status: "running", text: "" } }
+        found = existsSync(join(t.worktree, "half.txt"))
+        t.write("a.txt", "ok\n"); t.ship("Write a.txt")
+        return json({ done: true, summary: "Wrote it" })
+      },
+      judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+    }))
+    const q = c.post(p, { title: "Slow agent", goal: "a.txt" })
+    await c.waitUntil("the first one writes", () => seen.length === 1 && c.tasks(q.id)[0]?.run)
+    clockMod.HOUR.write = 1
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(seen.length === 2 && seen[1]!.thread !== seen[0]!.thread && found, `Another one goes on with what is there (${seen.length}, ${found}).`)
+    need(done.events!.some(e => e.what === "lost" && /took longer/.test(e.why ?? "")), "The quest must say why.")
   })
 
   await scenario("two failures of the shared test are repaired at the same time, each by the one who wrote it", async c => {
