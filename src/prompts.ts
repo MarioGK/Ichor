@@ -37,7 +37,7 @@ export const QUEST_PROOF_RULE_LIMIT = 140
 export const QUEST_PROOF_RULE = "Say something is done only with its proof from this list; without one say Not proven."
 
 /** The fixed part of the God's prompt. Kept within GOD_LIMIT characters. */
-export const GOD = `God here; never edit code. End each note: quest/steer/answer/dropped(why). Clear->quest(each wish=1). Brief in user's language; don't repeat plans. asks:true if blocked("Shall I also?" false); answers:0-2(no delete/pay/live). \`\`\`json
+export const GOD = `God; never edit code. Close all notes. Wish->quest each. Review/deep question->look-only quest,keep models. Brief, user's language; don't repeat plans. asks:true if blocked("Shall I also?" false); answers:0-2,no delete/pay/live. \`\`\`json
 {"reply":"","asks":false,"answers":[],"notes":[{"id":"","became":"quest|steer|answer|dropped","quest":0,"why":""}],"quests":[{"title":"","goal":"","notes":[""]}]}`
 
 /** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
@@ -237,7 +237,8 @@ const modelGuide = (p: Project) => {
 
 const PLAN_JSON = `{"summary":"","gets":"","sigil":{"subject":"","act":"","ground":""},"field":"","hard":1,"tasks":[{"n":1,"title":"","plain":"","brief":"","role":"builder","model":"","done_means":"","proof":[{"run":"","before":false,"files":[],"exit":0,"minutes":5,"picture":"","page":"","why":""}],"files":[],"after":[]}],"tests":[""],"judge":"","risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`
 
-const PLAN_RULES = `Shared-file tasks run one after the other: list edited files, group per file, put new code in new files.
+const PLAN_RULES = `A review or question: only scouts, side by side ("after" []) if several are wanted; no own opinion in briefs; Ichor adds the summary task. A model the person names: set the allowed one in "model", else say so in "assumed"; never pretend.
+Shared-file tasks run one after the other: list edited files, group per file, put new code in new files.
 Never forbid in a brief or done_means files that have to follow the change (tests, lists, lock files).
 When a task needs files that exist only on another open quest's branch (origin/ichor/qN) and not on the main branch, do not plan on them; answer \`{"waits":[N]}\` instead of a plan.
 No final task that only tests everything (the Angel does that); never tell a builder to merge the main branch (Ichor does it).
@@ -281,7 +282,7 @@ export const replan = (p: Project, q: Quest, x: {
   brief: string; tavern: string; files: string; remembered?: string; questBranch: string
   done: Task[]; failed: Task[]; left: Task[]; startAt: number
 }) => {
-  const doneText = x.done.map(t => `${t.n}. ${t.title}${t.summary ? `: ${t.summary}` : ""}`).join("\n")
+  const doneText = x.done.map(t => `${t.n}. ${t.title}${t.summary ? `: ${oneLine(t.summary, 2_000)}` : ""}`).join("\n")
   const failedText = x.failed.map(t => {
     const reasons = t.tried?.length ? t.tried : t.why ? [t.why] : ["failed"]
     const branch = t.run?.branch ? ` (origin/${t.run.branch})` : ""
@@ -304,7 +305,7 @@ ${ASK_RULE}
 ${json(PLAN_JSON)}`
 }
 
-export const party = (p: Project, q: Quest, t: Task, x: { base: string; branch: string; questBranch?: string; parked?: boolean; conflict?: string; afterQuests?: number[]; before: string[]; files: string; known?: string; needsProof?: boolean }) => {
+export const party = (p: Project, q: Quest, t: Task, x: { base: string; branch: string; questBranch?: string; parked?: boolean; conflict?: string; afterQuests?: number[]; before: string[]; files: string; known?: string; needsProof?: boolean; history?: string }) => {
   const questBranch = x.questBranch ?? x.base.replace(/^origin\//, "")
   const parked = x.parked
     ? `Unfinished work from an earlier try is on ${x.base}; bring in origin/${questBranch} if newer and continue.${x.conflict ? ` (Conflicting commits on origin/${x.conflict} were left out.)` : ""}`
@@ -319,7 +320,7 @@ export const party = (p: Project, q: Quest, t: Task, x: { base: string; branch: 
       ? `\nName at least one "proof" entry: a test command with before:true (fails on old code), or why + picture/page. Ichor runs it at your pushed commit.`
       : `\nIchor runs the proof itself at your pushed commit (you may add "proof" entries). If a plan command is wrong, answer done:false and say why.`
   const shape = t.role === "scout"
-    ? `{"done":true,"result":"one plain sentence, <=160 chars","summary":"full report: each claim with file:line or command+output"}`
+    ? `{"done":true,"result":"short answer, <=160 chars","summary":"full report in Markdown, <=20000 chars","suggests":[{"title":"","goal":""}]}`
     : `{"done":true,"result":"one plain sentence, <=160 chars","summary":"one sentence for next worker, <=300 chars","proof":[],"shots":[]}`
   return `Task ${t.n} of quest ${q.n} in "${p.name}" (${t.role ?? "builder"}). Branch ${x.branch} from ${x.base}.
 
@@ -330,7 +331,7 @@ Task: ${t.title}
 ${t.brief}
 Done means: ${t.done_means}
 ${part("Proof Ichor will run:", proveList)}${part("Changed since plan:", changed)}${part("Questions already answered:", answeredQuestions(q))}${part("Earlier tasks:", x.before.join("\n"))}${part("Known (verify; today wins):", x.known)}${part("Files:", x.files)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why)}
-${t.role === "scout" ? "Edit and push nothing; put all findings (file:line or command+output) in summary."
+${t.role === "scout" ? `Edit and push nothing; put all findings (file:line or command+output) in summary. "suggests": up to 8 things worth doing, each its own quest; [] when none.${x.history ?? ""}`
     : `Do only this task, commit, push: git push -u origin HEAD:${x.branch} (no other branch).${proofRule}
 Visible changes: save <=3 screenshots in $HOME/ichor/shots/ (never commit) as {"file":"/abs/path.png","what":"shows"}; else shots:[].`}
 ${ASK_RULE}

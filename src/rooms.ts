@@ -52,7 +52,7 @@ export function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | u
         : undefined
     }
     case "quest": {
-      const { id, n, project, room, title, state, plan, built, at, ended, questions } = doc as Docs["quest"]
+      const { id, n, project, room, title, state, plan, built, at, ended, report, questions } = doc as Docs["quest"]
       if (!inRoom(room)) return undefined
       const now = Date.now()
       const visible = questions
@@ -73,6 +73,7 @@ export function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | u
         }))
       return {
         id, n, project, room, title, state, at, ended, goal: "", round: 0, built,
+        report: report && { short: report.short, text: report.text, suggests: report.suggests.map(({ title, goal }) => ({ title, goal })), parts: report.parts?.map(({ title, text }) => ({ title, text })) },
         plan: plan && { summary: plan.summary, tests: [], risks: [], assumed: [] },
         ...(visible?.length && { questions: visible }),
       } as Docs["quest"]
