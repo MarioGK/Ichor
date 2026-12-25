@@ -1004,7 +1004,7 @@ export class ChromiumBrowser {
         await cdp("Page.navigate", { url })
       },
       eval: evalFn,
-      async waitFor(expr, label, ms = 10_000) {
+      async waitFor(expr, label, ms = 25_000) {
         const end = Date.now() + ms
         while (Date.now() < end) {
           if (await evalFn<boolean>(`Boolean(${expr})`)) return
@@ -1313,7 +1313,7 @@ export class WebKitBrowser {
         await evalFn(BOOTSTRAP_SCRIPT).catch(() => {})
       },
       eval: evalFn,
-      async waitFor(expr, label, ms = 10_000) {
+      async waitFor(expr, label, ms = 25_000) {
         const end = Date.now() + ms
         while (Date.now() < end) {
           try {

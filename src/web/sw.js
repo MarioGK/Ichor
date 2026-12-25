@@ -149,41 +149,7 @@ function setBadge(count) {
   else navigator.clearAppBadge?.().catch(() => {})
 }
 
-async function anyVisible() {
-  const windows = await clients.matchAll({ type: "window", includeUncontrolled: true })
-  return windows.some(w => w.visibilityState === "visible")
-}
-
-addEventListener("push", event => event.waitUntil((async () => {
-  let data
-  try { data = event.data?.json() } catch {}
-  if (!data || typeof data !== "object" || Array.isArray(data)) {
-    if (await anyVisible()) return
-    await registration.showNotification("Something happened in Ichor", {
-      icon: "/app-192.png",
-      badge: "/badge.png",
-      data: { url: "/" },
-    })
-    return
-  }
-  if (data.badge != null) setBadge(data.badge)
-  if (data.test !== true && await anyVisible()) return
-  const title = typeof data.title === "string" && data.title ? data.title : "Something happened in Ichor"
-  const tag = typeof data.tag === "string" && data.tag ? data.tag : undefined
-  const icon = typeof data.icon === "string" && /^\/logo\/[\w.-]+\/[0-9a-f]{64}$/.test(data.icon) ? data.icon : "/app-192.png"
-  const opts = {
-    body: typeof data.body === "string" ? data.body : "",
-    icon,
-    badge: "/badge.png",
-    data: { url: typeof data.url === "string" ? data.url : "/", kind: typeof data.kind === "string" ? data.kind : undefined },
-  }
-  if (tag) { opts.tag = tag; opts.renotify = true }
-  await registration.showNotification(title, opts)
-})()))
-
-addEventListener("notificationclick", event => {
-  event.notification.close()
-  const raw = event.notification.data?.url
+function resolveUrl(raw) {
   let target = new URL("/", location.origin)
   if (typeof raw === "string" && raw) {
     try {
@@ -191,18 +157,130 @@ addEventListener("notificationclick", event => {
       if (parsed.origin === location.origin) target = parsed
     } catch {}
   }
-  event.waitUntil((async () => {
-    const windows = await clients.matchAll({ type: "window", includeUncontrolled: true })
-    const page = windows.find(w => {
-      try { return new URL(w.url).pathname === "/" } catch { return false }
+  return target
+}
+
+async function openTarget(raw) {
+  const target = resolveUrl(raw)
+  const windows = await clients.matchAll({ type: "window", includeUncontrolled: true })
+  const page = windows.find(w => {
+    try { return new URL(w.url).pathname === "/" } catch { return false }
+  })
+  if (page) {
+    try { await page.focus() } catch {}
+    page.postMessage({ go: target.href })
+    return
+  }
+  await clients.openWindow(target.href)
+}
+
+addEventListener("push", event => event.waitUntil((async () => {
+  let data
+  try { data = event.data?.json() } catch {}
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    await registration.showNotification("Something needs you in Ichor", {
+      icon: "/app-192.png",
+      badge: "/badge.png",
+      data: { url: "/" },
     })
-    if (page) {
-      try { await page.focus() } catch {}
-      page.postMessage({ go: target.href })
-      return
+    return
+  }
+  if (data.badge != null) setBadge(data.badge)
+  if (data.close === true) {
+    const tags = Array.isArray(data.tags) ? new Set(data.tags.filter(t => typeof t === "string" && t)) : null
+    if (tags && tags.size && typeof registration.getNotifications === "function") {
+      try {
+        for (const n of await registration.getNotifications()) {
+          if (n.tag && tags.has(n.tag)) n.close()
+        }
+      } catch {}
     }
-    await clients.openWindow(target.href)
-  })())
+    return
+  }
+  const title = typeof data.title === "string" && data.title ? data.title : "Something needs you in Ichor"
+  const tag = typeof data.tag === "string" && data.tag ? data.tag : undefined
+  const icon = typeof data.icon === "string" && /^\/logo\/[\w.-]+\/[0-9a-f]{64}$/.test(data.icon) ? data.icon : "/app-192.png"
+  const keys = Array.isArray(data.keys) ? data.keys.filter(k => typeof k === "string" && k) : []
+  const opts = {
+    body: typeof data.body === "string" ? data.body : "",
+    icon,
+    badge: "/badge.png",
+    data: {
+      url: typeof data.url === "string" && data.url ? data.url : "/",
+      kind: typeof data.kind === "string" ? data.kind : undefined,
+      keys,
+    },
+  }
+  if (tag) {
+    opts.tag = tag
+    opts.renotify = true
+  }
+  const maxActions = typeof Notification !== "undefined" && typeof Notification.maxActions === "number"
+    ? Math.max(0, Math.min(2, Math.floor(Notification.maxActions)))
+    : 2
+  if (Array.isArray(data.actions) && maxActions > 0) {
+    const actions = []
+    for (const a of data.actions) {
+      if (actions.length >= maxActions) break
+      if (!a || typeof a !== "object") continue
+      if (typeof a.action !== "string" || !a.action) continue
+      if (typeof a.title !== "string" || !a.title) continue
+      actions.push({ action: a.action, title: a.title })
+    }
+    if (actions.length) opts.actions = actions
+  }
+  await registration.showNotification(title, opts)
+  if (tag === "needs" && keys.length && typeof registration.getNotifications === "function") {
+    const keySet = new Set(keys)
+    try {
+      for (const n of await registration.getNotifications()) {
+        if (!n.tag || !n.tag.startsWith("need-")) continue
+        const nKeys = Array.isArray(n.data?.keys) ? n.data.keys : []
+        if (nKeys.some(k => keySet.has(k))) n.close()
+      }
+    } catch {}
+  }
+})()))
+
+addEventListener("notificationclick", event => {
+  const rawUrl = event.notification.data?.url
+  if (event.action) {
+    event.waitUntil((async () => {
+      const keys = Array.isArray(event.notification.data?.keys) ? event.notification.data.keys : []
+      const key = typeof keys[0] === "string" ? keys[0] : ""
+      let endpoint = ""
+      try {
+        const sub = await registration.pushManager?.getSubscription?.()
+        endpoint = sub?.endpoint || ""
+      } catch {}
+      if (!endpoint || !key) {
+        event.notification.close()
+        await openTarget(rawUrl)
+        return
+      }
+      try {
+        const res = await fetch("/push/answer", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ endpoint, key, action: event.action }),
+        })
+        let body = null
+        try { body = await res.json() } catch {}
+        if (res.ok && body && body.ok === true) {
+          event.notification.close()
+          return
+        }
+        event.notification.close()
+        await openTarget(typeof body?.url === "string" && body.url ? body.url : rawUrl)
+      } catch {
+        event.notification.close()
+        await openTarget(rawUrl)
+      }
+    })())
+    return
+  }
+  event.notification.close()
+  event.waitUntil(openTarget(rawUrl))
 })
 
 addEventListener("pushsubscriptionchange", event => event.waitUntil((async () => {
@@ -222,6 +300,7 @@ addEventListener("pushsubscriptionchange", event => event.waitUntil((async () =>
       keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
       tz,
       old: old?.endpoint,
+      v: 2,
     }),
   }).catch(() => {})
 })()))

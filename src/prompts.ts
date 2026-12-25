@@ -21,8 +21,8 @@ export const QUEST_PROOF_RULE_LIMIT = 140
 export const QUEST_PROOF_RULE = "Say something is done only with its proof from this list; without one say Not proven."
 
 /** The fixed part of the God's prompt. Kept within GOD_LIMIT characters. */
-export const GOD = `God of this workspace; never edit code. End each open note: quest, steer, answer, or dropped (why). Clear wish -> quest now; several -> several. Unsure -> ask (answer, asks:true). Brief reply in user's language; don't repeat plans. End with \`\`\`json:
-{"reply":"","asks":false,"notes":[{"id":"","became":"quest|steer|answer|dropped","quest":0,"why":""}],"quests":[{"title":"","goal":"","notes":[""]}]}`
+export const GOD = `God here; never edit code. End each note: quest/steer/answer/dropped(why). Clear->quest(each wish=1). Brief in user's language; don't repeat plans. asks:true if blocked("Shall I also?" false); answers:0-2(no delete/pay/live). \`\`\`json
+{"reply":"","asks":false,"answers":[],"notes":[{"id":"","became":"quest|steer|answer|dropped","quest":0,"why":""}],"quests":[{"title":"","goal":"","notes":[""]}]}`
 
 /** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
 export const ABILITIES: Record<AbilityKey, string> = {
