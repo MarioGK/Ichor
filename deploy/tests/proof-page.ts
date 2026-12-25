@@ -3,7 +3,7 @@
  * - ProofList comes before What was built, Tasks, and What was asked in every state from working on
  * - the word "Proven" and the green mark (data-proof="proven") appear ONLY for a run/page verified by Ichor
  * - "Not proven" is visible outside of closed Details (inside visible row summary, never hidden in Details)
- * - a claim of the Judge without proof is NEVER green and shows "Not proven" + "The Judge says:"
+ * - a claim of the Angel without proof is NEVER green and shows "Not proven" + "The Angel says:"
  * - picture-only rows show "See the picture", NOT green, and are never duplicated in Shots
  * - output with HTML tags is escaped and shown as plain text only (never HTML or Markdown)
  * - > 6 rows put non-proven rows first (up to 6) with a button for the rest
@@ -23,7 +23,7 @@ import { guest, type Scope } from "../../src/rooms.ts"
 import { taskSay, usual } from "../../src/status.ts"
 import type { Proof, Quest, Task } from "../../src/types.ts"
 import { QuestCardView } from "../../src/web/quest.tsx"
-import { QuestPageView, type QuestPageViewProps } from "../../src/web/questpage.tsx"
+import { QuestPageView, type QuestPageViewProps } from "../../src/web/game/quest.tsx"
 import { byKey, leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -148,15 +148,17 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
   for (const key of ["proof_all", "proof_partial", "proof_running", "proof_failed", "proof_picture", "proof_legacy", "proof_many", "proof_long", "working_tasks", "judging", "push_ask", "going", "delivered"] as const) {
     const q = byKey[key]!
     const html = renderPage(q)
-    const heroIdx = html.indexOf('aria-label="Quest status"')
+    const heroIdx = html.indexOf(q.state === "delivered" ? 'data-live="true"' : 'class="gk-plate gq-hud')
     const proofIdx = html.indexOf('data-target="proof"')
     const builtIdx = html.indexOf('data-target="built"')
-    const tasksIdx = html.indexOf('aria-label="Tasks"')
-    const askedIdx = html.indexOf('data-target="asked"')
+    const tasksIdx = html.indexOf('aria-label="Parts map"')
+    // The page holds "What was asked" twice: for wide screens up in the first column, for phones at the end.
+    const askedIdx = html.lastIndexOf('data-target="asked"')
 
-    need(heroIdx > 0 && proofIdx > heroIdx, `${key}: ProofList must come after quest status hero`)
-    if (builtIdx > 0) need(proofIdx < builtIdx, `${key}: ProofList must come before What was built`)
-    if (tasksIdx > 0) need(proofIdx < tasksIdx, `${key}: ProofList must come before Tasks`)
+    need(heroIdx > 0 && proofIdx > heroIdx, `${key}: ProofList must come after the quest's head`)
+    // A live quest leads with what was built and Try it; the proof follows right under it.
+    if (q.state === "delivered") need(builtIdx > 0 && builtIdx < proofIdx, `${key}: proof comes right under what was built`)
+    if (tasksIdx > 0) need(proofIdx < tasksIdx, `${key}: ProofList must come before the parts`)
     if (askedIdx > 0) need(proofIdx < askedIdx, `${key}: ProofList must come before What was asked`)
   }
 
@@ -195,7 +197,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
   need(openHtml.includes("FAIL: exportText is not defined"), "proof_all opened: missing old code output")
 }
 
-// 3. Partial proof (proof_partial): 1 of 3 proven, Judge claim without proof is NOT green and shows Not proven + The Judge says:,
+// 3. Partial proof (proof_partial): 1 of 3 proven, Judge claim without proof is NOT green and shows Not proven + The Angel says:,
 //    picture row is NOT green and shows See the picture, and picture is NOT duplicated in Shots.
 {
   const q = byKey.proof_partial!
@@ -206,7 +208,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
   need(vis.includes('class="proof-badge" data-proof="picture">See the picture<'), "proof_partial: missing See the picture for P2")
   need(vis.includes('class="proof-badge" data-proof="not">Not proven<'), "proof_partial: Not proven must be visible outside closed Details")
   need(vis.includes("No proof was named for this."), "proof_partial: missing reason for unproven Judge claim")
-  need(vis.includes("The Judge says: Clicked export on a big sample and it looked responsive."), "proof_partial: missing quiet Judge quote")
+  need(vis.includes("The Angel says: Clicked export on a big sample and it looked responsive."), "proof_partial: missing quiet Judge quote")
 
   // Picture already shown by proof row must NOT be rendered a second time in Shots outside ProofList.
   const proofEnd = html.indexOf("</section>", html.indexOf('data-target="proof"'))
@@ -236,7 +238,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
   need(!html.includes(">Proven<"), "Judge claim / forged ok / picture only must NEVER show Proven badge")
   need(vis.includes("0 of 3 proven"), "fakeQuest: expected 0 of 3 proven")
   need(vis.includes("Not proven"), "fakeQuest: Not proven must be visible outside closed Details")
-  need(vis.includes("The Judge says: I looked at the diff and everything is great!"), "fakeQuest: missing The Judge says:")
+  need(vis.includes("The Angel says: I looked at the diff and everything is great!"), "fakeQuest: missing The Angel says:")
   need(vis.includes("See the picture"), "fakeQuest: picture row must say See the picture")
 }
 
@@ -289,11 +291,15 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
   const vis = visibleOnPage(html)
   need(vis.includes("0 of 2 proven"), "proof_legacy: expected 0 of 2 proven")
   need(vis.includes("Not proven") && vis.includes("Its plan named no proof."), "proof_legacy: Not proven must be visible for pre-proof tasks")
-  need(!html.includes('class="checked-tag"'), "task Details must not have green checked-tag")
-  need(!html.includes(">What was checked<"), "task Details must not label helper note as What was checked")
-  need(!html.includes(">Full summary<"), "task Details must rename Full summary to Note for the next one")
-  need(html.includes("Helper&#x27;s note") || html.includes("Helper's note"), "task Details missing Helper's note")
-  need(html.includes("Note for the next one"), "task Details missing Note for the next one")
+  // The parts' own notes show once a part is opened.
+  const noted = tasks.find(t => t.quest === q.id && t.checked && t.summary)
+  need(noted, "proof_legacy: needs a part with a helper's note and a summary")
+  const part = renderPage(q, { target: `task/${noted.id}` })
+  need(!part.includes('class="jf-proof-ok'), "a helper's note must never carry the green mark")
+  need(!part.includes(">What was checked<"), "task Details must not label helper note as What was checked")
+  need(!part.includes(">Full summary<"), "task Details must rename Full summary to Note for the next one")
+  need(part.includes("Helper&#x27;s note") || part.includes("Helper's note"), "task Details missing Helper's note")
+  need(part.includes("Note for the next one"), "task Details missing Note for the next one")
 }
 
 // 9. More than 6 rows (proof_many, 25 asked things): shows 6 initially, ALL non-proven first, and "Show 19 more".

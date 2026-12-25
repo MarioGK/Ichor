@@ -121,22 +121,45 @@ export function reserve(server: string, title: string) {
   return () => void reserved.delete(r)
 }
 
-/** How much room a server has, from 0 (full) to 1. */
-export function room(s: Server, quest?: string): number {
+function serverHeadroom(s: Server) {
   const l = s.load
-  if (!s.on || (s.rented && s.rented.state !== "awake") || !l?.online || Date.now() - l.at > STALE_MS) return 0
+  if (!s.on || (s.rented && s.rented.state !== "awake") || !l?.online || Date.now() - l.at > STALE_MS) return undefined
   const least = Math.min(LEAST_GB, l.totalGb * 0.2)
-  if (l.freeGb < least || (l.diskGb !== undefined && l.diskGb < LEAST_DISK_GB)) return 0
+  if (l.freeGb < least || (l.diskGb !== undefined && l.diskGb < LEAST_DISK_GB)) return undefined
   const here = work().filter(x => x.run.server === s.id)
   const held = [...reserved].filter(x => x.server === s.id)
   const warming = here.filter(x => Date.now() - x.run.started < WARMING_MS).length + held.length
-  const cpu = 1 - (l.load1 + warming * 2) / (l.cores * 1.25)
-  const memory = (l.freeGb - least - warming * 1.5) / l.totalGb
+  const cpuHead = l.cores * 1.25 - l.load1 - warming * 2
+  const memHead = l.freeGb - least - warming * 1.5
+  return { l, here, held, cpuHead, memHead }
+}
+
+/** How much room a server has, from 0 (full) to 1. */
+export function room(s: Server, quest?: string): number {
+  const h = serverHeadroom(s)
+  if (!h) return 0
+  const cpu = h.cpuHead / (h.l.cores * 1.25)
+  const memory = h.memHead / h.l.totalGb
   const best = Math.min(cpu, memory * 2, 1)
   if (best <= 0) return 0
   // Tasks of one quest prefer different servers.
-  const siblings = quest ? [...here, ...held].filter(x => x.quest === quest).length : 0
+  const siblings = quest ? [...h.here, ...h.held].filter(x => x.quest === quest).length : 0
   return Math.max(0.01, best - siblings * 0.15)
+}
+
+/** How many more agents fit on one server right now. */
+export function agentsFitOn(s: Server): number {
+  const h = serverHeadroom(s)
+  if (!h) return 0
+  const atWork = h.here.length + h.held.length
+  return Math.max(0, Math.floor(Math.min(h.cpuHead / 2, h.memHead / 1.5, h.l.cores - atWork)))
+}
+
+/** How many more agents fit on the servers a project may use. */
+export function agentsFit(p: Project): number {
+  let sum = 0
+  for (const s of all("server")) if (allowed(p, s)) sum += agentsFitOn(s)
+  return sum
 }
 
 const waiting = new Map<string, number>()

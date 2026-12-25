@@ -129,7 +129,7 @@ function ChatModelsInner({
 const QUEST_TIERS: readonly [Exclude<Tier, "god">, string][] = [
   ["leader", "Leader"],
   ["party", "Party"],
-  ["judge", "Judge"],
+  ["judge", "Angel"],
   ["helper", "Helpers"],
 ]
 

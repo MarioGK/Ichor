@@ -1,6 +1,6 @@
 /**
  * Checks for the model selectors in the God's chat head, rooms, quest page, and at a limit
- * (src/web/model-places.tsx, src/web/models.css, and minimal integrations in chat.tsx, questpage.tsx, now.tsx):
+ * (src/web/model-places.tsx, src/web/models.css, and minimal integrations in game/chat.tsx, game/quest.tsx, game/board.tsx, now.tsx):
  * 1. Static audit: no "T3 Code" in UI text, no unsafe HTML injection, minimal shared-file diffs,
  *    legacy display functions (shortModel, formatModelName, formatModel) left untouched.
  * 2. SSR checks (in the way of deploy/tests/questpage.ts):
@@ -41,7 +41,7 @@ import type { Project, Quest, Room, Settings } from "../../src/types.ts"
 import { ChatModels, LimitModels, QuestModels } from "../../src/web/model-places.tsx"
 import { mergeModels, type ModelsHook } from "../../src/web/models.tsx"
 import { MainButton } from "../../src/web/now.tsx"
-import { QuestPageView } from "../../src/web/questpage.tsx"
+import { QuestPageView } from "../../src/web/game/quest.tsx"
 import { findChromium } from "../logo-shots.ts"
 
 const REPO = resolve(import.meta.dir, "../..")
@@ -153,7 +153,7 @@ function makeCatalog(list: ModelList = sampleList): ModelsHook {
   const placesSrc = readFileSync(join(REPO, "src/web/model-places.tsx"), "utf8")
   const cssSrc = readFileSync(join(REPO, "src/web/models.css"), "utf8")
   const promisesSrc = readFileSync(join(REPO, "src/web/promises.tsx"), "utf8")
-  const historySrc = readFileSync(join(REPO, "src/web/history.tsx"), "utf8")
+  const historySrc = readFileSync(join(REPO, "src/web/game/history.tsx"), "utf8")
 
   need(!/\bT3 Code\b/i.test(placesSrc), "model-places.tsx must never mention T3 Code")
   need(!placesSrc.includes("dangerouslySetInnerHTML"), "model-places.tsx must not use dangerouslySetInnerHTML")
@@ -333,6 +333,7 @@ function makeCatalog(list: ModelList = sampleList): ModelsHook {
     backShort: "Board",
     now: NOW,
     tell: () => true,
+    target: "details",
   }))
   need(qpHtml.includes('<details class="qp-detail-block mp-quest-models" data-target="models">') && qpHtml.includes("Models for this quest"),
     "QuestPageView must render closed Models for this quest inside Details")
@@ -845,18 +846,18 @@ async function runBrowserChecks(writeShots: boolean) {
     await waitFor(cdp, `document.querySelector(".mp-head-btn")?.textContent?.includes("Claude Opus 5.6")`, "Forge chat head model loaded")
 
     // Verify repo address stays on desktop, bar-top height is normal, tap target >= 44px.
-    const deskHead = await cdp.eval<{ repoVisible: boolean; barH: number; btnH: number; noOverflow: boolean }>(`(() => {
-      const bar = document.querySelector(".chatpane .bar-top");
-      const small = bar.querySelector(".who > small");
+    const deskHead = await cdp.eval<{ statusVisible: boolean; barH: number; btnH: number; noOverflow: boolean }>(`(() => {
+      const bar = document.querySelector(".gchat-head");
+      const small = bar.querySelector(".gchat-head-line");
       const btn = bar.querySelector(".mp-head-btn");
       return {
-        repoVisible: Boolean(small && getComputedStyle(small).display !== "none" && small.textContent.includes("github.com/acme/forge")),
+        statusVisible: Boolean(small && getComputedStyle(small).display !== "none" && small.textContent),
         barH: Math.round(bar.getBoundingClientRect().height),
         btnH: Math.round(btn.getBoundingClientRect().height),
         noOverflow: document.documentElement.scrollWidth <= window.innerWidth,
       };
     })()`)
-    need(deskHead.repoVisible, "Desktop chat head must keep the repository address visible")
+    need(deskHead.statusVisible, "Desktop chat head must keep its status line visible")
     need(deskHead.barH <= 64, `Desktop bar-top must not grow taller, saw ${deskHead.barH}px`)
     need(deskHead.btnH >= 44, `Chat head model tap target must be >= 44px, saw ${deskHead.btnH}px`)
     need(deskHead.noOverflow, "Desktop chat must not overflow horizontally")
@@ -880,9 +881,9 @@ async function runBrowserChecks(writeShots: boolean) {
     await cdp.eval(`[...document.querySelectorAll(".mp-level-btn")].find(b => b.textContent.includes("High")).click()`)
     await waitFor(cdp, `!document.querySelector(".mp-popover")`, "popover closed")
     await waitFor(cdp, `document.querySelector(".mp-head-btn")?.textContent?.includes("Gemini Neon, high")`, "Forge God updated in head")
-    await waitFor(cdp, `document.querySelector(".stream")?.textContent?.includes("From your next message on I think with Gemini Neon, high.")`,
+    await waitFor(cdp, `document.querySelector(".gchat-stream")?.textContent?.includes("From your next message on I think with Gemini Neon, high.")`,
       "Server posted one chat line in workspace chat")
-    const workspaceToast = await cdp.eval<string>(`document.querySelector(".notices .calm")?.textContent || ""`)
+    const workspaceToast = await cdp.eval<string>(`document.querySelector(".gt-notices")?.textContent || ""`)
     need(!workspaceToast.includes("thinks with"), `Workspace chat must not show a second client notice, saw: ${workspaceToast}`)
 
     // --- B. Waiting quest at a limit in a card (verify no card open & no clipping by card overflow!) ---
@@ -900,7 +901,7 @@ async function runBrowserChecks(writeShots: boolean) {
       const text = pop.textContent || "";
       const groups = [...pop.querySelectorAll(".mp-group-head")].map(el => el.textContent);
       return {
-        stayed: location.hash === window.__hashBefore && !document.querySelector(".questpage"),
+        stayed: location.hash === window.__hashBefore && !document.querySelector(".gq-page"),
         inBody: pop.parentElement === document.body,
         notClipped: popRect.height >= 200 && popRect.width >= 300,
         allowedTop: groups[0] === "Allowed models",
@@ -920,10 +921,18 @@ async function runBrowserChecks(writeShots: boolean) {
     await waitFor(cdp, `!document.querySelector(".mp-popover")`, "Limit popover closed")
     await waitFor(cdp, `!document.querySelector('[data-quest="q-wants"] .mp-limit-trigger')`, "Choosing model ends the limit wait")
 
+    const openDetails = async () => {
+      await waitFor(cdp!, `document.querySelector(".gq-page")`, "quest page")
+      // A finished quest keeps its details one fold deeper.
+      await cdp!.eval(`document.querySelector(".gq-victory-shell > .gq-fold:not([open]) > summary")?.click()`)
+      await waitFor(cdp!, `[...document.querySelectorAll(".gq-dev-details > summary")].some(x => x.offsetParent)`, "Developer details offered")
+      await cdp!.eval(`(() => { const d = [...document.querySelectorAll(".gq-dev-details")].find(x => x.offsetParent); if (!d.open) d.querySelector("summary").click() })()`)
+    }
+
     // --- C. Quest page: pre-plan (Leader shown), post-plan (Leader hidden, set & take back), finished (hidden) ---
     await cdp.eval(`location.hash = "w/w-forge/quest/q-pre"`)
     await waitFor(cdp, `document.querySelector('[data-quest="q-pre"]')`, "Pre-plan quest page mounted")
-    await cdp.eval(`document.querySelector(".qp-details > summary").click()`)
+    await openDetails()
     await waitFor(cdp, `document.querySelector(".mp-quest-models")`, "Models for this quest present")
     const preClosed = await cdp.eval<boolean>(`!document.querySelector(".mp-quest-models").open`)
     need(preClosed, "Models for this quest must be closed at first")
@@ -933,7 +942,7 @@ async function runBrowserChecks(writeShots: boolean) {
     // Switch to post-plan quest q-work -> Leader hidden, set Party to Gemini Helium, then take it back!
     await cdp.eval(`location.hash = "w/w-forge/quest/q-work"`)
     await waitFor(cdp, `document.querySelector('[data-quest="q-work"]')`, "Post-plan quest page mounted")
-    await cdp.eval(`document.querySelector(".qp-details > summary").click()`)
+    await openDetails()
     await waitFor(cdp, `document.querySelector(".mp-quest-models")`, "Models for this quest present on q-work")
     await cdp.eval(`document.querySelector(".mp-quest-models > summary").click()`)
     await waitFor(cdp, `document.querySelector('.mp-qm-row[data-tier="party"]')`, "Party row open on q-work")
@@ -967,7 +976,7 @@ async function runBrowserChecks(writeShots: boolean) {
     // Finished quest q-done must NOT show Models for this quest
     await cdp.eval(`location.hash = "w/w-forge/quest/q-done"`)
     await waitFor(cdp, `document.querySelector('[data-quest="q-done"]')`, "Finished quest page mounted")
-    await cdp.eval(`document.querySelector(".qp-details > summary").click()`)
+    await openDetails()
     await Bun.sleep(80)
     const doneHasModels = await cdp.eval<boolean>(`Boolean(document.querySelector(".mp-quest-models"))`)
     need(!doneHasModels, "Finished quest must not show Models for this quest")
@@ -994,7 +1003,7 @@ async function runBrowserChecks(writeShots: boolean) {
     await waitFor(cdp, `document.querySelector(".mp-levels")?.textContent?.includes("Claude Haiku 5.5")`, "Haiku levels shown")
     await cdp.eval(`[...document.querySelectorAll(".mp-level-btn")].find(b => b.textContent.includes("Low")).click()`)
     await waitFor(cdp, `!document.querySelector(".mp-popover")`, "Room popover closed")
-    await waitFor(cdp, `document.querySelector(".notices .calm")?.textContent?.includes("God of Forge thinks with Claude Haiku 5.5, low")`,
+    await waitFor(cdp, `document.querySelector(".gt-notices")?.textContent?.includes("God of Forge thinks with Claude Haiku 5.5, low")`,
       "Room model change must show short notice() to owner")
 
     // --- F. Phone 360px & 390px (dark & light) with long model name (w-lantern and multi-God room) ---
@@ -1005,29 +1014,28 @@ async function runBrowserChecks(writeShots: boolean) {
         await cdp.eval(`location.hash = "w/w-lantern/chat"`)
         await waitFor(cdp, `document.querySelector(".mp-head-btn")?.textContent?.includes("extremely-long")`, `Lantern loaded at ${width}px ${scheme}`)
         await Bun.sleep(100)
-        const check = await cdp.eval<{ barH: number; whoH: number; tuneH: number; btnH: number; noHoriz: boolean; settingsInView: boolean; singleLine: boolean }>(`(() => {
-          const bar = document.querySelector(".chatpane .bar-top");
-          const who = bar.querySelector(".who");
+        const check = await cdp.eval<{ barH: number; btnH: number; noHoriz: boolean; settingsInView: boolean; twoLines: boolean; nameWidth: number }>(`(() => {
+          const bar = document.querySelector(".gchat-head");
           const btn = bar.querySelector(".mp-head-btn");
           const val = btn.querySelector(".mp-trigger-val");
-          const tune = bar.querySelector(".fresh-menu-btn") || bar.querySelector('[aria-label^="Settings"]');
-          const barRect = bar.getBoundingClientRect();
+          const tune = bar.querySelector('[aria-label^="Settings"]');
           const tuneRect = tune.getBoundingClientRect();
           return {
-            barH: Math.round(barRect.height),
-            whoH: Math.round(who.getBoundingClientRect().height),
-            tuneH: Math.round(tuneRect.height),
+            barH: Math.round(bar.getBoundingClientRect().height),
             btnH: Math.round(btn.getBoundingClientRect().height),
             noHoriz: document.documentElement.scrollWidth <= window.innerWidth && bar.scrollWidth <= window.innerWidth,
             settingsInView: tuneRect.right <= window.innerWidth + 1 && tuneRect.left >= 0,
-            singleLine: val.getBoundingClientRect().height <= 24,
+            twoLines: val.getBoundingClientRect().height <= 32,
+            // The name of the workspace and the status stay readable beside the model.
+            nameWidth: Math.round(bar.querySelector(".gchat-head-who").getBoundingClientRect().width),
           };
         })()`)
-        need(check.barH <= 61 && check.whoH <= 44 && check.whoH <= check.tuneH, `Phone ${width}px ${scheme} bar-top must not grow taller, saw bar=${check.barH}px who=${check.whoH}px icon=${check.tuneH}px`)
+        need(check.barH <= 61, `Phone ${width}px ${scheme} head must not grow taller, saw ${check.barH}px`)
         need(check.btnH >= 44, `Phone ${width}px ${scheme} tap target must be >= 44px, saw ${check.btnH}px`)
         need(check.noHoriz, `Phone ${width}px ${scheme} must not overflow horizontally`)
         need(check.settingsInView, `Phone ${width}px ${scheme} right header button must not be pushed out`)
-        need(check.singleLine, `Phone ${width}px ${scheme} long model name must not wrap`)
+        need(check.twoLines, `Phone ${width}px ${scheme} long model name must end after two lines`)
+        need(check.nameWidth >= 90, `Phone ${width}px ${scheme} name must keep 90px beside the model, saw ${check.nameWidth}px`)
       }
     }
 
@@ -1054,20 +1062,18 @@ async function runBrowserChecks(writeShots: boolean) {
     // Check 360px multi-God room (no wrap, no overflow, bar-top does not grow taller than 44px phone icons)
     await cdp.eval(`location.hash = "r/${srv.roomId}"`)
     await waitFor(cdp, `document.querySelectorAll(".mp-head-btn").length === 2`, "360px multi-God room loaded")
-    const roomPhone = await cdp.eval<{ barH: number; whoH: number; iconH: number; noHoriz: boolean; minBtnH: number }>(`(() => {
-      const bar = document.querySelector(".chatpane .bar-top");
-      const who = bar.querySelector(".who");
-      const icon = bar.querySelector(".icon-button");
-      const btns = [...bar.querySelectorAll(".mp-head-btn")];
+    const roomPhone = await cdp.eval<{ barH: number; noHoriz: boolean; minBtnH: number; minBtnW: number }>(`(() => {
+      const bar = document.querySelector(".gchat-head");
+      const btns = [...bar.querySelectorAll(".mp-head-btn")].map(b => b.getBoundingClientRect());
       return {
         barH: Math.round(bar.getBoundingClientRect().height),
-        whoH: Math.round(who.getBoundingClientRect().height),
-        iconH: Math.round(icon.getBoundingClientRect().height),
         noHoriz: document.documentElement.scrollWidth <= window.innerWidth && bar.scrollWidth <= window.innerWidth,
-        minBtnH: Math.min(...btns.map(b => Math.round(b.getBoundingClientRect().height))),
+        minBtnH: Math.min(...btns.map(r => Math.round(r.height))),
+        minBtnW: Math.min(...btns.map(r => Math.round(r.width))),
       };
     })()`)
-    need(roomPhone.barH <= 61 && roomPhone.whoH <= 44 && roomPhone.whoH <= roomPhone.iconH && roomPhone.noHoriz && roomPhone.minBtnH >= 44,
+    // Two Gods take one row of their own under the name.
+    need(roomPhone.barH <= 106 && roomPhone.noHoriz && roomPhone.minBtnH >= 44 && roomPhone.minBtnW >= 140,
       `360px multi-God room layout failed: ${JSON.stringify(roomPhone)}`)
 
     // --- G. Guest in the room: ZERO model UI, ZERO empty space, ZERO /models requests! ---
@@ -1085,12 +1091,12 @@ async function runBrowserChecks(writeShots: boolean) {
     })
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false })
     await cdp.send("Page.navigate", { url: `${srv.baseUrl}/#r/${srv.roomId}` })
-    await waitFor(cdp, `document.querySelector(".chatpane .bar-top h1")?.textContent?.includes("Hall of Lanterns")`, "Guest room mounted")
+    await waitFor(cdp, `document.querySelector(".gchat-head h1")?.textContent?.includes("Hall of Lanterns")`, "Guest room mounted")
     await waitFor(cdp, `document.querySelector('[aria-label="All rooms"]')`, "Confirmed signed in as guest")
     await Bun.sleep(250)
 
     const guestCheck = await cdp.eval<{ hasModelsEl: boolean; hasBtn: boolean; hasModelText: boolean; modelFetches: number }>(`(() => {
-      const head = document.querySelector(".chatpane .bar-top");
+      const head = document.querySelector(".gchat-head");
       const text = head.textContent || "";
       return {
         hasModelsEl: Boolean(document.querySelector(".mp-head-models, .mp-head-btn, .mp-head-static")),
