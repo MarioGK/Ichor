@@ -91,7 +91,7 @@ function historyReport(p: Project, max: number): string {
   return clipSection(out, max)
 }
 
-function pastDecisions(p: Project): string {
+function pastDecisions(p: Project, includeCut = false): string {
   const lines: string[] = []
   for (const m of existingSuggestions(p.id)) {
     if (m.suggest) lines.push(promptLine(m.suggest))
@@ -101,8 +101,10 @@ function pastDecisions(p: Project): string {
       if (!c.startsWith("Suggested:")) lines.push(`- [taken back] ${c}`)
     }
   }
-  for (const tb of takenBackCut()) {
-    lines.push(`- [taken back] ${tb.why}`)
+  if (includeCut) {
+    for (const tb of takenBackCut()) {
+      lines.push(`- [taken back] ${tb.why}`)
+    }
   }
   for (const r of ofProject(p.id, "improve").filter(r => r.state === "done").slice(0, 5)) {
     for (const c of r.changes ?? []) {
@@ -165,7 +167,7 @@ Current rule: ${describeServers(p.rule, p.servers)} (rule=${p.rule}, servers=${J
 Own servers: ${serversLine}
 Ichor workspace for wishes: ${ichor ? ichor.name : "none (do not propose wish)"}`
 
-  const priorSec = clipSection(`## Refused, taken back, already done, or still open\n${pastDecisions(p)}`, 4_000)
+  const priorSec = clipSection(`## Refused, taken back, already done, or still open\n${pastDecisions(p, canCut)}`, 4_000)
 
   const leadersSec = clipSection(
     crew.length

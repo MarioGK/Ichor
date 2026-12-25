@@ -317,16 +317,67 @@ const learnBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
   const promptNoSkill = care.ask(proj, "improve")
   need(!promptNoSkill.includes("## How wishes are cut") && !promptNoSkill.includes('"kind":"cut"'), "Prompt must not mention cut without the skill.")
 
-  // 6c. Folder on WITH the skill, but NO delivered quests (only stopped) -> no cut section, cut change dropped.
+  // 6c. Folder on WITH the skill, but NO delivered quests (only stopped) -> prompt matches folder-off prompt and cut change is dropped.
   await runHomeTickUntilIdle(() => home.readCached(cut.CUT_PATH) === cut.CUT_SKILL)
   const promptNoDeliv = care.ask(proj, "improve")
-  need(!promptNoDeliv.includes("## How wishes are cut") && !promptNoDeliv.includes('"kind":"cut"'), "Prompt must not mention cut with 0 delivered quests.")
+  need(promptNoDeliv === promptOff, "Prompt with skill present and 0 delivered quests must match folder-off prompt.")
   const rNoDeliv: Routine = save("routine", { id: "r-nodeliv", project: proj.id, kind: "improve", state: "running", at: now - 79 * M })
   const resNoDeliv = care.apply(proj, rNoDeliv, {
     changes: [{ kind: "cut", old: "One clear topic stays one quest.", new: "Keep one topic as one quest.", why: "Q1" }],
   })
   need(resNoDeliv.changes.length === 0, `Cut change must be dropped with 0 delivered quests: ${JSON.stringify(resNoDeliv.changes)}`)
   remove("routine", rNoDeliv.id)
+
+  // 6d. Even when a cut-a-wish commit was taken back in folder history, prompt stays identical to folder-off
+  // when there are 0 delivered quests OR when the skill itself was taken back (removed).
+  const tbGateBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
+  setHomeUrl(tbGateBare)
+  await runHomeTickUntilIdle(() => home.readCached(cut.CUT_PATH) === cut.CUT_SKILL)
+  const editTmp = await home.save(
+    [{ op: "replace", path: cut.CUT_PATH, old: "- One clear topic stays one quest.", text: "- One topic stays one quest." }],
+    "Update cut-a-wish: temp edit before take-back",
+    "Ichor",
+    "temp-tb-edit",
+  )
+  need(editTmp.ok && editTmp.commit, `Temp cut edit failed: ${JSON.stringify(editTmp)}`)
+  const tbEdit = await home.takeBack(editTmp.commit, "the owner")
+  need(tbEdit.ok, `Temp cut takeBack failed: ${JSON.stringify(tbEdit)}`)
+  need(home.takenBackCut().length === 1, "Expected 1 taken-back cut commit in cache.")
+  // Skill present + taken-back commit in history + 0 delivered quests -> prompt must NOT leak [taken back]!
+  const promptTbNoDeliv = care.ask(proj, "improve")
+  need(promptTbNoDeliv === promptOff, `Prompt with taken-back cut and 0 delivered quests must match folder-off prompt:\n${promptTbNoDeliv}`)
+
+  // Take back the seed commit itself -> skill absent, history still has 'Take back' commits -> prompt must NOT leak [taken back] even with a delivered quest!
+  const tbSeedBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
+  setHomeUrl(tbSeedBare)
+  await runHomeTickUntilIdle(() => home.readCached(cut.CUT_PATH) === cut.CUT_SKILL)
+  const seedCommit = gitCmd(["--git-dir", tbSeedBare, "rev-parse", "main"]).trim()
+  const tbSeed = await home.takeBack(seedCommit, "the owner")
+  need(tbSeed.ok && home.readCached(cut.CUT_PATH) === undefined, "Taking back seed commit must remove skill.")
+  need(home.takenBackCut().length === 1, "Expected seed take-back in cache.")
+  const tempDelivered = save("quest", {
+    id: "q-temp-deliv-tb",
+    n: 90,
+    project: proj.id,
+    title: "Temp delivered",
+    goal: "Check absent skill gate",
+    state: "delivered",
+    round: 1,
+    at: now - 75 * M,
+    ended: now - 74 * M,
+  })
+  setHomeUrl("")
+  const promptOffWithDeliv = care.ask(proj, "improve")
+  setHomeUrl(tbSeedBare)
+  await home.refresh()
+  const promptAbsentAfterTb = care.ask(proj, "improve")
+  need(promptAbsentAfterTb === promptOffWithDeliv,
+    `Prompt when skill was taken back (absent) must match folder-off prompt:\n${promptAbsentAfterTb}`)
+  remove("quest", tempDelivered.id)
+
+  // Restore learnBare for the remaining tests.
+  setHomeUrl(learnBare)
+  await home.refresh()
 }
 
 // 7. Delivered quests with campaign, planned vs repair tasks, files, merges, rounds, and waits -> prompt table & <30k budget.
