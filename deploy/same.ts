@@ -18,7 +18,7 @@ const repo = resolve(import.meta.dir, "..")
 type Outcome = { id: string; run: number; ok: boolean; why?: string; claim?: boolean; lost?: boolean; turns: number; ms: number; size: number; reply: string; made: string[]; changed: number[]; sent?: string[] }
 
 /** Threads in memory. An answer is there when the model gave it. */
-const FAKE = `export * from "./t3-real.ts"
+export const FAKE = `export * from "./t3-real.ts"
 const threads = new Map(), ask = (id, model, message) => { const t = threads.get(id); t.busy = true; t.n++; void globalThis.agent({ thread: id, model, message }).then(text => { t.text = text; t.busy = false }) }
 export async function start(s, p, x) { const id = "t" + (threads.size + 1); threads.set(id, { n: 0, text: "" }); ask(id, x.model, x.message); return { server: s.id, thread: id, link: "", model: x.model, branch: x.branch, started: Date.now() } }
 export async function look(r) { const t = threads.get(r.thread); return { state: t.busy ? "busy" : "done", text: t.busy ? "" : t.text, link: "", runCount: t.n } }
@@ -147,7 +147,7 @@ async function worker(id: string, run: number, src: string, model: string, realH
       await turn()
       const p = store.get("project", "p")!
       // What a thread from before knows of itself.
-      const { rules: _, ...told } = p.god!.told as NonNullable<Project["god"]>["told"] & { rules?: string }
+      const { rules: _, lines: __, ...told } = p.god!.told as NonNullable<NonNullable<Project["god"]>["told"]> 
       store.save("project", { ...p, god: { ...p.god!, told } })
       ms = 0
     }
@@ -195,5 +195,4 @@ async function main() {
   console.log(`message to the God: ${mid(out.map(x => x.size))} characters, answer: ${(mid(out.map(x => x.ms)) / 1000).toFixed(1)} s (medians), model ${model}`)
   if (flag("--json")) writeFileSync(flag("--json")!, JSON.stringify(out, null, 1))
 }
-await main()
-export type { Want }
+if (import.meta.main) await main()

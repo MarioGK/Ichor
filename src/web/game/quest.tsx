@@ -616,7 +616,7 @@ function buildTimeline(
         case "leader": text = name ? `${name} started planning` : "Leader started planning"; break
         case "planned": text = "Plan ready"; break
         case "go": text = "You gave the Go"; break
-        case "added": text = "You added a note"; whyPlain = true; break
+        case "added": text = q.better?.some(b => Math.abs(b.at - e.at) < 5_000) ? `Improved${name ? ` by ${name}` : ""}` : name ? `${name} added a note` : "You added a note"; whyPlain = true; break
         case "begun": text = `${taskLabel(e.n)} began`; break
         case "check": text = e.n !== undefined ? `Helper checked part #${e.n}` : "Helper check began"; break
         case "done": text = `${taskLabel(e.n)} is done`; break
@@ -649,7 +649,7 @@ function buildTimeline(
           break
         case "paused": text = "Paused"; break
         case "resumed": text = "Resumed"; break
-        case "stopped": text = "Stopped"; break
+        case "stopped": text = q.joined !== undefined ? `Joined with quest ${q.joined}` : "Stopped"; break
         case "waits":
           text = e.cause === "room" ? "Waiting for a server"
             : e.cause === "quest" ? "Waiting for another quest"
@@ -1314,8 +1314,8 @@ function QuestOrders({
             </Button>
           )}
           {showAgain && (
-            <Button kind={q.state === "stopped" ? "main" : "quiet"} size="sm" tip={q.state === "stopped" ? "Start this stopped quest again." : "Restart from where it stopped with fresh tries."} onClick={() => tell("again")}>
-              Try again
+            <Button kind={q.state === "stopped" ? "main" : "quiet"} size="sm" tip={q.joined !== undefined ? `Take it out of quest ${q.joined} and start it alone.` : q.state === "stopped" ? "Start this stopped quest again." : "Restart from where it stopped with fresh tries."} onClick={() => tell("again")}>
+              {q.joined !== undefined ? "Take apart" : "Try again"}
             </Button>
           )}
           {showChanges && (
@@ -1898,7 +1898,22 @@ export function QuestPageView({
       <div className="gq-sec-head">
         <h2>What was asked</h2>
       </div>
-      {q.goal && <div className="gq-goal"><FoldText text={q.goal} limit={320} /></div>}
+      {!!q.better?.length && (
+        <div className="gq-sub" data-target="better">
+          <h3>Improved</h3>
+          {[...q.better].reverse().map(b => {
+            const by = b.by && users.find(u => u.id === b.by)?.name
+            return (
+              <div key={`${b.at}`} className="gq-better">
+                <FoldText text={b.text} limit={320} />
+                <span className="gq-dim">{by ? `${by}: ` : ""}{b.from ? "" : <>“{b.words.length > 160 ? `${b.words.slice(0, 160).trimEnd()}…` : b.words}”</>}</span>
+              </div>
+            )
+          })}
+          <h3>The wish before</h3>
+        </div>
+      )}
+      {q.goal && <div className="gq-goal"><FoldText text={q.wish ?? q.goal} limit={320} /></div>}
       {!!q.words?.length && (
         <div className="gq-sub">
           <h3>Your words</h3>
