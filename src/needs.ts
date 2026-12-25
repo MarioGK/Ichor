@@ -257,6 +257,7 @@ function questTitle(ws: string, q: Quest, kind: QuestNeedKind, live: boolean): s
 
 function moneyTitle(why: string): string {
   const w = oneLine(why).toLowerCase()
+  if (w.includes("github does not know")) return "Ichor: GitHub does not know its key any more"
   if (w.includes("missing") || w.includes("still needs")) return "Ichor: rented servers need a missing key"
   if (w.includes("past due")) return "Ichor: rented server account is past due"
   if (w.includes("balance")) return "Ichor: rented server balance is too low"
