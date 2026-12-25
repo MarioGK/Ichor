@@ -1,4 +1,5 @@
 /** Blood Atlas interactive SVG map, real SVG mapGround, ResizeObserver host, keyboard/SR list, and live region. */
+import { reducedMotion } from "../effects/prefs.ts"
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import type { Project } from "../../types.ts"
 import { svgUrl } from "../game/art.tsx"
@@ -450,7 +451,7 @@ export const AtlasMap = memo(function AtlasMap({
     prevDeliveredRef.current = model.citadel.delivered
     if (prev === null || model.citadel.delivered <= prev) return
     if (typeof document !== "undefined" && document.hidden) return
-    if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return
+    if (reducedMotion()) return
     setLiveWave(n => n + 1)
   }, [model.citadel.delivered])
 
@@ -462,7 +463,7 @@ export const AtlasMap = memo(function AtlasMap({
     prevStatesRef.current = { key: stableKey, map: nextMap }
     if (!prev || prev.key === stableKey) return
     if (typeof document !== "undefined" && document.hidden) return
-    if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return
+    if (reducedMotion()) return
 
     const changed = new Set<string>()
     for (const [id, sig] of nextMap) {

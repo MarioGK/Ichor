@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 process.env.ICHOR_HOME = mkdtempSync("/tmp/ichor-saying-"); process.env.ICHOR_TEST = "1"; delete process.env.TS_KEY; delete process.env.TS_KEY_FILE
 const { reply, shown, hearGods, listenToGods } = await import("../../src/saying.ts")
 const hear = await import("../../src/hear.ts")
-const { get, save } = await import("../../src/store.ts")
+const { get, save, savePeople } = await import("../../src/store.ts")
 const page = await import("../../src/web/saying.ts")
 let bad = 0
 const ok = (what: string, yes: unknown, more: unknown = "") => { console.log(`${yes ? "ok  " : "FAIL"} ${what}${more === "" ? "" : `: ${more}`}`); if (!yes) bad++ }
@@ -38,34 +38,34 @@ const user = (id: string, role: "owner" | "guest") => save("user", { id, name: i
 user("o", "owner"); user("in", "guest"); user("out", "guest")
 const base = { name: "P", url: "u", branch: "main", rule: "any", servers: [], push: "ask", models: {}, memory: [], at: 1 }
 save("project", { ...base, id: "p", members: ["in"] } as never)
-save("room", { id: "r", name: "R", owner: "o", members: ["o", "in"], gods: ["p"], at: 1 } as never)
+savePeople("p", ["in"], [])
 listenToGods()
-type Got = { key: string; end?: true; from?: number; text?: string; room?: string }
+type Got = { key: string; end?: true; from?: number; text?: string }
 const join = (id: string, owner = false) => { const got: Got[] = []; const off = hearGods({ id, owner, session: "" } as never, t => got.push(JSON.parse(t).saying)); return { got, off, text: () => { let t: string | undefined; for (const g of got) t = g.end ? undefined : (t ?? "").slice(0, g.from) + g.text; return t } } }
 const line = { server: "s", last: 0, open: true, proven: true, wrong: 0, send() {}, end() {} }
 const say = (thread: string, text: string, item = "i", runs = 2) => hear.take("s", line, JSON.stringify({ id: thread, say: item, runs, from: 0, text }))
 const o = join("o", true), i = join("in"), x = join("out")
 
-save("project", { ...get("project", "p")!, halls: { r: run("tr") } } as never)
+save("project", { ...get("project", "p")!, memberGod: run("tr") } as never)
 const R = whole({ reply: words })
 for (let n = 0; n <= R.length; n += 3) say("tr", R.slice(0, n))
 say("tr", R)
-ok("the owner and a member of the room get the same whole words", o.text() === words && i.text() === words)
-ok("somebody who is not in the room gets nothing", x.got.length === 0)
+ok("the owner and a member of the God get the same whole words", o.text() === words && i.text() === words)
+ok("somebody who does not belong to it gets nothing", x.got.length === 0)
 const bytes = i.got.reduce((n, g) => n + (g.text?.length ?? 0), 0)
 ok("only what is new is sent", bytes < words.length * 1.3, `${bytes} signs for ${words.length}`)
 const late = join("in")
 ok("who opens the page in the middle gets it all at once", late.text() === words && late.got.length === 1)
-save("room", { ...get("room", "r")!, members: ["o"] } as never)
+savePeople("p", [], [])
 ok("who is taken out loses the words at once", i.text() === undefined && i.got.at(-1)?.end === true && o.text() === words)
 const count = i.got.length
 say("tr", whole({ reply: `${words} More here. ` }))
 ok("and gets no more", i.got.length === count)
 
 // --- Nothing stays behind ---
-save("project", { ...get("project", "p")!, halls: { r: run("tr", { ended: 5 }) } } as never)
+save("project", { ...get("project", "p")!, memberGod: run("tr", { ended: 5 }) } as never)
 ok("when the turn is over, for whatever reason, the words go", o.got.at(-1)?.end === true)
-save("project", { ...get("project", "p")!, halls: undefined, god: run("tg", { started: 2000, seenCount: 3 }) } as never)
+save("project", { ...get("project", "p")!, memberGod: undefined, god: run("tg", { started: 2000, seenCount: 3 }) } as never)
 let n = o.got.length
 say("tg", whole({ reply: "The answer of before." }), "old", 3)
 ok("the answer of the turn before is not shown again", o.got.length === n)

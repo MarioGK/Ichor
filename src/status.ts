@@ -7,6 +7,7 @@ import { asOf, buildForecast, estimateOwn, estimateWithBehind, workingMs, type F
 import { inferCause, partialNote, past, stateWord, type Cause, type Who } from "./history.ts"
 import { needsYou } from "./needs.ts"
 import { can } from "./rights.ts"
+import { isRentWait } from "./rent-words.ts"
 export { needsYou, partialNote, stateWord, type Forecast }
 import type { Happened, MergeFrom, Message, Quest, QuestState, Role, StuckCause, Task, WaitCause } from "./types.ts"
 
@@ -100,6 +101,8 @@ export type TaskSay = {
 export const WAIT_PLACE = "Waits for free memory on the servers."
 /** Exact `why` text (and shown sentence) while finished work waits until a server is free to compile and test it. */
 export const WAIT_SHOP = "Waits for its turn to be compiled and tested."
+/** Our own fixed sentences about a place, which may be shown as they are. */
+const plainRoom = (why: string | undefined): why is string => why === WAIT_PLACE || why === WAIT_SHOP || isRentWait(why)
 
 /** A quest that only looks: it changes nothing, so nothing is judged, pushed or put live. */
 export const lookOnly = (tasks: readonly Pick<Task, "role">[]) => tasks.length > 0 && tasks.every(t => t.role === "scout")
@@ -600,7 +603,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
       const w = openWait(q)
       if (w.open) {
         const now = (w.cause === "quest" ? behindSentence(q.behind, q.behindStuck) : undefined)
-          ?? (w.cause === "room" && q.why === WAIT_PLACE ? WAIT_PLACE : undefined)
+          ?? (w.cause === "room" && plainRoom(q.why) ? q.why : undefined)
           ?? (w.cause ? waitByCause[w.cause].working : genericWait.working)
         return { now, next, you: "You have nothing to do.", needs: false, group: "wait" }
       }
@@ -662,7 +665,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
     const short = !!q.short
     if (w.open) {
       const kind = short ? "short" : "judging"
-      const now = q.why === WAIT_SHOP ? WAIT_SHOP : w.cause ? waitByCause[w.cause][kind] : genericWait[kind]
+      const now = plainRoom(q.why) ? q.why : w.cause ? waitByCause[w.cause][kind] : genericWait[kind]
       return { now, next, you: "You have nothing to do.", needs: false, group: "wait" }
     }
     if (!q.judge && lastEvent(q)?.what === "step" && lastEvent(q)?.step === "test") {
@@ -715,7 +718,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
     const next = opts.live ? "Then it waits for the live site to update." : "It will be marked delivered once added."
     const w = openWait(q)
     if (w.open) {
-      const now = q.why === WAIT_SHOP ? WAIT_SHOP : w.cause ? waitByCause[w.cause].pushing : genericWait.pushing
+      const now = plainRoom(q.why) ? q.why : w.cause ? waitByCause[w.cause].pushing : genericWait.pushing
       return { now, next, you: "You have nothing to do.", needs: false, group: "wait" }
     }
     const last = lastEvent(q)
@@ -941,17 +944,17 @@ export type SpaceLine = {
 
 export type SpaceLineInput = {
   quests: readonly Quest[]
-  /** Whether the workspace (or a quest's workspace in a room) has a live address. */
+  /** Whether the workspace of a quest has a live address. */
   live?: boolean | ((projectId: string) => boolean)
-  /** True when a God is currently reading in this workspace or room. */
+  /** True when a God is currently reading in this workspace. */
   reading?: boolean
-  /** Timestamp of the newest non-state-line message written in this chat or room. */
+  /** Timestamp of the newest non-state-line message written in this chat. */
   lastWroteAt?: number
   /** Current time in ms; defaults to Date.now(). */
   now?: number
   /** True for guests: never mentions anything waiting for the owner. */
   guest?: boolean
-  /** True when the workspace or room is archived. */
+  /** True when the workspace is archived. */
   archived?: boolean
   /** Archived workspace ids whose quests must not count. */
   archivedProjects?: ReadonlySet<string>
@@ -1010,7 +1013,7 @@ function deliveredAgo(ended: number, now: number): string {
   return `${Math.floor(age / 3_600_000)} h ago`
 }
 
-/** One plain line for a God or room row in the menu: urgent first, then running work, then recent delivery. */
+/** One plain line for the row of a God in the menu: urgent first, then running work, then recent delivery. */
 export function spaceLine(input: SpaceLineInput): SpaceLine | undefined {
   if (input.archived) return undefined
   const active = input.quests.filter(q =>
@@ -1610,7 +1613,7 @@ function taskWaitsReason(t: Task, q: Quest, tasks: Task[]): string | undefined {
   if (q.wants) return "Waits for you to choose a model."
   if (!q.anyway && q.behind?.length) return "Waits for another quest to finish first."
   const w = openWait(q)
-  if (w.open && w.cause === "room" && q.why === WAIT_PLACE) return WAIT_PLACE
+  if (w.open && w.cause === "room" && plainRoom(q.why)) return q.why
   if (w.open && w.cause) return taskWaitByQuestCause[w.cause]
   return "Ready to start when a server is free."
 }
@@ -1680,7 +1683,7 @@ export function eventReason(e: Happened, tasks: Task[] = []): string | undefined
     return stuckNow[inferStuckCause({ events: [e], why: e.why })]
   }
   if (e.what === "waits") {
-    if (e.cause === "room" && (e.why === WAIT_PLACE || e.why === WAIT_SHOP)) return e.why
+    if (e.cause === "room" && plainRoom(e.why)) return e.why
     return isWaitCause(e.cause) ? eventWaitReasons[e.cause] : "Waiting before continuing."
   }
   return undefined

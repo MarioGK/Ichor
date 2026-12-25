@@ -74,11 +74,12 @@ if [ "$head" != "$(git rev-parse "origin/$MAIN")" ] && ! grep -q " $head$" <<< "
   ref="ichor/q$LEAD-together-\${head:0:8}"
   git push -q -f origin "$head:refs/heads/$ref"
 fi
+for f in deploy/starts.ts scripts/starts.sh; do if git cat-file -e "HEAD:$f" 2>/dev/null; then echo "@starts $f"; break; fi; done
 echo "@main $(git rev-parse "origin/$MAIN")"
 echo "@head $head $(git rev-parse "HEAD^{tree}") $ref"
 printf '@subj %s\\n' "$(git log -1 --format='%s' "origin/$MAIN" 2>/dev/null | head -n 1)"`
 
-export type Joined = { head: string; main: string; tree: string; ref?: string; subject: string; in: number[]; there: number[]; later: number[]; clash: Map<number, string[]>; files: Map<number, string[]> }
+export type Joined = { head: string; /** What Git said, to go on with it after a restart. */ said?: string; main: string; /** The command that says whether this version starts, when the repository has one. */ starts?: string; tree: string; ref?: string; subject: string; in: number[]; there: number[]; later: number[]; clash: Map<number, string[]>; files: Map<number, string[]> }
 
 export function readJoin(out: string): Joined | undefined {
   const head = /^@head ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ?(\S*)$/m.exec(out)
@@ -90,6 +91,7 @@ export function readJoin(out: string): Joined | undefined {
     return map
   }
   const clash = lists("with")
+  const starts = /^@starts (\S+)$/m.exec(out)?.[1]
   for (const n of nums("clash")) if (!clash.has(n)) clash.set(n, [])
-  return { head: head[1]!, main: /^@main (\S+)$/m.exec(out)?.[1] ?? "", tree: head[2]!, ...(head[3] && { ref: head[3] }), subject: /^@subj (.*)$/m.exec(out)?.[1]?.trim() ?? "", in: nums("in"), there: nums("there"), later: nums("later"), clash, files: lists("file") }
+  return { head: head[1]!, main: /^@main (\S+)$/m.exec(out)?.[1] ?? "", ...(starts && { starts: `${starts.endsWith(".ts") ? "bun" : "bash"} ${starts}` }), tree: head[2]!, ...(head[3] && { ref: head[3] }), subject: /^@subj (.*)$/m.exec(out)?.[1]?.trim() ?? "", in: nums("in"), there: nums("there"), later: nums("later"), clash, files: lists("file") }
 }

@@ -192,7 +192,7 @@ try {
   const logo = await import("../../src/logo.ts")
   const media = await import("../../src/media.ts")
   const store = await import("../../src/store.ts")
-  const rooms = await import("../../src/rooms.ts")
+  const shared = await import("../../src/shared.ts")
   const push = await import("../../src/push.ts")
   type Project = import("../../src/types.ts").Project
 
@@ -1271,28 +1271,26 @@ try {
   const guestMe = { id: "guest-1", owner: false, session: "s-guest" }
   store.save("user", { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: Date.now() })
   store.save("user", { id: "guest-1", name: "Guest", email: "guest@example.com", role: "guest", at: Date.now() })
-  const room = store.save("room", { id: "r-1", name: "Hall", owner: "owner", members: ["owner", "guest-1"], gods: [pIchor.id], at: Date.now() })
-  const qIchor = store.save("quest", { id: "q-ichor", n: 1, project: pIchor.id, room: room.id, title: "Logo quest", goal: "g", state: "delivered", built: "Done", round: 1, at: Date.now() })
+  store.savePeople(pIchor.id, ["guest-1"], [])
+  const qIchor = store.save("quest", { id: "q-ichor", n: 1, project: pIchor.id, title: "Logo quest", goal: "g", state: "delivered", built: "Done", round: 1, at: Date.now() })
   const qScript = store.save("quest", { id: "q-script", n: 2, project: pScript.id, title: "PNG quest", goal: "g", state: "delivered", built: "Done", round: 1, at: Date.now() })
   const qFav = store.save("quest", { id: "q-fav", n: 3, project: pFav.id, title: "ICO quest", goal: "g", state: "delivered", built: "Done", round: 1, at: Date.now() })
-  const mCallGuest = store.save("message", { id: "m-call-guest", project: pIchor.id, room: room.id, from: "you", by: "owner", text: "Hey @Guest look", at: Date.now() })
+  const mCallGuest = store.save("message", { id: "m-call-guest", project: pIchor.id, from: "you", by: "owner", text: "Hey @Guest look", at: Date.now() })
 
   const paySvg = push.buildLiveItem(qIchor)
   need(paySvg?.icon === `/logo/${pIchor.id}/${lIchor!.icon!.id}`, `SVG project push should use raster icon, got ${paySvg?.icon}`)
   const payGuest = push.buildCalledPayload(guestMe, mCallGuest.id)
-  need(payGuest?.payload.icon === `/logo/${pIchor.id}/${lIchor!.icon!.id}`, `Guest in room should get workspace icon, got ${payGuest?.payload.icon}`)
+  need(payGuest?.payload.icon === `/logo/${pIchor.id}/${lIchor!.icon!.id}`, `A member should get workspace icon, got ${payGuest?.payload.icon}`)
   const payPng = push.buildLiveItem(qScript)
   need(payPng?.icon === `/logo/${pScript.id}/${lScript!.show!.id}`, `PNG project push should use show directly, got ${payPng?.icon}`)
   const payIco = push.buildLiveItem(qFav)
   need(payIco?.icon === undefined, `ICO-only project push should omit icon, got ${payIco?.icon}`)
 
-  // Guest filtering in rooms.guest(): strips path, list, found, own, commit, mark; hides other projects.
-  const guestScope = rooms.scope(guestMe)
-  const seenIchor = rooms.guest(guestScope, "project", store.get("project", pIchor.id)!) as Project | undefined
-  need(seenIchor?.logo?.show?.id === lIchor!.show!.id && seenIchor.logo.show.path === undefined, "Guest project logo must show id without path.")
-  need(seenIchor?.logo?.icon?.id === lIchor!.icon!.id && seenIchor.logo.icon.path === undefined, "Guest project icon must show id without path.")
-  need(!seenIchor?.logo?.list && !seenIchor?.logo?.found && !seenIchor?.logo?.own && !seenIchor?.logo?.commit && !seenIchor?.logo?.mark, "Guest project logo leaked private fields.")
-  need(rooms.guest(guestScope, "project", store.get("project", pScript.id)!) === undefined, "Guest saw workspace outside their rooms.")
+  // A member sees the pictures of their God, never the thread or commit behind them, and nothing of another God.
+  const seenIchor = shared.view(guestMe, "project", store.get("project", pIchor.id)!)
+  need(seenIchor?.logo?.show?.id === lIchor!.show!.id && seenIchor.logo.icon?.id === lIchor!.icon!.id, "A member does not see the picture of their God.")
+  need(!seenIchor?.logo?.commit, "A member is told more of a picture than there is to see.")
+  need(shared.view(guestMe, "project", store.get("project", pScript.id)!) === undefined, "A member sees another God.")
 
   // Verify sw.js push handler accepts valid /logo/<project>/<sha> and rejects external/invalid icon URLs.
   const swSource = readFileSync(join(import.meta.dir, "../../src/web/sw.js"), "utf8")
@@ -1439,12 +1437,10 @@ try {
   const ownerWs = live(ownerCookie)
   await ownerWs.until("Owner did not get docs.", m => m.docs)
 
-  // Invite a guest to a room that contains ONLY ws-shared (not ws-private).
-  ownerWs.order("room", { name: "Shared Hall", gods: [pubProj.id] })
-  const createdRoom = await ownerWs.until("Room not created.", m => m.kind === "room" && m.doc)
-  ownerWs.order("room.invite", { id: createdRoom.id })
-  const inv = await ownerWs.until("Invite not created.", m => m.invite)
-  const start = await fetch(`${srvUrl}${new URL(inv.url).pathname}`, { redirect: "manual" })
+  // Let somebody into ws-shared only, not into ws-private.
+  ownerWs.order("people.add", { project: pubProj.id, email: "guest@example.com" })
+  await ownerWs.until("Nobody was let in.", m => m.kind === "project" && m.doc?.id === pubProj.id && m.doc?.expected?.length === 1)
+  const start = await fetch(`${srvUrl}/auth/login`, { redirect: "manual" })
   const loginCookie = cookieOf(start, "ichor-login")
   asked = new URL(start.headers.get("location") ?? srvUrl).searchParams
   const cb = await fetch(`${srvUrl}/auth/callback?code=1&state=${asked.get("state")}`, { headers: { cookie: loginCookie }, redirect: "manual" })
@@ -1469,13 +1465,14 @@ try {
   // - 200 for visible workspace's show and icon
   need((await fetch(`${srvUrl}/logo/${pubProj.id}/${pubSvgId}`, { headers: { cookie: guestCookie } })).status === 200, "Guest must get 200 for visible workspace show logo.")
   need((await fetch(`${srvUrl}/logo/${pubProj.id}/${pubPngId}`, { headers: { cookie: guestCookie } })).status === 200, "Guest must get 200 for visible workspace icon logo.")
-  // - 404 for unshown candidate in list
-  need((await fetch(`${srvUrl}/logo/${pubProj.id}/${pubAltId}`, { headers: { cookie: guestCookie } })).status === 404, "Guest must get 404 for unshown candidate in list.")
+  // - 200 for one that could be chosen: members choose the picture too
+  need((await fetch(`${srvUrl}/logo/${pubProj.id}/${pubAltId}`, { headers: { cookie: guestCookie } })).status === 200, "A member must see what they can choose from.")
 
   // POST /logo/<project> checks
   need((await fetch(`${srvUrl}/logo/${pubProj.id}`, { method: "POST", body: png256, headers: { origin: srvUrl } })).status === 401, "POST /logo without session must be 401.")
   need((await fetch(`${srvUrl}/logo/${pubProj.id}`, { method: "POST", body: png256, headers: { cookie: ownerCookie } })).status === 403, "POST /logo without origin must be 403.")
-  need((await fetch(`${srvUrl}/logo/${pubProj.id}`, { method: "POST", body: png256, headers: { cookie: guestCookie, origin: srvUrl } })).status === 403, "Guest POST /logo must be 403.")
+  need((await fetch(`${srvUrl}/logo/${pubProj.id}`, { method: "POST", body: png256, headers: { cookie: guestCookie, origin: srvUrl } })).status === 200, "A member must be able to send a picture for their God.")
+  need((await fetch(`${srvUrl}/logo/${privProj.id}`, { method: "POST", body: png256, headers: { cookie: guestCookie, origin: srvUrl } })).status === 404, "A picture for another God must be 404.")
   need((await fetch(`${srvUrl}/logo/${pubProj.id}`, { method: "POST", body: `<svg><script>alert(1)</script></svg>`, headers: { cookie: ownerCookie, origin: srvUrl } })).status === 400, "POST /logo with script SVG must be 400.")
   need((await fetch(`${srvUrl}/logo/${pubProj.id}`, { method: "POST", body: over1Mb, headers: { cookie: ownerCookie, origin: srvUrl } })).status === 413, "POST /logo over 1 MB must be 413.")
 
@@ -1487,15 +1484,18 @@ try {
   const gotOwn = await fetch(`${srvUrl}/logo/${pubProj.id}/${ownFile.id}`, { headers: { cookie: ownerCookie } })
   need(gotOwn.status === 200 && Buffer.from(await gotOwn.arrayBuffer()).equals(Buffer.from(jpg128)), "Uploaded own logo did not serve back.")
 
-  // WebSocket `logo` order checks: guest refused, owner switches file / none / own / auto.
+  // WebSocket `logo` order checks: a member chooses for their God only, owner switches file / none / own / auto.
   const guestWs = live(guestCookie)
   const guestHello = await guestWs.until("Guest did not get hello.", m => m.docs && m)
   const guestShared = guestHello.docs.project.find((p: any) => p.id === pubProj.id)
-  need(guestShared?.logo?.show?.id === ownFile.id && !guestShared.logo.list && !guestShared.logo.own, "Guest docs.project has wrong logo shape.")
+  need(guestShared?.logo?.show?.id === ownFile.id && !guestShared.logo.commit, "A member's docs.project has wrong logo shape.")
   need(!guestHello.docs.project.some((p: any) => p.id === privProj.id), "Guest saw private workspace in docs.")
 
+  guestWs.order("logo", { project: privProj.id, pick: "none" })
+  await guestWs.until("A member was allowed to change the logo of another God.", m => typeof m.wrong === "string")
+  need(store.get("project", privProj.id)?.logo?.pick !== "none", "A member changed the logo of another God.")
   guestWs.order("logo", { project: pubProj.id, pick: "none" })
-  await guestWs.until("Guest was allowed to change logo.", m => m.wrong === "Only the owner can do that.")
+  await ownerWs.until("A member cannot choose the logo of their God.", m => m.kind === "project" && m.doc?.id === pubProj.id && m.doc?.logo?.pick === "none")
 
   ownerWs.order("logo", { project: pubProj.id, pick: "file", file: "f".repeat(64) })
   await ownerWs.until("Invalid file id was accepted.", m => m.wrong === "That logo is not in the list.")

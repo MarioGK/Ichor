@@ -22,7 +22,7 @@ import {
   parseBlocks,
   plain,
 } from "../../src/blocks.ts"
-import type { Message, Project, Quest, Room } from "../../src/types.ts"
+import type { Message, Project, Quest } from "../../src/types.ts"
 import { MessageBlocks } from "../../src/web/blocks.tsx"
 import { Markdown } from "../../src/web/markdown.tsx"
 import { snippet } from "../../src/web/game/menu.tsx"
@@ -215,7 +215,6 @@ function need(ok: unknown, what: string): asserts ok {
     push: "alone",
     models: { god: "claude/opus:high", leader: "claude/opus:high", party: "claude/sonnet:medium", judge: "claude/opus:high", helper: "claude/haiku:low" },
   }
-  const room: Room = { id: "r1", name: "Hall", owner: "owner", members: ["owner", "g1"], gods: ["p1"], at: 1000 }
   const q12: Quest = {
     id: "q12",
     n: 12,
@@ -232,12 +231,11 @@ function need(ok: unknown, what: string): asserts ok {
       { id: "shot-2", what: "Phone 360px light view", by: "judge" },
     ],
   }
-  const qRoom: Quest = {
+  const qShared: Quest = {
     id: "q15",
     n: 15,
     project: "p1",
-    room: "r1",
-    title: "Shared room feature",
+    title: "Shared feature",
     goal: "",
     state: "working",
     round: 0,
@@ -287,7 +285,7 @@ function need(ok: unknown, what: string): asserts ok {
     allowBrackets: true,
     projectId: "p1",
     projects: [project],
-    quests: [q12, qRoom, qNoShots],
+    quests: [q12, qShared, qNoShots],
   }))
 
   // Logo via Tile (<svg class="sigil">)
@@ -335,19 +333,18 @@ function need(ok: unknown, what: string): asserts ok {
   need(personHtml.includes("[quest 12]") && personHtml.includes("[pictures 12]") && personHtml.includes("[logo]"), "Person message bracket forms must remain plain text.")
   need(personHtml.includes('<table class="md-table">') && personHtml.includes('class="md-chart-svg"'), "Person message must still draw tables and charts.")
 
-  // 6d. Guest in room: only sees quests in their live documents, never shots, never private quest title
+  // 6d. Somebody who sees only part: only quests in their live documents, never shots, never private quest title
   const guestHtml = renderToStaticMarkup(createElement(MessageBlocks, {
     text: "[quest 12]\n[pictures 12]\n[quest 15]\n[pictures 15]",
     allowBrackets: true,
     projectId: "p1",
     projects: [project],
-    quests: [qRoom], // Guest only has qRoom (no q12, and qRoom has no shots)
-    room,
+    quests: [qShared], // Guest only has qShared (no q12, and qShared has no shots)
     guest: true,
   }))
   need(guestHtml.includes("<p>[quest 12]</p>") && !guestHtml.includes("Visual chat blocks"), "Guest saw private quest or its title.")
   need(guestHtml.includes("<p>[pictures 12]</p>") && guestHtml.includes("<p>[pictures 15]</p>"), "Guest must see [pictures N] as plain text when shots are absent.")
-  need(guestHtml.includes('data-guest="true"') && guestHtml.includes("Shared room feature"), "Guest room quest card should render in guest mode.")
+  need(guestHtml.includes('data-guest="true"') && guestHtml.includes("Shared feature"), "A quest card for a guest should render in guest mode.")
   need(!/>(?:Go|Start|Go live|Stop|Pause|Change something)</.test(guestHtml), "Guest quest card must offer no commands.")
 
   // 6e. Malformed & missing quest/shots render as plain text or code blocks, never errors or empty boxes
@@ -411,23 +408,24 @@ function need(ok: unknown, what: string): asserts ok {
   need(!railText.includes("[") && !railText.includes("|"), "Rail snippet leaked raw brackets or pipes.")
 
   // Guest rail snippet (q12 absent from guest live.quest) must not reveal title
-  const guestRailText = snippet(railMsg, { quest: [qRoom], project: [project] })
+  const guestRailText = snippet(railMsg, { quest: [qShared], project: [project] })
   need(guestRailText === "Quest 12 Table Latency", `Guest rail snippet leaked title: ${guestRailText}`)
 }
 
 // 7. Push integration: lastTextEndsWithQuestion() with trailing drawings and notification payload body uses plain() without leaking guest titles
 {
-  const { save } = await import("../../src/store.ts")
+  const { save, savePeople } = await import("../../src/store.ts")
   const auth = await import("../../src/auth.ts")
   const push = await import("../../src/push.ts")
 
   const models = { god: "claude/opus:high", leader: "claude/opus:high", party: "claude/sonnet:medium", judge: "claude/opus:high", helper: "claude/haiku:low" }
   save("project", { id: "p-push", name: "Alpha", url: "https://example.invalid/a.git", branch: "main", rule: "any", servers: [], push: "alone", models })
-  save("room", { id: "r-push", name: "Hall", owner: "owner", members: ["owner", "g-push"], gods: ["p-push"], at: Date.now() })
   save("user", { id: "owner", name: "Owner", email: "owner@example.test", role: "owner", at: Date.now() })
+  savePeople("p-push", ["g-push"], [])
   save("user", { id: "g-push", name: "Guest", email: "g@example.test", role: "guest", at: Date.now() })
-  save("quest", { id: "q-priv", n: 7, project: "p-push", title: "Secret Owner Plan", goal: "Private", state: "working", round: 1, at: Date.now() })
-  save("quest", { id: "q-pub", n: 8, project: "p-push", room: "r-push", title: "Public Room Task", goal: "Shared", state: "working", round: 1, at: Date.now() })
+  save("project", { id: "p-own", name: "Own", url: "https://example.invalid/o.git", branch: "main", rule: "any", servers: [], push: "alone", models })
+  save("quest", { id: "q-priv", n: 7, project: "p-own", title: "Secret Owner Plan", goal: "Private", state: "working", round: 1, at: Date.now() })
+  save("quest", { id: "q-pub", n: 8, project: "p-push", title: "Public Task", goal: "Shared", state: "working", round: 1, at: Date.now() })
 
   need(lastTextEndsWithQuestion("Shall we continue?\n\n[quest 7]", true) === true, "lastTextEndsWithQuestion failed with trailing [quest 7].")
   need(lastTextEndsWithQuestion("Looks good?\n\n```chart\nbar Times\nA: 10 s\n```", true) === true, "lastTextEndsWithQuestion failed with trailing chart.")
@@ -450,11 +448,10 @@ function need(ok: unknown, what: string): asserts ok {
   await push.subscribe(ownerMe, { endpoint: "https://fcm.googleapis.com/fcm/send/owner-blocks", p256dh: pub, auth: authKey, tz: "UTC", v: 2, prefs: { quiet: false } }, clock)
   await push.subscribe(guestMe, { endpoint: "https://fcm.googleapis.com/fcm/send/guest-blocks", p256dh: pub, auth: authKey, tz: "UTC", v: 2, prefs: { quiet: false } }, clock)
 
-  save("message", { id: "m-owner-turn", project: "p-push", room: "r-push", from: "you", by: "owner", text: "What next?", at: clock - 1_000 })
+  save("message", { id: "m-owner-turn", project: "p-push", from: "you", by: "owner", text: "What next?", at: clock - 1_000 })
   save("message", {
     id: "m-ask-blocks",
     project: "p-push",
-    room: "r-push",
     from: "god",
     asks: true,
     text: "@Guest Which path should we take?\n\n[quest 7]\n[quest 8]\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n```chart\nbar Cost\nFast: 10 USD\n```",
@@ -474,12 +471,12 @@ function need(ok: unknown, what: string): asserts ok {
   const ownerSent = sent.find(s => s.endpoint.endsWith("owner-blocks"))
   const guestSent = sent.find(s => s.endpoint.endsWith("guest-blocks"))
   need(ownerSent && guestSent, `Expected both owner and guest push payloads, got ${sent.length}.`)
-  need(ownerSent.payload.body.includes("Quest 7: Secret Owner Plan") && ownerSent.payload.body.includes("Quest 8: Public Room Task")
+  need(ownerSent.payload.body.includes("Quest 8: Public Task")
     && ownerSent.payload.body.includes("Table") && ownerSent.payload.body.includes("Cost"),
     `Owner push body unexpected: ${ownerSent.payload.body}`)
   need(!ownerSent.payload.body.includes("[") && !ownerSent.payload.body.includes("|"), `Owner push body leaked raw markup: ${ownerSent.payload.body}`)
   need(guestSent.payload.body.includes("Quest 7 ") && !guestSent.payload.body.includes("Secret Owner Plan")
-    && guestSent.payload.body.includes("Quest 8: Public Room Task") && guestSent.payload.body.includes("Table") && guestSent.payload.body.includes("Cost"),
+    && guestSent.payload.body.includes("Quest 8: Public Task") && guestSent.payload.body.includes("Table") && guestSent.payload.body.includes("Cost"),
     `Guest push body unexpected or leaked private title: ${guestSent.payload.body}`)
 }
 

@@ -6,7 +6,7 @@
  * - Quiet two-tap Remove; rented machines with inline spend & folded limits.
  * - Orders of today in plain human words.
  */
-import { useMemo, useState, type FormEvent } from "react"
+import { useMemo, useState } from "react"
 import { isOwner } from "../../rights.ts"
 import { eventReason } from "../../status.ts"
 import type { Server, Settings, Task } from "../../types.ts"
@@ -20,19 +20,6 @@ import { serverGlance } from "./glance.ts"
 import { Button, formatSince, Meter, useClock } from "./kit.tsx"
 import { activeDoingAll, angelWords, ArtIcon, hashStr, isSameDay, type ActiveDoingEntry } from "./world.tsx"
 import "./servers.css"
-
-type Limit = Exclude<keyof Settings["rent"], "on">
-
-const LIMITS: [Limit, string, string][] = [
-  ["most", "Machines at the same time", ""],
-  ["day_usd", "Most in a day", "$"],
-  ["month_usd", "Most in a month", "$"],
-  ["cpu", "Processors of each", ""],
-  ["memory_gb", "Memory of each", "GB"],
-  ["disk_gb", "Disk of each", "GB"],
-  ["idle_min", "Sleep after being idle", "minutes"],
-  ["delete_days", "Delete after sleeping", "days"],
-]
 
 export type TodayOrderItem = {
   id: string
@@ -48,7 +35,6 @@ export type TodayOrderItem = {
 export function buildTodayOrders(live: State, tasks: readonly Task[], now: number): TodayOrderItem[] {
   const out: TodayOrderItem[] = []
   const projectMap = new Map(live.project.map(p => [p.id, p]))
-  const roomMap = new Map(live.room.map(r => [r.id, r]))
 
   const interesting = new Set([
     "posted", "go", "paused", "resumed", "stopped", "delivered", "stuck", "pushing", "passed", "back", "waits",
@@ -56,8 +42,7 @@ export function buildTodayOrders(live: State, tasks: readonly Task[], now: numbe
   for (const q of live.quest) {
     const p = projectMap.get(q.project)
     if (!p || p.archived) continue
-    const r = q.room ? roomMap.get(q.room) : undefined
-    const href = questPath(q, r)
+    const href = questPath(q)
     const qTasks = tasks.filter(t => t.quest === q.id)
     for (let i = 0; i < (q.events ?? []).length; i++) {
       const ev = q.events![i]!
@@ -188,7 +173,7 @@ export function buildTodayOrders(live: State, tasks: readonly Task[], now: numbe
       title: `Told ${p.name}`,
       cause: `${result} “${m.text.slice(0, 72)}”`,
       place: p.name,
-      href: m.room ? `r/${m.room}/chat/${m.id}` : `w/${m.project}/chat/${m.id}`,
+      href: `w/${m.project}/chat/${m.id}`,
     })
   }
 
@@ -564,6 +549,7 @@ function ForgeCard({
               <span className="sv-m-agent-body">
                 <span className="sv-m-agent-who">{a.who} · {a.projectName}</span>
                 <span className="sv-m-agent-does">{a.does}</span>
+                {a.here && <span className="sv-m-agent-here">{a.here}</span>}
               </span>
               <span className="sv-m-agent-time">{formatSince(a.since, now)}</span>
             </button>
@@ -625,21 +611,6 @@ function RentSection({
   const tone = useArtTone()
   const rent = settings?.rent
   const state = settings?.rent_state
-  const [draft, setDraft] = useState<Partial<Record<Limit, string>>>({})
-
-  const save = (e: FormEvent) => {
-    e.preventDefault()
-    const changed = Object.fromEntries(
-      Object.entries(draft)
-        .filter(([, v]) => v !== "" && Number.isFinite(Number(v)))
-        .map(([k, v]) => [k, Number(v)]),
-    )
-    if (Object.keys(changed).length && order("rent", changed)) {
-      feel("send")
-      setDraft({})
-    }
-  }
-
   return (
     <section className="sv-rent rent" aria-label="Rented machines">
       <div className="sv-sec-head">
@@ -663,6 +634,7 @@ function RentSection({
       )}
 
       {state?.why && !state.halted && <p className="sv-m-error">{state.why}</p>}
+      {live.project.filter(p => !p.archived).flatMap(p => [settings?.rents?.[p.id]?.state?.why, settings?.rents?.[p.id]?.key?.why].filter(Boolean).map(w => <p key={`${p.id} ${w}`} className="sv-m-error">{p.name}: {w}</p>))}
 
       <label className="sv-rent-toggle switch">
         <span>Rent machines when yours are full</span>
@@ -714,41 +686,7 @@ function RentSection({
         </Button>
       </div>
 
-      <details className="sv-limits-fold">
-        <summary>Limits of renting</summary>
-        <form onSubmit={save} style={{ display: "grid", gap: 10 }}>
-          <div className="sv-limits-grid">
-            {LIMITS.map(([k, label, unit]) => (
-              <label key={k} className="sv-field">
-                {label}
-                <span className="sv-limit-input">
-                  <input
-                    className="sv-input"
-                    type="number"
-                    min={0}
-                    step="any"
-                    inputMode="decimal"
-                    value={draft[k] ?? rent?.[k] ?? ""}
-                    placeholder="usual"
-                    onChange={e => setDraft({ ...draft, [k]: e.target.value })}
-                  />
-                  {unit && <small>{unit}</small>}
-                </span>
-              </label>
-            ))}
-          </div>
-          <div className="sv-m-actions">
-            <Button type="submit" kind="main" size="sm" disabled={!Object.keys(draft).length}>
-              Save limits
-            </Button>
-            {Object.keys(draft).length > 0 && (
-              <Button kind="quiet" size="sm" onClick={() => setDraft({})}>
-                Undo typing
-              </Button>
-            )}
-          </div>
-        </form>
-      </details>
+      <div className="sv-m-actions"><a className="gk-btn" data-kind="quiet" href="#settings/rent"><span className="gk-btn-label">Size, limits and money</span></a></div>
     </section>
   )
 }
