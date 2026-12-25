@@ -15,7 +15,7 @@ export type Server = {
   /** Only in what a member is sent: how many agents of Gods that are not theirs work there. Never stored. */
   other?: number
   /** A machine that Ichor rents by itself. Without it the server is an own one. */
-  rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size }
+  rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** It may compile and test too. */ shop?: boolean }
 }
 export type Load = { at: number; online: boolean; cores: number; /** Cores that really work now. */ load1: number; freeGb: number; totalGb: number; diskGb?: number; turns?: number; error?: string }
 
@@ -40,7 +40,7 @@ export type Logo = {
   at?: number
 }
 
-/** A fresh start line in a workspace's own chat or a room. Messages with `at >= line.at` are after it. */
+/** A fresh start line in the chat of a workspace. Messages with `at >= line.at` are after it. */
 export type Fresh = { id: string; at: number; kept?: number; routine?: string }
 
 /** A workspace: one repository and exactly one God. */
@@ -67,19 +67,21 @@ export type Project = {
   /** What the God has to remember about the owner and the project. */
   memory?: Memory[]
   god?: Run
-  /** The God's threads of the rooms, so that nothing of the owner's chat is in a thread that guests read. */
-  halls?: Record<string, Run>
+  /** The God's second thread, for every turn with a member's words. Nothing from the folder or from other Gods was ever in it. */
+  memberGod?: Run
   /** The notes that the God's present turn has in front of it. */
   reading?: string[]
   /** Carried multi-step God turns keyed by lane, kept across thread/model/server failures until finished or given up. */
   turns?: Record<string, RunTurn>
   /** The repository's logo, found by itself or chosen by the owner. */
   logo?: Logo
+  /** The whole check of the newest version on the main branch, which runs after it is live. */
+  after?: import("./after.ts").After
   /** When the workspace was archived. Nothing runs while this is set. */
   archived?: number
   /** Stable folder slug for this workspace in the God's own folder. */
   folder?: string
-  /** Fresh start lines for this workspace's own chat. The last entry is the current line. */
+  /** Fresh start lines for this workspace's chat. The last entry is the current line. */
   fresh?: Fresh[]
   /** Old God threads still being stopped and settled after a fresh start. */
   leaving?: Run[]
@@ -87,12 +89,17 @@ export type Project = {
   members?: string[]
   /** Addresses that the owner let in and that have not signed in yet. Only the owner sees them. */
   expected?: string[]
+  /** Ids of the rooms that became this chat, so that old links still lead here. */
+  was?: string[]
 }
 
-export type AbilityKey = "steer" | "leader" | "tell" | "routines" | "remember" | "folder" | "room"
+export type AbilityKey = "steer" | "leader" | "tell" | "routines" | "remember" | "folder" | "shared"
 
 /** Short marks of what a God thread has already been told, so later turns send only what changed. */
 export type RunTold = {
+  /** Marks of the fixed prompt and of the ability lines that stand in this thread. When they change, the new ones are sent once. */
+  rules?: string
+  lines?: string
   abilities: AbilityKey[]
   quests: Record<string, string>
   memory: Record<string, string>
@@ -101,7 +108,8 @@ export type RunTold = {
   gods: Record<string, string>
   routing: string
   folder: string
-  room?: string
+  /** The newest message of the chat that this thread was told. What others wrote after it comes with the next turn. */
+  chat?: number
 }
 
 export type RefusedSave = {
@@ -122,6 +130,10 @@ export type FollowUp =
   | { kind: "read-refused"; why: string; usedUp: boolean }
   | { kind: "save-refused"; forbidden: boolean; secret: boolean; fixable: boolean }
   | { kind: "answer-only" }
+  | { kind: "near"; what: string[] }
+
+/** A quest that Ichor held back once, because it looks like one that is open. */
+export type Held = { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; near: number }
 
 export type PendingFollow = {
   follow: FollowUp
@@ -170,12 +182,16 @@ export type RunTurn = {
   pending?: PendingFollow
   /** Active follow-up being answered (or to resume after a failed turn), so retries keep read targets and mode. */
   follow?: FollowUp
+  /** Quests held back until the God said what is different. They are posted when it never does. */
+  held?: Held[]
+  /** The God was asked once about near quests. After that its word counts. */
+  asked?: boolean
   /** Consecutive failed tries of this multi-step turn (counts toward MISSES even when all notes already closed as quest/steer). */
   missed?: number
 }
 
 /** Work of one agent: a thread of T3 Code on one server. */
-export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn }
+export type Run = { server: string; /** Why it works there, and the server that its work came from. */ here?: string; from?: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn }
 
 /** A setting change or Ichor wish proposed by nightly care, waiting for the owner to approve or decline. */
 export type Suggest = {
@@ -208,12 +224,13 @@ export type SavedFile = {
   error?: string
 }
 
+/** same: a quest does or did this already. */
+export type BecameKind = "quest" | "steer" | "same" | "answer" | "dropped"
+
 export type Message = {
   id: string
   /** The workspace whose God is meant. */
   project: string
-  /** The room it was written in, when it was not the workspace's own chat. */
-  room?: string
   from: "you" | "god"
   /** The user who wrote it, or the workspace of another God that did. */
   by?: string
@@ -225,7 +242,7 @@ export type Message = {
   /** A person's message is an open note on the God's board until it says what became of it. */
   note?: "open" | "done"
   /** What became of the note. */
-  became?: { kind: "quest" | "steer" | "answer" | "dropped"; quest?: string; why?: string }
+  became?: { kind: BecameKind; quest?: string; why?: string; /** One message can hold several wishes, and each went its own way. */ also?: { kind: BecameKind; quest: string }[] }
   /** How often the God left it unhandled. */
   missed?: number
   state?: "failed"
@@ -236,6 +253,10 @@ export type Message = {
   back?: boolean
   /** True when the God's reply asks the person something. */
   asks?: boolean
+  /** Whom it asks, when that is a member. Without it a question is for the owner. */
+  to?: string
+  /** Another God that this was written to or answers. Only who belongs to that one too may read it. */
+  other?: string
   /** First wishes to tap in a new workspace. */
   wishes?: string[]
   /** Up to two short suggested answers for a God question (asks === true). */
@@ -244,9 +265,9 @@ export type Message = {
   about?: string
   /** The habit that sent this message, when it came from an owner routine. */
   habit?: string
-  /** A suggestion from nightly care. Never sent to guests or placed in rooms. */
+  /** A suggestion from nightly care. Only for the owner. */
   suggest?: Suggest
-  /** Files saved to the God's folder in this reply. Never sent to guests or placed in rooms. */
+  /** Files saved to the God's folder in this reply. Only for the owner. */
   saved?: SavedFile[]
   /** Dedup guard of actions already applied for this open note, kept so later retries never repeat them. */
   done?: TurnDone
@@ -308,7 +329,7 @@ export type Proof = {
 export type FailCause = "fault" | "merge" | "limit" | "server" | "answer"
 export type WaitCause = "room" | "quest" | "owner" | "limit" | "git"
 export type StuckCause = "plans" | "rounds" | "merge" | "send" | "live" | "answer" | "error"
-export type StepKind = "branch" | "start" | "join" | "send"
+export type StepKind = "branch" | "start" | "join" | "test" | "send"
 export type MergeFrom = "task" | "quest" | "other" | "clean"
 export type Happened = {
   at: number
@@ -390,10 +411,17 @@ export type Quest = {
   campaign?: { id: string; name: string; order: number }
   title: string
   goal: string
+  /** The goal as it was before it got better. Then `goal` says first what is different now. */
+  wish?: string
+  /** What was added to improve it: what is different, the exact words, and who said them. `from`: the quest that was joined into it. */
+  better?: { at: number; text: string; words: string; by?: string; from?: string }[]
+  /** Others who asked for the same. */
+  also?: string[]
+  /** Number of the quest that does this now. */
+  joined?: number
   /** The exact words of the person, and what was added later. */
   words?: string[]
   media?: string[]
-  room?: string
   by?: string
   state: QuestState
   /** Where a paused quest goes on. */
@@ -404,6 +432,8 @@ export type Quest = {
   wants?: { tier: Tier; model: string; models: { model: string; until?: number }[] }
   /** What the owner chose for this quest. */
   instead?: Partial<Record<Tier, string>>
+  /** Models chosen by the owner for this quest alone. */
+  own?: Partial<Record<Tier, string>>
   /** When it first could begin to work. */
   ready?: number
   /** Numbers of the quests it waits for. */
@@ -529,13 +559,10 @@ export type Leader = { id: string; project: string; name: string; field: string;
 /** The board where the Leaders of a workspace talk. */
 export type Tavern = { id: string; project: string; quest?: string; from: string; kind: "leader" | "ichor" | "you" | "god"; text: string; at: number }
 
-export type User = { id: string; name: string; email: string; role: "owner" | "guest" | /** Only in what the page is told of the one who looks: a guest who belongs to a God. Never stored. */ "member"; at: number; seen?: number; feast?: number; looked?: Record<string, number> }
-export type Room = { id: string; name: string; owner: string; members: string[]; gods: string[]; at: number; archived?: number; fresh?: Fresh[]
-  /** Addresses that the owner let in and that have not signed in yet. Only the owner sees them. */
-  expected?: string[]
-  /** When its people became people of its God. */
-  moved?: number }
-export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; room?: string; kind?: FileKind; odd?: string; macros?: boolean }
+export type User = { id: string; name: string; email: string; role: "owner" | "guest" | /** Only in what the page is told of the one who looks: somebody who belongs to a God. Never stored. */ "member"; at: number; seen?: number; feast?: number; looked?: Record<string, number> }
+/** What is left of the rooms, until `move.ts` has made each a part of its God. */
+export type Room = { id: string; name: string; members: string[]; gods: string[]; archived?: number; expected?: string[]; moved?: number }
+export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean }
 
 /** One night's care of a workspace, or a fresh-start memory clear, and how to take it back. */
 export type Routine = { id: string; project: string; kind: "tidy" | "improve" | "fresh"; state: "running" | "done" | "failed" | "undone"; run?: Run; at: number; ended?: number; changes?: string[]; why?: string; undo?: { kind: Kind; doc: unknown }[] }
@@ -552,6 +579,8 @@ export type Settings = {
   rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean; owner?: boolean; since?: number }
   /** Models that have reached their limit. */
   limits?: { model: string; until: number }[]
+  /** Models the owner starred as favourites. Until set, server favourites count. */
+  stars?: string[]
   /** Git address of the God's own folder. Empty or missing means off. */
   home?: string
 }

@@ -1,32 +1,39 @@
 /** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
 import { fileURLToPath } from "node:url"
 import type { Server as Listener } from "bun"
-import { invitePerson, movePeople, godsOf, removePerson, uninvitePerson } from "./access.ts"
+import * as access from "./access.ts"
 import { allow } from "./allow.ts"
 import * as add from "./add.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { care, careNow, undo } from "./care.ts"
+import { behind } from "./behind.ts"
+import { refreshModels, setStar, watchCatalog } from "./catalog.ts"
 import { defaults, elastic, go, stopAll } from "./elastic.ts"
 import { TYPES } from "./rent-sizes.ts"
-import { startFresh, wish } from "./god.ts"
+import { godModelChanged, startFresh, wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
+import * as githubApp from "./github-app.ts"
 import { habits, removeHabit, setHabit } from "./habits.ts"
 import { history } from "./history.ts"
 import * as homeFolder from "./home.ts"
 import { speak } from "./leaders.ts"
 import { AVATARS } from "./level.ts"
 import { chooseLogo, logos, LogoTooBig, serveLogo, uploadOwn } from "./logo.ts"
-import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
+import { moveRooms } from "./move.ts"
+import { MOST, read, serve, speech, TooBig, transcribe, upload } from "./media.ts"
+import { MODEL_KEY_RE } from "./model-list.ts"
+import { BALANCED } from "./model-sets.ts"
+import { modelsFor } from "./model-view.ts"
 import { servePdfjs } from "./pdfjs.ts"
 import * as push from "./push.ts"
 import * as quota from "./quota.ts"
 import { hearQuota, quotas } from "./quota-live.ts"
-import { act, archiveProject, engine } from "./quests.ts"
+import { act, archiveProject, byHand, engine, setQuestModel } from "./quests.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
-import { lookKey } from "./reply.ts"
-import { isMember, roleOf, seen } from "./member.ts"
+import { lookKey, NEWS_KEY } from "./reply.ts"
+import { inside, isMember, roleOf, seen } from "./member.ts"
 import type { OrderName } from "./rights.ts"
-import * as rooms from "./rooms.ts"
+import * as shared from "./shared.ts"
 import { search } from "./search.ts"
 import { hide } from "./secret.ts"
 import { hearing } from "./hear.ts"
@@ -43,8 +50,6 @@ const version = process.env.ICHOR_VERSION ?? "dev"
 const dev = !!process.env.ICHOR_DEV
 const DEFAULT_HOME = "git@github.com:MarioGK/ichor-home.git"
 let ready = false, stopping = false
-
-const models: Project["models"] = { god: "claudeAgent/claude-opus-5-6:medium", leader: "claudeAgent/claude-opus-5-6:high", party: "claudeAgent/claude-opus-5-6:medium", judge: "claudeAgent/claude-opus-5-6:high", helper: "claudeAgent/claude-haiku-5-5:low" }
 
 // --- The page, and the headers of every answer ---
 
@@ -117,14 +122,14 @@ const email = (v: unknown) => match(String(v ?? "").trim().toLowerCase(), /^(?=.
 const workspace = (v: unknown) => get("project", id(v)) ?? no("There is no such workspace.")
 const quest = (v: unknown) => get("quest", id(v)) ?? no("There is no such quest.")
 const hero = (v: unknown) => get("leader", id(v)) ?? no("There is no such Leader.")
-function replyTarget(v: unknown): rooms.ReplyInput {
-  if (!v || typeof v !== "object" || Array.isArray(v)) no(rooms.BAD_REPLY)
+function replyTarget(v: unknown): shared.ReplyInput {
+  if (!v || typeof v !== "object" || Array.isArray(v)) no(shared.BAD_REPLY)
   const r = v as Record<string, unknown>
-  if ((r.message !== undefined) === (r.quest !== undefined)) no(rooms.BAD_REPLY)
-  if (r.message !== undefined) return { message: match(r.message, /^[\w.-]{1,120}$/, rooms.BAD_REPLY) }
-  return { quest: match(r.quest, /^[\w.-]{1,120}$/, rooms.BAD_REPLY) }
+  if ((r.message !== undefined) === (r.quest !== undefined)) no(shared.BAD_REPLY)
+  if (r.message !== undefined) return { message: match(r.message, /^[\w.-]{1,120}$/, shared.BAD_REPLY) }
+  return { quest: match(r.quest, /^[\w.-]{1,120}$/, shared.BAD_REPLY) }
 }
-const WHAT = ["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "say", "model", "later", "make"] as const
+const WHAT = ["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "say", "model", "later", "make", "join"] as const
 
 function setProject(x: Record<string, unknown>) {
   const old = x.id === undefined ? undefined : workspace(x.id)
@@ -136,7 +141,8 @@ function setProject(x: Record<string, unknown>) {
   if (x.servers !== undefined) change.servers = list(x.servers, 100, s => match(s, SERVER, "That is no server."))
   if (x.push !== undefined) change.push = one(x.push, ["alone", "ask"])
   if (x.live !== undefined) { const s = text(x.live, 2_000).trim(); change.live = s ? goodAddress(s) : undefined }
-  if (x.allowed !== undefined) change.allowed = tiers(x.allowed, v => list(v, 20, model))
+  // Only the named ones change, so that two people who each change another one keep both.
+  if (x.allowed !== undefined) change.allowed = { ...old?.allowed, ...tiers(x.allowed, v => list(v, 20, model)) }
   if (x.routing !== undefined) change.routing = hide(text(x.routing, 2_000)).slice(0, 2_000)
   if (x.fallback !== undefined) change.fallback = one(x.fallback, ["auto", "ask"])
   const archived = opt(x.archived, flag)
@@ -144,11 +150,13 @@ function setProject(x: Record<string, unknown>) {
   if (old) {
     const next: Project = { ...old, ...change, models: { ...old.models, ...chosen }, archived: archived === undefined ? old.archived : archived ? (old.archived ?? Date.now()) : undefined }
     if (archived === true) { archiveProject(next); return next }
-    return save("project", next)
+    const saved = save("project", next)
+    godModelChanged(saved, old.models.god, saved.models.god)
+    return saved
   }
   const url = change.url ?? no("Give the address of a Git repository.")
   const name = change.name ?? (url.replace(/\/+$/, "").split(/[/:]/).at(-1)!.replace(/\.git$/, "").slice(0, 80) || "Workspace")
-  return save("project", { branch: "main", rule: "any", servers: [], push: "ask", ...change, id: newId(), name, url, models: { ...models, ...chosen }, ...(archived ? { archived: Date.now() } : {}) })
+  return save("project", { branch: "main", rule: "any", servers: [], push: "ask", ...change, id: newId(), name, url, models: { ...BALANCED, ...chosen }, ...(archived ? { archived: Date.now() } : {}) })
 }
 
 function setRent(x: Record<string, unknown>) {
@@ -205,28 +213,20 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     }
     // Every word to a God starts agents, so a guest has a limit.
     if (!me.owner && tooMany(`say ${me.id}`, 20)) again("That was too much at once. Wait a moment.")
-    if (x.room !== undefined) {
-      rooms.say(me, { id: mid, room: id(x.room), project: opt(x.project, id), text: words, media, re })
-      return mid ? { got: mid } : undefined
-    }
-    if (!me.owner) no("Write in one of your rooms.")
-    const p = workspace(x.project)
-    if (mid && get("message", mid)) return { got: mid }
-    if (media.some(m => !get("media", m))) no("That file is not there.")
-    const reply = rooms.resolveReply(re, { project: p.id })
-    wish(p, { id: mid, text: words, by: me.id, media: media.length ? media : undefined, re: reply })
+    // The same words for a God that is not theirs and for one that is not there.
+    shared.say(me, { id: mid, project: id(x.project), text: words, media, re })
     return mid ? { got: mid } : undefined
   },
-  older: (x, me) => ({ older: rooms.older(me, me.owner && x.room === undefined ? { project: workspace(x.project).id } : { room: id(x.room) }, num(x.before, 0, Number.MAX_SAFE_INTEGER), opt(x.to, id), opt(x.since, v => num(v, 0, Number.MAX_SAFE_INTEGER))) }),
+  older: (x, me) => ({ older: shared.older(me, id(x.project), num(x.before, 0, Number.MAX_SAFE_INTEGER), opt(x.to, id), opt(x.since, v => num(v, 0, Number.MAX_SAFE_INTEGER))) }),
   search(x, me) {
     if (tooMany(`search ${me.id}`, me.owner ? 300 : 120)) no("Searching too fast. Wait a moment.")
     const ask = Math.floor(num(x.ask, 0, Number.MAX_SAFE_INTEGER))
     const q = text(x.text, 200)
     const project = opt(x.project, id)
-    const room = opt(x.room, id)
-    return { found: { ask, hits: search(me, { project, room, text: q }) } }
+    return { found: { ask, hits: search(me, { project, text: q }) } }
   },
   quest(x) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "") },
+  "quest.model"(x) { setQuestModel(quest(x.id), one(x.tier, ["leader", "party", "judge", "helper"] as const), x.model === null ? null : model(x.model)) },
   project(x) { setProject(x) },
   logo(x) {
     const p = workspace(x.project)
@@ -276,76 +276,71 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     const next = (p.memory ?? []).filter(m => m.id !== memory)
     if (next.length !== (p.memory ?? []).length) save("project", { ...p, memory: next })
   },
-  fresh(x, me) {
-    const hasProj = x.project !== undefined
-    const hasRoom = x.room !== undefined
-    if (hasProj === hasRoom) no("Choose a workspace or a room.")
-    const after = x.after === "" ? "" : id(x.after)
-    const drop = opt(x.drop, v => list(v, 500, id))
-    const forget = opt(x.forget, flag)
-    if (hasRoom) {
-      const room = rooms.mine(me, id(x.room))
-      startFresh({ room: room.id, after, drop, forget })
-      return
-    }
-    const p = workspace(x.project)
-    startFresh({ project: p.id, after, drop, forget })
+  fresh(x) {
+    startFresh({ project: workspace(x.project).id, after: x.after === "" ? "" : id(x.after), drop: opt(x.drop, v => list(v, 500, id)), forget: opt(x.forget, flag) })
   },
   tavern(x, me) {
     const p = workspace(x.project)
     if (p.archived) no("This workspace is archived. Bring it back first.")
     speak(p.id, { from: me.id, kind: "you", text: text(x.text, 2_000) })
   },
-  room(x, me) { rooms.setRoom(me, { id: opt(x.id, id), name: opt(x.name, v => line(v, 80)), gods: opt(x.gods, v => list(v, 10, id)), archived: opt(x.archived, flag) }) },
-  "room.leave"(x, me) { rooms.remove(rooms.mine(me, id(x.id)).id, me.id) },
-  "room.invite"(x, me) {
-    const room = rooms.mine(me, id(x.id))
-    if (opt(x.revoke, flag)) return rooms.revoke(room.id)
-    return { invite: { room: room.id, url: `${origin || local}/join/${rooms.invite(room.id)}` } }
-  },
-  "room.add"(x, me) { rooms.expect(me, id(x.id), email(x.email)) },
-  "room.unadd"(x, me) { rooms.unexpect(me, id(x.id), String(x.email ?? "").trim().toLowerCase()) },
-  "room.kick"(x, me) { rooms.kick(me, id(x.id), id(x.user)) },
-  "people.add"(x) { invitePerson(workspace(x.project).id, email(x.email)) },
-  "people.unadd"(x) { uninvitePerson(workspace(x.project).id, email(x.email)) },
-  "people.remove"(x) {
-    const p = workspace(x.project), user = id(x.user)
-    // Until rooms are gone, a room of this God would still show them its chat.
-    for (const r of all("room")) if (r.gods.includes(p.id)) rooms.kick(OWNER, r.id, user)
-    removePerson(p.id, user)
-  },
-  typing(x, me) { rooms.typing(me, id(x.room)) },
+  "people.add"(x) { access.invitePerson(workspace(x.project).id, email(x.email)) },
+  "people.unadd"(x) { access.uninvitePerson(workspace(x.project).id, email(x.email)) },
+  "people.remove"(x) { access.removePerson(workspace(x.project).id, id(x.user)) },
+  typing(x, me) { shared.typing(me, id(x.project)) },
   feast(x, me) {
     const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
     const old = get("user", me.id)
+    let seedNews: number | undefined
+    if (me.owner) {
+      const owners = all("user").filter(u => u.role === "owner" || u.id === me.id)
+      const hasNews = owners.some(u => typeof u.looked?.[NEWS_KEY] === "number")
+      if (!hasNews) {
+        let bestFeast: number | undefined
+        for (const u of owners) {
+          if (typeof u.feast === "number" && (bestFeast === undefined || u.feast > bestFeast)) bestFeast = u.feast
+        }
+        seedNews = bestFeast ?? at
+      }
+    }
     const feast = Math.max(old?.feast ?? 0, at)
-    if (old && old.feast === feast) return
-    save("user", old ? { ...old, feast } : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), feast })
+    if (seedNews === undefined && old && old.feast === feast) return
+    const looked = seedNews !== undefined ? { ...old?.looked, [NEWS_KEY]: seedNews } : old?.looked
+    save(
+      "user",
+      old
+        ? { ...old, feast, ...(looked !== undefined && { looked }) }
+        : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), feast, ...(looked !== undefined && { looked }) },
+    )
+  },
+  news(x, me) {
+    const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
+    const old = get("user", me.id)
+    let prev: number | undefined = typeof old?.looked?.[NEWS_KEY] === "number" ? old.looked[NEWS_KEY] : undefined
+    for (const u of all("user")) {
+      if (u.role !== "owner" && u.id !== me.id) continue
+      const v = u.looked?.[NEWS_KEY]
+      if (typeof v === "number" && (prev === undefined || v > prev)) prev = v
+    }
+    if (prev !== undefined && at <= prev) return
+    const looked = { ...old?.looked, [NEWS_KEY]: at }
+    save(
+      "user",
+      old
+        ? { ...old, looked }
+        : { id: me.id, name: "", email: "", role: "owner", at: Date.now(), looked },
+    )
   },
   look(x, me) {
-    if ((x.project !== undefined) === (x.room !== undefined)) no("Name one workspace or room.")
     const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
-    let key: string
-    if (x.room !== undefined) {
-      const room = rooms.mine(me, id(x.room))
-      if (room.archived) return
-      key = lookKey({ room: room.id })
-    } else {
-      if (!me.owner) no("Only the owner can do that.")
-      const p = workspace(x.project)
-      if (p.archived) return
-      key = lookKey({ project: p.id })
-    }
+    const p = access.myGod(me, id(x.project))
+    if (p.archived) return
+    const key = lookKey(p.id)
     const old = get("user", me.id)
     const prev = old?.looked?.[key] ?? 0
     const next = Math.max(prev, at)
     if (next <= prev) return
-    const looked: Record<string, number> = {}
-    for (const [k, v] of Object.entries(old?.looked ?? {})) {
-      if (typeof v !== "number") continue
-      if (k.startsWith("w:") && get("project", k.slice(2))) looked[k] = v
-      else if (k.startsWith("r:") && get("room", k.slice(2))) looked[k] = v
-    }
+    const looked = Object.fromEntries(Object.entries(old?.looked ?? {}).filter(([k, v]) => typeof v === "number" && (k === NEWS_KEY || (k.startsWith("w:") && get("project", k.slice(2))))))
     looked[key] = next
     save("user", old ? { ...old, looked } : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), looked })
   },
@@ -362,6 +357,7 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
   rent: setRent,
   "rent.stop": async () => { await stopAll() },
   "rent.go": () => { go() },
+  "model.star"(x) { setStar(match(x.model, MODEL_KEY_RE, "A model is written as provider/model."), flag(x.on)) },
   home: setHome,
   "home.list": async x => {
     const ask = opt(x.ask, v => Math.floor(num(v, 0, Number.MAX_SAFE_INTEGER)))
@@ -423,7 +419,6 @@ const withTasks = (q: Quest) => {
 function about(c: Extract<Change, { doc: unknown }>, project: string) {
   if (c.kind === "project") return c.doc.id === project
   if (c.kind === "task") return get("quest", c.doc.quest)?.project === project
-  if (c.kind === "room") return c.doc.gods.includes(project)
   return (c.doc as { project?: string }).project === project
 }
 /** What the CLI and agents look at: the workspaces, their quests and the servers. */
@@ -464,7 +459,7 @@ const stateOf = (p?: Project) => {
   }
 }
 /** What of a workspace is there now, as the events name it. */
-const present = (p: Project) => Object.entries(rooms.docsFor(OWNER)).flatMap(([kind, docs]) =>
+const present = (p: Project) => Object.entries(shared.docsFor(OWNER)).flatMap(([kind, docs]) =>
   (docs as { id: string }[]).filter(doc => about({ kind, doc } as never, p.id)).map(doc => `${kind} ${doc.id}`))
 
 /** Changes as server-sent events, until the caller goes away. */
@@ -529,13 +524,15 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
       const mid = opt(x.id, msgId)
       const existing = mid ? get("message", mid) : undefined
       if (existing) return Response.json(existing)
-      const re = rooms.resolveReply(opt(x.re, replyTarget), { project: to.id })
+      const re = shared.resolveReply(OWNER, opt(x.re, replyTarget), to.id)
       return Response.json(wish(to, { id: mid, text: text(x.text, 20_000).trim() || no("Say something."), re }))
     }
     if (what === "quest") {
       const q = find(ref, p)
       if (!q) return missing()
       const x = await body(r)
+      // Only the owner's key gets here: work that somebody put on the main branch by hand ends its quest.
+      if (x.what === "landed") { await byHand(q, text(x.commit, 64), opt(x.text, v => text(v, 600))); return Response.json(withTasks(get("quest", q.id)!)) }
       act(q, one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "")
       return Response.json(withTasks(get("quest", q.id)!))
     }
@@ -572,7 +569,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   if (path === "/live") {
     const me = session(r)
     if (!me) return new Response("Sign in first.", { status: 401 })
-    if (!me.owner && !rooms.roomsOf(me.id).length && !godsOf(me).length) return new Response("You are in no room of this Ichor.", { status: 403 })
+    if (!me.owner && !access.godsOf(me).length) return new Response("You belong to no God of this Ichor.", { status: 403 })
     if (r.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("This is for the page.", { status: 400 })
     if (!ours(r)) return new Response("Wrong origin.", { status: 403 })
     return s.upgrade(r, { data: { me, since: url.searchParams.get("since")?.slice(0, 80) } }) ? undefined : new Response("This is for the page.", { status: 400 })
@@ -582,7 +579,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     const out = logout(r)
     if (out.me) {
       push.forgetSession(out.me.session)
-      for (const socket of rooms.sockets()) if (socket.me.id === out.me.id) socket.close()
+      for (const socket of shared.sockets()) if (socket.me.id === out.me.id) socket.close()
     }
     return toPage(out.cookie)
   }
@@ -590,23 +587,18 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   if (path === "/auth/callback" && reads) {
     if (hurried("callback")) return slow()
     s.timeout(r, 30)
-    return callback(r, rooms)
+    return callback(r, access)
   }
   if (first === "open" && rest && more === undefined && reads) {
     if (hurried("open")) return slow()
     const cookie = openKey(rest)
     return cookie ? toPage(cookie) : new Response("This link is not valid.", { status: 403 })
   }
-  if (first === "join" && rest && more === undefined && reads) {
-    if (hurried("join")) return slow()
-    if (!rooms.invited(rest)) return sorry(404, "This invitation is not valid any more. Ask the owner for a new one.")
-    const me = session(r)
-    if (!me) return login(rest)
-    if (!me.owner) rooms.join(me.id, rest)
-    return toPage()
-  }
+  // Links that let in whoever had them are gone. People come in by their address.
+  if (first === "join" && rest && more === undefined && reads) return hurried("join") ? slow() : sorry(404, "Invitation links are not used any more. Ask the owner to add your email address.")
   if (first === "push" && rest && more === undefined) return push.route(r, rest, ours(r), stopping)
   if (first === "add" && rest && more === undefined) { s.timeout(r, 90); return add.route(r, rest, ours(r), stopping, setProject) }
+  if (first === "github" && rest && more === undefined) { s.timeout(r, 60); return githubApp.route(r, url, rest, ours(r), stopping, ip) }
   if (first === "quota" && more === undefined) return quota.route(r, rest, ours(r), stopping)
   if (path === "/media" && r.method === "POST") {
     if (!ours(r)) return wrong(403, "Wrong origin.")
@@ -614,13 +606,11 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     if (!me) return wrong(401, "Sign in first.")
     if (stopping) return wrong(503, "Ichor is restarting.")
     if (tooMany(`media ${me.id}`, me.owner ? 120 : 10)) return wrong(429, "That was too much at once. Wait a moment.")
-    const q = url.searchParams, room = q.get("room") ?? undefined, project = q.get("project") ?? undefined
-    if (room !== undefined) rooms.mine(me, room)
-    else if (!me.owner) return wrong(403, "Send files in one of your rooms.")
-    if (project !== undefined && (!me.owner || !get("project", project))) return wrong(403, "There is no such workspace.")
+    const q = url.searchParams, project = q.get("project") ?? undefined
+    if (project !== undefined ? !access.belongs(me, project) : !me.owner) return wrong(403, access.NOT_HERE)
     // A large file over a phone connection takes a while.
     s.timeout(r, 255)
-    const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, room, project })
+    const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, project })
     if (!speech() || !file.type.startsWith("audio/")) return Response.json(file)
     // The recording is kept, whether or not the speech service can read it.
     const heard = await transcribe(file.id).catch((e: unknown) => { console.error("Voice:", e instanceof Error ? e.message : e); return undefined })
@@ -629,17 +619,24 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   if (first === "media" && rest && more === undefined && reads) {
     const me = session(r)
     if (!me) return wrong(401, "Sign in first.")
-    const m = rooms.mayRead(me, rest)
+    const m = shared.mayRead(me, rest)
+    // What somebody sent into the chat goes to all who share it, as it is. What Ichor made, such as the output of a proof, is cleaned first.
+    if (m && !me.owner && !get("user", m.by) && !m.type.startsWith("image/")) {
+      const file = m.type === "text/plain" ? await read(m.id) : undefined
+      if (!file) return missing()
+      return new Response(inside(me, new TextDecoder().decode(file.bytes)), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", ...(url.searchParams.get("download") === "1" && { "content-disposition": "attachment" }) } })
+    }
     return m ? serve(m, r.headers.get("range"), url.searchParams.get("download") === "1") : missing()
   }
   if (first === "media" && rest && more === "view" && extra === undefined && reads) {
     const me = session(r)
     if (!me) return wrong(401, "Sign in first.")
     if (tooMany(`view ${me.id}`, me.owner ? 120 : 30)) return wrong(429, "That was too much at once. Wait a moment.")
-    const m = rooms.mayRead(me, rest)
+    const m = shared.mayRead(me, rest)
     if (!m) return missing()
     s.timeout(r, 30)
-    return Response.json(await viewMedia(m), { headers: { "cache-control": "no-store" } })
+    const seenFile = await viewMedia(m)
+    return Response.json(me.owner || get("user", m.by) ? seenFile : inside(me, seenFile), { headers: { "cache-control": "no-store" } })
   }
   if (first === "logo" && rest && more === undefined && r.method === "POST") {
     if (!ours(r)) return wrong(403, "Wrong origin.")
@@ -654,8 +651,26 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   if (first === "logo" && rest && more && extra === undefined && reads) {
     const me = session(r)
     if (!me) return wrong(401, "Sign in first.")
-    const f = rooms.maySeeLogo(me, rest, more)
+    const f = shared.maySeeLogo(me, rest, more)
     return f ? serveLogo(f, r.method === "HEAD") : missing()
+  }
+  if (path === "/models" && reads) {
+    if (r.headers.has("origin") && !ours(r)) return wrong(403, "Wrong origin.")
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    const models = modelsFor(me)
+    return models ? Response.json(models) : wrong(403, "Only the owner can do that.")
+  }
+  if (path === "/models/refresh" && r.method === "POST") {
+    if (!ours(r)) return wrong(403, "Wrong origin.")
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    if (!me.owner) return wrong(403, "Only the owner can do that.")
+    if (stopping) return wrong(503, "Ichor is restarting.")
+    if (tooMany(`models ${me.id}`, 30)) return wrong(429, "That was too much at once. Wait a moment.")
+    // Reading models from all servers can take longer than Bun's 10 s default idle limit.
+    s.timeout(r, 120)
+    return Response.json(await refreshModels())
   }
   return new Response("Nothing here.", { status: 404 })
 }
@@ -690,7 +705,7 @@ const server = Bun.serve<Socket>({
       const { me } = ws.data
       // Very small ones only grow when they are packed.
       const send = (t: string) => { ws.send(t, t.length > 300) }
-      const joined = rooms.connect(me, send, () => ws.close(4001, "Sign in again."), ws.data.since)
+      const joined = shared.connect(me, send, () => ws.close(4001, "Sign in again."), ws.data.since)
       ws.data.off = joined.off
       ws.data.mark = joined.mark
       const user = get("user", me.id) ?? { id: me.id, name: "", email: "", at: 0 }
@@ -708,10 +723,12 @@ const server = Bun.serve<Socket>({
       if (!me) return ws.close(4001, "Sign in again.")
       // Asks whether the connection still lives, which a phone that slept does not know.
       if (data === "?") return void ws.send(JSON.stringify({ mark: ws.data.mark?.() }))
-      let sayId: string | undefined
+      let sayId: string | undefined, ack: string | undefined
       try {
         const x = JSON.parse(String(data))
-        const { order, ...rest } = x ?? {}
+        const { order, ack: asked, ...rest } = x ?? {}
+        // Who sends an order with an `ack` hears whether it was done. A change in the settings says "Saved" only then.
+        if (typeof asked === "string" && /^[\w-]{1,40}$/.test(asked)) ack = asked
         if (order === "say" && typeof rest.id === "string" && rest.id.length <= 80) sayId = rest.id
         if (stopping) again("Ichor is restarting. Send it again in a moment.")
         if (typeof order !== "string" || !Object.hasOwn(orders, order)) no("Ichor does not know that.")
@@ -720,11 +737,12 @@ const server = Bun.serve<Socket>({
         if (order !== "typing" && order !== "search" && tooMany(`order ${me.id}`, me.owner ? 600 : 60)) again("That was too much at once. Wait a moment.")
         const answer = await orders[order as OrderName](rest, me, ws)
         if (answer) ws.send(JSON.stringify(answer))
+        if (ack) ws.send(JSON.stringify({ ack }))
       } catch (e) {
         const retry = e instanceof Retry
         const plain = retry || (e instanceof Error && e.constructor === Error)
         if (!plain) console.error(e)
-        ws.send(JSON.stringify({ wrong: plain ? e.message : "That did not work.", ...(sayId && { id: sayId, ...(retry && { again: true }) }) }))
+        ws.send(JSON.stringify({ ...(ack && { ack, again: retry }), wrong: plain ? e.message : "That did not work.", ...(sayId && { id: sayId, ...(retry && { again: true }) }) }))
       }
     },
     close(ws) { ws.data.off?.(); push.unlook(ws) },
@@ -733,7 +751,7 @@ const server = Bun.serve<Socket>({
 const local = `http://127.0.0.1:${server.port}`
 
 // A session that has run out also ends the socket that it opened.
-setInterval(() => { for (const socket of rooms.sockets()) if (!live(socket.me.session)) socket.close() }, 60_000)
+setInterval(() => { for (const socket of shared.sockets()) if (!live(socket.me.session)) socket.close() }, 60_000)
 
 // The page shows whether TerraScale and the God's folder are in sync.
 let told = JSON.stringify(state)
@@ -744,7 +762,7 @@ function broadcastHome() {
   if (nowHome !== toldHome) {
     toldHome = nowHome
     const msg = JSON.stringify({ home: status })
-    for (const socket of rooms.sockets()) if (socket.me.owner) socket.send(msg)
+    for (const socket of shared.sockets()) if (socket.me.owner) socket.send(msg)
   }
 }
 homeFolder.listenHome(broadcastHome)
@@ -752,7 +770,7 @@ setInterval(() => {
   const now = JSON.stringify(state)
   if (now !== told) {
     told = now
-    for (const socket of rooms.sockets()) socket.send(JSON.stringify({ store: { kind: state.kind, ok: state.ok, why: socket.me.owner ? state.why : undefined } }))
+    for (const socket of shared.sockets()) socket.send(JSON.stringify({ store: { kind: state.kind, ok: state.ok, why: socket.me.owner ? state.why : undefined } }))
   }
   broadcastHome()
 }, 3_000)
@@ -771,7 +789,7 @@ process.on("SIGINT", stop)
 
 await openStore()
 checkOwner()
-movePeople()
+moveRooms()
 await push.start()
 const curSettings = get("settings", "main")
 if (!curSettings) save("settings", { id: "main", rent: { ...defaults }, ...(!process.env.ICHOR_EMPTY && { home: DEFAULT_HOME }) })
@@ -791,5 +809,5 @@ listenToGods()
 if (process.env.ICHOR_EMPTY && process.env.ICHOR_HEAR) void hearing()
 if (!process.env.ICHOR_EMPTY) {
   // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
-  for (const loop of [watchServers, hearing, quotas, engine, care, elastic, habits, logos]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+  for (const loop of [watchServers, hearing, quotas, engine, behind, care, elastic, habits, logos, watchCatalog]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
 }

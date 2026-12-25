@@ -280,7 +280,7 @@ function closeWakeNote(noteId: string, questId: string, kind: "answer" | "droppe
 function saveFixChat(p: Project, q: Quest, n: number, text: string, asks: boolean) {
   const id = fixChatId(q.id, n)
   if (get("message", id)) return
-  // Always owner's own chat (room undefined): guests see no reasons and no question.
+  // Without `to` it is a question for the owner; members see that it waits.
   save("message", {
     id,
     project: p.id,

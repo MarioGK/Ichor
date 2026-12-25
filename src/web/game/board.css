@@ -981,58 +981,6 @@
   min-width: 0;
 }
 
-.gb-other-models {
-  width: 100%;
-  border: 1px solid var(--seam);
-  border-radius: 3px;
-  background: var(--plate);
-  padding: 5px 8px;
-}
-
-.gb-other-models summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  font-size: 12.5px;
-  font-weight: 640;
-  color: var(--text);
-  cursor: pointer;
-  list-style: none;
-}
-
-.gb-other-models summary::-webkit-details-marker { display: none; }
-
-.gb-other-models-list {
-  display: grid;
-  gap: 5px;
-  margin-top: 5px;
-}
-
-.gb-model-pick {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  width: 100%;
-  min-height: 44px;
-  padding: 6px 10px;
-  border-radius: 3px;
-  border: 1px solid var(--seam-2);
-  background: var(--raise);
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-}
-
-.gb-model-pick:disabled {
-  opacity: 0.65;
-  cursor: not-allowed;
-}
-
 .gb-inline-form {
   display: grid;
   gap: 8px;
@@ -1587,12 +1535,14 @@ a.gb-win-item:hover {
    ========================================================================== */
 
 @media (prefers-reduced-motion: reduce) {
-  .gb-row-flash,
-  .gb-win-item,
-  .gb-win-item::after,
-  .gb-done-chev {
-    animation: none !important;
-    transition: none !important;
+  :root:not([data-motion="anyway"]) {
+    .gb-row-flash,
+    .gb-win-item,
+    .gb-win-item::after,
+    .gb-done-chev {
+      animation: none !important;
+      transition: none !important;
+    }
   }
 }
 

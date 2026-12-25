@@ -1,4 +1,4 @@
-/** A throwaway Ichor that hears a made-up T3 Code, with an owner and a member who share a God in a room. Nothing of the real ones is touched. */
+/** A throwaway Ichor that hears a made-up T3 Code, with an owner and a member who share a God. Nothing of the real ones is touched. */
 import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -7,10 +7,17 @@ import { join } from "node:path"
 import { freePort } from "./side.ts"
 
 const P = "orchestration_v2_projection_"
+/** The Python of this machine, or undefined. Where it is a launcher that needs the real home, the program behind it is asked for. */
+export function python(): string | undefined {
+  if (!Bun.which("python3")) return
+  const p = Bun.spawnSync(["python3", "-I", "-c", "import sys; print(sys.executable)"], { env: { PATH: process.env.PATH!, HOME: userInfo().homedir }, stdout: "pipe", stderr: "ignore" })
+  return p.exitCode === 0 ? p.stdout.toString().trim() : undefined
+}
+
 /** With `anyAddress` a page may also come through a gateway on another port. */
 export async function startLive(extra: Record<string, unknown[]> = {}, anyAddress = false) {
-  const py = Bun.spawnSync(["python3", "-I", "-c", "import sys; print(sys.executable)"], { env: { PATH: process.env.PATH!, HOME: userInfo().homedir }, stdout: "pipe", stderr: "ignore" })
-  if (py.exitCode !== 0) return
+  const py = python()
+  if (!py) return
   const dir = mkdtempSync("/tmp/ichor-live-"), home = join(dir, "ichor"), t3 = join(dir, "t3"), port = await freePort(), url = `http://127.0.0.1:${port}`
   for (const d of [home, join(t3, "userdata"), join(dir, "home")]) mkdirSync(d, { recursive: true })
   writeFileSync(join(t3, "userdata/server-runtime.json"), JSON.stringify({ serverVersion: "test", startedAt: "one", port: 1 }))
@@ -30,9 +37,9 @@ export async function startLive(extra: Record<string, unknown[]> = {}, anyAddres
   const models = Object.fromEntries(["god", "leader", "party", "judge", "helper"].map(k => [k, "m/m"]))
   const docs: Record<string, unknown[]> = {
     user: [{ id: "owner", name: "Olive", email: "o@example.invalid", role: "owner", at: 1 }, { id: "mem", name: "Mika", email: "m@example.invalid", role: "guest", at: 1 }],
-    project: [{ id: "harbor", name: "Harbor", url: "u", branch: "main", rule: "any", servers: [], push: "ask", models, memory: [], at: 1, members: ["mem"], halls: { r1: run }, reading: ["m1"] }],
-    room: [{ id: "r1", name: "Harbor", owner: "owner", members: ["owner", "mem"], gods: ["harbor"], at: 1 }, { id: "r2", name: "Lobby", owner: "owner", members: ["owner", "mem"], gods: [], at: 1 }],
-    message: [{ id: "m1", project: "harbor", room: "r1", from: "you", by: "mem", text: "How is the pier?", at: now - 1_000, note: "open" }],
+    project: [{ id: "harbor", name: "Harbor", url: "https://example.invalid/harbor.git", branch: "main", rule: "any", servers: [], push: "ask", models, memory: [], at: 1, members: ["mem"], memberGod: run, reading: ["m1"] },
+      { id: "lobby", name: "Lobby", url: "https://example.invalid/lobby.git", branch: "main", rule: "any", servers: [], push: "ask", models, memory: [], at: 1, members: ["mem"] }],
+    message: [{ id: "m1", project: "harbor", from: "you", by: "mem", text: "How is the pier?", at: now - 1_000, note: "open" }],
     server: [{ id: "here", ssh: null, on: true }], ...extra,
   }
   const auth = new Database(join(home, "auth.db"), { create: true })
@@ -45,7 +52,7 @@ export async function startLive(extra: Record<string, unknown[]> = {}, anyAddres
   db.close()
   const app = Bun.spawn([process.execPath, "src/main.ts"], {
     cwd: join(import.meta.dir, ".."), stdout: "ignore", stderr: "inherit",
-    env: { PATH: process.env.PATH!, HOME: join(dir, "home"), ICHOR_HOME: home, T3CODE_HOME: t3, ICHOR_PYTHON: py.stdout.toString().trim(), ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ...(!anyAddress && { ICHOR_ORIGIN: url }), ICHOR_OWNER: "o@example.invalid", ICHOR_EMPTY: "1", ICHOR_HEAR: "1", ICHOR_TEST: "1" },
+    env: { PATH: process.env.PATH!, HOME: join(dir, "home"), ICHOR_HOME: home, T3CODE_HOME: t3, ICHOR_PYTHON: py, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ...(!anyAddress && { ICHOR_ORIGIN: url }), ICHOR_OWNER: "o@example.invalid", ICHOR_EMPTY: "1", ICHOR_HEAR: "1", ICHOR_TEST: "1" },
   })
   const close = async () => { app.kill(); await app.exited; t.close(); rmSync(dir, { recursive: true, force: true }) }
   for (const end = Date.now() + 40_000; ; await Bun.sleep(50)) {

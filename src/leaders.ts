@@ -283,8 +283,7 @@ export function known(p: Project, q: Quest, opts?: { leader?: Leader; godOnly?: 
   const wanted = about(q)
   const rank = (list: Memory[]) => list.map(m => ({ m, n: shared(wanted, m.text) })).sort((a, b) => b.n - a.n || b.m.at - a.m.at)
 
-  // Guests read what comes back into a room, so the God's memory stays out of room quests.
-  const godAll = q.room ? [] : rank(p.memory ?? [])
+  const godAll = rank(p.memory ?? [])
   const godNew = godAll.filter(x => !x.n).slice(0, 3)
 
   const noteList: string[] = []

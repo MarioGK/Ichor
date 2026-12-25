@@ -2,6 +2,7 @@
 import { useCallback, useSyncExternalStore } from "react"
 import type { CommitEntry, HomeFile, HomeStatus, ReadResult, SaveResult } from "../home.ts"
 import type { Hit } from "../search.ts"
+import { isOwner } from "../rights.ts"
 import { hide } from "../secret.ts"
 import type { Change, Docs, Kind, Leader, Message, Project, Quest, Task, User } from "../types.ts"
 import type { MomentDetail } from "./effects/types.ts"
@@ -15,8 +16,8 @@ type All = { [K in Kind]: Docs[K][] }
 export type Store = { kind: string; ok: boolean; why?: string }
 export type Here = { users: string[]; typing: string[] }
 export type State = All & {
-  /** "noroom" is a guest who is signed in but whom no room lets in. */
-  state: "opening" | "open" | "closed" | "locked" | "noroom"
+  /** "nogod" is somebody who is signed in but belongs to no God. */
+  state: "opening" | "open" | "closed" | "locked" | "nogod"
   /** A first `hello` came, so there is something to show even without a connection. */
   seen: boolean
   wrong: string
@@ -26,7 +27,6 @@ export type State = All & {
   home?: HomeStatus
   speech: boolean
   here: Record<string, Here>
-  invite?: { room: string; url: string }
   /** A new version is live and the page waits for a good moment to load it. */
   update: boolean
   /** Workspaces that have no older messages than the ones here. */
@@ -59,7 +59,7 @@ export type FolderReply = {
 type Part = { kind: Kind; id: string; set: Record<string, unknown>; drop?: string[] }
 /** With `more` only what this page missed, else everything. */
 type Hello = { hello: string; more?: true; gone?: { kind: Kind; id: string }[]; mark?: string; me?: User; docs: Partial<All>; store?: Store; home?: HomeStatus; speech?: boolean }
-type Incoming = Hello | Change | FolderReply | { got: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: QuotaView } | { left: MemberQuota } | { mark: string } | Part
+type Incoming = Hello | Change | FolderReply | { got: string } | { ack: string; wrong?: string; again?: boolean } | { wrong: string; id?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: QuotaView } | { left: MemberQuota } | { mark: string } | Part
 
 const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, habit: true, settings: true }
 const names = Object.keys(kinds) as Kind[]
@@ -104,6 +104,8 @@ export function useTasks(questId: string) {
 export const useLeader = (id?: string) => useSyncExternalStore(subscribe, () => (id ? leaderById.get(id) : undefined), () => (id ? leaderById.get(id) : undefined))
 export const useProjectArchived = (id?: string) => useSyncExternalStore(subscribe, () => !!(id && projectById.get(id)?.archived), () => !!(id && projectById.get(id)?.archived))
 export const useProjectLogoId = (id?: string) => useSyncExternalStore(subscribe, () => (id ? projectById.get(id)?.logo?.show?.id : undefined), () => (id ? projectById.get(id)?.logo?.show?.id : undefined))
+/** Whether the owner looks. What only the owner may do is not shown to others. */
+export const useOwner = () => useSyncExternalStore(subscribe, () => isOwner(now.me), () => isOwner(now.me))
 export const useRole = () => useSyncExternalStore(subscribe, () => now.me?.role, () => now.me?.role)
 
 // Unread marks live apart from `now.user` / `now.me` so `look` never re-renders message lists.
@@ -376,7 +378,7 @@ function update() {
 /** Up to where this page has heard everything. */
 let mark = ""
 let ws: WebSocket | undefined, version = "", tries = 0, again: ReturnType<typeof setTimeout> | undefined
-// Which workspaces, or rooms, were asked for older messages, in the order of the answers.
+// Which workspaces were asked for older messages, in the order of the answers.
 type AskedOlder = { key: string; to?: string; since?: number }
 let asked: AskedOlder[] = []
 function dropAsked() {
@@ -463,13 +465,20 @@ function take(m: Incoming) {
       : []
     const helloInfo: LiveHello = { reconnect, feast: currentFeast(), delivered, newlyDelivered }
     for (const f of helloListeners) f(helloInfo)
-  } else if ("got" in m) onGot(m.got)
+  } else if ("ack" in m) {
+    const { ack, wrong, again } = m
+    // The change itself came just before, and shows after 4 ms. Its answer comes after that.
+    setTimeout(() => answers.get(ack)?.(wrong === undefined ? { ok: true } : { ok: false, why: wrong, offline: again }), 12)
+  } else if ("got" in m) {
+    // The message itself came just before. It is drawn first, so that nothing blinks.
+    if (due) { clearTimeout(due); flush() }
+    onGot(m.got)
+  }
   else if ("wrong" in m) {
     if (m.id) onRefused(m.id, m.wrong, !!m.again)
     else wrong(m.wrong)
   }
-  else if ("here" in m) set({ here: { ...(pending.here ?? now.here), [m.here.room]: { users: m.here.users, typing: m.here.typing } } })
-  else if ("invite" in m) set({ invite: m.invite })
+  else if ("here" in m) set({ here: { ...(pending.here ?? now.here), [m.here.project]: { users: m.here.users, typing: m.here.typing } } })
   else if ("store" in m) set({ store: m.store })
   else if ("role" in m) { if (liveMe) set({ me: liveMe = { ...liveMe, role: m.role } }) }
   else if ("found" in m) { for (const f of foundListeners) f(m.found) }
@@ -548,7 +557,7 @@ function take(m: Incoming) {
   }
 }
 
-let heard = Date.now(), asking: ReturnType<typeof setTimeout> | undefined
+let heard = Date.now(), begun = heard, asking: ReturnType<typeof setTimeout> | undefined
 /** Asks whether the connection still lives. Without an answer it is made anew: a phone that slept, or changed its network, does not notice. */
 function ask(ms: number) {
   const socket = ws
@@ -565,31 +574,37 @@ function anew() {
   const socket = ws
   ws = undefined
   try { socket?.close() } catch {}
-  onClose(); tries = 0; open()
+  onClose(); lost(); tries = 0; open()
 }
 
 function open() {
   clearTimeout(again); again = undefined
   dropAsked()
   const socket = ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/live?since=${encodeURIComponent(mark)}`)
-  socket.onopen = () => { tries = 0 }
-  heard = Date.now()
+  socket.onopen = () => { tries = 0; clearTimeout(slow) }
+  heard = begun = Date.now()
+  // A try from while there was no network can hang for minutes.
+  const slow = setTimeout(() => { if (ws === socket && socket.readyState === 0) lost() }, 15_000)
   socket.onmessage = e => { heard = Date.now(); try { take(JSON.parse(e.data)) } catch (x) { console.error("Ichor sent something the page cannot read", x) } }
-  socket.onclose = () => {
+  const lost = () => {
+    clearTimeout(slow)
     if (ws !== socket) return
     onClose()
+    lost()
     dropAsked()
     set({ state: "closed" })
     // A socket does not say why it was refused; a plain request does.
     void fetch("/live").then(r => {
-      if (ws === socket && (r.status === 401 || r.status === 403)) set({ state: r.status === 401 ? "locked" : "noroom" })
+      if (ws === socket && (r.status === 401 || r.status === 403)) set({ state: r.status === 401 ? "locked" : "nogod" })
     }).catch(() => {})
+    clearTimeout(again)
     again = setTimeout(open, Math.min(15_000, 400 * 2 ** tries++) * (0.8 + Math.random() * 0.4))
   }
+  socket.onclose = lost
 }
 // Somebody who comes back to the page does not wait for the next try. After a long silence the connection is most likely dead,
 // and a new one brings only what was missed.
-const nudge = () => { if (document.hidden) return; if (again) { tries = 0; open() } else if (ws?.readyState === 1) { if (Date.now() - heard > 15_000) anew(); else ask(600) } }
+const nudge = () => { if (document.hidden) return; if (again) { tries = 0; open() } else if (ws?.readyState === 1) { if (Date.now() - heard > 15_000) anew(); else ask(600) } else if (Date.now() - begun > 1_000) anew() }
 if (typeof window !== "undefined" && typeof document !== "undefined" && typeof WebSocket !== "undefined") {
   addEventListener("online", nudge)
   document.addEventListener("visibilitychange", nudge)
@@ -603,34 +618,49 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof W
 
 const HIDDEN_ORDERS = new Set(["quest", "tavern", "memory.add"])
 
+/** Takes keys out of what goes to a God or a leader, and says so. */
+function clean(name: string, x: object) {
+  const body = x as Record<string, unknown>, field = HIDDEN_ORDERS.has(name) ? "text" : name === "project" ? "routing" : ""
+  if (!field || typeof body[field] !== "string") return body
+  const text = hide(body[field])
+  if (text === body[field]) return body
+  notice(HIDDEN_NOTICE)
+  return { ...body, [field]: text }
+}
+
 /** Sends an order. False when there is no connection, so that the caller keeps what was written. */
 export function order(name: string, x: object = {}) {
   const quiet = name === "typing" || name === "look" || name === "push.look" || name === "search" || name === "home.list" || name === "home.read" || name === "home.history" || name === "home.refresh"
   if (ws?.readyState !== 1) { if (!quiet) wrong("Ichor is not connected right now. Nothing was sent."); return false }
   if (!quiet) wrong("")
-  let body = x as Record<string, unknown>
-  if (HIDDEN_ORDERS.has(name) && typeof body.text === "string") {
-    const clean = hide(body.text)
-    if (clean !== body.text) {
-      body = { ...body, text: clean }
-      notice(HIDDEN_NOTICE)
-    }
-  } else if (name === "project" && typeof body.routing === "string") {
-    const clean = hide(body.routing)
-    if (clean !== body.routing) {
-      body = { ...body, routing: clean }
-      notice(HIDDEN_NOTICE)
-    }
-  }
+  const body = clean(name, x)
   ws.send(JSON.stringify({ order: name, ...body }))
   if (name === "older") {
-    const o = body as { project?: string; room?: string; to?: string; since?: number }
+    const o = body as { project?: string; to?: string; since?: number }
     asked.push({
-      key: o.room ?? o.project ?? "",
+      key: o.project ?? "",
       ...(typeof o.to === "string" && o.to ? { to: o.to } : {}),
       ...(typeof o.since === "number" && Number.isFinite(o.since) ? { since: o.since } : {}),
     })
   }
   return true
 }
-export const forgetInvite = () => set({ invite: undefined })
+
+/** What came of a change. `offline`: no answer, so it may have arrived or not, and sending the same again is safe. */
+export type Answer = { ok: true } | { ok: false; why: string; offline?: boolean }
+const answers = new Map<string, (a: Answer) => void>()
+let acks = 0
+const lost = () => { for (const f of [...answers.values()]) f({ ok: false, why: "No connection.", offline: true }) }
+
+/** Sends an order and waits for what Ichor says to it. A refusal is told only here, not in the general notice. */
+export function change(name: string, x: object = {}, ms = 8_000): Promise<Answer> {
+  const socket = ws
+  if (socket?.readyState !== 1) return Promise.resolve({ ok: false, why: "No connection.", offline: true })
+  const ack = `c${++acks}`
+  return new Promise(done => {
+    const end = (a: Answer) => { clearTimeout(late); answers.delete(ack); done(a) }
+    const late = setTimeout(() => end({ ok: false, why: "Ichor does not answer.", offline: true }), ms)
+    answers.set(ack, end)
+    socket.send(JSON.stringify({ ...clean(name, x), order: name, ack }))
+  })
+}

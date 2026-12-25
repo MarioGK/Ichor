@@ -1,9 +1,10 @@
 /** Pure helpers for replies and unread marks. Shared by the server and the page (no server or React imports). */
 
-/** Storage key in `User.looked` for a workspace (`w:<id>`) or room (`r:<id>`). */
-export function lookKey(x: { project?: string; room?: string }): string {
-  return x.room ? `r:${x.room}` : `w:${x.project ?? ""}`
-}
+/** Storage key in `User.looked` for the "Since you left" mark. */
+export const NEWS_KEY = "news"
+
+/** Storage key in `User.looked` for the chat of a workspace. */
+export const lookKey = (project: string): string => `w:${project}`
 
 /** One plain line of at most `max` characters (default 160), cut at a word boundary. */
 export function snippet(text: string, max = 160): string {
