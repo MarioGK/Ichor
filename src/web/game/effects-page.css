@@ -45,6 +45,40 @@
 .fx-jump[data-on] { animation: item-flash-pulse 2.4s ease-out forwards }
 .fx-sheet[data-on] { animation: gkSlideUp 180ms cubic-bezier(.2, .85, .25, 1) }
 
+.fx-look .atlas-vein-pulse { fill: none; stroke: var(--bright); stroke-width: 2.2; stroke-linecap: round; opacity: 0.35; animation: atlasVeinPulse 2.4s ease-in-out infinite }
+.fx-look .atlas-beacon { fill: none; stroke: var(--ask); stroke-width: 1.8; transform-box: fill-box; transform-origin: center; animation: atlasGoldPing 2.4s ease-out infinite }
+.fx-look .atlas-live-wave { fill: none; stroke: var(--bright); stroke-width: 2.4; transform-box: fill-box; transform-origin: center; animation: atlasLiveWave 1.1s ease-out 1 forwards }
+.fx-look .atlas-fresh-ring { fill: none; stroke: var(--bright); stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: atlasFreshGlow 0.9s ease-out 1 forwards }
+
+@keyframes atlasVeinPulse {
+  0%, 100% { opacity: 0.14 }
+  50% { opacity: 0.62 }
+}
+@keyframes atlasLiveWave {
+  0% { transform: scale(0.75); opacity: 0.78 }
+  100% { transform: scale(2.15); opacity: 0 }
+}
+@keyframes atlasGoldPing {
+  0% { transform: scale(0.95); opacity: 0.82 }
+  72% { transform: scale(1.24); opacity: 0 }
+  100% { transform: scale(1.24); opacity: 0 }
+}
+@keyframes atlasFreshGlow {
+  0% { transform: scale(0.86); opacity: 0.92 }
+  100% { transform: scale(1.42); opacity: 0 }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="anyway"]) {
+    .fx-look .atlas-vein-pulse,
+    .fx-look .atlas-beacon,
+    .fx-look .atlas-live-wave,
+    .fx-look .atlas-fresh-ring { animation: none !important }
+    .fx-look .atlas-vein-pulse { opacity: 0.32 }
+    .fx-look .atlas-beacon { opacity: 0.55 }
+  }
+}
+
 .fx-lists summary { min-height: 48px; display: flex; align-items: center; font-size: 17px; font-weight: 600; cursor: pointer }
 .fx-lists summary::before { content: "+"; width: 22px; color: var(--dim) }
 .fx-lists details[open] summary::before { content: "−" }
