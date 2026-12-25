@@ -1,9 +1,20 @@
 /** Sent messages wait here until the server confirms them with "got". */
 import { useSyncExternalStore } from "react"
+import type { Kind } from "../kinds.ts"
 import { hide } from "../secret.ts"
 
 export type Target = { project?: string; room?: string }
-export type StoredFile = { id: string; name: string; type: string; size: number }
+export type StoredFile = { id: string; name: string; type: string; size: number; kind?: Kind; odd?: string; macros?: boolean }
+
+export const VALID_KINDS: ReadonlySet<Kind> = new Set<Kind>([
+  "picture", "sound", "video", "pdf", "word", "excel", "powerpoint",
+  "oldoffice", "table", "code", "html", "svg", "text", "zip",
+  "archive", "program", "unknown",
+])
+
+export function parseKind(x: unknown): Kind | undefined {
+  return typeof x === "string" && VALID_KINDS.has(x as Kind) ? (x as Kind) : undefined
+}
 export type DraftReply = {
   message?: string
   quest?: string
@@ -47,12 +58,26 @@ export function makeId(at = Date.now()): string {
   return at.toString(16).padStart(12, "0").slice(-12) + rand
 }
 
-const isFile = (x: unknown): x is StoredFile =>
-  !!x && typeof x === "object" && !Array.isArray(x)
-  && typeof (x as StoredFile).id === "string"
-  && typeof (x as StoredFile).name === "string"
-  && typeof (x as StoredFile).type === "string"
-  && typeof (x as StoredFile).size === "number"
+export function parseStoredFile(x: unknown): StoredFile | undefined {
+  if (!x || typeof x !== "object" || Array.isArray(x)) return undefined
+  const o = x as Record<string, unknown>
+  if (typeof o.id !== "string" || !o.id) return undefined
+  if (typeof o.name !== "string") return undefined
+  if (typeof o.type !== "string") return undefined
+  if (typeof o.size !== "number" || !Number.isFinite(o.size) || o.size < 0) return undefined
+  const kind = parseKind(o.kind)
+  const odd = typeof o.odd === "string" && o.odd.trim() ? o.odd : undefined
+  const macros = o.macros === true ? true : undefined
+  return {
+    id: o.id,
+    name: o.name,
+    type: o.type,
+    size: o.size,
+    ...(kind ? { kind } : {}),
+    ...(odd ? { odd } : {}),
+    ...(macros ? { macros: true } : {}),
+  }
+}
 
 function parse(raw: string | null): OutboxItem[] {
   if (!raw) return []
@@ -75,7 +100,9 @@ function parse(raw: string | null): OutboxItem[] {
       if (!project && !room) continue
       if (o.media !== undefined && (!Array.isArray(o.media) || o.media.some(m => typeof m !== "string"))) continue
       const media = Array.isArray(o.media) && o.media.length ? o.media as string[] : undefined
-      const files = Array.isArray(o.files) ? o.files.filter(isFile) : undefined
+      const files = Array.isArray(o.files)
+        ? o.files.map(parseStoredFile).filter((f): f is StoredFile => f !== undefined)
+        : undefined
       const re = parseDraftReply(o.re)
       const wrong = typeof o.wrong === "string" && o.wrong ? o.wrong : undefined
       out.push({
@@ -257,7 +284,8 @@ export function enqueue(input: { person?: string; chat: string; target: (text: s
   const at = Date.now()
   const rawTarget = input.target(clean)
   const target: Target = { ...(rawTarget.project ? { project: rawTarget.project } : {}), ...(rawTarget.room ? { room: rawTarget.room } : {}) }
-  const media = input.files.length ? input.files.map(f => f.id) : undefined
+  const files = input.files.map(parseStoredFile).filter((f): f is StoredFile => f !== undefined)
+  const media = files.length ? files.map(f => f.id) : undefined
   const parsedRe = parseDraftReply(input.re)
   const re = parsedRe ? { ...parsedRe, text: hide(parsedRe.text) } : undefined
   const item: OutboxItem = {
@@ -266,7 +294,7 @@ export function enqueue(input: { person?: string; chat: string; target: (text: s
     chat: input.chat,
     target,
     text: clean,
-    ...(media ? { media, files: input.files } : {}),
+    ...(media ? { media, files } : {}),
     ...(re ? { re } : {}),
     at,
   }

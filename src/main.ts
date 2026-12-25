@@ -13,6 +13,7 @@ import { speak } from "./leaders.ts"
 import { AVATARS } from "./level.ts"
 import { chooseLogo, logos, LogoTooBig, serveLogo, uploadOwn } from "./logo.ts"
 import { MOST, serve, TooBig, upload } from "./media.ts"
+import { servePdfjs } from "./pdfjs.ts"
 import * as push from "./push.ts"
 import * as quota from "./quota.ts"
 import { act, archiveProject, engine } from "./quests.ts"
@@ -27,6 +28,7 @@ import { say } from "./status.ts"
 import { all, get, listen, openStore, remove, save, settled, state, newId } from "./store.ts"
 import { answer as answerSuggestion } from "./suggest.ts"
 import type { Change, Media, Project, Quest, Server, Settings, Task, Tier } from "./types.ts"
+import { view as viewMedia } from "./view.ts"
 import { fold, type Part, type Word } from "./words.ts"
 import html from "./web/index.html"
 
@@ -738,7 +740,7 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
     if (what === "events" && !ref) { s.timeout(r, 0); return events(p) }
     if (what === "message") { const m = get("message", ref); return m ? Response.json(m) : missing() }
     if (what === "quest") { const q = find(ref, p); return q ? Response.json(withTasks(q)) : missing() }
-    if (what === "media") { const m = get("media", ref); return m ? serve(m, r.headers.get("range")) : missing() }
+    if (what === "media") { const m = get("media", ref); return m ? serve(m, r.headers.get("range"), url.searchParams.get("download") === "1") : missing() }
   }
   if (r.method === "POST") {
     if (stopping) return wrong(503, "Ichor is restarting.")
@@ -772,6 +774,8 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   if (path === "/health") return ready && !stopping ? Response.json({ version, store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })
   const file = reads ? files.get(path) : undefined
   if (file) return new Response(file.body, { headers: { "content-type": file.body.type, "cache-control": file.cache } })
+  const pdf = reads ? servePdfjs(path) : undefined
+  if (pdf) return pdf
   if (path === "/share" && r.method === "POST") return new Response(null, { status: 303, headers: { location: "/" } })
   if (!ready) return new Response("Ichor is starting.", { status: 503 })
   const ip = caller(r, s.requestIP(r)?.address ?? "")
@@ -915,7 +919,16 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     const me = session(r)
     if (!me) return wrong(401, "Sign in first.")
     const m = rooms.mayRead(me, rest)
-    return m ? serve(m, r.headers.get("range")) : missing()
+    return m ? serve(m, r.headers.get("range"), url.searchParams.get("download") === "1") : missing()
+  }
+  if (first === "media" && rest && more === "view" && extra === undefined && reads) {
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    if (tooMany(`view ${me.id}`, me.owner ? 120 : 30)) return wrong(429, "That was too much at once. Wait a moment.")
+    const m = rooms.mayRead(me, rest)
+    if (!m) return missing()
+    s.timeout(r, 30)
+    return Response.json(await viewMedia(m), { headers: { "cache-control": "no-store" } })
   }
   if (first === "logo" && rest && more === undefined && r.method === "POST") {
     if (!ours(r)) return wrong(403, "Wrong origin.")

@@ -6,6 +6,7 @@ import { AtlasHost } from "./atlas/host.tsx"
 import { escapeTarget, resolveView } from "./atlas/route.ts"
 import { markChatSeen } from "./atlas/seen.ts"
 import { Feast } from "./effects.tsx"
+import { Files } from "./filecard.tsx"
 import { Gate, NoRooms, NotFound, Notices, Share, Welcome } from "./game/gate.tsx"
 import { ToastStack } from "./game/kit.tsx"
 import { later, loadRest } from "./game/later.tsx"
@@ -158,6 +159,7 @@ function App() {
     <Notices live={live} />
     <WaitingVoice route={route} project={project} room={room} view={view} speech={!!live.speech} />
     <Share live={live} />
+    <Files />
     <SearchPanel project={project} room={room} />
     <Feast />
     <ToastStack />
