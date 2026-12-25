@@ -233,7 +233,7 @@ export async function send(r: Run, text: string, s = at(r)) {
   throw new Error(`T3 Code on ${r.server} did not take the message: ${why}`)
 }
 
-export type Look = { state: "busy" | "done" | "failed" | "unknown"; text: string; link: string; why?: string }
+export type Look = { state: "busy" | "done" | "failed" | "unknown"; text: string; link: string; why?: string; runCount?: number }
 
 export async function look(r: Run): Promise<Look> {
   const d = await show(at(r), r.thread, 1)
@@ -241,16 +241,16 @@ export async function look(r: Run): Promise<Look> {
     const gone = /no longer available/i.test(said(d))
     return { state: gone ? "failed" : "unknown", text: "", link: r.link, why: gone ? "The thread is gone from T3 Code." : short(d) }
   }
-  const { status, link, updatedAt, pendingRequestCount } = d.thread
+  const { status, link, updatedAt, pendingRequestCount, runCount } = d.thread
   const last = d.messages?.at(-1)
   const text = last?.role === "assistant" ? last.text : ""
-  if (pendingRequestCount) return { state: "failed", text, link, why: "The agent waits for an answer to a question. Open the thread to give it." }
+  if (pendingRequestCount) return { state: "failed", text, link, runCount, why: "The agent waits for an answer to a question. Open the thread to give it." }
   // Without a question, "waiting" is a turn that waits for its own background work and goes on by itself.
-  if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link }
-  if (status !== "completed" && status !== "idle") return { state: "failed", text, link, why: d.error ? JSON.stringify(d.error).slice(0, 300) : `The agent ended with "${status}".` }
+  if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link, runCount }
+  if (status !== "completed" && status !== "idle") return { state: "failed", text, link, runCount, why: d.error ? JSON.stringify(d.error).slice(0, 300) : `The agent ended with "${status}".` }
   // A message that was just sent has not begun its turn yet.
-  if (last?.role === "user" && Date.now() - Date.parse(updatedAt) < 60_000) return { state: "busy", text, link }
-  return { state: "done", text, link }
+  if (last?.role === "user" && Date.now() - Date.parse(updatedAt) < 60_000) return { state: "busy", text, link, runCount }
+  return { state: "done", text, link, runCount }
 }
 
 export type Settled = { ok: boolean; why?: string }

@@ -1005,7 +1005,7 @@ async function runBrowserChecks(writeShots: boolean) {
         await cdp.eval(`location.hash = "w/w-lantern"`)
         await waitFor(cdp, `document.querySelector(".mp-head-btn")?.textContent?.includes("extremely-long")`, `Lantern loaded at ${width}px ${scheme}`)
         await Bun.sleep(100)
-        const check = await cdp.eval<{ barH: number; whoH: number; btnH: number; noHoriz: boolean; settingsInView: boolean; singleLine: boolean }>(`(() => {
+        const check = await cdp.eval<{ barH: number; whoH: number; tuneH: number; btnH: number; noHoriz: boolean; settingsInView: boolean; singleLine: boolean }>(`(() => {
           const bar = document.querySelector(".chatpane .bar-top");
           const who = bar.querySelector(".who");
           const btn = bar.querySelector(".mp-head-btn");
@@ -1016,13 +1016,14 @@ async function runBrowserChecks(writeShots: boolean) {
           return {
             barH: Math.round(barRect.height),
             whoH: Math.round(who.getBoundingClientRect().height),
+            tuneH: Math.round(tuneRect.height),
             btnH: Math.round(btn.getBoundingClientRect().height),
             noHoriz: document.documentElement.scrollWidth <= window.innerWidth && bar.scrollWidth <= window.innerWidth,
             settingsInView: tuneRect.right <= window.innerWidth + 1 && tuneRect.left >= 0,
             singleLine: val.getBoundingClientRect().height <= 24,
           };
         })()`)
-        need(check.barH <= 61 && check.whoH <= 44, `Phone ${width}px ${scheme} bar-top must not grow taller, saw bar=${check.barH}px who=${check.whoH}px`)
+        need(check.barH <= 61 && check.whoH <= 44 && check.whoH <= check.tuneH, `Phone ${width}px ${scheme} bar-top must not grow taller, saw bar=${check.barH}px who=${check.whoH}px icon=${check.tuneH}px`)
         need(check.btnH >= 44, `Phone ${width}px ${scheme} tap target must be >= 44px, saw ${check.btnH}px`)
         need(check.noHoriz, `Phone ${width}px ${scheme} must not overflow horizontally`)
         need(check.settingsInView, `Phone ${width}px ${scheme} right header button must not be pushed out`)
@@ -1050,21 +1051,23 @@ async function runBrowserChecks(writeShots: boolean) {
     await waitFor(cdp, `!document.querySelector(".mp-sheet")`, "Phone sheet closed")
     await waitFor(cdp, `document.querySelector(".mp-head-btn")?.textContent?.includes("Gemini Neon, high")`, "Lantern God changed on 360px phone")
 
-    // Check 360px multi-God room (no wrap, no overflow, head height <= 61px)
+    // Check 360px multi-God room (no wrap, no overflow, bar-top does not grow taller than 44px phone icons)
     await cdp.eval(`location.hash = "r/${srv.roomId}"`)
     await waitFor(cdp, `document.querySelectorAll(".mp-head-btn").length === 2`, "360px multi-God room loaded")
-    const roomPhone = await cdp.eval<{ barH: number; whoH: number; noHoriz: boolean; minBtnH: number }>(`(() => {
+    const roomPhone = await cdp.eval<{ barH: number; whoH: number; iconH: number; noHoriz: boolean; minBtnH: number }>(`(() => {
       const bar = document.querySelector(".chatpane .bar-top");
       const who = bar.querySelector(".who");
+      const icon = bar.querySelector(".icon-button");
       const btns = [...bar.querySelectorAll(".mp-head-btn")];
       return {
         barH: Math.round(bar.getBoundingClientRect().height),
         whoH: Math.round(who.getBoundingClientRect().height),
+        iconH: Math.round(icon.getBoundingClientRect().height),
         noHoriz: document.documentElement.scrollWidth <= window.innerWidth && bar.scrollWidth <= window.innerWidth,
         minBtnH: Math.min(...btns.map(b => Math.round(b.getBoundingClientRect().height))),
       };
     })()`)
-    need(roomPhone.barH <= 61 && roomPhone.whoH <= 44 && roomPhone.noHoriz && roomPhone.minBtnH >= 44,
+    need(roomPhone.barH <= 61 && roomPhone.whoH <= 44 && roomPhone.whoH <= roomPhone.iconH && roomPhone.noHoriz && roomPhone.minBtnH >= 44,
       `360px multi-God room layout failed: ${JSON.stringify(roomPhone)}`)
 
     // --- G. Guest in the room: ZERO model UI, ZERO empty space, ZERO /models requests! ---
