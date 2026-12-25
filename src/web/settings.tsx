@@ -405,6 +405,10 @@ export function Device() {
           ))}
         </div>
       </section>
+      <section><h2>GitHub</h2>
+        <p className="dim">{owner ? "How Ichor reaches your repositories, without a key of yours." : "Whether Ichor reaches the repositories of your workspaces."}</p>
+        <div className="orders"><a className="button" href="#settings/github"><Icon name="link" size={15} />Open GitHub</a></div>
+      </section>
       {owner && <section><h2>God's folder</h2>
         <p className="dim">Where the God keeps its instructions, skills and delivered quest plans. Leave this empty to turn it off.</p>
         <label>Address of a Git repository<Field value={settings?.home ?? ""} save={url => order("home", { url })} placeholder="git@github.com:you/ichor-home.git" maxLength={500} /></label>
