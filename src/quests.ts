@@ -4,7 +4,7 @@
  */
 import { godFailed, godStep } from "./god.ts"
 import { probe } from "./going.ts"
-import { brief, delivered, heroFor, known, looksSecret, overlap, rested, sharedFiles, speak, tavernFor } from "./leaders.ts"
+import { brief, delivered, heroFor, known, overlap, rested, sharedFiles, speak, tavernFor } from "./leaders.ts"
 import { read } from "./media.ts"
 import { allow, clearLimits, LIMIT, limitHit, pick, spent, type Wait } from "./models.ts"
 import { pictures } from "./proof.ts"
@@ -77,10 +77,11 @@ export type KeptTask = Task & {
 const message = (e: unknown) => e instanceof Error ? e.message : String(e)
 const hash = (s: string) => Bun.hash(s).toString(36)
 
-/** Text of an agent, before it is saved or shown: cut, and without lines that look like a key. */
+/** Text of an agent, before it is saved or shown: cut, and without keys. */
 export function clean(x: unknown, max = 1_000): string {
   if (typeof x !== "string") return ""
-  return x.slice(0, max * 2).split("\n").map(l => looksSecret(l) ? "(left out: it looked like a key)" : l).join("\n").trim().slice(0, max)
+  // Only the key goes: a builder has to be able to read what the Judge found, also when it is about keys.
+  return hide(x.slice(0, max * 2)).trim().slice(0, max)
 }
 export const list = (x: unknown, most: number): any[] => Array.isArray(x) ? x.slice(0, most) : []
 const texts = (x: unknown, most: number, max: number) => list(x, most).map(v => clean(v, max)).filter(Boolean)

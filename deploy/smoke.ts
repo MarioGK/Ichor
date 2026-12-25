@@ -26,6 +26,14 @@ const secretCases: [string, string][] = [
   ["raw AbCdEfGhIjKlMnOpQrStUvWxYz012345 and AbCdEfGhIjKlMnOpQrStUvWxYz0123== end", "raw (hidden) and (hidden) end"],
   ["https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit?sig=9ZyXwVuTsRqPoNmLkJiHgFeDcBa0123456789&ok=1",
     "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit?sig=(hidden)&ok=1"],
+  ["https://x.test/cb?token=abc123456&next=/home", "https://x.test/cb?token=(hidden)&next=/home"],
+  ["https://x.test/cb#access_token=abc123456&state=1", "https://x.test/cb#access_token=(hidden)&state=1"],
+  ["https://x.test/a?file=ghp_1234567890abcdef&n=1", "https://x.test/a?file=(hidden)&n=1"],
+  ["PASSWORD=abc12345&user=bob", "PASSWORD=(hidden)&user=bob"],
+  ["password: ab&cd1234 is mine", "password: (hidden) is mine"],
+  ["password: hunter22, then deploy", "password: (hidden), then deploy"],
+  ["(password: hunter22) then", "(password: (hidden)) then"],
+  ["password=Zx123456! and password is hunter2! ok", "password=(hidden) and password is (hidden) ok"],
 ]
 for (const [raw, want] of secretCases) {
   const got = hide(raw)
@@ -40,6 +48,12 @@ const plainCases = [
   "export function renderDashboardComponent(props: Props) { return props.password ? null : undefined }",
   "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit?usp=sharing",
   "https://example.com:8080?email=alice@example.com",
+  "Build it like https://drive.google.com/open?id=1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789 please",
+  "https://drive.google.com/uc?export=download&id=1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789",
+  "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/view?resourcekey=0-AbCdEfGhIjKlMnOpQr12",
+  "https://www.youtube.com/playlist?list=PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf",
+  "Set max_tokens: 128000, max_tokens = 200000 and tokens: 1,000,000 or token: 128k",
+  "the password is required! access key: Ctrl+Shift+K",
 ]
 for (const plain of plainCases) {
   need(hide(plain) === plain, `Ordinary text was changed: ${plain} -> ${hide(plain)}`)
