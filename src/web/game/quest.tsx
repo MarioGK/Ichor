@@ -8,8 +8,9 @@
  * - 1440px 3-column strategy HUD with zero empty columns; crisp 390x844 phone first sight.
  * - Dedicated Victory layout when live: lit arterial red (never green; green ONLY on passed proofs),
  *   quest sigil lit up, one sentence of what is new, large "Try it", inline proof, small beaten Judge, everything else folded.
- * - Real art from src/web/game/sigil/ (questSigil, beingSvg, judge, judgeSign). Zero external T3 Code "Thread" links.
+ * - Real art from src/web/game/sigil/ (questSigil, beingSvg, judge, judgeSign). Four tabs (Quest, Agents, Changes, Proof) and in-Ichor links only.
  */
+import { clockSay } from "../../clock.ts"
 import {
   memo,
   useCallback,
@@ -23,21 +24,38 @@ import {
 import { LimitModels, QuestModels } from "../model-places.tsx"
 import { can } from "../../rights.ts"
 import { badge, eta, eventReason, lookOnly, partialNote, say, steps, taskSay, usual, type QuestEta, type QuestStep, type Status, type Usual } from "../../status.ts"
-import type { Happened, Leader, LeftOver as LeftOverItem, Media, Project, Quest, Role, Run, Server, Task, User } from "../../types.ts"
+import type { AgentRun, Happened, Leader, LeftOver as LeftOverItem, Media, Project, Quest, Role, Run, Server, Task, User } from "../../types.ts"
+import { AgentList } from "../agent.tsx"
+import type { ChangesInitial, ChangesLoader } from "../changes.tsx"
+import { ChangeCount, LazyChangesView } from "../diff-lazy.tsx"
 import { PlanProofs, ProofList } from "../proof.tsx"
 import { Attachment } from "./chat.tsx"
 import { feel } from "../effects/feel.ts"
-import { triggerMoment } from "../effects/stage.ts"
 import { ReportView } from "../report.tsx"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
 import { EtaLine } from "../now.tsx"
+import {
+  agentHref,
+  agentsHref,
+  changesHref,
+  hasLocalFileRef,
+  makePlacer,
+  parsePlace,
+  proofHref,
+  questHref,
+  type PlaceFn,
+  type PlaceScope,
+} from "../places.ts"
 import { hasLeftOver, isBehind, shortModel, taskModel } from "../promises.tsx"
+import { questScope } from "../quest.tsx"
+import type { TaskChangeCount } from "../tasks.tsx"
 import { questPath } from "../ui.tsx"
 import { useJumpSeq } from "./search.tsx"
 import { busy, clock, day, folderHref, go, isShortCheck, mark, over, span, WorkspaceLogo } from "../ui.tsx"
 import { formatModel, RoleIcon } from "../way.tsx"
 import {
+  extractJudgeRounds,
   JudgeFight,
   ProofEntry,
   otherShots,
@@ -386,6 +404,9 @@ function buildDevChips(
     })
   }
 
+  // Its hour
+  chips.push({ key: "clock", label: clockSay(q), tip: "From the wish to live, at most 60 minutes. Time that waits for you does not count." })
+
   // Model ("spark, medium")
   const activeModel =
     liveAgents.find(d => d.model)?.model
@@ -499,7 +520,7 @@ function Hardness({ value }: { value: number }) {
   )
 }
 
-function FoldText({ text, limit, quote }: { text: string; limit: number; quote?: boolean }) {
+function FoldText({ text, limit, quote, place }: { text: string; limit: number; quote?: boolean; place?: PlaceFn }) {
   const [open, setOpen] = useState(false)
   const lines = text.split("\n")
   const long = text.length > limit || lines.length > 6
@@ -513,7 +534,7 @@ function FoldText({ text, limit, quote }: { text: string; limit: number; quote?:
   })()
   return (
     <div className="gq-fold-text">
-      {quote ? <blockquote className="gq-quote">{clipped}</blockquote> : <Markdown text={clipped} />}
+      {quote ? <blockquote className="gq-quote">{clipped}</blockquote> : <Markdown text={clipped} place={place} />}
       {long && (
         <Button kind="quiet" size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>
           {open ? "Show less" : "Show all"}
@@ -544,21 +565,42 @@ function RunElapsed({ run, now }: { run: Run; now?: number }) {
   return <span className="gk-num">{humanDuration(Math.max(0, (run.ended ?? live) - run.started))}</span>
 }
 
-/** Cleanup left-overs rendered cleanly without external T3 Code links. */
-function CleanLeftOver({ q, guest }: { q: Quest; guest?: boolean }) {
+/** Cleanup left-overs rendered cleanly with in-Ichor links only. */
+function CleanLeftOver({
+  q,
+  guest,
+  scope,
+  knownThreads,
+}: {
+  q: Quest
+  guest?: boolean
+  scope?: PlaceScope
+  knownThreads?: ReadonlySet<string>
+}) {
   if (guest || !hasLeftOver(q)) return null
   const items: LeftOverItem[] = q.cleanup!.left
-  const summary = items.map(item =>
-    item.kind === "server"
-      ? `server ${item.server} did not answer`
-      : item.kind === "worktree"
-        ? `worktree on ${item.server} (${item.why})`
-        : `agent run on ${item.server} (${item.why})`,
-  )
   return (
     <div className="gq-dev-block" data-target="leftover">
       <h3>Left over</h3>
-      <p className="gq-dim">{summary.join("; ")}.</p>
+      <p className="gq-dim">
+        {items.map((item, i) => {
+          const text = item.kind === "server"
+            ? `server ${item.server} did not answer`
+            : item.kind === "worktree"
+              ? `worktree on ${item.server} (${item.why})`
+              : `agent run on ${item.server} (${item.why})`
+          const canOpen = item.kind === "thread" && !!scope && !!item.thread && (!knownThreads || knownThreads.has(item.thread))
+          return (
+            <span key={i}>
+              {i > 0 ? "; " : ""}
+              {text}
+              {canOpen && item.kind === "thread" ? (
+                <> <a className="agent-open" href={agentHref(scope!, q.id, item.thread)}>Open</a></>
+              ) : null}
+            </span>
+          )
+        })}.
+      </p>
     </div>
   )
 }
@@ -746,6 +788,9 @@ const PartsMap = memo(function PartsMap({
   tasks,
   guest,
   now,
+  scope,
+  place,
+  taskCounts,
   selectedId,
   onSelect,
   showDoneMap,
@@ -756,6 +801,9 @@ const PartsMap = memo(function PartsMap({
   tasks: Task[]
   guest?: boolean
   now?: number
+  scope?: PlaceScope
+  place?: PlaceFn
+  taskCounts?: Readonly<Record<number, TaskChangeCount>>
   selectedId: string | null
   onSelect: (id: string | null) => void
   showDoneMap: boolean
@@ -1025,13 +1073,14 @@ const PartsMap = memo(function PartsMap({
         </div>
       </div>
 
-      {/* Inline Proof & Details panel (zero T3 Code links!) */}
+      {/* Inline Proof & Details panel (in-Ichor links only) */}
       {selectedTask && (() => {
         const ts = taskSay(selectedTask, q, tasks)
         const st = taskVis(selectedTask, q)
         const role: Role = selectedTask.role ?? "builder"
         const model = taskModel(selectedTask)
         const tone: Tone = st === "done" ? "calm" : st === "stuck" ? "bad" : st === "running" || st === "checking" ? "run" : "calm"
+        const tCount = taskCounts?.[selectedTask.n]
 
         return (
           <div
@@ -1065,6 +1114,22 @@ const PartsMap = memo(function PartsMap({
               </Button>
             </header>
 
+            {!guest && scope && (
+              <div className="gq-part-links">
+                {selectedTask.run?.thread && (
+                  <a className="agent-open" href={agentHref(scope, q.id, selectedTask.run.thread)}>Open</a>
+                )}
+                {selectedTask.check?.thread && (
+                  <a className="agent-open" href={agentHref(scope, q.id, selectedTask.check.thread)}>Open the check</a>
+                )}
+                {(selectedTask.commit || selectedTask.run?.branch || tCount) && (
+                  <a className="agent-open" href={changesHref(scope, q.id, `task-${selectedTask.n}`)}>
+                    Changes{tCount && tCount.files > 0 ? <> <ChangeCount added={tCount.added} removed={tCount.removed} /></> : null}
+                  </a>
+                )}
+              </div>
+            )}
+
             {ts.result && <p className="gq-part-result">{ts.result}</p>}
             {ts.waits && <p className="gq-part-warn">{ts.waits}</p>}
             {ts.again && <p className="gq-part-warn">{ts.again}</p>}
@@ -1072,14 +1137,14 @@ const PartsMap = memo(function PartsMap({
             {selectedTask.checked && (
               <div className="gq-part-block">
                 <span className="gq-kicker">Helper's note</span>
-                <ProofEntry text={selectedTask.checked} />
+                <ProofEntry text={selectedTask.checked} place={place} />
               </div>
             )}
 
             {selectedTask.summary && (
               <div className="gq-part-block">
                 <span className="gq-kicker">Note for the next one</span>
-                <Markdown text={selectedTask.summary} />
+                <Markdown text={selectedTask.summary} place={place} />
               </div>
             )}
 
@@ -1090,14 +1155,14 @@ const PartsMap = memo(function PartsMap({
                 {selectedTask.brief && (
                   <div className="gq-part-block">
                     <span className="gq-kicker">Brief</span>
-                    <Markdown text={selectedTask.brief} />
+                    <Markdown text={selectedTask.brief} place={place} />
                   </div>
                 )}
 
                 {selectedTask.done_means && (
                   <div className="gq-part-block">
                     <span className="gq-kicker">Done means</span>
-                    <Markdown text={selectedTask.done_means} />
+                    <Markdown text={selectedTask.done_means} place={place} />
                   </div>
                 )}
 
@@ -1107,7 +1172,20 @@ const PartsMap = memo(function PartsMap({
                   {selectedTask.run?.server && <div><dt>Server</dt><dd>{selectedTask.run.server}</dd></div>}
                   {selectedTask.run && <div><dt>Time</dt><dd><RunElapsed run={selectedTask.run} now={now} /></dd></div>}
                   {selectedTask.run?.branch && <div><dt>Branch</dt><dd><code className="gk-mono">{selectedTask.run.branch}</code></dd></div>}
-                  {selectedTask.commit && <div><dt>Commit</dt><dd><code className="gk-mono">{selectedTask.commit.slice(0, 10)}</code></dd></div>}
+                  {selectedTask.commit && (
+                    <div>
+                      <dt>Commit</dt>
+                      <dd>
+                        {scope ? (
+                          <a className="qp-commit-link" href={changesHref(scope, q.id, `commit-${selectedTask.commit}`)}>
+                            <code className="gk-mono">{selectedTask.commit.slice(0, 10)}</code>
+                          </a>
+                        ) : (
+                          <code className="gk-mono">{selectedTask.commit.slice(0, 10)}</code>
+                        )}
+                      </dd>
+                    </div>
+                  )}
                   {selectedTask.after.length > 0 && <div><dt>After</dt><dd className="gk-mono">{selectedTask.after.map(n => `#${n}`).join(", ")}</dd></div>}
                   {!!selectedTask.held?.length && <div><dt>Held for file</dt><dd>{selectedTask.held.map(h => `#${h.n} (${h.file})`).join(", ")}</dd></div>}
                   {selectedTask.check && (
@@ -1131,7 +1209,7 @@ const PartsMap = memo(function PartsMap({
                 {selectedTask.why && (
                   <div className="gq-part-block gq-raw-why">
                     <span className="gq-kicker">Raw reason</span>
-                    <Markdown text={selectedTask.why} />
+                    <Markdown text={selectedTask.why} place={place} />
                   </div>
                 )}
 
@@ -1139,7 +1217,7 @@ const PartsMap = memo(function PartsMap({
                   <div className="gq-part-block">
                     <span className="gq-kicker">Earlier tries</span>
                     <ol className="gq-tried-list">
-                      {selectedTask.tried.map((item, i) => <li key={i}><Markdown text={item} /></li>)}
+                      {selectedTask.tried.map((item, i) => <li key={i}><Markdown text={item} place={place} /></li>)}
                     </ol>
                   </div>
                 )}
@@ -1415,15 +1493,108 @@ function QuestOrders({
 // 6. QUEST PAGE VIEW (Unified head, 3-col 1440px, Victory mode, 390x844 phone)
 // ==========================================================================
 
+export type QuestTab = "quest" | "agents" | "changes" | "proof"
+
+const QUEST_TABS: readonly { id: QuestTab; label: string }[] = [
+  { id: "quest", label: "Quest" },
+  { id: "agents", label: "Agents" },
+  { id: "changes", label: "Changes" },
+  { id: "proof", label: "Proof" },
+]
+
+type TaskWithChecks = Task & { checks?: { what: string; saw: string; passed?: boolean }[] }
+
 const DETAIL_TARGETS = new Set([
-  "details", "why", "party", "threads", "models", "commit", "leftover", "learned", "hardness", "timeline",
+  "details", "why", "party", "models", "commit", "leftover", "learned", "hardness", "timeline",
+])
+
+const PROOF_TARGETS = new Set([
+  "proof", "evidence", "rounds", "shots", "checks", "later",
 ])
 
 function parseTaskTarget(target?: string): string | undefined {
   if (!target) return undefined
-  if (target.startsWith("task/")) return decodeURIComponent(target.slice(5))
-  if (target.startsWith("task:")) return decodeURIComponent(target.slice(5))
+  if (target.startsWith("task/")) {
+    try { return decodeURIComponent(target.slice(5)) } catch { return target.slice(5) }
+  }
+  if (target.startsWith("task:")) {
+    try { return decodeURIComponent(target.slice(5)) } catch { return target.slice(5) }
+  }
   return undefined
+}
+
+function parseChangesTarget(
+  scope: PlaceScope,
+  questId: string,
+  target?: string,
+): { view: string; path?: string; line?: number } {
+  if (!target || target === "changes") return { view: "quest" }
+  const full = `${questHref(scope, questId)}/${target}`
+  const parsed = parsePlace(full)
+  if (parsed?.kind === "changes") {
+    return { view: parsed.view, path: parsed.path, line: parsed.line }
+  }
+  return { view: "quest" }
+}
+
+/** Determines which of the four tabs a jump target opens. */
+export function tabForTarget(target?: string, q?: Quest, hasRounds = false): QuestTab {
+  if (!target) return "quest"
+  if (target === "agents" || target === "threads") return "agents"
+  if (target === "changes" || target.startsWith("changes/")) return "changes"
+  if (PROOF_TARGETS.has(target)) return "proof"
+  if (target === "result") {
+    return q?.evidence?.length || q?.found?.length || hasRounds ? "proof" : "quest"
+  }
+  return "quest"
+}
+
+/** Synthesizes AgentRun records from a quest and its tasks when no preloaded/server list is available (for SSR/tests). */
+export function synthQuestAgents(q: Quest, tasks: readonly Task[]): AgentRun[] {
+  const byThread = new Map<string, AgentRun>()
+  for (const a of q.agents ?? []) byThread.set(a.thread, a)
+  const add = (r: { server: string; thread: string; model: string; branch?: string; started: number; ended?: number } | undefined, role: AgentRun["role"], extra: { n?: number; round?: number } = {}) => {
+    if (!r?.thread || byThread.has(r.thread)) return
+    byThread.set(r.thread, {
+      thread: r.thread,
+      role,
+      ...extra,
+      server: r.server,
+      model: r.model,
+      ...(r.branch && { branch: r.branch }),
+      started: r.started,
+      ...(r.ended !== undefined && { ended: r.ended }),
+      state: r.ended ? "done" : q.state === "stopped" ? "stopped" : "running",
+    })
+  }
+  add(q.leader, "leader")
+  if (q.short?.by) add(q.short.by, "judge", { round: q.round })
+  add(q.judge, q.short ? "short" : "judge", { round: q.round })
+  for (const t of tasks) {
+    add(t.run, t.role ?? "builder", { n: t.n })
+    add(t.check, "check", { n: t.n })
+  }
+  return [...byThread.values()].sort((a, b) => a.started - b.started || a.thread.localeCompare(b.thread))
+}
+
+/** Checks whether any agent-written text on this quest contains a local file or worktree path. */
+export function questHasLocalPaths(q: Quest, tasks: readonly Task[]): boolean {
+  if (hasLocalFileRef(q.built) || hasLocalFileRef(q.look) || hasLocalFileRef(q.why) || hasLocalFileRef(q.goal)) return true
+  if (q.plan) {
+    if (hasLocalFileRef(q.plan.summary)) return true
+    if (q.plan.assumed?.some(hasLocalFileRef) || q.plan.risks?.some(hasLocalFileRef) || q.plan.tests?.some(hasLocalFileRef)) return true
+  }
+  if (q.evidence?.some(hasLocalFileRef) || q.found?.some(hasLocalFileRef)) return true
+  if (q.findings?.some(f => hasLocalFileRef(f.text))) return true
+  if (q.events?.some(e => hasLocalFileRef(e.why))) return true
+  if (q.learned && (q.learned.memory.some(hasLocalFileRef) || q.learned.skills.some(s => hasLocalFileRef(s.text)))) return true
+  for (const t of tasks) {
+    if (hasLocalFileRef(t.brief) || hasLocalFileRef(t.done_means) || hasLocalFileRef(t.why) || hasLocalFileRef(t.summary) || hasLocalFileRef(t.checked)) return true
+    if (t.tried?.some(hasLocalFileRef)) return true
+    const tc = (t as TaskWithChecks).checks
+    if (tc?.some(c => hasLocalFileRef(c.what) || hasLocalFileRef(c.saw))) return true
+  }
+  return false
 }
 
 export type QuestPageViewProps = {
@@ -1452,8 +1623,22 @@ export type QuestPageViewProps = {
   tell: (what: string, text?: string) => boolean
   onBack?: () => void
   onRestore?: () => void
+  onGo?: (hash: string) => void
   openProofKeys?: ReadonlySet<string>
   proofOutputs?: Readonly<Record<string, string>>
+  /** Optional preloaded agents list for Agents tab (SSR/tests). */
+  agents?: readonly AgentRun[]
+  loadAgents?: (questId: string, signal?: AbortSignal) => Promise<AgentRun[]>
+  /** Optional preloaded changed file paths for `place` resolution (SSR/tests). */
+  changedFiles?: readonly string[]
+  /** Optional preloaded quest-level changes count (SSR/tests). */
+  questChanges?: TaskChangeCount
+  /** Optional preloaded per-task change counts (SSR/tests). */
+  taskCounts?: Readonly<Record<number, TaskChangeCount>>
+  loadTaskCount?: ((questId: string, taskN: number, signal?: AbortSignal) => Promise<TaskChangeCount | undefined>) | null
+  /** Optional overrides for ChangesView (tests). */
+  changesLoad?: Partial<ChangesLoader>
+  changesInitial?: ChangesInitial
 }
 
 export function QuestPageView({
@@ -1482,15 +1667,40 @@ export function QuestPageView({
   tell,
   onBack,
   onRestore,
+  onGo,
   openProofKeys,
   proofOutputs,
+  agents,
+  loadAgents,
+  changedFiles,
+  questChanges,
+  taskCounts,
+  changesLoad,
+  changesInitial,
 }: QuestPageViewProps) {
   const clockNow = useClock(overrideNow ?? (q && over(q) ? (q.ended ?? q.at) : undefined))
   const etaNow = useSlowClock(overrideNow ?? (q && over(q) ? (q.ended ?? q.at) : undefined))
   const headingRef = useRef<HTMLHeadingElement>(null)
   const mainRef = useRef<HTMLElement>(null)
+  const tabRefs = useRef<Partial<Record<QuestTab, HTMLButtonElement | null>>>({})
+  const tabBaseId = useId()
   const scopeName = project?.name ?? ""
   const goBack = onBack ?? (() => go(backTo))
+  const navigate = useCallback((href: string) => {
+    const clean = href.startsWith("#") ? href.slice(1) : href
+    if (onGo) onGo(clean)
+    else go(clean)
+  }, [onGo])
+
+  const rounds = useMemo(() => q ? extractJudgeRounds(q) : [], [q])
+  /** Only the owner reads what agents say and change. A quest that somebody else is sent says what they may do with it. */
+  const inner = !guest && !q?.may
+  const seen = (t: QuestTab) => guest || (!inner && t !== "proof") ? "quest" : t
+  const routeTab: QuestTab = seen(tabForTarget(target, q, rounds.length > 0))
+  const [localTab, setLocalTab] = useState<QuestTab>(routeTab)
+  useEffect(() => { setLocalTab(routeTab) }, [routeTab, target, jumpSeq])
+  const activeTab: QuestTab = seen(onGo ? routeTab : localTab)
+  const tabs = inner ? QUEST_TABS : QUEST_TABS.filter(t => seen(t.id) === t.id)
 
   const initialTaskTarget = parseTaskTarget(target)
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(() => initialTaskTarget ?? null)
@@ -1514,35 +1724,6 @@ export function QuestPageView({
     if (!target) headingRef.current?.focus()
   }, [q?.id, !!q])
 
-  // Real-event effects for vein fills & asks/stuck transitions (never fires on initial mount!)
-  const prevStateRef = useRef<{ id: string; state: Quest["state"]; doneIds: Set<string> } | null>(null)
-  useEffect(() => {
-    if (!q) return
-    const doneIds = new Set(tasks.filter(t => t.state === "done").map(t => t.id))
-    const prev = prevStateRef.current
-    prevStateRef.current = { id: q.id, state: q.state, doneIds }
-    if (!prev || prev.id !== q.id) return
-
-    const newlyDone = tasks.filter(t => t.state === "done" && !prev.doneIds.has(t.id))
-    if (newlyDone.length > 0) {
-      triggerMoment({
-        name: "vein",
-        questId: q.id,
-        questN: q.n,
-        questTitle: q.title,
-        taskN: newlyDone[0]!.n,
-        count: newlyDone.length,
-      })
-    }
-    if (q.state !== prev.state) {
-      if (q.state === "asking" || q.state === "push?") {
-        triggerMoment({ name: "asks", questId: q.id, questN: q.n, questTitle: q.title })
-      } else if (q.state === "stuck") {
-        triggerMoment({ name: "stuck", questId: q.id, questN: q.n, questTitle: q.title })
-      }
-    }
-  }, [q?.id, q?.state, q?.n, q?.title, tasks])
-
   // Deep-link target opening
   useEffect(() => {
     if (!q || !target) return
@@ -1562,13 +1743,19 @@ export function QuestPageView({
       selector = `[data-target="plan"]`
     } else if (target === "result") {
       selector = `[data-target="rounds"], [data-target="built"], [data-target="proof"]`
+    } else if (target === "threads") {
+      selector = `[data-target="threads"]`
+    } else if (PROOF_TARGETS.has(target)) {
+      selector = target === "proof" ? "" : `[data-target="${CSS.escape(target)}"]`
     } else if (DETAIL_TARGETS.has(target)) {
       setDetailsOpen(true)
       if (q.state === "delivered") setVictoryMoreOpen(true)
       selector = `[data-target="${CSS.escape(target)}"]`
-    } else {
+    } else if (target !== "agents" && target !== "changes" && !target.startsWith("changes/")) {
       selector = `[data-target="${CSS.escape(target)}"]`
     }
+
+    if (!selector) return
 
     let timer: ReturnType<typeof setTimeout> | undefined
     const raf = requestAnimationFrame(() => {
@@ -1703,8 +1890,44 @@ export function QuestPageView({
     [q, tasks, leaders, users, hero],
   )
 
+  const here = useMemo<PlaceScope | undefined>(
+    () => q ? questScope(q) : undefined,
+    [q?.project],
+  )
+  // Without it no link to an agent or to changes is drawn.
+  const scope = inner ? here : undefined
+
+  const knownThreads = useMemo(() => {
+    if (!q) return new Map<string, string>()
+    const m = new Map<string, string>()
+    if (q.leader?.thread) m.set(q.leader.thread, hero ? `Leader ${hero.name}` : "Leader")
+    if (q.short?.by?.thread) m.set(q.short.by.thread, q.round ? `Angel in round ${q.round}` : "Angel")
+    if (q.judge?.thread) m.set(q.judge.thread, isShortCheck(q) ? "Short check" : q.round ? `Angel in round ${q.round}` : "Angel")
+    for (const t of tasks) {
+      if (t.run?.thread) m.set(t.run.thread, `Task ${t.n}`)
+      if (t.check?.thread) m.set(t.check.thread, `Check of task ${t.n}`)
+    }
+    for (const a of agents ?? []) {
+      if (a.thread && !m.has(a.thread)) m.set(a.thread, a.n !== undefined ? `Task ${a.n}` : a.role)
+    }
+    return m
+  }, [q, tasks, hero?.name, agents])
+
+  const knownThreadSet = useMemo(() => new Set(knownThreads.keys()), [knownThreads])
+
+  const place = useMemo<PlaceFn | undefined>(() => {
+    if (!q || !scope || guest) return undefined
+    return makePlacer({
+      scope,
+      questId: q.id,
+      view: "quest",
+      files: changedFiles,
+      threads: knownThreads,
+    })
+  }, [q?.id, scope, guest, changedFiles, knownThreads])
+
   // Missing quest state
-  if (!q || !computed) {
+  if (!q || !computed || !here) {
     return (
       <main ref={mainRef} className="gq-page" data-missing="">
         <div className="gq-scroll">
@@ -1827,24 +2050,24 @@ export function QuestPageView({
         {q.plan.summary &&
           (normProse(q.plan.summary) !== normProse(glance.gets) ||
             (!q.plan.assumed?.length && !q.plan.risks?.length && !q.plan.tests?.length)) && (
-          <Markdown text={q.plan.summary} />
+          <Markdown text={q.plan.summary} place={place} />
         )}
         {!!q.plan.assumed?.length && (
           <div className="gq-sub">
             <h3>Taken for granted</h3>
-            <ul className="gq-list">{q.plan.assumed.map((x, i) => <li key={i}><Markdown text={x} /></li>)}</ul>
+            <ul className="gq-list">{q.plan.assumed.map((x, i) => <li key={i}><Markdown text={x} place={place} /></li>)}</ul>
           </div>
         )}
         {!!q.plan.risks?.length && (
           <div className="gq-sub">
             <h3>Risks</h3>
-            <ul className="gq-list">{q.plan.risks.map((x, i) => <li key={i}><Markdown text={x} /></li>)}</ul>
+            <ul className="gq-list">{q.plan.risks.map((x, i) => <li key={i}><Markdown text={x} place={place} /></li>)}</ul>
           </div>
         )}
         {!!q.plan.tests?.length && (
           <div className="gq-sub">
             <h3>Tests</h3>
-            <ul className="gq-list">{q.plan.tests.map((x, i) => <li key={i}><Markdown text={x} /></li>)}</ul>
+            <ul className="gq-list">{q.plan.tests.map((x, i) => <li key={i}><Markdown text={x} place={place} /></li>)}</ul>
           </div>
         )}
       </div>
@@ -1863,7 +2086,7 @@ export function QuestPageView({
             const by = b.by && users.find(u => u.id === b.by)?.name
             return (
               <div key={`${b.at}`} className="gq-better">
-                <FoldText text={b.text} limit={320} />
+                <FoldText text={b.text} limit={320} place={place} />
                 <span className="gq-dim">{by ? `${by}: ` : ""}{b.from ? "" : <>“{b.words.length > 160 ? `${b.words.slice(0, 160).trimEnd()}…` : b.words}”</>}</span>
               </div>
             )
@@ -1871,7 +2094,7 @@ export function QuestPageView({
           <h3>The wish before</h3>
         </div>
       )}
-      {q.goal && <div className="gq-goal"><FoldText text={q.wish ?? q.goal} limit={320} /></div>}
+      {q.goal && <div className="gq-goal"><FoldText text={q.wish ?? q.goal} limit={320} place={place} /></div>}
       {!!q.words?.length && (
         <div className="gq-sub">
           <h3>{q.may && !can(q, "go") ? "The words" : "Your words"}</h3>
@@ -1914,7 +2137,7 @@ export function QuestPageView({
           {q.why && (
             <div className="gq-dev-block" data-target="why" data-flash={flashed === "why" || undefined}>
               <h3>Raw reason</h3>
-              <div className="gq-raw-why"><Markdown text={q.why} /></div>
+              <div className="gq-raw-why"><Markdown text={q.why} place={place} /></div>
             </div>
           )}
 
@@ -1929,6 +2152,7 @@ export function QuestPageView({
                     <RunElapsed run={q.leader} now={clockNow} />
                     {q.leader.model && <code className="gk-mono" title={q.leader.model}>{formatModel(q.leader.model)}</code>}
                     {q.leader.branch && <code className="gk-mono">{q.leader.branch}</code>}
+                    {scope && q.leader.thread && <a className="agent-open" href={agentHref(scope, q.id, q.leader.thread)}>Open</a>}
                   </li>
                 )}
                 {hasShortJudge && q.short?.by && (
@@ -1938,6 +2162,7 @@ export function QuestPageView({
                     <RunElapsed run={q.short.by} now={clockNow} />
                     {q.short.by.model && <code className="gk-mono" title={q.short.by.model}>{formatModel(q.short.by.model)}</code>}
                     {q.short.by.branch && <code className="gk-mono">{q.short.by.branch}</code>}
+                    {scope && q.short.by.thread && <a className="agent-open" href={agentHref(scope, q.id, q.short.by.thread)}>Open</a>}
                   </li>
                 )}
                 {q.judge && (
@@ -1947,6 +2172,7 @@ export function QuestPageView({
                     <RunElapsed run={q.judge} now={clockNow} />
                     {q.judge.model && <code className="gk-mono" title={q.judge.model}>{formatModel(q.judge.model)}</code>}
                     {q.judge.branch && <code className="gk-mono">{q.judge.branch}</code>}
+                    {scope && q.judge.thread && <a className="agent-open" href={agentHref(scope, q.id, q.judge.thread)}>Open</a>}
                   </li>
                 )}
               </ul>
@@ -1958,11 +2184,17 @@ export function QuestPageView({
           {q.commit && (
             <div className="gq-dev-block gq-commit-row" data-target="commit" data-flash={flashed === "commit" || undefined}>
               <h3>Commit</h3>
-              <code className="gk-mono gq-commit-sha">{q.commit}</code>
+              {scope ? (
+                <a className="qp-commit-link" href={changesHref(scope, q.id, "quest")}>
+                  <code className="gk-mono gq-commit-sha">{q.commit}</code>
+                </a>
+              ) : (
+                <code className="gk-mono gq-commit-sha">{q.commit}</code>
+              )}
             </div>
           )}
 
-          <CleanLeftOver q={q} guest={guest} />
+          <CleanLeftOver q={q} guest={guest} scope={scope} knownThreads={knownThreadSet} />
 
           {hasLearned && q.learned && (
             <div className="gq-dev-block" data-target="learned" data-flash={flashed === "learned" || undefined}>
@@ -1970,7 +2202,7 @@ export function QuestPageView({
               {q.learned.memory.length > 0 && (
                 <div className="gq-sub">
                   <h4>Memory</h4>
-                  <ul className="gq-list">{q.learned.memory.map((m, i) => <li key={i}><Markdown text={m} /></li>)}</ul>
+                  <ul className="gq-list">{q.learned.memory.map((m, i) => <li key={i}><Markdown text={m} place={place} /></li>)}</ul>
                 </div>
               )}
               {q.learned.skills.length > 0 && (
@@ -1980,7 +2212,7 @@ export function QuestPageView({
                     {q.learned.skills.map((s, i) => (
                       <li key={i}>
                         <b>{s.name}</b>
-                        <Markdown text={s.text} />
+                        <Markdown text={s.text} place={place} />
                       </li>
                     ))}
                   </ul>
@@ -2024,7 +2256,7 @@ export function QuestPageView({
                             {item.plainWhy && <p className="gq-tl-plain">{item.plainWhy}</p>}
                             {item.why && (item.whyPlain
                               ? <p className="gq-tl-note">{item.why}</p>
-                              : <div className="gq-tl-why"><Markdown text={item.why} /></div>)}
+                              : <div className="gq-tl-why"><Markdown text={item.why} place={place} /></div>)}
                           </div>
                         </div>
                       </li>
@@ -2035,7 +2267,7 @@ export function QuestPageView({
               {timeline.legacy && timeline.undatedFound.length > 0 && (
                 <div className="gq-sub">
                   <h4>Earlier Angel rounds</h4>
-                  <ul className="gq-list">{timeline.undatedFound.map((f, i) => <li key={i}><Markdown text={f} /></li>)}</ul>
+                  <ul className="gq-list">{timeline.undatedFound.map((f, i) => <li key={i}><Markdown text={f} place={place} /></li>)}</ul>
                 </div>
               )}
             </div>
@@ -2044,6 +2276,302 @@ export function QuestPageView({
       )}
     </details>
   )
+
+  const switchTab = (next: QuestTab) => {
+    setLocalTab(next)
+    if (next === "quest") navigate(questHref(here!, q.id))
+    else if (next === "agents") navigate(agentsHref(here!, q.id))
+    else if (next === "changes") navigate(changesHref(here!, q.id, "quest"))
+    else navigate(proofHref(here!, q.id))
+  }
+
+  const onTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const idx = tabs.findIndex(t => t.id === activeTab)
+    let nextIdx = -1
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length
+    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length
+    else if (e.key === "Home") nextIdx = 0
+    else if (e.key === "End") nextIdx = tabs.length - 1
+    if (nextIdx < 0) return
+    e.preventDefault()
+    const nextTab = tabs[nextIdx]!.id
+    switchTab(nextTab)
+    tabRefs.current[nextTab]?.focus()
+  }
+
+  const panelId = `${tabBaseId}-panel`
+  const activeTabId = `${tabBaseId}-tab-${activeTab}`
+
+  const tabsBar = !guest && (
+    <div className="qp-tabs-bar">
+      <div className="qp-tabs" role="tablist" aria-label="Quest sections" onKeyDown={onTabKeyDown}>
+        {tabs.map(t => {
+          const selected = activeTab === t.id
+          return (
+            <button
+              key={t.id}
+              ref={el => { tabRefs.current[t.id] = el }}
+              type="button"
+              role="tab"
+              id={`${tabBaseId}-tab-${t.id}`}
+              data-tab={t.id}
+              aria-selected={selected}
+              aria-controls={panelId}
+              tabIndex={selected ? 0 : -1}
+              onClick={() => switchTab(t.id)}
+            >
+              <span>{t.label}</span>
+              {t.id === "changes" && questChanges && questChanges.files > 0 && (
+                <ChangeCount added={questChanges.added} removed={questChanges.removed} />
+              )}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+
+  const subHeader = (
+    <header className="gq-live-nav">
+      <Button kind="quiet" size="sm" icon={<Glyph name="back" size={15} />} aria-label={backLabel} onClick={goBack}>
+        {backShort}
+      </Button>
+      <span className="gq-crumb">
+        {project && <WorkspaceLogo projectId={project.id} logoId={project.logo?.show?.id} size={18} />}
+        <span className="gq-crumb-text">
+          {scopeName}{scopeName ? " · " : ""}#{q.n}
+        </span>
+      </span>
+      <Tag tone={effectiveTone} size="sm" shape={effectiveTone === "bad" ? "repair" : effectiveTone === "you" ? "bolt" : "dot"}>
+        {isLive ? (q.report ? "Answered" : project?.live ? "Live" : "Delivered") : angelWords(glance.state)}
+      </Tag>
+    </header>
+  )
+
+  // ========================================================================
+  // NON-QUEST TABS: Agents, Changes, Proof (owner-only)
+  // ========================================================================
+  if (!guest && activeTab !== "quest") {
+    const changesParsed = activeTab === "changes" ? parseChangesTarget(here!, q.id, target) : undefined
+    const laterFindings = (q.findings ?? []).filter(f => f.weight === "later" && f.open)
+    const checkedTasks = tasks.filter(t => !!t.checked || !!((t as TaskWithChecks).checks?.length))
+    const hasPassedRound = rounds.some(r => r.verdict === "passed")
+    const hasStandaloneEvidence = !!q.evidence?.length && !hasPassedRound && !shouldShowJudgeFight(q)
+    const allShots = otherShots(q, tasks)
+    const hasAnyProof = !!proofSection || shouldShowJudgeFight(q) || hasStandaloneEvidence || checkedTasks.length > 0 || laterFindings.length > 0 || allShots.length > 0
+
+    return (
+      <main
+        ref={mainRef}
+        className="gq-page"
+        data-quest={q.id}
+        data-state={q.state}
+        data-tab={activeTab}
+      >
+        {tabsBar}
+        <div className="gq-scroll">
+          <div
+            id={panelId}
+            role="tabpanel"
+            aria-labelledby={activeTabId}
+            className="gq-shell"
+            data-wide={activeTab === "changes" || undefined}
+          >
+            {subHeader}
+
+            {locked && (
+              <Plate tone="wait" cut="sm" className="gq-archived" role="status">
+                <p>This workspace is archived. Nothing runs.</p>
+                <Button kind="main" size="sm" onClick={onRestore ?? (() => order("project", { id: q.project, archived: false }))}>
+                  Bring it back
+                </Button>
+              </Plate>
+            )}
+
+            {activeTab === "agents" && (
+              <section
+                className="qp-section qp-agents-tab"
+                aria-label="Agents"
+                data-target="threads"
+                data-flash={flashed === "threads" || undefined}
+              >
+                <div className="qp-section-head">
+                  <h1 ref={headingRef} tabIndex={-1}>Agents</h1>
+                  <small>{q.title}</small>
+                </div>
+                <AgentList
+                  questId={q.id}
+                  agents={agents}
+                  tasks={tasks}
+                  hero={hero}
+                  scope={scope}
+                  now={clockNow}
+                  loadAgents={loadAgents}
+                />
+              </section>
+            )}
+
+            {activeTab === "changes" && changesParsed && (
+              <section className="qp-changes-tab" aria-label="Changes">
+                <LazyChangesView
+                  questId={q.id}
+                  view={changesParsed.view}
+                  path={changesParsed.path}
+                  line={changesParsed.line}
+                  onPlace={(nextView, nextPath) => navigate(changesHref(here!, q.id, nextView, nextPath))}
+                  now={clockNow}
+                  load={changesLoad}
+                  initial={changesInitial}
+                />
+              </section>
+            )}
+
+            {activeTab === "proof" && (
+              <div className="qp-proof-tab">
+                <h1 ref={headingRef} tabIndex={-1} className="gq-proof-heading">Proof · {q.title}</h1>
+
+                {!hasAnyProof && (
+                  <Plate tone="calm" cut="md" className="qp-proof-empty">
+                    <p className="gq-dim">No proof yet. Checks, Angel rounds and pictures appear here as the quest runs.</p>
+                  </Plate>
+                )}
+
+                {proofSection}
+
+                {shouldShowJudgeFight(q) && (
+                  <JudgeFight
+                    q={q}
+                    tasks={tasks}
+                    project={project}
+                    laterQuest={laterQuest}
+                    laterHref={laterQuest ? `#${questPath(laterQuest)}` : undefined}
+                    guest={guest}
+                    canAct={canAct}
+                    flashed={flashed}
+                    now={clockNow}
+                    place={place}
+                    scope={scope}
+                    defaultProofOpen
+                    tell={tell}
+                    onSelectTask={taskId => {
+                      setSelectedTaskId(taskId)
+                      switchTab("quest")
+                    }}
+                    onTry={handleTry}
+                  />
+                )}
+
+                {!shouldShowJudgeFight(q) && !!q.evidence?.length && (
+                  <Plate
+                    as="section"
+                    tone="calm"
+                    cut="md"
+                    aria-label="What the Angel saw"
+                    data-target="evidence"
+                    data-flash={flashed === "evidence" || flashed === "result" || undefined}
+                  >
+                    <h2>What the Angel saw</h2>
+                    <div className="jf-proof-list">
+                      {q.evidence.map((ev, i) => (
+                        <ProofEntry key={i} text={ev} place={place} />
+                      ))}
+                    </div>
+                  </Plate>
+                )}
+
+                {checkedTasks.length > 0 && (
+                  <Plate
+                    as="section"
+                    tone="calm"
+                    cut="md"
+                    aria-label="Commands and checks"
+                    data-target="checks"
+                    data-flash={flashed === "checks" || undefined}
+                  >
+                    <h2>Commands and checks</h2>
+                    <ol className="qp-proof-checks">
+                      {checkedTasks.map(t => {
+                        const tc = (t as TaskWithChecks).checks
+                        return (
+                          <li key={t.id} className="qp-proof-check">
+                            <div className="qp-proof-check-head">
+                              <b>Part {t.n}: {t.title}</b>
+                              <div className="qp-proof-check-links">
+                                {scope && t.check?.thread && <a className="agent-open" href={agentHref(scope, q.id, t.check.thread)}>Open the check</a>}
+                                {scope && !t.check?.thread && t.run?.thread && <a className="agent-open" href={agentHref(scope, q.id, t.run.thread)}>Open</a>}
+                              </div>
+                            </div>
+                            {t.checked && (
+                              <div className="task-checked">
+                                <ProofEntry text={t.checked} place={place} />
+                              </div>
+                            )}
+                            {!!tc?.length && (
+                              <ul className="qp-proof-cmds">
+                                {tc.map((c, idx) => (
+                                  <li key={idx} className="qp-proof-cmd">
+                                    <div className="qp-proof-cmd-what"><Markdown text={c.what} place={place} /></div>
+                                    {c.saw && <div className="qp-proof-cmd-saw"><Markdown text={c.saw} place={place} /></div>}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </li>
+                        )
+                      })}
+                    </ol>
+                  </Plate>
+                )}
+
+                {!shouldShowJudgeFight(q) && laterFindings.length > 0 && (
+                  <Plate
+                    as="section"
+                    tone="calm"
+                    cut="md"
+                    aria-label="Small things left"
+                    data-target="later"
+                    data-flash={flashed === "later" || undefined}
+                  >
+                    <h2>Small things left</h2>
+                    <ul className="gq-list">{laterFindings.map(f => <li key={f.n}><Markdown text={f.text} place={place} /></li>)}</ul>
+                    {canAct && (q.state === "going" || q.state === "delivered") && q.laterQuest === undefined && (
+                      <div className="gq-orders">
+                        <Button kind="quiet" size="sm" onClick={() => tell("later")}>Make a quest of it</Button>
+                      </div>
+                    )}
+                    {q.laterQuest !== undefined && (
+                      <p className="gq-dim">
+                        {laterQuest
+                          ? <>Made into <a href={`#${questPath(laterQuest)}`}>Quest {q.laterQuest}</a>.</>
+                          : <>Made into Quest {q.laterQuest}.</>}
+                      </p>
+                    )}
+                  </Plate>
+                )}
+
+                {!shouldShowJudgeFight(q) && allShots.length > 0 && (
+                  <Plate
+                    as="section"
+                    tone="calm"
+                    cut="md"
+                    aria-label="Pictures"
+                    data-target="shots"
+                    data-flash={flashed === "shots" || undefined}
+                  >
+                    <ProofShots shots={allShots} label="Pictures" />
+                  </Plate>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <TipAnnouncer />
+        <ToastStack />
+        <KeysHelp />
+      </main>
+    )
+  }
 
   // ========================================================================
   // VICTORY MODE (Live quest: lit arterial RED, zero table of 9 numbers!)
@@ -2055,10 +2583,12 @@ export function QuestPageView({
         className="gq-page gq-page-live"
         data-quest={q.id}
         data-state={q.state}
+        data-tab={activeTab}
         data-guest={guest || undefined}
       >
+        {tabsBar}
         <div className="gq-scroll">
-          <div className="gq-shell gq-victory-shell">
+          <div id={panelId} role={guest ? undefined : "tabpanel"} aria-labelledby={guest ? undefined : activeTabId} className="gq-shell gq-victory-shell">
             {locked && !guest && (
               <Plate tone="wait" cut="sm" className="gq-archived" role="status">
                 <p>This workspace is archived. Nothing runs.</p>
@@ -2111,6 +2641,8 @@ export function QuestPageView({
               flashed={flashed}
               now={clockNow}
               headingRef={headingRef}
+              place={place}
+              scope={scope}
               tell={tell}
               onTry={handleTry}
             />}
@@ -2154,6 +2686,9 @@ export function QuestPageView({
                       tasks={tasks}
                       guest={guest}
                       now={clockNow}
+                      scope={scope}
+                      place={place}
+                      taskCounts={taskCounts}
                       selectedId={selectedTaskId}
                       onSelect={setSelectedTaskId}
                       showDoneMap={true}
@@ -2193,11 +2728,13 @@ export function QuestPageView({
       className="gq-page"
       data-quest={q.id}
       data-state={q.state}
+      data-tab={activeTab}
       data-needs={(canAct && status.needs) || undefined}
       data-guest={guest || undefined}
     >
+      {tabsBar}
       <div className="gq-scroll">
-        <div className="gq-shell">
+        <div id={panelId} role={guest ? undefined : "tabpanel"} aria-labelledby={guest ? undefined : activeTabId} className="gq-shell">
           {locked && !guest && (
             <Plate tone="wait" cut="sm" className="gq-archived" role="status">
               <p>This workspace is archived. Nothing runs.</p>
@@ -2395,6 +2932,8 @@ export function QuestPageView({
                     canAct={canAct}
                     flashed={flashed}
                     now={clockNow}
+                    place={place}
+                    scope={scope}
                     tell={tell}
                     onSelectTask={selectPart}
                     onTry={handleTry}
@@ -2409,6 +2948,9 @@ export function QuestPageView({
                     tasks={tasks}
                     guest={guest}
                     now={clockNow}
+                    scope={scope}
+                    place={place}
+                    taskCounts={taskCounts}
                     selectedId={selectedTaskId}
                     onSelect={setSelectedTaskId}
                     showDoneMap={showDoneMap}
@@ -2442,7 +2984,10 @@ export function QuestPageView({
   )
 }
 
-/** Connected drop-in QuestPage matching src/web/questpage.tsx's exact props. */
+// Per-quest cache for quest-level changes summary (files + line counts) to avoid repeat Git reads across tab switches.
+const questSummaryCache = new Map<string, { files: string[]; count: TaskChangeCount }>()
+
+/** Connected drop-in QuestPage matching the app route props. */
 export function QuestPage({ project, questId, target, backTo, backLabel, backShort }: {
   project?: Project
   questId: string
@@ -2483,6 +3028,53 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
     [q?.id, guest],
   )
 
+  const summaryKey = q && !guest && !q.may ? `${q.id}:${q.state}:${q.commit ?? ""}:${tasks.map(t => t.commit ?? "").join(",")}` : ""
+  const [summaryInfo, setSummaryInfo] = useState<{ files: string[]; count: TaskChangeCount } | undefined>(() =>
+    summaryKey ? questSummaryCache.get(summaryKey) : undefined,
+  )
+
+  const needsFilesForPlace = useMemo(() => !guest && q ? questHasLocalPaths(q, tasks) : false, [guest, q, tasks])
+  const hasLikelyChanges = useMemo(
+    () => !guest && !!(q && (q.commit || tasks.some(t => t.commit || t.run?.branch))),
+    [guest, q, tasks],
+  )
+
+  useEffect(() => {
+    if (guest || !q || !summaryKey) {
+      setSummaryInfo(undefined)
+      return
+    }
+    const cached = questSummaryCache.get(summaryKey)
+    if (cached) {
+      setSummaryInfo(cached)
+      return
+    }
+    if (!needsFilesForPlace && !hasLikelyChanges) {
+      setSummaryInfo(undefined)
+      return
+    }
+    const ac = new AbortController()
+    fetch(`/changes/${encodeURIComponent(q.id)}/quest`, { signal: ac.signal, credentials: "same-origin", cache: "no-store" })
+      .then(async res => {
+        if (!res.ok || ac.signal.aborted) return
+        const data = await res.json() as { files?: { path: string }[]; total?: number; added?: number; removed?: number }
+        if (ac.signal.aborted) return
+        const paths = Array.isArray(data.files) ? data.files.map(f => f.path) : []
+        const info = {
+          files: paths,
+          count: {
+            files: typeof data.total === "number" ? data.total : paths.length,
+            added: typeof data.added === "number" ? data.added : 0,
+            removed: typeof data.removed === "number" ? data.removed : 0,
+          },
+        }
+        questSummaryCache.set(summaryKey, info)
+        setSummaryInfo(info)
+      })
+      .catch(() => {})
+    return () => ac.abort()
+  }, [guest, q?.id, summaryKey, needsFilesForPlace, hasLikelyChanges])
+
   return (
     <QuestPageView
       q={q}
@@ -2507,6 +3099,9 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
       target={target}
       jumpSeq={jumpSeq}
       tell={tell}
+      onGo={go}
+      changedFiles={needsFilesForPlace ? summaryInfo?.files : undefined}
+      questChanges={summaryInfo?.count}
     />
   )
 }

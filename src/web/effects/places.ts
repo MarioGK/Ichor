@@ -94,27 +94,45 @@ export function leaderElement(id: string | undefined): Element | null {
   return largestVisible(`[data-leader="${escapeAttr(id)}"]`)
 }
 
+export type QuestPlace = { el: Element; small: boolean; city: boolean }
+
+/** Where a quest is seen right now: its card or page, its line of news, its sign on the map, else the city of its God. */
+export function questPlace(id: string | undefined, project?: string): QuestPlace | null {
+  if (id) {
+    const card = questElement(id) ?? largestVisible(`[data-news-quest="${escapeAttr(id)}"]`)
+    if (card) return { el: card, small: false, city: false }
+    const sign = largestVisible(`[data-place="${escapeAttr(id)}"]`)
+    if (sign) return { el: sign, small: true, city: false }
+  }
+  const city = project ? largestVisible(`[data-city="${escapeAttr(project)}"]`) : null
+  return city ? { el: city, small: true, city: true } : null
+}
+
+/** A city tells what matters for the whole of a God. A single part or a step of a quest is told on the quest. */
+const CITY = new Set<MomentDetail["name"]>(["delivered", "live", "streak", "asks", "stuck", "passed", "level"])
+
 export function findPlace(detail: MomentDetail): Place | null {
   if (detail.sample) {
     const el = detail.sample
     return seen(el) ? { find: () => (el.isConnected ? el : null), sample: true } : null
   }
-  if (detail.name === "level") {
-    const lEl = leaderElement(detail.leaderId)
-    if (lEl) return { find: () => (lEl.isConnected ? lEl : null) }
-    const qEl = questElement(detail.questId)
-    if (qEl) return { find: () => (qEl.isConnected ? qEl : null) }
-    return null
-  }
-  if (detail.questIds?.length) {
-    for (const id of detail.questIds) {
-      const el = questElement(id)
-      if (el) return { find: () => (el.isConnected ? el : null) }
+  const look = (): QuestPlace | null => {
+    if (detail.name === "level") {
+      const l = leaderElement(detail.leaderId)
+      if (l) return { el: l, small: false, city: false }
     }
+    let best: QuestPlace | null = null
+    for (const id of detail.questIds?.length ? detail.questIds : [detail.questId]) {
+      const p = questPlace(id, detail.project)
+      if (p && (!p.city || CITY.has(detail.name)) && (!best || (best.city && !p.city))) best = p
+    }
+    return best
   }
-  const el = questElement(detail.questId)
-  if (el) return { find: () => (el.isConnected ? el : null) }
-  return null
+  const first = look()
+  if (!first) return null
+  // A card that moves to another group of the board is made anew: the effect goes with it.
+  let el = first.el
+  return { find: () => (el.isConnected ? el : (el = look()?.el ?? el).isConnected ? el : null), small: first.small }
 }
 
 /** Middle-of-page fallback used only when a delivered quest has no visible card. */
