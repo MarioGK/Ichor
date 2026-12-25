@@ -9,6 +9,7 @@ import * as prompts from "./prompts.ts"
 import { act, add, bring, clean, list, patient, post, tellChat, tellRun, type KeptRun } from "./quests.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { allowed, place } from "./servers.ts"
+import { line as statusLine, say } from "./status.ts"
 import { all, get, newId, save } from "./store.ts"
 import * as t3 from "./t3.ts"
 import type { Message, Project, Quest, Run } from "./types.ts"
@@ -71,12 +72,20 @@ function quests(p: Project, room?: string) {
   const mine = all("quest").filter(q => q.project === p.id && (!room || q.room === room)).sort((a, b) => b.n - a.n)
   const ended = (q: Quest) => q.state === "delivered" || q.state === "stopped"
   const oneLine = (s?: string) => s?.replace(/\s+/g, " ").trim().slice(0, 200) ?? ""
+  const byN = new Map(mine.map(q => [q.n, q.title]))
+  const tasks = all("task")
   return [...mine.filter(q => !ended(q)).slice(0, 30), ...mine.filter(ended).slice(0, 6)]
     .map(q => {
-      const why = oneLine(q.why)
+      const status = statusLine(say(q, tasks, {
+        guest: !!room,
+        ask: p.push === "ask",
+        live: !!p.live,
+        archived: !!p.archived,
+        title: n => byN.get(n),
+      }))
       const detail = q.state === "asking" ? oneLine(q.plan?.summary)
         : ["push?", "going", "delivered"].includes(q.state) ? oneLine(q.built) : ""
-      return `${q.n}. ${q.title}: ${q.state}${why ? ` (${why})` : ""}${detail ? ` — ${detail}` : ""}`
+      return `${q.n}. ${q.title}: ${q.state} (${status})${detail ? ` — ${detail}` : ""}`
     })
 }
 

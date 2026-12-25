@@ -448,10 +448,10 @@ export function tavernFor(p: Project, q: Quest): string {
   return lines.join("\n")
 }
 
-const cleanPath = (f: string) =>
+export const cleanPath = (f: string) =>
   f.trim().replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/^\/+/, "").replace(/\/+/g, "/").replace(/\/+$/, "")
 const covers = (a: string, b: string) => a === b || b.startsWith(`${a}/`)
-const touches = (a: string, b: string) => covers(a, b) || covers(b, a)
+export const touches = (a: string, b: string) => covers(a, b) || covers(b, a)
 
 /**
  * Whether two plans overlap much, and which paths they share. A folder covers what is in it.
