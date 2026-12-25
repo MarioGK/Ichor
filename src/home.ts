@@ -1453,6 +1453,34 @@ export async function instructionsFor(project: Project): Promise<{ general?: str
   return { ...(general !== undefined && { general }), ...(workspace !== undefined && { workspace }), ...(off && { offline: off }) }
 }
 
+export type PeekInstructions = {
+  state: "off" | "pending" | "offline" | "unloaded" | "ready"
+  folder?: string
+  general?: string
+  workspace?: string
+  version?: string
+}
+
+/** Synchronous peek at cached instruction files for care/tighten without starting network Git work. */
+export function peekInstructions(project: Project): PeekInstructions {
+  const url = resetIfUrlChanged()
+  if (!url) return { state: "off" }
+  if (qLiveForUrl.all(url).length > 0) return { state: "pending" }
+  const off = cache?.url === url ? cache.offline : lastOffline
+  if (off) return { state: "offline" }
+  if (!cache || cache.url !== url) return { state: "unloaded" }
+  const ws = workspaceFolder(project)
+  const general = cache.files.get("god/INSTRUCTIONS.md")?.text
+  const workspace = cache.files.get(`god/${ws}/INSTRUCTIONS.md`)?.text
+  return {
+    state: "ready",
+    folder: ws,
+    ...(general !== undefined && { general }),
+    ...(workspace !== undefined && { workspace }),
+    version: cache.empty ? "" : cache.head,
+  }
+}
+
 export type FolderSnapshot = {
   on: boolean
   folder?: string
