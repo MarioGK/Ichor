@@ -110,13 +110,13 @@ export function wordsFor(d: MomentDetail): string {
     case "task":
       return d.taskN !== undefined ? `Task ${d.taskN} done` : "Task done"
     case "judge":
-      return `Trial by the Angel`
+      return `With the Angel`
     case "back":
       return `Sent back by the Angel`
     case "asks":
       return `${q} waits for your Go`
     case "passed":
-      return `${q} passed the Angel`
+      return `The Angel passed ${q.toLowerCase()}`
     case "delivered":
       if ((d.count ?? 1) > 1) return `${d.count} quests are delivered`
       return d.questN !== undefined ? `Quest ${d.questN} is delivered` : "A quest is delivered"
