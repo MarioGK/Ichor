@@ -1459,7 +1459,6 @@ export function eta(
     || !Number.isFinite(est.highMs)
     || est.middleMs <= 0
     || est.lowMs <= 0
-    || est.highMs > 4 * est.middleMs
   ) {
     return { known: false, middle: 0, low: 0, high: 0, text: TOO_EARLY }
   }

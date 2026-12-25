@@ -17,6 +17,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   asOf,
+  beginsWithPosted,
   buildForecast,
   clearEtaCache,
   estimateOwn,
@@ -680,7 +681,6 @@ function generateSeededHistory(count: number, seed: number, pid = "gen-proj"): {
     }
     if (res.known) {
       need(res.low > 0 && res.middle >= res.low && res.high >= res.middle, `made-up ${q.id} ordering invalid`)
-      need(res.high <= 4 * res.middle, `made-up ${q.id} high > 4*middle must not be known`)
       need(!!res.short, `made-up ${q.id} known must include short`)
       need(!!res.step && !!res.stepText, `made-up ${q.id} known must include step & stepText`)
     } else {
@@ -892,6 +892,122 @@ function generateSeededHistory(count: number, seed: number, pid = "gen-proj"): {
   })
 
   console.log(`60 finished quests speed: first=${coldMs.toFixed(1)}ms (limit <=100ms), cached=${warmMs.toFixed(3)}ms (limit <=5ms).`)
+}
+
+// 12. Real history (deploy/eta-history.json): no hidden estimates with enough history, >=80% whole-quest & Live inside, and asOf preserves plans/tasks across branch & replan.
+{
+  const branchQ: Quest = {
+    id: "q-branch-keep",
+    n: 77,
+    project: "p-branch",
+    title: "Branch after plan",
+    goal: "Keep plan after step:branch and keep done tasks on replan",
+    state: "delivered",
+    round: 2,
+    at: T0,
+    ended: T0 + 40 * M,
+    plan: { summary: "Plan", tests: [], risks: [], assumed: [], hard: 4 },
+    files: ["src/a.ts", "src/b.ts"],
+    events: [
+      { at: T0, what: "posted" },
+      { at: T0 + 2 * M, what: "planned" },
+      { at: T0 + 2 * M + 500, what: "waits", cause: "quest" },
+      { at: T0 + 5 * M, what: "on" },
+      { at: T0 + 5 * M + 200, what: "step", step: "branch" },
+      { at: T0 + 5 * M + 500, what: "begun", n: 1, server: "s1", model: "m" },
+      { at: T0 + 12 * M, what: "done", n: 1, server: "s1" },
+      { at: T0 + 13 * M, what: "leader", server: "s1", model: "m" },
+      { at: T0 + 15 * M, what: "planned" },
+      { at: T0 + 16 * M, what: "begun", n: 2, server: "s1", model: "m" },
+      { at: T0 + 22 * M, what: "done", n: 2, server: "s1" },
+      { at: T0 + 23 * M, what: "judge", n: 1, server: "s1", model: "m" },
+      { at: T0 + 28 * M, what: "back", n: 1, server: "s1", model: "m", cause: "fault" },
+      { at: T0 + 29 * M, what: "begun", n: 3, server: "s1", model: "m" },
+      { at: T0 + 34 * M, what: "done", n: 3, server: "s1" },
+      { at: T0 + 35 * M, what: "judge", n: 2, server: "s1", model: "m" },
+      { at: T0 + 39 * M, what: "passed", n: 2, server: "s1", model: "m" },
+      { at: T0 + 40 * M, what: "delivered" },
+    ],
+  }
+  const branchTasks: Task[] = [
+    { id: "q-bk-1", quest: branchQ.id, n: 1, title: "T1", brief: "", role: "builder", after: [], state: "done", tries: 1 },
+    { id: "q-bk-2", quest: branchQ.id, n: 2, title: "T2", brief: "", role: "builder", after: [1], state: "done", tries: 1 },
+    { id: "q-bk-3", quest: branchQ.id, n: 3, title: "R1", brief: "", role: "repair", after: [1, 2], state: "done", tries: 1 },
+  ]
+  const afterBranch = asOf(branchQ, branchTasks, T0 + 12 * M)
+  need(afterBranch.quest.plan?.hard === 4, "asOf must keep plan after step:branch")
+  eq(afterBranch.tasks.length, 2, "asOf must keep planned tasks after step:branch")
+  const afterReplan = asOf(branchQ, branchTasks, T0 + 15 * M)
+  eq(afterReplan.tasks.find(t => t.n === 1)?.state, "done", "asOf must keep already-done tasks on replan")
+  eq(afterReplan.tasks.find(t => t.n === 2)?.state, "waiting", "asOf keeps remaining tasks waiting on replan")
+  const atBack = asOf(branchQ, branchTasks, T0 + 28 * M)
+  eq(atBack.stage, "repair", "asOf stage is repair right after back")
+  const afterRepairDone = asOf(branchQ, branchTasks, T0 + 34 * M)
+  eq(afterRepairDone.stage, "judge", "asOf stage is judge once repair task finishes done")
+
+  const histPath = join(import.meta.dir, "..", "eta-history.json")
+  const rawHist = JSON.parse(readFileSync(histPath, "utf8")) as { quests: Quest[]; tasks: Task[] }
+  const realRep = replayHistory(rawHist.quests, rawHist.tasks, "deploy/eta-history.json", false)
+  const realMomentPct = realRep.afterWhole.n ? (realRep.afterWhole.inside / realRep.afterWhole.n) * 100 : 0
+  need(
+    realRep.aimReachedMoments && realRep.aimReachedQuests,
+    `real history aim >=80% not reached: moments=${realRep.afterWhole.inside}/${realRep.afterWhole.n} (${realMomentPct.toFixed(1)}%), per-quest=${realRep.afterWhole.questInsidePct.toFixed(1)}%`,
+  )
+  const liveStep = realRep.afterSteps.live
+  const livePct = liveStep.n ? (liveStep.inside / liveStep.n) * 100 : 0
+  need(
+    liveStep.n > 0 && livePct >= 80,
+    `real history Live step inside must be >=80%, got ${liveStep.inside}/${liveStep.n} (${livePct.toFixed(1)}%)`,
+  )
+  const planStep = realRep.afterSteps.plan
+  const buildStep = realRep.afterSteps.build
+  need(planStep.n > 0 && (planStep.inside / planStep.n) * 100 >= 80, `real history Plan step inside <80%: ${planStep.inside}/${planStep.n}`)
+  need(buildStep.n > 0 && (buildStep.inside / buildStep.n) * 100 >= 80, `real history Build step inside <80%: ${buildStep.inside}/${buildStep.n}`)
+
+  // Every real replay moment with >=5 prior quests must return a known estimate from eta(), never hidden as "Too early to say".
+  const delivered = rawHist.quests
+    .filter(q => q.state === "delivered" && !q.report)
+    .sort((a, b) => (a.ended ?? a.at) - (b.ended ?? b.at) || a.n - b.n)
+  const qualifying = delivered.filter(beginsWithPosted)
+  const tasksByQ = new Map<string, Task[]>()
+  for (const t of rawHist.tasks) {
+    const arr = tasksByQ.get(t.quest)
+    if (arr) arr.push(t)
+    else tasksByQ.set(t.quest, [t])
+  }
+  const replayKinds = new Set(["posted", "planned", "done", "judge", "back", "passed"])
+  let checkedMoments = 0
+  let hiddenTotal = 0
+  let hiddenLive = 0
+  let hiddenJudge = 0
+  for (const q of qualifying) {
+    const qt = tasksByQ.get(q.id) ?? []
+    const evs = [...(q.events ?? [])].sort((a, b) => a.at - b.at)
+    const seen = new Set<string>()
+    for (const e of evs) {
+      if (!replayKinds.has(e.what)) continue
+      const mk = `${e.what}:${e.at}`
+      if (seen.has(mk)) continue
+      seen.add(mk)
+      const prior = delivered.filter(o => o.id !== q.id && (o.ended ?? o.at) <= e.at)
+      const fc = buildForecast(prior, rawHist.tasks, q.project)
+      if (!fc) continue
+      const snap = asOf(q, qt, e.at)
+      if (snap.quest.state === "delivered" || snap.quest.state === "stopped" || snap.quest.state === "stuck" || snap.quest.state === "paused") continue
+      checkedMoments++
+      const res = eta(snap.quest, snap.tasks, { forecast: fc, live: true }, { now: e.at, live: true })
+      if (!res || !res.known) {
+        hiddenTotal++
+        if (snap.stage === "live") hiddenLive++
+        if (snap.stage === "judge" || snap.stage === "short") hiddenJudge++
+      }
+    }
+  }
+  need(checkedMoments > 0, "expected real replay moments to check")
+  eq(hiddenTotal, 0, `eta() must not hide real moments as Too early to say (hidden ${hiddenTotal}/${checkedMoments}: live=${hiddenLive}, judge=${hiddenJudge})`)
+  console.log(
+    `Real history replay: ${realRep.afterWhole.inside}/${realRep.afterWhole.n} (${realMomentPct.toFixed(1)}%, per-quest ${realRep.afterWhole.questInsidePct.toFixed(1)}%), live ${liveStep.inside}/${liveStep.n} (${livePct.toFixed(1)}%), hidden=${hiddenTotal}/${checkedMoments}.`,
+  )
 }
 
 console.log("All eta checks passed.")

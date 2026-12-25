@@ -542,8 +542,24 @@ function parseBehindFromWhy(why?: string): number[] | undefined {
   return nums.length ? nums : undefined
 }
 
+function hasPendingBack(q: Pick<Quest, "events">): boolean {
+  const evs = q.events
+  if (!evs?.length) return false
+  let latestBack = -1
+  let latestClear = -1
+  for (let i = 0; i < evs.length; i++) {
+    const e = evs[i]!
+    if (e.what === "back") {
+      if (e.at >= latestBack) latestBack = e.at
+    } else if (e.what === "done" || e.what === "judge" || e.what === "passed" || e.what === "planned" || e.what === "posted") {
+      if (e.at >= latestClear) latestClear = e.at
+    }
+  }
+  return latestBack >= 0 && latestBack >= latestClear
+}
+
 function stageOfState(
-  q: Pick<Quest, "state" | "round" | "short">,
+  q: Pick<Quest, "state" | "round" | "short" | "events">,
   qTasks: readonly Task[],
   lastBackCause?: Cause,
 ): EtaStage {
@@ -553,7 +569,7 @@ function stageOfState(
   if (q.state === "asking") return "build"
   const open = qTasks.filter(t => t.state !== "done")
   if (!open.length) {
-    if (lastBackCause !== undefined || q.round > 1) return "repair"
+    if (hasPendingBack(q) || (!q.events?.length && (lastBackCause !== undefined || q.round > 1))) return "repair"
     return qTasks.length > 0 ? "judge" : "build"
   }
   if (q.round > 1 || open.every(t => t.role === "repair")) return "repair"
@@ -622,12 +638,6 @@ export function asOf(q: Quest, tasks: readonly Task[], t: number): AsOfResult {
       case "taken":
         break
       case "step":
-        if (e.step === "branch" && state === "working") {
-          state = "planning"
-          leader = undefined
-          hasPlanNow = false
-          taskState.clear()
-        }
         break
       case "leader":
         state = "planning"
@@ -644,7 +654,9 @@ export function asOf(q: Quest, tasks: readonly Task[], t: number): AsOfResult {
         lastBackCause = undefined
         short = undefined
         openWait = { open: false }
-        taskState.clear()
+        for (const [tn, ts] of taskState) {
+          if (ts.state !== "done") taskState.delete(tn)
+        }
         break
       case "go":
         state = "working"
@@ -1427,9 +1439,11 @@ function ensureMoments(rec: QuestRecord, q: Quest, qt: readonly Task[]): ReplayM
   if (firstPosted) pickedRaw.push(firstPosted)
   if (firstPlanned) pickedRaw.push(firstPlanned)
   if (doneMoms.length) pickOne(doneMoms, Math.floor((doneMoms.length - 1) / 2))
+  if (doneMoms.length > 1) pickOne(doneMoms, doneMoms.length - 1)
   if (judgeMoms.length) pickOne(judgeMoms, 0)
+  if (judgeMoms.length > 1) pickOne(judgeMoms, judgeMoms.length - 1)
   if (backMoms.length) pickOne(backMoms, 0)
-  if (backMoms.length > 2) pickOne(backMoms, Math.floor(backMoms.length / 2))
+  if (backMoms.length > 1) pickOne(backMoms, backMoms.length - 1)
   if (passedMoms.length) pickOne(passedMoms, 0)
   if (passedMoms.length > 1) pickOne(passedMoms, passedMoms.length - 1)
   pickedRaw.sort((a, b) => a.at - b.at)
@@ -1768,6 +1782,7 @@ function predictRawByWay(
       return maxRem
     }
     if (!dag || !durBuf || !chainBuf) {
+      if (stage === "judge") return MIN_PRED_MIN
       return lastBackCause === "merge" ? joinCycleMed : repairCycleMed
     }
     for (let i = 0; i < open.length; i++) {
@@ -2022,12 +2037,21 @@ function predictRawByWay(
 
 // --- Calibration from walk-forward replay ratios (A5) & Way scoring (A6) ---
 
-function bandFromWeighted(vals: readonly WeightedVal[], fallback?: CalibBand): CalibBand {
-  if (!vals.length) {
+type CalibBucket = {
+  vals: WeightedVal[]
+  qSumW: number
+  qSumW2: number
+}
+
+const makeBucket = (): CalibBucket => ({ vals: [], qSumW: 0, qSumW2: 0 })
+const bucketNEff = (b: CalibBucket): number => (b.qSumW2 > 0 ? (b.qSumW * b.qSumW) / b.qSumW2 : 0)
+
+function bandFromWeighted(bucket: CalibBucket, fallback?: CalibBand, isLive = false): CalibBand {
+  if (!bucket.vals.length) {
     return fallback ?? { qLow: 0.5, qMid: 1.0, qHigh: 2.0, nEff: 0 }
   }
-  const dist = makeDist(vals)
-  const nEff = dist.nEff
+  const dist = makeDist(bucket.vals)
+  const nEff = Math.max(1, bucketNEff(bucket))
   // Shrink the median bias correction toward 1.0 when few calibration quests exist,
   // so 2-3 early quests cannot swing the full-history prediction wildly.
   const rawMid = Math.max(0.25, Math.min(4.0, dist.med))
@@ -2035,21 +2059,27 @@ function bandFromWeighted(vals: readonly WeightedVal[], fallback?: CalibBand): C
   const qMid = Math.exp(midAlpha * Math.log(rawMid))
 
   // Finite-sample conformal tail aiming for 80% inside [low, high].
-  const tail = Math.max(0.03, Math.min(0.095, 0.095 * Math.max(0, nEff - 1.5) / (nEff + 2.5)))
-  const empLow = Math.max(0.15, distQuantile(dist, tail))
+  const tail = Math.max(0, Math.min(0.095, 0.10 - 0.5 / (nEff + 1)))
+  const empLow = Math.max(0.05, distQuantile(dist, tail))
   const empHigh = Math.max(empLow, distQuantile(dist, 1 - tail))
 
-  // Center the empirical spread around qMid when qMid was shrunk toward 1.0.
-  const scaleShift = qMid / rawMid
-  const qLow = Math.max(0.15, Math.min(qMid, empLow * scaleShift))
-  const qHigh = Math.max(qMid, empHigh * scaleShift)
+  // Student-t finite-sample log-spread expansion around empirical median (never shrinks empHigh or raises empLow).
+  const expand = Math.sqrt((nEff + 1) / Math.max(1.5, nEff - 1))
+  const empMed = Math.max(0.05, dist.med)
+  const logMed = Math.log(empMed)
+  const adjLow = Math.exp(logMed + (Math.log(empLow) - logMed) * expand)
+  const adjHigh = Math.exp(logMed + (Math.log(empHigh) - logMed) * expand)
+
+  let qLow = Math.max(0.05, Math.min(qMid, empLow, adjLow))
+  if (isLive) qLow = Math.min(qLow, 0.45)
+  const qHigh = Math.max(qMid, empHigh, adjHigh)
   return { qLow, qMid, qHigh, nEff }
 }
 
 function shrinkBand(stageBand: CalibBand, allBand: CalibBand, priorK = 3): CalibBand {
   if (stageBand.nEff < 2) return allBand
   const a = stageBand.nEff / (stageBand.nEff + priorK)
-  const mix = (x: number, y: number) => Math.exp(a * Math.log(Math.max(0.1, x)) + (1 - a) * Math.log(Math.max(0.1, y)))
+  const mix = (x: number, y: number) => Math.exp(a * Math.log(Math.max(0.04, x)) + (1 - a) * Math.log(Math.max(0.04, y)))
   const qLow = mix(stageBand.qLow, allBand.qLow)
   const qMid = Math.max(qLow, mix(stageBand.qMid, allBand.qMid))
   const qHigh = Math.max(qMid, mix(stageBand.qHigh, allBand.qHigh))
@@ -2057,30 +2087,30 @@ function shrinkBand(stageBand: CalibBand, allBand: CalibBand, priorK = 3): Calib
 }
 
 function buildCalibrationGrouped(
-  activeAll: readonly WeightedVal[],
-  byStageRaw: Record<EtaStage, WeightedVal[]>,
-  stepActiveAll: readonly WeightedVal[],
-  byStepRaw: Record<EtaStepId, WeightedVal[]>,
+  activeAll: CalibBucket,
+  byStageRaw: Record<EtaStage, CalibBucket>,
+  stepActiveAll: CalibBucket,
+  byStepRaw: Record<EtaStepId, CalibBucket>,
 ): Calibration {
-  const all = bandFromWeighted(activeAll.length ? activeAll : byStageRaw.live)
+  const all = bandFromWeighted(activeAll.vals.length ? activeAll : byStageRaw.live)
   const byStage: Partial<Record<EtaStage, CalibBand>> = {}
   for (let i = 0; i < ALL_STAGES.length; i++) {
     const st = ALL_STAGES[i]!
     const sub = byStageRaw[st]
     if (st === "live") {
-      if (sub.length >= 2) byStage.live = bandFromWeighted(sub, { qLow: 0.4, qMid: 1.0, qHigh: 2.5, nEff: 0 })
-    } else if (sub.length >= 2) {
+      if (sub.vals.length >= 2) byStage.live = bandFromWeighted(sub, { qLow: 0.4, qMid: 1.0, qHigh: 2.5, nEff: 0 }, true)
+    } else if (sub.vals.length >= 2) {
       byStage[st] = shrinkBand(bandFromWeighted(sub, all), all, 3)
     }
   }
-  const stepAll = bandFromWeighted(stepActiveAll.length ? stepActiveAll : byStepRaw.live, all)
+  const stepAll = bandFromWeighted(stepActiveAll.vals.length ? stepActiveAll : byStepRaw.live, all)
   const byStep: Partial<Record<EtaStepId, CalibBand>> = {}
   for (let i = 0; i < ALL_STEPS.length; i++) {
     const st = ALL_STEPS[i]!
     const sub = byStepRaw[st]
     if (st === "live") {
-      if (sub.length >= 2) byStep.live = bandFromWeighted(sub, { qLow: 0.4, qMid: 1.0, qHigh: 2.5, nEff: 0 })
-    } else if (sub.length >= 2) {
+      if (sub.vals.length >= 2) byStep.live = bandFromWeighted(sub, { qLow: 0.4, qMid: 1.0, qHigh: 2.5, nEff: 0 }, true)
+    } else if (sub.vals.length >= 2) {
       byStep[st] = shrinkBand(bandFromWeighted(sub, stepAll), stepAll, 3)
     }
   }
@@ -2114,30 +2144,40 @@ function trainWay(
   const decay = decayOfWay(way)
   const n = records.length
 
-  const activeAll: WeightedVal[] = []
-  const byStageRaw: Record<EtaStage, WeightedVal[]> = { plan: [], build: [], repair: [], judge: [], short: [], live: [] }
-  const stepActiveAll: WeightedVal[] = []
-  const byStepRaw: Record<EtaStepId, WeightedVal[]> = { plan: [], build: [], check: [], judge: [], live: [] }
+  const activeAll = makeBucket()
+  const byStageRaw: Record<EtaStage, CalibBucket> = {
+    plan: makeBucket(), build: makeBucket(), repair: makeBucket(),
+    judge: makeBucket(), short: makeBucket(), live: makeBucket(),
+  }
+  const stepActiveAll = makeBucket()
+  const byStepRaw: Record<EtaStepId, CalibBucket> = {
+    plan: makeBucket(), build: makeBucket(), check: makeBucket(),
+    judge: makeBucket(), live: makeBucket(),
+  }
 
   let scoreNum = 0
   let scoreDen = 0
-  // Cap calibration walk-forward to at most the latest 14 quests so 60-quest cold training stays well under 100 ms.
-  const startCalib = Math.max(2, n - 14)
+  // Cap calibration walk-forward to at most the latest 16 quests so 60-quest cold training stays well under 100 ms.
+  const startCalib = Math.max(2, n - 16)
 
   for (let i = startCalib; i < n; i++) {
     const rec = records[i]!
     const moments = rec.moments ?? []
     const priorStats = statsByPrefix.get(i)!
     const recencyWeight = decay >= 1 ? 1 : Math.pow(decay, n - 1 - i)
-    const mCount = Math.max(1, moments.length)
-    const perMomW = recencyWeight / mCount
+    const recencyW2 = recencyWeight * recencyWeight
 
-    const priorCalib = i >= Math.max(MIN_FORECAST_QUESTS, startCalib + 2) && activeAll.length >= 4
+    const priorCalib = i >= Math.max(MIN_FORECAST_QUESTS, startCalib + 2) && activeAll.vals.length >= 4
       ? buildCalibrationGrouped(activeAll, byStageRaw, stepActiveAll, byStepRaw)
       : undefined
 
     let qScoreSum = 0
     let qScoreCount = 0
+
+    const qActiveRs: number[] = []
+    const qStepActiveRs: number[] = []
+    const qStageRs: Partial<Record<EtaStage, number[]>> = {}
+    const qStepRs: Partial<Record<EtaStepId, number[]>> = {}
 
     for (let j = 0; j < moments.length; j++) {
       const m = moments[j]!
@@ -2151,16 +2191,53 @@ function trainWay(
         qScoreSum += intervalLogScore(m.actualRemMin, lo, mid, hi)
         qScoreCount++
       }
-      const r = Math.max(0.12, Math.min(6.0, Math.max(floor, m.actualRemMin) / Math.max(floor, raw.questMin)))
-      const rv: WeightedVal = { v: r, w: perMomW }
-      byStageRaw[raw.stage].push(rv)
-      if (raw.stage !== "live") activeAll.push(rv)
+      const maxR = raw.stage === "live" ? 400 : 12
+      const r = Math.max(0.05, Math.min(maxR, Math.max(floor, m.actualRemMin) / Math.max(floor, raw.questMin)))
+      const stArr = qStageRs[raw.stage]
+      if (stArr) stArr.push(r)
+      else qStageRs[raw.stage] = [r]
+      if (raw.stage !== "live") qActiveRs.push(r)
 
       const sFloor = raw.step === "live" ? MIN_LIVE_MIN : MIN_PRED_MIN
-      const sr = Math.max(0.12, Math.min(6.0, Math.max(sFloor, m.actualStepRemMin) / Math.max(sFloor, raw.stepMin)))
-      const srv: WeightedVal = { v: sr, w: perMomW }
-      byStepRaw[raw.step].push(srv)
-      if (raw.step !== "live") stepActiveAll.push(srv)
+      const maxSR = raw.step === "live" ? 400 : 12
+      const sr = Math.max(0.05, Math.min(maxSR, Math.max(sFloor, m.actualStepRemMin) / Math.max(sFloor, raw.stepMin)))
+      const stepArr = qStepRs[raw.step]
+      if (stepArr) stepArr.push(sr)
+      else qStepRs[raw.step] = [sr]
+      if (raw.step !== "live") qStepActiveRs.push(sr)
+    }
+
+    if (qActiveRs.length) {
+      const wEach = recencyWeight / qActiveRs.length
+      for (let k = 0; k < qActiveRs.length; k++) activeAll.vals.push({ v: qActiveRs[k]!, w: wEach })
+      activeAll.qSumW += recencyWeight
+      activeAll.qSumW2 += recencyW2
+    }
+    for (let s = 0; s < ALL_STAGES.length; s++) {
+      const st = ALL_STAGES[s]!
+      const arr = qStageRs[st]
+      if (!arr?.length) continue
+      const bucket = byStageRaw[st]
+      const wEach = recencyWeight / arr.length
+      for (let k = 0; k < arr.length; k++) bucket.vals.push({ v: arr[k]!, w: wEach })
+      bucket.qSumW += recencyWeight
+      bucket.qSumW2 += recencyW2
+    }
+    if (qStepActiveRs.length) {
+      const wEach = recencyWeight / qStepActiveRs.length
+      for (let k = 0; k < qStepActiveRs.length; k++) stepActiveAll.vals.push({ v: qStepActiveRs[k]!, w: wEach })
+      stepActiveAll.qSumW += recencyWeight
+      stepActiveAll.qSumW2 += recencyW2
+    }
+    for (let s = 0; s < ALL_STEPS.length; s++) {
+      const st = ALL_STEPS[s]!
+      const arr = qStepRs[st]
+      if (!arr?.length) continue
+      const bucket = byStepRaw[st]
+      const wEach = recencyWeight / arr.length
+      for (let k = 0; k < arr.length; k++) bucket.vals.push({ v: arr[k]!, w: wEach })
+      bucket.qSumW += recencyWeight
+      bucket.qSumW2 += recencyW2
     }
 
     if (qScoreCount > 0) {
@@ -2264,7 +2341,7 @@ export function buildForecast(
 
     const records = recent.map(q => extractQuestRecord(q, delivTasksByQuest.get(q.id) ?? []))
     const n = records.length
-    const startCalib = Math.max(2, n - 14)
+    const startCalib = Math.max(2, n - 16)
     for (let i = startCalib; i < n; i++) {
       ensureMoments(records[i]!, recent[i]!, delivTasksByQuest.get(recent[i]!.id) ?? [])
     }
@@ -2418,7 +2495,7 @@ export function estimateWithBehind(
     }
     const bTasks = forecast.openTasksByQuest.get(blocker.id) ?? []
     const bEst = estimateWithBehind(blocker, bTasks, forecast, now, wayOverride, new Set(visited))
-    if (bEst.blockedUnknown || !Number.isFinite(bEst.middleMs) || bEst.middleMs <= 0 || bEst.highMs > 4 * bEst.middleMs) {
+    if (bEst.blockedUnknown || !Number.isFinite(bEst.middleMs) || bEst.middleMs <= 0) {
       return { ...own, blockedUnknown: true }
     }
     if (bEst.middleMs > maxWaitMid) {
