@@ -46,7 +46,7 @@ function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | undefine
     }
     case "quest": {
       const { id, n, project, room, title, state, plan, built, at, ended } = doc as Docs["quest"]
-      return inRoom(room) ? { id, n, project, room, title, state, at, ended, goal: "", round: 1, built, plan: plan && { summary: plan.summary, tests: [], risks: [], assumed: [] } } as Docs["quest"] : undefined
+      return inRoom(room) ? { id, n, project, room, title, state, at, ended, goal: "", round: 0, built, plan: plan && { summary: plan.summary, tests: [], risks: [], assumed: [] } } as Docs["quest"] : undefined
     }
     case "media": {
       const { id, name, type, size, by, at, room } = doc as Docs["media"]

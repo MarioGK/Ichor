@@ -1,8 +1,9 @@
 /** The documents of the server, live. */
-import { useSyncExternalStore } from "react"
+import { useCallback, useSyncExternalStore } from "react"
 import { hide } from "../secret.ts"
-import type { Change, Docs, Kind, Message, Quest, User } from "../types.ts"
-import { attach, hasVolatile, HIDDEN_NOTICE, onClose, onGot, onHello, onRefused } from "./outbox.ts"
+import type { Change, Docs, Kind, Leader, Message, Project, Quest, Task, User } from "../types.ts"
+import type { MomentDetail } from "./effects/types.ts"
+import { attach, hasVolatile, HIDDEN_NOTICE, onClose, onGot, onHello as onOutboxHello, onRefused } from "./outbox.ts"
 
 type All = { [K in Kind]: Docs[K][] }
 export type Store = { kind: string; ok: boolean; why?: string }
@@ -27,6 +28,13 @@ export type State = All & {
   /** Increments on each socket `hello`. */
   hellos: number
 }
+export type LiveHello = {
+  reconnect: boolean
+  feast: number | undefined
+  delivered: Quest[]
+  newlyDelivered: Quest[]
+}
+
 type Hello = { hello: string; me?: User; docs: Partial<All>; store?: Store; speech?: boolean }
 type Incoming = Hello | Change | { got: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { store: Store }
 
@@ -35,29 +43,201 @@ const names = Object.keys(kinds) as Kind[]
 const maps = Object.fromEntries(names.map(k => [k, new Map()])) as unknown as { [K in Kind]: Map<string, Docs[K]> }
 const lists = () => Object.fromEntries(names.map(k => [k, [...maps[k].values()]])) as unknown as All
 
+const EMPTY_TASKS: Task[] = []
+let tasksByQuest = new Map<string, Task[]>()
+let allTasks: Task[] = []
+let leaderById = new Map<string, Leader>()
+let projectById = new Map<string, Project>()
+const dirtyTaskQuests = new Set<string>()
+let rebuildAllTaskQuests = false
+let leaderMapDirty = false
+let projectMapDirty = false
+
 let now: State = { ...lists(), state: "opening", seen: false, wrong: "", note: "", speech: false, here: {}, update: false, first: {}, version: "", hellos: 0 }
 const listeners = new Set<() => void>()
+const questTaskListeners = new Map<string, Set<() => void>>()
+const allTaskListeners = new Set<() => void>()
 const subscribe = (f: () => void) => (listeners.add(f), () => void listeners.delete(f))
+const subscribeAllTasks = (f: () => void) => (allTaskListeners.add(f), () => void allTaskListeners.delete(f))
+const subscribeQuestTasks = (questId: string) => (f: () => void) => {
+  let set = questTaskListeners.get(questId)
+  if (!set) questTaskListeners.set(questId, set = new Set())
+  set.add(f)
+  return () => {
+    set!.delete(f)
+    if (!set!.size) questTaskListeners.delete(questId)
+  }
+}
 const snapshot = () => now
 export const useLive = () => useSyncExternalStore(subscribe, snapshot)
+export const useAllTasks = () => useSyncExternalStore(subscribeAllTasks, () => allTasks)
+export function useTasks(questId: string) {
+  const sub = useCallback((f: () => void) => subscribeQuestTasks(questId)(f), [questId])
+  return useSyncExternalStore(sub, () => tasksByQuest.get(questId) ?? EMPTY_TASKS)
+}
+export const useLeader = (id?: string) => useSyncExternalStore(subscribe, () => (id ? leaderById.get(id) : undefined))
+export const useProjectArchived = (id?: string) => useSyncExternalStore(subscribe, () => !!(id && projectById.get(id)?.archived))
+export const useRole = () => useSyncExternalStore(subscribe, () => now.me?.role)
 
 // Many changes in one moment render once.
 const dirty = new Set<Kind>()
 let pending: Partial<State> = {}, due: ReturnType<typeof setTimeout> | undefined
-function set(x: Partial<State>) { Object.assign(pending, x); due ??= setTimeout(flush, 16) }
+function set(x: Partial<State>) { Object.assign(pending, x); due ??= setTimeout(flush, 4) }
 function flush() {
   due = undefined
+  const hasPending = Object.keys(pending).length > 0
+  const taskOnly = !hasPending && dirty.size === 1 && dirty.has("task") && !rebuildAllTaskQuests
+  let notifiedQuests: string[] | undefined
+  let tasksChanged = false
+
+  if (rebuildAllTaskQuests) {
+    rebuildAllTaskQuests = false
+    dirtyTaskQuests.clear()
+    const grouped = new Map<string, Task[]>()
+    for (const t of maps.task.values()) {
+      let arr = grouped.get(t.quest)
+      if (!arr) grouped.set(t.quest, arr = [])
+      arr.push(t)
+    }
+    for (const arr of grouped.values()) arr.sort((a, b) => a.n - b.n)
+    tasksByQuest = grouped
+    allTasks = [...maps.task.values()]
+    tasksChanged = true
+  } else if (dirtyTaskQuests.size) {
+    const grouped = new Map(tasksByQuest)
+    notifiedQuests = [...dirtyTaskQuests]
+    for (const qid of notifiedQuests) {
+      const arr: Task[] = []
+      for (const t of maps.task.values()) if (t.quest === qid) arr.push(t)
+      if (arr.length) {
+        arr.sort((a, b) => a.n - b.n)
+        grouped.set(qid, arr)
+      } else {
+        grouped.delete(qid)
+      }
+    }
+    dirtyTaskQuests.clear()
+    tasksByQuest = grouped
+    allTasks = [...maps.task.values()]
+    tasksChanged = true
+  }
+
+  if (taskOnly) {
+    dirty.clear()
+    now.task = allTasks
+    if (notifiedQuests) {
+      for (const qid of notifiedQuests) {
+        const ls = questTaskListeners.get(qid)
+        if (ls) for (const f of ls) f()
+      }
+    }
+    for (const f of allTaskListeners) f()
+    return
+  }
+
   const next = { ...now, ...pending }
-  for (const k of dirty) (next as any)[k] = [...maps[k].values()]
+  for (const k of dirty) (next as any)[k] = k === "task" ? allTasks : [...maps[k].values()]
+  if (leaderMapDirty) {
+    leaderMapDirty = false
+    leaderById = new Map(maps.leader)
+  }
+  if (projectMapDirty) {
+    projectMapDirty = false
+    projectById = new Map(maps.project)
+  }
   dirty.clear(); pending = {}; now = next
   for (const f of listeners) f()
+  if (tasksChanged) {
+    if (notifiedQuests) {
+      for (const qid of notifiedQuests) {
+        const ls = questTaskListeners.get(qid)
+        if (ls) for (const f of ls) f()
+      }
+    } else {
+      for (const ls of questTaskListeners.values()) for (const f of ls) f()
+    }
+    for (const f of allTaskListeners) f()
+  }
 }
 
-const feasts = new Set<(q: Quest) => void>()
-/** Calls `f` when a quest gets delivered while the page is open. */
-export const onDelivered = (f: (q: Quest) => void) => (feasts.add(f), () => void feasts.delete(f))
-function compare(old: Quest | undefined, q: Quest) {
-  if (old && old.state !== "delivered" && q.state === "delivered") for (const f of feasts) f(q)
+// --- Moment and unseen-delivery hooks ---
+
+let greeted = false
+let liveMe: User | undefined
+const momentListeners = new Set<(m: MomentDetail) => void>()
+const helloListeners = new Set<(h: LiveHello) => void>()
+const feastListeners = new Set<(feast: number) => void>()
+
+export const onMoment = (f: (m: MomentDetail) => void) => {
+  momentListeners.add(f)
+  return () => { momentListeners.delete(f) }
+}
+export const onHello = (f: (h: LiveHello) => void) => {
+  helloListeners.add(f)
+  return () => { helloListeners.delete(f) }
+}
+export const onFeastUpdate = (f: (feast: number) => void) => {
+  feastListeners.add(f)
+  return () => { feastListeners.delete(f) }
+}
+
+/** Reads the current user's feast watermark from the live user document first, then hello.me. */
+export function currentFeast(): number | undefined {
+  if (!liveMe) return undefined
+  const docFeast = maps.user.get(liveMe.id)?.feast
+  return docFeast !== undefined ? docFeast : liveMe.feast
+}
+
+function emitMoment(m: MomentDetail) {
+  for (const f of momentListeners) f(m)
+}
+
+function compareQuest(old: Quest | undefined, q: Quest) {
+  const leaderName = q.hero ? maps.leader.get(q.hero)?.name : undefined
+  if (!old) {
+    emitMoment({ name: "posted", questId: q.id, questN: q.n, questTitle: q.title })
+    if (q.state === "planning") {
+      emitMoment({ name: "taken", questId: q.id, questN: q.n, questTitle: q.title, leaderId: q.hero, leaderName })
+    } else if (q.state === "delivered") {
+      emitMoment({ name: "delivered", questId: q.id, questN: q.n, questTitle: q.title, ended: q.ended, delivery: true })
+    }
+    return
+  }
+  if (old.state === "posted" && q.state === "planning") {
+    emitMoment({ name: "taken", questId: q.id, questN: q.n, questTitle: q.title, leaderId: q.hero, leaderName })
+  }
+  if (old.state !== "judging" && q.state === "judging") {
+    emitMoment({ name: "judge", questId: q.id, questN: q.n, questTitle: q.title })
+  }
+  if (old.state === "judging" && q.state === "working") {
+    emitMoment({ name: "back", questId: q.id, questN: q.n, questTitle: q.title })
+  }
+  if (old.state !== "asking" && q.state === "asking") {
+    emitMoment({ name: "asks", questId: q.id, questN: q.n, questTitle: q.title, why: q.why })
+  }
+  if (old.state === "judging" && (q.state === "push?" || q.state === "pushing")) {
+    emitMoment({ name: "passed", questId: q.id, questN: q.n, questTitle: q.title })
+  }
+  if (old.state !== "delivered" && q.state === "delivered") {
+    emitMoment({ name: "delivered", questId: q.id, questN: q.n, questTitle: q.title, ended: q.ended, delivery: true })
+  }
+  if (old.state !== "stuck" && q.state === "stuck") {
+    emitMoment({ name: "stuck", questId: q.id, questN: q.n, questTitle: q.title, why: q.why })
+  }
+}
+
+function compareTask(old: Task | undefined, t: Task) {
+  if (old?.state !== "done" && t.state === "done") {
+    const q = maps.quest.get(t.quest)
+    emitMoment({ name: "task", questId: t.quest, questN: q?.n, taskN: t.n, taskTitle: t.title })
+  }
+}
+
+function compareLeader(old: Leader | undefined, l: Leader) {
+  if (old && l.level > old.level) {
+    const questId = l.quest ?? old.quest ?? l.done?.at(-1)
+    emitMoment({ name: "level", leaderId: l.id, leaderName: l.name, level: l.level, questId })
+  }
 }
 
 /** What else must not be cut off by loading a new version, such as a file on its way up. */
@@ -106,15 +286,39 @@ function take(m: Incoming) {
       if (!writing()) return
     } else version = m.hello
     set({ version })
+
+    const reconnect = greeted
+    const oldQuests = maps.quest
+    greeted = true
+
     for (const k of names) {
-      const old = maps[k]
       const next = new Map(((m.docs[k] ?? []) as { id: string }[]).map(d => [d.id, d]))
-      if (k === "quest" && now.seen) for (const q of next.values()) compare(old.get(q.id) as Quest | undefined, q as Quest)
       ;(maps as any)[k] = next
       dirty.add(k)
     }
-    set({ state: "open", seen: true, me: m.me, store: m.store, speech: !!m.speech, first: {}, here: {}, hellos: (pending.hellos ?? now.hellos) + 1 })
-    onHello(m.me?.id)
+    rebuildAllTaskQuests = true
+    leaderMapDirty = true
+    projectMapDirty = true
+
+    if (m.me) {
+      const doc = maps.user.get(m.me.id)
+      liveMe = doc ? { ...m.me, feast: doc.feast ?? m.me.feast } : m.me
+    } else {
+      liveMe = undefined
+    }
+
+    set({ state: "open", seen: true, me: liveMe, store: m.store, speech: !!m.speech, first: {}, here: {}, hellos: (pending.hellos ?? now.hellos) + 1 })
+    onOutboxHello(liveMe?.id)
+
+    const delivered = [...maps.quest.values()].filter(q => q.state === "delivered")
+    const newlyDelivered = reconnect
+      ? delivered.filter(q => {
+          const prev = oldQuests.get(q.id)
+          return prev !== undefined && prev.state !== "delivered"
+        })
+      : []
+    const helloInfo: LiveHello = { reconnect, feast: currentFeast(), delivered, newlyDelivered }
+    for (const f of helloListeners) f(helloInfo)
   } else if ("got" in m) onGot(m.got)
   else if ("wrong" in m) {
     if (m.id) onRefused(m.id, m.wrong, !!m.again)
@@ -130,10 +334,35 @@ function take(m: Incoming) {
     if (project && !m.older.length) set({ first: { ...(pending.first ?? now.first), [project]: true } })
   } else if (kinds[m.kind]) {
     const map = maps[m.kind] as Map<string, { id: string }>
-    if ("gone" in m) map.delete(m.gone)
-    else {
-      if (m.kind === "quest") compare(map.get(m.doc.id) as Quest | undefined, m.doc)
+    if ("gone" in m) {
+      const goneDoc = map.get(m.gone)
+      map.delete(m.gone)
+      if (m.kind === "task" && goneDoc) dirtyTaskQuests.add((goneDoc as Task).quest)
+      else if (m.kind === "leader") leaderMapDirty = true
+      else if (m.kind === "project") projectMapDirty = true
+    } else {
+      const old = map.get(m.doc.id)
       map.set(m.doc.id, m.doc)
+      if (m.kind === "task") {
+        dirtyTaskQuests.add(m.doc.quest)
+        if (old && (old as Task).quest !== m.doc.quest) dirtyTaskQuests.add((old as Task).quest)
+      } else if (m.kind === "leader") {
+        leaderMapDirty = true
+      } else if (m.kind === "project") {
+        projectMapDirty = true
+      }
+      if (m.kind === "user" && liveMe && m.doc.id === liveMe.id) {
+        liveMe = { ...liveMe, ...m.doc, role: liveMe.role }
+        set({ me: liveMe })
+        if (typeof m.doc.feast === "number") {
+          for (const f of feastListeners) f(m.doc.feast)
+        }
+      }
+      if (greeted) {
+        if (m.kind === "quest") compareQuest(old as Quest | undefined, m.doc)
+        else if (m.kind === "task") compareTask(old as Task | undefined, m.doc)
+        else if (m.kind === "leader") compareLeader(old as Leader | undefined, m.doc)
+      }
     }
     dirty.add(m.kind)
     set({})

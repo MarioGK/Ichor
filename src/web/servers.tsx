@@ -1,14 +1,15 @@
 /** The pool: own servers, rented machines with what they cost, and the limits for renting. */
 import { useState, type FormEvent } from "react"
 import type { Server, Settings } from "../types.ts"
-import { order, useLive } from "./live.ts"
+import { order, useAllTasks, useLive } from "./live.ts"
 import { busy, go, Icon, money, span, Sure, useNow } from "./ui.tsx"
 
 export function Servers() {
   const live = useLive()
+  const tasks = useAllTasks()
   const byName = (a: Server, b: Server) => a.id.localeCompare(b.id)
   const own = live.server.filter(s => !s.rented).sort(byName), rented = live.server.filter(s => s.rented).sort(byName)
-  const at = (id: string) => live.task.filter(t => t.state === "running" && t.run?.server === id).length
+  const at = (id: string) => tasks.filter(t => t.state === "running" && t.run?.server === id).length
     + live.quest.filter(q => busy(q) && ((q.leader && !q.leader.ended && q.leader.server === id) || (q.judge && !q.judge.ended && q.judge.server === id))).length
     + live.project.filter(p => p.god && !p.god.ended && p.god.server === id).length
   const [adding, setAdding] = useState(false)
