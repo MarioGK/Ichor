@@ -4591,6 +4591,8 @@ fi
     const backToHarbor = c.store.all("message").find(m => m.project === harbor.id && m.by === p.id && m.back)
     need(!!backToHarbor && backToHarbor.text.includes("Not saved to the folder: notes from another God cannot save.") && !backToHarbor.text.includes("Saved in god/INSTRUCTIONS.md"),
       `Answer back to Harbor must report refusal honestly: ${JSON.stringify(backToHarbor)}`)
+    await c.waitUntil("Harbor finishes reading answer back", () =>
+      c.store.get("message", backToHarbor.id)?.note === "done" && !c.store.get("project", harbor.id)?.reading?.length)
   })
 
   await scenario("owner and routine in one go get separate turns: owner saves to bare repo, routine cannot save", async c => {
@@ -4783,6 +4785,8 @@ fi
     const harborBack = c.store.all("message").find(m => m.project === harbor.id && m.by === p.id && m.back)
     need(!!harborBack && harborBack.text === "From my board here, deploys follow the main branch checks.",
       `Expected answer sent back to Harbor: ${JSON.stringify(harborBack)}`)
+    await c.waitUntil("HarborReadAsk finishes reading answer back", () =>
+      c.store.get("message", harborBack.id)?.note === "done" && !c.store.get("project", harbor.id)?.reading?.length)
   })
 
   await scenario("another God's question with a refused save keeps the honest answer in chat and in the answer back", async c => {
@@ -4799,7 +4803,7 @@ fi
     c.agent(byRole({
       god: t => {
         const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
-        if (t.title.includes("HarborGodQAsk")) {
+        if (!t.title.includes("LanternGodQRefuse")) {
           return json({ reply: "Got it, thanks.", asks: false, notes: [{ id: tag, became: "answer" }] })
         }
         lanternTurns.push({ thread: t.thread, message: t.message })
@@ -4855,6 +4859,8 @@ fi
       && harborBack.text.includes("Not saved to the folder: notes from another God cannot save.")
       && !harborBack.text.includes("Saved your webhook rule"),
       `Answer back to Harbor must keep both the answer and refusal line without claiming the save: ${JSON.stringify(harborBack)}`)
+    await c.waitUntil("HarborGodQAsk finishes reading answer back", () =>
+      c.store.get("message", harborBack.id)?.note === "done" && !c.store.get("project", harbor.id)?.reading?.length)
   })
 
   await scenario("an owner's question beside a refused secret key keeps the honest answer in chat without repeating the key", async c => {
@@ -4870,8 +4876,11 @@ fi
     const turnsSeen: { thread: string; message: string }[] = []
     c.agent(byRole({
       god: t => {
-        turnsSeen.push({ thread: t.thread, message: t.message })
         const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        if (!t.title.includes("OwnerKeyBesideQ")) {
+          return json({ reply: "Noted.", asks: false, notes: [{ id: tag, became: "answer" }] })
+        }
+        turnsSeen.push({ thread: t.thread, message: t.message })
         if (turnsSeen.length === 1) {
           // Turn 1: answers the owner's question AND tries to save the secret key.
           return json({
