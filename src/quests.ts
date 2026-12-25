@@ -2994,6 +2994,34 @@ function landTick(p: Project) {
   })
 }
 
+/**
+ * The work of a quest is on the main branch already, put there by hand and not by its agents: they stop, and the quest goes on
+ * from there as if Ichor had pushed it. So nothing is built twice, and what waited for it starts.
+ */
+export async function byHand(quest: Quest, commit: string, gets = ""): Promise<void> {
+  const open = () => { const q = fresh(quest); return q && !["delivered", "stopped", "going", "pushing"].includes(q.state) ? q : undefined }
+  const p = get("project", quest.project)
+  if (!p || p.archived || !open()) throw new Error("This quest is over or goes live already.")
+  if (!/^[0-9a-f]{7,64}$/.test(commit)) throw new Error("That is no commit.")
+  const g = await git(p, `git fetch -q origin; c=$(git rev-parse -q --verify "$COMMIT^{commit}") && git merge-base --is-ancestor "$c" "origin/$MAIN" && echo "@on $c"`, { COMMIT: commit })
+  const full = /^@on ([0-9a-f]{40,64})$/m.exec(g.out)?.[1], q = open()
+  if (!g.ready) throw new Error(gitWait(g.err).wait)
+  if (!full) throw new Error(`This commit is not on ${p.branch}.`)
+  if (!q) throw new Error("This quest is over or goes live already.")
+  clearQuestHelp(q.id)
+  goingState.delete(q.id)
+  const done = (r: Run | undefined) => { if (r && !r.ended) void halt(r); return r && (r.ended ? r : over(r)) }
+  for (const t of tasksOf(q)) if (t.state !== "done") {
+    taskWaits.delete(t.id)
+    save("task", { ...t, state: "done", why: undefined, commit: full, summary: "Finished by hand, together with the rest.", run: done(t.run), check: done(t.check) })
+  }
+  writeQuest(q, {
+    state: "going", commit: full, pushed: Date.now(), leader: done(q.leader), judge: done(q.judge), short: undefined, moved: undefined, left: undefined,
+    before: undefined, behind: undefined, behindStuck: undefined, help: undefined, advice: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined,
+    ...(clean(gets, 600) && { built: clean(gets, 600) }),
+  }, ...closeWait(q), { what: "pushing" })
+}
+
 async function going(p: Project, q: Kept) {
   const proj = get("project", p.id) ?? p
   if (proj.archived) return
