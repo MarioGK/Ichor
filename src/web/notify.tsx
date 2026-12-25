@@ -534,7 +534,7 @@ export function Notifications() {
           <legend>Tell me when</legend>
           <label className="check">
             <input type="checkbox" checked={s.prefs.waits} onChange={e => void updatePrefs({ waits: e.target.checked })} />
-            {owner ? "A quest waits for a Go or a push" : "A quest waits for the owner"}
+            {owner ? "A quest waits for your Go or approval" : "A quest waits for the owner"}
           </label>
           <label className="check">
             <input type="checkbox" checked={s.prefs.stuck} onChange={e => void updatePrefs({ stuck: e.target.checked })} />
