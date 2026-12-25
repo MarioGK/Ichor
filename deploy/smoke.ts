@@ -590,7 +590,7 @@ try {
   need(inGod.status === 303, `Somebody who belongs to a God cannot sign in: ${inGod.status}`)
   const inGodLive = live(inGod.cookie)
   const inGodSees = await inGodLive.until("Somebody who belongs to a God gets no live connection.", m => m.docs && m)
-  need(inGodSees.docs.project.length === 1 && inGodSees.docs.project[0].id === project.id && !inGodSees.docs.message.length && !inGodSees.docs.quest.length && !JSON.stringify(inGodSees).includes("example.invalid"), "Somebody new in a God sees more than its name.")
+  need(inGodSees.docs.project.length === 1 && inGodSees.docs.project[0].id === project.id && !inGodSees.docs.message.length && !inGodSees.docs.settings.length && !JSON.stringify(inGodSees).includes("example.invalid"), "Somebody new in a God sees more than belongs to it.")
   for (const [order, x] of Object.entries({ "people.add": { email: "more@example.com" }, "people.unadd": { email: "a@example.com" }, "people.remove": { user: "friend-1" } })) {
     inGodLive.told.length = 0
     inGodLive.order(order, { project: project.id, ...x })

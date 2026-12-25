@@ -443,7 +443,7 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
   if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
   const m = pick(p, tier, { wanted: x.model, instead: x.instead })
   if ("wait" in m) return m
-  const s = place(p, quest)
+  const s = place(p, quest, m.model)
   if ("full" in s) return { wait: s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
   if (quest) stepEvent(quest, "start", x.n)
   const files = await bring(s, x.media)
