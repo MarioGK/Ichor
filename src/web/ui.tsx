@@ -190,20 +190,42 @@ export function Known({ title, empty, items, forget, open }: { title?: string; e
   return title ? <details className="known" open={open || undefined}><summary>{title} <span>{items.length}</span></summary>{list}</details> : list
 }
 
-/** A field that saves when somebody leaves it or presses Enter, and takes what others change meanwhile. */
+/**
+ * A field that saves when somebody leaves it or presses Enter, and takes what others change meanwhile.
+ * It says "Saved" only when Ichor gives the new value back. `save` answers null when it takes no empty value.
+ */
 export function Field({ value, save, lines, ...x }: { value: string; save: (v: string) => unknown; lines?: number; placeholder?: string; "aria-label"?: string; inputMode?: "numeric" | "decimal"; maxLength?: number; list?: string }) {
   const [text, write] = useState(value)
-  useEffect(() => write(value), [value])
+  const [saved, setSaved] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const sent = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    write(value)
+    if (sent.current === undefined) return
+    if (sent.current === value.trim()) {
+      setSaved(true)
+      clearTimeout(timer.current)
+      timer.current = setTimeout(() => setSaved(false), 2000)
+    }
+    sent.current = undefined
+  }, [value])
+  useEffect(() => () => clearTimeout(timer.current), [])
   const done = () => {
     const trimmed = text.trim()
     if (trimmed !== value.trim()) {
       const next = save(trimmed)
+      if (next === null) return write(value)
       if (typeof next === "string") write(next)
+      if (next) sent.current = typeof next === "string" ? next.trim() : trimmed
+      else if (next === "" && !trimmed) sent.current = ""
     }
   }
-  const props = { ...x, value: text, spellCheck: !!lines, onBlur: done, onChange: (e: { target: { value: string } }) => write(e.target.value) }
-  return lines ? <textarea {...props} rows={lines} />
-    : <input {...props} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { write(value); e.stopPropagation() } }} />
+  const props = { ...x, value: text, spellCheck: !!lines, onBlur: done, onChange: (e: { target: { value: string } }) => { setSaved(false); sent.current = undefined; write(e.target.value) } }
+  return <span className="field-wrap" data-lines={lines ? "" : undefined}>
+    {lines ? <textarea {...props} rows={lines} />
+      : <input {...props} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { write(value); e.stopPropagation() } }} />}
+    {saved && <span className="field-saved" role="status">Saved</span>}
+  </span>
 }
 
 // --- Where the page is ---

@@ -14,6 +14,7 @@ import { pathToFileURL } from "node:url"
 import { canSee, fillRoute, routes, type RouteDef } from "../src/web/routes.ts"
 import { findChromium } from "./logo-shots.ts"
 import { seedPhoneDb, type SeededDb } from "./phone-data.ts"
+import { freePort } from "./side.ts"
 
 export const REPO = resolve(import.meta.dir, "..")
 export const BUDGET_FILE = join(import.meta.dir, "phone-budget.json")
@@ -164,6 +165,7 @@ export async function startIchor(opts: {
   homeDir: string
   seeded: SeededDb
 }): Promise<RunningIchor> {
+  const port = freePort()
   const proc = Bun.spawn([process.execPath, "src/main.ts"], {
     cwd: REPO,
     stdout: "pipe",
@@ -173,7 +175,7 @@ export async function startIchor(opts: {
       HOME: opts.homeDir,
       ICHOR_HOME: opts.ichorHome,
       ICHOR_HOST: "127.0.0.1",
-      ICHOR_PORT: "0",
+      ICHOR_PORT: String(port),
       ICHOR_OWNER: opts.seeded.ownerEmail,
       ICHOR_EMPTY: "1",
       // Deliberately leave ICHOR_ORIGIN empty so ours() validates against Host header.
@@ -256,7 +258,7 @@ export function startOfflineServer(): { url: string; stop: () => void } {
 
   const srv = Bun.serve({
     hostname: "127.0.0.1",
-    port: 0,
+    port: freePort(),
     fetch(req) {
       const p = new URL(req.url).pathname
       if (p === "/health") return new Response("offline", { status: 503 })

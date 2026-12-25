@@ -7,8 +7,9 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { hide, looksSecret } from "../src/secret.ts"
 import { say } from "../src/status.ts"
 import type { Quest } from "../src/types.ts"
+import { freePort } from "./side.ts"
 
-const home = mkdtempSync("/tmp/ichor-smoke-"), port = 20_000 + Math.floor(Math.random() * 20_000), url = `http://127.0.0.1:${port}`
+const home = mkdtempSync("/tmp/ichor-smoke-"), port = freePort(), url = `http://127.0.0.1:${port}`
 const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what) }
 
 // --- Keys and passwords: every form in SECRET, ordinary text, URLs and speed ---

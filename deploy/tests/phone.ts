@@ -20,6 +20,7 @@ import {
   REPO,
   runPhoneCheck,
 } from "../phone.ts"
+import { freePort } from "../side.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -115,7 +116,7 @@ async function verifyPlantedFaults() {
   }
   const srv = Bun.serve({
     hostname: "127.0.0.1",
-    port: 0,
+    port: freePort(),
     fetch(req) {
       const k = new URL(req.url).pathname.slice(1)
       const html = fixtures[k]
