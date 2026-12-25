@@ -15,7 +15,7 @@ export type Server = {
   /** Only in what a member is sent: how many agents of Gods that are not theirs work there. Never stored. */
   other?: number
   /** A machine that Ichor rents by itself. Without it the server is an own one. */
-  rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size }
+  rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** It may compile and test too. */ shop?: boolean }
 }
 export type Load = { at: number; online: boolean; cores: number; /** Cores that really work now. */ load1: number; freeGb: number; totalGb: number; diskGb?: number; turns?: number; error?: string }
 
@@ -322,7 +322,7 @@ export type Proof = {
 export type FailCause = "fault" | "merge" | "limit" | "server" | "answer"
 export type WaitCause = "room" | "quest" | "owner" | "limit" | "git"
 export type StuckCause = "plans" | "rounds" | "merge" | "send" | "live" | "answer" | "error"
-export type StepKind = "branch" | "start" | "join" | "send"
+export type StepKind = "branch" | "start" | "join" | "test" | "send"
 export type MergeFrom = "task" | "quest" | "other" | "clean"
 export type Happened = {
   at: number
@@ -426,6 +426,8 @@ export type Quest = {
   wants?: { tier: Tier; model: string; models: { model: string; until?: number }[] }
   /** What the owner chose for this quest. */
   instead?: Partial<Record<Tier, string>>
+  /** Models chosen by the owner for this quest alone. */
+  own?: Partial<Record<Tier, string>>
   /** When it first could begin to work. */
   ready?: number
   /** Numbers of the quests it waits for. */
@@ -574,6 +576,8 @@ export type Settings = {
   rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean; owner?: boolean; since?: number }
   /** Models that have reached their limit. */
   limits?: { model: string; until: number }[]
+  /** Models the owner starred as favourites. Until set, server favourites count. */
+  stars?: string[]
   /** Git address of the God's own folder. Empty or missing means off. */
   home?: string
 }

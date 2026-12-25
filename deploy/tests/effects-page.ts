@@ -22,6 +22,15 @@ for (const m of MOMENTS) {
   const plays = new RegExp(`(emitMoment|triggerMoment)\\(\\{\\s*name: "${m.name}"`).test(code), said = !!MOMENT_FACTS[m.name].where
   need(plays === said, plays ? `"${m.name}" plays, but the list says that no page plays it.` : `"${m.name}" is said to play ${MOMENT_FACTS[m.name].where}, but nothing starts it.`)
 }
+
+// --- "Show effects anyway" holds for every style sheet and every script ---
+for await (const f of new Bun.Glob("**/*.css").scan(web)) {
+  const text = await Bun.file(`${web}/${f}`).text()
+  for (const m of text.matchAll(/@media[^{]*prefers-reduced-motion:\s*reduce[^{]*\{\s*(.{0,60})/g))
+    need(m[1]!.startsWith(':root:not([data-motion="anyway"])'), `src/web/${f} has a rule for less motion that forgets "Show effects anyway". Put its rules inside :root:not([data-motion="anyway"]) { … }.`)
+}
+need(!/matchMedia\([^)]*prefers-reduced-motion/.test(code), "A page asks the device about motion by itself. Use reducedMotion() of effects/prefs.ts.")
+
 const noon = new Date(2026, 11, 25, 12).getTime()
 const counted = happenedToday([{ events: [{ at: noon - 60e3, what: "delivered" }, { at: noon - 86400e3, what: "delivered" }, { at: noon - 5, what: "done", n: 1 }] }, {}], noon)
 need(counted.delivered === 1 && counted.done === 1, `Yesterday is counted as today: ${JSON.stringify(counted)}`)
