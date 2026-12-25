@@ -53,7 +53,9 @@ export type FolderReply = {
   home?: HomeStatus
 }
 type Hello = { hello: string; me?: User; docs: Partial<All>; store?: Store; home?: HomeStatus; speech?: boolean }
-type Incoming = Hello | Change | FolderReply | { got: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { found: Found } | { store: Store }
+export type AskResult = { ok: true } | { ok: false; why: string }
+type AckReply = { ack: string; ok: true } | { ack: string; wrong: string }
+type Incoming = Hello | Change | FolderReply | AckReply | { got: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { found: Found } | { store: Store }
 
 const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, habit: true, settings: true }
 const names = Object.keys(kinds) as Kind[]
@@ -358,6 +360,28 @@ function update() {
 }
 
 let ws: WebSocket | undefined, version = "", tries = 0, again: ReturnType<typeof setTimeout> | undefined
+const ASK_TIMEOUT_MS = 10_000
+let ackSeq = 0
+const pendingAsks = new Map<string, { resolve: (res: AskResult) => void; timer: ReturnType<typeof setTimeout> }>()
+
+function finishAsk(ack: string, res: AskResult) {
+  const entry = pendingAsks.get(ack)
+  if (!entry) return
+  pendingAsks.delete(ack)
+  clearTimeout(entry.timer)
+  entry.resolve(res)
+}
+
+function failPendingAsks(why: string) {
+  if (!pendingAsks.size) return
+  const entries = [...pendingAsks.values()]
+  pendingAsks.clear()
+  for (const entry of entries) {
+    clearTimeout(entry.timer)
+    entry.resolve({ ok: false, why })
+  }
+}
+
 // Which workspaces, or rooms, were asked for older messages, in the order of the answers.
 type AskedOlder = { key: string; to?: string; since?: number }
 let asked: AskedOlder[] = []
@@ -438,6 +462,9 @@ function take(m: Incoming) {
       : []
     const helloInfo: LiveHello = { reconnect, feast: currentFeast(), delivered, newlyDelivered }
     for (const f of helloListeners) f(helloInfo)
+  } else if ("ack" in m) {
+    if ("ok" in m && m.ok === true) finishAsk(m.ack, { ok: true })
+    else finishAsk(m.ack, { ok: false, why: "wrong" in m && typeof m.wrong === "string" && m.wrong ? m.wrong : "That did not work." })
   } else if ("got" in m) onGot(m.got)
   else if ("wrong" in m) {
     if (m.id) onRefused(m.id, m.wrong, !!m.again)
@@ -514,6 +541,7 @@ function take(m: Incoming) {
 
 function open() {
   clearTimeout(again); again = undefined
+  failPendingAsks("The connection ended before Ichor answered.")
   dropAsked()
   const socket = ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/live`)
   socket.onopen = () => { tries = 0 }
@@ -521,6 +549,7 @@ function open() {
   socket.onclose = () => {
     if (ws !== socket) return
     onClose()
+    failPendingAsks("The connection ended before Ichor answered.")
     dropAsked()
     set({ state: "closed" })
     // A socket does not say why it was refused; a plain request does.
@@ -528,6 +557,32 @@ function open() {
       if (ws === socket && (r.status === 401 || r.status === 403)) set({ state: r.status === 401 ? "locked" : "noroom" })
     }).catch(() => {})
     again = setTimeout(open, Math.min(15_000, 400 * 2 ** tries++) * (0.8 + Math.random() * 0.4))
+  }
+}
+
+export type LiveSocket = {
+  readyState: number
+  send: (data: string) => void
+  onopen: (() => void) | null
+  onmessage: ((e: { data: string }) => void) | null
+  onclose: (() => void) | null
+}
+
+/** Wires a made-up socket in place of the browser WebSocket (for unit tests without a server). */
+export function attachSocket(socket: LiveSocket | undefined) {
+  clearTimeout(again); again = undefined
+  failPendingAsks("The connection ended before Ichor answered.")
+  dropAsked()
+  ws = socket as WebSocket | undefined
+  if (!socket) return
+  socket.onopen = () => { tries = 0 }
+  socket.onmessage = e => { try { take(JSON.parse(e.data)) } catch (x) { console.error("Ichor sent something the page cannot read", x) } }
+  socket.onclose = () => {
+    if (ws !== (socket as unknown as WebSocket)) return
+    onClose()
+    failPendingAsks("The connection ended before Ichor answered.")
+    dropAsked()
+    set({ state: "closed" })
   }
 }
 // Somebody who comes back to the page does not wait for the next try.
@@ -540,11 +595,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof W
 
 const HIDDEN_ORDERS = new Set(["quest", "tavern", "memory.add"])
 
-/** Sends an order. False when there is no connection, so that the caller keeps what was written. */
-export function order(name: string, x: object = {}) {
-  const quiet = name === "typing" || name === "look" || name === "push.look" || name === "search" || name === "home.list" || name === "home.read" || name === "home.history" || name === "home.refresh"
-  if (ws?.readyState !== 1) { if (!quiet) wrong("Ichor is not connected right now. Nothing was sent."); return false }
-  if (!quiet) wrong("")
+function hideOrderBody(name: string, x: object): Record<string, unknown> {
   let body = x as Record<string, unknown>
   if (HIDDEN_ORDERS.has(name) && typeof body.text === "string") {
     const clean = hide(body.text)
@@ -559,6 +610,15 @@ export function order(name: string, x: object = {}) {
       notice(HIDDEN_NOTICE)
     }
   }
+  return body
+}
+
+/** Sends an order. False when there is no connection, so that the caller keeps what was written. */
+export function order(name: string, x: object = {}) {
+  const quiet = name === "typing" || name === "look" || name === "push.look" || name === "search" || name === "home.list" || name === "home.read" || name === "home.history" || name === "home.refresh"
+  if (ws?.readyState !== 1) { if (!quiet) wrong("Ichor is not connected right now. Nothing was sent."); return false }
+  if (!quiet) wrong("")
+  const body = hideOrderBody(name, x)
   ws.send(JSON.stringify({ order: name, ...body }))
   if (name === "older") {
     const o = body as { project?: string; room?: string; to?: string; since?: number }
@@ -569,5 +629,26 @@ export function order(name: string, x: object = {}) {
     })
   }
   return true
+}
+
+/** Sends an order with an `ack` id and waits for `{ack, ok:true}` or `{ack, wrong}` without showing refusals in the general notice. */
+export function ask(name: string, data: object = {}, opts?: { timeoutMs?: number }): Promise<AskResult> {
+  if (ws?.readyState !== 1) {
+    return Promise.resolve({ ok: false, why: "Ichor is not connected right now. Nothing was saved." })
+  }
+  const body = hideOrderBody(name, data)
+  const ack = `a${++ackSeq}`
+  const timeoutMs = opts?.timeoutMs ?? ASK_TIMEOUT_MS
+  return new Promise<AskResult>(resolve => {
+    const timer = setTimeout(() => {
+      finishAsk(ack, { ok: false, why: "Ichor did not answer in time." })
+    }, timeoutMs)
+    pendingAsks.set(ack, { resolve, timer })
+    try {
+      ws!.send(JSON.stringify({ ...body, order: name, ack }))
+    } catch {
+      finishAsk(ack, { ok: false, why: "Could not reach Ichor. Nothing was saved." })
+    }
+  })
 }
 export const forgetInvite = () => set({ invite: undefined })
