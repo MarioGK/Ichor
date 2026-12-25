@@ -481,7 +481,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
         continue
       }
 
-      if (m.from !== "god" || m.asks !== true || m.suggest) continue
+      if (m.from !== "god" || m.asks !== true || m.suggest || m.question) continue
       const ruleNotice = noticeEntry(m.id)
       if (ruleNotice && !ruleNotice.yes) continue
 

@@ -32,6 +32,7 @@ import {
   needsYou,
   openWait,
   say,
+  shownQuestions,
   steps,
   usual,
   usualWords,
@@ -63,6 +64,7 @@ import { questPath } from "../ui.tsx"
 import { busy, clock, go, isShortCheck, over, safeLink, span, Tile, WorkspaceLogo } from "../ui.tsx"
 import { roleNames } from "../way.tsx"
 import { etaModel, questGlance, type EtaModel, passedFirstTry } from "./glance.ts"
+import { QuestionCard } from "./question.tsx"
 import {
   Button,
   Empty,
@@ -1302,7 +1304,10 @@ export type QuestCardViewProps = {
   defaultExpanded?: boolean
   room?: Room
   hideBuilt?: boolean
+  connected?: boolean
+  wrong?: string
   tell: (what: string, text?: string) => boolean
+  onAnswer?: (questionId: string, text: string) => boolean
   now?: number
   onSelect?: (q: Quest) => void
 }
@@ -1328,14 +1333,29 @@ export const QuestCardView = memo(function QuestCardView({
   defaultExpanded,
   room,
   hideBuilt,
+  connected = true,
+  wrong,
   tell,
+  onAnswer,
   now: overrideNow,
   onSelect,
 }: QuestCardViewProps) {
   const canAct = owner && !locked
   const rowRef = useRef<HTMLElement | null>(null)
   const refNow = useSlowClock(overrideNow ?? q.ended)
-  const [expanded, setExpanded] = useState(() => defaultExpanded ?? (!expandable || !!chosen))
+  const visibleQuestions = useMemo(
+    () => (q.questions ?? []).filter(x => x.state !== "open" || (q.state !== "delivered" && q.state !== "stopped" && (!x.hold || x.hold <= refNow))),
+    [q.questions, q.state, refNow],
+  )
+  const openQuestions = useMemo(
+    () => visibleQuestions.filter(x => x.state === "open"),
+    [visibleQuestions],
+  )
+  const orderedQuestions = useMemo(
+    () => [...openQuestions, ...visibleQuestions.filter(x => x.state !== "open")],
+    [openQuestions, visibleQuestions],
+  )
+  const [expanded, setExpanded] = useState(() => defaultExpanded ?? (!expandable || !!chosen || openQuestions.length > 0))
 
   useEffect(() => {
     if (chosen) {
@@ -1501,6 +1521,30 @@ export const QuestCardView = memo(function QuestCardView({
             <p className="gb-status-you" data-calm={!status.needs || undefined}>{status.you}</p>
           </div>
 
+          {orderedQuestions.length > 0 && (
+            <div className="gb-questions" style={{ display: "grid", gap: 8 }}>
+              {orderedQuestions.map(item => (
+                <QuestionCard
+                  key={item.id}
+                  question={item}
+                  quest={q}
+                  projectName={room ? project?.name : undefined}
+                  questHref={owner ? href : undefined}
+                  owner={owner}
+                  connected={connected}
+                  archived={!!locked}
+                  error={wrong}
+                  compact
+                  onAnswer={(questionId, text) =>
+                    onAnswer
+                      ? onAnswer(questionId, text)
+                      : order("answer", { quest: q.id, question: questionId, text })
+                  }
+                />
+              ))}
+            </div>
+          )}
+
           {owner && glance.now.length > 0 && <LiveWorkers items={glance.now} now={overrideNow} />}
 
           <CardStepLine q={q} qSteps={qSteps} usualMap={usualMap} guest={!owner} />
@@ -1600,6 +1644,7 @@ export const QuestCard = memo(function QuestCard({
     return (n: number) => byN.get(n)
   }, [titleProp, live.quest, q.project])
   const tell = useCallback((what: string, text?: string) => order("quest", { id: q.id, what, text }), [q.id])
+  const handleAnswer = useCallback((questionId: string, text: string) => order("answer", { quest: q.id, question: questionId, text }), [q.id])
 
   return (
     <QuestCardView
@@ -1621,7 +1666,10 @@ export const QuestCard = memo(function QuestCard({
       expandable={expandable}
       room={room}
       hideBuilt={hideBuilt}
+      connected={live.state === "open"}
+      wrong={live.wrong}
       tell={tell}
+      onAnswer={handleAnswer}
       onSelect={onSelect}
     />
   )
@@ -1855,12 +1903,14 @@ export type QuestsViewProps = {
   room?: Room
   project?: Project
   connected?: boolean
+  wrong?: string
   initialDoneOpen?: boolean
   initialAllDone?: boolean
   now?: number
   onHistory?: () => void
   onOpenQuest?: (q: Quest) => void
   onSuggest?: (id: string, what: "do" | "no") => boolean
+  onAnswer?: (questId: string, questionId: string, text: string) => boolean
   tell?: (id: string, what: string, text?: string) => boolean
   renderCard?: (q: Quest, ctx: { project?: Project; usualMap?: Usual; titleOf: (n: number) => string | undefined }) => ReactNode
 }
@@ -1883,12 +1933,14 @@ export const QuestsView = memo(function QuestsView({
   room,
   project,
   connected = true,
+  wrong,
   initialDoneOpen,
   initialAllDone,
   now: overrideNow,
   onHistory,
   onOpenQuest,
   onSuggest,
+  onAnswer,
   tell,
   renderCard,
 }: QuestsViewProps) {
@@ -2291,13 +2343,16 @@ export const QuestsView = memo(function QuestsView({
         locked={!!p?.archived}
         full
         expandable
-        defaultExpanded={q.id === chosen}
+        defaultExpanded={q.id === chosen || shownQuestions(q, overrideNow).length > 0}
         chosen={q.id === chosen}
         selected={q.id === selectedId}
         changed={!!changedIds[q.id]}
         partDone={!!partDoneIds[q.id]}
         room={room}
+        connected={connected}
+        wrong={wrong}
         tell={(what, text) => handleTell(q.id, what, text)}
+        onAnswer={(questionId, text) => (onAnswer ? onAnswer(q.id, questionId, text) : order("answer", { quest: q.id, question: questionId, text }))}
         now={overrideNow}
         onSelect={item => setSelectedId(item.id)}
       />
@@ -2828,6 +2883,7 @@ export function Board({
           room={room}
           project={project}
           connected={live.state === "open"}
+          wrong={live.wrong}
           onHistory={project ? () => go(`w/${project.id}/history`) : undefined}
           onOpenQuest={q => go(questPath(q, room))}
         />}
