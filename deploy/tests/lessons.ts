@@ -77,14 +77,6 @@ const pOther = save("project", {
   push: "ask",
   models,
 })
-const guestRoom = save("room", {
-  id: "room-guests",
-  name: "Shared Hall",
-  owner: "u-owner",
-  members: ["u-owner", "u-guest"],
-  gods: [p.id],
-  at: now - 30 * DAY,
-})
 
 // 1. Correction heuristic: English, Portuguese, and false friends.
 {
@@ -150,8 +142,8 @@ const guestRoom = save("room", {
   // False friend in workspace chat -> must NOT be collected!
   save("message", { id: "msg-ff-run003", project: p.id, from: "you", by: "u-owner", text: "Run it again please.", at: now - 90_000 })
 
-  // Excluded messages: room message, guest message, other God message, habit message, back message!
-  save("message", { id: "msg-rm-excl01", project: p.id, room: guestRoom.id, from: "you", by: "u-owner", text: "No, I meant something secret in the guest room.", at: now - 80_000 })
+  // Excluded messages: guest/member messages, other God message, habit message, back message!
+  save("message", { id: "msg-rm-excl01", project: p.id, from: "you", by: "u-guest", text: "No, I meant something secret in the guest room.", at: now - 80_000 })
   save("message", { id: "msg-gu-excl02", project: p.id, from: "you", by: "u-guest", text: "No, I meant guest opinion.", at: now - 70_000 })
   save("message", { id: "msg-og-excl03", project: p.id, from: "you", by: pOther.id, text: "I already said from another God.", at: now - 60_000 })
   save("message", { id: "msg-hb-excl04", project: p.id, from: "you", by: "u-owner", habit: "hab-1", text: "I already said from a habit.", at: now - 50_000 })
@@ -215,7 +207,7 @@ const guestRoom = save("room", {
     state: "stopped", why: "Owner stopped it", round: 1, at: now - 40_000, ended: now - 35_000,
   })
   save("quest", {
-    id: "q-14", n: 14, project: p.id, room: guestRoom.id, by: "u-guest", title: "Guest room quest", goal: "Guest secret goal",
+    id: "q-14", n: 14, project: p.id, by: "u-guest", title: "Guest room quest", goal: "Guest secret goal",
     state: "delivered", round: 1, at: now - 30_000, ended: now - 25_000,
     findings: [{ n: 1, text: "Guest room finding must never leak", weight: "must", rounds: [1], open: false }],
   })

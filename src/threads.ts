@@ -8,7 +8,7 @@ import { hide } from "./secret.ts"
 import { run, type Ran } from "./servers.ts"
 import { all, get, save } from "./store.ts"
 import * as t3 from "./t3.ts"
-import type { LeftOver, Project, Quest, Room, Routine, Run, ScheduleOwn, Server } from "./types.ts"
+import type { LeftOver, Project, Quest, Routine, Run, ScheduleOwn, Server } from "./types.ts"
 
 export const MIN_AGE_MS = 30 * 60_000
 export const DAY_MS = 86_400_000
@@ -93,10 +93,9 @@ export function collectStoreThreads(docs: {
       if (p.god.thread) godPresentIds.add(p.god.thread)
       trackRun(p.id, p.god, true)
     }
-    for (const h of Object.values(p.halls ?? {})) {
-      if (!h) continue
-      if (h.thread) godPresentIds.add(h.thread)
-      trackRun(p.id, h, true)
+    if (p.memberGod) {
+      if (p.memberGod.thread) godPresentIds.add(p.memberGod.thread)
+      trackRun(p.id, p.memberGod, true)
     }
     for (const lr of p.leaving ?? []) {
       trackRun(p.id, lr)
@@ -249,21 +248,18 @@ export function classifyThreads(
   return out
 }
 
-/** God thread title used by t3.start() for a workspace's own chat or a room hall. */
-export function expectedGodTitle(p: Project, room?: Room): string {
-  if (!room) return t3.titles.god(p, p.fresh?.at(-1)?.id)
-  const baseTitle = `${t3.titles.god(p)} · ${room.name} ${room.id.slice(-4)}`
-  const freshId = room.fresh?.at(-1)?.id
-  return freshId ? `${baseTitle.slice(0, 120 - 8).trimEnd()} #${freshId.slice(-6)}` : baseTitle
+/** God thread title used by t3.start() for a workspace's owner chat or member chat. */
+export function expectedGodTitle(p: Project, members = false): string {
+  const freshId = p.fresh?.at(-1)?.id ?? ""
+  if (members) return `${t3.titles.god(p).slice(0, 100).trimEnd()} · members${freshId && ` #${freshId.slice(-6)}`}`
+  return t3.titles.god(p, freshId || undefined)
 }
 
-/** Thread IDs of the God's present thread(s) on one server: project.god, halls, and newest unsettled [GOD] fallback. */
-export function protectedGodIds(p: Project, rooms: readonly Room[], list: readonly t3.Listed[]): Set<string> {
+/** Thread IDs of the God's present thread(s) on one server: project.god, memberGod, and newest unsettled [GOD] fallback. */
+export function protectedGodIds(p: Project, list: readonly t3.Listed[]): Set<string> {
   const out = new Set<string>()
   if (p.god?.thread) out.add(p.god.thread)
-  for (const h of Object.values(p.halls ?? {})) {
-    if (h?.thread) out.add(h.thread)
-  }
+  if (p.memberGod?.thread) out.add(p.memberGod.thread)
 
   const newestUnsettled = (title: string) =>
     list
@@ -271,12 +267,11 @@ export function protectedGodIds(p: Project, rooms: readonly Room[], list: readon
       .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))[0]
 
   if (!p.god) {
-    const newest = newestUnsettled(expectedGodTitle(p))
+    const newest = newestUnsettled(expectedGodTitle(p, false))
     if (newest) out.add(newest.threadId)
   }
-  for (const rm of rooms) {
-    if (rm.archived || !rm.gods.includes(p.id) || p.halls?.[rm.id]) continue
-    const newest = newestUnsettled(expectedGodTitle(p, rm))
+  if (!p.memberGod && p.members?.length) {
+    const newest = newestUnsettled(expectedGodTitle(p, true))
     if (newest) out.add(newest.threadId)
   }
   return out
@@ -637,7 +632,6 @@ export async function clearThreads(_r: Routine, opts?: { now?: number }): Promis
   const now = opts?.now ?? Date.now()
   const ownServers = all("server").filter(s => s.on && !s.rented).sort((a, b) => a.id.localeCompare(b.id))
   const activeProjects = all("project").filter(p => !p.archived).sort((a, b) => a.id.localeCompare(b.id))
-  const rooms = all("room").filter(rm => !rm.archived)
 
   const serversByHost = new Map<string, Set<string>>()
   for (const s of all("server").filter(x => !x.rented)) {
@@ -652,7 +646,7 @@ export async function clearThreads(_r: Routine, opts?: { now?: number }): Promis
   const visitedHosts = new Set<string>()
 
   for (const s of ownServers) {
-    const days = s.quiet?.days ?? 7
+    const days = s.quietThreads?.days ?? 7
     if (s.load && !s.load.online) {
       const why = sanitize(s.load.error || "server does not answer")
       changes.push(`Could not reach ${s.id}: ${why}`)
@@ -709,7 +703,7 @@ export async function clearThreads(_r: Routine, opts?: { now?: number }): Promis
 
       const byId = new Map(list.map(t => [t.threadId, t]))
       const classes = classifyThreads(list, branchMap, snap0.knownIds)
-      const godProtected = protectedGodIds(p, rooms, list)
+      const godProtected = protectedGodIds(p, list)
       const touchedEndedQuests = new Set<number>()
 
       for (const t of list) {
@@ -744,7 +738,7 @@ export async function clearThreads(_r: Routine, opts?: { now?: number }): Promis
         const freshKeep = new Set(get("schedule", "threads")?.keep ?? [])
         const curProj = get("project", p.id)
         if (!curProj || curProj.archived) continue
-        const freshGodProtected = protectedGodIds(curProj, all("room").filter(rm => !rm.archived), list)
+        const freshGodProtected = protectedGodIds(curProj, list)
         const merged = mergeListAndShow(t, freshInfo.thread)
         const recheckQuiet = checkQuiet(merged, {
           now,
@@ -859,7 +853,7 @@ export async function clearThreads(_r: Routine, opts?: { now?: number }): Promis
         }
       }
       const curProj = get("project", p.id) ?? p
-      for (const godRun of [curProj.god, ...Object.values(curProj.halls ?? {})]) {
+      for (const godRun of [curProj.god, curProj.memberGod]) {
         if (!godRun || !hostServers.has(godRun.server)) continue
         if (godRun.branch) { keepBranches.add(godRun.branch); continue }
         const info = await fetchInfo(godRun.thread)
@@ -932,7 +926,7 @@ export async function clearThreads(_r: Routine, opts?: { now?: number }): Promis
           if (q.ok) quietOwn.push(t)
         }
 
-        if (!s.quiet?.on) {
+        if (!s.quietThreads?.on) {
           ownResults[s.id] = { at: now, quiet: quietOwn.length, days }
           if (quietOwn.length > 0) {
             quietNotes.push(`${quietOwn.length} of your own threads on ${s.id} are older than ${plural(days, "day", "days")} and quiet.`)

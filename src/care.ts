@@ -86,7 +86,7 @@ const QUEST_BUSY: Partial<Record<string, string>> = {
 /** Returns a plain reason why the workspace is not quiet, or undefined when it is ready for care. */
 export function idle(p: Project, opts?: { force?: boolean }): string | undefined {
   const cur = get("project", p.id) ?? p
-  const turns = [cur.god, ...Object.values(cur.halls ?? {})]
+  const turns = [cur.god, cur.memberGod]
   if (turns.some(r => r && !r.ended)) return "The God is in a turn"
   if (all("routine").some(r => r.project === p.id && r.state === "running")) return "Another routine is running here"
   if (opts?.force) return undefined

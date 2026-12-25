@@ -1,10 +1,10 @@
 /**
  * End-to-end SSR and headless Chromium checks for Start fresh:
- * - Button in workspace head, room head, and Workspace settings (owner only, hidden when archived)
+ * - Button in workspace head and Workspace settings (owner only, hidden when archived)
  * - Phone (360px & 390px) folds Start fresh + settings into one menu button; keyboard & Escape & outside click
  * - Native <dialog> with focus inside, Escape/Cancel, holds, open-notes drop option, memory forget option (own chat only)
  * - "Fresh start" line with time, empty chat below, one-click "Show earlier messages", Undo restores memory, search reaches older messages
- * - Guest in a room sees ONLY the line (no button, no menu, no kept count, no Undo)
+ * - A member of a God sees ONLY the line (no button, no menu, no kept count, no Undo)
  * - Touch targets >= 44px on phone, zero horizontal overflow, WCAG AA contrast >= 4.5:1 in dark & light
  */
 import { Database } from "bun:sqlite"
@@ -132,18 +132,11 @@ try {
     models,
     archived: now - 10_000,
   })
-  put("room", {
-    id: "r-hall",
-    name: "Hall",
-    owner: "owner",
-    members: ["owner", "guest-fresh"],
-    gods: ["p-main"],
-    at: now - 7_200_000,
-  })
+  put("project", { id: "p-hall", name: "Hall", url: "https://example.invalid/hall.git", branch: "main", rule: "any", servers: [], push: "ask", models, expected: ["guest@example.com"] })
   put("message", { id: "m-old-1", project: "p-main", from: "you", by: "owner", text: "Older searchable phrase: obsidian-compass.", at: now - 120_000, note: "done", became: { kind: "answer" } })
   put("message", { id: "m-old-2", project: "p-main", from: "god", text: "Understood, I noted that.", at: now - 100_000 })
   put("message", { id: "m-open-1", project: "p-main", from: "you", by: "owner", text: "An open message still waiting.", at: now - 40_000, note: "open", missed: 0 })
-  put("message", { id: "m-room-1", project: "p-main", room: "r-hall", from: "you", by: "owner", text: "Room discussion before fresh start.", at: now - 90_000, note: "done", became: { kind: "answer" } })
+  put("message", { id: "m-room-1", project: "p-hall", from: "you", by: "owner", text: "Shared discussion before fresh start.", at: now - 90_000, note: "done", became: { kind: "answer" } })
   put("settings", { id: "main", rent: { ...rentDefaults } })
   db.close()
 
@@ -251,6 +244,8 @@ try {
 
   const ownerPage = await openContextPage(1440, 900, false, "dark")
   await ownerPage.cdp("Page.navigate", { url: `${url}/open/${encodeURIComponent(key)}` })
+  await ownerPage.waitFor(`document.querySelector(".app")`, "owner signed in")
+  await ownerPage.evalPage(`location.hash = "#w/p-main"`)
   await ownerPage.waitFor(`document.querySelector(".who h1")?.textContent === "Lantern"`, "owner Lantern loaded")
   await ownerPage.evalPage(`location.hash = "#w/p-main/chat"`)
   await ownerPage.waitFor(`document.querySelector(".chatpane .gchat-head-title")?.textContent === "Lantern"`, "owner Lantern chat loaded")
@@ -274,15 +269,15 @@ try {
     await ownerPage.waitFor(`document.querySelector(".chatpane .gchat-head-title")?.textContent === "Old Archive"`, "archived workspace")
     const hasFresh = await ownerPage.evalPage<boolean>(`Boolean(document.querySelector(".fresh-head-btn, .fresh-menu-btn"))`)
     need(!hasFresh, "Archived workspace must not show Start fresh button.")
-    await ownerPage.evalPage(`location.hash = "#w/p-arch/setup"`)
-    await ownerPage.waitFor(`document.querySelector(".column.form")`, "archived workspace settings")
+    await ownerPage.evalPage(`location.hash = "#w/p-arch/setup/memory"`)
+    await ownerPage.waitFor(`document.querySelector(".st-main[data-tab=memory]")`, "archived workspace settings")
     const hasSection = await ownerPage.evalPage<boolean>(`Boolean(document.querySelector(".fresh-section"))`)
     need(!hasSection, "Archived workspace settings must not show Start fresh section.")
   }
 
   // 3. Workspace settings shows Start fresh section when active.
   {
-    await ownerPage.evalPage(`location.hash = "#w/p-main/setup"`)
+    await ownerPage.evalPage(`location.hash = "#w/p-main/setup/memory"`)
     await ownerPage.waitFor(`document.querySelector(".fresh-section button")`, "workspace settings fresh section")
     const txt = await ownerPage.evalPage<string>(`document.querySelector(".fresh-section").textContent`)
     need(txt.includes("Start fresh") && !/\bchat\b/i.test(txt) && !/t3 code/i.test(txt), `Unexpected settings section text: ${txt}`)
@@ -396,31 +391,22 @@ try {
   await ownerPage.evalPage(`document.querySelector(".sr-hit").click()`)
   await ownerPage.waitFor(`document.body.innerText.includes("obsidian-compass") && document.querySelector('[data-msg="m-old-1"]')`, "search revealed pre-line message")
 
-  // 6. Room: dialog does NOT offer memory checkbox; fresh start creates line; guest sees ONLY the line (no button, no menu, no Undo).
-  await ownerPage.evalPage(`location.hash = "#r/r-hall"`)
+  // 6. A shared chat: the dialog says that it counts for everybody; fresh start creates a line; guest sees ONLY the line (no button, no menu, no Undo).
+  await ownerPage.evalPage(`location.hash = "#w/p-hall/chat"`)
   await ownerPage.waitFor(`document.querySelector(".gchat-head-title")?.textContent === "Hall"`, "owner in Hall")
   await ownerPage.evalPage(`document.querySelector(".fresh-head-btn").click()`)
-  await ownerPage.waitFor(`document.querySelector("dialog.fresh-dialog[open]")`, "room dialog open")
-  const roomDlgText = await ownerPage.evalPage<string>(`document.querySelector("dialog.fresh-dialog").textContent || ""`)
-  need(!roomDlgText.includes("Also forget what it remembers"), `Room dialog must NOT offer memory: ${roomDlgText}`)
+  await ownerPage.waitFor(`document.querySelector("dialog.fresh-dialog[open]")`, "dialog of the shared chat open")
   await ownerPage.evalPage(`document.querySelector("dialog.fresh-dialog button.go").click()`)
-  await ownerPage.waitFor(`document.querySelector(".fresh-line") && document.querySelector(".older")`, "room fresh line visible")
+  await ownerPage.waitFor(`document.querySelector(".fresh-line") && document.querySelector(".older")`, "fresh line visible")
 
-  // Click "Show earlier messages" above the line -> older room message appears.
+  // Click "Show earlier messages" above the line -> older message appears.
   await ownerPage.evalPage(`document.querySelector(".older").click()`)
-  await ownerPage.waitFor(`document.body.innerText.includes("Room discussion before fresh start.")`, "older room message shown after one click")
+  await ownerPage.waitFor(`document.body.innerText.includes("Shared discussion before fresh start.")`, "older message shown after one click")
 
-  // Sign in a real guest via an invitation link for Hall and verify guest sees ONLY the line.
+  // Somebody whom the owner let in by address signs in and sees ONLY the line.
   const stay = (path: string, init: RequestInit = {}) => fetch(url + path, { redirect: "manual", ...init })
   const cookieOf = (r: Response, name: string) => r.headers.getSetCookie().find(c => c.startsWith(`${name}=`))?.split(";")[0] ?? ""
-  const ownerCookie = cookieOf(await stay(`/open/${key}`), "ichor")
-  const ownerWs = new WebSocket(`ws://127.0.0.1:${port}/live`, { headers: { cookie: ownerCookie, origin: url } } as never)
-  const inviteUrl = await new Promise<string>((res, rej) => {
-    ownerWs.onopen = () => ownerWs.send(JSON.stringify({ order: "room.invite", id: "r-hall" }))
-    ownerWs.onmessage = e => { const m = JSON.parse(String(e.data)); if (m.invite?.url) { ownerWs.close(); res(m.invite.url) } }
-    ownerWs.onerror = () => rej(new Error("owner ws error"))
-  })
-  const start = await stay(new URL(inviteUrl).pathname)
+  const start = await stay("/auth/login")
   const loginCookie = cookieOf(start, "ichor-login")
   oauthAsked = new URL(start.headers.get("location") ?? url).searchParams
   const cb = await stay(`/auth/callback?code=1&state=${oauthAsked.get("state")}`, { headers: { cookie: loginCookie } })
@@ -431,7 +417,7 @@ try {
   const [cName, cVal] = guestCookie.split("=")
   await guestPage.cdp("Network.enable")
   await guestPage.cdp("Network.setCookie", { name: cName, value: cVal, url })
-  await guestPage.cdp("Page.navigate", { url: `${url}/#r/r-hall` })
+  await guestPage.cdp("Page.navigate", { url: `${url}/#w/p-hall/chat` })
   await guestPage.waitFor(`document.querySelector(".fresh-line")`, "guest sees fresh line in Hall")
   const guestView = await guestPage.evalPage<{ hasFreshBtn: boolean; hasMenu: boolean; hasUndo: boolean; hasMeta: boolean; lineText: string }>(`(() => ({
     hasFreshBtn: Boolean(document.querySelector(".fresh-head-btn")),
@@ -446,7 +432,7 @@ try {
   await guestPage.close()
   await ownerPage.close()
   ws.close()
-  console.log("All Start fresh UI checks passed (SSR, desktop & phone 360/390px, menu keyboard/Escape/outside, dialog, Undo, Show earlier, search, room, guest).")
+  console.log("All Start fresh UI checks passed (SSR, desktop & phone 360/390px, menu keyboard/Escape/outside, dialog, Undo, Show earlier, search, shared chat, member).")
 } finally {
   await cleanup()
 }

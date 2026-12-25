@@ -97,7 +97,9 @@ ichor go|push|stop|pause|resume|again Q
 ichor anyway Q                   start a quest now without waiting for overlapping quests
 ichor change Q TEXT              ask for another plan
 ichor add Q TEXT                 add something to a running quest
+ichor join Q N                   put quest Q into quest N, which does both then; again Q takes it out
 ichor model Q MODEL              choose another model for a waiting quest
+ichor landed Q COMMIT [TEXT]     its work is on main already, put there by hand: end the quest as live, with what the owner gets
 ichor live COMMIT                wait until this commit runs on beta`
 
 async function main(argv: string[]) {
@@ -161,9 +163,13 @@ async function main(argv: string[]) {
       }
       await Bun.sleep(3_000)
     }
-  } else if (["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "add", "model"].includes(what)) {
+  } else if (["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "add", "model", "join"].includes(what)) {
     const [id, ...words] = rest
     console.log(questLine(await api<QuestWithSay>(`/api/quest/${id?.replace(/^q/i, "")}`, { what: what === "add" ? "say" : what, text: words.join(" ") })))
+  } else if (what === "landed") {
+    const [id, commit, ...words] = rest
+    if (!id || !commit) fail("ichor landed Q COMMIT [what the owner gets]", 2)
+    console.log(questLine(await api<QuestWithSay>(`/api/quest/${id!.replace(/^q/i, "")}`, { what: "landed", commit, text: words.join(" ") })))
   } else if (what === "history") {
     const asJson = rest.includes("--json")
     const name = rest.find(a => a !== "--json")

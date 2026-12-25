@@ -1,5 +1,5 @@
 /**
- * Checks for nightly improve suggestions (src/suggest.ts, src/care.ts, src/rooms.ts, src/main.ts):
+ * Checks for nightly improve suggestions (src/suggest.ts, src/care.ts, src/shared.ts, src/main.ts):
  * - all 5 change kinds (skill, memory, model, servers, wish)
  * - at most 3 changes total across all kinds
  * - unknown model/tier/server, rented server, rule leaving no server, missing Ichor workspace
@@ -8,7 +8,7 @@
  * - two answers at once (idempotency), re-check at 'do' time (removed server, archived workspace)
  * - legacy { skills } answer, workspace without Leaders, nothing new since last run, prompt < 30,000 chars
  * - Leader memory limits (NOTE length, duplicates, memoryRoom) and Undo
- * - guest isolation (rooms.guest strips suggest; live guest cannot send `suggestion` order)
+ * - a member sees no suggestion (`member.ts` strips it; and cannot send `suggestion` order)
  */
 import { createHash } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
@@ -33,7 +33,7 @@ process.on("exit", () => {
 const store = await import("../../src/store.ts")
 const care = await import("../../src/care.ts")
 const suggest = await import("../../src/suggest.ts")
-const rooms = await import("../../src/rooms.ts")
+const { view } = await import("../../src/shared.ts")
 const { tag, NOTE } = await import("../../src/leaders.ts")
 const { memoryRoom } = await import("../../src/level.ts")
 import type { Leader, Message, Project, Quest, Routine } from "../../src/types.ts"
@@ -146,7 +146,7 @@ const pIchor = save("project", {
   need(res.changes.length === 1 && res.changes[0]!.startsWith("Suggested:"), `Expected 1 suggestion without Leaders, got ${JSON.stringify(res.changes)}`)
   need(res.undo === undefined, "Suggestions alone must not create an undo entry.")
   const msg = get("message", `suggest-${rNoLeader.id}-1`)
-  need(!!msg && msg.asks === false && !msg.room && msg.suggest?.kind === "model" && msg.suggest.state === "open", "Model suggestion message not created properly.")
+  need(!!msg && msg.asks === false && msg.suggest?.kind === "model" && msg.suggest.state === "open", "Model suggestion message not created properly.")
   need(msg.text.includes(baseModels.judge) && msg.text.includes(otherAllowedModel), `Suggestion plain text must state old and new model: ${msg.text}`)
   need(get("project", p1.id)!.models.judge === baseModels.judge, "Suggestion must NOT change project model before 'Do it'.")
   // Clean up so later tests start fresh with judge model.
@@ -414,29 +414,15 @@ const hero: Leader = save("leader", {
   need(bigPrompt.includes("[taken back]"), "Prompt must include taken-back changes.")
 }
 
-// 9. Guest isolation in rooms.ts AND over live WebSocket order `suggestion`.
+// 9. A member sees no suggestion, and cannot answer one over the live connection.
 {
   const guestUser = save("user", { id: "u-guest", name: "Guest", email: "guest@example.com", role: "guest", at: now })
-  const room = save("room", { id: "room-1", name: "Hall", owner: "u-owner", members: ["u-owner", guestUser.id], gods: [p1.id], at: now })
+  store.savePeople(p1.id, [guestUser.id], [])
   const guestMe = { id: guestUser.id, owner: false, session: "s-guest" }
-  const s = rooms.scope(guestMe)
-
-  // Workspace chat suggestions are invisible to guests.
-  const wsSuggest = all("message").find(m => m.suggest && !m.room)!
-  need(rooms.guest(s, "message", wsSuggest) === undefined, "Workspace suggestion must be hidden from guest.")
-
-  // Even if a room message carried `suggest`, rooms.guest() strips the field.
-  const forged: Message = {
-    id: "m-room-forged",
-    project: p1.id,
-    room: room.id,
-    from: "god",
-    text: "Hello room",
-    at: now,
-    suggest: wsSuggest.suggest,
-  }
-  const view = rooms.guest(s, "message", forged) as Message | undefined
-  need(!!view && !("suggest" in view), `rooms.guest must strip suggest field, got: ${JSON.stringify(view)}`)
+  const wsSuggest = all("message").find(m => m.suggest)!
+  const seen = view(guestMe, "message", wsSuggest)
+  need(!!seen && !("suggest" in seen), `A member must not get a suggestion for the owner, got: ${JSON.stringify(seen)}`)
+  need(view({ id: "u-stranger", owner: false, session: "s" }, "message", wsSuggest) === undefined, "Somebody who belongs to nothing gets a message.")
 
   // Live server test: guest cannot send `suggestion` order; owner can.
   const liveTmp = mkdtempSync("/tmp/ichor-suggest-live-")
@@ -516,19 +502,17 @@ const hero: Leader = save("leader", {
     const ownerWs = openWs(ownerCookie)
     await ownerWs.until("Owner hello", m => m.docs)
 
-    ownerWs.order("room", { name: "Guest Room", gods: ["p-live"] })
-    const rDoc = await ownerWs.until("Room created", m => m.kind === "room" && m.doc)
-    ownerWs.order("room.invite", { id: rDoc.id })
-    const inv = await ownerWs.until("Invite created", m => m.invite)
+    ownerWs.order("people.add", { project: "p-live", email: "guest@example.com" })
+    await ownerWs.until("Somebody let in", m => m.kind === "project" && m.doc?.id === "p-live" && m.doc?.expected?.length === 1)
 
-    const loginStart = await stay(new URL(inv.url).pathname)
+    const loginStart = await stay("/auth/login")
     const loginCookie = cookieOf(loginStart, "ichor-login")
     asked = new URL(loginStart.headers.get("location") ?? url).searchParams
     const cb = await stay(`/auth/callback?code=1&state=${asked.get("state")}`, { headers: { cookie: loginCookie } })
     const guestCookie = cookieOf(cb, "ichor")
     const guestWs = openWs(guestCookie)
     const guestHello = await guestWs.until("Guest hello", m => m.docs && m)
-    need(!JSON.stringify(guestHello.docs).includes("suggest-r1-1"), "Guest must not receive workspace suggestion.")
+    need(guestHello.docs.message.some((m: Message) => m.id === "suggest-r1-1") && guestHello.docs.message.every((m: Message) => !m.suggest), "A member must see the line, but not the suggestion that only the owner can answer.")
 
     // Guest tries to answer suggestion -> refused!
     guestWs.order("suggestion", { id: "suggest-r1-1", what: "do" })

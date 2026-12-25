@@ -1,5 +1,9 @@
 /** Threads of T3 Code, on any server, over its own command line. */
-import { reserve, run, type Ran } from "./servers.ts"
+import { groupLine } from "./groups.ts"
+import * as hear from "./hear.ts"
+import { optionFor } from "./catalog.ts"
+import { pickLevel } from "./model-list.ts"
+import { reserve, run, wave, type Ran } from "./servers.ts"
 import { all } from "./store.ts"
 import type { Leader, Project, Quest, Run, Server, Task } from "./types.ts"
 
@@ -11,11 +15,12 @@ const T3 = `T3=t3
 v=$(sed -n 's/.*"serverVersion":"\\([^"]*\\)".*/\\1/p' "\${T3CODE_HOME:-$HOME/.t3}/userdata/server-runtime.json" 2>/dev/null)
 [ -n "$v" ] && [ -x "\${T3CODE_HOME:-$HOME/.t3}/runtime/versions/$v/t3" ] && T3="\${T3CODE_HOME:-$HOME/.t3}/runtime/versions/$v/t3"
 `
-const cli = (s: Server, script: string, env: Record<string, string>, input = "", ms = 60_000) =>
+export const cli = (s: Server, script: string, env: Record<string, string>, input = "", ms = 60_000) =>
   run(s, T3 + script, env, input, ms).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
 
 const FOLDER = `d="$HOME/ichor/projects/$ID"`
 const known = new Set<string>()
+const retired = new Set<string>()
 
 /** T3 Code takes no longer message. */
 const MOST = 120_000
@@ -54,7 +59,7 @@ async function ready(s: Server, p: Project) {
   const script = `set -e; export GIT_TERMINAL_PROMPT=0; ${FOLDER}; mkdir -p "$HOME/ichor/projects"
     exec 9>"$d.lock"; flock -w 150 9
     [ -d "$d/.git" ] || git clone -q "$URL" "$d" 9>&-
-    git -C "$d" remote set-url origin "$URL"
+    [ "$(git -C "$d" config remote.origin.url)" = "$URL" ] || git -C "$d" remote set-url origin "$URL"
     git -C "$d" fetch -q --prune origin 9>&-
     flock -u 9
     [ -n "$KNOWN" ] || out=$("$T3" project add "$d" --title "$NAME" 2>&1) || case "$out" in *ProjectAlreadyExists*) ;; *) printf '%s\\n' "$out" | head -3 >&2; exit 1 ;; esac`
@@ -75,7 +80,7 @@ export async function refresh(s: Server, p: Project, branch: string | undefined)
     exec 9>"$d.lock"; flock -w 20 9
     w=$(git -C "$d" worktree list --porcelain | awk -v b="branch refs/heads/$BRANCH" '/^worktree /{w=substr($0,10)} $0==b{print w; exit}')
     [ -n "$w" ]
-    git -C "$d" remote set-url origin "$URL"
+    [ "$(git -C "$d" config remote.origin.url)" = "$URL" ] || git -C "$d" remote set-url origin "$URL"
     git -C "$d" fetch -q origin 9>&-
     git -C "$w" merge-base --is-ancestor "origin/$MAIN" HEAD || git -C "$w" merge -q --ff-only "origin/$MAIN" 9>&-`
   return (await cli(s, script, { ID: p.id, URL: p.url, BRANCH: branch, MAIN: p.branch }, "", 60_000)).ok
@@ -119,10 +124,10 @@ async function titled(s: Server, p: Project, name: string): Promise<Listed[] | u
   const list = await listThreads(s, p)
   if (!list) return
   const oldName = name.includes("[ANGEL R") ? name.replace("[ANGEL R", "[JUDGE R") : undefined
-  return list.filter(t => !t.settled && (t.title === name || (oldName !== undefined && t.title === oldName))).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+  return list.filter(t => !t.settled && !retired.has(`${s.id} ${t.threadId}`) && (t.title === name || (oldName !== undefined && t.title === oldName))).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
 }
 
-const GONE = /\bthread\b[^\r\n]*no longer available/i
+const GONE = /\bthread\b[^\r\n]*(?:no longer available|was not found)/i
 
 type ShownThread = {
   status: string
@@ -163,10 +168,10 @@ export async function threadBranch(s: Server, thread: string): Promise<string | 
 }
 
 /** A thread with this title on this branch: the start of an earlier try that did get through. */
-async function started(s: Server, p: Project, name: string, branch: string) {
+async function started(s: Server, p: Project, name: string, branch: string, skip?: string) {
   const list = await titled(s, p, name)
   if (!list) return undefined
-  for (const t of list.slice(0, 5)) {
+  for (const t of list.filter(t => t.threadId !== skip).slice(0, 5)) {
     const d = await show(s, t.threadId)
     if (!("thread" in d)) return undefined
     if (d.thread.branch === branch || (!d.thread.branch && d.thread.status === "preparing")) return { thread: t.threadId, link: d.thread.link }
@@ -174,59 +179,92 @@ async function started(s: Server, p: Project, name: string, branch: string) {
   return null
 }
 
-const options = `set --; [ -z "$EFFORT" ] || set -- --option "effort=$EFFORT"`
+const options = `set --; [ -z "$OPT_VAL" ] || set -- --option "$OPT_ID=$OPT_VAL"`
 
 export async function start(s: Server, p: Project, x: { title: string; message: string; model: string; base: string; branch: string }): Promise<Run> {
-  fits(x.message)
-  const free = reserve(s.id, x.title)
+  const message = groupLine(p, x.title) + x.message
+  fits(message)
+  const free = reserve(s.id, x.title), begun = await wave(s.id)
   try {
     await ready(s, p)
     const m = model(x.model)
+    const opt = optionFor(s.id, x.model)
+    const level = pickLevel(m.effort, opt.levels)
+    const optEnv = { OPT_ID: opt.id, OPT_VAL: level ?? "" }
     const made = (thread: string, link: string, branch = x.branch): Run => ({ server: s.id, thread, link, model: x.model, branch, started: Date.now() })
+    let replaceOld: Listed | undefined
 
-    // A workspace has one God, and its God stays in one thread.
+    // A workspace has one God, and its God stays in one thread unless configure does not take effect.
     if (x.title.startsWith("[GOD] ")) {
       const list = await titled(s, p, x.title)
       if (!list) throw new Error(`T3 Code on ${s.id} does not list its threads.`)
       const old = list[0]
       if (old) {
-        const c = await cli(s, `${options}; "$T3" thread configure "$ID" --provider "$PROVIDER" --model "$MODEL" "$@" --json`, { ID: old.threadId, PROVIDER: m.provider, MODEL: m.name, EFFORT: m.effort ?? "" })
-        // A busy thread cannot change its model, and keeps the one it has until the next time.
-        if (!c.ok) console.warn("The God keeps its model for now:", short(c))
-        const run = made(old.threadId, old.link)
-        const fresh = await refresh(s, p, await threadBranch(s, old.threadId) || undefined)
-        await send(run, fresh ? x.message : x.message + OLD_COPY, s)
-        const d = await show(s, old.threadId)
-        return { ...run, branch: ("thread" in d && d.thread.branch) || x.branch }
+        const c = await cli(s, `${options}; "$T3" thread configure "$ID" --provider "$PROVIDER" --model "$MODEL" "$@" --json`, { ID: old.threadId, PROVIDER: m.provider, MODEL: m.name, ...optEnv })
+        let configured = false
+        if (c.ok) {
+          const got = await cli(s, `"$T3" thread configure "$ID" --json`, { ID: old.threadId })
+          const cfg = got.ok ? read(got.out) as { instanceId?: string; model?: string; options?: { id?: string; value?: unknown }[] } | undefined : undefined
+          const sameOpt = !level || (Array.isArray(cfg?.options) && cfg.options.some(o => o?.id === opt.id && String(o?.value) === level))
+          configured = cfg?.instanceId === m.provider && cfg?.model === m.name && sameOpt
+        }
+        if (configured) {
+          const run = made(old.threadId, old.link)
+          const fresh = await refresh(s, p, await threadBranch(s, old.threadId) || undefined)
+          await send(run, fresh ? x.message : x.message + OLD_COPY, s)
+          const d = await show(s, old.threadId)
+          return { ...run, branch: ("thread" in d && d.thread.branch) || x.branch }
+        }
+        console.warn("The God starts a new thread for its new model:", c.ok ? "configure did not take effect" : short(c))
+        replaceOld = old
       }
+    }
+
+    const finish = async (run: Run): Promise<Run> => {
+      if (replaceOld) {
+        const staleId = replaceOld.threadId, staleLink = replaceOld.link
+        retired.add(`${s.id} ${staleId}`)
+        const res = await settle({ server: s.id, thread: staleId }, s)
+        if (!res.ok) {
+          const stale: Run = { server: s.id, thread: staleId, link: staleLink, model: "", started: Date.now() }
+          void (async () => {
+            for (const end = Date.now() + 30 * 60_000; Date.now() < end;) {
+              await new Promise<void>(r => { const t = setTimeout(r, 10_000); t.unref?.() })
+              const l = await look(stale)
+              if (l.state === "done" || l.state === "failed") { await settle(stale, s); return }
+            }
+          })().catch(() => {})
+        }
+      }
+      return run
     }
 
     let why = `The server ${s.id} does not list its threads.`
     for (let n = 1; n <= 3; n++) {
       // A start whose answer was lost may have worked. It is never repeated before the server has said that it did not.
-      const there = await started(s, p, x.title, x.branch)
-      if (there) return made(there.thread, there.link)
+      const there = await started(s, p, x.title, x.branch, replaceOld?.threadId)
+      if (there) return finish(made(there.thread, there.link))
       if (there === null) {
         const r = await cli(s, `${FOLDER}; ${options}; "$T3" thread start "$d" - --title "$TITLE" --provider "$PROVIDER" --model "$MODEL" "$@" --worktree "$BASE" --branch "$BRANCH" --json`,
-          { ID: p.id, TITLE: x.title, PROVIDER: m.provider, MODEL: m.name, EFFORT: m.effort ?? "", BASE: x.base, BRANCH: x.branch }, x.message, 120_000)
+          { ID: p.id, TITLE: x.title, PROVIDER: m.provider, MODEL: m.name, ...optEnv, BASE: x.base, BRANCH: x.branch }, message, 120_000)
         const id = read(r.out)?.threadId
         if (typeof id === "string") {
           const d = await show(s, id)
-          return made(id, "thread" in d ? d.thread.link : "")
+          return finish(made(id, "thread" in d ? d.thread.link : ""))
         }
         why = short(r)
         // The project was removed from T3 Code meanwhile: it is added again.
         if (/no t3 code project/i.test(said(r))) { known.delete(`${s.id} ${p.id}`); await ready(s, p) }
         else if (!passing.test(said(r))) {
-          const after = await started(s, p, x.title, x.branch)
-          if (after) return made(after.thread, after.link)
+          const after = await started(s, p, x.title, x.branch, replaceOld?.threadId)
+          if (after) return finish(made(after.thread, after.link))
           break
         }
       }
       if (n < 3) await Bun.sleep(n * 5_000)
     }
     throw new Error(`T3 Code on ${s.id} started nothing: ${why}`)
-  } finally { free() }
+  } finally { free(); begun() }
 }
 
 const at = (r: Pick<Run, "server">) => {
@@ -243,10 +281,10 @@ export async function send(r: Run, text: string, s = at(r)) {
     const d = await show(s, r.thread)
     if ("thread" in d) {
       // One more turn than before: the message of a try without an answer did arrive.
-      if (before !== undefined && (d.thread.runCount ?? 0) > before) return
+      if (before !== undefined && (d.thread.runCount ?? 0) > before) return hear.unsure(r)
       before ??= d.thread.runCount ?? 0
       const x = await cli(s, `"$T3" thread send "$ID" - --json`, { ID: r.thread }, text)
-      if (x.ok) return
+      if (x.ok) return hear.unsure(r)
       why = short(x)
       if (!passing.test(said(x))) break
     } else {
@@ -260,10 +298,19 @@ export async function send(r: Run, text: string, s = at(r)) {
 
 export type Look = { state: "busy" | "done" | "failed" | "unknown"; text: string; link: string; why?: string; runCount?: number }
 
+/** What the server has said by itself, when it can be believed, else a real look at the thread. */
 export async function look(r: Run): Promise<Look> {
+  const h = r.link ? hear.heard(r) : undefined
+  if (h) return { state: h.state as "busy" | "done", text: h.state === "done" ? h.text! : "", link: r.link, runCount: h.runs }
+  const before = hear.word(r), real = await reallyLook(r)
+  hear.compare(r, before, real)
+  return real
+}
+
+async function reallyLook(r: Run): Promise<Look> {
   const d = await show(at(r), r.thread, 1)
   if (!("thread" in d)) {
-    const gone = /no longer available/i.test(said(d))
+    const gone = GONE.test(said(d))
     return { state: gone ? "failed" : "unknown", text: "", link: r.link, why: gone ? "The thread is gone from T3 Code." : short(d) }
   }
   const { status, link, updatedAt, pendingRequestCount, runCount } = d.thread
@@ -281,9 +328,9 @@ export async function look(r: Run): Promise<Look> {
 export type Settled = { ok: boolean; why?: string }
 
 /** Puts a finished thread out of the way in T3 Code. A running one stays. A missing thread counts as settled. */
-export async function settle(r: Pick<Run, "server" | "thread"> & Partial<Run>): Promise<Settled> {
+export async function settle(r: Pick<Run, "server" | "thread"> & Partial<Run>, s?: Server): Promise<Settled> {
   try {
-    const x = await cli(at(r), `"$T3" thread settle "$ID"`, { ID: r.thread }, "", 30_000)
+    const x = await cli(s ?? at(r), `"$T3" thread settle "$ID"`, { ID: r.thread }, "", 30_000)
     if (x.ok) return { ok: true }
     const why = short(x)
     if (GONE.test(said(x))) return { ok: true }
@@ -434,7 +481,7 @@ export async function park(s: Server, onlyOrPass?: Run | Pass, maybePass?: Pass)
     : [
         ...all("task").flatMap(t => [t.run, t.check]),
         ...all("quest").flatMap(q => [q.leader, q.judge]),
-        ...all("project").flatMap(p => [p.god, ...Object.values(p.halls ?? {})]),
+        ...all("project").flatMap(p => [p.god, p.memberGod]),
         ...all("routine").map(r => r.run),
       ]
   const branches = runs.filter((r): r is Run => !!r?.branch && (!!only || r.server === s.id)).sort((a, b) => b.started - a.started)

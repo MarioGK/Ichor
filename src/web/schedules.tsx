@@ -92,7 +92,7 @@ export function SchedulesPage() {
   // Open care suggestion cards stand at the top of the page.
   const openSuggestions = useMemo(
     () => live.message
-      .filter(m => !m.room && m.suggest?.state === "open")
+      .filter(m => m.suggest?.state === "open")
       .sort((a, b) => b.at - a.at || b.id.localeCompare(a.id)),
     [live.message],
   )
@@ -601,8 +601,8 @@ function OwnServerRow({
   own?: ScheduleOwn
   connected: boolean
 }) {
-  const quietOn = server.quiet?.on ?? false
-  const storedDays = server.quiet?.days ?? 7
+  const quietOn = server.quietThreads?.on ?? false
+  const storedDays = server.quietThreads?.days ?? 7
   const [daysText, setDaysText] = useState(String(storedDays))
   const [daysError, setDaysError] = useState("")
   const focusedRef = useRef(false)

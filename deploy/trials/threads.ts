@@ -321,7 +321,7 @@ export default async function (kit: any) {
     store.save("project", {
       ...pA,
       god: { server: "alpha", thread: tAGod.threadId, link: "", model: "a/b", branch: "ichor/god-a-cur", started: oldAt, ended: oldAt },
-      halls: { room1: { server: "alpha", thread: tAHall.threadId, link: "", model: "a/b", branch: "ichor/god-a-hall", started: oldAt, ended: oldAt } },
+      memberGod: { server: "alpha", thread: tAHall.threadId, link: "", model: "a/b", branch: "ichor/god-a-hall", started: oldAt, ended: oldAt },
     })
 
     // Workspace B: project.god is MISSING -> newest unsettled [GOD] BetaProj stays, older one is settled
@@ -444,7 +444,7 @@ export default async function (kit: any) {
 
       // Pass 2: Switch Server.quiet on for alpha with 7 days -> only the 2 quiet ones settle, worktree untouched
       const alpha = store.get("server", "alpha")!
-      store.save("server", { ...alpha, quiet: { on: true, days: 7 } })
+      store.save("server", { ...alpha, quietThreads: { on: true, days: 7 } })
       const res2 = await runThreadsNow()
       need(res2.state === "done", `Expected done on pass 2, got ${JSON.stringify(res2)}`)
       need(readFakeThread(tOwnQuiet1.threadId)?.settled === true, "Quiet owner thread 1 must settle when switched on.")
@@ -493,7 +493,7 @@ export default async function (kit: any) {
       createdAt: old10d, updatedAt: old10d,
     })
     const alpha = store.get("server", "alpha")!
-    store.save("server", { ...alpha, quiet: { on: true, days: 7 } })
+    store.save("server", { ...alpha, quietThreads: { on: true, days: 7 } })
 
     const res1 = await runThreadsNow()
     need(res1.state === "done" && res1.threads?.length === 3, `Expected 3 settled threads, got ${JSON.stringify(res1)}`)
@@ -599,7 +599,7 @@ export default async function (kit: any) {
       createdAt: Date.now() - 10 * DAY, updatedAt: Date.now() - 10 * DAY,
     })
     const alpha = store.get("server", "alpha")!
-    store.save("server", { ...alpha, quiet: { on: true, days: 7 } })
+    store.save("server", { ...alpha, quietThreads: { on: true, days: 7 } })
 
     // Remove the SQLite database file
     const dbPath = `${t3Home}/userdata/statev2.sqlite`

@@ -6,7 +6,8 @@
  * - Quiet two-tap Remove; rented machines with inline spend & folded limits.
  * - Orders of today in plain human words.
  */
-import { useMemo, useState, type FormEvent } from "react"
+import { useMemo, useState } from "react"
+import { isOwner } from "../../rights.ts"
 import { eventReason } from "../../status.ts"
 import type { Server, Settings, Task } from "../../types.ts"
 import { feel } from "../effects/feel.ts"
@@ -19,19 +20,6 @@ import { serverGlance } from "./glance.ts"
 import { Button, formatSince, Meter, useClock } from "./kit.tsx"
 import { activeDoingAll, angelWords, ArtIcon, hashStr, isSameDay, type ActiveDoingEntry } from "./world.tsx"
 import "./servers.css"
-
-type Limit = Exclude<keyof Settings["rent"], "on">
-
-const LIMITS: [Limit, string, string][] = [
-  ["most", "Machines at the same time", ""],
-  ["day_usd", "Most in a day", "$"],
-  ["month_usd", "Most in a month", "$"],
-  ["cpu", "Processors of each", ""],
-  ["memory_gb", "Memory of each", "GB"],
-  ["disk_gb", "Disk of each", "GB"],
-  ["idle_min", "Sleep after being idle", "minutes"],
-  ["delete_days", "Delete after sleeping", "days"],
-]
 
 export type TodayOrderItem = {
   id: string
@@ -47,7 +35,6 @@ export type TodayOrderItem = {
 export function buildTodayOrders(live: State, tasks: readonly Task[], now: number): TodayOrderItem[] {
   const out: TodayOrderItem[] = []
   const projectMap = new Map(live.project.map(p => [p.id, p]))
-  const roomMap = new Map(live.room.map(r => [r.id, r]))
 
   const interesting = new Set([
     "posted", "go", "paused", "resumed", "stopped", "delivered", "stuck", "pushing", "passed", "back", "waits",
@@ -55,8 +42,7 @@ export function buildTodayOrders(live: State, tasks: readonly Task[], now: numbe
   for (const q of live.quest) {
     const p = projectMap.get(q.project)
     if (!p || p.archived) continue
-    const r = q.room ? roomMap.get(q.room) : undefined
-    const href = questPath(q, r)
+    const href = questPath(q)
     const qTasks = tasks.filter(t => t.quest === q.id)
     for (let i = 0; i < (q.events ?? []).length; i++) {
       const ev = q.events![i]!
@@ -149,7 +135,7 @@ export function buildTodayOrders(live: State, tasks: readonly Task[], now: numbe
   }
 
   for (const s of live.server) {
-    if (!s.rented || !isSameDay(s.rented.made, now)) continue
+    if (!s.rented || !isOwner(live.me) || !isSameDay(s.rented.made, now)) continue
     out.push({
       id: `rented:${s.id}:${s.rented.made}`,
       at: s.rented.made,
@@ -187,7 +173,7 @@ export function buildTodayOrders(live: State, tasks: readonly Task[], now: numbe
       title: `Told ${p.name}`,
       cause: `${result} “${m.text.slice(0, 72)}”`,
       place: p.name,
-      href: m.room ? `r/${m.room}/chat/${m.id}` : `w/${m.project}/chat/${m.id}`,
+      href: `w/${m.project}/chat/${m.id}`,
     })
   }
 
@@ -211,11 +197,12 @@ export function Servers({ live: propLive, tasks: propTasks, now: propNow, onBack
   const tone = useArtTone()
   const nav = onGo ?? go
 
+  const owner = isOwner(live.me)
   const [adding, setAdding] = useState(false)
   const [showAllOrders, setShowAllOrders] = useState(false)
 
   const byName = (a: Server, b: Server) => a.id.localeCompare(b.id)
-  const own = useMemo(() => live.server.filter(s => !s.rented).sort(byName), [live.server])
+  const own = useMemo(() => live.server.filter(s => !owner || !s.rented).sort(byName), [live.server, owner])
   const rented = useMemo(() => live.server.filter(s => s.rented).sort(byName), [live.server])
 
   const allAgents = useMemo(() => activeDoingAll(live, tasks, now), [live, tasks, now])
@@ -236,6 +223,7 @@ export function Servers({ live: propLive, tasks: propTasks, now: propNow, onBack
   const awayOwn = own.filter(s => s.on && s.load && !s.load.online)
   const awakeAll = live.server.filter(s => s.on && s.load?.online && (!s.rented || s.rented.state === "awake"))
   const totalFreeGb = awakeAll.reduce((n, s) => n + (s.load?.freeGb ?? 0), 0)
+  const otherAgents = live.server.reduce((n, s) => n + (s.other ?? 0), 0)
   const spentToday = settings?.rent_state?.day_usd ?? 0
 
   const visibleOrders = showAllOrders ? todayOrders : todayOrders.slice(0, 7)
@@ -257,14 +245,14 @@ export function Servers({ live: propLive, tasks: propTasks, now: propNow, onBack
           </Button>
           <h1 className="sv-head-title">Servers</h1>
         </div>
-        <Button
+        {owner && <Button
           kind="main"
           size="sm"
           icon={<ArtIcon name="plus" size={14} tone="dark" />}
           onClick={() => setAdding(v => !v)}
         >
           {adding ? "Cancel" : "Add server"}
-        </Button>
+        </Button>}
       </header>
 
       <div className="sv-body">
@@ -273,6 +261,7 @@ export function Servers({ live: propLive, tasks: propTasks, now: propNow, onBack
           <span><strong>{awakeAll.length} of {live.server.length}</strong> awake</span>
           <span>·</span>
           <span><strong>{allAgents.length}</strong> {allAgents.length === 1 ? "agent" : "agents"}</span>
+          {otherAgents > 0 && <><span>·</span><span><strong>{otherAgents}</strong> other work</span></>}
           {awakeAll.length > 0 && <><span>·</span><span><strong>{totalFreeGb.toFixed(0)} GB</strong> free</span></>}
           {settings?.rent_state && <><span>·</span><span><strong>{money(spentToday)}</strong> today</span></>}
           {awayOwn.length > 0 && <><span>·</span><span className="sv-line-bad">{awayOwn.map(s => s.id).join(", ")} away</span></>}
@@ -281,7 +270,7 @@ export function Servers({ live: propLive, tasks: propTasks, now: propNow, onBack
         <div className="sv-grid">
           <div className="sv-main">
             {/* Add server inline form (Escape closes form without leaving Servers) */}
-            {adding && (
+            {adding && owner && (
               <form
                 className="sv-form-box"
                 onKeyDown={e => {
@@ -339,13 +328,13 @@ export function Servers({ live: propLive, tasks: propTasks, now: propNow, onBack
               <div className="sv-sec-head">
                 <span className="sv-sec-title">
                   <ArtIcon name="server" size={14} tone={tone} />
-                  <span>Your machines ({own.length})</span>
+                  <span>{owner ? "Your machines" : "Machines"} ({own.length})</span>
                 </span>
               </div>
 
               {own.length === 0 ? (
                 <p style={{ fontSize: 13.5, color: "var(--dim)" }}>
-                  No server of your own yet. Work waits until you add one, or turn on renting below.
+                  {owner ? "No server of your own yet. Work waits until you add one, or turn on renting below." : "No server yet. Work waits until the owner adds one."}
                 </p>
               ) : (
                 <div className="sv-machines">
@@ -365,7 +354,7 @@ export function Servers({ live: propLive, tasks: propTasks, now: propNow, onBack
             </section>
 
             {/* RENTED FORGES & LIMITS */}
-            <RentSection
+            {owner && <RentSection
               settings={settings}
               machines={rented}
               live={live}
@@ -373,7 +362,7 @@ export function Servers({ live: propLive, tasks: propTasks, now: propNow, onBack
               agentsByServer={agentsByServer}
               now={now}
               onOpenAgent={a => nav(a.href)}
-            />
+            />}
           </div>
 
           <div className="sv-side">
@@ -462,7 +451,8 @@ function ForgeCard({
   const r = s.rented
   const up = !!(l?.online && (!r || r.state === "awake"))
   const away = !!(s.on && !r && l && !l.online)
-  const turns = up ? Math.max(agents.length, sg.running.length, l?.turns ?? 0) : 0
+  const owner = isOwner(live.me), other = s.other ?? 0
+  const turns = up ? Math.max(agents.length, sg.running.length, l?.turns ?? 0) + other : 0
   const shownAgents = expandAgents ? agents : agents.slice(0, 4)
 
   const stateLabel =
@@ -486,7 +476,7 @@ function ForgeCard({
             {up && turns > 0 && <span className="sv-live-dot" aria-hidden="true" />}
             <span>{s.id}</span>
           </h3>
-          <span className="sv-mssh">{r ? `Agent 37 · ${r.instance}` : s.ssh ? `ssh ${s.ssh}` : "This machine"}</span>
+          {(owner || r) && <span className="sv-mssh">{!owner ? "Rented" : r ? `Agent 37 · ${r.instance}` : s.ssh ? `ssh ${s.ssh}` : "This machine"}</span>}
         </div>
         <span
           className="sv-mstate"
@@ -528,6 +518,7 @@ function ForgeCard({
       {/* Fault shown ONCE right here on the broken machine */}
       {l?.error && !r && <p className="sv-m-error">{l.error}</p>}
       {r?.why && <p className="sv-m-error">{r.why}</p>}
+      {s.quiet && up && !r && <p className="sv-m-meta">Not live now: Ichor looks every few seconds instead. {s.quiet}</p>}
       {r && (
         <p className="sv-m-meta">
           Made {span(now - r.made)} ago
@@ -558,6 +549,7 @@ function ForgeCard({
               <span className="sv-m-agent-body">
                 <span className="sv-m-agent-who">{a.who} · {a.projectName}</span>
                 <span className="sv-m-agent-does">{a.does}</span>
+                {a.here && <span className="sv-m-agent-here">{a.here}</span>}
               </span>
               <span className="sv-m-agent-time">{formatSince(a.since, now)}</span>
             </button>
@@ -570,15 +562,20 @@ function ForgeCard({
         </div>
       )}
 
+      {other > 0 && <p className="sv-m-meta">{other} {other === 1 ? "agent" : "agents"} of other work {other === 1 ? "runs" : "run"} here too.</p>}
+
       <div className="sv-m-actions">
         <Button
           kind={away ? "you" : s.on ? "quiet" : "main"}
           size="sm"
+          tip={s.on ? "Nothing new starts here. Who works here now goes on." : "New work may start here again."}
+          asksFirst={!owner && s.on}
+          confirmLabel={other > 0 ? `Pause? ${other} other ${other === 1 ? "agent works" : "agents work"} here` : "Pause for everybody?"}
           onClick={() => order("server", { id: s.id, on: !s.on })}
         >
           {s.on ? (away ? `Pause ${s.id}` : "Pause") : "Use again"}
         </Button>
-        {!r && (
+        {owner && !r && (
           <Button
             kind="quiet"
             size="sm"
@@ -614,21 +611,6 @@ function RentSection({
   const tone = useArtTone()
   const rent = settings?.rent
   const state = settings?.rent_state
-  const [draft, setDraft] = useState<Partial<Record<Limit, string>>>({})
-
-  const save = (e: FormEvent) => {
-    e.preventDefault()
-    const changed = Object.fromEntries(
-      Object.entries(draft)
-        .filter(([, v]) => v !== "" && Number.isFinite(Number(v)))
-        .map(([k, v]) => [k, Number(v)]),
-    )
-    if (Object.keys(changed).length && order("rent", changed)) {
-      feel("send")
-      setDraft({})
-    }
-  }
-
   return (
     <section className="sv-rent rent" aria-label="Rented machines">
       <div className="sv-sec-head">
@@ -703,41 +685,7 @@ function RentSection({
         </Button>
       </div>
 
-      <details className="sv-limits-fold">
-        <summary>Limits of renting</summary>
-        <form onSubmit={save} style={{ display: "grid", gap: 10 }}>
-          <div className="sv-limits-grid">
-            {LIMITS.map(([k, label, unit]) => (
-              <label key={k} className="sv-field">
-                {label}
-                <span className="sv-limit-input">
-                  <input
-                    className="sv-input"
-                    type="number"
-                    min={0}
-                    step="any"
-                    inputMode="decimal"
-                    value={draft[k] ?? rent?.[k] ?? ""}
-                    placeholder="usual"
-                    onChange={e => setDraft({ ...draft, [k]: e.target.value })}
-                  />
-                  {unit && <small>{unit}</small>}
-                </span>
-              </label>
-            ))}
-          </div>
-          <div className="sv-m-actions">
-            <Button type="submit" kind="main" size="sm" disabled={!Object.keys(draft).length}>
-              Save limits
-            </Button>
-            {Object.keys(draft).length > 0 && (
-              <Button kind="quiet" size="sm" onClick={() => setDraft({})}>
-                Undo typing
-              </Button>
-            )}
-          </div>
-        </form>
-      </details>
+      <div className="sv-m-actions"><a className="gk-btn" data-kind="quiet" href="#settings/rent"><span className="gk-btn-label">Size, limits and money</span></a></div>
     </section>
   )
 }

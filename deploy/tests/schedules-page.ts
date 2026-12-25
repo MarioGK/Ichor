@@ -22,7 +22,7 @@ import { basename, join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
-import type { Habit, Message, Project, Quest, Room, Routine, Schedule, Server, Settings, User } from "../../src/types.ts"
+import type { Habit, Message, Project, Quest, Routine, Schedule, Server, Settings, User } from "../../src/types.ts"
 import { escapeTarget } from "../../src/web/atlas/route.ts"
 import { canSee, parseRoute, resolveRouteName } from "../../src/web/routes.ts"
 import { SuggestionCard } from "../../src/web/suggestion.tsx"
@@ -41,13 +41,15 @@ const REPO = resolve(import.meta.dir, "../..")
   const r = parseRoute("#schedules")
   need(r.matched && r.name === "schedules" && r.at === "schedules", `Expected #schedules route, got ${JSON.stringify(r)}`)
   need(!canSee("schedules", true), "Guest must not be allowed on #schedules")
+  need(!canSee("schedules", false, true), "Member must not be allowed on #schedules")
   need(canSee("schedules", false), "Owner must be allowed on #schedules")
-  need(resolveRouteName(r, true, { project: true, room: true }) === "home", "Guest visiting #schedules must resolve to home")
+  need(resolveRouteName(r, true, { project: true }) === "home", "Guest visiting #schedules must resolve to home")
+  need(resolveRouteName(r, false, { project: true }, true) === "home", "Member visiting #schedules must resolve to home")
   need(escapeTarget(r, false, "") === "", "Escape on #schedules must navigate back to home")
 
-  const settingsSrc = readFileSync(join(REPO, "src/web/settings.tsx"), "utf8")
-  need(!/<Habits\b|RoutineRow/.test(settingsSrc), "src/web/settings.tsx must not contain <Habits or RoutineRow")
-  need(settingsSrc.includes("Routines and care") && settingsSrc.includes('href="#schedules"'), "src/web/settings.tsx must link Routines and care to #schedules")
+  const settingsSrc = readFileSync(join(REPO, "src/web/settings/tabs/routines.tsx"), "utf8")
+  need(!/<Habits\b|RoutineRow|order\("care"/.test(settingsSrc), "src/web/settings/tabs/routines.tsx must not contain <Habits, RoutineRow, or order('care')")
+  need(settingsSrc.includes("Routines and care") && settingsSrc.includes('href="#schedules"'), "src/web/settings/tabs/routines.tsx must link Routines and care to #schedules")
 
   const mainSrc = readFileSync(join(REPO, "src/main.ts"), "utf8")
   need(!/\bcare\s*:/.test(mainSrc), "Order 'care' must be removed from src/main.ts")
@@ -357,6 +359,7 @@ try {
       servers: [],
       push: "alone",
       models,
+      members: ["guest-1"],
       memory: [{ id: "m1", text: "Keep every tap target at least 44 px.", from: "the owner", at: min(500), said: true }],
     }
     const pLong: Project = {
@@ -371,7 +374,6 @@ try {
     }
     put("project", pIchor)
     put("project", pLong)
-    put("room", { id: "room-1", name: "Hearth Room", owner: "owner", members: ["owner", "guest-1"], gods: ["ichor"], at: min(3000) } satisfies Room)
 
     const q12: Quest = {
       id: "q-12",
@@ -783,8 +785,8 @@ try {
     })()`, "owner routine Run now sent message")
 
     // 5. Workspace settings shows "Routines and care" linking to #schedules and history (no .habit or .routines)
-    await browser.navigate(`${srvA.url}/#w/ichor/setup`)
-    await browser.waitFor(`document.querySelector(".logo-section")`, "workspace settings")
+    await browser.navigate(`${srvA.url}/#w/ichor/setup/routines`)
+    await browser.waitFor(`document.querySelector('.st-main[data-tab="routines"]')`, "workspace settings routines tab")
     const setupCheck = await browser.evalPage<{ hasLink: boolean; hasHist: boolean; hasHabits: boolean; hasRoutines: boolean }>(`({
       hasLink: Boolean(document.querySelector('a[href="#schedules"]')),
       hasHist: Boolean(document.querySelector('a[href="#w/ichor/history"]')),

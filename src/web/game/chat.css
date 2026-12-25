@@ -1243,13 +1243,6 @@ a.gchat-sline-text {
   border-radius: 3px;
 }
 
-.gchat-other-models {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  width: 100%;
-}
-
 /* Unfolded details drawer (shared by all 3 tiers, shown only on chevron tap) */
 .gchat-qfold {
   display: grid;
@@ -1548,18 +1541,20 @@ a.gchat-sline-text {
    ========================================================================== */
 
 @media (prefers-reduced-motion: reduce) {
-  .gchat-working-dots i,
-  .gchat-sign-pulse,
-  .gchat-item[data-flash="true"] {
-    animation: none !important;
-    opacity: 1 !important;
-    transform: none !important;
-  }
+  :root:not([data-motion="anyway"]) {
+    .gchat-working-dots i,
+    .gchat-sign-pulse,
+    .gchat-item[data-flash="true"] {
+      animation: none !important;
+      opacity: 1 !important;
+      transform: none !important;
+    }
 
-  .gchat-icon-btn,
-  .gchat-hud-chip,
-  .gchat-chev-icon {
-    transition: none !important;
+    .gchat-icon-btn,
+    .gchat-hud-chip,
+    .gchat-chev-icon {
+      transition: none !important;
+    }
   }
 }
 

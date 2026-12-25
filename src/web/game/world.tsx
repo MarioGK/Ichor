@@ -7,7 +7,8 @@
  */
 import { useEffect, useMemo, useState } from "react"
 import { needsYou } from "../../status.ts"
-import type { Project, Quest, Room, Task } from "../../types.ts"
+import type { Project, Quest, Task } from "../../types.ts"
+import { isOwner } from "../../rights.ts"
 import { openAdd } from "../add.tsx"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLive, type State } from "../live.ts"
@@ -15,7 +16,7 @@ import { shortModel } from "../promises.tsx"
 import { questPath } from "../ui.tsx"
 import { clock, go, over } from "../ui.tsx"
 import { BeingArt, SvgArt } from "./art.tsx"
-import { NoRooms, useArtTone, Welcome } from "./gate.tsx"
+import { useArtTone, Welcome } from "./gate.tsx"
 import { godGlance as makeGodGlance, questGlance as makeQuestGlance } from "./glance.ts"
 import {
   Button,
@@ -154,12 +155,11 @@ export type ActiveDoingEntry = Doing & {
   projectName: string
   questId?: string
   questN?: number
-  roomId?: string
   level?: number
   href: string
 }
 
-/** Every live agent across all active Gods, rooms, quests, and tasks. */
+/** Every live agent across all active Gods, quests, and tasks. */
 export function activeDoingAll(live: State, tasks: readonly Task[], now = Date.now()): ActiveDoingEntry[] {
   const out: ActiveDoingEntry[] = []
   const projectMap = new Map(live.project.map(p => [p.id, p]))
@@ -183,23 +183,20 @@ export function activeDoingAll(live: State, tasks: readonly Task[], now = Date.n
         href: `w/${p.id}`,
       })
     }
-    for (const [roomId, run] of Object.entries(p.halls ?? {})) {
-      if (run.ended) continue
-      const room = live.room.find(r => r.id === roomId)
+    if (p.memberGod && !p.memberGod.ended) {
       out.push({
-        key: `hall:${p.id}:${roomId}`,
+        key: `god:${p.id}:members`,
         who: p.name,
         sigil: godSigilNumber(p.id),
         kind: "ichor",
-        does: `Reading ${room?.name ?? "room"}`,
-        since: run.started,
-        model: shortModel(run.model),
-        server: run.server,
+        does: `${p.name}'s God is answering`,
+        since: p.memberGod.started,
+        model: shortModel(p.memberGod.model),
+        server: p.memberGod.server,
         projectId: p.id,
         projectName: p.name,
-        roomId,
-        level: 4,
-        href: `r/${roomId}`,
+        level: 5,
+        href: `w/${p.id}`,
       })
     }
   }
@@ -225,8 +222,7 @@ export function activeDoingAll(live: State, tasks: readonly Task[], now = Date.n
       guest: live.me?.role === "guest",
     })
     if (!g.now.length) continue
-    const r = q.room ? live.room.find(x => x.id === q.room) : undefined
-    const href = questPath(q, r)
+    const href = questPath(q)
     const hero = q.hero ? leaderMap.get(q.hero) : undefined
     for (const d of g.now) {
       out.push({
@@ -237,7 +233,6 @@ export function activeDoingAll(live: State, tasks: readonly Task[], now = Date.n
         projectName: p.name,
         questId: q.id,
         questN: q.n,
-        roomId: q.room,
         level: hero?.level ?? 1,
         href,
       })
@@ -282,8 +277,7 @@ export function primaryNeedMove(quest: QuestGlance, raw?: Quest): Move {
 
 export function executeQuestMove(move: Move, quest: QuestGlance, live: State, onOpen?: (href: string) => void) {
   const q = live.quest.find(x => x.id === quest.id)
-  const r = q?.room ? live.room.find(x => x.id === q.room) : undefined
-  const href = q ? questPath(q, r) : ""
+  const href = q ? questPath(q) : ""
 
   if (move.id === "open" || move.id === "change") {
     if (href) (onOpen ?? go)(href)
@@ -318,7 +312,6 @@ export type WorldProps = {
   onMove?: (move: Move, quest: QuestGlance) => void
   onOpenServers?: () => void
   onAddWorkspace?: () => void
-  onOpenRoom?: (room: Room) => void
 }
 
 export function World({
@@ -331,7 +324,6 @@ export function World({
   onMove,
   onOpenServers,
   onAddWorkspace,
-  onOpenRoom,
 }: WorldProps) {
   const liveStore = useLive()
   const tasksStore = useAllTasks()
@@ -352,11 +344,6 @@ export function World({
     () => (guest ? [] : live.project.filter(p => p.archived).sort((a, b) => a.name.localeCompare(b.name))),
     [guest, live.project],
   )
-  const activeRooms = useMemo(
-    () => live.room.filter(r => !r.archived).sort((a, b) => a.name.localeCompare(b.name)),
-    [live.room],
-  )
-
   const gods = useMemo(
     () => sortGods(activeProjects.map(p => projectGodGlance(p, live, tasks, now))),
     [activeProjects, live, tasks, now],
@@ -365,12 +352,12 @@ export function World({
   // Single God: lead straight there without an extra tap.
   useEffect(() => {
     if (!autoRedirectSingle || guest) return
-    if (gods.length === 1 && activeRooms.length === 0) {
+    if (gods.length === 1) {
       const only = gods[0]!
       if (onOpenGod) onOpenGod(only)
       else go(`w/${only.id}`)
     }
-  }, [autoRedirectSingle, guest, gods, activeRooms.length, onOpenGod])
+  }, [autoRedirectSingle, guest, gods, onOpenGod])
 
   const questById = useMemo(() => new Map(live.quest.map(q => [q.id, q])), [live.quest])
   const projectById = useMemo(() => new Map(activeProjects.map(p => [p.id, p])), [activeProjects])
@@ -408,45 +395,6 @@ export function World({
       })
   }, [activeProjects, gods, live, projectById, tasks, now])
 
-  if (guest) {
-    if (!activeRooms.length) return <NoRooms />
-    return (
-      <div className="wd-page">
-        <header className="wd-head">
-          <div className="wd-head-left">
-            <h1 className="wd-head-title">Your rooms</h1>
-            <span className="wd-head-summary">{activeRooms.length} shared {activeRooms.length === 1 ? "room" : "rooms"}</span>
-          </div>
-        </header>
-        <div className="wd-body">
-          <section className="wd-sec" aria-label="Rooms">
-            <div className="wd-rooms">
-              {activeRooms.map(r => (
-                <button
-                  key={r.id}
-                  type="button"
-                  className="wd-room-row"
-                  onClick={() => {
-                    feel("open")
-                    if (onOpenRoom) onOpenRoom(r)
-                    else go(`r/${r.id}`)
-                  }}
-                >
-                  <ArtIcon name="room" size={20} tone={tone} />
-                  <span className="wd-room-body">
-                    <b>{r.name}</b>
-                    <small>{r.gods.length} {r.gods.length === 1 ? "God" : "Gods"} inside</small>
-                  </span>
-                  <ArtIcon name="next" size={14} tone={tone} />
-                </button>
-              ))}
-            </div>
-          </section>
-        </div>
-      </div>
-    )
-  }
-
   if (!activeProjects.length) {
     return <Welcome archived={archivedProjects} />
   }
@@ -464,8 +412,7 @@ export function World({
       return
     }
     const raw = questById.get(q.id)
-    const room = raw?.room ? live.room.find(r => r.id === raw.room) : undefined
-    go(raw ? questPath(raw, room) : `w/${projectId}/quest/${q.id}`)
+    go(raw ? questPath(raw) : `w/${projectId}/quest/${q.id}`)
   }
 
   const handleMove = (m: Move, q: QuestGlance) => {
@@ -499,7 +446,7 @@ export function World({
           >
             Servers
           </Button>
-          <Button
+          {isOwner(live.me) && <Button
             kind="main"
             size="sm"
             icon={<ArtIcon name="plus" size={14} tone="dark" />}
@@ -507,7 +454,7 @@ export function World({
             onClick={() => (onAddWorkspace ? onAddWorkspace() : openAdd())}
           >
             Add God
-          </Button>
+          </Button>}
         </div>
       </header>
 
@@ -722,46 +669,6 @@ export function World({
           </section>
         </div>
 
-        {/* Rooms quick strip when present */}
-        {activeRooms.length > 0 && (
-          <section className="wd-sec" aria-label="Rooms">
-            <div className="wd-sec-head">
-              <span className="wd-sec-label">
-                <ArtIcon name="room" size={14} tone={tone} />
-                <span>Rooms</span>
-                <span className="gk-num">{activeRooms.length}</span>
-              </span>
-            </div>
-            <div className="wd-rooms">
-              {activeRooms.map(r => {
-                const roomAsks = live.quest.filter(q => q.room === r.id && needsYou(q)).length
-                return (
-                  <button
-                    key={r.id}
-                    type="button"
-                    className="wd-room-row"
-                    onClick={() => {
-                      feel("open")
-                      if (onOpenRoom) onOpenRoom(r)
-                      else go(`r/${r.id}`)
-                    }}
-                  >
-                    <ArtIcon name="room" size={18} tone={tone} />
-                    <span className="wd-room-body">
-                      <b>{r.name}</b>
-                      <small>{roomAsks > 0 ? `${roomAsks} need you` : `${r.gods.length} Gods`}</small>
-                    </span>
-                    {roomAsks > 0 ? (
-                      <span className="wd-sec-count" data-tone="you">{roomAsks}</span>
-                    ) : (
-                      <ArtIcon name="next" size={14} tone={tone} />
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-          </section>
-        )}
       </div>
     </div>
   )

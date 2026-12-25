@@ -4,12 +4,13 @@
  */
 import { inferCause, partialNote, past, stateWord, type Cause, type Who } from "./history.ts"
 import { needsYou } from "./needs.ts"
+import { can } from "./rights.ts"
 export { needsYou, partialNote, stateWord }
 import type { Happened, MergeFrom, Message, Quest, QuestState, Role, StuckCause, Task, WaitCause } from "./types.ts"
 
 export type StatusGroup = "you" | "run" | "wait" | "done"
 
-export type ActionWhat = "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "change" | "say" | "model" | "later" | "make"
+export type ActionWhat = "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "change" | "say" | "model" | "later" | "make" | "join"
 
 export type StatusAction = {
   what: ActionWhat
@@ -70,7 +71,9 @@ export type TaskSay = {
   waits?: string
 }
 
-export const WAIT_PLACE = "Waits for a free place."
+export const WAIT_PLACE = "Waits for free memory on the servers."
+/** Exact `why` text (and shown sentence) while finished work waits until a server is free to compile and test it. */
+export const WAIT_SHOP = "Waits for its turn to be compiled and tested."
 
 /** A quest that only looks: it changes nothing, so nothing is judged, pushed or put live. */
 export const lookOnly = (tasks: readonly Pick<Task, "role">[]) => tasks.length > 0 && tasks.every(t => t.role === "scout")
@@ -634,8 +637,17 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
     const short = !!q.short
     if (w.open) {
       const kind = short ? "short" : "judging"
-      const now = w.cause ? waitByCause[w.cause][kind] : genericWait[kind]
+      const now = q.why === WAIT_SHOP ? WAIT_SHOP : w.cause ? waitByCause[w.cause][kind] : genericWait[kind]
       return { now, next, you: "You have nothing to do.", needs: false, group: "wait" }
+    }
+    if (!q.judge && lastEvent(q)?.what === "step" && lastEvent(q)?.step === "test") {
+      return {
+        now: "All parts are together and are being compiled and tested once.",
+        next: "Then the Angel tries the whole.",
+        you: "You have nothing to do.",
+        needs: false,
+        group: "run",
+      }
     }
     if (short) {
       return {
@@ -678,8 +690,12 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
     const next = opts.live ? "Then it waits for the live site to update." : "It will be marked delivered once added."
     const w = openWait(q)
     if (w.open) {
-      const now = w.cause ? waitByCause[w.cause].pushing : genericWait.pushing
+      const now = q.why === WAIT_SHOP ? WAIT_SHOP : w.cause ? waitByCause[w.cause].pushing : genericWait.pushing
       return { now, next, you: "You have nothing to do.", needs: false, group: "wait" }
+    }
+    const last = lastEvent(q)
+    if (last?.what === "step" && last.step === "test") {
+      return { now: "Tested one last time, exactly as it goes live.", next, you: "You have nothing to do.", needs: false, group: "run" }
     }
     return {
       now: "Adding the finished work to the project.",
@@ -802,6 +818,20 @@ function ownerWaitNow(q: Quest): string {
 
 /** One place that turns stored quest state into what happens now, what comes next, and what you have to do. */
 export function say(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): Status {
+  if (opts.guest || opts.archived || !q.may) return sayAll(q, tasks, opts)
+  // A member reads the same as the owner, but what only others may do waits for the owner.
+  const s = sayAll(q, tasks, opts)
+  if (s.group === "you" && !needsYou(q)) {
+    const g = guestHandlers[q.state](opts)
+    if (q.state === "asking" || q.state === "push?" || q.state === "stuck") return { ...g, group: "wait" }
+    return { now: "It waits for the owner.", next: s.next, you: "The owner decides how it goes on.", needs: false, group: "wait" }
+  }
+  if (!s.act || can(q, s.act.what)) return q.state === "judging" ? { ...s, next: nextAfterJudge(opts, true) } : s
+  const { act: _, ...rest } = s
+  return rest
+}
+function sayAll(q: Quest, tasks: Task[], opts: SayOpts): Status {
+  if (q.joined !== undefined && q.state === "stopped") return { now: `Joined with quest ${q.joined}, which does it now.`, next: "Nothing more will run here.", you: "You have nothing to do.", needs: false, group: "done" }
   if (opts.archived) {
     const done = q.state === "delivered" || q.state === "stopped"
     const now = q.state === "delivered"
@@ -886,17 +916,17 @@ export type SpaceLine = {
 
 export type SpaceLineInput = {
   quests: readonly Quest[]
-  /** Whether the workspace (or a quest's workspace in a room) has a live address. */
+  /** Whether the workspace of a quest has a live address. */
   live?: boolean | ((projectId: string) => boolean)
-  /** True when a God is currently reading in this workspace or room. */
+  /** True when a God is currently reading in this workspace. */
   reading?: boolean
-  /** Timestamp of the newest non-state-line message written in this chat or room. */
+  /** Timestamp of the newest non-state-line message written in this chat. */
   lastWroteAt?: number
   /** Current time in ms; defaults to Date.now(). */
   now?: number
   /** True for guests: never mentions anything waiting for the owner. */
   guest?: boolean
-  /** True when the workspace or room is archived. */
+  /** True when the workspace is archived. */
   archived?: boolean
   /** Archived workspace ids whose quests must not count. */
   archivedProjects?: ReadonlySet<string>
@@ -955,7 +985,7 @@ function deliveredAgo(ended: number, now: number): string {
   return `${Math.floor(age / 3_600_000)} h ago`
 }
 
-/** One plain line for a God or room row in the menu: urgent first, then running work, then recent delivery. */
+/** One plain line for the row of a God in the menu: urgent first, then running work, then recent delivery. */
 export function spaceLine(input: SpaceLineInput): SpaceLine | undefined {
   if (input.archived) return undefined
   const active = input.quests.filter(q =>
@@ -1128,8 +1158,10 @@ function stepStatesFor(q: Quest, qTasks: Task[]): Record<StepId, StepState> {
       const onlyChecks = running.length > 0 && running.every(t => t.check && !t.check.ended)
       return make(onlyChecks ? 2 : 1, "now")
     }
-    case "judging":
-      return make(3, "now")
+    case "judging": {
+      const last = q.events?.at(-1)
+      return make(!q.judge && last?.what === "step" && (last.step === "test" || last.step === "join") ? 2 : 3, "now")
+    }
     case "push?":
     case "pushing":
     case "going":
@@ -1467,7 +1499,7 @@ export function eventReason(e: Happened, tasks: Task[] = []): string | undefined
     return stuckNow[inferStuckCause({ events: [e], why: e.why })]
   }
   if (e.what === "waits") {
-    if (e.cause === "room" && e.why === WAIT_PLACE) return WAIT_PLACE
+    if (e.cause === "room" && (e.why === WAIT_PLACE || e.why === WAIT_SHOP)) return e.why
     return isWaitCause(e.cause) ? eventWaitReasons[e.cause] : "Waiting before continuing."
   }
   return undefined

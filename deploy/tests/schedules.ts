@@ -40,7 +40,7 @@ const care = await import("../../src/care.ts")
 const schedules = await import("../../src/schedules.ts")
 const habits = await import("../../src/habits.ts")
 const suggest = await import("../../src/suggest.ts")
-const rooms = await import("../../src/rooms.ts")
+const memberMod = await import("../../src/member.ts")
 import type { Project, Routine } from "../../src/types.ts"
 
 const { all, get, listen, newId, remove, save, show } = store
@@ -370,10 +370,10 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
   need(suggest.answer(mSkill.id, "no").suggest?.state === "no", `Declining ${mSkill.id} should work.`)
 }
 
-// 13. rooms.guest() hides schedule documents, and live server enforces owner-only orders + server.quiet + memory.add said:true.
+// 13. member() hides schedule documents, and live server enforces owner-only orders + server.quiet + memory.add said:true.
 {
-  const guestScope = rooms.scope({ id: "u-guest", owner: false, session: "s" })
-  need(rooms.guest(guestScope, "schedule", get("schedule", "memory")!) === undefined, "rooms.guest must never expose schedules.")
+  const guestSeen = memberMod.seen({ id: "u-guest" })
+  need(memberMod.member(guestSeen, "schedule", get("schedule", "memory")!) === undefined, "member() must never expose schedules to guests.")
 
   const liveTmp = mkdtempSync("/tmp/ichor-sched-live-")
   const port = freePort()
@@ -455,12 +455,10 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
     const withMem = await ownerWs.until("Memory added with said:true", m => m.kind === "project" && m.doc?.id === proj.id && m.doc?.memory?.length === 1 && m.doc)
     need(withMem.memory[0].said === true, `memory.add must set said:true, got ${JSON.stringify(withMem.memory[0])}`)
 
-    ownerWs.order("room", { name: "Guest Room", gods: [proj.id] })
-    const room = await ownerWs.until("Room created", m => m.kind === "room" && m.doc)
-    ownerWs.order("room.invite", { id: room.id })
-    const inv = await ownerWs.until("Invite created", m => m.invite)
+    ownerWs.order("people.add", { project: proj.id, email: "guest@example.com" })
+    await ownerWs.until("Member invited", m => m.kind === "project" && m.doc?.id === proj.id && m.doc?.expected?.includes("guest@example.com"))
 
-    const loginStart = await stay(new URL(inv.url).pathname)
+    const loginStart = await stay("/auth/login")
     const loginCookie = cookieOf(loginStart, "ichor-login")
     asked = new URL(loginStart.headers.get("location") ?? url).searchParams
     const cb = await stay(`/auth/callback?code=1&state=${asked.get("state")}`, { headers: { cookie: loginCookie } })
@@ -492,12 +490,12 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
 
     // Owner server.quiet: valid works, missing `on` defaults to off, days out of 1-365 / bad `on` / rented server refused.
     ownerWs.order("server.quiet", { id: "gamma", on: true, days: 14 })
-    const quietSrv = await ownerWs.until("server.quiet saved", m => m.kind === "server" && m.doc?.id === "gamma" && m.doc?.quiet?.on === true && m.doc?.quiet?.days === 14 && m.doc)
-    need(quietSrv.quiet.on === true, "server.quiet on not saved.")
+    const quietSrv = await ownerWs.until("server.quiet saved", m => m.kind === "server" && m.doc?.id === "gamma" && m.doc?.quietThreads?.on === true && m.doc?.quietThreads?.days === 14 && m.doc)
+    need(quietSrv.quietThreads.on === true, "server.quiet on not saved.")
 
     ownerWs.order("server.quiet", { id: "gamma", days: 14 })
-    const quietOff = await ownerWs.until("server.quiet missing on defaults to off", m => m.kind === "server" && m.doc?.id === "gamma" && m.doc?.quiet?.on === false && m.doc)
-    need(quietOff.quiet.on === false && quietOff.quiet.days === 14, `Expected quiet off with days 14, got ${JSON.stringify(quietOff.quiet)}`)
+    const quietOff = await ownerWs.until("server.quiet missing on defaults to off", m => m.kind === "server" && m.doc?.id === "gamma" && m.doc?.quietThreads?.on === false && m.doc)
+    need(quietOff.quietThreads.on === false && quietOff.quietThreads.days === 14, `Expected quiet off with days 14, got ${JSON.stringify(quietOff.quietThreads)}`)
 
     const wrongsBefore = ownerWs.told.filter(m => m.wrong).length
     ownerWs.order("server.quiet", { id: "gamma", on: "yes", days: 7 })

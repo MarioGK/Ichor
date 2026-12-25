@@ -1,9 +1,9 @@
 /**
  * Suggestions from nightly care: proposed model changes, server rules, and wishes for Ichor itself.
- * No new collection: each suggestion is a God message in the workspace's own chat (never a room) with `asks: false`.
+ * No new collection: each suggestion is a God message in the workspace's chat, for the owner only, with `asks: false`.
  * Suggestions never apply by themselves, are checked again when approved, and refused ones never come back.
  */
-import { wish } from "./god.ts"
+import { godModelChanged, wish } from "./god.ts"
 import * as home from "./home.ts"
 import { alike, block, line, looksSecret, NOTE } from "./leaders.ts"
 import { allowed } from "./servers.ts"
@@ -191,8 +191,7 @@ export function formatSkillMd(
 export function existingSuggestions(projectId: string): Message[] {
   return all("message")
     .filter(m =>
-      !m.room
-      && !!m.suggest
+      !!m.suggest
       && (m.project === projectId
         || m.suggest.kind === "wish"
         || m.suggest.kind === "skill"
@@ -568,7 +567,8 @@ export function answer(id: string, what: "do" | "no"): Message {
     if (!TIERS.includes(s.tier)) throw new Error("That tier does not exist.")
     if (!knownModels().includes(s.model)) throw new Error(`The model ${s.model} is not used or allowed in any workspace anymore.`)
     const oldModel = p.models[s.tier] ?? ""
-    save("project", { ...p, models: { ...p.models, [s.tier]: s.model } })
+    const saved = save("project", { ...p, models: { ...p.models, [s.tier]: s.model } })
+    if (s.tier === "god") godModelChanged(saved, oldModel, s.model)
     result = `Changed ${tierName(s.tier)} model from ${oldModel || "none"} to ${s.model}.`
   } else if (s.kind === "servers") {
     if (!RULES.includes(s.rule)) throw new Error("That server rule is not known.")

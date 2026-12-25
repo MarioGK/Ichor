@@ -89,12 +89,11 @@ export default async function (kit: any) {
     store.save("user", { id: "u-owner", name: "Owner", email: "owner@example.com", role: "owner", at: t0 - 10_000 })
     store.save("user", { id: "u-guest", name: "Guest", email: "guest@example.com", role: "guest", at: t0 - 10_000 })
     const p = c.project({ name: "ChatLearn" })
-    const room = store.save("room", { id: "room-chat-g", name: "Guests", owner: "u-owner", members: ["u-owner", "u-guest"], gods: [p.id], at: t0 - 10_000 })
 
-    // No ended quests at all — ONLY an owner correction in workspace chat (plus a guest room message that must stay out).
+    // No ended quests at all — ONLY an owner correction in workspace chat (plus a guest message that must stay out).
     store.save("message", { id: "m-prev-000001", project: p.id, from: "god", text: "I wrote a long summary paragraph.", at: t0 - 60_000 })
     const corrMsg = store.save("message", { id: "m-corr-abcdef", project: p.id, from: "you", by: "u-owner", text: "No, I meant show proof first and keep it to two sentences.", at: t0 })
-    store.save("message", { id: "m-room-999999", project: p.id, room: room.id, from: "you", by: "u-owner", text: "No, I meant guest room secret text.", at: t0 + 1_000 })
+    store.save("message", { id: "m-room-999999", project: p.id, from: "you", by: "u-guest", text: "No, I meant guest room secret text.", at: t0 + 1_000 })
 
     // Even with zero ended quests, the owner correction wakes up Learn!
     need(care.nothing(p, "improve") === undefined, "Chat correction must make care.nothing(p, 'improve') return undefined.")

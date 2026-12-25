@@ -29,6 +29,8 @@ const a37Server = Bun.serve({
   port: 0,
   fetch(req) {
     const u = new URL(req.url)
+    // The made-up GitHub: the key may write here.
+    if (u.pathname === "/owner/ichor.git/info/refs") return new Response("ok")
     if (req.headers.get("authorization") !== "Bearer test-agent37-key") {
       return Response.json({ error: "unauthorized" }, { status: 401 })
     }
@@ -64,6 +66,7 @@ try {
   process.env.ICHOR_ORIGIN = "https://ichor.example.test"
   process.env.AGENT37_URL = `http://127.0.0.1:${a37Server.port}/v1`
   process.env.AGENT37_KEY = "test-agent37-key"
+  process.env.ICHOR_GITHUB_URL = `http://127.0.0.1:${a37Server.port}`
   process.env.MODEL_URL = "http://127.0.0.1:1/v1"
   process.env.MODEL_KEY = "test-model-key"
   process.env.GITHUB_TOKEN = "test-gh-token"
@@ -81,7 +84,7 @@ try {
   let clock = Date.UTC(2026, 6, 15, 12, 0, 0)
   const owner = store.save("user", { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: clock })
   const project = store.save("project", {
-    id: "p1", name: "Ichor", url: "https://example.invalid/ichor.git", branch: "main",
+    id: "p1", name: "Ichor", url: "https://github.com/owner/ichor", branch: "main",
     rule: "any", servers: [], push: "ask",
     models: { god: "a/m1", leader: "a/m1", party: "a/m1", judge: "a/m1", helper: "a/m1" },
   })
@@ -162,7 +165,6 @@ try {
     tasks: store.all("task"),
     messages: store.all("message"),
     projects: store.all("project"),
-    rooms: store.all("room"),
     users: store.all("user"),
     settings: store.get("settings", "main"),
   }).filter(n => n.kind === "money")
@@ -247,7 +249,7 @@ try {
     instances = [{ id: "i-sleep", status: "sleeping", metadata: { ichor: "ichor-rent", server: "a37-sleep" }, resources: { cpu: 4, memory: 8, disk: 20 } }]
     store.save("server", {
       id: "a37-sleep", ssh: null, on: false,
-      rented: { instance: "i-sleep", state: "asleep", made: Date.now() - 60_000, idle_since: Date.now() - 60_000 },
+      rented: { instance: "i-sleep", state: "asleep", made: Date.now() - 60_000, idle_since: Date.now() - 60_000, project: project.id },
     })
     billing = { balance_usd: 0.05, past_due: false }
     saveRent({ month_usd: 10, day_usd: 1 })

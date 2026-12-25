@@ -5,7 +5,9 @@
  */
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import type { Hit, HitKind } from "../../search.ts"
-import type { Project, Quest, Room } from "../../types.ts"
+import type { Project, Quest } from "../../types.ts"
+import { can, isOwner } from "../../rights.ts"
+import type { ActionWhat } from "../../status.ts"
 import { addIsOpen, openAdd, parseRepoInput } from "../add.tsx"
 import { feel } from "../effects/feel.ts"
 import { onFound, order, useLive, type State } from "../live.ts"
@@ -87,7 +89,7 @@ const KIND_ICONS: Record<SearchGroupKind, AnyUiIconName> = {
   message: "chat",
   task: "list",
   result: "trophy",
-  tavern: "room",
+  tavern: "chat",
   memory: "note",
 }
 
@@ -131,7 +133,6 @@ type SearchEntry = {
   badge?: string
   place?: string
   projectId?: string
-  isRoom?: boolean
   sigil?: number
   at?: number
   asksFirst?: boolean
@@ -206,31 +207,26 @@ export function buildLocalEntries(opts: {
   query: string
   live: State
   project?: Project
-  room?: Room
   searchAll: boolean
   onNavigate: (dest: string) => void
   onOrder: (name: string, body: object) => boolean
   onQuota?: () => void
   onAdd?: (prefill?: string) => void
 }): SearchEntry[] {
-  const { query, live, project, room, searchAll, onNavigate, onOrder, onQuota, onAdd } = opts
+  const { query, live, project, searchAll, onNavigate, onOrder, onQuota, onAdd } = opts
   const runAdd = (prefill?: string) => (onAdd ? onAdd(prefill) : openAdd(prefill))
-  const guest = live.me?.role === "guest"
+  const guest = live.me?.role === "guest", owner = isOwner(live.me)
   const raw = query.trim()
   const qNorm = fold(raw)
   const out: SearchEntry[] = []
 
   const activeProjects = guest ? [] : live.project.filter(p => !p.archived).sort((a, b) => a.name.localeCompare(b.name))
-  const activeRooms = live.room.filter(r => !r.archived).sort((a, b) => a.name.localeCompare(b.name))
   const projectMap = new Map(live.project.map(p => [p.id, p]))
-  const roomMap = new Map(live.room.map(r => [r.id, r]))
 
   const scopeQuests = live.quest.filter(q => {
-    if (guest) return !!q.room && activeRooms.some(r => r.id === q.room)
     const p = projectMap.get(q.project)
     if (p?.archived) return false
     if (!searchAll) {
-      if (room) return q.room === room.id
       if (project) return q.project === project.id
     }
     return true
@@ -248,14 +244,13 @@ export function buildLocalEntries(opts: {
         const targetNum = numMatch ? Number(numMatch[1]) : undefined
         const targetNorm = fold(target)
         const matched = live.quest
-          .filter(q => !projectMap.get(q.project)?.archived && vm.allowed(q))
+          .filter(q => !projectMap.get(q.project)?.archived && vm.allowed(q) && (vm.verb === "open" || can(q, vm.verb as ActionWhat)))
           .filter(q => (targetNum !== undefined ? q.n === targetNum : fold(q.title).includes(targetNorm)))
           .slice(0, 5)
 
         for (const q of matched) {
           const pName = projectMap.get(q.project)?.name ?? ""
-          const r = q.room ? roomMap.get(q.room) : undefined
-          const dest = questPath(q, r)
+          const dest = questPath(q)
           out.push({
             id: `move:q:${vm.verb}:${q.id}`,
             kind: "move",
@@ -307,8 +302,7 @@ export function buildLocalEntries(opts: {
       const angelQuests = live.quest.filter(q => !projectMap.get(q.project)?.archived && q.state === "judging")
       for (const q of angelQuests.slice(0, 5)) {
         const pName = projectMap.get(q.project)?.name ?? ""
-        const r = q.room ? roomMap.get(q.room) : undefined
-        const dest = questPath(q, r)
+        const dest = questPath(q)
         out.push({
           id: `move:angel:${q.id}`,
           kind: "move",
@@ -330,8 +324,9 @@ export function buildLocalEntries(opts: {
       { id: "move:nav:settings", title: "Open Settings", snippet: "Device appearance, effects, sound, notifications and archived spaces.", keywords: "open settings preferences theme sound notifications", run: () => onNavigate("settings") },
       { id: "move:nav:add-ws", title: "Add a workspace", snippet: "Connect a repository and start its God.", keywords: "add workspace new god repo repository clone", run: () => runAdd() },
     ]
+    if (!owner) navMoves.pop()
     if (!raw) {
-      out.push({
+      if (owner) out.push({
         id: "move:nav:add-ws",
         kind: "move",
         title: "Add a workspace",
@@ -340,7 +335,7 @@ export function buildLocalEntries(opts: {
         run: () => runAdd(),
       })
     } else {
-      const repo = parseRepoInput(raw)
+      const repo = owner ? parseRepoInput(raw) : undefined
       if (repo) {
         out.push({
           id: "move:nav:add-repo",
@@ -376,22 +371,6 @@ export function buildLocalEntries(opts: {
         }
       }
     }
-  } else if (qNorm) {
-    // Guest-safe navigation moves
-    for (const r of activeRooms) {
-      const hay = fold(`open room ${r.name}`)
-      if (qNorm.split(/\s+/).every(t => hay.includes(t))) {
-        out.push({
-          id: `move:room:${r.id}`,
-          kind: "move",
-          title: `Open ${r.name}`,
-          snippet: "Jump to this shared room.",
-          badge: "Move",
-          isRoom: true,
-          run: () => onNavigate(`r/${r.id}`),
-        })
-      }
-    }
   }
 
   if (!qNorm) return out
@@ -402,13 +381,12 @@ export function buildLocalEntries(opts: {
 
   // --- B. LOCAL QUESTS (0ms, works offline too) ---
   for (const q of scopeQuests) {
-    const pName = q.room ? (roomMap.get(q.room)?.name ?? "Room") : (projectMap.get(q.project)?.name ?? "")
+    const pName = projectMap.get(q.project)?.name ?? ""
     const stateText = plainState(q)
     const hay = fold(`#${q.n} q${q.n} ${q.title} ${q.goal} ${q.state} ${stateText} ${q.built ?? ""}`)
     const match = (qNum !== undefined && q.n === qNum) || tokens.every(t => hay.includes(t))
     if (!match) continue
-    const r = q.room ? roomMap.get(q.room) : undefined
-    const dest = guest ? `r/${q.room}/board/${q.id}` : questPath(q, r)
+    const dest = questPath(q)
     const snip = q.built || q.goal
     out.push({
       id: `local:quest:${q.id}`,
@@ -418,8 +396,7 @@ export function buildLocalEntries(opts: {
       marks: findMarks(snip, raw),
       badge: stateText,
       place: pName,
-      projectId: q.room ? undefined : q.project,
-      isRoom: !!q.room,
+      projectId: q.project,
       at: q.ended ?? q.at,
       run: () => onNavigate(dest),
     })
@@ -430,7 +407,7 @@ export function buildLocalEntries(opts: {
     for (const l of live.leader) {
       const p = projectMap.get(l.project)
       if (!p || p.archived) continue
-      if (!searchAll && project && !room && l.project !== project.id) continue
+      if (!searchAll && project && l.project !== project.id) continue
       const memText = l.memory.map(m => m.text).join(" ")
       const skillText = l.skills.map(s => `${s.name} ${s.text}`).join(" ")
       const hay = fold(`${l.name} ${l.field} hero leader level ${l.level} ${memText} ${skillText}`)
@@ -452,24 +429,27 @@ export function buildLocalEntries(opts: {
   }
 
   // --- D. SETTINGS ---
+  // The tabs of the settings. The settings themselves have a search of their own over every single one.
   const settingsItems: { id: string; title: string; snippet: string; keywords: string; ownerOnly?: boolean; dest: string }[] = [
-    { id: "set:device", title: "Device settings", snippet: "Notifications, effects strength and sound.", keywords: "settings device sound effects notifications voice", dest: "settings" },
-    { id: "set:effects", title: "Effects & sound", snippet: "Adjust game feel strength (None, Calm, Strong, Wild) and audio.", keywords: "effects sound audio mute volume feel strength calm strong wild haptics", dest: "settings" },
-    { id: "set:notify", title: "Notifications", snippet: "Push alerts when a quest needs you or goes live.", keywords: "notifications push alerts bell badge", dest: "settings" },
+    { id: "set:effects", title: "Look and sound", snippet: "How much moves, and what you hear.", keywords: "settings device effects sound audio mute volume strength calm strong wild", dest: "settings/look" },
+    { id: "set:notify", title: "Notifications", snippet: "What reaches you when Ichor is closed.", keywords: "settings notifications push alerts bell quiet hours", dest: "settings/notifications" },
+    { id: "set:you", title: "Your account", snippet: "Who you are here, and signing out.", keywords: "settings account sign out logout user", dest: "settings/you" },
     { id: "set:add", title: "Add a workspace", snippet: "Connect a Git repository to create a new God.", keywords: "add workspace repository git new god", ownerOnly: true, dest: "" },
-    { id: "set:archived", title: "Archived workspaces & rooms", snippet: "Restore archived workspaces or rooms.", keywords: "archived restore bring back hidden", ownerOnly: true, dest: "settings" },
-    { id: "set:servers", title: "Servers & rented limits", snippet: "Manage own machines, Agent 37 renting, spend caps and sleep timers.", keywords: "servers machines rented agent37 budget limits cpu memory disk ssh", ownerOnly: true, dest: "servers" },
-    { id: "set:schedules", title: "Schedules", snippet: "Tighten memory, learn, clear away threads, and your own recurring routines.", keywords: "schedules routines care tidy improve memory learn threads habits", ownerOnly: true, dest: "schedules" },
+    { id: "set:archived", title: "Archive", snippet: "Bring Gods back.", keywords: "archived restore bring back hidden workspaces", ownerOnly: true, dest: "settings/archive" },
+    ...(owner ? [{ id: "set:rent", title: "Rented machines", snippet: "When Ichor rents, how big, and what it may cost.", keywords: "settings servers machines rented agent37 budget limits money cpu memory disk", ownerOnly: true, dest: "settings/rent" }] : []),
+    { id: "set:servers", title: "Servers", snippet: owner ? "Switch a machine off, or add one." : "How full they are, and what works there.", keywords: "settings servers machines ssh pause add", ownerOnly: true, dest: owner ? "settings/servers" : "servers" },
+    ...(owner ? [{ id: "set:schedules", title: "Schedules", snippet: "Tighten memory, learn, clear away threads, and your own recurring routines.", keywords: "schedules routines care tidy improve memory learn threads habits", ownerOnly: true, dest: "schedules" }] : []),
   ]
   if (!guest && project) {
-    settingsItems.push(
-      { id: `set:ws:${project.id}:models`, title: `${project.name} — Models & routing`, snippet: "Configure God, Leader, Party, Angel and Helper models.", keywords: `${project.name} models routing fallback tier god leader angel judge`, ownerOnly: true, dest: `w/${project.id}/setup` },
-      { id: `set:ws:${project.id}:logo`, title: `${project.name} — Workspace logo`, snippet: "Choose or upload the workspace icon.", keywords: `${project.name} logo icon picture avatar`, ownerOnly: true, dest: `w/${project.id}/setup` },
-      { id: `set:ws:${project.id}:care`, title: `${project.name} — Routines and care`, snippet: "Open Schedules or view quest history and manage God memory.", keywords: `${project.name} care tidy improve memory habits routines schedules`, ownerOnly: true, dest: `w/${project.id}/setup` },
-    )
+    const of = (tab: string, title: string, snippet: string, keywords: string) => settingsItems.push({ id: `set:ws:${project.id}:${tab}`, title: `${project.name}: ${title}`, snippet, keywords: `${project.name} settings ${keywords}`, ownerOnly: true, dest: `w/${project.id}/setup/${tab}` })
+    of("models", "Models", "Which model does which work.", "models routing fallback tier god leader angel judge")
+    of("general", "Name and picture", "What this God is called, and how it looks.", "logo icon picture avatar rename repository branch")
+    of("memory", "Memory", "What this God knows about you and the project.", "memory notes remember forget fresh")
+    of("routines", "Routines and care", "Open Schedules or view quest history.", "habits schedule care tidy improve nightly")
+    if (owner) of("live", "Going live", "What happens when a quest is finished.", "deploy push approve release")
   }
   for (const s of settingsItems) {
-    if (s.ownerOnly && guest) continue
+    if (s.ownerOnly && (guest || (!owner && (s.id === "set:add" || s.id === "set:archived")))) continue
     const hay = fold(`${s.title} ${s.snippet} ${s.keywords}`)
     if (!tokens.every(t => hay.includes(t))) continue
     out.push({
@@ -486,10 +466,8 @@ export function buildLocalEntries(opts: {
   // --- E. LOCAL MESSAGES (0ms, works offline too) ---
   const scopeMsgs = live.message
     .filter(m => {
-      if (guest) return !!m.room && activeRooms.some(r => r.id === m.room)
       if (!searchAll) {
-        if (room) return m.room === room.id
-        if (project) return m.project === project.id && !m.room
+        if (project) return m.project === project.id
       }
       return !projectMap.get(m.project)?.archived
     })
@@ -502,9 +480,9 @@ export function buildLocalEntries(opts: {
     const hay = fold(m.text)
     if (!tokens.every(t => hay.includes(t))) continue
     msgCount++
-    const pName = m.room ? (roomMap.get(m.room)?.name ?? "Room") : (projectMap.get(m.project)?.name ?? "")
-    const who = m.from === "god" ? "God" : m.from === "you" ? "You" : (live.user.find(u => u.id === m.by)?.name ?? "Guest")
-    const dest = m.room ? `r/${m.room}/chat/${m.id}` : `w/${m.project}/chat/${m.id}`
+    const pName = projectMap.get(m.project)?.name ?? ""
+    const who = m.from === "god" ? "God" : !m.by || m.by === live.me?.id ? "You" : (live.user.find(u => u.id === m.by)?.name ?? "Somebody")
+    const dest = `w/${m.project}/chat/${m.id}`
     out.push({
       id: `local:msg:${m.id}`,
       kind: "message",
@@ -512,8 +490,7 @@ export function buildLocalEntries(opts: {
       snippet: m.text.slice(0, 160),
       marks: findMarks(m.text.slice(0, 160), raw),
       place: pName,
-      projectId: m.room ? undefined : m.project,
-      isRoom: !!m.room,
+      projectId: m.project,
       at: m.at,
       run: () => onNavigate(dest),
     })
@@ -528,12 +505,11 @@ export function buildLocalEntries(opts: {
 
 export type SearchPanelProps = {
   project?: Project
-  room?: Room
   live?: State
   onOpenQuota?: () => void
 }
 
-export function SearchPanel({ project, room, live: propLive, onOpenQuota }: SearchPanelProps) {
+export function SearchPanel({ project, live: propLive, onOpenQuota }: SearchPanelProps) {
   const open = useSyncExternalStore(subscribeOpen, () => isOpen, () => isOpen)
   const liveStore = useLive()
   const live = propLive ?? liveStore
@@ -616,11 +592,10 @@ export function SearchPanel({ project, room, live: propLive, onOpenQuota }: Sear
 
   const canWiden =
     !guest &&
-    !!(room || project) &&
-    live.project.filter(p => !p.archived).length + live.room.filter(r => !r.archived).length > 1
+    !!project &&
+    live.project.filter(p => !p.archived).length > 1
 
-  const scopeRoom = !guest && !searchAll ? room?.id : undefined
-  const scopeProject = !guest && !searchAll && !room ? project?.id : undefined
+  const scopeProject = !guest && !searchAll ? project?.id : undefined
 
   // Debounced server deep search (120ms) for full history, task briefs, results, tavern, memory.
   useEffect(() => {
@@ -641,16 +616,14 @@ export function SearchPanel({ project, room, live: propLive, onOpenQuota }: Sear
     }
     timerRef.current = setTimeout(() => {
       const ask = ++askRef.current
-      const payload: { ask: number; text: string; project?: string; room?: string } = { ask, text: trimmed }
-      if (scopeRoom) payload.room = scopeRoom
-      else if (scopeProject) payload.project = scopeProject
+      const payload: { ask: number; text: string; project?: string } = { ask, text: trimmed }
+      if (scopeProject) payload.project = scopeProject
       setSearching(order("search", payload))
     }, 120)
     return () => clearTimeout(timerRef.current)
-  }, [open, query, live.state, scopeRoom, scopeProject])
+  }, [open, query, live.state, scopeProject])
 
   const projectNames = useMemo(() => new Map(live.project.map(p => [p.id, p.name])), [live.project])
-  const roomNames = useMemo(() => new Map(live.room.map(r => [r.id, r.name])), [live.room])
 
   const navigate = (dest: string) => {
     closeSearch(false)
@@ -660,14 +633,12 @@ export function SearchPanel({ project, room, live: propLive, onOpenQuota }: Sear
 
   const destForServerHit = (hit: Hit): string => {
     if (hit.kind === "message") {
-      return hit.room ? `r/${hit.room}/chat/${hit.id}` : `w/${hit.project}/chat/${hit.id}`
+      return `w/${hit.project}/chat/${hit.id}`
     }
     if (hit.kind === "quest" || hit.kind === "task" || hit.kind === "result") {
       const qid = hit.quest ?? hit.id
-      if (guest) return `r/${hit.room}/board/${qid}`
       const q = live.quest.find(x => x.id === qid)
-      const r = hit.room ? live.room.find(x => x.id === hit.room) : undefined
-      const base = q ? questPath(q, r) : hit.room ? `r/${hit.room}/quest/${qid}` : `w/${hit.project}/quest/${qid}`
+      const base = q ? questPath(q) : `w/${hit.project}/quest/${qid}`
       if (hit.kind === "task") return `${base}/task/${encodeURIComponent(hit.id)}`
       if (hit.kind === "result") {
         return hit.id.startsWith("task:")
@@ -701,7 +672,6 @@ export function SearchPanel({ project, room, live: propLive, onOpenQuota }: Sear
       query,
       live,
       project,
-      room,
       searchAll,
       onNavigate: navigate,
       onOrder: order,
@@ -729,7 +699,7 @@ export function SearchPanel({ project, room, live: propLive, onOpenQuota }: Sear
       const h = serverHits[i]!
       if (h.kind === "quest" && seenQuestIds.has(h.id)) continue
       if (h.kind === "message" && seenMsgIds.has(h.id)) continue
-      const place = h.room ? (roomNames.get(h.room) ?? "Room") : (projectNames.get(h.project) ?? "")
+      const place = projectNames.get(h.project) ?? ""
       const title = h.kind === "quest" && h.n !== undefined ? `Quest #${h.n}: ${h.title}` : h.title
       const badge = (h.kind === "task" || h.kind === "result") && h.n !== undefined ? `Q${h.n}` : undefined
       merged.push({
@@ -740,8 +710,7 @@ export function SearchPanel({ project, room, live: propLive, onOpenQuota }: Sear
         marks: h.marks,
         badge,
         place,
-        projectId: h.room ? undefined : h.project,
-        isRoom: !!h.room,
+        projectId: h.project,
         at: h.at > 0 ? h.at : undefined,
         run: () => {
           const dest = destForServerHit(h)
@@ -771,7 +740,7 @@ export function SearchPanel({ project, room, live: propLive, onOpenQuota }: Sear
       grouped.push({ kind: k, items })
     }
     return { groups: grouped, flat: ordered }
-  }, [query, live, project, room, searchAll, serverHits, projectNames, roomNames])
+  }, [query, live, project, searchAll, serverHits, projectNames])
 
   const safeActive = flat.length ? Math.min(active, flat.length - 1) : -1
   const activeOptionId = safeActive >= 0 ? `${baseOptId}-${safeActive}` : undefined
@@ -785,10 +754,8 @@ export function SearchPanel({ project, room, live: propLive, onOpenQuota }: Sear
 
   const trimmed = query.trim()
   const disconnected = live.state !== "open"
-  const currentScopeName = room ? room.name : project?.name ?? ""
-  const placeholder = guest
-    ? (live.room.length === 1 ? `Search ${live.room[0]!.name}` : "Search your rooms")
-    : searchAll
+  const currentScopeName = project?.name ?? ""
+  const placeholder = searchAll
       ? "Search all Gods, heroes, settings or run a move…"
       : currentScopeName
         ? `Search ${currentScopeName}, or type “pause quest 14” / “open servers”…`
@@ -899,7 +866,7 @@ export function SearchPanel({ project, room, live: propLive, onOpenQuota }: Sear
             </div>
           ) : (
             <span style={{ fontSize: 12, color: "var(--dim)" }}>
-              {guest ? "Your rooms" : "All Gods, heroes, settings & moves"}
+              All Gods, heroes, settings &amp; moves
             </span>
           )}
           <div className="sr-hints" aria-hidden="true">
@@ -921,9 +888,7 @@ export function SearchPanel({ project, room, live: propLive, onOpenQuota }: Sear
           {!trimmed && (
             <div className="sr-quick">
               <p className="sr-status" style={{ padding: "10px 10px 4px", textAlign: "left" }}>
-                {guest
-                  ? "Search messages, quests and settings in your rooms."
-                  : "Type a quest number, hero, message, setting, or a command move."}
+                Type a quest number, hero, message, setting, or a command move.
               </p>
               <div className="sr-quick-chips" aria-label="Try a move">
                 {quickExamples.map(ex => (
@@ -1002,7 +967,7 @@ export function SearchPanel({ project, room, live: propLive, onOpenQuota }: Sear
                                   )}
                                   {entry.place && (
                                     <span className="sr-hit-place">
-                                      {!entry.isRoom && entry.projectId && (
+                                      {entry.projectId && (
                                         <Tile kind="workspace" id={entry.projectId} size={15} surface={selected ? "raise" : "ground"} />
                                       )}
                                       <span>{entry.place}</span>

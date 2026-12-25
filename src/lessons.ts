@@ -100,9 +100,9 @@ export function isGuestUser(userId?: string): boolean {
   return get("user", userId)?.role === "guest"
 }
 
-/** True when a quest belongs to a room with guests or was posted by a guest. */
-export function isGuestQuest(q: Pick<Quest, "room" | "by">): boolean {
-  return isGuestRoom(q.room) || isGuestUser(q.by)
+/** True when a quest was posted by a guest/member. */
+export function isGuestQuest(q: Pick<Quest, "by">): boolean {
+  return isGuestUser(q.by)
 }
 
 /** Timestamp of the last completed or undone learn ("improve") run for a workspace. */
@@ -304,9 +304,9 @@ export function collectSources(
     }
   }
 
-  // 2. Owner chat corrections & repeated wishes (workspace's own chat only, outside rooms, never guests/Gods/habits).
+  // 2. Owner chat corrections & repeated wishes (never guests/members, other Gods, or habits).
   const chat = all("message")
-    .filter(m => m.project === p.id && !m.room && !m.wake && !isGuestUser(m.by))
+    .filter(m => m.project === p.id && !m.wake && !isGuestUser(m.by))
     .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
 
   const msgSourceByMsgId = new Map<string, Source>()
@@ -388,7 +388,7 @@ export function collectSources(
 
   // 3. Things taken back: declined suggestion cards, undone routines, folder "Take back" commits.
   const declinedMsgs = all("message")
-    .filter(m => m.project === p.id && !m.room && m.suggest?.state === "no")
+    .filter(m => m.project === p.id && m.suggest?.state === "no")
     .sort((a, b) => (b.suggest?.at ?? b.at) - (a.suggest?.at ?? a.at) || b.id.localeCompare(a.id))
   for (const m of declinedMsgs) {
     const ts = m.suggest!.at ?? m.at

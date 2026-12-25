@@ -19,7 +19,7 @@ import {
   pruneQuestCleanupLeft,
   questNumberFromThread,
 } from "../../src/threads.ts"
-import type { LeftOver, Project, Room, Routine } from "../../src/types.ts"
+import type { LeftOver, Project, Routine } from "../../src/types.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -151,38 +151,37 @@ need(questNumberFromThread("Owner thread", "main") === undefined, "Non-quest ret
   need(!checkQuiet(mkThread({ createdAt: VERY_OLD_ISO, updatedAt: new Date(NOW - 6 * DAY_MS).toISOString() }), ownerOpts).ok, "6-day old owner thread is too recent")
 }
 
-// 4. protectedGodIds: with project.god + halls, and without project.god (newest unsettled [GOD] of that title)
+// 4. protectedGodIds: with project.god + memberGod, and without project.god (newest unsettled [GOD] of that title)
 {
   const pWithGod = mkProject({
     god: { server: "alpha", thread: "thr-god-cur", link: "", model: "a/b", started: 1, ended: 2 },
-    halls: { room1: { server: "alpha", thread: "thr-hall-1", link: "", model: "a/b", started: 1, ended: 2 } },
+    memberGod: { server: "alpha", thread: "thr-hall-1", link: "", model: "a/b", started: 1, ended: 2 },
   })
   const list = [
     mkThread({ threadId: "thr-god-old", title: "[GOD] Ichor", updatedAt: new Date(NOW - 5 * 3_600_000).toISOString() }),
     mkThread({ threadId: "thr-god-new", title: "[GOD] Ichor", updatedAt: new Date(NOW - 2 * 3_600_000).toISOString() }),
     mkThread({ threadId: "thr-god-settled", title: "[GOD] Ichor", settled: true, updatedAt: new Date(NOW - 1_000).toISOString() }),
   ]
-  const prot1 = protectedGodIds(pWithGod, [], list)
-  need(prot1.has("thr-god-cur") && prot1.has("thr-hall-1"), "Must protect project.god and halls even when ended")
+  const prot1 = protectedGodIds(pWithGod, list)
+  need(prot1.has("thr-god-cur") && prot1.has("thr-hall-1"), "Must protect project.god and memberGod even when ended")
   need(!prot1.has("thr-god-new") && !prot1.has("thr-god-old"), "When project.god exists, other [GOD] threads are not fallback-protected")
 
-  const pNoGod = mkProject({ god: undefined, halls: undefined })
-  const room: Room = { id: "room-abcd", name: "Hall", owner: "o", members: [], gods: ["p1"], at: 1 }
+  const pNoGod = mkProject({ god: undefined, memberGod: undefined, members: ["u-mem"] })
   const hallList = [
     ...list,
-    mkThread({ threadId: "thr-room-old", title: "[GOD] Ichor · Hall abcd", updatedAt: new Date(NOW - 4 * 3_600_000).toISOString() }),
-    mkThread({ threadId: "thr-room-new", title: "[GOD] Ichor · Hall abcd", updatedAt: new Date(NOW - 2 * 3_600_000).toISOString() }),
+    mkThread({ threadId: "thr-room-old", title: "[GOD] Ichor · members", updatedAt: new Date(NOW - 4 * 3_600_000).toISOString() }),
+    mkThread({ threadId: "thr-room-new", title: "[GOD] Ichor · members", updatedAt: new Date(NOW - 2 * 3_600_000).toISOString() }),
   ]
-  const prot2 = protectedGodIds(pNoGod, [room], hallList)
+  const prot2 = protectedGodIds(pNoGod, hallList)
   need(prot2.has("thr-god-new") && !prot2.has("thr-god-old") && !prot2.has("thr-god-settled"), "Without project.god, newest unsettled [GOD] of title is protected")
-  need(prot2.has("thr-room-new") && !prot2.has("thr-room-old"), "Without hall run, newest unsettled room [GOD] is protected")
+  need(prot2.has("thr-room-new") && !prot2.has("thr-room-old"), "Without memberGod run, newest unsettled members [GOD] is protected")
 }
 
 // 5. collectStoreThreads + chooseIchorThread: ended cleaned, ended uncleaned, open quest (named vs replaced), care, old God, lost start
 {
   const p = mkProject({
     god: { server: "alpha", thread: "thr-god-present", link: "", model: "a/b", branch: "ichor/god-cur", started: 1, ended: 2 },
-    halls: { r1: { server: "alpha", thread: "thr-hall-present", link: "", model: "a/b", branch: "ichor/god-hall", started: 1, ended: 2 } },
+    memberGod: { server: "alpha", thread: "thr-hall-present", link: "", model: "a/b", branch: "ichor/god-hall", started: 1, ended: 2 },
   })
   const quests: Kept[] = [
     // Q1: ended and cleaned -> clearable
@@ -232,7 +231,7 @@ need(questNumberFromThread("Owner thread", "main") === undefined, "Non-quest ret
     ["thr-god-old", "ichor/god-old"],
     ["thr-lost-99", "ichor/q99-1-abc"],
   ])
-  const godProt = protectedGodIds(p, [], list)
+  const godProt = protectedGodIds(p, list)
   const decide = (id: string) => chooseIchorThread(byId.get(id)!, {
     now: NOW, project: p, byId, branches, snapshot: snap, godProtected: godProt, keepIds: new Set(),
   })
