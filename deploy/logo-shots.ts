@@ -565,12 +565,12 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     const deskLightPng = join(tmp, "desk-light.png")
     if (writeShots) await cdp.shot(deskLightPng)
 
-    // 3. Check Tavern (God keeps sigil), NewRoom list, Room board, Quest pages, History, Room settings, Search.
+    // 3. Check Notes via old Tavern link (God keeps sigil), NewRoom list, Room board, Quest pages, History, Room settings, Search.
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] })
-    await nav(`${baseUrl}/#w/w-amber/tavern`)
-    await waitFor(`document.querySelector(".gh-said-row[data-kind=god] img")`, "Tavern God sigil rendered")
-    const godInTavern = await cdp.eval<boolean>(`!(document.querySelector(".gh-said-row[data-kind=god] img")?.getAttribute("src") || "").includes("/logo/")`)
-    need(godInTavern, "God in tavern must keep its own sigil")
+    await nav(`${baseUrl}/#w/w-amber/tavern/tv-1`)
+    await waitFor(`document.querySelector(".gn-row[data-kind=god] img")`, "Notes God sigil rendered")
+    const godInNote = await cdp.eval<boolean>(`!(document.querySelector(".gn-row[data-kind=god] img")?.getAttribute("src") || "").includes("/logo/")`)
+    need(godInNote, "God in notes must keep its own sigil")
 
     // NewRoom workspace list in rail
     await cdp.eval(`document.querySelector('button[aria-label="New room"]').click()`)

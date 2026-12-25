@@ -12,12 +12,12 @@ import { Gate, NoRooms, NotFound, Notices, Share, Welcome } from "./game/gate.ts
 import { TipAnnouncer, ToastStack } from "./game/kit.tsx"
 import { later, loadRest } from "./game/later.tsx"
 import { Menu, PhoneBar } from "./game/menu.tsx"
-import { openSearch, SearchPanel } from "./game/search.tsx"
+import { openSearch, SearchPanel, useJumpSeq } from "./game/search.tsx"
 import { World } from "./game/world.tsx"
 import { useAllTasks, useLive, type State } from "./live.ts"
 import { useNotify, useOpenNeeds } from "./notify.tsx"
 import { shownProject } from "./order.ts"
-import { type RouteName } from "./routes.ts"
+import { resolveNoteRoute, type RouteName } from "./routes.ts"
 import { go, mark, questPath, Tile, useNow, useRoute, type Route } from "./ui.tsx"
 import "./worker.ts"
 
@@ -87,9 +87,8 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
   "workspace-chat": renderChatOrEmpty,
   "workspace-board": renderChatOrEmpty,
   "workspace-leaders": renderChatOrEmpty,
-  "workspace-tavern": renderChatOrEmpty,
   "workspace-trophies": renderChatOrEmpty,
-  "workspace-history": ({ project }) => <main><HistoryRoute key={project!.id} project={project!} /></main>,
+  "workspace-history": ({ project, route }) => <main><HistoryRoute key={project!.id} project={project!} noteTarget={route.quest || undefined} /></main>,
   "workspace-quest": ({ route, project, backTo, backLabel, backShort }) =>
     <QuestPage key={route.quest} project={project} questId={route.quest} target={route.target} backTo={backTo} backLabel={backLabel} backShort={backShort} />,
   "workspace-setup": ({ project }) => <main><Workspace key={project!.id} p={project!} /></main>,
@@ -125,7 +124,23 @@ function App() {
     ? live.message.reduce((max, m) => (m.project === project.id && !m.room && m.from === "god" && !m.quest && m.at > max ? m.at : max), 0)
     : 0
 
+  const historyNoteDest = live.seen && !guest && activeRoute === "workspace-history" && project && route.quest
+    ? resolveNoteRoute({
+        projectId: project.id,
+        noteId: route.quest,
+        entries: live.tavern,
+        quests: live.quest,
+        rooms: live.room,
+      })
+    : undefined
+  const redirectingNoteToQuest = !!historyNoteDest && !!project && !historyNoteDest.startsWith(`w/${project.id}/history`)
+
   useNotify({ live, route, page, view, project, room, asks })
+  useEffect(() => {
+    if (!historyNoteDest) return
+    const want = `#${historyNoteDest}`
+    if (location.hash !== want) location.replace(want)
+  }, [historyNoteDest])
   useEffect(() => {
     if (!live.seen || guest) return
     if (route.at === "settings" && route.id === "add") {
@@ -166,6 +181,7 @@ function App() {
 
   const mainContent = waitingNew ? <main className="center"><div className="hello"><img src={mark} alt="" width={88} height={88} /><p role="status">Opening your new workspace…</p></div></main>
     : missing ? <main className="center"><NotFound kind={route.at === "r" ? "room" : "workspace"} onSearch={openSearch} /></main>
+    : redirectingNoteToQuest ? null
     : pageRenderers[activeRoute]({ live, route, guest, project, room, id, page, showAtlas, atlas, backTo, backLabel, backShort })
 
   return <div className="app" data-page={page} data-view={view}>
@@ -184,20 +200,28 @@ function App() {
   </div>
 }
 
-function HistoryRoute({ project }: { project: Project }) {
+function HistoryRoute({ project, noteTarget }: { project: Project; noteTarget?: string }) {
   const live = useLive()
   const tasks = useAllTasks()
+  const jumpSeq = useJumpSeq()
   const tick = useNow()
+  const guest = live.me?.role === "guest"
   const hasRunning = live.quest.some(q => q.project === project.id && q.state !== "delivered" && q.state !== "stopped")
   const now = hasRunning ? Math.floor(tick / 5_000) * 5_000 : undefined
   return <HistoryPage
     project={project}
     quests={live.quest}
     tasks={tasks}
+    notes={guest ? undefined : live.tavern}
+    leaders={guest ? [] : live.leader}
+    me={guest ? undefined : live.me}
+    noteTarget={guest ? undefined : noteTarget}
+    jumpSeq={jumpSeq}
     now={now}
     picture={<Tile kind="workspace" id={project.id} size={36} />}
     onBack={() => go(`w/${project.id}`)}
     questHref={q => `#${questPath(q as Parameters<typeof questPath>[0])}`}
+    guest={guest}
   />
 }
 

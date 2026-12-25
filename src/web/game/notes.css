@@ -1,0 +1,273 @@
+/* ==========================================================================
+   NOTES (shared across Quest Details and History "Notes without a quest")
+   Ground rows + thin hairlines + sculpted Beings, newest first, >=44px targets,
+   16px textarea (prevents iOS Safari zoom), dark-only tokens.
+   ========================================================================== */
+
+.gn-wrap {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gn-empty {
+  font-size: 13.5px;
+  color: var(--dim);
+  padding: 4px 0;
+}
+
+.gn-list {
+  display: grid;
+  min-width: 0;
+}
+
+.gn-entry {
+  display: grid;
+  min-width: 0;
+}
+
+.gn-entry[data-flash="true"] .gn-row {
+  background: var(--blood-soft);
+  box-shadow: inset 2px 0 0 var(--blood-bright);
+}
+
+.gn-day {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  font-weight: 660;
+  color: var(--dim);
+  padding: 10px 0 4px;
+}
+
+.gn-day::before,
+.gn-day::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--seam);
+}
+
+.gn-row {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding: 11px 4px;
+  border-bottom: 1px solid var(--seam);
+  min-width: 0;
+}
+
+.gn-row[data-kind="you"] {
+  border-left: 2px solid var(--silver);
+  padding-left: 10px;
+  background: color-mix(in srgb, var(--plate) 60%, var(--ground));
+}
+
+.gn-ichor-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+}
+
+.gn-main {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.gn-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.gn-author {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.gn-role {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.gn-time {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--dim);
+}
+
+.gn-topic {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  min-width: 0;
+}
+
+.gn-topic > .gk-tip-wrap {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.gn-topic-link {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  color: var(--silver);
+  font-weight: 600;
+  text-decoration: none;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.gn-topic-link:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--blood);
+}
+
+.gn-topic-num {
+  flex: none;
+  white-space: nowrap;
+  color: var(--blood-bright);
+  font-weight: 720;
+}
+
+.gn-topic-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gn-text {
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.gn-entry[data-kind="ichor"] .gn-text {
+  color: var(--dim);
+}
+
+.gn-more-wrap {
+  display: flex;
+  justify-content: flex-start;
+  padding-top: 6px;
+}
+
+.gn-more-btn {
+  min-height: 44px;
+}
+
+/* Composer inside History "Notes without a quest" fold */
+
+.gn-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+  padding: 6px 0 4px;
+  min-width: 0;
+}
+
+.gn-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 12px;
+  font-size: 16px; /* Prevents iOS Safari zoom */
+  line-height: 1.4;
+  border-radius: 3px;
+  border: 1px solid var(--seam-2);
+  background: var(--plate-2);
+  color: var(--text);
+  resize: none;
+}
+
+.gn-input:focus {
+  border-color: var(--blood);
+  outline: none;
+}
+
+/* Fold wrapper used in History for "Notes without a quest" */
+
+.gn-fold {
+  border: 1px solid var(--seam-2);
+  border-radius: 3px;
+  background: var(--plate);
+  min-width: 0;
+}
+
+.gn-fold-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 13px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.gn-fold-head::-webkit-details-marker {
+  display: none;
+}
+
+.gn-fold-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gn-fold-title {
+  font-size: 13px;
+  font-weight: 740;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.gn-fold-chev {
+  flex: none;
+  transition: transform 140ms ease;
+}
+
+.gn-fold[open] > .gn-fold-head .gn-fold-chev {
+  transform: rotate(180deg);
+}
+
+.gn-fold-count {
+  font-size: 12.5px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+.gn-fold-body {
+  display: grid;
+  gap: 12px;
+  padding: 12px 13px 14px;
+  border-top: 1px solid var(--seam);
+  min-width: 0;
+}
+
+@media (max-width: 759px), (pointer: coarse) {
+  .gn-topic-link {
+    min-height: 44px;
+    align-items: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gn-fold-chev {
+    transition: none;
+  }
+}

@@ -1,5 +1,5 @@
 /**
- * Tests for the game UI Heroes, Tavern, Trophy Hall, and History views:
+ * Tests for the game UI Heroes, Trophy Hall, and History views:
  * - Pure SSR + logic tests: every state (empty, active, waiting, archived, multi-month, legacy, 60 quests),
  *   real numbers (earlier ~119 min vs newest 40-85 min), bar sums, guest isolation, plain English.
  * - Live headless Chromium tests: 360/390/1440 px, dark & light themes, zero horizontal overflow,
@@ -15,10 +15,10 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { CAUSES, causeWords, history, partialNote, partWords, past } from "../../src/history.ts"
 import { levelOf, memoryRoom } from "../../src/level.ts"
-import type { Happened, Leader, Project, Quest, Room, Task, Tavern, User } from "../../src/types.ts"
+import type { Happened, Leader, Project, Quest, Room, Task, User } from "../../src/types.ts"
 import { AVATARS } from "../../src/level.ts"
 import { BEING_IDS } from "../../src/web/game/sigil/being.ts"
-import { beingStateFor, buildHeroRecord, LeadersView, pickBeingForLeader, TavernFeed } from "../../src/web/game/heroes.tsx"
+import { beingStateFor, buildHeroRecord, LeadersView, pickBeingForLeader } from "../../src/web/game/heroes.tsx"
 import { HistoryPage, HistoryTable, HistoryView } from "../../src/web/game/history.tsx"
 import { buildRelics, oneSentence, relicSpecForQuest, TrophyHallView } from "../../src/web/game/trophies.tsx"
 
@@ -341,14 +341,6 @@ const allTasks: Task[] = [
   },
 ]
 
-const tavernEntries: Tavern[] = [
-  { id: "tv-1", project: project.id, quest: "q-fin-20", from: "lead-sable", kind: "leader", text: "Print styles are live; wide tables now wrap instead of clipping on A4.", at: ago(1600) },
-  { id: "tv-2", project: project.id, quest: "q-run-1", from: "lead-kestrel", kind: "leader", text: "Heads up: weekly reading totals share stats helpers — keep exports compatible.", at: ago(120) },
-  { id: "tv-3", project: project.id, from: "u-owner", kind: "you", text: "Keep the mobile chart legible at 360 px with zero horizontal scroll.", at: ago(90) },
-  { id: "tv-4", project: project.id, quest: "q-run-1", from: "lead-sable", kind: "leader", text: "On it — checking 360 and 390 px before the Angel.", at: ago(70) },
-  { id: "tv-5", project: project.id, from: "ichor", kind: "ichor", text: "Sable reached level 9.", at: ago(50) },
-]
-
 // ==========================================================================
 // 1. PURE SSR & LOGIC CHECKS
 // ==========================================================================
@@ -397,36 +389,7 @@ const tavernEntries: Tavern[] = [
   need(archChosenHtml.includes("Bring back") && archChosenHtml.includes('open=""'), "Chosen archived Leader must open archived fold and show Bring back")
 }
 
-// 1b. Tavern: empty, rich with quest topics, archived, >100 window with chosen, guest
-{
-  const emptyHtml = renderToStaticMarkup(createElement(TavernFeed, { project, entries: [], leaders, quests: allQuests }))
-  need(emptyHtml.includes("The tavern is quiet"), "Empty tavern missing quiet message")
-
-  const guestHtml = renderToStaticMarkup(createElement(TavernFeed, { project, entries: tavernEntries, leaders, quests: allQuests, guest: true }))
-  need(!guestHtml.includes("Write into the tavern") && !guestHtml.includes("Print styles are live"), "Guest must not see tavern notes or form")
-
-  const richHtml = renderToStaticMarkup(createElement(TavernFeed, { project, entries: tavernEntries, leaders, quests: allQuests, me: ownerUser }))
-  need([0, 1].every(i => richHtml.includes(`data-being="${BEING_IDS[leaders[i]!.avatar - 1]}"`)), "Tavern must render Leader Beings instead of old shield signs")
-  need(richHtml.includes("Print-ready shared notes") && richHtml.includes("#20"), "Tavern must show what quest the talk was about")
-  need(richHtml.includes("Redesign weekly reading progress view") && richHtml.includes("#21"), "Tavern missing active quest topic")
-  need(richHtml.includes('aria-label="Write into the tavern"'), "Tavern missing write textarea")
-
-  const archHtml = renderToStaticMarkup(createElement(TavernFeed, { project: { ...project, archived: ago(10) }, entries: tavernEntries, leaders, quests: allQuests }))
-  need(!archHtml.includes('aria-label="Write into the tavern"'), "Archived project must hide tavern write form")
-
-  const many: Tavern[] = Array.from({ length: 120 }, (_, i) => ({
-    id: `tv-many-${i}`,
-    project: project.id,
-    from: "lead-sable",
-    kind: "leader",
-    text: `Entry number ${i}`,
-    at: ago(1200 - i),
-  }))
-  const winHtml = renderToStaticMarkup(createElement(TavernFeed, { project, entries: many, leaders, quests: allQuests, chosen: "tv-many-5" }))
-  need(winHtml.includes("Entry number 5"), "Tavern window must include chosen early entry")
-}
-
-// 1c. Trophy Hall: centerpiece, month & campaign grouping, oneSentence, Try it, guest room filtering, 60 relics pagination
+// 1b. Trophy Hall: centerpiece, month & campaign grouping, oneSentence, Try it, guest room filtering, 60 relics pagination
 {
   need(oneSentence("First sentence here. Second sentence ignored.") === "First sentence here.", "oneSentence must extract first sentence")
 
@@ -548,7 +511,7 @@ const tavernEntries: Tavern[] = [
   checkAllBarsAddUp(legTableHtml, 1, "legacy quest")
 }
 
-console.log("SSR & logic checks passed (Heroes, Tavern, Trophy Hall, History).")
+console.log("SSR & logic checks passed (Heroes, Trophy Hall, History).")
 
 // ==========================================================================
 // 2. LIVE HEADLESS CHROMIUM TESTS (360/390/1440, dark/light, keyboard, 60 quests @ 4x CPU)
@@ -616,7 +579,7 @@ writeFileSync(
 import { useMemo, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { history, past } from ${JSON.stringify(join(REPO, "src/history.ts"))}
-import { LeadersView, TavernFeed } from ${JSON.stringify(join(REPO, "src/web/game/heroes.tsx"))}
+import { LeadersView } from ${JSON.stringify(join(REPO, "src/web/game/heroes.tsx"))}
 import { TrophyHallView } from ${JSON.stringify(join(REPO, "src/web/game/trophies.tsx"))}
 import { HistoryPage } from ${JSON.stringify(join(REPO, "src/web/game/history.tsx"))}
 import { TipAnnouncer } from ${JSON.stringify(join(REPO, "src/web/game/kit.tsx"))}
@@ -626,7 +589,6 @@ const DATA = (window as any).__HEROES_DATA__
 function Harness() {
   const [hash, setHash] = useState(() => location.hash.slice(1) || "heroes")
   const [leadersState, setLeadersState] = useState(DATA.leaders)
-  const [tavernState, setTavernState] = useState(DATA.tavern)
 
   window.addEventListener("hashchange", () => setHash(location.hash.slice(1) || "heroes"), { once: true })
 
@@ -653,10 +615,6 @@ function Harness() {
     setLeadersState((prev: any[]) => prev.map(l => l.id === lid ? { ...l, archived: archived ? DATA.now : undefined } : l))
     return true
   }
-  const onSendTavern = (text: string) => {
-    setTavernState((prev: any[]) => [...prev, { id: "tv-new-" + prev.length, project: DATA.project.id, from: DATA.owner.id, kind: "you", text, at: DATA.now }])
-    return true
-  }
 
   return (
     <div style={{ minHeight: "100dvh", padding: hash.startsWith("history") ? 0 : "12px 14px" }}>
@@ -674,16 +632,6 @@ function Harness() {
           onForgetMemory={onForgetMemory}
           onForgetSkill={onForgetSkill}
           onArchive={onArchive}
-        />
-      )}
-      {hash === "tavern" && (
-        <TavernFeed
-          project={DATA.project}
-          entries={tavernState}
-          leaders={leadersState}
-          quests={DATA.quests}
-          me={DATA.owner}
-          onSend={onSendTavern}
         />
       )}
       {hash === "trophies" && (
@@ -728,7 +676,6 @@ function Harness() {
       {hash === "guest" && (
         <div style={{ display: "grid", gap: 16 }}>
           <LeadersView project={DATA.project} leaders={leadersState} quests={DATA.quests} tasks={DATA.tasks} guest now={DATA.now} />
-          <TavernFeed project={DATA.project} entries={tavernState} leaders={leadersState} quests={DATA.quests} guest />
           <TrophyHallView project={DATA.project} room={DATA.room} quests={DATA.quests} leaders={leadersState} rooms={[DATA.room]} guest now={DATA.now} />
         </div>
       )}
@@ -754,6 +701,7 @@ const cssBundle = [
   readFileSync(join(REPO, "src/web/style.css"), "utf8"),
   readFileSync(join(REPO, "src/web/game/kit.css"), "utf8"),
   readFileSync(join(REPO, "src/web/game/heroes.css"), "utf8"),
+  readFileSync(join(REPO, "src/web/game/notes.css"), "utf8"),
   readFileSync(join(REPO, "src/web/game/trophies.css"), "utf8"),
   readFileSync(join(REPO, "src/web/game/history.css"), "utf8"),
   `html, body { height: auto; min-height: 100%; overflow-y: auto; overflow-x: hidden; } #app { height: auto; min-height: 100%; }`,
@@ -786,7 +734,6 @@ const payloadJson = JSON.stringify({
   leaders,
   quests: allQuests,
   tasks: allTasks,
-  tavern: tavernEntries,
   quests60,
   tasks60,
   now: NOW,
@@ -919,7 +866,7 @@ try {
   }
 
   // 2a. Layout, overflow, tap-target, and input font-size audit across 360, 390, 1440 x dark & light
-  const views = ["heroes", "tavern", "trophies", "history", "guest"] as const
+  const views = ["heroes", "trophies", "history", "guest"] as const
   const matrix: [number, number, "dark" | "light"][] = [
     [360, 800, "dark"],
     [390, 844, "dark"],
@@ -1039,26 +986,6 @@ try {
   }
 
   {
-    // Tavern: type and submit note, head <= 120px on phone
-    const p = await openView("tavern", 390, 844, "dark")
-    const headH = await p.evalJs<number>(`Math.round(document.querySelector(".gh-topbar").getBoundingClientRect().height)`)
-    need(headH <= 120, `Tavern phone head must be <= 120px, got ${headH}px`)
-    const countBefore = await p.evalJs<number>(`document.querySelectorAll(".gh-tavern-entry").length`)
-    await p.evalJs(`(() => {
-      const ta = document.querySelector(".gh-tavern-input");
-      ta.focus();
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
-      setter.call(ta, "Check mobile font sizes before shipping.");
-      ta.dispatchEvent(new Event("input", { bubbles: true }));
-    })()`)
-    await p.evalJs(`document.querySelector(".gh-tavern-form button[type='submit']").click()`)
-    await Bun.sleep(100)
-    const countAfter = await p.evalJs<number>(`document.querySelectorAll(".gh-tavern-entry").length`)
-    need(countAfter === countBefore + 1, `Submitting tavern form must append entry (${countBefore} -> ${countAfter})`)
-    await p.close()
-  }
-
-  {
     // Trophy Hall: phone head <= 120px, >= 3 relics per shelf row on phone, tap shelf relic lifts into Sheet & Escape closes
     const p = await openView("trophies", 390, 844, "dark")
     const hallGeo = await p.evalJs<{ headH: number; sameRowCount: number }>(`(() => {
@@ -1101,7 +1028,7 @@ try {
     need(expandedRows >= 1, "Clicking a History SVG chart bar must expand that quest row in the table")
     await p.close()
   }
-  console.log("Interactive browser tests passed (240px Hero, ArrowDown flip, every-being picker, quiet Forget, Tavern send, 3-up Trophy shelves + Sheet, History SVG tooltip+click).")
+  console.log("Interactive browser tests passed (240px Hero, ArrowDown flip, every-being picker, quiet Forget, 3-up Trophy shelves + Sheet, History SVG tooltip+click).")
 
   // 2c. 60-quest performance test under 4x CPU throttling
   {

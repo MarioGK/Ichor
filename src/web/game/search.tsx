@@ -9,6 +9,7 @@ import type { Project, Quest, Room } from "../../types.ts"
 import { addIsOpen, openAdd, parseRepoInput } from "../add.tsx"
 import { feel } from "../effects/feel.ts"
 import { onFound, order, useLive, type State } from "../live.ts"
+import { resolveNoteRoute } from "../routes.ts"
 import { questPath } from "../ui.tsx"
 import { busy, go, over, short, Tile } from "../ui.tsx"
 import { BeingArt, SvgArt } from "./art.tsx"
@@ -67,7 +68,7 @@ const isApple = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test
 
 export type SearchGroupKind = "move" | "quest" | "hero" | "setting" | "message" | "task" | "result" | "tavern" | "memory"
 
-const GROUP_LABELS: Record<SearchGroupKind, string> = {
+export const GROUP_LABELS: Record<SearchGroupKind, string> = {
   move: "Moves",
   quest: "Quests",
   hero: "Heroes",
@@ -75,7 +76,7 @@ const GROUP_LABELS: Record<SearchGroupKind, string> = {
   message: "Messages",
   task: "Tasks",
   result: "Results",
-  tavern: "Tavern",
+  tavern: "Notes",
   memory: "Memory",
 }
 
@@ -87,7 +88,7 @@ const KIND_ICONS: Record<SearchGroupKind, AnyUiIconName> = {
   message: "chat",
   task: "list",
   result: "trophy",
-  tavern: "room",
+  tavern: "note",
   memory: "note",
 }
 
@@ -683,7 +684,16 @@ export function SearchPanel({ project, room, live: propLive, onOpenQuota }: Sear
       }
       return base
     }
-    if (hit.kind === "tavern") return `w/${hit.project}/tavern/${hit.id}`
+    if (hit.kind === "tavern") {
+      return resolveNoteRoute({
+        projectId: hit.project,
+        noteId: hit.id,
+        questId: hit.quest,
+        entries: live.tavern,
+        quests: live.quest,
+        rooms: live.room,
+      })
+    }
     if (hit.kind === "memory") {
       const leaderId =
         hit.leader ??

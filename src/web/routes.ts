@@ -1,4 +1,5 @@
 /** Single table of all routed pages in Ichor, free of React and of the DOM. */
+import type { Quest, Room, Tavern } from "../types.ts"
 
 export type Who = "owner" | "guest" | "both"
 export type PageKind = "chat" | "servers" | "folder" | "settings" | "setup" | "history" | "world"
@@ -11,7 +12,6 @@ export const routes = [
   { name: "workspace-chat", pattern: "w/:workspace/chat", who: "owner", page: "chat", view: "chat" },
   { name: "workspace-board", pattern: "w/:workspace/board", who: "owner", page: "chat", view: "board" },
   { name: "workspace-leaders", pattern: "w/:workspace/leaders", who: "owner", page: "chat", view: "board" },
-  { name: "workspace-tavern", pattern: "w/:workspace/tavern", who: "owner", page: "chat", view: "board" },
   { name: "workspace-trophies", pattern: "w/:workspace/trophies", who: "owner", page: "chat", view: "board" },
   { name: "workspace-history", pattern: "w/:workspace/history", who: "owner", page: "history", view: "page" },
   { name: "workspace-quest", pattern: "w/:workspace/quest/:quest", who: "owner", page: "chat", view: "quest" },
@@ -123,7 +123,7 @@ export function parseRoute(hash: string): Route {
     return { name: def.name, at: "home", id: "", view: "", quest: "", matched: true }
   }
 
-  // 2. Recognized sub-paths of table routes (message focus, board/leader/tavern jump, quest target, settings section).
+  // 2. Recognized sub-paths of table routes (message focus, board/leader/trophies jump, history notes, old tavern links, quest target, settings section).
   const [at = "", id = "", view = "", quest = "", ...rest] = segs
   if ((at === "w" || at === "r") && id) {
     const space = at === "w" ? "workspace" : "room"
@@ -131,9 +131,21 @@ export function parseRoute(hash: string): Route {
       const name = `${space}-chat` as RouteName
       if (name in routeByName) return { name, at, id, view: "chat", quest, matched: true }
     }
-    if ((view === "board" || (at === "w" && (view === "leaders" || view === "tavern" || view === "trophies"))) && segs.length === 4 && quest) {
+    if ((view === "board" || (at === "w" && (view === "leaders" || view === "trophies"))) && segs.length === 4 && quest) {
       const name = `${space}-${view}` as RouteName
       if (name in routeByName) return { name, at, id, view, quest, matched: true }
+    }
+    if (at === "w" && view === "history" && segs.length === 4 && quest) {
+      let note = quest
+      try { note = decodeURIComponent(quest) } catch {}
+      return { name: "workspace-history", at: "w", id, view: "history", quest: note, matched: true }
+    }
+    if (at === "w" && view === "tavern" && segs.length <= 4) {
+      let note = "notes"
+      if (segs.length === 4 && quest) {
+        try { note = decodeURIComponent(quest) } catch { note = quest }
+      }
+      return { name: "workspace-history", at: "w", id, view: "history", quest: note, matched: true }
     }
     if (view === "quest" && quest && rest.length > 0) {
       const name = `${space}-quest` as RouteName
@@ -145,6 +157,72 @@ export function parseRoute(hash: string): Route {
   }
 
   return { name: "home", at: "home", id: "", view: "", quest: "", matched: false }
+}
+
+/** Sorts notes newest first, with a deterministic tie-breaker. */
+export function sortNotesNewestFirst(entries: readonly Tavern[]): Tavern[] {
+  return [...entries].sort((a, b) => b.at - a.at || b.id.localeCompare(a.id))
+}
+
+/** Notes belonging to one quest of a project, newest first. */
+export function questNotes(entries: readonly Tavern[], projectId: string, questId: string): Tavern[] {
+  return sortNotesNewestFirst(entries.filter(t => t.project === projectId && t.quest === questId))
+}
+
+/** Notes of a project that have no quest or whose quest is no longer there, newest first. */
+export function historyNotes(
+  entries: readonly Tavern[],
+  projectId: string,
+  quests: readonly Pick<Quest, "id" | "project">[],
+): Tavern[] {
+  const known = new Set<string>()
+  for (const q of quests) {
+    if (q.project === projectId) known.add(q.id)
+  }
+  return sortNotesNewestFirst(entries.filter(t => t.project === projectId && (!t.quest || !known.has(t.quest))))
+}
+
+/**
+ * Pure resolution from an old Tavern link (`w/ID/tavern`, `w/ID/tavern/NOTE`),
+ * a History note link (`w/ID/history/notes`, `w/ID/history/NOTE`), or a search hit
+ * to its canonical destination hash (without leading `#`).
+ */
+export function resolveNoteRoute({
+  projectId,
+  noteId,
+  questId,
+  entries,
+  quests,
+  rooms,
+}: {
+  projectId: string
+  noteId?: string
+  questId?: string
+  entries: readonly Tavern[]
+  quests: readonly Pick<Quest, "id" | "project" | "room">[]
+  rooms?: readonly Pick<Room, "id">[]
+}): string {
+  if (!noteId || noteId === "notes") return `w/${projectId}/history/notes`
+
+  const note = entries.find(t => t.project === projectId && t.id === noteId)
+  const targetQuestId = note?.quest ?? questId
+
+  if (targetQuestId) {
+    const q = quests.find(x => x.project === projectId && x.id === targetQuestId)
+    if (q) {
+      const room = q.room
+        ? (rooms ? rooms.find(r => r.id === q.room) : { id: q.room })
+        : undefined
+      const base = room ? `r/${room.id}/quest/${q.id}` : `w/${q.project}/quest/${q.id}`
+      return `${base}/note/${encodeURIComponent(noteId)}`
+    }
+  }
+
+  if (note || questId !== undefined) {
+    return `w/${projectId}/history/${encodeURIComponent(noteId)}`
+  }
+
+  return `w/${projectId}/history/notes`
 }
 
 /** Resolves which route name is allowed and openable for the current user and loaded spaces. */
