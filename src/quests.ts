@@ -1152,7 +1152,7 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
   const learned = { memory: texts(a.learned?.memory, 8, 300), skills: list(a.learned?.skills, 4).map(s => ({ name: clean(s?.name, 60), text: clean(s?.text, 1_500) })).filter(s => s.name && s.text) }
   const ev: Event[] = [{ what: "passed", n: after.round, server: judge.server }, ...(p.push === "alone" ? [{ what: "pushing" as const }] : [])]
   const next = move(after, { judge, built, evidence, ...(shots && { shots }), learned, tries: 0, state: p.push === "alone" ? "pushing" : "push?", why: undefined }, ...ev)
-  if (next?.state === "push?") about(next, "push", short(next, "passed the Judge and waits for your push"), next.commit ?? "", times(next, "passed"))
+  if (next?.state === "push?") about(next, "push", `${short(next, "passed the Judge and waits for your push")}${next.built ? ` ${next.built}` : ""}`, next.commit ?? "", times(next, "passed"))
 }
 
 /** Back to the party, three rounds, and then to the God with what was tried. */
@@ -1179,7 +1179,7 @@ function deliver(p: Project, q: Quest): Kept | undefined {
   goingState.delete(now.id)
   const built = now.built || builtFrom(tasksOf(now))
   const done = writeQuest(now, { built, state: "delivered", before: undefined, behind: undefined, ended: Date.now(), why: undefined, closed: false, cleaned: false }, { what: "delivered" })
-  about(done, "done", short(done, "is delivered"), done.commit ?? "", times(done, "delivered"))
+  about(done, "done", `${short(done, "is delivered")}${built ? ` ${built}` : ""}`, done.commit ?? "", times(done, "delivered"))
   // Another God asked for it: its chat hears it too.
   const asker = done.by ? get("project", done.by) : undefined
   if (asker) tellChat(`told-${done.id}`, asker.id, `${p.name} delivered what was asked for: ${done.title}.${built ? ` ${built}` : ""}`.trim())
