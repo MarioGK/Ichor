@@ -658,7 +658,14 @@ function extractHtmlLinks(content: string): { href: string; kind: "html-icon" | 
 
 const BADGE_PATH = /(?:^|[/_.-])(badges?|shields?|coverage|codecov|coveralls|travis|circleci|build[-_]?status|ci[-_]?status|github[-_]?actions|license|downloads|sponsor|donate|patreon|opencollective)(?:[/_.-]|$)/i
 const BADGE_ALT = /\b(badge|build|ci|status|coverage|license|version|downloads|stars|passing|failing|workflow|npm|pypi|crates|release|discord|twitter|sponsor|donate)\b/i
-const README_LOGO_ALT = /\b(logo|logomark|icon|favicon|brand|brandmark|emblem)\b/i
+const README_LOGO_WORDS = new Set(["logo", "logomark", "icon", "favicon", "brand", "brandmark", "emblem"])
+const README_LOGO_FILLERS = new Set([
+  "the", "our", "a", "of", "for",
+  "project", "repo", "repository", "app", "application", "site", "web",
+  "official", "main", "primary", "mark", "wordmark", "symbol",
+  "light", "dark", "white", "black", "color", "colour", "mono", "monochrome", "theme", "mode",
+  "image", "img", "svg", "png",
+])
 const README_NON_LOGO_ALT = /\b(screenshot|screen[-_ ]?shot|diagram|architecture|flowchart|preview|demo|screencast|recording)\b/i
 
 function isBadge(src: string, alt: string): boolean {
@@ -668,9 +675,37 @@ function isBadge(src: string, alt: string): boolean {
   return false
 }
 
-function isReadmeLogoAlt(alt: string): boolean {
+function isReadmeLogoAlt(alt: string, repo = ""): boolean {
   const a = alt.trim()
-  return !!a && README_LOGO_ALT.test(a) && !README_NON_LOGO_ALT.test(a)
+  if (!a || README_NON_LOGO_ALT.test(a)) return false
+  const tokens = a.toLowerCase().replace(/['’]s\b/g, "").match(/[\p{L}\p{N}]+/gu)
+  if (!tokens?.length || !tokens.some(t => README_LOGO_WORDS.has(t))) return false
+  const isPlain = (ts: readonly string[]) => ts.every(t => README_LOGO_WORDS.has(t) || README_LOGO_FILLERS.has(t))
+  if (isPlain(tokens)) return true
+
+  const repoTokens = repo.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+  if (!repoTokens.length) return false
+  const repoCompact = repoTokens.join("")
+
+  for (let i = 0; i <= tokens.length - repoTokens.length; i++) {
+    let ok = true
+    for (let j = 0; j < repoTokens.length; j++) {
+      if (tokens[i + j] !== repoTokens[j]) { ok = false; break }
+    }
+    if (ok) {
+      const rest = [...tokens.slice(0, i), ...tokens.slice(i + repoTokens.length)]
+      if (rest.some(t => README_LOGO_WORDS.has(t)) && isPlain(rest)) return true
+    }
+  }
+  if (repoTokens.length > 1) {
+    for (let i = 0; i < tokens.length; i++) {
+      if (tokens[i] === repoCompact) {
+        const rest = [...tokens.slice(0, i), ...tokens.slice(i + 1)]
+        if (rest.some(t => README_LOGO_WORDS.has(t)) && isPlain(rest)) return true
+      }
+    }
+  }
+  return false
 }
 
 function isReadmeOnlyUnnamed(c: Candidate): boolean {
@@ -805,7 +840,7 @@ export function candidates(
       const imgPlace = matchPlace(dirOf(hit.entry.path))
       add(
         hit.entry, "readme", named ? named.rank : 7, imgPlace?.placeRank ?? 2,
-        named?.variant ?? variant, !!named, imgPlace?.pkg, isReadmeLogoAlt(hit.alt),
+        named?.variant ?? variant, !!named, imgPlace?.pkg, isReadmeLogoAlt(hit.alt, repo),
       )
     }
   }
@@ -905,12 +940,12 @@ function shapeOf(f: LogoFile): { tier: number; nearlySquare: boolean } | undefin
   const isSvg = f.type === "image/svg+xml"
   if (f.w === undefined || f.h === undefined) {
     // Dimensionless SVG goes in the wide/fallback SVG tier.
-    return isSvg ? { tier: 2, nearlySquare: false } : undefined
+    return isSvg ? { tier: 1, nearlySquare: false } : undefined
   }
   const ratio = Math.max(f.w / f.h, f.h / f.w)
-  if (ratio <= 1.2) return { tier: isSvg ? 0 : 1, nearlySquare: true }
+  if (ratio <= 1.2) return { tier: isSvg ? 0 : 2, nearlySquare: true }
   // Wide wordmark up to 4:1 (reject tall vertical screenshots and banners wider than 4:1).
-  if (f.w >= f.h && ratio <= 4) return { tier: isSvg ? 2 : 3, nearlySquare: false }
+  if (f.w >= f.h && ratio <= 4) return { tier: isSvg ? 1 : 3, nearlySquare: false }
   return undefined
 }
 
@@ -931,7 +966,7 @@ function compareRanked(a: Ranked, b: Ranked): number {
   if (a.readmeUnnamed !== b.readmeUnnamed) return a.readmeUnnamed ? 1 : -1
   if (a.shapeTier !== b.shapeTier) return a.shapeTier - b.shapeTier
   // Within square rasters: prefer the largest square picture first, then name, place and variant.
-  if (a.shapeTier === 1) {
+  if (a.shapeTier === 2) {
     if (b.minDim !== a.minDim) return b.minDim - a.minDim
     if (b.area !== a.area) return b.area - a.area
     if (a.item.cand.nameRank !== b.item.cand.nameRank) return a.item.cand.nameRank - b.item.cand.nameRank
@@ -945,15 +980,6 @@ function compareRanked(a: Ranked, b: Ranked): number {
   if (b.minDim !== a.minDim) return b.minDim - a.minDim
   if (b.area !== a.area) return b.area - a.area
   return a.item.cand.path.localeCompare(b.item.cand.path)
-}
-
-function sameMonoRank(a: Ranked, b: Ranked): boolean {
-  return a.readmeUnnamed === b.readmeUnnamed
-    && a.shapeTier === b.shapeTier
-    && a.item.cand.nameRank === b.item.cand.nameRank
-    && a.item.cand.placeRank === b.item.cand.placeRank
-    && a.variantRank === b.variantRank
-    && (a.shapeTier !== 1 || (a.minDim === b.minDim && a.area === b.area))
 }
 
 function pickNotifyIcon(show: LogoFile | undefined, pool: readonly LogoFile[]): LogoFile | undefined {
@@ -1001,21 +1027,20 @@ export function choice(items: readonly CandidateFile[], opts: { repo?: string } 
   // 1. Known starter-template default of a framework.
   if (top.framework) unsure = true
   // 2. Picture known only from the README and not named like a logo must be really about square
-  //    and have further evidence (such as alt text mentioning logo or icon).
+  //    and have further evidence (such as alt text naming the repo or a plain logo/icon word).
   if (!unsure && top.readmeUnnamed && !(top.nearlySquare && top.item.cand.readmeLogoAlt)) {
     unsure = true
   }
-  // 3. Monorepo has different pictures of the same rank in several packages and nothing at root or usual place.
+  // 3. Monorepo has different non-framework logos in several packages and nothing at root or usual place.
   const nonFramework = unique.filter(r => !r.framework)
-  if (!unsure && top.item.cand.pkg && !nonFramework.some(r => !r.item.cand.pkg)) {
-    const tied = nonFramework.some(r => r.item.cand.pkg && r.item.cand.pkg !== top.item.cand.pkg && r.item.file.id !== top.item.file.id && sameMonoRank(top, r))
-    if (tied) unsure = true
+  const confidentLogos = nonFramework.filter(r => !r.readmeUnnamed || (r.nearlySquare && !!r.item.cand.readmeLogoAlt))
+  if (!unsure && top.item.cand.pkg && !confidentLogos.some(r => !r.item.cand.pkg)) {
+    const otherPkg = confidentLogos.some(r => r.item.cand.pkg && r.item.cand.pkg !== top.item.cand.pkg && r.item.file.id !== top.item.file.id)
+    if (otherPkg) unsure = true
   }
 
   const found = unsure ? undefined : top.item.file
-  const notifyPool = nonFramework
-    .filter(r => !r.readmeUnnamed || (r.nearlySquare && r.item.cand.readmeLogoAlt))
-    .map(r => r.item.file)
+  const notifyPool = confidentLogos.map(r => r.item.file)
   const icon = pickNotifyIcon(found, notifyPool)
   return { ...(found && { found }), list, ...(icon && { icon }) }
 }
@@ -1382,58 +1407,95 @@ const REFRESH_MS = 10 * 60_000
 const RETRY_MS = 60_000
 const LOOP_MS = 15_000
 
-const dueAt = new Map<string, number>()
-const fails = new Map<string, number>()
-const seenUrl = new Map<string, string>()
-const seenDelivered = new Set<string>()
-let wakeLoop = () => {}
-
-function scheduleNow(projectId: string) {
-  dueAt.set(projectId, 0)
-  fails.delete(projectId)
-  wakeLoop()
-}
-
-function onChange(c: Change) {
-  if ("gone" in c) {
-    if (c.kind === "project") { dueAt.delete(c.gone); fails.delete(c.gone); seenUrl.delete(c.gone) }
-    return
-  }
-  if (c.kind === "project") {
-    const key = `${c.doc.url}\0${c.doc.branch}`
-    const prev = seenUrl.get(c.doc.id)
-    seenUrl.set(c.doc.id, key)
-    if (!c.doc.archived && (prev === undefined ? !c.doc.logo?.mark : prev !== key)) scheduleNow(c.doc.id)
-  } else if (c.kind === "quest" && c.doc.state === "delivered" && !seenDelivered.has(c.doc.id)) {
-    seenDelivered.add(c.doc.id)
-    scheduleNow(c.doc.project)
-  }
-}
-
 /** Background loop started alongside the other loops in main.ts. */
-export async function logos(): Promise<never> {
+export async function logos(opts?: {
+  scan?: (p: Project) => Promise<Logo | undefined>
+  signal?: AbortSignal
+  loopMs?: number
+  refreshMs?: number
+  retryMs?: number
+}): Promise<void> {
+  const scanFn = opts?.scan ?? scan
+  const signal = opts?.signal
+  const loopMs = opts?.loopMs ?? LOOP_MS
+  const refreshMs = opts?.refreshMs ?? REFRESH_MS
+  const retryMs = opts?.retryMs ?? RETRY_MS
+
+  const dueAt = new Map<string, number>()
+  const fails = new Map<string, number>()
+  const reqSeq = new Map<string, number>()
+  const seenUrl = new Map<string, string>()
+  const seenDelivered = new Set<string>()
+  let wakeLoop = () => {}
+  let woken = false
+
+  function scheduleNow(projectId: string) {
+    dueAt.set(projectId, 0)
+    fails.delete(projectId)
+    reqSeq.set(projectId, (reqSeq.get(projectId) ?? 0) + 1)
+    woken = true
+    wakeLoop()
+  }
+
+  function onChange(c: Change) {
+    if ("gone" in c) {
+      if (c.kind === "project") {
+        dueAt.delete(c.gone)
+        fails.delete(c.gone)
+        reqSeq.delete(c.gone)
+        seenUrl.delete(c.gone)
+      }
+      return
+    }
+    if (c.kind === "project") {
+      const key = `${c.doc.url}\0${c.doc.branch}`
+      const prev = seenUrl.get(c.doc.id)
+      seenUrl.set(c.doc.id, key)
+      if (!c.doc.archived && (prev === undefined ? !c.doc.logo?.mark : prev !== key)) scheduleNow(c.doc.id)
+    } else if (c.kind === "quest" && c.doc.state === "delivered" && !seenDelivered.has(c.doc.id)) {
+      seenDelivered.add(c.doc.id)
+      scheduleNow(c.doc.project)
+    }
+  }
+
   for (const p of all("project")) seenUrl.set(p.id, `${p.url}\0${p.branch}`)
   for (const q of all("quest")) if (q.state === "delivered") seenDelivered.add(q.id)
-  listen(onChange)
-  for (;;) {
-    const now = Date.now()
-    for (const p of all("project")) {
-      if (p.archived) continue
-      const next = dueAt.get(p.id) ?? (p.logo?.mark ? (p.logo.at ?? 0) + REFRESH_MS : 0)
-      if (next > now) continue
-      const res = await scan(p).catch(e => { console.error("Logo:", p.name, e); return undefined })
-      if (res) {
-        fails.delete(p.id)
-        dueAt.set(p.id, Date.now() + REFRESH_MS)
-      } else {
-        const n = (fails.get(p.id) ?? 0) + 1
-        fails.set(p.id, n)
-        dueAt.set(p.id, Date.now() + Math.min(REFRESH_MS, RETRY_MS * Math.min(n, 10)))
+  const off = listen(onChange)
+  const onAbort = () => wakeLoop()
+  signal?.addEventListener("abort", onAbort, { once: true })
+
+  try {
+    while (!signal?.aborted) {
+      woken = false
+      const now = Date.now()
+      for (const p of all("project")) {
+        if (signal?.aborted) break
+        if (p.archived) continue
+        const next = dueAt.get(p.id) ?? (p.logo?.mark ? (p.logo.at ?? 0) + refreshMs : 0)
+        if (next > now) continue
+        const seq = reqSeq.get(p.id) ?? 0
+        const res = await scanFn(p).catch(e => { console.error("Logo:", p.name, e); return undefined })
+        if (signal?.aborted) break
+        if (!seenUrl.has(p.id)) continue
+        if ((reqSeq.get(p.id) ?? 0) !== seq) continue
+        if (res) {
+          fails.delete(p.id)
+          dueAt.set(p.id, Date.now() + refreshMs)
+        } else {
+          const n = (fails.get(p.id) ?? 0) + 1
+          fails.set(p.id, n)
+          dueAt.set(p.id, Date.now() + Math.min(refreshMs, retryMs * Math.min(n, 10)))
+        }
       }
+      if (signal?.aborted) break
+      if (woken) continue
+      await new Promise<void>(done => {
+        const t = setTimeout(() => { wakeLoop = () => {}; done() }, loopMs)
+        wakeLoop = () => { clearTimeout(t); wakeLoop = () => {}; done() }
+      })
     }
-    await new Promise<void>(done => {
-      const t = setTimeout(() => { wakeLoop = () => {}; done() }, LOOP_MS)
-      wakeLoop = () => { clearTimeout(t); wakeLoop = () => {}; done() }
-    })
+  } finally {
+    signal?.removeEventListener("abort", onAbort)
+    off()
   }
 }

@@ -315,7 +315,7 @@ try {
   const viteOwnChoice = logo.choice([{ cand: viteCands[0]!, file: { id: "2".repeat(64), type: "image/svg+xml", size: 800, w: 32, h: 32, path: "public/vite.svg" } }], { repo: "vite" })
   need(viteOwnChoice.found?.path === "public/vite.svg", "vite.svg should be confident when repo is named vite.")
 
-  // UNSURE: Monorepo with different pictures of same rank in several packages and nothing at root/usual place.
+  // UNSURE: Monorepo with different non-framework logos in several packages and nothing at root/usual place.
   const monoEntries = [entry("apps/admin/public/logo.svg", 1), entry("apps/store/public/logo.svg", 2)]
   const monoCands = logo.candidates(monoEntries, { repo: "shop" })
   const monoTie = logo.choice([
@@ -329,6 +329,53 @@ try {
     { cand: monoCands[1]!, file: { id: "a".repeat(64), type: "image/svg+xml", size: 500, w: 64, h: 64, path: monoCands[1]!.path } },
   ], { repo: "shop" })
   need(monoSame.found?.id === "a".repeat(64) && monoSame.list.length === 1, "Identical monorepo logos should deduplicate and be confident.")
+
+  // Different pixel sizes, different name ranks, different place ranks/shapes across packages (including web/ vs client/) must all be UNSURE.
+  {
+    // 512x512 vs 256x256 in different packages
+    const sizeCands = logo.candidates([entry("apps/admin/public/logo.png", 1), entry("apps/store/public/logo.png", 2)], { repo: "shop" })
+    const sizeCh = logo.choice([
+      { cand: sizeCands.find(c => c.path === "apps/admin/public/logo.png")!, file: { id: "1".repeat(64), type: "image/png", size: 4000, w: 512, h: 512, path: "apps/admin/public/logo.png" } },
+      { cand: sizeCands.find(c => c.path === "apps/store/public/logo.png")!, file: { id: "2".repeat(64), type: "image/png", size: 2000, w: 256, h: 256, path: "apps/store/public/logo.png" } },
+    ], { repo: "shop" })
+    need(!sizeCh.found && sizeCh.list.length === 2, `Monorepo logo.png 512 vs 256 must be UNSURE: ${JSON.stringify(sizeCh)}`)
+
+    // logo.svg vs icon.svg in different packages
+    const nameCands = logo.candidates([entry("apps/admin/public/logo.svg", 1), entry("apps/store/public/icon.svg", 2)], { repo: "shop" })
+    const nameCh = logo.choice([
+      { cand: nameCands.find(c => c.path === "apps/admin/public/logo.svg")!, file: { id: "3".repeat(64), type: "image/svg+xml", size: 500, w: 64, h: 64, path: "apps/admin/public/logo.svg" } },
+      { cand: nameCands.find(c => c.path === "apps/store/public/icon.svg")!, file: { id: "4".repeat(64), type: "image/svg+xml", size: 500, w: 64, h: 64, path: "apps/store/public/icon.svg" } },
+    ], { repo: "shop" })
+    need(!nameCh.found && nameCh.list.length === 2, `Monorepo logo.svg vs icon.svg must be UNSURE: ${JSON.stringify(nameCh)}`)
+
+    // web/ vs client/ (different placeRank and shape)
+    const webClientCands = logo.candidates([entry("web/public/logo.svg", 1), entry("client/assets/icon.png", 2)], { repo: "shop" })
+    const webClientCh = logo.choice([
+      { cand: webClientCands.find(c => c.path === "web/public/logo.svg")!, file: { id: "5".repeat(64), type: "image/svg+xml", size: 500, w: 64, h: 64, path: "web/public/logo.svg" } },
+      { cand: webClientCands.find(c => c.path === "client/assets/icon.png")!, file: { id: "6".repeat(64), type: "image/png", size: 2000, w: 256, h: 256, path: "client/assets/icon.png" } },
+    ], { repo: "shop" })
+    need(!webClientCh.found && webClientCh.list.length === 2, `Monorepo web/ vs client/ must be UNSURE: ${JSON.stringify(webClientCh)}`)
+
+    // web/ vs apps/api/
+    const webApiCands = logo.candidates([entry("web/logo.svg", 1), entry("apps/api/logo.svg", 2)], { repo: "shop" })
+    const webApiCh = logo.choice([
+      { cand: webApiCands.find(c => c.path === "web/logo.svg")!, file: { id: "7".repeat(64), type: "image/svg+xml", size: 500, w: 64, h: 64, path: "web/logo.svg" } },
+      { cand: webApiCands.find(c => c.path === "apps/api/logo.svg")!, file: { id: "8".repeat(64), type: "image/svg+xml", size: 500, w: 64, h: 64, path: "apps/api/logo.svg" } },
+    ], { repo: "shop" })
+    need(!webApiCh.found && webApiCh.list.length === 2, `Monorepo web/ vs apps/api/ must be UNSURE: ${JSON.stringify(webApiCh)}`)
+
+    // Another package with ONLY a framework default does NOT make it unsure.
+    const monoFwCands = logo.candidates([
+      entry("apps/admin/public/logo.svg", 1),
+      entry("apps/store/index.html", 2, 100),
+      entry("apps/store/public/vite.svg", 3),
+    ], { repo: "shop", texts: { "apps/store/index.html": `<link rel="icon" href="/vite.svg">` } })
+    const monoFwCh = logo.choice([
+      { cand: monoFwCands.find(c => c.path === "apps/admin/public/logo.svg")!, file: { id: "9".repeat(64), type: "image/svg+xml", size: 500, w: 64, h: 64, path: "apps/admin/public/logo.svg" } },
+      { cand: monoFwCands.find(c => c.path === "apps/store/public/vite.svg")!, file: { id: sha256(TEMPLATE_BYTES.viteV5ViteSvg), type: "image/svg+xml", size: 500, w: 32, h: 32, path: "apps/store/public/vite.svg" } },
+    ], { repo: "shop" })
+    need(monoFwCh.found?.path === "apps/admin/public/logo.svg" && monoFwCh.list.length === 2, `Framework default in sibling package must not make real package logo UNSURE: ${JSON.stringify(monoFwCh)}`)
+  }
 
   // Ranking: neutral before -light/-dark, root/public before deeper, >4:1 dropped, max 12 in list.
   const rankCands = logo.candidates([
@@ -364,14 +411,39 @@ try {
     need(!ch.found && ch.list.length === 1, `README-only '${tc.label}' must be UNSURE (got found=${ch.found?.path}).`)
   }
 
-  // README-only unnamed picture that IS really about square AND has logo/icon alt text IS confident.
-  for (const [alt, w, h] of [["Acme logo", 256, 256], ["Acme icon", 100, 115]] as const) {
+  // README-only unnamed picture that IS really about square AND has alt text naming the repo or a plain logo/icon word IS confident.
+  for (const [repo, alt, w, h] of [
+    ["acme", "Acme logo", 256, 256],
+    ["acme", "Acme icon", 100, 115],
+    ["acme", "logo", 256, 256],
+    ["acme", "icon", 256, 256],
+    ["acme", "project logo", 256, 256],
+    ["my-app", "My App logo", 256, 256],
+    ["my-app", "MyApp icon", 256, 256],
+  ] as const) {
     const cands = logo.candidates([entry("README.md", 1, 100), entry("docs/hero.png", 2, 4000)], {
-      repo: "acme",
-      texts: { "README.md": `# Acme\n![${alt}](docs/hero.png)\n` },
+      repo,
+      texts: { "README.md": `# ${repo}\n![${alt}](docs/hero.png)\n` },
     })
-    const ch = logo.choice([{ cand: cands[0]!, file: { id: "c".repeat(64), type: "image/png", size: 4000, w, h, path: "docs/hero.png" } }], { repo: "acme" })
-    need(ch.found?.path === "docs/hero.png", `Square README picture with alt '${alt}' (${w}x${h}) should be confident.`)
+    const ch = logo.choice([{ cand: cands[0]!, file: { id: "c".repeat(64), type: "image/png", size: 4000, w, h, path: "docs/hero.png" } }], { repo })
+    need(ch.found?.path === "docs/hero.png", `Square README picture for '${repo}' with alt '${alt}' (${w}x${h}) should be confident.`)
+  }
+
+  // README-only square picture with a foreign brand or sponsor alt text must stay UNSURE (sigil kept, picture offered).
+  for (const [repo, alt, path] of [
+    ["acme", "Discord logo", "docs/discord.png"],
+    ["acme", "Vercel logo", "docs/vercel.png"],
+    ["acme", "Powered by Stripe logo", "docs/stripe.png"],
+    ["acme", "Sponsored by Fastly logo", "docs/fastly.png"],
+    ["stripe", "Powered by Stripe logo", "docs/partner.png"],
+  ] as const) {
+    const cands = logo.candidates([entry("README.md", 1, 100), entry(path, 2, 4000)], {
+      repo,
+      texts: { "README.md": `# ${repo}\n![${alt}](${path})\n` },
+    })
+    need(cands.length === 1 && cands[0]!.path === path, `Foreign/sponsor README case '${alt}' should still be offered in candidates.`)
+    const ch = logo.choice([{ cand: cands[0]!, file: { id: "c".repeat(64), type: "image/png", size: 4000, w: 256, h: 256, path } }], { repo })
+    need(!ch.found && ch.list.length === 1 && ch.list[0]!.path === path, `Square README picture with foreign/sponsor alt '${alt}' must be UNSURE and stay in list (got found=${ch.found?.path}).`)
   }
 
   // compareRanked: README-only unnamed SVG (both 900x600 and square 512x512) must rank behind named, manifest and index.html icons.
@@ -448,6 +520,38 @@ try {
       sqCh.list.map(f => f.path).join(",") === "public/icon-512.png,public/icon-192.png,public/logo.png,public/icon-128.png",
       `Wrong square raster size order: ${sqCh.list.map(f => f.path)}`,
     )
+  }
+
+  // shapeOf & compareRanked: a wide named SVG (up to 4:1) must beat square rasters (including 16x16 favicon.png and 512x512 PNG),
+  // while a square SVG still beats a wide SVG.
+  {
+    const wideCands = logo.candidates([
+      entry("public/favicon.png", 1, 400),
+      entry("public/logo.svg", 2, 1200),
+    ], { repo: "wordmark" })
+    const wideVsSmall = logo.choice([
+      { cand: wideCands.find(c => c.path === "public/favicon.png")!, file: { id: "1".repeat(64), type: "image/png", size: 400, w: 16, h: 16, path: "public/favicon.png" } },
+      { cand: wideCands.find(c => c.path === "public/logo.svg")!, file: { id: "2".repeat(64), type: "image/svg+xml", size: 1200, w: 300, h: 100, path: "public/logo.svg" } },
+    ], { repo: "wordmark" })
+    need(wideVsSmall.found?.path === "public/logo.svg", `300x100 logo.svg must beat 16x16 favicon.png, got ${wideVsSmall.found?.path}`)
+    need(wideVsSmall.icon?.path === "public/favicon.png", `Notification icon should still fall back to raster favicon.png, got ${wideVsSmall.icon?.path}`)
+
+    const wideVsBig = logo.choice([
+      { cand: wideCands.find(c => c.path === "public/favicon.png")!, file: { id: "1".repeat(64), type: "image/png", size: 4000, w: 512, h: 512, path: "public/favicon.png" } },
+      { cand: wideCands.find(c => c.path === "public/logo.svg")!, file: { id: "2".repeat(64), type: "image/svg+xml", size: 1200, w: 300, h: 100, path: "public/logo.svg" } },
+    ], { repo: "wordmark" })
+    need(wideVsBig.found?.path === "public/logo.svg", `300x100 logo.svg must beat 512x512 raster, got ${wideVsBig.found?.path}`)
+    need(wideVsBig.icon?.path === "public/favicon.png", `Notification icon should pick 512x512 raster, got ${wideVsBig.icon?.path}`)
+
+    const sqAndWideCands = logo.candidates([
+      entry("public/logo.svg", 1, 1200),
+      entry("public/icon.svg", 2, 800),
+    ], { repo: "wordmark" })
+    const sqBeatsWide = logo.choice([
+      { cand: sqAndWideCands.find(c => c.path === "public/logo.svg")!, file: { id: "2".repeat(64), type: "image/svg+xml", size: 1200, w: 300, h: 100, path: "public/logo.svg" } },
+      { cand: sqAndWideCands.find(c => c.path === "public/icon.svg")!, file: { id: "3".repeat(64), type: "image/svg+xml", size: 800, w: 64, h: 64, path: "public/icon.svg" } },
+    ], { repo: "wordmark" })
+    need(sqBeatsWide.found?.path === "public/icon.svg", `Square SVG must still beat wide SVG, got ${sqBeatsWide.found?.path}`)
   }
 
   // =========================================================================
@@ -687,6 +791,66 @@ try {
   })
   const lSquareSize = await logo.scan(makeProject("p-sq-size", "square-size", rSquareSize.url))
   need(lSquareSize?.found?.path === "public/icon-512.png" && lSquareSize.show?.id === sha256(png512), `public/icon-512.png (512x512) must beat public/logo.png (128x128): ${JSON.stringify(lSquareSize)}`)
+
+  const rWideSvg = makeRepo(reposDir, "wide-svg-vs-fav", {
+    "public/logo.svg": makeSvg(300, 100),
+    "public/favicon.png": png16,
+  })
+  const lWideSvg = await logo.scan(makeProject("p-wide-svg", "wide-svg-vs-fav", rWideSvg.url))
+  need(lWideSvg?.found?.path === "public/logo.svg" && lWideSvg.show?.path === "public/logo.svg", `300x100 public/logo.svg must beat 16x16 public/favicon.png in scan(): ${JSON.stringify(lWideSvg)}`)
+
+  // =========================================================================
+  // 3m. logos() background loop keeps a scheduleNow() request arriving during scan()
+  // =========================================================================
+  {
+    const loopProj = makeProject("p-loop-race", "loop-race", rNone.url)
+    const ac = new AbortController()
+    const branchesSeen: string[] = []
+    let releaseScan: ((res: import("../../src/types.ts").Logo | undefined) => void) | undefined
+    let onScanStart: (() => void) | undefined
+    const waitScanStart = () => new Promise<void>((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error("Timed out waiting for logos() scan.")), 2_000)
+      onScanStart = () => { clearTimeout(t); onScanStart = undefined; resolve() }
+    })
+
+    const firstStarted = waitScanStart()
+    const loopDone = logo.logos({
+      signal: ac.signal,
+      loopMs: 60_000,
+      refreshMs: 600_000,
+      retryMs: 60_000,
+      scan: async (p) => {
+        if (p.id !== loopProj.id) return p.logo
+        branchesSeen.push(p.branch)
+        onScanStart?.()
+        return await new Promise<import("../../src/types.ts").Logo | undefined>(resolve => { releaseScan = resolve })
+      },
+    })
+
+    // 1) Quest delivered while scan() is in-flight and succeeds -> must re-scan immediately, not 10 minutes later.
+    await firstStarted
+    store.save("quest", {
+      id: "q-loop-delivered", n: 99, project: loopProj.id, title: "Delivered during scan",
+      goal: "g", state: "delivered", built: "Done", round: 1, at: Date.now(),
+    })
+    const secondStarted = waitScanStart()
+    releaseScan!({ pick: "auto", mark: "m-1", at: Date.now() })
+    await secondStarted
+    need(branchesSeen.join(",") === "main,main", `Expected immediate second scan after quest delivery during scan, got ${JSON.stringify(branchesSeen)}`)
+
+    // 2) Branch changed while scan() is in-flight and fails -> must re-scan immediately on the new branch, not 1 minute later.
+    store.save("project", { ...store.get("project", loopProj.id)!, branch: "trunk" })
+    const thirdStarted = waitScanStart()
+    releaseScan!(undefined)
+    await thirdStarted
+    need(branchesSeen.join(",") === "main,main,trunk", `Expected immediate rescan on branch 'trunk' after failure during scan, got ${JSON.stringify(branchesSeen)}`)
+
+    releaseScan!({ pick: "auto", mark: "m-2", at: Date.now() })
+    ac.abort()
+    await loopDone
+    store.remove("project", loopProj.id)
+    store.remove("quest", "q-loop-delivered")
+  }
 
   // =========================================================================
   // 4. Push buildPayload() + Service Worker icon checks
