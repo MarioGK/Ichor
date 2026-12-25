@@ -58,6 +58,8 @@ export type Project = {
   god?: Run
   /** The God's threads of the rooms, so that nothing of the owner's chat is in a thread that guests read. */
   halls?: Record<string, Run>
+  /** The last 40 turns of the God, including rooms. Stripped from browser sockets. */
+  turns?: GodTurn[]
   /** The notes that the God's present turn has in front of it. */
   reading?: string[]
   /** The repository's logo, found by itself or chosen by the owner. */
@@ -68,6 +70,46 @@ export type Project = {
 
 /** Work of one agent: a thread of T3 Code on one server. */
 export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string }
+
+export type AgentRole = "leader" | "builder" | "scout" | "tester" | "repair" | "check" | "judge" | "short"
+export type AgentState = "running" | "done" | "failed" | "lost" | "stopped"
+
+/** One agent that worked on a quest (one thread). Kept on Quest.agents, stripped from browser sockets. */
+export type AgentRun = {
+  thread: string
+  role: AgentRole
+  /** Task number, for party tasks and task checks. */
+  n?: number
+  /** Judge round, for Judge and short check runs. */
+  round?: number
+  server: string
+  model: string
+  branch?: string
+  started: number
+  ended?: number
+  state: AgentState
+  /** Short plain reason when failed, lost or stopped. */
+  why?: string
+  /** Kept gzipped transcript id and uncompressed text size. */
+  transcript?: string
+  size?: number
+  cut?: boolean
+}
+
+/** One turn of a workspace's God (owner chat or a room). Kept on Project.turns, stripped from browser sockets. */
+export type GodTurn = {
+  started: number
+  ended?: number
+  thread: string
+  server: string
+  model: string
+  room?: string
+  state: AgentState
+  why?: string
+  transcript?: string
+  size?: number
+  cut?: boolean
+}
 
 /** A setting change or Ichor wish proposed by nightly care, waiting for the owner to approve or decline. */
 export type Suggest = {
@@ -108,6 +150,8 @@ export type Message = {
   back?: boolean
   /** True when the God's reply asks the person something. */
   asks?: boolean
+  /** The `started` timestamp of the God turn that produced this reply. */
+  turn?: number
   /** The habit that sent this message, when it came from an owner routine. */
   habit?: string
   /** A suggestion from nightly care. Never sent to guests or placed in rooms. */
@@ -200,7 +244,11 @@ export type Quest = {
   /** How often it was brought together with what others changed meanwhile. */
   merges?: number
   evidence?: string[]
+  /** Base commit on main before the quest's changes, kept so diffs work after branches are deleted. */
+  base?: string
   commit?: string
+  /** Every agent that worked on this quest (at most 120). Stripped from browser sockets. */
+  agents?: AgentRun[]
   /** Files that it changes, to notice when two quests touch the same. */
   files?: string[]
   /** The notes that it was made from. */
@@ -251,6 +299,8 @@ export type Task = {
   checked?: string
   tries: number
   tried?: string[]
+  /** Base commit on the quest branch before this task's changes, kept so diffs work after branches are deleted. */
+  base?: string
   commit?: string
   /** One plain sentence describing the result of this task. */
   result?: string

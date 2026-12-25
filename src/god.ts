@@ -2,6 +2,7 @@
  * The God of a workspace and its board. Every message of a person is an open note the moment it arrives, and only
  * a turn of the God that says what became of it closes it. Ichor keeps the board, not the model.
  */
+import { noteGodEnd } from "./agents.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
 import { alike } from "./leaders.ts"
 import { limitHit, pick, spent } from "./models.ts"
@@ -206,6 +207,7 @@ async function reading(p: Kept) {
   if (l.state === "busy") {
     if (Date.now() - run.started > TURN_MS) {
       void t3.stop(run).catch(() => {})
+      noteGodEnd(now.id, run.started, "failed", "The turn took too long.")
       setTurn(now, room, undefined, undefined)
       return miss(now, notes, "the turn took too long")
     }
@@ -213,10 +215,11 @@ async function reading(p: Kept) {
     return
   }
   // A model with nothing left and a server that is gone are not the fault of the notes.
-  if (limitHit(l)) { spent(run.model); return setTurn(now, room, done, undefined) }
-  if (l.lost) { waits(now, notes[0]!, l.why ?? "The server is gone."); return setTurn(now, room, undefined, undefined) }
+  if (limitHit(l)) { spent(run.model); noteGodEnd(now.id, run.started, "failed", `The model ${run.model} has reached its limit.`); return setTurn(now, room, done, undefined) }
+  if (l.lost) { waits(now, notes[0]!, l.why ?? "The server is gone."); noteGodEnd(now.id, run.started, "lost", l.why ?? "The server is gone."); return setTurn(now, room, undefined, undefined) }
   const a = l.state === "done" ? t3.answer<Answer>(l.text) : undefined
   const left = a ? apply(now, room, notes, a, run) : notes
+  noteGodEnd(now.id, run.started, a ? "done" : "failed", a ? undefined : l.why ?? "The answer could not be read.")
   setTurn(now, room, done, undefined)
   if (left.length) miss(now, left, a ? "I did not deal with it" : l.why ?? "my answer could not be read")
 }
@@ -284,7 +287,7 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
   const first = notes[0]!
   const fromPerson = notes.some(m => !(m.by && project(m.by)) && !m.back)
   const asks = !fromPerson ? false : typeof a.asks === "boolean" ? a.asks : undefined
-  if (reply) save("message", { id: `reply-${first.id}-${run.started}`, project: p.id, room, from: "god", text: reply, ...(asks !== undefined && { asks }), at: Date.now() })
+  if (reply) save("message", { id: `reply-${first.id}-${run.started}`, project: p.id, room, from: "god", text: reply, turn: run.started, ...(asks !== undefined && { asks }), at: Date.now() })
 
   // Guests do not teach the God about the owner, and do not send it to other workspaces.
   const trusted = !notes.some(guest)

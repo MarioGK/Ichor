@@ -231,16 +231,16 @@ for (const q of quests) {
   need(wantsNoneHtml.includes('<details class="other-models" open=""'), "working_wants_none_free: Other models should be open when none free")
   need(wantsNoneHtml.includes("at limit until"), "working_wants_none_free: missing limit times")
 
-  // delivered: what was built (and hidden when hideBuilt=true), commit & thread inside closed Details
+  // delivered: what was built (and hidden when hideBuilt=true), commit inside closed Details, never an external T3 Code link
   const delivHtml = renderCard("delivered")
   need(hasText(delivHtml, byKey.delivered!.built!), "delivered: missing built summary")
-  need(delivHtml.includes("https://t3.example.invalid/1") && delivHtml.includes("Thread"), "delivered: missing thread link inside Details")
+  need(!delivHtml.includes("https://t3.example.invalid/1") && !/T3 Code|t3\.codes/i.test(delivHtml), "delivered: external T3 Code link or mention must not appear")
   const delivHidden = renderCard("delivered", { hideBuilt: true })
   need(!hasText(delivHidden, byKey.delivered!.built!), "delivered (hideBuilt): built summary should be hidden")
 
-  // planning: thread link inside closed Details, Pause, Add something, Stop
+  // planning: Pause, Add something, Stop, and no external T3 Code link
   const planHtml = renderCard("planning")
-  need(planHtml.includes("https://t3.example.invalid/10") && planHtml.includes("Thread"), "planning: missing leader thread link in Details")
+  need(!planHtml.includes("https://t3.example.invalid/10") && !/T3 Code|t3\.codes/i.test(planHtml), "planning: external T3 Code link or mention must not appear")
   need(planHtml.includes(">Pause<") && planHtml.includes(">Add something<") && planHtml.includes(">Stop<"), "planning: missing Pause / Add something / Stop")
 }
 

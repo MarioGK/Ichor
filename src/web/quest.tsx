@@ -6,13 +6,13 @@ import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, us
 import { Markdown } from "./markdown.tsx"
 import { MainButton, NowNext, StepLine } from "./now.tsx"
 import { canOrderSmall, isBehind, StartAnyway } from "./promises.tsx"
-import { busy, Face, Icon, isShortCheck, over, safeLink, span, State, StateIcon, Sure, useNow, WorkspaceLogo } from "./ui.tsx"
+import { busy, Face, Icon, isShortCheck, over, span, State, StateIcon, Sure, useNow, WorkspaceLogo } from "./ui.tsx"
 import { formatModel, RoleIcon, roleNames, Way } from "./way.tsx"
 
 export const questPath = (q: Quest, room?: Room) => room ? `r/${room.id}/quest/${q.id}` : `w/${q.project}/quest/${q.id}`
 
-export const Thread = ({ run }: { run: Run }) => safeLink(run.link)
-  ? <a className="thread" href={safeLink(run.link)} target="_blank" rel="noreferrer" aria-label="Open the thread in T3 Code" title="Open the thread in T3 Code">Thread<Icon name="out" size={12} /></a> : null
+/** External thread links are never rendered to browsers; replaced by in-Ichor agent pages. */
+export const Thread = (_props: { run: Run }) => null
 export function Since({ run, now }: { run: Run; now?: number }) {
   if (run.ended !== undefined) return <>{span(Math.max(0, run.ended - run.started))}</>
   if (now !== undefined) return <>{span(Math.max(0, now - run.started))}</>
@@ -155,27 +155,16 @@ export const QuestCardView = memo(function QuestCardView({
   </article>
 })
 
-/** Raw text, thread links, and commit stay reachable under "Details", closed at first. */
-function CardDetails({ q, tasks }: { q: Quest; tasks: Task[] }) {
-  const threads: { key: string; who: string; run: Run }[] = []
-  if (q.leader && safeLink(q.leader.link)) threads.push({ key: "leader", who: "Leader", run: q.leader })
-  for (const t of tasks) {
-    if (t.run && safeLink(t.run.link)) threads.push({ key: `t-${t.id}`, who: `Task ${t.n}`, run: t.run })
-    if (t.check && safeLink(t.check.link)) threads.push({ key: `c-${t.id}`, who: `Check ${t.n}`, run: t.check })
-  }
-  if (q.judge && safeLink(q.judge.link)) threads.push({ key: "judge", who: isShortCheck(q) ? "Short check" : "Judge", run: q.judge })
-
+/** Raw text and commit stay reachable under "Details", closed at first. */
+function CardDetails({ q }: { q: Quest; tasks: Task[] }) {
   const hasWhy = !!q.why?.trim()
   const hasCommit = !!q.commit
-  if (!hasWhy && !threads.length && !hasCommit) return null
+  if (!hasWhy && !hasCommit) return null
 
   return <details className="quest-details">
     <summary><Icon name="down" size={13} />Details</summary>
     <div className="quest-details-body">
       {hasWhy && <p className="quest-details-why">{q.why}</p>}
-      {threads.length > 0 && <div className="quest-details-threads">
-        {threads.map(th => <span key={th.key}>{th.who} <Thread run={th.run} /></span>)}
-      </div>}
       {hasCommit && <div className="quest-details-commit"><span>Commit</span> <code>{q.commit!.slice(0, 7)}</code></div>}
     </div>
   </details>
