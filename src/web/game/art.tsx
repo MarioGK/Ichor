@@ -63,5 +63,5 @@ export function BeingArt({ being, level = 1, state = "working", theme, size }: {
 }) {
   const ready = useBeing(being)
   const svg = useMemo(() => beingSvg(being, level, state, { theme, size }), [being, level, state, theme, size, ready])
-  return <SvgArt svg={svg} size={size} />
+  return <img src={svgUrl(svg)} width={size} height={size} alt="" aria-hidden="true" draggable={false} data-being={being} />
 }
