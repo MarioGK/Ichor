@@ -1,4 +1,5 @@
 /** Everything that is stored. The page gets the same documents, so there is one model for both. */
+import type { Word } from "./words.ts"
 
 /** A machine with T3 Code. No project has a server: work goes where there is room. */
 export type Server = {
@@ -269,6 +270,8 @@ export type Settings = {
   rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean }
   /** Models that have reached their limit. */
   limits?: { model: string; until: number }[]
+  /** The owner's own speech word list (canonical spelling and "heard as" variants). Never sent to guests. */
+  words?: Word[]
 }
 
 export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; habit: Habit; settings: Settings }
