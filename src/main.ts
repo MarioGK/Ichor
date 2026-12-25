@@ -13,6 +13,7 @@ import { act, engine } from "./quests.ts"
 import * as push from "./push.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
 import * as rooms from "./rooms.ts"
+import { search } from "./search.ts"
 import { running, watchServers } from "./servers.ts"
 import { all, get, listen, openStore, remove, save, settled, state, newId } from "./store.ts"
 import type { Change, Project, Quest, Server, Settings, Tier } from "./types.ts"
@@ -143,7 +144,15 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     if (media.some(m => !get("media", m))) no("That file is not there.")
     wish(p, { text: words, by: me.id, media: media.length ? media : undefined })
   },
-  older: (x, me) => ({ older: rooms.older(me, me.owner ? { project: workspace(x.project).id } : { room: id(x.room) }, num(x.before, 0, Number.MAX_SAFE_INTEGER)) }),
+  older: (x, me) => ({ older: rooms.older(me, me.owner && x.room === undefined ? { project: workspace(x.project).id } : { room: id(x.room) }, num(x.before, 0, Number.MAX_SAFE_INTEGER), opt(x.to, id)) }),
+  search(x, me) {
+    if (tooMany(`search ${me.id}`, me.owner ? 300 : 120)) no("Searching too fast. Wait a moment.")
+    const ask = Math.floor(num(x.ask, 0, Number.MAX_SAFE_INTEGER))
+    const q = text(x.text, 200)
+    const project = opt(x.project, id)
+    const room = opt(x.room, id)
+    return { found: { ask, hits: search(me, { project, room, text: q }) } }
+  },
   quest(x) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "") },
   project: setProject,
   server(x) {
@@ -195,7 +204,7 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
   "rent.stop": async () => { await stopAll() },
   "rent.go": () => { go() },
 }
-const GUESTS = new Set(["say", "typing", "room.leave", "older", "feast", "push.look"])
+const GUESTS = new Set(["say", "typing", "room.leave", "older", "search", "feast", "push.look"])
 
 // --- The API for agents and the CLI, with the key as bearer ---
 
@@ -420,8 +429,8 @@ const server = Bun.serve<Socket>({
         const { order, ...rest } = x ?? {}
         if (typeof order !== "string" || !Object.hasOwn(orders, order)) no("Ichor does not know that.")
         if (!me.owner && !GUESTS.has(order)) no("Only the owner can do that.")
-        // Typing has its own brake.
-        if (order !== "typing" && tooMany(`order ${me.id}`, me.owner ? 600 : 60)) no("That was too much at once. Wait a moment.")
+        // Typing and search have their own brakes.
+        if (order !== "typing" && order !== "search" && tooMany(`order ${me.id}`, me.owner ? 600 : 60)) no("That was too much at once. Wait a moment.")
         const answer = await orders[order]!(rest, me, ws)
         if (answer) ws.send(JSON.stringify(answer))
       } catch (e) {

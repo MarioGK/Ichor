@@ -8,6 +8,7 @@ import { order, useLive, type State } from "./live.ts"
 import { QuestPage } from "./questpage.tsx"
 import { useNotify } from "./notify.tsx"
 import { Rail } from "./rail.tsx"
+import { SearchPanel } from "./search.tsx"
 import { Servers } from "./servers.tsx"
 import { Device, RoomSettings, Workspace } from "./settings.tsx"
 import { Share } from "./share.tsx"
@@ -75,7 +76,7 @@ function App() {
       : page === "settings" ? <main><Device /></main>
       : page === "setup" ? <main>{room ? <RoomSettings room={room} /> : project && !guest ? <Workspace key={project.id} p={project} /> : null}</main>
       : questOpen ? <QuestPage key={route.quest} project={project} room={room} questId={route.quest} backTo={backTo} backLabel={backLabel} backShort={backShort} />
-      : project || room ? <Chat key={id} project={project} room={room} /> : <main className="center">{guest ? <NoRooms /> : <Welcome />}</main>}
+      : project || room ? <Chat key={id} project={project} room={room} focus={route.view === "chat" && route.quest ? route.quest : undefined} /> : <main className="center">{guest ? <NoRooms /> : <Welcome />}</main>}
     {page === "chat" && (project || room) && <aside aria-label="Quest board"><Board project={project} room={room} view={route.view} quest={route.quest} /></aside>}
     <footer className="tabbar">
       <button aria-current={view === "menu" ? "page" : undefined} onClick={() => go("menu")}><Icon name="list" />Chats</button>
@@ -84,6 +85,7 @@ function App() {
     </footer>
     <Notices live={live} />
     <Share live={live} />
+    <SearchPanel project={project} room={room} />
     <Feast />
   </div>
 }

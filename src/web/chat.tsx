@@ -5,6 +5,7 @@ import { Composer } from "./composer.tsx"
 import { order, useLive, useRole } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { QuestCard, questPath } from "./quest.tsx"
+import { useJumpSeq } from "./search.tsx"
 import { clock, day, go, Icon, mark, needs, Person, safeLink, size, StateIcon, Tile } from "./ui.tsx"
 
 type StateLineKind = "stuck" | "wait" | "asking" | "push" | "done"
@@ -43,9 +44,13 @@ type StreamEntry =
 
 const godBusy = (p?: Project) => !!p?.god && !p.god.ended
 
-export function Chat({ project, room }: { project?: Project; room?: Room }) {
+export function Chat({ project, room, focus }: { project?: Project; room?: Room; focus?: string }) {
   const live = useLive()
+  const jumpSeq = useJumpSeq()
   const guest = live.me?.role === "guest"
+  const [flashed, setFlashed] = useState<string>()
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const fetchedFocus = useRef<string | undefined>(undefined)
   const gods = room ? room.gods.map(id => live.project.find(p => p.id === id)).filter((p): p is Project => !!p) : project ? [project] : []
   const members = room ? [...new Set([room.owner, ...room.members])] : []
   const roomId = room?.id
@@ -133,6 +138,30 @@ export function Chat({ project, room }: { project?: Project; room?: Room }) {
 
   const firstKey = stream[0]?.key
   const lastKey = stream.at(-1)?.key
+  const hasFocus = !!focus && messages.some(m => m.id === focus)
+
+  useEffect(() => () => clearTimeout(flashTimer.current), [])
+
+  // If the target message is older than the newest 300 loaded here, ask the server to reach it in one shot.
+  useEffect(() => {
+    if (!focus) { fetchedFocus.current = undefined; return }
+    if (hasFocus || live.state !== "open") return
+    const key = `${roomId ?? projectId}:${focus}`
+    if (fetchedFocus.current === key) return
+    fetchedFocus.current = key
+    const scoped = roomId ? live.message.filter(m => m.room === roomId) : live.message.filter(m => m.project === projectId)
+    const before = scoped.length ? Math.min(...scoped.map(m => m.at)) : Date.now() + 1
+    order("older", roomId ? { room: roomId, before, to: focus } : { project: projectId!, before, to: focus })
+  }, [focus, hasFocus, live.state, roomId, projectId, live.message])
+
+  const flash = (msgId: string) => {
+    clearTimeout(flashTimer.current)
+    setFlashed(undefined)
+    requestAnimationFrame(() => {
+      setFlashed(msgId)
+      flashTimer.current = setTimeout(() => setFlashed(prev => prev === msgId ? undefined : prev), 2500)
+    })
+  }
 
   return <main className="chatpane">
     <header className="bar-top">
@@ -149,6 +178,7 @@ export function Chat({ project, room }: { project?: Project; room?: Room }) {
     </header>
 
     <Scroll key={room?.id ?? project!.id} chatKey={room ? `r:${room.id}` : `w:${project!.id}`} count={stream.length} first={firstKey} last={lastKey}
+      focus={focus} focusSeq={jumpSeq} onReached={flash}
       older={full.length ? () => { for (const id of full) order("older", { ...(guest ? { room: id } : { project: id }), before: Math.min(...live.message.filter(m => (guest ? m.room : m.project) === id).map(m => m.at)) }) } : undefined}>
       {!stream.length && <div className="hello">
         <img src={mark} alt="" width={88} height={88} />
@@ -158,8 +188,8 @@ export function Chat({ project, room }: { project?: Project; room?: Room }) {
       {stream.map(it => {
         if (it.kind === "day") return <p key={it.key} className="day"><span>{day(it.at)}</span></p>
         if (it.kind === "quest") return <div key={it.key} className="item item-quest" data-attached={it.attached || undefined}><QuestCard q={it.quest} room={room} /></div>
-        if (it.kind === "line") return <div key={it.key} className="item item-line"><StateLine m={it.message} kind={it.lineKind} q={it.quest} isLatest={it.isLatest} guest={guest} room={room} /></div>
-        return <div key={it.key} className="item"><Bubble m={it.message} users={live.user} projects={live.project} quests={live.quest} media={live.media} meId={live.me?.id} names={named} room={room} follows={it.follows} /></div>
+        if (it.kind === "line") return <div key={it.key} className="item item-line" data-msg={it.message.id} data-flash={flashed === it.message.id || undefined}><StateLine m={it.message} kind={it.lineKind} q={it.quest} isLatest={it.isLatest} guest={guest} room={room} /></div>
+        return <div key={it.key} className="item" data-msg={it.message.id} data-flash={flashed === it.message.id || undefined}><Bubble m={it.message} users={live.user} projects={live.project} quests={live.quest} media={live.media} meId={live.me?.id} names={named} room={room} follows={it.follows} /></div>
       })}
       {thinking.map(p => <p key={p.id} className="thinking" role="status"><i /><i /><i />
         <span>{room ? `The God of ${p.name}` : "The God"} is reading, on {p.god!.server}</span>
@@ -190,13 +220,28 @@ const StateLine = memo(function StateLine({ m, kind, q, isLatest, guest, room }:
 const savedScroll = new Map<string, { top: number; stuck: boolean }>()
 
 /** Stays at the end while somebody follows it, and keeps the reading place when cards move or older messages load. */
-function Scroll({ children, chatKey, count, first, last, older }: { children: ReactNode; chatKey: string; count: number; first?: string; last?: string; older?: () => void }) {
+function Scroll({ children, chatKey, count, first, last, older, focus, focusSeq = 0, onReached }: { children: ReactNode; chatKey: string; count: number; first?: string; last?: string; older?: () => void; focus?: string; focusSeq?: number; onReached?: (id: string) => void }) {
   const box = useRef<HTMLDivElement>(null), inner = useRef<HTMLDivElement>(null)
   const restored = savedScroll.get(chatKey)
-  const stuck = useRef(restored ? restored.stuck : true), height = useRef(0), seen = useRef({ first, last, count })
-  const needsRestore = useRef(!!restored && !restored.stuck)
+  const stuck = useRef(focus ? false : restored ? restored.stuck : true), height = useRef(0), seen = useRef({ first, last, count })
+  const needsRestore = useRef(!focus && !!restored && !restored.stuck)
   const anchor = useRef<{ el: HTMLElement; offset: number } | null>(null)
+  const pendingFocus = useRef<string | undefined>(focus)
+  const focusKeyRef = useRef(focus ? `${focus}:${focusSeq}` : "")
   const [fresh, setFresh] = useState(false)
+
+  // Whenever a new target message is requested, detach from the bottom and wait for it.
+  const nextFocusKey = focus ? `${focus}:${focusSeq}` : ""
+  if (nextFocusKey !== focusKeyRef.current) {
+    focusKeyRef.current = nextFocusKey
+    if (focus) {
+      pendingFocus.current = focus
+      stuck.current = false
+      needsRestore.current = false
+    } else {
+      pendingFocus.current = undefined
+    }
+  }
 
   const recordAnchor = () => {
     const b = box.current, inn = inner.current
@@ -208,6 +253,7 @@ function Scroll({ children, chatKey, count, first, last, older }: { children: Re
   }
 
   const down = () => {
+    pendingFocus.current = undefined
     stuck.current = true
     anchor.current = null
     setFresh(false)
@@ -217,6 +263,35 @@ function Scroll({ children, chatKey, count, first, last, older }: { children: Re
 
   useLayoutEffect(() => {
     const b = box.current!
+    if (pendingFocus.current) {
+      const targetId = pendingFocus.current
+      const el = inner.current?.querySelector<HTMLElement>(`[data-msg="${CSS.escape(targetId)}"]`)
+      if (el) {
+        pendingFocus.current = undefined
+        stuck.current = false
+        el.scrollIntoView({ block: "center" })
+        anchor.current = { el, offset: el.offsetTop - b.scrollTop }
+        seen.current = { first, last, count }
+        height.current = b.scrollHeight
+        savedScroll.set(chatKey, { top: b.scrollTop, stuck: false })
+        onReached?.(targetId)
+        // Re-center once after content-visibility layout settles around the target item.
+        requestAnimationFrame(() => {
+          const b2 = box.current
+          if (!b2 || !inner.current?.contains(el) || stuck.current) return
+          el.scrollIntoView({ block: "center" })
+          anchor.current = { el, offset: el.offsetTop - b2.scrollTop }
+          height.current = b2.scrollHeight
+          savedScroll.set(chatKey, { top: b2.scrollTop, stuck: false })
+        })
+        return
+      }
+      // Still waiting for `older` to deliver the target message; do not jump to the bottom.
+      stuck.current = false
+      seen.current = { first, last, count }
+      height.current = b.scrollHeight
+      return
+    }
     if (needsRestore.current) {
       needsRestore.current = false
       const prev = savedScroll.get(chatKey)
@@ -242,14 +317,14 @@ function Scroll({ children, chatKey, count, first, last, older }: { children: Re
     height.current = b.scrollHeight
     recordAnchor()
     savedScroll.set(chatKey, { top: b.scrollTop, stuck: stuck.current })
-  }, [count, first, last, chatKey])
+  }, [count, first, last, chatKey, focus, focusSeq])
 
   // Pictures that load and cards that grow must not push the end out of sight.
   useEffect(() => {
     const watch = new ResizeObserver(() => {
       const b = box.current
       if (!b) return
-      if (stuck.current) down()
+      if (stuck.current && !pendingFocus.current) down()
       else if (anchor.current && inner.current?.contains(anchor.current.el)) {
         b.scrollTop = Math.max(0, anchor.current.el.offsetTop - anchor.current.offset)
       }
@@ -262,6 +337,7 @@ function Scroll({ children, chatKey, count, first, last, older }: { children: Re
   return <div className="scroller">
     <div ref={box} className="chat" role="log" aria-label="Messages" tabIndex={0} onScroll={e => {
       const b = e.currentTarget
+      if (pendingFocus.current) return
       stuck.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80
       if (stuck.current) { setFresh(false); anchor.current = null }
       else recordAnchor()

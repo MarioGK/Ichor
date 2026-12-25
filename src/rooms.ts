@@ -9,26 +9,29 @@ import type { Change, Docs, Kind, Message, Room } from "./types.ts"
 
 /** The newest messages that a page starts with, for each workspace or room. The rest comes when it is asked for. */
 const PAGE = 300
+const REACH_MAX = 5_000
+const REACH_BEFORE = 20
 const MEMBERS = 100
 
-export const roomsOf = (user: string) => all("room").filter(r => r.members.includes(user))
+const archived = (r: Room) => Boolean((r as Room & { archived?: unknown }).archived)
+export const roomsOf = (user: string) => all("room").filter(r => !archived(r) && r.members.includes(user))
 /** A room that this user may use. The same words for "not yours" and "not there", so nobody can look for rooms. */
 export function mine(me: Me, id: string): Room {
   const room = get("room", id)
-  if (!room || (!me.owner && !room.members.includes(me.id))) throw new Error("There is no such room.")
+  if (!room || (!me.owner && (archived(room) || !room.members.includes(me.id)))) throw new Error("There is no such room.")
   return room
 }
 
 // --- What somebody may see ---
 
-type Scope = { me: Me; rooms: Set<string>; gods: Set<string>; members: Set<string> }
-function scope(me: Me): Scope {
+export type Scope = { me: Me; rooms: Set<string>; gods: Set<string>; members: Set<string> }
+export function scope(me: Me): Scope {
   const rooms = roomsOf(me.id)
   return { me, rooms: new Set(rooms.map(r => r.id)), gods: new Set(rooms.flatMap(r => r.gods)), members: new Set(rooms.flatMap(r => r.members)) }
 }
 
 /** What a guest gets of a document: undefined for nothing. Every field is named, so a new one stays unseen. */
-function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | undefined {
+export function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | undefined {
   const inRoom = (room?: string) => !!room && s.rooms.has(room)
   switch (kind) {
     case "room": {
@@ -82,12 +85,29 @@ export function docsFor(me: Me): { [K in Kind]: Docs[K][] } {
   })) as unknown as { [K in Kind]: Docs[K][] }
 }
 
-/** The page before: of a workspace for the owner, of one of their own rooms for a guest, and then only what a guest may see. */
-export function older(me: Me, x: { project?: string; room?: string }, before: number) {
-  const page = (f: (m: Message) => boolean) => all("message").filter(m => m.at < before && f(m)).sort((a, b) => a.at - b.at).slice(-PAGE)
-  if (me.owner) return page(m => m.project === x.project)
+/** The page before: of a workspace or room for the owner, of one of their own rooms for a guest, and then only what a guest may see.
+ *  When `to` names a message to reach, brings everything from a little before it up to `before`, without a gap, at most 5,000. */
+export function older(me: Me, x: { project?: string; room?: string }, before: number, to?: string) {
+  const take = (f: (m: Message) => boolean) => {
+    if (!to) return all("message").filter(m => m.at < before && f(m)).sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)).slice(-PAGE)
+    const list = all("message").filter(f).sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
+    const hit = list.findIndex(m => m.id === to)
+    if (hit < 0) return []
+    const start = Math.max(0, hit - REACH_BEFORE)
+    const cut = list.findIndex(m => m.at > before)
+    const upTo = cut < 0 ? list.length : cut
+    const end = Math.max(upTo, Math.min(list.length, hit + 1))
+    return list.slice(start, Math.min(end, start + REACH_MAX))
+  }
+  if (me.owner) {
+    if (x.room !== undefined) {
+      const room = mine(me, x.room).id
+      return take(m => m.room === room)
+    }
+    return take(m => m.project === x.project)
+  }
   const room = mine(me, x.room ?? "").id, s = scope(me)
-  return page(m => m.room === room).flatMap(m => (guest(s, "message", m) as Message | undefined) ?? [])
+  return take(m => m.room === room).flatMap(m => (guest(s, "message", m) as Message | undefined) ?? [])
 }
 
 // --- Sockets and presence, in memory only ---

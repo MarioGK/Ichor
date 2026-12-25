@@ -5,6 +5,7 @@ import type { Leader, Project, Quest, Room, Tavern } from "../types.ts"
 import { order, useLive } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { QuestCard } from "./quest.tsx"
+import { useJumpSeq } from "./search.tsx"
 import { busy, clock, day, Face, Field, go, Icon, mark, needs, over, Person, Sure } from "./ui.tsx"
 
 const tabs = [["board", "Quests"], ["leaders", "Leaders"], ["tavern", "Tavern"]] as const
@@ -35,7 +36,7 @@ export function Board({ project, room, view, quest }: { project?: Project; room?
     </header>
     <div className="panel">
       {tab === "board" ? <Quests quests={boardQuests} chosen={quest} guest={guest} room={room} />
-        : tab === "leaders" ? <Leaders project={project!} /> : <TavernView project={project!} />}
+        : tab === "leaders" ? <Leaders project={project!} chosen={quest} /> : <TavernView project={project!} chosen={quest} />}
     </div>
   </>
 }
@@ -74,16 +75,31 @@ const Quests = memo(function Quests({ quests, chosen, guest, room }: { quests: Q
   </div>
 })
 
-function Leaders({ project }: { project: Project }) {
+function Leaders({ project, chosen }: { project: Project; chosen?: string }) {
   const live = useLive()
+  const jumpSeq = useJumpSeq()
+  const [flashed, setFlashed] = useState<string>()
   const team = live.leader.filter(l => l.project === project.id).sort((a, b) => b.level - a.level || b.xp - a.xp)
+  useEffect(() => {
+    if (!chosen) return
+    const el = document.querySelector<HTMLElement>(`.leader[data-leader="${CSS.escape(chosen)}"]`)
+    if (!el) return
+    el.scrollIntoView({ block: "center" })
+    setFlashed(undefined)
+    let t: ReturnType<typeof setTimeout> | undefined
+    const raf = requestAnimationFrame(() => {
+      setFlashed(chosen)
+      t = setTimeout(() => setFlashed(prev => prev === chosen ? undefined : prev), 2500)
+    })
+    return () => { cancelAnimationFrame(raf); clearTimeout(t) }
+  }, [chosen, jumpSeq, team.length])
   if (!team.length) return <div className="nothing"><span className="face"><Face size={56} /></span><h3>No Leader yet</h3><p>The first quest of this workspace calls one. They stay, learn and grow.</p></div>
-  return <>{team.map(l => <LeaderCard key={l.id} l={l} quest={live.quest.find(q => q.id === l.quest && !over(q))} />)}</>
+  return <>{team.map(l => <LeaderCard key={l.id} l={l} quest={live.quest.find(q => q.id === l.quest && !over(q))} chosen={l.id === chosen} flash={flashed === l.id} />)}</>
 }
 
-function LeaderCard({ l, quest }: { l: Leader; quest?: Quest }) {
+function LeaderCard({ l, quest, chosen, flash }: { l: Leader; quest?: Quest; chosen?: boolean; flash?: boolean }) {
   const { level, have, need } = levelOf(l.xp)
-  return <article className="leader" data-leader={l.id}>
+  return <article className="leader" data-leader={l.id} data-flash={flash || undefined}>
     <header>
       <span className="face"><Face leader={l} size={56} /></span>
       <div>
@@ -95,13 +111,13 @@ function LeaderCard({ l, quest }: { l: Leader; quest?: Quest }) {
     <div className="xp" role="progressbar" aria-label="To the next level" aria-valuenow={have} aria-valuemin={0} aria-valuemax={need}><i style={{ width: `${(have / need) * 100}%` }} /></div>
     <small>{need - have} points to level {level + 1}. A delivered quest gives 10, a hard one 16, a skill that works 5 and a memory that helps 3.</small>
     <small>{l.delivered === 1 ? "1 quest delivered." : `${l.delivered} quests delivered.`} {quest ? <a href={`#w/${quest.project}/quest/${quest.id}`}>Now on quest {quest.n}: {quest.title}</a> : "Free for the next one."}</small>
-    <Known title="Memory" empty="Nothing learned yet." items={l.memory.map(m => ({ id: m.id, text: m.text, note: m.from }))} forget={id => order("leader.forget", { id: l.id, memory: id })} />
-    <Known title="Skills" empty="No skill yet." items={l.skills.map(s => ({ id: s.id, name: s.name, text: s.text, note: s.tried ? `worked ${s.tried} ${s.tried === 1 ? "time" : "times"}` : "not tried yet" }))} forget={id => order("leader.forget", { id: l.id, skill: id })} />
+    <Known title="Memory" empty="Nothing learned yet." items={l.memory.map(m => ({ id: m.id, text: m.text, note: m.from }))} forget={id => order("leader.forget", { id: l.id, memory: id })} open={chosen} />
+    <Known title="Skills" empty="No skill yet." items={l.skills.map(s => ({ id: s.id, name: s.name, text: s.text, note: s.tried ? `worked ${s.tried} ${s.tried === 1 ? "time" : "times"}` : "not tried yet" }))} forget={id => order("leader.forget", { id: l.id, skill: id })} open={chosen} />
   </article>
 }
 
-function Known({ title, empty, items, forget }: { title: string; empty: string; items: { id: string; name?: string; text: string; note?: string }[]; forget: (id: string) => void }) {
-  return <details className="known">
+function Known({ title, empty, items, forget, open }: { title: string; empty: string; items: { id: string; name?: string; text: string; note?: string }[]; forget: (id: string) => void; open?: boolean }) {
+  return <details className="known" open={open || undefined}>
     <summary>{title} <span>{items.length}</span></summary>
     {!items.length && <p><small>{empty}</small></p>}
     <ul>{items.map(x => <li key={x.id}>
@@ -111,19 +127,43 @@ function Known({ title, empty, items, forget }: { title: string; empty: string; 
   </details>
 }
 
-function TavernView({ project }: { project: Project }) {
+function TavernView({ project, chosen }: { project: Project; chosen?: string }) {
   const live = useLive()
-  const said = live.tavern.filter(t => t.project === project.id).sort((a, b) => a.at - b.at).slice(-100)
+  const jumpSeq = useJumpSeq()
+  const [flashed, setFlashed] = useState<string>()
+  const allSaid = useMemo(
+    () => live.tavern.filter(t => t.project === project.id).sort((a, b) => a.at - b.at),
+    [live.tavern, project.id],
+  )
+  const said = useMemo(() => {
+    const start = Math.max(0, allSaid.length - 100)
+    if (!chosen) return allSaid.slice(start)
+    const idx = allSaid.findIndex(t => t.id === chosen)
+    return idx >= 0 && idx < start ? allSaid.slice(Math.max(0, idx - 10)) : allSaid.slice(start)
+  }, [allSaid, chosen])
   const end = useRef<HTMLDivElement>(null)
   const [text, write] = useState("")
-  useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }) }, [said.length])
+  useEffect(() => { if (!chosen) end.current?.scrollIntoView({ block: "nearest" }) }, [said.length, chosen])
+  useEffect(() => {
+    if (!chosen) return
+    const el = document.querySelector<HTMLElement>(`.tavern li[data-tavern="${CSS.escape(chosen)}"]`)
+    if (!el) return
+    el.scrollIntoView({ block: "center" })
+    setFlashed(undefined)
+    let t: ReturnType<typeof setTimeout> | undefined
+    const raf = requestAnimationFrame(() => {
+      setFlashed(chosen)
+      t = setTimeout(() => setFlashed(prev => prev === chosen ? undefined : prev), 2500)
+    })
+    return () => { cancelAnimationFrame(raf); clearTimeout(t) }
+  }, [chosen, jumpSeq, said.length])
   const who = (t: Tavern) => t.kind === "leader" ? live.leader.find(l => l.id === t.from || l.name === t.from) : undefined
   const name = (t: Tavern) => t.kind === "ichor" ? "Ichor" : t.kind === "you" ? "You" : t.kind === "god" ? "God" : who(t)?.name ?? t.from
   const send = (e: FormEvent) => { e.preventDefault(); if (text.trim() && order("tavern", { project: project.id, text: text.trim() })) write("") }
   return <div className="tavern">
     {!said.length && <div className="nothing"><img src={mark} alt="" width={56} height={56} /><h3>The tavern is quiet</h3><p>Leaders write here what the others should know. You can write too.</p></div>}
     <ol aria-label="Tavern">
-      {said.map((t, i) => { const q = live.quest.find(q => q.id === t.quest); return <li key={t.id} data-kind={t.kind}>
+      {said.map((t, i) => { const q = live.quest.find(q => q.id === t.quest); return <li key={t.id} data-kind={t.kind} data-tavern={t.id} data-flash={flashed === t.id || undefined}>
         {(!said[i - 1] || new Date(said[i - 1]!.at).toDateString() !== new Date(t.at).toDateString()) && <p className="day"><span>{day(t.at)}</span></p>}
         <div className="said">
           {t.kind === "leader" ? <span className="face"><Face leader={who(t)} size={30} /></span>

@@ -4,6 +4,7 @@ import type { Project, Room } from "../types.ts"
 import dark from "./brand/wordmark.svg"
 import light from "./brand/wordmark-light.svg"
 import { order, useLive, type State } from "./live.ts"
+import { SearchTrigger } from "./search.tsx"
 import { busy, go, Icon, needs, short, Tile, type Route } from "./ui.tsx"
 
 const Wordmark = () => <picture className="wordmark"><source srcSet={light} media="(prefers-color-scheme: light)" /><img src={dark} alt="Ichor" width={104} height={30} /></picture>
@@ -34,6 +35,7 @@ export function Rail({ route, current }: { route: Route; current?: string }) {
 
   return <nav className="rail" aria-label="Ichor">
     <header><Wordmark />{live.state !== "open" && <small className="ask">Connecting</small>}</header>
+    <SearchTrigger />
     <div className="rail-list">
       {!guest && <ul>{projects.map(p => {
         const s = status(p, live), m = latest(live, m => m.project === p.id && !m.room)

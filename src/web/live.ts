@@ -1,5 +1,6 @@
 /** The documents of the server, live. */
 import { useCallback, useSyncExternalStore } from "react"
+import type { Hit } from "../search.ts"
 import type { Change, Docs, Kind, Leader, Message, Quest, Task, User } from "../types.ts"
 import type { MomentDetail } from "./effects/types.ts"
 
@@ -32,8 +33,9 @@ export type LiveHello = {
   newlyDelivered: Quest[]
 }
 
+export type Found = { ask: number; hits: Hit[] }
 type Hello = { hello: string; me?: User; docs: Partial<All>; store?: Store; speech?: boolean }
-type Incoming = Hello | Change | { wrong: string } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { store: Store }
+type Incoming = Hello | Change | { wrong: string } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { found: Found } | { store: Store }
 
 const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, habit: true, settings: true }
 const names = Object.keys(kinds) as Kind[]
@@ -157,6 +159,7 @@ let liveMe: User | undefined
 const momentListeners = new Set<(m: MomentDetail) => void>()
 const helloListeners = new Set<(h: LiveHello) => void>()
 const feastListeners = new Set<(feast: number) => void>()
+const foundListeners = new Set<(f: Found) => void>()
 
 export const onMoment = (f: (m: MomentDetail) => void) => {
   momentListeners.add(f)
@@ -169,6 +172,10 @@ export const onHello = (f: (h: LiveHello) => void) => {
 export const onFeastUpdate = (f: (feast: number) => void) => {
   feastListeners.add(f)
   return () => { feastListeners.delete(f) }
+}
+export const onFound = (f: (found: Found) => void) => {
+  foundListeners.add(f)
+  return () => { foundListeners.delete(f) }
 }
 
 /** Reads the current user's feast watermark from the live user document first, then hello.me. */
@@ -247,8 +254,8 @@ function update() {
 }
 
 let ws: WebSocket | undefined, version = "", tries = 0, again: ReturnType<typeof setTimeout> | undefined
-// Which workspaces, or rooms of a guest, were asked for older messages, in the order of the answers.
-let asked: string[] = []
+// Which workspaces, or rooms, were asked for older messages, in the order of the answers.
+let asked: { key: string; to: boolean }[] = []
 let clear: ReturnType<typeof setTimeout> | undefined
 function wrong(text: string) {
   set({ wrong: text })
@@ -297,11 +304,13 @@ function take(m: Incoming) {
   else if ("here" in m) set({ here: { ...(pending.here ?? now.here), [m.here.room]: { users: m.here.users, typing: m.here.typing } } })
   else if ("invite" in m) set({ invite: m.invite })
   else if ("store" in m) set({ store: m.store })
+  else if ("found" in m) { for (const f of foundListeners) f(m.found) }
   else if ("older" in m) {
     for (const x of m.older) maps.message.set(x.id, x)
     dirty.add("message")
-    const project = asked.shift()
-    if (project && !m.older.length) set({ first: { ...(pending.first ?? now.first), [project]: true } })
+    const req = asked.shift()
+    if (req && !req.to && !m.older.length) set({ first: { ...(pending.first ?? now.first), [req.key]: true } })
+    else set({})
   } else if (kinds[m.kind]) {
     const map = maps[m.kind] as Map<string, { id: string }>
     if ("gone" in m) {
@@ -360,10 +369,13 @@ open()
 
 /** Sends an order. False when there is no connection, so that the caller keeps what was written. */
 export function order(name: string, x: object = {}) {
-  const quiet = name === "typing" || name === "push.look"
+  const quiet = name === "typing" || name === "push.look" || name === "search"
   if (ws?.readyState !== 1) { if (!quiet) wrong("Ichor is not connected right now. Nothing was sent."); return false }
   if (!quiet) wrong("")
-  if (name === "older") asked.push((x as { project?: string }).project ?? (x as { room: string }).room)
+  if (name === "older") {
+    const o = x as { project?: string; room?: string; to?: string }
+    asked.push({ key: o.room ?? o.project ?? "", to: !!o.to })
+  }
   ws.send(JSON.stringify({ order: name, ...x }))
   return true
 }
