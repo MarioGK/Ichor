@@ -1383,9 +1383,8 @@ async function taskStep(questId: string, id: string) {
       return mergeAndFinish(p, q, updated, B)
     }
     // Check failed: a counted failed try.
-    const probs = texts(a.problems, 10, 400)
-    const badChecks = list(a.checks, 10).filter(c => c?.passed === false).map(c => `${clean(c.what, 120)}: ${clean(c.saw, 200)}`).filter(Boolean)
-    const why = clean(probs.join("; ") || badChecks.join("; ") || "The check did not pass.", 1_000)
+    const combined = checkProblems(a)
+    const why = clean(combined.join("; ") || "The check did not pass.", FINDING_MAX)
     const tried = [...(now.tried ?? []), clean(why, 500)]
     record(q, { what: "again", n: now.n, server: doneCheck.server, model: doneCheck.model, cause: "fault", why })
     if (now.tries >= TASK_TRIES) {
@@ -1547,16 +1546,7 @@ async function shortCheck(p: Project, q: Kept) {
     }, { what: "passed", n: now.round, server: done.server, model: done.model }, { what: "pushing" })
     return
   }
-  const probs = texts(a.problems, FINDINGS_MAX, FINDING_MAX)
-  const seen = new Set(probs.map(normFinding))
-  const badChecks = list(a.checks, FINDINGS_MAX)
-    .filter(c => c?.passed === false)
-    .map(c => {
-      const w = clean(c.what, FINDING_MAX), s = clean(c.saw, FINDING_MAX)
-      return w && s ? `${w}: ${s}` : w || s
-    })
-    .filter(x => x && !seen.has(normFinding(x)))
-  const combined = [...probs, ...badChecks]
+  const combined = checkProblems(a)
   const problems = combined.length ? combined : ["The short check did not pass."]
   const applied = applyFindings(now.findings, problems.map(text => ({ text, weight: "must" as const })), now.round, new Set(), false)
   const files = [...(now.short.files?.shared ?? []), ...(now.short.files?.quest ?? [])].slice(0, 40)
@@ -1730,6 +1720,19 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
 }
 
 const normFinding = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase()
+
+function checkProblems(a: { problems?: unknown; checks?: unknown }): string[] {
+  const probs = texts(a.problems, FINDINGS_MAX, FINDING_MAX)
+  const seen = new Set(probs.map(normFinding))
+  const badChecks = list(a.checks, FINDINGS_MAX)
+    .filter(c => c?.passed === false)
+    .map(c => {
+      const w = clean(c.what, FINDING_MAX), s = clean(c.saw, FINDING_MAX)
+      return w && s ? `${w}: ${s}` : w || s
+    })
+    .filter(x => x && !seen.has(normFinding(x)))
+  return [...probs, ...badChecks]
+}
 
 type RawFinding = { text: string; weight: "must" | "later"; was?: number }
 

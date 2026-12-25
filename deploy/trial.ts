@@ -4147,10 +4147,11 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     const p = c.project({ push: "alone" }, { "shared.txt": "top\nline2\nline3\nline4\nline5\nline6\nline7\nbottom\n" })
     const secret = ["sk", "live", "TrialSecretKey1234567890"].join("_")
     const longJudgeFinding = `LONG_START ${"detail ".repeat(220)}${secret} ${"more ".repeat(320)}TAIL_JUDGE_3100`
+    const longHelperProblem = `HELPER_START ${"diff ".repeat(620)}TAIL_HELPER_3100`
     const longShortSaw = `SHORT_START ${"output ".repeat(440)}TAIL_SHORT_3100`
-    need(longJudgeFinding.length > 3_000 && longShortSaw.length > 3_000, "Test findings must exceed 3,000 chars.")
-    let judgeCall = 0, shortCall = 0
-    let repair1Prompt = "", check1Prompt = "", repair2Prompt = "", check2Prompt = ""
+    need(longJudgeFinding.length > 3_000 && longHelperProblem.length > 3_000 && longShortSaw.length > 3_000, "Test findings must exceed 3,000 chars.")
+    let judgeCall = 0, shortCall = 0, t1CheckCall = 0
+    let builderRedoPrompt = "", repair1Prompt = "", check1Prompt = "", repair2Prompt = "", check2Prompt = ""
 
     c.agent(byRole({
       leader: json({
@@ -4161,12 +4162,17 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
         ask: false,
       }),
       builder: t => {
+        if (t.turn === 2) builderRedoPrompt = t.message
         const cur = readFileSync(join(t.worktree, "shared.txt"), "utf8")
-        t.write("shared.txt", cur.replace("top\n", "v1\n"))
-        t.ship("Write v1")
-        return json({ done: true, summary: "Wrote v1", checks: [{ what: "cat shared.txt", passed: true, saw: "v1" }] })
+        t.write("shared.txt", t.turn === 1 ? cur.replace("top\n", "v0\n") : cur.replace("v0\n", "v1\n"))
+        t.ship(t.turn === 1 ? "Write v0" : "Write v1")
+        return json({ done: true, summary: t.turn === 1 ? "Wrote v0" : "Wrote v1", checks: [{ what: "cat shared.txt", passed: true, saw: t.turn === 1 ? "v0" : "v1" }] })
       },
       check: t => {
+        if (t.title.includes("[T1][CHECK]")) {
+          t1CheckCall++
+          if (t1CheckCall === 1) return json({ passed: false, checks: [{ what: "bun test", passed: false, saw: "failed" }], problems: [longHelperProblem] })
+        }
         if (t.title.includes("[T2][CHECK]")) check1Prompt = t.message
         if (t.title.includes("[T3][CHECK]")) check2Prompt = t.message
         if (!t.title.includes("[T")) {
@@ -4205,7 +4211,9 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
 
     const q = c.post(p, { title: "Long finding test", goal: "shared.txt works" })
     const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
-    need(judgeCall === 3 && shortCall === 1, `Expected 3 judge calls and 1 short check, saw judge=${judgeCall} short=${shortCall}.`)
+    need(t1CheckCall === 2 && judgeCall === 3 && shortCall === 1, `Expected 2 T1 checks, 3 judge calls and 1 short check, saw t1Check=${t1CheckCall} judge=${judgeCall} short=${shortCall}.`)
+    need(builderRedoPrompt.includes("HELPER_START") && builderRedoPrompt.includes("TAIL_HELPER_3100"),
+      "Builder helper check 3,000+ char problem must reach builder redo prompt in full.")
     need(repair1Prompt.includes("LONG_START") && repair1Prompt.includes("TAIL_JUDGE_3100") && repair1Prompt.includes("(hidden)") && !repair1Prompt.includes(secret),
       "Judge 3,000+ char finding must reach repair prompt in full with secret hidden.")
     need(check1Prompt.includes("LONG_START") && check1Prompt.includes("TAIL_JUDGE_3100") && !check1Prompt.includes(secret),
