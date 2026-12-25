@@ -633,3 +633,7 @@
     transition: none;
   }
 }
+
+@media (max-width: 759px), (pointer: coarse) {
+  .gt-title-link { display: inline-flex; align-items: center; min-height: 44px }
+}

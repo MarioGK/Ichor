@@ -1,7 +1,7 @@
 /** The frame of the page: which workspace or room is open, and what shows when there is nothing to show yet. */
-import { useEffect } from "react"
+import { useEffect, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
-import type { Project } from "../types.ts"
+import type { Project, Room } from "../types.ts"
 import { AtlasHost } from "./atlas/host.tsx"
 import { escapeTarget, resolveView } from "./atlas/route.ts"
 import { markChatSeen } from "./atlas/seen.ts"
@@ -16,6 +16,7 @@ import { World } from "./game/world.tsx"
 import { useAllTasks, useLive, type State } from "./live.ts"
 import { useNotify, useOpenNeeds } from "./notify.tsx"
 import { shownProject } from "./order.ts"
+import { type RouteName } from "./routes.ts"
 import { go, needs, questPath, Tile, useNow, useRoute, type Route } from "./ui.tsx"
 import "./worker.ts"
 
@@ -51,6 +52,57 @@ function chosen(live: State, route: Route) {
   return { project: first, room: first ? undefined : live.room.filter(r => !r.archived).sort((a, b) => a.name.localeCompare(b.name))[0] }
 }
 
+type PageContext = {
+  live: State
+  route: Route
+  guest: boolean
+  project?: Project
+  room?: Room
+  id?: string
+  showAtlas: boolean
+  page: string
+  atlas: boolean
+  backTo: string
+  backLabel: string
+  backShort: string
+}
+
+const renderChatOrEmpty = ({ live, route, guest, project, room, id }: PageContext): ReactNode =>
+  project || room
+    ? <Chat key={id} project={project} room={room} focus={route.view === "chat" && route.quest ? route.quest : undefined} />
+    : <main className="center">{guest ? <NoRooms /> : <Welcome archived={live.project.filter(p => p.archived).sort((a, b) => a.name.localeCompare(b.name))} />}</main>
+
+const renderHomeOrAtlas = (ctx: PageContext): ReactNode =>
+  ctx.page === "world" ? <main><World /></main>
+    : ctx.showAtlas && ctx.project ? <AtlasHost key={ctx.project.id} project={ctx.project} load={loadAtlas} />
+    : ctx.atlas ? null
+    : renderChatOrEmpty(ctx)
+
+/** Every routed page is chosen strictly through a Record keyed by the names in `routes.ts`. */
+const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
+  home: renderHomeOrAtlas,
+  menu: renderHomeOrAtlas,
+  "workspace-atlas": renderHomeOrAtlas,
+  "workspace-chat": renderChatOrEmpty,
+  "workspace-board": renderChatOrEmpty,
+  "workspace-leaders": renderChatOrEmpty,
+  "workspace-tavern": renderChatOrEmpty,
+  "workspace-trophies": renderChatOrEmpty,
+  "workspace-history": ({ project }) => <main><HistoryRoute key={project!.id} project={project!} /></main>,
+  "workspace-quest": ({ route, project, backTo, backLabel, backShort }) =>
+    <QuestPage key={route.quest} project={project} questId={route.quest} target={route.target} backTo={backTo} backLabel={backLabel} backShort={backShort} />,
+  "workspace-setup": ({ project }) => <main><Workspace key={project!.id} p={project!} /></main>,
+  "room-chat": renderChatOrEmpty,
+  "room-board": renderChatOrEmpty,
+  "room-quest": ({ route, project, room, backTo, backLabel, backShort }) =>
+    <QuestPage key={route.quest} project={project} room={room} questId={route.quest} target={route.target} backTo={backTo} backLabel={backLabel} backShort={backShort} />,
+  "room-setup": ({ room }) => <main><RoomSettings room={room!} /></main>,
+  servers: () => <main><Servers /></main>,
+  folder: ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
+  "folder-file": ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
+  settings: ({ route }) => <main><Device section={route.id} /></main>,
+}
+
 function App() {
   const live = useLive(), route = useRoute()
   const guest = live.me?.role === "guest"
@@ -59,7 +111,7 @@ function App() {
   const asks = useOpenNeeds(live).length
   // An address that names a God or a room that is not there says so, instead of showing another one.
   const missing = live.seen && (route.at === "w" || route.at === "r") && !!route.id && !project && !room
-  const { id, page, questOpen, atlas, view, showAtlas, showBoard, backTo, backLabel, backShort } = resolveView({
+  const { id, activeRoute, page, questOpen, atlas, view, showAtlas, showBoard, backTo, backLabel, backShort } = resolveView({
     route, seen: live.seen, guest, project, room, lastViews,
     world: live.project.filter(p => !p.archived).length > 1,
   })
@@ -96,19 +148,12 @@ function App() {
 
   if (!live.seen) return <Gate live={live} />
 
+  const mainContent = missing ? <main className="center"><NotFound kind={route.at === "r" ? "room" : "workspace"} onSearch={openSearch} /></main>
+    : pageRenderers[activeRoute]({ live, route, guest, project, room, id, page, showAtlas, atlas, backTo, backLabel, backShort })
+
   return <div className="app" data-page={page} data-view={view}>
     <Menu route={route} current={page === "chat" || page === "setup" || page === "history" ? id : undefined} />
-    {missing ? <main className="center"><NotFound kind={route.at === "r" ? "room" : "workspace"} onSearch={openSearch} /></main>
-      : page === "world" ? <main><World /></main>
-      : page === "servers" ? <main><Servers /></main>
-      : page === "folder" && !guest ? <main><FolderPage key={route.id} path={route.id} /></main>
-      : page === "settings" ? <main><Device section={route.id} /></main>
-      : page === "setup" ? <main>{room ? <RoomSettings room={room} /> : project && !guest ? <Workspace key={project.id} p={project} /> : null}</main>
-      : page === "history" && project && !guest ? <main><HistoryRoute key={project.id} project={project} /></main>
-      : questOpen ? <QuestPage key={route.quest} project={project} room={room} questId={route.quest} target={route.target} backTo={backTo} backLabel={backLabel} backShort={backShort} />
-      : showAtlas && project ? <AtlasHost key={project.id} project={project} load={loadAtlas} />
-      : atlas ? null
-      : project || room ? <Chat key={id} project={project} room={room} focus={route.view === "chat" && route.quest ? route.quest : undefined} /> : <main className="center">{guest ? <NoRooms /> : <Welcome archived={live.project.filter(p => p.archived).sort((a, b) => a.name.localeCompare(b.name))} />}</main>}
+    {mainContent}
     {showBoard && <aside aria-label="Quest board"><Board project={project} room={room} view={route.view} quest={route.quest} /></aside>}
     <PhoneBar route={route} view={view} project={project} room={room} />
     <Notices live={live} />

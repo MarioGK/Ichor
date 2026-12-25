@@ -334,8 +334,10 @@
   text-align: left;
   justify-items: start;
   padding: 6px 10px;
-  opacity: 0.78;
 }
+
+/* Only the picture is faded, so that the words stay readable. */
+.gh-roster-archived > :first-child { opacity: 0.78 }
 
 /* --- Chosen Hero Stage (ONE forged Plate + giant engraved Being) --- */
 
@@ -656,7 +658,6 @@
   gap: 2px;
   padding: 4px 8px;
   border-left: 1px solid var(--seam);
-  opacity: 0.72;
 }
 
 .gh-shadow-art {
@@ -664,6 +665,7 @@
   width: 52px;
   height: 52px;
   filter: contrast(0.85);
+  opacity: 0.72;
 }
 
 .gh-shadow-art svg {
@@ -1097,4 +1099,15 @@
   .gh-roster-item {
     transition: none;
   }
+}
+
+@media (max-width: 759px), (pointer: coarse) {
+  .gh-topic-link { min-height: 44px; align-items: center }
+}
+
+@media (max-width: 759px) {
+  .gh-tavern-form { bottom: -18px }
+}
+@media (max-width: 480px) {
+  .gh-tavern-form { bottom: calc(-16px - env(safe-area-inset-bottom)) }
 }
