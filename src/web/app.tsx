@@ -34,6 +34,7 @@ const HistoryPage = later(async () => (await import("./game/history.tsx")).Histo
 const Servers = later(async () => (await import("./game/servers.tsx")).Servers, "div")
 const FolderPage = later(async () => (await import("./folder.tsx")).FolderPage, "div")
 const SettingsPage = later(async () => (await import("./settings/index.tsx")).Settings, "div")
+const EffectsPage = later(async () => (await import("./game/effects-page.tsx")).EffectsPage, "div")
 
 /** The chat that shows: the one in the address, else the last one, else the first. */
 function chosen(live: State, route: Route) {
@@ -106,6 +107,7 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
   folder: ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
   "folder-file": ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
   settings: ({ route }) => <main><SettingsPage place="ichor" tab={route.id} target={route.target} /></main>,
+  "settings-effects": () => <main><EffectsPage /></main>,
 }
 
 function App() {

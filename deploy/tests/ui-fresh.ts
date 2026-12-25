@@ -336,7 +336,7 @@ try {
   await checkPhoneTargets("#w/lantern/history", `document.querySelector(".hist-table")`, "phone history")
   await checkPhoneTargets("#servers", `document.querySelector(".machine")`, "phone servers")
   await checkPhoneTargets("#w/lantern/setup/routines", `document.querySelector(".habit")`, "phone workspace settings")
-  await checkPhoneTargets("#settings/look", `document.querySelector(".sample-plate")`, "phone device settings")
+  await checkPhoneTargets("#settings/look", `document.querySelector(".st-main")`, "phone device settings")
 
   // --- Test C: WCAG AA contrast (>= 4.5:1) on disabled .go buttons & off/archived cards in dark & light ---
   const checkContrast = async (hash: string, waitExpr: string, theme: "dark" | "light", selector: string, name: string) => {

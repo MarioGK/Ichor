@@ -551,6 +551,7 @@ function ForgeCard({
               <span className="sv-m-agent-body">
                 <span className="sv-m-agent-who">{a.who} · {a.projectName}</span>
                 <span className="sv-m-agent-does">{a.does}</span>
+                {a.here && <span className="sv-m-agent-here">{a.here}</span>}
               </span>
               <span className="sv-m-agent-time">{formatSince(a.since, now)}</span>
             </button>

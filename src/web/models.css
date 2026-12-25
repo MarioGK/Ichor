@@ -108,7 +108,7 @@
 @keyframes mp-rise { from { translate: 0 24px; opacity: .7 } to { translate: 0 0; opacity: 1 } }
 
 @media (prefers-reduced-motion: reduce) {
-  .mp-backdrop, .mp-popover, .mp-sheet { animation: none !important }
+  :root:not([data-motion="anyway"]) { .mp-backdrop, .mp-popover, .mp-sheet { animation: none !important } }
 }
 
 .mp-handle {
