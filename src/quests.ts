@@ -476,7 +476,7 @@ function claim(p: Project, q: Quest) {
   return move(q, { hero: hero.id, state: tasks.length ? "working" : "planning", why: undefined }, ...ev)
 }
 
-function addTask(q: Quest, x: Pick<Task, "title" | "brief" | "role" | "done_means" | "files"> & { after?: number[]; merge?: { other?: string }; wordsAt?: number }): KeptTask {
+function addTask(q: Quest, x: Pick<Task, "title" | "brief" | "role" | "done_means" | "files" | "held"> & { after?: number[]; merge?: { other?: string }; wordsAt?: number }): KeptTask {
   const tasks = tasksOf(q), n = 1 + Math.max(highestTask(q, tasks), ...tasks.map(t => t.n))
   const after = x.after ?? (x.role === "repair" ? [] : tasks.map(t => t.n))
   return save("task", { id: `${q.id}-${n}`, quest: q.id, n, ...x, after, state: "waiting", tries: 0 } as KeptTask) as KeptTask
@@ -674,7 +674,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     dropWaits()
     goingState.delete(q.id)
     const why = q.state === "going" ? `It is on ${p.branch}; stopped waiting for it to go live.` : undefined
-    set({ state: "stopped", before: undefined, behind: undefined, ended: Date.now(), why, closed: false, cleaned: false, cleanup: undefined }, { what: "stopped", ...(why && { why }) })
+    set({ state: "stopped", before: undefined, behind: undefined, behindStuck: undefined, ended: Date.now(), why, closed: false, cleaned: false, cleanup: undefined }, { what: "stopped", ...(why && { why }) })
   } else if (what === "pause" && ["posted", "planning", "asking", "working", "judging", "push?"].includes(q.state)) set({ state: "paused", before: q.state }, { what: "paused" })
   else if (what === "resume" && q.state === "paused") {
     clearLimits(); dropWaits()
@@ -747,7 +747,7 @@ export function readTasks(x: unknown, p?: Project, x2: { after?: number; done?: 
     return {
       n, title, ...(plain && { plain }), brief, role: (["scout", "builder", "tester"] as const).find(r => r === t.role) ?? "builder",
       ...(model && { model }),
-      done_means: clean(t.done_means, 400) || "The brief is met and the checks of the repository pass.", files: texts(t.files, 20, 200),
+      done_means: clean(t.done_means, 400) || "The brief is met and the checks of the repository pass.", files: texts(t.files, 200, 200),
       after: [...new Set(list(t.after, 20).map(a => { const k = Number(a); return done.has(k) ? k : number.get(k) }))].filter((a): a is number => !!a && a !== n),
       held: undefined as { n: number; file: string }[] | undefined,
     }
@@ -856,17 +856,41 @@ function rememberThread(questId: string, thread?: string) {
   if (now && !now.threads?.includes(thread)) save("quest", { ...now, threads: [...(now.threads ?? []), thread] } as Kept)
 }
 
-const NO_HOLD: readonly QuestState[] = ["stuck", "paused", "asking", "delivered", "stopped"]
+const NO_HOLD: readonly QuestState[] = ["paused", "asking", "delivered", "stopped"]
 const sameNums = (a?: number[], b?: number[]) => (a?.length ?? 0) === (b?.length ?? 0) && (a ?? []).every((v, i) => v === b?.[i])
 const hasBegun = (q: Quest, tasks = tasksOf(q)) =>
   !!q.replanned || q.round > 1
   || tasks.some(t => t.state !== "waiting" || t.tries > 0 || !!t.run)
   || (q.events ?? []).some(e => e.what === "begun" || e.what === "done")
 
-function blockersOf(q: Quest, ready: number): { q: Quest; files: string[] }[] {
-  if (!q.files?.length) return []
+const BUILDS_ON = /\b(?:(?:build(?:s|ing)?|built)\s+on(?:\s+top\s+of)?|based\s+on|comes?\s+after|em\s+cima\s+d[aeo]|basead[oa]\s+(?:n[ao]|em))\s+quest\s+#?(\d+)\b|\bichor\/q(\d+)(?![\w-])/gi
+
+function buildsOnNumbers(q: Quest): number[] {
+  const text = [q.title, q.goal, ...(q.words ?? [])].filter(Boolean).join("\n")
+  const out = new Set<number>()
+  for (const m of text.matchAll(BUILDS_ON)) {
+    const n = Number(m[1] ?? m[2])
+    if (Number.isInteger(n) && n > 0 && n < q.n) out.add(n)
+  }
+  return [...out].sort((a, b) => a - b)
+}
+
+function buildOnBlockers(q: Quest): Quest[] {
+  const nums = buildsOnNumbers(q)
+  if (!nums.length) return []
+  const wanted = new Set(nums)
+  return all("quest")
+    .filter(o => o.project === q.project && o.n < q.n && wanted.has(o.n)
+      && o.state !== "delivered" && o.state !== "stopped"
+      && !(o.state === "stuck" && !!o.pushed))
+    .sort((a, b) => a.n - b.n)
+}
+
+function blockersOf(q: Quest, ready: number, tasks = tasksOf(q)): { q: Quest; files: string[] }[] {
+  if (!q.files?.length || (tasks.length === 1 && q.plan?.hard === 1)) return []
   return all("quest")
     .filter(o => o.id !== q.id && o.project === q.project && !NO_HOLD.includes(o.state)
+      && !(o.state === "stuck" && !!o.pushed)
       && o.ready !== undefined && (o.ready < ready || (o.ready === ready && o.n < q.n)))
     .flatMap(o => {
       const { much, files } = sharedFiles(q.files, o.files)
@@ -875,14 +899,54 @@ function blockersOf(q: Quest, ready: number): { q: Quest; files: string[] }[] {
     .sort((a, b) => a.q.n - b.q.n)
 }
 
+const questNumsText = (nums: number[]) =>
+  nums.length === 1 ? `quest ${nums[0]}` : `quests ${nums.slice(0, -1).join(", ")} and ${nums.at(-1)}`
+
 function behindWhy(blockers: { q: Quest; files: string[] }[]): string {
   const nums = blockers.map(b => b.q.n)
   const files = [...new Set(blockers.flatMap(b => b.files))]
   const head = nums.length === 1
-    ? `After quest ${nums[0]}: both change`
-    : `After quests ${nums.slice(0, -1).join(", ")} and ${nums.at(-1)}: also change`
+    ? `Comes after quest ${nums[0]}: both change`
+    : `Comes after ${questNumsText(nums)}: also change`
   const what = files.length > 1 ? `${files[0]} and ${files.length - 1} more` : (files[0] ?? "the same files")
   return `${head} ${what}.`
+}
+
+function buildsOnWhy(blockers: Quest[]): string {
+  return `Comes after ${questNumsText(blockers.map(o => o.n))}, which it builds on.`
+}
+
+function holdBehind(
+  q: Kept,
+  blockers: Quest[],
+  opts: { why: string; ready?: number; recordWaited?: boolean },
+) {
+  const behind = blockers.map(o => o.n)
+  const stuckNums = blockers.filter(o => o.state === "stuck").map(o => o.n)
+  const behindStuck = stuckNums.length ? stuckNums : undefined
+  const waited = opts.recordWaited ? [...new Set([...(q.waited ?? []), ...behind])].sort((a, b) => a - b) : q.waited
+  const curWait = openWait(q)
+  const waitEv: Event[] = !curWait.open || curWait.cause !== "quest"
+    ? [{ what: "waits", cause: "quest", why: opts.why }]
+    : []
+  const readyChanged = opts.ready !== undefined && q.ready !== opts.ready
+  if (
+    readyChanged
+    || !sameNums(q.behind, behind)
+    || !sameNums(q.behindStuck, behindStuck)
+    || (opts.recordWaited && !sameNums(q.waited, waited))
+    || q.why !== opts.why
+    || q.wants
+    || waitEv.length
+  ) {
+    move(q, {
+      ...(opts.ready !== undefined && { ready: opts.ready }),
+      behind,
+      behindStuck,
+      ...(opts.recordWaited && { waited }),
+      why: opts.why,
+    }, ...waitEv)
+  }
 }
 
 async function planning(p: Project, q: Kept) {
@@ -892,6 +956,20 @@ async function planning(p: Project, q: Kept) {
     const existing = tasksOf(q)
     const doneTasks = existing.filter(t => t.state === "done")
     const keepBranch = !!q.replanned || doneTasks.length > 0
+    if (!existing.length && !q.replanned) {
+      if (!q.anyway) {
+        const blockers = buildOnBlockers(q)
+        if (blockers.length) {
+          holdBehind(q, blockers, { why: buildsOnWhy(blockers) })
+          return
+        }
+      }
+      if (q.behind?.length) {
+        const cleared = move(q, { behind: undefined, behindStuck: undefined, why: undefined }, ...closeWait(q))
+        if (!cleared) return
+        q = cleared
+      }
+    }
     // Before there are tasks, nothing on this branch counts. When replanning, keep the finished work on the quest branch.
     stepEvent(q, "branch")
     const made = await git(p, keepBranch
@@ -941,7 +1019,7 @@ async function planning(p: Project, q: Kept) {
   const judge = allow(p, "judge", a.judge)
   const plan = { summary: clean(a.summary) || q.title, tests: texts(a.tests, 12, 300), risks: texts(a.risks, 8, 300), assumed: texts(a.assumed, 8, 300), hard: Math.min(5, Math.max(1, Math.round(Number(a.hard)) || 1)), ...(judge && { judge }) }
   const ask = a.ask === true
-  const files = [...new Set([...(keepBranch ? now.files ?? [] : []), ...tasks.flatMap(t => t.files)])].slice(0, 50)
+  const files = [...new Set([...(keepBranch ? now.files ?? [] : []), ...tasks.flatMap(t => t.files)])]
   const nextState: QuestState = ask ? "asking" : "working"
   const next = move(now, { leader: over(r, l.link), plan, files, helped: texts(a.helped, 8, 60), state: nextState, ...(nextState === "working" && now.ready === undefined && { ready: Date.now() }), why: undefined, tries: 0 }, ...closeWait(now), { what: "planned" })
   if (!next) return
@@ -989,7 +1067,16 @@ fi`, { B })
     const tasks = tasksOf(now) as KeptTask[]
     const openMerge = tasks.find(t => t.merge && (t.state === "waiting" || t.state === "running"))
     if (openMerge) {
-      for (const t of tasks) if (t.id !== openMerge.id && t.state === "waiting" && t.tries === 0 && !t.run && !t.after.includes(openMerge.n))
+      const openWaitOn = new Set<number>()
+      const stack = [...openMerge.after]
+      while (stack.length) {
+        const n = stack.pop()!
+        if (openWaitOn.has(n)) continue
+        openWaitOn.add(n)
+        const dep = tasks.find(x => x.n === n)
+        if (dep) stack.push(...dep.after)
+      }
+      for (const t of tasks) if (t.id !== openMerge.id && !openWaitOn.has(t.n) && t.state === "waiting" && t.tries === 0 && !t.run && !t.after.includes(openMerge.n))
         save("task", { ...t, after: [...t.after, openMerge.n] } as KeptTask)
       if ("moved" in clearMoved) move(now, clearMoved)
       return "done"
@@ -1001,17 +1088,41 @@ fi`, { B })
       stuck(now, `Others changed the same places ${MERGES} times before it was done. Try again when less is going on.`, "merge", {}, back)
       return "stop"
     }
+    const conflictFiles = files.map(cleanPath).filter(f => f && f !== ".")
+    const after: number[] = []
+    const held: { n: number; file: string }[] = []
+    for (const t of tasks) {
+      const begunOpen = t.state === "running" || (t.state === "waiting" && (t.tries > 0 || !!t.run))
+      if (!begunOpen || t.role === "scout") continue
+      const tFiles = (t.files ?? []).map(cleanPath).filter(f => f && f !== ".")
+      if (!tFiles.length || !conflictFiles.length) {
+        after.push(t.n)
+        continue
+      }
+      let hit: string | undefined
+      for (const cf of conflictFiles) {
+        for (const tf of tFiles) {
+          if (touches(cf, tf)) { hit = cf.length >= tf.length ? cf : tf; break }
+        }
+        if (hit) break
+      }
+      if (hit) {
+        after.push(t.n)
+        held.push({ n: t.n, file: hit })
+      }
+    }
     const mt = addTask(now, {
       title: "Bring it together with what others changed",
       brief: `- ${why}`,
       role: "repair",
       done_means: "Each of these is fixed and the checks pass.",
       files: files.length ? files : undefined,
-      after: [],
+      after,
+      ...(held.length && { held }),
       merge: { other },
       wordsAt: now.words?.length ?? 0,
     })
-    for (const t of tasks) if (t.state === "waiting" && t.tries === 0 && !t.run && !t.after.includes(mt.n))
+    for (const t of tasks) if (t.state === "waiting" && t.tries === 0 && !t.run && !after.includes(t.n) && !t.after.includes(mt.n))
       save("task", { ...t, after: [...t.after, mt.n] } as KeptTask)
     move(now, { merges, ...clearMoved }, back)
     return "done"
@@ -1027,17 +1138,9 @@ async function working(p: Project, q: Kept) {
   if (!hasBegun(q, tasks)) {
     const ready = q.ready ?? Date.now()
     if (!q.anyway) {
-      const blockers = blockersOf(q, ready)
+      const blockers = blockersOf(q, ready, tasks)
       if (blockers.length) {
-        const behind = blockers.map(b => b.q.n)
-        const waited = [...new Set([...(q.waited ?? []), ...behind])].sort((a, b) => a - b)
-        const why = behindWhy(blockers)
-        const curWait = openWait(q)
-        const waitEv: Event[] = !curWait.open || curWait.cause !== "quest"
-          ? [{ what: "waits", cause: "quest", why }]
-          : []
-        if (q.ready !== ready || !sameNums(q.behind, behind) || !sameNums(q.waited, waited) || q.why !== why || q.wants || waitEv.length)
-          move(q, { ready, behind, waited, why }, ...waitEv)
+        holdBehind(q, blockers.map(b => b.q), { why: behindWhy(blockers), ready, recordWaited: true })
         return
       }
     }
@@ -1055,7 +1158,7 @@ async function working(p: Project, q: Kept) {
       if (get("project", p.id)?.archived) return
       if (!r.ready) return wait(q, { wait: `Git waits: ${r.err}`, cause: "git" })
       if (!r.ok) throw new Error(`The branch of the quest could not be updated: ${r.err}`)
-      const cleared = move(q, { behind: undefined, moved: undefined, why: undefined }, ...closeWait(q))
+      const cleared = move(q, { behind: undefined, behindStuck: undefined, moved: undefined, why: undefined }, ...closeWait(q))
       if (!cleared) return
       q = cleared
     }
@@ -2059,7 +2162,7 @@ function deliver(p: Project, q: Quest): Kept | undefined {
   goingState.delete(now.id)
   const tasks = tasksOf(now)
   const built = now.built || builtFrom(tasks)
-  const done = writeQuest(now, { built, state: "delivered", before: undefined, behind: undefined, ended: Date.now(), why: undefined, closed: false, cleaned: false }, { what: "delivered" })
+  const done = writeQuest(now, { built, state: "delivered", before: undefined, behind: undefined, behindStuck: undefined, ended: Date.now(), why: undefined, closed: false, cleaned: false }, { what: "delivered" })
   about(done, "done", deliveryMessage(done, tasks), done.commit ?? "", times(done, "delivered"))
   // Another God asked for it: its chat hears it too.
   const asker = done.by ? get("project", done.by) : undefined
@@ -2087,7 +2190,7 @@ exit 9`, { COMMIT: q.commit })
   markMainMoved(proj, now)
   if (proj.live) {
     goingState.delete(now.id)
-    writeQuest(now, { state: "going", before: undefined, behind: undefined, short: undefined, moved: undefined, pushed: Date.now(), why: undefined }, ...closeWait(now))
+    writeQuest(now, { state: "going", before: undefined, behind: undefined, behindStuck: undefined, short: undefined, moved: undefined, pushed: Date.now(), why: undefined }, ...closeWait(now))
     return
   }
   deliver(proj, now)
