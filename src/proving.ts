@@ -7,7 +7,8 @@ import { all, get } from "./store.ts"
 import type { Project, Proof, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
 
 const LEAST_DISK_GB = 8
-const MAX_PER_SERVER = 3
+/** Proofs that run side by side: three, and more on a server with many cores. */
+const perServer = (id: string) => Math.max(3, Math.floor((get("server", id)?.load?.cores ?? 0) / 6))
 const OUT_MAX = 8_000
 const SERVER_CAP = 102_400
 
@@ -86,7 +87,7 @@ function drainServerSlot(serverId: string, slot: ServerSlot) {
       head.run()
       break
     }
-    if (slot.active >= MAX_PER_SERVER) break
+    if (slot.active >= perServer(serverId)) break
     slot.queue.shift()
     slot.active++
     head.run()
@@ -102,7 +103,7 @@ async function withServerSlot<T>(serverId: string, fn: () => Promise<T>, alone =
     slot = { active: 0, exclusive: false, queue: [] }
     serverSlots.set(serverId, slot)
   }
-  const canStartNow = slot.queue.length === 0 && !slot.exclusive && (alone ? slot.active === 0 : slot.active < MAX_PER_SERVER)
+  const canStartNow = slot.queue.length === 0 && !slot.exclusive && (alone ? slot.active === 0 : slot.active < perServer(serverId))
   if (canStartNow) {
     slot.active++
     if (alone) slot.exclusive = true
@@ -1056,6 +1057,18 @@ export function proveKey(what: Prove, n?: number): string {
   if (what.run) return `run:${what.run}|${what.exit ?? 0}`
   if (what.picture) return `pic:${n ?? 0}:${what.picture}`
   return `page:${what.page ?? ""}`
+}
+
+/** A command that checks the whole project. It says the same for every part, so it runs once for the quest, just before the Angel. */
+export const checksAll = (run: string) =>
+  /(?:^|&&|;)\s*(?:(?:bun|npm|pnpm|yarn)(?: run)? (?:check|test|ci|verify)|make(?: check| test| ci)?|cargo test|go test \.\/\.\.\.|dotnet test|pytest|just (?:check|test|ci))\s*$/.test(run.trim())
+
+/** Splits the proofs of a part: what runs now, and what a later part or the whole quest runs anyway. A test that must fail on the old code always runs now. */
+export function splitProve(wants: readonly Prove[], laterParts: readonly Pick<Task, "prove">[] = []): { now: Prove[]; later: Prove[] } {
+  const ahead = new Set(laterParts.flatMap(t => t.prove ?? []).filter(w => w.run).map(w => proveKey(w)))
+  const now: Prove[] = [], later: Prove[] = []
+  for (const w of wants) (w.run && !w.before && (checksAll(w.run) || ahead.has(proveKey(w))) ? later : now).push(w)
+  return { now, later }
 }
 
 /** Combines planned and agent-added proofs, deduplicating identical entries. */
