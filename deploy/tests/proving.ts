@@ -73,7 +73,7 @@ function writeRel(base: string, rel: string, content: string) {
 }
 
 // Import Ichor modules only inside the isolated child so store.ts and media.ts use ICHOR_HOME.
-const { prove, proofText, timing, verdict } = await import("../../src/proving.ts")
+const { failedLines, prove, proofText, timing, verdict } = await import("../../src/proving.ts")
 const { proofLine, provenCount, provenRows } = await import("../../src/proven.ts")
 const { read } = await import("../../src/media.ts")
 const { remove, save } = await import("../../src/store.ts")
@@ -528,6 +528,46 @@ console.log("final tail marker");
   need("proofs" in rSlots, "4 queued commands succeeded")
   const peak = Math.max(...rSlots.proofs.map(p => Number(p.now?.last ?? 0)))
   need(peak >= 2 && peak <= 3, `server concurrency peak must be between 2 and 3, got ${peak}`)
+}
+
+// --- 13b. A fresh copy gets its packages first, and a command that changes HOME still finds its programs ---
+{
+  writeRel(workRepo, "dep/package.json", JSON.stringify({ name: "proof-dep", version: "1.0.0", main: "index.js" }))
+  writeRel(workRepo, "dep/index.js", "module.exports = 'from-package';\n")
+  writeRel(workRepo, "package.json", JSON.stringify({ name: "proof-app", private: true, dependencies: { "proof-dep": "file:./dep" } }))
+  writeRel(workRepo, ".gitignore", "node_modules\n")
+  writeRel(workRepo, "uses-dep.js", "console.log(require('proof-dep'));\n")
+  // As on our servers: small starters that find the real program only in their own home.
+  mkdirSync(`${root}/shims`, { recursive: true })
+  writeFileSync(`${root}/shims/mise`, `#!/bin/sh\n[ "$1" = bin-paths ] && [ "$HOME" = "${root}" ] && echo "${dirname(process.execPath)}"\nexit 0\n`, { mode: 0o755 })
+  writeFileSync(`${root}/shims/bun`, `#!/bin/sh\n[ "$HOME" = "${root}" ] && exec "${process.execPath}" "$@"\necho "mise ERROR bun is not a mise bin" >&2\nexit 1\n`, { mode: 0o755 })
+  writeFileSync(`${root}/.bash_profile`, `export PATH="${root}/shims:$PATH"\n`)
+  const lock = Bun.spawnSync([process.execPath, "install"], { cwd: workRepo, stdout: "pipe", stderr: "pipe" })
+  eq(lock.exitCode, 0, `bun install in the test repository: ${new TextDecoder().decode(lock.stderr)}`)
+  git(["add", "."], workRepo)
+  git(["commit", "-q", "-m", "use a package"], workRepo)
+  const withDep = git(["rev-parse", "HEAD"], workRepo)
+  git(["push", "-q", "origin", "HEAD:with-package"], workRepo)
+  const r = await prove(project, { commit: withDep, wants: [{ run: "test -d node_modules/proof-dep && bun uses-dep.js" }, { run: "HOME=$(mktemp -d) bun uses-dep.js" }] })
+  need("proofs" in r, "proofs with a package ran")
+  for (const x of r.proofs) {
+    eq(x.state, "ok", `${x.what.run}: ${x.why ?? ""} ${x.now?.last ?? ""}`)
+    eq(x.now!.last, "from-package", "the package was really there")
+  }
+}
+
+// --- 13c. What failed is told first, also when hundreds of lines about what passed come after it (quest 14 on 25 December) ---
+{
+  const r = await prove(project, { commit: c2, wants: [{ run: "for i in $(seq 1 40); do echo \"PASS before $i\"; done; echo 'error: Room invite did not arrive.' >&2; echo 'FAIL deploy/tests/quota.ts (exit 1, 5.4s)'; for i in $(seq 1 300); do echo \"PASS after $i with 0 failed\"; done; echo 'Failed: deploy/tests/quota.ts'; for i in $(seq 1 60); do echo \"All good things $i\"; done; exit 1" }] })
+  need("proofs" in r, "long failing output ran")
+  const told = await proofText(r.proofs[0]!, 900)
+  need(told.length <= 900, `told text within its limit, got ${told.length}`)
+  const at = told.indexOf("What failed:")
+  const failedPart = told.slice(at)
+  need(at > 0 && failedPart.includes("error: Room invite did not arrive.") && failedPart.includes("FAIL deploy/tests/quota.ts (exit 1, 5.4s)"), `the failing lines must be told: ${told}`)
+  need(!told.slice(at, told.indexOf("\n...\n")).includes("PASS"), "what passed is no failure")
+  eq(failedLines("PASS a\n0 failed\nTests: 0 errors, 12 passed\nAll error handling checks passed.\n✓ shows an error", 500), "", "no failure is invented")
+  eq(failedLines("src/a.ts(3,5): error TS2304: Cannot find name 'x'.\n  ✗ adds two numbers\nnot ok 3 - parses\nerror: boom\nerror: boom", 500), "src/a.ts(3,5): error TS2304: Cannot find name 'x'.\n✗ adds two numbers\nnot ok 3 - parses\nerror: boom", "other tools are read too")
 }
 
 // --- 14. Server failures, rented exclusion, and no-room waits ---

@@ -14,8 +14,8 @@ import { Menu, PhoneBar } from "./game/menu.tsx"
 import { openSearch, SearchPanel } from "./game/search.tsx"
 import { World } from "./game/world.tsx"
 import { useAllTasks, useLive, type State } from "./live.ts"
-import { useNotify } from "./notify.tsx"
-import { go, mark, needs, questPath, Tile, useNow, useRoute, type Route } from "./ui.tsx"
+import { useNotify, useOpenNeeds } from "./notify.tsx"
+import { go, mark, questPath, Tile, useNow, useRoute, type Route } from "./ui.tsx"
 import "./worker.ts"
 
 // Remember where the person came from before opening a quest page, per workspace or room.
@@ -58,7 +58,7 @@ function App() {
     && isWaitingProject(route.id)
   const { project, room } = chosen(live, route)
   const archivedProjects = new Set(live.project.filter(p => p.archived).map(p => p.id))
-  const asks = guest ? 0 : live.quest.filter(q => needs(q) && !archivedProjects.has(q.project)).length
+  const asks = useOpenNeeds(live).length
   // An address that names a God or a room that is not there says so, instead of showing another one.
   const missing = live.seen && (route.at === "w" || route.at === "r") && !!route.id && !project && !room
   const { id, page, questOpen, atlas, view, showAtlas, showBoard, backTo, backLabel, backShort } = resolveView({

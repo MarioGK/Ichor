@@ -10,6 +10,23 @@ const KINDS = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "im
 
 export type Shot = { id: string; what: string }
 
+type Kept = readonly { by: string; n?: number }[]
+/** All pictures that one quest keeps, whatever happens. */
+export const MOST_SHOTS = 32
+
+/**
+ * How many pictures of a task are kept: up to 3 while the builders have fewer than 5, later still 1.
+ * Never 0 for a task without one: its picture can be the proof that it needs, and then it could never pass.
+ */
+export function taskRoom(shots: Kept, n: number): number {
+  if (shots.some(s => s.by === "builder" && s.n === n)) return 0
+  const built = shots.filter(s => s.by === "builder").length
+  return Math.max(0, Math.min(Math.max(1, Math.min(3, 5 - built)), MOST_SHOTS - shots.length))
+}
+
+/** How many pictures of the Angel are kept in this round: up to 8 in all, and never fewer than 3. */
+export const angelRoom = (shots: Kept): number => Math.max(0, Math.min(Math.max(3, 8 - shots.length), MOST_SHOTS - shots.length))
+
 /** Reads one picture from a server after checking its real path, size and first bytes. */
 const FETCH = `case "$FILE" in
   /*) ;;

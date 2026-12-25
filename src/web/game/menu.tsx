@@ -11,12 +11,14 @@
  */
 import { useEffect, useMemo, useState } from "react"
 import { plain } from "../../blocks.ts"
+import type { Need } from "../../needs.ts"
 import type { Project, Room, Task } from "../../types.ts"
 import { openAdd } from "../add.tsx"
 import dark from "../brand/wordmark.svg"
 import light from "../brand/wordmark-light.svg"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLive, type State } from "../live.ts"
+import { liveNeeds, useOpenNeeds } from "../notify.tsx"
 import { shortModel } from "../promises.tsx"
 import { busy, go, needs, short, WorkspaceLogo, type Route } from "../ui.tsx"
 import { useArtTone } from "./gate.tsx"
@@ -28,11 +30,27 @@ import "./menu.css"
 
 export const QUOTA_EVENT = "ichor:open-quota"
 
+/** Groups open needs by workspace, room, and server billing once for the whole menu. */
+export function groupNeeds(items: readonly Need[]) {
+  const byProject = new Map<string, number>()
+  const byRoom = new Map<string, number>()
+  let hasMoney = false
+  for (const n of items) {
+    // A quest in a room counts for its room and for its God, so a God's badge agrees with its line.
+    if (n.room) byRoom.set(n.room, (byRoom.get(n.room) ?? 0) + 1)
+    if (n.project) byProject.set(n.project, (byProject.get(n.project) ?? 0) + 1)
+    else if (n.kind === "money") hasMoney = true
+  }
+  return { byProject, byRoom, hasMoney }
+}
+
+export const needCountLabel = (count: number) => count > 1 ? `${count} things need you` : "Needs you"
+
 /** Kept exported with identical signature to src/web/rail.tsx for drop-in compatibility. */
 export const status = (p: Project, live: State) => {
   const quests = live.quest.filter(q => q.project === p.id)
   const reading = (p.god && !p.god.ended ? 1 : 0) + Object.values(p.halls ?? {}).filter(r => !r.ended).length
-  return { ask: quests.filter(needs).length, work: quests.filter(busy).length + reading }
+  return { ask: liveNeeds(live).filter(n => n.project === p.id).length, work: quests.filter(busy).length + reading }
 }
 
 const latestMessage = (live: State, match: (m: State["message"][number]) => boolean) =>
@@ -103,12 +121,15 @@ export function Menu({
     [projects, live, tasks, now],
   )
 
+  const openNeedList = useOpenNeeds(live)
+  const { byProject, byRoom, hasMoney } = useMemo(() => groupNeeds(openNeedList), [openNeedList])
+
   const sortedRooms = useMemo(() => {
     const active = (id: string) => !live.project.find(p => p.id === id)?.archived
     return live.room
       .filter(r => !r.archived)
       .map(r => {
-        const ask = guest ? 0 : live.quest.filter(q => q.room === r.id && needs(q) && active(q.project)).length
+        const ask = byRoom.get(r.id) ?? 0
         const reading = r.gods.filter(id => {
           const p = live.project.find(x => x.id === id && !x.archived)
           const run = p?.halls?.[r.id]
@@ -118,8 +139,8 @@ export function Menu({
         const m = latestMessage(live, msg => msg.room === r.id)
         const who = m && (m.from === "god" ? "God" : m.by === live.me?.id ? "You" : live.user.find(u => u.id === m.by)?.name)
         const second =
-          ask > 0 && work > 0 ? `${work} being built, ${ask === 1 ? "1 needs you" : `${ask} need you`}`
-          : ask > 0 ? (ask === 1 ? "1 needs you" : `${ask} need you`)
+          ask > 0 && work > 0 ? `${work} being built, ${needCountLabel(ask)}`
+          : ask > 0 ? needCountLabel(ask)
           : work > 0 ? `${work} being built`
           : m ? `${who ? `${who}: ` : ""}${snippet(m, live) || "Attached a file"}`
           : "Quiet"
@@ -130,9 +151,9 @@ export function Menu({
         if (b.work !== a.work) return b.work - a.work
         return a.room.name.localeCompare(b.room.name)
       })
-  }, [live, guest])
+  }, [live, guest, byRoom])
 
-  const totalAsks = sortedGods.reduce((n, g) => n + g.you.length, 0)
+  const totalAsks = openNeedList.length
   const totalRunning = sortedGods.reduce((n, g) => n + g.running.length, 0)
   const awayServers = live.server.filter(s => s.on && s.load && !s.load.online && !s.rented).length
   const awakeServers = live.server.filter(s => s.on && s.load?.online).length
@@ -184,7 +205,7 @@ export function Menu({
               <span>All Gods</span>
               <span className="mn-world-sub">
                 {totalAsks > 0
-                  ? `${totalAsks} need you · ${totalRunning} building`
+                  ? `${needCountLabel(totalAsks)} · ${totalRunning} building`
                   : totalRunning > 0
                     ? `${totalRunning} building across ${sortedGods.length} Gods`
                     : `${sortedGods.length} Gods ready`}
@@ -209,6 +230,7 @@ export function Menu({
               {sortedGods.map(g => {
                 const p = projectMap.get(g.id)!
                 const isSelected = current === g.id
+                const ask = byProject.get(g.id) ?? 0
                 const isRunning = g.running.length > 0 || (!!p.god && !p.god.ended)
                 const latestMsg = latestMessage(live, m => m.project === g.id && !m.room)
                 const latestQuestAt = live.quest.reduce((max, q) => (q.project === g.id && q.at > max ? q.at : max), 0)
@@ -231,8 +253,8 @@ export function Menu({
                       </span>
                       <span className="mn-row-right">
                         {lastAt ? <time className="mn-row-time">{short(lastAt)}</time> : <span />}
-                        {g.you.length > 0 ? (
-                          <span className="mn-badge" data-tone="you" aria-label={`${g.you.length} need you`}>{g.you.length}</span>
+                        {ask > 0 ? (
+                          <span className="mn-badge" data-tone="you" aria-label={needCountLabel(ask)}>{ask}</span>
                         ) : g.running.length > 0 ? (
                           <span className="mn-badge" data-tone="run" aria-label={`${g.running.length} running`}>{g.running.length}</span>
                         ) : p.god && !p.god.ended ? (
@@ -302,7 +324,7 @@ export function Menu({
                       <span className="mn-row-right">
                         {at ? <time className="mn-row-time">{short(at)}</time> : <span />}
                         {ask > 0 ? (
-                          <span className="mn-badge" data-tone="you" aria-label={`${ask} need you`}>{ask}</span>
+                          <span className="mn-badge" data-tone="you" aria-label={needCountLabel(ask)}>{ask}</span>
                         ) : work > 0 ? (
                           <span className="mn-badge" data-tone="run" aria-label={`${work} running`}>{work}</span>
                         ) : null}
@@ -332,11 +354,13 @@ export function Menu({
             <span>Servers</span>
             <span
               className="mn-foot-meta"
-              data-tone={awayServers > 0 ? "bad" : activeAgents > 0 ? "run" : undefined}
+              data-tone={awayServers > 0 ? "bad" : hasMoney ? "you" : activeAgents > 0 ? "run" : undefined}
             >
               {awayServers > 0
                 ? `${awayServers} away`
-                : activeAgents > 0
+                : hasMoney
+                  ? "Needs you"
+                  : activeAgents > 0
                   ? `${awakeServers} up · ${activeAgents} active`
                   : awakeServers > 0
                     ? `${awakeServers} awake`
@@ -465,7 +489,7 @@ export function PhoneBar({
 
   const id = room?.id ?? project?.id
   const archivedProjects = new Set(live.project.filter(p => p.archived).map(p => p.id))
-  const totalAsks = guest ? 0 : live.quest.filter(q => needs(q) && !archivedProjects.has(q.project)).length
+  const totalAsks = useOpenNeeds(live).length
   const hereAsks =
     guest || (!room && project?.archived)
       ? 0
