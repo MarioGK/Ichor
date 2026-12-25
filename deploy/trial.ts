@@ -45,7 +45,9 @@ if (!root) {
     process.exit(1)
   }
 
-  const childEnv = (tmp: string, exact: string) => ({
+  const hostHome = process.env.HOME ?? ""
+  const hasMise = !!hostHome && existsSync(`${hostHome}/.local/share/mise`)
+  const childEnv = (tmp: string, exact: string): Record<string, string> => ({
     PATH: process.env.PATH!,
     HOME: tmp,
     ICHOR_HOME: `${tmp}/ichor`,
@@ -53,8 +55,15 @@ if (!root) {
     ICHOR_TEST: "1",
     ICHOR_TRIAL_ROOT: tmp,
     ICHOR_TRIAL_EXACT: exact,
-    ICHOR_TRIAL_REAL_HOME: process.env.HOME ?? "",
+    ICHOR_TRIAL_REAL_HOME: hostHome,
     ICHOR_TRIAL_REAL_T3: process.env.T3CODE_HOME ?? "",
+    ...(hasMise ? {
+      MISE_DATA_DIR: `${hostHome}/.local/share/mise`,
+      MISE_CONFIG_DIR: `${hostHome}/.config/mise`,
+      MISE_STATE_DIR: `${hostHome}/.local/state/mise`,
+      MISE_CACHE_DIR: `${tmp}/mise-cache`,
+      MISE_AUTO_INSTALL: "0",
+    } : {}),
   })
 
   const track = tracker()

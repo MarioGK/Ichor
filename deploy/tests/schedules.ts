@@ -341,7 +341,7 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
     const rThreads = save("routine", { id: "r-thr-tb", project: "", kind: "threads", state: "done", at: slotApr11, ended: slotApr11 })
     let thrErr = ""
     try { await schedules.takeBack(rThreads.id) } catch (e) { thrErr = e instanceof Error ? e.message : String(e) }
-    need(/not possible yet/i.test(thrErr), `Expected takeBackThreads stub error, got: ${thrErr}`)
+    need(/no settled threads/i.test(thrErr) && /do not come back/i.test(thrErr), `Expected takeBackThreads empty error, got: ${thrErr}`)
   } finally {
     schedules.scheduleHooks.begin = origBegin
     schedules.scheduleHooks.clearThreads = origThreads
