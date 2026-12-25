@@ -20,6 +20,7 @@ import {
 } from "react"
 import { createPortal } from "react-dom"
 import { feel } from "../effects/feel.ts"
+import { answer } from "../effects/answer.ts"
 import { POWER, prefs, reducedMotion } from "../effects/prefs.ts"
 import { frames, type FrameKind } from "../frames.ts"
 import { sigil as sigilByNumber, vacant as vacantSigil } from "../sigils.ts"
@@ -369,7 +370,7 @@ export function EtaText({ eta, showMax = true, className }: { eta: EtaWithMid; s
 }
 
 /** Smoothly counts up/down a number on change; snaps immediately under reduced motion or strength="none". */
-export function useCountUp(target: number, opts?: { duration?: number; sound?: boolean }): number {
+export function useCountUp(target: number, opts?: { duration?: number; sound?: boolean; el?: { current: HTMLElement | null } }): number {
   const [val, setVal] = useState(target)
   const prevRef = useRef(target)
 
@@ -384,7 +385,8 @@ export function useCountUp(target: number, opts?: { duration?: number; sound?: b
     const dur = opts?.duration ?? 320
     const started = performance.now()
     let raf = 0
-    if (opts?.sound) feel("count", { gesture: false })
+    if (opts?.sound) feel("count", { gesture: false, el: opts.el?.current })
+    else answer("count", opts?.el?.current)
     const step = (now: number) => {
       const k = Math.min(1, (now - started) / dur)
       const eased = 1 - (1 - k) ** 3
@@ -410,8 +412,9 @@ export function CountUp({
   sound?: boolean
   className?: string
 }) {
-  const shown = useCountUp(value, { sound })
-  return <span className={`gk-num${className ? ` ${className}` : ""}`}>{format(shown)}</span>
+  const el = useRef<HTMLSpanElement>(null)
+  const shown = useCountUp(value, { sound, el })
+  return <span ref={el} className={`gk-num gk-count${className ? ` ${className}` : ""}`}>{format(shown)}</span>
 }
 
 // ==========================================================================
