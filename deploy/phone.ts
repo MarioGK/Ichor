@@ -1488,7 +1488,7 @@ async function composeSheet(browser: ChromiumBrowser, panels: SheetPanel[], tmpD
     await page.setViewport(totalW, totalH, "dark", false)
     await page.navigate(pathToFileURL(htmlFile).href)
     await page.waitFor(`Array.from(document.images).every(i => i.complete && i.naturalWidth > 0)`, "sheet images loaded", 10_000)
-    await Bun.sleep(100)
+    await page.eval(`Promise.all(Array.from(document.images).map(i => i.decode().catch(() => {}))).then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))`)
     const png = await page.screenshot!()
     mkdirSync(dirname(outPath), { recursive: true })
     writeFileSync(outPath, png)
@@ -1559,9 +1559,9 @@ async function runRoutedMatrix(opts: {
     checked++
 
     if (capturePanels && page.screenshot) {
-      // Reset scroll before taking clean top-of-page shot for the proof sheet.
+      // Reset scroll and wait two animation frames so the tile is fully painted before capturing.
       await page.eval(`for (const s of document.querySelectorAll(".page, .panel, .rail-list, .qp-scroll")) s.scrollTop = 0;`)
-      await Bun.sleep(10)
+      await page.eval(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`)
       capturePanels.push({ label: `${def.name} (${theme})`, png: await page.screenshot() })
     }
 
