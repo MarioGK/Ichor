@@ -11,7 +11,7 @@ import { hasLeftOver, LeftOver, Shots } from "./promises.tsx"
 import { extractRounds, JudgeRounds, Orders, Party, questPath, Since, Thread, Way } from "./quest.tsx"
 import { useJumpSeq } from "./search.tsx"
 import { TaskList } from "./tasks.tsx"
-import { clock, day, Face, go, Icon, isShortCheck, mark, over, span, WorkspaceLogo } from "./ui.tsx"
+import { clock, day, Face, folderHref, go, Icon, isShortCheck, mark, over, span, WorkspaceLogo } from "./ui.tsx"
 import { formatModel } from "./way.tsx"
 
 type TimelineItem = {
@@ -519,7 +519,6 @@ export function QuestPageView({
                 <h1 ref={headingRef} tabIndex={-1}>{q.title}</h1>
               </div>
             </div>
-
             <NowNext status={status} large />
 
             <StepLine q={q} tasks={tasks} usualMap={usualMap} large now={now} />
@@ -541,6 +540,8 @@ export function QuestPageView({
                 <Shots shots={q.shots} />
               </div>}
             </div>}
+
+            {delivered && q.planFile && <div className="qp-plan-link-row"><a className="button quiet qp-plan-link" href={folderHref(q.planFile)}><Icon name="folder" size={15} />Plan in the folder</a></div>}
 
             {!delivered && showShotsInHero && <div className="qp-delivered" data-target="shots">
               <Shots shots={q.shots} />

@@ -282,6 +282,7 @@ export function Device({ section }: { section?: string }) {
   const addSectionRef = useRef<HTMLElement>(null)
   const addUrlRef = useRef<HTMLInputElement>(null)
   const owner = live.me?.role !== "guest"
+  const settings = live.settings.find(s => s.id === "main")
   const archivedProjects = owner ? live.project.filter(x => x.archived).sort((a, b) => a.name.localeCompare(b.name)) : []
   const archivedRooms = owner ? live.room.filter(r => r.archived).sort((a, b) => a.name.localeCompare(b.name)) : []
 
@@ -393,6 +394,12 @@ export function Device({ section }: { section?: string }) {
           ))}
         </div>
       </section>
+      {owner && <section><h2>God's folder</h2>
+        <p className="dim">Where the God keeps its instructions, skills and delivered quest plans. Leave this empty to turn it off.</p>
+        <label>Address of a Git repository<Field value={settings?.home ?? ""} save={url => order("home", { url })} placeholder="git@github.com:you/ichor-home.git" maxLength={500} /></label>
+        {live.home?.state === "offline" && <p className="dim">Saved here. It goes to GitHub as soon as it answers.{live.home.pending > 0 ? ` (${live.home.pending} waiting)` : ""}</p>}
+        {settings?.home && <div className="orders"><a className="button quiet" href="#folder">Open God's folder</a></div>}
+      </section>}
       {owner && <section ref={addSectionRef} id="add-workspace"><h2>Add a workspace</h2>
         <form className="stack" onSubmit={add}>
           <label>Address of the repository<input ref={addUrlRef} name="url" required placeholder="https://github.com/you/app" autoCapitalize="none" spellCheck={false} /></label>
