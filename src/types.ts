@@ -8,6 +8,8 @@ export type Server = {
   ssh: string | null
   on: boolean
   load?: Load
+  /** Why Ichor does not hear this server by itself, and looks every few seconds instead. */
+  quiet?: string
   /** A machine that Ichor rents by itself. Without it the server is an own one. */
   rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string }
 }
