@@ -6,7 +6,7 @@
  */
 import { inferCause } from "../../history.ts"
 import { levelOf } from "../../level.ts"
-import { inferStuckCause, needsYou } from "../../status.ts"
+import { inferStuckCause, lookOnly, needsYou } from "../../status.ts"
 import type {
   Finding,
   Happened,
@@ -1105,7 +1105,7 @@ export function etaModel(
   opts: EtaModelOpts = {},
 ): EtaModel {
   let delivered = quests
-    .filter(q => (!project || q.project === project) && q.state === "delivered")
+    .filter(q => (!project || q.project === project) && q.state === "delivered" && !q.report)
     .sort((a, b) => (a.ended ?? a.at) - (b.ended ?? b.at))
   const refNow = opts.now ?? (delivered.length ? (delivered[delivered.length - 1]!.ended ?? delivered[delivered.length - 1]!.at) : 0)
   if (opts.todayOnly) {
@@ -1726,7 +1726,21 @@ function buildWhy(
     return age ? `Waits ${age} for a model limit to reset.` : "Waits for a model limit to reset."
   }
 
-  if (q.state === "stuck") return STUCK_WHY[inferStuckCause(q)]
+  if (q.state === "stuck") {
+    if (q.help?.state === "looking") return "This got stuck and the God is looking into it."
+    if (q.help?.state === "waiting") {
+      if (q.help.after !== undefined) return `Waits for quest ${q.help.after}, then goes on by itself.`
+      if (q.help.until !== undefined) {
+        const mins = Math.max(1, Math.round((q.help.until - now) / 60_000))
+        return `Waits ${mins} ${mins === 1 ? "minute" : "minutes"}, then goes on by itself.`
+      }
+      return "Waits a moment, then goes on by itself."
+    }
+    if (q.help?.state === "asked" && q.help.question) {
+      return fitCompleteSentence(q.help.question, MAX_LINE, true, true) || STUCK_WHY[inferStuckCause(q)]
+    }
+    return STUCK_WHY[inferStuckCause(q)]
+  }
 
   const campName = campaignNameOf(q)
 
@@ -1851,6 +1865,8 @@ function buildStateLabel(
     case "stopped":
       return { state: "Stopped", tone: "calm" }
     case "stuck":
+      if (!opts.guest && q.help?.state === "looking") return { state: "Looking", tone: "run" }
+      if (!opts.guest && q.help?.state === "waiting") return { state: "Waiting", tone: "wait" }
       return { state: "Stuck", tone: "bad" }
     case "paused":
       return { state: "Paused", tone: "wait" }
@@ -2337,8 +2353,11 @@ function buildYou(
   }
 
   if (q.state === "stuck") {
+    const text = q.help?.state === "asked" && q.help.question
+      ? (fitCompleteSentence(q.help.question, MAX_LINE, true, true) || `${STUCK_WHY[inferStuckCause(q)]} Try again or stop.`)
+      : `${STUCK_WHY[inferStuckCause(q)]} Try again or stop.`
     return {
-      text: `${STUCK_WHY[inferStuckCause(q)]} Try again or stop.`,
+      text,
       moves: [
         { id: "again", say: "Try again", tip: "Restart from where it stopped with fresh tries.", main: true },
         { id: "stop", say: "Stop", tip: "Close this quest without trying again.", asksFirst: true },
@@ -2678,13 +2697,17 @@ function questGlanceInternal(
   const live = !!project?.live
   const ask = project?.push === "ask"
   const archived = !!project?.archived
-  const { state, tone } = buildStateLabel(q, qTasks, an, { live, archived, guest })
+  const looks = !!q.report || lookOnly(qTasks)
+  let { state, tone } = buildStateLabel(q, qTasks, an, { live, archived, guest })
+  if (looks && q.state === "delivered") state = "Answered"
+  if (looks && state === "Being built") state = "Looking"
   const doing = buildDoing(q, qTasks, an, leader, { live, archived, guest })
-  const left = buildLeft(q, qTasks, { ask, live, archived, guest })
+  const left: Line[] = !looks ? buildLeft(q, qTasks, { ask, live, archived, guest })
+    : q.state === "delivered" || q.state === "stopped" ? [] : [{ key: "step-build", text: "Look for the answer", state: "now" }]
   const done = buildDone(q, qTasks, an)
   const you = buildYou(q, { live, archived, guest })
   const why = buildWhy(q, an, bucketNow, { guest, archived, questByN, tasksByQuest, model, slots })
-  const eta = !guest && !archived && model ? estimateEta(q, qTasks, model, bucketNow, slots) : undefined
+  const eta = !guest && !archived && !looks && model ? estimateEta(q, qTasks, model, bucketNow, slots) : undefined
   const progress = buildProgress(q, qTasks)
   const stats = buildQuestStats(q, qTasks, an, doing, { project, guest })
 

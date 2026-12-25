@@ -1,6 +1,8 @@
 /** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
 import { fileURLToPath } from "node:url"
 import type { Server as Listener } from "bun"
+import { invitePerson, movePeople, godsOf, removePerson, uninvitePerson } from "./access.ts"
+import * as add from "./add.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { care, careNow, undo } from "./care.ts"
 import { defaults, elastic, go, stopAll } from "./elastic.ts"
@@ -13,6 +15,7 @@ import { speak } from "./leaders.ts"
 import { AVATARS } from "./level.ts"
 import { chooseLogo, logos, LogoTooBig, serveLogo, uploadOwn } from "./logo.ts"
 import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
+import { servePdfjs } from "./pdfjs.ts"
 import * as push from "./push.ts"
 import * as quota from "./quota.ts"
 import { act, archiveProject, engine } from "./quests.ts"
@@ -26,6 +29,7 @@ import { say } from "./status.ts"
 import { all, get, listen, openStore, remove, save, settled, state, newId } from "./store.ts"
 import { answer as answerSuggestion } from "./suggest.ts"
 import type { Change, Project, Quest, Server, Settings, Task, Tier } from "./types.ts"
+import { view as viewMedia } from "./view.ts"
 import html from "./web/index.html"
 
 const version = process.env.ICHOR_VERSION ?? "dev"
@@ -102,6 +106,7 @@ function tiers<T>(v: unknown, each: (x: unknown) => T): Partial<Record<Tier, T>>
   if (!v || typeof v !== "object" || Array.isArray(v)) return no("That is no list of tiers.")
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [one(k, TIERS), each(x)]))
 }
+const email = (v: unknown) => match(String(v ?? "").trim().toLowerCase(), /^(?=.{3,254}$)[^\s@<>"',;:]+@[^\s@<>"',;:]+\.[^\s@<>"',;:]+$/, "That is no email address.")
 const workspace = (v: unknown) => get("project", id(v)) ?? no("There is no such workspace.")
 const quest = (v: unknown) => get("quest", id(v)) ?? no("There is no such quest.")
 const hero = (v: unknown) => get("leader", id(v)) ?? no("There is no such Leader.")
@@ -112,7 +117,7 @@ function replyTarget(v: unknown): rooms.ReplyInput {
   if (r.message !== undefined) return { message: match(r.message, /^[\w.-]{1,120}$/, rooms.BAD_REPLY) }
   return { quest: match(r.quest, /^[\w.-]{1,120}$/, rooms.BAD_REPLY) }
 }
-const WHAT = ["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "say", "model", "later"] as const
+const WHAT = ["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "say", "model", "later", "make"] as const
 
 function setProject(x: Record<string, unknown>) {
   const old = x.id === undefined ? undefined : workspace(x.id)
@@ -131,12 +136,12 @@ function setProject(x: Record<string, unknown>) {
   const chosen = opt(x.models, v => tiers(v, model))
   if (old) {
     const next: Project = { ...old, ...change, models: { ...old.models, ...chosen }, archived: archived === undefined ? old.archived : archived ? (old.archived ?? Date.now()) : undefined }
-    if (archived === true) return void archiveProject(next)
-    return void save("project", next)
+    if (archived === true) { archiveProject(next); return next }
+    return save("project", next)
   }
   const url = change.url ?? no("Give the address of a Git repository.")
   const name = change.name ?? (url.replace(/\/+$/, "").split(/[/:]/).at(-1)!.replace(/\.git$/, "").slice(0, 80) || "Workspace")
-  save("project", { branch: "main", rule: "any", servers: [], push: "ask", ...change, id: newId(), name, url, models: { ...models, ...chosen }, ...(archived ? { archived: Date.now() } : {}) })
+  return save("project", { branch: "main", rule: "any", servers: [], push: "ask", ...change, id: newId(), name, url, models: { ...models, ...chosen }, ...(archived ? { archived: Date.now() } : {}) })
 }
 
 function setRent(x: Record<string, unknown>) {
@@ -214,7 +219,7 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     return { found: { ask, hits: search(me, { project, room, text: q }) } }
   },
   quest(x) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "") },
-  project: setProject,
+  project(x) { setProject(x) },
   logo(x) {
     const p = workspace(x.project)
     const pick = one(x.pick, ["auto", "file", "own", "none"])
@@ -290,9 +295,17 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     if (opt(x.revoke, flag)) return rooms.revoke(room.id)
     return { invite: { room: room.id, url: `${origin || local}/join/${rooms.invite(room.id)}` } }
   },
-  "room.add"(x, me) { rooms.expect(me, id(x.id), match(String(x.email ?? "").trim().toLowerCase(), /^(?=.{3,254}$)[^\s@<>"',;:]+@[^\s@<>"',;:]+\.[^\s@<>"',;:]+$/, "That is no email address.")) },
+  "room.add"(x, me) { rooms.expect(me, id(x.id), email(x.email)) },
   "room.unadd"(x, me) { rooms.unexpect(me, id(x.id), String(x.email ?? "").trim().toLowerCase()) },
   "room.kick"(x, me) { rooms.kick(me, id(x.id), id(x.user)) },
+  "people.add"(x) { invitePerson(workspace(x.project).id, email(x.email)) },
+  "people.unadd"(x) { uninvitePerson(workspace(x.project).id, email(x.email)) },
+  "people.remove"(x) {
+    const p = workspace(x.project), user = id(x.user)
+    // Until rooms are gone, a room of this God would still show them its chat.
+    for (const r of all("room")) if (r.gods.includes(p.id)) rooms.kick(OWNER, r.id, user)
+    removePerson(p.id, user)
+  },
   typing(x, me) { rooms.typing(me, id(x.room)) },
   feast(x, me) {
     const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
@@ -456,6 +469,7 @@ function events(p?: Project) {
         if ((c.desiredSize ?? 0) < -1_000) { end(); c.close() }
       }
       const off = listen(change => {
+        if (change.kind === "message" && (("doc" in change && change.doc.wake) || ("gone" in change && change.gone.startsWith("wake-")))) return
         if (p && "gone" in change && !known.delete(`${change.kind} ${change.gone}`)) return
         if (p && "doc" in change) { if (!about(change, p.id)) return; known.add(`${change.kind} ${change.doc.id}`) }
         put(`data: ${JSON.stringify(change)}\n\n`)
@@ -492,9 +506,9 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
       return Response.json(all("project").map(proj => ({ project: proj, history: history(qs, ts, proj.id) })))
     }
     if (what === "events" && !ref) { s.timeout(r, 0); return events(p) }
-    if (what === "message") { const m = get("message", ref); return m ? Response.json(m) : missing() }
+    if (what === "message") { const m = get("message", ref); return m && !m.wake ? Response.json(m) : missing() }
     if (what === "quest") { const q = find(ref, p); return q ? Response.json(withTasks(q)) : missing() }
-    if (what === "media") { const m = get("media", ref); return m ? serve(m, r.headers.get("range")) : missing() }
+    if (what === "media") { const m = get("media", ref); return m ? serve(m, r.headers.get("range"), url.searchParams.get("download") === "1") : missing() }
   }
   if (r.method === "POST") {
     if (stopping) return wrong(503, "Ichor is restarting.")
@@ -528,6 +542,8 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   if (path === "/health") return ready && !stopping ? Response.json({ version, store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })
   const file = reads ? files.get(path) : undefined
   if (file) return new Response(file.body, { headers: { "content-type": file.body.type, "cache-control": file.cache } })
+  const pdf = reads ? servePdfjs(path) : undefined
+  if (pdf) return pdf
   if (path === "/share" && r.method === "POST") return new Response(null, { status: 303, headers: { location: "/" } })
   if (!ready) return new Response("Ichor is starting.", { status: 503 })
   const ip = caller(r, s.requestIP(r)?.address ?? "")
@@ -545,7 +561,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   if (path === "/live") {
     const me = session(r)
     if (!me) return new Response("Sign in first.", { status: 401 })
-    if (!me.owner && !rooms.roomsOf(me.id).length) return new Response("You are in no room of this Ichor.", { status: 403 })
+    if (!me.owner && !rooms.roomsOf(me.id).length && !godsOf(me).length) return new Response("You are in no room of this Ichor.", { status: 403 })
     if (r.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("This is for the page.", { status: 400 })
     if (!ours(r)) return new Response("Wrong origin.", { status: 403 })
     return s.upgrade(r, { data: { me } }) ? undefined : new Response("This is for the page.", { status: 400 })
@@ -579,6 +595,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     return toPage()
   }
   if (first === "push" && rest && more === undefined) return push.route(r, rest, ours(r), stopping)
+  if (first === "add" && rest && more === undefined) { s.timeout(r, 90); return add.route(r, rest, ours(r), stopping, setProject) }
   if (first === "quota" && more === undefined) return quota.route(r, rest, ours(r), stopping)
   if (path === "/media" && r.method === "POST") {
     if (!ours(r)) return wrong(403, "Wrong origin.")
@@ -602,7 +619,16 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     const me = session(r)
     if (!me) return wrong(401, "Sign in first.")
     const m = rooms.mayRead(me, rest)
-    return m ? serve(m, r.headers.get("range")) : missing()
+    return m ? serve(m, r.headers.get("range"), url.searchParams.get("download") === "1") : missing()
+  }
+  if (first === "media" && rest && more === "view" && extra === undefined && reads) {
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    if (tooMany(`view ${me.id}`, me.owner ? 120 : 30)) return wrong(429, "That was too much at once. Wait a moment.")
+    const m = rooms.mayRead(me, rest)
+    if (!m) return missing()
+    s.timeout(r, 30)
+    return Response.json(await viewMedia(m), { headers: { "cache-control": "no-store" } })
   }
   if (first === "logo" && rest && more === undefined && r.method === "POST") {
     if (!ours(r)) return wrong(403, "Wrong origin.")
@@ -723,6 +749,7 @@ process.on("SIGINT", stop)
 
 await openStore()
 checkOwner()
+movePeople()
 await push.start()
 const curSettings = get("settings", "main")
 if (!curSettings) save("settings", { id: "main", rent: { ...defaults }, ...(!process.env.ICHOR_EMPTY && { home: DEFAULT_HOME }) })

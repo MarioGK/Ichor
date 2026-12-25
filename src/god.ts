@@ -14,6 +14,7 @@ import { hide, looksSecret } from "./secret.ts"
 import { allowed, place } from "./servers.ts"
 import { line as statusLine, say, stateWord } from "./status.ts"
 import { all, get, newId, save } from "./store.ts"
+import { applyWakeAnswer, fallbackAsk, formatWakeNote, isWakeActive, writeWakeFiles } from "./stuck.ts"
 import * as t3 from "./t3.ts"
 import type { AbilityKey, FollowUp, Fresh, Message, PendingFollow, Project, Quest, RefusedSave, ReplyRef, Run, RunTold, RunTurn, SavedFile, TurnDone } from "./types.ts"
 import { checkWhen, readWhen, sayWhen } from "./when.ts"
@@ -23,6 +24,9 @@ if (process.env.ICHOR_DEV && prompts.GOD.length > prompts.GOD_LIMIT) {
 }
 if (process.env.ICHOR_DEV && prompts.abilitiesText(prompts.ABILITIES_ORDER).length > prompts.ABILITIES_LIMIT) {
   throw new Error(`The ability lines have ${prompts.abilitiesText(prompts.ABILITIES_ORDER).length} characters, more than ${prompts.ABILITIES_LIMIT}.`)
+}
+if (process.env.ICHOR_DEV && (prompts.FIX.includes("\n") || prompts.FIX.length > prompts.FIX_LIMIT)) {
+  throw new Error(`FIX must be one line within ${prompts.FIX_LIMIT} characters.`)
 }
 if (process.env.ICHOR_DEV && prompts.QUEST_PROOF_RULE.length > prompts.QUEST_PROOF_RULE_LIMIT) {
   throw new Error(`The quest proof rule has ${prompts.QUEST_PROOF_RULE.length} characters, more than ${prompts.QUEST_PROOF_RULE_LIMIT}.`)
@@ -59,8 +63,8 @@ const project = (id: string) => get("project", id) as Kept | undefined
 const tag = (id: string) => id.slice(-6)
 const guest = (m: Message) => !!m.by && get("user", m.by)?.role === "guest"
 const otherGodNote = (m: Note) => !!(m.by && project(m.by)) || !!m.back
-/** Outside rooms, owner notes get a turn of their own and never share a turn with another God or a routine. */
-const noteLane = (m: Note) => m.room ? `room:${m.room}` : otherGodNote(m) ? "god" : m.habit ? "habit" : guest(m) ? "guest" : "owner"
+/** Outside rooms, owner notes get a turn of their own and never share a turn with another God, a routine, or a wake note. */
+const noteLane = (m: Note) => m.wake ? `wake:${m.id}` : m.room ? `room:${m.room}` : otherGodNote(m) ? "god" : m.habit ? "habit" : guest(m) ? "guest" : "owner"
 const inOrder = (a: Message, b: Message) => a.at - b.at || a.id.localeCompare(b.id)
 const shortHash = (s: string) => Bun.hash(s).toString(36)
 
@@ -159,7 +163,7 @@ export function startFresh(x: { project?: string; room?: string; after: string; 
 
     let kept = 0
     for (const m of placeMsgs) {
-      if (m.note !== "open") continue
+      if (m.note !== "open" || m.wake) continue
       if (dropSet.has(m.id)) close(m as Note, "dropped", undefined, "Fresh start")
       else {
         kept++
@@ -215,7 +219,7 @@ export function startFresh(x: { project?: string; room?: string; after: string; 
 
   let kept = 0
   for (const m of placeMsgs) {
-    if (m.note !== "open") continue
+    if (m.note !== "open" || m.wake) continue
     if (dropSet.has(m.id)) close(m as Note, "dropped", undefined, "Fresh start")
     else {
       kept++
@@ -311,6 +315,10 @@ const close = (m: Note, kind: NonNullable<Message["became"]>["kind"], quest?: Qu
 /** A note that already made a quest or already travels with one is closed, also when a crash came in between. */
 function settleNotes(p: Project) {
   for (const m of openNotes(p)) {
+    if (m.wake) {
+      if (!isWakeActive(m)) close(m, "dropped", get("quest", m.wake.quest), "Quest is no longer stuck")
+      continue
+    }
     const q = all("quest").find(q => (q as Quest & { notes?: string[] }).notes?.includes(m.id))
     if (q) close(m, "quest", q)
   }
@@ -337,12 +345,12 @@ const setTurn = (p: Project, room: string | undefined, run: Run | undefined, rea
 
 // --- What the God is told ---
 
-const who = (m: Message) => m.from === "god" ? "You" : get("user", m.by ?? "")?.name || (m.by && project(m.by) ? `The God of ${project(m.by)!.name}` : "Person")
+const who = (m: Message) => m.wake ? "Ichor" : m.from === "god" ? "You" : get("user", m.by ?? "")?.name || (m.by && project(m.by) ? `The God of ${project(m.by)!.name}` : "Person")
 const stamp = (at?: number) => at ? `${new Date(at).toISOString().replace("T", " ").slice(0, 16)} UTC` : undefined
 
 function replyOrigin(p: Project, room: string | undefined, re: ReplyRef) {
   const rawMsg = re.message ? get("message", re.message) : undefined
-  const origMsg = rawMsg && (room ? rawMsg.room === room : rawMsg.project === p.id && !rawMsg.room) ? rawMsg : undefined
+  const origMsg = rawMsg && !rawMsg.wake && (room ? rawMsg.room === room : rawMsg.project === p.id && !rawMsg.room) ? rawMsg : undefined
   const rawQuest = re.quest ? get("quest", re.quest) : undefined
   const origQuest = rawQuest && (room ? rawQuest.room === room : rawQuest.project === p.id) ? rawQuest : undefined
 
@@ -402,9 +410,10 @@ function noteMedia(p: Project, room: string | undefined, notes: Note[]): string[
   return [...new Set([...own, ...quoted])]
 }
 
-function formatNote(p: Project, room: string | undefined, m: Note): string {
-  const head = `[${tag(m.id)}] ${who(m)}: ${m.text.slice(0, 8_000).replaceAll("\n", "\n    ")}${m.media ? ` (with ${m.media.length} file${m.media.length > 1 ? "s" : ""})` : ""}${m.missed ? " (you left this one out before: deal with it now)" : ""}`
-  if (!m.re) return head
+function formatNote(p: Project, room: string | undefined, m: Note, wakeDir?: string): string {
+  const body = m.wake ? formatWakeNote(m, wakeDir) : m.text.slice(0, 8_000)
+  const head = `[${tag(m.id)}] ${who(m)}: ${body.replaceAll("\n", "\n    ")}${m.media ? ` (with ${m.media.length} file${m.media.length > 1 ? "s" : ""})` : ""}${m.missed ? " (you left this one out before: deal with it now)" : ""}`
+  if (!m.re || m.wake) return head
   const o = replyOrigin(p, room, m.re)
   const lines = [head, `    Replying to (quoted, not a new wish) — ${o.who}${o.when ? `, ${o.when}` : ""}:`]
   const quoted = exact(o.rawText)
@@ -414,8 +423,8 @@ function formatNote(p: Project, room: string | undefined, m: Note): string {
   return lines.join("\n")
 }
 
-export function formatNotes(p: Project, room: string | undefined, notes: Note[]): string[] {
-  return notes.map(m => formatNote(p, room, m))
+export function formatNotes(p: Project, room: string | undefined, notes: Note[], wakeDir?: string): string[] {
+  return notes.map(m => formatNote(p, room, m, wakeDir))
 }
 
 function questEntries(p: Project, room?: string) {
@@ -440,7 +449,8 @@ function questEntries(p: Project, room?: string) {
       const proof = ["delivered", "going", "push?", "judging"].includes(q.state)
         ? proofLine(q, tasks.filter(t => t.quest === q.id), !!room)
         : ""
-      return { n: String(q.n), line: `${q.n}. ${q.title}: ${stateWord(q.state)} (${status})${detail ? ` — ${detail}` : ""}${proof ? ` — ${proof}` : ""}` }
+      const suggests = q.report?.suggests.map((s, i) => `${i + 1}. ${s.title.slice(0, 60)}${s.quest ? ` (quest ${s.quest})` : ""}`).join("; ")
+      return { n: String(q.n), line: `${q.n}. ${q.title}: ${stateWord(q.state)} (${status})${detail ? ` — ${detail}` : ""}${suggests ? ` — suggests: ${suggests}` : proof ? ` — ${proof}` : ""}` }
     })
   return { hasOpen, open, list }
 }
@@ -463,7 +473,7 @@ function reHint(p: Project, room: string | undefined, m: Message): string {
 const chatOf = (p: Project, room: string | undefined, notes: Note[]) => {
   const after = freshAt(p, room)
   return all("message")
-    .filter(m => (room ? m.room === room : m.project === p.id && !m.room) && m.at >= after && m.note !== "open" && !notes.some(n => n.id === m.id))
+    .filter(m => !m.wake && (room ? m.room === room : m.project === p.id && !m.room) && m.at >= after && m.note !== "open" && !notes.some(n => n.id === m.id))
     .sort(inOrder).slice(-30).map(m => `${who(m)}${reHint(p, room, m)}: ${m.text.slice(0, 1_000)}`)
 }
 
@@ -520,10 +530,12 @@ export function buildTurn(
   folder: home.FolderSnapshot,
   prevTold: RunTold | undefined,
   carry?: TurnCarry,
+  wakeDir?: string,
 ): BuiltTurn {
-  const inRoom = !!room
+  const wakeTurn = notes.length === 1 && !!notes[0]!.wake
+  const inRoom = !wakeTurn && !!room
   const roomName = inRoom ? get("room", room)?.name ?? "a room" : undefined
-  const qInfo = questEntries(p, room)
+  const qInfo = questEntries(p, inRoom ? room : undefined)
   const questMap: Record<string, string> = {}
   for (const e of qInfo.list) questMap[e.n] = shortHash(e.line)
 
@@ -552,41 +564,44 @@ export function buildTurn(
     godMap[o.id] = o.name
   }
 
-  const folderOn = !inRoom && folder.on
+  const folderOn = !inRoom && !wakeTurn && folder.on
   const instructions = folderOn ? prompts.formatFolder(folder) : ""
   const folderHash = instructions ? shortHash(instructions) : ""
 
   // Decide abilities strictly from state, never by guessing at words of the note (sent at most once per thread).
   const trusted = !notes.some(guest)
-  const noSave = noSavePromptLine(room, notes, folder.on)
+  const noSave = wakeTurn ? undefined : noSavePromptLine(room, notes, folder.on)
   const maySave = !noSave
   const possible: AbilityKey[] = []
-  if (qInfo.hasOpen) possible.push("steer")
-  if (activeLeaders.length > 0) possible.push("leader")
-  if (Object.keys(godMap).length > 0) possible.push("tell")
-  if (trusted && !inRoom && !notes.some(m => !!m.habit)) possible.push("routines")
-  if (trusted) possible.push("remember")
-  if (maySave) possible.push("folder")
-  if (inRoom) possible.push("room")
+  if (!wakeTurn) {
+    if (qInfo.hasOpen) possible.push("steer")
+    if (activeLeaders.length > 0) possible.push("leader")
+    if (Object.keys(godMap).length > 0) possible.push("tell")
+    if (trusted && !inRoom && !notes.some(m => !!m.habit)) possible.push("routines")
+    if (trusted) possible.push("remember")
+    if (maySave) possible.push("folder")
+    if (inRoom) possible.push("room")
+  }
 
-  const noteLines = formatNotes(p, room, notes)
+  const noteLines = formatNotes(p, room, notes, wakeDir)
 
   if (!prevTold) {
     const told: RunTold = {
-      abilities: [...possible],
+      abilities: wakeTurn ? [] : [...possible],
       quests: questMap,
       memory: memMap,
       routines: routineMap,
       leaders: leaderMap,
       gods: godMap,
       routing: routingHash,
-      folder: folderHash,
+      folder: wakeTurn ? "" : folderHash,
       ...(roomName !== undefined && { room: roomName }),
     }
     const message = prompts.god({
       name: p.name, url: p.url, branch: p.branch,
       folder: folderOn ? folder.folder : undefined,
-      abilities: possible,
+      abilities: wakeTurn ? undefined : possible,
+      fix: wakeTurn ? prompts.FIX : undefined,
       instructions: instructions || undefined,
       notes: noteLines,
       quests: qInfo.list.map(e => e.line),
@@ -598,12 +613,12 @@ export function buildTurn(
       room: roomName,
       noSave,
       files: files || undefined,
-    }, chatOf(p, room, notes)) + formatTurnCarry(carry)
+    }, chatOf(p, inRoom ? room : undefined, notes)) + formatTurnCarry(carry)
     return { full: true, message, told }
   }
 
   const prevAbilities = new Set(prevTold.abilities)
-  const newAbilities = possible.filter(k => !prevAbilities.has(k))
+  const newAbilities = wakeTurn ? [] : possible.filter(k => !prevAbilities.has(k))
   const nextAbilities: AbilityKey[] = [...prevTold.abilities, ...newAbilities]
 
   const changedQuests: string[] = []
@@ -652,7 +667,7 @@ export function buildTurn(
     if (!(id in godMap)) changedGods.push(`Removed: ${oldName}`)
   }
 
-  const changedInstructions = !inRoom && folderHash !== prevTold.folder
+  const changedInstructions = !inRoom && !wakeTurn && folderHash !== prevTold.folder
     ? (instructions || "(none — instructions cleared or folder turned off)")
     : undefined
 
@@ -666,12 +681,13 @@ export function buildTurn(
     leaders: leaderMap,
     gods: godMap,
     routing: routingHash,
-    folder: folderHash,
+    folder: wakeTurn ? prevTold.folder : folderHash,
     ...(roomName !== undefined && { room: roomName }),
   }
 
   const message = prompts.godOn({
     abilities: newAbilities.length ? newAbilities : undefined,
+    fix: wakeTurn ? prompts.FIX : undefined,
     instructions: changedInstructions,
     quests: changedQuests.length ? changedQuests : undefined,
     memory: changedMemory.length ? changedMemory : undefined,
@@ -700,6 +716,7 @@ export async function godStep(project_: Project) {
 
 /** Says once for each waiting message why nothing happens. The message stays on the board. */
 function waits(p: Project, m: Note, why: string, owner = false) {
+  if (m.wake) return
   tellChat(`waits-${m.id}-${Bun.hash(why).toString(36)}`, p.id, `I cannot read your message yet: ${why.slice(0, 500)} It is safe on my board.`, {
     room: m.room,
     ...(owner && { asks: true, about: m.id }),
@@ -793,23 +810,28 @@ async function starting(p: Kept) {
     const candidate = open.find(m => (m.missed ?? 0) < MISSES && (!m.room || !get("room", m.room)?.archived))
     if (!candidate) return
     first = candidate
-    room = first.room
+    room = first.wake ? undefined : first.room
     lane = noteLane(first)
-    // All open notes of one place and lane (owner's notes get a turn of their own; rooms as today), the ones given up too.
+    // All open notes of one place and lane (owner's notes get a turn of their own; wake notes always alone), the ones given up too.
     let size = 0
-    notes = []
-    for (const m of [first, ...open.filter(m => m !== first && noteLane(m) === lane)]) {
-      const len = formatNote(p, room, m).length + 1
-      if (notes.length && size + len >= NOTES_CHARS) continue
-      size += len
-      notes.push(m)
+    if (first.wake) {
+      notes = [first]
+    } else {
+      notes = []
+      for (const m of [first, ...open.filter(m => m !== first && noteLane(m) === lane)]) {
+        const len = formatNote(p, room, m).length + 1
+        if (notes.length && size + len >= NOTES_CHARS) continue
+        size += len
+        notes.push(m)
+      }
+      notes.sort(inOrder)
     }
-    notes.sort(inOrder)
     allNotes = notes
     for (const m of notes) if (m.done) noteGuard = mergeTurnDone(noteGuard, m.done)
   }
 
   const ids = notes.map(m => m.id), media = noteMedia(p, room, notes)
+  const wakeNote = notes.length === 1 && notes[0]!.wake ? notes[0]! : undefined
   const lineAtStart = freshId(p, room)
   const changed = () => freshId(p, room) !== lineAtStart
   const chosen = pick(p, "god")
@@ -830,18 +852,21 @@ async function starting(p: Kept) {
         if (changed()) throw new FreshChanged()
         const cur = project(p.id)
         if (!cur || cur.archived || (room && get("room", room)?.archived)) throw new Archived()
-        const [files, folder] = await Promise.all([
+        const [files, folder, wakeDir] = await Promise.all([
           bring(server, media),
-          room ? Promise.resolve(emptyFolder()) : home.snapshotFor(cur),
+          room || wakeNote ? Promise.resolve(emptyFolder()) : home.snapshotFor(cur),
+          wakeNote ? writeWakeFiles(server, cur, wakeNote) : Promise.resolve(undefined),
         ])
         if (changed()) throw new FreshChanged()
         const carry = await buildCarry(room, allNotes, folder, carriedTurn, allClosed, noteGuard)
         if (changed()) throw new FreshChanged()
         const after = project(p.id)
         if (!after || after.archived || (room && get("room", room)?.archived)) throw new Archived()
-        const built = buildTurn(after, room, notes, files, folder, old.told, carry)
+        const current = await t3.refresh(server, after, old.branch)
+        if (changed()) throw new FreshChanged()
+        const built = buildTurn(after, room, notes, files, folder, old.told, carry, wakeDir)
         nextTold = built.told
-        return built.message
+        return current ? built.message : built.message + t3.OLD_COPY
       }, r => {
         if (changed()) { leftRun = r; return }
         if (project(p.id)?.archived || (room && get("room", room)?.archived)) { stopped = r; return }
@@ -864,16 +889,17 @@ async function starting(p: Kept) {
   }
   const s = place(p)
   if ("full" in s) return void (s.full !== "The servers are being measured." && waits(p, first, s.full, s.cause === "owner"))
-  const [files, folder] = await Promise.all([
+  const [files, folder, wakeDir] = await Promise.all([
     bring(s, media),
-    room ? Promise.resolve(emptyFolder()) : home.snapshotFor(p),
+    room || wakeNote ? Promise.resolve(emptyFolder()) : home.snapshotFor(p),
+    wakeNote ? writeWakeFiles(s, p, wakeNote) : Promise.resolve(undefined),
   ])
   if (changed()) return
   const carry = await buildCarry(room, allNotes, folder, carriedTurn, allClosed, noteGuard)
   if (changed()) return
   const now = project(p.id)
   if (!now || now.archived || (room && get("room", room)?.archived)) return
-  const built = buildTurn(now, room, notes, files, folder, undefined, carry)
+  const built = buildTurn(now, room, notes, files, folder, undefined, carry, wakeDir)
   const baseTitle = room ? `${t3.titles.god(now)} · ${get("room", room)?.name ?? "room"} ${room.slice(-4)}` : t3.titles.god(now)
   const title = lineAtStart
     ? (room ? `${baseTitle.slice(0, 120 - 8).trimEnd()} #${lineAtStart.slice(-6)}` : t3.titles.god(now, lineAtStart))
@@ -908,6 +934,7 @@ type Answer = {
   routines?: unknown
   save?: unknown
   read?: unknown
+  fix?: unknown
 }
 
 function parseReadTargets(raw: unknown): string[] {
@@ -1426,6 +1453,19 @@ async function reading(p: Kept) {
     return
   }
 
+  // Wake turns only consider "fix" and "reply"; every other field is ignored so agent text cannot steer the God.
+  const wakeNote = notes.length === 1 && notes[0]!.wake ? notes[0]! : undefined
+  if (wakeNote) {
+    const res = applyWakeAnswer(now, wakeNote, a)
+    if (res.ok) {
+      setTurn(now, room, { ...done, turn: undefined }, undefined, { lane, turn: undefined })
+    } else {
+      setTurn(now, room, { ...done, told: undefined, turn: undefined }, undefined, { lane, turn: undefined })
+      miss(now, [wakeNote], res.why)
+    }
+    return
+  }
+
   const res = applyStep(now, room, notes, a, run, true)
   if (res.follow) {
     // Store the turn and pending follow-up synchronously with the applied actions before anything is awaited.
@@ -1471,6 +1511,10 @@ function miss(p: Project, notes: Note[], why: string) {
     if (now?.note !== "open") continue
     const missed = (now.missed ?? 0) + 1
     save("message", { ...now, missed, state: missed >= MISSES ? "failed" : undefined })
+    if (now.wake) {
+      if (missed >= MISSES) fallbackAsk(now.wake.quest, now.wake.n)
+      continue
+    }
     if (missed === MISSES) tellChat(`missed-${m.id}`, p.id, `I could not deal with this message in ${MISSES} tries (${why.slice(0, 200)}): "${m.text.slice(0, 200)}". It stays open on my board. Say it again in other words.`, { room: m.room })
   }
 }

@@ -1,7 +1,8 @@
 /**
  * Pure quest history: turns quests, tasks and their events into times, retry causes, runs,
- * comparisons and plain-text summaries. Imports only types, so it runs on the server and in the browser.
+ * comparisons and plain-text summaries. Imports only types and hide(), so it runs on the server and in the browser.
  */
+import { hide } from "./secret.ts"
 import type { FailCause, Happened, MergeFrom, Quest, QuestState, Run, Task, WaitCause } from "./types.ts"
 
 export type Part = "planning" | "preparing" | "building" | "repairing" | "judging" | "room" | "quest" | "owner" | "live" | "other" | "unknown"
@@ -879,4 +880,21 @@ export function tell(h: History): string {
   }
 
   return lines.join("\n")
+}
+
+/** What a scout may read of the quests it is given: two files, never a key, nothing of the God or the settings. */
+export function scoutFiles(quests: Quest[], tasks: Task[], now = Date.now()): Record<"history.txt" | "quests.json", string> {
+  const rows = [...quests].sort((a, b) => a.n - b.n).map(q => {
+    const mine = tasks.filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
+    const p = past(q, mine, now)
+    return {
+      number: q.n, title: q.title, goal: q.goal, state: q.state,
+      times: { posted: new Date(q.at).toISOString(), ...(q.ended && { ended: new Date(q.ended).toISOString() }), minutes: p.minutes },
+      parts: p.parts,
+      findings: q.findings ?? [],
+      tasks: mine.map(t => ({ n: t.n, title: t.title, role: t.role, model: t.run?.model, result: t.result, summary: t.summary, tries: t.tries, reasons: t.tried })),
+    }
+  })
+  // Each text on its own, so that hiding never breaks the file.
+  return { "history.txt": hide(tell(history(quests, tasks, undefined, now))), "quests.json": JSON.stringify(rows, (_, v) => typeof v === "string" ? hide(v) : v, 1) }
 }

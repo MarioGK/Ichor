@@ -29,6 +29,7 @@ import {
   type LinkIn,
   type PlaceIn,
 } from "../../src/web/atlas/layout.ts"
+import { within } from "../pace.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -607,28 +608,31 @@ function measureStability(name: string, campaigns: CampaignIn[], basePlaces: Pla
   layoutAtlas({ width: 390, height: 560, campaigns: [], places: needing60.places, links: [] })
 
   const runs = 20
-  const t0 = performance.now()
-  for (let i = 0; i < runs; i++) {
-    layoutAtlas({ width: 390, height: 560, campaigns: [], places: active60.places, links: [] })
-  }
-  const activeMs = (performance.now() - t0) / runs
+  const activeMs = await within("60 all-active quests at 390x560", 60, () => {
+    const t0 = performance.now()
+    for (let i = 0; i < runs; i++) {
+      layoutAtlas({ width: 390, height: 560, campaigns: [], places: active60.places, links: [] })
+    }
+    return (performance.now() - t0) / runs
+  })
 
-  const t1 = performance.now()
-  for (let i = 0; i < runs; i++) {
-    layoutAtlas({ width: 390, height: 560, campaigns: mixed60.campaigns, places: mixed60.places, links: [] })
-  }
-  const mixedMs = (performance.now() - t1) / runs
+  const mixedMs = await within("60 mixed quests at 390x560", 60, () => {
+    const t1 = performance.now()
+    for (let i = 0; i < runs; i++) {
+      layoutAtlas({ width: 390, height: 560, campaigns: mixed60.campaigns, places: mixed60.places, links: [] })
+    }
+    return (performance.now() - t1) / runs
+  })
 
-  const t2 = performance.now()
-  for (let i = 0; i < runs; i++) {
-    layoutAtlas({ width: 390, height: 560, campaigns: [], places: needing60.places, links: [] })
-  }
-  const needingMs = (performance.now() - t2) / runs
+  const needingMs = await within("60 all-needing quests at 390x560", 60, () => {
+    const t2 = performance.now()
+    for (let i = 0; i < runs; i++) {
+      layoutAtlas({ width: 390, height: 560, campaigns: [], places: needing60.places, links: [] })
+    }
+    return (performance.now() - t2) / runs
+  })
 
   console.log(`Timing 60 quests @ 390x560: all-active ${activeMs.toFixed(2)} ms, mixed ${mixedMs.toFixed(2)} ms, all-needing ${needingMs.toFixed(2)} ms (limit 60 ms)`)
-  need(activeMs <= 60, `60 all-active quests at 390x560 took ${activeMs.toFixed(2)} ms (> 60 ms)`)
-  need(mixedMs <= 60, `60 mixed quests at 390x560 took ${mixedMs.toFixed(2)} ms (> 60 ms)`)
-  need(needingMs <= 60, `60 all-needing quests at 390x560 took ${needingMs.toFixed(2)} ms (> 60 ms)`)
 }
 
 if (failures.length) {
