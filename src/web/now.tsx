@@ -20,11 +20,11 @@ export const NowNext = memo(function NowNext({ status, large }: { status: Status
   && a.status.needs === b.status.needs,
 )
 
-function StepMark({ step, state }: { step: QuestStep["step"]; state: QuestStep["state"] }) {
+function StepMark({ step, state, first }: { step: QuestStep["step"]; state: QuestStep["state"]; first?: boolean }) {
   return <span
     className="step-mark"
     data-step-state={state}
-    data-way-start={step === "plan" ? "" : undefined}
+    data-way-start={first ? "" : undefined}
     data-goal={step === "live" ? "" : undefined}
     aria-hidden="true"
   >
@@ -64,11 +64,11 @@ function StepLineBody({
   const noteId = useId()
   const list = steps(q, tasks, now)
   const current = list.find(s => s.state === "now" || s.state === "stuck")
-  const usualText = !guest && current ? usualWords(usualMap?.[current.step]) : undefined
+  const usualText = !guest && !q.small && current ? usualWords(usualMap?.[current.step]) : undefined
 
   return <div className="stepline-wrap" data-large={large || undefined} data-guest={guest || undefined}>
-    <ol className="stepline" data-way="" aria-label="Quest steps">
-      {list.map(s => {
+    <ol className="stepline" data-way="" data-steps={list.length} aria-label="Quest steps">
+      {list.map((s, i) => {
         const isCurrent = s.state === "now" || s.state === "stuck"
         const showMs = !guest && s.ms !== undefined && (s.state === "done" || isCurrent)
         return <li
@@ -80,7 +80,7 @@ function StepLineBody({
           aria-describedby={isCurrent && usualText ? noteId : undefined}
         >
           <span className="step-head">
-            <StepMark step={s.step} state={s.state} />
+            <StepMark step={s.step} state={s.state} first={i === 0} />
           </span>
           <span className="step-label">{s.label}</span>
           {showMs && <small className="step-time">{span(s.ms!)}</small>}

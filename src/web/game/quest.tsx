@@ -608,7 +608,7 @@ function buildTimeline(
       const name = whoName(e.who)
       let text = ""
       let plainWhy: string | undefined
-      const why = e.why?.trim() || undefined
+      let why = e.why?.trim() || undefined
       let whyPlain = false
       switch (e.what) {
         case "posted": text = "Quest posted"; break
@@ -660,7 +660,10 @@ function buildTimeline(
           plainWhy = eventReason(e, tasks)
           break
         case "on": text = "Wait is over"; break
-        case "large": text = "Left the fast lane"; break
+        case "large":
+          text = "Not small after all: a Leader takes over"
+          if (!why && q.large?.why) why = q.large.why.trim() || undefined
+          break
         default: text = "Quest updated"; break
       }
       items.push({ key: `ev-${i}-${e.at}`, at: e.at, order: i, kind: e.what, text, plainWhy, why, whyPlain, server: e.server })
@@ -676,6 +679,7 @@ function buildTimeline(
   }
 
   push(q.at, 1, "posted", "Quest posted")
+  if (q.large?.at) push(q.large.at, 1.5, "large", "Not small after all: a Leader takes over", { why: q.large.why?.trim() || undefined })
   if (q.leader?.started) push(q.leader.started, 2, "taken", hero ? `${hero.name} started planning` : "Leader started", { server: q.leader.server })
   if (q.leader?.ended) push(q.leader.ended, 3, "planned", hero ? `${hero.name} finished planning` : "Leader finished", { server: q.leader.server })
   for (const t of tasks) {
@@ -1184,13 +1188,15 @@ const StepBreakdown = memo(function StepBreakdown({
   stepList,
   usualMap,
   guest,
+  small,
 }: {
   stepList: QuestStep[]
   usualMap?: Usual
   guest?: boolean
+  small?: boolean
 }) {
   const current = stepList.find(s => s.state === "now" || s.state === "stuck")
-  const usualText = !guest && current ? usualWords(usualMap?.[current.step]) : undefined
+  const usualText = !guest && !small && current ? usualWords(usualMap?.[current.step]) : undefined
 
   return (
     <Plate as="section" tone="calm" cut="md" className="gq-steps-card" aria-label="Quest steps">
@@ -1198,11 +1204,11 @@ const StepBreakdown = memo(function StepBreakdown({
         <h2>Steps & minutes</h2>
         {usualText && current && <span className="gq-sec-sub">{angelWords(current.label)}: {usualText}</span>}
       </div>
-      <ol className="gq-steps" data-way="">
-        {stepList.map(s => {
+      <ol className="gq-steps" data-way="" data-steps={stepList.length}>
+        {stepList.map((s, idx) => {
           const isCur = s.state === "now" || s.state === "stuck"
           const showMs = !guest && s.ms !== undefined && (s.state === "done" || isCur)
-          const u = !guest ? usualMap?.[s.step] : undefined
+          const u = !guest && !small ? usualMap?.[s.step] : undefined
           const overRange = !!(showMs && u && u.high > 0 && s.ms! > u.high * ONE_MIN * 1.15)
           return (
             <li
@@ -1215,7 +1221,7 @@ const StepBreakdown = memo(function StepBreakdown({
             >
               <span
                 className="gq-step-dot"
-                data-way-start={s.step === "plan" ? "" : undefined}
+                data-way-start={idx === 0 ? "" : undefined}
                 data-goal={s.step === "live" ? "" : undefined}
                 aria-hidden="true"
               >
@@ -1324,7 +1330,7 @@ function QuestOrders({
               kind="quiet"
               size="sm"
               aria-expanded={composerMode === "change"}
-              tip="Tell the Leader what to adjust."
+              tip={q.small ? "Tell the builder what to adjust." : "Tell the Leader what to adjust."}
               onClick={() => onComposerMode(composerMode === "change" ? null : "change")}
             >
               Change something
@@ -1335,7 +1341,7 @@ function QuestOrders({
               kind="quiet"
               size="sm"
               aria-expanded={composerMode === "add"}
-              tip="Add a note for the Leader and builders."
+              tip={q.small ? "Add a note for the builder." : "Add a note for the Leader and builders."}
               onClick={() => onComposerMode(composerMode === "add" ? null : "add")}
             >
               Add something
@@ -1413,7 +1419,7 @@ function QuestOrders({
             const what = composerMode === "change" && q.state === "asking" ? "change" : "say"
             if (tell(what, text)) {
               feel("send")
-              pushToast(composerMode === "change" ? "Change sent to the Leader." : "Note added to the quest.", { tone: "run" })
+              pushToast(composerMode === "change" ? (q.small ? "Change sent." : "Change sent to the Leader.") : "Note added to the quest.", { tone: "run" })
               setDraft("")
               onComposerMode(null)
             }
@@ -1428,7 +1434,7 @@ function QuestOrders({
             value={draft}
             onChange={e => setDraft(e.target.value)}
             aria-label={composerMode === "change" ? "What to change" : "What to add"}
-            placeholder={composerMode === "change" ? "What should be different?" : "What else should the Leader know or do?"}
+            placeholder={composerMode === "change" ? "What should be different?" : q.small ? "What else should the builder know or do?" : "What else should the Leader know or do?"}
             onKeyDown={e => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault()
@@ -1668,7 +1674,7 @@ export function QuestPageView({
         label: "Toggle plan",
         group: "Quest",
         run: () => {
-          if (!q?.plan) return false
+          if (q?.small || !q?.plan) return false
           setPlanOpen(v => !v)
           setPlanTouched(true)
           feel("switch")
@@ -1787,7 +1793,7 @@ export function QuestPageView({
   const showStandaloneShots = !isLive && !showFight && looseShots.length > 0
 
   const hasAsked = !!(q.goal || q.words?.length || q.media?.length)
-  const hasPlan = !!(q.plan && (q.plan.summary || q.plan.assumed?.length || q.plan.risks?.length || q.plan.tests?.length))
+  const hasPlan = !q.small && !!(q.plan && (q.plan.summary || q.plan.assumed?.length || q.plan.risks?.length || q.plan.tests?.length))
   const hasShortJudge = !!(q.short?.by && q.short.by.thread !== q.judge?.thread)
   const hasRuns = !!(q.leader || q.judge || hasShortJudge)
   const hasLearned = !!(q.learned && (q.learned.memory.length > 0 || q.learned.skills.length > 0))
@@ -2168,7 +2174,7 @@ export function QuestPageView({
               <summary className="gq-fold-head">
                 <span className="gq-fold-left">
                   <Glyph name="down" size={14} className="gq-fold-chev" />
-                  <span className="gq-fold-title">Parts, plan & history</span>
+                  <span className="gq-fold-title">{q.small ? "Parts & history" : "Parts, plan & history"}</span>
                 </span>
                 {tasks.length > 0 && <span className="gq-sec-sub gk-num">{tasks.length} {tasks.length === 1 ? "part" : "parts"}</span>}
               </summary>
@@ -2189,7 +2195,7 @@ export function QuestPageView({
                   )}
                   {planSection}
                   {askedSection}
-                  <StepBreakdown stepList={stepList} usualMap={usualMap} guest={guest} />
+                  <StepBreakdown stepList={stepList} usualMap={usualMap} guest={guest} small={q.small} />
                   {devDetailsSection}
                 </div>
               )}
@@ -2396,7 +2402,7 @@ export function QuestPageView({
 
               {/* Desktop edge telemetry: Steps & Developer Details sit cleanly right in Column 2 */}
               <div className="gq-desktop-only gq-col-stack">
-                <StepBreakdown stepList={stepList} usualMap={usualMap} guest={guest} />
+                <StepBreakdown stepList={stepList} usualMap={usualMap} guest={guest} small={q.small} />
                 {showStandaloneShots && (
                   <Plate tone="calm" cut="md" className="gq-side-card">
                     <ProofShots shots={looseShots} label="Pictures" />
@@ -2449,7 +2455,7 @@ export function QuestPageView({
             <div className="gq-mobile-only gq-col-stack">
               {q.state !== "asking" && planSection}
               {askedSection}
-              <StepBreakdown stepList={stepList} usualMap={usualMap} guest={guest} />
+              <StepBreakdown stepList={stepList} usualMap={usualMap} guest={guest} small={q.small} />
               {showStandaloneShots && (
                 <Plate tone="calm" cut="md" className="gq-side-card">
                   <ProofShots shots={looseShots} label="Pictures" />

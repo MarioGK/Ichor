@@ -458,4 +458,39 @@ for (const q of quests) {
     "two-line delivery must preserve both lines verbatim")
 }
 
-console.log(`All board, card & chat checks passed (${quests.length} quests x owner/guest/full/small, grouping, Done fold, StateLine).`)
+// 5. Small quest card (src/web/quest.tsx + src/web/now.tsx): 3 steps (Build, Angel, Live), no empty Leader face, no normal usual range.
+{
+  const smallQ: Quest = {
+    id: "q-small-card",
+    n: 50,
+    project: project.id,
+    title: "Small colour change with a very long title that still wraps cleanly on narrow screens",
+    goal: "Change one button colour.",
+    small: true,
+    wished: NOW - 5 * 60_000,
+    state: "working",
+    round: 1,
+    at: NOW - 4 * 60_000,
+    events: [{ at: NOW - 4 * 60_000, what: "posted" }],
+  }
+  const smallCardHtml = renderToStaticMarkup(createElement(QuestCardView, {
+    q: smallQ,
+    tasks: [],
+    project,
+    usualMap: usualAll,
+    titleOf,
+    owner: true,
+    full: true,
+    tell: noopTell,
+    now: NOW,
+  }))
+  need(smallCardHtml.includes('data-steps="3"'), "small quest card StepLine must render 3 steps")
+  need(smallCardHtml.includes(">Build<") && smallCardHtml.includes(">Angel<") && smallCardHtml.includes(">Live<"), "small quest card missing Build/Angel/Live")
+  need(!smallCardHtml.includes(">Plan<") && !smallCardHtml.includes(">Check<"), "small quest card must omit Plan and Check")
+  need(!smallCardHtml.includes('class="face"'), "small quest card must not render an empty Leader face")
+  need(!smallCardHtml.includes("stepline-usual"), "small quest card must not show normal-quest usual range")
+  need(hasText(smallCardHtml, "A builder is making this small change."), "small quest card missing small now text")
+  need(hasText(smallCardHtml, "Then the Angel looks at it once."), "small quest card missing small next text")
+}
+
+console.log(`All board, card & chat checks passed (${quests.length} quests x owner/guest/full/small, grouping, Done fold, StateLine, small card).`)
