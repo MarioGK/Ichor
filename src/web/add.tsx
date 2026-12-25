@@ -972,7 +972,7 @@ export function AddWorkspace() {
             <label htmlFor={pushId}>When a quest is done</label>
             <Tip
               title="When a quest is done"
-              text="Ask me first waits for your approval before going live. Goes live by itself pushes to main once the Judge passes."
+              text="Ask me first waits for your approval before going live. Goes live by itself pushes to main once the Angel passes."
             />
           </div>
           <select

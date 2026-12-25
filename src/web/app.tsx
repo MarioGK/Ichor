@@ -15,6 +15,7 @@ import { openSearch, SearchPanel } from "./game/search.tsx"
 import { World } from "./game/world.tsx"
 import { useAllTasks, useLive, type State } from "./live.ts"
 import { useNotify, useOpenNeeds } from "./notify.tsx"
+import { shownProject } from "./order.ts"
 import { go, mark, questPath, Tile, useNow, useRoute, type Route } from "./ui.tsx"
 import "./worker.ts"
 
@@ -93,9 +94,9 @@ function App() {
   }, [route, id, project?.archived, room?.archived])
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      // Alt and a number opens a workspace, Escape leaves what lies over the chat.
+      // Alt and a number opens the God that shows this number, Escape leaves what lies over the chat.
       if (e.altKey && /^Digit[1-9]$/.test(e.code)) {
-        const p = live.project.filter(x => !x.archived).sort((a, b) => a.name.localeCompare(b.name))[Number(e.code.slice(5)) - 1]
+        const p = shownProject(Number(e.code.slice(5)) - 1, live)
         if (p) { e.preventDefault(); go(`w/${p.id}`) }
       } else if (e.key === "Escape" && !e.defaultPrevented && !(e.target as Element | null)?.closest?.("input, textarea, select")) {
         const dest = escapeTarget(route, questOpen, backTo)
@@ -104,7 +105,7 @@ function App() {
     }
     addEventListener("keydown", keys)
     return () => removeEventListener("keydown", keys)
-  }, [live.project, route, questOpen, backTo])
+  }, [live, route, questOpen, backTo])
 
   useEffect(() => { if (live.seen) return loadRest([Chat, Board, QuestPage, Servers, HistoryPage, Device, FolderPage]) }, [live.seen])
 

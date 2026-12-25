@@ -12,6 +12,7 @@
 import { useEffect, useMemo, useState } from "react"
 import { plain } from "../../blocks.ts"
 import type { Need } from "../../needs.ts"
+import { spaceLine } from "../../status.ts"
 import type { Project, Room, Task } from "../../types.ts"
 import { openAdd } from "../add.tsx"
 import dark from "../brand/wordmark.svg"
@@ -19,14 +20,31 @@ import light from "../brand/wordmark-light.svg"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLive, type State } from "../live.ts"
 import { liveNeeds, useOpenNeeds } from "../notify.tsx"
-import { shortModel } from "../promises.tsx"
+import { projectSummary, roomSummary, useRailOrder } from "../order.ts"
 import { busy, go, needs, short, WorkspaceLogo, type Route } from "../ui.tsx"
 import { useArtTone } from "./gate.tsx"
-import { Button, Sheet, SigilFrame, Tag, useClock } from "./kit.tsx"
+import { Button, SigilFrame, Tag } from "./kit.tsx"
 import { QuotaEntry } from "../quota-entry.tsx"
 import { SearchTrigger } from "./search.tsx"
-import { activeDoingAll, ArtIcon, godSigilNumber, projectGodGlance, sortGods } from "./world.tsx"
+import { activeDoingAll, ArtIcon, godSigilNumber } from "./world.tsx"
 import "./menu.css"
+
+/** Half-minute clock for "Delivered N min ago" lines without ticking every second. */
+function useHalfMinute(override?: number): number {
+  const [now, setNow] = useState(() => override ?? Date.now())
+  useEffect(() => {
+    if (override !== undefined) return
+    const bump = () => setNow(Date.now())
+    const timer = setInterval(bump, 30_000)
+    const onVisible = () => { if (!document.hidden) bump() }
+    document.addEventListener("visibilitychange", onVisible)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener("visibilitychange", onVisible)
+    }
+  }, [override])
+  return override ?? now
+}
 
 export const QUOTA_EVENT = "ichor:open-quota"
 
@@ -103,67 +121,29 @@ export function Menu({
   const tasksStore = useAllTasks()
   const live = propLive ?? liveStore
   const tasks = propTasks ?? tasksStore
-  const now = useClock(propNow)
+  const now = useHalfMinute(propNow)
   const tone = useArtTone()
   const nav = onGo ?? go
   const guest = live.me?.role === "guest"
 
   const [addingRoom, setAddingRoom] = useState(false)
 
-  const projects = useMemo(
-    () => (guest ? [] : live.project.filter(p => !p.archived)),
-    [guest, live.project],
-  )
-  const projectMap = useMemo(() => new Map(projects.map(p => [p.id, p])), [projects])
-
-  const sortedGods = useMemo(
-    () => sortGods(projects.map(p => projectGodGlance(p, live, tasks, now))),
-    [projects, live, tasks, now],
-  )
+  const { projects: orderedProjects, rooms: orderedRooms, listProps } = useRailOrder(live, route)
+  const archivedProjects = useMemo(() => new Set(live.project.filter(p => p.archived).map(p => p.id)), [live.project])
+  const archivedRooms = useMemo(() => new Set(live.room.filter(r => r.archived).map(r => r.id)), [live.room])
+  const projectById = useMemo(() => new Map(live.project.map(p => [p.id, p])), [live.project])
 
   const openNeedList = useOpenNeeds(live)
   const { byProject, byRoom, hasMoney } = useMemo(() => groupNeeds(openNeedList), [openNeedList])
 
-  const sortedRooms = useMemo(() => {
-    const active = (id: string) => !live.project.find(p => p.id === id)?.archived
-    return live.room
-      .filter(r => !r.archived)
-      .map(r => {
-        const ask = byRoom.get(r.id) ?? 0
-        const reading = r.gods.filter(id => {
-          const p = live.project.find(x => x.id === id && !x.archived)
-          const run = p?.halls?.[r.id]
-          return !!run && !run.ended
-        }).length
-        const work = live.quest.filter(q => q.room === r.id && busy(q) && active(q.project)).length + reading
-        const m = latestMessage(live, msg => msg.room === r.id)
-        const who = m && (m.from === "god" ? "God" : m.by === live.me?.id ? "You" : live.user.find(u => u.id === m.by)?.name)
-        const second =
-          ask > 0 && work > 0 ? `${work} being built, ${needCountLabel(ask)}`
-          : ask > 0 ? needCountLabel(ask)
-          : work > 0 ? `${work} being built`
-          : m ? `${who ? `${who}: ` : ""}${snippet(m, live) || "Attached a file"}`
-          : "Quiet"
-        return { room: r, ask, work, second, at: m?.at }
-      })
-      .sort((a, b) => {
-        if (b.ask !== a.ask) return b.ask - a.ask
-        if (b.work !== a.work) return b.work - a.work
-        return a.room.name.localeCompare(b.room.name)
-      })
-  }, [live, guest, byRoom])
-
   const totalAsks = openNeedList.length
-  const totalRunning = sortedGods.reduce((n, g) => n + g.running.length, 0)
+  const totalRunning = useMemo(
+    () => live.quest.filter(q => !archivedProjects.has(q.project) && busy(q) && !needs(q)).length,
+    [live.quest, archivedProjects],
+  )
   const awayServers = live.server.filter(s => s.on && s.load && !s.load.online && !s.rented).length
   const awakeServers = live.server.filter(s => s.on && s.load?.online).length
   const activeAgents = useMemo(() => activeDoingAll(live, tasks, now).length, [live, tasks, now])
-
-  const mainSettings = live.settings.find(s => s.id === "main")
-  const activeLimits = useMemo(
-    () => (mainSettings?.limits ?? []).filter(l => l.until > now),
-    [mainSettings?.limits, now],
-  )
 
   const isWorldPage = route.at === "home" && !current
 
@@ -188,9 +168,9 @@ export function Menu({
 
       <SearchTrigger />
 
-      <div className="mn-scroll">
+      <div className="mn-scroll" {...listProps}>
         {/* World map button — calm on ground, gold ONLY on waiting count */}
-        {!guest && sortedGods.length > 1 && (
+        {!guest && orderedProjects.length > 1 && (
           <button
             type="button"
             className="mn-world-btn"
@@ -207,8 +187,8 @@ export function Menu({
                 {totalAsks > 0
                   ? `${needCountLabel(totalAsks)} · ${totalRunning} building`
                   : totalRunning > 0
-                    ? `${totalRunning} building across ${sortedGods.length} Gods`
-                    : `${sortedGods.length} Gods ready`}
+                    ? `${totalRunning} building across ${orderedProjects.length} Gods`
+                    : `${orderedProjects.length} Gods ready`}
               </span>
             </span>
             {totalAsks > 0 ? (
@@ -219,47 +199,67 @@ export function Menu({
           </button>
         )}
 
-        {/* GODS (needs-you first, calm on ground) */}
+        {/* GODS (urgent first, then work running, then recent; held steady while interacted with) */}
         {!guest && (
           <>
             <div className="mn-sec-head">
               <h2>Gods</h2>
-              <span className="gk-num" style={{ fontSize: 11, color: "var(--dim)" }}>{sortedGods.length}</span>
+              <span className="gk-num" style={{ fontSize: 11, color: "var(--dim)" }}>{orderedProjects.length}</span>
             </div>
-            <ul className="mn-list">
-              {sortedGods.map(g => {
-                const p = projectMap.get(g.id)!
-                const isSelected = current === g.id
-                const ask = byProject.get(g.id) ?? 0
-                const isRunning = g.running.length > 0 || (!!p.god && !p.god.ended)
-                const latestMsg = latestMessage(live, m => m.project === g.id && !m.room)
-                const latestQuestAt = live.quest.reduce((max, q) => (q.project === g.id && q.at > max ? q.at : max), 0)
-                const lastAt = Math.max(latestMsg?.at ?? 0, latestQuestAt) || undefined
+            <ul className="mn-list" data-list="gods">
+              {orderedProjects.map((p, i) => {
+                const s = projectSummary(p, live, archivedRooms)
+                const sl = spaceLine({
+                  quests: s.quests,
+                  live: !!p.live,
+                  reading: s.reading,
+                  lastWroteAt: s.lastWroteAt,
+                  now,
+                  guest,
+                  archived: !!p.archived,
+                })
+                const fallback = s.lastMessage
+                  ? `${s.lastMessage.from === "god" ? "God" : "You"}: ${snippet(s.lastMessage, live) || "Attached a file"}`
+                  : "No messages yet"
+                const second = sl?.text ?? fallback
+                const askLine = !!sl?.ask
+                const ask = byProject.get(p.id) ?? s.ask
+                const runningQuests = s.quests.filter(q => busy(q) && !needs(q)).length
+                const isSelected = current === p.id
+                const isRunning = runningQuests > 0 || s.reading
+                const lastAt = s.lastAt || undefined
+                const shortcut = i < 9 ? i + 1 : undefined
                 return (
-                  <li key={g.id}>
+                  <li key={p.id}>
                     <button
                       type="button"
                       className="mn-row"
                       aria-current={isSelected ? "page" : undefined}
+                      aria-keyshortcuts={shortcut !== undefined ? `Alt+${shortcut}` : undefined}
                       onClick={() => {
                         feel("switch")
-                        nav(`w/${g.id}`)
+                        nav(`w/${p.id}`)
                       }}
                     >
                       <GodPicture p={p} active={isRunning} surface={isSelected ? "raise" : "ground"} />
                       <span className="mn-row-body">
-                        <span className="mn-row-name">{g.name}</span>
-                        <span className="mn-row-line">{g.line}</span>
-                      </span>
-                      <span className="mn-row-right">
-                        {lastAt ? <time className="mn-row-time">{short(lastAt)}</time> : <span />}
-                        {ask > 0 ? (
-                          <span className="mn-badge" data-tone="you" aria-label={needCountLabel(ask)}>{ask}</span>
-                        ) : g.running.length > 0 ? (
-                          <span className="mn-badge" data-tone="run" aria-label={`${g.running.length} running`}>{g.running.length}</span>
-                        ) : p.god && !p.god.ended ? (
-                          <span className="mn-dot" role="img" aria-label="God is reading" title="God is reading" />
-                        ) : null}
+                        <span className="mn-row-top">
+                          <span className="mn-row-name">{p.name}</span>
+                          <span className="mn-row-top-right">
+                            {lastAt ? <time className="mn-row-time">{short(lastAt)}</time> : null}
+                            {shortcut !== undefined && <kbd className="row-key" aria-hidden="true">{shortcut}</kbd>}
+                          </span>
+                        </span>
+                        <span className="mn-row-bottom">
+                          <span className="mn-row-line" data-ask={askLine || undefined} title={second}>{second}</span>
+                          {ask > 0 ? (
+                            <span className="mn-badge" data-tone="you" aria-label={needCountLabel(ask)}>{ask}</span>
+                          ) : runningQuests > 0 ? (
+                            <span className="mn-badge" data-tone="run" aria-label={`${runningQuests} running`}>{runningQuests}</span>
+                          ) : s.reading ? (
+                            <span className="mn-dot" role="img" aria-label="God is reading" title="God is reading" />
+                          ) : null}
+                        </span>
                       </span>
                     </button>
                   </li>
@@ -280,8 +280,8 @@ export function Menu({
           </>
         )}
 
-        {/* ROOMS */}
-        {(sortedRooms.length > 0 || !guest) && (
+        {/* ROOMS (urgent first for owner, work -> recent for guests; held steady while interacted with) */}
+        {(orderedRooms.length > 0 || !guest) && (
           <>
             <div className="mn-sec-head">
               <h2>Rooms</h2>
@@ -301,9 +301,27 @@ export function Menu({
                 </button>
               )}
             </div>
-            {addingRoom && <NewRoomForm projects={projects} done={() => setAddingRoom(false)} />}
-            <ul className="mn-list">
-              {sortedRooms.map(({ room: r, ask, work, second, at }) => {
+            {addingRoom && <NewRoomForm projects={orderedProjects} done={() => setAddingRoom(false)} />}
+            <ul className="mn-list" data-list="rooms">
+              {orderedRooms.map(r => {
+                const s = roomSummary(r, live, archivedProjects, projectById)
+                const sl = spaceLine({
+                  quests: s.quests,
+                  live: pid => !!projectById.get(pid)?.live,
+                  reading: s.reading,
+                  lastWroteAt: s.lastWroteAt,
+                  now,
+                  guest,
+                  archived: !!r.archived,
+                  archivedProjects,
+                })
+                const m = s.lastMessage
+                const who = m && (m.from === "god" ? "God" : m.by === live.me?.id ? "You" : live.user.find(u => u.id === m.by)?.name)
+                const fallback = m ? `${who ? `${who}: ` : ""}${snippet(m, live) || "Attached a file"}` : "No messages yet"
+                const second = sl?.text ?? fallback
+                const askLine = !guest && !!sl?.ask
+                const ask = guest ? 0 : (byRoom.get(r.id) ?? s.ask)
+                const runningQuests = s.quests.filter(q => busy(q) && (guest || !needs(q))).length
                 const isSelected = current === r.id
                 return (
                   <li key={r.id}>
@@ -316,18 +334,22 @@ export function Menu({
                         nav(`r/${r.id}`)
                       }}
                     >
-                      <SigilFrame sigil={godSigilNumber(r.id)} kind="room" tone={work > 0 ? "run" : "calm"} size={36} active={work > 0} />
+                      <SigilFrame sigil={godSigilNumber(r.id)} kind="room" tone={s.work > 0 ? "run" : "calm"} size={36} active={s.work > 0} />
                       <span className="mn-row-body">
-                        <span className="mn-row-name">{r.name}</span>
-                        <span className="mn-row-line">{second}</span>
-                      </span>
-                      <span className="mn-row-right">
-                        {at ? <time className="mn-row-time">{short(at)}</time> : <span />}
-                        {ask > 0 ? (
-                          <span className="mn-badge" data-tone="you" aria-label={needCountLabel(ask)}>{ask}</span>
-                        ) : work > 0 ? (
-                          <span className="mn-badge" data-tone="run" aria-label={`${work} running`}>{work}</span>
-                        ) : null}
+                        <span className="mn-row-top">
+                          <span className="mn-row-name">{r.name}</span>
+                          {s.lastAt ? <time className="mn-row-time">{short(s.lastAt)}</time> : null}
+                        </span>
+                        <span className="mn-row-bottom">
+                          <span className="mn-row-line" data-ask={askLine || undefined} title={second}>{second}</span>
+                          {ask > 0 ? (
+                            <span className="mn-badge" data-tone="you" aria-label={needCountLabel(ask)}>{ask}</span>
+                          ) : runningQuests > 0 ? (
+                            <span className="mn-badge" data-tone="run" aria-label={`${runningQuests} running`}>{runningQuests}</span>
+                          ) : s.reading ? (
+                            <span className="mn-dot" role="img" aria-label="God is reading" title="God is reading" />
+                          ) : null}
+                        </span>
                       </span>
                     </button>
                   </li>

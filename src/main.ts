@@ -18,6 +18,7 @@ import * as push from "./push.ts"
 import * as quota from "./quota.ts"
 import { act, archiveProject, engine } from "./quests.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
+import { lookKey } from "./reply.ts"
 import * as rooms from "./rooms.ts"
 import { search } from "./search.ts"
 import { hide } from "./secret.ts"
@@ -105,6 +106,13 @@ function tiers<T>(v: unknown, each: (x: unknown) => T): Partial<Record<Tier, T>>
 const workspace = (v: unknown) => get("project", id(v)) ?? no("There is no such workspace.")
 const quest = (v: unknown) => get("quest", id(v)) ?? no("There is no such quest.")
 const hero = (v: unknown) => get("leader", id(v)) ?? no("There is no such Leader.")
+function replyTarget(v: unknown): rooms.ReplyInput {
+  if (!v || typeof v !== "object" || Array.isArray(v)) no(rooms.BAD_REPLY)
+  const r = v as Record<string, unknown>
+  if ((r.message !== undefined) === (r.quest !== undefined)) no(rooms.BAD_REPLY)
+  if (r.message !== undefined) return { message: match(r.message, /^[\w.-]{1,120}$/, rooms.BAD_REPLY) }
+  return { quest: match(r.quest, /^[\w.-]{1,120}$/, rooms.BAD_REPLY) }
+}
 const WHAT = ["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "say", "model", "later"] as const
 
 function setProject(x: Record<string, unknown>) {
@@ -178,6 +186,7 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     const mid = opt(x.id, msgId)
     const words = text(x.text, 20_000).trim()
     const media = opt(x.media, v => list(v, 10, id)) ?? []
+    const re = opt(x.re, replyTarget)
     if (!words && !media.length) {
       if (mid) no("Say something.")
       return
@@ -185,16 +194,18 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     // Every word to a God starts agents, so a guest has a limit.
     if (!me.owner && tooMany(`say ${me.id}`, 20)) again("That was too much at once. Wait a moment.")
     if (x.room !== undefined) {
-      rooms.say(me, { id: mid, room: id(x.room), project: opt(x.project, id), text: words, media })
+      rooms.say(me, { id: mid, room: id(x.room), project: opt(x.project, id), text: words, media, re })
       return mid ? { got: mid } : undefined
     }
     if (!me.owner) no("Write in one of your rooms.")
     const p = workspace(x.project)
+    if (mid && get("message", mid)) return { got: mid }
     if (media.some(m => !get("media", m))) no("That file is not there.")
-    wish(p, { id: mid, text: words, by: me.id, media: media.length ? media : undefined })
+    const reply = rooms.resolveReply(re, { project: p.id })
+    wish(p, { id: mid, text: words, by: me.id, media: media.length ? media : undefined, re: reply })
     return mid ? { got: mid } : undefined
   },
-  older: (x, me) => ({ older: rooms.older(me, me.owner && x.room === undefined ? { project: workspace(x.project).id } : { room: id(x.room) }, num(x.before, 0, Number.MAX_SAFE_INTEGER), opt(x.to, id)) }),
+  older: (x, me) => ({ older: rooms.older(me, me.owner && x.room === undefined ? { project: workspace(x.project).id } : { room: id(x.room) }, num(x.before, 0, Number.MAX_SAFE_INTEGER), opt(x.to, id), opt(x.since, v => num(v, 0, Number.MAX_SAFE_INTEGER))) }),
   search(x, me) {
     if (tooMany(`search ${me.id}`, me.owner ? 300 : 120)) no("Searching too fast. Wait a moment.")
     const ask = Math.floor(num(x.ask, 0, Number.MAX_SAFE_INTEGER))
@@ -289,6 +300,33 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     if (old && old.feast === feast) return
     save("user", old ? { ...old, feast } : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), feast })
   },
+  look(x, me) {
+    if ((x.project !== undefined) === (x.room !== undefined)) no("Name one workspace or room.")
+    const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
+    let key: string
+    if (x.room !== undefined) {
+      const room = rooms.mine(me, id(x.room))
+      if (room.archived) return
+      key = lookKey({ room: room.id })
+    } else {
+      if (!me.owner) no("Only the owner can do that.")
+      const p = workspace(x.project)
+      if (p.archived) return
+      key = lookKey({ project: p.id })
+    }
+    const old = get("user", me.id)
+    const prev = old?.looked?.[key] ?? 0
+    const next = Math.max(prev, at)
+    if (next <= prev) return
+    const looked: Record<string, number> = {}
+    for (const [k, v] of Object.entries(old?.looked ?? {})) {
+      if (typeof v !== "number") continue
+      if (k.startsWith("w:") && get("project", k.slice(2))) looked[k] = v
+      else if (k.startsWith("r:") && get("room", k.slice(2))) looked[k] = v
+    }
+    looked[key] = next
+    save("user", old ? { ...old, looked } : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), looked })
+  },
   "push.look"(x, me, ws) { push.look(me, text(x.endpoint, 2_000), flag(x.visible), ws) },
   care: async x => { await careNow(workspace(x.project), one(x.kind, ["tidy", "improve"])) },
   "routine.undo": async x => { await undo(id(x.id)) },
@@ -333,7 +371,7 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     return { ...(ask !== undefined && { ask }), home: await homeFolder.refresh() }
   },
 }
-const GUESTS = new Set(["say", "typing", "room.leave", "older", "search", "feast", "push.look"])
+const GUESTS = new Set(["say", "typing", "room.leave", "older", "search", "feast", "look", "push.look"])
 
 // --- The API for agents and the CLI, with the key as bearer ---
 
@@ -462,7 +500,11 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
     if (what === "say" && !ref) {
       const x = await body(r)
       const to = byName(x.project) ?? no("There is no such workspace.")
-      return Response.json(wish(to, { id: opt(x.id, msgId), text: text(x.text, 20_000).trim() || no("Say something.") }))
+      const mid = opt(x.id, msgId)
+      const existing = mid ? get("message", mid) : undefined
+      if (existing) return Response.json(existing)
+      const re = rooms.resolveReply(opt(x.re, replyTarget), { project: to.id })
+      return Response.json(wish(to, { id: mid, text: text(x.text, 20_000).trim() || no("Say something."), re }))
     }
     if (what === "quest") {
       const q = find(ref, p)
