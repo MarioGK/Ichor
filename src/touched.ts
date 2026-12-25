@@ -330,9 +330,33 @@ const TAX_LINE_RE = /\b(taxes?|taxable|taxation|tax_?rates?|tax_?id|tax_?code|ta
 
 const SIGNIN_LINE_RE = /\b(login|log_?in|logout|log_?out|sign_?in|sign_?out|sign_?up|authenticate|authentication|authorize|authorization|oauth2?|oidc|openid|saml|sso|jwt|jsonwebtoken|jose|bcrypt|scrypt|argon2|pbkdf2|passwd|passwords?|passphrase|session_?id|session_?token|session_?cookie|express-session|iron-session|next-auth|lucia|clerk|auth0|cognito|okta|keycloak|set-cookie|httponly|samesite|rbac|acl|user_?roles?|has_?role|require_?role|is_?admin|permissions?|mfa|totp|2fa|webauthn|passkeys?|csrf_?token|access_?token|refresh_?token|id_?token|auth_?token|bearer_?token|api_?token|verify_?token|sign_?token|create_?session|destroy_?session|sessions?)\b/i
 
-const DATA_CHANGE_LINE_RE = /\b(CREATE\s+TABLE|ALTER\s+TABLE|CREATE\s+(?:UNIQUE\s+)?INDEX|ADD\s+COLUMN|RENAME\s+TABLE|RENAME\s+COLUMN|MODIFY\s+COLUMN|ALTER\s+COLUMN|CREATE\s+TYPE|ALTER\s+TYPE|CREATE\s+SCHEMA|CREATE\s+TRIGGER|INSERT\s+INTO|UPDATE\s+[`"\w.]+\s+SET\b|UPSERT|REPLACE\s+INTO|MERGE\s+INTO|createTable|alterTable|addColumn|renameColumn|changeColumn|addIndex|createIndex|defineTable|defineCollection|pgTable|mysqlTable|sqliteTable|createSchema|op\.create_table|op\.add_column|op\.alter_column|migrations\.CreateModel|migrations\.AddField|migrations\.AlterField|migrations\.RunSQL|migrations\.RunPython|bulkWrite|updateMany|updateOne|findOneAndUpdate|findByIdAndUpdate|replaceOne|insertMany|insertOne|backfill|rewriteRecords?|migrateData|knex\.schema|queryInterface\.(?:createTable|addColumn|changeColumn|renameColumn|bulkInsert|bulkUpdate)|db\.(?:run|exec)\s*\(|sql\.exec\s*\()/i
+const DATA_CHANGE_LINE_RE = /\b(CREATE\s+TABLE|ALTER\s+TABLE|CREATE\s+(?:UNIQUE\s+)?INDEX|ADD\s+COLUMN|RENAME\s+TABLE|RENAME\s+COLUMN|MODIFY\s+COLUMN|ALTER\s+COLUMN|CREATE\s+TYPE|ALTER\s+TYPE|CREATE\s+SCHEMA|CREATE\s+TRIGGER|INSERT\s+INTO|UPDATE\s+[`"\[\w.$]+\s+SET\b|UPSERT|REPLACE\s+INTO|MERGE\s+INTO|createTable|alterTable|addColumn|renameColumn|changeColumn|addIndex|createIndex|defineTable|defineCollection|pgTable|mysqlTable|sqliteTable|createSchema|op\.create_table|op\.add_column|op\.alter_column|migrations\.CreateModel|migrations\.AddField|migrations\.AlterField|migrations\.RunSQL|migrations\.RunPython|bulkWrite|updateMany|updateOne|findOneAndUpdate|findByIdAndUpdate|replaceOne|insertMany|insertOne|insertInto|updateTable|backfill|rewriteRecords?|migrateData|knex\.schema|queryInterface\.(?:createTable|addColumn|changeColumn|renameColumn|bulkInsert|bulkUpdate)|SaveChanges(?:Async)?)\b|\b(?:db|database|tx|trx|txn|sql|sqlite|pg|pool|conn|connection|cursor|stmt|statement|dbClient|docClient|sqlClient|pgClient|mongoClient)\s*\.\s*(?:run|exec|execute|query|prepare|insert|update|upsert|save|put|batch|transaction)\s*\(|\bprisma\s*\.\s*(?:[a-zA-Z_]\w*\s*\.\s*(?:create|createMany|update|updateMany|upsert)|\$executeRaw(?:Unsafe)?|\$queryRaw(?:Unsafe)?)\s*\(|\bsupabase\s*\.\s*from\s*\([^)]*\)\s*\.\s*(?:insert|update|upsert)\s*\(|\bknex\s*\([^)]*\)\s*(?:\.\s*[a-zA-Z_]\w*\s*\([^)]*\)\s*)*\.\s*(?:insert|update)\s*\(|\b(?:[a-zA-Z_]\w*(?:Repo|Repository|Dao|Store|Storage|Collection|Table)|store|repo|repository)\s*\.\s*(?:save|insert|update|upsert|put|write)\s*\(|\bsession\s*\.\s*(?:add|add_all|merge|commit|execute)\s*\(/i
 
-const DATA_DELETE_LINE_RE = /\b(DROP\s+TABLE|DROP\s+COLUMN|DROP\s+SCHEMA|DROP\s+DATABASE|TRUNCATE\s+(?:TABLE\s+)?[`"\w.]+|DELETE\s+FROM\s+[`"\w.]+|ALTER\s+TABLE\s+[`"\w.]+\s+DROP\b|dropTable|dropColumn|removeColumn|dropSchema|dropCollection|dropDatabase|truncateTable|migrations\.DeleteModel|migrations\.RemoveField|op\.drop_table|op\.drop_column|Schema\.drop(?:IfExists)?|queryInterface\.(?:dropTable|removeColumn)|deleteMany|deleteAll|removeMany|purgeAll|wipeData|deleteRecords?|purgeRecords?|eraseRecords?|destroyAll)\b/i
+const DATA_DELETE_SQL_RE = /\b(DROP\s+(?:TABLE|COLUMN|SCHEMA|DATABASE|INDEX|VIEW|MATERIALIZED\s+VIEW|COLLECTION|TRIGGER|TYPE|CONSTRAINT)\b|TRUNCATE\s+TABLE\b|DELETE\s+(?:LOW_PRIORITY\s+|QUICK\s+|IGNORE\s+)?FROM\b|ALTER\s+TABLE\s+\S+\s+DROP\b)/i
+
+const DATA_DELETE_SQL_UPPER_RE = /\b(?:TRUNCATE\s+(?:ONLY\s+)?[`"\[\w.$]+|DELETE\s+[`"\[\w.]+\s+FROM\b)/
+
+const DATA_DELETE_METHOD_RE = /\b(dropTable|dropColumn|removeColumn|dropSchema|dropCollection|dropDatabase|truncateTable|migrations\.DeleteModel|migrations\.RemoveField|op\.drop_table|op\.drop_column|Schema\.drop(?:IfExists)?|queryInterface\.(?:dropTable|removeColumn)|deleteFrom|deleteOne|deleteMany|deleteAll|deleteById|deleteByIds|deleteWhere|delete_by_id|delete_many|delete_all|destroyAll|destroy_all|bulkDelete|bulkDestroy|softDelete|nativeDelete|newDelete|executeDelete(?:Async)?|findOneAndDelete|findByIdAndDelete|findOneAndRemove|findByIdAndRemove|removeMany|removeAll|removeRange|deleteDoc|purgeAll|wipeData|deleteRecords?|purgeRecords?|eraseRecords?|deleteOrders?|removeOrders?|purgeOrders?)\b/i
+
+const DATA_DELETE_RECEIVER_RE = /\b(?:[a-zA-Z_]\w*(?:Db|Database|Store|Storage|Repo|Repository|Dao|Collection|Table|Model|Prisma|Drizzle|Knex|Supabase|Firestore|Mongo|Mongoose|Sqlite|Dynamo|DbContext|DataContext|Tx|Trx|Txn)|db|database|tx|trx|txn|sql|knex|prisma|drizzle|orm|store|storage|collection|coll|col|table|repo|repository|dao|entityManager|em|queryBuilder|qb|supabase|firestore|mongo|mongoose|sqlite|pg|pool|conn|connection|cursor|session|diesel|dbClient|docClient|sqlClient|pgClient|mongoClient|terrascale|orders)\s*(?:\([^)]*\))?\s*(?:\.|::|->)\s*(?:[a-zA-Z_]\w*(?:\([^)]*\))?\s*(?:\.|::|->)\s*){0,2}(?:delete|del|remove|destroy|purge|truncate|wipe|drop|erase)\s*\(/i
+
+const DATA_DELETE_CHAIN_RE = /(?:\.|::|->)\s*(?:where|andWhere|orWhere|filter|filter_by|from|eq|neq|in|match|table|all)\s*\([^)]*\)\s*(?:\.|->)\s*(?:delete|del|delete_all|destroy|destroy_all|remove)\s*\(/i
+
+const DATA_DELETE_MODEL_RE = /\b(?!Map\b|Set\b|WeakMap\b|WeakSet\b|Reflect\b|Object\b|Array\b|Headers\b|FormData\b|URLSearchParams\b|Caches\b|Cache\b|Document\b|Element\b|Node\b|Window\b|Console\b)[A-Z][A-Za-z0-9_]*(?:\.|::)(?:delete|destroy|del|delete_all|destroy_all)\s*\(/
+
+const DATA_DELETE_BARE_DEL_RE = /(?<![.\w])del\s*\(\s*["'`]/
+
+function matchesDataDelete(text: string): boolean {
+  return (
+    DATA_DELETE_SQL_RE.test(text)
+    || DATA_DELETE_SQL_UPPER_RE.test(text)
+    || DATA_DELETE_METHOD_RE.test(text)
+    || DATA_DELETE_RECEIVER_RE.test(text)
+    || DATA_DELETE_CHAIN_RE.test(text)
+    || DATA_DELETE_MODEL_RE.test(text)
+    || DATA_DELETE_BARE_DEL_RE.test(text)
+  )
+}
 
 function lineMatchesAreas(line: string): { areas: TouchArea[]; deletesData: boolean } {
   const areas: TouchArea[] = []
@@ -347,7 +371,7 @@ function lineMatchesAreas(line: string): { areas: TouchArea[]; deletesData: bool
   if (SIGNIN_LINE_RE.test(line) || words.some(w => SIGNIN_PATH_WORDS.has(w)) || hasAuthTokenWord(words)) {
     areas.push("signin")
   }
-  const deletesData = DATA_DELETE_LINE_RE.test(line)
+  const deletesData = matchesDataDelete(line)
   if (deletesData || DATA_CHANGE_LINE_RE.test(line)) {
     areas.push("data")
   }
@@ -462,12 +486,21 @@ export function analyzeChanges(input: TouchInput): QuestNotice {
       for (const area of pathAreas(candidate)) markYes(area, path)
     }
 
-    // Strong line signs (added and removed).
+    // Strong line signs (added and removed, plus multi-line SQL/ORM chains).
     if (!isDep) {
       for (const line of added) {
         const hit = lineMatchesAreas(line)
         for (const area of hit.areas) markYes(area, path)
         if (hit.deletesData) dataDeleted = true
+      }
+      if (added.length > 1) {
+        const addedBlock = added.join("\n")
+        if (matchesDataDelete(addedBlock)) {
+          markYes("data", path)
+          dataDeleted = true
+        } else if (DATA_CHANGE_LINE_RE.test(addedBlock)) {
+          markYes("data", path)
+        }
       }
       for (const line of removed) {
         const hit = lineMatchesAreas(line)
@@ -478,6 +511,12 @@ export function analyzeChanges(input: TouchInput): QuestNotice {
           const fieldName = line.trim().split(/\s+/)[0]
           const stillPresent = fieldName && added.some(a => a.trim().startsWith(`${fieldName} `) || a.trim().startsWith(`${fieldName}\t`))
           if (!stillPresent) dataDeleted = true
+        }
+      }
+      if (removed.length > 1) {
+        const removedBlock = removed.join("\n")
+        if (matchesDataDelete(removedBlock) || DATA_CHANGE_LINE_RE.test(removedBlock)) {
+          markYes("data", path)
         }
       }
     }
@@ -551,29 +590,51 @@ function decideTakeBack(
 
 const GIT_READ_SCRIPT = `
 git cat-file -e "$COMMIT^{commit}" 2>/dev/null || git fetch -q origin "$COMMIT" 2>/dev/null || true
-if ! git rev-parse -q --verify "$COMMIT^{commit}" >/dev/null 2>&1; then
+if ! full_commit=$(git rev-parse -q --verify "$COMMIT^{commit}" 2>/dev/null); then
   echo "@err commit not found"
   exit 0
 fi
-if ! base=$(git merge-base "origin/$MAIN" "$COMMIT" 2>/dev/null); then
+if ! base=$(git merge-base "origin/$MAIN" "$full_commit" 2>/dev/null); then
   echo "@err merge-base failed"
   exit 0
+fi
+if ! base_tree=$(git rev-parse -q --verify "$base^{tree}" 2>/dev/null) || ! commit_tree=$(git rev-parse -q --verify "$full_commit^{tree}" 2>/dev/null); then
+  echo "@err tree not found"
+  exit 0
+fi
+if [ "$base" = "$full_commit" ]; then
+  echo "@same_base"
+elif [ "$base_tree" != "$commit_tree" ]; then
+  echo "@trees_differ"
 fi
 
 b64() { printf '%s' "$1" | base64 | tr -d '\\r\\n'; }
 
-# 1. Numstat (NUL-delimited) to detect binary files cleanly.
 tmpn=$(mktemp)
-git diff -M --numstat -z "$base" "$COMMIT" 2>/dev/null | head -c 262145 > "$tmpn" || true
+tmpns=$(mktemp)
+tmpd=$(mktemp)
+tmpg=$(mktemp)
+trap 'rm -f "$tmpn" "$tmpns" "$tmpd" "$tmpd.cut" "$tmpg"' EXIT
+
+# 1. Numstat (NUL-delimited) to detect binary files cleanly.
+set +e
+git diff --no-textconv -M --numstat -z "$base" "$full_commit" 2>/dev/null | head -c 262145 > "$tmpn"
+nrc=\${PIPESTATUS[0]}
+set -e
 nsz=$(wc -c < "$tmpn" | tr -d '[:space:]')
-if [ "$nsz" -gt 262144 ]; then
+if [ "$nrc" -ne 0 ] && { [ "$nrc" -ne 141 ] || [ "$nsz" -le 262144 ]; }; then
+  echo "@cut unreadable"
+elif [ "$nsz" -gt 262144 ]; then
   echo "@cut numstat"
 else
   printf '@numstat %s\\n' "$(base64 < "$tmpn" | tr -d '\\r\\n')"
 fi
-rm -f "$tmpn"
 
-# 2. Name-status (NUL-delimited) with bounded file count.
+# 2. Name-status (NUL-delimited) with explicit exit-code check and bounded file count.
+if ! git diff -M --name-status -z "$base" "$full_commit" > "$tmpns" 2>/dev/null; then
+  echo "@err diff failed"
+  exit 0
+fi
 statuses=()
 paths=()
 oldpaths=()
@@ -598,10 +659,9 @@ while IFS= read -r -d '' st; do
     echo "@cut files"
     break
   fi
-done < <(git diff -M --name-status -z "$base" "$COMMIT" 2>/dev/null)
+done < "$tmpns"
 
 # 3. Per-file bounded diff + bounded 1-step git grep for callers.
-tmpd=$(mktemp)
 total_diff=0
 grepped=0
 for i in "\${!paths[@]}"; do
@@ -616,11 +676,19 @@ for i in "\${!paths[@]}"; do
     echo "@cut diff"
   else
     if [ -n "$op" ]; then
-      git --literal-pathspecs diff -M --no-ext-diff -U0 --no-color "$base" "$COMMIT" -- "$op" "$np" 2>/dev/null | head -c "$((MAX_FILE_DIFF + 1))" > "$tmpd" || true
+      diff_paths=("$op" "$np")
     else
-      git --literal-pathspecs diff -M --no-ext-diff -U0 --no-color "$base" "$COMMIT" -- "$np" 2>/dev/null | head -c "$((MAX_FILE_DIFF + 1))" > "$tmpd" || true
+      diff_paths=("$np")
     fi
+    set +e
+    git -c core.quotePath=false --literal-pathspecs diff --no-textconv -M --no-ext-diff -U0 --no-color "$base" "$full_commit" -- "\${diff_paths[@]}" 2>/dev/null | head -c "$((MAX_FILE_DIFF + 1))" > "$tmpd"
+    rc=\${PIPESTATUS[0]}
+    set -e
     sz=$(wc -c < "$tmpd" | tr -d '[:space:]')
+    if [ "$rc" -ne 0 ] && { [ "$rc" -ne 141 ] || [ "$sz" -le "$MAX_FILE_DIFF" ]; }; then
+      trunc=1
+      echo "@cut unreadable"
+    fi
     if [ "$sz" -gt "$MAX_FILE_DIFF" ]; then
       trunc=1
       head -c "$MAX_FILE_DIFF" "$tmpd" > "$tmpd.cut" && mv "$tmpd.cut" "$tmpd"
@@ -679,20 +747,27 @@ for i in "\${!paths[@]}"; do
         esac
         if [ \${#needle} -ge 3 ]; then
           grepped=$((grepped + 1))
-          hits=0
-          while IFS= read -r -d '' hit; do
-            clean_hit="\${hit#"$COMMIT:"}"
-            [ "$clean_hit" = "$np" ] && continue
-            printf '@u %s %s\\n' "$i" "$(b64 "$clean_hit")"
-            hits=$((hits + 1))
-            [ "$hits" -ge "$MAX_GREP_HITS" ] && break
-          done < <(git grep -l -z -F -- "$needle" "$COMMIT" 2>/dev/null || true)
+          set +e
+          git grep -l -z -F -- "$needle" "$full_commit" > "$tmpg" 2>/dev/null
+          grc=$?
+          set -e
+          if [ "$grc" -gt 1 ]; then
+            echo "@cut grep"
+          elif [ "$grc" -eq 0 ]; then
+            hits=0
+            while IFS= read -r -d '' hit; do
+              clean_hit="\${hit#"$full_commit:"}"
+              [ "$clean_hit" = "$np" ] && continue
+              printf '@u %s %s\\n' "$i" "$(b64 "$clean_hit")"
+              hits=$((hits + 1))
+              [ "$hits" -ge "$MAX_GREP_HITS" ] && break
+            done < "$tmpg"
+          fi
         fi
         ;;
     esac
   fi
 done
-rm -f "$tmpd" "$tmpd.cut"
 echo "@done"
 `
 
@@ -725,11 +800,15 @@ function parseDiffChunk(text: string): { added: string[]; removed: string[]; bin
   const removed: string[] = []
   let binary = false
   for (const line of text.split(/\r?\n/)) {
-    if (line.startsWith("Binary files ") && line.endsWith(" differ")) {
+    if ((line.startsWith("Binary files ") || line.startsWith("Files ")) && line.endsWith(" differ")) {
       binary = true
       continue
     }
     if (line === "GIT binary patch") {
+      binary = true
+      continue
+    }
+    if (/^(?:new file|deleted file|old|new) mode (?:120000|160000)$/.test(line)) {
       binary = true
       continue
     }
@@ -757,13 +836,24 @@ export async function readTouched(p: Project, commit: string): Promise<ReadTouch
   if (!r.ok || !/^@done$/m.test(r.out)) return { ok: false, err: hide(r.err || "Git failed to read changes.").slice(0, 200) }
 
   let incomplete: string | undefined
+  let treesDiffer = false
   let binaryPaths = new Set<string>()
   const byIdx = new Map<number, ChangedFile>()
 
   for (const line of r.out.split("\n")) {
+    if (line === "@same_base") {
+      incomplete ??= "Could not compare this commit against the live branch."
+      continue
+    }
+    if (line === "@trees_differ") {
+      treesDiffer = true
+      continue
+    }
     if (line.startsWith("@cut ")) {
       const why = line.slice(5).trim()
       if (why === "files" || why === "numstat") incomplete ??= "Too many files changed to read completely."
+      else if (why === "unreadable") incomplete ??= "Could not read all changes from Git."
+      else if (why === "grep") incomplete ??= "Could not check all files that reference these changes."
       else incomplete ??= "The diff was too large to read completely."
       continue
     }
@@ -816,5 +906,16 @@ export async function readTouched(p: Project, commit: string): Promise<ReadTouch
   }
 
   const files = [...byIdx.entries()].sort((a, b) => a[0] - b[0]).map(([, f]) => f)
+  if (treesDiffer && files.length === 0) {
+    incomplete ??= "Could not read all changed files from Git."
+  }
+  for (const f of files) {
+    if (f.status === "T" || f.status === "U" || f.status === "X") {
+      f.binary = true
+    } else if (!f.binary && !f.truncated && f.added === undefined && f.removed === undefined) {
+      f.truncated = true
+      incomplete ??= "Could not read all changes from Git."
+    }
+  }
   return { ok: true, notice: analyzeChanges({ commit, files, incomplete }) }
 }

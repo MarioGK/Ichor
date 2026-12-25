@@ -127,7 +127,11 @@ export function noticeOf(
 
   const touched = AREA_ORDER.filter(k => notice.areas[k].state === "yes")
   const unsure = AREA_ORDER.filter(k => notice.areas[k].state === "unsure")
-  const tb = notice.takeBack.state
+  let tb: TakeBackAnswer = notice.takeBack.state
+  if (tb === "yes") {
+    if (notice.incomplete || unsure.includes("data") || unsure.includes("payments")) tb = "unsure"
+    else if (touched.includes("data") || touched.includes("payments")) tb = "partly"
+  }
 
   let touches: string
   let line: string
