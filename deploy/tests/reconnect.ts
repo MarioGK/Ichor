@@ -29,8 +29,4 @@ const a = await Promise.race([answer, Bun.sleep(1_000).then(() => undefined)])
 need(a && !a.ok && a.offline, `A change on its way hears nothing: ${JSON.stringify(a)}`)
 console.log("A broken connection comes back by itself.")
 process.exit(0)
-<<<<<<< HEAD
-
-=======
->>>>>>> origin/main
 export {}
