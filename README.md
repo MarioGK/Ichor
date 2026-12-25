@@ -35,6 +35,7 @@ bun deploy/shots.ts             # before/after sheets and browser checks (needs 
 - **Owner routines** in workspace settings send a recurring wish in plain words to the God on a schedule with time zone, on and off switch, and last and next run (at most every 15 minutes, never twice after a restart).
 - **The God's own folder and small prompt** keep instructions, skills and delivered quest plans in Git (never shown in rooms with guests, refusing keys), while the fixed God prompt stays within 400 characters and later turns send only open notes and what changed (measured in `docs/god-prompt.md` with `bun deploy/notes.ts`).
 - **Adding a workspace** checks the repository, finds its main branch and logo, and greets you with three first wishes. With a GitHub key it also lists your repositories to search: on beta put the key in the file `github` in `~/ichor-app/secrets`, elsewhere in `GITHUB_TOKEN` (read once when the container starts, so restart Ichor after changing it).
+- **Quota** reads the owner's model usage and pacing from the Quota gateway (`QUOTA_URL`, default `https://quota.mariogk.com`) for the owner only; the login is typed once in the Quota dialog and stays on the server.
 - **Agents that change Ichor** use the skill `babysit-ichor`: they send the wish to Ichor's own God and stay until it is live.
 
 The version before, written in Blood, is on the branch `blood`.
