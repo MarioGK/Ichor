@@ -1,61 +1,22 @@
 /** Cached safe file reading (`view`) and cheap ZIP-aware file kind detection (`kindOfFile`). */
 import { mkdirSync } from "node:fs"
 import { open, readFile, rename, rm } from "node:fs/promises"
-import { kindOf, type Readable } from "./kinds.ts"
+import { kindOfFile, type ReadRange } from "./file-kind.ts"
+import type { Readable } from "./kinds.ts"
 import { read as readMedia } from "./media.ts"
 import { isTransient, readable, type ReadableOptions } from "./readable.ts"
 import { home } from "./store.ts"
 import type { Media } from "./types.ts"
-import { names as zipNames } from "./zip.ts"
 
-export type ReadRange = (start: number, length: number) => Promise<Uint8Array> | Uint8Array
+export { kindOfFile, type ReadRange }
 
 const VALID_ID = /^\w+$/
-// 22-byte EOCD + max 65,535-byte comment + ZIP64 locator/EOCD
-const ZIP_TAIL_BYTES = 65_664
 
 const cacheDir = `${home}/media-view`
 mkdirSync(cacheDir, { recursive: true, mode: 0o700 })
 
 const inflight = new Map<string, Promise<Readable>>()
 let tmpSeq = 0
-
-function hasZipMagic(b: Uint8Array): boolean {
-  return b.length >= 4 && b[0] === 0x50 && b[1] === 0x4b && (
-    (b[2] === 0x03 && b[3] === 0x04)
-    || (b[2] === 0x05 && b[3] === 0x06)
-    || (b[2] === 0x07 && b[3] === 0x08)
-  )
-}
-
-/**
- * Classifies a file using its leading bytes, name, declared MIME type, and (for ZIP files)
- * entry names read only from the end of the file via `names()` of src/zip.ts.
- */
-export async function kindOfFile(
-  head: Uint8Array,
-  name: string,
-  said: string | undefined,
-  readRange: ReadRange,
-  size: number,
-): Promise<ReturnType<typeof kindOf>> {
-  let entries: string[] | undefined
-  if (hasZipMagic(head) && size >= 22) {
-    try {
-      const tailLen = Math.min(size, ZIP_TAIL_BYTES)
-      const tailStart = size - tailLen
-      const tail = tailStart === 0 && head.length >= size
-        ? head.subarray(0, size)
-        : await readRange(tailStart, tailLen)
-      if (tail.length >= 22) {
-        entries = await zipNames(tail, readRange, { totalSize: size })
-      }
-    } catch {
-      // Truncated or malformed zip: fall back to head/name detection without entry list.
-    }
-  }
-  return kindOf({ head, name, type: said, entries })
-}
 
 function isReadableShape(x: unknown): x is Readable {
   if (!x || typeof x !== "object") return false
