@@ -13,7 +13,7 @@ import { allowed, place } from "./servers.ts"
 import { line as statusLine, say } from "./status.ts"
 import { all, get, newId, save } from "./store.ts"
 import * as t3 from "./t3.ts"
-import type { AbilityKey, FollowUp, Message, PendingFollow, Project, Quest, RefusedSave, Run, RunTold, RunTurn, SavedFile, TurnDone } from "./types.ts"
+import type { AbilityKey, FollowUp, Fresh, Message, PendingFollow, Project, Quest, RefusedSave, Run, RunTold, RunTurn, SavedFile, TurnDone } from "./types.ts"
 import { checkWhen, readWhen, sayWhen } from "./when.ts"
 
 if (process.env.ICHOR_DEV && prompts.GOD.length > prompts.GOD_LIMIT) {
@@ -59,6 +59,206 @@ const noteLane = (m: Note) => m.room ? `room:${m.room}` : otherGodNote(m) ? "god
 const inOrder = (a: Message, b: Message) => a.at - b.at || a.id.localeCompare(b.id)
 const shortHash = (s: string) => Bun.hash(s).toString(36)
 
+/** Timings for settling old God threads after a fresh start; replaceable in trials. */
+export const freshTiming = { retryMs: 10 * 60_000, giveUpMs: 24 * 60 * 60_000 }
+const leavingBusy = new Set<string>()
+const leavingRetry = new Map<string, number>()
+const runKey = (r: Pick<Run, "server" | "thread">) => `${r.server}:${r.thread}`
+const freshLine = (p: Project, room?: string): Fresh | undefined =>
+  (room ? get("room", room)?.fresh : (project(p.id) ?? p).fresh)?.at(-1)
+const freshId = (p: Project, room?: string): string => freshLine(p, room)?.id ?? ""
+const freshAt = (p: Project, room?: string): number => freshLine(p, room)?.at ?? 0
+const slimRun = (r: Run, ended = Date.now()): Run => ({
+  server: r.server,
+  thread: r.thread,
+  link: r.link,
+  model: r.model,
+  ...(r.branch && { branch: r.branch }),
+  started: r.started,
+  ended,
+})
+
+function addLeaving(projectId: string, run: Run) {
+  const cur = project(projectId)
+  if (!cur) return
+  const key = runKey(run)
+  if ((cur.leaving ?? []).some(r => runKey(r) === key)) return
+  save("project", { ...cur, leaving: [...(cur.leaving ?? []), slimRun(run)] })
+}
+
+function removeLeaving(projectId: string, run: Pick<Run, "server" | "thread">) {
+  const cur = project(projectId)
+  if (!cur?.leaving?.length) return
+  const key = runKey(run)
+  const next = cur.leaving.filter(r => runKey(r) !== key)
+  if (next.length === cur.leaving.length) return
+  save("project", { ...cur, leaving: next.length ? next : undefined })
+}
+
+function readingOfPlace(reading: string[] | undefined, room: string | undefined): boolean {
+  if (!reading?.length) return false
+  const notes = reading.map(id => get("message", id)).filter((m): m is Message => !!m)
+  if (!notes.length) return false
+  return room ? notes.some(m => m.room === room) : notes.some(m => !m.room)
+}
+
+function drainLeaving(p: Kept) {
+  let cur = project(p.id)
+  if (!cur?.leaving?.length || cur.archived) return
+  const now = Date.now()
+  const expired = cur.leaving.filter(r => now - (r.ended ?? r.started) >= freshTiming.giveUpMs)
+  if (expired.length) {
+    for (const r of expired) leavingRetry.delete(runKey(r))
+    const keep = cur.leaving.filter(r => now - (r.ended ?? r.started) < freshTiming.giveUpMs)
+    cur = save("project", { ...cur, leaving: keep.length ? keep : undefined }) as Kept
+    if (!cur.leaving?.length) return
+  }
+  for (const r of cur.leaving) {
+    const key = runKey(r)
+    if (leavingBusy.has(key) || (leavingRetry.get(key) ?? 0) > now) continue
+    leavingBusy.add(key)
+    let done = false
+    const finish = (ok: boolean) => {
+      if (done) return
+      done = true
+      leavingBusy.delete(key)
+      if (ok) {
+        leavingRetry.delete(key)
+        removeLeaving(cur!.id, r)
+      } else {
+        leavingRetry.set(key, Date.now() + freshTiming.retryMs)
+      }
+    }
+    void t3.stop(r, res => finish(res.ok)).catch(() => finish(false))
+  }
+}
+
+/** Starts a fresh God conversation for a workspace's own chat or for one room. All synchronous. */
+export function startFresh(x: { project?: string; room?: string; after: string; drop?: string[]; forget?: boolean }): Fresh | undefined {
+  if (x.project && x.room) throw new Error("Choose a workspace or a room, not both.")
+  if (!x.project && !x.room) throw new Error("Choose a workspace or a room.")
+  const dropSet = new Set(x.drop ?? [])
+
+  if (x.room) {
+    if (x.forget) throw new Error("Memory cannot be forgotten from a room.")
+    const r = get("room", x.room)
+    if (!r) throw new Error("There is no such room.")
+    if (r.archived) throw new Error("This room is archived. Bring it back first.")
+    const current = r.fresh?.at(-1)?.id ?? ""
+    if (x.after !== current) return undefined
+
+    const placeMsgs = all("message").filter(m => m.room === r.id)
+    const newestAt = placeMsgs.reduce((max, m) => Math.max(max, m.at), 0)
+    const prevAt = r.fresh?.at(-1)?.at ?? 0
+    const at = Math.max(Date.now(), newestAt + 1, prevAt + 1)
+
+    let kept = 0
+    for (const m of placeMsgs) {
+      if (m.note !== "open") continue
+      if (dropSet.has(m.id)) close(m as Note, "dropped", undefined, "Fresh start")
+      else {
+        kept++
+        save("message", { ...(get("message", m.id) ?? m), missed: 0, state: undefined } as Note)
+      }
+    }
+
+    const line: Fresh = { id: newId(), at, ...(kept > 0 && { kept }) }
+    save("room", { ...r, fresh: [...(r.fresh ?? []), line] })
+
+    const laneKey = `room:${r.id}`
+    for (const proj of all("project") as Kept[]) {
+      const hallRun = proj.halls?.[r.id]
+      const clearReading = readingOfPlace(proj.reading, r.id)
+      const hasTurn = !!proj.turns?.[laneKey]
+      if (!hallRun && !clearReading && !hasTurn) continue
+
+      let halls = proj.halls
+      const leaving = [...(proj.leaving ?? [])]
+      if (hallRun) {
+        const nextHalls = { ...proj.halls }
+        delete nextHalls[r.id]
+        halls = Object.keys(nextHalls).length ? nextHalls : undefined
+        if (!leaving.some(lr => runKey(lr) === runKey(hallRun))) leaving.push(slimRun(hallRun))
+      }
+      let turns = proj.turns
+      if (hasTurn && proj.turns) {
+        const nextTurns = { ...proj.turns }
+        delete nextTurns[laneKey]
+        turns = Object.keys(nextTurns).length ? nextTurns : undefined
+      }
+      save("project", {
+        ...proj,
+        halls,
+        reading: clearReading ? undefined : proj.reading,
+        turns,
+        leaving: leaving.length ? leaving : undefined,
+      } as Kept)
+    }
+    return line
+  }
+
+  const p = project(x.project!)
+  if (!p) throw new Error("There is no such workspace.")
+  if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
+  const current = p.fresh?.at(-1)?.id ?? ""
+  if (x.after !== current) return undefined
+
+  const placeMsgs = all("message").filter(m => m.project === p.id && !m.room)
+  const newestAt = placeMsgs.reduce((max, m) => Math.max(max, m.at), 0)
+  const prevAt = p.fresh?.at(-1)?.at ?? 0
+  const at = Math.max(Date.now(), newestAt + 1, prevAt + 1)
+
+  let kept = 0
+  for (const m of placeMsgs) {
+    if (m.note !== "open") continue
+    if (dropSet.has(m.id)) close(m as Note, "dropped", undefined, "Fresh start")
+    else {
+      kept++
+      save("message", { ...(get("message", m.id) ?? m), missed: 0, state: undefined } as Note)
+    }
+  }
+
+  let routineId: string | undefined
+  let nextMemory = p.memory
+  if (x.forget && p.memory?.length) {
+    const before = [...p.memory]
+    const nowTs = Date.now()
+    const routine = save("routine", {
+      id: newId(),
+      project: p.id,
+      kind: "fresh",
+      state: "done",
+      at: nowTs,
+      ended: nowTs,
+      changes: [`Forgot ${before.length} ${before.length === 1 ? "fact" : "facts"}`],
+      undo: [{ kind: "project", doc: { id: p.id, memory: { before, after: [] } } }],
+    })
+    routineId = routine.id
+    nextMemory = []
+  }
+
+  const leaving = [...(p.leaving ?? [])]
+  if (p.god && !leaving.some(lr => runKey(lr) === runKey(p.god!))) leaving.push(slimRun(p.god))
+
+  let turns = p.turns
+  if (p.turns) {
+    const keptTurns = Object.fromEntries(Object.entries(p.turns).filter(([k]) => k.startsWith("room:")))
+    turns = Object.keys(keptTurns).length ? keptTurns : undefined
+  }
+
+  const line: Fresh = { id: newId(), at, ...(kept > 0 && { kept }), ...(routineId && { routine: routineId }) }
+  save("project", {
+    ...p,
+    fresh: [...(p.fresh ?? []), line],
+    god: undefined,
+    reading: readingOfPlace(p.reading, undefined) ? undefined : p.reading,
+    turns,
+    leaving: leaving.length ? leaving : undefined,
+    memory: nextMemory,
+  } as Kept)
+  return line
+}
+
 function saveForbiddenWhy(room: string | undefined, notes: Note[], folderOn?: boolean): string | undefined {
   if (room) return "saving is not allowed in rooms"
   if (notes.some(guest)) return "guests cannot save"
@@ -95,7 +295,7 @@ export function wish(p: Project, m: { id?: string; text: string; by?: string; ro
   const old = m.id ? get("message", m.id) : undefined
   if (old) return old
   if (project(p.id)?.archived ?? p.archived) throw new Error("This workspace is archived. Bring it back first.")
-  return save("message", { id: m.id ?? newId(), project: p.id, from: "you", text: hide(m.text).trim().slice(0, 20_000), by: m.by, room: m.room, media: m.media?.length ? m.media : undefined, hops: m.hops, back: m.back, habit: m.habit, at: Date.now(), note: "open", missed: 0 } as Note)
+  return save("message", { id: m.id ?? newId(), project: p.id, from: "you", text: hide(m.text).trim().slice(0, 20_000), by: m.by, room: m.room, media: m.media?.length ? m.media : undefined, hops: m.hops, back: m.back, habit: m.habit, at: Math.max(Date.now(), freshAt(p, m.room)), note: "open", missed: 0 } as Note)
 }
 
 const openNotes = (p: Project) => all("message").filter(m => m.project === p.id && m.note === "open").sort(inOrder) as Note[]
@@ -161,9 +361,12 @@ function questEntries(p: Project, room?: string) {
   return { hasOpen, open, list }
 }
 
-const chatOf = (p: Project, room: string | undefined, notes: Note[]) => all("message")
-  .filter(m => (room ? m.room === room : m.project === p.id && !m.room) && m.note !== "open" && !notes.some(n => n.id === m.id))
-  .sort(inOrder).slice(-30).map(m => `${who(m)}: ${m.text.slice(0, 1_000)}`)
+const chatOf = (p: Project, room: string | undefined, notes: Note[]) => {
+  const after = freshAt(p, room)
+  return all("message")
+    .filter(m => (room ? m.room === room : m.project === p.id && !m.room) && m.at >= after && m.note !== "open" && !notes.some(n => n.id === m.id))
+    .sort(inOrder).slice(-30).map(m => `${who(m)}: ${m.text.slice(0, 1_000)}`)
+}
 
 export type BuiltTurn = {
   full: boolean
@@ -390,7 +593,10 @@ export function buildTurn(
 export async function godStep(project_: Project) {
   const p = project(project_.id)
   if (!p || p.archived) return
-  return p.reading?.length ? reading(p) : starting(p)
+  drainLeaving(p)
+  const cur = project(project_.id)
+  if (!cur || cur.archived) return
+  return cur.reading?.length ? reading(cur) : starting(cur)
 }
 
 /** Says once for each waiting message why nothing happens. The message stays on the board. */
@@ -407,6 +613,7 @@ export function godFailed(p: Project, why: string) {
 }
 
 class Archived extends Error {}
+class FreshChanged extends Error {}
 
 const emptyFolder = (): home.FolderSnapshot => ({ on: false, skills: [] })
 const threadGone = (why?: string) => !!why && /\bthread\b[^\r\n]*(?:no longer available|is gone)/i.test(why)
@@ -494,6 +701,8 @@ async function starting(p: Kept) {
   }
 
   const ids = notes.map(m => m.id), media = notes.flatMap(m => m.media ?? [])
+  const lineAtStart = freshId(p, room)
+  const changed = () => freshId(p, room) !== lineAtStart
   const chosen = pick(p, "god")
   if ("wait" in chosen) return waits(p, first, chosen.wait)
 
@@ -502,28 +711,39 @@ async function starting(p: Kept) {
   // It goes on in its old thread when that server still answers, else a new one gets the chat.
   if (old && server?.on && server.load?.online && allowed(p, server) && old.model === chosen.model) {
     let stopped: Run | undefined
+    let leftRun: Run | undefined
     try {
       let nextTold: RunTold | undefined
       await tellRun(old, async () => {
+        if (changed()) throw new FreshChanged()
         const cur = project(p.id)
         if (!cur || cur.archived || (room && get("room", room)?.archived)) throw new Archived()
         const [files, folder] = await Promise.all([
           bring(server, media),
           room ? Promise.resolve(emptyFolder()) : home.snapshotFor(cur),
         ])
+        if (changed()) throw new FreshChanged()
         const carry = await buildCarry(room, allNotes, folder, carriedTurn, allClosed, noteGuard)
+        if (changed()) throw new FreshChanged()
         const after = project(p.id)
         if (!after || after.archived || (room && get("room", room)?.archived)) throw new Archived()
         const built = buildTurn(after, room, notes, files, folder, old.told, carry)
         nextTold = built.told
         return built.message
       }, r => {
-        if (project(p.id)?.archived) { stopped = r; return }
+        if (changed()) { leftRun = r; return }
+        if (project(p.id)?.archived || (room && get("room", room)?.archived)) { stopped = r; return }
         setTurn(p, room, { ...r, told: nextTold, turn: carriedTurn }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
       })
+      if (leftRun) { addLeaving(p.id, leftRun); return }
       if (stopped) await t3.stop(stopped).catch(() => {})
       return
     } catch (e) {
+      if (e instanceof FreshChanged || changed()) {
+        if (leftRun) addLeaving(p.id, leftRun)
+        else if (changed()) addLeaving(p.id, old)
+        return
+      }
       if (e instanceof Archived || project(p.id)?.archived) return
       console.error(`The God of ${p.name} did not get its old thread:`, e instanceof Error ? e.message : e)
       setTurn(p, room, undefined, undefined)
@@ -535,20 +755,29 @@ async function starting(p: Kept) {
     bring(s, media),
     room ? Promise.resolve(emptyFolder()) : home.snapshotFor(p),
   ])
+  if (changed()) return
   const carry = await buildCarry(room, allNotes, folder, carriedTurn, allClosed, noteGuard)
+  if (changed()) return
   const now = project(p.id)
   if (!now || now.archived || (room && get("room", room)?.archived)) return
   const built = buildTurn(now, room, notes, files, folder, undefined, carry)
-  const title = room ? `${t3.titles.god(now)} · ${get("room", room)?.name ?? "room"} ${room.slice(-4)}` : t3.titles.god(now)
+  const baseTitle = room ? `${t3.titles.god(now)} · ${get("room", room)?.name ?? "room"} ${room.slice(-4)}` : t3.titles.god(now)
+  const title = lineAtStart
+    ? (room ? `${baseTitle.slice(0, 120 - 8).trimEnd()} #${lineAtStart.slice(-6)}` : t3.titles.god(now, lineAtStart))
+    : baseTitle
   try {
     const run = await t3.start(s, now, { title, model: chosen.model, base: `origin/${now.branch}`, branch: `ichor/god-${newId().slice(-6)}`, message: built.message })
-    if (project(p.id)?.archived) {
+    if (changed()) {
+      addLeaving(p.id, run)
+      return
+    }
+    if (project(p.id)?.archived || (room && get("room", room)?.archived)) {
       await t3.stop(run).catch(() => {})
       return
     }
     setTurn(p, room, { ...run, told: built.told, turn: carriedTurn }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
   } catch (e) {
-    if (project(p.id)?.archived) return
+    if (changed() || project(p.id)?.archived) return
     if (/limit|quota/i.test(e instanceof Error ? e.message : "")) spent(chosen.model)
     throw e
   }
@@ -779,7 +1008,7 @@ function flushTurnNotices(p: Project, room: string | undefined, turn: RunTurn, n
   if (saved.length && !room) {
     const id = `reply-${first.id}-${turn.started}`
     if (!get("message", id)) {
-      save("message", { id, project: p.id, from: "god", text: `Saved in ${saved.map(s => s.path).join(", ")}.`, saved, at: Date.now() })
+      save("message", { id, project: p.id, from: "god", text: `Saved in ${saved.map(s => s.path).join(", ")}.`, saved, at: Math.max(Date.now(), freshAt(p, room)) })
     }
   }
   for (let i = 0; i < turn.refused.length; i++) {
@@ -831,7 +1060,8 @@ function failTurn(
   setTurn(p, room, nextRun, undefined, { lane, turn: cleanTurn })
 }
 
-async function sendFollowUp(p: Kept, room: string | undefined, run: KeptRun, link: string): Promise<void> {
+async function sendFollowUp(p: Kept, room: string | undefined, run: KeptRun, link: string, lineAtStart: string): Promise<void> {
+  const changed = () => freshId(p, room) !== lineAtStart
   const turn = run.turn
   const pending = turn?.pending
   if (!turn || !pending) return
@@ -844,14 +1074,17 @@ async function sendFollowUp(p: Kept, room: string | undefined, run: KeptRun, lin
   const noSaveNow = noSavePromptLine(room, allTurnNotes, folderReady)
   const doneText = formatTurnDone(turn.done)
   const contents = follow.kind === "read" ? await home.readForGod(follow.targets, prompts.READ_LIMIT) : ""
+  if (changed()) { addLeaving(p.id, run); return }
   const afterRead = project(p.id)
   const stillSame = afterRead && (room ? afterRead.halls?.[room] : afterRead.god)
-  if (!afterRead || afterRead.archived || stillSame?.thread !== run.thread || stillSame.started !== run.started) return
+  if (!afterRead || afterRead.archived || (room && get("room", room)?.archived) || stillSame?.thread !== run.thread || stillSame.started !== run.started) return
   const refusedList = turn.refused.map(r => ({ path: r.path, error: r.error }))
   const canRemember = !allTurnNotes.some(guest)
   let stopped: Run | undefined
+  let leftRun: Run | undefined
   try {
     await tellRun(run, () => {
+      if (changed()) throw new FreshChanged()
       if (follow.kind === "read") {
         return prompts.godRead(contents, formatNotes(notesForPrompt), follow.last, noSaveNow, {
           ...(doneText && { done: doneText }),
@@ -878,12 +1111,18 @@ async function sendFollowUp(p: Kept, room: string | undefined, run: KeptRun, lin
         ...(doneText && { done: doneText }),
       })
     }, r => {
-      if (project(p.id)?.archived) { stopped = r; return }
+      if (changed()) { leftRun = r; return }
+      if (project(p.id)?.archived || (room && get("room", room)?.archived)) { stopped = r; return }
       const clearedTurn: RunTurn = { ...turn, follow, pending: undefined }
       setTurn(afterRead, room, { ...r, link: link || r.link, told: run.told, turn: clearedTurn }, notesForPrompt.map(m => m.id), { lane, turn: clearedTurn })
     })
+    if (leftRun) { addLeaving(p.id, leftRun); return }
     if (stopped) await t3.stop(stopped).catch(() => {})
   } catch (e) {
+    if (e instanceof FreshChanged || changed()) {
+      addLeaving(p.id, leftRun ?? run)
+      return
+    }
     if (project(p.id)?.archived) return
     const errMsg = e instanceof Error ? e.message : String(e)
     console.error(`The God of ${p.name} could not send follow-up turn:`, errMsg)
@@ -916,6 +1155,8 @@ async function reading(p: Kept) {
   const rawNotes = (p.reading ?? []).map(id => get("message", id)).filter((m): m is Note => !!m)
   if (!rawNotes.length) return void save("project", { ...p, reading: undefined })
   const room = rawNotes[0]!.room
+  const lineAtStart = freshId(p, room)
+  const changed = () => freshId(p, room) !== lineAtStart
   let run = (room ? p.halls?.[room] : p.god) as KeptRun | undefined
   if (!run || run.ended) return void save("project", { ...p, reading: undefined })
   // Fresh turns read only open notes; follow-up turns keep notes that closed as quest/steer while waiting for their answer.
@@ -934,6 +1175,7 @@ async function reading(p: Kept) {
     } catch (e) {
       look = { state: "failed", text: "", link: run.link, why: e instanceof Error ? e.message : String(e), lost: true }
     }
+    if (changed()) { addLeaving(p.id, run); return }
     const now = project(p.id)
     const same = now && (room ? now.halls?.[room] : now.god)
     if (!now || now.archived || same?.thread !== run.thread || same.started !== run.started) return
@@ -953,7 +1195,7 @@ async function reading(p: Kept) {
       || (look.state === "done" && !!look.text && (!pending.seen || shortHash(look.text) !== pending.seen))
     if (look.state === "done" && !sentAlready) {
       // Previous answer is still the latest in T3: send the persisted follow-up without applying the first answer again.
-      await sendFollowUp(now, room, run, look.link || run.link)
+      await sendFollowUp(now, room, run, look.link || run.link, lineAtStart)
       return
     }
     if (look.state === "failed" && !sentAlready) {
@@ -975,6 +1217,7 @@ async function reading(p: Kept) {
     l = await patient(run)
   }
 
+  if (changed()) { addLeaving(p.id, run); return }
   const now = project(p.id)
   const same = now && (room ? now.halls?.[room] : now.god)
   if (!now || now.archived || same?.thread !== run.thread || same.started !== run.started) return
@@ -1032,8 +1275,9 @@ async function reading(p: Kept) {
     const runWithPending: KeptRun = { ...run, link: l.link || run.link, turn: turnWithPending }
     setTurn(now, room, runWithPending, pending.notes, { lane, turn: turnWithPending })
     if (res.newlySaved) home.homeTick()
+    if (changed()) { addLeaving(p.id, runWithPending); return }
     const fresh = project(p.id)
-    if (fresh && !fresh.archived) await sendFollowUp(fresh, room, runWithPending, l.link || run.link)
+    if (fresh && !fresh.archived) await sendFollowUp(fresh, room, runWithPending, l.link || run.link, lineAtStart)
     return
   }
 
@@ -1497,7 +1741,7 @@ function applyStep(
       text: finalReply,
       ...(asks !== undefined && { asks }),
       ...(savedWithState.length && !room && { saved: savedWithState }),
-      at: Date.now(),
+      at: Math.max(Date.now(), freshAt(p, room)),
     })
   }
   const refusalLines = turn.refused.map(r => formatRefusedLine(r, room))

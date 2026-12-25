@@ -1,0 +1,236 @@
+/* Start fresh: head actions, phone menu, native confirmation dialog, and divider line. */
+
+.fresh-desktop-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.fresh-head-btn {
+  min-height: 36px;
+  padding: 6px 11px;
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+.fresh-phone-menu {
+  display: none;
+  position: relative;
+  flex: none;
+}
+
+.fresh-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  min-width: 196px;
+  max-width: calc(100vw - 16px);
+  display: grid;
+  gap: 2px;
+  padding: 5px;
+  border-radius: 13px;
+  border: 1px solid var(--seam-2);
+  background: var(--plate);
+  box-shadow: 0 12px 32px #0009;
+}
+.fresh-menu button {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 9px;
+  background: none;
+  border-color: transparent;
+  color: var(--text);
+  padding: 9px 11px;
+  min-height: 44px;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.fresh-menu button:hover,
+.fresh-menu button:focus-visible {
+  background: var(--raise);
+  border-color: var(--seam);
+}
+
+/* --- Native confirmation dialog --- */
+
+.fresh-dialog {
+  margin: auto;
+  padding: 0;
+  width: min(440px, calc(100vw - 24px));
+  max-height: min(88dvh, 640px);
+  overflow: auto;
+  border: 1px solid var(--seam-2);
+  border-radius: 16px;
+  background: var(--plate);
+  color: var(--text);
+  box-shadow: 0 20px 54px #000b;
+}
+.fresh-dialog::backdrop {
+  background: color-mix(in srgb, var(--ground) 72%, transparent);
+}
+.fresh-dialog-body {
+  display: grid;
+  gap: 13px;
+  padding: 16px 18px 18px;
+  overflow-wrap: anywhere;
+}
+.fresh-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.fresh-dialog-head h2 {
+  font-size: 17px;
+  font-weight: 650;
+}
+.fresh-dialog-x {
+  margin-right: -6px;
+}
+.fresh-points {
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text);
+}
+.fresh-points li {
+  position: relative;
+  padding-left: 16px;
+}
+.fresh-points li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: .6em;
+  width: 5px;
+  height: 5px;
+  background: var(--blood);
+  rotate: 45deg;
+}
+.fresh-choice {
+  display: grid;
+  gap: 7px;
+  background: var(--ground);
+  font-size: 13.5px;
+}
+.fresh-choice p {
+  color: var(--text);
+  line-height: 1.4;
+}
+.fresh-choice .check {
+  min-height: 36px;
+}
+.fresh-hint {
+  padding-left: 26px;
+  color: var(--dim);
+}
+.fresh-dialog-actions {
+  justify-content: flex-end;
+  padding-top: 2px;
+}
+
+/* --- "Fresh start" line in chat --- */
+
+.fresh-line {
+  display: grid;
+  gap: 6px;
+  margin: 18px 0 8px;
+  align-self: stretch;
+  min-width: 0;
+}
+.fresh-rule {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--dim);
+  min-width: 0;
+}
+.fresh-rule::before,
+.fresh-rule::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid color-mix(in srgb, var(--blood) 45%, var(--seam-2));
+}
+.fresh-label {
+  font-weight: 650;
+  color: var(--text);
+  white-space: nowrap;
+}
+.fresh-rule time {
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.fresh-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 10px;
+}
+.fresh-meta small {
+  color: var(--dim);
+}
+.fresh-undo {
+  min-height: 30px;
+  padding: 2px 10px;
+  font-size: 12.5px;
+  color: var(--text);
+  border-color: var(--seam-2);
+}
+
+/* --- Phone breakpoint (<= 759px) & coarse touch --- */
+
+@media (max-width: 759px) {
+  .fresh-desktop-actions {
+    display: none;
+  }
+  .fresh-phone-menu {
+    display: inline-flex;
+  }
+  .fresh-menu-btn,
+  .fresh-dialog-x {
+    width: 44px;
+    height: 44px;
+  }
+  .fresh-dialog {
+    width: calc(100vw - 20px);
+  }
+  .fresh-dialog-body {
+    padding: 15px 15px 16px;
+  }
+  .fresh-dialog-actions button {
+    min-height: 44px;
+    padding: 8px 16px;
+  }
+  .fresh-choice .check {
+    min-height: 44px;
+  }
+  .fresh-undo,
+  .older {
+    min-height: 44px;
+    padding: 8px 14px;
+  }
+  .fresh-section button {
+    min-height: 44px;
+  }
+}
+
+@media (pointer: coarse) {
+  .fresh-dialog-x,
+  .fresh-dialog-actions button,
+  .fresh-choice .check,
+  .fresh-undo,
+  .older,
+  .fresh-section button {
+    min-height: 44px;
+  }
+  .fresh-dialog-x {
+    width: 44px;
+    height: 44px;
+  }
+}
