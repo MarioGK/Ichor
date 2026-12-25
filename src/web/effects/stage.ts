@@ -1,7 +1,7 @@
 /** Stage lifecycle, queue scheduler, card-render retry, masking, reduced motion, and strict cleanup. */
 import { vibrateMoment } from "./feel.ts"
 import { findPlace, middlePlace, readLandmarks, visibleBox, writingRects } from "./places.ts"
-import { isLightTheme, POWER, prefs, reducedMotion, savePrefs, subscribePrefs } from "./prefs.ts"
+import { POWER, prefs, reducedMotion, savePrefs, subscribePrefs } from "./prefs.ts"
 import { clamp, drawParticle, dropStamps, SCENES, span, type BurstOpts, type Scene, type StageView } from "./scenes.ts"
 import { audioState, playMomentSound, SOUND_LENGTH, stopAllSounds, suspendAudio, type ActiveSound } from "./sound.ts"
 import { MOMENT_INFO, wordsFor, type Landmarks, type MomentDetail, type MomentName, type Particle, type ParticleKind, type Place } from "./types.ts"
@@ -125,7 +125,7 @@ class Stage implements StageView {
     this.place = place
     this.detail = detail
     this.onDone = onDone
-    this.light = isLightTheme()
+    this.light = false
     this.stands = reduced
     this.ratio = Math.min(2, devicePixelRatio || 1)
     this.power = POWER[prefs().strength] * (place.small ? 0.55 : 1)
@@ -134,7 +134,6 @@ class Stage implements StageView {
     this.box = document.createElement("div")
     this.box.id = "effect"
     this.box.dataset.name = detail.name
-    if (this.light) this.box.dataset.theme = "light"
     if (reduced) this.box.dataset.still = "true"
     this.canvas = this.box.appendChild(document.createElement("canvas"))
     this.canvas.setAttribute("aria-hidden", "true")
