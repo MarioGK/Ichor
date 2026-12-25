@@ -27,7 +27,7 @@ import {
   toggle,
   type PushState,
 } from "../../src/web/notify.tsx"
-import { groupNeeds, needCountLabel } from "../../src/web/rail.tsx"
+import { groupNeeds, needCountLabel } from "../../src/web/game/menu.tsx"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)

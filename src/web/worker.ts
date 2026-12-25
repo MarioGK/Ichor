@@ -1,5 +1,5 @@
 /** Registers the service worker quietly and lets notification clicks navigate an open tab. */
-import { emitJump } from "./search.tsx"
+import { emitJump } from "./game/search.tsx"
 
 const sw = typeof navigator !== "undefined" ? navigator.serviceWorker : undefined
 

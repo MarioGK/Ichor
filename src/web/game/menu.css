@@ -1,0 +1,531 @@
+/* ==========================================================================
+   ICHOR GAME — Side Menu & Bottom Phone Bar (Round 2)
+   Entries sit calmly on the ground. Gold appears ONLY on waiting counts.
+   Phone bar: Gods, God, Quests (and Inbox when Quest 17 adds it) — at most 4.
+   ========================================================================== */
+
+.mn-rail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--ground);
+  border-right: 1px solid var(--seam);
+  color: var(--text);
+}
+
+.mn-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 54px;
+  max-height: 64px;
+  padding: env(safe-area-inset-top) 12px 0 10px;
+  border-bottom: 1px solid var(--seam);
+}
+
+.mn-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.mn-brand:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: 2px;
+}
+
+.mn-wordmark {
+  display: flex;
+}
+
+.mn-wordmark img {
+  height: auto;
+  display: block;
+}
+
+.mn-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* World overview entry — calm on the ground, never a gold plate */
+.mn-world-btn {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text);
+  font: 660 13.5px/1.2 inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 100ms ease, background-color 100ms ease;
+}
+
+.mn-world-btn:hover {
+  background: var(--plate);
+  border-color: var(--seam);
+}
+
+.mn-world-btn[aria-current="page"] {
+  background: var(--raise);
+  border-color: var(--seam-2);
+}
+
+.mn-world-body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+
+.mn-world-sub {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Section headers */
+.mn-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 2px 4px 2px 8px;
+}
+
+.mn-sec-head h2 {
+  font-size: 11px;
+  font-weight: 760;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.mn-icon-btn {
+  width: 36px;
+  height: 36px;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.mn-icon-btn:hover {
+  color: var(--text);
+  border-color: var(--seam);
+  background: var(--plate);
+}
+
+/* God & Room rows — always calm on ground; gold is ONLY the waiting count badge */
+.mn-list {
+  display: grid;
+  gap: 2px;
+  list-style: none;
+}
+
+.mn-row {
+  width: 100%;
+  min-height: 52px;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 9px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 100ms ease, border-color 100ms ease;
+}
+
+.mn-row:hover {
+  background: var(--plate);
+  border-color: var(--seam);
+}
+
+.mn-row[aria-current="page"] {
+  background: var(--raise);
+  border-color: var(--seam-2);
+}
+
+.mn-row:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: 2px;
+}
+
+.mn-row-body {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.mn-row-name {
+  font-size: 14px;
+  font-weight: 640;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mn-row-line {
+  font-size: 12px;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mn-row-right {
+  display: grid;
+  justify-items: end;
+  gap: 3px;
+  flex: none;
+}
+
+.mn-row-time {
+  font-size: 11px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Small waiting / active count pill */
+.mn-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 2px;
+  font: 760 11px/1 var(--mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+.mn-badge[data-tone="you"] {
+  background: var(--gold);
+  color: var(--gold-ink);
+}
+
+.mn-badge[data-tone="run"] {
+  background: var(--blood);
+  color: #ffffff;
+}
+
+.mn-dot {
+  width: 7px;
+  height: 7px;
+  background: var(--blood);
+  transform: rotate(45deg);
+}
+
+.mn-add {
+  width: 100%;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px dashed var(--seam);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--dim);
+  font: 560 13px/1.2 inherit;
+  cursor: pointer;
+  margin-top: 2px;
+}
+
+.mn-add:hover {
+  color: var(--text);
+  border-color: var(--seam-2);
+  background: var(--plate);
+}
+
+/* Inline new room form */
+.mn-new-room {
+  display: grid;
+  gap: 9px;
+  margin: 4px 0 6px;
+  padding: 10px;
+  border: 1px solid var(--seam-2);
+  border-radius: 3px;
+  background: var(--plate);
+}
+
+.mn-new-room input[type="text"] {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--seam-2);
+  border-radius: 3px;
+  background: var(--ground);
+  color: var(--text);
+  font: 500 16px/1.2 inherit;
+}
+
+.mn-new-room fieldset {
+  border: 0;
+  display: grid;
+  gap: 5px;
+}
+
+.mn-new-room legend {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--dim);
+  margin-bottom: 4px;
+}
+
+.mn-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  font-size: 13.5px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.mn-check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--blood);
+  flex: none;
+}
+
+/* Footer: Servers -> Quota -> Settings */
+.mn-foot {
+  flex: none;
+  border-top: 1px solid var(--seam);
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  display: grid;
+  gap: 2px;
+  background: var(--ground);
+}
+
+.mn-foot-btn {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text);
+  font: 580 13.5px/1.2 inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.mn-foot-btn:hover {
+  background: var(--plate);
+  border-color: var(--seam);
+}
+
+.mn-foot-btn[aria-current="page"] {
+  background: var(--raise);
+  border-color: var(--seam-2);
+}
+
+.mn-foot-meta {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mn-foot-meta[data-tone="you"] {
+  color: var(--gold);
+}
+
+.mn-foot-meta[data-tone="bad"] {
+  color: var(--bad-bright);
+}
+
+.mn-foot-meta[data-tone="run"] {
+  color: var(--blood-bright);
+}
+
+/* Quota fallback sheet content */
+.mn-quota-list {
+  display: grid;
+  gap: 8px;
+}
+
+.mn-quota-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--plate-2);
+  font-size: 13px;
+}
+
+/* ==========================================================================
+   PHONE BOTTOM BAR — At most 4 tabs: Gods, God, Quests (+ Inbox from Q17)
+   ========================================================================== */
+
+.mn-phonebar {
+  display: none;
+  grid-row: 2;
+  background: var(--ground);
+  border-top: 1px solid var(--seam);
+  padding: 3px 6px calc(3px + env(safe-area-inset-bottom));
+}
+
+.mn-phonebar[data-cols="3"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.mn-phonebar[data-cols="4"] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.mn-phonebar[data-cols="5"] {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+/* On a phone the menu is a page of its own. */
+@media (max-width: 759px) {
+  .app > .mn-rail { display: none }
+  .app[data-view="menu"] > .mn-rail { display: flex; border: 0 }
+}
+
+.mn-ptab {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 50px;
+  min-width: 0;
+  padding: 4px 2px;
+  border: 0;
+  border-top: 2px solid transparent;
+  background: transparent;
+  color: var(--dim);
+  font: 620 11.5px/1.1 inherit;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mn-ptab:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.mn-ptab[aria-current="page"] {
+  color: var(--text);
+  border-top-color: var(--blood);
+}
+
+.mn-ptab:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: -2px;
+}
+
+.mn-ptab-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mn-ptab-badge {
+  position: absolute;
+  top: 3px;
+  left: calc(50% + 7px);
+  min-width: 18px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 2px;
+  display: inline-grid;
+  place-items: center;
+  font: 760 10.5px/1 var(--mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+.mn-ptab-badge[data-tone="you"] {
+  background: var(--gold);
+  color: var(--gold-ink);
+}
+
+.mn-ptab-badge[data-tone="run"] {
+  background: var(--blood);
+  color: #ffffff;
+}
+
+.mn-ptab-dot {
+  position: absolute;
+  top: 7px;
+  left: calc(50% + 9px);
+  width: 7px;
+  height: 7px;
+  background: var(--blood);
+  transform: rotate(45deg);
+}
+
+@media (max-width: 759px) {
+  .mn-rail {
+    border-right: 0;
+  }
+
+  .mn-head {
+    min-height: 52px;
+  }
+
+  .mn-icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .mn-phonebar {
+    display: grid;
+  }
+
+  .app:has(.write:focus-within) .mn-phonebar {
+    display: none;
+  }
+}

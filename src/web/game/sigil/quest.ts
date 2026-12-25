@@ -20,16 +20,19 @@ import {
   type Tone,
 } from "./subjects.ts"
 import type { SubjectAId } from "./subjects-a.ts"
+import type { SubjectBId } from "./subjects-b.ts"
+import { ACT_B_IDS, buildFullActB, buildMicroActB, type ActBId } from "./acts-b.ts"
 
-export type { CoreSubjectId, Facet, SubjectAId, SubjectForm, SubjectPiece, SubjectSockets, Tone }
+export type { ActBId, CoreSubjectId, Facet, SubjectAId, SubjectBId, SubjectForm, SubjectPiece, SubjectSockets, Tone }
 
-export type SubjectId = CoreSubjectId | SubjectAId
+export type SubjectId = CoreSubjectId | SubjectAId | SubjectBId
 
 export type ActId =
   | "forge" | "mend" | "surge" | "ward"
   | "bind" | "sever" | "seek" | "shift"
   | "polish" | "split" | "merge" | "wake"
   | "teach" | "grow"
+  | ActBId
 
 export type GroundId = "tile" | "hex" | "shield" | "crest" | "diamond" | "arch"
 
@@ -61,7 +64,14 @@ export const SUBJECT_A_NAMES: readonly SubjectAId[] = [
   "compass", "road", "port",
 ]
 
-export const SUBJECT_IDS: readonly SubjectId[] = [...CORE_SUBJECT_IDS, ...SUBJECT_A_NAMES]
+/** Lightweight name list for Artist B's pack so the first page knows all valid names before loading path data. */
+export const SUBJECT_B_NAMES: readonly SubjectBId[] = [
+  "funnel", "rail", "target", "plumb", "lantern", "oracle", "ring", "flag", "podium",
+  "badge", "purse", "receipt", "gem", "deed", "bar", "dice", "pawn", "trophy",
+  "owl", "maze", "kite", "harp", "deck", "roof", "bed", "bowl", "leaf", "drop", "sun", "pill",
+]
+
+export const SUBJECT_IDS: readonly SubjectId[] = [...CORE_SUBJECT_IDS, ...SUBJECT_A_NAMES, ...SUBJECT_B_NAMES]
 
 /** Mutable runtime registry seeded with core 48; extended lazily by ensureSubjects() or registerSubjects(). */
 const REGISTRY = new Map<string, SubjectPiece<string>>(
@@ -71,9 +81,11 @@ const REGISTRY = new Map<string, SubjectPiece<string>>(
 const PACK_OF = new Map<string, string>()
 for (const id of CORE_SUBJECT_IDS) PACK_OF.set(id, "core")
 for (const id of SUBJECT_A_NAMES) PACK_OF.set(id, "a")
+for (const id of SUBJECT_B_NAMES) PACK_OF.set(id, "b")
 
 const PACK_LOADERS = new Map<string, () => Promise<Record<string, SubjectPiece<string>>>>([
   ["a", async () => (await import("./subjects-a.ts")).SUBJECTS_A],
+  ["b", async () => (await import("./subjects-b.ts")).SUBJECTS_B],
 ])
 const PACK_PROMISES = new Map<string, Promise<void>>()
 
@@ -516,6 +528,8 @@ function buildMicroAct(act: ActId, sub: SubjectPiece<string>, g: GroundPiece, p:
         front: `<path d="M17 20L32 9L47 20L43.5 23.5L32 14.8L20.5 23.5Z" fill="${p.aHi}"/>`,
       }
     }
+    default:
+      return buildMicroActB(act, sub, g, p)
   }
 }
 
@@ -844,6 +858,8 @@ function buildFullAct(act: ActId, sub: SubjectPiece<string>, g: GroundPiece, p: 
         `<path d="M21 26.5L32 18.5L43 26.5L40.5 29L32 22.8L23.5 29Z" fill="${p.aMid}"/>`
       return { subjectTransform: "translate(32 37.5) scale(0.8) translate(-32 -32)", ghostSvg: "", maskCut: "", back: "", front }
     }
+    default:
+      return buildFullActB(act, sub, g, p)
   }
 }
 
@@ -980,6 +996,7 @@ export const ACT_IDS: readonly ActId[] = [
   "bind", "sever", "seek", "shift",
   "polish", "split", "merge", "wake",
   "teach", "grow",
+  ...ACT_B_IDS,
 ]
 export const GROUND_IDS = Object.keys(GROUNDS) as readonly GroundId[]
 export const STATE_IDS: readonly QuestState[] = ["planned", "building", "judge", "live"]

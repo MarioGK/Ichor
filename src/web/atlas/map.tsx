@@ -1,6 +1,10 @@
-/** Blood Atlas interactive SVG map, ResizeObserver host, keyboard/screen-reader list, and polite live region. */
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+/** Blood Atlas interactive SVG map, real SVG mapGround, ResizeObserver host, keyboard/SR list, and live region. */
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import type { Project } from "../../types.ts"
+import { svgUrl } from "../game/art.tsx"
+import { useThemeMode } from "../game/kit.tsx"
+import type { SigilTone } from "../game/sigil/icons.ts"
+import { mapGround } from "../game/sigil/world.ts"
 import { Citadel } from "./citadel.tsx"
 import {
   layoutAtlas,
@@ -13,7 +17,8 @@ import {
 import type { AtlasModel } from "./model.ts"
 import { PlaceLabel, PlaceSign } from "./sign.tsx"
 
-const AtlasRings = memo(function AtlasRings({
+/** Real engraved SVG ground from sigil/world.ts (mapGround grid + topo + rings) plus elliptical proximity guides. */
+const AtlasGround = memo(function AtlasGround({
   width,
   height,
   cx,
@@ -24,31 +29,78 @@ const AtlasRings = memo(function AtlasRings({
   cx: number
   cy: number
 }) {
-  const maxR = Math.min(width, height) * 0.48
-  return <g className="atlas-rings">
-    <circle className="atlas-ring" cx={cx} cy={cy} r={Math.round(maxR * 0.45)} />
-    <circle className="atlas-ring-dashed" cx={cx} cy={cy} r={Math.round(maxR * 0.78)} />
-    <circle className="atlas-ring" cx={cx} cy={cy} r={Math.round(maxR * 1.08)} />
-    <path
-      className="atlas-topo"
-      d={`M0 ${Math.round(height * 0.28)} Q${Math.round(width * 0.3)} ${Math.round(height * 0.2)} ${Math.round(width * 0.58)} ${Math.round(height * 0.26)} T${width} ${Math.round(height * 0.22)}`}
+  const theme = useThemeMode()
+  const tone: SigilTone = theme === "light" ? "light" : "dark"
+  const patId = useId().replace(/[^a-z0-9]/gi, "")
+
+  const groundUrls = useMemo(() => ({
+    grid: svgUrl(mapGround("grid", { tone, size: 240 })),
+    rings: svgUrl(mapGround("rings", { tone, size: 240 })),
+    topo: svgUrl(mapGround("topo", { tone, size: 240 })),
+  }), [tone])
+
+  const rxMax = Math.max(40, width * 0.45)
+  const ryMax = Math.max(40, height * 0.45)
+  const ringDim = Math.round(Math.min(width, height) * 0.92)
+  const topoW = Math.round(width * 0.96)
+  const topoH = Math.round(height * 0.96)
+
+  return <g className="atlas-rings" aria-hidden="true">
+    <defs>
+      <pattern id={`ag-${patId}`} width="240" height="240" patternUnits="userSpaceOnUse">
+        <image href={groundUrls.grid} width="240" height="240" opacity="0.28" />
+      </pattern>
+    </defs>
+
+    {/* Faint tiled engraved grid ground */}
+    <rect x="0" y="0" width={width} height={height} fill={`url(#ag-${patId})`} />
+
+    {/* Faint topographical contour & compass rings from mapGround */}
+    <image
+      href={groundUrls.topo}
+      x={Math.round((width - topoW) / 2)}
+      y={Math.round((height - topoH) / 2)}
+      width={topoW}
+      height={topoH}
+      preserveAspectRatio="none"
+      opacity="0.22"
     />
-    <path
-      className="atlas-topo"
-      d={`M0 ${Math.round(height * 0.74)} Q${Math.round(width * 0.35)} ${Math.round(height * 0.82)} ${Math.round(width * 0.65)} ${Math.round(height * 0.72)} T${width} ${Math.round(height * 0.78)}`}
+    <image
+      href={groundUrls.rings}
+      x={Math.round(cx - ringDim / 2)}
+      y={Math.round(cy - ringDim / 2)}
+      width={ringDim}
+      height={ringDim}
+      opacity="0.26"
     />
+
+    {/* Subtle proximity-ring guides (Inner: Angel/Live -> Middle: Active -> Outer: Waiting/Planned) */}
+    <ellipse className="atlas-ring" cx={cx} cy={cy} rx={Math.round(rxMax * 0.48)} ry={Math.round(ryMax * 0.48)} />
+    <ellipse className="atlas-ring-dashed" cx={cx} cy={cy} rx={Math.round(rxMax * 0.76)} ry={Math.round(ryMax * 0.76)} />
+    <ellipse className="atlas-ring" cx={cx} cy={cy} rx={Math.round(rxMax * 0.98)} ry={Math.round(ryMax * 0.98)} />
   </g>
 })
 
 const AtlasVeins = memo(function AtlasVeins({ veins }: { veins: VeinLayout[] }) {
   return <g className="atlas-veins">
-    {veins.map(v => (
-      <g key={v.id}>
-        <path className="atlas-vein-bed" d={v.d} />
-        <path className="atlas-vein-line" data-flow={v.flow} d={v.d} />
-        {v.flow === "active" && <path className="atlas-vein-pulse" d={v.d} />}
-      </g>
-    ))}
+    {veins.map((v, idx) => {
+      const sparkStyle: CSSProperties | undefined = v.flow === "active"
+        ? ({
+            offsetPath: `path("${v.d}")`,
+            animationDelay: `${((idx % 5) * 0.45).toFixed(2)}s`,
+          } as CSSProperties)
+        : undefined
+      return (
+        <g key={v.id}>
+          <path className="atlas-vein-bed" d={v.d} />
+          <path className="atlas-vein-line" data-flow={v.flow} d={v.d} />
+          {v.flow === "active" && <>
+            <path className="atlas-vein-pulse" d={v.d} />
+            <circle className="atlas-vein-spark" r="2.8" style={sparkStyle} />
+          </>}
+        </g>
+      )
+    })}
   </g>
 })
 
@@ -82,6 +134,7 @@ function matchesId(place: PlaceLayout, targetId: string | null): boolean {
 const AtlasSigns = memo(function AtlasSigns({
   places,
   leaderAvatars,
+  leaderNames,
   selectedId,
   focusedId,
   freshIds,
@@ -89,6 +142,7 @@ const AtlasSigns = memo(function AtlasSigns({
 }: {
   places: PlaceLayout[]
   leaderAvatars: Readonly<Record<string, number>>
+  leaderNames?: Readonly<Record<string, string>>
   selectedId: string | null
   focusedId: string | null
   freshIds?: ReadonlySet<string>
@@ -106,6 +160,7 @@ const AtlasSigns = memo(function AtlasSigns({
         key={p.id}
         place={p}
         heroAvatar={p.hero ? leaderAvatars[p.hero] : undefined}
+        heroName={p.hero ? leaderNames?.[p.hero] : undefined}
         selected={matchesId(p, selectedId)}
         focused={matchesId(p, focusedId)}
         fresh={freshIds?.has(p.id)}
@@ -157,9 +212,11 @@ export type AtlasMapViewProps = {
   model: AtlasModel
   layout: AtlasLayout
   leaderAvatars: Readonly<Record<string, number>>
+  leaderNames?: Readonly<Record<string, string>>
   selectedId: string | null
   focusedId: string | null
   freshIds?: ReadonlySet<string>
+  liveWave?: number
   announcement?: string
   onSelectPlace: (place: PlaceLayout) => void
   onSelectEntry: (id: string) => void
@@ -174,9 +231,11 @@ export const AtlasMapView = memo(function AtlasMapView({
   model,
   layout,
   leaderAvatars,
+  leaderNames,
   selectedId,
   focusedId,
   freshIds,
+  liveWave = 0,
   announcement,
   onSelectPlace,
   onSelectEntry,
@@ -195,8 +254,8 @@ export const AtlasMapView = memo(function AtlasMapView({
       viewBox={`0 0 ${layout.width} ${layout.height}`}
       onClick={onClearSelection}
     >
-      {/* Draw order: rings, veins, cracks, all leader lines, citadel, signs, labels */}
-      <AtlasRings width={layout.width} height={layout.height} cx={citadel.cx} cy={citadel.cy} />
+      {/* Exact draw order: ground/rings, veins, cracks, leaders, citadel, signs, labels */}
+      <AtlasGround width={layout.width} height={layout.height} cx={citadel.cx} cy={citadel.cy} />
       <AtlasVeins veins={layout.veins} />
       <AtlasCracks cracks={layout.cracks} />
       <AtlasLeaders labels={layout.labels} />
@@ -204,6 +263,8 @@ export const AtlasMapView = memo(function AtlasMapView({
         citadel={citadel}
         delivered={model.citadel.delivered}
         stuck={model.citadel.stuck}
+        active={model.citadel.active}
+        liveWave={liveWave}
         selected={selectedId === "citadel"}
         focused={focusedId === "citadel"}
         onSelect={onSelectCitadel}
@@ -211,6 +272,7 @@ export const AtlasMapView = memo(function AtlasMapView({
       <AtlasSigns
         places={layout.places}
         leaderAvatars={leaderAvatars}
+        leaderNames={leaderNames}
         selectedId={selectedId}
         focusedId={focusedId}
         freshIds={freshIds}
@@ -281,6 +343,7 @@ export type AtlasMapProps = {
   project: Project
   model: AtlasModel
   leaderAvatars: Readonly<Record<string, number>>
+  leaderNames?: Readonly<Record<string, string>>
   selectedId: string | null
   announcement: string
   onSelectPlace: (place: PlaceLayout) => void
@@ -299,6 +362,7 @@ export const AtlasMap = memo(function AtlasMap({
   project,
   model,
   leaderAvatars,
+  leaderNames,
   selectedId,
   announcement,
   onSelectPlace,
@@ -309,12 +373,13 @@ export const AtlasMap = memo(function AtlasMap({
   const hostRef = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState<{ width: number; height: number }>(() => {
     if (typeof window === "undefined") return { width: 390, height: 520 }
-    const w = Math.max(320, Math.round(window.innerWidth >= 1180 ? window.innerWidth - 268 - 368 : window.innerWidth))
+    const w = Math.max(320, Math.round(window.innerWidth >= 1180 ? window.innerWidth - 268 - 384 : window.innerWidth))
     const h = Math.max(260, Math.round(window.innerHeight - 190))
     return { width: w, height: h }
   })
   const [focusedId, setFocusedId] = useState<string | null>(null)
   const [freshIds, setFreshIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [liveWave, setLiveWave] = useState(0)
 
   const measure = useCallback(() => {
     const el = hostRef.current
@@ -375,6 +440,17 @@ export const AtlasMap = memo(function AtlasMap({
     [stableKey, size.width, size.height],
   )
 
+  // Real-event wave from Citadel when a quest goes live (never on first paint, never when hidden or reduced motion)
+  const prevDeliveredRef = useRef<number | null>(null)
+  useEffect(() => {
+    const prev = prevDeliveredRef.current
+    prevDeliveredRef.current = model.citadel.delivered
+    if (prev === null || model.citadel.delivered <= prev) return
+    if (typeof document !== "undefined" && document.hidden) return
+    if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return
+    setLiveWave(n => n + 1)
+  }, [model.citadel.delivered])
+
   // Track newly appeared or state-changed places for a single subtle glow (only on real modelKey changes, never on resize).
   const prevStatesRef = useRef<{ key: string; map: Map<string, string> } | null>(null)
   useEffect(() => {
@@ -401,9 +477,11 @@ export const AtlasMap = memo(function AtlasMap({
       model={model}
       layout={layout}
       leaderAvatars={leaderAvatars}
+      leaderNames={leaderNames}
       selectedId={selectedId}
       focusedId={focusedId}
       freshIds={freshIds}
+      liveWave={liveWave}
       announcement={announcement}
       onSelectPlace={onSelectPlace}
       onSelectEntry={onSelectEntry}
