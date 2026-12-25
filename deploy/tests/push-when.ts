@@ -636,8 +636,195 @@ try {
     }
   }
 
+  // Scenario 16: Two different owner blocks in the same quest one after the other through flushOnce
+  // (first 'disk is full' told and reminded, then solved, then 'Permission denied' -> must notify again!)
+  {
+    const tDisk = Date.UTC(2026, 7, 1, 12, 0, 0) // 2026-08-01 12:00 UTC
+    // Stop q-no-go from Scenario 13d so only our quest is open
+    const qOld = store.get("quest", "q-no-go")
+    if (qOld) store.save("quest", { ...qOld, state: "stopped" })
+    await push.flushOnce(tDisk - 60_000, recordSend)
+    sent.length = 0
+
+    const qOwn = store.save("quest", {
+      id: "q-two-owner-blocks", n: 18, project: p1.id, title: "Two blocks", goal: "g", state: "working", round: 1, at: tDisk,
+      why: "The disk is full on every server. Free some space.",
+      events: [{ at: tDisk, what: "posted" }, { at: tDisk, what: "waits", cause: "owner", why: "The disk is full on every server. Free some space." }],
+    })
+    await push.flushOnce(tDisk, recordSend)
+    await push.flushOnce(tDisk + 120_000, recordSend)
+    const diskHit = sent.filter(s => s.endpoint === epA)
+    eq(diskHit.length, 1, "First owner block (disk is full) must notify once after 2m")
+    need(diskHit[0]!.payload.title.includes("free disk space"), `Expected disk title, got: ${diskHit[0]!.payload.title}`)
+    sent.length = 0
+
+    // Next morning reminder for disk block
+    const tNextMorning = Date.UTC(2026, 7, 2, 7, 0, 0)
+    await push.flushOnce(tNextMorning, recordSend)
+    eq(sent.filter(s => s.endpoint === epA).length, 1, "First owner block reminds once next morning")
+    sent.length = 0
+
+    // Disk block is solved (no go/added/resumed person event, only "on")
+    const tSolved = Date.UTC(2026, 7, 2, 10, 0, 0)
+    store.save("quest", {
+      ...qOwn,
+      why: undefined,
+      events: [...qOwn.events!, { at: tSolved, what: "on" }],
+    })
+    await push.flushOnce(tSolved, recordSend)
+    sent.length = 0
+
+    // Different owner block in the same quest: Permission denied -> MUST notify after 2m!
+    const tGit = Date.UTC(2026, 7, 2, 11, 0, 0)
+    const qOwnGit = store.save("quest", {
+      ...qOwn,
+      why: "Git waits: Permission denied (publickey).",
+      events: [...qOwn.events!, { at: tSolved, what: "on" }, { at: tGit, what: "waits", cause: "owner", why: "Git waits: Permission denied (publickey)." }],
+    })
+    await push.flushOnce(tGit, recordSend)
+    await push.flushOnce(tGit + 120_000, recordSend)
+    const gitHit = sent.filter(s => s.endpoint === epA)
+    eq(gitHit.length, 1, "Second different owner block (Permission denied) in the same quest must notify after 2m")
+    need(gitHit[0]!.payload.title.includes("fix project access"), `Expected git access title, got: ${gitHit[0]!.payload.title}`)
+    sent.length = 0
+
+    // Same block kind (git-access) repeating after a temporary clear without person action stays quiet
+    const tGitRetry = Date.UTC(2026, 7, 2, 12, 0, 0)
+    store.save("quest", {
+      ...qOwnGit,
+      why: undefined,
+      events: [...qOwnGit.events!, { at: tGit + 300_000, what: "on" }],
+    })
+    await push.flushOnce(tGit + 300_000, recordSend)
+    sent.length = 0
+    store.save("quest", {
+      ...qOwnGit,
+      why: "Git waits: fatal: Authentication failed for 'https://example.invalid/i.git'",
+      events: [...qOwnGit.events!, { at: tGit + 300_000, what: "on" }, { at: tGitRetry, what: "waits", cause: "owner" }],
+    })
+    await push.flushOnce(tGitRetry, recordSend)
+    await push.flushOnce(tGitRetry + 120_000, recordSend)
+    eq(sent.filter(s => s.endpoint === epA).length, 0, "Repeating same owner block kind (git-access) must not notify again")
+
+    store.save("quest", { ...qOwnGit, state: "stopped", why: undefined })
+    await push.flushOnce(tGitRetry + 180_000, recordSend)
+    sent.length = 0
+  }
+
+  // Scenario 17: Money month limit & past due across two months through flushOnce
+  // (25 June told, 26 June reminded -> 22 July reached again (< 30d) must notify!)
+  {
+    const jun25 = Date.UTC(2027, 5, 25, 12, 0, 0)
+    const jun26 = Date.UTC(2027, 5, 26, 7, 0, 0)
+    const jun27 = Date.UTC(2027, 5, 27, 12, 0, 0)
+    const jul22 = Date.UTC(2027, 6, 22, 12, 0, 0)
+    const jul23 = Date.UTC(2027, 6, 23, 7, 0, 0)
+    const rentBase = { on: true, most: 2, day_usd: 1, month_usd: 10, cpu: 4, memory_gb: 8, disk_gb: 20, idle_min: 10, delete_days: 3 }
+
+    const qRentWait = store.save("quest", {
+      id: "q-rent-months", n: 19, project: p1.id, title: "Waiting for rented server", goal: "g", state: "working", round: 1, at: jun25,
+      events: [{ at: jun25, what: "posted" }, { at: jun25, what: "waits", cause: "room" }],
+    })
+
+    // 17a. Month limit hit on 25 June -> told on 25 June, reminded on 26 June
+    store.save("settings", {
+      id: "main",
+      rent: rentBase,
+      rent_state: { at: jun25, day_usd: 0.5, month_usd: 10, why: "The limit for this month (10 USD) is used up.", owner: true },
+    })
+    await push.flushOnce(jun25, recordSend)
+    await push.flushOnce(jun25 + 120_000, recordSend)
+    eq(sent.filter(s => s.endpoint === epA).length, 1, "June month limit must notify on 25 June")
+    sent.length = 0
+
+    await push.flushOnce(jun26, recordSend)
+    eq(sent.filter(s => s.endpoint === epA).length, 1, "June month limit must remind once on 26 June")
+    sent.length = 0
+
+    // Still in June on 27 June -> quiet!
+    store.save("settings", {
+      id: "main",
+      rent: rentBase,
+      rent_state: { at: jun27, day_usd: 0.5, month_usd: 10, why: "The limit for this month (10 USD) is used up.", owner: true },
+    })
+    await push.flushOnce(jun27 + 5 * 60_000, recordSend)
+    eq(sent.filter(s => s.endpoint === epA).length, 0, "June month limit stays quiet after reminder")
+
+    // 22 July (< 30 days after 26 June; even without an intervening clear) -> MUST notify for July!
+    store.save("settings", {
+      id: "main",
+      rent: rentBase,
+      rent_state: { at: jul22, day_usd: 0.5, month_usd: 10, why: "The limit for this month (10 USD) is used up.", owner: true },
+    })
+    await push.flushOnce(jul22, recordSend)
+    eq(sent.filter(s => s.endpoint === epA && !s.payload.close).length, 0, "July month limit waits 2m before alerting")
+    sent.length = 0
+    await push.flushOnce(jul22 + 120_000, recordSend)
+    const julHit = sent.filter(s => s.endpoint === epA && !s.payload.close)
+    eq(julHit.length, 1, "July month limit on 22 July must notify even within 30 days of June reminder")
+    need(julHit[0]!.payload.title.includes("monthly rented server limit"), `Expected month limit title, got: ${julHit[0]!.payload.title}`)
+    sent.length = 0
+
+    await push.flushOnce(jul23, recordSend)
+    eq(sent.filter(s => s.endpoint === epA && !s.payload.close).length, 1, "July month limit reminds once on 23 July")
+    sent.length = 0
+
+    // 17b. Past due told & reminded in August, paid (cleared), then past due again in August (via since) and September (via period)
+    const aug10 = Date.UTC(2027, 7, 10, 12, 0, 0)
+    const aug11 = Date.UTC(2027, 7, 11, 7, 0, 0)
+    const aug12 = Date.UTC(2027, 7, 12, 12, 0, 0)
+    const aug20 = Date.UTC(2027, 7, 20, 12, 0, 0)
+    const sep05 = Date.UTC(2027, 8, 5, 12, 0, 0)
+
+    store.save("settings", {
+      id: "main",
+      rent: rentBase,
+      rent_state: { at: aug10, day_usd: 0, month_usd: 0, why: "The account at Agent 37 is past due.", owner: true, since: aug10 },
+    })
+    await push.flushOnce(aug10, recordSend)
+    sent.length = 0
+    await push.flushOnce(aug10 + 120_000, recordSend)
+    eq(sent.filter(s => s.endpoint === epA && !s.payload.close).length, 1, "First past-due must notify on 10 Aug")
+    sent.length = 0
+
+    await push.flushOnce(aug11, recordSend)
+    eq(sent.filter(s => s.endpoint === epA && !s.payload.close).length, 1, "First past-due reminds once on 11 Aug")
+    sent.length = 0
+
+    // Paid on 12 Aug -> cleared; past due again on 20 Aug (same month, new since) -> must notify!
+    store.save("settings", { id: "main", rent: rentBase, rent_state: { at: aug12, day_usd: 0, month_usd: 0 } })
+    await push.flushOnce(aug12, recordSend)
+    sent.length = 0
+
+    store.save("settings", {
+      id: "main",
+      rent: rentBase,
+      rent_state: { at: aug20, day_usd: 0, month_usd: 0, why: "The account at Agent 37 is past due.", owner: true, since: aug20 },
+    })
+    await push.flushOnce(aug20, recordSend)
+    sent.length = 0
+    await push.flushOnce(aug20 + 120_000, recordSend)
+    eq(sent.filter(s => s.endpoint === epA && !s.payload.close).length, 1, "Second past-due occurrence after being paid must notify")
+    sent.length = 0
+
+    // Also past due in next month without explicit since -> period fallback separates months!
+    store.save("settings", {
+      id: "main",
+      rent: rentBase,
+      rent_state: { at: sep05, day_usd: 0, month_usd: 0, why: "The account at Agent 37 is past due.", owner: true },
+    })
+    await push.flushOnce(sep05, recordSend)
+    sent.length = 0
+    await push.flushOnce(sep05 + 120_000, recordSend)
+    eq(sent.filter(s => s.endpoint === epA && !s.payload.close).length, 1, "Past due in next month (without since) must notify")
+    sent.length = 0
+
+    store.save("quest", { ...qRentWait, state: "stopped" })
+    store.save("settings", { id: "main", rent: { ...rentBase, on: false } })
+  }
+
   push.stop()
-  console.log("All push-when tests passed: 2m settle, bundling, sequential, reminders, quiet night summary, DST clock change, two devices, 30m model limit, close + Apple/cap limits, v1->v2 migration, guests, /push/answer, and 30-day cleanup.")
+  console.log("All push-when tests passed: 2m settle, bundling, sequential, reminders, quiet night summary, DST clock change, two devices, 30m model limit, close + Apple/cap limits, v1->v2 migration, guests, /push/answer, 30-day cleanup, sequential owner blocks, and multi-month money limits.")
 } catch (e) {
   console.error(e instanceof Error ? e.stack ?? e.message : e)
   code = 1

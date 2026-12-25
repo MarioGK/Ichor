@@ -446,7 +446,7 @@ export type Settings = {
   /** Rented machines at Agent 37. */
   rent: { on: boolean; most: number; day_usd: number; month_usd: number; cpu: number; memory_gb: number; disk_gb: number; idle_min: number; delete_days: number }
   /** What was spent, and what is left, as Agent 37 says it. */
-  rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean; owner?: boolean }
+  rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean; owner?: boolean; since?: number }
   /** Models that have reached their limit. */
   limits?: { model: string; until: number }[]
   /** Git address of the God's own folder. Empty or missing means off. */

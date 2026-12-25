@@ -126,26 +126,49 @@ async function compare() {
   }
 }
 
+const stripNums = (s?: string) => (s ?? "").replace(/\d+(?:[.,]\d+)?/g, "").replace(/\s+/g, " ").trim().toLowerCase()
+const utcMonth = (at: number) => new Date(Number.isFinite(at) ? at : 0).toISOString().slice(0, 7)
+
+/** When the current owner-blocking rent condition began; resets once cleared, reason changes, or a new month begins for a month limit. */
+export function rentSince(
+  prev: Settings["rent_state"],
+  next: { at: number; why?: string; owner?: boolean },
+): number | undefined {
+  if (!next.owner) return undefined
+  const prevWhy = stripNums(prev?.why)
+  const nextWhy = stripNums(next.why)
+  if (prev?.owner && prevWhy === nextWhy) {
+    const started = prev.since ?? prev.at
+    if (nextWhy.includes("month") && utcMonth(started) !== utcMonth(next.at)) return next.at
+    return started
+  }
+  return next.at
+}
+
 let problem: string | undefined
 let halted: boolean | undefined
 let written = ""
 let writtenAt = 0
 function tell(reason: string | undefined, owner = false) {
+  const cur = settings()
+  const at = ledger.at || Date.now()
+  const since = rentSince(cur.rent_state, { at, why: reason, owner })
   const x = {
-    at: ledger.at || Date.now(),
+    at,
     balance_usd: wallet?.balance_usd,
     day_usd: +ledger.day.toFixed(6),
     month_usd: +ledger.month.toFixed(6),
     why: reason,
     halted,
     ...(owner && { owner: true }),
+    ...(since !== undefined && { since }),
   }
-  const print = JSON.stringify([x.balance_usd?.toFixed(2), x.day_usd.toFixed(3), x.month_usd.toFixed(3), x.why, x.halted, x.owner])
+  const print = JSON.stringify([x.balance_usd?.toFixed(2), x.day_usd.toFixed(3), x.month_usd.toFixed(3), x.why, x.halted, x.owner, x.since])
   // A write every two seconds would be noise, but the count must survive a restart.
   if (print === written && !(machines().length && Date.now() - writtenAt > 60_000)) return
   written = print
   writtenAt = Date.now()
-  save("settings", { ...settings(), rent_state: x })
+  save("settings", { ...cur, rent_state: x })
 }
 
 // --- A new machine ---
@@ -415,7 +438,9 @@ export async function elastic(): Promise<never> {
     try {
       const hasKey = !!a37.key()
       const spent = hasKey ? tick() : undefined
-      const st = rentStatus({ hasKey, rentOn: rent().on, halted, spent, pastDue: wallet?.past_due, missing: rent().on ? missing() : undefined, problem })
+      const prevRent = settings().rent_state
+      const pastDue = wallet ? wallet.past_due : Boolean(prevRent?.owner && prevRent.why?.toLowerCase().includes("past due"))
+      const st = rentStatus({ hasKey, rentOn: rent().on, halted, spent, pastDue, missing: rent().on ? missing() : undefined, problem })
       tell(st.why, st.owner)
     } catch (e) { console.error("Agent 37:", why(e)) }
     await Bun.sleep(TICK_MS)

@@ -11,7 +11,8 @@
  */
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { defaults as rentDefaults, rentLimit, rentStatus } from "../../src/elastic.ts"
+import * as elastic from "../../src/elastic.ts"
+const { defaults: rentDefaults, rentLimit, rentStatus } = elastic
 import { apply, godStep, wish } from "../../src/god.ts"
 import { needsYou, openNeeds, RULE, type Need, type NeedKind } from "../../src/needs.ts"
 import { GOD } from "../../src/prompts.ts"
@@ -390,7 +391,10 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   checkNeedShape(nMoney, "money", "Ichor")
   eq(nMoney.url, "/#servers", "money url")
   eq(nMoney.answers.length, 0, "money has no inline answers")
-  need(!/\d/.test(nMoney.key), `money key must not contain numbers: ${nMoney.key}`)
+  const moneyParts = nMoney.key.split(":")
+  eq(moneyParts.length, 3, `money key must have money:<reason>:<period>: ${nMoney.key}`)
+  need(!/\d/.test(moneyParts[1]!), `money reason segment must not contain numbers: ${nMoney.key}`)
+  need(moneyParts[2]!.length > 0, `money key must include period or occurrence: ${nMoney.key}`)
 
   // questions (workspace + room, no ? fallback, no suggest)
   const qs = byKind("question")
@@ -498,15 +502,90 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   const ka2 = openNeeds({ quests: [qAsk2], messages: [], projects, rooms, users })[0]!.key
   need(ka1 !== ka2 && ka2 === "qk4:plan::3500", `Changed plan must make a new key: ${ka1} vs ${ka2}`)
 
-  // Money key strips numbers
+  // Owner blocks with different reasons in the same quest must produce different keys; same reason kind keeps same key
+  const qOwnerDisk = mkQuest({
+    id: "qk-own", state: "working", at: 1000,
+    why: "The disk is full on every server. Free some space.",
+    events: [{ at: 1000, what: "posted" }, { at: 2000, what: "waits", cause: "owner" }],
+  })
+  const qOwnerGit1 = mkQuest({
+    ...qOwnerDisk,
+    why: "Git waits: Permission denied (publickey).",
+    events: [...qOwnerDisk.events!, { at: 3000, what: "on" }, { at: 4000, what: "waits", cause: "owner" }],
+  })
+  const qOwnerGit2 = mkQuest({
+    ...qOwnerDisk,
+    why: "Git waits: fatal: Authentication failed for 'https://example.invalid/a.git'",
+    events: [...qOwnerGit1.events!, { at: 5000, what: "on" }, { at: 6000, what: "waits", cause: "owner" }],
+  })
+  const qOwnerNoSrv = mkQuest({
+    ...qOwnerDisk,
+    why: "This project allows no server that is on.",
+  })
+  const qOwnerNoModParty = mkQuest({
+    ...qOwnerDisk,
+    why: "No model is chosen for the party. Choose one in the settings of the workspace.",
+  })
+  const qOwnerNoModJudge = mkQuest({
+    ...qOwnerDisk,
+    why: "No model is chosen for the judge. Choose one in the settings of the workspace.",
+  })
+  const koDisk = openNeeds({ quests: [qOwnerDisk], messages: [], projects, rooms, users })[0]!.key
+  const koGit1 = openNeeds({ quests: [qOwnerGit1], messages: [], projects, rooms, users })[0]!.key
+  const koGit2 = openNeeds({ quests: [qOwnerGit2], messages: [], projects, rooms, users })[0]!.key
+  const koNoSrv = openNeeds({ quests: [qOwnerNoSrv], messages: [], projects, rooms, users })[0]!.key
+  const koModP = openNeeds({ quests: [qOwnerNoModParty], messages: [], projects, rooms, users })[0]!.key
+  const koModJ = openNeeds({ quests: [qOwnerNoModJudge], messages: [], projects, rooms, users })[0]!.key
+  need(koDisk !== koGit1, `different owner block reasons must have different keys: ${koDisk} vs ${koGit1}`)
+  need(koDisk.includes(":disk:"), `disk owner key must include kind: ${koDisk}`)
+  need(koGit1.includes(":git-access:"), `git owner key must include kind: ${koGit1}`)
+  eq(koGit1, koGit2, "same owner block kind (git-access) must keep the same key across retries")
+  need(new Set([koDisk, koGit1, koNoSrv, koModP, koModJ]).size === 5, "all distinct owner block kinds must produce distinct keys")
+
+  // Money key strips USD numbers within the same month/occurrence, and separates months & occurrences
   const qW = mkQuest({ id: "qkm", state: "working", events: [{ at: 1000, what: "waits", cause: "room" }] })
-  const m10: Settings = { id: "main", rent: { ...rentDefaults, on: true }, rent_state: { at: 1000, day_usd: 1, month_usd: 10, why: "The limit for this month (10 USD) is used up.", owner: true } }
-  const m25: Settings = { id: "main", rent: { ...rentDefaults, on: true }, rent_state: { at: 2000, day_usd: 1, month_usd: 25, why: "The limit for this month (25 USD) is used up.", owner: true } }
-  eq(
-    openNeeds({ quests: [qW], messages: [], projects, rooms, users, settings: m10 })[0]!.key,
-    openNeeds({ quests: [qW], messages: [], projects, rooms, users, settings: m25 })[0]!.key,
-    "money key must strip numbers",
+  const jun25 = Date.UTC(2026, 5, 25, 12, 0, 0)
+  const jun26 = Date.UTC(2026, 5, 26, 12, 0, 0)
+  const jul22 = Date.UTC(2026, 6, 22, 12, 0, 0)
+  const m10: Settings = { id: "main", rent: { ...rentDefaults, on: true }, rent_state: { at: jun25, day_usd: 1, month_usd: 10, why: "The limit for this month (10 USD) is used up.", owner: true } }
+  const m25: Settings = { id: "main", rent: { ...rentDefaults, on: true }, rent_state: { at: jun26, day_usd: 1, month_usd: 25, why: "The limit for this month (25 USD) is used up.", owner: true } }
+  const mJul: Settings = { id: "main", rent: { ...rentDefaults, on: true }, rent_state: { at: jul22, day_usd: 1, month_usd: 10, why: "The limit for this month (10 USD) is used up.", owner: true } }
+  const kmJun10 = openNeeds({ quests: [qW], messages: [], projects, rooms, users, settings: m10 })[0]!.key
+  const kmJun25 = openNeeds({ quests: [qW], messages: [], projects, rooms, users, settings: m25 })[0]!.key
+  const kmJul10 = openNeeds({ quests: [qW], messages: [], projects, rooms, users, settings: mJul })[0]!.key
+  eq(kmJun10, kmJun25, "money key must strip USD numbers within the same month")
+  need(kmJun10 !== kmJul10, `money month limit in June and July must have different keys: ${kmJun10} vs ${kmJul10}`)
+
+  // Past due across two months and across two occurrences in the same month (via since)
+  const pdJun: Settings = { id: "main", rent: { ...rentDefaults, on: true }, rent_state: { at: jun25, day_usd: 0, month_usd: 0, why: "The account at Agent 37 is past due.", owner: true } }
+  const pdJul: Settings = { id: "main", rent: { ...rentDefaults, on: true }, rent_state: { at: jul22, day_usd: 0, month_usd: 0, why: "The account at Agent 37 is past due.", owner: true } }
+  need(
+    openNeeds({ quests: [qW], messages: [], projects, rooms, users, settings: pdJun })[0]!.key
+      !== openNeeds({ quests: [qW], messages: [], projects, rooms, users, settings: pdJul })[0]!.key,
+    "past due in June and July must have different keys",
   )
+
+  const rentSince = (elastic as Record<string, unknown>).rentSince as
+    | ((prev: Settings["rent_state"], next: { at: number; why?: string; owner?: boolean }) => number | undefined)
+    | undefined
+  need(typeof rentSince === "function", "elastic.rentSince must be exported")
+  const s1 = rentSince(undefined, { at: jun25, why: "The account at Agent 37 is past due.", owner: true })
+  eq(s1, jun25, "first past-due occurrence sets since")
+  const s1Keep = rentSince({ at: jun25, day_usd: 0, month_usd: 0, why: "The account at Agent 37 is past due.", owner: true, since: s1 }, { at: jun26, why: "The account at Agent 37 is past due.", owner: true })
+  eq(s1Keep, jun25, "ongoing past-due keeps since")
+  const sClear = rentSince({ at: jun26, day_usd: 0, month_usd: 0, why: "The account at Agent 37 is past due.", owner: true, since: s1 }, { at: jun26 + 3_600_000, owner: false })
+  eq(sClear, undefined, "cleared rent state clears since")
+  const jun28 = Date.UTC(2026, 5, 28, 12, 0, 0)
+  const s2 = rentSince({ at: jun26 + 3_600_000, day_usd: 0, month_usd: 0 }, { at: jun28, why: "The account at Agent 37 is past due.", owner: true })
+  eq(s2, jun28, "second past-due occurrence in same month gets new since")
+  const kPd1 = openNeeds({ quests: [qW], messages: [], projects, rooms, users, settings: { ...pdJun, rent_state: { ...pdJun.rent_state!, since: s1 } } })[0]!.key
+  const kPd2 = openNeeds({ quests: [qW], messages: [], projects, rooms, users, settings: { ...pdJun, rent_state: { ...pdJun.rent_state!, at: jun28, since: s2 } } })[0]!.key
+  need(kPd1 !== kPd2, `second past-due occurrence in same month must get a new key: ${kPd1} vs ${kPd2}`)
+  const sMonthRoll = rentSince(
+    { at: jun25, day_usd: 1, month_usd: 10, why: "The limit for this month (10 USD) is used up.", owner: true, since: jun25 },
+    { at: jul22, why: "The limit for this month (10 USD) is used up.", owner: true },
+  )
+  eq(sMonthRoll, jul22, "month limit crossing into a new month gets a new since even without an intervening clear")
 }
 
 // 6. Settling rules

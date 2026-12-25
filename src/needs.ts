@@ -210,15 +210,34 @@ function openWaitAt(q: Quest): number {
   return q.at
 }
 
-function ownerWaitTitle(ws: string, q: Quest): string {
-  const w = oneLine(q.why ?? "").toLowerCase()
-  const qt = oneLine(q.title) || "this work"
-  if (w.includes("no model is chosen")) return framedTitle(`${ws}: choose a model for '`, qt, "'")
-  if (w.includes("allows no server")) return framedTitle(`${ws}: allow a server for '`, qt, "'")
-  if (w.includes("disk is full")) return framedTitle(`${ws}: free disk space for '`, qt, "'")
-  if (/permission denied|authentication failed|could not read username|repository not found/.test(w)) {
-    return framedTitle(`${ws}: fix project access for '`, qt, "'")
+function openWaitWhy(q: Quest): string {
+  if (q.why) return q.why
+  const events = q.events ?? []
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!
+    if (e.what === "waits") return e.why ?? ""
+    if (e.what === "on" || e.what === "stopped" || e.what === "delivered" || e.what === "stuck") break
   }
+  return ""
+}
+
+function ownerWaitKind(q: Quest): string {
+  const w = oneLine(openWaitWhy(q)).toLowerCase()
+  const modelTier = w.match(/no model is chosen for the ([a-z]+)/)?.[1]
+  if (w.includes("no model is chosen")) return modelTier ? `no-model/${modelTier}` : "no-model"
+  if (w.includes("allows no server")) return "no-server"
+  if (w.includes("disk is full")) return "disk"
+  if (/permission denied|authentication failed|could not read username|repository not found/.test(w)) return "git-access"
+  return "other"
+}
+
+function ownerWaitTitle(ws: string, q: Quest): string {
+  const reason = ownerWaitKind(q)
+  const qt = oneLine(q.title) || "this work"
+  if (reason === "no-model" || reason.startsWith("no-model/")) return framedTitle(`${ws}: choose a model for '`, qt, "'")
+  if (reason === "no-server") return framedTitle(`${ws}: allow a server for '`, qt, "'")
+  if (reason === "disk") return framedTitle(`${ws}: free disk space for '`, qt, "'")
+  if (reason === "git-access") return framedTitle(`${ws}: fix project access for '`, qt, "'")
   return framedTitle(`${ws}: '`, qt, "' is waiting on you")
 }
 
@@ -242,6 +261,11 @@ function moneyTitle(why: string): string {
 function reasonWithoutNumbers(raw: string): string {
   const cleaned = raw.replace(/\d+(?:[.,]\d+)?/g, "").replace(/\s+/g, " ").trim().toLowerCase()
   return cleaned || "renting"
+}
+
+function utcMonth(ms: number): string {
+  const d = new Date(Number.isFinite(ms) ? ms : 0)
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`
 }
 
 function questionParts(text: string): { head: string; rest: string } {
@@ -336,7 +360,11 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
         archived: !!p?.archived,
         title: n => byN?.get(n),
       })
-      const detail = kind === "model" && q.wants ? `${q.wants.tier}/${q.wants.model}` : ""
+      const detail = kind === "model" && q.wants
+        ? `${q.wants.tier}/${q.wants.model}`
+        : kind === "owner"
+          ? ownerWaitKind(q)
+          : ""
       const key = `${q.id}:${kind}:${detail}:${personAt(q)}`
       const title = questTitle(ws, q, kind, !!p?.live)
       const bodyRaw = kind === "plan"
@@ -375,7 +403,8 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
   if (RULE.doc.settings.yes && x.settings?.rent.on && !x.settings.rent_state?.halted && x.settings.rent_state?.owner === true && roomWaitQuestAts.length > 0) {
     const rs = x.settings.rent_state
     const why = oneLine(rs.why ?? "")
-    const key = `money:${reasonWithoutNumbers(why)}`
+    const period = rs.since !== undefined ? String(rs.since) : utcMonth(rs.at)
+    const key = `money:${reasonWithoutNumbers(why)}:${period}`
     const at = Math.min(...roomWaitQuestAts)
     out.push({
       key,
