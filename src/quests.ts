@@ -2256,7 +2256,7 @@ async function proveQuest(p: Project, q: Kept, commit: string, opts?: { short?: 
       : await changedFiles(p, after, branchOf(after))
     const after2 = stillSame()
     if (!after2) return "stop"
-    const applied = applyFindings(after2.findings, problems.map(text => ({ text, weight: "must" as const })), after2.round, new Set(), !opts?.short)
+    const applied = applyFindings(after2.findings, problems.map(text => ({ text, weight: "must" as const, was: proofWas(text, after2.findings) })), after2.round, new Set(), !opts?.short)
     const failedProve: Prove[] = bad.filter(b => !!b.what.run).map(b => {
       const { files: _f, ...rest } = b.what
       return { ...rest, before: true }
@@ -2677,6 +2677,24 @@ function askedUsable(raw: unknown, wishes: { n: number; text: string }[]): boole
     if (typeof rec.of === "number" && Number.isInteger(rec.of)) covered.add(rec.of)
   }
   return wishes.every(w => covered.has(w.n))
+}
+
+/** What failed in the text of a proof, without times and numbers: the parts of the check, else its lines of error, else the command. */
+function failedParts(text: string): Set<string> {
+  const lines = text.split("\n").map(l => l.trim())
+  const same = (l: string) => l.replace(/\b[0-9a-f]{12,}\b/g, "").replace(/\d+(\.\d+)?/g, "#").replace(/\s+/g, " ").slice(0, 160).toLowerCase()
+  const last = lines.findLast(l => /^Failed: \S/.test(l))
+  if (last) return new Set(last.slice(8).split(/[,\s]+/).filter(Boolean))
+  const parts = lines.filter(l => /^FAIL\b/.test(l)).map(l => same(l.replace(/ \(exit .*$/, "")))
+  if (parts.length) return new Set(parts)
+  const errors = lines.filter(l => /^(\S*error|\(fail\)|✗|×)/i.test(l) && !/^error: script /.test(l)).map(same)
+  return new Set(errors.length ? errors : [same(lines[0] ?? "")])
+}
+
+/** 0 when a proof failed over something that no earlier round failed over. Without this every failed check counts as the same old fault, and a quest gives up over three different ones. */
+export function proofWas(text: string, earlier: Finding[] | undefined): 0 | undefined {
+  const now = failedParts(text)
+  return (earlier ?? []).some(f => /^(\$ |Page: |Picture: )/.test(f.text) && [...failedParts(f.text)].some(p => now.has(p))) ? undefined : 0
 }
 
 export function applyFindings(
