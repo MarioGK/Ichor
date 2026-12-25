@@ -135,7 +135,7 @@
 
 .gq-crumb-sep {
   flex: none;
-  color: var(--seam-2);
+  color: var(--dim);
 }
 
 .gq-crumb-num {
@@ -451,7 +451,7 @@ button.gq-line:hover {
 }
 
 .gq-dev-dot {
-  color: var(--seam-2);
+  color: var(--dim);
   user-select: none;
 }
 

@@ -630,6 +630,14 @@ export function FileReadView({
   const writable = isWritablePath(path)
   const isInst = isInstructionsPath(path)
 
+  if (status?.state === "off") {
+    return <div className="folder-empty">
+      <h2>God's folder is turned off</h2>
+      <p>Set the folder address in Settings so the God can keep its instructions, skills and delivered quest plans.</p>
+      <a className="button go" href="#settings">Open Settings</a>
+    </div>
+  }
+
   return <div className="folder-read">
     <FolderStatusBanner status={status} loading={loading && file === undefined} onRetry={onRetry} />
     {notice && <p className="folder-note" role="status">{notice}</p>}
@@ -775,13 +783,13 @@ export function FolderPage({ path }: { path: string }) {
 
   // List state
   const [files, setFiles] = useState<HomeFile[]>([])
-  const [listLoading, setListLoading] = useState(false)
+  const [listLoading, setListLoading] = useState(() => isList && home?.state !== "off")
   const [filter, setFilter] = useState("")
   const [creating, setCreating] = useState<undefined | "skill" | "ws-inst">()
 
   // File read / edit / history state
   const [file, setFile] = useState<ReadResult | null | undefined>(undefined)
-  const [fileLoading, setFileLoading] = useState(false)
+  const [fileLoading, setFileLoading] = useState(() => !isList && home?.state !== "off")
   const [mode, setMode] = useState<"read" | "edit" | "history">("read")
   const [generalLength, setGeneralLength] = useState<number | undefined>(undefined)
 
@@ -856,16 +864,16 @@ export function FolderPage({ path }: { path: string }) {
   }, [])
 
   // Request helpers
-  const fetchList = () => {
-    if (home?.state === "off") return
+  const fetchList = (quiet = false) => {
+    if (home?.state === "off") { setListLoading(false); return }
     const ask = nextAsk()
     listAskRef.current = ask
-    setListLoading(true)
+    if (!quiet) setListLoading(true)
     if (!order("home.list", { ask })) setListLoading(false)
   }
 
   const fetchFile = (target: string, quiet = false) => {
-    if (home?.state === "off") return
+    if (home?.state === "off") { setFileLoading(false); return }
     const ask = nextAsk()
     readAskRef.current = ask
     if (!quiet) setFileLoading(true)
@@ -982,7 +990,7 @@ export function FolderPage({ path }: { path: string }) {
     prevHomeSigRef.current = sig
 
     if (isList) {
-      fetchList()
+      fetchList(true)
     } else if (mode === "edit") {
       // Never overwrite what is being typed, and do not trigger a conflict check while our own save is in flight
       // (strict save already reports any real change by another writer).

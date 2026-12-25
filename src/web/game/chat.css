@@ -1569,3 +1569,7 @@ a.gchat-sline-text {
 
 /* A quest that waits is calm, not red. */
 .gchat-qrow-eta[data-wait] { color: var(--dim) }
+
+@media (max-width: 759px), (pointer: coarse) {
+  a.gchat-sign { min-height: 44px }
+}
