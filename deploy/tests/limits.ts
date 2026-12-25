@@ -69,6 +69,16 @@ need(model(pick(p, "party")) === neon, "When the limit is over the chosen model 
 // 4. What T3 Code really answered on 25 December counts as a limit.
 need(limitHit({ state: "failed", text: "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 14s.\n", why: "You have reached your Antigravity quota for this period.", link: "" }), "The words of Antigravity must count as a limit")
 
+// 5. Pictures: a task that needs one as proof can always give it, however many the quest has already.
+const { angelRoom, MOST_SHOTS, taskRoom } = await import("../../src/proof.ts")
+const shots: { by: string; n?: number }[] = []
+const kept: number[] = []
+for (let n = 1; n <= 12; n++) { const room = taskRoom(shots, n); kept.push(room); for (let i = 0; i < room; i++) shots.push({ by: "builder", n }) }
+need(kept.join() === "3,2,1,1,1,1,1,1,1,1,1,1", `Every task must have room for a picture, got ${kept.join()}`)
+need(taskRoom(shots, 1) === 0, "A task that has its pictures gets no more")
+need(angelRoom(shots) === 3 && angelRoom([]) === 8, "The Angel always has room for 3 pictures")
+need(taskRoom(Array.from({ length: MOST_SHOTS }, () => ({ by: "judge" })), 1) === 0, "There must be an end")
+
 rmSync(home, { recursive: true, force: true })
 console.log("All limit checks passed (real end read, guesses grow from 5 to 30 min, another model takes over, nothing borrowed against the owner's choice).")
 process.exit(0)

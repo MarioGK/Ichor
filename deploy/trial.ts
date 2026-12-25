@@ -667,7 +667,10 @@ type ScenarioContext = {
   probe: typeof going.probe
 }
 
-async function waitUntil<T>(what: string, pred: () => T, ms = 30_000): Promise<NonNullable<T>> {
+/** An answer that comes is taken at once. The time only ends what hangs, so a full server gets enough of it. */
+const PATIENCE = 90_000
+
+async function waitUntil<T>(what: string, pred: () => T, ms = PATIENCE): Promise<NonNullable<T>> {
   for (const end = Date.now() + ms; Date.now() < end;) {
     quests.tick()
     const v = pred()
@@ -677,7 +680,7 @@ async function waitUntil<T>(what: string, pred: () => T, ms = 30_000): Promise<N
   throw new Error(`Timed out waiting for: ${what}`)
 }
 
-async function waitFor(questId: string, pred: (q: Quest) => boolean, ms = 30_000): Promise<Quest> {
+async function waitFor(questId: string, pred: (q: Quest) => boolean, ms = PATIENCE): Promise<Quest> {
   try {
     return await waitUntil(`quest ${questId}`, () => {
       const q = store.get("quest", questId)
@@ -1007,20 +1010,20 @@ try {
 
     // 3. A wrong old field (e.g. Nothing) is corrected with the Leader's next quest.
     const wrongOld = c.store.save("leader", {
-      id: c.store.newId(), project: p.id, name: "Bram", field: "Nothing", avatar: 3, xp: 0, level: 1, delivered: 1, memory: [], skills: [], at: 100,
+      id: c.store.newId(), project: p.id, name: "Oldfield", field: "Nothing", avatar: 3, xp: 0, level: 1, delivered: 1, memory: [], skills: [], at: 100,
     })
     const q3 = c.post(c.store.get("project", p.id)!, { title: "Improve quest page", goal: "Show timeline on quest page", hero: wrongOld.name })
-    need(q3.hero === wrongOld.id, `Expected named Leader Bram, got ${q3.hero}.`)
+    need(q3.hero === wrongOld.id, `Expected the Leader with the old field, got ${q3.hero}.`)
     await c.waitFor(q3.id, x => x.state === "delivered" && !!x.cleaned)
     const wrongFixed = c.store.get("leader", wrongOld.id)!
     need(wrongFixed.field === "Quest page" && wrongFixed.named === "leader", `Wrong old field must be corrected to Quest page, got ${wrongFixed.field} (${wrongFixed.named}).`)
 
     // 4. A field named by the owner stays untouched by the plan.
     const ownerNamed = c.store.save("leader", {
-      id: c.store.newId(), project: p.id, name: "Cass", field: "Deployments", named: "owner", avatar: 4, xp: 0, level: 1, delivered: 1, memory: [], skills: [], at: 100,
+      id: c.store.newId(), project: p.id, name: "Ownerpick", field: "Deployments", named: "owner", avatar: 4, xp: 0, level: 1, delivered: 1, memory: [], skills: [], at: 100,
     })
     const q4 = c.post(c.store.get("project", p.id)!, { title: "Fix deploy script", goal: "Harden deployment rollout", hero: ownerNamed.name })
-    need(q4.hero === ownerNamed.id, `Expected named Leader Cass, got ${q4.hero}.`)
+    need(q4.hero === ownerNamed.id, `Expected the named Leader, got ${q4.hero}.`)
     await c.waitFor(q4.id, x => x.state === "delivered" && !!x.cleaned)
     const ownerKept = c.store.get("leader", ownerNamed.id)!
     need(ownerKept.field === "Deployments" && ownerKept.named === "owner", `Owner-named field must stay Deployments, got ${ownerKept.field} (${ownerKept.named}).`)
