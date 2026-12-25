@@ -149,19 +149,23 @@ export function forgetWaiting(project: string) {
   waiting.delete(project)
 }
 
-export function place(p: Project, quest?: string): Server | { full: string; cause?: WaitCause } {
+export function place(p: Project, quest?: string, can?: (s: Server) => boolean): Server | { full: string; cause?: WaitCause; owner?: boolean; none?: boolean } {
   const may = all("server").filter(s => s.on && allowed(p, s))
-  const best = may.map(s => ({ s, r: room(s, quest) })).sort((a, b) => b.r - a.r)[0]
+  const fit = can ? may.filter(can) : may
+  const best = fit.map(s => ({ s, r: room(s, quest) })).sort((a, b) => b.r - a.r)[0]
   if (best && best.r > 0) {
     waiting.delete(p.id)
     return best.s
   }
+  if (can && may.length && !fit.length) {
+    return { full: "No server that this workspace may use has that model. Choose another one in the settings.", cause: "owner", owner: true, none: true }
+  }
   // Right after a start nothing is measured yet, which is no reason to rent a machine.
-  if (may.some(s => !s.load && !s.rented)) return { full: "The servers are being measured." }
+  if (fit.some(s => !s.load && !s.rented)) return { full: "The servers are being measured." }
   // A rented machine would not be in the list of a project that names its servers.
-  if (!p.archived && (may.length || p.rule !== "only")) waiting.set(p.id, Date.now())
+  if (!p.archived && (fit.length || p.rule !== "only")) waiting.set(p.id, Date.now())
   if (!may.length) return { full: "This project allows no server that is on.", cause: "room" }
-  if (!may.some(s => s.load?.online)) return { full: "No server answers.", cause: "room" }
-  if (may.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) return { full: "The disk is full on every server. Free some space.", cause: "room" }
+  if (!fit.some(s => s.load?.online)) return { full: "No server answers.", cause: "room" }
+  if (fit.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) return { full: "The disk is full on every server. Free some space.", cause: "room" }
   return { full: "All servers are full. It starts as soon as one has room.", cause: "room" }
 }

@@ -5,7 +5,7 @@ import { bearer, callback, caller, checkOwner, https, live, login, logout, openK
 import { care, careNow, undo } from "./care.ts"
 import { modelList, refreshModels, setStar, watchCatalog } from "./catalog.ts"
 import { defaults, elastic, go, stopAll } from "./elastic.ts"
-import { wish } from "./god.ts"
+import { godModelChanged, wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
 import { habits, removeHabit, setHabit } from "./habits.ts"
 import { history } from "./history.ts"
@@ -13,8 +13,9 @@ import { speak } from "./leaders.ts"
 import { chooseLogo, logos, LogoTooBig, serveLogo, uploadOwn } from "./logo.ts"
 import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
 import { MODEL_KEY_RE } from "./model-list.ts"
+import { BALANCED } from "./model-sets.ts"
 import * as push from "./push.ts"
-import { act, archiveProject, engine } from "./quests.ts"
+import { act, archiveProject, engine, setQuestModel } from "./quests.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
 import * as rooms from "./rooms.ts"
 import { search } from "./search.ts"
@@ -29,8 +30,6 @@ import html from "./web/index.html"
 const version = process.env.ICHOR_VERSION ?? "dev"
 const dev = !!process.env.ICHOR_DEV
 let ready = false, stopping = false
-
-const models: Project["models"] = { god: "claudeAgent/claude-opus-5-6:medium", leader: "claudeAgent/claude-opus-5-6:high", party: "claudeAgent/claude-opus-5-6:medium", judge: "claudeAgent/claude-opus-5-6:high", helper: "claudeAgent/claude-haiku-5-5:low" }
 
 // --- The page, and the headers of every answer ---
 
@@ -122,11 +121,13 @@ function setProject(x: Record<string, unknown>) {
   if (old) {
     const next: Project = { ...old, ...change, models: { ...old.models, ...chosen }, archived: archived === undefined ? old.archived : archived ? (old.archived ?? Date.now()) : undefined }
     if (archived === true) return void archiveProject(next)
-    return void save("project", next)
+    save("project", next)
+    godModelChanged(next, old.models.god, next.models.god)
+    return
   }
   const url = change.url ?? no("Give the address of a Git repository.")
   const name = change.name ?? (url.replace(/\/+$/, "").split(/[/:]/).at(-1)!.replace(/\.git$/, "").slice(0, 80) || "Workspace")
-  save("project", { branch: "main", rule: "any", servers: [], push: "ask", ...change, id: newId(), name, url, models: { ...models, ...chosen }, ...(archived ? { archived: Date.now() } : {}) })
+  save("project", { branch: "main", rule: "any", servers: [], push: "ask", ...change, id: newId(), name, url, models: { ...BALANCED, ...chosen }, ...(archived ? { archived: Date.now() } : {}) })
 }
 
 function setRent(x: Record<string, unknown>) {
@@ -178,6 +179,7 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     return { found: { ask, hits: search(me, { project, room, text: q }) } }
   },
   quest(x) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "") },
+  "quest.model"(x) { setQuestModel(quest(x.id), one(x.tier, ["leader", "party", "judge", "helper"] as const), x.model === null ? null : model(x.model)) },
   project: setProject,
   logo(x) {
     const p = workspace(x.project)

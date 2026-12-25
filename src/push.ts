@@ -286,7 +286,7 @@ const isOwnMessage = (me: Me, m: Message) => m.from === "you" && (m.by === me.id
 
 /** True when a God message asks the person something. Falls back to a trailing "?" for older threads without `asks`. */
 export function isAsk(m: Message): boolean {
-  if (m.from !== "god") return false
+  if (m.from !== "god" || m.id.startsWith("model-")) return false
   if (typeof m.asks === "boolean") return m.asks
   if (m.quest) return false
   const last = m.text.trimEnd().split("\n").at(-1)?.trimEnd() ?? ""
@@ -443,6 +443,7 @@ function onQuest(q: Quest) {
 function onMessage(m: Message) {
   if (seenMessages.has(m.id)) return
   seenMessages.add(m.id)
+  if (m.id.startsWith("model-")) return
   if (Date.now() - m.at > OLD_MESSAGE_MS) return
   const asks = isAsk(m)
   const room = m.room ? get("room", m.room) : undefined

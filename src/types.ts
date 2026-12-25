@@ -176,6 +176,8 @@ export type Quest = {
   wants?: { tier: Tier; model: string; models: { model: string; until?: number }[] }
   /** What the owner chose for this quest. */
   instead?: Partial<Record<Tier, string>>
+  /** Models chosen by the owner for this quest alone. */
+  own?: Partial<Record<Tier, string>>
   /** When it first could begin to work. */
   ready?: number
   /** Numbers of the quests it waits for. */

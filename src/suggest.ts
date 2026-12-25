@@ -3,7 +3,7 @@
  * No new collection: each suggestion is a God message in the workspace's own chat (never a room) with `asks: false`.
  * Suggestions never apply by themselves, are checked again when approved, and refused ones never come back.
  */
-import { wish } from "./god.ts"
+import { godModelChanged, wish } from "./god.ts"
 import { line, looksSecret } from "./leaders.ts"
 import { allowed } from "./servers.ts"
 import { all, get, save } from "./store.ts"
@@ -307,7 +307,8 @@ export function answer(id: string, what: "do" | "no"): Message {
     if (!TIERS.includes(s.tier)) throw new Error("That tier does not exist.")
     if (!knownModels().includes(s.model)) throw new Error(`The model ${s.model} is not used or allowed in any workspace anymore.`)
     const oldModel = p.models[s.tier] ?? ""
-    save("project", { ...p, models: { ...p.models, [s.tier]: s.model } })
+    const saved = save("project", { ...p, models: { ...p.models, [s.tier]: s.model } })
+    if (s.tier === "god") godModelChanged(saved, oldModel, s.model)
     result = `Changed ${tierName(s.tier)} model from ${oldModel || "none"} to ${s.model}.`
   } else if (s.kind === "servers") {
     if (!RULES.includes(s.rule)) throw new Error("That server rule is not known.")
