@@ -1,5 +1,5 @@
 /** Stage lifecycle, queue scheduler, card-render retry, masking, reduced motion, and strict cleanup. */
-import { findPlace, middlePlace, readLandmarks, seen, writingRects } from "./places.ts"
+import { findPlace, middlePlace, readLandmarks, visibleBox, writingRects } from "./places.ts"
 import { isLightTheme, POWER, prefs, reducedMotion, savePrefs, subscribePrefs } from "./prefs.ts"
 import { clamp, drawParticle, dropStamps, SCENES, span, type BurstOpts, type Scene, type StageView } from "./scenes.ts"
 import { audioState, playMomentSound, SOUND_LENGTH, stopAllSounds, suspendAudio, type ActiveSound } from "./sound.ts"
@@ -90,6 +90,8 @@ class Stage implements StageView {
   ended = false
 
   rect!: DOMRect
+  visible!: DOMRect
+  clip!: DOMRect
   k = 1
   mid: [number, number] = [0, 0]
   half: [number, number] = [150, 90]
@@ -98,6 +100,7 @@ class Stage implements StageView {
   left = 0
   right = 0
   top = 0
+  bottom = 0
   landmarks!: Landmarks
   sigilUrl?: string
   sigil?: HTMLImageElement
@@ -106,6 +109,8 @@ class Stage implements StageView {
   canvas: HTMLCanvasElement
   c: CanvasRenderingContext2D | null
   words?: HTMLParagraphElement
+  private wordsMaxW = 0
+  private wordsSize: [number, number] = [0, 0]
 
   next = 0
   ending?: ReturnType<typeof setTimeout>
@@ -166,15 +171,26 @@ class Stage implements StageView {
 
   measure(): boolean {
     const el = this.place.find()
-    const all = this.place.middle ? el?.getBoundingClientRect() ?? null : seen(el)
-    if (!all || all.width <= 0 || all.height <= 0) return false
-    let r = all
     if (this.place.middle) {
+      const all = el?.getBoundingClientRect() ?? null
+      if (!all || all.width <= 0 || all.height <= 0) return false
+      const tabbar = document.querySelector(".tabbar")
+      const tr = tabbar?.getBoundingClientRect()
+      const maxBottom = tr && tr.width > 0 && tr.height > 0 ? tr.top : innerHeight
       const w = Math.min(420, innerWidth - 32)
-      const h = Math.min(280, innerHeight - 32)
-      r = new DOMRect((innerWidth - w) / 2, (innerHeight - h) * 0.4, w, h)
+      const h = Math.min(280, Math.max(120, maxBottom - 32))
+      const r = new DOMRect((innerWidth - w) / 2, (maxBottom - h) * 0.4, w, h)
+      this.rect = r
+      this.visible = r
+      this.clip = new DOMRect(0, 0, innerWidth, maxBottom)
+    } else {
+      const box = visibleBox(el)
+      if (!box) return false
+      this.rect = box.rect
+      this.visible = box.visible
+      this.clip = box.clip
     }
-    this.rect = r
+    const r = this.rect
     this.k = this.place.small
       ? clamp(r.height / 140, 0.35, 0.6)
       : clamp(Math.min(r.width / 300, r.height / 165), 0.65, 1.35)
@@ -192,25 +208,36 @@ class Stage implements StageView {
 
   private syncBounds() {
     const r = this.rect
+    const cl = this.clip
     const side = 96 * this.k
-    const nextLeft = Math.max(0, r.left - side) - r.left
-    const nextRight = Math.min(innerWidth, r.right + side) - r.left
-    const nextTop = -Math.min(100 * this.k, r.top)
+    const vpLeft = Math.max(cl.left, r.left - side)
+    const vpRight = Math.min(cl.right, r.right + side)
+    const vpTop = Math.max(cl.top, r.top - 100 * this.k)
+    const vpBottom = Math.min(cl.bottom, r.bottom + 130 * this.k)
+    const nextLeft = vpLeft - r.left
+    const nextRight = vpRight - r.left
+    const nextTop = vpTop - r.top
+    const nextBottom = vpBottom - r.top
     const nextW = Math.max(1, Math.round(nextRight - nextLeft))
-    const nextH = Math.max(1, Math.round(r.height - nextTop + 130 * this.k))
-    const curW = Math.round(this.right - this.left)
+    const nextH = Math.max(1, Math.round(nextBottom - nextTop))
+    const curW = Math.round(parseFloat(this.canvas.style.width) || 0)
     const curH = Math.round(parseFloat(this.canvas.style.height) || 0)
+    const overflowsClip =
+      !this.canvas.width ||
+      vpLeft + curW > cl.right + 0.5 ||
+      vpTop + curH > cl.bottom + 0.5
     this.left = nextLeft
     this.right = nextRight
     this.top = nextTop
-    if (Math.abs(nextW - curW) > 2 || Math.abs(nextH - curH) > 2 || !this.canvas.width) {
+    this.bottom = nextBottom
+    if (overflowsClip || Math.abs(nextW - curW) > 2 || Math.abs(nextH - curH) > 2) {
       this.size()
     }
   }
 
   size() {
     const w = Math.max(1, this.right - this.left)
-    const h = Math.max(1, this.rect.height - this.top + 130 * this.k)
+    const h = Math.max(1, this.bottom - this.top)
     this.canvas.style.width = `${w}px`
     this.canvas.style.height = `${h}px`
     this.canvas.width = Math.round(w * this.ratio)
@@ -295,9 +322,15 @@ class Stage implements StageView {
     this.canvas.style.transform = `translate(${x}px, ${y}px)`
     c.setTransform(1, 0, 0, 1, 0, 0)
     c.clearRect(0, 0, this.canvas.width, this.canvas.height)
+    c.save()
+    c.setTransform(this.ratio, 0, 0, this.ratio, 0, 0)
+    c.beginPath()
+    c.rect(this.clip.left - x, this.clip.top - y, this.clip.width, this.clip.height)
+    c.clip()
     c.setTransform(k, 0, 0, k, (this.mid[0] - x) * this.ratio, (this.mid[1] - y) * this.ratio)
     this.scene.draw(this, c)
     for (const p of this.p) drawParticle(c, p, this.light)
+    c.restore()
 
     // Never draw over the field where somebody writes (`.write` or active `<form>`).
     const masks = writingRects()
@@ -309,12 +342,81 @@ class Stage implements StageView {
     }
 
     if (this.words) {
-      const wy = Math.min(innerHeight - 44, this.mid[1] + (this.up + Math.min(this.half[1] * 0.72, 74)) * this.k)
-      this.words.style.transform = `translate(-50%, 0) translate(${this.mid[0]}px, ${wy}px)`
-      this.words.style.opacity = this.stands
-        ? "1"
-        : String(span(this.t, 0.12, 0.36) * (1 - span(this.t, this.scene.length - 0.35, this.scene.length)))
+      this.positionWords(masks)
     }
+  }
+
+  private positionWords(masks: DOMRect[]) {
+    const el = this.words!
+    const vis = this.visible
+    const cl = this.clip
+    const maxW = Math.max(80, Math.floor(Math.min(vis.width, cl.width, innerWidth - 16) - 12))
+    if (maxW !== this.wordsMaxW || !this.wordsSize[0] || !this.wordsSize[1]) {
+      delete el.dataset.srOnly
+      el.style.maxWidth = `${maxW}px`
+      this.wordsMaxW = maxW
+      this.wordsSize = [el.offsetWidth || 160, el.offsetHeight || 32]
+    }
+    const [wW, wH] = this.wordsSize
+    const PAD = 6
+    const padY = Math.min(8, Math.max(2, (vis.height - wH) / 2))
+    const minY = vis.top + padY
+    const maxY = vis.bottom - wH - padY
+
+    const leftBound = Math.max(4, cl.left + 6, vis.left + 4) + wW / 2
+    const rightBound = Math.min(innerWidth - 4, cl.right - 6, vis.right - 4) - wW / 2
+    const wx = leftBound <= rightBound
+      ? clamp(vis.left + vis.width / 2, leftBound, rightBound)
+      : vis.left + vis.width / 2
+    const wordLeft = wx - wW / 2
+    const wordRight = wx + wW / 2
+
+    const overlaps = (yPos: number, m: DOMRect) =>
+      wordLeft < m.right + PAD && wordRight > m.left - PAD && yPos < m.bottom + PAD && yPos + wH > m.top - PAD
+
+    const fits = (yPos: number) =>
+      yPos >= vis.top + 2 &&
+      yPos + wH <= vis.bottom - 2 &&
+      yPos >= cl.top + 2 &&
+      yPos + wH <= cl.bottom - 2 &&
+      !masks.some(m => overlaps(yPos, m))
+
+    let chosenY: number | undefined
+    if (vis.width >= 60 && minY <= maxY) {
+      const idealY = clamp(this.mid[1] + (this.up + Math.min(this.half[1] * 0.72, 74)) * this.k, minY, maxY)
+      let aboveY = idealY
+      for (let i = 0; i <= masks.length; i++) {
+        const hit = masks.find(m => overlaps(aboveY, m))
+        if (!hit) break
+        aboveY = hit.top - PAD - wH
+      }
+      if (fits(aboveY)) {
+        chosenY = aboveY
+      } else {
+        let belowY = idealY
+        for (let i = 0; i <= masks.length; i++) {
+          const hit = masks.find(m => overlaps(belowY, m))
+          if (!hit) break
+          belowY = hit.bottom + PAD
+        }
+        if (fits(belowY)) {
+          chosenY = belowY
+        }
+      }
+    }
+
+    if (chosenY === undefined) {
+      el.dataset.srOnly = "true"
+      el.style.transform = "translate(0px, 0px)"
+      el.style.opacity = "0"
+      return
+    }
+
+    delete el.dataset.srOnly
+    el.style.transform = `translate(-50%, 0) translate(${wx}px, ${chosenY}px)`
+    el.style.opacity = this.stands
+      ? "1"
+      : String(span(this.t, 0.12, 0.36) * (1 - span(this.t, this.scene.length - 0.35, this.scene.length)))
   }
 
   start() {
@@ -329,10 +431,11 @@ class Stage implements StageView {
 
   private showStill() {
     this.t = this.scene.still
-    this.scene.seedStill?.(this)
     const paint = () => {
       if (this.ended) return
       if (!this.measure()) return this.end()
+      this.syncBounds()
+      this.scene.seedStill?.(this)
       this.draw()
     }
     paint()
@@ -340,8 +443,95 @@ class Stage implements StageView {
       this.sigil.onload = paint
     }
     this.ending = setTimeout(() => this.end(), 3000)
-    this.leave = () => this.end(true)
-    addEventListener("scroll", this.leave, { capture: true, once: true, passive: true })
+
+    let rafId = 0
+    const scheduleRepaint = () => {
+      if (this.ended || rafId) return
+      rafId = requestAnimationFrame(() => {
+        rafId = 0
+        paint()
+      })
+    }
+
+    let touchStart: [number, number] | null = null
+    let scrollbarDrag = false
+
+    const onScroll = () => {
+      if (scrollbarDrag) return this.end(true)
+      scheduleRepaint()
+    }
+    const onResize = () => scheduleRepaint()
+    const onWheel = () => this.end(true)
+    const onTouchStart = (e: TouchEvent) => {
+      const t = e.touches[0]
+      touchStart = t ? [t.clientX, t.clientY] : null
+    }
+    const onTouchMove = (e: TouchEvent) => {
+      const t = e.touches[0]
+      if (!t) return
+      if (!touchStart || Math.hypot(t.clientX - touchStart[0], t.clientY - touchStart[1]) > 6) {
+        this.end(true)
+      }
+    }
+    const onTouchEnd = () => { touchStart = null }
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target
+      if (!(target instanceof Element)) return
+      if (target.scrollHeight > target.clientHeight) {
+        const r = target.getBoundingClientRect()
+        if (e.clientX >= r.left + target.clientWidth) scrollbarDrag = true
+      }
+    }
+    const onPointerUp = () => { scrollbarDrag = false }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      const target = e.target as Element | null
+      if (target?.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) return
+      const k = e.key
+      if (k === "PageUp" || k === "PageDown" || k === "Home" || k === "End" || k === "ArrowUp" || k === "ArrowDown") {
+        this.end(true)
+      } else if (k === " " && !target?.closest?.('button, a, summary, [role="button"], [role="tab"]')) {
+        this.end(true)
+      }
+    }
+
+    let ro: ResizeObserver | undefined
+    const el = this.place.find()
+    if (el && typeof ResizeObserver === "function") {
+      ro = new ResizeObserver(scheduleRepaint)
+      ro.observe(el)
+    }
+
+    addEventListener("scroll", onScroll, { capture: true, passive: true })
+    addEventListener("resize", onResize, { passive: true })
+    addEventListener("wheel", onWheel, { capture: true, passive: true })
+    addEventListener("touchstart", onTouchStart, { capture: true, passive: true })
+    addEventListener("touchmove", onTouchMove, { capture: true, passive: true })
+    addEventListener("touchend", onTouchEnd, { capture: true, passive: true })
+    addEventListener("touchcancel", onTouchEnd, { capture: true, passive: true })
+    addEventListener("pointerdown", onPointerDown, { capture: true, passive: true })
+    addEventListener("pointerup", onPointerUp, { capture: true, passive: true })
+    addEventListener("pointercancel", onPointerUp, { capture: true, passive: true })
+    addEventListener("keydown", onKeyDown, { capture: true, passive: true })
+
+    this.leave = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId)
+        rafId = 0
+      }
+      ro?.disconnect()
+      removeEventListener("scroll", onScroll, true)
+      removeEventListener("resize", onResize)
+      removeEventListener("wheel", onWheel, true)
+      removeEventListener("touchstart", onTouchStart, true)
+      removeEventListener("touchmove", onTouchMove, true)
+      removeEventListener("touchend", onTouchEnd, true)
+      removeEventListener("touchcancel", onTouchEnd, true)
+      removeEventListener("pointerdown", onPointerDown, true)
+      removeEventListener("pointerup", onPointerUp, true)
+      removeEventListener("pointercancel", onPointerUp, true)
+      removeEventListener("keydown", onKeyDown, true)
+    }
   }
 
   private run() {
@@ -399,8 +589,9 @@ class Stage implements StageView {
       this.ending = undefined
     }
     if (this.leave) {
-      removeEventListener("scroll", this.leave, true)
+      const cleanup = this.leave
       this.leave = undefined
+      cleanup()
     }
     if (this.sound) {
       this.sound.stop(cutShort)

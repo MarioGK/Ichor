@@ -57,6 +57,15 @@
   box-shadow: 0 6px 22px rgba(21, 23, 29, 0.14), 0 0 18px -6px rgba(184, 116, 0, 0.28);
 }
 
+#effect .effect-words[data-sr-only] {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  clip-path: inset(50%);
+  box-shadow: none;
+}
+
 /* Visually hidden live region used when visual strength is "none" so status words still reach screen readers. */
 .effect-live-status {
   position: fixed;
@@ -246,23 +255,34 @@
 .sample-plate-way .way-node {
   width: 24px;
   height: 24px;
+  min-width: 0;
+  max-width: none;
+  min-height: 0;
+  padding: 0;
   border-radius: 50%;
   display: grid;
   place-items: center;
   font-size: 11px;
   font-weight: 700;
+  line-height: 1;
   background: var(--ground);
   border: 2px solid var(--seam-2);
   color: var(--dim);
 }
 
-.sample-plate-way .way-node.done {
+.sample-plate-way .way-node:hover {
+  border-color: var(--seam-2);
+}
+
+.sample-plate-way .way-node.done,
+.sample-plate-way .way-node.done:hover {
   background: var(--blood);
   border-color: var(--blood);
   color: #fff;
 }
 
-.sample-plate-way .way-node.active {
+.sample-plate-way .way-node.active,
+.sample-plate-way .way-node.active:hover {
   border-color: var(--bright);
   color: var(--text);
 }

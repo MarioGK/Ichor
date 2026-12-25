@@ -69,7 +69,7 @@ export function State({ q, guest, large }: { q: Quest; guest?: boolean; large?: 
   return <span className="state" data-state={q.state} data-large={large || undefined} data-live={busy(q) || undefined}>
     <StateIcon state={q.state} size={large ? 18 : 14} />
     <span className="state-word">{word}</span>
-    {q.state === "judging" && q.round > 0 && <span className="state-round">Round {q.round}</span>}
+    {!guest && q.state === "judging" && q.round > 0 && <span className="state-round">Round {q.round}</span>}
   </span>
 }
 

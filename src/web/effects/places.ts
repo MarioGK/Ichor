@@ -1,16 +1,23 @@
 /** Target lookup, visibility checks, landmark extraction, and writing-area masks. */
 import type { Landmarks, MomentDetail, Place, Point } from "./types.ts"
 
-/** Visible rectangle and clipped visible area of an element inside viewport and scrolling ancestors. */
-export function visibleBox(el: Element | null | undefined): { rect: DOMRect; area: number } | null {
+export type VisibleBox = {
+  rect: DOMRect
+  visible: DOMRect
+  clip: DOMRect
+  area: number
+}
+
+/** Visible rectangle, clipped card rectangle, and scroll-area clip box inside viewport and scrolling ancestors. */
+export function visibleBox(el: Element | null | undefined): VisibleBox | null {
   if (!el || !el.isConnected) return null
   if (typeof el.checkVisibility === "function" && !el.checkVisibility({ visibilityProperty: true })) return null
   const r = el.getBoundingClientRect()
   if (r.width <= 0 || r.height <= 0) return null
-  let left = Math.max(0, r.left)
-  let right = Math.min(innerWidth, r.right)
-  let top = Math.max(0, r.top)
-  let bottom = Math.min(innerHeight, r.bottom)
+  let clipLeft = 0
+  let clipRight = innerWidth
+  let clipTop = 0
+  let clipBottom = innerHeight
   for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
     const cs = getComputedStyle(p)
     const clipX = cs.overflowX !== "visible"
@@ -18,18 +25,42 @@ export function visibleBox(el: Element | null | undefined): { rect: DOMRect; are
     if (!clipX && !clipY) continue
     const f = p.getBoundingClientRect()
     if (clipX) {
-      left = Math.max(left, f.left)
-      right = Math.min(right, f.right)
+      clipLeft = Math.max(clipLeft, f.left)
+      clipRight = Math.min(clipRight, f.right)
     }
     if (clipY) {
-      top = Math.max(top, f.top)
-      bottom = Math.min(bottom, f.bottom)
+      clipTop = Math.max(clipTop, f.top)
+      clipBottom = Math.min(clipBottom, f.bottom)
     }
   }
+  // Never paint over the mobile tab bar, even when the target is a full-pane element.
+  const tabbar = document.querySelector(".tabbar")
+  if (tabbar) {
+    const tr = tabbar.getBoundingClientRect()
+    if (tr.width > 0 && tr.height > 0) clipBottom = Math.min(clipBottom, tr.top)
+  }
+  // On QuestPage, `data-quest` sits on `<main class="questpage">` whose scroll area is `.qp-scroll` inside it.
+  if (el.classList.contains("questpage")) {
+    const sr = el.querySelector(".qp-scroll")?.getBoundingClientRect()
+    const pane = sr && sr.width > 0 && sr.height > 0 ? sr : r
+    clipLeft = Math.max(clipLeft, pane.left)
+    clipRight = Math.min(clipRight, pane.right)
+    clipTop = Math.max(clipTop, pane.top)
+    clipBottom = Math.min(clipBottom, pane.bottom)
+  }
+  const left = Math.max(clipLeft, r.left)
+  const right = Math.min(clipRight, r.right)
+  const top = Math.max(clipTop, r.top)
+  const bottom = Math.min(clipBottom, r.bottom)
   const w = right - left
   const h = bottom - top
   if (w < Math.min(r.width * 0.4, 80) || h < Math.min(r.height * 0.35, 72)) return null
-  return { rect: r, area: w * h }
+  return {
+    rect: r,
+    visible: new DOMRect(left, top, w, h),
+    clip: new DOMRect(clipLeft, clipTop, Math.max(0, clipRight - clipLeft), Math.max(0, clipBottom - clipTop)),
+    area: w * h,
+  }
 }
 
 export function seen(el: Element | null | undefined): DOMRect | null {

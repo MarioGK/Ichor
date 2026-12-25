@@ -33,6 +33,16 @@ function App() {
   const id = room?.id ?? project?.id
   const asks = guest ? 0 : live.quest.filter(needs).length
 
+  const base = room ? `r/${room.id}` : project ? `w/${project.id}` : ""
+  if (live.seen && base && (route.at === "w" || route.at === "r") && route.id === id && route.view !== "quest" && route.view !== "setup") {
+    lastViews.set(base, route.view || "chat")
+  }
+  const questOpen = live.seen && !guest && route.view === "quest" && !!(project || room)
+  const prevView = base ? lastViews.get(base) : undefined
+  const backTo = prevView === "board" || prevView === "leaders" || prevView === "tavern" ? `${base}/${prevView}` : base
+  const backLabel = prevView === "board" ? "Back to the quest board" : prevView === "leaders" ? "Back to Leaders" : prevView === "tavern" ? "Back to the tavern" : "Back to the chat"
+  const backShort = prevView === "board" ? "Board" : prevView === "leaders" ? "Leaders" : prevView === "tavern" ? "Tavern" : "Chat"
+
   useEffect(() => { document.title = asks ? `(${asks}) Ichor` : "Ichor" }, [asks])
   useEffect(() => { if ((route.at === "w" || route.at === "r") && route.id === id) localStorage.setItem("last", `${route.at}/${id}`) }, [route, id])
   useEffect(() => {
@@ -42,25 +52,16 @@ function App() {
         const p = [...live.project].sort((a, b) => a.name.localeCompare(b.name))[Number(e.code.slice(5)) - 1]
         if (p) { e.preventDefault(); go(`w/${p.id}`) }
       } else if (e.key === "Escape" && !e.defaultPrevented && !(e.target as Element | null)?.closest?.("input, textarea, select")) {
-        if (route.view && route.view !== "chat") go(`${route.at}/${route.id}`)
+        if (questOpen) go(backTo)
+        else if (route.view && route.view !== "chat") go(`${route.at}/${route.id}`)
         else if (route.at === "servers" || route.at === "settings") go("")
       }
     }
     addEventListener("keydown", keys)
     return () => removeEventListener("keydown", keys)
-  }, [live.project, route])
+  }, [live.project, route, questOpen, backTo])
 
   if (!live.seen) return <Gate live={live} />
-
-  const base = room ? `r/${room.id}` : project ? `w/${project.id}` : ""
-  if (base && (route.at === "w" || route.at === "r") && route.id === id && route.view !== "quest" && route.view !== "setup") {
-    lastViews.set(base, route.view || "chat")
-  }
-  const questOpen = !guest && route.view === "quest" && !!(project || room)
-  const prevView = base ? lastViews.get(base) : undefined
-  const backTo = prevView === "board" || prevView === "leaders" || prevView === "tavern" ? `${base}/${prevView}` : base
-  const backLabel = prevView === "board" ? "Back to the quest board" : prevView === "leaders" ? "Back to Leaders" : prevView === "tavern" ? "Back to the tavern" : "Back to the chat"
-  const backShort = prevView === "board" ? "Board" : prevView === "leaders" ? "Leaders" : prevView === "tavern" ? "Tavern" : "Chat"
 
   const page = route.at === "servers" && !guest ? "servers" : route.at === "settings" ? "settings" : route.view === "setup" && id ? "setup" : "chat"
   // A phone shows one thing at a time.
