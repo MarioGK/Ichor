@@ -1715,7 +1715,7 @@ export function recordPlan(project: Project, q: Quest, tasks: Task[]): string | 
   sections.push("", "## What was built", "", q.built?.trim() || "(not stated)")
   if (q.look?.trim()) sections.push("", `**Where to look:** ${q.look.trim()}`)
 
-  sections.push("", "## Judge proof", "")
+  sections.push("", "## Angel proof", "")
   if (q.evidence?.length) {
     for (const ev of q.evidence) sections.push(`- ${ev}`)
   } else {

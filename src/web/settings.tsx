@@ -9,7 +9,7 @@ import { forgetInvite, holds, order, useLive } from "./live.ts"
 import { Notifications } from "./notify.tsx"
 import { Field, go, Icon, Known, Person, short, Sigil, size, span, Sure, Tile, WorkspaceLogo, workspaceSigil } from "./ui.tsx"
 
-const tiers: [Tier, string, string][] = [["god", "God", "Listens and posts quests"], ["leader", "Leader", "Plans and leads"], ["party", "Party", "Builds and tests"], ["judge", "Judge", "Tries to break it"], ["helper", "Helpers", "Small jobs on the side"]]
+const tiers: [Tier, string, string][] = [["god", "God", "Listens and posts quests"], ["leader", "Leader", "Plans and leads"], ["party", "Party", "Builds and tests"], ["judge", "Angel", "Tries to break it"], ["helper", "Helpers", "Small jobs on the side"]]
 const Top = ({ title, back, label, icon, always = true }: { title: string; back: string; label: string; icon?: ReactNode; always?: boolean }) =>
   <header className="bar-top"><button className={always ? "icon-button back always" : "icon-button back"} aria-label={label} title={label} onClick={() => go(back)}><Icon name="back" /></button>{icon}<h1>{title}</h1></header>
 
