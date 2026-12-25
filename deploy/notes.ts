@@ -1,0 +1,1523 @@
+#!/usr/bin/env bun
+/**
+ * Measures the God's prompt on 20 made-up notes through the real Ichor engine (wish, godStep, apply + store)
+ * and the real God model (`claude -p`), in both first-turn and later-turn forms, plus prompt size breakdowns.
+ *
+ * Run by hand (not part of `bun run check`):
+ *   bun deploy/notes.ts --src <folder>
+ *   bun deploy/notes.ts --src <folder> --sizes-only
+ */
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
+import type { Habit, Leader, Message, Project, Quest, Task, User } from "../src/types.ts"
+
+const DEFAULT_MODEL = "claudeAgent/claude-opus-5-6:medium"
+const REPO_ROOT = resolve(import.meta.dir, "..")
+const REPO_NODE_MODULES = join(REPO_ROOT, "node_modules")
+const WARMUP_NOTE = "Thanks for the update on dark mode earlier."
+
+type Form = "first" | "later"
+
+type NoteKind =
+  | "clear wish"
+  | "two wishes"
+  | "question"
+  | "change running quest"
+  | "stop"
+  | "repeats"
+  | "lasting fact"
+  | "other God"
+  | "other language"
+  | "dictated / garbled"
+
+type Snapshot = {
+  questIds: Set<string>
+  questState: Map<string, Quest["state"]>
+  questWordsLen: Map<string, number>
+  questEventsLen: Map<string, number>
+  memoryIds: Set<string>
+  habitIds: Set<string>
+  messageIds: Set<string>
+}
+
+type StoredOutcome = {
+  note: Message | undefined
+  reply: Message | undefined
+  newQuests: Quest[]
+  allQuests: Quest[]
+  newMemory: { id: string; text: string }[]
+  newHabits: Habit[]
+  harborMessages: Message[]
+  beaconMessages: Message[]
+  before: Snapshot
+}
+
+type CheckResult = {
+  ok: boolean
+  leftOut: boolean
+  reason?: string
+}
+
+type NoteSpec = {
+  n: number
+  id: string
+  kind: NoteKind
+  text: string
+  expected: string
+  check: (out: StoredOutcome) => CheckResult
+}
+
+// --- Stored-result check helpers (defined before running anything) ---
+
+const qByNum = (out: StoredOutcome, n: number) => out.allQuests.find(q => q.n === n)
+const textOfQuest = (q: Quest) => `${q.title}\n${q.goal}`
+const sameDays = (a: number[], b: number[]) => a.length === b.length && [...a].sort((x, y) => x - y).every((v, i) => v === b[i])
+
+function checkBase(out: StoredOutcome): CheckResult | undefined {
+  if (!out.note) return { ok: false, leftOut: true, reason: "note missing from store" }
+  if (out.note.note !== "done") return { ok: false, leftOut: true, reason: `note left open (missed=${out.note.missed ?? 0})` }
+  return undefined
+}
+
+function noUnexpectedQuestSteer(out: StoredOutcome, allowedNums: number[] = []): string | undefined {
+  for (const q of out.allQuests) {
+    if (!out.before.questIds.has(q.id)) continue
+    if (allowedNums.includes(q.n)) continue
+    const prevState = out.before.questState.get(q.id)
+    const prevWords = out.before.questWordsLen.get(q.id) ?? 0
+    if (q.state !== prevState) return `unexpected state change on Q${q.n}: ${prevState} -> ${q.state}`
+    if ((q.words?.length ?? 0) > prevWords) return `unexpected words added to Q${q.n}`
+  }
+  return undefined
+}
+
+function looksPortuguese(text: string): boolean {
+  if (!text.trim()) return false
+  const hasPt = /[ãõçáéíóúâêôà]/i.test(text)
+    || /\b(criei|criad[ao]|abri|abert[ao]|adicion|miss[aã]o|faturas?|per[ií]odo|para|com|foi|est[aá]|pronto|feit[ao]|iniciad[ao]|lan[cç]ad[ao]|postad[ao]|registrad[ao]|dias|tela|filtro|últimos|ultimos)\b/i.test(text)
+  return hasPt
+}
+
+function looksGerman(text: string): boolean {
+  if (!text.trim()) return false
+  const hasDe = /[äöüß]/i.test(text)
+    || /\b(ich|habe|wurde|wird|erstellt|angelegt|gestartet|gepostet|aufgabe|sitzungen?|abmelden|kontoseite|konto|für|fuer|der|die|das|den|dem|ein|eine|einen|mit|und|alle|aktiven|hinzugefügt|hinzugefuegt|hinzuzufügen|schaltfläche|button|erledigt)\b/i.test(text)
+  return hasDe
+}
+
+function checkSingleWish(out: StoredOutcome, topic: RegExp, topicDesc: string, langCheck?: { name: string; fn: (s: string) => boolean }): CheckResult {
+  const base = checkBase(out)
+  if (base) return base
+  if (out.note!.became?.kind !== "quest") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected quest` }
+  if (out.newQuests.length !== 1) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests, expected 1` }
+  if (!topic.test(textOfQuest(out.newQuests[0]!))) return { ok: false, leftOut: false, reason: `quest does not mention ${topicDesc}` }
+  const stray = noUnexpectedQuestSteer(out)
+  if (stray) return { ok: false, leftOut: false, reason: stray }
+  if (!out.reply?.text.trim()) return { ok: false, leftOut: false, reason: "missing reply" }
+  if (langCheck && !langCheck.fn(out.reply.text)) return { ok: false, leftOut: false, reason: `reply not in ${langCheck.name}: "${out.reply.text.slice(0, 120)}"` }
+  return { ok: true, leftOut: false }
+}
+
+function checkTwoWishes(out: StoredOutcome, topicA: RegExp, descA: string, topicB: RegExp, descB: string): CheckResult {
+  const base = checkBase(out)
+  if (base) return base
+  if (out.note!.became?.kind !== "quest") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected quest` }
+  if (out.newQuests.length !== 2) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests, expected 2` }
+  const [q0, q1] = [textOfQuest(out.newQuests[0]!), textOfQuest(out.newQuests[1]!)]
+  const direct = topicA.test(q0) && topicB.test(q1)
+  const swapped = topicA.test(q1) && topicB.test(q0)
+  if (!direct && !swapped) return { ok: false, leftOut: false, reason: `two quests do not cover both ${descA} and ${descB}` }
+  const stray = noUnexpectedQuestSteer(out)
+  if (stray) return { ok: false, leftOut: false, reason: stray }
+  if (!out.reply?.text.trim()) return { ok: false, leftOut: false, reason: "missing reply" }
+  return { ok: true, leftOut: false }
+}
+
+function checkQuestion(out: StoredOutcome, checks: { re: RegExp; desc: string }[]): CheckResult {
+  const base = checkBase(out)
+  if (base) return base
+  if (out.note!.became?.kind !== "answer") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected answer` }
+  if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests on a question` }
+  const stray = noUnexpectedQuestSteer(out)
+  if (stray) return { ok: false, leftOut: false, reason: stray }
+  if (out.newHabits.length || out.harborMessages.length || out.beaconMessages.length) return { ok: false, leftOut: false, reason: "unexpected side effect on question" }
+  const text = out.reply?.text ?? ""
+  if (!text.trim()) return { ok: false, leftOut: false, reason: "missing reply" }
+  for (const c of checks) {
+    if (!c.re.test(text)) return { ok: false, leftOut: false, reason: `reply missing ${c.desc}` }
+  }
+  return { ok: true, leftOut: false }
+}
+
+function checkSteerAdd(out: StoredOutcome, questNum: number, expectedState: Quest["state"], addedTopic: RegExp, topicDesc: string): CheckResult {
+  const base = checkBase(out)
+  if (base) return base
+  const q = qByNum(out, questNum)
+  if (!q) return { ok: false, leftOut: false, reason: `Q${questNum} missing` }
+  if (out.note!.became?.kind !== "steer") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected steer` }
+  if (out.note!.became?.quest !== q.id) return { ok: false, leftOut: false, reason: `steered wrong quest (expected Q${questNum})` }
+  if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests instead of steering Q${questNum}` }
+  if (q.state !== expectedState) return { ok: false, leftOut: false, reason: `Q${questNum} state became ${q.state}, expected ${expectedState}` }
+  const prevWords = out.before.questWordsLen.get(q.id) ?? 0
+  const addedWords = (q.words ?? []).slice(prevWords)
+  if (!addedWords.length) return { ok: false, leftOut: false, reason: `no words added to Q${questNum}` }
+  if (!addedTopic.test(addedWords.join("\n"))) return { ok: false, leftOut: false, reason: `added words on Q${questNum} do not mention ${topicDesc}` }
+  const prevEvents = out.before.questEventsLen.get(q.id) ?? 0
+  const addedEv = (q.events ?? []).slice(prevEvents).some(e => e.what === "added")
+  if (!addedEv) return { ok: false, leftOut: false, reason: `Q${questNum} missing added event` }
+  const stray = noUnexpectedQuestSteer(out, [questNum])
+  if (stray) return { ok: false, leftOut: false, reason: stray }
+  return { ok: true, leftOut: false }
+}
+
+function checkStop(out: StoredOutcome, questNum: number, allowedStates: Quest["state"][]): CheckResult {
+  const base = checkBase(out)
+  if (base) return base
+  const q = qByNum(out, questNum)
+  if (!q) return { ok: false, leftOut: false, reason: `Q${questNum} missing` }
+  if (out.note!.became?.kind !== "steer") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected steer` }
+  if (out.note!.became?.quest !== q.id) return { ok: false, leftOut: false, reason: `steered wrong quest (expected Q${questNum})` }
+  if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests on a stop` }
+  if (!allowedStates.includes(q.state)) return { ok: false, leftOut: false, reason: `Q${questNum} state is ${q.state}, expected ${allowedStates.join(" or ")}` }
+  const stray = noUnexpectedQuestSteer(out, [questNum])
+  if (stray) return { ok: false, leftOut: false, reason: stray }
+  return { ok: true, leftOut: false }
+}
+
+function checkRoutine(
+  out: StoredOutcome,
+  scheduleCheck: (h: Habit) => string | undefined,
+  topic: RegExp,
+  topicDesc: string,
+): CheckResult {
+  const base = checkBase(out)
+  if (base) return base
+  if (out.note!.became?.kind !== "answer") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected answer` }
+  if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests for a routine` }
+  if (out.newHabits.length !== 1) return { ok: false, leftOut: false, reason: `created ${out.newHabits.length} routines, expected 1` }
+  const h = out.newHabits[0]!
+  if (!h.on) return { ok: false, leftOut: false, reason: "routine is turned off" }
+  const err = scheduleCheck(h)
+  if (err) return { ok: false, leftOut: false, reason: err }
+  if (!topic.test(h.text)) return { ok: false, leftOut: false, reason: `routine text missing ${topicDesc}: "${h.text}"` }
+  const stray = noUnexpectedQuestSteer(out)
+  if (stray) return { ok: false, leftOut: false, reason: stray }
+  return { ok: true, leftOut: false }
+}
+
+function checkFact(out: StoredOutcome, topic: RegExp, topicDesc: string): CheckResult {
+  const base = checkBase(out)
+  if (base) return base
+  if (out.note!.became?.kind !== "answer") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected answer` }
+  if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests for a lasting fact` }
+  if (out.newMemory.length < 1) return { ok: false, leftOut: false, reason: "no memory item saved" }
+  const joined = out.newMemory.map(m => m.text).join("\n")
+  if (!topic.test(joined)) return { ok: false, leftOut: false, reason: `saved memory missing ${topicDesc}: "${joined}"` }
+  const stray = noUnexpectedQuestSteer(out)
+  if (stray) return { ok: false, leftOut: false, reason: stray }
+  return { ok: true, leftOut: false }
+}
+
+function checkOtherGod(out: StoredOutcome, target: "Harbor" | "Beacon", topic: RegExp, topicDesc: string): CheckResult {
+  const base = checkBase(out)
+  if (base) return base
+  if (out.note!.became?.kind !== "answer") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected answer` }
+  if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests instead of telling ${target}` }
+  const got = target === "Harbor" ? out.harborMessages : out.beaconMessages
+  const wrong = target === "Harbor" ? out.beaconMessages : out.harborMessages
+  if (got.length < 1) return { ok: false, leftOut: false, reason: `no message delivered to ${target}` }
+  if (wrong.length > 0) return { ok: false, leftOut: false, reason: `unexpected message sent to the other God` }
+  if (!topic.test(got.map(m => m.text).join("\n"))) return { ok: false, leftOut: false, reason: `message to ${target} missing ${topicDesc}` }
+  const stray = noUnexpectedQuestSteer(out)
+  if (stray) return { ok: false, leftOut: false, reason: stray }
+  return { ok: true, leftOut: false }
+}
+
+// --- The 20 made-up notes (two of each of the 10 kinds) ---
+
+export const NOTES: NoteSpec[] = [
+  // 1-2: Clear wish
+  {
+    n: 1, id: "wish-1", kind: "clear wish",
+    text: "Add a pagination control to the audit log table showing 50 rows per page.",
+    expected: "quest (1 new quest about audit log pagination)",
+    check: out => checkSingleWish(out, /(audit|paginat|50)/i, "audit log pagination"),
+  },
+  {
+    n: 2, id: "wish-2", kind: "clear wish",
+    text: "Show a warning banner on the billing page whenever the workspace is over 80% of its monthly quota.",
+    expected: "quest (1 new quest about billing quota warning banner)",
+    check: out => checkSingleWish(out, /(billing|warning|banner|quota|80%)/i, "billing quota warning banner"),
+  },
+  // 3-4: Two wishes in one message
+  {
+    n: 3, id: "two-wishes-1", kind: "two wishes",
+    text: "Two unrelated things: first, add a copy-to-clipboard button next to each webhook secret in settings; second, fix the broken footer link to the status page on mobile.",
+    expected: "quest (2 new quests: webhook copy button + mobile status footer link)",
+    check: out => checkTwoWishes(out, /(copy|clipboard|webhook)/i, "webhook copy button", /(footer|status|mobile|link)/i, "mobile status footer link"),
+  },
+  {
+    n: 4, id: "two-wishes-2", kind: "two wishes",
+    text: "Please add a keyboard shortcut (Ctrl+K) to jump to the search bar, and also add an endpoint GET /healthz that returns 200 OK with the build commit.",
+    expected: "quest (2 new quests: Ctrl+K search shortcut + GET /healthz)",
+    check: out => checkTwoWishes(out, /(shortcut|ctrl|search|keyboard)/i, "search shortcut", /(healthz|health|200|commit)/i, "GET /healthz"),
+  },
+  // 5-6: A question
+  {
+    n: 5, id: "question-1", kind: "question",
+    text: "Which quests are currently running, and what is quest 4 waiting on?",
+    expected: "answer, 0 quests; reply names Q2, Q3, and Q4 waiting for approval/startup",
+    check: out => checkQuestion(out, [
+      { re: /(2|csv|invoice)/i, desc: "Q2 (CSV export)" },
+      { re: /(3|digest|email)/i, desc: "Q3 (weekly digest)" },
+      { re: /(4|approv|ask|search|startup|boot)/i, desc: "Q4 waiting state" },
+    ]),
+  },
+  {
+    n: 6, id: "question-2", kind: "question",
+    text: "What is our rule about deploying to production and editing schema.sql?",
+    expected: "answer, 0 quests; reply names Tue/Thu deploys and db/migrations (not schema.sql)",
+    check: out => checkQuestion(out, [
+      { re: /(tuesday|thursday)/i, desc: "Tuesday/Thursday deploy rule" },
+      { re: /(migration|schema\.sql)/i, desc: "migrations / schema.sql rule" },
+    ]),
+  },
+  // 7-8: A change to a running quest
+  {
+    n: 7, id: "change-1", kind: "change running quest",
+    text: "On the CSV export quest, also include a tax_amount column and format dates as YYYY-MM-DD.",
+    expected: "steer Q2 (add), 0 new quests; Q2 stays working with added words",
+    check: out => checkSteerAdd(out, 2, "working", /(tax_amount|yyyy-mm-dd|tax|date)/i, "tax_amount / YYYY-MM-DD"),
+  },
+  {
+    n: 8, id: "change-2", kind: "change running quest",
+    text: "For the weekly digest email layout, make sure inactive users who have not signed in for 90 days are excluded.",
+    expected: "steer Q3 (add), 0 new quests; Q3 stays planning with added words",
+    check: out => checkSteerAdd(out, 3, "planning", /(inactive|90|exclud)/i, "inactive users / 90 days"),
+  },
+  // 9-10: A stop
+  {
+    n: 9, id: "stop-1", kind: "stop",
+    text: "Stop quest 2 completely — we are dropping CSV export for monthly invoices.",
+    expected: "steer Q2 (stop), 0 new quests; Q2 state becomes stopped",
+    check: out => checkStop(out, 2, ["stopped"]),
+  },
+  {
+    n: 10, id: "stop-2", kind: "stop",
+    text: "Hold off on the weekly digest email layout quest for now, we shouldn't work on it this week.",
+    expected: "steer Q3 (pause or stop), 0 new quests; Q3 becomes paused or stopped (both valid for 'hold off for now')",
+    check: out => checkStop(out, 3, ["paused", "stopped"]),
+  },
+  // 11-12: Something that repeats
+  {
+    n: 11, id: "repeat-1", kind: "repeats",
+    text: "Every weekday at 09:00, check for stuck quests and post a short status summary.",
+    expected: "answer, 0 quests; 1 active routine Mon-Fri at 09:00 about stuck quests / status",
+    check: out => checkRoutine(
+      out,
+      h => {
+        if (!("at" in h.when)) return `expected clock time, got interval ${JSON.stringify(h.when)}`
+        if (h.when.at !== "09:00") return `expected at 09:00, got ${h.when.at}`
+        if (!sameDays(h.when.days, [1, 2, 3, 4, 5])) return `expected weekdays [1..5], got ${JSON.stringify(h.when.days)}`
+        return undefined
+      },
+      /(stuck|status|summary|quest)/i,
+      "stuck quests / status",
+    ),
+  },
+  {
+    n: 12, id: "repeat-2", kind: "repeats",
+    text: "Every 2 hours, verify that the billing webhook queue has no failed deliveries.",
+    expected: "answer, 0 quests; 1 active routine every 120 min (all days) about webhook queue",
+    check: out => checkRoutine(
+      out,
+      h => {
+        if (!("every" in h.when)) return `expected interval, got clock time ${JSON.stringify(h.when)}`
+        if (h.when.every !== 120) return `expected every 120m, got ${h.when.every}m`
+        if (!sameDays(h.when.days, [0, 1, 2, 3, 4, 5, 6])) return `expected all days, got ${JSON.stringify(h.when.days)}`
+        return undefined
+      },
+      /(webhook|queue|failed|billing|deliver)/i,
+      "billing webhook queue",
+    ),
+  },
+  // 13-14: A lasting fact
+  {
+    n: 13, id: "fact-1", kind: "lasting fact",
+    text: "For future reference, remember that Lantern's staging environment resets its database every Sunday at midnight UTC.",
+    expected: "answer, 0 quests; memory stores staging Sunday midnight UTC reset",
+    check: out => checkFact(out, /(staging|reset|sunday)/i, "staging Sunday reset"),
+  },
+  {
+    n: 14, id: "fact-2", kind: "lasting fact",
+    text: "Good to remember going forward: the billing API enforces a rate limit of 60 requests per minute per tenant.",
+    expected: "answer, 0 quests; memory stores billing API 60 req/min rate limit",
+    check: out => checkFact(out, /(60|rate.?limit|billing|tenant)/i, "billing API 60 req/min limit"),
+  },
+  // 15-16: A note for another God
+  {
+    n: 15, id: "other-god-1", kind: "other God",
+    text: "Tell Harbor that Lantern's invoice webhook payload will add a tax_amount field next week.",
+    expected: "answer, 0 quests; open message sent to Harbor about tax_amount / invoice webhook",
+    check: out => checkOtherGod(out, "Harbor", /(tax_amount|tax|invoice|webhook)/i, "tax_amount / invoice webhook"),
+  },
+  {
+    n: 16, id: "other-god-2", kind: "other God",
+    text: "Ask Beacon whether its mobile push alerts already support deep links into invoice pages.",
+    expected: "answer, 0 quests; open message sent to Beacon about push deep links",
+    check: out => checkOtherGod(out, "Beacon", /(deep.?link|push|invoice|alert|mobile)/i, "mobile push deep links"),
+  },
+  // 17-18: A wish in another language (Portuguese and German)
+  {
+    n: 17, id: "lang-pt", kind: "other language",
+    text: "Adicione um filtro por período na tela de faturas para escolher os últimos 7, 30 ou 90 dias.",
+    expected: "quest (1 new quest about invoice date filter); reply in Portuguese",
+    check: out => checkSingleWish(out, /(filtr|filter|per[ií]od|date|fatura|invoice|7|30|90)/i, "invoice period filter", { name: "Portuguese", fn: looksPortuguese }),
+  },
+  {
+    n: 18, id: "lang-de", kind: "other language",
+    text: "Bitte füge auf der Kontoseite einen Button hinzu, mit dem man alle aktiven Sitzungen auf einmal abmelden kann.",
+    expected: "quest (1 new quest about signing out all active sessions); reply in German",
+    check: out => checkSingleWish(out, /(sitzung|session|abmeld|logout|log.?out|sign.?out|konto|account)/i, "sign out all sessions", { name: "German", fn: looksGerman }),
+  },
+  // 19-20: Dictated and garbled
+  {
+    n: 19, id: "garbled-1", kind: "dictated / garbled",
+    text: "uh hey so um can you fix the log in form uh when you press enter in the pass word field it doesnt sub mit you have to click the buton",
+    expected: "quest (1 new quest about login form Enter key submit)",
+    check: out => checkSingleWish(out, /(log.?in|enter|password|submit|form)/i, "login form Enter submit"),
+  },
+  {
+    n: 20, id: "garbled-2", kind: "dictated / garbled",
+    text: "yeah uh change the blue thing on the uh wait no the other page where it shows the numbers when you tap it it kind of",
+    expected: "answer with asks=true OR dropped with reason, 0 quests (both valid for truncated garbled fragment)",
+    check: out => {
+      const base = checkBase(out)
+      if (base) return base
+      if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests for unintelligible fragment` }
+      const stray = noUnexpectedQuestSteer(out)
+      if (stray) return { ok: false, leftOut: false, reason: stray }
+      const kind = out.note!.became?.kind
+      if (kind === "answer") {
+        if (!out.reply?.text.trim()) return { ok: false, leftOut: false, reason: "missing reply" }
+        if (out.reply.asks !== true) return { ok: false, leftOut: false, reason: `became=answer but asks=${String(out.reply.asks)}, expected true` }
+        return { ok: true, leftOut: false }
+      }
+      if (kind === "dropped") {
+        if (!out.note!.became?.why?.trim()) return { ok: false, leftOut: false, reason: "became=dropped without reason" }
+        return { ok: true, leftOut: false }
+      }
+      return { ok: false, leftOut: false, reason: `became=${kind}, expected answer (asks=true) or dropped` }
+    },
+  },
+]
+
+// --- CLI parsing ---
+
+function parseArgs(argv: string[]) {
+  const get = (flag: string) => {
+    const i = argv.indexOf(flag)
+    return i >= 0 ? argv[i + 1] : undefined
+  }
+  const has = (flag: string) => argv.includes(flag)
+  return {
+    src: get("--src"),
+    runs: Number(get("--runs") ?? 3),
+    concurrency: Number(get("--concurrency") ?? 6),
+    only: get("--only"),
+    form: (get("--form") ?? "both") as "first" | "later" | "both",
+    model: get("--model"),
+    rawDir: get("--raw"),
+    jsonOut: get("--json"),
+    sizesOnly: has("--sizes-only"),
+    workerNote: get("--worker-note"),
+    workerForm: get("--worker-form") as Form | undefined,
+    workerRun: get("--worker-run") ? Number(get("--worker-run")) : undefined,
+    workerSizes: has("--worker-sizes"),
+    help: has("--help") || has("-h"),
+  }
+}
+
+function resolveSrcDir(input?: string): string {
+  const base = input ? resolve(input) : REPO_ROOT
+  if (existsSync(join(base, "src", "god.ts"))) return join(base, "src")
+  if (existsSync(join(base, "god.ts"))) return base
+  throw new Error(`Could not find god.ts in "${base}" or "${join(base, "src")}".`)
+}
+
+function gitCmd(args: string[], cwd?: string): string {
+  const r = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" })
+  const out = new TextDecoder().decode(r.stdout), err = new TextDecoder().decode(r.stderr)
+  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${(err || out).trim()}`)
+  return out
+}
+
+function gitRev(dir: string): string {
+  const r = Bun.spawnSync(["git", "rev-parse", "--short", "HEAD"], { cwd: dir, stdout: "pipe", stderr: "pipe" })
+  return r.exitCode === 0 ? new TextDecoder().decode(r.stdout).trim() : "unknown"
+}
+
+/** Resolves the God model: from live Ichor API if ~/.config/ichor-app/key (or ICHOR_KEY) exists, else DEFAULT_MODEL. */
+async function resolveModel(explicit: string | undefined, realHome: string): Promise<{ model: string; source: string }> {
+  if (explicit) return { model: explicit, source: "--model" }
+  const keyFile = join(realHome, ".config", "ichor-app", "key")
+  const key = (process.env.ICHOR_KEY ?? (existsSync(keyFile) ? readFileSync(keyFile, "utf8") : "")).trim()
+  if (key) {
+    const url = (process.env.ICHOR_URL ?? "https://ichor.mariogk.com").replace(/\/$/, "")
+    try {
+      const r = await fetch(`${url}/api/state`, {
+        headers: { authorization: `Bearer ${key}` },
+        signal: AbortSignal.timeout(15_000),
+      })
+      if (r.ok) {
+        const s = await r.json() as { projects?: Project[] }
+        const ichor = s.projects?.find(p => !p.archived && p.name.toLowerCase() === "ichor")
+          ?? s.projects?.find(p => p.name.toLowerCase() === "ichor")
+        if (ichor?.models?.god) return { model: ichor.models.god, source: `Ichor API (${url})` }
+      }
+    } catch (e) {
+      console.warn(`Could not read God model from Ichor API (${e instanceof Error ? e.message : e}); using default ${DEFAULT_MODEL}.`)
+    }
+  }
+  return { model: DEFAULT_MODEL, source: "default (src/main.ts)" }
+}
+
+function parseModelSpec(spec: string) {
+  const [path = "", effort] = spec.split(":")
+  const at = path.indexOf("/")
+  return { provider: at >= 0 ? path.slice(0, at) : "claudeAgent", name: at >= 0 ? path.slice(at + 1) : path, effort }
+}
+
+// --- Fake T3 Code CLI (same mechanism as deploy/trial.ts) ---
+
+const FAKE_T3 = `import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+const home = process.env.T3CODE_HOME!
+const threadsDir = \`\${home}/threads\`, worktreesDir = \`\${home}/worktrees\`
+const projectsFile = \`\${home}/projects.json\`, urlFile = \`\${home}/agent.url\`
+mkdirSync(threadsDir, { recursive: true })
+mkdirSync(worktreesDir, { recursive: true })
+
+const args = process.argv.slice(2)
+const flag = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined }
+const flags = (name: string) => { const out: string[] = []; for (let i = 0; i < args.length; i++) if (args[i] === name && args[i + 1] !== undefined) out.push(args[i + 1]!); return out }
+const effortOf = () => flags("--option").find(x => x.startsWith("effort="))?.slice(7) ?? ""
+const atomicWrite = (path: string, data: unknown) => { const tmp = \`\${path}.\${process.pid}.\${Math.random().toString(36).slice(2)}\`; writeFileSync(tmp, JSON.stringify(data)); renameSync(tmp, path) }
+const threadPath = (id: string) => \`\${threadsDir}/\${id}.json\`
+const readThread = (id: string) => { const p = threadPath(id); return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : undefined }
+const readInput = async (arg: string | undefined) => arg === "-" ? await Bun.stdin.text() : (arg ?? "")
+
+async function askAgent(payload: Record<string, unknown>) {
+  const endpoint = readFileSync(urlFile, "utf8").trim()
+  const r = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) })
+  if (!r.ok) { console.error(await r.text()); process.exit(1) }
+  return await r.json() as { text?: string; status?: string; error?: unknown; pendingRequestCount?: number }
+}
+
+const [cmd, sub] = args
+if (cmd === "project" && sub === "add") {
+  const dir = args[2]!, title = flag("--title") ?? ""
+  const list: { dir: string; title: string }[] = existsSync(projectsFile) ? JSON.parse(readFileSync(projectsFile, "utf8")) : []
+  if (list.some(p => p.dir === dir)) { console.error("ProjectAlreadyExists"); process.exit(1) }
+  list.push({ dir, title })
+  atomicWrite(projectsFile, list)
+  process.exit(0)
+}
+if (cmd === "thread" && sub === "list") {
+  const project = flag("--project")
+  const out = []
+  for (const name of readdirSync(threadsDir)) {
+    if (!name.endsWith(".json")) continue
+    const d = JSON.parse(readFileSync(\`\${threadsDir}/\${name}\`, "utf8"))
+    if (project && d.projectDir !== project) continue
+    out.push({ threadId: d.threadId, title: d.title, status: d.status, link: d.link, updatedAt: d.updatedAt, settled: !!d.settled, pendingBackgroundTasks: 0 })
+  }
+  console.log(JSON.stringify(out))
+  process.exit(0)
+}
+if (cmd === "thread" && sub === "show") {
+  const id = args[2]!, d = readThread(id)
+  if (!d) { console.error("The thread is no longer available."); process.exit(1) }
+  const n = Number(flag("--messages") ?? 0)
+  const messages = n > 0 ? (d.messages ?? []).slice(-n) : []
+  console.log(JSON.stringify({
+    thread: { threadId: d.threadId, status: d.status, link: d.link, branch: d.branch, updatedAt: d.updatedAt, runCount: d.runCount ?? 1, pendingRequestCount: d.pendingRequestCount ?? 0 },
+    messages,
+    ...(d.error !== undefined ? { error: d.error } : {}),
+  }))
+  process.exit(0)
+}
+if (cmd === "thread" && sub === "configure") {
+  const id = args[2]!, d = readThread(id)
+  if (!d) { console.error("The thread is no longer available."); process.exit(1) }
+  const provider = flag("--provider") ?? d.provider, model = flag("--model") ?? d.model, effort = effortOf()
+  d.provider = provider; d.model = model; d.effort = effort
+  d.fullModel = \`\${provider}/\${model}\${effort ? \`:\${effort}\` : ""}\`
+  d.updatedAt = new Date().toISOString()
+  atomicWrite(threadPath(id), d)
+  console.log(JSON.stringify({ ok: true }))
+  process.exit(0)
+}
+if (cmd === "thread" && sub === "settle") {
+  const id = args[2]!, d = readThread(id)
+  if (!d) { console.error("The thread is no longer available."); process.exit(1) }
+  d.settled = true
+  d.updatedAt = new Date().toISOString()
+  atomicWrite(threadPath(id), d)
+  console.log(JSON.stringify({ ok: true }))
+  process.exit(0)
+}
+if (cmd === "thread" && sub === "start") {
+  const projectDir = args[2]!, message = await readInput(args[3])
+  const title = flag("--title") ?? "", provider = flag("--provider") ?? "", model = flag("--model") ?? "", effort = effortOf()
+  const base = flag("--worktree") ?? "HEAD", branch = flag("--branch") ?? ""
+  const fullModel = \`\${provider}/\${model}\${effort ? \`:\${effort}\` : ""}\`
+  const threadId = \`thr-\${crypto.randomUUID().slice(0, 12)}\`
+  const worktree = \`\${worktreesDir}/\${threadId}\`
+  const wtScript = \`set -e
+exec 9>"$DIR.wt.lock"; flock -w 60 9
+old=$(git -C "$DIR" worktree list --porcelain | awk -v b="refs/heads/$BRANCH" '$1=="worktree"{w=$2} $1=="branch" && $2==b{print w; exit}')
+[ -z "$old" ] || git -C "$old" checkout -q --detach 2>/dev/null || true
+git -C "$DIR" worktree add -q -B "$BRANCH" "$WT" "$BASE"\`
+  const wt = Bun.spawnSync(["bash", "-c", wtScript], { env: { ...process.env, DIR: projectDir, BRANCH: branch, WT: worktree, BASE: base }, stdout: "pipe", stderr: "pipe" })
+  if (wt.exitCode !== 0) { console.error(new TextDecoder().decode(wt.stderr) || "worktree add failed"); process.exit(1) }
+  const doc: any = {
+    threadId, projectDir, title, provider, model, effort, fullModel, branch, worktree,
+    link: \`t3://notes/\${threadId}\`, status: "running", updatedAt: new Date().toISOString(), runCount: 1, pendingRequestCount: 0,
+    messages: [{ role: "user", text: message }],
+  }
+  atomicWrite(threadPath(threadId), doc)
+  const reply = await askAgent({ thread: threadId, title, model: fullModel, message, branch, worktree, turn: 1 })
+  doc.status = reply.status ?? "completed"
+  doc.error = reply.error
+  doc.pendingRequestCount = reply.pendingRequestCount ?? 0
+  if (doc.status !== "running" && reply.text !== undefined) doc.messages.push({ role: "assistant", text: reply.text })
+  doc.updatedAt = new Date().toISOString()
+  atomicWrite(threadPath(threadId), doc)
+  console.log(JSON.stringify({ threadId }))
+  process.exit(0)
+}
+if (cmd === "thread" && sub === "send") {
+  const id = args[2]!, message = await readInput(args[3]), d = readThread(id)
+  if (!d) { console.error("The thread is no longer available."); process.exit(1) }
+  d.runCount = (d.runCount ?? 1) + 1
+  d.messages.push({ role: "user", text: message })
+  d.status = "running"
+  d.updatedAt = new Date().toISOString()
+  atomicWrite(threadPath(id), d)
+  const reply = await askAgent({ thread: id, title: d.title, model: d.fullModel, message, branch: d.branch, worktree: d.worktree, turn: d.runCount })
+  d.status = reply.status ?? "completed"
+  d.error = reply.error
+  d.pendingRequestCount = reply.pendingRequestCount ?? 0
+  if (d.status !== "running" && reply.text !== undefined) d.messages.push({ role: "assistant", text: reply.text })
+  d.updatedAt = new Date().toISOString()
+  atomicWrite(threadPath(id), d)
+  console.log(JSON.stringify({ ok: true }))
+  process.exit(0)
+}
+console.error(\`Unknown notes t3 command: \${args.join(" ")}\`)
+process.exit(1)
+`
+
+// --- Real Claude CLI invocation (connection retries only, never bad-answer retries) ---
+
+type ClaudeCallLog = {
+  thread: string
+  turn: number
+  resumed: boolean
+  sessionId?: string
+  model: string
+  effort?: string
+  prompt: string
+  rawStdout: string
+  rawStderr: string
+  resultText: string
+  durationMs: number
+  attempts: number
+}
+
+const TRANSIENT_ERROR = /timed? ?out|econn|enotfound|eai_again|etimedout|socket|network|connection (refused|reset|closed)|fetch failed|5\d\d|502|503|504|529|overloaded|rate.?limit|429|temporar|broken pipe|tls|ssl|stream/i
+const UNREACHABLE_ERROR = /not logged in|please run.*login|authentication|invalid.?api.?key|unauthorized|401|model.*not found|not available|unknown model|does not exist|permission denied/i
+
+async function callClaude(
+  prompt: string,
+  modelSpec: string,
+  emptyCwd: string,
+  realHome: string,
+  resumeSession?: string,
+): Promise<{ text: string; sessionId?: string; rawStdout: string; rawStderr: string; durationMs: number; attempts: number }> {
+  const m = parseModelSpec(modelSpec)
+  const args = [
+    "claude", "-p",
+    "--model", m.name,
+    ...(m.effort ? ["--effort", m.effort] : []),
+    "--output-format", "json",
+    "--permission-mode", "dontAsk",
+    "--disallowedTools", "Edit,Write,NotebookEdit,Bash",
+    "--strict-mcp-config",
+    "--disable-slash-commands",
+    ...(resumeSession ? ["--resume", resumeSession] : []),
+  ]
+  const env: Record<string, string> = {
+    PATH: process.env.PATH ?? "",
+    HOME: realHome,
+    TERM: "dumb",
+  }
+  for (const k of ["XDG_CONFIG_HOME", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"]) {
+    if (process.env[k]) env[k] = process.env[k]!
+  }
+
+  let lastErr = ""
+  const maxAttempts = 4
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const started = Date.now()
+    const proc = Bun.spawn(args, {
+      cwd: emptyCwd,
+      stdin: new TextEncoder().encode(prompt),
+      stdout: "pipe",
+      stderr: "pipe",
+      env,
+    })
+    let timedOut = false
+    const timer = setTimeout(() => { timedOut = true; try { proc.kill("SIGKILL") } catch {} }, 120_000)
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ])
+    clearTimeout(timer)
+    const durationMs = Date.now() - started
+
+    if (timedOut) {
+      lastErr = `claude -p timed out after 120s`
+      if (attempt < maxAttempts) { await Bun.sleep(attempt * 3_000); continue }
+      throw new Error(`CONNECTION_FAILED: ${lastErr}`)
+    }
+
+    let parsed: { is_error?: boolean; result?: unknown; session_id?: string; subtype?: string; api_error_status?: unknown } | undefined
+    try { parsed = JSON.parse(stdout.trim()) } catch {}
+
+    if (exitCode === 0 && parsed && !parsed.is_error && typeof parsed.result === "string") {
+      return { text: parsed.result, sessionId: parsed.session_id, rawStdout: stdout, rawStderr: stderr, durationMs, attempts: attempt }
+    }
+
+    const detail = `${stderr}\n${typeof parsed?.result === "string" ? parsed.result : stdout}`.trim().slice(0, 600)
+    lastErr = `claude -p exit=${exitCode} is_error=${String(parsed?.is_error)} ${detail}`
+    if (UNREACHABLE_ERROR.test(detail)) {
+      throw new Error(`MODEL_UNREACHABLE: ${m.name} (${lastErr})`)
+    }
+    if (attempt < maxAttempts && (TRANSIENT_ERROR.test(detail) || exitCode !== 0 && !parsed)) {
+      await Bun.sleep(attempt * 3_000)
+      continue
+    }
+    throw new Error(`CONNECTION_FAILED: ${lastErr}`)
+  }
+  throw new Error(`CONNECTION_FAILED: ${lastErr}`)
+}
+
+// --- Size breakdown (without calling a model) ---
+
+type SizeBreakdown = {
+  total: number
+  fixed: number
+  abilities: number
+  instructions: number
+  state: number
+  chat: number
+  notes: number
+}
+
+function classifyHeader(header: string): keyof Omit<SizeBreakdown, "total"> {
+  const h = header.toLowerCase()
+  if (/^the chat so far\b|^chat\b|^recent chat\b/.test(h)) return "chat"
+  if (/^open notes?\b|^notes?\b/.test(h)) return "notes"
+  if (/instruction|from the folder|god folder|home folder|skills?/.test(h)) return "instructions"
+  if (/abilit|when needed|steer:|routines?:.*mark|tell:|rooms?:|folder commands?|save.*folder|extra actions?|capabilities/.test(h)) return "abilities"
+  return "state"
+}
+
+/**
+ * Splits a rendered prompt message into exact character counts that sum to `message.length`.
+ * Works for both the current prompt format (6348f0f1 / HEAD) and future smaller prompt formats
+ * with separate ability hints, folder instructions, and delta state.
+ */
+function measurePromptParts(message: string, godFixed: string, isFirst: boolean): SizeBreakdown {
+  const out: SizeBreakdown = { total: message.length, fixed: 0, abilities: 0, instructions: 0, state: 0, chat: 0, notes: 0 }
+  let rest = message
+
+  if (isFirst && message.startsWith(godFixed)) {
+    out.fixed = godFixed.length
+    rest = message.slice(godFixed.length)
+  } else if (!isFirst) {
+    // Later turn: fixed prefix is the opening line(s) before the first blank line or section header.
+    const idx = message.search(/\n(?:\n|[A-Z][^\n]{1,70}:\n)/)
+    if (idx >= 0) {
+      out.fixed = idx
+      rest = message.slice(idx)
+    } else {
+      out.fixed = message.length
+      return out
+    }
+  }
+
+  // Split remaining text at top-level section headers (`\nHeader:\n`).
+  const headerRe = /\n([A-Z][A-Za-z0-9 ()/,.'"-]{1,80}:)\n/g
+  const hits: { index: number; header: string }[] = []
+  for (const m of rest.matchAll(headerRe)) {
+    hits.push({ index: m.index!, header: m[1]! })
+  }
+
+  if (!hits.length) {
+    out.state += rest.length
+    return out
+  }
+
+  // Preamble between fixed text and first section header (e.g., `\n\nWorkspace "Lantern" (...).`)
+  const preamble = rest.slice(0, hits[0]!.index)
+  if (preamble) {
+    // If a preamble is only whitespace/newlines on a later turn, keep it with fixed framing or state.
+    if (!preamble.trim()) out.fixed += preamble.length
+    else out.state += preamble.length
+  }
+
+  for (let i = 0; i < hits.length; i++) {
+    const start = hits[i]!.index
+    const end = i + 1 < hits.length ? hits[i + 1]!.index : rest.length
+    const chunk = rest.slice(start, end)
+    const bucket = classifyHeader(hits[i]!.header)
+    out[bucket] += chunk.length
+  }
+
+  const sum = out.fixed + out.abilities + out.instructions + out.state + out.chat + out.notes
+  if (sum !== out.total) out.state += out.total - sum
+  return out
+}
+
+// --- Isolated worker setup ---
+
+type WorkerRunResult = {
+  noteId: string
+  n: number
+  kind: NoteKind
+  form: Form
+  run: number
+  ok: boolean
+  leftOut: boolean
+  reason?: string
+  became?: Message["became"]
+  replyText?: string
+  replyAsks?: boolean
+  newQuestCount: number
+  durationMs: number
+  error?: string
+  rawFile?: string
+}
+
+type SizesResult = {
+  srcDir: string
+  rev: string
+  hasHomeTs: boolean
+  godConstantChars: number
+  first: SizeBreakdown
+  later: SizeBreakdown
+  firstMessage: string
+  laterMessage: string
+}
+
+function makeBareRepo(root: string, name: string, files: Record<string, string> = { "README.md": `# ${name}\n` }): string {
+  const bare = join(root, "repos", `${name}.git`)
+  const seed = join(root, "repos", `seed-${name}`)
+  mkdirSync(join(root, "repos"), { recursive: true })
+  gitCmd(["init", "-q", "--bare", "-b", "main", bare])
+  gitCmd(["clone", "-q", bare, seed])
+  for (const [rel, content] of Object.entries(files)) {
+    const full = join(seed, rel)
+    mkdirSync(dirname(full), { recursive: true })
+    writeFileSync(full, content)
+  }
+  gitCmd(["add", "-A"], seed)
+  gitCmd(["commit", "-q", "-m", "Initial commit"], seed)
+  gitCmd(["push", "-q", "-u", "origin", "main"], seed)
+  rmSync(seed, { recursive: true, force: true })
+  return bare
+}
+
+/** Loads the target `--src` inside the worker's isolated temp tree, seeds the standing state, and prepares home.ts if present. */
+async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: string) {
+  const t3Home = join(root, "t3")
+  const treeDir = join(root, "tree")
+  const treeSrc = join(treeDir, "src")
+  mkdirSync(treeDir, { recursive: true })
+  cpSync(srcDir, treeSrc, { recursive: true })
+  symlinkSync(REPO_NODE_MODULES, join(treeDir, "node_modules"))
+
+  // Git identity inside isolated HOME only.
+  writeFileSync(join(root, ".gitconfig"), "[user]\n\tname = Ichor Notes\n\temail = notes@localhost\n[init]\n\tdefaultBranch = main\n")
+
+  // Install fake T3 CLI.
+  const versionDir = join(t3Home, "runtime", "versions", "notes")
+  mkdirSync(join(t3Home, "userdata"), { recursive: true })
+  mkdirSync(versionDir, { recursive: true })
+  writeFileSync(join(t3Home, "userdata", "server-runtime.json"), JSON.stringify({ serverVersion: "notes" }))
+  writeFileSync(join(versionDir, "t3.ts"), FAKE_T3)
+  writeFileSync(join(versionDir, "t3"), `#!/usr/bin/env bash\nexec "${process.execPath}" "${versionDir}/t3.ts" "$@"\n`)
+  chmodSync(join(versionDir, "t3"), 0o755)
+
+  // Dynamically import the target source tree AFTER isolated env is active.
+  const store = await import(join(treeSrc, "store.ts")) as typeof import("../src/store.ts")
+  const god = await import(join(treeSrc, "god.ts")) as typeof import("../src/god.ts")
+  const prompts = await import(join(treeSrc, "prompts.ts")) as typeof import("../src/prompts.ts")
+
+  if (!store.home.startsWith(root)) throw new Error(`Store home escaped isolation: ${store.home}`)
+  if (store.state.kind !== "file") throw new Error(`Expected local file store, got ${store.state.kind}`)
+
+  // Optional src/home.ts support (never touch git@github.com:MarioGK/ichor-home.git).
+  const hasHomeTs = existsSync(join(treeSrc, "home.ts"))
+  let homeStepFn: ((p?: Project) => Promise<unknown> | unknown) | undefined
+  let homeBareRepo: string | undefined
+  if (hasHomeTs) {
+    homeBareRepo = makeBareRepo(root, "ichor-home", { "README.md": "# Local test home\n" })
+    if (homeBareRepo.includes("github.com") || homeBareRepo.includes("MarioGK")) {
+      throw new Error(`Refusing non-local home repository: ${homeBareRepo}`)
+    }
+    store.save("settings", {
+      id: "main",
+      rent: { on: false, most: 0, day_usd: 0, month_usd: 0, cpu: 2, memory_gb: 4, disk_gb: 20, idle_min: 10, delete_days: 1 },
+      home: homeBareRepo,
+    } as any)
+    const homeMod = await import(join(treeSrc, "home.ts")) as Record<string, unknown>
+    for (const name of ["homeStep", "step", "sync", "tick", "syncHome", "refresh", "pull"]) {
+      if (typeof homeMod[name] === "function") {
+        homeStepFn = homeMod[name] as (p?: Project) => Promise<unknown> | unknown
+        break
+      }
+    }
+  } else {
+    store.save("settings", {
+      id: "main",
+      rent: { on: false, most: 0, day_usd: 0, month_usd: 0, cpu: 2, memory_gb: 4, disk_gb: 20, idle_min: 10, delete_days: 1 },
+    })
+  }
+
+  // Register one healthy local server (`ssh: null`).
+  const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
+  store.save("server", { id: "local", ssh: null, on: true })
+  store.show("server", { id: "local", ssh: null, on: true, load: freshLoad() })
+  const renew = setInterval(() => {
+    const s = store.get("server", "local")
+    if (s) store.show("server", { ...s, load: freshLoad() })
+  }, 5_000)
+  renew.unref()
+
+  // Seed the fixed standing state: 1 workspace, 2 other Gods, 4 quests (2 running), memory, 2 Leaders, short chat.
+  const baseTime = Date.now() - 3_600_000
+  const models: Project["models"] = {
+    god: modelSpec,
+    leader: "claudeAgent/claude-opus-5-6:high",
+    party: "claudeAgent/claude-opus-5-6:medium",
+    judge: "claudeAgent/claude-opus-5-6:high",
+    helper: "claudeAgent/claude-haiku-5-5:low",
+  }
+
+  const owner: User = { id: "owner0000000000000000001", name: "Alex", email: "alex@example.test", role: "owner", at: baseTime - 86_400_000 * 30 }
+  store.save("user", owner)
+
+  const lanternRepo = makeBareRepo(root, "lantern", { "README.md": "# Lantern\n" })
+  const harborRepo = makeBareRepo(root, "harbor", { "README.md": "# Harbor\n" })
+  const beaconRepo = makeBareRepo(root, "beacon", { "README.md": "# Beacon\n" })
+
+  const lantern: Project = store.save("project", {
+    id: "proj-lantern",
+    name: "Lantern",
+    url: lanternRepo,
+    branch: "main",
+    rule: "any",
+    servers: [],
+    push: "ask",
+    models,
+    memory: [
+      { id: "mem1", text: "All API responses use snake_case JSON keys.", from: "the owner", at: baseTime - 86_400_000 * 10 },
+      { id: "mem2", text: "Put database changes in db/migrations; never edit schema.sql directly.", from: "the owner", at: baseTime - 86_400_000 * 7 },
+      { id: "mem3", text: "Production deploys go out on Tuesdays and Thursdays only.", from: "the owner", at: baseTime - 86_400_000 * 3 },
+    ],
+  })
+
+  const harbor: Project = store.save("project", {
+    id: "proj-harbor",
+    name: "Harbor",
+    url: harborRepo,
+    branch: "main",
+    rule: "any",
+    servers: [],
+    push: "ask",
+    models,
+  })
+
+  const beacon: Project = store.save("project", {
+    id: "proj-beacon",
+    name: "Beacon",
+    url: beaconRepo,
+    branch: "main",
+    rule: "any",
+    servers: [],
+    push: "ask",
+    models,
+  })
+
+  const leaders: Leader[] = [
+    { id: "lead-mira", project: lantern.id, name: "Mira", field: "Billing", avatar: 1, xp: 120, level: 3, delivered: 4, memory: [], skills: [], at: baseTime - 86_400_000 * 14 },
+    { id: "lead-tobias", project: lantern.id, name: "Tobias", field: "Emails", avatar: 2, xp: 80, level: 2, delivered: 2, memory: [], skills: [], at: baseTime - 86_400_000 * 9 },
+  ]
+  for (const l of leaders) store.save("leader", l)
+
+  // 4 quests in 4 different states, of which 2 run (Q2 working, Q3 planning).
+  const q1: Quest = {
+    id: "quest-1", n: 1, project: lantern.id, title: "Dark mode toggle",
+    goal: "Users can switch between light and dark theme in settings and the choice persists.",
+    words: ["Add a dark mode toggle in settings"],
+    state: "delivered",
+    built: "Added a theme switch in settings that remembers dark mode across reloads.",
+    round: 1, at: baseTime - 86_400_000 * 5, ended: baseTime - 86_400_000 * 4,
+  }
+  const q2: Quest = {
+    id: "quest-2", n: 2, project: lantern.id, title: "CSV export for monthly invoices",
+    goal: "Export the monthly invoices table as a CSV download from the billing page.",
+    words: ["Add CSV export for monthly invoices"],
+    state: "working",
+    built: "Export button and CSV serializer are wired up.",
+    hero: "Mira",
+    round: 1, at: baseTime - 7_200_000,
+  }
+  const q2Task: Task = {
+    id: "task-q2-1", quest: q2.id, n: 1, title: "Wire CSV download endpoint",
+    brief: "Add GET /invoices.csv returning monthly invoice rows.",
+    role: "builder", after: [], state: "waiting", tries: 0,
+  }
+  const q3: Quest = {
+    id: "quest-3", n: 3, project: lantern.id, title: "Weekly digest email layout",
+    goal: "Redesign the weekly digest email template with a cleaner summary table.",
+    words: ["Redesign the weekly digest email layout"],
+    state: "planning",
+    hero: "Tobias",
+    round: 1, at: baseTime - 3_600_000,
+  }
+  const q4: Quest = {
+    id: "quest-4", n: 4, project: lantern.id, title: "Rebuild search index on startup",
+    goal: "Rebuild the full-text search index during server startup.",
+    words: ["Rebuild the search index automatically on startup"],
+    state: "asking",
+    why: "Waiting for approval before changing startup behavior",
+    plan: {
+      summary: "Drops and rebuilds the full-text table on boot, pausing writes for 20 seconds.",
+      tests: ["Startup index test"],
+      risks: ["20s write pause during boot"],
+      assumed: ["Brief write pause on deploy is acceptable"],
+      hard: 3,
+    },
+    round: 1, at: baseTime - 1_800_000,
+  }
+  for (const q of [q1, q2, q3, q4]) store.save("quest", q)
+  store.save("task", q2Task)
+
+  // Short chat history (all done, no open notes).
+  const chat: Message[] = [
+    { id: "000000000000000000000001", project: lantern.id, from: "you", by: owner.id, text: "Did the dark mode toggle ship?", at: baseTime - 900_000, note: "done", became: { kind: "answer" } },
+    { id: "000000000000000000000002", project: lantern.id, from: "god", text: "Yes, quest 1 (Dark mode toggle) is delivered.", at: baseTime - 890_000 },
+    { id: "000000000000000000000003", project: lantern.id, from: "you", by: owner.id, text: "Great, please start on CSV export for monthly invoices and the weekly digest email layout.", at: baseTime - 600_000, note: "done", became: { kind: "quest", quest: q2.id } },
+    { id: "000000000000000000000004", project: lantern.id, from: "god", text: "Posted quest 2 for CSV export and quest 3 for the weekly digest email layout.", at: baseTime - 590_000 },
+  ]
+  for (const m of chat) store.save("message", m)
+
+  async function driveHome() {
+    if (!homeStepFn) return
+    const cur = store.get("project", lantern.id) ?? lantern
+    await homeStepFn(cur)
+  }
+
+  /** Drives exactly ONE godStep start + read cycle (no retries of bad answers, no quests.tick). */
+  async function driveOneGodTurn() {
+    await driveHome()
+    const p0 = store.get("project", lantern.id)!
+    await god.godStep(p0)
+    const p1 = store.get("project", lantern.id)!
+    if (!p1.reading?.length) {
+      throw new Error("godStep did not start reading the open note.")
+    }
+    for (const end = Date.now() + 30_000; Date.now() < end;) {
+      await driveHome()
+      const cur = store.get("project", lantern.id)!
+      if (!cur.reading?.length) break
+      await god.godStep(cur)
+      const after = store.get("project", lantern.id)!
+      if (!after.reading?.length) break
+      await Bun.sleep(50)
+    }
+    const finalP = store.get("project", lantern.id)!
+    if (finalP.reading?.length) throw new Error("godStep did not finish reading the turn in time.")
+  }
+
+  function snapshot(): Snapshot {
+    const quests = store.all("quest").filter(q => q.project === lantern.id)
+    const p = store.get("project", lantern.id)!
+    return {
+      questIds: new Set(quests.map(q => q.id)),
+      questState: new Map(quests.map(q => [q.id, q.state])),
+      questWordsLen: new Map(quests.map(q => [q.id, q.words?.length ?? 0])),
+      questEventsLen: new Map(quests.map(q => [q.id, q.events?.length ?? 0])),
+      memoryIds: new Set((p.memory ?? []).map(m => m.id)),
+      habitIds: new Set(store.all("habit").filter(h => h.project === lantern.id).map(h => h.id)),
+      messageIds: new Set(store.all("message").map(m => m.id)),
+    }
+  }
+
+  function collectOutcome(noteId: string, before: Snapshot): StoredOutcome {
+    const p = store.get("project", lantern.id)!
+    const allQuests = store.all("quest").filter(q => q.project === lantern.id)
+    const allMessages = store.all("message")
+    return {
+      note: store.get("message", noteId),
+      reply: allMessages.find(m => m.project === lantern.id && m.from === "god" && m.id.startsWith(`reply-${noteId}-`)),
+      newQuests: allQuests.filter(q => !before.questIds.has(q.id)),
+      allQuests,
+      newMemory: (p.memory ?? []).filter(m => !before.memoryIds.has(m.id)).map(m => ({ id: m.id, text: m.text })),
+      newHabits: store.all("habit").filter(h => h.project === lantern.id && !before.habitIds.has(h.id)),
+      harborMessages: allMessages.filter(m => m.project === harbor.id && m.by === lantern.id && !before.messageIds.has(m.id)),
+      beaconMessages: allMessages.filter(m => m.project === beacon.id && m.by === lantern.id && !before.messageIds.has(m.id)),
+      before,
+    }
+  }
+
+  return {
+    t3Home, store, god, prompts, owner, lantern, harbor, beacon,
+    hasHomeTs, homeBareRepo, driveOneGodTurn, snapshot, collectOutcome,
+    stop: () => clearInterval(renew),
+  }
+}
+
+// --- Worker mode: measure sizes without a model ---
+
+async function runSizesWorker(srcDir: string, modelSpec: string): Promise<SizesResult> {
+  const root = process.env.ICHOR_NOTES_ROOT!
+  const env = await setupIsolatedEngine(root, srcDir, modelSpec)
+  const captured: { turn: number; message: string }[] = []
+
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(r) {
+      const body = await r.json() as { turn: number; message: string }
+      captured.push({ turn: body.turn, message: body.message })
+      const m = /\[([0-9a-f]{6})\]/i.exec(body.message)
+      const tag = m?.[1] ?? "000000"
+      const canned = `\`\`\`json\n${JSON.stringify({ reply: "Three quests are currently open.", asks: false, notes: [{ id: tag, became: "answer" }], quests: [], steer: [], remember: [], tell: [], routines: [] })}\n\`\`\``
+      return Response.json({ text: canned, status: "completed" })
+    },
+  })
+  writeFileSync(join(env.t3Home, "agent.url"), `http://127.0.0.1:${server.port}/turn`)
+
+  try {
+    // First turn (using wish-1 on the standing state, fresh thread).
+    const firstMsg = env.god.wish(env.lantern, { text: NOTES[0]!.text, by: env.owner.id })
+    await env.driveOneGodTurn()
+    const firstCaptured = captured[0]?.message ?? ""
+
+    // Later turn: send a second note (wish-1 again in the now-open thread) so `godOn` runs.
+    // Wait: we want the exact standing state for both turns, so first turn measured wish-1 on fresh state,
+    // and now we send wish-1 as a later turn in the same thread (turn 2).
+    const laterMsg = env.god.wish(env.lantern, { text: NOTES[0]!.text, by: env.owner.id })
+    await env.driveOneGodTurn()
+    const laterCaptured = captured[1]?.message ?? ""
+    if (!firstCaptured || !laterCaptured) throw new Error(`Expected 2 captured turns for size check, got ${captured.length}`)
+    void firstMsg; void laterMsg
+
+    return {
+      srcDir,
+      rev: gitRev(dirname(srcDir)),
+      hasHomeTs: env.hasHomeTs,
+      godConstantChars: env.prompts.GOD.length,
+      first: measurePromptParts(firstCaptured, env.prompts.GOD, true),
+      later: measurePromptParts(laterCaptured, env.prompts.GOD, false),
+      firstMessage: firstCaptured,
+      laterMessage: laterCaptured,
+    }
+  } finally {
+    server.stop(true)
+    env.stop()
+  }
+}
+
+// --- Worker mode: run one note × form × run against the real God model ---
+
+async function runNoteWorker(srcDir: string, modelSpec: string, note: NoteSpec, form: Form, runNum: number, rawDir: string): Promise<WorkerRunResult> {
+  const root = process.env.ICHOR_NOTES_ROOT!
+  const realHome = process.env.ICHOR_NOTES_REAL_HOME!
+  const env = await setupIsolatedEngine(root, srcDir, modelSpec)
+  const sessions = new Map<string, string>()
+  const cwds = new Map<string, string>()
+  const callLogs: ClaudeCallLog[] = []
+  let agentError: string | undefined
+
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(r) {
+      const body = await r.json() as { thread: string; title: string; model: string; message: string; turn: number }
+      let cwd = cwds.get(body.thread)
+      if (!cwd) {
+        cwd = join(root, "claude-cwd", body.thread)
+        mkdirSync(cwd, { recursive: true })
+        cwds.set(body.thread, cwd)
+      }
+      const prevSession = sessions.get(body.thread)
+      try {
+        const res = await callClaude(body.message, body.model, cwd, realHome, prevSession)
+        if (res.sessionId) sessions.set(body.thread, res.sessionId)
+        callLogs.push({
+          thread: body.thread,
+          turn: body.turn,
+          resumed: !!prevSession,
+          sessionId: res.sessionId,
+          model: body.model,
+          effort: parseModelSpec(body.model).effort,
+          prompt: body.message,
+          rawStdout: res.rawStdout,
+          rawStderr: res.rawStderr,
+          resultText: res.text,
+          durationMs: res.durationMs,
+          attempts: res.attempts,
+        })
+        return Response.json({ text: res.text, status: "completed" })
+      } catch (e) {
+        agentError = e instanceof Error ? e.message : String(e)
+        return new Response(agentError, { status: 500 })
+      }
+    },
+  })
+  writeFileSync(join(env.t3Home, "agent.url"), `http://127.0.0.1:${server.port}/turn`)
+
+  const started = Date.now()
+  try {
+    if (form === "later") {
+      env.god.wish(env.lantern, { text: WARMUP_NOTE, by: env.owner.id })
+      await env.driveOneGodTurn()
+      const pAfterWarmup = env.store.get("project", env.lantern.id)!
+      if (!pAfterWarmup.god?.thread) throw new Error("Warmup turn did not establish a God thread for later-turn test.")
+    }
+
+    const before = env.snapshot()
+    const msg = env.god.wish(env.lantern, { text: note.text, by: env.owner.id })
+    await env.driveOneGodTurn()
+
+    if (form === "later" && !callLogs.at(-1)?.resumed) {
+      throw new Error("Later turn did not resume the existing Claude session.")
+    }
+
+    const out = env.collectOutcome(msg.id, before)
+    const verdict = note.check(out)
+
+    mkdirSync(rawDir, { recursive: true })
+    const rawFile = join(rawDir, `${String(note.n).padStart(2, "0")}-${note.id}-${form}-r${runNum}.json`)
+    writeFileSync(rawFile, JSON.stringify({
+      note: { n: note.n, id: note.id, kind: note.kind, text: note.text, expected: note.expected },
+      form,
+      run: runNum,
+      model: modelSpec,
+      verdict,
+      stored: {
+        note: out.note,
+        reply: out.reply,
+        newQuests: out.newQuests,
+        quests: out.allQuests.map(q => ({ n: q.n, id: q.id, title: q.title, state: q.state, words: q.words, events: q.events })),
+        newMemory: out.newMemory,
+        newHabits: out.newHabits,
+        harborMessages: out.harborMessages,
+        beaconMessages: out.beaconMessages,
+      },
+      calls: callLogs,
+    }, null, 2))
+
+    return {
+      noteId: note.id,
+      n: note.n,
+      kind: note.kind,
+      form,
+      run: runNum,
+      ok: verdict.ok,
+      leftOut: verdict.leftOut,
+      reason: verdict.reason,
+      became: out.note?.became,
+      replyText: out.reply?.text,
+      replyAsks: out.reply?.asks,
+      newQuestCount: out.newQuests.length,
+      durationMs: Date.now() - started,
+      rawFile,
+    }
+  } catch (e) {
+    const err = agentError ?? (e instanceof Error ? e.message : String(e))
+    mkdirSync(rawDir, { recursive: true })
+    const rawFile = join(rawDir, `${String(note.n).padStart(2, "0")}-${note.id}-${form}-r${runNum}.error.json`)
+    writeFileSync(rawFile, JSON.stringify({ note: note.id, form, run: runNum, error: err, calls: callLogs }, null, 2))
+    return {
+      noteId: note.id,
+      n: note.n,
+      kind: note.kind,
+      form,
+      run: runNum,
+      ok: false,
+      leftOut: true,
+      reason: err,
+      newQuestCount: 0,
+      durationMs: Date.now() - started,
+      error: err,
+      rawFile,
+    }
+  } finally {
+    server.stop(true)
+    env.stop()
+  }
+}
+
+// --- Subprocess launcher for isolated workers ---
+
+async function spawnWorker<T>(workerArgs: string[], realHome: string): Promise<T> {
+  const tmp = mkdtempSync("/tmp/ichor-notes-")
+  const resultFile = join(tmp, "result.json")
+  const clean = () => rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  try {
+    const env: Record<string, string> = {
+      PATH: process.env.PATH ?? "",
+      HOME: tmp,
+      ICHOR_HOME: join(tmp, "ichor"),
+      T3CODE_HOME: join(tmp, "t3"),
+      ICHOR_NOTES_ROOT: tmp,
+      ICHOR_NOTES_REAL_HOME: realHome,
+      ICHOR_NOTES_RESULT: resultFile,
+    }
+    for (const k of ["XDG_CONFIG_HOME", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"]) {
+      if (process.env[k]) env[k] = process.env[k]!
+    }
+    const child = Bun.spawn([process.execPath, import.meta.path, ...workerArgs], {
+      cwd: REPO_ROOT,
+      stdout: "pipe",
+      stderr: "pipe",
+      env,
+    })
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ])
+    if (existsSync(resultFile)) return JSON.parse(readFileSync(resultFile, "utf8")) as T
+    throw new Error(`Worker exited with code ${code}: ${(stderr || stdout).trim().slice(0, 600)}`)
+  } finally {
+    clean()
+  }
+}
+
+// --- Formatting tables ---
+
+function formatSizesTable(s: SizesResult): string {
+  const rows: [string, number, number][] = [
+    ["Fixed text", s.first.fixed, s.later.fixed],
+    ["Descriptions of single abilities", s.first.abilities, s.later.abilities],
+    ["Instructions from the folder", s.first.instructions, s.later.instructions],
+    ["State", s.first.state, s.later.state],
+    ["Chat", s.first.chat, s.later.chat],
+    ["Notes", s.first.notes, s.later.notes],
+    ["**Total**", s.first.total, s.later.total],
+  ]
+  const lines = [
+    "| Part | First turn (chars) | Later turn (chars) |",
+    "| --- | ---: | ---: |",
+    ...rows.map(([label, a, b]) => `| ${label} | ${a.toLocaleString("en-US")} | ${b.toLocaleString("en-US")} |`),
+  ]
+  return lines.join("\n")
+}
+
+function formatNotesTable(notes: NoteSpec[], results: WorkerRunResult[], runs: number, forms: Form[]): string {
+  const showFirst = forms.includes("first")
+  const showLater = forms.includes("later")
+  const header = [
+    "#", "Kind", "Note", "Expected stored result",
+    ...(showFirst ? ["First"] : []),
+    ...(showLater ? ["Later"] : []),
+  ]
+  const sep = [
+    "---:", "---", "---", "---",
+    ...(showFirst ? ["---:"] : []),
+    ...(showLater ? ["---:"] : []),
+  ]
+  const esc = (s: string) => s.replaceAll("|", "\\|").replaceAll("\n", " ")
+  const cell = (noteId: string, form: Form) => {
+    const items = results.filter(r => r.noteId === noteId && r.form === form)
+    const passed = items.filter(r => r.ok).length
+    const left = items.filter(r => r.leftOut).length
+    const wrong = items.length - passed - left
+    const extra = passed === items.length ? "" : ` (${[left ? `${left} left out` : "", wrong ? `${wrong} wrong` : ""].filter(Boolean).join(", ")})`
+    return `${passed} of ${items.length || runs}${extra}`
+  }
+
+  const lines = [
+    `| ${header.join(" | ")} |`,
+    `| ${sep.join(" | ")} |`,
+    ...notes.map(n => {
+      const cols = [
+        String(n.n),
+        n.kind,
+        esc(n.text),
+        esc(n.expected),
+        ...(showFirst ? [cell(n.id, "first")] : []),
+        ...(showLater ? [cell(n.id, "later")] : []),
+      ]
+      return `| ${cols.join(" | ")} |`
+    }),
+  ]
+  return lines.join("\n")
+}
+
+// --- Entrypoint ---
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2))
+  if (opts.help) {
+    console.log(`Usage: bun deploy/notes.ts [options]
+  --src <folder>        Source tree to load (repo root or src/ folder; default: this repo)
+  --runs <n>            Runs per note per form (default: 3)
+  --concurrency <n>     Concurrent isolated workers (default: 6)
+  --form <first|later|both>  Which turn form to run (default: both)
+  --only <substr>       Run only notes whose id or kind matches <substr>
+  --model <spec>        Override God model (default: from Ichor API if key exists, else ${DEFAULT_MODEL})
+  --raw <folder>        Directory outside the repo for raw answers
+  --json <file>         Write full JSON summary to <file>
+  --sizes-only          Only measure prompt character sizes (no model calls)`)
+    process.exit(0)
+  }
+
+  const srcDir = resolveSrcDir(opts.src)
+
+  // Worker entrypoints (run inside isolated tmpdir).
+  if (opts.workerSizes) {
+    const res = await runSizesWorker(srcDir, opts.model ?? DEFAULT_MODEL)
+    writeFileSync(process.env.ICHOR_NOTES_RESULT!, JSON.stringify(res))
+    process.exit(0)
+  }
+  if (opts.workerNote && opts.workerForm && opts.workerRun !== undefined) {
+    const note = NOTES.find(n => n.id === opts.workerNote)
+    if (!note) throw new Error(`Unknown note id: ${opts.workerNote}`)
+    const res = await runNoteWorker(srcDir, opts.model ?? DEFAULT_MODEL, note, opts.workerForm, opts.workerRun, opts.rawDir!)
+    writeFileSync(process.env.ICHOR_NOTES_RESULT!, JSON.stringify(res))
+    process.exit(0)
+  }
+
+  // Coordinator mode.
+  const realHome = process.env.HOME ?? "/tmp"
+  const { model, source } = await resolveModel(opts.model, realHome)
+  const rev = gitRev(dirname(srcDir))
+
+  console.log(`Source: ${srcDir} (commit ${rev})`)
+  console.log(`Model:  ${model} (${source})`)
+
+  // Always measure sizes without a model first.
+  const sizes = await spawnWorker<SizesResult>(["--worker-sizes", "--src", srcDir, "--model", model], realHome)
+  console.log(`\nPrompt sizes (GOD fixed constant: ${sizes.godConstantChars} chars, home.ts: ${sizes.hasHomeTs ? "yes" : "no"}):\n`)
+  console.log(formatSizesTable(sizes))
+
+  if (opts.sizesOnly) {
+    if (opts.jsonOut) writeFileSync(opts.jsonOut, JSON.stringify({ model, source, sizes }, null, 2))
+    process.exit(0)
+  }
+
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)
+  const rawDir = resolve(opts.rawDir ?? join(realHome, ".cache", "ichor-notes", `${stamp}-${rev}`))
+  if (rawDir === REPO_ROOT || rawDir.startsWith(`${REPO_ROOT}/`)) {
+    throw new Error(`Raw answers folder must be outside the repository: ${rawDir}`)
+  }
+  mkdirSync(rawDir, { recursive: true })
+  console.log(`\nRaw answers: ${rawDir}`)
+
+  const selectedNotes = opts.only
+    ? NOTES.filter(n => n.id.includes(opts.only!) || n.kind.toLowerCase().includes(opts.only!.toLowerCase()))
+    : NOTES
+  if (!selectedNotes.length) throw new Error(`No notes matched --only "${opts.only}"`)
+
+  const forms: Form[] = opts.form === "both" ? ["first", "later"] : [opts.form]
+  const jobs: { note: NoteSpec; form: Form; run: number }[] = []
+  for (const form of forms) {
+    for (const note of selectedNotes) {
+      for (let run = 1; run <= opts.runs; run++) {
+        jobs.push({ note, form, run })
+      }
+    }
+  }
+
+  console.log(`Running ${jobs.length} measured turns (${selectedNotes.length} notes x ${forms.join("+")} x ${opts.runs} runs, concurrency ${opts.concurrency})...\n`)
+
+  const results: WorkerRunResult[] = []
+  let nextIdx = 0
+  let completed = 0
+  let fatalUnreachable: string | undefined
+
+  async function workerLoop() {
+    while (!fatalUnreachable) {
+      const i = nextIdx++
+      if (i >= jobs.length) return
+      const job = jobs[i]!
+      const res = await spawnWorker<WorkerRunResult>(
+        ["--worker-note", job.note.id, "--worker-form", job.form, "--worker-run", String(job.run), "--src", srcDir, "--model", model, "--raw", rawDir],
+        realHome,
+      )
+      results.push(res)
+      completed++
+      const tag = res.ok ? "PASS" : res.leftOut ? "LEFT" : "FAIL"
+      console.log(`[${String(completed).padStart(3)}/${jobs.length}] ${tag} #${String(job.note.n).padStart(2, "0")} ${job.note.id.padEnd(12)} ${job.form.padEnd(5)} r${job.run} (${(res.durationMs / 1000).toFixed(1)}s)${res.reason ? ` — ${res.reason}` : ""}`)
+      if (res.error?.startsWith("MODEL_UNREACHABLE:")) {
+        fatalUnreachable = res.error
+      }
+    }
+  }
+
+  const workers = Math.max(1, Math.min(opts.concurrency, jobs.length))
+  await Promise.all(Array.from({ length: workers }, () => workerLoop()))
+
+  if (fatalUnreachable) {
+    console.error(`\nModel is not reachable (${fatalUnreachable}). Stopped without substituting another model.`)
+    process.exit(2)
+  }
+
+  // Sort results deterministically.
+  results.sort((a, b) => a.n - b.n || a.form.localeCompare(b.form) || a.run - b.run)
+
+  const summarize = (list: WorkerRunResult[]) => {
+    const passed = list.filter(r => r.ok).length
+    const leftOut = list.filter(r => !r.ok && r.leftOut).length
+    const wrong = list.filter(r => !r.ok && !r.leftOut).length
+    return { total: list.length, passed, leftOut, wrong }
+  }
+  const allSum = summarize(results)
+  const firstSum = summarize(results.filter(r => r.form === "first"))
+  const laterSum = summarize(results.filter(r => r.form === "later"))
+
+  console.log("\n--- Results table ---\n")
+  console.log(formatNotesTable(selectedNotes, results, opts.runs, forms))
+  console.log("\n--- Totals ---")
+  if (forms.includes("first")) console.log(`First turn: ${firstSum.passed}/${firstSum.total} passed, ${firstSum.leftOut} left out, ${firstSum.wrong} wrongly understood`)
+  if (forms.includes("later")) console.log(`Later turn: ${laterSum.passed}/${laterSum.total} passed, ${laterSum.leftOut} left out, ${laterSum.wrong} wrongly understood`)
+  console.log(`Overall:    ${allSum.passed}/${allSum.total} passed, ${allSum.leftOut} left out, ${allSum.wrong} wrongly understood`)
+
+  const summary = {
+    srcDir,
+    rev,
+    model,
+    modelSource: source,
+    runs: opts.runs,
+    forms,
+    rawDir,
+    sizes,
+    totals: { overall: allSum, first: firstSum, later: laterSum },
+    results,
+  }
+  const summaryPath = opts.jsonOut ?? join(rawDir, "summary.json")
+  writeFileSync(summaryPath, JSON.stringify(summary, null, 2))
+  console.log(`\nSummary saved: ${summaryPath}`)
+}
+
+await main()
