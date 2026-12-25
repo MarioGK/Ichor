@@ -30,11 +30,10 @@ const OFFLINE_HTML = `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="color-scheme" content="dark light">
+<meta name="color-scheme" content="dark">
 <title>Ichor — No connection</title>
 <style>
 :root{color-scheme:dark;--ground:#000;--raise:#14161b;--seam:#23262f;--seam-2:#383d49;--text:#eceef3;--dim:#969cab;--blood:#d41328;--bright:#ff5565;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
-@media(prefers-color-scheme:light){:root{color-scheme:light;--ground:#fff;--raise:#eaecf1;--seam:#dee1e8;--seam-2:#bfc4cf;--text:#15171d;--dim:#565c6b;--bright:#b80f24}}
 *{box-sizing:border-box;margin:0;padding:0}
 body{min-height:100dvh;display:grid;align-content:center;justify-items:center;gap:14px;padding:24px;text-align:center;background:var(--ground);color:var(--text)}
 h1{font-size:26px;font-weight:600;letter-spacing:.34em;margin-right:-.34em}

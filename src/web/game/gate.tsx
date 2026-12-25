@@ -7,7 +7,6 @@ import type { Project } from "../../types.ts"
 import { fill, type Target } from "../composer.tsx"
 import { feel } from "../effects/feel.ts"
 import { clearNotice, clearWrong, holds, order, type State } from "../live.ts"
-import { useTheme } from "../plate.ts"
 import { go, mark, short, Tile } from "../ui.tsx"
 import { SvgArt } from "./art.tsx"
 import { Button, Tag } from "./kit.tsx"
@@ -17,22 +16,8 @@ import "./gate.css"
 
 const TITLE_SENTENCE = "Say what you want. Your God gets it built, tested and live."
 
-export function useArtTone(): SigilTone {
-  const mediaTheme = useTheme()
-  const [explicit, setExplicit] = useState<string | undefined>(() =>
-    typeof document !== "undefined" ? document.documentElement.dataset.theme : undefined,
-  )
-  useEffect(() => {
-    if (typeof document === "undefined" || typeof MutationObserver === "undefined") return
-    const sync = () => setExplicit(document.documentElement.dataset.theme)
-    sync()
-    const obs = new MutationObserver(sync)
-    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] })
-    return () => obs.disconnect()
-  }, [])
-  const theme = explicit === "light" || explicit === "dark" ? explicit : mediaTheme
-  return theme === "light" ? "light" : "dark"
-}
+/** Ichor is always dark. */
+export const useArtTone = (): SigilTone => "dark"
 
 function SceneArt({ kind, tone }: { kind: EmptySceneName; tone: SigilTone }) {
   return <div className="gt-scene" aria-hidden="true"><SvgArt svg={emptyScene(kind, { tone })} /></div>
