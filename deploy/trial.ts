@@ -1030,54 +1030,58 @@ try {
 
   await scenario("failed check goes back to builder in same thread and only checked commit is merged", async c => {
     const p = c.project({ push: "alone" })
-    let builderThread = "", builderBranch = "", checkedCommit = "", builderWorktree = ""
+    let builderThread = "", builderBranch = "", checkedCommit = "", builderWorktree = "", t1Checks = 0
     c.agent(byRole({
       leader: json({
-        summary: "Write calc.txt with 42.",
+        summary: "Write calc.txt with 42 and extra.txt.",
         hard: 1,
         tasks: [
           { n: 1, title: "Write calc", brief: "Write 42 to calc.txt", role: "builder", done_means: "calc.txt says 42", files: ["calc.txt"], after: [] },
+          { n: 2, title: "Write extra", brief: "Write ok to extra.txt", role: "builder", done_means: "extra.txt says ok", files: ["extra.txt"], after: [1] },
         ],
         tests: ["calc.txt says 42"],
         ask: false,
       }),
-      builder: [
-        t => {
+      builder: t => {
+        if (t.title.includes("Write extra")) {
+          t.write("extra.txt", "ok\n")
+          t.ship("Write extra.txt")
+          return json({ done: true, summary: "Wrote extra.txt", checks: [{ what: "cat extra.txt", passed: true, saw: "ok" }] })
+        }
+        if (t.turn === 1) {
           builderThread = t.thread
           builderBranch = t.branch
           builderWorktree = t.worktree
           t.write("calc.txt", "41\n")
           t.ship("Write 41")
           return json({ done: true, summary: "Wrote calc.txt (41)", checks: [{ what: "cat calc.txt", passed: true, saw: "41" }] })
-        },
-        t => {
-          need(t.thread === builderThread && t.turn === 2, `Expected repair in same thread (${builderThread}, turn 2), got ${t.thread} turn ${t.turn}.`)
-          need(t.message.includes("calc.txt says 41 instead of 42"), "Builder must receive the check's failure reason.")
-          t.write("calc.txt", "42\n")
-          checkedCommit = t.ship("Fix calc.txt to 42")
-          return json({ done: true, summary: "Fixed calc.txt to 42", checks: [{ what: "cat calc.txt", passed: true, saw: "42" }] })
-        },
-      ],
-      check: [
-        t => {
+        }
+        need(t.thread === builderThread && t.turn === 2, `Expected repair in same thread (${builderThread}, turn 2), got ${t.thread} turn ${t.turn}.`)
+        need(t.message.includes("calc.txt says 41 instead of 42"), "Builder must receive the check's failure reason.")
+        t.write("calc.txt", "42\n")
+        checkedCommit = t.ship("Fix calc.txt to 42")
+        return json({ done: true, summary: "Fixed calc.txt to 42", checks: [{ what: "cat calc.txt", passed: true, saw: "42" }] })
+      },
+      check: t => {
+        if (t.title.includes("[T2][CHECK]")) return passCheck
+        t1Checks++
+        if (t1Checks === 1) {
           need(t.title.includes("[CHECK]"), `Expected [CHECK] title, got ${t.title}.`)
           need(t.model === defaultModels.helper, `Expected helper model, got ${t.model}.`)
           return json({ passed: false, checks: [{ what: "cat calc.txt", passed: false, saw: "41" }], problems: ["calc.txt says 41 instead of 42"] })
-        },
-        () => {
-          // Simulate an extra commit pushed to the builder's branch AFTER t.commit was resolved.
-          writeFileSync(join(builderWorktree, "unverified.txt"), "should not be merged\n")
-          gitCmd(["add", "unverified.txt"], builderWorktree)
-          gitCmd(["commit", "-q", "-m", "Late unverified push"], builderWorktree)
-          gitCmd(["push", "-q", "origin", `HEAD:${builderBranch}`], builderWorktree)
-          return json({ passed: true, checks: [{ what: "cat calc.txt", passed: true, saw: "42" }], problems: [] })
-        },
-      ],
+        }
+        // Simulate an extra commit pushed to the builder's branch AFTER t.commit was resolved.
+        writeFileSync(join(builderWorktree, "unverified.txt"), "should not be merged\n")
+        gitCmd(["add", "unverified.txt"], builderWorktree)
+        gitCmd(["commit", "-q", "-m", "Late unverified push"], builderWorktree)
+        gitCmd(["push", "-q", "origin", `HEAD:${builderBranch}`], builderWorktree)
+        return json({ passed: true, checks: [{ what: "cat calc.txt", passed: true, saw: "42" }], problems: [] })
+      },
       judge: json({ passed: true, evidence: ["calc.txt says 42"], problems: [] }),
     }))
     const q = c.post(p, { title: "Calculate 42", goal: "calc.txt says 42" })
     const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
-    const [task] = c.tasks(q.id)
+    const task = c.tasks(q.id).find(t => t.n === 1)
     need(task && task.commit === checkedCommit, `Expected task.commit ${checkedCommit}, saw ${task?.commit}.`)
     need(task.checked && task.checked.length > 0, "Expected task.checked summary.")
     need(task.tried?.length === 1 && task.tried[0]!.includes("41 instead of 42"), "task.tried must record the failed check.")
@@ -1361,30 +1365,36 @@ try {
 
   await scenario("check without a usable answer retries once then proceeds with note for Judge", async c => {
     const p = c.project({ push: "alone" })
+    let t1Checks = 0
     c.agent(byRole({
       leader: json({
-        summary: "Write note.txt.",
+        summary: "Write note.txt and extra.txt.",
         hard: 1,
-        tasks: [{ n: 1, title: "Write note", brief: "Create note.txt", role: "builder", done_means: "note.txt exists", files: ["note.txt"], after: [] }],
+        tasks: [
+          { n: 1, title: "Write note", brief: "Create note.txt", role: "builder", done_means: "note.txt exists", files: ["note.txt"], after: [] },
+          { n: 2, title: "Write extra", brief: "Create extra.txt", role: "builder", done_means: "extra.txt exists", files: ["extra.txt"], after: [1] },
+        ],
         tests: ["note.txt exists"],
         ask: false,
       }),
       builder: t => {
-        t.write("note.txt", "hello\n")
-        t.ship("Add note.txt")
-        return json({ done: true, summary: "Created note.txt", checks: [{ what: "cat note.txt", passed: true, saw: "hello" }] })
+        const file = t.title.includes("extra") ? "extra.txt" : "note.txt"
+        t.write(file, file === "note.txt" ? "hello\n" : "ok\n")
+        t.ship(`Add ${file}`)
+        return json({ done: true, summary: `Created ${file}`, checks: [{ what: `cat ${file}`, passed: true, saw: file === "note.txt" ? "hello" : "ok" }] })
       },
-      check: [
-        "Looks good to me, forgot JSON!",
-        "Still no usable JSON block here.",
-      ],
+      check: t => {
+        if (t.title.includes("[T2][CHECK]")) return passCheck
+        t1Checks++
+        return t1Checks === 1 ? "Looks good to me, forgot JSON!" : "Still no usable JSON block here."
+      },
       judge: json({ passed: true, evidence: ["note.txt exists and says hello"], problems: [] }),
     }))
     const q = c.post(p, { title: "Unusable check answers", goal: "note.txt exists on main" })
     const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
-    const checks = c.turns.filter(t => t.title.includes("[CHECK]"))
-    need(checks.length === 2, `Expected 2 helper check attempts, saw ${checks.length}.`)
-    const [task] = c.tasks(q.id)
+    const checks = c.turns.filter(t => t.title.includes("[T1][CHECK]"))
+    need(checks.length === 2, `Expected 2 helper check attempts for T1, saw ${checks.length}.`)
+    const task = c.tasks(q.id).find(t => t.n === 1)
     need(task?.state === "done" && !!task.checked && /nobody else checked/i.test(task.checked), `Expected task.checked note, got: ${task?.checked}`)
     need(done.state === "delivered" && c.mainFile(p, "note.txt") === "hello\n", "Quest must still go to Judge and deliver.")
     need(done.events?.filter(e => e.what === "lost" && e.who === "check" && e.cause === "answer").length === 2, "Unusable check answers must emit lost events with cause='answer'.")
@@ -2036,7 +2046,7 @@ try {
     need(doneB.state === "delivered", "Quest B must deliver.")
     need(firstThread && secondThread === firstThread, `Expected conflict retry in same thread (${firstThread}), got ${secondThread}.`)
     need(secondPrompt.includes(`origin/ichor/q${qB.n}`) && secondPrompt.includes("shared.txt") && secondPrompt.includes("keep both sides"), `Expected merge instructions in same-thread prompt, got:\n${secondPrompt}`)
-    need(bChecks === 2, `New commit after merge must be checked again (expected 2 checks, saw ${bChecks}).`)
+    need(bChecks === 0, `Single-builder quest needs no helper check (expected 0 checks, saw ${bChecks}).`)
     const [bTask] = c.tasks(qB.id)
     need(bTask && bTask.tries === 1 && !bTask.tried?.length, `Builder merge conflict must not count as a failed try, got tries=${bTask?.tries} tried=${JSON.stringify(bTask?.tried)}.`)
     need(c.mainFile(p, "shared.txt") === "from-A\nfrom-B\n", `Both sides must be on main, got: ${c.mainFile(p, "shared.txt")}`)
@@ -2244,8 +2254,7 @@ try {
     need(repairPrompt.includes(`quest ${q.n}`) && repairPrompt.includes("Brief repair quest"), `Repair prompt must hold quest number and title:\n${repairPrompt}`)
     need(repairPrompt.includes(PROBLEM) && repairPrompt.includes("app.txt") && repairPrompt.includes(repairBranch) && repairPrompt.includes(`origin/ichor/q${q.n}`),
       `Repair prompt must hold problem, files, own branch and quest branch:\n${repairPrompt}`)
-    need(repairCheckPrompt && !repairCheckPrompt.includes(GOAL) && repairCheckPrompt.includes(PROBLEM) && repairCheckPrompt.includes("app.txt"),
-      `Check prompt for repair task must omit goal and include problem and files:\n${repairCheckPrompt}`)
+    need(!repairCheckPrompt, `Repair after Judge must not run a helper check, saw:\n${repairCheckPrompt}`)
 
     // Also verify a merge repair prompt includes one line each for both quests and lacks the goal.
     const p2 = c.project({ push: "alone" }, { "m.txt": "base\n" })
@@ -2262,9 +2271,6 @@ try {
       builder: t => {
         t.write("m.txt", "ours\n")
         t.ship("Write ours")
-        return json({ done: true, summary: "Wrote ours", checks: [{ what: "cat m.txt", passed: true, saw: "ours" }] })
-      },
-      check: () => {
         if (!pushedOther) {
           pushedOther = true
           const dir = `${root}/repos/merge-prompt-${Date.now()}`
@@ -2274,8 +2280,9 @@ try {
           gitCmd(["push", "-q", "origin", "main"], dir)
           rmSync(dir, { recursive: true, force: true })
         }
-        return passCheck
+        return json({ done: true, summary: "Wrote ours", checks: [{ what: "cat m.txt", passed: true, saw: "ours" }] })
       },
+      check: passCheck,
       repair: t => {
         mergePrompt = t.message
         t.git("fetch", "-q", "origin")
@@ -2980,39 +2987,48 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
 
   await scenario("failed check while builder server is off resumes with pushed and parked files", async c => {
     const p = c.project({ push: "alone" })
-    let builderThread = "", builderServer = ""
+    let builderThread = "", builderServer = "", t1Build = 0, t1Check = 0
     let sawNewThread = false, sawPushed = false, sawParked = false, sawUnfinishedPrompt = false, sawReason = false
     c.agent(byRole({
       leader: json({
-        summary: "Write pushed.txt and parked.txt.",
+        summary: "Write pushed.txt, parked.txt and extra.txt.",
         hard: 1,
-        tasks: [{ n: 1, title: "Write feature", brief: "Create pushed.txt with v2 and keep parked.txt", role: "builder", done_means: "pushed.txt says pushed-v2 and parked.txt is kept", files: ["pushed.txt", "parked.txt"], after: [] }],
+        tasks: [
+          { n: 1, title: "Write feature", brief: "Create pushed.txt with v2 and keep parked.txt", role: "builder", done_means: "pushed.txt says pushed-v2 and parked.txt is kept", files: ["pushed.txt", "parked.txt"], after: [] },
+          { n: 2, title: "Write extra", brief: "Create extra.txt", role: "builder", done_means: "extra.txt exists", files: ["extra.txt"], after: [1] },
+        ],
         tests: ["pushed.txt says pushed-v2 and parked.txt exists"],
         ask: false,
       }),
-      builder: [
-        t => {
+      builder: t => {
+        if (t.title.includes("Write extra")) {
+          t.write("extra.txt", "ok\n")
+          t.ship("Push extra.txt")
+          return json({ done: true, summary: "Pushed extra.txt", checks: [{ what: "cat extra.txt", passed: true, saw: "ok" }] })
+        }
+        t1Build++
+        if (t1Build === 1) {
           builderThread = t.thread
           t.write("pushed.txt", "pushed-v1\n")
           t.ship("Push pushed.txt v1")
           // Leave an uncommitted file in the worktree to be parked when the server goes off.
           t.write("parked.txt", "parked-wip\n")
           return json({ done: true, summary: "Pushed pushed.txt", checks: [{ what: "cat pushed.txt", passed: true, saw: "pushed-v1" }] })
-        },
-        t => {
-          sawNewThread = t.thread !== builderThread && t.turn === 1
-          sawPushed = existsSync(join(t.worktree, "pushed.txt")) && readFileSync(join(t.worktree, "pushed.txt"), "utf8") === "pushed-v1\n"
-          sawParked = existsSync(join(t.worktree, "parked.txt")) && readFileSync(join(t.worktree, "parked.txt"), "utf8") === "parked-wip\n"
-          sawUnfinishedPrompt = /unfinished work/i.test(t.message) && t.message.includes("-parked")
-          sawReason = t.message.includes("pushed.txt needs v2")
-          t.write("pushed.txt", "pushed-v2\n")
-          t.ship("Fix pushed.txt to v2 keeping parked.txt")
-          return json({ done: true, summary: "Fixed pushed.txt and kept parked.txt", checks: [{ what: "cat pushed.txt", passed: true, saw: "pushed-v2" }] })
-        },
-      ],
-      check: [
-        async () => {
-          const builderRun = c.tasks(q.id)[0]?.run
+        }
+        sawNewThread = t.thread !== builderThread && t.turn === 1
+        sawPushed = existsSync(join(t.worktree, "pushed.txt")) && readFileSync(join(t.worktree, "pushed.txt"), "utf8") === "pushed-v1\n"
+        sawParked = existsSync(join(t.worktree, "parked.txt")) && readFileSync(join(t.worktree, "parked.txt"), "utf8") === "parked-wip\n"
+        sawUnfinishedPrompt = /unfinished work/i.test(t.message) && t.message.includes("-parked")
+        sawReason = t.message.includes("pushed.txt needs v2")
+        t.write("pushed.txt", "pushed-v2\n")
+        t.ship("Fix pushed.txt to v2 keeping parked.txt")
+        return json({ done: true, summary: "Fixed pushed.txt and kept parked.txt", checks: [{ what: "cat pushed.txt", passed: true, saw: "pushed-v2" }] })
+      },
+      check: async t => {
+        if (t.title.includes("[T2][CHECK]")) return passCheck
+        t1Check++
+        if (t1Check === 1) {
+          const builderRun = c.tasks(q.id).find(x => x.n === 1)?.run
           need(builderRun, "Expected builder run on task before check fails.")
           builderServer = builderRun.server
           const srv = c.store.get("server", builderServer)!
@@ -3021,9 +3037,9 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
           // Turn off the builder's server while the check fails.
           c.store.save("server", { ...srv, on: false })
           return json({ passed: false, checks: [{ what: "cat pushed.txt", passed: false, saw: "pushed-v1" }], problems: ["pushed.txt needs v2"] })
-        },
-        passCheck,
-      ],
+        }
+        return passCheck
+      },
       judge: json({ passed: true, evidence: ["pushed.txt says pushed-v2 and parked.txt is present"], problems: [] }),
     }))
     const q = c.post(p, { title: "Check fail with server off", goal: "pushed.txt says pushed-v2 and parked.txt exists" })
@@ -3119,15 +3135,17 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
       builder: t => {
         t.write("note.txt", "ours\n")
         t.ship("Write note.txt")
+        other()
         return json({ done: true, summary: "Wrote note.txt", checks: [{ what: "cat note.txt", passed: true, saw: "ours" }] })
       },
-      check: () => { other(); return passCheck },
+      check: passCheck,
       repair: t => {
         need(t.message.includes("no longer merges"), "The repair must be told that it is about a merge.")
         t.git("fetch", "-q", "origin")
         t.git("merge", "-q", "-X", "ours", "-m", "Merge main", "origin/main")
         t.write("note.txt", "ours\n")
         t.git("push", "-q", "origin", `HEAD:refs/heads/${t.branch}`)
+        other()
         return json({ done: true, summary: "Merged main", checks: [{ what: "cat note.txt", passed: true, saw: "ours" }] })
       },
       judge: json({ passed: true, evidence: ["note.txt says ours"], problems: [] }),
@@ -3297,9 +3315,12 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     c.agent(byRole({
       leader: [
         json({
-          summary: "Write one.txt.",
+          summary: "Write one.txt and extra.txt.",
           hard: 1,
-          tasks: [{ n: 1, title: "Write one", brief: "Create one.txt", role: "builder", done_means: "one.txt says ok", files: ["one.txt"], after: [] }],
+          tasks: [
+            { n: 1, title: "Write one", brief: "Create one.txt", role: "builder", done_means: "one.txt says ok", files: ["one.txt"], after: [] },
+            { n: 2, title: "Write extra", brief: "Create extra.txt", role: "builder", done_means: "extra.txt says ok", files: ["extra.txt"], after: [1] },
+          ],
           tests: ["one.txt says ok"],
           ask: false,
         }),
@@ -3312,13 +3333,14 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
         }),
       ],
       builder: t => {
-        const file = t.title.includes("two") ? "two.txt" : "one.txt"
+        const file = t.title.includes("two") ? "two.txt" : t.title.includes("extra") ? "extra.txt" : "one.txt"
         const val = t.turn === 1 && file === "one.txt" ? "bad" : "ok"
         t.write(file, `${val}\n`)
         t.ship(`Write ${file} (${val})`)
         return json({ done: true, summary: `Wrote ${file} (${val})`, checks: [{ what: `cat ${file}`, passed: true, saw: val }] })
       },
-      check: () => {
+      check: t => {
+        if (t.title.includes("[T2][CHECK]")) return passCheck
         checkCall++
         if (checkCall === 1) return json({ passed: false, checks: [], problems: ["one.txt said bad instead of ok"] })
         return passCheck
@@ -3851,9 +3873,6 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
       builder: t => {
         t.write("shared.txt", "ours\n")
         t.ship("Write ours")
-        return json({ done: true, summary: "Wrote ours", checks: [{ what: "cat shared.txt", passed: true, saw: "ours" }] })
-      },
-      check: () => {
         if (!pushedExt) {
           pushedExt = true
           const dir = `${root}/repos/ext-other-${Date.now()}`
@@ -3863,8 +3882,9 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
           gitCmd(["push", "-q", "origin", "main"], dir)
           rmSync(dir, { recursive: true, force: true })
         }
-        return passCheck
+        return json({ done: true, summary: "Wrote ours", checks: [{ what: "cat shared.txt", passed: true, saw: "ours" }] })
       },
+      check: passCheck,
       repair: t => {
         t.git("fetch", "-q", "origin")
         try { t.git("merge", "-q", "--no-edit", "origin/main") } catch {}
@@ -4228,18 +4248,26 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     const longHelperProblem = `HELPER_START ${"diff ".repeat(620)}TAIL_HELPER_3100`
     const longShortSaw = `SHORT_START ${"output ".repeat(440)}TAIL_SHORT_3100`
     need(longJudgeFinding.length > 3_000 && longHelperProblem.length > 3_000 && longShortSaw.length > 3_000, "Test findings must exceed 3,000 chars.")
-    let judgeCall = 0, shortCall = 0, t1CheckCall = 0
-    let builderRedoPrompt = "", repair1Prompt = "", check1Prompt = "", repair2Prompt = "", check2Prompt = ""
+    let judgeCall = 0, shortCall = 0, t1CheckCall = 0, repairCall = 0
+    let builderRedoPrompt = "", repair1Prompt = "", repair2Prompt = "", repairChecks = 0
 
     c.agent(byRole({
       leader: json({
-        summary: "Edit top of shared.txt.",
+        summary: "Edit top of shared.txt and add extra.txt.",
         hard: 1,
-        tasks: [{ n: 1, title: "Edit top", brief: "Change top line", role: "builder", done_means: "shared.txt updated", files: ["shared.txt"], after: [] }],
+        tasks: [
+          { n: 1, title: "Edit top", brief: "Change top line", role: "builder", done_means: "shared.txt updated", files: ["shared.txt"], after: [] },
+          { n: 2, title: "Add extra", brief: "Create extra.txt", role: "builder", done_means: "extra.txt exists", files: ["extra.txt"], after: [1] },
+        ],
         tests: ["shared.txt updated"],
         ask: false,
       }),
       builder: t => {
+        if (t.title.includes("Add extra")) {
+          t.write("extra.txt", "ok\n")
+          t.ship("Add extra.txt")
+          return json({ done: true, summary: "Added extra.txt", checks: [{ what: "cat extra.txt", passed: true, saw: "ok" }] })
+        }
         if (t.turn === 2) builderRedoPrompt = t.message
         const cur = readFileSync(join(t.worktree, "shared.txt"), "utf8")
         t.write("shared.txt", t.turn === 1 ? cur.replace("top\n", "v0\n") : cur.replace("v0\n", "v1\n"))
@@ -4251,8 +4279,7 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
           t1CheckCall++
           if (t1CheckCall === 1) return json({ passed: false, checks: [{ what: "bun test", passed: false, saw: "failed" }], problems: [longHelperProblem] })
         }
-        if (t.title.includes("[T2][CHECK]")) check1Prompt = t.message
-        if (t.title.includes("[T3][CHECK]")) check2Prompt = t.message
+        if (t.title.includes("[T3][CHECK]") || t.title.includes("[T4][CHECK]")) repairChecks++
         if (!t.title.includes("[T")) {
           shortCall++
           return json({ passed: false, checks: [{ what: "bun test", passed: false, saw: longShortSaw }], problems: [] })
@@ -4260,10 +4287,11 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
         return passCheck
       },
       repair: t => {
-        if (t.title.includes("[T2]")) repair1Prompt = t.message
-        if (t.title.includes("[T3]")) repair2Prompt = t.message
+        repairCall++
+        if (repairCall === 1) repair1Prompt = t.message
+        if (repairCall === 2) repair2Prompt = t.message
         const cur = readFileSync(join(t.worktree, "shared.txt"), "utf8")
-        t.write("shared.txt", cur.replace(/v\d\n/, t.title.includes("[T2]") ? "v2\n" : "v3\n"))
+        t.write("shared.txt", cur.replace(/v\d\n/, repairCall === 1 ? "v2\n" : "v3\n"))
         t.ship(`Repair ${t.title}`)
         return json({ done: true, summary: "Repaired", checks: [{ what: "cat shared.txt", passed: true, saw: "ok" }] })
       },
@@ -4289,17 +4317,13 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
 
     const q = c.post(p, { title: "Long finding test", goal: "shared.txt works" })
     const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
-    need(t1CheckCall === 2 && judgeCall === 3 && shortCall === 1, `Expected 2 T1 checks, 3 judge calls and 1 short check, saw t1Check=${t1CheckCall} judge=${judgeCall} short=${shortCall}.`)
+    need(t1CheckCall === 2 && judgeCall === 3 && shortCall === 1 && repairChecks === 0, `Expected 2 T1 checks, 3 judge calls, 1 short check and 0 repair checks, saw t1Check=${t1CheckCall} judge=${judgeCall} short=${shortCall} repairChecks=${repairChecks}.`)
     need(builderRedoPrompt.includes("HELPER_START") && builderRedoPrompt.includes("TAIL_HELPER_3100"),
       "Builder helper check 3,000+ char problem must reach builder redo prompt in full.")
     need(repair1Prompt.includes("LONG_START") && repair1Prompt.includes("TAIL_JUDGE_3100") && repair1Prompt.includes("(hidden)") && !repair1Prompt.includes(secret),
       "Judge 3,000+ char finding must reach repair prompt in full with secret hidden.")
-    need(check1Prompt.includes("LONG_START") && check1Prompt.includes("TAIL_JUDGE_3100") && !check1Prompt.includes(secret),
-      "Judge 3,000+ char finding must reach helper check prompt in full with secret hidden.")
     need(repair2Prompt.includes("SHORT_START") && repair2Prompt.includes("TAIL_SHORT_3100"),
       "Short check 3,000+ char failed check must reach repair prompt in full.")
-    need(check2Prompt.includes("SHORT_START") && check2Prompt.includes("TAIL_SHORT_3100"),
-      "Short check 3,000+ char failed check must reach helper check prompt in full.")
     need(done.findings?.some(f => f.text.includes("TAIL_JUDGE_3100")) && done.findings?.some(f => f.text.includes("TAIL_SHORT_3100")),
       "Both long findings must be kept in full on quest.findings.")
   })
@@ -4912,6 +4936,116 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
       need(stuck.findings?.length === 2 && stuck.findings[0]!.rounds.join(",") === "1,3" && stuck.findings[0]!.open,
         `Part F expected round 3 repeat to reopen #1, got ${JSON.stringify(stuck.findings)}`)
     }
+  })
+
+  await scenario("no helper check when the Judge comes next", async c => {
+    const p = c.project({ push: "alone" })
+    let buildTries = 0, judgeCalls = 0
+    c.agent(byRole({
+      leader: json({
+        summary: "Write solo.txt.",
+        hard: 1,
+        tasks: [
+          { n: 1, title: "Write solo", brief: "Write v2 to solo.txt", role: "builder", done_means: "solo.txt says v2", files: ["solo.txt"], after: [] },
+        ],
+        tests: ["solo.txt says v2"],
+        ask: false,
+      }),
+      builder: t => {
+        buildTries++
+        if (buildTries === 1) {
+          t.write("solo.txt", "broken\n")
+          t.ship("Write broken solo.txt")
+          return json({ done: true, summary: "Tried solo.txt", checks: [{ what: "bun run check", passed: false, saw: "failed test" }] })
+        }
+        t.write("solo.txt", "v1\n")
+        t.ship("Write v1 solo.txt")
+        return json({ done: true, summary: "Wrote solo.txt", checks: [{ what: "bun run check", passed: true, saw: "ok" }] })
+      },
+      repair: t => {
+        t.write("solo.txt", "v2\n")
+        t.ship("Repair solo.txt to v2")
+        return json({ done: true, summary: "Repaired solo.txt", checks: [{ what: "bun run check", passed: true, saw: "ok" }] })
+      },
+      check: () => { throw new Error("No helper check should run when the Judge comes next.") },
+      judge: () => {
+        judgeCalls++
+        if (judgeCalls === 1) return json({ passed: false, evidence: ["solo.txt says v1"], findings: [{ text: "solo.txt must say v2", stops: "must", was: 0 }] })
+        return json({ passed: true, evidence: ["solo.txt says v2"], problems: [] })
+      },
+    }))
+    const q = c.post(p, { title: "Solo builder skips helper check", goal: "solo.txt says v2" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(buildTries === 2, `Expected builder to redo after failed own check, saw ${buildTries} tries.`)
+    need(judgeCalls === 2, `Expected 2 Judge calls, saw ${judgeCalls}.`)
+    const checkTurns = c.turns.filter(t => t.title.includes("[CHECK]"))
+    need(checkTurns.length === 0, `Expected no [CHECK] turns, saw ${checkTurns.map(t => t.title).join(", ")}.`)
+    need(!(done.events ?? []).some(e => e.what === "check"), "Quest events must contain no check event.")
+    const tasks = c.tasks(q.id)
+    need(tasks.length === 2 && tasks.every(t => t.state === "done" && t.checked === "Nobody else checked it: the Judge tries exactly this next."),
+      `Expected both tasks done with skip note, got ${JSON.stringify(tasks.map(t => ({ n: t.n, state: t.state, checked: t.checked })))}`)
+    need(c.mainFile(p, "solo.txt") === "v2\n", `Expected solo.txt to say v2, got ${c.mainFile(p, "solo.txt")}`)
+  })
+
+  await scenario("a branch that does not merge goes back without a check", async c => {
+    const p = c.project({ push: "alone" }, { "shared.txt": "base\n" })
+    let questId = "", t2Turn = 0, t2FirstThread = "", t2SecondThread = "", t2SecondPrompt = "", t2Checks = 0, t2CheckedBeforeRetry = false
+    c.agent(byRole({
+      leader: json({
+        summary: "Two parallel builders edit shared.txt.",
+        hard: 1,
+        tasks: [
+          { n: 1, title: "Parallel one", brief: "Write line one to shared.txt", role: "builder", done_means: "shared.txt has one", files: [], after: [] },
+          { n: 2, title: "Parallel two", brief: "Write line two to shared.txt", role: "builder", done_means: "shared.txt has one and two", files: [], after: [] },
+        ],
+        tests: ["shared.txt has one and two"],
+        ask: false,
+      }),
+      builder: async t => {
+        if (t.title.includes("Parallel one")) {
+          t.write("shared.txt", "one\n")
+          t.ship("Task one writes one")
+          return json({ done: true, summary: "Wrote one", checks: [{ what: "cat shared.txt", passed: true, saw: "one" }] })
+        }
+        t2Turn++
+        if (t2Turn === 1) {
+          t2FirstThread = t.thread
+          for (const end = Date.now() + 20_000; Date.now() < end; await Bun.sleep(30)) {
+            if (questId && c.tasks(questId).find(x => x.n === 1)?.state === "done") break
+          }
+          t.write("shared.txt", "two-only\n")
+          t.ship("Task two conflicting commit")
+          return json({ done: true, summary: "Wrote two", checks: [{ what: "cat shared.txt", passed: true, saw: "two-only" }] })
+        }
+        t2SecondThread = t.thread
+        t2SecondPrompt = t.message
+        if (t2Checks > 0) t2CheckedBeforeRetry = true
+        t.git("fetch", "-q", "origin")
+        const qDoc = c.store.get("quest", questId)!
+        try { t.git("merge", "-q", "--no-edit", `origin/ichor/q${qDoc.n}`) } catch {}
+        t.write("shared.txt", "one\ntwo\n")
+        t.ship("Task two merged both sides")
+        return json({ done: true, summary: "Merged both", checks: [{ what: "cat shared.txt", passed: true, saw: "one two" }] })
+      },
+      check: t => {
+        if (t.title.includes("[T2][CHECK]")) t2Checks++
+        return passCheck
+      },
+      judge: json({ passed: true, evidence: ["shared.txt has one and two"], problems: [] }),
+    }))
+    const q = c.post(p, { title: "Conflict skips check", goal: "shared.txt has one and two" })
+    questId = q.id
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(!t2CheckedBeforeRetry, "Conflicting first commit of task 2 must not be checked before going back.")
+    need(t2Checks === 1, `Expected exactly 1 check for task 2 (only its merged commit), saw ${t2Checks}.`)
+    need(t2FirstThread && t2SecondThread === t2FirstThread, `Expected task 2 merge retry in same thread (${t2FirstThread}), got ${t2SecondThread}.`)
+    need(t2SecondPrompt.includes(`origin/ichor/q${q.n}`) && t2SecondPrompt.includes("shared.txt") && t2SecondPrompt.includes("keep both sides"),
+      `Expected merge instructions in task 2 retry prompt, got:\n${t2SecondPrompt}`)
+    const t2 = c.tasks(q.id).find(t => t.n === 2)
+    need(t2 && t2.tries === 1 && !t2.tried?.length, `Task 2 merge conflict must keep tries=1, got tries=${t2?.tries} tried=${JSON.stringify(t2?.tried)}.`)
+    need((done.events ?? []).some(e => e.what === "again" && e.n === 2 && e.cause === "merge" && e.from === "task"),
+      "Expected again event with cause='merge' and from='task' for task 2.")
+    need(c.mainFile(p, "shared.txt") === "one\ntwo\n", `Expected shared.txt to have one and two, got ${c.mainFile(p, "shared.txt")}`)
   })
 } finally {
   cleanup()

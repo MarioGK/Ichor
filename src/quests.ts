@@ -84,6 +84,8 @@ export type KeptTask = Task & {
   mergeTries?: number
   /** Merge task context (one line about what the other change wanted). */
   merge?: { other?: string }
+  /** Commit already verified with git merge-tree before starting a helper check. */
+  mergeOk?: string
   /** Number of quest words when a repair task was made, so only newer words are shown. */
   wordsAt?: number
   /** Previous run whose unfinished work may be parked, after a limit or lost server. */
@@ -377,6 +379,15 @@ const sameWants = (a: Quest["wants"], b: Quest["wants"]) =>
     && a.models.every((x, i) => x.model === b.models[i]?.model && x.until === b.models[i]?.until))
 const sameWait = (q: Quest, w: Wait) => q.why === w.wait && sameWants(q.wants, w.wants)
 
+const SKIP_CHECK = "Nobody else checked it: the Judge tries exactly this next."
+
+/** Whether a helper check should run on `t` before merging into the quest branch. */
+function needsCheck(q: Quest, t: Task, tasks = tasksOf(q)): boolean {
+  if (tasks.filter(x => (x.role ?? "builder") === "builder").length <= 1) return false
+  if (t.role === "repair" && ((q.events ?? []).some(e => e.what === "judge") || tasks.every(x => x.id === t.id || x.state === "done"))) return false
+  return true
+}
+
 /** What a working quest still waits for across its tasks: a model choice comes before full servers or git. */
 function currentWait(p: Project, q: Quest): Wait | undefined {
   if (q.state !== "working") return
@@ -390,7 +401,7 @@ function currentWait(p: Project, q: Quest): Wait | undefined {
         if (m.wants) return m
         owner ??= m
       }
-    } else if (t.state === "running" && t.run?.ended && t.commit && !t.checked && (!t.check || t.check.ended)) {
+    } else if (t.state === "running" && t.run?.ended && t.commit && !t.checked && (!t.check || t.check.ended) && needsCheck(q, t, tasks)) {
       const m = pick(p, "helper", { instead: q.instead })
       if ("wait" in m) {
         if (m.wants) return m
@@ -638,7 +649,7 @@ export function add(quest: Quest, text: string, media?: string[]): Quest {
     for (const t of tasks) if (t.state !== "done") {
       if (t.run && !t.run.ended) void halt(t.run)
       if (t.check && !t.check.ended) void halt(t.check)
-      save("task", { ...t, state: "waiting", tries: 0, tried: undefined, why: undefined, commit: undefined, checked: undefined, checks: undefined, shots: undefined, result: undefined, checkTries: 0, checkStarts: 0, retryRun: undefined, retryMerge: undefined, mergeTries: 0, parked: undefined, run: t.run && over(t.run), check: t.check && over(t.check) } as KeptTask)
+      save("task", { ...t, state: "waiting", tries: 0, tried: undefined, why: undefined, commit: undefined, mergeOk: undefined, checked: undefined, checks: undefined, shots: undefined, result: undefined, checkTries: 0, checkStarts: 0, retryRun: undefined, retryMerge: undefined, mergeTries: 0, parked: undefined, run: t.run && over(t.run), check: t.check && over(t.check) } as KeptTask)
     }
     const leftTexts = leftProblems(q)
     if (leftTexts.length) addRepairTask(base, leftTexts, { files: q.left?.files })
@@ -699,7 +710,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     for (const t of tasks) if (t.state !== "done") {
       if (t.run) void (t.run.ended ? settle(t.run) : halt(t.run))
       if (t.check) void (t.check.ended ? settle(t.check) : halt(t.check))
-      save("task", { ...t, state: "waiting", tries: 0, tried: undefined, why: undefined, commit: undefined, checked: undefined, checks: undefined, shots: undefined, result: undefined, checkTries: 0, checkStarts: 0, retryRun: undefined, retryMerge: undefined, mergeTries: 0, parked: undefined, run: t.run && over(t.run), check: t.check && over(t.check) } as KeptTask)
+      save("task", { ...t, state: "waiting", tries: 0, tried: undefined, why: undefined, commit: undefined, mergeOk: undefined, checked: undefined, checks: undefined, shots: undefined, result: undefined, checkTries: 0, checkStarts: 0, retryRun: undefined, retryMerge: undefined, mergeTries: 0, parked: undefined, run: t.run && over(t.run), check: t.check && over(t.check) } as KeptTask)
     }
     const leftTexts = leftProblems(q)
     if (leftTexts.length) addRepairTask(q, leftTexts, { files: q.left?.files })
@@ -1200,15 +1211,86 @@ async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string): Promi
   return false
 }
 
-/** Starts a helper check on the builder's branch for `t.commit`. */
+const FETCH_COMMIT = `git cat-file -e "$COMMIT^{commit}" 2>/dev/null || git fetch -q origin "$COMMIT" 2>/dev/null || true`
+const TASK_CONFLICT_SH = `for f in "\${ufiles[@]}"; do printf '@file %s\\n' "$f"; done
+last=""
+[ \${#ufiles[@]} -eq 0 ] || last=$(git log -1 --format=%H "$COMMIT..origin/$B" -- "\${ufiles[@]}" 2>/dev/null || true)
+if [ -n "$last" ] && git merge-base --is-ancestor "$last" "origin/$MAIN" 2>/dev/null; then
+  echo @from_main
+else
+  echo @from_task
+fi
+git merge-base --is-ancestor "origin/$MAIN" "origin/$B" 2>/dev/null || printf '@ahead %s\\n' "$(git log -1 --format='%s' "origin/$MAIN" 2>/dev/null | head -n 1)"
+echo @conflict`
+
+/** Sends a conflicting task branch back into its builder thread without counting a merit try. */
+async function taskMergeConflict(p: Project, q: Kept, now: KeptTask, B: string, out: string) {
+  const files = parseFiles(out)
+  const mergeTries = (now.mergeTries ?? 0) + 1
+  const fileList = files.length ? files.join(", ") : "the conflicting files"
+  const why = `Your branch does not merge with origin/${B} (${fileList}).`
+  const from: MergeFrom = /^@from_main$/m.test(out) ? mainFrom(fresh(q) ?? q) : "task"
+  record(q, { what: "again", n: now.n, server: now.run?.server, model: now.run?.model, cause: "merge", from, why })
+  if (mergeTries > TASK_MERGES) {
+    if (now.run) void settle(now.run)
+    taskWaits.delete(now.id)
+    const tried = [...(now.tried ?? []), clean(why, 500)]
+    save("task", { ...now, state: "stuck", why: `Could not merge with origin/${B} after ${TASK_MERGES} tries (${fileList}).`, tried, mergeTries, commit: undefined, mergeOk: undefined, checked: undefined, checks: undefined, shots: undefined, result: undefined, checkTries: 0, retryRun: undefined, retryMerge: undefined, parked: undefined } as KeptTask)
+    return
+  }
+  const waiting = save("task", {
+    ...now, state: "waiting", why, mergeTries,
+    commit: undefined, mergeOk: undefined, checked: undefined, checks: undefined, shots: undefined, result: undefined, check: undefined, checkTries: 0,
+    retryRun: !!now.run, retryMerge: { files, questBranch: B }, parked: undefined,
+  } as KeptTask) as KeptTask
+  if (fresh(q)?.state === "working") {
+    const branch = `${B}-${now.n}-${hash(`${q.starts ?? 0} ${now.run?.thread ?? ""}`).slice(0, 5)}`
+    await sendBack(p, fresh(q)!, waiting, branch)
+  }
+}
+
+/** Starts a helper check on the builder's branch for `t.commit`, skipping when the Judge comes next or when the branch conflicts. */
 async function startCheck(p: Project, q: Kept, t: KeptTask, B: string) {
-  if (get("project", p.id)?.archived || fresh(q)?.state !== "working" || !t.commit) return
-  const checkStarts = (t.checkStarts ?? 0) + 1
-  const checkBranch = `${B}-${t.n}-check-${hash(`${q.starts ?? 0} ${t.commit} ${checkStarts}`).slice(0, 5)}`
-  const base = t.run?.branch ? `origin/${t.run.branch}` : t.commit
+  const q0 = fresh(q)
+  const commit = t.commit
+  if (get("project", p.id)?.archived || q0?.state !== "working" || !commit) return
+  if (!needsCheck(q0, t)) {
+    const cur = get("task", t.id) as KeptTask | undefined
+    if (!cur || cur.state !== "running" || cur.commit !== commit || cur.checked || (cur.check && !cur.check.ended)) return
+    const updated = save("task", { ...cur, checked: SKIP_CHECK } as KeptTask) as KeptTask
+    return mergeAndFinish(p, q0, updated, B)
+  }
+  let task = t
+  if (task.mergeOk !== commit) {
+    const m = await git(p, `${FETCH_COMMIT}
+mt=$(mktemp)
+rc=0
+git merge-tree --write-tree --name-only --no-messages -z "origin/$B" "$COMMIT" >"$mt" 2>/dev/null || rc=$?
+mapfile -d '' -t parts < "$mt"
+rm -f "$mt"
+if [ "$rc" -eq 1 ] && [[ "\${parts[0]:-}" =~ ^[0-9a-f]{40,64}$ ]]; then
+  ufiles=()
+  for f in "\${parts[@]:1}"; do if [ -n "$f" ]; then ufiles+=("$f"); fi; done
+  if [ \${#ufiles[@]} -gt 0 ]; then
+    ${TASK_CONFLICT_SH}
+  fi
+fi`, { COMMIT: commit, B })
+    if (get("project", p.id)?.archived) return
+    if (!m.ready) return wait(fresh(q), { wait: `Git waits: ${m.err}`, cause: "git" }, t.id)
+    const ahead = /^@ahead (.*)$/m.exec(m.out)
+    if (ahead) noteAhead(q, ahead[1] ?? "")
+    const now = get("task", t.id) as KeptTask | undefined, nq = fresh(q)
+    if (!now || now.state !== "running" || now.commit !== commit || now.checked || now.check?.thread !== t.check?.thread || (now.check && !now.check.ended) || (nq?.state !== "working" && nq?.state !== "paused")) return
+    if (/^@conflict$/m.test(m.out)) return taskMergeConflict(p, nq, now, B, m.out)
+    task = save("task", { ...now, mergeOk: commit } as KeptTask) as KeptTask
+    if (nq.state !== "working") return
+  }
+  const checkStarts = (task.checkStarts ?? 0) + 1
+  const checkBranch = `${B}-${task.n}-check-${hash(`${q.starts ?? 0} ${commit} ${checkStarts}`).slice(0, 5)}`
+  const base = task.run?.branch ? `origin/${task.run.branch}` : commit
   const cr = await agent(p, "helper", q.id, {
-    title: t3.titles.check(q, t), base, branch: checkBranch, instead: q.instead, n: t.n,
-    message: () => prompts.check(p, q, t, { questBranch: B, checks: t.checks ?? [] }),
+    title: t3.titles.check(q, task), base, branch: checkBranch, instead: q.instead, n: task.n,
+    message: () => prompts.check(p, q, task, { questBranch: B, checks: task.checks ?? [] }),
   })
   const now = get("task", t.id) as KeptTask | undefined, nq = fresh(q)
   if ("wait" in cr) return nq?.state === "working" ? wait(nq, cr, t.id) : undefined
@@ -1223,21 +1305,12 @@ async function startCheck(p: Project, q: Kept, t: KeptTask, B: string) {
 async function mergeAndFinish(p: Project, q: Kept, t: KeptTask, B: string) {
   if (get("project", p.id)?.archived || !t.commit || !t.checked) return
   stepEvent(q, "join", t.n)
-  const m = await git(p, `git cat-file -e "$COMMIT^{commit}" 2>/dev/null || git fetch -q origin "$COMMIT" 2>/dev/null || true
+  const m = await git(p, `${FETCH_COMMIT}
 git checkout -q -B join "origin/$B"
 if ! git merge -q --no-edit -m "Quest $N: $TITLE" "$COMMIT" >/dev/null 2>&1; then
-  git diff --name-only --diff-filter=U | sed 's/^/@file /'
   mapfile -d '' -t ufiles < <(git diff --name-only --diff-filter=U -z)
   git merge --abort 2>/dev/null || true
-  last=""
-  [ \${#ufiles[@]} -eq 0 ] || last=$(git log -1 --format=%H "$COMMIT..origin/$B" -- "\${ufiles[@]}" 2>/dev/null || true)
-  if [ -n "$last" ] && git merge-base --is-ancestor "$last" "origin/$MAIN" 2>/dev/null; then
-    echo @from_main
-  else
-    echo @from_task
-  fi
-  git merge-base --is-ancestor "origin/$MAIN" "origin/$B" 2>/dev/null || printf '@ahead %s\\n' "$(git log -1 --format='%s' "origin/$MAIN" 2>/dev/null | head -n 1)"
-  echo @conflict
+  ${TASK_CONFLICT_SH}
   exit 0
 fi
 git push -q origin "HEAD:refs/heads/$B"
@@ -1249,38 +1322,14 @@ git merge-base --is-ancestor "origin/$MAIN" HEAD 2>/dev/null || printf '@ahead %
   if (ahead) noteAhead(q, ahead[1] ?? "")
   const now = get("task", t.id) as KeptTask | undefined, qs = fresh(q)?.state
   if (!now || now.state !== "running" || now.commit !== t.commit || now.checked !== t.checked || (qs !== "working" && qs !== "paused")) return
-  if (/^@conflict$/m.test(m.out)) {
-    const files = parseFiles(m.out)
-    const mergeTries = (now.mergeTries ?? 0) + 1
-    const fileList = files.length ? files.join(", ") : "the conflicting files"
-    const why = `Your branch does not merge with origin/${B} (${fileList}).`
-    const from: MergeFrom = /^@from_main$/m.test(m.out) ? mainFrom(fresh(q) ?? q) : "task"
-    record(q, { what: "again", n: now.n, server: now.run?.server, model: now.run?.model, cause: "merge", from, why })
-    if (mergeTries > TASK_MERGES) {
-      if (now.run) void settle(now.run)
-      taskWaits.delete(t.id)
-      const tried = [...(now.tried ?? []), clean(why, 500)]
-      save("task", { ...now, state: "stuck", why: `Could not merge with origin/${B} after ${TASK_MERGES} tries (${fileList}).`, tried, mergeTries, commit: undefined, checked: undefined, checks: undefined, shots: undefined, result: undefined, checkTries: 0, retryRun: undefined, retryMerge: undefined, parked: undefined } as KeptTask)
-      return
-    }
-    const waiting = save("task", {
-      ...now, state: "waiting", why, mergeTries,
-      commit: undefined, checked: undefined, checks: undefined, shots: undefined, result: undefined, check: undefined, checkTries: 0,
-      retryRun: !!now.run, retryMerge: { files, questBranch: B }, parked: undefined,
-    } as KeptTask) as KeptTask
-    if (fresh(q)?.state === "working") {
-      const branch = `${B}-${now.n}-${hash(`${q.starts ?? 0} ${now.run?.thread ?? ""}`).slice(0, 5)}`
-      await sendBack(p, fresh(q)!, waiting, branch)
-    }
-    return
-  }
+  if (/^@conflict$/m.test(m.out)) return taskMergeConflict(p, fresh(q) ?? q, now, B, m.out)
   if (!m.ok) return wait(fresh(q), { wait: `Git waits: ${m.err}`, cause: "git" }, t.id)
   await takeShots(q, p, now)
   const after = get("task", t.id) as KeptTask | undefined
   if (get("project", p.id)?.archived || !after || after.state !== "running" || after.commit !== t.commit || after.checked !== t.checked) return
   if (after.run) void settle(after.run)
   taskWaits.delete(t.id)
-  save("task", { ...after, state: "done", why: undefined, checks: undefined, shots: undefined, retryRun: undefined, retryMerge: undefined, parked: undefined } as KeptTask)
+  save("task", { ...after, state: "done", why: undefined, mergeOk: undefined, checks: undefined, shots: undefined, retryRun: undefined, retryMerge: undefined, parked: undefined } as KeptTask)
   updateQuestWait(p, q, { what: "done", n: after.n, server: after.run?.server })
 }
 
@@ -1329,7 +1378,7 @@ async function taskStep(questId: string, id: string) {
     const now = get("task", id) as KeptTask | undefined, nq = fresh(q)
     if ("wait" in r) return nq?.state === "working" ? wait(nq, r, id) : undefined
     if (get("project", p.id)?.archived || !now || now.state !== "waiting" || (nq?.state !== "working" && nq?.state !== "paused")) return halt(r)
-    save("task", { ...now, state: "running", run: r, check: undefined, checked: undefined, commit: undefined, checks: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryMerge: undefined, parked: undefined, wordsHad: had, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
+    save("task", { ...now, state: "running", run: r, check: undefined, checked: undefined, commit: undefined, mergeOk: undefined, checks: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryMerge: undefined, parked: undefined, wordsHad: had, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
     rememberThread(q.id, r.thread)
     taskWaits.delete(id)
     const ev: Event[] = taskOpen(nq, now.n) ? [] : [{ what: "begun", n: now.n, server: r.server, model: r.model }]
@@ -1390,10 +1439,10 @@ async function taskStep(questId: string, id: string) {
     if (now.tries >= TASK_TRIES) {
       if (now.run) void settle(now.run)
       taskWaits.delete(id)
-      save("task", { ...now, state: "stuck", check: doneCheck, checked: undefined, commit: undefined, checks: undefined, shots: undefined, result: undefined, checkTries: 0, retryRun: undefined, parked: undefined, why, tried } as KeptTask)
+      save("task", { ...now, state: "stuck", check: doneCheck, checked: undefined, commit: undefined, mergeOk: undefined, checks: undefined, shots: undefined, result: undefined, checkTries: 0, retryRun: undefined, parked: undefined, why, tried } as KeptTask)
       return
     }
-    const waiting = save("task", { ...now, state: "waiting", check: doneCheck, checked: undefined, commit: undefined, checks: undefined, shots: undefined, result: undefined, checkTries: 0, retryRun: !!now.run, parked: undefined, why, tried } as KeptTask) as KeptTask
+    const waiting = save("task", { ...now, state: "waiting", check: doneCheck, checked: undefined, commit: undefined, mergeOk: undefined, checks: undefined, shots: undefined, result: undefined, checkTries: 0, retryRun: !!now.run, parked: undefined, why, tried } as KeptTask) as KeptTask
     if (fresh(q)?.state === "working") {
       const branch = `${B}-${now.n}-${hash(`${q.starts ?? 0} ${now.run?.thread ?? ""}`).slice(0, 5)}`
       await sendBack(p, fresh(q)!, waiting, branch)
@@ -1440,7 +1489,7 @@ async function taskStep(questId: string, id: string) {
     taskWaits.delete(id)
     const tried = [...(now.tried ?? []), clean(why, 500)]
     const state = now.tries < TASK_TRIES ? "waiting" : "stuck"
-    save("task", { ...now, run: done, why, tried, state, parked: undefined, retryRun: undefined, commit: undefined, checked: undefined, checks: undefined, shots: undefined, result: undefined } as KeptTask)
+    save("task", { ...now, run: done, why, tried, state, parked: undefined, retryRun: undefined, commit: undefined, mergeOk: undefined, checked: undefined, checks: undefined, shots: undefined, result: undefined } as KeptTask)
     record(q, { what: "again", n: now.n, server: done.server, model: done.model, cause, why })
   }
   const a = l.state === "done" ? t3.answer<{ done?: unknown; result?: unknown; summary?: unknown; checks?: unknown; shots?: unknown }>(l.text) : undefined
@@ -1483,7 +1532,7 @@ fi`, { T: r.branch ?? "", MUST: now.role === "tester" ? "" : "1" })
     return updateQuestWait(p, q, { what: "done", n: after.n, server: done.server })
   }
   const stored = save("task", {
-    ...now, run: done, commit, summary, result,
+    ...now, run: done, commit, mergeOk: undefined, summary, result,
     checks: checks.map(c => ({ what: c.what, saw: c.saw })),
     shots, check: undefined, checked: undefined, checkTries: 0, why: undefined, parked: undefined, retryRun: undefined,
   } as KeptTask) as KeptTask
