@@ -525,7 +525,7 @@ class Page {
 
 const PAGE_AUDIT_EXPR = (theme: "light" | "dark", label: string) => `(() => {
   const theme = ${JSON.stringify(theme)};
-  const rootBg = theme === "light" ? [1, 1, 1, 1] : [0, 0, 0, 1];
+  const rootBg = [0, 0, 0, 1]; // Always dark, also on a phone that is set to light.
 
   // Parse CSS colors accurately, including color(srgb r g b [/ a]) whose components are 0..1.
   let canvasCtx = null;
