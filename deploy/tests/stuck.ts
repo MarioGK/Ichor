@@ -58,6 +58,10 @@ try {
     "FIX must not be inside ABILITIES.")
   need(prompts.FIX.includes('"fix"') && prompts.FIX.includes("repair|smaller|model|wait|ichor|ask"),
     `FIX must describe the fix JSON shape: ${prompts.FIX}`)
+  need(
+    /fault in Ichor itself/i.test(prompts.FIX) && /use "ichor"[\s\S]*instead of[\s\S]*"repair"/i.test(prompts.FIX),
+    `FIX must tell the God to use "ichor" instead of "repair" for a fault in Ichor itself: ${prompts.FIX}`,
+  )
 
   // Set up workspace, users, room, server.
   const models = {
