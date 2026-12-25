@@ -113,6 +113,7 @@ export const RULE = {
     "save-bad": { yes: false, why: "Malformed folder save notice; stands in chat." },
     "save-refused": { yes: false, why: "Refused folder save notice; stands in chat." },
     "read-failed": { yes: false, why: "Folder read failure notice; stands in chat." },
+    "may-not": { yes: false, why: "Says that somebody may not do this; stands in chat." },
     unanswered: { yes: false, why: "Failed follow-up answer notice; stands in chat." },
   } satisfies Record<string, RuleEntry>,
 } as const
