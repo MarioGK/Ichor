@@ -22,11 +22,13 @@ export function shopWaiting(): { project: string; since: number }[] {
 
 const may = (p: Project) => all("server").filter(s => s.on && allowed(p, s) && (!s.rented || (s.rented.state === "awake" && s.rented.shop)))
 
+const idle = (s: Server) => (s.load?.cores ?? 0) - (s.load?.load1 ?? 0)
+/** The servers that could take a job, best first, whether they have one or not. */
+export const shopServers = (p: Project) => may(p).filter(shopFits).sort((a, b) => Number(!!a.rented) - Number(!!b.rented) || idle(b) - idle(a))
+
 /** Takes a free workshop at once, or nothing. Own servers first, then the one whose cores have the least to do. */
 export function takeShop(p: Project, what: string): Shop | undefined {
-  const idle = (s: Server) => (s.load?.cores ?? 0) - (s.load?.load1 ?? 0)
-  const server = may(p).filter(s => !jobs.has(s.id) && shopFits(s))
-    .sort((a, b) => Number(!!a.rented) - Number(!!b.rented) || idle(b) - idle(a))[0]
+  const server = shopServers(p).find(s => !jobs.has(s.id))
   if (!server) {
     if (!asked.has(p.id)) asked.set(p.id, Date.now())
     return

@@ -430,6 +430,8 @@ const cleanupMod = await import("../src/cleanup.ts")
 const god = await import("../src/god.ts")
 const prompts = await import("../src/prompts.ts")
 const quests = await import("../src/quests.ts")
+// An end without an answer counts after a quiet minute; here that is short.
+quests.pauseTiming.ms = 300
 const going = await import("../src/going.ts")
 const leaders = await import("../src/leaders.ts")
 const mediaMod = await import("../src/media.ts")
@@ -2573,6 +2575,37 @@ try {
     await c.waitFor(q4.id, x => x.state === "going")
     c.store.save("project", { ...c.store.get("project", p.id)!, live: undefined })
     await c.waitFor(q4.id, x => x.state === "delivered" && !!x.cleaned)
+  })
+
+  await scenario("landed by hand: agents stop, the quest ends as live, and what waited for it starts", async c => {
+    quests.liveTiming.pollMs = 20
+    const p = c.project({ push: "alone", live: "https://app.example.com/health" })
+    c.probe.running = async () => ({ commit: c.mainCommit(p) })
+    c.agent(byRole({
+      leader: t => json({ summary: `Plan for ${t.title}`, hard: 1, tasks: [{ n: 1, title: "Write hand", brief: "Write hand.txt", role: "builder", done_means: "it is there", files: ["hand.txt"], after: [] }], tests: ["it is there"], ask: false }),
+      builder: () => new Promise<string>(() => {}),
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+    }))
+    const q = c.post(p, { title: "Done by hand", goal: "hand.txt is there" })
+    await c.waitUntil("the builder works", () => c.tasks(q.id).some(t => t.state === "running" && !!t.run))
+    const next = c.post(p, { title: "The next one", goal: `Builds on quest ${q.n}: more of it` })
+    await c.waitUntil("the next one waits", () => c.store.get("quest", next.id)?.behind?.includes(q.n))
+    const dir = `${root}/hand-${Date.now()}`
+    gitCmd(["clone", "-q", p.url, dir]); gitCmd(["checkout", "-q", "-b", "aside"], dir)
+    writeFileSync(join(dir, "hand.txt"), "by hand\n"); gitCmd(["add", "."], dir); gitCmd(["commit", "-q", "-m", "By hand"], dir)
+    const commit = gitCmd(["rev-parse", "HEAD"], dir).trim()
+    gitCmd(["push", "-q", "origin", "HEAD:refs/heads/aside"], dir)
+    let no = ""
+    await quests.byHand(c.store.get("quest", q.id)!, commit).catch((e: Error) => { no = e.message })
+    need(no === "This commit is not on main." && c.store.get("quest", q.id)?.state === "working", `A commit that is not on main ended the quest: ${no}`)
+    gitCmd(["push", "-q", "origin", "HEAD:refs/heads/main"], dir); rmSync(dir, { recursive: true, force: true })
+    await quests.byHand(c.store.get("quest", q.id)!, commit.slice(0, 9), "There is a hand now.")
+    const done = await c.waitFor(q.id, x => x.state === "delivered")
+    need(done.commit === commit && done.built === "There is a hand now.", "The quest does not name what is live.")
+    need(c.tasks(q.id).every(t => t.state === "done" && !!t.run?.ended), "An agent of the quest still works.")
+    need(c.store.all("message").some(m => m.quest === q.id && m.text.includes("There is a hand now.")), "The owner is not told.")
+    await c.waitUntil("the next one starts", () => !c.store.get("quest", next.id)?.behind?.length && !!c.store.get("quest", next.id)?.leader)
   })
 
   await scenario("restart in the middle of going finishes delivery cleanly", async c => {
@@ -7941,12 +7974,11 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(f2 && f2.weight === "must" && !f2.open, `Finding #2 must be repaired must, got ${JSON.stringify(f2)}`)
     need(f3 && f3.weight === "later" && f3.open && f3.text === longLater, `Finding #3 must keep full text open, got ${JSON.stringify(f3)}`)
 
-    // Make a quest of it — twice! Must create exactly one new quest.
-    const countBefore = c.store.all("quest").filter(x => x.project === p.id).length
+    // It became one new quest by itself when this one was live. Pressing it as well makes no second one.
     c.act(done, "later")
     c.act(done, "later")
     const projQuests = c.store.all("quest").filter(x => x.project === p.id)
-    need(projQuests.length === countBefore + 1, `Expected exactly 1 new quest from act('later'), got ${projQuests.length - countBefore}.`)
+    need(projQuests.length === 2, `Expected exactly 1 new quest of what is left, got ${projQuests.length - 1}.`)
     const updatedDone = c.store.get("quest", done.id)!
     const made = projQuests.find(x => x.n === updatedDone.laterQuest)
     need(made && made.title === `Small things left from quest ${done.n}`, `Unexpected later quest: ${JSON.stringify(made)}`)
@@ -11480,6 +11512,45 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     customLoad = undefined
     syncServerLoads()
     await c.waitFor(q3.id, x => x.state === "delivered" && !!x.cleaned)
+  })
+
+  await scenario("only that it starts is tested before going live, and the whole check runs afterwards and becomes one repair", async c => {
+    const log = `${root}/whole.log`
+    const p = c.project({ push: "alone" }, {
+      "scripts/starts.sh": "if [ -f broken-start ]; then echo 'error: it does not start'; exit 1; fi; echo 'It starts.'\n",
+      "Makefile": `check:\n\t@echo run >> ${log}; test ! -f bad.txt || { echo 'error: bad.txt breaks the whole check'; exit 1; }\n`,
+    })
+    const whole = () => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").length : 0
+    let judged = 0, judgePrompt = "", wholeAtJudge = -1, repairGoal = ""
+    c.agent(byRole({
+      leader: t => {
+        const fix = t.message.includes("Repair what the whole check found")
+        if (fix) repairGoal = t.message
+        return json({ summary: "One.", hard: 1, tasks: [{ n: 1, title: fix ? "Fix it" : "Write it", brief: "Do it", role: "builder", done_means: "ok", proof: [{ run: fix ? "test ! -f bad.txt" : "test -f good.txt", before: true }, { run: "make check", why: "the whole check" }], files: [fix ? "bad.txt" : "good.txt"], after: [] }], tests: ["ok"], ask: false })
+      },
+      builder: t => {
+        if (t.title.includes("Fix it")) { t.git("rm", "-q", "bad.txt"); t.ship("Remove bad.txt") }
+        else { t.write("good.txt", "ok\n"); t.write("bad.txt", "bad\n"); t.write("broken-start", "x\n"); t.ship("Write good.txt, and break the start") }
+        return json({ done: true, summary: "Done" })
+      },
+      repair: t => {
+        need(t.message.includes("it does not start") && !t.message.includes("bad.txt breaks"), `The start test must be what failed:\n${t.message}`)
+        t.git("rm", "-q", "broken-start")
+        t.ship("It starts again")
+        return json({ done: true, summary: "It starts" })
+      },
+      judge: t => { judged++; judgePrompt ||= t.message; if (wholeAtJudge < 0) wholeAtJudge = whole(); return json({ passed: true, evidence: ["ok"], problems: [] }) },
+    }))
+    const q = c.post(p, { title: "Starts first", goal: "good.txt is there" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(done.round === 2 && wholeAtJudge === 0, `What does not start goes back, and the whole check does not run before the Angel (round ${done.round}, ran ${wholeAtJudge}).`)
+    need(done.proofs?.some(x => x.id === "P0" && x.state === "ok") && done.proofs.some(x => x.what.run === "make check" && x.state === "waits"), `The quest must show both: ${JSON.stringify(done.proofs)}`)
+    need(judgePrompt.includes("It runs as soon as this is live"), "The Angel must know that the whole check comes later.")
+    const fix = await c.waitUntil("the whole check makes a repair", () => c.store.all("quest").find(x => x.project === p.id && x.title.startsWith("Repair what the whole check found")))
+    await c.waitFor(fix.id, x => x.state === "delivered" && !!x.cleaned)
+    need(repairGoal.includes("bad.txt breaks the whole check"), "The repair must know what failed.")
+    await c.waitUntil("the whole check passes on what is live", () => c.store.get("project", p.id)?.after?.state === "ok")
+    need(c.store.all("quest").filter(x => x.project === p.id).length === 2, "One repair, not more.")
   })
 
   await scenario("two failures of the shared test are repaired at the same time, each by the one who wrote it", async c => {
