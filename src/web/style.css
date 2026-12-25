@@ -732,7 +732,9 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 
 /* Less motion stands still. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important }
+  :root:not([data-motion="anyway"]) {
+    &, *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important }
+  }
 }
 
 /* --- Owner routines (habits) --- */

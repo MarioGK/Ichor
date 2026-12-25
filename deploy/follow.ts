@@ -14,9 +14,14 @@ const current = () => { try { return readlinkSync(`${root}/current`) } catch { r
 function use(commit: string) { rmSync(`${root}/next`, { force: true }); symlinkSync(commit, `${root}/next`); renameSync(`${root}/next`, `${root}/current`) }
 const same = (a: string, b: string) => { try { return readFileSync(a, "utf8") === readFileSync(b, "utf8") } catch { return false } }
 
-let app: Bun.Subprocess | undefined, runs = "", ending = false
+let app: Bun.Subprocess | undefined, runs = "", ending = false, startedAt = 0, quick = 0
+/** A power cut right after a version was written leaves its files empty, and an empty program ends at once and without an error. */
+const whole = (commit: string) => ["src/main.ts", "src/web/index.html", "deploy/follow.ts", "package.json"].every(f => { try { return statSync(`${root}/${commit}/${f}`).size > 0 } catch { return false } })
+/** The newest other version that is whole. */
+const lastGood = (not: string) => readdirSync(root).filter(d => commitLike.test(d) && d !== not && whole(d)).sort((a, b) => statSync(`${root}/${b}`).ctimeMs - statSync(`${root}/${a}`).ctimeMs)[0]
 function start(commit: string) {
   runs = commit
+  startedAt = Date.now()
   app = Bun.spawn([process.execPath, "src/main.ts"], { cwd: `${root}/${commit}`, env: { ...process.env, ICHOR_VERSION: commit }, stdout: "inherit", stderr: "inherit" })
 }
 async function stop() {
@@ -35,22 +40,34 @@ async function live(commit: string) {
 }
 async function get(commit: string) {
   const dir = `${root}/${commit}`
-  if (existsSync(dir)) return
+  if (existsSync(dir) && whole(commit)) return
+  rmSync(dir, { recursive: true, force: true })
   rmSync(`${dir}.part`, { recursive: true, force: true })
   await $`git init -q --object-format=${commit.length === 64 ? "sha256" : "sha1"} ${dir}.part && git -C ${dir}.part fetch -q --depth 1 ${repo} ${commit} && git -C ${dir}.part checkout -q FETCH_HEAD`
   // It starts beside the live version, with an empty home, and must not see the secrets. All other tests run elsewhere and hold up nobody.
   const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, TMPDIR: "/tmp" }
   await $`bun install --frozen-lockfile --silent && bun deploy/starts.ts`.cwd(`${dir}.part`).env(env)
+  // On the disk for sure, before anything points to it.
+  await $`sync`.nothrow().quiet()
   renameSync(`${dir}.part`, dir)
+  await $`sync`.nothrow().quiet()
 }
 
 for (const s of ["SIGTERM", "SIGINT"] as const) process.on(s, async () => { ending = true; await stop(); process.exit(0) })
-const first = current()
-if (first && existsSync(`${root}/${first}`)) { start(first); say(`${first.slice(0, 9)} runs`) }
+const saved = current(), first = saved && whole(saved) ? saved : lastGood(saved)
+if (first) {
+  if (first !== saved) { say(`${saved.slice(0, 9)} is not whole, so ${first.slice(0, 9)} runs`); use(first) }
+  start(first); say(`${first.slice(0, 9)} runs`)
+}
 
 const bad = new Map<string, number>()
 for (;;) {
-  if (app && app.exitCode !== null && !ending) { say(`Ichor ended with ${app.exitCode}. It starts again.`); await Bun.sleep(1_000); start(runs) }
+  if (app && app.exitCode !== null && !ending) {
+    quick = Date.now() - startedAt < 30_000 ? quick + 1 : 0
+    const back = quick >= 3 ? lastGood(runs) : undefined
+    if (back) { say(`${runs.slice(0, 9)} ended three times at once, so ${back.slice(0, 9)} runs again.`); bad.set(runs, Date.now()); rmSync(`${root}/${runs}`, { recursive: true, force: true }); use(back); quick = 0; start(back) }
+    else { say(`Ichor ended with ${app.exitCode}. It starts again.`); await Bun.sleep(1_000); start(runs) }
+  }
   const commit = (await $`git ls-remote ${repo} ${`refs/heads/${branch}`}`.nothrow().quiet().text()).split("\t")[0] ?? ""
   // Something outside can be the reason, so a commit gets another try after ten minutes.
   if (commitLike.test(commit) && commit !== runs && Date.now() - (bad.get(commit) ?? 0) > 600_000) {
