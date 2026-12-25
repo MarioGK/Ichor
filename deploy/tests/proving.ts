@@ -76,7 +76,7 @@ function writeRel(base: string, rel: string, content: string) {
 const { failedLines, prove, proofText, timing, verdict } = await import("../../src/proving.ts")
 const { proofLine, provenCount, provenRows } = await import("../../src/proven.ts")
 const { read } = await import("../../src/media.ts")
-const { remove, save } = await import("../../src/store.ts")
+const { get, remove, save, show } = await import("../../src/store.ts")
 
 // --- Set up a bare git repository and a local store server ---
 
@@ -129,6 +129,12 @@ const localServer: Server = save("server", {
   on: true,
   load: freshLoad(),
 })
+// Keep the local server's load fresh even when the test takes over STALE_MS (60s) on a busy server.
+const renewLoad = setInterval(() => {
+  const cur = get("server", localServer.id)
+  if (cur) show("server", { ...cur, load: freshLoad() })
+}, 5_000)
+renewLoad.unref()
 
 const project: Project = save("project", {
   id: "proj-proof",
@@ -559,7 +565,7 @@ console.log("final tail marker");
 // --- 13c. What failed is told first, also when hundreds of lines about what passed come after it (quest 14 on 25 December) ---
 {
   const r = await prove(project, { commit: c2, wants: [{ run: "for i in $(seq 1 40); do echo \"PASS before $i\"; done; echo 'error: Room invite did not arrive.' >&2; echo 'FAIL deploy/tests/quota.ts (exit 1, 5.4s)'; for i in $(seq 1 300); do echo \"PASS after $i with 0 failed\"; done; echo 'Failed: deploy/tests/quota.ts'; for i in $(seq 1 60); do echo \"All good things $i\"; done; exit 1" }] })
-  need("proofs" in r, "long failing output ran")
+  need("proofs" in r, `long failing output ran${"wait" in r ? `: ${r.wait}` : ""}`)
   const told = await proofText(r.proofs[0]!, 900)
   need(told.length <= 900, `told text within its limit, got ${told.length}`)
   const at = told.indexOf("What failed:")
@@ -841,20 +847,25 @@ console.log("final tail marker");
   const aloneDir = `${root}/retry-alone`
   mkdirSync(aloneDir, { recursive: true })
   const logFile = `${root}/retry-alone-counts.txt`
-  const busyCmd = `f="${aloneDir}/busy"; touch "$f"; sleep 0.7; rm -f "$f"; echo busy-done`
+  const seenFile = `${root}/retry-alone-seen`
+  const busyCmd = [
+    `f="${aloneDir}/busy"; touch "$f"`,
+    `for i in $(seq 1 200); do [ -f "${seenFile}" ] && break; sleep 0.05; done`,
+    `sleep 0.35; rm -f "$f"; echo busy-done`,
+  ].join("; ")
   const flakyCmd = [
-    `f="${aloneDir}/flaky-$$"; touch "$f"; sleep 0.15`,
+    `f="${aloneDir}/flaky-$$"; touch "$f"`,
+    `if [ ! -f "${seenFile}" ]; then for i in $(seq 1 200); do [ -f "${aloneDir}/busy" ] && break; sleep 0.05; done; fi`,
     `n=$(ls -1 "${aloneDir}" | wc -l | tr -d '[:space:]')`,
     `echo "$n" >> "${logFile}"`,
-    `sleep 0.15; rm -f "$f"`,
+    `touch "${seenFile}"; rm -f "$f"`,
     `[ "$n" -eq 1 ] && echo passed-alone || { echo "too busy: $n"; exit 1; }`,
   ].join("; ")
 
   const pBusy = prove(project, { commit: c2, wants: [{ run: busyCmd }] })
-  await Bun.sleep(100)
   const pFlaky = prove(project, { commit: c2, wants: [{ run: flakyCmd }] })
   const [rBusy, rFlaky] = await Promise.all([pBusy, pFlaky])
-  need("proofs" in rBusy && "proofs" in rFlaky, "both concurrent proves returned proofs")
+  need("proofs" in rBusy && "proofs" in rFlaky, `both concurrent proves returned proofs (busy=${"wait" in rBusy ? rBusy.wait : "ok"}, flaky=${"wait" in rFlaky ? rFlaky.wait : "ok"})`)
   eq(rBusy.proofs[0]!.state, "ok", "busy proof passed")
   eq(rFlaky.proofs[0]!.state, "ok", `flaky proof must pass when retried alone: ${rFlaky.proofs[0]!.why ?? ""}`)
   eq(rFlaky.proofs[0]!.now?.code, 0, "retried flaky proof exited 0")
@@ -909,4 +920,5 @@ console.log("final tail marker");
   eq(bothHits.length, 2, `pass-both must run only once for now + once for before (no retry), got ${bothHits.length}`)
 }
 
+clearInterval(renewLoad)
 console.log("All proving tests passed.")

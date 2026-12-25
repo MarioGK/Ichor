@@ -12404,7 +12404,7 @@ process.exit(0)
     }))
 
     const q = c.post(p, { title: "Retry proof and forbid HOME", goal: "out.txt says ok" })
-    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
     need(leaderTurns === 2, `Expected 2 Leader turns (reject HOME=, then accept), saw ${leaderTurns}`)
     need(leaderFixMsg.includes("task 1, proof 1") && leaderFixMsg.includes("tests[1]") && leaderFixMsg.includes("HOME") && /mise/i.test(leaderFixMsg),
       `Leader rejection must name both HOME= violations:\n${leaderFixMsg}`)
