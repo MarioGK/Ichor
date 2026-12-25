@@ -6,27 +6,32 @@ import { AtlasHost } from "./atlas/host.tsx"
 import { escapeTarget, resolveView } from "./atlas/route.ts"
 import { markChatSeen } from "./atlas/seen.ts"
 import { Feast } from "./effects.tsx"
-import { FolderPage } from "./folder.tsx"
-import { Board } from "./game/board.tsx"
-import { Chat } from "./game/chat.tsx"
 import { Gate, NoRooms, NotFound, Notices, Share, Welcome } from "./game/gate.tsx"
-import { HistoryPage } from "./game/history.tsx"
 import { ToastStack } from "./game/kit.tsx"
+import { later, loadRest } from "./game/later.tsx"
 import { Menu, PhoneBar } from "./game/menu.tsx"
-import { QuestPage } from "./game/quest.tsx"
 import { openSearch, SearchPanel } from "./game/search.tsx"
-import { Servers } from "./game/servers.tsx"
 import { World } from "./game/world.tsx"
 import { useAllTasks, useLive, type State } from "./live.ts"
-import { questPath } from "./quest.tsx"
+import { questPath } from "./ui.tsx"
 import { useNotify } from "./notify.tsx"
-import { Device, RoomSettings, Workspace } from "./settings.tsx"
 import { go, needs, Tile, useNow, useRoute, type Route } from "./ui.tsx"
 import "./worker.ts"
 
 // Remember where the person came from before opening a quest page, per workspace or room.
 const lastViews = new Map<string, string>()
 const loadAtlas = () => import("./atlas/index.tsx")
+
+// The map comes first. Every other page is a file of its own, fetched quietly when the first page stands.
+const Chat = later(async () => (await import("./game/chat.tsx")).Chat)
+const Board = later(async () => (await import("./game/board.tsx")).Board, "div")
+const QuestPage = later(async () => (await import("./game/quest.tsx")).QuestPage)
+const HistoryPage = later(async () => (await import("./game/history.tsx")).HistoryPage, "div")
+const Servers = later(async () => (await import("./game/servers.tsx")).Servers, "div")
+const FolderPage = later(async () => (await import("./folder.tsx")).FolderPage, "div")
+const Device = later(async () => (await import("./settings.tsx")).Device, "div")
+const RoomSettings = later(async () => (await import("./settings.tsx")).RoomSettings, "div")
+const Workspace = later(async () => (await import("./settings.tsx")).Workspace, "div")
 
 /** The chat that shows: the one in the address, else the last one, else the first. */
 function chosen(live: State, route: Route) {
@@ -85,6 +90,8 @@ function App() {
     addEventListener("keydown", keys)
     return () => removeEventListener("keydown", keys)
   }, [live.project, route, questOpen, backTo])
+
+  useEffect(() => { if (live.seen) return loadRest([Chat, Board, QuestPage, Servers, HistoryPage, Device, FolderPage]) }, [live.seen])
 
   if (!live.seen) return <Gate live={live} />
 

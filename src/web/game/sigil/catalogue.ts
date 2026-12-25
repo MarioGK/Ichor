@@ -15,7 +15,7 @@ import {
   type QuestState,
   type SubjectId,
 } from "./quest.ts"
-import { LEADER_SUBJECTS_B, SUBJECT_CATALOGUE_B } from "./subjects-b.ts"
+import { LEADER_SUBJECTS_B, SUBJECT_CATALOGUE_B } from "./catalogue-b.ts"
 import { ACT_CATALOGUE_B, AVOIDED_PAIRS_B, LEADER_ACTS_B } from "./acts-b.ts"
 
 export interface PieceEntry<T extends string> {

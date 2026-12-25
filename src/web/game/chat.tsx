@@ -27,7 +27,7 @@ import { feel } from "../effects/feel.ts"
 import { FreshHeadActions, FreshLine } from "../fresh.tsx"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
 import { isBehind, shortModel } from "../promises.tsx"
-import { questPath } from "../quest.tsx"
+import { questPath } from "../ui.tsx"
 import { useJumpSeq } from "./search.tsx"
 import { SuggestionCard } from "../suggestion.tsx"
 import {

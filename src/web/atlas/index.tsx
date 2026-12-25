@@ -11,7 +11,7 @@ import type { Doing } from "../game/types.ts"
 import { isSameDay, projectGodGlance } from "../game/world.tsx"
 import { order, useAllTasks, useLive } from "../live.ts"
 import { useOutbox } from "../outbox.ts"
-import { questPath } from "../quest.tsx"
+import { questPath } from "../ui.tsx"
 import { go, Tile } from "../ui.tsx"
 import css from "./atlas.css" with { type: "text" }
 import type { AtlasState, PlaceLayout } from "./layout.ts"

@@ -2053,3 +2053,16 @@ button.gk-stat:focus-visible {
     display: none;
   }
 }
+
+/* A page that is still on its way */
+.gk-later {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  padding: 24px;
+  text-align: center;
+  color: var(--dim);
+}
+.gk-later > div { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center }

@@ -44,15 +44,13 @@ import {
   type RoleClass,
 } from "./sigil/being.ts"
 import { PACK_P1 } from "./sigil/packs/p1.ts"
-import { PACK_P2 } from "./sigil/packs/p2.ts"
 import { levelMark, tierOfLevel } from "./sigil/levels.ts"
 import { emptyScene, mapGround } from "./sigil/world.ts"
 
 // Register the 24 core beings synchronously so SSR and first paint render immediately;
 // the remaining 48 beings (p3..p6) lazy-load on demand when shown or when opening the picker.
 registerBeingPack(PACK_P1)
-registerBeingPack(PACK_P2)
-const CORE_BEINGS: readonly BeingSpec[] = [...PACK_P1.specs, ...PACK_P2.specs]
+const CORE_BEINGS: readonly BeingSpec[] = PACK_P1.specs
 
 // ==========================================================================
 // BEING SELECTION (deterministic from name & field, owner-changeable)

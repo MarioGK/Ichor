@@ -6,7 +6,7 @@ import type { Project, Quest, Room } from "../types.ts"
 import { Markdown } from "./markdown.tsx"
 import { Shots } from "./promises.tsx"
 import { QuestLine } from "./game/chat.tsx"
-import { questPath } from "./quest.tsx"
+import { questPath } from "./ui.tsx"
 import { StateIcon, Tile } from "./ui.tsx"
 
 export type MessageBlocksProps = {
