@@ -373,7 +373,7 @@ export function JumpNotice({ feedback }: { feedback?: JumpFeedback }) {
 const HOLD_MS = 450
 const MOVE_PX = 10
 const EXCLUDED_SELECTOR = "button, a, input, textarea, select, summary, audio, video, [contenteditable]"
-const PICTURE_SELECTOR = ".shot img, .shots img, .md-pictures img, .msg .body img"
+const PICTURE_SELECTOR = ".shot img, .shots img, .md-pictures img, .msg .body img, .gchat-msg-body img"
 const QUOTE_SELECTOR = ".reply-quote-btn"
 
 function isPictureTarget(target: EventTarget | null): boolean {
@@ -454,7 +454,7 @@ export function useTouchHold({
       pointerId?: number,
     ) => {
       if (isExcludedTarget(target)) return
-      const item = (target as Element).closest<HTMLElement>(".item[data-item]")
+      const item = (target as Element).closest<HTMLElement>(".gchat-item[data-item], .item[data-item]")
       const key = item?.dataset.item
       if (!key) return
       cancelPending()
@@ -562,6 +562,10 @@ export function useTouchHold({
 
     const onScroll = () => {
       cancelPending()
+      if (awaitingRelease.current || Date.now() - openedAt.current < 250) {
+        openedScrollTop.current = scroll.scrollTop
+        return
+      }
       setHeldKey(prev => (prev && Math.abs(scroll.scrollTop - openedScrollTop.current) > 2 ? undefined : prev))
     }
 

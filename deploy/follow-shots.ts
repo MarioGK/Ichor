@@ -179,12 +179,12 @@ const written: string[] = []
 try {
   const page = await browser.newPage({ width: 1440, height: 900, mobile: false, theme: "dark" })
   await page.goto(`${ichor.url}/open/${encodeURIComponent(ichor.key)}`)
-  await page.waitFor(`document.querySelector(".rail-list .row-chat")`, "app ready")
+  await page.waitFor(`document.querySelector(".mn-scroll .mn-row")`, "app ready")
   await page.eval(`location.hash = "#w/lantern/chat"`)
-  await page.waitFor(`document.querySelector('.item[data-msg="m-l-4"]') && document.querySelector(".say textarea")`, "Lantern messages loaded")
+  await page.waitFor(`document.querySelector('.gchat-item[data-msg="m-l-4"]') && document.querySelector(".say textarea")`, "Lantern messages loaded")
 
   // Start a reply to m-l-2 so the reply line above the composer is visible in every chat screenshot
-  await page.eval(`document.querySelector('.item[data-msg="m-l-2"]').focus()`)
+  await page.eval(`document.querySelector('.gchat-item[data-msg="m-l-2"]').focus()`)
   await page.key("r")
   await page.waitFor(`document.querySelector(".composer-reply")`, "composer reply bar shown")
 
@@ -193,13 +193,13 @@ try {
     await page.setViewport({ width: 1440, height: 900, mobile: false, theme })
     await Bun.sleep(100)
     const hoverPos = await page.eval<{ x: number; y: number }>(`(() => {
-      const item = document.querySelector('.item[data-msg="m-l-4"]');
+      const item = document.querySelector('.gchat-item[data-msg="m-l-4"]');
       item.scrollIntoView({ block: "center" });
-      const r = item.querySelector(".msg").getBoundingClientRect();
+      const r = item.querySelector(".gchat-msg").getBoundingClientRect();
       return { x: Math.round(r.left + 24), y: Math.round(r.top + 16) };
     })()`)
     await page.mouseMove(hoverPos.x, hoverPos.y)
-    await page.waitFor(`document.querySelector('.item[data-msg="m-l-4"] .msg-actions')`, `desktop hover (${theme})`)
+    await page.waitFor(`document.querySelector('.gchat-item[data-msg="m-l-4"] .msg-actions')`, `desktop hover (${theme})`)
     await Bun.sleep(80)
     const file = join(outDir, `follow-desktop-${theme}.png`)
     await page.screenshot(file)
@@ -210,12 +210,12 @@ try {
   for (const theme of ["dark", "light"] as const) {
     await page.setViewport({ width: 390, height: 844, mobile: true, theme })
     await page.eval(`location.hash = "#w/lantern/chat"`)
-    await page.waitFor(`document.querySelector('.item[data-msg="m-l-3"]')`, `phone chat (${theme})`)
+    await page.waitFor(`document.querySelector('.gchat-item[data-msg="m-l-3"]')`, `phone chat (${theme})`)
     await Bun.sleep(100)
     const holdPos = await page.eval<{ x: number; y: number }>(`(() => {
-      const item = document.querySelector('.item[data-msg="m-l-3"]');
+      const item = document.querySelector('.gchat-item[data-msg="m-l-3"]');
       item.scrollIntoView({ block: "center" });
-      const r = item.querySelector(".msg .body").getBoundingClientRect();
+      const r = item.querySelector(".gchat-msg .gchat-msg-body").getBoundingClientRect();
       return { x: Math.round(r.left + 24), y: Math.round(r.top + 14) };
     })()`)
     await page.touchHold(holdPos.x, holdPos.y, { ms: 500 })
@@ -234,16 +234,16 @@ try {
   for (const theme of ["dark", "light"] as const) {
     await page.setViewport({ width: 1440, height: 900, mobile: false, theme })
     await page.eval(`location.hash = "#w/lantern/chat"`)
-    await page.waitFor(`document.querySelector('.item[data-msg="m-l-3"] .reply-quote-btn')`, `jump desktop ready (${theme})`)
+    await page.waitFor(`document.querySelector('.gchat-item[data-msg="m-l-3"] .reply-quote-btn')`, `jump desktop ready (${theme})`)
     await Bun.sleep(80)
     const qPos = await page.eval<{ x: number; y: number }>(`(() => {
-      const btn = document.querySelector('.item[data-msg="m-l-3"] .reply-quote-btn');
+      const btn = document.querySelector('.gchat-item[data-msg="m-l-3"] .reply-quote-btn');
       btn.scrollIntoView({ block: "center" });
       const r = btn.getBoundingClientRect();
       return { x: Math.round(r.left + 24), y: Math.round(r.top + r.height / 2) };
     })()`)
     await page.mouseClick(qPos.x, qPos.y)
-    await page.waitFor(`document.querySelector('.item[data-item="m-l-2"][data-flash]')`, `desktop lit original (${theme})`)
+    await page.waitFor(`document.querySelector('.gchat-item[data-item="m-l-2"][data-flash]')`, `desktop lit original (${theme})`)
     await page.mouseMove(10, 10)
     await Bun.sleep(40)
     const file = join(outDir, `follow-jump-desktop-${theme}.png`)
@@ -255,16 +255,16 @@ try {
   for (const theme of ["dark", "light"] as const) {
     await page.setViewport({ width: 390, height: 844, mobile: true, theme })
     await page.eval(`location.hash = "#w/lantern/chat"`)
-    await page.waitFor(`document.querySelector('.item[data-msg="m-l-3"] .reply-quote-btn')`, `jump phone ready (${theme})`)
+    await page.waitFor(`document.querySelector('.gchat-item[data-msg="m-l-3"] .reply-quote-btn')`, `jump phone ready (${theme})`)
     await Bun.sleep(80)
     const qPos = await page.eval<{ x: number; y: number }>(`(() => {
-      const btn = document.querySelector('.item[data-msg="m-l-3"] .reply-quote-btn');
+      const btn = document.querySelector('.gchat-item[data-msg="m-l-3"] .reply-quote-btn');
       btn.scrollIntoView({ block: "center" });
       const r = btn.getBoundingClientRect();
       return { x: Math.round(r.left + 24), y: Math.round(r.top + r.height / 2) };
     })()`)
     await page.touchTap(qPos.x, qPos.y)
-    await page.waitFor(`document.querySelector('.item[data-item="m-l-2"][data-flash]')`, `phone lit original (${theme})`)
+    await page.waitFor(`document.querySelector('.gchat-item[data-item="m-l-2"][data-flash]')`, `phone lit original (${theme})`)
     await Bun.sleep(40)
     const file = join(outDir, `follow-jump-phone-${theme}.png`)
     await page.screenshot(file)
@@ -297,7 +297,7 @@ try {
   for (const theme of ["dark", "light"] as const) {
     await page.setViewport({ width: 390, height: 844, mobile: true, theme })
     await page.eval(`location.hash = "#menu"`)
-    await page.waitFor(`document.querySelector(".app[data-view=menu]") && document.querySelectorAll(".rail-list .row-chat").length >= 4`, `phone gods list (${theme})`)
+    await page.waitFor(`document.querySelector(".app[data-view=menu]") && document.querySelectorAll(".mn-scroll .mn-row").length >= 4`, `phone gods list (${theme})`)
     await Bun.sleep(100)
     const file = join(outDir, `follow-phone-gods-${theme}.png`)
     await page.screenshot(file)

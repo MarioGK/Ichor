@@ -384,6 +384,7 @@ const docs: SeedDoc[] = [
   { kind: "message", doc: { id: "m-god-1", project: "lantern", from: "god", text: "Ready to adjust the mobile spacing whenever you say go.", at: ago(24) } },
   { kind: "message", doc: { id: "m-pic", project: "lantern", from: "you", by: "owner", text: "", media: ["med-banner"], at: ago(20) } },
   { kind: "message", doc: { id: "asking-q-ask-0-0-aaa", project: "lantern", from: "god", quest: "q-ask", text: "Plan for quest 4 is ready.", at: ago(18) } },
+  { kind: "message", doc: { id: "done-q-orphan-0-0-aaa", project: "lantern", from: "god", quest: "q-orphan-gone", text: "Earlier quest update kept on the timeline.", at: ago(17) } },
   {
     kind: "message",
     doc: {
@@ -471,9 +472,9 @@ const contrastScript = (theme: "dark" | "light", selector: string) => `(() => {
 try {
   const ownerPage = await browser.newPage({ width: 1440, height: 900, mobile: false, theme: "dark" })
   await ownerPage.goto(`${ichor.url}/open/${encodeURIComponent(ichor.key)}`)
-  await ownerPage.waitFor(`document.querySelector(".rail-list .row-chat")`, "owner app ready")
+  await ownerPage.waitFor(`document.querySelector(".mn-scroll .mn-row")`, "owner app ready")
   await ownerPage.eval(`location.hash = "#w/lantern/chat"`)
-  await ownerPage.waitFor(`document.querySelectorAll(".item[data-item]").length >= 6`, "lantern stream rendered")
+  await ownerPage.waitFor(`document.querySelectorAll(".gchat-item[data-item]").length >= 6`, "lantern stream rendered")
   await installClipboardSpy(ownerPage)
 
   // --- A. Desktop 1440px: 0 buttons at rest, hover on every item kind (own, god, state line, quest card) without shift/overlap/clip ---
@@ -490,7 +491,7 @@ try {
       }>(`(() => {
         const item = document.querySelector(${JSON.stringify(selector)});
         item.scrollIntoView({ block: "center" });
-        const content = item.querySelector(":scope > .msg, :scope > .state-line, :scope > .quest");
+        const content = item.querySelector(":scope > .gchat-msg, :scope > .gchat-sline, :scope > .gchat-qrow, :scope > .gchat-qcard");
         const cr = content.getBoundingClientRect();
         return {
           x: Math.round(cr.left + Math.min(40, cr.width / 2)),
@@ -508,7 +509,7 @@ try {
         clipped: boolean
       }>(`(() => {
         const item = document.querySelector(${JSON.stringify(selector)});
-        const content = item.querySelector(":scope > .msg, :scope > .state-line, :scope > .quest");
+        const content = item.querySelector(":scope > .gchat-msg, :scope > .gchat-sline, :scope > .gchat-qrow, :scope > .gchat-qcard");
         const bar = item.querySelector(".msg-actions");
         const ir = item.getBoundingClientRect();
         const cr = content.getBoundingClientRect();
@@ -530,18 +531,18 @@ try {
       need(after.btns.every(b => b.label.length > 6), `${label}: aria-labels must name author or quest: ${JSON.stringify(after.btns)}`)
       need(after.shift < 0.5, `${label}: hover moved text by ${after.shift}px`)
       need(!after.overlap, `${label}: toolbar overlapped item content`)
-      need(!after.clipped, `${label}: toolbar extended outside .item box`)
+      need(!after.clipped, `${label}: toolbar extended outside .gchat-item box`)
     }
 
-    await checkHoverItem(`.item[data-msg="m-owner-md"]`, "own message")
-    await checkHoverItem(`.item[data-msg="m-god-1"]`, "god message")
-    await checkHoverItem(`.item[data-msg="asking-q-ask-0-0-aaa"]`, "state line")
-    await checkHoverItem(`.item-quest[data-item="quest-q-ask"]`, "quest card")
+    await checkHoverItem(`.gchat-item[data-msg="m-owner-md"]`, "own message")
+    await checkHoverItem(`.gchat-item[data-msg="m-god-1"]`, "god message")
+    await checkHoverItem(`.gchat-item[data-msg="done-q-orphan-0-0-aaa"]`, "state line")
+    await checkHoverItem(`.gchat-item-quest[data-item="quest-q-ask"]`, "quest card")
 
     // Narrow desktop pane (780px) on quest card filling full width
     await ownerPage.setViewport({ width: 780, height: 800, mobile: false, theme: "dark" })
     await Bun.sleep(60)
-    await checkHoverItem(`.item-quest[data-item="quest-q-ask"]`, "narrow desktop quest card")
+    await checkHoverItem(`.gchat-item-quest[data-item="quest-q-ask"]`, "narrow desktop quest card")
     await ownerPage.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
     await ownerPage.mouseMove(10, 10)
     await Bun.sleep(40)
@@ -551,14 +552,14 @@ try {
   {
     // Copy own markdown message
     const pos = await ownerPage.eval<{ x: number; y: number }>(`(() => {
-      const item = document.querySelector('.item[data-msg="m-owner-md"]');
+      const item = document.querySelector('.gchat-item[data-msg="m-owner-md"]');
       item.scrollIntoView({ block: "center" });
-      const r = item.querySelector(".msg").getBoundingClientRect();
+      const r = item.querySelector(".gchat-msg").getBoundingClientRect();
       return { x: r.left + 20, y: r.top + 15 };
     })()`)
     await ownerPage.mouseMove(pos.x, pos.y)
-    await ownerPage.waitFor(`document.querySelector('.item[data-msg="m-owner-md"] .msg-actions')`, "md hover actions")
-    await ownerPage.eval(`document.querySelector('.item[data-msg="m-owner-md"] .msg-actions button:last-child').click()`)
+    await ownerPage.waitFor(`document.querySelector('.gchat-item[data-msg="m-owner-md"] .msg-actions')`, "md hover actions")
+    await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-owner-md"] .msg-actions button:last-child').click()`)
     await ownerPage.waitFor(`window.__copied.length === 1 && document.querySelector(".copy-toast")?.textContent === "Copied"`, "copied toast")
     const copiedMd = await ownerPage.eval<string>(`window.__copied[0]`)
     eq(copiedMd, RAW_MD, "copied text must equal m.text verbatim")
@@ -567,27 +568,27 @@ try {
 
     // Copy file-only message
     const picPos = await ownerPage.eval<{ x: number; y: number }>(`(() => {
-      const item = document.querySelector('.item[data-msg="m-pic"]');
+      const item = document.querySelector('.gchat-item[data-msg="m-pic"]');
       item.scrollIntoView({ block: "center" });
-      const r = item.querySelector(".msg").getBoundingClientRect();
+      const r = item.querySelector(".gchat-msg").getBoundingClientRect();
       return { x: r.left + 20, y: r.top + 15 };
     })()`)
     await ownerPage.mouseMove(picPos.x, picPos.y)
-    await ownerPage.waitFor(`document.querySelector('.item[data-msg="m-pic"] .msg-actions')`, "pic hover actions")
-    await ownerPage.eval(`document.querySelector('.item[data-msg="m-pic"] .msg-actions button:last-child').click()`)
+    await ownerPage.waitFor(`document.querySelector('.gchat-item[data-msg="m-pic"] .msg-actions')`, "pic hover actions")
+    await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-pic"] .msg-actions button:last-child').click()`)
     await ownerPage.waitFor(`window.__copied.length === 2`, "pic copied")
     eq(await ownerPage.eval<string>(`window.__copied[1]`), "banner.png", "file-only copy gives file name")
 
     // Copy quest card
     const qPos = await ownerPage.eval<{ x: number; y: number }>(`(() => {
-      const item = document.querySelector('.item-quest[data-item="quest-q-ask"]');
+      const item = document.querySelector('.gchat-item-quest[data-item="quest-q-ask"]');
       item.scrollIntoView({ block: "center" });
-      const r = item.querySelector(".quest").getBoundingClientRect();
+      const r = item.querySelector(".gchat-qcard, .gchat-qrow").getBoundingClientRect();
       return { x: r.left + 30, y: r.top + 20 };
     })()`)
     await ownerPage.mouseMove(qPos.x, qPos.y)
-    await ownerPage.waitFor(`document.querySelector('.item-quest[data-item="quest-q-ask"] .msg-actions')`, "quest hover actions")
-    await ownerPage.eval(`document.querySelector('.item-quest[data-item="quest-q-ask"] .msg-actions button:last-child').click()`)
+    await ownerPage.waitFor(`document.querySelector('.gchat-item-quest[data-item="quest-q-ask"] .msg-actions')`, "quest hover actions")
+    await ownerPage.eval(`document.querySelector('.gchat-item-quest[data-item="quest-q-ask"] .msg-actions button:last-child').click()`)
     await ownerPage.waitFor(`window.__copied.length === 3`, "quest copied")
     const copiedQ = await ownerPage.eval<string>(`window.__copied[2]`)
     need(copiedQ.startsWith("Quest 4: Tighten mobile card spacing\n") && copiedQ.includes("Reduce outer card margins for narrow screens."), `copied quest card wrong: ${copiedQ}`)
@@ -596,17 +597,17 @@ try {
 
   // --- C. Keyboard: one roving tab stop, arrows, Home/End, Tab to Reply/Copy, R/Enter/C, Escape, inner controls untouched ---
   {
-    const tabZeroCount = await ownerPage.eval<number>(`document.querySelectorAll('.chat[tabindex="0"], .stream .item[tabindex="0"]').length`)
+    const tabZeroCount = await ownerPage.eval<number>(`document.querySelectorAll('.chat[tabindex="0"], .gchat-stream .gchat-item[tabindex="0"]').length`)
     eq(tabZeroCount, 1, "stream must have exactly one roving tab stop")
 
-    await ownerPage.eval(`document.querySelector('.stream .item[tabindex="0"]').focus()`)
+    await ownerPage.eval(`document.querySelector('.gchat-stream .gchat-item[tabindex="0"]').focus()`)
     const lastKey = await ownerPage.eval<string>(`document.activeElement?.getAttribute("data-item")`)
     eq(lastKey, "m-seeded-reply", "initial roving stop is last item")
 
     // Home -> first item (m-owner-md)
     await ownerPage.key("Home")
     await ownerPage.waitFor(`document.activeElement?.getAttribute("data-item") === "m-owner-md"`, "Home moved to first item")
-    eq(await ownerPage.eval<number>(`document.querySelectorAll('.stream .item[tabindex="0"]').length`), 1, "still 1 tab stop after Home")
+    eq(await ownerPage.eval<number>(`document.querySelectorAll('.gchat-stream .gchat-item[tabindex="0"]').length`), 1, "still 1 tab stop after Home")
 
     // ArrowDown -> m-god-1
     await ownerPage.key("ArrowDown")
@@ -633,7 +634,7 @@ try {
 
     // Focus a link inside QuestCard: pressing 'c' or 'r' must NOT trigger message copy/reply
     const countBefore = await ownerPage.eval<number>(`window.__copied.length`)
-    await ownerPage.eval(`document.querySelector('.item-quest[data-item="quest-q-ask"] .quest-title-link').focus()`)
+    await ownerPage.eval(`document.querySelector('.gchat-item-quest[data-item="quest-q-ask"] .gchat-qcard-hit, .gchat-item-quest[data-item="quest-q-ask"] .gchat-qrow-hit').focus()`)
     await ownerPage.key("c")
     await ownerPage.key("r")
     await Bun.sleep(60)
@@ -641,7 +642,7 @@ try {
     eq(await ownerPage.eval<boolean>(`Boolean(document.querySelector(".composer-reply"))`), false, "r inside quest link must not start reply")
 
     // End -> last item, then R starts reply and focuses composer synchronously
-    await ownerPage.eval(`document.querySelector('.stream .item[tabindex="0"]').focus()`)
+    await ownerPage.eval(`document.querySelector('.gchat-stream .gchat-item[tabindex="0"]').focus()`)
     await ownerPage.key("End")
     await ownerPage.waitFor(`document.activeElement?.getAttribute("data-item") === "m-seeded-reply"`, "End moved to last item")
     await ownerPage.key("r")
@@ -658,13 +659,13 @@ try {
     need(cancelRect.w >= 44 && cancelRect.h >= 44 && cancelRect.label.length > 0, `reply cancel button must be >=44px with label: ${JSON.stringify(cancelRect)}`)
 
     // Replace reply by replying to God's message via Enter
-    await ownerPage.eval(`document.querySelector('.item[data-msg="m-god-1"]').focus()`)
+    await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-god-1"]').focus()`)
     await ownerPage.key("Enter")
     await ownerPage.waitFor(`document.querySelector(".composer-reply-who")?.textContent === "God" && document.activeElement === document.querySelector(".say textarea")`, "Enter replaced reply with God")
 
     // Reply never leaks to another chat
     await ownerPage.eval(`location.hash = "#w/cinder/chat"`)
-    await ownerPage.waitFor(`document.querySelector(".who h1")?.textContent === "Cinder Notes"`, "switched to Cinder")
+    await ownerPage.waitFor(`document.querySelector(".gchat-head-title")?.textContent === "Cinder Notes"`, "switched to Cinder")
     eq(await ownerPage.eval<boolean>(`Boolean(document.querySelector(".composer-reply"))`), false, "reply must not move to another chat")
 
     // Back to Lantern -> still there, and survives full reload!
@@ -679,14 +680,14 @@ try {
     await ownerPage.waitFor(`!document.querySelector(".composer-reply")`, "cancel cross removed reply bar")
 
     // Reply to Quest card and send -> reply bar gone, sent message shows clickable ReplyQuote button
-    await ownerPage.eval(`document.querySelector('.item-quest[data-item="quest-q-ask"]').focus()`)
+    await ownerPage.eval(`document.querySelector('.gchat-item-quest[data-item="quest-q-ask"]').focus()`)
     await ownerPage.key("r")
     await ownerPage.waitFor(`document.querySelector(".composer-reply-who")?.textContent?.startsWith("Quest 4")`, "replying to Quest 4")
     await ownerPage.type("Keep the top margin compact too.")
     await ownerPage.key("Enter")
-    await ownerPage.waitFor(`!document.querySelector(".composer-reply") && [...document.querySelectorAll(".msg")].some(m => m.textContent.includes("Keep the top margin compact too."))`, "quest reply sent")
+    await ownerPage.waitFor(`!document.querySelector(".composer-reply") && [...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Keep the top margin compact too."))`, "quest reply sent")
     const sentQuote = await ownerPage.eval<{ tag: string; text: string }>(`(() => {
-      const msg = [...document.querySelectorAll(".msg")].find(m => m.textContent.includes("Keep the top margin compact too."));
+      const msg = [...document.querySelectorAll(".gchat-msg")].find(m => m.textContent.includes("Keep the top margin compact too."));
       const q = msg?.querySelector(".reply-quote");
       return { tag: q?.tagName || "", text: q?.textContent?.trim() || "" };
     })()`)
@@ -696,7 +697,7 @@ try {
 
   // --- E. Offline reply & reconnect + Refusal edit restores reply line ---
   {
-    await ownerPage.eval(`document.querySelector('.item[data-msg="m-owner-md"]').focus()`)
+    await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-owner-md"]').focus()`)
     await ownerPage.key("r")
     await ownerPage.waitFor(`document.querySelector(".composer-reply-who")?.textContent === "You"`, "reply set before offline")
 
@@ -710,9 +711,9 @@ try {
 
     // Restart Ichor -> outbox drains and message arrives WITH re!
     await ichor.restart()
-    await ownerPage.waitFor(`!document.querySelector(".outbox") && [...document.querySelectorAll(".msg")].some(m => m.textContent.includes("Written offline as a reply."))`, "offline reply delivered after reconnect")
+    await ownerPage.waitFor(`!document.querySelector(".outbox") && [...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Written offline as a reply."))`, "offline reply delivered after reconnect")
     const offlineQuote = await ownerPage.eval<string>(`(() => {
-      const msg = [...document.querySelectorAll(".msg")].find(m => m.textContent.includes("Written offline as a reply."));
+      const msg = [...document.querySelectorAll(".gchat-msg")].find(m => m.textContent.includes("Written offline as a reply."));
       return msg?.querySelector(".reply-quote")?.textContent?.trim() || "";
     })()`)
     need(offlineQuote.includes("You") && offlineQuote.includes("Check"), `offline reply arrived without re snapshot: ${offlineQuote}`)
@@ -747,15 +748,17 @@ try {
 
   // --- F. Dark & Light WCAG AA contrast on reply bar, reply quote, desktop toolbar ---
   {
-    await ownerPage.eval(`document.querySelector('.item[data-msg="m-god-1"]').focus()`)
+    await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-god-1"]').focus()`)
     await ownerPage.key("r")
     await ownerPage.waitFor(`document.querySelector(".composer-reply")`, "composer reply open for contrast")
     const pos = await ownerPage.eval<{ x: number; y: number }>(`(() => {
-      const r = document.querySelector('.item[data-msg="m-god-1"] .msg').getBoundingClientRect();
+      const item = document.querySelector('.gchat-item[data-msg="m-god-1"]');
+      item.scrollIntoView({ block: "center" });
+      const r = item.querySelector(".gchat-msg").getBoundingClientRect();
       return { x: r.left + 20, y: r.top + 15 };
     })()`)
     await ownerPage.mouseMove(pos.x, pos.y)
-    await ownerPage.waitFor(`document.querySelector('.item[data-msg="m-god-1"] .msg-actions')`, "actions visible for contrast")
+    await ownerPage.waitFor(`document.querySelector('.gchat-item[data-msg="m-god-1"] .msg-actions')`, "actions visible for contrast")
     for (const theme of ["dark", "light"] as const) {
       await ownerPage.setViewport({ width: 1440, height: 900, mobile: false, theme })
       await Bun.sleep(60)
@@ -770,14 +773,14 @@ try {
   {
     await ownerPage.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
     await ownerPage.eval(`location.hash = "#w/vault/chat"`)
-    await ownerPage.waitFor(`document.querySelector('.item[data-msg="m-vault-1"]') && document.querySelector(".archived-bar")`, "archived workspace loaded")
+    await ownerPage.waitFor(`document.querySelector('.gchat-item[data-msg="m-vault-1"]') && document.querySelector(".archived-bar")`, "archived workspace loaded")
     const pos = await ownerPage.eval<{ x: number; y: number }>(`(() => {
-      const r = document.querySelector('.item[data-msg="m-vault-1"] .msg').getBoundingClientRect();
+      const r = document.querySelector('.gchat-item[data-msg="m-vault-1"] .gchat-msg').getBoundingClientRect();
       return { x: r.left + 20, y: r.top + 15 };
     })()`)
     await ownerPage.mouseMove(pos.x, pos.y)
-    await ownerPage.waitFor(`document.querySelector('.item[data-msg="m-vault-1"] .msg-actions')`, "archived hover actions")
-    const archBtns = await ownerPage.eval<string[]>(`[...document.querySelectorAll('.item[data-msg="m-vault-1"] .msg-actions button')].map(b => b.textContent.trim())`)
+    await ownerPage.waitFor(`document.querySelector('.gchat-item[data-msg="m-vault-1"] .msg-actions')`, "archived hover actions")
+    const archBtns = await ownerPage.eval<string[]>(`[...document.querySelectorAll('.gchat-item[data-msg="m-vault-1"] .msg-actions button')].map(b => b.textContent.trim())`)
     eq(archBtns.join(","), "Copy", "archived chat must only show Copy")
   }
 
@@ -786,7 +789,7 @@ try {
     for (const [width, theme] of [[360, "dark"], [390, "light"]] as const) {
       await ownerPage.setViewport({ width, height: 800, mobile: true, theme })
       await ownerPage.eval(`location.hash = "#w/lantern/chat"`)
-      await ownerPage.waitFor(`document.querySelector('.item[data-msg="m-god-1"]')`, `lantern phone ${width}px`)
+      await ownerPage.waitFor(`document.querySelector('.gchat-item[data-msg="m-god-1"]')`, `lantern phone ${width}px`)
       await Bun.sleep(80)
 
       // No sideways scrolling
@@ -794,7 +797,7 @@ try {
       need(overflow <= 0, `horizontal overflow at ${width}px (${theme}): ${overflow}`)
 
       const target = await ownerPage.eval<{ x: number; y: number; scrollTop: number; userSelect: string }>(`(() => {
-        const item = document.querySelector('.item[data-msg="m-god-1"]');
+        const item = document.querySelector('.gchat-item[data-msg="m-god-1"]');
         item.scrollIntoView({ block: "center" });
         const p = item.querySelector(".md p");
         const r = p.getBoundingClientRect();
@@ -817,11 +820,24 @@ try {
       await Bun.sleep(60)
       eq(await ownerPage.eval<boolean>(`Boolean(document.querySelector(".hold-bar"))`), false, "moving >10px must cancel hold")
 
+      // Re-read coordinates after the drag gesture in case the 24px swipe scrolled the chat slightly.
+      const holdTarget = await ownerPage.eval<{ x: number; y: number; scrollTop: number }>(`(() => {
+        const item = document.querySelector('.gchat-item[data-msg="m-god-1"]');
+        item.scrollIntoView({ block: "center" });
+        const p = item.querySelector(".md p");
+        const r = p.getBoundingClientRect();
+        return {
+          x: Math.round(r.left + 24),
+          y: Math.round(r.top + 10),
+          scrollTop: document.querySelector(".chat").scrollTop,
+        };
+      })()`)
+
       // 3. Real touch hold (~500ms) survives pointercancel + contextmenu, opens hold bar with >=48px buttons, doesn't jump, doesn't steal focus/selection!
-      await ownerPage.touchStart(target.x, target.y)
+      await ownerPage.touchStart(holdTarget.x, holdTarget.y)
       await Bun.sleep(180)
       await ownerPage.eval(`(() => {
-        const p = document.querySelector('.item[data-msg="m-god-1"] .md p');
+        const p = document.querySelector('.gchat-item[data-msg="m-god-1"] .md p');
         p.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerType: "touch" }));
         const cm = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
         p.dispatchEvent(cm);
@@ -841,7 +857,7 @@ try {
       }>(`(() => {
         const bar = document.querySelector(".hold-bar");
         const btns = [...bar.querySelectorAll("button")].map(b => ({ text: b.textContent.trim(), h: Math.round(b.getBoundingClientRect().height) }));
-        const p = document.querySelector('.item[data-msg="m-god-1"] .md p');
+        const p = document.querySelector('.gchat-item[data-msg="m-god-1"] .md p');
         const range = document.createRange();
         range.selectNodeContents(p);
         const sel = window.getSelection();
@@ -849,8 +865,8 @@ try {
         sel.addRange(range);
         return {
           btns,
-          held: document.querySelector('.item[data-msg="m-god-1"]').hasAttribute("data-held"),
-          jumped: Math.abs(document.querySelector(".chat").scrollTop - ${target.scrollTop}) > 2,
+          held: document.querySelector('.gchat-item[data-msg="m-god-1"]').hasAttribute("data-held"),
+          jumped: Math.abs(document.querySelector(".chat").scrollTop - ${holdTarget.scrollTop}) > 2,
           focusedInBar: bar.contains(document.activeElement),
           overflow: Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, document.querySelector(".chat").scrollWidth - document.querySelector(".chat").clientWidth),
           selectedText: sel.toString().trim(),
@@ -868,12 +884,12 @@ try {
       const barFails = await ownerPage.eval<{ text: string; ratio: number }[]>(contrastScript(theme, ".hold-bar"))
       need(barFails.length === 0, `phone hold-bar contrast < 4.5:1 (${theme}): ${JSON.stringify(barFails)}`)
 
-      // Tap elsewhere (header title, not the Back button) dismisses hold bar
-      await ownerPage.touchTap(180, 28)
+      // Tap elsewhere (empty stream area) dismisses hold bar
+      await ownerPage.touchTap(width - 12, 120)
       await ownerPage.waitFor(`!document.querySelector(".hold-bar")`, "tap elsewhere dismissed hold bar")
 
       // Hold again and tap Reply -> opens composer reply bar & synchronously focuses textarea
-      await ownerPage.touchHold(target.x, target.y, { ms: 500 })
+      await ownerPage.touchHold(holdTarget.x, holdTarget.y, { ms: 500 })
       await ownerPage.waitFor(`document.querySelector(".hold-bar")`, "second hold bar")
       const replyBtn = await ownerPage.eval<{ x: number; y: number }>(`(() => {
         const r = document.querySelector(".hold-btn-reply").getBoundingClientRect();
@@ -889,7 +905,7 @@ try {
     // Hold on picture works and suppresses browser contextmenu ONLY there; hold on button does nothing
     await ownerPage.setViewport({ width: 390, height: 800, mobile: true, theme: "dark" })
     const picTarget = await ownerPage.eval<{ x: number; y: number; prevented: boolean }>(`(() => {
-      const img = document.querySelector('.item[data-msg="m-pic"] .shot img');
+      const img = document.querySelector('.gchat-item[data-msg="m-pic"] .shot img');
       img.scrollIntoView({ block: "center" });
       const r = img.getBoundingClientRect();
       const cm = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
@@ -903,7 +919,7 @@ try {
     await ownerPage.waitFor(`!document.querySelector(".hold-bar")`, "Escape dismissed hold bar")
 
     const btnTarget = await ownerPage.eval<{ x: number; y: number }>(`(() => {
-      const btn = document.querySelector(".item-quest button");
+      const btn = document.querySelector(".gchat-item-quest button");
       btn.scrollIntoView({ block: "center" });
       const r = btn.getBoundingClientRect();
       return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
@@ -914,9 +930,9 @@ try {
 
     // Archived chat on phone: hold bar sits above .archived-bar and has only Copy
     await ownerPage.eval(`location.hash = "#w/vault/chat"`)
-    await ownerPage.waitFor(`document.querySelector('.item[data-msg="m-vault-1"]') && document.querySelector(".archived-bar")`, "archived chat on phone")
+    await ownerPage.waitFor(`document.querySelector('.gchat-item[data-msg="m-vault-1"]') && document.querySelector(".archived-bar")`, "archived chat on phone")
     const archTarget = await ownerPage.eval<{ x: number; y: number }>(`(() => {
-      const r = document.querySelector('.item[data-msg="m-vault-1"] .msg').getBoundingClientRect();
+      const r = document.querySelector('.gchat-item[data-msg="m-vault-1"] .gchat-msg').getBoundingClientRect();
       return { x: Math.round(r.left + 20), y: Math.round(r.top + 15) };
     })()`)
     await ownerPage.touchHold(archTarget.x, archTarget.y, { ms: 500 })
@@ -938,26 +954,26 @@ try {
     // Put Owner in Design Hall first so we verify live broadcast to everyone in the room
     await ownerPage.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
     await ownerPage.eval(`location.hash = "#r/room-hall"`)
-    await ownerPage.waitFor(`document.querySelector(".who h1")?.textContent === "Design Hall"`, "owner in Design Hall")
+    await ownerPage.waitFor(`document.querySelector(".gchat-head-title")?.textContent === "Design Hall"`, "owner in Design Hall")
 
     const guestPage = await browser.newPage({ width: 1440, height: 900, mobile: false, theme: "dark", isolated: true })
     await guestPage.setCookie({ name: "ichor", value: GUEST_TOKEN, url: ichor.url })
     await guestPage.goto(ichor.url)
-    await guestPage.waitFor(`document.querySelector(".who h1")?.textContent === "Design Hall"`, "guest landed in Design Hall")
+    await guestPage.waitFor(`document.querySelector(".gchat-head-title")?.textContent === "Design Hall"`, "guest landed in Design Hall")
     await installClipboardSpy(guestPage)
 
     const guestSeesPrivate = await guestPage.eval<boolean>(`document.body.innerText.includes("Cinder Notes") || document.body.innerText.includes("Private Cinder secret")`)
     need(!guestSeesPrivate, "guest must never see owner workspaces or private messages")
 
     // Guest copies room quest card -> omits Quest 9 number
-    await guestPage.eval(`document.querySelector(".item-quest").focus()`)
+    await guestPage.eval(`document.querySelector(".gchat-item-quest").focus()`)
     await guestPage.key("c")
     await guestPage.waitFor(`window.__copied.length === 1`, "guest copied room quest")
     const gq = await guestPage.eval<string>(`window.__copied[0]`)
     need(gq.startsWith("Polish shared gallery header\n") && !gq.includes("Quest 9"), `guest quest copy must omit quest number: ${gq}`)
 
     // Guest replies to Owner's room message (no @name added)
-    await guestPage.eval(`document.querySelector('.item[data-msg="m-room-owner"]').focus()`)
+    await guestPage.eval(`document.querySelector('.gchat-item[data-msg="m-room-owner"]').focus()`)
     await guestPage.key("r")
     await guestPage.waitFor(`document.querySelector(".composer-reply-who")?.textContent === "Owner"`, "guest composer shows Owner")
     eq(await guestPage.eval<string>(`document.querySelector(".say textarea").value`), "", "reply in room must not insert @name")
@@ -965,10 +981,10 @@ try {
     await guestPage.key("Enter")
 
     // Both Guest and Owner see the sent reply with its ReplyQuote!
-    await guestPage.waitFor(`[...document.querySelectorAll(".msg")].some(m => m.textContent.includes("I checked the spacing and it looks clean.") && m.querySelector(".reply-quote"))`, "guest sees own reply with quote")
-    await ownerPage.waitFor(`[...document.querySelectorAll(".msg")].some(m => m.textContent.includes("I checked the spacing and it looks clean.") && m.querySelector(".reply-quote"))`, "owner sees guest reply with quote")
+    await guestPage.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("I checked the spacing and it looks clean.") && m.querySelector(".reply-quote"))`, "guest sees own reply with quote")
+    await ownerPage.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("I checked the spacing and it looks clean.") && m.querySelector(".reply-quote"))`, "owner sees guest reply with quote")
     const ownerSawQuote = await ownerPage.eval<string>(`(() => {
-      const m = [...document.querySelectorAll(".msg")].find(x => x.textContent.includes("I checked the spacing and it looks clean."));
+      const m = [...document.querySelectorAll(".gchat-msg")].find(x => x.textContent.includes("I checked the spacing and it looks clean."));
       return m?.querySelector(".reply-quote")?.textContent?.trim() || "";
     })()`)
     need(ownerSawQuote.includes("You") && ownerSawQuote.includes("Let us review the shared header today."), `owner should see "You" in quote of own message: ${ownerSawQuote}`)
@@ -982,7 +998,7 @@ try {
   {
     const inViewScript = (itemKey: string) => `(() => {
       const chat = document.querySelector(".chat");
-      const el = document.querySelector('.item[data-item=${JSON.stringify(itemKey)}]');
+      const el = document.querySelector('.gchat-item[data-item=${JSON.stringify(itemKey)}]');
       if (!chat || !el) return null;
       const cr = chat.getBoundingClientRect();
       const er = el.getBoundingClientRect();
@@ -997,24 +1013,24 @@ try {
     // 1. Desktop 1440px: establish history #w/cinder/chat -> #w/deep/chat so Back can be verified at the end
     await ownerPage.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
     await ownerPage.eval(`location.hash = "#w/cinder/chat"`)
-    await ownerPage.waitFor(`document.querySelector(".who h1")?.textContent === "Cinder Notes"`, "history base Cinder")
+    await ownerPage.waitFor(`document.querySelector(".gchat-head-title")?.textContent === "Cinder Notes"`, "history base Cinder")
     await ownerPage.eval(`location.hash = "#w/deep/chat"`)
-    await ownerPage.waitFor(`document.querySelector('.item[data-msg="m-deep-reply-gone-quest"]')`, "Deep Archive loaded")
+    await ownerPage.waitFor(`document.querySelector('.gchat-item[data-msg="m-deep-reply-gone-quest"]')`, "Deep Archive loaded")
 
     // Confirm >300 messages: m-deep-005, asking-q-deep-old-state, and q-deep-before are NOT in DOM yet
     const initiallyLoaded = await ownerPage.eval<{ oldMsg: boolean; oldQuest: boolean; beforeQuest: boolean }>(`({
-      oldMsg: Boolean(document.querySelector('.item[data-item="m-deep-005"]')),
-      oldQuest: Boolean(document.querySelector('.item[data-item="quest-q-deep-old-state"]')),
-      beforeQuest: Boolean(document.querySelector('.item[data-item="quest-q-deep-before"]')),
+      oldMsg: Boolean(document.querySelector('.gchat-item[data-item="m-deep-005"]')),
+      oldQuest: Boolean(document.querySelector('.gchat-item[data-item="quest-q-deep-old-state"]')),
+      beforeQuest: Boolean(document.querySelector('.gchat-item[data-item="quest-q-deep-before"]')),
     })`)
     eq(initiallyLoaded.oldMsg, false, "m-deep-005 must not be loaded initially (>300)")
     eq(initiallyLoaded.oldQuest, false, "old quest must not be loaded initially (>300)")
     eq(initiallyLoaded.beforeQuest, false, "quest before first message must be hidden initially (>300)")
 
     // 2. Keyboard Enter at 1440px on a loaded reply line -> centers, flashes, address unchanged, button to end appears
-    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-loaded"] .reply-quote-btn').focus()`)
+    await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-deep-reply-loaded"] .reply-quote-btn').focus()`)
     await ownerPage.key("Enter")
-    await ownerPage.waitFor(`document.querySelector('.item[data-item="m-deep-loaded"][data-flash]')`, "Enter jumped and flashed loaded message")
+    await ownerPage.waitFor(`document.querySelector('.gchat-item[data-item="m-deep-loaded"][data-flash]')`, "Enter jumped and flashed loaded message")
     const loadedJump = await ownerPage.eval<{ visible: boolean; flash: boolean; distFromBottom: number }>(inViewScript("m-deep-loaded"))
     need(loadedJump?.visible && loadedJump.flash, `loaded message must be visible with data-flash: ${JSON.stringify(loadedJump)}`)
     eq(await ownerPage.eval<string>(`location.hash`), "#w/deep/chat", "reply jump must not change address")
@@ -1023,28 +1039,28 @@ try {
     await ownerPage.waitFor(`!document.querySelector(".fresh")`, "To the end button scrolled back to end")
 
     // 3. Same line twice works twice (including re-flashing)
-    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-loaded"] .reply-quote-btn').click()`)
-    await ownerPage.waitFor(`document.querySelector('.item[data-item="m-deep-loaded"][data-flash]')`, "same line jump #2")
+    await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-deep-reply-loaded"] .reply-quote-btn').click()`)
+    await ownerPage.waitFor(`document.querySelector('.gchat-item[data-item="m-deep-loaded"][data-flash]')`, "same line jump #2")
     await ownerPage.eval(`document.querySelector(".fresh").click()`)
     await ownerPage.waitFor(`!document.querySelector(".fresh")`, "returned to end after jump #2")
-    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-loaded"] .reply-quote-btn').click()`)
-    await ownerPage.waitFor(`document.querySelector('.item[data-item="m-deep-loaded"][data-flash]')`, "same line jump #3")
+    await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-deep-reply-loaded"] .reply-quote-btn').click()`)
+    await ownerPage.waitFor(`document.querySelector('.gchat-item[data-item="m-deep-loaded"][data-flash]')`, "same line jump #3")
     await ownerPage.eval(`document.querySelector(".fresh").click()`)
     await ownerPage.waitFor(`!document.querySelector(".fresh")`, "returned to end after jump #3")
 
     // 4. TRAP: jump from cold 300-msg state to a quest posted BEFORE the very first message of the chat
-    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-before-first"] .reply-quote-btn').click()`)
-    await ownerPage.waitFor(`document.querySelector('.item[data-item="quest-q-deep-before"][data-flash]')`, "before-first-message quest jumped and flashed")
+    await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-deep-reply-before-first"] .reply-quote-btn').click()`)
+    await ownerPage.waitFor(`document.querySelector('.gchat-item[data-item="quest-q-deep-before"][data-flash]')`, "before-first-message quest jumped and flashed")
     const beforeQuestJump = await ownerPage.eval<{ visible: boolean; flash: boolean }>(inViewScript("quest-q-deep-before"))
     need(beforeQuestJump?.visible && beforeQuestJump.flash, `quest before first message not visible/flashed: ${JSON.stringify(beforeQuestJump)}`)
     await ownerPage.waitFor(`document.querySelector(".fresh")`, "To the end button visible after quest jump")
 
     // 5. Reload so messages 1..20 are cold again, then jump to a message older than newest 300 (`m-deep-005`)
     await ownerPage.reload()
-    await ownerPage.waitFor(`document.querySelector('.item[data-msg="m-deep-reply-old-msg"]')`, "reloaded Deep Archive")
-    eq(await ownerPage.eval<boolean>(`Boolean(document.querySelector('.item[data-item="m-deep-005"]'))`), false, "m-deep-005 cold again after reload")
-    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-old-msg"] .reply-quote-btn').click()`)
-    await ownerPage.waitFor(`document.querySelector('.item[data-item="m-deep-005"][data-flash]')`, "old >300 message fetched and flashed")
+    await ownerPage.waitFor(`document.querySelector('.gchat-item[data-msg="m-deep-reply-old-msg"]')`, "reloaded Deep Archive")
+    eq(await ownerPage.eval<boolean>(`Boolean(document.querySelector('.gchat-item[data-item="m-deep-005"]'))`), false, "m-deep-005 cold again after reload")
+    await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-deep-reply-old-msg"] .reply-quote-btn').click()`)
+    await ownerPage.waitFor(`document.querySelector('.gchat-item[data-item="m-deep-005"][data-flash]')`, "old >300 message fetched and flashed")
     const oldMsgJump = await ownerPage.eval<{ visible: boolean; flash: boolean; scrollTop: number }>(inViewScript("m-deep-005"))
     need(oldMsgJump?.visible && oldMsgJump.flash, `old >300 message not visible/flashed: ${JSON.stringify(oldMsgJump)}`)
     eq(await ownerPage.eval<string>(`location.hash`), "#w/deep/chat", "old message jump must not change address")
@@ -1052,60 +1068,60 @@ try {
     await ownerPage.eval(`document.querySelector(".fresh").click()`)
     await ownerPage.waitFor(`!document.querySelector(".fresh")`, "returned to end from old message")
 
-    // 6. re.message on a state line goes to the state line; only re.quest goes to the quest card
-    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-old-line"] .reply-quote-btn').click()`)
-    await ownerPage.waitFor(`document.querySelector('.item[data-item="asking-q-deep-old-state-0-0-aaa"][data-flash]')`, "re.message jumped to state line")
-    eq(await ownerPage.eval<boolean>(`Boolean(document.querySelector('.item[data-item="quest-q-deep-old-state"][data-flash]'))`), false, "re.message must flash state line, not quest card")
+    // 6. re.message on a state line goes to the state line (unfolded inside quest history); only re.quest goes to the quest card
+    await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-deep-reply-old-line"] .reply-quote-btn').click()`)
+    await ownerPage.waitFor(`document.querySelector('[data-msg="asking-q-deep-old-state-0-0-aaa"][data-flash]')`, "re.message jumped to state line")
+    eq(await ownerPage.eval<boolean>(`Boolean(document.querySelector('.gchat-item[data-item="quest-q-deep-old-state"][data-flash]'))`), false, "re.message must flash state line, not quest card")
     await ownerPage.eval(`document.querySelector(".fresh").click()`)
     await ownerPage.waitFor(`!document.querySelector(".fresh")`, "back to end after state line")
 
-    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-old-quest"] .reply-quote-btn').click()`)
-    await ownerPage.waitFor(`document.querySelector('.item[data-item="quest-q-deep-old-state"][data-flash]')`, "re.quest jumped to quest card")
-    eq(await ownerPage.eval<boolean>(`Boolean(document.querySelector('.item[data-item="asking-q-deep-old-state-0-0-aaa"][data-flash]'))`), false, "re.quest must flash quest card, not state line")
+    await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-deep-reply-old-quest"] .reply-quote-btn').click()`)
+    await ownerPage.waitFor(`document.querySelector('.gchat-item[data-item="quest-q-deep-old-state"][data-flash]')`, "re.quest jumped to quest card")
+    eq(await ownerPage.eval<boolean>(`Boolean(document.querySelector('[data-msg="asking-q-deep-old-state-0-0-aaa"][data-flash]'))`), false, "re.quest must flash quest card, not state line")
     await ownerPage.eval(`document.querySelector(".fresh").click()`)
     await ownerPage.waitFor(`!document.querySelector(".fresh")`, "back to end after quest card")
 
     // 7. Original that is gone: plain sentence, reading place does not jump away
     const scrollBeforeGone = await ownerPage.eval<number>(`Math.round(document.querySelector(".chat").scrollTop)`)
-    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-gone-msg"] .reply-quote-btn').click()`)
+    await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-deep-reply-gone-msg"] .reply-quote-btn').click()`)
     await ownerPage.waitFor(`document.querySelector('.jump-notice[data-kind="gone"]')?.textContent?.includes("no longer here")`, "gone message plain sentence")
     const scrollAfterGone = await ownerPage.eval<number>(`Math.round(document.querySelector(".chat").scrollTop)`)
     need(Math.abs(scrollAfterGone - scrollBeforeGone) <= 2, `gone message moved scroll from ${scrollBeforeGone} to ${scrollAfterGone}`)
 
-    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-gone-quest"] .reply-quote-btn').click()`)
+    await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-deep-reply-gone-quest"] .reply-quote-btn').click()`)
     await ownerPage.waitFor(`document.querySelector('.jump-notice[data-kind="gone"]')?.textContent?.includes("quest is no longer here")`, "gone quest plain sentence")
 
     // 8. Without a connection: unloaded original says no connection quickly and does not wait forever; loaded original still jumps!
     await ownerPage.reload()
-    await ownerPage.waitFor(`document.querySelector('.item[data-msg="m-deep-reply-old-msg"]')`, "reloaded before offline jump test")
+    await ownerPage.waitFor(`document.querySelector('.gchat-item[data-msg="m-deep-reply-old-msg"]')`, "reloaded before offline jump test")
     await ichor.stop()
     await ownerPage.waitFor(`document.querySelector(".say .note")?.textContent?.includes("No connection")`, "offline before reply jump")
-    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-old-msg"] .reply-quote-btn').click()`)
+    await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-deep-reply-old-msg"] .reply-quote-btn').click()`)
     await ownerPage.waitFor(`document.querySelector('.jump-notice[data-kind="offline"]')?.textContent?.includes("No connection")`, "offline unloaded jump reported immediately")
     // Loaded original still works offline!
-    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-loaded"] .reply-quote-btn').click()`)
-    await ownerPage.waitFor(`document.querySelector('.item[data-item="m-deep-loaded"][data-flash]')`, "loaded original still jumps while offline")
+    await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-deep-reply-loaded"] .reply-quote-btn').click()`)
+    await ownerPage.waitFor(`document.querySelector('.gchat-item[data-item="m-deep-loaded"][data-flash]')`, "loaded original still jumps while offline")
     await ichor.restart()
     await ownerPage.waitFor(`!document.querySelector(".say .note")?.textContent?.includes("No connection")`, "reconnected after offline jump test")
     await ownerPage.eval(`document.querySelector(".fresh")?.click()`)
 
     // 9. Search jump by address (#w/deep/chat/m-deep-005) still works + reply jump afterwards wins + Back still works
     await ownerPage.eval(`location.hash = "#w/cinder/chat"`)
-    await ownerPage.waitFor(`document.querySelector(".who h1")?.textContent === "Cinder Notes"`, "before search base")
+    await ownerPage.waitFor(`document.querySelector(".gchat-head-title")?.textContent === "Cinder Notes"`, "before search base")
     await ownerPage.eval(`location.hash = "#w/deep/chat"`)
-    await ownerPage.waitFor(`document.querySelector('.item[data-msg="m-deep-reply-loaded"]')`, "at Deep Archive before search")
+    await ownerPage.waitFor(`document.querySelector('.gchat-item[data-msg="m-deep-reply-loaded"]')`, "at Deep Archive before search")
     // Open search with Ctrl+K and pick m-deep-005
     await ownerPage.key("k", { modifiers: 2 })
-    await ownerPage.waitFor(`document.querySelector(".search-input")`, "search dialog open")
+    await ownerPage.waitFor(`document.querySelector(".sr-input")`, "search dialog open")
     await ownerPage.type("zephyr-9174")
-    await ownerPage.waitFor(`document.querySelector(".search-hit")`, "search hit for ancient message")
+    await ownerPage.waitFor(`document.querySelector(".sr-hit")`, "search hit for ancient message")
     await ownerPage.key("Enter")
-    await ownerPage.waitFor(`location.hash === "#w/deep/chat/m-deep-005" && document.querySelector('.item[data-item="m-deep-005"][data-flash]')`, "search jump by address brought m-deep-005 into view")
+    await ownerPage.waitFor(`location.hash === "#w/deep/chat/m-deep-005" && document.querySelector('.gchat-item[data-item="m-deep-005"][data-flash]')`, "search jump by address brought m-deep-005 into view")
     // Now jump by reply line while on #w/deep/chat/m-deep-005 -> reply jump wins and address stays #w/deep/chat/m-deep-005!
     await ownerPage.eval(`document.querySelector(".fresh")?.click()`)
     await ownerPage.waitFor(`!document.querySelector(".fresh")`, "at end before reply-over-search jump")
-    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-loaded"] .reply-quote-btn').click()`)
-    await ownerPage.waitFor(`document.querySelector('.item[data-item="m-deep-loaded"][data-flash]')`, "reply jump after search jump won")
+    await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-deep-reply-loaded"] .reply-quote-btn').click()`)
+    await ownerPage.waitFor(`document.querySelector('.gchat-item[data-item="m-deep-loaded"][data-flash]')`, "reply jump after search jump won")
     eq(await ownerPage.eval<string>(`location.hash`), "#w/deep/chat/m-deep-005", "reply jump left search hash untouched")
     // Back goes straight back to #w/deep/chat, then #w/cinder/chat (no extra history entries from reply jumps!)
     await ownerPage.eval(`history.back()`)
@@ -1116,12 +1132,12 @@ try {
     // 10. Phone 390px: tap target >= 44px, 0 overflow, hold on reply line shows Reply/Copy (no jump!), tap jumps!
     await ownerPage.setViewport({ width: 390, height: 800, mobile: true, theme: "dark" })
     await ownerPage.eval(`location.hash = "#w/deep/chat"`)
-    await ownerPage.waitFor(`document.querySelector('.item[data-msg="m-deep-reply-loaded"] .reply-quote-btn')`, "phone 390px Deep Archive")
+    await ownerPage.waitFor(`document.querySelector('.gchat-item[data-msg="m-deep-reply-loaded"] .reply-quote-btn')`, "phone 390px Deep Archive")
     await Bun.sleep(80)
-    await ownerPage.eval(`document.querySelector('.item[data-msg="m-deep-reply-loaded"] .reply-quote-btn').scrollIntoView({ block: "center" })`)
+    await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-deep-reply-loaded"] .reply-quote-btn').scrollIntoView({ block: "center" })`)
     await Bun.sleep(100)
     const phoneQuote = await ownerPage.eval<{ x: number; y: number; h: number; overflow: number; scrollTop: number }>(`(() => {
-      const btn = document.querySelector('.item[data-msg="m-deep-reply-loaded"] .reply-quote-btn');
+      const btn = document.querySelector('.gchat-item[data-msg="m-deep-reply-loaded"] .reply-quote-btn');
       const r = btn.getBoundingClientRect();
       return {
         x: Math.round(r.left + Math.min(40, r.width / 2)),
@@ -1138,8 +1154,8 @@ try {
     await ownerPage.touchHold(phoneQuote.x, phoneQuote.y, { ms: 520 })
     await ownerPage.waitFor(`document.querySelector(".hold-bar")`, "holding reply line opened HoldBar")
     const holdOnQuote = await ownerPage.eval<{ held: boolean; flashedOrig: boolean; jumped: boolean; btns: string[] }>(`({
-      held: document.querySelector('.item[data-msg="m-deep-reply-loaded"]').hasAttribute("data-held"),
-      flashedOrig: Boolean(document.querySelector('.item[data-item="m-deep-loaded"][data-flash]')),
+      held: document.querySelector('.gchat-item[data-msg="m-deep-reply-loaded"]').hasAttribute("data-held"),
+      flashedOrig: Boolean(document.querySelector('.gchat-item[data-item="m-deep-loaded"][data-flash]')),
       jumped: Math.abs(document.querySelector(".chat").scrollTop - ${phoneQuote.scrollTop}) > 4,
       btns: [...document.querySelectorAll(".hold-bar button")].map(b => b.textContent.trim()),
     })`)
@@ -1150,45 +1166,45 @@ try {
 
     // Short tap on the reply line at 390px jumps to the original and flashes it!
     await ownerPage.touchTap(phoneQuote.x, phoneQuote.y)
-    await ownerPage.waitFor(`document.querySelector('.item[data-item="m-deep-loaded"][data-flash]')`, "touch tap on reply line jumped and flashed")
+    await ownerPage.waitFor(`document.querySelector('.gchat-item[data-item="m-deep-loaded"][data-flash]')`, "touch tap on reply line jumped and flashed")
     await ownerPage.waitFor(`document.querySelector(".fresh")`, "phone To the end button visible after tap jump")
 
     // 11. Guest in a >300-message room: jump to quest before first message, jump to old >300 message,
     //     new live message from owner does NOT pull guest away, and gone original says so!
     await ownerPage.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
     await ownerPage.eval(`location.hash = "#r/room-deep"`)
-    await ownerPage.waitFor(`document.querySelector(".who h1")?.textContent === "West Hall"`, "owner in West Hall")
+    await ownerPage.waitFor(`document.querySelector(".gchat-head-title")?.textContent === "West Hall"`, "owner in West Hall")
 
     const guestDeep = await browser.newPage({ width: 390, height: 800, mobile: true, theme: "light", isolated: true })
     await guestDeep.setCookie({ name: "ichor", value: GUEST_TOKEN, url: ichor.url })
     await guestDeep.goto(`${ichor.url}/#r/room-deep`)
-    await guestDeep.waitFor(`document.querySelector('.item[data-msg="m-rdeep-reply-gone"]')`, "guest loaded Deep Hall")
+    await guestDeep.waitFor(`document.querySelector('.gchat-item[data-msg="m-rdeep-reply-gone"]')`, "guest loaded Deep Hall")
 
-    eq(await guestDeep.eval<boolean>(`Boolean(document.querySelector('.item[data-item="m-rdeep-004"]'))`), false, "guest room old msg not loaded initially")
-    eq(await guestDeep.eval<boolean>(`Boolean(document.querySelector('.item[data-item="quest-q-rdeep-before"]'))`), false, "guest room quest before first msg hidden initially")
+    eq(await guestDeep.eval<boolean>(`Boolean(document.querySelector('.gchat-item[data-item="m-rdeep-004"]'))`), false, "guest room old msg not loaded initially")
+    eq(await guestDeep.eval<boolean>(`Boolean(document.querySelector('.gchat-item[data-item="quest-q-rdeep-before"]'))`), false, "guest room quest before first msg hidden initially")
 
     // Guest taps reply to founding room quest (posted before first room message!)
     const gqPos = await guestDeep.eval<{ x: number; y: number }>(`(() => {
-      const btn = document.querySelector('.item[data-msg="m-rdeep-reply-quest"] .reply-quote-btn');
+      const btn = document.querySelector('.gchat-item[data-msg="m-rdeep-reply-quest"] .reply-quote-btn');
       btn.scrollIntoView({ block: "center" });
       const r = btn.getBoundingClientRect();
       return { x: Math.round(r.left + 30), y: Math.round(r.top + r.height / 2) };
     })()`)
     await guestDeep.touchTap(gqPos.x, gqPos.y)
-    await guestDeep.waitFor(`document.querySelector('.item[data-item="quest-q-rdeep-before"][data-flash]')`, "guest jumped to founding room quest")
+    await guestDeep.waitFor(`document.querySelector('.gchat-item[data-item="quest-q-rdeep-before"][data-flash]')`, "guest jumped to founding room quest")
 
     // Reload guest so m-rdeep-004 is unloaded again, then tap reply to old >300 room message
     await guestDeep.reload()
-    await guestDeep.waitFor(`document.querySelector('.item[data-msg="m-rdeep-reply-old"]')`, "guest reloaded Deep Hall")
-    eq(await guestDeep.eval<boolean>(`Boolean(document.querySelector('.item[data-item="m-rdeep-004"]'))`), false, "m-rdeep-004 unloaded after guest reload")
+    await guestDeep.waitFor(`document.querySelector('.gchat-item[data-msg="m-rdeep-reply-old"]')`, "guest reloaded Deep Hall")
+    eq(await guestDeep.eval<boolean>(`Boolean(document.querySelector('.gchat-item[data-item="m-rdeep-004"]'))`), false, "m-rdeep-004 unloaded after guest reload")
     const gmPos = await guestDeep.eval<{ x: number; y: number }>(`(() => {
-      const btn = document.querySelector('.item[data-msg="m-rdeep-reply-old"] .reply-quote-btn');
+      const btn = document.querySelector('.gchat-item[data-msg="m-rdeep-reply-old"] .reply-quote-btn');
       btn.scrollIntoView({ block: "center" });
       const r = btn.getBoundingClientRect();
       return { x: Math.round(r.left + 30), y: Math.round(r.top + r.height / 2) };
     })()`)
     await guestDeep.touchTap(gmPos.x, gmPos.y)
-    await guestDeep.waitFor(`document.querySelector('.item[data-item="m-rdeep-004"][data-flash]')`, "guest jumped to old >300 room message")
+    await guestDeep.waitFor(`document.querySelector('.gchat-item[data-item="m-rdeep-004"][data-flash]')`, "guest jumped to old >300 room message")
     await guestDeep.waitFor(`document.querySelector(".fresh")`, "guest To the end button visible")
 
     // While guest is reading m-rdeep-004, owner sends a live message in Deep Hall -> guest MUST NOT be pulled away!
@@ -1199,7 +1215,7 @@ try {
     await guestDeep.waitFor(`document.querySelector(".fresh")?.textContent?.includes("New messages")`, "guest saw New messages button without jumping away")
     const guestScrollAfterNew = await guestDeep.eval<{ top: number; oldVisible: boolean }>(`(() => {
       const chat = document.querySelector(".chat");
-      const el = document.querySelector('.item[data-item="m-rdeep-004"]');
+      const el = document.querySelector('.gchat-item[data-item="m-rdeep-004"]');
       const cr = chat.getBoundingClientRect(), er = el.getBoundingClientRect();
       return { top: Math.round(chat.scrollTop), oldVisible: er.bottom > cr.top && er.top < cr.bottom };
     })()`)
@@ -1208,7 +1224,7 @@ try {
     // Guest returns to end and taps reply to gone room message
     await guestDeep.eval(`document.querySelector(".fresh").click()`)
     await guestDeep.waitFor(`!document.querySelector(".fresh")`, "guest returned to end")
-    await guestDeep.eval(`document.querySelector('.item[data-msg="m-rdeep-reply-gone"] .reply-quote-btn').click()`)
+    await guestDeep.eval(`document.querySelector('.gchat-item[data-msg="m-rdeep-reply-gone"] .reply-quote-btn').click()`)
     await guestDeep.waitFor(`document.querySelector('.jump-notice[data-kind="gone"]')?.textContent?.includes("no longer here")`, "guest saw gone sentence")
 
     await guestDeep.close()

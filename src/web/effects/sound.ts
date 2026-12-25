@@ -1,6 +1,6 @@
-/** Web Audio sound engine for all ten quest moments: sub, tone, noise and dark room through a soft limiter. */
+/** Web Audio sound engine for quest moments and small UI moves: sub, tone, noise and dark room through a soft limiter. */
 import { prefs, subscribePrefs } from "./prefs.ts"
-import type { MomentName } from "./types.ts"
+import type { MomentName, MoveFeel } from "./types.ts"
 
 const curves = new Map<number, Float32Array<ArrayBuffer>>()
 function curve(k: number): Float32Array<ArrayBuffer> {
@@ -98,6 +98,22 @@ export const SOUND_LENGTH: Record<MomentName, number> = {
   delivered: 2.85,
   level: 1.85,
   stuck: 1.32,
+  wound: 0.72,
+  healed: 0.88,
+  vein: 0.68,
+  live: 1.95,
+  streak: 1.56,
+}
+
+export const MOVE_SOUND_LENGTH: Record<MoveFeel, number> = {
+  press: 0.11,
+  switch: 0.13,
+  open: 0.19,
+  close: 0.15,
+  tick: 0.14,
+  send: 0.24,
+  count: 0.08,
+  arm: 0.22,
 }
 
 export type ActiveSound = {
@@ -122,7 +138,8 @@ export function scheduleMomentSound(
   to.gain.value = scale
   to.connect(bus)
   const roomSend = ctx.createGain()
-  roomSend.gain.value = name === "posted" || name === "task" ? 0.14 : 0.85
+  roomSend.gain.value =
+    name === "posted" || name === "task" || name === "wound" || name === "vein" ? 0.2 : 0.85
   to.connect(roomSend)
   roomSend.connect(room)
   nodes.push(to, roomSend)
@@ -326,6 +343,53 @@ export function scheduleMomentSound(
       noise(at + 0.36, 0.24, 210, 0.42, 58, "lowpass", false, 0.65)
       break
     }
+    case "wound": {
+      // Sharp forged fracture: crisp steel nick + tight crimson drop.
+      noise(at, 0.09, 1380, 0.48, 420, "bandpass", false, 0.33)
+      sub(at + 0.01, 134, 42, 0.48, 0.68, 3.4)
+      tone(at + 0.015, 233.1, 0.46, 0.085, 174.6, 980, 0.008)
+      tone(at + 0.025, 155.6, 0.5, 0.07, 116.5, 760, 0.01)
+      break
+    }
+    case "healed": {
+      // Forged suture sealing shut: ascending silver draw into warm resonant fifth.
+      noise(at, 0.16, 320, 0.22, 920, "bandpass", true, 0.21)
+      sub(at + 0.09, 108, 55, 0.58, 0.56, 1.9)
+      tone(at + 0.09, 196, 0.66, 0.08, 220, 1040, 0.014, "triangle")
+      tone(at + 0.14, 293.7, 0.64, 0.07, 329.6, 1180, 0.018, "triangle")
+      break
+    }
+    case "vein": {
+      // Arterial surge filling a channel: rising liquid rush + firm seal pulse.
+      noise(at, 0.22, 240, 0.26, 980, "bandpass", true, 0.41)
+      sub(at + 0.15, 126, 52, 0.42, 0.54, 2.1)
+      tone(at + 0.15, 164.8, 0.44, 0.078, 220, 1020, 0.012, "triangle")
+      tone(at + 0.18, 246.9, 0.4, 0.056, 329.6, 1140, 0.014, "triangle")
+      break
+    }
+    case "live": {
+      // Beacon ignition: forge swell + deep iron lock + bright sustained fifth chord.
+      noise(at, 0.34, 210, 0.3, 1040, "bandpass", true, 0.16)
+      sub(at + 0.22, 136, 36, 1.48, 0.88, 3.0)
+      for (const [i, f] of [110, 164.8, 220, 329.6].entries()) {
+        const t0 = at + 0.22 + i * 0.035
+        tone(t0, f, 1.56 - i * 0.08, 0.072, f, 1340, 0.02)
+        tone(t0, f * 1.003, 1.5 - i * 0.08, 0.044, f * 1.003, 1260, 0.024)
+      }
+      noise(at + 0.22, 0.24, 340, 0.44, 85, "lowpass", false, 0.58)
+      break
+    }
+    case "streak": {
+      // First-try streak: three crisp chained forged strikes ascending in a major triad.
+      const triad = [196, 246.9, 293.7, 392]
+      for (const [i, f] of triad.entries()) {
+        const t0 = at + i * 0.11
+        sub(t0, 118 + i * 14, 52 + i * 6, 0.46, 0.5 + i * 0.08, 2.2)
+        tone(t0, f, 0.92 - i * 0.08, 0.075, f, 1280, 0.012)
+        noise(t0, 0.08, 620 + i * 160, 0.22, 260, "bandpass", false, (i * 0.23) % 0.8)
+      }
+      break
+    }
   }
 
   let stopped = false
@@ -369,6 +433,150 @@ export function scheduleMomentSound(
         return
       }
       fadeTimer = setTimeout(disconnectAll, 45)
+    },
+  }
+}
+
+/** Schedules a short forged UI move sound on the shared warm chain. */
+export function scheduleMoveSound(
+  chain: AudioChain,
+  kind: MoveFeel,
+  at: number,
+  scale = 1,
+): ActiveSound {
+  const { ctx, bus, room, hiss } = chain
+  const nodes: AudioNode[] = []
+  const sources: AudioScheduledSourceNode[] = []
+
+  const to = ctx.createGain()
+  to.gain.value = scale
+  to.connect(bus)
+  const roomSend = ctx.createGain()
+  roomSend.gain.value = kind === "send" || kind === "open" || kind === "arm" ? 0.22 : 0.08
+  to.connect(roomSend)
+  roomSend.connect(room)
+  nodes.push(to, roomSend)
+
+  let maxEnd = at + MOVE_SOUND_LENGTH[kind]
+  const trackEnd = (t: number) => {
+    if (t > maxEnd) maxEnd = t
+  }
+
+  function click(t: number, f0: number, f1: number, len: number, v: number, type: OscillatorType = "triangle", cut = 1100) {
+    const o = ctx.createOscillator()
+    const g = ctx.createGain()
+    const lp = ctx.createBiquadFilter()
+    o.type = type
+    o.frequency.setValueAtTime(f0, t)
+    if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(24, f1), t + len)
+    g.gain.setValueAtTime(0.0001, t)
+    g.gain.linearRampToValueAtTime(v, t + Math.min(0.005, len * 0.25))
+    g.gain.exponentialRampToValueAtTime(0.0001, t + len)
+    lp.type = "lowpass"
+    lp.frequency.value = Math.min(1800, cut)
+    o.connect(g).connect(lp).connect(to)
+    o.start(t)
+    o.stop(t + len + 0.02)
+    nodes.push(o, g, lp)
+    sources.push(o)
+    trackEnd(t + len + 0.025)
+  }
+
+  function puff(t: number, len: number, f0: number, f1: number, v: number, off = 0.12) {
+    const s = ctx.createBufferSource()
+    const f = ctx.createBiquadFilter()
+    const g = ctx.createGain()
+    f.type = "bandpass"
+    f.Q.value = 1.1
+    f.frequency.setValueAtTime(f0, t)
+    f.frequency.exponentialRampToValueAtTime(Math.max(80, f1), t + len)
+    const env = new Float32Array(33)
+    for (let i = 0; i < 33; i++) env[i] = v * (1 - i / 32) ** 2
+    g.gain.setValueCurveAtTime(env, t, len)
+    s.buffer = hiss
+    s.connect(f).connect(g).connect(to)
+    s.start(t, off % 0.8, len)
+    nodes.push(s, f, g)
+    sources.push(s)
+    trackEnd(t + len + 0.025)
+  }
+
+  switch (kind) {
+    case "press":
+      // Crisp iron detent.
+      click(at, 138, 62, 0.07, 0.34, "sine", 420)
+      puff(at, 0.045, 760, 280, 0.2, 0.14)
+      break
+    case "switch":
+      // Tight two-step forged latch.
+      click(at, 185, 240, 0.06, 0.22, "triangle", 980)
+      puff(at, 0.04, 920, 460, 0.14, 0.31)
+      break
+    case "open":
+      // Unlatching stone/metal slide up.
+      puff(at, 0.11, 280, 860, 0.2, 0.22)
+      click(at + 0.02, 128, 196, 0.14, 0.24, "triangle", 920)
+      break
+    case "close":
+      // Seating slide down.
+      puff(at, 0.09, 680, 220, 0.16, 0.44)
+      click(at + 0.01, 165, 84, 0.11, 0.22, "sine", 540)
+      break
+    case "tick":
+      // Checklist item forge-tick.
+      click(at, 260, 392, 0.09, 0.2, "triangle", 1180)
+      click(at, 120, 68, 0.07, 0.24, "sine", 380)
+      break
+    case "send":
+      // Decisive forged dispatch impulse.
+      puff(at, 0.09, 340, 1120, 0.24, 0.52)
+      click(at + 0.015, 164.8, 246.9, 0.16, 0.28, "sawtooth", 960)
+      click(at + 0.015, 116, 54, 0.18, 0.42, "sine", 360)
+      break
+    case "count":
+      // Ultra-short dry metallic tick for counting numbers.
+      click(at, 310, 220, 0.045, 0.12, "triangle", 900)
+      break
+    case "arm":
+      // Warning metallic half-cock for two-tap danger confirm.
+      click(at, 196, 138.6, 0.12, 0.26, "sawtooth", 840)
+      click(at + 0.06, 146.8, 98, 0.14, 0.32, "sine", 420)
+      puff(at, 0.07, 1080, 420, 0.22, 0.67)
+      break
+  }
+
+  let stopped = false
+  let fadeTimer: ReturnType<typeof setTimeout> | undefined
+  const disconnectAll = () => {
+    if (fadeTimer !== undefined) {
+      clearTimeout(fadeTimer)
+      fadeTimer = undefined
+    }
+    for (const s of sources) { try { s.stop() } catch {} }
+    for (const n of nodes) { try { n.disconnect() } catch {} }
+    nodes.length = 0
+    sources.length = 0
+  }
+
+  return {
+    endAt: maxEnd,
+    stop(fade = false) {
+      if (stopped) return
+      stopped = true
+      if (!fade || !(ctx instanceof AudioContext) || ctx.state !== "running") {
+        disconnectAll()
+        return
+      }
+      try {
+        const now = ctx.currentTime
+        to.gain.cancelScheduledValues(now)
+        to.gain.setValueAtTime(to.gain.value, now)
+        to.gain.linearRampToValueAtTime(0.0001, now + 0.02)
+      } catch {
+        disconnectAll()
+        return
+      }
+      fadeTimer = setTimeout(disconnectAll, 28)
     },
   }
 }
@@ -440,12 +648,29 @@ subscribePrefs(syncSoundPrefs)
 // Only attach unlock listener at startup if sound was already saved as ON in localStorage.
 if (prefs().sound) attachUnlock()
 
+const lastMomentAt = new Map<MomentName, number>()
+const lastMoveAt = new Map<MoveFeel, number>()
+let soundPlayedCount = 0
+let soundCoalescedCount = 0
+
+/** Coalescing window (ms): multiple triggers of the same kind in one burst play as one sound. */
+const MOMENT_COALESCE_MS = 140
+const MOVE_COALESCE_MS = 75
+
 export function playMomentSound(name: MomentName, scale = 1): ActiveSound | undefined {
   if (!prefs().sound) return undefined
+  if (typeof document !== "undefined" && document.hidden) return undefined
+  const nowMs = performance.now()
+  const prev = lastMomentAt.get(name) ?? -1e9
+  if (nowMs - prev < MOMENT_COALESCE_MS) {
+    soundCoalescedCount++
+    return undefined
+  }
   const chain = ensureChain()
   if (!chain) return undefined
+  lastMomentAt.set(name, nowMs)
+  soundPlayedCount++
   const ctx = chain.ctx
-  if (document.hidden) return undefined
 
   let inner: ActiveSound | undefined
   let cancelled = false
@@ -467,6 +692,75 @@ export function playMomentSound(name: MomentName, scale = 1): ActiveSound | unde
       inner = undefined
       if (!activeSounds.size) {
         if (fade) setTimeout(() => { if (!activeSounds.size) suspendAudio() }, 55)
+        else suspendAudio()
+      }
+    },
+  }
+  activeSounds.add(handle)
+
+  if (ctx.state === "running") {
+    start()
+  } else {
+    void ctx.resume().then(start, () => {
+      activeSounds.delete(handle)
+    })
+  }
+  return handle
+}
+
+/** Plays a short forged UI move sound, coalesced per kind so ten at once sound like one. */
+export function playMoveSound(kind: MoveFeel, scale = 0.72): ActiveSound | undefined {
+  if (!prefs().sound) return undefined
+  if (typeof document !== "undefined" && document.hidden) return undefined
+  const nowMs = performance.now()
+  const prev = lastMoveAt.get(kind) ?? -1e9
+  if (nowMs - prev < MOVE_COALESCE_MS) {
+    soundCoalescedCount++
+    return undefined
+  }
+  const chain = ensureChain()
+  if (!chain) return undefined
+  lastMoveAt.set(kind, nowMs)
+  soundPlayedCount++
+  const ctx = chain.ctx
+
+  let inner: ActiveSound | undefined
+  let cancelled = false
+  let doneTimer: ReturnType<typeof setTimeout> | undefined
+
+  const finish = () => {
+    if (doneTimer !== undefined) {
+      clearTimeout(doneTimer)
+      doneTimer = undefined
+    }
+    activeSounds.delete(handle)
+    inner?.stop(false)
+    inner = undefined
+    if (!activeSounds.size) suspendAudio()
+  }
+
+  const start = () => {
+    if (cancelled || !prefs().sound || document.hidden) return
+    chain.loud.gain.value = loudness(prefs().volume)
+    inner = scheduleMoveSound(chain, kind, ctx.currentTime + 0.008, scale)
+    doneTimer = setTimeout(finish, Math.ceil((MOVE_SOUND_LENGTH[kind] + 0.08) * 1000))
+  }
+
+  const handle: ActiveSound = {
+    get endAt() {
+      return inner?.endAt ?? ctx.currentTime + MOVE_SOUND_LENGTH[kind]
+    },
+    stop(fade = false) {
+      cancelled = true
+      if (doneTimer !== undefined) {
+        clearTimeout(doneTimer)
+        doneTimer = undefined
+      }
+      activeSounds.delete(handle)
+      inner?.stop(fade)
+      inner = undefined
+      if (!activeSounds.size) {
+        if (fade) setTimeout(() => { if (!activeSounds.size) suspendAudio() }, 40)
         else suspendAudio()
       }
     },
@@ -511,7 +805,16 @@ export function audioState() {
     created: !!shared,
     state: shared?.ctx.state ?? "none",
     active: activeSounds.size,
+    played: soundPlayedCount,
+    coalesced: soundCoalescedCount,
   }
+}
+
+export function resetAudioCounters() {
+  soundPlayedCount = 0
+  soundCoalescedCount = 0
+  lastMomentAt.clear()
+  lastMoveAt.clear()
 }
 
 /** Offline render helper for verifying peak, length, and frequency distribution with OfflineAudioContext. */
@@ -520,6 +823,20 @@ export async function renderOfflineSound(name: MomentName, volume = 100, sampleR
   const offline = new OfflineAudioContext(2, Math.ceil(duration * sampleRate), sampleRate)
   const chain = createChain(offline, volume)
   scheduleMomentSound(chain, name, 0.01, 1)
+  const rendered = await offline.startRendering()
+  const left = rendered.getChannelData(0)
+  const right = rendered.getChannelData(1)
+  const mono = new Float32Array(rendered.length)
+  for (let i = 0; i < rendered.length; i++) mono[i] = (left[i]! + right[i]!) * 0.5
+  return mono
+}
+
+/** Offline render helper for verifying move sounds with OfflineAudioContext. */
+export async function renderOfflineMoveSound(kind: MoveFeel, volume = 100, sampleRate = 44100): Promise<Float32Array> {
+  const duration = MOVE_SOUND_LENGTH[kind] + 0.25
+  const offline = new OfflineAudioContext(2, Math.ceil(duration * sampleRate), sampleRate)
+  const chain = createChain(offline, volume)
+  scheduleMoveSound(chain, kind, 0.01, 1)
   const rendered = await offline.startRendering()
   const left = rendered.getChannelData(0)
   const right = rendered.getChannelData(1)

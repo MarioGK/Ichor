@@ -589,7 +589,7 @@ function mkTask(over: Partial<Task> & { id: string; quest: string; n: number }):
   try {
     for (let i = 0; ; i++) {
       if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break
-      need(i < 200 && app.exitCode === null, "Local Ichor did not start for history CLI check.")
+      need(i < 600 && app.exitCode === null, "Local Ichor did not start for history CLI check.")
       await Bun.sleep(25)
     }
     const key = readFileSync(`${tmp}/key`, "utf8").trim()

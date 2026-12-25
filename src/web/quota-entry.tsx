@@ -1,5 +1,5 @@
 /** The Quota entry in the menu and its lazy modal opener. */
-import { useCallback, useEffect, useRef, useState, type ComponentType } from "react"
+import { useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { holds, useLive } from "./live.ts"
 
@@ -110,7 +110,7 @@ function FallbackDialog({ failed, onRetry, onClose }: { failed: boolean; onRetry
   )
 }
 
-export function QuotaEntry({ load = defaultLoad }: { load?: QuotaLoader }) {
+export function QuotaEntry({ load = defaultLoad, className = "row-page", icon }: { load?: QuotaLoader; className?: string; icon?: ReactNode }) {
   const [open, setOpen] = useState(false)
   const [Dialog, setDialog] = useState<ComponentType<QuotaDialogProps> | null>(() => (load === defaultLoad ? cachedDialog : null))
   const [loadFailed, setLoadFailed] = useState(false)
@@ -183,6 +183,12 @@ export function QuotaEntry({ load = defaultLoad }: { load?: QuotaLoader }) {
     if (!Dialog) startLoad()
   }, [Dialog, startLoad])
 
+  // The search and other places open it too.
+  useEffect(() => {
+    addEventListener("ichor:open-quota", openDialog)
+    return () => removeEventListener("ichor:open-quota", openDialog)
+  }, [openDialog])
+
   // Restore focus to the menu button once the modal dialog has unmounted.
   useEffect(() => {
     if (open) {
@@ -243,12 +249,12 @@ export function QuotaEntry({ load = defaultLoad }: { load?: QuotaLoader }) {
     <button
       ref={triggerRef}
       type="button"
-      className="row-page"
+      className={className}
       aria-haspopup="dialog"
       aria-expanded={open}
       onClick={openDialog}
     >
-      <QuotaGaugeIcon />Quota
+      {icon ?? <QuotaGaugeIcon />}<span>Quota</span>
     </button>
     {open && (Dialog
       ? <Dialog onClose={closeNormal} />

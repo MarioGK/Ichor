@@ -556,7 +556,7 @@ try {
       if (await evalPage<boolean>(`Boolean(${expr})`)) return
       await Bun.sleep(35)
     }
-    const cur = await evalPage(`[...document.querySelector(".rail-list > ul").querySelectorAll(".row-chat b")].map(e => e.textContent).join(",")`); throw new Error(`Timed out waiting for: ${label} (current gods: ${cur})`)
+    const cur = await evalPage(`[...document.querySelectorAll('.mn-list[data-list="gods"] .mn-row-name')].map(e => e.textContent).join(",")`); throw new Error(`Timed out waiting for: ${label} (current gods: ${cur})`)
   }
   let touchEnabled = false
   const setViewport = async (width: number, height: number, mobile: boolean, theme: "dark" | "light" = "dark") => {
@@ -573,23 +573,21 @@ try {
     gods: { name: string; line: string; ask: boolean; key: string | null; keyVisible: boolean; shortcut: string | null; h: number }[]
     rooms: { name: string; line: string; ask: boolean; key: string | null }[]
   }>(`(() => {
-    const lists = [...document.querySelectorAll(".rail-list > ul")];
-    const hasGods = [...document.querySelectorAll(".rail-list .section h2")].some(h => h.textContent === "Gods");
-    const parse = ul => [...ul.querySelectorAll(".row-chat")].map(b => {
+    const parse = ul => ul ? [...ul.querySelectorAll(".mn-row")].map(b => {
       const k = b.querySelector(".row-key");
       return {
-        name: b.querySelector("b")?.textContent ?? "",
-        line: b.querySelector("small")?.textContent ?? "",
-        ask: b.querySelector("small")?.hasAttribute("data-ask") ?? false,
+        name: b.querySelector(".mn-row-name")?.textContent ?? "",
+        line: b.querySelector(".mn-row-line")?.textContent ?? "",
+        ask: b.querySelector(".mn-row-line")?.hasAttribute("data-ask") ?? false,
         key: k?.textContent ?? null,
         keyVisible: k ? getComputedStyle(k).display !== "none" : false,
         shortcut: b.getAttribute("aria-keyshortcuts"),
         h: Math.round(b.getBoundingClientRect().height),
       };
-    });
+    }) : [];
     return {
-      gods: hasGods && lists[0] ? parse(lists[0]) : [],
-      rooms: hasGods ? (lists[1] ? parse(lists[1]) : []) : (lists[0] ? parse(lists[0]) : []),
+      gods: parse(document.querySelector('.mn-list[data-list="gods"]')),
+      rooms: parse(document.querySelector('.mn-list[data-list="rooms"]')),
     };
   })()`)
 
@@ -606,7 +604,7 @@ try {
   // Open owner session at desktop 1440x900 dark
   await setViewport(1440, 900, false, "dark")
   await cdp("Page.navigate", { url: `${url}/open/${encodeURIComponent(key)}` })
-  await waitFor(`document.querySelectorAll(".rail-list .row-chat").length === 7`, "rail rows rendered")
+  await waitFor(`document.querySelectorAll(".mn-scroll .mn-row").length === 7`, "rail rows rendered")
 
   // --- Test 3A: Initial desktop order, plain lines, gold only on urgent, 1..9 badges & AA contrast ---
   {
@@ -667,7 +665,7 @@ try {
           return bg;
         }
         const out = [];
-        for (const el of document.querySelectorAll(".row-chat b, .row-chat small, .row-chat time, .row-chat .row-key")) {
+        for (const el of document.querySelectorAll(".mn-row .mn-row-name, .mn-row .mn-row-line, .mn-row .mn-row-time, .mn-row .row-key")) {
           const txt = (el.textContent || "").trim();
           if (!txt || getComputedStyle(el).display === "none") continue;
           const bg = effBg(el), fg = over(parse(getComputedStyle(el).color), bg), cr = ratio(fg, bg);
@@ -692,7 +690,7 @@ try {
         const r = await readRail()
         need(r.gods.every(x => !x.keyVisible), `phone touch must hide 1..9 shortcut badges (${width}px ${theme})`)
         need(r.gods.every(x => x.h >= 44), `phone row targets must be >= 44px (${width}px ${theme}): ${JSON.stringify(r.gods.map(x => x.h))}`)
-        const overflow = await evalPage<number>(`Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, document.querySelector(".rail-list").scrollWidth - document.querySelector(".rail-list").clientWidth)`)
+        const overflow = await evalPage<number>(`Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, document.querySelector(".mn-scroll").scrollWidth - document.querySelector(".mn-scroll").clientWidth)`)
         need(overflow <= 0, `phone menu horizontal overflow (${width}px ${theme}): ${overflow}`)
         if (width === 390) await snap(`gods-phone-${theme}.png`)
       }
@@ -702,8 +700,8 @@ try {
   // --- Test 3C: Desktop live urgent rise when mouse is away + Alt+1 opens the God that shows 1 ---
   {
     await setViewport(1440, 900, false, "dark")
-    await evalPage(`location.hash = "#w/bramble"`)
-    await waitFor(`document.querySelector(".who h1")?.textContent === "Bramble"`, "open Bramble")
+    await evalPage(`location.hash = "#w/bramble/chat"`)
+    await waitFor(`document.querySelector(".gchat-head-title")?.textContent === "Bramble"`, "open Bramble")
     // Move mouse far away from rail
     await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 900, y: 400 })
     await Bun.sleep(60)
@@ -715,7 +713,7 @@ try {
 
     // Make Cinder Notes urgent (its newest message is 11m ago vs Lantern's 25m ago -> rises to #1!)
     await apiQuest("q-cinder-ask", "resume")
-    await waitFor(`document.querySelector(".rail-list > ul .row-chat b")?.textContent === "Cinder Notes"`, "Cinder Notes rose to #1")
+    await waitFor(`document.querySelector('.mn-list[data-list="gods"] .mn-row-name')?.textContent === "Cinder Notes"`, "Cinder Notes rose to #1")
     const afterRise = await readRail()
     eq(afterRise.gods.map(x => x.name).join(","), "Cinder Notes,Lantern,Bramble,Quill Accounting", "Cinder Notes rose above Lantern")
     eq(afterRise.gods[0]!.line, "Waits for your Go: Sort tags by use", "Cinder Notes urgent line")
@@ -730,7 +728,7 @@ try {
   // --- Test 3D: Desktop steady under mouse hover, pointer down, keyboard focus, and Alt held ---
   {
     const railCenter = await evalPage<{ x: number; y: number }>(`(() => {
-      const r = document.querySelector(".rail-list").getBoundingClientRect();
+      const r = document.querySelector(".mn-scroll").getBoundingClientRect();
       return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + 80) };
     })()`)
 
@@ -738,58 +736,58 @@ try {
     await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: railCenter.x, y: railCenter.y })
     await Bun.sleep(60)
     await apiQuest("q-quill-push", "resume")
-    await waitFor(`[...document.querySelectorAll(".rail-list > ul .row-chat")].find(b => b.querySelector("b")?.textContent === "Quill Accounting")?.querySelector("small")?.textContent?.startsWith("Waits for your OK to put it live:")`, "Quill text updated in place while hovered")
+    await waitFor(`[...document.querySelectorAll('.mn-list[data-list="gods"] .mn-row')].find(b => b.querySelector(".mn-row-name")?.textContent === "Quill Accounting")?.querySelector(".mn-row-line")?.textContent?.startsWith("Waits for your OK to put it live:")`, "Quill text updated in place while hovered")
     const whileHover = await readRail()
     eq(whileHover.gods.map(x => x.name).join(","), "Cinder Notes,Lantern,Bramble,Quill Accounting", "order must NOT move while mouse hovers over list")
     eq(whileHover.gods[3]!.ask, true, "Quill turns gold in place while hovered")
 
     // Move mouse away -> Quill rises into urgent group (above Bramble, after Lantern since Quill msg is 50m ago)
     await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 900, y: 400 })
-    await waitFor(`[...document.querySelector(".rail-list > ul").querySelectorAll(".row-chat b")].map(e => e.textContent).join(",") === "Cinder Notes,Lantern,Quill Accounting,Bramble"`, "Quill rose after mouse left")
+    await waitFor(`[...document.querySelectorAll('.mn-list[data-list="gods"] .mn-row-name')].map(e => e.textContent).join(",") === "Cinder Notes,Lantern,Quill Accounting,Bramble"`, "Quill rose after mouse left")
 
     // Pause Quill back so it returns to #4
     await apiQuest("q-quill-push", "pause")
-    await waitFor(`[...document.querySelector(".rail-list > ul").querySelectorAll(".row-chat b")].map(e => e.textContent).join(",") === "Cinder Notes,Lantern,Bramble,Quill Accounting"`, "Quill returned to #4 after pause")
+    await waitFor(`[...document.querySelectorAll('.mn-list[data-list="gods"] .mn-row-name')].map(e => e.textContent).join(",") === "Cinder Notes,Lantern,Bramble,Quill Accounting"`, "Quill returned to #4 after pause")
 
     // 2) Finger/pointer down holds order; releasing lets it rise.
     await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 900, y: 400 })
-    await evalPage(`document.querySelector(".rail-list").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }))`)
+    await evalPage(`document.querySelector(".mn-scroll").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }))`)
     await Bun.sleep(40)
     await apiQuest("q-quill-push", "resume")
-    await waitFor(`[...document.querySelectorAll(".rail-list > ul .row-chat")].find(b => b.querySelector("b")?.textContent === "Quill Accounting")?.querySelector("small")?.hasAttribute("data-ask")`, "Quill gold while pointer down")
+    await waitFor(`[...document.querySelectorAll('.mn-list[data-list="gods"] .mn-row')].find(b => b.querySelector(".mn-row-name")?.textContent === "Quill Accounting")?.querySelector(".mn-row-line")?.hasAttribute("data-ask")`, "Quill gold while pointer down")
     eq((await readRail()).gods.map(x => x.name).join(","), "Cinder Notes,Lantern,Bramble,Quill Accounting", "order must NOT move while finger is down")
     await evalPage(`window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch" }))`)
-    await waitFor(`[...document.querySelector(".rail-list > ul").querySelectorAll(".row-chat b")].map(e => e.textContent).join(",") === "Cinder Notes,Lantern,Quill Accounting,Bramble"`, "Quill rose after pointer up")
+    await waitFor(`[...document.querySelectorAll('.mn-list[data-list="gods"] .mn-row-name')].map(e => e.textContent).join(",") === "Cinder Notes,Lantern,Quill Accounting,Bramble"`, "Quill rose after pointer up")
 
     // Pause Quill back
     await apiQuest("q-quill-push", "pause")
-    await waitFor(`[...document.querySelector(".rail-list > ul").querySelectorAll(".row-chat b")].map(e => e.textContent).join(",") === "Cinder Notes,Lantern,Bramble,Quill Accounting"`, "Quill back to #4 before keyboard test")
+    await waitFor(`[...document.querySelectorAll('.mn-list[data-list="gods"] .mn-row-name')].map(e => e.textContent).join(",") === "Cinder Notes,Lantern,Bramble,Quill Accounting"`, "Quill back to #4 before keyboard test")
 
     // 3) Keyboard focus inside list holds order; leaving focus lets it rise.
-    await evalPage(`document.querySelector(".rail-list > ul .row-chat").focus()`)
+    await evalPage(`document.querySelector('.mn-list[data-list="gods"] .mn-row').focus()`)
     await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 })
     await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 })
-    await waitFor(`document.activeElement?.matches?.(".rail-list .row-chat:focus-visible")`, "keyboard focus visible inside rail")
+    await waitFor(`document.activeElement?.matches?.(".mn-scroll .mn-row:focus-visible")`, "keyboard focus visible inside rail")
     await apiQuest("q-quill-push", "resume")
-    await waitFor(`[...document.querySelectorAll(".rail-list > ul .row-chat")].find(b => b.querySelector("b")?.textContent === "Quill Accounting")?.querySelector("small")?.hasAttribute("data-ask")`, "Quill gold while keyboard focused")
+    await waitFor(`[...document.querySelectorAll('.mn-list[data-list="gods"] .mn-row')].find(b => b.querySelector(".mn-row-name")?.textContent === "Quill Accounting")?.querySelector(".mn-row-line")?.hasAttribute("data-ask")`, "Quill gold while keyboard focused")
     eq((await readRail()).gods.map(x => x.name).join(","), "Cinder Notes,Lantern,Bramble,Quill Accounting", "order must NOT move while keyboard focus is inside")
     await evalPage(`document.activeElement?.blur()`)
-    await waitFor(`[...document.querySelector(".rail-list > ul").querySelectorAll(".row-chat b")].map(e => e.textContent).join(",") === "Cinder Notes,Lantern,Quill Accounting,Bramble"`, "Quill rose after blur")
+    await waitFor(`[...document.querySelectorAll('.mn-list[data-list="gods"] .mn-row-name')].map(e => e.textContent).join(",") === "Cinder Notes,Lantern,Quill Accounting,Bramble"`, "Quill rose after blur")
 
     // 4) Holding Alt keeps order steady, and pressing 1 opens the God that shows 1.
     await apiQuest("q-quill-push", "pause")
-    await waitFor(`[...document.querySelector(".rail-list > ul").querySelectorAll(".row-chat b")].map(e => e.textContent).join(",") === "Cinder Notes,Lantern,Bramble,Quill Accounting"`, "Quill back to #4 before Alt test")
+    await waitFor(`[...document.querySelectorAll('.mn-list[data-list="gods"] .mn-row-name')].map(e => e.textContent).join(",") === "Cinder Notes,Lantern,Bramble,Quill Accounting"`, "Quill back to #4 before Alt test")
     await evalPage(`location.hash = "#w/bramble"`)
     await waitFor(`location.hash === "#w/bramble"`, "on Bramble before Alt hold")
     await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Alt", code: "AltLeft", modifiers: 1, windowsVirtualKeyCode: 18 })
     await apiQuest("q-quill-push", "resume")
-    await waitFor(`[...document.querySelectorAll(".rail-list > ul .row-chat")].find(b => b.querySelector("b")?.textContent === "Quill Accounting")?.querySelector("small")?.hasAttribute("data-ask")`, "Quill gold while Alt held")
+    await waitFor(`[...document.querySelectorAll('.mn-list[data-list="gods"] .mn-row')].find(b => b.querySelector(".mn-row-name")?.textContent === "Quill Accounting")?.querySelector(".mn-row-line")?.hasAttribute("data-ask")`, "Quill gold while Alt held")
     eq((await readRail()).gods.map(x => x.name).join(","), "Cinder Notes,Lantern,Bramble,Quill Accounting", "order must NOT move while Alt is held")
     await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "1", code: "Digit1", modifiers: 1, windowsVirtualKeyCode: 49 })
     await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "1", code: "Digit1", modifiers: 1, windowsVirtualKeyCode: 49 })
     await waitFor(`location.hash === "#w/cinder"`, "Alt+1 while Alt held opened Cinder Notes")
     await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Alt", code: "AltLeft", modifiers: 0, windowsVirtualKeyCode: 18 })
-    await waitFor(`[...document.querySelector(".rail-list > ul").querySelectorAll(".row-chat b")].map(e => e.textContent).join(",") === "Cinder Notes,Lantern,Quill Accounting,Bramble"`, "Quill rose after Alt released")
+    await waitFor(`[...document.querySelectorAll('.mn-list[data-list="gods"] .mn-row-name')].map(e => e.textContent).join(",") === "Cinder Notes,Lantern,Quill Accounting,Bramble"`, "Quill rose after Alt released")
   }
 
   // --- Test 3E: Phone menu stays steady while open, refreshes on reopen and on returning to foreground ---
@@ -800,11 +798,11 @@ try {
     await waitFor(`document.querySelector(".app[data-view=chat]")`, "phone chat view")
     await evalPage(`location.hash = "#menu"`)
     await waitFor(`document.querySelector(".app[data-view=menu]")`, "phone menu opened")
-    await waitFor(`[...document.querySelector(".rail-list > ul").querySelectorAll(".row-chat b")].map(e => e.textContent).join(",") === "Cinder Notes,Lantern,Bramble,Quill Accounting"`, "phone menu initial order")
+    await waitFor(`[...document.querySelectorAll('.mn-list[data-list="gods"] .mn-row-name')].map(e => e.textContent).join(",") === "Cinder Notes,Lantern,Bramble,Quill Accounting"`, "phone menu initial order")
 
     // While #menu is open, Quill becomes urgent -> updates in place, order does NOT change!
     await apiQuest("q-quill-push", "resume")
-    await waitFor(`[...document.querySelectorAll(".rail-list > ul .row-chat")].find(b => b.querySelector("b")?.textContent === "Quill Accounting")?.querySelector("small")?.hasAttribute("data-ask")`, "Quill gold on phone menu")
+    await waitFor(`[...document.querySelectorAll('.mn-list[data-list="gods"] .mn-row')].find(b => b.querySelector(".mn-row-name")?.textContent === "Quill Accounting")?.querySelector(".mn-row-line")?.hasAttribute("data-ask")`, "Quill gold on phone menu")
     await Bun.sleep(150)
     eq((await readRail()).gods.map(x => x.name).join(","), "Cinder Notes,Lantern,Bramble,Quill Accounting", "phone menu must stay steady while open")
 
@@ -817,7 +815,7 @@ try {
 
     // Pause Quill while menu stays open -> stays in place until app returns to foreground!
     await apiQuest("q-quill-push", "pause")
-    await waitFor(`![...document.querySelectorAll(".rail-list > ul .row-chat")].find(b => b.querySelector("b")?.textContent === "Quill Accounting")?.querySelector("small")?.hasAttribute("data-ask")`, "Quill no longer gold on phone menu")
+    await waitFor(`![...document.querySelectorAll('.mn-list[data-list="gods"] .mn-row')].find(b => b.querySelector(".mn-row-name")?.textContent === "Quill Accounting")?.querySelector(".mn-row-line")?.hasAttribute("data-ask")`, "Quill no longer gold on phone menu")
     await Bun.sleep(150)
     eq((await readRail()).gods.map(x => x.name).join(","), "Cinder Notes,Lantern,Quill Accounting,Bramble", "phone menu stays steady on pause while open")
 
@@ -826,7 +824,7 @@ try {
       Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
       document.dispatchEvent(new Event("visibilitychange"));
     })()`)
-    await waitFor(`[...document.querySelector(".rail-list > ul").querySelectorAll(".row-chat b")].map(e => e.textContent).join(",") === "Cinder Notes,Lantern,Bramble,Quill Accounting"`, "phone menu refreshed on foreground")
+    await waitFor(`[...document.querySelectorAll('.mn-list[data-list="gods"] .mn-row-name')].map(e => e.textContent).join(",") === "Cinder Notes,Lantern,Bramble,Quill Accounting"`, "phone menu refreshed on foreground")
   }
 
   // --- Test 3F: Guest session sees Rooms only, no urgent lines, no gold, ordered work -> recent ---
@@ -847,7 +845,7 @@ try {
     }
     const gEnd = Date.now() + 10_000
     while (Date.now() < gEnd) {
-      if (await gEval<boolean>(`document.querySelectorAll(".rail-list .row-chat").length === 3`)) break
+      if (await gEval<boolean>(`document.querySelectorAll(".mn-scroll .mn-row").length === 3`)) break
       await Bun.sleep(35)
     }
     const guestRail = await gEval<{
@@ -855,11 +853,11 @@ try {
       anyAsk: boolean
       rooms: { name: string; line: string }[]
     }>(`(() => ({
-      hasGods: [...document.querySelectorAll(".rail-list .section h2")].some(h => h.textContent === "Gods"),
-      anyAsk: document.querySelectorAll(".rail-list [data-ask]").length > 0,
-      rooms: [...document.querySelectorAll(".rail-list .row-chat")].map(b => ({
-        name: b.querySelector("b")?.textContent ?? "",
-        line: b.querySelector("small")?.textContent ?? "",
+      hasGods: [...document.querySelectorAll(".mn-scroll .mn-sec-head h2")].some(h => h.textContent === "Gods"),
+      anyAsk: document.querySelectorAll('.mn-scroll [data-ask], .mn-scroll .mn-badge[data-tone="you"]').length > 0,
+      rooms: [...document.querySelectorAll(".mn-scroll .mn-row")].map(b => ({
+        name: b.querySelector(".mn-row-name")?.textContent ?? "",
+        line: b.querySelector(".mn-row-line")?.textContent ?? "",
       })),
     }))()`)
     eq(guestRail.hasGods, false, "guest sees no Gods section")

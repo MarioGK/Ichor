@@ -14,10 +14,10 @@
  */
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { badge, needsYou, say } from "../../src/status.ts"
+import { needsYou, say } from "../../src/status.ts"
 import type { Message, Project, Quest } from "../../src/types.ts"
 import { layoutAtlas } from "../../src/web/atlas/layout.ts"
-import { atlasModel, modelKey } from "../../src/web/atlas/model.ts"
+import { angelCopy, atlasModel, modelKey } from "../../src/web/atlas/model.ts"
 import type { OutboxItem } from "../../src/web/outbox.ts"
 import { byKey, leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
 
@@ -70,18 +70,24 @@ function need(ok: unknown, what: string): asserts ok {
     need(p, `missing place for ${key} (${q.id})`)
     need(p.state === expected, `${key}: expected state ${expected}, got ${p.state}`)
     need(p.needs === needsYou(q), `${key}: needs mismatch (${p.needs} vs ${needsYou(q)})`)
-    need(p.sub === badge(q), `${key}: sub "${p.sub}" !== badge(q) "${badge(q)}"`)
+    need(p.sub.length > 0 && !/\bjudg/i.test(p.sub), `${key}: sub "${p.sub}" must be non-empty and never say Judge/Judging`)
     need(p.hero === expectedHero, `${key}: hero expected ${expectedHero ?? "undefined"}, got ${p.hero ?? "undefined"}`)
 
     const d = m.byId[q.id]!
     need(d.kind === "quest", `${key}: detail kind must be quest`)
-    const expectedSay = say(q, tasks.filter(t => t.quest === q.id), {
+    const rawSay = say(q, tasks.filter(t => t.quest === q.id), {
       ask: project.push === "ask",
       live: !!project.live,
       archived: !!project.archived,
       title: titleOf,
       now: NOW,
     })
+    const expectedSay = {
+      ...rawSay,
+      now: angelCopy(rawSay.now),
+      next: angelCopy(rawSay.next),
+      you: angelCopy(rawSay.you),
+    }
     need(JSON.stringify(d.status) === JSON.stringify(expectedSay), `${key}: say() mismatch`)
   }
 

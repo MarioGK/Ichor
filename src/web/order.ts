@@ -5,6 +5,8 @@ import type { Message, Project, Quest, Room } from "../types.ts"
 import type { State } from "./live.ts"
 import type { Route } from "./ui.tsx"
 
+const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
+
 export type OrderState = Pick<State, "project" | "room" | "quest" | "message" | "me">
 
 export type SpaceSummary = {
@@ -339,7 +341,7 @@ export function useRailOrder(live: State, route: Route): {
   const rooms = heldRoomIds.current.map(id => roomById.get(id)).filter((r): r is Room => !!r)
 
   const shownKey = projects.map(p => p.id).join("\0")
-  useLayoutEffect(() => {
+  useIsoLayoutEffect(() => {
     setShownProjects(shownKey ? shownKey.split("\0") : [])
   }, [shownKey])
   useEffect(() => () => setShownProjects(undefined), [])

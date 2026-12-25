@@ -272,10 +272,12 @@ rcf=$(mktemp "$root/rc-XXXXXX")
 hf=$(mktemp "$root/hf-XXXXXX")
 tf=$(mktemp "$root/tf-XXXXXX")
 tf2=$(mktemp "$root/tf2-XXXXXX")
+# Only what this one run started is ended. The key alone is the same for two checks of the same code side by side: they ended each other.
+mark="$KEY-\${wt##*/wt-}"
 
 kill_proof_procs() {
   local pids p found i
-  pids=$(grep -z -l -F -x -- "ICHOR_PROOF=$KEY" /proc/[0-9]*/environ 2>/dev/null | sed 's|/proc/||;s|/environ||') || true
+  pids=$(grep -z -l -F -x -- "ICHOR_PROOF=$mark" /proc/[0-9]*/environ 2>/dev/null | sed 's|/proc/||;s|/environ||') || true
   found=0
   for p in $pids; do
     [ "$p" = "$$" ] && continue
@@ -286,7 +288,7 @@ kill_proof_procs() {
   if [ "$found" -eq 1 ]; then
     sleep 0.2
     for i in 1 2 3; do
-      pids=$(grep -z -l -F -x -- "ICHOR_PROOF=$KEY" /proc/[0-9]*/environ 2>/dev/null | sed 's|/proc/||;s|/environ||') || true
+      pids=$(grep -z -l -F -x -- "ICHOR_PROOF=$mark" /proc/[0-9]*/environ 2>/dev/null | sed 's|/proc/||;s|/environ||') || true
       found=0
       for p in $pids; do
         [ "$p" = "$$" ] && continue
@@ -322,11 +324,29 @@ if [ -n "\${FILES:-}" ]; then
   done <<< "$FILES"
 fi
 
+# A fresh copy has no packages yet, and a test that needs them would fail for nothing. What is written in the lock file is put there first.
+# A command may change HOME. Then the small starters of mise find no program, so their real folders come first.
+if command -v mise >/dev/null 2>&1; then
+  real=$(cd "$wt" && mise bin-paths 2>/dev/null | paste -sd: -) || real=""
+  [ -z "$real" ] || export PATH="$real:$PATH"
+fi
+packages() {
+  [ -f package.json ] && [ ! -e node_modules ] || return 0
+  if [ -f bun.lock ] || [ -f bun.lockb ]; then set -- bun install --frozen-lockfile
+  elif [ -f pnpm-lock.yaml ]; then set -- pnpm install --frozen-lockfile
+  elif [ -f package-lock.json ]; then set -- npm ci --no-audit --no-fund
+  elif [ -f yarn.lock ]; then set -- yarn install --frozen-lockfile
+  else return 0; fi
+  command -v "$1" >/dev/null 2>&1 || return 0
+  env CI=1 ICHOR_PROOF="$mark" timeout -k 5 60 "$@" </dev/null >/dev/null 2>&1 || true
+}
+( cd "$wt" && packages ) || true
+
 t0=$(date +%s%3N)
 set +e
 (
   cd "$wt"
-  env CI=1 NO_COLOR=1 ICHOR_PROOF="$KEY" timeout -k 5 "$LIMIT" bash -c 'got_term=0; trap "got_term=1" TERM; bash -c "$1"; rc=$?; [ "$got_term" -eq 0 ] && printf "%d" "$rc" > "$2"' _ "$CMD" "$rcf" </dev/null >"$out" 2>&1
+  env CI=1 NO_COLOR=1 ICHOR_PROOF="$mark" timeout -k 5 "$LIMIT" bash -c 'got_term=0; trap "got_term=1" TERM; bash -c "$1"; rc=$?; [ "$got_term" -eq 0 ] && printf "%d" "$rc" > "$2"' _ "$CMD" "$rcf" </dev/null >"$out" 2>&1
 )
 trc=$?
 set -e
@@ -456,7 +476,7 @@ async function executeRun(
       LIMIT: String(spec.limitSec),
       ...(spec.files.length ? { FILES: spec.files.join("\n") } : {}),
     }
-    const outerMs = spec.limitSec * 1000 + 90_000
+    const outerMs = spec.limitSec * 1000 + 160_000
     const r = await run(server, RUN_SCRIPT, env, "", outerMs).catch(e => ({ ok: false, out: "", err: String(e) }))
     if (!r.ok || !/^@proof-done$/m.test(r.out)) {
       const detail = r.err || "The connection ended before the command finished."

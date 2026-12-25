@@ -975,11 +975,11 @@ if (!chromeBin) {
     const desktop = await browser.newPage({ width: 1440, height: 900, mobile: false, theme: "dark", isolated: true })
 
     await phone.goto(`${ichor.url}/open/${encodeURIComponent(ichor.key)}`)
-    await phone.waitFor(`document.querySelector(".rail-list .row-chat")`, "phone signed in via key link")
+    await phone.waitFor(`document.querySelector(".mn-scroll .mn-row")`, "phone signed in via key link")
 
     await desktop.setCookie({ name: "ichor", value: OWNER_TS_TOKEN, url: ichor.url })
     await desktop.goto(ichor.url)
-    await desktop.waitFor(`document.querySelector(".rail-list .row-chat")`, "desktop signed in via TerraScale owner")
+    await desktop.waitFor(`document.querySelector(".mn-scroll .mn-row")`, "desktop signed in via TerraScale owner")
 
     // --- 9A. Little is new (fits on screen): opens at end, line stays while reading, Fresh start + New line together,
     //         read on phone -> no line on desktop (shared across key link + TS owner), gone on phone next visit ---
@@ -1005,7 +1005,7 @@ if (!chromeBin) {
           label: line.getAttribute("aria-label"),
           text: line.textContent.trim(),
           nextId: line.nextElementSibling?.getAttribute("data-item") ?? null,
-          isItem: line.classList.contains("item") || line.hasAttribute("data-item"),
+          isItem: line.classList.contains("gchat-item") || line.hasAttribute("data-item"),
           tabIndex: line.getAttribute("tabindex"),
           atEnd: chat.scrollHeight - chat.scrollTop - chat.clientHeight < 80,
           btnCount: document.querySelectorAll(".fresh").length,
@@ -1039,7 +1039,7 @@ if (!chromeBin) {
 
       // Desktop (TerraScale owner `ts-owner`) opens `#w/small/chat` -> NO line because Phone (`owner`) already read it!
       await desktop.eval(`location.hash = "#w/small/chat"`)
-      await desktop.waitFor(`document.querySelector('.item[data-msg="m-small-new-2"]')`, "desktop opened small")
+      await desktop.waitFor(`document.querySelector('.gchat-item[data-msg="m-small-new-2"]')`, "desktop opened small")
       await Bun.sleep(100)
       eq(await desktop.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), false, "read on phone -> no line on desktop (shared key link + TS owner)")
 
@@ -1047,7 +1047,7 @@ if (!chromeBin) {
       await phone.eval(`location.hash = "#menu"`)
       await phone.waitFor(`document.querySelector(".app[data-view=menu]")`, "phone left small to menu")
       await phone.eval(`location.hash = "#w/small/chat"`)
-      await phone.waitFor(`document.querySelector('.item[data-msg="m-small-new-2"]')`, "phone returned to small")
+      await phone.waitFor(`document.querySelector('.gchat-item[data-msg="m-small-new-2"]')`, "phone returned to small")
       await Bun.sleep(100)
       eq(await phone.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), false, "line is gone at the next visit")
     }
@@ -1074,7 +1074,7 @@ if (!chromeBin) {
         const cr = chat.getBoundingClientRect();
         const line = document.querySelector(".new-line");
         const lr = line.getBoundingClientRect();
-        const prev = document.querySelector('.item[data-msg="m-many-old-8"]');
+        const prev = document.querySelector('.gchat-item[data-msg="m-many-old-8"]');
         const pr = prev.getBoundingClientRect();
         const btns = [...document.querySelectorAll(".fresh")];
         const btn = btns[0];
@@ -1121,7 +1121,7 @@ if (!chromeBin) {
 
       // Desktop opens `many` -> NO line!
       await desktop.eval(`location.hash = "#w/many/chat"`)
-      await desktop.waitFor(`document.querySelector('.item[data-msg="m-many-new-24"]')`, "desktop opened many")
+      await desktop.waitFor(`document.querySelector('.gchat-item[data-msg="m-many-new-24"]')`, "desktop opened many")
       await Bun.sleep(100)
       eq(await desktop.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), false, "desktop sees no line on many after phone finished")
     }
@@ -1143,7 +1143,7 @@ if (!chromeBin) {
         const cr = chat.getBoundingClientRect();
         const line = document.querySelector(".new-line");
         const lr = line.getBoundingClientRect();
-        const prev = document.querySelector('.item[data-msg="m-deep-010"]');
+        const prev = document.querySelector('.gchat-item[data-msg="m-deep-010"]');
         const pr = prev?.getBoundingClientRect();
         return {
           nextId: line.nextElementSibling?.getAttribute("data-item") ?? null,
@@ -1163,29 +1163,29 @@ if (!chromeBin) {
     // --- 9D. Search jump, reply jump, and archive + restore do NOT move the mark (`jumps`) ---
     {
       await desktop.eval(`location.hash = "#w/small/chat"`)
-      await desktop.waitFor(`document.querySelector('.item[data-msg="m-small-new-2"]')`, "desktop on small before search jump")
+      await desktop.waitFor(`document.querySelector('.gchat-item[data-msg="m-small-new-2"]')`, "desktop on small before search jump")
 
       // Search jump directly to the VERY LAST message of `jumps` (`m-j-new-25`)
       await desktop.key("k", { modifiers: 2 })
-      await desktop.waitFor(`document.querySelector(".search-input")`, "search open")
+      await desktop.waitFor(`document.querySelector(".sr-input")`, "search open")
       // Widen search to All workspaces
-      await desktop.eval(`[...document.querySelectorAll(".search-scope button")].find(b => b.textContent.includes("All"))?.click()`)
+      await desktop.eval(`[...document.querySelectorAll(".sr-scope button")].find(b => b.textContent.includes("All"))?.click()`)
       await desktop.type("cobalt-7742")
-      await desktop.waitFor(`document.querySelector(".search-hit")`, "search hit for cobalt-7742")
+      await desktop.waitFor(`document.querySelector(".sr-hit")`, "search hit for cobalt-7742")
       await desktop.key("Enter")
-      await desktop.waitFor(`location.hash === "#w/jumps/chat/m-j-new-25" && document.querySelector('.item[data-item="m-j-new-25"][data-flash]')`, "search jumped to last message of jumps")
+      await desktop.waitFor(`location.hash === "#w/jumps/chat/m-j-new-25" && document.querySelector('.gchat-item[data-item="m-j-new-25"][data-flash]')`, "search jumped to last message of jumps")
       await Bun.sleep(250)
       eq(readOwnerMark("w:jumps"), jumpsMark, "search jump to last message must NOT move the mark")
 
       // Reply jump from m-j-new-25 to m-j-old-2 -> still must NOT move the mark
-      await desktop.eval(`document.querySelector('.item[data-msg="m-j-new-25"] .reply-quote-btn').click()`)
-      await desktop.waitFor(`document.querySelector('.item[data-item="m-j-old-2"][data-flash]')`, "reply jump reached m-j-old-2")
+      await desktop.eval(`document.querySelector('.gchat-item[data-msg="m-j-new-25"] .reply-quote-btn').click()`)
+      await desktop.waitFor(`document.querySelector('.gchat-item[data-item="m-j-old-2"][data-flash]')`, "reply jump reached m-j-old-2")
       await Bun.sleep(200)
       eq(readOwnerMark("w:jumps"), jumpsMark, "reply jump must NOT move the mark")
 
       // Leave `jumps` without scrolling by themself -> mark STILL untouched!
       await desktop.eval(`location.hash = "#w/small/chat"`)
-      await desktop.waitFor(`document.querySelector('.item[data-msg="m-small-new-2"]')`, "left jumps after search+reply jumps")
+      await desktop.waitFor(`document.querySelector('.gchat-item[data-msg="m-small-new-2"]')`, "left jumps after search+reply jumps")
       await Bun.sleep(150)
       eq(readOwnerMark("w:jumps"), jumpsMark, "leaving after jumps without manual scroll must NOT move the mark")
 
@@ -1205,14 +1205,14 @@ if (!chromeBin) {
       eq(readOwnerMark("w:jumps"), jumpsMark, "showing archived chat must NOT move the mark")
 
       // Click "Bring it back" inside archived chat -> restoring must NOT move the mark!
-      await desktop.eval(`document.querySelector(".archived-bar button.go").click()`)
+      await desktop.eval(`document.querySelector(".archived-bar button").click()`)
       await desktop.waitFor(`!document.querySelector(".archived-bar") && document.querySelector(".say textarea")`, "jumps brought back in place")
       await Bun.sleep(250)
       eq(readOwnerMark("w:jumps"), jumpsMark, "bringing back archived chat must NOT move the mark")
 
       // Leave and re-open normally -> line still sits at m-j-new-1 with 25 new!
       await desktop.eval(`location.hash = "#w/small/chat"`)
-      await desktop.waitFor(`document.querySelector('.item[data-msg="m-small-new-2"]')`, "left restored jumps")
+      await desktop.waitFor(`document.querySelector('.gchat-item[data-msg="m-small-new-2"]')`, "left restored jumps")
       await Bun.sleep(150)
       eq(readOwnerMark("w:jumps"), jumpsMark, "leaving restored jumps without reading must NOT move the mark")
       await desktop.eval(`location.hash = "#w/jumps/chat"`)
@@ -1223,7 +1223,7 @@ if (!chromeBin) {
     {
       eq(readOwnerMark("w:first"), undefined, "first has no mark initially")
       await phone.eval(`location.hash = "#w/first/chat"`)
-      await phone.waitFor(`document.querySelector('.item[data-msg="m-first-3"]')`, "phone opened first")
+      await phone.waitFor(`document.querySelector('.gchat-item[data-msg="m-first-3"]')`, "phone opened first")
       await Bun.sleep(100)
       eq(await phone.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), false, "first time ever has no line")
       await waitServerMark(() => readOwnerMark("w:first"), v => (v ?? 0) >= ago(36), "first time ever sets mark to newest")
@@ -1232,15 +1232,15 @@ if (!chromeBin) {
       await phone.eval(`location.hash = "#menu"`)
       await phone.waitFor(`document.querySelector(".app[data-view=menu]")`, "phone on menu")
       await desktop.eval(`location.hash = "#w/first/chat"`)
-      await desktop.waitFor(`document.querySelector('.item[data-msg="m-first-3"]') && document.querySelector(".say textarea")`, "desktop on first")
+      await desktop.waitFor(`document.querySelector('.gchat-item[data-msg="m-first-3"]') && document.querySelector(".say textarea")`, "desktop on first")
       await desktop.eval(`document.querySelector(".say textarea").focus()`)
       await desktop.type("My own note from the desktop owner.")
       await desktop.key("Enter")
-      await desktop.waitFor(`[...document.querySelectorAll(".msg")].some(m => m.textContent.includes("My own note from the desktop owner."))`, "desktop own message posted")
+      await desktop.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("My own note from the desktop owner."))`, "desktop own message posted")
 
       // Phone (`owner`) opens `first` -> NO line because own message from the other device is not new!
       await phone.eval(`location.hash = "#w/first/chat"`)
-      await phone.waitFor(`[...document.querySelectorAll(".msg")].some(m => m.textContent.includes("My own note from the desktop owner."))`, "phone sees desktop own message")
+      await phone.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("My own note from the desktop owner."))`, "phone sees desktop own message")
       await Bun.sleep(100)
       eq(await phone.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), false, "own message from other device must NOT be new")
     }
@@ -1263,7 +1263,7 @@ if (!chromeBin) {
 
       // Guest leaves (reloads) -> guest's line is gone!
       await guest.reload()
-      await guest.waitFor(`document.querySelector('.item[data-msg="m-r-5"]')`, "guest reloaded Shared Hall")
+      await guest.waitFor(`document.querySelector('.gchat-item[data-msg="m-r-5"]')`, "guest reloaded Shared Hall")
       await Bun.sleep(100)
       eq(await guest.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), false, "guest line gone on next visit")
 
@@ -1281,7 +1281,7 @@ if (!chromeBin) {
 
       // Phone also switches from board to chat -> both open at once!
       await phone.eval(`location.hash = "#r/room-shared"`)
-      await phone.waitFor(`document.querySelector('.item[data-msg="m-r-5"]') && document.querySelector(".app[data-view=chat]")`, "phone in room-shared chat")
+      await phone.waitFor(`document.querySelector('.gchat-item[data-msg="m-r-5"]') && document.querySelector(".app[data-view=chat]")`, "phone in room-shared chat")
       await waitServerMark(() => readOwnerMark("r:room-shared"), v => (v ?? 0) >= ago(24), "owner mark updated while both open")
       // Desktop's line stays while reading!
       eq(await desktop.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), true, "desktop line stays while reading even when phone moves mark")
@@ -1290,17 +1290,17 @@ if (!chromeBin) {
       await guest.eval(`document.querySelector(".say textarea").focus()`)
       await guest.type("Live ping while both owner devices are open.")
       await guest.key("Enter")
-      await phone.waitFor(`[...document.querySelectorAll(".msg")].some(m => m.textContent.includes("Live ping while both owner devices are open."))`, "phone got live guest ping")
-      await desktop.waitFor(`[...document.querySelectorAll(".msg")].some(m => m.textContent.includes("Live ping while both owner devices are open."))`, "desktop got live guest ping")
+      await phone.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Live ping while both owner devices are open."))`, "phone got live guest ping")
+      await desktop.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Live ping while both owner devices are open."))`, "desktop got live guest ping")
       // Mark advances past m-r-5 (to the live guest message); Desktop's line stays at m-r-4 until next visit!
       await waitServerMark(() => readOwnerMark("r:room-shared"), v => (v ?? 0) > ago(24), "owner mark advanced for live guest ping")
       eq(await desktop.eval<string | null>(`document.querySelector(".new-line")?.nextElementSibling?.getAttribute("data-item") ?? null`), "m-r-4", "desktop line stays at m-r-4 when new message arrives")
 
       // Desktop leaves and returns -> line is GONE!
       await desktop.eval(`location.hash = "#w/small/chat"`)
-      await desktop.waitFor(`document.querySelector('.item[data-msg="m-small-new-2"]')`, "desktop left room-shared")
+      await desktop.waitFor(`document.querySelector('.gchat-item[data-msg="m-small-new-2"]')`, "desktop left room-shared")
       await desktop.eval(`location.hash = "#r/room-shared"`)
-      await desktop.waitFor(`[...document.querySelectorAll(".msg")].some(m => m.textContent.includes("Live ping while both owner devices are open."))`, "desktop returned to room-shared")
+      await desktop.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Live ping while both owner devices are open."))`, "desktop returned to room-shared")
       await Bun.sleep(100)
       eq(await desktop.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), false, "desktop line gone on next visit to room")
 
@@ -1308,7 +1308,7 @@ if (!chromeBin) {
       await phone.eval(`location.hash = "#menu"`)
       await phone.waitFor(`document.querySelector(".app[data-view=menu]")`, "phone to menu before bg test")
       await phone.eval(`location.hash = "#r/room-shared"`)
-      await phone.waitFor(`[...document.querySelectorAll(".msg")].some(m => m.textContent.includes("Live ping while both owner devices are open."))`, "phone back in room-shared clean")
+      await phone.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Live ping while both owner devices are open."))`, "phone back in room-shared clean")
       await Bun.sleep(80)
       eq(await phone.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), false, "phone has no line before background test")
 
@@ -1326,7 +1326,7 @@ if (!chromeBin) {
 
       // While Phone is hidden AND goes offline, Guest sends a new message (Desktop is on small so owner hasn't seen it)
       await desktop.eval(`location.hash = "#w/small/chat"`)
-      await desktop.waitFor(`document.querySelector('.item[data-msg="m-small-new-2"]')`, "desktop moved away before bg arrival")
+      await desktop.waitFor(`document.querySelector('.gchat-item[data-msg="m-small-new-2"]')`, "desktop moved away before bg arrival")
       // Stop Ichor briefly to drop Phone's open socket, keep Phone offline while Ichor restarts so Phone wakes up disconnected.
       await ichor.stop()
       await phone.waitFor(`document.querySelector(".say .note")?.textContent?.includes("No connection")`, "phone socket closed while hidden")
@@ -1338,7 +1338,7 @@ if (!chromeBin) {
       await guest.eval(`document.querySelector(".say textarea").focus()`)
       await guest.type("Arrived while phone was asleep and offline.")
       await guest.key("Enter")
-      await guest.waitFor(`[...document.querySelectorAll(".msg")].some(m => m.textContent.includes("Arrived while phone was asleep and offline."))`, "guest sent sleep message")
+      await guest.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Arrived while phone was asleep and offline."))`, "guest sent sleep message")
 
       // Phone wakes up STILL offline: must NOT decide yet and must NOT move mark!
       await phone.eval(`window.__setHidden(false)`)
@@ -1349,7 +1349,7 @@ if (!chromeBin) {
       // Phone regains connection -> new `hello` arrives -> NOW decides new visit and shows line above guest's message!
       await phone.setOffline(false)
       await phone.eval(`window.dispatchEvent(new Event("online"))`)
-      await phone.waitFor(`document.querySelector(".new-line") && [...document.querySelectorAll(".msg")].some(m => m.textContent.includes("Arrived while phone was asleep and offline."))`, "phone shows unread line after reconnect hello")
+      await phone.waitFor(`document.querySelector(".new-line") && [...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Arrived while phone was asleep and offline."))`, "phone shows unread line after reconnect hello")
       const sleepNextText = await phone.eval<string>(`document.querySelector(".new-line")?.nextElementSibling?.textContent ?? ""`)
       need(sleepNextText.includes("Arrived while phone was asleep and offline."), `sleep line should sit above guest message, got: ${sleepNextText}`)
       await waitServerMark(() => readOwnerMark("r:room-shared"), v => (v ?? 0) > markBeforeSleepMsg, "phone marked sleep message seen after waking up")
