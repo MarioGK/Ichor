@@ -32,7 +32,8 @@ if (!root) {
   const childEnv = (tmp: string, exact: string) => ({
     PATH: process.env.PATH!,
     HOME: tmp,
-    ICHOR_HOME: `${tmp}/ichor`,
+    // Not `ichor`: that is where a server keeps what Ichor sends to it, and here both have the same home.
+    ICHOR_HOME: `${tmp}/ichor-app`,
     T3CODE_HOME: `${tmp}/t3`,
     ICHOR_TEST: "1",
     ICHOR_TRIAL_ROOT: tmp,
@@ -101,7 +102,7 @@ if (!root) {
 
 const realHome = process.env.ICHOR_TRIAL_REAL_HOME
 const realT3 = process.env.ICHOR_TRIAL_REAL_T3
-const ichorHome = `${root}/ichor`
+const ichorHome = `${root}/ichor-app`
 const t3Home = `${root}/t3`
 need(process.env.HOME === root && root !== realHome && root.startsWith("/tmp/ichor-trial-"), "HOME is not isolated.")
 need(process.env.ICHOR_HOME === ichorHome && ichorHome.startsWith(root), "ICHOR_HOME is not isolated.")
