@@ -360,7 +360,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   need(serversHtml.includes("Angel") && !/\bJudge\b|\bJudging\b/.test(serversHtml), "Servers must say Angel, never Judge/Judging")
   need(serversHtml.includes("Orders of today"), "Servers must show Orders of today")
   need(serversHtml.includes("Stop and sleep all"), "Servers must keep Stop and sleep all")
-  need(serversHtml.includes("Limits of renting"), "Servers must keep Limits of renting")
+  need(serversHtml.includes("#settings/rent"), "Servers must lead to the limits of renting")
 
   // 2f. Search local engine: moves ("pause quest 44", "open servers"), heroes ("Sable"), settings ("effects"), guest rules
   const navigated: string[] = []
@@ -416,7 +416,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
     onNavigate: () => {},
     onOrder: () => true,
   })
-  need(settingEntries.some(e => e.kind === "setting" && e.title.includes("Effects")), "Search must find settings")
+  need(settingEntries.some(e => e.kind === "setting" && e.title === "Look and sound"), "Search must find settings")
 
   const angelEntries = buildLocalEntries({
     query: "angel",

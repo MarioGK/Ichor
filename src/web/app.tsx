@@ -34,10 +34,8 @@ const QuestPage = later(async () => (await import("./game/quest.tsx")).QuestPage
 const HistoryPage = later(async () => (await import("./game/history.tsx")).HistoryPage, "div")
 const Servers = later(async () => (await import("./game/servers.tsx")).Servers, "div")
 const FolderPage = later(async () => (await import("./folder.tsx")).FolderPage, "div")
-const Device = later(async () => (await import("./settings.tsx")).Device, "div")
+const SettingsPage = later(async () => (await import("./settings/index.tsx")).Settings, "div")
 const EffectsPage = later(async () => (await import("./game/effects-page.tsx")).EffectsPage, "div")
-const GithubPage = later(async () => (await import("./game/github.tsx")).GithubPage, "div")
-const Workspace = later(async () => (await import("./settings.tsx")).Workspace, "div")
 
 /** The chat that shows: the one in the address, else the last one, else the first. */
 function chosen(live: State, route: Route) {
@@ -93,13 +91,12 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
   "workspace-history": ({ project }) => <main><HistoryRoute key={project!.id} project={project!} /></main>,
   "workspace-quest": ({ route, project, backTo, backLabel, backShort }) =>
     <QuestPage key={route.quest} project={project} questId={route.quest} target={route.target} backTo={backTo} backLabel={backLabel} backShort={backShort} />,
-  "workspace-setup": ({ project }) => <main><Workspace key={project!.id} p={project!} /></main>,
+  "workspace-setup": ({ route, project }) => <main><SettingsPage place="god" p={project!} tab={route.quest} target={route.target} /></main>,
   servers: () => <main><Servers /></main>,
   folder: ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
   "folder-file": ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
-  settings: () => <main><Device /></main>,
+  settings: ({ route }) => <main><SettingsPage place="ichor" tab={route.id} target={route.target} /></main>,
   "settings-effects": () => <main><EffectsPage /></main>,
-  "settings-github": () => <main><GithubPage /></main>,
 }
 
 function App() {
@@ -163,7 +160,7 @@ function App() {
     return () => removeEventListener("keydown", keys)
   }, [live, route, questOpen, backTo])
 
-  useEffect(() => { if (live.seen) return loadRest([Chat, Board, QuestPage, Servers, HistoryPage, Device, FolderPage]) }, [live.seen])
+  useEffect(() => { if (live.seen) return loadRest([Chat, Board, QuestPage, Servers, HistoryPage, SettingsPage, FolderPage]) }, [live.seen])
 
   if (!live.seen) return <Gate live={live} />
 

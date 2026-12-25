@@ -276,7 +276,6 @@ export function Menu({
           </>
         )}
 
-
       </div>
 
       {/* FOOTER: Servers -> Quota (dedicated slot) -> Settings */}

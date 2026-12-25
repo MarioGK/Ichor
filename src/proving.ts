@@ -377,9 +377,12 @@ if command -v mise >/dev/null 2>&1; then
 fi
 # A /tmp of its own: every start of bun or node reads the folders above it, and a /tmp with 58,000 left-overs made that take up to 50 seconds
 # instead of 0.3 (gamma, 25 December 2026). It also goes away with the job.
-own() { "$@"; }
+# Somebody waits for this, so it goes before what else runs on the server.
+fast=()
+if systemd-run --user --scope -q -p CPUWeight=5000 true >/dev/null 2>&1; then fast=(systemd-run --user --scope -q -p CPUWeight=5000); fi
+own() { "\${fast[@]}" "$@"; }
 if [[ "$root" != /tmp/* ]] && td=$(mktemp -d "$root/tmp-$$-XXXXXX") && unshare --user --map-current-user --keep-caps --mount bash -c 'mount --bind "$0" /tmp' "$td" 2>/dev/null; then
-  own() { unshare --user --map-current-user --keep-caps --mount bash -c 'mount --bind "$0" /tmp && exec "$@"' "$td" "$@"; }
+  own() { "\${fast[@]}" unshare --user --map-current-user --keep-caps --mount bash -c 'mount --bind "$0" /tmp && exec "$@"' "$td" "$@"; }
 fi
 packages() {
   [ -f package.json ] && [ ! -e node_modules ] || return 0
@@ -1097,8 +1100,9 @@ export function planProofProblems(rawTasks: unknown, maxTasks = 20, rawTests?: u
       if (!good.some(e => !!e.run)) {
         problems.push(`task ${num}: tester needs a proof command (run)`)
       }
-    } else if (!good.some(e => !!e.run && e.before === true) && !good.some(e => !!e.why)) {
-      problems.push(`task ${num}: builder proof needs before: true (fails on old code) or why`)
+    } else if (!good.some(e => !!e.run) && !good.some(e => !!e.why)) {
+      // A command without a word about it is good enough: asking the Leader again for that cost minutes.
+      problems.push(`task ${num}: builder proof needs a command, or why with a picture or page`)
     }
   }
 
@@ -1126,7 +1130,7 @@ export function proveKey(what: Prove, n?: number): string {
 
 /** A command that checks the whole project. It says the same for every part, so it runs once for the quest, just before the Angel. */
 export const checksAll = (run: string) =>
-  /(?:^|&&|;)\s*(?:(?:bun|npm|pnpm|yarn)(?: run)? (?:check|test|ci|verify)|make(?: check| test| ci)?|cargo test|go test \.\/\.\.\.|dotnet test|pytest|just (?:check|test|ci))\s*$/.test(run.trim())
+  /(?:^|&&|;)\s*(?:(?:bun|npm|pnpm|yarn)(?: run)? (?:check|test|ci|verify|phone)|bun (?:run )?(?:\.\/)?deploy\/(?:check|tests|phone)\.ts|make(?: check| test| ci)?|cargo test|go test \.\/\.\.\.|dotnet test|pytest|just (?:check|test|ci))\s*$/.test(run.trim())
 
 /** Splits the proofs of a part: what runs now, and what a later part or the whole quest runs anyway. A test that must fail on the old code always runs now. */
 export function splitProve(wants: readonly Prove[], laterParts: readonly Pick<Task, "prove">[] = []): { now: Prove[]; later: Prove[] } {

@@ -246,7 +246,6 @@ export function wish(p: Project, m: { id?: string; text: string; by?: string; me
   if (project(p.id)?.archived ?? p.archived) throw new Error("This workspace is archived. Bring it back first.")
   return save("message", { id: m.id ?? newId(), project: p.id, from: "you", text: hide(m.text).trim().slice(0, 20_000), by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.cites?.length && { cites: m.cites }), hops: m.hops, back: m.back, habit: m.habit, ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), at: Math.max(Date.now(), freshAt(p)), note: "open", missed: 0 } as Note)
 }
-}
 
 const openNotes = (p: Project) => all("message").filter(m => m.project === p.id && m.note === "open").sort(inOrder) as Note[]
 

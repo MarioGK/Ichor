@@ -6,10 +6,12 @@ import { wish } from "./god.ts"
 import { openNeeds, type Need, type NeedKind } from "./needs.ts"
 import { act } from "./quests.ts"
 import { belongs, godsOf } from "./access.ts"
-import { names, view } from "./shared.ts"
+import { seen } from "./member.ts"
+import { can } from "./rights.ts"
+import { names, partOf, view } from "./shared.ts"
 import { say } from "./status.ts"
 import { all, get, listen } from "./store.ts"
-import type { Change, Message, Project, Quest, QuestState } from "./types.ts"
+import type { Change, Docs, Kind, Message, Project, Quest, QuestState } from "./types.ts"
 import { makeVapid, pushHost, send, validKeys, type Urgency, type VapidKeys } from "./webpush.ts"
 
 export type PushKind = "needs" | "live" | "called" | "test"
@@ -191,21 +193,22 @@ export function loadKeys(): Promise<VapidKeys> {
 
 // --- Preferences (v: 2), migration, time zones, quiet hours and morning calculation ---
 
+/** A member hears by itself of their own wishes only, so also when one of them is live. */
 export const defaultPrefs = (owner: boolean): PushPrefs => ({
-  needs: owner,
-  live: false,
+  needs: true,
+  live: !owner,
   called: !owner,
   quiet: true,
   from: "22:00",
   to: "07:00",
 })
 
-const savePrefsJson = (p: PushPrefs) => JSON.stringify({ v: 2, ...p })
+const savePrefsJson = (p: PushPrefs) => JSON.stringify({ v: 3, ...p })
 
 function isV2Prefs(raw: string): boolean {
   try {
     const x = JSON.parse(raw) as { v?: unknown }
-    return x?.v === 2
+    return x?.v === 2 || x?.v === 3
   } catch { return false }
 }
 
@@ -223,14 +226,14 @@ function parsePrefs(raw: string, owner: boolean): PushPrefs {
     const x = JSON.parse(raw) as Partial<PushPrefs> & { v?: unknown }
     if (typeof x.from === "string" && HHMM.test(x.from)) base.from = x.from
     if (typeof x.to === "string" && HHMM.test(x.to)) base.to = x.to
-    if (x.v === 2) {
-      for (const k of ["needs", "live", "called", "quiet"] as const)
+    if (x.v === 2 || x.v === 3) {
+      // Until v 3 a member could not choose the first two, so what stands there is no choice of theirs.
+      for (const k of owner || x.v === 3 ? ["needs", "live", "called", "quiet"] as const : ["called", "quiet"] as const)
         if (typeof x[k] === "boolean") base[k] = x[k]
     } else if (x.quiet === true) {
       base.quiet = true
     }
   } catch {}
-  if (!owner) { base.needs = false; base.live = false }
   return base
 }
 
@@ -249,7 +252,6 @@ function mergePrefs(base: PushPrefs, patch: Record<string, unknown>, owner: bool
     if (typeof patch[k] !== "string" || !HHMM.test(patch[k])) throw new Error("Give a time like 22:00.")
     next[k] = patch[k]
   }
-  if (!owner) { next.needs = false; next.live = false }
   return next
 }
 
@@ -396,13 +398,14 @@ export function decide(input: {
   lives?: readonly LiveItem[]
   iconOf?: (projectId: string) => string | undefined
   waitMs?: number
+  /** What the number on the icon says, when it is not just these needs. */
+  badge?: number
 }): Decision {
   const { now, device, needs, seen, told, lives = [], iconOf, waitMs = WAIT_MS } = input
-  if (!device.owner) return { clearTags: [] }
 
   const openSet = new Set(needs.map(n => n.key))
   const toldMap = new Map(told.map(r => [r.key, r]))
-  const badge = needs.length
+  const badge = input.badge ?? needs.length
 
   // 1. Settled elsewhere: shown tags whose needs are ALL settled.
   const byTag = new Map<string, ToldRow[]>()
@@ -628,11 +631,40 @@ export function currentNeeds(): Need[] {
   })
 }
 
-export const badgeOf = (me: Pick<Me, "owner">) => me.owner ? currentNeeds().length : 0
+/** What waits for this person, as their own page says it: never more than they may read. */
+export function needsFor(me: Me): Need[] {
+  if (me.owner) return currentNeeds()
+  const old = unlisten && memberNeeds.get(me.id)
+  if (old && old.rev === rev) return old.needs
+  const needs = readNeeds(me)
+  memberNeeds.set(me.id, { rev, needs })
+  return needs
+}
+/** Nothing can wait anew before something has changed, and this is asked every second. */
+const memberNeeds = new Map<string, { rev: number; needs: Need[] }>()
+let rev = 0
+function readNeeds(me: Me): Need[] {
+  const s = seen(me)
+  const theirs = <K extends Kind>(kind: K, docs: Docs[K][]) => docs.flatMap(d => (partOf(s, kind, d) as Docs[K] | undefined) ?? [])
+  const quests = all("quest").filter(q => s.gods.has(q.project) && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused"), open = new Set(quests.map(q => q.id))
+  return openNeeds({
+    member: me.id,
+    quests: theirs("quest", quests),
+    tasks: theirs("task", all("task").filter(t => open.has(t.quest))),
+    messages: theirs("message", all("message").filter(m => !m.wake && s.gods.has(m.project) && (m.by === me.id || m.to === me.id))),
+    projects: theirs("project", all("project")),
+    users: theirs("user", all("user")),
+  })
+}
+/** Of that, what is worth a notification: for a member only their own wishes and words, not every quest that they could help. */
+const tellsOf = (me: Me, needs: Need[]) => me.owner ? needs : needs.filter(n => !n.quest || get("quest", n.quest)?.by === me.id)
 
-export function buildLiveItem(q: Quest): LiveItem | undefined {
-  if (q.state !== "delivered") return
-  const p = get("project", q.project)
+export const badgeOf = (me: Me) => needsFor(me).length
+
+export function buildLiveItem(raw: Quest, me?: Me): LiveItem | undefined {
+  const rawProject = get("project", raw.project)
+  const q = me ? view(me, "quest", raw) : raw, p = me && rawProject ? view(me, "project", rawProject) : rawProject
+  if (!q || q.state !== "delivered") return
   if (!p || p.archived) return
   const ws = oneLine(p.name) || "Ichor"
   const qt = oneLine(q.title) || "this work"
@@ -703,8 +735,8 @@ export function forgetSession(sessionId: string) {
   for (const d of qSessionDevices.all(sessionId)) deleteDevice(d.id)
 }
 
-function markPresentNeedsTold(deviceId: string, now: number) {
-  for (const n of currentNeeds()) {
+function markPresentNeedsTold(me: Me, deviceId: string, now: number) {
+  for (const n of needsFor(me)) {
     qInsertSeen.run(n.key, now)
     qInsertToldIgnore.run(deviceId, n.key, now, now, "")
   }
@@ -746,7 +778,7 @@ export async function subscribe(
   const mine = qUserDevices.all(me.id).filter(d => d.id !== id)
   while (mine.length >= MAX_DEVICES) deleteDevice(mine.shift()!.id)
   qSaveDevice.run(id, me.id, me.session, x.endpoint, keys.p256dh, keys.auth, tz, savePrefsJson(prefs), now, v)
-  if (brandNew && me.owner) markPresentNeedsTold(id, now)
+  if (brandNew) markPresentNeedsTold(me, id, now)
   return prefs
 }
 
@@ -817,20 +849,21 @@ function fallbackUrl(key: string): string {
   return "/"
 }
 
+const mayDo = (me: Me, q: Quest, what: "model" | "again") => { const seen = view(me, "quest", q); return !!seen && can(seen, what) }
+
 export type AnswerResult = { ok: true } | { ok: false; url: string }
 
 /**
  * Executes a quick-answer button tap from a notification.
- * Verifies owner + device ownership + open need with exact key; reads the answer only from openNeeds().
+ * Verifies device ownership + that this waits for this person + open need with exact key; reads the answer only from openNeeds().
  * Only "model", "again" and "say" can run here — never go, push or stop.
  */
 export function answer(me: Me, x: { endpoint: string; key: string; action: string }): AnswerResult {
-  if (!me.owner) throw new Error("Only the owner can do that.")
   if (!x.endpoint || x.endpoint.length > 2_000) throw new Error("Notifications are not turned on for this device.")
   const id = sha(x.endpoint), d = qDevice.get(id)
   if (!d || d.user !== me.id) throw new Error("Notifications are not turned on for this device.")
   if (d.session !== me.session) qTouchSession.run(me.session, id, me.id)
-  const need = currentNeeds().find(n => n.key === x.key)
+  const need = tellsOf(me, needsFor(me)).find(n => n.key === x.key)
   if (!need) return { ok: false, url: fallbackUrl(x.key) }
   if (!/^\d+$/.test(x.action)) return { ok: false, url: need.url }
   const idx = Number(x.action)
@@ -840,14 +873,14 @@ export function answer(me: Me, x: { endpoint: string; key: string; action: strin
   if (chosen.do === "model") {
     if (!need.quest || !chosen.text) return { ok: false, url: need.url }
     const q = get("quest", need.quest)
-    if (!q || !q.wants) return { ok: false, url: need.url }
+    if (!q || !q.wants || !mayDo(me, q, "model")) return { ok: false, url: need.url }
     act(q, "model", chosen.text)
     return { ok: true }
   }
   if (chosen.do === "again") {
     if (!need.quest) return { ok: false, url: need.url }
     const q = get("quest", need.quest)
-    if (!q || q.state !== "stuck") return { ok: false, url: need.url }
+    if (!q || q.state !== "stuck" || !mayDo(me, q, "again")) return { ok: false, url: need.url }
     act(q, "again")
     return { ok: true }
   }
@@ -863,7 +896,7 @@ export function answer(me: Me, x: { endpoint: string; key: string; action: strin
   return { ok: false, url: need.url }
 }
 
-// --- Calls: somebody is named with @, or the God asks a member something ---
+// --- Calls: somebody names a member with @, or answers their message ---
 
 const isOwnerUser = (uid: string) => uid === "owner" || get("user", uid)?.role === "owner"
 const isOwnMessage = (me: Me, m: Message) => m.from === "you" && (m.by === me.id || (me.owner && (!m.by || isOwnerUser(m.by))))
@@ -893,6 +926,9 @@ export function calledUsers(project: Pick<Project, "members">, text: string): Se
 
 const clip = (s: string, max: number) => s.replace(/\s+/g, " ").trim().slice(0, max)
 
+/** Whose message these words of a person answer. */
+const answers = (m: Message) => m.from === "you" && m.re?.message ? get("message", m.re.message)?.by : undefined
+
 export function buildCalledPayload(me: Me, messageId: string): { payload: AlertPayload; urgency: Urgency } | undefined {
   if (me.owner) return
   const raw = get("message", messageId)
@@ -903,7 +939,7 @@ export function buildCalledPayload(me: Me, messageId: string): { payload: AlertP
   if (!m || !p) return
   const rawUser = m.by ? get("user", m.by) : undefined
   const u = rawUser ? view(me, "user", rawUser) : undefined
-  const title = m.to === me.id ? `${p.name} asks you` : m.from === "god" ? `${p.name} called you` : `${u?.name || "Somebody"} called you in ${p.name}`
+  const title = m.from === "god" ? `${p.name} called you` : `${u?.name || "Somebody"} ${answers(raw) === me.id ? "answered" : "called"} you in ${p.name}`
   const questTitle = (n: number) => {
     const rawQ = all("quest").find(q => q.project === m.project && q.n === n)
     return rawQ ? view(me, "quest", rawQ)?.title : undefined
@@ -917,7 +953,7 @@ export function buildCalledPayload(me: Me, messageId: string): { payload: AlertP
       body,
       tag: `call-${m.project}`,
       url: `/#w/${m.project}/chat/${m.id}`,
-      badge: 0,
+      badge: badgeOf(me),
       ...(icon && { icon }),
       kind: "called",
     },
@@ -942,8 +978,9 @@ function onQuest(q: Quest) {
   const payload = JSON.stringify({ ref: "live", id: q.id })
   for (const d of qAllDevices.all()) {
     const me = live(d.session)
-    if (!me || me.id !== d.user || !me.owner) continue
-    const prefs = parsePrefs(d.prefs, true)
+    // The owner hears of every quest, a member of what they wished themselves.
+    if (!me || me.id !== d.user || (!me.owner && (q.by !== me.id || !view(me, "quest", q)))) continue
+    const prefs = parsePrefs(d.prefs, me.owner)
     if (!prefs.live) continue
     qPutQueue.run(d.id, tag, payload, "live", now, 0)
   }
@@ -958,7 +995,8 @@ function onMessage(m: Message) {
   const project = get("project", m.project)
   if (!project?.members?.length || project.archived) return
   const called = calledUsers(project, m.text)
-  if (m.asks && m.to) called.add(m.to)
+  const answered = answers(m)
+  if (answered) called.add(answered)
   if (!called.size) return
   const data = JSON.stringify({ ref: "called", id: m.id })
   for (const d of qAllDevices.all()) {
@@ -975,6 +1013,7 @@ function onMessage(m: Message) {
 }
 
 function onChange(c: Change) {
+  rev++
   if ("gone" in c) {
     if (c.kind === "quest") questStates.delete(c.gone)
     else if (c.kind === "message") seenMessages.delete(c.gone)
@@ -1026,18 +1065,25 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
   const keys = await loadKeys()
   const subject = https ? origin : "mailto:ichor@example.com"
 
-  // 2. Evaluate every owner device via pure decide().
+  // 2. Evaluate every device via pure decide().
+  const forPerson = new Map<string, Need[]>()
   for (const d of qAllDevices.all()) {
     const flightKey = `dev:${d.id}`
     if (inFlight.has(flightKey)) continue
     const host = pushHost(d.endpoint)
     if (!host) continue
     const me = live(d.session)
-    if (!me || me.id !== d.user || !me.owner) continue
+    if (!me || me.id !== d.user) continue
 
     inFlight.add(flightKey)
     try {
-      const prefs = parsePrefs(d.prefs, true)
+      const prefs = parsePrefs(d.prefs, me.owner)
+      if (!me.owner && !forPerson.has(me.id)) {
+        const theirs = needsFor(me)
+        forPerson.set(me.id, theirs)
+        for (const n of theirs) { openSet.add(n.key); qInsertSeen.run(n.key, now); if (!seen.has(n.key)) seen.set(n.key, now) }
+      }
+      const waiting = me.owner ? needs : forPerson.get(me.id)!
       const told = qDeviceTold.all(d.id)
       const day = localDate(now, d.tz)
       const closesToday = qGetCloseCount.get(d.id, day)?.n ?? 0
@@ -1049,7 +1095,7 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
         let qid = ""
         try { qid = (JSON.parse(lr.payload) as { id?: string }).id ?? "" } catch {}
         const q = qid ? get("quest", qid) : undefined
-        const item = q ? buildLiveItem(q) : undefined
+        const item = q ? buildLiveItem(q, me) : undefined
         if (!item || !prefs.live || toldKeysSet.has(`live:${item.id}`)) {
           qDelQueueTag.run(d.id, lr.tag)
           continue
@@ -1059,8 +1105,9 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
 
       const decision = decide({
         now,
-        device: { id: d.id, owner: true, endpoint: d.endpoint, tz: d.tz, v: d.v, prefs, visible: isVisible(d.id, now), closesToday },
-        needs,
+        device: { id: d.id, owner: me.owner, endpoint: d.endpoint, tz: d.tz, v: d.v, prefs, visible: isVisible(d.id, now), closesToday },
+        needs: tellsOf(me, waiting),
+        badge: waiting.length,
         seen,
         told,
         lives,
@@ -1324,7 +1371,6 @@ export async function route(r: Request, action: string, sameOrigin: boolean, sto
     return Response.json({ ok: true })
   }
   if (action === "answer") {
-    if (!me.owner) return wrong(403, "Only the owner can do that.")
     if (tooMany(`push.answer ${me.id}`, 60)) return wrong(429, "That was too much at once. Wait a moment.")
     const key = asString(x.key, 300)
     const actStr = asString(x.action, 20)

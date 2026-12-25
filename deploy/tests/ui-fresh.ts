@@ -334,8 +334,8 @@ try {
   await checkPhoneTargets("#w/lantern/tavern", `document.querySelector(".gh-tavern")`, "phone tavern")
   await checkPhoneTargets("#w/lantern/history", `document.querySelector(".hist-table")`, "phone history")
   await checkPhoneTargets("#servers", `document.querySelector(".machine")`, "phone servers")
-  await checkPhoneTargets("#w/lantern/setup", `document.querySelector(".habit")`, "phone workspace settings")
-  await checkPhoneTargets("#settings", `document.querySelector(".effects-section")`, "phone device settings")
+  await checkPhoneTargets("#w/lantern/setup/routines", `document.querySelector(".habit")`, "phone workspace settings")
+  await checkPhoneTargets("#settings/look", `document.querySelector(".st-main")`, "phone device settings")
 
   // --- Test C: WCAG AA contrast (>= 4.5:1) on disabled .go buttons & off/archived cards in dark & light ---
   const checkContrast = async (hash: string, waitExpr: string, theme: "dark" | "light", selector: string, name: string) => {
@@ -400,7 +400,8 @@ try {
 
   for (const theme of ["dark", "light"] as const) {
     await checkContrast("#w/lantern/tavern", `document.querySelector(".gh-tavern-form button:disabled")`, theme, ".gh-tavern-form button:disabled", "disabled Tavern Write button")
-    await checkContrast("#w/lantern/setup", `document.querySelector(".habit[data-off]")`, theme, ".habit[data-off], .column button.go", "Workspace Settings off habit & disabled Add")
+    await checkContrast("#w/lantern/setup/routines", `document.querySelector(".habit[data-off]")`, theme, ".habit[data-off]", "Workspace Settings off habit")
+    await checkContrast("#w/lantern/setup/memory", `document.querySelector(".st-main button.go:disabled")`, theme, ".st-main button.go", "Workspace Settings disabled Remember")
   }
 
   // --- Test D: Search phone title layout + "All workspaces" scope toggle ---
@@ -453,7 +454,7 @@ try {
     await waitFor(`!document.querySelector(".gk-sheet[role=dialog]") && location.hash === "#w/lantern"`, "Add workspace sheet closed on Escape")
     // Desktop Settings should NOT show a phone-only "< Back to the menu" button
     await evalPage(`location.hash = "#settings"`)
-    await waitFor(`document.querySelector(".effects-section")`, "desktop device settings")
+    await waitFor(`document.querySelector(".st-main")`, "desktop device settings")
     const deskBackVisible = await evalPage<boolean>(`(() => {
       const b = document.querySelector("main .bar-top .back");
       return Boolean(b && getComputedStyle(b).display !== "none");
@@ -479,31 +480,32 @@ try {
   // --- Test G: "Saved" is said only when Ichor gives the value back ---
   {
     await setViewport(1440, 900, false, "dark")
-    await evalPage(`location.hash = "#w/cinder/setup"`)
-    await waitFor(`document.querySelector(".gchat-head-title, .who h1, .bar-top h1")?.textContent === "Cinder Notes" && document.querySelector(".column.form .field-wrap input")`, "Cinder settings")
+    const at = async (tab: string) => { await evalPage(`location.hash = "#w/cinder/setup/${tab}"`); await waitFor(`document.querySelector('.st-main[data-tab="${tab}"] .st-row input')`, `Cinder settings, ${tab}`) }
+    await at("live")
     // Watches every "Saved" that appears, however short.
     await evalPage(`(() => {
       window.savedSeen = 0;
-      new MutationObserver(() => { if (document.querySelector(".field-saved")) window.savedSeen++ }).observe(document.body, { childList: true, subtree: true });
-      window.fill = (label, text) => {
-        const el = [...document.querySelectorAll(".column.form label")].find(l => l.textContent.startsWith(label)).querySelector("input");
+      new MutationObserver(() => { if ([...document.querySelectorAll(".st-said [role=status]")].some(e => e.textContent === "Saved")) window.savedSeen++ }).observe(document.body, { childList: true, subtree: true, characterData: true });
+      window.fieldOf = id => document.querySelector('[data-setting="' + id + '"] input');
+      window.fill = (id, text) => {
+        const el = fieldOf(id);
         el.focus();
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, text);
         el.dispatchEvent(new Event("input", { bubbles: true }));
         return new Promise(r => setTimeout(() => { el.blur(); r(true) }, 60));
       };
-      window.valueOf_ = label => [...document.querySelectorAll(".column.form label")].find(l => l.textContent.startsWith(label)).querySelector("input").value;
     })()`)
-    await evalPage(`fill("Live site health address", "x y")`)
-    await waitFor(`document.querySelector(".gt-notice[data-tone=bad]")`, "the refusal of a bad address")
+    await evalPage(`fill("site", "x y")`)
+    await waitFor(`document.querySelector('[data-setting="site"] .st-note[data-bad]')`, "the refusal of a bad address")
     await Bun.sleep(250)
     need(await evalPage<number>(`window.savedSeen`) === 0, `A refused address must not say "Saved"`)
-    await evalPage(`fill("Name", "")`)
+    await at("general")
+    await evalPage(`fill("name", "")`)
     await Bun.sleep(250)
-    const emptied = await evalPage<{ seen: number; name: string }>(`({ seen: window.savedSeen, name: valueOf_("Name") })`)
+    const emptied = await evalPage<{ seen: number; name: string }>(`({ seen: window.savedSeen, name: fieldOf("name").value })`)
     need(emptied.seen === 0 && emptied.name === "Cinder Notes", `An emptied name must come back and not say "Saved", got ${JSON.stringify(emptied)}`)
-    await evalPage(`fill("Name", "Cinder Book")`)
-    await waitFor(`window.savedSeen > 0 && document.querySelector(".bar-top h1, .who h1, .gchat-head-title")?.textContent === "Cinder Book"`, `"Saved" after the new name came back`)
+    await evalPage(`fill("name", "Cinder Book")`)
+    await waitFor(`window.savedSeen > 0 && document.querySelector(".st-page .who small")?.textContent.startsWith("Cinder Book")`, `"Saved" after the new name came back`)
   }
 
   // --- Test H: Leader fields, fold triangles and a long name in search ---
