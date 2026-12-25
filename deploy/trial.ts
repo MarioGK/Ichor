@@ -534,7 +534,6 @@ const schedulesMod = await import("../src/schedules.ts")
 const threadsMod = await import("../src/threads.ts")
 const habitsMod = await import("../src/habits.ts")
 const whenMod = await import("../src/when.ts")
-const serversMod = await import("../src/servers.ts")
 const stuckFixtures = await import("./fixtures/stuck.ts")
 
 function assertPartsAddUp(q: Quest, tasks: Task[]) {
