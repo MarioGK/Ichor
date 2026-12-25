@@ -118,6 +118,7 @@ export const RULE = {
     unanswered: { yes: false, why: "Failed follow-up answer notice; stands in chat." },
     ask: { yes: false, why: "Conversation mirror of an open agent question; the quest itself creates the question need." },
     decide: { yes: false, why: "Refusal or status notice for an answer or decision; stands in conversation." },
+    settled: { yes: false, why: "One-line report of a question the God answered from the owner's words, folder or memory; stands in conversation." },
   } satisfies Record<string, RuleEntry>,
 } as const
 

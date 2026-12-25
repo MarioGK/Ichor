@@ -20,6 +20,7 @@ import * as prompts from "./prompts.ts"
 import { proofLine } from "./proven.ts"
 import { changesHome, collectQuestProofs, formatProofs, hasRequiredTaskProof, mergeProve, mergeQuestProofs, splitProve, planProofProblems, proofText, prove, readProve } from "./proving.ts"
 import { hide } from "./secret.ts"
+import { expireHeldQuestions, settleStep, stopSettleRuns } from "./settle.ts"
 import { agentsFit, allowed, forgetWaiting, place, run, type Ran } from "./servers.ts"
 import { line as statusLine, inferStuckCause, lookOnly, openWait, say, WAIT_PLACE, type SayOpts } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
@@ -659,6 +660,7 @@ export function archiveProject(project: Project) {
   for (const q of all("quest") as Kept[]) {
     if (q.project !== p.id) continue
     goingState.delete(q.id)
+    stopSettleRuns(q)
     closeQuestions(q, "The workspace was archived.")
     const curQ = fresh(q) ?? q
     let leader = curQ.leader, judge = curQ.judge
@@ -982,8 +984,12 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     goingState.delete(q.id)
     const why = q.state === "going" ? `It is on ${p.branch}; stopped waiting for it to go live.` : undefined
     const stopped = set({ state: "stopped", before: undefined, behind: undefined, behindStuck: undefined, resetBranch: undefined, help: undefined, advice: undefined, ended: Date.now(), why, closed: false, cleaned: false, cleanup: undefined }, { what: "stopped", ...(why && { why }) })
+    stopSettleRuns(stopped)
     closeQuestions(stopped, "The quest was stopped.")
-  } else if (what === "pause" && ["posted", "planning", "asking", "working", "judging", "push?"].includes(q.state)) set({ state: "paused", before: q.state }, { what: "paused" })
+  } else if (what === "pause" && ["posted", "planning", "asking", "working", "judging", "push?"].includes(q.state)) {
+    const paused = set({ state: "paused", before: q.state }, { what: "paused" })
+    stopSettleRuns(paused)
+  }
   else if (what === "resume" && q.state === "paused") {
     clearLimits(); dropWaits()
     const target = q.before ?? "working"
@@ -3298,9 +3304,13 @@ function wakeTask(questId: string, taskId: string) {
 export function tick() {
   homeTick()
   admitLine()
-  for (const p of all("project")) if (!p.archived) once(`god ${p.id}`, () => godStep(p), why => godFailed(p, why))
+  for (const p of all("project")) if (!p.archived) {
+    once(`god ${p.id}`, () => godStep(p), why => godFailed(p, why))
+    once(`settle ${p.id}`, () => settleStep(p), () => {})
+  }
   for (const q of all("quest") as Kept[]) {
     if (get("project", q.project)?.archived) continue
+    expireHeldQuestions(q)
     if (q.state === "delivered" || q.state === "stopped") {
       if ((q.questions ?? []).some(x => x.state === "open")) {
         closeQuestions(q, q.state === "delivered" ? "The quest is delivered." : "The quest was stopped.")
