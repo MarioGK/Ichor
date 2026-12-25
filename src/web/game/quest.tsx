@@ -10,6 +10,7 @@
  *   quest sigil lit up, one sentence of what is new, large "Try it", inline proof, small beaten Judge, everything else folded.
  * - Real art from src/web/game/sigil/ (questSigil, beingSvg, judge, judgeSign). Four tabs (Quest, Agents, Changes, Proof) and in-Ichor links only.
  */
+import { clockSay } from "../../clock.ts"
 import {
   memo,
   useCallback,
@@ -31,7 +32,6 @@ import { ChangeCount, LazyChangesView } from "../diff-lazy.tsx"
 import { PlanProofs, ProofList } from "../proof.tsx"
 import { Attachment } from "./chat.tsx"
 import { feel } from "../effects/feel.ts"
-import { triggerMoment } from "../effects/stage.ts"
 import { ReportView } from "../report.tsx"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
@@ -409,6 +409,9 @@ function buildDevChips(
       tip: `Servers used: ${anyServers.join(", ")}.`,
     })
   }
+
+  // Its hour
+  chips.push({ key: "clock", label: clockSay(q), tip: "From the wish to live, at most 60 minutes. Time that waits for you does not count." })
 
   // Model ("spark, medium")
   const activeModel =
@@ -1730,35 +1733,6 @@ export function QuestPageView({
   useEffect(() => {
     if (!target) headingRef.current?.focus()
   }, [q?.id, !!q])
-
-  // Real-event effects for vein fills & asks/stuck transitions (never fires on initial mount!)
-  const prevStateRef = useRef<{ id: string; state: Quest["state"]; doneIds: Set<string> } | null>(null)
-  useEffect(() => {
-    if (!q) return
-    const doneIds = new Set(tasks.filter(t => t.state === "done").map(t => t.id))
-    const prev = prevStateRef.current
-    prevStateRef.current = { id: q.id, state: q.state, doneIds }
-    if (!prev || prev.id !== q.id) return
-
-    const newlyDone = tasks.filter(t => t.state === "done" && !prev.doneIds.has(t.id))
-    if (newlyDone.length > 0) {
-      triggerMoment({
-        name: "vein",
-        questId: q.id,
-        questN: q.n,
-        questTitle: q.title,
-        taskN: newlyDone[0]!.n,
-        count: newlyDone.length,
-      })
-    }
-    if (q.state !== prev.state) {
-      if (q.state === "asking" || q.state === "push?") {
-        triggerMoment({ name: "asks", questId: q.id, questN: q.n, questTitle: q.title })
-      } else if (q.state === "stuck") {
-        triggerMoment({ name: "stuck", questId: q.id, questN: q.n, questTitle: q.title })
-      }
-    }
-  }, [q?.id, q?.state, q?.n, q?.title, tasks])
 
   // Deep-link target opening
   useEffect(() => {

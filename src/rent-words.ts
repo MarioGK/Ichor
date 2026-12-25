@@ -7,5 +7,6 @@ export const RENT_WAITS = {
   all: "Waits for a free place: nothing more is rented for now, because the limit for all workspaces is reached.",
 } as const
 export type RentLimit = keyof typeof RENT_WAITS
-const words = new Set<string>(Object.values(RENT_WAITS))
+export const COMING = "Waits for a rented machine, which is being made ready."
+const words = new Set<string>([...Object.values(RENT_WAITS), COMING])
 export const isRentWait = (why: string | undefined): why is string => !!why && words.has(why)

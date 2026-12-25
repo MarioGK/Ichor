@@ -17,9 +17,12 @@ function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(
 // --- The list and the code say the same ---
 const web = `${import.meta.dir}/../../src/web`
 let code = ""
-for await (const f of new Bun.Glob("**/*.{ts,tsx}").scan(web)) if (!f.startsWith("effects/")) code += await Bun.file(`${web}/${f}`).text()
+for await (const f of new Bun.Glob("**/*.{ts,tsx}").scan(web)) if (!f.startsWith("effects/") && f !== "effects.tsx") code += await Bun.file(`${web}/${f}`).text()
+// Every change is looked at in one place; only "live" is chosen by the stage, on the page of the quest itself.
+const starts = await Bun.file(`${web}/effects/happened.ts`).text() + (await Bun.file(`${web}/effects/stage.ts`).text()).match(/detail = \{ \.\.\.detail, name: "live" \}/)
+need(!/(emitMoment|triggerMoment)\(\{/.test(code), "A page starts a moment by itself. Moments are started in effects/happened.ts, so that each plays once.")
 for (const m of MOMENTS) {
-  const plays = new RegExp(`(emitMoment|triggerMoment)\\(\\{\\s*name: "${m.name}"`).test(code), said = !!MOMENT_FACTS[m.name].where
+  const plays = new RegExp(`name: [^}\n]*"${m.name}"`).test(starts), said = !!MOMENT_FACTS[m.name].where
   need(plays === said, plays ? `"${m.name}" plays, but the list says that no page plays it.` : `"${m.name}" is said to play ${MOMENT_FACTS[m.name].where}, but nothing starts it.`)
 }
 

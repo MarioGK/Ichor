@@ -438,6 +438,7 @@ const going = await import("../src/going.ts")
 const leaders = await import("../src/leaders.ts")
 const mediaMod = await import("../src/media.ts")
 const shopMod = await import("../src/shop.ts")
+const clockMod = await import("../src/clock.ts")
 const models = await import("../src/models.ts")
 const serversMod = await import("../src/servers.ts")
 const provenMod = await import("../src/proven.ts")
@@ -611,6 +612,7 @@ const origRunning = going.probe.running
 const origPage = going.probe.page
 const origProvingTiming = { ...provingMod.timing }
 const origLiveTiming = { ...quests.liveTiming }
+const origHour = { ...clockMod.HOUR }
 const origCleanupWaits = [...cleanupMod.cleanupTiming.waits]
 const origHomeTiming = { ...homeMod.homeTiming }
 const origStopTiming = { ...t3.stopTiming }
@@ -732,6 +734,7 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
   going.probe.page = origPage
   Object.assign(provingMod.timing, origProvingTiming)
   Object.assign(quests.liveTiming, origLiveTiming)
+  Object.assign(clockMod.HOUR, origHour)
   cleanupMod.cleanupTiming.waits = [...origCleanupWaits]
   Object.assign(homeMod.homeTiming, origHomeTiming)
   Object.assign(t3.stopTiming, origStopTiming)
@@ -801,6 +804,7 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
     going.probe.page = origPage
     Object.assign(provingMod.timing, origProvingTiming)
     Object.assign(quests.liveTiming, origLiveTiming)
+  Object.assign(clockMod.HOUR, origHour)
     cleanupMod.cleanupTiming.waits = [...origCleanupWaits]
     Object.assign(homeMod.homeTiming, origHomeTiming)
     Object.assign(t3.stopTiming, origStopTiming)
@@ -11838,6 +11842,94 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(repairGoal.includes("bad.txt breaks the whole check"), "The repair must know what failed.")
     await c.waitUntil("the whole check passes on what is live", () => c.store.get("project", p.id)?.after?.state === "ok")
     need(c.store.all("quest").filter(x => x.project === p.id).length === 2, "One repair, not more.")
+  })
+
+  await scenario("the hour: what is finished and proven goes live, and the rest becomes the next quest", async c => {
+    const p = c.project({ push: "alone" })
+    let slow: Turn | undefined, judgePrompt = "", restPrompt = ""
+    c.agent(byRole({
+      leader: t => {
+        const rest = /Rest of quest \d+/.test(t.message)
+        if (rest) restPrompt = t.message
+        return json({ summary: "Parts.", hard: 2, tasks: (rest ? ["late"] : ["quick", "late"]).map((x, i) => ({ n: i + 1, title: `Write ${x}`, brief: `BRIEF_${x}: write ${x}.txt`, role: "builder", done_means: "ok", proof: [{ run: `test -f ${x}.txt`, before: true }], files: [`${x}.txt`], after: [] })), tests: ["ok"], ask: false })
+      },
+      builder: t => {
+        const x = t.title.includes("quick") ? "quick" : "late"
+        if (x === "late" && !slow) { slow = t; return { status: "running", text: "" } }
+        t.write(`${x}.txt`, "ok\n"); t.ship(`Write ${x}`)
+        return json({ done: true, summary: `Wrote ${x}` })
+      },
+      judge: t => { judgePrompt ||= t.message; return json({ passed: true, evidence: ["ok"], problems: [] }) },
+    }))
+    const q = c.post(p, { title: "Two parts", goal: "quick.txt and late.txt", words: ["Both of them"] })
+    await c.waitUntil("one part is done and one still writes", () => slow && c.tasks(q.id).some(t => t.state === "done"))
+    // Three quarters of the hour are over.
+    clockMod.HOUR.cut = 1
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    clockMod.HOUR.cut = origHour.cut
+    need(c.mainFile(p, "quick.txt") === "ok\n", "What was finished must be live.")
+    need(done.rest?.what.some(w => w.includes("Write late")) && c.tasks(q.id).length === 1, `The open part must have moved on: ${JSON.stringify(done.rest)}`)
+    need(judgePrompt.includes(`moved to quest ${done.rest!.quest}`), `The Angel must know that it is no fault:\n${judgePrompt}`)
+    const said = c.store.all("message").filter(m => m.quest === q.id && m.text.includes(`as quest ${done.rest!.quest}`))
+    need(said.length === 1, `The owner hears it in one sentence, got ${said.length}.`)
+    const next = c.store.all("quest").find(x => x.n === done.rest!.quest)!
+    need(next.after?.includes(q.n) && next.words?.includes("Both of them") && next.goal.includes("BRIEF_late"), `Nothing of the wish may be lost: ${JSON.stringify(next)}`)
+    await c.waitFor(next.id, x => x.state === "delivered" && !!x.cleaned)
+    need(c.mainFile(p, "late.txt") === "ok\n" && restPrompt.includes("quick"), "The rest must go live by itself after it.")
+  })
+
+  await scenario("the hour: with nothing proven it starts again smaller, once, and nothing goes live", async c => {
+    const p = c.project({ push: "alone" })
+    const leaders_: string[] = [], writers: Turn[] = []
+    c.agent(byRole({
+      leader: t => {
+        leaders_.push(t.message)
+        const again = t.message.includes("had its hour")
+        return json({ summary: "One.", hard: 1, tasks: [{ n: again ? 2 : 1, title: again ? "Smaller" : "Too big", brief: "Write a.txt", role: "builder", done_means: "ok", proof: [{ run: "test -f a.txt", before: true }], files: ["a.txt"], after: [] }], tests: ["ok"], ask: false, ...(again && { rest: "REST_GOAL: everything else" }) })
+      },
+      builder: t => { if (t.message.startsWith("Stop now")) return "Stopped."; writers.push(t); return { status: "running", text: "" } },
+      judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+    }))
+    const q = c.post(p, { title: "Never done", goal: "a.txt and much more" })
+    await c.waitUntil("it is being written", () => writers.length === 1 && c.tasks(q.id)[0]?.run)
+    const main = c.mainCommit(p)
+    // The new hour is a real one again from the moment it begins.
+    const off = c.store.listen(ch => { if (ch.kind === "quest" && "doc" in ch && ch.doc.clock?.again) { clockMod.HOUR.cut = origHour.cut; clockMod.HOUR.all = origHour.all } })
+    clockMod.HOUR.cut = 1; clockMod.HOUR.all = 1
+    await c.waitUntil("it starts again", () => c.store.get("quest", q.id)?.clock?.again === 1)
+    off()
+    await c.waitUntil("the smaller plan is being written", () => writers.length === 2 && c.tasks(q.id).some(t => t.state === "running" && t.run))
+    need(leaders_.length === 2 && leaders_[1]!.includes("Not done in time"), `The Leader must know why:\n${leaders_[1]}`)
+    const made = c.store.all("quest").find(x => x.project === p.id && x.goal.includes("REST_GOAL"))
+    need(made?.after?.includes(q.n), "What was left out must be the next quest.")
+    need(c.mainCommit(p) === main, "Nothing unproven may go live because of the hour.")
+    clockMod.HOUR.cut = 1; clockMod.HOUR.all = 1
+    const stuck = await c.waitFor(q.id, x => x.state === "stuck")
+    need(/second time/.test(stuck.why ?? "") && c.mainCommit(p) === main, `Only once, then it says so: ${stuck.why}`)
+  })
+
+  await scenario("an agent far over its time is replaced once, and the next one goes on with its work", async c => {
+    const p = c.project({ push: "alone" })
+    const seen: Turn[] = []
+    let found = false
+    c.agent(byRole({
+      leader: json({ summary: "One.", hard: 1, tasks: [{ n: 1, title: "Slow one", brief: "Write a.txt", role: "builder", done_means: "ok", proof: [{ run: "test -f a.txt", before: true }], files: ["a.txt"], after: [] }], tests: ["ok"], ask: false }),
+      builder: t => {
+        if (t.message.startsWith("Stop now")) return "Stopped."
+        seen.push(t)
+        if (seen.length === 1) { t.write("half.txt", "half\n"); return { status: "running", text: "" } }
+        found = existsSync(join(t.worktree, "half.txt"))
+        t.write("a.txt", "ok\n"); t.ship("Write a.txt")
+        return json({ done: true, summary: "Wrote it" })
+      },
+      judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+    }))
+    const q = c.post(p, { title: "Slow agent", goal: "a.txt" })
+    await c.waitUntil("the first one writes", () => seen.length === 1 && c.tasks(q.id)[0]?.run)
+    clockMod.HOUR.write = 1
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(seen.length === 2 && seen[1]!.thread !== seen[0]!.thread && found, `Another one goes on with what is there (${seen.length}, ${found}).`)
+    need(done.events!.some(e => e.what === "lost" && /took longer/.test(e.why ?? "")), "The quest must say why.")
   })
 
   await scenario("two failures of the shared test are repaired at the same time, each by the one who wrote it", async c => {

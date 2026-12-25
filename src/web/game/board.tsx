@@ -1928,15 +1928,12 @@ export const QuestsView = memo(function QuestsView({
     prevStateRef.current = next
 
     if (newlyLive.length) {
-      playMomentSound("live")
-      vibrateMoment("live")
       setJustLiveIds(cur => {
         const copy = { ...cur }
         for (const id of newlyLive) copy[id] = true
         return copy
       })
     } else if (newlyPartDone.length) {
-      feel("tick", { gesture: false })
       setPartDoneIds(cur => {
         const copy = { ...cur }
         for (const id of newlyPartDone) copy[id] = true

@@ -1688,17 +1688,6 @@ export const QuestLineView = memo(function QuestLineView({
 
   const isUnfolded = unfolded || hasFocusedHistory
 
-  // Real-event sound/haptic cue when quest state transitions live.
-  const prevStateRef = useRef<Quest["state"]>(q.state)
-  useEffect(() => {
-    const prev = prevStateRef.current
-    prevStateRef.current = q.state
-    if (prev === q.state) return
-    if (q.state === "delivered") feel("send", { gesture: false })
-    else if (q.state === "asking" || q.state === "push?" || q.state === "stuck") feel("arm", { gesture: false })
-    else feel("tick", { gesture: false })
-  }, [q.state])
-
   const isLiveRow = !(canAct && needs(q)) && (q.state === "delivered" || q.state === "stopped")
 
   // Skip say() completely on collapsed Tier-1 live/stopped rows so 60 live quests cost zero CPU during scroll.
@@ -1962,6 +1951,7 @@ export const QuestLineView = memo(function QuestLineView({
         </div>
         <div
           className="gchat-thin-bar"
+          data-way=""
           role="progressbar"
           aria-label={`${q.title} progress`}
           aria-valuemin={0}
