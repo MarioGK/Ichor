@@ -25,7 +25,7 @@ export function markChatSeen(projectId: string, at = Date.now()): void {
 export function latestUnseenReply(projectId: string, messages: Message[], seenAt: number): Message | undefined {
   let newest: Message | undefined
   for (const m of messages) {
-    if (m.project !== projectId || m.room || m.from !== "god" || m.quest) continue
+    if (m.project !== projectId || m.room || m.from !== "god" || m.quest || m.todos) continue
     if (!m.text.trim() && !m.suggest) continue
     if (!newest || m.at > newest.at || (m.at === newest.at && m.id.localeCompare(newest.id) > 0)) {
       newest = m

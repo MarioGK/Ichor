@@ -30,7 +30,7 @@ function latestMessages(messages: readonly Message[], match: (m: Message) => boo
   let lastMessage: Message | undefined
   let lastWroteAt: number | undefined
   for (const m of messages) {
-    if (!match(m)) continue
+    if (!match(m) || m.todos) continue
     if (!lastMessage || m.at > lastMessage.at) lastMessage = m
     if (!isStateLine(m) && (lastWroteAt === undefined || m.at > lastWroteAt)) lastWroteAt = m.at
   }

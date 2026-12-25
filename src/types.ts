@@ -81,9 +81,11 @@ export type Project = {
   members?: string[]
   /** Addresses that the owner let in and that have not signed in yet. Only the owner sees them. */
   expected?: string[]
+  /** To-do texts that could not be noted because the workspace already had 20 open, until the God hears them. */
+  todoMissed?: string[]
 }
 
-export type AbilityKey = "steer" | "leader" | "tell" | "routines" | "remember" | "folder" | "room"
+export type AbilityKey = "steer" | "leader" | "tell" | "routines" | "remember" | "folder" | "room" | "todo"
 
 /** Short marks of what a God thread has already been told, so later turns send only what changed. */
 export type RunTold = {
@@ -93,6 +95,7 @@ export type RunTold = {
   routines: Record<string, string>
   leaders: Record<string, string>
   gods: Record<string, string>
+  todos?: Record<string, string>
   routing: string
   folder: string
   room?: string
@@ -141,6 +144,7 @@ export type TurnDone = {
   remember?: string[]
   routines?: string[]
   tell?: { god: string; text: string }[]
+  todos?: { id: string; what: "added" | "changed" | "done" | "dropped"; text: string }[]
 }
 
 export type RunTurn = {
@@ -169,7 +173,7 @@ export type RunTurn = {
 }
 
 /** Work of one agent: a thread of T3 Code on one server. */
-export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn }
+export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn; /** Owner to-do news snapshots sent in this turn, cleared once it gives a usable answer. */ heardNews?: Record<string, string>; /** Full-list missed to-do texts sent in this turn, cleared once it gives a usable answer. */ heardMissed?: string[] }
 
 /** A setting change or Ichor wish proposed by nightly care, waiting for the owner to approve or decline. */
 export type Suggest = {
@@ -246,6 +250,10 @@ export type Message = {
   done?: TurnDone
   /** Internal wake note sent by Ichor to the God when a quest gets stuck. Never leaves the server. */
   wake?: { quest: string; n: number }
+  /** Wake note sent by Ichor to the God when a to-do is due. Never in rooms or sent to guests. */
+  todo?: { id: string; why: TodoDueWhy }
+  /** Small chat line summarizing changes to the God's to-do list. Never in rooms or sent to guests. */
+  todos?: TodoLine[]
 }
 
 export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "going" | "delivered" | "stopped" | "stuck" | "paused"
@@ -536,6 +544,30 @@ export type When = { days: number[]; at: string } | { days: number[]; every: num
 /** One recurring wish of the owner, sent to the workspace's God on schedule. */
 export type Habit = { id: string; project: string; text: string; by: string; on: boolean; tz: string; when: When; at: number; last?: number; next?: number; skipped?: string }
 
+export type TodoWhen = { now: true } | { at: number } | { after: string } | { with: string }
+export type TodoDueWhy = "now" | "time" | "live" | "stopped" | "old"
+export type TodoDue = { at: number; why: TodoDueWhy; quest?: string; note?: string }
+export type TodoLine = { what: "added" | "changed" | "done" | "dropped" | "due"; text: string }
+/** One item on a God's own to-do list. */
+export type Todo = {
+  id: string
+  project: string
+  text: string
+  by: "god" | "you"
+  from?: string
+  state: "open" | "done" | "dropped"
+  when?: TodoWhen
+  order: number
+  at: number
+  changed: number
+  due?: TodoDue
+  asked?: number
+  touched?: number
+  news?: string
+  ended?: number
+  closed?: string
+}
+
 export type Settings = {
   id: "main"
   /** Rented machines at Agent 37. */
@@ -548,6 +580,6 @@ export type Settings = {
   home?: string
 }
 
-export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; habit: Habit; settings: Settings }
+export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; habit: Habit; todo: Todo; settings: Settings }
 export type Kind = keyof Docs
 export type Change = { [K in Kind]: { kind: K; doc: Docs[K] } }[Kind] | { kind: Kind; gone: string }

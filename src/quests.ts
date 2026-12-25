@@ -23,6 +23,7 @@ import { line as statusLine, inferStuckCause, lookOnly, openWait, say, WAIT_PLAC
 import { all, get, newId, remove, save } from "./store.ts"
 import { clearQuestHelp, formatOwnerAnswer, onQuestStuck, OVERRIDE_LINE, recordLostTasks, stuckHelp, stuckTick } from "./stuck.ts"
 import * as t3 from "./t3.ts"
+import { todosDue } from "./todos.ts"
 import type { FailCause, Finding, Happened, MergeFrom, Project, Proof, Prove, Quest, QuestHelp, QuestState, Run, Server, StepKind, StuckCause, Task, Tier } from "./types.ts"
 import { validateSigilChoice } from "./web/game/sigil/catalogue.ts"
 
@@ -3214,6 +3215,7 @@ function once(key: string, f: () => unknown, failed: (why: string, n: number) =>
 export function tick() {
   homeTick()
   admitLine()
+  todosDue()
   for (const p of all("project")) if (!p.archived) once(`god ${p.id}`, () => godStep(p), why => godFailed(p, why))
   for (const q of all("quest") as Kept[]) {
     if (get("project", q.project)?.archived) continue

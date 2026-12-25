@@ -3024,6 +3024,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     const list: SeenEntry[] = []
     for (const it of stream) {
       if (it.kind === "msg" || it.kind === "line") {
+        if (it.message.todos?.length) continue
         list.push({ key: it.key, at: it.at, message: it.message })
       } else if (it.kind === "quest") {
         list.push({ key: it.key, at: it.at, quest: it.quest })
@@ -3035,7 +3036,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     let max = 0
     for (const e of seenEntries) if (Number.isFinite(e.at) && e.at > max) max = e.at
     if (max > 0) return max
-    for (const m of messages) if (Number.isFinite(m.at) && m.at > max) max = m.at
+    for (const m of messages) if (!m.todos?.length && Number.isFinite(m.at) && m.at > max) max = m.at
     for (const q of quests) if (q.at !== undefined && Number.isFinite(q.at) && q.at > max) max = q.at
     return max
   }, [seenEntries, messages, quests])

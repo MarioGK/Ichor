@@ -176,7 +176,7 @@ try {
   const sees = await guest.until("A guest gets no live connection.", m => m.docs && m)
   need(!("home" in sees), `Guest hello must not carry a home field: ${JSON.stringify(sees.home)}`)
   need(sees.me.role === "guest" && sees.docs.room.length === 1, "The guest is not in the room.")
-  need(["project", "message", "server", "quest", "task", "leader", "tavern", "routine", "habit", "settings"].every(k => !sees.docs[k].length), "A guest sees the owner's workspace.")
+  need(["project", "message", "server", "quest", "task", "leader", "tavern", "routine", "habit", "todo", "settings"].every(k => !sees.docs[k].length), "A guest sees the owner's workspace.")
   need(!JSON.stringify(sees).includes("owners-own") && !JSON.stringify(sees).includes("Only for the owner"), "A guest sees the owner's words.")
 
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64")
@@ -648,6 +648,22 @@ try {
   const guestProjUpdates = guest2.told.filter(m => m.kind === "project" && m.doc?.id === project.id).map(m => m.doc)
   need(guestProjUpdates.every((p: any) => !("fresh" in p) && !("leaving" in p)), `Guest saw project.fresh or leaving: ${JSON.stringify(guestProjUpdates)}`)
   need(!guest2.told.some(m => m.kind === "routine"), "Guest must never see routines.")
+
+  // God's to-do list: owner-only order, guest refused and sees nothing of it.
+  const guestWrongsBeforeTodo = guest2.told.filter(m => m.wrong === "Only the owner can do that.").length
+  guest2.order("todo", { project: project.id, text: "Guest todo attempt" })
+  await guest2.until("Guest was allowed to add a to-do.", (_, all) =>
+    all.filter(m => m.wrong === "Only the owner can do that.").length >= guestWrongsBeforeTodo + 1)
+
+  const todoSecret = ["sk_live", "SmokeTodoKey123456"].join("_")
+  owner2.order("todo", { project: project.id, text: `Owner private todo ${todoSecret}` })
+  const addedTodo = await owner2.until("Owner could not add a to-do.", m => m.kind === "todo" && m.doc?.project === project.id && m.doc)
+  need(addedTodo.text === "Owner private todo (hidden)" && addedTodo.state === "open" && addedTodo.touched > 0 && addedTodo.news, `Unexpected added todo: ${JSON.stringify(addedTodo)}`)
+  await owner2.until("Adding a to-do did not emit a chat line.", m => m.kind === "message" && Array.isArray(m.doc?.todos) && m.doc.todos.length > 0)
+  owner2.order("todo", { id: addedTodo.id, state: "done" })
+  await owner2.until("Owner could not tick a to-do.", m => m.kind === "todo" && m.doc?.id === addedTodo.id && m.doc?.state === "done")
+  need(!guest2.told.some(m => m.kind === "todo" || JSON.stringify(m).includes("Owner private todo")), "Guest saw owner to-do.")
+  need(!storedBytes().includes(todoSecret) && !JSON.stringify(owner2.told).includes(todoSecret), "To-do secret leaked.")
 
   owner2.close()
   guest2.close()

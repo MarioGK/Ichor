@@ -44,7 +44,7 @@ export function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | u
     }
     case "message": {
       const m = doc as Docs["message"]
-      if (m.wake) return
+      if (m.wake || m.todo || m.todos) return
       const { id, project, room, from, by, text, media, at, note, became, quest, state, asks, re } = m
       return inRoom(room) ? { id, project, room, from, by, text, media, at, note, became, quest, state, asks, ...(re && { re }) } as Message : undefined
     }
