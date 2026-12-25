@@ -148,6 +148,14 @@ export function wordsFor(d: MomentDetail): string {
   }
 }
 
+/** The same in few words, for a city or a sign on the map. */
+export function shortWords(d: MomentDetail): string {
+  const q = d.questN !== undefined ? `#${d.questN}` : "Quest"
+  if ((d.name === "delivered" || d.name === "live") && (d.count ?? 1) > 1) return `${d.count} live`
+  const say: Partial<Record<MomentName, string>> = { delivered: `${q} is live`, live: `${q} is live`, asks: `${q} needs you`, stuck: `${q} is stuck`, streak: `${d.count ?? 3} in a row`, level: `Level ${d.level ?? ""}` }
+  return say[d.name] ?? wordsFor(d)
+}
+
 export type Point = [number, number]
 
 export type Landmarks = {
