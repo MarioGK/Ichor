@@ -3,6 +3,7 @@
  * a turn of the God that says what became of it closes it. Ichor keeps the board, not the model.
  */
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
+import * as home from "./home.ts"
 import { alike } from "./leaders.ts"
 import { limitHit, pick, spent } from "./models.ts"
 import * as prompts from "./prompts.ts"
@@ -11,13 +12,19 @@ import { hide, looksSecret } from "./secret.ts"
 import { allowed, place } from "./servers.ts"
 import { all, get, newId, save } from "./store.ts"
 import * as t3 from "./t3.ts"
-import type { Message, Project, Quest, Run } from "./types.ts"
+import type { AbilityKey, Message, Project, Quest, Run, RunTold, SavedFile } from "./types.ts"
 import { checkWhen, readWhen, sayWhen } from "./when.ts"
 
-if (process.env.ICHOR_DEV && prompts.GOD.length > 1_200) throw new Error(`The fixed part of the God's prompt has ${prompts.GOD.length} characters, more than 1200.`)
+if (process.env.ICHOR_DEV && prompts.GOD.length > prompts.GOD_LIMIT) {
+  throw new Error(`The fixed part of the God's prompt has ${prompts.GOD.length} characters, more than ${prompts.GOD_LIMIT}.`)
+}
+if (process.env.ICHOR_DEV && prompts.abilitiesText(prompts.ABILITIES_ORDER).length > prompts.ABILITIES_LIMIT) {
+  throw new Error(`The ability lines have ${prompts.abilitiesText(prompts.ABILITIES_ORDER).length} characters, more than ${prompts.ABILITIES_LIMIT}.`)
+}
 
 const MISSES = 3
 const HOPS = 3
+const MAX_READ_TURNS = 2
 /** A turn of the God is short. One that hangs would hold up every later message. */
 const TURN_MS = 20 * 60_000
 const NOTES_CHARS = 50_000
@@ -31,7 +38,9 @@ const project = (id: string) => get("project", id) as Kept | undefined
 /** The short name of a note, which the God says back. */
 const tag = (id: string) => id.slice(-6)
 const guest = (m: Message) => !!m.by && get("user", m.by)?.role === "guest"
+const otherGodNote = (m: Note) => !!(m.by && project(m.by)) || !!m.back
 const inOrder = (a: Message, b: Message) => a.at - b.at || a.id.localeCompare(b.id)
+const shortHash = (s: string) => Bun.hash(s).toString(36)
 
 export function wish(p: Project, m: { id?: string; text: string; by?: string; room?: string; media?: string[]; hops?: number; back?: boolean; habit?: string }): Message {
   const old = m.id ? get("message", m.id) : undefined
@@ -67,38 +76,203 @@ const setTurn = (p: Project, room: string | undefined, run: Run | undefined, rea
 
 const who = (m: Message) => m.from === "god" ? "You" : get("user", m.by ?? "")?.name || (m.by && project(m.by) ? `The God of ${project(m.by)!.name}` : "Person")
 
-function quests(p: Project, room?: string) {
+const formatNotes = (notes: Note[]) =>
+  notes.map(m => `[${tag(m.id)}] ${who(m)}: ${m.text.slice(0, 8_000).replaceAll("\n", "\n    ")}${m.media ? ` (with ${m.media.length} file${m.media.length > 1 ? "s" : ""})` : ""}${m.missed ? " (you left this one out before: deal with it now)" : ""}`)
+
+function questEntries(p: Project, room?: string) {
   const mine = all("quest").filter(q => q.project === p.id && (!room || q.room === room)).sort((a, b) => b.n - a.n)
   const ended = (q: Quest) => q.state === "delivered" || q.state === "stopped"
   const oneLine = (s?: string) => s?.replace(/\s+/g, " ").trim().slice(0, 200) ?? ""
-  return [...mine.filter(q => !ended(q)).slice(0, 30), ...mine.filter(ended).slice(0, 6)]
+  const hasOpen = mine.some(q => !ended(q))
+  const list = [...mine.filter(q => !ended(q)).slice(0, 30), ...mine.filter(ended).slice(0, 6)]
     .map(q => {
       const why = oneLine(q.why)
       const detail = q.state === "asking" ? oneLine(q.plan?.summary)
         : ["push?", "going", "delivered"].includes(q.state) ? oneLine(q.built) : ""
-      return `${q.n}. ${q.title}: ${q.state}${why ? ` (${why})` : ""}${detail ? ` — ${detail}` : ""}`
+      return { n: String(q.n), line: `${q.n}. ${q.title}: ${q.state}${why ? ` (${why})` : ""}${detail ? ` — ${detail}` : ""}` }
     })
-}
-
-function stateOf(p: Project, room: string | undefined, notes: Note[], files: string): prompts.GodState {
-  return {
-    name: p.name, url: p.url, branch: p.branch,
-    notes: notes.map(m => `[${tag(m.id)}] ${who(m)}: ${m.text.slice(0, 8_000).replaceAll("\n", "\n    ")}${m.media ? ` (with ${m.media.length} file${m.media.length > 1 ? "s" : ""})` : ""}${m.missed ? " (you left this one out before: deal with it now)" : ""}`),
-    quests: quests(p, room),
-    // What Ichor knows about the owner stays out of rooms.
-    memory: room ? [] : (p.memory ?? []).map(m => m.text),
-    routines: room ? [] : all("habit").filter(h => h.project === p.id).map(h => `${sayWhen(h.when)} (${h.tz}${h.on ? "" : ", off"}): ${h.text.slice(0, 200)}`),
-    routing: room ? undefined : p.routing,
-    leaders: all("leader").filter(l => l.project === p.id && !l.archived).map(l => `${l.name} (${l.field})`),
-    gods: all("project").filter(x => x.id !== p.id && !x.archived).map(x => x.name),
-    room: room ? get("room", room)?.name ?? "a room" : undefined,
-    files: files || undefined,
-  }
+  return { hasOpen, list }
 }
 
 const chatOf = (p: Project, room: string | undefined, notes: Note[]) => all("message")
   .filter(m => (room ? m.room === room : m.project === p.id && !m.room) && !notes.some(n => n.id === m.id))
   .sort(inOrder).slice(-30).map(m => `${who(m)}: ${m.text.slice(0, 1_000)}`)
+
+export type BuiltTurn = {
+  full: boolean
+  message: string
+  told: RunTold
+}
+
+/** Builds either a full prompt (new thread, legacy thread, or after miss) or a delta prompt for a later turn. */
+export function buildTurn(
+  p: Project,
+  room: string | undefined,
+  notes: Note[],
+  files: string,
+  folder: home.FolderSnapshot,
+  prevTold: RunTold | undefined,
+): BuiltTurn {
+  const inRoom = !!room
+  const roomName = inRoom ? get("room", room)?.name ?? "a room" : undefined
+  const qInfo = questEntries(p, room)
+  const questMap: Record<string, string> = {}
+  for (const e of qInfo.list) questMap[e.n] = shortHash(e.line)
+
+  // What Ichor knows about the owner stays out of rooms.
+  const memMap: Record<string, string> = {}
+  if (!inRoom) for (const m of p.memory ?? []) memMap[m.id] = m.text
+
+  const routineMap: Record<string, string> = {}
+  if (!inRoom) {
+    for (const h of all("habit").filter(h => h.project === p.id)) {
+      routineMap[h.id] = `${sayWhen(h.when)} (${h.tz}${h.on ? "" : ", off"}): ${h.text.slice(0, 200)}`
+    }
+  }
+
+  const routing = inRoom ? "" : (p.routing ?? "").trim()
+  const routingHash = routing ? shortHash(routing) : ""
+
+  const leaderMap: Record<string, string> = {}
+  for (const l of all("leader").filter(l => l.project === p.id && !l.archived)) {
+    leaderMap[l.id] = `${l.name} (${l.field})`
+  }
+
+  const godMap: Record<string, string> = {}
+  for (const o of all("project").filter(x => x.id !== p.id && !x.archived)) {
+    godMap[o.id] = o.name
+  }
+
+  const folderOn = !inRoom && folder.on
+  const instructions = folderOn ? prompts.formatFolder(folder) : ""
+  const folderHash = instructions ? shortHash(instructions) : ""
+
+  // Decide abilities strictly from state, never by guessing at words of the note.
+  const possible: AbilityKey[] = []
+  if (qInfo.hasOpen) possible.push("steer")
+  if (Object.keys(godMap).length > 0) possible.push("tell")
+  if (!inRoom) {
+    possible.push("routines", "remember")
+    if (folderOn) possible.push("folder")
+  } else {
+    possible.push("room")
+  }
+
+  const noteLines = formatNotes(notes)
+
+  if (!prevTold) {
+    const told: RunTold = {
+      abilities: [...possible],
+      quests: questMap,
+      memory: memMap,
+      routines: routineMap,
+      leaders: leaderMap,
+      gods: godMap,
+      routing: routingHash,
+      folder: folderHash,
+      ...(roomName !== undefined && { room: roomName }),
+    }
+    const message = prompts.god({
+      name: p.name, url: p.url, branch: p.branch,
+      folder: folderOn ? folder.folder : undefined,
+      abilities: possible,
+      instructions: instructions || undefined,
+      notes: noteLines,
+      quests: qInfo.list.map(e => e.line),
+      memory: Object.values(memMap),
+      routines: Object.values(routineMap),
+      routing: routing || undefined,
+      leaders: Object.values(leaderMap),
+      gods: Object.values(godMap),
+      room: roomName,
+      files: files || undefined,
+    }, chatOf(p, room, notes))
+    return { full: true, message, told }
+  }
+
+  const prevAbilities = new Set(prevTold.abilities)
+  const newAbilities = possible.filter(k => !prevAbilities.has(k))
+  const nextAbilities: AbilityKey[] = [...prevTold.abilities, ...newAbilities]
+
+  const changedQuests: string[] = []
+  for (const e of qInfo.list) {
+    if (prevTold.quests[e.n] !== questMap[e.n]) changedQuests.push(e.line)
+  }
+  for (const n of Object.keys(prevTold.quests)) {
+    if (!(n in questMap)) changedQuests.push(`${n}. (no longer on the board)`)
+  }
+
+  const changedMemory: string[] = []
+  if (!inRoom) {
+    for (const [id, text] of Object.entries(memMap)) {
+      if (prevTold.memory[id] !== text) changedMemory.push(text)
+    }
+    for (const [id, oldText] of Object.entries(prevTold.memory)) {
+      if (!(id in memMap)) changedMemory.push(`Forgotten: ${oldText}`)
+    }
+  }
+
+  const changedRoutines: string[] = []
+  if (!inRoom) {
+    for (const [id, line] of Object.entries(routineMap)) {
+      if (prevTold.routines[id] !== line) changedRoutines.push(line)
+    }
+    for (const [id, oldLine] of Object.entries(prevTold.routines)) {
+      if (!(id in routineMap)) changedRoutines.push(`Removed: ${oldLine}`)
+    }
+  }
+
+  const changedRouting = !inRoom && routingHash !== prevTold.routing ? (routing || "(cleared)") : undefined
+
+  const changedLeaders: string[] = []
+  for (const [id, label] of Object.entries(leaderMap)) {
+    if (prevTold.leaders[id] !== label) changedLeaders.push(label)
+  }
+  for (const [id, oldLabel] of Object.entries(prevTold.leaders)) {
+    if (!(id in leaderMap)) changedLeaders.push(`Removed: ${oldLabel}`)
+  }
+
+  const changedGods: string[] = []
+  for (const [id, name] of Object.entries(godMap)) {
+    if (prevTold.gods[id] !== name) changedGods.push(name)
+  }
+  for (const [id, oldName] of Object.entries(prevTold.gods)) {
+    if (!(id in godMap)) changedGods.push(`Removed: ${oldName}`)
+  }
+
+  const changedInstructions = !inRoom && folderHash !== prevTold.folder
+    ? (instructions || "(none — instructions cleared or folder turned off)")
+    : undefined
+
+  const changedRoom = inRoom && roomName !== prevTold.room ? roomName : undefined
+
+  const told: RunTold = {
+    abilities: nextAbilities,
+    quests: questMap,
+    memory: memMap,
+    routines: routineMap,
+    leaders: leaderMap,
+    gods: godMap,
+    routing: routingHash,
+    folder: folderHash,
+    ...(roomName !== undefined && { room: roomName }),
+  }
+
+  const message = prompts.godOn({
+    abilities: newAbilities.length ? newAbilities : undefined,
+    instructions: changedInstructions,
+    quests: changedQuests.length ? changedQuests : undefined,
+    memory: changedMemory.length ? changedMemory : undefined,
+    routines: changedRoutines.length ? changedRoutines : undefined,
+    routing: changedRouting,
+    leaders: changedLeaders.length ? changedLeaders : undefined,
+    gods: changedGods.length ? changedGods : undefined,
+    room: changedRoom,
+    notes: noteLines,
+    files: files || undefined,
+  })
+  return { full: false, message, told }
+}
 
 // --- A turn ---
 
@@ -121,6 +295,8 @@ export function godFailed(p: Project, why: string) {
 
 class Archived extends Error {}
 
+const emptyFolder = (): home.FolderSnapshot => ({ on: false, skills: [] })
+
 async function starting(p: Kept) {
   if (project(p.id)?.archived) return
   settleNotes(p)
@@ -141,16 +317,22 @@ async function starting(p: Kept) {
   if (old && server?.on && server.load?.online && allowed(p, server) && old.model === chosen.model) {
     let stopped: Run | undefined
     try {
+      let nextTold: RunTold | undefined
       await tellRun(old, async () => {
         const cur = project(p.id)
         if (!cur || cur.archived || (room && get("room", room)?.archived)) throw new Archived()
-        const files = await bring(server, media)
+        const [files, folder] = await Promise.all([
+          bring(server, media),
+          room ? Promise.resolve(emptyFolder()) : home.snapshotFor(cur),
+        ])
         const after = project(p.id)
         if (!after || after.archived || (room && get("room", room)?.archived)) throw new Archived()
-        return prompts.godOn(stateOf(after, room, notes, files))
+        const built = buildTurn(after, room, notes, files, folder, old.told)
+        nextTold = built.told
+        return built.message
       }, r => {
         if (project(p.id)?.archived) { stopped = r; return }
-        setTurn(p, room, r, ids)
+        setTurn(p, room, { ...r, told: nextTold, reads: undefined }, ids)
       })
       if (stopped) await t3.stop(stopped).catch(() => {})
       return
@@ -162,17 +344,21 @@ async function starting(p: Kept) {
   }
   const s = place(p)
   if ("full" in s) return void (s.full !== "The servers are being measured." && waits(p, first, s.full))
-  const files = await bring(s, media)
+  const [files, folder] = await Promise.all([
+    bring(s, media),
+    room ? Promise.resolve(emptyFolder()) : home.snapshotFor(p),
+  ])
   const now = project(p.id)
   if (!now || now.archived || (room && get("room", room)?.archived)) return
+  const built = buildTurn(now, room, notes, files, folder, undefined)
   const title = room ? `${t3.titles.god(now)} · ${get("room", room)?.name ?? "room"} ${room.slice(-4)}` : t3.titles.god(now)
   try {
-    const run = await t3.start(s, now, { title, model: chosen.model, base: `origin/${now.branch}`, branch: `ichor/god-${newId().slice(-6)}`, message: prompts.god(stateOf(now, room, notes, files), chatOf(now, room, notes)) })
+    const run = await t3.start(s, now, { title, model: chosen.model, base: `origin/${now.branch}`, branch: `ichor/god-${newId().slice(-6)}`, message: built.message })
     if (project(p.id)?.archived) {
       await t3.stop(run).catch(() => {})
       return
     }
-    setTurn(p, room, run, ids)
+    setTurn(p, room, { ...run, told: built.told, reads: undefined }, ids)
   } catch (e) {
     if (project(p.id)?.archived) return
     if (/limit|quota/i.test(e instanceof Error ? e.message : "")) spent(chosen.model)
@@ -180,7 +366,24 @@ async function starting(p: Kept) {
   }
 }
 
-type Answer = { reply?: unknown; asks?: unknown; notes?: unknown; quests?: unknown; steer?: unknown; remember?: unknown; tell?: unknown; routines?: unknown }
+type Answer = {
+  reply?: unknown
+  asks?: unknown
+  notes?: unknown
+  quests?: unknown
+  steer?: unknown
+  remember?: unknown
+  tell?: unknown
+  routines?: unknown
+  save?: unknown
+  read?: unknown
+}
+
+function parseReadTargets(raw: unknown): string[] {
+  return list(raw, 12)
+    .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+    .map(x => x.trim().slice(0, 240))
+}
 
 async function reading(p: Kept) {
   if (p.archived) return
@@ -204,11 +407,46 @@ async function reading(p: Kept) {
     return
   }
   // A model with nothing left and a server that is gone are not the fault of the notes.
-  if (limitHit(l)) { spent(run.model); return setTurn(now, room, done, undefined) }
+  if (limitHit(l)) { spent(run.model); return setTurn(now, room, { ...done, told: undefined, reads: undefined }, undefined) }
   if (l.lost) { waits(now, notes[0]!, l.why ?? "The server is gone."); return setTurn(now, room, undefined, undefined) }
   const a = l.state === "done" ? t3.answer<Answer>(l.text) : undefined
   const left = a ? apply(now, room, notes, a, run) : notes
-  setTurn(now, room, done, undefined)
+
+  // Folder read follow-up turn: only in the owner's own chat, from a trusted non-God note, max 2 turns per note set.
+  const mayRead = !room && !notes.some(guest) && !notes.some(otherGodNote)
+  const readTargets = a && left.length && mayRead && home.status().state !== "off" ? parseReadTargets(a.read) : []
+  if (readTargets.length) {
+    const readKey = left.map(m => m.id).sort().join(",")
+    const prevCount = run.reads?.key === readKey ? run.reads.count : 0
+    if (prevCount < MAX_READ_TURNS) {
+      const nextCount = prevCount + 1
+      const contents = await home.readForGod(readTargets, prompts.READ_LIMIT)
+      const afterRead = project(p.id)
+      const stillSame = afterRead && (room ? afterRead.halls?.[room] : afterRead.god)
+      if (!afterRead || afterRead.archived || stillSame?.thread !== run.thread || stillSame.started !== run.started) return
+      let stopped: Run | undefined
+      try {
+        await tellRun(run, () => prompts.godRead(contents, formatNotes(left), nextCount >= MAX_READ_TURNS), r => {
+          if (project(p.id)?.archived) { stopped = r; return }
+          setTurn(afterRead, room, { ...r, link: l.link || r.link, told: run.told, reads: { key: readKey, count: nextCount } }, left.map(m => m.id))
+        })
+        if (stopped) await t3.stop(stopped).catch(() => {})
+        return
+      } catch (e) {
+        if (project(p.id)?.archived) return
+        console.error(`The God of ${p.name} could not receive folder contents:`, e instanceof Error ? e.message : e)
+        setTurn(afterRead, room, undefined, undefined)
+        return
+      }
+    }
+    // More than two read turns for the same notes becomes an ordinary miss and forces full resend next turn.
+    setTurn(now, room, { ...done, told: undefined, reads: undefined }, undefined)
+    return miss(now, left, "I asked to read too many times without dealing with it")
+  }
+
+  // After an unreadable answer or a left-out note, clear `told` so the next turn sends everything in full again.
+  const nextRun: Run = left.length ? { ...done, told: undefined, reads: undefined } : { ...done, reads: undefined }
+  setTurn(now, room, nextRun, undefined)
   if (left.length) miss(now, left, a ? "I did not deal with it" : l.why ?? "my answer could not be read")
 }
 
@@ -273,19 +511,81 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
   }
 
   const first = notes[0]!
-  const fromPerson = notes.some(m => !(m.by && project(m.by)) && !m.back)
-  const asks = !fromPerson ? false : typeof a.asks === "boolean" ? a.asks : undefined
-  if (reply) save("message", { id: `reply-${first.id}-${run.started}`, project: p.id, room, from: "god", text: reply, ...(asks !== undefined && { asks }), at: Date.now() })
-
-  // Guests do not teach the God about the owner, and do not send it to other workspaces.
+  // Guests do not teach the God about the owner, do not touch the folder, and do not send it to other workspaces.
   const trusted = !notes.some(guest)
-  if (trusted) {
+  const maySave = !room && trusted && !notes.some(otherGodNote) && !notes.some(m => !!m.habit)
+
+  // Save to the God's own folder (never in rooms, never from guests, other Gods, or routines).
+  const savedFiles: SavedFile[] = []
+  const savedTexts: string[] = []
+  if (maySave) {
+    let saveIdx = 0
+    for (const x of list(a.save, 10)) {
+      if (!x || typeof x !== "object" || Array.isArray(x)) continue
+      saveIdx++
+      const rawFile = typeof x.file === "string" ? x.file.trim() : typeof x.path === "string" ? x.path.trim() : ""
+      const rawWhy = typeof x.why === "string" ? x.why.trim() : ""
+      const why = rawWhy || (rawFile ? `Update ${rawFile}` : "Update God's folder")
+      const whoName = `the God of ${p.name}`
+      const saveId = `god-${first.id}-${run.started}-${saveIdx}`
+
+      let op: home.ChangeOp | undefined
+      let opErr: string | undefined
+      if (typeof x.old === "string" && x.old.length > 0 && (typeof x.new === "string" || typeof x.text === "string")) {
+        const replacement = typeof x.new === "string" ? x.new : (x.text as string)
+        op = { op: "replace", path: rawFile, old: x.old, text: replacement }
+      } else if (typeof x.add === "string" && x.add.length > 0) {
+        op = { op: "append", path: rawFile, text: x.add }
+      } else if (typeof x.text === "string") {
+        op = { op: "write", path: rawFile, text: x.text }
+      } else {
+        opErr = "Save needs add, text, or old and new."
+      }
+
+      if (opErr || !op) {
+        const safePath = looksSecret(rawFile) ? "(hidden)" : hide(rawFile).slice(0, 120)
+        tellChat(`save-bad-${first.id}-${run.started}-${saveIdx}`, p.id, `Could not save ${safePath || "file"}: ${opErr}`)
+        continue
+      }
+
+      const res = home.queueSave([op], why, whoName, saveId)
+      if (!res.ok) {
+        const safePath = looksSecret(rawFile) ? "(hidden)" : hide(rawFile).slice(0, 120)
+        tellChat(`save-refused-${first.id}-${run.started}-${saveIdx}`, p.id, `Could not save ${safePath || "file"}: ${hide(res.error)}`)
+        continue
+      }
+      savedFiles.push({ path: rawFile, id: res.id })
+      if ("text" in op) savedTexts.push(op.text)
+    }
+  }
+
+  const fromPerson = notes.some(m => !otherGodNote(m))
+  const asks = !fromPerson ? false : typeof a.asks === "boolean" ? a.asks : undefined
+  if (reply || savedFiles.length) {
+    save("message", {
+      id: `reply-${first.id}-${run.started}`,
+      project: p.id,
+      room,
+      from: "god",
+      text: reply,
+      ...(asks !== undefined && { asks }),
+      ...(savedFiles.length && !room && { saved: savedFiles }),
+      at: Date.now(),
+    })
+  }
+  // Kick off background push AFTER saving the reply message so Message.saved can be marked pushed cleanly.
+  if (savedFiles.length) home.homeTick()
+
+  if (trusted && !room) {
     const now = project(p.id)!
     const memory = [...(now.memory ?? [])]
     let changed = false
     for (const raw of list(a.remember, 5)) {
       const text = clean(raw, 300)
       if (!text || looksSecret(text)) continue
+      // One truth for each kind: do not store the same thing in both the folder and database memory.
+      const low = text.toLowerCase()
+      if (savedTexts.some(st => alike(st, text) || st.toLowerCase().includes(low) || st.split("\n").some(l => l.trim().length > 12 && alike(l.trim(), text)))) continue
       const i = memory.findIndex(m => alike(m.text, text))
       if (i < 0) { memory.push({ id: newId(), text, from: "the owner", at: Date.now() }); changed = true }
       else if (text.length > memory[i]!.text.length) { memory[i] = { ...memory[i]!, text }; changed = true }

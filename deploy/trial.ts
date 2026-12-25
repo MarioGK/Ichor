@@ -850,7 +850,7 @@ try {
   })
 
   await scenario("a delivery says in two lines what is different", async c => {
-    need(prompts.GOD.length < 1_200, `GOD prompt must stay under 1,200 chars, got ${prompts.GOD.length}.`)
+    need(prompts.GOD.length <= 400, `GOD prompt must stay within 400 chars, got ${prompts.GOD.length}.`)
     need(/repeat plans/i.test(prompts.GOD), "GOD prompt must say not to repeat plans.")
 
     const asker = c.project({ name: "AskerGod" })
@@ -3430,8 +3430,8 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     const plan = (summary: string) => ({ summary, tests: [], risks: [], assumed: [] })
     c.store.save("quest", { id: c.store.newId(), n: 1, project: p.id, title: "Button", goal: "Add red button", state: "delivered", round: 1, at: now, ended: now, closed: true, cleaned: true, built: "Added the red button to the header.", plan: plan("PLAN_DELIVERED_MUST_NOT_APPEAR") })
     c.store.save("quest", { id: c.store.newId(), n: 2, project: p.id, title: "Legacy", goal: "Delivered earlier", state: "delivered", round: 1, at: now, ended: now, closed: true, cleaned: true, plan: plan("PLAN_LEGACY_MUST_NOT_APPEAR") })
-    c.store.save("quest", { id: c.store.newId(), n: 3, project: p.id, title: "Ready", goal: "Wait for push", state: "push?", round: 1, at: now, built: "Built the push-ready export.", plan: plan("PLAN_PUSH_MUST_NOT_APPEAR") })
-    c.store.save("quest", { id: c.store.newId(), n: 4, project: p.id, title: "Deploying", goal: "Go live", state: "going", round: 1, at: now, pushed: now, commit: c.mainCommit(p), built: "Built the live banner.", plan: plan("PLAN_GOING_MUST_NOT_APPEAR") })
+    const q3 = c.store.save("quest", { id: c.store.newId(), n: 3, project: p.id, title: "Ready", goal: "Wait for push", state: "push?", round: 1, at: now, built: "Built the push-ready export.", plan: plan("PLAN_PUSH_MUST_NOT_APPEAR") })
+    const q4 = c.store.save("quest", { id: c.store.newId(), n: 4, project: p.id, title: "Deploying", goal: "Go live", state: "going", round: 1, at: now, pushed: now, commit: c.mainCommit(p), built: "Built the live banner.", plan: plan("PLAN_GOING_MUST_NOT_APPEAR") })
     c.store.save("quest", { id: c.store.newId(), n: 5, project: p.id, title: "Proposal", goal: "Wait for go", state: "asking", round: 1, at: now, plan: plan("Plan for the asking quest.") })
     c.store.save("quest", { id: c.store.newId(), n: 6, project: p.id, title: "Ready old", goal: "Wait for push without built", state: "push?", round: 1, at: now, plan: plan("PLAN_PUSH_OLD_MUST_NOT_APPEAR") })
 
@@ -3441,12 +3441,12 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
         t => {
           seen.push({ thread: t.thread, turn: t.turn, message: t.message })
           const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
-          return json({ reply: "Turn 1 answer.", asks: false, notes: [{ id: tag, became: "answer" }], quests: [], steer: [], remember: [], tell: [] })
+          return json({ reply: "Turn 1 answer.", asks: false, notes: [{ id: tag, became: "answer" }], quests: [] })
         },
         t => {
           seen.push({ thread: t.thread, turn: t.turn, message: t.message })
           const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
-          return json({ reply: "Turn 2 answer.", asks: false, notes: [{ id: tag, became: "answer" }], quests: [], steer: [], remember: [], tell: [] })
+          return json({ reply: "Turn 2 answer.", asks: false, notes: [{ id: tag, became: "answer" }], quests: [] })
         },
       ],
     }))
@@ -3458,7 +3458,11 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
       return m?.note === "done" && !!proj?.god?.ended
     })
 
-    const note2 = god.wish(p, { text: "And what else is on the board?" })
+    // Change Q3 (still push?, updated built) and Q4 (delivered with built); leave Q1, Q2, Q5, Q6 untouched.
+    c.store.save("quest", { ...c.store.get("quest", q3.id)!, built: "Built the improved push-ready export." })
+    c.store.save("quest", { ...c.store.get("quest", q4.id)!, state: "delivered", why: undefined, ended: Date.now(), closed: true, cleaned: true, built: "Live banner is now delivered." })
+
+    const note2 = god.wish(p, { text: "And what changed on the board?" })
     await c.waitUntil("second God turn finishes", () => {
       const m = c.store.get("message", note2.id)
       const proj = c.store.get("project", p.id)
@@ -3468,22 +3472,30 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     need(seen.length === 2, `Expected 2 God turns, saw ${seen.length}.`)
     const [first, second] = seen
     need(first!.turn === 1 && first!.message.includes('Workspace "GodBuilt"'), `Expected first turn to use prompts.god, got: ${first!.message.slice(0, 200)}`)
-    need(second!.thread === first!.thread && second!.turn === 2 && second!.message.startsWith("New notes, and the state now."),
+    need(second!.thread === first!.thread && second!.turn === 2 && second!.message.startsWith("New notes."),
       `Expected second turn to reuse thread via prompts.godOn, got thread=${second!.thread} turn=${second!.turn} head=${second!.message.slice(0, 120)}`)
 
-    for (const [label, msg] of [["prompts.god", first!.message], ["prompts.godOn", second!.message]] as const) {
-      need(msg.includes("\n1. Button: delivered — Added the red button to the header.\n"), `${label}: delivered quest must show built.\n${msg}`)
-      need(!msg.includes("PLAN_DELIVERED_MUST_NOT_APPEAR"), `${label}: delivered quest must not show plan.summary.\n${msg}`)
-      need(msg.includes("\n2. Legacy: delivered\n"), `${label}: delivered quest without built must show no plan text after delivered.\n${msg}`)
-      need(!msg.includes("PLAN_LEGACY_MUST_NOT_APPEAR"), `${label}: legacy delivered quest must not show plan.summary.\n${msg}`)
-      need(msg.includes("\n3. Ready: push? — Built the push-ready export.\n"), `${label}: push? quest must show built.\n${msg}`)
-      need(!msg.includes("PLAN_PUSH_MUST_NOT_APPEAR"), `${label}: push? quest must not show plan.summary.\n${msg}`)
-      need(/\n4\. Deploying: going(?: \([^)]*\))? — Built the live banner\.\n/.test(msg), `${label}: going quest must show built.\n${msg}`)
-      need(!msg.includes("PLAN_GOING_MUST_NOT_APPEAR"), `${label}: going quest must not show plan.summary.\n${msg}`)
-      need(msg.includes("\n5. Proposal: asking — Plan for the asking quest.\n"), `${label}: asking quest must keep plan.summary.\n${msg}`)
-      need(msg.includes("\n6. Ready old: push?\n"), `${label}: push? quest without built must show no plan text.\n${msg}`)
-      need(!msg.includes("PLAN_PUSH_OLD_MUST_NOT_APPEAR"), `${label}: push? quest without built must not show plan.summary.\n${msg}`)
-    }
+    // Turn 1 sends every quest with built / asking plan.summary.
+    const msg1 = first!.message
+    need(msg1.includes("\n1. Button: delivered — Added the red button to the header.\n"), `prompts.god: delivered quest must show built.\n${msg1}`)
+    need(!msg1.includes("PLAN_DELIVERED_MUST_NOT_APPEAR"), `prompts.god: delivered quest must not show plan.summary.\n${msg1}`)
+    need(msg1.includes("\n2. Legacy: delivered\n"), `prompts.god: delivered quest without built must show no plan text.\n${msg1}`)
+    need(!msg1.includes("PLAN_LEGACY_MUST_NOT_APPEAR"), `prompts.god: legacy delivered quest must not show plan.summary.\n${msg1}`)
+    need(msg1.includes("\n3. Ready: push? — Built the push-ready export.\n"), `prompts.god: push? quest must show built.\n${msg1}`)
+    need(!msg1.includes("PLAN_PUSH_MUST_NOT_APPEAR"), `prompts.god: push? quest must not show plan.summary.\n${msg1}`)
+    need(/\n4\. Deploying: going(?: \([^)]*\))? — Built the live banner\.\n/.test(msg1), `prompts.god: going quest must show built.\n${msg1}`)
+    need(!msg1.includes("PLAN_GOING_MUST_NOT_APPEAR"), `prompts.god: going quest must not show plan.summary.\n${msg1}`)
+    need(msg1.includes("\n5. Proposal: asking — Plan for the asking quest.\n"), `prompts.god: asking quest must keep plan.summary.\n${msg1}`)
+    need(msg1.includes("\n6. Ready old: push?\n"), `prompts.god: push? quest without built must show no plan text.\n${msg1}`)
+    need(!msg1.includes("PLAN_PUSH_OLD_MUST_NOT_APPEAR"), `prompts.god: push? quest without built must not show plan.summary.\n${msg1}`)
+
+    // Turn 2 sends ONLY the changed quests (Q3 and Q4) with what was built, and does NOT resend unchanged quests (Q1, Q2, Q5, Q6).
+    const msg2 = second!.message
+    need(msg2.includes("\n3. Ready: push? — Built the improved push-ready export.\n"), `prompts.godOn: changed push? quest must show updated built.\n${msg2}`)
+    need(msg2.includes("\n4. Deploying: delivered — Live banner is now delivered.\n"), `prompts.godOn: changed delivered quest must show built.\n${msg2}`)
+    need(!msg2.includes("PLAN_PUSH_MUST_NOT_APPEAR") && !msg2.includes("PLAN_GOING_MUST_NOT_APPEAR"), `prompts.godOn must not show plan.summary for push?/delivered.\n${msg2}`)
+    need(!msg2.includes("1. Button:") && !msg2.includes("2. Legacy:") && !msg2.includes("5. Proposal:") && !msg2.includes("6. Ready old:"),
+      `prompts.godOn must not resend unchanged quests:\n${msg2}`)
   })
 
   // --- Quest 11 Task 1: The God's own folder in Git ---
@@ -3984,6 +3996,277 @@ fi
     } finally {
       renameSync(homeBareOff, homeBare)
     }
+  })
+
+  // --- Quest 11 Task 4: The really small prompt, and the God uses its folder ---
+
+  await scenario("God saves an instruction and a skill and the bare repository has them", async c => {
+    const homeBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Always be visual.\n" })
+    setHomeUrl(homeBare)
+    await homeMod.refresh()
+
+    const p = c.project({ name: "ReleaseLab", push: "alone" })
+    const ws = homeMod.workspaceFolder(p)
+    const skillText = "---\nname: release\ndescription: Tag and verify a production release.\n---\nRun checks, tag vX.Y.Z, and verify /health.\n"
+    let firstPrompt = ""
+
+    c.agent(byRole({
+      god: [
+        t => {
+          firstPrompt = t.message
+          const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+          return json({
+            reply: `Saved release steps in skills/release/SKILL.md and added a workspace instruction in god/${ws}/INSTRUCTIONS.md.`,
+            asks: false,
+            notes: [{ id: tag, became: "answer" }],
+            save: [
+              { file: `god/${ws}/INSTRUCTIONS.md`, add: "Use short tables for release checklists.\n", why: "Remember workspace release style" },
+              { file: "skills/release/SKILL.md", text: skillText, why: "Add release skill" },
+            ],
+            // Duplicate of saved skill text must NOT also be stored in DB memory; plain fact stays in DB memory.
+            remember: ["Run checks, tag vX.Y.Z, and verify /health.", "Production deploys happen on Tuesdays."],
+          })
+        },
+        t => {
+          const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+          return json({
+            reply: "Routine check ran.",
+            asks: false,
+            notes: [{ id: tag, became: "answer" }],
+            save: [{ file: `god/${ws}/INSTRUCTIONS.md`, add: "ROUTINE_MUST_NOT_SAVE\n", why: "Illegal routine save" }],
+          })
+        },
+      ],
+    }))
+
+    const note = god.wish(p, { text: "Remember how we do releases: run checks, tag vX.Y.Z, verify /health. Also use tables for release checklists." })
+    await c.waitUntil("God save turn finishes", () => c.store.get("message", note.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
+    need(firstPrompt.includes("Always be visual.") && firstPrompt.includes(`folder ${ws}`), `First turn missing folder instructions or slug:\n${firstPrompt}`)
+
+    const replyMsg = c.store.all("message").find(m => m.project === p.id && m.from === "god" && m.id.startsWith(`reply-${note.id}-`))
+    need(replyMsg && replyMsg.saved?.length === 2, `Expected Message.saved with 2 entries, got: ${JSON.stringify(replyMsg)}`)
+    need(replyMsg.saved[0]!.path === `god/${ws}/INSTRUCTIONS.md` && replyMsg.saved[1]!.path === "skills/release/SKILL.md", `Unexpected saved paths: ${JSON.stringify(replyMsg.saved)}`)
+
+    // Wait for homeTick() to push both saves and mark Message.saved entries as pushed.
+    await c.waitUntil("saves pushed to bare repo", () => {
+      const m = c.store.get("message", replyMsg.id)
+      return homeMod.status().pending === 0 && m?.saved?.every(s => s.pushed === true)
+    })
+
+    const wsInst = gitCmd(["--git-dir", homeBare, "show", `main:god/${ws}/INSTRUCTIONS.md`])
+    const savedSkill = gitCmd(["--git-dir", homeBare, "show", "main:skills/release/SKILL.md"])
+    need(wsInst === "Use short tables for release checklists.\n", `Unexpected workspace instruction in bare repo: ${wsInst}`)
+    need(savedSkill === skillText, `Unexpected skill in bare repo: ${savedSkill}`)
+
+    // One truth: duplicate of saved skill was NOT stored in DB memory; plain fact stayed in DB memory.
+    const mem = c.store.get("project", p.id)?.memory ?? []
+    need(mem.some(m => m.text.includes("Tuesdays")) && !mem.some(m => m.text.includes("tag vX.Y.Z")), `Expected only plain fact in DB memory, got: ${JSON.stringify(mem)}`)
+
+    // Replaying apply() with the same turn/run (crash recovery) must not make a duplicate commit.
+    const commitsBefore = Number(gitCmd(["--git-dir", homeBare, "rev-list", "--count", "main"]).trim())
+    const run = c.store.get("project", p.id)!.god!
+    god.apply(c.store.get("project", p.id)!, undefined, [note], {
+      reply: replyMsg.text,
+      notes: [{ id: note.id.slice(-6), became: "answer" }],
+      save: [{ file: "skills/release/SKILL.md", text: skillText, why: "Add release skill" }],
+    }, run)
+    await homeMod.refresh()
+    const commitsAfter = Number(gitCmd(["--git-dir", homeBare, "rev-list", "--count", "main"]).trim())
+    need(commitsAfter === commitsBefore, `Crash replay created a duplicate commit: ${commitsBefore} -> ${commitsAfter}`)
+
+    // A routine-origin note must NOT be allowed to save.
+    const habitNote = god.wish(p, { text: "Check release checklist", habit: "hab-1" })
+    await c.waitUntil("habit note turn finishes", () => c.store.get("message", habitNote.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
+    await homeMod.refresh()
+    const wsInstAfter = gitCmd(["--git-dir", homeBare, "show", `main:god/${ws}/INSTRUCTIONS.md`])
+    need(!wsInstAfter.includes("ROUTINE_MUST_NOT_SAVE"), "Routine-origin message was allowed to save to the folder.")
+  })
+
+  await scenario("God reads from the folder and then answers, and stops after two read turns", async c => {
+    const p = c.project({ name: "PlanReader", push: "alone" })
+    const ws = homeMod.workspaceFolder(p)
+    const homeBare = makeBareRepo({
+      "god/INSTRUCTIONS.md": "Be visual.\n",
+      [`plans/${ws}/1-billing.md`]: "# Quest 1: Billing export\n\n## What was built\nExported invoices to CSV with tax_amount.\n",
+      "skills/audit/SKILL.md": "---\nname: audit\ndescription: Audit logs checklist.\n---\nCheck pagination and rate limits.\n",
+      [`plans/${ws}/2-huge.md`]: "# Huge plan\n" + "line of details for testing the 20k cap\n".repeat(700),
+    })
+    setHomeUrl(homeBare)
+    await homeMod.refresh()
+
+    const seen: { thread: string; turn: number; message: string }[] = []
+    c.agent(byRole({
+      god: [
+        // Note 1, turn 1: ask to read plans/<ws> and skills/audit/SKILL.md, leaving note open.
+        t => {
+          seen.push({ thread: t.thread, turn: t.turn, message: t.message })
+          return json({ reply: "", read: [`plans/${ws}`, "skills/audit/SKILL.md"], notes: [] })
+        },
+        // Note 1, turn 2: receives folder contents (<= 20,000 chars) in the same thread and answers.
+        t => {
+          seen.push({ thread: t.thread, turn: t.turn, message: t.message })
+          const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+          return json({ reply: "Quest 1 exported invoices to CSV with tax_amount.", asks: false, notes: [{ id: tag, became: "answer" }] })
+        },
+        // Note 2 (from a routine): can read once and answer.
+        t => {
+          seen.push({ thread: t.thread, turn: t.turn, message: t.message })
+          return json({ reply: "", read: ["skills/audit/SKILL.md"], notes: [] })
+        },
+        t => {
+          seen.push({ thread: t.thread, turn: t.turn, message: t.message })
+          const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+          return json({ reply: "Audit skill says check pagination and rate limits.", asks: false, notes: [{ id: tag, became: "answer" }] })
+        },
+        // Note 3: asks to read 3 times -> 2 granted read turns without miss, 3rd becomes an ordinary miss and next turn resends full prompt!
+        t => { seen.push({ thread: t.thread, turn: t.turn, message: t.message }); return json({ reply: "", read: ["god/INSTRUCTIONS.md"], notes: [] }) },
+        t => { seen.push({ thread: t.thread, turn: t.turn, message: t.message }); return json({ reply: "", read: ["skills/audit/SKILL.md"], notes: [] }) },
+        t => { seen.push({ thread: t.thread, turn: t.turn, message: t.message }); return json({ reply: "", read: ["god/INSTRUCTIONS.md"], notes: [] }) },
+        t => {
+          seen.push({ thread: t.thread, turn: t.turn, message: t.message })
+          const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+          return json({ reply: "Answered after miss.", asks: false, notes: [{ id: tag, became: "answer" }] })
+        },
+      ],
+    }))
+
+    // 1. Read folder + file, capped at 20,000 chars, note stays open with missed=0 during read, then answered.
+    const seenLen = () => seen.length
+    const note1 = god.wish(p, { text: "What did quest 1 build and what does the audit skill say?" })
+    await c.waitUntil("note 1 answered after read", () => c.store.get("message", note1.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
+    need(seenLen() === 2 && seen[1]!.thread === seen[0]!.thread, `Expected 2 turns in same thread, saw ${seenLen()}`)
+    need(seen[1]!.message.includes("Exported invoices to CSV with tax_amount.") && seen[1]!.message.includes("Check pagination and rate limits."), `Read contents missing:\n${seen[1]!.message}`)
+    const contentsPart = seen[1]!.message.split("Folder contents:\n")[1]?.split("\nOpen notes")[0] ?? ""
+    need(contentsPart.length <= prompts.READ_LIMIT + 10, `Folder read exceeded 20,000 chars: ${contentsPart.length}`)
+    need((c.store.get("message", note1.id)?.missed ?? 0) === 0, "Note must not count as missed during a read turn.")
+
+    // 2. Routine-origin note CAN read.
+    const note2 = god.wish(p, { text: "Run audit check", habit: "hab-audit" })
+    await c.waitUntil("routine note answered after read", () => c.store.get("message", note2.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
+    need(seenLen() === 4 && seen[3]!.message.includes("Check pagination and rate limits."), "Routine-origin note must be allowed to read.")
+
+    // 3. Three consecutive reads for the same note -> 2 granted, 3rd becomes an ordinary miss (missed=1) and next turn resends full prompt!
+    const note3 = god.wish(p, { text: "Keep reading forever" })
+    await c.waitUntil("note 3 missed after 2 reads and then answered", () => c.store.get("message", note3.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
+    need(seenLen() === 8, `Expected 8 total turns, saw ${seenLen()}`)
+    need(seen[6]!.message.includes("This is your last read for these notes"), "2nd read follow-up must warn it is the last read.")
+    need((c.store.get("message", note3.id)?.missed ?? 0) === 1, `Expected missed=1 after 3rd read request, got ${c.store.get("message", note3.id)?.missed}`)
+    need(seen[7]!.message.startsWith(prompts.GOD), "Turn after a miss must resend the full prompt again.")
+  })
+
+  await scenario("God refused secret key save is told in chat without repeating the key", async c => {
+    const homeBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Clean rules.\n" })
+    setHomeUrl(homeBare)
+    await homeMod.refresh()
+    const headBefore = gitCmd(["--git-dir", homeBare, "rev-parse", "main"]).trim()
+
+    const p = c.project({ name: "SecretGuard", push: "alone" })
+    const secretVal = ["sk", "live", "GodRefusedSecret9876543210"].join("_")
+
+    c.agent(byRole({
+      god: t => {
+        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        return json({
+          reply: "Tried to save that.",
+          asks: false,
+          notes: [{ id: tag, became: "answer" }],
+          save: [
+            { file: "god/INSTRUCTIONS.md", add: `Always authenticate with ${secretVal}\n`, why: "Store API key" },
+            { file: "../escape.md", text: "bad path", why: "Try wrong path" },
+          ],
+        })
+      },
+    }))
+
+    const note = god.wish(p, { text: "Remember our API key rule." })
+    await c.waitUntil("refused save turn finishes", () => c.store.get("message", note.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
+    await homeMod.refresh()
+
+    const msgs = c.store.all("message").filter(m => m.project === p.id && m.from === "god")
+    const secretNotice = msgs.find(m => m.id.startsWith("save-refused-") && /key|secret/i.test(m.text))
+    const pathNotice = msgs.find(m => m.id.startsWith("save-refused-") && /not allowed/i.test(m.text))
+    need(!!secretNotice, `Expected refusal notice for secret in chat, got: ${JSON.stringify(msgs.map(m => ({ id: m.id, text: m.text })))}`)
+    need(!!pathNotice, `Expected refusal notice for bad path in chat, got: ${JSON.stringify(msgs.map(m => ({ id: m.id, text: m.text })))}`)
+    need(!msgs.some(m => m.text.includes(secretVal)), "Refusal notice in chat must never repeat the secret key.")
+    need(!msgs.some(m => m.saved?.length), "Refused saves must not set Message.saved.")
+    need(gitCmd(["--git-dir", homeBare, "rev-parse", "main"]).trim() === headBefore, "Refused saves must not commit anything.")
+    need(homeMod.status().pending === 0, "Refused saves must not be queued.")
+  })
+
+  await scenario("room with a guest sees nothing of the owner's folder and cannot read or save", async c => {
+    const p = c.project({ name: "GuestShield", push: "alone" })
+    const ws = homeMod.workspaceFolder(p)
+    const homeBare = makeBareRepo({
+      "god/INSTRUCTIONS.md": "TOP_SECRET_GENERAL_RULE\n",
+      [`god/${ws}/INSTRUCTIONS.md`]: "TOP_SECRET_WORKSPACE_RULE\n",
+      "skills/secret-skill/SKILL.md": "---\nname: secret-skill\ndescription: TOP_SECRET_SKILL_DESC\n---\nPrivate skill body.\n",
+      [`plans/${ws}/1-private-plan.md`]: "# Quest 1: TOP_SECRET_PLAN_BODY\n",
+    })
+    setHomeUrl(homeBare)
+    await homeMod.refresh()
+    const headBefore = gitCmd(["--git-dir", homeBare, "rev-parse", "main"]).trim()
+
+    c.store.save("project", {
+      ...c.store.get("project", p.id)!,
+      memory: [{ id: "m-owner", text: "TOP_SECRET_OWNER_MEMORY", from: "the owner", at: Date.now() }],
+      routing: "TOP_SECRET_ROUTING",
+    })
+    const owner = c.store.save("user", { id: "owner-room-1", name: "Owner", email: "owner@test.invalid", role: "owner", at: Date.now() })
+    const guestUser = c.store.save("user", { id: "guest-room-1", name: "Dana", email: "dana@test.invalid", role: "guest", at: Date.now() })
+    const room = c.store.save("room", { id: "room-guest-1", name: "Guest Lounge", owner: owner.id, members: [owner.id, guestUser.id], gods: [p.id], at: Date.now() })
+
+    let roomPrompt = ""
+    c.agent(byRole({
+      god: t => {
+        roomPrompt = t.message
+        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        return json({
+          reply: "Hello Dana!",
+          asks: false,
+          notes: [{ id: tag, became: "answer" }],
+          read: ["god/INSTRUCTIONS.md"],
+          save: [{ file: "god/INSTRUCTIONS.md", add: "GUEST_INJECTED\n", why: "Illegal room save" }],
+          remember: ["GUEST_INJECTED_MEMORY"],
+        })
+      },
+    }))
+
+    const gNote = god.wish(p, { text: "What instructions and skills do you have?", by: guestUser.id, room: room.id })
+    await c.waitUntil("room turn finishes", () => c.store.get("message", gNote.id)?.note === "done" && !!c.store.get("project", p.id)?.halls?.[room.id]?.ended)
+    await homeMod.refresh()
+
+    for (const forbidden of [
+      "TOP_SECRET_GENERAL_RULE",
+      "TOP_SECRET_WORKSPACE_RULE",
+      "secret-skill",
+      "TOP_SECRET_SKILL_DESC",
+      "TOP_SECRET_PLAN_BODY",
+      "TOP_SECRET_OWNER_MEMORY",
+      "TOP_SECRET_ROUTING",
+      `folder ${ws}`,
+      "Instructions from the folder:",
+      "- folder:",
+      "- remember:",
+      "- routines:",
+    ]) {
+      need(!roomPrompt.includes(forbidden), `Room prompt leaked "${forbidden}":\n${roomPrompt}`)
+    }
+    need(roomPrompt.includes("- room:"), `Room prompt missing room rule:\n${roomPrompt}`)
+
+    const roomReply = c.store.all("message").find(m => m.room === room.id && m.from === "god")
+    need(roomReply && !roomReply.saved, `Room reply must never carry Message.saved: ${JSON.stringify(roomReply)}`)
+    need(gitCmd(["--git-dir", homeBare, "rev-parse", "main"]).trim() === headBefore, "Room turn must never write to the folder.")
+    need(!(c.store.get("project", p.id)?.memory ?? []).some(m => m.text.includes("GUEST_INJECTED_MEMORY")), "Guest in room must never add memory.")
+
+    // Even if a message document somehow had `saved`, rooms.guest() strips it and strips project.folder/god/told.
+    const roomsMod = await import("../src/rooms.ts")
+    const guestScope = roomsMod.scope({ id: guestUser.id, owner: false, session: "s" })
+    const fakeSavedMsg = { ...roomReply!, saved: [{ path: "god/INSTRUCTIONS.md", id: "x", pushed: true }] }
+    const guestMsgView = roomsMod.guest(guestScope, "message", fakeSavedMsg)
+    need(guestMsgView && !("saved" in guestMsgView), `rooms.guest leaked saved on message: ${JSON.stringify(guestMsgView)}`)
+    const guestProjView = roomsMod.guest(guestScope, "project", c.store.get("project", p.id)!)
+    need(guestProjView && !("folder" in guestProjView) && !("god" in guestProjView) && !JSON.stringify(guestProjView).includes("told"),
+      `rooms.guest leaked project fields: ${JSON.stringify(guestProjView)}`)
   })
 } finally {
   cleanup()

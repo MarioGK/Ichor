@@ -63,8 +63,8 @@ try {
   type Project = import("../../src/types.ts").Project
   type Run = import("../../src/types.ts").Run
 
-  // 0. Prompt size stays under 1,200 chars.
-  need(GOD.length <= 1_200, `GOD prompt is too long: ${GOD.length} characters.`)
+  // 0. Prompt size stays within 400 chars.
+  need(GOD.length <= 400, `GOD prompt is too long: ${GOD.length} characters.`)
 
   // 1. Time zone validation.
   need(validZone("America/Sao_Paulo"), "America/Sao_Paulo must be valid.")
@@ -77,6 +77,9 @@ try {
   // 2. readWhen in English and Portuguese.
   const en1 = readWhen("every weekday at 8, tell me what is open")
   need(en1 && "at" in en1.when && sameArr(en1.when.days, [1, 2, 3, 4, 5]) && en1.when.at === "08:00" && en1.rest === "tell me what is open", `Bad en1: ${JSON.stringify(en1)}`)
+
+  const en1p = readWhen("Every weekday (Monday to Friday) at 09:00")
+  need(en1p && "at" in en1p.when && sameArr(en1p.when.days, [1, 2, 3, 4, 5]) && en1p.when.at === "09:00" && en1p.rest === "", `Bad en1p: ${JSON.stringify(en1p)}`)
 
   const en2 = readWhen("every day at 18:30")
   need(en2 && "at" in en2.when && sameArr(en2.when.days, [0, 1, 2, 3, 4, 5, 6]) && en2.when.at === "18:30" && en2.rest === "", `Bad en2: ${JSON.stringify(en2)}`)

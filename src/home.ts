@@ -48,6 +48,7 @@ export const homeTiming = {
   syncMs: 120_000,
   backoffBaseMs: 5_000,
   backoffMaxMs: 120_000,
+  turnWaitMs: 3_000,
 }
 
 // --- Types ---
@@ -711,19 +712,38 @@ fi
 
 class PermanentError extends Error {}
 
+function notifySavedMessage(saveId: string, update: { pushed?: boolean; error?: string }) {
+  for (const m of all("message")) {
+    if (!m.saved?.some(s => s.id === saveId)) continue
+    let changed = false
+    const saved = m.saved.map(s => {
+      if (s.id !== saveId) return s
+      const nextPushed = update.pushed ? true : undefined
+      const nextError = update.error || undefined
+      if (s.pushed === nextPushed && s.error === nextError) return s
+      changed = true
+      return { path: s.path, id: s.id, ...(nextPushed && { pushed: true }), ...(nextError && { error: nextError }) }
+    })
+    if (changed) saveDoc("message", { ...m, saved })
+  }
+}
+
 async function flushOne(url: string, row: PendingRow): Promise<{ pushed: boolean; commit?: string; offline?: string; permanent?: string }> {
   let ops: ChangeOp[]
   try { ops = JSON.parse(row.ops) as ChangeOp[] } catch {
     qMarkDead.run("Corrupted pending save.", url, row.id)
+    notifySavedMessage(row.id, { error: "Corrupted pending save." })
     return { pushed: false, permanent: "Corrupted pending save." }
   }
   if (hasSecretInSave(ops, row.why, row.who)) {
     qDelete.run(url, row.id)
+    notifySavedMessage(row.id, { error: SECRET_REFUSAL })
     return { pushed: false, permanent: SECRET_REFUSAL }
   }
   const opErr = validateOps(ops)
   if (opErr) {
     qMarkDead.run(opErr, url, row.id)
+    notifySavedMessage(row.id, { error: opErr })
     return { pushed: false, permanent: opErr }
   }
 
@@ -746,6 +766,7 @@ async function flushOne(url: string, row: PendingRow): Promise<{ pushed: boolean
     const already = /^@already ([0-9a-f]{40,64})$/m.exec(ins.out)?.[1]
     if (already) {
       qDelete.run(url, row.id)
+      notifySavedMessage(row.id, { pushed: true })
       await syncNow(url)
       return { pushed: true, commit: already }
     }
@@ -841,6 +862,7 @@ async function flushOne(url: string, row: PendingRow): Promise<{ pushed: boolean
       if (e instanceof PermanentError) {
         if (e.message === SECRET_REFUSAL) qDelete.run(url, row.id)
         else qMarkDead.run(e.message, url, row.id)
+        notifySavedMessage(row.id, { error: e.message })
         return { pushed: false, permanent: e.message }
       }
       const reason = e instanceof Error ? e.message : String(e)
@@ -884,11 +906,13 @@ async function flushOne(url: string, row: PendingRow): Promise<{ pushed: boolean
     if (sym) {
       const err = `Refused: ${sym} is a symlink.`
       qMarkDead.run(err, url, row.id)
+      notifySavedMessage(row.id, { error: err })
       return { pushed: false, permanent: err }
     }
     const pushed = /^@(?:pushed|already|noop) ([0-9a-f]{40,64})?$/m.exec(res.out)
     if (pushed) {
       qDelete.run(url, row.id)
+      notifySavedMessage(row.id, { pushed: true })
       await syncNow(url)
       return { pushed: true, commit: pushed[1] || cache?.head || "" }
     }
@@ -1179,6 +1203,149 @@ export async function instructionsFor(project: Project): Promise<{ general?: str
   const workspace = files.get(`god/${ws}/INSTRUCTIONS.md`)?.text
   const off = cache?.url === url ? cache.offline : lastOffline
   return { ...(general !== undefined && { general }), ...(workspace !== undefined && { workspace }), ...(off && { offline: off }) }
+}
+
+export type FolderSnapshot = {
+  on: boolean
+  folder?: string
+  general?: string
+  workspace?: string
+  skills: SkillSummary[]
+  offline?: string
+}
+
+const FOLDER_PREFIX = /^(?:god(?:\/[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)?|plans(?:\/[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)?|skills(?:\/[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)?)$/
+
+async function waitInitialLoad(url: string, waitMs: number) {
+  if (cache && cache.url === url) return
+  const loading = ensureLoaded(url).catch(() => {})
+  if (waitMs > 0) await Promise.race([loading, Bun.sleep(waitMs)])
+}
+
+/**
+ * Non-blocking snapshot of the folder for a God turn: uses cached + pending files immediately,
+ * and waits at most `waitMs` right after a start so an offline/slow folder never holds up a turn.
+ */
+export async function snapshotFor(project: Project, waitMs = homeTiming.turnWaitMs): Promise<FolderSnapshot> {
+  const url = resetIfUrlChanged()
+  if (!url) return { on: false, skills: [] }
+  await waitInitialLoad(url, waitMs)
+  const files = overlaidFiles(url)
+  const ws = workspaceFolder(project)
+  const general = files.get("god/INSTRUCTIONS.md")?.text
+  const workspace = files.get(`god/${ws}/INSTRUCTIONS.md`)?.text
+  const skillList: SkillSummary[] = []
+  for (const [path, f] of files) {
+    if (!SKILL_MD_PATH.test(path)) continue
+    const parsed = parseSkill(path, f.text)
+    if (parsed.ok) skillList.push({ name: parsed.name, path, description: parsed.description })
+  }
+  skillList.sort((a, b) => a.name.localeCompare(b.name))
+  const off = cache?.url === url ? cache.offline : lastOffline
+  return {
+    on: true,
+    folder: ws,
+    ...(general !== undefined && { general }),
+    ...(workspace !== undefined && { workspace }),
+    skills: skillList,
+    ...(off && { offline: off }),
+  }
+}
+
+function waterFill(lengths: number[], budget: number): number[] {
+  const alloc = new Array<number>(lengths.length).fill(0)
+  let rem = Math.max(0, budget)
+  const order = lengths.map((_, i) => i).sort((a, b) => lengths[a]! - lengths[b]!)
+  for (let idx = 0; idx < order.length; idx++) {
+    const i = order[idx]!
+    const share = Math.floor(rem / (order.length - idx))
+    const take = Math.min(lengths[i]!, share)
+    alloc[i] = take
+    rem -= take
+  }
+  return alloc
+}
+
+function cutText(text: string, max: number, notice = "\n…(truncated)"): string {
+  if (text.length <= max) return text
+  const budget = Math.max(0, max - notice.length)
+  if (budget <= 0) return notice.trimStart().slice(0, max)
+  const cut = text.slice(0, budget)
+  const nl = cut.lastIndexOf("\n")
+  return (nl > budget * 0.5 ? cut.slice(0, nl) : cut) + notice
+}
+
+/**
+ * Reads one or more paths or folders (such as plans/<workspace>) for a God read follow-up turn,
+ * strictly capped at `maxChars` (default 20,000) and never holding up a turn if the folder is away.
+ */
+export async function readForGod(targets: string[], maxChars = 20_000, waitMs = homeTiming.turnWaitMs): Promise<string> {
+  const url = resetIfUrlChanged()
+  if (!url) return "The God's folder is turned off."
+  await waitInitialLoad(url, waitMs)
+  const files = overlaidFiles(url)
+  const allPaths = [...files.keys()].sort((a, b) => a.localeCompare(b))
+  type Entry = { header: string; parts: string[] }
+  const entries: Entry[] = []
+  const seenTargets = new Set<string>()
+  for (const raw of targets.slice(0, 12)) {
+    const target = raw.trim().replace(/^\/+/, "").replace(/\/+$/, "")
+    if (seenTargets.has(target)) continue
+    seenTargets.add(target)
+    if (target === "" || target === ".") {
+      entries.push({ header: `=== folder (${allPaths.length} files) ===`, parts: [allPaths.length ? allPaths.map(p => `- ${p}`).join("\n") : "(empty)"] })
+      continue
+    }
+    if (validReadPath(target)) {
+      const f = files.get(target)
+      entries.push({ header: `=== ${target} ===`, parts: [f ? f.text.trimEnd() : "(not found)"] })
+      continue
+    }
+    if (FOLDER_PREFIX.test(target)) {
+      const prefix = `${target}/`
+      const matched = allPaths.filter(p => p.startsWith(prefix))
+      if (!matched.length) {
+        entries.push({ header: `=== ${target}/ ===`, parts: ["(no files)"] })
+        continue
+      }
+      const listing = matched.map(p => `- ${p}`).join("\n")
+      const ordered = target.startsWith("plans") ? [...matched].reverse() : matched
+      const parts = [listing]
+      for (const p of ordered) {
+        const f = files.get(p)
+        if (f) parts.push(`--- ${p} ---\n${f.text.trimEnd()}`)
+      }
+      entries.push({ header: `=== ${target}/ (${matched.length} file${matched.length === 1 ? "" : "s"}) ===`, parts })
+      continue
+    }
+    entries.push({ header: `=== ${hide(target).slice(0, 120)} ===`, parts: ["(path not allowed)"] })
+  }
+  if (!entries.length) return "(nothing requested)"
+
+  const rawRendered = entries.map(e => `${e.header}\n${e.parts.join("\n\n")}`)
+  const fullJoined = rawRendered.join("\n\n")
+  if (fullJoined.length <= maxChars) return fullJoined
+
+  // Water-fill budget across requested targets so one huge file or folder never starves another target.
+  const entryBudget = maxChars - 2 * (entries.length - 1)
+  const entryAlloc = waterFill(rawRendered.map(s => s.length), entryBudget)
+  const rendered = entries.map((e, i) => {
+    const limit = entryAlloc[i]!
+    if (rawRendered[i]!.length <= limit) return rawRendered[i]!
+    const head = `${e.header}\n`
+    const bodyLimit = Math.max(0, limit - head.length)
+    if (e.parts.length === 1) return head + cutText(e.parts[0]!, bodyLimit)
+    // Folder entry: keep listing first, then water-fill remaining space across the files in the folder.
+    const listing = cutText(e.parts[0]!, bodyLimit)
+    const rest = e.parts.slice(1)
+    const restBudget = bodyLimit - listing.length - 2 * rest.length
+    if (restBudget <= 0) return `${head}${listing}`
+    const partAlloc = waterFill(rest.map(p => p.length), restBudget)
+    const cutParts = rest.map((p, j) => cutText(p, partAlloc[j]!))
+    return `${head}${listing}\n\n${cutParts.join("\n\n")}`
+  })
+  const out = rendered.join("\n\n")
+  return out.length <= maxChars ? out : cutText(out, maxChars, "\n…(truncated at 20,000 characters)")
 }
 
 /** Lists all valid skills in the folder with their name, path, and description. */

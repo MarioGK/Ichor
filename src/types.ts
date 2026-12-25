@@ -46,8 +46,28 @@ export type Project = {
   folder?: string
 }
 
+export type AbilityKey = "steer" | "tell" | "routines" | "remember" | "folder" | "room"
+
+/** Short marks of what a God thread has already been told, so later turns send only what changed. */
+export type RunTold = {
+  abilities: AbilityKey[]
+  quests: Record<string, string>
+  memory: Record<string, string>
+  routines: Record<string, string>
+  leaders: Record<string, string>
+  gods: Record<string, string>
+  routing: string
+  folder: string
+  room?: string
+}
+
+export type RunReads = {
+  key: string
+  count: number
+}
+
 /** Work of one agent: a thread of T3 Code on one server. */
-export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string }
+export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** Short marks of what this God thread was told. */ told?: RunTold; /** Folder read follow-up count for open notes. */ reads?: RunReads }
 
 /** A setting change or Ichor wish proposed by nightly care, waiting for the owner to approve or decline. */
 export type Suggest = {
@@ -61,6 +81,13 @@ export type Suggest = {
   | { kind: "servers"; rule: Project["rule"]; servers: string[]; wasRule?: Project["rule"]; wasServers?: string[] }
   | { kind: "wish"; text: string; target?: string }
 )
+
+export type SavedFile = {
+  path: string
+  id: string
+  pushed?: boolean
+  error?: string
+}
 
 export type Message = {
   id: string
@@ -92,6 +119,8 @@ export type Message = {
   habit?: string
   /** A suggestion from nightly care. Never sent to guests or placed in rooms. */
   suggest?: Suggest
+  /** Files saved to the God's folder in this reply. Never sent to guests or placed in rooms. */
+  saved?: SavedFile[]
 }
 
 export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "going" | "delivered" | "stopped" | "stuck" | "paused"

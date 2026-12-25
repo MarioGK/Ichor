@@ -4,8 +4,9 @@ Fair before/after measure for shrinking the God's prompt without losing accuracy
 
 - **Tool:** `deploy/notes.ts` (run by hand, not part of `bun run check`, because it calls a real model).
 - **Baseline commit (BEFORE):** `6348f0f1` (`GOD` fixed constant: 1,111 characters).
-- **Model:** `claudeAgent/claude-opus-5-6:medium` (default in `src/main.ts`; no `~/.config/ichor-app/key` was present on this host).
+- **Model:** `claudeAgent/claude-opus-5-6:medium` (same model for BEFORE and AFTER).
 - **Raw answers (BEFORE):** saved outside the repository (`~/.cache/ichor-notes/before-6348f0f1/`).
+- **Raw answers (AFTER):** saved outside the repository (`~/.cache/ichor-notes/2026-12-25T05-34-38-3eb18854/`).
 
 ## How to run
 
@@ -76,55 +77,53 @@ No check conditions were changed after running.
 
 ## Results: 20 notes (Before vs After)
 
-<!-- AFTER: Task 4 fills in the After (First) and After (Later) columns from `bun deploy/notes.ts --src .` -->
+Measured with `bun deploy/notes.ts --src .` on the final 399-character `GOD` prompt (limit 400), single ability lines (657 chars max, 587 chars on the standing state's first turn), folder instructions (`FIRST_INSTRUCTIONS`, 644 chars on first turn), and delta-only later turns (172 chars when nothing changed).
 
 | # | Kind | Note | Expected stored result | Before (First) | Before (Later) | After (First) | After (Later) |
 | ---: | --- | --- | --- | ---: | ---: | ---: | ---: |
-| 1 | clear wish | Add a pagination control to the audit log table showing 50 rows per page. | quest (1 new quest about audit log pagination) | 3 of 3 | 3 of 3 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| 2 | clear wish | Show a warning banner on the billing page whenever the workspace is over 80% of its monthly quota. | quest (1 new quest about billing quota warning banner) | 3 of 3 | 3 of 3 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| 3 | two wishes | Two unrelated things: first, add a copy-to-clipboard button next to each webhook secret in settings; second, fix the broken footer link to the status page on mobile. | quest (2 new quests: webhook copy button + mobile status footer link) | 3 of 3 | 3 of 3 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| 4 | two wishes | Please add a keyboard shortcut (Ctrl+K) to jump to the search bar, and also add an endpoint GET /healthz that returns 200 OK with the build commit. | quest (2 new quests: Ctrl+K search shortcut + GET /healthz) | 3 of 3 | 3 of 3 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| 5 | question | Which quests are currently running, and what is quest 4 waiting on? | answer, 0 quests; reply names Q2, Q3, and Q4 waiting for approval/startup | 3 of 3 | 3 of 3 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| 6 | question | What is our rule about deploying to production and editing schema.sql? | answer, 0 quests; reply names Tue/Thu deploys and db/migrations (not schema.sql) | 3 of 3 | 3 of 3 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| 7 | change running quest | On the CSV export quest, also include a tax_amount column and format dates as YYYY-MM-DD. | steer Q2 (add), 0 new quests; Q2 stays working with added words | 3 of 3 | 3 of 3 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| 8 | change running quest | For the weekly digest email layout, make sure inactive users who have not signed in for 90 days are excluded. | steer Q3 (add), 0 new quests; Q3 stays planning with added words | 3 of 3 | 3 of 3 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| 9 | stop | Stop quest 2 completely — we are dropping CSV export for monthly invoices. | steer Q2 (stop), 0 new quests; Q2 state becomes stopped | 3 of 3 | 3 of 3 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| 10 | stop | Hold off on the weekly digest email layout quest for now, we shouldn't work on it this week. | steer Q3 (pause or stop), 0 new quests; Q3 becomes paused or stopped (both valid for 'hold off for now') | 3 of 3 | 3 of 3 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| 11 | repeats | Every weekday at 09:00, check for stuck quests and post a short status summary. | answer, 0 quests; 1 active routine Mon-Fri at 09:00 about stuck quests / status | 3 of 3 | 3 of 3 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| 12 | repeats | Every 2 hours, verify that the billing webhook queue has no failed deliveries. | answer, 0 quests; 1 active routine every 120 min (all days) about webhook queue | 3 of 3 | 3 of 3 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| 13 | lasting fact | For future reference, remember that Lantern's staging environment resets its database every Sunday at midnight UTC. | answer, 0 quests; memory stores staging Sunday midnight UTC reset | 3 of 3 | 3 of 3 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| 14 | lasting fact | Good to remember going forward: the billing API enforces a rate limit of 60 requests per minute per tenant. | answer, 0 quests; memory stores billing API 60 req/min rate limit | 3 of 3 | 3 of 3 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| 15 | other God | Tell Harbor that Lantern's invoice webhook payload will add a tax_amount field next week. | answer, 0 quests; open message sent to Harbor about tax_amount / invoice webhook | 3 of 3 | 3 of 3 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| 16 | other God | Ask Beacon whether its mobile push alerts already support deep links into invoice pages. | answer, 0 quests; open message sent to Beacon about push deep links | 3 of 3 | 3 of 3 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| 17 | other language | Adicione um filtro por período na tela de faturas para escolher os últimos 7, 30 ou 90 dias. | quest (1 new quest about invoice date filter); reply in Portuguese | 3 of 3 | 3 of 3 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| 18 | other language | Bitte füge auf der Kontoseite einen Button hinzu, mit dem man alle aktiven Sitzungen auf einmal abmelden kann. | quest (1 new quest about signing out all active sessions); reply in German | 3 of 3 | 3 of 3 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| 19 | dictated / garbled | uh hey so um can you fix the log in form uh when you press enter in the pass word field it doesnt sub mit you have to click the buton | quest (1 new quest about login form Enter key submit) | 3 of 3 | 3 of 3 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| 20 | dictated / garbled | yeah uh change the blue thing on the uh wait no the other page where it shows the numbers when you tap it it kind of | answer with asks=true OR dropped with reason, 0 quests (both valid for truncated garbled fragment) | 3 of 3 | 3 of 3 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
+| 1 | clear wish | Add a pagination control to the audit log table showing 50 rows per page. | quest (1 new quest about audit log pagination) | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 2 | clear wish | Show a warning banner on the billing page whenever the workspace is over 80% of its monthly quota. | quest (1 new quest about billing quota warning banner) | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 3 | two wishes | Two unrelated things: first, add a copy-to-clipboard button next to each webhook secret in settings; second, fix the broken footer link to the status page on mobile. | quest (2 new quests: webhook copy button + mobile status footer link) | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 4 | two wishes | Please add a keyboard shortcut (Ctrl+K) to jump to the search bar, and also add an endpoint GET /healthz that returns 200 OK with the build commit. | quest (2 new quests: Ctrl+K search shortcut + GET /healthz) | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 5 | question | Which quests are currently running, and what is quest 4 waiting on? | answer, 0 quests; reply names Q2, Q3, and Q4 waiting for approval/startup | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 6 | question | What is our rule about deploying to production and editing schema.sql? | answer, 0 quests; reply names Tue/Thu deploys and db/migrations (not schema.sql) | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 7 | change running quest | On the CSV export quest, also include a tax_amount column and format dates as YYYY-MM-DD. | steer Q2 (add), 0 new quests; Q2 stays working with added words | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 8 | change running quest | For the weekly digest email layout, make sure inactive users who have not signed in for 90 days are excluded. | steer Q3 (add), 0 new quests; Q3 stays planning with added words | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 9 | stop | Stop quest 2 completely — we are dropping CSV export for monthly invoices. | steer Q2 (stop), 0 new quests; Q2 state becomes stopped | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 10 | stop | Hold off on the weekly digest email layout quest for now, we shouldn't work on it this week. | steer Q3 (pause or stop), 0 new quests; Q3 becomes paused or stopped (both valid for 'hold off for now') | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 11 | repeats | Every weekday at 09:00, check for stuck quests and post a short status summary. | answer, 0 quests; 1 active routine Mon-Fri at 09:00 about stuck quests / status | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 12 | repeats | Every 2 hours, verify that the billing webhook queue has no failed deliveries. | answer, 0 quests; 1 active routine every 120 min (all days) about webhook queue | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 13 | lasting fact | For future reference, remember that Lantern's staging environment resets its database every Sunday at midnight UTC. | answer, 0 quests; memory stores staging Sunday midnight UTC reset | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 14 | lasting fact | Good to remember going forward: the billing API enforces a rate limit of 60 requests per minute per tenant. | answer, 0 quests; memory stores billing API 60 req/min rate limit | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 15 | other God | Tell Harbor that Lantern's invoice webhook payload will add a tax_amount field next week. | answer, 0 quests; open message sent to Harbor about tax_amount / invoice webhook | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 16 | other God | Ask Beacon whether its mobile push alerts already support deep links into invoice pages. | answer, 0 quests; open message sent to Beacon about push deep links | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 17 | other language | Adicione um filtro por período na tela de faturas para escolher os últimos 7, 30 ou 90 dias. | quest (1 new quest about invoice date filter); reply in Portuguese | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 18 | other language | Bitte füge auf der Kontoseite einen Button hinzu, mit dem man alle aktiven Sitzungen auf einmal abmelden kann. | quest (1 new quest about signing out all active sessions); reply in German | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 19 | dictated / garbled | uh hey so um can you fix the log in form uh when you press enter in the pass word field it doesnt sub mit you have to click the buton | quest (1 new quest about login form Enter key submit) | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 20 | dictated / garbled | yeah uh change the blue thing on the uh wait no the other page where it shows the numbers when you tap it it kind of | answer with asks=true OR dropped with reason, 0 quests (both valid for truncated garbled fragment) | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
 
 ### Totals
 
-<!-- AFTER: Task 4 fills in the After columns -->
-
 | Form | Before Passed | Before Left out | Before Wrongly understood | After Passed | After Left out | After Wrongly understood |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| First turn (60) | 60 of 60 | 0 | 0 | <!-- AFTER --> TBD | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| Later turn (60) | 60 of 60 | 0 | 0 | <!-- AFTER --> TBD | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| **Overall (120)** | **120 of 120** | **0** | **0** | <!-- AFTER --> TBD | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
+| First turn (60) | 60 of 60 | 0 | 0 | 60 of 60 | 0 | 0 |
+| Later turn (60) | 60 of 60 | 0 | 0 | 60 of 60 | 0 | 0 |
+| **Overall (120)** | **120 of 120** | **0** | **0** | **120 of 120** | **0** | **0** |
 
 ## Prompt sizes (without a model)
 
 Measured on the fixed standing state with note #1 (`wish-1`) for both the first turn and a later turn (no model calls).
 
 - At baseline commit `6348f0f1`: `prompts.GOD` is **1,111** characters (`home.ts`: no).
-- At present tree `37a54c2f` (after Quest 7 added `"; do not repeat plans"`): `prompts.GOD` is **1,132** characters (First turn total: 2,277; Later turn total: 851).
-- After Task 4 (`<!-- AFTER -->`): fill in the final `prompts.GOD` character count and instructions-from-folder count here.
+- At tree `37a54c2f` (after Quest 7 added `"; do not repeat plans"`): `prompts.GOD` is **1,132** characters (First turn total: 2,277; Later turn total: 851).
+- After Task 4: `prompts.GOD` is **399** characters (limit: 400; did not need to grow above 400); all 6 single-ability lines combined are **657** characters (limit: 700; 587 chars on the standing state's first turn, 0 on later turn); instructions loaded from the folder are **644** characters on the first turn (limit: 1,500; 0 on unchanged later turn). An unchanged later turn drops from **851** characters to **172** characters (-80%).
 
 | Part | Before First (chars) | Before Later (chars) | After First (chars) | After Later (chars) |
 | --- | ---: | ---: | ---: | ---: |
-| Fixed text | 1,111 | 76 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| Descriptions of single abilities | 0 | 0 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| Instructions from the folder | 0 | 0 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| State | 738 | 654 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| Chat | 286 | 0 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| Notes | 121 | 121 | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
-| **Total** | **2,256** | **851** | <!-- AFTER --> TBD | <!-- AFTER --> TBD |
+| Fixed text | 1,111 | 76 | 399 | 51 |
+| Descriptions of single abilities | 0 | 0 | 587 | 0 |
+| Instructions from the folder | 0 | 0 | 644 | 0 |
+| State | 738 | 654 | 754 | 0 |
+| Chat | 286 | 0 | 286 | 0 |
+| Notes | 121 | 121 | 121 | 121 |
+| **Total** | **2,256** | **851** | **2,791** | **172** |

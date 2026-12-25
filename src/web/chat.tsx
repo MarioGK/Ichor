@@ -1,7 +1,7 @@
 /** The one endless chat with a God, or a room with several people and Gods. */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { parseBlocks } from "../blocks.ts"
-import type { Media, Message, Project, Quest, Room, User } from "../types.ts"
+import type { Media, Message, Project, Quest, Room, SavedFile, User } from "../types.ts"
 import { MessageBlocks } from "./blocks.tsx"
 import { Composer, Outbox } from "./composer.tsx"
 import { order, useLive, useRole } from "./live.ts"
@@ -417,8 +417,14 @@ const Bubble = memo(function Bubble({ m, users, projects, quests, media, meId, n
     {mine && <p className="meta"><time>{clock(m.at)}</time>{m.habit && <span className="habit-tag">Routine</span>}<Note m={m} projects={projects} quests={quests} room={room} /></p>}
     {!mine && !god && m.note && <p className="meta">{m.habit && <span className="habit-tag">Routine</span>}<Note m={m} projects={projects} quests={quests} room={room} /></p>}
     {god && quest && <p className="meta"><QuestLink q={quest} room={room}>{`Quest ${quest.n}: ${quest.title}`}</QuestLink></p>}
+    {god && !guest && !inRoom && !!m.saved?.length && <SavedLine saved={m.saved} />}
   </div>
 })
+
+export function SavedLine({ saved }: { saved?: SavedFile[] }) {
+  if (!saved?.length) return null
+  return <p className="meta saved-line">{saved.map((s, i) => <span key={s.id || `${s.path}-${i}`} className="saved-item">Saved in <a href={`#folder/${s.path.split("/").map(encodeURIComponent).join("/")}`}>{s.path}</a>{s.error ? ` (${s.error})` : !s.pushed ? " · waits for GitHub" : null}</span>)}</p>
+}
 
 function QuestLink({ q, room, children }: { q: Quest; room?: Room; children: string }) {
   const role = useRole()

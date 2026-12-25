@@ -1,0 +1,261 @@
+/**
+ * Checks for the really small God prompt, single-ability lines, 1,500-char folder budget,
+ * delta later turns, full resend after a miss/unreadable answer, rooms isolation,
+ * FIRST_INSTRUCTIONS vs src/blocks.ts, and the Saved-in chat line.
+ */
+import { mkdtempSync, rmSync } from "node:fs"
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { FORMS, isDrawingBlock, parseBlocks } from "../../src/blocks.ts"
+
+function need(ok: unknown, what: string): asserts ok {
+  if (!ok) throw new Error(what)
+}
+
+const tmp = mkdtempSync("/tmp/ichor-god-prompt-test-")
+delete process.env.TS_KEY
+delete process.env.TS_KEY_FILE
+process.env.ICHOR_HOME = tmp
+process.env.ICHOR_DEV = "1"
+
+let code = 0
+try {
+  const prompts = await import("../../src/prompts.ts")
+  const god = await import("../../src/god.ts")
+  const home = await import("../../src/home.ts")
+  const store = await import("../../src/store.ts")
+  const rooms = await import("../../src/rooms.ts")
+  const { setHabit, removeHabit } = await import("../../src/habits.ts")
+  type Project = import("../../src/types.ts").Project
+  type Quest = import("../../src/types.ts").Quest
+  type Leader = import("../../src/types.ts").Leader
+  type RunTold = import("../../src/types.ts").RunTold
+
+  // 1. Fixed text limit (<= 400) and ability lines total limit (<= 700).
+  need(prompts.GOD.length <= prompts.GOD_LIMIT && prompts.GOD_LIMIT === 400,
+    `GOD fixed prompt exceeds 400 chars: ${prompts.GOD.length} > ${prompts.GOD_LIMIT}`)
+  const allAbilities = prompts.abilitiesText(prompts.ABILITIES_ORDER)
+  need(allAbilities.length <= prompts.ABILITIES_LIMIT && prompts.ABILITIES_LIMIT === 700,
+    `Ability lines exceed 700 chars: ${allAbilities.length} > ${prompts.ABILITIES_LIMIT}`)
+  need(prompts.GOD.includes('"asks":false'), "GOD fixed prompt must include asks field.")
+  need(/repeat plans/i.test(prompts.GOD), "GOD fixed prompt must include repeat plans rule.")
+
+  // 2. FIRST_INSTRUCTIONS vs src/blocks.ts: every form named is one the chat draws, and all FORMS are covered.
+  {
+    const seenKinds = new Set<string>()
+    // Check every bracketed form inside backticks (e.g. `[quest 12]`, `[pictures 12]`, `[logo]`).
+    for (const m of home.FIRST_INSTRUCTIONS.matchAll(/`(\[[^`\n]+\])`/g)) {
+      const sample = m[1]!
+      const bs = parseBlocks(sample, { brackets: true })
+      need(bs.length === 1 && isDrawingBlock(bs[0]!), `FIRST_INSTRUCTIONS promises bracket form not drawn by src/blocks.ts: ${sample}`)
+      need((FORMS as readonly string[]).includes(bs[0]!.kind), `Bracket form kind not in FORMS: ${bs[0]!.kind}`)
+      seenKinds.add(bs[0]!.kind)
+    }
+    // Check every fenced block example in FIRST_INSTRUCTIONS.
+    for (const m of home.FIRST_INSTRUCTIONS.matchAll(/```(\w+)\n([\s\S]*?)```/g)) {
+      const fenced = m[0]!
+      const bs = parseBlocks(fenced, { brackets: true })
+      need(bs.length === 1 && isDrawingBlock(bs[0]!), `FIRST_INSTRUCTIONS promises fenced block not drawn by src/blocks.ts:\n${fenced}`)
+      need((FORMS as readonly string[]).includes(bs[0]!.kind), `Fenced form kind not in FORMS: ${bs[0]!.kind}`)
+      seenKinds.add(bs[0]!.kind)
+    }
+    // Check Markdown table mention + verify parseBlocks draws a Markdown table.
+    if (/table/i.test(home.FIRST_INSTRUCTIONS) && home.FIRST_INSTRUCTIONS.includes("|")) {
+      const tb = parseBlocks("| A | B |\n| --- | --- |\n| 1 | 2 |", { brackets: true })
+      need(tb.length === 1 && tb[0]!.kind === "table", "src/blocks.ts failed to parse Markdown table.")
+      seenKinds.add("table")
+    }
+    // Every form in FORMS is present, and no unsupported visual form is promised.
+    for (const f of FORMS) need(seenKinds.has(f), `FIRST_INSTRUCTIONS does not cover form "${f}" from src/blocks.ts.`)
+    need(!/\b(mermaid|pie chart|scatter|iframe|<svg|<html)\b/i.test(home.FIRST_INSTRUCTIONS),
+      "FIRST_INSTRUCTIONS promises an unsupported visual form.")
+  }
+
+  // 3. 1,500-char folder limit, also with very long files: cuts at line boundaries and names readable files.
+  {
+    const longGen = Array.from({ length: 120 }, (_, i) => `General rule line ${i + 1}: keep replies concise and visual.`).join("\n")
+    const longWs = Array.from({ length: 120 }, (_, i) => `Workspace rule line ${i + 1}: check billing invariants carefully.`).join("\n")
+    const manySkills = Array.from({ length: 50 }, (_, i) => ({
+      name: `skill-${String(i + 1).padStart(2, "0")}`,
+      path: `skills/skill-${String(i + 1).padStart(2, "0")}/SKILL.md`,
+      description: `Detailed operational playbook number ${i + 1} for deployment and verification.`,
+    }))
+
+    const formatted = prompts.formatFolder({
+      folder: "lantern",
+      general: longGen,
+      workspace: longWs,
+      skills: manySkills,
+    })
+    const section = `\nInstructions from the folder:\n${formatted}\n`
+    need(section.length <= prompts.FOLDER_LIMIT, `Folder section exceeded 1,500 chars: ${section.length}`)
+    need(formatted.includes("…(cut; read god/INSTRUCTIONS.md)"), `General cut notice missing:\n${formatted}`)
+    need(formatted.includes("…(cut; read god/lantern/INSTRUCTIONS.md)"), `Workspace cut notice missing:\n${formatted}`)
+    need(formatted.includes("…(cut; read skills)"), `Skills cut notice missing:\n${formatted}`)
+    // Verify clean line cuts (no half-written "General rule line" or "Workspace rule line").
+    for (const line of formatted.split("\n")) {
+      if (line.startsWith("General rule line ")) need(line.endsWith("visual."), `Mid-line cut in general: "${line}"`)
+      if (line.startsWith("Workspace rule line ")) need(line.endsWith("carefully."), `Mid-line cut in workspace: "${line}"`)
+    }
+
+    // Even a single giant line with no newlines must stay <= 1,500 chars and still name the file.
+    const singleLine = prompts.formatFolder({
+      folder: "lantern",
+      general: "x".repeat(5_000),
+      skills: [],
+    })
+    need(`\nInstructions from the folder:\n${singleLine}\n`.length <= prompts.FOLDER_LIMIT, "Single huge line exceeded 1,500 chars.")
+    need(singleLine.includes("read god/INSTRUCTIONS.md"), "Single huge line must still name readable file.")
+  }
+
+  // Set up store fixtures for state, abilities, delta turns, and rooms.
+  const models = { god: "a/b:medium", leader: "a/b:high", party: "a/b:medium", judge: "a/b:high", helper: "a/b:low" }
+  const owner = store.save("user", { id: "u-owner", name: "Alex", email: "alex@test.invalid", role: "owner", at: 1 })
+  const guest = store.save("user", { id: "u-guest", name: "Sam", email: "sam@test.invalid", role: "guest", at: 2 })
+  const p: Project = store.save("project", {
+    id: "proj-main",
+    name: "Lantern",
+    url: "https://example.invalid/lantern.git",
+    branch: "main",
+    rule: "any",
+    servers: [],
+    push: "ask",
+    models,
+    folder: "lantern",
+  })
+
+  const note1 = god.wish(p, { text: "Hello there", by: owner.id })
+
+  // 4. Ability selection strictly by state (never by words of note), and each ability sent at most once per thread.
+  {
+    // Minimal state: no quests, no other Gods, folder off -> only routines + remember.
+    const t1 = god.buildTurn(p, undefined, [note1], "", { on: false, skills: [] }, undefined)
+    need(t1.full === true, "First turn must be full.")
+    need(t1.message.startsWith(prompts.GOD), "Full turn must start with GOD fixed text.")
+    need(t1.told.abilities.join(",") === "routines,remember", `Expected only routines,remember; got ${t1.told.abilities.join(",")}`)
+    need(!t1.message.includes("- steer:") && !t1.message.includes("- tell:") && !t1.message.includes("- folder:") && !t1.message.includes("- room:"),
+      `Unexpected abilities in minimal state:\n${t1.message}`)
+
+    // Even if the note says "stop quest 1 and tell Harbor", still NO steer/tell because state has none.
+    const trickyNote = god.wish(p, { text: "Stop quest 1 and tell Harbor to save a skill!", by: owner.id })
+    const tTricky = god.buildTurn(p, undefined, [trickyNote], "", { on: false, skills: [] }, undefined)
+    need(tTricky.told.abilities.join(",") === "routines,remember", `Abilities must depend on state, not note words: ${tTricky.told.abilities.join(",")}`)
+
+    // A delivered quest alone is NOT an open quest -> still no steer.
+    store.save("quest", { id: "q-done", n: 1, project: p.id, title: "Done", goal: "g", state: "delivered", round: 1, at: 10 })
+    const tDoneOnly = god.buildTurn(p, undefined, [note1], "", { on: false, skills: [] }, t1.told)
+    need(!tDoneOnly.message.includes("- steer:"), "Delivered quest alone must not trigger steer ability.")
+
+    // Add an open quest, another God, and turn folder on -> steer, tell, folder become possible and appear ONCE!
+    const qOpen: Quest = store.save("quest", { id: "q-open", n: 2, project: p.id, title: "CSV", goal: "g", state: "working", round: 1, at: 20 })
+    const otherGod = store.save("project", { id: "proj-harbor", name: "Harbor", url: "https://example.invalid/harbor.git", branch: "main", rule: "any", servers: [], push: "ask", models })
+    const folderSnap = { on: true, folder: "lantern", general: "Be visual.", skills: [{ name: "deploy", path: "skills/deploy/SKILL.md", description: "Deploy safely." }] }
+
+    const t2 = god.buildTurn(p, undefined, [note1], "", folderSnap, t1.told)
+    need(!t2.full && t2.message.startsWith("New notes."), "Later turn with told must use delta form.")
+    need(t2.message.includes("- steer:") && t2.message.includes("- tell:") && t2.message.includes("- folder:"),
+      `Newly possible abilities must appear on turn 2:\n${t2.message}`)
+    need(!t2.message.includes("- routines:") && !t2.message.includes("- remember:"),
+      `Already-told abilities must not repeat on turn 2:\n${t2.message}`)
+    need(t2.message.includes("Instructions from the folder:") && t2.message.includes("Be visual."),
+      `Changed folder instructions must appear on turn 2:\n${t2.message}`)
+
+    // Turn 3 with NO state changes -> ONLY short reminder + open notes!
+    const t3 = god.buildTurn(p, undefined, [note1], "", folderSnap, t2.told)
+    need(!t3.full, "Turn 3 must use delta form.")
+    need(!t3.message.includes("Abilities:") && !t3.message.includes("Instructions from the folder:") && !t3.message.includes("Changed quests:")
+      && !t3.message.includes("Memory changes:") && !t3.message.includes("Routine changes:") && !t3.message.includes("Leader changes:")
+      && !t3.message.includes("Other Gods changes:") && !t3.message.includes("The owner about models:"),
+      `Unchanged turn 3 sent extra sections:\n${t3.message}`)
+    need(t3.message.includes("Open notes (handle every one):"), "Turn 3 must include open notes.")
+    need(t3.message.length < 220, `Unchanged later turn should be tiny, got ${t3.message.length} chars:\n${t3.message}`)
+
+    // 5. Later turn changes: quest change, memory add & forget, routine add & remove, leader add & archive, other God archive, routing set & clear, instructions change & clear.
+    const leader: Leader = store.save("leader", { id: "lead-1", project: p.id, name: "Mira", field: "Billing", avatar: 1, xp: 0, level: 1, delivered: 0, memory: [], skills: [], at: 10 })
+    const habit = setHabit({ project: p.id, text: "Check queue", tz: "UTC", when: { days: [1, 2, 3, 4, 5], at: "09:00" } }, owner.id)
+    store.save("project", {
+      ...store.get("project", p.id)!,
+      memory: [{ id: "m1", text: "Deploy on Tuesdays.", from: "the owner", at: 10 }],
+      routing: "Use opus for hard quests.",
+    })
+    store.save("quest", { ...qOpen, state: "push?", built: "Built CSV export." })
+
+    const t4 = god.buildTurn(store.get("project", p.id)!, undefined, [note1], "", {
+      ...folderSnap,
+      general: "Be extra visual.",
+    }, t3.told)
+    need(t4.message.includes("2. CSV: push? — Built CSV export."), `Changed quest missing:\n${t4.message}`)
+    need(!t4.message.includes("1. Done:"), `Unchanged quest resent:\n${t4.message}`)
+    need(t4.message.includes("Deploy on Tuesdays."), `Added memory missing:\n${t4.message}`)
+    need(t4.message.includes("Check queue"), `Added routine missing:\n${t4.message}`)
+    need(t4.message.includes("Mira (Billing)"), `Added leader missing:\n${t4.message}`)
+    need(t4.message.includes("Use opus for hard quests."), `Added routing missing:\n${t4.message}`)
+    need(t4.message.includes("Be extra visual."), `Changed instructions missing:\n${t4.message}`)
+
+    // Now forget memory, remove routine, archive leader, archive other God, clear routing, clear instructions -> all removals must be said!
+    store.save("project", { ...store.get("project", p.id)!, memory: [], routing: "" })
+    removeHabit(habit.id)
+    store.save("leader", { ...leader, archived: Date.now() })
+    store.save("project", { ...otherGod, archived: Date.now() })
+
+    const t5 = god.buildTurn(store.get("project", p.id)!, undefined, [note1], "", { on: true, folder: "lantern", skills: [] }, t4.told)
+    need(t5.message.includes("Forgotten: Deploy on Tuesdays."), `Forgotten memory not reported:\n${t5.message}`)
+    need(t5.message.includes("Removed:") && t5.message.includes("Check queue"), `Removed routine not reported:\n${t5.message}`)
+    need(t5.message.includes("Removed: Mira (Billing)"), `Removed leader not reported:\n${t5.message}`)
+    need(t5.message.includes("Removed: Harbor"), `Removed other God not reported:\n${t5.message}`)
+    need(t5.message.includes("(cleared)"), `Cleared routing not reported:\n${t5.message}`)
+    need(t5.message.includes("Instructions from the folder:") && t5.message.includes("cleared"), `Cleared instructions not reported:\n${t5.message}`)
+
+    // 6. Full resend when told is missing (legacy thread or after miss/unreadable answer).
+    const tFullAgain = god.buildTurn(store.get("project", p.id)!, undefined, [note1], "", folderSnap, undefined as RunTold | undefined)
+    need(tFullAgain.full === true && tFullAgain.message.startsWith(prompts.GOD) && tFullAgain.message.includes('Workspace "Lantern"'),
+      "Missing told must trigger full resend.")
+
+    // 7. Rooms: no instructions, no skill names, no plans, no folder slug, no memory, no routines, no routing; room ability present once.
+    const room = store.save("room", { id: "r-guest", name: "Shared Hall", owner: owner.id, members: [owner.id, guest.id], gods: [p.id], at: 100 })
+    store.save("project", {
+      ...store.get("project", p.id)!,
+      memory: [{ id: "m-priv", text: "OWNER_SECRET_FACT", from: "the owner", at: 100 }],
+      routing: "OWNER_SECRET_ROUTING",
+    })
+    setHabit({ project: p.id, text: "OWNER_SECRET_HABIT", tz: "UTC", when: { days: [1], at: "08:00" } }, owner.id)
+    const roomNote = god.wish(p, { text: "Hi from guest", by: guest.id, room: room.id })
+
+    const r1 = god.buildTurn(store.get("project", p.id)!, room.id, [roomNote], "", folderSnap, undefined)
+    need(r1.message.includes("- room:") && r1.told.abilities.includes("room"), `Room turn 1 missing room ability:\n${r1.message}`)
+    for (const secret of ["Be visual.", "deploy", "Deploy safely.", "OWNER_SECRET_FACT", "OWNER_SECRET_ROUTING", "OWNER_SECRET_HABIT", "folder lantern", "- folder:", "- remember:", "- routines:", "Instructions from the folder:"]) {
+      need(!r1.message.includes(secret), `Room turn 1 leaked "${secret}":\n${r1.message}`)
+    }
+    const r2 = god.buildTurn(store.get("project", p.id)!, room.id, [roomNote], "", { ...folderSnap, general: "CHANGED_PRIVATE_INST" }, r1.told)
+    need(!r2.message.includes("- room:") && !r2.message.includes("CHANGED_PRIVATE_INST"), `Room turn 2 repeated room ability or leaked changed instructions:\n${r2.message}`)
+
+    // Guest view of messages strips `saved`.
+    const gScope = rooms.scope({ id: guest.id, owner: false, session: "s" })
+    const gMsg = rooms.guest(gScope, "message", {
+      id: "m-room-1", project: p.id, room: room.id, from: "god", text: "Hi", at: Date.now(),
+      saved: [{ path: "skills/deploy/SKILL.md", id: "save-1", pushed: true }],
+    })
+    need(gMsg && !("saved" in gMsg), "rooms.guest must strip Message.saved.")
+
+    // 8. Chat SavedLine rendering: links to #folder/<path> and shows "waits for GitHub" until pushed.
+    const { SavedLine } = await import("../../src/web/chat.tsx")
+    const pendingHtml = renderToStaticMarkup(createElement(SavedLine, {
+      saved: [{ path: "skills/release/SKILL.md", id: "s1" }],
+    }))
+    need(pendingHtml.includes('href="#folder/skills/release/SKILL.md"') && pendingHtml.includes("Saved in ") && pendingHtml.includes("waits for GitHub"),
+      `Unexpected pending SavedLine markup: ${pendingHtml}`)
+    const pushedHtml = renderToStaticMarkup(createElement(SavedLine, {
+      saved: [{ path: "god/lantern/INSTRUCTIONS.md", id: "s2", pushed: true }],
+    }))
+    need(pushedHtml.includes('href="#folder/god/lantern/INSTRUCTIONS.md"') && !pushedHtml.includes("waits for GitHub"),
+      `Unexpected pushed SavedLine markup: ${pushedHtml}`)
+  }
+
+  console.log("All God prompt checks passed (400 fixed limit, 700 abilities limit, 1,500 folder budget & line cuts, FIRST_INSTRUCTIONS vs blocks.ts, state-based abilities, delta turns, removals, full resend, rooms isolation).")
+} catch (e) {
+  console.error(e instanceof Error ? e.stack || e.message : e)
+  code = 1
+} finally {
+  rmSync(tmp, { recursive: true, force: true })
+}
+process.exit(code)
