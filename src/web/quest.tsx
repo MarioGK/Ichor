@@ -190,6 +190,7 @@ export const QuestCard = memo(function QuestCard({
   chosen,
   room,
   hideBuilt,
+  guest,
   project: projectProp,
   usualMap: usualProp,
   titleOf: titleProp,
@@ -199,12 +200,13 @@ export const QuestCard = memo(function QuestCard({
   chosen?: boolean
   room?: Room
   hideBuilt?: boolean
+  guest?: boolean
   project?: Project
   usualMap?: Usual
   titleOf?: (n: number) => string | undefined
 }) {
   const role = useRole()
-  const owner = role !== "guest"
+  const owner = guest !== undefined ? !guest : role !== "guest"
   const locked = useProjectArchived(q.project)
   const tasks = useTasks(q.id)
   const hero = useLeader(q.hero)

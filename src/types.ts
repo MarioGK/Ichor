@@ -33,6 +33,9 @@ export type Logo = {
   at?: number
 }
 
+/** A fresh start line in a workspace's own chat or a room. Messages with `at >= line.at` are after it. */
+export type Fresh = { id: string; at: number; kept?: number; routine?: string }
+
 /** A workspace: one repository and exactly one God. */
 export type Project = {
   id: string
@@ -61,14 +64,107 @@ export type Project = {
   halls?: Record<string, Run>
   /** The notes that the God's present turn has in front of it. */
   reading?: string[]
+  /** Carried multi-step God turns keyed by lane, kept across thread/model/server failures until finished or given up. */
+  turns?: Record<string, RunTurn>
   /** The repository's logo, found by itself or chosen by the owner. */
   logo?: Logo
   /** When the workspace was archived. Nothing runs while this is set. */
   archived?: number
+  /** Stable folder slug for this workspace in the God's own folder. */
+  folder?: string
+  /** Fresh start lines for this workspace's own chat. The last entry is the current line. */
+  fresh?: Fresh[]
+  /** Old God threads still being stopped and settled after a fresh start. */
+  leaving?: Run[]
+}
+
+export type AbilityKey = "steer" | "leader" | "tell" | "routines" | "remember" | "folder" | "room"
+
+/** Short marks of what a God thread has already been told, so later turns send only what changed. */
+export type RunTold = {
+  abilities: AbilityKey[]
+  quests: Record<string, string>
+  memory: Record<string, string>
+  routines: Record<string, string>
+  leaders: Record<string, string>
+  gods: Record<string, string>
+  routing: string
+  folder: string
+  room?: string
+}
+
+export type RefusedSave = {
+  path: string
+  error: string
+  secret?: boolean
+  forbidden?: boolean
+  badPath?: boolean
+  malformed?: boolean
+  /** Hash of the refused body text (never set for secrets) to match a corrected badPath save to its own refusal. */
+  textHash?: string
+  /** Hashes of normalized non-empty body lines (never set for secrets) to match slightly edited badPath retries. */
+  lineHashes?: string[]
+}
+
+export type FollowUp =
+  | { kind: "read"; targets: string[]; last: boolean }
+  | { kind: "read-refused"; why: string; usedUp: boolean }
+  | { kind: "save-refused"; forbidden: boolean; secret: boolean; fixable: boolean }
+  | { kind: "answer-only" }
+
+export type PendingFollow = {
+  follow: FollowUp
+  notes: string[]
+  /** Hash of the already-applied answer text so a restart can tell whether the follow-up already ran. */
+  seen?: string
+  /** T3 thread runCount when the already-applied turn finished. */
+  runCount?: number
+  /** How many times sending this pending follow-up failed. */
+  tries?: number
+  /** Earliest timestamp to retry sending after a failed send. */
+  retryAt?: number
+  /** When this pending follow-up was queued, for timeout checks independent of turn.started. */
+  at?: number
+}
+
+export type TurnDone = {
+  quests?: { n: number; title: string; notes: string[] }[]
+  steers?: { quest: number; do: string; text?: string; notes: string[] }[]
+  saved?: SavedFile[]
+  /** Keys of saves already queued in this turn so repeated saves are not queued twice. */
+  saveKeys?: string[]
+  remember?: string[]
+  routines?: string[]
+  tell?: { god: string; text: string }[]
+}
+
+export type RunTurn = {
+  /** All note IDs that entered this multi-step turn (preserved even when some close as quests). */
+  notes: string[]
+  /** Stable started timestamp of the first step of this turn (deterministic chat IDs across restarts). */
+  started: number
+  /** Folder read turns already granted for this turn (at most 2). */
+  reads: number
+  /** Set to the reason once a read was refused or reads were used up and the God was told to answer from what it has. */
+  readStopped?: string
+  /** Save-refusal follow-up turns already taken for this turn (at most 1). */
+  saveRetries: number
+  /** Set once saves are stopped for this turn and the God was given an answer-only follow-up. */
+  saveStopped?: boolean
+  /** Side effects already applied in earlier steps of this turn (survives restart). */
+  done: TurnDone
+  /** Still-unresolved refused saves from earlier steps of this turn. */
+  refused: RefusedSave[]
+  /** Follow-up persisted together with applied actions before anything is awaited, cleared once sent. */
+  pending?: PendingFollow
+  /** Active follow-up being answered (or to resume after a failed turn), so retries keep read targets and mode. */
+  follow?: FollowUp
+  /** Consecutive failed tries of this multi-step turn (counts toward MISSES even when all notes already closed as quest/steer). */
+  missed?: number
 }
 
 /** Work of one agent: a thread of T3 Code on one server. */
-export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string }
+export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn }
 
 /** A setting change or Ichor wish proposed by nightly care, waiting for the owner to approve or decline. */
 export type Suggest = {
@@ -82,6 +178,13 @@ export type Suggest = {
   | { kind: "servers"; rule: Project["rule"]; servers: string[]; wasRule?: Project["rule"]; wasServers?: string[] }
   | { kind: "wish"; text: string; target?: string }
 )
+
+export type SavedFile = {
+  path: string
+  id: string
+  pushed?: boolean
+  error?: string
+}
 
 export type Message = {
   id: string
@@ -113,6 +216,10 @@ export type Message = {
   habit?: string
   /** A suggestion from nightly care. Never sent to guests or placed in rooms. */
   suggest?: Suggest
+  /** Files saved to the God's folder in this reply. Never sent to guests or placed in rooms. */
+  saved?: SavedFile[]
+  /** Dedup guard of actions already applied for this open note, kept so later retries never repeat them. */
+  done?: TurnDone
 }
 
 export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "going" | "delivered" | "stopped" | "stuck" | "paused"
@@ -229,6 +336,8 @@ export type Quest = {
   at: number
   ended?: number
   events?: Happened[]
+  /** Path of this quest's delivery plan record in the God's own folder. */
+  planFile?: string
 }
 
 export type Role = "scout" | "builder" | "tester" | "repair"
@@ -271,11 +380,11 @@ export type Leader = { id: string; project: string; name: string; field: string;
 export type Tavern = { id: string; project: string; quest?: string; from: string; kind: "leader" | "ichor" | "you" | "god"; text: string; at: number }
 
 export type User = { id: string; name: string; email: string; role: "owner" | "guest"; at: number; seen?: number; feast?: number }
-export type Room = { id: string; name: string; owner: string; members: string[]; gods: string[]; at: number; archived?: number }
+export type Room = { id: string; name: string; owner: string; members: string[]; gods: string[]; at: number; archived?: number; fresh?: Fresh[] }
 export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; room?: string }
 
-/** One night's care of a workspace, and how to take it back. */
-export type Routine = { id: string; project: string; kind: "tidy" | "improve"; state: "running" | "done" | "failed" | "undone"; run?: Run; at: number; ended?: number; changes?: string[]; why?: string; undo?: { kind: Kind; doc: unknown }[] }
+/** One night's care of a workspace, or a fresh-start memory clear, and how to take it back. */
+export type Routine = { id: string; project: string; kind: "tidy" | "improve" | "fresh"; state: "running" | "done" | "failed" | "undone"; run?: Run; at: number; ended?: number; changes?: string[]; why?: string; undo?: { kind: Kind; doc: unknown }[] }
 
 export type When = { days: number[]; at: string } | { days: number[]; every: number; from?: string; to?: string }
 /** One recurring wish of the owner, sent to the workspace's God on schedule. */
@@ -291,6 +400,8 @@ export type Settings = {
   limits?: { model: string; until: number }[]
   /** The owner's own speech word list (canonical spelling and "heard as" variants). Never sent to guests. */
   words?: Word[]
+  /** Git address of the God's own folder. Empty or missing means off. */
+  home?: string
 }
 
 export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; habit: Habit; settings: Settings }

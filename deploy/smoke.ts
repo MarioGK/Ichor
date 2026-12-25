@@ -148,7 +148,9 @@ try {
   const cookie = cookieOf(await stay(`/open/${key}`), "ichor")
   need(cookie, "The right key opens nothing.")
   const owner = live(cookie)
-  await owner.until("The live connection sends no documents.", m => m.docs)
+  const ownerHello = await owner.until("The live connection sends no documents.", m => m.docs && m)
+  need(ownerHello.home?.state === "off" && ownerHello.docs.settings?.[0]?.home === undefined,
+    `ICHOR_EMPTY must leave Settings.home unset and folder off, got: ${JSON.stringify({ home: ownerHello.home, settings: ownerHello.docs.settings })}`)
   owner.order("project", { url: "https://example.invalid/owners-own.git" })
   const project = await owner.until("A workspace cannot be added.", m => m.kind === "project" && m.doc)
   owner.order("say", { project: project.id, text: "Only for the owner." })
@@ -165,6 +167,7 @@ try {
   need(back.status === 303 && guestCookie, "An invited guest cannot sign in.")
   const guest = live(guestCookie)
   const sees = await guest.until("A guest gets no live connection.", m => m.docs && m)
+  need(!("home" in sees), `Guest hello must not carry a home field: ${JSON.stringify(sees.home)}`)
   need(sees.me.role === "guest" && sees.docs.room.length === 1, "The guest is not in the room.")
   need(["project", "message", "server", "quest", "task", "leader", "tavern", "routine", "habit", "settings"].every(k => !sees.docs[k].length), "A guest sees the owner's workspace.")
   need(!JSON.stringify(sees).includes("owners-own") && !JSON.stringify(sees).includes("Only for the owner"), "A guest sees the owner's words.")
@@ -283,13 +286,14 @@ try {
   const pRow = db.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'project' AND id = ?").get(project.id)!
   const pDoc = JSON.parse(pRow.json)
   pDoc.god = { server: "gamma", thread: "t-owner", link: "https://t3.invalid/owner", model: "claude/opus", started: 100 }
+  pDoc.folder = "secret-folder-slug"
   pDoc.halls = {
     [room.id]: { server: "gamma", thread: "t-room", link: "https://t3.invalid/room", model: "claude/opus", started: 200, ended: 250 },
     "other-room": { server: "delta", thread: "t-other", link: "https://t3.invalid/other", model: "claude/opus", started: 300 },
   }
   db.run("UPDATE docs SET json = ? WHERE kind = 'project' AND id = ?", [JSON.stringify(pDoc), project.id])
   const smokeQuest1: Quest = { id: "q-smoke-1", n: 1, project: project.id, title: "Smoke", goal: "Test", state: "planning", round: 1, at: Date.now() }
-  const smokeRoomQuest: Quest = { id: "q-room-1", n: 2, project: project.id, room: room.id, title: "Room quest", goal: "Goes on when room is archived", state: "asking", round: 1, at: Date.now() }
+  const smokeRoomQuest: Quest = { id: "q-room-1", n: 2, project: project.id, room: room.id, title: "Room quest", goal: "Goes on when room is archived", state: "asking", round: 1, at: Date.now(), planFile: "plans/secret-folder-slug/2-room-quest.md" }
   const smokeRoomStuck: Quest = {
     id: "q-room-stuck",
     n: 3,
@@ -322,10 +326,13 @@ try {
   const guest2 = live(guestCookie)
   const sees2 = await guest2.until("Guest did not reconnect.", m => m.docs && m)
   const guestProj = sees2.docs.project.find((p: any) => p.id === project.id)
-  need(guestProj && !guestProj.god, "Guest saw owner's god run.")
+  need(!("home" in sees2), "Guest reconnect hello must not carry a home field.")
+  need(guestProj && !guestProj.god && !("folder" in guestProj), "Guest saw owner's god run or folder slug.")
+  const guestRoomQuest = sees2.docs.quest.find((q: any) => q.id === "q-room-1")
+  need(guestRoomQuest && !("planFile" in guestRoomQuest), "Guest saw quest planFile.")
   need(guestProj.halls && Object.keys(guestProj.halls).length === 1 && guestProj.halls[room.id], "Guest did not see own room's hall only.")
   need(JSON.stringify(guestProj.halls[room.id]) === JSON.stringify({ started: 200, ended: 250 }), `Guest hall leaked extra fields: ${JSON.stringify(guestProj.halls[room.id])}`)
-  need(!JSON.stringify(sees2).includes("t-owner") && !JSON.stringify(sees2).includes("t-room") && !JSON.stringify(sees2).includes("t-other"), "Guest saw private run details.")
+  need(!JSON.stringify(sees2).includes("t-owner") && !JSON.stringify(sees2).includes("t-room") && !JSON.stringify(sees2).includes("t-other") && !JSON.stringify(sees2).includes("secret-folder-slug"), "Guest saw private run or folder details.")
   // Guest socket must hold no reason (`why`, `events`, `behind`, `wants`, `found`, `goal`) on room quests.
   const guestStuck = sees2.docs.quest.find((q: any) => q.id === "q-room-stuck")
   need(guestStuck && guestStuck.state === "stuck", "Guest did not see room stuck quest.")
@@ -353,6 +360,28 @@ try {
   const apiQuestStuck = await (await fetch(`${url}/api/quest/q-room-stuck`, { headers: bearer })).json() as Quest & { say?: ReturnType<typeof say> }
   need(apiQuestStuck.say?.now === expectedStuckSay.now && apiQuestStuck.say?.next === expectedStuckSay.next && apiQuestStuck.say?.you === expectedStuckSay.you, `Bad /api/quest say: ${JSON.stringify(apiQuestStuck.say)}`)
   need(!storedBytes().includes('"say":{'), "say must never be stored in ichor.db.")
+
+  // Guest is refused every folder order; owner can set/clear Settings.home with strict git URL validation.
+  const folderOrders: [string, object][] = [
+    ["home", { url: "https://example.invalid/guest.git" }],
+    ["home.list", {}],
+    ["home.read", { path: "god/INSTRUCTIONS.md" }],
+    ["home.save", { ops: [{ op: "write", path: "god/INSTRUCTIONS.md", text: "no" }], why: "nope" }],
+    ["home.history", {}],
+    ["home.takeBack", { version: "1234567" }],
+    ["home.refresh", {}],
+  ]
+  const guestWrongsBefore = guest2.told.filter(m => m.wrong === "Only the owner can do that.").length
+  for (const [ord, payload] of folderOrders) guest2.order(ord, payload)
+  await guest2.until("Guest was not refused every folder order.", (_, all) =>
+    all.filter(m => m.wrong === "Only the owner can do that.").length >= guestWrongsBefore + folderOrders.length)
+
+  owner2.order("home", { url: "/tmp/not-a-git-url" })
+  await owner2.until("Invalid home URL was not refused.", m => m.wrong === "Give the address of a Git repository.")
+  owner2.order("home", { url: "https://example.invalid/god-home.git" })
+  await owner2.until("Owner could not set home URL.", m => m.kind === "settings" && m.doc?.home === "https://example.invalid/god-home.git")
+  owner2.order("home", { url: "" })
+  await owner2.until("Owner could not turn home off.", m => m.kind === "settings" && m.doc?.home === "")
 
   const questSecret = "sk_live_SmokeQuestSecret1234567"
   const qRes = await (await fetch(`${url}/api/quest/q-smoke-1`, { method: "POST", headers: bearer, body: JSON.stringify({ what: "say", text: `Add note with ${questSecret} here` }) })).json() as { words?: string[]; say?: ReturnType<typeof say> }
@@ -502,6 +531,45 @@ try {
   owner2.order("leader", { id: "l-smoke-1", field: "Notifications" })
   const renamedLeader = await owner2.until("Leader field was not updated by owner.", m => m.kind === "leader" && m.doc?.id === "l-smoke-1" && m.doc?.field === "Notifications" && m.doc)
   need(renamedLeader.named === "owner", `Changing Leader field via order must set named='owner', got ${renamedLeader.named}.`)
+
+  // Fresh start: guest is refused, owner resets workspace (with forget + Undo) and room (guest sees only [{id, at}], no project.fresh/leaving/routines).
+  const guestWrongsBeforeFresh = guest2.told.filter(m => m.wrong === "Only the owner can do that.").length
+  guest2.order("fresh", { room: room.id, after: "" })
+  guest2.order("fresh", { project: project.id, after: "" })
+  await guest2.until("Guest was not refused fresh orders.", (_, all) =>
+    all.filter(m => m.wrong === "Only the owner can do that.").length >= guestWrongsBeforeFresh + 2)
+
+  // Workspace fresh start with forget + Undo; guest never sees Project.fresh, leaving, or Routine.
+  owner2.order("fresh", { project: project.id, after: "", forget: true })
+  const freshProj = await owner2.until("Workspace fresh start did not add line.", m => m.kind === "project" && m.doc?.id === project.id && m.doc?.fresh?.length === 1 && m.doc)
+  const freshLine = freshProj.fresh[0]
+  need(freshLine.id && typeof freshLine.at === "number" && freshLine.routine && freshProj.memory?.length === 0, `Bad workspace fresh state: ${JSON.stringify(freshProj)}`)
+  need(freshProj.leaving?.some((r: any) => r.thread === "t-owner"), `Expected old god run in leaving, got: ${JSON.stringify(freshProj.leaving)}`)
+  const freshRoutine = await owner2.until("Fresh routine was not created.", m => m.kind === "routine" && m.doc?.id === freshLine.routine && m.doc)
+  need(freshRoutine.kind === "fresh" && freshRoutine.state === "done" && freshRoutine.changes?.[0] === "Forgot 1 fact", `Bad fresh routine: ${JSON.stringify(freshRoutine)}`)
+  owner2.order("routine.undo", { id: freshRoutine.id })
+  const restoredProj = await owner2.until("Undo did not restore workspace memory.", m => m.kind === "project" && m.doc?.id === project.id && m.doc?.memory?.some((x: any) => x.text === "Memory while archived.") && m.doc)
+  need(restoredProj.memory.length === 1, `Expected 1 restored fact, got ${restoredProj.memory.length}`)
+
+  // Room fresh start refuses forget: true, succeeds without forget, and guest sees only room.fresh: [{id, at}].
+  const ownerWrongsBeforeRoomForget = owner2.told.filter(m => m.wrong).length
+  owner2.order("fresh", { room: room.id, after: "", forget: true })
+  await owner2.until("Room fresh with forget was not refused.", (_, all) => all.filter(m => m.wrong).length > ownerWrongsBeforeRoomForget)
+
+  owner2.order("fresh", { room: room.id, after: "" })
+  const ownerFreshRoom = await owner2.until("Room fresh start did not update room.", m => m.kind === "room" && m.doc?.id === room.id && m.doc?.fresh?.length === 1 && m.doc)
+  const guestFreshRoom = await guest2.until("Guest did not receive room fresh line.", m => m.kind === "room" && m.doc?.id === room.id && m.doc?.fresh?.length === 1 && m.doc)
+  need(ownerFreshRoom.fresh[0].kept > 0, `Expected owner room fresh line to record kept open notes, got: ${JSON.stringify(ownerFreshRoom.fresh[0])}`)
+  need(
+    Object.keys(guestFreshRoom.fresh[0]).sort().join(",") === "at,id"
+    && guestFreshRoom.fresh[0].id === ownerFreshRoom.fresh[0].id
+    && guestFreshRoom.fresh[0].at === ownerFreshRoom.fresh[0].at,
+    `Guest room.fresh leaked extra fields: ${JSON.stringify(guestFreshRoom.fresh[0])}`,
+  )
+  // Guest never saw Project.fresh, Project.leaving, or any fresh routine.
+  const guestProjUpdates = guest2.told.filter(m => m.kind === "project" && m.doc?.id === project.id).map(m => m.doc)
+  need(guestProjUpdates.every((p: any) => !("fresh" in p) && !("leaving" in p)), `Guest saw project.fresh or leaving: ${JSON.stringify(guestProjUpdates)}`)
+  need(!guest2.told.some(m => m.kind === "routine"), "Guest must never see routines.")
 
   owner2.close()
   guest2.close()

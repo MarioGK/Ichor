@@ -3,8 +3,10 @@
  * Every step is stored before the next one, so a restart goes on where it was. No code and no model runs here.
  */
 import { cleanQuest, due, sweepOld } from "./cleanup.ts"
+import { git, type Git } from "./git.ts"
 import { godFailed, godStep } from "./god.ts"
 import { probe } from "./going.ts"
+import { homeTick, recordPlan } from "./home.ts"
 import { alike, brief, cleanPath, delivered, heroFor, known, knows, overlap, rested, setField, sharedFiles, speak, tavernFor, touches } from "./leaders.ts"
 import { read } from "./media.ts"
 import { allow, clearLimits, LIMIT, limitHit, pick, spent, type Wait } from "./models.ts"
@@ -17,6 +19,7 @@ import { all, get, newId, remove, save } from "./store.ts"
 import * as t3 from "./t3.ts"
 import type { FailCause, Finding, Happened, MergeFrom, Project, Quest, QuestState, Run, Server, StepKind, StuckCause, Task, Tier } from "./types.ts"
 
+export { git, type Git } from "./git.ts"
 export { wish } from "./god.ts"
 
 const TICK_MS = 1_500
@@ -273,7 +276,9 @@ export function deliveryMessage(q: Pick<Quest, "n" | "title" | "built" | "look">
 
 /** A message of Ichor in the God's chat, once for each `id`. No model is needed for it. */
 export function tellChat(id: string, project: string, text: string, x: { room?: string; quest?: string } = {}) {
-  if (!get("message", id)) save("message", { id, project, from: "god", text, at: Date.now(), ...x })
+  if (get("message", id)) return
+  const lineAt = x.room ? (get("room", x.room)?.fresh?.at(-1)?.at ?? 0) : (get("project", project)?.fresh?.at(-1)?.at ?? 0)
+  save("message", { id, project, from: "god", text, at: Math.max(Date.now(), lineAt), ...x })
 }
 const about = (q: Quest, key: string, text: string, detail = "", n = 0) =>
   tellChat(`${key}-${q.id}-${(q as Kept).starts ?? 0}-${n}-${hash(detail || text)}`, q.project, text, { room: q.room, quest: q.id })
@@ -312,7 +317,8 @@ export async function patient(r: KeptRun): Promise<Seen> {
   if (lost) return now - lost > LOST_MS ? { ...look, state: "failed", lost: true, why: `${r.server} did not answer for three minutes.` } : busy(look)
   if (empty && now - Math.max(r.started, empty) < QUIET_MS) return busy(look)
   // The same words as before the last message: the new answer is not there yet.
-  if (look.state === "done" && r.seen && hash(look.text) === r.seen && now - r.started < QUIET_MS) return busy(look)
+  const sameTurn = r.seenCount === undefined || look.runCount === undefined || look.runCount <= r.seenCount
+  if (look.state === "done" && sameTurn && r.seen && hash(look.text) === r.seen && now - r.started < QUIET_MS) return busy(look)
   if (look.state !== "busy") looks.delete(r.thread)
   return look
 }
@@ -323,7 +329,7 @@ export function tellRun(r: Run, text: () => Promise<string> | string, keep: (r: 
     const before = await t3.look(r)
     await t3.send(r, await text())
     looks.delete(r.thread)
-    keep({ ...r, started: Date.now(), ended: undefined, seen: before.text ? hash(before.text) : undefined } as KeptRun)
+    keep({ ...r, started: Date.now(), ended: undefined, seen: before.text ? hash(before.text) : undefined, seenCount: before.runCount } as KeptRun)
   })
   sending.set(r.thread, next)
   return next.finally(() => { if (sending.get(r.thread) === next) sending.delete(r.thread) })
@@ -439,36 +445,7 @@ function wait(q: Quest | undefined, w: Wait | string, taskId?: string) {
 }
 
 // --- Git ---
-
-const GIT = `set -e
-export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false GIT_CONFIG_KEY_2=commit.gpgsign GIT_CONFIG_VALUE_2=false
-root="$HOME/ichor/git"; mkdir -p "$root"; d="$root/\${ID:?}"
-exec 9>"$d.lock"; flock -w 200 9
-[ -d "$d/.git" ] || { rm -rf "$d"; git clone -q "$URL" "$d"; }
-cd "$d"; git remote set-url origin "$URL"; git merge --abort 2>/dev/null || true; git reset -q --hard 2>/dev/null || true; git fetch -q --prune origin
-echo @ready
-`
-const queues = new Map<string, Promise<unknown>>()
-const cloned = new Map<string, string>()
-export type Git = Ran & { ready: boolean }
-
-/**
- * Git on an own server that answers, one command at a time for each project. Ichor itself holds no code.
- * Only what is pushed counts, so each step may be repeated on another server. `ready` is false when it never got to the step.
- */
-export function git(p: Project, script: string, env: Record<string, string> = {}): Promise<Git> {
-  const next = (queues.get(p.id) ?? Promise.resolve()).then(async (): Promise<Git> => {
-    const may = all("server").filter(s => s.on && !s.rented && s.load?.online && allowed(p, s)).sort((a, b) => a.id.localeCompare(b.id))
-    const s = may.find(s => s.id === cloned.get(p.id)) ?? may[0]
-    if (!s) return { ok: false, ready: false, out: "", err: all("server").some(s => s.on && !s.rented && !s.load) ? MEASURING : "No own server that this workspace may use answers." }
-    const r = await run(s, GIT + script, { ID: p.id, URL: p.url, MAIN: p.branch, GIT_AUTHOR_NAME: "Ichor", GIT_AUTHOR_EMAIL: "ichor@localhost", GIT_COMMITTER_NAME: "Ichor", GIT_COMMITTER_EMAIL: "ichor@localhost", ...env }, "", 300_000)
-    const ready = /^@ready$/m.test(r.out)
-    if (ready) cloned.set(p.id, s.id)
-    return { ...r, ready, out: r.out.trim() }
-  })
-  queues.set(p.id, next.catch(() => {}))
-  return next
-}
+// Git helpers live in src/git.ts and are re-exported above.
 
 // --- Posting and steering ---
 
@@ -2433,7 +2410,11 @@ async function finish(q: Kept) {
     rested(cur)
     cur = fresh(cur)
     if (!cur || cur.state !== state || cur.ended !== ended) return
-    cur = save("quest", { ...cur, closed: true, cleanup: undefined } as Kept) as Kept
+    let planFile = cur.planFile
+    if (cur.state === "delivered" && p && !planFile) {
+      try { planFile = recordPlan(p, cur, tasksOf(cur)) } catch (e) { console.error("Could not queue quest plan:", message(e)) }
+    }
+    cur = save("quest", { ...cur, closed: true, cleanup: undefined, ...(planFile && { planFile }) } as Kept) as Kept
   }
   const tasks = tasksOf(cur) as KeptTask[]
   const runs = [cur.leader, cur.judge, ...tasks.flatMap(t => [t.run, t.check])].filter((r): r is Run => !!r)
@@ -2500,6 +2481,7 @@ function once(key: string, f: () => unknown, failed: (why: string, n: number) =>
 }
 
 export function tick() {
+  homeTick()
   for (const p of all("project")) if (!p.archived) once(`god ${p.id}`, () => godStep(p), why => godFailed(p, why))
   for (const q of all("quest") as Kept[]) {
     if (get("project", q.project)?.archived) continue

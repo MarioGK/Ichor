@@ -36,7 +36,11 @@ export function model(text: string) {
 const line = (text: string) => text.replace(/\s+/g, " ").trim()
 const title = (tags: string, text: string) => `${tags} ${line(text)}`.slice(0, 120).trim()
 export const titles = {
-  god: (p: Project) => title("[GOD]", p.name),
+  god: (p: Project, fresh?: string) => {
+    if (!fresh) return title("[GOD]", p.name)
+    const mark = ` #${fresh.slice(-6)}`
+    return `${title("[GOD]", p.name).slice(0, 120 - mark.length).trimEnd()}${mark}`
+  },
   leader: (q: Quest, hero?: Leader | string) => title(`[Q${q.n}][LEADER]`, `${hero ? `${typeof hero === "string" ? hero : hero.name}: ` : ""}${q.title}`),
   party: (q: Quest, t: Task) => title(`[Q${q.n}][T${t.n}][${(t.role ?? "builder").toUpperCase()}]`, t.title),
   check: (q: Quest, t: Task) => title(`[Q${q.n}][T${t.n}][CHECK]`, t.title),
@@ -198,7 +202,7 @@ export async function send(r: Run, text: string, s = at(r)) {
   throw new Error(`T3 Code on ${r.server} did not take the message: ${why}`)
 }
 
-export type Look = { state: "busy" | "done" | "failed" | "unknown"; text: string; link: string; why?: string }
+export type Look = { state: "busy" | "done" | "failed" | "unknown"; text: string; link: string; why?: string; runCount?: number }
 
 export async function look(r: Run): Promise<Look> {
   const d = await show(at(r), r.thread, 1)
@@ -206,16 +210,16 @@ export async function look(r: Run): Promise<Look> {
     const gone = /no longer available/i.test(said(d))
     return { state: gone ? "failed" : "unknown", text: "", link: r.link, why: gone ? "The thread is gone from T3 Code." : short(d) }
   }
-  const { status, link, updatedAt, pendingRequestCount } = d.thread
+  const { status, link, updatedAt, pendingRequestCount, runCount } = d.thread
   const last = d.messages?.at(-1)
   const text = last?.role === "assistant" ? last.text : ""
-  if (pendingRequestCount) return { state: "failed", text, link, why: "The agent waits for an answer to a question. Open the thread to give it." }
+  if (pendingRequestCount) return { state: "failed", text, link, runCount, why: "The agent waits for an answer to a question. Open the thread to give it." }
   // Without a question, "waiting" is a turn that waits for its own background work and goes on by itself.
-  if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link }
-  if (status !== "completed" && status !== "idle") return { state: "failed", text, link, why: d.error ? JSON.stringify(d.error).slice(0, 300) : `The agent ended with "${status}".` }
+  if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link, runCount }
+  if (status !== "completed" && status !== "idle") return { state: "failed", text, link, runCount, why: d.error ? JSON.stringify(d.error).slice(0, 300) : `The agent ended with "${status}".` }
   // A message that was just sent has not begun its turn yet.
-  if (last?.role === "user" && Date.now() - Date.parse(updatedAt) < 60_000) return { state: "busy", text, link }
-  return { state: "done", text, link }
+  if (last?.role === "user" && Date.now() - Date.parse(updatedAt) < 60_000) return { state: "busy", text, link, runCount }
+  return { state: "done", text, link, runCount }
 }
 
 export type Settled = { ok: boolean; why?: string }
@@ -237,22 +241,53 @@ export async function settle(r: Pick<Run, "server" | "thread"> & Partial<Run>): 
 }
 
 const STOP = "Stop now. The work was stopped by its owner. Do not go on with it, start nothing new, push nothing, and answer with one short sentence."
+/** Timings for waiting on a stopped thread to settle; replaceable in trials. */
+export const stopTiming = { pollMs: 10_000, waitMs: 30 * 60_000 }
 /**
  * T3 Code's command line cannot end a running turn, and cannot settle a running thread. So the thread is told to
  * stop, which it reads when its present turn ends, and it is settled once it is quiet.
  */
-export async function stop(r: Run): Promise<void> {
+export async function stop(r: Run, onSettled?: (res: Settled) => void): Promise<void> {
   try {
-    if ((await look(r)).state !== "busy") { await settle(r); return }
-    await send(r, STOP)
-  } catch (e) { return void console.warn("Not stopped:", e instanceof Error ? e.message : e) }
-  void (async () => {
-    for (const end = Date.now() + 30 * 60_000; Date.now() < end;) {
-      await Bun.sleep(10_000)
-      const l = await look(r)
-      if (l.state === "done" || l.state === "failed") { await settle(r); return }
+    const first = await look(r)
+    if (first.state === "unknown") {
+      onSettled?.({ ok: false, why: first.why ?? "The server did not answer." })
+      return
     }
-  })().catch(e => console.warn("Not settled after the stop:", e instanceof Error ? e.message : e))
+    if (first.state !== "busy") {
+      const res = await settle(r)
+      onSettled?.(res)
+      return
+    }
+    await send(r, STOP)
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e)
+    if (GONE.test(why)) {
+      onSettled?.({ ok: true })
+      return
+    }
+    console.warn("Not stopped:", why)
+    onSettled?.({ ok: false, why })
+    return
+  }
+  void (async () => {
+    try {
+      for (const end = Date.now() + stopTiming.waitMs; Date.now() < end;) {
+        await Bun.sleep(stopTiming.pollMs)
+        const l = await look(r)
+        if (l.state === "done" || l.state === "failed") {
+          const res = await settle(r)
+          onSettled?.(res)
+          return
+        }
+      }
+      onSettled?.({ ok: false, why: "The thread did not stop in time." })
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e)
+      console.warn("Not settled after the stop:", why)
+      onSettled?.({ ok: false, why })
+    }
+  })()
 }
 
 /** What looks like a key. A parked commit goes to the repository, where a key must never land. */
