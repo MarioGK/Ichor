@@ -34,6 +34,8 @@ export const ORDERS = {
   "memory.add": owner, "memory.forget": owner, "leader.forget": owner, fresh: owner, care: owner, "routine.undo": owner, suggestion: owner,
   // The God's own folder holds things of all Gods.
   home: owner, "home.list": owner, "home.read": owner, "home.save": owner, "home.history": owner, "home.takeBack": owner, "home.refresh": owner,
+  // Skills: the library and server sync stay owner-only.
+  "skills.list": owner, "skills.look": owner, "skills.text": owner, "skills.accept": owner, "skills.where": owner, "skills.take": owner,
   // People and access.
   "people.add": owner, "people.unadd": owner, "people.remove": owner,
 } as const satisfies Record<string, Right>
