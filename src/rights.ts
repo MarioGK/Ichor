@@ -27,7 +27,7 @@ export const ORDERS = {
   habit: member("habit", "id", "project", "text", "on", "tz", "when"),
   "habit.gone": member("habit", "id"),
   // Servers and money.
-  "server.gone": owner, rent: owner, "rent.stop": owner, "rent.go": owner,
+  "server.gone": owner, rent: owner, "rent.of": owner, "rent.key": owner, "rent.key.gone": owner, "rent.stop": owner, "rent.go": owner,
   // Models: quest overrides and favourite stars stay owner-only.
   "quest.model": owner, "model.star": owner,
   // Memory: adding to it (the God trusts it like the owner's words), taking it away, tidying it, starting afresh, and what the nightly care suggests or did.
