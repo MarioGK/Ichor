@@ -159,6 +159,8 @@ const making = new Map<string, Promise<string>>()
 /** What was asked for before a change is not kept after it. */
 let turn = 0
 
+/** Another number after each change of the app or of where it is installed, for who keeps an answer. */
+export const appChange = () => turn
 export function forgetAll() {
   turn++
   kept.clear()

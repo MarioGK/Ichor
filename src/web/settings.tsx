@@ -407,7 +407,7 @@ export function Device() {
       </section>
       <section><h2>GitHub</h2>
         <p className="dim">{owner ? "How Ichor reaches your repositories, without a key of yours." : "Whether Ichor reaches the repositories of your workspaces."}</p>
-        <div className="orders"><a className="button" href="#settings/github"><Icon name="link" size={15} />Open GitHub</a></div>
+        <div className="orders"><a className="button" href="#settings/github">Open GitHub</a></div>
       </section>
       {owner && <section><h2>God's folder</h2>
         <p className="dim">Where the God keeps its instructions, skills and delivered quest plans. Leave this empty to turn it off.</p>
