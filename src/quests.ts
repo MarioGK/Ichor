@@ -31,8 +31,10 @@ const CHECK_TRIES = 2
 const SHORT_CHECKS = 4
 const ROUNDS = 3
 const ROUNDS_MOST = 6
-const FINDING_MAX = 50_000
-const FINDINGS_MAX = 100
+export const FINDING_MAX = 50_000
+export const FINDINGS_MAX = 100
+export const PLAN_TOTAL_MAX = 80_000
+export const PLAN_TASKS_MAX = 20
 /** Other quests that were faster are not this one's fault, so bringing it together with them is no round. It still has an end. */
 const MERGES = 8
 const EVENTS = 400
@@ -101,7 +103,7 @@ const hash = (s: string) => Bun.hash(s).toString(36)
 export function clean(x: unknown, max = 1_000): string {
   if (typeof x !== "string") return ""
   // Only the key goes: a builder has to be able to read what the Judge found, also when it is about keys.
-  return hide(x.slice(0, max * 2)).trim().slice(0, max)
+  return hide(x.trim().slice(0, max * 2)).trim().slice(0, max)
 }
 export const list = (x: unknown, most: number): any[] => Array.isArray(x) ? x.slice(0, most) : []
 const texts = (x: unknown, most: number, max: number) => list(x, most).map(v => clean(v, max)).filter(Boolean)
@@ -745,11 +747,64 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
 
 type Plan = { summary?: unknown; field?: unknown; hard?: unknown; tasks?: unknown; tests?: unknown; judge?: unknown; risks?: unknown; assumed?: unknown; ask?: unknown; tavern?: unknown; helped?: unknown }
 
+const fmtNum = (n: number) => n.toLocaleString("en-US")
+const measuredLen = (x: unknown) => {
+  if (typeof x !== "string") return 0
+  const t = x.trim()
+  return Math.max(t.length, hide(t).trim().length)
+}
+
+/** One line for each plan field, count or total over its limit. What it lets through is never cut later. */
+export function planLimits(a: Plan | undefined): string[] {
+  if (!a) return []
+  const lines: string[] = []
+  let total = 0
+  const rawTasks = Array.isArray(a.tasks) ? a.tasks : []
+  if (rawTasks.length > PLAN_TASKS_MAX)
+    lines.push(`tasks: ${fmtNum(rawTasks.length)} tasks, at most ${fmtNum(PLAN_TASKS_MAX)}`)
+  for (let i = 0; i < rawTasks.length; i++) {
+    const rec = rawTasks[i] && typeof rawTasks[i] === "object"
+      ? rawTasks[i] as { n?: unknown; brief?: unknown; done_means?: unknown }
+      : undefined
+    const rawN = Number(rec?.n)
+    const num = Number.isInteger(rawN) && rawN > 0 ? rawN : i + 1
+    const brief = measuredLen(rec?.brief)
+    total += brief
+    if (brief > FINDING_MAX)
+      lines.push(`task ${num}, brief: ${fmtNum(brief)} characters, at most ${fmtNum(FINDING_MAX)}`)
+    const done = measuredLen(rec?.done_means)
+    total += done
+    if (done > FINDING_MAX)
+      lines.push(`task ${num}, done_means: ${fmtNum(done)} characters, at most ${fmtNum(FINDING_MAX)}`)
+  }
+  const rawTests = Array.isArray(a.tests) ? a.tests : []
+  if (rawTests.length > FINDINGS_MAX)
+    lines.push(`tests: ${fmtNum(rawTests.length)} entries, at most ${fmtNum(FINDINGS_MAX)}`)
+  for (let i = 0; i < rawTests.length; i++) {
+    const len = measuredLen(rawTests[i])
+    total += len
+    if (len > FINDING_MAX)
+      lines.push(`test ${i + 1}: ${fmtNum(len)} characters, at most ${fmtNum(FINDING_MAX)}`)
+  }
+  const rawAssumed = Array.isArray(a.assumed) ? a.assumed : []
+  if (rawAssumed.length > FINDINGS_MAX)
+    lines.push(`assumed: ${fmtNum(rawAssumed.length)} entries, at most ${fmtNum(FINDINGS_MAX)}`)
+  for (let i = 0; i < rawAssumed.length; i++) {
+    const len = measuredLen(rawAssumed[i])
+    total += len
+    if (len > FINDING_MAX)
+      lines.push(`assumed ${i + 1}: ${fmtNum(len)} characters, at most ${fmtNum(FINDING_MAX)}`)
+  }
+  if (total > PLAN_TOTAL_MAX)
+    lines.push(`plan total: ${fmtNum(total)} characters, at most ${fmtNum(PLAN_TOTAL_MAX)}`)
+  return lines
+}
+
 /** The tasks of a plan, numbered anew (after `after`, keeping `done` numbers valid in `after`), without waits that could never end, ordered when they share a file. */
 export function readTasks(x: unknown, p?: Project, x2: { after?: number; done?: number[] } = {}) {
   const offset = x2.after ?? 0
   const done = new Set(x2.done ?? [])
-  const raw = list(x, 20).flatMap(t => { const title = clean(t?.title, 120), brief = clean(t?.brief, 6_000); return title && brief ? [{ t, title, brief }] : [] })
+  const raw = list(x, PLAN_TASKS_MAX).flatMap(t => { const title = clean(t?.title, 120), brief = clean(t?.brief, FINDING_MAX); return title && brief ? [{ t, title, brief }] : [] })
   const number = new Map(raw.map((x, i) => [Number(x.t.n), offset + i + 1]))
   const tasks = raw.map(({ t, title, brief }, i) => {
     const n = offset + i + 1
@@ -758,7 +813,7 @@ export function readTasks(x: unknown, p?: Project, x2: { after?: number; done?: 
     return {
       n, title, ...(plain && { plain }), brief, role: (["scout", "builder", "tester"] as const).find(r => r === t.role) ?? "builder",
       ...(model && { model }),
-      done_means: clean(t.done_means, 400) || "The brief is met and the checks of the repository pass.", files: texts(t.files, 20, 200),
+      done_means: clean(t.done_means, FINDING_MAX) || "The brief is met and the checks of the repository pass.", files: texts(t.files, 20, 200),
       after: [...new Set(list(t.after, 20).map(a => { const k = Number(a); return done.has(k) ? k : number.get(k) }))].filter((a): a is number => !!a && a !== n),
       held: undefined as { n: number; file: string }[] | undefined,
     }
@@ -937,11 +992,34 @@ async function planning(p: Project, q: Kept) {
   if (get("project", q.project)?.archived || now?.state !== "planning" || !now.leader || !unchanged(now.leader, r)) return
   if (l.state === "busy") return void (l.link && l.link !== r.link && save("quest", { ...now, leader: { ...now.leader, link: l.link } }))
   const a = l.state === "done" && !limitHit(l) ? t3.answer<Plan>(l.text) : undefined
+  if (!a) return unusable(now, "leader", r, l, "The Leader made no plan")
+  const tooLong = planLimits(a)
+  if (tooLong.length) {
+    const detail = tooLong.join("; ")
+    const nextTries = (now.tries ?? 0) + 1
+    if (nextTries >= TRIES) return unusable(now, "leader", r, { ...l, why: detail }, "The plan was too long")
+    try {
+      await tellRun(r, () => prompts.shorter(tooLong), keepLeader(now))
+    } catch {
+      if (get("project", p.id)?.archived) return
+      const cur = fresh(now)
+      if (cur?.state === "planning" && cur.leader && unchanged(cur.leader, r))
+        return unusable(cur, "leader", r, { ...l, why: detail }, "The plan was too long")
+      return
+    }
+    if (get("project", p.id)?.archived) return
+    const cur = fresh(now)
+    if (cur?.state === "planning" && cur.leader?.thread === r.thread) {
+      const why = `The plan was too long: ${detail}`
+      move(cur, { tries: nextTries, why }, { what: "lost", who: "leader", server: r.server, model: r.model, cause: "answer", why })
+    }
+    return
+  }
   const existing = tasksOf(now)
   const doneTasks = existing.filter(t => t.state === "done")
   const keepBranch = !!now.replanned || doneTasks.length > 0
-  const tasks = readTasks(a?.tasks, p, keepBranch ? { after: highestTask(now, existing), done: doneTasks.map(t => t.n) } : {})
-  if (!a || !tasks.length) return unusable(now, "leader", r, l, "The Leader made no plan")
+  const tasks = readTasks(a.tasks, p, keepBranch ? { after: highestTask(now, existing), done: doneTasks.map(t => t.n) } : {})
+  if (!tasks.length) return unusable(now, "leader", r, l, "The Leader made no plan")
   for (const t of existing) if (t.state !== "done") {
     if (t.run) void (t.run.ended ? settle(t.run) : halt(t.run))
     if (t.check) void (t.check.ended ? settle(t.check) : halt(t.check))
@@ -950,7 +1028,7 @@ async function planning(p: Project, q: Kept) {
   }
   for (const t of tasks) save("task", { id: `${q.id}-${t.n}`, quest: q.id, ...t, files: t.files.length ? t.files : undefined, state: "waiting", tries: 0 })
   const judge = allow(p, "judge", a.judge)
-  const plan = { summary: clean(a.summary) || q.title, tests: texts(a.tests, 12, 300), risks: texts(a.risks, 8, 300), assumed: texts(a.assumed, 8, 300), hard: Math.min(5, Math.max(1, Math.round(Number(a.hard)) || 1)), ...(judge && { judge }) }
+  const plan = { summary: clean(a.summary) || q.title, tests: texts(a.tests, FINDINGS_MAX, FINDING_MAX), risks: texts(a.risks, 8, 300), assumed: texts(a.assumed, FINDINGS_MAX, FINDING_MAX), hard: Math.min(5, Math.max(1, Math.round(Number(a.hard)) || 1)), ...(judge && { judge }) }
   const ask = a.ask === true
   const files = [...new Set([...(keepBranch ? now.files ?? [] : []), ...tasks.flatMap(t => t.files)])].slice(0, 50)
   const nextState: QuestState = ask ? "asking" : "working"
