@@ -1,0 +1,948 @@
+/**
+ * Fast keyboard command & search palette:
+ * Finds quests, messages, heroes (Leaders), settings, and executable moves ("pause quest 14", "open servers")
+ * instantly at 0ms locally (even offline), merged with debounced server deep search for tasks/results/tavern/memory.
+ */
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
+import type { Hit, HitKind } from "../../search.ts"
+import type { Project, Quest, Room } from "../../types.ts"
+import { feel } from "../effects/feel.ts"
+import { onFound, order, useLive, type State } from "../live.ts"
+import { questPath } from "../quest.tsx"
+import { busy, go, over, short, Tile } from "../ui.tsx"
+import { Button, Glyph, pushToast, SigilFrame, Tag } from "./kit.tsx"
+import "./search.css"
+
+// ==========================================================================
+// 1. SHARED OPEN/CLOSE STATE & JUMP SIGNAL (exact compatibility with old search.tsx)
+// ==========================================================================
+
+let isOpen = false
+let restoreEl: HTMLElement | null = null
+const openListeners = new Set<() => void>()
+const subscribeOpen = (f: () => void) => (openListeners.add(f), () => void openListeners.delete(f))
+const tellOpen = () => { for (const f of openListeners) f() }
+
+let jumpSeq = 0
+const jumpListeners = new Set<() => void>()
+const subscribeJump = (f: () => void) => (jumpListeners.add(f), () => void jumpListeners.delete(f))
+export const useJumpSeq = () => useSyncExternalStore(subscribeJump, () => jumpSeq, () => jumpSeq)
+
+function emitJump() {
+  jumpSeq++
+  for (const f of jumpListeners) f()
+}
+
+export function openSearch() {
+  if (!isOpen) {
+    restoreEl = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    isOpen = true
+    feel("open")
+    tellOpen()
+  }
+}
+
+export function closeSearch(restoreFocus = true) {
+  if (!isOpen) return
+  const target = restoreEl
+  restoreEl = null
+  isOpen = false
+  feel("close")
+  tellOpen()
+  if (restoreFocus && target && target.isConnected) {
+    requestAnimationFrame(() => { if (target.isConnected) target.focus() })
+  }
+}
+
+const isApple = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
+
+// ==========================================================================
+// 2. RESULT TYPES, ICONS & LOCAL MATCHING
+// ==========================================================================
+
+export type SearchGroupKind = "move" | "quest" | "hero" | "setting" | "message" | "task" | "result" | "tavern" | "memory"
+
+const GROUP_LABELS: Record<SearchGroupKind, string> = {
+  move: "Moves",
+  quest: "Quests",
+  hero: "Heroes",
+  setting: "Settings",
+  message: "Messages",
+  task: "Tasks",
+  result: "Results",
+  tavern: "Tavern",
+  memory: "Memory",
+}
+
+const KIND_PATHS: Record<SearchGroupKind, string> = {
+  move: "M13 2L4 14h7l-1 8 9-12h-7l1-8z",
+  quest: "M5 21V3 M5 4h14l-4 4.5 4 4.5H5",
+  hero: "M12 3l8 4v6c0 4.5-3.4 7.5-8 9-4.6-1.5-8-4.5-8-9V7l8-4z",
+  setting: "M12 2l3 3h4v4l3 3-3 3v4h-4l-3 3-3-3H5v-4l-3-3 3-3V5h4z M12 9l3 3-3 3-3-3z",
+  message: "M3 4h18v13h-9l-6 4v-4H3z",
+  task: "M4 7h4v4H4z M12 9h8 M4 15h4v4H4z M12 17h8",
+  result: "M12 2.5L21.5 12 12 21.5 2.5 12z M8.5 12.2l2.4 2.4 4.8-4.8",
+  tavern: "M5 5h14v11H5z M8 9h8 M8 12.5h5 M9 16v4 M15 16v4",
+  memory: "M12 3l8 9-8 9-8-9z M12 8.5v7 M8.5 12h7",
+}
+
+function SearchGlyph({ size = 16, className }: { size?: number; className?: string }) {
+  return (
+    <svg className={`gk-icon${className ? ` ${className}` : ""}`} width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M10.5 4a6.5 6.5 0 100 13 6.5 6.5 0 000-13z M15.5 15.5L20.5 20.5" />
+    </svg>
+  )
+}
+
+function KindGlyph({ kind, size = 15 }: { kind: SearchGroupKind; size?: number }) {
+  return (
+    <svg className="gk-icon sr-hit-icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <path d={KIND_PATHS[kind]} />
+    </svg>
+  )
+}
+
+export function SearchTrigger({ label = "Search or move…" }: { label?: string }) {
+  return (
+    <div className="sr-trigger-wrap">
+      <button type="button" className="sr-trigger" onClick={openSearch} aria-label="Search">
+        <SearchGlyph size={15} />
+        <span className="sr-trigger-text">{label}</span>
+        <kbd className="sr-trigger-kbd">{isApple ? "⌘K" : "Ctrl K"}</kbd>
+      </button>
+    </div>
+  )
+}
+
+type SearchEntry = {
+  id: string
+  kind: SearchGroupKind
+  title: string
+  snippet: string
+  marks?: [number, number][]
+  badge?: string
+  place?: string
+  projectId?: string
+  isRoom?: boolean
+  sigil?: number
+  at?: number
+  asksFirst?: boolean
+  run: () => void
+}
+
+function fold(s: string): string {
+  return s.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "")
+}
+
+function findMarks(text: string, needle: string): [number, number][] {
+  if (!text || !needle) return []
+  const hay = fold(text)
+  const q = fold(needle)
+  const idx = hay.indexOf(q)
+  if (idx < 0) return []
+  return [[idx, idx + q.length]]
+}
+
+function Snippet({ text, marks }: { text: string; marks?: [number, number][] }) {
+  if (!text) return null
+  if (!marks || !marks.length) return <p className="sr-snip">{text}</p>
+  const parts: ReactNode[] = []
+  let pos = 0
+  for (let i = 0; i < marks.length; i++) {
+    const [rawS, rawE] = marks[i]!
+    const s = Math.max(pos, Math.min(text.length, rawS))
+    const e = Math.max(s, Math.min(text.length, rawE))
+    if (s > pos) parts.push(text.slice(pos, s))
+    if (e > s) parts.push(<mark key={i}>{text.slice(s, e)}</mark>)
+    pos = e
+  }
+  if (pos < text.length) parts.push(text.slice(pos))
+  return <p className="sr-snip">{parts}</p>
+}
+
+// ==========================================================================
+// 3. INSTANT LOCAL SEARCH & COMMAND MOVES ENGINE
+// ==========================================================================
+
+type MoveVerb = "pause" | "resume" | "go" | "push" | "again" | "anyway" | "stop" | "open"
+
+const VERB_MATCHERS: { verb: MoveVerb; re: RegExp; label: string; asksFirst?: boolean; allowed: (q: Quest) => boolean }[] = [
+  { verb: "pause", re: /^pause\s+(?:quest\s+|q|#)?(.+)$/i, label: "Pause", allowed: q => !over(q) && q.state !== "paused" },
+  { verb: "resume", re: /^(?:resume|unpause)\s+(?:quest\s+|q|#)?(.+)$/i, label: "Resume", allowed: q => q.state === "paused" },
+  { verb: "go", re: /^(?:go|approve|start)\s+(?:quest\s+|q|#)?(.+)$/i, label: "Go", allowed: q => q.state === "asking" },
+  { verb: "push", re: /^(?:push|ship|live)\s+(?:quest\s+|q|#)?(.+)$/i, label: "Push live", allowed: q => q.state === "push?" },
+  { verb: "again", re: /^(?:retry|again|try again)\s+(?:quest\s+|q|#)?(.+)$/i, label: "Try again", allowed: q => q.state === "stuck" },
+  { verb: "anyway", re: /^(?:anyway|start anyway)\s+(?:quest\s+|q|#)?(.+)$/i, label: "Start anyway", allowed: q => q.state === "working" && !q.anyway && !!q.behind?.length },
+  { verb: "stop", re: /^(?:stop|cancel|abort)\s+(?:quest\s+|q|#)?(.+)$/i, label: "Stop", asksFirst: true, allowed: q => !over(q) },
+  { verb: "open", re: /^(?:open|jump|show)\s+(?:quest\s+|q|#)(\d+)$/i, label: "Open", allowed: () => true },
+]
+
+export function buildLocalEntries(opts: {
+  query: string
+  live: State
+  project?: Project
+  room?: Room
+  searchAll: boolean
+  onNavigate: (dest: string) => void
+  onOrder: (name: string, body: object) => boolean
+  onQuota?: () => void
+}): SearchEntry[] {
+  const { query, live, project, room, searchAll, onNavigate, onOrder, onQuota } = opts
+  const guest = live.me?.role === "guest"
+  const raw = query.trim()
+  const qNorm = fold(raw)
+  const out: SearchEntry[] = []
+
+  const activeProjects = guest ? [] : live.project.filter(p => !p.archived).sort((a, b) => a.name.localeCompare(b.name))
+  const activeRooms = live.room.filter(r => !r.archived).sort((a, b) => a.name.localeCompare(b.name))
+  const projectMap = new Map(live.project.map(p => [p.id, p]))
+  const roomMap = new Map(live.room.map(r => [r.id, r]))
+
+  const scopeQuests = live.quest.filter(q => {
+    if (guest) return !!q.room && activeRooms.some(r => r.id === q.room)
+    const p = projectMap.get(q.project)
+    if (p?.archived) return false
+    if (!searchAll) {
+      if (room) return q.room === room.id
+      if (project) return q.project === project.id
+    }
+    return true
+  })
+
+  // --- A. MOVES (commands) ---
+  if (!guest) {
+    // A1. Quest command verbs ("pause quest 14", "resume 14", "go 12", "push 8", "stop 14")
+    if (raw) {
+      for (const vm of VERB_MATCHERS) {
+        const m = vm.re.exec(raw)
+        if (!m) continue
+        const target = m[1]!.trim()
+        const numMatch = /^#?q?(\d+)$/i.exec(target)
+        const targetNum = numMatch ? Number(numMatch[1]) : undefined
+        const targetNorm = fold(target)
+        const matched = live.quest
+          .filter(q => !projectMap.get(q.project)?.archived && vm.allowed(q))
+          .filter(q => (targetNum !== undefined ? q.n === targetNum : fold(q.title).includes(targetNorm)))
+          .slice(0, 5)
+
+        for (const q of matched) {
+          const pName = projectMap.get(q.project)?.name ?? ""
+          const r = q.room ? roomMap.get(q.room) : undefined
+          const dest = questPath(q, r)
+          out.push({
+            id: `move:q:${vm.verb}:${q.id}`,
+            kind: "move",
+            title: `${vm.label} Quest #${q.n}: ${q.title}`,
+            snippet: vm.verb === "open" ? `Jump straight to Quest #${q.n} in ${pName}.` : `Run "${vm.label}" on Quest #${q.n} (${q.state}) in ${pName}.`,
+            badge: vm.asksFirst ? "Confirm" : "Move",
+            place: pName,
+            projectId: q.project,
+            asksFirst: vm.asksFirst,
+            run: () => {
+              if (vm.verb === "open") {
+                onNavigate(dest)
+              } else if (onOrder("quest", { id: q.id, what: vm.verb })) {
+                feel("send")
+                pushToast(`${vm.label}: Quest #${q.n} ${q.title}`, { tone: vm.verb === "stop" ? "wait" : "run" })
+              }
+            },
+          })
+        }
+      }
+
+      // A2. Server pause/resume commands ("pause server north", "use server south")
+      const srvMatch = /^(pause|use|resume)\s+(?:server|machine)\s+(.+)$/i.exec(raw)
+      if (srvMatch) {
+        const verb = srvMatch[1]!.toLowerCase()
+        const want = fold(srvMatch[2]!.trim())
+        const wantOn = verb !== "pause"
+        for (const s of live.server) {
+          if (!fold(s.id).includes(want) || s.on === wantOn) continue
+          out.push({
+            id: `move:srv:${verb}:${s.id}`,
+            kind: "move",
+            title: `${wantOn ? "Use" : "Pause"} server ${s.id}`,
+            snippet: wantOn ? `Re-enable ${s.id} for work.` : `Pause ${s.id} so no new turns start on it.`,
+            badge: "Move",
+            run: () => {
+              if (onOrder("server", { id: s.id, on: wantOn })) {
+                feel("send")
+                pushToast(`${wantOn ? "Resumed" : "Paused"} server ${s.id}`, { tone: "run" })
+              }
+            },
+          })
+        }
+      }
+    }
+
+    // A3. Navigation moves ("open servers", "open world", "open settings", "open quota", "add workspace", "open <God>")
+    const navMoves: { id: string; title: string; snippet: string; keywords: string; run: () => void }[] = [
+      { id: "move:nav:world", title: "Open All Gods (World)", snippet: "See all Gods, what needs you, agents at work and what went live today.", keywords: "open world all gods overview home dashboard", run: () => onNavigate("") },
+      { id: "move:nav:servers", title: "Open Servers", snippet: "Base machines, load, active agents, rented machines and today's orders.", keywords: "open servers machines pool base load rented cpu", run: () => onNavigate("servers") },
+      { id: "move:nav:quota", title: "Open Quota", snippet: "Check model limits and active fallbacks.", keywords: "open quota limits budget usage models", run: () => { if (onQuota) onQuota(); else if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("ichor:open-quota")) } },
+      { id: "move:nav:settings", title: "Open Settings", snippet: "Device appearance, effects, sound, notifications and archived spaces.", keywords: "open settings preferences theme sound notifications", run: () => onNavigate("settings") },
+      { id: "move:nav:add-ws", title: "Add a workspace", snippet: "Connect a new Git repository and wake its God.", keywords: "add workspace new god repo repository clone", run: () => onNavigate("settings/add") },
+    ]
+    for (const p of activeProjects) {
+      navMoves.push(
+        { id: `move:god:${p.id}`, title: `Open ${p.name}`, snippet: `Jump to ${p.name} chat and quest board.`, keywords: `open ${p.name} god chat workspace`, run: () => onNavigate(`w/${p.id}`) },
+        { id: `move:god:${p.id}:board`, title: `Open ${p.name} Quests`, snippet: `Open the quest board for ${p.name}.`, keywords: `open ${p.name} board quests`, run: () => onNavigate(`w/${p.id}/board`) },
+        { id: `move:god:${p.id}:leaders`, title: `Open ${p.name} Heroes`, snippet: `View Leaders, memory and skills for ${p.name}.`, keywords: `open ${p.name} leaders heroes`, run: () => onNavigate(`w/${p.id}/leaders`) },
+        { id: `move:god:${p.id}:history`, title: `Open ${p.name} History`, snippet: `Review delivered quests and timings for ${p.name}.`, keywords: `open ${p.name} history timings`, run: () => onNavigate(`w/${p.id}/history`) },
+      )
+    }
+    if (qNorm) {
+      const tokens = qNorm.split(/\s+/).filter(Boolean)
+      for (const nm of navMoves) {
+        const hay = fold(`${nm.title} ${nm.keywords}`)
+        if (tokens.every(t => hay.includes(t))) {
+          out.push({
+            id: nm.id,
+            kind: "move",
+            title: nm.title,
+            snippet: nm.snippet,
+            badge: "Move",
+            run: nm.run,
+          })
+        }
+      }
+    }
+  } else if (qNorm) {
+    // Guest-safe navigation moves
+    for (const r of activeRooms) {
+      const hay = fold(`open room ${r.name}`)
+      if (qNorm.split(/\s+/).every(t => hay.includes(t))) {
+        out.push({
+          id: `move:room:${r.id}`,
+          kind: "move",
+          title: `Open ${r.name}`,
+          snippet: "Jump to this shared room.",
+          badge: "Move",
+          isRoom: true,
+          run: () => onNavigate(`r/${r.id}`),
+        })
+      }
+    }
+  }
+
+  if (!qNorm) return out
+
+  const tokens = qNorm.split(/\s+/).filter(Boolean)
+  const qNumMatch = /^(?:#|q|quest\s*)(\d+)$/i.exec(raw)
+  const qNum = qNumMatch ? Number(qNumMatch[1]) : undefined
+
+  // --- B. LOCAL QUESTS (0ms, works offline too) ---
+  for (const q of scopeQuests) {
+    const pName = q.room ? (roomMap.get(q.room)?.name ?? "Room") : (projectMap.get(q.project)?.name ?? "")
+    const hay = fold(`#${q.n} q${q.n} ${q.title} ${q.goal} ${q.state} ${q.built ?? ""}`)
+    const match = (qNum !== undefined && q.n === qNum) || tokens.every(t => hay.includes(t))
+    if (!match) continue
+    const r = q.room ? roomMap.get(q.room) : undefined
+    const dest = guest ? `r/${q.room}/board/${q.id}` : questPath(q, r)
+    const snip = q.built || q.goal
+    out.push({
+      id: `local:quest:${q.id}`,
+      kind: "quest",
+      title: `Quest #${q.n}: ${q.title}`,
+      snippet: snip,
+      marks: findMarks(snip, raw),
+      badge: q.state,
+      place: pName,
+      projectId: q.room ? undefined : q.project,
+      isRoom: !!q.room,
+      at: q.ended ?? q.at,
+      run: () => onNavigate(dest),
+    })
+  }
+
+  // --- C. HEROES / LEADERS (owner only) ---
+  if (!guest) {
+    for (const l of live.leader) {
+      const p = projectMap.get(l.project)
+      if (!p || p.archived) continue
+      if (!searchAll && project && !room && l.project !== project.id) continue
+      const memText = l.memory.map(m => m.text).join(" ")
+      const skillText = l.skills.map(s => `${s.name} ${s.text}`).join(" ")
+      const hay = fold(`${l.name} ${l.field} hero leader level ${l.level} ${memText} ${skillText}`)
+      if (!tokens.every(t => hay.includes(t))) continue
+      const snip = `${l.field} · Level ${l.level} · ${l.delivered} delivered${l.archived ? " · Archived" : ""}`
+      out.push({
+        id: `local:hero:${l.id}`,
+        kind: "hero",
+        title: l.name,
+        snippet: snip,
+        marks: findMarks(snip, raw),
+        badge: `Lv ${l.level}`,
+        place: p.name,
+        projectId: p.id,
+        sigil: l.avatar,
+        run: () => onNavigate(`w/${l.project}/leaders/${l.id}`),
+      })
+    }
+  }
+
+  // --- D. SETTINGS ---
+  const settingsItems: { id: string; title: string; snippet: string; keywords: string; ownerOnly?: boolean; dest: string }[] = [
+    { id: "set:device", title: "Device settings", snippet: "Theme, notifications, effects strength and sound.", keywords: "settings device theme dark light sound effects notifications voice", dest: "settings" },
+    { id: "set:effects", title: "Effects & sound", snippet: "Adjust game feel strength (None, Calm, Strong, Wild) and audio.", keywords: "effects sound audio mute volume feel strength calm strong wild haptics", dest: "settings" },
+    { id: "set:notify", title: "Notifications", snippet: "Push alerts when a quest needs you or goes live.", keywords: "notifications push alerts bell badge", dest: "settings" },
+    { id: "set:add", title: "Add a workspace", snippet: "Connect a Git repository to create a new God.", keywords: "add workspace repository git new god", ownerOnly: true, dest: "settings/add" },
+    { id: "set:archived", title: "Archived workspaces & rooms", snippet: "Restore archived workspaces or rooms.", keywords: "archived restore bring back hidden", ownerOnly: true, dest: "settings" },
+    { id: "set:servers", title: "Servers & rented limits", snippet: "Manage own machines, Agent 37 renting, spend caps and sleep timers.", keywords: "servers machines rented agent37 budget limits cpu memory disk ssh", ownerOnly: true, dest: "servers" },
+  ]
+  if (!guest && project) {
+    settingsItems.push(
+      { id: `set:ws:${project.id}:models`, title: `${project.name} — Models & routing`, snippet: "Configure God, Leader, Party, Judge and Helper models.", keywords: `${project.name} models routing fallback tier god leader judge`, ownerOnly: true, dest: `w/${project.id}/setup` },
+      { id: `set:ws:${project.id}:logo`, title: `${project.name} — Workspace logo`, snippet: "Choose or upload the workspace icon.", keywords: `${project.name} logo icon picture avatar`, ownerOnly: true, dest: `w/${project.id}/setup` },
+      { id: `set:ws:${project.id}:care`, title: `${project.name} — Nightly care & memory`, snippet: "Run tidy/improve care routines and manage God memory.", keywords: `${project.name} care tidy improve memory habits routines`, ownerOnly: true, dest: `w/${project.id}/setup` },
+    )
+  }
+  for (const s of settingsItems) {
+    if (s.ownerOnly && guest) continue
+    const hay = fold(`${s.title} ${s.snippet} ${s.keywords}`)
+    if (!tokens.every(t => hay.includes(t))) continue
+    out.push({
+      id: s.id,
+      kind: "setting",
+      title: s.title,
+      snippet: s.snippet,
+      marks: findMarks(s.snippet, raw),
+      badge: "Setting",
+      run: () => onNavigate(s.dest),
+    })
+  }
+
+  // --- E. LOCAL MESSAGES (0ms, works offline too) ---
+  const scopeMsgs = live.message
+    .filter(m => {
+      if (guest) return !!m.room && activeRooms.some(r => r.id === m.room)
+      if (!searchAll) {
+        if (room) return m.room === room.id
+        if (project) return m.project === project.id && !m.room
+      }
+      return !projectMap.get(m.project)?.archived
+    })
+    .sort((a, b) => b.at - a.at)
+
+  let msgCount = 0
+  for (const m of scopeMsgs) {
+    if (msgCount >= 12) break
+    if (!m.text) continue
+    const hay = fold(m.text)
+    if (!tokens.every(t => hay.includes(t))) continue
+    msgCount++
+    const pName = m.room ? (roomMap.get(m.room)?.name ?? "Room") : (projectMap.get(m.project)?.name ?? "")
+    const who = m.from === "god" ? "God" : m.from === "you" ? "You" : (live.user.find(u => u.id === m.by)?.name ?? "Guest")
+    const dest = m.room ? `r/${m.room}/chat/${m.id}` : `w/${m.project}/chat/${m.id}`
+    out.push({
+      id: `local:msg:${m.id}`,
+      kind: "message",
+      title: `${who} in ${pName}`,
+      snippet: m.text.slice(0, 160),
+      marks: findMarks(m.text.slice(0, 160), raw),
+      place: pName,
+      projectId: m.room ? undefined : m.project,
+      isRoom: !!m.room,
+      at: m.at,
+      run: () => onNavigate(dest),
+    })
+  }
+
+  return out
+}
+
+// ==========================================================================
+// 4. SEARCH PANEL COMPONENT
+// ==========================================================================
+
+export type SearchPanelProps = {
+  project?: Project
+  room?: Room
+  live?: State
+  onOpenQuota?: () => void
+}
+
+export function SearchPanel({ project, room, live: propLive, onOpenQuota }: SearchPanelProps) {
+  const open = useSyncExternalStore(subscribeOpen, () => isOpen, () => isOpen)
+  const liveStore = useLive()
+  const live = propLive ?? liveStore
+  const guest = live.me?.role === "guest"
+
+  const [query, setQuery] = useState("")
+  const [searchAll, setSearchAll] = useState(false)
+  const [serverHits, setServerHits] = useState<Hit[]>([])
+  const [searching, setSearching] = useState(false)
+  const [active, setActive] = useState(0)
+  const [armedId, setArmedId] = useState<string | undefined>()
+  const [vvHeight, setVvHeight] = useState<number | undefined>()
+
+  const inputRef = useRef<HTMLInputElement>(null)
+  const askRef = useRef(0)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  const listboxId = useId()
+  const baseOptId = useId()
+
+  // Global Ctrl+K / Cmd+K (anywhere) and `/` (when not typing in a field).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault()
+        if (isOpen) {
+          inputRef.current?.focus()
+          inputRef.current?.select()
+        } else {
+          openSearch()
+        }
+      } else if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && !isOpen) {
+        const el = e.target as Element | null
+        if (!el?.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) {
+          e.preventDefault()
+          openSearch()
+        }
+      } else if (e.key === "Escape" && isOpen) {
+        e.preventDefault()
+        e.stopPropagation()
+        closeSearch(true)
+      }
+    }
+    addEventListener("keydown", onKey, true)
+    return () => removeEventListener("keydown", onKey, true)
+  }, [])
+
+  // Focus input and reset scope when opened.
+  useEffect(() => {
+    if (!open) return
+    setSearchAll(false)
+    setArmedId(undefined)
+    const raf = requestAnimationFrame(() => {
+      inputRef.current?.focus()
+      inputRef.current?.select()
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [open])
+
+  // Track mobile virtual keyboard height via visualViewport while open.
+  useEffect(() => {
+    if (!open) { setVvHeight(undefined); return }
+    const vv = window.visualViewport
+    if (!vv) return
+    const sync = () => setVvHeight(Math.round(vv.height))
+    sync()
+    vv.addEventListener("resize", sync)
+    return () => vv.removeEventListener("resize", sync)
+  }, [open])
+
+  // Subscribe to server deep search answers, dropping stale ones.
+  useEffect(() => onFound(res => {
+    if (res.ask !== askRef.current) return
+    setServerHits(res.hits)
+    setSearching(false)
+  }), [])
+
+  const canWiden =
+    !guest &&
+    !!(room || project) &&
+    live.project.filter(p => !p.archived).length + live.room.filter(r => !r.archived).length > 1
+
+  const scopeRoom = !guest && !searchAll ? room?.id : undefined
+  const scopeProject = !guest && !searchAll && !room ? project?.id : undefined
+
+  // Debounced server deep search (120ms) for full history, task briefs, results, tavern, memory.
+  useEffect(() => {
+    clearTimeout(timerRef.current)
+    if (!open) return
+    const trimmed = query.trim()
+    setActive(0)
+    setArmedId(undefined)
+    if (!trimmed) {
+      askRef.current++
+      setServerHits([])
+      setSearching(false)
+      return
+    }
+    if (live.state !== "open") {
+      setSearching(false)
+      return
+    }
+    timerRef.current = setTimeout(() => {
+      const ask = ++askRef.current
+      const payload: { ask: number; text: string; project?: string; room?: string } = { ask, text: trimmed }
+      if (scopeRoom) payload.room = scopeRoom
+      else if (scopeProject) payload.project = scopeProject
+      setSearching(order("search", payload))
+    }, 120)
+    return () => clearTimeout(timerRef.current)
+  }, [open, query, live.state, scopeRoom, scopeProject])
+
+  const projectNames = useMemo(() => new Map(live.project.map(p => [p.id, p.name])), [live.project])
+  const roomNames = useMemo(() => new Map(live.room.map(r => [r.id, r.name])), [live.room])
+
+  const navigate = (dest: string) => {
+    closeSearch(false)
+    go(dest)
+    emitJump()
+  }
+
+  const destForServerHit = (hit: Hit): string => {
+    if (hit.kind === "message") {
+      return hit.room ? `r/${hit.room}/chat/${hit.id}` : `w/${hit.project}/chat/${hit.id}`
+    }
+    if (hit.kind === "quest" || hit.kind === "task" || hit.kind === "result") {
+      const qid = hit.quest ?? hit.id
+      if (guest) return `r/${hit.room}/board/${qid}`
+      const q = live.quest.find(x => x.id === qid)
+      const r = hit.room ? live.room.find(x => x.id === hit.room) : undefined
+      const base = q ? questPath(q, r) : hit.room ? `r/${hit.room}/quest/${qid}` : `w/${hit.project}/quest/${qid}`
+      if (hit.kind === "task") return `${base}/task/${encodeURIComponent(hit.id)}`
+      if (hit.kind === "result") {
+        return hit.id.startsWith("task:")
+          ? `${base}/task/${encodeURIComponent(hit.id.slice(5))}`
+          : `${base}/result`
+      }
+      if (
+        q?.plan?.summary &&
+        query.trim() &&
+        q.plan.summary.toLowerCase().includes(query.trim().toLowerCase()) &&
+        ![q.title, q.goal, ...(q.words ?? [])].some(s => s.toLowerCase().includes(query.trim().toLowerCase()))
+      ) {
+        return `${base}/plan`
+      }
+      return base
+    }
+    if (hit.kind === "tavern") return `w/${hit.project}/tavern/${hit.id}`
+    if (hit.kind === "memory") {
+      const leaderId =
+        hit.leader ??
+        live.leader.find(
+          l => l.project === hit.project && (l.memory.some(m => m.id === hit.id) || l.skills.some(s => s.id === hit.id)),
+        )?.id
+      return leaderId ? `w/${hit.project}/leaders/${leaderId}` : `w/${hit.project}/setup`
+    }
+    return ""
+  }
+
+  const { groups, flat } = useMemo(() => {
+    const local = buildLocalEntries({
+      query,
+      live,
+      project,
+      room,
+      searchAll,
+      onNavigate: navigate,
+      onOrder: order,
+      onQuota: () => {
+        closeSearch(false)
+        if (onOpenQuota) onOpenQuota()
+        else if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("ichor:open-quota"))
+      },
+    })
+
+    // Merge server hits while deduplicating local quests & messages by ID.
+    const seenQuestIds = new Set<string>()
+    const seenMsgIds = new Set<string>()
+    for (const e of local) {
+      if (e.id.startsWith("local:quest:")) seenQuestIds.add(e.id.slice(12))
+      if (e.id.startsWith("local:msg:")) seenMsgIds.add(e.id.slice(10))
+    }
+
+    const merged: SearchEntry[] = [...local]
+    for (let i = 0; i < serverHits.length; i++) {
+      const h = serverHits[i]!
+      if (h.kind === "quest" && seenQuestIds.has(h.id)) continue
+      if (h.kind === "message" && seenMsgIds.has(h.id)) continue
+      const place = h.room ? (roomNames.get(h.room) ?? "Room") : (projectNames.get(h.project) ?? "")
+      const title = h.kind === "quest" && h.n !== undefined ? `Quest #${h.n}: ${h.title}` : h.title
+      const badge = (h.kind === "task" || h.kind === "result") && h.n !== undefined ? `Q${h.n}` : undefined
+      merged.push({
+        id: `srv:${h.kind}:${h.project}:${h.id}:${i}`,
+        kind: h.kind as HitKind,
+        title,
+        snippet: h.text,
+        marks: h.marks,
+        badge,
+        place,
+        projectId: h.room ? undefined : h.project,
+        isRoom: !!h.room,
+        at: h.at > 0 ? h.at : undefined,
+        run: () => {
+          const dest = destForServerHit(h)
+          if (dest) navigate(dest)
+        },
+      })
+    }
+
+    const orderKinds: SearchGroupKind[] = ["move", "quest", "hero", "setting", "message", "task", "result", "tavern", "memory"]
+    const byKind = new Map<SearchGroupKind, SearchEntry[]>()
+    for (const item of merged) {
+      let arr = byKind.get(item.kind)
+      if (!arr) byKind.set(item.kind, arr = [])
+      arr.push(item)
+    }
+
+    const grouped: { kind: SearchGroupKind; items: { entry: SearchEntry; index: number }[] }[] = []
+    const ordered: SearchEntry[] = []
+    for (const k of orderKinds) {
+      const list = byKind.get(k)
+      if (!list?.length) continue
+      const items = list.map(entry => {
+        const index = ordered.length
+        ordered.push(entry)
+        return { entry, index }
+      })
+      grouped.push({ kind: k, items })
+    }
+    return { groups: grouped, flat: ordered }
+  }, [query, live, project, room, searchAll, serverHits, projectNames, roomNames])
+
+  const safeActive = flat.length ? Math.min(active, flat.length - 1) : -1
+  const activeOptionId = safeActive >= 0 ? `${baseOptId}-${safeActive}` : undefined
+
+  useEffect(() => {
+    if (!open || !activeOptionId) return
+    document.getElementById(activeOptionId)?.scrollIntoView({ block: "nearest" })
+  }, [open, activeOptionId])
+
+  if (!open) return null
+
+  const trimmed = query.trim()
+  const disconnected = live.state !== "open"
+  const currentScopeName = room ? room.name : project?.name ?? ""
+  const placeholder = guest
+    ? (live.room.length === 1 ? `Search ${live.room[0]!.name}` : "Search your rooms")
+    : searchAll
+      ? "Search all Gods, heroes, settings or run a move…"
+      : currentScopeName
+        ? `Search ${currentScopeName}, or type “pause quest 14” / “open servers”…`
+        : "Search quests, heroes, settings or type a move…"
+
+  const executeEntry = (entry: SearchEntry) => {
+    if (entry.asksFirst && armedId !== entry.id) {
+      setArmedId(entry.id)
+      feel("arm")
+      return
+    }
+    setArmedId(undefined)
+    entry.run()
+    if (entry.kind === "move") closeSearch(true)
+  }
+
+  const onInputKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown" || (e.ctrlKey && e.key.toLowerCase() === "n")) {
+      if (!flat.length) return
+      e.preventDefault()
+      setArmedId(undefined)
+      setActive(i => (i + 1) % flat.length)
+    } else if (e.key === "ArrowUp" || (e.ctrlKey && e.key.toLowerCase() === "p")) {
+      if (!flat.length) return
+      e.preventDefault()
+      setArmedId(undefined)
+      setActive(i => (i - 1 + flat.length) % flat.length)
+    } else if (e.key === "Tab" && canWiden) {
+      e.preventDefault()
+      setSearchAll(v => !v)
+    } else if (e.key === "Enter") {
+      if (safeActive >= 0 && flat[safeActive]) {
+        e.preventDefault()
+        executeEntry(flat[safeActive]!)
+      }
+    } else if (e.key === "Escape") {
+      e.preventDefault()
+      e.stopPropagation()
+      if (armedId) setArmedId(undefined)
+      else closeSearch(true)
+    }
+  }
+
+  const firstActiveQuest = !guest ? live.quest.find(q => !over(q) && q.state !== "paused") : undefined
+  const quickExamples = guest
+    ? ["settings", "notifications"]
+    : [
+        "open servers",
+        "open world",
+        ...(firstActiveQuest ? [`pause quest ${firstActiveQuest.n}`] : []),
+        "effects",
+        "add workspace",
+      ]
+
+  return (
+    <div className="sr-back" onMouseDown={e => { if (e.target === e.currentTarget) closeSearch(true) }}>
+      <div
+        className="sr-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Search and moves"
+        style={vvHeight ? { ["--sr-vh" as string]: `${vvHeight}px` } : undefined}
+      >
+        <div className="sr-head">
+          <SearchGlyph size={17} className="sr-head-icon" />
+          <input
+            ref={inputRef}
+            autoFocus
+            className="sr-input"
+            type="text"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={flat.length > 0}
+            aria-controls={listboxId}
+            aria-activedescendant={activeOptionId}
+            aria-label="Search"
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            maxLength={200}
+            placeholder={placeholder}
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            onKeyDown={onInputKey}
+          />
+          {query && (
+            <button
+              type="button"
+              className="sr-clear"
+              aria-label="Clear search"
+              onClick={() => { setQuery(""); inputRef.current?.focus() }}
+            >
+              <Glyph name="close" size={15} />
+            </button>
+          )}
+          <Button kind="quiet" size="sm" onClick={() => closeSearch(true)}>Close</Button>
+        </div>
+
+        <div className="sr-bar">
+          {canWiden ? (
+            <div className="sr-scope" role="group" aria-label="Search scope">
+              <button type="button" className="sr-scope-btn" aria-pressed={!searchAll} onClick={() => { setSearchAll(false); inputRef.current?.focus() }}>
+                {currentScopeName}
+              </button>
+              <button type="button" className="sr-scope-btn" aria-pressed={searchAll} onClick={() => { setSearchAll(true); inputRef.current?.focus() }}>
+                All Gods
+              </button>
+            </div>
+          ) : (
+            <span style={{ fontSize: 12, color: "var(--dim)" }}>
+              {guest ? "Your rooms" : "All Gods, heroes, settings & moves"}
+            </span>
+          )}
+          <div className="sr-hints" aria-hidden="true">
+            <span><kbd className="gk-kbd">↑↓</kbd> pick</span>
+            <span><kbd className="gk-kbd">↵</kbd> run</span>
+            {canWiden && <span><kbd className="gk-kbd">Tab</kbd> scope</span>}
+            <span><kbd className="gk-kbd">Esc</kbd> close</span>
+          </div>
+        </div>
+
+        <div className="sr-body">
+          {disconnected && (
+            <div className="sr-offline-bar" role="status">
+              <Tag tone="wait">Offline</Tag>
+              <span>Searching loaded quests, messages, heroes, settings and navigation locally.</span>
+            </div>
+          )}
+
+          {!trimmed && (
+            <div className="sr-quick">
+              <p className="sr-status" style={{ padding: "10px 10px 4px", textAlign: "left" }}>
+                {guest
+                  ? "Search messages, quests and settings in your rooms."
+                  : "Type a quest number, hero, message, setting, or a command move."}
+              </p>
+              <div className="sr-quick-chips" aria-label="Try a move">
+                {quickExamples.map(ex => (
+                  <button
+                    key={ex}
+                    type="button"
+                    className="sr-chip"
+                    onClick={() => {
+                      feel("tick")
+                      setQuery(ex)
+                      inputRef.current?.focus()
+                    }}
+                  >
+                    {ex}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {trimmed && searching && !flat.length && !disconnected && (
+            <p className="sr-status" role="status">Searching…</p>
+          )}
+
+          {trimmed && !searching && !flat.length && (
+            <p className="sr-status" role="status">Nothing found for “{trimmed}”.</p>
+          )}
+
+          {flat.length > 0 && (
+            <>
+              {searching && !disconnected && <p className="sr-updating" role="status">Checking full history…</p>}
+              <div id={listboxId} className="sr-results" role="listbox" aria-label="Search results">
+                {groups.map(g => {
+                  const labelId = `${baseOptId}-g-${g.kind}`
+                  return (
+                    <div key={g.kind} className="sr-group" role="group" aria-labelledby={labelId}>
+                      <div id={labelId} className="sr-group-head" data-kind={g.kind} role="presentation">
+                        <KindGlyph kind={g.kind} size={13} />
+                        <span>{GROUP_LABELS[g.kind]}</span>
+                        <small>{g.items.length}</small>
+                      </div>
+                      {g.items.map(({ entry, index }) => {
+                        const selected = index === safeActive
+                        const armed = armedId === entry.id
+                        return (
+                          <div
+                            key={entry.id}
+                            id={`${baseOptId}-${index}`}
+                            className="sr-hit"
+                            role="option"
+                            aria-selected={selected}
+                            data-active={selected || undefined}
+                            data-move={entry.kind === "move" || undefined}
+                            data-armed={armed || undefined}
+                            onMouseMove={() => { if (active !== index) setActive(index) }}
+                            onClick={() => executeEntry(entry)}
+                          >
+                            {entry.sigil !== undefined ? (
+                              <SigilFrame sigil={entry.sigil} kind="leader" tone={selected ? "run" : "calm"} size={24} />
+                            ) : (
+                              <KindGlyph kind={entry.kind} size={15} />
+                            )}
+                            <div className="sr-hit-main">
+                              <div className="sr-hit-top">
+                                <b className="sr-hit-title">
+                                  {armed ? `Press again to confirm: ${entry.title}` : entry.title}
+                                </b>
+                                <span className="sr-hit-meta">
+                                  {entry.badge && (
+                                    <Tag tone={entry.kind === "move" ? (entry.asksFirst ? "bad" : "you") : "calm"}>
+                                      {armed ? "Confirm" : entry.badge}
+                                    </Tag>
+                                  )}
+                                  {entry.place && (
+                                    <span className="sr-hit-place">
+                                      {!entry.isRoom && entry.projectId && (
+                                        <Tile kind="workspace" id={entry.projectId} size={15} surface={selected ? "raise" : "ground"} />
+                                      )}
+                                      <span>{entry.place}</span>
+                                    </span>
+                                  )}
+                                  {entry.at !== undefined && entry.at > 0 && <time>{short(entry.at)}</time>}
+                                </span>
+                              </div>
+                              <Snippet text={entry.snippet} marks={entry.marks} />
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )
+                })}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

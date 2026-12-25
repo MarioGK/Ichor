@@ -1,0 +1,521 @@
+/* ==========================================================================
+   ICHOR GAME — Gate, Title Screen, Empty, Not Found, Notices & Share
+   True black, forged silver, arterial crimson, gold only for "You".
+   ========================================================================== */
+
+.gt-screen {
+  min-height: 100dvh;
+  width: 100%;
+  display: grid;
+  place-items: center;
+  padding: calc(20px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));
+  background: var(--ground);
+  color: var(--text);
+  overflow-y: auto;
+  position: relative;
+}
+
+/* Subtle tactical atlas grid behind the title screen (pure CSS lines, zero blur) */
+.gt-screen::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, var(--seam) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--seam) 1px, transparent 1px);
+  background-size: 48px 48px;
+  opacity: 0.24;
+}
+
+.gt-card {
+  position: relative;
+  z-index: 1;
+  width: min(480px, 100%);
+  display: grid;
+  gap: 16px;
+}
+
+.gt-hero {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 12px;
+}
+
+.gt-emblem {
+  position: relative;
+  width: 92px;
+  height: 92px;
+  display: grid;
+  place-items: center;
+}
+
+.gt-emblem img {
+  position: relative;
+  z-index: 1;
+  width: 74px;
+  height: 74px;
+  display: block;
+}
+
+.gt-emblem-ring {
+  position: absolute;
+  inset: 0;
+  border: 1.5px solid var(--blood-border);
+  transform: rotate(45deg);
+  opacity: 0.85;
+}
+
+.gt-emblem[data-live="true"] .gt-emblem-ring {
+  border-color: var(--blood);
+  animation: gtPulse 2.1s ease-in-out infinite;
+}
+
+.gt-title {
+  font-size: 26px;
+  font-weight: 760;
+  letter-spacing: 0.34em;
+  margin-right: -0.34em;
+  line-height: 1.1;
+  color: var(--text);
+}
+
+.gt-subtitle {
+  font-size: 18px;
+  font-weight: 720;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+  color: var(--text);
+}
+
+.gt-lead {
+  font-size: 14.5px;
+  line-height: 1.48;
+  color: var(--text);
+  opacity: 0.92;
+  max-width: 40ch;
+  overflow-wrap: anywhere;
+}
+
+.gt-dim {
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--dim);
+  max-width: 42ch;
+  overflow-wrap: anywhere;
+}
+
+.gt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+}
+
+.gt-pillars {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+  border-top: 1px solid var(--seam);
+  padding-top: 12px;
+}
+
+.gt-pillar {
+  display: grid;
+  gap: 2px;
+  padding: 7px 8px;
+  border: 1px solid var(--seam);
+  border-radius: 2px;
+  background: var(--plate-2);
+  text-align: left;
+  min-width: 0;
+}
+
+.gt-pillar b {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gt-pillar small {
+  font-size: 11px;
+  color: var(--dim);
+  line-height: 1.3;
+}
+
+.gt-works {
+  display: grid;
+  gap: 6px;
+  text-align: left;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--seam);
+  border-left: 3px solid var(--wait);
+  border-radius: 2px;
+  background: var(--plate-2);
+}
+
+.gt-works-head {
+  font-size: 11px;
+  font-weight: 740;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--dim);
+}
+
+.gt-works ul {
+  display: grid;
+  gap: 4px;
+  list-style: none;
+}
+
+.gt-works li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.gt-works-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  background: var(--done);
+  transform: rotate(45deg);
+}
+
+/* Opening title progress bar */
+.gt-loader {
+  width: min(220px, 100%);
+  height: 3px;
+  background: var(--seam);
+  overflow: hidden;
+  border-radius: 1px;
+}
+
+.gt-loader-bar {
+  display: block;
+  width: 42%;
+  height: 100%;
+  background: var(--blood);
+  animation: gtSweep 1.2s ease-in-out infinite;
+}
+
+/* First-start form & archived workspace list */
+.gt-inline-wrap {
+  width: 100%;
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 20px 16px;
+}
+
+.gt-form {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+}
+
+.gt-form label {
+  display: grid;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 620;
+  color: var(--dim);
+}
+
+.gt-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--seam-2);
+  border-radius: 3px;
+  background: var(--ground);
+  color: var(--text);
+  font: 500 16px/1.3 inherit;
+}
+
+.gt-input:focus {
+  outline: none;
+  border-color: var(--blood);
+}
+
+.gt-archive-list {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+}
+
+.gt-archive-item {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--plate-2);
+}
+
+.gt-archive-info {
+  flex: 1;
+  min-width: 140px;
+  display: grid;
+  gap: 2px;
+}
+
+.gt-archive-info a {
+  font-weight: 680;
+  font-size: 14.5px;
+  color: var(--text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.gt-archive-info a:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--blood);
+}
+
+.gt-archive-info small {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+/* ==========================================================================
+   NOTICES — Top floating forged banners (offline, new version, store, errors)
+   ========================================================================== */
+
+.gt-notices {
+  position: fixed;
+  z-index: 60;
+  right: 20px;
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  width: min(440px, calc(100vw - 24px));
+  display: grid;
+  gap: 7px;
+  pointer-events: none;
+}
+
+.gt-notice {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 3px;
+  border: 1px solid var(--gk-border, var(--seam-2));
+  border-left: 3px solid var(--gk-accent, var(--blood));
+  background: var(--plate);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.38;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.48);
+}
+
+.gt-notice-body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.gt-notice-sub {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.gt-notice-act {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gt-notice-dismiss {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.gt-notice-dismiss:hover {
+  color: var(--text);
+  border-color: var(--seam);
+}
+
+/* ==========================================================================
+   SHARE DIALOG — Forged plate modal for Android/iOS Share Target
+   ========================================================================== */
+
+.gt-share-back {
+  position: fixed;
+  inset: 0;
+  z-index: 75;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.68);
+}
+
+.gt-share {
+  width: min(440px, 100%);
+  max-height: min(86dvh, 620px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  outline: none;
+}
+
+.gt-share-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gt-share-head h2 {
+  font-size: 16.5px;
+  font-weight: 720;
+}
+
+.gt-share-preview {
+  display: grid;
+  gap: 8px;
+  max-height: 168px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--plate-2);
+}
+
+.gt-share-preview p {
+  font-size: 13.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.gt-share-pics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+}
+
+.gt-share-pics img {
+  width: 52px;
+  height: 52px;
+  object-fit: cover;
+  border-radius: 3px;
+  border: 1px solid var(--seam-2);
+}
+
+.gt-share-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  gap: 5px;
+  list-style: none;
+}
+
+.gt-share-row {
+  width: 100%;
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 10px;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--plate-2);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.gt-share-row:hover:not(:disabled) {
+  border-color: var(--silver);
+  background: var(--raise);
+}
+
+.gt-share-row-info {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+
+.gt-share-row-info b {
+  font-size: 14px;
+  font-weight: 660;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gt-share-row-info small {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.gt-share-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@keyframes gtPulse {
+  0%, 100% { opacity: 0.45; transform: rotate(45deg) scale(0.96); }
+  50% { opacity: 1; transform: rotate(45deg) scale(1.03); }
+}
+
+@keyframes gtSweep {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(260%); }
+}
+
+@media (max-width: 759px) {
+  .gt-pillars {
+    grid-template-columns: 1fr;
+  }
+  .gt-notices {
+    left: 12px;
+    right: 12px;
+    width: auto;
+    bottom: calc(64px + env(safe-area-inset-bottom));
+  }
+  .gt-notice-dismiss {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gt-emblem-ring,
+  .gt-loader-bar {
+    animation: none !important;
+  }
+  .gt-loader-bar {
+    width: 100%;
+    opacity: 0.65;
+  }
+}

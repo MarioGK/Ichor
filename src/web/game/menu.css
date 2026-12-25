@@ -1,0 +1,575 @@
+/* ==========================================================================
+   ICHOR GAME — Side Menu (Desktop / Phone #menu) & Bottom Phone Bar
+   Forged dark silver & arterial crimson; gold reserved solely for "Needs you".
+   ========================================================================== */
+
+.mn-rail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--ground);
+  border-right: 1px solid var(--seam);
+  color: var(--text);
+}
+
+.mn-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 58px;
+  padding: env(safe-area-inset-top) 12px 0 10px;
+  border-bottom: 1px solid var(--seam);
+}
+
+.mn-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.mn-brand:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: 2px;
+}
+
+.mn-wordmark {
+  display: flex;
+}
+
+.mn-wordmark img {
+  height: auto;
+  display: block;
+}
+
+.mn-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* World overview entry */
+.mn-world-btn {
+  width: 100%;
+  min-height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--seam);
+  border-left: 3px solid var(--silver-mid);
+  border-radius: 3px;
+  background: var(--plate);
+  color: var(--text);
+  font: 660 13.5px/1.2 inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 110ms ease, background-color 110ms ease;
+}
+
+.mn-world-btn[data-tone="you"] {
+  border-left-color: var(--gold);
+  border-color: var(--gold-border);
+  background: var(--gold-soft);
+}
+
+.mn-world-btn[data-tone="run"] {
+  border-left-color: var(--blood);
+}
+
+.mn-world-btn:hover {
+  background: var(--raise);
+  border-color: var(--silver);
+}
+
+.mn-world-btn[aria-current="page"] {
+  background: var(--raise);
+  border-color: var(--silver-bright);
+}
+
+.mn-world-body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+
+.mn-world-sub {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Section headers */
+.mn-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 2px 4px 2px 6px;
+}
+
+.mn-sec-head h2 {
+  font-size: 11px;
+  font-weight: 760;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.mn-icon-btn {
+  width: 36px;
+  height: 36px;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.mn-icon-btn:hover {
+  color: var(--text);
+  border-color: var(--seam);
+  background: var(--plate-2);
+}
+
+/* God & Room rows */
+.mn-list {
+  display: grid;
+  gap: 4px;
+  list-style: none;
+}
+
+.mn-row {
+  width: 100%;
+  min-height: 54px;
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  border-left: 3px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 100ms ease, border-color 100ms ease;
+}
+
+.mn-row:hover {
+  background: var(--plate);
+  border-color: var(--seam);
+}
+
+.mn-row[data-tone="you"] {
+  border-left-color: var(--gold);
+  background: var(--gold-soft);
+  border-color: var(--gold-border);
+}
+
+.mn-row[data-tone="run"] {
+  border-left-color: var(--blood);
+}
+
+.mn-row[aria-current="page"] {
+  background: var(--raise);
+  border-color: var(--seam-2);
+  border-left-color: var(--silver-bright);
+}
+
+.mn-row[aria-current="page"][data-tone="you"] {
+  border-left-color: var(--gold);
+}
+
+.mn-row[aria-current="page"][data-tone="run"] {
+  border-left-color: var(--blood-bright);
+}
+
+.mn-row:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: 2px;
+}
+
+.mn-row-body {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.mn-row-name {
+  font-size: 14px;
+  font-weight: 660;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mn-row-line {
+  font-size: 12px;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mn-row[data-tone="you"] .mn-row-line {
+  color: var(--gold);
+  font-weight: 640;
+}
+
+.mn-row[data-tone="run"] .mn-row-line {
+  color: var(--blood-bright);
+}
+
+.mn-row-right {
+  display: grid;
+  justify-items: end;
+  gap: 3px;
+  flex: none;
+}
+
+.mn-row-time {
+  font-size: 11px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.mn-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 2px;
+  font: 760 11px/1 var(--mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+.mn-badge[data-tone="you"] {
+  background: var(--gold);
+  color: var(--gold-ink);
+}
+
+.mn-badge[data-tone="run"] {
+  background: var(--blood);
+  color: #ffffff;
+}
+
+.mn-badge[data-tone="bad"] {
+  background: var(--bad);
+  color: #ffffff;
+}
+
+.mn-badge[data-tone="calm"] {
+  background: var(--seam);
+  color: var(--text);
+}
+
+.mn-dot {
+  width: 8px;
+  height: 8px;
+  background: var(--blood);
+  transform: rotate(45deg);
+}
+
+.mn-add {
+  width: 100%;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px dashed var(--seam-2);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--dim);
+  font: 600 13px/1.2 inherit;
+  cursor: pointer;
+}
+
+.mn-add:hover {
+  color: var(--text);
+  border-color: var(--silver);
+  background: var(--plate);
+}
+
+/* Inline new room form */
+.mn-new-room {
+  display: grid;
+  gap: 9px;
+  margin: 4px 0 6px;
+}
+
+.mn-new-room input[type="text"] {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--seam-2);
+  border-radius: 3px;
+  background: var(--ground);
+  color: var(--text);
+  font: 500 16px/1.2 inherit;
+}
+
+.mn-new-room fieldset {
+  border: 0;
+  display: grid;
+  gap: 5px;
+}
+
+.mn-new-room legend {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--dim);
+  margin-bottom: 4px;
+}
+
+.mn-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  font-size: 13.5px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.mn-check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--blood);
+  flex: none;
+}
+
+/* Footer: Servers -> Quota -> Settings */
+.mn-foot {
+  flex: none;
+  border-top: 1px solid var(--seam);
+  padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+  display: grid;
+  gap: 3px;
+  background: var(--plate);
+}
+
+.mn-foot-btn {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text);
+  font: 600 13.5px/1.2 inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.mn-foot-btn:hover {
+  background: var(--raise);
+  border-color: var(--seam);
+}
+
+.mn-foot-btn[aria-current="page"] {
+  background: var(--raise);
+  border-color: var(--seam-2);
+  border-left: 3px solid var(--blood);
+}
+
+.mn-foot-meta {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 640;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mn-foot-meta[data-tone="you"] {
+  color: var(--gold);
+}
+
+.mn-foot-meta[data-tone="bad"] {
+  color: var(--bad-bright);
+}
+
+.mn-foot-meta[data-tone="run"] {
+  color: var(--blood-bright);
+}
+
+/* Quota placeholder sheet content */
+.mn-quota-list {
+  display: grid;
+  gap: 8px;
+}
+
+.mn-quota-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--plate-2);
+  font-size: 13px;
+}
+
+/* ==========================================================================
+   PHONE BOTTOM BAR — At most 5 truthful tabs with tabular numbers
+   ========================================================================== */
+
+.mn-phonebar {
+  display: none;
+  grid-row: 2;
+  background: var(--plate);
+  border-top: 1px solid var(--seam-2);
+  padding: 3px 4px calc(3px + env(safe-area-inset-bottom));
+}
+
+.mn-phonebar[data-cols="3"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.mn-phonebar[data-cols="4"] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.mn-phonebar[data-cols="5"] {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.mn-ptab {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 50px;
+  min-width: 0;
+  padding: 4px 2px;
+  border: 0;
+  border-top: 2px solid transparent;
+  background: transparent;
+  color: var(--dim);
+  font: 640 11px/1.1 inherit;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mn-ptab:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.mn-ptab[aria-current="page"] {
+  color: var(--text);
+  border-top-color: var(--blood);
+}
+
+.mn-ptab[aria-current="page"] svg {
+  color: var(--blood-bright);
+}
+
+.mn-ptab:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: -2px;
+}
+
+.mn-ptab-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mn-ptab-badge {
+  position: absolute;
+  top: 3px;
+  left: calc(50% + 7px);
+  min-width: 18px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 2px;
+  display: inline-grid;
+  place-items: center;
+  font: 760 10.5px/1 var(--mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+.mn-ptab-badge[data-tone="you"] {
+  background: var(--gold);
+  color: var(--gold-ink);
+}
+
+.mn-ptab-badge[data-tone="run"] {
+  background: var(--blood);
+  color: #ffffff;
+}
+
+.mn-ptab-badge[data-tone="bad"] {
+  background: var(--bad);
+  color: #ffffff;
+}
+
+.mn-ptab-dot {
+  position: absolute;
+  top: 7px;
+  left: calc(50% + 9px);
+  width: 7px;
+  height: 7px;
+  background: var(--blood);
+  transform: rotate(45deg);
+}
+
+@media (max-width: 759px) {
+  .mn-rail {
+    border-right: 0;
+  }
+
+  .mn-head {
+    min-height: 54px;
+  }
+
+  .mn-icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .mn-phonebar {
+    display: grid;
+  }
+
+  .app:has(.write:focus-within) .mn-phonebar {
+    display: none;
+  }
+}
