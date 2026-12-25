@@ -453,24 +453,28 @@ export const cleanPath = (f: string) =>
 const covers = (a: string, b: string) => a === b || b.startsWith(`${a}/`)
 export const touches = (a: string, b: string) => covers(a, b) || covers(b, a)
 
+/** Paths that do not matter for overlap: README*, test/spec folders and files, trial and smoke files. */
+const IGNORED_PATH = /(?:^|\/)(?:tests?|__tests__)(?:\/|$)|(?:^|\/)(?:readme[^/]*|(?:[^/]*\.)?(?:test|spec)\.[^/]+|(?:[^/]*[._-])?(?:test|spec|trial|smoke)s?(?:\.[^/]+)?|(?:test|spec)[._-][^/]+)$/i
+
 /**
  * Whether two plans overlap much, and which paths they share. A folder covers what is in it.
- * Much means: the shared files are at least half of the smaller plan, and at least 3 or at least a quarter of the larger.
+ * Paths that do not matter (README, tests, trial and smoke files) are ignored.
+ * Much means: at least 3 shared files, or the shared files are at least half of the smaller plan and at least a quarter of the larger.
  */
 export function sharedFiles(a: readonly string[] | undefined, b: readonly string[] | undefined): { much: boolean; files: string[] } {
-  const clean = (xs: readonly string[] | undefined) => [...new Set((xs ?? []).map(cleanPath).filter(p => p && p !== "."))]
+  const clean = (xs: readonly string[] | undefined) =>
+    [...new Set((xs ?? []).map(cleanPath).filter(p => p && p !== "." && !IGNORED_PATH.test(p)))]
   const left = clean(a), right = clean(b)
   if (!left.length || !right.length) return { much: false, files: [] }
-  const [small, large] = left.length <= right.length ? [left, right] : [right, left]
-  const inSmall = small.filter(x => large.some(y => touches(x, y)))
-  const inLarge = large.filter(y => small.some(x => touches(x, y)))
-  const much = inSmall.length * 2 >= small.length && (inLarge.length >= 3 || inLarge.length * 4 >= large.length)
-  if (!much) return { much: false, files: [] }
   const files = [...new Set([
     ...left.filter(x => right.some(y => covers(y, x))),
     ...right.filter(y => left.some(x => x !== y && covers(x, y))),
   ])]
-  return { much: true, files }
+  const [small, large] = left.length <= right.length ? [left, right] : [right, left]
+  const inSmall = small.filter(x => large.some(y => touches(x, y)))
+  const inLarge = large.filter(y => small.some(x => touches(x, y)))
+  const much = files.length >= 3 || (inSmall.length * 2 >= small.length && (inLarge.length >= 3 || inLarge.length * 4 >= large.length))
+  return much ? { much: true, files } : { much: false, files: [] }
 }
 
 /** A note of Ichor when two open quests change the same files, once for each pair. */
