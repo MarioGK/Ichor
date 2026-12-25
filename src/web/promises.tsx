@@ -5,8 +5,8 @@ import { order, useRole } from "./live.ts"
 import { Icon, safeLink } from "./ui.tsx"
 
 /** Short readable form of provider/model:effort, e.g. "claude-opus-5-6, high". */
-export function shortModel(raw: string): string {
-  const s = raw.trim()
+export function shortModel(raw?: string): string {
+  const s = (raw ?? "").trim()
   if (!s) return ""
   const last = s.slice(s.lastIndexOf("/") + 1)
   const i = last.lastIndexOf(":")

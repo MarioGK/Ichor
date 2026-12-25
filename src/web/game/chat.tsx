@@ -33,6 +33,7 @@ import { FreshHeadActions, FreshLine } from "../fresh.tsx"
 import { ReportView } from "../report.tsx"
 import { currentMark, onLive, onMark, onOlder, order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
 import type { Target } from "../outbox.ts"
+import { useSaying, wasSaid } from "../saying.ts"
 import { isBehind, shortModel } from "../promises.tsx"
 import { CopyNotice, copyTextForMessage, copyTextForQuest, copyToClipboard, draftReplyForMessage, draftReplyForQuest, HoldBar, ItemActions, JumpNotice, messageAuthor, ReplyQuote, useTouchHold, type CopyFeedback, type JumpFeedback } from "../reply.tsx"
 import {
@@ -1373,7 +1374,7 @@ export const Message = memo(function Message({
     return f
   }, [m.suggest, m.text, isAsk])
 
-  const [expanded, setExpanded] = useState(defaultExpanded || focused)
+  const [expanded, setExpanded] = useState(defaultExpanded || focused || wasSaid(m.id))
   useEffect(() => {
     if (focused) setExpanded(true)
   }, [focused])
@@ -2204,6 +2205,17 @@ export const QuestLine = memo(function QuestLine({
 // ==========================================================================
 // 9. WORKING — Lightweight live activity line (zero T3 Code links)
 // ==========================================================================
+
+const NO_QUESTS: Quest[] = [], NO_MEDIA: Media[] = [], NO_MESSAGES: MessageDoc[] = []
+/** The God's answer while it is written. It looks like the finished message, which takes its place. */
+const Speaking = memo(function Speaking({ project, room, users, projects, meId }: { project?: string; room?: Room; users: User[]; projects: Project[]; meId?: string }) {
+  const said = useSaying().filter(s => room ? s.room === room.id : !s.room && s.project === project)
+  return said.map(s => (
+    <div key={s.key} className="gchat-item gchat-item-msg gchat-speaking" aria-live="off" aria-busy="true">
+      <Message m={{ id: s.key, project: s.project, room: s.room, from: "god", text: s.text, at: s.at }} users={users} projects={projects} quests={NO_QUESTS} media={NO_MEDIA} messages={NO_MESSAGES} meId={meId} room={room} guest defaultExpanded />
+    </div>
+  ))
+})
 
 export type WorkingProps = {
   thinking: { project: Project; run: Run }[]
@@ -4023,6 +4035,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
 
         <StreamRows entries={stream} renderEntry={renderEntry} />
 
+        <Speaking project={project?.id} room={room} users={live.user} projects={live.project} meId={live.me?.id} />
         <Working thinking={thinking} typing={typing} room={room} guest={guest} />
       </Scroll>
 

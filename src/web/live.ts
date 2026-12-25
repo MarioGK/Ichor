@@ -6,6 +6,9 @@ import { hide } from "../secret.ts"
 import type { Change, Docs, Kind, Leader, Message, Project, Quest, Task, User } from "../types.ts"
 import type { MomentDetail } from "./effects/types.ts"
 import { attach, hasVolatile, HIDDEN_NOTICE, onClose, onGot, onHello as onOutboxHello, onRefused } from "./outbox.ts"
+import type { MemberQuota } from "../quota-member.ts"
+import type { QuotaView } from "../quota-math.ts"
+import { endSaying, forgetSaying, replaces, takePiece, type Piece } from "./saying.ts"
 import { chatMark } from "./seen.ts"
 
 type All = { [K in Kind]: Docs[K][] }
@@ -52,8 +55,11 @@ export type FolderReply = {
   homeTakeBack?: { ok: true; commit: string } | { ok: false; error: string }
   home?: HomeStatus
 }
-type Hello = { hello: string; me?: User; docs: Partial<All>; store?: Store; home?: HomeStatus; speech?: boolean }
-type Incoming = Hello | Change | FolderReply | { got: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] }
+/** Only the fields that changed. */
+type Part = { kind: Kind; id: string; set: Record<string, unknown>; drop?: string[] }
+/** With `more` only what this page missed, else everything. */
+type Hello = { hello: string; more?: true; gone?: { kind: Kind; id: string }[]; mark?: string; me?: User; docs: Partial<All>; store?: Store; home?: HomeStatus; speech?: boolean }
+type Incoming = Hello | Change | FolderReply | { got: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: QuotaView } | { left: MemberQuota } | { mark: string } | Part
 
 const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, habit: true, settings: true }
 const names = Object.keys(kinds) as Kind[]
@@ -133,8 +139,11 @@ export function useMark(chatKey: string): number | undefined {
 const dirty = new Set<Kind>()
 let pending: Partial<State> = {}, due: ReturnType<typeof setTimeout> | undefined
 function set(x: Partial<State>) { Object.assign(pending, x); due ??= setTimeout(flush, 4) }
+// Words of a God that are over. They go in the same moment as its message comes, so nothing jumps.
+let silent: string[] = []
 function flush() {
   due = undefined
+  if (silent.length) { const keys = silent; silent = []; queueMicrotask(() => endSaying(keys)) }
   const hasPending = Object.keys(pending).length > 0
   const taskOnly = !hasPending && dirty.size === 1 && dirty.has("task") && !rebuildAllTaskQuests
   let notifiedQuests: string[] | undefined
@@ -244,6 +253,13 @@ export const onFolder = (f: (reply: FolderReply) => void) => {
 export const onOlder = (f: (reply: OlderReply) => void) => {
   olderListeners.add(f)
   return () => { olderListeners.delete(f) }
+}
+
+const quotaListeners = new Set<(q: { quota: QuotaView } | { left: MemberQuota }) => void>()
+/** The quota, each time it is read anew. The first numbers come from `GET /quota`. */
+export const onQuota = (f: (q: { quota: QuotaView } | { left: MemberQuota }) => void) => {
+  quotaListeners.add(f)
+  return () => { quotaListeners.delete(f) }
 }
 
 function emitOlder(reply: OlderReply) {
@@ -357,6 +373,8 @@ function update() {
   waiting ??= setInterval(() => { if (!writing()) location.reload() }, 2000)
 }
 
+/** Up to where this page has heard everything. */
+let mark = ""
 let ws: WebSocket | undefined, version = "", tries = 0, again: ReturnType<typeof setTimeout> | undefined
 // Which workspaces, or rooms, were asked for older messages, in the order of the answers.
 type AskedOlder = { key: string; to?: string; since?: number }
@@ -397,7 +415,11 @@ attach(payload => {
 }, notice)
 
 function take(m: Incoming) {
-  if ("hello" in m) {
+  if ("saying" in m) {
+    if (!takePiece(m.saying)) { silent.push(m.saying.key); set({}) }
+  } else if ("quota" in m || "left" in m) { for (const f of quotaListeners) f(m) }
+  else if ("hello" in m) {
+    silent = []; forgetSaying()
     // A new version is live: take it.
     if (version && version !== m.hello) {
       update()
@@ -409,8 +431,11 @@ function take(m: Incoming) {
     const oldQuests = maps.quest
     greeted = true
 
+    mark = m.mark ?? ""
     for (const k of names) {
-      const next = new Map(((m.docs[k] ?? []) as { id: string }[]).map(d => [d.id, d]))
+      const next = new Map<string, { id: string }>(m.more ? maps[k] as Map<string, { id: string }> : [])
+      for (const d of (m.docs[k] ?? []) as { id: string }[]) next.set(d.id, d)
+      if (m.more) for (const g of m.gone ?? []) if (g.kind === k) next.delete(g.id)
       ;(maps as any)[k] = next
       dirty.add(k)
     }
@@ -426,7 +451,7 @@ function take(m: Incoming) {
     }
     refreshMarks()
 
-    set({ state: "open", seen: true, me: liveMe, store: m.store, home: m.home, speech: !!m.speech, first: {}, here: {}, hellos: (pending.hellos ?? now.hellos) + 1 })
+    set({ state: "open", seen: true, me: liveMe, store: m.store, home: m.home, speech: !!m.speech, ...(!m.more && { first: {} }), here: {}, hellos: (pending.hellos ?? now.hellos) + 1 })
     onOutboxHello(liveMe?.id)
 
     const delivered = [...maps.quest.values()].filter(q => q.state === "delivered")
@@ -468,7 +493,16 @@ function take(m: Incoming) {
         count: m.older.length,
       })
     }
-  } else if ("kind" in m && kinds[m.kind]) {
+  } else if ("mark" in m) mark = m.mark
+  else if ("kind" in m && kinds[m.kind]) {
+    if ("set" in m) {
+      const old = maps[m.kind].get(m.id)
+      // A part of something that is not here: this page has missed something, so it gets everything anew.
+      if (!old) { mark = ""; ws?.close(); return }
+      const doc = { ...old, ...m.set } as Record<string, unknown>
+      for (const k of m.drop ?? []) delete doc[k]
+      return take({ kind: m.kind, doc } as unknown as Change)
+    }
     const map = maps[m.kind] as Map<string, { id: string }>
     if ("gone" in m) {
       const goneDoc = map.get(m.gone)
@@ -480,6 +514,7 @@ function take(m: Incoming) {
     } else {
       const old = map.get(m.doc.id)
       map.set(m.doc.id, m.doc)
+      if (m.kind === "message" && !old && m.doc.from === "god") { const said = replaces(m.doc); if (said) silent.push(said) }
       if (m.kind === "user" && onlyLookedOrSeenChanged(old as User | undefined, m.doc)) {
         refreshMarks()
         return
@@ -513,12 +548,33 @@ function take(m: Incoming) {
   }
 }
 
+let heard = Date.now(), asking: ReturnType<typeof setTimeout> | undefined
+/** Asks whether the connection still lives. Without an answer it is made anew: a phone that slept, or changed its network, does not notice. */
+function ask(ms: number) {
+  const socket = ws
+  if (asking || again || socket?.readyState !== 1) return
+  const from = Date.now()
+  try { socket.send("?") } catch {}
+  asking = setTimeout(() => {
+    asking = undefined
+    if (ws === socket && heard < from) anew()
+  }, ms)
+}
+/** Closing a dead connection takes long, so the new one does not wait for it. */
+function anew() {
+  const socket = ws
+  ws = undefined
+  try { socket?.close() } catch {}
+  onClose(); tries = 0; open()
+}
+
 function open() {
   clearTimeout(again); again = undefined
   dropAsked()
-  const socket = ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/live`)
+  const socket = ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/live?since=${encodeURIComponent(mark)}`)
   socket.onopen = () => { tries = 0 }
-  socket.onmessage = e => { try { take(JSON.parse(e.data)) } catch (x) { console.error("Ichor sent something the page cannot read", x) } }
+  heard = Date.now()
+  socket.onmessage = e => { heard = Date.now(); try { take(JSON.parse(e.data)) } catch (x) { console.error("Ichor sent something the page cannot read", x) } }
   socket.onclose = () => {
     if (ws !== socket) return
     onClose()
@@ -531,11 +587,17 @@ function open() {
     again = setTimeout(open, Math.min(15_000, 400 * 2 ** tries++) * (0.8 + Math.random() * 0.4))
   }
 }
-// Somebody who comes back to the page does not wait for the next try.
-const nudge = () => { if (again && !document.hidden) { tries = 0; open() } }
+// Somebody who comes back to the page does not wait for the next try. After a long silence the connection is most likely dead,
+// and a new one brings only what was missed.
+const nudge = () => { if (document.hidden) return; if (again) { tries = 0; open() } else if (ws?.readyState === 1) { if (Date.now() - heard > 15_000) anew(); else ask(600) } }
 if (typeof window !== "undefined" && typeof document !== "undefined" && typeof WebSocket !== "undefined") {
   addEventListener("online", nudge)
   document.addEventListener("visibilitychange", nudge)
+  addEventListener("pageshow", nudge)
+  // While it is looked at. The answer also says up to where this page has heard everything.
+  const asks: unknown = setInterval(() => { if (typeof document !== "undefined" && !document.hidden) ask(5_000) }, 25_000)
+  // Outside of a browser, in a test, it must not keep the process alive.
+  if (typeof asks === "object") (asks as { unref?(): void } | null)?.unref?.()
   open()
 }
 
