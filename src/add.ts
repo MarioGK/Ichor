@@ -13,6 +13,7 @@ import {
   repoName,
   type TreeEntry,
 } from "./logo.ts"
+import { installations, known, reposOf, tokenFor } from "./github.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { run } from "./servers.ts"
 import { all, get, newId, save, secret } from "./store.ts"
@@ -34,6 +35,8 @@ export type ReposReply = {
   key: boolean
   repos: Repo[]
   why?: string
+  /** The list comes from the Ichor app: only repositories that it may use. */
+  app?: true
 }
 
 export type FaultKind = "address" | "secret" | "hidden" | "key" | "empty" | "server" | "slow"
@@ -675,7 +678,25 @@ const thereInfo = (p?: Project) => (p ? { id: p.id, name: p.name, archived: !!p.
 
 // --- 1. GET /add/repos ---
 
+/** The repositories where the Ichor app is installed. Undefined when there is no app, or it does not answer. */
+async function listOfApp(): Promise<ReposReply | undefined> {
+  if (!known()) return
+  try {
+    const there = (await installations()).filter(i => !i.off)
+    const found = (await Promise.all(there.map(reposOf))).flat()
+    const repos = found.filter(x => typeof x?.full_name === "string" && !x.archived).map((x): Repo => {
+      const url = `https://github.com/${x.full_name}`, about = typeof x.description === "string" ? cleanRepoText(x.description) : "", hit = existingFor(url)
+      return { name: x.full_name, url, private: !!x.private, pushed: Date.parse(x.pushed_at ?? "") || 0, ...(about && { about }), ...(hit && { there: hit.id }) }
+    })
+    return { key: true, app: true, repos: repos.sort((a, b) => b.pushed - a.pushed || a.name.localeCompare(b.name)) }
+  } catch { return }
+}
+/** What Ichor may use to look at a repository: a token of the app for it alone, the personal key, or nothing. */
+const keyFor = (owner: string, repo: string) => tokenFor(`${owner}/${repo}`, "read").then(x => x.token, () => undefined)
+
 async function listRepos(): Promise<ReposReply> {
+  const own = await listOfApp()
+  if (own) return own
   const token = secret("GITHUB_TOKEN")
   if (!token) return { key: false, repos: [] }
 
@@ -708,7 +729,7 @@ async function listRepos(): Promise<ReposReply> {
     const res = await safeFetch(url, { token, timeoutMs: Math.min(left, API_CALL_MS) })
     if (!res.ok) {
       if (res.status === 401) {
-        return { key: true, repos: [], why: "GitHub did not accept Ichor's key. Check or replace GITHUB_TOKEN and restart Ichor." }
+        return { key: true, repos: [], why: "GitHub does not know Ichor's old key any more. Make the Ichor app in Settings, GitHub." }
       }
       if (res.status === 403 || res.status === 429) {
         return {
@@ -785,9 +806,9 @@ type GhRepoData = {
 function hiddenFault(hasKey: boolean): Fault {
   return {
     kind: "hidden",
-    text: hasKey
+    text: known() ? "The Ichor app may not use this repository. Check the spelling, or choose the repository in Settings, GitHub." : hasKey
       ? "Ichor could not find this repository or open it with its GitHub key. Check the spelling; if it is private, make sure Ichor's GitHub key or an own server has access to it."
-      : "Ichor could not find this repository. Check the spelling; if it is private, add a GitHub key to Ichor or give an own server access to it.",
+      : "Ichor could not find this repository. Check the spelling; if it is private, let the Ichor app use it (Settings, GitHub), or give an own server access to it.",
   }
 }
 
@@ -801,9 +822,9 @@ async function lookRepo(rawText: unknown, opts: { fresh?: boolean } = {}): Promi
   let there = thereInfo(existingFor(url))
 
   if (parsed.github) {
-    const token = secret("GITHUB_TOKEN")
-    const base = ghBase()
     const { owner, repo } = parsed.github
+    const token = await keyFor(owner, repo)
+    const base = ghBase()
     const repoCacheKey = `${token ? sha(token) : ""}\0${base}\0${owner.toLowerCase()}/${repo.toLowerCase()}`
     const cached = opts.fresh ? undefined : cacheGet(ghRepoCache, repoCacheKey, LOOK_CACHE_MS)
 
@@ -876,7 +897,7 @@ async function lookRepo(rawText: unknown, opts: { fresh?: boolean } = {}): Promi
       const branch = typeof apiData.default_branch === "string" && BRANCH_RE.test(apiData.default_branch) ? apiData.default_branch : "main"
       const notes: string[] = []
       if (apiData.archived) notes.push("This repository is archived on GitHub (read-only).")
-      if (token && apiData.permissions && apiData.permissions.push === false) {
+      if (token && token === secret("GITHUB_TOKEN") && apiData.permissions && apiData.permissions.push === false) {
         notes.push("Ichor's GitHub key can only read this repository.")
       }
 
@@ -976,7 +997,7 @@ async function lookRepo(rawText: unknown, opts: { fresh?: boolean } = {}): Promi
 
     let fault: Fault
     if (apiStatus === 401) {
-      fault = { kind: "key", text: "GitHub did not accept Ichor's key. Check or replace GITHUB_TOKEN in Ichor's secrets and restart Ichor." }
+      fault = { kind: "key", text: "GitHub does not know Ichor's old key any more. Make the Ichor app in Settings, GitHub." }
     } else if (apiTimeout || anyServerSlow) {
       fault = { kind: "slow", text: "GitHub took too long to answer. Try again in a moment." }
     } else if (apiStatus === 404 || (apiStatus === 403 && !apiRateLimited)) {
@@ -1300,7 +1321,7 @@ async function seeRepo(rawUrl: unknown, rawBranch: unknown): Promise<SeeReply | 
     return { wrong: "That is no branch name.", status: 400 }
   }
   const branch = rawBranch
-  const token = secret("GITHUB_TOKEN")
+  const token = parsed.github && await keyFor(parsed.github.owner, parsed.github.repo)
   const cacheKey = `${token ? sha(token) : ""}\0${ghBase()}\0${rawBase()}\0${parsed.url}\0${branch}`
   const cached = cacheGet(seeCache, cacheKey, SEE_CACHE_MS)
   if (cached) {

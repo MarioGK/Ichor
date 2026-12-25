@@ -2,8 +2,8 @@
 import { memo, useId } from "react"
 import { eta, steps, type QuestEta, type QuestStep, type Status, type Usual } from "../status.ts"
 import type { Quest, Task } from "../types.ts"
-import { shortModel } from "./promises.tsx"
-import { clock, Icon, over, span, useNow } from "./ui.tsx"
+import { LimitModels } from "./model-places.tsx"
+import { over, span, useNow } from "./ui.tsx"
 
 /** What happens now (largest), what comes next, and what the owner has to do. */
 export const NowNext = memo(function NowNext({ status, large }: { status: Status; large?: boolean }) {
@@ -194,8 +194,6 @@ export function MainButton({
 
   if (q.wants && !over(q)) {
     const act = status.act
-    const others = q.wants.models.filter(m => !act || m.model !== act.text)
-    if (!act && !others.length) return null
     return <div className="main-act" data-needs={status.needs || undefined}>
       {act && <button
         type="button"
@@ -205,26 +203,7 @@ export function MainButton({
       >
         {act.label}
       </button>}
-      {others.length > 0 && <details className="other-models" open={!act || undefined}>
-        <summary><Icon name="down" size={13} />Other models</summary>
-        <div className="other-models-list">
-          {others.map(m => {
-            const limited = m.until !== undefined
-            const until = limited ? clock(m.until!) : undefined
-            return <button
-              key={m.model}
-              type="button"
-              className="other-model-pick"
-              disabled={limited}
-              title={limited ? `${m.model} — at its limit until ${until}` : m.model}
-              onClick={() => tell("model", m.model)}
-            >
-              <span className="other-model-name">{shortModel(m.model)}</span>
-              {limited && <small className="other-model-until">at limit until {until}</small>}
-            </button>
-          })}
-        </div>
-      </details>}
+      <LimitModels q={q} hasMain={!!act} />
     </div>
   }
 

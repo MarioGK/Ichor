@@ -217,7 +217,7 @@ for (const q of quests) {
   need(behindHtml.includes(">Start anyway<") && behindHtml.includes(">Pause<"), "working_behind: missing Start anyway / Pause")
 
   const wantsHtml = renderCard("working_wants")
-  need(wantsHtml.includes(">Use anvil (high)<") && wantsHtml.includes("Other models") && wantsHtml.includes("at limit until"), "working_wants: missing model choice UI")
+  need(wantsHtml.includes(">Use anvil (high)<") && wantsHtml.includes("Other models") && wantsHtml.includes("mp-limit-trigger"), "working_wants: missing model choice UI")
 
   const delivHtml = renderCard("delivered")
   need(hasText(delivHtml, byKey.delivered!.built!) && !delivHtml.includes("T3 Code"), "delivered: missing what was built, or a link out of Ichor")
