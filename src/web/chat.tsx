@@ -1,13 +1,15 @@
 /** The one endless chat with a God, or a room with several people and Gods. */
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react"
 import { parseBlocks } from "../blocks.ts"
+import { snippet as replySnippet } from "../reply.ts"
 import { line, say, usual, type Usual } from "../status.ts"
 import type { Fresh, Media, Message, Project, Quest, Room, SavedFile, Task, User } from "../types.ts"
 import { MessageBlocks } from "./blocks.tsx"
-import { Composer, Outbox } from "./composer.tsx"
+import { Composer, focusComposer, Outbox, setReply } from "./composer.tsx"
 import { FreshHeadActions, FreshLine } from "./fresh.tsx"
 import { order, useAllTasks, useLive, useRole } from "./live.ts"
 import { QuestCard, questPath } from "./quest.tsx"
+import { CopyNotice, copyTextForMessage, copyTextForQuest, copyToClipboard, draftReplyForMessage, draftReplyForQuest, HoldBar, ItemActions, messageAuthor, ReplyQuote, useTouchHold, type CopyFeedback } from "./reply.tsx"
 import { useJumpSeq } from "./search.tsx"
 import { SuggestionCard } from "./suggestion.tsx"
 import { clock, day, go, Icon, mark, needs, Person, safeLink, size, StateIcon, Tile } from "./ui.tsx"
@@ -42,6 +44,8 @@ type StreamEntry =
   | { kind: "line"; key: string; at: number; message: Message; lineKind: StateLineKind; quest?: Quest; isLatest: boolean }
   | { kind: "quest"; key: string; at: number; quest: Quest; attached: boolean; hideBuilt?: boolean }
 
+type ActionableEntry = Exclude<StreamEntry, { kind: "day" } | { kind: "fresh" }>
+
 const turnOf = (p: Project, room?: Room) => room ? p.halls?.[room.id] : p.god
 
 export function Chat({ project, room, focus }: { project?: Project; room?: Room; focus?: string }) {
@@ -50,9 +54,18 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   const jumpSeq = useJumpSeq()
   const guest = live.me?.role === "guest"
   const [flashed, setFlashed] = useState<string>()
+  const [hoveredKey, setHoveredKey] = useState<string>()
+  const [focusedKey, setFocusedKey] = useState<string>()
+  const [rovingKey, setRovingKey] = useState<string>()
+  const [copyFeedback, setCopyFeedback] = useState<CopyFeedback>()
   const [showBefore, setShowBefore] = useState(false)
   const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const copySeq = useRef(0)
   const fetchedFocus = useRef<string | undefined>(undefined)
+  const scrollBoxRef = useRef<HTMLDivElement>(null)
+  const streamInnerRef = useRef<HTMLDivElement>(null)
+  const itemRefs = useRef(new Map<string, HTMLDivElement>())
   const archived = !!(room ? room.archived : project?.archived)
   const gods = room ? room.gods.map(id => live.project.find(p => p.id === id && !p.archived)).filter((p): p is Project => !!p) : project ? [project] : []
   const members = room ? [...new Set([room.owner, ...room.members])] : []
@@ -193,8 +206,19 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     ? { room: room.id, project: (gods.find(p => text.toLowerCase().includes(`@${p.name.toLowerCase()}`)) ?? gods[0])?.id ?? room.gods[0] }
     : { project: project!.id }
   const chat = room ? `r:${room.id}` : project!.id
+  const chatKey = room ? `r:${room.id}` : `w:${project!.id}`
   const typed = useRef(0)
   const title = room ? room.name : project!.name
+
+  const { heldKey, clearHold } = useTouchHold({ streamRef: streamInnerRef, scrollRef: scrollBoxRef, chatKey })
+
+  const itemEntries = useMemo(
+    () => stream.filter((it): it is ActionableEntry => it.kind !== "day" && it.kind !== "fresh"),
+    [stream],
+  )
+  const activeRovingKey = rovingKey && itemEntries.some(it => it.key === rovingKey)
+    ? rovingKey
+    : itemEntries.at(-1)?.key
 
   const firstKey = stream[0]?.key
   const lastKey = stream.at(-1)?.key
@@ -210,7 +234,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     }
     return m
   }, [allTasks])
-  const titleByProject = useMemo(() => {
+  const titleOfByProject = useMemo(() => {
     const byP = new Map<string, Map<number, string>>()
     for (const q of live.quest) {
       if (q.n === undefined) continue
@@ -218,7 +242,9 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       if (!m) byP.set(q.project, m = new Map())
       m.set(q.n, q.title)
     }
-    return byP
+    const fns = new Map<string, (n: number) => string | undefined>()
+    for (const [pid, m] of byP) fns.set(pid, n => m.get(n))
+    return fns
   }, [live.quest])
   const usualByProject = useMemo(() => {
     if (guest) return new Map<string, Usual>()
@@ -228,7 +254,151 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     return m
   }, [guest, quests, live.quest, allTasks])
 
-  useEffect(() => () => clearTimeout(flashTimer.current), [])
+  useEffect(() => () => { clearTimeout(flashTimer.current); clearTimeout(copyTimer.current) }, [])
+
+  // Clear hold if the held item left the stream.
+  useEffect(() => {
+    if (heldKey && !itemEntries.some(it => it.key === heldKey)) clearHold()
+  }, [heldKey, itemEntries, clearHold])
+
+  const entryInfo = useCallback((it: ActionableEntry) => {
+    if (it.kind === "quest") {
+      const who = !guest && it.quest.n !== undefined ? `Quest ${it.quest.n}` : "Quest"
+      const preview = replySnippet(it.quest.title, 80)
+      return {
+        who,
+        preview,
+        isMine: false,
+        itemLabel: `${who}: ${it.quest.title}`,
+        replyLabel: `Reply to ${who}: ${it.quest.title}`,
+        copyLabel: `Copy ${who}: ${it.quest.title}`,
+      }
+    }
+    if (it.kind === "line") {
+      const q = it.quest
+      const who = q ? (!guest && q.n !== undefined ? `Quest ${q.n}` : "Quest") : messageAuthor(it.message, { users: live.user, projects: live.project, meId: live.me?.id, room })
+      const preview = replySnippet(it.message.text || q?.title || "", 80)
+      const label = q ? `${who}: ${q.title}` : who
+      return {
+        who,
+        preview,
+        isMine: false,
+        itemLabel: preview ? `${label} — ${preview}` : label,
+        replyLabel: `Reply to ${label}`,
+        copyLabel: `Copy ${label}`,
+      }
+    }
+    const m = it.message
+    const god = m.from === "god"
+    const fromProj = m.by ? projectById.get(m.by) : undefined
+    const isMine = !god && !fromProj && (!m.by || m.by === live.me?.id)
+    const who = messageAuthor(m, { users: live.user, projects: live.project, meId: live.me?.id, room })
+    const preview = m.text.trim()
+      ? replySnippet(m.text, 80)
+      : (m.media?.length ? (live.media.find(x => x.id === m.media![0])?.name || (m.media.length === 1 ? "1 attached file" : `${m.media.length} attached files`)) : "")
+    return {
+      who,
+      preview,
+      isMine,
+      itemLabel: preview ? `${who}: ${preview}` : who,
+      replyLabel: isMine ? "Reply to your message" : `Reply to ${who}`,
+      copyLabel: isMine ? "Copy your message" : `Copy message from ${who}`,
+    }
+  }, [guest, live.user, live.project, live.media, live.me?.id, projectById, room])
+
+  const startReply = useCallback((it: ActionableEntry) => {
+    if (archived) return
+    clearHold()
+    const draft = it.kind === "quest"
+      ? draftReplyForQuest(it.quest, { guest })
+      : draftReplyForMessage(it.message, { users: live.user, projects: live.project, media: live.media, meId: live.me?.id, room })
+    setReply(chat, draft)
+    focusComposer(chat)
+  }, [archived, chat, clearHold, guest, live.user, live.project, live.media, live.me?.id, room])
+
+  const doCopy = useCallback(async (it: ActionableEntry) => {
+    clearHold()
+    let text = ""
+    if (it.kind === "quest") {
+      const p = projectById.get(it.quest.project)
+      text = copyTextForQuest(it.quest, {
+        tasks: tasksByQuest.get(it.quest.id) ?? [],
+        project: p,
+        titleOf: titleOfByProject.get(it.quest.project),
+        guest,
+        hideBuilt: it.hideBuilt,
+      })
+    } else if (it.kind === "line") {
+      const q = it.quest
+      const p = q ? projectById.get(q.project) : undefined
+      const fallback = q ? line(say(q, tasksByQuest.get(q.id) ?? [], {
+        guest,
+        ask: p ? p.push === "ask" : undefined,
+        live: !!p?.live,
+        archived: !!p?.archived,
+        title: titleOfByProject.get(q.project),
+      })) : ""
+      text = copyTextForMessage(it.message, live.media, fallback)
+    } else {
+      text = copyTextForMessage(it.message, live.media)
+    }
+    const ok = await copyToClipboard(text)
+    clearTimeout(copyTimer.current)
+    const seq = ++copySeq.current
+    setCopyFeedback(ok ? { text: "Copied", seq } : { text: "Could not copy to the clipboard.", wrong: true, seq })
+    copyTimer.current = setTimeout(() => {
+      setCopyFeedback(prev => prev?.seq === seq ? undefined : prev)
+    }, ok ? 1800 : 3500)
+  }, [clearHold, guest, live.media, projectById, tasksByQuest, titleOfByProject])
+
+  const focusStreamItem = useCallback((key: string) => {
+    setRovingKey(key)
+    setFocusedKey(key)
+    const el = itemRefs.current.get(key)
+    el?.focus()
+    el?.scrollIntoView({ block: "nearest" })
+  }, [])
+
+  const onItemKeyDown = useCallback((it: ActionableEntry, e: KeyboardEvent<HTMLDivElement>) => {
+    const target = e.target as Element
+    const inActions = !!target.closest(".msg-actions")
+    const inInteractive = target !== e.currentTarget && !!target.closest("a, button, input, textarea, select, summary, audio, video, [contenteditable]")
+    if (e.key === "Escape") {
+      if (inInteractive && !inActions) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (!archived) focusComposer(chat)
+      else (document.activeElement as HTMLElement | null)?.blur?.()
+      return
+    }
+    if (inInteractive) return
+    if (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "Home" || e.key === "End") {
+      e.preventDefault()
+      const idx = itemEntries.findIndex(x => x.key === it.key)
+      if (idx < 0) return
+      const nextIdx = e.key === "Home" ? 0
+        : e.key === "End" ? itemEntries.length - 1
+        : e.key === "ArrowUp" ? Math.max(0, idx - 1)
+        : Math.min(itemEntries.length - 1, idx + 1)
+      focusStreamItem(itemEntries[nextIdx]!.key)
+      return
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.key === "Enter" || e.key === "r" || e.key === "R") {
+        if (archived) return
+        e.preventDefault()
+        startReply(it)
+        return
+      }
+      if (e.key === "c" || e.key === "C") {
+        e.preventDefault()
+        void doCopy(it)
+      }
+    }
+  }, [archived, chat, doCopy, focusStreamItem, itemEntries, startReply])
+
+  const heldEntry = heldKey ? itemEntries.find(it => it.key === heldKey) : undefined
+  const heldInfo = heldEntry ? entryInfo(heldEntry) : undefined
 
   // If the target message is older than the newest 300 loaded here, ask the server to reach it in one shot.
   useEffect(() => {
@@ -265,8 +435,23 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       <FreshHeadActions project={project} room={room} guest={guest} archived={archived} openNotes={openNotes} />
     </header>
 
-    <Scroll key={room?.id ?? project!.id} chatKey={room ? `r:${room.id}` : `w:${project!.id}`} count={stream.length} first={firstKey} last={lastKey}
+    <Scroll key={room?.id ?? project!.id} chatKey={chatKey} count={stream.length} first={firstKey} last={lastKey}
       focus={focus} focusSeq={jumpSeq} onReached={flash}
+      hasItems={itemEntries.length > 0} boxRef={scrollBoxRef} innerRef={streamInnerRef}
+      overlay={<>
+        {heldEntry && heldInfo && (
+          <HoldBar
+            who={heldInfo.who}
+            preview={heldInfo.preview}
+            canReply={!archived}
+            replyLabel={heldInfo.replyLabel}
+            copyLabel={heldInfo.copyLabel}
+            onReply={() => startReply(heldEntry)}
+            onCopy={() => void doCopy(heldEntry)}
+          />
+        )}
+        <CopyNotice feedback={copyFeedback} />
+      </>}
       older={hasHiddenBefore
         ? () => {
             setShowBefore(true)
@@ -285,22 +470,57 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       {stream.map(it => {
         if (it.kind === "day") return <p key={it.key} className="day"><span>{day(it.at)}</span></p>
         if (it.kind === "fresh") return <FreshLine key={it.key} line={it.line} guest={guest} routine={!guest && it.line.routine ? live.routine.find(r => r.id === it.line.routine) : undefined} />
+        const info = entryInfo(it)
+        const showTools = hoveredKey === it.key || focusedKey === it.key
+        const isRoving = activeRovingKey === it.key
+        const isHeld = heldKey === it.key
+        const itemProps = {
+          ref: (el: HTMLDivElement | null) => {
+            if (el) itemRefs.current.set(it.key, el)
+            else itemRefs.current.delete(it.key)
+          },
+          "data-item": it.key,
+          "data-held": isHeld || undefined,
+          tabIndex: isRoving ? 0 : -1,
+          "aria-label": info.itemLabel,
+          onMouseEnter: () => setHoveredKey(it.key),
+          onMouseLeave: () => setHoveredKey(prev => prev === it.key ? undefined : prev),
+          onFocus: () => { setRovingKey(it.key); setFocusedKey(it.key) },
+          onBlur: (e: React.FocusEvent<HTMLDivElement>) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setFocusedKey(prev => prev === it.key ? undefined : prev)
+            }
+          },
+          onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => onItemKeyDown(it, e),
+        }
+        const tools = showTools ? (
+          <ItemActions
+            canReply={!archived}
+            replyLabel={info.replyLabel}
+            copyLabel={info.copyLabel}
+            onReply={() => startReply(it)}
+            onCopy={() => void doCopy(it)}
+          />
+        ) : null
         if (it.kind === "quest") {
           const p = projectById.get(it.quest.project)
-          const tMap = titleByProject.get(it.quest.project)
-          return <div key={it.key} className="item item-quest" data-attached={it.attached || undefined}>
-            <QuestCard q={it.quest} room={room} hideBuilt={it.hideBuilt} project={p} usualMap={usualByProject.get(it.quest.project)} titleOf={tMap ? n => tMap.get(n) : undefined} />
+          return <div key={it.key} {...itemProps} className="item item-quest" data-attached={it.attached || undefined}>
+            {tools}
+            <QuestCard q={it.quest} room={room} hideBuilt={it.hideBuilt} project={p} usualMap={usualByProject.get(it.quest.project)} titleOf={titleOfByProject.get(it.quest.project)} />
           </div>
         }
         if (it.kind === "line") {
           const q = it.quest
           const p = q ? projectById.get(q.project) : undefined
-          const tMap = q ? titleByProject.get(q.project) : undefined
-          return <div key={it.key} className="item item-line" data-msg={it.message.id} data-flash={flashed === it.message.id || undefined}>
-            <StateLine m={it.message} kind={it.lineKind} q={q} tasks={q ? tasksByQuest.get(q.id) ?? [] : []} project={p} titleOf={tMap ? n => tMap.get(n) : undefined} isLatest={it.isLatest} guest={guest} room={room} />
+          return <div key={it.key} {...itemProps} className="item item-line" data-msg={it.message.id} data-flash={flashed === it.message.id || undefined}>
+            {tools}
+            <StateLine m={it.message} kind={it.lineKind} q={q} tasks={q ? tasksByQuest.get(q.id) ?? [] : []} project={p} titleOf={q ? titleOfByProject.get(q.project) : undefined} isLatest={it.isLatest} guest={guest} room={room} />
           </div>
         }
-        return <div key={it.key} className="item" data-msg={it.message.id} data-flash={flashed === it.message.id || undefined}><Bubble m={it.message} users={live.user} projects={live.project} quests={live.quest} media={live.media} meId={live.me?.id} names={named} room={room} guest={guest} follows={it.follows} compactQuests={it.compactQuests} /></div>
+        return <div key={it.key} {...itemProps} className={info.isMine ? "item item-me" : "item"} data-msg={it.message.id} data-flash={flashed === it.message.id || undefined}>
+          {tools}
+          <Bubble m={it.message} users={live.user} projects={live.project} quests={live.quest} media={live.media} messages={messages} meId={live.me?.id} names={named} room={room} guest={guest} follows={it.follows} compactQuests={it.compactQuests} />
+        </div>
       })}
       {thinking.map(({ p, run }) => <p key={p.id} className="thinking" role="status"><i /><i /><i />
         <span>{room ? `The God of ${p.name}` : "The God"} is reading{run.server ? `, on ${run.server}` : ""}</span>
@@ -380,8 +600,9 @@ export const StateLine = memo(function StateLine({
 const savedScroll = new Map<string, { top: number; stuck: boolean }>()
 
 /** Stays at the end while somebody follows it, and keeps the reading place when cards move or older messages load. */
-function Scroll({ children, chatKey, count, first, last, older, focus, focusSeq = 0, onReached }: { children: ReactNode; chatKey: string; count: number; first?: string; last?: string; older?: () => void; focus?: string; focusSeq?: number; onReached?: (id: string) => void }) {
-  const box = useRef<HTMLDivElement>(null), inner = useRef<HTMLDivElement>(null)
+function Scroll({ children, chatKey, count, first, last, older, focus, focusSeq = 0, onReached, hasItems, boxRef, innerRef, overlay }: { children: ReactNode; chatKey: string; count: number; first?: string; last?: string; older?: () => void; focus?: string; focusSeq?: number; onReached?: (id: string) => void; hasItems?: boolean; boxRef?: RefObject<HTMLDivElement | null>; innerRef?: RefObject<HTMLDivElement | null>; overlay?: ReactNode }) {
+  const localBox = useRef<HTMLDivElement>(null), localInner = useRef<HTMLDivElement>(null)
+  const box = boxRef ?? localBox, inner = innerRef ?? localInner
   const restored = savedScroll.get(chatKey)
   const stuck = useRef(focus ? false : restored ? restored.stuck : true), height = useRef(0), seen = useRef({ first, last, count })
   const needsRestore = useRef(!focus && !!restored && !restored.stuck)
@@ -495,7 +716,7 @@ function Scroll({ children, chatKey, count, first, last, older, focus, focusSeq 
   }, [])
 
   return <div className="scroller">
-    <div ref={box} className="chat" role="log" aria-label="Messages" tabIndex={0} onScroll={e => {
+    <div ref={box} className="chat" role="log" aria-label="Messages" tabIndex={hasItems ? undefined : 0} onScroll={e => {
       const b = e.currentTarget
       if (pendingFocus.current) return
       stuck.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80
@@ -509,10 +730,11 @@ function Scroll({ children, chatKey, count, first, last, older, focus, focusSeq 
       </div>
     </div>
     {fresh && <button className="fresh" onClick={down}>New messages<Icon name="down" size={14} /></button>}
+    {overlay}
   </div>
 }
 
-const Bubble = memo(function Bubble({ m, users, projects, quests, media, meId, names, room, guest, follows, compactQuests }: { m: Message; users: User[]; projects: Project[]; quests: Quest[]; media: Media[]; meId?: string; names: string[]; room?: Room; guest: boolean; follows: boolean; compactQuests?: readonly string[] }) {
+const Bubble = memo(function Bubble({ m, users, projects, quests, media, messages, meId, names, room, guest, follows, compactQuests }: { m: Message; users: User[]; projects: Project[]; quests: Quest[]; media: Media[]; messages: Message[]; meId?: string; names: string[]; room?: Room; guest: boolean; follows: boolean; compactQuests?: readonly string[] }) {
   const inRoom = !!room
   const god = m.from === "god"
   const user = god ? undefined : users.find(u => u.id === m.by)
@@ -523,6 +745,7 @@ const Bubble = memo(function Bubble({ m, users, projects, quests, media, meId, n
   const quest = m.quest ? quests.find(q => q.id === m.quest) : undefined
   return <div className="msg" data-from={mine ? "me" : god || from ? "god" : "them"} data-follows={follows || undefined}>
     {!mine && !follows && <p className="author">{god || from ? <img className="sigil" src={mark} alt="" width={24} height={24} /> : <Person id={user?.id ?? m.by} size={24} />}<b>{author}</b><time>{clock(m.at)}</time></p>}
+    {m.re && <ReplyQuote re={m.re} users={users} projects={projects} quests={quests} media={media} messages={messages} meId={meId} room={room} guest={guest} />}
     <div className="body">
       {m.suggest ? <SuggestionCard m={m} /> : m.text && <MessageBlocks text={m.text} names={names} allowBrackets={god} projectId={m.project} projects={projects} quests={quests} room={room} guest={guest} compactQuests={compactQuests} />}
       {m.media?.map(id => <Attachment key={id} id={id} media={media.find(x => x.id === id)} />)}

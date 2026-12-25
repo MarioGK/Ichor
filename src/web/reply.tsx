@@ -1,0 +1,592 @@
+/** Reply and Copy UI, helpers, desktop hover/focus toolbar, keyboard helpers, and phone long-press hold bar. */
+import { memo, useEffect, useRef, useState } from "react"
+import { snippet } from "../reply.ts"
+import { line, say } from "../status.ts"
+import type { Media, Message, Project, Quest, ReplyRef, Room, Task, User } from "../types.ts"
+import type { DraftReply } from "./outbox.ts"
+import { Icon } from "./ui.tsx"
+
+export type { DraftReply }
+
+export const ReplyIcon = ({ size = 14 }: { size?: number }) => (
+  <svg className="icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M9 14L4 9l5-5 M4 9h10.5a5.5 5.5 0 015.5 5.5V20" />
+  </svg>
+)
+
+export const CopyIcon = ({ size = 14 }: { size?: number }) => (
+  <svg className="icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M9 9h11v11H9z M5 15H4V4h11v1" />
+  </svg>
+)
+
+function fileNamesOf(ids: readonly string[] | undefined, media: readonly Media[]): string[] {
+  if (!ids?.length) return []
+  return ids.map(id => media.find(x => x.id === id)?.name || "Attached file")
+}
+
+function filePreviewOf(ids: readonly string[] | undefined, media: readonly Media[]): string {
+  const names = fileNamesOf(ids, media)
+  if (!names.length) return ""
+  return names.length === 1 ? names[0]! : `${names[0]} (+${names.length - 1} more)`
+}
+
+/** Human author name for a message in a workspace or room. */
+export function messageAuthor(
+  m: Message,
+  ctx: { users: readonly User[]; projects: readonly Project[]; meId?: string; room?: Room },
+): string {
+  const god = m.from === "god"
+  const fromProj = m.by ? ctx.projects.find(p => p.id === m.by) : undefined
+  const mine = !god && !fromProj && (!m.by || m.by === ctx.meId)
+  const ownProj = ctx.projects.find(p => p.id === m.project)
+  if (fromProj) return `The God of ${fromProj.name}`
+  if (god) return ctx.room ? `The God of ${ownProj?.name ?? "a workspace"}` : "God"
+  if (mine) return "You"
+  return ctx.users.find(u => u.id === m.by)?.name ?? "Somebody"
+}
+
+/** Builds a DraftReply snapshot for a message or state line. */
+export function draftReplyForMessage(
+  m: Message,
+  ctx: { users: readonly User[]; projects: readonly Project[]; media: readonly Media[]; meId?: string; room?: Room },
+): DraftReply {
+  const who = messageAuthor(m, ctx)
+  const text = m.text.trim() ? snippet(m.text) : filePreviewOf(m.media, ctx.media)
+  return { message: m.id, who, text }
+}
+
+/** Builds a DraftReply snapshot for a quest card in the chat. */
+export function draftReplyForQuest(q: Quest, opts?: { guest?: boolean }): DraftReply {
+  const who = !opts?.guest && q.n !== undefined ? `Quest ${q.n}` : "Quest"
+  return { quest: q.id, who, text: snippet(q.title) }
+}
+
+/** Formats a stored ReplyRef for display to anyone in the workspace or room. */
+export function formatReplyRef(
+  re: ReplyRef,
+  ctx: {
+    users: readonly User[]
+    projects: readonly Project[]
+    quests: readonly Quest[]
+    media?: readonly Media[]
+    messages?: readonly Message[]
+    meId?: string
+    room?: Room
+    guest?: boolean
+  },
+): { who: string; text: string; isQuest: boolean } {
+  if (re.from === "quest") {
+    const q = re.quest ? ctx.quests.find(x => x.id === re.quest) : undefined
+    const who = !ctx.guest && q?.n !== undefined ? `Quest ${q.n}` : "Quest"
+    const text = re.text || (q ? snippet(q.title) : "")
+    return { who, text, isQuest: true }
+  }
+  let who: string
+  if (re.from === "god") {
+    const proj = re.project ? ctx.projects.find(p => p.id === re.project) : undefined
+    who = ctx.room ? (proj ? `The God of ${proj.name}` : "God") : "God"
+  } else {
+    const byProj = re.by ? ctx.projects.find(p => p.id === re.by) : undefined
+    if (byProj) who = `The God of ${byProj.name}`
+    else if (!re.by || re.by === ctx.meId) who = "You"
+    else who = ctx.users.find(u => u.id === re.by)?.name ?? "Somebody"
+  }
+  let text = re.text
+  if (!text && re.files) {
+    const orig = re.message && ctx.messages ? ctx.messages.find(x => x.id === re.message) : undefined
+    const preview = orig?.media?.length && ctx.media ? filePreviewOf(orig.media, ctx.media) : ""
+    text = preview || (re.files === 1 ? "1 attached file" : `${re.files} attached files`)
+  }
+  return { who, text, isQuest: false }
+}
+
+/** Exact plain text to copy for a message or state line. */
+export function copyTextForMessage(m: Message, media: readonly Media[], fallback = ""): string {
+  if (m.text.length > 0) return m.text
+  const names = fileNamesOf(m.media, media)
+  if (names.length) return names.join("\n")
+  return fallback
+}
+
+/** Plain text to copy for a quest card in the chat. */
+export function copyTextForQuest(
+  q: Quest,
+  ctx: {
+    tasks: Task[]
+    project?: Project
+    titleOf?: (n: number) => string | undefined
+    guest?: boolean
+    hideBuilt?: boolean
+    now?: number
+  },
+): string {
+  const head = !ctx.guest && q.n !== undefined ? `Quest ${q.n}: ${q.title}` : q.title
+  const statusSentence = line(say(q, ctx.tasks, {
+    guest: ctx.guest,
+    ask: ctx.project ? ctx.project.push === "ask" : undefined,
+    live: !!ctx.project?.live,
+    archived: !!ctx.project?.archived,
+    title: ctx.titleOf,
+    now: ctx.now,
+  }))
+  const summary = q.state === "asking" && q.plan?.summary?.trim()
+    ? q.plan.summary.trim()
+    : q.state === "delivered" && !ctx.hideBuilt && q.built?.trim()
+      ? q.built.trim()
+      : ""
+  return [head, statusSentence, summary].filter(Boolean).join("\n")
+}
+
+/** Copies text with navigator.clipboard and an execCommand fallback for non-HTTPS origins. */
+export async function copyToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {}
+  }
+  if (typeof document === "undefined") return false
+  const active = document.activeElement as HTMLElement | null
+  const sel = window.getSelection?.()
+  const savedRanges: Range[] = []
+  if (sel) {
+    for (let i = 0; i < sel.rangeCount; i++) savedRanges.push(sel.getRangeAt(i).cloneRange())
+  }
+  const ta = document.createElement("textarea")
+  ta.value = text
+  ta.setAttribute("readonly", "")
+  ta.style.position = "fixed"
+  ta.style.left = "-9999px"
+  ta.style.top = "0"
+  ta.style.opacity = "0"
+  ta.style.pointerEvents = "none"
+  document.body.appendChild(ta)
+  let ok = false
+  try {
+    ta.focus({ preventScroll: true })
+    ta.select()
+    ta.setSelectionRange(0, text.length)
+    ok = document.execCommand("copy")
+  } catch {
+    ok = false
+  } finally {
+    ta.remove()
+    try {
+      if (sel) {
+        sel.removeAllRanges()
+        for (const r of savedRanges) sel.addRange(r)
+      }
+      if (active && document.contains(active)) active.focus({ preventScroll: true })
+    } catch {}
+  }
+  return ok
+}
+
+/** Small reply line shown on top of a sent message bubble. Plain text without onOpen, button with onOpen. */
+export const ReplyQuote = memo(function ReplyQuote({
+  re,
+  users,
+  projects,
+  quests,
+  media,
+  messages,
+  meId,
+  room,
+  guest,
+  onOpen,
+}: {
+  re: ReplyRef
+  users: readonly User[]
+  projects: readonly Project[]
+  quests: readonly Quest[]
+  media?: readonly Media[]
+  messages?: readonly Message[]
+  meId?: string
+  room?: Room
+  guest?: boolean
+  onOpen?: (re: ReplyRef) => void
+}) {
+  const { who, text, isQuest } = formatReplyRef(re, { users, projects, quests, media, messages, meId, room, guest })
+  const inner = (
+    <>
+      <span className="reply-quote-who">{isQuest && text ? `${who}:` : who}</span>
+      {text && <span className="reply-quote-text">{text}</span>}
+    </>
+  )
+  if (onOpen) {
+    const label = text ? `Jump to ${who}: ${text}` : `Jump to ${who}`
+    return (
+      <button type="button" className="reply-quote reply-quote-btn" onClick={() => onOpen(re)} aria-label={label}>
+        {inner}
+      </button>
+    )
+  }
+  return <div className="reply-quote">{inner}</div>
+})
+
+/** Compact reply line shown inside a waiting or refused Outbox item. */
+export function OutboxReplyLine({ re }: { re: DraftReply }) {
+  const isQuest = !!re.quest
+  return (
+    <div className="reply-quote outbox-reply">
+      <span className="reply-quote-who">{isQuest && re.text ? `${re.who}:` : re.who}</span>
+      {re.text && <span className="reply-quote-text">{re.text}</span>}
+    </div>
+  )
+}
+
+/** Line above the writing box showing what is being replied to, with a 44 px cancel button. */
+export function ComposerReplyBar({ re, onCancel }: { re: DraftReply; onCancel: () => void }) {
+  const isQuest = !!re.quest
+  return (
+    <div className="composer-reply" role="region" aria-label="Replying to">
+      <ReplyIcon size={14} />
+      <div className="composer-reply-body">
+        <span className="composer-reply-who">{isQuest && re.text ? `${re.who}:` : re.who}</span>
+        {re.text && <span className="composer-reply-text">{re.text}</span>}
+      </div>
+      <button
+        type="button"
+        className="icon-button reply-cancel"
+        aria-label="Cancel reply"
+        title="Cancel reply"
+        onClick={onCancel}
+      >
+        <Icon name="close" size={16} />
+      </button>
+    </div>
+  )
+}
+
+/** Desktop hover/focus toolbar rendered inside only the active .item. */
+export function ItemActions({
+  canReply,
+  replyLabel,
+  copyLabel,
+  onReply,
+  onCopy,
+}: {
+  canReply: boolean
+  replyLabel: string
+  copyLabel: string
+  onReply: () => void
+  onCopy: () => void
+}) {
+  return (
+    <div className="msg-actions" role="group" aria-label="Message actions">
+      {canReply && (
+        <button type="button" className="msg-act" aria-label={replyLabel} title="Reply (R)" onClick={onReply}>
+          <ReplyIcon size={13} />
+          <span>Reply</span>
+        </button>
+      )}
+      <button type="button" className="msg-act" aria-label={copyLabel} title="Copy (C)" onClick={onCopy}>
+        <CopyIcon size={13} />
+        <span>Copy</span>
+      </button>
+    </div>
+  )
+}
+
+/** Phone long-press action bar positioned over the bottom of the stream. Non-modal; steals neither focus nor selection. */
+export function HoldBar({
+  who,
+  preview,
+  canReply,
+  replyLabel,
+  copyLabel,
+  onReply,
+  onCopy,
+}: {
+  who: string
+  preview?: string
+  canReply: boolean
+  replyLabel: string
+  copyLabel: string
+  onReply: () => void
+  onCopy: () => void
+}) {
+  return (
+    <div className="hold-bar" role="region" aria-label={`Actions for ${who}`}>
+      <div className="hold-bar-head">
+        <span className="hold-bar-who">{who}</span>
+        {preview && <span className="hold-bar-preview">{preview}</span>}
+      </div>
+      <div className="hold-bar-buttons">
+        {canReply && (
+          <button type="button" className="hold-btn hold-btn-reply" aria-label={replyLabel} onClick={onReply}>
+            <ReplyIcon size={16} />
+            <span>Reply</span>
+          </button>
+        )}
+        <button type="button" className="hold-btn hold-btn-copy" aria-label={copyLabel} onClick={onCopy}>
+          <CopyIcon size={16} />
+          <span>Copy</span>
+        </button>
+      </div>
+    </div>
+  )
+}
+
+export type CopyFeedback = { text: string; wrong?: boolean; seq: number }
+
+/** Brief status toast and screen-reader announcement for Copy actions. */
+export function CopyNotice({ feedback }: { feedback?: CopyFeedback }) {
+  return (
+    <div className="copy-live">
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {feedback && !feedback.wrong ? feedback.text : ""}
+      </div>
+      <div className="sr-only" role="alert" aria-live="assertive" aria-atomic="true">
+        {feedback?.wrong ? feedback.text : ""}
+      </div>
+      {feedback && (
+        <div key={feedback.seq} className="copy-toast" data-wrong={feedback.wrong || undefined} aria-hidden="true">
+          {feedback.text}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const HOLD_MS = 450
+const MOVE_PX = 10
+const EXCLUDED_SELECTOR = "button, a, input, textarea, select, summary, audio, video, [contenteditable]"
+const PICTURE_SELECTOR = ".shot img, .shots img, .md-pictures img, .msg .body img"
+
+function isPictureTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && !!target.closest(PICTURE_SELECTOR)
+}
+
+function isExcludedTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return true
+  if (isPictureTarget(target)) return false
+  return !!target.closest(EXCLUDED_SELECTOR)
+}
+
+/**
+ * Touch long-press detection on stream items without blocking native text selection.
+ * Never calls preventDefault on touchstart/touchmove/touchend; suppresses contextmenu only on pictures.
+ * Survives pointercancel and contextmenu sent when mobile browsers begin text selection.
+ */
+export function useTouchHold({
+  streamRef,
+  scrollRef,
+  chatKey,
+}: {
+  streamRef: React.RefObject<HTMLDivElement | null>
+  scrollRef: React.RefObject<HTMLDivElement | null>
+  chatKey: string
+}) {
+  const [heldKey, setHeldKey] = useState<string | undefined>()
+  const openedAt = useRef(0)
+  const lastTouchEndAt = useRef(0)
+  const openedScrollTop = useRef(0)
+  const awaitingRelease = useRef(false)
+  const suppressGestureClickUntil = useRef(0)
+
+  const clearHold = () => setHeldKey(undefined)
+
+  useEffect(() => {
+    setHeldKey(undefined)
+  }, [chatKey])
+
+  useEffect(() => {
+    const stream = streamRef.current
+    const scroll = scrollRef.current
+    if (!stream || !scroll) return
+
+    type Pending = {
+      key: string
+      x: number
+      y: number
+      source: "touch" | "pointer"
+      pointerId?: number
+      isPicture: boolean
+      timer: ReturnType<typeof setTimeout>
+      triggered: boolean
+    }
+    let pending: Pending | undefined
+
+    const cancelPending = () => {
+      if (!pending) return
+      clearTimeout(pending.timer)
+      pending = undefined
+    }
+
+    const startPending = (
+      target: EventTarget | null,
+      x: number,
+      y: number,
+      source: "touch" | "pointer",
+      pointerId?: number,
+    ) => {
+      if (isExcludedTarget(target)) return
+      const item = (target as Element).closest<HTMLElement>(".item[data-item]")
+      const key = item?.dataset.item
+      if (!key) return
+      cancelPending()
+      const isPicture = isPictureTarget(target)
+      const entry: Pending = {
+        key,
+        x,
+        y,
+        source,
+        pointerId,
+        isPicture,
+        triggered: false,
+        timer: setTimeout(() => {
+          entry.triggered = true
+          openedAt.current = Date.now()
+          openedScrollTop.current = scroll.scrollTop
+          awaitingRelease.current = true
+          setHeldKey(entry.key)
+          pending = undefined
+        }, HOLD_MS),
+      }
+      pending = entry
+    }
+
+    const onTouchStart = (e: TouchEvent) => {
+      awaitingRelease.current = false
+      suppressGestureClickUntil.current = 0
+      if (e.touches.length !== 1) {
+        cancelPending()
+        return
+      }
+      const t = e.touches[0]!
+      startPending(e.target, t.clientX, t.clientY, "touch")
+    }
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!pending || pending.source !== "touch") return
+      if (e.touches.length !== 1) {
+        cancelPending()
+        return
+      }
+      const t = e.touches[0]!
+      if (Math.hypot(t.clientX - pending.x, t.clientY - pending.y) > MOVE_PX) cancelPending()
+    }
+
+    const onTouchEnd = () => {
+      lastTouchEndAt.current = Date.now()
+      if (awaitingRelease.current) {
+        awaitingRelease.current = false
+        suppressGestureClickUntil.current = Date.now() + 450
+      }
+      if (pending?.source === "touch") cancelPending()
+    }
+
+    // Fallback for synthetic touch PointerEvents (when no TouchEvent fired). Never cancel on pointercancel.
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType !== "touch" || !e.isPrimary) return
+      if (pending?.source === "touch") return
+      awaitingRelease.current = false
+      suppressGestureClickUntil.current = 0
+      startPending(e.target, e.clientX, e.clientY, "pointer", e.pointerId)
+    }
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!pending || pending.source !== "pointer" || e.pointerId !== pending.pointerId) return
+      if (Math.hypot(e.clientX - pending.x, e.clientY - pending.y) > MOVE_PX) cancelPending()
+    }
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (e.pointerType === "touch" && awaitingRelease.current) {
+        awaitingRelease.current = false
+        suppressGestureClickUntil.current = Date.now() + 450
+      }
+      if (pending?.source === "pointer" && e.pointerId === pending.pointerId) cancelPending()
+    }
+
+    const onContextMenu = (e: MouseEvent) => {
+      if (isPictureTarget(e.target)) e.preventDefault()
+    }
+
+    // Suppress the browser's synthetic click fired right after lifting the finger from the long-press itself
+    // (critical when .hold-bar opens under the finger on the bottom-most message, or on <a class="shot"><img>).
+    const onDocClickCapture = (e: MouseEvent) => {
+      if (Date.now() < suppressGestureClickUntil.current) {
+        const target = e.target as Element | null
+        if (target?.closest(".hold-bar") || isPictureTarget(target)) {
+          e.preventDefault()
+          e.stopPropagation()
+          suppressGestureClickUntil.current = 0
+        }
+      }
+    }
+
+    const onScroll = () => {
+      cancelPending()
+      setHeldKey(prev => (prev && Math.abs(scroll.scrollTop - openedScrollTop.current) > 2 ? undefined : prev))
+    }
+
+    stream.addEventListener("touchstart", onTouchStart, { passive: true })
+    stream.addEventListener("touchmove", onTouchMove, { passive: true })
+    stream.addEventListener("touchend", onTouchEnd, { passive: true })
+    stream.addEventListener("pointerdown", onPointerDown, { passive: true })
+    stream.addEventListener("pointermove", onPointerMove, { passive: true })
+    stream.addEventListener("pointerup", onPointerUp, { passive: true })
+    stream.addEventListener("contextmenu", onContextMenu)
+    document.addEventListener("click", onDocClickCapture, true)
+    scroll.addEventListener("scroll", onScroll, { passive: true })
+
+    return () => {
+      cancelPending()
+      stream.removeEventListener("touchstart", onTouchStart)
+      stream.removeEventListener("touchmove", onTouchMove)
+      stream.removeEventListener("touchend", onTouchEnd)
+      stream.removeEventListener("pointerdown", onPointerDown)
+      stream.removeEventListener("pointermove", onPointerMove)
+      stream.removeEventListener("pointerup", onPointerUp)
+      stream.removeEventListener("contextmenu", onContextMenu)
+      document.removeEventListener("click", onDocClickCapture, true)
+      scroll.removeEventListener("scroll", onScroll)
+    }
+  }, [streamRef, scrollRef, chatKey])
+
+  // Dismiss hold bar on tap elsewhere or Escape.
+  useEffect(() => {
+    if (!heldKey) return
+
+    const onOutsideTouch = (e: Event) => {
+      const target = e.target as Element | null
+      if (target?.closest(".hold-bar")) {
+        // A fresh tap directly on the hold bar must always click through immediately.
+        awaitingRelease.current = false
+        suppressGestureClickUntil.current = 0
+        return
+      }
+      setHeldKey(undefined)
+    }
+
+    const onOutsidePointer = (e: PointerEvent) => {
+      if (e.pointerType === "touch") return
+      const now = Date.now()
+      if (now - openedAt.current < 150 || now - lastTouchEndAt.current < 500) return
+      const target = e.target as Element | null
+      if (target?.closest(".hold-bar")) return
+      setHeldKey(undefined)
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault()
+        e.stopPropagation()
+        setHeldKey(undefined)
+      }
+    }
+
+    document.addEventListener("touchstart", onOutsideTouch, { capture: true, passive: true })
+    document.addEventListener("pointerdown", onOutsidePointer, { capture: true, passive: true })
+    window.addEventListener("keydown", onKeyDown, true)
+    return () => {
+      document.removeEventListener("touchstart", onOutsideTouch, true)
+      document.removeEventListener("pointerdown", onOutsidePointer, true)
+      window.removeEventListener("keydown", onKeyDown, true)
+    }
+  }, [heldKey])
+
+  return { heldKey, setHeldKey, clearHold }
+}
