@@ -4,7 +4,7 @@ import type { Message, Project, Suggest, Tier } from "../types.ts"
 import { order, useLive } from "./live.ts"
 
 const tierLabel = (t: Tier): string =>
-  t === "god" ? "God" : t === "leader" ? "Leader" : t === "party" ? "Party" : t === "judge" ? "Judge" : "Helpers"
+  t === "god" ? "God" : t === "leader" ? "Leader" : t === "party" ? "Party" : t === "judge" ? "Angel" : "Helpers"
 
 function describeServers(rule: Project["rule"] | undefined, servers: readonly string[] | undefined): string {
   const r = rule ?? "any"

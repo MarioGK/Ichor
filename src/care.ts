@@ -3,7 +3,7 @@
  * and proposes at most three changes: Leader skills/memory (applied with Undo) or setting/Ichor suggestions (cards in chat).
  * The agent only says what to change. Ichor checks everything, drops what cannot be checked, and never applies suggestions by itself.
  */
-import { history, tell } from "./history.ts"
+import { history, stateWord, tell } from "./history.ts"
 import { block, line, looksSecret, NOTE, same, SKILL, SKILLS, tag } from "./leaders.ts"
 import { memoryRoom } from "./level.ts"
 import { allowed, place, room } from "./servers.ts"
@@ -129,7 +129,7 @@ ${owners(p).filter(o => o.memory.length).map(o => `## ${o.kind === "project" ? "
     kinds.push(`- {"kind":"skill","leader":"id","name":"short name","text":"at most ${SKILL} characters","why":"which quest or number shows it"}`)
     kinds.push(`- {"kind":"memory","leader":"id","text":"at most ${NOTE} characters","why":"which quest or number shows it"}`)
   }
-  kinds.push(`- {"kind":"model","tier":"god|leader|party|judge|helper","model":"provider/model:effort","why":"which quest or number shows it"}`)
+  kinds.push(`- {"kind":"model","tier":"god|leader|party|judge|helper","model":"provider/model:effort","why":"which quest or number shows it"} (tier "judge" is the Angel)`)
   kinds.push(`- {"kind":"servers","rule":"any|only|but","servers":["name"],"why":"which quest or number shows it"}`)
   if (ichor) {
     kinds.push(`- {"kind":"wish","text":"plain wish for Ichor itself","why":"which quest or number shows it"} (only when the cause is in Ichor itself, not in this workspace)`)
@@ -168,7 +168,7 @@ Ichor workspace for wishes: ${ichor ? ichor.name : "none (do not propose wish)"}
   )
 
   const recentSec = clipSection(
-    `## Last quests since last improve\n${lessons(p.id).map(q => `Quest ${q.n} (${q.state}, ${q.round} judge rounds${q.hero && get("leader", q.hero) && !get("leader", q.hero)!.archived ? `, Leader [${tag(q.hero)}]` : ""}): ${q.title}. ${q.goal.slice(0, 260)}${q.why ? `\n  Why: ${q.why.slice(0, 260)}` : ""}${q.evidence?.length ? `\n  Evidence: ${q.evidence.join("; ").slice(0, 320)}` : ""}`).join("\n") || "None."}`,
+    `## Last quests since last improve\n${lessons(p.id).map(q => `Quest ${q.n} (${stateWord(q.state)}, ${q.round} Angel rounds${q.hero && get("leader", q.hero) && !get("leader", q.hero)!.archived ? `, Leader [${tag(q.hero)}]` : ""}): ${q.title}. ${q.goal.slice(0, 260)}${q.why ? `\n  Why: ${q.why.slice(0, 260)}` : ""}${q.evidence?.length ? `\n  Evidence: ${q.evidence.join("; ").slice(0, 320)}` : ""}`).join("\n") || "None."}`,
     4_000,
   )
 

@@ -13,12 +13,15 @@ export const CAUSES: readonly Cause[] = ["fault", "merge", "limit", "server", "a
 
 export const partialNote = "The early steps of this quest were not written down."
 
+/** Word for a quest state in plain text; keeps stored "judging" out of sight. */
+export const stateWord = (state: QuestState): string => state === "judging" ? "angel" : state
+
 export const partWords: Record<Part, string> = {
   planning: "Planning",
   preparing: "Getting ready",
   building: "Building",
   repairing: "Repairing",
-  judging: "Judging",
+  judging: "With the Angel",
   room: "Waiting for a server",
   quest: "Waiting for another quest",
   owner: "Waiting for you",
@@ -40,7 +43,7 @@ export const partMarks: Record<Part, string> = {
   preparing: "G",
   building: "B",
   repairing: "R",
-  judging: "J",
+  judging: "A",
   room: "S",
   quest: "Q",
   owner: "O",
@@ -357,7 +360,7 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
           at: e.at,
           who: "judge",
           cause: "merge",
-          why: "The main branch moved on, so it is judged once more.",
+          why: "The main branch moved on, so the Angel tries it once more.",
         })
         pushingOpen = false
       }
@@ -722,7 +725,8 @@ function describeChanges(last: Summary | null, before: Summary | null): string[]
     .sort((a, b) => b.diff - a.diff)
     .slice(0, 2)
   for (const s of shifts) {
-    lines.push(`${partWords[s.p]} takes ${fmtMinutes(s.now)} now, ${fmtMinutes(s.prev)} before.`)
+    const subject = s.p === "judging" ? "The Angel" : partWords[s.p]
+    lines.push(`${subject} takes ${fmtMinutes(s.now)} now, ${fmtMinutes(s.prev)} before.`)
   }
 
   if (last.stopped > 0 || before.stopped > 0) {
@@ -802,7 +806,7 @@ export function tell(h: History): string {
   const usedParts = new Set<Part>()
   for (const q of h.quests) {
     const num = `Q${q.n}`.padEnd(5)
-    const state = q.state.padEnd(9)
+    const state = stateWord(q.state).padEnd(9)
     const dur = fmtShort(q.minutes).padStart(7)
     const b = bar(q.parts, 20)
     const extra: string[] = []

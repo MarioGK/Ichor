@@ -5,7 +5,7 @@
  */
 import { existsSync, readFileSync } from "node:fs"
 import { tell, type History } from "../src/history.ts"
-import { say, taskSay, type Status, type StatusGroup } from "../src/status.ts"
+import { say, stateWord, taskSay, type Status, type StatusGroup } from "../src/status.ts"
 import type { Message, Project, Quest, Server, Task } from "../src/types.ts"
 
 export type QuestWithSay = Quest & { say?: Status }
@@ -18,7 +18,7 @@ export const waits = ["asking", "push?", "stuck", "paused", "delivered", "stoppe
 const GROUP_ORDER: Record<StatusGroup, number> = { you: 0, run: 1, wait: 2, done: 3 }
 
 /** Present first line of a quest without the raw reason in brackets. */
-export const questLine = (q: Pick<Quest, "n" | "state" | "title">) => `Q${q.n} ${q.state}: ${q.title}`
+export const questLine = (q: Pick<Quest, "n" | "state" | "title">) => `Q${q.n} ${stateWord(q.state)}: ${q.title}`
 
 /** Uses the server's `say` when present, or computes it locally for older servers. */
 export function statusOf(q: QuestWithSay, tasks: Task[] = [], proj?: Project, peers: Quest[] = []): Status {
