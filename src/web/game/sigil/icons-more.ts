@@ -8,7 +8,7 @@
  * blade, pulse, spark) rather than repeating one diamond everywhere.
  */
 
-import { renderSvg, uiIcon, UI_ICON_NAMES, type Shape, type SigilOpts, type UiIconName } from "./icons.ts"
+import { renderIcon, uiIcon, UI_ICON_NAMES, type Shape, type SigilOpts, type UiIconName } from "./icons.ts"
 
 export type ExtendedUiIconName =
   // Navigation & panels (5)
@@ -542,7 +542,7 @@ export const ALL_UI_ICON_NAMES: readonly AnyUiIconName[] = [...UI_ICON_NAMES, ..
 
 /** Renders any of the extended 24x24 UI icons. */
 export function extendedUiIcon(name: ExtendedUiIconName, opts?: SigilOpts): string {
-  return renderSvg("0 0 24 24", EXTENDED_UI_SHAPES[name], opts)
+  return renderIcon("0 0 24 24", EXTENDED_UI_SHAPES[name], opts)
 }
 
 /** Unified lookup across all core + extended UI icons (lazy module). */

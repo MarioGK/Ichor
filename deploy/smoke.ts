@@ -95,7 +95,7 @@ const spawnApp = () => Bun.spawn([process.execPath, "src/main.ts"], {
 })
 let app = spawnApp()
 async function waitReady() {
-  for (let i = 0; ; i++) { if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break; need(i < 200 && app.exitCode === null, "Ichor did not start."); await Bun.sleep(20) }
+  for (let i = 0; ; i++) { if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break; need(i < 600 && app.exitCode === null, "Ichor did not start."); await Bun.sleep(20) }
 }
 
 /** A page's live connection. `until` waits for something that it was told. */

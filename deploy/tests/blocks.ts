@@ -415,7 +415,7 @@ function need(ok: unknown, what: string): asserts ok {
   need(guestRailText === "Quest 12 Table Latency", `Guest rail snippet leaked title: ${guestRailText}`)
 }
 
-// 7. Push integration: isAsk() with trailing drawings and notification payload body uses plain() without leaking guest titles
+// 7. Push integration: lastTextEndsWithQuestion() with trailing drawings and notification payload body uses plain() without leaking guest titles
 {
   const { save } = await import("../../src/store.ts")
   const auth = await import("../../src/auth.ts")
@@ -424,15 +424,17 @@ function need(ok: unknown, what: string): asserts ok {
   const models = { god: "claude/opus:high", leader: "claude/opus:high", party: "claude/sonnet:medium", judge: "claude/opus:high", helper: "claude/haiku:low" }
   save("project", { id: "p-push", name: "Alpha", url: "https://example.invalid/a.git", branch: "main", rule: "any", servers: [], push: "alone", models })
   save("room", { id: "r-push", name: "Hall", owner: "owner", members: ["owner", "g-push"], gods: ["p-push"], at: Date.now() })
+  save("user", { id: "owner", name: "Owner", email: "owner@example.test", role: "owner", at: Date.now() })
   save("user", { id: "g-push", name: "Guest", email: "g@example.test", role: "guest", at: Date.now() })
   save("quest", { id: "q-priv", n: 7, project: "p-push", title: "Secret Owner Plan", goal: "Private", state: "working", round: 1, at: Date.now() })
   save("quest", { id: "q-pub", n: 8, project: "p-push", room: "r-push", title: "Public Room Task", goal: "Shared", state: "working", round: 1, at: Date.now() })
 
-  need(push.isAsk({ id: "a1", project: "p-push", from: "god", text: "Shall we continue?\n\n[quest 7]", at: Date.now() }) === true, "push.isAsk failed with trailing [quest 7].")
-  need(push.isAsk({ id: "a2", project: "p-push", from: "god", text: "Looks good?\n\n```chart\nbar Times\nA: 10 s\n```", at: Date.now() }) === true, "push.isAsk failed with trailing chart.")
-  need(push.isAsk({ id: "a3", project: "p-push", from: "god", text: "Done.\n\n[quest 7]", at: Date.now() }) === false, "push.isAsk wrongly returned true for statement + drawing.")
+  need(lastTextEndsWithQuestion("Shall we continue?\n\n[quest 7]", true) === true, "lastTextEndsWithQuestion failed with trailing [quest 7].")
+  need(lastTextEndsWithQuestion("Looks good?\n\n```chart\nbar Times\nA: 10 s\n```", true) === true, "lastTextEndsWithQuestion failed with trailing chart.")
+  need(lastTextEndsWithQuestion("Done.\n\n[quest 7]", true) === false, "lastTextEndsWithQuestion wrongly returned true for statement + drawing.")
 
-  await push.start(false)
+  let clock = Date.UTC(2026, 5, 1, 12, 0, 0)
+  await push.start(false, () => clock)
   const makeSession = (user: string, email: string, via: string) => {
     const hash = auth.sha(`tok-${user}-${Math.random()}`)
     auth.db.run("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)", [hash, user, email, via, Date.now() + 86_400_000])
@@ -445,25 +447,28 @@ function need(ok: unknown, what: string): asserts ok {
   const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])
   const pub = Buffer.from(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey))).toString("base64url")
   const authKey = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64url")
-  await push.subscribe(ownerMe, { endpoint: "https://fcm.googleapis.com/fcm/send/owner-blocks", p256dh: pub, auth: authKey })
-  await push.subscribe(guestMe, { endpoint: "https://fcm.googleapis.com/fcm/send/guest-blocks", p256dh: pub, auth: authKey })
+  await push.subscribe(ownerMe, { endpoint: "https://fcm.googleapis.com/fcm/send/owner-blocks", p256dh: pub, auth: authKey, tz: "UTC", v: 2, prefs: { quiet: false } }, clock)
+  await push.subscribe(guestMe, { endpoint: "https://fcm.googleapis.com/fcm/send/guest-blocks", p256dh: pub, auth: authKey, tz: "UTC", v: 2, prefs: { quiet: false } }, clock)
 
-  const now = Date.now()
+  save("message", { id: "m-owner-turn", project: "p-push", room: "r-push", from: "you", by: "owner", text: "What next?", at: clock - 1_000 })
   save("message", {
     id: "m-ask-blocks",
     project: "p-push",
     room: "r-push",
     from: "god",
-    text: "Which path should we take?\n\n[quest 7]\n[quest 8]\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n```chart\nbar Cost\nFast: 10 USD\n```",
-    at: now,
+    asks: true,
+    text: "@Guest Which path should we take?\n\n[quest 7]\n[quest 8]\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n```chart\nbar Cost\nFast: 10 USD\n```",
+    at: clock,
   })
 
   const sent: { endpoint: string; payload: { title: string; body: string } }[] = []
-  await push.flushOnce(now + 10_000, async (sub, body) => {
+  const rec = async (sub: { endpoint: string }, body: string | Uint8Array) => {
     const text = typeof body === "string" ? body : new TextDecoder().decode(body)
     sent.push({ endpoint: sub.endpoint, payload: JSON.parse(text) })
     return 201
-  })
+  }
+  await push.flushOnce(clock, rec)
+  await push.flushOnce(clock + push.WAIT_MS, rec)
   push.stop()
 
   const ownerSent = sent.find(s => s.endpoint.endsWith("owner-blocks"))
@@ -478,4 +483,4 @@ function need(ok: unknown, what: string): asserts ok {
     `Guest push body unexpected or leaked private title: ${guestSent.payload.body}`)
 }
 
-console.log("All rich chat blocks checks passed (parsing, limits, malformed, XSS, plain, rail, push/isAsk, SSR, dedup, guest limits).")
+console.log("All rich chat blocks checks passed (parsing, limits, malformed, XSS, plain, rail, push, SSR, dedup, guest limits).")

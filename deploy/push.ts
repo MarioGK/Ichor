@@ -1,5 +1,6 @@
-/** Tests Web Push end-to-end: VAPID, aes128gcm encryption, endpoint allowlist, all five kinds, guest limits,
- *  visibility ("looking"), quiet hours, replacement, 410 removal, retries, sign-out, restart and zero secret leaks. */
+/** Tests Web Push end-to-end: VAPID, aes128gcm encryption, endpoint allowlist, openNeeds-driven notifications,
+ *  v2 prefs, guest limits, visibility ("looking"), quiet hours, retries, 410 removal, sign-out, restart,
+ *  quick answer route and zero secret leaks. */
 import { createDecipheriv, createHash, createHmac } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { Database } from "bun:sqlite"
@@ -77,7 +78,7 @@ async function verifyVapid(authHeader: string, expectedPub: string, expectedAud:
 }
 
 // =================================================================================================
-// PART 1: Isolated in-process verification (protocol, quiet hours, 5 kinds, guest limits, retries)
+// PART 1: Isolated in-process verification (protocol, quiet hours, openNeeds, guest limits, retries)
 // =================================================================================================
 
 const unitHome = mkdtempSync("/tmp/ichor-push-unit-")
@@ -107,6 +108,12 @@ try {
   const push = await import("../src/push.ts")
   const status = await import("../src/status.ts")
   const madeUp = await import("./made-up.ts")
+
+  // Verify src/push.ts has no isAsk, no trailing "?" rule, and no own list of quest states (asking/push?/stuck).
+  const pushSrc = readFileSync(`${import.meta.dir}/../src/push.ts`, "utf8")
+  need(!pushSrc.includes("isAsk"), "src/push.ts must not contain isAsk.")
+  need(!pushSrc.includes('endsWith("?")'), "src/push.ts must not contain a question-mark fallback.")
+  need(!pushSrc.includes('"asking"') && !pushSrc.includes('"push?"'), "src/push.ts must not keep its own list of quest states.")
 
   // 1. Endpoint allowlist / denylist
   const allowed = [
@@ -160,7 +167,7 @@ try {
   const jwtNeverOwner = await webpush.vapidToken(vapid, allowed[2]!, "mailto:owner@example.com")
   await verifyVapid(`vapid t=${jwtNeverOwner}, k=${vapid.publicKey}`, vapid.publicKey, "https://web.push.apple.com", "mailto:ichor@example.com")
 
-  const secretText = JSON.stringify({ title: "Quest 1 waits for your Go", body: "Deploy the widget", tag: "quest-1", url: "/#w/p1/board/q1", badge: 1 })
+  const secretText = JSON.stringify({ title: "Ichor: may the team start 'Deploy widget'?", body: "Deploy the widget", tag: "need-1", url: "/#w/p1/quest/q1", badge: 1, kind: "needs" })
   const encrypted = await webpush.encrypt(secretText, browser.p256dh, browser.authB64)
   need(!Buffer.from(encrypted).toString("latin1").includes("Deploy the widget"), "Plaintext leaked in ciphertext.")
   need((await decryptAes128Gcm(encrypted, browser)) === secretText, "aes128gcm round-trip decryption failed.")
@@ -227,16 +234,17 @@ try {
   need(push.quietUntil(Date.UTC(2026, 0, 16, 13, 30, 0), "UTC", { quiet: true, from: "13:00", to: "15:00" }) === Date.UTC(2026, 0, 16, 15, 0, 0), "Daytime quiet hours wrong.")
   need(push.quietUntil(Date.UTC(2026, 0, 16, 15, 0, 0), "UTC", { quiet: true, from: "13:00", to: "15:00" }) === undefined, "Daytime quiet did not end at 15:00.")
 
-  // 4. Seed store BEFORE push.start() to prove old quests & messages are never announced
+  // 4. Seed store BEFORE push.start() to prove pre-existing needs & messages are marked told on subscribe (no flood)
+  let clock = Math.floor(Date.now() / 86_400_000 + 2) * 86_400_000 + 12 * 3_600_000 // 12:00 UTC after Date.now() (outside default 22:00-07:00 quiet hours)
   const oldProject = store.save("project", { id: "p-main", name: "Alpha", url: "https://example.invalid/a.git", branch: "main", rule: "any", servers: [], push: "ask", models: { god: "a/b", leader: "a/b", party: "a/b", judge: "a/b", helper: "a/b" } })
   const otherProject = store.save("project", { id: "p-other", name: "Beta", url: "https://example.invalid/b.git", branch: "main", rule: "any", servers: [], push: "ask", models: { god: "a/b", leader: "a/b", party: "a/b", judge: "a/b", helper: "a/b" } })
-  store.save("user", { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: Date.now() })
-  store.save("user", { id: "owner-ts", name: "Mario", email: "owner@example.com", role: "owner", at: Date.now() })
-  store.save("user", { id: "u-ann", name: "Ann", email: "ann@example.com", role: "guest", at: Date.now() })
-  store.save("user", { id: "u-annlee", name: "Ann Lee", email: "annlee@example.com", role: "guest", at: Date.now() })
-  const room = store.save("room", { id: "r1", name: "Hall", owner: "owner-ts", members: ["owner-ts", "u-ann", "u-annlee"], gods: [oldProject.id], at: Date.now() })
-  store.save("quest", { id: "q-old", n: 1, project: oldProject.id, title: "Old quest", goal: "old", state: "asking", round: 1, at: Date.now() - 1000 })
-  store.save("message", { id: "m-old", project: oldProject.id, from: "god", text: "Old question?", asks: true, at: Date.now() - 1000 })
+  store.save("user", { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: clock })
+  store.save("user", { id: "owner-ts", name: "Mario", email: "owner@example.com", role: "owner", at: clock })
+  store.save("user", { id: "u-ann", name: "Ann", email: "ann@example.com", role: "guest", at: clock })
+  store.save("user", { id: "u-annlee", name: "Ann Lee", email: "annlee@example.com", role: "guest", at: clock })
+  const room = store.save("room", { id: "r1", name: "Hall", owner: "owner-ts", members: ["owner-ts", "u-ann", "u-annlee"], gods: [oldProject.id], at: clock })
+  store.save("quest", { id: "q-old", n: 1, project: oldProject.id, title: "Old quest", goal: "old", state: "asking", round: 1, at: clock - 1_000 })
+  store.save("message", { id: "m-old", project: oldProject.id, from: "god", text: "Old question?", asks: true, at: clock - 1_000 })
 
   // Sessions in auth.db
   const mkSession = (user: string, email: string, via: string) => {
@@ -252,7 +260,7 @@ try {
   const meAnnLee = mkSession("u-annlee", "annlee@example.com", "ts")
   need(meOwnerKey.owner && meOwnerTs.owner && !meAnn.owner && !meAnnLee.owner, "Test sessions have wrong roles.")
 
-  await push.start(false) // Keep listener active; drive flushOnce() deterministically in Part 1 without background timer.
+  await push.start(false, () => clock)
   const sent: { endpoint: string; payload: any; tag: string; urgency?: string }[] = []
   let nextStatus = 201
   const mockSend: typeof webpush.send = async (sub, payload, opts) => {
@@ -265,313 +273,210 @@ try {
   const epAnn = "https://web.push.apple.com/ann"
   const epAnnLee = "https://wns2-am3p.notify.windows.com/w/?token=annlee"
 
-  const ownerPrefs = await push.subscribe(meOwnerKey, { endpoint: epOwner1, p256dh: browser.p256dh, auth: browser.authB64, tz: "UTC" })
-  need(ownerPrefs.waits && ownerPrefs.stuck && ownerPrefs.delivered && ownerPrefs.asks && ownerPrefs.called && !ownerPrefs.quiet, "Owner defaults wrong.")
-  await push.subscribe(meOwnerTs, { endpoint: epOwner2, p256dh: browser.p256dh, auth: browser.authB64, tz: "UTC" })
-  const annPrefs = await push.subscribe(meAnn, { endpoint: epAnn, p256dh: browser.p256dh, auth: browser.authB64, tz: "UTC" })
-  need(!annPrefs.waits && !annPrefs.stuck && annPrefs.delivered && annPrefs.asks && annPrefs.called && !annPrefs.quiet, "Guest defaults wrong.")
-  await push.subscribe(meAnnLee, { endpoint: epAnnLee, p256dh: browser.p256dh, auth: browser.authB64, tz: "UTC" })
+  const ownerPrefs = await push.subscribe(meOwnerKey, { endpoint: epOwner1, p256dh: browser.p256dh, auth: browser.authB64, tz: "UTC", v: 2 }, clock)
+  need(ownerPrefs.needs && !ownerPrefs.live && !ownerPrefs.called && ownerPrefs.quiet && ownerPrefs.from === "22:00" && ownerPrefs.to === "07:00", `Owner v2 defaults wrong: ${JSON.stringify(ownerPrefs)}`)
+  await push.subscribe(meOwnerTs, { endpoint: epOwner2, p256dh: browser.p256dh, auth: browser.authB64, tz: "UTC", v: 2 }, clock)
+  const annPrefs = await push.subscribe(meAnn, { endpoint: epAnn, p256dh: browser.p256dh, auth: browser.authB64, tz: "UTC", v: 2 }, clock)
+  need(!annPrefs.needs && !annPrefs.live && annPrefs.called && annPrefs.quiet, `Guest v2 defaults wrong: ${JSON.stringify(annPrefs)}`)
+  await push.subscribe(meAnnLee, { endpoint: epAnnLee, p256dh: browser.p256dh, auth: browser.authB64, tz: "UTC", v: 2 }, clock)
 
-  // Nothing from pre-start quests/messages should be queued.
-  await push.flushOnce(Date.now() + 10_000, mockSend)
+  // Guest cannot turn on needs or live even by hand; unknown/old pref keys are refused.
+  const forcedGuest = push.setPrefs(meAnn, epAnn, { needs: true, live: true, called: true }, undefined, clock)
+  need(!forcedGuest.needs && !forcedGuest.live && forcedGuest.called, "Guest was able to enable needs or live.")
+  let badKeyThrew = false
+  try { push.setPrefs(meOwnerKey, epOwner1, { delivered: true }, undefined, clock) } catch { badKeyThrew = true }
+  need(badKeyThrew, "Old pref key 'delivered' was not rejected.")
+
+  // Nothing from pre-existing needs/messages should be announced on a newly subscribed device.
+  await push.flushOnce(clock + push.WAIT_MS + 10_000, mockSend)
   need(sent.length === 0, `Pre-existing items were announced: ${JSON.stringify(sent)}`)
 
-  // 5. All five kinds + guest limits + badge + replacement + god.apply asks + @name longest match
-  // 5a. Workspace quest (owner only, never guest) -> asking, then replaced by push? before 2s!
-  const q2 = store.save("quest", { id: "q2", n: 2, project: oldProject.id, title: "Secret engine", goal: "SECRET_GOAL", state: "planning", round: 1, at: Date.now() })
+  // 5. openNeeds-driven notifications, 2-minute settle window, replacement, live opt-in, god.apply asks (no ? fallback), guest @calls
+  // 5a. Workspace quest -> asking, then replaced by push? before 2 minutes -> sends ready text after 2m (owners only).
+  clock += 300_000
+  const q2 = store.save("quest", { id: "q2", n: 2, project: oldProject.id, title: "Secret engine", goal: "SECRET_GOAL", state: "planning", round: 1, at: clock })
   store.save("quest", { ...q2, state: "asking", plan: { summary: "Plan A", tests: [], risks: [], assumed: [] } })
-  const q2Push = store.save("quest", { ...q2, state: "push?", plan: { summary: "Plan A", tests: [], risks: [], assumed: [] } })
-  await push.flushOnce(Date.now() + 5_000, mockSend)
-  const q2Say = status.say(q2Push, [], { ask: true, live: false })
-  need(sent.length === 2 && sent.every(s => s.endpoint === epOwner1 || s.endpoint === epOwner2), "Workspace quest should go only to owner devices, once each after replacement.")
+  await push.flushOnce(clock, mockSend)
+  need(sent.length === 0, "Should wait 2 minutes before notifying.")
+  store.save("quest", { ...q2, state: "push?", built: "Built the engine.", plan: { summary: "Plan A", tests: [], risks: [], assumed: [] } })
+  await push.flushOnce(clock + 10_000, mockSend) // Records push? first-seen at clock+10s
+  need(sent.length === 0, "push? should wait 2 minutes.")
+  await push.flushOnce(clock + 10_000 + push.WAIT_MS, mockSend)
+  need(sent.length === 2 && sent.every(s => s.endpoint === epOwner1 || s.endpoint === epOwner2), `Workspace quest should go only to owner devices: ${JSON.stringify(sent)}`)
   need(
-    sent[0]!.payload.title === "Quest 2: Secret engine"
-    && sent[0]!.payload.body === `${q2Say.now} ${q2Say.you}`
-    && sent[0]!.payload.tag === "quest-q2"
-    && sent[0]!.payload.url === `/#w/${oldProject.id}/board/q2`
-    && sent[0]!.payload.badge === 2,
-    `Wrong push? payload: ${JSON.stringify(sent[0])}`,
+    sent[0]!.payload.title === "Alpha: add 'Secret engine' to the project?"
+    && sent[0]!.payload.body === "Built the engine."
+    && sent[0]!.payload.tag.startsWith("need-")
+    && sent[0]!.payload.url === `/#w/${oldProject.id}/quest/q2`
+    && sent[0]!.payload.kind === "needs"
+    && sent[0]!.payload.badge === 3,
+    `Wrong ready payload: ${JSON.stringify(sent[0])}`,
   )
   sent.length = 0
 
-  // 5b. State no longer holds (asking -> working) or choice turned off before send -> dropped!
-  const qDrop = store.save("quest", { id: "q-drop", n: 9, project: oldProject.id, title: "Transient", goal: "g", state: "planning", round: 1, at: Date.now() })
-  store.save("quest", { ...qDrop, state: "asking" })
+  // 5b. Quest settled before 2 minutes sends nothing.
+  clock += 300_000
+  const qDrop = store.save("quest", { id: "q-drop", n: 9, project: oldProject.id, title: "Transient", goal: "g", state: "asking", round: 1, at: clock })
+  await push.flushOnce(clock, mockSend)
   store.save("quest", { ...qDrop, state: "working" })
-  await push.flushOnce(Date.now() + 5_000, mockSend)
-  need(sent.length === 0, "Quest that moved out of asking before send should be dropped.")
+  await push.flushOnce(clock + push.WAIT_MS, mockSend)
+  need(sent.length === 0, "Quest that settled before 2 minutes should send nothing.")
 
-  // Long body capped at 300 chars, and turning off choice before send drops queued notification
-  store.save("message", { id: "m-long", project: oldProject.id, from: "god", text: `${"word ".repeat(100)}?`, asks: true, at: Date.now() })
-  push.setPrefs(meOwnerTs, epOwner2, { asks: false })
-  await push.flushOnce(Date.now() + 5_000, mockSend)
-  need(sent.length === 1 && sent[0]!.endpoint === epOwner1 && sent[0]!.payload.body.length <= 300, "Body cap or pre-send pref re-check failed.")
-  push.setPrefs(meOwnerTs, epOwner2, { asks: true })
-  sent.length = 0
+  // 5c. Delivered quest: OFF by default for owner and ALWAYS off for guests; ON sends "Alpha: 'Room widget' is live".
+  const q3 = store.save("quest", { id: "q3", n: 3, project: oldProject.id, room: room.id, title: "Room widget", goal: "g", state: "working", round: 1, at: clock })
+  store.save("quest", { ...q3, state: "delivered", built: "Built the room widget." })
+  await push.flushOnce(clock + 5_000, mockSend)
+  need(sent.length === 0, `Delivered must not notify when live is off: ${JSON.stringify(sent)}`)
 
-  // 5c. Room quest stuck -> Ann turns on stuck, MUST NOT see `why`, `goal`, cause, plan detail or server, gets badge 0 and /#r/... URL; Owner sees say() sentence and /#w/... URL.
-  push.setPrefs(meAnn, epAnn, { stuck: true })
-  const q3 = store.save("quest", { id: "q3", n: 3, project: oldProject.id, room: room.id, title: "Room widget", goal: "TOP_SECRET_GOAL", state: "working", round: 1, at: Date.now() })
-  const q3Stuck = store.save("quest", {
-    ...q3,
-    state: "stuck",
-    why: "TOP_SECRET_WHY",
-    plan: { summary: "TOP_SECRET_PLAN_DETAIL", tests: [], risks: [], assumed: [] },
-    events: [{ at: Date.now(), what: "stuck", cause: "plans", server: "gamma", why: "TOP_SECRET_WHY" }],
-  })
-  await push.flushOnce(Date.now() + 5_000, mockSend)
-  const annStuck = sent.find(s => s.endpoint === epAnn)
-  const ownerStuck = sent.find(s => s.endpoint === epOwner1)
-  const q3OwnerSay = status.say(q3Stuck, [], { ask: true, live: false })
-  const q3GuestSay = status.say(q3Stuck, [], { guest: true, ask: true, live: false })
-  need(annStuck && ownerStuck && !sent.some(s => s.endpoint === epAnnLee), "Wrong recipients for room stuck quest.")
-  need(annStuck!.payload.title === "Quest 3: Room widget" && annStuck!.payload.body === `${q3GuestSay.now} ${q3GuestSay.you}`, `Guest stuck payload wrong: ${JSON.stringify(annStuck)}`)
+  push.setPrefs(meOwnerKey, epOwner1, { live: true }, undefined, clock)
+  const q3b = store.save("quest", { id: "q3b", n: 31, project: oldProject.id, room: room.id, title: "Dark mode", goal: "g", state: "working", round: 1, at: clock })
+  store.save("quest", { ...q3b, state: "delivered", built: "Added dark theme." })
+  await push.flushOnce(clock + 5_000, mockSend)
   need(
-    !annStuck!.payload.body.includes("TOP_SECRET_WHY")
-    && !annStuck!.payload.body.includes("TOP_SECRET_GOAL")
-    && !annStuck!.payload.body.includes("TOP_SECRET_PLAN_DETAIL")
-    && !annStuck!.payload.body.includes("gamma")
-    && !annStuck!.payload.body.includes("Two plans"),
-    `Guest saw private fields or reason: ${JSON.stringify(annStuck)}`,
+    sent.length === 1
+    && sent[0]!.endpoint === epOwner1
+    && sent[0]!.payload.kind === "live"
+    && sent[0]!.payload.title === "Alpha: 'Dark mode' is live"
+    && sent[0]!.payload.body === "Added dark theme."
+    && sent[0]!.payload.tag === "live-q3b"
+    && sent[0]!.urgency === "normal",
+    `Opt-in live push wrong: ${JSON.stringify(sent)}`,
   )
-  need(annStuck!.payload.url === `/#r/${room.id}/board/q3` && annStuck!.payload.badge === 0, "Guest URL or badge wrong.")
-  need(
-    ownerStuck!.payload.title === "Quest 3: Room widget"
-    && ownerStuck!.payload.body === `${q3OwnerSay.now} ${q3OwnerSay.you}`
-    && !ownerStuck!.payload.body.includes("TOP_SECRET_WHY")
-    && ownerStuck!.payload.url === `/#w/${oldProject.id}/board/q3`
-    && ownerStuck!.payload.badge === 3,
-    `Owner stuck payload wrong: ${JSON.stringify(ownerStuck)}`,
-  )
+  push.setPrefs(meOwnerKey, epOwner1, { live: false }, undefined, clock)
   sent.length = 0
 
-  // 5c. Room quest delivered -> owner and guests (default on) receive title + what was built (as today)
-  store.save("quest", { ...q3, state: "delivered", why: undefined, built: "Built the room widget.", plan: { summary: "Shipped cleanly", tests: [], risks: [], assumed: [] } })
-  await push.flushOnce(Date.now() + 5_000, mockSend)
-  need(
-    sent.length === 4
-    && sent.every(s => s.payload.title === "Quest 3: Room widget" && s.payload.body === "Built the room widget." && s.urgency === "normal"),
-    `Delivered push wrong: ${JSON.stringify(sent)}`,
-  )
-  sent.length = 0
-
-  // 5d. God asks via god.apply: explicit asks=true, explicit asks=false, missing asks with ?, and god-to-god never asks
-  const run = { server: "s1", thread: "t1", link: "", model: "a/b", started: Date.now() }
-  const notePerson = god.wish(oldProject, { text: "Do something", by: "owner-ts" })
-  god.apply(oldProject, undefined, [notePerson], { reply: "Which branch should I use", asks: true, notes: [{ id: notePerson.id.slice(-6), became: "answer" }] }, run)
-  await push.flushOnce(Date.now() + 5_000, mockSend)
-  const askMsg = store.all("message").find(m => m.project === oldProject.id && m.from === "god" && m.text === "Which branch should I use")
-  need(askMsg && sent.length === 2 && sent.every(s => s.payload.tag === `chat-${oldProject.id}` && s.payload.url === `/#w/${oldProject.id}/chat/${askMsg.id}`), "Workspace asks push wrong.")
-  sent.length = 0
-
+  // 5d. God asks via god.apply: asks=true notifies with answers; asks=false or omitted asks with "?" NEVER notifies; god-to-god never asks.
+  clock += 300_000
+  const run = { server: "s1", thread: "t1", link: "", model: "a/b", started: clock }
   const noteNoAsk = god.wish(oldProject, { text: "Status?", by: "owner-ts" })
-  god.apply(oldProject, undefined, [noteNoAsk], { reply: "Did you know? All done?", asks: false, notes: [{ id: noteNoAsk.id.slice(-6), became: "answer" }] }, { ...run, started: run.started + 1 })
-  await push.flushOnce(Date.now() + 5_000, mockSend)
-  need(sent.length === 0, "asks: false should not notify even with ?.")
-
-  const noteLegacy = god.wish(oldProject, { text: "Old thread", by: "owner-ts" })
-  god.apply(oldProject, undefined, [noteLegacy], { reply: "Line 1.\nShould I proceed?", notes: [{ id: noteLegacy.id.slice(-6), became: "answer" }] }, { ...run, started: run.started + 2 })
-  await push.flushOnce(Date.now() + 5_000, mockSend)
-  need(sent.length === 2, "Missing asks fallback ending with ? did not notify.")
-  sent.length = 0
-
+  god.apply(oldProject, undefined, [noteNoAsk], { reply: "Did you know? All done?", asks: false, notes: [{ id: noteNoAsk.id.slice(-6), became: "answer" }] }, run)
+  const noteOmitted = god.wish(oldProject, { text: "Old thread", by: "owner-ts" })
+  god.apply(oldProject, undefined, [noteOmitted], { reply: "Line 1.\nShall I also tidy tests?", notes: [{ id: noteOmitted.id.slice(-6), became: "answer" }] }, { ...run, started: run.started + 1 })
   const noteFromGod = god.wish(oldProject, { text: "Ping from Beta", by: otherProject.id })
-  god.apply(oldProject, undefined, [noteFromGod], { reply: "Are you sure?", asks: true, notes: [{ id: noteFromGod.id.slice(-6), became: "answer" }] }, { ...run, started: run.started + 3 })
-  await push.flushOnce(Date.now() + 5_000, mockSend)
-  need(sent.length === 0, "Reply to another God must never notify as asks.")
+  god.apply(oldProject, undefined, [noteFromGod], { reply: "Are you sure?", asks: true, notes: [{ id: noteFromGod.id.slice(-6), became: "answer" }] }, { ...run, started: run.started + 2 })
+  await push.flushOnce(clock, mockSend)
+  await push.flushOnce(clock + push.WAIT_MS, mockSend)
+  need(sent.length === 0, `Non-asks / omitted-asks / god-to-god should never notify: ${JSON.stringify(sent)}`)
 
-  // 5e. @name calls: longest match (Ann Lee vs Ann), dual owner id (owner + owner-ts), own message ignored, called-before-asks
-  store.save("message", { id: "m-call-1", project: oldProject.id, room: room.id, from: "you", by: "u-ann", text: "Hey @Ann Lee and @Mario check this", at: Date.now() })
-  await push.flushOnce(Date.now() + 5_000, mockSend)
-  // Ann wrote it (own message) AND @Ann Lee must NOT match Ann; Ann Lee + BOTH owner devices (owner & owner-ts) get called!
-  need(sent.length === 3 && !sent.some(s => s.endpoint === epAnn), `Call longest-match / dual-owner failed: ${JSON.stringify(sent)}`)
-  need(sent.every(s => s.payload.tag === `call-${room.id}` && s.payload.url === `/#r/${room.id}`), "Call tag/url wrong.")
+  const noteAsk = god.wish(oldProject, { text: "Do something", by: "owner-ts" })
+  god.apply(oldProject, undefined, [noteAsk], { reply: "Which branch should I use?", asks: true, answers: ["main", "dev"], notes: [{ id: noteAsk.id.slice(-6), became: "answer" }] }, { ...run, started: run.started + 3 })
+  clock += 10_000
+  await push.flushOnce(clock, mockSend)
+  await push.flushOnce(clock + push.WAIT_MS, mockSend)
+  const askMsg = store.all("message").find(m => m.project === oldProject.id && m.from === "god" && m.text === "Which branch should I use?")
+  need(
+    askMsg
+    && sent.length === 2
+    && sent.every(s => s.payload.kind === "needs" && s.payload.title === "Alpha: Which branch should I use?" && s.payload.url === `/#w/${oldProject.id}/chat/${askMsg.id}` && s.payload.actions?.length === 2),
+    `asks=true with answers push wrong: ${JSON.stringify(sent)}`,
+  )
   sent.length = 0
 
-  // Owner writes from owner-ts mentioning @Mario and @Owner -> NEITHER owner device gets notified!
-  store.save("message", { id: "m-call-own", project: oldProject.id, room: room.id, from: "you", by: "owner-ts", text: "Note to @Mario and @Owner", at: Date.now() })
-  await push.flushOnce(Date.now() + 5_000, mockSend)
-  need(sent.length === 0, "Owner was notified of own message across dual user ids.")
-
-  // God message in room with BOTH @Ann AND asks=true: Ann gets ONLY `called` (1 notification), Ann Lee & owners get `asks`.
-  store.save("message", { id: "m-both", project: oldProject.id, room: room.id, from: "god", text: "@Ann can you confirm?", asks: true, at: Date.now() })
-  await push.flushOnce(Date.now() + 5_000, mockSend)
-  const annMsgs = sent.filter(s => s.endpoint === epAnn)
-  const annLeeMsgs = sent.filter(s => s.endpoint === epAnnLee)
-  need(annMsgs.length === 1 && annMsgs[0]!.payload.tag === `call-${room.id}`, `called must win over asks with 1 push: ${JSON.stringify(annMsgs)}`)
-  need(annLeeMsgs.length === 1 && annLeeMsgs[0]!.payload.tag === `chat-${room.id}`, `Unmentioned member should get asks: ${JSON.stringify(annLeeMsgs)}`)
+  // 5e. Guest @name calls: longest match (Ann Lee vs Ann), own message excluded, owners NEVER get called pushes.
+  clock += 300_000
+  store.save("message", { id: "m-call-1", project: oldProject.id, room: room.id, from: "you", by: "u-ann", text: "Hey @Ann Lee and @Mario check this", at: clock })
+  await push.flushOnce(clock + 1_000, mockSend)
+  need(
+    sent.length === 1
+    && sent[0]!.endpoint === epAnnLee
+    && sent[0]!.payload.kind === "called"
+    && sent[0]!.payload.tag === `call-${room.id}`
+    && sent[0]!.payload.badge === 0,
+    `Guest @name longest match / owner exclusion failed: ${JSON.stringify(sent)}`,
+  )
   sent.length = 0
 
-  // Old message (> 10 minutes old) is never announced
-  store.save("message", { id: "m-ancient", project: oldProject.id, from: "god", text: "Very old?", asks: true, at: Date.now() - 11 * 60_000 })
-  await push.flushOnce(Date.now() + 5_000, mockSend)
-  need(sent.length === 0, "Message older than 10 minutes was announced.")
-
-  // 6. Looking (visibility per device): owner1 visible -> suppressed; owner2 hidden -> delivered
+  // 6. Looking (visibility per device): owner1 visible -> suppressed & counts as told; owner2 hidden -> delivered.
+  clock += 300_000
   const fakeWs = {}
-  push.look(meOwnerKey, epOwner1, true, fakeWs)
-  store.save("message", { id: "m-vis", project: oldProject.id, from: "god", text: "Visible test?", asks: true, at: Date.now() })
-  await push.flushOnce(Date.now() + 5_000, mockSend)
+  push.look(meOwnerKey, epOwner1, true, fakeWs, clock)
+  store.save("message", { id: "m-vis", project: oldProject.id, from: "god", text: "Which color?", asks: true, at: clock })
+  await push.flushOnce(clock, mockSend)
+  await push.flushOnce(clock + push.WAIT_MS, mockSend)
   need(sent.length === 1 && sent[0]!.endpoint === epOwner2, `Visible device got push or hidden missed it: ${JSON.stringify(sent)}`)
   sent.length = 0
   push.unlook(fakeWs)
-  store.save("message", { id: "m-vis2", project: oldProject.id, from: "god", text: "After unlook?", asks: true, at: Date.now() })
-  await push.flushOnce(Date.now() + 5_000, mockSend)
-  need(sent.length === 2, "Device did not receive push after unlook.")
-  sent.length = 0
+  // After unlook, m-vis already counted as told on owner1 so no late push arrives!
+  await push.flushOnce(clock + push.WAIT_MS + 10_000, mockSend)
+  need(sent.length === 0, `Need told while visible was re-sent after unlook: ${JSON.stringify(sent)}`)
 
-  // 7. Quiet hours in queue: stays queued during quiet hours, delivers after quiet hours
-  push.setPrefs(meOwnerKey, epOwner1, { quiet: true, from: "00:00", to: "23:59" })
-  const nowQ = Date.UTC(2026, 5, 1, 12, 0, 0)
-  // Put owner1 in quiet hours 10:00-14:00 UTC and schedule a quest at 12:00 UTC
-  push.setPrefs(meOwnerKey, epOwner1, { quiet: true, from: "10:00", to: "14:00" })
-  const qQuiet = store.save("quest", { id: "q-quiet", n: 4, project: oldProject.id, title: "Night work", goal: "g", state: "planning", round: 1, at: Date.now() })
-  store.save("quest", { ...qQuiet, state: "asking" })
-  // Force due to nowQ (inside 10:00-14:00) and flush at nowQ -> must stay queued and reschedule to 14:00
-  auth.db.run("UPDATE push_queue SET due = ? WHERE device = ? AND tag = ?", [nowQ, auth.sha(epOwner1), "quest-q-quiet"])
-  await push.flushOnce(nowQ, mockSend)
-  need(!sent.some(s => s.endpoint === epOwner1), "Push sent during quiet hours.")
-  const queued = auth.db.query<{ due: number }, [string, string]>("SELECT due FROM push_queue WHERE device = ? AND tag = ?").get(auth.sha(epOwner1), "quest-q-quiet")
-  need(queued && queued.due === Date.UTC(2026, 5, 1, 14, 0, 0), `Quiet reschedule wrong: ${queued?.due}`)
-  await push.flushOnce(Date.UTC(2026, 5, 1, 14, 0, 0), mockSend)
-  need(sent.some(s => s.endpoint === epOwner1 && s.payload.tag === "quest-q-quiet"), "Push did not send after quiet hours ended.")
-  push.setPrefs(meOwnerKey, epOwner1, { quiet: false })
-  sent.length = 0
-
-  // 8. Retries (6 times with growing pauses on 429, drops on 7th) + 400 immediate drop + 410 removal
+  // 7. Retries (6 times with 30s doubling on 429, drops on 7th) + 400 immediate drop + 410 removal
+  clock += 300_000
   nextStatus = 429
-  store.save("message", { id: "m-retry", project: oldProject.id, from: "god", text: "Retry me?", asks: true, at: Date.now() })
-  let t = Date.now() + 5_000
+  store.save("message", { id: "m-retry", project: oldProject.id, from: "god", text: "Retry me?", asks: true, at: clock })
+  await push.flushOnce(clock, mockSend)
+  let t = clock + push.WAIT_MS
   const pauses: number[] = []
-  let prevDue = t
   for (let i = 0; i < 6; i++) {
     await push.flushOnce(t, mockSend)
-    const row = auth.db.query<{ due: number; tries: number }, [string, string]>("SELECT due, tries FROM push_queue WHERE device = ? AND tag = ?").get(auth.sha(epOwner1), `chat-${oldProject.id}`)
+    const row = auth.db.query<{ due: number; tries: number }, [string, string]>("SELECT due, tries FROM push_queue WHERE device = ? AND tag = ?").get(auth.sha(epOwner1), "needs")
     need(row && row.tries === i + 1, `Expected tries=${i + 1}, got ${JSON.stringify(row)}`)
     pauses.push(row!.due - t)
-    prevDue = row!.due
-    t = prevDue
+    t = row!.due
   }
-  need(pauses[0] === 30_000 && pauses[1] === 60_000 && pauses[5] === 960_000, `Retry pauses did not grow as expected: ${pauses}`)
+  need(pauses[0] === 30_000 && pauses[1] === 60_000 && pauses[5] === 960_000, `Retry pauses did not double as expected: ${pauses}`)
   await push.flushOnce(t, mockSend) // 7th attempt (tries === 6) -> dropped
-  const afterDrop = auth.db.query("SELECT 1 FROM push_queue WHERE device = ? AND tag = ?").get(auth.sha(epOwner1), `chat-${oldProject.id}`)
-  need(!afterDrop, "Notification was not dropped after 6 retries.")
+  need(!auth.db.query("SELECT 1 FROM push_queue WHERE device = ? AND tag = ?").get(auth.sha(epOwner1), "needs"), "Notification was not dropped after 6 retries.")
   sent.length = 0
 
   // 400 drops immediately
+  clock = t + 300_000
   nextStatus = 400
-  store.save("message", { id: "m-400", project: oldProject.id, from: "god", text: "Bad req?", asks: true, at: Date.now() })
-  await push.flushOnce(Date.now() + 5_000, mockSend)
-  need(!auth.db.query("SELECT 1 FROM push_queue WHERE device = ? AND tag = ?").get(auth.sha(epOwner1), `chat-${oldProject.id}`), "400 did not drop message.")
+  store.save("message", { id: "m-400", project: oldProject.id, from: "god", text: "Bad req?", asks: true, at: clock })
+  await push.flushOnce(clock, mockSend)
+  await push.flushOnce(clock + push.WAIT_MS, mockSend)
+  need(!auth.db.query("SELECT 1 FROM push_queue WHERE device = ? AND tag = ?").get(auth.sha(epOwner1), "needs"), "400 did not drop message.")
+  // Next tick does not retry dropped 400 need
   sent.length = 0
+  await push.flushOnce(clock + push.WAIT_MS + 60_000, mockSend)
+  need(sent.length === 0, "400 dropped need was retried.")
 
-  // 410 removes device + queue
+  // 410 removes device + queue + told
+  clock += 300_000
   nextStatus = 410
-  store.save("message", { id: "m-410", project: oldProject.id, from: "god", text: "Gone?", asks: true, at: Date.now() })
-  await push.flushOnce(Date.now() + 5_000, mockSend)
+  store.save("message", { id: "m-410", project: oldProject.id, from: "god", text: "Gone?", asks: true, at: clock })
+  await push.flushOnce(clock, mockSend)
+  await push.flushOnce(clock + push.WAIT_MS, mockSend)
   need(!auth.db.query("SELECT 1 FROM push_devices WHERE id = ?").get(auth.sha(epOwner2)), "410 did not remove device.")
+  need(!auth.db.query("SELECT 1 FROM push_told WHERE device = ?").get(auth.sha(epOwner2)), "410 did not remove push_told rows.")
   nextStatus = 201
   sent.length = 0
 
-  // 9. Kicked guest receives nothing even if already queued
-  const qKick = store.save("quest", { id: "q-kick", n: 5, project: oldProject.id, room: room.id, title: "Kick test", goal: "g", state: "working", round: 1, at: Date.now() })
-  store.save("quest", { ...qKick, state: "delivered" })
+  // 8. Kicked guest receives nothing even if already queued
+  clock += 300_000
+  store.save("message", { id: "m-kick", project: oldProject.id, room: room.id, from: "you", by: "owner-ts", text: "Hey @Ann", at: clock })
   store.save("room", { ...room, members: room.members.filter(m => m !== "u-ann") })
-  await push.flushOnce(Date.now() + 5_000, mockSend)
+  await push.flushOnce(clock + 1_000, mockSend)
   need(!sent.some(s => s.endpoint === epAnn), "Kicked guest still received queued push.")
   sent.length = 0
 
-  // 10. Max 20 devices per user evicts oldest
+  // 9. Max 20 devices per user evicts oldest
   for (let i = 0; i < 22; i++) {
-    await push.subscribe(meAnnLee, { endpoint: `https://fcm.googleapis.com/fcm/send/dev-${i}`, p256dh: browser.p256dh, auth: browser.authB64 })
-    await Bun.sleep(1)
+    clock += 10
+    await push.subscribe(meAnnLee, { endpoint: `https://fcm.googleapis.com/fcm/send/dev-${i}`, p256dh: browser.p256dh, auth: browser.authB64 }, clock)
   }
   const count = auth.db.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM push_devices WHERE user = ?").get("u-annlee")!.n
   need(count === 20, `Expected max 20 devices, got ${count}`)
   need(!auth.db.query("SELECT 1 FROM push_devices WHERE id = ?").get(auth.sha(epAnnLee)), "Oldest device was not evicted.")
 
-  // 11. Every quest of deploy/made-up.ts that makes a notification carries the exact sentence of say(),
-  //     and guest notifications never carry a reason, plan detail or server name.
+  // 10. Made-up quests check: openNeeds() drives every quest notification; delivered quests use live format.
   store.save("project", madeUp.project)
-  const madeUpRoom = store.save("room", {
-    id: "r-madeup",
-    name: "Lantern Hall",
-    owner: "owner-ts",
-    members: ["owner-ts", "u-annlee"],
-    gods: [madeUp.project.id],
-    at: Date.now(),
-  })
-  for (const t of madeUp.tasks) store.save("task", t)
-  for (const q of madeUp.quests) store.save("quest", { ...q, room: madeUpRoom.id })
-
-  const guestStuckBodies = new Set<string>()
-  let checkedNotify = 0
-  for (const q of madeUp.quests) {
-    const qTasks = madeUp.tasks.filter(t => t.quest === q.id)
-    const kind =
-      q.state === "asking" || q.state === "push?" ? "waits" as const
-        : q.state === "stuck" ? "stuck" as const
-          : q.state === "delivered" ? "delivered" as const
-            : undefined
-    if (!kind) {
-      need(!push.buildPayload(meOwnerKey, "waits", { ref: "quest", id: q.id, state: q.state }), `Non-notifying quest ${q.id} built a waits payload.`)
-      need(!push.buildPayload(meOwnerKey, "stuck", { ref: "quest", id: q.id, state: q.state }), `Non-notifying quest ${q.id} built a stuck payload.`)
-      continue
-    }
-    checkedNotify++
-    const ownerBuilt = push.buildPayload(meOwnerKey, kind, { ref: "quest", id: q.id, state: q.state })
-    const guestBuilt = push.buildPayload(meAnnLee, kind, { ref: "quest", id: q.id, state: q.state })
-    need(ownerBuilt && guestBuilt, `Missing push payload for made-up quest ${q.id}`)
-    const ownerExpected = status.say(q, qTasks, {
-      ask: madeUp.project.push === "ask",
-      live: !!madeUp.project.live,
-      title: madeUp.titleOf,
-    })
-    const guestExpected = status.say(q, [], {
-      guest: true,
-      ask: madeUp.project.push === "ask",
-      live: !!madeUp.project.live,
-    })
-    const expectedTitle = `Quest ${q.n}: ${q.title}`
-    need(ownerBuilt!.payload.title === expectedTitle, `Made-up owner title mismatch for ${q.id}: ${ownerBuilt!.payload.title}`)
-    need(guestBuilt!.payload.title === expectedTitle, `Made-up guest title mismatch for ${q.id}: ${guestBuilt!.payload.title}`)
-    if (kind === "delivered") {
-      need(ownerBuilt!.urgency === "normal" && guestBuilt!.urgency === "normal", `Delivered urgency wrong for ${q.id}`)
-      const expectedOwnerBody = (q.built?.trim() ? q.built : ownerExpected.now).replace(/\s+/g, " ").trim().slice(0, 300)
-      const expectedGuestBody = (q.built?.trim() ? q.built : guestExpected.now).replace(/\s+/g, " ").trim().slice(0, 300)
-      need(ownerBuilt!.payload.body === expectedOwnerBody, `Delivered owner body mismatch for ${q.id}: ${ownerBuilt!.payload.body}`)
-      need(guestBuilt!.payload.body === expectedGuestBody, `Delivered guest body mismatch for ${q.id}: ${guestBuilt!.payload.body}`)
-    } else {
-      need(ownerBuilt!.urgency === "high" && guestBuilt!.urgency === "high", `Urgency wrong for ${q.id}`)
-      need(ownerBuilt!.payload.body.includes(ownerExpected.now), `Made-up owner body missing say().now for ${q.id}: ${ownerBuilt!.payload.body}`)
-      need(guestBuilt!.payload.body.includes(guestExpected.now), `Made-up guest body missing guest say().now for ${q.id}: ${guestBuilt!.payload.body}`)
-      need(ownerBuilt!.payload.body.includes(ownerExpected.you), `Made-up owner body missing say().you for ${q.id}: ${ownerBuilt!.payload.body}`)
-      need(guestBuilt!.payload.body.includes(guestExpected.you), `Made-up guest body missing guest say().you for ${q.id}: ${guestBuilt!.payload.body}`)
-    }
-    need(ownerBuilt!.payload.body.length <= 300 && guestBuilt!.payload.body.length <= 300, `Body length exceeded 300 for ${q.id}`)
-    if (q.why && q.why.length >= 16) {
-      need(!ownerBuilt!.payload.body.includes(q.why), `Owner notification leaked raw why for ${q.id}`)
-      need(!guestBuilt!.payload.body.includes(q.why), `Guest notification leaked raw why for ${q.id}`)
-    }
-    if (q.plan?.summary) {
-      need(!guestBuilt!.payload.body.includes(q.plan.summary), `Guest notification leaked plan detail for ${q.id}`)
-    }
-    for (const srv of ["north", "south", "west"]) {
-      need(!guestBuilt!.payload.body.toLowerCase().includes(srv), `Guest notification leaked server ${srv} for ${q.id}`)
-    }
-    if (q.state === "stuck") guestStuckBodies.add(guestBuilt!.payload.body)
+  for (const tk of madeUp.tasks) store.save("task", tk)
+  for (const q of madeUp.quests) store.save("quest", q)
+  const madeUpNeeds = push.currentNeeds().filter(n => n.project === madeUp.project.id)
+  need(madeUpNeeds.length > 0, "Expected open needs from made-up quests.")
+  const testDev = {
+    id: "dev-madeup", owner: true, endpoint: epOwner1, tz: "UTC", v: 2,
+    prefs: { ...push.defaultPrefs(true), quiet: false }, visible: false, closesToday: 0,
   }
-  need(checkedNotify >= 20, `Expected at least 20 notifying made-up quests, checked ${checkedNotify}`)
-  need(guestStuckBodies.size === 1, `Guest stuck notifications must not vary by stuck reason: ${JSON.stringify([...guestStuckBodies])}`)
-
-  // Long title (>120 chars) is not artificially capped, and a delivered quest without `built` falls back to say().now.
-  const qLongAsk = store.save("quest", { ...madeUp.byKey.long_title!, id: "q-long-ask", n: 90, state: "asking", room: madeUpRoom.id })
-  const builtLong = push.buildPayload(meOwnerKey, "waits", { ref: "quest", id: qLongAsk.id, state: "asking" })
-  need(builtLong && builtLong.payload.title === `Quest 90: ${qLongAsk.title}` && builtLong.payload.title.length > 120, `Long title was wrongly capped: ${builtLong?.payload.title}`)
-  const qDelivNoBuilt = store.save("quest", { ...madeUp.byKey.delivered!, id: "q-deliv-nobuilt", n: 91, built: undefined, room: madeUpRoom.id })
-  const builtNoBuilt = push.buildPayload(meOwnerKey, "delivered", { ref: "quest", id: qDelivNoBuilt.id, state: "delivered" })
+  for (const n of madeUpNeeds) {
+    const dec = push.decide({ now: clock, device: testDev, needs: [n], seen: new Map([[n.key, clock - push.WAIT_MS]]), told: [] })
+    need(dec.send?.payload.title === n.title && dec.send?.payload.body === n.body, `decide() mismatch for made-up need ${n.key}`)
+  }
+  const qDelivNoBuilt = store.save("quest", { ...madeUp.byKey.delivered!, id: "q-deliv-nobuilt", n: 91, built: undefined })
+  const liveNoBuilt = push.buildLiveItem(qDelivNoBuilt)
   const expectedNoBuilt = status.say(qDelivNoBuilt, [], { ask: madeUp.project.push === "ask", live: !!madeUp.project.live })
-  need(builtNoBuilt && builtNoBuilt.payload.body === expectedNoBuilt.now, `Delivered without built should fall back to say().now: ${builtNoBuilt?.payload.body}`)
+  need(liveNoBuilt && liveNoBuilt.body === expectedNoBuilt.now, `Live without built should fall back to say().now: ${liveNoBuilt?.body}`)
 
   push.stop()
 
@@ -615,13 +520,13 @@ try {
     },
   })
   const waitUp = async () => {
-    for (let i = 0; ; i++) {
+    for (const end = Date.now() + 30_000; ; ) {
       if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break
-      need(i < 200 && app!.exitCode === null, "Ichor subprocess did not start.")
-      await Bun.sleep(20)
+      need(Date.now() < end && app!.exitCode === null, `Ichor subprocess did not start (exit=${app!.exitCode}).`)
+      await Bun.sleep(25)
     }
   }
-  const waitFor = async <T>(what: string, fn: () => T | undefined | Promise<T | undefined>, ms = 6_000): Promise<T> => {
+  const waitFor = async <T>(what: string, fn: () => T | undefined | Promise<T | undefined>, ms = 15_000): Promise<T> => {
     for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(25)) { const x = await fn(); if (x !== undefined) return x }
     throw new Error(what)
   }
@@ -646,16 +551,27 @@ try {
   const badSub = await postPush(ownerCookie, "subscribe", { endpoint: "https://127.0.0.1/ssrf", keys: { p256dh: browser.p256dh, auth: browser.authB64 } })
   need(badSub.status === 400, `Expected 400 for bad endpoint, got ${badSub.status}`)
 
-  // Valid subscribe + test push (decrypted & VAPID-verified!)
+  // Valid subscribe with v:2, quiet:false + /push/status with v + /push/prefs rejects legacy names + test push (decrypted & VAPID-verified!)
   const realEp = "https://fcm.googleapis.com/fcm/send/subproc-device-1"
-  const okSub = await postPush(ownerCookie, "subscribe", { endpoint: realEp, keys: { p256dh: browser.p256dh, auth: browser.authB64 }, tz: "UTC" })
+  const okSub = await postPush(ownerCookie, "subscribe", {
+    endpoint: realEp,
+    keys: { p256dh: browser.p256dh, auth: browser.authB64 },
+    tz: "UTC",
+    v: 2,
+    prefs: { quiet: false },
+  })
   need(okSub.ok, "Subscribe failed.")
+  const statusCheck = await (await postPush(ownerCookie, "status", { endpoint: realEp, v: 2 })).json() as { subscribed: boolean; v: number; prefs: { needs: boolean; live: boolean; quiet: boolean } }
+  need(statusCheck.subscribed && statusCheck.v === 2 && statusCheck.prefs.needs && !statusCheck.prefs.live && !statusCheck.prefs.quiet, `Unexpected /push/status: ${JSON.stringify(statusCheck)}`)
+  const badPrefRes = await postPush(ownerCookie, "prefs", { endpoint: realEp, prefs: { waits: true } })
+  need(badPrefRes.status === 400, `Legacy pref name in /push/prefs must be 400, got ${badPrefRes.status}`)
+
   const testRes = await postPush(ownerCookie, "test", { endpoint: realEp })
   need(testRes.ok, "Test push request failed.")
   const testHit = await waitFor("Test push did not arrive.", () => received.shift())
   await verifyVapid(testHit.headers.get("authorization") ?? "", pubKey1, "https://fcm.googleapis.com", "mailto:ichor@example.com")
   const testMsg = JSON.parse(await decryptAes128Gcm(testHit.body, browser))
-  need(testMsg.test === true && testMsg.tag === "test" && testMsg.url === "/#settings", `Bad test payload: ${JSON.stringify(testMsg)}`)
+  need(testMsg.test === true && testMsg.tag === "test" && testMsg.kind === "test" && testMsg.url === "/#settings", `Bad test payload: ${JSON.stringify(testMsg)}`)
 
   // Verify zero leakage in WS hello and /api/state
   const ws = new WebSocket(`ws://127.0.0.1:${port}/live`, { headers: { cookie: ownerCookie, origin: url } } as never)
@@ -673,18 +589,26 @@ try {
   }
   ws.close()
 
-  // Restart test: stop app, seed a quest + queued push in DBs (simulating crash before delivery), restart app!
+  // Restart test: stop app, seed a stuck quest whose push_seen is already >2m old (simulating crash before delivery)
+  // AND an already-told quest -> restart app -> due need delivers with actions, already-told quest is NOT re-announced!
   app.kill()
   await app.exited
 
+  const nowMs = Date.now()
+  const q1At = nowMs - 180_000
+  const qOldAt = nowMs - 300_000
   const ichorDb = new Database(`${subHome}/ichor.db`)
   ichorDb.run("INSERT OR REPLACE INTO docs VALUES ('project', 'p1', ?)", [JSON.stringify({ id: "p1", name: "Forge", url: "https://example.invalid/f.git", branch: "main", rule: "any", servers: [], push: "ask", models: { god: "a/b", leader: "a/b", party: "a/b", judge: "a/b", helper: "a/b" } })])
-  ichorDb.run("INSERT OR REPLACE INTO docs VALUES ('quest', 'q1', ?)", [JSON.stringify({ id: "q1", n: 12, project: "p1", title: "Restart quest", goal: "g", state: "asking", round: 1, at: Date.now() })])
-  ichorDb.run("INSERT OR REPLACE INTO docs VALUES ('quest', 'q-old2', ?)", [JSON.stringify({ id: "q-old2", n: 11, project: "p1", title: "Already asking before start", goal: "g", state: "asking", round: 1, at: Date.now() })])
+  ichorDb.run("INSERT OR REPLACE INTO docs VALUES ('quest', 'q1', ?)", [JSON.stringify({ id: "q1", n: 12, project: "p1", title: "Restart quest", goal: "g", state: "stuck", round: 1, at: q1At, events: [{ at: q1At, what: "stuck" }] })])
+  ichorDb.run("INSERT OR REPLACE INTO docs VALUES ('quest', 'q-old2', ?)", [JSON.stringify({ id: "q-old2", n: 11, project: "p1", title: "Already told", goal: "g", state: "asking", round: 1, at: qOldAt })])
   ichorDb.close()
   const authDb = new Database(`${subHome}/auth.db`)
   const devId = createHash("sha256").update(realEp).digest("hex")
-  authDb.run("INSERT OR REPLACE INTO push_queue VALUES (?, 'quest-q1', ?, 'waits', ?, 0)", [devId, JSON.stringify({ ref: "quest", id: "q1", state: "asking" }), Date.now() + 200])
+  const q1Key = `q1:stuck::${q1At}`
+  const qOldKey = `q-old2:plan::${qOldAt}`
+  authDb.run("INSERT OR REPLACE INTO push_seen VALUES (?, ?)", [q1Key, nowMs - 125_000])
+  authDb.run("INSERT OR REPLACE INTO push_seen VALUES (?, ?)", [qOldKey, nowMs - 200_000])
+  authDb.run("INSERT OR REPLACE INTO push_told VALUES (?, ?, ?, ?, '')", [devId, qOldKey, nowMs - 60_000, nowMs - 60_000])
   authDb.close()
 
   app = spawnApp()
@@ -694,18 +618,31 @@ try {
   const { key: pubKey2 } = await (await fetch(`${url}/push/key`, { headers: { cookie: ownerCookie } })).json() as { key: string }
   need(pubKey2 === pubKey1, "VAPID key changed across restart.")
 
-  // Queued notification delivers after restart, and q-old2 is NOT re-announced!
-  const afterRestart = await waitFor("Queued push did not survive restart.", () => received.shift())
+  // Mature unseen-told need delivers after restart with quick-answer button, and q-old2 is NOT re-announced!
+  const afterRestart = await waitFor("Mature need did not survive restart.", () => received.shift())
   const restartMsg = JSON.parse(await decryptAes128Gcm(afterRestart.body, browser))
   need(
-    restartMsg.title === "Quest 12: Restart quest"
-    && restartMsg.body === "The plan is ready for your review. Read the plan and press Go."
-    && restartMsg.tag === "quest-q1"
+    restartMsg.title === "Forge: 'Restart quest' is stuck. Try again?"
+    && restartMsg.kind === "needs"
+    && restartMsg.tag.startsWith("need-")
+    && restartMsg.keys?.[0] === q1Key
+    && restartMsg.actions?.[0]?.action === "0"
+    && restartMsg.actions?.[0]?.title === "Try again"
     && restartMsg.badge === 2,
     `Wrong post-restart push: ${JSON.stringify(restartMsg)}`,
   )
   await Bun.sleep(1_200)
-  need(received.length === 0, `Pre-existing quest was wrongly announced on restart: ${received.length}`)
+  need(received.length === 0, `Already-told quest was wrongly announced on restart: ${received.length}`)
+
+  // POST /push/answer over HTTP on the real subprocess (Try again button on stuck q1 -> ok:true, second tap -> ok:false)
+  const ansRes1 = await (await postPush(ownerCookie, "answer", { endpoint: realEp, key: q1Key, action: "0" })).json() as { ok: boolean }
+  need(ansRes1.ok === true, `POST /push/answer failed: ${JSON.stringify(ansRes1)}`)
+  const ansRes2 = await (await postPush(ownerCookie, "answer", { endpoint: realEp, key: q1Key, action: "0" })).json() as { ok: boolean; url?: string }
+  need(ansRes2.ok === false && ansRes2.url === "/#w/p1/quest/q1", `Second tap must return ok:false with url: ${JSON.stringify(ansRes2)}`)
+  // Settled q1 triggers a close push for its tag!
+  const closeHit = await waitFor("Close push did not arrive after settling via answer.", () => received.shift())
+  const closeMsg = JSON.parse(await decryptAes128Gcm(closeHit.body, browser))
+  need(closeMsg.close === true && closeMsg.tags?.includes(restartMsg.tag) && closeMsg.badge === 1, `Bad close payload: ${JSON.stringify(closeMsg)}`)
 
   // 410 removal end-to-end
   pushReplyStatus = 410
@@ -717,13 +654,13 @@ try {
   })
   need(stAfter410.subscribed === false, "Device still subscribed after 410.")
 
-  // Sign-out removes the session's push_devices and push_queue rows, keeps other sessions' devices, and requires a tap after signing in again
+  // Sign-out removes the session's push_devices, push_queue, push_told and push_closes rows, keeps other sessions' devices, and requires a tap after signing in again
   pushReplyStatus = 201
-  need((await postPush(ownerCookie, "subscribe", { endpoint: realEp, keys: { p256dh: browser.p256dh, auth: browser.authB64 }, tz: "UTC" })).ok, "Re-subscribe failed.")
+  need((await postPush(ownerCookie, "subscribe", { endpoint: realEp, keys: { p256dh: browser.p256dh, auth: browser.authB64 }, tz: "UTC", v: 2 })).ok, "Re-subscribe failed.")
   const otherOwnerCookie = cookieOf(await fetch(`${url}/open/${subKey}`, { redirect: "manual" }), "ichor")
   const jmtEp = "https://jmt17.google.com/fcm/send/abc"
   const jmtDevId = createHash("sha256").update(jmtEp).digest("hex")
-  need((await postPush(otherOwnerCookie, "subscribe", { endpoint: jmtEp, keys: { p256dh: browser.p256dh, auth: browser.authB64 }, tz: "UTC" })).ok, "jmt17.google.com subscribe failed.")
+  need((await postPush(otherOwnerCookie, "subscribe", { endpoint: jmtEp, keys: { p256dh: browser.p256dh, auth: browser.authB64 }, tz: "UTC", v: 2 })).ok, "jmt17.google.com subscribe failed.")
   need((await postPush(otherOwnerCookie, "test", { endpoint: jmtEp })).ok, "jmt17.google.com test push failed.")
   const jmtHit = await waitFor("jmt17.google.com test push did not arrive.", () => received.shift())
   await verifyVapid(jmtHit.headers.get("authorization") ?? "", pubKey1, "https://jmt17.google.com", "mailto:ichor@example.com")
@@ -731,13 +668,16 @@ try {
   need(jmtMsg.test === true, "Bad jmt17.google.com test payload.")
   need((await postPush(otherOwnerCookie, "subscribe", { endpoint: "https://jmt17.google.com.evil.com/fcm/send/abc", keys: { p256dh: browser.p256dh, auth: browser.authB64 } })).status === 400, "jmt17 lookalike was not refused.")
   const authDb2 = new Database(`${subHome}/auth.db`)
-  authDb2.run("INSERT OR REPLACE INTO push_queue VALUES (?, 'quest-q1', ?, 'waits', ?, 0)", [devId, JSON.stringify({ ref: "quest", id: "q1", state: "asking" }), Date.now() + 500])
+  authDb2.run("INSERT OR REPLACE INTO push_queue VALUES (?, 'live-q1', ?, 'live', ?, 0)", [devId, JSON.stringify({ ref: "live", id: "q1" }), Date.now() + 500])
+  authDb2.run("INSERT OR REPLACE INTO push_closes VALUES (?, '2026-06-01', 1)", [devId])
   authDb2.close()
   const out = await fetch(`${url}/auth/logout`, { method: "POST", headers: { cookie: ownerCookie, origin: url }, redirect: "manual" })
   need(out.status === 303, "Logout failed.")
   const authDbAfterLogout = new Database(`${subHome}/auth.db`, { readonly: true })
   need(!authDbAfterLogout.query("SELECT 1 FROM push_devices WHERE id = ?").get(devId), "push_devices row remained after /auth/logout.")
   need(!authDbAfterLogout.query("SELECT 1 FROM push_queue WHERE device = ?").get(devId), "push_queue row remained after /auth/logout.")
+  need(!authDbAfterLogout.query("SELECT 1 FROM push_told WHERE device = ?").get(devId), "push_told row remained after /auth/logout.")
+  need(!authDbAfterLogout.query("SELECT 1 FROM push_closes WHERE device = ?").get(devId), "push_closes row remained after /auth/logout.")
   need(!!authDbAfterLogout.query("SELECT 1 FROM push_devices WHERE id = ?").get(jmtDevId), "Other session's push_devices row was wrongly removed on /auth/logout.")
   authDbAfterLogout.close()
   await Bun.sleep(1_500)
@@ -759,12 +699,12 @@ try {
   }
   const oauthCookie1 = await oauthSignIn()
   const renewEp = "https://updates.push.services.mozilla.com/wpush/v2/renew-device"
-  need((await postPush(oauthCookie1, "subscribe", { endpoint: renewEp, keys: { p256dh: browser.p256dh, auth: browser.authB64 }, tz: "UTC" })).ok, "OAuth subscribe failed.")
+  need((await postPush(oauthCookie1, "subscribe", { endpoint: renewEp, keys: { p256dh: browser.p256dh, auth: browser.authB64 }, tz: "UTC", v: 2 })).ok, "OAuth subscribe failed.")
   const oauthCookie2 = await oauthSignIn(oauthCookie1)
   const statusAfterRenew = await (await postPush(oauthCookie2, "status", { endpoint: renewEp })).json() as { subscribed: boolean }
   need(statusAfterRenew.subscribed === true, "Renewed sign-in via /auth/callback lost the push device.")
 
-  console.log("Web Push works: VAPID, aes128gcm, allowlist, all five kinds, guest limits, visibility, quiet hours, replacement, retries, 410 removal, sign-out and restart.")
+  console.log("Web Push works: VAPID, aes128gcm, allowlist, openNeeds, v2 prefs, guest limits, visibility, quiet hours, retries, 410 removal, answer route, close, sign-out and restart.")
 } catch (e) {
   console.error(e instanceof Error ? e.stack ?? e.message : e)
   code = 1

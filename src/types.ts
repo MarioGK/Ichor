@@ -213,6 +213,10 @@ export type Message = {
   back?: boolean
   /** True when the God's reply asks the person something. */
   asks?: boolean
+  /** Up to two short suggested answers for a God question (asks === true). */
+  answers?: string[]
+  /** Open note id that a God wait message is about; settled once that note is no longer open. */
+  about?: string
   /** The habit that sent this message, when it came from an owner routine. */
   habit?: string
   /** A suggestion from nightly care. Never sent to guests or placed in rooms. */
@@ -446,7 +450,7 @@ export type Settings = {
   /** Rented machines at Agent 37. */
   rent: { on: boolean; most: number; day_usd: number; month_usd: number; cpu: number; memory_gb: number; disk_gb: number; idle_min: number; delete_days: number }
   /** What was spent, and what is left, as Agent 37 says it. */
-  rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean }
+  rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean; owner?: boolean; since?: number }
   /** Models that have reached their limit. */
   limits?: { model: string; until: number }[]
   /** Git address of the God's own folder. Empty or missing means off. */
