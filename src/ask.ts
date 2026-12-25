@@ -87,11 +87,13 @@ export function parseAsk(raw: unknown): { parts: QuestionPart[]; about: Question
   for (const item of rec.ask.slice(0, MAX_PARTS)) {
     let text = ""
     let choices: string[] = []
+    let multi = false
     if (typeof item === "string") {
       text = cleanText(item, 2_000)
     } else if (item && typeof item === "object" && !Array.isArray(item)) {
-      const obj = item as { question?: unknown; text?: unknown; choices?: unknown }
+      const obj = item as { question?: unknown; text?: unknown; choices?: unknown; multi?: unknown; multiSelect?: unknown; multiple?: unknown }
       text = cleanText(obj.question ?? obj.text, 2_000)
+      multi = obj.multi === true || obj.multiSelect === true || obj.multiple === true
       if (Array.isArray(obj.choices)) {
         const seen = new Set<string>()
         for (const c of obj.choices) {
@@ -103,7 +105,7 @@ export function parseAsk(raw: unknown): { parts: QuestionPart[]; about: Question
         }
       }
     }
-    if (text) parts.push({ text, choices })
+    if (text) parts.push({ text, choices, ...(multi && choices.length > 0 && { multi: true }) })
   }
   if (!parts.length) return undefined
 
@@ -174,7 +176,8 @@ export function questionMessageText(q: Quest, question: Question): string {
     : `Quest ${q.n}: ${title}`
   const body = question.parts.map((p, i) => {
     const prefix = question.parts.length > 1 ? `${i + 1}. ` : ""
-    const lines = [`${prefix}${p.text}`]
+    const suffix = p.multi && p.choices.length ? " (pick one or more)" : ""
+    const lines = [`${prefix}${p.text}${suffix}`]
     if (p.choices.length) {
       lines.push(p.choices.map(c => `- ${c}`).join("\n"))
     }

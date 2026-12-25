@@ -82,9 +82,9 @@ try {
   const parsed = parseAsk({
     ask: [
       { question: "Pick one?", choices: ["A", "B", "b", "C", "D", "E", "F", "G"] },
-      { question: "Second with sk_live_1234567890abcdef123456?", choices: ["ok"] },
-      { question: "Third?" },
-      { question: "Fourth?" },
+      { question: "Second with sk_live_1234567890abcdef123456?", choices: ["ok"], multi: true },
+      { question: "Third?", choices: ["X", "Y"], multiSelect: true },
+      { question: "Fourth?", multi: true },
       { question: "Fifth (must be dropped)?" },
     ],
     about: "other",
@@ -92,6 +92,10 @@ try {
   need(parsed, "valid ask array should parse")
   eq(parsed.parts.length, 4, "parts capped at 4")
   eq(parsed.parts[0]!.choices.length, 6, "choices capped at 6 and deduplicated")
+  eq(parsed.parts[0]!.multi, undefined, "single-select part leaves multi unset")
+  eq(parsed.parts[1]!.multi, true, "multi:true preserved when choices exist")
+  eq(parsed.parts[2]!.multi, true, "multiSelect:true normalized to multi:true")
+  eq(parsed.parts[3]!.multi, undefined, "multi without choices stays unset")
   need(!parsed.parts[1]!.text.includes("sk_live_"), "clean() must hide secrets in question text")
   eq(parsed.about, "other", "known about preserved")
   eq(isRisky({ about: parsed.about, secret: parsed.secret, kind: "asked" }), false, "about=other non-secret is not risky")
@@ -321,11 +325,41 @@ try {
   need(Math.abs(h.parts.owner - 13) < 1e-6, `Expected 13m owner (10 after T2 finished + 3 during judge ask), got ${h.parts.owner}`)
   need(Math.abs(h.parts.judging - 2) < 1e-6, `Expected 2m judging (1 before ask + 1 after answer), got ${h.parts.judging}`)
 
-  // 9. Message text has no link, no T3 Code, no thread.
+  // 9. Message text has no link, no T3 Code, no thread, and shows multi-select hint when multi=true.
   const msgText = questionMessageText(qWithOpen, openBuilderQ)
   need(msgText.includes("Quest 7:") && msgText.includes("Add dark theme") && msgText.includes("Use CSS variables?") && msgText.includes("Yes"),
     `Message text incomplete:\n${msgText}`)
+  need(!msgText.includes("(pick one or more)"), "Single-select message must not show multi-select hint")
   need(!/t3 code|t3:\/\/|https?:\/\/|\bthread\b/i.test(msgText), `Message text has forbidden terms:\n${msgText}`)
+  const multiMsgText = questionMessageText(qWithOpen, {
+    ...openBuilderQ,
+    parts: [{ text: "Which themes?", choices: ["Light", "Dark", "Sepia"], multi: true }],
+  })
+  need(multiMsgText.includes("Which themes? (pick one or more)") && multiMsgText.includes("- Sepia"),
+    `Multi-select message must show hint and choices:\n${multiMsgText}`)
+  // Cross-God openQuestions() lists open questions across multiple workspaces for an inbox.
+  const proj2: Project = store.save("project", {
+    id: "p-ask-2", name: "SecondGod", url: "https://example.invalid/ask2.git", branch: "main",
+    rule: "any", servers: [], push: "ask",
+    models: { god: "m", leader: "m", party: "m", judge: "m", helper: "m" },
+  })
+  const qOtherGod: Quest = store.save("quest", {
+    id: "q-ask-2", n: 12, project: proj2.id, title: "Inbox item two", goal: "Check inbox",
+    state: "working", round: 1, at: now - 5_000,
+    questions: [{
+      id: "q-ask-2-q1", n: 1, who: "leader", thread: "thr-g2", server: "alpha", at: now - 4_000,
+      parts: [{ text: "Which targets?", choices: ["Web", "Phone"], multi: true }],
+      about: "other", kind: "asked", state: "open",
+    }],
+  })
+  const qReopened = store.save("quest", { ...qWithOpen, questions: [openBuilderQ] })
+  const inbox = openQuestions()
+  need(inbox.some(x => x.quest.id === qReopened.id) && inbox.some(x => x.quest.id === qOtherGod.id),
+    `openQuestions() without project must list open questions across all Gods: ${JSON.stringify(inbox.map(x => x.quest.id))}`)
+  const multiAns = answerQuestion(qOtherGod.id, "q-ask-2-q1", "Web, Phone, and tablet too", "owner")
+  eq(multiAns.ok, true, "cross-God answer with multi-select + free text succeeds")
+  eq(store.get("quest", qOtherGod.id)?.questions?.[0]?.answer, "Web, Phone, and tablet too", "exact multi + free text stored")
+  closeQuestions(qReopened, "Done testing")
 
   // 10. answerQuestion refuses nonexistent quest/question cleanly.
   eq(answerQuestion("no-quest", "no-q", "hi", "owner").ok, false, "unknown quest refused")

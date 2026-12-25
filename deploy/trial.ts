@@ -13226,7 +13226,7 @@ throw new Error("Quest did not deliver after restart between store and send: " +
           }
           if (t.turn === 2) {
             sawRedirect = t.message.includes("Ichor cannot read questions of this tool")
-            return json({ ask: [{ question: "Which color for tool-a?", choices: ["red", "blue"] }], about: "other" })
+            return json({ ask: [{ question: "Which colors for tool-a?", choices: ["red", "blue", "green"], multi: true }], about: "other" })
           }
           sawAnswer = t.message
           t.write("tool-a.txt", `${t.message}\n`)
@@ -13241,12 +13241,12 @@ throw new Error("Quest did not deliver after restart between store and send: " +
       const qOpen = await c.waitFor(q.id, x => (x.questions ?? []).some(k => k.state === "open"), 120_000)
       need(sawRedirect, "Engine must send the tool-redirect text once.")
       const question = qOpen.questions![0]!
-      need(question.kind === "asked" && question.parts[0]!.text === "Which color for tool-a?",
-        `Redirected tool question must become a normal asked question: ${JSON.stringify(question)}`)
+      need(question.kind === "asked" && question.parts[0]!.text === "Which colors for tool-a?" && question.parts[0]!.multi === true,
+        `Redirected tool question must become a normal asked question with multi=true: ${JSON.stringify(question)}`)
       need(readFakeThread(bThread)?.runCount === 1, `Answering tool question with redirect must keep runCount=1, got ${readFakeThread(bThread)?.runCount}`)
-      need(askMod.answerQuestion(q.id, question.id, "blue", "owner").ok, "Answer to redirected question failed.")
+      need(askMod.answerQuestion(q.id, question.id, "blue, green, and gold", "owner").ok, "Answer to redirected question failed.")
       const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 120_000)
-      need(sawAnswer === "blue" && c.tasks(done.id)[0]!.tries === 1 && c.mainFile(p, "tool-a.txt") === "blue\n",
+      need(sawAnswer === "blue, green, and gold" && c.tasks(done.id)[0]!.tries === 1 && c.mainFile(p, "tool-a.txt") === "blue, green, and gold\n",
         `Redirected question must finish in same thread with tries=1: sawAnswer=${sawAnswer}`)
     }
 

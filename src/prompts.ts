@@ -14,10 +14,10 @@ const oneLine = (text: string, max: number) => {
 }
 
 /** One constant sentence put into every quest agent prompt so agents make safe assumptions and ask in JSON only when needed. */
-export const ASK_RULE = `If you can go on with a safe assumption, do so and write the assumption down; only when a wrong guess would be costly or cannot be undone, end your message with a json block {"ask":[{"question":"","choices":[""]}],"about":"delete|money|keys|live|other"} instead of the usual one, and never use a question tool.`
+export const ASK_RULE = `If you can go on with a safe assumption, do so and write the assumption down; only when a wrong guess would be costly or cannot be undone, end your message with a json block {"ask":[{"question":"","choices":[""],"multi":false}],"about":"delete|money|keys|live|other"} (set "multi":true when several choices may be picked) instead of the usual one, and never use a question tool.`
 
 /** Sent once when an agent uses a question tool so it repeats the question in the readable JSON form. */
-export const ASK_TOOL = `Ichor cannot read questions of this tool, so this is not an answer yet. Do not use the tool. Ask the same again by ending your message with only this json block, with the full question and its choices:\n\`\`\`json\n{"ask":[{"question":"","choices":[""]}],"about":"delete|money|keys|live|other"}\n\`\`\``
+export const ASK_TOOL = `Ichor cannot read questions of this tool, so this is not an answer yet. Do not use the tool. Ask the same again by ending your message with only this json block, with every question and its choices (set "multi":true when more than one choice may be picked):\n\`\`\`json\n{"ask":[{"question":"","choices":[""],"multi":false}],"about":"delete|money|keys|live|other"}\n\`\`\``
 
 /** Answered agent questions of a quest, included in every agent prompt of that quest. */
 export function answeredQuestions(q: Pick<Quest, "questions">): string | undefined {

@@ -302,7 +302,7 @@ export type MergeFrom = "task" | "quest" | "other" | "clean"
 export type QuestionAbout = "delete" | "money" | "keys" | "live" | "other" | "unknown"
 export type QuestionWho = "leader" | "task" | "check" | "judge"
 export type QuestionKind = "asked" | "unread" | "approval"
-export type QuestionPart = { text: string; choices: string[] }
+export type QuestionPart = { text: string; choices: string[]; multi?: boolean }
 export type Question = {
   id: string
   n: number
