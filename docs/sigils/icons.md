@@ -16,6 +16,7 @@ Complete craft rules and single catalogue for every UI icon, emblem, Angel of Ju
 
 ## 1. The Ten Craft Rules
 
+0. **Icons have one colour.** The owner: "I want the icons to be only white not multi color". Every UI icon, step, quest-state sign and class crest is solid white (near black on a light page), drawn by `renderIcon`: all parts solid, `k` is a hole. An icon must be clear from its outline alone. Silver and red stay for quest pictures, beings, the Angel, the citadel, relics and maps.
 1. **Grids & snapping:** `24×24` (UI icons), `32×32` (`judgeSign`), `64×64` (emblems, crests, levels, relics, map pieces), `128×128` (Boss Judge), `160×112` (Citadel), `160×96` (empty scenes), `240×240` (map grounds). Snap every coordinate to integer or `.5` units.
 2. **Closed faceted polygons:** No constant-width stroke noodles or rounded line caps; build forged bars, blades, and bevels with 45°/30° cut ends.
 3. **Form-following light:** Upper-left hard light (`s1` `#e9edf5`, `s2` `#9aa3b2`, `s3` `#565d6b`). Half-light/half-dark splits belong on architectural towers (each Citadel tower faceted independently); on relics, emblems, and icons let bevel planes follow the 3D form.

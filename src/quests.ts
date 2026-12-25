@@ -433,7 +433,7 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
     return r
   } catch (e) {
     if (!LIMIT.test(message(e))) throw e
-    spent(m.model)
+    spent(m.model, message(e))
     const next = pick(p, tier, { wanted: x.model, instead: x.instead })
     return "wait" in next ? next : { wait: `The model ${m.model} has reached its limit.`, cause: "limit" }
   }
@@ -943,7 +943,7 @@ function describeTried(tasks: Task[]) {
 function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, what: string) {
   void settle(r)
   if (limitHit(l)) {
-    spent(r.model)
+    spent(r.model, `${l.why ?? ""} ${l.text}`)
     const why = `The model ${r.model} has reached its limit.`
     return move(q, { [tier]: undefined, why }, { what: "lost", who: tier, server: r.server, model: r.model, cause: "limit", why })
   }
@@ -1953,7 +1953,7 @@ async function taskStep(questId: string, id: string) {
     void settle(doneCheck)
     // A limit or a lost server counts for nobody.
     if (limitHit(l)) {
-      spent(cr.model)
+      spent(cr.model, `${l.why ?? ""} ${l.text}`)
       save("task", { ...now, check: undefined } as KeptTask)
       record(q, { what: "lost", who: "check", n: now.n, server: doneCheck.server, model: doneCheck.model, cause: "limit", why: `The model ${cr.model} has reached its limit.` })
       const nq = fresh(q)
@@ -2020,7 +2020,7 @@ async function taskStep(questId: string, id: string) {
   if (l.state === "busy") return void (l.link && l.link !== r.link && save("task", { ...now, run: { ...now.run!, link: l.link } }))
   const done = over(r, l.link)
   if (limitHit(l)) {
-    spent(r.model)
+    spent(r.model, `${l.why ?? ""} ${l.text}`)
     const s = serverOf(r)
     if (s?.load?.online && (!s.rented || s.rented.state === "awake"))
       await Promise.race([t3.park(s, r).catch(() => {}), Bun.sleep(60_000)])
@@ -2261,7 +2261,7 @@ async function shortCheck(p: Project, q: Kept) {
   const done = over(r, l.link)
   void settle(done)
   if (limitHit(l)) {
-    spent(r.model)
+    spent(r.model, `${l.why ?? ""} ${l.text}`)
     const why = `The model ${r.model} has reached its limit.`
     return void move(now, { judge: undefined, why }, { what: "lost", who: "judge", server: done.server, model: done.model, cause: "limit", why })
   }
