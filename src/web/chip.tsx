@@ -24,6 +24,7 @@ export type TrayFile = {
   part: number
   preview?: string
   previewKind?: "picture" | "video"
+  packing?: boolean
   error?: string
   stop?: () => void
   /** Kept in memory while uploading or failed so "Try again" never asks the user to choose the file again. */
@@ -326,7 +327,8 @@ function FileChip({
   const kind = resolveKind({ name: f.name, type: f.type, kind: f.kind })
   const kindWord = label(kind, f.name)
   const isReady = Boolean(f.id && !f.error)
-  const isUploading = !f.id && !f.error
+  const isPacking = Boolean(f.packing && !f.id && !f.error)
+  const isUploading = !f.id && !f.error && !isPacking
   const isProgram = kind === "program"
   const hasWarn = isProgram || Boolean(f.macros) || Boolean(f.odd)
   const pct = Math.max(0, Math.min(100, Math.round(f.part * 100)))
@@ -357,7 +359,11 @@ function FileChip({
     })
   }
 
-  const thumb = imgSrc ? (
+  const thumb = isPacking ? (
+    <span className="chip-icon" data-kind="folder" aria-hidden="true">
+      <Icon name="folder" size={18} />
+    </span>
+  ) : imgSrc ? (
     <img className="chip-thumb" src={imgSrc} alt="" />
   ) : videoSrc ? (
     <video className="chip-thumb" src={videoSrc} muted preload="metadata" playsInline />
@@ -373,12 +379,18 @@ function FileChip({
         <FileName name={f.name} />
       </span>
       <span className="chip-meta">
-        <span className="chip-kind" data-warn={isProgram ? "true" : undefined}>{kindWord}</span>
+        <span className="chip-kind" data-warn={isProgram ? "true" : undefined}>{isPacking ? "Folder" : kindWord}</span>
         <span className="chip-sep" aria-hidden="true">·</span>
-        <span className="chip-size">{size(f.size)}</span>
-        {isUploading ? <span className="chip-prog">Uploading, {pct}%</span> : null}
-        {isProgram ? <span className="chip-mark" data-mark="program">Not run</span> : null}
-        {f.macros ? <span className="chip-mark" data-mark="macros">Macros</span> : null}
+        {isPacking ? (
+          <span className="chip-prog">Making zip…</span>
+        ) : (
+          <>
+            <span className="chip-size">{size(f.size)}</span>
+            {isUploading ? <span className="chip-prog">Uploading, {pct}%</span> : null}
+            {isProgram ? <span className="chip-mark" data-mark="program">Not run</span> : null}
+            {f.macros ? <span className="chip-mark" data-mark="macros">Macros</span> : null}
+          </>
+        )}
       </span>
     </span>
   )
@@ -387,7 +399,7 @@ function FileChip({
     <li
       className="chip"
       data-kind={kind}
-      data-state={f.error ? "error" : isReady ? "ready" : "uploading"}
+      data-state={f.error ? "error" : isReady ? "ready" : isPacking ? "packing" : "uploading"}
       data-warn={hasWarn ? "true" : undefined}
       data-wrong={f.error ? "true" : undefined}
       data-media-id={f.id || undefined}
@@ -433,7 +445,16 @@ function FileChip({
       ) : f.odd ? (
         <p className="chip-odd" role="note">{f.odd}</p>
       ) : null}
-      {isUploading ? (
+      {isPacking ? (
+        <span
+          className="chip-bar"
+          data-indeterminate="true"
+          role="progressbar"
+          aria-label={`Making zip for ${f.name}`}
+        >
+          <i />
+        </span>
+      ) : isUploading ? (
         <span
           className="chip-bar"
           role="progressbar"
