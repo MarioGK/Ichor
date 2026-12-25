@@ -366,7 +366,7 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     await runNow(sid, project)
   },
   "routine.undo": async x => { await takeBack(id(x.id)) },
-  suggestion(x) { answerSuggestion(id(x.id), one(x.what, ["do", "no"])) },
+  suggestion: async x => { await answerSuggestion(id(x.id), one(x.what, ["do", "no"])) },
   habit(x, me) { setHabit(x, me.id) },
   "habit.gone"(x) { removeHabit(id(x.id)) },
   rent: setRent,

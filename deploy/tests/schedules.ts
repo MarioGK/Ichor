@@ -358,13 +358,16 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
   need(suggest.plainText(skillS).includes("check-first") && suggest.careLine(skillS).includes("check-first") && suggest.promptLine(skillS).includes("skill"), "Bad skill suggest formatting.")
   const mRule = save("message", { id: "m-s-rule", project: p.id, from: "god", asks: false, at: Date.now(), text: suggest.plainText(ruleS), suggest: ruleS })
   const mSkill = save("message", { id: "m-s-skill", project: p.id, from: "god", asks: false, at: Date.now(), text: suggest.plainText(skillS), suggest: skillS })
-  for (const mid of [mRule.id, mSkill.id]) {
-    let err = ""
-    try { suggest.answer(mid, "do") } catch (e) { err = e instanceof Error ? e.message : String(e) }
-    need(/not possible yet/i.test(err), `Expected 'not possible yet' for ${mid}, got: ${err}`)
-    const declined = suggest.answer(mid, "no")
-    need(declined.suggest?.state === "no", `Declining ${mid} should work.`)
-  }
+  // "rule" checks that the old words are still there (refuses cleanly here because "Always test" is not in memory); "skill" is not implemented yet.
+  let ruleErr = ""
+  try { suggest.answer(mRule.id, "do") } catch (e) { ruleErr = e instanceof Error ? e.message : String(e) }
+  need(/no longer there/i.test(ruleErr), `Expected missing-old-words refusal for ${mRule.id}, got: ${ruleErr}`)
+  need(suggest.answer(mRule.id, "no").suggest?.state === "no", `Declining ${mRule.id} should work.`)
+
+  let skillErr = ""
+  try { suggest.answer(mSkill.id, "do") } catch (e) { skillErr = e instanceof Error ? e.message : String(e) }
+  need(/not possible yet/i.test(skillErr), `Expected 'not possible yet' for ${mSkill.id}, got: ${skillErr}`)
+  need(suggest.answer(mSkill.id, "no").suggest?.state === "no", `Declining ${mSkill.id} should work.`)
 }
 
 // 13. rooms.guest() hides schedule documents, and live server enforces owner-only orders + server.quiet + memory.add said:true.

@@ -170,16 +170,20 @@ function slotStatus(project: string, kind: Routine["kind"], slot: number): SlotS
   return "pending"
 }
 
+const isStatusNote = (c: string) => c.startsWith("God's folder ") || c.startsWith("Note: ")
+
 function summarizeCareSlot(kind: "tidy" | "improve", since: number, fallback?: Routine): string {
   const rs = all("routine").filter(r => r.kind === kind && r.at >= since && r.state !== "running")
   const list = rs.length ? rs : fallback ? [fallback] : []
   if (!list.length) return "Nothing to do."
   const done = list.filter(r => r.state === "done" || r.state === "undone")
-  const changes = done.reduce((sum, r) => sum + (r.changes?.length ?? 0), 0)
-  if (changes > 0) {
-    if (done.length === 1 && changes === 1) return done[0]!.changes![0]!.slice(0, 200)
-    return `${changes} ${changes === 1 ? "change" : "changes"}.`
+  const real = done.flatMap(r => (r.changes ?? []).filter(c => !isStatusNote(c)))
+  if (real.length > 0) {
+    if (done.length === 1 && real.length === 1) return real[0]!.slice(0, 200)
+    return `${real.length} ${real.length === 1 ? "change" : "changes"}.`
   }
+  const allNotes = done.flatMap(r => r.changes ?? [])
+  if (allNotes.length === 1) return allNotes[0]!.slice(0, 200)
   if (done.length) {
     if (done.every(r => r.why)) return "Nothing to do."
     return "Nothing had to change."

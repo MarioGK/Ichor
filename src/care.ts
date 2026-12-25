@@ -4,6 +4,7 @@
  * The agent only says what to change. Ichor checks everything, drops what cannot be checked, and never applies suggestions by itself.
  */
 import { history, stateWord, tell } from "./history.ts"
+import * as home from "./home.ts"
 import { block, line, looksSecret, NOTE, same, SKILL, SKILLS, tag } from "./leaders.ts"
 import { memoryRoom } from "./level.ts"
 import { allowed, place, room } from "./servers.ts"
@@ -21,6 +22,19 @@ import {
   TIERS,
 } from "./suggest.ts"
 import * as t3 from "./t3.ts"
+import {
+  buildTidyPrompt,
+  type FolderTidyContext,
+  loadFolderForTidy,
+  loadOwnerAddedLines,
+  ownerMessagesFor,
+  peekFolderForTidy,
+  planTighten,
+  type ProtectedItem,
+  protectedInFile,
+  protectedInMemory,
+  tidyHash,
+} from "./tighten.ts"
 import type { Leader, Memory, Project, Routine, Run, Skill, Suggest } from "./types.ts"
 
 const LOOK_MS = 3_000
@@ -94,7 +108,17 @@ export function idle(p: Project, opts?: { force?: boolean }): string | undefined
 
 /** Why there is nothing to do, or nothing. */
 export function nothing(p: Project, kind: Care) {
-  if (kind === "tidy") return owners(p).some(o => o.memory.length > 1) ? undefined : "There is nothing to tidy yet."
+  if (kind === "tidy") {
+    const peek = peekFolderForTidy(p)
+    // When the folder is configured but not yet synced into cache, defer to start() so it can refresh first.
+    if (peek.state === "unloaded") return undefined
+    const listOwners = owners(p)
+    const hash = tidyHash(buildTidyPrompt(listOwners, peek.files))
+    const lastDone = ofProject(p.id, "tidy").find(r => r.state === "done" && r.seen)
+    if (lastDone && lastDone.seen === hash) return "Nothing has changed since the last time."
+    if (!listOwners.some(o => o.memory.length > 1) && !peek.files.length) return "There is nothing to tidy yet."
+    return undefined
+  }
   return lessons(p.id).length ? undefined : "No quest has ended since the last time."
 }
 
@@ -140,12 +164,8 @@ function pastDecisions(p: Project): string {
 
 export function ask(p: Project, kind: Care): string {
   if (kind === "tidy") {
-    const body = `${RULES}
-Tidy the memory. Join notes of the same owner that say the same. Drop notes that a newer note shows to be outdated or wrong. Change nothing else, and when in doubt keep a note.
-{"join":[{"ids":["..",".."],"text":"one note of at most ${NOTE} characters"}],"drop":[{"id":"..","why":"short reason"}]}
----
-${owners(p).filter(o => o.memory.length).map(o => `## ${o.kind === "project" ? "Workspace" : "Leader"} ${o.name}\n${o.memory.map(m => `[${tag(m.id)}] ${new Date(m.at).toLocaleDateString("en-CA")} ${m.text}`).join("\n")}`).join("\n\n")}`
-    return body.length < 30_000 ? body : clipSection(body, MAX_ASK)
+    const peek = peekFolderForTidy(p)
+    return buildTidyPrompt(owners(p), peek.files)
   }
 
   const crew = leaders(p.id)
@@ -218,31 +238,26 @@ const short = (text: string) => (text.length > 120 ? `${text.slice(0, 119)}…` 
 const newest = <T extends { at: number; used?: number }>(items: T[], most: number) =>
   items.length <= most ? items : items.filter(x => new Set([...items].sort((a, b) => (b.used ?? b.at) - (a.used ?? a.at)).slice(0, most)).has(x))
 
-function tidy(p: Project, a: any) {
-  const changes: string[] = [], next: Owner[] = []
-  for (const o of owners(p)) {
-    let memory = o.memory
-    const found = (ref: unknown) => { const hit = memory.filter(m => m.id === ref || tag(m.id) === ref); return hit.length === 1 ? hit[0] : undefined }
-    const said: string[] = []
-    for (const j of list(a.join)) {
-      const notes = [...new Set(list(j?.ids).map(found))].filter(m => !!m), text = line(j?.text)
-      if (notes.length < 2 || !text) continue
-      const first = notes[0]!
-      memory = memory.flatMap(m => m === first ? [{ ...m, text, at: Math.max(...notes.map(n => n.at)) }] : notes.includes(m) ? [] : [m])
-      said.push(`${o.name}: joined ${notes.length} notes into "${short(text)}"`)
-    }
-    for (const d of list(a.drop)) {
-      const note = found(d?.id)
-      if (!note) continue
-      memory = memory.filter(m => m !== note)
-      said.push(`${o.name}: dropped "${short(note.text)}"${line(d?.why, 100) ? ` (${line(d.why, 100)})` : ""}`)
-    }
-    if (!said.length) continue
-    if ((o.memory.length - memory.length) * 2 > o.memory.length) { changes.push(`${o.name}: kept all notes, because more than half would have been deleted.`); continue }
-    changes.push(...said)
-    next.push({ ...o, memory })
-  }
-  return { changes, next, suggestions: [] as Suggest[] }
+function tidy(p: Project, r: Routine, a: any) {
+  const beforeList = owners(p)
+  const wsMsgs = ownerMessagesFor(p.id)
+  const ownerProtected = new Map<string, ProtectedItem[]>(
+    beforeList.map(o => [o.id, protectedInMemory(o.memory, wsMsgs)]),
+  )
+  const prefix = `suggest-${r.id}-`
+  const prior = existingSuggestions(p.id).filter(m => !m.id.startsWith(prefix)).map(m => m.suggest!)
+  const plan = planTighten({
+    owners: beforeList,
+    ownerProtected,
+    files: [],
+    answer: (a && typeof a === "object" ? a : {}) as Record<string, unknown>,
+    priorSuggestions: prior,
+  })
+  const next: Owner[] = plan.nextOwners.map(no => {
+    const orig = beforeList.find(x => x.id === no.id)!
+    return { ...orig, memory: no.memory }
+  })
+  return { changes: plan.changes, next, suggestions: plan.rules }
 }
 
 function improve(p: Project, r: Routine, a: any) {
@@ -315,7 +330,7 @@ function put(kind: "project" | "leader", id: string, parts: { memory?: Memory[];
 
 export function apply(p: Project, r: Routine, a: object) {
   const beforeList = owners(p)
-  const { changes, next, suggestions } = r.kind === "tidy" ? tidy(p, a) : improve(p, r, a)
+  const { changes, next, suggestions } = r.kind === "tidy" ? tidy(p, r, a) : improve(p, r, a)
   const undo: NonNullable<Routine["undo"]> = []
   for (const o of next) {
     const before = beforeList.find(x => x.id === o.id)!
@@ -332,14 +347,136 @@ export function apply(p: Project, r: Routine, a: object) {
   return { changes: changes.slice(0, 40), undo: undo.length ? undo : undefined }
 }
 
+async function applyTidy(p: Project, r: Routine, a: object, ctx?: FolderTidyContext) {
+  const cur = get("project", p.id) ?? p
+  const folder = ctx ?? await loadFolderForTidy(cur)
+  const beforeList = owners(cur)
+  const wsMsgs = ownerMessagesFor(cur.id)
+  const allMsgs = folder.files.some(f => f.shared) ? ownerMessagesFor(cur.id, true) : wsMsgs
+  const ownerProtected = new Map<string, ProtectedItem[]>(
+    beforeList.map(o => [o.id, protectedInMemory(o.memory, wsMsgs)]),
+  )
+
+  const filesWithProt = await Promise.all(
+    folder.files.map(async f => {
+      const added = await loadOwnerAddedLines(f.path)
+      const msgs = f.shared ? allMsgs : wsMsgs
+      return { ...f, protected: protectedInFile(f.text, msgs, added) }
+    }),
+  )
+
+  const prefix = `suggest-${r.id}-`
+  const prior = existingSuggestions(cur.id).filter(m => !m.id.startsWith(prefix)).map(m => m.suggest!)
+  const plan = planTighten({
+    owners: beforeList,
+    ownerProtected,
+    files: filesWithProt,
+    answer: (a && typeof a === "object" ? a : {}) as Record<string, unknown>,
+    priorSuggestions: prior,
+    folderNote: folder.note,
+  })
+
+  let savedFolder: Routine["folder"]
+  let changes = [...plan.changes]
+  const appliedFileMap = new Map(folder.files.map(f => [f.path, f.text]))
+
+  if (plan.fileChanges.length > 0) {
+    const saveId = `care-${r.id}`
+    const ops: home.ChangeOp[] = plan.fileChanges.map(fc => ({
+      op: "write",
+      path: fc.path,
+      text: fc.after,
+      ...(folder.version !== undefined && { base: folder.version }),
+    }))
+    const saveRes = await home.save(ops, `Tighten instructions for ${cur.name}`, "Ichor's care", saveId, { strict: true })
+    if (saveRes.ok && saveRes.pushed) {
+      savedFolder = { save: saveId }
+      for (const fc of plan.fileChanges) appliedFileMap.set(fc.path, fc.after)
+    } else {
+      const editedPaths = new Set(plan.fileChanges.map(fc => fc.path))
+      changes = changes.filter(c => ![...editedPaths].some(path => c.startsWith(`${path}: `)))
+      const why = !saveRes.ok ? saveRes.error : (saveRes.offline || "did not answer")
+      changes.push(`God's folder could not be saved (${why}); tightened memory only.`)
+    }
+  }
+
+  const undo: NonNullable<Routine["undo"]> = []
+  for (const no of plan.nextOwners) {
+    const before = beforeList.find(x => x.id === no.id)!
+    if (no.memory === before.memory) continue
+    const part: Undo = { id: no.id, memory: { before: before.memory, after: no.memory } }
+    undo.push({ kind: no.kind, doc: part })
+    put(no.kind, no.id, { memory: no.memory })
+  }
+  for (let i = 0; i < plan.rules.length; i++) {
+    postSuggestion(cur, r.id, i + 1, plan.rules[i]!)
+  }
+
+  const afterProj = get("project", cur.id) ?? cur
+  const afterFiles = folder.files.map(f => ({ ...f, text: appliedFileMap.get(f.path) ?? f.text }))
+  const seen = tidyHash(buildTidyPrompt(owners(afterProj), afterFiles))
+
+  return {
+    changes: changes.slice(0, 40),
+    undo: undo.length ? undo : undefined,
+    ...(savedFolder && { folder: savedFolder }),
+    seen,
+  }
+}
+
 /** The same content. That a note was used or a skill tried since does not count as a change. */
 const content = (x: (Memory | Skill)[]) => JSON.stringify(x.map(i => [i.id, "name" in i ? i.name : "", i.text]))
 
-export function undo(routine: Routine | string) {
+function computeMemoryUndoParts(r: Routine) {
+  return (r.undo ?? []).map(u => {
+    const kind = u.kind as "project" | "leader", part = u.doc as Undo
+    const now = get(kind, part.id) as { memory?: Memory[]; skills?: Skill[] } | undefined
+    if (!now || (part.memory && content(now.memory ?? []) !== content(part.memory.after)) || (part.skills && content(now.skills ?? []) !== content(part.skills.after)))
+      throw new Error("It cannot be taken back: the memory or the skills have changed since.")
+    // What happened to a note or skill since, such as a use, stays.
+    const backMem = (old: Memory[], cur: Memory[]) => old.map(o => {
+      const c = cur.find(x => x.id === o.id && x.text === o.text)
+      return c?.used !== undefined ? { ...o, used: c.used } : o
+    })
+    const backSkill = (old: Skill[], cur: Skill[]) => old.map(o => {
+      const c = cur.find(x => x.id === o.id && x.text === o.text)
+      return c ? { ...o, tried: c.tried } : o
+    })
+    return { kind, id: part.id, memory: part.memory && backMem(part.memory.before, now.memory ?? []), skills: part.skills && backSkill(part.skills.before, now.skills ?? []) }
+  })
+}
+
+async function undoWithFolder(r: Routine): Promise<Routine> {
+  // Pre-validate memory/skills before touching the folder so a memory conflict never leaves a half-reverted state.
+  if (r.undo?.length) computeMemoryUndoParts(r)
+
+  const st = home.status()
+  if (st.state === "off") throw new Error("The God's folder is turned off.")
+  if (st.pending > 0) throw new Error("Cannot take back a change while there are unsent saves or the folder is offline.")
+
+  const entries = await home.history()
+  const match = entries.find(e => e.saveId === r.folder!.save)
+  if (!match) throw new Error("Could not find this care save in the God's folder history.")
+
+  const tb = await home.takeBack(match.commit, "Ichor's care")
+  if (!tb.ok) throw new Error(tb.error)
+
+  const freshR = get("routine", r.id)
+  if (!freshR || freshR.state !== "done") throw new Error("There is nothing to take back here.")
+  const parts = freshR.undo?.length ? computeMemoryUndoParts(freshR) : []
+  for (const x of parts) put(x.kind, x.id, x)
+  return save("routine", { ...freshR, state: "undone" })
+}
+
+/**
+ * Takes back a done routine. Runs synchronously and returns `Routine` when there is no folder save
+ * (matching legacy sync callers); returns `Promise<Routine>` when reverting a folder save first.
+ */
+export function undo(routine: Routine | string): Routine {
   const r = get("routine", typeof routine === "string" ? routine : routine.id)
-  if (!r || r.state !== "done" || !r.undo?.length) throw new Error("There is nothing to take back here.")
+  if (!r || r.state !== "done" || (!r.undo?.length && !r.folder?.save)) throw new Error("There is nothing to take back here.")
   if (r.kind === "fresh") {
-    const parts = r.undo.map(u => {
+    const parts = (r.undo ?? []).map(u => {
       const kind = u.kind as "project" | "leader", part = u.doc as Undo
       const now = get(kind, part.id) as { memory?: Memory[] } | undefined
       if (!now) throw new Error("There is nothing to take back here.")
@@ -355,15 +492,10 @@ export function undo(routine: Routine | string) {
     for (const x of parts) put(x.kind, x.id, x)
     return save("routine", { ...r, state: "undone" })
   }
-  const parts = r.undo.map(u => {
-    const kind = u.kind as "project" | "leader", part = u.doc as Undo
-    const now = get(kind, part.id) as { memory?: Memory[]; skills?: Skill[] } | undefined
-    if (!now || (part.memory && content(now.memory ?? []) !== content(part.memory.after)) || (part.skills && content(now.skills ?? []) !== content(part.skills.after)))
-      throw new Error("It cannot be taken back: the memory or the skills have changed since.")
-    // What happened to a note or skill since, such as a use, stays.
-    const back = <T extends Memory | Skill>(old: T[], cur: T[]) => old.map(o => cur.find(c => c.id === o.id && c.text === o.text) ?? o)
-    return { kind, id: part.id, memory: part.memory && back(part.memory.before, now.memory ?? []), skills: part.skills && back(part.skills.before, now.skills ?? []) }
-  })
+  if (r.folder?.save) {
+    return undoWithFolder(r) as unknown as Routine
+  }
+  const parts = computeMemoryUndoParts(r)
   for (const x of parts) put(x.kind, x.id, x)
   return save("routine", { ...r, state: "undone" })
 }
@@ -381,7 +513,7 @@ export function ownServer(p: Project) {
 }
 
 /** Waits for the answer of the run, then changes what it said. Also used to go on after a restart. */
-async function finish(r: Routine, run: Run) {
+async function finish(r: Routine, run: Run, tidyCtx?: FolderTidyContext) {
   let link = run.link, silent = 0, stopped = false
   try {
     for (;;) {
@@ -405,9 +537,9 @@ async function finish(r: Routine, run: Run) {
       const a = t3.answer<object>(l.text)
       if (!p) throw new Error("The workspace is gone.")
       if (p.archived || get("routine", r.id)?.state !== "running") { stopped = true; return }
-      if (!a || !(r.kind === "tidy" ? "join" in a || "drop" in a : "changes" in a || "skills" in a))
+      if (!a || !(r.kind === "tidy" ? "join" in a || "drop" in a || "edits" in a : "changes" in a || "skills" in a))
         throw new Error("The agent did not answer in the form that was asked.")
-      const done = apply(p, r, a)
+      const done = r.kind === "tidy" ? await applyTidy(p, r, a, tidyCtx) : apply(p, r, a)
       const ended = Math.max(Date.now(), r.at)
       const saved = update(r, { state: "done", ended, run: { ...run, link, ended }, ...done })
       pruneRoutines(r.project, r.kind)
@@ -424,7 +556,30 @@ async function finish(r: Routine, run: Run) {
   }
 }
 
-async function start(r: Routine, p: Project, server: NonNullable<ReturnType<typeof ownServer>>, message: string) {
+async function start(r: Routine, p: Project, server: NonNullable<ReturnType<typeof ownServer>>, initialMessage?: string) {
+  let message = initialMessage ?? ""
+  let tidyCtx: FolderTidyContext | undefined
+  if (r.kind === "tidy") {
+    const curP = get("project", p.id) ?? p
+    if (curP.archived || get("routine", r.id)?.state !== "running") return
+    tidyCtx = await loadFolderForTidy(curP)
+    const freshP = get("project", p.id) ?? curP
+    if (freshP.archived || get("routine", r.id)?.state !== "running") return
+    const listOwners = owners(freshP)
+    message = buildTidyPrompt(listOwners, tidyCtx.files)
+    const hash = tidyHash(message)
+    const lastDone = ofProject(freshP.id, "tidy").find(x => x.id !== r.id && x.state === "done" && x.seen)
+    if (lastDone && lastDone.seen === hash) {
+      const saved = update(r, { state: "done", ended: Math.max(Date.now(), r.at), changes: [], why: "Nothing has changed since the last time.", seen: hash })
+      pruneRoutines(r.project, r.kind)
+      return saved
+    }
+    if (!listOwners.some(o => o.memory.length > 1) && !tidyCtx.files.length) {
+      const saved = update(r, { state: "done", ended: Math.max(Date.now(), r.at), changes: tidyCtx.note ? [tidyCtx.note] : [], why: "There is nothing to tidy yet." })
+      pruneRoutines(r.project, r.kind)
+      return saved
+    }
+  }
   let run: Run
   try {
     run = await t3.start(server, p, { title: `[CARE] ${p.name}: ${r.kind === "tidy" ? "Tidy up" : "Improve"}`, message, model: p.models.helper, base: `origin/${p.branch}`, branch: `ichor/care-${newId().slice(-6)}` })
@@ -443,7 +598,7 @@ async function start(r: Routine, p: Project, server: NonNullable<ReturnType<type
     return saved
   }
   update(r, { run })
-  return finish(r, run)
+  return finish(r, run, tidyCtx)
 }
 
 /** Starts a routine now. It throws when that cannot be, and `done` ends when the routine does. */
@@ -455,7 +610,7 @@ export function begin(p: Project, kind: Care, opts?: { at?: number }) {
   if (why) throw new Error(why)
   const server = ownServer(p)
   if (!server) throw new Error("No own server has room now. Care never uses a rented one.")
-  const message = ask(p, kind)
+  const message = kind === "improve" ? ask(p, kind) : undefined
   const routine = save("routine", { id: newId(), project: p.id, kind, state: "running", at: opts?.at ?? Date.now() })
   pruneRoutines(p.id, kind)
   return { routine, done: start(routine, p, server, message) }
