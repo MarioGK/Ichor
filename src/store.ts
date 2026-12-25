@@ -7,7 +7,7 @@ import { Database } from "bun:sqlite"
 import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { createClient, type DatabaseClient, type SdkError } from "@terrascale/sdk"
 import { collections, kinds } from "./schema.ts"
-import type { Change, Docs, Kind } from "./types.ts"
+import type { Change, Docs, Kind, Project } from "./types.ts"
 
 export const home = process.env.ICHOR_HOME ?? `${process.env.HOME}/.local/share/ichor`
 mkdirSync(home, { recursive: true, mode: 0o700 })
@@ -48,7 +48,20 @@ const tell = (c: Change) => { for (const f of listeners) try { f(c) } catch (e) 
 export const get = <K extends Kind>(kind: K, id: string) => maps[kind].get(id)
 export const all = <K extends Kind>(kind: K) => [...maps[kind].values()] as Docs[K][]
 
-export function save<K extends Kind>(kind: K, doc: Docs[K]) {
+/** Saves a document. Who belongs to a God stays as it is: whoever saves an older copy of a workspace must not let somebody in again. */
+export function save<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
+  if (kind === "project") {
+    const old = maps.project.get(doc.id), next = doc as Project
+    if (old && (old.members !== next.members || old.expected !== next.expected)) return keep(kind, { ...next, members: old.members, expected: old.expected } as Docs[K])
+  }
+  return keep(kind, doc)
+}
+/** The one way to change who belongs to a God. Only `access.ts` uses it. */
+export function savePeople(project: string, members: string[], expected: string[]) {
+  const old = maps.project.get(project)
+  return old && keep("project", { ...old, members: members.length ? members : undefined, expected: expected.length ? expected : undefined })
+}
+function keep<K extends Kind>(kind: K, doc: Docs[K]) {
   maps[kind].set(doc.id, doc)
   write(kind, doc.id, JSON.stringify(doc))
   tell({ kind, doc } as Change)

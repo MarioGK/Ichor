@@ -8,6 +8,7 @@ import { AVATARS } from "../src/level.ts"
 import { hide, looksSecret } from "../src/secret.ts"
 import { say } from "../src/status.ts"
 import type { Message, Quest } from "../src/types.ts"
+import { started, within } from "./pace.ts"
 import { freePort } from "./side.ts"
 
 const home = mkdtempSync("/tmp/ichor-smoke-"), port = freePort(), url = `http://127.0.0.1:${port}`
@@ -64,11 +65,17 @@ for (const plain of plainCases) {
   need(!looksSecret(plain), `Ordinary text looked like a secret: ${plain}`)
 }
 
-for (const sample of ["a-".repeat(10_000), "a.".repeat(10_000), "password=a".repeat(2_000), "-----BEGIN A ".repeat(1_540)]) {
-  const t0 = performance.now()
-  hide(sample)
-  const ms = performance.now() - t0
-  need(ms < 50, `hide() took ${ms.toFixed(1)} ms on 20,000 characters.`)
+for (const [label, sample] of [
+  ["dashes", "a-".repeat(10_000)],
+  ["dots", "a.".repeat(10_000)],
+  ["password=", "password=a".repeat(2_000)],
+  ["PEM header", "-----BEGIN A ".repeat(1_540)],
+] as const) {
+  await within(`hide() on 20,000 characters (${label})`, 50, () => {
+    const t0 = performance.now()
+    hide(sample)
+    return performance.now() - t0
+  })
 }
 
 // --- Live server ---
@@ -95,9 +102,7 @@ const spawnApp = () => Bun.spawn([process.execPath, "src/main.ts"], {
   env: { PATH: process.env.PATH!, HOME: home, ICHOR_HOME: home, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ICHOR_ORIGIN: url, ICHOR_OWNER: "owner@example.com", ICHOR_EMPTY: "1", TS_URL: terrascale, TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }) },
 })
 let app = spawnApp()
-async function waitReady() {
-  for (let i = 0; ; i++) { if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break; need(i < 600 && app.exitCode === null, "Ichor did not start."); await Bun.sleep(20) }
-}
+const waitReady = () => started(`${url}/health`, app.exited)
 
 /** A page's live connection. `until` waits for something that it was told. */
 function live(cookie: string) {
@@ -581,6 +586,33 @@ try {
   await owner2.until("The person was not taken out again.", m => m.kind === "room" && m.doc?.id === room.id && !m.doc?.members?.includes("friend-1"))
   owner2.order("room.add", { id: room.id, email: "not an address" })
   await owner2.until("A wrong address was kept.", m => m.wrong === "That is no email address.")
+
+  // The owner lets somebody into a God itself: only that God, only by order of the owner, and never told to others.
+  const hasFriend = (m: any) => m.kind === "project" && m.doc?.id === project.id && m.doc?.members?.includes("friend-1")
+  owner2.told.length = 0
+  owner2.order("people.add", { project: project.id, email: "New@Example.com " })
+  await owner2.until("The address was not kept with the God.", m => m.kind === "project" && m.doc?.id === project.id && m.doc?.expected?.includes("new@example.com"))
+  owner2.order("people.unadd", { project: project.id, email: "new@example.com" })
+  await owner2.until("The invitation was not taken back.", m => m.kind === "project" && m.doc?.id === project.id && !m.doc?.expected)
+  need((await signIn({ ...friend, sub: "new-1", email: "new@example.com" })).status === 403, "An invitation that was taken back opened the door.")
+  owner2.order("people.add", { project: project.id, email: "friend@example.com" })
+  await owner2.until("Somebody who is known was not let in at once.", hasFriend)
+  const inGod = await signIn(friend)
+  need(inGod.status === 303, `Somebody who belongs to a God cannot sign in: ${inGod.status}`)
+  const inGodLive = live(inGod.cookie)
+  const inGodSees = await inGodLive.until("Somebody who belongs to a God gets no live connection.", m => m.docs && m)
+  need(inGodSees.docs.project.length === 1 && inGodSees.docs.project[0].id === project.id && !inGodSees.docs.message.length && !inGodSees.docs.settings.length && !JSON.stringify(inGodSees).includes("example.invalid"), "Somebody new in a God sees more than belongs to it.")
+  for (const [order, x] of Object.entries({ "people.add": { email: "more@example.com" }, "people.unadd": { email: "a@example.com" }, "people.remove": { user: "friend-1" } })) {
+    inGodLive.told.length = 0
+    inGodLive.order(order, { project: project.id, ...x })
+    await inGodLive.until(`Somebody who is not the owner could do ${order}.`, m => m.wrong === "Only the owner can do that.")
+  }
+  owner2.order("people.remove", { project: project.id, user: "friend-1" })
+  await inGodLive.until("The open page still shows a God after its person was taken out.", m => m.kind === "project" && m.gone === project.id)
+  need((await signIn(friend)).status === 403, "Somebody who was taken out of a God got in again.")
+  need((await stay("/live", { headers: { cookie: inGod.cookie } })).status === 403, "The old session still opens the live connection.")
+  need(![...guest2.told, ...inGodLive.told].some(m => m.kind === "project" && m.doc && ("members" in m.doc || "expected" in m.doc)), "A guest is told who belongs to a God.")
+  inGodLive.close()
   person = guestPerson
 
   // The owner chooses the face of a Leader, and it is kept. A face that nobody drew is refused.

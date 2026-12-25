@@ -34,7 +34,7 @@ export function questAdditions(
   const out: QuestAddition[] = []
   const seenTexts = new Set<string>()
   const aboutMsgs = messages
-    .filter(m => m.from === "you" && m.about === q.id)
+    .filter(m => m.from === "you" && !m.wake && m.about === q.id)
     .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
   for (const m of aboutMsgs) {
     const trimmed = m.text.trim()
@@ -365,19 +365,19 @@ export function Orders({
   const canButtons = q.state !== "delivered" && (full || canOrderSmall(q))
   const showAnyway = canButtons && isBehind(q) && mainAction !== "anyway"
   const showResume = canButtons && q.state === "paused" && mainAction !== "resume" && (full || !quiet)
-  const showStoppedAgain = canButtons && full && q.state === "stopped"
+  const showAgain = canButtons && ((q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped"))
   const changes = canButtons && (q.state === "asking" || q.state === "push?" || q.state === "stuck")
   const adds = canButtons && full && (busy(q) || q.state === "posted" || q.state === "paused")
   const showPause = canButtons && full && ["posted", "planning", "working", "judging"].includes(q.state)
-  const showStop = canButtons && full && q.state !== "stopped"
-  const hasRow = showAnyway || showResume || showStoppedAgain || changes || adds || showPause || showStop
+  const showStop = canButtons && ((full && q.state !== "stopped") || q.state === "stuck")
+  const hasRow = showAnyway || showResume || showAgain || changes || adds || showPause || showStop
   if (!hasRow && !write && !additions.length) return null
 
   return <>
     {hasRow && <div className="orders">
       {showAnyway && <StartAnyway q={q} />}
       {showResume && <button type="button" className={quiet ? undefined : "go"} onClick={() => tell("resume")}>Go on</button>}
-      {showStoppedAgain && <button type="button" className={quiet ? undefined : "go"} onClick={() => tell("again")}>Try again</button>}
+      {showAgain && <button type="button" className={quiet ? undefined : "go"} onClick={() => tell("again")}>Try again</button>}
       {changes && <button type="button" aria-expanded={write === "change"} onClick={() => setWrite(write === "change" ? undefined : "change")}>Change something</button>}
       {adds && <button type="button" aria-expanded={write === "add"} onClick={() => setWrite(write === "add" ? undefined : "add")}>Add something</button>}
       {showPause && <button type="button" onClick={() => tell("pause")}>Pause</button>}

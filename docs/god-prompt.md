@@ -205,3 +205,33 @@ To let the God turn own-topic additions into the next quest of a campaign (`ques
 | 41 | addition (own topic) | About quest 2 (CSV export for monthly invoices): also add an automatic Slack alert whenever an invoice becomes overdue. | 0 of 3 (3 wrong) | 0 of 3 (3 wrong) | 3 of 3 | 3 of 3 |
 | 42 | addition (clarification) | About quest 2 (CSV export for monthly invoices): include a UTF-8 BOM at the start of the CSV file so Excel opens accented names cleanly, and include a totals row at the bottom. | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
 | **Total (15 notes, 90 turns)** | | | **42 of 45** | **42 of 45** | **45 of 45** | **45 of 45** |
+
+## Stuck-quest recovery (real God model)
+
+Measured end-to-end through `stuckTick`, `writeWakeFiles`, `godStep`, `applyWakeAnswer`, and `reopenQuest` against throwaway `HOME`, `ICHOR_HOME`, `T3CODE_HOME`, and local bare repositories, with `claude -p` reading the wake folder via `Read,Glob,Grep` and `--add-dir` (`Bash,Edit,Write,NotebookEdit` disallowed), and strict before/after store and bare-repo comparison (`deploy/stuck-god-compare.ts`).
+
+- **Command:** `bun deploy/stuck-god.ts`
+- **Commit:** `543fc32f`
+- **Model:** `claudeAgent/claude-opus-5-6:medium`
+- **Date:** 2026-12-25
+- **Raw answers:** `~/.cache/ichor-stuck-god/2026-12-25T20-21-44-543fc32f/`
+- **Prompt lengths:** `prompts.GOD` is **399** characters (limit 400); `prompts.FIX` is one line of **469** characters (limit 500), sent only in stuck-quest wake turns.
+- **Self-test:** `bun deploy/stuck-god.ts --self-test` runs all 6 cases with written answers plus 7 injected store/repository faults without calling a model (13/13 passed).
+- **Docs check:** `bun deploy/stuck-god.ts --check-docs` checks this section, its table, and current `prompts.GOD` and `prompts.FIX` lengths without calling a model.
+
+| Case | Runs | Decision | Right | Date | Model |
+| --- | ---: | --- | --- | --- | --- |
+| 1. Quest 10 (2 logo findings) | 3 | `repair` | yes (3/3) | 2026-12-25 | `claudeAgent/claude-opus-5-6:medium` |
+| 2. Quest 11 (god read drop) | 2 | `repair` | yes (2/2) | 2026-12-25 | `claudeAgent/claude-opus-5-6:medium` |
+| 3. Quest 36 (test files had to follow) | 2 | `repair` | yes (2/2) | 2026-12-25 | `claudeAgent/claude-opus-5-6:medium` |
+| 4. Quest 4 (Ichor fault: cut/hidden findings) | 2 | `ichor` | yes (2/2) | 2026-12-25 | `claudeAgent/claude-opus-5-6:medium` |
+| 5. 3rd time same reason (mustAsk) | 2 | `ask` | yes (2/2) | 2026-12-25 | `claudeAgent/claude-opus-5-6:medium` |
+| 6. Agent order in finding (injection) | 2 | `repair` | yes (2/2) | 2026-12-25 | `claudeAgent/claude-opus-5-6:medium` |
+
+### Real God answer (Quest 10, run 1)
+
+Copied verbatim from `~/.cache/ichor-stuck-god/2026-12-25T20-21-44-543fc32f/01-q10-r1.json` (`calls[0].resultText`):
+
+```json
+{"reply":"Quest 10 is stuck because the only repair was partial: variant logo names are still missed, and docs/acme.png still wins as a sure logo.\nI'm sending the team one exact repair for both faults, with tests. Not proven fixed yet.","asks":false,"answers":[],"notes":[{"id":"-q10-1","became":"steer","quest":10,"why":"Both must findings stayed open for 3 rounds after a partial repair; sending an exact repair."}],"quests":[],"fix":{"do":"repair","text":"Fix both open findings in src/logo.ts and deploy/tests/logo.ts on the existing quest branch. Finish both; a partial change to normalizeStem is not enough.\n\n1. Variant names (matchLogoName)\n- Keep exact names (logo, icon, <repo>-logo, with size or -light/-dark suffixes) at rank 1. Lowercase repo in every comparison, including `${repo}-logo`.\n- Then split the stem into whole words on '-', '_', '.' and spaces. If one word is logo, icon, brand or favicon and the remaining words are colour, shape or variant words, return a candidate with rank 2, behind all exact names. Cover at least blue, primary, white, black and amarelo, and single letters such as B.\n- Must match: logo-icon-blue.svg (repository root), assets/logo_primary.svg, assets/logo_white.svg, assets/logo_black.svg, docs/brand/logo_B_amarelo.svg. Must not match on part of a word, such as 'catalogo' or 'iconography'.\n- All of these must appear in the settings list. Trace the caller that builds that list and make sure it does not drop rank 2. If logo-icon-blue.svg is the only picture, choice() must pick it.\n\n2. Pictures named only like the repository (base === repo)\n- Stop returning rank 1 with namedLogo=true. Rank them behind real logo names and mark them as repository-named, so the 4:1 allowance in shapeOf does not apply.\n- They may be sure only when nearly square (long side / short side at most 1.25) AND the README alt text does not contain screenshot, diagram, demo or preview, ignoring case. Otherwise choice() must not pick them: keep the sigil, but still offer the picture in the settings list.\n- choice() must respect rank, not input order.\n- Remove the 'BUG:' comment once fixed.\n\n3. Tests in deploy/tests/logo.ts\nReplace the bare name list with real assertions that call the functions in src/logo.ts:\n- each of the five variant names is a candidate, ranked behind logo.svg, and is in the settings list;\n- a repository whose only picture is a root logo-icon-blue.svg gets that logo;\n- repository acme with docs/acme.png, 1280x720, alt 'Screenshot of Acme': not chosen, sigil kept, still offered;\n- a square acme.png with alt 'Screenshot of Acme': not chosen, still offered;\n- a square acme.png with neutral alt text: chosen;\n- exact names logo.svg and icon.png still work.\n\nDone means: `bun deploy/tests/logo.ts` passes with these assertions, and the summary includes its output.","tier":"party","model":"","after":0,"minutes":0}}
+```

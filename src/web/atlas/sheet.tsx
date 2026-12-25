@@ -167,8 +167,12 @@ function questStateBadge(q: Quest, status: Status, glance?: QuestGlance): { text
     if (q.state === "push?") return { text: "Ready for live", tone: "you", shape: "bolt" }
     if (q.wants) return { text: "Pick a model", tone: "you", shape: "bolt" }
   }
-  if (q.state === "delivered") return { text: "Live", tone: "run", shape: "bolt" }
-  if (q.state === "stuck") return { text: "Stuck", tone: "bad", shape: "repair" }
+  if (q.state === "delivered") return { text: q.report ? "Answered" : "Live", tone: "run", shape: "bolt" }
+  if (q.state === "stuck") {
+    if (q.help?.state === "looking") return { text: "Looking", tone: "run", shape: "dot" }
+    if (q.help?.state === "waiting") return { text: "Waiting", tone: "wait", shape: "dot" }
+    return { text: "Stuck", tone: "bad", shape: "repair" }
+  }
   if (q.state === "judging") {
     return {
       text: q.round > 1 ? `Angel, round ${q.round}` : "With the Angel",

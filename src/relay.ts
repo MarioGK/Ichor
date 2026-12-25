@@ -248,7 +248,7 @@ async function model(r: Request, url: URL, t: Token): Promise<Response> {
 // --- The repositories ---
 
 /** `owner/repo` of an address at GitHub, in the forms that Git takes. */
-const named = (url: string) => /^(?:https:\/\/(?:[^/@]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com(?::22)?\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url)?.[1]?.toLowerCase()
+export const named = (url: string) => /^(?:https:\/\/(?:[^/@]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com(?::22)?\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url)?.[1]?.toLowerCase()
 
 const RESULT = { "content-type": "application/x-git-receive-pack-result" }
 const RULE = "A rented machine may push only to branches that begin with ichor/."

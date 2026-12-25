@@ -22,13 +22,14 @@ import {
 } from "react"
 import { sortsThroughGod } from "../../additions.ts"
 import { hide } from "../../secret.ts"
-import { badge, eventReason, partialNote, say, steps, taskSay, usual, usualWords, type QuestStep, type Status, type Usual } from "../../status.ts"
+import { badge, eventReason, lookOnly, partialNote, say, steps, taskSay, usual, usualWords, type QuestStep, type Status, type Usual } from "../../status.ts"
 import type { Happened, Leader, LeftOver as LeftOverItem, Media, Message, Project, Quest, Role, Room, Run, Server, Task, User } from "../../types.ts"
 import { PlanProofs, ProofList } from "../proof.tsx"
 import { questAdditions, type QuestAddition } from "../quest.tsx"
 import { Attachment } from "./chat.tsx"
 import { feel } from "../effects/feel.ts"
 import { triggerMoment } from "../effects/stage.ts"
+import { ReportView } from "../report.tsx"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
 import { hasLeftOver, isBehind, shortModel, taskModel } from "../promises.tsx"
@@ -1301,7 +1302,7 @@ function QuestOrders({
   const mainAction = status.act?.what
   const showAnyway = canAct && isBehind(q) && mainAction !== "anyway"
   const showResume = canAct && q.state === "paused" && mainAction !== "resume"
-  const showStoppedAgain = canAct && q.state === "stopped"
+  const showAgain = canAct && ((q.state === "stuck" && mainAction !== "again" && !youIds.has("again")) || q.state === "stopped")
   const showChanges = canAct && (q.state === "asking" || q.state === "push?" || q.state === "stuck") && !youIds.has("change")
   const showAdds = canAct && (busy(q) || q.state === "posted" || q.state === "paused")
   const showPause = canAct && ["posted", "planning", "working", "judging"].includes(q.state) && !youIds.has("pause")
@@ -1315,7 +1316,7 @@ function QuestOrders({
 
   const showQuickAct = canAct && !status.needs && !!status.act && (q.state === "paused" || isBehind(q))
 
-  const hasRow = showQuickAct || showAnyway || showResume || showStoppedAgain || showChanges || showAdds || showPause || showStop
+  const hasRow = showQuickAct || showAnyway || showResume || showAgain || showChanges || showAdds || showPause || showStop
   if (!hasRow && !composerMode && !otherModels.length && !additions.length) return null
 
   return (
@@ -1346,8 +1347,8 @@ function QuestOrders({
               Go on
             </Button>
           )}
-          {showStoppedAgain && (
-            <Button kind="main" size="sm" tip="Start this stopped quest again." onClick={() => tell("again")}>
+          {showAgain && (
+            <Button kind={q.state === "stopped" ? "main" : "quiet"} size="sm" tip={q.state === "stopped" ? "Start this stopped quest again." : "Restart from where it stopped with fresh tries."} onClick={() => tell("again")}>
               Try again
             </Button>
           )}
@@ -1897,7 +1898,7 @@ export function QuestPageView({
   }
 
   const beforeWork = [q.state, q.state === "paused" ? q.before : undefined].some(x => x === "posted" || x === "planning" || x === "asking")
-  const proofSection = (!beforeWork || !!q.proofs?.length || !!q.asked?.length) && (
+  const proofSection = !lookOnly(tasks) && (!beforeWork || !!q.proofs?.length || !!q.asked?.length) && (
     <ProofList q={q} tasks={tasks} now={clockNow} initialOpenKeys={openProofKeys} outputs={proofOutputs} />
   )
 
@@ -2164,12 +2165,25 @@ export function QuestPageView({
                 </span>
               </span>
               <Tag tone="run" size="md" shape="bolt">
-                {project?.live ? "Live" : "Delivered"}
+                {q.report ? "Answered" : project?.live ? "Live" : "Delivered"}
               </Tag>
             </header>
 
             {/* The best second of the day: quest sigil lit up, what is new, Try it, proof, small beaten Judge */}
-            <VictoryHero
+            {q.report ? (
+              <Plate as="section" tone="calm" cut="lg" className="gq-report">
+                <h1 ref={headingRef} tabIndex={-1} className="gq-title">{q.title}</h1>
+                <ReportView
+                  report={q.report}
+                  canAct={canAct}
+                  tell={tell}
+                  linkOf={n => {
+                    const made = allQuests?.find(x => x.project === q.project && x.n === n)
+                    return made && `#${questPath(made, room)}`
+                  }}
+                />
+              </Plate>
+            ) : <VictoryHero
               q={q}
               tasks={tasks}
               project={project}
@@ -2184,9 +2198,9 @@ export function QuestPageView({
               headingRef={headingRef}
               tell={tell}
               onTry={handleTry}
-            />
+            />}
 
-            {proofSection}
+            {!q.report && proofSection}
 
             {/* Victory mode returns early without QuestOrders, so additions render once here. */}
             {isLive && !guest && <QuestAdditionsList additions={additions} />}

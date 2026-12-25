@@ -96,6 +96,7 @@ export const RULE = {
 
   notice: {
     stuck: { yes: false, why: "Chat mirror of a stuck quest; the quest itself creates the stuck need." },
+    fix: { yes: false, why: "Chat mirror of a stuck-quest repair or question; the quest itself creates the stuck need." },
     wait: { yes: false, why: "Chat mirror of a quest wait; the quest itself creates any model or owner need." },
     asking: { yes: false, why: "Chat mirror of plan review; the quest itself creates the plan need." },
     push: { yes: false, why: "Chat mirror of ready-to-finish; the quest itself creates the ready need." },
@@ -113,6 +114,7 @@ export const RULE = {
     "save-bad": { yes: false, why: "Malformed folder save notice; stands in chat." },
     "save-refused": { yes: false, why: "Refused folder save notice; stands in chat." },
     "read-failed": { yes: false, why: "Folder read failure notice; stands in chat." },
+    "may-not": { yes: false, why: "Says that somebody may not do this; stands in chat." },
     unanswered: { yes: false, why: "Failed follow-up answer notice; stands in chat." },
   } satisfies Record<string, RuleEntry>,
 } as const
@@ -162,12 +164,15 @@ function noticeEntry(id: string): RuleEntry | undefined {
 
 type QuestNeedKind = "plan" | "ready" | "stuck" | "model" | "owner"
 
-function questNeedKind(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events">>): QuestNeedKind | undefined {
+function questNeedKind(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "help">>): QuestNeedKind | undefined {
   if (q.state === "paused" || q.state === "delivered" || q.state === "stopped") return undefined
   if (RULE.questState[q.state].yes) {
     if (q.state === "asking") return "plan"
     if (q.state === "push?") return "ready"
-    if (q.state === "stuck") return RULE.event.stuck.yes ? "stuck" : undefined
+    if (q.state === "stuck") {
+      if (q.help && q.help.state !== "asked") return undefined
+      return RULE.event.stuck.yes ? "stuck" : undefined
+    }
   }
   if (q.wants) {
     return q.wants.models.some(m => m.until === undefined) ? "model" : undefined
@@ -178,7 +183,7 @@ function questNeedKind(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "
 }
 
 /** Whether this quest currently needs the owner's attention. */
-export function needsYou(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events">>): boolean {
+export function needsYou(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "help">>): boolean {
   return questNeedKind(q) !== undefined
 }
 
@@ -324,7 +329,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
     Boolean(projectById.get(projectId)?.archived) || Boolean(roomId && roomById.get(roomId)?.archived)
   const isOwnerUser = (by?: string) => !by || by === "owner" || userById.get(by)?.role === "owner"
   const isPerson = (m: Message) =>
-    m.from === "you" && !m.habit && !m.back && !(m.by && projectById.has(m.by))
+    m.from === "you" && !m.wake && !m.habit && !m.back && !(m.by && projectById.has(m.by))
   const wsName = (projectId: string) => oneLine(projectById.get(projectId)?.name ?? "") || "Ichor"
 
   // 1. Quests: plan, ready, stuck, model, owner

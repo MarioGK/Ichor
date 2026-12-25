@@ -9,7 +9,7 @@ import type { Happened, MergeFrom, Message, Quest, QuestState, Role, StuckCause,
 
 export type StatusGroup = "you" | "run" | "wait" | "done"
 
-export type ActionWhat = "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "change" | "say" | "model" | "later"
+export type ActionWhat = "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "change" | "say" | "model" | "later" | "make"
 
 export type StatusAction = {
   what: ActionWhat
@@ -71,6 +71,11 @@ export type TaskSay = {
 }
 
 export const WAIT_PLACE = "Waits for a free place."
+
+/** A quest that only looks: it changes nothing, so nothing is judged, pushed or put live. */
+export const lookOnly = (tasks: readonly Pick<Task, "role">[]) => tasks.length > 0 && tasks.every(t => t.role === "scout")
+
+const ANSWER = "The answer is here."
 
 const MAX_SENTENCE = 160
 const MIN_USUAL_QUESTS = 5
@@ -709,14 +714,52 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
     group: "done",
   }),
 
-  stuck: q => ({
-    now: stuckNow[inferStuckCause(q)],
-    next: "It stays halted until you try again or stop it.",
-    you: "Open the quest to see what failed, then press Try again.",
-    needs: true,
-    group: "you",
-    act: { what: "again", label: "Try again" },
-  }),
+  stuck: (q, _qTasks, opts) => {
+    if (q.help?.state === "looking") {
+      return {
+        now: "This got stuck and the God is looking into it.",
+        next: "The God will repair it or ask you.",
+        you: "You have nothing to do.",
+        needs: false,
+        group: "run",
+      }
+    }
+    if (q.help?.state === "waiting") {
+      const nowText = q.help.after !== undefined
+        ? `Waits for quest ${q.help.after}, then goes on by itself.`
+        : q.help.until !== undefined
+          ? (() => {
+              const mins = Math.max(1, Math.ceil((q.help.until - (opts.now ?? Date.now())) / 60_000))
+              return `Waits ${mins} ${mins === 1 ? "minute" : "minutes"}, then goes on by itself.`
+            })()
+          : "Waits a moment, then goes on by itself."
+      return {
+        now: clip(nowText, MAX_SENTENCE),
+        next: "Then it goes on by itself.",
+        you: "You have nothing to do.",
+        needs: false,
+        group: "wait",
+      }
+    }
+    if (q.help?.state === "asked") {
+      return {
+        now: clip(q.help.question || stuckNow[inferStuckCause(q)], MAX_SENTENCE),
+        next: "It waits for your answer before going on.",
+        you: "Answer in chat or open the quest to try again.",
+        needs: true,
+        group: "you",
+        act: { what: "again", label: "Try again" },
+      }
+    }
+    return {
+      now: stuckNow[inferStuckCause(q)],
+      next: "It stays halted until you try again or stop it.",
+      you: "Open the quest to see what failed, then press Try again.",
+      needs: true,
+      group: "you",
+      act: { what: "again", label: "Try again" },
+    }
+  },
 
   paused: q => ({
     now: q.before ? pausedBeforeNow[q.before] : "This quest is paused.",
@@ -779,7 +822,7 @@ export function say(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): Status {
     }
   }
 
-  if (opts.guest) return guestHandlers[q.state](opts)
+  if (opts.guest) return q.state === "delivered" && q.report ? { ...guestHandlers.delivered(opts), now: ANSWER } : guestHandlers[q.state](opts)
 
   const active = q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused"
   const stateNeeds = q.state === "asking" || q.state === "push?" || q.state === "stuck"
@@ -820,6 +863,10 @@ export function say(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): Status {
   }
 
   const qTasks = tasks.filter(t => t.quest === q.id)
+  if (q.report || (lookOnly(qTasks) && !(!q.anyway && q.behind?.length))) {
+    if (q.state === "delivered") return { ...ownerHandlers.delivered(q, qTasks, opts), now: ANSWER }
+    if (q.state === "working") return { ...ownerHandlers.working(q, qTasks, opts), now: "Looking for the answer.", next: "Then the answer comes here." }
+  }
   return ownerHandlers[q.state](q, qTasks, opts)
 }
 
@@ -995,7 +1042,7 @@ const stateBadges: Record<QuestState, string> = {
 
 /** Short 1-2 word state sign paired with shape and colour; never repeats say() sentences. */
 export function badge(
-  q: Pick<Quest, "state" | "wants" | "short" | "behind" | "anyway">,
+  q: Pick<Quest, "state" | "wants" | "short" | "behind" | "anyway" | "help">,
   opts?: { guest?: boolean },
 ): string {
   if (!opts?.guest && q.wants && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused") {
@@ -1003,6 +1050,8 @@ export function badge(
   }
   if (!opts?.guest && (q.state === "planning" || q.state === "working") && !q.anyway && q.behind?.length) return "Waiting"
   if (!opts?.guest && q.state === "judging" && q.short) return "Short check"
+  if (!opts?.guest && q.state === "stuck" && q.help?.state === "looking") return "Looking"
+  if (!opts?.guest && q.state === "stuck" && q.help?.state === "waiting") return "Waiting"
   return stateBadges[q.state]
 }
 
@@ -1196,12 +1245,13 @@ export function steps(q: Quest, tasks: Task[] = [], now = Date.now()): QuestStep
     live: liveStepMs(q, end),
   }
 
-  return STEP_IDS.map(step => {
-    const state = states[step]
+  const looks = lookOnly(qTasks)
+  return STEP_IDS.filter(step => !looks || step === "plan" || step === "build").map(step => {
+    const state = step === "build" && looks && q.state === "delivered" ? "done" : states[step]
     const ms = state === "later" ? undefined : msByStep[step]
     return {
       step,
-      label: STEP_LABELS[step],
+      label: looks && step === "build" ? "Look" : STEP_LABELS[step],
       state,
       ...(ms !== undefined && { ms }),
     }
@@ -1229,6 +1279,7 @@ export function usual(quests: Quest[], tasks: Task[] = [], project?: string): Us
   const eligible = quests.filter(q =>
     (!project || q.project === project)
     && q.state === "delivered"
+    && !q.report
     && beginsWithPosted(q),
   )
   if (eligible.length < MIN_USUAL_QUESTS) return {}

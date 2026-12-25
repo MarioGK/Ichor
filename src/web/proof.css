@@ -256,11 +256,6 @@
   stroke-linecap: square;
   stroke-linejoin: miter;
 }
-@media (prefers-color-scheme: light) {
-  .proof-mark[data-proof=proven] .pm-glyph {
-    stroke: #fff;
-  }
-}
 
 .proof-mark[data-proof=picture] .pm-shape {
   fill: var(--plate);
