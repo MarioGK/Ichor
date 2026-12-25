@@ -329,7 +329,7 @@ function JudgeBossStage({
           bossState === "beaten"
             ? "The Angel bows and lets the quest pass"
             : bossState === "fighting"
-              ? `Angel of judgement, round ${Math.max(1, q.round)}`
+              ? `Angel, round ${Math.max(1, q.round)}`
               : "Angel waiting",
       }),
     [bossState, size, sigilTone, q.round],

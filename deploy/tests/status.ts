@@ -18,6 +18,7 @@ import {
   openWait,
   partialNote,
   say,
+  spaceLine,
   steps,
   taskSay,
   usual,
@@ -101,6 +102,22 @@ const ALL_STATES: readonly QuestState[] = [
       need(!guestLive.now.includes(q.why), `${q.id} leaked raw q.why into guest now`)
     }
 
+    // Check spaceLine for each quest in owner, guest and archived modes.
+    for (const [label, opts] of [
+      ["spaceLine[owner,live]", { quests: [q], live: true, now: NOW }],
+      ["spaceLine[owner,no-live]", { quests: [q], live: false, now: NOW }],
+      ["spaceLine[guest,live]", { quests: [q], live: true, now: NOW, guest: true }],
+      ["spaceLine[archived]", { quests: [q], live: true, now: NOW, archived: true }],
+    ] as const) {
+      const sl = spaceLine(opts)
+      if (opts.archived) eq(sl, undefined, `${q.id} ${label} must be undefined`)
+      if (opts.guest && sl) eq(sl.ask, false, `${q.id} ${label} must never ask`)
+      if (sl) {
+        checkSentence(sl.text, `${q.id}.${label}`)
+        if (q.why && q.why.length >= 16) need(!sl.text.includes(q.why), `${q.id} ${label} leaked raw q.why`)
+      }
+    }
+
     // Check every taskSay for this quest.
     for (const t of qTasks) {
       const ts = taskSay(t, q, qTasks)
@@ -149,12 +166,12 @@ const ALL_STATES: readonly QuestState[] = [
   const qWork = byKey.working_tasks!
   const sWork = say(qWork, tasks, { ask: true, live: true, title: titleOf, now: NOW })
   eq(sWork.now, "3 of 5 tasks are done, 2 are being built.", "working 3 of 5 now")
-  eq(sWork.next, "Then a Judge tries the whole.", "working 3 of 5 next")
+  eq(sWork.next, "Then the Angel tries the whole.", "working 3 of 5 next")
   eq(sWork.you, "You have nothing to do.", "working 3 of 5 you")
   eq(sWork.needs, false, "working needs")
   eq(sWork.group, "run", "working group")
   eq(sWork.act, undefined, "working act")
-  eq(line(sWork), "3 of 5 tasks are done, 2 are being built. Then a Judge tries the whole.", "working line")
+  eq(line(sWork), "3 of 5 tasks are done, 2 are being built. Then the Angel tries the whole.", "working line")
 
   // Asking
   const sAsk = say(byKey.asking!, tasks, { ask: true, live: true, title: titleOf, now: NOW })
@@ -266,7 +283,7 @@ const ALL_STATES: readonly QuestState[] = [
 
   // Repairing after Judge vs joining with other work
   const sRepair = say(byKey.working_repair_judge!, tasks, { now: NOW })
-  need(sRepair.now.toLowerCase().includes("repair") && sRepair.now.includes("Judge"), `repair after Judge now wrong: ${sRepair.now}`)
+  need(sRepair.now.toLowerCase().includes("repair") && sRepair.now.includes("Angel"), `repair after Angel now wrong: ${sRepair.now}`)
   const sJoin = say(byKey.working_joining!, tasks, { now: NOW })
   need(sJoin.now.toLowerCase().includes("join"), `joining now wrong: ${sJoin.now}`)
 
@@ -559,7 +576,7 @@ const ALL_STATES: readonly QuestState[] = [
   ]
   const st = steps(q, ts, m(32))
   eq(st.map(s => s.step).join(","), "plan,build,check,judge,live", "steps order")
-  eq(st.map(s => s.label).join(","), "Plan,Build,Check,Judge,Live", "steps labels")
+  eq(st.map(s => s.label).join(","), "Plan,Build,Check,Angel,Live", "steps labels")
   eq(st.every(s => s.state === "done"), true, "delivered steps all done")
   eq(st[0]!.ms, 5 * M, "plan ms = 5m")
   eq(st[1]!.ms, 10 * M, "build union ms = 10m (overlapping runs counted once)")

@@ -9,12 +9,13 @@ import { limitHit, pick, spent } from "./models.ts"
 import * as prompts from "./prompts.ts"
 import { proofLine } from "./proven.ts"
 import { act, add, bring, clean, list, patient, post, tellChat, tellRun, type KeptRun } from "./quests.ts"
+import { exact, snippet } from "./reply.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { allowed, place } from "./servers.ts"
-import { line as statusLine, say } from "./status.ts"
+import { line as statusLine, say, stateWord } from "./status.ts"
 import { all, get, newId, save } from "./store.ts"
 import * as t3 from "./t3.ts"
-import type { AbilityKey, FollowUp, Fresh, Message, PendingFollow, Project, Quest, RefusedSave, Run, RunTold, RunTurn, SavedFile, TurnDone } from "./types.ts"
+import type { AbilityKey, FollowUp, Fresh, Message, PendingFollow, Project, Quest, RefusedSave, ReplyRef, Run, RunTold, RunTurn, SavedFile, TurnDone } from "./types.ts"
 import { checkWhen, readWhen, sayWhen } from "./when.ts"
 
 if (process.env.ICHOR_DEV && prompts.GOD.length > prompts.GOD_LIMIT) {
@@ -295,17 +296,17 @@ function noSavePromptLine(room: string | undefined, notes: Note[], folderOn?: bo
   return `Folder files only: this turn may not ${action} (${why}).${rememberHint}${questHint}`
 }
 
-export function wish(p: Project, m: { id?: string; text: string; by?: string; room?: string; media?: string[]; hops?: number; back?: boolean; habit?: string }): Message {
+export function wish(p: Project, m: { id?: string; text: string; by?: string; room?: string; media?: string[]; re?: ReplyRef; hops?: number; back?: boolean; habit?: string }): Message {
   const old = m.id ? get("message", m.id) : undefined
   if (old) return old
   if (project(p.id)?.archived ?? p.archived) throw new Error("This workspace is archived. Bring it back first.")
-  return save("message", { id: m.id ?? newId(), project: p.id, from: "you", text: hide(m.text).trim().slice(0, 20_000), by: m.by, room: m.room, media: m.media?.length ? m.media : undefined, hops: m.hops, back: m.back, habit: m.habit, at: Math.max(Date.now(), freshAt(p, m.room)), note: "open", missed: 0 } as Note)
+  return save("message", { id: m.id ?? newId(), project: p.id, from: "you", text: hide(m.text).trim().slice(0, 20_000), by: m.by, room: m.room, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), hops: m.hops, back: m.back, habit: m.habit, at: Math.max(Date.now(), freshAt(p, m.room)), note: "open", missed: 0 } as Note)
 }
 
 const openNotes = (p: Project) => all("message").filter(m => m.project === p.id && m.note === "open").sort(inOrder) as Note[]
 
-const close = (m: Note, kind: NonNullable<Message["became"]>["kind"], quest?: Quest, why?: string) =>
-  save("message", { ...(get("message", m.id) ?? m), note: "done", state: undefined, became: { kind, quest: quest?.id, why }, quest: quest?.id } as Note)
+const close = (m: Note, kind: NonNullable<Message["became"]>["kind"], quest?: Quest, why?: string, linkQuest?: string) =>
+  save("message", { ...(get("message", m.id) ?? m), note: "done", state: undefined, became: { kind, quest: quest?.id, why }, quest: quest?.id ?? linkQuest } as Note)
 
 /** A note that already made a quest or already travels with one is closed, also when a crash came in between. */
 function settleNotes(p: Project) {
@@ -337,9 +338,85 @@ const setTurn = (p: Project, room: string | undefined, run: Run | undefined, rea
 // --- What the God is told ---
 
 const who = (m: Message) => m.from === "god" ? "You" : get("user", m.by ?? "")?.name || (m.by && project(m.by) ? `The God of ${project(m.by)!.name}` : "Person")
+const stamp = (at?: number) => at ? `${new Date(at).toISOString().replace("T", " ").slice(0, 16)} UTC` : undefined
 
-const formatNotes = (notes: Note[]) =>
-  notes.map(m => `[${tag(m.id)}] ${who(m)}: ${m.text.slice(0, 8_000).replaceAll("\n", "\n    ")}${m.media ? ` (with ${m.media.length} file${m.media.length > 1 ? "s" : ""})` : ""}${m.missed ? " (you left this one out before: deal with it now)" : ""}`)
+function replyOrigin(p: Project, room: string | undefined, re: ReplyRef) {
+  const rawMsg = re.message ? get("message", re.message) : undefined
+  const origMsg = rawMsg && (room ? rawMsg.room === room : rawMsg.project === p.id && !rawMsg.room) ? rawMsg : undefined
+  const rawQuest = re.quest ? get("quest", re.quest) : undefined
+  const origQuest = rawQuest && (room ? rawQuest.room === room : rawQuest.project === p.id) ? rawQuest : undefined
+
+  let whoLabel: string
+  let shortWho: string
+  if (re.quest) {
+    if (origQuest) {
+      const tasks = all("task").filter(t => t.quest === origQuest.id)
+      const peers = all("quest").filter(o => o.project === origQuest.project && (!room || o.room === room))
+      const byN = new Map(peers.map(o => [o.n, o.title]))
+      const qp = project(origQuest.project) ?? p
+      const st = statusLine(say(origQuest, tasks, {
+        guest: !!room,
+        ask: qp.push === "ask",
+        live: !!qp.live,
+        archived: !!qp.archived,
+        title: n => byN.get(n),
+      }))
+      shortWho = `quest ${origQuest.n} "${origQuest.title}"`
+      whoLabel = `${shortWho} (${origQuest.state}: ${st})`
+    } else {
+      shortWho = re.text ? `quest "${re.text}"` : "a quest"
+      whoLabel = shortWho
+    }
+  } else if (re.from === "god") {
+    const other = re.project && re.project !== p.id ? project(re.project) : undefined
+    whoLabel = other ? `The God of ${other.name}` : "God"
+    shortWho = whoLabel
+  } else {
+    whoLabel = get("user", re.by ?? "")?.name || (re.by && project(re.by) ? `The God of ${project(re.by)!.name}` : "Person")
+    shortWho = whoLabel
+  }
+
+  const when = stamp(origMsg?.at ?? origQuest?.at)
+  const rawText = origMsg
+    ? origMsg.text
+    : origQuest
+      ? (room
+          ? [origQuest.title, origQuest.built || origQuest.plan?.summary].filter(Boolean).join("\n")
+          : [origQuest.title, origQuest.goal].filter(Boolean).join("\n"))
+      : re.text
+
+  const rawMedia = origMsg?.media ?? origQuest?.media ?? []
+  const mediaIds = [...new Set(rawMedia.filter(id => !room || get("media", id)?.room === room))]
+  const fileNames = mediaIds.length
+    ? mediaIds.map(id => get("media", id)?.name ?? id)
+    : !origMsg && !origQuest && re.files
+      ? [`${re.files} file${re.files > 1 ? "s" : ""}`]
+      : []
+
+  return { origMsg, origQuest, who: whoLabel, shortWho, when, rawText, mediaIds, fileNames }
+}
+
+function noteMedia(p: Project, room: string | undefined, notes: Note[]): string[] {
+  const own = notes.flatMap(m => m.media ?? [])
+  const quoted = notes.flatMap(m => m.re ? replyOrigin(p, room, m.re).mediaIds : [])
+  return [...new Set([...own, ...quoted])]
+}
+
+function formatNote(p: Project, room: string | undefined, m: Note): string {
+  const head = `[${tag(m.id)}] ${who(m)}: ${m.text.slice(0, 8_000).replaceAll("\n", "\n    ")}${m.media ? ` (with ${m.media.length} file${m.media.length > 1 ? "s" : ""})` : ""}${m.missed ? " (you left this one out before: deal with it now)" : ""}`
+  if (!m.re) return head
+  const o = replyOrigin(p, room, m.re)
+  const lines = [head, `    Replying to (quoted, not a new wish) — ${o.who}${o.when ? `, ${o.when}` : ""}:`]
+  const quoted = exact(o.rawText)
+  if (quoted) lines.push(`    > ${quoted.replaceAll("\n", "\n    > ")}`)
+  if (o.fileNames.length) lines.push(`    Quoted files: ${o.fileNames.join(", ")}`)
+  if (m.re.quest && (!o.origQuest || o.origQuest.project === p.id)) lines.push("    Steer that quest or answer; a new quest only when they clearly ask for something separate.")
+  return lines.join("\n")
+}
+
+export function formatNotes(p: Project, room: string | undefined, notes: Note[]): string[] {
+  return notes.map(m => formatNote(p, room, m))
+}
 
 function questEntries(p: Project, room?: string) {
   const mine = all("quest").filter(q => q.project === p.id && (!room || q.room === room)).sort((a, b) => b.n - a.n)
@@ -363,16 +440,31 @@ function questEntries(p: Project, room?: string) {
       const proof = ["delivered", "going", "push?", "judging"].includes(q.state)
         ? proofLine(q, tasks.filter(t => t.quest === q.id), !!room)
         : ""
-      return { n: String(q.n), line: `${q.n}. ${q.title}: ${q.state} (${status})${detail ? ` — ${detail}` : ""}${proof ? ` — ${proof}` : ""}` }
+      return { n: String(q.n), line: `${q.n}. ${q.title}: ${stateWord(q.state)} (${status})${detail ? ` — ${detail}` : ""}${proof ? ` — ${proof}` : ""}` }
     })
   return { hasOpen, open, list }
+}
+
+function reHint(p: Project, room: string | undefined, m: Message): string {
+  if (!m.re) return ""
+  let target: string
+  if (m.re.quest) {
+    const q = get("quest", m.re.quest)
+    target = q && (room ? q.room === room : q.project === p.id) ? `quest ${q.n}` : "a quest"
+  } else if (m.re.from === "god") {
+    target = m.re.project && m.re.project !== p.id ? `The God of ${project(m.re.project)?.name ?? "another workspace"}` : "You"
+  } else {
+    target = get("user", m.re.by ?? "")?.name || (m.re.by && project(m.re.by) ? `The God of ${project(m.re.by)!.name}` : "Person")
+  }
+  const bit = snippet(m.re.text, 60)
+  return ` (re ${target}${bit ? `: "${bit}"` : m.re.files ? ` [${m.re.files} file${m.re.files > 1 ? "s" : ""}]` : ""})`
 }
 
 const chatOf = (p: Project, room: string | undefined, notes: Note[]) => {
   const after = freshAt(p, room)
   return all("message")
     .filter(m => (room ? m.room === room : m.project === p.id && !m.room) && m.at >= after && m.note !== "open" && !notes.some(n => n.id === m.id))
-    .sort(inOrder).slice(-30).map(m => `${who(m)}: ${m.text.slice(0, 1_000)}`)
+    .sort(inOrder).slice(-30).map(m => `${who(m)}${reHint(p, room, m)}: ${m.text.slice(0, 1_000)}`)
 }
 
 export type BuiltTurn = {
@@ -477,7 +569,7 @@ export function buildTurn(
   if (maySave) possible.push("folder")
   if (inRoom) possible.push("room")
 
-  const noteLines = formatNotes(notes)
+  const noteLines = formatNotes(p, room, notes)
 
   if (!prevTold) {
     const told: RunTold = {
@@ -705,12 +797,19 @@ async function starting(p: Kept) {
     lane = noteLane(first)
     // All open notes of one place and lane (owner's notes get a turn of their own; rooms as today), the ones given up too.
     let size = 0
-    notes = [first, ...open.filter(m => m !== first && noteLane(m) === lane)].filter(m => (size += Math.min(8_000, m.text.length) + 100) < NOTES_CHARS).sort(inOrder)
+    notes = []
+    for (const m of [first, ...open.filter(m => m !== first && noteLane(m) === lane)]) {
+      const len = formatNote(p, room, m).length + 1
+      if (notes.length && size + len >= NOTES_CHARS) continue
+      size += len
+      notes.push(m)
+    }
+    notes.sort(inOrder)
     allNotes = notes
     for (const m of notes) if (m.done) noteGuard = mergeTurnDone(noteGuard, m.done)
   }
 
-  const ids = notes.map(m => m.id), media = notes.flatMap(m => m.media ?? [])
+  const ids = notes.map(m => m.id), media = noteMedia(p, room, notes)
   const lineAtStart = freshId(p, room)
   const changed = () => freshId(p, room) !== lineAtStart
   const chosen = pick(p, "god")
@@ -1099,25 +1198,26 @@ async function sendFollowUp(p: Kept, room: string | undefined, run: KeptRun, lin
   try {
     await tellRun(run, () => {
       if (changed()) throw new FreshChanged()
+      const promptNotes = formatNotes(afterRead, room, notesForPrompt)
       if (follow.kind === "read") {
-        return prompts.godRead(contents, formatNotes(notesForPrompt), follow.last, noSaveNow, {
+        return prompts.godRead(contents, promptNotes, follow.last, noSaveNow, {
           ...(doneText && { done: doneText }),
           ...(refusedList.length && { refused: refusedList }),
         })
       }
       if (follow.kind === "read-refused") {
-        return prompts.godReadRefused(follow.why, formatNotes(notesForPrompt), noSaveNow, {
+        return prompts.godReadRefused(follow.why, promptNotes, noSaveNow, {
           ...(doneText && { done: doneText }),
           ...(refusedList.length && { refused: refusedList }),
           usedUp: follow.usedUp,
         })
       }
       if (follow.kind === "answer-only") {
-        return prompts.godAnswerOnly(refusedList, formatNotes(notesForPrompt), {
+        return prompts.godAnswerOnly(refusedList, promptNotes, {
           ...(doneText && { done: doneText }),
         })
       }
-      return prompts.godSaveRefused(refusedList, formatNotes(notesForPrompt), follow.forbidden ? undefined : home.workspaceFolder(afterRead), {
+      return prompts.godSaveRefused(refusedList, promptNotes, follow.forbidden ? undefined : home.workspaceFolder(afterRead), {
         forbidden: follow.forbidden,
         secret: follow.secret,
         fixable: follow.fixable,
@@ -1342,7 +1442,36 @@ function applyStep(
   const notePool = allTurnNotes.length ? allTurnNotes : notes
   const byTag = new Map(notePool.map(m => [tag(m.id), m]))
   const noteOf = (x: unknown) => typeof x === "string" ? byTag.get(x.replace(/[^0-9a-f]/gi, "").slice(-6)) : undefined
-  const said = list(a.notes, 100).flatMap(x => { const m = noteOf(x?.id); return m ? [{ m, kind: String(x.became), quest: Number(x.quest), why: clean(x.why, 300) }] : [] })
+  const byNumber = (n: number) => all("quest").find(q => q.n === n && q.project === p.id && (!room || q.room === room))
+  const reQuestOf = (m: Note) => {
+    if (!m.re?.quest) return undefined
+    const q = get("quest", m.re.quest)
+    return q && q.project === p.id && (!room || q.room === room) ? q : undefined
+  }
+  const questWords = (m: Note) => {
+    if (!m.re) return m.text
+    const o = replyOrigin(p, room, m.re)
+    const qText = exact(o.rawText, 400).trim()
+    const quote = qText
+      ? `[In reply to ${o.shortWho}: ${qText}]`
+      : o.fileNames.length
+        ? `[In reply to ${o.shortWho}: ${o.fileNames.join(", ")}]`
+        : `[In reply to ${o.shortWho}]`
+    return m.text ? `${m.text}\n${quote}` : quote
+  }
+
+  const fallbackQuests = new Set<number>()
+  const said = list(a.notes, 100).flatMap(x => {
+    const m = noteOf(x?.id)
+    if (!m) return []
+    const kind = String(x.became)
+    let qn = Number(x.quest)
+    if (kind === "steer" && !byNumber(qn)) {
+      const rq = reQuestOf(m)
+      if (rq) { qn = rq.n; fallbackQuests.add(rq.n) }
+    }
+    return [{ m, kind, quest: qn, why: clean(x.why, 300) }]
+  })
   const wanted = list(a.quests, 10)
   const readTargets = parseReadTargets(a.read)
   const hasSave = hasSaveAttempt(a.save)
@@ -1357,11 +1486,11 @@ function applyStep(
 
   const first = notePool[0] ?? notes[0]!
   const closed = new Set<string>(notePool.filter(m => (get("message", m.id) ?? m).note === "done").map(m => m.id))
-  const doneNote = (m: Note, kind: NonNullable<Message["became"]>["kind"], q?: Quest, why?: string) => {
+  const doneNote = (m: Note, kind: NonNullable<Message["became"]>["kind"], q?: Quest, why?: string, linkQuest?: string) => {
     closed.add(m.id)
     const cur = get("message", m.id) as Note | undefined
     if (cur?.note === "done") return
-    close(m, kind, q, why)
+    close(m, kind, q, why, linkQuest)
   }
 
   // 1. Apply quests at once and guard against duplicates across steps.
@@ -1380,7 +1509,7 @@ function applyStep(
       ? all("quest").find(q => q.project === p.id && q.n === dup.n)
       : all("quest").find(q => q.project === p.id && (q.title === title || alike(q.title, title)) && (q as Quest & { notes?: string[] }).notes?.some(id => from.some(m => m.id === id)))
     const by = from.find(m => m.by)?.by
-    const q = existing ?? post(p, { title, goal, words: from.map(m => m.text).filter(Boolean), media: [...new Set(from.flatMap(m => m.media ?? []))], room, by, hero: clean(x.leader, 60).replace(/\s*\(.*$/, "") || undefined, notes: from.map(m => m.id) })
+    const q = existing ?? post(p, { title, goal, words: from.map(questWords).filter(Boolean), media: noteMedia(p, room, from), room, by, hero: clean(x.leader, 60).replace(/\s*\(.*$/, "") || undefined, notes: from.map(m => m.id) })
     if (!existing) {
       turn.done.quests = [...(turn.done.quests ?? []), { n: q.n, title: q.title, notes: from.map(m => m.id) }]
     }
@@ -1388,8 +1517,12 @@ function applyStep(
   }
 
   // 2. Apply steers at once and guard against duplicates across steps.
-  const byNumber = (n: number) => all("quest").find(q => q.n === n && q.project === p.id && (!room || q.room === room))
-  const steers = list(a.steer, 20).map(x => ({ n: Number(x?.quest), do: String(x?.do), text: clean(x?.text, 4_000) }))
+  const singleFallback = fallbackQuests.size === 1 ? [...fallbackQuests][0] : undefined
+  const steers = list(a.steer, 20).map(x => {
+    let n = Number(x?.quest)
+    if (!byNumber(n) && singleFallback !== undefined) n = singleFallback
+    return { n, do: String(x?.do), text: clean(x?.text, 4_000) }
+  })
   for (const n of new Set([...steers.map(s => s.n), ...said.filter(s => s.kind === "steer").map(s => s.quest)])) {
     const q = byNumber(n)
     if (!q) continue
@@ -1398,7 +1531,7 @@ function applyStep(
     if (!todo.length) todo.push({ n, do: "add", text: "" })
     let now: Quest = q
     for (const s of todo) {
-      const steerText = s.do === "add" ? (from.map(m => m.text).filter(Boolean).join("\n") || s.text) : undefined
+      const steerText = s.do === "add" ? (from.map(questWords).filter(Boolean).join("\n") || s.text) : undefined
       const already = (turn.done.steers ?? []).some(ds =>
         ds.quest === n && ds.do === s.do && (
           s.do !== "add"
@@ -1413,7 +1546,7 @@ function applyStep(
         turn.done.steers = [...(turn.done.steers ?? []), { quest: n, do: s.do, notes: from.map(m => m.id) }]
       } else if (s.do === "add" && steerText) {
         // The person's exact words travel with the quest, and the God's only when there are none.
-        now = add(now, steerText, from.flatMap(m => m.media ?? []))
+        now = add(now, steerText, noteMedia(p, room, from))
         turn.done.steers = [...(turn.done.steers ?? []), { quest: n, do: "add", text: steerText, notes: from.map(m => m.id) }]
       }
     }
@@ -1728,7 +1861,7 @@ function applyStep(
     for (const s of said) {
       if (closed.has(s.m.id)) continue
       if (s.kind === "answer" && (reply || (turn.done.saved?.length ?? 0) > 0 || turn.refused.length > 0 || !!readFailedWhy)) {
-        doneNote(s.m, "answer")
+        doneNote(s.m, "answer", undefined, undefined, reQuestOf(s.m)?.id ?? s.m.re?.quest)
       }
     }
   }
