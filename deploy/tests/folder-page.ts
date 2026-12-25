@@ -7,8 +7,13 @@
  * - History: date, who, why, added/removed line diff, "File then" view, Take back confirmation, server error display
  * - Offline line with waiting count, turned-off state, loading state, and plain non-Git visible wording
  */
+import { Database } from "bun:sqlite"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createServer } from "node:net"
+import { dirname, join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
+import { defaults as rentDefaults } from "../../src/elastic.ts"
 import { FIRST_INSTRUCTIONS, type CommitEntry, type HomeFile, type HomeStatus, type ReadResult } from "../../src/home.ts"
 import type { Project } from "../../src/types.ts"
 import {
@@ -22,6 +27,7 @@ import {
   parseSkillDoc,
 } from "../../src/web/folder.tsx"
 import { folderHref, parseRoute } from "../../src/web/ui.tsx"
+import { findChromium } from "../logo-shots.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -265,4 +271,330 @@ const T = Date.parse("2026-06-15T14:30:00Z")
   checkNoGitJargon(loadingHtml, "loading banner")
 }
 
-console.log("All God's folder page SSR and route checks passed (encoded/plain routes, list groups, skill reader, 1500-char budget, history diff/then/take-back, offline/off/loading, plain wording).")
+// 7. Live headless Chromium check with a bare repository whose pre-receive hook sleeps a few seconds:
+// - Ordinary save by the owner must NEVER show a conflict banner while the slow push is under way.
+// - A real change by another writer must STILL report a conflict (both via strict save and via live update while editing).
+async function verifySlowSaveAndConflictInBrowser() {
+  const chromeBin = findChromium()
+  if (!chromeBin) {
+    console.log("Chromium not installed; skipping live slow-push folder editor test.")
+    return
+  }
+
+  const repoRoot = resolve(import.meta.dir, "../..")
+  const tmp = mkdtempSync("/tmp/ichor-folder-browser-")
+  const homeDir = join(tmp, "ichor")
+  const bareDir = join(tmp, "home.git")
+  const seedDir = join(tmp, "seed")
+  const slowFlag = join(bareDir, "slow")
+  mkdirSync(homeDir, { recursive: true })
+  writeFileSync(join(tmp, ".gitconfig"), "[user]\n\tname = Folder Test\n\temail = test@localhost\n[init]\n\tdefaultBranch = main\n")
+
+  const gitEnv = { PATH: process.env.PATH!, HOME: tmp }
+  const gitRun = (args: string[], cwd?: string) => {
+    const r = Bun.spawnSync(["git", ...args], { cwd, env: gitEnv, stdout: "pipe", stderr: "pipe" })
+    if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${new TextDecoder().decode(r.stderr || r.stdout).trim()}`)
+    return new TextDecoder().decode(r.stdout)
+  }
+
+  const freePort = () => new Promise<number>((ok, fail) => {
+    const s = createServer()
+    s.once("error", fail)
+    s.listen(0, "127.0.0.1", () => {
+      const a = s.address()
+      const p = typeof a === "object" && a ? a.port : 0
+      s.close(() => ok(p))
+    })
+  })
+
+  // Seed bare repository with god/INSTRUCTIONS.md and a pre-receive hook that sleeps 2.5s when `slow` flag exists.
+  gitRun(["init", "-q", "--bare", "-b", "main", bareDir])
+  gitRun(["clone", "-q", bareDir, seedDir])
+  mkdirSync(join(seedDir, "god"), { recursive: true })
+  writeFileSync(join(seedDir, "god/INSTRUCTIONS.md"), "# How to answer\n\nBe visual.\n")
+  gitRun(["add", "-A"], seedDir)
+  gitRun(["commit", "-q", "-m", "Initial instructions"], seedDir)
+  gitRun(["push", "-q", "-u", "origin", "main"], seedDir)
+  rmSync(seedDir, { recursive: true, force: true })
+
+  const hookPath = join(bareDir, "hooks/pre-receive")
+  writeFileSync(hookPath, `#!/usr/bin/env bash
+cat >/dev/null
+if [ -f "${slowFlag}" ]; then
+  sleep 2.5
+fi
+`)
+  chmodSync(hookPath, 0o755)
+
+  // Seed isolated ichor.db with an own local server, Settings.home -> bareDir, and one workspace.
+  const db = new Database(join(homeDir, "ichor.db"), { create: true })
+  db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT NOT NULL, id TEXT NOT NULL, json TEXT NOT NULL, PRIMARY KEY (kind, id))")
+  const putDoc = (kind: string, doc: { id: string } & Record<string, unknown>) =>
+    db.run("INSERT OR REPLACE INTO docs (kind, id, json) VALUES (?, ?, ?)", [kind, doc.id, JSON.stringify(doc)])
+  putDoc("server", {
+    id: "local",
+    ssh: null,
+    on: true,
+    load: { at: Date.now(), online: true, cores: 4, load1: 0.1, freeGb: 8, totalGb: 16, diskGb: 50 },
+  })
+  putDoc("settings", { id: "main", rent: { ...rentDefaults }, home: bareDir })
+  putDoc("project", {
+    id: "p-folder-test",
+    name: "Lantern",
+    folder: "lantern",
+    url: "https://example.invalid/lantern.git",
+    branch: "main",
+    rule: "any",
+    servers: [],
+    push: "ask",
+    models,
+  })
+  db.close()
+
+  const appPort = await freePort()
+  const cdpPort = await freePort()
+  const baseUrl = `http://127.0.0.1:${appPort}`
+
+  const app = Bun.spawn([process.execPath, "src/main.ts"], {
+    cwd: repoRoot,
+    stdout: "pipe",
+    stderr: "pipe",
+    env: {
+      PATH: process.env.PATH!,
+      HOME: tmp,
+      ICHOR_HOME: homeDir,
+      ICHOR_PORT: String(appPort),
+      ICHOR_HOST: "127.0.0.1",
+      ICHOR_ORIGIN: baseUrl,
+      ICHOR_OWNER: "owner@test.invalid",
+      ICHOR_EMPTY: "1",
+    },
+  })
+
+  let chrome: ReturnType<typeof Bun.spawn> | undefined
+  let ws: WebSocket | undefined
+  try {
+    for (let i = 0; i < 200; i++) {
+      if (await fetch(`${baseUrl}/health`).then(r => r.ok, () => false)) break
+      need(app.exitCode === null, "Ichor exited before becoming ready.")
+      await Bun.sleep(25)
+    }
+    const key = readFileSync(join(homeDir, "key"), "utf8").trim()
+    const profileDir = join(tmp, "chrome-profile")
+    mkdirSync(profileDir, { recursive: true })
+    chrome = Bun.spawn([
+      chromeBin,
+      "--headless=new",
+      "--no-sandbox",
+      "--disable-gpu",
+      "--disable-dev-shm-usage",
+      "--no-first-run",
+      "--no-default-browser-check",
+      `--user-data-dir=${profileDir}`,
+      `--remote-debugging-port=${cdpPort}`,
+      "about:blank",
+    ], { stdout: "pipe", stderr: "pipe" })
+
+    let wsUrl = ""
+    for (let i = 0; i < 120; i++) {
+      try {
+        const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json() as { type: string; webSocketDebuggerUrl?: string }[]
+        const target = pages.find(p => p.type === "page" && p.webSocketDebuggerUrl)
+        if (target?.webSocketDebuggerUrl) { wsUrl = target.webSocketDebuggerUrl; break }
+      } catch {}
+      await Bun.sleep(50)
+    }
+    need(wsUrl, "Chromium CDP target did not appear.")
+
+    ws = new WebSocket(wsUrl)
+    let nextId = 1
+    const pending = new Map<number, { ok: (v: any) => void; fail: (e: Error) => void }>()
+    ws.onmessage = ev => {
+      const msg = JSON.parse(String(ev.data))
+      if (msg.id && pending.has(msg.id)) {
+        const p = pending.get(msg.id)!
+        pending.delete(msg.id)
+        if (msg.error) p.fail(new Error(`${msg.error.code}: ${msg.error.message}`))
+        else p.ok(msg.result)
+      }
+    }
+    await new Promise<void>((ok, fail) => {
+      ws!.onopen = () => ok()
+      ws!.onerror = () => fail(new Error("CDP WebSocket error"))
+    })
+    const cdp = (method: string, params: Record<string, unknown> = {}) => new Promise<any>((ok, fail) => {
+      const id = nextId++
+      pending.set(id, { ok, fail })
+      ws!.send(JSON.stringify({ id, method, params }))
+    })
+    const evaluate = async <T = any>(expression: string): Promise<T> => {
+      const res = await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })
+      if (res.exceptionDetails) throw new Error(`Page eval failed: ${res.exceptionDetails.text} ${res.exceptionDetails.exception?.description ?? ""}`)
+      return res.result?.value as T
+    }
+    const waitPage = async <T>(what: string, expr: string, ms = 15_000): Promise<NonNullable<T>> => {
+      for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(40)) {
+        const v = await evaluate<T>(expr)
+        if (v) return v as NonNullable<T>
+      }
+      throw new Error(`Timed out waiting for: ${what}`)
+    }
+
+    await cdp("Page.enable")
+    await cdp("Runtime.enable")
+    await cdp("Page.navigate", { url: `${baseUrl}/open/${encodeURIComponent(key)}` })
+    await waitPage("signed-in app shell", `Boolean(document.querySelector(".rail, .bar-top"))`)
+
+    await evaluate(`location.hash = "#folder/god%2FINSTRUCTIONS.md"`)
+    await waitPage("folder file loaded", `document.body.innerText.includes("Be visual.")`)
+
+    // 7a. Owner edits and saves while bare repo pre-receive hook sleeps 2.5s -> NO conflict banner at any moment!
+    await evaluate(`(() => {
+      const btn = [...document.querySelectorAll("button")].find(b => b.textContent?.trim() === "Edit")
+      if (!btn) throw new Error("Edit button missing")
+      btn.click()
+    })()`)
+    await waitPage("editor textarea", `Boolean(document.querySelector("textarea.folder-textarea"))`)
+
+    const firstEditText = "# How to answer\n\nBe visual.\nPrefer short tables.\n"
+    await evaluate(`((val) => {
+      const ta = document.querySelector("textarea.folder-textarea")
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set
+      setter.call(ta, val)
+      ta.dispatchEvent(new Event("input", { bubbles: true }))
+    })(${JSON.stringify(firstEditText)})`)
+
+    // Install a MutationObserver + 30ms sampler to catch even a single-frame false conflict flash.
+    await evaluate(`(() => {
+      window.__conflictSeen = []
+      const check = () => {
+        const el = document.querySelector(".folder-conflict")
+        if (el || document.body.innerText.includes("Somebody else changed this file")) {
+          window.__conflictSeen.push({ at: Date.now(), text: el ? el.textContent : "body" })
+        }
+      }
+      window.__conflictObs = new MutationObserver(check)
+      window.__conflictObs.observe(document.body, { childList: true, subtree: true, characterData: true })
+      window.__conflictTimer = setInterval(check, 30)
+    })()`)
+
+    writeFileSync(slowFlag, "1")
+    const saveStarted = Date.now()
+    await evaluate(`(() => {
+      const btn = [...document.querySelectorAll("button[type=submit]")].find(b => b.textContent?.trim() === "Save")
+      if (!btn) throw new Error("Save button missing")
+      btn.click()
+    })()`)
+
+    await waitPage("Saving indicator during slow push", `[...document.querySelectorAll("button[type=submit]")].some(b => b.textContent?.includes("Saving"))`)
+    await waitPage("Slow save finishes and returns to read view", `!document.querySelector("textarea.folder-textarea") && document.body.innerText.includes("Prefer short tables.")`, 20_000)
+    const elapsed = Date.now() - saveStarted
+    need(elapsed >= 2_000, `Expected slow pre-receive hook (>= 2000ms), finished in ${elapsed}ms.`)
+
+    const seenDuringOwnSave = await evaluate<{ at: number; text: string }[]>(`(() => {
+      window.__conflictObs?.disconnect()
+      clearInterval(window.__conflictTimer)
+      return window.__conflictSeen || []
+    })()`)
+    need(seenDuringOwnSave.length === 0,
+      `False conflict banner appeared during owner's slow save: ${JSON.stringify(seenDuringOwnSave)}`)
+    need(gitRun(["--git-dir", bareDir, "show", "main:god/INSTRUCTIONS.md"]) === firstEditText,
+      "Owner's slow save did not reach the bare repository.")
+
+    // 7b. Real change by another writer while editing -> strict save MUST report a conflict!
+    rmSync(slowFlag, { force: true })
+    await evaluate(`(() => {
+      const btn = [...document.querySelectorAll("button")].find(b => b.textContent?.trim() === "Edit")
+      if (!btn) throw new Error("Second Edit button missing")
+      btn.click()
+    })()`)
+    await waitPage("second editor textarea", `Boolean(document.querySelector("textarea.folder-textarea"))`)
+
+    const ownerDraft = "# How to answer\n\nOwner's concurrent draft.\n"
+    await evaluate(`((val) => {
+      const ta = document.querySelector("textarea.folder-textarea")
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set
+      setter.call(ta, val)
+      ta.dispatchEvent(new Event("input", { bubbles: true }))
+    })(${JSON.stringify(ownerDraft)})`)
+
+    // Another writer commits and pushes a real change to the bare repo while the owner is editing.
+    const extDir = join(tmp, "ext-writer")
+    const otherText = "# How to answer\n\nChanged by another writer.\n"
+    gitRun(["clone", "-q", bareDir, extDir])
+    writeFileSync(join(extDir, "god/INSTRUCTIONS.md"), otherText)
+    gitRun(["commit", "-qam", "External writer change"], extDir)
+    gitRun(["push", "-q", "origin", "main"], extDir)
+    rmSync(extDir, { recursive: true, force: true })
+
+    // Owner clicks Save -> strict save detects the external change and shows the conflict banner.
+    await evaluate(`(() => {
+      const btn = [...document.querySelectorAll("button[type=submit]")].find(b => b.textContent?.trim() === "Save")
+      if (!btn) throw new Error("Second Save button missing")
+      btn.click()
+    })()`)
+    await waitPage("real conflict banner on strict save", `Boolean(document.querySelector(".folder-conflict")) && document.body.innerText.includes("Somebody else changed this file while you were editing it")`)
+
+    // Owner's draft is preserved and "Look at the newer version" shows the other writer's text.
+    const preserved = await evaluate<string>(`document.querySelector("textarea.folder-textarea")?.value ?? ""`)
+    need(preserved === ownerDraft, `Owner draft was overwritten on conflict: ${JSON.stringify(preserved)}`)
+    await evaluate(`(() => {
+      const btn = [...document.querySelectorAll(".folder-conflict button")].find(b => b.textContent?.includes("Look at the newer version"))
+      if (!btn) throw new Error("Look at the newer version button missing")
+      btn.click()
+    })()`)
+    await waitPage("newer version preview shows external text", `document.querySelector(".folder-conflict-preview")?.textContent?.includes("Changed by another writer.")`)
+
+    // 7c. Live conflict notification while editing (without clicking Save) still reports a real external change!
+    await evaluate(`(() => {
+      const btn = [...document.querySelectorAll(".folder-conflict button")].find(b => b.textContent?.includes("Use newer version"))
+      if (!btn) throw new Error("Use newer version button missing")
+      btn.click()
+    })()`)
+    await waitPage("conflict cleared after accepting newer version", `!document.querySelector(".folder-conflict")`)
+
+    const liveDraft = "# How to answer\n\nOwner editing before live update.\n"
+    await evaluate(`((val) => {
+      const ta = document.querySelector("textarea.folder-textarea")
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set
+      setter.call(ta, val)
+      ta.dispatchEvent(new Event("input", { bubbles: true }))
+    })(${JSON.stringify(liveDraft)})`)
+
+    const extLiveDir = join(tmp, "ext-live-writer")
+    const liveOtherText = "# How to answer\n\nChanged live by another writer.\n"
+    gitRun(["clone", "-q", bareDir, extLiveDir])
+    writeFileSync(join(extLiveDir, "god/INSTRUCTIONS.md"), liveOtherText)
+    gitRun(["commit", "-qam", "Second external writer change"], extLiveDir)
+    gitRun(["push", "-q", "origin", "main"], extLiveDir)
+    rmSync(extLiveDir, { recursive: true, force: true })
+
+    // Trigger a live folder refresh through a separate owner WebSocket so the open editor receives the home status update.
+    const openRes = await fetch(`${baseUrl}/open/${encodeURIComponent(key)}`, { redirect: "manual" })
+    const cookie = openRes.headers.getSetCookie().find(c => c.startsWith("ichor="))?.split(";")[0] ?? ""
+    need(cookie, "Could not get owner cookie for live refresh.")
+    const ctrlWs = new WebSocket(`ws://127.0.0.1:${appPort}/live`, { headers: { cookie, origin: baseUrl } } as never)
+    try {
+      await new Promise<void>((ok, fail) => {
+        ctrlWs.onopen = () => ok()
+        ctrlWs.onerror = () => fail(new Error("Control WS error"))
+      })
+      ctrlWs.send(JSON.stringify({ order: "home.refresh", ask: 999 }))
+      await waitPage("live conflict banner appears while editing", `Boolean(document.querySelector(".folder-conflict")) && document.body.innerText.includes("Somebody else changed this file while you were editing it")`)
+    } finally {
+      try { ctrlWs.close() } catch {}
+    }
+    const stillPreserved = await evaluate<string>(`document.querySelector("textarea.folder-textarea")?.value ?? ""`)
+    need(stillPreserved === liveDraft, `Live conflict overwrote owner draft: ${JSON.stringify(stillPreserved)}`)
+  } finally {
+    try { ws?.close() } catch {}
+    try { chrome?.kill() } catch {}
+    try { app.kill() } catch {}
+    try { await Promise.allSettled([chrome?.exited, app.exited]) } catch {}
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  }
+}
+
+await verifySlowSaveAndConflictInBrowser()
+
+console.log("All God's folder page SSR, route, and slow-push browser checks passed (encoded/plain routes, list groups, skill reader, 1500-char budget, history diff/then/take-back, offline/off/loading, plain wording, no false conflict during slow push, real conflict still reported).")

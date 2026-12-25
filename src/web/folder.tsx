@@ -826,6 +826,8 @@ export function FolderPage({ path }: { path: string }) {
   const generalAskRef = useRef(0)
   const conflictCheckAskRef = useRef(0)
   const saveAskRef = useRef(0)
+  const savingRef = useRef(false)
+  const savingTextRef = useRef<string | undefined>(undefined)
   const createAskRef = useRef(0)
   const histAskRef = useRef(0)
   const verAskRef = useRef(0)
@@ -899,6 +901,10 @@ export function FolderPage({ path }: { path: string }) {
     setSelectedRead(undefined)
     setHistoryEntries([])
     setEditPath("")
+    saveAskRef.current = 0
+    savingRef.current = false
+    savingTextRef.current = undefined
+    setSaving(false)
     createAskRef.current = 0
     if (isList) {
       setMode("read")
@@ -978,10 +984,13 @@ export function FolderPage({ path }: { path: string }) {
     if (isList) {
       fetchList()
     } else if (mode === "edit") {
-      // Never overwrite what is being typed; quietly check if this specific file changed on the server.
-      const ask = nextAsk()
-      conflictCheckAskRef.current = ask
-      order("home.read", { ask, path })
+      // Never overwrite what is being typed, and do not trigger a conflict check while our own save is in flight
+      // (strict save already reports any real change by another writer).
+      if (!savingRef.current) {
+        const ask = nextAsk()
+        conflictCheckAskRef.current = ask
+        order("home.read", { ask, path })
+      }
     } else {
       fetchFile(path, true)
       if (mode === "history") fetchHistory(path)
@@ -1001,18 +1010,20 @@ export function FolderPage({ path }: { path: string }) {
         if (reply.ask === generalAskRef.current) {
           setGeneralLength(reply.homeFile ? reply.homeFile.text.length : 0)
         } else if (reply.ask === conflictCheckAskRef.current) {
-          const latest = reply.homeFile
-          if (latest && latest.path === path) {
-            if (latest.text !== editBaseText) {
-              setConflict(latest)
-            } else {
-              setConflict(undefined)
-              if (latest.version && latest.version !== "pending" && latest.version !== editBaseVersion) {
-                setEditBaseVersion(latest.version)
+          if (!savingRef.current) {
+            const latest = reply.homeFile
+            if (latest && latest.path === path) {
+              if (latest.text !== editBaseText && latest.text !== savingTextRef.current) {
+                setConflict(latest)
+              } else {
+                setConflict(undefined)
+                if (latest.version && latest.version !== "pending" && latest.version !== editBaseVersion) {
+                  setEditBaseVersion(latest.version)
+                }
               }
+            } else if (latest === null && editBaseText !== "") {
+              setConflict({ path, text: "", removed: true })
             }
-          } else if (latest === null && editBaseText !== "") {
-            setConflict({ path, text: "", removed: true })
           }
         } else if (reply.ask === verAskRef.current) {
           setSelectedRead(reply.homeFile ?? null)
@@ -1051,6 +1062,8 @@ export function FolderPage({ path }: { path: string }) {
       if (reply.homeSaved) {
         const res = reply.homeSaved
         if (reply.ask === saveAskRef.current) {
+          savingRef.current = false
+          savingTextRef.current = undefined
           setSaving(false)
           if (res.ok) {
             clearStorage(draftKey(path))
@@ -1139,6 +1152,10 @@ export function FolderPage({ path }: { path: string }) {
 
   const cancelEdit = () => {
     clearStorage(draftKey(path))
+    saveAskRef.current = 0
+    savingRef.current = false
+    savingTextRef.current = undefined
+    setSaving(false)
     setEditPath("")
     setRestoredDraft(false)
     setConflict(undefined)
@@ -1149,11 +1166,14 @@ export function FolderPage({ path }: { path: string }) {
 
   const submitEdit = (e: FormEvent, baseOverride?: string) => {
     e.preventDefault()
-    if (saving) return
+    if (saving || savingRef.current) return
     const meta = describeFile(path, projects)
     const why = draftWhy.trim() || meta.defaultWhy
     const ask = nextAsk()
     saveAskRef.current = ask
+    savingRef.current = true
+    savingTextRef.current = draftText
+    conflictCheckAskRef.current = 0
     setSaving(true)
     setSaveError("")
     const base = baseOverride !== undefined ? baseOverride : editBaseVersion
@@ -1163,7 +1183,11 @@ export function FolderPage({ path }: { path: string }) {
       why,
       strict: true,
     })
-    if (!sent) setSaving(false)
+    if (!sent) {
+      savingRef.current = false
+      savingTextRef.current = undefined
+      setSaving(false)
+    }
   }
 
   const submitNewSkill = (e: FormEvent) => {

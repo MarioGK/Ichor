@@ -13,7 +13,7 @@ import { allowed, place } from "./servers.ts"
 import { line as statusLine, say } from "./status.ts"
 import { all, get, newId, save } from "./store.ts"
 import * as t3 from "./t3.ts"
-import type { AbilityKey, Message, Project, Quest, Run, RunTold, SavedFile } from "./types.ts"
+import type { AbilityKey, Message, Project, Quest, RefusedSave, Run, RunTold, SavedFile } from "./types.ts"
 import { checkWhen, readWhen, sayWhen } from "./when.ts"
 
 if (process.env.ICHOR_DEV && prompts.GOD.length > prompts.GOD_LIMIT) {
@@ -499,19 +499,44 @@ function parseGodSaves(raw: unknown): ParsedSave[] {
   return out
 }
 
-function checkGodSaves(p: Project, raw: unknown): { path: string; error: string; secret?: boolean }[] {
+function checkGodSaves(p: Project, raw: unknown): { refusals: RefusedSave[]; goodPaths: string[] } {
   const whoName = `the God of ${p.name}`
-  const refusals: { path: string; error: string; secret?: boolean }[] = []
+  const refusals: RefusedSave[] = []
+  const goodPaths: string[] = []
   for (const entry of parseGodSaves(raw)) {
     const safePath = looksSecret(entry.filePath) ? "(hidden)" : hide(entry.filePath).slice(0, 120)
+    const badPath = !entry.filePath || !home.validWritePath(entry.filePath)
     if (entry.opErr || !entry.op) {
-      refusals.push({ path: safePath, error: entry.opErr ?? "Invalid save." })
+      refusals.push({ path: safePath, error: entry.opErr ?? "Invalid save.", ...(badPath && { badPath: true }) })
       continue
     }
     const res = home.checkSave([entry.op], entry.why, whoName)
-    if (!res.ok) refusals.push({ path: safePath, error: hide(res.error), ...(res.secret && { secret: true }) })
+    if (!res.ok) {
+      refusals.push({
+        path: safePath,
+        error: hide(res.error),
+        ...(res.secret && { secret: true }),
+        ...(!res.secret && badPath && { badPath: true }),
+      })
+    } else {
+      goodPaths.push(entry.filePath)
+    }
   }
-  return refusals
+  return { refusals, goodPaths }
+}
+
+function formatRefusedLine(r: RefusedSave | string, room?: string): string {
+  if (typeof r === "string") return r
+  if (r.forbidden) return room ? `Not saved: ${r.error}.` : `Not saved to the folder: ${r.error}.`
+  return r.path ? `Not saved (${r.path}): ${r.error}` : `Not saved to the folder: ${r.error}`
+}
+
+function pathStem(p: string): string {
+  const parts = p.split("/").filter(Boolean)
+  if (!parts.length) return ""
+  const last = parts[parts.length - 1]!.toLowerCase()
+  if ((last === "skill.md" || last === "instructions.md") && parts.length >= 2) return parts[parts.length - 2]!.toLowerCase()
+  return last.replace(/\.[^.]+$/, "")
 }
 
 async function reading(p: Kept) {
@@ -547,18 +572,16 @@ async function reading(p: Kept) {
   const noSaveNow = noSavePromptLine(room, notes, folderReady)
   const forbiddenWhy = saveForbiddenWhy(room, notes, folderReady)
   if (a && hasSaveAttempt(a.save)) {
-    const refusals: { path: string; error: string; secret?: boolean }[] = forbiddenWhy
-      ? [{ path: "", error: forbiddenWhy }]
+    const checked = forbiddenWhy
+      ? { refusals: [{ path: "", error: forbiddenWhy, forbidden: true }] as RefusedSave[], goodPaths: [] as string[] }
       : checkGodSaves(now, a.save)
+    const { refusals, goodPaths } = checked
     if (refusals.length > 0) {
       const saveKey = notes.map(m => m.id).sort().join(",")
       const prevRetries = run.saveRetries?.key === saveKey ? run.saveRetries.count : 0
       if (prevRetries < MAX_SAVE_RETRIES) {
         const nextRetries = prevRetries + 1
-        const unfixable = forbiddenWhy
-          ? [room ? `Not saved: ${forbiddenWhy}.` : `Not saved to the folder: ${forbiddenWhy}.`]
-          : refusals.filter(r => r.secret).map(r => r.path ? `Not saved (${r.path}): ${r.error}` : `Not saved to the folder: ${r.error}`)
-        const carried = unfixable.length ? unfixable : run.saveRetries?.key === saveKey ? run.saveRetries.refused : undefined
+        const carried = refusals
         const hasSecret = refusals.some(r => r.secret)
         const hasFixable = !forbiddenWhy && refusals.some(r => !r.secret)
         let stopped: Run | undefined
@@ -575,7 +598,12 @@ async function reading(p: Kept) {
               link: l.link || r.link,
               told: run.told,
               reads: run.reads,
-              saveRetries: { key: saveKey, count: nextRetries, ...(carried?.length && { refused: carried }) },
+              saveRetries: {
+                key: saveKey,
+                count: nextRetries,
+                refused: carried,
+                ...(goodPaths.length && { goodPaths }),
+              },
             }, notes.map(m => m.id))
           })
           if (stopped) await t3.stop(stopped).catch(() => {})
@@ -701,6 +729,7 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
   const savedFiles: SavedFile[] = []
   const savedTexts: string[] = []
   const refusalLines: string[] = []
+  const refusedPathsThisTurn = new Set<string>()
   let replyText = reply
   if (hasSaveAttempt(a.save)) {
     if (forbiddenWhy) {
@@ -718,6 +747,7 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
         if (entry.opErr || !entry.op) {
           const line = safePath ? `Not saved (${safePath}): ${entry.opErr}` : `Not saved to the folder: ${entry.opErr}`
           refusalLines.push(line)
+          if (safePath) refusedPathsThisTurn.add(safePath)
           tellChat(`save-bad-${first.id}-${run.started}-${saveIdx}`, p.id, line)
           continue
         }
@@ -726,6 +756,7 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
         if (!res.ok) {
           const line = safePath ? `Not saved (${safePath}): ${hide(res.error)}` : `Not saved to the folder: ${hide(res.error)}`
           refusalLines.push(line)
+          if (safePath) refusedPathsThisTurn.add(safePath)
           tellChat(`save-refused-${first.id}-${run.started}-${saveIdx}`, p.id, line)
           continue
         }
@@ -741,9 +772,57 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
   const fromPerson = notes.some(m => !otherGodNote(m))
   const asks = !fromPerson ? false : typeof a.asks === "boolean" ? a.asks : undefined
   const saveKey = notes.map(m => m.id).sort().join(",")
-  const carriedRefusals = refusalLines.length === 0 && run.saveRetries?.key === saveKey
-    ? (run.saveRetries.refused ?? [])
-    : []
+  const carriedRefusals: string[] = []
+  if (run.saveRetries?.key === saveKey && run.saveRetries.refused?.length) {
+    const savedSet = new Set(savedFiles.map(s => s.path))
+    const goodPathSet = new Set(run.saveRetries.goodPaths ?? [])
+    // Files that were already valid on the first try do not count as correcting a refused bad path.
+    const remainingSaved = [...savedSet].filter(p => !goodPathSet.has(p))
+
+    const entries = run.saveRetries.refused
+    const resolved = new Set<number>()
+
+    // 1. Same-path fixable refusals are resolved only when that exact path was saved now.
+    for (let i = 0; i < entries.length; i++) {
+      const r = entries[i]!
+      if (typeof r === "string" || r.forbidden || r.secret || r.badPath) continue
+      if (r.path && savedSet.has(r.path)) {
+        resolved.add(i)
+        const idx = remainingSaved.indexOf(r.path)
+        if (idx >= 0) remainingSaved.splice(idx, 1)
+      }
+    }
+
+    // 2. Bad-path / missing-path refusals are resolved only by a newly saved file not already good on the first try.
+    for (let i = 0; i < entries.length; i++) {
+      const r = entries[i]!
+      if (typeof r === "string" || r.forbidden || r.secret || !r.badPath || !remainingSaved.length) continue
+      const stem = pathStem(r.path)
+      if (!stem) continue
+      const idx = remainingSaved.findIndex(p => pathStem(p) === stem)
+      if (idx >= 0) {
+        resolved.add(i)
+        remainingSaved.splice(idx, 1)
+      }
+    }
+    for (let i = 0; i < entries.length; i++) {
+      const r = entries[i]!
+      if (resolved.has(i) || typeof r === "string" || r.forbidden || r.secret || !r.badPath || !remainingSaved.length) continue
+      resolved.add(i)
+      remainingSaved.shift()
+    }
+
+    for (let i = 0; i < entries.length; i++) {
+      if (resolved.has(i)) continue
+      const r = entries[i]!
+      if (typeof r !== "string") {
+        if (r.forbidden && forbiddenWhy && refusalLines.length > 0) continue
+        if (!r.forbidden && r.path && refusedPathsThisTurn.has(r.path)) continue
+      }
+      const line = formatRefusedLine(r, room)
+      if (!refusalLines.includes(line) && !carriedRefusals.includes(line)) carriedRefusals.push(line)
+    }
+  }
   // A reply must never claim a save that did not happen, whatever the reason.
   const finalReply = refusalLines.length > 0
     ? (savedFiles.length ? `Saved in ${savedFiles.map(s => s.path).join(", ")}.` : "")

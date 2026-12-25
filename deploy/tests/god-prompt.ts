@@ -357,6 +357,30 @@ try {
     need(malformedMsgs.some(m => m.id.startsWith("save-bad-") && m.text.includes("Not saved")), `Malformed save must emit plain refusal line: ${JSON.stringify(malformedMsgs)}`)
     need(!malformedMsgs.some(m => m.text.includes("Saved in")), `Malformed save must never stand beside a Saved reply: ${JSON.stringify(malformedMsgs)}`)
 
+    // Carried fixable refusals (invalid SKILL.md, missing text) emit Not saved after the second answer when omitted.
+    const carriedSkillNote = god.wish(p, { text: "Save deploy skill.", by: owner.id })
+    const carriedSkillRun = {
+      server: "local", thread: "thr-carried-skill", link: "t3://test/thr-carried-skill", model: models.god, started: Date.now() + 4,
+      saveRetries: {
+        key: carriedSkillNote.id,
+        count: 1,
+        refused: [
+          { path: "skills/deploy/SKILL.md", error: "SKILL.md front matter must include a description." },
+          { path: "god/INSTRUCTIONS.md", error: "Save needs add, text, or old and new." },
+        ],
+      },
+    }
+    god.apply(store.get("project", p.id)!, undefined, [carriedSkillNote], {
+      reply: "Saved both files.",
+      asks: false,
+      notes: [{ id: carriedSkillNote.id.slice(-6), became: "answer" }],
+    }, carriedSkillRun)
+    const carriedSkillMsgs = store.all("message").filter(m => m.project === p.id && m.from === "god" && m.id.includes(carriedSkillNote.id))
+    need(carriedSkillMsgs.some(m => m.text === "Not saved (skills/deploy/SKILL.md): SKILL.md front matter must include a description."),
+      `Expected carried invalid SKILL.md Not saved line: ${JSON.stringify(carriedSkillMsgs)}`)
+    need(carriedSkillMsgs.some(m => m.text === "Not saved (god/INSTRUCTIONS.md): Save needs add, text, or old and new."),
+      `Expected carried missing text Not saved line: ${JSON.stringify(carriedSkillMsgs)}`)
+
     // Guest view of messages strips `saved`.
     const gScope = rooms.scope({ id: guest.id, owner: false, session: "s" })
     const gMsg = rooms.guest(gScope, "message", {

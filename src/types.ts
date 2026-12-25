@@ -86,12 +86,27 @@ export type RunTold = {
 export type RunReads = {
   key: string
   count: number
-  /** Plain refusal lines from unfixable save attempts (forbidden turn or secret key), carried into the retried reply. */
-  refused?: string[]
+}
+
+export type RefusedSave = {
+  path: string
+  error: string
+  secret?: boolean
+  forbidden?: boolean
+  badPath?: boolean
+}
+
+export type RunSaveRetries = {
+  key: string
+  count: number
+  /** Refused save entries from the previous attempt, carried into the retried reply. */
+  refused?: (RefusedSave | string)[]
+  /** Paths of valid save entries in the previous attempt, so saving only those does not look like fixing a refused bad path. */
+  goodPaths?: string[]
 }
 
 /** Work of one agent: a thread of T3 Code on one server. */
-export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** Short marks of what this God thread was told. */ told?: RunTold; /** Folder read follow-up count for open notes. */ reads?: RunReads; /** Refused folder save retry count for open notes. */ saveRetries?: RunReads }
+export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** Short marks of what this God thread was told. */ told?: RunTold; /** Folder read follow-up count for open notes. */ reads?: RunReads; /** Refused folder save retry count for open notes. */ saveRetries?: RunSaveRetries }
 
 /** A setting change or Ichor wish proposed by nightly care, waiting for the owner to approve or decline. */
 export type Suggest = {
