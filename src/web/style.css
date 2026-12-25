@@ -229,8 +229,8 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 .attached { display: flex; align-items: center; gap: 10px; background: var(--plate); border: 1px solid var(--seam); border-radius: 11px; padding: 8px 13px; text-decoration: none; max-width: 100% }
 .attached span { display: grid; min-width: 0 } .attached b { font-weight: 550; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 
-.thinking { display: flex; align-items: center; gap: 4px; margin-top: 16px; font-size: 13px; color: var(--dim) }
-.thinking span { margin-left: 6px } .thinking .thread { margin-left: 8px }
+.thinking { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-top: 16px; font-size: 13px; color: var(--dim) }
+.thinking span { margin-left: 6px } .thinking .agent-open { margin-left: 8px }
 .thinking i { width: 6px; height: 6px; background: var(--blood); rotate: 45deg; animation: beat 1.3s infinite } .thinking i:nth-child(2) { animation-delay: .18s } .thinking i:nth-child(3) { animation-delay: .36s }
 @keyframes beat { 0%, 60%, 100% { opacity: .3 } 30% { opacity: 1 } }
 .typing { margin-top: 10px; font-size: 13px; color: var(--dim); font-style: italic }
@@ -355,8 +355,10 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 .quest .open { justify-self: start; margin: -2px 0 -4px -9px; min-height: 32px; padding: 4px 9px; font-size: 13px }
 .quest[data-chosen] .open { color: var(--bright) }
 
-.thread { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--dim); white-space: nowrap }
-.thread:hover { color: var(--text) }
+.agent-open { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--dim); white-space: nowrap; text-decoration: none }
+.agent-open:hover { color: var(--text); text-decoration: underline; text-underline-offset: 2px }
+.quiet-open { opacity: .82 }
+.quiet-open:hover { opacity: 1 }
 
 /* --- The Way --- */
 
@@ -466,7 +468,7 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 .party-body { min-width: 0; display: grid; gap: 2px }
 .party-top { display: flex; align-items: center; gap: 6px; min-width: 0 }
 .party-top b { font-weight: 650; font-size: 13px }
-.party-top .thread { margin-left: auto }
+.party-top .agent-open { margin-left: auto }
 .party-live { width: 6px; height: 6px; border-radius: 50%; background: var(--blood); box-shadow: 0 0 7px var(--blood); flex: none; animation: beat 1.6s infinite }
 .party-what { font-size: 13px; color: var(--text); line-height: 1.35 }
 .party-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 9px; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums }
@@ -504,12 +506,14 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 /* --- One quest page --- */
 
 .questpage { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column }
+.agentpage { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden }
 .qp-back { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px 5px 6px; min-height: 36px; margin-left: -6px; font-size: 14px; font-weight: 600; color: var(--text) }
 .qp-crumb { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 7px; font-size: 13.5px; color: var(--dim) }
 .qp-crumb > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0 }
 
 .qp-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 20px 28px; container-type: inline-size }
 .qp-body { max-width: 960px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; overflow-wrap: anywhere }
+.qp-body[data-wide] { max-width: 1320px }
 .qp-missing h1 { font-size: 20px }
 .qp-missing h1:focus { outline: none }
 
@@ -556,12 +560,8 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 
 .qp-commit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px }
 .qp-commit code { font: 12.5px ui-monospace, "SF Mono", Menlo, monospace; background: var(--ground); border: 1px solid var(--seam); padding: 3px 8px; border-radius: 7px; overflow-wrap: anywhere; word-break: break-all }
-
-.qp-threads { display: grid; gap: 7px }
-.qp-threads li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; background: var(--ground); border: 1px solid var(--seam); border-radius: 10px; padding: 8px 11px; font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums }
-.qp-threads li b { color: var(--text); font-weight: 650 }
-.qp-threads li code { font: 11.5px ui-monospace, "SF Mono", Menlo, monospace; background: var(--raise); padding: 1px 5px; border-radius: 5px; overflow-wrap: anywhere; word-break: break-word }
-.qp-threads li .thread { margin-left: auto }
+.qp-commit-link, .quest-commit-link, .task-commit-link { text-decoration: none; color: inherit }
+.qp-commit-link:hover code, .quest-commit-link:hover code, .task-commit-link:hover code { border-color: var(--blood); color: var(--bright) }
 
 .qp-skills { display: grid; gap: 8px }
 .qp-skills li { background: var(--ground); border: 1px solid var(--seam); border-radius: 10px; padding: 9px 12px; display: grid; gap: 4px; font-size: 13.5px }

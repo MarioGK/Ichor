@@ -1,8 +1,10 @@
 /**
- * Lazy wrappers for the diff viewer so @pierre/diffs never enters Ichor's first page.
- * Shows plain words while loading and offers a retry/reload button if loading fails.
+ * Lazy wrappers for the diff viewer and ChangesView so neither changes.tsx nor @pierre/diffs
+ * ever enters Ichor's first page. Shows plain words while loading and offers a retry/reload button
+ * if loading fails (for example when a new version of Ichor went live while the page stayed open).
  */
 import { Component, Suspense, lazy, useState, type ComponentType, type ReactNode } from "react"
+import type { ChangesViewProps } from "./changes.tsx"
 import type {
   DiffBlockProps,
   DiffFileProps,
@@ -15,6 +17,7 @@ import type {
 } from "./diff.tsx"
 
 export type {
+  ChangesViewProps,
   DiffBlockProps,
   DiffFileProps,
   DiffListItem,
@@ -25,9 +28,36 @@ export type {
   SelectedLineRange,
 }
 
+/** Small inline `+12 -3` count with tabular numbers and plain-English screen-reader text. */
+export function ChangeCount({
+  added,
+  removed,
+  className,
+}: {
+  added: number
+  removed: number
+  className?: string
+}) {
+  if (added <= 0 && removed <= 0) return null
+  const labelParts: string[] = []
+  if (added > 0) labelParts.push(`${added.toLocaleString()} ${added === 1 ? "line" : "lines"} added`)
+  if (removed > 0) labelParts.push(`${removed.toLocaleString()} ${removed === 1 ? "line" : "lines"} removed`)
+  return (
+    <span
+      className={className ? `chg-count ${className}` : "chg-count"}
+      aria-label={labelParts.join(", ")}
+    >
+      {added > 0 && <span className="chg-add">+{added.toLocaleString()}</span>}
+      {removed > 0 && <span className="chg-del">-{removed.toLocaleString()}</span>}
+    </span>
+  )
+}
+
 type DiffModule = typeof import("./diff.tsx")
+type ChangesModule = typeof import("./changes.tsx")
 
 let moduleLoader: () => Promise<DiffModule> = () => import("./diff.tsx")
+let changesLoader: () => Promise<ChangesModule> = () => import("./changes.tsx")
 
 /** Replaces the dynamic importer (used by tests to verify the failure recovery button). */
 export function setDiffModuleLoader(loader: () => Promise<DiffModule>) {
@@ -35,18 +65,30 @@ export function setDiffModuleLoader(loader: () => Promise<DiffModule>) {
   resetLazyComponents()
 }
 
+/** Replaces the dynamic ChangesView importer (used by tests to verify stale-version recovery). */
+export function setChangesModuleLoader(loader: () => Promise<ChangesModule>) {
+  changesLoader = loader
+  resetLazyComponents()
+}
+
 let LazyFile = makeLazy("DiffFile")
 let LazyList = makeLazy("DiffList")
 let LazyBlock = makeLazy("DiffBlock")
+let LazyChanges = makeLazyChanges()
 
 function makeLazy<K extends "DiffFile" | "DiffList" | "DiffBlock">(name: K) {
   return lazy(() => moduleLoader().then(m => ({ default: m[name] as ComponentType<any> })))
+}
+
+function makeLazyChanges() {
+  return lazy(() => changesLoader().then(m => ({ default: m.ChangesView as ComponentType<ChangesViewProps> })))
 }
 
 function resetLazyComponents() {
   LazyFile = makeLazy("DiffFile")
   LazyList = makeLazy("DiffList")
   LazyBlock = makeLazy("DiffBlock")
+  LazyChanges = makeLazyChanges()
 }
 
 class DiffBoundary extends Component<
@@ -109,4 +151,8 @@ export function DiffList(props: DiffListProps) {
 
 export function DiffBlock(props: DiffBlockProps) {
   return <LazyWrap pick={() => LazyBlock} props={props} label="Loading diff…" />
+}
+
+export function LazyChangesView(props: ChangesViewProps) {
+  return <LazyWrap pick={() => LazyChanges} props={props} label="Loading changes…" />
 }

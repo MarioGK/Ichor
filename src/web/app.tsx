@@ -1,26 +1,53 @@
 /** The frame of the page: which workspace or room is open, and what shows when there is nothing to show yet. */
-import { useEffect } from "react"
+import { useEffect, useMemo, useRef } from "react"
 import { createRoot } from "react-dom/client"
-import type { Project } from "../types.ts"
+import type { Project, Quest, Room, Task } from "../types.ts"
+import { AgentPage } from "./agent.tsx"
 import { Board } from "./board.tsx"
 import { Chat } from "./chat.tsx"
 import { Feast } from "./effects.tsx"
 import { FolderPage } from "./folder.tsx"
 import { HistoryPage } from "./history.tsx"
-import { clearNotice, clearWrong, order, useAllTasks, useLive, type State } from "./live.ts"
+import { clearNotice, clearWrong, order, useAllTasks, useLeader, useLive, useTasks, type State } from "./live.ts"
+import { useNotify } from "./notify.tsx"
+import { agentsHref, parsePlace, questHref, type PlaceScope } from "./places.ts"
 import { questPath } from "./quest.tsx"
 import { QuestPage } from "./questpage.tsx"
-import { useNotify } from "./notify.tsx"
 import { Rail } from "./rail.tsx"
 import { SearchPanel } from "./search.tsx"
 import { Servers } from "./servers.tsx"
 import { Device, RoomSettings, Workspace } from "./settings.tsx"
 import { Share } from "./share.tsx"
-import { go, Icon, mark, needs, short, Tile, useNow, useRoute, type Route } from "./ui.tsx"
+import { go, Icon, mark, needs, short, Tile, useNow, useRoute, WorkspaceLogo, type Route } from "./ui.tsx"
 import "./worker.ts"
 
 // Remember where the person came from before opening a quest page, per workspace or room.
 const lastViews = new Map<string, string>()
+// Remember the previous hash when opening an agent page or God's turn so Back returns to the exact origin.
+const backOrigin = new Map<string, string>()
+
+function labelForBack(to: string, live: State): string {
+  const clean = to.startsWith("#") ? to.slice(1) : to
+  if (!clean) return "Back"
+  const p = parsePlace(clean)
+  if (p?.kind === "agents") return "Back to Agents"
+  if (p?.kind === "changes") return "Back to Changes"
+  if (p?.kind === "proof") return "Back to Proof"
+  if (p?.kind === "agent") return "Back to the agent"
+  if (p?.kind === "god") return "Back to the God's turn"
+  const segs = clean.split("/")
+  if ((segs[0] === "w" || segs[0] === "r") && segs[2] === "quest" && segs[3]) {
+    const q = live.quest.find(x => x.id === segs[3])
+    return q?.n !== undefined ? `Back to Quest ${q.n}` : "Back to the quest"
+  }
+  if (segs[2] === "board") return "Back to the quest board"
+  if (segs[2] === "leaders") return "Back to Leaders"
+  if (segs[2] === "tavern") return "Back to the tavern"
+  if (segs[2] === "history") return "Back to History"
+  if (segs[0] === "r") return "Back to the room"
+  if (segs[0] === "w") return "Back to the God"
+  return "Back"
+}
 
 /** The chat that shows: the one in the address, else the last one, else the first. */
 function chosen(live: State, route: Route) {
@@ -57,17 +84,53 @@ function App() {
     : route.view === "setup" && id ? "setup"
     : route.at === "w" && route.view === "history" && !guest && project ? "history"
     : "chat"
+
+  const rawHash = route.raw ?? ""
+  const place = !guest ? parsePlace(rawHash) : undefined
+  const godRouteOpen = live.seen && !guest && route.at === "w" && route.view === "god"
+  const agentOpen = live.seen && !guest && place?.kind === "agent"
+  const questOpen = live.seen && !guest && route.view === "quest" && !agentOpen && !!(project || room)
+
+  // Track previous route for Back navigation on agent and God-turn pages.
+  const prevRawRef = useRef<string>("")
+  if (live.seen && rawHash !== prevRawRef.current) {
+    const fromRaw = prevRawRef.current
+    prevRawRef.current = rawHash
+    if ((agentOpen || godRouteOpen) && fromRaw && fromRaw !== rawHash) {
+      const fromPlace = parsePlace(fromRaw)
+      if (fromPlace?.kind !== "agent" && fromPlace?.kind !== "god") {
+        backOrigin.set(rawHash, fromRaw)
+      }
+    }
+  }
+
   const base = room ? `r/${room.id}` : project ? `w/${project.id}` : ""
-  if (live.seen && base && (route.at === "w" || route.at === "r") && route.id === id && route.view !== "quest" && route.view !== "setup") {
+  if (live.seen && base && (route.at === "w" || route.at === "r") && route.id === id && route.view !== "quest" && route.view !== "setup" && route.view !== "god") {
     lastViews.set(base, route.view || "chat")
   }
-  const questOpen = live.seen && !guest && route.view === "quest" && !!(project || room)
   const prevView = base ? lastViews.get(base) : undefined
   const backTo = prevView === "board" || prevView === "leaders" || prevView === "tavern" || prevView === "history" ? `${base}/${prevView}` : base
   const backLabel = prevView === "board" ? "Back to the quest board" : prevView === "leaders" ? "Back to Leaders" : prevView === "tavern" ? "Back to the tavern" : prevView === "history" ? "Back to History" : room ? "Back to the room" : "Back to the God"
   const backShort = prevView === "board" ? "Board" : prevView === "leaders" ? "Leaders" : prevView === "tavern" ? "Tavern" : prevView === "history" ? "History" : room ? "Room" : "God"
+
+  const agentDefaultBack = place?.kind === "agent"
+    ? agentsHref(place.scope, place.questId).slice(1)
+    : backTo
+  const agentBackTo = agentOpen ? (backOrigin.get(rawHash) ?? agentDefaultBack) : backTo
+  const agentBackLabel = labelForBack(agentBackTo, live)
+
+  const godProject = godRouteOpen ? live.project.find(p => p.id === route.id) : undefined
+  const godDefaultBack = godProject ? `w/${godProject.id}` : ""
+  const godBackTo = godRouteOpen ? (backOrigin.get(rawHash) ?? godDefaultBack) : backTo
+  const godBackLabel = labelForBack(godBackTo, live)
+
   // A phone shows one thing at a time.
-  const view = route.at === "menu" ? "menu" : page !== "chat" ? "page" : questOpen ? "quest" : ["board", "leaders", "tavern"].includes(route.view) ? "board" : "chat"
+  const view = route.at === "menu" ? "menu"
+    : page !== "chat" ? "page"
+    : questOpen || agentOpen ? "quest"
+    : godRouteOpen ? "chat"
+    : ["board", "leaders", "tavern"].includes(route.view) ? "board"
+    : "chat"
 
   useNotify({ live, route, page, view, project, room, asks })
   useEffect(() => { document.title = asks ? `(${asks}) Ichor` : "Ichor" }, [asks])
@@ -78,12 +141,20 @@ function App() {
   }, [route, id, project?.archived, room?.archived])
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      // Alt and a number opens a workspace, Escape leaves what lies over the chat.
+      // Alt and a number opens a workspace, Escape goes one step back.
       if (e.altKey && /^Digit[1-9]$/.test(e.code)) {
         const p = live.project.filter(x => !x.archived).sort((a, b) => a.name.localeCompare(b.name))[Number(e.code.slice(5)) - 1]
         if (p) { e.preventDefault(); go(`w/${p.id}`) }
-      } else if (e.key === "Escape" && !e.defaultPrevented && !(e.target as Element | null)?.closest?.("input, textarea, select")) {
-        if (questOpen) go(backTo)
+      } else if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]") && !(e.target as Element | null)?.closest?.("input, textarea, select")) {
+        if (agentOpen) go(agentBackTo)
+        else if (godRouteOpen) go(godBackTo)
+        else if (questOpen) {
+          if (place && (place.kind === "agents" || place.kind === "changes" || place.kind === "proof")) {
+            go(questHref(place.scope, place.questId).slice(1))
+          } else {
+            go(backTo)
+          }
+        }
         else if (route.at === "folder") go(route.id ? "folder" : "")
         else if (route.view && route.view !== "chat") go(`${route.at}/${route.id}`)
         else if (route.at === "servers" || route.at === "settings") go("")
@@ -91,7 +162,7 @@ function App() {
     }
     addEventListener("keydown", keys)
     return () => removeEventListener("keydown", keys)
-  }, [live.project, route, questOpen, backTo])
+  }, [live.project, route, questOpen, agentOpen, godRouteOpen, place, backTo, agentBackTo, godBackTo])
 
   if (!live.seen) return <Gate live={live} />
 
@@ -102,9 +173,24 @@ function App() {
       : page === "settings" ? <main><Device section={route.id} /></main>
       : page === "setup" ? <main>{room ? <RoomSettings room={room} /> : project && !guest ? <Workspace key={project.id} p={project} /> : null}</main>
       : page === "history" && project && !guest ? <main><HistoryRoute key={project.id} project={project} /></main>
+      : agentOpen && place?.kind === "agent" ? <QuestAgentRoute
+          key={`${place.scope.at}:${place.scope.id}:${place.questId}:${place.thread}`}
+          scope={place.scope}
+          questId={place.questId}
+          thread={place.thread}
+          backTo={agentBackTo}
+          backLabel={agentBackLabel}
+        />
+      : godRouteOpen ? <GodTurnRoute
+          key={`${route.id}:${route.quest}`}
+          projectId={route.id}
+          startedRaw={route.quest}
+          backTo={godBackTo}
+          backLabel={godBackLabel}
+        />
       : questOpen ? <QuestPage key={route.quest} project={project} room={room} questId={route.quest} target={route.target} backTo={backTo} backLabel={backLabel} backShort={backShort} />
       : project || room ? <Chat key={id} project={project} room={room} focus={route.view === "chat" && route.quest ? route.quest : undefined} /> : <main className="center">{guest ? <NoRooms /> : <Welcome archived={live.project.filter(p => p.archived).sort((a, b) => a.name.localeCompare(b.name))} />}</main>}
-    {page === "chat" && (project || room) && <aside aria-label="Quest board"><Board project={project} room={room} view={route.view} quest={route.quest} /></aside>}
+    {page === "chat" && (project || room) && <aside aria-label="Quest board"><Board project={project} room={room} view={guest && route.view === "quest" ? "board" : route.view} quest={guest && route.view === "quest" ? "" : route.quest} /></aside>}
     <footer className="tabbar">
       <button aria-current={view === "menu" ? "page" : undefined} onClick={() => go("menu")}>
         <Icon name="list" />{guest ? "Rooms" : "Gods"}
@@ -118,6 +204,123 @@ function App() {
     <SearchPanel project={project} room={room} />
     <Feast />
   </div>
+}
+
+function MissingPlace({ title, text, backTo, backLabel, project, scopeName }: {
+  title: string
+  text: string
+  backTo: string
+  backLabel: string
+  project?: Project
+  scopeName?: string
+}) {
+  return <main className="questpage" data-missing="">
+    <header className="bar-top">
+      <button type="button" className="quiet qp-back" aria-label={backLabel} onClick={() => go(backTo)}>
+        <Icon name="back" size={16} /><span>Back</span>
+      </button>
+      {scopeName && <span className="qp-crumb">
+        {project && <WorkspaceLogo projectId={project.id} logoId={project.logo?.show?.id} size={20} />}
+        <span>{scopeName}</span>
+      </span>}
+    </header>
+    <div className="qp-scroll">
+      <div className="nothing qp-missing">
+        <img src={mark} alt="" width={56} height={56} />
+        <h1>{title}</h1>
+        <p>{text}</p>
+        <button type="button" className="go" onClick={() => go(backTo)}>{backLabel}</button>
+      </div>
+    </div>
+  </main>
+}
+
+function buildThreadMap(q: Quest, tasks: readonly Task[], heroName?: string): Map<string, string> {
+  const m = new Map<string, string>()
+  if (q.leader?.thread) m.set(q.leader.thread, heroName ? `Leader ${heroName}` : "Leader")
+  if (q.short?.by?.thread) m.set(q.short.by.thread, q.round ? `Judge in round ${q.round}` : "Judge")
+  if (q.judge?.thread) m.set(q.judge.thread, q.short ? "Short check" : q.round ? `Judge in round ${q.round}` : "Judge")
+  for (const t of tasks) {
+    if (t.run?.thread) m.set(t.run.thread, `Task ${t.n}`)
+    if (t.check?.thread) m.set(t.check.thread, `Check of task ${t.n}`)
+  }
+  return m
+}
+
+function QuestAgentRoute({ scope, questId, thread, backTo, backLabel }: {
+  scope: PlaceScope
+  questId: string
+  thread: string
+  backTo: string
+  backLabel: string
+}) {
+  const live = useLive()
+  const tasks = useTasks(questId)
+  const room: Room | undefined = scope.at === "r" ? live.room.find(r => r.id === scope.id) : undefined
+  const q = live.quest.find(x => x.id === questId && (scope.at === "r" ? x.room === scope.id : x.project === scope.id))
+  const hero = useLeader(q?.hero)
+  const project = q ? live.project.find(p => p.id === q.project) : (scope.at === "w" ? live.project.find(p => p.id === scope.id) : undefined)
+  const questThreads = useMemo(() => q ? buildThreadMap(q, tasks, hero?.name) : undefined, [q, tasks, hero?.name])
+
+  if (!q) {
+    const safeBack = scope.at === "r" ? (room ? `r/${room.id}` : "") : (project ? `w/${project.id}` : "")
+    return <MissingPlace
+      title="This agent is gone"
+      text="The quest this agent belonged to is not here any more."
+      backTo={safeBack}
+      backLabel={room ? "Back to the room" : project ? "Back to the God" : "Back"}
+      project={project}
+      scopeName={room?.name ?? project?.name}
+    />
+  }
+
+  return <main className="agentpage">
+    <AgentPage
+      target={{ kind: "quest", questId: q.id, thread }}
+      scope={scope}
+      hero={hero}
+      tasks={tasks}
+      questTitle={q.title}
+      project={project}
+      roomName={room?.name}
+      questThreads={questThreads}
+      onBack={() => go(backTo)}
+      backLabel={backLabel}
+    />
+  </main>
+}
+
+function GodTurnRoute({ projectId, startedRaw, backTo, backLabel }: {
+  projectId: string
+  startedRaw: string
+  backTo: string
+  backLabel: string
+}) {
+  const live = useLive()
+  const project = live.project.find(p => p.id === projectId)
+  const validStarted = /^\d+$/.test(startedRaw) ? Number(startedRaw) : Number.NaN
+  if (!project || !Number.isSafeInteger(validStarted)) {
+    return <MissingPlace
+      title="This turn of the God is gone"
+      text={project ? "This address does not point to a turn of the God." : "This workspace is not here any more."}
+      backTo={project ? `w/${project.id}` : ""}
+      backLabel={project ? "Back to the God" : "Back"}
+      project={project}
+      scopeName={project?.name}
+    />
+  }
+  const hallEntry = Object.entries(project.halls ?? {}).find(([, run]) => run.started === validStarted)
+  const roomName = hallEntry ? live.room.find(r => r.id === hallEntry[0])?.name : undefined
+
+  return <main className="agentpage">
+    <AgentPage
+      target={{ kind: "god", projectId: project.id, started: validStarted }}
+      project={project}
+      roomName={roomName}
+      onBack={() => go(backTo)}
+      backLabel={backLabel}
+    />
+  </main>
 }
 
 /** What stands between the person and the page: opening, locked, or no connection from the start. */

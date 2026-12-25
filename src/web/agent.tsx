@@ -27,6 +27,7 @@ import { HIDDEN_NOTICE, makeId } from "./outbox.ts"
 import {
   agentHref,
   chatHref,
+  hasLocalFileRef,
   makePlacer,
   questHref,
   type PlaceFn,
@@ -1075,6 +1076,18 @@ export function AgentView({
   if (loading && !data) {
     return (
       <div className={rootCls} data-agent-view="">
+        {onBack && (
+          <header className="ag-head">
+            <div className="ag-head-inner">
+              <div className="ag-head-top">
+                <button type="button" className="icon-button ag-back" aria-label={backLabel} onClick={onBack}>
+                  <Icon name="back" size={18} />
+                </button>
+                <div className="ag-head-id"><div className="ag-head-row"><h2>Loading agent</h2></div></div>
+              </div>
+            </div>
+          </header>
+        )}
         <div className="ag-empty boxed" role="status">
           <div className="thinking" aria-hidden="true"><i /><i /><i /></div>
           <p>Loading agent messages…</p>
@@ -1086,11 +1099,25 @@ export function AgentView({
   if (error && !data) {
     return (
       <div className={rootCls} data-agent-view="">
+        {onBack && (
+          <header className="ag-head">
+            <div className="ag-head-inner">
+              <div className="ag-head-top">
+                <button type="button" className="icon-button ag-back" aria-label={backLabel} onClick={onBack}>
+                  <Icon name="back" size={18} />
+                </button>
+                <div className="ag-head-id"><div className="ag-head-row"><h2>{backLabel}</h2></div></div>
+              </div>
+            </div>
+          </header>
+        )}
         <div className="ag-empty boxed stack" role="alert">
           <p>{error}</p>
           <div className="orders">
+            {onBack && <button type="button" className="go" onClick={onBack}>{backLabel}</button>}
             {onRetry && <button type="button" onClick={onRetry}>Try again</button>}
             {questUrl && <a className="button quiet" href={questUrl}>Open the quest</a>}
+            {!questUrl && chatUrl && <a className="button quiet" href={chatUrl}>Open the conversation</a>}
           </div>
         </div>
       </div>
@@ -1459,10 +1486,38 @@ export function AgentPage({
   const [partErrors, setPartErrors] = useState<Record<number, string>>({})
   const [sayError, setSayError] = useState("")
   const [reloadTick, setReloadTick] = useState(0)
+  const [loadedFiles, setLoadedFiles] = useState<string[] | undefined>(undefined)
 
   const markRef = useRef("")
   const sentAtRef = useRef(0)
   const abortRef = useRef<AbortController | undefined>(undefined)
+
+  // Lazily load changed file paths for a quest agent only if a message actually mentions a local path.
+  const needsChangedFiles = useMemo(() => {
+    if (target.kind !== "quest" || changedFiles !== undefined || !data?.messages.length) return false
+    for (const m of data.messages) {
+      if (hasLocalFileRef(m.text)) return true
+      if (m.result && hasLocalFileRef(JSON.stringify(m.result))) return true
+    }
+    return false
+  }, [target.kind, changedFiles, data?.messages])
+
+  useEffect(() => {
+    setLoadedFiles(undefined)
+  }, [target.kind === "quest" ? target.questId : ""])
+
+  useEffect(() => {
+    if (target.kind !== "quest" || !needsChangedFiles || loadedFiles !== undefined) return
+    const ac = new AbortController()
+    fetchJson<{ files?: { path: string }[] }>(`/changes/${encodeURIComponent(target.questId)}/quest`, ac.signal)
+      .then(res => {
+        if (!ac.signal.aborted) setLoadedFiles(Array.isArray(res.files) ? res.files.map(f => f.path) : [])
+      })
+      .catch(() => {
+        if (!ac.signal.aborted) setLoadedFiles([])
+      })
+    return () => ac.abort()
+  }, [target.kind, target.kind === "quest" ? target.questId : "", needsChangedFiles, loadedFiles])
 
   // Track socket refusal (`live.wrong`) shortly after sending via default `agent.say`.
   useEffect(() => {
@@ -1654,25 +1709,28 @@ export function AgentPage({
     return tasks.find(t => t.n === (data.agent as AgentRun).n)
   }, [data, tasks])
 
+  const effectiveFiles = changedFiles ?? loadedFiles
+
   const place = useMemo(() => {
     if (target.kind !== "quest") {
-      return makePlacer({ files: changedFiles })
+      return makePlacer({ files: effectiveFiles })
     }
     const effectiveScope: PlaceScope | undefined = scope ?? (project ? { at: "w", id: project.id } : undefined)
     return makePlacer({
       scope: effectiveScope,
       questId: target.questId,
       view: task ? `task-${task.n}` : "quest",
-      files: changedFiles,
+      files: effectiveFiles,
       threads: questThreads,
     })
-  }, [target, scope, project, task, changedFiles, questThreads])
+  }, [target, scope, project, task, effectiveFiles, questThreads])
 
   const effectiveScope: PlaceScope | undefined = scope ?? (project ? { at: "w", id: project.id } : undefined)
   const questUrl = target.kind === "quest" && effectiveScope
     ? questHref(effectiveScope, target.questId)
     : undefined
   const godRoom = data?.agent.role === "god" ? data.agent.room : undefined
+  const effectiveRoomName = roomName ?? (godRoom ? liveState.room.find(r => r.id === godRoom)?.name : undefined)
   const chatUrl = target.kind === "god"
     ? chatHref(target.projectId, godRoom)
     : undefined
@@ -1687,7 +1745,7 @@ export function AgentPage({
       task={task}
       questTitle={questTitle}
       project={project}
-      roomName={roomName}
+      roomName={effectiveRoomName}
       questUrl={questUrl}
       chatUrl={chatUrl}
       onBack={onBack}

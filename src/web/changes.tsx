@@ -24,7 +24,9 @@ import type {
   ChangesSummary,
   ChangesViews,
 } from "../changes.ts"
-import { DiffFile, type LoadDiffFiles, type SelectedLineRange } from "./diff-lazy.tsx"
+import { ChangeCount, DiffFile, type LoadDiffFiles, type SelectedLineRange } from "./diff-lazy.tsx"
+
+export { ChangeCount }
 
 export type {
   ChangeCommit,
@@ -463,32 +465,7 @@ function SmallIcon({ kind }: { kind: "chev" | "folder" | "diamond" | "copy" | "c
   )
 }
 
-// --- Public ChangeCount (never imports @pierre/diffs) ---
-
-/** Small inline `+12 -3` count with tabular numbers and plain-English screen-reader text. */
-export function ChangeCount({
-  added,
-  removed,
-  className,
-}: {
-  added: number
-  removed: number
-  className?: string
-}) {
-  if (added <= 0 && removed <= 0) return null
-  const labelParts: string[] = []
-  if (added > 0) labelParts.push(`${added.toLocaleString()} ${added === 1 ? "line" : "lines"} added`)
-  if (removed > 0) labelParts.push(`${removed.toLocaleString()} ${removed === 1 ? "line" : "lines"} removed`)
-  return (
-    <span
-      className={className ? `chg-count ${className}` : "chg-count"}
-      aria-label={labelParts.join(", ")}
-    >
-      {added > 0 && <span className="chg-add">+{added.toLocaleString()}</span>}
-      {removed > 0 && <span className="chg-del">-{removed.toLocaleString()}</span>}
-    </span>
-  )
-}
+// --- Public ChangeCount is re-exported from ./diff-lazy.tsx ---
 
 // --- Before & after image panel ---
 

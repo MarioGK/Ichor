@@ -1,9 +1,10 @@
 /** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
-import { fileURLToPath } from "node:url"
 import type { Server as Listener } from "bun"
 import { agentsLoop, agentsRoute, startAgents, stopAgents } from "./agents.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
+import { bundleWeb } from "./bundle.ts"
 import { care, careNow, undo } from "./care.ts"
+import { changesRoute } from "./changes.ts"
 import { defaults, elastic, go, stopAll } from "./elastic.ts"
 import { wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
@@ -24,10 +25,11 @@ import { say } from "./status.ts"
 import { all, get, listen, openStore, remove, save, settled, state, newId } from "./store.ts"
 import { answer as answerSuggestion } from "./suggest.ts"
 import type { Change, Project, Quest, Server, Settings, Task, Tier } from "./types.ts"
-import html from "./web/index.html"
 
 const version = process.env.ICHOR_VERSION ?? "dev"
 const dev = !!process.env.ICHOR_DEV
+const devHtmlPath = "./web/index.html"
+const devHtml = dev ? (await import(devHtmlPath)).default : undefined
 const DEFAULT_HOME = "git@github.com:MarioGK/ichor-home.git"
 let ready = false, stopping = false
 
@@ -40,14 +42,8 @@ const brand = { "/icon.svg": "icon.svg", "/touch.png": "apple-touch-180.png", "/
 for (const [path, name] of Object.entries(brand)) files.set(path, { body: Bun.file(new URL(`./web/brand/${name}`, import.meta.url)), cache: "public, max-age=86400" })
 files.set("/sw.js", { body: Bun.file(new URL("./web/sw.js", import.meta.url)), cache: "no-cache" })
 // Bun's own route for a page takes no headers, so outside of development Ichor bundles the page at its start and sends it itself.
-if (!dev) {
-  const built = await Bun.build({ entrypoints: [fileURLToPath(new URL("./web/index.html", import.meta.url))], minify: true, publicPath: "/", define: { "process.env.NODE_ENV": '"production"' } })
-  for (const o of built.outputs) {
-    const path = o.path.replace(/^\./, "")
-    if (path.endsWith(".html")) files.set("/", { body: o, cache: "no-cache" })
-    else files.set(path, { body: o, cache: "public, max-age=31536000, immutable" })
-  }
-}
+// The @pierre/diffs syntax worker is bundled through src/bundle.ts in both production and development.
+for (const [path, file] of await bundleWeb({ dev })) files.set(path, file)
 
 const safety = {
   "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
@@ -573,6 +569,11 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     if (!me) return wrong(401, "Sign in first.")
     return agentsRoute(r, url, me)
   }
+  if (first === "changes") {
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    return changesRoute(r, url, me)
+  }
   return new Response("Nothing here.", { status: 404 })
 }
 
@@ -583,7 +584,7 @@ const server = Bun.serve<Socket>({
   // The largest is a push of a rented machine. Uploads and orders have their own, smaller limits.
   maxRequestBodySize: Math.max(MOST + 1024 * 1024, RELAY_MOST),
   // In development Bun serves the page itself, with hot reload.
-  routes: dev ? { "/": html } : {},
+  routes: devHtml ? { "/": devHtml } : {},
   async fetch(r, s) {
     try {
       const answer = await handle(r, s)

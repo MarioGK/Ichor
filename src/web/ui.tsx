@@ -73,7 +73,7 @@ export function day(at: number) {
 export const short = (at: number) => new Date(at).toDateString() === new Date().toDateString() ? clock(at) : new Date(at).toLocaleDateString([], { day: "numeric", month: "short" })
 export const money = (n?: number) => n === undefined ? "unknown" : `$${n.toFixed(2)}`
 export const size = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`
-export const safeLink = (url?: string) => url && /^(https?|t3|t3code):/i.test(url) ? url : undefined
+export const safeLink = (url?: string) => url && /^https?:\/\//i.test(url) ? url : undefined
 
 // One clock for every running time on the page.
 let tick = Date.now(), timer: ReturnType<typeof setInterval> | undefined
@@ -230,11 +230,15 @@ export function Field({ value, save, lines, ...x }: { value: string; save: (v: s
 
 // --- Where the page is ---
 
-export type Route = { at: "home" | "menu" | "w" | "r" | "servers" | "settings" | "folder"; id: string; view: string; quest: string; target?: string }
+export type Route = { at: "home" | "menu" | "w" | "r" | "servers" | "settings" | "folder"; id: string; view: string; quest: string; target?: string; raw?: string }
 
 /** Encodes a folder file path so its slashes survive the hash route reader. */
 export function folderHref(path?: string): string {
   return path ? `#folder/${encodeURIComponent(path)}` : "#folder"
+}
+
+function decodeSeg(s: string): string {
+  try { return decodeURIComponent(s) } catch { return s }
 }
 
 /** Parses a location hash into a Route, supporting both encoded and plain slashes under #folder/. */
@@ -245,13 +249,18 @@ export function parseRoute(hash: string): Route {
     let path = rest
     try { path = decodeURIComponent(rest) } catch {}
     path = path.replace(/^\/+/, "").trim()
-    return { at: "folder", id: path, view: "", quest: "" }
+    return { at: "folder", id: path, view: "", quest: "", raw }
   }
-  const [at = "", id = "", view = "", quest = "", ...rest] = raw.split("/")
-  const target = rest.length ? rest.join("/") : undefined
-  return at === "w" || at === "r" ? { at, id, view: view || "chat", quest, ...(target && { target }) }
-    : at === "settings" ? { at: "settings", id, view: "", quest: "" }
-    : { at: at === "menu" || at === "servers" ? at : "home", id: "", view: "", quest: "" }
+  const qIdx = raw.indexOf("?")
+  const pathPart = qIdx >= 0 ? raw.slice(0, qIdx) : raw
+  const queryPart = qIdx >= 0 ? raw.slice(qIdx) : ""
+  const [at = "", rawId = "", view = "", rawQuest = "", ...rest] = pathPart.split("/")
+  const id = at === "w" || at === "r" ? decodeSeg(rawId) : rawId
+  const quest = at === "w" || at === "r" ? decodeSeg(rawQuest) : rawQuest
+  const target = rest.length ? `${rest.join("/")}${queryPart}` : undefined
+  return at === "w" || at === "r" ? { at, id, view: view || "chat", quest, ...(target && { target }), raw }
+    : at === "settings" ? { at: "settings", id, view: "", quest: "", raw }
+    : { at: at === "menu" || at === "servers" ? at : "home", id: "", view: "", quest: "", raw }
 }
 let route: Route, from = ""
 function read(): Route {

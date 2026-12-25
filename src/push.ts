@@ -285,7 +285,7 @@ const isMember = (me: Me, room: Room) => me.owner ? room.members.some(u => u ===
 const isCalled = (me: Me, called: Set<string>) => me.owner ? [...called].some(u => u === me.id || isOwnerUser(u)) : called.has(me.id)
 const isOwnMessage = (me: Me, m: Message) => m.from === "you" && (m.by === me.id || (me.owner && (!m.by || isOwnerUser(m.by))))
 
-/** True when a God message asks the person something. Falls back to a trailing "?" for older threads without `asks`. */
+/** True when a God message asks the person something. Falls back to a trailing "?" for older conversations without `asks`. */
 export function isAsk(m: Message): boolean {
   if (m.from !== "god") return false
   if (typeof m.asks === "boolean") return m.asks
