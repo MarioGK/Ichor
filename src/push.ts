@@ -1,5 +1,6 @@
 /** Web Push devices, v2 preferences, quiet hours, visibility, need scheduling, settled-elsewhere close and quick answers. Everything stays in auth.db. */
 import { db, https, live, origin, session, sha, tooMany, type Me } from "./auth.ts"
+import { plain } from "./blocks.ts"
 import { wish } from "./god.ts"
 import { openNeeds, type Need, type NeedKind } from "./needs.ts"
 import { act } from "./quests.ts"
@@ -901,11 +902,18 @@ export function buildCalledPayload(me: Me, messageId: string): { payload: AlertP
   const u = rawUser ? rooms.view(me, "user", rawUser) : undefined
   const sender = m.from === "god" ? (p?.name || "Ichor") : (u?.name || "Somebody")
   const title = r ? `${sender} called you in ${r.name}` : `${sender} called you`
+  const questTitle = (n: number) => {
+    if (!m.project) return undefined
+    const rawQ = all("quest").find(q => q.project === m.project && q.n === n)
+    const visible = rawQ ? rooms.view(me, "quest", rawQ) : undefined
+    return visible?.title
+  }
+  const body = clip(plain(m.text, { brackets: m.from === "god", questTitle, workspace: p?.name }), 300)
   const icon = projectIcon(p)
   return {
     payload: {
       title,
-      body: clip(m.text, 300),
+      body,
       tag: `call-${m.room}`,
       url: `/#r/${m.room}/chat/${m.id}`,
       badge: 0,

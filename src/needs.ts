@@ -2,6 +2,7 @@
  * Pure rule for what needs the owner: work stands still until the owner answers, decides or repairs.
  * No store, no DOM; usable on the server and in the browser. Used by the page, icon badge, notifications and inbox.
  */
+import { parseBlocks, plain } from "./blocks.ts"
 import { openWait, say } from "./status.ts"
 import type { Happened, Kind, Message, Project, Quest, QuestState, Room, Settings, Task, User, WaitCause } from "./types.ts"
 
@@ -108,6 +109,10 @@ export const RULE = {
     hops: { yes: false, why: "Hop-limit notice between Gods; stands in chat." },
     tell: { yes: false, why: "Message passed to another God; stands in chat." },
     suggest: { yes: false, why: "Nightly care suggestion; stands in chat." },
+    "save-bad": { yes: false, why: "Malformed folder save notice; stands in chat." },
+    "save-refused": { yes: false, why: "Refused folder save notice; stands in chat." },
+    "read-failed": { yes: false, why: "Folder read failure notice; stands in chat." },
+    unanswered: { yes: false, why: "Failed follow-up answer notice; stands in chat." },
   } satisfies Record<string, RuleEntry>,
 } as const
 
@@ -298,18 +303,18 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
 
   // 1. Quests: plan, ready, stuck, model, owner
   const roomWaitQuestAts: number[] = []
+  const titleMaps = new Map<string, Map<number, string>>()
+  for (const q of x.quests) {
+    let byN = titleMaps.get(q.project)
+    if (!byN) { byN = new Map(); titleMaps.set(q.project, byN) }
+    byN.set(q.n, q.title)
+  }
   if (RULE.doc.quest.yes) {
     const tasksByQuest = new Map<string, Task[]>()
     for (const t of tasks) {
       const list = tasksByQuest.get(t.quest)
       if (list) list.push(t)
       else tasksByQuest.set(t.quest, [t])
-    }
-    const titleMaps = new Map<string, Map<number, string>>()
-    for (const q of x.quests) {
-      let byN = titleMaps.get(q.project)
-      if (!byN) { byN = new Map(); titleMaps.set(q.project, byN) }
-      byN.set(q.n, q.title)
     }
 
     for (const q of x.quests) {
@@ -456,9 +461,26 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       }
 
       const ws = wsName(m.project)
-      const { head, rest } = questionParts(m.text)
+      const parsed = parseBlocks(m.text, { brackets: true })
+      const hasBlocks = parsed.some(b => b.kind !== "text")
+      let head: string, bodyText: string
+      if (!hasBlocks) {
+        const parts = questionParts(m.text)
+        head = parts.head
+        bodyText = parts.rest || m.text
+      } else {
+        const textOnly = parsed.filter(b => b.kind === "text").map(b => b.text).join("\n")
+        head = questionParts(textOnly).head
+        const plainAll = plain(m.text, {
+          brackets: true,
+          questTitle: n => titleMaps.get(m.project)?.get(n),
+          workspace: ws,
+        })
+        const trimmed = head && plainAll.startsWith(head) ? plainAll.slice(head.length).trim() : plainAll
+        bodyText = trimmed || plainAll
+      }
       const title = clipWord(head ? `${ws}: ${head}` : `${ws}: question for you`, TITLE_MAX)
-      const body = clipWord(rest || m.text, BODY_MAX)
+      const body = clipWord(bodyText, BODY_MAX)
       const url = m.room ? `/#r/${m.room}/chat/${m.id}` : `/#w/${m.project}/chat/${m.id}`
       const answers: NeedAnswer[] = [...new Set(
         (m.answers ?? []).map(a => clipWord(a, ANSWER_MAX)).filter(Boolean),
