@@ -389,6 +389,8 @@ export type Quest = {
   left?: { findings: number[]; files?: string[] }
   /** Number of the quest made from open "later" findings. */
   laterQuest?: number
+  /** What a quest that only looks found. `built` is `short`. */
+  report?: Report
   /** Leaders or judges that gave nothing usable. */
   tries?: number
   /** How many Leaders and judges were started. It names their branches, so a start repeated after a crash finds the first one. */
@@ -403,6 +405,9 @@ export type Quest = {
   /** Path of this quest's delivery plan record in the God's own folder. */
   planFile?: string
 }
+
+export type Suggestion = { title: string; goal: string; quest?: number }
+export type Report = { short: string; text: string; suggests: Suggestion[]; parts?: { title: string; model?: string; text: string }[] }
 
 export type Role = "scout" | "builder" | "tester" | "repair"
 export type Task = {
@@ -438,6 +443,8 @@ export type Task = {
   /** One plain sentence describing the result of this task. */
   result?: string
   summary?: string
+  /** Things a scout found worth doing. */
+  suggests?: Suggestion[]
   why?: string
 }
 
@@ -451,7 +458,9 @@ export type Leader = { id: string; project: string; name: string; field: string;
 export type Tavern = { id: string; project: string; quest?: string; from: string; kind: "leader" | "ichor" | "you" | "god"; text: string; at: number }
 
 export type User = { id: string; name: string; email: string; role: "owner" | "guest"; at: number; seen?: number; feast?: number; looked?: Record<string, number> }
-export type Room = { id: string; name: string; owner: string; members: string[]; gods: string[]; at: number; archived?: number; fresh?: Fresh[] }
+export type Room = { id: string; name: string; owner: string; members: string[]; gods: string[]; at: number; archived?: number; fresh?: Fresh[]
+  /** Addresses that the owner let in and that have not signed in yet. Only the owner sees them. */
+  expected?: string[] }
 export type LateVoice = {
   /** Who uploaded the recording (user id). */
   by: string

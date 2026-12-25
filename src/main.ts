@@ -115,7 +115,7 @@ function replyTarget(v: unknown): rooms.ReplyInput {
   if (r.message !== undefined) return { message: match(r.message, /^[\w.-]{1,120}$/, rooms.BAD_REPLY) }
   return { quest: match(r.quest, /^[\w.-]{1,120}$/, rooms.BAD_REPLY) }
 }
-const WHAT = ["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "say", "model", "later"] as const
+const WHAT = ["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "say", "model", "later", "make"] as const
 
 function setProject(x: Record<string, unknown>) {
   const old = x.id === undefined ? undefined : workspace(x.id)
@@ -511,6 +511,8 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     if (opt(x.revoke, flag)) return rooms.revoke(room.id)
     return { invite: { room: room.id, url: `${origin || local}/join/${rooms.invite(room.id)}` } }
   },
+  "room.add"(x, me) { rooms.expect(me, id(x.id), match(String(x.email ?? "").trim().toLowerCase(), /^(?=.{3,254}$)[^\s@<>"',;:]+@[^\s@<>"',;:]+\.[^\s@<>"',;:]+$/, "That is no email address.")) },
+  "room.unadd"(x, me) { rooms.unexpect(me, id(x.id), String(x.email ?? "").trim().toLowerCase()) },
   "room.kick"(x, me) { rooms.kick(me, id(x.id), id(x.user)) },
   typing(x, me) { rooms.typing(me, id(x.room)) },
   feast(x, me) {

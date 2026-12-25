@@ -272,10 +272,16 @@ export function RoomSettings({ room }: { room: Room }) {
       <section><h2>People</h2>
         <ul className="people">{[...new Set([room.owner, ...room.members])].map(id => {
           const u = live.user.find(u => u.id === id)
-          return <li key={id}><Person id={id} /><span><b>{u?.name ?? "Somebody"}{id === live.me?.id && " (you)"}</b><small>{id === room.owner ? "Owner" : "Guest"}{live.here[room.id]?.users.includes(id) ? ", here now" : ""}</small></span>
+          return <li key={id}><Person id={id} /><span><b>{u?.name ?? "Somebody"}{id === live.me?.id && " (you)"}</b><small>{id === room.owner || u?.role === "owner" ? "Owner" : "Guest"}{live.here[room.id]?.users.includes(id) ? ", here now" : ""}</small></span>
             {owner && id !== room.owner && <Sure className="quiet" ask="Remove from room?" onYes={() => order("room.kick", { id: room.id, user: id })}>Remove</Sure>}</li>
-        })}</ul>
+        })}
+          {owner && room.expected?.map(email => <li key={email}><Person id={email} /><span><b>{email}</b><small>Can sign in, has not come yet</small></span>
+            <Sure className="quiet" ask="Do not let in?" onYes={() => order("room.unadd", { id: room.id, email })}>Remove</Sure></li>)}</ul>
         {owner ? <>
+          <form className="joined add-person" onSubmit={e => { e.preventDefault(); const form = e.currentTarget, email = String(new FormData(form).get("email")).trim(); if (email && order("room.add", { id: room.id, email })) form.reset() }}>
+            <input name="email" type="email" required maxLength={254} placeholder="name@example.com" aria-label="Email address of the person" autoCapitalize="none" autoComplete="off" spellCheck={false} enterKeyHint="done" /><button className="go">Add</button>
+          </form>
+          <p className="dim">They sign in with TerraScale and this address, and see only the rooms they are in. Or make a link that lets in whoever has it, for seven days.</p>
           <button onClick={() => { setCopied(false); forgetInvite(); order("room.invite", { id: room.id }) }}><Icon name="plus" size={15} />Make an invitation link</button>
           {invite && <div className="notice"><p>Send this link to the person. It lets them into this room only.</p>
             <div className="joined"><input readOnly value={invite} aria-label="Invitation link" onFocus={e => e.target.select()} /><button onClick={() => void navigator.clipboard.writeText(invite).then(() => setCopied(true), () => setCopied(false))}>{copied ? "Copied" : "Copy"}</button></div></div>}
