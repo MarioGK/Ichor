@@ -83,30 +83,45 @@ export type RunTold = {
   room?: string
 }
 
-export type RunReads = {
-  key: string
-  count: number
-}
-
 export type RefusedSave = {
   path: string
   error: string
   secret?: boolean
   forbidden?: boolean
   badPath?: boolean
+  malformed?: boolean
 }
 
-export type RunSaveRetries = {
-  key: string
-  count: number
-  /** Refused save entries from the previous attempt, carried into the retried reply. */
-  refused?: (RefusedSave | string)[]
-  /** Paths of valid save entries in the previous attempt, so saving only those does not look like fixing a refused bad path. */
-  goodPaths?: string[]
+export type TurnDone = {
+  quests?: { n: number; title: string; notes: string[] }[]
+  steers?: { quest: number; do: string; text?: string; notes: string[] }[]
+  saved?: SavedFile[]
+  /** Keys of saves already queued in this turn so repeated saves are not queued twice. */
+  saveKeys?: string[]
+  remember?: string[]
+  routines?: string[]
+  tell?: { god: string; text: string }[]
+}
+
+export type RunTurn = {
+  /** All note IDs that entered this multi-step turn (preserved even when some close as quests). */
+  notes: string[]
+  /** Stable started timestamp of the first step of this turn (deterministic chat IDs across restarts). */
+  started: number
+  /** Folder read turns already granted for this turn (at most 2). */
+  reads: number
+  /** Set to the reason once a read was refused or reads were used up and the God was told to answer from what it has. */
+  readStopped?: string
+  /** Save-refusal follow-up turns already taken for this turn (at most 1). */
+  saveRetries: number
+  /** Side effects already applied in earlier steps of this turn (survives restart). */
+  done: TurnDone
+  /** Still-unresolved refused saves from earlier steps of this turn. */
+  refused: RefusedSave[]
 }
 
 /** Work of one agent: a thread of T3 Code on one server. */
-export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** Short marks of what this God thread was told. */ told?: RunTold; /** Folder read follow-up count for open notes. */ reads?: RunReads; /** Refused folder save retry count for open notes. */ saveRetries?: RunSaveRetries }
+export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn }
 
 /** A setting change or Ichor wish proposed by nightly care, waiting for the owner to approve or decline. */
 export type Suggest = {

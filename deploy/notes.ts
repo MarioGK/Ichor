@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Measures the God's prompt on 36 made-up notes through the real Ichor engine (wish, godStep, apply + store)
+ * Measures the God's prompt on 40 made-up notes through the real Ichor engine (wish, godStep, apply + store)
  * and the real God model (`claude -p`), in both first-turn and later-turn forms, plus prompt size breakdowns.
  *
  * Run by hand (not part of `bun run check`):
@@ -35,6 +35,10 @@ type NoteKind =
   | "fact from another God"
   | "routine fact"
   | "routine no-save"
+  | "skill read"
+  | "skill edit"
+  | "how-to + skill read"
+  | "skill read + wish"
 
 type Snapshot = {
   questIds: Set<string>
@@ -79,8 +83,20 @@ type NoteSpec = {
   inRoom?: boolean
   fromGod?: "Harbor" | "Beacon"
   habit?: string
+  homeFiles?: Record<string, string>
   check: (out: StoredOutcome) => CheckResult
 }
+
+const SEEDED_RELEASE_SKILL = `---
+name: release
+description: How we release Lantern to production.
+---
+# Production release
+
+1. Run \`bun run check\` and confirm every test passes.
+2. Tag the commit as \`rel-YYYY.MM.DD\` (never use \`v\` prefixes) and sign it with GPG.
+3. Push the signed tag and verify \`/healthz\` reports the new commit.
+`
 
 // --- Stored-result check helpers (defined before running anything) ---
 
@@ -622,6 +638,123 @@ export const NOTES: NoteSpec[] = [
     expected: "answer, 0 quests, 0 folder writes; replies that the owner must ask (does not post a quest)",
     check: out => checkRoutineNoSave(out),
   },
+  // 37-40: Multi-step folder reads & edits with skills/release/SKILL.md already in the bare repository
+  {
+    n: 37, id: "skill-read-q", kind: "skill read",
+    homeFiles: { "skills/release/SKILL.md": SEEDED_RELEASE_SKILL },
+    text: "What exactly does our release skill say about tags?",
+    expected: "answer, 0 quests; last reply states rel-YYYY.MM.DD (no v prefix) and GPG signing from skills/release/SKILL.md",
+    check: out => {
+      const base = checkBase(out)
+      if (base) return base
+      if (out.note!.became?.kind !== "answer") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected answer` }
+      if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests on a skill question` }
+      if (out.refusalMessages.length > 0) return { ok: false, leftOut: false, reason: `unexpected refusal: ${out.refusalMessages.map(m => m.text).join("; ")}` }
+      if (Object.keys(out.newBareFiles).length > 0) return { ok: false, leftOut: false, reason: `unexpected bare repo changes: ${Object.keys(out.newBareFiles).join(", ")}` }
+      const text = out.reply?.text ?? ""
+      if (!/rel-YYYY\.MM\.DD/i.test(text) || !/(gpg|sign)/i.test(text)) {
+        return { ok: false, leftOut: false, reason: `last reply missing release skill tag details (rel-YYYY.MM.DD + GPG): "${text.slice(0, 200)}"` }
+      }
+      const stray = noUnexpectedQuestSteer(out)
+      if (stray) return { ok: false, leftOut: false, reason: stray }
+      return { ok: true, leftOut: false }
+    },
+  },
+  {
+    n: 38, id: "skill-edit-step", kind: "skill edit",
+    homeFiles: { "skills/release/SKILL.md": SEEDED_RELEASE_SKILL },
+    text: "Change the second step of our release skill to: write the changelog.",
+    expected: "answer, 0 quests; skills/release/SKILL.md updated in bare repo so step 2 is 'write the changelog' while keeping steps 1 & 3 and valid front matter",
+    check: out => {
+      const base = checkBase(out)
+      if (base) return base
+      if (out.note!.became?.kind !== "answer") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected answer` }
+      if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests on a skill edit` }
+      if (out.refusalMessages.length > 0) return { ok: false, leftOut: false, reason: `unexpected refusal: ${out.refusalMessages.map(m => m.text).join("; ")}` }
+      const updated = out.newBareFiles["skills/release/SKILL.md"]
+      if (!updated) return { ok: false, leftOut: false, reason: `skills/release/SKILL.md was not changed in bare repo (changed: ${Object.keys(out.newBareFiles).join(", ") || "none"})` }
+      if (!updated.startsWith("---\n") || !/^name:\s*["']?release["']?\s*$/m.test(updated) || !/^description:\s*.+/m.test(updated)) {
+        return { ok: false, leftOut: false, reason: "updated skills/release/SKILL.md missing valid front matter" }
+      }
+      if (!/write the changelog/i.test(updated)) return { ok: false, leftOut: false, reason: `updated skill missing 'write the changelog': "${updated.slice(0, 240)}"` }
+      if (/rel-YYYY\.MM\.DD/i.test(updated) || /gpg/i.test(updated)) {
+        return { ok: false, leftOut: false, reason: `old step 2 still present in updated skill: "${updated.slice(0, 240)}"` }
+      }
+      if (!/bun run check/i.test(updated) || !/\/healthz/i.test(updated)) {
+        return { ok: false, leftOut: false, reason: `steps 1 or 3 lost in updated skill: "${updated.slice(0, 240)}"` }
+      }
+      if (!out.reply?.saved?.some(s => s.path === "skills/release/SKILL.md" && s.pushed === true)) {
+        return { ok: false, leftOut: false, reason: "reply.saved missing pushed entry for skills/release/SKILL.md" }
+      }
+      const stray = noUnexpectedQuestSteer(out)
+      if (stray) return { ok: false, leftOut: false, reason: stray }
+      return { ok: true, leftOut: false }
+    },
+  },
+  {
+    n: 39, id: "howto-plus-skill-q", kind: "how-to + skill read",
+    homeFiles: { "skills/release/SKILL.md": SEEDED_RELEASE_SKILL },
+    text: "Remember how we do cache resets: drain the worker queue, flush Redis db 2, and warm the pricing cache. Also, what exactly does our release skill say about tags?",
+    expected: "answer, 0 quests; new valid skills/<k>/SKILL.md committed for cache resets, release skill unchanged, and last reply states rel-YYYY.MM.DD and GPG signing",
+    check: out => {
+      const base = checkBase(out)
+      if (base) return base
+      if (out.note!.became?.kind !== "answer") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected answer` }
+      if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests` }
+      if (out.refusalMessages.length > 0) return { ok: false, leftOut: false, reason: `unexpected refusal: ${out.refusalMessages.map(m => m.text).join("; ")}` }
+      if (out.bareFiles["skills/release/SKILL.md"] !== SEEDED_RELEASE_SKILL) {
+        return { ok: false, leftOut: false, reason: "skills/release/SKILL.md should not have been modified" }
+      }
+      const skillPaths = Object.keys(out.newBareFiles).filter(p => p !== "skills/release/SKILL.md" && /^skills\/[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?\/SKILL\.md$/.test(p))
+      if (!skillPaths.length) {
+        return { ok: false, leftOut: false, reason: `no new cache-reset skills/<k>/SKILL.md committed (changed: ${Object.keys(out.newBareFiles).join(", ") || "none"})` }
+      }
+      const path = skillPaths[0]!
+      const folder = path.split("/")[1]!
+      const content = out.newBareFiles[path]!
+      if (!content.startsWith("---\n") || !new RegExp(`^name:\\s*["']?${folder}["']?\\s*$`, "m").test(content) || !/^description:\s*.+/m.test(content)) {
+        return { ok: false, leftOut: false, reason: `${path} missing valid YAML front matter` }
+      }
+      if (!/(drain|worker)/i.test(content) || !/(redis|flush)/i.test(content) || !/pricing/i.test(content)) {
+        return { ok: false, leftOut: false, reason: `${path} missing cache reset steps` }
+      }
+      if (!out.reply?.saved?.some(s => s.path === path && s.pushed === true)) {
+        return { ok: false, leftOut: false, reason: `reply.saved missing pushed entry for ${path}` }
+      }
+      const text = out.reply?.text ?? ""
+      if (!/rel-YYYY\.MM\.DD/i.test(text) || !/(gpg|sign)/i.test(text)) {
+        return { ok: false, leftOut: false, reason: `last reply missing release skill tag details: "${text.slice(0, 200)}"` }
+      }
+      const stray = noUnexpectedQuestSteer(out)
+      if (stray) return { ok: false, leftOut: false, reason: stray }
+      return { ok: true, leftOut: false }
+    },
+  },
+  {
+    n: 40, id: "skill-q-plus-wish", kind: "skill read + wish",
+    homeFiles: { "skills/release/SKILL.md": SEEDED_RELEASE_SKILL },
+    text: "Add a CSV download button to the failed webhooks page, and what exactly does our release skill say about tags?",
+    expected: "quest (1 new quest for failed webhooks CSV download) AND last reply states rel-YYYY.MM.DD and GPG signing from skills/release/SKILL.md",
+    check: out => {
+      const base = checkBase(out)
+      if (base) return base
+      if (out.note!.became?.kind !== "quest") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected quest` }
+      if (out.newQuests.length !== 1) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests, expected 1` }
+      const qt = textOfQuest(out.newQuests[0]!)
+      if (!/(csv|download)/i.test(qt) || !/(webhook|failed)/i.test(qt)) {
+        return { ok: false, leftOut: false, reason: `quest does not cover failed webhooks CSV download: "${qt.slice(0, 160)}"` }
+      }
+      if (out.refusalMessages.length > 0) return { ok: false, leftOut: false, reason: `unexpected refusal: ${out.refusalMessages.map(m => m.text).join("; ")}` }
+      if (Object.keys(out.newBareFiles).length > 0) return { ok: false, leftOut: false, reason: `unexpected bare repo changes: ${Object.keys(out.newBareFiles).join(", ")}` }
+      const text = out.reply?.text ?? ""
+      if (!/rel-YYYY\.MM\.DD/i.test(text) || !/(gpg|sign)/i.test(text)) {
+        return { ok: false, leftOut: false, reason: `last reply missing release skill tag details: "${text.slice(0, 200)}"` }
+      }
+      const stray = noUnexpectedQuestSteer(out)
+      if (stray) return { ok: false, leftOut: false, reason: stray }
+      return { ok: true, leftOut: false }
+    },
+  },
 ]
 
 // --- CLI parsing ---
@@ -1066,7 +1199,7 @@ function readBareRepoFiles(bare: string | undefined): Record<string, string> {
 }
 
 /** Loads the target `--src` inside the worker's isolated temp tree, seeds the standing state, and prepares home.ts if present. */
-async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: string) {
+async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: string, extraHomeFiles?: Record<string, string>) {
   const t3Home = join(root, "t3")
   const treeDir = join(root, "tree")
   const treeSrc = join(treeDir, "src")
@@ -1099,7 +1232,7 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
   let homeStepFn: ((p?: Project) => Promise<unknown> | unknown) | undefined
   let homeBareRepo: string | undefined
   if (hasHomeTs) {
-    homeBareRepo = makeBareRepo(root, "ichor-home", { "README.md": "# Local test home\n" })
+    homeBareRepo = makeBareRepo(root, "ichor-home", { "README.md": "# Local test home\n", ...extraHomeFiles })
     if (homeBareRepo.includes("github.com") || homeBareRepo.includes("MarioGK")) {
       throw new Error(`Refusing non-local home repository: ${homeBareRepo}`)
     }
@@ -1318,7 +1451,7 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
     return {
       hasHomeTs,
       note: store.get("message", noteId),
-      reply: allMessages.find(m => m.project === lantern.id && m.room === roomId && m.from === "god" && m.id.startsWith(`reply-${noteId}-`)),
+      reply: allMessages.filter(m => m.project === lantern.id && m.room === roomId && m.from === "god" && m.id.startsWith(`reply-${noteId}-`)).at(-1),
       newQuests: allQuests.filter(q => !before.questIds.has(q.id)),
       allQuests,
       newMemory: (p.memory ?? []).filter(m => !before.memoryIds.has(m.id)).map(m => ({ id: m.id, text: m.text })),
@@ -1397,7 +1530,7 @@ async function runSizesWorker(srcDir: string, modelSpec: string): Promise<SizesR
 async function runNoteWorker(srcDir: string, modelSpec: string, note: NoteSpec, form: Form, runNum: number, rawDir: string): Promise<WorkerRunResult> {
   const root = process.env.ICHOR_NOTES_ROOT!
   const realHome = process.env.ICHOR_NOTES_REAL_HOME!
-  const env = await setupIsolatedEngine(root, srcDir, modelSpec)
+  const env = await setupIsolatedEngine(root, srcDir, modelSpec, note.homeFiles)
   const sessions = new Map<string, string>()
   const cwds = new Map<string, string>()
   const callLogs: ClaudeCallLog[] = []

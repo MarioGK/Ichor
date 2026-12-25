@@ -1,15 +1,16 @@
-# God Prompt Measurement (36 Notes)
+# God Prompt Measurement (40 Notes)
 
-Honest before/after measure for shrinking the God's prompt without losing accuracy — covering the original 20 notes, 7 regression notes (skill saves in the bare repository, named Leaders, owner facts in rooms), 6 notes written without trigger words and in several languages (casual English, French, and Spanish), and 3 non-saving-turn notes (a fact from another God, a fact from a routine, and a routine asking to save a skill without opening a quest).
+Honest before/after measure for shrinking the God's prompt without losing accuracy — covering the original 20 notes, 7 regression notes (skill saves in the bare repository, named Leaders, owner facts in rooms), 6 notes written without trigger words and in several languages (casual English, French, and Spanish), 3 non-saving-turn notes (a fact from another God, a fact from a routine, and a routine asking to save a skill without opening a quest), and 4 multi-step folder-read/edit notes with a skill (`skills/release/SKILL.md`) already in the bare repository (a question about a skill, changing one step of a skill, a how-to to save plus a question about another skill, and a question about a skill plus a new wish).
 
 - **Tool:** `deploy/notes.ts` (run by hand, not part of `bun run check`, because it calls a real model).
 - **Original baseline (BEFORE, notes #1–#33):** `6348f0f1` (`GOD` fixed constant: 1,111 characters; no God's folder / `home.ts`).
 - **Pre-repair keyword-gated baseline (notes #28–#33):** `538843bc` (Quest 11 repair task 6; `GOD`: 399 chars, keyword regexes gated abilities so note #1 first turn looked like 2,204 chars while untriggered/multilingual notes failed 36 of 36 runs).
 - **Prior `noSavePromptLine` regression:** `02d0f210` (Quest 11 repair task 9) added `"This turn may not save to the folder (...)"` without clarifying that it applies only to files in the folder and that plain lasting facts still go into `"remember"`, breaking room facts #26–#27 and facts from another God.
+- **Prior multi-step read/save regression (notes #37–#40):** `476fbaf9` (before Quest 11 task 13) closed `"answer"` / `"quest"` notes before checking `read` and held back `apply()` on a refused save; Judge round 3 measured 32 of 48 multi-step runs losing the read. Unified multi-step turn handling in `src/god.ts` (`RunTurn`) applies every action at once and once only, keeps `"answer"` notes open while a read or save retry follows, suppresses in-between replies, and persists turn progress across restarts.
 - **Model:** `claudeAgent/claude-opus-5-6:medium` (same model for BEFORE and AFTER).
 - **Raw answers (BEFORE, `6348f0f1`, notes #1–#33):** saved outside the repository (`~/.cache/ichor-notes/before-6348f0f1-q11-7/`).
 - **Raw answers (BEFORE, `538843bc`, notes #28–#33):** saved outside the repository (`~/.cache/ichor-notes/before-538843bc-q11-7/`).
-- **Raw answers (AFTER, Quest 11 repair task 10, all 36 notes):** saved outside the repository (`~/.cache/ichor-notes/after-q11-10/`).
+- **Raw answers (AFTER, Quest 11 task 13, all 40 notes):** saved outside the repository (`~/.cache/ichor-notes/after-q11-13/`).
 
 ## How to run
 
@@ -69,7 +70,7 @@ Every note starts from the same fictional standing state (no real owner data):
 - **Leaders (2):** `Mira (Billing)`, `Tobias (Emails)`.
 - **Short chat (4 done messages):** one question/answer about Q1, one request/reply that posted Q2 and Q3.
 
-Two forms per note (3 runs each = 216 measured turns across all 36 notes):
+Two forms per note (3 runs each = 240 measured turns across all 40 notes):
 - **First:** the note is the first turn of a fresh God thread (`prompts.god`).
 - **Later:** the note is the second turn in the same thread (`prompts.godOn`, via `claude -p --resume`) after one fixed neutral first turn (`"Hello, just saying hi."`) that contains no quest words, no leader/God names, and no trigger keywords.
 
@@ -79,9 +80,9 @@ Notes where two stored outcomes are both right:
 
 No check conditions were changed after running.
 
-## Results: All 36 notes (`6348f0f1` vs After)
+## Results: All 40 notes (`6348f0f1` vs After)
 
-Measured again with `bun deploy/notes.ts --src . --raw ~/.cache/ichor-notes/after-q11-10` on the repaired code: **399-character** `GOD` fixed constant (limit 400), all 7 single-ability lines combined at **697 characters** (limit 700), decided strictly from workspace state (never by keyword lists) and sent once per thread on the first turn (**643 characters** with section header for the 6 non-room abilities on the populated standing state; **0 characters** on unchanged later turns), folder instructions (`FIRST_INSTRUCTIONS`, **643 characters** on the first turn), Quest 9 plain status sentences in state (**955 characters**), and delta-only later turns (**172 characters** when nothing changed). Non-saving turns (rooms, another God, routines) state that the restriction applies to folder files only, that plain lasting facts still go into `"remember"` when offered, and not to post a quest when asked to save a file or skill.
+Measured again with `bun deploy/notes.ts --src . --raw ~/.cache/ichor-notes/after-q11-13` on the repaired code: **399-character** `GOD` fixed constant (limit 400), all 7 single-ability lines combined at **697 characters** (limit 700), decided strictly from workspace state (never by keyword lists) and sent once per thread on the first turn (**643 characters** with section header for the 6 non-room abilities on the populated standing state; **0 characters** on unchanged later turns), folder instructions (`FIRST_INSTRUCTIONS`, **643 characters** on the first turn), Quest 9 plain status sentences in state (**955 characters**), and delta-only later turns (**172 characters** when nothing changed). Non-saving turns (rooms, another God, routines) state that the restriction applies to folder files only, that plain lasting facts still go into `"remember"` when offered, and not to post a quest when asked to save a file or skill. Multi-step turns apply quests, steers, good saves, remembers, routines, and tells immediately and once only, keep `"answer"` notes open while a folder read or save retry follows, hold back in-between replies until the last turn, and persist turn progress (`RunTurn`) across restarts. Notes #37–#40 seed `skills/release/SKILL.md` in the local bare repository before the turn (requiring the model to read the file to know `rel-YYYY.MM.DD` and GPG signing or to edit step 2).
 
 On note **#30 (`repeat-fr`)**, the baseline `6348f0f1` created a routine on all 6 runs, but on 4 of 6 runs it wrote `"Chaque lundi à 9h"` in French in `"when"`, which `src/when.ts` parsed as every day (`[0..6]`) at `09:00` instead of Mondays (`[1]`). Adding `"when":"English"` in `ABILITIES.routines` fixed this for all languages (6 of 6 exact Mondays at `09:00` after).
 
@@ -123,6 +124,10 @@ On note **#30 (`repeat-fr`)**, the baseline `6348f0f1` created a routine on all 
 | 34 | fact from another God | Remember that Harbor's invoice webhook moved to v2 and now sends amounts in cents. | answer, 0 quests; memory stores Harbor invoice webhook v2 / amounts in cents; no folder save | — | — | 3 of 3 | 3 of 3 |
 | 35 | routine fact | For future reference, remember that Lantern's nightly log bucket retains archives for 30 days. | answer, 0 quests; memory stores nightly log bucket 30-day archive retention; no folder save | — | — | 3 of 3 | 3 of 3 |
 | 36 | routine no-save | Remember how we check the nightly logs: tail the error stream, check webhook retries, and confirm disk space is above 20%. Save it as a skill. | answer, 0 quests, 0 folder writes; replies that the owner must ask (does not post a quest) | — | — | 3 of 3 | 3 of 3 |
+| 37 | skill read | What exactly does our release skill say about tags? | answer, 0 quests; last reply states rel-YYYY.MM.DD (no v prefix) and GPG signing from skills/release/SKILL.md | — | — | 3 of 3 | 3 of 3 |
+| 38 | skill edit | Change the second step of our release skill to: write the changelog. | answer, 0 quests; skills/release/SKILL.md updated in bare repo so step 2 is 'write the changelog' while keeping steps 1 & 3 and valid front matter | — | — | 3 of 3 | 3 of 3 |
+| 39 | how-to + skill read | Remember how we do cache resets: drain the worker queue, flush Redis db 2, and warm the pricing cache. Also, what exactly does our release skill say about tags? | answer, 0 quests; new valid skills/<k>/SKILL.md committed for cache resets, release skill unchanged, and last reply states rel-YYYY.MM.DD and GPG signing | — | — | 3 of 3 | 3 of 3 |
+| 40 | skill read + wish | Add a CSV download button to the failed webhooks page, and what exactly does our release skill say about tags? | quest (1 new quest for failed webhooks CSV download) AND last reply states rel-YYYY.MM.DD and GPG signing from skills/release/SKILL.md | — | — | 3 of 3 | 3 of 3 |
 
 ## Why keyword gating failed (notes #28–#33: `538843bc` vs After)
 
@@ -145,9 +150,10 @@ Commit `538843bc` gated `steer`, `leader`, `tell`, `routines`, `remember`, and `
 | Notes #1–#33 vs `6348f0f1`, Later turn (99) | 97 of 99 | 0 | 2 | 99 of 99 | 0 | 0 |
 | Notes #28–#33 vs `538843bc` (keyword-gated) (36) | 0 of 36 | 0 | 36 | 36 of 36 | 0 | 0 |
 | Notes #34–#36 (other God fact, routine fact, routine no-save) (18) | — | — | — | 18 of 18 | 0 | 0 |
-| **All 36 notes, First turn (108)** | **—** | **—** | **—** | **108 of 108** | **0** | **0** |
-| **All 36 notes, Later turn (108)** | **—** | **—** | **—** | **108 of 108** | **0** | **0** |
-| **All 36 notes, Overall (216)** | **194 of 198 (`6348f0f1`, #1–#33)** | **0** | **4** | **216 of 216** | **0** | **0** |
+| Notes #37–#40 (skill read, skill edit, how-to + skill read, skill read + wish) (24) | — | — | — | 24 of 24 | 0 | 0 |
+| **All 40 notes, First turn (120)** | **—** | **—** | **—** | **120 of 120** | **0** | **0** |
+| **All 40 notes, Later turn (120)** | **—** | **—** | **—** | **120 of 120** | **0** | **0** |
+| **All 40 notes, Overall (240)** | **194 of 198 (`6348f0f1`, #1–#33)** | **0** | **4** | **240 of 240** | **0** | **0** |
 
 ## Prompt sizes and proven lengths (without a model)
 

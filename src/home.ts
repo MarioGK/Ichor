@@ -1610,6 +1610,16 @@ export async function skills(): Promise<SkillSummary[]> {
   return out.sort((a, b) => a.name.localeCompare(b.name))
 }
 
+/** Returns the current push/error status of a queued save id (used when a multi-step God turn posts its final reply later). */
+export function saveState(saveId: string): { pushed?: boolean; error?: string } {
+  const url = address()
+  if (!url) return {}
+  const row = qById.get(url, saveId)
+  if (!row) return { pushed: true }
+  if (row.dead) return { error: row.error || "Could not save." }
+  return {}
+}
+
 /** Synchronous status of the God's folder: off, ok, or offline with reason and pending count. */
 export function status(): HomeStatus {
   const url = resetIfUrlChanged()

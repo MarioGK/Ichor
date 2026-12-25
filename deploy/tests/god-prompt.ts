@@ -359,14 +359,18 @@ try {
 
     // Carried fixable refusals (invalid SKILL.md, missing text) emit Not saved after the second answer when omitted.
     const carriedSkillNote = god.wish(p, { text: "Save deploy skill.", by: owner.id })
+    const carriedStarted = Date.now() + 4
     const carriedSkillRun = {
-      server: "local", thread: "thr-carried-skill", link: "t3://test/thr-carried-skill", model: models.god, started: Date.now() + 4,
-      saveRetries: {
-        key: carriedSkillNote.id,
-        count: 1,
+      server: "local", thread: "thr-carried-skill", link: "t3://test/thr-carried-skill", model: models.god, started: carriedStarted,
+      turn: {
+        notes: [carriedSkillNote.id],
+        started: carriedStarted,
+        reads: 0,
+        saveRetries: 1,
+        done: {},
         refused: [
           { path: "skills/deploy/SKILL.md", error: "SKILL.md front matter must include a description." },
-          { path: "god/INSTRUCTIONS.md", error: "Save needs add, text, or old and new." },
+          { path: "god/INSTRUCTIONS.md", error: "Save needs add, text, or old and new.", malformed: true },
         ],
       },
     }

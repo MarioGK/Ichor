@@ -140,24 +140,46 @@ Workspace "${x.name}" (${x.url}, main branch ${x.branch}${!x.room && x.folder ? 
 export const godOn = (x: GodDelta) => `New notes. Same rules and \`\`\`json block as before.
 ${x.room ? `\nRoom renamed to "${x.room}".\n` : ""}${part("Abilities:", x.abilities?.length ? abilitiesText(x.abilities) : undefined)}${part("Instructions from the folder:", x.instructions)}${part("Changed quests:", x.quests?.join("\n"))}${part("Memory changes:", bullets(x.memory))}${part("Routine changes:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Leader changes:", bullets(x.leaders))}${part("Other Gods changes:", bullets(x.gods))}${x.noSave ? `\n${x.noSave}\n` : ""}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
 
-export const godRead = (contents: string, notes: string[], last = false, noSave?: string) =>
-  `Requested files from the folder.${last ? " This is your last read for these notes; now answer and close every open note." : " Handle the open notes now, or request one more read if needed."} Same \`\`\`json block as before.
-${part("Folder contents:", contents)}${noSave ? `\n${noSave}\n` : ""}${part("Open notes (handle every one):", notes.join("\n"))}`
+export const godRead = (
+  contents: string,
+  notes: string[],
+  last = false,
+  noSave?: string,
+  opts?: { done?: string; refused?: { path: string; error: string }[] },
+) => {
+  const refBlock = opts?.refused?.length
+    ? `\nNot saved:\n${opts.refused.map(r => `- ${r.path || "(missing path)"}: ${r.error}`).join("\n")}\n`
+    : ""
+  return `Requested files from the folder.${last ? " This is your last read for these notes; now answer and close every open note." : " Handle the open notes now, or request one more read if needed."} Same \`\`\`json block as before.
+${part("Already done (do not repeat these):", opts?.done)}${refBlock}${part("Folder contents:", contents)}${noSave ? `\n${noSave}\n` : ""}${part("Open notes (handle every one):", notes.join("\n"))}`
+}
 
-export const godReadRefused = (why: string, notes: string[], noSave?: string) =>
-  `You cannot read the folder in this turn (${why}). Answer from what you already have and close every open note. Same \`\`\`json block as before.
-${noSave ? `\n${noSave}\n` : ""}${part("Open notes (handle every one):", notes.join("\n"))}`
+export const godReadRefused = (
+  why: string,
+  notes: string[],
+  noSave?: string,
+  opts?: { done?: string; refused?: { path: string; error: string }[]; usedUp?: boolean },
+) => {
+  const head = opts?.usedUp
+    ? `No more folder reads are left for these notes (${why}). Answer from what you already have and close every open note. Same \`\`\`json block as before.`
+    : `You cannot read the folder in this turn (${why}). Answer from what you already have and close every open note. Same \`\`\`json block as before.`
+  const refBlock = opts?.refused?.length
+    ? `\nNot saved:\n${opts.refused.map(r => `- ${r.path || "(missing path)"}: ${r.error}`).join("\n")}\n`
+    : ""
+  return `${head}
+${part("Already done (do not repeat these):", opts?.done)}${refBlock}${noSave ? `\n${noSave}\n` : ""}${part("Open notes (handle every one):", notes.join("\n"))}`
+}
 
 export const godSaveRefused = (
   refusals: { path: string; error: string }[],
   notes: string[],
   folder?: string,
-  opts?: { forbidden?: boolean; secret?: boolean; fixable?: boolean; canRemember?: boolean },
+  opts?: { forbidden?: boolean; secret?: boolean; fixable?: boolean; canRemember?: boolean; done?: string },
 ) => {
   if (opts?.forbidden) {
     const why = refusals.map(r => r.error).filter(Boolean).join("; ")
-    return `Your save was refused and nothing was saved (${why}).
-Do not include "save". Give your honest answer without claiming anything was saved and without posting a quest to save a file or skill${opts.canRemember ? '; plain lasting facts still go into "remember"' : ""}, and close every open note. Same \`\`\`json block as before.
+    return `Your save was refused (${why}).
+${part("Already done (do not repeat these):", opts.done)}Do not include "save". Give your honest answer without claiming anything was saved and without posting a quest to save a file or skill${opts.canRemember ? '; plain lasting facts still go into "remember"' : ""}, and close every open note. Same \`\`\`json block as before.
 ${part("Open notes (handle every one):", notes.join("\n"))}`
   }
   const pathsLine = opts?.fixable === false
@@ -165,10 +187,10 @@ ${part("Open notes (handle every one):", notes.join("\n"))}`
     : `Valid paths: "skills/<k>/SKILL.md" (YAML front matter --- name: <k> and description ---), "god/INSTRUCTIONS.md", "god/${folder || "<ws>"}/INSTRUCTIONS.md". `
   const guide = opts?.secret
     ? `${pathsLine}Never save secrets or keys. Answer any other part of the note honestly without claiming the refused item was saved and without repeating any key, and close every open note. Same \`\`\`json block as before.`
-    : `${pathsLine}Never save secrets. Fix the save or reply without claiming it was saved, and close every open note. Same \`\`\`json block as before.`
-  return `Your save was refused and nothing was saved yet:
+    : `${pathsLine}Never save secrets. Fix only what was not saved or reply without claiming it was saved, and close every open note. Same \`\`\`json block as before.`
+  return `Your save was refused:
 ${refusals.map(r => `- ${r.path || "(missing path)"}: ${r.error}`).join("\n")}
-${guide}
+${part("Already done (do not repeat these):", opts?.done)}${guide}
 ${part("Open notes (handle every one):", notes.join("\n"))}`
 }
 
