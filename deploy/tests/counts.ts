@@ -17,7 +17,7 @@ import { atlasModel } from "../../src/web/atlas/model.ts"
 import { needsEntries, NeedsStripView } from "../../src/web/atlas/needs.tsx"
 import { AtlasSheetView, type CitadelOverview } from "../../src/web/atlas/sheet.tsx"
 import * as BoardMod from "../../src/web/game/board.tsx"
-import { buildAwayStats, collectGoldItems, GodHead, NeedsBar } from "../../src/web/game/chat.tsx"
+import { collectGoldItems, GodHead, NeedsBar } from "../../src/web/game/chat.tsx"
 import { serverGlance } from "../../src/web/game/glance.ts"
 import { HistoryPage, HistoryTable } from "../../src/web/game/history.tsx"
 import { Menu } from "../../src/web/game/menu.tsx"
@@ -1330,24 +1330,6 @@ for (const [godName, exp, menuRow, citadel, board, boardHtml, chatHead, mapInfo,
   need(quietScope.needsYou === 0 && quietBoard.needs === 0, `Quiet workspace Board must have 0 needs, got scope=${quietScope.needsYou}, board=${quietBoard.needs}`)
   need(quietGold.length === 0, `Quiet workspace with only an open suggestion must have 0 gold bar items, got ${quietGold.length}`)
   need(quietBarHtml === "" && readNeedsBarCount(quietBarHtml) === 0 && !quietBarHtml.includes("Needs you"), `Quiet workspace Chat gold bar must stay hidden when Board says nothing to do, got: ${stripTags(quietBarHtml)}`)
-}
-
-// buildAwayStats uses counts.ts for its running and needs numbers
-{
-  const away = buildAwayStats({
-    messages: lanternMsgs,
-    quests: lanternQuests,
-    projects: live.project,
-    tasks,
-    users: live.user,
-    settings: live.settings[0],
-    awaySince: ago(60),
-    guest: false,
-    meId: live.me?.id,
-    now: NOW,
-  } as any)
-  need(away && away.running === EXPECTED.lantern.running && away.needs === EXPECTED.lantern.needs,
-    `Lantern buildAwayStats mismatch: got running=${away?.running}, needs=${away?.needs}; expected running=${EXPECTED.lantern.running}, needs=${EXPECTED.lantern.needs}`)
 }
 
 // Away server: its agents stay in the total and appear as "Last assigned" on that machine

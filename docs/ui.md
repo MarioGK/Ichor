@@ -42,14 +42,28 @@ Since 25 December 2026 every page is in `src/web/game/`. The old files are gone.
 | `src/web/rail.tsx` | `game/menu.tsx` (menu and the bar of the phone) |
 | `src/web/search.tsx`, `servers.tsx`, `history.tsx` | `game/search.tsx`, `game/servers.tsx`, `game/history.tsx` |
 | `src/web/share.tsx`, Gate, Welcome, Notices | `game/gate.tsx` |
+| `src/web/settings.tsx` | `settings/` (one file for each tab in `settings/tabs/`) |
 
 People who share a God are in `src/web/people.tsx`; the head of the chat says who else is here.
 
-Not moved: `composer.tsx`, `settings.tsx`, `folder.tsx`, `proof.tsx`, `fresh.tsx`, `quota*.tsx`, `atlas/` (the map).
+Not moved: `composer.tsx`, `folder.tsx`, `proof.tsx`, `fresh.tsx`, `quota*.tsx`, `atlas/` (the map).
 
 Icons are one colour: white, near black on a light page (`docs/sigils/icons.md`). Colour belongs to quest pictures, beings and the citadel.
 
 One truth for each thing: words, time left and "first try" from `glance.ts`; counts come from `src/web/counts.ts`; the picture of a quest from `pickQuestSigil`; the face of a Leader is `leader.avatar`; drawn art goes on a page only through `art.tsx`.
+
+## Settings: how to add a tab or a setting
+
+1. A tab is one file in `src/web/settings/tabs/`. Copy a small one, such as `where.tsx`, and add its import and its place in `settings/tabs.ts`. Nothing else has to change.
+2. `items({...})` lists its settings: `name`, `what` (one short sentence, always seen), `help` (behind the "?"), `words` (what people also look for), `who` (`"owner"` when a member may not change it, as in `src/rights.ts`).
+3. `place` is `"ichor"` (`#settings/TAB`), `"god"` (`#w/ID/setup/TAB`) or `"room"`. `scope` says for whom it counts when that is not the whole place.
+4. `now` gives the value in a few words for the list, so that one sees it without opening the tab.
+5. `View` draws it with the rows of `settings/row.tsx`: `Switch`, `Choice`, `Several`, `Text`, `Num`, `Time`, `Slide`, and `Own` for everything else, inside a `Section`.
+6. `save` of a row is `v => change("order", {...})`. `change` waits for the answer of Ichor, so "Saved", "Not saved", Undo, no connection and two people at once are done for you. Never use `order` for a value.
+7. Give `usual`, and the row offers the way back to it. Give `ask` with a sentence when a change is dangerous or costs money.
+8. A new value needs its check in `src/main.ts`, its line in `src/rights.ts` and its field in `src/member.ts` when a member may see it.
+9. What is large loads in the tab: `later(...)`, as in `tabs/github.tsx`.
+10. Add it to `deploy/tests/settings-page.ts` (changed in the page, looked for in the store). `deploy/tests/settings.ts` checks the words by itself.
 
 ## Rules for the code
 

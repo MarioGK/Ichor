@@ -21,13 +21,13 @@ import {
   defaultPushPrefs,
   getPushState,
   liveNeeds,
-  NotificationsView,
   shouldCloseNotification,
   syncAfterHello,
   toggle,
   type PushState,
 } from "../../src/web/notify.tsx"
 import { counts, needsLabel } from "../../src/web/counts.ts"
+import { NotificationsView } from "../../src/web/settings/tabs/alerts.tsx"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
