@@ -572,9 +572,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .step-mark[data-step-state=now] .icon,
-  .task-mark[data-task=running] .icon {
-    animation: none;
+  :root:not([data-motion="anyway"]) {
+    .step-mark[data-step-state=now] .icon,
+    .task-mark[data-task=running] .icon {
+      animation: none;
+    }
   }
 }
 

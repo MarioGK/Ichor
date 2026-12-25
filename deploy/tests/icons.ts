@@ -18,8 +18,12 @@
  *  7. Rendered `<Icon>`, `<StateIcon>`, `<RoleIcon>`, `renderIcon`, and `src/web/icons.css` draw every icon in
  *     one solid colour with zero opacity/shading/red parts, cut `k` shapes out as real `<mask>` holes, keep
  *     `aria-hidden="true"`, and have no stroke.
- *  8. No leftover hand-drawn line icons (`viewBox <= 24`), tick/cross/emoji icon characters, or round line caps
- *     anywhere in `src/web/` (including `src/web/game/`, excluding only `icons.tsx`, `game/sigil/`, `sigils/`, `brand/`).
+ *  8. No leftover hand-drawn line icons (`viewBox <= 24`), tick/cross/emoji icon characters, round line caps,
+ *     or CSS `content` values that are only one of the icon characters (▸ ▾ ▴ ◂ ► ◄ ▼ ▲ + − × ✕ ✖; plain
+ *     separators such as `·` stay allowed) anywhere in `src/web/` (including `src/web/game/`, excluding only
+ *     `icons.tsx`, `game/sigil/`, `sigils/`, `brand/`).
+ *  9. Any CSS `@media (prefers-reduced-motion: reduce)` block that names `.icon`, `.state-icon`, or `.role-icon`
+ *     begins with `:root:not([data-motion="anyway"])`.
  */
 import { Glob } from "bun"
 import { existsSync, readFileSync } from "node:fs"
@@ -537,12 +541,17 @@ if (!existsSync(iconsTsxPath)) {
 //    - an <svg> with a square viewBox <= 24 (charts, patterns, way-lines, 64-grid sigils and maps pass)
 //    - a cross, tick or emoji character used as an icon
 //    - a round line cap on an icon class
+//    - a CSS `content` value (outside comments) that is only one of ▸ ▾ ▴ ◂ ► ◄ ▼ ▲ + − × ✕ ✖
+//    - a CSS `prefers-reduced-motion: reduce` block naming .icon, .state-icon or .role-icon that does not begin with :root:not([data-motion="anyway"])
 {
   const GUIDANCE = "use Icon from src/web/icons.tsx; names and meanings are in docs/sigils/icons.md"
   const ICON_CHAR_RE = /[\u2713-\u2718\u274C\u274E\u2705\u2611]|\p{Extended_Pictographic}/u
   const VIEWBOX_RE = /viewBox\s*=\s*(?:\{\s*)?["'`]\s*0\s+0\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s*["'`]/g
   const ICON_SELECTOR_RE = /(?:^|[\s,+>~:(])\.[a-z0-9_-]*(?:icon|mark|glyph|chev|spin|chip-svg|fc-svg|way-start|way-goal)(?:$|[\s,+>~:.[)])/i
   const NON_ICON_SELECTOR_RE = /\.(?:md-chart|atlas-|way-line)/i
+  const CSS_ICON_CONTENT_RE = /(?:^|[\s;{])(content\s*:\s*(["'])\s*([▸▾▴◂►◄▼▲+−×✕✖])\s*\2)(?=\s*(?:;|}|!important\b|\/|$))/gi
+  const REDUCED_MOTION_RE = /@media[^{;]*\bprefers-reduced-motion\s*:\s*reduce\b[^{;]*\{/gi
+  const ICON_CLASS_RE = /\.(?:icon|state-icon|role-icon)(?![a-z0-9_-])/i
 
   const files = [...new Glob("src/web/**/*.{ts,tsx,css}").scanSync(REPO)]
     .map(f => f.replaceAll("\\", "/"))
@@ -595,8 +604,9 @@ if (!existsSync(iconsTsxPath)) {
     }
 
     if (rel.endsWith(".css")) {
-      // (c) Round line cap on an icon class in CSS
       const noComments = src.replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, " "))
+
+      // (c) Round line cap on an icon class in CSS
       for (const m of noComments.matchAll(/stroke-linecap\s*:\s*round\b/gi)) {
         const idx = m.index!
         const openBrace = noComments.lastIndexOf("{", idx)
@@ -606,6 +616,42 @@ if (!existsSync(iconsTsxPath)) {
         if (ICON_SELECTOR_RE.test(selector) && !NON_ICON_SELECTOR_RE.test(selector)) {
           const line = lineAt(src, idx)
           failures.push(`${rel}:${line}: round line cap on icon selector "${selector}"; ${GUIDANCE}`)
+        }
+      }
+
+      // (d) Single-character icon glyphs in CSS `content` (plain separators such as · stay allowed)
+      for (const m of noComments.matchAll(CSS_ICON_CONTENT_RE)) {
+        const propIdx = m.index! + m[0].length - m[1]!.length
+        const line = lineAt(src, propIdx)
+        failures.push(`${rel}:${line}: CSS content "${m[3]}" used as icon; ${GUIDANCE}`)
+      }
+
+      // (e) `prefers-reduced-motion: reduce` blocks naming .icon, .state-icon, or .role-icon must honour data-motion="anyway"
+      for (const m of noComments.matchAll(REDUCED_MOTION_RE)) {
+        const openIdx = m.index! + m[0].length - 1
+        let depth = 1
+        let pos = openIdx + 1
+        let quote = ""
+        while (pos < noComments.length && depth > 0) {
+          const ch = noComments[pos]!
+          if (quote) {
+            if (ch === "\\" && pos + 1 < noComments.length) { pos += 2; continue }
+            if (ch === quote) quote = ""
+          } else if (ch === '"' || ch === "'") {
+            quote = ch
+          } else if (ch === "{") {
+            depth++
+          } else if (ch === "}") {
+            depth--
+          }
+          pos++
+        }
+        const body = noComments.slice(openIdx + 1, depth === 0 ? pos - 1 : pos)
+        if (ICON_CLASS_RE.test(body) && !body.trimStart().startsWith(':root:not([data-motion="anyway"])')) {
+          const line = lineAt(src, m.index!)
+          failures.push(
+            `${rel}:${line}: prefers-reduced-motion: reduce block for icons must begin with :root:not([data-motion="anyway"])`,
+          )
         }
       }
     }
