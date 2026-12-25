@@ -62,7 +62,6 @@ export type EtaModel = {
   modelMult: Record<string, number>
   shortBriefMult: number
   medianTaskFiles: number
-  hardMultByLevel: Record<number, number>
   judgeRoundDurs: Float64Array
   shortCheckDurs: Float64Array
   fromJudgeDurs: Float64Array
@@ -213,14 +212,8 @@ const DEFAULT_LIVE_TABLE = new Float64Array([0.3])
 const DEFAULT_SHORT_TABLE = new Float64Array([1.5, 2.5, 4.0])
 const DEFAULT_PLAN_TABLE = new Float64Array([2, 4, 7])
 
-const defaultHardMult = (hard: number): number =>
-  hard <= 1 ? 0.45 : hard === 2 ? 0.85 : hard === 3 ? 1.0 : hard === 4 ? 1.15 : 1.35
-
-function hardMultOf(model: EtaModel, hard: number, useFeatures: boolean): number {
-  if (!useFeatures) return 1.0
-  const h = Math.max(1, Math.min(5, Math.round(hard)))
-  return model.hardMultByLevel[h] ?? defaultHardMult(h)
-}
+const hardMultOf = (hard: number, useFeatures: boolean): number =>
+  !useFeatures ? 1.0 : hard <= 1 ? 0.45 : hard === 2 ? 0.85 : hard === 3 ? 1.0 : hard === 4 ? 1.15 : 1.35
 
 const isWaitCause = (x: unknown): x is WaitCause =>
   x === "room" || x === "quest" || x === "owner" || x === "limit" || x === "git"
@@ -1265,7 +1258,6 @@ export function etaModel(
       modelMult: {},
       shortBriefMult: 1,
       medianTaskFiles: 6,
-      hardMultByLevel: {},
       judgeRoundDurs: EMPTY_TABLE,
       shortCheckDurs: EMPTY_TABLE,
       fromJudgeDurs: EMPTY_TABLE,
@@ -1307,7 +1299,6 @@ export function etaModel(
   const repairDurs: EtaSample[] = []
   const byRole = new Map<string, EtaSample[]>()
   const byModel = new Map<string, EtaSample[]>()
-  const byHard = new Map<number, EtaSample[]>()
   const taskFileCounts: EtaSample[] = []
   const shortBriefDurs: EtaSample[] = []
   const checkDurs: EtaSample[] = []
@@ -1389,7 +1380,6 @@ export function etaModel(
       }
     }
     const perTaskW = qTaskObs.length ? w / qTaskObs.length : w
-    const hardBucket = Math.max(1, Math.min(5, Math.round(f.hard)))
     for (let j = 0; j < qTaskObs.length; j++) {
       const o = qTaskObs[j]!
       const sample: EtaSample = { v: o.min, w: perTaskW }
@@ -1397,9 +1387,6 @@ export function etaModel(
         repairDurs.push(sample)
       } else {
         taskDurs.push(sample)
-        const hArr = byHard.get(hardBucket)
-        if (hArr) hArr.push(sample)
-        else byHard.set(hardBucket, [sample])
         if (o.fileCount > 0) taskFileCounts.push({ v: o.fileCount, w: perTaskW })
       }
       const rArr = byRole.get(o.role)
@@ -1503,15 +1490,6 @@ export function etaModel(
   const medianTaskFiles = taskFileCounts.length >= 3
     ? Math.max(1, weightedQuantile(taskFileCounts, 0.5))
     : 6
-  const hardMultByLevel: Record<number, number> = {}
-  for (const [h, arr] of byHard) {
-    if (arr.length >= 3) {
-      const prior = defaultHardMult(h)
-      const emp = Math.max(0.35, Math.min(1.6, weightedQuantile(arr, 0.5) / overallMed))
-      const a = arr.length / (arr.length + 3)
-      hardMultByLevel[h] = a * emp + (1 - a) * prior
-    }
-  }
 
   const pExtraByRound: Record<number, number> = {}
   for (const [r, tot] of roundTot) {
@@ -1527,7 +1505,6 @@ export function etaModel(
     modelMult,
     shortBriefMult,
     medianTaskFiles,
-    hardMultByLevel,
     judgeRoundDurs: judgeRoundDurs.length >= 3 ? toQuantileTable(judgeRoundDurs, 12) : EMPTY_TABLE,
     shortCheckDurs: shortCheckDurs.length >= 2 ? toQuantileTable(shortCheckDurs, 8) : EMPTY_TABLE,
     fromJudgeDurs: fromJudgeDurs.length >= 3 ? toQuantileTable(fromJudgeDurs, 12) : EMPTY_TABLE,
@@ -1743,7 +1720,7 @@ export function estimateEta(
   if (!model.judgeRoundDurs.length || !model.fromJudgeDurs.length) return undefined
 
   const hard = q.plan?.hard ?? 3
-  const hardMult = hardMultOf(model, hard, useFeatures)
+  const hardMult = hardMultOf(hard, useFeatures)
   const fjMed = tableQuantile(model.fromJudgeDurs, 0.5) * Math.max(0.55, hardMult)
   const fjHi = tableQuantile(model.fromJudgeDurs, 0.85) * Math.max(0.65, hardMult)
 
@@ -2100,7 +2077,7 @@ function estimateStepRange(
   const hard = q.plan?.hard ?? 3
   const useFeatures = model.useTaskFeatures !== false
   const useElapsed = model.useElapsed !== false
-  const hardMult = hardMultOf(model, hard, useFeatures)
+  const hardMult = hardMultOf(hard, useFeatures)
 
   if (step === "plan") {
     if (q.state === "asking") {
