@@ -762,9 +762,9 @@ function mix(a: Float32Array, b: Float32Array): Float32Array {
     const threeUtterances = concat(
       makeSilence(0.4),
       makeSpeech(1.5, 0.14, 150),
-      makeSilence(0.6),
+      makeSilence(2.4),
       makeSpeech(1.5, 0.14, 175),
-      makeSilence(0.6),
+      makeSilence(2.4),
       makeSpeech(1.5, 0.14, 165),
       makeSilence(0.6),
     )

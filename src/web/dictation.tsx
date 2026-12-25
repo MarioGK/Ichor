@@ -4,7 +4,7 @@
  * Example for future fields (such as src/web/question.tsx or an inbox reply):
  *   <Dictation field={`question ${q.id}`} target={{ project: q.project }} value={draft} onChange={setDraft} textarea={ref} onSend={send} />
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react"
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react"
 import { hide, looksSecret } from "../secret.ts"
 import type { Project, Room, Quest } from "../types.ts"
 import { fold, offer, right, type Word } from "../words.ts"
@@ -362,6 +362,25 @@ function waitingSentence(why?: string): string {
   return /safe|kept/i.test(base) ? base : `${base} Your sound is safe.`
 }
 
+// --- A used-up speech service: one sentence, counted down in minutes ---
+
+function useMinutesLeft(until?: number): number {
+  const [, tick] = useState(0)
+  useEffect(() => {
+    if (!until) return
+    const left = until - Date.now()
+    if (left <= 60_000) return
+    const timer = setTimeout(() => tick(n => n + 1), ((left - 1) % 60_000) + 50)
+    return () => clearTimeout(timer)
+  })
+  return until ? Math.max(1, Math.ceil((until - Date.now()) / 60_000)) : 0
+}
+
+function laterSentence(minutes: number, place?: ReactNode) {
+  const about = minutes === 1 ? "1 minute" : `${minutes} minutes`
+  return <>Your recording{place && <> for {place}</>} is safe, and the text comes by itself in about {about}.</>
+}
+
 // --- Moving level line drawn on <canvas> without React re-rendering per frame ---
 
 function VoiceWave({ active }: { active: boolean }) {
@@ -503,6 +522,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
   const live = useLive()
   const voice = useVoice(field, live.me?.id)
   const [autoSend, toggleAutoSend] = useAutoSend()
+  const minutes = useMinutesLeft(voice?.later)
   const switchId = useId()
 
   const valueRef = useRef(value)
@@ -1137,8 +1157,9 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
 
   const statusText =
     isFailed ? (voice?.why || "Could not use the microphone.")
-      : isWaiting ? waitingSentence(voice?.why)
       : isRecording && voice?.quiet && voice?.why ? voice.why
+      : minutes ? laterSentence(minutes)
+      : isWaiting ? waitingSentence(voice?.why)
       : isEnding ? "Finishing what you said…"
       : tidying ? "Tidying up…"
       : note
@@ -1227,7 +1248,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
       <button type="button" className="quiet" onClick={handleUndo}>Undo</button>
     </div>}
 
-    {statusText && <div className="voice-status" data-kind={isFailed ? "error" : isWaiting || (isRecording && voice?.quiet) ? "warn" : "info"} role={isFailed ? "alert" : "status"}>
+    {statusText && <div className="voice-status" data-kind={isFailed ? "error" : isWaiting || minutes || (isRecording && voice?.quiet) ? "warn" : "info"} role={isFailed ? "alert" : "status"}>
       <span>{statusText}</span>
       {retryUpload && <button type="button" className="quiet" onClick={handleRetryUpload}>Try again</button>}
     </div>}
@@ -1249,8 +1270,6 @@ export function WaitingVoiceBanner({ route, project, room, view }: { route: Rout
     () => 0,
   )
 
-  if (!live.speech || !person || !waitingList.length) return null
-
   // Pick the first waiting/ready/ending take whose field is NOT currently open.
   const other = waitingList.find(v => {
     if (v.state === "asking" || v.state === "on") return false
@@ -1258,7 +1277,8 @@ export function WaitingVoiceBanner({ route, project, room, view }: { route: Rout
     if (isFieldOpen(v.field)) return false
     return true
   })
-  if (!other) return null
+  const minutes = useMinutesLeft(other?.later)
+  if (!live.speech || !person || !other) return null
 
   let label = "another field"
   let href = "#"
@@ -1295,8 +1315,13 @@ export function WaitingVoiceBanner({ route, project, room, view }: { route: Rout
 
   const ready = other.state === "done"
   return <div className="voice-waiting-bar" role="status">
-    <span>{ready ? "Something you said is ready in" : "Something you said is waiting in"}</span>
-    <a href={href}>{label}</a>
+    {!ready && minutes
+      // One sentence, and all of it is the way there.
+      ? <a className="voice-waiting-later" href={href}>{laterSentence(minutes, <b>{label}</b>)}</a>
+      : <>
+        <span>{ready ? "Something you said is ready in" : "Something you said is waiting in"}</span>
+        <a href={href}>{label}</a>
+      </>}
   </div>
 }
 

@@ -323,7 +323,7 @@ async function main() {
   if (shotsDir) mkdirSync(shotsDir, { recursive: true })
 
   // Controllable fake STT proxy
-  type SttMode = "normal" | "out-of-order" | "429-once" | "slow" | "away" | "quota"
+  type SttMode = "normal" | "out-of-order" | "429-once" | "slow" | "away" | "used-up" | "quota"
   let sttMode: SttMode = "normal"
   let sttCalls = 0
   let stt429Left = 0
@@ -334,6 +334,8 @@ async function main() {
   let oooHappened = false
   let piece0Hits = 0
   let wholeMediaSttCalls = 0
+  let usedCalls = 0
+  const USED_SECONDS = 12
 
   const setStt = (mode: SttMode, lines: string[] = ["um so itcher and terascale", "deploy velox now"]) => {
     sttMode = mode
@@ -370,6 +372,10 @@ async function main() {
       if (sttMode === "quota") {
         return Response.json({ error: { code: "quota_exhausted" } }, { status: 429, headers: { "retry-after": "864" } })
       }
+      if (sttMode === "used-up") {
+        usedCalls++
+        return Response.json({ error: { code: "quota_exhausted" } }, { status: 429, headers: { "retry-after": String(USED_SECONDS) } })
+      }
       if (sttMode === "429-once" && stt429Left > 0) {
         stt429Left--
         return new Response("busy", { status: 429, headers: { "retry-after": "1" } })
@@ -383,7 +389,7 @@ async function main() {
           // First piece-0.wav is early=1 preview (~3s): return immediately so lighter text renders.
           // Second piece-0.wav is the real cut piece 0: hold until piece 1 finishes to test out-of-order!
           if (piece0Hits >= 2 && firstGate) {
-            await Promise.race([firstGate, Bun.sleep(4_500)])
+            await Promise.race([firstGate, Bun.sleep(9_000)])
           }
         } else if (pieceN === 1) {
           await Bun.sleep(60)
@@ -472,12 +478,12 @@ async function main() {
     const bursts: Float32Array[] = [
       makeSilence48(0.25),
       makeSpeech48(4.8, 0.24, 155), // long enough to trigger early=1 preview (~3 s) -> lighter text!
-      makeSilence48(0.75),
+      makeSilence48(2.3),
       makeSpeech48(1.4, 0.24, 180),
-      makeSilence48(0.75),
+      makeSilence48(2.3),
     ]
-    for (let k = 0; k < 28; k++) {
-      bursts.push(makeSpeech48(1.3, 0.24, 160 + (k % 4) * 12), makeSilence48(0.75))
+    for (let k = 0; k < 40; k++) {
+      bursts.push(makeSpeech48(1.3, 0.24, 160 + (k % 4) * 12), makeSilence48(2.3))
     }
     const speechWav = join(tmp, "speech-48k.wav")
     writeFileSync(speechWav, encodeWav(concatF32(...bursts), 48_000))
@@ -494,7 +500,8 @@ async function main() {
     // Start in desktop viewport first
     await cdp1.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
     await cdp1.send("Page.navigate", { url: `${ichorUrl}/open/${key}` })
-    await cdp1.waitFor("first page ready", `!!document.querySelector(".say textarea")`)
+    await cdp1.waitFor("signed in", `!!document.querySelector(".say textarea")`, 30_000)
+    // A God's start page is the map; the messages are on its chat page.
     await cdp1.eval(`location.hash = "w/proj-atlas/chat"`)
     await cdp1.waitFor("composer textarea ready", `!!document.querySelector(".gchat-head") && !!document.querySelector(".say textarea")`)
     await cdp1.waitFor("dictation button ready", `!!document.querySelector(".say .voice-btn")`)
@@ -795,6 +802,94 @@ async function main() {
     sttMode = "normal"
     await cdp1.waitFor("reloaded take resumed into draft", `document.querySelector(".say textarea").value.toLowerCase().includes("survived page reload")`, 15_000)
     await cdp1.waitFor("reloaded take recording attached", `document.querySelectorAll(".tray li").length === 1 && !document.querySelector(".tray li i") && !document.querySelector(".tray li[data-wrong]")`, 8_000)
+
+    // =========================================================================
+    // TEST 4B: used up while speaking, at Stop, after a reload, then back
+    // =========================================================================
+    const clearDraft = () => cdp1!.eval(`(() => {
+      for (const b of document.querySelectorAll(".tray button")) b.click();
+      const ta = document.querySelector(".say textarea");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, "");
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`)
+    const shortcut = () => cdp1!.eval(`window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`)
+    const fits = () => cdp1!.eval<{ wide: boolean; small: string[]; hidden: string[]; font: number }>(`(() => {
+      const bar = document.querySelector(".voice-waiting-bar a");
+      const taps = [...document.querySelectorAll(".say .voice-btn, .say .voice-cancel, .say .send, .voice-waiting-bar a")];
+      const seen = [...document.querySelectorAll(".say .voice-wave, .say .voice-time, .say .voice-stop")];
+      return {
+        wide: document.documentElement.scrollWidth > innerWidth,
+        small: taps.filter(e => e.getBoundingClientRect().height < 43.5).map(e => e.className),
+        hidden: seen.filter(e => {
+          const r = e.getBoundingClientRect();
+          const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return r.bottom > innerHeight + 0.5 || r.top < 0 || !(top === e || e.contains(top));
+        }).map(e => e.className),
+        font: document.querySelector(".say textarea") ? parseFloat(getComputedStyle(document.querySelector(".say textarea")).fontSize) : 16,
+      };
+    })()`)
+    const phone = async (name: string, scheme: string) => {
+      await cdp1!.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] })
+      for (const [width, height] of [[360, 420], [390, 844]] as const) {
+        await cdp1!.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: true })
+        await cdp1!.send("Emulation.setTouchEmulationEnabled", { enabled: true })
+        await Bun.sleep(200)
+        const got = await fits()
+        need(!got.wide && !got.small.length && !got.hidden.length && got.font >= 16, `${name} ${width}x${height} ${scheme}: ${JSON.stringify(got)}`)
+      }
+      if (shotsDir) await cdp1!.screenshot(join(shotsDir, `${name}.png`))
+      await cdp1!.send("Emulation.setTouchEmulationEnabled", { enabled: false })
+      await cdp1!.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
+      await Bun.sleep(200)
+      const wide = await fits()
+      need(!wide.wide && !wide.hidden.length, `${name} 1440x900 ${scheme}: ${JSON.stringify(wide)}`)
+      if (shotsDir && name === "used-phone-recording") await cdp1!.screenshot(join(shotsDir, "used-desktop-recording.png"))
+      await cdp1!.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
+    }
+    const says = `/recording( for [^,]+)? is safe, and the text comes by itself in about \\d+ minutes?/`
+
+    await clearDraft()
+    setStt("used-up", ["back after the limit"])
+    await shortcut()
+    await cdp1.waitFor("used-up notice while speaking", `${says}.test(document.querySelector(".say .voice-status")?.textContent || "") && document.querySelector(".say .dictation")?.getAttribute("data-state") === "on"`, 15_000)
+    const limitFrom = Date.now()
+    need(usedCalls === 1, `one request learns that the service is used up, saw ${usedCalls}`)
+    await phone("used-phone-recording", "dark")
+    await shortcut()
+    await cdp1.waitFor("used-up notice at Stop", `document.querySelector(".say .dictation")?.getAttribute("data-state") === "waits" && ${says}.test(document.querySelector(".say .voice-status")?.textContent || "") && !document.querySelector(".say .send").disabled`)
+    await phone("used-phone-waiting-dark", "dark")
+    await phone("used-phone-waiting-light", "light")
+
+    // In a field that is not open, the bar says the same.
+    await cdp1.eval(`location.hash = "settings"`)
+    await cdp1.waitFor("bar for the waiting recording", `${says}.test(document.querySelector(".voice-waiting-bar")?.textContent || "")`)
+    await phone("used-phone-bar", "dark")
+    await cdp1.eval(`location.hash = "w/proj-atlas/chat"`)
+
+    // Reload, network and page events: nothing is asked before the time is over.
+    await cdp1.send("Page.reload")
+    await cdp1.waitFor("notice after reload", `${says}.test(document.querySelector(".say .voice-status")?.textContent || "")`, 20_000)
+    await cdp1.eval(`(() => { window.dispatchEvent(new Event("online")); document.dispatchEvent(new Event("visibilitychange")); })()`)
+    setStt("normal", ["back after the limit"])
+    const callsAtLimit = sttCalls
+    await cdp1.waitFor("text comes by itself when the proxy is back", `document.querySelector(".say textarea").value.toLowerCase().includes("back after the limit")`, 40_000)
+    need(Date.now() - limitFrom >= (USED_SECONDS - 3) * 1000, "asked again before the time was over")
+    need(sttCalls > callsAtLimit && usedCalls === 1, `no request may reach the used-up service again (used-up calls ${usedCalls})`)
+    await cdp1.waitFor("recording attached after the wait", `document.querySelectorAll(".tray li").length === 1 && !document.querySelector(".tray li[data-wrong]")`, 10_000)
+
+    // Sending now stays possible: the recording goes along and the words follow.
+    await clearDraft()
+    setStt("used-up", ["sent before the words"])
+    await shortcut()
+    await cdp1.waitFor("used-up again", `${says}.test(document.querySelector(".say .voice-status")?.textContent || "")`, 15_000)
+    await shortcut()
+    await cdp1.waitFor("send enabled while waiting", `document.querySelector(".say .dictation")?.getAttribute("data-state") === "waits" && !document.querySelector(".say .send").disabled`)
+    const msgs = await cdp1.eval<number>(`document.querySelectorAll(".gchat-msg[data-from=me]").length`)
+    await cdp1.eval(`document.querySelector(".say .send").click()`)
+    await cdp1.waitFor("sent with its recording", `document.querySelectorAll(".gchat-msg[data-from=me]").length > ${msgs} && !!document.querySelector(".gchat-msg[data-from=me]:last-of-type audio, .gchat-msg[data-from=me] audio")`, 10_000)
+    setStt("normal", ["sent before the words"])
+    // The server's own wait must pass before the next tests speak.
+    await cdp1.waitFor("words follow the sent recording", `document.body.textContent.toLowerCase().includes("sent before the words")`, 40_000)
 
     // =========================================================================
     // TEST 5: "Send right away" ON sends automatically after stop

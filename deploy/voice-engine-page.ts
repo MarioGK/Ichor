@@ -358,13 +358,13 @@ async function main() {
     const speechAudio = concatF32(
       makeSilence48(0.4),
       makeSpeech48(1.5, 0.24, 150),
-      makeSilence48(0.7),
+      makeSilence48(2.3),
       makeSpeech48(1.5, 0.24, 180),
-      makeSilence48(0.7),
+      makeSilence48(2.3),
       makeSpeech48(1.5, 0.24, 165),
-      makeSilence48(0.7),
+      makeSilence48(2.3),
       makeSpeech48(1.8, 0.24, 170),
-      makeSilence48(0.7),
+      makeSilence48(2.3),
     )
     const speechWavPath = join(tmp, "speech-48k.wav")
     writeFileSync(speechWavPath, encodeWav(speechAudio, 48_000))
@@ -381,6 +381,7 @@ async function main() {
     const requests: VoiceReq[] = []
     let curInFlight = 0
     let maxInFlight = 0
+    let delayMs = 40
     let outOfOrderMode = true
     let outOfOrderOccurred = false
     let releaseN0: (() => void) | null = null
@@ -440,8 +441,8 @@ async function main() {
           requests.push({ take, n, early, lang, project, room, bytes: raw.byteLength, samples: dec.samples.length, at: Date.now() })
           try {
             if (!early && outOfOrderMode && n === 0 && n0Gate) {
-              // Hold piece 0 until piece 1 finishes (up to 4 s) so piece 0 & 1 overlap and arrive out of order!
-              await Promise.race([n0Gate, Bun.sleep(4_000)])
+              // Hold piece 0 until piece 1 finishes (up to 9 s) so piece 0 & 1 overlap and arrive out of order!
+              await Promise.race([n0Gate, Bun.sleep(9_000)])
             } else if (!early && outOfOrderMode && n === 1) {
               await Bun.sleep(80)
               outOfOrderOccurred = true
@@ -452,7 +453,7 @@ async function main() {
                 { headers: headers("application/json; charset=utf-8") },
               )
             } else {
-              await Bun.sleep(40)
+              await Bun.sleep(delayMs)
             }
             if (!early) finishedOrder.push(n)
             return Response.json(
@@ -533,7 +534,10 @@ async function main() {
     })()`)
 
     // Let Chromium's fake mic play through 3 utterances + pauses (~7.2 s)
-    await Bun.sleep(7_200)
+    for (let i = 0; i < 300; i++) {
+      if (await cdp1.eval<boolean>(`(window.__voice.waiting("owner").find(x => x.field === "chat:p1")?.parts.length ?? 0) >= 2`)) break
+      await Bun.sleep(100)
+    }
 
     await cdp1.eval(`(() => {
       window.__voice.stop();
@@ -706,6 +710,73 @@ async function main() {
     await cdp2.eval(`window.__voice.taken(${JSON.stringify(done2.id)})`)
     await checkNoLeaks(cdp2, "Run 2 after silence/noise + taken()")
     need(pageErrors2.length === 0, `Page errors in Run 2: ${JSON.stringify(pageErrors2)}`)
+
+    // =========================================================================
+    // RUN 3: what a sentence of ~10 s and three minutes of speech cost, and when words appear
+    // =========================================================================
+    resetServerTracking(false)
+    delayMs = 400 // the real proxy answered in 0.33 to 0.54 s
+    const sentence = [makeSpeech48(3.8, 0.24, 150), makeSilence48(0.6), makeSpeech48(3.4, 0.24, 175), makeSilence48(0.6), makeSpeech48(1.8, 0.24, 160)]
+    const longAudio: Float32Array[] = [makeSilence48(0.4)]
+    const cycle: [number, number][] = [[2.2, 0.6], [3.0, 0.7], [1.6, 0.9], [4.0, 0.6], [1.2, 0.8], [2.6, 1.0]]
+    let spoken = 0
+    let total = 0.4
+    for (let i = 0; total < 180; i++) {
+      const [say, pause] = cycle[i % cycle.length]!
+      longAudio.push(makeSpeech48(say, 0.24, 145 + (i % 5) * 10), makeSilence48(pause))
+      spoken += say
+      total += say + pause
+    }
+    const measure = async (name: string, parts: Float32Array[], seconds: number) => {
+      const wav = join(tmp, `${name}.wav`)
+      writeFileSync(wav, encodeWav(concatF32(...parts, makeSilence48(8)), 48_000))
+      const ch = await launchChrome(chromeBin, `${wav}%noloop`, join(tmp, `profile-${name}`))
+      try {
+        const cdp = ch.cdp
+        await cdp.send("Page.enable")
+        await cdp.send("Runtime.enable")
+        await cdp.send("Page.navigate", { url: baseUrl })
+        await waitHarness(cdp)
+        const field = `chat:${name}`
+        const get = `window.__voice.waiting("owner").find(x => x.field === ${JSON.stringify(field)})`
+        await cdp.eval(`(async () => {
+          await window.__voice.start({ field: ${JSON.stringify(field)}, person: "owner", target: { project: "p1" } });
+          const began = performance.now();
+          const look = setInterval(() => {
+            if ((${get})?.parts.length) { window.__firstWords = performance.now() - began; clearInterval(look); }
+          }, 50);
+        })()`)
+        const until = async (what: string, js: string, ms: number) => {
+          for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(100)) if (await cdp.eval<boolean>(js)) return
+          throw new Error(`Timed out: ${what}`)
+        }
+        await until(`${name} recorded`, `((${get})?.seconds ?? 0) >= ${Math.ceil(seconds)}`, (seconds + 30) * 1000)
+        const stoppedAt = Date.now()
+        await cdp.eval(`window.__voice.stop()`)
+        await until(`${name} done`, `(${get})?.state === "done"`, 20_000)
+        const doneMs = Date.now() - stoppedAt
+        // The sound starts 0.4 s into the file.
+        const firstWordsS = (await cdp.eval<number>(`window.__firstWords`)) / 1000 - 0.4
+        const take = await cdp.eval<string>(`(${get}).id`)
+        const mine = requests.filter(r => r.take === take)
+        return { requests: mine.length, previews: mine.filter(r => r.early).length, firstWordsS: Number(firstWordsS.toFixed(1)), doneMs }
+      } finally {
+        ch.cdp.close()
+        ch.proc.kill()
+      }
+    }
+    const [ten, three] = await Promise.all([
+      measure("ten", [makeSilence48(0.4), ...sentence], 11),
+      measure("three-minutes", longAudio, total),
+    ])
+    console.log(`requests: 10 s sentence ${JSON.stringify(ten)}; ${total.toFixed(0)} s with ${spoken.toFixed(0)} s of speech ${JSON.stringify(three)}`)
+    need(ten.requests <= 3, `A sentence of 10 s may cost at most 3 requests, cost ${ten.requests}`)
+    need(three.requests <= Math.floor(spoken / 6), `Three minutes may cost at most one request per 6 s of speech (${Math.floor(spoken / 6)}), cost ${three.requests}`)
+    for (const m of [ten, three]) {
+      need(m.previews <= 1, `At most one preview, got ${m.previews}`)
+      need(m.firstWordsS <= 4.5, `First words after ${m.firstWordsS} s`)
+      need(m.doneMs <= 1_500, `Finished text ${m.doneMs} ms after Stop`)
+    }
 
     console.log(
       `voice-engine-page passed: pieces=${realReqs1.length} maxInFlight=${run1MaxInFlight} ` +

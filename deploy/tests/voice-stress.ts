@@ -23,7 +23,7 @@ import { hide, looksSecret } from "../../src/secret.ts"
 import { FRAME_SAMPLES } from "../../src/web/voice/cut.ts"
 import { closeKeep, isMemoryOnly, listTakes, MEMORY_ONLY_NOTE, readPcm, saveTake } from "../../src/web/voice/keep.ts"
 import * as takeMod from "../../src/web/voice/take.ts"
-import { decodeWav, encodeWav, SAMPLE_RATE } from "../../src/web/voice/wav.ts"
+import { decodeWav, encodeWav, floatToInt16, SAMPLE_RATE } from "../../src/web/voice/wav.ts"
 import { offer } from "../../src/words.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -290,7 +290,7 @@ function concat(...arrays: Float32Array[]): Float32Array {
       }) as unknown as typeof fetch
 
       await takeMod.start({ field: "stress-429", person: "u1", target: { project: "p1" } })
-      emitAudio(concat(makeSilence(0.3), makeSpeech(1.2), makeSilence(0.6), makeSpeech(1.2), makeSilence(0.6), makeSpeech(1.2), makeSilence(0.3)))
+      emitAudio(concat(makeSilence(0.3), makeSpeech(1.2), makeSilence(2.4), makeSpeech(1.2), makeSilence(2.4), makeSpeech(1.2), makeSilence(0.3)))
       takeMod.stop()
 
       for (let i = 0; i < 120; i++) {
@@ -484,13 +484,92 @@ function concat(...arrays: Float32Array[]): Float32Array {
       const v10 = takeMod.waiting("u1").find(x => x.field === "stress-10min")
       need(v10?.state === "done", `10-min rapid dictation did not settle: state=${v10?.state} parts=${v10?.parts.length}`)
       need(maxInFlight <= 2, `10-min dictation exceeded 2 in-flight: ${maxInFlight}`)
-      need(v10.parts.length >= 140 && v10.parts.length <= 160, `Expected ~150 pieces for 10 min speech, got ${v10.parts.length}`)
+      need(v10.parts.length >= 45 && v10.parts.length <= 100, `Expected pieces of ~6-12 s for 10 min speech, got ${v10.parts.length}`)
       need(/time limit/i.test(v10.why ?? ""), `Expected time-limit notice at 10 min, got: ${v10.why}`)
       for (let i = 0; i < v10.parts.length; i++) {
         need(v10.parts[i]!.text === `P${i}`, `10-min piece order mismatch at ${i}: ${v10.parts[i]!.text}`)
       }
       need(receivedCount === v10.parts.length, `Received ${receivedCount} vs parts ${v10.parts.length}`)
       takeMod.taken(v10.id)
+    }
+    // 2g. Used up: nothing is asked before the time is over (also after online and coming back to the
+    //     page), waiting pieces are joined to <= 20 s with every sample once and in order, one tries first.
+    {
+      online = true
+      const sent: { at: number; early: boolean; pcm: Int16Array }[] = []
+      let until = 0
+      let hold: (() => void) | null = null
+      let held = new Promise<void>(r => { hold = r })
+      let tried = false
+      globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const u = new URL(String(input), "http://localhost")
+        const dec = decodeWav(init?.body as Uint8Array)
+        sent.push({ at: Date.now(), early: u.searchParams.get("early") === "1", pcm: floatToInt16(dec.samples) })
+        until ||= Date.now() + 1_500
+        if (Date.now() < until) return Response.json({ wrong: "Used up.", retry: (until - Date.now()) / 1000, used: true }, { status: 429 })
+        if (!tried) {
+          tried = true
+          await held
+        }
+        return Response.json({ text: `Back ${sent.length}.`, lang: "en" })
+      }) as unknown as typeof fetch
+
+      const parts = [makeSilence(0.3)]
+      for (let i = 0; i < 12; i++) parts.push(makeSpeech(4 + (i % 3), 0.16, 140 + i * 6), makeSilence(2.4))
+      const fed = concat(...parts)
+      const fedPcm = floatToInt16(fed)
+      const mine = () => takeMod.waiting("u1").find(x => x.field === "stress-used")
+
+      await takeMod.start({ field: "stress-used", person: "u1", target: { project: "p1" } })
+      emitAudio(fed)
+      for (let i = 0; i < 200 && !mine()?.later; i++) await Bun.sleep(5)
+      need(mine()?.later, "used: true must tell the page when the text can come")
+      takeMod.stop()
+      for (let i = 0; i < 200 && mine()?.state !== "waits"; i++) await Bun.sleep(5)
+      need(mine()?.state === "waits", `used-up take should wait, got ${mine()?.state}`)
+      const before = sent.length
+      for (let i = 0; i < 3; i++) {
+        fireOnline()
+        for (const fn of docListeners.get("visibilitychange") ?? []) fn()
+        await Bun.sleep(100)
+      }
+      need(sent.length === before && Date.now() < until, `asked again before the time was over: ${sent.length - before} requests`)
+
+      for (let i = 0; i < 600 && sent.length === before; i++) await Bun.sleep(5)
+      need(sent.length === before + 1 && sent[before]!.at >= until - 5, `expected one try after the wait, got ${sent.length - before}`)
+      await Bun.sleep(200)
+      need(sent.length === before + 1, "other pieces must wait until the first try succeeded")
+      hold!()
+      for (let i = 0; i < 400 && mine()?.state !== "done"; i++) await Bun.sleep(5)
+      const v = mine()
+      need(v?.state === "done", `used-up take did not finish: ${JSON.stringify(v)}`)
+
+      // The refused attempt is not part of the text: what came after it must hold all the sound once.
+      const good = sent.slice(before).filter(r => !r.early)
+      need(good.length >= 2 && good.length <= 6, `~75 s of waiting sound should join into a few pieces, got ${good.length}`)
+      let from = 0
+      const covered: [number, number][] = []
+      for (const r of good) {
+        need(r.pcm.length <= 20 * SAMPLE_RATE, `joined piece is longer than 20 s: ${r.pcm.length / SAMPLE_RATE}`)
+        let at = -1
+        search: for (let i = from; i + r.pcm.length <= fedPcm.length + 320; i++) {
+          for (let k = 0; k < 4000 && k < r.pcm.length; k++) if (Math.abs((fedPcm[i + k] ?? 0) - r.pcm[k]!) > 1) continue search
+          at = i
+          break
+        }
+        need(at >= 0, "a joined piece is not a later stretch of the recorded sound (lost, doubled or out of order)")
+        for (let k = 0; k < r.pcm.length; k++) need(Math.abs((fedPcm[at + k] ?? 0) - r.pcm[k]!) <= 1, `joined piece differs from the recording at sample ${k}`)
+        covered.push([at, at + r.pcm.length])
+        from = at + r.pcm.length
+      }
+      // Every loud sample lies inside exactly one piece (pieces do not overlap, by "from" above).
+      let c = 0
+      for (let i = 0; i < fedPcm.length; i++) {
+        while (c < covered.length && i >= covered[c]![1]) c++
+        need(Math.abs(fedPcm[i]!) < 200 || (c < covered.length && i >= covered[c]![0]), `spoken sample ${i} was never sent`)
+      }
+      need(v.parts.map(p => p.text).join(" ") === good.map((_, i) => `Back ${before + 1 + i}.`).join(" "), `joined text out of order: ${JSON.stringify(v.parts)}`)
+      takeMod.taken(v.id)
     }
   } finally {
     ;(globalThis as any).window = origWindow
