@@ -1,0 +1,58 @@
+[
+  {
+    "file": "brief.docx",
+    "kind": "word",
+    "codeWord": "AMBER-LANTERN-41",
+    "where": "footnote 1 (word/footnotes.xml)",
+    "how": "LibreOffice Writer 26.8.3.1 in podman debian:trixie-slim converting a FODT document with a heading, bulleted list, table and footnote"
+  },
+  {
+    "file": "budget.xlsx",
+    "kind": "excel",
+    "codeWord": "COBALT-COMPASS-72",
+    "where": "sheet Details, cell B2",
+    "how": "LibreOffice Calc 26.8.3.1 in podman debian:trixie-slim converting a FODS spreadsheet with two sheets (Summary, Details), ISO dates, a SUM formula and boolean yes/no cells"
+  },
+  {
+    "file": "deck.pptx",
+    "kind": "powerpoint",
+    "codeWord": "VELVET-HARBOR-83",
+    "where": "slide 2 speaker notes (ppt/notesSlides/notesSlide2.xml)",
+    "how": "LibreOffice Impress 26.8.3.1 in podman debian:trixie-slim converting a FODP presentation with two slides and speaker notes"
+  },
+  {
+    "file": "guide.pdf",
+    "kind": "pdf",
+    "codeWord": "CEDAR-BEACON-54",
+    "where": "page 2 paragraph",
+    "how": "LibreOffice Writer 26.8.3.1 in podman debian:trixie-slim exporting a two-page FODT document to PDF"
+  },
+  {
+    "file": "orders.csv",
+    "kind": "table",
+    "codeWord": "SAFFRON-QUARTZ-19",
+    "where": "row 2 note column (inside a quoted multi-line cell)",
+    "how": "Written directly as UTF-8 RFC 4180 CSV with quoted commas, escaped double quotes and a newline inside a cell"
+  },
+  {
+    "file": "calc.ts",
+    "kind": "code",
+    "codeWord": "COPPER-PRISM-65",
+    "where": "exported constant SAMPLE_TOKEN",
+    "how": "Written directly as a UTF-8 TypeScript module"
+  },
+  {
+    "file": "bundle.zip",
+    "kind": "zip",
+    "codeWord": "INDIGO-ANCHOR-96",
+    "where": "notes/café-résumé.txt inside folder notes/",
+    "how": "Created with Python zipfile (ZIP_DEFLATED) containing folder notes/, readme.txt and UTF-8 entry notes/café-résumé.txt"
+  },
+  {
+    "file": "locked.pdf",
+    "kind": "pdf",
+    "codeWord": "",
+    "where": "password-protected (user password: open-sesame)",
+    "how": "Encrypted page 1 of guide.pdf with pypdf 7.4.2 (AES-256) so opening without a password fails cleanly"
+  }
+]
