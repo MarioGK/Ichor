@@ -422,7 +422,7 @@ export const SUBJECT_CATALOGUE: Record<SubjectId, PieceEntry<SubjectId>> = {
     name: "drum",
     meaning: "A laced faceted war-drum for heartbeats, rhythmic polling, and live activity pulses.",
     useWhen: "The quest adjusts heartbeat ticks, live polling cadences, or rhythmic activity pulses.",
-    avoidWhen: "The quest is a one-shot cron job (use pendulum).",
+    avoidWhen: "The quest is a one-shot cron job (use calendar).",
     near: ["heartbeat", "pulse", "poll", "polling", "tambor", "pulso", "trommel", "herzschlag"],
   },
   mute: {
@@ -963,6 +963,10 @@ function scoreCatalogue<T extends string>(
   return results
 }
 
+/** Drawn, but too weak at small sizes to be chosen. */
+const NOT_CHOSEN = new Set(["pendulum", "comet", "crate", "port"])
+const CHOSEN_FROM = Object.fromEntries(Object.entries(SUBJECT_CATALOGUE).filter(([id]) => !NOT_CHOSEN.has(id))) as typeof SUBJECT_CATALOGUE
+
 /**
  * Fallback chooser when a Leader did not name a sigil.
  * Matches English, Portuguese, and German words in the catalogue, avoids semantic doubles,
@@ -974,7 +978,7 @@ export function chooseFor(title: string, goal = ""): AutoChoice | "none" {
   const gFold = fold(goal.slice(0, 450))
   if (!tFold && !gFold) return "none"
 
-  const subScores = scoreCatalogue(tFold, gFold, SUBJECT_CATALOGUE)
+  const subScores = scoreCatalogue(tFold, gFold, CHOSEN_FROM)
   const actScores = scoreCatalogue(tFold, gFold, ACT_CATALOGUE)
   const gndScores = scoreCatalogue(tFold, gFold, GROUND_CATALOGUE)
 
@@ -1041,11 +1045,11 @@ export const LEADER_CATALOGUE = [
   "Sound: voice(stt) bell(notify) chime(sfx) ear horn(announce) drum(pulse) mute wave(audio)",
   "Visual: eye mirror(truth/diff) canvas(draw) mask(avatar) banner(logo) prism(theme) film(video) frame(screenshot)",
   "Safety: key(auth) blade(judge/tests) seal(proof) lock(privacy) wall(limits) beacon(health) helm(security) cloak(redact)",
-  "Time: hourglass(eta) chain(order/merge) wheel(rounds) anchor(rollback) pendulum(cron) calendar relay(handoff)",
-  "Speed: bolt(hotpath) wing(light/boot) arrow(shortcut) turbine(cache/pool) comet(stream) spark(fx)",
-  "Data: vault(folder/git) jar(offline) shelf(library) crate(package) crystal(schema) ledger(logs) bucket(upload) flask(migrate)",
+  "Time: hourglass(eta) chain(order/merge) wheel(rounds) anchor(rollback) calendar relay(handoff)",
+  "Speed: bolt(hotpath) wing(light/boot) arrow(shortcut) turbine(cache/pool) spark(fx)",
+  "Data: vault(folder/git) jar(offline) shelf(library) crystal(schema) ledger(logs) bucket(upload) flask(migrate)",
   "Ops: anvil(engine) server crucible(trials) bridge(api) dock(container/env) tower(region) pipe(webhook) antenna(ws)",
-  "Flow & Search: gate(links/proxy) tray(inbox) lens(search) dial(picker) scale(fair) compass road(route) port(plugin)",
+  "Flow & Search: gate(links/proxy) tray(inbox) lens(search) dial(picker) scale(fair) compass road(route)",
   "People, Value & Life: crown(god/reset) hand(owner move) coin(cost/billing) heart(health)",
   "",
   "ACTS (14):",
