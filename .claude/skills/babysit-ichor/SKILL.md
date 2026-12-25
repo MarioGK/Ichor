@@ -24,7 +24,7 @@ When Ichor itself is down, it cannot repair itself. Then, and only then, edit th
 | State | What to do |
 |---|---|
 | `asking` | Compare the plan with what the user wanted. It fits: `ichor go Q`. Something is wrong: `ichor change Q "..."`. A decision about the product, money or deleting data that the user did not make: ask the user |
-| `push?` | Read the evidence in `ichor quest Q`. It proves the wish: `ichor push Q`. Else `ichor add Q "what is missing"` |
+| `push?` | Only when the workspace is set to ask first. A quest of Ichor goes live by itself after the Judge. Read the evidence in `ichor quest Q`. It proves the wish: `ichor push Q`. Else `ichor add Q "what is missing"` |
 | `stuck` | Read `why`, the tasks and the links to their threads in `ichor quest Q`, and look at the thread that failed. Then `ichor add Q "what to do differently"` and `ichor again Q`. After two tries with the same reason tell the user what is wrong |
 | `paused`, `stopped` | Somebody did that on purpose. Ask before you go on |
 

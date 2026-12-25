@@ -174,7 +174,7 @@ export const TaskList = memo(function TaskList({
 
               {t.checked && <div className="task-raw-block">
                 <span className="qp-kicker">What was checked</span>
-                <p className="task-checked"><span className="checked-tag">Checked</span> {t.checked}</p>
+                <p className="task-checked">{!t.checked.startsWith("Nobody else checked it") && <><span className="checked-tag">Checked</span> </>}{t.checked}</p>
               </div>}
 
               {t.why && <div className="task-raw-block why">
