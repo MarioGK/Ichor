@@ -351,12 +351,30 @@ const DATA_DELETE_METHODS = String.raw`(?:delete|Delete|deleteOne|DeleteOne|dele
 
 const DATA_WRITE_METHODS = String.raw`(?:insert|Insert|insertOne|InsertOne|insertMany|InsertMany|insertInto|InsertInto|insertAsync|InsertAsync|create|Create|createOne|CreateOne|createMany|CreateMany|createAsync|CreateAsync|update|Update|updateOne|UpdateOne|updateMany|UpdateMany|updateRange|UpdateRange|updateAsync|UpdateAsync|upsert|Upsert|upsertOne|UpsertOne|upsertMany|UpsertMany|upsertAsync|UpsertAsync|patch|Patch|patchAsync|PatchAsync|replace|Replace|replaceOne|ReplaceOne|replaceAsync|ReplaceAsync|save|Save|saveOne|SaveOne|saveMany|SaveMany|saveAll|SaveAll|saveAsync|SaveAsync|saveChanges|SaveChanges|saveChangesAsync|SaveChangesAsync|persist|Persist|merge|Merge|put|Put|putItem|PutItem|putAsync|PutAsync|write|Write|writeAsync|WriteAsync|set|SET|setex|setEx|SETEX|psetex|PSETEX|setnx|setNx|SETNX|mset|mSet|MSET|msetnx|MSETNX|hset|hSet|HSET|hmset|HMSET|hsetnx|HSETNX|stringSet|StringSet|stringSetAsync|StringSetAsync|hashSet|HashSet|hashSetAsync|HashSetAsync|lpush|LPUSH|rpush|RPUSH|lset|LSET|sadd|SADD|zadd|ZADD|incr|INCR|incrby|INCRBY|decr|DECR|decrby|DECRBY|append|APPEND|expire|EXPIRE|pexpire|PEXPIRE|add|Add|addAsync|AddAsync|addRange|AddRange|addRangeAsync|AddRangeAsync|bulkWrite|BulkWrite|bulkInsert|BulkInsert|bulkUpdate|BulkUpdate|bulkCreate|BulkCreate|findOneAndUpdate|findByIdAndUpdate|findOneAndReplace|updateItem|UpdateItem|batchWrite|BatchWrite|executeUpdate|ExecuteUpdate|executeUpdateAsync|ExecuteUpdateAsync)`
 
-const DATA_CHANGE_LINE_RE = /\b(CREATE\s+TABLE|ALTER\s+TABLE|CREATE\s+(?:UNIQUE\s+)?INDEX|ADD\s+COLUMN|RENAME\s+TABLE|RENAME\s+COLUMN|MODIFY\s+COLUMN|ALTER\s+COLUMN|CREATE\s+TYPE|ALTER\s+TYPE|CREATE\s+SCHEMA|CREATE\s+TRIGGER|INSERT\s+INTO|UPDATE\s+[`"\w.]+\s+SET\b|UPSERT|REPLACE\s+INTO|MERGE\s+INTO|createTable|alterTable|addColumn|renameColumn|changeColumn|addIndex|createIndex|defineTable|defineCollection|pgTable|mysqlTable|sqliteTable|createSchema|op\.create_table|op\.add_column|op\.alter_column|migrations\.CreateModel|migrations\.AddField|migrations\.AlterField|migrations\.RunSQL|migrations\.RunPython|bulkWrite|updateMany|updateOne|findOneAndUpdate|findByIdAndUpdate|replaceOne|insertMany|insertOne|backfill|rewriteRecords?|migrateData|knex\.schema|queryInterface\.(?:createTable|addColumn|changeColumn|renameColumn|bulkInsert|bulkUpdate)|db\.(?:run|exec)\s*\(|sql\.exec\s*\()/i
+const DATA_CHANGE_LINE_RE = /\b(CREATE\s+TABLE|ALTER\s+TABLE|CREATE\s+(?:UNIQUE\s+)?INDEX|ADD\s+COLUMN|RENAME\s+TABLE|RENAME\s+COLUMN|MODIFY\s+COLUMN|ALTER\s+COLUMN|CREATE\s+TYPE|ALTER\s+TYPE|CREATE\s+SCHEMA|CREATE\s+TRIGGER|INSERT\s+INTO|UPDATE\s+[`"\[\w.$]+\s+SET\b|UPSERT|REPLACE\s+INTO|MERGE\s+INTO|createTable|alterTable|addColumn|renameColumn|changeColumn|addIndex|createIndex|defineTable|defineCollection|pgTable|mysqlTable|sqliteTable|createSchema|op\.create_table|op\.add_column|op\.alter_column|migrations\.CreateModel|migrations\.AddField|migrations\.AlterField|migrations\.RunSQL|migrations\.RunPython|bulkWrite|updateMany|updateOne|findOneAndUpdate|findByIdAndUpdate|replaceOne|insertMany|insertOne|insertInto|updateTable|backfill|rewriteRecords?|migrateData|knex\.schema|queryInterface\.(?:createTable|addColumn|changeColumn|renameColumn|bulkInsert|bulkUpdate)|db\.(?:run|exec)\s*\(|sql\.exec\s*\()/i
 
-const DATA_DELETE_LINE_RE = /\b(DROP\s+TABLE|DROP\s+COLUMN|DROP\s+SCHEMA|DROP\s+DATABASE|TRUNCATE\s+(?:TABLE\s+)?[`"\w.]+|DELETE\s+FROM\s+[`"\w.]+|ALTER\s+TABLE\s+[`"\w.]+\s+DROP\b|dropTable|dropColumn|removeColumn|dropSchema|dropCollection|dropDatabase|truncateTable|migrations\.DeleteModel|migrations\.RemoveField|op\.drop_table|op\.drop_column|Schema\.drop(?:IfExists)?|queryInterface\.(?:dropTable|removeColumn)|deleteMany|deleteAll|removeMany|purgeAll|wipeData|deleteRecords?|purgeRecords?|eraseRecords?|destroyAll)\b/i
+const DATA_DELETE_SQL_RE = /\b(DROP\s+(?:TABLE|COLUMN|SCHEMA|DATABASE|INDEX|VIEW|MATERIALIZED\s+VIEW|COLLECTION|TRIGGER|TYPE|CONSTRAINT)\b|TRUNCATE\s+TABLE\b|DELETE\s+(?:LOW_PRIORITY\s+|QUICK\s+|IGNORE\s+)?FROM\b|ALTER\s+TABLE\s+\S+\s+DROP\b)/i
+
+const DATA_DELETE_SQL_UPPER_RE = /\b(?:TRUNCATE\s+(?:ONLY\s+)?[`"\[\w.$]+|DELETE\s+[`"\[\w.]+\s+FROM\b)/
+
+const DATA_DELETE_METHOD_RE = /\b(dropTable|dropColumn|removeColumn|dropSchema|dropCollection|dropDatabase|truncateTable|migrations\.DeleteModel|migrations\.RemoveField|op\.drop_table|op\.drop_column|Schema\.drop(?:IfExists)?|queryInterface\.(?:dropTable|removeColumn)|deleteFrom|deleteOne|deleteMany|deleteAll|deleteById|deleteByIds|deleteWhere|delete_by_id|delete_many|delete_all|destroyAll|destroy_all|bulkDelete|bulkDestroy|softDelete|nativeDelete|newDelete|executeDelete(?:Async)?|findOneAndDelete|findByIdAndDelete|findOneAndRemove|findByIdAndRemove|removeMany|removeAll|removeRange|deleteDoc|purgeAll|wipeData|deleteRecords?|purgeRecords?|eraseRecords?|deleteOrders?|removeOrders?|purgeOrders?)\b/i
+
+const DATA_DELETE_RECEIVER_RE = /\b(?:[a-zA-Z_]\w*(?:Db|Database|Store|Storage|Repo|Repository|Dao|Collection|Table|Model|Prisma|Drizzle|Knex|Supabase|Firestore|Mongo|Mongoose|Sqlite|Dynamo|DbContext|DataContext|Tx|Trx|Txn)|db|database|tx|trx|txn|sql|knex|prisma|drizzle|orm|store|storage|collection|coll|col|table|repo|repository|dao|entityManager|em|queryBuilder|qb|supabase|firestore|mongo|mongoose|sqlite|pg|pool|conn|connection|cursor|session|diesel|dbClient|docClient|sqlClient|pgClient|mongoClient|terrascale|orders)\s*(?:\([^)]*\))?\s*(?:\.|::|->)\s*(?:[a-zA-Z_]\w*(?:\([^)]*\))?\s*(?:\.|::|->)\s*){0,2}(?:delete|del|remove|destroy|purge|truncate|wipe|drop|erase)\s*\(/i
+
+const DATA_DELETE_CHAIN_RE = /(?:\.|::|->)\s*(?:where|andWhere|orWhere|filter|filter_by|from|eq|neq|in|match|table|all)\s*\([^)]*\)\s*(?:\.|->)\s*(?:delete|del|delete_all|destroy|destroy_all|remove)\s*\(/i
+
+const DATA_DELETE_MODEL_RE = /\b(?!Map\b|Set\b|WeakMap\b|WeakSet\b|Reflect\b|Object\b|Array\b|Headers\b|FormData\b|URLSearchParams\b|Caches\b|Cache\b|Document\b|Element\b|Node\b|Window\b|Console\b)[A-Z][A-Za-z0-9_]*(?:\.|::)(?:delete|destroy|del|delete_all|destroy_all)\s*\(/
+
+const DATA_DELETE_BARE_DEL_RE = /(?<![.\w])del\s*\(\s*["'`]/
 
 const DATA_DELETE_RES: readonly RegExp[] = [
-  DATA_DELETE_LINE_RE,
+  DATA_DELETE_SQL_RE,
+  DATA_DELETE_SQL_UPPER_RE,
+  DATA_DELETE_METHOD_RE,
+  DATA_DELETE_RECEIVER_RE,
+  DATA_DELETE_CHAIN_RE,
+  DATA_DELETE_MODEL_RE,
+  DATA_DELETE_BARE_DEL_RE,
   /\b(?:ExecuteDelete(?:Async)?|RemoveRange|BulkDelete(?:Async)?|DeleteById(?:Async)?|FindOneAndDelete|FindByIdAndDelete|FindOneAndRemove|FindByIdAndRemove)\s*\(/i,
   new RegExp(String.raw`${DATA_CHAIN}\.${DATA_DELETE_METHODS}(?:<[^<>\r\n]*>)?\s*\(`),
   new RegExp(String.raw`\.collection\s*${CALL_ARGS}${CHAIN_SEG}{0,2}\.(?:delete|deleteOne|deleteMany|remove|removeOne|removeMany|drop|truncate|purge|destroy|del)\s*\(`, "i"),
@@ -364,9 +382,15 @@ const DATA_DELETE_RES: readonly RegExp[] = [
   /(?:^|[^.\w$])remove(?:<[^<>\r\n]*>)?\s*\(\s*["'`][a-z_][a-z0-9_-]*["'`]\s*,/,
 ]
 
+function matchesDataDelete(text: string): boolean {
+  return DATA_DELETE_RES.some(re => re.test(text))
+}
+
 const DATA_CHANGE_RES: readonly RegExp[] = [
   DATA_CHANGE_LINE_RE,
   /\b(?:SaveChanges(?:Async)?|ExecuteUpdate(?:Async)?|AddRange(?:Async)?|UpdateRange|BulkInsert(?:Async)?|BulkUpdate(?:Async)?|BulkMerge(?:Async)?|SaveOrUpdate(?:Async)?|SaveAndFlush)\s*\(/i,
+  /\bsession\s*\.\s*(?:add|add_all|merge|commit)\s*\(/i,
+  /\bknex\s*\([^)]*\)\s*(?:\.\s*[a-zA-Z_]\w*\s*\([^)]*\)\s*)*\.\s*(?:insert|update)\s*\(/i,
   new RegExp(String.raw`${DATA_CHAIN}\.${DATA_WRITE_METHODS}(?:<[^<>\r\n]*>)?\s*\(`),
   new RegExp(String.raw`\.collection\s*${CALL_ARGS}${CHAIN_SEG}{0,2}\.(?:insert|insertOne|insertMany|create|createOne|createMany|update|updateOne|updateMany|upsert|patch|replace|replaceOne|save|put|set|add|write|bulkWrite)\s*\(`, "i"),
   /\.objects\b[^\r\n;]*\.(?:create|update|bulk_create|bulk_update|get_or_create|update_or_create)\s*\(/,
@@ -379,7 +403,7 @@ const DATA_UNSURE_RES: readonly RegExp[] = [
   /\.objects\s*\./,
   /(?:^|[^.\w$])(?:knex|drizzle)\s*\(/,
   /(?:^|[^.\w$])(?:sql|db)\s*`/,
-  /\b(?:pool|conn|connection|cursor|stmt|statement)\s*\.\s*(?:query|execute|executemany|exec|run|all|get|prepare)\s*\(/i,
+  /\b(?:pool|conn|connection|cursor|stmt|statement|session)\s*\.\s*(?:query|execute|executemany|exec|run|all|get|prepare)\s*\(/i,
   /\bnew\s+(?:Database|PrismaClient|Pool|MongoClient|Redis|SupabaseClient|DynamoDBClient|DataSource)\s*\(/,
   /(?:^|[^.\w$])[a-z]\w*(?:Store|Storage|Repo|Repository|Database|Db)\s*\(/,
 ]
@@ -418,7 +442,7 @@ function lineMatchesAreas(line: string, isDataPath = false): LineMatch {
     areas.push("signin")
   }
   const deletesData =
-    DATA_DELETE_RES.some(re => re.test(line))
+    matchesDataDelete(line)
     || (FS_DELETE_CALL_RE.test(line) && (isDataPath || hasDataPathHint(line)))
   const writesData =
     !deletesData && (
@@ -567,13 +591,22 @@ export function analyzeChanges(input: TouchInput): QuestNotice {
       }
     }
 
-    // Strong line signs (added and removed).
+    // Strong line signs (added and removed, plus multi-line SQL/ORM chains).
     if (!isDep) {
       scanLines(added, isDataPath, hit => {
         for (const area of hit.areas) markYes(area, path)
         for (const area of hit.unsureAreas) markUnsure(area, DATA_UNSURE_REASON, path)
         if (hit.deletesData) dataDeleted = true
       })
+      if (added.length > 1) {
+        const addedBlock = added.join("\n")
+        if (matchesDataDelete(addedBlock)) {
+          markYes("data", path)
+          dataDeleted = true
+        } else if (DATA_CHANGE_LINE_RE.test(addedBlock)) {
+          markYes("data", path)
+        }
+      }
       scanLines(removed, isDataPath, hit => {
         for (const area of hit.areas) markYes(area, path)
         for (const area of hit.unsureAreas) markUnsure(area, DATA_UNSURE_REASON, path)
@@ -585,6 +618,12 @@ export function analyzeChanges(input: TouchInput): QuestNotice {
           const fieldName = line.trim().split(/\s+/)[0]
           const stillPresent = fieldName && added.some(a => a.trim().startsWith(`${fieldName} `) || a.trim().startsWith(`${fieldName}\t`))
           if (!stillPresent) dataDeleted = true
+        }
+      }
+      if (removed.length > 1) {
+        const removedBlock = removed.join("\n")
+        if (matchesDataDelete(removedBlock) || DATA_CHANGE_LINE_RE.test(removedBlock)) {
+          markYes("data", path)
         }
       }
     }
@@ -669,10 +708,14 @@ if ! base=$(git merge-base "origin/$MAIN" "$target" 2>/dev/null); then
   echo "@err merge-base failed"
   exit 0
 fi
+if ! base_tree=$(git rev-parse -q --verify "$base^{tree}" 2>/dev/null) || ! commit_tree=$(git rev-parse -q --verify "$target^{tree}" 2>/dev/null); then
+  echo "@err tree not found"
+  exit 0
+fi
 if [ "$target" = "$base" ]; then
-  echo "@same 1"
-else
-  echo "@same 0"
+  echo "@same_base"
+elif [ "$base_tree" != "$commit_tree" ]; then
+  echo "@trees_differ"
 fi
 
 b64() { printf '%s' "$1" | base64 | tr -d '\\r\\n'; }
@@ -685,7 +728,7 @@ trap 'rm -f "$tmpn" "$tmpf" "$tmpd" "$tmpd.cut" "$tmpg"' EXIT
 
 # 1. Numstat (NUL-delimited) to detect binary files cleanly.
 set +e
-git diff -M --numstat -z "$base" "$target" 2>/dev/null | head -c 262145 > "$tmpn"
+git diff --no-textconv -M --numstat -z "$base" "$target" 2>/dev/null | head -c 262145 > "$tmpn"
 g_rc=\${PIPESTATUS[0]}
 h_rc=\${PIPESTATUS[1]}
 set -e
@@ -700,7 +743,7 @@ else
   printf '@numstat %s\\n' "$(base64 < "$tmpn" | tr -d '\\r\\n')"
 fi
 
-# 2. Name-status (NUL-delimited) with bounded file count.
+# 2. Name-status (NUL-delimited) with explicit exit-code check and bounded file count.
 set +e
 git diff -M --name-status -z "$base" "$target" 2>/dev/null | head -c 262145 > "$tmpf"
 g_rc=\${PIPESTATUS[0]}
@@ -764,7 +807,7 @@ for i in "\${!paths[@]}"; do
       diff_paths=("$np")
     fi
     set +e
-    git --literal-pathspecs diff -M --no-ext-diff -U0 --no-color "$base" "$target" -- "\${diff_paths[@]}" 2>/dev/null | head -c "$((MAX_FILE_DIFF + 1))" > "$tmpd"
+    git -c core.quotePath=false --literal-pathspecs diff --no-textconv -M --no-ext-diff -U0 --no-color "$base" "$target" -- "\${diff_paths[@]}" 2>/dev/null | head -c "$((MAX_FILE_DIFF + 1))" > "$tmpd"
     g_rc=\${PIPESTATUS[0]}
     h_rc=\${PIPESTATUS[1]}
     set -e
@@ -839,7 +882,7 @@ for i in "\${!paths[@]}"; do
           gsz=$(wc -c < "$tmpg" | tr -d '[:space:]')
           if [ "$gh_rc" -ne 0 ] || { [ "$gsz" -le 65536 ] && [ "$gg_rc" -gt 1 ]; }; then
             echo "@cut grep"
-          else
+          elif [ "$gsz" -gt 0 ]; then
             hits=0
             while IFS= read -r -d '' hit; do
               clean_hit="\${hit#"$target:"}"
@@ -886,11 +929,15 @@ function parseDiffChunk(text: string): { added: string[]; removed: string[]; bin
   const removed: string[] = []
   let binary = false
   for (const line of text.split(/\r?\n/)) {
-    if (line.startsWith("Binary files ") && line.endsWith(" differ")) {
+    if ((line.startsWith("Binary files ") || line.startsWith("Files ")) && line.endsWith(" differ")) {
       binary = true
       continue
     }
     if (line === "GIT binary patch") {
+      binary = true
+      continue
+    }
+    if (/^(?:new file|deleted file|old|new) mode (?:120000|160000)$/.test(line)) {
       binary = true
       continue
     }
@@ -918,14 +965,25 @@ export async function readTouched(p: Project, commit: string): Promise<ReadTouch
   if (!r.ok || !/^@done$/m.test(r.out)) return { ok: false, err: hide(r.err || "Git failed to read changes.").slice(0, 200) }
 
   let incomplete: string | undefined
+  let sameBase = false
+  let treesDiffer = false
   let binaryPaths = new Set<string>()
   const byIdx = new Map<number, ChangedFile>()
-  const sameCommit = /^@same 1$/m.test(r.out)
 
   for (const line of r.out.split("\n")) {
+    if (line === "@same_base") {
+      sameBase = true
+      incomplete ??= "Could not compare this commit against the live branch."
+      continue
+    }
+    if (line === "@trees_differ") {
+      treesDiffer = true
+      continue
+    }
     if (line.startsWith("@cut ")) {
       const why = line.slice(5).trim()
       if (why === "files" || why === "numstat") incomplete ??= "Too many files changed to read completely."
+      else if (why === "unreadable") incomplete ??= "Could not read all changes from Git."
       else if (why === "grep") incomplete ??= "Could not check which files use the changed code."
       else incomplete ??= "The diff was too large to read completely."
       continue
@@ -979,8 +1037,19 @@ export async function readTouched(p: Project, commit: string): Promise<ReadTouch
   }
 
   const files = [...byIdx.entries()].sort((a, b) => a[0] - b[0]).map(([, f]) => f)
-  if (files.length === 0 && !sameCommit) {
+  if (files.length === 0 && !sameBase) {
     return { ok: false, err: "No changed files could be read for this commit." }
+  }
+  if (treesDiffer && files.length === 0) {
+    incomplete ??= "Could not read all changed files from Git."
+  }
+  for (const f of files) {
+    if (f.status === "T" || f.status === "U" || f.status === "X") {
+      f.binary = true
+    } else if (!f.binary && !f.truncated && f.added === undefined && f.removed === undefined) {
+      f.truncated = true
+      incomplete ??= "Could not read all changes from Git."
+    }
   }
   return { ok: true, notice: analyzeChanges({ commit, files, incomplete }) }
 }
