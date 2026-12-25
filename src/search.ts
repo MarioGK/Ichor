@@ -1,6 +1,7 @@
 /** Fast in-memory search over a workspace's messages, quests, tasks, results, tavern and memory. */
 import type { Me } from "./auth.ts"
 import { seen } from "./member.ts"
+import { scrubEngineText } from "./owner-view.ts"
 import { partOf } from "./shared.ts"
 import { all, get } from "./store.ts"
 import type { Docs, Kind, Leader, Message, Project, Quest, Task, Tavern, User } from "./types.ts"
@@ -48,9 +49,11 @@ type LeaderMemNorm = { id: string; text: string; norm: string; at: number }
 type LeaderSkillNorm = { id: string; name: string; text: string; normName: string; normBody: string; combined: string; at: number }
 const leaderCache = new WeakMap<Leader, { memories: LeaderMemNorm[]; skills: LeaderSkillNorm[] }>()
 
+const shownMessageText = (m: Message) => m.from === "god" ? scrubEngineText(m.text) : m.text
+
 const normMessage = (m: Message) => {
   let n = messageCache.get(m)
-  if (n === undefined) messageCache.set(m, n = fold(m.text))
+  if (n === undefined) messageCache.set(m, n = fold(shownMessageText(m)))
   return n
 }
 
@@ -301,7 +304,7 @@ export function search(me: Me, x: { project?: string; text: string }): Hit[] {
         project: m.project,
         ...(m.quest && { quest: m.quest }),
         title: messageTitle(m, me.id),
-        raw: m.text,
+        raw: shownMessageText(m),
         rank: 1,
         at: m.at,
       })

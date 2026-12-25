@@ -642,6 +642,7 @@ function RentSection({
       )}
 
       {state?.why && !state.halted && <p className="sv-m-error">{state.why}</p>}
+      {live.project.filter(p => !p.archived).flatMap(p => [settings?.rents?.[p.id]?.state?.why, settings?.rents?.[p.id]?.key?.why].filter(Boolean).map(w => <p key={`${p.id} ${w}`} className="sv-m-error">{p.name}: {w}</p>))}
 
       <label className="sv-rent-toggle switch">
         <span>Rent machines when yours are full</span>

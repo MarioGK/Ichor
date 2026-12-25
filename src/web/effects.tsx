@@ -5,9 +5,10 @@ import { feel, feelStats, resetFeelStats, vibrate, vibrateMoment } from "./effec
 import { met, metMoment } from "./effects/met.ts"
 import { prefs, reducedMotion, savePrefs, subscribePrefs } from "./effects/prefs.ts"
 import { noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound.ts"
+import { playWhenBack } from "./effects/back.ts"
 import { announceQuiet, dismissOffer, engineStatus, feastUiSnapshot, sampleMoment, subscribeFeastUi, triggerMoment } from "./effects/stage.ts"
 import { MOMENTS, MOVE_FEELS, wordsFor, type MomentDetail, type MomentName, type MoveFeel, type Prefs, type Strength } from "./effects/types.ts"
-import { currentFeast, onFeastUpdate, onHello, onMoment, order } from "./live.ts"
+import { currentFeast, onFeastUpdate, onHello, onMoment, order, questsHeard } from "./live.ts"
 
 export {
   feel,
@@ -34,7 +35,7 @@ export type { MomentDetail, MomentName, MoveFeel, Prefs, Strength }
 
 // --- Unseen deliveries & live moment wiring ---
 
-type PendingDelivery = { id: string; n?: number; title?: string; ended?: number }
+type PendingDelivery = { id: string; project?: string; n?: number; title?: string; ended?: number }
 
 let pendingDeliveries: PendingDelivery[] = []
 let localFeast = -1
@@ -68,6 +69,7 @@ function flushDeliveries(past = false) {
   const detail: MomentDetail = {
     name: "delivered",
     questId: primary.id,
+    project: primary.project,
     questIds: list.map(d => d.id),
     questN: primary.n,
     questTitle: primary.title,
@@ -103,12 +105,12 @@ onHello(({ reconnect, feast, delivered, newlyDelivered }) => {
   const unseen = delivered.filter(
     (q: Quest) => typeof q.ended === "number" && q.ended > cutoff && !bloomedIds.has(q.id),
   )
-  for (const q of unseen) addPending({ id: q.id, n: q.n, title: q.title, ended: q.ended })
+  for (const q of unseen) addPending({ id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended })
 
   if (reconnect) {
     for (const q of newlyDelivered) {
       if (!bloomedIds.has(q.id) && (typeof q.ended !== "number" || q.ended > cutoff)) {
-        addPending({ id: q.id, n: q.n, title: q.title, ended: q.ended })
+        addPending({ id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended })
       }
     }
   }
@@ -129,7 +131,7 @@ onMoment((m: MomentDetail) => {
     const cutoff = Math.max(f ?? -1, localFeast)
     if (bloomedIds.has(id)) return
     if (typeof m.ended === "number" && m.ended <= cutoff) return
-    addPending({ id, n: m.questN, title: m.questTitle, ended: m.ended })
+    addPending({ id, project: m.project, n: m.questN, title: m.questTitle, ended: m.ended })
     flushDeliveries()
     return
   }
@@ -141,6 +143,8 @@ if (typeof document !== "undefined") {
     if (!document.hidden && pendingDeliveries.length) flushDeliveries(true)
   })
 }
+
+if (typeof document !== "undefined") playWhenBack(questsHeard)
 
 // Read-only diagnostic helper on window for automated verification (no listeners or resources held).
 declare global {

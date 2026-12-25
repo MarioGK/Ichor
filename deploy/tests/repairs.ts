@@ -379,7 +379,7 @@ eq(planLimits({
     `Judge prompt must check every wish and test to the end even after finding a fault:\n${out}`)
   need(/"must": it is broken in normal use, unsafe, untrue, loses data, or a wish is not met/i.test(out) && /only a real fault stops a quest/i.test(out) && /whole check of the repository runs after it is live/i.test(out),
     `Judge prompt must stop only real faults, and say who runs the whole check:\n${out}`)
-  need(/Everything else is "later"/i.test(out) && /several rare/i.test(out),
+  need(/Everything else is "later"/i.test(out) && /rare conditions/i.test(out),
     `Judge prompt must put multi-rare-condition faults in later:\n${out}`)
   need(!/when unsure, use/i.test(out), `Judge prompt must NOT contain 'When unsure, use must':\n${out}`)
   need(!/ALWAYS\s+"?must"?/i.test(out), `Judge prompt must NOT contain 'ALWAYS must, however small':\n${out}`)

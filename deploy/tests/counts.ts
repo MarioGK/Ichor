@@ -691,7 +691,7 @@ function readBoardNumbers(html: string): {
   suggestionsCount: number
 } {
   const tabCount = (group: string) => {
-    const m = html.match(new RegExp(`data-group="${group}"[^>]*>(?:(?!<\\/button>)[\\s\\S])*?<span class="gb-ftab-n"[^>]*>(\\d+)<`, "i"))
+    const m = html.match(new RegExp(`data-group="${group}"[^>]*>(?:(?!<\\/button>)[\\s\\S])*?<span class="gb-ftab-n"[^>]*>(?:<[^>]+>)*(\\d+)<`, "i"))
     return m ? Number(m[1]) : 0
   }
   const summaryText = stripTags(extractByClass(html, "gb-summary-line"))

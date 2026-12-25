@@ -5,6 +5,7 @@ import type { Hit } from "../search.ts"
 import { isOwner } from "../rights.ts"
 import { hide } from "../secret.ts"
 import type { Change, Docs, Kind, Leader, Message, Project, Quest, Task, User } from "../types.ts"
+import { leaderMoments, questMoments, taskMoments } from "./effects/happened.ts"
 import type { MomentDetail } from "./effects/types.ts"
 import { attach, hasVolatile, HIDDEN_NOTICE, onClose, onGot, onHello as onOutboxHello, onRefused } from "./outbox.ts"
 import type { MemberQuota } from "../quota-member.ts"
@@ -93,6 +94,8 @@ const subscribeQuestTasks = (questId: string) => (f: () => void) => {
 }
 const snapshot = () => now
 export const liveSnapshot = snapshot
+/** The quests as last heard, also when the page has not drawn them yet. */
+export const questsHeard = () => maps.quest.values()
 export const onLive = subscribe
 export const useLive = () => useSyncExternalStore(subscribe, snapshot, snapshot)
 export const useAllTasks = () => useSyncExternalStore(subscribeAllTasks, () => allTasks, () => allTasks)
@@ -311,54 +314,6 @@ function emitMoment(m: MomentDetail) {
   for (const f of momentListeners) f(m)
 }
 
-function compareQuest(old: Quest | undefined, q: Quest) {
-  const leaderName = q.hero ? maps.leader.get(q.hero)?.name : undefined
-  if (!old) {
-    emitMoment({ name: "posted", questId: q.id, questN: q.n, questTitle: q.title })
-    if (q.state === "planning") {
-      emitMoment({ name: "taken", questId: q.id, questN: q.n, questTitle: q.title, leaderId: q.hero, leaderName })
-    } else if (q.state === "delivered") {
-      emitMoment({ name: "delivered", questId: q.id, questN: q.n, questTitle: q.title, ended: q.ended, delivery: true })
-    }
-    return
-  }
-  if (old.state === "posted" && q.state === "planning") {
-    emitMoment({ name: "taken", questId: q.id, questN: q.n, questTitle: q.title, leaderId: q.hero, leaderName })
-  }
-  if (old.state !== "judging" && q.state === "judging") {
-    emitMoment({ name: "judge", questId: q.id, questN: q.n, questTitle: q.title })
-  }
-  if (old.state === "judging" && q.state === "working") {
-    emitMoment({ name: "back", questId: q.id, questN: q.n, questTitle: q.title })
-  }
-  if (old.state !== "asking" && q.state === "asking") {
-    emitMoment({ name: "asks", questId: q.id, questN: q.n, questTitle: q.title, why: q.why })
-  }
-  if (old.state === "judging" && (q.state === "push?" || q.state === "pushing")) {
-    emitMoment({ name: "passed", questId: q.id, questN: q.n, questTitle: q.title })
-  }
-  if (old.state !== "delivered" && q.state === "delivered") {
-    emitMoment({ name: "delivered", questId: q.id, questN: q.n, questTitle: q.title, ended: q.ended, delivery: true })
-  }
-  if (old.state !== "stuck" && q.state === "stuck") {
-    emitMoment({ name: "stuck", questId: q.id, questN: q.n, questTitle: q.title, why: q.why })
-  }
-}
-
-function compareTask(old: Task | undefined, t: Task) {
-  if (old?.state !== "done" && t.state === "done") {
-    const q = maps.quest.get(t.quest)
-    emitMoment({ name: "task", questId: t.quest, questN: q?.n, taskN: t.n, taskTitle: t.title })
-  }
-}
-
-function compareLeader(old: Leader | undefined, l: Leader) {
-  if (old && l.level > old.level) {
-    const questId = l.quest ?? old.quest ?? l.done?.at(-1)
-    emitMoment({ name: "level", leaderId: l.id, leaderName: l.name, level: l.level, questId })
-  }
-}
-
 /** What else must not be cut off by loading a new version, such as a file on its way up. */
 export const holds = new Set<() => boolean>()
 
@@ -547,9 +502,10 @@ function take(m: Incoming) {
         refreshMarks()
       }
       if (greeted) {
-        if (m.kind === "quest") compareQuest(old as Quest | undefined, m.doc)
-        else if (m.kind === "task") compareTask(old as Task | undefined, m.doc)
-        else if (m.kind === "leader") compareLeader(old as Leader | undefined, m.doc)
+        const moments = m.kind === "quest" ? questMoments(old as Quest | undefined, m.doc, maps.quest.values(), m.doc.hero ? maps.leader.get(m.doc.hero)?.name : undefined)
+          : m.kind === "task" ? taskMoments(old as Task | undefined, m.doc, maps.quest.get(m.doc.quest), [...maps.task.values()].filter(t => t.quest === m.doc.quest))
+          : m.kind === "leader" ? leaderMoments(old as Leader | undefined, m.doc) : []
+        for (const x of moments) emitMoment(x)
       }
     }
     dirty.add(m.kind)
@@ -574,7 +530,7 @@ function anew() {
   const socket = ws
   ws = undefined
   try { socket?.close() } catch {}
-  onClose(); dropAnswers(); tries = 0; open()
+  onClose(); unanswered(); tries = 0; open()
 }
 
 function open() {
@@ -590,7 +546,7 @@ function open() {
     clearTimeout(slow)
     if (ws !== socket) return
     onClose()
-    dropAnswers()
+    unanswered()
     dropAsked()
     set({ state: "closed" })
     // A socket does not say why it was refused; a plain request does.
@@ -650,7 +606,7 @@ export function order(name: string, x: object = {}) {
 export type Answer = { ok: true } | { ok: false; why: string; offline?: boolean }
 const answers = new Map<string, (a: Answer) => void>()
 let acks = 0
-const dropAnswers = () => { for (const f of [...answers.values()]) f({ ok: false, why: "No connection.", offline: true }) }
+const unanswered = () => { for (const f of [...answers.values()]) f({ ok: false, why: "No connection.", offline: true }) }
 
 /** Sends an order and waits for what Ichor says to it. A refusal is told only here, not in the general notice. */
 export function change(name: string, x: object = {}, ms = 8_000): Promise<Answer> {
