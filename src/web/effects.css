@@ -45,16 +45,26 @@
 
 #effect[data-name="asks"] .effect-words,
 #effect[data-name="stuck"] .effect-words,
-#effect[data-name="level"] .effect-words {
+#effect[data-name="level"] .effect-words,
+#effect[data-name="streak"] .effect-words {
   border-color: rgba(242, 182, 50, 0.7);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55), 0 0 22px -6px rgba(242, 182, 50, 0.55);
 }
 
 #effect[data-theme="light"][data-name="asks"] .effect-words,
 #effect[data-theme="light"][data-name="stuck"] .effect-words,
-#effect[data-theme="light"][data-name="level"] .effect-words {
+#effect[data-theme="light"][data-name="level"] .effect-words,
+#effect[data-theme="light"][data-name="streak"] .effect-words {
   border-color: rgba(184, 116, 0, 0.5);
   box-shadow: 0 6px 22px rgba(21, 23, 29, 0.14), 0 0 18px -6px rgba(184, 116, 0, 0.28);
+}
+
+#effect[data-name="healed"] .effect-words {
+  border-color: rgba(94, 203, 152, 0.65);
+}
+
+#effect[data-theme="light"][data-name="healed"] .effect-words {
+  border-color: rgba(10, 104, 64, 0.5);
 }
 
 #effect .effect-words[data-sr-only] {
