@@ -13,15 +13,27 @@ export { renderSculpt, vacantBeingSvg } from "./render.ts"
  * Compact roster index: maps each being id -> pack chunk (and 1-based slot order).
  * Sculpt paths stay out of the first-page bundle until their pack is loaded on demand.
  */
-export const BEING_PACKS: readonly PackId[] = ["p1", "p2", "p3", "p4", "p5", "p6"] as const
+export const BEING_PACKS: readonly PackId[] = [
+  "p1", "p2", "p3", "p4", "p5", "p6",
+  "p7", "p8", "p9", "p10",
+  "p11", "p12", "p13", "p14",
+] as const
 
-const PACK_MANIFEST: Readonly<Partial<Record<PackId, readonly string[]>>> = {
+const PACK_MANIFEST: Readonly<Record<PackId, readonly string[]>> = {
   p1: ["sable", "vesper", "cowl", "kabuto", "kestrel", "corvus", "trick", "ash", "baba", "porcelain", "bastion", "quarry"],
   p2: ["fenris", "bramble", "kiln", "flare", "shrike", "marrow", "scythe", "cinder", "viper", "gable", "veil", "scorn"],
   p3: ["dredge", "sutur", "pierrot", "doge", "templar", "joust", "kraken", "angler", "nautil", "mire", "pupa", "rivet"],
   p4: ["midas", "widow", "cantor", "flagel", "doll", "lull", "wight", "banshee", "scare", "bogey", "rift", "lich"],
   p5: ["trapper", "druid", "tempest", "crag", "relic", "cleaver", "boar", "stryx", "roc", "hornet", "locust", "rune"],
   p6: ["bell", "censer", "noon", "stoker", "czar", "vein", "pyre", "slag", "bore", "weft", "trench", "tusk"],
+  p7: ["hussar", "sallet", "punch", "empress", "ursa", "ferry", "ram", "crane", "condor", "salam", "reven"],
+  p8: ["valkyr", "kettle", "barbut", "mummer", "moose", "wyrm", "crest", "ifrit", "ghoul"],
+  p9: ["burgon", "reeve", "zanni", "sabre", "vixen", "hoopoe", "drake", "lament", "marion"],
+  p10: ["raja", "tyrant", "vulcan", "bascin", "glaive", "jackal", "ibex", "bubo", "mantic"],
+  p11: ["sibyl", "gauze", "medusa", "shroud", "pincer", "chitin", "cetus", "moray", "hare", "jack"],
+  p12: ["trepan", "fetter", "volit", "darter", "brood", "scorp", "ratchet", "steed"],
+  p13: ["maris", "vault", "abbot", "blight", "kelpie", "spout", "shears", "chatter"],
+  p14: ["hunch", "lector", "brine", "laurel", "fugue", "graft", "teuth", "goliath", "vane", "grin"],
 }
 
 export const BEING_IDS: readonly string[] = BEING_PACKS.flatMap((p) => PACK_MANIFEST[p] ?? [])
@@ -56,7 +68,14 @@ export async function loadBeingPack(packId: PackId): Promise<BeingPack> {
         case "p4": { const m = await import("./packs/p4.ts"); registerBeingPack(m.PACK_P4); return m.PACK_P4 }
         case "p5": { const m = await import("./packs/p5.ts"); registerBeingPack(m.PACK_P5); return m.PACK_P5 }
         case "p6": { const m = await import("./packs/p6.ts"); registerBeingPack(m.PACK_P6); return m.PACK_P6 }
-        default: throw new Error(`Unknown being pack: ${packId}`)
+        case "p7": { const m = await import("./packs/p7.ts"); registerBeingPack(m.PACK_P7); return m.PACK_P7 }
+        case "p8": { const m = await import("./packs/p8.ts"); registerBeingPack(m.PACK_P8); return m.PACK_P8 }
+        case "p9": { const m = await import("./packs/p9.ts"); registerBeingPack(m.PACK_P9); return m.PACK_P9 }
+        case "p10": { const m = await import("./packs/p10.ts"); registerBeingPack(m.PACK_P10); return m.PACK_P10 }
+        case "p11": { const m = await import("./packs/p11.ts"); registerBeingPack(m.PACK_P11); return m.PACK_P11 }
+        case "p12": { const m = await import("./packs/p12.ts"); registerBeingPack(m.PACK_P12); return m.PACK_P12 }
+        case "p13": { const m = await import("./packs/p13.ts"); registerBeingPack(m.PACK_P13); return m.PACK_P13 }
+        case "p14": { const m = await import("./packs/p14.ts"); registerBeingPack(m.PACK_P14); return m.PACK_P14 }
       }
     })()
     LOADED_PACKS.set(packId, pending)
