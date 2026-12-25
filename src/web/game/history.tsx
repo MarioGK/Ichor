@@ -25,12 +25,9 @@ import {
   CountUp,
   Empty,
   Glyph,
-  Plate,
-  Stats,
   Tabs,
   Tag,
   Tip,
-  type Stat,
   type Tone,
 } from "./kit.tsx"
 
@@ -41,7 +38,7 @@ const questStateWords: Record<QuestState, string> = {
   planning: "Planning",
   asking: "Waits for your Go",
   working: "At work",
-  judging: "Trial by the Judge",
+  judging: "With the Angel",
   pushing: "Pushing",
   "push?": "Ready to push",
   going: "Going live",
@@ -49,6 +46,18 @@ const questStateWords: Record<QuestState, string> = {
   stopped: "Stopped",
   stuck: "Stuck",
   paused: "Paused",
+}
+
+/** User-facing phase name: the owner renamed judging to "With the Angel". */
+function partLabel(p: Part): string {
+  return p === "judging" ? "With the Angel" : partWords[p]
+}
+
+function angelWords(s: string): string {
+  return s
+    .replace(/\bJudging\b/g, "With the Angel")
+    .replace(/\bthe Judge\b/g, "the Angel")
+    .replace(/\bJudge\b/g, "Angel")
 }
 
 const isFinished = (state: QuestState) => state === "delivered" || state === "stopped"
@@ -115,7 +124,7 @@ function fmtShortDate(at: number, now: number): string {
 
 function whoLabel(who: Who, n?: number): string {
   if (who === "leader") return "Leader"
-  if (who === "judge") return "Judge"
+  if (who === "judge") return "Angel"
   if (who === "check") return n !== undefined ? `Check of task ${n}` : "Helper check"
   return n !== undefined ? `Task ${n}` : "Task"
 }
@@ -180,7 +189,7 @@ export function allocateParts(p: Past): PartBreakdown {
 
 /** Plain-text minute breakdown for screen readers and checks: the parts add up to the whole. */
 export function barSummaryText(bd: PartBreakdown): string {
-  const list = bd.entries.map(e => `${partWords[e.part]} ${fmtExactMin(e.minutes)}`).join(", ")
+  const list = bd.entries.map(e => `${partLabel(e.part)} ${fmtExactMin(e.minutes)}`).join(", ")
   return `Total ${fmtExactMin(bd.total)}: ${list}.`
 }
 
@@ -211,7 +220,7 @@ function computeSpeedVerdict(data: History): SpeedVerdict {
     return {
       tone: "calm",
       badge: `${data.last.count} finished`,
-      headline: `Median ${fmtDuration(nowMin)} per quest`,
+      headline: `Usually ${fmtDuration(nowMin)} per quest`,
       sub: `Across ${data.last.count} finished ${data.last.count === 1 ? "quest" : "quests"}; earlier baseline appears after 10.`,
       deltaPct: null,
     }
@@ -223,25 +232,25 @@ function computeSpeedVerdict(data: History): SpeedVerdict {
     return {
       tone: "calm",
       badge: "Steady pace",
-      headline: `Steady at ${fmtDuration(nowMin)} median`,
+      headline: `Steady — usually ${fmtDuration(nowMin)}`,
       sub: `Last ${data.last.count} quests vs ${fmtDuration(prevMin)} in the ${data.before.count} before.`,
       deltaPct: 0,
     }
   }
   if (diff < 0) {
     return {
-      tone: "done",
-      badge: `Faster by ${pct}%`,
-      headline: `Getting faster — ${fmtDuration(nowMin)} now vs ${fmtDuration(prevMin)} before`,
-      sub: `Last ${data.last.count} quests cut ${fmtDuration(Math.abs(diff))} off the median compared with the ${data.before.count} before.`,
+      tone: "calm",
+      badge: `${pct}% faster`,
+      headline: `Getting faster — usually ${fmtDuration(nowMin)} now, ${fmtDuration(prevMin)} before`,
+      sub: `Last ${data.last.count} quests are ${fmtDuration(Math.abs(diff))} quicker than the ${data.before.count} before.`,
       deltaPct: -pct,
     }
   }
   return {
-    tone: "you",
-    badge: `Slower by ${pct}%`,
-    headline: `Slower lately — ${fmtDuration(nowMin)} now vs ${fmtDuration(prevMin)} before`,
-    sub: `Last ${data.last.count} quests took ${fmtDuration(diff)} longer in the middle than the ${data.before.count} before.`,
+    tone: "bad",
+    badge: `${pct}% slower`,
+    headline: `Slower lately — usually ${fmtDuration(nowMin)} now, ${fmtDuration(prevMin)} before`,
+    sub: `Last ${data.last.count} quests took ${fmtDuration(diff)} longer than the ${data.before.count} before.`,
     deltaPct: pct,
   }
 }
@@ -313,7 +322,7 @@ function computeImprovements(data: History, split: { sampleCount: number; totalM
     } else if (topSink.part === "room") {
       ideas.push({
         key: "sink-room",
-        tone: "you",
+        tone: "bad",
         title: `Servers are full (${pct}% spent waiting)`,
         detail: `Quests waited ${med} for a free server in the last ${split.sampleCount}. Adding or waking another machine cuts queue time directly.`,
       })
@@ -353,21 +362,21 @@ function computeImprovements(data: History, split: { sampleCount: number; totalM
     }
     ideas.push({
       key: `cause-${topReason.cause}`,
-      tone: topReason.count >= 3 ? "bad" : "you",
+      tone: "bad",
       title: `Top setback: ${causeWords[topReason.cause]} (${topReason.count} ${topReason.count === 1 ? "time" : "times"})`,
       detail: `${causeHint[topReason.cause]} Seen in ${topReason.quests.length} ${topReason.quests.length === 1 ? "quest" : "quests"}.`,
     })
   }
 
-  // 3. Multi-round judging overhead
+  // 3. Multi-round Angel overhead
   if (data.last && data.last.count > 0) {
     const avgRounds = data.last.rounds / data.last.count
     if (avgRounds >= 1.5) {
       ideas.push({
         key: "rounds",
-        tone: "you",
-        title: `Judge averages ${avgRounds.toFixed(1)} rounds per quest`,
-        detail: `Tightening task checks before the Judge cuts repeat judge rounds.`,
+        tone: "calm",
+        title: `The Angel averages ${avgRounds.toFixed(1)} rounds per quest`,
+        detail: `Tightening task checks before the Angel cuts repeat rounds.`,
       })
     }
   }
@@ -590,10 +599,10 @@ function SpeedTrendChart({
             )
           })()}
 
-          {/* Last-10 median line */}
+          {/* Last-10 usual time line */}
           {lastY !== null && (() => {
-            const lbl = `median ${fmtDuration(data.last!.medianMinutes)}`
-            const w = Math.max(60, Math.round(lbl.length * 6.0 + 12))
+            const lbl = `usually ${fmtDuration(data.last!.medianMinutes)}`
+            const w = Math.max(64, Math.round(lbl.length * 6.0 + 12))
             return (
               <g>
                 <line x1={splitX !== null ? splitX + 3 : padL} x2={W - padR} y1={lastY} y2={lastY} className="ghist-med-now" />
@@ -626,7 +635,7 @@ function SpeedTrendChart({
             const topTwo = [...bd.entries]
               .sort((a, b) => b.raw - a.raw)
               .slice(0, 2)
-              .map(e => `${partWords[e.part]} ${fmtDuration(e.minutes)}`)
+              .map(e => `${partLabel(e.part)} ${fmtDuration(e.minutes)}`)
               .join(", ")
             const retryInfo = q.again.length
               ? ` · ${q.again.length} ${q.again.length === 1 ? "second try" : "second tries"}`
@@ -634,7 +643,7 @@ function SpeedTrendChart({
             const tipText = `${fmtDuration(q.minutes)}${retryInfo}. ${topTwo}. Tap to open row below.`
 
             return (
-              <Tip key={q.id} text={tipText} title={`#${q.n} · ${q.title}`} tone={q.again.length ? "you" : "calm"}>
+              <Tip key={q.id} text={tipText} title={`#${q.n} · ${q.title}`} tone="calm">
                 <button
                   type="button"
                   className="ghist-hit-btn"
@@ -690,16 +699,16 @@ function TimeSplitChart({
         {split.slices.map(s => {
           const avg = s.totalMinutes / Math.max(1, split.sampleCount)
           const tipText = s.beforeMedian !== null
-            ? `${Math.round(s.pct)}% of total time (median ${fmtDuration(s.medianMinutes)} now, ${fmtDuration(s.beforeMedian)} before).`
+            ? `${Math.round(s.pct)}% of total time (usually ${fmtDuration(s.medianMinutes)} now, ${fmtDuration(s.beforeMedian)} before).`
             : `${Math.round(s.pct)}% of total time (${fmtDuration(avg)} average per quest).`
           return (
             <span key={s.part} className="ghist-stack-slot" style={{ flex: `${Math.max(s.pct, 2.5)} 1 0%` }}>
-              <Tip text={tipText} title={partWords[s.part]}>
+              <Tip text={tipText} title={partLabel(s.part)}>
                 <button
                   type="button"
                   className="ghist-stack-seg"
                   data-part={s.part}
-                  aria-label={`${partWords[s.part]}: ${Math.round(s.pct)}%`}
+                  aria-label={`${partLabel(s.part)}: ${Math.round(s.pct)}%`}
                 >
                   {s.part !== "unknown" && (
                     <svg width="100%" height="100%" aria-hidden="true">
@@ -718,15 +727,15 @@ function TimeSplitChart({
         {split.slices.slice(0, 6).map(s => {
           const avg = s.totalMinutes / Math.max(1, split.sampleCount)
           const tip = s.beforeMedian !== null
-            ? `Median ${fmtDuration(s.medianMinutes)} now vs ${fmtDuration(s.beforeMedian)} in the earlier group.`
+            ? `Usually ${fmtDuration(s.medianMinutes)} now, ${fmtDuration(s.beforeMedian)} in the earlier group.`
             : `${fmtDuration(s.totalMinutes)} total across ${split.sampleCount} finished quests.`
           return (
             <li key={s.part} className="ghist-phase-row">
-              <Tip text={tip} title={partWords[s.part]}>
+              <Tip text={tip} title={partLabel(s.part)}>
                 <div className="ghist-phase-main">
                   <span className="ghist-phase-name">
                     <Swatch part={s.part} prefix={prefix} />
-                    <span>{partWords[s.part]}</span>
+                    <span>{partLabel(s.part)}</span>
                   </span>
                   <div className="ghist-phase-track" aria-hidden="true">
                     <span
@@ -789,7 +798,7 @@ export function TimeBar({ past: p, prefix }: { past: Past; prefix: string }) {
         {topParts.map(e => (
           <span key={e.part}>
             <Swatch part={e.part} prefix={prefix} />
-            {partWords[e.part]} {fmtDuration(e.minutes)}
+            {partLabel(e.part)} {fmtDuration(e.minutes)}
           </span>
         ))}
       </p>
@@ -898,7 +907,7 @@ export function HistoryTable({
               const bd = allocateParts(row)
               const { models, servers } = summarizeRuns(row, running)
               const againText = row.again.length === 0 ? "No second tries" : row.again.length === 1 ? "1 second try" : `${row.again.length} second tries`
-              const roundsText = row.rounds === 0 ? "No judge round" : row.rounds === 1 ? "1 judge round" : `${row.rounds} judge rounds`
+              const roundsText = row.rounds === 0 ? "No Angel round" : row.rounds === 1 ? "1 Angel round" : `${row.rounds} Angel rounds`
               const mergesText = row.merges > 0 ? (row.merges === 1 ? "1 merge" : `${row.merges} merges`) : ""
 
               return (
@@ -981,7 +990,7 @@ export function HistoryTable({
                                 <li key={e.part}>
                                   <span className="hist-part-name">
                                     <Swatch part={e.part} prefix={patPrefix} />
-                                    <span>{partWords[e.part]}</span>
+                                    <span>{partLabel(e.part)}</span>
                                   </span>
                                   <span className="hist-part-val gk-num">
                                     {fmtExactMin(e.minutes)}{e.minutes >= 60 ? ` (${fmtDuration(e.minutes)})` : ""} · {Math.round(e.pct)}%
@@ -1192,41 +1201,6 @@ export const HistoryView = memo(function HistoryView({
   const firstTryDelivered = data.quests.filter(q => q.state === "delivered" && q.again.length === 0 && q.rounds <= 1).length
   const totalAgain = data.reasons.reduce((s, r) => s + r.count, 0)
 
-  const summaryStats: Stat[] = [
-    {
-      key: "median",
-      name: "Median now",
-      value: data.last ? fmtDuration(data.last.medianMinutes) : "—",
-      tip: data.before
-        ? `Last ${data.last!.count} quests took ${fmtDuration(data.last!.medianMinutes)} in the middle, compared with ${fmtDuration(data.before.medianMinutes)} before.`
-        : "Middle duration across the last 10 finished quests.",
-      tone: speed.tone,
-    },
-    {
-      key: "before",
-      name: "Earlier",
-      value: data.before ? fmtDuration(data.before.medianMinutes) : "—",
-      tip: data.before
-        ? `Middle duration across the ${data.before.count} quests before the last 10.`
-        : "Available once more than 10 quests finish.",
-      tone: "calm",
-    },
-    {
-      key: "clean",
-      name: "1st try",
-      value: totalDelivered > 0 ? `${firstTryDelivered}/${totalDelivered}` : "—",
-      tip: "Delivered quests finished with zero second tries and one judge round.",
-      tone: totalDelivered > 0 && firstTryDelivered === totalDelivered ? "done" : "calm",
-    },
-    {
-      key: "setbacks",
-      name: "Second tries",
-      value: String(totalAgain),
-      tip: "Total second tries and lost runs recorded across finished quests.",
-      tone: totalAgain > 0 ? "you" : "done",
-    },
-  ]
-
   const pickQuestFromChart = (q: Past) => {
     setFilter("all")
     setSelectedQuestId(q.id)
@@ -1242,43 +1216,41 @@ export const HistoryView = memo(function HistoryView({
     <div className="ghist-column">
       <PatternDefs prefix={patPrefix} />
 
-      {/* Top Glance Strip: answers speed + key numbers immediately above the fold */}
-      <Plate as="section" tone={speed.tone} cut="lg" className="ghist-hero" aria-labelledby="hist-changes-head">
-        <div className="ghist-hero-top">
-          <div className="ghist-hero-titles">
-            <h2 id="hist-changes-head" className="ghist-hero-title">{speed.headline}</h2>
-            <p className="ghist-hero-sub">{speed.sub}</p>
-          </div>
-          <Tag
-            tone={speed.tone}
-            size="md"
-            shape={speed.tone === "done" ? "check" : speed.tone === "you" ? "bolt" : "dot"}
-          >
-            {speed.badge}
-          </Tag>
+      {/* Compact ground header (<= 112px on phone): plain human summary, zero extra frames, zero gold */}
+      <header className="ghist-topbar" aria-labelledby="hist-changes-head">
+        <div className="ghist-topbar-row">
+          <h2 id="hist-changes-head" className="ghist-hero-title">{speed.headline}</h2>
+          <Tag tone={speed.tone} size="sm" shape="none">{speed.badge}</Tag>
         </div>
-        <Stats items={summaryStats} dense label="History summary numbers" />
-      </Plate>
+        <p className="ghist-topbar-nums gk-num">
+          {data.last && <span>Usually {fmtDuration(data.last.medianMinutes)} now</span>}
+          {data.before && <span>Earlier {fmtDuration(data.before.medianMinutes)}</span>}
+          {totalDelivered > 0 && (
+            <span className="ghist-pass-num">The Angel passed {firstTryDelivered} of {totalDelivered} at the first try</span>
+          )}
+          <span>{totalAgain} {totalAgain === 1 ? "second try" : "second tries"}</span>
+        </p>
+      </header>
 
-      {/* 4-Question Strategy Cockpit: 2x2 grid on 1440 px, clean stack on 390 px */}
+      {/* 4-Question Strategy Cockpit on clean hairline ground (zero nested boxes) */}
       {data.quests.length > 0 ? (
         <div className="ghist-cockpit">
           {/* Q1: Are we getting faster? */}
-          <Plate as="section" tone={speed.tone === "done" ? "done" : "calm"} cut="md" className="ghist-panel" aria-labelledby="ghist-q1">
+          <section className="ghist-panel" aria-labelledby="ghist-q1">
             <header className="ghist-panel-head">
               <div>
                 <h2 id="ghist-q1">Are we getting faster?</h2>
-                <p className="ghist-panel-sub">Total time per finished quest, oldest to newest. Tap a bar to inspect it below.</p>
+                <p className="ghist-panel-sub">Time per finished quest, oldest to newest. Tap a bar to open it below.</p>
               </div>
-              <span className="gk-tab-count gk-num" data-tone="calm">
-                <CountUp value={Math.min(20, data.quests.length)} />
+              <span className="ghist-panel-meta gk-num">
+                <CountUp value={Math.min(20, data.quests.length)} /> quests
               </span>
             </header>
             <SpeedTrendChart data={data} selectedId={selectedQuestId} onPickQuest={pickQuestFromChart} />
-          </Plate>
+          </section>
 
           {/* Q2: Where does the time go? */}
-          <Plate as="section" tone="calm" cut="md" className="ghist-panel" aria-labelledby="ghist-q2">
+          <section className="ghist-panel" aria-labelledby="ghist-q2">
             <header className="ghist-panel-head">
               <div>
                 <h2 id="ghist-q2">Where does the time go?</h2>
@@ -1287,16 +1259,16 @@ export const HistoryView = memo(function HistoryView({
               <span className="gk-num ghist-panel-meta">{fmtDuration(split.totalMinutes)} total</span>
             </header>
             <TimeSplitChart split={split} prefix={patPrefix} />
-          </Plate>
+          </section>
 
-          {/* Q3: What goes wrong most? */}
-          <Plate as="section" tone={data.reasons.length ? "you" : "done"} cut="md" className="ghist-panel" aria-labelledby="hist-reasons-head">
+          {/* Q3: What goes wrong most? (Silver & dim red — NEVER gold) */}
+          <section className="ghist-panel" aria-labelledby="hist-reasons-head">
             <header className="ghist-panel-head">
               <div>
                 <h2 id="hist-reasons-head">What goes wrong most?</h2>
                 <p className="ghist-panel-sub">Most frequent reasons for a second try or lost run.</p>
               </div>
-              <span className="gk-tab-count gk-num" data-tone={totalAgain > 0 ? "you" : "done"}>{totalAgain}</span>
+              <span className="ghist-panel-meta gk-num">{totalAgain} total</span>
             </header>
             {!data.reasons.length ? (
               <p className="ghist-dim">No second tries recorded in finished quests yet.</p>
@@ -1314,14 +1286,14 @@ export const HistoryView = memo(function HistoryView({
                 ))}
               </ul>
             )}
-          </Plate>
+          </section>
 
           {/* Q4: What could be better? + What changed sentences */}
-          <Plate as="section" tone="calm" cut="md" className="ghist-panel" aria-labelledby="ghist-q4">
+          <section className="ghist-panel" aria-labelledby="ghist-q4">
             <header className="ghist-panel-head">
               <div>
                 <h2 id="ghist-q4">What could be better?</h2>
-                <p className="ghist-panel-sub">Derived directly from real delays, rounds, and repeat setbacks.</p>
+                <p className="ghist-panel-sub">From real delays, Angel rounds, and repeat setbacks.</p>
               </div>
             </header>
             <ul className="ghist-ideas">
@@ -1336,20 +1308,20 @@ export const HistoryView = memo(function HistoryView({
               <p className="ghist-changes-k">What changed</p>
               <ul className="ghist-changes-list">
                 {data.changes.map((line, i) => (
-                  <li key={i}>{line}</li>
+                  <li key={i}>{angelWords(line)}</li>
                 ))}
               </ul>
             </div>
-          </Plate>
+          </section>
         </div>
       ) : (
-        <Plate as="section" tone="calm" cut="md" className="ghist-panel">
+        <section className="ghist-panel">
           <ul className="ghist-changes-list">
             {data.changes.map((line, i) => (
               <li key={i}>{line}</li>
             ))}
           </ul>
-        </Plate>
+        </section>
       )}
 
       {/* Single quests below */}
@@ -1365,7 +1337,7 @@ export const HistoryView = memo(function HistoryView({
                 { id: "all", label: "All", count: rows.length },
                 ...(running.length > 0 ? [{ id: "running", label: "Running", count: running.length, tone: "run" as Tone }] : []),
                 ...(rows.some(r => r.again.length > 0)
-                  ? [{ id: "retried", label: "Second try", count: rows.filter(r => r.again.length > 0).length, tone: "you" as Tone }]
+                  ? [{ id: "retried", label: "Second try", count: rows.filter(r => r.again.length > 0).length, tone: "calm" as Tone }]
                   : []),
                 ...(rows.some(r => r.state === "stopped")
                   ? [{ id: "stopped", label: "Stopped", count: rows.filter(r => r.state === "stopped").length }]
@@ -1388,7 +1360,7 @@ export const HistoryView = memo(function HistoryView({
                 {legendParts.map(part => (
                   <li key={part}>
                     <Swatch part={part} prefix={patPrefix} />
-                    <span>{partWords[part]}</span>
+                    <span>{partLabel(part)}</span>
                   </li>
                 ))}
               </ul>

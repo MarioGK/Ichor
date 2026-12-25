@@ -1,71 +1,117 @@
 /**
- * Trophy Hall: every delivered quest as a relic — one sentence of what it brought,
- * who led it, when, its real proof, and "Try it"; grouped by month and campaign,
- * with the latest relic standing in the middle. Also serves as "what is new" for the owner.
+ * Trophy Hall (Round 2): a gallery hall of sculpted Relics — NOT a list of cards.
+ * Relics come from src/web/game/sigil/relics.ts (base, core by kind of work, crown by first try).
+ * The newest relic stands large and lit red in the middle; older relics rest on monthly shelves,
+ * several per row even on a phone; tapping any relic lifts it into a Sheet with what it brought,
+ * proof, and "Try it". Filters stay on one quiet line; head stays <= 120px on phone.
  */
 import { memo, useMemo, useState } from "react"
 import type { Leader, Project, Quest, Room } from "../../types.ts"
 import { feel } from "../effects/feel.ts"
 import { useLive } from "../live.ts"
+import { useTheme } from "../plate.ts"
 import { go, safeLink } from "../ui.tsx"
 import { questGlance } from "./glance.ts"
+import { BeingArt, pickBeingForLeader } from "./heroes.tsx"
+import { Button, Glyph, Plate, Sheet, Tag, Tip } from "./kit.tsx"
 import {
-  Button,
-  CountUp,
-  Empty,
-  Glyph,
-  Plate,
-  Sheet,
-  SigilFrame,
-  Stats,
-  Tabs,
-  Tag,
-  Tip,
-  type Stat,
-} from "./kit.tsx"
+  relic as relicSvg,
+  RELIC_CORES_META,
+  type RelicCore,
+  type RelicCrown,
+  type RelicMetal,
+  type RelicSize,
+  type RelicSpec,
+} from "./sigil/relics.ts"
+import { emptyScene, mapGround } from "./sigil/world.ts"
 
-const INITIAL_GRID_SHOWN = 18
+const INITIAL_SHELF_SHOWN = 24
 
 export type Relic = {
   quest: Quest
+  spec: RelicSpec
+  workKind: string
+  treasureName: string
   /** One plain sentence describing what this quest brought to the owner. */
   brought: string
   /** Campaign name derived from room, leader field, or Solo. */
   campaign: string
-  /** Month key YYYY-MM for stable grouping. */
   monthKey: string
-  /** Human month label, e.g. "June 2026". */
   monthLabel: string
-  /** Timestamp when it went live (ended ?? at). */
   whenAt: number
-  /** Short readable date/time. */
   whenLabel: string
-  /** Full exact timestamp for tooltips. */
   whenExact: string
-  /** Leader who delivered it, if known. */
   leader?: Leader
-  /** Deterministic sigil index (1..46) through SigilFrame so art swaps in one place. */
-  sigil: number
-  /** Real duration in minutes if ended > at. */
   minutes: number | null
-  /** True when delivered with round <= 1 and no judge send-back. */
   firstTry: boolean
-  /** Direct safe URL to try it, if q.look is a link. */
   tryUrl?: string
-  /** Plain instructions on where to see/try the change. */
   tryNote?: string
-  /** Real proof items from judge evidence. */
   evidence: string[]
-  /** Short commit hash if recorded. */
   shortCommit?: string
-  /** Screenshot count if recorded. */
   shotsCount: number
 }
 
-function hashSigil(s: string): number {
-  let h = 0
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0
-  return (Math.abs(h) % 46) + 1
+function hashStr(s: string): number {
+  let h = 2166136261 >>> 0
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i)
+    h = Math.imul(h, 16777619) >>> 0
+  }
+  return h
+}
+
+const CORE_RULES: readonly [RegExp, RelicCore][] = [
+  [/\b(repair|fix|bug|wound|broken|recover|crash|audit|contrast|heal|overflow)/i, "repair"],
+  [/\b(fast|speed|perf|cache|index|quick|smooth|frame|latency)/i, "speed"],
+  [/\b(sound|chime|voice|audio|mute|ring|tone)/i, "sound"],
+  [/\b(auth|safe|guard|security|privacy|lock|backup|protect|permission)/i, "safety"],
+  [/\b(picture|icon|logo|art|shot|image|sigil|print|visual|palette)/i, "pictures"],
+  [/\b(room|share|invite|member|team|guest|tavern|collab)/i, "people"],
+  [/\b(data|sync|offline|filter|search|bookmark|export|save|archive|store|queue)/i, "data"],
+  [/\b(word|copy|text|markdown|typography|font|reading|doc|digest|help|shortcut|note)/i, "words"],
+  [/\b(page|view|layout|bar|sidebar|mobile|phone|tab|section|sheet|card|board|thumb|scroll)/i, "pages"],
+]
+
+const CORE_META_BY_ID = new Map(RELIC_CORES_META.map(c => [c.id, c]))
+
+/**
+ * Deterministically composes a final Trophy Hall Relic treasure from real quest facts:
+ * - core: 1 of 10 large sculptural treasures matching the kind of work.
+ * - size: small / medium / large base from quest hardness or real duration.
+ * - crown: ONLY for special quests ("streak" for 3+ first-try streak, "great-size" for large, "first-try" when Angel passed at round 1, else "none").
+ * - metal: "glass" for streak / standout relics, "steel" for heavy forged quests, "silver" for clean builds.
+ */
+export function relicSpecForQuest(
+  q: Quest,
+  leader: Leader | undefined,
+  firstTry: boolean,
+  opts?: { streak?: boolean; minutes?: number | null },
+): RelicSpec {
+  const hay = `${q.title} ${q.built ?? ""} ${q.goal} ${leader?.field ?? ""}`
+  let core: RelicCore = "engine"
+  for (const [re, kind] of CORE_RULES) {
+    if (re.test(hay)) {
+      core = kind
+      break
+    }
+  }
+
+  const mins = opts?.minutes ?? (typeof q.ended === "number" && q.ended > q.at ? (q.ended - q.at) / 60_000 : null)
+  const hard = q.plan?.hard ?? 0
+  let size: RelicSize = "medium"
+  if (hard >= 4 || (mins !== null && mins >= 100)) size = "large"
+  else if ((hard > 0 && hard <= 2) || (mins !== null && mins < 48)) size = "small"
+
+  let crown: RelicCrown = "none"
+  if (opts?.streak) crown = "streak"
+  else if (size === "large") crown = "great-size"
+  else if (firstTry) crown = "first-try"
+
+  let metal: RelicMetal = "silver"
+  if (opts?.streak || (firstTry && size === "large")) metal = "glass"
+  else if (!firstTry || size === "large") metal = "steel"
+
+  return { core, size, crown, metal }
 }
 
 /** Extracts one crisp sentence without truncating mid-word. */
@@ -92,7 +138,7 @@ function formatRelicWhen(at: number, now: number): { short: string; exact: strin
   let short: string
   if (diffMin < 10) short = "Just now"
   else if (d.toDateString() === ref.toDateString()) short = `Today · ${time}`
-  else if (new Date(now - 86_400_000).toDateString() === d.toDateString()) short = `Yesterday · ${time}`
+  else if (new Date(now - 86_400_000).toDateString() === d.toDateString()) short = `Yesterday`
   else {
     short = d.toLocaleDateString([], {
       day: "numeric",
@@ -105,12 +151,12 @@ function formatRelicWhen(at: number, now: number): { short: string; exact: strin
 
 function fmtMinutesShort(m: number | null): string {
   if (m === null || !Number.isFinite(m)) return ""
-  if (m < 1) return "<1 min"
+  if (m < 1) return "under 1 min"
   const r = Math.round(m)
   if (r < 60) return `${r} min`
   const h = Math.floor(r / 60)
   const rem = r % 60
-  return rem ? `${h}h ${rem}m` : `${h}h`
+  return rem ? `${h} h ${rem} min` : `${h} h`
 }
 
 export function buildRelics(opts: {
@@ -135,6 +181,20 @@ export function buildRelics(opts: {
     })
     .sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || b.n - a.n)
 
+  // Walk oldest -> newest to compute real consecutive first-try streaks honestly.
+  const streakIds = new Set<string>()
+  let runStreak = 0
+  for (let i = delivered.length - 1; i >= 0; i--) {
+    const q = delivered[i]!
+    const ft = (q.round || 1) <= 1 && !(q.events ?? []).some(e => e.what === "back")
+    if (ft) {
+      runStreak++
+      if (runStreak >= 3) streakIds.add(q.id)
+    } else {
+      runStreak = 0
+    }
+  }
+
   return delivered.map(q => {
     const leader = q.hero ? leaderById.get(q.hero) : undefined
     const room = q.room ? roomById.get(q.room) : undefined
@@ -147,10 +207,15 @@ export function buildRelics(opts: {
     const lookUrl = safeLink(q.look?.trim())
     const minutes = typeof q.ended === "number" && q.ended > q.at ? (q.ended - q.at) / 60_000 : null
     const firstTry = (q.round || 1) <= 1 && !(q.events ?? []).some(e => e.what === "back")
-
     const glance = questGlance(q, { tasks: [], leaders: opts.leaders, now })
+    const spec = relicSpecForQuest(q, leader, firstTry, { streak: streakIds.has(q.id), minutes })
+    const meta = CORE_META_BY_ID.get(spec.core)
+
     return {
       quest: q,
+      spec,
+      workKind: meta?.title ?? spec.core,
+      treasureName: meta?.treasure ?? spec.core,
       brought: oneSentence(q.built || glance.gets),
       campaign,
       monthKey: when.monthKey,
@@ -159,7 +224,6 @@ export function buildRelics(opts: {
       whenLabel: when.short,
       whenExact: when.exact,
       leader,
-      sigil: leader?.avatar ?? hashSigil(q.id),
       minutes,
       firstTry,
       tryUrl: lookUrl,
@@ -169,6 +233,42 @@ export function buildRelics(opts: {
       shotsCount: q.shots?.length ?? 0,
     }
   })
+}
+
+function useRelicTone(): "dark" | "light" {
+  const mediaTheme = useTheme()
+  if (typeof document !== "undefined") {
+    const attr = document.documentElement.getAttribute("data-theme")
+    if (attr === "light" || attr === "dark") return attr
+  }
+  return mediaTheme
+}
+
+const relicUrlCache = new Map<string, string>()
+function svgUrl(svg: string): string {
+  let u = relicUrlCache.get(svg)
+  if (!u) {
+    u = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+    if (relicUrlCache.size > 400) relicUrlCache.clear()
+    relicUrlCache.set(svg, u)
+  }
+  return u
+}
+
+function RelicArt({ spec, tone, size, className }: { spec: RelicSpec; tone: "dark" | "light"; size: number; className?: string }) {
+  const url = useMemo(
+    () => svgUrl(relicSvg(spec, { tone, size })),
+    [spec.core, spec.size, spec.crown, spec.metal, tone, size],
+  )
+  return (
+    <span
+      className={`gt-relic-art${className ? ` ${className}` : ""}`}
+      style={{ width: size, height: size }}
+      aria-hidden="true"
+    >
+      <img src={url} alt="" width={size} height={size} draggable={false} />
+    </span>
+  )
 }
 
 export type TrophyHallViewProps = {
@@ -198,10 +298,11 @@ export const TrophyHallView = memo(function TrophyHallView({
   leaderHref,
   campaignOf,
 }: TrophyHallViewProps) {
+  const tone = useRelicTone()
   const [campaign, setCampaign] = useState("all")
   const [month, setMonth] = useState("all")
-  const [shown, setShown] = useState(INITIAL_GRID_SHOWN)
-  const [inspectRelic, setInspectRelic] = useState<Relic | null>(null)
+  const [shown, setShown] = useState(INITIAL_SHELF_SHOWN)
+  const [liftedRelic, setLiftedRelic] = useState<Relic | null>(null)
 
   const allRelics = useMemo(
     () =>
@@ -260,56 +361,17 @@ export const TrophyHallView = memo(function TrophyHallView({
     return groups
   }, [visibleRest])
 
-  const thisMonthKey = useMemo(() => {
-    const d = new Date(now)
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
-  }, [now])
-
-  const thisMonthCount = useMemo(
-    () => allRelics.filter(r => r.monthKey === thisMonthKey).length,
-    [allRelics, thisMonthKey],
-  )
-
   const firstTryTotal = useMemo(() => allRelics.filter(r => r.firstTry).length, [allRelics])
-
-  const stats: Stat[] = [
-    {
-      key: "delivered",
-      name: "Relics",
-      value: String(allRelics.length),
-      tip: "Total delivered quests live in this workspace.",
-      tone: allRelics.length > 0 ? "done" : "calm",
-    },
-    {
-      key: "month",
-      name: "This month",
-      value: String(thisMonthCount),
-      tip: "Quests delivered in the current calendar month.",
-      tone: thisMonthCount > 0 ? "run" : "calm",
-    },
-    {
-      key: "first",
-      name: "1st try",
-      value: allRelics.length > 0 ? `${firstTryTotal}/${allRelics.length}` : "—",
-      tip: "Delivered quests that passed the Judge on the very first round.",
-      tone: "calm",
-    },
-    {
-      key: "campaigns",
-      name: "Campaigns",
-      value: String(campaigns.length),
-      tip: "Active areas of work represented in the hall.",
-      tone: "calm",
-    },
-  ]
+  const groundRingsUrl = useMemo(() => svgUrl(mapGround("rings", { tone })), [tone])
+  const emptyUrl = useMemo(() => svgUrl(emptyScene("all-done", { tone, size: 160 })), [tone])
 
   const qHref = (q: Quest) =>
     questHref ? questHref(q) : room ? `#r/${room.id}/quest/${q.id}` : `#w/${q.project}/quest/${q.id}`
   const lHref = (l: Leader) => (leaderHref ? leaderHref(l) : `#w/${l.project}/leaders/${l.id}`)
 
-  const openRelicSheet = (r: Relic) => {
+  const liftRelic = (r: Relic) => {
     feel("open")
-    setInspectRelic(r)
+    setLiftedRelic(r)
   }
 
   const renderTryAction = (r: Relic, main: boolean) => {
@@ -331,12 +393,7 @@ export const TrophyHallView = memo(function TrophyHallView({
     }
     if (r.tryNote) {
       return (
-        <Button
-          kind={main ? "main" : "quiet"}
-          size={main ? "md" : "sm"}
-          tip={r.tryNote}
-          onClick={() => openRelicSheet(r)}
-        >
+        <Button kind={main ? "main" : "quiet"} size={main ? "md" : "sm"} tip={r.tryNote} onClick={() => liftRelic(r)}>
           Try it
         </Button>
       )
@@ -360,44 +417,66 @@ export const TrophyHallView = memo(function TrophyHallView({
 
   return (
     <div className="gt-wrap">
-      {/* Compact Hall Header */}
-      <Plate as="header" tone={allRelics.length ? "run" : "calm"} cut="lg" className="gt-head">
-        <div className="gt-head-top">
-          <div className="gt-head-left">
+      {/* Compact Ground Header (<= 112px on phone) + One Quiet Filter Line */}
+      <header className="gt-topbar">
+        <div className="gt-topbar-row">
+          <div className="gt-topbar-left">
             {onBack && (
               <Button kind="quiet" size="sm" icon={<Glyph name="back" size={14} />} onClick={onBack}>
                 Back
               </Button>
             )}
-            <div className="gt-head-titles">
-              <h1 className="gt-title">Trophy Hall</h1>
-              <p className="gt-sub">
-                What is new in {room ? room.name : project.name} — delivered quests as relics, newest in the middle.
-              </p>
-            </div>
+            <h1 className="gt-title">Trophy Hall</h1>
           </div>
+          {allRelics.length > 0 && (
+            <p className="gt-topbar-nums gk-num">
+              <span className="gt-live-num">{allRelics.length} live</span>
+              {!guest && (
+                <span className="gt-pass-num">The Angel passed {firstTryTotal} of {allRelics.length} at the first try</span>
+              )}
+            </p>
+          )}
         </div>
 
-        <Stats items={stats} dense label="Trophy hall summary" />
-
+        {/* Filters in ONE quiet horizontal line */}
         {allRelics.length > 0 && (campaigns.length > 1 || months.length > 1) && (
-          <div className="gt-filters">
+          <div className="gt-filter-line">
             {campaigns.length > 1 && (
-              <Tabs
-                label="Filter relics by campaign"
-                value={activeCampaign}
-                onChange={c => {
-                  setCampaign(c)
-                  setShown(INITIAL_GRID_SHOWN)
-                }}
-                items={[
-                  { id: "all", label: "All", count: allRelics.length },
-                  ...campaigns.map(([name, count]) => ({ id: name, label: name, count })),
-                ]}
-              />
+              <div className="gt-camp-pills" role="tablist" aria-label="Filter relics by campaign">
+                <button
+                  type="button"
+                  role="tab"
+                  className="gt-pill"
+                  aria-selected={activeCampaign === "all"}
+                  onClick={() => {
+                    feel("switch")
+                    setCampaign("all")
+                    setShown(INITIAL_SHELF_SHOWN)
+                  }}
+                >
+                  All ({allRelics.length})
+                </button>
+                {campaigns.map(([name, count]) => (
+                  <button
+                    key={name}
+                    type="button"
+                    role="tab"
+                    className="gt-pill"
+                    aria-selected={activeCampaign === name}
+                    onClick={() => {
+                      feel("switch")
+                      setCampaign(name)
+                      setShown(INITIAL_SHELF_SHOWN)
+                    }}
+                  >
+                    {name} ({count})
+                  </button>
+                ))}
+              </div>
             )}
+
             {months.length > 1 && (
-              <label className="gt-month-select-wrap">
+              <label className="gt-month-wrap">
                 <span className="sr-only">Filter by month</span>
                 <select
                   className="gt-month-select"
@@ -406,10 +485,10 @@ export const TrophyHallView = memo(function TrophyHallView({
                   onChange={e => {
                     feel("switch")
                     setMonth(e.target.value)
-                    setShown(INITIAL_GRID_SHOWN)
+                    setShown(INITIAL_SHELF_SHOWN)
                   }}
                 >
-                  <option value="all">All months ({allRelics.length})</option>
+                  <option value="all">All months</option>
                   {months.map(([key, info]) => (
                     <option key={key} value={key}>
                       {info.label} ({info.count})
@@ -420,176 +499,128 @@ export const TrophyHallView = memo(function TrophyHallView({
             )}
           </div>
         )}
-      </Plate>
+      </header>
 
       {/* Empty Hall */}
       {!filtered.length ? (
-        <Empty
-          title={allRelics.length ? "No relics in this filter" : "No relics yet"}
-          text={
-            allRelics.length
-              ? "Try another campaign or month above."
-              : "Delivered quests appear here as relics, with the newest standing in the middle."
-          }
-          action={
-            allRelics.length ? (
-              <Button
-                kind="quiet"
-                onClick={() => {
-                  setCampaign("all")
-                  setMonth("all")
-                }}
-              >
-                Show all relics
-              </Button>
-            ) : undefined
-          }
-        />
+        <div className="gt-empty">
+          <img className="gt-empty-art" src={emptyUrl} alt="" width={160} height={96} draggable={false} />
+          <h2>{allRelics.length ? "No relics in this filter" : "No relics yet"}</h2>
+          <p>
+            {allRelics.length
+              ? "Pick another campaign or month above."
+              : "Delivered quests appear here as relics, with the newest lit in the middle."}
+          </p>
+          {allRelics.length > 0 && (
+            <Button kind="quiet" size="sm" onClick={() => { setCampaign("all"); setMonth("all") }}>
+              Show all relics
+            </Button>
+          )}
+        </div>
       ) : (
         <>
-          {/* THE LATEST RELIC — stands in the middle */}
+          {/* CENTERPIECE ALTAR — the newest relic stands large and lit red in the middle */}
           {latest && (
-            <section className="gt-centerpiece-stage" aria-label="Latest relic">
-              <div className="gt-stage-flank" aria-hidden="true" />
-              <Plate as="article" tone="run" cut="lg" pad="lg" className="gt-centerpiece" data-featured="true" data-quest={latest.quest.id}>
-                <div className="gt-center-badges">
-                  <Tag tone="run" size="sm" pulse shape="check">Latest</Tag>
-                  <Tag tone="calm" shape="none">{latest.campaign}</Tag>
-                  <span className="gt-qnum gk-num">#{latest.quest.n}</span>
-                  <Tip text={latest.whenExact} title="Delivered">
-                    <span className="gt-when gk-num">{latest.whenLabel}</span>
-                  </Tip>
-                </div>
-
-                <div className="gt-center-hero">
-                  <div className="gt-plinth">
-                    <SigilFrame
-                      sigil={latest.sigil}
-                      kind={latest.leader ? "leader" : "workspace"}
-                      tone="run"
-                      size={58}
-                      active
-                    />
+            <section className="gt-altar-stage" aria-label="Latest relic">
+              <div className="gt-altar-flank" aria-hidden="true" />
+              <Plate as="article" tone="run" cut="lg" flush className="gt-altar" data-featured="true" data-quest={latest.quest.id}>
+                <div className="gt-altar-grid">
+                  <div className="gt-altar-plinth">
+                    <div className="gt-altar-rings" aria-hidden="true">
+                      <img src={groundRingsUrl} alt="" width={190} height={190} draggable={false} />
+                    </div>
+                    <RelicArt spec={latest.spec} tone={tone} size={140} className="gt-altar-relic" />
+                    <span className="gt-altar-kind">{latest.treasureName}</span>
                   </div>
-                  <div className="gt-center-copy">
-                    <h2 className="gt-center-title">
+
+                  <div className="gt-altar-info">
+                    <div className="gt-altar-meta">
+                      <Tag tone="run" size="sm" pulse shape="dot">Latest · Live</Tag>
+                      <span className="gt-campaign-txt">{latest.campaign}</span>
+                      <span className="gt-qnum gk-num">#{latest.quest.n}</span>
+                      <Tip text={latest.whenExact} title="Delivered">
+                        <span className="gt-when gk-num">{latest.whenLabel}</span>
+                      </Tip>
+                    </div>
+
+                    <h2 className="gt-altar-title">
                       {!guest ? (
                         <a className="gt-title-link" href={qHref(latest.quest)}>{latest.quest.title}</a>
                       ) : (
                         latest.quest.title
                       )}
                     </h2>
-                    <p className="gt-brought">{latest.brought}</p>
-                    {latest.tryNote && <p className="gt-try-hint">{latest.tryNote}</p>}
-                  </div>
-                </div>
 
-                <div className="gt-center-foot">
-                  <div className="gt-leader-meta">
-                    {!guest && latest.leader && (
-                      <a className="gt-leader-chip" href={lHref(latest.leader)}>
-                        <SigilFrame sigil={latest.leader.avatar} kind="leader" size={24} />
-                        <span>Led by <strong>{latest.leader.name}</strong></span>
-                      </a>
-                    )}
-                    {!guest && latest.firstTry && (
-                      <Tag tone="done" shape="check">Passed 1st try</Tag>
-                    )}
-                    {!guest && latest.minutes !== null && (
-                      <span className="gt-meta-dim gk-num">{fmtMinutesShort(latest.minutes)}</span>
-                    )}
-                  </div>
+                    <p className="gt-altar-brought">{latest.brought}</p>
 
-                  <div className="gt-actions">
-                    {!guest && (
-                      <Button
-                        kind="quiet"
-                        size="md"
-                        tip="Inspect judge proof, checks, and commit."
-                        onClick={() => openRelicSheet(latest)}
-                      >
-                        Proof{latest.evidence.length ? ` (${latest.evidence.length})` : ""}
-                      </Button>
-                    )}
-                    {renderTryAction(latest, true)}
+                    <div className="gt-altar-foot">
+                      <div className="gt-leader-row">
+                        {!guest && latest.leader && (
+                          <a className="gt-leader-link" href={lHref(latest.leader)}>
+                            <BeingArt
+                              being={pickBeingForLeader(latest.leader)}
+                              level={latest.leader.level}
+                              state="won"
+                              theme={tone}
+                              size={26}
+                            />
+                            <span>Led by <strong>{latest.leader.name}</strong></span>
+                          </a>
+                        )}
+                        {!guest && latest.firstTry && (
+                          <Tag tone="calm" shape="check" className="gt-proof-tag">The Angel passed it at the first try</Tag>
+                        )}
+                        {!guest && latest.minutes !== null && (
+                          <span className="gt-meta-dim gk-num">{fmtMinutesShort(latest.minutes)}</span>
+                        )}
+                      </div>
+
+                      <div className="gt-altar-actions">
+                        {!guest && (
+                          <Button kind="quiet" size="sm" onClick={() => liftRelic(latest)}>
+                            Proof{latest.evidence.length ? ` (${latest.evidence.length})` : ""}
+                          </Button>
+                        )}
+                        {renderTryAction(latest, true)}
+                      </div>
+                    </div>
                   </div>
                 </div>
               </Plate>
-              <div className="gt-stage-flank" aria-hidden="true" />
+              <div className="gt-altar-flank" aria-hidden="true" />
             </section>
           )}
 
-          {/* REMAINING RELICS — grouped by Month */}
+          {/* MONTHLY RELIC SHELVES — small sculpted relics, several per row even on phone, tap lifts into Sheet */}
           {groupedByMonth.map(group => (
-            <section key={group.monthKey} className="gt-month-section" aria-label={group.monthLabel}>
-              <header className="gt-month-head">
+            <section key={group.monthKey} className="gt-shelf-section" aria-label={group.monthLabel}>
+              <header className="gt-shelf-head">
                 <h2>{group.monthLabel}</h2>
-                <span className="gk-tab-count gk-num" data-tone="calm">{group.items.length}</span>
+                <span className="gt-shelf-count gk-num">{group.items.length}</span>
               </header>
 
-              <div className="gt-grid">
+              <div className="gt-shelf-grid">
                 {group.items.map(r => (
-                  <Plate
+                  <button
                     key={r.quest.id}
-                    as="article"
-                    tone="calm"
-                    cut="md"
-                    className="gt-card"
+                    type="button"
+                    className="gt-shelf-item"
                     data-quest={r.quest.id}
+                    aria-label={`Inspect relic #${r.quest.n}: ${r.quest.title}`}
+                    onClick={() => liftRelic(r)}
                   >
-                    <div className="gt-card-top">
-                      <div className="gt-plinth gt-plinth-sm">
-                        <SigilFrame
-                          sigil={r.sigil}
-                          kind={r.leader ? "leader" : "workspace"}
-                          tone="calm"
-                          size={40}
-                        />
-                      </div>
-                      <div className="gt-card-titles">
-                        <div className="gt-card-kicker">
-                          <span className="gt-campaign">{r.campaign}</span>
-                          <span className="gt-qnum gk-num">#{r.quest.n}</span>
-                        </div>
-                        <h3 className="gt-card-title">
-                          {!guest ? (
-                            <a className="gt-title-link" href={qHref(r.quest)}>{r.quest.title}</a>
-                          ) : (
-                            r.quest.title
-                          )}
-                        </h3>
-                      </div>
-                    </div>
-
-                    <p className="gt-card-brought">{r.brought}</p>
-
-                    <div className="gt-card-meta">
-                      {!guest && r.leader ? (
-                        <a className="gt-leader-chip" href={lHref(r.leader)}>
-                          <SigilFrame sigil={r.leader.avatar} kind="leader" size={20} />
-                          <span>{r.leader.name}</span>
-                        </a>
-                      ) : (
-                        <span />
+                    <span className="gt-shelf-pedestal">
+                      <RelicArt spec={r.spec} tone={tone} size={64} className="gt-shelf-relic" />
+                      {!guest && r.firstTry && (
+                        <span className="gt-first-dot" title="The Angel passed it at the first try" aria-hidden="true" />
                       )}
-                      <Tip text={r.whenExact} title="Delivered">
-                        <span className="gt-when gk-num">{r.whenLabel}</span>
-                      </Tip>
-                    </div>
-
-                    <div className="gt-card-foot">
-                      {!guest && (
-                        <Button
-                          kind="quiet"
-                          size="sm"
-                          onClick={() => openRelicSheet(r)}
-                        >
-                          Proof{r.evidence.length ? ` (${r.evidence.length})` : ""}
-                        </Button>
-                      )}
-                      {renderTryAction(r, false)}
-                    </div>
-                  </Plate>
+                    </span>
+                    <span className="gt-shelf-ledge" aria-hidden="true" />
+                    <span className="gt-shelf-title">{r.quest.title}</span>
+                    <span className="gt-shelf-sub gk-num">
+                      #{r.quest.n} · {r.whenLabel}
+                    </span>
+                  </button>
                 ))}
               </div>
             </section>
@@ -597,82 +628,90 @@ export const TrophyHallView = memo(function TrophyHallView({
 
           {remaining > 0 && (
             <div className="gt-more">
-              <Button
-                kind="quiet"
-                onClick={() => setShown(s => s + INITIAL_GRID_SHOWN)}
-              >
-                Show {Math.min(INITIAL_GRID_SHOWN, remaining)} more relics ({remaining} left)
+              <Button kind="quiet" size="sm" onClick={() => setShown(s => s + INITIAL_SHELF_SHOWN)}>
+                Show {Math.min(INITIAL_SHELF_SHOWN, remaining)} older relics ({remaining} left)
               </Button>
             </div>
           )}
         </>
       )}
 
-      {/* Proof & Try-it Sheet */}
+      {/* Lifted Relic Sheet: large Relic + what it brought + leader Being + Proof + Try it */}
       <Sheet
-        open={!!inspectRelic}
-        onClose={() => setInspectRelic(null)}
-        title={inspectRelic ? `#${inspectRelic.quest.n} · ${inspectRelic.quest.title}` : ""}
-        subtitle={inspectRelic ? `${inspectRelic.campaign} · Delivered ${inspectRelic.whenExact}` : undefined}
-        tone="done"
+        open={!!liftedRelic}
+        onClose={() => setLiftedRelic(null)}
+        title={liftedRelic ? liftedRelic.quest.title : ""}
+        subtitle={liftedRelic ? `#${liftedRelic.quest.n} · ${liftedRelic.campaign} · ${liftedRelic.whenExact}` : undefined}
+        tone="calm"
         footer={
-          inspectRelic && (
+          liftedRelic && (
             <>
-              {inspectRelic.tryUrl && (
-                <a
-                  className="gk-btn"
-                  data-kind="main"
-                  href={inspectRelic.tryUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Open live
+              {liftedRelic.tryUrl && (
+                <a className="gk-btn" data-kind="main" href={liftedRelic.tryUrl} target="_blank" rel="noreferrer">
+                  Try it
                 </a>
               )}
               {!guest && (
-                <a className="gk-btn" data-kind="quiet" href={qHref(inspectRelic.quest)}>
-                  Open quest #{inspectRelic.quest.n}
+                <a className="gk-btn" data-kind="quiet" href={qHref(liftedRelic.quest)}>
+                  Open quest #{liftedRelic.quest.n}
                 </a>
               )}
             </>
           )
         }
       >
-        {inspectRelic && (
+        {liftedRelic && (
           <div className="gt-sheet-body">
-            <Plate cut="sm" pad="sm" tone="done">
-              <p className="gt-sheet-label">What it brought</p>
-              <p className="gt-sheet-text">{inspectRelic.brought}</p>
-            </Plate>
+            <div className="gt-sheet-hero">
+              <div className="gt-sheet-plinth">
+                <RelicArt spec={liftedRelic.spec} tone={tone} size={104} />
+              </div>
+              <div className="gt-sheet-copy">
+                <p className="gt-sheet-label">{liftedRelic.treasureName} · {liftedRelic.workKind}</p>
+                <p className="gt-sheet-text">{liftedRelic.brought}</p>
+                {!guest && liftedRelic.leader && (
+                  <a className="gt-leader-link" href={lHref(liftedRelic.leader)}>
+                    <BeingArt
+                      being={pickBeingForLeader(liftedRelic.leader)}
+                      level={liftedRelic.leader.level}
+                      state="won"
+                      theme={tone}
+                      size={24}
+                    />
+                    <span>Led by <strong>{liftedRelic.leader.name}</strong></span>
+                  </a>
+                )}
+              </div>
+            </div>
 
-            {inspectRelic.tryNote && (
-              <Plate cut="sm" pad="sm" tone="run">
+            {liftedRelic.tryNote && (
+              <div className="gt-sheet-block">
                 <p className="gt-sheet-label">How to try it</p>
-                <p className="gt-sheet-text">{inspectRelic.tryNote}</p>
-              </Plate>
+                <p className="gt-sheet-text">{liftedRelic.tryNote}</p>
+              </div>
             )}
 
             {!guest && (
-              <div className="gt-proof-section">
+              <div className="gt-sheet-block">
                 <p className="gt-sheet-label">Proof</p>
                 <div className="gt-proof-pills">
-                  <Tag tone={inspectRelic.firstTry ? "done" : "calm"} shape={inspectRelic.firstTry ? "check" : "dot"}>
-                    {inspectRelic.firstTry ? "Passed 1st try" : `Passed in round ${inspectRelic.quest.round}`}
+                  <Tag tone="calm" shape={liftedRelic.firstTry ? "check" : "dot"} className={liftedRelic.firstTry ? "gt-proof-tag" : undefined}>
+                    {liftedRelic.firstTry ? "The Angel passed it at the first try" : `Passed by the Angel in round ${liftedRelic.quest.round}`}
                   </Tag>
-                  {inspectRelic.minutes !== null && (
-                    <Tag tone="calm" shape="none">{fmtMinutesShort(inspectRelic.minutes)}</Tag>
+                  {liftedRelic.minutes !== null && (
+                    <Tag tone="calm" shape="none">{fmtMinutesShort(liftedRelic.minutes)}</Tag>
                   )}
-                  {inspectRelic.shortCommit && (
-                    <Tag tone="calm" shape="none">Commit {inspectRelic.shortCommit}</Tag>
+                  {liftedRelic.shortCommit && (
+                    <Tag tone="calm" shape="none">Commit {liftedRelic.shortCommit}</Tag>
                   )}
-                  {inspectRelic.shotsCount > 0 && (
-                    <Tag tone="calm" shape="none">{inspectRelic.shotsCount} shots</Tag>
+                  {liftedRelic.shotsCount > 0 && (
+                    <Tag tone="calm" shape="none">{liftedRelic.shotsCount} shots</Tag>
                   )}
                 </div>
 
-                {inspectRelic.evidence.length > 0 ? (
+                {liftedRelic.evidence.length > 0 ? (
                   <ul className="gt-evidence-list">
-                    {inspectRelic.evidence.map((line, i) => (
+                    {liftedRelic.evidence.map((line, i) => (
                       <li key={i}>
                         <Glyph name="check" size={14} />
                         <span>{line}</span>
@@ -680,7 +719,7 @@ export const TrophyHallView = memo(function TrophyHallView({
                     ))}
                   </ul>
                 ) : (
-                  <p className="gt-sheet-dim">Verified and delivered by the Judge.</p>
+                  <p className="gt-sheet-dim">Passed by the Angel and delivered.</p>
                 )}
               </div>
             )}

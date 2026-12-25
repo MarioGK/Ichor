@@ -16,9 +16,9 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { CAUSES, causeWords, history, partialNote, partWords, past } from "../../src/history.ts"
 import { levelOf, memoryRoom } from "../../src/level.ts"
 import type { Happened, Leader, Project, Quest, Room, Task, Tavern, User } from "../../src/types.ts"
-import { buildHeroRecord, LeadersView, TavernFeed } from "../../src/web/game/heroes.tsx"
+import { beingStateFor, buildHeroRecord, LeadersView, pickBeingForLeader, TavernFeed } from "../../src/web/game/heroes.tsx"
 import { HistoryPage, HistoryTable, HistoryView } from "../../src/web/game/history.tsx"
-import { buildRelics, oneSentence, TrophyHallView } from "../../src/web/game/trophies.tsx"
+import { buildRelics, oneSentence, relicSpecForQuest, TrophyHallView } from "../../src/web/game/trophies.tsx"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -74,7 +74,7 @@ const leaders: Leader[] = [
       { id: "m2", text: "Keep form fields at 16 px or larger so iOS Safari never zooms.", from: "Quest 15", at: ago(1900), used: 2 },
     ],
     skills: [
-      { id: "s1", name: "Phone width pass", text: "Verify scrollWidth <= innerWidth at 360 and 390 px before handing to Judge.", tried: 5, at: ago(2400) },
+      { id: "s1", name: "Phone width pass", text: "Verify scrollWidth <= innerWidth at 360 and 390 px before handing to the Angel.", tried: 5, at: ago(2400) },
       { id: "s2", name: "Keyboard focus guard", text: "Check Escape return and tab trapping on every sheet.", tried: 3, at: ago(1600) },
     ],
     at: ago(14_000),
@@ -93,7 +93,7 @@ const leaders: Leader[] = [
       { id: "m3", text: "Cursor paging needs a stable tie-breaker on id.", from: "Quest 14", at: ago(2100), used: 2 },
     ],
     skills: [
-      { id: "s3", name: "Rebase before Judge", text: "Bring in latest main before the Judge runs when files overlap.", tried: 4, at: ago(2600) },
+      { id: "s3", name: "Rebase before Angel", text: "Bring in latest main before the Angel runs when files overlap.", tried: 4, at: ago(2600) },
     ],
     at: ago(12_000),
   },
@@ -343,7 +343,7 @@ const tavernEntries: Tavern[] = [
   { id: "tv-1", project: project.id, quest: "q-fin-20", from: "lead-sable", kind: "leader", text: "Print styles are live; wide tables now wrap instead of clipping on A4.", at: ago(1600) },
   { id: "tv-2", project: project.id, quest: "q-run-1", from: "lead-kestrel", kind: "leader", text: "Heads up: weekly reading totals share stats helpers — keep exports compatible.", at: ago(120) },
   { id: "tv-3", project: project.id, from: "u-owner", kind: "you", text: "Keep the mobile chart legible at 360 px with zero horizontal scroll.", at: ago(90) },
-  { id: "tv-4", project: project.id, quest: "q-run-1", from: "lead-sable", kind: "leader", text: "On it — checking 360 and 390 px before Judge.", at: ago(70) },
+  { id: "tv-4", project: project.id, quest: "q-run-1", from: "lead-sable", kind: "leader", text: "On it — checking 360 and 390 px before the Angel.", at: ago(70) },
   { id: "tv-5", project: project.id, from: "ichor", kind: "ichor", text: "Sable reached level 9.", at: ago(50) },
 ]
 
@@ -351,18 +351,30 @@ const tavernEntries: Tavern[] = [
 // 1. PURE SSR & LOGIC CHECKS
 // ==========================================================================
 
-// 1a. Heroes: buildHeroRecord real numbers + SSR states (empty, rich, archived chosen, guest)
+// 1a. Heroes: buildHeroRecord real numbers, pickBeingForLeader, beingStateFor + SSR states
 {
-  const sableRec = buildHeroRecord(leaders[0]!, allQuests, allTasks)
+  need(pickBeingForLeader(leaders[0]!).id === "sable", "Sable must match namesake being 'sable'")
+  need(pickBeingForLeader(leaders[1]!).id === "kestrel", "Kestrel must match namesake being 'kestrel'")
+  need(pickBeingForLeader(leaders[2]!).id === "bramble", "Bramble must match namesake being 'bramble'")
+  need(pickBeingForLeader(leaders[3]!).id === "vesper", "Vesper must match namesake being 'vesper'")
+  need(pickBeingForLeader(leaders[0]!, "kiln").id === "kiln", "Owner override must select 'kiln'")
+  const customHealer: Leader = { ...leaders[2]!, id: "lead-custom-1", name: "Nora", field: "Checks & Testing" }
+  const pickedA = pickBeingForLeader(customHealer)
+  const pickedB = pickBeingForLeader(customHealer)
+  need(pickedA.id === pickedB.id && pickedA.role === "healer", `Expected stable healer being for Checks field, got ${pickedA.id} (${pickedA.role})`)
+
+  const sableRec = buildHeroRecord(leaders[0]!, allQuests, allTasks, NOW)
   need(sableRec.level === levelOf(420).level, `Expected Sable level ${levelOf(420).level}, got ${sableRec.level}`)
   need(sableRec.memMax === memoryRoom(sableRec.level), "memoryRoom mismatch")
   need(sableRec.activeQuest?.id === "q-run-1", "Sable must show active quest q-run-1")
+  need(sableRec.beingState === "working", `Expected Sable working state, got ${sableRec.beingState}`)
   need(sableRec.delivered === 11, "Sable delivered count must come from leader.delivered")
-  need(sableRec.firstTryText.includes("of"), `Expected real first-try ratio, got ${sableRec.firstTryText}`)
-  need(sableRec.usualMinutes !== null && sableRec.usualMinutes > 30, `Expected real usualMinutes, got ${sableRec.usualMinutes}`)
+  need(sableRec.firstTryPhrase.includes("The Angel passed") && sableRec.firstTryPhrase.includes("at the first try"), `Expected Angel first-try phrase, got ${sableRec.firstTryPhrase}`)
+  need(sableRec.usualPhrase.startsWith("usually "), `Expected plain usual phrase, got ${sableRec.usualPhrase}`)
 
-  const kestrelRec = buildHeroRecord(leaders[1]!, allQuests, allTasks)
+  const kestrelRec = buildHeroRecord(leaders[1]!, allQuests, allTasks, NOW)
   need(kestrelRec.needsOwner, "Kestrel on asking quest must flag needsOwner")
+  need(beingStateFor(leaders[3]!, undefined, allTasks, [], NOW) === "resting", "Archived leader must be resting")
 
   const emptyHtml = renderToStaticMarkup(createElement(LeadersView, { project, leaders: [], quests: [], tasks: [], now: NOW }))
   need(emptyHtml.includes("No Leader yet"), "Empty Heroes must show 'No Leader yet'")
@@ -372,12 +384,17 @@ const tavernEntries: Tavern[] = [
   need(!guestHtml.includes("Phone width pass") && !guestHtml.includes("Archive"), "Guest Heroes must not leak skills or controls")
 
   const richHtml = renderToStaticMarkup(createElement(LeadersView, { project, leaders, quests: allQuests, tasks: allTasks, now: NOW }))
+  need(richHtml.includes('data-being="sable"') && richHtml.includes('data-being="kestrel"'), "Heroes must render real sculpted Beings")
   need(richHtml.includes("Sable") && richHtml.includes("Kestrel") && richHtml.includes("Bramble"), "Heroes roster missing active Leaders")
-  need(richHtml.includes("Archived Leaders") && richHtml.includes("Vesper"), "Heroes missing archived Leaders fold")
+  need(richHtml.includes("Archived (1)") && richHtml.includes("Vesper"), "Heroes missing archived Leaders fold")
   need(richHtml.includes("Phone width pass") && richHtml.includes("worked 5 times"), "Hero dossier missing skills")
   need(richHtml.includes("helped 4 times"), "Hero dossier missing memory usage")
-  need(richHtml.includes("Leader waits for you"), "Hero page missing gold You banner for Kestrel's asking quest")
-  need(richHtml.includes("Passed 1st try") && richHtml.includes("Usual time"), "Hero dossier missing real record labels")
+  need(richHtml.includes("Waiting for you"), "Hero page missing gold You banner for Kestrel's asking quest")
+  need(richHtml.includes("points to level 10"), "Hero dossier must use plain 'points to level N' wording")
+  need(richHtml.includes("The Angel passed") && richHtml.includes("at the first try"), "Hero dossier must use 'The Angel passed ... at the first try' wording")
+  need(richHtml.includes("Change being"), "Hero stage missing 'Change being' button")
+  const heroPlain = richHtml.replace(/<[^>]+>/g, " ")
+  need(!/\b(xp|pts|1st try|judge|judging|judged)\b/i.test(heroPlain), `Hero text should use Angel & plain human words (found: ${heroPlain.match(/\b(xp|pts|1st try|judge|judging|judged)\b/i)?.[0]})`)
 
   const archChosenHtml = renderToStaticMarkup(createElement(LeadersView, { project, leaders, quests: allQuests, tasks: allTasks, chosen: "lead-vesper", now: NOW }))
   need(archChosenHtml.includes("Bring back") && archChosenHtml.includes('open=""'), "Chosen archived Leader must open archived fold and show Bring back")
@@ -392,6 +409,7 @@ const tavernEntries: Tavern[] = [
   need(!guestHtml.includes("Write into the tavern") && !guestHtml.includes("Print styles are live"), "Guest must not see tavern notes or form")
 
   const richHtml = renderToStaticMarkup(createElement(TavernFeed, { project, entries: tavernEntries, leaders, quests: allQuests, me: ownerUser }))
+  need(richHtml.includes('data-being="sable"') && richHtml.includes('data-being="kestrel"'), "Tavern must render Leader Beings instead of old shield signs")
   need(richHtml.includes("Print-ready shared notes") && richHtml.includes("#20"), "Tavern must show what quest the talk was about")
   need(richHtml.includes("Redesign weekly reading progress view") && richHtml.includes("#21"), "Tavern missing active quest topic")
   need(richHtml.includes('aria-label="Write into the tavern"'), "Tavern missing write textarea")
@@ -418,15 +436,24 @@ const tavernEntries: Tavern[] = [
   const relics = buildRelics({ quests: allQuests, leaders, rooms: [guestRoom], projectId: project.id, now: NOW })
   need(relics.length === 20, `Expected 20 delivered relics (excluding stopped + running + asking), got ${relics.length}`)
   need(relics[0]!.quest.n === 20 && relics[0]!.tryUrl === "https://lantern.example.invalid/notes/print", "Newest relic must be #20 with tryUrl")
+  const specFirst = relicSpecForQuest(relics[0]!.quest, leaders[0], true, { streak: false, minutes: 55 })
+  const specRetry = relicSpecForQuest(relics[0]!.quest, leaders[0], false, { streak: false, minutes: 55 })
+  const specStreak = relicSpecForQuest(relics[0]!.quest, leaders[0], true, { streak: true, minutes: 55 })
+  need(specFirst.crown === "first-try" && specRetry.crown === "none" && specStreak.crown === "streak", `Unexpected crowns: ${specFirst.crown}, ${specRetry.crown}, ${specStreak.crown}`)
+  need(specStreak.metal === "glass", `Expected glass metal on streak relic, got ${specStreak.metal}`)
 
   const emptyHtml = renderToStaticMarkup(createElement(TrophyHallView, { project, quests: [], leaders, now: NOW }))
   need(emptyHtml.includes("No relics yet"), "Empty Trophy Hall missing empty state")
 
   const hallHtml = renderToStaticMarkup(createElement(TrophyHallView, { project, quests: allQuests, leaders, rooms: [guestRoom], now: NOW }))
-  need(hallHtml.includes('data-featured="true"') && hallHtml.includes("Latest"), "Trophy Hall missing centered latest relic")
+  need(hallHtml.includes('data-featured="true"') && hallHtml.includes("Latest · Live"), "Trophy Hall missing centered latest relic")
   need(hallHtml.includes("Print-ready shared notes") && hallHtml.includes("Try it"), "Centerpiece relic missing title or Try it")
-  need(hallHtml.includes("June 2026") && hallHtml.includes("May 2026"), "Trophy Hall must group by month")
+  need(hallHtml.includes("gt-shelf-grid") && hallHtml.includes("gt-shelf-ledge"), "Trophy Hall must render monthly relic shelves")
+  need(hallHtml.includes("June 2026") && hallHtml.includes("May 2026"), "Trophy Hall must group shelves by month")
   need(hallHtml.includes("Interface") && hallHtml.includes("Data") && hallHtml.includes("Beta Readers"), "Trophy Hall must show campaign filters")
+  need(hallHtml.includes("The Angel passed it at the first try"), "Trophy Hall must use 'The Angel passed it at the first try' wording")
+  const hallPlain = hallHtml.replace(/<[^>]+>/g, " ")
+  need(!/\b(judge|judging|judged)\b/i.test(hallPlain), `Trophy Hall text must say Angel, not Judge`)
 
   const guestHallHtml = renderToStaticMarkup(createElement(TrophyHallView, { project, room: guestRoom, quests: allQuests, leaders, rooms: [guestRoom], guest: true, now: NOW }))
   need(guestHallHtml.includes("One-tap share card") && guestHallHtml.includes("Bottom thumb bar on phone"), "Guest Trophy Hall must show room's delivered quests")
@@ -446,7 +473,7 @@ const tavernEntries: Tavern[] = [
     ended: ago(4960 - i * 40),
   }))
   const hall60Html = renderToStaticMarkup(createElement(TrophyHallView, { project, quests: quests60, leaders, now: NOW }))
-  need(hall60Html.includes("more relics"), "60 relics must paginate below the centerpiece")
+  need(hall60Html.includes("older relics"), "60 relics must paginate below the centerpiece")
 }
 
 // 1d. History: 4 questions, real ~119m -> 40-85m speedup, SVG charts, table accessibility & bar sums
@@ -489,12 +516,14 @@ const tavernEntries: Tavern[] = [
     initialExpanded: ["q-fin-1"],
   }))
 
-  // 4 owner questions answered
+  // 4 owner questions answered with plain human words
   need(histHtml.includes("Are we getting faster?"), "History missing Q1: Are we getting faster?")
   need(histHtml.includes("Where does the time go?"), "History missing Q2: Where does the time go?")
   need(histHtml.includes("What goes wrong most?"), "History missing Q3: What goes wrong most?")
   need(histHtml.includes("What could be better?"), "History missing Q4: What could be better?")
-  need(histHtml.includes("Faster by"), "History must detect speedup from ~120 min to ~56 min")
+  need(histHtml.includes("% faster") && histHtml.includes("usually "), "History must show plain speedup and 'usually' time")
+  need(histHtml.includes("The Angel passed") && histHtml.includes("at the first try"), "History must show 'The Angel passed ... at the first try' wording")
+  need(histHtml.includes("With the Angel"), "History must label judging phase 'With the Angel'")
   need(histHtml.includes("ghist-svg") && histHtml.includes("ghist-med-now") && histHtml.includes("ghist-med-before"), "Missing SVG trend chart & median lines")
 
   // All 5 causes rendered
@@ -506,10 +535,11 @@ const tavernEntries: Tavern[] = [
   need(histHtml.includes("Still running"), "Running quest badge missing")
   checkAllBarsAddUp(histHtml, 10, "history first page")
 
-  // Plain English check: no bare 'tries' (only 'second tries')
+  // Plain English + Angel check: no bare 'tries' (only 'second tries') and no user-facing Judge/Judging
   const plainText = histHtml.replace(/<[^>]+>/g, " ")
   const bareTries = plainText.match(/(?<!second )\btries\b/gi)
   need(!bareTries, `Found bare code-word 'tries': ${bareTries?.join(", ")}`)
+  need(!/\b(judge|judging|judged)\b/i.test(plainText), `History text must say Angel, not Judge: ${plainText.match(/\b(judge|judging|judged)\b/i)?.[0]}`)
 
   // Legacy quest check
   const legTableHtml = renderToStaticMarkup(createElement(HistoryTable, {
@@ -940,49 +970,81 @@ try {
 
       if (shotsDir && view !== "guest" && (w === 390 || w === 1440)) {
         const { data } = await send<{ data: string }>("Page.captureScreenshot", { format: "png", fromSurface: true }, p.sessionId)
-        const fname = `after-${view}-${w}-${theme}.png`
+        const fname = `r2-${view}-${w}-${theme}.png`
         writeFileSync(join(shotsDir, fname), Buffer.from(data, "base64"))
+        writeFileSync(join(shotsDir, `after-${view}-${w}-${theme}.png`), Buffer.from(data, "base64"))
       }
       await p.close()
     }
   }
   console.log("Browser layout checks passed across 360/390/1440 dark & light (zero sideways scroll, >=44px targets, >=16px inputs).")
 
-  // 2b. Interactive checks: keyboard nav on Heroes, two-tap Forget, Tavern send, Trophy Sheet + Escape, History SVG bar -> row + tooltip
+  // 2b. Round 2 visual-geometry & interactive checks
   {
-    // Heroes: ArrowDown switches selection from Sable to Kestrel; two-tap Forget arms then removes skill
+    // Heroes desktop: giant Being >= 240px, ArrowDown immediately flips Hero, Change being picker works, quiet two-tap Forget works
     const p = await openView("heroes", 1440, 900, "dark")
+    const giantSize = await p.evalJs<{ w: number; h: number }>(`(() => {
+      const r = document.querySelector(".gh-hero-giant").getBoundingClientRect();
+      return { w: Math.round(r.width), h: Math.round(r.height) };
+    })()`)
+    need(giantSize.w >= 240 && giantSize.h >= 240, `Desktop Hero being must be >= 240px, got ${giantSize.w}x${giantSize.h}`)
+
     const beforeName = await p.evalJs<string>(`document.querySelector(".gh-dossier")?.getAttribute("data-leader") || ""`)
     need(beforeName === "lead-sable", `Initial selected hero should be lead-sable, got ${beforeName}`)
-    await p.evalJs(`document.querySelector(".gk-list-item")?.focus()`)
+    await p.evalJs(`document.querySelector(".gh-roster-item")?.focus()`)
     await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 }, p.sessionId)
     await send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 }, p.sessionId)
-    await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }, p.sessionId)
-    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }, p.sessionId)
     await Bun.sleep(100)
     const afterName = await p.evalJs<string>(`document.querySelector(".gh-dossier")?.getAttribute("data-leader") || ""`)
-    need(afterName === "lead-kestrel", `Keyboard ArrowDown+Enter should select lead-kestrel, got ${afterName}`)
+    need(afterName === "lead-kestrel", `Keyboard ArrowDown should immediately flip to lead-kestrel, got ${afterName}`)
 
-    // Two-tap Forget on Kestrel's skill
+    // Change being picker (lazy-loads all 72 beings across 14 worlds)
+    await p.evalJs(`document.querySelector(".gh-change-being").click()`)
+    for (let i = 0; i < 40; i++) {
+      const c = await p.evalJs<number>(`document.querySelectorAll(".gh-picker-cell").length`)
+      if (c >= 72) break
+      await Bun.sleep(40)
+    }
+    const pickerCount = await p.evalJs<number>(`document.querySelectorAll(".gh-picker-cell").length`)
+    need(pickerCount === 72, `Change being sheet must offer all 72 beings, got ${pickerCount}`)
+    await p.evalJs(`([...document.querySelectorAll(".gh-picker-cell")].find(b => b.textContent.includes("Kiln"))).click()`)
+    await Bun.sleep(120)
+    const swappedBeing = await p.evalJs<string>(`document.querySelector(".gh-hero-giant")?.getAttribute("data-being") || ""`)
+    need(swappedBeing === "kiln", `Picking Kiln must update the Hero's being to 'kiln', got '${swappedBeing}'`)
+
+    // Quiet two-tap Forget on Kestrel's skill
     const armState = await p.evalJs<string>(`(async () => {
-      const btn = document.querySelector(".gh-know-item button");
+      const btn = document.querySelector(".gh-know-item .gh-quiet-forget");
       btn.click();
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       return btn.textContent.trim();
     })()`)
     need(armState === "Forget it?", `First tap on Forget must arm to 'Forget it?', got '${armState}'`)
     const remainingAfterForget = await p.evalJs<number>(`(async () => {
-      document.querySelector(".gh-know-item button").click();
+      document.querySelector(".gh-know-item .gh-quiet-forget").click();
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-      return document.querySelectorAll(".gh-know-card:first-of-type .gh-know-item").length;
+      return document.querySelectorAll(".gh-know-section:first-of-type .gh-know-item").length;
     })()`)
     need(remainingAfterForget === 0, `Second tap on Forget must remove skill, left=${remainingAfterForget}`)
     await p.close()
+
+    // Heroes phone (390x844): head <= 120px and chosen hero visible immediately below swipeable strip
+    const pm = await openView("heroes", 390, 844, "dark")
+    const phoneGeo = await pm.evalJs<{ headH: number; giantTop: number }>(`(() => {
+      const headH = Math.round(document.querySelector(".gh-topbar").getBoundingClientRect().height);
+      const giantTop = Math.round(document.querySelector(".gh-hero-giant").getBoundingClientRect().top);
+      return { headH, giantTop };
+    })()`)
+    need(phoneGeo.headH <= 120, `Heroes phone head must be <= 120px, got ${phoneGeo.headH}px`)
+    need(phoneGeo.giantTop < 480, `Chosen Hero must appear right below the phone roster strip without scrolling (top=${phoneGeo.giantTop}px)`)
+    await pm.close()
   }
 
   {
-    // Tavern: type and submit note via Enter
+    // Tavern: type and submit note, head <= 120px on phone
     const p = await openView("tavern", 390, 844, "dark")
+    const headH = await p.evalJs<number>(`Math.round(document.querySelector(".gh-topbar").getBoundingClientRect().height)`)
+    need(headH <= 120, `Tavern phone head must be <= 120px, got ${headH}px`)
     const countBefore = await p.evalJs<number>(`document.querySelectorAll(".gh-tavern-entry").length`)
     await p.evalJs(`(() => {
       const ta = document.querySelector(".gh-tavern-input");
@@ -999,26 +1061,37 @@ try {
   }
 
   {
-    // Trophy Hall: campaign filter + Proof sheet open & Escape close
+    // Trophy Hall: phone head <= 120px, >= 3 relics per shelf row on phone, tap shelf relic lifts into Sheet & Escape closes
     const p = await openView("trophies", 390, 844, "dark")
-    await p.evalJs(`(() => {
-      const btns = [...document.querySelectorAll(".gt-centerpiece button")];
-      const proof = btns.find(b => b.textContent.includes("Proof"));
-      proof.click();
+    const hallGeo = await p.evalJs<{ headH: number; sameRowCount: number }>(`(() => {
+      const headH = Math.round(document.querySelector(".gt-topbar").getBoundingClientRect().height);
+      const items = [...document.querySelectorAll(".gt-shelf-item")].slice(0, 3);
+      const y0 = items[0] ? Math.round(items[0].getBoundingClientRect().top) : -1;
+      const sameRowCount = items.filter(el => Math.abs(el.getBoundingClientRect().top - y0) < 6).length;
+      return { headH, sameRowCount };
     })()`)
+    need(hallGeo.headH <= 120, `Trophy Hall phone head must be <= 120px, got ${hallGeo.headH}px`)
+    need(hallGeo.sameRowCount === 3, `Trophy Hall phone shelf must put 3 relics in a row, got ${hallGeo.sameRowCount}`)
+
+    await p.evalJs(`document.querySelector(".gt-shelf-item").click()`)
     await Bun.sleep(120)
     const dialogOpen = await p.evalJs<boolean>(`Boolean(document.querySelector('[role="dialog"]'))`)
-    need(dialogOpen, "Clicking Proof must open Sheet dialog")
+    need(dialogOpen, "Tapping a shelf relic must lift it into a Sheet dialog")
     await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }, p.sessionId)
     await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }, p.sessionId)
     await Bun.sleep(120)
     const dialogClosed = await p.evalJs<boolean>(`!document.querySelector('[role="dialog"]')`)
-    need(dialogClosed, "Escape must close Proof Sheet dialog")
+    need(dialogClosed, "Escape must close lifted relic Sheet")
     await p.close()
   }
 
   {
-    // History: focus SVG bar opens tooltip, clicking SVG bar expands that quest row below
+    // History: phone head <= 120px, focus SVG bar opens tooltip, clicking SVG bar expands that quest row below
+    const pm = await openView("history", 390, 844, "dark")
+    const histHeadH = await pm.evalJs<number>(`Math.round(document.querySelector(".ghist-topbar").getBoundingClientRect().height)`)
+    need(histHeadH <= 120, `History phone summary head must be <= 120px, got ${histHeadH}px`)
+    await pm.close()
+
     const p = await openView("history", 1440, 900, "dark")
     await p.evalJs(`document.querySelector(".ghist-hit-btn")?.focus()`)
     await Bun.sleep(100)
@@ -1030,7 +1103,7 @@ try {
     need(expandedRows >= 1, "Clicking a History SVG chart bar must expand that quest row in the table")
     await p.close()
   }
-  console.log("Interactive browser tests passed (keyboard roster, two-tap Forget, Tavern send, Trophy Sheet+Escape, History SVG tooltip+click).")
+  console.log("Interactive browser tests passed (240px Hero, ArrowDown flip, 72-being picker, quiet Forget, Tavern send, 3-up Trophy shelves + Sheet, History SVG tooltip+click).")
 
   // 2c. 60-quest performance test under 4x CPU throttling
   {

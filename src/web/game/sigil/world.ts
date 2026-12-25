@@ -11,9 +11,25 @@
  */
 
 import { PALETTES, renderSvg, type Shape, type SigilOpts, type SigilTone } from "./icons.ts"
+import { relic, RELIC_SHOWCASE, type RelicSpec } from "./relics.ts"
 
 export type { JudgeState, SigilOpts, SigilTone } from "./icons.ts"
 export { judgeSign } from "./icons.ts"
+export { relic, type RelicSpec } from "./relics.ts"
+
+export type CitadelHealth = CitadelState
+export type RelicPresetName = "sovereign" | "warden" | "forge" | "triumph"
+
+const RELIC_PRESET_MAP: Record<RelicPresetName, RelicSpec> = {
+  sovereign: { core: "pages", size: "large", crown: "great-size", metal: "silver" },
+  warden: RELIC_SHOWCASE.safety,
+  forge: RELIC_SHOWCASE.engine,
+  triumph: RELIC_SHOWCASE.repair,
+}
+
+export function relicPreset(name: RelicPresetName, opts?: SigilOpts): string {
+  return relic(RELIC_PRESET_MAP[name], opts)
+}
 
 // ============================================================================
 // 1. THE CITADEL — All 8 Stages × 3 States (whole | cracked | night), 160x112
@@ -607,8 +623,17 @@ export function mapGround(kind: MapGroundKind, opts: { tone?: SigilTone; size?: 
 export type EmptySceneName =
   | "no-quests" | "all-done" | "nothing-needs-you" | "no-connection"
   | "first-start" | "no-result" | "archive" | "no-heroes"
+  | "quests" | "heroes" | "trophies"
 
-const EMPTY_SCENE_SHAPES: Record<EmptySceneName, readonly Shape[]> = {
+type CanonicalEmptySceneName = Exclude<EmptySceneName, "quests" | "heroes" | "trophies">
+
+const EMPTY_SCENE_ALIAS: Record<"quests" | "heroes" | "trophies", CanonicalEmptySceneName> = {
+  quests: "no-quests",
+  heroes: "no-heroes",
+  trophies: "all-done",
+}
+
+const EMPTY_SCENE_SHAPES: Record<CanonicalEmptySceneName, readonly Shape[]> = {
   // 1. No quests: open atlas frame + waiting central socket + descending arterial wish-spark
   "no-quests": [
     ["s3", "M10 66L34 50H126L150 66L126 84H34ZM36 56L22 66L36 78H124L138 66L124 56Z", 1],
@@ -705,9 +730,11 @@ const EMPTY_SCENE_SHAPES: Record<EmptySceneName, readonly Shape[]> = {
   ],
 }
 
-export const EMPTY_SCENE_NAMES = Object.keys(EMPTY_SCENE_SHAPES) as EmptySceneName[]
+export const EMPTY_SCENE_NAMES = Object.keys(EMPTY_SCENE_SHAPES) as CanonicalEmptySceneName[]
 
 /** Renders one of the 8 Empty Place vignettes (160x96). */
 export function emptyScene(kind: EmptySceneName, opts?: SigilOpts): string {
-  return renderSvg("0 0 160 96", EMPTY_SCENE_SHAPES[kind], opts)
+  const canonical: CanonicalEmptySceneName =
+    kind in EMPTY_SCENE_ALIAS ? EMPTY_SCENE_ALIAS[kind as keyof typeof EMPTY_SCENE_ALIAS] : (kind as CanonicalEmptySceneName)
+  return renderSvg("0 0 160 96", EMPTY_SCENE_SHAPES[canonical], opts)
 }

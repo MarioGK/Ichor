@@ -71,9 +71,9 @@ export type UiIconName =
   // 16 replacing src/web/ui.tsx
   | "back" | "plus" | "close" | "down"
   | "send" | "clip" | "mic" | "stop"
-  | "tune" | "server" | "gear" | "out"
+  | "tune" | "server" | "gear" | "settings" | "out"
   | "file" | "quests" | "chat" | "list"
-  // 7 new primary destinations & media (settings = gear)
+  // 7 new primary destinations & media (settings aliases gear)
   | "inbox" | "map" | "heroes" | "trophy"
   | "search" | "voice" | "picture"
   // 10 game-kit Glyphs (from origin/ui/game-kit kit.tsx)
@@ -81,7 +81,7 @@ export type UiIconName =
   | "next" | "now" | "you" | "keys"
   | "info" | "empty"
 
-const UI_SHAPES: Record<UiIconName, readonly Shape[]> = {
+const UI_SHAPES: Record<Exclude<UiIconName, "settings">, readonly Shape[]> = {
   // --- QUIET MOVES & CHROME (pure cut silver, ZERO red) ---
 
   // Back: forged left chevron blade with chiseled ends
@@ -310,11 +310,12 @@ const UI_SHAPES: Record<UiIconName, readonly Shape[]> = {
   ],
 }
 
-export const UI_ICON_NAMES = Object.keys(UI_SHAPES) as UiIconName[]
+export const UI_ICON_NAMES = Object.keys(UI_SHAPES) as Exclude<UiIconName, "settings">[]
 
-/** Renders one of the 33 core forged UI icons on a 24x24 grid. */
+/** Renders one of the 33 core forged UI icons on a 24x24 grid (`settings` aliases `gear`). */
 export function uiIcon(name: UiIconName, opts?: SigilOpts): string {
-  return renderSvg("0 0 24 24", UI_SHAPES[name], opts)
+  const key = name === "settings" ? "gear" : name
+  return renderSvg("0 0 24 24", UI_SHAPES[key], opts)
 }
 
 // ============================================================================
@@ -596,3 +597,6 @@ export const JUDGE_STATES: readonly JudgeState[] = ["waiting", "fighting", "beat
 export function judgeSign(state: JudgeState, opts?: SigilOpts): string {
   return renderSvg("0 0 32 32", JUDGE_SIGN_SHAPES[state], opts)
 }
+
+export { levelMark } from "./levels.ts"
+export type LevelMarkNum = number

@@ -1,46 +1,190 @@
 /**
- * Leaders as heroes (character-select roster + dossier) and the Tavern (short Leader talk with topic context).
- * Built on src/web/game/kit.tsx, src/level.ts, src/status.ts and src/web/effects/feel.ts.
- * Drop-in compatible with src/web/board.tsx (Leaders & TavernView) and also exports pure views + HeroesHub.
+ * Leaders as sculpted Beings (game character-select roster + large engraved hero stage)
+ * and the Tavern (short Leader talk with Beings and quest topic context).
+ * Built on src/web/game/sigil/being.ts, levels.ts, world.ts, glance.ts, kit.tsx, and src/level.ts.
  */
-import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from "react"
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react"
 import { levelOf, memoryRoom } from "../../level.ts"
 import { badge, needsYou } from "../../status.ts"
 import type { Leader, Project, Quest, Task, Tavern, User } from "../../types.ts"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLive } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
+import { useTheme } from "../plate.ts"
 import { useJumpSeq } from "../search.tsx"
 import { clock, day, Field, go, mark, over } from "../ui.tsx"
 import { leaderGlance } from "./glance.ts"
 import {
   Button,
-  CountUp,
   Empty,
   formatSince,
   Glyph,
-  List,
   Meter,
   Plate,
-  Ring,
+  Sheet,
   SigilFrame,
-  Stats,
-  Tabs,
   Tag,
   Tip,
   useClock,
   You,
-  type Stat,
   type Tone,
 } from "./kit.tsx"
+import {
+  BEING_IDS,
+  beingSvg,
+  getBeingSpec,
+  loadAllBeings,
+  loadBeings,
+  registerBeingPack,
+  resolveBeingId,
+  WORLDS,
+  type BeingSpec,
+  type BeingState,
+  type BeingTheme,
+  type RoleClass,
+} from "./sigil/being.ts"
+import { PACK_P1 } from "./sigil/packs/p1.ts"
+import { PACK_P2 } from "./sigil/packs/p2.ts"
+import { levelMark, tierOfLevel } from "./sigil/levels.ts"
+import { emptyScene, mapGround } from "./sigil/world.ts"
+
+// Register the 24 core beings synchronously so SSR and first paint render immediately;
+// the remaining 48 beings (p3..p6) lazy-load on demand when shown or when opening the picker.
+registerBeingPack(PACK_P1)
+registerBeingPack(PACK_P2)
+const CORE_BEINGS: readonly BeingSpec[] = [...PACK_P1.specs, ...PACK_P2.specs]
 
 // ==========================================================================
-// REAL RECORD COMPUTATION (strictly from stored Leader, Quest & Task docs)
+// BEING SELECTION (deterministic from name & field, owner-changeable)
+// ==========================================================================
+
+const FIELD_ROLE_RULES: readonly [RegExp, RoleClass][] = [
+  [/\b(check|test|qa|bug|fix|repair|heal|review|audit|contrast|quality)/i, "healer"],
+  [/\b(data|search|sync|cache|store|db|query|perf|speed|api|index|feed)/i, "scout"],
+  [/\b(layout|arch|design|infra|deploy|grid|css|style|frame|shell|stone)/i, "mason"],
+  [/\b(auth|sec|guard|ops|server|gate|safe|limit|permission|lock)/i, "warden"],
+  [/\b(doc|word|copy|plan|spec|guide|write|ux|research|voice|text)/i, "seer"],
+  [/\b(ui|interface|page|view|web|front|build|code|feature|app|smith)/i, "smith"],
+]
+
+function hashStr(s: string): number {
+  let h = 2166136261 >>> 0
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i)
+    h = Math.imul(h, 16777619) >>> 0
+  }
+  return h
+}
+
+function readStoredBeing(leaderId: string): string | undefined {
+  if (typeof localStorage === "undefined") return undefined
+  try {
+    return localStorage.getItem(`ichor:being:${leaderId}`) || undefined
+  } catch {
+    return undefined
+  }
+}
+
+function writeStoredBeing(leaderId: string, beingId: string | null) {
+  if (typeof localStorage === "undefined") return
+  try {
+    if (beingId) localStorage.setItem(`ichor:being:${leaderId}`, beingId)
+    else localStorage.removeItem(`ichor:being:${leaderId}`)
+  } catch {}
+}
+
+/**
+ * Picks a fitting sculpted Being id for a Leader, always returning the same one:
+ * 1. Explicit owner choice (saved via Change being, any of the 72 beings).
+ * 2. Exact name match among all 72 curated Beings (e.g. Sable -> sable, Bramble -> bramble).
+ * 3. Role match from the Leader's field (healer/scout/mason/warden/seer/smith), hashed stably by id+name.
+ * 4. Stable FNV-1a hash of leader.id across all 72 Beings.
+ */
+export function pickBeingIdForLeader(leader: Leader, overrideBeingId?: string): string {
+  if (overrideBeingId) return resolveBeingId(overrideBeingId)
+
+  const lowName = leader.name.trim().toLowerCase()
+  if (BEING_IDS.includes(lowName)) return lowName
+
+  const field = leader.field.trim()
+  if (field) {
+    for (const [re, role] of FIELD_ROLE_RULES) {
+      if (re.test(field)) {
+        const pool = CORE_BEINGS.filter(b => b.role === role)
+        if (pool.length) return pool[hashStr(`${leader.id}|${leader.name}`) % pool.length]!.id
+      }
+    }
+  }
+  return BEING_IDS[hashStr(leader.id) % BEING_IDS.length]!
+}
+
+export function pickBeingForLeader(leader: Leader, overrideBeingId?: string): BeingSpec {
+  const id = pickBeingIdForLeader(leader, overrideBeingId)
+  return (
+    getBeingSpec(id) ?? {
+      id,
+      name: id.charAt(0).toUpperCase() + id.slice(1),
+      archetype: "Forged Mask",
+      world: "knights-wardens",
+      group: "human",
+      finish: "silver",
+      mood: "calm",
+      role: "smith",
+      pack: "p1",
+      line: "",
+    }
+  )
+}
+
+/** Plain user-facing wording: the owner renamed the Judge to the Angel. */
+function sayAngel(s: string): string {
+  return s
+    .replace(/\bTrial by the Judge\b/gi, "With the Angel")
+    .replace(/\bthe Judge\b/g, "the Angel")
+    .replace(/\bJudge\b/g, "Angel")
+}
+
+export function beingStateFor(leader: Leader, activeQuest: Quest | undefined, tasks: readonly Task[], ledDelivered: readonly Quest[], now: number): BeingState {
+  if (leader.archived) return "resting"
+  if (activeQuest) {
+    const qTasks = tasks.filter(t => t.quest === activeQuest.id)
+    const repairing = qTasks.some(t => t.state === "running" && (t.role === "repair" || t.tries > 1))
+    if (activeQuest.state === "judging" || activeQuest.state === "stuck" || repairing || (activeQuest.state === "working" && activeQuest.round > 1)) {
+      return "fighting"
+    }
+    return "working"
+  }
+  const latestEnd = ledDelivered.reduce((m, q) => Math.max(m, q.ended ?? 0), 0)
+  if (latestEnd > 0 && now - latestEnd <= 2 * 3600_000) return "won"
+  return "resting"
+}
+
+export function nextVisualMilestone(level: number): { target: number; label: string } | null {
+  if (level < 5) return { target: 5, label: "Level 5: first crown spire & lit eye core" }
+  if (level < 10) return { target: 10, label: "Level 10: three-spire crown & neck gorget" }
+  if (level < 20) return { target: 20, label: "Level 20: sovereign shoulder mantles" }
+  return null
+}
+
+function useSvgTheme(): BeingTheme {
+  const mediaTheme = useTheme()
+  if (typeof document !== "undefined") {
+    const attr = document.documentElement.getAttribute("data-theme")
+    if (attr === "light" || attr === "dark") return attr
+  }
+  return mediaTheme
+}
+
+// ==========================================================================
+// REAL HERO RECORD (strictly from stored Leader, Quest, Task & glance.ts)
 // ==========================================================================
 
 export type HeroRecord = {
   leader: Leader
+  being: BeingSpec
+  beingState: BeingState
   level: number
+  rankName: string
   have: number
   need: number
   toNext: number
@@ -50,15 +194,14 @@ export type HeroRecord = {
   needsOwner: boolean
   doingSince?: number
   stateWord: string
-  doingText: string
+  doingSentence: string
+  doingShort: string
   delivered: number
   ledDelivered: number
   firstTryCount: number
-  firstTryText: string
+  firstTryPhrase: string
   usualMinutes: number | null
-  usualText: string
-  workedSkills: number
-  helpedMemories: number
+  usualPhrase: string
   strengths: string[]
   tone: Tone
 }
@@ -71,21 +214,28 @@ function median(nums: number[]): number | null {
 }
 
 export function fmtHeroMinutes(m: number | null): string {
-  if (m === null || !Number.isFinite(m)) return "—"
-  if (m < 1) return "<1 min"
+  if (m === null || !Number.isFinite(m)) return "not enough data yet"
+  if (m < 1) return "under 1 min"
   const rounded = Math.round(m)
-  if (rounded < 60) return `${rounded} min`
+  if (rounded < 60) return `usually ${rounded} min`
   const h = Math.floor(rounded / 60)
   const rem = rounded % 60
-  return rem ? `${h}h ${rem}m` : `${h}h`
+  return rem ? `usually ${h} h ${rem} min` : `usually ${h} h`
 }
 
-export function buildHeroRecord(leader: Leader, quests: readonly Quest[], tasks: readonly Task[], now = Date.now()): HeroRecord {
+export function buildHeroRecord(
+  leader: Leader,
+  quests: readonly Quest[],
+  tasks: readonly Task[],
+  now = Date.now(),
+  overrideBeingId?: string,
+): HeroRecord {
   const glance = leaderGlance(leader, { quests, tasks, now })
   const { level, have, need } = levelOf(leader.xp)
   const toNext = Math.max(0, need - have)
   const xpProgress = need > 0 ? Math.min(1, have / need) : 0
   const memMax = memoryRoom(level)
+  const rankName = tierOfLevel(level).rank
 
   const activeQuest = leader.quest
     ? quests.find(q => q.id === leader.quest && !over(q))
@@ -105,27 +255,23 @@ export function buildHeroRecord(leader: Leader, quests: readonly Quest[], tasks:
     else doingSince = activeQuest.at
   }
 
-  const doingText = activeQuest
-    ? `${glance.state} · #${activeQuest.n} ${activeQuest.title}`
-    : glance.now
-
   const ledDelivered = quests.filter(q => q.hero === leader.id && q.state === "delivered")
   const firstTryCount = ledDelivered.filter(
     q => (q.round || 1) <= 1 && !(q.events ?? []).some(e => e.what === "back"),
   ).length
-  const firstTryText = ledDelivered.length > 0 ? `${firstTryCount} of ${ledDelivered.length}` : "—"
+  const firstTryPhrase = ledDelivered.length > 0
+    ? `The Angel passed ${firstTryCount} of ${ledDelivered.length} at the first try`
+    : "Not checked by the Angel yet"
 
   const durations = ledDelivered
     .filter(q => typeof q.ended === "number" && q.ended > q.at)
     .map(q => (q.ended! - q.at) / 60_000)
   const usualMinutes = median(durations)
-  const usualText = fmtHeroMinutes(usualMinutes)
+  const usualPhrase = fmtHeroMinutes(usualMinutes)
 
   const workedSkillsList = [...leader.skills]
     .filter(s => s.tried > 0)
     .sort((a, b) => b.tried - a.tried || b.at - a.at)
-  const workedSkills = workedSkillsList.length
-  const helpedMemories = leader.memory.filter(m => (m.used ?? 0) > 0).length
 
   const strengths: string[] = []
   if (leader.field.trim()) strengths.push(leader.field.trim())
@@ -134,11 +280,26 @@ export function buildHeroRecord(leader: Leader, quests: readonly Quest[], tasks:
     if (!strengths.includes(s.name)) strengths.push(s.name)
   }
 
-  const tone: Tone = glance.tone
+  const being = pickBeingForLeader(leader, overrideBeingId)
+  const beingState = beingStateFor(leader, activeQuest, tasks, ledDelivered, now)
+
+  const stateWord = sayAngel(glance.state)
+  const doingSentence = sayAngel(glance.now)
+
+  const doingShort = activeQuest
+    ? `${stateWord} · #${activeQuest.n}`
+    : leader.archived
+      ? "Archived"
+      : beingState === "won"
+        ? "Just delivered"
+        : "Resting"
 
   return {
     leader,
+    being,
+    beingState,
     level,
+    rankName,
     have,
     need,
     toNext,
@@ -147,23 +308,126 @@ export function buildHeroRecord(leader: Leader, quests: readonly Quest[], tasks:
     activeQuest,
     needsOwner,
     doingSince,
-    stateWord: glance.state,
-    doingText,
+    stateWord,
+    doingSentence,
+    doingShort,
     delivered: leader.delivered,
     ledDelivered: ledDelivered.length,
     firstTryCount,
-    firstTryText,
+    firstTryPhrase,
     usualMinutes,
-    usualText,
-    workedSkills,
-    helpedMemories,
+    usualPhrase,
     strengths,
-    tone,
+    tone: glance.tone,
   }
 }
 
 // ==========================================================================
-// HEROES VIEW (Pure component — works in SSR, tests, and live)
+// SAFE SVG DATA-URL RENDERER (passes DOM safety audit)
+// ==========================================================================
+
+const svgUrlCache = new Map<string, string>()
+function svgUrl(svg: string): string {
+  let u = svgUrlCache.get(svg)
+  if (!u) {
+    u = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+    if (svgUrlCache.size > 400) svgUrlCache.clear()
+    svgUrlCache.set(svg, u)
+  }
+  return u
+}
+
+export function BeingArt({
+  being,
+  level,
+  state,
+  theme,
+  size,
+  label,
+  className,
+}: {
+  being: string | BeingSpec
+  level: number
+  state: BeingState
+  theme: BeingTheme
+  size: number
+  label?: string
+  className?: string
+}) {
+  const id = resolveBeingId(being)
+  const [packTick, setPackTick] = useState(0)
+
+  useEffect(() => {
+    if (getBeingSpec(id)) return
+    let alive = true
+    void loadBeings([id]).then(() => {
+      if (alive) setPackTick(n => n + 1)
+    })
+    return () => { alive = false }
+  }, [id])
+
+  const url = useMemo(
+    () => svgUrl(beingSvg(id, level, state, { theme, size })),
+    [id, level, state, theme, size, packTick],
+  )
+  return (
+    <span
+      className={`gh-being-art${className ? ` ${className}` : ""}`}
+      style={{ width: size, height: size }}
+      role={label ? "img" : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
+      data-being={id}
+      data-lv={level}
+      data-state={state}
+    >
+      <img src={url} alt="" width={size} height={size} draggable={false} />
+    </span>
+  )
+}
+
+/** Quiet two-tap forget link (no giant red danger box spam). */
+function QuietForget({ label, onConfirm }: { label: string; onConfirm: () => void }) {
+  const [armed, setArmed] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  useEffect(() => () => { if (timer.current !== undefined) clearTimeout(timer.current) }, [])
+
+  const onClick = () => {
+    if (!armed) {
+      setArmed(true)
+      feel("arm")
+      timer.current = setTimeout(() => setArmed(false), 4000)
+      return
+    }
+    if (timer.current !== undefined) clearTimeout(timer.current)
+    setArmed(false)
+    feel("press")
+    onConfirm()
+  }
+
+  return (
+    <button
+      type="button"
+      className="gh-quiet-forget"
+      data-armed={armed || undefined}
+      aria-label={armed ? `Confirm: ${label}` : label}
+      onClick={onClick}
+      onBlur={() => setArmed(false)}
+      onKeyDown={e => {
+        if (armed && e.key === "Escape") {
+          e.stopPropagation()
+          setArmed(false)
+        }
+      }}
+    >
+      {armed ? "Forget it?" : "Forget"}
+    </button>
+  )
+}
+
+// ==========================================================================
+// HEROES VIEW (Character-Select Roster + Giant Sculpted Stage)
 // ==========================================================================
 
 export type LeadersViewProps = {
@@ -178,6 +442,7 @@ export type LeadersViewProps = {
   questHref?: (q: Quest) => string
   onRename?: (id: string, name: string) => unknown
   onChangeField?: (id: string, field: string) => unknown
+  onChangeBeing?: (id: string, beingId: string, avatarIndex: number) => unknown
   onForgetMemory?: (leaderId: string, memoryId: string) => unknown
   onForgetSkill?: (leaderId: string, skillId: string) => unknown
   onArchive?: (leaderId: string, archived: boolean) => unknown
@@ -196,12 +461,30 @@ export const LeadersView = memo(function LeadersView({
   questHref,
   onRename,
   onChangeField,
+  onChangeBeing,
   onForgetMemory,
   onForgetSkill,
   onArchive,
   onOpenQuest,
 }: LeadersViewProps) {
   const clockNow = useClock(overrideNow)
+  const theme = useSvgTheme()
+  const [beingOverrides, setBeingOverrides] = useState<Record<string, string>>({})
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [allPickerBeings, setAllPickerBeings] = useState<readonly BeingSpec[]>(CORE_BEINGS)
+  const [pickerGroup, setPickerGroup] = useState<"all" | "human" | "monster">("all")
+  const [flashedId, setFlashedId] = useState<string | undefined>()
+  const itemRefs = useRef<(HTMLButtonElement | null)[]>([])
+
+  // Lazy-load all 72 beings (packs p1..p6) only when the owner opens the Change being sheet.
+  useEffect(() => {
+    if (!pickerOpen) return
+    let alive = true
+    void loadAllBeings().then(list => {
+      if (alive && list.length) setAllPickerBeings(list)
+    })
+    return () => { alive = false }
+  }, [pickerOpen])
 
   const team = useMemo(
     () =>
@@ -211,9 +494,23 @@ export const LeadersView = memo(function LeadersView({
     [leaders, project.id],
   )
 
+  const [archivedOpen, setArchivedOpen] = useState(
+    () => !!chosen && team.some(l => l.id === chosen && !!l.archived),
+  )
+
+  // Hydrate owner-chosen being overrides from localStorage on client mount.
+  useEffect(() => {
+    const next: Record<string, string> = {}
+    for (const l of team) {
+      const saved = readStoredBeing(l.id)
+      if (saved) next[l.id] = saved
+    }
+    if (Object.keys(next).length) setBeingOverrides(prev => ({ ...next, ...prev }))
+  }, [team.map(l => l.id).join(",")])
+
   const records = useMemo(
-    () => team.map(l => buildHeroRecord(l, quests, tasks)),
-    [team, quests, tasks],
+    () => team.map(l => buildHeroRecord(l, quests, tasks, clockNow, beingOverrides[l.id])),
+    [team, quests, tasks, clockNow, beingOverrides],
   )
 
   const activeRecords = useMemo(() => records.filter(r => !r.leader.archived), [records])
@@ -225,10 +522,6 @@ export const LeadersView = memo(function LeadersView({
   }, [chosen, records, activeRecords, archivedRecords])
 
   const [selectedId, setSelectedId] = useState<string>(defaultSelected)
-  const [archivedOpen, setArchivedOpen] = useState<boolean>(
-    () => !!chosen && archivedRecords.some(r => r.leader.id === chosen),
-  )
-  const [flashedId, setFlashedId] = useState<string | undefined>()
 
   useEffect(() => {
     if (chosen && records.some(r => r.leader.id === chosen)) {
@@ -241,8 +534,8 @@ export const LeadersView = memo(function LeadersView({
 
   useEffect(() => {
     if (!chosen) return
-    const el = document.querySelector<HTMLElement>(`.gh-roster-card[data-leader="${CSS.escape(chosen)}"], .gh-dossier[data-leader="${CSS.escape(chosen)}"]`)
-    if (el) el.scrollIntoView({ block: "center" })
+    const el = document.querySelector<HTMLElement>(`.gh-roster-item[data-leader="${CSS.escape(chosen)}"]`)
+    if (el) el.scrollIntoView({ block: "nearest", inline: "center" })
     setFlashedId(undefined)
     let timer: ReturnType<typeof setTimeout> | undefined
     const raf = requestAnimationFrame(() => {
@@ -255,13 +548,39 @@ export const LeadersView = memo(function LeadersView({
     }
   }, [chosen, jumpSeq, team.length])
 
+  const selectHero = useCallback((id: string) => {
+    setSelectedId(prev => {
+      if (prev === id) return prev
+      feel("switch")
+      return id
+    })
+  }, [])
+
+  const onRosterKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!activeRecords.length) return
+    const curIdx = Math.max(0, activeRecords.findIndex(r => r.leader.id === selectedId))
+    let nextIdx = curIdx
+    if (e.key === "ArrowDown" || e.key === "ArrowRight" || e.key === "j") nextIdx = (curIdx + 1) % activeRecords.length
+    else if (e.key === "ArrowUp" || e.key === "ArrowLeft" || e.key === "k") nextIdx = (curIdx - 1 + activeRecords.length) % activeRecords.length
+    else if (e.key === "Home") nextIdx = 0
+    else if (e.key === "End") nextIdx = activeRecords.length - 1
+    else return
+    e.preventDefault()
+    const next = activeRecords[nextIdx]!
+    selectHero(next.leader.id)
+    const btn = itemRefs.current[nextIdx]
+    btn?.focus()
+    btn?.scrollIntoView({ block: "nearest", inline: "center" })
+  }
+
+  const emptyUrl = useMemo(() => svgUrl(emptyScene("no-heroes", { tone: theme === "light" ? "light" : "dark", size: 160 })), [theme])
+
   if (guest) {
     return (
       <div className="gh-wrap">
         <Empty
           title="Leaders are for the workspace owner"
-          text="Your quests still get led and judged behind the scenes."
-          icon={<SigilFrame vacant kind="leader" size={40} />}
+          text="Your quests still get led and checked by the Angel behind the scenes."
         />
       </div>
     )
@@ -270,11 +589,11 @@ export const LeadersView = memo(function LeadersView({
   if (!team.length) {
     return (
       <div className="gh-wrap">
-        <Empty
-          title="No Leader yet"
-          text="The first quest of this workspace calls one. They stay, learn and grow."
-          icon={<SigilFrame vacant kind="leader" size={48} />}
-        />
+        <div className="gh-empty">
+          <img className="gh-empty-art" src={emptyUrl} alt="" width={160} height={96} draggable={false} />
+          <h2>No Leader yet</h2>
+          <p>The first quest of this workspace calls one. They stay, learn and grow.</p>
+        </div>
       </div>
     )
   }
@@ -283,138 +602,50 @@ export const LeadersView = memo(function LeadersView({
   const workingNow = activeRecords.filter(r => !!r.activeQuest)
   const waitingForYou = activeRecords.filter(r => r.needsOwner)
   const totalDelivered = records.reduce((s, r) => s + r.delivered, 0)
-  const freeCount = activeRecords.length - workingNow.length
 
   const hrefOf = (q: Quest) => (questHref ? questHref(q) : `#w/${q.project}/quest/${q.id}`)
+  const groundRingsUrl = useMemo(() => svgUrl(mapGround("rings", { tone: theme === "light" ? "light" : "dark" })), [theme])
 
-  const summaryStats: Stat[] = [
-    {
-      key: "roster",
-      name: "Active",
-      value: String(activeRecords.length),
-      tip: `${activeRecords.length} active Leaders, ${freeCount} free for the next quest.`,
-      tone: activeRecords.length > 0 ? "calm" : "wait",
-    },
-    {
-      key: "now",
-      name: "Working",
-      value: String(workingNow.length),
-      tip: workingNow.length
-        ? `${workingNow.map(r => r.leader.name).join(", ")} currently leading open quests.`
-        : "No Leader is on an open quest right now.",
-      tone: workingNow.length > 0 ? "run" : "calm",
-    },
-    {
-      key: "delivered",
-      name: "Delivered",
-      value: String(totalDelivered),
-      tip: "Total quests delivered by the Leaders of this workspace.",
-      tone: totalDelivered > 0 ? "done" : "calm",
-    },
-    {
-      key: "skills",
-      name: "Skills",
-      value: String(records.reduce((s, r) => s + r.leader.skills.length, 0)),
-      tip: "Saved skills checked on future quests across all Leaders.",
-      tone: "calm",
-    },
-  ]
-
-  const dossierRef = useRef<HTMLDivElement>(null)
-  const selectHero = (id: string, scrollDossier = false) => {
-    if (id !== selectedId) {
-      feel("switch")
-      setSelectedId(id)
+  const assignBeing = (leaderId: string, beingId: string | null) => {
+    writeStoredBeing(leaderId, beingId)
+    setBeingOverrides(prev => {
+      const next = { ...prev }
+      if (beingId) next[leaderId] = beingId
+      else delete next[leaderId]
+      return next
+    })
+    if (beingId) {
+      const idx = BEING_IDS.indexOf(beingId)
+      const avatarIndex = idx >= 0 ? idx + 1 : 1
+      if (onChangeBeing) onChangeBeing(leaderId, beingId, avatarIndex)
+      else order("leader", { id: leaderId, avatar: avatarIndex })
     }
-    if (scrollDossier && typeof window !== "undefined" && window.innerWidth < 820) {
-      requestAnimationFrame(() => {
-        dossierRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
-      })
-    }
-  }
-
-  const renderRosterItem = (r: HeroRecord, isSelected: boolean) => {
-    const l = r.leader
-    return (
-      <Plate
-        as="article"
-        tone={r.tone}
-        cut="sm"
-        pad="sm"
-        interactive
-        selected={isSelected}
-        data-leader={l.id}
-        data-archived={l.archived ? "true" : undefined}
-        data-flash={flashedId === l.id ? "true" : undefined}
-        className="gh-roster-card"
-      >
-        <div className="gh-roster-row">
-          <SigilFrame
-            sigil={l.avatar}
-            kind="leader"
-            tone={r.tone}
-            size={44}
-            level={r.level}
-            active={!!r.activeQuest && !l.archived}
-            label={`${l.name}, level ${r.level}`}
-          />
-          <div className="gh-roster-mid">
-            <div className="gh-roster-name-row">
-              <span className="gh-roster-name">{l.name}</span>
-              <span className="gh-roster-field">{l.field}</span>
-            </div>
-            <p className="gh-roster-doing" data-tone={r.tone}>
-              {r.activeQuest ? (
-                <>
-                  <span className="gh-live-dot" data-tone={r.tone} aria-hidden="true" />
-                  <span>{r.doingText}</span>
-                </>
-              ) : (
-                <span>{r.doingText}</span>
-              )}
-            </p>
-            <div className="gh-roster-sub">
-              <span className="gk-num">{r.delivered} live</span>
-              {r.ledDelivered > 0 && <span className="gk-num">· {r.firstTryText} 1st try</span>}
-              {r.usualMinutes !== null && <span className="gk-num">· {r.usualText}</span>}
-            </div>
-          </div>
-          <div className="gh-roster-right">
-            <span className="gh-lv-badge gk-num">Lv {r.level}</span>
-            {r.doingSince !== undefined ? (
-              <span className="gh-roster-elapsed gk-num">{formatSince(r.doingSince, clockNow)}</span>
-            ) : (
-              <span className="gh-to-next gk-num">{r.toNext} xp left</span>
-            )}
-          </div>
-        </div>
-      </Plate>
-    )
+    feel("switch")
+    setPickerOpen(false)
   }
 
   return (
     <div className="gh-wrap">
-      {/* Compact top HUD: 1-sentence identity + 4 real numbers */}
-      <Plate as="header" tone={waitingForYou.length ? "you" : workingNow.length ? "run" : "calm"} cut="md" className="gh-head">
-        <div className="gh-head-top">
-          <div className="gh-head-titles">
-            <h1 className="gh-title">Heroes</h1>
-            <p className="gh-sub">
-              Lasting Leaders of {project.name} — pick one for live work, real record, skills, and memory.
-            </p>
-          </div>
+      {/* Compact ground header: <= 76px on phone, zero gold, zero nested boxes */}
+      <header className="gh-topbar">
+        <div className="gh-topbar-row">
+          <h1 className="gh-title">Heroes</h1>
+          <p className="gh-topbar-nums gk-num">
+            <span>{activeRecords.length} active</span>
+            {workingNow.length > 0 && <span className="gh-num-live">{workingNow.length} working</span>}
+            <span>{totalDelivered} delivered</span>
+          </p>
         </div>
-        <Stats items={summaryStats} dense label="Hero squad overview" />
-      </Plate>
+      </header>
 
-      {/* Gold plate when a Leader's quest waits on the owner */}
+      {/* Gold ONLY when the owner must act */}
       {waitingForYou.length > 0 && (
         <You
-          title="Leader waits for you"
+          title="Waiting for you"
           text={
             waitingForYou.length === 1
-              ? `${waitingForYou[0]!.leader.name} is waiting on you for quest #${waitingForYou[0]!.activeQuest!.n}: ${waitingForYou[0]!.activeQuest!.title}.`
-              : `${waitingForYou.length} Leaders are waiting on your answer before continuing.`
+              ? `${waitingForYou[0]!.leader.name} waits for your decision on #${waitingForYou[0]!.activeQuest!.n}: ${waitingForYou[0]!.activeQuest!.title}.`
+              : `${waitingForYou.length} Leaders wait for your decision.`
           }
           moves={waitingForYou.slice(0, 2).map((r, i) => ({
             id: r.activeQuest!.id,
@@ -431,83 +662,195 @@ export const LeadersView = memo(function LeadersView({
         />
       )}
 
-      {/* Main 2-column strategy game layout: Roster (left) + Selected Hero Dossier (right) */}
-      <div className="gh-layout">
-        <section className="gh-roster-col" aria-label="Hero roster">
-          <div className="gh-col-head">
-            <h2>Roster</h2>
-            <span className="gk-num">{activeRecords.length} active</span>
+      {/* Character-Select Layout: horizontal swipe strip on phone, vertical column on desktop + giant hero stage right next to it */}
+      <div className="gh-select-layout">
+        <nav className="gh-roster-rail" aria-label="Hero roster">
+          <div
+            className="gh-roster-strip"
+            role="listbox"
+            aria-label="Choose a Hero"
+            onKeyDown={onRosterKeyDown}
+          >
+            {activeRecords.map((r, idx) => {
+              const isSel = r.leader.id === selected.leader.id
+              const isLit = r.beingState === "working" || r.beingState === "fighting"
+              return (
+                <button
+                  key={r.leader.id}
+                  ref={el => { itemRefs.current[idx] = el }}
+                  type="button"
+                  role="option"
+                  aria-selected={isSel}
+                  tabIndex={isSel ? 0 : -1}
+                  className="gh-roster-item"
+                  data-leader={r.leader.id}
+                  data-state={r.beingState}
+                  data-lit={isLit || undefined}
+                  data-needs={r.needsOwner || undefined}
+                  data-flash={flashedId === r.leader.id || undefined}
+                  onClick={() => selectHero(r.leader.id)}
+                >
+                  <span className="gh-roster-fig">
+                    <BeingArt
+                      being={r.being}
+                      level={r.level}
+                      state={r.beingState}
+                      theme={theme}
+                      size={52}
+                      label={`${r.leader.name}, level ${r.level}`}
+                    />
+                    {isLit && <span className="gh-eye-pip" aria-hidden="true" />}
+                  </span>
+                  <span className="gh-roster-meta">
+                    <span className="gh-roster-name">{r.leader.name}</span>
+                    <span className="gh-roster-sub">
+                      <span className="gk-num">Level {r.level}</span>
+                      <span className="gh-roster-role">· {r.leader.field}</span>
+                    </span>
+                    <span className="gh-roster-status" data-lit={isLit || undefined} data-needs={r.needsOwner || undefined}>
+                      {r.doingShort}
+                      {r.doingSince !== undefined && (
+                        <span className="gk-num"> · {formatSince(r.doingSince, clockNow)}</span>
+                      )}
+                    </span>
+                  </span>
+                </button>
+              )
+            })}
           </div>
+        </nav>
 
-          <List
-            items={activeRecords}
-            keyOf={r => r.leader.id}
-            selectedKey={selected.leader.id}
-            label="Choose a Hero"
-            onSelect={r => selectHero(r.leader.id, true)}
-            renderItem={(r, { selected: isSel }) => renderRosterItem(r, isSel)}
-            empty={
-              <Empty
-                title="All Leaders are archived"
-                text="Open archived Leaders below to bring one back."
-              />
-            }
-          />
+        {/* CHOSEN HERO STAGE (one forged Plate for what is picked up; skills/memory sit cleanly on hairline ground below) */}
+        <HeroStage
+          record={selected}
+          theme={theme}
+          groundRingsUrl={groundRingsUrl}
+          now={clockNow}
+          flashed={flashedId === selected.leader.id}
+          hrefOf={hrefOf}
+          onOpenPicker={() => {
+            feel("open")
+            setPickerOpen(true)
+          }}
+          onRename={onRename}
+          onChangeField={onChangeField}
+          onForgetMemory={onForgetMemory}
+          onForgetSkill={onForgetSkill}
+          onArchive={onArchive}
+        />
 
-          {archivedRecords.length > 0 && (
-            <details
-              className="gh-archived-fold"
-              open={archivedOpen || undefined}
-              onToggle={e => setArchivedOpen((e.currentTarget as HTMLDetailsElement).open)}
-            >
-              <summary className="gh-archived-sum">
-                <span>Archived Leaders</span>
-                <span className="gk-tab-count" data-tone="calm">{archivedRecords.length}</span>
-              </summary>
-              <div className="gh-archived-list">
-                {archivedRecords.map(r => (
-                  <button
-                    key={r.leader.id}
-                    type="button"
-                    className="gh-archived-btn"
-                    aria-pressed={selected.leader.id === r.leader.id}
-                    onClick={() => selectHero(r.leader.id, true)}
-                  >
-                    {renderRosterItem(r, selected.leader.id === r.leader.id)}
-                  </button>
-                ))}
-              </div>
-            </details>
-          )}
-        </section>
-
-        <div ref={dossierRef} className="gh-dossier-anchor">
-          <HeroDossier
-            record={selected}
-            now={clockNow}
-            flashed={flashedId === selected.leader.id}
-            hrefOf={hrefOf}
-            onRename={onRename}
-            onChangeField={onChangeField}
-            onForgetMemory={onForgetMemory}
-            onForgetSkill={onForgetSkill}
-            onArchive={onArchive}
-          />
-        </div>
+        {archivedRecords.length > 0 && (
+          <details
+            className="gh-archived-fold"
+            open={archivedOpen || undefined}
+            onToggle={e => setArchivedOpen((e.currentTarget as HTMLDetailsElement).open)}
+          >
+            <summary className="gh-archived-sum">
+              <span>Archived ({archivedRecords.length})</span>
+            </summary>
+            <div className="gh-archived-list">
+              {archivedRecords.map(r => (
+                <button
+                  key={r.leader.id}
+                  type="button"
+                  className="gh-roster-item gh-roster-archived"
+                  aria-pressed={selected.leader.id === r.leader.id}
+                  data-leader={r.leader.id}
+                  onClick={() => selectHero(r.leader.id)}
+                >
+                  <BeingArt being={r.being} level={r.level} state="resting" theme={theme} size={38} />
+                  <span className="gh-roster-meta">
+                    <span className="gh-roster-name">{r.leader.name}</span>
+                    <span className="gh-roster-sub">Level {r.level} · Archived</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </details>
+        )}
       </div>
+
+      {/* Change Being Sheet (all 72 curated Beings across 14 worlds, lazy-loaded when opened) */}
+      <Sheet
+        open={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        title={`Choose being for ${selected.leader.name}`}
+        subtitle={`Fits name and field by default. Pick any of ${allPickerBeings.length} beings across 14 worlds.`}
+        tone="calm"
+        footer={
+          beingOverrides[selected.leader.id] ? (
+            <Button kind="quiet" size="sm" onClick={() => assignBeing(selected.leader.id, null)}>
+              Use automatic match
+            </Button>
+          ) : undefined
+        }
+      >
+        <div className="gh-topic-bar" role="tablist" aria-label="Filter beings by kind">
+          {(["all", "human", "monster"] as const).map(g => (
+            <button
+              key={g}
+              type="button"
+              role="tab"
+              className="gh-topic-pill"
+              aria-selected={pickerGroup === g}
+              onClick={() => {
+                feel("switch")
+                setPickerGroup(g)
+              }}
+            >
+              {g === "all" ? `All (${allPickerBeings.length})` : g === "human" ? "Human & Masked" : "Monster & Abstract"}
+            </button>
+          ))}
+        </div>
+        {(() => {
+          const shown = pickerGroup === "all" ? allPickerBeings : allPickerBeings.filter(b => b.group === pickerGroup)
+          const byWorld = new Map<string, BeingSpec[]>()
+          for (const b of shown) {
+            const arr = byWorld.get(b.world)
+            if (arr) arr.push(b)
+            else byWorld.set(b.world, [b])
+          }
+          return [...byWorld.entries()].map(([worldId, items]) => (
+            <div key={worldId} className="gh-picker-group">
+              <h3 className="gh-picker-head">{WORLDS[worldId as keyof typeof WORLDS] ?? worldId} ({items.length})</h3>
+              <div className="gh-picker-grid">
+                {items.map(b => {
+                  const chosenNow = selected.being.id === b.id
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      className="gh-picker-cell"
+                      aria-pressed={chosenNow}
+                      onClick={() => assignBeing(selected.leader.id, b.id)}
+                    >
+                      <BeingArt being={b} level={selected.level} state="working" theme={theme} size={54} />
+                      <strong>{b.name}</strong>
+                      <span>{b.archetype}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          ))
+        })()}
+      </Sheet>
     </div>
   )
 })
 
 // ==========================================================================
-// HERO DOSSIER (Selected Hero details, real record, skills, memory, archive)
+// HERO STAGE (240px+ engraved pedestal on desktop, 160px immediate on phone)
 // ==========================================================================
 
-function HeroDossier({
+function HeroStage({
   record: r,
+  theme,
+  groundRingsUrl,
   now,
   flashed,
   hrefOf,
+  onOpenPicker,
   onRename,
   onChangeField,
   onForgetMemory,
@@ -515,9 +858,12 @@ function HeroDossier({
   onArchive,
 }: {
   record: HeroRecord
+  theme: BeingTheme
+  groundRingsUrl: string
   now: number
   flashed: boolean
   hrefOf: (q: Quest) => string
+  onOpenPicker: () => void
   onRename?: (id: string, name: string) => unknown
   onChangeField?: (id: string, field: string) => unknown
   onForgetMemory?: (leaderId: string, memoryId: string) => unknown
@@ -525,7 +871,17 @@ function HeroDossier({
   onArchive?: (leaderId: string, archived: boolean) => unknown
 }) {
   const l = r.leader
-  const xpTip = "A delivered quest gives 10 points, a hard one 16, a skill that works 5, and a memory that helps 3."
+  const isLit = r.beingState === "working" || r.beingState === "fighting"
+  const milestone = nextVisualMilestone(r.level)
+  const levelMarkUrl = useMemo(
+    () => svgUrl(levelMark(r.level, { tone: theme === "light" ? "light" : "dark", size: 24 })),
+    [r.level, theme],
+  )
+  const shadowUrl = useMemo(
+    () => (milestone ? svgUrl(beingSvg(r.being, milestone.target, "resting", { theme: "unlit", size: 52 })) : null),
+    [r.being.id, milestone?.target],
+  )
+  const pointsTip = "A delivered quest gives 10 points, a hard one 16, a skill that works 5, and a memory that helps 3."
 
   return (
     <section
@@ -535,147 +891,141 @@ function HeroDossier({
       data-flash={flashed ? "true" : undefined}
       aria-label={`Selected hero: ${l.name}`}
     >
-      {/* Portrait + Inline Editable Name/Field + Level Ring + XP Bar */}
-      <Plate as="article" tone={r.tone} cut="lg" className="gh-dossier-card">
-        <div className="gh-dossier-top">
-          <SigilFrame
-            sigil={l.avatar}
-            kind="leader"
-            tone={r.tone}
-            size={68}
-            level={r.level}
-            active={!!r.activeQuest && !l.archived}
-            label={`${l.name} sigil`}
-          />
-          <div className="gh-dossier-id">
-            <div className="gh-field-row">
-              <div className="gh-field gh-field-name">
-                <Field
-                  value={l.name}
-                  save={name => (name ? (onRename ? onRename(l.id, name) : order("leader", { id: l.id, name })) : null)}
-                  aria-label="Name"
-                  maxLength={40}
-                />
-              </div>
-              <div className="gh-field gh-field-role">
-                <Field
-                  value={l.field}
-                  save={field => (field ? (onChangeField ? onChangeField(l.id, field) : order("leader", { id: l.id, field })) : null)}
-                  aria-label="Field"
-                  maxLength={40}
-                />
-              </div>
+      {/* THE PICKED HERO: engraved ground stage + identity & live work beside it */}
+      <Plate as="article" tone={isLit ? "run" : "calm"} cut="lg" flush className="gh-stage-plate">
+        <div className="gh-stage-grid">
+          {/* Left: Giant Sculpted Being on engraved rings ground */}
+          <div className="gh-pedestal" data-state={r.beingState}>
+            <div className="gh-pedestal-ground" aria-hidden="true">
+              <img src={groundRingsUrl} alt="" width={260} height={260} draggable={false} />
             </div>
-            <div className="gh-dossier-tags">
-              {l.archived && <Tag tone="calm">Archived</Tag>}
-              {r.activeQuest ? (
-                <Tag tone={r.needsOwner ? "you" : "run"} pulse={!r.needsOwner}>
-                  {badge(r.activeQuest)}
-                </Tag>
-              ) : (
-                !l.archived && <Tag tone="done" shape="check">Free</Tag>
-              )}
-              <Tip text={xpTip} title={`Level ${r.level}`}>
-                <span className="gh-xp-pill gk-num">
-                  {r.toNext} pts to Lv {r.level + 1}
-                </span>
-              </Tip>
+            <div className="gh-pedestal-figure">
+              <BeingArt
+                being={r.being}
+                level={r.level}
+                state={r.beingState}
+                theme={theme}
+                size={240}
+                label={`${l.name}, ${r.being.archetype}, level ${r.level}, ${r.beingState}`}
+                className="gh-hero-giant"
+              />
+            </div>
+            <div className="gh-pedestal-foot">
+              <span className="gh-archetype">
+                {r.being.archetype} · {r.rankName}
+              </span>
+              <button type="button" className="gh-change-being" onClick={onOpenPicker}>
+                Change being
+              </button>
             </div>
           </div>
-          <Tip text={xpTip} title={`Level ${r.level} (${r.have}/${r.need} pts)`}>
-            <Ring
-              value={r.xpProgress}
-              tone={r.tone === "calm" ? "run" : r.tone}
-              size={60}
-              stroke={4.5}
-              label={`Level ${r.level} progress`}
-              center={
-                <div className="gh-ring-lv">
-                  <span className="gh-ring-num gk-num"><CountUp value={r.level} /></span>
-                  <span className="gh-ring-lbl">LV</span>
+
+          {/* Right: Who they are, what they do now, real record, level bar + next-step shadow */}
+          <div className="gh-stage-info">
+            <div className="gh-id-head">
+              <div className="gh-field-group">
+                <div className="gh-field gh-field-name">
+                  <Field
+                    value={l.name}
+                    save={name => (name ? (onRename ? onRename(l.id, name) : order("leader", { id: l.id, name })) : null)}
+                    aria-label="Name"
+                    maxLength={40}
+                  />
                 </div>
-              }
-            />
-          </Tip>
-        </div>
-
-        {/* XP Progress Meter */}
-        <div className="gh-xp-bar-wrap">
-          <Meter
-            value={r.xpProgress}
-            tone={r.tone === "calm" ? "run" : r.tone}
-            label={`${r.have} / ${r.need} points · ${r.toNext} to level ${r.level + 1}`}
-            showPercent
-            size="md"
-          />
-        </div>
-
-        {/* Live Current Quest Strip */}
-        <div className="gh-now-strip" data-tone={r.tone}>
-          <div className="gh-now-strip-body">
-            <span className="gh-now-strip-k">Now</span>
-            {r.activeQuest ? (
-              <a className="gh-quest-link" href={hrefOf(r.activeQuest)}>
-                {l.archived
-                  ? `Finishes quest ${r.activeQuest.n}: ${r.activeQuest.title}`
-                  : `Quest ${r.activeQuest.n}: ${r.activeQuest.title}`}
-              </a>
-            ) : (
-              <span className="gh-now-idle">{l.archived ? "Archived. Gets no new quest." : "Free for the next quest."}</span>
-            )}
-          </div>
-          {r.doingSince !== undefined && (
-            <span className="gh-now-time gk-num">
-              <span className="gk-live-pulse" aria-hidden="true" />
-              {formatSince(r.doingSince, now)}
-            </span>
-          )}
-        </div>
-      </Plate>
-
-      {/* Real Track Record (No invented numbers!) */}
-      <div className="gh-record-grid" aria-label="Real track record">
-        <Tip text="Quests delivered to live by this Leader." title="Delivered">
-          <Plate cut="sm" pad="sm" tone={r.delivered > 0 ? "done" : "calm"} className="gh-record-cell">
-            <span className="gh-record-val gk-num"><CountUp value={r.delivered} /></span>
-            <span className="gh-record-lbl">{r.delivered === 1 ? "Quest delivered" : "Quests delivered"}</span>
-          </Plate>
-        </Tip>
-        <Tip text="Delivered quests that passed the Judge on the first round with no send-backs." title="First-try Judge passes">
-          <Plate cut="sm" pad="sm" tone={r.ledDelivered > 0 ? "calm" : "wait"} className="gh-record-cell">
-            <span className="gh-record-val gk-num">{r.firstTryText}</span>
-            <span className="gh-record-lbl">Passed 1st try</span>
-          </Plate>
-        </Tip>
-        <Tip text="Median time from quest start to live across delivered quests led by this Hero." title="Usual time">
-          <Plate cut="sm" pad="sm" tone="calm" className="gh-record-cell">
-            <span className="gh-record-val gk-num">{r.usualText}</span>
-            <span className="gh-record-lbl">Usual time</span>
-          </Plate>
-        </Tip>
-      </div>
-
-      {/* Good at (from real field & proven skills) */}
-      <Plate cut="sm" pad="sm" tone="calm" className="gh-good-at">
-        <span className="gh-good-at-k">Good at</span>
-        <div className="gh-good-at-tags">
-          {r.strengths.length > 0 ? (
-            r.strengths.map(s => <Tag key={s} tone="calm" shape="none">{s}</Tag>)
-          ) : (
-            <span className="gh-muted">Track record builds on first delivery.</span>
-          )}
-        </div>
-      </Plate>
-
-      {/* Skills & Memory side by side on wide screens, stacked on phone */}
-      <div className="gh-knowledge-grid">
-        <Plate as="section" cut="md" tone="calm" className="gh-know-card" aria-label={`Skills of ${l.name}`}>
-          <header className="gh-know-head">
-            <div>
-              <h3>Skills</h3>
-              <p className="gh-know-sub">Applied on future quests</p>
+                <div className="gh-field gh-field-role">
+                  <Field
+                    value={l.field}
+                    save={field => (field ? (onChangeField ? onChangeField(l.id, field) : order("leader", { id: l.id, field })) : null)}
+                    aria-label="Field"
+                    maxLength={40}
+                  />
+                </div>
+              </div>
+              <div className="gh-level-crest" aria-label={`Level ${r.level}, ${r.rankName} rank`}>
+                <img className="gh-level-mark" src={levelMarkUrl} alt="" width={24} height={24} draggable={false} />
+                <span className="gh-level-word gk-num">Level {r.level}</span>
+              </div>
             </div>
-            <span className="gk-tab-count" data-tone={l.skills.length ? "run" : "calm"}>{l.skills.length}</span>
+
+            {/* What they do right now */}
+            <div className="gh-now-line" data-state={r.beingState} data-needs={r.needsOwner || undefined}>
+              <div className="gh-now-line-top">
+                <Tag
+                  tone={r.needsOwner ? "you" : isLit ? "run" : "calm"}
+                  pulse={isLit && !r.needsOwner}
+                  shape={r.beingState === "fighting" ? "bolt" : "dot"}
+                >
+                  {r.activeQuest ? sayAngel(badge(r.activeQuest)) : r.stateWord}
+                </Tag>
+                {r.doingSince !== undefined && (
+                  <span className="gh-now-elapsed gk-num">{formatSince(r.doingSince, now)}</span>
+                )}
+              </div>
+              {r.activeQuest ? (
+                <a className="gh-quest-link" href={hrefOf(r.activeQuest)}>
+                  {l.archived
+                    ? `Finishes quest ${r.activeQuest.n}: ${r.activeQuest.title}`
+                    : `Quest ${r.activeQuest.n}: ${r.activeQuest.title}`}
+                </a>
+              ) : (
+                <p className="gh-now-idle">{r.doingSentence}</p>
+              )}
+            </div>
+
+            {/* Proven track record (real numbers, plain words, no frames) */}
+            <dl className="gh-proof-list" aria-label="Real track record">
+              <div>
+                <dt>Delivered</dt>
+                <dd className="gk-num">{r.delivered === 1 ? "1 quest" : `${r.delivered} quests`}</dd>
+              </div>
+              <div>
+                <dt>First try</dt>
+                <dd className={r.ledDelivered > 0 && r.firstTryCount > 0 ? "gh-proof-pass gk-num" : "gk-num"}>
+                  {r.firstTryPhrase}
+                </dd>
+              </div>
+              <div>
+                <dt>Time</dt>
+                <dd className="gk-num">{r.usualPhrase}</dd>
+              </div>
+              {r.strengths.length > 0 && (
+                <div>
+                  <dt>Good at</dt>
+                  <dd>{r.strengths.join(" · ")}</dd>
+                </div>
+              )}
+            </dl>
+
+            {/* One level bar + next milestone shadow */}
+            <div className="gh-level-row">
+              <div className="gh-level-bar">
+                <Tip text={pointsTip} title={`Level ${r.level}`}>
+                  <div className="gh-level-head">
+                    <span className="gk-num">{r.toNext} points to level {r.level + 1}</span>
+                    <span className="gh-level-frac gk-num">{r.have} / {r.need}</span>
+                  </div>
+                </Tip>
+                <Meter value={r.xpProgress} tone={isLit ? "run" : "calm"} size="md" />
+              </div>
+              {milestone && shadowUrl && (
+                <Tip text={milestone.label} title={`Next form at level ${milestone.target}`}>
+                  <div className="gh-next-shadow" aria-label={milestone.label}>
+                    <img className="gh-shadow-art" src={shadowUrl} alt="" width={52} height={52} draggable={false} />
+                    <span className="gh-shadow-lbl gk-num">Level {milestone.target}</span>
+                  </div>
+                </Tip>
+              )}
+            </div>
+          </div>
+        </div>
+      </Plate>
+
+      {/* Skills & Memory: clean ground sections with thin hairlines & quiet Forget */}
+      <div className="gh-knowledge-grid">
+        <section className="gh-know-section" aria-label={`Skills of ${l.name}`}>
+          <header className="gh-know-head">
+            <h3>Skills</h3>
+            <span className="gh-know-count gk-num">{l.skills.length}</span>
           </header>
           {!l.skills.length ? (
             <p className="gh-know-empty">No skill yet.</p>
@@ -692,32 +1042,21 @@ function HeroDossier({
                     </div>
                     <Markdown text={s.text} />
                   </div>
-                  <Button
-                    kind="danger"
-                    size="sm"
-                    asksFirst
-                    confirmLabel="Forget it?"
-                    aria-label={`Forget skill ${s.name}`}
-                    onClick={() => (onForgetSkill ? onForgetSkill(l.id, s.id) : order("leader.forget", { id: l.id, skill: s.id }))}
-                  >
-                    Forget
-                  </Button>
+                  <QuietForget
+                    label={`Forget skill ${s.name}`}
+                    onConfirm={() => (onForgetSkill ? onForgetSkill(l.id, s.id) : order("leader.forget", { id: l.id, skill: s.id }))}
+                  />
                 </li>
               ))}
             </ul>
           )}
-        </Plate>
+        </section>
 
-        <Plate as="section" cut="md" tone="calm" className="gh-know-card" aria-label={`Memory of ${l.name}`}>
+        <section className="gh-know-section" aria-label={`Memory of ${l.name}`}>
           <header className="gh-know-head">
-            <div>
-              <h3>Memory</h3>
-              <p className="gh-know-sub">Room grows with level</p>
-            </div>
-            <Tip text={`${l.memory.length} of ${r.memMax} memory notes used at level ${r.level}.`}>
-              <span className="gk-tab-count gk-num" data-tone="calm">
-                {l.memory.length}/{r.memMax}
-              </span>
+            <h3>Memory</h3>
+            <Tip text={`${l.memory.length} of ${r.memMax} notes used at level ${r.level}.`}>
+              <span className="gh-know-count gk-num">{l.memory.length} of {r.memMax}</span>
             </Tip>
           </header>
           {!l.memory.length ? (
@@ -735,31 +1074,26 @@ function HeroDossier({
                       )}
                     </div>
                   </div>
-                  <Button
-                    kind="danger"
-                    size="sm"
-                    asksFirst
-                    confirmLabel="Forget it?"
-                    aria-label="Forget memory note"
-                    onClick={() => (onForgetMemory ? onForgetMemory(l.id, m.id) : order("leader.forget", { id: l.id, memory: m.id }))}
-                  >
-                    Forget
-                  </Button>
+                  <QuietForget
+                    label="Forget memory note"
+                    onConfirm={() => (onForgetMemory ? onForgetMemory(l.id, m.id) : order("leader.forget", { id: l.id, memory: m.id }))}
+                  />
                 </li>
               ))}
             </ul>
           )}
-        </Plate>
+        </section>
       </div>
 
-      {/* Archive / Bring back */}
-      <Plate cut="sm" pad="sm" tone="calm" className="gh-archive-bar">
+      {/* Quiet Archive / Bring back footer on hairline */}
+      <div className="gh-archive-row">
         <p className="gh-archive-note">
           {l.archived ? "Gets no new quest." : "Gets no new quest, and finishes the one it has."}
         </p>
         {l.archived ? (
           <Button
             kind="quiet"
+            size="sm"
             feelKind="open"
             onClick={() => (onArchive ? onArchive(l.id, false) : order("leader", { id: l.id, archived: false }))}
           >
@@ -767,7 +1101,8 @@ function HeroDossier({
           </Button>
         ) : (
           <Button
-            kind="danger"
+            kind="quiet"
+            size="sm"
             asksFirst
             confirmLabel="Archive this Leader?"
             onClick={() => (onArchive ? onArchive(l.id, true) : order("leader", { id: l.id, archived: true }))}
@@ -775,13 +1110,13 @@ function HeroDossier({
             Archive
           </Button>
         )}
-      </Plate>
+      </div>
     </section>
   )
 }
 
 // ==========================================================================
-// TAVERN FEED (Pure component — short Leader talk with what it was about)
+// TAVERN FEED (Beings instead of small signs, clean ground rows, short head)
 // ==========================================================================
 
 export type TavernFeedProps = {
@@ -809,6 +1144,7 @@ export const TavernFeed = memo(function TavernFeed({
   questHref,
   onSend,
 }: TavernFeedProps) {
+  const theme = useSvgTheme()
   const [flashed, setFlashed] = useState<string | undefined>()
   const [topicFilter, setTopicFilter] = useState<string>("all")
   const [text, setText] = useState("")
@@ -829,7 +1165,6 @@ export const TavernFeed = memo(function TavernFeed({
     return m
   }, [leaders])
 
-  // Window last 100 entries (or include chosen entry with surrounding context, matching old board.tsx).
   const windowed = useMemo(() => {
     const start = Math.max(0, allSaid.length - 100)
     if (!chosen) return allSaid.slice(start)
@@ -837,7 +1172,6 @@ export const TavernFeed = memo(function TavernFeed({
     return idx >= 0 && idx < start ? allSaid.slice(Math.max(0, idx - 10)) : allSaid.slice(start)
   }, [allSaid, chosen])
 
-  // Distinct quest topics discussed in the window (newest first, up to 5) so owner can scan or filter by topic.
   const topics = useMemo(() => {
     const seen = new Set<string>()
     const list: { id: string; label: string; count: number }[] = []
@@ -918,31 +1252,45 @@ export const TavernFeed = memo(function TavernFeed({
 
   return (
     <div className="gh-wrap gh-tavern">
-      <Plate as="header" tone="calm" cut="md" className="gh-head">
-        <div className="gh-head-top">
-          <div className="gh-head-titles">
-            <h1 className="gh-title">Tavern</h1>
-            <p className="gh-sub">Short notes between Leaders about shared work. Write here to steer the whole squad.</p>
-          </div>
-          {!topics.length && allSaid.length > 0 && (
-            <Tag tone="calm" size="md" shape="none">
-              <span className="gk-num">{allSaid.length} {allSaid.length === 1 ? "note" : "notes"}</span>
-            </Tag>
-          )}
+      {/* Compact ground header <= 96px on phone */}
+      <header className="gh-topbar">
+        <div className="gh-topbar-row">
+          <h1 className="gh-title">Tavern</h1>
+          <span className="gh-topbar-nums">Short notes between Leaders</span>
         </div>
 
         {topics.length > 0 && (
-          <Tabs
-            label="Filter tavern by quest"
-            value={effectiveTopic}
-            onChange={setTopicFilter}
-            items={[
-              { id: "all", label: "All talk", count: windowed.length },
-              ...topics.map(t => ({ id: t.id, label: t.label, count: t.count })),
-            ]}
-          />
+          <div className="gh-topic-bar" role="tablist" aria-label="Filter tavern by quest">
+            <button
+              type="button"
+              role="tab"
+              className="gh-topic-pill"
+              aria-selected={effectiveTopic === "all"}
+              onClick={() => {
+                feel("switch")
+                setTopicFilter("all")
+              }}
+            >
+              All ({windowed.length})
+            </button>
+            {topics.map(t => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                className="gh-topic-pill"
+                aria-selected={effectiveTopic === t.id}
+                onClick={() => {
+                  feel("switch")
+                  setTopicFilter(t.id)
+                }}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
         )}
-      </Plate>
+      </header>
 
       {!said.length ? (
         <Empty
@@ -956,7 +1304,9 @@ export const TavernFeed = memo(function TavernFeed({
             const q = t.quest ? questById.get(t.quest) : undefined
             const leader = t.kind === "leader" ? leaderByIdOrName.get(t.from) : undefined
             const showDay = !said[i - 1] || new Date(said[i - 1]!.at).toDateString() !== new Date(t.at).toDateString()
-            const noteTone: Tone = t.kind === "you" ? "you" : t.kind === "leader" ? "calm" : "wait"
+            const leaderLevel = leader ? levelOf(leader.xp).level : 1
+            const leaderBeing = leader ? pickBeingForLeader(leader, readStoredBeing(leader.id)) : undefined
+            const leaderActive = leader ? quests.some(x => x.id === leader.quest && !over(x)) : false
 
             return (
               <li
@@ -972,52 +1322,53 @@ export const TavernFeed = memo(function TavernFeed({
                   </p>
                 )}
 
-                <Plate cut="sm" pad="sm" tone={noteTone} className="gh-said-plate">
-                  <div className="gh-said">
-                    {t.kind === "leader" ? (
-                      <SigilFrame
-                        sigil={leader?.avatar}
-                        vacant={!leader}
-                        kind="leader"
-                        size={34}
-                        level={leader ? levelOf(leader.xp).level : undefined}
-                      />
-                    ) : t.kind === "you" ? (
-                      <SigilFrame kind="person" tone="you" size={34} sigil={me ? (me.id.charCodeAt(0) % 46) + 1 : 1} />
-                    ) : (
-                      <span className="gh-ichor-mark" aria-hidden="true">
-                        <img src={mark} alt="" width={28} height={28} />
-                      </span>
+                <div className="gh-said-row" data-kind={t.kind}>
+                  {t.kind === "leader" && leaderBeing ? (
+                    <BeingArt
+                      being={leaderBeing}
+                      level={leaderLevel}
+                      state={leaderActive ? "working" : "resting"}
+                      theme={theme}
+                      size={38}
+                    />
+                  ) : t.kind === "you" ? (
+                    <SigilFrame kind="person" tone="calm" size={34} sigil={me ? (me.id.charCodeAt(0) % 46) + 1 : 1} />
+                  ) : (
+                    <span className="gh-ichor-mark" aria-hidden="true">
+                      <img src={mark} alt="" width={26} height={26} />
+                    </span>
+                  )}
+
+                  <div className="gh-said-main">
+                    <div className="gh-said-head">
+                      <strong className="gh-said-author">{authorOf(t)}</strong>
+                      {leader?.field && <span className="gh-said-role">{leader.field}</span>}
+                      <time className="gh-said-time gk-num">{clock(t.at)}</time>
+                    </div>
+
+                    {q && (
+                      <div className="gh-said-topic">
+                        <Glyph name="next" size={12} />
+                        <Tip text={q.goal} title={`Quest #${q.n}: ${q.title}`}>
+                          <a className="gh-topic-link" href={hrefOf(q)}>
+                            <span className="gh-topic-num gk-num">#{q.n}</span>
+                            <span className="gh-topic-title">{q.title}</span>
+                          </a>
+                        </Tip>
+                        <Tag
+                          tone={q.state === "delivered" ? "run" : needsYou(q) ? "you" : "calm"}
+                          shape="none"
+                        >
+                          {sayAngel(badge(q))}
+                        </Tag>
+                      </div>
                     )}
 
-                    <div className="gh-said-main">
-                      <div className="gh-said-head">
-                        <strong className="gh-said-author">{authorOf(t)}</strong>
-                        {leader?.field && <span className="gh-said-role">{leader.field}</span>}
-                        <time className="gh-said-time gk-num">{clock(t.at)}</time>
-                      </div>
-
-                      {q && (
-                        <div className="gh-said-topic">
-                          <Glyph name="next" size={12} />
-                          <Tip text={q.goal} title={`Quest #${q.n}: ${q.title}`}>
-                            <a className="gh-topic-link" href={hrefOf(q)}>
-                              <span className="gh-topic-num gk-num">#{q.n}</span>
-                              <span className="gh-topic-title">{q.title}</span>
-                            </a>
-                          </Tip>
-                          <Tag tone={q.state === "delivered" ? "done" : needsYou(q) ? "you" : "calm"} shape="none">
-                            {badge(q)}
-                          </Tag>
-                        </div>
-                      )}
-
-                      <div className="gh-said-text">
-                        <Markdown text={t.text} />
-                      </div>
+                    <div className="gh-said-text">
+                      <Markdown text={t.text} />
                     </div>
                   </div>
-                </Plate>
+                </div>
               </li>
             )
           })}
@@ -1084,78 +1435,5 @@ export function TavernView({ project, chosen }: { project: Project; chosen?: str
       jumpSeq={jumpSeq}
       guest={live.me?.role === "guest"}
     />
-  )
-}
-
-/** Combined full-page Heroes + Tavern hub with keyboard tab switching (1 = Roster, 2 = Tavern). */
-export function HeroesHub({
-  project,
-  initialTab = "leaders",
-  chosen,
-  onBack,
-  leaders,
-  quests,
-  tasks,
-  tavern,
-  me,
-  guest,
-  now,
-}: {
-  project: Project
-  initialTab?: "leaders" | "tavern"
-  chosen?: string
-  onBack?: () => void
-  leaders: readonly Leader[]
-  quests: readonly Quest[]
-  tasks: readonly Task[]
-  tavern: readonly Tavern[]
-  me?: User
-  guest?: boolean
-  now?: number
-}) {
-  const [tab, setTab] = useState<"leaders" | "tavern">(initialTab)
-  const projLeaders = useMemo(() => leaders.filter(l => l.project === project.id && !l.archived), [leaders, project.id])
-  const projTavern = useMemo(() => tavern.filter(t => t.project === project.id), [tavern, project.id])
-
-  return (
-    <div className="gh-page">
-      <div className="gh-page-nav">
-        {onBack && (
-          <Button kind="quiet" size="sm" icon={<Glyph name="back" size={14} />} onClick={onBack}>
-            Back
-          </Button>
-        )}
-        <Tabs
-          label="Heroes and Tavern"
-          value={tab}
-          onChange={id => setTab(id as "leaders" | "tavern")}
-          items={[
-            { id: "leaders", label: "Heroes", count: projLeaders.length },
-            { id: "tavern", label: "Tavern", count: projTavern.length },
-          ]}
-        />
-      </div>
-      {tab === "leaders" ? (
-        <LeadersView
-          project={project}
-          leaders={leaders}
-          quests={quests}
-          tasks={tasks}
-          chosen={chosen}
-          guest={guest}
-          now={now}
-        />
-      ) : (
-        <TavernFeed
-          project={project}
-          entries={tavern}
-          leaders={leaders}
-          quests={quests}
-          me={me}
-          chosen={chosen}
-          guest={guest}
-        />
-      )}
-    </div>
   )
 }

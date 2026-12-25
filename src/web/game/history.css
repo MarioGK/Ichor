@@ -46,63 +46,69 @@
   border: 0;
 }
 
-/* --- Top Glance Hero --- */
+/* --- Compact Ground Header (<= 112px on phone, zero frames, zero gold) --- */
 
-.ghist-hero {
+.ghist-topbar {
   display: grid;
-  gap: 12px;
+  gap: 5px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--seam);
+  min-width: 0;
 }
 
-.ghist-hero-top {
+.ghist-topbar-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 10px;
-}
-
-.ghist-hero-titles {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-  flex: 1 1 240px;
+  gap: 6px 10px;
 }
 
 .ghist-hero-title {
-  font-size: 19px;
+  font-size: 18px;
   font-weight: 740;
   letter-spacing: -0.02em;
   line-height: 1.24;
   overflow-wrap: anywhere;
+  flex: 1 1 220px;
 }
 
-.ghist-hero-sub {
-  font-size: 13.5px;
+.ghist-topbar-nums {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12.5px;
   color: var(--dim);
-  line-height: 1.4;
 }
 
-/* --- 4-Question Cockpit Grid --- */
+.ghist-pass-num {
+  color: var(--done-ink, var(--done));
+  font-weight: 620;
+}
+
+/* --- 4-Question Cockpit Grid on Clean Hairline Ground --- */
 
 .ghist-cockpit {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
+  gap: 20px;
   min-width: 0;
 }
 
 @container (min-width: 880px) {
   .ghist-cockpit {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px;
+    gap: 24px 28px;
   }
 }
 
 .ghist-panel {
   display: grid;
-  gap: 12px;
+  gap: 11px;
   align-content: start;
   min-width: 0;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--seam);
 }
 
 .ghist-panel-head {
@@ -214,7 +220,7 @@
 }
 
 .ghist-bar.is-sel {
-  stroke: var(--gold);
+  stroke: var(--silver-bright);
   stroke-width: 2;
   opacity: 1;
 }
@@ -226,17 +232,17 @@
 }
 
 .ghist-retry-dot {
-  fill: var(--gold);
+  fill: var(--blood-bright);
 }
 
 .ghist-med-before {
-  stroke: var(--silver);
+  stroke: var(--silver-mid);
   stroke-width: 1.5;
   stroke-dasharray: 4 3;
 }
 
 .ghist-med-now {
-  stroke: var(--done);
+  stroke: var(--silver-bright);
   stroke-width: 1.8;
   stroke-dasharray: 5 3;
 }
@@ -248,7 +254,7 @@
 }
 
 .ghist-med-pill-now {
-  stroke: var(--done-border);
+  stroke: var(--silver);
 }
 
 .ghist-med-txt-before {
@@ -259,7 +265,7 @@
 }
 
 .ghist-med-txt-now {
-  fill: var(--done-ink, var(--done));
+  fill: var(--silver-bright);
   font-size: 9.5px;
   font-weight: 740;
   font-family: var(--mono, ui-monospace, monospace);
@@ -297,7 +303,7 @@
 }
 
 .ghist-hit-btn:focus-visible {
-  outline: 2px solid var(--gold);
+  outline: 2px solid var(--blood-bright);
   outline-offset: -2px;
 }
 
@@ -345,7 +351,7 @@
 
 .ghist-dot-recent { background: var(--blood); }
 .ghist-dot-before { background: var(--silver-mid); opacity: 0.72; }
-.ghist-dot-retry { background: var(--gold); border-radius: 50%; }
+.ghist-dot-retry { background: var(--blood-bright); border-radius: 50%; }
 
 /* --- Chart 2: Where does the time go? --- */
 
@@ -490,12 +496,14 @@
 .ghist-reason {
   display: grid;
   gap: 6px;
-  padding: 10px 11px;
-  background: var(--plate-2);
-  border: 1px solid var(--seam);
-  border-radius: 3px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--seam);
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.ghist-reason:last-child {
+  border-bottom: 0;
 }
 
 .ghist-reason-top {
@@ -513,13 +521,13 @@
 
 .ghist-reason-count {
   font-size: 12.5px;
-  font-weight: 720;
-  color: var(--gold);
+  font-weight: 700;
+  color: var(--blood-bright);
 }
 
 .ghist-reason-track {
   position: relative;
-  height: 5px;
+  height: 4px;
   background: var(--seam);
   border-radius: 1px;
   overflow: hidden;
@@ -528,7 +536,7 @@
 .ghist-reason-fill {
   position: absolute;
   inset: 0;
-  background: var(--gold);
+  background: var(--blood-mid);
   transform-origin: left center;
 }
 
@@ -581,28 +589,22 @@
 .ghist-idea {
   display: grid;
   gap: 3px;
-  padding: 10px 12px;
-  border-radius: 3px;
-  border: 1px solid var(--seam);
-  border-left: 3px solid var(--silver-mid);
-  background: var(--plate-2);
+  padding: 8px 0 8px 11px;
+  border-left: 2px solid var(--silver-mid);
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
 .ghist-idea[data-tone="you"] {
   border-left-color: var(--gold);
-  background: var(--gold-soft);
 }
 
 .ghist-idea[data-tone="bad"] {
   border-left-color: var(--blood);
-  background: var(--blood-soft);
 }
 
 .ghist-idea[data-tone="done"] {
   border-left-color: var(--done);
-  background: var(--done-soft);
 }
 
 .ghist-idea strong {
@@ -878,7 +880,7 @@
 }
 
 .hist-row[data-selected] {
-  box-shadow: inset 3px 0 0 var(--gold);
+  box-shadow: inset 3px 0 0 var(--silver-bright);
 }
 
 .hist-row[data-running] {
@@ -1134,9 +1136,9 @@
   font-weight: 700;
   padding: 1px 7px;
   border-radius: 2px;
-  border: 1px solid var(--gold-border);
-  background: var(--gold-soft);
-  color: var(--gold);
+  border: 1px solid var(--blood-border);
+  background: var(--blood-soft);
+  color: var(--blood-bright);
 }
 
 .hist-detail-why {
@@ -1240,7 +1242,7 @@
   }
 
   .ghist-phase-main {
-    grid-template-columns: minmax(96px, 124px) minmax(32px, 1fr) auto;
+    grid-template-columns: minmax(122px, 144px) minmax(24px, 1fr) auto;
     gap: 6px;
   }
 }
