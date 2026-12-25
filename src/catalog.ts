@@ -135,9 +135,9 @@ mcp_sid=""
 mcp_post() {
   local mode="$1" data="$2"
   if [ -n "$mcp_sid" ]; then
-    printf 'header = "Authorization: Bearer %s"\\nheader = "Content-Type: application/json"\\nheader = "Accept: application/json, text/event-stream"\\nheader = "Expect:"\\nheader = "Mcp-Session-Id: %s"\\n' "$esc_tok" "$mcp_sid" | curl -sS -m 15 $mode -K - -X POST --data "$data" "$url"
+    printf 'header = "Authorization: Bearer %s"\\nheader = "Content-Type: application/json"\\nheader = "Accept: application/json, text/event-stream"\\nheader = "Expect:"\\nheader = "Mcp-Session-Id: %s"\\n' "$esc_tok" "$mcp_sid" | curl -sS -m 30 $mode -K - -X POST --data "$data" "$url"
   else
-    printf 'header = "Authorization: Bearer %s"\\nheader = "Content-Type: application/json"\\nheader = "Accept: application/json, text/event-stream"\\nheader = "Expect:"\\n' "$esc_tok" | curl -sS -m 15 $mode -K - -X POST --data "$data" "$url"
+    printf 'header = "Authorization: Bearer %s"\\nheader = "Content-Type: application/json"\\nheader = "Accept: application/json, text/event-stream"\\nheader = "Expect:"\\n' "$esc_tok" | curl -sS -m 30 $mode -K - -X POST --data "$data" "$url"
   fi
 }
 
@@ -388,7 +388,7 @@ function buildSnapshot(serverId: string, caps: RawCapabilities[], limits: Parsed
 
 async function readServer(s: Server): Promise<ServerSnapshot> {
   const now = Date.now()
-  const r = await cli(s, READ_SCRIPT, { SEARCHES: SEARCH_TERMS }, "", 45_000)
+  const r = await cli(s, READ_SCRIPT, { SEARCHES: SEARCH_TERMS }, "", 90_000)
   const capBlocks = extractBlocks(r.out, "@ichor-cap-begin", "@ichor-cap-end")
   const caps = capBlocks.map(extractCapabilities).filter((c): c is RawCapabilities => !!c)
   if (!r.ok || !caps.length) {
