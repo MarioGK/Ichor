@@ -12,6 +12,7 @@ bun run dev                     # http://127.0.0.1:4100, reloads while you write
 bun run check                   # types, and a start with an empty home
 bun run ship "what changed"     # check, commit, push; main goes live on beta by itself, in seconds
 bun deploy/ichor.ts help        # Ichor on the command line
+bun deploy/shots.ts             # before/after sheets and browser checks (needs Chromium)
 ```
 
 - **On beta** one container follows `main` (`deploy/follow.ts`). A version that does not answer is taken back. `deploy/up.sh` makes the container again, `deploy/switch.sh back` brings the Blood version back.
