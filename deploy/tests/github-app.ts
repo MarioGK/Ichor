@@ -96,6 +96,17 @@ need(at("Owner").works && at("Bryta-Tech").rows[0]!.why!.includes("approve") && 
 need(s.accounts.at(-1)!.account === "Owner", "What works stands above what does not.")
 g.asked = []; g.installed.push({ id: 3, account: "Bryta-Tech", repos: "all" }); g.installed[1]!.repos = ["TerraScale/terrascale"]
 
+// Adding a workspace lists what the app may use, on all accounts, and looks at a hidden one with a token for it alone.
+g.repos.push({ full: "Bryta-Tech/site", private: true, pushed: "2026-12-26T10:00:00Z" })
+const repos = await (await get("/add/repos")).json() as import("../../src/add.ts").ReposReply
+need(repos.app && repos.repos.map(x => x.name).join() === "Bryta-Tech/site,Owner/Ichor,Bryta-Tech/bryta,TerraScale/terrascale".split(",").sort((a, b) => Number(b.endsWith("site")) - Number(a.endsWith("site")) || a.localeCompare(b)).join(), `The wrong repositories are listed: ${repos.repos.map(x => x.name)}`)
+need(repos.repos.find(x => x.name === "Owner/Ichor")!.there === "Ichor" && !repos.repos[0]!.there, "A workspace that is there already is not marked.")
+const look = async (text: string) => await (await fetch(`${origin}/add/look`, { method: "POST", headers: { cookie: boss, origin }, body: JSON.stringify({ text }) })).json() as import("../../src/add.ts").Look
+const site = await look("Bryta-Tech/site")
+need(site.ok && site.private && !site.notes?.some(x => x.includes("key")) && g.minted.at(-1)!.repos.join() === "bryta-tech/site" && g.minted.at(-1)!.rights.contents === "read", `A hidden repository is not found with the app: ${JSON.stringify(site)}`)
+need((await look("Owner/Secret")).fault?.text.includes("The Ichor app may not use"), "A repository that the app may not use is not explained.")
+g.repos.pop()
+
 // Events: only signed ones, each once, only of workspaces.
 const moved: string[] = []
 app.onMoved(x => moved.push(`${x.project.id} ${x.commit.slice(0, 4)}`))
