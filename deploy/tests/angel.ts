@@ -78,9 +78,34 @@ const ALLOWED: readonly Allowed[] = [
     reason: "titled() accepts the old [JUDGE R thread title prefix during rollout",
   },
   {
-    file: "src/web/history.tsx",
+    file: "src/web/game/board.tsx",
+    match: t => t === ":judge",
+    reason: "internal React key suffix for the active Angel run",
+  },
+  {
+    file: "src/web/game/glance.ts",
+    match: t => t === "prep-judge-" || t === "judge-" || t === "step-judge" || t === "did-judge-",
+    reason: "internal Doing and Line keys keep code name judge",
+  },
+  {
+    file: "src/web/game/history.tsx",
     match: t => t === "-judging" || t === "var(--hist-judging)",
     reason: "SVG pattern id and CSS variable match Part key judging",
+  },
+  {
+    file: "src/web/game/kit.tsx",
+    match: t => t === "judge-emblem",
+    reason: "internal SigilRole discriminator keeps judge-emblem alias",
+  },
+  {
+    file: "src/web/game/quest.tsx",
+    match: t => t === "step-judge",
+    reason: "matches internal Line key step-judge",
+  },
+  {
+    file: "src/web/game/search.tsx",
+    match: t => t.includes("angel judge"),
+    reason: "hidden search keyword fallback so typing judge still finds Angel model settings",
   },
 ]
 

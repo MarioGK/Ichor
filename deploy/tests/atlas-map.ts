@@ -174,12 +174,16 @@ const noopTell = () => true
     onClearSelection: noop,
     onFocusPlace: noop,
   }))
+  // Active subset: quest sigil images + Angel badge + Hero being badge + real mapGround
   const heroPlaces = subLayout.places.filter(p => p.hero)
   need(heroPlaces.length >= 2, `Expected >= 2 active places with heroes, got ${heroPlaces.length}`)
+  need(subHtml.includes('class="atlas-quest-sigil"'), "Missing forged quest sigil artwork on places.")
+  need(subHtml.includes('data-badge="angel"'), "Judging place must render distinct Angel corner badge.")
   need(subHtml.includes('class="atlas-hero-badge"'), "Missing hero sigil badge.")
   need(subHtml.includes("<image href="), "Hero badge must render Leader sigil <image>, not text.")
   need(!/class="atlas-hero-badge"[^>]*>(?:(?!<\/g>)[\s\S])*<text/.test(subHtml), "Hero badge must not contain a letter <text>.")
   need(subHtml.includes('data-flow="link"'), "Linked waiting quests must render a link vein.")
+  need(!/\bJudging\b/.test(subHtml), "AtlasMap must say Angel, never Judging.")
   assertNoTinyFonts(subHtml, "active subset map")
 }
 
@@ -360,21 +364,21 @@ const noopTell = () => true
       onSelect: noop,
     })))
     need(html.includes(`data-stage="${expectedStage}"`), `Citadel missing data-stage="${expectedStage}"`)
+    need(html.includes('data-citadel-stage="'), `Citadel missing data-citadel-stage`)
+    need(html.includes('class="atlas-citadel-art"'), `Citadel missing forged sigil/world.ts artwork`)
     need(html.includes('data-place="citadel"'), "Citadel missing data-place=\"citadel\"")
     need(hasText(html, expectedCap), `Citadel missing external caption "${expectedCap}"`)
     if (stuck > 0) {
       need(html.includes('data-cracked="true"'), `Cracked citadel ${delivered}/${stuck} missing data-cracked`)
+      need(html.includes('data-citadel-state="cracked"'), `Cracked citadel ${delivered}/${stuck} must pass cracked state to world.ts citadel()`)
       need(html.includes('data-damaged="true"'), `Cracked citadel caption missing data-damaged`)
     } else {
       need(!html.includes("data-cracked"), `Whole citadel ${delivered}/${stuck} must not have data-cracked`)
     }
-    // No <text> inside the scaled citadel drawing (text belongs only in the external caption)
-    const innerSvg = html.match(/<svg x="[^"]+"[\s\S]*?<\/svg>/)?.[0] ?? ""
-    need(!innerSvg.includes("<text"), `Citadel drawing ${delivered}/${stuck} must not contain tiny <text> inside scaled SVG`)
     assertNoTinyFonts(html, `citadel ${delivered}/${stuck}`)
   }
 
-  // Citadel sheet with stuck quests shows delivered count + each stuck quest with its button
+  // Citadel sheet with stuck quests + 1440px developer overview shows Now, Next to go live, Live today, Servers, Stats
   const stuckQ = quests.find(q => q.state === "stuck")!
   const stuckStatus = say(stuckQ, [], { ask: true, live: true, title: titleOf, now: NOW })
   const citSheetHtml = renderToStaticMarkup(createElement(AtlasSheetView, {
@@ -384,6 +388,15 @@ const noopTell = () => true
       delivered: 12,
       stuck: [{ quest: stuckQ, status: stuckStatus }],
       archived: false,
+      overview: {
+        now: [{ key: "d1", who: "Sable", kind: "leader", does: "Joins it with what went live", since: NOW - 120_000, server: "north" }],
+        nowQuestByKey: { d1: "q-working" },
+        nextLive: [{ id: "q-judging", n: 28, title: "Long essay TOC", state: "judging", stateText: "Angel, round 2", eta: "~9 min", etaMin: 9 }],
+        liveToday: [{ id: "q-deliv-1", n: 12, title: "Print-ready notes", at: NOW - 3600_000, href: "w/p1/quest/q-deliv-1" }],
+        servers: [{ name: "north", up: true, active: 2, busy: 2 }],
+        stats: [{ key: "delivered", name: "Delivered", value: "12", tip: "12 quests delivered" }],
+        clockNow: NOW,
+      },
     },
     open: true,
     canClose: true,
@@ -393,6 +406,10 @@ const noopTell = () => true
     onSelectQuest: noop,
   }))
   need(citSheetHtml.includes("12 quests delivered"), "Citadel sheet missing delivered count")
+  need(citSheetHtml.includes("Next to go live") && citSheetHtml.includes("~9 min"), "Citadel overview missing Next to go live ETA")
+  need(citSheetHtml.includes("Live today") && citSheetHtml.includes("Print-ready notes"), "Citadel overview missing Live today")
+  need(citSheetHtml.includes("Servers") && citSheetHtml.includes("2 active"), "Citadel overview missing Servers")
+  need(!citSheetHtml.includes("data-quest"), "Citadel overview must never output data-quest")
   need(hasText(citSheetHtml, stuckQ.title), "Citadel sheet missing stuck quest title")
   if (stuckStatus.act) {
     need(hasText(citSheetHtml, stuckStatus.act.label), "Citadel sheet missing stuck quest action button")

@@ -45,16 +45,26 @@
 
 #effect[data-name="asks"] .effect-words,
 #effect[data-name="stuck"] .effect-words,
-#effect[data-name="level"] .effect-words {
+#effect[data-name="level"] .effect-words,
+#effect[data-name="streak"] .effect-words {
   border-color: rgba(242, 182, 50, 0.7);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55), 0 0 22px -6px rgba(242, 182, 50, 0.55);
 }
 
 #effect[data-theme="light"][data-name="asks"] .effect-words,
 #effect[data-theme="light"][data-name="stuck"] .effect-words,
-#effect[data-theme="light"][data-name="level"] .effect-words {
+#effect[data-theme="light"][data-name="level"] .effect-words,
+#effect[data-theme="light"][data-name="streak"] .effect-words {
   border-color: rgba(184, 116, 0, 0.5);
   box-shadow: 0 6px 22px rgba(21, 23, 29, 0.14), 0 0 18px -6px rgba(184, 116, 0, 0.28);
+}
+
+#effect[data-name="healed"] .effect-words {
+  border-color: rgba(94, 203, 152, 0.65);
+}
+
+#effect[data-theme="light"][data-name="healed"] .effect-words {
+  border-color: rgba(10, 104, 64, 0.5);
 }
 
 #effect .effect-words[data-sr-only] {
@@ -80,11 +90,11 @@
   pointer-events: none;
 }
 
-/* One-time sound offer after the first delivery bloom: top-right, away from inputs and the bottom composer. */
+/* One-time sound offer after the first delivery bloom. */
 .effect-offer {
   position: fixed;
   z-index: 42;
-  top: calc(68px + env(safe-area-inset-top));
+  bottom: 16px;
   right: 16px;
   width: min(320px, calc(100vw - 24px));
   display: grid;
@@ -103,6 +113,21 @@
   }
 }
 
+@media (max-width: 759px) {
+  .effect-offer {
+    top: auto;
+    left: 12px;
+    right: 12px;
+    bottom: calc(66px + env(safe-area-inset-bottom));
+    width: auto;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding: 8px 8px 8px 14px;
+  }
+  /* The box to write in stays free. */
+  .app:has(.say) .effect-offer { bottom: calc(140px + env(safe-area-inset-bottom)) }
+}
+
 .effect-offer p {
   font-size: 13.5px;
   font-weight: 550;
@@ -119,14 +144,6 @@
   font-size: 13px;
 }
 
-@media (max-width: 759px) {
-  .effect-offer {
-    top: calc(62px + env(safe-area-inset-top));
-    right: 12px;
-    left: 12px;
-    width: auto;
-  }
-}
 
 /* --- Settings: Effects & sound controls --- */
 

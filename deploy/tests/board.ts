@@ -14,8 +14,8 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { line, say, usual, usualWords } from "../../src/status.ts"
 import type { Message, Project, Quest } from "../../src/types.ts"
-import { QuestsView } from "../../src/web/board.tsx"
-import { StateLine } from "../../src/web/chat.tsx"
+import { QuestsView, splitDoneQuests } from "../../src/web/game/board.tsx"
+import { StateLine } from "../../src/web/game/chat.tsx"
 import { QuestCardView } from "../../src/web/quest.tsx"
 import { byKey, leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
 
@@ -278,25 +278,29 @@ for (const q of quests) {
   // History button present on owner board
   need(boardHtml.includes("board-history") && boardHtml.includes(">History<"), "owner board missing History button")
 
-  // Group headings in exact order: Needs you -> Open notes -> Running -> Waiting -> Done
-  const idxYou = boardHtml.indexOf('data-group="you"')
-  const idxNotes = boardHtml.indexOf('class="open-notes-section"')
-  const idxRun = boardHtml.indexOf('data-group="run"')
-  const idxWait = boardHtml.indexOf('data-group="wait"')
-  const idxDone = boardHtml.indexOf('data-group="done"')
-  need(idxYou > 0 && idxNotes > idxYou && idxRun > idxNotes && idxWait > idxRun && idxDone > idxWait,
+  // Group headings in exact order: Needs you -> Running -> Open notes -> Waiting -> Done
+  // (the filter tabs above carry the same data-group, so look at the headings).
+  const heading = (group: string) => boardHtml.indexOf(`group-head${group === "done" ? " done-toggle" : ""}" data-group="${group}"`)
+  const idxYou = heading("you")
+  const idxNotes = boardHtml.indexOf("open-notes-section")
+  const idxRun = heading("run")
+  const idxWait = heading("wait")
+  const idxDone = heading("done")
+  need(idxYou > 0 && idxRun > idxYou && idxNotes > idxRun && idxWait > idxNotes && idxDone > idxWait,
     `board groups out of order: you=${idxYou}, notes=${idxNotes}, run=${idxRun}, wait=${idxWait}, done=${idxDone}`)
   need(boardHtml.includes("Needs you"), "owner board missing Needs you heading")
   need(boardHtml.includes("Running"), "owner board missing Running heading")
   need(boardHtml.includes("Waiting"), "owner board missing Waiting heading")
 
-  // Done is folded at first with combined count (delivered + stopped) and does not render done cards yet
+  // What went live today stands lit on its own; the older done and stopped are folded with their count.
+  const { todayWins, olderDone } = splitDoneQuests(quests.filter(q => q.state === "delivered" || q.state === "stopped"), NOW)
+  need(todayWins.length + olderDone.length === doneTotal && olderDone.length > 6, "made-up data must have more than 6 older done quests")
+  for (const q of todayWins) need(boardHtml.includes(`data-quest="${q.id}"`), `live today: missing ${q.id}`)
   need(boardHtml.includes('data-group="done" aria-expanded="false"'), "Done must be folded at first")
-  need(boardHtml.includes(`class="done-count">${doneTotal}<`), `Done count must include both delivered and stopped (${doneTotal})`)
-  need(!boardHtml.includes(`data-quest="${byKey.delivered!.id}"`), "folded Done must not render delivered cards")
-  need(!boardHtml.includes(`data-quest="${byKey.stopped!.id}"`), "folded Done must not render stopped cards")
+  need(boardHtml.includes(`done-count">${olderDone.length}<`), `Done count must be the older delivered and stopped (${olderDone.length})`)
+  for (const q of olderDone) need(!boardHtml.includes(`data-quest="${q.id}"`), `folded Done must not render ${q.id}`)
 
-  // When Done is opened, newest 6 show (including delivered & stopped sorted newest-first) and Show N older appears
+  // When Done is opened, the newest 6 older ones show (delivered and stopped together) and Show N older appears
   const openDoneHtml = renderToStaticMarkup(createElement(QuestsView, {
     quests,
     tasks,
@@ -312,12 +316,13 @@ for (const q of quests) {
     tell: noopTell,
   }))
   need(openDoneHtml.includes('data-group="done" aria-expanded="true"'), "opened Done must have aria-expanded=true")
-  need(openDoneHtml.includes(`data-quest="${byKey.stopped!.id}"`), "opened Done must include stopped quest")
-  need(openDoneHtml.includes(`data-quest="${byKey.proof_all!.id}"`), "opened Done must include newest delivered quest")
-  need(openDoneHtml.includes(`Show ${doneTotal - 6} older`), `opened Done with ${doneTotal} quests must show Show ${doneTotal - 6} older button`)
-  // Stopped (ended ago(170)) is newer than proof_all (ended ago(220)), so stopped comes before proof_all in Done!
-  need(openDoneHtml.indexOf(`data-quest="${byKey.stopped!.id}"`) < openDoneHtml.indexOf(`data-quest="${byKey.proof_all!.id}"`),
-    "Done quests must be sorted newest first across delivered and stopped")
+  const newest = [...olderDone].sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || (b.n ?? 0) - (a.n ?? 0))
+  const at = (q: { id: string }) => openDoneHtml.indexOf(`data-quest="${q.id}"`)
+  newest.slice(0, 6).forEach((q, i) => {
+    need(at(q) > 0, `opened Done must include ${q.id}`)
+    if (i) need(at(newest[i - 1]!) < at(q), "Done quests must be sorted newest first across delivered and stopped")
+  })
+  need(openDoneHtml.includes(`Show ${olderDone.length - 6} older`), `opened Done must show Show ${olderDone.length - 6} older`)
 
   // Chosen quest deep inside Done (delivered_legacy, oldest of the 8!) opens Done AND reveals past the first 6
   const chosenDoneHtml = renderToStaticMarkup(createElement(QuestsView, {
@@ -448,7 +453,7 @@ for (const q of quests) {
     guest: false,
     now: NOW,
   }))
-  need(delivLineHtml.includes("state-line-two"), "two-line delivery must keep state-line-two")
+  need(delivLineHtml.includes('data-two="true"'), "two-line delivery must keep its two lines")
   need(delivLineHtml.includes("Quest 6 is live:") && delivLineHtml.includes("Open the Lantern board to see the updated view."),
     "two-line delivery must preserve both lines verbatim")
 }
