@@ -9,20 +9,20 @@
  * - Phone bottom bar: Gods, God, Quests (and Inbox when Quest 17 wires onOpenInbox) — at most 4.
  *   Servers, Quota, Settings, and Search live in the menu without duplicating the bottom bar.
  */
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useState } from "react"
 import { plain } from "../../blocks.ts"
 import { spaceLine } from "../../status.ts"
-import type { Project, Room, Task } from "../../types.ts"
+import type { Project, Task } from "../../types.ts"
 import { isOwner } from "../../rights.ts"
 import { openAdd } from "../add.tsx"
 import dark from "../brand/wordmark.svg"
 import { agentsLabel, formatCountLine, liveCounts, needsLabel } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
-import { order, useAllTasks, useLive, type State } from "../live.ts"
-import { projectSummary, roomSummary, useRailOrder } from "../order.ts"
+import { useAllTasks, useLive, type State } from "../live.ts"
+import { projectSummary, useRailOrder } from "../order.ts"
 import { go, short, WorkspaceLogo, type Route } from "../ui.tsx"
 import { useArtTone } from "./gate.tsx"
-import { Button, SigilFrame, Tag } from "./kit.tsx"
+import { SigilFrame, Tag } from "./kit.tsx"
 import { QuotaEntry } from "../quota-entry.tsx"
 import { SearchTrigger } from "./search.tsx"
 import { ArtIcon, godSigilNumber } from "./world.tsx"
@@ -104,12 +104,7 @@ export function Menu({
   const nav = onGo ?? go
   const guest = live.me?.role === "guest", owner = isOwner(live.me)
 
-  const [addingRoom, setAddingRoom] = useState(false)
-
-  const { projects: orderedProjects, rooms: orderedRooms, listProps } = useRailOrder(live, route)
-  const archivedProjects = useMemo(() => new Set(live.project.filter(p => p.archived).map(p => p.id)), [live.project])
-  const archivedRooms = useMemo(() => new Set(live.room.filter(r => r.archived).map(r => r.id)), [live.room])
-  const projectById = useMemo(() => new Map(live.project.map(p => [p.id, p])), [live.project])
+  const { projects: orderedProjects, listProps } = useRailOrder(live, route)
 
   const allCounts = liveCounts(live, tasks, now)
   const totalAsks = allCounts.all.needsYou
@@ -180,7 +175,7 @@ export function Menu({
             </div>
             <ul className="mn-list" data-list="gods">
               {orderedProjects.map((p, i) => {
-                const s = projectSummary(p, live, archivedRooms)
+                const s = projectSummary(p, live)
                 const pc = allCounts.forProject(p.id)
                 const sl = spaceLine({
                   quests: s.quests,
@@ -192,7 +187,6 @@ export function Menu({
                   now,
                   guest,
                   archived: !!p.archived,
-                  archivedRooms,
                 })
                 const fallback = s.lastMessage
                   ? `${s.lastMessage.from === "god" ? "God" : "You"}: ${snippet(s.lastMessage, live) || "Attached a file"}`
@@ -264,101 +258,6 @@ export function Menu({
               <ArtIcon name="plus" size={14} tone={tone} />
               <span>Add a workspace</span>
             </button>}
-          </>
-        )}
-
-        {/* ROOMS (urgent first for owner, work -> recent for guests; held steady while interacted with) */}
-        {(orderedRooms.length > 0 || owner) && (
-          <>
-            <div className="mn-sec-head">
-              <h2>Rooms</h2>
-              {owner && (
-                <button
-                  type="button"
-                  className="mn-icon-btn"
-                  aria-label="New room"
-                  title="New room"
-                  aria-expanded={addingRoom}
-                  onClick={() => {
-                    feel("open")
-                    setAddingRoom(v => !v)
-                  }}
-                >
-                  <ArtIcon name="plus" size={15} tone={tone} />
-                </button>
-              )}
-            </div>
-            {addingRoom && <NewRoomForm projects={orderedProjects} done={() => setAddingRoom(false)} />}
-            <ul className="mn-list" data-list="rooms">
-              {orderedRooms.map(r => {
-                const s = roomSummary(r, live, archivedProjects, projectById)
-                const rc = allCounts.forRoom(r.id)
-                const sl = spaceLine({
-                  quests: s.quests,
-                  tasks,
-                  counts: guest ? { running: rc.running, waiting: rc.waiting } : rc,
-                  live: pid => !!projectById.get(pid)?.live,
-                  reading: s.reading,
-                  lastWroteAt: s.lastWroteAt,
-                  now,
-                  guest,
-                  archived: !!r.archived,
-                  archivedProjects,
-                  archivedRooms,
-                })
-                const m = s.lastMessage
-                const who = m && (m.from === "god" ? "God" : m.by === live.me?.id ? "You" : live.user.find(u => u.id === m.by)?.name)
-                const fallback = m ? `${who ? `${who}: ` : ""}${snippet(m, live) || "Attached a file"}` : "No messages yet"
-                const askLine = !guest && !!sl?.ask
-                const ask = guest ? 0 : rc.needsYou
-                const runningQuests = rc.running
-                const waitingQuests = rc.waiting
-                const countSub = guest ? "" : formatCountLine(rc)
-                const second = !askLine && runningQuests > 1 && waitingQuests > 0
-                  ? (guest ? `${runningQuests} running · ${waitingQuests} waiting` : countSub)
-                  : (sl?.text ?? fallback)
-                const extraCounts = ask > 0 && countSub !== second
-                  ? countSub
-                  : !askLine && runningQuests === 1 && waitingQuests > 0
-                    ? `${waitingQuests} waiting`
-                    : ""
-                const isSelected = current === r.id
-                const isActive = runningQuests > 0 || s.reading
-                return (
-                  <li key={r.id}>
-                    <button
-                      type="button"
-                      className="mn-row"
-                      data-room={r.id}
-                      aria-current={isSelected ? "page" : undefined}
-                      onClick={() => {
-                        feel("switch")
-                        nav(`r/${r.id}`)
-                      }}
-                    >
-                      <SigilFrame sigil={godSigilNumber(r.id)} kind="room" tone={isActive ? "run" : "calm"} size={36} active={isActive} />
-                      <span className="mn-row-body">
-                        <span className="mn-row-top">
-                          <span className="mn-row-name">{r.name}</span>
-                          {s.lastAt ? <time className="mn-row-time">{short(s.lastAt)}</time> : null}
-                        </span>
-                        <span className="mn-row-bottom">
-                          <span className="mn-row-line" data-ask={askLine || undefined} title={second}>{second}</span>
-                          {ask > 0 ? (
-                            <span className="mn-badge" data-tone="you" aria-label={needsLabel(ask)}>{ask}</span>
-                          ) : runningQuests > 0 ? (
-                            <span className="mn-badge" data-tone="run" aria-label={`${runningQuests} running`}>{runningQuests}</span>
-                          ) : s.reading ? (
-                            <span className="mn-dot" role="img" aria-label="God is reading" title="God is reading" />
-                          ) : null}
-                        </span>
-                        {extraCounts && <span className="mn-row-counts">{extraCounts}</span>}
-                      </span>
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
           </>
         )}
       </div>
@@ -434,50 +333,6 @@ export function Menu({
 
 export const Rail = Menu
 
-function NewRoomForm({ projects, done }: { projects: Project[]; done: () => void }) {
-  return (
-    <form
-      className="mn-new-room"
-      onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); done() } }}
-      onSubmit={e => {
-        e.preventDefault()
-        const form = new FormData(e.currentTarget)
-        const name = String(form.get("name")).trim()
-        if (name && order("room", { name, gods: form.getAll("god") })) {
-          feel("send")
-          done()
-        }
-      }}
-    >
-      <input
-        type="text"
-        name="name"
-        autoFocus
-        required
-        maxLength={60}
-        placeholder="Name of the room"
-        aria-label="Name of the room"
-      />
-      <fieldset>
-        <legend>Gods in it</legend>
-        {projects.map((p, i) => (
-          <label key={p.id} className="mn-check">
-            <input type="checkbox" name="god" value={p.id} defaultChecked={!i} />
-            {p.logo?.show?.id
-              ? <WorkspaceLogo projectId={p.id} logoId={p.logo.show.id} size={20} />
-              : <SigilFrame sigil={godSigilNumber(p.id)} kind="workspace" size={20} />}
-            <span>{p.name}</span>
-          </label>
-        ))}
-      </fieldset>
-      <div style={{ display: "flex", gap: 8 }}>
-        <Button type="submit" kind="main" size="sm">Make room</Button>
-        <Button kind="quiet" size="sm" onClick={done}>Cancel</Button>
-      </div>
-    </form>
-  )
-}
-
 // ==========================================================================
 // 2. PHONE BOTTOM BAR — Gods, God, Quests (+ Inbox when Quest 17 adds it)
 // ==========================================================================
@@ -486,7 +341,6 @@ export type PhoneBarProps = {
   route: Route
   view: string
   project?: Project
-  room?: Room
   live?: State
   tasks?: Task[]
   /** Plugged in by Quest 17 when the Inbox page lands; omitted until then so there are 3 tabs (max 4). */
@@ -500,7 +354,6 @@ export function PhoneBar({
   route,
   view,
   project,
-  room,
   live: propLive,
   tasks: propTasks,
   onOpenInbox,
@@ -516,70 +369,22 @@ export function PhoneBar({
   const nav = onGo ?? go
   const guest = live.me?.role === "guest"
 
-  const id = room?.id ?? project?.id
+  const id = project?.id
   const allCounts = liveCounts(live, tasks)
   const totalAsks = allCounts.all.needsYou
-  const hereScope = room
-    ? allCounts.forRoom(room.id)
-    : project
-      ? allCounts.forProject(project.id)
-      : undefined
+  const hereScope = project ? allCounts.forProject(project.id) : undefined
   const hereAsks = guest ? 0 : (hereScope?.needsYou ?? 0)
   const hereRunning = hereScope?.running ?? 0
 
-  const inSpace = route.at === "w" || route.at === "r"
+  const inSpace = route.at === "w"
   const elsewhereAsks = Math.max(0, totalAsks - hereAsks)
   const worldBadge = inSpace && (view === "chat" || view === "board" || view === "quest") ? elsewhereAsks : totalAsks
 
   const godReading =
-    room
-      ? room.gods.some(gid => {
-          const p = live.project.find(x => x.id === gid && !x.archived)
-          const run = p?.halls?.[room.id]
-          return !!run && !run.ended
-        })
-      : !!(project?.god && !project.god.ended)
+    [project?.god, project?.memberGod].some(run => run && !run.ended)
 
-  if (guest) {
-    return (
-      <footer className="tabbar mn-phonebar" data-cols="3" aria-label="Navigation">
-        <button
-          type="button"
-          className="mn-ptab"
-          aria-current={view === "menu" ? "page" : undefined}
-          onClick={() => { feel("switch"); nav("menu") }}
-        >
-          <ArtIcon name="room" size={18} tone={tone} />
-          <span className="mn-ptab-label">Rooms</span>
-        </button>
-        <button
-          type="button"
-          className="mn-ptab"
-          aria-current={view === "chat" && !!id ? "page" : undefined}
-          disabled={!id}
-          onClick={() => { feel("switch"); nav(`r/${id}`) }}
-        >
-          <ArtIcon name="chat" size={18} tone={tone} />
-          <span className="mn-ptab-label">Room</span>
-          {godReading && <span className="mn-ptab-dot" aria-label="God is reading" />}
-        </button>
-        <button
-          type="button"
-          className="mn-ptab"
-          aria-current={view === "board" || view === "quest" ? "page" : undefined}
-          disabled={!id}
-          onClick={() => { feel("switch"); nav(`r/${id}/board`) }}
-        >
-          <ArtIcon name="quests" size={18} tone={tone} />
-          <span className="mn-ptab-label">Quests</span>
-          {hereRunning > 0 && <span className="mn-ptab-dot" aria-label={`${hereRunning} running`} />}
-        </button>
-      </footer>
-    )
-  }
-
-  const base = `${room ? "r" : "w"}/${id}`
-  const cols = 3 + (room ? 0 : 1) + (onOpenInbox ? 1 : 0)
+  const base = `w/${id}`
+  const cols = 4 + (onOpenInbox ? 1 : 0)
 
   return (
     <footer className="tabbar mn-phonebar" data-cols={cols} aria-label="Navigation">
@@ -602,28 +407,26 @@ export function PhoneBar({
         )}
       </button>
 
-      {!room && (
-        <button
-          type="button"
-          className="mn-ptab"
-          aria-current={view === "atlas" ? "page" : undefined}
-          disabled={!id}
-          onClick={() => { feel("switch"); nav(base) }}
-        >
-          <ArtIcon name="map" size={18} tone={tone} />
-          <span className="mn-ptab-label">Map</span>
-        </button>
-      )}
+      <button
+        type="button"
+        className="mn-ptab"
+        aria-current={view === "atlas" ? "page" : undefined}
+        disabled={!id}
+        onClick={() => { feel("switch"); nav(base) }}
+      >
+        <ArtIcon name="map" size={18} tone={tone} />
+        <span className="mn-ptab-label">Map</span>
+      </button>
 
       <button
         type="button"
         className="mn-ptab"
         aria-current={view === "chat" && !!id ? "page" : undefined}
         disabled={!id}
-        onClick={() => { feel("switch"); nav(room ? base : `${base}/chat`) }}
+        onClick={() => { feel("switch"); nav(`${base}/chat`) }}
       >
         <ArtIcon name="chat" size={18} tone={tone} />
-        <span className="mn-ptab-label">{room ? "Room" : "God"}</span>
+        <span className="mn-ptab-label">God</span>
         {godReading && <span className="mn-ptab-dot" aria-label="God is reading" />}
       </button>
 
@@ -632,7 +435,7 @@ export function PhoneBar({
         className="mn-ptab"
         aria-current={view === "board" || view === "quest" ? "page" : undefined}
         disabled={!id}
-        onClick={() => { feel("switch"); nav(`${room ? "r" : "w"}/${id}/board`) }}
+        onClick={() => { feel("switch"); nav(`${base}/board`) }}
       >
         <ArtIcon name="quests" size={18} tone={tone} />
         <span className="mn-ptab-label">Quests</span>

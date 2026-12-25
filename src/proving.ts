@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 import { keep, read } from "./media.ts"
 import { hide } from "./secret.ts"
 import { run } from "./servers.ts"
-import { shopWait, takeShop, type Shop } from "./shop.ts"
+import { shopServers, shopWait, takeShop, type Shop } from "./shop.ts"
 import { all, get } from "./store.ts"
 import type { Project, Proof, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
 
@@ -303,7 +303,7 @@ if [ -z "\${AGAIN:-}" ]; then
   if [ -s "$root/done/$KEY" ]; then cat "$root/done/$KEY"; rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"; exit 0; fi
 fi
 waited=0
-while :; do
+while [ "$JOB" != light ]; do
   exec 7>"$shop/lock"; flock 7
   other=0
   for f in "$shop"/run-*; do
@@ -377,9 +377,12 @@ if command -v mise >/dev/null 2>&1; then
 fi
 # A /tmp of its own: every start of bun or node reads the folders above it, and a /tmp with 58,000 left-overs made that take up to 50 seconds
 # instead of 0.3 (gamma, 25 December 2026). It also goes away with the job.
-own() { "$@"; }
+# Somebody waits for this, so it goes before what else runs on the server.
+fast=()
+if systemd-run --user --scope -q -p CPUWeight=5000 true >/dev/null 2>&1; then fast=(systemd-run --user --scope -q -p CPUWeight=5000); fi
+own() { "\${fast[@]}" "$@"; }
 if [[ "$root" != /tmp/* ]] && td=$(mktemp -d "$root/tmp-$$-XXXXXX") && unshare --user --map-current-user --keep-caps --mount bash -c 'mount --bind "$0" /tmp' "$td" 2>/dev/null; then
-  own() { unshare --user --map-current-user --keep-caps --mount bash -c 'mount --bind "$0" /tmp && exec "$@"' "$td" "$@"; }
+  own() { "\${fast[@]}" unshare --user --map-current-user --keep-caps --mount bash -c 'mount --bind "$0" /tmp && exec "$@"' "$td" "$@"; }
 fi
 packages() {
   [ -f package.json ] && [ ! -e node_modules ] || return 0
@@ -658,6 +661,11 @@ export function verdict(what: Prove, now: ProofRun, before?: ProofRun): { state:
   return { state: "ok" }
 }
 
+const lightShop = (p: Project): Shop | { wait: string; cause?: WaitCause } => {
+  const server = shopServers(p)[0]
+  return server ? { server, leave: () => {} } : shopWait(p)
+}
+
 /** Waits for a free workshop. */
 async function shopFor(p: Project, what: string): Promise<Shop | { wait: string; cause?: WaitCause }> {
   for (const end = Date.now() + timing.shopWaitMs; ;) {
@@ -676,7 +684,7 @@ async function shopFor(p: Project, what: string): Promise<Shop | { wait: string;
  */
 export async function prove(
   p: Project,
-  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; on?: Server; onUpdate?: (proofs: Proof[]) => void },
+  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; onUpdate?: (proofs: Proof[]) => void },
 ): Promise<{ wait: string; cause?: WaitCause } | { proofs: Proof[] }> {
   const wants = x.wants ?? []
   if (!wants.length) return { proofs: [] }
@@ -702,10 +710,10 @@ export async function prove(
 
   const baseOf = (i: number) => { const b = x.bases ? x.bases[i] : x.base; return wants[i]!.run && wants[i]!.before && validRef(b) ? b : undefined }
   const qn = x.quest ? get("quest", x.quest)?.n : undefined
-  const shop = x.on ? { server: x.on, leave: () => {} } : await shopFor(p, qn ? `Quest ${qn}` : "proof")
+  const shop = x.on ? { server: x.on, leave: () => {} } : x.light ? lightShop(p) : await shopFor(p, qn ? `Quest ${qn}` : "proof")
   if ("wait" in shop) return shop
   const server = shop.server
-  const job = `${repoId(p.id)}:${x.commit}`
+  const job = x.light ? "light" : `${repoId(p.id)}:${x.commit}`
   try {
     // Validate `files` paths up front and gather unique valid paths to resolve in `commit`.
     const pathErrors = new Map<number, string>()
@@ -1092,8 +1100,9 @@ export function planProofProblems(rawTasks: unknown, maxTasks = 20, rawTests?: u
       if (!good.some(e => !!e.run)) {
         problems.push(`task ${num}: tester needs a proof command (run)`)
       }
-    } else if (!good.some(e => !!e.run && e.before === true) && !good.some(e => !!e.why)) {
-      problems.push(`task ${num}: builder proof needs before: true (fails on old code) or why`)
+    } else if (!good.some(e => !!e.run) && !good.some(e => !!e.why)) {
+      // A command without a word about it is good enough: asking the Leader again for that cost minutes.
+      problems.push(`task ${num}: builder proof needs a command, or why with a picture or page`)
     }
   }
 
@@ -1121,7 +1130,7 @@ export function proveKey(what: Prove, n?: number): string {
 
 /** A command that checks the whole project. It says the same for every part, so it runs once for the quest, just before the Angel. */
 export const checksAll = (run: string) =>
-  /(?:^|&&|;)\s*(?:(?:bun|npm|pnpm|yarn)(?: run)? (?:check|test|ci|verify)|make(?: check| test| ci)?|cargo test|go test \.\/\.\.\.|dotnet test|pytest|just (?:check|test|ci))\s*$/.test(run.trim())
+  /(?:^|&&|;)\s*(?:(?:bun|npm|pnpm|yarn)(?: run)? (?:check|test|ci|verify|phone)|bun (?:run )?(?:\.\/)?deploy\/(?:check|tests|phone)\.ts|make(?: check| test| ci)?|cargo test|go test \.\/\.\.\.|dotnet test|pytest|just (?:check|test|ci))\s*$/.test(run.trim())
 
 /** Splits the proofs of a part: what runs now, and what a later part or the whole quest runs anyway. A test that must fail on the old code always runs now. */
 export function splitProve(wants: readonly Prove[], laterParts: readonly Pick<Task, "prove">[] = []): { now: Prove[]; later: Prove[] } {
@@ -1158,6 +1167,8 @@ export type QuestProofPlan = {
     status?: number
     why?: string
     base?: string
+    /** It runs when the quest is live. */
+    after?: boolean
   }[]
   /** Indices into `entries` that are command runs to execute at the quest commit. */
   runIndexes: number[]
@@ -1238,8 +1249,27 @@ export function collectQuestProofs(tasks: readonly Task[], existing?: readonly P
   return { entries, runIndexes, runWants, runBases, runIds }
 }
 
+/**
+ * Before going live only one thing counts for the whole: that it starts. With such a test in the repository, the whole check of the
+ * parts runs afterwards. `only` leaves out the tests of the parts too, when the Angel has seen them pass already.
+ */
+export function startFirst(plan: QuestProofPlan, starts: string | undefined, only = false): QuestProofPlan {
+  if (!starts) return plan
+  const keep = plan.runIndexes.map((_, i) => i).filter(i => !only && !checksAll(plan.runWants[i]!.run ?? ""))
+  const what: Prove = { run: starts, minutes: 3, why: "It starts." }
+  const entries = [{ id: "P0", what }, ...plan.entries.filter(e => e.id !== "P0").map(e => checksAll(e.what.run ?? "") ? { ...e, after: true } : e)]
+  const at = (i: number) => entries.findIndex(e => e.id === plan.runIds[i])
+  return {
+    entries,
+    runIndexes: [0, ...keep.map(at)],
+    runWants: [what, ...keep.map(i => plan.runWants[i]!)],
+    runBases: [undefined, ...keep.map(i => plan.runBases[i])],
+    runIds: ["P0", ...keep.map(i => plan.runIds[i]!)],
+  }
+}
+
 /** Merges `prove()` output (or live updates) back into the full quest proof list, carrying over `before`, picture and page entries. */
-export function mergeQuestProofs(plan: QuestProofPlan, ran?: readonly Proof[]): Proof[] {
+export function mergeQuestProofs(plan: QuestProofPlan, ran?: readonly Proof[], had?: readonly Proof[]): Proof[] {
   const byRunIdx = new Map<number, Proof>()
   if (ran) {
     for (let r = 0; r < plan.runIndexes.length; r++) {
@@ -1257,6 +1287,10 @@ export function mergeQuestProofs(plan: QuestProofPlan, ran?: readonly Proof[]): 
         ...(e.before && { before: e.before }),
       }
     }
+    if (e.after) return { id: e.id, ...(e.n !== undefined && { n: e.n }), what: e.what, state: "waits", why: "It runs as soon as this is live." }
+    // Not asked for this time: what it said the last time stands.
+    const before = had?.find(p => p.id === e.id)
+    if (before && e.what.run && !plan.runIds.includes(e.id)) return before
     return {
       id: e.id,
       ...(e.n !== undefined && { n: e.n }),

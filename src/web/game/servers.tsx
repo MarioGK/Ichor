@@ -49,7 +49,6 @@ export type TodayOrderItem = {
 export function buildTodayOrders(live: State, tasks: readonly Task[], now: number): TodayOrderItem[] {
   const out: TodayOrderItem[] = []
   const projectMap = new Map(live.project.map(p => [p.id, p]))
-  const roomMap = new Map(live.room.map(r => [r.id, r]))
 
   const interesting = new Set([
     "posted", "go", "paused", "resumed", "stopped", "delivered", "stuck", "pushing", "passed", "back", "waits",
@@ -57,8 +56,7 @@ export function buildTodayOrders(live: State, tasks: readonly Task[], now: numbe
   for (const q of live.quest) {
     const p = projectMap.get(q.project)
     if (!p || p.archived) continue
-    const r = q.room ? roomMap.get(q.room) : undefined
-    const href = questPath(q, r)
+    const href = questPath(q)
     const qTasks = tasks.filter(t => t.quest === q.id)
     for (let i = 0; i < (q.events ?? []).length; i++) {
       const ev = q.events![i]!
@@ -189,7 +187,7 @@ export function buildTodayOrders(live: State, tasks: readonly Task[], now: numbe
       title: `Told ${p.name}`,
       cause: `${result} “${m.text.slice(0, 72)}”`,
       place: p.name,
-      href: m.room ? `r/${m.room}/chat/${m.id}` : `w/${m.project}/chat/${m.id}`,
+      href: `w/${m.project}/chat/${m.id}`,
     })
   }
 
@@ -464,12 +462,11 @@ function ForgeCard({
       quests: live.quest,
       tasks,
       projects: live.project,
-      rooms: live.room,
       leaders: live.leader,
       routines: live.routine,
       now,
     }),
-    [s, live.quest, tasks, live.project, live.room, live.leader, live.routine, now],
+    [s, live.quest, tasks, live.project, live.leader, live.routine, now],
   )
   const l = s.load
   const r = s.rented
@@ -573,6 +570,7 @@ function ForgeCard({
               <span className="sv-m-agent-body">
                 <span className="sv-m-agent-who">{a.who} · {a.projectName}</span>
                 <span className="sv-m-agent-does">{a.does}</span>
+                {a.here && <span className="sv-m-agent-here">{a.here}</span>}
               </span>
               <span className="sv-m-agent-time">{formatSince(a.since, now)}</span>
             </button>

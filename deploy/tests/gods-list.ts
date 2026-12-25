@@ -1,13 +1,13 @@
 /**
  * Checks for Urgent Gods first, plain status lines, steady order, Alt+1..9 and guest privacy:
  * 1. Pure unit tests for spaceLine() in src/status.ts (all urgent, working, delivered, fallback, guest, archived cases)
- * 2. Pure unit tests for orderProjects(), orderRooms(), reconcileOrder() in src/web/order.ts (groups, ties, guest, archived)
+ * 2. Pure unit tests for orderProjects(), reconcileOrder() in src/web/order.ts (groups, ties, guest, archived)
  * 3. Live headless Chromium checks (skipped cleanly if Chromium is not installed):
  *    - Desktop order, plain lines, gold only for urgent, quiet 1..9 badges & aria-keyshortcuts, AA contrast
  *    - Urgent God rises when mouse is away; held steady under mouse hover, pointer/finger down, keyboard focus, and Alt
  *    - Alt+1 opens the God showing 1 before and after order changes and while held
  *    - Phone (390px, touch): 1..9 hidden, >= 44px targets, zero overflow, steady while #menu stays open, fresh on reopen & foreground
- *    - Guest session: Rooms only, zero urgent wording or gold, ordered by work then recent
+ *    - A member sees only their Gods, ordered like the owner's
  *    - Captures 4 screenshots (phone & desktop, dark & light)
  */
 import { Database } from "bun:sqlite"
@@ -17,8 +17,8 @@ import { createServer } from "node:net"
 import { basename, join, resolve } from "node:path"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
 import { isStateLine, spaceLine } from "../../src/status.ts"
-import type { Message, Project, Quest, Room } from "../../src/types.ts"
-import { orderProjects, orderRooms, reconcileOrder, type OrderState } from "../../src/web/order.ts"
+import type { Message, Project, Quest } from "../../src/types.ts"
+import { orderProjects, reconcileOrder, type OrderState } from "../../src/web/order.ts"
 import { findChromium } from "../logo-shots.ts"
 import { project as sampleProject } from "../made-up.ts"
 
@@ -40,18 +40,8 @@ const mkProject = (id: string, name: string, over: Partial<Project> = {}): Proje
   name,
   live: undefined,
   god: undefined,
-  halls: undefined,
+  memberGod: undefined,
   archived: undefined,
-  ...over,
-})
-
-const mkRoom = (id: string, name: string, gods: string[], over: Partial<Room> = {}): Room => ({
-  id,
-  name,
-  owner: "owner",
-  members: ["owner", "guest"],
-  gods,
-  at: T0 - 10 * H,
   ...over,
 })
 
@@ -89,7 +79,7 @@ const mkMsg = (id: string, project: string, at: number, over: Partial<Message> =
   const qPush = mkQuest("q2", "p1", "push?", { title: "Clean print styles" })
   eq(spaceLine({ quests: [qPush], live: false, now: T0 })?.text, "Waits for your OK to add it to the project: Clean print styles", "push? no-live")
   eq(spaceLine({ quests: [qPush], live: true, now: T0 })?.text, "Waits for your OK to put it live: Clean print styles", "push? live")
-  eq(spaceLine({ quests: [qPush], live: id => id === "p1", now: T0 })?.text, "Waits for your OK to put it live: Clean print styles", "push? room callback")
+  eq(spaceLine({ quests: [qPush], live: id => id === "p1", now: T0 })?.text, "Waits for your OK to put it live: Clean print styles", "push? callback")
 
   // Stuck
   const qStuck = mkQuest("q3", "p1", "stuck", { title: "Fix login redirect" })
@@ -193,7 +183,7 @@ const mkMsg = (id: string, project: string, at: number, over: Partial<Message> =
   eq(spaceLine({ quests: [qAsk], archivedProjects: new Set(["p1"]), now: T0 }), undefined, "archived project quest ignored")
 })()
 
-// --- 2. Pure unit tests for orderProjects(), orderRooms(), reconcileOrder() ---
+// --- 2. Pure unit tests for orderProjects(), reconcileOrder() ---
 {
   const pUrgentOld = mkProject("p-uo", "Zeta")
   const pUrgentNew = mkProject("p-un", "Alpha")
@@ -208,21 +198,11 @@ const mkMsg = (id: string, project: string, at: number, over: Partial<Message> =
   const state: OrderState = {
     me: { id: "owner", name: "Owner", email: "o@e.com", role: "owner", at: T0 - H },
     project: [pTieB, pTieA, pIdleNew, pWorkQuest, pWorkRead, pUrgentOld, pUrgentNew, pTieNameA, pArchived],
-    room: [
-      mkRoom("r-ask", "RoomAsk", ["p-un"]),
-      mkRoom("r-work", "RoomWork", ["p-wq"]),
-      mkRoom("r-arch-proj", "RoomArchProj", ["p-arch"]),
-      mkRoom("r-new", "RoomNew", ["p-in"]),
-      mkRoom("r-archived", "RoomGone", ["p-un"], { archived: T0 - 1000 }),
-    ],
     quest: [
       mkQuest("qu1", "p-uo", "stuck"),
       mkQuest("qu2", "p-un", "asking"),
       mkQuest("qw1", "p-wq", "working"),
       mkQuest("qa1", "p-arch", "asking"),
-      mkQuest("qr-ask", "p-un", "asking", { room: "r-ask" }),
-      mkQuest("qr-work", "p-wq", "working", { room: "r-work" }),
-      mkQuest("qr-arch", "p-arch", "asking", { room: "r-arch-proj" }),
     ],
     message: [
       mkMsg("m1", "p-uo", T0 - 10 * M),
@@ -233,10 +213,6 @@ const mkMsg = (id: string, project: string, at: number, over: Partial<Message> =
       mkMsg("m6", "p-b", T0 - 20 * M),
       mkMsg("m7", "p-a", T0 - 20 * M),
       mkMsg("m8", "p-na", T0 - 20 * M),
-      mkMsg("mr1", "p-un", T0 - 30 * M, { room: "r-ask" }),
-      mkMsg("mr2", "p-wq", T0 - 25 * M, { room: "r-work" }),
-      mkMsg("mr3", "p-in", T0 - 1 * M, { room: "r-new" }),
-      mkMsg("mr4", "p-arch", T0 - 50 * M, { room: "r-arch-proj" }),
     ],
   }
 
@@ -251,21 +227,9 @@ const mkMsg = (id: string, project: string, at: number, over: Partial<Message> =
     "owner orderProjects groups + newest + name/id ties",
   )
 
-  // Owner Rooms order: r-ask (urgent) > r-work (working) > r-new (1m ago) > r-arch-proj (50m ago, archived project quest ignored)
-  eq(
-    orderRooms(state).map(r => r.id).join(","),
-    "r-ask,r-work,r-new,r-arch-proj",
-    "owner orderRooms groups + archived project ignored",
-  )
-
-  // Guest: no Gods, Rooms order ignores urgent (r-work > r-new > r-ask > r-arch-proj)
-  const guestState: OrderState = { ...state, me: { id: "guest", name: "Guest", email: "g@e.com", role: "guest", at: T0 - H } }
-  eq(orderProjects(guestState).length, 0, "guest sees no Gods")
-  eq(
-    orderRooms(guestState).map(r => r.id).join(","),
-    "r-work,r-new,r-ask,r-arch-proj",
-    "guest orderRooms puts work then recent, never urgent",
-  )
+  // Somebody who belongs to nothing sees no Gods; a member those that they are sent.
+  eq(orderProjects({ ...state, me: { ...state.me!, role: "guest" } }).length, 0, "guest sees no Gods")
+  eq(orderProjects({ ...state, me: { ...state.me!, role: "member" }, project: [pIdleNew, pWorkQuest] }).map(p => p.id).join(), "p-wq,p-in", "a member sees their Gods in the same order")
 
   // reconcileOrder: keeps held order, drops removed, appends new at end
   eq(
@@ -327,6 +291,7 @@ try {
   put("project", {
     ...sampleProject,
     id: "lantern",
+    members: ["guest-1"],
     name: "Lantern",
     url: "https://example.invalid/lantern.git",
     live: "https://lantern.example.invalid/health",
@@ -335,6 +300,7 @@ try {
   put("project", {
     ...sampleProject,
     id: "bramble",
+    members: ["guest-1"],
     name: "Bramble",
     url: "https://example.invalid/bramble.git",
     live: undefined,
@@ -367,10 +333,6 @@ try {
   put("user", { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: ago(1000) })
   put("user", { id: "guest-1", name: "Maya", email: "maya@example.com", role: "guest", at: ago(900) })
 
-  // 3 rooms
-  put("room", { id: "room-design", name: "Design Review", owner: "owner", members: ["owner", "guest-1"], gods: ["lantern"], at: ago(500) })
-  put("room", { id: "room-build", name: "Build Floor", owner: "owner", members: ["owner", "guest-1"], gods: ["bramble"], at: ago(500) })
-  put("room", { id: "room-ops", name: "Ops Room", owner: "owner", members: ["owner", "guest-1"], gods: ["cinder"], at: ago(500) })
 
   // Lantern: 2 urgent quests (asking waited longer than stuck) -> "Waits for your Go: Make the font larger, and 1 more"
   put("quest", {
@@ -432,9 +394,9 @@ try {
   // Archived workspace urgent quest (must not appear)
   put("quest", { id: "q-arch", project: "archived-ws", n: 1, title: "Hidden archived quest", goal: "g", state: "asking", round: 1, at: ago(10) })
 
-  // Room quests: Design Review has asking (urgent for owner, hidden from guest); Build Floor has 1 working
-  put("quest", { id: "q-room-ask", project: "lantern", room: "room-design", n: 10, title: "Review homepage colors", goal: "g", state: "asking", round: 1, at: ago(25) })
-  put("quest", { id: "q-room-work", project: "bramble", room: "room-build", n: 11, title: "Ship footer links", goal: "g", state: "working", round: 1, at: ago(20) })
+  // One more that waits for the owner, and one more that is built
+  put("quest", { id: "q-more-ask", project: "lantern", n: 10, title: "Review homepage colors", goal: "g", state: "asking", round: 1, at: ago(25) })
+  put("quest", { id: "q-more-work", project: "bramble", n: 11, title: "Ship footer links", goal: "g", state: "working", round: 1, at: ago(20) })
 
   // Messages:
   // Cinder Notes has newest non-state message at 20m ago (before delivery 12m ago), plus a done- state line at 11m ago (so lastAt = 11m ago, newer than Lantern's 25m ago!)
@@ -444,10 +406,6 @@ try {
   put("message", { id: "done-q-cinder-done-0-0-abc", project: "cinder", from: "god", quest: "q-cinder-done", text: "Delivered Export plain text.", at: ago(11) })
   put("message", { id: "m-quill", project: "quill", from: "you", by: "owner", text: "Keep ledger numbers crisp", at: ago(50) })
 
-  // Room messages: Ops Room is newest (5m), Build Floor (15m), Design Review (30m)
-  put("message", { id: "mr-design", project: "lantern", room: "room-design", from: "you", by: "owner", text: "Look at the palette", at: ago(30) })
-  put("message", { id: "mr-build", project: "bramble", room: "room-build", from: "you", by: "owner", text: "Footer looks clean", at: ago(15) })
-  put("message", { id: "mr-ops", project: "cinder", room: "room-ops", from: "you", by: "guest-1", text: "Everything is green", at: ago(5) })
 
   put("server", { id: "local", ssh: null, on: true, load: { at: ago(0), online: true, cores: 4, load1: 0.4, freeGb: 8, totalGb: 16, diskGb: 50 } })
   put("settings", { id: "main", rent: { ...rentDefaults } })
@@ -575,7 +533,6 @@ try {
   }
   const readRail = () => evalPage<{
     gods: { name: string; line: string; ask: boolean; key: string | null; keyVisible: boolean; shortcut: string | null; h: number }[]
-    rooms: { name: string; line: string; ask: boolean; key: string | null }[]
   }>(`(() => {
     const parse = ul => ul ? [...ul.querySelectorAll(".mn-row")].map(b => {
       const k = b.querySelector(".row-key");
@@ -591,7 +548,6 @@ try {
     }) : [];
     return {
       gods: parse(document.querySelector('.mn-list[data-list="gods"]')),
-      rooms: parse(document.querySelector('.mn-list[data-list="rooms"]')),
     };
   })()`)
 
@@ -608,36 +564,27 @@ try {
   // Open owner session at desktop 1440x900 dark
   await setViewport(1440, 900, false, "dark")
   await cdp("Page.navigate", { url: `${url}/open/${encodeURIComponent(key)}` })
-  await waitFor(`document.querySelectorAll(".mn-scroll .mn-row").length === 7`, "rail rows rendered")
+  await waitFor(`document.querySelectorAll(".mn-scroll .mn-row").length === 4`, "rail rows rendered")
 
   // --- Test 3A: Initial desktop order, plain lines, gold only on urgent, 1..9 badges & AA contrast ---
   {
     const r = await readRail()
     eq(r.gods.map(x => x.name).join(","), "Lantern,Bramble,Cinder Notes,Quill Accounting", "initial desktop Gods order")
-    eq(r.rooms.map(x => x.name).join(","), "Design Review,Build Floor,Ops Room", "initial desktop Rooms order")
 
     need(r.gods[0]!.line.startsWith("Waits for your Go: Make the font larger") && r.gods[0]!.line.includes("and 2 more"),
-      `Lantern line wrong (includes its room asking quest too): ${r.gods[0]!.line}`)
+      `Lantern line wrong: ${r.gods[0]!.line}`)
     eq(r.gods[0]!.ask, true, "Lantern is gold")
-    eq(r.gods[1]!.line, "3 running", "Bramble working line (2 workspace + 1 room)")
+    eq(r.gods[1]!.line, "3 running", "Bramble working line")
     eq(r.gods[1]!.ask, false, "Bramble is not gold")
     eq(r.gods[2]!.line, "1 waiting", "Cinder waiting line (paused quest)")
     eq(r.gods[2]!.ask, false, "Cinder is not gold")
     eq(r.gods[3]!.line, "1 waiting", "Quill waiting line (paused quest)")
     eq(r.gods[3]!.ask, false, "Quill is not gold")
 
-    eq(r.rooms[0]!.line, "Waits for your Go: Review homepage colors", "Design Review urgent line")
-    eq(r.rooms[0]!.ask, true, "Design Review is gold")
-    eq(r.rooms[1]!.line, "1 running: Ship footer links", "Build Floor working line")
-    eq(r.rooms[1]!.ask, false, "Build Floor is not gold")
-    eq(r.rooms[2]!.line, "Maya: Everything is green", "Ops Room falls back to last snippet")
-    eq(r.rooms[2]!.ask, false, "Ops Room is not gold")
-
-    // Desktop mouse shows 1..4 on Gods with aria-keyshortcuts, none on Rooms
+    // Desktop mouse shows 1..4 on Gods with aria-keyshortcuts
     eq(r.gods.map(x => x.key).join(","), "1,2,3,4", "desktop Gods show 1..4")
     need(r.gods.every(x => x.keyVisible), "desktop Gods keys must be visible on hover+fine pointer")
     eq(r.gods.map(x => x.shortcut).join(","), "Alt+1,Alt+2,Alt+3,Alt+4", "Gods aria-keyshortcuts")
-    need(r.rooms.every(x => x.key === null), "Rooms show no shortcut number")
 
     // WCAG AA contrast on rail rows & shortcut keys in dark and light
     for (const theme of ["dark", "light"] as const) {
@@ -831,7 +778,7 @@ try {
     await waitFor(`[...document.querySelectorAll('.mn-list[data-list="gods"] .mn-row-name')].map(e => e.textContent).join(",") === "Cinder Notes,Lantern,Bramble,Quill Accounting"`, "phone menu refreshed on foreground")
   }
 
-  // --- Test 3F: Guest session sees Rooms only, no urgent lines, no gold, ordered work -> recent ---
+  // --- Test 3F: A member sees only the Gods that they share, and nothing in gold that waits for the owner ---
   {
     const { targetId: guestTarget } = await send<{ targetId: string }>("Target.createTarget", { url: "about:blank" })
     const { sessionId: guestSession } = await send<{ sessionId: string }>("Target.attachToTarget", { targetId: guestTarget, flatten: true })
@@ -849,30 +796,26 @@ try {
     }
     const gEnd = Date.now() + 10_000
     while (Date.now() < gEnd) {
-      if (await gEval<boolean>(`document.querySelectorAll(".mn-scroll .mn-row").length === 3`)) break
+      if (await gEval<boolean>(`document.querySelectorAll(".mn-scroll .mn-row").length === 2`)) break
       await Bun.sleep(35)
     }
     const guestRail = await gEval<{
-      hasGods: boolean
-      anyAsk: boolean
-      rooms: { name: string; line: string }[]
+      gods: { name: string; line: string }[]
     }>(`(() => ({
-      hasGods: [...document.querySelectorAll(".mn-scroll .mn-sec-head h2")].some(h => h.textContent === "Gods"),
-      anyAsk: document.querySelectorAll('.mn-scroll [data-ask], .mn-scroll .mn-badge[data-tone="you"]').length > 0,
-      rooms: [...document.querySelectorAll(".mn-scroll .mn-row")].map(b => ({
+      gods: [...document.querySelectorAll(".mn-scroll .mn-row")].map(b => ({
         name: b.querySelector(".mn-row-name")?.textContent ?? "",
         line: b.querySelector(".mn-row-line")?.textContent ?? "",
       })),
     }))()`)
-    eq(guestRail.hasGods, false, "guest sees no Gods section")
-    eq(guestRail.anyAsk, false, "guest sees zero gold data-ask")
-    eq(guestRail.rooms.map(r => r.name).join(","), "Build Floor,Ops Room,Design Review", "guest Rooms order is work -> recent (Design Review urgent does NOT rise)")
-    eq(guestRail.rooms[0]!.line, "1 running: Ship footer links", "guest sees working room line")
-    eq(guestRail.rooms[2]!.line, "Owner: Look at the palette", "guest sees snippet instead of owner-waiting line in Design Review")
+    // Gold means only what they may do themselves: a stuck quest they can try again, never the owner's Go.
+    need(guestRail.gods.find(r => r.name === "Lantern")!.line.startsWith("Stuck, needs you:"), `gold for a member: ${JSON.stringify(guestRail.gods)}`)
+    eq(guestRail.gods.map(r => r.name).sort().join(","), "Bramble,Lantern", "a member sees the Gods they share and no other")
+    eq(guestRail.gods.find(r => r.name === "Bramble")!.line, "3 running", "a member sees what is under way")
+    need(!guestRail.gods.find(r => r.name === "Lantern")!.line.includes("your Go"), `a member is asked for the owner's Go: ${JSON.stringify(guestRail.gods)}`)
   }
 
   ws.close()
-  console.log("All gods-list checks passed (spaceLine, orderProjects/Rooms, steady hover/touch/focus/Alt, phone freeze/reopen/foreground, Alt+1..9, guest privacy, AA contrast, 4 screenshots).")
+  console.log("All gods-list checks passed (spaceLine, orderProjects, steady hover/touch/focus/Alt, phone freeze/reopen/foreground, Alt+1..9, guest privacy, AA contrast, 4 screenshots).")
 } finally {
   await cleanup()
 }

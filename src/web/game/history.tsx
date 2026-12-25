@@ -19,7 +19,7 @@ import {
   type Reason,
   type Who,
 } from "../../history.ts"
-import type { Project, Quest, QuestState, Room, Task } from "../../types.ts"
+import type { Project, Quest, QuestState, Task } from "../../types.ts"
 import { counts, type CountGroup } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
 import {
@@ -1403,7 +1403,6 @@ export type HistoryPageProps = {
   project: Project
   quests: Quest[]
   tasks: Task[]
-  rooms?: Room[]
   now?: number
   onBack?: () => void
   questHref?: (q: { id: string; project: string; n: number }) => string
@@ -1412,13 +1411,13 @@ export type HistoryPageProps = {
 }
 
 /** Full routed page `w/<project>/history` for the owner. Computes history() live with useMemo. */
-export function HistoryPage({ project, quests, tasks, rooms, now, onBack, questHref, picture, guest }: HistoryPageProps) {
+export function HistoryPage({ project, quests, tasks, now, onBack, questHref, picture, guest }: HistoryPageProps) {
   const stableNow = useRef(Date.now()).current
   const clockNow = now ?? stableNow
 
   const { data, running, questGroup, firstTry } = useMemo(() => {
     const data = history(quests, tasks, project.id, clockNow)
-    const allCounts = counts({ projects: [project], rooms, quests, tasks, guest, now: clockNow })
+    const allCounts = counts({ projects: [project], quests, tasks, guest, now: clockNow })
     const scope = allCounts.forProject(project.id)
     const active = [...scope.youQuests, ...scope.runningQuests, ...scope.waitingQuests]
       .sort((a, b) => b.at - a.at || b.n - a.n)
@@ -1431,7 +1430,7 @@ export function HistoryPage({ project, quests, tasks, rooms, now, onBack, questH
     const running = active.map(q => past(q, byQuest.get(q.id) ?? [], clockNow))
     const firstTry = new Set(quests.filter(q => q.project === project.id && passedFirstTry(q)).map(q => q.id))
     return { data, running, questGroup: allCounts.questGroup, firstTry }
-  }, [project, rooms, quests, tasks, guest, clockNow])
+  }, [project, quests, tasks, guest, clockNow])
 
   return (
     <>

@@ -5,7 +5,7 @@
  * Zero DOM, React, or browser globals.
  */
 import { say, type Status } from "../../status.ts"
-import type { Leader, Message, Project, Quest, Room, Server, Task } from "../../types.ts"
+import type { Leader, Message, Project, Quest, Server, Task } from "../../types.ts"
 import { counts } from "../counts.ts"
 import { etaModel, questGlance } from "../game/glance.ts"
 import type { QuestGlance } from "../game/types.ts"
@@ -14,7 +14,6 @@ import type { AtlasState, CampaignIn, LinkIn, PlaceIn } from "./layout.ts"
 
 export type AtlasModelInput = {
   project: Project
-  rooms?: Room[]
   quests: Quest[]
   tasks: Task[]
   messages: Message[]
@@ -251,9 +250,9 @@ export function modelKey(m: Pick<AtlasModel, "campaigns" | "places" | "links" | 
 
 /** Builds the Blood Atlas model for a workspace from live Ichor documents. */
 export function atlasModel(input: AtlasModelInput): AtlasModel {
-  const { project, rooms, quests, tasks, messages, sending, leaders, servers, now } = input
+  const { project, quests, tasks, messages, sending, leaders, servers, now } = input
   const archived = !!project.archived
-  const allCounts = counts({ projects: [project], rooms, quests, tasks, guest: false, now })
+  const allCounts = counts({ projects: [project], quests, tasks, guest: false, now })
   const scope = allCounts.forProject(project.id)
 
   const projectQuests = quests.filter(q => q.project === project.id)

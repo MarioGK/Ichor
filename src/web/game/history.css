@@ -1305,8 +1305,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hist-toggle .gk-icon,
-  .ghist-bar {
-    transition: none;
+  :root:not([data-motion="anyway"]) {
+    .hist-toggle .gk-icon,
+    .ghist-bar {
+      transition: none;
+    }
   }
 }

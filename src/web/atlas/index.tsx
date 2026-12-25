@@ -98,7 +98,7 @@ export function buildAtlasOverview(
     if (a.questId) {
       nowQuestByKey[a.key] = a.questId
     } else {
-      nowHrefByKey[a.key] = a.roomId ? `r/${a.roomId}` : `w/${project.id}/chat`
+      nowHrefByKey[a.key] = `w/${project.id}/chat`
     }
     if (a.server) serverHits.set(a.server, (serverHits.get(a.server) ?? 0) + 1)
   }
@@ -253,7 +253,6 @@ export default function Atlas({ project }: { project: Project }) {
   const model = useMemo(
     () => atlasModel({
       project,
-      rooms: live.room,
       quests: live.quest,
       tasks,
       messages: live.message,
@@ -261,18 +260,17 @@ export default function Atlas({ project }: { project: Project }) {
       leaders: live.leader,
       servers: live.server,
     }),
-    [project, live.room, live.quest, tasks, live.message, sending, live.leader, live.server],
+    [project, live.quest, tasks, live.message, sending, live.leader, live.server],
   )
 
   const stripEntries = useMemo(
     () => needsEntries(project, live.quest, tasks, clockNow, {
       scope,
-      rooms: live.room,
       messages: live.message,
       users: live.user,
       settings: live.settings[0],
     }),
-    [project, live.quest, tasks, clockNow, scope, live.room, live.message, live.user, live.settings],
+    [project, live.quest, tasks, clockNow, scope, live.message, live.user, live.settings],
   )
 
   const { leaderAvatars, leaderNames } = useMemo(() => {

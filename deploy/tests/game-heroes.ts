@@ -15,7 +15,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { CAUSES, causeWords, history, partialNote, partWords, past } from "../../src/history.ts"
 import { levelOf, memoryRoom } from "../../src/level.ts"
-import type { Happened, Leader, Project, Quest, Room, Task, Tavern, User } from "../../src/types.ts"
+import type { Happened, Leader, Project, Quest, Task, Tavern, User } from "../../src/types.ts"
 import { AVATARS } from "../../src/level.ts"
 import { BEING_IDS } from "../../src/web/game/sigil/being.ts"
 import { beingStateFor, buildHeroRecord, LeadersView, pickBeingForLeader, TavernFeed } from "../../src/web/game/heroes.tsx"
@@ -47,15 +47,6 @@ const project: Project = {
     judge: "atelier/quill:high",
     helper: "atelier/reed:low",
   },
-}
-
-const guestRoom: Room = {
-  id: "room-beta",
-  name: "Beta Readers",
-  owner: "u-owner",
-  members: ["u-owner", "u-guest"],
-  gods: [project.id],
-  at: ago(20_000),
 }
 
 const ownerUser: User = { id: "u-owner", name: "Mario", email: "owner@example.invalid", role: "owner", at: ago(30_000) }
@@ -149,7 +140,6 @@ function makeFinishedQuest(
     cause?: "fault" | "merge" | "limit" | "server" | "answer"
     causeWhy?: string
     round?: number
-    room?: string
     look?: string
     built?: string
     evidence?: string[]
@@ -213,7 +203,6 @@ function makeFinishedQuest(
     goal: `Deliver ${title.toLowerCase()} cleanly.`,
     state: opts.stopped ? "stopped" : "delivered",
     hero: opts.hero,
-    room: opts.room,
     round: opts.round ?? (repair > 0 ? 2 : 1),
     merges: opts.cause === "merge" ? 1 : 0,
     built: opts.built ?? `${title} is live and verified on phone and desktop.`,
@@ -259,9 +248,9 @@ const finishedSpecs: Parameters<typeof makeFinishedQuest>[] = [
   [12, "Local cache index", { endAgoMin: 4_800, plan: 8, build: 42, judge: 14, ownerWait: 8, live: 4, hero: "lead-kestrel", round: 1 }], // 76m
   [13, "Clean reading typography", { endAgoMin: 3_600, plan: 7, build: 36, judge: 11, ownerWait: 7, live: 3, hero: "lead-sable", round: 1 }], // 64m
   [14, "Fast bookmark search", { endAgoMin: 2_800, plan: 8, build: 40, repair: 10, judge: 12, ownerWait: 5, live: 3, hero: "lead-kestrel", cause: "fault", causeWhy: "Empty query returned stale cache." }], // 78m
-  [15, "Bottom thumb bar on phone", { endAgoMin: 2_000, plan: 6, build: 32, judge: 10, ownerWait: 4, live: 3, hero: "lead-sable", round: 1, room: guestRoom.id }], // 55m
+  [15, "Bottom thumb bar on phone", { endAgoMin: 2_000, plan: 6, build: 32, judge: 10, ownerWait: 4, live: 3, hero: "lead-sable", round: 1 }], // 55m
   [16, "Saved filters in reading list", { endAgoMin: 1_400, plan: 6, build: 34, judge: 10, ownerWait: 5, live: 3, hero: "lead-kestrel", round: 1 }], // 58m
-  [17, "One-tap share card", { endAgoMin: 900, plan: 5, build: 28, judge: 9, ownerWait: 4, live: 3, hero: "lead-bramble", round: 1, room: guestRoom.id }], // 49m
+  [17, "One-tap share card", { endAgoMin: 900, plan: 5, build: 28, judge: 9, ownerWait: 4, live: 3, hero: "lead-bramble", round: 1 }], // 49m
   [18, "Keyboard shortcut sheet", { endAgoMin: 480, plan: 5, build: 26, judge: 8, ownerWait: 3, live: 2, hero: "lead-sable", round: 1 }], // 44m
   [19, "Offline banner recovery", { endAgoMin: 180, plan: 6, build: 30, judge: 9, ownerWait: 4, live: 3, hero: "lead-kestrel", round: 1 }], // 52m
   [20, "Print-ready shared notes", { endAgoMin: 25, plan: 4, build: 24, judge: 7, ownerWait: 3, live: 2, hero: "lead-sable", round: 1, look: "https://lantern.example.invalid/notes/print", built: "Shared reading notes print cleanly on A4 and Letter without clipping wide tables." }], // 40m
@@ -426,11 +415,11 @@ const tavernEntries: Tavern[] = [
   need(winHtml.includes("Entry number 5"), "Tavern window must include chosen early entry")
 }
 
-// 1c. Trophy Hall: centerpiece, month & campaign grouping, oneSentence, Try it, guest room filtering, 60 relics pagination
+// 1c. Trophy Hall: centerpiece, month & campaign grouping, oneSentence, Try it, for a guest, 60 relics pagination
 {
   need(oneSentence("First sentence here. Second sentence ignored.") === "First sentence here.", "oneSentence must extract first sentence")
 
-  const relics = buildRelics({ quests: allQuests, leaders, rooms: [guestRoom], projectId: project.id, now: NOW })
+  const relics = buildRelics({ quests: allQuests, leaders, projectId: project.id, now: NOW })
   need(relics.length === 20, `Expected 20 delivered relics (excluding stopped + running + asking), got ${relics.length}`)
   need(relics[0]!.quest.n === 20 && relics[0]!.tryUrl === "https://lantern.example.invalid/notes/print", "Newest relic must be #20 with tryUrl")
   const specFirst = relicSpecForQuest(relics[0]!.quest, leaders[0], true, { streak: false, minutes: 55 })
@@ -442,19 +431,18 @@ const tavernEntries: Tavern[] = [
   const emptyHtml = renderToStaticMarkup(createElement(TrophyHallView, { project, quests: [], leaders, now: NOW }))
   need(emptyHtml.includes("No relics yet"), "Empty Trophy Hall missing empty state")
 
-  const hallHtml = renderToStaticMarkup(createElement(TrophyHallView, { project, quests: allQuests, leaders, rooms: [guestRoom], now: NOW }))
+  const hallHtml = renderToStaticMarkup(createElement(TrophyHallView, { project, quests: allQuests, leaders, now: NOW }))
   need(hallHtml.includes('data-featured="true"') && hallHtml.includes("Latest · Live"), "Trophy Hall missing centered latest relic")
   need(hallHtml.includes("Print-ready shared notes") && hallHtml.includes("Try it"), "Centerpiece relic missing title or Try it")
   need(hallHtml.includes("gt-shelf-grid") && hallHtml.includes("gt-shelf-ledge"), "Trophy Hall must render monthly relic shelves")
   need(hallHtml.includes("June 2026") && hallHtml.includes("May 2026"), "Trophy Hall must group shelves by month")
-  need(hallHtml.includes("Interface") && hallHtml.includes("Data") && hallHtml.includes("Beta Readers"), "Trophy Hall must show campaign filters")
+  need(hallHtml.includes("Interface") && hallHtml.includes("Data"), "Trophy Hall must show campaign filters")
   need(hallHtml.includes("The Angel passed it at the first try"), "Trophy Hall must use 'The Angel passed it at the first try' wording")
   const hallPlain = hallHtml.replace(/<[^>]+>/g, " ")
   need(!/\b(judge|judging|judged)\b/i.test(hallPlain), `Trophy Hall text must say Angel, not Judge`)
 
-  const guestHallHtml = renderToStaticMarkup(createElement(TrophyHallView, { project, room: guestRoom, quests: allQuests, leaders, rooms: [guestRoom], guest: true, now: NOW }))
-  need(guestHallHtml.includes("One-tap share card") && guestHallHtml.includes("Bottom thumb bar on phone"), "Guest Trophy Hall must show room's delivered quests")
-  need(!guestHallHtml.includes("Print-ready shared notes"), "Guest Trophy Hall must not show quests outside the guest's room")
+  const guestHallHtml = renderToStaticMarkup(createElement(TrophyHallView, { project, quests: allQuests, leaders, guest: true, now: NOW }))
+  need(guestHallHtml.includes("One-tap share card") && guestHallHtml.includes("Print-ready shared notes"), "The Trophy Hall must show what this God delivered")
   need(!guestHallHtml.includes("Led by") && !guestHallHtml.includes("c0ffee"), "Guest Trophy Hall must not leak leader names or commits")
 
   const quests60: Quest[] = Array.from({ length: 60 }, (_, i) => ({
@@ -693,7 +681,6 @@ function Harness() {
           project={DATA.project}
           quests={DATA.quests}
           leaders={leadersState}
-          rooms={[DATA.room]}
           now={DATA.now}
         />
       )}
@@ -702,7 +689,6 @@ function Harness() {
           project={DATA.project}
           quests={quests60}
           leaders={leadersState}
-          rooms={[DATA.room]}
           now={DATA.now}
         />
       )}
@@ -731,7 +717,7 @@ function Harness() {
         <div style={{ display: "grid", gap: 16 }}>
           <LeadersView project={DATA.project} leaders={leadersState} quests={DATA.quests} tasks={DATA.tasks} guest now={DATA.now} />
           <TavernFeed project={DATA.project} entries={tavernState} leaders={leadersState} quests={DATA.quests} guest />
-          <TrophyHallView project={DATA.project} room={DATA.room} quests={DATA.quests} leaders={leadersState} rooms={[DATA.room]} guest now={DATA.now} />
+          <TrophyHallView project={DATA.project} quests={DATA.quests} leaders={leadersState} guest now={DATA.now} />
         </div>
       )}
     </div>
@@ -783,7 +769,6 @@ for (let i = 1; i <= 60; i++) {
 
 const payloadJson = JSON.stringify({
   project,
-  room: guestRoom,
   owner: ownerUser,
   leaders,
   quests: allQuests,

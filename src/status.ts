@@ -920,22 +920,20 @@ export type SpaceLineInput = {
   tasks?: readonly Task[]
   /** Ready counts (e.g. from src/web/counts.ts) so callers do not recount. */
   counts?: { needsYou?: number; running?: number; waiting?: number }
-  /** Whether the workspace (or a quest's workspace in a room) has a live address. */
+  /** Whether the workspace of a quest has a live address. */
   live?: boolean | ((projectId: string) => boolean)
-  /** True when a God is currently reading in this workspace or room. */
+  /** True when a God is currently reading in this workspace. */
   reading?: boolean
-  /** Timestamp of the newest non-state-line message written in this chat or room. */
+  /** Timestamp of the newest non-state-line message written in this chat. */
   lastWroteAt?: number
   /** Current time in ms; defaults to Date.now(). */
   now?: number
   /** True for guests: never mentions anything waiting for the owner. */
   guest?: boolean
-  /** True when the workspace or room is archived. */
+  /** True when the workspace is archived. */
   archived?: boolean
   /** Archived workspace ids whose quests must not count. */
   archivedProjects?: ReadonlySet<string>
-  /** Archived room ids whose quests must not count as needing the owner. */
-  archivedRooms?: ReadonlySet<string>
 }
 
 const STATE_LINE_ID = /^(stuck|wait|asking|push|done)-/
@@ -988,7 +986,7 @@ function deliveredAgo(ended: number, now: number): string {
   return `${Math.floor(age / 3_600_000)} h ago`
 }
 
-/** One plain line for a God or room row in the menu: urgent first, then running work, then waiting, then recent delivery. */
+/** One plain line for the row of a God in the menu: urgent first, then running work, then waiting, then recent delivery. */
 export function spaceLine(input: SpaceLineInput): SpaceLine | undefined {
   if (input.archived) return undefined
   const active = input.quests.filter(q =>
@@ -1007,19 +1005,16 @@ export function spaceLine(input: SpaceLineInput): SpaceLine | undefined {
     }
   }
 
-  const groupOf = (q: Quest): StatusGroup => {
-    const g = say(q, tasksByQuest.get(q.id) ?? [], {
+  const groupOf = (q: Quest): StatusGroup =>
+    say(q, tasksByQuest.get(q.id) ?? [], {
       guest: input.guest,
       live: hasLive(q.project),
       now: input.now,
     }).group
-    if (g === "you" && q.room && input.archivedRooms?.has(q.room)) return "wait"
-    return g
-  }
 
   // 1. Needs the owner (never shown to guests).
   if (!input.guest) {
-    const asks = active.filter(q => !(q.room && input.archivedRooms?.has(q.room)) && needsYou(q))
+    const asks = active.filter(q => needsYou(q))
     const totalNeeds = Math.max(asks.length, input.counts?.needsYou ?? 0)
     if (asks.length) {
       asks.sort((a, b) =>

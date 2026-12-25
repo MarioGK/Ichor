@@ -6,7 +6,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react"
 import { levelOf, memoryRoom } from "../../level.ts"
 import { badge, needsYou } from "../../status.ts"
-import type { Leader, Project, Quest, Room, Task, Tavern, User } from "../../types.ts"
+import type { Leader, Project, Quest, Task, Tavern, User } from "../../types.ts"
 import { counts, type CountGroup } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLive, useOwner } from "../live.ts"
@@ -374,7 +374,6 @@ export type LeadersViewProps = {
   leaders: readonly Leader[]
   quests: readonly Quest[]
   tasks: readonly Task[]
-  rooms?: readonly Room[]
   chosen?: string
   jumpSeq?: number
   guest?: boolean
@@ -394,7 +393,6 @@ export const LeadersView = memo(function LeadersView({
   leaders,
   quests,
   tasks,
-  rooms,
   chosen,
   jumpSeq = 0,
   guest,
@@ -444,8 +442,8 @@ export const LeadersView = memo(function LeadersView({
   useEffect(() => setBeingOverrides({}), [avatars])
 
   const questGroup = useMemo(
-    () => counts({ projects: [project], rooms, quests, tasks, guest: !!guest, now: clockNow }).questGroup,
-    [project, rooms, quests, tasks, guest, clockNow],
+    () => counts({ projects: [project], quests, tasks, guest: !!guest, now: clockNow }).questGroup,
+    [project, quests, tasks, guest, clockNow],
   )
 
   const records = useMemo(
@@ -1337,7 +1335,6 @@ export function Leaders({ project, chosen }: { project: Project; chosen?: string
       leaders={live.leader}
       quests={live.quest}
       tasks={tasks}
-      rooms={live.room}
       chosen={chosen}
       jumpSeq={jumpSeq}
       guest={live.me?.role === "guest"}

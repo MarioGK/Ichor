@@ -14,7 +14,6 @@ import type {
   Project,
   Quest,
   QuestState,
-  Room,
   Routine,
   Run,
   Settings,
@@ -32,7 +31,6 @@ export type AgentEntry = Doing & {
   projectName: string
   questId?: string
   questN?: number
-  roomId?: string
   routineId?: string
   level?: number
   href: string
@@ -68,16 +66,13 @@ export type ScopeCounts = {
 export type Counts = {
   all: ScopeCounts
   byProject: Map<string, ScopeCounts>
-  byRoom: Map<string, ScopeCounts>
   questGroup: Map<string, CountGroup>
   hasMoney: boolean
   forProject: (projectId: string) => ScopeCounts
-  forRoom: (roomId: string) => ScopeCounts
 }
 
 export type CountsInput = {
   projects: readonly Project[]
-  rooms?: readonly Room[]
   quests: readonly Quest[]
   tasks: readonly Task[]
   messages?: readonly Message[]
@@ -87,12 +82,13 @@ export type CountsInput = {
   settings?: Settings
   guest?: boolean
   owner?: boolean
+  /** Member user id when the viewer is a member (not owner, not guest). */
+  member?: string
   now?: number
 }
 
 export type LiveLike = {
   project: readonly Project[]
-  room: readonly Room[]
   quest: readonly Quest[]
   task: readonly Task[]
   message: readonly Message[]
@@ -105,7 +101,6 @@ export type LiveLike = {
 
 const TIME_BUCKET_MS = 60_000
 const MAX_LABEL = 90
-const EMPTY_ROOMS: readonly Room[] = []
 const EMPTY_MESSAGES: readonly Message[] = []
 const EMPTY_USERS: readonly User[] = []
 const EMPTY_LEADERS: readonly Leader[] = []
@@ -233,7 +228,6 @@ export const agentsLabel = (n: number): string => (n === 1 ? "1 agent" : `${n} a
 
 type CacheEntry = {
   projects: readonly Project[]
-  rooms: readonly Room[]
   quests: readonly Quest[]
   tasks: readonly Task[]
   messages: readonly Message[]
@@ -243,6 +237,7 @@ type CacheEntry = {
   settings: Settings | undefined
   guest: boolean
   owner: boolean
+  member: string | undefined
   bucket: number
   value: Counts
 }
@@ -250,10 +245,9 @@ type CacheEntry = {
 const CACHE_LIMIT = 8
 const cache: CacheEntry[] = []
 
-/** Computes all quest, need and agent counts for all Gods, every God and every room. */
+/** Computes all quest, need and agent counts for all Gods and every God. */
 export function counts(input: CountsInput): Counts {
   const projects = input.projects
-  const rooms = input.rooms ?? EMPTY_ROOMS
   const quests = input.quests
   const tasks = input.tasks
   const messages = input.messages ?? EMPTY_MESSAGES
@@ -263,6 +257,7 @@ export function counts(input: CountsInput): Counts {
   const settings = input.settings
   const guest = !!input.guest
   const owner = input.owner !== false
+  const member = !guest && !owner ? input.member : undefined
   const now = input.now ?? Date.now()
   const bucket = Math.floor(now / TIME_BUCKET_MS)
 
@@ -271,10 +266,10 @@ export function counts(input: CountsInput): Counts {
     if (
       hit.guest === guest
       && hit.owner === owner
+      && hit.member === member
       && hit.bucket === bucket
       && hit.settings === settings
       && sameArray(hit.projects, projects)
-      && sameArray(hit.rooms, rooms)
       && sameArray(hit.quests, quests)
       && sameArray(hit.tasks, tasks)
       && sameArray(hit.messages, messages)
@@ -288,7 +283,6 @@ export function counts(input: CountsInput): Counts {
 
   const all = makeScope()
   const byProject = new Map<string, ScopeCounts>()
-  const byRoom = new Map<string, ScopeCounts>()
   const questGroup = new Map<string, CountGroup>()
 
   const projectById = new Map<string, Project>()
@@ -300,25 +294,10 @@ export function counts(input: CountsInput): Counts {
     else byProject.set(p.id, makeScope())
   }
 
-  const roomById = new Map<string, Room>()
-  const archivedRooms = new Set<string>()
-  for (let i = 0; i < rooms.length; i++) {
-    const r = rooms[i]!
-    roomById.set(r.id, r)
-    if (r.archived) archivedRooms.add(r.id)
-    byRoom.set(r.id, makeScope())
-  }
-
   const getProjectScope = (pid: string): ScopeCounts | undefined => {
     if (archivedProjects.has(pid)) return undefined
     let sc = byProject.get(pid)
     if (!sc) { sc = makeScope(); byProject.set(pid, sc) }
-    return sc
-  }
-
-  const getRoomScope = (rid: string): ScopeCounts => {
-    let sc = byRoom.get(rid)
-    if (!sc) { sc = makeScope(); byRoom.set(rid, sc) }
     return sc
   }
 
@@ -349,7 +328,7 @@ export function counts(input: CountsInput): Counts {
   }
 
   // 1. Quests: classified strictly by say(q, qTasks, opts).group.
-  // Archived workspaces count nowhere. A quest in an archived room that would need the owner counts as waiting.
+  // Archived workspaces count nowhere.
   const bucketNow = bucket * TIME_BUCKET_MS
   const pushQuest = (scope: ScopeCounts, group: CountGroup, q: Quest) => {
     if (group === "you") scope.youQuests.push(q)
@@ -372,15 +351,11 @@ export function counts(input: CountsInput): Counts {
       title: tMap ? n => tMap.get(n) : undefined,
       now: bucketNow,
     })
-    let group: CountGroup = st.group
-    if (group === "you" && q.room && archivedRooms.has(q.room)) {
-      group = "wait"
-    }
+    const group: CountGroup = st.group
     questGroup.set(q.id, group)
     pushQuest(all, group, q)
     const pScope = getProjectScope(q.project)
     if (pScope) pushQuest(pScope, group, q)
-    if (q.room) pushQuest(getRoomScope(q.room), group, q)
   }
 
   // 2. Needs you: openNeeds() for each scope (empty for guests; money counts only in All Gods).
@@ -396,14 +371,14 @@ export function counts(input: CountsInput): Counts {
       tasks: needTasks,
       messages,
       projects,
-      rooms,
       users,
       settings,
+      ...(member ? { member } : {}),
     })
     for (let i = 0; i < needsList.length; i++) {
       const n = needsList[i]!
-      // Questions and money wait for the owner; a member has what a quest waits for them with.
-      if (!owner && (!n.quest || n.kind === "question" || n.kind === "unread")) continue
+      // When non-owner without a member id, keep only quest needs they may act on (never owner questions/money).
+      if (!owner && !member && (!n.quest || n.kind === "question" || n.kind === "unread")) continue
       if (n.kind === "money") hasMoney = true
       all.needs.push(n)
       if (!n.quest) all.otherNeeds.push(n)
@@ -413,11 +388,6 @@ export function counts(input: CountsInput): Counts {
           pScope.needs.push(n)
           if (!n.quest) pScope.otherNeeds.push(n)
         }
-      }
-      if (n.room && !archivedRooms.has(n.room)) {
-        const rScope = getRoomScope(n.room)
-        rScope.needs.push(n)
-        if (!n.quest) rScope.otherNeeds.push(n)
       }
     }
   }
@@ -436,10 +406,9 @@ export function counts(input: CountsInput): Counts {
       all.agents.push(entry)
       const pScope = getProjectScope(entry.projectId)
       if (pScope) pScope.agents.push(entry)
-      if (entry.roomId) getRoomScope(entry.roomId).agents.push(entry)
     }
 
-    // 3a. God answering & God reading in rooms (halls)
+    // 3a. God answering (owner thread and member thread)
     for (let i = 0; i < projects.length; i++) {
       const p = projects[i]!
       if (p.archived) continue
@@ -459,32 +428,24 @@ export function counts(input: CountsInput): Counts {
         href: `w/${p.id}`,
       }))
 
-      if (p.halls) {
-        for (const [roomId, run] of Object.entries(p.halls)) {
-          if (archivedRooms.has(roomId)) continue
-          const room = roomById.get(roomId)
-          addAgent(run, `hall:${p.id}:${roomId}`, () => ({
-            key: `hall:${p.id}:${roomId}`,
-            who: p.name,
-            sigil: pSigil,
-            kind: "ichor",
-            does: `Reading ${room?.name ?? "room"}`,
-            since: run.started,
-            model: shortModel(run.model),
-            server: run.server,
-            projectId: p.id,
-            projectName: p.name,
-            roomId,
-            level: 4,
-            href: `r/${roomId}`,
-          }))
-        }
-      }
+      addAgent(p.memberGod, `god:${p.id}:members`, () => ({
+        key: `god:${p.id}:members`,
+        who: p.name,
+        sigil: pSigil,
+        kind: "ichor",
+        does: `${p.name}'s God is answering`,
+        since: p.memberGod!.started,
+        model: shortModel(p.memberGod!.model),
+        server: p.memberGod!.server,
+        projectId: p.id,
+        projectName: p.name,
+        level: 5,
+        href: `w/${p.id}`,
+      }))
     }
 
     // 3b. Quest runs: Leader, short check (q.short.by), Angel (q.judge), and running tasks (check & run)
-    const questHref = (q: Quest) =>
-      q.room && roomById.has(q.room) ? `r/${q.room}/quest/${q.id}` : `w/${q.project}/quest/${q.id}`
+    const questHref = (q: Quest) => `w/${q.project}/quest/${q.id}`
 
     for (let i = 0; i < quests.length; i++) {
       const q = quests[i]!
@@ -510,7 +471,6 @@ export function counts(input: CountsInput): Counts {
         projectName: pName,
         questId: q.id,
         questN: q.n,
-        ...(q.room && { roomId: q.room }),
         level: heroLevel,
         href,
       }))
@@ -529,7 +489,6 @@ export function counts(input: CountsInput): Counts {
           projectName: pName,
           questId: q.id,
           questN: q.n,
-          ...(q.room && { roomId: q.room }),
           level: heroLevel,
           href,
         }))
@@ -552,7 +511,6 @@ export function counts(input: CountsInput): Counts {
           projectName: pName,
           questId: q.id,
           questN: q.n,
-          ...(q.room && { roomId: q.room }),
           level: heroLevel,
           href,
         }))
@@ -577,7 +535,6 @@ export function counts(input: CountsInput): Counts {
             projectName: pName,
             questId: q.id,
             questN: q.n,
-            ...(q.room && { roomId: q.room }),
             level: heroLevel,
             href,
           }))
@@ -621,7 +578,6 @@ export function counts(input: CountsInput): Counts {
               projectName: pName,
               questId: q.id,
               questN: q.n,
-              ...(q.room && { roomId: q.room }),
               level: heroLevel,
               href,
             }
@@ -663,22 +619,18 @@ export function counts(input: CountsInput): Counts {
 
   finalizeScope(all, guest)
   for (const sc of byProject.values()) finalizeScope(sc, guest)
-  for (const sc of byRoom.values()) finalizeScope(sc, guest)
 
   const value: Counts = {
     all,
     byProject,
-    byRoom,
     questGroup,
     hasMoney,
     forProject: (pid: string) => byProject.get(pid) ?? EMPTY_SCOPE,
-    forRoom: (rid: string) => byRoom.get(rid) ?? EMPTY_SCOPE,
   }
 
   if (cache.length >= CACHE_LIMIT) cache.shift()
   cache.push({
     projects,
-    rooms,
     quests,
     tasks,
     messages,
@@ -688,6 +640,7 @@ export function counts(input: CountsInput): Counts {
     settings,
     guest,
     owner,
+    member,
     bucket,
     value,
   })
@@ -696,9 +649,10 @@ export function counts(input: CountsInput): Counts {
 
 /** Convenience wrapper for components holding a live State and optional tasks list. */
 export function liveCounts(live: LiveLike, tasks?: readonly Task[], now?: number): Counts {
+  const guest = live.me?.role === "guest"
+  const owner = isOwner(live.me)
   return counts({
     projects: live.project,
-    rooms: live.room,
     quests: live.quest,
     tasks: tasks ?? live.task,
     messages: live.message,
@@ -706,8 +660,9 @@ export function liveCounts(live: LiveLike, tasks?: readonly Task[], now?: number
     leaders: live.leader,
     routines: live.routine,
     settings: live.settings[0],
-    guest: live.me?.role === "guest",
-    owner: isOwner(live.me),
+    guest,
+    owner,
+    ...(!guest && !owner && live.me?.id ? { member: live.me.id } : {}),
     now,
   })
 }

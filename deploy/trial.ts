@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { dirname, join } from "node:path"
 import type { Kept } from "../src/quests.ts"
 import type { AlertPayload, ClosePayload, PushPayload } from "../src/push.ts"
-import type { Load, Project, Quest, Task } from "../src/types.ts"
+import type { Load, Project, Quest, Run, Task } from "../src/types.ts"
 import { Q36_BRIEF, Q36_BUILDER_ANSWER, Q36_DONE_MEANS, Q36_LINES, Q36_ONLY_IN_Q19, Q36_TITLE } from "./fixtures/follow.ts"
 import { formatReplay, runReplay } from "./line-replay.ts"
 import { limit, pool, spawnGroup, tracker } from "./side.ts"
@@ -430,6 +430,8 @@ const cleanupMod = await import("../src/cleanup.ts")
 const god = await import("../src/god.ts")
 const prompts = await import("../src/prompts.ts")
 const quests = await import("../src/quests.ts")
+// An end without an answer counts after a quiet minute; here that is short.
+quests.pauseTiming.ms = 300
 const going = await import("../src/going.ts")
 const leaders = await import("../src/leaders.ts")
 const mediaMod = await import("../src/media.ts")
@@ -443,7 +445,7 @@ const historyMod = await import("../src/history.ts")
 const statusMod = await import("../src/status.ts")
 const careMod = await import("../src/care.ts")
 const suggestMod = await import("../src/suggest.ts")
-const roomsMod = await import("../src/rooms.ts")
+const sharedMod = await import("../src/shared.ts")
 const homeMod = await import("../src/home.ts")
 const elasticMod = await import("../src/elastic.ts")
 const stuckMod = await import("../src/stuck.ts")
@@ -465,7 +467,9 @@ const SERVERS = ["alpha", "beta"] as const
 let fullServers = false
 let offlineServers = false
 let customLoad: (() => Load) | undefined
-const freshLoad = (): Load => customLoad
+/** Numbers of one server by itself, for trials about busy and calm ones. */
+let customLoadOf: ((id: string) => Load) | undefined
+const freshLoad = (id?: string): Load => id && customLoadOf ? customLoadOf(id) : customLoad
   ? customLoad()
   : offlineServers
     ? { at: Date.now(), online: false, cores: 8, load1: 0, freeGb: 16, totalGb: 32, diskGb: 100, error: "server does not answer" }
@@ -475,7 +479,7 @@ const freshLoad = (): Load => customLoad
 const syncServerLoads = () => {
   for (const id of SERVERS) {
     const s = store.get("server", id)
-    if (s) store.show("server", { ...s, load: freshLoad() })
+    if (s) store.show("server", { ...s, load: freshLoad(s.id) })
   }
 }
 for (const id of SERVERS) {
@@ -485,7 +489,7 @@ for (const id of SERVERS) {
 const renew = setInterval(() => {
   for (const id of SERVERS) {
     const s = store.get("server", id)
-    if (s) store.show("server", { ...s, load: freshLoad() })
+    if (s) store.show("server", { ...s, load: freshLoad(s.id) })
   }
 }, 5_000)
 renew.unref()
@@ -787,7 +791,7 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
       const s = store.get("server", id)
       if (s) {
         if (s.ssh !== null) store.save("server", { ...s, ssh: null })
-        store.show("server", { ...s, ssh: null, load: freshLoad() })
+        store.show("server", { ...s, ssh: null, load: freshLoad(s.id) })
       }
     }
     going.probe.running = origRunning
@@ -1031,7 +1035,7 @@ try {
     // God's memory uses alike() in god.apply().
     const godNote = god.wish(c.store.get("project", p.id)!, { text: "Remember the bun shim rule." })
     const godRun = { server: "alpha", thread: "thr-god-mem", link: "t3://trial/thr-god-mem", model: defaultModels.god, started: Date.now() }
-    god.apply(c.store.get("project", p.id)!, undefined, [godNote], {
+    god.apply(c.store.get("project", p.id)!, [godNote], {
       reply: "Noted.", asks: false, notes: [{ id: godNote.id.slice(-6), became: "answer" }],
       remember: [p1a, "Never push straight to production without checks."],
     }, godRun)
@@ -3358,6 +3362,53 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     }
   })
 
+  await scenario("a part leaves a far too busy server between two turns with its files and last words", async c => {
+    const p = c.project({ push: "alone" })
+    let first = "", builder = "", kept = false, told = false, tries = 0
+    let moved = undefined as Run | undefined
+    c.agent(byRole({
+      leader: json({
+        summary: "Write one.txt.", hard: 1,
+        tasks: [{ n: 1, title: "Write one", brief: "Create one.txt", role: "builder", done_means: "one.txt says v2", files: ["one.txt"], after: [] }],
+        tests: ["one.txt says v2"], ask: false,
+      }),
+      builder: t => {
+        builder = t.thread
+        t.write("one.txt", "v1\n")
+        t.ship("Add one.txt")
+        t.write("half.txt", "not pushed yet\n")
+        return `I left half.txt for later.\n${json({ done: true, summary: "Added one.txt", checks: [] })}`
+      },
+      repair: t => {
+        need(t.thread !== builder && t.turn === 1, "The part goes on in its old thread.")
+        kept = existsSync(join(t.worktree, "half.txt")) && readFileSync(join(t.worktree, "one.txt"), "utf8") === "v1\n"
+        told = t.message.includes("I left half.txt for later.") && t.message.includes("one.txt needs v2")
+        t.write("one.txt", "v2\n")
+        t.ship("one.txt says v2")
+        return json({ done: true, summary: "one.txt says v2", checks: [] })
+      },
+      judge: () => {
+        if (++tries > 1) {
+          moved = c.tasks(q.id).find(x => x.role === "repair")?.run
+          return json({ passed: true, evidence: ["one.txt says v2"], problems: [] })
+        }
+        first = c.tasks(q.id).find(x => x.n === 1)!.run!.server
+        for (const s of c.store.all("server")) c.store.show("server", { ...s, load: freshLoad(s.id) })
+        return json({ passed: false, evidence: ["one.txt says v1"], problems: ["one.txt needs v2"] })
+      },
+    }))
+    customLoadOf = id => ({ at: Date.now(), online: true, cores: 8, load1: id === first ? 30 : 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
+    const q = c.post(p, { title: "Leave a busy server", goal: "one.txt says v2" })
+    try {
+      const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+      need(moved && moved.server !== first, `The part stayed on the busy server ${first}.`)
+      need(moved.from === first && moved.here?.includes(`${first} was very busy`), `It is not said why it moved: ${JSON.stringify(moved)}`)
+      need(kept, "The file that was not pushed did not come along.")
+      need(told, "The one who goes on does not know the last words and the reason.")
+      need(done.state === "delivered" && c.mainFile(p, "one.txt") === "v2\n", "The quest is not delivered.")
+    } finally { customLoadOf = undefined }
+  })
+
   await scenario("a fault found while the builder's server is off resumes with pushed and parked files", async c => {
     const p = c.project({ push: "alone" })
     let builderThread = "", builderServer = "", t1Build = 0, t1Check = 0
@@ -3627,8 +3678,8 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
 
     const q = c.post(p, { title: "Room wait, answer and merge", goal: "shared.txt has one and two" })
     questId = q.id
-    const waitingRoom = await c.waitFor(q.id, x => x.state === "planning" && !!x.events?.some(e => e.what === "waits" && e.cause === "room"))
-    need(waitingRoom.why?.includes("short of memory"), `Expected room wait why, got: ${waitingRoom.why}`)
+    const waitingPlace = await c.waitFor(q.id, x => x.state === "planning" && !!x.events?.some(e => e.what === "waits" && e.cause === "room"))
+    need(waitingPlace.why?.includes("short of memory"), `Expected room wait why, got: ${waitingPlace.why}`)
 
     // Repeated ticks while waiting for room must not write duplicate waits events.
     let extraSaves = 0
@@ -3646,8 +3697,8 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
 
     const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
     need(c.mainFile(p, "shared.txt") === "one\ntwo\n", `Unexpected shared.txt: ${c.mainFile(p, "shared.txt")}`)
-    const roomWaits = (done.events ?? []).filter(e => e.what === "waits" && e.cause === "room")
-    need(roomWaits.length === 1 && done.events?.some(e => e.what === "on"), `Expected 1 waits(room) and on, got ${JSON.stringify(done.events?.filter(e => e.what === "waits" || e.what === "on"))}.`)
+    const placeWaits = (done.events ?? []).filter(e => e.what === "waits" && e.cause === "room")
+    need(placeWaits.length === 1 && done.events?.some(e => e.what === "on"), `Expected 1 waits(room) and on, got ${JSON.stringify(done.events?.filter(e => e.what === "waits" || e.what === "on"))}.`)
     need(done.events?.some(e => e.what === "again" && e.n === 1 && e.cause === "answer"), "Unreadable builder answer must emit again with cause='answer'.")
     need(done.events?.some(e => e.what === "again" && e.n === 2 && e.cause === "merge" && e.from === "task"), "Task merge conflict must emit again with cause='merge' and from='task'.")
     const pastAll = assertPartsAddUp(done, c.tasks(q.id))
@@ -3814,7 +3865,7 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     need(toldMsg1.text.includes(judgeBuilt) && !toldMsg1.text.includes(planSummary1),
       `Expected asking-God message to hold judge built without plan.summary, got: ${toldMsg1.text}`)
 
-    // 2) Judge omits built: falls back to the first sentence of done non-scout task summaries (in a room).
+    // 2) Judge omits built: falls back to the first sentence of done non-scout task summaries.
     const planSummary2 = "PLAN_SUMMARY_TWO_MUST_NOT_APPEAR"
     c.agent(byRole({
       leader: json({
@@ -3837,23 +3888,21 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
       judge: json({ passed: true, evidence: ["fallback.txt exists"], problems: [] }),
     }))
 
-    const q2 = c.post(p, { title: "Fallback built", goal: "fallback.txt exists on main", by: asker.id, room: "room-built" })
+    const q2 = c.post(p, { title: "Fallback built", goal: "fallback.txt exists on main", by: asker.id })
     const waitPush2 = await c.waitFor(q2.id, x => x.state === "push?")
     const fallbackBuilt = "Created fallback.txt cleanly."
     const pushMsg2 = c.store.all("message").find(m => m.id.startsWith(`push-${q2.id}-`))
-    need(pushMsg2 && pushMsg2.room === "room-built", "Expected a room 'push' chat message for q2.")
-    const expectedPush2 = `Quest ${q2.n}: ${q2.title} — ${statusMod.line(statusMod.say(waitPush2, c.tasks(q2.id), { guest: true, ask: true, live: false }))}`
+    need(pushMsg2, "Expected a 'push' chat message for q2.")
+    const expectedPush2 = `Quest ${q2.n}: ${q2.title} — ${statusMod.line(statusMod.say(waitPush2, c.tasks(q2.id), { ask: true, live: false }))}`
     need(pushMsg2.text.startsWith(expectedPush2) && pushMsg2.text.includes(fallbackBuilt),
-      `Expected fallback room 'push' message to hold guest status sentence and task first sentence, got: ${pushMsg2.text}`)
-    need(!pushMsg2.text.includes("Check the proof") && !pushMsg2.text.includes("your push"),
-      `Room 'push' message must use guest wording, got: ${pushMsg2.text}`)
+      `Expected fallback 'push' message to hold the status sentence and task first sentence, got: ${pushMsg2.text}`)
     need(!pushMsg2.text.includes(planSummary2) && !pushMsg2.text.includes("Second sentence") && !pushMsg2.text.includes("Scout inspected"),
       `Fallback 'push' message leaked plan, scout, or second sentence: ${pushMsg2.text}`)
 
     c.act(waitPush2, "push")
     await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned)
     const doneMsg2 = c.store.all("message").find(m => m.id.startsWith(`done-${q2.id}-`))
-    need(doneMsg2 && doneMsg2.room === "room-built", "Expected a room 'done' chat message for q2.")
+    need(doneMsg2, "Expected a 'done' chat message for q2.")
     need(doneMsg2.text.startsWith(`Quest ${q2.n} is delivered: ${fallbackBuilt}`) && doneMsg2.text.split("\n").length === 2,
       `Expected fallback 'done' message to hold two lines starting with task first sentence, got: ${doneMsg2.text}`)
     need(!doneMsg2.text.includes(planSummary2) && !doneMsg2.text.includes("Second sentence") && !doneMsg2.text.includes("Scout inspected"),
@@ -3942,26 +3991,6 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     need(!msg2.includes("PLAN_PUSH_MUST_NOT_APPEAR") && !msg2.includes("PLAN_GOING_MUST_NOT_APPEAR"), `prompts.godOn must not show plan.summary for push?/delivered.\n${msg2}`)
     need(!msg2.includes("1. Button:") && !msg2.includes("2. Legacy:") && !msg2.includes("5. Proposal:") && !msg2.includes("6. Ready old:"),
       `prompts.godOn must not resend unchanged quests:\n${msg2}`)
-
-    // Room turn uses guest sentences and never leaks raw why or owner-only wants.
-    const room = c.store.save("room", { id: c.store.newId(), name: "Guest Hall", owner: "owner", members: ["guest-1"], gods: [p.id], at: now })
-    c.store.save("quest", {
-      id: c.store.newId(), n: 7, project: p.id, room: room.id, title: "Room stuck", goal: "Fix room",
-      state: "stuck", round: 1, at: now, why: "SECRET_INTERNAL_STACK_TRACE",
-      events: [{ at: now, what: "stuck", cause: "error", why: "SECRET_INTERNAL_STACK_TRACE" }],
-    })
-    let roomMsg = ""
-    c.agent(byRole({
-      god: t => {
-        roomMsg = t.message
-        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
-        return json({ reply: "Room answer.", asks: false, notes: [{ id: tag, became: "answer" }], quests: [], steer: [], remember: [], tell: [] })
-      },
-    }))
-    const roomNote = god.wish(c.store.get("project", p.id)!, { text: "Status of quest 7?", room: room.id })
-    await c.waitUntil("room God turn finishes", () => c.store.get("message", roomNote.id)?.note === "done" && !!roomMsg)
-    need(roomMsg.includes("\n7. Room stuck: stuck (This quest is stuck. It waits until the owner steps in.)\n"), `Room God prompt must use guest sentence.\n${roomMsg}`)
-    need(!roomMsg.includes("SECRET_INTERNAL_STACK_TRACE") && !roomMsg.includes("press Try again"), `Room God prompt must not leak raw why or owner actions.\n${roomMsg}`)
   })
 
   // --- Quest 11 Task 1: The God's own folder in Git ---
@@ -4609,7 +4638,7 @@ fi
     // Replaying apply() with the same turn/run (crash recovery) must not make a duplicate commit.
     const commitsBefore = Number(gitCmd(["--git-dir", homeBare, "rev-list", "--count", "main"]).trim())
     const run = c.store.get("project", p.id)!.god!
-    god.apply(c.store.get("project", p.id)!, undefined, [note], {
+    god.apply(c.store.get("project", p.id)!, [note], {
       reply: replyMsg.text,
       notes: [{ id: note.id.slice(-6), became: "answer" }],
       save: [{ file: "skills/release/SKILL.md", text: skillText, why: "Add release skill" }],
@@ -4755,7 +4784,7 @@ fi
     need(homeMod.status().pending === 0, "Refused saves must not be queued.")
   })
 
-  await scenario("room with a guest sees nothing of the owner's folder and cannot read or save", async c => {
+  await scenario("a member's words get a turn of their own: only the folder of this God to look at, nothing to read, save or remember", async c => {
     const p = c.project({ name: "GuestShield", push: "alone" })
     const ws = homeMod.workspaceFolder(p)
     const homeBare = makeBareRepo({
@@ -4773,22 +4802,23 @@ fi
       memory: [{ id: "m-owner", text: "TOP_SECRET_OWNER_MEMORY", from: "the owner", at: Date.now() }],
       routing: "TOP_SECRET_ROUTING",
     })
-    const owner = c.store.save("user", { id: "owner-room-1", name: "Owner", email: "owner@test.invalid", role: "owner", at: Date.now() })
-    const guestUser = c.store.save("user", { id: "guest-room-1", name: "Dana", email: "dana@test.invalid", role: "guest", at: Date.now() })
-    const room = c.store.save("room", { id: "room-guest-1", name: "Guest Lounge", owner: owner.id, members: [owner.id, guestUser.id], gods: [p.id], at: Date.now() })
+    c.store.save("user", { id: "owner-shield-1", name: "Owner", email: "owner@test.invalid", role: "owner", at: Date.now() })
+    const guestUser = c.store.save("user", { id: "guest-shield-1", name: "Dana", email: "dana@test.invalid", role: "guest", at: Date.now() })
+    c.store.savePeople(p.id, [guestUser.id], [])
+    const ownerBefore = c.store.get("project", p.id)?.god?.thread
 
-    const roomPrompts: string[] = []
+    const memberPrompts: string[] = []
     c.agent(byRole({
       god: t => {
-        roomPrompts.push(t.message)
+        memberPrompts.push(t.message)
         const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
-        if (roomPrompts.length === 1) {
+        if (memberPrompts.length === 1) {
           return json({
             reply: "Hello Dana!",
             asks: false,
             notes: [{ id: tag, became: "answer" }],
             read: ["god/INSTRUCTIONS.md"],
-            save: [{ file: "god/INSTRUCTIONS.md", add: "GUEST_INJECTED\n", why: "Illegal room save" }],
+            save: [{ file: "god/INSTRUCTIONS.md", add: "GUEST_INJECTED\n", why: "Illegal save" }],
             remember: ["GUEST_INJECTED_MEMORY"],
           })
         }
@@ -4801,49 +4831,43 @@ fi
       },
     }))
 
-    const gNote = god.wish(p, { text: "What instructions and skills do you have?", by: guestUser.id, room: room.id })
-    await c.waitUntil("room turn finishes", () => c.store.get("message", gNote.id)?.note === "done" && !!c.store.get("project", p.id)?.halls?.[room.id]?.ended)
+    const gNote = god.wish(p, { text: "What instructions and skills do you have?", by: guestUser.id })
+    await c.waitUntil("the turn of a member finishes", () => c.store.get("message", gNote.id)?.note === "done" && !!c.store.get("project", p.id)?.memberGod?.ended)
     await homeMod.refresh()
 
-    need(roomPrompts.length >= 1, "Expected at least one room prompt.")
-    for (const roomPrompt of roomPrompts) {
+    need(memberPrompts.length >= 1, "Expected at least one prompt.")
+    for (const memberPrompt of memberPrompts) {
       for (const forbidden of [
         "TOP_SECRET_GENERAL_RULE",
-        "TOP_SECRET_WORKSPACE_RULE",
         "secret-skill",
         "TOP_SECRET_SKILL_DESC",
         "TOP_SECRET_PLAN_BODY",
-        "TOP_SECRET_OWNER_MEMORY",
         "TOP_SECRET_ROUTING",
-        `folder ${ws}`,
-        "Instructions from the folder:",
         "- folder:",
         "- remember:",
         "- routines:",
         "skills/<k>/SKILL.md",
       ]) {
-        need(!roomPrompt.includes(forbidden), `Room prompt leaked "${forbidden}":\n${roomPrompt}`)
+        need(!memberPrompt.includes(forbidden), `A member's turn was told "${forbidden}":\n${memberPrompt}`)
       }
     }
-    need(roomPrompts[0]!.includes("- room:"), `Room prompt missing room rule:\n${roomPrompts[0]}`)
+    need(memberPrompts[0]!.includes("- shared:") && memberPrompts[0]!.includes("TOP_SECRET_WORKSPACE_RULE") && memberPrompts[0]!.includes("Dana (member): What instructions"), `A member's turn must know its God's own rules and who speaks:\n${memberPrompts[0]}`)
+    need(c.store.get("project", p.id)?.god?.thread === ownerBefore, "A member's words must not go into the owner's thread.")
 
-    const roomReply = c.store.all("message").find(m => m.room === room.id && m.from === "god")
-    need(roomReply && !roomReply.saved, `Room reply must never carry Message.saved: ${JSON.stringify(roomReply)}`)
-    need(gitCmd(["--git-dir", homeBare, "rev-parse", "main"]).trim() === headBefore, "Room turn must never write to the folder.")
-    need(!(c.store.get("project", p.id)?.memory ?? []).some(m => m.text.includes("GUEST_INJECTED_MEMORY")), "Guest in room must never add memory.")
+    const answered = c.store.all("message").find(m => m.id.startsWith(`reply-${gNote.id}-`))
+    need(answered && !answered.saved, `The answer to a member must never carry Message.saved: ${JSON.stringify(answered)}`)
+    need(gitCmd(["--git-dir", homeBare, "rev-parse", "main"]).trim() === headBefore, "A member's turn must never write to the folder.")
+    need(!(c.store.get("project", p.id)?.memory ?? []).some(m => m.text.includes("GUEST_INJECTED_MEMORY")), "A member must never add memory.")
 
-    // Even if a message document somehow had `saved`, rooms.guest() strips it and strips project.folder/god/told.
-    const roomsMod = await import("../src/rooms.ts")
-    const guestScope = roomsMod.scope({ id: guestUser.id, owner: false, session: "s" })
-    const fakeSavedMsg = { ...roomReply!, saved: [{ path: "god/INSTRUCTIONS.md", id: "x", pushed: true }] }
-    const guestMsgView = roomsMod.guest(guestScope, "message", fakeSavedMsg)
-    need(guestMsgView && !("saved" in guestMsgView), `rooms.guest leaked saved on message: ${JSON.stringify(guestMsgView)}`)
-    const guestProjView = roomsMod.guest(guestScope, "project", c.store.get("project", p.id)!)
-    need(guestProjView && !("folder" in guestProjView) && !("god" in guestProjView) && !JSON.stringify(guestProjView).includes("told"),
-      `rooms.guest leaked project fields: ${JSON.stringify(guestProjView)}`)
+    // What a member gets of the message and the God has no saved files, folder or thread.
+    const me = { id: guestUser.id, owner: false, session: "s" }
+    const guestMsgView = sharedMod.view(me, "message", { ...answered!, saved: [{ path: "god/INSTRUCTIONS.md", id: "x", pushed: true }] })
+    need(guestMsgView && !("saved" in guestMsgView), `A member gets saved files: ${JSON.stringify(guestMsgView)}`)
+    const guestProjView = sharedMod.view(me, "project", c.store.get("project", p.id)!)
+    need(guestProjView && !("folder" in guestProjView) && !JSON.stringify(guestProjView).includes("told") && !JSON.stringify(guestProjView).includes("t3://"), `A member gets private parts of the God: ${JSON.stringify(guestProjView)}`)
   })
 
-  await scenario("God maps stray skill path, retries refused save, honors named Leader, and remembers owner fact in room", async c => {
+  await scenario("God maps stray skill path, retries refused save, honors named Leader, and remembers an owner's fact in a shared chat", async c => {
     const homeBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Always be visual.\n" })
     setHomeUrl(homeBare)
     await homeMod.refresh()
@@ -4852,7 +4876,7 @@ fi
     const ws = homeMod.workspaceFolder(p)
     const owner = c.store.save("user", { id: "owner-rep-1", name: "Alex", email: "alex@test.invalid", role: "owner", at: Date.now() })
     const guestUser = c.store.save("user", { id: "guest-rep-1", name: "Sam", email: "sam@test.invalid", role: "guest", at: Date.now() })
-    const room = c.store.save("room", { id: "room-rep-1", name: "Repair Hall", owner: owner.id, members: [owner.id, guestUser.id], gods: [p.id], at: Date.now() })
+    c.store.savePeople(p.id, [guestUser.id], [])
     const tobias = c.store.save("leader", { id: "lead-rep-tobias", project: p.id, name: "Tobias", field: "Emails", avatar: 2, xp: 50, level: 2, delivered: 1, memory: [], skills: [], at: Date.now() - 1000 })
     c.store.save("project", {
       ...c.store.get("project", p.id)!,
@@ -4910,7 +4934,7 @@ fi
             quests: [{ title: "Sidebar collapse shortcut", goal: "Add keyboard shortcut to collapse sidebar", notes: [tag], leader: "Tobias" }],
           })
         },
-        // 4. Owner remembers a fact in a room: memory stays unseen in prompt, but fact IS stored.
+        // 4. The owner has a fact remembered in a chat that others share.
         t => {
           promptsSeen.push(t.message)
           const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
@@ -4950,13 +4974,13 @@ fi
     const q3 = c.store.all("quest").find(q => q.project === p.id && q.title === "Sidebar collapse shortcut")!
     need(q3 && q3.hero === tobias.id, `Expected Tobias (${tobias.id}) as Leader, got ${q3?.hero}`)
 
-    // 4. Owner remembers a fact in a room; existing memory stays unseen in prompt.
-    const n4 = god.wish(p, { text: "Remember that support emails must link to the status page.", by: owner.id, room: room.id })
-    await c.waitUntil("n4 done", () => c.store.get("message", n4.id)?.note === "done" && !!c.store.get("project", p.id)?.halls?.[room.id]?.ended)
-    need(promptsSeen[4]!.includes("- remember:") && !promptsSeen[4]!.includes("SECRET_EXISTING_MEMORY") && !promptsSeen[4]!.includes("Always be visual."),
-      `Room prompt must include remember ability for owner without leaking memory or folder:\n${promptsSeen[4]}`)
+    // 4. The owner has a fact remembered in a chat that others share.
+    const n4 = god.wish(p, { text: "Remember that support emails must link to the status page.", by: owner.id })
+    await c.waitUntil("n4 done", () => c.store.get("message", n4.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
+    need(promptsSeen[0]!.includes("- remember:") && promptsSeen[4]!.includes("Alex (the owner): Remember that support"), `The God must know that the owner speaks:
+${promptsSeen[4]}`)
     need((c.store.get("project", p.id)?.memory ?? []).some(m => m.text.includes("status page")),
-      "Owner fact remembered in a room must be stored in project.memory.")
+      "An owner's fact from a shared chat must be stored in project.memory.")
   })
 
   await scenario("owner and other God in one go get separate turns: owner saves to bare repo, other God cannot save", async c => {
@@ -7296,16 +7320,16 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       }
     }
 
-    // Part C: Turn 1 makes quest + asks for a read that is refused (read-refused in a room);
+    // Part C: Turn 1 makes quest + asks for a read that is refused (a member may not have it read);
     // all 3 follow-up tries return empty reply -> 4 total turns, quest made once, 'I could not answer the question in ...' posted.
     {
       const homeBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n", "skills/release/SKILL.md": releaseSkill })
       setHomeUrl(homeBare)
       await homeMod.refresh()
 
-      const owner = c.store.save("user", { id: "owner-empty-read-refused", name: "Alex", email: "alex@test.invalid", role: "owner", at: Date.now() })
+      const owner = c.store.save("user", { id: "member-empty-read-refused", name: "Alex", email: "alex@test.invalid", role: "guest", at: Date.now() })
       const p = c.project({ name: "EmptyAfterReadRefused", push: "alone" })
-      const room = c.store.save("room", { id: "room-empty-read-refused", name: "Ops Room", owner: owner.id, members: [owner.id], gods: [p.id], at: Date.now() })
+      c.store.savePeople(p.id, [owner.id], [])
       let godCalls = 0
 
       c.agent(byRole({
@@ -7331,16 +7355,16 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       }))
 
       try {
-        const note = god.wish(p, { text: noteText, by: owner.id, room: room.id })
+        const note = god.wish(p, { text: noteText, by: owner.id })
         for (let step = 0; step < 10; step++) await god.godStep(c.store.get("project", p.id)!)
 
         need(godCalls === 4, `Part C expected 4 God turns (Turn 1 + 3 empty-reply tries after read-refused), got ${godCalls}`)
         const qs = c.store.all("quest").filter(q => q.project === p.id)
         need(qs.length === 1 && qs[0]!.title === "Add healthz", `Part C quest must not be made twice, got ${JSON.stringify(qs.map(q => q.title))}`)
-        const roomMsgs = c.store.all("message").filter(m => m.project === p.id && m.room === room.id && m.from === "god")
-        const unanswered = roomMsgs.filter(m => m.id.startsWith(`unanswered-${note.id}-`))
+        const chatMsgs = c.store.all("message").filter(m => m.project === p.id && m.from === "god")
+        const unanswered = chatMsgs.filter(m => m.id.startsWith(`unanswered-${note.id}-`))
         need(unanswered.length === 1 && unanswered[0]!.text.startsWith(`I could not answer the question in "${noteText}"`),
-          `Part C expected 'I could not answer the question in ...' line after read-refused, got ${JSON.stringify(roomMsgs.map(m => ({ id: m.id, text: m.text })))}`)
+          `Part C expected 'I could not answer the question in ...' line after read-refused, got ${JSON.stringify(chatMsgs.map(m => ({ id: m.id, text: m.text })))}`)
         const endProj = c.store.get("project", p.id)!
         need(!endProj.reading?.length && !endProj.turns, `Part C must clear reading and turns: ${JSON.stringify(endProj.turns)}`)
       } finally {
@@ -7955,7 +7979,6 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       title: "Feature with later nits",
       goal: "feature.txt has part1",
       words: ["Also include part2"],
-      room: "room-later",
       by: "owner-1",
     })
     const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
@@ -7972,17 +7995,16 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(f2 && f2.weight === "must" && !f2.open, `Finding #2 must be repaired must, got ${JSON.stringify(f2)}`)
     need(f3 && f3.weight === "later" && f3.open && f3.text === longLater, `Finding #3 must keep full text open, got ${JSON.stringify(f3)}`)
 
-    // Make a quest of it — twice! Must create exactly one new quest.
-    const countBefore = c.store.all("quest").filter(x => x.project === p.id).length
+    // It became one new quest by itself when this one was live. Pressing it as well makes no second one.
     c.act(done, "later")
     c.act(done, "later")
     const projQuests = c.store.all("quest").filter(x => x.project === p.id)
-    need(projQuests.length === countBefore + 1, `Expected exactly 1 new quest from act('later'), got ${projQuests.length - countBefore}.`)
+    need(projQuests.length === 2, `Expected exactly 1 new quest of what is left, got ${projQuests.length - 1}.`)
     const updatedDone = c.store.get("quest", done.id)!
     const made = projQuests.find(x => x.n === updatedDone.laterQuest)
     need(made && made.title === `Small things left from quest ${done.n}`, `Unexpected later quest: ${JSON.stringify(made)}`)
-    need(made.room === "room-later" && made.by === "owner-1" && made.hero === done.hero,
-      `Later quest must keep room, by, hero: ${JSON.stringify({ room: made.room, by: made.by, hero: made.hero })}`)
+    need(made.by === "owner-1" && made.hero === done.hero,
+      `Later quest must keep by, hero: ${JSON.stringify({ by: made.by, hero: made.hero })}`)
     need(made.goal.includes("LATER_TAIL_END") && made.words?.includes(longLater), "Later quest must include full open later finding text.")
     need(!made.goal.includes("Old tiny nit") && !made.words?.includes("Old tiny nit"), "Closed later finding must not be copied into the new quest.")
     c.store.save("project", { ...c.store.get("project", p.id)!, archived: Date.now() })
@@ -8709,7 +8731,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     }
     changeGod("antigravity/gemini-4-neon:low")
     changeGod("claudeAgent/claude-opus-5-6:medium")
-    const modelLines1 = c.store.all("message").filter(m => m.project === p.id && !m.room && m.id.startsWith("model-"))
+    const modelLines1 = c.store.all("message").filter(m => m.project === p.id && m.id.startsWith("model-"))
     need(modelLines1.length === 1 && modelLines1[0]!.text === "From your next message on I think with Claude Opus 5.6, medium.",
       `Expected 1 collapsed model line, got ${JSON.stringify(modelLines1)}`)
 
@@ -8722,7 +8744,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     // Change twice before next message -> only last line remains, next turn uses new model & level on same server.
     changeGod("opencode/zai-coding-plan/glm-5.4:low")
     changeGod("antigravity/gemini-4-neon:high")
-    const modelLines2 = c.store.all("message").filter(m => m.project === p.id && !m.room && m.id.startsWith("model-"))
+    const modelLines2 = c.store.all("message").filter(m => m.project === p.id && m.id.startsWith("model-"))
     need(modelLines2.length === 2 && modelLines2.some(m => m.text === "From your next message on I think with Gemini Neon, high.") && !modelLines2.some(m => m.text.includes("GLM-5.4")),
       `Expected collapsed Gemini Neon line after n1b, got ${JSON.stringify(modelLines2)}`)
 
@@ -8742,7 +8764,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(midProj.god?.model === "antigravity/gemini-4-neon:high" && !midProj.god.ended, "Slow turn should still be running with Neon.")
 
     changeGod("codex/gpt-6.3-astra:xhigh")
-    const midLine = c.store.all("message").filter(m => m.project === p.id && !m.room && m.id.startsWith("model-")).find(m => m.text.includes("GPT-6.3 Astra"))
+    const midLine = c.store.all("message").filter(m => m.project === p.id && m.id.startsWith("model-")).find(m => m.text.includes("GPT-6.3 Astra"))
     need(midLine?.text === "From your next message on I think with GPT-6.3 Astra, very high.", `Unexpected mid-turn notice: ${midLine?.text}`)
 
     const tag3 = n3.id.slice(-6)
@@ -8768,7 +8790,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     })
     suggestMod.answer(sugMsg.id, "do")
     suggestMod.answer(sugMsg.id, "do") // idempotent second click
-    const sugLines = c.store.all("message").filter(m => m.project === p.id && !m.room && m.id.startsWith("model-") && m.text.includes("Claude Opus 5.6, high"))
+    const sugLines = c.store.all("message").filter(m => m.project === p.id && m.id.startsWith("model-") && m.text.includes("Claude Opus 5.6, high"))
     need(sugLines.length === 1 && sugLines[0]!.text === "From your next message on I think with Claude Opus 5.6, high.",
       `Suggestion must post God model notice once, got ${JSON.stringify(sugLines)}`)
   })
@@ -8805,35 +8827,30 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       `Chat history must travel to the new God thread:\n${seen[1]!.message}`)
   })
 
-  await scenario("model: room God follows model change at next message with no line in the room", async c => {
+  await scenario("model: a member's thread follows the new model at the next message too, with one line for all", async c => {
     await catalogMod.refreshModels()
-    const p = c.project({ name: "RoomGodModel", models: { ...defaultModels, god: "claudeAgent/claude-opus-5-6:medium" } })
-    const room = c.store.save("room", { id: c.store.newId(), name: "Lounge", owner: "owner", members: ["owner", "guest-1"], gods: [p.id], at: Date.now() })
+    const p = c.project({ name: "SharedModel", models: { ...defaultModels, god: "claudeAgent/claude-opus-5-6:medium" } })
+    c.store.save("user", { id: "member-7", name: "Nora", email: "nora@example.com", role: "guest", at: 1 })
+    c.store.savePeople(p.id, ["member-7"], [])
     const seen: { thread: string; model: string }[] = []
     c.agent(byRole({
       god: t => {
         seen.push({ thread: t.thread, model: t.model })
-        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
-        return json({ reply: `Room reply from ${t.model}`, asks: false, notes: [{ id: tag, became: "answer" }], quests: [], steer: [], remember: [], tell: [] })
+        const tag = t.message.split("Open notes")[1]!.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        return json({ reply: `Reply from ${t.model}`, asks: false, notes: [{ id: tag, became: "answer" }], quests: [], steer: [], remember: [], tell: [] })
       },
     }))
-
-    const r1 = god.wish(p, { text: "Hello in room", room: room.id })
-    await c.waitUntil("room turn 1 done", () => c.store.get("message", r1.id)?.note === "done" && !!c.store.get("project", p.id)?.halls?.[room.id]?.ended)
-    need(seen[0]!.model === "claudeAgent/claude-opus-5-6:medium", `Expected initial room model, got ${seen[0]!.model}`)
-
+    const r1 = god.wish(c.store.get("project", p.id)!, { text: "Hello from Nora", by: "member-7" })
+    await c.waitUntil("first turn done", () => c.store.get("message", r1.id)?.note === "done" && !!c.store.get("project", p.id)?.memberGod?.ended)
+    need(seen[0]!.model === "claudeAgent/claude-opus-5-6:medium", `Expected the first model, got ${seen[0]!.model}`)
     const cur = c.store.get("project", p.id)!
     const saved = c.store.save("project", { ...cur, models: { ...cur.models, god: "antigravity/gemini-4-neon:high" } })
     god.godModelChanged(saved, cur.models.god, "antigravity/gemini-4-neon:high")
-
-    need(c.store.all("message").some(m => m.project === p.id && !m.room && m.id.startsWith("model-")), "Workspace own chat must get the model line.")
-    need(!c.store.all("message").some(m => m.room === room.id && m.id.startsWith("model-")), "Room must NEVER get a model-change line.")
-
-    const r2 = god.wish(saved, { text: "Second message in room", room: room.id })
-    await c.waitUntil("room turn 2 done", () => c.store.get("message", r2.id)?.note === "done" && seen.length === 2)
-    need(seen[1]!.model === "antigravity/gemini-4-neon:high", `Room God must use new model on next message, got ${seen[1]!.model}`)
-    need(c.store.get("project", p.id)!.halls?.[room.id]?.model === "antigravity/gemini-4-neon:high", "halls[room] must record new model.")
-    need(!c.store.all("message").some(m => m.room === room.id && m.id.startsWith("model-")), "Room must still have no model line.")
+    need(c.store.all("message").filter(m => m.project === p.id && m.id.startsWith("model-")).length === 1, "The chat gets one line about the model.")
+    const r2 = god.wish(saved, { text: "Once more", by: "member-7" })
+    await c.waitUntil("second turn done", () => c.store.get("message", r2.id)?.note === "done" && seen.length === 2)
+    need(seen[1]!.model === "antigravity/gemini-4-neon:high", `The next message must use the new model, got ${seen[1]!.model}`)
+    need(c.store.get("project", p.id)!.memberGod?.model === "antigravity/gemini-4-neon:high", "The thread for members must record the new model.")
   })
 
   await scenario("model: two servers with different models route work and wait without renting when none has it", async c => {
@@ -8921,7 +8938,8 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     const pMoved = c.store.save("project", { ...c.store.get("project", p.id)!, models: { ...p.models, god: "codex/gpt-6.3-astra:high" } })
     const g2 = god.wish(pMoved, { text: "God moves to beta" })
     await c.waitUntil("God turn 2 on beta", () => c.store.get("message", g2.id)?.note === "done" && c.store.get("project", p.id)?.god?.server === "beta")
-    need(readFakeThread(oldGod.thread)?.settled === true, "Old God thread left on alpha must be settled.")
+    // It is put away beside the turn, which does not wait for it.
+    await c.waitUntil("the old God thread left on alpha is settled", () => readFakeThread(oldGod.thread)?.settled === true)
 
     // Part C: workspace allows servers, none can run the model -> plain owner wait, NO renting!
     const pOnlyAlpha = c.project({ rule: "only", servers: ["alpha"], models: { ...defaultModels, leader: "codex/gpt-6.3-astra:high" } })
@@ -10073,7 +10091,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       judge: json({ passed: true, built: "Resized the item.", evidence: ["resized.txt ok"], problems: [] }),
     }))
 
-    const re = roomsMod.resolveReply({ message: oldMsg.id }, { project: p.id })!
+    const re = sharedMod.resolveReply({ id: "owner", owner: true, session: "" }, { message: oldMsg.id }, p.id)!
     const note1 = god.wish(p, { id: "600000000000000000000002", text: "Make this one bigger.", by: "owner", re })
     await c.waitUntil("first reply note creates quest", () => c.store.get("message", note1.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
     const q = c.store.all("quest").find(x => x.project === p.id && x.title === "Resize old item")!
@@ -10132,7 +10150,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       judge: json({ passed: true, built: "Enlarged the mockup.", evidence: ["pic.txt ok"], problems: [] }),
     }))
 
-    const re = roomsMod.resolveReply({ message: picMsg.id }, { project: p.id })!
+    const re = sharedMod.resolveReply({ id: "owner", owner: true, session: "" }, { message: picMsg.id }, p.id)!
     need(re.files === 1, `Expected re.files === 1, got ${JSON.stringify(re)}`)
     const note = god.wish(p, { id: "610000000000000000000002", text: "Make this one bigger.", by: "owner", media: [ownPic.id], re })
     await c.waitUntil("pic reply quest created", () => c.store.get("message", note.id)?.note === "done")
@@ -10182,7 +10200,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       ],
     }))
 
-    const reQ = roomsMod.resolveReply({ quest: q.id }, { project: p.id })!
+    const reQ = sharedMod.resolveReply({ id: "owner", owner: true, session: "" }, { quest: q.id }, p.id)!
     const steerNote = god.wish(p, { id: "620000000000000000000001", text: "Keep it narrow on phones.", by: "owner", re: reQ })
     await c.waitUntil("steer note processed", () => c.store.get("message", steerNote.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
 
@@ -10202,103 +10220,54 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       `Answered quest reply must keep message.quest without setting became.quest: ${JSON.stringify(closedAns)}`)
   })
 
-  await scenario("guest replies in a room with two Gods route cleanly and keep owner chat private", async c => {
-    const godA = c.project({ name: "GodAlpha", push: "ask" })
-    const godB = c.project({ name: "GodBeta", push: "ask" })
-    const now = Date.now()
-    c.store.save("user", { id: "owner", name: "Mario", email: "owner@example.com", role: "owner", at: now - 50_000 })
-    c.store.save("user", { id: "guest-9", name: "Nora", email: "nora@example.com", role: "guest", at: now - 40_000 })
-    const room = c.store.save("room", { id: c.store.newId(), name: "Dual Hall", owner: "owner", members: ["owner", "guest-9"], gods: [godA.id, godB.id], at: now - 35_000 })
-    const privateMsg = c.store.save("message", { id: "630000000000000000000001", project: godA.id, from: "you", by: "owner", text: "OWNER_PRIVATE_SECRET_TEXT", at: now - 30_000 })
-    const qA = c.store.save("quest", {
-      id: "q-dual-a", n: 5, project: godA.id, room: room.id, title: "Room quest A", goal: "Build room feature",
-      state: "stuck", round: 1, at: now - 25_000, why: "INTERNAL_SECRET_TRACE",
-      events: [{ at: now - 25_000, what: "stuck", cause: "error", why: "INTERNAL_SECRET_TRACE" }],
-    })
-    const msgB = c.store.save("message", { id: "reply-dual-b-1", project: godB.id, room: room.id, from: "god", text: "Beta reporting in Dual Hall.", at: now - 20_000 })
-
-    const guestMe = { id: "guest-9", owner: false, session: "s" }
-    // Guest cannot reply to owner's private chat message.
-    let crossErr = ""
-    try { roomsMod.say(guestMe, { id: "630000000000000000000002", room: room.id, text: "Leak?", media: [], re: { message: privateMsg.id } }) }
-    catch (e) { crossErr = e instanceof Error ? e.message : String(e) }
-    need(crossErr === roomsMod.BAD_REPLY, `Expected cross-chat refusal, got: ${crossErr}`)
-
-    const promptsByGod: Record<string, string[]> = { GodAlpha: [], GodBeta: [] }
-    const ownChatPrompts: string[] = []
+  await scenario("the owner and a member write at the same time: two threads, one chat, and each thread hears of the other", async c => {
+    const p = c.project({ name: "Harbor", push: "ask" }), other = c.project({ name: "Quarry", push: "ask" })
+    c.store.save("user", { id: "owner", name: "Mario", email: "owner@example.com", role: "owner", at: 1 })
+    c.store.save("user", { id: "member-9", name: "Nora", email: "nora@example.com", role: "guest", at: 1 })
+    c.store.savePeople(p.id, ["member-9"], [])
+    const turns: { message: string; thread: string; members: boolean }[] = []
+    // The God of the other workspace has turns too, whenever it likes. They are its own, and not what is looked at here.
+    const elsewhere = new Set<string>()
     c.agent(byRole({
       god: t => {
-        const who = t.title.includes("GodAlpha") ? "GodAlpha" : "GodBeta"
-        const inRoom = t.title.includes("Dual Hall")
-        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
-        if (!inRoom) {
-          ownChatPrompts.push(t.message)
-          const qn = Number(t.message.match(/For quest (\d+):/)?.[1] ?? 0)
-          return json({
-            reply: `Steered quest ${qn}.`, asks: false,
-            notes: [{ id: tag, became: "steer", quest: qn }],
-            steer: [{ quest: qn, do: "add", text: "" }], quests: [],
-          })
-        }
-        promptsByGod[who]!.push(t.message)
-        return json({ reply: `${who} heard you.`, asks: false, notes: [{ id: tag, became: "answer" }], quests: [], steer: [] })
+        if (t.message.includes('Workspace "Quarry"')) elsewhere.add(t.thread)
+        if (!elsewhere.has(t.thread)) turns.push({ message: t.message, thread: t.thread, members: t.title.includes("members") })
+        const tags = [...t.message.split("Open notes")[1]!.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
+        // It tries to pass it on each time. Only the owner, who names that God, may have that.
+        return json({ reply: t.message.includes("Quarry") ? "I asked Quarry." : `Done, ${t.title.includes("members") ? "Nora" : "Mario"}.`, asks: false, notes: tags.map(id => ({ id, became: "answer" })), tell: [{ god: "Quarry", text: "PASSED_ON" }] })
       },
-      leader: () => ({ text: "", status: "running" }),
     }))
+    const me = { id: "member-9", owner: false, session: "s" }, boss = { id: "owner", owner: true, session: "s" }
+    const say = async (who: typeof me, id: string, text: string) => {
+      sharedMod.say(who, { id, project: p.id, text, media: [] })
+      return () => c.waitUntil(`answer to "${text}"`, () => c.store.get("message", id)?.note === "done" && !c.store.get("project", p.id)!.reading?.length)
+    }
+    const both = [await say(boss, "a".repeat(24), "Paint it red."), await say(me, "b".repeat(24), "Make it round.")]
+    for (const done of both) await done()
+    // What came from this God; what the other God itself answers to it does not count.
+    const passed = () => c.store.all("message").filter(m => m.project === other.id && m.by === p.id).length
+    for (const t of turns) if (t.members) need(!t.message.includes("Quarry"), `A member's turn names another God:\n${t.message}`)
+    need(turns.length === 2 && turns[0]!.thread !== turns[1]!.thread && turns.filter(t => t.members).length === 1, `Two people need two threads: ${JSON.stringify(turns.map(t => [t.members, t.thread]))}`)
+    need(turns.every(t => t.members === t.message.split("Open notes")[1]!.includes("Nora (member): Make it round.")) && turns.every(t => t.members !== t.message.split("Open notes")[1]!.includes("Mario (the owner): Paint it red.")), "Words of a member and of the owner share a turn.")
+    need(passed() === 0, "The God wrote to another God without the owner naming it.")
 
-    // 1) Guest replies to GodBeta's message with nobody named -> ONLY GodBeta hears it.
-    const r1 = "630000000000000000000003"
-    roomsMod.say(guestMe, { id: r1, room: room.id, text: "Thanks Beta, one question.", media: [], re: { message: msgB.id } })
-    await c.waitUntil("GodBeta finishes turn 1", () => c.store.get("message", r1)?.note === "done" && promptsByGod.GodBeta!.length === 1)
-    need(promptsByGod.GodAlpha!.length === 0, `GodAlpha must not hear reply to GodBeta, got ${promptsByGod.GodAlpha!.length}`)
-    need(promptsByGod.GodBeta![0]!.includes("Beta reporting in Dual Hall.") && !promptsByGod.GodBeta![0]!.includes("OWNER_PRIVATE_SECRET_TEXT"),
-      `GodBeta prompt wrong:\n${promptsByGod.GodBeta![0]}`)
+    // The next words of each: the same two threads go on, and each is told what was said in the other one.
+    await (await say(boss, "c".repeat(24), "And what now?"))(); await (await say(me, "d".repeat(24), "Is it round?"))()
+    const [own, theirs] = [turns[2]!, turns[3]!]
+    need(!own.members && theirs.members && own.thread === turns.find(t => !t.members)!.thread && theirs.thread === turns.find(t => t.members)!.thread, "A thread did not go on.")
+    need((turns.find(t => !t.members)!.message + own.message).includes("Nora (member): Make it round.") && own.message.includes("You: Done, Nora."), `The owner's thread did not hear of the member:\n${own.message}`)
+    need(theirs.message.includes("Mario (the owner): And what now?") && theirs.message.includes("You: Done, Mario."), `The member's thread did not hear of the owner:\n${theirs.message}`)
 
-    // 2) Guest replies to GodAlpha's quest AND mentions @GodBeta -> BOTH Gods hear it with guest status wording and no internal secret.
-    const r2 = "630000000000000000000004"
-    roomsMod.say(guestMe, { id: r2, room: room.id, text: "@GodBeta what do you think of this quest?", media: [], re: { quest: qA.id } })
-    await c.waitUntil("Both Gods finish turn 2", () => promptsByGod.GodAlpha!.length === 1 && promptsByGod.GodBeta!.length === 2)
-    need(promptsByGod.GodAlpha![0]!.includes('quest 5 "Room quest A"') && promptsByGod.GodAlpha![0]!.includes("waits until the owner steps in"),
-      `GodAlpha room prompt must use guest status wording.\n${promptsByGod.GodAlpha![0]}`)
-    need(!promptsByGod.GodAlpha![0]!.includes("INTERNAL_SECRET_TRACE") && !promptsByGod.GodBeta![1]!.includes("INTERNAL_SECRET_TRACE"),
-      "Room God prompts must never leak raw stuck why.")
-    need(promptsByGod.GodBeta![1]!.includes('quest 5 "Room quest A"'),
-      `Derived copy to GodBeta must carry the quest quote.\n${promptsByGod.GodBeta![1]}`)
-
-    // 3) Owner steers a room quest without a plan from their own chat; guest replies to it in the room -> room God must not see own-chat words.
-    const qNoPlan = c.store.save("quest", {
-      id: "q-dual-noplan", n: 6, project: godA.id, room: room.id, title: "Room quest without plan", goal: "PRIVATE_NOPLAN_GOAL",
-      state: "paused", before: "planning", round: 1, at: now - 15_000,
-    })
-    const ownSteer = god.wish(c.store.get("project", godA.id)!, { id: "630000000000000000000005", text: "For quest 6: PRIVATE_OWN_CHAT_STEER", by: "owner" })
-    await c.waitUntil("Owner steer closes on quest 6", () => c.store.get("message", ownSteer.id)?.note === "done" && !!c.store.get("project", godA.id)?.god?.ended)
-    need(c.store.get("quest", qNoPlan.id)?.words?.some(w => w.includes("PRIVATE_OWN_CHAT_STEER")), "Expected own-chat steer in quest 6 words.")
-
-    const r3 = "630000000000000000000006"
-    roomsMod.say(guestMe, { id: r3, room: room.id, text: "How is quest 6 going?", media: [], re: { quest: qNoPlan.id } })
-    await c.waitUntil("GodAlpha finishes room turn for quest 6", () => c.store.get("message", r3)?.note === "done" && promptsByGod.GodAlpha!.length === 2)
-    need(promptsByGod.GodAlpha![1]!.includes('quest 6 "Room quest without plan"') && promptsByGod.GodAlpha![1]!.includes("    > Room quest without plan"),
-      `Room God prompt should quote quest 6 title:\n${promptsByGod.GodAlpha![1]}`)
-    need(!promptsByGod.GodAlpha![1]!.includes("PRIVATE_OWN_CHAT_STEER") && !promptsByGod.GodAlpha![1]!.includes("PRIVATE_NOPLAN_GOAL"),
-      `Room God prompt leaked owner own-chat steer words:\n${promptsByGod.GodAlpha![1]}`)
-
-    // 4) Owner steers a delivered room quest from their own chat (creating a follow-up that keeps the room); guest replies to the follow-up -> no leak.
-    const qDone = c.store.save("quest", {
-      id: "q-dual-done", n: 7, project: godA.id, room: room.id, title: "Delivered room quest", goal: "Original room goal",
-      built: "Shipped original room quest.", state: "delivered", round: 1, at: now - 10_000,
-    })
-    const ownFollow = god.wish(c.store.get("project", godA.id)!, { id: "630000000000000000000007", text: "For quest 7: PRIVATE_DELIVERED_FOLLOWUP", by: "owner" })
-    await c.waitUntil("Owner follow-up closes on quest 7", () => c.store.get("message", ownFollow.id)?.note === "done" && !!c.store.get("project", godA.id)?.god?.ended)
-    const qFollow = c.store.all("quest").find(q => q.id !== qDone.id && q.project === godA.id && q.room === room.id && q.title === "Delivered room quest")!
-    need(qFollow && qFollow.words?.some(w => w.includes("PRIVATE_DELIVERED_FOLLOWUP")), `Expected follow-up room quest with owner words: ${JSON.stringify(qFollow)}`)
-
-    const r4 = "630000000000000000000008"
-    roomsMod.say(guestMe, { id: r4, room: room.id, text: "What is in this follow-up?", media: [], re: { quest: qFollow.id } })
-    await c.waitUntil("GodAlpha finishes room turn for follow-up", () => c.store.get("message", r4)?.note === "done" && promptsByGod.GodAlpha!.length === 3)
-    need(promptsByGod.GodAlpha![2]!.includes(`quest ${qFollow.n} "Delivered room quest"`) && promptsByGod.GodAlpha![2]!.includes("    > Delivered room quest"),
-      `Room God prompt should quote follow-up title:\n${promptsByGod.GodAlpha![2]}`)
-    need(!promptsByGod.GodAlpha![2]!.includes("PRIVATE_DELIVERED_FOLLOWUP"),
-      `Room God prompt leaked follow-up own-chat words:\n${promptsByGod.GodAlpha![2]}`)
+    // The owner has another God asked: it goes out, and neither the question nor the answer is there for the member.
+    await (await say(boss, "e".repeat(24), "Ask Quarry how deep it is."))()
+    need(passed() === 1, "The owner cannot have another God asked.")
+    god.wish(c.store.get("project", p.id)!, { id: "f".repeat(24), text: "FORTY_METRES", by: other.id, back: true })
+    await c.waitUntil("the other God's answer is dealt with", () => c.store.get("message", "f".repeat(24))?.note === "done" && !c.store.get("project", p.id)!.reading?.length)
+    await (await say(me, "0".repeat(24), "What did you do?"))()
+    need(!/Quarry|FORTY_METRES|PASSED_ON/.test(turns.at(-1)!.message), `A member's turn heard of another God:\n${turns.at(-1)!.message}`)
+    const seen = JSON.stringify(sharedMod.docsFor(me))
+    need(!/quarry|FORTY_METRES|PASSED_ON/i.test(seen), "A member's page got something of another God.")
+    need(seen.includes("Paint it red.") && seen.includes("I asked another God.") && passed() === 1, `A member does not see the owner's words, or had them passed on: ${passed()} ${seen.includes("Paint it red.")} ${JSON.stringify(sharedMod.docsFor(me).message.map((m: any) => m.text))}`)
   })
 
   await scenario("model limit asks the owner once", async c => {
@@ -10662,15 +10631,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(done.proofs?.[0]?.shot, "Quest proof must hold taken shot ID.")
     const doneMsg = c.store.all("message").find(m => m.id.startsWith(`done-${q.id}-`))
     need(doneMsg && doneMsg.text.includes("Not proven:") && doneMsg.media?.[0] === done.proofs?.[0]?.shot,
-      `Delivery outside room must say Not proven and carry the picture of the Angel: ${JSON.stringify(doneMsg)}`)
-
-    // Room quest: never leaks command, output or picture in delivery message.
-    const room = c.store.save("room", { id: c.store.newId(), name: "Guest Room", owner: "owner", members: ["guest"], gods: [p.id], at: Date.now() })
-    const qRoom = c.post(p, { title: "Room copy", goal: "Update room copy", room: room.id })
-    const doneRoom = await c.waitFor(qRoom.id, x => x.state === "delivered" && !!x.cleaned)
-    const roomMsg = c.store.all("message").find(m => m.id.startsWith(`done-${qRoom.id}-`))
-    need(roomMsg && !roomMsg.media?.length && roomMsg.text.includes("0 of 1 proven.") && !roomMsg.text.includes("Not proven:"),
-      `Room delivery must have no media and use guest proofLine: ${JSON.stringify(roomMsg)}`)
+      `Delivery must say Not proven and carry the picture of the Angel: ${JSON.stringify(doneMsg)}`)
   })
 
   await scenario("proof: plan without proof goes back to the Leader", async c => {
@@ -10686,7 +10647,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
             hard: 1,
             tasks: [
               { n: 1, title: "No proof", brief: "Edit f.txt", role: "builder", done_means: "f.txt", files: ["f.txt"], after: [] },
-              { n: 2, title: "No before or why", brief: "Edit g.txt", role: "builder", done_means: "g.txt", proof: [{ run: "true" }], files: ["g.txt"], after: [] },
+              { n: 2, title: "No before or why", brief: "Edit g.txt", role: "builder", done_means: "g.txt", proof: [{ picture: "g" }], files: ["g.txt"], after: [] },
               { n: 3, title: "Two kinds", brief: "Edit h.txt", role: "builder", done_means: "h.txt", proof: [{ run: "true", picture: "x", why: "both" }], files: ["h.txt"], after: [] },
               { n: 4, title: "Tester no cmd", brief: "Test it", role: "tester", done_means: "tested", proof: [{ picture: "x", why: "pic" }], files: [], after: [1] },
               { n: 5, title: "Scout ok", brief: "Read repo", role: "scout", done_means: "read", files: [], after: [] },
@@ -10839,6 +10800,35 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
     need(c.mainFile(p, "res.txt") === "restarted\n", "Restarted proof quest must finish and deliver.")
     need(done.proofs?.[0]?.state === "ok", `Expected ok proof after restart, got ${JSON.stringify(done.proofs)}`)
+  })
+
+  await scenario("proof: a restart in the middle of the shared test goes on with the same version, though main moved", async c => {
+    c.rawAnswers(true)
+    const p = c.project({ push: "alone" }, { "res.txt": "0\n" }), log = `${root}/versions.log`, wt = `${root}/seed-again`
+    gitCmd(["clone", "-q", p.url, wt])
+    const main = gitCmd(["rev-parse", "HEAD"], wt).trim()
+    writeFileSync(`${wt}/res.txt`, "restarted\n")
+    gitCmd(["commit", "-qam", "Write restarted"], wt)
+    const commit = gitCmd(["rev-parse", "HEAD"], wt).trim(), tree = gitCmd(["rev-parse", "HEAD^{tree}"], wt).trim()
+    gitCmd(["push", "-q", "origin", "HEAD:refs/heads/ichor/q1"], wt)
+    // Meanwhile somebody else brought something to main, so a new join would give another version.
+    gitCmd(["checkout", "-q", "main"], wt)
+    gitCmd(["reset", "-q", "--hard", main], wt)
+    writeFileSync(`${wt}/other.txt`, "other\n")
+    gitCmd(["add", "other.txt"], wt)
+    gitCmd(["commit", "-q", "-m", "Other"], wt)
+    gitCmd(["push", "-q", "origin", "main"], wt)
+    rmSync(wt, { recursive: true, force: true })
+    const run = `git rev-parse HEAD >> ${log}; grep -q restarted res.txt`
+    const q = c.store.save("quest", {
+      id: c.store.newId(), n: 1, project: p.id, title: "Restart shared test", goal: "res.txt says restarted", state: "judging", round: 1, at: Date.now(), ready: Date.now(),
+      commit, moved: { at: Date.now() }, trying: { commits: `1 ${commit}`, join: `@in 1\n@main ${main}\n@head ${commit} ${tree} \n@subj x` },
+    } as Kept)
+    c.store.save("task", { id: `${q.id}-1`, quest: q.id, n: 1, title: "Write res", brief: "x", role: "builder", done_means: "x", prove: [{ run, why: "x" }], files: ["res.txt"], after: [], state: "done", tries: 1, commit, base: main })
+    c.agent(byRole({ judge: json({ passed: true, built: "Wrote it.", evidence: ["ok"], asked: [{ of: 1, what: "x", there: true, saw: "ok", proof: ["P1"] }], findings: [] }) }))
+    await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    const seen = readFileSync(log, "utf8").trim().split("\n")
+    need(seen[0] === commit && seen.length === 2 && seen[1] === c.mainCommit(p), `First the version of before the restart (${commit}), then exactly what goes live (${c.mainCommit(p)}), saw ${seen.join(", ")}.`)
   })
 
   await scenario("proof: pause and stop during a proof work at once", async c => {
@@ -11236,61 +11226,29 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(tidyRefused, "Tidy Undo must still refuse when memory changed since.")
   })
 
-  await scenario("fresh start e: room reset isolates from own chat and resets all workspaces in room", async c => {
+  await scenario("fresh start e: a shared chat starts afresh for everybody, in both threads of the God", async c => {
     t3.stopTiming.pollMs = 40
-    const p1 = c.project({ name: "Atlas", push: "alone" })
-    const p3 = c.project({ name: "Former", push: "alone" })
-    const room = c.store.save("room", { id: c.store.newId(), name: "Lounge", owner: "owner", members: ["owner"], gods: [p1.id], at: Date.now() })
-
-    // Give p3 (no longer in room.gods!) an existing hall run for this room to prove it gets cleared too.
-    const oldP3Hall = { server: "alpha", thread: "thr-p3-old", link: "t3://trial/p3-old", model: p3.models.god, started: Date.now() - 1_000, ended: Date.now() - 500 }
-    c.store.save("project", { ...p3, halls: { [room.id]: oldP3Hall } })
-
-    const roomTurns: RecordedTurn[] = []
+    const p = c.project({ name: "Atlas", push: "alone" })
+    c.store.save("user", { id: "owner", name: "Mario", email: "", role: "owner", at: 1 })
+    c.store.save("user", { id: "mem", name: "Nora", email: "", role: "guest", at: 1 })
+    c.store.savePeople(p.id, ["mem"], [])
+    const turns: RecordedTurn[] = []
     c.agent(byRole({
-      god: t => {
-        if (t.title.includes("Lounge")) roomTurns.push(t)
-        const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
-        return json({ reply: `Ack ${t.title}`, notes: tags.map(id => ({ id, became: "answer" })) })
-      },
+      god: t => { turns.push(t); return json({ reply: "Ack", notes: [...t.message.split("Open notes")[1]!.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => ({ id: m[1]!, became: "answer" })) }) },
     }))
-
-    // Have conversations in BOTH p1's own chat and in room Lounge.
-    const ownM1 = god.wish(p1, { text: "OWN_CHAT_BEFORE" })
-    await c.waitUntil("own chat answered", () => c.store.get("message", ownM1.id)?.note === "done" && c.store.get("project", p1.id)?.god?.ended)
-    const ownThreadBefore = c.store.get("project", p1.id)!.god!.thread
-
-    const roomM1 = god.wish(p1, { text: "ROOM_SECRET_BEFORE", room: room.id })
-    await c.waitUntil("room chat answered", () => c.store.get("message", roomM1.id)?.note === "done" && c.store.get("project", p1.id)?.halls?.[room.id]?.ended)
-    const roomThreadBefore = c.store.get("project", p1.id)!.halls![room.id]!.thread
-
-    // Forget is refused in a room.
-    let roomForgetRefused = false
-    try { god.startFresh({ room: room.id, after: "", forget: true }) } catch { roomForgetRefused = true }
-    need(roomForgetRefused, "forget:true must be refused for a room.")
-
-    // Reset room Lounge.
-    const roomLine = god.startFresh({ room: room.id, after: "" })!
-    need(c.store.get("project", p1.id)?.god?.thread === ownThreadBefore, "Room reset must leave owner's own chat thread untouched.")
-    need(!c.store.get("project", p1.id)?.halls?.[room.id], "Room reset must clear p1's hall run.")
-    need(!c.store.get("project", p3.id)?.halls?.[room.id], "Room reset must also clear halls[room] of a God no longer in the room.")
-    need(c.store.get("project", p3.id)?.leaving?.some(r => r.thread === oldP3Hall.thread), "Former room God's hall run must go to leaving.")
-
-    // Send a new message in Lounge: fresh thread, different title, nothing from before room's line.
-    const roomM2 = god.wish(c.store.get("project", p1.id)!, { text: "ROOM_AFTER_FRESH", room: room.id })
-    await c.waitUntil("fresh room turn answered", () => c.store.get("message", roomM2.id)?.note === "done" && c.store.get("project", p1.id)?.halls?.[room.id]?.ended)
-    const freshRoomTurn = roomTurns.at(-1)!
-    need(freshRoomTurn.thread !== roomThreadBefore, "Fresh room turn must start a new thread.")
-    need(freshRoomTurn.title.startsWith("[GOD] ") && freshRoomTurn.title.endsWith(` #${roomLine.id.slice(-6)}`),
-      `Fresh room title must include line mark: ${freshRoomTurn.title}`)
-    need(!freshRoomTurn.message.includes("ROOM_SECRET_BEFORE") && !freshRoomTurn.message.includes("OWN_CHAT_BEFORE"),
-      `Fresh room turn leaked old messages:\n${freshRoomTurn.message}`)
-
-    // Now reset p1's own chat: room Lounge's hall run must stay untouched!
-    const roomThreadAfter = c.store.get("project", p1.id)!.halls![room.id]!.thread
-    god.startFresh({ project: p1.id, after: "" })
-    need(c.store.get("project", p1.id)?.halls?.[room.id]?.thread === roomThreadAfter,
-      "Workspace own-chat reset must leave room hall thread untouched.")
+    const ask = async (text: string, by: string) => {
+      const m = god.wish(c.store.get("project", p.id)!, { text, by })
+      await c.waitUntil(text, () => c.store.get("message", m.id)?.note === "done" && !c.store.get("project", p.id)!.reading?.length)
+      return turns.at(-1)!
+    }
+    const own = await ask("OWNER_BEFORE", "owner"), theirs = await ask("MEMBER_BEFORE", "mem")
+    const line = god.startFresh({ project: p.id, after: "" })!, after = c.store.get("project", p.id)!
+    need(!after.god && !after.memberGod && [own.thread, theirs.thread].every(t => after.leaving?.some(r => r.thread === t)), `Both threads must end: ${JSON.stringify(after.leaving)}`)
+    for (const [text, by, old] of [["MEMBER_AFTER", "mem", theirs], ["OWNER_AFTER", "owner", own]] as const) {
+      const t = await ask(text, by)
+      need(t.thread !== old.thread && t.title.endsWith(` #${line.id.slice(-6)}`), `A fresh thread was expected: ${t.title}`)
+      need(!/OWNER_BEFORE|MEMBER_BEFORE/.test(t.message), `Something from before the line was told:\n${t.message}`)
+    }
   })
 
   await scenario("fresh start f: survives restart, server switch and model switch, and finishes leaving threads", async c => {
@@ -11390,16 +11348,11 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     setHomeUrl(homeRepo)
     await homeMod.refresh()
 
-    // 1. Archived workspace and archived room refuse fresh start with the usual sentences.
+    // 1. An archived workspace refuses a fresh start with the usual sentence.
     const pArch = c.project({ archived: Date.now() })
     let projErr = ""
     try { god.startFresh({ project: pArch.id, after: "" }) } catch (e) { projErr = e instanceof Error ? e.message : String(e) }
     need(projErr === "This workspace is archived. Bring it back first.", `Wrong archived workspace error: ${projErr}`)
-
-    const rArch = c.store.save("room", { id: c.store.newId(), name: "Archived Room", owner: "owner", members: ["owner"], gods: [], at: Date.now(), archived: Date.now() })
-    let roomErr = ""
-    try { god.startFresh({ room: rArch.id, after: "" }) } catch (e) { roomErr = e instanceof Error ? e.message : String(e) }
-    need(roomErr === "This room is archived. Bring it back first.", `Wrong archived room error: ${roomErr}`)
 
     // 2. Quest-11 follow-up turn (read) interrupted by startFresh: late follow-up answer is ignored and turns are cleared.
     const p = c.project({ push: "alone" })
@@ -11511,6 +11464,45 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     customLoad = undefined
     syncServerLoads()
     await c.waitFor(q3.id, x => x.state === "delivered" && !!x.cleaned)
+  })
+
+  await scenario("only that it starts is tested before going live, and the whole check runs afterwards and becomes one repair", async c => {
+    const log = `${root}/whole.log`
+    const p = c.project({ push: "alone" }, {
+      "scripts/starts.sh": "if [ -f broken-start ]; then echo 'error: it does not start'; exit 1; fi; echo 'It starts.'\n",
+      "Makefile": `check:\n\t@echo run >> ${log}; test ! -f bad.txt || { echo 'error: bad.txt breaks the whole check'; exit 1; }\n`,
+    })
+    const whole = () => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").length : 0
+    let judged = 0, judgePrompt = "", wholeAtJudge = -1, repairGoal = ""
+    c.agent(byRole({
+      leader: t => {
+        const fix = t.message.includes("Repair what the whole check found")
+        if (fix) repairGoal = t.message
+        return json({ summary: "One.", hard: 1, tasks: [{ n: 1, title: fix ? "Fix it" : "Write it", brief: "Do it", role: "builder", done_means: "ok", proof: [{ run: fix ? "test ! -f bad.txt" : "test -f good.txt", before: true }, { run: "make check", why: "the whole check" }], files: [fix ? "bad.txt" : "good.txt"], after: [] }], tests: ["ok"], ask: false })
+      },
+      builder: t => {
+        if (t.title.includes("Fix it")) { t.git("rm", "-q", "bad.txt"); t.ship("Remove bad.txt") }
+        else { t.write("good.txt", "ok\n"); t.write("bad.txt", "bad\n"); t.write("broken-start", "x\n"); t.ship("Write good.txt, and break the start") }
+        return json({ done: true, summary: "Done" })
+      },
+      repair: t => {
+        need(t.message.includes("it does not start") && !t.message.includes("bad.txt breaks"), `The start test must be what failed:\n${t.message}`)
+        t.git("rm", "-q", "broken-start")
+        t.ship("It starts again")
+        return json({ done: true, summary: "It starts" })
+      },
+      judge: t => { judged++; judgePrompt ||= t.message; if (wholeAtJudge < 0) wholeAtJudge = whole(); return json({ passed: true, evidence: ["ok"], problems: [] }) },
+    }))
+    const q = c.post(p, { title: "Starts first", goal: "good.txt is there" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(done.round === 2 && wholeAtJudge === 0, `What does not start goes back, and the whole check does not run before the Angel (round ${done.round}, ran ${wholeAtJudge}).`)
+    need(done.proofs?.some(x => x.id === "P0" && x.state === "ok") && done.proofs.some(x => x.what.run === "make check" && x.state === "waits"), `The quest must show both: ${JSON.stringify(done.proofs)}`)
+    need(judgePrompt.includes("It runs as soon as this is live"), "The Angel must know that the whole check comes later.")
+    const fix = await c.waitUntil("the whole check makes a repair", () => c.store.all("quest").find(x => x.project === p.id && x.title.startsWith("Repair what the whole check found")))
+    await c.waitFor(fix.id, x => x.state === "delivered" && !!x.cleaned)
+    need(repairGoal.includes("bad.txt breaks the whole check"), "The repair must know what failed.")
+    await c.waitUntil("the whole check passes on what is live", () => c.store.get("project", p.id)?.after?.state === "ok")
+    need(c.store.all("quest").filter(x => x.project === p.id).length === 2, "One repair, not more.")
   })
 
   await scenario("two failures of the shared test are repaired at the same time, each by the one who wrote it", async c => {
@@ -12398,13 +12390,13 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     }
   })
 
-  await scenario("stuck god g: restart safety, prompt injection ignored, try again while looking, room quest guest isolation", async c => {
+  await scenario("stuck god g: restart safety, prompt injection ignored, try again while looking, and what a member sees of it", async c => {
     stuckMod.stuckHelp.on = true
     const owner = c.store.save("user", { id: "u-owner", name: "Owner", email: "o@test.invalid", role: "owner", at: 1 })
     const guestUser = c.store.save("user", { id: "u-guest", name: "Guest", email: "g@test.invalid", role: "guest", at: 2 })
     const p = c.project({ name: "MainWS", push: "alone" })
     const otherGod = c.project({ name: "OtherWS", push: "alone" })
-    const room = c.store.save("room", { id: "room-iso", name: "Shared Room", owner: owner.id, members: [owner.id, guestUser.id], gods: [p.id], at: 1 })
+    c.store.savePeople(p.id, [guestUser.id], [])
 
     // 1. Prompt injection in files & God answer trying quests, steer, tell, save, remember, routines, read -> NOTHING happens except fix + reply!
     {
@@ -12529,34 +12521,30 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       need(wakeAfter?.note === "done", `Wake note must be closed after late answer, got ${wakeAfter?.note}`)
     }
 
-    // 4. Room quest: wake uses owner's thread (room undefined); guest sees nothing of wake, fix reply, reasons or question.
+    // 4. In a shared chat the wake uses the owner's thread; a member never gets the wake note, but sees that it waits for the owner.
     {
       c.agent(byRole({
         god: t => {
-          need(!t.title.includes(room.name), `Room quest wake must use owner's own thread, not room thread: ${t.title}`)
+          need(!t.title.includes("members"), `A wake must use the owner's thread: ${t.title}`)
           return json({
-            reply: "Secret internal failure detail for owner only.\nShould we reset the room quest? Yes or no.",
-            fix: { do: "ask", text: "Should we reset the room quest? Yes or no." },
+            reply: "A failure detail.\nShould we reset the quest? Yes or no.",
+            fix: { do: "ask", text: "Should we reset the quest? Yes or no." },
           })
         },
       }))
-      const qRoom = c.store.save("quest", {
-        id: c.store.newId(), n: 34, project: p.id, room: room.id, title: "Room quest", goal: "g", state: "stuck", round: 1,
+      const qShared = c.store.save("quest", {
+        id: c.store.newId(), n: 34, project: p.id, title: "Shared quest", goal: "g", state: "stuck", round: 1,
         why: "Internal stack trace secret", at: Date.now(),
         events: [{ at: Date.now(), what: "stuck", cause: "error", why: "Internal stack trace secret" }],
       })
-      const asked = await c.waitFor(qRoom.id, x => x.help?.state === "asked")
+      const asked = await c.waitFor(qShared.id, x => x.help?.state === "asked")
       const guestMe = { id: guestUser.id, owner: false, session: "g" }
-      const gDocs = roomsMod.docsFor(guestMe)
-      need(!gDocs.message.some(m => m.wake || m.id.startsWith("fix-") || m.text.includes("Secret internal")),
-        "Guest docsFor must contain no wake notes and no fix replies.")
-      need(searchMod.search(guestMe, { room: room.id, text: "Secret internal" }).length === 0,
-        "Guest search must find nothing from wake or fix messages.")
-      const gQuest = roomsMod.view(guestMe, "quest", asked) as Quest | undefined
-      need(!!gQuest && !gQuest.help && !gQuest.why, "Guest quest view must strip help and why.")
-      const gStatus = statusMod.say(asked, [], { guest: true })
-      need(gStatus.now === "This quest is stuck." && !gStatus.now.includes("reset"),
-        `Guest status must show no question or reason: ${JSON.stringify(gStatus)}`)
+      const gDocs = sharedMod.docsFor(guestMe)
+      need(!gDocs.message.some(m => m.wake || m.id.startsWith("wake-")) && searchMod.search(guestMe, { project: p.id, text: "00-start.md" }).length === 0, "A member gets a wake note.")
+      const gQuest = sharedMod.view(guestMe, "quest", asked)
+      need(gQuest?.help?.state === "asked" && !gQuest.may?.includes("push"), "A member must see that a stuck quest waits.")
+      const question = gDocs.message.find(m => m.asks && m.quest === qShared.id)
+      need(question && !question.to, "A question about a stuck quest is for the owner.")
     }
   })
 
@@ -13594,11 +13582,11 @@ process.exit(0)
     need(leaders === 2 && !stuck.report && c.tasks(q.id).some(t => t.summary === "GOOD-REPORT" && t.state === "done"), `Kept report: ${JSON.stringify(c.tasks(q.id).map(t => [t.n, t.state]))}`)
   })
 
-  await scenario("look only: a long report is cut visibly, without keys, and a room guest gets it without models and numbers", async c => {
+  await scenario("look only: a long report is cut visibly, without keys, and a member of this God gets it", async c => {
     const p = c.project()
     const key = "ghp_" + "a1B2c3D4".repeat(5).slice(0, 36)
-    const room = c.store.save("room", { id: "look-room", name: "Room", owner: "owner", members: ["look-guest"], gods: [p.id], at: Date.now() })
-    c.store.save("quest", { id: "not-in-room", n: 80, project: p.id, title: "OWNER-ONLY", goal: "Private.", state: "delivered", round: 1, at: 1 })
+    c.store.savePeople(p.id, ["look-guest"], [])
+    c.store.save("quest", { id: "not-of-this-god", n: 80, project: "elsewhere", title: "OWNER-ONLY", goal: "Private.", state: "delivered", round: 1, at: 1 })
     let history = ""
     c.agent(byRole({
       leader: lookPlan(scoutTask(1, "all of it")),
@@ -13607,17 +13595,14 @@ process.exit(0)
         return scoutSays("Long.", `key ${key}\n${"line of the report\n".repeat(2_000)}`, Array.from({ length: 10 }, (_, i) => ({ title: `Idea ${i}`, goal: `Do ${i}.` })))
       },
     }))
-    const q = c.post(p, { title: "Long look", goal: `Tell all. ${key}`, room: room.id })
+    const q = c.post(p, { title: "Long look", goal: `Tell all. ${key}` })
     const done = await c.waitFor(q.id, x => x.state === "delivered")
     const r = done.report!
     need(r.text.length === 20_000 && r.text.endsWith("**Cut here: the report was longer.**"), `Cut: ${r.text.length}`)
     need(r.suggests.length === 8 && !JSON.stringify(done.report).includes(key), "At most 8 suggestions, and no key.")
-    need(history.includes("Long look") && !history.includes("OWNER-ONLY") && !history.includes(key), "A room's quest gets only the room's quests, without keys.")
-    const roomsMod = await import("../src/rooms.ts")
-    const seen = roomsMod.guest(roomsMod.scope({ id: "look-guest", owner: false, session: "s" }), "quest", done) as Quest
-    need(seen.report?.short === "Long." && seen.report.text === r.text, "A guest gets the report.")
-    need(seen.report.suggests.every(x => !("quest" in x)) && !JSON.stringify(seen.report).includes("claude"), "A guest gets no model and no quest number.")
-    need(/const GUESTS = new Set\((?![^\n]*"quest")/.test(readFileSync(join(import.meta.dir, "../src/main.ts"), "utf8")), "The server must refuse a guest's quest order.")
+    need(history.includes("Long look") && !history.includes("OWNER-ONLY") && !history.includes(key), "A quest gets only the quests of its God, without keys.")
+    const as = (id: string) => sharedMod.view({ id, owner: false, session: "s" }, "quest", done)
+    need(as("look-guest")?.report?.text === r.text && as("stranger") === undefined, "A member gets the report, and nobody else.")
   })
 
   await scenario("the God's copy of the code follows main, and says so when it cannot", async c => {

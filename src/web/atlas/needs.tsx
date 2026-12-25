@@ -1,7 +1,7 @@
 /** What needs the owner at the top of the Blood Atlas, using kit.tsx (Button, Glyph, Tag). Gold lives ONLY here and on waiting places. */
 import { memo, useMemo, useState } from "react"
 import { say, type Status, type StatusAction } from "../../status.ts"
-import type { Message, Project, Quest, Room, Settings, Task, User } from "../../types.ts"
+import type { Message, Project, Quest, Settings, Task, User } from "../../types.ts"
 import { counts, type ScopeCounts } from "../counts.ts"
 import { Button, Glyph } from "../game/kit.tsx"
 import { order, useAllTasks, useLive } from "../live.ts"
@@ -20,7 +20,6 @@ export type NeedEntry = {
 }
 
 export type NeedsEntriesExtra = {
-  rooms?: readonly Room[]
   messages?: readonly Message[]
   users?: readonly User[]
   settings?: Settings
@@ -47,7 +46,6 @@ export function needsEntries(
 ): NeedEntry[] {
   const scope = extra?.scope ?? counts({
     projects: [project],
-    rooms: extra?.rooms,
     quests,
     tasks,
     messages: extra?.messages,
@@ -218,12 +216,11 @@ export function NeedsStrip({
     () => (entriesProp
       ? entriesProp
       : needsEntries(project, live.quest, tasks, undefined, {
-          rooms: live.room,
           messages: live.message,
           users: live.user,
           settings: live.settings[0],
         })),
-    [entriesProp, project, live.quest, live.room, live.message, live.user, live.settings, tasks],
+    [entriesProp, project, live.quest, live.message, live.user, live.settings, tasks],
   )
   const onAct = (id: string, act: StatusAction) => {
     order("quest", { id, what: act.what, ...(act.text !== undefined ? { text: act.text } : {}) })

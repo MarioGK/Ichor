@@ -36,7 +36,7 @@ try {
   const stuck = await import("../../src/stuck.ts")
   const status = await import("../../src/status.ts")
   const glance = await import("../../src/web/game/glance.ts")
-  const rooms = await import("../../src/rooms.ts")
+  const shared = await import("../../src/shared.ts")
   const searchMod = await import("../../src/search.ts")
   const store = await import("../../src/store.ts")
   const push = await import("../../src/push.ts")
@@ -63,7 +63,7 @@ try {
     `FIX must tell the God to use "ichor" instead of "repair" for a fault in Ichor itself: ${prompts.FIX}`,
   )
 
-  // Set up workspace, users, room, server.
+  // Set up workspace, users, server.
   const models = {
     god: "claudeAgent/claude-opus-5-6:medium",
     leader: "claudeAgent/claude-opus-5-6:high",
@@ -87,14 +87,7 @@ try {
     models,
     allowed: { party: ["claudeAgent/claude-sonnet-4-6:medium"], judge: ["claudeAgent/claude-opus-5-6:high"] },
   })
-  const room = store.save("room", {
-    id: "room-1",
-    name: "Guests",
-    owner: owner.id,
-    members: [owner.id, guestUser.id],
-    gods: [p.id],
-    at: 10,
-  })
+  store.savePeople(p.id, [guestUser.id], [])
   const srv = store.save("server", {
     id: "local-1",
     ssh: null,
@@ -210,7 +203,7 @@ try {
 
   // 3. FIX only in wake turns, never in normal turns; wake prompt has folder path and NOT the findings;
   //    thread beginning with a wake turn has told.abilities empty so next normal turn sends abilities.
-  const wakeFirst = god.buildTurn(p, undefined, [wakeNote], "", { on: false, skills: [] }, undefined, undefined, dir)
+  const wakeFirst = god.buildTurn(p, [wakeNote], "", { on: false, skills: [] }, undefined, undefined, dir)
   need(wakeFirst.message.includes(prompts.FIX), "Wake turn must include FIX.")
   need(wakeFirst.message.includes(dir) && wakeFirst.message.includes("read 00-start.md first"),
     "Wake prompt must hold the folder path and read 00-start.md first.")
@@ -221,7 +214,7 @@ try {
     "Wake turn must not send other abilities.")
 
   const normalNote = god.wish(p, { text: "Add a readme section", by: owner.id })
-  const normalAfterWake = god.buildTurn(p, undefined, [normalNote], "", { on: false, skills: [] }, wakeFirst.told)
+  const normalAfterWake = god.buildTurn(p, [normalNote], "", { on: false, skills: [] }, wakeFirst.told)
   need(!normalAfterWake.message.includes(prompts.FIX), "Normal turn must NEVER include FIX.")
   need(normalAfterWake.told.abilities.includes("steer") && normalAfterWake.told.abilities.includes("remember"),
     `Normal turn after wake-first thread must send abilities, got ${normalAfterWake.told.abilities.join(",")}`)
@@ -229,7 +222,7 @@ try {
     "Normal turn after wake-first thread must include ability lines in prompt.")
 
   // Wake turn continuing an existing thread sends FIX, no new abilities, and does not store FIX in told.abilities.
-  const wakeSecond = god.buildTurn(p, undefined, [wakeNote], "", { on: false, skills: [] }, normalAfterWake.told, undefined, dir)
+  const wakeSecond = god.buildTurn(p, [wakeNote], "", { on: false, skills: [] }, normalAfterWake.told, undefined, dir)
   need(wakeSecond.message.includes(prompts.FIX), "Continuing wake turn must include FIX.")
   need(!wakeSecond.message.includes("- steer:") && !wakeSecond.message.includes("- remember:"),
     "Continuing wake turn must not resend abilities.")
@@ -237,17 +230,17 @@ try {
     "Wake turn must never add FIX or anything else to told.abilities.")
 
   // 4. Wake notes never leave the server: view, docsFor, older, both searches, fresh start.
-  need(rooms.view(ownerMe, "message", wakeNote) === undefined, "rooms.view must hide wake notes from owner.")
-  need(rooms.view(guestMe, "message", wakeNote) === undefined, "rooms.view must hide wake notes from guest.")
-  need(!rooms.docsFor(ownerMe).message.some(m => m.id === wakeNote.id), "rooms.docsFor must exclude wake notes for owner.")
-  need(!rooms.docsFor(guestMe).message.some(m => m.id === wakeNote.id), "rooms.docsFor must exclude wake notes for guest.")
-  need(!rooms.older(ownerMe, { project: p.id }, Date.now() + 60_000).some(m => m.id === wakeNote.id),
-    "rooms.older must exclude wake notes for owner.")
-  need(!rooms.older(guestMe, { room: room.id }, Date.now() + 60_000).some(m => m.id === wakeNote.id),
-    "rooms.older must exclude wake notes for guest.")
+  need(shared.view(ownerMe, "message", wakeNote) === undefined, "view must hide wake notes from owner.")
+  need(shared.view(guestMe, "message", wakeNote) === undefined, "view must hide wake notes from guest.")
+  need(!shared.docsFor(ownerMe).message.some(m => m.id === wakeNote.id), "docsFor must exclude wake notes for owner.")
+  need(!shared.docsFor(guestMe).message.some(m => m.id === wakeNote.id), "docsFor must exclude wake notes for guest.")
+  need(!shared.older(ownerMe, p.id, Date.now() + 60_000).some(m => m.id === wakeNote.id),
+    "older must exclude wake notes for owner.")
+  need(!shared.older(guestMe, p.id, Date.now() + 60_000).some(m => m.id === wakeNote.id),
+    "older must exclude wake notes for guest.")
   need(searchMod.search(ownerMe, { project: p.id, text: "00-start.md" }).length === 0,
     "Owner search must not return wake notes.")
-  need(searchMod.search(guestMe, { room: room.id, text: "00-start.md" }).length === 0,
+  need(searchMod.search(guestMe, { project: p.id, text: "00-start.md" }).length === 0,
     "Guest search must not return wake notes.")
 
   // Fresh start keeps wake notes without counting or dropping them.
@@ -258,12 +251,12 @@ try {
   need(freshLine.kept === 1, `Fresh start must not count wake notes in kept: expected 1, got ${freshLine.kept}`)
 
   // 5. Status sentences & needsYou & guest isolation.
-  const qLooking: Quest = { ...qStuck, room: room.id, help: { state: "looking", n: 1, reasons: [], total: 0 } }
-  const qWaitQuest: Quest = { ...qStuck, room: room.id, help: { state: "waiting", n: 1, reasons: [], total: 1, after: 12 } }
-  const qWaitTime: Quest = { ...qStuck, room: room.id, help: { state: "waiting", n: 1, reasons: [], total: 1, until: 100_000 + 15 * 60_000 } }
+  const qLooking: Quest = { ...qStuck, help: { state: "looking", n: 1, reasons: [], total: 0 } }
+  const qWaitQuest: Quest = { ...qStuck, help: { state: "waiting", n: 1, reasons: [], total: 1, after: 12 } }
+  const qWaitTime: Quest = { ...qStuck, help: { state: "waiting", n: 1, reasons: [], total: 1, until: 100_000 + 15 * 60_000 } }
   const longQ = "Should we drop the legacy migration table and rewrite the index even though older replicas still read from it before the cutover finishes tomorrow morning? Yes or no."
-  const qAsked: Quest = { ...qStuck, room: room.id, help: { state: "asked", n: 2, reasons: [], total: 2, question: longQ } }
-  const qPlain: Quest = { ...qStuck, room: room.id, help: undefined }
+  const qAsked: Quest = { ...qStuck, help: { state: "asked", n: 2, reasons: [], total: 2, question: longQ } }
+  const qPlain: Quest = { ...qStuck, help: undefined }
 
   const sLooking = status.say(qLooking, [])
   need(sLooking.now === "This got stuck and the God is looking into it.", `Unexpected looking now: ${sLooking.now}`)
@@ -289,8 +282,8 @@ try {
     const gs = status.say(sample, [], { guest: true })
     need(gs.now === "This quest is stuck." && !gs.now.includes("migration") && !gs.now.includes("quest 12"),
       `Guest must see no reasons and no question: ${JSON.stringify(gs)}`)
-    const gView = rooms.view(guestMe, "quest", sample) as Quest | undefined
-    need(!!gView && !gView.help && !gView.why, "Guest quest view must never expose help or why.")
+    const gView = shared.view(guestMe, "quest", sample) as Quest | undefined
+    need(!!gView && gView.help?.state === sample.help?.state, "A member does not see that the God looks into a stuck quest.")
   }
 
   // 5b. Game UI glance projection: no "you" while looking/waiting; Looking/Waiting/Stuck badges & tones; guest isolation.

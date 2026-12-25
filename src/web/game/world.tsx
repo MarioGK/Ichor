@@ -7,15 +7,15 @@
  */
 import { useEffect, useMemo, useState } from "react"
 import type { Need } from "../../needs.ts"
-import type { Project, Quest, Room, Task } from "../../types.ts"
+import type { Project, Quest, Task } from "../../types.ts"
 import { isOwner } from "../../rights.ts"
 import { openAdd } from "../add.tsx"
-import { agentsLabel, formatCountLine, liveCounts, needsLabel, type Counts } from "../counts.ts"
+import { agentsLabel, liveCounts, needsLabel, type Counts } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLive, type State } from "../live.ts"
 import { clock, go, questPath } from "../ui.tsx"
 import { BeingArt, SvgArt } from "./art.tsx"
-import { NoRooms, useArtTone, Welcome } from "./gate.tsx"
+import { useArtTone, Welcome } from "./gate.tsx"
 import { godGlance as makeGodGlance, questGlance as makeQuestGlance } from "./glance.ts"
 import {
   Button,
@@ -129,9 +129,10 @@ function angelQuestGlance(q: QuestGlance): QuestGlance {
 }
 
 export function projectGodGlance(p: Project, live: State, tasks: readonly Task[], now: number): GodGlance {
+  const guest = live.me?.role === "guest"
+  const owner = isOwner(live.me)
   const g = makeGodGlance(p, {
     projects: live.project,
-    rooms: live.room,
     quests: live.quest,
     tasks,
     messages: live.message,
@@ -141,7 +142,9 @@ export function projectGodGlance(p: Project, live: State, tasks: readonly Task[]
     routines: live.routine,
     settings: live.settings[0],
     now,
-    guest: live.me?.role === "guest",
+    guest,
+    owner,
+    ...(!guest && !owner && live.me?.id ? { member: live.me.id } : {}),
   })
   return {
     ...g,
@@ -195,8 +198,7 @@ export function primaryNeedMove(quest: QuestGlance, raw?: Quest): Move {
 
 export function executeQuestMove(move: Move, quest: QuestGlance, live: State, onOpen?: (href: string) => void) {
   const q = live.quest.find(x => x.id === quest.id)
-  const r = q?.room ? live.room.find(x => x.id === q.room) : undefined
-  const href = q ? questPath(q, r) : ""
+  const href = q ? questPath(q) : ""
 
   if (move.id === "open" || move.id === "change") {
     if (href) (onOpen ?? go)(href)
@@ -233,7 +235,6 @@ export type WorldProps = {
   onMove?: (move: Move, quest: QuestGlance) => void
   onOpenServers?: () => void
   onAddWorkspace?: () => void
-  onOpenRoom?: (room: Room) => void
 }
 
 type WorldNeedRow =
@@ -262,7 +263,6 @@ export function World({
   onMove,
   onOpenServers,
   onAddWorkspace,
-  onOpenRoom,
 }: WorldProps) {
   const liveStore = useLive()
   const tasksStore = useAllTasks()
@@ -285,11 +285,6 @@ export function World({
     () => (guest ? [] : live.project.filter(p => p.archived).sort((a, b) => a.name.localeCompare(b.name))),
     [guest, live.project],
   )
-  const activeRooms = useMemo(
-    () => live.room.filter(r => !r.archived).sort((a, b) => a.name.localeCompare(b.name)),
-    [live.room],
-  )
-
   const gods = useMemo(
     () => sortGods(activeProjects.map(p => projectGodGlance(p, live, tasks, now)), allCounts),
     [activeProjects, live, tasks, now, allCounts],
@@ -298,12 +293,12 @@ export function World({
   // Single God: lead straight there without an extra tap.
   useEffect(() => {
     if (!autoRedirectSingle || guest) return
-    if (gods.length === 1 && activeRooms.length === 0) {
+    if (gods.length === 1) {
       const only = gods[0]!
       if (onOpenGod) onOpenGod(only)
       else go(`w/${only.id}`)
     }
-  }, [autoRedirectSingle, guest, gods, activeRooms.length, onOpenGod])
+  }, [autoRedirectSingle, guest, gods, onOpenGod])
 
   const questById = useMemo(() => new Map(live.quest.map(q => [q.id, q])), [live.quest])
   const projectById = useMemo(() => new Map(activeProjects.map(p => [p.id, p])), [activeProjects])
@@ -363,45 +358,6 @@ export function World({
       })
   }, [activeProjects, gods, live, projectById, tasks, now])
 
-  if (guest) {
-    if (!activeRooms.length) return <NoRooms />
-    return (
-      <div className="wd-page">
-        <header className="wd-head">
-          <div className="wd-head-left">
-            <h1 className="wd-head-title">Your rooms</h1>
-            <span className="wd-head-summary">{activeRooms.length} shared {activeRooms.length === 1 ? "room" : "rooms"}</span>
-          </div>
-        </header>
-        <div className="wd-body">
-          <section className="wd-sec" aria-label="Rooms">
-            <div className="wd-rooms">
-              {activeRooms.map(r => (
-                <button
-                  key={r.id}
-                  type="button"
-                  className="wd-room-row"
-                  onClick={() => {
-                    feel("open")
-                    if (onOpenRoom) onOpenRoom(r)
-                    else go(`r/${r.id}`)
-                  }}
-                >
-                  <ArtIcon name="room" size={20} tone={tone} />
-                  <span className="wd-room-body">
-                    <b>{r.name}</b>
-                    <small>{r.gods.length} {r.gods.length === 1 ? "God" : "Gods"} inside</small>
-                  </span>
-                  <ArtIcon name="next" size={14} tone={tone} />
-                </button>
-              ))}
-            </div>
-          </section>
-        </div>
-      </div>
-    )
-  }
-
   if (!activeProjects.length) {
     return <Welcome archived={archivedProjects} />
   }
@@ -421,8 +377,7 @@ export function World({
       return
     }
     const raw = questById.get(q.id)
-    const room = raw?.room ? live.room.find(r => r.id === raw.room) : undefined
-    go(raw ? questPath(raw, room) : `w/${projectId}/quest/${q.id}`)
+    go(raw ? questPath(raw) : `w/${projectId}/quest/${q.id}`)
   }
 
   const openNeedUrl = (url: string) => {
@@ -732,52 +687,6 @@ export function World({
             )}
           </section>
         </div>
-
-        {/* Rooms quick strip when present */}
-        {activeRooms.length > 0 && (
-          <section className="wd-sec" aria-label="Rooms">
-            <div className="wd-sec-head">
-              <span className="wd-sec-label">
-                <ArtIcon name="room" size={14} tone={tone} />
-                <span>Rooms</span>
-                <span className="gk-num">{activeRooms.length}</span>
-              </span>
-            </div>
-            <div className="wd-rooms">
-              {activeRooms.map(r => {
-                const rc = allCounts.forRoom(r.id)
-                const roomAsks = rc.needsYou
-                const roomLine = formatCountLine(rc)
-                return (
-                  <button
-                    key={r.id}
-                    type="button"
-                    className="wd-room-row"
-                    data-room={r.id}
-                    onClick={() => {
-                      feel("open")
-                      if (onOpenRoom) onOpenRoom(r)
-                      else go(`r/${r.id}`)
-                    }}
-                  >
-                    <ArtIcon name="room" size={18} tone={tone} />
-                    <span className="wd-room-body">
-                      <b>{r.name}</b>
-                      <small>{roomLine || `${r.gods.length} ${r.gods.length === 1 ? "God" : "Gods"}`}</small>
-                    </span>
-                    {roomAsks > 0 ? (
-                      <span className="wd-sec-count" data-tone="you">{roomAsks}</span>
-                    ) : rc.running > 0 ? (
-                      <span className="wd-sec-count" data-tone="run">{rc.running}</span>
-                    ) : (
-                      <ArtIcon name="next" size={14} tone={tone} />
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-          </section>
-        )}
       </div>
     </div>
   )

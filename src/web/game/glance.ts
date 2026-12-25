@@ -17,7 +17,6 @@ import type {
   Project,
   Quest,
   QuestState,
-  Room,
   Routine,
   Run,
   Server,
@@ -75,7 +74,6 @@ export type GodGlanceCtx = {
   quests: readonly Quest[]
   tasks: readonly Task[]
   projects?: readonly Project[]
-  rooms?: readonly Room[]
   messages?: readonly Message[]
   users?: readonly User[]
   leaders?: readonly Leader[]
@@ -84,6 +82,8 @@ export type GodGlanceCtx = {
   settings?: Settings
   now?: number
   guest?: boolean
+  owner?: boolean
+  member?: string
 }
 
 export type LeaderGlanceCtx = {
@@ -96,7 +96,6 @@ export type ServerGlanceCtx = {
   quests: readonly Quest[]
   tasks: readonly Task[]
   projects?: readonly Project[]
-  rooms?: readonly Room[]
   leaders?: readonly Leader[]
   routines?: readonly Routine[]
   now?: number
@@ -1910,7 +1909,7 @@ function buildDoing(
   }
 
   const out: Doing[] = []
-  const meta = (r?: Run) => opts.guest || !r ? {} : { ...(shortModel(r.model) && { model: shortModel(r.model) }), server: r.server }
+  const meta = (r?: Run) => opts.guest || !r ? {} : { ...(shortModel(r.model) && { model: shortModel(r.model) }), server: r.server, ...((r.from || r.here) && { here: `${r.from ? `Moved here from ${r.from}. ` : ""}${r.here ?? ""}`.trim() }) }
   const leaderName = leader?.name || "The Leader"
 
   if (q.state === "planning") {
@@ -2803,7 +2802,6 @@ export function questGlance(q: Quest, ctx: QuestGlanceCtx): QuestGlance {
 
 // --- GodGlance ---
 
-const EMPTY_ROOMS: readonly Room[] = []
 const EMPTY_MESSAGES: readonly Message[] = []
 const EMPTY_USERS: readonly User[] = []
 const EMPTY_ROUTINES: readonly Routine[] = []
@@ -2812,7 +2810,6 @@ type GodCacheEntry = {
   quests: readonly Quest[]
   tasks: readonly Task[]
   projects: readonly Project[] | undefined
-  rooms: readonly Room[]
   messages: readonly Message[]
   users: readonly User[]
   leaders: readonly Leader[]
@@ -2820,6 +2817,8 @@ type GodCacheEntry = {
   routines: readonly Routine[]
   settings: Settings | undefined
   guest: boolean
+  owner: boolean
+  member: string | undefined
   bucket: number
   value: GodGlance
 }
@@ -2842,9 +2841,10 @@ function buildGodLine(
 export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
   const now = ctx.now ?? Date.now()
   const guest = !!ctx.guest
+  const owner = ctx.owner !== false
+  const member = !guest && !owner ? ctx.member : undefined
   const leaders = ctx.leaders ?? []
   const servers = ctx.servers ?? []
-  const rooms = ctx.rooms ?? EMPTY_ROOMS
   const messages = ctx.messages ?? EMPTY_MESSAGES
   const users = ctx.users ?? EMPTY_USERS
   const routines = ctx.routines ?? EMPTY_ROUTINES
@@ -2855,12 +2855,13 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
   if (
     hit
     && hit.guest === guest
+    && hit.owner === owner
+    && hit.member === member
     && hit.bucket === bucket
     && hit.settings === settings
     && (hit.projects === ctx.projects || (!!hit.projects && !!ctx.projects && sameArray(hit.projects, ctx.projects)))
     && sameArray(hit.quests, ctx.quests)
     && sameArray(hit.tasks, ctx.tasks)
-    && sameArray(hit.rooms, rooms)
     && sameArray(hit.messages, messages)
     && sameArray(hit.users, users)
     && sameArray(hit.leaders, leaders)
@@ -2872,7 +2873,6 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
 
   const allCounts = counts({
     projects: ctx.projects ?? [project],
-    rooms,
     quests: ctx.quests,
     tasks: ctx.tasks,
     messages,
@@ -2881,6 +2881,8 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
     routines,
     settings,
     guest,
+    owner,
+    ...(member ? { member } : {}),
     now,
   })
   const scope = allCounts.forProject(project.id)
@@ -3029,7 +3031,6 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
     quests: ctx.quests,
     tasks: ctx.tasks,
     projects: ctx.projects,
-    rooms,
     messages,
     users,
     leaders,
@@ -3037,6 +3038,8 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
     routines,
     settings,
     guest,
+    owner,
+    member,
     bucket,
     value,
   })
@@ -3176,7 +3179,6 @@ type ServerCacheEntry = {
   quests: readonly Quest[]
   tasks: readonly Task[]
   projects: readonly Project[]
-  rooms: readonly Room[]
   leaders: readonly Leader[]
   routines: readonly Routine[]
   bucket: number
@@ -3188,7 +3190,6 @@ const serverCache = new WeakMap<Server, ServerCacheEntry>()
 export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance {
   const now = ctx.now ?? Date.now()
   const projects = ctx.projects ?? []
-  const rooms = ctx.rooms ?? EMPTY_ROOMS
   const leaders = ctx.leaders ?? []
   const routines = ctx.routines ?? EMPTY_ROUTINES
   const bucket = Math.floor(now / TIME_BUCKET_MS)
@@ -3200,7 +3201,6 @@ export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance
     && sameArray(hit.quests, ctx.quests)
     && sameArray(hit.tasks, ctx.tasks)
     && sameArray(hit.projects, projects)
-    && sameArray(hit.rooms, rooms)
     && sameArray(hit.leaders, leaders)
     && sameArray(hit.routines, routines)
   ) {
@@ -3209,7 +3209,6 @@ export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance
 
   const allCounts = counts({
     projects,
-    rooms,
     quests: ctx.quests,
     tasks: ctx.tasks,
     leaders,
@@ -3367,7 +3366,7 @@ export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance
     did,
     stats,
   }
-  serverCache.set(server, { quests: ctx.quests, tasks: ctx.tasks, projects, rooms, leaders, routines, bucket, value })
+  serverCache.set(server, { quests: ctx.quests, tasks: ctx.tasks, projects, leaders, routines, bucket, value })
   return value
 }
 

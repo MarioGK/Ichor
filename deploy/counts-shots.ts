@@ -14,7 +14,7 @@ import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { defaults as rentDefaults } from "../src/elastic.ts"
-import type { Leader, Message, Project, Quest, Room, Routine, Server, Task, User } from "../src/types.ts"
+import type { Leader, Message, Project, Quest, Routine, Server, Task, User } from "../src/types.ts"
 import { project as baseProject } from "./made-up.ts"
 import { startBrowser, startIchor, type BrowserPage, type SeedDoc } from "./page.ts"
 
@@ -43,10 +43,9 @@ function buildSeedDocs(now: number): SeedDoc[] {
     name: "Lantern",
     url: "https://example.invalid/lantern.git",
     live: "https://lantern.example.invalid/health",
+    members: ["u-guest"],
     god: { server: "north", thread: "th-lantern-god", link: "", model: "atelier/quill:high", started: ago(4) },
-    halls: {
-      "r-hall": { server: "north", thread: "th-lantern-hall", link: "", model: "atelier/quill:high", started: ago(3) },
-    },
+    memberGod: { server: "north", thread: "th-lantern-member-god", link: "", model: "atelier/quill:high", started: ago(3) },
     archived: undefined,
   }
   const forge: Project = {
@@ -56,7 +55,7 @@ function buildSeedDocs(now: number): SeedDoc[] {
     url: "https://example.invalid/forge.git",
     live: undefined,
     god: undefined,
-    halls: undefined,
+    memberGod: undefined,
     archived: undefined,
   }
   const vault: Project = {
@@ -68,10 +67,6 @@ function buildSeedDocs(now: number): SeedDoc[] {
     archived: ago(500),
   }
 
-  const rooms: Room[] = [
-    { id: "r-hall", name: "Guild Hall", owner: "u-owner", members: ["u-owner", "u-guest"], gods: ["lantern", "forge"], at: ago(1200) },
-    { id: "r-old", name: "Old Hall", owner: "u-owner", members: ["u-owner"], gods: ["lantern"], at: ago(2000), archived: ago(300) },
-  ]
   const users: User[] = [
     { id: "u-owner", name: "Mario", email: "owner@example.com", role: "owner", at: ago(5000) },
     { id: "u-guest", name: "Elena", email: "elena@example.com", role: "guest", at: ago(4000) },
@@ -135,10 +130,9 @@ function buildSeedDocs(now: number): SeedDoc[] {
       events: [{ at: ago(10), what: "posted" }],
     },
     {
-      id: "q-l-arch-room", n: 10, project: "lantern", room: "r-old", title: "Archived room plan review", goal: "Old room plan.",
-      state: "asking", round: 1, at: ago(400),
-      plan: { summary: "Old plan.", tests: [], risks: [], assumed: [] },
-      events: [{ at: ago(400), what: "posted" }, { at: ago(390), what: "planned" }],
+      id: "q-l-help-wait", n: 10, project: "lantern", title: "Wait for earlier quest to clear", goal: "Resume once earlier quest lands.",
+      state: "stuck", help: { state: "waiting", n: 1, reasons: [], total: 1, after: 1 }, round: 1, at: ago(400),
+      events: [{ at: ago(400), what: "posted" }, { at: ago(390), what: "stuck", cause: "merge" }],
     },
     {
       id: "q-l-asking", n: 11, project: "lantern", title: "Add keyboard shortcut sheet", goal: "Show shortcuts on ?.",
@@ -181,12 +175,12 @@ function buildSeedDocs(now: number): SeedDoc[] {
       events: [{ at: ago(18), what: "posted" }, { at: ago(5), what: "leader", server: "south" }],
     },
     {
-      id: "q-f-room-run", n: 2, project: "forge", room: "r-hall", title: "Unify invoice PDF margins", goal: "Fix PDF margins.",
+      id: "q-f-run", n: 2, project: "forge", title: "Unify invoice PDF margins", goal: "Fix PDF margins.",
       state: "working", hero: "lead-2", round: 1, at: ago(24),
       events: [{ at: ago(24), what: "posted" }, { at: ago(8), what: "begun", n: 1, server: "north" }],
     },
     {
-      id: "q-f-room-ask", n: 3, project: "forge", room: "r-hall", title: "Approve tax receipt copy", goal: "Update tax receipt wording.",
+      id: "q-f-ask", n: 3, project: "forge", title: "Approve tax receipt copy", goal: "Update tax receipt wording.",
       state: "asking", round: 1, at: ago(17),
       plan: { summary: "Update wording on receipts.", tests: [], risks: [], assumed: [] },
       events: [{ at: ago(17), what: "posted" }, { at: ago(15), what: "planned" }],
@@ -203,7 +197,7 @@ function buildSeedDocs(now: number): SeedDoc[] {
 
     // Archived Vault: counts nowhere
     { id: "q-v-ask", n: 1, project: "vault", title: "Archived asking quest", goal: "Ignored.", state: "asking", round: 1, at: ago(600) },
-    { id: "q-v-run", n: 2, project: "vault", room: "r-hall", title: "Archived running quest", goal: "Ignored.", state: "working", round: 1, at: ago(600) },
+    { id: "q-v-run", n: 2, project: "vault", title: "Archived running quest", goal: "Ignored.", state: "working", round: 1, at: ago(600) },
   ]
 
   const tasks: Task[] = [
@@ -219,7 +213,7 @@ function buildSeedDocs(now: number): SeedDoc[] {
       check: { server: "south", thread: "th-l1-t2c", link: "", model: "atelier/reed:low", started: ago(5) },
     },
     {
-      id: "t-f2-1", quest: "q-f-room-run", n: 1, title: "Adjust page margins", brief: "Set 12mm margins.",
+      id: "t-f2-1", quest: "q-f-run", n: 1, title: "Adjust page margins", brief: "Set 12mm margins.",
       role: "builder", after: [], state: "running", tries: 1,
       run: { server: "north", thread: "th-f2-t1", link: "", model: "atelier/spark:medium", started: ago(8) },
     },
@@ -253,7 +247,6 @@ function buildSeedDocs(now: number): SeedDoc[] {
 
   const docs: SeedDoc[] = [
     ...([lantern, forge, vault]).map(doc => ({ kind: "project", doc })),
-    ...rooms.map(doc => ({ kind: "room", doc })),
     ...users.map(doc => ({ kind: "user", doc })),
     ...leaders.map(doc => ({ kind: "leader", doc })),
     ...quests.map(doc => ({ kind: "quest", doc })),
