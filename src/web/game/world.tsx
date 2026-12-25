@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useState } from "react"
 import { needsYou } from "../../status.ts"
 import type { Project, Quest, Room, Task } from "../../types.ts"
+import { openAdd } from "../add.tsx"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLive, type State } from "../live.ts"
 import { shortModel } from "../promises.tsx"
@@ -503,7 +504,7 @@ export function World({
             size="sm"
             icon={<ArtIcon name="plus" size={14} tone="dark" />}
             tip="Connect a new Git repository and wake its God."
-            onClick={() => (onAddWorkspace ? onAddWorkspace() : go("settings/add"))}
+            onClick={() => (onAddWorkspace ? onAddWorkspace() : openAdd())}
           >
             Add God
           </Button>

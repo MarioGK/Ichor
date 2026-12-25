@@ -471,8 +471,12 @@
 }
 
 .mn-ptab:disabled {
-  opacity: 0.4;
   cursor: default;
+}
+
+/* Only the icon is faded, so that the tab label stays readable. */
+.mn-ptab:disabled > :first-child {
+  opacity: 0.4;
 }
 
 .mn-ptab[aria-current="page"] {

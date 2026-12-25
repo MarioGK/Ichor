@@ -871,13 +871,6 @@ body[data-mp-open="1"] .panel {
   background: var(--ask);
   border-color: var(--text);
 }
-@media (prefers-color-scheme: light) {
-  .mp-limit-trigger.mp-limit-primary.mp-trigger,
-  .mp-limit-trigger.mp-limit-primary.mp-trigger[data-empty] {
-    color: #fff;
-    box-shadow: none;
-  }
-}
 @media (max-width: 640px), (pointer: coarse) {
   .mp-limit-trigger.mp-trigger,
   .mp-limit-trigger.mp-limit-primary.mp-trigger {

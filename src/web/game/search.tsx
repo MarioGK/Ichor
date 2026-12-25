@@ -6,6 +6,7 @@
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import type { Hit, HitKind } from "../../search.ts"
 import type { Project, Quest, Room } from "../../types.ts"
+import { addIsOpen, openAdd, parseRepoInput } from "../add.tsx"
 import { feel } from "../effects/feel.ts"
 import { onFound, order, useLive, type State } from "../live.ts"
 import { questPath } from "../ui.tsx"
@@ -210,8 +211,10 @@ export function buildLocalEntries(opts: {
   onNavigate: (dest: string) => void
   onOrder: (name: string, body: object) => boolean
   onQuota?: () => void
+  onAdd?: (prefill?: string) => void
 }): SearchEntry[] {
-  const { query, live, project, room, searchAll, onNavigate, onOrder, onQuota } = opts
+  const { query, live, project, room, searchAll, onNavigate, onOrder, onQuota, onAdd } = opts
+  const runAdd = (prefill?: string) => (onAdd ? onAdd(prefill) : openAdd(prefill))
   const guest = live.me?.role === "guest"
   const raw = query.trim()
   const qNorm = fold(raw)
@@ -325,8 +328,30 @@ export function buildLocalEntries(opts: {
       { id: "move:nav:servers", title: "Open Servers", snippet: "Base machines, load, active agents, rented machines and today's orders.", keywords: "open servers machines pool base load rented cpu", run: () => onNavigate("servers") },
       { id: "move:nav:quota", title: "Open Quota", snippet: "Check model limits and active fallbacks.", keywords: "open quota limits budget usage models", run: () => { if (onQuota) onQuota(); else if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("ichor:open-quota")) } },
       { id: "move:nav:settings", title: "Open Settings", snippet: "Device appearance, effects, sound, notifications and archived spaces.", keywords: "open settings preferences theme sound notifications", run: () => onNavigate("settings") },
-      { id: "move:nav:add-ws", title: "Add a workspace", snippet: "Connect a new Git repository and wake its God.", keywords: "add workspace new god repo repository clone", run: () => onNavigate("settings/add") },
+      { id: "move:nav:add-ws", title: "Add a workspace", snippet: "Connect a repository and start its God.", keywords: "add workspace new god repo repository clone", run: () => runAdd() },
     ]
+    if (!raw) {
+      out.push({
+        id: "move:nav:add-ws",
+        kind: "move",
+        title: "Add a workspace",
+        snippet: "Connect a repository and start its God.",
+        badge: "Move",
+        run: () => runAdd(),
+      })
+    } else {
+      const repo = parseRepoInput(raw)
+      if (repo) {
+        out.push({
+          id: "move:nav:add-repo",
+          kind: "move",
+          title: `Add ${repo.label}`,
+          snippet: "Look at this repository and add it as a workspace.",
+          badge: "Move",
+          run: () => runAdd(raw),
+        })
+      }
+    }
     for (const p of activeProjects) {
       navMoves.push(
         { id: `move:god:${p.id}`, title: `Open ${p.name}`, snippet: `Jump to ${p.name} chat and quest board.`, keywords: `open ${p.name} god chat workspace`, run: () => onNavigate(`w/${p.id}`) },
@@ -431,7 +456,7 @@ export function buildLocalEntries(opts: {
     { id: "set:device", title: "Device settings", snippet: "Notifications, effects strength and sound.", keywords: "settings device sound effects notifications voice", dest: "settings" },
     { id: "set:effects", title: "Effects & sound", snippet: "Adjust game feel strength (None, Calm, Strong, Wild) and audio.", keywords: "effects sound audio mute volume feel strength calm strong wild haptics", dest: "settings" },
     { id: "set:notify", title: "Notifications", snippet: "Push alerts when a quest needs you or goes live.", keywords: "notifications push alerts bell badge", dest: "settings" },
-    { id: "set:add", title: "Add a workspace", snippet: "Connect a Git repository to create a new God.", keywords: "add workspace repository git new god", ownerOnly: true, dest: "settings/add" },
+    { id: "set:add", title: "Add a workspace", snippet: "Connect a Git repository to create a new God.", keywords: "add workspace repository git new god", ownerOnly: true, dest: "" },
     { id: "set:archived", title: "Archived workspaces & rooms", snippet: "Restore archived workspaces or rooms.", keywords: "archived restore bring back hidden", ownerOnly: true, dest: "settings" },
     { id: "set:servers", title: "Servers & rented limits", snippet: "Manage own machines, Agent 37 renting, spend caps and sleep timers.", keywords: "servers machines rented agent37 budget limits cpu memory disk ssh", ownerOnly: true, dest: "servers" },
   ]
@@ -453,7 +478,7 @@ export function buildLocalEntries(opts: {
       snippet: s.snippet,
       marks: findMarks(s.snippet, raw),
       badge: "Setting",
-      run: () => onNavigate(s.dest),
+      run: () => (s.id === "set:add" ? runAdd() : onNavigate(s.dest)),
     })
   }
 
@@ -529,10 +554,11 @@ export function SearchPanel({ project, room, live: propLive, onOpenQuota }: Sear
   const listboxId = useId()
   const baseOptId = useId()
 
-  // Global Ctrl+K / Cmd+K (anywhere) and `/` (when not typing in a field).
+  // Global Ctrl+K / Cmd+K (anywhere) and `/` (when not typing in a field), unless Add workspace is open.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+        if (addIsOpen()) return
         e.preventDefault()
         if (isOpen) {
           inputRef.current?.focus()
@@ -541,6 +567,7 @@ export function SearchPanel({ project, room, live: propLive, onOpenQuota }: Sear
           openSearch()
         }
       } else if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && !isOpen) {
+        if (addIsOpen()) return
         const el = e.target as Element | null
         if (!el?.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) {
           e.preventDefault()
@@ -681,6 +708,10 @@ export function SearchPanel({ project, room, live: propLive, onOpenQuota }: Sear
         closeSearch(false)
         if (onOpenQuota) onOpenQuota()
         else if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("ichor:open-quota"))
+      },
+      onAdd: prefill => {
+        closeSearch(false)
+        openAdd(prefill)
       },
     })
 

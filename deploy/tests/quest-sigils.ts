@@ -26,6 +26,7 @@ import {
   isSubject,
   validateSigilChoice,
 } from "../../src/web/game/sigil/catalogue.ts"
+import { within } from "../pace.ts"
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`quest-sigils test failed: ${msg}`)
@@ -91,27 +92,27 @@ const expectedCombos = SUBJECT_IDS.length * ACT_IDS.length * GROUND_IDS.length
 assert(comboCount === expectedCombos, `expected ${expectedCombos} combos, got ${comboCount}`)
 
 // 4. Performance gate: 60 DIFFERENT sigils (mixing Core + Artist A + Artist B) in < 2 ms (both full & micro)
-const bench = (size: number) => {
+const bench = async (label: string, size: number) => {
   for (let w = 0; w < 5; w++) {
     for (let i = 0; i < 60; i++) {
       questSigil(SUBJECT_IDS[(i * 2) % SUBJECT_IDS.length]!, ACT_IDS[i % ACT_IDS.length]!, GROUND_IDS[i % 6]!, STATE_IDS[i % 4]!, { size })
     }
   }
-  const samples: number[] = []
-  for (let r = 0; r < 25; r++) {
-    const t0 = performance.now()
-    for (let i = 0; i < 60; i++) {
-      questSigil(SUBJECT_IDS[(i * 2) % SUBJECT_IDS.length]!, ACT_IDS[i % ACT_IDS.length]!, GROUND_IDS[i % 6]!, STATE_IDS[i % 4]!, { size })
+  return await within(label, 2, () => {
+    const samples: number[] = []
+    for (let r = 0; r < 25; r++) {
+      const t0 = performance.now()
+      for (let i = 0; i < 60; i++) {
+        questSigil(SUBJECT_IDS[(i * 2) % SUBJECT_IDS.length]!, ACT_IDS[i % ACT_IDS.length]!, GROUND_IDS[i % 6]!, STATE_IDS[i % 4]!, { size })
+      }
+      samples.push(performance.now() - t0)
     }
-    samples.push(performance.now() - t0)
-  }
-  samples.sort((a, b) => a - b)
-  return samples[Math.floor(samples.length / 2)]!
+    samples.sort((a, b) => a - b)
+    return samples[Math.floor(samples.length / 2)]!
+  })
 }
-const fullMs = bench(48)
-const microMs = bench(20)
-assert(fullMs < 2, `60 different full sigils took ${fullMs.toFixed(3)} ms (budget < 2 ms)`)
-assert(microMs < 2, `60 different micro sigils took ${microMs.toFixed(3)} ms (budget < 2 ms)`)
+const fullMs = await bench("60 different full sigils", 48)
+const microMs = await bench("60 different micro sigils", 20)
 
 // 5. Catalogue completeness, Leader prompt < 3,000 chars, validation, and EN/PT/DE chooseFor
 assert(LEADER_CATALOGUE.length < 3000, `LEADER_CATALOGUE is ${LEADER_CATALOGUE.length} chars (must be < 3000)`)
