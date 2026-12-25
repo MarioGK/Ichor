@@ -13,7 +13,7 @@ import { HIDDEN_NOTICE, type Target } from "./outbox.ts"
 import { Icon, type Route } from "./ui.tsx"
 import { drop, level, start, stop, taken, undo, useVoice, useWaiting, type Voice } from "./voice/take.ts"
 
-export type RecordingResult = { ok: boolean; text?: string } | void
+export type RecordingResult = { ok: boolean; text?: string; aborted?: boolean } | void
 export type DictationProps = {
   /** Stable key for this field (e.g. chat key, "quest <id> change", "tavern <project>"). */
   field: string
@@ -476,6 +476,7 @@ type ToggleState = {
 }
 
 const undoneFields = new Set<string>()
+const settledTakeIds = new Set<string>()
 
 function spliceText(s: Pick<TextSession, "prefix" | "lead" | "trail" | "suffix">, inserted: string): string {
   if (!inserted) return s.prefix + s.suffix
@@ -650,7 +651,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
     }
   }, [textarea])
 
-  const runUpload = useCallback(async (v: Voice, s: TextSession, mode: "done" | "later" | undefined): Promise<{ ok: boolean; text?: string }> => {
+  const runUpload = useCallback(async (v: Voice, s: TextSession, mode: "done" | "later" | undefined): Promise<{ ok: boolean; text?: string; aborted?: boolean }> => {
     const handler = onRecordingRef.current
     if (!handler || !v.recording || !v.name) return { ok: false }
     s.uploadStarted = true
@@ -659,13 +660,19 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
     try {
       const res = await handler(v.recording, v.name, mode)
       const ok = res === undefined ? true : res.ok
-      if (!mountedRef.current) return { ok, text: res ? res.text : undefined }
+      const aborted = !!res && !!res.aborted
+      if (!mountedRef.current) return { ok, text: res ? res.text : undefined, aborted }
       if (ok) {
         s.uploadOk = true
         s.uploadFailed = false
         setRetryUpload(false)
         setNote(prev => prev === "The upload did not get through." ? "" : prev)
         return { ok: true, text: res ? res.text : undefined }
+      }
+      if (aborted) {
+        s.uploadFailed = false
+        setRetryUpload(false)
+        return { ok: false, aborted: true }
       }
       s.uploadFailed = true
       setRetryUpload(true)
@@ -818,6 +825,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
   // Sync voice engine snapshots into field text, live screen-reader announcements, post-stop repair, and uploads.
   useEffect(() => {
     if (!voice) return
+    if (voice.state === "done" && settledTakeIds.has(voice.id)) return
 
     let s = sessionRef.current
     if (!s || s.takeId !== voice.id) {
@@ -854,6 +862,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
 
     if (voice.state === "done" && !s.settled) {
       s.settled = true
+      settledTakeIds.add(voice.id)
       const t = resolveTarget()
       if (voice.resumed) setNote("Your earlier dictation is ready.")
 
@@ -862,7 +871,9 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
           s.wholeHandled = true
           if (onRecordingRef.current && voice.recording && voice.name) {
             void runUpload(voice, s, undefined).then(res => {
-              if (!mountedRef.current || !res.ok) return
+              if (!mountedRef.current) return
+              if (res.aborted) { taken(voice.id); return }
+              if (!res.ok) return
               const returned = res.text?.trim()
               if (returned) {
                 applyPostStopRepair(voice, s!, [{ text: returned }], t)
@@ -889,7 +900,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
       // Attach recording for fields that hold files (Composer), and call taken() only once upload succeeds.
       if (onRecordingRef.current && voice.recording && voice.name && !s.uploadStarted && !s.sentEarly) {
         void runUpload(voice, s, "done").then(res => {
-          if (res.ok) taken(voice.id)
+          if (res.ok || res.aborted) taken(voice.id)
         })
       }
     }
@@ -1008,7 +1019,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
         sess.sentEarly = true
         rightAbortRef.current?.abort()
         void runUpload(v, sess, "later").then(res => {
-          if (res.ok) taken(v.id)
+          if (res.ok || res.aborted) taken(v.id)
         })
         return true
       },

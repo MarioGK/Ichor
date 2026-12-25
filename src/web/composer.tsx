@@ -44,7 +44,7 @@ holds.add(() => [...boxes.values()].some(b => b.files.some(f => !f.id && !f.erro
 const patch = (chat: string, key: string, x: Partial<File_>) => change(chat, { files: box(chat).files.map(f => f.key === key ? { ...f, ...x } : f) })
 
 /** Sends one file. The answer of the server may carry the words of a recording. */
-function upload(chat: string, target: Target, file: Blob, name: string, voice?: "done" | "later", done?: (res: { ok: boolean; text?: string }) => void) {
+function upload(chat: string, target: Target, file: Blob, name: string, voice?: "done" | "later", done?: (res: { ok: boolean; text?: string; aborted?: boolean }) => void) {
   const key = makeId(), type = file.type || "application/octet-stream"
   const x = new XMLHttpRequest()
   const where = target.room ? `room=${encodeURIComponent(target.room)}` : `project=${encodeURIComponent(target.project!)}`
@@ -54,6 +54,7 @@ function upload(chat: string, target: Target, file: Blob, name: string, voice?: 
   x.setRequestHeader("content-type", type)
   x.upload.onprogress = e => { if (e.lengthComputable) patch(chat, key, { part: e.loaded / e.total }) }
   const failed = (why: string) => { change(chat, { queued: false }); patch(chat, key, { error: why }); done?.({ ok: false }) }
+  x.onabort = () => done?.({ ok: false, aborted: true })
   x.onerror = () => failed("The upload did not get through.")
   x.onload = () => {
     let r: any

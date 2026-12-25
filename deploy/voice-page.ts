@@ -788,6 +788,7 @@ async function main() {
     await cdp1.waitFor("page reloaded", `!!document.querySelector(".say .voice-btn")`, 10_000)
     sttMode = "normal"
     await cdp1.waitFor("reloaded take resumed into draft", `document.querySelector(".say textarea").value.toLowerCase().includes("survived page reload")`, 15_000)
+    await cdp1.waitFor("reloaded take recording attached", `document.querySelectorAll(".tray li").length === 1 && !document.querySelector(".tray li i") && !document.querySelector(".tray li[data-wrong]")`, 8_000)
 
     // =========================================================================
     // TEST 5: "Send right away" ON sends automatically after stop
