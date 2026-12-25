@@ -365,7 +365,7 @@ try {
 
   // Guest refused look on workspace or non-member room.
   u1a.order("look", { project: alpha.id, at: Date.now() })
-  await u1a.until("guest refused workspace look", m => m.wrong === "Only the owner can do that.")
+  await u1a.until("guest refused workspace look", m => m.wrong === "There is no such workspace.")
   u1a.order("look", { room: side.id, at: Date.now() })
   await u1a.until("guest refused non-member room look", m => m.wrong === "There is no such room.")
 
