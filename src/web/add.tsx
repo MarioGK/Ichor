@@ -885,7 +885,7 @@ export function AddWorkspace() {
 
     {reposState.data && (!reposState.data.app || !!d.text.trim() && !visibleRepos.length) && (
       <div className="add-nokey">
-        <p className="add-hint">{reposState.data.app ? "Is it not in the list? Let the Ichor app use it." : "The Ichor app at GitHub lists your repositories here, without a key."}</p>
+        <p className="add-hint">{reposState.data.app ? "Is it not in the list? Let the Ichor app use it." : "The Ichor app at GitHub lists your repositories here."}</p>
         <Button kind="quiet" onClick={() => { closeAdd({ keepHistory: true, restoreFocus: false }); location.hash = "#settings/github" }}>Open GitHub settings</Button>
       </div>
     )}
