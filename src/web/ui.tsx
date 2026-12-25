@@ -22,6 +22,7 @@ const paths = {
   gear: "M12 2l3 3h4v4l3 3-3 3v4h-4l-3 3-3-3H5v-4l-3-3 3-3V5h4z M12 9l3 3-3 3-3-3z",
   out: "M10 5H4v15h15v-6 M14 4h6v6 M20 4l-9 9", file: "M6 3h9l4 4v14H6z M14 3v5h5",
   quests: "M5 21V3 M5 4h14l-4 4.5 4 4.5H5", chat: "M3 4h18v13h-9l-6 4v-4H3z", list: "M4 6h16M4 12h16M4 18h16",
+  map: "M12 3l9 9-9 9-9-9z M12 8.5L15.5 12 12 15.5 8.5 12z M12 3v3 M12 18v3 M3 12h3 M18 12h3",
 }
 export const Icon = ({ name, size = 18 }: { name: keyof typeof paths; size?: number }) =>
   <svg className="icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"><path d={paths[name]} /></svg>
@@ -209,13 +210,16 @@ export function Field({ value, save, lines, ...x }: { value: string; save: (v: s
 
 export type Route = { at: "home" | "menu" | "w" | "r" | "servers" | "settings"; id: string; view: string; quest: string; target?: string }
 let route: Route, from = ""
+export function parseRoute(hash: string): Route {
+  const [at = "", id = "", view = "", quest = "", ...rest] = hash.slice(1).split("/")
+  const target = rest.length ? rest.join("/") : undefined
+  return at === "w" || at === "r" ? { at, id, view: view || (at === "w" ? "atlas" : "chat"), quest, ...(target && { target }) }
+    : { at: at === "menu" || at === "servers" || at === "settings" ? at : "home", id: "", view: "", quest: "" }
+}
 function read(): Route {
   if (route && from === location.hash) return route
   from = location.hash
-  const [at = "", id = "", view = "", quest = "", ...rest] = from.slice(1).split("/")
-  const target = rest.length ? rest.join("/") : undefined
-  return route = at === "w" || at === "r" ? { at, id, view: view || "chat", quest, ...(target && { target }) }
-    : { at: at === "menu" || at === "servers" || at === "settings" ? at : "home", id: "", view: "", quest: "" }
+  return route = parseRoute(from)
 }
 const moved = (f: () => void) => (addEventListener("hashchange", f), () => removeEventListener("hashchange", f))
 export const useRoute = () => useSyncExternalStore(moved, read)

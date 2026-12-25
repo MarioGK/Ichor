@@ -358,7 +358,8 @@ try {
   const notePerson = god.wish(oldProject, { text: "Do something", by: "owner-ts" })
   god.apply(oldProject, undefined, [notePerson], { reply: "Which branch should I use", asks: true, notes: [{ id: notePerson.id.slice(-6), became: "answer" }] }, run)
   await push.flushOnce(Date.now() + 5_000, mockSend)
-  need(sent.length === 2 && sent.every(s => s.payload.tag === `chat-${oldProject.id}` && s.payload.url === `/#w/${oldProject.id}`), "Workspace asks push wrong.")
+  const askMsg = store.all("message").find(m => m.project === oldProject.id && m.from === "god" && m.text === "Which branch should I use")
+  need(askMsg && sent.length === 2 && sent.every(s => s.payload.tag === `chat-${oldProject.id}` && s.payload.url === `/#w/${oldProject.id}/chat/${askMsg.id}`), "Workspace asks push wrong.")
   sent.length = 0
 
   const noteNoAsk = god.wish(oldProject, { text: "Status?", by: "owner-ts" })
