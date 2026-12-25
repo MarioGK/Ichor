@@ -267,7 +267,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .gn-fold-chev {
-    transition: none;
+  :root:not([data-motion="anyway"]) {
+    .gn-fold-chev {
+      transition: none;
+    }
   }
 }
