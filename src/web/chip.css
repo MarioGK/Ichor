@@ -1,0 +1,361 @@
+/* Composer attachment tray and file chips.
+ * Uses only CSS variables from style.css so dark and light themes stay consistent.
+ * Higher selector specificity than `.tray` in style.css so it wins regardless of stylesheet order. */
+
+.say {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.say .write .icon-button,
+.say .write .send {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.say .write .rec {
+  min-width: 78px;
+  min-height: 44px;
+}
+
+.say .outbox-actions button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+@media (max-width: 759px), (pointer: coarse) {
+  .say .write textarea {
+    font-size: 16px;
+  }
+}
+
+/* Keep the phone tabbar hidden while focus moves between the writing box and tray buttons so taps never jump mid-touch. */
+@media (max-width: 759px) {
+  .app:has(.say:focus-within) .tabbar {
+    display: none;
+  }
+}
+
+.tray.chip-tray {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  align-items: start;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  max-height: min(300px, 38dvh);
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 1px;
+  scrollbar-width: thin;
+}
+
+.tray.chip-tray > li.chip {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0;
+  gap: 0;
+  border-radius: 4px;
+  background: var(--plate);
+  border: 1px solid var(--seam-2);
+  border-left: 2px solid var(--silver-mid);
+  overflow: hidden;
+  color: var(--text);
+}
+
+.tray.chip-tray > li.chip[data-kind="pdf"],
+.tray.chip-tray > li.chip[data-state="uploading"] {
+  border-left-color: var(--blood);
+}
+
+.tray.chip-tray > li.chip[data-warn="true"] {
+  border-color: color-mix(in srgb, var(--ask) 55%, var(--seam-2));
+  border-left: 3px solid var(--ask);
+}
+
+.tray.chip-tray > li.chip[data-wrong="true"] {
+  border-color: var(--ask);
+  border-style: dashed;
+  border-left: 3px solid var(--ask);
+}
+
+.chip-row {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.chip-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 50px;
+  padding: 6px 6px 6px 8px;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  color: var(--text);
+}
+
+button.chip-open {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  justify-content: flex-start;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+button.chip-open:hover {
+  background: var(--raise);
+  border-color: transparent;
+}
+
+button.chip-open:focus-visible {
+  outline: 2px solid var(--bright);
+  outline-offset: -2px;
+}
+
+.tray.chip-tray > li.chip .chip-thumb {
+  width: 36px;
+  height: 36px;
+  border-radius: 3px;
+  object-fit: cover;
+  flex: none;
+  display: block;
+  background: var(--raise);
+  border: 1px solid var(--seam);
+}
+
+.chip-icon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 3px;
+  display: grid;
+  place-items: center;
+  background: var(--raise);
+  border: 1px solid var(--seam);
+  color: var(--silver);
+}
+
+.chip-icon[data-kind="pdf"] {
+  color: var(--bright);
+  border-color: color-mix(in srgb, var(--blood) 50%, var(--seam));
+  background: var(--blood-soft);
+}
+
+.chip-icon[data-warn="true"] {
+  color: var(--ask);
+  border-color: color-mix(in srgb, var(--ask) 58%, var(--seam));
+  background: color-mix(in srgb, var(--ask) 12%, var(--raise));
+}
+
+.chip-svg {
+  flex: none;
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+
+.chip-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.chip-name {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text);
+}
+
+.chip-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 5px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.25;
+  color: var(--dim);
+}
+
+.chip-kind {
+  font-weight: 600;
+  color: var(--silver);
+  white-space: nowrap;
+}
+
+.chip-kind[data-warn="true"] {
+  color: var(--ask);
+}
+
+.chip-size {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chip-prog {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--bright);
+  white-space: nowrap;
+}
+
+.chip-mark {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 2px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  border: 1px solid color-mix(in srgb, var(--ask) 62%, var(--seam));
+  background: color-mix(in srgb, var(--ask) 14%, var(--plate));
+  color: var(--ask);
+  white-space: nowrap;
+}
+
+button.chip-remove {
+  flex: none;
+  width: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-left: 1px solid var(--seam);
+  border-radius: 0;
+  background: transparent;
+  color: var(--dim);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+button.chip-remove:hover {
+  background: var(--raise);
+  color: var(--text);
+  border-color: var(--seam);
+}
+
+button.chip-remove:focus-visible {
+  outline: 2px solid var(--bright);
+  outline-offset: -2px;
+}
+
+.chip-odd {
+  margin: 0;
+  padding: 5px 8px;
+  border-top: 1px solid color-mix(in srgb, var(--ask) 45%, var(--seam));
+  background: color-mix(in srgb, var(--ask) 10%, var(--plate));
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.chip-foot-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  padding: 5px 8px;
+  border-top: 1px solid color-mix(in srgb, var(--ask) 45%, var(--seam));
+  background: color-mix(in srgb, var(--ask) 10%, var(--plate));
+}
+
+.chip-error {
+  flex: 1 1 120px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--ask);
+  overflow-wrap: anywhere;
+}
+
+button.chip-retry {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--ask) 65%, var(--seam));
+  background: var(--plate);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+button.chip-retry:hover {
+  background: var(--raise);
+  border-color: var(--ask);
+}
+
+button.chip-retry:focus-visible {
+  outline: 2px solid var(--bright);
+  outline-offset: -2px;
+}
+
+.chip-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: color-mix(in srgb, var(--seam-2) 60%, transparent);
+  pointer-events: none;
+}
+
+.chip-bar > i {
+  display: block;
+  height: 100%;
+  background: var(--blood);
+  transition: width 0.16s linear;
+}
+
+/* Keep the tray comfortable even when an on-screen keyboard leaves little viewport height. */
+@media (max-height: 480px) {
+  .say {
+    margin-bottom: 4px;
+    gap: 4px;
+  }
+
+  .tray.chip-tray {
+    max-height: min(116px, 34dvh);
+    gap: 4px;
+    padding: 1px 1px 2px;
+  }
+
+  .chip-main {
+    min-height: 44px;
+    padding: 4px 6px 4px 7px;
+  }
+
+  .chip-odd,
+  .chip-foot-error {
+    padding: 4px 7px;
+  }
+}
