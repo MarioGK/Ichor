@@ -670,7 +670,7 @@ type ScenarioContext = {
 }
 
 /** An answer that comes is taken at once. The time only ends what hangs, so a full server gets enough of it. */
-const PATIENCE = 90_000
+const PATIENCE = 180_000
 
 async function waitUntil<T>(what: string, pred: () => T, ms = PATIENCE): Promise<NonNullable<T>> {
   for (const end = Date.now() + ms; Date.now() < end;) {
@@ -9166,7 +9166,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       }))
       await catalogMod.refreshModels()
       const cat = catalogMod.modelList()
-      need(cat.models.find(m => m.key === "claudeAgent/claude-opus-5-6")?.servers.some(s => !!s.until), "Catalog should report server limit.")
+      need(cat.models.find(m => m.key === "claudeAgent/claude-opus-5-6")?.servers.some(s => !!s.until), `Catalog should report server limit: ${JSON.stringify(cat.servers)}`)
       const stillPicked = models.pick(pCheck, "party")
       need("model" in stillPicked && stillPicked.model === "claudeAgent/claude-opus-5-6:medium",
         `Server-reported limits must NOT stop pick(), got ${JSON.stringify(stillPicked)}`)

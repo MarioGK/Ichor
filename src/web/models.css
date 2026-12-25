@@ -425,6 +425,15 @@
 .mp-read-at { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums }
 .mp-refresh { min-height: 32px; padding: 3px 9px; font-size: 12.5px }
 
+/* --- A low desktop window: the fixed parts give their room to the rows --- */
+
+@media (min-width: 641px) and (max-height: 520px) {
+  .mp-popover .mp-head { padding-block: 5px }
+  .mp-popover .mp-body { padding-block: 4px }
+  .mp-popover .mp-levels { padding-block: 6px; gap: 5px }
+  .mp-popover .mp-foot { padding-block: 2px }
+}
+
 /* --- Phone adjustments (<= 640px) & coarse touch --- */
 
 body[data-mp-open="1"] .page,
