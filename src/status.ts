@@ -1300,17 +1300,22 @@ function taskWaitsReason(t: Task, q: Quest, tasks: Task[]): string | undefined {
 export function taskSay(t: Task, q: Quest, tasks: Task[] = []): TaskSay {
   const title = clip(oneLine(t.plain ?? "") || oneLine(t.title), MAX_SENTENCE)
   const who = roleWords[t.role ?? "builder"]
-  const word = q.state === "delivered" || t.state === "done"
+  const proving = t.proofs?.some(p => p.state === "runs") ?? false
+  const word = q.state === "delivered"
     ? "Done"
     : q.state === "stopped"
       ? "Stopped"
-      : t.check && !t.check.ended
-        ? "Being checked"
-        : t.state === "running"
-          ? "At work"
-          : t.state === "stuck"
-            ? "Stuck"
-            : "Waiting"
+      : proving
+        ? "Being proven"
+        : t.state === "done"
+          ? "Done"
+          : t.check && !t.check.ended
+            ? "Being checked"
+            : t.state === "running"
+              ? "At work"
+              : t.state === "stuck"
+                ? "Stuck"
+                : "Waiting"
   const result = oneLine(t.result ?? "") ? clip(t.result!, MAX_SENTENCE) : firstSentence(t.summary, MAX_SENTENCE)
   const againText = taskAgainReason(t, q)
   const waitsText = taskWaitsReason(t, q, tasks)
