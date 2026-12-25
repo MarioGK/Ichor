@@ -6,7 +6,7 @@ import { mkdirSync } from "node:fs"
 import { open, rename, rm } from "node:fs/promises"
 import type { Me } from "./auth.ts"
 import { hide, hideAsync } from "./secret.ts"
-import { all, get, home, listen, newId, save, terrascale } from "./store.ts"
+import { all, get, home, listen, newId, saveQuiet, terrascale } from "./store.ts"
 import * as t3 from "./t3.ts"
 import type { AgentRole, AgentRun, AgentState, Change, GodTurn, Project, Quest, Run, Server, Task } from "./types.ts"
 
@@ -658,7 +658,7 @@ function saveQuestAgents(q: Quest, agents: KeptAgent[]) {
   try {
     const updated = { ...latest, agents: trimmed }
     prevQuests.set(q.id, snapQuest(updated))
-    save("quest", updated)
+    saveQuiet("quest", updated)
   } finally {
     savingSelf.delete(key)
   }
@@ -676,7 +676,7 @@ function saveProjectTurns(p: Project, turns: KeptTurn[]) {
   try {
     const updated = { ...latest, turns: kept }
     prevProjects.set(p.id, snapProject(updated))
-    save("project", updated)
+    saveQuiet("project", updated)
   } finally {
     savingSelf.delete(key)
   }

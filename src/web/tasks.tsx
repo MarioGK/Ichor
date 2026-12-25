@@ -4,8 +4,7 @@ import { taskSay } from "../status.ts"
 import type { Quest, Role, Run, Task } from "../types.ts"
 import { Markdown } from "./markdown.tsx"
 import { taskModel } from "./promises.tsx"
-import { Thread } from "./quest.tsx"
-import { Icon, safeLink, span, useNow } from "./ui.tsx"
+import { Icon, span, useNow } from "./ui.tsx"
 import { formatModel, RoleIcon } from "./way.tsx"
 
 export type TaskVisualState = "done" | "running" | "checking" | "waiting" | "stuck" | "stopped"
@@ -87,8 +86,6 @@ export const TaskList = memo(function TaskList({
         : undefined
       const model = taskModel(t)
       const isOpen = !!openDetails?.has(t.id)
-      const hasCheckLink = !!t.check && !!safeLink(t.check.link)
-      const hasBuilderLink = !!t.run && !!safeLink(t.run.link)
 
       return <li
         key={t.id}
@@ -159,7 +156,6 @@ export const TaskList = memo(function TaskList({
                 {t.commit && <div><dt>Commit</dt><dd><code>{t.commit}</code></dd></div>}
                 {t.after.length > 0 && <div><dt>After</dt><dd>{t.after.map(n => `#${n}`).join(", ")}</dd></div>}
                 {!!t.held?.length && <div><dt>Held for file</dt><dd>{t.held.map(h => `#${h.n} (${h.file})`).join(", ")}</dd></div>}
-                {hasBuilderLink && <div><dt>Builder thread</dt><dd><Thread run={t.run!} /></dd></div>}
               </dl>
 
               {t.check && <dl className="task-raw-facts task-raw-check">
@@ -167,7 +163,6 @@ export const TaskList = memo(function TaskList({
                 <div><dt>Check time</dt><dd><TaskElapsed run={t.check} now={now} /></dd></div>
                 {t.check.model && <div><dt>Check model</dt><dd><code title={t.check.model}>{formatModel(t.check.model)}</code></dd></div>}
                 {t.check.branch && <div><dt>Check branch</dt><dd><code>{t.check.branch}</code></dd></div>}
-                {hasCheckLink && <div><dt>Check thread</dt><dd><Thread run={t.check} /></dd></div>}
               </dl>}
 
               {!!t.files?.length && <div className="task-raw-block">

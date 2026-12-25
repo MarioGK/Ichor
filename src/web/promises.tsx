@@ -2,7 +2,7 @@
 import { Fragment, useEffect, useRef, useState } from "react"
 import type { LeftOver as LeftOverItem, Quest, Shot, Task } from "../types.ts"
 import { order, useRole } from "./live.ts"
-import { Icon, safeLink } from "./ui.tsx"
+import { Icon } from "./ui.tsx"
 
 /** Short readable form of provider/model:effort, e.g. "claude-opus-5-6, high". */
 export function shortModel(raw: string): string {
@@ -108,7 +108,6 @@ type LeftGroup = {
   singular: string
   plural: string
   count: number
-  links: { href: string; title: string }[]
 }
 
 function threadPhrase(why: string): [string, string] {
@@ -118,9 +117,9 @@ function threadPhrase(why: string): [string, string] {
 
 function worktreePhrase(why: string): [string, string] {
   if (/uncommitted|unpushed|not on origin|\.env|not saved/i.test(why)) return ["is not saved", "are not saved"]
-  if (/outside/i.test(why)) return ["is outside T3 Code", "are outside T3 Code"]
+  if (/outside/i.test(why)) return ["is outside the worktree folder", "are outside the worktree folder"]
   if (/locked/i.test(why)) return ["is locked", "are locked"]
-  if (/thread is not settled/i.test(why)) return ["waits for its thread", "wait for their threads"]
+  if (/thread is not settled/i.test(why)) return ["waits for its agent", "wait for their agents"]
   return ["was kept", "were kept"]
 }
 
@@ -131,22 +130,20 @@ function summarizeLeft(items: LeftOverItem[]): { groups: LeftGroup[]; detail: st
     if (item.kind === "thread") {
       const [singular, plural] = threadPhrase(item.why)
       const key = `thread:${item.server}:${singular}`
-      const g = byKey.get(key) ?? { key, kind: "thread", server: item.server, singular, plural, count: 0, links: [] }
+      const g = byKey.get(key) ?? { key, kind: "thread", server: item.server, singular, plural, count: 0 }
       g.count++
-      const href = safeLink(item.link)
-      if (href) g.links.push({ href, title: item.title ? `${item.title} (${item.thread})` : item.thread })
       byKey.set(key, g)
       lines.push(`${item.server}: ${item.title ? `${item.title} (${item.thread})` : item.thread} — ${item.why}`)
     } else if (item.kind === "worktree") {
       const [singular, plural] = worktreePhrase(item.why)
       const key = `worktree:${item.server}:${singular}`
-      const g = byKey.get(key) ?? { key, kind: "worktree", server: item.server, singular, plural, count: 0, links: [] }
+      const g = byKey.get(key) ?? { key, kind: "worktree", server: item.server, singular, plural, count: 0 }
       g.count++
       byKey.set(key, g)
       lines.push(`${item.server}: ${item.path} — ${item.why}`)
     } else {
       const key = `server:${item.server}`
-      const g = byKey.get(key) ?? { key, kind: "server", server: item.server, singular: "did not answer", plural: "did not answer", count: 0, links: [] }
+      const g = byKey.get(key) ?? { key, kind: "server", server: item.server, singular: "did not answer", plural: "did not answer", count: 0 }
       g.count++
       byKey.set(key, g)
       lines.push(`${item.server}: ${item.why}`)
@@ -173,12 +170,6 @@ export function LeftOver({ q }: { q: Quest }) {
       return <Fragment key={g.key}>
         {i > 0 && ", "}
         <span>{text}</span>
-        {g.links.map((l, j) => <Fragment key={l.href + j}>
-          {" "}
-          <a className="thread" href={l.href} target="_blank" rel="noreferrer" title={`Open ${l.title} in T3 Code`}>
-            {g.links.length === 1 ? "Thread" : `Thread ${j + 1}`}<Icon name="out" size={12} />
-          </a>
-        </Fragment>)}
       </Fragment>
     })}.
   </p>

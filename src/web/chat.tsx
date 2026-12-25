@@ -8,7 +8,7 @@ import { Markdown } from "./markdown.tsx"
 import { QuestCard, questPath } from "./quest.tsx"
 import { useJumpSeq } from "./search.tsx"
 import { SuggestionCard } from "./suggestion.tsx"
-import { clock, day, go, Icon, mark, needs, Person, safeLink, size, StateIcon, Tile } from "./ui.tsx"
+import { clock, day, go, Icon, mark, needs, Person, size, StateIcon, Tile } from "./ui.tsx"
 
 export type StateLineKind = "stuck" | "wait" | "asking" | "push" | "done"
 const STATE_LINE = /^(stuck|wait|asking|push|done)-/
@@ -235,7 +235,6 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       })}
       {thinking.map(({ p, run }) => <p key={p.id} className="thinking" role="status"><i /><i /><i />
         <span>{room ? `The God of ${p.name}` : "The God"} is reading{run.server ? `, on ${run.server}` : ""}</span>
-        {safeLink(run.link) && <a className="thread" href={safeLink(run.link)} target="_blank" rel="noreferrer">Thread<Icon name="out" size={12} /></a>}
       </p>)}
       {typing.length > 0 && <p className="typing" role="status">{typing.join(", ")} {typing.length === 1 ? "is" : "are"} typing</p>}
     </Scroll>

@@ -171,10 +171,8 @@ for (const q of quests) {
     need(countMatches(html, new RegExp(q.commit, "g")) === 1, `${tag}: commit must appear exactly once inside Details`)
   }
 
-  // Raw thread links and server names must NOT appear outside closed Details
-  need(!visible.includes('class="thread"'), `${tag}: thread link leaked outside closed Details`)
-  if (q.leader?.link) need(html.includes(q.leader.link), `${tag}: leader thread link missing inside Details`)
-  if (q.judge?.link) need(html.includes(q.judge.link), `${tag}: judge thread link missing inside Details`)
+  // External T3 Code thread links and mentions must NOT appear anywhere in the rendered page
+  need(!html.includes('class="thread"') && !/T3 Code|t3\.codes|t3\.example\.invalid/i.test(html), `${tag}: external T3 Code link or mention appeared in rendered HTML`)
 
   // Models must NOT appear outside closed Details (unless q.wants is asking the owner to choose a model)
   if (!q.wants) {
@@ -213,8 +211,8 @@ for (const q of quests) {
       }
       if (ts.waits) need(hasText(visible, ts.waits), `${tag}: waiting task ${t.n} missing wait reason: ${ts.waits}`)
       if (ts.again) need(hasText(visible, ts.again), `${tag}: retried task ${t.n} missing plain retry reason: ${ts.again}`)
-      if (t.run?.link) need(html.includes(t.run.link), `${tag}: task ${t.n} builder thread link missing in Details`)
-      if (t.check?.link) need(html.includes(t.check.link), `${tag}: task ${t.n} check thread link missing in Details`)
+      if (t.run?.link) need(!html.includes(t.run.link), `${tag}: task ${t.n} external builder link must not be rendered`)
+      if (t.check?.link) need(!html.includes(t.check.link), `${tag}: task ${t.n} external check link must not be rendered`)
     }
   }
 }
@@ -255,12 +253,12 @@ for (const q of quests) {
     ["done_means", t4.done_means],
     ["files[0]", longFile],
     ["run.branch", t4.run.branch],
-    ["run.link", t4.run.link],
   ]
   for (const [field, value] of hiddenRawValues) {
     need(!hasText(visible, value), `q-working-4: raw ${field} leaked outside closed Details: ${value}`)
     need(hasText(t4Details, value), `q-working-4: raw ${field} missing inside closed Details: ${value}`)
   }
+  need(!html.includes(t4.run.link), `q-working-4: external run.link must not appear in rendered HTML`)
 }
 
 // 2. Every kind of new try (fault, merge task/quest/other, limit, server, answer, repair, check) shows its plain reason,
@@ -362,13 +360,13 @@ for (const q of quests) {
     need(!visible.includes(`https://t3.example.invalid/builder-${s.n}`) && !visible.includes(`https://t3.example.invalid/check-${s.n}`) && !visible.includes('class="thread"'),
       `retry task ${s.n}: thread leaked outside closed Details`)
 
-    // Inside full HTML (Details), all raw fields must be present!
+    // Inside full HTML (Details), all raw fields (except external T3 links) must be present!
     need(html.includes(s.rawWhy), `retry task ${s.n}: raw why missing inside Details`)
     need(html.includes(`ichor/q99-${s.n}-abcde`), `retry task ${s.n}: builder branch missing inside Details`)
     need(html.includes(`ichor/q99-${s.n}-check`), `retry task ${s.n}: check branch missing inside Details`)
     need(html.includes(`deadbeef0000000000000000000000000000000${s.n}`), `retry task ${s.n}: commit missing inside Details`)
-    need(html.includes(`https://t3.example.invalid/builder-${s.n}`), `retry task ${s.n}: builder thread link missing inside Details`)
-    need(html.includes(`https://t3.example.invalid/check-${s.n}`), `retry task ${s.n}: check thread link missing inside Details`)
+    need(!html.includes(`https://t3.example.invalid/builder-${s.n}`), `retry task ${s.n}: external builder link must not be rendered`)
+    need(!html.includes(`https://t3.example.invalid/check-${s.n}`), `retry task ${s.n}: external check link must not be rendered`)
     need(html.includes(`component-${s.n}-with-a-very-long-filename.tsx`), `retry task ${s.n}: file missing inside Details`)
     need(html.includes(`Helper verified unit checks for task ${s.n}.`), `retry task ${s.n}: checked text missing inside Details`)
     need(html.includes(`Full technical summary for task ${s.n}.`), `retry task ${s.n}: full summary missing inside Details`)
@@ -546,7 +544,7 @@ for (const q of quests) {
   need(delivVisible.includes("Collapsed sections in light mode"), "delivered: missing proof pictures in hero")
   need(delivVisible.includes("Make collapsed sections stay closed on reload."), "delivered: missing owner's own words")
   need(!delivVisible.includes("Left over:"), "delivered: LeftOver must be inside closed Details")
-  need(delivHtml.includes("Left over:") && delivHtml.includes("https://t3.example.invalid/left"), "delivered: LeftOver missing inside Details")
+  need(delivHtml.includes("Left over:") && delivHtml.includes("1 thread on north still runs something") && !delivHtml.includes("https://t3.example.invalid/left") && !/T3 Code/i.test(delivHtml), "delivered: LeftOver missing or leaked T3 Code link inside Details")
   need(delivHtml.includes("Always verify storage access in try/catch.") && delivHtml.includes("Safe storage"), "delivered: What was learned missing inside Details")
   need(delivHtml.includes("Steady (3/5)"), "delivered: Hardness missing inside Details")
   need(countMatches(delivHtml, /Reloaded page and confirmed collapsed state persisted\./g) === 1, "delivered: Judge evidence must appear once")
