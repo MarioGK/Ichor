@@ -1,0 +1,84 @@
+/** A model that has nothing left: Ichor reads when it is back, goes on with another one, and never lets all work stand still. */
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { Project } from "../../src/types.ts"
+
+const home = mkdtempSync(join(tmpdir(), "ichor-limits-"))
+process.env.ICHOR_HOME = home
+process.env.ICHOR_TEST = "1"
+const { clearLimits, limited, limitHit, pick, resetAt, spent } = await import("../../src/models.ts")
+
+function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what) }
+const MIN = 60_000, now = Date.now()
+
+// 1. The end of the limit, in the words of the models.
+const cases: [string, number | undefined][] = [
+  ["⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 14s.", 14_000],
+  ["Individual quota reached. Resets in 43m44s", 43 * MIN + 44_000],
+  ["Usage limit reached. Resets in 2 hours and 5 minutes.", 125 * MIN],
+  ["Quota exceeded, resets in 4d 3h", (4 * 24 + 3) * 60 * MIN],
+  ["429 Too many requests. Please try again in 1.5 minutes", 90_000],
+  ["rate limit: retry after 30 seconds", 30_000],
+  [`Claude AI usage limit reached|${Math.floor(now / 1000) + 600}`, 600_000],
+  [`Limit reached. It resets at ${new Date(now + 20 * MIN).toISOString()}.`, 20 * MIN],
+  ["You have reached your quota for this period.", undefined],
+  ["overloaded", undefined],
+  ["It resets in a while", undefined],
+]
+for (const [said, ms] of cases) {
+  const at = resetAt(said, now)
+  need(ms === undefined ? at === undefined : at !== undefined && Math.abs(at - now - ms) <= 1_000, `"${said}": expected ${ms}, got ${at === undefined ? at : at - now}`)
+}
+need(resetAt(`limit reached|${Math.floor(now / 1000) - 600}`, now) === undefined, "An end in the past must not count")
+
+// 2. The real end counts, also when a guess stood there before. Without a word: 5 minutes, and longer only when it is hit again.
+const neon = "antigravity/neon", left = (m: string) => (limited.get(m) ?? 0) - Date.now()
+spent(neon)
+need(left(neon) > 4 * MIN && left(neon) <= 5 * MIN, `First guess must be 5 minutes, got ${left(neon)}`)
+spent(neon); spent(neon)
+need(left(neon) <= 5 * MIN, "Several agents that meet the same limit are one hit")
+spent(neon, "Resets in 14s.")
+need(left(neon) > 14_000 && left(neon) <= 30_000, `What the model says must win over the guess, got ${left(neon)}`)
+spent(neon, "Resets in 40m")
+need(left(neon) > 39 * MIN && left(neon) < 41 * MIN, "A later end must count too")
+clearLimits()
+for (const want of [5, 10, 20, 30, 30]) {
+  spent(neon)
+  need(Math.abs(left(neon) - want * MIN) < 5_000, `Guesses must grow to ${want} minutes, got ${left(neon) / MIN}`)
+  limited.set(neon, Date.now() - 1)
+}
+clearLimits()
+
+// 3. "Go on with another model" does so, and the work stands still only when really nothing is left.
+const p = { id: "p", name: "Lantern", url: "", branch: "main", rule: "any", servers: [], push: "ask", fallback: "auto", models: { god: "claude/opus:medium", leader: "claude/opus:high", party: neon, judge: "claude/opus:high", helper: "claude/haiku:low" } } as unknown as Project
+const model = (x: ReturnType<typeof pick>) => ("model" in x ? x.model : `waits: ${x.wait}`)
+need(model(pick(p, "party")) === neon, "The chosen model comes first")
+spent(neon, "Resets in 10m")
+need(model(pick(p, "party")) === "claude/opus:high", `Without any allowed model it borrows one of the workspace, got ${model(pick(p, "party"))}`)
+const chosen = { ...p, allowed: { party: ["claude/sonnet:medium"] } } as Project
+need(model(pick(chosen, "party")) === "claude/sonnet:medium", "What the owner allowed comes before anything borrowed")
+spent("claude/sonnet:medium", "Resets in 10m")
+need(model(pick(chosen, "party")).startsWith("waits"), "Where the owner named the models, only those are used")
+need(model(pick({ ...p, fallback: "ask" } as Project, "party")).startsWith("waits"), "With Ask me nothing is borrowed")
+for (const m of ["claude/opus:high", "claude/opus:medium"]) spent(m, "Resets in 10m")
+need(model(pick(p, "party")).startsWith("waits"), "When everything is used up it waits")
+clearLimits()
+need(model(pick(p, "party")) === neon, "When the limit is over the chosen model is back")
+
+// 4. What T3 Code really answered on 25 December counts as a limit.
+need(limitHit({ state: "failed", text: "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 14s.\n", why: "You have reached your Antigravity quota for this period.", link: "" }), "The words of Antigravity must count as a limit")
+
+// 5. Pictures: a task that needs one as proof can always give it, however many the quest has already.
+const { angelRoom, MOST_SHOTS, taskRoom } = await import("../../src/proof.ts")
+const shots: { by: string; n?: number }[] = []
+const kept: number[] = []
+for (let n = 1; n <= 12; n++) { const room = taskRoom(shots, n); kept.push(room); for (let i = 0; i < room; i++) shots.push({ by: "builder", n }) }
+need(kept.join() === "3,2,1,1,1,1,1,1,1,1,1,1", `Every task must have room for a picture, got ${kept.join()}`)
+need(taskRoom(shots, 1) === 0, "A task that has its pictures gets no more")
+need(angelRoom(shots) === 3 && angelRoom([]) === 8, "The Angel always has room for 3 pictures")
+need(taskRoom(Array.from({ length: MOST_SHOTS }, () => ({ by: "judge" })), 1) === 0, "There must be an end")
+
+rmSync(home, { recursive: true, force: true })
+console.log("All limit checks passed (real end read, guesses grow from 5 to 30 min, another model takes over, nothing borrowed against the owner's choice).")
+process.exit(0)

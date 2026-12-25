@@ -59,11 +59,26 @@ export function renderSvg(viewBox: string, shapes: readonly Shape[], opts: Sigil
   return `<svg ${attrs.join(" ")}>${body}</svg>`
 }
 
+/** The one colour of an icon. The owner: "I want the icons to be only white, not multi color." On a light page that is near black. */
+const ICON_COLOR: Record<SigilTone, string> = { dark: "#f4f5f8", light: "#15171d", mono: "currentColor", dim: "#8b93a3" }
+
+/** An icon in one colour: every part of it solid, and the black parts cut out as real holes. */
+export function renderIcon(viewBox: string, shapes: readonly Shape[], opts: SigilOpts = {}): string {
+  const color = ICON_COLOR[opts.tone ?? "dark"]
+  const attrs: string[] = [`xmlns="http://www.w3.org/2000/svg"`, `viewBox="${viewBox}"`]
+  if (opts.size !== undefined) attrs.push(`width="${opts.size}"`, `height="${opts.size}"`)
+  if (opts.className) attrs.push(`class="${esc(opts.className)}"`)
+  if (opts.label) attrs.push(`role="img"`, `aria-label="${esc(opts.label)}"`)
+  else attrs.push(`aria-hidden="true"`)
+  const path = ([, d, eo]: Shape, fill: string) => `<path d="${d}"${fill ? ` fill="${fill}"` : ""}${eo ? ` fill-rule="evenodd"` : ""}/>`
+  if (!shapes.some(x => x[0] === "k")) return `<svg ${attrs.join(" ")}><g fill="${color}">${shapes.map(x => path(x, "")).join("")}</g></svg>`
+  const side = viewBox.split(" ")[2]
+  return `<svg ${attrs.join(" ")}><mask id="k" maskUnits="userSpaceOnUse" x="0" y="0" width="${side}" height="${side}">${shapes.map(x => path(x, x[0] === "k" ? "#000" : "#fff")).join("")}</mask><path d="M0 0H${side}V${side}H0Z" fill="${color}" mask="url(#k)"/></svg>`
+}
+
 // ============================================================================
 // 1. CORE UI ICONS (24x24 grid — 23 core icons + 10 game-kit Glyphs = 33)
-//    Rule: Quiet action/chrome icons are PURE CUT SILVER (zero red).
-//    Arterial red appears ONLY where something is on, alive, active, or recording,
-//    and varies by form (edge, bar, blade, glow, pulse — never a habit diamond).
+//    Rule: one colour, white (near black on a light page). The parts below are drawn solid and "k" is a hole.
 //    Settings uses `gear` (wrench removed).
 // ============================================================================
 
@@ -314,7 +329,7 @@ export const UI_ICON_NAMES = Object.keys(UI_SHAPES) as UiIconName[]
 
 /** Renders one of the 33 core forged UI icons on a 24x24 grid. */
 export function uiIcon(name: UiIconName, opts?: SigilOpts): string {
-  return renderSvg("0 0 24 24", UI_SHAPES[name], opts)
+  return renderIcon("0 0 24 24", UI_SHAPES[name], opts)
 }
 
 // ============================================================================
@@ -389,7 +404,7 @@ export const QUEST_STATE_NAMES = Object.keys(QUEST_STATE_SHAPES) as QuestStateNa
 
 /** Renders one of the 6 Quest State emblems on a 64x64 grid. */
 export function questState(state: QuestStateName, opts?: SigilOpts): string {
-  return renderSvg("0 0 64 64", QUEST_STATE_SHAPES[state], opts)
+  return renderIcon("0 0 64 64", QUEST_STATE_SHAPES[state], opts)
 }
 
 // ============================================================================
@@ -438,7 +453,7 @@ export const STEP_NAMES = Object.keys(STEP_SHAPES) as StepName[]
 
 /** Renders one of the 5 Quest Step emblems on a 64x64 grid. */
 export function stepEmblem(step: StepName, opts?: SigilOpts): string {
-  return renderSvg("0 0 64 64", STEP_SHAPES[step], opts)
+  return renderIcon("0 0 64 64", STEP_SHAPES[step], opts)
 }
 
 // ============================================================================
@@ -520,7 +535,7 @@ export const CLASS_CREST_NAMES = Object.keys(CLASS_CREST_SHAPES) as ClassCrestNa
 
 /** Renders one of the 6 Class Crests on a 64x64 grid. */
 export function classCrest(cls: ClassCrestName, opts?: SigilOpts): string {
-  return renderSvg("0 0 64 64", CLASS_CREST_SHAPES[cls], opts)
+  return renderIcon("0 0 64 64", CLASS_CREST_SHAPES[cls], opts)
 }
 
 // ============================================================================

@@ -608,8 +608,11 @@ export async function godStep(project_: Project) {
 }
 
 /** Says once for each waiting message why nothing happens. The message stays on the board. */
-function waits(p: Project, m: Note, why: string) {
-  tellChat(`waits-${m.id}-${Bun.hash(why).toString(36)}`, p.id, `I cannot read your message yet: ${why.slice(0, 500)} It is safe on my board.`, { room: m.room })
+function waits(p: Project, m: Note, why: string, owner = false) {
+  tellChat(`waits-${m.id}-${Bun.hash(why).toString(36)}`, p.id, `I cannot read your message yet: ${why.slice(0, 500)} It is safe on my board.`, {
+    room: m.room,
+    ...(owner && { asks: true, about: m.id }),
+  })
 }
 
 export function godFailed(p: Project, why: string) {
@@ -712,7 +715,10 @@ async function starting(p: Kept) {
   const lineAtStart = freshId(p, room)
   const changed = () => freshId(p, room) !== lineAtStart
   const chosen = pick(p, "god")
-  if ("wait" in chosen) return waits(p, first, chosen.wait)
+  if ("wait" in chosen) {
+    const owner = chosen.cause === "owner" && (!chosen.wants || chosen.wants.models.some(m => m.until === undefined))
+    return waits(p, first, chosen.wait, owner)
+  }
 
   const old = (room ? p.halls?.[room] : p.god) as KeptRun | undefined
   const server = old && get("server", old.server)
@@ -760,7 +766,7 @@ async function starting(p: Kept) {
     }
   }
   const s = place(p)
-  if ("full" in s) return void (s.full !== "The servers are being measured." && waits(p, first, s.full))
+  if ("full" in s) return void (s.full !== "The servers are being measured." && waits(p, first, s.full, s.cause === "owner"))
   const [files, folder] = await Promise.all([
     bring(s, media),
     room ? Promise.resolve(emptyFolder()) : home.snapshotFor(p),
@@ -788,7 +794,7 @@ async function starting(p: Kept) {
     setTurn(p, room, { ...run, told: built.told, turn: carriedTurn }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
   } catch (e) {
     if (changed() || project(p.id)?.archived) return
-    if (/limit|quota/i.test(e instanceof Error ? e.message : "")) spent(chosen.model)
+    if (/limit|quota/i.test(e instanceof Error ? e.message : "")) spent(chosen.model, e instanceof Error ? e.message : "")
     throw e
   }
 }
@@ -796,6 +802,7 @@ async function starting(p: Kept) {
 type Answer = {
   reply?: unknown
   asks?: unknown
+  answers?: unknown
   notes?: unknown
   quests?: unknown
   steer?: unknown
@@ -1247,7 +1254,7 @@ async function reading(p: Kept) {
   }
   // A model with nothing left and a server that is gone are not the fault of the notes.
   if (limitHit(l)) {
-    spent(run.model)
+    spent(run.model, `${l.why ?? ""} ${l.text}`)
     const carried = run.turn ? { ...run.turn, pending: undefined } : undefined
     return setTurn(now, room, { ...done, told: undefined, turn: undefined }, undefined, carried ? { lane, turn: carried } : undefined)
   }
@@ -1730,7 +1737,10 @@ function applyStep(
   }
 
   const fromPerson = notePool.some(m => !otherGodNote(m))
-  const asks = !fromPerson ? false : typeof a.asks === "boolean" ? a.asks : undefined
+  const asks = fromPerson && a.asks === true
+  const answers = asks
+    ? [...new Set(list(a.answers, 10).map(x => clean(x, 30).replace(/\s+/g, " ").trim()).filter(Boolean))].slice(0, 2)
+    : []
   const allSaved = turn.done.saved ?? []
   const newlySavedIds = new Set(newlySaved.map(s => s.id))
   const savedWithState = allSaved.map(s => newlySavedIds.has(s.id) ? s : { ...s, ...home.saveState(s.id) })
@@ -1749,7 +1759,8 @@ function applyStep(
       room,
       from: "god",
       text: finalReply,
-      ...(asks !== undefined && { asks }),
+      asks,
+      ...(answers.length > 0 && { answers }),
       ...(savedWithState.length && !room && { saved: savedWithState }),
       at: Math.max(Date.now(), freshAt(p, room)),
     })

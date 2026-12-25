@@ -1806,8 +1806,9 @@ function buildStateLabel(
     if (q.state === "stopped") return { state: "Stopped", tone: "calm" }
     return { state: "Archived", tone: "calm" }
   }
-  if (!opts.guest && q.wants && q.state !== "delivered" && q.state !== "stopped") {
-    return { state: "Choose model", tone: "you" }
+  if (!opts.guest && q.wants && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused") {
+    // With every model at its limit there is nothing to choose: it goes on by itself.
+    return q.wants.models.some(m => m.until === undefined) ? { state: "Choose model", tone: "you" } : { state: "Waiting", tone: "wait" }
   }
   switch (q.state) {
     case "posted":
