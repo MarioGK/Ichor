@@ -796,7 +796,7 @@ try {
   {
     await apiQuest("q-quill-push", "pause")
     await setViewport(390, 844, true, "dark")
-    await evalPage(`location.hash = "#w/lantern"`)
+    await evalPage(`location.hash = "#w/lantern/chat"`)
     await waitFor(`document.querySelector(".app[data-view=chat]")`, "phone chat view")
     await evalPage(`location.hash = "#menu"`)
     await waitFor(`document.querySelector(".app[data-view=menu]")`, "phone menu opened")
@@ -809,7 +809,7 @@ try {
     eq((await readRail()).gods.map(x => x.name).join(","), "Cinder Notes,Lantern,Bramble,Quill Accounting", "phone menu must stay steady while open")
 
     // Leave #menu and reopen it -> order is now refreshed with Quill in urgent group!
-    await evalPage(`location.hash = "#w/lantern"`)
+    await evalPage(`location.hash = "#w/lantern/chat"`)
     await waitFor(`document.querySelector(".app[data-view=chat]")`, "left phone menu")
     await evalPage(`location.hash = "#menu"`)
     await waitFor(`document.querySelector(".app[data-view=menu]")`, "reopened phone menu")

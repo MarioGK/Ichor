@@ -4,6 +4,7 @@
  * - Reply line above the writing box
  * - A sent reply with its reply line
  * - Lit-up original message after tapping a reply line (phone & desktop, dark & light)
+ * - The "New since your last visit" line with its "To the end" button (phone & desktop, dark & light)
  * - The list of Gods with urgent, working, delivered, and quiet workspaces
  *
  * Usage: bun deploy/follow-shots.ts [folder]
@@ -28,7 +29,7 @@ const now = Date.now()
 const ago = (min: number) => now - min * 60_000
 
 const docs: SeedDoc[] = [
-  { kind: "user", doc: { id: "owner", name: "Nora", email: "nora@example.invalid", role: "owner", at: ago(1000) } },
+  { kind: "user", doc: { id: "owner", name: "Nora", email: "nora@example.invalid", role: "owner", at: ago(1000), looked: { "w:lantern": ago(1), "w:bramble": ago(40) } } },
   { kind: "user", doc: { id: "guest-1", name: "Owen", email: "owen@example.invalid", role: "guest", at: ago(900) } },
   // 4 invented workspaces covering urgent, working, delivered, and quiet
   {
@@ -135,8 +136,34 @@ const docs: SeedDoc[] = [
       at: ago(24),
     },
   },
-  // Messages for other Gods
-  { kind: "message", doc: { id: "m-bramble", project: "bramble", from: "god", text: "Two tasks are running on the north server.", at: ago(18) } },
+  // Messages for other Gods (Bramble has read history + 14 unread messages so it opens at the blood-red line with "To the end")
+  ...Array.from({ length: 6 }, (_, i): SeedDoc => ({
+    kind: "message",
+    doc: {
+      id: `m-bramble-old-${i + 1}`,
+      project: "bramble",
+      from: i % 2 === 0 ? "you" : "god",
+      ...(i % 2 === 0 ? { by: "owner" } : {}),
+      text: i === 5
+        ? "Offline sync cache looks solid now — I will start on the plain-text exporter next."
+        : `Earlier reading note ${i + 1} on offline sync and export layout.`,
+      at: ago(50 - i * 2),
+    },
+  })),
+  ...Array.from({ length: 14 }, (_, i): SeedDoc => ({
+    kind: "message",
+    doc: {
+      id: `m-bramble-new-${i + 1}`,
+      project: "bramble",
+      from: "god",
+      text: i === 0
+        ? "Two tasks are running on the north server: syncing the offline reading list and wiring plain-text export."
+        : i === 13
+          ? "Finished the draft export check; waiting for the second build to settle."
+          : `Update ${i + 1}: verified offline queue replay and compact export headers across dark and light screens.`,
+      at: ago(38 - i * 2),
+    },
+  })),
   { kind: "message", doc: { id: "m-cinder", project: "cinder", from: "you", by: "owner", text: "Please add plain-text export.", at: ago(25) } },
   { kind: "message", doc: { id: "done-q-cinder-done-0-0-bbb", project: "cinder", from: "god", quest: "q-cinder-done", text: "Delivered Export plain notes.", at: ago(12) } },
   { kind: "message", doc: { id: "m-quill", project: "quill", from: "you", by: "owner", text: "Keep ledger columns aligned to the right.", at: ago(55) } },
@@ -152,9 +179,9 @@ const written: string[] = []
 try {
   const page = await browser.newPage({ width: 1440, height: 900, mobile: false, theme: "dark" })
   await page.goto(`${ichor.url}/open/${encodeURIComponent(ichor.key)}`)
-  await page.waitFor(`document.querySelector(".rail-list .row-chat") && document.querySelector(".say textarea")`, "app ready")
-  await page.eval(`location.hash = "#w/lantern"`)
-  await page.waitFor(`document.querySelector('.item[data-msg="m-l-4"]')`, "Lantern messages loaded")
+  await page.waitFor(`document.querySelector(".rail-list .row-chat")`, "app ready")
+  await page.eval(`location.hash = "#w/lantern/chat"`)
+  await page.waitFor(`document.querySelector('.item[data-msg="m-l-4"]') && document.querySelector(".say textarea")`, "Lantern messages loaded")
 
   // Start a reply to m-l-2 so the reply line above the composer is visible in every chat screenshot
   await page.eval(`document.querySelector('.item[data-msg="m-l-2"]').focus()`)
@@ -182,7 +209,7 @@ try {
   // 3 & 4. Phone 390px chat (dark & light): sent reply + held message with hold bar + composer reply line
   for (const theme of ["dark", "light"] as const) {
     await page.setViewport({ width: 390, height: 844, mobile: true, theme })
-    await page.eval(`location.hash = "#w/lantern"`)
+    await page.eval(`location.hash = "#w/lantern/chat"`)
     await page.waitFor(`document.querySelector('.item[data-msg="m-l-3"]')`, `phone chat (${theme})`)
     await Bun.sleep(100)
     const holdPos = await page.eval<{ x: number; y: number }>(`(() => {
@@ -206,7 +233,7 @@ try {
   await page.mouseMove(10, 10)
   for (const theme of ["dark", "light"] as const) {
     await page.setViewport({ width: 1440, height: 900, mobile: false, theme })
-    await page.eval(`location.hash = "#w/lantern"`)
+    await page.eval(`location.hash = "#w/lantern/chat"`)
     await page.waitFor(`document.querySelector('.item[data-msg="m-l-3"] .reply-quote-btn')`, `jump desktop ready (${theme})`)
     await Bun.sleep(80)
     const qPos = await page.eval<{ x: number; y: number }>(`(() => {
@@ -227,7 +254,7 @@ try {
   // 7 & 8. Lit-up original after jumping via reply line — phone 390px (dark & light)
   for (const theme of ["dark", "light"] as const) {
     await page.setViewport({ width: 390, height: 844, mobile: true, theme })
-    await page.eval(`location.hash = "#w/lantern"`)
+    await page.eval(`location.hash = "#w/lantern/chat"`)
     await page.waitFor(`document.querySelector('.item[data-msg="m-l-3"] .reply-quote-btn')`, `jump phone ready (${theme})`)
     await Bun.sleep(80)
     const qPos = await page.eval<{ x: number; y: number }>(`(() => {
@@ -244,7 +271,29 @@ try {
     written.push(file)
   }
 
-  // 9 & 10. Phone 390px Gods list (dark & light): urgent, working, delivered, quiet
+  // 9 & 10. "New since your last visit" line with "To the end" button — desktop 1440px (dark & light)
+  await page.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
+  await page.eval(`location.hash = "#w/bramble/chat"`)
+  await page.waitFor(`document.querySelector(".new-line") && document.querySelector(".fresh")`, "unread line + button ready on desktop")
+  for (const theme of ["dark", "light"] as const) {
+    await page.setViewport({ width: 1440, height: 900, mobile: false, theme })
+    await Bun.sleep(100)
+    const file = join(outDir, `follow-unread-desktop-${theme}.png`)
+    await page.screenshot(file)
+    written.push(file)
+  }
+
+  // 11 & 12. "New since your last visit" line with "To the end" button — phone 390px (dark & light)
+  for (const theme of ["dark", "light"] as const) {
+    await page.setViewport({ width: 390, height: 844, mobile: true, theme })
+    await page.waitFor(`document.querySelector(".new-line") && document.querySelector(".fresh")`, `unread line + button on phone (${theme})`)
+    await Bun.sleep(100)
+    const file = join(outDir, `follow-unread-phone-${theme}.png`)
+    await page.screenshot(file)
+    written.push(file)
+  }
+
+  // 13 & 14. Phone 390px Gods list (dark & light): urgent, working, delivered, quiet
   for (const theme of ["dark", "light"] as const) {
     await page.setViewport({ width: 390, height: 844, mobile: true, theme })
     await page.eval(`location.hash = "#menu"`)

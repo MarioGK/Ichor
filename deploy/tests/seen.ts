@@ -1,13 +1,17 @@
 /**
- * Checks for unread-mark rules (`src/web/seen.ts`) and live store mark/older handling (`src/web/live.ts`).
- * Pure + stub-WebSocket checks (no browser). A later task can append browser checks at the bottom.
+ * Checks for unread-mark rules (`src/web/seen.ts`), live store mark/older handling (`src/web/live.ts`),
+ * and headless Chromium two-device browser checks for "New since your last visit".
  */
+import { Database } from "bun:sqlite"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
+import { defaults as rentDefaults } from "../../src/elastic.ts"
 import { lookKey } from "../../src/reply.ts"
 import type { Message, User } from "../../src/types.ts"
+import { project as sampleProject } from "../made-up.ts"
+import { findChromium, startBrowser, startIchor, type SeedDoc } from "../page.ts"
 import {
   chatMark,
   createLookState,
@@ -390,6 +394,20 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
   }
 
   const g = globalThis as Record<string, unknown>
+  const savedGlobals: Record<string, unknown> = {
+    location: g.location,
+    addEventListener: g.addEventListener,
+    window: g.window,
+    document: g.document,
+    WebSocket: g.WebSocket,
+    fetch: g.fetch,
+  }
+  const restoreGlobals = () => {
+    for (const [k, v] of Object.entries(savedGlobals)) {
+      if (v === undefined) delete g[k]
+      else g[k] = v
+    }
+  }
   g.location = { protocol: "http:", host: "127.0.0.1:1", reload() {} }
   g.addEventListener = (ev: string, fn: () => void) => addMap(winListeners, ev, fn)
   g.window = { addEventListener: g.addEventListener }
@@ -401,6 +419,7 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
   g.WebSocket = FakeWebSocket
   g.fetch = async () => new Response(null, { status: 200 })
 
+  try {
   const live = await import("../../src/web/live.ts")
   eq(sockets.length, 1, "live.ts opens one stub WebSocket on import")
   const ws1 = sockets[0]!
@@ -653,6 +672,706 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
   unsubOlder()
   live.clearWrong()
   live.clearNotice()
+  } finally {
+    restoreGlobals()
+  }
 }
 
-console.log("seen.ts passed (pure rules + live store).")
+// ============================================================================
+// 9. Headless Chromium two-device checks ("New since your last visit")
+// ============================================================================
+
+const chromeBin = findChromium()
+if (!chromeBin) {
+  console.log("seen.ts passed (pure rules + live store; Chromium not installed, skipping browser checks).")
+  process.exit(0)
+}
+
+{
+  const now = Date.now()
+  const ago = (min: number) => now - min * 60_000
+  const OWNER_TS_TOKEN = "owner-ts-session-seen-check-1234567890"
+  const GUEST_TOKEN = "guest-session-seen-check-1234567890"
+
+  const smallMark = ago(20)
+  const manyMark = ago(75)
+  const deepMark = ago(1955)
+  const jumpsMark = ago(110)
+  const roomOwnerMark = ago(36)
+  const roomGuestMark = ago(44)
+
+  const docs: SeedDoc[] = [
+    // Two owner user documents: key link ("owner") and TerraScale ("ts-owner"), sharing the same owner email.
+    {
+      kind: "user",
+      doc: {
+        id: "owner",
+        name: "Owner",
+        email: "owner@example.com",
+        role: "owner",
+        at: ago(3000),
+        looked: {
+          "w:small": smallMark,
+          "w:deep": deepMark,
+          "w:jumps": jumpsMark,
+          "r:room-shared": roomOwnerMark,
+        },
+      },
+    },
+    {
+      kind: "user",
+      doc: {
+        id: "ts-owner",
+        name: "Mario",
+        email: "owner@example.com",
+        role: "owner",
+        at: ago(2900),
+        looked: {
+          // Stored only on the TerraScale owner doc to prove key-link phone picks it up.
+          "w:many": manyMark,
+        },
+      },
+    },
+    {
+      kind: "user",
+      doc: {
+        id: "guest-1",
+        name: "Maya",
+        email: "maya@example.com",
+        role: "guest",
+        at: ago(2800),
+        looked: {
+          "r:room-shared": roomGuestMark,
+        },
+      },
+    },
+
+    // Workspaces
+    {
+      kind: "project",
+      doc: {
+        ...sampleProject,
+        id: "small",
+        name: "Small Harbor",
+        url: "https://example.invalid/small.git",
+        archived: undefined,
+        fresh: [{ id: "fresh-small-1", at: ago(15) }],
+      },
+    },
+    {
+      kind: "project",
+      doc: { ...sampleProject, id: "many", name: "Many Creek", url: "https://example.invalid/many.git", archived: undefined },
+    },
+    {
+      kind: "project",
+      doc: { ...sampleProject, id: "deep", name: "Deep Canyon", url: "https://example.invalid/deep.git", archived: undefined },
+    },
+    {
+      kind: "project",
+      doc: { ...sampleProject, id: "jumps", name: "Jump Ridge", url: "https://example.invalid/jumps.git", archived: undefined },
+    },
+    {
+      kind: "project",
+      doc: { ...sampleProject, id: "first", name: "First Cove", url: "https://example.invalid/first.git", archived: undefined },
+    },
+    {
+      kind: "room",
+      doc: {
+        id: "room-shared",
+        name: "Shared Hall",
+        owner: "owner",
+        members: ["owner", "ts-owner", "guest-1"],
+        gods: ["small"],
+        at: ago(500),
+      },
+    },
+
+    // 1. `small`: fits on screen + has a "Fresh start" line at ago(15) + 2 unread messages after smallMark (ago(20)).
+    { kind: "message", doc: { id: "m-small-old-1", project: "small", from: "you", by: "owner", text: "Earlier harbor note.", at: ago(30) } },
+    { kind: "message", doc: { id: "m-small-old-2", project: "small", from: "god", text: "Noted before fresh start.", at: ago(22) } },
+    { kind: "message", doc: { id: "m-small-new-1", project: "small", from: "god", text: "First unread update in Small Harbor.", at: ago(10) } },
+    { kind: "message", doc: { id: "m-small-new-2", project: "small", from: "god", text: "Second unread update in Small Harbor.", at: ago(8) } },
+
+    // 2. `many`: 8 read + 24 unread (does not fit on screen). Mark lives on `ts-owner`.
+    ...Array.from({ length: 8 }, (_, i): SeedDoc => ({
+      kind: "message",
+      doc: {
+        id: `m-many-old-${i + 1}`,
+        project: "many",
+        from: i % 2 === 0 ? "you" : "god",
+        ...(i % 2 === 0 ? { by: "ts-owner" } : {}),
+        text: `Many Creek read note ${i + 1} before the unread line.`,
+        at: ago(92 - i * 2),
+      },
+    })),
+    ...Array.from({ length: 24 }, (_, i): SeedDoc => ({
+      kind: "message",
+      doc: {
+        id: `m-many-new-${i + 1}`,
+        project: "many",
+        from: "god",
+        text: `Many Creek unread update #${i + 1} with enough detail to fill the viewport cleanly.`,
+        at: ago(70 - i * 2),
+      },
+    })),
+
+    // 3. `deep`: 325 messages — 10 read + 315 unread (> 300 new messages).
+    ...Array.from({ length: 325 }, (_, i): SeedDoc => {
+      const n = i + 1
+      const id = `m-deep-${String(n).padStart(3, "0")}`
+      const at = ago(2000 - i * 5)
+      return {
+        kind: "message",
+        doc: {
+          id,
+          project: "deep",
+          from: n <= 10 && n % 2 === 1 ? "you" : "god",
+          ...(n <= 10 && n % 2 === 1 ? { by: "owner" } : {}),
+          text: n === 10
+            ? "Last read message right above the 315 unread updates."
+            : n === 11
+              ? "First of 315 unread messages in Deep Canyon."
+              : `Deep Canyon entry #${n}`,
+          at,
+        },
+      }
+    }),
+
+    // 4. `jumps`: 5 read + 25 unread; last message has search token + reply quote back to old message.
+    ...Array.from({ length: 5 }, (_, i): SeedDoc => ({
+      kind: "message",
+      doc: {
+        id: `m-j-old-${i + 1}`,
+        project: "jumps",
+        from: "god",
+        text: `Jump Ridge read entry ${i + 1}.`,
+        at: ago(120 - i * 2),
+      },
+    })),
+    ...Array.from({ length: 25 }, (_, i): SeedDoc => {
+      const n = i + 1
+      const isLast = n === 25
+      return {
+        kind: "message",
+        doc: {
+          id: `m-j-new-${n}`,
+          project: "jumps",
+          from: "god",
+          text: isLast ? "Final ridge message with search token cobalt-7742." : `Jump Ridge unread entry #${n}.`,
+          ...(isLast ? { re: { message: "m-j-old-2", project: "jumps", from: "god", text: "Jump Ridge read entry 2." } } : {}),
+          at: ago(100 - i * 2),
+        },
+      }
+    }),
+
+    // 5. `first`: first time ever (no looked mark).
+    { kind: "message", doc: { id: "m-first-1", project: "first", from: "you", by: "owner", text: "Hello First Cove.", at: ago(40) } },
+    { kind: "message", doc: { id: "m-first-2", project: "first", from: "god", text: "Welcome to First Cove.", at: ago(38) } },
+    { kind: "message", doc: { id: "m-first-3", project: "first", from: "god", text: "Ready whenever you are.", at: ago(36) } },
+
+    // 6. `room-shared`: 5 messages; guest mark is at m-r-1 (ago(44)), owner mark is at m-r-3 (ago(36)).
+    { kind: "message", doc: { id: "m-r-1", project: "small", room: "room-shared", from: "you", by: "owner", text: "Room opening note.", at: ago(44) } },
+    { kind: "message", doc: { id: "m-r-2", project: "small", room: "room-shared", from: "god", text: "First guest-unseen note.", at: ago(40) } },
+    { kind: "message", doc: { id: "m-r-3", project: "small", room: "room-shared", from: "you", by: "guest-1", text: "Guest checked in.", at: ago(36) } },
+    { kind: "message", doc: { id: "m-r-4", project: "small", room: "room-shared", from: "god", text: "First owner-unseen room update.", at: ago(28) } },
+    { kind: "message", doc: { id: "m-r-5", project: "small", room: "room-shared", from: "you", by: "guest-1", text: "Second owner-unseen room update.", at: ago(24) } },
+
+    { kind: "server", doc: { id: "local", ssh: null, on: true, load: { at: ago(0), online: true, cores: 4, load1: 0.2, freeGb: 8, totalGb: 16, diskGb: 50 } } },
+    { kind: "settings", doc: { id: "main", rent: { ...rentDefaults } } },
+  ]
+
+  const ichor = await startIchor({
+    docs,
+    ownerEmail: "owner@example.com",
+    sessions: [
+      { token: OWNER_TS_TOKEN, user: "ts-owner", email: "owner@example.com", via: "ts" },
+      { token: GUEST_TOKEN, user: "guest-1", email: "maya@example.com", via: "ts" },
+    ],
+  })
+  const browser = await startBrowser({ chromeBin })
+
+  const readOwnerMark = (chatKey: string): number | undefined => {
+    const db = new Database(join(ichor.homeDir, "ichor.db"), { readonly: true })
+    try {
+      const rows = db.query<{ json: string }, []>(`SELECT json FROM docs WHERE kind = 'user'`).all()
+      let best: number | undefined
+      for (const r of rows) {
+        const u = JSON.parse(r.json) as User
+        if (u.role !== "owner") continue
+        const v = u.looked?.[chatKey]
+        if (typeof v === "number" && (best === undefined || v > best)) best = v
+      }
+      return best
+    } finally {
+      db.close()
+    }
+  }
+
+  const readUserMark = (userId: string, chatKey: string): number | undefined => {
+    const db = new Database(join(ichor.homeDir, "ichor.db"), { readonly: true })
+    try {
+      const row = db.query<{ json: string }, [string]>(`SELECT json FROM docs WHERE kind = 'user' AND id = ?`).get(userId)
+      if (!row) return undefined
+      const u = JSON.parse(row.json) as User
+      return u.looked?.[chatKey]
+    } finally {
+      db.close()
+    }
+  }
+
+  const waitServerMark = async (fn: () => number | undefined, pred: (v: number | undefined) => boolean, label: string, timeoutMs = 8_000) => {
+    const end = Date.now() + timeoutMs
+    while (Date.now() < end) {
+      if (pred(fn())) return
+      await Bun.sleep(40)
+    }
+    throw new Error(`Timed out waiting for server mark (${label}); current=${JSON.stringify(fn())}`)
+  }
+
+  const contrastScript = (theme: "dark" | "light", selector: string) => `(() => {
+    const rootBg = ${JSON.stringify(theme)} === "light" ? [1,1,1,1] : [0,0,0,1];
+    let ctx = null;
+    function parse(s) {
+      if (!s || s === "transparent" || s === "none") return [0,0,0,0];
+      const m = s.match(/^color\\(\\s*srgb\\s+([^\\s/]+)\\s+([^\\s/]+)\\s+([^\\s/]+)(?:\\s*\\/\\s*([^\\s)]+))?\\s*\\)$/i);
+      if (m) { const ch = v => v.endsWith("%") ? parseFloat(v)/100 : parseFloat(v); return [ch(m[1]), ch(m[2]), ch(m[3]), m[4] !== undefined ? ch(m[4]) : 1]; }
+      if (!ctx) { const c = document.createElement("canvas"); c.width = 1; c.height = 1; ctx = c.getContext("2d", { willReadFrequently: true }); }
+      ctx.clearRect(0,0,1,1); ctx.fillStyle = s; ctx.fillRect(0,0,1,1);
+      const d = ctx.getImageData(0,0,1,1).data; return [d[0]/255, d[1]/255, d[2]/255, d[3]/255];
+    }
+    function over(fg, bg) {
+      const a = Math.max(0, Math.min(1, fg[3])), o = a + bg[3]*(1-a);
+      if (o <= 0) return [0,0,0,0];
+      return [(fg[0]*a + bg[0]*bg[3]*(1-a))/o, (fg[1]*a + bg[1]*bg[3]*(1-a))/o, (fg[2]*a + bg[2]*bg[3]*(1-a))/o, o];
+    }
+    const lin = c => { const v = Math.max(0, Math.min(1, c)); return v <= 0.04045 ? v/12.92 : Math.pow((v+0.055)/1.055, 2.4); };
+    const lum = rgb => 0.2126*lin(rgb[0]) + 0.7152*lin(rgb[1]) + 0.0722*lin(rgb[2]);
+    const ratio = (a, b) => { const l1 = lum(a), l2 = lum(b); return (Math.max(l1,l2)+0.05)/(Math.min(l1,l2)+0.05); };
+    function effBg(el) {
+      const chain = []; for (let c = el; c && c.nodeType === 1; c = c.parentElement) chain.push(c);
+      chain.reverse(); let bg = rootBg;
+      for (const n of chain) { const c = parse(getComputedStyle(n).backgroundColor); if (c[3] > 0) bg = over(c, bg); }
+      return bg;
+    }
+    const fails = [];
+    for (const root of document.querySelectorAll(${JSON.stringify(selector)})) {
+      const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      let n;
+      while ((n = w.nextNode())) {
+        const txt = (n.nodeValue || "").trim();
+        if (!txt) continue;
+        const el = n.parentElement;
+        if (!el || getComputedStyle(el).display === "none") continue;
+        const bg = effBg(el), fg = over(parse(getComputedStyle(el).color), bg), cr = ratio(fg, bg);
+        if (cr < 4.5) fails.push({ text: txt.slice(0, 32), ratio: Number(cr.toFixed(2)) });
+      }
+    }
+    return fails;
+  })()`
+
+  try {
+    // Two browser contexts for the same owner: Phone via key link ("owner"), Desktop via TerraScale ("ts-owner").
+    const phone = await browser.newPage({ width: 390, height: 844, mobile: true, theme: "dark", isolated: true })
+    const desktop = await browser.newPage({ width: 1440, height: 900, mobile: false, theme: "dark", isolated: true })
+
+    await phone.goto(`${ichor.url}/open/${encodeURIComponent(ichor.key)}`)
+    await phone.waitFor(`document.querySelector(".rail-list .row-chat")`, "phone signed in via key link")
+
+    await desktop.setCookie({ name: "ichor", value: OWNER_TS_TOKEN, url: ichor.url })
+    await desktop.goto(ichor.url)
+    await desktop.waitFor(`document.querySelector(".rail-list .row-chat")`, "desktop signed in via TerraScale owner")
+
+    // --- 9A. Little is new (fits on screen): opens at end, line stays while reading, Fresh start + New line together,
+    //         read on phone -> no line on desktop (shared across key link + TS owner), gone on phone next visit ---
+    {
+      await phone.eval(`location.hash = "#w/small/chat"`)
+      await phone.waitFor(`document.querySelector(".new-line") && document.querySelector(".fresh-line")`, "phone small chat shows both Fresh start and New line")
+
+      const smallCheck = await phone.eval<{
+        role: string | null
+        label: string | null
+        text: string
+        nextId: string | null
+        isItem: boolean
+        tabIndex: string | null
+        atEnd: boolean
+        btnCount: number
+        overflow: number
+      }>(`(() => {
+        const line = document.querySelector(".new-line");
+        const chat = document.querySelector(".chat");
+        return {
+          role: line.getAttribute("role"),
+          label: line.getAttribute("aria-label"),
+          text: line.textContent.trim(),
+          nextId: line.nextElementSibling?.getAttribute("data-item") ?? null,
+          isItem: line.classList.contains("item") || line.hasAttribute("data-item"),
+          tabIndex: line.getAttribute("tabindex"),
+          atEnd: chat.scrollHeight - chat.scrollTop - chat.clientHeight < 80,
+          btnCount: document.querySelectorAll(".fresh").length,
+          overflow: Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, chat.scrollWidth - chat.clientWidth),
+        };
+      })()`)
+      eq(smallCheck.role, "separator", "new-line role")
+      eq(smallCheck.label, "New since your last visit", "new-line aria-label")
+      eq(smallCheck.text, "New since your last visit", "new-line text")
+      eq(smallCheck.nextId, "m-small-new-1", "new-line placed directly above first new message")
+      eq(smallCheck.isItem, false, "new-line is not a stream item for Reply/Copy")
+      eq(smallCheck.tabIndex, null, "new-line has no tabIndex for arrow keys")
+      eq(smallCheck.atEnd, true, "when little is new, chat opens at the end")
+      eq(smallCheck.btnCount, 0, "no To the end button when already at end")
+      need(smallCheck.overflow <= 0, `no horizontal overflow on phone with new-line: ${smallCheck.overflow}`)
+
+      // Wait for server mark to advance from Phone ("owner") reading `small`
+      await waitServerMark(() => readOwnerMark("w:small"), v => (v ?? 0) >= ago(8), "phone read small")
+
+      // Line STAYS while Phone is still reading!
+      eq(await phone.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), true, "line stays while reading after look confirms")
+
+      // Dark & light WCAG AA contrast on .new-line
+      for (const theme of ["dark", "light"] as const) {
+        await phone.setViewport({ width: 390, height: 844, mobile: true, theme })
+        await Bun.sleep(50)
+        const fails = await phone.eval<{ text: string; ratio: number }[]>(contrastScript(theme, ".new-line"))
+        need(fails.length === 0, `new-line contrast < 4.5:1 (${theme}): ${JSON.stringify(fails)}`)
+      }
+      await phone.setViewport({ width: 390, height: 844, mobile: true, theme: "dark" })
+
+      // Desktop (TerraScale owner `ts-owner`) opens `#w/small/chat` -> NO line because Phone (`owner`) already read it!
+      await desktop.eval(`location.hash = "#w/small/chat"`)
+      await desktop.waitFor(`document.querySelector('.item[data-msg="m-small-new-2"]')`, "desktop opened small")
+      await Bun.sleep(100)
+      eq(await desktop.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), false, "read on phone -> no line on desktop (shared key link + TS owner)")
+
+      // Phone leaves and comes back (next visit) -> line is GONE!
+      await phone.eval(`location.hash = "#menu"`)
+      await phone.waitFor(`document.querySelector(".app[data-view=menu]")`, "phone left small to menu")
+      await phone.eval(`location.hash = "#w/small/chat"`)
+      await phone.waitFor(`document.querySelector('.item[data-msg="m-small-new-2"]')`, "phone returned to small")
+      await Bun.sleep(100)
+      eq(await phone.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), false, "line is gone at the next visit")
+    }
+
+    // --- 9B. Much is new (does not fit): Phone (`owner`) picks up `ts-owner`'s mark on `many`,
+    //         opens at line near top with read context above it, single >=44px "To the end · 24 new" button,
+    //         clicking button marks all seen, Desktop then sees no line ---
+    {
+      await phone.eval(`location.hash = "#w/many/chat"`)
+      await phone.waitFor(`document.querySelector(".new-line") && document.querySelector(".fresh")`, "phone opened many at unread line with button")
+      await Bun.sleep(120)
+
+      const manyCheck = await phone.eval<{
+        nextId: string | null
+        lineTopRel: number
+        prevBottomRel: number
+        atEnd: boolean
+        btnCount: number
+        btnText: string
+        btnH: number
+        overflow: number
+      }>(`(() => {
+        const chat = document.querySelector(".chat");
+        const cr = chat.getBoundingClientRect();
+        const line = document.querySelector(".new-line");
+        const lr = line.getBoundingClientRect();
+        const prev = document.querySelector('.item[data-msg="m-many-old-8"]');
+        const pr = prev.getBoundingClientRect();
+        const btns = [...document.querySelectorAll(".fresh")];
+        const btn = btns[0];
+        return {
+          nextId: line.nextElementSibling?.getAttribute("data-item") ?? null,
+          lineTopRel: Math.round(lr.top - cr.top),
+          prevBottomRel: Math.round(pr.bottom - cr.top),
+          atEnd: chat.scrollHeight - chat.scrollTop - chat.clientHeight < 80,
+          btnCount: btns.length,
+          btnText: btn?.textContent?.replace(/\\s+/g, " ").trim() ?? "",
+          btnH: Math.round(btn?.getBoundingClientRect().height ?? 0),
+          overflow: Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, chat.scrollWidth - chat.clientWidth),
+        };
+      })()`)
+      eq(manyCheck.nextId, "m-many-new-1", "many line above m-many-new-1 (picked up ts-owner mark)")
+      need(manyCheck.lineTopRel >= 20 && manyCheck.lineTopRel <= 180, `line should open near top with read context above it, got ${manyCheck.lineTopRel}px`)
+      need(manyCheck.prevBottomRel > 0 && manyCheck.prevBottomRel <= manyCheck.lineTopRel + 2, `a little of what was read must show above the line: prevBottom=${manyCheck.prevBottomRel}, lineTop=${manyCheck.lineTopRel}`)
+      eq(manyCheck.atEnd, false, "when much is new, chat must NOT open at the end")
+      eq(manyCheck.btnCount, 1, "never two buttons")
+      need(manyCheck.btnText.includes("To the end") && manyCheck.btnText.includes("24"), `button must say To the end with count 24: ${manyCheck.btnText}`)
+      need(manyCheck.btnH >= 44, `phone To the end button must be >=44px, got ${manyCheck.btnH}px`)
+      need(manyCheck.overflow <= 0, `no horizontal overflow on phone many chat: ${manyCheck.overflow}`)
+
+      // AA contrast on the joined button in dark and light
+      for (const theme of ["dark", "light"] as const) {
+        await phone.setViewport({ width: 390, height: 844, mobile: true, theme })
+        await Bun.sleep(50)
+        const fails = await phone.eval<{ text: string; ratio: number }[]>(contrastScript(theme, ".fresh"))
+        need(fails.length === 0, `To the end button contrast < 4.5:1 (${theme}): ${JSON.stringify(fails)}`)
+      }
+      await phone.setViewport({ width: 390, height: 844, mobile: true, theme: "dark" })
+
+      // Before reaching the end, server mark has NOT jumped to the last message (m-many-new-24).
+      const partialMark = readOwnerMark("w:many") ?? 0
+      need(partialMark < ago(24), `before scrolling to end, mark should not reach last message (ago(24)): got ${partialMark}`)
+
+      // Tapping "To the end" scrolls to end, hides button, and marks all 24 as seen!
+      await phone.eval(`document.querySelector(".fresh").click()`)
+      await phone.waitFor(`!document.querySelector(".fresh")`, "button gone after clicking To the end")
+      await waitServerMark(() => readOwnerMark("w:many"), v => (v ?? 0) >= ago(24), "phone clicked To the end on many")
+
+      // Line still stays while Phone stays on `many`!
+      eq(await phone.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), true, "line stays on many until next visit")
+
+      // Desktop opens `many` -> NO line!
+      await desktop.eval(`location.hash = "#w/many/chat"`)
+      await desktop.waitFor(`document.querySelector('.item[data-msg="m-many-new-24"]')`, "desktop opened many")
+      await Bun.sleep(100)
+      eq(await desktop.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), false, "desktop sees no line on many after phone finished")
+    }
+
+    // --- 9C. More than 300 new messages (`deep`, 315 unread): fetches `older({ since })` and opens at line ---
+    {
+      await desktop.eval(`location.hash = "#w/deep/chat"`)
+      await desktop.waitFor(`document.querySelector(".new-line") && document.querySelector(".fresh") && !document.querySelector(".chat[data-placing]")`, "desktop opened deep (>300 new) at unread line")
+      await Bun.sleep(120)
+
+      const deepCheck = await desktop.eval<{
+        nextId: string | null
+        hasPrevRead: boolean
+        lineVisible: boolean
+        atEnd: boolean
+        btnText: string
+      }>(`(() => {
+        const chat = document.querySelector(".chat");
+        const cr = chat.getBoundingClientRect();
+        const line = document.querySelector(".new-line");
+        const lr = line.getBoundingClientRect();
+        const prev = document.querySelector('.item[data-msg="m-deep-010"]');
+        const pr = prev?.getBoundingClientRect();
+        return {
+          nextId: line.nextElementSibling?.getAttribute("data-item") ?? null,
+          hasPrevRead: Boolean(pr && pr.bottom > cr.top && pr.top < lr.top),
+          lineVisible: lr.top >= cr.top - 2 && lr.bottom <= cr.bottom,
+          atEnd: chat.scrollHeight - chat.scrollTop - chat.clientHeight < 80,
+          btnText: document.querySelector(".fresh")?.textContent?.replace(/\\s+/g, " ").trim() ?? "",
+        };
+      })()`)
+      eq(deepCheck.nextId, "m-deep-011", ">300 new: line sits directly above m-deep-011")
+      eq(deepCheck.hasPrevRead, true, ">300 new: read message m-deep-010 visible above line")
+      eq(deepCheck.lineVisible, true, ">300 new: line visible on screen")
+      eq(deepCheck.atEnd, false, ">300 new: chat opens at line, not end")
+      need(deepCheck.btnText.includes("To the end") && deepCheck.btnText.includes("315"), `>300 new button text wrong: ${deepCheck.btnText}`)
+    }
+
+    // --- 9D. Search jump, reply jump, and archive + restore do NOT move the mark (`jumps`) ---
+    {
+      await desktop.eval(`location.hash = "#w/small/chat"`)
+      await desktop.waitFor(`document.querySelector('.item[data-msg="m-small-new-2"]')`, "desktop on small before search jump")
+
+      // Search jump directly to the VERY LAST message of `jumps` (`m-j-new-25`)
+      await desktop.key("k", { modifiers: 2 })
+      await desktop.waitFor(`document.querySelector(".search-input")`, "search open")
+      // Widen search to All workspaces
+      await desktop.eval(`[...document.querySelectorAll(".search-scope button")].find(b => b.textContent.includes("All"))?.click()`)
+      await desktop.type("cobalt-7742")
+      await desktop.waitFor(`document.querySelector(".search-hit")`, "search hit for cobalt-7742")
+      await desktop.key("Enter")
+      await desktop.waitFor(`location.hash === "#w/jumps/chat/m-j-new-25" && document.querySelector('.item[data-item="m-j-new-25"][data-flash]')`, "search jumped to last message of jumps")
+      await Bun.sleep(250)
+      eq(readOwnerMark("w:jumps"), jumpsMark, "search jump to last message must NOT move the mark")
+
+      // Reply jump from m-j-new-25 to m-j-old-2 -> still must NOT move the mark
+      await desktop.eval(`document.querySelector('.item[data-msg="m-j-new-25"] .reply-quote-btn').click()`)
+      await desktop.waitFor(`document.querySelector('.item[data-item="m-j-old-2"][data-flash]')`, "reply jump reached m-j-old-2")
+      await Bun.sleep(200)
+      eq(readOwnerMark("w:jumps"), jumpsMark, "reply jump must NOT move the mark")
+
+      // Leave `jumps` without scrolling by themself -> mark STILL untouched!
+      await desktop.eval(`location.hash = "#w/small/chat"`)
+      await desktop.waitFor(`document.querySelector('.item[data-msg="m-small-new-2"]')`, "left jumps after search+reply jumps")
+      await Bun.sleep(150)
+      eq(readOwnerMark("w:jumps"), jumpsMark, "leaving after jumps without manual scroll must NOT move the mark")
+
+      // Archive `jumps` via workspace settings, open archived chat, click "Bring it back" -> mark STILL untouched!
+      await desktop.eval(`location.hash = "#w/jumps/setup"`)
+      await desktop.waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent?.trim() === "Archive")`, "jumps setup open")
+      await desktop.eval(`[...document.querySelectorAll("button")].find(b => b.textContent?.trim() === "Archive").click()`)
+      await desktop.waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent?.trim() === "Archive this workspace?")`, "archive armed")
+      await desktop.eval(`[...document.querySelectorAll("button")].find(b => b.textContent?.trim() === "Archive this workspace?").click()`)
+      await desktop.waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent?.trim() === "Bring it back")`, "jumps archived")
+      eq(readOwnerMark("w:jumps"), jumpsMark, "archiving must NOT move the mark")
+
+      // Open archived chat directly -> must NOT move the mark
+      await desktop.eval(`location.hash = "#w/jumps/chat"`)
+      await desktop.waitFor(`document.querySelector(".archived-bar")`, "archived jumps chat opened")
+      await Bun.sleep(200)
+      eq(readOwnerMark("w:jumps"), jumpsMark, "showing archived chat must NOT move the mark")
+
+      // Click "Bring it back" inside archived chat -> restoring must NOT move the mark!
+      await desktop.eval(`document.querySelector(".archived-bar button.go").click()`)
+      await desktop.waitFor(`!document.querySelector(".archived-bar") && document.querySelector(".say textarea")`, "jumps brought back in place")
+      await Bun.sleep(250)
+      eq(readOwnerMark("w:jumps"), jumpsMark, "bringing back archived chat must NOT move the mark")
+
+      // Leave and re-open normally -> line still sits at m-j-new-1 with 25 new!
+      await desktop.eval(`location.hash = "#w/small/chat"`)
+      await desktop.waitFor(`document.querySelector('.item[data-msg="m-small-new-2"]')`, "left restored jumps")
+      await Bun.sleep(150)
+      eq(readOwnerMark("w:jumps"), jumpsMark, "leaving restored jumps without reading must NOT move the mark")
+      await desktop.eval(`location.hash = "#w/jumps/chat"`)
+      await desktop.waitFor(`document.querySelector(".new-line")?.nextElementSibling?.getAttribute("data-item") === "m-j-new-1"`, "jumps still shows full 25 unread after search/reply/archive/restore")
+    }
+
+    // --- 9E. First time ever + own message from the other device is not new ---
+    {
+      eq(readOwnerMark("w:first"), undefined, "first has no mark initially")
+      await phone.eval(`location.hash = "#w/first/chat"`)
+      await phone.waitFor(`document.querySelector('.item[data-msg="m-first-3"]')`, "phone opened first")
+      await Bun.sleep(100)
+      eq(await phone.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), false, "first time ever has no line")
+      await waitServerMark(() => readOwnerMark("w:first"), v => (v ?? 0) >= ago(36), "first time ever sets mark to newest")
+
+      // Phone leaves `first`, Desktop (`ts-owner`) opens `first` and sends an own message
+      await phone.eval(`location.hash = "#menu"`)
+      await phone.waitFor(`document.querySelector(".app[data-view=menu]")`, "phone on menu")
+      await desktop.eval(`location.hash = "#w/first/chat"`)
+      await desktop.waitFor(`document.querySelector('.item[data-msg="m-first-3"]') && document.querySelector(".say textarea")`, "desktop on first")
+      await desktop.eval(`document.querySelector(".say textarea").focus()`)
+      await desktop.type("My own note from the desktop owner.")
+      await desktop.key("Enter")
+      await desktop.waitFor(`[...document.querySelectorAll(".msg")].some(m => m.textContent.includes("My own note from the desktop owner."))`, "desktop own message posted")
+
+      // Phone (`owner`) opens `first` -> NO line because own message from the other device is not new!
+      await phone.eval(`location.hash = "#w/first/chat"`)
+      await phone.waitFor(`[...document.querySelectorAll(".msg")].some(m => m.textContent.includes("My own note from the desktop owner."))`, "phone sees desktop own message")
+      await Bun.sleep(100)
+      eq(await phone.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), false, "own message from other device must NOT be new")
+    }
+
+    // --- 9F. Guest in a room with their own mark, phone behind board (`display: none`), both open at once,
+    //         and background/return (including offline wake-up waiting for new `hello` + clock shift >= 5 min) ---
+    {
+      const guest = await browser.newPage({ width: 390, height: 844, mobile: true, theme: "light", isolated: true })
+      await guest.setCookie({ name: "ichor", value: GUEST_TOKEN, url: ichor.url })
+      await guest.goto(`${ichor.url}/#r/room-shared`)
+      await guest.waitFor(`document.querySelector(".new-line")`, "guest sees own unread line in Shared Hall")
+
+      // Guest's line is above m-r-2 (guest's own mark), NOT m-r-4 (owner's mark)!
+      const guestNext = await guest.eval<string | null>(`document.querySelector(".new-line")?.nextElementSibling?.getAttribute("data-item") ?? null`)
+      eq(guestNext, "m-r-2", "guest sees line at guest's own mark (m-r-2)")
+      // m-r-5 is guest's own message, so guest's last non-own unseen entry is m-r-4 (ago(28)).
+      await waitServerMark(() => readUserMark("guest-1", "r:room-shared"), v => (v ?? 0) >= ago(28), "guest mark updated")
+      // Owner's mark in room-shared is completely unaffected by guest reading!
+      eq(readOwnerMark("r:room-shared"), roomOwnerMark, "guest reading must NOT move owner mark")
+
+      // Guest leaves (reloads) -> guest's line is gone!
+      await guest.reload()
+      await guest.waitFor(`document.querySelector('.item[data-msg="m-r-5"]')`, "guest reloaded Shared Hall")
+      await Bun.sleep(100)
+      eq(await guest.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), false, "guest line gone on next visit")
+
+      // Phone opens `#r/room-shared/board` where `<main>` is `display: none` -> MUST NOT move owner mark!
+      await phone.eval(`location.hash = "#r/room-shared/board"`)
+      await phone.waitFor(`document.querySelector(".app[data-view=board]")`, "phone on room board")
+      await Bun.sleep(200)
+      eq(readOwnerMark("r:room-shared"), roomOwnerMark, "phone behind board (display: none) must NOT move mark")
+
+      // Both Phone and Desktop open `#r/room-shared` AT ONCE!
+      await desktop.eval(`location.hash = "#r/room-shared"`)
+      await desktop.waitFor(`document.querySelector(".new-line")`, "desktop sees room-shared unread line")
+      const deskRoomNext = await desktop.eval<string | null>(`document.querySelector(".new-line")?.nextElementSibling?.getAttribute("data-item") ?? null`)
+      eq(deskRoomNext, "m-r-4", "desktop sees owner unread line at m-r-4")
+
+      // Phone also switches from board to chat -> both open at once!
+      await phone.eval(`location.hash = "#r/room-shared"`)
+      await phone.waitFor(`document.querySelector('.item[data-msg="m-r-5"]') && document.querySelector(".app[data-view=chat]")`, "phone in room-shared chat")
+      await waitServerMark(() => readOwnerMark("r:room-shared"), v => (v ?? 0) >= ago(24), "owner mark updated while both open")
+      // Desktop's line stays while reading!
+      eq(await desktop.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), true, "desktop line stays while reading even when phone moves mark")
+
+      // Guest sends a live message while both Phone and Desktop are open at once!
+      await guest.eval(`document.querySelector(".say textarea").focus()`)
+      await guest.type("Live ping while both owner devices are open.")
+      await guest.key("Enter")
+      await phone.waitFor(`[...document.querySelectorAll(".msg")].some(m => m.textContent.includes("Live ping while both owner devices are open."))`, "phone got live guest ping")
+      await desktop.waitFor(`[...document.querySelectorAll(".msg")].some(m => m.textContent.includes("Live ping while both owner devices are open."))`, "desktop got live guest ping")
+      // Mark advances past m-r-5 (to the live guest message); Desktop's line stays at m-r-4 until next visit!
+      await waitServerMark(() => readOwnerMark("r:room-shared"), v => (v ?? 0) > ago(24), "owner mark advanced for live guest ping")
+      eq(await desktop.eval<string | null>(`document.querySelector(".new-line")?.nextElementSibling?.getAttribute("data-item") ?? null`), "m-r-4", "desktop line stays at m-r-4 when new message arrives")
+
+      // Desktop leaves and returns -> line is GONE!
+      await desktop.eval(`location.hash = "#w/small/chat"`)
+      await desktop.waitFor(`document.querySelector('.item[data-msg="m-small-new-2"]')`, "desktop left room-shared")
+      await desktop.eval(`location.hash = "#r/room-shared"`)
+      await desktop.waitFor(`[...document.querySelectorAll(".msg")].some(m => m.textContent.includes("Live ping while both owner devices are open."))`, "desktop returned to room-shared")
+      await Bun.sleep(100)
+      eq(await desktop.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), false, "desktop line gone on next visit to room")
+
+      // Phone leaves and returns so Phone starts clean with no line before background/return test
+      await phone.eval(`location.hash = "#menu"`)
+      await phone.waitFor(`document.querySelector(".app[data-view=menu]")`, "phone to menu before bg test")
+      await phone.eval(`location.hash = "#r/room-shared"`)
+      await phone.waitFor(`[...document.querySelectorAll(".msg")].some(m => m.textContent.includes("Live ping while both owner devices are open."))`, "phone back in room-shared clean")
+      await Bun.sleep(80)
+      eq(await phone.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), false, "phone has no line before background test")
+
+      // Install fake clock offset on Phone (no waiting for minutes!) and hide page
+      await phone.eval(`(() => {
+        window.__clockOffset = 0;
+        const origNow = Date.now.bind(Date);
+        Date.now = () => origNow() + window.__clockOffset;
+        window.__setHidden = hidden => {
+          Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+          document.dispatchEvent(new Event("visibilitychange"));
+        };
+        window.__setHidden(true);
+      })()`)
+
+      // While Phone is hidden AND goes offline, Guest sends a new message (Desktop is on small so owner hasn't seen it)
+      await desktop.eval(`location.hash = "#w/small/chat"`)
+      await desktop.waitFor(`document.querySelector('.item[data-msg="m-small-new-2"]')`, "desktop moved away before bg arrival")
+      // Stop Ichor briefly to drop Phone's open socket, keep Phone offline while Ichor restarts so Phone wakes up disconnected.
+      await ichor.stop()
+      await phone.waitFor(`document.querySelector(".say .note")?.textContent?.includes("No connection")`, "phone socket closed while hidden")
+      await phone.setOffline(true)
+      await ichor.restart()
+      await guest.waitFor(`!document.querySelector(".say .note")?.textContent?.includes("No connection")`, "guest reconnected after restart")
+
+      const markBeforeSleepMsg = readOwnerMark("r:room-shared") ?? 0
+      await guest.eval(`document.querySelector(".say textarea").focus()`)
+      await guest.type("Arrived while phone was asleep and offline.")
+      await guest.key("Enter")
+      await guest.waitFor(`[...document.querySelectorAll(".msg")].some(m => m.textContent.includes("Arrived while phone was asleep and offline."))`, "guest sent sleep message")
+
+      // Phone wakes up STILL offline: must NOT decide yet and must NOT move mark!
+      await phone.eval(`window.__setHidden(false)`)
+      await Bun.sleep(150)
+      eq(await phone.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), false, "phone waking up offline waits for new hello")
+      eq(readOwnerMark("r:room-shared"), markBeforeSleepMsg, "waking up offline must not move mark")
+
+      // Phone regains connection -> new `hello` arrives -> NOW decides new visit and shows line above guest's message!
+      await phone.setOffline(false)
+      await phone.eval(`window.dispatchEvent(new Event("online"))`)
+      await phone.waitFor(`document.querySelector(".new-line") && [...document.querySelectorAll(".msg")].some(m => m.textContent.includes("Arrived while phone was asleep and offline."))`, "phone shows unread line after reconnect hello")
+      const sleepNextText = await phone.eval<string>(`document.querySelector(".new-line")?.nextElementSibling?.textContent ?? ""`)
+      need(sleepNextText.includes("Arrived while phone was asleep and offline."), `sleep line should sit above guest message, got: ${sleepNextText}`)
+      await waitServerMark(() => readOwnerMark("r:room-shared"), v => (v ?? 0) > markBeforeSleepMsg, "phone marked sleep message seen after waking up")
+
+      // Short background (< 5 min, nothing new): same visit -> line STAYS!
+      await phone.eval(`window.__setHidden(true); window.__clockOffset += 2 * 60_000; window.__setHidden(false);`)
+      await Bun.sleep(100)
+      eq(await phone.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), true, "background < 5 min with nothing new keeps same visit and line")
+
+      // Long background (>= 5 min via clock offset, nothing new): new visit -> line is GONE!
+      await phone.eval(`window.__setHidden(true); window.__clockOffset += 5 * 60_000; window.__setHidden(false);`)
+      await phone.waitFor(`!document.querySelector(".new-line")`, "background >= 5 min starts new visit and clears read line")
+
+      await guest.close()
+    }
+
+    await phone.close()
+    await desktop.close()
+  } finally {
+    await browser.close()
+    await ichor.close()
+  }
+}
+
+console.log("seen.ts passed (pure rules + live store + Chromium two-device checks).")

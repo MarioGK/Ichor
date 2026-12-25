@@ -485,3 +485,79 @@
   border-color: var(--bright);
   color: var(--bright);
 }
+
+/* --- "New since your last visit" divider line --- */
+
+.new-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  align-self: stretch;
+  min-width: 0;
+  max-width: 100%;
+  margin: 16px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--bright);
+  user-select: none;
+}
+
+.new-line::before,
+.new-line::after {
+  content: "";
+  flex: 1;
+  min-width: 14px;
+  border-top: 1px solid var(--blood);
+}
+
+.new-line > span {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fresh-line + .new-line,
+.day + .new-line {
+  margin-top: 8px;
+}
+
+.new-line + .item {
+  margin-top: 10px;
+}
+
+/* Hide stream silently while fetching older(since) so opening at an old unread line never jumps visibly. */
+.chat[data-placing] .stream {
+  visibility: hidden;
+}
+
+/* Joined "To the end" / "New messages" pill: single button, blood accent when unread, >= 44 px on phone. */
+.fresh {
+  z-index: 10;
+  white-space: nowrap;
+  max-width: calc(100% - 24px);
+}
+
+.fresh[data-unread] {
+  border-color: color-mix(in srgb, var(--blood) 55%, var(--seam-2));
+}
+
+.fresh-count {
+  color: var(--bright);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 759px), (pointer: coarse) {
+  .fresh {
+    min-height: 44px;
+    padding: 8px 16px;
+    font-size: 14px;
+  }
+
+  .scroller:has(.fresh) .jump-notice {
+    bottom: 60px;
+  }
+}

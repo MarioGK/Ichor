@@ -1,5 +1,5 @@
 /** The one endless chat with a God, or a room with several people and Gods. */
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react"
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react"
 import { parseBlocks } from "../blocks.ts"
 import { snippet as replySnippet } from "../reply.ts"
 import { line, say, usual, type Usual } from "../status.ts"
@@ -7,12 +7,32 @@ import type { Fresh, Media, Message, Project, Quest, ReplyRef, Room, SavedFile, 
 import { MessageBlocks } from "./blocks.tsx"
 import { Composer, focusComposer, Outbox, setReply } from "./composer.tsx"
 import { FreshHeadActions, FreshLine } from "./fresh.tsx"
-import { onLive, onOlder, order, useAllTasks, useLive, useRole } from "./live.ts"
+import { currentMark, onLive, onMark, onOlder, order, useAllTasks, useLive, useRole } from "./live.ts"
 import { QuestCard, questPath } from "./quest.tsx"
 import { CopyNotice, copyTextForMessage, copyTextForQuest, copyToClipboard, draftReplyForMessage, draftReplyForQuest, HoldBar, ItemActions, JumpNotice, messageAuthor, ReplyQuote, useTouchHold, type CopyFeedback, type JumpFeedback } from "./reply.tsx"
 import { useJumpSeq } from "./search.tsx"
+import {
+  createLookState,
+  firstNew,
+  flushLook,
+  hideVisit,
+  isOwnMessage,
+  leaveVisit,
+  lookFailed,
+  noteBackgroundArrival,
+  noteLookKnown,
+  openVisit,
+  reconnectLook,
+  seenInOrder,
+  showVisit,
+  wantLook,
+  type LookAction,
+  type LookState,
+  type SeenEntry,
+  type Visit,
+} from "./seen.ts"
 import { SuggestionCard } from "./suggestion.tsx"
-import { clock, day, go, Icon, mark, needs, Person, safeLink, size, StateIcon, Tile } from "./ui.tsx"
+import { clock, day, go, Icon, mark, needs, parseRoute, Person, safeLink, size, StateIcon, Tile, useRoute } from "./ui.tsx"
 
 export type StateLineKind = "stuck" | "wait" | "asking" | "push" | "done"
 const STATE_LINE = /^(stuck|wait|asking|push|done)-/
@@ -64,12 +84,30 @@ type InFlightJump = {
   targetKey: string
 }
 
+type InFlightUnread = {
+  scopeKey: string
+  since: number
+}
+
+type ActiveVisit = {
+  visit: Visit
+  lineKey?: string
+  decided: boolean
+  reachedEnd: boolean
+  seenKeys: Set<string>
+  hiddenNewestAt?: number
+}
+
 const JUMP_TIMEOUT_MS = 10_000
+
+// One active/suspended visit across mounts (survives visiting a quest page and returning within 5 min).
+let activeVisit: ActiveVisit | undefined
 
 const turnOf = (p: Project, room?: Room) => room ? p.halls?.[room.id] : p.god
 
 export function Chat({ project, room, focus }: { project?: Project; room?: Room; focus?: string }) {
   const live = useLive()
+  const route = useRoute()
   const allTasks = useAllTasks()
   const jumpSeq = useJumpSeq()
   const guest = live.me?.role === "guest"
@@ -87,6 +125,16 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     focus ? { key: focus, seq: 1, source: "url", messageId: focus } : undefined,
   )
   const [answeredSeq, setAnsweredSeq] = useState(0)
+  const [chatVisible, setChatVisible] = useState(false)
+  const [pageVisible, setPageVisible] = useState(() => typeof document === "undefined" ? true : !document.hidden)
+  const [visibilitySeq, setVisibilitySeq] = useState(0)
+  const [visitLineKey, setVisitLineKey] = useState<string | undefined>()
+  const [visitMark, setVisitMark] = useState<number | undefined>()
+  const [reachedEndInVisit, setReachedEndInVisit] = useState(false)
+  const [placingUnread, setPlacingUnread] = useState(false)
+  const [placeUnreadSeq, setPlaceUnreadSeq] = useState(0)
+  const [unreadOlderTick, setUnreadOlderTick] = useState(0)
+  const [visitTick, setVisitTick] = useState(0)
   const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const flashRaf = useRef<number | undefined>(undefined)
   const flashRaf2 = useRef<number | undefined>(undefined)
@@ -99,10 +147,24 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   const fetchedSeq = useRef(0)
   const inFlight = useRef<InFlightJump | undefined>(undefined)
   const offFlush = useRef<(() => void) | undefined>(undefined)
+  const inFlightUnread = useRef<InFlightUnread | undefined>(undefined)
+  const unreadTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const offUnreadFlush = useRef<(() => void) | undefined>(undefined)
+  const unreadOlderDoneRef = useRef(false)
   const activeJumpRef = useRef(activeJump)
   const scrollBoxRef = useRef<HTMLDivElement>(null)
   const streamInnerRef = useRef<HTMLDivElement>(null)
   const itemRefs = useRef(new Map<string, HTMLDivElement>())
+  const jumpHoldRef = useRef(Boolean(focus))
+  const lastJumpSeqForHold = useRef(focus ? 1 : 0)
+  const archiveHoldRef = useRef(!!(room ? room.archived : project?.archived))
+  const pendingPlaceSeqRef = useRef(0)
+  const placedSeqRef = useRef(0)
+  const currentlyIntersectingRef = useRef(new Set<string>())
+  const hiddenAtHellosRef = useRef(live.hellos)
+  const disconnectedWhileHiddenRef = useRef(false)
+  const prevHellosRef = useRef(live.hellos)
+  const prevChatVisibleRef = useRef(false)
 
   // Reconcile URL focus / search jumpSeq changes so whichever jump was asked for last wins.
   if (focus !== prevUrl.focus || jumpSeq !== prevUrl.jumpSeq) {
@@ -116,7 +178,12 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   }
   activeJumpRef.current = activeJump
   flashedRef.current = flashed
+  if (activeJump && activeJump.seq !== lastJumpSeqForHold.current) {
+    lastJumpSeqForHold.current = activeJump.seq
+    jumpHoldRef.current = true
+  }
   const archived = !!(room ? room.archived : project?.archived)
+  if (archived) archiveHoldRef.current = true
   const gods = room ? room.gods.map(id => live.project.find(p => p.id === id && !p.archived)).filter((p): p is Project => !!p) : project ? [project] : []
   const members = room ? [...new Set([room.owner, ...room.members])] : []
   const roomId = room?.id
@@ -283,6 +350,38 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     () => stream.filter((it): it is ActionableEntry => it.kind !== "day" && it.kind !== "fresh"),
     [stream],
   )
+  const seenEntries = useMemo<SeenEntry[]>(() => {
+    const list: SeenEntry[] = []
+    for (const it of stream) {
+      if (it.kind === "msg" || it.kind === "line") {
+        list.push({ key: it.key, at: it.at, message: it.message })
+      } else if (it.kind === "quest" && !it.attached) {
+        list.push({ key: it.key, at: it.at, quest: it.quest })
+      }
+    }
+    return list
+  }, [stream])
+  const newestAt = useMemo(() => {
+    let max = 0
+    for (const e of seenEntries) if (Number.isFinite(e.at) && e.at > max) max = e.at
+    if (max > 0) return max
+    for (const m of messages) if (Number.isFinite(m.at) && m.at > max) max = m.at
+    for (const q of quests) if (q.at !== undefined && Number.isFinite(q.at) && q.at > max) max = q.at
+    return max
+  }, [seenEntries, messages, quests])
+  const newestNonOwnAt = useMemo(() => {
+    let max = 0
+    for (const e of seenEntries) {
+      if (!Number.isFinite(e.at) || e.at <= max) continue
+      if (e.message && isOwnMessage(live.me, e.message, live.user)) continue
+      max = e.at
+    }
+    return max
+  }, [seenEntries, live.me, live.user])
+  const visitNew = useMemo(
+    () => (visitMark !== undefined && visitLineKey ? firstNew(seenEntries, visitMark, live.me, live.user) : undefined),
+    [seenEntries, visitMark, visitLineKey, live.me, live.user],
+  )
   const activeRovingKey = rovingKey && itemEntries.some(it => it.key === rovingKey)
     ? rovingKey
     : itemEntries.at(-1)?.key
@@ -291,6 +390,416 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   const lastKey = stream.at(-1)?.key
   const scopeKey = roomId ?? projectId!
   const streamHasTarget = !!activeJump && stream.some(it => it.key === activeJump.key)
+
+  // Refs kept fresh for imperative observers, timers, and unmount cleanup.
+  const lookStateRef = useRef<LookState>(createLookState(currentMark(chatKey)))
+  const lookTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const archivedRef = useRef(archived)
+  const chatVisibleRef = useRef(chatVisible)
+  const pageVisibleRef = useRef(pageVisible)
+  const placingUnreadRef = useRef(placingUnread)
+  const liveStateRef = useRef(live.state)
+  const liveHellosRef = useRef(live.hellos)
+  const liveMeRef = useRef(live.me)
+  const liveUsersRef = useRef(live.user)
+  const seenEntriesRef = useRef(seenEntries)
+  const newestAtRef = useRef(newestAt)
+  const newestNonOwnAtRef = useRef(newestNonOwnAt)
+  archivedRef.current = archived
+  chatVisibleRef.current = chatVisible
+  pageVisibleRef.current = pageVisible
+  placingUnreadRef.current = placingUnread
+  liveStateRef.current = live.state
+  liveHellosRef.current = live.hellos
+  liveMeRef.current = live.me
+  liveUsersRef.current = live.user
+  seenEntriesRef.current = seenEntries
+  newestAtRef.current = newestAt
+  newestNonOwnAtRef.current = newestNonOwnAt
+
+  const applyLookAction = useCallback((act: LookAction) => {
+    lookStateRef.current = act.state
+    clearTimeout(lookTimerRef.current)
+    lookTimerRef.current = undefined
+    if (act.send !== undefined) {
+      if (archivedRef.current) return
+      const ok = order("look", roomId ? { room: roomId, at: act.send } : { project: projectId!, at: act.send })
+      if (!ok) lookStateRef.current = lookFailed(lookStateRef.current)
+    } else if (act.waitMs !== undefined) {
+      lookTimerRef.current = setTimeout(() => {
+        lookTimerRef.current = undefined
+        if (archivedRef.current) return
+        applyLookAction(flushLook(lookStateRef.current, Date.now(), false))
+      }, Math.max(0, act.waitMs))
+    }
+  }, [roomId, projectId])
+
+  const requestLook = useCallback((at: number | undefined, immediate = false) => {
+    if (archivedRef.current || at === undefined) return
+    applyLookAction(wantLook(lookStateRef.current, at, Date.now(), immediate))
+  }, [applyLookAction])
+
+  const flushLookNow = useCallback(() => {
+    if (archivedRef.current) return
+    applyLookAction(flushLook(lookStateRef.current, Date.now(), true))
+  }, [applyLookAction])
+
+  const cancelInFlightUnread = useCallback(() => {
+    inFlightUnread.current = undefined
+    clearTimeout(unreadTimeout.current)
+    unreadTimeout.current = undefined
+    offUnreadFlush.current?.()
+    offUnreadFlush.current = undefined
+  }, [])
+
+  const evaluateSeen = useCallback((forceAtEnd?: boolean) => {
+    const av = activeVisit
+    if (!av || av.visit.chatKey !== chatKey || av.visit.state !== "open" || !av.decided) return
+    if (placingUnreadRef.current || pendingPlaceSeqRef.current !== placedSeqRef.current) return
+    if (!pageVisibleRef.current || !chatVisibleRef.current) return
+    if (archivedRef.current || archiveHoldRef.current || jumpHoldRef.current) return
+    if (liveStateRef.current !== "open") return
+    const b = scrollBoxRef.current
+    if (!b || b.clientHeight <= 0 || b.clientWidth <= 0) return
+
+    for (const k of currentlyIntersectingRef.current) av.seenKeys.add(k)
+    const atEnd = forceAtEnd ?? (b.scrollHeight - b.scrollTop - b.clientHeight < 80)
+    if (atEnd && !av.reachedEnd) {
+      av.reachedEnd = true
+      setReachedEndInVisit(true)
+    }
+    if (av.visit.mark === undefined) {
+      if (newestAtRef.current > 0) requestLook(newestAtRef.current)
+      return
+    }
+    const serverMark = currentMark(chatKey)
+    const floor = serverMark !== undefined ? Math.max(av.visit.mark, serverMark) : av.visit.mark
+    const unseen = firstNew(seenEntriesRef.current, floor, liveMeRef.current, liveUsersRef.current).entries
+    const target = seenInOrder(unseen, av.seenKeys, atEnd)
+    if (target !== undefined) requestLook(target)
+  }, [chatKey, requestLook])
+
+  // Clear pending look throttle if the chat becomes archived.
+  useEffect(() => {
+    if (archived) {
+      clearTimeout(lookTimerRef.current)
+      lookTimerRef.current = undefined
+    }
+  }, [archived])
+
+  // Keep server-known mark in sync without re-rendering Chat on `look` echoes.
+  useEffect(() => {
+    lookStateRef.current = noteLookKnown(lookStateRef.current, currentMark(chatKey))
+    return onMark(chatKey, serverMark => {
+      lookStateRef.current = noteLookKnown(lookStateRef.current, serverMark)
+    })
+  }, [chatKey])
+
+  // Track real on-screen visibility of `.chat` (catches `display: none` behind mobile menu/board synchronously on route changes and via IntersectionObserver).
+  useLayoutEffect(() => {
+    const b = scrollBoxRef.current
+    if (!b) return
+    setChatVisible(b.clientHeight > 0 && b.clientWidth > 0)
+  }, [route])
+
+  useEffect(() => {
+    const b = scrollBoxRef.current
+    if (!b || typeof IntersectionObserver === "undefined") return
+    const io = new IntersectionObserver(entries => {
+      const last = entries.at(-1)
+      const vis = !!last && last.isIntersecting && last.boundingClientRect.width > 0 && last.boundingClientRect.height > 0
+      setChatVisible(vis)
+    }, { threshold: 0 })
+    io.observe(b)
+    return () => io.disconnect()
+  }, [])
+
+  // Track page visibility (background / wake-up) and pagehide flushing.
+  useEffect(() => {
+    const onVisibility = () => {
+      const vis = !document.hidden
+      if (!vis) {
+        flushLookNow()
+        hiddenAtHellosRef.current = liveHellosRef.current
+        disconnectedWhileHiddenRef.current = liveStateRef.current !== "open"
+        if (activeVisit && activeVisit.visit.chatKey === chatKey) {
+          const hidden = hideVisit(activeVisit.visit, Date.now())
+          if (hidden) activeVisit = { ...activeVisit, visit: hidden, hiddenNewestAt: newestNonOwnAtRef.current }
+        }
+      } else {
+        setVisibilitySeq(s => s + 1)
+      }
+      setPageVisible(vis)
+    }
+    const onPageHide = () => flushLookNow()
+    document.addEventListener("visibilitychange", onVisibility)
+    window.addEventListener("pagehide", onPageHide)
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility)
+      window.removeEventListener("pagehide", onPageHide)
+    }
+  }, [chatKey, flushLookNow])
+
+  // Note socket drop or new non-own arrivals while the page is hidden.
+  useEffect(() => {
+    if (live.state !== "open" && activeVisit?.visit.chatKey === chatKey && activeVisit.visit.state === "hidden") {
+      disconnectedWhileHiddenRef.current = true
+    }
+  }, [live.state, chatKey])
+
+  useEffect(() => {
+    if (
+      activeVisit &&
+      activeVisit.visit.chatKey === chatKey &&
+      activeVisit.visit.state === "hidden" &&
+      newestNonOwnAt > (activeVisit.hiddenNewestAt ?? 0)
+    ) {
+      const noted = noteBackgroundArrival(activeVisit.visit)
+      if (noted) activeVisit = { ...activeVisit, visit: noted }
+    }
+  }, [newestNonOwnAt, chatKey])
+
+  // After a reconnect (`hello`), re-send any unsent/unconfirmed `look`.
+  useEffect(() => {
+    if (live.state === "open" && live.hellos !== prevHellosRef.current) {
+      prevHellosRef.current = live.hellos
+      if (!archivedRef.current) {
+        applyLookAction(reconnectLook(lookStateRef.current, currentMark(chatKey), Date.now()))
+      }
+    }
+  }, [live.state, live.hellos, chatKey, applyLookAction])
+
+  // Leaving chat when hidden behind mobile menu/board while still mounted, and on unmount.
+  useEffect(() => {
+    const wasVisible = prevChatVisibleRef.current
+    prevChatVisibleRef.current = chatVisible
+    if (wasVisible && !chatVisible) {
+      flushLookNow()
+      cancelInFlightUnread()
+      setPlacingUnread(false)
+      setVisitLineKey(undefined)
+      setVisitMark(undefined)
+      setReachedEndInVisit(false)
+      unreadOlderDoneRef.current = false
+      if (activeVisit?.visit.chatKey === chatKey) {
+        leaveVisit(activeVisit.visit, "other", Date.now())
+        activeVisit = undefined
+      }
+      savedScroll.delete(chatKey)
+    }
+  }, [chatVisible, chatKey, flushLookNow, cancelInFlightUnread])
+
+  useEffect(() => () => {
+    flushLookNow()
+    clearTimeout(lookTimerRef.current)
+    cancelInFlightUnread()
+    if (activeVisit?.visit.chatKey === chatKey) {
+      const nextRoute = parseRoute(location.hash)
+      const toQuest = !guest && nextRoute.view === "quest" && nextRoute.at === (roomId ? "r" : "w") && nextRoute.id === (roomId ?? projectId)
+      if (toQuest) {
+        const suspended = leaveVisit(activeVisit.visit, "quest", Date.now())
+        activeVisit = suspended ? { ...activeVisit, visit: suspended } : undefined
+      } else {
+        leaveVisit(activeVisit.visit, "other", Date.now())
+        activeVisit = undefined
+        savedScroll.delete(chatKey)
+      }
+    }
+  }, [chatKey, guest, roomId, projectId, flushLookNow, cancelInFlightUnread])
+
+  // Visit start / wake-up decision: wait for live.state === "open" (and fresh hello after hidden disconnect).
+  useLayoutEffect(() => {
+    if (!chatVisible || !pageVisible) return
+    if (live.state !== "open") return
+    if (disconnectedWhileHiddenRef.current && live.hellos <= hiddenAtHellosRef.current) return
+    disconnectedWhileHiddenRef.current = false
+
+    const nowMs = Date.now()
+    const serverMark = currentMark(chatKey)
+    let av = activeVisit
+    let startedNew = false
+
+    if (av && av.visit.chatKey === chatKey && av.visit.state === "hidden") {
+      const arrived = Boolean(av.visit.cameWhileHidden) || newestNonOwnAt > (av.hiddenNewestAt ?? 0)
+      const step = showVisit(av.visit, serverMark, nowMs, arrived)
+      if (step.visit) {
+        if (step.isNew) {
+          startedNew = true
+          savedScroll.delete(chatKey)
+          unreadOlderDoneRef.current = false
+          av = { visit: step.visit, decided: false, reachedEnd: false, seenKeys: new Set() }
+        } else {
+          av = { ...av, visit: step.visit }
+        }
+        activeVisit = av
+      }
+    } else if (!av || av.visit.chatKey !== chatKey || av.visit.state !== "open") {
+      const step = openVisit(av?.visit, chatKey, serverMark, nowMs)
+      if (step.isNew) {
+        startedNew = true
+        savedScroll.delete(chatKey)
+        unreadOlderDoneRef.current = false
+        av = { visit: step.visit, decided: false, reachedEnd: false, seenKeys: new Set() }
+      } else if (av && av.visit.chatKey === chatKey) {
+        av = { ...av, visit: step.visit }
+      } else {
+        av = { visit: step.visit, decided: false, reachedEnd: false, seenKeys: new Set() }
+      }
+      activeVisit = av
+    }
+
+    if (!av) return
+    if (av.decided) {
+      setVisitLineKey(av.lineKey)
+      setVisitMark(av.visit.mark)
+      setReachedEndInVisit(av.reachedEnd)
+      setPlacingUnread(false)
+      setVisitTick(t => t + 1)
+      return
+    }
+
+    const markVal = av.visit.mark
+    if (activeJump) {
+      cancelInFlightUnread()
+      const found = firstNew(seenEntries, markVal, live.me, live.user)
+      av.lineKey = found.firstKey
+      av.decided = true
+      setVisitLineKey(found.firstKey)
+      setVisitMark(markVal)
+      setReachedEndInVisit(false)
+      setPlacingUnread(false)
+      setVisitTick(t => t + 1)
+      return
+    }
+
+    const cutAt = latestFresh && !showBefore ? latestFresh.at : 0
+    const oldestLoadedAt = messages.length ? Math.min(...messages.map(m => m.at)) : Infinity
+    const needOlder = markVal !== undefined && full.length > 0 && oldestLoadedAt > Math.max(markVal, cutAt) && !unreadOlderDoneRef.current
+
+    if (needOlder) {
+      setPlacingUnread(true)
+      if (!inFlightUnread.current) {
+        const before = messages.length ? oldestLoadedAt : Date.now() + 1
+        const sent = order("older", roomId ? { room: roomId, before, since: markVal } : { project: projectId!, before, since: markVal })
+        if (!sent) {
+          unreadOlderDoneRef.current = true
+          setPlacingUnread(false)
+          setUnreadOlderTick(t => t + 1)
+          return
+        }
+        inFlightUnread.current = { scopeKey, since: markVal }
+        unreadTimeout.current = setTimeout(() => {
+          if (!inFlightUnread.current) return
+          cancelInFlightUnread()
+          unreadOlderDoneRef.current = true
+          setPlacingUnread(false)
+          setUnreadOlderTick(t => t + 1)
+        }, JUMP_TIMEOUT_MS)
+      }
+      return
+    }
+
+    const found = firstNew(seenEntries, markVal, live.me, live.user)
+    av.lineKey = found.firstKey
+    av.decided = true
+    setVisitLineKey(found.firstKey)
+    setVisitMark(markVal)
+    setReachedEndInVisit(false)
+    if (found.firstKey) {
+      const nextSeq = pendingPlaceSeqRef.current + 1
+      pendingPlaceSeqRef.current = nextSeq
+      setPlaceUnreadSeq(nextSeq)
+    }
+    setPlacingUnread(false)
+    setVisitTick(t => t + 1)
+  }, [
+    chatVisible,
+    pageVisible,
+    visibilitySeq,
+    live.state,
+    live.hellos,
+    live.me,
+    live.user,
+    chatKey,
+    scopeKey,
+    roomId,
+    projectId,
+    activeJump,
+    seenEntries,
+    messages,
+    full,
+    latestFresh,
+    showBefore,
+    newestNonOwnAt,
+    unreadOlderTick,
+    cancelInFlightUnread,
+  ])
+
+  // Observe seenEntries inside `.chat` for in-order seen tracking.
+  const itemObserverRef = useRef<IntersectionObserver | undefined>(undefined)
+  const observedElsRef = useRef(new Map<string, HTMLElement>())
+
+  useEffect(() => {
+    const b = scrollBoxRef.current
+    if (!b || typeof IntersectionObserver === "undefined") return
+    const io = new IntersectionObserver(entries => {
+      for (const e of entries) {
+        const key = (e.target as HTMLElement).dataset.item
+        if (!key) continue
+        if (e.isIntersecting && e.intersectionRect.height > 0) currentlyIntersectingRef.current.add(key)
+        else currentlyIntersectingRef.current.delete(key)
+      }
+      evaluateSeen()
+    }, { root: b, threshold: 0 })
+    itemObserverRef.current = io
+    return () => {
+      io.disconnect()
+      itemObserverRef.current = undefined
+      observedElsRef.current.clear()
+      currentlyIntersectingRef.current.clear()
+    }
+  }, [evaluateSeen])
+
+  useEffect(() => {
+    const io = itemObserverRef.current
+    if (!io) return
+    const wanted = new Set<string>()
+    for (const entry of seenEntries) {
+      wanted.add(entry.key)
+      const el = itemRefs.current.get(entry.key)
+      const prev = observedElsRef.current.get(entry.key)
+      if (el && prev !== el) {
+        if (prev) io.unobserve(prev)
+        io.observe(el)
+        observedElsRef.current.set(entry.key, el)
+      }
+    }
+    for (const [key, el] of observedElsRef.current) {
+      if (!wanted.has(key)) {
+        io.unobserve(el)
+        observedElsRef.current.delete(key)
+        currentlyIntersectingRef.current.delete(key)
+      }
+    }
+    evaluateSeen()
+  }, [seenEntries, chatVisible, pageVisible, live.state, visitLineKey, placingUnread, visitTick, evaluateSeen])
+
+  const onPlacedUnread = useCallback((seq: number, atEnd: boolean) => {
+    placedSeqRef.current = seq
+    evaluateSeen(atEnd)
+  }, [evaluateSeen])
+
+  const onUserScroll = useCallback((atEnd: boolean) => {
+    jumpHoldRef.current = false
+    archiveHoldRef.current = false
+    evaluateSeen(atEnd)
+  }, [evaluateSeen])
+
+  const onToEnd = useCallback(() => {
+    jumpHoldRef.current = false
+    archiveHoldRef.current = false
+    evaluateSeen(true)
+  }, [evaluateSeen])
 
   const projectById = useMemo(() => new Map(live.project.map(p => [p.id, p])), [live.project])
   const tasksByQuest = useMemo(() => {
@@ -516,8 +1025,26 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     showJumpNotice("gone", "That message is no longer here.", 4500)
   }, [cancelInFlight, clearHold, clearJumpNotice, showJumpNotice])
 
-  // Subscribe to `older` answers for in-flight jump requests (message `to` or quest `since`).
+  // Subscribe to `older` answers for in-flight jump requests (message `to` or quest `since`) and unread `since`.
   useEffect(() => onOlder(reply => {
+    const unreadReq = inFlightUnread.current
+    if (unreadReq && reply.key === unreadReq.scopeKey && reply.to === undefined && reply.since === unreadReq.since) {
+      cancelInFlightUnread()
+      if (reply.lost) {
+        unreadOlderDoneRef.current = true
+        setPlacingUnread(false)
+        setUnreadOlderTick(t => t + 1)
+        return
+      }
+      const off = onLive(() => {
+        off()
+        if (offUnreadFlush.current === off) offUnreadFlush.current = undefined
+        unreadOlderDoneRef.current = true
+        setUnreadOlderTick(t => t + 1)
+      })
+      offUnreadFlush.current = off
+      return
+    }
     const req = inFlight.current
     if (!req || reply.key !== req.scopeKey) return
     if (req.to !== undefined && reply.to !== req.to) return
@@ -543,7 +1070,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       setAnsweredSeq(req.seq)
     })
     offFlush.current = off
-  }), [cancelInFlight, showJumpNotice])
+  }), [cancelInFlight, cancelInFlightUnread, showJumpNotice])
 
   // If the active jump target is not loaded yet, ask the server with `older` (or report gone/offline).
   useEffect(() => {
@@ -683,6 +1210,9 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
 
     <Scroll key={room?.id ?? project!.id} chatKey={chatKey} count={stream.length} first={firstKey} last={lastKey}
       focus={activeJump?.key} focusSeq={activeJump?.seq ?? 0} onReached={onReached}
+      placeUnreadSeq={placeUnreadSeq} placingUnread={placingUnread} onPlacedUnread={onPlacedUnread}
+      unreadCount={reachedEndInVisit ? 0 : (visitNew?.count ?? 0)}
+      onUserScroll={onUserScroll} onToEnd={onToEnd}
       hasItems={itemEntries.length > 0} boxRef={scrollBoxRef} innerRef={streamInnerRef}
       overlay={<>
         {heldEntry && heldInfo && (
@@ -749,25 +1279,39 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
             onCopy={() => void doCopy(it)}
           />
         ) : null
+        const newRule = visitLineKey === it.key ? (
+          <div className="new-line" data-new-line="" role="separator" aria-label="New since your last visit">
+            <span>New since your last visit</span>
+          </div>
+        ) : null
         if (it.kind === "quest") {
           const p = projectById.get(it.quest.project)
-          return <div key={it.key} {...itemProps} className="item item-quest" data-attached={it.attached || undefined} data-flash={flashed === it.key || undefined}>
-            {tools}
-            <QuestCard q={it.quest} room={room} hideBuilt={it.hideBuilt} project={p} usualMap={usualByProject.get(it.quest.project)} titleOf={titleOfByProject.get(it.quest.project)} />
-          </div>
+          return <Fragment key={it.key}>
+            {newRule}
+            <div {...itemProps} className="item item-quest" data-attached={it.attached || undefined} data-flash={flashed === it.key || undefined}>
+              {tools}
+              <QuestCard q={it.quest} room={room} hideBuilt={it.hideBuilt} project={p} usualMap={usualByProject.get(it.quest.project)} titleOf={titleOfByProject.get(it.quest.project)} />
+            </div>
+          </Fragment>
         }
         if (it.kind === "line") {
           const q = it.quest
           const p = q ? projectById.get(q.project) : undefined
-          return <div key={it.key} {...itemProps} className="item item-line" data-msg={it.message.id} data-flash={flashed === it.key || undefined}>
-            {tools}
-            <StateLine m={it.message} kind={it.lineKind} q={q} tasks={q ? tasksByQuest.get(q.id) ?? [] : []} project={p} titleOf={q ? titleOfByProject.get(q.project) : undefined} isLatest={it.isLatest} guest={guest} room={room} />
-          </div>
+          return <Fragment key={it.key}>
+            {newRule}
+            <div {...itemProps} className="item item-line" data-msg={it.message.id} data-flash={flashed === it.key || undefined}>
+              {tools}
+              <StateLine m={it.message} kind={it.lineKind} q={q} tasks={q ? tasksByQuest.get(q.id) ?? [] : []} project={p} titleOf={q ? titleOfByProject.get(q.project) : undefined} isLatest={it.isLatest} guest={guest} room={room} />
+            </div>
+          </Fragment>
         }
-        return <div key={it.key} {...itemProps} className={info.isMine ? "item item-me" : "item"} data-msg={it.message.id} data-flash={flashed === it.key || undefined}>
-          {tools}
-          <Bubble m={it.message} users={live.user} projects={live.project} quests={live.quest} media={live.media} messages={messages} meId={live.me?.id} names={named} room={room} guest={guest} follows={it.follows} compactQuests={it.compactQuests} onOpenReply={onOpenReply} />
-        </div>
+        return <Fragment key={it.key}>
+          {newRule}
+          <div {...itemProps} className={info.isMine ? "item item-me" : "item"} data-msg={it.message.id} data-flash={flashed === it.key || undefined}>
+            {tools}
+            <Bubble m={it.message} users={live.user} projects={live.project} quests={live.quest} media={live.media} messages={messages} meId={live.me?.id} names={named} room={room} guest={guest} follows={it.follows && !newRule} compactQuests={it.compactQuests} onOpenReply={onOpenReply} />
+          </div>
+        </Fragment>
       })}
       {thinking.map(({ p, run }) => <p key={p.id} className="thinking" role="status"><i /><i /><i />
         <span>{room ? `The God of ${p.name}` : "The God"} is reading{run.server ? `, on ${run.server}` : ""}</span>
@@ -846,8 +1390,51 @@ export const StateLine = memo(function StateLine({
 // Keep each chat's reading place while somebody visits a quest page and comes back.
 const savedScroll = new Map<string, { top: number; stuck: boolean }>()
 
+const relTop = (b: HTMLElement, el: HTMLElement) =>
+  el.offsetParent === b ? el.offsetTop : el.getBoundingClientRect().top - b.getBoundingClientRect().top + b.scrollTop
+
 /** Stays at the end while somebody follows it, and keeps the reading place when cards move or older messages load. */
-function Scroll({ children, chatKey, count, first, last, older, focus, focusSeq = 0, onReached, hasItems, boxRef, innerRef, overlay }: { children: ReactNode; chatKey: string; count: number; first?: string; last?: string; older?: () => void; focus?: string; focusSeq?: number; onReached?: (id: string) => void; hasItems?: boolean; boxRef?: RefObject<HTMLDivElement | null>; innerRef?: RefObject<HTMLDivElement | null>; overlay?: ReactNode }) {
+function Scroll({
+  children,
+  chatKey,
+  count,
+  first,
+  last,
+  older,
+  focus,
+  focusSeq = 0,
+  onReached,
+  placeUnreadSeq = 0,
+  placingUnread = false,
+  onPlacedUnread,
+  unreadCount = 0,
+  onUserScroll,
+  onToEnd,
+  hasItems,
+  boxRef,
+  innerRef,
+  overlay,
+}: {
+  children: ReactNode
+  chatKey: string
+  count: number
+  first?: string
+  last?: string
+  older?: () => void
+  focus?: string
+  focusSeq?: number
+  onReached?: (id: string) => void
+  placeUnreadSeq?: number
+  placingUnread?: boolean
+  onPlacedUnread?: (seq: number, atEnd: boolean) => void
+  unreadCount?: number
+  onUserScroll?: (atEnd: boolean) => void
+  onToEnd?: () => void
+  hasItems?: boolean
+  boxRef?: RefObject<HTMLDivElement | null>
+  innerRef?: RefObject<HTMLDivElement | null>
+  overlay?: ReactNode
+}) {
   const localBox = useRef<HTMLDivElement>(null), localInner = useRef<HTMLDivElement>(null)
   const box = boxRef ?? localBox, inner = innerRef ?? localInner
   const restored = savedScroll.get(chatKey)
@@ -857,8 +1444,26 @@ function Scroll({ children, chatKey, count, first, last, older, focus, focusSeq 
   const pendingFocus = useRef<string | undefined>(focus)
   const focusKeyRef = useRef(focus ? `${focus}:${focusSeq}` : "")
   const cancelledPending = useRef(false)
+  const handledPlaceSeq = useRef(0)
+  const userScrolledSincePlace = useRef(false)
+  const programmaticRef = useRef(0)
+  const lastProgrammaticTop = useRef(0)
+  const placingUnreadRef = useRef(placingUnread)
+  placingUnreadRef.current = placingUnread
   const [fresh, setFresh] = useState(false)
   const [away, setAway] = useState(false)
+
+  const runProgrammaticScroll = useCallback((fn: () => void) => {
+    programmaticRef.current++
+    const b = box.current
+    fn()
+    if (b) lastProgrammaticTop.current = b.scrollTop
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        programmaticRef.current = Math.max(0, programmaticRef.current - 1)
+      })
+    })
+  }, [box])
 
   // Whenever a new target item is requested, detach from the bottom and wait for it.
   const nextFocusKey = focus ? `${focus}:${focusSeq}` : ""
@@ -878,21 +1483,29 @@ function Scroll({ children, chatKey, count, first, last, older, focus, focusSeq 
   const recordAnchor = () => {
     const b = box.current, inn = inner.current
     if (!b || !inn || stuck.current) { anchor.current = null; return }
-    const items = [...inn.querySelectorAll<HTMLElement>(":scope > .item:not(.item-quest), :scope > .day")]
-    const visible = items.find(el => el.offsetTop + el.offsetHeight > b.scrollTop + 4)
-      ?? [...inn.querySelectorAll<HTMLElement>(":scope > .item")].find(el => el.offsetTop + el.offsetHeight > b.scrollTop + 4)
-    anchor.current = visible ? { el: visible, offset: visible.offsetTop - b.scrollTop } : null
+    const items = [...inn.querySelectorAll<HTMLElement>(":scope > .item:not(.item-quest), :scope > .day, :scope > .new-line")]
+    const visible = items.find(el => relTop(b, el) + el.offsetHeight > b.scrollTop + 4)
+      ?? [...inn.querySelectorAll<HTMLElement>(":scope > .item")].find(el => relTop(b, el) + el.offsetHeight > b.scrollTop + 4)
+    anchor.current = visible ? { el: visible, offset: relTop(b, visible) - b.scrollTop } : null
   }
 
-  const down = () => {
+  const scrollToEnd = useCallback(() => {
     pendingFocus.current = undefined
     cancelledPending.current = false
     stuck.current = true
     anchor.current = null
     setFresh(false)
     setAway(false)
-    if (box.current) box.current.scrollTop = box.current.scrollHeight
-    savedScroll.set(chatKey, { top: box.current?.scrollTop ?? 0, stuck: true })
+    const b = box.current
+    if (b) {
+      runProgrammaticScroll(() => { b.scrollTop = b.scrollHeight })
+      savedScroll.set(chatKey, { top: b.scrollTop, stuck: true })
+    }
+  }, [box, chatKey, runProgrammaticScroll])
+
+  const down = () => {
+    scrollToEnd()
+    onToEnd?.()
   }
 
   useLayoutEffect(() => {
@@ -913,8 +1526,8 @@ function Scroll({ children, chatKey, count, first, last, older, focus, focusSeq 
       if (el) {
         pendingFocus.current = undefined
         stuck.current = false
-        el.scrollIntoView({ block: "center" })
-        anchor.current = { el, offset: el.offsetTop - b.scrollTop }
+        runProgrammaticScroll(() => { el.scrollIntoView({ block: "center" }) })
+        anchor.current = { el, offset: relTop(b, el) - b.scrollTop }
         const far = b.scrollHeight - b.scrollTop - b.clientHeight >= 80
         setAway(far)
         seen.current = { first, last, count }
@@ -925,8 +1538,8 @@ function Scroll({ children, chatKey, count, first, last, older, focus, focusSeq 
         requestAnimationFrame(() => {
           const b2 = box.current
           if (!b2 || !inner.current?.contains(el) || stuck.current) return
-          el.scrollIntoView({ block: "center" })
-          anchor.current = { el, offset: el.offsetTop - b2.scrollTop }
+          runProgrammaticScroll(() => { el.scrollIntoView({ block: "center" }) })
+          anchor.current = { el, offset: relTop(b2, el) - b2.scrollTop }
           const far2 = b2.scrollHeight - b2.scrollTop - b2.clientHeight >= 80
           setAway(far2)
           height.current = b2.scrollHeight
@@ -940,63 +1553,158 @@ function Scroll({ children, chatKey, count, first, last, older, focus, focusSeq 
       height.current = b.scrollHeight
       return
     }
+    if (placeUnreadSeq > 0 && placeUnreadSeq !== handledPlaceSeq.current) {
+      handledPlaceSeq.current = placeUnreadSeq
+      userScrolledSincePlace.current = false
+      const hasSaved = needsRestore.current && savedScroll.has(chatKey)
+      if (!hasSaved) needsRestore.current = false
+      const lineEl = inner.current?.querySelector<HTMLElement>("[data-new-line]")
+      if (lineEl && !hasSaved) {
+        const lineTop = relTop(b, lineEl)
+        const fits = b.scrollHeight - lineTop <= b.clientHeight - 16
+        if (fits) {
+          stuck.current = true
+          anchor.current = null
+          setFresh(false)
+          setAway(false)
+          runProgrammaticScroll(() => { b.scrollTop = b.scrollHeight })
+          seen.current = { first, last, count }
+          height.current = b.scrollHeight
+          savedScroll.set(chatKey, { top: b.scrollTop, stuck: true })
+          onPlacedUnread?.(placeUnreadSeq, true)
+        } else {
+          const contextAbove = Math.min(96, Math.round(b.clientHeight * 0.14))
+          stuck.current = false
+          setFresh(false)
+          setAway(true)
+          runProgrammaticScroll(() => { b.scrollTop = Math.max(0, lineTop - contextAbove) })
+          anchor.current = { el: lineEl, offset: relTop(b, lineEl) - b.scrollTop }
+          seen.current = { first, last, count }
+          height.current = b.scrollHeight
+          savedScroll.set(chatKey, { top: b.scrollTop, stuck: false })
+          onPlacedUnread?.(placeUnreadSeq, false)
+          const seqNow = placeUnreadSeq
+          requestAnimationFrame(() => {
+            const b2 = box.current
+            if (!b2 || !inner.current?.contains(lineEl) || userScrolledSincePlace.current || stuck.current || pendingFocus.current || handledPlaceSeq.current !== seqNow) return
+            const lineTop2 = relTop(b2, lineEl)
+            const fits2 = b2.scrollHeight - lineTop2 <= b2.clientHeight - 16
+            if (fits2) {
+              stuck.current = true
+              anchor.current = null
+              setFresh(false)
+              setAway(false)
+              runProgrammaticScroll(() => { b2.scrollTop = b2.scrollHeight })
+              height.current = b2.scrollHeight
+              savedScroll.set(chatKey, { top: b2.scrollTop, stuck: true })
+              onPlacedUnread?.(seqNow, true)
+            } else {
+              const ctx2 = Math.min(96, Math.round(b2.clientHeight * 0.14))
+              runProgrammaticScroll(() => { b2.scrollTop = Math.max(0, lineTop2 - ctx2) })
+              anchor.current = { el: lineEl, offset: relTop(b2, lineEl) - b2.scrollTop }
+              height.current = b2.scrollHeight
+              savedScroll.set(chatKey, { top: b2.scrollTop, stuck: false })
+            }
+          })
+        }
+        return
+      }
+      onPlacedUnread?.(placeUnreadSeq, b.scrollHeight - b.scrollTop - b.clientHeight < 80)
+    }
     if (needsRestore.current) {
       needsRestore.current = false
       const prev = savedScroll.get(chatKey)
       if (prev && !prev.stuck) {
-        b.scrollTop = Math.min(prev.top, Math.max(0, b.scrollHeight - b.clientHeight))
+        runProgrammaticScroll(() => { b.scrollTop = Math.min(prev.top, Math.max(0, b.scrollHeight - b.clientHeight)) })
         seen.current = { first, last, count }
         height.current = b.scrollHeight
         recordAnchor()
         return
       }
+      stuck.current = true
     }
     const changedLast = last !== seen.current.last
     const grew = count > seen.current.count
-    if (stuck.current) {
-      b.scrollTop = b.scrollHeight
+    if (stuck.current && !placingUnreadRef.current) {
+      runProgrammaticScroll(() => { b.scrollTop = b.scrollHeight })
     } else if (anchor.current && inner.current?.contains(anchor.current.el)) {
-      b.scrollTop = Math.max(0, anchor.current.el.offsetTop - anchor.current.offset)
+      const targetEl = anchor.current.el
+      const targetOff = anchor.current.offset
+      runProgrammaticScroll(() => { b.scrollTop = Math.max(0, relTop(b, targetEl) - targetOff) })
     } else if (seen.current.first !== first && b.scrollTop < 200) {
-      b.scrollTop += b.scrollHeight - height.current
+      const delta = b.scrollHeight - height.current
+      runProgrammaticScroll(() => { b.scrollTop += delta })
     }
     if (!stuck.current && (changedLast || (grew && seen.current.first === first))) setFresh(true)
     seen.current = { first, last, count }
     height.current = b.scrollHeight
     recordAnchor()
     savedScroll.set(chatKey, { top: b.scrollTop, stuck: stuck.current })
-  }, [count, first, last, chatKey, focus, focusSeq])
+  }, [count, first, last, chatKey, focus, focusSeq, placeUnreadSeq, runProgrammaticScroll])
 
   // Pictures that load and cards that grow must not push the end out of sight.
   useEffect(() => {
     const watch = new ResizeObserver(() => {
       const b = box.current
-      if (!b) return
-      if (stuck.current && !pendingFocus.current) down()
+      if (!b || placingUnreadRef.current) return
+      if (stuck.current && !pendingFocus.current) scrollToEnd()
       else if (anchor.current && inner.current?.contains(anchor.current.el)) {
-        b.scrollTop = Math.max(0, anchor.current.el.offsetTop - anchor.current.offset)
+        const targetEl = anchor.current.el
+        const targetOff = anchor.current.offset
+        runProgrammaticScroll(() => { b.scrollTop = Math.max(0, relTop(b, targetEl) - targetOff) })
       }
       height.current = b.scrollHeight
     })
     watch.observe(inner.current!); watch.observe(box.current!)
     return () => watch.disconnect()
-  }, [])
+  }, [scrollToEnd, runProgrammaticScroll])
+
+  const showEndButton = fresh || away
+  const showUnreadCount = unreadCount > 0 && showEndButton
 
   return <div className="scroller">
-    <div ref={box} className="chat" role="log" aria-label="Messages" tabIndex={hasItems ? undefined : 0} onScroll={e => {
-      const b = e.currentTarget
-      if (pendingFocus.current) return
-      stuck.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80
-      if (stuck.current) { setFresh(false); setAway(false); anchor.current = null }
-      else recordAnchor()
-      savedScroll.set(chatKey, { top: b.scrollTop, stuck: stuck.current })
-    }}>
+    <div
+      ref={box}
+      className="chat"
+      role="log"
+      aria-label="Messages"
+      data-placing={placingUnread || undefined}
+      tabIndex={hasItems ? undefined : 0}
+      onWheel={e => {
+        if (Math.abs(e.deltaY) > 0) {
+          const b = e.currentTarget
+          userScrolledSincePlace.current = true
+          onUserScroll?.(b.scrollHeight - b.scrollTop - b.clientHeight < 80)
+        }
+      }}
+      onScroll={e => {
+        const b = e.currentTarget
+        if (pendingFocus.current) return
+        const isProgrammatic = programmaticRef.current > 0 && Math.abs(b.scrollTop - lastProgrammaticTop.current) <= 2
+        const atEnd = b.scrollHeight - b.scrollTop - b.clientHeight < 80
+        stuck.current = atEnd
+        if (atEnd) { setFresh(false); setAway(false); anchor.current = null }
+        else recordAnchor()
+        savedScroll.set(chatKey, { top: b.scrollTop, stuck: stuck.current })
+        if (!isProgrammatic) {
+          userScrolledSincePlace.current = true
+          onUserScroll?.(atEnd)
+        }
+      }}
+    >
       <div ref={inner} className="stream">
         {older && <button className="quiet older" onClick={older}>Show earlier messages</button>}
         {children}
       </div>
     </div>
-    {(fresh || away) && <button type="button" className="fresh" onClick={down}>{fresh ? "New messages" : "To the end"}<Icon name="down" size={14} /></button>}
+    {showEndButton && (
+      <button type="button" className="fresh" data-unread={showUnreadCount || undefined} onClick={down}>
+        {showUnreadCount
+          ? <><span>To the end</span><span className="fresh-count">{unreadCount} new</span></>
+          : fresh ? "New messages" : "To the end"}
+        <Icon name="down" size={14} />
+      </button>
+    )}
     {overlay}
   </div>
 }
