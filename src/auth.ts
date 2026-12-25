@@ -41,6 +41,10 @@ db.run("CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user TEXT, e
 type Row = { user: string; email: string; via: string; until: number }
 const find = db.query<Row, [string]>("SELECT user, email, via, until FROM sessions WHERE hash = ?")
 
+/** Who is signed in with this address. Only a checked address is kept with a session, so nobody gets in by claiming one. */
+const byEmail = db.query<{ user: string }, [string, number]>("SELECT user FROM sessions WHERE email = ? AND via = 'ts' AND until > ? ORDER BY until DESC LIMIT 1")
+export const signedInAs = (email: string) => (email ? byEmail.get(email, Date.now())?.user : undefined)
+
 const DAYS = 30
 const cookieName = (name: string) => https ? `__Host-${name}` : name
 const cookie = (name: string, value: string, seconds: number) => `${cookieName(name)}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${seconds}${https ? "; Secure" : ""}`
@@ -160,7 +164,7 @@ export function login(join?: string) {
 }
 
 /** Who may come in as a guest, and how an invitation is used. Rooms know that. */
-export type Door = { admits(user: string, join?: string): boolean; join(user: string, join: string): void }
+export type Door = { admits(user: string, join?: string, email?: string): boolean; join(user: string, join: string): void; arrive(user: string, email: string): void }
 
 /** TerraScale sends the browser back here. Nothing of its answers is ever logged: all of them can carry credentials. */
 export async function callback(r: Request, door: Door) {
@@ -198,11 +202,13 @@ export async function callback(r: Request, door: Door) {
   if (info.email_verified === false || (isOwnerEmail(email) && !verified)) return no("Confirm the email address of your TerraScale account first, then sign in again.", 403)
   const owner = verified && isOwnerEmail(email)
   const id = /^[\w-]{1,64}$/.test(claims.sub) && claims.sub !== "owner" ? claims.sub : `u${sha(claims.sub).slice(0, 40)}`
-  if (!owner && !door.admits(id, p.join)) return no(`${email} is not invited to this Ichor. Ask the owner for an invitation link.`, 403)
+  if (!owner && !door.admits(id, p.join, verified ? email : "")) return no(`${email} is not invited to this Ichor. Ask the owner to add this address, or for an invitation link.`, 403)
 
   const name = (typeof info.name === "string" ? info.name.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 80) : "") || email.split("@")[0]!.slice(0, 80)
   keep(id, { name, email }, owner)
   if (p.join) door.join(id, p.join)
+  // An address opens a door only when TerraScale says that it belongs to this person.
+  if (verified) door.arrive(id, email)
   logout(r)
   return redirect("/", [forget, openSession(id, verified ? email : "", "ts")])
 }
