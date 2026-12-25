@@ -412,7 +412,7 @@ ${t.brief}
 Done means: ${t.done_means}
 ${part("Proof Ichor will run:", proveList)}${part("Keep these passing:", fullBullets(q.plan?.tests))}${part("Repaired earlier, must not come back:", fullBullets(earlier))}${part("Files:", bullets(files))}${part("What each side wanted:", wanted)}${part("Added:", bullets(x.added))}${part("Files sent:", x.mediaFiles)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why)}
 ${ONLY_WRITE}
-Smallest change only.${mergeCheck}${proofLine ? `\n${proofLine}` : ""}
+Smallest change only. If you change a rule or a prompt, measure again what it was measured by: name that command in "proof", and Ichor runs it.${mergeCheck}${proofLine ? `\n${proofLine}` : ""}
 Commit and push: git push -u origin HEAD:${x.branch} (no other branch).
 
 ${json(shape)}`
@@ -451,7 +451,7 @@ export function wishesOf(q: Pick<Quest, "goal" | "words" | "part">): { n: number
   return out
 }
 
-export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; siblings?: readonly CampaignSibling[]; with?: number[] }) => {
+export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; siblings?: readonly CampaignSibling[]; with?: number[]; passed?: string }) => {
   const wishes = wishesOf(q).map(w => `${w.n}. ${w.text}`).join("\n")
   const earlier = q.findings?.length
     ? q.findings.map(f => `#${f.n} [${f.weight}, ${f.open ? "open" : "repaired"}]: ${f.text}`).join("\n")
@@ -461,12 +461,14 @@ export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; k
 Quest: ${q.title}
 ${part("Wishes (each counts):", wishes)}${part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: false }))}${part("Proof Ichor ran (do not run again; try the real thing as the owner uses it):", x.proofs)}${part("Earlier findings:", earlier)}${part("The plan took this for granted (words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks & Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}${t.notes?.length ? ` (Notes: ${t.notes.join("; ")})` : ""}`).join("\n"))}${part("Known (hint only; today wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}${x.with?.length ? `
 This copy also holds ${x.with.length === 1 ? `quest ${x.with[0]}` : `quests ${x.with.join(", ")}`}, tested together with yours. Only quest ${q.n} is yours: its own change is git diff origin/${p.branch}...origin/ichor/q${q.n}.
+` : ""}${x.passed ? `
+You passed this quest already at commit ${x.passed}. Since then it was only joined with what others brought to ${p.branch}. So this is a short look: read git diff ${x.passed}..HEAD where both sides changed the same files, see that nothing of either side is gone there and that this quest still does its main thing once, and answer. "asked" stays as before (there:true, saw: "as before, the join kept it") for what the join did not touch.
 ` : ""}
 Ichor compiled and tested exactly this version already: never run the whole check or a whole test suite again, and compile only what you need to try it.
 Check every wish and every test to the end, even after finding a fault, and report all faults at once. Skip re-running Ichor's proofs; try the real thing.
 Pass when there is no "must". The whole check of the repository runs after it is live, so it is not yours.
 "asked": 1/wish; "proof": proving IDs ([]); replaced -> there:true + reason in saw. When "there": false, set "was" as in "findings" and "plain".
-"findings": only a real fault stops a quest. "must": it is broken in normal use, unsafe, loses data, or a wish is not met. Everything else is "later": looks, words, small gaps, rare conditions, speed, missing tests, what was wrong before. It goes live now, and Ichor repairs all "later" ones right after in one small quest. Before you write "must", ask: would the person rather wait another round than have this today? "was" is 0 when new, else earlier #. Extra files changed beyond a task's brief are no fault when they had to follow the change (tests, lists, counts, lock files, generated files), unless a test was loosened, switched off or removed or the change is unrelated.
+"findings": only a real fault stops a quest. "must": it is broken in normal use, unsafe, untrue, loses data, or a wish is not met. Everything else is "later": looks, words, small gaps, rare conditions, speed, missing tests, what was wrong before. It goes live now, and Ichor repairs all "later" ones right after in one small quest. Before you write "must", ask: would the person rather wait another round than have this today? "was" is 0 when new, else earlier #. Extra files changed beyond a task's brief are no fault when they had to follow the change (tests, lists, counts, lock files, generated files), unless a test was loosened, switched off or removed or the change is unrelated.
 "plain" (in "findings" & "asked" with there:false): what is wrong for the owner, <=90 chars, user's language, no file/function names; "text" stays the exact fault to repair.
 "gone": numbers of earlier "later" findings that are no longer there.
 "built": plain sentence of what is new (<=160 chars). "look": page/cmd/URL or "".
