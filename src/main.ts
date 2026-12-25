@@ -204,7 +204,12 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
       rooms.say(me, { id: mid, room: id(x.room), project: opt(x.project, id), text: words, media, re })
       return mid ? { got: mid } : undefined
     }
-    if (!me.owner) no("Write in one of your rooms.")
+    if (!me.owner) {
+      // Until each God has one chat for all, a member talks to it in their room.
+      const own = isMember(me) && seen(me).gods.has(id(x.project)) ? rooms.roomsOf(me.id).find(r => r.gods.length === 1 && r.gods[0] === x.project) : undefined
+      rooms.say(me, { id: mid, room: own?.id ?? no("Write in one of your rooms."), text: words, media, re })
+      return mid ? { got: mid } : undefined
+    }
     const p = workspace(x.project)
     if (mid && get("message", mid)) return { got: mid }
     if (media.some(m => !get("media", m))) no("That file is not there.")
@@ -326,8 +331,8 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
       if (room.archived) return
       key = lookKey({ room: room.id })
     } else {
-      if (!me.owner) no("Only the owner can do that.")
       const p = workspace(x.project)
+      if (!me.owner && !seen(me).gods.has(p.id)) no("There is no such workspace.")
       if (p.archived) return
       key = lookKey({ project: p.id })
     }

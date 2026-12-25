@@ -162,7 +162,7 @@ export function hasLeftOver(q: Quest): boolean {
 /** One line for threads or worktrees left behind after cleanup finishes. Shown only to the owner. */
 export function LeftOver({ q }: { q: Quest }) {
   const role = useRole()
-  if (role === "guest" || !hasLeftOver(q)) return null
+  if (role !== "owner" && role !== undefined || !hasLeftOver(q)) return null
   const { groups, detail } = summarizeLeft(q.cleanup!.left)
   return <p className="leftover" data-target="leftover" title={detail}>
     <span className="leftover-tag">Left over:</span>{" "}
