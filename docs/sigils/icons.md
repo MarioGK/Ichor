@@ -8,9 +8,9 @@ Complete craft rules and single catalogue for every UI icon, emblem, Judge encou
 |---|---|---|
 | `src/web/game/sigil/icons.ts` | Palette + `renderSvg`, **33 core UI icons** (23 core + all 10 extra `kit.tsx` Glyphs), **6 quest states**, **5 steps**, **6 class crests**, **32 px `judgeSign`** | Initial shell (lightweight) |
 | `src/web/game/sigil/icons-more.ts` | **78 extended UI icons** (`anyUiIcon`, total **111 UI icons**) | Lazy: Settings, History, Servers, Rooms, Composer menus |
-| `src/web/game/sigil/levels.ts` | **Levels 1–50** across 5 heraldic ranks (`levelMark`, `rankOfLevel`) | Lazy: Heroes & Leader profiles |
-| `src/web/game/sigil/relics.ts` | **8 bases × 10 work cores × 10 crowns** (`relic`, `RELIC_CORES_META`, `RELIC_SHOWCASE`) | Lazy: Trophy Hall |
-| `src/web/game/sigil/world.ts` | **All 8 Citadel stages** (`whole`/`cracked`/`night`), **128×128 Boss Judge**, **Map pieces** (5-size place + 10 terrain/banners), **4 engraved Map Grounds**, **8 Empty Place scenes** | Lazy: Atlas map, Judge page, empty views |
+| `src/web/game/sigil/levels.ts` | **10 Level Tier Marks** covering `1–50` (one every 5 levels, number stands beside) | Lazy: Heroes & Leader profiles |
+| `src/web/game/sigil/relics.ts` | **10 Large Treasure Cores** (75% of canvas) × **3 quiet bases** × **4 crowns** (`none` + 3 special) × **3 rank metals** (`silver`/`steel`/`glass`) | Lazy: Trophy Hall |
+| `src/web/game/sigil/world.ts` | **All 8 Citadel stages** (`whole`/`cracked`/`night`), **Boss Judge (`256×256` & `128×128`)**, **Map pieces** (5-size place + 10 terrain/banners), **4 engraved Map Grounds**, **8 Empty Place scenes** | Lazy: Atlas map, Judge page, empty views |
 
 ---
 
@@ -183,25 +183,31 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `seer` | Forged almond eye + slit iris | Review, foresight, strategy | Search lens |
 | `warden` | Horned bastion shield | Security, tests, safety guards | Generic `shield` UI icon |
 
-### The Boss Judge (`judge()` 128×128 & `judgeSign()` 32×32)
+### The Boss Judge (`judge256()` 256×256, `judge()` 128×128, `judgeSign()` 32×32)
+
+Same horned helm, same shoulder scales, and same blade body across all three states so he is known at once:
 
 | State | Visual form | When to use | Never use it for |
 |---|---|---|---|
-| `waiting` | Closed upright monolith, level scale-yoke, cold slit | Before review starts or between rounds | Passive waiting quest (`waiting`) |
-| `fighting` | Cloak blades flung wide open, tilted scales, roaring red furnace | Active Judge round with open problems | Normal building state |
-| `beaten` | Kneeling & sword-cleaved low, snapped scales, fire out (`r3` only) | Judge passed / quest victory screen | Stuck or crashed quest |
+| `waiting` | Upright horned helm, level scales as arms, shut vertical blade-coat, dim visor slits | Before review starts or between rounds | Passive waiting quest (`waiting`) |
+| `fighting` | Helm bowed forward at you with 2 burning red slits, blade body opened into a 6-blade coat of swords with fire between them, scales swung wide as weapons | Active Judge round with open problems | Normal building state |
+| `beaten` | Same being on one knee, helm sunk to chest, right horn broken off beside him on ground, 4 blades stuck in ground clear of level scales, single last ember | Judge passed / quest victory screen | Stuck or crashed quest |
 
 ---
 
 ## 4. Level Marks 1–50 (`src/web/game/sigil/levels.ts`)
 
-Five heraldic ranks of 10 levels each (`levelMark(1..50)`), zero text:
-- **Rank 1 · Iron (`1–10`):** Bare forged chevrons.
-- **Rank 2 · Steel (`11–20`):** Chamfered iron shield surround.
-- **Rank 3 · Silver (`21–30`):** Twin swept forged blade-wings flanking the shield.
-- **Rank 4 · Crimson (`31–40`):** Horned upper crown + arterial wing-edge flares.
-- **Rank 5 · Sovereign (`41–50`):** Full double-winged brand crest; Level `50` crowns the apex spire.
-- **Sub-steps `1..10`:** `1–3` stack chevrons, `4` adds keystone cap, `5` half-rank arterial blade milestone, `6–8` light lead chevron arterial + apex spear, `9` horned arterial keystone, `10` full-rank capstone crest.
+Ten unmistakable heraldic marks—one for every five levels (`levelMark(1..50)` or `levelTierMark(1..10)`), paired with the tabular level number beside it:
+- **Tier 1 (`L1–5` · Iron I):** Single forged silver chevron.
+- **Tier 2 (`L6–10` · Iron II):** Twin stacked chevrons + forged keystone bar.
+- **Tier 3 (`L11–15` · Steel I):** Chamfered iron shield surround embracing twin chevrons.
+- **Tier 4 (`L16–20` · Steel II):** Shield-bound with first burning arterial heart spear.
+- **Tier 5 (`L21–25` · Silver I):** Twin swept forged blade-wings flare from the shield flanks.
+- **Tier 6 (`L26–30` · Silver II):** Arterial wing-inlays + crimson core blade.
+- **Tier 7 (`L31–35` · Crimson I):** Curved forged crown-horns rise above the winged shield.
+- **Tier 8 (`L36–40` · Crimson II):** Five-point jagged iron diadem crowns the winged crest.
+- **Tier 9 (`L41–45` · Sovereign I):** Brand-DNA curved outer blade-wings + glowing crimson wing-bevels.
+- **Tier 10 (`L46–50` · Sovereign II):** Apex imperial crest with soaring double wings & cathedral crown spire.
 - **Never use** for quest counts, round numbers, or developer stats.
 
 ---
@@ -221,28 +227,29 @@ Five heraldic ranks of 10 levels each (`levelMark(1..50)`), zero text:
 
 - **`whole`**: Healthy workspace with live quests.
 - **`cracked`**: Right wing/bastion cleaved along a burning arterial fault when any quest is stuck (never gold!).
-- **`night`**: Brooding shadow-steel skyline with all keep & tower lancets blazing arterial crimson when agents are actively working.
+- **`night`**: Preserves full moonlit light-and-shadow tower faceting (`s1`/`s2`/`s3`) on a quiet dark plinth while all keep & tower lancets blaze arterial crimson when agents are at work.
 
 ---
 
-## 6. Trophy Hall Relics (`src/web/game/sigil/relics.ts` — 8 × 10 × 10 = 800)
+## 6. Trophy Hall Relics (`src/web/game/sigil/relics.ts` — Curated Treasures)
 
-- **8 Bases (`y=44..58`):** `plinth`, `claw`, `anvil`, `pillar`, `bastion`, `keel`, `tripod`, `altar`.
-- **10 Crowns (`y=4..24`):** `horns`, `halo`, `spire`, `wreath` (unified sculpted leaf crescent), `crown`, `crest`, `wings`, `antlers`, `eclipse`, `aegis`.
-- **10 Work-Specific Cores (`y=18..46`):**
+- **Large Treasure Core (`y=6..51`, 75% of canvas):** 2–4 iconic shapes per work kind.
+- **Quiet Low Base (`y=52..60`, by quest size):** `small` (low bar), `medium` (stepped dais), `large` (broad bastion plinth).
+- **Special Crown (ONLY for distinction, growing directly out of the core):** `none` (default), `first-try` (twin crest spires), `great-size` (sweeping sovereign horns), `streak` (blazing arterial flame-crest).
+- **Rank Metals:** `silver` (forged silver), `steel` (dark tempered steel), `glass` (faceted arterial red glass with silver trim).
 
-| Core | Visual & red accent | When to use | Never use it for |
+| Core | Treasure | When to use | Never use it for |
 |---|---|---|---|
-| `pages` | Framed viewport slate + arterial header bar | Use when a quest ships a new screen, layout, or visual flow. | Copy-only tweaks (`words`), icons (`pictures`) |
-| `engine` | Forged 6-tooth turbine + arterial shaft | Use when a quest builds core runtime logic, orchestration, or infrastructure. | Pure speed tuning (`speed`), storage schema (`data`) |
-| `speed` | Swept lightning-blade + arterial cutting edge | Use when a quest cuts latency, boosts frame rate, or shrinks load cost. | New visual pages (`pages`), bug repair (`repair`) |
-| `safety` | Warded armor-lock + arterial bolt | Use when a quest hardens auth, permissions, data safety, or privacy. | General bugfix (`repair`) |
-| `words` | Sculpted calligraphy nib + arterial ink-slit | Use when a quest refines copy, docs, prompts, or plain-language clarity. | Artwork (`pictures`), UI layout (`pages`) |
-| `pictures` | Optical prism-lens + arterial horizon | Use when a quest delivers artwork, icons, logos, or media handling. | Screen layout (`pages`), audio (`sound`) |
-| `sound` | Forged tuning-fork + arterial wave bars | Use when a quest adds audio effects, voice messages, or sound craft. | Notifications (`people`), speed (`speed`) |
-| `data` | Stacked crystal-vault strata + arterial conduit | Use when a quest shapes storage, indexing, sync, search, or state. | Runtime engine (`engine`), auth (`safety`) |
-| `people` | Twin bonded rings + arterial clasp | Use when a quest serves shared rooms, invites, roles, or team workflows. | Auth locks (`safety`), copy (`words`) |
-| `repair` | Cleaved monolith fused by glowing arterial weld | Use when a quest fixes a bug, heals a broken flow, or closes a Judge wound. | Brand-new features (`pages`/`engine`) |
+| `pages` | Book of Blades | Use when a quest ships a new screen, layout, or visual flow. | Copy-only tweaks (`words`), icons (`pictures`) |
+| `engine` | Beating Iron Heart | Use when a quest builds core runtime logic, orchestration, or infrastructure. | Pure speed tuning (`speed`), storage schema (`data`) |
+| `speed` | Winged Arrowhead | Use when a quest cuts latency, boosts frame rate, or shrinks load cost. | New visual pages (`pages`), bug repair (`repair`) |
+| `safety` | Locked Eye | Use when a quest hardens auth, permissions, data safety, or privacy. | General bugfix (`repair`) |
+| `words` | Quill in a Wound | Use when a quest refines copy, docs, prompts, or plain-language clarity. | Artwork (`pictures`), UI layout (`pages`) |
+| `pictures` | Blood Glass Mirror | Use when a quest delivers artwork, icons, logos, or media handling. | Screen layout (`pages`), audio (`sound`) |
+| `sound` | Forged War-Horn | Use when a quest adds audio effects, voice messages, or sound craft. | Notifications (`people`), speed (`speed`) |
+| `data` | Hourglass of Bone | Use when a quest shapes storage, indexing, sync, search, or state. | Runtime engine (`engine`), auth (`safety`) |
+| `people` | Twin Masks | Use when a quest serves shared rooms, invites, roles, or team workflows. | Auth locks (`safety`), copy (`words`) |
+| `repair` | Sword Mended in Red | Use when a quest fixes a bug, heals a broken flow, or closes a Judge wound. | Brand-new features (`pages`/`engine`) |
 
 ---
 
