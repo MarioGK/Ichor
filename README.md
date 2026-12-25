@@ -20,7 +20,11 @@ bun deploy/shots.ts             # before/after sheets and browser checks (needs 
 - **Early merges and short checks.** When a quest reaches `main`, open quests take it in at once, and after a passed Judge a clean merge gets a short check instead of a full new trial.
 - **Overlapping quests wait their turn.** When two plans change much the same files, the later quest waits until the earlier one is out of the way and then starts from the newer main branch, unless you start it anyway.
 - **Same-file tasks run in order.** When two tasks of one plan name the same file, the engine runs them one after the other instead of at the same time.
-- **Plain status everywhere.** Every quest says in plain words what happens now, what comes next and whether you have to do something, made in one place (`src/status.ts`) for the page, chat, notifications, API and CLI.
+- **Plain status everywhere.** Every quest says in plain words what happens now, what comes next and whether you have to do something, made in one place (`src/status.ts`) for the page, chat, notifications, API and CLI. To keep the card and the quest page easy to follow, several items were removed or moved:
+  - the coloured state band was replaced by the plain sentence and the five-step line;
+  - the graph of tasks, the party list and the Judge rounds moved from the card and the top of the quest page into the quest's closed **Details** (together with raw reasons, commit hashes, thread links, leftover work, learned notes, difficulty and the time line);
+  - on the card, raw reasons, commits and thread links moved into closed **Details**, and the plan summary appears only while waiting for **Go**;
+  - on the quest page, server, model, branch, commit, tries, files, brief, raw reasons and thread links moved into each task's closed **Details**, the plan starts folded except while waiting for **Go**, and duplicate state badges and "x of y done" counts were removed.
 - **No code and no model runs in Ichor itself.** Git and agents work on the servers of the pool.
 - **Rented machines never hold a key.** They reach the model proxy and GitHub through `/relay/` (`src/relay.ts`) with a token of their own, which may push only to `ichor/` branches and parked refs. Ichor needs `MODEL_URL`, `MODEL_KEY`, `GITHUB_TOKEN` and `ICHOR_ORIGIN` for it. `bun deploy/relay-test.ts` tries it.
 - **Notifications and sharing** reach your phone or browser when Ichor is closed (turn Web Push on in Settings), and sharing text, links or pictures into the installed app drops them into the composer unsent.

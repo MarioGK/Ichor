@@ -1568,7 +1568,7 @@ echo "@head $head"`, { X, B })
   move(now, {
     state: "judging", judge: undefined, commit: head, moved: undefined, why,
     short: { judged, by, tries: 0, checks: checks + 1, commit: head, files },
-  }, ...closeWait(now), { what: "again", who: "judge", cause: "merge", from, why })
+  }, ...closeWait(now), { what: "again", who: "judge", cause: "merge", from: "clean", why })
 }
 
 async function judging(p: Project, q: Kept) {

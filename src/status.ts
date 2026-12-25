@@ -165,7 +165,40 @@ const mergeReasons: Record<MergeFrom | "any", string> = {
   task: "Another task in this quest changed the same file, so it is being joined again.",
   quest: "Another quest changed the same file, so it is being joined again.",
   other: "The project changed meanwhile, so this work is being joined again.",
+  clean: "Other work was added meanwhile, so a short check runs.",
   any: "The same file changed meanwhile, so this work is being joined again.",
+}
+
+const stuckMergeReasons: Record<MergeFrom | "any", string> = {
+  task: "Another task in this quest kept changing the same file, so this task stopped after several tries.",
+  quest: "Another quest kept changing the same file, so this task stopped after several tries.",
+  other: "The project kept changing meanwhile, so this task stopped after several tries.",
+  clean: "Other work kept being added meanwhile, so this task stopped after several tries.",
+  any: "The same file kept changing meanwhile, so this task stopped after several tries.",
+}
+
+const stuckTaskTable: Record<"task" | "repair" | "check", Record<Cause, string>> = {
+  task: {
+    fault: "A check found a problem, so this task stopped after several tries.",
+    merge: stuckMergeReasons.any,
+    limit: "The model reached its limit, so this task stopped after several tries.",
+    server: "The server stopped answering, so this task stopped after several tries.",
+    answer: "The builder gave no usable result, so this task stopped after several tries.",
+  },
+  repair: {
+    fault: "The repair did not pass all checks and stopped after several tries.",
+    merge: stuckMergeReasons.any,
+    limit: "The model reached its limit, so this repair stopped after several tries.",
+    server: "The server stopped answering, so this repair stopped after several tries.",
+    answer: "The repair gave no usable result and stopped after several tries.",
+  },
+  check: {
+    fault: "The check did not pass, so this task stopped after several tries.",
+    merge: stuckMergeReasons.any,
+    limit: "The helper's model reached its limit, so this task stopped after several tries.",
+    server: "The server stopped answering, so this task stopped after several tries.",
+    answer: "The helper gave no usable answer, so this task stopped after several tries.",
+  },
 }
 
 const againTable: Record<AgainWho, Record<Cause, string>> = {
@@ -1022,23 +1055,36 @@ const taskWaitByQuestCause: Record<WaitCause, string> = {
   owner: "Waits for you.",
 }
 
-function taskAgainReason(t: Task, q: Quest): string | undefined {
+function lastTaskRetry(t: Task, q: Quest): { who: "task" | "repair" | "check"; cause: Cause; from?: MergeFrom } | undefined {
   const events = q.events ?? []
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]!
     if (e.n !== t.n) continue
     if (e.what === "again" || (e.what === "lost" && (e.who === "task" || e.who === "check"))) {
-      const who: AgainWho = t.role === "repair" ? "repair" : e.who === "check" ? "check" : "task"
-      return again({ who, cause: inferCause(e), from: e.from })
+      const who: "task" | "repair" | "check" = t.role === "repair" ? "repair" : e.who === "check" ? "check" : "task"
+      return { who, cause: inferCause(e), from: e.from }
     }
   }
   if (t.tries > 1 || t.tried?.length || (t.state === "stuck" && t.why)) {
     const rawWhy = t.tried?.at(-1) ?? t.why ?? ""
     const cause = inferCause({ at: 0, what: "again", why: rawWhy })
-    const who: AgainWho = t.role === "repair" ? "repair" : "task"
-    return again({ who, cause })
+    const who: "task" | "repair" = t.role === "repair" ? "repair" : "task"
+    return { who, cause }
   }
   return undefined
+}
+
+function taskAgainReason(t: Task, q: Quest): string | undefined {
+  if (q.state === "delivered" || q.state === "stopped" || t.state === "done") return undefined
+  if (t.state === "stuck") {
+    const info = lastTaskRetry(t, q)
+    if (!info) return t.role === "repair" ? "This repair stopped after several tries." : "This task stopped after several tries."
+    if (info.cause === "merge") return stuckMergeReasons[info.from ?? "any"]
+    return stuckTaskTable[info.who][info.cause]
+  }
+  if (q.state === "stuck") return undefined
+  const info = lastTaskRetry(t, q)
+  return info ? again(info) : undefined
 }
 
 function taskWaitsReason(t: Task, q: Quest, tasks: Task[]): string | undefined {
@@ -1117,7 +1163,12 @@ export function eventReason(e: Happened, tasks: Task[] = []): string | undefined
       : t?.role === "repair"
         ? "repair"
         : "task"
-    return again({ who, cause: inferCause(e), from: e.from })
+    const cause = inferCause(e)
+    const from: MergeFrom | undefined = e.what === "again" && who === "judge" && cause === "merge"
+      && (e.from === "clean" || /so a short check runs/i.test(e.why ?? ""))
+      ? "clean"
+      : e.from
+    return again({ who, cause, from })
   }
   if (e.what === "back") {
     return again({ who: "judge", cause: inferCause(e), from: e.from })

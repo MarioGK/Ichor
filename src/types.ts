@@ -98,7 +98,7 @@ export type FailCause = "fault" | "merge" | "limit" | "server" | "answer"
 export type WaitCause = "room" | "quest" | "owner" | "limit" | "git"
 export type StuckCause = "plans" | "rounds" | "merge" | "send" | "live" | "answer" | "error"
 export type StepKind = "branch" | "start" | "join" | "send"
-export type MergeFrom = "task" | "quest" | "other"
+export type MergeFrom = "task" | "quest" | "other" | "clean"
 export type Happened = {
   at: number
   what: "posted" | "taken" | "planned" | "go" | "added" | "leader" | "begun" | "check" | "done" | "again" | "lost" | "judge" | "back" | "passed" | "pushing" | "delivered" | "stuck" | "paused" | "resumed" | "stopped" | "waits" | "on" | "step"

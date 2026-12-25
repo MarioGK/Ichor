@@ -383,6 +383,88 @@ for (const q of quests) {
   need(firstPlainIdx > 0 && firstRawIdx > firstPlainIdx, "timeline must place plain reason before raw reason")
 }
 
+// 2b. A task with tries 2 and an `again` event must NOT say "is being tried again" or "is being joined again"
+//     when done, when stuck, or when its quest is delivered or stopped, while keeping raw reasons under Details.
+{
+  const FALSE_AGAIN = /is being tried again|is being joined again/i
+  const cases: { tag: string; qState: Quest["state"]; tState: Task["state"]; expectStuck: boolean }[] = [
+    { tag: "done-task", qState: "working", tState: "done", expectStuck: false },
+    { tag: "stuck-task-working", qState: "working", tState: "stuck", expectStuck: true },
+    { tag: "stuck-task-stuck", qState: "stuck", tState: "stuck", expectStuck: true },
+    { tag: "delivered-quest", qState: "delivered", tState: "done", expectStuck: false },
+    { tag: "stopped-quest-waiting", qState: "stopped", tState: "waiting", expectStuck: false },
+    { tag: "stopped-quest-running", qState: "stopped", tState: "running", expectStuck: false },
+  ]
+  const causes: { label: string; cause: Cause; from?: MergeFrom; rawWhy: string }[] = [
+    { label: "fault", cause: "fault", rawWhy: "RAW_DONE_FAULT: test failed on first try" },
+    { label: "merge", cause: "merge", from: "quest", rawWhy: "RAW_DONE_MERGE: branch did not merge with origin/main" },
+  ]
+
+  for (const c of cases) {
+    for (const k of causes) {
+      const q: Quest = {
+        id: `q-finished-again-${c.tag}-${k.label}`,
+        n: 201,
+        project: project.id,
+        title: `Finished retry check (${c.tag}/${k.label})`,
+        goal: "Verify task checklist omits false present-tense retry wording.",
+        state: c.qState,
+        hero: "lead-sable",
+        round: 1,
+        at: NOW - 30 * 60_000,
+        ...(c.qState === "delivered" || c.qState === "stopped" ? { ended: NOW - 5 * 60_000 } : {}),
+        events: [
+          { at: NOW - 30 * 60_000, what: "posted" },
+          { at: NOW - 25 * 60_000, what: "begun", n: 1, server: "north", model: "atelier/spark:medium" },
+          { at: NOW - 20 * 60_000, what: "again", n: 1, server: "north", model: "atelier/spark:medium", cause: k.cause, ...(k.from && { from: k.from }), why: k.rawWhy },
+          { at: NOW - 19 * 60_000, what: "begun", n: 1, server: "north", model: "atelier/spark:medium" },
+          ...(c.tState === "done" ? [{ at: NOW - 10 * 60_000, what: "done" as const, n: 1, server: "north" }] : []),
+          ...(c.qState === "delivered" ? [{ at: NOW - 5 * 60_000, what: "delivered" as const }] : []),
+          ...(c.qState === "stopped" ? [{ at: NOW - 5 * 60_000, what: "stopped" as const }] : []),
+        ],
+      }
+      const t: Task = {
+        id: `t-finished-again-${c.tag}-${k.label}`,
+        quest: q.id,
+        n: 1,
+        title: "Adjust card spacing",
+        plain: "Tighten spacing on the board cards.",
+        brief: "Tighten card spacing.",
+        role: "builder",
+        after: [],
+        state: c.tState,
+        tries: 2,
+        why: k.rawWhy,
+        tried: [k.rawWhy],
+        result: "Board cards now use consistent spacing.",
+      }
+
+      const html = renderPage(q, { tasks: [t] })
+      const visible = stripClosedDetails(html, `${c.tag}/${k.label}`)
+      need(!FALSE_AGAIN.test(visible), `${c.tag}/${k.label}: visible quest page wrongly showed present-tense retry wording`)
+      if (c.expectStuck) {
+        need(visible.toLowerCase().includes("stopped after several tries"), `${c.tag}/${k.label}: stuck task must say it stopped after several tries`)
+      } else {
+        need(!visible.includes('class="task-again"'), `${c.tag}/${k.label}: finished/stopped task should not render task-again`)
+      }
+      need(!hasText(visible, k.rawWhy), `${c.tag}/${k.label}: raw reason leaked outside closed Details`)
+      need(hasText(html, k.rawWhy), `${c.tag}/${k.label}: raw reason missing inside closed Details`)
+    }
+  }
+
+  // Clean main-moved short check timeline says "Other work was added meanwhile, so a short check runs.",
+  // never "Another quest changed the same file, so it is being joined again."
+  const shortHtml = renderPage(byKey.judging_short)
+  need(
+    hasText(shortHtml, "Other work was added meanwhile, so a short check runs."),
+    "judging_short timeline missing clean short-check sentence",
+  )
+  need(
+    !hasText(shortHtml, "Another quest changed the same file, so it is being joined again."),
+    "judging_short timeline wrongly blamed a shared file",
+  )
+}
+
 // 3. Every action from the inventory in the right state, plus delivered look/shots/leftover/learned/hardness,
 //    single Judge evidence, archived workspace, missing quest, room breadcrumb, and usual() silence.
 {

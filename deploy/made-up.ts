@@ -629,7 +629,7 @@ put("judging_short", mkQuest({
     { at: ago(18), what: "judge", n: 1, server: "south", model: "atelier/quill:high" },
     { at: ago(10), what: "passed", n: 1, server: "south", model: "atelier/quill:high" },
     { at: ago(10), what: "pushing" },
-    { at: ago(9), what: "again", who: "judge", cause: "merge", from: "quest", why: "main moved on, so a short check runs." },
+    { at: ago(9), what: "again", who: "judge", cause: "merge", from: "clean", why: "main moved on, so a short check runs." },
     { at: ago(3), what: "judge", n: 1, server: "west", model: "atelier/reed:low" },
   ],
 }))

@@ -142,6 +142,24 @@ for (const q of quests) {
   const wCustom: Full = { ...qWork, tasks: [...wTasks.slice(0, 3), tWithWhy, wTasks[4]!], say: expectedById.get(qWork.id)! }
   need(!formatWatch(wCustom).includes("RAW_TASK_FAILURE_REASON"), "Plain watch leaked t.why")
   need(formatWatch(wCustom, { details: true }).includes("RAW_TASK_FAILURE_REASON"), "--details watch missing t.why")
+
+  // Done task, stuck task, delivered quest and stopped quest with tries: 2 and an `again` event must never say
+  // "is being tried again" or "is being joined again" in `ichor watch`, while --details keeps raw reasons.
+  const FALSE_AGAIN = /is being tried again|is being joined again/i
+  for (const [label, qState, tState, expectStuck] of [
+    ["done", "working", "done", false],
+    ["stuck", "stuck", "stuck", true],
+    ["delivered", "delivered", "done", false],
+    ["stopped", "stopped", "running", false],
+  ] as const) {
+    const qCase: Quest = { ...qWork, id: `q-watch-${label}`, state: qState }
+    const tCase = { ...wTasks[3]!, quest: qCase.id, state: tState, tries: 2 }
+    const watchPlain = formatWatch({ ...qCase, tasks: [tCase] })
+    const watchDet = formatWatch({ ...qCase, tasks: [tCase] }, { details: true })
+    need(!FALSE_AGAIN.test(watchPlain), `formatWatch (${label}) wrongly showed present-tense retry wording:\n${watchPlain}`)
+    if (expectStuck) need(watchPlain.toLowerCase().includes("stopped after several tries"), `formatWatch (${label}) missing stuck retry text:\n${watchPlain}`)
+    need(watchDet.includes(tCase.why!), `formatWatch --details (${label}) missing raw why:\n${watchDet}`)
+  }
 }
 
 // 4. Live local server + real CLI + Push notifications: same sentence for `now` across all three for every made-up quest.

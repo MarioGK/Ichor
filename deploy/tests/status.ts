@@ -117,7 +117,7 @@ const ALL_STATES: readonly QuestState[] = [
 // 2. Every (who, cause, from) pair for again(): non-empty, <= 160, no forbidden words, exact merge wording.
 {
   const whos: readonly AgainWho[] = ["leader", "task", "check", "judge", "repair"]
-  const froms: readonly (MergeFrom | undefined)[] = [undefined, "task", "quest", "other"]
+  const froms: readonly (MergeFrom | undefined)[] = [undefined, "task", "quest", "other", "clean"]
   for (const who of whos) {
     for (const cause of CAUSES) {
       for (const from of froms) {
@@ -130,6 +130,11 @@ const ALL_STATES: readonly QuestState[] = [
     again({ who: "task", cause: "merge", from: "quest" }),
     "Another quest changed the same file, so it is being joined again.",
     "again merge from quest exact sentence",
+  )
+  eq(
+    again({ who: "judge", cause: "merge", from: "clean" }),
+    "Other work was added meanwhile, so a short check runs.",
+    "again merge from clean exact sentence",
   )
   need(again({ who: "task", cause: "merge", from: "task" }).toLowerCase().includes("another task"), "again merge from task mentions another task")
   need(again({ who: "task", cause: "merge", from: "other" }).toLowerCase().includes("project changed"), "again merge from other mentions project changed")
@@ -355,6 +360,100 @@ const ALL_STATES: readonly QuestState[] = [
   const askDone1 = [{ ...askTasks[0]!, state: "done" as const }, askTasks[1]!]
   const tsHeldCleared = taskSay(askTasks[1]!, qAsk, askDone1)
   need(!tsHeldCleared.waits?.includes("task 1"), `held wait must clear when task 1 is done: ${tsHeldCleared.waits}`)
+
+  // A task with tries 2 and an `again` event must never say "is being tried again" or "is being joined again"
+  // when done, when stuck, or when its quest is delivered or stopped.
+  const retryCases: { label: string; cause: Cause; from?: MergeFrom; rawWhy: string; openSentence: string }[] = [
+    {
+      label: "fault",
+      cause: "fault",
+      rawWhy: "A check did not pass: unit check failed",
+      openSentence: "A check found a problem, so this task is being tried again.",
+    },
+    {
+      label: "merge-quest",
+      cause: "merge",
+      from: "quest",
+      rawWhy: "Your branch does not merge with origin/main.",
+      openSentence: "Another quest changed the same file, so it is being joined again.",
+    },
+  ]
+  const FALSE_AGAIN = /is being tried again|is being joined again/i
+
+  for (const rc of retryCases) {
+    const baseQuest: Quest = {
+      id: `q-retry-state-${rc.label}`,
+      n: 200,
+      project: project.id,
+      title: "Check retry wording across states",
+      goal: "Verify taskSay.again respects task and quest state.",
+      state: "working",
+      round: 1,
+      at: NOW - 20 * 60_000,
+      events: [
+        { at: NOW - 20 * 60_000, what: "posted" },
+        { at: NOW - 15 * 60_000, what: "begun", n: 1, server: "north", model: "atelier/spark:medium" },
+        { at: NOW - 10 * 60_000, what: "again", n: 1, server: "north", model: "atelier/spark:medium", cause: rc.cause, ...(rc.from && { from: rc.from }), why: rc.rawWhy },
+        { at: NOW - 9 * 60_000, what: "begun", n: 1, server: "north", model: "atelier/spark:medium" },
+      ],
+    }
+    const baseTask: Task = {
+      id: `t-retry-state-${rc.label}`,
+      quest: baseQuest.id,
+      n: 1,
+      title: "Update shared header",
+      plain: "Update the shared header layout.",
+      brief: "Update header",
+      after: [],
+      state: "running",
+      tries: 2,
+      why: rc.rawWhy,
+      tried: [rc.rawWhy],
+      result: "Updated the shared header layout.",
+    }
+
+    // Open working quest + running or waiting task: keeps the live present-tense retry sentence.
+    eq(taskSay(baseTask, baseQuest, [baseTask]).again, rc.openSentence, `${rc.label} running in working quest`)
+    eq(taskSay({ ...baseTask, state: "waiting" }, baseQuest, [baseTask]).again, rc.openSentence, `${rc.label} waiting in working quest`)
+
+    // Done task in open quest: must not say "is being tried again" / "is being joined again".
+    const doneTask = { ...baseTask, state: "done" as const }
+    const tsDone = taskSay(doneTask, baseQuest, [doneTask])
+    eq(tsDone.word, "Done", `${rc.label} done word`)
+    eq(tsDone.again, undefined, `${rc.label} done task must leave again out`)
+    need(!FALSE_AGAIN.test(tsDone.again ?? ""), `${rc.label} done task false present tense: ${tsDone.again}`)
+
+    // Stuck task (in both working and stuck quests): says it stopped after several tries, never present tense.
+    for (const qState of ["working", "stuck"] as const) {
+      const stuckQ = { ...baseQuest, state: qState }
+      const stuckT = { ...baseTask, state: "stuck" as const }
+      const tsStuck = taskSay(stuckT, stuckQ, [stuckT])
+      eq(tsStuck.word, "Stuck", `${rc.label} stuck word (${qState})`)
+      need(tsStuck.again !== undefined, `${rc.label} stuck task must explain why it stopped (${qState})`)
+      checkSentence(tsStuck.again!, `${rc.label} stuck again (${qState})`)
+      need(tsStuck.again!.toLowerCase().includes("stopped after several tries"), `${rc.label} stuck task must say it stopped after several tries: ${tsStuck.again}`)
+      need(!FALSE_AGAIN.test(tsStuck.again!), `${rc.label} stuck task false present tense: ${tsStuck.again}`)
+    }
+
+    // Delivered quest (whether task is done or still marked running): must not say "is being tried/joined again".
+    for (const tState of ["done", "running"] as const) {
+      const delivQ = { ...baseQuest, state: "delivered" as const, ended: NOW }
+      const delivT = { ...baseTask, state: tState }
+      const tsDeliv = taskSay(delivT, delivQ, [delivT])
+      eq(tsDeliv.word, "Done", `${rc.label} delivered word (${tState})`)
+      eq(tsDeliv.again, undefined, `${rc.label} delivered quest must leave again out (${tState})`)
+      need(!FALSE_AGAIN.test(tsDeliv.again ?? ""), `${rc.label} delivered false present tense: ${tsDeliv.again}`)
+    }
+
+    // Stopped quest (whether task is waiting, running, stuck or done): must not say "is being tried/joined again".
+    for (const tState of ["waiting", "running", "stuck", "done"] as const) {
+      const stopQ = { ...baseQuest, state: "stopped" as const, ended: NOW }
+      const stopT = { ...baseTask, state: tState }
+      const tsStop = taskSay(stopT, stopQ, [stopT])
+      eq(tsStop.again, undefined, `${rc.label} stopped quest must leave again out (${tState})`)
+      need(!FALSE_AGAIN.test(tsStop.again ?? ""), `${rc.label} stopped false present tense: ${tsStop.again}`)
+    }
+  }
 }
 
 // 7. steps() times: overlapping runs counted once, check-only time, judge+short, last pushing->delivered.
@@ -525,6 +624,16 @@ const ALL_STATES: readonly QuestState[] = [
     checkSentence(r, `eventReason(${e.what}/${e.cause})`)
   }
   eq(eventReason(sampleEvents[0]!, [repairTask]), "Another quest changed the same file, so it is being joined again.", "eventReason merge quest")
+  eq(
+    eventReason({ at: NOW, what: "again", who: "judge", cause: "merge", from: "clean", why: "main moved on, so a short check runs." }),
+    "Other work was added meanwhile, so a short check runs.",
+    "eventReason clean main moved gets its own sentence",
+  )
+  eq(
+    eventReason({ at: NOW, what: "again", who: "judge", cause: "merge", from: "quest", why: "main moved on, so a short check runs." }),
+    "Other work was added meanwhile, so a short check runs.",
+    "eventReason legacy short-check merge event does not falsely blame same file",
+  )
   eq(eventReason(sampleEvents[5]!, [repairTask]), "The server stopped answering, so this repair moved to another.", "eventReason repair lost")
   eq(eventReason({ at: NOW, what: "posted" }), undefined, "eventReason returns undefined for posted")
   eq(eventReason({ at: NOW, what: "added", why: "Please add dark mode" }), undefined, "eventReason returns undefined for owner note")
