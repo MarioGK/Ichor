@@ -440,11 +440,11 @@ Pass only if no "must", all wishes met, checks pass, nothing broke, ready live.
 "findings": "must" only for what is unsafe, loses data, is untrue or broken in normal use (including a failing repository check), or was asked for and is missing. Everything else is "later" (incl. several rare conditions). "was" is 0 when new, else earlier #. Extra files changed beyond a task's brief are no fault when they had to follow the change (tests, lists, counts, lock files, generated files), unless a test was loosened, switched off or removed or the change is unrelated.
 "plain" (in "findings" & "asked" with there:false): what is wrong for the owner, <=90 chars, user's language, no file/function names; "text" stays the exact fault to repair.
 "gone": numbers of earlier "later" findings that are no longer there.
-"built": plain sentence of what is new (<=160 chars). "look": page/cmd/URL or "".
-Visible changes: shots in $HOME/ichor/shots/ (no commit) as [{"file":"/abs.png","what":""}], else []. When the repo has \`bun run phone\`, run it, look at \`$HOME/ichor/shots/phone-sheet.png\` and put it in "shots".
+"built": plain sentence of what is new (<=160 chars). "customers": one plain sentence of what customers will notice (<=160 chars, "Nothing they can see." when so, never "safe"). "look": page/cmd/URL or "".
+Visible changes: shots in $HOME/ichor/shots/ (no commit) as [{"file":"/abs.png","what":""}], else []. "pair": {"before":"/abs.png","after":"/abs.png"} when a page changed (same page, size, data from main vs quest), else null. When the repo has \`bun run phone\`, run it, look at \`$HOME/ichor/shots/phone-sheet.png\` and put it in "shots".
 "learned": lasting facts ("memory") / proven workflows ("skills"); mostly empty.
 
-${json(`{"passed":true,"built":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"","proof":["P1"],"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later","was":0}],"gone":[],"shots":[],"learned":{"memory":[],"skills":[{"name":"","text":""}]}}`)}`
+${json(`{"passed":true,"built":"","customers":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"","proof":["P1"],"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later","was":0}],"gone":[],"shots":[],"pair":null,"learned":{"memory":[],"skills":[{"name":"","text":""}]}}`)}`
 }
 
 export const steer = (text: string, files = "") => `The person added this to the quest while you work:
