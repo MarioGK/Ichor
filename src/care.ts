@@ -3,7 +3,9 @@
  * and proposes at most three changes: Leader skills/memory (applied with Undo) or setting/Ichor suggestions (cards in chat).
  * The agent only says what to change. Ichor checks everything, drops what cannot be checked, and never applies suggestions by itself.
  */
+import { checkCutChange, CUT_PATH, cutRows, formatCutSection, type CutQuest } from "./cut.ts"
 import { history, stateWord, tell } from "./history.ts"
+import { checkSave, parseSkill, queueSave, readCached, takenBackCut, type ChangeOp } from "./home.ts"
 import { block, line, looksSecret, NOTE, same, SKILL, SKILLS, tag } from "./leaders.ts"
 import { memoryRoom } from "./level.ts"
 import { allowed, place, room } from "./servers.ts"
@@ -99,6 +101,9 @@ function pastDecisions(p: Project): string {
       if (!c.startsWith("Suggested:")) lines.push(`- [taken back] ${c}`)
     }
   }
+  for (const tb of takenBackCut()) {
+    lines.push(`- [taken back] ${tb.why}`)
+  }
   for (const r of ofProject(p.id, "improve").filter(r => r.state === "done").slice(0, 5)) {
     for (const c of r.changes ?? []) {
       if (!c.startsWith("Suggested:")) lines.push(`- [done] ${c}`)
@@ -123,6 +128,9 @@ ${owners(p).filter(o => o.memory.length).map(o => `## ${o.kind === "project" ? "
   const suggestible = knownModels()
   const own = ownServers()
   const serversLine = own.length ? own.map(s => `${s.id} (${s.on ? "on" : "off"})`).join(", ") : "none"
+  const cutSkill = readCached(CUT_PATH)
+  const cutTable = cutSkill !== undefined ? cutRows(all("quest") as CutQuest[], all("task"), p.id) : []
+  const canCut = cutSkill !== undefined && cutTable.length > 0
 
   const kinds: string[] = []
   if (crew.length) {
@@ -133,6 +141,9 @@ ${owners(p).filter(o => o.memory.length).map(o => `## ${o.kind === "project" ? "
   kinds.push(`- {"kind":"servers","rule":"any|only|but","servers":["name"],"why":"which quest or number shows it"}`)
   if (ichor) {
     kinds.push(`- {"kind":"wish","text":"plain wish for Ichor itself","why":"which quest or number shows it"} (only when the cause is in Ichor itself, not in this workspace)`)
+  }
+  if (canCut) {
+    kinds.push(`- {"kind":"cut","old":"exact passage of the skill","new":"what stands there instead","why":"which quests show it"} (at most one a night; change ${CUT_PATH} only when the numbers show it, replace an example by a better one instead of only adding, and name quest numbers from the table)`)
   }
 
   const head = `${RULES}
@@ -172,11 +183,12 @@ Ichor workspace for wishes: ${ichor ? ichor.name : "none (do not propose wish)"}
     4_000,
   )
 
-  const fixedLen = head.length + settingsSec.length + priorSec.length + leadersSec.length + recentSec.length + 60
+  const cutSec = canCut ? formatCutSection(cutSkill, cutTable, 6_500) : ""
+  const fixedLen = head.length + (cutSec ? cutSec.length + 2 : 0) + settingsSec.length + priorSec.length + leadersSec.length + recentSec.length + 60
   const historyBudget = Math.max(1_500, MAX_ASK - fixedLen)
   const historySec = `## Quest history\n${historyReport(p, historyBudget)}`
 
-  const full = [head, historySec, settingsSec, priorSec, leadersSec, recentSec].join("\n\n")
+  const full = [head, historySec, ...(cutSec ? [cutSec] : []), settingsSec, priorSec, leadersSec, recentSec].join("\n\n")
   return full.length < 30_000 ? full : clipSection(full, MAX_ASK)
 }
 
@@ -211,7 +223,7 @@ function tidy(p: Project, a: any) {
     changes.push(...said)
     next.push({ ...o, memory })
   }
-  return { changes, next, suggestions: [] as Suggest[] }
+  return { changes, next, suggestions: [] as Suggest[], cut: undefined as { op: ChangeOp; why: string; changeLine: string } | undefined }
 }
 
 function improve(p: Project, r: Routine, a: any) {
@@ -219,6 +231,11 @@ function improve(p: Project, r: Routine, a: any) {
   const next = new Map<string, Owner>()
   const suggestions: Suggest[] = []
   const allOwners = owners(p)
+  const cutSkill = readCached(CUT_PATH)
+  const cutTable = cutSkill !== undefined ? cutRows(all("quest") as CutQuest[], all("task"), p.id) : []
+  const cutNums = new Set(cutTable.map(row => row.n))
+  const cutTakenBack = cutSkill !== undefined ? takenBackCut() : []
+  let cut: { op: ChangeOp; why: string; changeLine: string } | undefined
   const rawItems = Array.isArray(a?.changes)
     ? list(a.changes)
     : Array.isArray(a?.skills)
@@ -268,10 +285,23 @@ function improve(p: Project, r: Routine, a: any) {
       suggestions.push(s)
       changes.push(careLine(s))
       taken++
+      continue
+    }
+
+    if (x.kind === "cut") {
+      if (cut || cutSkill === undefined || !cutNums.size) continue
+      const checked = checkCutChange(x, cutSkill, cutNums, cutTakenBack, parseSkill)
+      if (!checked.ok) continue
+      const op: ChangeOp = { op: "replace", path: CUT_PATH, old: checked.proposal.old, text: checked.proposal.next }
+      const saveWhy = `Update cut-a-wish: ${checked.proposal.why}`
+      if (!checkSave([op], saveWhy, "Ichor").ok) continue
+      cut = { op, why: saveWhy, changeLine: checked.proposal.changeLine }
+      changes.push(checked.proposal.changeLine)
+      taken++
     }
   }
 
-  return { changes, next: [...next.values()], suggestions }
+  return { changes, next: [...next.values()], suggestions, cut }
 }
 
 /** Memory and skills only: the rest of a document is never taken from the agent. */
@@ -284,7 +314,7 @@ function put(kind: "project" | "leader", id: string, parts: { memory?: Memory[];
 
 export function apply(p: Project, r: Routine, a: object) {
   const beforeList = owners(p)
-  const { changes, next, suggestions } = r.kind === "tidy" ? tidy(p, a) : improve(p, r, a)
+  const { changes, next, suggestions, cut } = r.kind === "tidy" ? tidy(p, a) : improve(p, r, a)
   const undo: NonNullable<Routine["undo"]> = []
   for (const o of next) {
     const before = beforeList.find(x => x.id === o.id)!
@@ -297,6 +327,13 @@ export function apply(p: Project, r: Routine, a: object) {
   }
   for (let i = 0; i < suggestions.length; i++) {
     postSuggestion(p, r.id, i + 1, suggestions[i]!)
+  }
+  if (cut) {
+    const saved = queueSave([cut.op], cut.why, "Ichor", `cut-${r.id}`)
+    if (!saved.ok) {
+      const idx = changes.indexOf(cut.changeLine)
+      if (idx >= 0) changes.splice(idx, 1)
+    }
   }
   return { changes: changes.slice(0, 40), undo: undo.length ? undo : undefined }
 }
