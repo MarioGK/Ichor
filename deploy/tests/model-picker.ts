@@ -90,11 +90,18 @@ async function assertNoT3Code(page: Page, where: string) {
   need(!found, `Check 12 (${where}): page must never show "T3 Code" while the picker is open`)
 }
 
-async function checkSheetTouchGeometry(page: Page, label: string, expectedName?: string) {
+async function checkSheetTouchGeometry(
+  page: Page,
+  label: string,
+  expectedName?: string,
+  requireInactiveUnpressedStar = false,
+) {
   const res = await page.eval<{
     smallBtns: string[]
     smallRows: string[]
     smallInputs: string[]
+    hiddenStars: string[]
+    inactiveUnpressedStars: number
     sheetOverflow: number
     pageOverflow: number
     hasExpected: boolean
@@ -122,6 +129,14 @@ async function checkSheetTouchGeometry(page: Page, label: string, expectedName?:
       const fs = parseFloat(getComputedStyle(inp).fontSize);
       return fs < 16 ? [\`\${inp.className || inp.tagName}: \${fs}px\`] : [];
     });
+    const unpressedInactive = [...sheet.querySelectorAll('.mp-row:not([data-active]) .mp-star:not([aria-pressed="true"])')];
+    const hiddenStars = unpressedInactive.flatMap(star => {
+      const cs = getComputedStyle(star);
+      const name = star.closest(".mp-row")?.querySelector(".mp-name")?.textContent?.trim() || "";
+      return cs.opacity !== "1" || cs.pointerEvents !== "auto"
+        ? [\`\${name}: opacity=\${cs.opacity}, pointer-events=\${cs.pointerEvents}\`]
+        : [];
+    });
     const want = ${JSON.stringify(expectedName ?? "")};
     const wantRow = want
       ? [...sheet.querySelectorAll(".mp-row")].find(r => r.querySelector(".mp-name")?.textContent?.trim() === want)
@@ -130,6 +145,8 @@ async function checkSheetTouchGeometry(page: Page, label: string, expectedName?:
       smallBtns,
       smallRows,
       smallInputs,
+      hiddenStars,
+      inactiveUnpressedStars: unpressedInactive.length,
       sheetOverflow: Math.max(sheet.scrollWidth - sheet.clientWidth, sheet.scrollWidth - window.innerWidth),
       pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
       hasExpected: !want || Boolean(wantRow),
@@ -141,6 +158,14 @@ async function checkSheetTouchGeometry(page: Page, label: string, expectedName?:
   need(res.smallBtns.length === 0, `Check 9 (${label}): visible buttons in sheet must be >= 44px high, found ${JSON.stringify(res.smallBtns)}`)
   need(res.smallRows.length === 0, `Check 9 (${label}): visible rows in sheet must be >= 56px high, found ${JSON.stringify(res.smallRows)}`)
   need(res.smallInputs.length === 0, `Check 9 (${label}): text fields in sheet must be >= 16px, found ${JSON.stringify(res.smallInputs)}`)
+  need(
+    !requireInactiveUnpressedStar || res.inactiveUnpressedStars >= 1,
+    `Check 9 (${label}): expected at least one unpressed star on an inactive row`,
+  )
+  need(
+    res.hiddenStars.length === 0,
+    `Check 9 (${label}): unpressed stars on inactive rows must have opacity 1 and pointer-events auto on touch, found ${JSON.stringify(res.hiddenStars)}`,
+  )
   need(res.sheetOverflow <= 1, `Check 9 (${label}): sheet must not scroll sideways (overflow=${res.sheetOverflow}px)`)
   need(res.pageOverflow <= 1, `Check 9 (${label}): page must not scroll sideways (overflow=${res.pageOverflow}px)`)
   need(res.expectedOverflow <= 1, `Check 9 (${label}): 70-letter model row overflowed sheet by ${res.expectedOverflow}px`)
@@ -724,7 +749,7 @@ try {
 
     await tapEl(page, `document.querySelector(".mp-sheet .mp-rail button.mp-rail-btn[data-rail='maker-OpenCode']")`, "OpenCode rail at 360x640")
     await page.waitFor(`Boolean(${rowByNameExpr(LONG_MODEL_NAME)})`, { label: "70-letter model visible at 360x640" })
-    await checkSheetTouchGeometry(page, "360x640 OpenCode 70-letter name", LONG_MODEL_NAME)
+    await checkSheetTouchGeometry(page, "360x640 OpenCode 70-letter name", LONG_MODEL_NAME, true)
 
     // Return to home before shrinking to 360x360 (open keyboard).
     await tapEl(page, `document.querySelector(".mp-sheet .mp-rail button.mp-rail-btn[data-rail='home']")`, "home rail before keyboard check")
@@ -792,7 +817,11 @@ try {
 
     await tapEl(page, `document.querySelector(".mp-sheet .mp-rail button.mp-rail-btn[data-rail='maker-OpenCode']")`, "OpenCode rail at 390x664")
     await page.waitFor(`Boolean(${rowByNameExpr(LONG_MODEL_NAME)})`, { label: "70-letter model visible at 390x664" })
-    await checkSheetTouchGeometry(page, "390x664 OpenCode 70-letter name", LONG_MODEL_NAME)
+    await checkSheetTouchGeometry(page, "390x664 OpenCode 70-letter name", LONG_MODEL_NAME, true)
+
+    await tapEl(page, `document.querySelector(".mp-sheet .mp-rail button.mp-rail-btn[data-rail='maker-Anthropic']")`, "Anthropic rail at 390x664")
+    await page.waitFor(`Boolean(${rowByNameExpr("Claude Sonnet 5.6")})`, { label: "Anthropic models visible at 390x664" })
+    await checkSheetTouchGeometry(page, "390x664 Anthropic inactive stars", "Claude Sonnet 5.6", true)
 
     await tapEl(page, `document.querySelector(".mp-sheet .mp-close")`, "close sheet after 390x664")
     await page.waitFor(`!document.querySelector(".mp-sheet")`, { label: "sheet closed after 390x664" })
