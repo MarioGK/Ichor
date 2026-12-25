@@ -22,6 +22,7 @@ import {
   type PlaceScope,
 } from "./places.ts"
 import { hasLeftOver, LeftOver, Shots } from "./promises.tsx"
+import { PlanProofs, ProofList } from "./proof.tsx"
 import { extractRounds, JudgeRounds, Orders, Party, questPath, questScope, Way } from "./quest.tsx"
 import { useJumpSeq } from "./search.tsx"
 import { TaskList, type TaskChangeCount } from "./tasks.tsx"
@@ -347,6 +348,8 @@ export type QuestPageViewProps = {
   target?: string
   jumpSeq?: number
   now?: number
+  openProofKeys?: ReadonlySet<string>
+  proofOutputs?: Readonly<Record<string, string>>
   tell: (what: string, text?: string) => boolean
   onBack?: () => void
   onRestore?: () => void
@@ -386,6 +389,8 @@ export function QuestPageView({
   target,
   jumpSeq = 0,
   now,
+  openProofKeys,
+  proofOutputs,
   tell,
   onBack,
   onRestore,
@@ -457,7 +462,7 @@ export function QuestPageView({
     } else if (target === "result") {
       selector = q.evidence?.length || q.found?.length || rounds.length
         ? `[data-target="rounds"], [data-target="evidence"]`
-        : `[data-target="built"]`
+        : `[data-target="built"], [data-target="proof"]`
     } else if (target === "threads") {
       selector = `[data-target="threads"]`
     } else if (PROOF_TARGETS.has(target)) {
@@ -603,9 +608,16 @@ export function QuestPageView({
   const canAct = !locked
   const showNeeds = canAct && status.needs
   const delivered = q.state === "delivered"
+  const beforeWork = q.state === "posted" || q.state === "planning" || q.state === "asking"
+    || (q.state === "paused" && (q.before === "posted" || q.before === "planning" || q.before === "asking"))
+  const showProof = !beforeWork || !!q.proofs?.length || !!q.asked?.length
   const hasDeliveredBlock = delivered && !!(q.built || q.look)
   const hasAskedBlock = !!(q.goal || q.words?.length || q.media?.length)
-  const hasPlanBlock = !!(q.plan && (q.plan.summary || q.plan.assumed?.length || q.plan.risks?.length || q.plan.tests?.length))
+  const showPlanProofs = q.state === "asking" && tasks.some(t => t.role !== "scout")
+  const hasPlanBlock = !!(
+    (q.plan && (q.plan.summary || q.plan.assumed?.length || q.plan.risks?.length || q.plan.tests?.length))
+    || showPlanProofs
+  )
   const hasPassedRound = rounds.some(r => r.verdict === "passed")
   const hasStandaloneEvidence = !!q.evidence?.length && !hasPassedRound
   const hasLearnedBlock = !!(q.learned && (q.learned.memory.length > 0 || q.learned.skills.length > 0))
@@ -646,7 +658,7 @@ export function QuestPageView({
     || hasTimeline
   )
 
-  const planBlock = hasPlanBlock && q.plan && (
+  const planBlock = hasPlanBlock && (
     <details
       className="qp-section qp-fold"
       data-target="plan"
@@ -665,16 +677,17 @@ export function QuestPageView({
         <span className="qp-fold-title">Plan</span>
       </summary>
       <div className="qp-fold-body">
-        {q.plan.summary && <Markdown text={q.plan.summary} place={place} />}
-        {!!q.plan.assumed?.length && <div className="qp-sub">
+        {q.plan?.summary && <Markdown text={q.plan.summary} place={place} />}
+        {showPlanProofs && <PlanProofs tasks={tasks} />}
+        {!!q.plan?.assumed?.length && <div className="qp-sub">
           <h3>Taken for granted</h3>
           <ul className="qp-list">{q.plan.assumed.map((x, i) => <li key={i}><Markdown text={x} place={place} /></li>)}</ul>
         </div>}
-        {!!q.plan.risks?.length && <div className="qp-sub">
+        {!!q.plan?.risks?.length && <div className="qp-sub">
           <h3>Risks</h3>
           <ul className="qp-list">{q.plan.risks.map((x, i) => <li key={i}><Markdown text={x} place={place} /></li>)}</ul>
         </div>}
-        {!!q.plan.tests?.length && <div className="qp-sub">
+        {!!q.plan?.tests?.length && <div className="qp-sub">
           <h3>Tests</h3>
           <ul className="qp-list">{q.plan.tests.map((x, i) => <li key={i}><Markdown text={x} place={place} /></li>)}</ul>
         </div>}
@@ -768,17 +781,6 @@ export function QuestPageView({
 
               {canAct && <Orders q={q} full tell={tell} mainAction={status.act?.what} quiet />}
 
-              {hasDeliveredBlock && <div className="qp-delivered" data-target="built" data-flash={flashed === "result" || flashed === "built" || undefined}>
-                {q.built && <div className="qp-built">
-                  <span className="qp-kicker">What was built</span>
-                  <Markdown text={q.built} place={place} />
-                </div>}
-                {q.look && <div className="qp-look">
-                  <span className="qp-kicker">Where to look</span>
-                  <Markdown text={q.look} place={place} />
-                </div>}
-              </div>}
-
               <div className="qp-quick" aria-label="Changes and proof">
                 <a
                   className="qp-quick-link"
@@ -810,6 +812,24 @@ export function QuestPageView({
               </div>
             </div>
           </section>
+
+          {/* Proof comes directly after status, step line and main button, before What was built, tasks and what was asked. */}
+          {showProof && <ProofList q={q} tasks={tasks} now={now} initialOpenKeys={openProofKeys} outputs={proofOutputs} />}
+
+          {hasDeliveredBlock && (
+            <section className="qp-section qp-delivered-section" aria-label="Result">
+              <div className="qp-delivered" data-target="built" data-flash={flashed === "result" || flashed === "built" || undefined}>
+                {q.built && <div className="qp-built">
+                  <span className="qp-kicker">What was built</span>
+                  <Markdown text={q.built} place={place} />
+                </div>}
+                {q.look && <div className="qp-look">
+                  <span className="qp-kicker">Where to look</span>
+                  <Markdown text={q.look} place={place} />
+                </div>}
+              </div>
+            </section>
+          )}
 
           {/* When waiting for Go, put the open Plan directly below the hero so "Read the plan and press Go" leads straight into it. */}
           {q.state === "asking" && planBlock}

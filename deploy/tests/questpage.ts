@@ -384,15 +384,18 @@ for (const q of quests) {
     need(visible.includes(`href="#w/${project.id}/quest/${retryQuest.id}/changes/task-${s.n}"`), `retry task ${s.n}: missing Changes link`)
     need(visible.includes(`href="#w/${project.id}/quest/${retryQuest.id}/changes/open-${s.n}"`) && visible.includes("Not saved yet"), `retry task ${s.n}: running builder missing Not saved yet link`)
     need(html.includes(`Full technical summary for task ${s.n}.`), `retry task ${s.n}: full summary missing inside Details`)
+    need(html.includes("Helper&#x27;s note") || html.includes("Helper's note"), `retry task ${s.n}: expected Helper's note label`)
+    need(html.includes("Note for the next one"), `retry task ${s.n}: expected Note for the next one label`)
+    need(!html.includes('class="checked-tag"'), `retry task ${s.n}: checked-tag must be removed so helper note never looks like proof`)
     need(html.includes(`Detailed brief for task ${s.n}.`), `retry task ${s.n}: brief missing inside Details`)
     need(html.includes(`Checks pass for task ${s.n}.`), `retry task ${s.n}: done_means missing inside Details`)
   }
 
-  // Helper checks live on the Proof tab (not duplicated on Quest tab)
+  // Helper checks live on the Proof tab (and only inside closed Details on the Quest tab, never visible outside)
   const retryProofHtml = renderPage(retryQuest, { tasks: retryTasks, target: "proof" })
   for (const s of retrySpecs) {
     need(retryProofHtml.includes(`Helper verified unit checks for task ${s.n}.`), `retry task ${s.n}: checked text missing on Proof tab`)
-    need(!html.includes(`Helper verified unit checks for task ${s.n}.`), `retry task ${s.n}: checked text must not duplicate on Quest tab`)
+    need(!visible.includes(`Helper verified unit checks for task ${s.n}.`), `retry task ${s.n}: checked text must not show outside closed Details on Quest tab`)
   }
 
   // Timeline must NOT list "step" events one by one, and MUST show plain reason before raw reason

@@ -7,6 +7,7 @@ import { Markdown } from "./markdown.tsx"
 import { MainButton, NowNext, StepLine } from "./now.tsx"
 import { agentHref, changesHref, type PlaceFn, type PlaceScope } from "./places.ts"
 import { canOrderSmall, isBehind, StartAnyway } from "./promises.tsx"
+import { CardProofLine } from "./proof.tsx"
 import { busy, Face, Icon, isShortCheck, over, span, State, StateIcon, Sure, useNow, WorkspaceLogo } from "./ui.tsx"
 import { formatModel, RoleIcon, roleNames, Way } from "./way.tsx"
 
@@ -152,6 +153,10 @@ export const QuestCardView = memo(function QuestCardView({
       <ClampList title="Taken for granted" items={q.plan.assumed} max={full ? 6 : 2} limitChars={full ? 180 : 120} />
       <ClampList title="What can go wrong" items={q.plan.risks} max={full ? 6 : 2} limitChars={full ? 180 : 120} />
     </div>}
+
+    {owner && (q.state === "push?" || q.state === "going" || q.state === "delivered") && (
+      <CardProofLine q={q} tasks={tasks} href={href} />
+    )}
 
     {owner && q.state === "push?" && !!q.evidence?.length && <div className="quest-decide">
       <ClampList title="What the Judge saw" items={q.evidence} max={full ? 3 : 1} limitChars={full ? 200 : 140} />

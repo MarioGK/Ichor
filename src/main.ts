@@ -16,6 +16,7 @@ import { chooseLogo, logos, LogoTooBig, serveLogo, uploadOwn } from "./logo.ts"
 import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
 import * as push from "./push.ts"
 import { act, archiveProject, engine, sayToAgent } from "./quests.ts"
+import * as quota from "./quota.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
 import * as rooms from "./rooms.ts"
 import { search } from "./search.ts"
@@ -538,6 +539,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     return toPage()
   }
   if (first === "push" && rest && more === undefined) return push.route(r, rest, ours(r), stopping)
+  if (first === "quota" && more === undefined) return quota.route(r, rest, ours(r), stopping)
   if (path === "/media" && r.method === "POST") {
     if (!ours(r)) return wrong(403, "Wrong origin.")
     const me = session(r)

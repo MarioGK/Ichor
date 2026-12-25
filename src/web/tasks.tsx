@@ -6,6 +6,7 @@ import { ChangeCount } from "./diff-lazy.tsx"
 import { Markdown } from "./markdown.tsx"
 import { agentHref, changesHref, type PlaceFn, type PlaceScope } from "./places.ts"
 import { taskModel } from "./promises.tsx"
+import { TaskProofLine } from "./proof.tsx"
 import { Icon, span, useNow } from "./ui.tsx"
 import { formatModel, RoleIcon } from "./way.tsx"
 
@@ -18,8 +19,10 @@ export type TaskChangeCount = {
 }
 
 export function taskVisualState(t: Task, q: Quest): TaskVisualState {
-  if (q.state === "delivered" || t.state === "done") return "done"
+  if (q.state === "delivered") return "done"
   if (q.state === "stopped") return "stopped"
+  if (t.proofs?.some(p => p.state === "runs")) return "checking"
+  if (t.state === "done") return "done"
   if (t.check && !t.check.ended) return "checking"
   if (t.state === "running") return "running"
   if (t.state === "stuck") return "stuck"
@@ -236,6 +239,8 @@ function TaskRow({
         <p className="task-again">{ts.again}</p>
       )}
 
+      <TaskProofLine q={q} task={t} />
+
       {hasAnyLink && scope && (
         <div className="task-links">
           {hasBuilderLink && (
@@ -312,6 +317,11 @@ function TaskRow({
             </ul>
           </div>}
 
+          {t.checked && <div className="task-raw-block">
+            <span className="qp-kicker">Helper&apos;s note</span>
+            <p className="task-helper-note">{t.checked}</p>
+          </div>}
+
           {t.why && <div className="task-raw-block why">
             <span className="qp-kicker">Raw reason</span>
             <Markdown text={t.why} place={place} />
@@ -325,7 +335,7 @@ function TaskRow({
           </div>}
 
           {t.summary && <div className="task-raw-block qp-task-result">
-            <span className="qp-kicker">Full summary</span>
+            <span className="qp-kicker">Note for the next one</span>
             <Markdown text={t.summary} place={place} />
           </div>}
         </div>

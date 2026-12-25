@@ -278,6 +278,42 @@ export type Finding = {
   wishes?: number[]
 }
 export type Shot = { id: string; what: string; by: "judge" | "builder"; n?: number }
+/** How a task is proven, named before the work begins. Exactly one of run, picture, page is set. */
+export type Prove = {
+  run?: string
+  exit?: number
+  minutes?: number
+  before?: boolean
+  files?: string[]
+  picture?: string
+  page?: string
+  why?: string
+}
+/** One command run made by Ichor itself at a commit. */
+export type ProofRun = {
+  key: string
+  commit: string
+  tree: string
+  code: number | null
+  late?: boolean
+  ms: number
+  at: number
+  server: string
+  last: string
+  out?: string
+}
+/** One proof entry on a task or quest. `none` means Ichor could not see it. */
+export type Proof = {
+  id: string
+  n?: number
+  what: Prove
+  state: "waits" | "runs" | "ok" | "bad" | "none"
+  now?: ProofRun
+  before?: ProofRun
+  shot?: string
+  status?: number
+  why?: string
+}
 export type FailCause = "fault" | "merge" | "limit" | "server" | "answer"
 export type WaitCause = "room" | "quest" | "owner" | "limit" | "git"
 export type StuckCause = "plans" | "rounds" | "merge" | "send" | "live" | "answer" | "error"
@@ -355,6 +391,10 @@ export type Quest = {
   evidence?: string[]
   /** Base commit on main before the quest's changes, kept so diffs work after branches are deleted. */
   base?: string
+  /** Proofs run at the quest's joined commit. */
+  proofs?: Proof[]
+  /** Judge's check of each numbered wish, and which proofs back it. */
+  asked?: { of: number; what: string; there: boolean; saw: string; proofs?: string[] }[]
   commit?: string
   /** Every agent that worked on this quest (at most 120). Stripped from browser sockets. */
   agents?: AgentRun[]
@@ -400,6 +440,12 @@ export type Task = {
   model?: string
   /** How the judge knows that it is done. */
   done_means?: string
+  /** How this task is proven, named before the work begins. */
+  prove?: Prove[]
+  /** Proofs run by Ichor for this task. */
+  proofs?: Proof[]
+  /** Base commit on the quest branch before this task's changes, kept for proving and diffs after branches are deleted. */
+  base?: string
   files?: string[]
   after: number[]
   /** Put behind task n by the engine because both change this file. */
@@ -410,8 +456,6 @@ export type Task = {
   checked?: string
   tries: number
   tried?: string[]
-  /** Base commit on the quest branch before this task's changes, kept so diffs work after branches are deleted. */
-  base?: string
   commit?: string
   /** One plain sentence describing the result of this task. */
   result?: string

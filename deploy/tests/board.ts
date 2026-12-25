@@ -188,10 +188,12 @@ for (const q of quests) {
   need(!askNoUsual.includes("usually "), "card must not show usual text when usual() is empty")
   need(!askNoUsual.includes("%"), "card must never invent percentages")
 
-  // push?: Put it live (with live), Add it to the project (without live), What the Judge saw, Change something, Stop
+  // push?: Put it live (with live), Add it to the project (without live), proof count above What the Judge saw, Change something, Stop
   const pushLive = renderCard("push_ask")
   need(pushLive.includes(">Put it live<"), "push? (live): missing Put it live")
+  need(pushLive.includes('class="card-proof"'), "push?: missing proof count line")
   need(pushLive.includes("What the Judge saw"), "push?: missing What the Judge saw")
+  need(pushLive.indexOf('class="card-proof"') < pushLive.indexOf("What the Judge saw"), "push?: proof count must appear above What the Judge saw")
   need(pushLive.includes(">Change something<") && pushLive.includes(">Stop<"), "push?: missing Change something / Stop")
 
   const noLiveProject: Project = { ...project, live: undefined }
@@ -261,7 +263,8 @@ for (const q of quests) {
     note: "open",
   }
 
-  // Owner board with all made-up quests (includes 7 delivered + 1 stopped = 8 done)
+  // Owner board with all made-up quests (all delivered + stopped combined under folded Done)
+  const doneTotal = quests.filter(q => q.state === "delivered" || q.state === "stopped").length
   const boardHtml = renderToStaticMarkup(createElement(QuestsView, {
     quests,
     tasks,
@@ -291,13 +294,13 @@ for (const q of quests) {
   need(boardHtml.includes("Running"), "owner board missing Running heading")
   need(boardHtml.includes("Waiting"), "owner board missing Waiting heading")
 
-  // Done is folded at first with combined count (7 delivered + 1 stopped = 8) and does not render done cards yet
+  // Done is folded at first with combined count (delivered + stopped) and does not render done cards yet
   need(boardHtml.includes('data-group="done" aria-expanded="false"'), "Done must be folded at first")
-  need(boardHtml.includes('class="done-count">8<'), "Done count must include both delivered and stopped (8)")
+  need(boardHtml.includes(`class="done-count">${doneTotal}<`), `Done count must include both delivered and stopped (${doneTotal})`)
   need(!boardHtml.includes(`data-quest="${byKey.delivered!.id}"`), "folded Done must not render delivered cards")
   need(!boardHtml.includes(`data-quest="${byKey.stopped!.id}"`), "folded Done must not render stopped cards")
 
-  // When Done is opened, newest 6 show (including delivered & stopped sorted newest-first) and Show 2 older appears
+  // When Done is opened, newest 6 show (including delivered & stopped sorted newest-first) and Show N older appears
   const openDoneHtml = renderToStaticMarkup(createElement(QuestsView, {
     quests,
     tasks,
@@ -314,10 +317,10 @@ for (const q of quests) {
   }))
   need(openDoneHtml.includes('data-group="done" aria-expanded="true"'), "opened Done must have aria-expanded=true")
   need(openDoneHtml.includes(`data-quest="${byKey.stopped!.id}"`), "opened Done must include stopped quest")
-  need(openDoneHtml.includes(`data-quest="${byKey.delivered!.id}"`), "opened Done must include delivered quest")
-  need(openDoneHtml.includes("Show 2 older"), "opened Done with 8 quests must show Show 2 older button")
-  // Stopped (ended ago(170)) is newer than delivered (ended ago(957)), so stopped comes before delivered in Done!
-  need(openDoneHtml.indexOf(`data-quest="${byKey.stopped!.id}"`) < openDoneHtml.indexOf(`data-quest="${byKey.delivered!.id}"`),
+  need(openDoneHtml.includes(`data-quest="${byKey.proof_all!.id}"`), "opened Done must include newest delivered quest")
+  need(openDoneHtml.includes(`Show ${doneTotal - 6} older`), `opened Done with ${doneTotal} quests must show Show ${doneTotal - 6} older button`)
+  // Stopped (ended ago(170)) is newer than proof_all (ended ago(220)), so stopped comes before proof_all in Done!
+  need(openDoneHtml.indexOf(`data-quest="${byKey.stopped!.id}"`) < openDoneHtml.indexOf(`data-quest="${byKey.proof_all!.id}"`),
     "Done quests must be sorted newest first across delivered and stopped")
 
   // Chosen quest deep inside Done (delivered_legacy, oldest of the 8!) opens Done AND reveals past the first 6
