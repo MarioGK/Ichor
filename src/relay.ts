@@ -248,7 +248,7 @@ async function model(r: Request, url: URL, t: Token): Promise<Response> {
 // --- The repositories ---
 
 /** `owner/repo` of an address at GitHub, in the forms that Git takes. */
-const named = (url: string) => /^(?:https:\/\/(?:[^/@]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com(?::22)?\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url)?.[1]?.toLowerCase()
+export const named = (url: string) => /^(?:https:\/\/(?:[^/@]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com(?::22)?\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url)?.[1]?.toLowerCase()
 
 const RESULT = { "content-type": "application/x-git-receive-pack-result" }
 const RULE = "A rented machine may push only to branches that begin with ichor/."
@@ -390,7 +390,7 @@ async function git(r: Request, url: URL, t: Token, s: Server): Promise<Response>
   }
   if (from.status !== 200) {
     cut(c)
-    return no("git", from.status === 404 ? 404 : from.status === 401 || from.status === 403 ? 403 : 502, `GitHub refused ${name} (${from.status}). Look at what GITHUB_TOKEN may do.`)
+    return no("git", from.status === 404 ? 404 : from.status === 401 || from.status === 403 ? 403 : 502, from.status === 401 ? "GitHub does not know Ichor's key any more (401). It was deleted, replaced or has run out." : `GitHub refused ${name} (${from.status}). Look at what Ichor's key may do.`)
   }
   return passOn(c, from, chosen(from.headers, /^content-type$/))
 }

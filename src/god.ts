@@ -3,6 +3,7 @@
  * a turn of the God that says what became of it closes it. Ichor keeps the board, not the model.
  */
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
+import { moves } from "./rights.ts"
 import * as home from "./home.ts"
 import { alike } from "./leaders.ts"
 import { limitHit, pick, spent } from "./models.ts"
@@ -886,7 +887,7 @@ async function starting(p: Kept) {
       setTurn(p, room, undefined, undefined)
     }
   }
-  const s = place(p)
+  const s = place(p, undefined, chosen.model)
   if ("full" in s) return void (s.full !== "The servers are being measured." && waits(p, first, s.full, s.cause === "owner"))
   const [files, folder, wakeDir] = await Promise.all([
     bring(s, media),
@@ -1586,6 +1587,12 @@ function applyStep(
       )
       if (already) continue
       if (s.do === "pause" || s.do === "resume" || s.do === "stop") {
+        // Whoever may not do it with a button may not have the God do it either.
+        const what = s.do
+        if ((from.length ? from : notePool).some(m => guest(m) && !moves(now, m.by!).includes(what))) {
+          tellChat(`may-not-${first.id}-${n}-${what}`, p.id, `Quest ${n} goes on: only the owner, or whoever wished for it, can ${what} it.`, { room })
+          continue
+        }
         act(now, s.do)
         turn.done.steers = [...(turn.done.steers ?? []), { quest: n, do: s.do, notes: from.map(m => m.id) }]
       } else if (s.do === "add" && steerText) {

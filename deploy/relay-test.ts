@@ -80,7 +80,9 @@ await import("../src/main.ts")
 
 const rent = { on: true, most: 2, day_usd: 1, month_usd: 10, cpu: 4, memory_gb: 8, disk_gb: 20, idle_min: 10, delete_days: 3 }
 const settings = (on = true, halted?: boolean) => save("settings", { id: "main", rent: { ...rent, on }, rent_state: { at: 0, day_usd: 0, month_usd: 0, halted } })
-const machine = (state: "awake" | "asleep" | "making" = "awake", id = "a37-test") => save("server", { id, ssh: null, on: true, rented: { instance: `i-${id}`, state, made: 0 } })
+/** The workspace that the machine was made for. A machine never reaches the repository of another one. */
+let worksFor = ""
+const machine = (state: "awake" | "asleep" | "making" = "awake", id = "a37-test") => save("server", { id, ssh: null, on: true, rented: { instance: `i-${id}`, state, made: 0, project: worksFor } })
 const project = (name: string, rule: "any" | "only" | "but" = "any", servers: string[] = [], url = `https://github.com/Owner/${name}`) =>
   save("project", { id: name, name, url, branch: "main", rule, servers, push: "ask", models: { god: "", leader: "", party: "", judge: "", helper: "" } })
 settings()
@@ -220,6 +222,7 @@ for (const format of ["sha1", "sha256"]) {
   await must(own("-C", seed, "commit", "-qm", "one"))
   await must(own("-C", seed, "push", "-q", bare(name), "main"))
   project(name)
+  worksFor = name; machine()
 
   asked.length = 0
   const cloned = await git("clone", "-q", `https://github.com/owner/${name}`, work)
@@ -280,10 +283,15 @@ for (const format of ["sha1", "sha256"]) {
   asked.length = 0
   const r = await git("ls-remote", "https://github.com/owner/secret")
   need(!r.ok && r.err.includes("This machine may not use owner/secret.") && !asked.length, `A repository of no workspace is served: ${r.err}`)
+  worksFor = "secret"; machine()
   for (const [rule, servers, may] of [["only", ["gamma"], false], ["but", ["a37-test"], false], ["only", ["a37-test"], true], ["but", ["gamma"], true]] as const) {
     project("secret", rule, [...servers], "git@github.com:owner/secret.git")
     need((await git("ls-remote", "git@github.com:owner/secret")).ok === may, `The rule "${rule} ${servers}" is not kept.`)
   }
+  asked.length = 0
+  const others = await git("ls-remote", "https://github.com/owner/repo-sha1")
+  need(!others.ok && others.err.includes("This machine may not use owner/repo-sha1.") && !asked.length, `The repository of another workspace is served: ${others.err}`)
+  worksFor = "elsewhere"; machine()
   project("elsewhere", "any", [], "https://gitlab.com/owner/elsewhere")
   need(!(await git("ls-remote", "https://github.com/owner/elsewhere")).ok, "A repository of another host counts for GitHub.")
 }
@@ -291,6 +299,7 @@ for (const format of ["sha1", "sha256"]) {
 // --- Pushes that Git itself would not send ---
 
 {
+  worksFor = "repo-sha1"; machine()
   const url = `${origin}/relay/git/owner/repo-sha1.git/git-receive-pack`
   const pkt = (s: string) => (Buffer.byteLength(s) + 4).toString(16).padStart(4, "0") + s
   const [a, b] = ["0".repeat(40), "1".repeat(40)]

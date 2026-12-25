@@ -15,12 +15,8 @@ const WANTING_MS = 15_000
 
 export type Ran = { ok: boolean; out: string; err: string }
 
-/**
- * Runs a bash script in a login shell on a server. Everything that varies goes in as `env`, never into the script.
- * A value of `env` must stay under 128 KB, because programs that the script starts inherit it; more goes into `input`.
- */
-export async function run(server: Server, script: string, env: Record<string, string> = {}, input = "", ms = 60_000): Promise<Ran> {
-  if (server.rented) return exec(server.rented.instance, script, env, input, ms)
+/** The command line that runs a script on an own server, and what has to come first on its stdin. */
+function command(server: Server, script: string, env: Record<string, string>, ms?: number) {
   const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
   const exports = Object.entries(env).map(([k, v]) => {
     if (!/^[A-Za-z_]\w*$/.test(k)) throw new Error(`"${k}" is no name for a variable.`)
@@ -29,11 +25,45 @@ export async function run(server: Server, script: string, env: Record<string, st
   // The script and its env come first on stdin, the input after them. So the command line is short and the same
   // for every login shell (gamma and delta have fish), and no text in it can be read by the outer shell.
   const payload = Buffer.from(exports + script).toString("base64")
-  const seconds = Math.ceil(ms / 1000)
+  const limit = ms === undefined ? [] : ["timeout", "-k", "5", `${Math.ceil(ms / 1000)}`]
   const line = `eval "$(head -c ${payload.length} | base64 -d)"`
   const cmd = server.ssh
-    ? ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6", "-o", "ServerAliveInterval=10", "-o", "ControlMaster=auto", "-o", `ControlPath=${home}/ssh-%C`, "-o", "ControlPersist=600", "--", server.ssh, `timeout -k 5 ${seconds} bash -lc '${line}'`]
-    : ["timeout", "-k", "5", `${seconds}`, "bash", "-lc", line]
+    ? ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6", "-o", "ServerAliveInterval=10", "-o", "ControlMaster=auto", "-o", `ControlPath=${home}/ssh-%C`, "-o", "ControlPersist=600", "--", server.ssh, `${limit.map(x => `${x} `).join("")}bash -lc '${line}'`]
+    : [...limit, "bash", "-lc", line]
+  return { cmd, payload }
+}
+
+/** A script that stays: what it prints comes as it is printed, and lines can be given to it until it ends. */
+export function link(server: Server, script: string, env: Record<string, string> = {}) {
+  const { cmd, payload } = command(server, script, env)
+  const p = Bun.spawn(cmd, { stdin: "pipe", stdout: "pipe", stderr: "ignore", detached: true })
+  let over = false
+  const write = (text: string) => { p.stdin.write(text); void Promise.resolve(p.stdin.flush()).catch(() => {}) }
+  write(payload)
+  return {
+    write,
+    async *lines() {
+      const decoder = new TextDecoder()
+      const reader = p.stdout.getReader()
+      for (let x = await reader.read(); !x.done; x = await reader.read()) yield decoder.decode(x.value, { stream: true })
+    },
+    end() {
+      if (over) return
+      over = true
+      try { void Promise.resolve(p.stdin.end()).catch(() => {}) } catch {}
+      // The helper ends when its stdin does. This is for a connection that hangs.
+      setTimeout(() => { if (p.exitCode === null && p.signalCode === null) try { process.kill(-p.pid, "SIGKILL") } catch {} }, 2_000).unref()
+    },
+  }
+}
+
+/**
+ * Runs a bash script in a login shell on a server. Everything that varies goes in as `env`, never into the script.
+ * A value of `env` must stay under 128 KB, because programs that the script starts inherit it; more goes into `input`.
+ */
+export async function run(server: Server, script: string, env: Record<string, string> = {}, input = "", ms = 60_000): Promise<Ran> {
+  if (server.rented) return exec(server.rented.instance, script, env, input, ms)
+  const { cmd, payload } = command(server, script, env, ms)
   const p = Bun.spawn(cmd, { stdin: new TextEncoder().encode(payload + input), stdout: "pipe", stderr: "pipe", detached: true })
   const out = drain(p.stdout), err = drain(p.stderr)
   // The far side ends itself; this is for a connection that hangs.
@@ -86,13 +116,24 @@ async function measure(s: Server): Promise<Load> {
   return t3 && t3 !== "000" ? load : { ...load, online: false, error: "T3 Code does not run there." }
 }
 
+/** What a server says of its load by itself, every two seconds. Then nobody has to ask. */
+export function heardLoad(id: string, x: { average: number; cores: number; ticks: number[]; free: number; total: number; disk: number; t3: boolean }) {
+  const now = get("server", id)
+  if (!now?.on) return
+  const load: Load = { at: Date.now(), online: x.t3, cores: x.cores, load1: busyCores(x.cores, x.average, x.ticks, now.load?.online ? now.load.load1 : undefined), freeGb: x.free / 1048576, totalGb: x.total / 1048576, diskGb: x.disk / 1048576, ...(!x.t3 && { error: "T3 Code does not run there." }) }
+  misses.set(id, x.t3 ? 0 : 1)
+  show("server", { ...now, load })
+}
+/** Servers whose load comes by itself. Set by `hear.ts`, which needs this file. */
+export const byItself = { hears: (_: string) => false }
+
 const misses = new Map<string, number>()
 const measuring = new Set<string>()
 export async function watchServers(): Promise<never> {
   for (;;) {
     for (const s of all("server")) {
       // A rented machine that sleeps must not be woken by looking at it.
-      if (!s.on || (s.rented && s.rented.state !== "awake") || measuring.has(s.id)) continue
+      if (!s.on || (s.rented && s.rented.state !== "awake") || measuring.has(s.id) || byItself.hears(s.id)) continue
       measuring.add(s.id)
       void measure(s).then(load => {
         const now = get("server", s.id)
@@ -108,7 +149,12 @@ export async function watchServers(): Promise<never> {
   }
 }
 
-export const allowed = (p: Project, s: Server) => p.rule === "any" || p.servers.includes(s.id) === (p.rule === "only")
+/** The agents that a rented machine has. They reach their models through the relay. */
+const RENTED_CAN = new Set(["claudeAgent", "codex", "opencode"])
+export const rentedCan = (model?: string) => !model || RENTED_CAN.has(model.slice(0, model.indexOf("/")))
+
+/** A rented machine works only for the workspace it was made for, whose code and work lie on it. */
+export const allowed = (p: Project, s: Server) => (!s.rented || s.rented.project === p.id) && (p.rule === "any" || p.servers.includes(s.id) === (p.rule === "only"))
 
 type Work = { quest?: string; run: Run }
 /** Everything that works now, with the quest it belongs to. */
@@ -184,8 +230,9 @@ export function forgetWaiting(project: string) {
   waiting.delete(project)
 }
 
-export function place(p: Project, quest?: string): Server | { full: string; cause?: WaitCause } {
-  const may = all("server").filter(s => s.on && allowed(p, s))
+/** `model` keeps work away from rented machines that do not have its agent. */
+export function place(p: Project, quest?: string, model?: string): Server | { full: string; cause?: WaitCause } {
+  const may = all("server").filter(s => s.on && allowed(p, s) && (!s.rented || rentedCan(model)))
   const best = may.map(s => ({ s, r: room(s, quest) })).sort((a, b) => b.r - a.r)[0]
   if (best && best.r > 0) {
     waiting.delete(p.id)
@@ -194,7 +241,7 @@ export function place(p: Project, quest?: string): Server | { full: string; caus
   // Right after a start nothing is measured yet, which is no reason to rent a machine.
   if (may.some(s => !s.load && !s.rented)) return { full: "The servers are being measured." }
   // A rented machine would not be in the list of a project that names its servers.
-  if (!p.archived && (may.length || p.rule !== "only")) waiting.set(p.id, Date.now())
+  if (rentedCan(model) && !p.archived && (may.length || p.rule !== "only")) waiting.set(p.id, Date.now())
   if (!may.length) return { full: "This project allows no server that is on.", cause: "owner" }
   if (!may.some(s => s.load?.online)) return { full: "No server answers.", cause: "room" }
   if (may.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) return { full: "The disk is full on every server. Free some space.", cause: "owner" }

@@ -113,6 +113,7 @@ export const RULE = {
     "save-bad": { yes: false, why: "Malformed folder save notice; stands in chat." },
     "save-refused": { yes: false, why: "Refused folder save notice; stands in chat." },
     "read-failed": { yes: false, why: "Folder read failure notice; stands in chat." },
+    "may-not": { yes: false, why: "Says that somebody may not do this; stands in chat." },
     unanswered: { yes: false, why: "Failed follow-up answer notice; stands in chat." },
   } satisfies Record<string, RuleEntry>,
 } as const
@@ -256,6 +257,7 @@ function questTitle(ws: string, q: Quest, kind: QuestNeedKind, live: boolean): s
 
 function moneyTitle(why: string): string {
   const w = oneLine(why).toLowerCase()
+  if (w.includes("github does not know")) return "Ichor: GitHub does not know its key any more"
   if (w.includes("missing") || w.includes("still needs")) return "Ichor: rented servers need a missing key"
   if (w.includes("past due")) return "Ichor: rented server account is past due"
   if (w.includes("balance")) return "Ichor: rented server balance is too low"

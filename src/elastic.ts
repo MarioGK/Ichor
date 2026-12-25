@@ -6,10 +6,12 @@
 import * as a37 from "./agent37.ts"
 import { origin } from "./auth.ts"
 import * as relay from "./relay.ts"
+import { reach } from "./rent-reach.ts"
+import { hourly, type Size } from "./rent-sizes.ts"
 import { allowed, running, wanting } from "./servers.ts"
 import { all, get, remove, save, secret } from "./store.ts"
 import { park, stop } from "./t3.ts"
-import type { Server, Settings } from "./types.ts"
+import type { Project, Server, Settings } from "./types.ts"
 
 export const defaults: Settings["rent"] = { on: false, most: 2, day_usd: 1, month_usd: 10, cpu: 4, memory_gb: 8, disk_gb: 20, idle_min: 10, delete_days: 3 }
 
@@ -24,7 +26,6 @@ const RETRY_MS = 5 * 60_000
 const PING_MS = 8 * 60_000
 /** How long a machine can stay awake while Ichor is away: it sleeps by itself after this. */
 const ALONE_MS = 15 * 60_000
-const MONTH_HOURS = 730
 
 type Machine = Server & { rented: NonNullable<Server["rented"]> }
 const machines = () => all("server").filter((s): s is Machine => !!s.rented)
@@ -42,12 +43,13 @@ function change(id: string, c: Partial<Server>, r: Partial<Machine["rented"]> = 
 
 // --- Money ---
 
-/** What Agent 37 says each instance holds, for the price of one made with other settings. */
-const sizes = new Map<string, { cpu: number; memory: number; disk: number }>()
+/** What a machine has. It is in its document, so that the count is right from the first moment after a restart. */
+const size = (instance: string): Size => (instance && machines().find(s => s.rented.instance === instance)?.rented.size) || rent()
 function price(instance: string, asleep: boolean) {
-  const x = sizes.get(instance) ?? { cpu: rent().cpu, memory: rent().memory_gb, disk: rent().disk_gb }
-  return ((asleep ? 0 : x.cpu * 0.8 + x.memory * 0.7) + x.disk * 0.08) / MONTH_HOURS / 3_600_000
+  return hourly(size(instance), asleep) / 3_600_000
 }
+/** What Agent 37 says it has. A type that Ichor does not know is kept as it is: it counts as the dearest. */
+const real = (i: a37.Instance): Size | undefined => i.resources && { type: (i.type ?? "default") as Size["type"], cpu: i.resources.cpu, memory_gb: i.resources.memory, disk_gb: i.resources.disk }
 
 const ledger = { at: 0, day: 0, month: 0 }
 /** Ids that were Ichor's, to find their part in the bill of Agent 37. */
@@ -65,11 +67,10 @@ function count(now = Date.now()) {
   // Only the part of the gap that falls into today counts for today.
   const gap = Math.max(0, now - ledger.at), today = Math.min(gap, now % 86_400_000)
   for (const s of machines()) {
-    const id = s.rented.instance
-    if (!id) continue
-    mine.add(id)
-    const up = awake(s) ? Math.min(gap, ALONE_MS) : 0
-    const cost = up * price(id, false) + (gap - up) * price(id, true)
+    // One that is being made counts too: the answer can come late, and it costs from its own first minute.
+    if (s.rented.instance) mine.add(s.rented.instance)
+    const up = awake(s) ? Math.min(gap, ALONE_MS) : 0, x = s.rented.size ?? rent()
+    const cost = (up * hourly(x) + (gap - up) * hourly(x, true)) / 3_600_000
     ledger.month += cost
     ledger.day += gap ? cost * today / gap : 0
   }
@@ -119,6 +120,11 @@ function checkBarred(instance: string, b: a37.Billing): Spent | undefined {
   if (b.balance_usd < price(instance, false) * 86_400_000) {
     return { why: `The balance at Agent 37 (${b.balance_usd.toFixed(2)} USD) does not cover one day of a machine.`, owner: true }
   }
+  const memory = (id: string) => size(id).memory_gb
+  const up = machines().filter(s => awake(s) && s.rented.instance !== instance).reduce((sum, s) => sum + memory(s.rented.instance), 0)
+  if (b.memory_limit_gb && up + memory(instance) > b.memory_limit_gb) {
+    return { why: `Agent 37 lets this account have ${b.memory_limit_gb} GB of memory awake at once. ${up ? `${up} GB are awake already, and one more machine needs ${memory(instance)} GB.` : `One machine of this size needs ${memory(instance)} GB.`}`, owner: !up }
+  }
 }
 
 async function barred(instance: string): Promise<Spent | undefined> {
@@ -156,6 +162,15 @@ export function rentSince(
 
 let problem: string | undefined
 let refused: { spent: Spent; instance: string } | undefined
+/** Why the repositories cannot be reached. A dead key stops every workspace, so it is said at once and not only when work waits. */
+function unreachable(waiting: Project[]): Spent | undefined {
+  const dead = all("project").filter(p => !p.archived).map(reach).find(r => r?.dead)
+  if (dead) return { why: dead.why!, owner: true }
+  for (const p of waiting) {
+    const r = reach(p)
+    if (r && !r.ok) return { why: `${p.name}: ${r.why}`, owner: false }
+  }
+}
 let halted: boolean | undefined
 let written = ""
 let writtenAt = 0
@@ -215,8 +230,8 @@ git config --global user.email >/dev/null || git config --global user.email icho
 printf '%s://ichor:%s@%s\\n' "\${ICHOR_ORIGIN%%://*}" "$ICHOR_MODEL_KEY" "\${ICHOR_ORIGIN#*://}" > ~/.git-credentials
 code=$(curl -s -m 20 -o ~/.ichor/models.json -w '%{http_code}' -H "Authorization: Bearer $ICHOR_MODEL_KEY" "$ANTHROPIC_BASE_URL/v1/models") || true
 [ "$code" = 200 ] || { echo "The machine cannot use the models through Ichor at $ICHOR_ORIGIN (HTTP $code)." >&2; exit 3; }
-command -v t3 claude codex opencode >/dev/null && [ "$(command -v t3 claude codex opencode | wc -l)" = 4 ] ||
-  npm install -g --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code,opencode-ai "t3@$T3_VERSION" @anthropic-ai/claude-code @openai/codex opencode-ai >~/.ichor/npm.log 2>&1 ||
+[ "$(command -v t3 claude codex opencode bun | wc -l)" = 5 ] ||
+  npm install -g --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code,opencode-ai,bun "t3@$T3_VERSION" @anthropic-ai/claude-code @openai/codex opencode-ai bun >~/.ichor/npm.log 2>&1 ||
   { tail -3 ~/.ichor/npm.log >&2; exit 4; }
 printf 'model_provider = "ichor"\\n[model_providers.ichor]\\nname = "Ichor"\\nbase_url = "%s/v1"\\nenv_key = "ICHOR_MODEL_KEY"\\nwire_api = "responses"\\n' "$ANTHROPIC_BASE_URL" > ~/.codex/config.toml
 node -e '
@@ -250,22 +265,21 @@ async function started(instance: string) {
 
 // --- Steps ---
 
-async function make() {
+async function make(p: Project) {
   const lacking = missing()
   if (lacking) throw new Error(lacking)
   const no = await barred("")
   if (no) { refused = { spent: no, instance: "" }; problem = undefined; failed = Date.now(); return }
   refused = undefined
-  const { cpu, memory_gb, disk_gb } = rent()
+  const { cpu, memory_gb, disk_gb, type = "default" } = rent()
   const id = `a37-${crypto.randomUUID().slice(0, 6)}`
-  save("server", { id, ssh: null, on: false, rented: { instance: "", state: "making", made: Date.now() } })
+  save("server", { id, ssh: null, on: false, rented: { instance: "", state: "making", made: Date.now(), project: p.id, size: { type, cpu, memory_gb, disk_gb } } })
   let instance = ""
   try {
-    const made = await a37.create({ template: "agent37-base", name: `${NAME}-${id}`, metadata: { ichor: NAME, server: id }, resources: { cpu, memory: memory_gb, disk: disk_gb }, auto_sleep: true, idle_timeout_seconds: ALONE_MS / 1000 }, `${NAME}-${id}`)
+    const made = await a37.create({ template: "agent37-base", name: `${NAME}-${id}`, metadata: { ichor: NAME, server: id, project: p.id }, type, resources: { cpu, memory: memory_gb, disk: disk_gb }, auto_sleep: true, idle_timeout_seconds: ALONE_MS / 1000 }, `${NAME}-${id}`)
     instance = made.id
     mine.add(instance)
-    sizes.set(instance, made.resources ?? { cpu, memory: memory_gb, disk: disk_gb })
-    change(id, {}, { instance })
+    change(id, {}, { instance, size: real(made) ?? { type, cpu, memory_gb, disk_gb } })
     await started(instance)
     if (!halted) await setup(instance)
     if (halted) return
@@ -340,12 +354,12 @@ async function leave(s: Machine) {
 /** Puts the documents and the list of Agent 37 side by side. Only runs while no step does. */
 async function reconcile() {
   const list = await a37.list()
-  for (const i of list) if (i.resources) sizes.set(i.id, i.resources)
   for (const s of machines()) {
     const found = list.find(i => s.rented.instance ? i.id === s.rented.instance : i.metadata?.ichor === NAME && i.metadata.server === s.id)
     if (!found) { remove("server", s.id); continue }
     mine.add(found.id)
-    if (!s.rented.instance) change(s.id, {}, { instance: found.id })
+    const now = real(found)
+    if (!s.rented.instance || (now && JSON.stringify(now) !== JSON.stringify(s.rented.size))) change(s.id, {}, { instance: found.id, size: now ?? s.rented.size })
     // A step was cut off. It goes to sleep like an idle one.
     if (s.rented.state === "making") change(s.id, { on: false }, { state: "awake", idle_since: 0 })
     else if (s.rented.state === "leaving") await leave(s)
@@ -357,7 +371,7 @@ async function reconcile() {
     const id = i.metadata.server && !get("server", i.metadata.server) ? i.metadata.server : `a37-${i.id.slice(0, 6)}`
     const asleep = i.status !== "running"
     mine.add(i.id)
-    save("server", { id, ssh: null, on: false, rented: { instance: i.id, state: asleep ? "asleep" : "awake", made: Date.now(), idle_since: asleep ? Date.now() : 0, why: asleep ? "It is kept: found again, and its work may not be saved." : undefined } })
+    save("server", { id, ssh: null, on: false, rented: { instance: i.id, state: asleep ? "asleep" : "awake", made: Date.now(), idle_since: asleep ? Date.now() : 0, project: i.metadata.project, size: real(i), why: asleep ? "It is kept: found again, and its work may not be saved." : undefined } })
   }
 }
 
@@ -380,7 +394,12 @@ let grown = 0
 let looked = 0
 let compared = 0
 
-function tick(opts: { patienceMs?: number; retryMs?: number; lookMs?: number } = {}) {
+function waitingProjects(now = Date.now()): Project[] {
+  const w = wanting()
+  return now - w.at < 15_000 ? w.projects.flatMap(id => get("project", id) ?? []) : []
+}
+
+function tick(opts: { patienceMs?: number; retryMs?: number; lookMs?: number; settleMs?: number } = {}) {
   const patienceMs = opts.patienceMs ?? PATIENCE_MS
   const retryMs = opts.retryMs ?? RETRY_MS
   const lookMs = opts.lookMs ?? 60_000
@@ -405,10 +424,11 @@ function tick(opts: { patienceMs?: number; retryMs?: number; lookMs?: number } =
   // Money comes first: at the limit everything sleeps. Running programs sleep with it and go on after the wake.
   const spent: Spent | undefined = over(list.filter(awake).map(s => s.rented.instance), 2)
     ?? (wallet?.past_due ? { why: "The account at Agent 37 is past due.", owner: true } : undefined)
-  const waiting = wanting()
-  const projects = now - waiting.at < 15_000 ? waiting.projects.flatMap(id => get("project", id) ?? []) : []
+  const projects = waitingProjects(now)
   const fits = (s: Server) => projects.some(p => allowed(p, s))
-  const room = projects.some(p => allowed(p, { id: "a37-new", ssh: null, on: true })) || list.some(fits)
+  // A workspace whose repository the key cannot write to would get a machine that can do nothing for it.
+  const grows = projects.filter(p => allowed(p, { id: "a37-new", ssh: null, on: true, rented: { instance: "", state: "making", made: now, project: p.id } }) && reach(p)?.ok)
+  const room = grows.length > 0 || list.some(fits)
   waitsSince = room ? waitsSince || now : 0
 
   if (problem && now - failed > retryMs) problem = undefined
@@ -436,7 +456,8 @@ function tick(opts: { patienceMs?: number; retryMs?: number; lookMs?: number } =
     const since = s.rented.idle_since
     // One that was switched off takes nothing new and sleeps as soon as it is done.
     if (spent || halted || (idle && since !== undefined && (!s.on || now - since > rent().idle_min * 60_000))) {
-      if (ready) step(() => rest(s.id, spent || halted ? "force" : "idle"))
+      // What failed before is no reason to let an idle machine cost money for minutes.
+      if (now - failed > Math.min(retryMs, 30_000)) step(() => rest(s.id, spent || halted ? "force" : "idle"))
       return spent
     }
   }
@@ -449,15 +470,15 @@ function tick(opts: { patienceMs?: number; retryMs?: number; lookMs?: number } =
   const called = asleep.find(s => a37.wanted.has(s.rented.instance) || busyRuns(s.id).length)
   if (called) { step(() => wake(called)); return spent }
 
-  if (!waitsSince || now - waitsSince < patienceMs || now - grown < SETTLE_MS) return spent
+  if (!waitsSince || now - waitsSince < patienceMs || now - grown < (opts.settleMs ?? SETTLE_MS)) return spent
   const sleeper = asleep.find(fits)
   if (sleeper) step(() => wake(sleeper))
-  else if (list.length < rent().most && projects.some(p => allowed(p, { id: "a37-new", ssh: null, on: true }))) step(make)
+  else if (list.length < rent().most && grows[0]) { const p = grows[0]; step(() => make(p)) }
   return spent
 }
 
 /** Runs the rented-machine loop until aborted (default timings are used by `elastic()`). */
-export async function runElastic(opts: { tickMs?: number; patienceMs?: number; retryMs?: number; lookMs?: number; signal?: AbortSignal } = {}): Promise<void> {
+export async function runElastic(opts: { tickMs?: number; patienceMs?: number; retryMs?: number; lookMs?: number; settleMs?: number; signal?: AbortSignal } = {}): Promise<void> {
   const tickMs = opts.tickMs ?? TICK_MS
   halted = settings().rent_state?.halted
   while (!opts.signal?.aborted) {
@@ -471,7 +492,7 @@ export async function runElastic(opts: { tickMs?: number; patienceMs?: number; r
         rentOn: rent().on,
         halted,
         spent,
-        barred: refused?.spent,
+        barred: refused?.spent ?? (hasKey && rent().on ? unreachable(waitingProjects()) : undefined),
         pastDue,
         missing: rent().on ? missing() : undefined,
         problem,

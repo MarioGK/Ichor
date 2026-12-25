@@ -7,6 +7,7 @@ import { cleanQuest, due, sweepOld } from "./cleanup.ts"
 import { git, type Git } from "./git.ts"
 import { godFailed, godStep } from "./god.ts"
 import { probe } from "./going.ts"
+import { ended, heard } from "./hear.ts"
 import { scoutFiles } from "./history.ts"
 import { homeTick, recordPlan } from "./home.ts"
 import { alike, brief, cleanPath, delivered, heroFor, known, knows, overlap, rested, setField, speak, tavernFor, touches } from "./leaders.ts"
@@ -384,7 +385,7 @@ export async function patient(r: KeptRun): Promise<Seen> {
   const now = Date.now(), last = looks.get(r.thread)
   const busy = (l?: t3.Look): Seen => ({ text: "", link: r.link, ...l, state: "busy" })
   if (sending.has(r.thread)) return busy()
-  if (last && now - last.at < LOOK_MS) return busy(last.look)
+  if (last && now - last.at < LOOK_MS && !heard(r)) return busy(last.look)
   let look: t3.Look
   try { look = await t3.look(r) } catch (e) { return { state: "failed", text: "", link: r.link, why: message(e), lost: true } }
   if (sending.has(r.thread)) return busy()
@@ -440,7 +441,7 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
   if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
   const m = pick(p, tier, { wanted: x.model, instead: x.instead })
   if ("wait" in m) return m
-  const s = place(p, quest)
+  const s = place(p, quest, m.model)
   if ("full" in s) return { wait: s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
   if (quest) stepEvent(quest, "start", x.n)
   const files = await bring(s, x.media)
@@ -3231,6 +3232,6 @@ export function tick() {
 export async function engine(): Promise<never> {
   for (;;) {
     tick()
-    await Bun.sleep(TICK_MS)
+    await ended(TICK_MS)
   }
 }
