@@ -31,7 +31,7 @@ import { Markdown } from "../markdown.tsx"
 import { hasLeftOver, isBehind, shortModel, taskModel } from "../promises.tsx"
 import { questPath } from "../quest.tsx"
 import { useJumpSeq } from "./search.tsx"
-import { busy, clock, day, go, isShortCheck, mark, over, span, WorkspaceLogo } from "../ui.tsx"
+import { folderHref, busy, clock, day, go, isShortCheck, mark, over, span, WorkspaceLogo } from "../ui.tsx"
 import { formatModel, RoleIcon } from "../way.tsx"
 import {
   JudgeFight,
@@ -255,7 +255,9 @@ const QuestLeft = memo(function QuestLeft({
   items,
   nowItems,
   onItem,
+  nothingToDo,
 }: {
+  nothingToDo?: boolean
   items: readonly Line[]
   nowItems: readonly Doing[]
   onItem?: (line: Line) => void
@@ -287,6 +289,7 @@ const QuestLeft = memo(function QuestLeft({
     <section className="gq-left" aria-label="Left">
       <div className="gq-sec-mini">
         <span>Left</span>
+        {nothingToDo && <span className="gq-sec-sub">Nothing for you to do</span>}
       </div>
       <div className="gq-lines">
         {filtered.map(l => {
@@ -2124,6 +2127,13 @@ export function QuestPageView({
 
             {proofSection}
 
+            {!guest && q.planFile && (
+              <a className="gk-btn gq-plan-file" data-kind="quiet" data-size="md" href={folderHref(q.planFile)}>
+                <Glyph name="file" size={14} />
+                <span className="gk-btn-label">Plan in the folder</span>
+              </a>
+            )}
+
             {/* Quiet developer line (no 9-box table!) */}
             {!guest && <QuietDevLine chips={devChips} onOpen={openDetails} />}
 
@@ -2336,6 +2346,7 @@ export function QuestPageView({
                   <QuestLeft
                     items={glance.left}
                     nowItems={glance.now}
+                    nothingToDo={canAct && !glance.you}
                     onItem={l => {
                       const nMatch = /^(?:open|join)-(\d+)$/.exec(l.key)
                       const byN = nMatch ? tasks.find(t => t.n === Number(nMatch[1])) : undefined

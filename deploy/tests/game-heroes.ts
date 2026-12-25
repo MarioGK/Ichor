@@ -16,6 +16,8 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { CAUSES, causeWords, history, partialNote, partWords, past } from "../../src/history.ts"
 import { levelOf, memoryRoom } from "../../src/level.ts"
 import type { Happened, Leader, Project, Quest, Room, Task, Tavern, User } from "../../src/types.ts"
+import { AVATARS } from "../../src/level.ts"
+import { BEING_IDS } from "../../src/web/game/sigil/being.ts"
 import { beingStateFor, buildHeroRecord, LeadersView, pickBeingForLeader, TavernFeed } from "../../src/web/game/heroes.tsx"
 import { HistoryPage, HistoryTable, HistoryView } from "../../src/web/game/history.tsx"
 import { buildRelics, oneSentence, relicSpecForQuest, TrophyHallView } from "../../src/web/game/trophies.tsx"
@@ -353,15 +355,10 @@ const tavernEntries: Tavern[] = [
 
 // 1a. Heroes: buildHeroRecord real numbers, pickBeingForLeader, beingStateFor + SSR states
 {
-  need(pickBeingForLeader(leaders[0]!).id === "sable", "Sable must match namesake being 'sable'")
-  need(pickBeingForLeader(leaders[1]!).id === "kestrel", "Kestrel must match namesake being 'kestrel'")
-  need(pickBeingForLeader(leaders[2]!).id === "bramble", "Bramble must match namesake being 'bramble'")
-  need(pickBeingForLeader(leaders[3]!).id === "vesper", "Vesper must match namesake being 'vesper'")
-  need(pickBeingForLeader(leaders[0]!, "kiln").id === "kiln", "Owner override must select 'kiln'")
-  const customHealer: Leader = { ...leaders[2]!, id: "lead-custom-1", name: "Nora", field: "Checks & Testing" }
-  const pickedA = pickBeingForLeader(customHealer)
-  const pickedB = pickBeingForLeader(customHealer)
-  need(pickedA.id === pickedB.id && pickedA.role === "healer", `Expected stable healer being for Checks field, got ${pickedA.id} (${pickedA.role})`)
+  need(AVATARS === BEING_IDS.length, `src/leaders.ts knows ${AVATARS} faces, but ${BEING_IDS.length} beings are drawn`)
+  for (const l of leaders) need(pickBeingForLeader(l).id === BEING_IDS[l.avatar - 1], `${l.name} must wear its saved face`)
+  need(pickBeingForLeader({ ...leaders[0]!, name: "Nora", field: "Checks" }).id === pickBeingForLeader(leaders[0]!).id, "A new name or field must not change the face")
+  need(pickBeingForLeader(leaders[0]!, "kiln").id === "kiln", "A face chosen a moment ago must show at once")
 
   const sableRec = buildHeroRecord(leaders[0]!, allQuests, allTasks, NOW)
   need(sableRec.level === levelOf(420).level, `Expected Sable level ${levelOf(420).level}, got ${sableRec.level}`)
@@ -384,7 +381,7 @@ const tavernEntries: Tavern[] = [
   need(!guestHtml.includes("Phone width pass") && !guestHtml.includes("Archive"), "Guest Heroes must not leak skills or controls")
 
   const richHtml = renderToStaticMarkup(createElement(LeadersView, { project, leaders, quests: allQuests, tasks: allTasks, now: NOW }))
-  need(richHtml.includes('data-being="sable"') && richHtml.includes('data-being="kestrel"'), "Heroes must render real sculpted Beings")
+  need([0, 1].every(i => richHtml.includes(`data-being="${BEING_IDS[leaders[i]!.avatar - 1]}"`)), "Heroes must render real sculpted Beings")
   need(richHtml.includes("Sable") && richHtml.includes("Kestrel") && richHtml.includes("Bramble"), "Heroes roster missing active Leaders")
   need(richHtml.includes("Archived (1)") && richHtml.includes("Vesper"), "Heroes missing archived Leaders fold")
   need(richHtml.includes("Phone width pass") && richHtml.includes("worked 5 times"), "Hero dossier missing skills")
@@ -409,7 +406,7 @@ const tavernEntries: Tavern[] = [
   need(!guestHtml.includes("Write into the tavern") && !guestHtml.includes("Print styles are live"), "Guest must not see tavern notes or form")
 
   const richHtml = renderToStaticMarkup(createElement(TavernFeed, { project, entries: tavernEntries, leaders, quests: allQuests, me: ownerUser }))
-  need(richHtml.includes('data-being="sable"') && richHtml.includes('data-being="kestrel"'), "Tavern must render Leader Beings instead of old shield signs")
+  need([0, 1].every(i => richHtml.includes(`data-being="${BEING_IDS[leaders[i]!.avatar - 1]}"`)), "Tavern must render Leader Beings instead of old shield signs")
   need(richHtml.includes("Print-ready shared notes") && richHtml.includes("#20"), "Tavern must show what quest the talk was about")
   need(richHtml.includes("Redesign weekly reading progress view") && richHtml.includes("#21"), "Tavern missing active quest topic")
   need(richHtml.includes('aria-label="Write into the tavern"'), "Tavern missing write textarea")
@@ -998,15 +995,15 @@ try {
     const afterName = await p.evalJs<string>(`document.querySelector(".gh-dossier")?.getAttribute("data-leader") || ""`)
     need(afterName === "lead-kestrel", `Keyboard ArrowDown should immediately flip to lead-kestrel, got ${afterName}`)
 
-    // Change being picker (lazy-loads all 72 beings across 14 worlds)
+    // Change being picker (loads all beings)
     await p.evalJs(`document.querySelector(".gh-change-being").click()`)
     for (let i = 0; i < 40; i++) {
       const c = await p.evalJs<number>(`document.querySelectorAll(".gh-picker-cell").length`)
-      if (c >= 72) break
+      if (c >= BEING_IDS.length) break
       await Bun.sleep(40)
     }
     const pickerCount = await p.evalJs<number>(`document.querySelectorAll(".gh-picker-cell").length`)
-    need(pickerCount === 72, `Change being sheet must offer all 72 beings, got ${pickerCount}`)
+    need(pickerCount === BEING_IDS.length, `Change being sheet must offer all ${BEING_IDS.length} beings, got ${pickerCount}`)
     await p.evalJs(`([...document.querySelectorAll(".gh-picker-cell")].find(b => b.textContent.includes("Kiln"))).click()`)
     await Bun.sleep(120)
     const swappedBeing = await p.evalJs<string>(`document.querySelector(".gh-hero-giant")?.getAttribute("data-being") || ""`)

@@ -58,65 +58,8 @@ const CORE_BEINGS: readonly BeingSpec[] = [...PACK_P1.specs, ...PACK_P2.specs]
 // BEING SELECTION (deterministic from name & field, owner-changeable)
 // ==========================================================================
 
-const FIELD_ROLE_RULES: readonly [RegExp, RoleClass][] = [
-  [/\b(check|test|qa|bug|fix|repair|heal|review|audit|contrast|quality)/i, "healer"],
-  [/\b(data|search|sync|cache|store|db|query|perf|speed|api|index|feed)/i, "scout"],
-  [/\b(layout|arch|design|infra|deploy|grid|css|style|frame|shell|stone)/i, "mason"],
-  [/\b(auth|sec|guard|ops|server|gate|safe|limit|permission|lock)/i, "warden"],
-  [/\b(doc|word|copy|plan|spec|guide|write|ux|research|voice|text)/i, "seer"],
-  [/\b(ui|interface|page|view|web|front|build|code|feature|app|smith)/i, "smith"],
-]
-
-function hashStr(s: string): number {
-  let h = 2166136261 >>> 0
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i)
-    h = Math.imul(h, 16777619) >>> 0
-  }
-  return h
-}
-
-function readStoredBeing(leaderId: string): string | undefined {
-  if (typeof localStorage === "undefined") return undefined
-  try {
-    return localStorage.getItem(`ichor:being:${leaderId}`) || undefined
-  } catch {
-    return undefined
-  }
-}
-
-function writeStoredBeing(leaderId: string, beingId: string | null) {
-  if (typeof localStorage === "undefined") return
-  try {
-    if (beingId) localStorage.setItem(`ichor:being:${leaderId}`, beingId)
-    else localStorage.removeItem(`ichor:being:${leaderId}`)
-  } catch {}
-}
-
-/**
- * Picks a fitting sculpted Being id for a Leader, always returning the same one:
- * 1. Explicit owner choice (saved via Change being, any of the 72 beings).
- * 2. Exact name match among all 72 curated Beings (e.g. Sable -> sable, Bramble -> bramble).
- * 3. Role match from the Leader's field (healer/scout/mason/warden/seer/smith), hashed stably by id+name.
- * 4. Stable FNV-1a hash of leader.id across all 72 Beings.
- */
-export function pickBeingIdForLeader(leader: Leader, overrideBeingId?: string): string {
-  if (overrideBeingId) return resolveBeingId(overrideBeingId)
-
-  const lowName = leader.name.trim().toLowerCase()
-  if (BEING_IDS.includes(lowName)) return lowName
-
-  const field = leader.field.trim()
-  if (field) {
-    for (const [re, role] of FIELD_ROLE_RULES) {
-      if (re.test(field)) {
-        const pool = CORE_BEINGS.filter(b => b.role === role)
-        if (pool.length) return pool[hashStr(`${leader.id}|${leader.name}`) % pool.length]!.id
-      }
-    }
-  }
-  return BEING_IDS[hashStr(leader.id) % BEING_IDS.length]!
-}
+/** The face of a Leader is its saved avatar and nothing else, so it is the same on every page and every device. */
+export const pickBeingIdForLeader = (leader: Leader, chosenNow?: string): string => resolveBeingId(chosenNow ?? leader.avatar)
 
 export function pickBeingForLeader(leader: Leader, overrideBeingId?: string): BeingSpec {
   const id = pickBeingIdForLeader(leader, overrideBeingId)
@@ -474,7 +417,7 @@ export const LeadersView = memo(function LeadersView({
   const [flashedId, setFlashedId] = useState<string | undefined>()
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([])
 
-  // Lazy-load all 72 beings (packs p1..p6) only when the owner opens the Change being sheet.
+  // Load all beings only when the owner opens the Change being sheet.
   useEffect(() => {
     if (!pickerOpen) return
     let alive = true
@@ -496,15 +439,9 @@ export const LeadersView = memo(function LeadersView({
     () => !!chosen && team.some(l => l.id === chosen && !!l.archived),
   )
 
-  // Hydrate owner-chosen being overrides from localStorage on client mount.
-  useEffect(() => {
-    const next: Record<string, string> = {}
-    for (const l of team) {
-      const saved = readStoredBeing(l.id)
-      if (saved) next[l.id] = saved
-    }
-    if (Object.keys(next).length) setBeingOverrides(prev => ({ ...next, ...prev }))
-  }, [team.map(l => l.id).join(",")])
+  // A face chosen a moment ago shows at once. As soon as the server has saved one, that one counts.
+  const avatars = team.map(l => `${l.id}:${l.avatar}`).join(",")
+  useEffect(() => setBeingOverrides({}), [avatars])
 
   const records = useMemo(
     () => team.map(l => buildHeroRecord(l, quests, tasks, clockNow, beingOverrides[l.id])),
@@ -604,20 +541,10 @@ export const LeadersView = memo(function LeadersView({
   const hrefOf = (q: Quest) => (questHref ? questHref(q) : `#w/${q.project}/quest/${q.id}`)
   const groundRingsUrl = useMemo(() => svgUrl(mapGround("rings", { tone: theme === "light" ? "light" : "dark" })), [theme])
 
-  const assignBeing = (leaderId: string, beingId: string | null) => {
-    writeStoredBeing(leaderId, beingId)
-    setBeingOverrides(prev => {
-      const next = { ...prev }
-      if (beingId) next[leaderId] = beingId
-      else delete next[leaderId]
-      return next
-    })
-    if (beingId) {
-      const idx = BEING_IDS.indexOf(beingId)
-      const avatarIndex = idx >= 0 ? idx + 1 : 1
-      if (onChangeBeing) onChangeBeing(leaderId, beingId, avatarIndex)
-      else order("leader", { id: leaderId, avatar: avatarIndex })
-    }
+  const assignBeing = (leaderId: string, beingId: string) => {
+    const avatar = BEING_IDS.indexOf(beingId) + 1
+    const sent = onChangeBeing ? onChangeBeing(leaderId, beingId, avatar) : order("leader", { id: leaderId, avatar })
+    if (sent !== false) setBeingOverrides(prev => ({ ...prev, [leaderId]: beingId }))
     feel("switch")
     setPickerOpen(false)
   }
@@ -768,20 +695,13 @@ export const LeadersView = memo(function LeadersView({
         )}
       </div>
 
-      {/* Change Being Sheet (all 72 curated Beings across 14 worlds, lazy-loaded when opened) */}
+      {/* Change Being Sheet (all beings, loaded when it opens) */}
       <Sheet
         open={pickerOpen}
         onClose={() => setPickerOpen(false)}
         title={`Choose being for ${selected.leader.name}`}
-        subtitle={`Fits name and field by default. Pick any of ${allPickerBeings.length} beings across 14 worlds.`}
+        subtitle={`Pick any of ${BEING_IDS.length} beings.`}
         tone="calm"
-        footer={
-          beingOverrides[selected.leader.id] ? (
-            <Button kind="quiet" size="sm" onClick={() => assignBeing(selected.leader.id, null)}>
-              Use automatic match
-            </Button>
-          ) : undefined
-        }
       >
         <div className="gh-topic-bar" role="tablist" aria-label="Filter beings by kind">
           {(["all", "human", "monster"] as const).map(g => (
@@ -796,7 +716,7 @@ export const LeadersView = memo(function LeadersView({
                 setPickerGroup(g)
               }}
             >
-              {g === "all" ? `All (${allPickerBeings.length})` : g === "human" ? "Human & Masked" : "Monster & Abstract"}
+              {g === "all" ? `All (${BEING_IDS.length})` : g === "human" ? "Human & Masked" : "Monster & Abstract"}
             </button>
           ))}
         </div>
@@ -1303,7 +1223,7 @@ export const TavernFeed = memo(function TavernFeed({
             const leader = t.kind === "leader" ? leaderByIdOrName.get(t.from) : undefined
             const showDay = !said[i - 1] || new Date(said[i - 1]!.at).toDateString() !== new Date(t.at).toDateString()
             const leaderLevel = leader ? levelOf(leader.xp).level : 1
-            const leaderBeing = leader ? pickBeingForLeader(leader, readStoredBeing(leader.id)) : undefined
+            const leaderBeing = leader ? pickBeingForLeader(leader) : undefined
             const leaderActive = leader ? quests.some(x => x.id === leader.quest && !over(x)) : false
 
             return (

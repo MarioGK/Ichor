@@ -10,7 +10,7 @@
  *    - live quest row <= 56px, chevron unfolds details & green proof
  *    - viewport-aware NeedsBar hides when gold question is visible and appears when scrolled off-screen
  *    - zero horizontal overflow, >= 44px touch targets, >= 16px phone inputs, keyboard shortcuts, guest isolation
- *    - 60-quest windowed scroll smoothness under 4x CPU throttling
+ *    - 60-quest scroll smoothness under 4x CPU throttling
  *
  * Optional: pass --shots <dir> to write Round 2 screenshots (r2-*.png).
  */
@@ -378,7 +378,7 @@ import {
   Message,
   OffscreenNeedsBar,
   QuestLineView,
-  WindowedStream,
+  StreamRows,
   Working,
 } from ${JSON.stringify(join(REPO, "src/web/game/chat.tsx"))}
 import { TipAnnouncer, useKeys } from ${JSON.stringify(join(REPO, "src/web/game/kit.tsx"))}
@@ -650,14 +650,7 @@ function Harness() {
         <div className="scroller">
           <div ref={scrollerRef} className="chat" role="log" aria-label="Messages" tabIndex={0}>
             <div className="gchat-stream">
-              <WindowedStream
-                entries={built.stream}
-                scrollRef={scrollerRef}
-                owner={!sc.guest}
-                archived={sc.archived}
-                ensureTarget={ensureTarget}
-                renderEntry={renderEntry}
-              />
+              <StreamRows entries={built.stream} renderEntry={renderEntry} />
               <Working thinking={sc.thinking} typing={sc.typing} room={sc.room} guest={sc.guest} />
             </div>
           </div>
@@ -1042,7 +1035,7 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     requestAnimationFrame(tick);
   })`)
   await cdp("Emulation.setCPUThrottlingRate", { rate: 1 })
-  console.log(`60-quest windowed scroll @ 4x CPU (390px, ${mountedCount} mounted): median=${perf.medianMs}ms avg=${perf.avgMs}ms (~${perf.fps} fps) p95=${perf.p95Ms}ms max=${perf.maxMs}ms`)
+  console.log(`60-quest scroll @ 4x CPU (390px, ${mountedCount} mounted): median=${perf.medianMs}ms avg=${perf.avgMs}ms (~${perf.fps} fps) p95=${perf.p95Ms}ms max=${perf.maxMs}ms`)
   need(perf.medianMs <= 22 && perf.fps >= 45, `60-quest scroll below smoothness target @ 4x CPU: ${JSON.stringify(perf)}`)
 
   // Optional Round 2 screenshots (--shots <dir>)

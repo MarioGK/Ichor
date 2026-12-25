@@ -89,14 +89,6 @@ export function Gate({
         ) : live.state === "closed" ? (
           <>
             <p className="gt-lead">No connection right now. Trying again.</p>
-            <div className="gt-works">
-              <span className="gt-works-head">What still works offline</span>
-              <ul>
-                <li><span className="gt-works-dot" aria-hidden="true" />Read loaded quests, plans and messages</li>
-                <li><span className="gt-works-dot" aria-hidden="true" />Search quests, heroes and settings locally</li>
-                <li><span className="gt-works-dot" aria-hidden="true" />Write drafts — they send when you are back</li>
-              </ul>
-            </div>
             <div className="gt-actions">
               <Button kind="quiet" onClick={retry}>Try now</Button>
             </div>

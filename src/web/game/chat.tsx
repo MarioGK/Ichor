@@ -2,12 +2,11 @@
  * Game-HUD chat components for a God or room (v2).
  * Exports composable building blocks:
  *   GodHead, NeedsBar, AwaySummary, DayMark, Message, StateLine, QuestLine, QuestLineView,
- *   Working, Attachment, WindowedStream, buildChatStream, useOffscreenGold
+ *   Working, Attachment, StreamRows, buildChatStream, useOffscreenGold
  * plus drop-in Chat keeping Composer, Outbox, drafts, older loading and reading place intact.
  */
 import {
   memo,
-  startTransition,
   useCallback,
   useEffect,
   useId,
@@ -421,7 +420,7 @@ export function buildAwayStats({
   const needQuests = guest
     ? []
     : quests.filter(q => needs(q) && !archivedIds.has(q.project) && (q.at >= awaySince || (q.events?.some(e => e.at >= awaySince) ?? false)))
-  const runQuests = quests.filter(q => busy(q) && !archivedIds.has(q.project) && !needs(q))
+  const runQuests = quests.filter(q => busy(q) && !isBehind(q) && !archivedIds.has(q.project) && !needs(q))
 
   let lastMineAt = 0
   for (const m of messages) {
@@ -651,182 +650,12 @@ export function buildChatStream({
   return { stream: out, away, gold }
 }
 
-// ==========================================================================
-// WINDOWED STREAM — Renders only items near the viewport for 55+ fps @ 4x CPU
-// ==========================================================================
-
-function estimateEntryHeight(entry: ChatStreamEntry, owner: boolean, archived: boolean): number {
-  switch (entry.kind) {
-    case "day": return 34
-    case "away": return 104
-    case "fresh": return 46
-    case "line": return 46
-    case "msg": return entry.message.asks ? 132 : 78
-    case "quest": {
-      if (owner && !archived && needs(entry.quest)) return 196
-      if (entry.quest.state === "delivered" || entry.quest.state === "stopped") return 54
-      return 74
-    }
-  }
-}
-
-export type WindowedStreamProps = {
+/** All rows of the chat, in the normal flow of the page: nothing can overlap, and what somebody opened or wrote in a row stays. */
+export const StreamRows = memo(function StreamRows({ entries, renderEntry }: {
   entries: readonly ChatStreamEntry[]
-  scrollRef: RefObject<HTMLDivElement | null>
-  owner: boolean
-  archived?: boolean
-  /** Optional target id ("msgId" or "questId") to ensure is mounted before scrolling to it. */
-  ensureTarget?: { id: string; type: "msg" | "quest" }
-  overscanPx?: number
   renderEntry: (entry: ChatStreamEntry) => ReactNode
-}
-
-/**
- * Lightweight zero-dependency windowing for chat streams with 25+ entries.
- * Only renders items within `overscanPx` of the scroll viewport so 60+ quests scroll at 55-60fps under 4x CPU throttle.
- */
-export const WindowedStream = memo(function WindowedStream({
-  entries,
-  scrollRef,
-  owner,
-  archived = false,
-  ensureTarget,
-  overscanPx = 900,
-  renderEntry,
-}: WindowedStreamProps) {
-  const heightsRef = useRef<Map<string, number>>(new Map())
-  const [win, setWin] = useState<{ top: number; height: number }>({ top: 0, height: 900 })
-  const [measureTick, setMeasureTick] = useState(0)
-  const rafRef = useRef<number>(0)
-
-  const layout = useMemo(() => {
-    const offsets = new Float64Array(entries.length)
-    const sizes = new Float64Array(entries.length)
-    let y = 0
-    for (let i = 0; i < entries.length; i++) {
-      const e = entries[i]!
-      const h = heightsRef.current.get(e.key) ?? estimateEntryHeight(e, owner, archived)
-      offsets[i] = y
-      sizes[i] = h
-      y += h + 8
-    }
-    return { offsets, sizes, total: y }
-  }, [entries, owner, archived, measureTick])
-
-  const isWindowed = entries.length > 80
-
-  useEffect(() => {
-    const el = scrollRef.current
-    if (!el || !isWindowed) return
-    const sync = () => {
-      rafRef.current = 0
-      const top = el.scrollTop
-      const height = el.clientHeight || 844
-      setWin(prev =>
-        Math.abs(prev.top - top) < 420 && Math.abs(prev.height - height) < 80
-          ? prev
-          : { top, height },
-      )
-    }
-    const onScroll = () => {
-      if (!rafRef.current) rafRef.current = requestAnimationFrame(sync)
-    }
-    sync()
-    el.addEventListener("scroll", onScroll, { passive: true })
-    window.addEventListener("resize", onScroll, { passive: true })
-    return () => {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current)
-      el.removeEventListener("scroll", onScroll)
-      window.removeEventListener("resize", onScroll)
-    }
-  }, [scrollRef, isWindowed])
-
-  // Measure actual rendered heights of mounted slots lazily when scrolling settles (only when windowed).
-  const containerRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const el = scrollRef.current
-    const box = containerRef.current
-    if (!el || !box || !isWindowed) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const measure = () => {
-      let changed = false
-      for (const child of box.children) {
-        const key = (child as HTMLElement).dataset.vkey
-        if (!key) continue
-        const h = (child as HTMLElement).offsetHeight
-        if (h > 0 && Math.abs((heightsRef.current.get(key) ?? 0) - h) > 2) {
-          heightsRef.current.set(key, h)
-          changed = true
-        }
-      }
-      if (changed) startTransition(() => setMeasureTick(t => t + 1))
-    }
-    const schedule = () => {
-      if (timer !== undefined) clearTimeout(timer)
-      timer = setTimeout(measure, 160)
-    }
-    schedule()
-    el.addEventListener("scroll", schedule, { passive: true })
-    return () => {
-      if (timer !== undefined) clearTimeout(timer)
-      el.removeEventListener("scroll", schedule)
-    }
-  }, [scrollRef, isWindowed])
-
-  // Up to 80 entries: let the browser compositor scroll pre-laid-out lean rows with ZERO scroll-time React commits.
-  // Above 80 entries: window to nearby items with generous overscan.
-  if (!isWindowed) {
-    return <>{entries.map(renderEntry)}</>
-  }
-
-  const minY = Math.max(0, win.top - overscanPx)
-  const maxY = win.top + win.height + overscanPx
-
-  let lo = 0
-  let hi = entries.length - 1
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1
-    if (layout.offsets[mid]! + layout.sizes[mid]! < minY) lo = mid + 1
-    else hi = mid
-  }
-  let start = lo
-  let end = start
-  while (end < entries.length && layout.offsets[end]! <= maxY) end++
-
-  let extraIdx = -1
-  if (ensureTarget) {
-    const tIdx = entries.findIndex(e =>
-      ensureTarget.type === "quest"
-        ? e.kind === "quest" && e.quest.id === ensureTarget.id
-        : (e.kind === "msg" && e.message.id === ensureTarget.id) ||
-          (e.kind === "line" && e.message.id === ensureTarget.id) ||
-          (e.kind === "quest" && e.history.some(h => h.id === ensureTarget.id)),
-    )
-    if (tIdx >= 0 && (tIdx < start || tIdx >= end)) extraIdx = tIdx
-  }
-
-  const indices: number[] = []
-  if (extraIdx >= 0 && extraIdx < start) indices.push(extraIdx)
-  for (let i = start; i < end; i++) indices.push(i)
-  if (extraIdx >= end) indices.push(extraIdx)
-
-  return (
-    <div ref={containerRef} className="gchat-vlist" style={{ height: layout.total }}>
-      {indices.map(idx => {
-        const e = entries[idx]!
-        return (
-          <div
-            key={e.key}
-            data-vkey={e.key}
-            className="gchat-vslot"
-            style={{ top: layout.offsets[idx]! }}
-          >
-            {renderEntry(e)}
-          </div>
-        )
-      })}
-    </div>
-  )
+}) {
+  return <>{entries.map(renderEntry)}</>
 })
 
 /**
@@ -1020,13 +849,17 @@ export const GodHead = memo(function GodHead({
     }
     if (needsCount > 0 && runningCount > 0) return `${runningCount} running · ${needsCount} need you`
     if (needsCount > 0) return needsCount === 1 ? "1 needs you" : `${needsCount} need you`
-    if (runningCount > 0) return `${runningCount} running`
+    if (runningCount > 0) {
+      let next: Eta | undefined
+      for (const x of resolvedGlance?.running ?? []) if (x.eta && (!next || x.eta.at < next.at)) next = x.eta
+      return next ? `${runningCount} running, next live in ${formatEtaBrief(next)}` : `${runningCount} running`
+    }
     if (room) {
       const hereCount = members.filter(m => m.here).length
       return hereCount > 0 ? `${hereCount} here` : gods.length > 1 ? `${gods.length} Gods` : "Ready"
     }
     return "Ready"
-  }, [archived, thinking, room, needsCount, runningCount, members, gods.length])
+  }, [archived, thinking, room, needsCount, runningCount, resolvedGlance, members, gods.length])
 
   const lineTone: Tone | undefined = thinking.length > 0
     ? "run"
@@ -2910,7 +2743,6 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   const activeFocus = localJump ? localJump.id : focus
   const activeFocusType = localJump ? localJump.type : "msg"
   const activeFocusSeq = localJump ? localJump.seq + 10_000 : jumpSeq
-  const ensureTarget = activeFocus ? { id: activeFocus, type: activeFocusType } : undefined
 
   const renderEntry = useCallback(
     (it: ChatStreamEntry) => {
@@ -3054,14 +2886,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
           </div>
         )}
 
-        <WindowedStream
-          entries={stream}
-          scrollRef={scrollRef}
-          owner={!guest}
-          archived={archived}
-          ensureTarget={ensureTarget}
-          renderEntry={renderEntry}
-        />
+        <StreamRows entries={stream} renderEntry={renderEntry} />
 
         <Working thinking={thinking} typing={typing} room={room} guest={guest} />
       </Scroll>

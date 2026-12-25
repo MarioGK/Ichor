@@ -356,7 +356,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 36px;
+  min-height: 44px;
   font-size: 13px;
   color: var(--dim);
   text-decoration: none;

@@ -1,5 +1,5 @@
 /** The lasting Leaders of a workspace: who takes a quest, what they know, how they grow, and the tavern where they talk. */
-import { levelOf, memoryRoom, pointsFor } from "./level.ts"
+import { AVATARS, levelOf, memoryRoom, pointsFor } from "./level.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { all, get, newId, save } from "./store.ts"
 import type { Leader, Memory, Project, Quest, Skill, Tavern } from "./types.ts"
@@ -11,7 +11,6 @@ export const NOTE = 300
 export const SKILLS = 20
 export const SKILL = 1_500
 // Must equal the number of sigils in src/web/sigils.ts.
-const AVATARS = 46
 const TAVERN_MESSAGES = 12
 const TAVERN_CHARS = 4_000
 const DAY = 86_400_000

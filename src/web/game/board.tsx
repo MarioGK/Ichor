@@ -170,7 +170,7 @@ const BeingArt = memo(function BeingArt({
   size?: number
   className?: string
 }) {
-  const being = hero ? (hero.name || hero.avatar || 1) : 1
+  const being = hero?.avatar || 1
   const lv = Math.max(1, Math.min(5, hero?.level ?? 1))
   const tone: Tone = state === "won" ? "done" : state === "working" || state === "fighting" ? "run" : "calm"
   return (
@@ -684,6 +684,7 @@ function buildSummarySentence({
   }
   if (parts.length < 3 && todayCount > 0) parts.push(`${todayCount} live today`)
   if (!parts.length) return "All quiet on this board."
+  if (!guest && !totalNeeds) parts.push("nothing for you to do")
   const joined = parts.join(", ")
   return `${joined[0]!.toUpperCase()}${joined.slice(1)}.`
 }
@@ -1246,21 +1247,9 @@ function CardActionRow({
 }
 
 function CardDetails({ q, tasks }: { q: Quest; tasks: readonly Task[] }) {
-  const threads: { key: string; who: string; href: string }[] = []
-  const addRun = (key: string, who: string, run?: Run) => {
-    const href = safeLink(run?.link)
-    if (href) threads.push({ key, who, href })
-  }
-  addRun("leader", "Leader", q.leader)
-  for (const t of tasks) {
-    addRun(`t-${t.id}`, `Task ${t.n}`, t.run)
-    addRun(`c-${t.id}`, `Check ${t.n}`, t.check)
-  }
-  addRun("judge", isShortCheck(q) ? "Short check" : "Angel", q.judge)
-
   const hasWhy = !!q.why?.trim()
   const hasCommit = !!q.commit
-  if (!hasWhy && !threads.length && !hasCommit) return null
+  if (!hasWhy && !hasCommit) return null
 
   return (
     <details className="gb-details quest-details">
@@ -1270,18 +1259,6 @@ function CardDetails({ q, tasks }: { q: Quest; tasks: readonly Task[] }) {
       </summary>
       <div className="gb-details-body">
         {hasWhy && <p className="gb-details-why">{q.why}</p>}
-        {threads.length > 0 && (
-          <div className="gb-details-threads">
-            {threads.map(th => (
-              <span key={th.key}>
-                {th.who}{" "}
-                <a className="thread" href={th.href} target="_blank" rel="noreferrer" aria-label="Open the thread in T3 Code">
-                  Thread
-                </a>
-              </span>
-            ))}
-          </div>
-        )}
         {hasCommit && (
           <div className="gb-details-commit">
             <span>Commit </span>
@@ -2243,7 +2220,7 @@ export const QuestsView = memo(function QuestsView({
         },
       },
       {
-        key: "/",
+        key: "f",
         label: "Filter quests",
         group: "Board",
         run: () => {

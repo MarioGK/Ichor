@@ -429,25 +429,7 @@
   justify-content: flex-end;
 }
 
-.gchat-vlist {
-  position: relative;
-  width: 100%;
-  flex: none;
-  min-width: 0;
-}
-
-.gchat-vslot {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  contain: layout style;
-}
-
-.gchat-vslot > .gchat-item {
+.gchat-item {
   margin-top: 0;
 }
 
@@ -456,6 +438,7 @@
   flex-direction: column;
   margin-top: 8px;
   min-width: 0;
+  /* Not content-visibility: drawing rows while one scrolls was much slower than having them ready (156 rows, 4x slower CPU). */
   contain: layout style;
 }
 
