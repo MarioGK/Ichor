@@ -288,7 +288,6 @@ export function slowSteps(
   const w = openWait(quest)
   if (w.open && w.cause && EXCLUDED_WAIT_CAUSES.has(w.cause)) return []
   if (quest.wants) return []
-  if (!quest.anyway && quest.behind?.length) return []
   if (proofActive(quest.proofs) || qTasks.some(t => proofActive(t.proofs))) return []
 
   const since = lastEvent(quest)?.at ?? quest.at

@@ -339,6 +339,15 @@ const mkTask = (id: string, quest: string, n: number, over: Partial<Task> = {}):
     const resNoCause = slowSteps(qNoCause, [], noUsual, now)
     need(resNoCause.length === 1 && resNoCause[0]!.kind === "prepare", "Prepare must count during wait without a cause")
 
+    // Stale quest.behind without an open 'quest' wait does not suppress prepare.
+    const qBehindNoWait = mkQuest("q-behind-nowait", {
+      state: "working",
+      behind: [99],
+      events: [{ at: evAt, what: "step", step: "join" }],
+    })
+    const resBehindNoWait = slowSteps(qBehindNoWait, [], noUsual, now)
+    need(resBehindNoWait.length === 1 && resBehindNoWait[0]!.kind === "prepare", "Prepare must count when quest.behind is set without an open quest wait")
+
     // Active (non-slow) agent suppresses prepare even if last event was long ago.
     const qWithAgent = mkQuest("q-agent", {
       state: "planning",
