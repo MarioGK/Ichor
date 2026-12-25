@@ -25,6 +25,7 @@ import { Menu, PhoneBar } from "../../src/web/game/menu.tsx"
 import { buildLocalEntries } from "../../src/web/game/search.tsx"
 import { buildTodayOrders, Servers } from "../../src/web/game/servers.tsx"
 import { projectGodGlance, World } from "../../src/web/game/world.tsx"
+import { loadAllBeings } from "../../src/web/game/sigil/being.ts"
 import { findChromium } from "../logo-shots.ts"
 import { leaders, NOW, project as lanternProject, quests as sampleQuests, tasks as sampleTasks } from "../made-up.ts"
 
@@ -341,6 +342,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   need(!guestBar.includes("Servers"), "Guest phone bar must not include Servers")
 
   // 2d. World: map of citadels, compact needs on top, Choose model main button (not Pause), beings strip, relics for live today
+  await loadAllBeings()
   const worldHtml = renderToStaticMarkup(createElement(World, {
     live,
     tasks,

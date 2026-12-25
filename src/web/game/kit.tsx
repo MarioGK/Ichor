@@ -24,7 +24,7 @@ import { POWER, prefs, reducedMotion } from "../effects/prefs.ts"
 import { frames, type FrameKind } from "../frames.ts"
 import { sigil as sigilByNumber, vacant as vacantSigil } from "../sigils.ts"
 import { svgUrl, useBeing, useSubject } from "./art.tsx"
-import { beingSvg, type BeingState } from "./sigil/being.ts"
+import { beingSvg, loadBeings, registerBeingPack, resolveBeingId, type BeingState } from "./sigil/being.ts"
 import { ACT_CATALOGUE, chooseFor, SUBJECT_CATALOGUE } from "./sigil/catalogue.ts"
 import {
   classCrest,
@@ -33,11 +33,13 @@ import {
   uiIcon,
   UI_ICON_NAMES,
   type ClassCrestName,
+  type JudgeState,
   type QuestStateName,
   type StepName,
   type UiIconName,
 } from "./sigil/icons.ts"
-import { levelMark, type LevelTier as LevelMarkNum } from "./sigil/levels.ts"
+import { levelMark, levelTierMark, tierOfLevel, type LevelTier } from "./sigil/levels.ts"
+import { PACK_P1 } from "./sigil/packs/p1.ts"
 import {
   ACT_IDS,
   GROUND_IDS,
@@ -48,36 +50,52 @@ import {
   type QuestState as SigilQuestState,
   type SubjectId,
 } from "./sigil/quest.ts"
-import { relic, type RelicSpec } from "./sigil/relics.ts"
+import { relic, RELIC_SHOWCASE, type RelicCore, type RelicSpec } from "./sigil/relics.ts"
 import {
+  angel,
+  angel256,
+  angelSign,
   citadel,
   emptyScene,
   judge,
+  judge256,
+  mapGround,
   mapPiece,
+  type AngelState,
   type CitadelStage,
-  type CitadelState as CitadelHealth,
+  type CitadelState,
   type EmptySceneName,
-  type JudgeState,
+  type MapGroundKind,
   type MapPieceName,
 } from "./sigil/world.ts"
-
-type RelicPresetName = "sovereign" | "warden" | "forge" | "triumph"
-const RELIC_PRESET_MAP: Record<RelicPresetName, RelicSpec> = {
-  sovereign: { core: "engine", size: "large", crown: "first-try", metal: "glass" },
-  warden: { core: "safety", size: "medium", crown: "first-try", metal: "silver" },
-  forge: { core: "repair", size: "medium", crown: "none", metal: "steel" },
-  triumph: { core: "speed", size: "large", crown: "streak", metal: "glass" },
-}
-function relicPreset(name: RelicPresetName, opts?: Parameters<typeof relic>[1]): string {
-  return relic(RELIC_PRESET_MAP[name], opts)
-}
 import type { Doing, Eta, GodGlance, Line, Move, QuestGlance, Stat, Tone } from "./types.ts"
+
+registerBeingPack(PACK_P1)
+
+export type CitadelHealth = CitadelState
+export type LevelMarkNum = number
+export type RelicPresetName = "sovereign" | "warden" | "forge" | "triumph" | RelicCore
+
+const LEGACY_RELIC_PRESETS: Record<"sovereign" | "warden" | "forge" | "triumph", RelicSpec> = {
+  sovereign: RELIC_SHOWCASE.pages,
+  warden: RELIC_SHOWCASE.safety,
+  forge: RELIC_SHOWCASE.engine,
+  triumph: RELIC_SHOWCASE.speed,
+}
+
+export function relicPreset(name: RelicPresetName, opts?: Parameters<typeof relic>[1]): string {
+  const spec = name in LEGACY_RELIC_PRESETS
+    ? LEGACY_RELIC_PRESETS[name as keyof typeof LEGACY_RELIC_PRESETS]
+    : RELIC_SHOWCASE[name as RelicCore] ?? RELIC_SHOWCASE.pages
+  return relic(spec, opts)
+}
 
 export type {
   ActId,
+  AngelState,
   BeingState,
-  CitadelHealth,
   CitadelStage,
+  CitadelState,
   ClassCrestName,
   Doing,
   EmptySceneName,
@@ -85,13 +103,14 @@ export type {
   GodGlance,
   GroundId,
   JudgeState,
-  LevelMarkNum,
+  LevelTier,
   Line,
+  MapGroundKind,
   MapPieceName,
   Move,
   QuestGlance,
   QuestStateName,
-  RelicPresetName,
+  RelicCore,
   RelicSpec,
   SigilQuestState,
   Stat,
@@ -102,18 +121,26 @@ export type {
 }
 
 export {
+  angel,
+  angel256,
+  angelSign,
   beingSvg,
+  chooseFor,
   citadel,
   classCrest,
   emptyScene,
   judge,
+  judge256,
   levelMark,
+  levelTierMark,
+  loadBeings,
+  mapGround,
   mapPiece,
   questSigil,
   questState,
   relic,
-  relicPreset,
   stepEmblem,
+  tierOfLevel,
   uiIcon,
 }
 
@@ -196,7 +223,7 @@ function hashStr(s: string): number {
 export function toneToSigilState(tone?: Tone, stateText?: string): SigilQuestState {
   const low = (stateText ?? "").toLowerCase()
   if (tone === "done" || low === "live" || low.includes("delivered")) return "live"
-  if (low.includes("judge") || low.includes("trial") || low.includes("round")) return "judge"
+  if (low.includes("angel") || low.includes("judge") || low.includes("trial") || low.includes("round")) return "judge"
   if (tone === "wait" || tone === "calm" || low.includes("plan") || low.includes("wait") || low.includes("queue")) {
     return "planned"
   }
@@ -217,11 +244,12 @@ export function pickQuestSigil(q: {
   sigilState?: SigilQuestState
 }): QuestSigilSpec {
   // Only the title counts: every page knows it, so a quest has the same picture everywhere.
+  const auto = q.subject && q.act && q.ground ? "none" : chooseFor(q.title ?? "")
+  const picked = auto !== "none" ? auto : undefined
   const hay = (q.title ?? "").toLowerCase()
   const seed = hashStr(q.title || q.id || String(q.n ?? 0))
-  const auto = q.subject && q.act && q.ground ? "none" : chooseFor(q.title ?? "")
 
-  let subject: SubjectId | undefined = q.subject ?? (auto === "none" ? undefined : auto.subject)
+  let subject: SubjectId | undefined = q.subject ?? picked?.subject
   if (!subject) {
     let bestScore = 0
     for (const id of SUBJECT_IDS) {
@@ -238,7 +266,7 @@ export function pickQuestSigil(q: {
     subject ??= SUBJECT_IDS[seed % SUBJECT_IDS.length]!
   }
 
-  let act: ActId | undefined = q.act ?? (auto === "none" ? undefined : auto.act)
+  let act: ActId | undefined = q.act ?? picked?.act
   if (!act) {
     let bestScore = 0
     for (const id of ACT_IDS) {
@@ -255,7 +283,7 @@ export function pickQuestSigil(q: {
     act ??= ACT_IDS[(seed >>> 5) % ACT_IDS.length]!
   }
 
-  const ground: GroundId = q.ground ?? (auto === "none" ? undefined : auto.ground) ?? GROUND_IDS[(seed >>> 9) % GROUND_IDS.length]!
+  const ground: GroundId = q.ground ?? picked?.ground ?? GROUND_IDS[(seed >>> 9) % GROUND_IDS.length]!
   const state: SigilQuestState = q.sigilState ?? toneToSigilState(q.tone, q.state)
   return { subject, act, ground, state }
 }
@@ -806,6 +834,7 @@ export type SigilRole =
   | Doing["kind"]
   | "quest"
   | "citadel"
+  | "angel"
   | "judge-emblem"
   | "relic"
   | "empty"
@@ -843,7 +872,7 @@ export type SigilFrameProps = {
   /** Relic spec or preset for kind="relic". */
   relic?: RelicSpec | RelicPresetName
   /** Empty scene name for kind="empty". */
-  emptyKind?: EmptySceneName
+  emptyKind?: EmptySceneName | "quests" | "heroes" | "trophies"
   /** Lit arterial red glow (automatically enabled for live quest sigils). */
   glow?: boolean
 }
@@ -889,10 +918,12 @@ export function SigilFrame({
   glow,
 }: SigilFrameProps) {
   const theme = useThemeMode()
-
-  const drawsBeing = !src && !vacant && (kind === "leader" || kind === "builder" || kind === "checker" || kind === "judge")
-  const beingId = being ?? (sigil !== undefined ? Math.max(0, sigil - 1) : kind === "judge" ? "vesper" : "sable")
-  const beingReady = useBeing(drawsBeing ? beingId : undefined)
+  const isBeingKind = !src && !vacant && (kind === "leader" || kind === "builder" || kind === "checker" || kind === "judge")
+  const beingInput = isBeingKind
+    ? (being ?? (sigil !== undefined ? Math.max(1, sigil) : kind === "judge" ? "vesper" : "sable"))
+    : undefined
+  const beingCanonicalId = beingInput !== undefined ? resolveBeingId(beingInput) : undefined
+  const beingReady = useBeing(beingCanonicalId)
   const spec = useMemo(
     () => (kind === "quest" && !src && !vacant ? pickQuestSigil({ ...quest, tone: quest?.tone ?? tone }) : undefined),
     [kind, src, vacant, quest, tone],
@@ -907,7 +938,7 @@ export function SigilFrame({
       const svg = questSigil(spec.subject, spec.act, spec.ground, spec.state, { theme, size })
       return { url: svgToDataUrl(svg), w: size, h: size, isLive: spec.state === "live" }
     }
-    if (kind === "leader" || kind === "builder" || kind === "checker" || kind === "judge") {
+    if (isBeingKind && beingCanonicalId) {
       const st: BeingState =
         beingState ??
         (tone === "done"
@@ -917,7 +948,7 @@ export function SigilFrame({
             : active || tone === "run"
               ? "working"
               : "resting")
-      const svg = beingSvg(beingId, level ?? 1, st, { theme, size })
+      const svg = beingSvg(beingCanonicalId, level ?? 1, st, { theme, size })
       return { url: svgToDataUrl(svg), w: size, h: size, isLive: st === "won" }
     }
     if (kind === "citadel" || kind === "workspace") {
@@ -926,8 +957,10 @@ export function SigilFrame({
       const svg = citadel(citadelStage, health, { tone: theme, active: active ?? tone !== "calm", size: w })
       return { url: svgToDataUrl(svg), w, h: size, isLive: tone === "done" }
     }
-    if (kind === "judge-emblem") {
-      const svg = judge(judgeState, { tone: theme, active: judgeState !== "waiting", size })
+    if (kind === "judge-emblem" || kind === "angel") {
+      const svg = size >= 96
+        ? angel256(judgeState, { tone: theme, active: judgeState !== "waiting", size })
+        : angel(judgeState, { tone: theme, active: judgeState !== "waiting", size })
       return { url: svgToDataUrl(svg), w: size, h: size, isLive: judgeState === "beaten" }
     }
     if (kind === "relic") {
@@ -938,12 +971,18 @@ export function SigilFrame({
       return { url: svgToDataUrl(svg), w: size, h: size, isLive: true }
     }
     if (kind === "empty") {
-      const w = Math.round(size * (120 / 96))
-      const svg = emptyScene(emptyKind, { tone: theme, active: false, size: w })
+      const alias: Record<string, EmptySceneName> = {
+        quests: "no-quests",
+        heroes: "no-heroes",
+        trophies: "archive",
+      }
+      const resolved = alias[emptyKind] ?? (emptyKind as EmptySceneName)
+      const w = Math.round(size * (160 / 96))
+      const svg = emptyScene(resolved, { tone: theme, active: false, size: w })
       return { url: svgToDataUrl(svg), w, h: size }
     }
     return null
-  }, [src, vacant, kind, spec, subjectReady, beingReady, beingId, tone, theme, size, beingState, active, level, citadelHealth, citadelStage, judgeState, relicProp, emptyKind])
+  }, [beingReady, spec, subjectReady, src, vacant, kind, isBeingKind, beingCanonicalId, tone, theme, size, beingState, active, level, citadelHealth, citadelStage, judgeState, relicProp, emptyKind])
 
   const litGlow = glow ?? (art?.isLive || tone === "done")
 
@@ -1590,7 +1629,7 @@ export function Empty({
   text?: string
   tone?: Tone
   icon?: ReactNode
-  scene?: EmptySceneName
+  scene?: EmptySceneName | "quests" | "heroes" | "trophies"
   action?: ReactNode
   className?: string
 }) {
@@ -2052,6 +2091,21 @@ export type NowProps = {
   className?: string
 }
 
+function roleLabel(kind: Doing["kind"]): string {
+  switch (kind) {
+    case "judge":
+      return "Angel"
+    case "ichor":
+      return "Ichor"
+    case "leader":
+      return "Leader"
+    case "builder":
+      return "Builder"
+    case "checker":
+      return "Checker"
+  }
+}
+
 /** Flat engraved rows on the ground showing who is at work, with live being portraits and elapsed time. */
 export function Now({ items, label = "Now", now: overrideNow, onSelect, className }: NowProps) {
   const now = useClock(overrideNow)
@@ -2065,12 +2119,16 @@ export function Now({ items, label = "Now", now: overrideNow, onSelect, classNam
       </div>
       <div className="gk-now-list">
         {items.map(d => {
+          const role = roleLabel(d.kind)
+          const showRole =
+            d.who.trim().toLowerCase() !== role.toLowerCase() &&
+            d.who.trim().toLowerCase() !== d.kind.toLowerCase()
           const tip = [d.model && `Model: ${d.model}`, d.server && `Server: ${d.server}`].filter(Boolean).join(" · ")
           const body = (
             <>
               <SigilFrame
                 sigil={d.sigil}
-                being={d.sigil !== undefined ? Math.max(0, d.sigil - 1) : d.who}
+                being={d.sigil !== undefined ? Math.max(1, d.sigil) : d.who}
                 kind={d.kind}
                 beingState={d.kind === "judge" ? "fighting" : "working"}
                 tone="run"
@@ -2080,7 +2138,7 @@ export function Now({ items, label = "Now", now: overrideNow, onSelect, classNam
               <div className="gk-now-body">
                 <div className="gk-now-who">
                   <span className="gk-now-who-name">{d.who}</span>
-                  <span className="gk-now-kind">{d.kind}</span>
+                  {showRole && <span className="gk-now-kind">{role}</span>}
                 </div>
                 <div className="gk-now-does">{d.does}</div>
               </div>
@@ -2105,7 +2163,7 @@ export function Now({ items, label = "Now", now: overrideNow, onSelect, classNam
           ) : (
             <div key={d.key} className="gk-now-row">{body}</div>
           )
-          return tip ? <Tip key={d.key} block text={tip} title={`${d.who} (${d.kind})`}>{row}</Tip> : row
+          return tip ? <Tip key={d.key} block text={tip} title={showRole ? `${d.who} (${role})` : d.who}>{row}</Tip> : row
         })}
       </div>
     </section>
@@ -2114,6 +2172,7 @@ export function Now({ items, label = "Now", now: overrideNow, onSelect, classNam
 
 export type LeftProps = {
   items: readonly Line[]
+  /** Kept for caller compatibility; ETA lives once in the head (Hud) so time is not repeated. */
   eta?: EtaWithMid
   why?: string
   max?: number
@@ -2122,8 +2181,8 @@ export type LeftProps = {
   className?: string
 }
 
-/** Flat engraved checklist on the ground (at most 5 lines), with `why` and single-number ETA. */
-export function Left({ items, eta, why, max = 5, label = "Left", onItem, className }: LeftProps) {
+/** Flat engraved checklist on the ground (at most 5 lines), with `why`. */
+export function Left({ items, why, max = 5, label = "Left", onItem, className }: LeftProps) {
   if (!items.length && !why) return null
   const shown = items.slice(0, max)
   const extraCount = Math.max(0, items.length - shown.length)
@@ -2132,7 +2191,7 @@ export function Left({ items, eta, why, max = 5, label = "Left", onItem, classNa
     <section className={`gk-left${className ? ` ${className}` : ""}`} aria-label={label}>
       <div className="gk-section-head">
         <span>{label}</span>
-        {eta ? <EtaText eta={eta} /> : <span className="gk-num">{items.length} left</span>}
+        <span className="gk-num">{items.length} left</span>
       </div>
       {why && <p className="gk-left-why">{why}</p>}
       <div className="gk-lines">
@@ -2551,15 +2610,25 @@ export const GodCard = memo(function GodCard({
   compact,
   className,
 }: GodCardProps) {
-  const effectiveTone: Tone = god.you.length > 0 ? "you" : god.tone
+  // Never paint the whole God card gold: keep the frame forged dark/crimson, and use gold ONLY on the needs-you count/badge and the action row.
+  const plateTone: Tone = god.tone === "you" ? (god.running.length > 0 ? "run" : "calm") : god.tone
+  const tagTone: Tone = god.you.length > 0 ? "you" : plateTone
   const topYou = god.you[0]
   const hasBad = god.you.some(q => q.tone === "bad") || god.tone === "bad"
   const stage: CitadelStage = god.lately.length >= 4 ? 8 : god.running.length > 0 || god.lately.length > 0 ? 4 : 1
+  const statusLabel =
+    god.you.length === 1
+      ? "1 needs you"
+      : god.you.length > 1
+        ? `${god.you.length} need you`
+        : god.running.length > 0
+          ? `${god.running.length} running`
+          : "Quiet"
 
   return (
     <Plate
       as="article"
-      tone={effectiveTone}
+      tone={plateTone}
       cut="lg"
       interactive={!!onOpen}
       selected={selected}
@@ -2576,7 +2645,7 @@ export const GodCard = memo(function GodCard({
             kind="citadel"
             citadelStage={stage}
             citadelHealth={hasBad ? "cracked" : "whole"}
-            tone={effectiveTone}
+            tone={plateTone}
             size={42}
             active={god.running.length > 0}
           />
@@ -2585,8 +2654,8 @@ export const GodCard = memo(function GodCard({
             <p className="gk-gline">{god.line}</p>
           </div>
         </div>
-        <Tag tone={effectiveTone} size="md" pulse={god.running.length > 0 && god.you.length === 0}>
-          {god.you.length > 0 ? `${god.you.length} needs you` : god.running.length > 0 ? `${god.running.length} running` : "Quiet"}
+        <Tag tone={tagTone} size="md" pulse={god.running.length > 0 && god.you.length === 0}>
+          {statusLabel}
         </Tag>
       </div>
 

@@ -395,9 +395,18 @@ const AUDIT_SCRIPT = `(() => {
   }
 
   const rangeEtas = [];
+  const clippedEtas = [];
   for (const el of document.querySelectorAll(".gk-eta")) {
     const t = (el.textContent || "").trim();
     if (/\\d+\\s*[–-]\\s*\\d+\\s*min/i.test(t)) rangeEtas.push(t);
+    const r = el.getBoundingClientRect();
+    const hud = el.closest(".gk-hud");
+    if (hud && r.width > 0) {
+      const hr = hud.getBoundingClientRect();
+      if (r.right > hr.right + 1 || r.right > window.innerWidth + 1) {
+        clippedEtas.push({ text: t, right: Math.round(r.right), hudRight: Math.round(hr.right) });
+      }
+    }
   }
 
   let minContrast = 21;
@@ -442,6 +451,7 @@ const AUDIT_SCRIPT = `(() => {
     clippedRight,
     smallTargets,
     rangeEtas,
+    clippedEtas,
     minContrast: Math.round(minContrast * 100) / 100,
     lowContrast,
   };
@@ -520,6 +530,7 @@ try {
         clippedRight: { cls: string; right: number; vw: number }[]
         smallTargets: { text: string; h: number; cls: string }[]
         rangeEtas: string[]
+        clippedEtas: { text: string; right: number; hudRight: number }[]
         minContrast: number
         lowContrast: { cls: string; text: string; ratio: number; fg: string; bg: string }[]
       }>(p.sessionId, AUDIT_SCRIPT)
@@ -528,6 +539,7 @@ try {
       need(res.clippedRight.length === 0, `${cfg.label}/${t}: right-clipped elements: ${JSON.stringify(res.clippedRight.slice(0, 5))}`)
       need(res.smallTargets.length === 0, `${cfg.label}/${t}: touch targets < 44px: ${JSON.stringify(res.smallTargets.slice(0, 5))}`)
       need(res.rangeEtas.length === 0, `${cfg.label}/${t}: raw range ETA shown: ${JSON.stringify(res.rangeEtas)}`)
+      need(res.clippedEtas.length === 0, `${cfg.label}/${t}: ETA clipped at Hud edge: ${JSON.stringify(res.clippedEtas)}`)
       need(res.lowContrast.length === 0, `${cfg.label}/${t}: contrast < 4.5: ${JSON.stringify(res.lowContrast.slice(0, 5))}`)
       const shotSpec = cfg.shotMap?.[t]
       if (shotSpec) {
@@ -548,6 +560,10 @@ try {
     const hudStats = await cdp.eval<{
       hudH: number
       ringInHud: number
+      etaInLeft: number
+      godPlateTone: string | null
+      godTagText: string
+      dupRole: boolean
       bridgeHeightToFirstLeft: number
       youVisible: boolean
       nowVisible: boolean
@@ -564,14 +580,24 @@ try {
         const br = document.querySelector(".gk-bridge").getBoundingClientRect();
         const hr = hud.getBoundingClientRect();
         const lr = left0.getBoundingClientRect();
+        const god = document.querySelector(".gk-gcard");
         const sigilImgCount = document.querySelectorAll(".gk-sigil img[src^='data:image/svg+xml']").length;
         const redBobbles = [...document.querySelectorAll(".gk-sigil")].filter(el => {
           const c = getComputedStyle(el, "::after").content;
           return c && c !== "none" && c !== '""';
         }).length;
+        const dupRole = [...document.querySelectorAll(".gk-now-who")].some(el => {
+          const n = el.querySelector(".gk-now-who-name")?.textContent?.trim().toLowerCase();
+          const k = el.querySelector(".gk-now-kind")?.textContent?.trim().toLowerCase();
+          return Boolean(n && k && n === k);
+        });
         return {
           hudH: Math.round(hr.height),
           ringInHud: hud.querySelectorAll(".gk-ring").length,
+          etaInLeft: document.querySelectorAll(".gk-left .gk-eta").length,
+          godPlateTone: god?.getAttribute("data-tone") ?? null,
+          godTagText: god?.querySelector(".gk-ghead .gk-tag")?.textContent?.trim() ?? "",
+          dupRole,
           bridgeHeightToFirstLeft: Math.round(lr.bottom - br.top),
           youVisible: you.getBoundingClientRect().bottom <= 844,
           nowVisible: now.getBoundingClientRect().top < 844,
@@ -583,6 +609,10 @@ try {
     )
     need(hudStats.hudH <= 230, `Hud height at 390px must be <= 230px, got ${hudStats.hudH}px`)
     need(hudStats.ringInHud === 0, `Hud must not show a Ring beside the progress bar`)
+    need(hudStats.etaInLeft === 0, `ETA must appear once in Hud, not repeated in Left`)
+    need(hudStats.godPlateTone !== "you", `GodCard outer plate must not be whole gold, got tone=${hudStats.godPlateTone}`)
+    need(hudStats.godTagText === "2 need you", `Expected "2 need you", got "${hudStats.godTagText}"`)
+    need(!hudStats.dupRole, `Now must not repeat identical name & role`)
     need(hudStats.firstLeftVisible && hudStats.youVisible && hudStats.nowVisible, `Hud+You+Now+Left[0] must fit inside 844px fold: ${JSON.stringify(hudStats)}`)
     need(hudStats.sigilImgCount >= 3, `Expected forged SVG art images in Hud & Now, got ${hudStats.sigilImgCount}`)
     need(hudStats.redBobbles === 0, `SigilFrame must have zero red corner bobbles, got ${hudStats.redBobbles}`)
