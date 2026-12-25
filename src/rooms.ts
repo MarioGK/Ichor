@@ -6,7 +6,7 @@ import { wish } from "./god.ts"
 import { hide } from "./secret.ts"
 import { all, get, listen, newId, save } from "./store.ts"
 import { kinds } from "./schema.ts"
-import type { Change, Docs, Kind, Message, Room } from "./types.ts"
+import type { Change, Docs, Kind, LogoFile, Message, Room } from "./types.ts"
 
 /** The newest messages that a page starts with, for each workspace or room. The rest comes when it is asked for. */
 const PAGE = 300
@@ -55,17 +55,34 @@ export function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | u
       return inRoom(room) ? { id, name, type, size, by, at, room } as Docs["media"] : undefined
     }
     case "project": {
-      const { id, name, halls, archived } = doc as Docs["project"]
+      const { id, name, halls, logo, archived } = doc as Docs["project"]
       if (!s.gods.has(id)) return
       const own = halls && Object.entries(halls).filter(([r]) => s.rooms.has(r))
         .map(([r, run]) => [r, { started: run.started, ...(run.ended !== undefined && { ended: run.ended }) }])
-      return { id, name, ...(archived !== undefined && { archived }), ...(own?.length && { halls: Object.fromEntries(own) }) } as Docs["project"]
+      const cleanFile = (f: LogoFile): LogoFile => ({ id: f.id, type: f.type, size: f.size, ...(f.w !== undefined && { w: f.w }), ...(f.h !== undefined && { h: f.h }) })
+      const shown = logo?.show ? { pick: logo.pick, show: cleanFile(logo.show), ...(logo.icon && { icon: cleanFile(logo.icon) }) } : undefined
+      return { id, name, ...(archived !== undefined && { archived }), ...(own?.length && { halls: Object.fromEntries(own) }), ...(shown && { logo: shown }) } as Docs["project"]
     }
     default: return
   }
 }
 
 export const mayRead = (me: Me, media: string) => { const m = get("media", media); return m && (me.owner || (!!m.room && scope(me).rooms.has(m.room))) ? m : undefined }
+
+/** A logo file that this user may fetch for a workspace, or undefined when they may not. */
+export function maySeeLogo(me: Me, projectId: string, logoId: string): LogoFile | undefined {
+  const p = get("project", projectId)
+  if (!p?.logo) return
+  if (!me.owner) {
+    if (!scope(me).gods.has(projectId)) return
+    if (p.logo.show?.id === logoId) return p.logo.show
+    if (p.logo.icon?.id === logoId) return p.logo.icon
+    return
+  }
+  for (const f of [p.logo.show, p.logo.icon, p.logo.found, p.logo.own, ...(p.logo.list ?? [])]) {
+    if (f?.id === logoId) return f
+  }
+}
 
 /** One document as this user may see it, or undefined when they may not. */
 export function view<K extends Kind>(me: Me, kind: K, doc: Docs[K]): Docs[K] | undefined {

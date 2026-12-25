@@ -170,9 +170,10 @@ addEventListener("push", event => event.waitUntil((async () => {
   if (data.test !== true && await anyVisible()) return
   const title = typeof data.title === "string" && data.title ? data.title : "Something happened in Ichor"
   const tag = typeof data.tag === "string" && data.tag ? data.tag : undefined
+  const icon = typeof data.icon === "string" && /^\/logo\/[\w.-]+\/[0-9a-f]{64}$/.test(data.icon) ? data.icon : "/app-192.png"
   const opts = {
     body: typeof data.body === "string" ? data.body : "",
-    icon: "/app-192.png",
+    icon,
     badge: "/badge.png",
     data: { url: typeof data.url === "string" ? data.url : "/", kind: typeof data.kind === "string" ? data.kind : undefined },
   }

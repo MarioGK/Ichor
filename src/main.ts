@@ -9,6 +9,7 @@ import { goodAddress } from "./going.ts"
 import { habits, removeHabit, setHabit } from "./habits.ts"
 import { history } from "./history.ts"
 import { speak } from "./leaders.ts"
+import { chooseLogo, logos, LogoTooBig, serveLogo, uploadOwn } from "./logo.ts"
 import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
 import * as push from "./push.ts"
 import { act, archiveProject, engine } from "./quests.ts"
@@ -176,6 +177,12 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
   },
   quest(x) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "") },
   project: setProject,
+  logo(x) {
+    const p = workspace(x.project)
+    const pick = one(x.pick, ["auto", "file", "own", "none"])
+    const file = opt(x.file, v => match(v, /^[0-9a-f]{64}$/, "That is no logo file."))
+    save("project", { ...p, logo: chooseLogo(p.logo, pick, file) })
+  },
   server(x) {
     const name = match(x.id, SERVER, "A server needs a short name: small letters, digits and -.")
     const old = get("server", name)
@@ -396,7 +403,7 @@ type Socket = { me: Me; off?: () => void }
 
 async function handle(r: Request, s: Listener<Socket>): Promise<Response | undefined> {
   const url = new URL(r.url), path = url.pathname, reads = r.method === "GET" || r.method === "HEAD"
-  const [, first = "", rest = "", more] = path.split("/")
+  const [, first = "", rest = "", more, extra] = path.split("/")
   if (path === "/health") return ready && !stopping ? Response.json({ version, store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })
   const file = reads ? files.get(path) : undefined
   if (file) return new Response(file.body, { headers: { "content-type": file.body.type, "cache-control": file.cache } })
@@ -475,6 +482,22 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     const m = rooms.mayRead(me, rest)
     return m ? serve(m, r.headers.get("range")) : missing()
   }
+  if (first === "logo" && rest && more === undefined && r.method === "POST") {
+    if (!ours(r)) return wrong(403, "Wrong origin.")
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    if (!me.owner) return wrong(403, "Only the owner can do that.")
+    if (stopping) return wrong(503, "Ichor is restarting.")
+    if (tooMany(`logo ${me.id}`, 60)) return wrong(429, "That was too much at once. Wait a moment.")
+    if (!get("project", rest)) return wrong(404, "There is no such workspace.")
+    return Response.json(await uploadOwn(r, rest))
+  }
+  if (first === "logo" && rest && more && extra === undefined && reads) {
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    const f = rooms.maySeeLogo(me, rest, more)
+    return f ? serveLogo(f, r.method === "HEAD") : missing()
+  }
   return new Response("Nothing here.", { status: 404 })
 }
 
@@ -491,7 +514,7 @@ const server = Bun.serve<Socket>({
       const answer = await handle(r, s)
       return answer && guard(answer)
     } catch (e) {
-      if (e instanceof TooBig) return guard(wrong(413, e.message))
+      if (e instanceof TooBig || e instanceof LogoTooBig) return guard(wrong(413, e.message))
       // Our own sentences are plain errors. Anything else is a fault, whose words stay in the log.
       const ours = e instanceof Error && e.constructor === Error
       if (!ours) console.error(e)
@@ -578,5 +601,5 @@ ready = true
 console.log(`Ichor ${version.slice(0, 9)} listens on ${origin || server.url}`)
 if (!process.env.ICHOR_EMPTY) {
   // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
-  for (const loop of [watchServers, engine, care, elastic, habits]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+  for (const loop of [watchServers, engine, care, elastic, habits, logos]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
 }

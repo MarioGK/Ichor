@@ -3,7 +3,7 @@ import { db, https, live, origin, session, sha, tooMany, type Me } from "./auth.
 import * as rooms from "./rooms.ts"
 import { needsYou, say } from "./status.ts"
 import { all, get, listen } from "./store.ts"
-import type { Change, Message, Quest, QuestState, Room } from "./types.ts"
+import type { Change, Message, Project, Quest, QuestState, Room } from "./types.ts"
 import { makeVapid, pushHost, send, validKeys, type Urgency, type VapidKeys } from "./webpush.ts"
 
 export type PushKind = "waits" | "stuck" | "delivered" | "asks" | "called"
@@ -18,7 +18,7 @@ export type PushPrefs = {
   from: string
   to: string
 }
-export type PushPayload = { title: string; body: string; tag: string; url: string; badge: number; kind?: QueueKind; test?: true }
+export type PushPayload = { title: string; body: string; tag: string; url: string; badge: number; icon?: string; kind?: QueueKind; test?: true }
 export type QueueData = { ref: "quest"; id: string; state: QuestState } | { ref: "message"; id: string } | { ref: "test" }
 
 const MAX_DEVICES = 20
@@ -318,6 +318,14 @@ export function calledUsers(room: Room, text: string): Set<string> {
 }
 
 const clip = (s: string, max: number) => s.replace(/\s+/g, " ").trim().slice(0, max)
+const RASTER_ICON = new Set(["image/png", "image/jpeg", "image/webp"])
+function projectIcon(p?: Project): string | undefined {
+  const show = p?.logo?.show
+  if (!show) return
+  const pick = RASTER_ICON.has(show.type) ? show : p.logo?.icon
+  if (!pick || !RASTER_ICON.has(pick.type)) return
+  return `/logo/${p.id}/${pick.id}`
+}
 const badgeOf = (me: Me) => me.owner
   ? all("quest").filter(q => !get("project", q.project)?.archived && needsYou(q)).length
   : 0
@@ -367,7 +375,8 @@ export function buildPayload(me: Me, kind: QueueKind, data: QueueData): { payloa
       300,
     )
     const url = me.owner ? `/#w/${q.project}/board/${q.id}` : `/#r/${q.room}/board/${q.id}`
-    return { payload: { title, body, tag: `quest-${q.id}`, url, badge: badgeOf(me), kind }, urgency: kind === "delivered" ? "normal" : "high" }
+    const icon = projectIcon(proj ? (me.owner ? proj : rooms.view(me, "project", proj)) : undefined)
+    return { payload: { title, body, tag: `quest-${q.id}`, url, badge: badgeOf(me), ...(icon && { icon }), kind }, urgency: kind === "delivered" ? "normal" : "high" }
   }
   const raw = get("message", data.id)
   if (!raw || isOwnMessage(me, raw)) return
@@ -394,7 +403,8 @@ export function buildPayload(me: Me, kind: QueueKind, data: QueueData): { payloa
     tag = `chat-${m.room ?? m.project}`
   }
   const url = m.room ? `/#r/${m.room}` : `/#w/${m.project}`
-  return { payload: { title, body: clip(m.text, 300), tag, url, badge: badgeOf(me), kind }, urgency: "high" }
+  const icon = projectIcon(p)
+  return { payload: { title, body: clip(m.text, 300), tag, url, badge: badgeOf(me), ...(icon && { icon }), kind }, urgency: "high" }
 }
 
 // --- Store listener ---
