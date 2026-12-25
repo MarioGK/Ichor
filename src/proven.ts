@@ -1,0 +1,190 @@
+/** Pure proof summaries and rows for the page, chat and God. No Bun, node or store imports. */
+import { hide } from "./secret.ts"
+import type { Proof, Quest, Task } from "./types.ts"
+
+export type Row = {
+  key: string
+  what: string
+  state: "proven" | "picture" | "not" | "runs" | "waits"
+  proofs: Proof[]
+  said?: string
+  why?: string
+}
+
+const LINE_MAX = 200
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim()
+
+function clip(text: string, max: number): string {
+  const s = oneLine(text)
+  if (s.length <= max) return s
+  if (max <= 1) return max === 1 ? "…" : ""
+  return `${s.slice(0, max - 1).trimEnd()}…`
+}
+
+/** True when Ichor itself verified this proof via a command run or an opened page. */
+function isVerified(p: Proof): boolean {
+  return p.state === "ok" && (!!p.now || typeof p.status === "number")
+}
+
+/** True when Ichor holds a picture for this proof and it has not failed. */
+function hasPicture(p: Proof): boolean {
+  return !!p.shot && p.state !== "bad"
+}
+
+function taskRow(t: Task): Row {
+  const key = `task-${t.n}`
+  const what = oneLine(t.plain ?? "") || oneLine(t.title)
+  const proofs = t.proofs ?? []
+  const prove = t.prove ?? []
+
+  if (!proofs.length && !prove.length) {
+    return { key, what, state: "not", proofs: [], why: "Its plan named no proof." }
+  }
+
+  if (!proofs.length) {
+    const planned: Proof[] = prove.map((w, i) => ({ id: `P${i + 1}`, n: t.n, what: w, state: "waits" }))
+    if (t.state === "waiting" || t.state === "running") {
+      return { key, what, state: "waits", proofs: planned }
+    }
+    if (t.state === "stuck") {
+      return { key, what, state: "not", proofs: planned, why: oneLine(t.why ?? "") || "The task did not finish." }
+    }
+    return { key, what, state: "not", proofs: planned, why: "Proof checks have not run." }
+  }
+
+  const bad = proofs.find(p => p.state === "bad")
+  if (bad) {
+    return { key, what, state: "not", proofs, why: bad.why || "A proof check failed." }
+  }
+  if (proofs.some(p => p.state === "runs")) {
+    return { key, what, state: "runs", proofs }
+  }
+  if (proofs.some(p => p.state === "waits")) {
+    return { key, what, state: "waits", proofs }
+  }
+
+  const verified = proofs.filter(isVerified)
+  const pictured = proofs.filter(p => !isVerified(p) && hasPicture(p))
+  if (verified.length + pictured.length === proofs.length) {
+    if (verified.length > 0) return { key, what, state: "proven", proofs }
+    if (pictured.length > 0) return { key, what, state: "picture", proofs }
+  }
+
+  const missing = proofs.find(p => !isVerified(p) && !hasPicture(p))
+  const why = missing?.why
+    || (missing?.what.picture ? "No picture was saved by Ichor."
+      : missing?.what.page ? "The page was not opened by Ichor."
+        : "Ichor could not see this proof.")
+  return { key, what, state: "not", proofs, why }
+}
+
+/** Builds proof rows from `q.asked` when present, otherwise from every non-scout task. */
+export function provenRows(q: Quest, tasks: Task[]): Row[] {
+  if (q.asked && q.asked.length > 0) {
+    const byId = new Map((q.proofs ?? []).map(p => [p.id, p]))
+    return q.asked.map((a, i): Row => {
+      const key = `asked-${a.of}-${i}`
+      const what = oneLine(a.what)
+      const said = oneLine(a.saw) || undefined
+      const ids = a.proofs ?? []
+      const matched = ids.map(id => byId.get(id)).filter((p): p is Proof => !!p)
+
+      if (a.there && matched.some(isVerified)) {
+        return { key, what, state: "proven", proofs: matched, ...(said ? { said } : {}) }
+      }
+      if (
+        a.there
+        && matched.length > 0
+        && matched.every(p => !p.now && typeof p.status !== "number" && p.state !== "bad")
+        && matched.some(hasPicture)
+      ) {
+        return { key, what, state: "picture", proofs: matched, ...(said ? { said } : {}) }
+      }
+
+      let why: string
+      if (!a.there) {
+        why = "Not there according to the judge."
+      } else if (!ids.length) {
+        why = "No proof was named for this."
+      } else if (!matched.length) {
+        why = "The named proof was not found."
+      } else {
+        const bad = matched.find(p => p.state === "bad")
+        if (bad) why = bad.why || "The proof check failed."
+        else if (matched.some(p => p.state === "runs")) why = "The proof check is still running."
+        else if (matched.some(p => p.state === "waits")) why = "The proof check has not run yet."
+        else if (matched.some(p => p.what.picture && !p.shot)) why = "No picture was saved by Ichor."
+        else if (matched.some(p => p.what.page && typeof p.status !== "number")) why = "The page was not opened by Ichor."
+        else why = "Ichor has not seen a passing proof for this."
+      }
+      return { key, what, state: "not", proofs: matched, ...(said ? { said } : {}), why }
+    })
+  }
+
+  return [...tasks]
+    .filter(t => t.role !== "scout")
+    .sort((a, b) => a.n - b.n)
+    .map(taskRow)
+}
+
+/** Counts rows proven by Ichor out of all rows. */
+export function provenCount(rows: readonly Row[]): { proven: number; all: number } {
+  let proven = 0
+  for (const r of rows) if (r.state === "proven") proven++
+  return { proven, all: rows.length }
+}
+
+function pickHeadlineProof(rows: readonly Row[]): Proof | undefined {
+  const verified = rows.filter(r => r.state === "proven").flatMap(r => r.proofs).filter(isVerified)
+  return verified.find(p => p.now && p.what.run && p.what.before && p.before)
+    ?? verified.find(p => p.now && p.what.run)
+    ?? verified[0]
+}
+
+function formatDuration(ms: number): string {
+  if (ms >= 1000) return `${Math.round(ms / 1000)} s`
+  return `${(Math.max(0, ms) / 1000).toFixed(1)} s`
+}
+
+/** One-line proof summary (at most 200 characters) for chat and the God. Guests see only counts. */
+export function proofLine(q: Quest, tasks: Task[], guest = false): string {
+  const rows = provenRows(q, tasks)
+  const { proven, all } = provenCount(rows)
+
+  if (guest) {
+    return clip(`${proven} of ${all} proven.`, LINE_MAX)
+  }
+
+  if (proven > 0) {
+    const head = pickHeadlineProof(rows)
+    const count = `${proven} of ${all} proven.`
+    if (head?.now && head.what.run) {
+      const dur = formatDuration(head.now.ms)
+      const before = head.what.before && head.before ? " and failed on the old code" : ""
+      const prefix = "Proof: `"
+      const suffix = `\` passed in ${dur}${before}. ${count}`
+      const maxCmd = Math.max(1, LINE_MAX - prefix.length - suffix.length)
+      const cmd = clip(hide(oneLine(head.what.run)), maxCmd)
+      return clip(`${prefix}${cmd}${suffix}`, LINE_MAX)
+    }
+    if (head?.what.page && typeof head.status === "number") {
+      const prefix = "Proof: "
+      const suffix = ` answered ${head.status}. ${count}`
+      const maxPage = Math.max(1, LINE_MAX - prefix.length - suffix.length)
+      const page = clip(oneLine(head.what.page), maxPage)
+      return clip(`${prefix}${page}${suffix}`, LINE_MAX)
+    }
+    return clip(`Proof: ${count}`, LINE_MAX)
+  }
+
+  const pictures = rows.filter(r => r.state === "picture").length
+  if (pictures > 0) {
+    const noun = pictures === 1 ? "picture" : "pictures"
+    return clip(`Not proven: ${pictures} ${noun} saved, no command or page verified. 0 of ${all} proven.`, LINE_MAX)
+  }
+  const notRow = rows.find(r => r.state === "not")
+  if (notRow?.why) return clip(`Not proven: ${notRow.why}`, LINE_MAX)
+  if (rows.some(r => r.state === "runs")) return clip("Not proven: proof checks are still running.", LINE_MAX)
+  if (rows.some(r => r.state === "waits")) return clip("Not proven: proof checks have not run yet.", LINE_MAX)
+  return clip("Not proven: no proof checks were planned.", LINE_MAX)
+}

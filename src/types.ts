@@ -236,6 +236,42 @@ export type Finding = {
   wishes?: number[]
 }
 export type Shot = { id: string; what: string; by: "judge" | "builder"; n?: number }
+/** How a task is proven, named before the work begins. Exactly one of run, picture, page is set. */
+export type Prove = {
+  run?: string
+  exit?: number
+  minutes?: number
+  before?: boolean
+  files?: string[]
+  picture?: string
+  page?: string
+  why?: string
+}
+/** One command run made by Ichor itself at a commit. */
+export type ProofRun = {
+  key: string
+  commit: string
+  tree: string
+  code: number | null
+  late?: boolean
+  ms: number
+  at: number
+  server: string
+  last: string
+  out?: string
+}
+/** One proof entry on a task or quest. `none` means Ichor could not see it. */
+export type Proof = {
+  id: string
+  n?: number
+  what: Prove
+  state: "waits" | "runs" | "ok" | "bad" | "none"
+  now?: ProofRun
+  before?: ProofRun
+  shot?: string
+  status?: number
+  why?: string
+}
 export type FailCause = "fault" | "merge" | "limit" | "server" | "answer"
 export type WaitCause = "room" | "quest" | "owner" | "limit" | "git"
 export type StuckCause = "plans" | "rounds" | "merge" | "send" | "live" | "answer" | "error"
@@ -311,6 +347,10 @@ export type Quest = {
   /** How often it was brought together with what others changed meanwhile. */
   merges?: number
   evidence?: string[]
+  /** Proofs run at the quest's joined commit. */
+  proofs?: Proof[]
+  /** Judge's check of each numbered wish, and which proofs back it. */
+  asked?: { of: number; what: string; there: boolean; saw: string; proofs?: string[] }[]
   commit?: string
   /** Files that it changes, to notice when two quests touch the same. */
   files?: string[]
@@ -354,6 +394,12 @@ export type Task = {
   model?: string
   /** How the judge knows that it is done. */
   done_means?: string
+  /** How this task is proven, named before the work begins. */
+  prove?: Prove[]
+  /** Proofs run by Ichor for this task. */
+  proofs?: Proof[]
+  /** The commit that the task's work began from. */
+  base?: string
   files?: string[]
   after: number[]
   /** Put behind task n by the engine because both change this file. */
