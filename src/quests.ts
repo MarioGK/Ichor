@@ -416,7 +416,8 @@ export function tellRun(r: Run, text: () => Promise<string> | string, keep: (r: 
 }
 
 // Both may throw at once, when the server is gone.
-const settle = (r: Run) => t3.settle(r).then(() => {}, () => {})
+/** A thread that is done stays open in the group of its quest. All of them are settled together when the quest is over (cleanup.ts). */
+const settle = async (_: Run) => {}
 const halt = (r: Run) => Promise.resolve().then(() => t3.stop(r)).then(() => {}, e => console.error("A thread could not be stopped:", message(e)))
 const over = (r: Run, link = r.link): Run => ({ ...r, link, ended: Date.now() })
 const serverOf = (r: Run): Server | undefined => get("server", r.server)

@@ -55,7 +55,7 @@ export function nearLines(p: Project, room: string | undefined, notes: readonly 
     const doing = at === "open" || at === "late" ? ` Now: ${line(say(q, tasks, { ask: p.push === "ask", live: !!p.live, guest: !!room, title: n => titles.get(n) }))}` : ""
     const whose = member && (!q.by || get("user", q.by)?.role === "owner") && at === "open" ? " Wished by the owner: when a member wants the opposite, change nothing and ask the owner (asks:true)." : ""
     const eta = model && estimateEta(q, tasks, model, now)
-    const when = eta ? ` Live in at most about ${Math.ceil(eta.high / 5) * 5} min.` : ""
+    const when = eta ? ` Live in at most about ${eta.high > 90 ? `${Math.ceil(eta.high / 60)} hours` : `${Math.ceil(eta.high / 5) * 5} minutes`}.` : ""
     return `${q.n}. ${q.title} [${SAYS[at]}] wants: ${short(wants, at === "open" ? 420 : 260)}${doing}${when}${whose}`
   })
 }
