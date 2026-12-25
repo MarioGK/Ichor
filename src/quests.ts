@@ -2208,17 +2208,18 @@ git merge-base --is-ancestor "$COMMIT" "$c" && git merge-base --is-ancestor "$c"
   }
 }
 
-/** After a quest ended: the Leader is free, the branches are handled, and threads and safe worktrees are cleared away. */
+/** After a quest ended: the Leader is free, threads and safe worktrees are cleared away, and then the branches are handled. */
 async function finish(q: Kept) {
   const p = get("project", q.project)
   if (p?.archived) return
   let cur = fresh(q)
   if (!cur || (cur.state !== "delivered" && cur.state !== "stopped") || !due(cur)) return
+  const state = cur.state, ended = cur.ended
   if (!cur.closed) {
     if (cur.state === "delivered") delivered(cur, { ...cur.learned, helped: cur.helped })
     rested(cur)
     cur = fresh(cur)
-    if (!cur || (cur.state !== "delivered" && cur.state !== "stopped")) return
+    if (!cur || cur.state !== state || cur.ended !== ended) return
     cur = save("quest", { ...cur, closed: true, cleanup: undefined } as Kept) as Kept
   }
   const tasks = tasksOf(cur) as KeptTask[]
@@ -2226,30 +2227,33 @@ async function finish(q: Kept) {
   if (cur.state === "stopped" && !cur.cleanup) {
     await Promise.all(runs.filter(r => !r.ended).map(halt))
     cur = fresh(cur)
-    if (cur?.state !== "stopped") return
+    if (!cur || cur.state !== "stopped" || cur.ended !== ended) return
     for (const t of tasksOf(cur)) if (t.state === "running") save("task", { ...t, state: "waiting", run: t.run && over(t.run), check: t.check && over(t.check) })
     cur = save("quest", { ...cur, leader: cur.leader && over(cur.leader), judge: cur.judge && over(cur.judge) } as Kept) as Kept
   }
-  if (!cur.cleanup && p) {
-    cur = fresh(cur)
-    if (!cur || (cur.state !== "delivered" && cur.state !== "stopped")) return
+  cur = fresh(cur)
+  if (!cur || cur.state !== state || cur.ended !== ended) return
+  const dropBranches = p ? async () => {
+    const now = fresh(cur)
+    const proj = get("project", cur.project)
+    if (!now || !proj || proj.archived || now.state !== state || now.ended !== ended) return
+    const curTasks = tasksOf(now) as KeptTask[]
+    const curRuns = [now.leader, now.judge, ...curTasks.flatMap(t => [t.run, t.check])].filter((r): r is Run => !!r)
     const threadIds = [...new Set([
-      ...runs.map(r => r.thread),
-      ...tasks.flatMap(t => t.parked ? [t.parked.thread] : []),
-      ...(cur.threads ?? []),
+      ...curRuns.map(r => r.thread),
+      ...curTasks.flatMap(t => t.parked ? [t.parked.thread] : []),
+      ...(now.threads ?? []),
     ])]
     const parked = threadIds.map(thread => t3.parkedRef({ thread })).join(" ")
-    if (cur.state === "delivered") {
-      const r = await git(p, `refs=$(git for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/origin/$B" "refs/remotes/origin/$B-*"); [ -z "$refs" ] || git push -q origin --delete $refs\n${t3.DROP_PARKED}`, { B: branchOf(cur), PARKED: parked })
-      if (!r.ok) throw new Error(`The branches of quest ${cur.n} are still there: ${r.err}`)
-    } else if (cur.state === "stopped") {
-      const r = await git(p, `refs=$(git for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/origin/$B-*-parked"); [ -z "$refs" ] || git push -q origin --delete $refs\n${t3.DROP_PARKED}`, { B: branchOf(cur), PARKED: parked })
-      if (!r.ok) throw new Error(`Parked refs of quest ${cur.n} are still there: ${r.err}`)
+    if (now.state === "delivered") {
+      const r = await git(proj, `refs=$(git for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/origin/$B" "refs/remotes/origin/$B-*"); [ -z "$refs" ] || git push -q origin --delete $refs\n${t3.DROP_PARKED}`, { B: branchOf(now), PARKED: parked })
+      if (!r.ok) throw new Error(`The branches of quest ${now.n} are still there: ${r.err}`)
+    } else if (now.state === "stopped") {
+      const r = await git(proj, `refs=$(git for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/origin/$B-*-parked"); [ -z "$refs" ] || git push -q origin --delete $refs\n${t3.DROP_PARKED}`, { B: branchOf(now), PARKED: parked })
+      if (!r.ok) throw new Error(`Parked refs of quest ${now.n} are still there: ${r.err}`)
     }
-  }
-  cur = fresh(cur)
-  if (!cur || (cur.state !== "delivered" && cur.state !== "stopped")) return
-  await cleanQuest(cur)
+  } : undefined
+  await cleanQuest(cur, { after: dropBranches })
 }
 
 async function step(q: Kept) {
