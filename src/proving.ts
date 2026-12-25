@@ -763,6 +763,23 @@ export async function prove(
   }
 }
 
+const FAILED = /^\s*(?:FAIL|FAILED|Failed|Error|error|ERROR|fatal|panic|Traceback|AssertionError|TypeError|ReferenceError|SyntaxError|Uncaught|not ok|✗|✖|✘|×|\(fail\))\b|^\s*[✗✖✘×]|\berror (?:TS\d+|CS\d+|\[E\d+\])|: error:|^E\s{2,}\S|\b(?:ERROR|FATAL)\b|\bTimed out\b|\bdid not (?:arrive|start)\b/
+/** A summary that counts nothing, or a test whose name only speaks of errors. */
+const NO_FAILURE = /^\s*(?:PASS|ok|✓|✔)\b|^\s*[✓✔]|\b0 (?:failed|failures|errors)\b|^\s*(?:FAIL|Failed)\s*:?\s*0\b/
+
+/** The lines of an output that say what failed, each once and in order, in at most `most` characters. */
+export function failedLines(output: string, most: number): string {
+  const seen = new Set<string>(), out: string[] = []
+  let left = most
+  for (const raw of output.split(/\r?\n/)) {
+    const line = raw.replace(/\x1b\[[0-9;]*m/g, "").trim().slice(0, 300)
+    if (!line || seen.has(line) || !FAILED.test(line) || NO_FAILURE.test(line)) continue
+    if (line.length + 1 > left || out.length >= 20) break
+    seen.add(line); out.push(line); left -= line.length + 1
+  }
+  return out.join("\n")
+}
+
 /** Formats command, exit code, time and the end of stored output for sending back to an agent. */
 export async function proofText(proof: Proof, most = 3_000): Promise<string> {
   const limit = Math.max(0, Math.floor(most))
@@ -804,7 +821,9 @@ export async function proofText(proof: Proof, most = 3_000): Promise<string> {
   if (avail <= 0) return head
   if (body.length <= avail) return `${head}\n${body}`
 
-  const prefix = "...\n"
+  // A long output often ends with things that passed. The lines that say what failed come first, else nobody knows what to repair.
+  const failed = failedLines(body, Math.floor(avail * 0.45))
+  const prefix = failed ? `What failed:\n${failed}\n...\n` : "...\n"
   const tailBudget = Math.max(0, avail - prefix.length)
   if (!tailBudget) return head
   let tail = body.slice(-tailBudget)
