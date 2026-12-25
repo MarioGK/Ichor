@@ -316,19 +316,19 @@ export function Orders({
   if (q.state === "delivered" || (!full && !canOrderSmall(q))) return null
   const showAnyway = isBehind(q) && mainAction !== "anyway"
   const showResume = q.state === "paused" && mainAction !== "resume" && (full || !quiet)
-  const showStoppedAgain = full && q.state === "stopped"
+  const showAgain = (q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped")
   const changes = q.state === "asking" || q.state === "push?" || q.state === "stuck"
   const adds = full && (busy(q) || q.state === "posted" || q.state === "paused")
   const showPause = full && ["posted", "planning", "working", "judging"].includes(q.state)
-  const showStop = full && q.state !== "stopped"
-  const hasRow = showAnyway || showResume || showStoppedAgain || changes || adds || showPause || showStop
+  const showStop = (full && q.state !== "stopped") || q.state === "stuck"
+  const hasRow = showAnyway || showResume || showAgain || changes || adds || showPause || showStop
   if (!hasRow && !write) return null
 
   return <>
     <div className="orders">
       {showAnyway && <StartAnyway q={q} />}
       {showResume && <button type="button" className={quiet ? undefined : "go"} onClick={() => tell("resume")}>Go on</button>}
-      {showStoppedAgain && <button type="button" className={quiet ? undefined : "go"} onClick={() => tell("again")}>Try again</button>}
+      {showAgain && <button type="button" className={quiet ? undefined : "go"} onClick={() => tell("again")}>Try again</button>}
       {changes && <button type="button" aria-expanded={write === "change"} onClick={() => setWrite(write === "change" ? undefined : "change")}>Change something</button>}
       {adds && <button type="button" aria-expanded={write === "add"} onClick={() => setWrite(write === "add" ? undefined : "add")}>Add something</button>}
       {showPause && <button type="button" onClick={() => tell("pause")}>Pause</button>}

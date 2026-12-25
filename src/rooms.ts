@@ -1,6 +1,7 @@
 /** Rooms, and who sees what: every socket gets only what its user may see. Invitations, presence and room messages. */
 // The page does not talk to TerraScale itself: TerraScale has no access rules for single documents, so a guest's token could
 // read every workspace. The server holds the live store and sends each socket only what that user may see.
+import * as access from "./access.ts"
 import { db, sha, signedInAs, token, type Me } from "./auth.ts"
 import { wish } from "./god.ts"
 import { snippet } from "./reply.ts"
@@ -29,7 +30,7 @@ export function mine(me: Me, id: string): Room {
 export type Scope = { me: Me; rooms: Set<string>; gods: Set<string>; members: Set<string> }
 export function scope(me: Me): Scope {
   const rooms = roomsOf(me.id)
-  return { me, rooms: new Set(rooms.map(r => r.id)), gods: new Set(rooms.flatMap(r => r.gods)), members: new Set(rooms.flatMap(r => r.members)) }
+  return { me, rooms: new Set(rooms.map(r => r.id)), gods: new Set([...rooms.flatMap(r => r.gods), ...access.godsOf({ id: me.id, owner: false }).map(p => p.id)]), members: new Set(rooms.flatMap(r => r.members)) }
 }
 
 /** Rewrites legacy engine-written mentions or links of T3 Code in stored documents without touching a person's words. */
@@ -161,7 +162,9 @@ export function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | u
       return s.rooms.has(id) ? { id, name, owner, members, gods, at, ...(lines && { fresh: lines }) } as Room : undefined
     }
     case "message": {
-      const { id, project, room, from, by, text, media, at, note, became, quest, state, asks, re } = doc as Docs["message"]
+      const m = doc as Docs["message"]
+      if (m.wake) return
+      const { id, project, room, from, by, text, media, at, note, became, quest, state, asks, re } = m
       if (!inRoom(room)) return
       const cleanText = from === "god" ? scrubEngineText(text) : text
       const cleanBecame = became?.why ? { ...became, why: scrubEngineText(became.why) } : became
@@ -218,8 +221,9 @@ export function maySeeLogo(me: Me, projectId: string, logoId: string): LogoFile 
   }
 }
 
-/** One document as this user may see it, or undefined when they may not. */
+/** One document as this user may see it, or undefined when they may not. Wake notes never leave the server. */
 export function view<K extends Kind>(me: Me, kind: K, doc: Docs[K]): Docs[K] | undefined {
+  if (kind === "message" && (doc as Docs["message"]).wake) return
   return me.owner ? forOwner(kind, doc) : guest(scope(me), kind, doc) as Docs[K] | undefined
 }
 
@@ -233,6 +237,7 @@ export function docsFor(me: Me): { [K in Kind]: Docs[K][] } {
   const s = me.owner ? undefined : scope(me)
   return Object.fromEntries(kinds.map(k => {
     let docs: Docs[Kind][] = all(k)
+    if (k === "message") docs = (docs as Message[]).filter(m => !m.wake)
     if (s) docs = docs.flatMap(d => (guest(s, k, d) as Docs[Kind]) ?? [])
     else docs = docs.map(d => forOwner(k, d))
     if (k === "message") docs = newest(docs as Message[], m => (me.owner ? m.project : m.room!))
@@ -245,8 +250,8 @@ export function docsFor(me: Me): { [K in Kind]: Docs[K][] } {
  *  When `since` gives a time, brings everything from a little before the first message with `at > since` up to `before`, newest 5,000 if more. */
 export function older(me: Me, x: { project?: string; room?: string }, before: number, to?: string, since?: number) {
   const take = (f: (m: Message) => boolean) => {
-    if (!to && since === undefined) return all("message").filter(m => m.at < before && f(m)).sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)).slice(-PAGE)
-    const list = all("message").filter(f).sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
+    if (!to && since === undefined) return all("message").filter(m => !m.wake && m.at < before && f(m)).sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)).slice(-PAGE)
+    const list = all("message").filter(m => !m.wake && f(m)).sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
     if (to) {
       const hit = list.findIndex(m => m.id === to)
       if (hit < 0) return []
@@ -331,6 +336,7 @@ export function connect(me: Me, send: (text: string) => void, close: () => void)
 }
 
 listen(c => {
+  if (c.kind === "message" && (("doc" in c && c.doc.wake) || ("gone" in c && c.gone.startsWith("wake-")))) return
   let text: string | undefined
   const whole = () => (text ??= JSON.stringify("gone" in c ? c : { kind: c.kind, doc: forOwner(c.kind, c.doc) }))
   for (const p of peers) try { p.see(c, whole) } catch (e) { console.error("A socket missed a change", e); p.close() }
@@ -387,6 +393,8 @@ export function remove(id: string, user: string) {
   save("room", { ...room, members: room.members.filter(m => m !== user) })
   typed.delete(`${id} ${user}`)
   here(id)
+  // Until rooms are gone: whom the owner takes out of a room is out of its God too, unless another room still has both.
+  for (const g of room.gods) if (get("project", g) && !roomsOf(user).some(r => r.gods.includes(g))) access.removePerson(g, user)
 }
 
 // --- Invitations: for one room, for seven days, and only their hash is stored ---
@@ -409,9 +417,10 @@ export function invited(t: string | undefined) {
 }
 /** Rooms that expect this address. It has to be one that TerraScale has checked: whoever has it gets in. */
 const expecting = (email: string) => email ? all("room").filter(r => !r.archived && r.expected?.includes(email)) : []
-export const admits = (user: string, t?: string, email = "") => !!invited(t) || roomsOf(user).length > 0 || expecting(email).length > 0
+export const admits = (user: string, t?: string, email = "") => !!invited(t) || roomsOf(user).length > 0 || expecting(email).length > 0 || access.admits(user, email)
 /** Somebody whom the owner let in by address has signed in. */
 export function arrive(user: string, email: string) {
+  access.arrive(user, email)
   for (const room of expecting(email)) {
     const left = room.expected!.filter(e => e !== email)
     add(save("room", { ...room, expected: left.length ? left : undefined }) as Room, user)
@@ -459,7 +468,7 @@ export function resolveReply(input: ReplyInput | undefined, x: { project?: strin
   if (!input) return undefined
   if (input.message !== undefined) {
     const m = get("message", input.message)
-    if (!m) throw new Error(BAD_REPLY)
+    if (!m || m.wake) throw new Error(BAD_REPLY)
     if (x.room !== undefined ? m.room !== x.room : m.project !== x.project || !!m.room) throw new Error(BAD_REPLY)
     let questId: string | undefined
     if (isStateLine(m) && m.quest) {

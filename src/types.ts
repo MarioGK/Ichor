@@ -11,7 +11,7 @@ export type Server = {
   /** A machine that Ichor rents by itself. Without it the server is an own one. */
   rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string }
 }
-export type Load = { at: number; online: boolean; cores: number; load1: number; freeGb: number; totalGb: number; diskGb?: number; turns?: number; error?: string }
+export type Load = { at: number; online: boolean; cores: number; /** Cores that really work now. */ load1: number; freeGb: number; totalGb: number; diskGb?: number; turns?: number; error?: string }
 
 export type Tier = "god" | "leader" | "party" | "judge" | "helper"
 /** A picture of a workspace. `id` is the sha256 of its bytes in hex. */
@@ -79,6 +79,10 @@ export type Project = {
   fresh?: Fresh[]
   /** Old God threads still being stopped and settled after a fresh start. */
   leaving?: Run[]
+  /** Who may use this God besides the owner: ids of users. Only `access.ts` reads and changes it. */
+  members?: string[]
+  /** Addresses that the owner let in and that have not signed in yet. Only the owner sees them. */
+  expected?: string[]
 }
 
 export type AbilityKey = "steer" | "leader" | "tell" | "routines" | "remember" | "folder" | "room"
@@ -284,6 +288,8 @@ export type Message = {
   saved?: SavedFile[]
   /** Dedup guard of actions already applied for this open note, kept so later retries never repeat them. */
   done?: TurnDone
+  /** Internal wake note sent by Ichor to the God when a quest gets stuck. Never leaves the server. */
+  wake?: { quest: string; n: number }
 }
 
 export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "going" | "delivered" | "stopped" | "stuck" | "paused"
@@ -366,6 +372,54 @@ export type Cleanup = {
   left: LeftOver[]
 }
 
+export type QuestHelpThen = {
+  text?: string
+  model?: string
+  tier?: "party" | "judge"
+}
+
+export type QuestHelpTried = {
+  n: number
+  do: string
+  text?: string
+  at: number
+}
+
+export type QuestHelp = {
+  state: "looking" | "waiting" | "asked"
+  /** Counts wakes for this quest, never reused. */
+  n: number
+  reasons: { key: string; tries: number }[]
+  total: number
+  mustAsk?: boolean
+  /** Quest number this stuck quest waits for. */
+  after?: number
+  /** Quest id matching `after`, when known. */
+  afterId?: string
+  /** True when waiting on an urgent Ichor fault quest. */
+  forIchor?: boolean
+  /** Timestamp until which this stuck quest waits. */
+  until?: number
+  /** Repair to perform after waiting completes. */
+  then?: QuestHelpThen
+  /** One-word-answerable question when `state` is `"asked"`. */
+  question?: string
+  /** Short log of what the God already tried for this quest. */
+  tried?: QuestHelpTried[]
+}
+
+export type LostTask = {
+  n: number
+  title: string
+  brief: string
+  done_means?: string
+  files?: string[]
+  model?: string
+  reasons: string[]
+  run?: Run
+  check?: Run
+}
+
 export type Quest = {
   id: string
   n: number
@@ -400,6 +454,14 @@ export type Quest = {
   pushed?: number
   /** What was tried before the new plan. */
   replanned?: string
+  /** Failed tasks of the first plan kept in full for the God if the second plan fails too. */
+  lostTasks?: LostTask[]
+  /** The God's automatic repair state while this quest is stuck (and counts kept across tries). */
+  help?: QuestHelp
+  /** The God's words for the next Leader when replanning smaller. */
+  advice?: string
+  /** Id of the stuck quest that this urgent Ichor quest was made for. */
+  fault?: string
   shots?: Shot[]
   /** The lasting Leader who took it, and whether the God gave it. */
   hero?: string
@@ -510,7 +572,9 @@ export type Tavern = { id: string; project: string; quest?: string; from: string
 export type User = { id: string; name: string; email: string; role: "owner" | "guest"; at: number; seen?: number; feast?: number; looked?: Record<string, number> }
 export type Room = { id: string; name: string; owner: string; members: string[]; gods: string[]; at: number; archived?: number; fresh?: Fresh[]
   /** Addresses that the owner let in and that have not signed in yet. Only the owner sees them. */
-  expected?: string[] }
+  expected?: string[]
+  /** When its people became people of its God. */
+  moved?: number }
 export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; room?: string; kind?: FileKind; odd?: string; macros?: boolean }
 
 /** One night's care of a workspace, or a fresh-start memory clear, and how to take it back. */

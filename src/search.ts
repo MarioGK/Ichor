@@ -315,6 +315,7 @@ export function search(me: Me, x: { project?: string; room?: string; text: strin
     if (!allowedRooms.size) return []
 
     for (const m of all("message")) {
+      if (m.wake) continue
       if (!m.room || !allowedRooms.has(m.room)) continue
       if (x.project && m.project !== x.project) continue
       const v = guest(s, "message", m) as Message | undefined
@@ -367,6 +368,7 @@ export function search(me: Me, x: { project?: string; room?: string; text: strin
 
     // 1. Messages
     for (const m of all("message")) {
+      if (m.wake) continue
       if (scopeRoom ? m.room !== scopeRoom : scopeProject && m.project !== scopeProject) continue
       if (!hasAll(normMessage(m), terms)) continue
       push(buckets.message, {

@@ -404,7 +404,7 @@ export default function Atlas({ project }: { project: Project }) {
         let why: string | undefined
         let steeredQuest: Quest | undefined
         if (msg) {
-          if (msg.note === "open") {
+          if (msg.note === "open" && !msg.wake) {
             if (msg.state === "failed") statusKind = "failed"
             else if (project.reading?.includes(msg.id)) statusKind = "reading"
             else statusKind = "with-god"
