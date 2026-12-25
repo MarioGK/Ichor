@@ -194,7 +194,7 @@ function guestFeed(me: Me, send: (text: string) => void) {
     view ? tell(kind, view) : gone(kind, id)
   }
   // Which Gods, rooms and people they have. When that changes, all that was told is looked at again.
-  const reach = (s: Scope) => JSON.stringify([[...s.gods], [...s.seen.gods], [...s.rooms], [...s.seen.people], s.seen.others])
+  const reach = (s: Scope) => JSON.stringify([[...s.gods], [...s.seen.gods], [...s.rooms], [...s.seen.people], s.seen.unnamed?.source])
   let had = "", role = roleOf(me)
   return {
     /** The start: everything, remembered as told. */
