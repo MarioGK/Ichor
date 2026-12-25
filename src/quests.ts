@@ -7,7 +7,7 @@ import { git, type Git } from "./git.ts"
 import { godFailed, godStep } from "./god.ts"
 import { probe } from "./going.ts"
 import { homeTick, recordPlan } from "./home.ts"
-import { brief, cleanPath, delivered, heroFor, known, knows, overlap, rested, setField, sharedFiles, speak, tavernFor, touches } from "./leaders.ts"
+import { alike, brief, cleanPath, delivered, heroFor, known, knows, overlap, rested, setField, sharedFiles, speak, tavernFor, touches } from "./leaders.ts"
 import { read } from "./media.ts"
 import { allow, clearLimits, LIMIT, limitHit, pick, spent, type Wait } from "./models.ts"
 import { pictures } from "./proof.ts"
@@ -17,7 +17,7 @@ import { allowed, forgetWaiting, place, run, type Ran } from "./servers.ts"
 import { line as statusLine, openWait, say, type SayOpts } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
 import * as t3 from "./t3.ts"
-import type { FailCause, Happened, MergeFrom, Project, Quest, QuestState, Run, Server, StepKind, StuckCause, Task, Tier } from "./types.ts"
+import type { FailCause, Finding, Happened, MergeFrom, Project, Quest, QuestState, Run, Server, StepKind, StuckCause, Task, Tier } from "./types.ts"
 
 export { git, type Git } from "./git.ts"
 export { wish } from "./god.ts"
@@ -33,6 +33,9 @@ const TASK_MERGES = 4
 const CHECK_TRIES = 2
 const SHORT_CHECKS = 4
 const ROUNDS = 3
+const ROUNDS_MOST = 6
+const FINDING_MAX = 50_000
+const FINDINGS_MAX = 100
 /** Other quests that were faster are not this one's fault, so bringing it together with them is no round. It still has an end. */
 const MERGES = 8
 const EVENTS = 400
@@ -454,6 +457,25 @@ function addTask(q: Quest, x: Pick<Task, "title" | "brief" | "role" | "done_mean
   return save("task", { id: `${q.id}-${n}`, quest: q.id, n, ...x, after, state: "waiting", tries: 0 } as KeptTask) as KeptTask
 }
 
+function addRepairTask(q: Kept, problems: string[], x: { title?: string; files?: string[]; merge?: boolean; other?: string } = {}): KeptTask {
+  return addTask(q, {
+    title: x.title ?? (x.merge ? "Bring it together with what others changed" : "Repair what the judge found"),
+    brief: problems.map(p => `- ${p}`).join("\n"),
+    role: "repair",
+    done_means: "Each of these is fixed and the checks pass.",
+    files: x.files?.length ? x.files.slice(0, 40) : undefined,
+    after: [],
+    ...(x.merge && { merge: { other: x.other } }),
+    wordsAt: q.words?.length ?? 0,
+  })
+}
+
+function leftProblems(q: Kept): string[] {
+  if (!q.left?.findings.length) return []
+  const byN = new Map((q.findings ?? []).map(f => [f.n, f.text]))
+  return q.left.findings.map(n => byN.get(n)).filter((s): s is string => !!s)
+}
+
 function questLine(q: Quest): string {
   const sum = q.plan?.summary ? firstSentence(q.plan.summary) : ""
   const title = clean(q.title, 120)
@@ -593,8 +615,10 @@ export function add(quest: Quest, text: string, media?: string[]): Quest {
       if (t.check && !t.check.ended) void halt(t.check)
       save("task", { ...t, state: "waiting", tries: 0, tried: undefined, why: undefined, commit: undefined, checked: undefined, checks: undefined, shots: undefined, result: undefined, checkTries: 0, checkStarts: 0, retryRun: undefined, retryMerge: undefined, mergeTries: 0, parked: undefined, run: t.run && over(t.run), check: t.check && over(t.check) } as KeptTask)
     }
-    if (tasks.length && tasks.every(t => t.state === "done")) addTask(q, added(text))
-    return writeQuest(base, { state: "posted", leader: tasks.length ? q.leader : undefined, judge: undefined, short: undefined, round: 1, merges: 0, found: [], tries: 0, replanned: undefined, pushed: undefined, commit: undefined, why: undefined })
+    const leftTexts = leftProblems(q)
+    if (leftTexts.length) addRepairTask(base, leftTexts, { files: q.left?.files })
+    if (tasks.length && tasks.every(t => t.state === "done")) addTask(base, added(text))
+    return writeQuest(base, { state: "posted", leader: tasks.length || leftTexts.length ? q.leader : undefined, judge: undefined, short: undefined, round: 1, merges: 0, found: [], left: undefined, tries: 0, replanned: undefined, pushed: undefined, commit: undefined, why: undefined })
   }
   if (at !== "posted") {
     const tasks = tasksOf(q), running = tasks.filter(t => t.state === "running" && t.run && !t.run.ended)
@@ -612,7 +636,7 @@ export function add(quest: Quest, text: string, media?: string[]): Quest {
 }
 const added = (text: string) => ({ title: "Add what was asked for", brief: `This was added to the quest after the other tasks:\n${text}`, role: "builder" as const, done_means: "What was added is there, and the checks of the repository pass." })
 
-export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "change" | "say" | "model" | (string & {}), text = "") {
+export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "change" | "say" | "model" | "later" | (string & {}), text = "") {
   const q = fresh(quest), p = q && get("project", q.project)
   if (!q || !p) return
   if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
@@ -652,7 +676,23 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
       if (t.check) void (t.check.ended ? settle(t.check) : halt(t.check))
       save("task", { ...t, state: "waiting", tries: 0, tried: undefined, why: undefined, commit: undefined, checked: undefined, checks: undefined, shots: undefined, result: undefined, checkTries: 0, checkStarts: 0, retryRun: undefined, retryMerge: undefined, mergeTries: 0, parked: undefined, run: t.run && over(t.run), check: t.check && over(t.check) } as KeptTask)
     }
-    claim(p, set({ state: "posted", leader: tasks.length ? q.leader : undefined, judge: undefined, short: undefined, round: 1, merges: 0, found: [], tries: 0, replanned: undefined, pushed: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined }, { what: "resumed" }))
+    const leftTexts = leftProblems(q)
+    if (leftTexts.length) addRepairTask(q, leftTexts, { files: q.left?.files })
+    claim(p, set({ state: "posted", leader: tasks.length || leftTexts.length ? q.leader : undefined, judge: undefined, short: undefined, round: 1, merges: 0, found: [], left: undefined, tries: 0, replanned: undefined, pushed: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined }, { what: "resumed" }))
+  } else if (what === "later" && (q.state === "going" || q.state === "delivered") && q.laterQuest === undefined) {
+    const openLater = (q.findings ?? []).filter(f => f.weight === "later" && f.open)
+    if (!openLater.length) return
+    const listText = openLater.map(f => `- ${f.text}`).join("\n")
+    const goal = `Small things left from quest ${q.n} ("${q.title}"):\n${listText}`
+    const made = post(p, {
+      title: `Small things left from quest ${q.n}`,
+      goal,
+      words: openLater.map(f => f.text),
+      room: q.room,
+      by: q.by,
+      hero: q.hero,
+    })
+    set({ laterQuest: made.n })
   } else if (what === "anyway" && !q.anyway && q.state !== "delivered" && q.state !== "stopped") {
     set({ anyway: true }, ...closeWait(q))
   } else if (what === "model" && q.wants) {
@@ -1318,9 +1358,8 @@ async function taskStep(questId: string, id: string) {
       return mergeAndFinish(p, q, updated, B)
     }
     // Check failed: a counted failed try.
-    const probs = texts(a.problems, 10, 400)
-    const badChecks = list(a.checks, 10).filter(c => c?.passed === false).map(c => `${clean(c.what, 120)}: ${clean(c.saw, 200)}`).filter(Boolean)
-    const why = clean(probs.join("; ") || badChecks.join("; ") || "The check did not pass.", 1_000)
+    const combined = checkProblems(a)
+    const why = clean(combined.join("; ") || "The check did not pass.", FINDING_MAX)
     const tried = [...(now.tried ?? []), clean(why, 500)]
     record(q, { what: "again", n: now.n, server: doneCheck.server, model: doneCheck.model, cause: "fault", why })
     if (now.tries >= TASK_TRIES) {
@@ -1482,11 +1521,11 @@ async function shortCheck(p: Project, q: Kept) {
     }, { what: "passed", n: now.round, server: done.server, model: done.model }, { what: "pushing" })
     return
   }
-  const probs = texts(a.problems, 10, 1_000)
-  const badChecks = list(a.checks, 10).filter(c => c?.passed === false).map(c => `${clean(c.what, 120)}: ${clean(c.saw, 300)}`).filter(Boolean)
-  const problems = probs.length ? probs : badChecks.length ? badChecks : ["The short check did not pass."]
+  const combined = checkProblems(a)
+  const problems = combined.length ? combined : ["The short check did not pass."]
+  const applied = applyFindings(now.findings, problems.map(text => ({ text, weight: "must" as const })), now.round, new Set(), false)
   const files = [...(now.short.files?.shared ?? []), ...(now.short.files?.quest ?? [])].slice(0, 40)
-  repair(now, problems, done, false, { files, roundBump: false, title: "Repair what the short check found" })
+  repair(now, problems, done, false, { files, roundBump: false, title: "Repair what the short check found", findings: applied.findings })
 }
 
 async function onMainMoved(p: Project, q: Kept) {
@@ -1590,17 +1629,35 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
   const now = fresh(q)
   if (get("project", q.project)?.archived || now?.state !== "judging" || !now.judge || !unchanged(now.judge, r)) return
   if (l.state === "busy") return void (l.link && l.link !== r.link && save("quest", { ...now, judge: { ...now.judge, link: l.link } }))
-  const a = l.state === "done" && !limitHit(l) ? t3.answer<{ passed?: unknown; built?: unknown; look?: unknown; evidence?: unknown; problems?: unknown; shots?: unknown; learned?: { memory?: unknown; skills?: unknown } }>(l.text) : undefined
+  const a = l.state === "done" && !limitHit(l)
+    ? t3.answer<{ passed?: unknown; built?: unknown; look?: unknown; evidence?: unknown; asked?: unknown; findings?: unknown; problems?: unknown; gone?: unknown; shots?: unknown; learned?: { memory?: unknown; skills?: unknown } }>(l.text)
+    : undefined
   const evidence = texts(a?.evidence, 20, 500)
-  if (!a || typeof a.passed !== "boolean" || (a.passed && !evidence.length)) return unusable(now, "judge", r, l, "The judge gave no verdict with proof")
+  if (!a || typeof a.passed !== "boolean") return unusable(now, "judge", r, l, "The judge gave no verdict with proof")
+  const gone = readGone(a.gone)
+  let rawFindings = [...readRawFindings(a), ...readMissingAsked(a.asked)]
+  let applied = applyFindings(now.findings, rawFindings, now.round, gone, true)
+  if (!applied.musts.length && !a.passed && !rawFindings.length) {
+    rawFindings = [{ text: "The judge did not say why.", weight: "must" }]
+    applied = applyFindings(now.findings, rawFindings, now.round, gone, true)
+  }
+  const hasLater = applied.hasLaterGiven || applied.findings.some(f => f.weight === "later" && f.open)
+  if (!applied.musts.length) {
+    if (!evidence.length) return unusable(now, "judge", r, l, "The judge gave no verdict with proof")
+    if (hasLater && !askedUsable(a.asked, prompts.wishesOf(now))) return unusable(now, "judge", r, l, "The judge gave no usable check of what was asked")
+  }
   const judge = over(r, l.link)
-  if (!a.passed) {
+  if (applied.musts.length) {
     void settle(judge)
-    const problems = texts(a.problems, 10, 1_000)
     const files = await changedFiles(p, now, B)
     const after = fresh(now)
     if (get("project", q.project)?.archived || after?.state !== "judging" || !after.judge || !unchanged(after.judge, r)) return
-    return repair(after, problems.length ? problems : ["The judge did not say why."], judge, false, { files })
+    return repair(after, applied.musts.map(m => m.text), judge, false, {
+      files,
+      findings: applied.findings,
+      findingNums: applied.musts.map(m => m.n),
+      allNew: applied.musts.every(m => m.isNew),
+    })
   }
   const judgeShots = readShots(a.shots)
   let takenShots: { id: string; what: string }[] = []
@@ -1624,15 +1681,313 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
   const look = oneLine(clean(a.look, 600)) || undefined
   const learned = { memory: texts(a.learned?.memory, 8, 300), skills: list(a.learned?.skills, 4).map(s => ({ name: clean(s?.name, 60), text: clean(s?.text, 1_500) })).filter(s => s.name && s.text) }
   const ev: Event[] = [{ what: "passed", n: after.round, server: judge.server, model: judge.model }, ...(p.push === "alone" ? [{ what: "pushing" as const }] : [])]
-  const next = move(after, { judge, built, look, evidence, ...(shots && { shots }), learned, tries: 0, state: p.push === "alone" ? "pushing" : "push?", why: undefined }, ...ev)
+  const next = move(after, { judge, built, look, evidence, ...(shots && { shots }), ...(applied.findings.length && { findings: applied.findings }), left: undefined, learned, tries: 0, state: p.push === "alone" ? "pushing" : "push?", why: undefined }, ...ev)
   if (next?.state === "push?") {
     const pushLine = next.built ? fitSentences(next.built, LINE_MAX) : ""
     about(next, "push", `${short(next)}${pushLine ? `\n${pushLine}` : ""}`, next.commit ?? "", times(next, "passed"))
   }
 }
 
-/** Back to the party, three rounds, and then to the God with what was tried. */
-function repair(from: Kept, problems: string[], judge?: Run, merge = false, extra: { files?: string[]; other?: string; from?: MergeFrom; roundBump?: boolean; title?: string } = {}) {
+const normFinding = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase()
+
+function checkProblems(a: { problems?: unknown; checks?: unknown }): string[] {
+  const probs = texts(a.problems, FINDINGS_MAX, FINDING_MAX)
+  const seen = new Set(probs.map(normFinding))
+  const badChecks = list(a.checks, FINDINGS_MAX)
+    .filter(c => c?.passed === false)
+    .map(c => {
+      const w = clean(c.what, FINDING_MAX), s = clean(c.saw, FINDING_MAX)
+      return w && s ? `${w}: ${s}` : w || s
+    })
+    .filter(x => x && !seen.has(normFinding(x)))
+  return [...probs, ...badChecks]
+}
+
+type RawFinding = { text: string; weight: "must" | "later"; was?: number; asked?: { of?: number; what: string; saw: string } }
+
+const REPEAT_STOP = new Set(
+  "a an and are as at be been being but by can could did do does for from had has have in into is it its just no not of on only or see still that the their them then there these they this those to was were what when where which while who why will with above below also".split(" "),
+)
+const REPEAT_GENERIC = new Set(
+  "absent broken bug bugs error errors fail failed failing fails failure finding findings fix fixed issue issues missing problem problems working works wrong".split(" "),
+)
+
+function repeatTokens(s: string): string[] {
+  return [...new Set(
+    (s.toLowerCase().match(/[\p{L}\p{N}]+(?:[._/-][\p{L}\p{N}]+)*/gu) ?? [])
+      .filter(w => !REPEAT_STOP.has(w) && (w.length >= 2 || /^\d+$/.test(w))),
+  )]
+}
+
+const stemToken = (w: string) =>
+  w.length > 4 && w.endsWith("ies") ? `${w.slice(0, -3)}y`
+  : w.length > 4 && /(?:s|x|z|ch|sh)es$/.test(w) ? w.slice(0, -2)
+  : w.length > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1)
+  : w
+
+function covers(short: string, long: string): boolean {
+  const ns = normFinding(short), nl = normFinding(long)
+  if (!ns || !nl) return false
+  if (ns === nl) return true
+  const st = repeatTokens(short)
+  const nonGeneric = st.filter(w => !REPEAT_GENERIC.has(w))
+  if (!nonGeneric.length) return false
+  const lt = repeatTokens(long)
+  if (!lt.length) return false
+  const lSet = new Set(lt)
+  const lStem = new Set(lt.map(stemToken))
+  const lPref = new Set(lt.filter(w => w.length >= 6).map(w => w.slice(0, 6)))
+  const has = (w: string) => lSet.has(w) || lStem.has(stemToken(w)) || (w.length >= 6 && lPref.has(w.slice(0, 6)))
+  if (st.some(w => /^\d+$/.test(w) && !lSet.has(w))) return false
+  if (ns.length >= 10 && nl.includes(ns)) return true
+  let hit = 0, ngHit = 0
+  for (const w of st) {
+    if (!has(w)) continue
+    hit++
+    if (!REPEAT_GENERIC.has(w)) ngHit++
+  }
+  return (nonGeneric.length >= 2 && ngHit * 4 >= nonGeneric.length * 3)
+    || (nonGeneric.length === 1 && ngHit === 1 && st.length >= 2 && hit === st.length)
+}
+
+function askedRepeatsFinding(asked: { what: string; saw: string }, text: string, findingText: string): boolean {
+  if (normFinding(text) === normFinding(findingText)) return true
+  if (covers(asked.saw, findingText) || covers(findingText, asked.saw)) return true
+  if (covers(findingText, `${asked.what} ${asked.saw}`)) return true
+  if (asked.saw.length <= 2_000 && findingText.length <= 2_000 && alike(asked.saw, findingText)) return true
+  return false
+}
+
+function readRawFindings(a: { findings?: unknown; problems?: unknown }): RawFinding[] {
+  const out: RawFinding[] = []
+  const seen = new Set<string>()
+  for (const item of list(a.findings, FINDINGS_MAX)) {
+    if (typeof item === "string") {
+      const text = clean(item, FINDING_MAX)
+      if (text) { out.push({ text, weight: "must" }); seen.add(normFinding(text)) }
+      continue
+    }
+    if (!item || typeof item !== "object") continue
+    const rec = item as { text?: unknown; stops?: unknown; was?: unknown }
+    const text = clean(rec.text, FINDING_MAX)
+    if (!text) continue
+    const weight: "must" | "later" = rec.stops === "later" ? "later" : "must"
+    const was = typeof rec.was === "number" && Number.isInteger(rec.was) && rec.was >= 0 ? rec.was : undefined
+    out.push({ text, weight, was })
+    seen.add(normFinding(text))
+  }
+  for (const item of list(a.problems, FINDINGS_MAX)) {
+    const text = clean(item, FINDING_MAX)
+    if (!text || seen.has(normFinding(text))) continue
+    out.push({ text, weight: "must" })
+    seen.add(normFinding(text))
+  }
+  return out
+}
+
+function readMissingAsked(raw: unknown): RawFinding[] {
+  const out: RawFinding[] = []
+  for (const item of list(raw, FINDINGS_MAX)) {
+    if (!item || typeof item !== "object") continue
+    const rec = item as { of?: unknown; what?: unknown; there?: unknown; saw?: unknown; was?: unknown }
+    if (rec.there === true) continue
+    const what = clean(rec.what, FINDING_MAX)
+    const saw = clean(rec.saw, FINDING_MAX)
+    const ofN = typeof rec.of === "number" && Number.isInteger(rec.of) && rec.of > 0 ? rec.of : undefined
+    const was = typeof rec.was === "number" && Number.isInteger(rec.was) && rec.was >= 0 ? rec.was : undefined
+    const label = what || (ofN ? `wish ${ofN}` : "something asked for")
+    const text = clean(`Asked for and not there: ${label}${saw ? ` (${saw})` : ""}`, FINDING_MAX)
+    if (text) out.push({ text, weight: "must", was, asked: { of: ofN, what, saw } })
+  }
+  return out
+}
+
+const readGone = (raw: unknown) => new Set(
+  list(raw, FINDINGS_MAX).filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n > 0),
+)
+
+function askedUsable(raw: unknown, wishes: { n: number; text: string }[]): boolean {
+  if (!Array.isArray(raw)) return false
+  const items = raw.slice(0, FINDINGS_MAX)
+  if (wishes.length > 0 && !items.length) return false
+  const covered = new Set<number>()
+  for (const item of items) {
+    if (!item || typeof item !== "object") return false
+    const rec = item as { of?: unknown; there?: unknown; saw?: unknown }
+    if (typeof rec.there !== "boolean") return false
+    if (!clean(rec.saw, 1_000)) return false
+    if (typeof rec.of === "number" && Number.isInteger(rec.of)) covered.add(rec.of)
+  }
+  return wishes.every(w => covered.has(w.n))
+}
+
+function applyFindings(
+  earlier: Finding[] | undefined,
+  incoming: RawFinding[],
+  round: number,
+  gone: Set<number>,
+  closeUnmentionedMusts: boolean,
+): { findings: Finding[]; musts: { n: number; text: string; isNew: boolean }[]; hasLaterGiven: boolean } {
+  const findings: Finding[] = (earlier ?? []).map(f => ({
+    ...f,
+    rounds: [...f.rounds],
+    ...(f.wishes?.length && { wishes: [...f.wishes] }),
+  }))
+  const earlierByN = new Map(findings.map(f => [f.n, f]))
+  const earlierByNorm = new Map(findings.map(f => [normFinding(f.text), f]))
+  const earlierByWish = new Map<number, Finding[]>()
+  for (const f of findings) {
+    for (const w of f.wishes ?? []) {
+      const arr = earlierByWish.get(w)
+      if (arr) arr.push(f)
+      else earlierByWish.set(w, [f])
+    }
+  }
+  let nextN = 1 + Math.max(0, ...findings.map(f => f.n))
+
+  type Merged = { text: string; weight: "must" | "later"; prev?: Finding; isNew: boolean; fromAsked: boolean; wishes: number[] }
+  const merged: Merged[] = []
+  const mergedByNorm = new Map<string, Merged>()
+  const pushWish = (list: number[], ofN?: number) => { if (ofN !== undefined && !list.includes(ofN)) list.push(ofN) }
+
+  for (const item of incoming) {
+    if (item.asked) continue
+    const norm = normFinding(item.text)
+    if (!norm) continue
+    const byWas = item.was !== undefined && item.was > 0 ? earlierByN.get(item.was) : undefined
+    const prev = byWas ?? earlierByNorm.get(norm)
+    const itemIsNew = !prev && item.was === 0
+    const cur = mergedByNorm.get(norm)
+    if (cur) {
+      if (!cur.prev && prev) cur.prev = prev
+      if (item.weight === "must") {
+        if (cur.weight !== "must") {
+          cur.text = item.text
+          cur.weight = "must"
+          cur.isNew = !cur.prev && item.was === 0
+        } else {
+          cur.isNew = cur.isNew && itemIsNew
+        }
+      } else if (cur.prev) {
+        cur.isNew = false
+      }
+    } else {
+      const m: Merged = { text: item.text, weight: item.weight, prev, isNew: itemIsNew, fromAsked: false, wishes: [] }
+      merged.push(m)
+      mergedByNorm.set(norm, m)
+    }
+  }
+
+  const usedWishPrev = new Set<number>()
+  for (const item of incoming) {
+    if (!item.asked) continue
+    const norm = normFinding(item.text)
+    if (!norm) continue
+    const byWas = item.was !== undefined && item.was > 0 ? earlierByN.get(item.was) : undefined
+    const byNorm = earlierByNorm.get(norm)
+    const sameRoundMust = merged.find(m => !m.fromAsked && m.weight === "must" && askedRepeatsFinding(item.asked!, item.text, m.text))
+    if (sameRoundMust) {
+      pushWish(sameRoundMust.wishes, item.asked.of)
+      if ((item.was !== undefined && item.was > 0) || byNorm) {
+        sameRoundMust.isNew = false
+        if (!sameRoundMust.prev) sameRoundMust.prev = byWas ?? byNorm
+      }
+      continue
+    }
+
+    let prev: Finding | undefined
+    let itemIsNew: boolean
+    if (item.was !== undefined && item.was > 0) {
+      prev = byWas ?? byNorm
+      itemIsNew = false
+    } else if (item.was === 0) {
+      prev = byNorm
+      itemIsNew = !prev
+    } else {
+      const byWish = item.asked.of !== undefined ? earlierByWish.get(item.asked.of) : undefined
+      const picked = byWish?.find(f => f.open && !usedWishPrev.has(f.n)) ?? byWish?.find(f => !usedWishPrev.has(f.n)) ?? byWish?.[0]
+      prev = byNorm ?? picked
+      if (picked && prev === picked) usedWishPrev.add(picked.n)
+      itemIsNew = !prev && item.asked.of !== undefined
+    }
+
+    const cur = mergedByNorm.get(norm)
+    if (cur) {
+      if (!cur.prev && prev) cur.prev = prev
+      pushWish(cur.wishes, item.asked.of)
+      if (cur.weight !== "must") {
+        cur.text = item.text
+        cur.weight = "must"
+        cur.isNew = !cur.prev && itemIsNew
+      } else {
+        cur.isNew = cur.isNew && itemIsNew
+      }
+    } else {
+      const wishes = item.asked.of !== undefined ? [item.asked.of] : []
+      const m: Merged = { text: item.text, weight: "must", prev, isNew: itemIsNew, fromAsked: true, wishes }
+      merged.push(m)
+      mergedByNorm.set(norm, m)
+    }
+  }
+
+  const mustClaims = new Set<number>()
+  for (const m of merged) {
+    if (m.weight === "must" && m.prev) mustClaims.add(m.prev.n)
+  }
+
+  const mentioned = new Set<number>()
+  const claimedEarlier = new Set<number>()
+  const musts: { n: number; text: string; isNew: boolean }[] = []
+  let hasLaterGiven = false
+
+  const addWishes = (entry: Finding, ws: number[]) => {
+    if (!ws.length) return
+    entry.wishes = [...new Set([...(entry.wishes ?? []), ...ws])]
+  }
+
+  for (const m of merged) {
+    let entry: Finding
+    if (m.prev && !claimedEarlier.has(m.prev.n) && !(m.weight === "later" && m.prev.weight === "must" && mustClaims.has(m.prev.n))) {
+      entry = m.prev
+      entry.text = m.text
+      if (!entry.rounds.includes(round)) entry.rounds.push(round)
+      entry.open = true
+      if (m.weight === "must") entry.weight = "must"
+      addWishes(entry, m.wishes)
+      claimedEarlier.add(m.prev.n)
+    } else {
+      entry = { n: nextN++, text: m.text, weight: m.weight, rounds: [round], open: true }
+      addWishes(entry, m.wishes)
+      findings.push(entry)
+    }
+    mentioned.add(entry.n)
+    if (entry.weight === "must") {
+      musts.push({ n: entry.n, text: entry.text, isNew: m.isNew })
+    } else {
+      hasLaterGiven = true
+    }
+  }
+
+  for (const f of findings) {
+    if (mentioned.has(f.n)) continue
+    if (f.weight === "must") {
+      if (closeUnmentionedMusts) f.open = false
+    } else if (gone.has(f.n)) {
+      f.open = false
+    }
+  }
+
+  return { findings, musts, hasLaterGiven }
+}
+
+/** Back to the party, three rounds (up to six while every must finding is new), and then stuck with what is left. */
+function repair(
+  from: Kept,
+  problems: string[],
+  judge?: Run,
+  merge = false,
+  extra: { files?: string[]; other?: string; from?: MergeFrom; roundBump?: boolean; title?: string; findings?: Finding[]; findingNums?: number[]; allNew?: boolean } = {},
+) {
   const now = fresh(from)
   if (now?.state !== from.state) return
   const roundBump = extra.roundBump ?? !merge
@@ -1640,19 +1995,33 @@ function repair(from: Kept, problems: string[], judge?: Run, merge = false, extr
   const found = merge ? now.found : [...(now.found ?? []), `Round ${now.round}: ${problems.join(" ")}`.slice(0, 1_500)]
   const back: Event = { what: "back", n: now.round, server: judge?.server, model: judge?.model, cause: merge ? "merge" : "fault", ...(merge && { from: extra.from ?? mainFrom(now) }), why: problems.join(" ") }
   if (merge && merges > MERGES) return stuck(from, `Others changed the same places ${MERGES} times before it was done. Try again when less is going on.`, "merge", { found, judge, short: undefined }, back)
-  if (roundBump && now.round >= ROUNDS)
-    return stuck(from, `It did not pass in ${ROUNDS} rounds. Tried: ${tasksOf(now).map(t => t.summary ? `${t.title} (${t.summary.slice(0, 120)})` : t.title).join("; ").slice(0, 600)}. Still wrong: ${problems.join(" ")}`, "rounds", { found, judge, short: undefined }, back)
-  if (move(from, { state: "working", round: now.round + (roundBump ? 1 : 0), merges, found, judge: undefined, short: undefined, ...(merge && { moved: undefined }), tries: 0, why: undefined }, back))
-    addTask(now, {
-      title: extra.title ?? (merge ? `Bring it together with what others changed` : "Repair what the judge found"),
-      brief: problems.map(x => `- ${x}`).join("\n"),
-      role: "repair",
-      done_means: "Each of these is fixed and the checks pass.",
-      files: extra.files?.length ? extra.files.slice(0, 40) : undefined,
-      after: [],
-      ...(merge && { merge: { other: extra.other } }),
-      wordsAt: now.words?.length ?? 0,
-    })
+  if (roundBump && (now.round >= ROUNDS_MOST || (now.round >= ROUNDS && !extra.allNew))) {
+    const left = extra.findingNums?.length
+      ? { findings: extra.findingNums, ...(extra.files?.length ? { files: extra.files.slice(0, 40) } : {}) }
+      : undefined
+    return stuck(
+      from,
+      `It did not pass in ${now.round} rounds. Tried: ${tasksOf(now).map(t => t.summary ? `${t.title} (${t.summary.slice(0, 120)})` : t.title).join("; ").slice(0, 600)}. Still wrong: ${problems.join(" ")}`,
+      "rounds",
+      { found, ...(extra.findings && { findings: extra.findings }), left, judge, short: undefined },
+      back,
+    )
+  }
+  if (move(from, {
+    state: "working",
+    round: now.round + (roundBump ? 1 : 0),
+    merges,
+    found,
+    ...(extra.findings && { findings: extra.findings }),
+    left: undefined,
+    judge: undefined,
+    short: undefined,
+    ...(merge && { moved: undefined }),
+    tries: 0,
+    why: undefined,
+  }, back)) {
+    addRepairTask(now, problems, { title: extra.title, files: extra.files, merge, other: extra.other })
+  }
 }
 
 const goingState = new Map<string, { at: number; seen?: string }>()

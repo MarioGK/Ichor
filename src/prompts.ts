@@ -355,18 +355,38 @@ ${part("The person also added this meanwhile:", bullets(added))}${part("Files se
 Run the checks again, commit and run: git push -u origin HEAD:${branch}
 Never push to another branch. Then end with the same JSON block as asked before, covering your whole work.`
 
-export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string }) => `You are the judge of quest ${q.n} in the project "${p.name}". Others built it on the branch you are on (compare with origin/${p.branch}). Believe nothing they say: try it yourself. Change no code, commit nothing and push nothing.
+/** Numbered wishes of a quest: 1 is the goal, 2 and up are the person's words in order. */
+export function wishesOf(q: Pick<Quest, "goal" | "words">): { n: number; text: string }[] {
+  const out: { n: number; text: string }[] = []
+  const goal = q.goal.trim()
+  if (goal) out.push({ n: 1, text: goal })
+  for (const w of q.words ?? []) {
+    const s = w.trim()
+    if (s) out.push({ n: out.length + 1, text: s })
+  }
+  return out
+}
+
+export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string }) => {
+  const wishes = wishesOf(q).map(w => `${w.n}. ${w.text}`).join("\n")
+  const earlier = q.findings?.length
+    ? q.findings.map(f => `#${f.n} [${f.weight}, ${f.open ? "open" : "repaired"}]: ${f.text}`).join("\n")
+    : undefined
+  return `You are the judge of quest ${q.n} in the project "${p.name}". Others built it on the branch you are on (compare with origin/${p.branch}). Believe nothing they say: try it yourself. Change no code, commit nothing and push nothing.
 
 Quest: ${q.title}
-${q.goal}
-${part("The person's own words, also what was added later. Each of them counts:", bullets(q.words))}${part("The plan wanted these tests:", bullets(q.plan?.tests))}${part("The tasks, and what each had to show:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}`).join("\n"))}${part("Known from earlier (check before you rely on it; the request of today counts more; a hint of what to look at, never proof):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files sent with the quest:", x.files)}
-It passes only when everything asked for is really there, the checks of the repository pass, nothing else broke, and you would put it live now.
+${part("What was asked for (numbered; each counts):", wishes)}${part("Earlier findings:", earlier)}${part("The plan wanted these tests:", bullets(q.plan?.tests))}${part("The tasks, and what each had to show:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}`).join("\n"))}${part("Known from earlier (check before you rely on it; the request of today counts more; a hint of what to look at, never proof):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files sent with the quest:", x.files)}
+It passes when there is no "must" finding, everything asked for is really there, the checks of the repository pass, nothing else broke, and you would put it live now.
+"asked": every numbered wish above needs at least one entry; a wish that later words replaced is "there": true with that reason in "saw". When "there": false, set "was" as in "findings" (0 when new, else the earlier finding number).
+"findings": for each finding, "stops" is "must" (something asked for is missing, wrong, unsafe or broken) or "later" (small and nothing breaks). Whatever is unsafe, untrue or loses data is ALWAYS "must", however small. When unsure, use "must". "was" is 0 when new, else the number of the earlier finding that is still there or came back; what remains of a repaired finding but is a different problem is new (0).
+"gone": numbers of earlier "later" findings that are no longer there.
 "built": when it passes, what is there now that was not there before, for the person who asked, in one plain sentence of at most 160 characters and in the language of the person's words, from what you saw yourself.
 "look": where the person sees the result, as a page, a command or an address, in one short line, empty when there is no useful place.
 Where something is visible, look at it and save pictures under $HOME/ichor/shots/ (never commit them), named in "shots" as [{"file":"/absolute/path.png","what":"what it shows"}]. Leave "shots" empty when nothing visible changed.
 "learned": only what will help on a later quest here, mostly nothing. "memory": short facts about this repository or the owner. "skills": a way of working that proved itself.
 
-${json(`{"passed":true,"built":"what is there now, in one plain sentence of at most 160 characters","look":"where to see it, or empty","evidence":["what you ran or looked at, and what came out"],"problems":["what must change, exact enough to repair it"],"shots":[],"learned":{"memory":[],"skills":[{"name":"","text":""}]}}`)}`
+${json(`{"passed":true,"built":"what is there now, in one plain sentence of at most 160 characters","look":"where to see it, or empty","evidence":["what you ran or looked at, and what came out"],"asked":[{"of":1,"what":"one thing that was asked for","there":true,"saw":"what you ran or saw","was":0}],"findings":[{"text":"what must change, exact enough to repair it","stops":"must|later","was":0}],"gone":[],"shots":[],"learned":{"memory":[],"skills":[{"name":"","text":""}]}}`)}`
+}
 
 export const steer = (text: string, files = "") => `The person added this to the quest while you work:
 
