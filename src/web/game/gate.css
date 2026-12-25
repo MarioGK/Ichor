@@ -356,7 +356,7 @@
   z-index: 75;
   display: grid;
   place-items: center;
-  padding: 16px;
+  padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
   background: rgba(0, 0, 0, 0.7);
 }
 
@@ -366,6 +366,8 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
+  overflow-x: hidden;
   background: var(--plate);
   border: 1px solid var(--seam-2);
   border-radius: 3px;
@@ -385,36 +387,102 @@
   font-weight: 720;
 }
 
+.gt-share-err {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--bad-bright);
+  background: var(--bad-soft);
+  border: 1px solid var(--bad-border);
+  border-radius: 3px;
+  padding: 9px 11px;
+  overflow-wrap: anywhere;
+}
+
 .gt-share-preview {
   display: grid;
   gap: 8px;
-  max-height: 168px;
+  max-height: 240px;
+  min-width: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 10px 12px;
   border: 1px solid var(--seam);
   border-radius: 3px;
   background: var(--ground);
 }
 
-.gt-share-preview p {
+.gt-share-text {
   font-size: 13.5px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.gt-share-pics {
-  display: flex;
-  flex-wrap: wrap;
+.gt-share-files {
+  display: grid;
   gap: 6px;
+  min-width: 0;
   list-style: none;
 }
 
-.gt-share-pics img {
-  width: 52px;
-  height: 52px;
-  object-fit: cover;
+.gt-share-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--seam);
   border-radius: 3px;
+  background: var(--plate);
+}
+
+.gt-share-thumb {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 2px;
   border: 1px solid var(--seam-2);
+  display: block;
+}
+
+.gt-share-icon {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 2px;
+  border: 1px solid var(--seam-2);
+  background: var(--raise);
+  color: var(--silver);
+}
+
+.gt-share-file-info {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.gt-share-name {
+  font-size: 13.5px;
+  font-weight: 640;
+  color: var(--text);
+  line-height: 1.3;
+  max-width: 100%;
+}
+
+.gt-share-meta {
+  font-size: 12px;
+  color: var(--dim);
+  line-height: 1.25;
+}
+
+.gt-share-skip {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--gold);
+  overflow-wrap: anywhere;
 }
 
 .gt-share-list {

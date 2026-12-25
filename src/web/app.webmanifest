@@ -23,7 +23,29 @@
       "text": "text",
       "url": "url",
       "files": [
-        { "name": "files", "accept": ["image/*"] }
+        {
+          "name": "files",
+          "accept": [
+            "*/*",
+            "image/*",
+            "audio/*",
+            "video/*",
+            "text/*",
+            "application/*",
+            "application/pdf",
+            "application/msword",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.ms-word.document.macroEnabled.12",
+            "application/vnd.ms-excel",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.ms-excel.sheet.macroEnabled.12",
+            "application/vnd.ms-powerpoint",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "application/vnd.ms-powerpoint.presentation.macroEnabled.12",
+            "application/zip",
+            "application/x-zip-compressed"
+          ]
+        }
       ]
     }
   }
