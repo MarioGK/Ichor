@@ -522,7 +522,8 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     need(darkRail.Hearth?.kind === "sigil", `Hearth must show sigil: ${JSON.stringify(darkRail.Hearth)}`)
     need(darkRail.Zephyr?.kind === "sigil", `Zephyr (404) must fall back to sigil: ${JSON.stringify(darkRail.Zephyr)}`)
 
-    // Check chat head, board head, and no logo inside .face.
+    // Check chat head, board head, and no logo inside .face. The chat and the board are files of their own, so they come a moment later.
+    await waitFor(`document.querySelector(".chatpane .gchat-head .logo-tile img") && document.querySelector("aside .bar-top .board-brand")`, "chat head with logo and board head")
     const headCheck = await cdp.eval<{ chatHead: boolean; boardHead: string | null; logoInFace: number }>(`({
       chatHead: !!document.querySelector(".chatpane .gchat-head .logo-tile img"),
       boardHead: document.querySelector("aside .bar-top .board-brand")?.getAttribute("aria-label") ?? null,

@@ -2,6 +2,7 @@
 import { useCallback, useSyncExternalStore } from "react"
 import type { CommitEntry, HomeFile, HomeStatus, ReadResult, SaveResult } from "../home.ts"
 import type { Hit } from "../search.ts"
+import { isOwner } from "../rights.ts"
 import { hide } from "../secret.ts"
 import type { Change, Docs, Kind, Leader, Message, Project, Quest, Task, User } from "../types.ts"
 import type { MomentDetail } from "./effects/types.ts"
@@ -105,6 +106,8 @@ export function useTasks(questId: string) {
 export const useLeader = (id?: string) => useSyncExternalStore(subscribe, () => (id ? leaderById.get(id) : undefined), () => (id ? leaderById.get(id) : undefined))
 export const useProjectArchived = (id?: string) => useSyncExternalStore(subscribe, () => !!(id && projectById.get(id)?.archived), () => !!(id && projectById.get(id)?.archived))
 export const useProjectLogoId = (id?: string) => useSyncExternalStore(subscribe, () => (id ? projectById.get(id)?.logo?.show?.id : undefined), () => (id ? projectById.get(id)?.logo?.show?.id : undefined))
+/** Whether the owner looks. What only the owner may do is not shown to others. */
+export const useOwner = () => useSyncExternalStore(subscribe, () => isOwner(now.me), () => isOwner(now.me))
 export const useRole = () => useSyncExternalStore(subscribe, () => now.me?.role, () => now.me?.role)
 
 // Unread marks live apart from `now.user` / `now.me` so `look` never re-renders message lists.
@@ -472,7 +475,11 @@ function take(m: Incoming) {
       : []
     const helloInfo: LiveHello = { reconnect, feast: currentFeast(), delivered, newlyDelivered }
     for (const f of helloListeners) f(helloInfo)
-  } else if ("got" in m) onGot(m.got)
+  } else if ("got" in m) {
+    // The message itself came just before. It is drawn first, so that nothing blinks.
+    if (due) { clearTimeout(due); flush() }
+    onGot(m.got)
+  }
   else if ("wrong" in m) {
     if (m.id) onRefused(m.id, m.wrong, !!m.again)
     else wrong(m.wrong)
@@ -560,7 +567,7 @@ function take(m: Incoming) {
   }
 }
 
-let heard = Date.now(), asking: ReturnType<typeof setTimeout> | undefined
+let heard = Date.now(), begun = heard, asking: ReturnType<typeof setTimeout> | undefined
 /** Asks whether the connection still lives. Without an answer it is made anew: a phone that slept, or changed its network, does not notice. */
 function ask(ms: number) {
   const socket = ws
@@ -584,10 +591,13 @@ function open() {
   clearTimeout(again); again = undefined
   dropAsked()
   const socket = ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/live?since=${encodeURIComponent(mark)}`)
-  socket.onopen = () => { tries = 0 }
-  heard = Date.now()
+  socket.onopen = () => { tries = 0; clearTimeout(slow) }
+  heard = begun = Date.now()
+  // A try from while there was no network can hang for minutes.
+  const slow = setTimeout(() => { if (ws === socket && socket.readyState === 0) lost() }, 15_000)
   socket.onmessage = e => { heard = Date.now(); try { take(JSON.parse(e.data)) } catch (x) { console.error("Ichor sent something the page cannot read", x) } }
-  socket.onclose = () => {
+  const lost = () => {
+    clearTimeout(slow)
     if (ws !== socket) return
     onClose()
     dropAsked()
@@ -596,12 +606,14 @@ function open() {
     void fetch("/live").then(r => {
       if (ws === socket && (r.status === 401 || r.status === 403)) set({ state: r.status === 401 ? "locked" : "noroom" })
     }).catch(() => {})
+    clearTimeout(again)
     again = setTimeout(open, Math.min(15_000, 400 * 2 ** tries++) * (0.8 + Math.random() * 0.4))
   }
+  socket.onclose = lost
 }
 // Somebody who comes back to the page does not wait for the next try. After a long silence the connection is most likely dead,
 // and a new one brings only what was missed.
-const nudge = () => { if (document.hidden) return; if (again) { tries = 0; open() } else if (ws?.readyState === 1) { if (Date.now() - heard > 15_000) anew(); else ask(600) } }
+const nudge = () => { if (document.hidden) return; if (again) { tries = 0; open() } else if (ws?.readyState === 1) { if (Date.now() - heard > 15_000) anew(); else ask(600) } else if (Date.now() - begun > 1_000) anew() }
 if (typeof window !== "undefined" && typeof document !== "undefined" && typeof WebSocket !== "undefined") {
   addEventListener("online", nudge)
   document.addEventListener("visibilitychange", nudge)

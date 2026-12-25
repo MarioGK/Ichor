@@ -8,6 +8,7 @@
  */
 import { useMemo, useState, type FormEvent } from "react"
 import type { OwnUse } from "../../own-use.ts"
+import { isOwner } from "../../rights.ts"
 import { eventReason } from "../../status.ts"
 import type { Server, Settings, Task } from "../../types.ts"
 import { feel } from "../effects/feel.ts"
@@ -151,7 +152,7 @@ export function buildTodayOrders(live: State, tasks: readonly Task[], now: numbe
   }
 
   for (const s of live.server) {
-    if (!s.rented || !isSameDay(s.rented.made, now)) continue
+    if (!s.rented || !isOwner(live.me) || !isSameDay(s.rented.made, now)) continue
     out.push({
       id: `rented:${s.id}:${s.rented.made}`,
       at: s.rented.made,
@@ -214,11 +215,12 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
   const tone = useArtTone()
   const nav = onGo ?? go
 
+  const owner = isOwner(live.me)
   const [adding, setAdding] = useState(false)
   const [showAllOrders, setShowAllOrders] = useState(false)
 
   const byName = (a: Server, b: Server) => a.id.localeCompare(b.id)
-  const own = useMemo(() => live.server.filter(s => !s.rented).sort(byName), [live.server])
+  const own = useMemo(() => live.server.filter(s => !owner || !s.rented).sort(byName), [live.server, owner])
   const rented = useMemo(() => live.server.filter(s => s.rented).sort(byName), [live.server])
 
   const allAgents = useMemo(() => activeDoingAll(live, tasks, now), [live, tasks, now])
@@ -239,6 +241,7 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
   const awayOwn = own.filter(s => s.on && s.load && !s.load.online)
   const awakeAll = live.server.filter(s => s.on && s.load?.online && (!s.rented || s.rented.state === "awake"))
   const totalFreeGb = awakeAll.reduce((n, s) => n + (s.load?.freeGb ?? 0), 0)
+  const otherAgents = live.server.reduce((n, s) => n + (s.other ?? 0), 0)
   const spentToday = settings?.rent_state?.day_usd ?? 0
 
   const visibleOrders = showAllOrders ? todayOrders : todayOrders.slice(0, 7)
@@ -260,14 +263,14 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
           </Button>
           <h1 className="sv-head-title">Servers</h1>
         </div>
-        <Button
+        {owner && <Button
           kind="main"
           size="sm"
           icon={<ArtIcon name="plus" size={14} tone="dark" />}
           onClick={() => setAdding(v => !v)}
         >
           {adding ? "Cancel" : "Add server"}
-        </Button>
+        </Button>}
       </header>
 
       <div className="sv-body">
@@ -276,6 +279,7 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
           <span><strong>{awakeAll.length} of {live.server.length}</strong> awake</span>
           <span>·</span>
           <span><strong>{allAgents.length}</strong> {allAgents.length === 1 ? "agent" : "agents"}</span>
+          {otherAgents > 0 && <><span>·</span><span><strong>{otherAgents}</strong> other work</span></>}
           {awakeAll.length > 0 && <><span>·</span><span><strong>{totalFreeGb.toFixed(0)} GB</strong> free</span></>}
           {settings?.rent_state && <><span>·</span><span><strong>{money(spentToday)}</strong> today</span></>}
           {awayOwn.length > 0 && <><span>·</span><span className="sv-line-bad">{awayOwn.map(s => s.id).join(", ")} away</span></>}
@@ -284,7 +288,7 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
         <div className="sv-grid">
           <div className="sv-main">
             {/* Add server inline form (Escape closes form without leaving Servers) */}
-            {adding && (
+            {adding && owner && (
               <form
                 className="sv-form-box"
                 onKeyDown={e => {
@@ -342,13 +346,13 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
               <div className="sv-sec-head">
                 <span className="sv-sec-title">
                   <ArtIcon name="server" size={14} tone={tone} />
-                  <span>Your machines ({own.length})</span>
+                  <span>{owner ? "Your machines" : "Machines"} ({own.length})</span>
                 </span>
               </div>
 
               {own.length === 0 && (
                 <p style={{ fontSize: 13.5, color: "var(--dim)" }}>
-                  No server of your own yet. Work waits until you add one, or turn on renting below.
+                  {owner ? "No server of your own yet. Work waits until you add one, or turn on renting below." : "No server yet. Work waits until the owner adds one."}
                 </p>
               )}
               <div className="sv-machines">
@@ -368,7 +372,7 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
             </section>
 
             {/* RENTED FORGES & LIMITS */}
-            <RentSection
+            {owner && <RentSection
               settings={settings}
               machines={rented}
               live={live}
@@ -376,7 +380,7 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
               agentsByServer={agentsByServer}
               now={now}
               onOpenAgent={a => nav(a.href)}
-            />
+            />}
           </div>
 
           <div className="sv-side">
@@ -465,7 +469,8 @@ function ForgeCard({
   const r = s.rented
   const up = !!(l?.online && (!r || r.state === "awake"))
   const away = !!(s.on && !r && l && !l.online)
-  const turns = up ? Math.max(agents.length, sg.running.length, l?.turns ?? 0) : 0
+  const owner = isOwner(live.me), other = s.other ?? 0
+  const turns = up ? Math.max(agents.length, sg.running.length, l?.turns ?? 0) + other : 0
   const shownAgents = expandAgents ? agents : agents.slice(0, 4)
 
   const stateLabel =
@@ -489,7 +494,7 @@ function ForgeCard({
             {up && turns > 0 && <span className="sv-live-dot" aria-hidden="true" />}
             <span>{s.id}</span>
           </h3>
-          <span className="sv-mssh">{r ? `Agent 37 · ${r.instance}` : s.ssh ? `ssh ${s.ssh}` : "This machine"}</span>
+          {(owner || r) && <span className="sv-mssh">{!owner ? "Rented" : r ? `Agent 37 · ${r.instance}` : s.ssh ? `ssh ${s.ssh}` : "This machine"}</span>}
         </div>
         <span
           className="sv-mstate"
@@ -574,15 +579,20 @@ function ForgeCard({
         </div>
       )}
 
+      {other > 0 && <p className="sv-m-meta">{other} {other === 1 ? "agent" : "agents"} of other work {other === 1 ? "runs" : "run"} here too.</p>}
+
       <div className="sv-m-actions">
         <Button
           kind={away ? "you" : s.on ? "quiet" : "main"}
           size="sm"
+          tip={s.on ? "Nothing new starts here. Who works here now goes on." : "New work may start here again."}
+          asksFirst={!owner && s.on}
+          confirmLabel={other > 0 ? `Pause? ${other} other ${other === 1 ? "agent works" : "agents work"} here` : "Pause for everybody?"}
           onClick={() => order("server", { id: s.id, on: !s.on })}
         >
           {s.on ? (away ? `Pause ${s.id}` : "Pause") : "Use again"}
         </Button>
-        {!r && (
+        {owner && !r && (
           <Button
             kind="quiet"
             size="sm"
