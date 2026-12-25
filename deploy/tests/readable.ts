@@ -200,6 +200,7 @@ let largestSampleName = ""
 let largestSampleBytes = 0
 let largestSampleMs = 0
 let largestSamplePeakRssBytes = 0
+let observedChildEnvKeys: string[] = []
 
 try {
   // 1. Check all samples from deploy/tests/samples/files/files.json
@@ -688,10 +689,16 @@ try {
       need(r.text.includes("CEDAR-BEACON-54"), "Concurrent PDF read failed")
     }
     need(observedChildEnv.length > 0, "Failed to observe running child worker /proc/<pid>/environ")
+    const childEnvEntries = observedChildEnv.split("\0").filter(Boolean)
+    observedChildEnvKeys = childEnvEntries.map(entry => entry.split("=", 1)[0]!)
     need(!observedChildEnv.includes(FAKE_SECRET), `Child env leaked secret key!`)
     need(!observedChildEnv.includes("ICHOR_TEST_FAKE_KEY"), "Child env leaked ICHOR_TEST_FAKE_KEY")
     need(!observedChildEnv.includes("OPENAI_API_KEY"), "Child env leaked OPENAI_API_KEY")
     need(!observedChildEnv.includes("TS_KEY"), "Child env leaked TS_KEY")
+    const allowedEnvKeys = new Set(["PATH", "TMPDIR", "LANG", "LC_ALL", "TZ"])
+    for (const k of observedChildEnvKeys) {
+      need(allowedEnvKeys.has(k), `Unexpected env var passed to child worker: ${k}`)
+    }
     need(maxConcurrentSeen <= 2, `Expected at most 2 concurrent workers, saw ${maxConcurrentSeen}`)
 
     // Memory limit check: 1 MB cap must kill pdf worker cleanly and return plain missing
@@ -718,6 +725,7 @@ try {
   console.log(
     `All readable checks passed (${manifest.length} samples + adversarial zips/Office/PDF/encodings/isolation; ` +
     `largest sample ${largestSampleName} (${largestSampleBytes} B): ${largestSampleMs.toFixed(0)} ms, peak RSS ${peakMb} MB; ` +
+    `child env keys [${observedChildEnvKeys.join(",")}] with 0 secret keys leaked; ` +
     `parent timer ticked ${timerTicks} times, max gap ${maxTickGapMs.toFixed(0)} ms; 0 leftover workers).`,
   )
 } finally {

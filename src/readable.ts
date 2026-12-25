@@ -4,8 +4,10 @@
  * concurrency cap (max 2), wall-clock timeout (~20 s), real RSS memory cap (~500 MB via
  * /proc/<pid>/statm), and bounded IPC output. Never throws for a bad file.
  */
-import { readFileSync, statSync } from "node:fs"
+import { existsSync, readFileSync, statSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { dirname, join, posix } from "node:path"
+import { pathToFileURL } from "node:url"
 import { kindOf, type Kind, type Readable } from "./kinds.ts"
 import { inspect as inspectZip, unpack as unpackZip } from "./zip.ts"
 
@@ -171,7 +173,8 @@ export async function readable(
   try {
     let proc: ReturnType<typeof Bun.spawn>
     try {
-      proc = Bun.spawn([process.execPath, import.meta.filename, "--worker"], {
+      proc = Bun.spawn([process.execPath, "--no-install", import.meta.filename, "--worker"], {
+        cwd: tmpdir(),
         stdin: "pipe",
         stdout: "pipe",
         stderr: "pipe",
@@ -1572,9 +1575,18 @@ async function readPdf(bytes: Uint8Array): Promise<Readable> {
   console.error = noop
 
   let task: { promise: Promise<unknown>; destroy(): Promise<void> } | undefined
+  let passwordNeeded = false
   try {
-    const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs")
-    const standardFontDataUrl = join(dirname(import.meta.dir), "node_modules", "pdfjs-dist", "standard_fonts") + "/"
+    const pdfjsRoot = join(dirname(import.meta.dir), "node_modules", "pdfjs-dist")
+    const localEntry = join(pdfjsRoot, "legacy", "build", "pdf.mjs")
+    const localWorker = join(pdfjsRoot, "legacy", "build", "pdf.worker.mjs")
+    const pdfjs = existsSync(localEntry)
+      ? await import(pathToFileURL(localEntry).href) as typeof import("pdfjs-dist/legacy/build/pdf.mjs")
+      : await import("pdfjs-dist/legacy/build/pdf.mjs")
+    if (existsSync(localWorker)) {
+      pdfjs.GlobalWorkerOptions.workerSrc = pathToFileURL(localWorker).href
+    }
+    const standardFontDataUrl = join(pdfjsRoot, "standard_fonts") + "/"
     const pdfOpts = {
       data: new Uint8Array(bytes),
       isEvalSupported: false,
@@ -1583,6 +1595,10 @@ async function readPdf(bytes: Uint8Array): Promise<Readable> {
       useSystemFonts: false,
     } as Parameters<typeof pdfjs.getDocument>[0]
     const loadingTask = pdfjs.getDocument(pdfOpts)
+    loadingTask.onPassword = (updatePassword: (pw: string | Error) => void) => {
+      passwordNeeded = true
+      updatePassword(new Error("No password given"))
+    }
     task = loadingTask
     const doc = await loadingTask.promise
     const pages = doc.numPages
@@ -1632,13 +1648,26 @@ async function readPdf(bytes: Uint8Array): Promise<Readable> {
     }
     return finalize({ kind: "pdf", text, pages, missing })
   } catch (err: unknown) {
-    const name = (err as { name?: string })?.name ?? ""
-    const msg = err instanceof Error ? err.message : String(err)
-    if (name === "PasswordException" || /password/i.test(msg)) {
+    const errObj = err as { name?: unknown; code?: unknown; message?: unknown } | null | undefined
+    const name = typeof errObj?.name === "string" ? errObj.name : ""
+    const code = errObj?.code
+    const msg = err instanceof Error
+      ? err.message
+      : typeof errObj?.message === "string"
+        ? errObj.message
+        : String(err)
+    if (passwordNeeded || name === "PasswordException" || code === 1 || code === 2 || /password/i.test(msg)) {
       return {
         kind: "pdf",
         text: "",
         missing: ["This PDF is password-protected and could not be opened."],
+      }
+    }
+    if (name === "ResolveMessage" || code === "ERR_MODULE_NOT_FOUND" || /Cannot find (package|module)/i.test(msg)) {
+      return {
+        kind: "pdf",
+        text: "",
+        missing: ["PDF reader dependency pdfjs-dist is not installed."],
       }
     }
     return {
