@@ -68,15 +68,16 @@ const RELIC_CORES: Record<RelicCore, readonly Shape[]> = {
     ["r1", "M29.5 11H34.5V51L32 54L29.5 51Z"],
   ],
 
-  // 2. Engine — A Beating Iron Heart: heavy faceted armored heart with aortic pipes & pulsing arterial cleft
+  // 2. Engine — An Iron Heart of Plates: angular armor plates (no round lobes, no stalk!) + two cut pipes + glowing arterial seam
   engine: [
-    // Sculpted armored heart body (left lit chamber + upper valve pipes)
-    ["s1", "M22 8H28V16L22 18C12 18 9 29 14 38L32 51L26 32L32 16Z"],
-    // Right chamber & heavy lower-right shadow bevel
-    ["s2", "M32 16L38 11H44V18C54 20 55 31 50 39L32 51Z"],
-    ["s3", "M44 18C54 20 55 31 50 39L32 51L38 34Z"],
-    // Beating arterial crimson ventricle burning inside the forged ribs
-    ["r1", "M32 21L23 30L32 45L41 30Z M26 12H30V18H26Z"],
+    // Two angled cut steel pipes jutting crisply from the upper plates (industrial aorta conduits)
+    ["s1", "M21 6L29 8V19H21Z"],
+    ["s2", "M35 11L44 7L47 15L36 21Z"],
+    // Heavy faceted angular armor plates forming an asymmetrical iron heart
+    ["s1", "M11 24L20 17L30 22L28 47L14 36Z"],
+    ["s3", "M34 22L45 16L53 24L49 38L34 51Z"],
+    // Glowing arterial seam pulsing cleanly between the iron plates!
+    ["r1", "M29 18L34 18L36 31L33 52L29 49L31 32Z M18 29L32 34L46 27L45 31L32 38L17 33Z"],
   ],
 
   // 3. Speed — A Winged Arrowhead: massive upward spearhead fused with sweeping falcon-blade wings
@@ -151,13 +152,16 @@ const RELIC_CORES: Record<RelicCore, readonly Shape[]> = {
     ["s2", "M24 11L38 17L34 43L22 50V36L31 32L33 25L24 28Z"],
   ],
 
-  // 10. Repair — A Sword Mended with Red Seams: grand broadsword shattered into 3 pieces & welded whole in crimson!
+  // 10. Repair — Slim Broken & Shifted Sword: long slim blade broken in two & shifted right, held by a glowing red seam, clear crossguard & grip
   repair: [
-    // Glowing arterial kintsugi weld-seams fusing the three shattered sword segments
-    ["r1", "M24 18L40 24L38 29L22 23Z M22 33L40 39L38 44L20 38Z"],
-    // Top blade tip + middle shattered blade + lower crossguard & hilt (cleanly offset along red welds!)
-    ["s1", "M32 6L24 19L39 24L38 17Z M23 23L38 29L37 38L22 33Z M16 42H48V47H35V52H29V47H16Z"],
-    ["s3", "M32 6L38 17L39 24L32 21.5Z M32 26.5L38 29L37 38L32 36Z M32 42H48V47H35V52H32Z"],
+    // Long slim blade broken cleanly in two (upper blade shifted +3u right!)
+    ["s1", "M35 4L31.5 10V20.5L38.5 18V10Z M28.5 23L35.5 20.5V37H28.5Z"],
+    ["s3", "M35 4L38.5 10V18L35 19.2Z M32 21.8L35.5 20.5V37H32Z"],
+    // Glowing diagonal arterial weld seam holding the shifted halves together
+    ["r1", "M27.5 21.5L39.5 17V20.5L27.5 25Z"],
+    // Clear swept forged crossguard, slim grip & faceted diamond pommel
+    ["s1", "M15 36L18 41H46L49 36L43 38H21Z M29.5 41H34.5V48H29.5Z M32 47.5L28.5 50.5L32 53L35.5 50.5Z"],
+    ["s3", "M32 38H43L49 36L46 41H32Z M32 41H34.5V48H32Z"],
   ],
 }
 
