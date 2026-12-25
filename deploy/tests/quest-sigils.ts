@@ -28,8 +28,8 @@ function assert(cond: unknown, msg: string): asserts cond {
 }
 
 // 1. Counts & craft budgets for every solo subject
-assert(SUBJECT_IDS.length === 48, `expected 48 subjects, got ${SUBJECT_IDS.length}`)
-assert(ACT_IDS.length === 12, `expected 12 acts, got ${ACT_IDS.length}`)
+assert(SUBJECT_IDS.length >= 78, `expected >= 78 subjects (48 base + 30 Artist B), got ${SUBJECT_IDS.length}`)
+assert(ACT_IDS.length >= 14, `expected >= 14 acts (12 base + weigh, seal), got ${ACT_IDS.length}`)
 assert(GROUND_IDS.length === 6, `expected 6 grounds, got ${GROUND_IDS.length}`)
 assert(STATE_IDS.length === 4, `expected 4 states, got ${STATE_IDS.length}`)
 
@@ -73,20 +73,21 @@ for (const g of GROUND_IDS) {
     }
   }
 }
-assert(comboCount === 3456, `expected 3456 combos, got ${comboCount}`)
+const expectedCombos = SUBJECT_IDS.length * ACT_IDS.length * GROUND_IDS.length
+assert(comboCount === expectedCombos, `expected ${expectedCombos} combos, got ${comboCount}`)
 
 // 3. Performance gate: 60 sigils on a page under 2 ms (both full & micro)
 const bench = (size: number) => {
   for (let w = 0; w < 5; w++) {
     for (let i = 0; i < 60; i++) {
-      questSigil(SUBJECT_IDS[i % 48]!, ACT_IDS[i % 12]!, GROUND_IDS[i % 6]!, STATE_IDS[i % 4]!, { size })
+      questSigil(SUBJECT_IDS[i % SUBJECT_IDS.length]!, ACT_IDS[i % ACT_IDS.length]!, GROUND_IDS[i % 6]!, STATE_IDS[i % 4]!, { size })
     }
   }
   const samples: number[] = []
   for (let r = 0; r < 25; r++) {
     const t0 = performance.now()
     for (let i = 0; i < 60; i++) {
-      questSigil(SUBJECT_IDS[i % 48]!, ACT_IDS[i % 12]!, GROUND_IDS[i % 6]!, STATE_IDS[i % 4]!, { size })
+      questSigil(SUBJECT_IDS[i % SUBJECT_IDS.length]!, ACT_IDS[i % ACT_IDS.length]!, GROUND_IDS[i % 6]!, STATE_IDS[i % 4]!, { size })
     }
     samples.push(performance.now() - t0)
   }
@@ -122,7 +123,16 @@ const de = chooseFor("Sicherheitstest fur das Handy", "Jede Anderung muss den Ha
 assert(de !== "none" && de.subject === "slate" && de.act === "ward", `DE chooseFor mismatch: ${JSON.stringify(de)}`)
 const de2 = chooseFor("Benachrichtigungen schneller machen", "Alarme beschleunigen")
 assert(de2 !== "none" && de2.subject === "bell" && de2.act === "surge", `DE2 chooseFor mismatch: ${JSON.stringify(de2)}`)
+// Artist B subjects & acts (weigh, seal) in EN / PT / DE
+const bEn = chooseFor("Benchmark server latency", "Compare metrics across fleet hosts")
+assert(bEn !== "none" && bEn.subject === "server" && bEn.act === "weigh", `B EN weigh mismatch: ${JSON.stringify(bEn)}`)
+const bPt = chooseFor("Selar escritura de licenca", "Arquivar e congelar os termos do contrato")
+assert(bPt !== "none" && bPt.subject === "deed" && bPt.act === "seal", `B PT seal mismatch: ${JSON.stringify(bPt)}`)
+const bDe = chooseFor("Rechnung vergleichen", "Quittung und Abrechnung bewerten")
+assert(bDe !== "none" && bDe.subject === "receipt" && bDe.act === "weigh", `B DE weigh mismatch: ${JSON.stringify(bDe)}`)
+const bWarn = validateSigilChoice({ subject: "scale", act: "weigh", ground: "diamond" })
+assert(bWarn.ok && bWarn.warning?.kind === "semantic-double", "expected warning for scale+weigh")
 assert(chooseFor("Do the thing with foo and bar", "Make stuff happen") === "none", "expected none on vague input")
 assert(chooseFor("Refactor internal helper xyz", "Tidy fooBarBaz names") === "none", "expected none on unrelated refactor")
 
-console.log(`quest-sigils passed: 3456 combos, 60 sigils full=${fullMs.toFixed(3)}ms micro=${microMs.toFixed(3)}ms, leader prompt ${LEADER_CATALOGUE.length} chars.`)
+console.log(`quest-sigils passed: ${comboCount} combos (${SUBJECT_IDS.length}x${ACT_IDS.length}x${GROUND_IDS.length}), 60 sigils full=${fullMs.toFixed(3)}ms micro=${microMs.toFixed(3)}ms, leader prompt ${LEADER_CATALOGUE.length} chars.`)

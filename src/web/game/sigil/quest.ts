@@ -8,23 +8,34 @@
  * 48 Subjects x 12 Acts x 6 Grounds = 3,456 combinations.
  */
 import {
-  SUBJECT_IDS,
-  SUBJECTS,
+  SUBJECT_IDS as BASE_SUBJECT_IDS,
+  SUBJECTS as BASE_SUBJECTS,
   type Facet,
   type SubjectForm,
-  type SubjectId,
-  type SubjectPiece,
+  type SubjectId as BaseSubjectId,
+  type SubjectPiece as BaseSubjectPiece,
   type SubjectSockets,
   type Tone,
 } from "./subjects.ts"
+import { SUBJECTS_B, SUBJECT_B_IDS, type SubjectBId } from "./subjects-b.ts"
+import { ACT_B_IDS, buildFullActB, buildMicroActB, type ActBId } from "./acts-b.ts"
 
-export { SUBJECT_IDS, SUBJECTS }
-export type { Facet, SubjectForm, SubjectId, SubjectPiece, SubjectSockets, Tone }
+export type SubjectId = BaseSubjectId | SubjectBId
+export interface SubjectPiece {
+  id: SubjectId
+  form: SubjectForm
+  facets: readonly Facet[]
+  sockets: SubjectSockets
+}
+export const SUBJECTS: Record<SubjectId, SubjectPiece> = { ...BASE_SUBJECTS, ...SUBJECTS_B }
+export const SUBJECT_IDS: readonly SubjectId[] = [...BASE_SUBJECT_IDS, ...SUBJECT_B_IDS]
+export type { Facet, SubjectForm, SubjectSockets, Tone }
 
 export type ActId =
   | "forge" | "mend" | "surge" | "ward"
   | "bind" | "sever" | "seek" | "shift"
   | "polish" | "split" | "merge" | "wake"
+  | ActBId
 
 export type GroundId = "tile" | "hex" | "shield" | "crest" | "diamond" | "arch"
 
@@ -387,6 +398,8 @@ function buildMicroAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette
         front: `<path d="M${r1(x + 3)} 9L${r1(x - 4)} 22H${r1(x + 1)}L${r1(x - 3)} 32L${r1(x + 5)} 18H${x}Z" fill="${p.aHi}"/>`,
       }
     }
+    default:
+      return buildMicroActB(act, sub, g, p)
   }
 }
 
@@ -754,6 +767,8 @@ function buildFullAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette,
         ghostSvg: "", maskCut, back: "", front,
       }
     }
+    default:
+      return buildFullActB(act, sub, g, p)
   }
 }
 
@@ -884,6 +899,7 @@ export const ACT_IDS: readonly ActId[] = [
   "forge", "mend", "surge", "ward",
   "bind", "sever", "seek", "shift",
   "polish", "split", "merge", "wake",
+  ...ACT_B_IDS,
 ]
 export const GROUND_IDS = Object.keys(GROUNDS) as readonly GroundId[]
 export const STATE_IDS: readonly QuestState[] = ["planned", "building", "judge", "live"]

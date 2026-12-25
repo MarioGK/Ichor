@@ -15,6 +15,8 @@ import {
   type QuestState,
   type SubjectId,
 } from "./quest.ts"
+import { LEADER_SUBJECTS_B, SUBJECT_CATALOGUE_B } from "./subjects-b.ts"
+import { ACT_CATALOGUE_B, AVOIDED_PAIRS_B, LEADER_ACTS_B } from "./acts-b.ts"
 
 export interface PieceEntry<T extends string> {
   name: T
@@ -367,6 +369,7 @@ export const SUBJECT_CATALOGUE: Record<SubjectId, PieceEntry<SubjectId>> = {
     avoidWhen: "The quest is about server uptime monitoring (use beacon).",
     near: ["vitality", "fitness", "care", "wellness", "habit", "coracao", "saude", "bem-estar", "habito", "herz", "gesundheit", "pflege", "gewohnheit"],
   },
+  ...SUBJECT_CATALOGUE_B,
 }
 
 export const ACT_CATALOGUE: Record<ActId, PieceEntry<ActId>> = {
@@ -454,6 +457,7 @@ export const ACT_CATALOGUE: Record<ActId, PieceEntry<ActId>> = {
     avoidWhen: "The quest makes an existing loop run faster (use surge).",
     near: ["trigger", "automate", "wake", "launch", "kick off", "disparar", "automatizar", "acordar", "auslosen", "automatisieren", "wecken"],
   },
+  ...ACT_CATALOGUE_B,
 }
 
 export const GROUND_CATALOGUE: Record<GroundId, PieceEntry<GroundId>> = {
@@ -583,6 +587,7 @@ export const AVOIDED_PAIRS: readonly AvoidedPair[] = [
     reason: "Both bolt and surge mean 'speed up'.",
     prefer: "Use the concrete target + surge, or bolt+forge/mend.",
   },
+  ...AVOIDED_PAIRS_B,
 ]
 
 const SUBJECT_SET = new Set<string>(SUBJECT_IDS)
@@ -691,7 +696,7 @@ function scoreCatalogue<T extends string>(
     }
 
     const idTerm = fold(id)
-    if (idTerm.length >= 3) {
+    if (idTerm.length >= 3 && idTerm !== "bar") {
       if (hasTerm(titleFold, titlePad, idTerm)) record(idTerm, 5.5, id)
       else if (hasTerm(goalFold, goalPad, idTerm)) record(idTerm, 2, id)
     }
@@ -788,7 +793,7 @@ export function chooseFor(title: string, goal = ""): AutoChoice | "none" {
 export const LEADER_CATALOGUE = [
   "QUEST SIGIL = subject + act + ground (exact names). State is drawn by Ichor.",
   "",
-  "SUBJECTS (48):",
+  `SUBJECTS (${SUBJECT_IDS.length}):`,
   "Pages: map(atlas/board) slate(phone/touch) grid(table) window(modal/page)",
   "Words: scroll(prompt/rename/copy) quill(questions/wish) book(docs) tag(version) tally(todo/tasks) chronicle(history) thread(chat/reply)",
   "Sound: voice(stt/speech) bell(notify/push) chime(sfx/haptic)",
@@ -798,10 +803,12 @@ export const LEADER_CATALOGUE = [
   "Data & Ops: vault(folder/git dir) anvil(engine/deploy) server(host/ram/cores) crucible(trials/sandbox) bridge(api/mcp) dock(worktree/env)",
   "Flow & Search: gate(links/proxy/boundary) tray(inbox) lens(search/debug) dial(model picker/settings) scale(fair/compare)",
   "People, Value & Life: crown(god/leader/reset) hand(owner move) coin(cost/billing) heart(health/habits)",
+  LEADER_SUBJECTS_B,
   "",
-  "ACTS (12):",
+  `ACTS (${ACT_IDS.length}):`,
   "forge(make new) mend(fix/repair) surge(speed up) ward(protect/guarantee) bind(connect/redirect) sever(TAKE AWAY ONLY: remove/cut/silence)",
   "seek(find/show/review) shift(replace/rename/reset/promote) polish(refine/clearer/nicer) split(divide) merge(unify) wake(trigger/automate)",
+  LEADER_ACTS_B,
   "",
   "GROUNDS (6):",
   "tile(small single-task) hex(system/engine) shield(core user feature/safety) crest(flagship/identity) diamond(review/research) arch(shared/rooms)",
