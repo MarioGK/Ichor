@@ -26,6 +26,7 @@ try {
   const store = await import("../../src/store.ts")
   const rooms = await import("../../src/rooms.ts")
   const { setHabit, removeHabit } = await import("../../src/habits.ts")
+  const { setSchedule } = await import("../../src/schedules.ts")
   type Project = import("../../src/types.ts").Project
   type Quest = import("../../src/types.ts").Quest
   type Leader = import("../../src/types.ts").Leader
@@ -42,6 +43,8 @@ try {
   need(prompts.ABILITIES.folder.includes("skills/<k>/SKILL.md") && !prompts.ABILITIES.folder.includes("god/[<ws>/]INSTRUCTIONS.md|skills"),
     `ABILITIES.folder must keep skills/<k>/SKILL.md unmistakable: ${prompts.ABILITIES.folder}`)
   need(prompts.ABILITIES.leader.includes('"leader":"Name"'), `ABILITIES.leader must describe leader field: ${prompts.ABILITIES.leader}`)
+  need(prompts.ABILITIES.routines.includes('"schedule"') && prompts.ABILITIES.routines.includes("Schedules page"),
+    `ABILITIES.routines must describe schedule changes and the Schedules page rule for own threads: ${prompts.ABILITIES.routines}`)
 
   // 2. FIRST_INSTRUCTIONS vs src/blocks.ts: every form named is one the chat draws, and all FORMS are covered.
   {
@@ -136,6 +139,15 @@ try {
     need(t1.full === true, "First turn must be full.")
     need(t1.message.startsWith(prompts.GOD), "Full turn must start with GOD fixed text.")
     need(t1.told.abilities.join(",") === "routines,remember", `Expected only routines,remember in empty workspace; got ${t1.told.abilities.join(",")}`)
+    for (const schedLabel of [
+      "Schedule memory (Tighten the memory): Every day at 03:00 (",
+      "Schedule learn (Learn): Every day at 03:30 (",
+      "Schedule threads (Clear away threads): Every 6 hours (",
+    ]) {
+      need(t1.message.includes(schedLabel) && t1.message.includes(", on)"), `First turn missing built-in schedule "${schedLabel}":\n${t1.message}`)
+    }
+    need(!!t1.told.routines["schedule:memory"] && !!t1.told.routines["schedule:learn"] && !!t1.told.routines["schedule:threads"],
+      `First turn told.routines must track all 3 schedules: ${JSON.stringify(t1.told.routines)}`)
     for (const absent of ["steer", "leader", "tell", "folder", "room"]) {
       need(!t1.message.includes(`- ${absent}:`), `Unexpected ability ${absent} in empty workspace:\n${t1.message}`)
     }
@@ -228,6 +240,18 @@ try {
     need(t5.message.includes("(cleared)"), `Cleared routing not reported:\n${t5.message}`)
     need(t5.message.includes("Instructions from the folder:") && t5.message.includes("cleared"), `Cleared instructions not reported:\n${t5.message}`)
 
+    // Schedule changes: only changed schedules appear in Routine changes on later turns, never unchanged ones.
+    setSchedule({ id: "memory", tz: "UTC", when: { days: [0, 1, 2, 3, 4, 5, 6], at: "05:00" } })
+    setSchedule({ id: "learn", on: false })
+    const tSched1 = god.buildTurn(store.get("project", p.id)!, undefined, [note1], "", { on: true, folder: "lantern", skills: [] }, t5.told)
+    need(tSched1.message.includes("Routine changes:"), `Schedule changes must appear under Routine changes:\n${tSched1.message}`)
+    need(tSched1.message.includes("Schedule memory (Tighten the memory): Every day at 05:00 (UTC, on)"), `Changed memory schedule missing:\n${tSched1.message}`)
+    need(tSched1.message.includes("Schedule learn (Learn):") && tSched1.message.includes(", off)"), `Changed learn schedule missing:\n${tSched1.message}`)
+    need(!tSched1.message.includes("Schedule threads"), `Unchanged threads schedule must not be resent:\n${tSched1.message}`)
+    const tSched2 = god.buildTurn(store.get("project", p.id)!, undefined, [note1], "", { on: true, folder: "lantern", skills: [] }, tSched1.told)
+    need(!tSched2.message.includes("Routine changes:") && !tSched2.message.includes("Schedule memory"),
+      `Unchanged turn after schedule edit must not repeat schedules:\n${tSched2.message}`)
+
     // 6. Full resend when told is missing (legacy thread or after miss/unreadable answer).
     const tFullAgain = god.buildTurn(store.get("project", p.id)!, undefined, [note1], "", folderSnap, undefined as RunTold | undefined)
     need(tFullAgain.full === true && tFullAgain.message.startsWith(prompts.GOD) && tFullAgain.message.includes('Workspace "Lantern"'),
@@ -248,9 +272,10 @@ try {
     need(r1.message.includes("Folder files only: this turn may not read or save files in the folder (saving is not allowed in rooms)."),
       `Room guest turn missing folder-files-only restriction:\n${r1.message}`)
     need(!r1.message.includes('go into "remember"'), `Room guest turn must not mention remember:\n${r1.message}`)
-    for (const secret of ["Be visual.", "deploy", "Deploy safely.", "OWNER_SECRET_FACT", "OWNER_SECRET_ROUTING", "OWNER_SECRET_HABIT", "folder lantern", "- folder:", "- remember:", "- routines:", "Instructions from the folder:"]) {
+    for (const secret of ["Be visual.", "deploy", "Deploy safely.", "OWNER_SECRET_FACT", "OWNER_SECRET_ROUTING", "OWNER_SECRET_HABIT", "folder lantern", "- folder:", "- remember:", "- routines:", "Instructions from the folder:", "Schedule memory", "Schedule learn", "Schedule threads", "Tighten the memory", "Clear away threads"]) {
       need(!r1.message.includes(secret), `Room turn 1 leaked "${secret}":\n${r1.message}`)
     }
+    need(Object.keys(r1.told.routines).length === 0, `Room turn must keep told.routines empty: ${JSON.stringify(r1.told.routines)}`)
     const r2 = god.buildTurn(store.get("project", p.id)!, room.id, [roomNote], "", { ...folderSnap, general: "CHANGED_PRIVATE_INST" }, r1.told)
     need(!r2.message.includes("- room:") && !r2.message.includes("CHANGED_PRIVATE_INST"), `Room turn 2 repeated room ability or leaked changed instructions:\n${r2.message}`)
 
@@ -261,7 +286,7 @@ try {
       `Owner room turn asking to remember must get remember ability:\n${rOwner.message}`)
     need(rOwner.message.includes('Folder files only: this turn may not read or save files in the folder (saving is not allowed in rooms). Plain lasting facts still go into "remember".'),
       `Owner room turn must clarify folder files only and remember still works:\n${rOwner.message}`)
-    for (const secret of ["Be visual.", "OWNER_SECRET_FACT", "OWNER_SECRET_ROUTING", "OWNER_SECRET_HABIT", "- folder:", "- routines:"]) {
+    for (const secret of ["Be visual.", "OWNER_SECRET_FACT", "OWNER_SECRET_ROUTING", "OWNER_SECRET_HABIT", "- folder:", "- routines:", "Schedule memory", "Schedule learn", "Schedule threads"]) {
       need(!rOwner.message.includes(secret), `Owner room turn leaked "${secret}":\n${rOwner.message}`)
     }
     const fakeRun = { server: "local", thread: "thr-room", link: "t3://test/thr-room", model: models.god, started: Date.now() }

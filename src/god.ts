@@ -10,13 +10,14 @@ import * as prompts from "./prompts.ts"
 import { proofLine } from "./proven.ts"
 import { act, add, bring, clean, list, patient, post, tellChat, tellRun, type KeptRun } from "./quests.ts"
 import { exact, snippet } from "./reply.ts"
+import { ensureDefaults, runNow, SCHEDULE_IDS, setSchedule } from "./schedules.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { allowed, place } from "./servers.ts"
 import { line as statusLine, say, stateWord } from "./status.ts"
 import { all, get, newId, save } from "./store.ts"
 import { applyWakeAnswer, fallbackAsk, formatWakeNote, isWakeActive, writeWakeFiles } from "./stuck.ts"
 import * as t3 from "./t3.ts"
-import type { AbilityKey, FollowUp, Fresh, Message, PendingFollow, Project, Quest, RefusedSave, ReplyRef, Run, RunTold, RunTurn, SavedFile, TurnDone } from "./types.ts"
+import type { AbilityKey, FollowUp, Fresh, Message, PendingFollow, Project, Quest, RefusedSave, ReplyRef, Run, RunTold, RunTurn, SavedFile, ScheduleId, TurnDone, When } from "./types.ts"
 import { checkWhen, readWhen, sayWhen } from "./when.ts"
 
 if (process.env.ICHOR_DEV && prompts.GOD.length > prompts.GOD_LIMIT) {
@@ -266,6 +267,103 @@ export function startFresh(x: { project?: string; room?: string; after: string; 
     memory: nextMemory,
   } as Kept)
   return line
+}
+
+const SCHEDULE_NAMES: Record<ScheduleId, string> = {
+  memory: "Tighten the memory",
+  learn: "Learn",
+  threads: "Clear away threads",
+}
+
+function canChangeSchedules(room: string | undefined, notes: Note[]): boolean {
+  return !room
+    && !notes.some(guest)
+    && !notes.some(otherGodNote)
+    && !notes.some(m => !!m.habit)
+    && !notes.some(m => !!m.wake)
+}
+
+function addSchedulesToRoutines(routineMap: Record<string, string>) {
+  for (const s of ensureDefaults()) {
+    routineMap[`schedule:${s.id}`] = `Schedule ${s.id} (${SCHEDULE_NAMES[s.id]}): ${sayWhen(s.when)} (${s.tz}, ${s.on ? "on" : "off"})`
+  }
+}
+
+function applySchedules(p: Project, first: Note, raw: unknown, turn: RunTurn): boolean {
+  let idx = 0
+  let noticed = false
+  let addedDone = false
+  for (const x of list(raw, 10)) {
+    idx++
+    if (!x || typeof x !== "object" || Array.isArray(x)) {
+      tellChat(`schedule-bad-${first.id}-${idx}`, p.id, "I could not read that schedule change. Use memory, learn or threads.")
+      noticed = true
+      continue
+    }
+    const rawName = clean(x.name, 60)
+    const id = rawName.toLowerCase() as ScheduleId
+    if (!rawName || !(SCHEDULE_IDS as readonly string[]).includes(id)) {
+      const label = rawName ? `"${rawName}"` : "(missing)"
+      tellChat(`schedule-bad-${first.id}-${idx}`, p.id, `There is no schedule named ${label}. Use memory, learn or threads.`)
+      noticed = true
+      continue
+    }
+    const hasWhen = x.when !== undefined && x.when !== null && !(typeof x.when === "string" && !x.when.trim())
+    let when: When | undefined
+    if (hasWhen) {
+      const rawWhen = typeof x.when === "string" ? clean(x.when, 200) : String(x.when).slice(0, 200)
+      const parsed = typeof x.when === "string" ? readWhen(rawWhen) : undefined
+      if (!parsed) {
+        tellChat(`schedule-when-${first.id}-${idx}`, p.id, `I could not read when to run ${SCHEDULE_NAMES[id]} ("${rawWhen}"). Change it on the Schedules page.`)
+        noticed = true
+        continue
+      }
+      const err = checkWhen(parsed.when)
+      if (err) {
+        tellChat(`schedule-when-${first.id}-${idx}`, p.id, `I did not change ${SCHEDULE_NAMES[id]}: ${err}`)
+        noticed = true
+        continue
+      }
+      when = parsed.when
+    }
+    const on = typeof x.on === "boolean" ? x.on : undefined
+    const run = x.run === true
+    if (when !== undefined || on !== undefined) {
+      const parts = [...(when ? [sayWhen(when)] : []), ...(on !== undefined ? [on ? "on" : "off"] : [])]
+      const setKey = `${id}: ${parts.join(", ")}`
+      if (!(turn.done.schedules ?? []).includes(setKey)) {
+        try {
+          setSchedule({ id, ...(on !== undefined && { on }), ...(when && { when }) })
+          turn.done.schedules = [...(turn.done.schedules ?? []), setKey]
+          addedDone = true
+        } catch (e) {
+          const why = clean(e instanceof Error ? e.message : String(e), 240) || "could not update schedule"
+          tellChat(`schedule-err-${first.id}-${idx}`, p.id, `I did not change ${SCHEDULE_NAMES[id]}: ${why}`)
+          noticed = true
+          continue
+        }
+      }
+    }
+    if (run) {
+      const runKey = `${id}: run now`
+      if (!(turn.done.schedules ?? []).includes(runKey)) {
+        try {
+          runNow(id)
+          turn.done.schedules = [...(turn.done.schedules ?? []), runKey]
+          addedDone = true
+        } catch (e) {
+          const why = clean(e instanceof Error ? e.message : String(e), 240) || "could not start right now"
+          tellChat(`schedule-run-${first.id}-${idx}`, p.id, `Could not run ${SCHEDULE_NAMES[id]} now: ${why}`)
+          noticed = true
+        }
+      }
+    }
+  }
+  if (addedDone) {
+    const cur = get("message", first.id) as Note | undefined
+    if (cur) save("message", { ...cur, done: mergeTurnDone(cur.done, { schedules: turn.done.schedules }) } as Note)
+  }
+  return noticed || addedDone
 }
 
 function saveForbiddenWhy(room: string | undefined, notes: Note[], folderOn?: boolean): string | undefined {
@@ -545,6 +643,7 @@ export function buildTurn(
 
   const routineMap: Record<string, string> = {}
   if (!inRoom) {
+    addSchedulesToRoutines(routineMap)
     for (const h of all("habit").filter(h => h.project === p.id)) {
       routineMap[h.id] = `${sayWhen(h.when)} (${h.tz}${h.on ? "" : ", off"}): ${h.text.slice(0, 200)}`
     }
@@ -577,7 +676,7 @@ export function buildTurn(
     if (qInfo.hasOpen) possible.push("steer")
     if (activeLeaders.length > 0) possible.push("leader")
     if (Object.keys(godMap).length > 0) possible.push("tell")
-    if (trusted && !inRoom && !notes.some(m => !!m.habit)) possible.push("routines")
+    if (canChangeSchedules(room, notes)) possible.push("routines")
     if (trusted) possible.push("remember")
     if (maySave) possible.push("folder")
     if (inRoom) possible.push("room")
@@ -931,6 +1030,7 @@ type Answer = {
   remember?: unknown
   tell?: unknown
   routines?: unknown
+  schedule?: unknown
   save?: unknown
   read?: unknown
   fix?: unknown
@@ -1052,6 +1152,7 @@ function formatTurnDone(done: TurnDone): string {
   for (const f of done.saved ?? []) lines.push(`- Saved: ${f.path}`)
   for (const r of done.remember ?? []) lines.push(`- Remembered: ${r}`)
   for (const h of done.routines ?? []) lines.push(`- Routine: ${h}`)
+  for (const sc of done.schedules ?? []) lines.push(`- Schedule: ${sc}`)
   for (const t of done.tell ?? []) lines.push(`- Told ${t.god}: ${t.text.slice(0, 120)}`)
   return lines.join("\n")
 }
@@ -1072,6 +1173,7 @@ function dedupGuard(done: TurnDone): TurnDone | undefined {
     ...(done.saveKeys?.length && { saveKeys: [...done.saveKeys] }),
     ...(done.remember?.length && { remember: [...done.remember] }),
     ...(done.routines?.length && { routines: [...done.routines] }),
+    ...(done.schedules?.length && { schedules: [...done.schedules] }),
     ...(done.tell?.length && { tell: [...done.tell] }),
   }
   return Object.keys(out).length ? out : undefined
@@ -1100,6 +1202,9 @@ function mergeTurnDone(a: TurnDone | undefined, b: TurnDone | undefined): TurnDo
 
   const routines = [...new Set([...(a?.routines ?? []), ...(b?.routines ?? [])])]
   if (routines.length) out.routines = routines
+
+  const schedules = [...new Set([...(a?.schedules ?? []), ...(b?.schedules ?? [])])]
+  if (schedules.length) out.schedules = schedules
 
   const tell = [...(a?.tell ?? [])]
   for (const t of b?.tell ?? []) {
@@ -1827,6 +1932,8 @@ function applyStep(
     }
   }
 
+  const scheduleActivity = canChangeSchedules(room, notePool) && applySchedules(p, first, a.schedule, turn)
+
   // 7. Apply tell to other Gods at once (deduplicated across steps).
   const hops = 1 + Math.max(0, ...notePool.map(m => m.hops ?? 0))
   if (trusted) for (const x of list(a.tell, 4)) {
@@ -1904,7 +2011,7 @@ function applyStep(
   if (!saveStrippedReply) {
     for (const s of said) {
       if (closed.has(s.m.id)) continue
-      if (s.kind === "answer" && (reply || (turn.done.saved?.length ?? 0) > 0 || turn.refused.length > 0 || !!readFailedWhy)) {
+      if (s.kind === "answer" && (reply || (turn.done.saved?.length ?? 0) > 0 || turn.refused.length > 0 || !!readFailedWhy || scheduleActivity)) {
         doneNote(s.m, "answer", undefined, undefined, reQuestOf(s.m)?.id ?? s.m.re?.quest)
       }
     }

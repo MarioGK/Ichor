@@ -27,13 +27,13 @@ export const GOD = `God; never edit code. Close all notes. Wish->quest each. Rev
 
 /** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
 export const ABILITIES: Record<AbilityKey, string> = {
-  steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop","text":""}] (note "steer", quest:N).`,
-  leader: `- leader: add "leader":"Name" in quests[] when a Leader is named.`,
-  tell: `- tell: "tell":[{"god":"Name","text":""}] for another God (note "answer").`,
-  routines: `- routines: "routines":[{"when":"English","text":""}] for repeating wishes only (note "answer").`,
-  remember: `- remember: "remember":["fact"] for plain lasting facts (note "answer").`,
-  folder: `- folder: "save":[{"file":"","why":""}+"add"|"text"|"old"+"new"] (how-to, not facts; say path), "read":["path|dir"]. Paths: skills/<k>/SKILL.md (--- name: <k>, description ---), god/INSTRUCTIONS.md, god/<ws>/INSTRUCTIONS.md.`,
-  room: `- room: Guests read here; say nothing from owner's chat or folder.`,
+  steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop","text":""}] note:"steer",quest:N`,
+  leader: `- leader: "leader":"Name" in quests[] if named`,
+  tell: `- tell: "tell":[{"god":"Name","text":""}] ->God; note:"answer"`,
+  routines: `- routines: "routines":[{"when":"English","text":""}] repeating; "schedule":[{"name":"memory|learn|threads"}+"when":"English","on":true,"run":true] own threads: Schedules page only; note:"answer"`,
+  remember: `- remember: "remember":["fact"] plain lasting facts; note:"answer"`,
+  folder: `- folder: "save":[{"file":"","why":""}+"add"|"text"|"old"+"new"] how-to,not facts;say path;"read":["path|dir"]. skills/<k>/SKILL.md (---name:<k>,description---), god/[<ws>/]INSTRUCTIONS.md`,
+  room: `- room: Guests here; hide owner chat/folder`,
 }
 
 export const ABILITIES_ORDER: readonly AbilityKey[] = ["steer", "leader", "tell", "routines", "remember", "folder", "room"]
