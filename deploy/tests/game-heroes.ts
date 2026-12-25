@@ -1100,7 +1100,7 @@ try {
     need(expandedRows >= 1, "Clicking a History SVG chart bar must expand that quest row in the table")
     await p.close()
   }
-  console.log("Interactive browser tests passed (240px Hero, ArrowDown flip, 72-being picker, quiet Forget, Tavern send, 3-up Trophy shelves + Sheet, History SVG tooltip+click).")
+  console.log("Interactive browser tests passed (240px Hero, ArrowDown flip, every-being picker, quiet Forget, Tavern send, 3-up Trophy shelves + Sheet, History SVG tooltip+click).")
 
   // 2c. 60-quest performance test under 4x CPU throttling
   {

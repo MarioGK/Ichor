@@ -493,7 +493,7 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
 
     // 1. Sign in via /open/<key> and check dark mode rail + fallback + chosen row (--raise).
     await nav(`${baseUrl}/open/${key}`)
-    await waitFor(`document.querySelector(".rail .row-chat")`, "rail rows loaded")
+    await waitFor(`document.querySelector(".rail .mn-row")`, "rail rows loaded")
     await nav(`${baseUrl}/#w/w-obsidian/chat`)
     await waitFor(`(() => {
       const imgs = [...document.querySelectorAll(".rail .logo-tile img")];
@@ -503,10 +503,10 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
 
     const darkRail = await cdp.eval<Record<string, { kind: string; plate: string | null; current: boolean }>>(`(() => {
       const out = {};
-      for (const btn of document.querySelectorAll(".rail .row-chat")) {
-        const name = btn.querySelector("b")?.textContent?.trim() || "";
+      for (const btn of document.querySelectorAll(".rail .mn-row")) {
+        const name = btn.querySelector(".mn-row-name")?.textContent?.trim() || "";
         const tile = btn.querySelector(".logo-tile");
-        const sigil = btn.querySelector("svg.sigil");
+        const sigil = btn.querySelector("svg.sigil, .gk-sigil");
         out[name] = {
           kind: tile ? "logo" : sigil ? "sigil" : "none",
           plate: tile?.getAttribute("data-plate") ?? null,
@@ -524,7 +524,7 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
 
     // Check chat head, board head, and no logo inside .face.
     const headCheck = await cdp.eval<{ chatHead: boolean; boardHead: string | null; logoInFace: number }>(`({
-      chatHead: !!document.querySelector(".chatpane .bar-top .logo-tile img"),
+      chatHead: !!document.querySelector(".chatpane .gchat-head .logo-tile img"),
       boardHead: document.querySelector("aside .bar-top .board-brand")?.getAttribute("aria-label") ?? null,
       logoInFace: document.querySelectorAll(".face .logo-tile").length,
     })`)
@@ -537,8 +537,8 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     await waitFor(`document.querySelector("aside .bar-top .board-brand")?.getAttribute("aria-label") === "Amber"`, "Amber board open")
     await Bun.sleep(200)
     const godInChat = await cdp.eval<{ has: boolean; isLogo: boolean }>(`(() => {
-      const img = document.querySelector(".msg[data-from=god] img.sigil");
-      return { has: !!img, isLogo: !!img && (img.getAttribute("src") || "").includes("/logo/") };
+      const own = document.querySelector(".gchat-msg[data-from=god] .gchat-msg-author .gk-sigil");
+      return { has: !!own, isLogo: !!own && /\\/logo\\//.test(own.innerHTML) };
     })()`)
     need(godInChat.has && !godInChat.isLogo, `God in chat must keep its own sigil: ${JSON.stringify(godInChat)}`)
 
@@ -547,13 +547,15 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
 
     // 2. Live switch to light mode (prefers-color-scheme: light) without reloading.
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] })
-    await Bun.sleep(250)
+    // The plates follow the theme a moment later, longer on a busy machine.
+    await waitFor(`[...document.querySelectorAll(".rail .mn-row")].some(b => b.querySelector(".mn-row-name")?.textContent?.trim() === "Obsidian" && b.querySelector(".logo-tile") && !b.querySelector(".logo-tile").hasAttribute("data-plate"))`, "light plates")
+    await Bun.sleep(100)
     const lightRail = await cdp.eval<Record<string, { kind: string; plate: string | null }>>(`(() => {
       const out = {};
-      for (const btn of document.querySelectorAll(".rail .row-chat")) {
-        const name = btn.querySelector("b")?.textContent?.trim() || "";
+      for (const btn of document.querySelectorAll(".rail .mn-row")) {
+        const name = btn.querySelector(".mn-row-name")?.textContent?.trim() || "";
         const tile = btn.querySelector(".logo-tile");
-        const sigil = btn.querySelector("svg.sigil");
+        const sigil = btn.querySelector("svg.sigil, .gk-sigil");
         out[name] = { kind: tile ? "logo" : sigil ? "sigil" : "none", plate: tile?.getAttribute("data-plate") ?? null };
       }
       return out;
@@ -570,27 +572,27 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     // 3. Check Tavern (God keeps sigil), NewRoom list, Room board, Quest pages, History, Room settings, Search.
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] })
     await nav(`${baseUrl}/#w/w-amber/tavern`)
-    await waitFor(`document.querySelector(".tavern [data-kind=god] img.sigil")`, "Tavern God sigil rendered")
-    const godInTavern = await cdp.eval<boolean>(`!(document.querySelector(".tavern [data-kind=god] img.sigil")?.getAttribute("src") || "").includes("/logo/")`)
+    await waitFor(`document.querySelector(".gh-said-row[data-kind=god] img")`, "Tavern God sigil rendered")
+    const godInTavern = await cdp.eval<boolean>(`!(document.querySelector(".gh-said-row[data-kind=god] img")?.getAttribute("src") || "").includes("/logo/")`)
     need(godInTavern, "God in tavern must keep its own sigil")
 
     // NewRoom workspace list in rail
     await cdp.eval(`document.querySelector('button[aria-label="New room"]').click()`)
-    await waitFor(`document.querySelectorAll(".rail fieldset .check .logo-tile img").length >= 3`, "NewRoom shows small workspace logos")
+    await waitFor(`document.querySelectorAll(".rail fieldset .mn-check .logo-tile img").length >= 3`, "NewRoom shows small workspace logos")
     await cdp.eval(`document.querySelector('button[aria-label="New room"]').click()`)
 
     // Room board quest cards
     await nav(`${baseUrl}/#r/r-guild/board`)
-    await waitFor(`document.querySelectorAll(".quest-space .logo-tile img").length >= 2`, "Room quest cards show workspace logos")
+    await waitFor(`document.querySelectorAll(".gb-space .logo-tile img").length >= 2`, "Room quest cards show workspace logos")
 
     // Quest page from room & from workspace
     await nav(`${baseUrl}/#r/r-guild/quest/q-room-1`)
-    await waitFor(`document.querySelector(".qp-crumb .logo-tile img")`, "Quest page from room shows workspace logo")
-    const qpRoomSrc = await cdp.eval<string>(`document.querySelector(".qp-crumb .logo-tile img")?.getAttribute("src") || ""`)
+    await waitFor(`document.querySelector(".gq-crumb .logo-tile img")`, "Quest page from room shows workspace logo")
+    const qpRoomSrc = await cdp.eval<string>(`document.querySelector(".gq-crumb .logo-tile img")?.getAttribute("src") || ""`)
     need(qpRoomSrc.includes("/logo/w-amber/"), `Quest page from room must show quest workspace logo, got ${qpRoomSrc}`)
 
     await nav(`${baseUrl}/#w/w-obsidian/quest/q-obs-1`)
-    await waitFor(`document.querySelector(".qp-crumb .logo-tile img")`, "Quest page shows workspace logo in crumb")
+    await waitFor(`document.querySelector(".gq-crumb .logo-tile img")`, "Quest page shows workspace logo in crumb")
 
     // History page head
     await nav(`${baseUrl}/#w/w-amber/history`)
@@ -603,19 +605,19 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     // Search hits: workspace hit gets logo, room hit keeps room name only
     await nav(`${baseUrl}/#w/w-amber/chat`)
     await Bun.sleep(100)
-    await cdp.eval(`document.querySelector(".search-trigger").click()`)
-    await waitFor(`document.querySelector(".search-input")`, "Search panel opened")
+    await cdp.eval(`document.querySelector(".sr-trigger").click()`)
+    await waitFor(`document.querySelector(".sr-input")`, "Search panel opened")
     await cdp.eval(`(() => {
-      const inp = document.querySelector(".search-input");
+      const inp = document.querySelector(".sr-input");
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
       setter.call(inp, "skylight");
       inp.dispatchEvent(new Event("input", { bubbles: true }));
     })()`)
-    await waitFor(`document.querySelectorAll(".search-hit").length >= 2`, "Search hits arrived")
+    await waitFor(`document.querySelectorAll(".sr-hit").length >= 2`, "Search hits arrived")
     const searchCheck = await cdp.eval<{ wsWithLogo: number; roomWithLogo: number; roomTextOnly: number }>(`(() => {
       let wsWithLogo = 0, roomWithLogo = 0, roomTextOnly = 0;
-      for (const hit of document.querySelectorAll(".search-hit")) {
-        const place = hit.querySelector(".search-hit-place");
+      for (const hit of document.querySelectorAll(".sr-hit")) {
+        const place = hit.querySelector(".sr-hit-place");
         const text = place?.textContent?.trim() || "";
         const hasLogo = !!place?.querySelector(".logo-tile, svg.sigil");
         if (text === "Guild Hall") { if (hasLogo) roomWithLogo++; else roomTextOnly++; }
@@ -624,7 +626,7 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
       return { wsWithLogo, roomWithLogo, roomTextOnly };
     })()`)
     need(searchCheck.wsWithLogo >= 1 && searchCheck.roomWithLogo === 0 && searchCheck.roomTextOnly >= 1, `Search hit logo check failed: ${JSON.stringify(searchCheck)}`)
-    await cdp.eval(`document.querySelector(".search-close").click()`)
+    await cdp.eval(`[...document.querySelectorAll(".sr-head button")].find(b => b.textContent?.trim() === "Close").click()`)
 
     // 4. Settings Logo section: previews, exact 36x36 choice tiles, refusal, and all 4 choices + reload persistence.
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 980, height: 780, deviceScaleFactor: 2, mobile: false })
@@ -705,7 +707,7 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] })
     await nav(`${baseUrl}/#menu`)
-    await waitFor(`document.querySelector(".rail .row-chat")`, "390px rail dark")
+    await waitFor(`document.querySelector(".rail .mn-row")`, "390px rail dark")
     await Bun.sleep(200)
     const phoneRailDark = join(tmp, "phone-rail-dark.png")
     if (writeShots) await cdp.shot(phoneRailDark)
@@ -716,7 +718,7 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     const phoneTabs = await cdp.eval<{ overflowX: boolean; tabWrap: boolean; brandW: number }>(`(() => {
       const header = document.querySelector("aside .bar-top");
       const brand = document.querySelector("aside .bar-top .board-brand");
-      const tabs = [...document.querySelectorAll("aside .tabs button")];
+      const tabs = [...document.querySelectorAll("aside .gb-topbar-tabs button")];
       const tops = new Set(tabs.map(t => Math.round(t.getBoundingClientRect().top)));
       return {
         overflowX: header.scrollWidth > header.clientWidth + 1,
@@ -730,13 +732,13 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
 
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] })
     await nav(`${baseUrl}/#r/r-guild/board`)
-    await waitFor(`document.querySelectorAll(".quest-space .logo-tile img").length >= 2`, "390px room board light")
+    await waitFor(`document.querySelectorAll(".gb-space .logo-tile img").length >= 2`, "390px room board light")
     await Bun.sleep(200)
     const phoneRoomLight = join(tmp, "phone-room-light.png")
     if (writeShots) await cdp.shot(phoneRoomLight)
 
     await nav(`${baseUrl}/#menu`)
-    await waitFor(`document.querySelector(".rail .row-chat")`, "390px rail light")
+    await waitFor(`document.querySelector(".rail .mn-row")`, "390px rail light")
     await Bun.sleep(200)
     const phoneRailLight = join(tmp, "phone-rail-light.png")
     if (writeShots) await cdp.shot(phoneRailLight)

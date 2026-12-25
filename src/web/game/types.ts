@@ -1,5 +1,7 @@
 /** What every page of Ichor can say at a glance. Made in one place (glance.ts) from real data, drawn by the parts in kit.tsx. */
 
+import type { ActId, GroundId, SubjectId } from "./sigil/quest.ts"
+
 export type Tone = "run" | "you" | "wait" | "done" | "bad" | "calm"
 
 /** A button. `say` is what it does in one or two words, `tip` one plain sentence about what happens then. */
@@ -21,6 +23,8 @@ export type QuestGlance = {
   id: string; n: number; title: string
   /** What the owner gets, one sentence without any word of a programmer. */
   gets: string
+  /** The picture that the Leader chose for it. Without one the title decides. */
+  sigil?: { subject: SubjectId; act: ActId; ground: GroundId }
   tone: Tone
   /** The state in two or three words: "Being built", "Angel, round 2", "Live". */
   state: string

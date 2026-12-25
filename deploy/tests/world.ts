@@ -292,9 +292,9 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   need(idxLantern > 0 && idxAtlas > 0 && idxLantern < idxAtlas, "God needing owner (Lantern) must appear above quiet/running-only God (Atlas)")
   need(menuHtml.includes("need you"), "Menu must show truthful needs-you sentence")
   const idxServers = menuHtml.indexOf(">Servers<")
-  const idxQuota = menuHtml.indexOf('data-slot="quota"')
+  const idxQuota = menuHtml.indexOf(">Quota<")
   const idxSettings = menuHtml.indexOf(">Settings<")
-  need(idxServers > 0 && idxQuota > idxServers && idxSettings > idxQuota, "Quota slot must sit strictly between Servers and Settings")
+  need(idxServers > 0 && idxQuota > idxServers && idxSettings > idxQuota, "Quota entry must sit strictly between Servers and Settings")
 
   // 2b. Menu guest isolation: no Gods section, no Servers, no Quota, only Rooms + Settings
   const guestLive: State = {
@@ -308,18 +308,18 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
     now: NOW,
   }))
   need(!guestMenuHtml.includes(">Gods<"), "Guest menu must not show Gods section")
-  need(!guestMenuHtml.includes('data-slot="quota"'), "Guest menu must not show Quota")
+  need(!guestMenuHtml.includes(">Quota<"), "Guest menu must not show Quota")
   need(!guestMenuHtml.includes(">Servers<"), "Guest menu must not show Servers")
   need(guestMenuHtml.includes("Design &amp; Ship"), "Guest menu must show shared room")
 
-  // 2c. PhoneBar: owner gets 3 tabs (Gods, God, Quests; no duplicate Servers/Search) and 4 when Inbox is wired; guest gets 3 tabs
+  // 2c. PhoneBar: owner gets 4 tabs in a workspace (Gods, Map, God, Quests; no duplicate Servers/Search) and one more when Inbox is wired; guest gets 3 tabs
   const ownerBar = renderToStaticMarkup(createElement(PhoneBar, {
     route: { at: "w", id: "lantern", view: "chat", quest: "" },
     view: "chat",
     project: live.project.find(p => p.id === "lantern"),
     live,
   }))
-  need(ownerBar.includes('data-cols="3"'), "Owner phone bar must have 3 tabs until Inbox (Q17) is wired")
+  need(ownerBar.includes('data-cols="4"') && ownerBar.includes(">Map<"), "Owner phone bar must have 4 tabs, the Map among them")
   need(!ownerBar.includes("Servers") && !ownerBar.includes("Search"), "Phone bar must not duplicate Servers or Search from Menu")
 
   const ownerBarWithInbox = renderToStaticMarkup(createElement(PhoneBar, {
@@ -330,7 +330,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
     onOpenInbox: () => {},
     inboxCount: 2,
   }))
-  need(ownerBarWithInbox.includes('data-cols="4"') && ownerBarWithInbox.includes("Inbox"), "Phone bar supports 4th Inbox tab when wired")
+  need(ownerBarWithInbox.includes('data-cols="5"') && ownerBarWithInbox.includes("Inbox"), "Phone bar supports the Inbox tab when wired")
 
   const guestBar = renderToStaticMarkup(createElement(PhoneBar, {
     route: { at: "r", id: "r-design", view: "chat", quest: "" },

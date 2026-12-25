@@ -1291,11 +1291,18 @@ a.gchat-sline-text {
   gap: 6px;
   padding: 5px 8px;
   border-radius: 2px;
-  border: 1px solid var(--done-border);
-  background: var(--done-soft);
-  color: var(--done-ink);
+  border: 1px solid var(--seam);
+  background: var(--plate);
+  color: var(--text);
   font-size: 12px;
   line-height: 1.35;
+}
+
+/* Green only when every proof was run by Ichor itself and passed. */
+.gchat-proof-list[data-proven] .gchat-proof-item {
+  border-color: var(--done-border);
+  background: var(--done-soft);
+  color: var(--done-ink);
 }
 
 .gchat-qfold-history {

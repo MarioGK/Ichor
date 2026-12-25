@@ -241,9 +241,14 @@ export function pickQuestSigil(q: {
   subject?: SubjectId
   act?: ActId
   ground?: GroundId
+  /** What the Leader chose. It wins over what the title says. */
+  sigil?: { subject: SubjectId; act: ActId; ground: GroundId }
   sigilState?: SigilQuestState
 }): QuestSigilSpec {
-  // Only the title counts: every page knows it, so a quest has the same picture everywhere.
+  if (q.sigil && SUBJECT_IDS.includes(q.sigil.subject) && ACT_IDS.includes(q.sigil.act) && GROUND_IDS.includes(q.sigil.ground)) {
+    return { ...q.sigil, state: q.sigilState ?? toneToSigilState(q.tone, q.state) }
+  }
+  // Else only the title counts: every page knows it, so a quest has the same picture everywhere.
   const auto = q.subject && q.act && q.ground ? "none" : chooseFor(q.title ?? "")
   const picked = auto !== "none" ? auto : undefined
   // Nearly every wish names the God, so that word says nothing about it.
@@ -866,6 +871,7 @@ export type SigilFrameProps = {
     gets?: string
     tone?: Tone
     state?: string
+    sigil?: QuestGlance["sigil"]
     sigilState?: SigilQuestState
   }
   /** Optional leader/being identifier (name or 1-based index) for beingSvg. */

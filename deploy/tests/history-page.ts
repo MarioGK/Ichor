@@ -210,8 +210,9 @@ function checkAllBarsAddUp(html: string, expectedBars: number, label: string) {
   need(html.includes('role="columnheader"') && html.includes('role="rowheader"') && html.includes('role="cell"'), "Missing restored ARIA table roles.")
 
   // Still-running quest comes first and is marked as such
-  const runIdx = html.indexOf("Currently running quest")
-  const fullIdx = html.indexOf("Full quest with all five retry causes")
+  const table = html.slice(html.indexOf("<table"))
+  const runIdx = table.indexOf("Currently running quest")
+  const fullIdx = table.indexOf("Full quest with all five retry causes")
   need(runIdx > 0 && fullIdx > runIdx, "Still-running quest must appear before finished quests.")
   need(html.includes("Still running"), "Still-running quest must be marked as still running.")
   need(html.includes("Stopped"), "Stopped quest must be marked as stopped.")

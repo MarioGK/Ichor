@@ -12,7 +12,9 @@ import { memo, useEffect, useId, useMemo, useRef, useState, type RefObject } fro
 import type { Finding, Project, Quest, Room, Run, Shot, Task } from "../../types.ts"
 import { feel } from "../effects/feel.ts"
 import { triggerMoment } from "../effects/stage.ts"
+import { provenCount, provenRows } from "../../proven.ts"
 import { Markdown } from "../markdown.tsx"
+import { proofShotIds } from "../proof.tsx"
 import { isShortCheck, safeLink, span } from "../ui.tsx"
 import { formatModel } from "../way.tsx"
 import { svgUrl, useSubject } from "./art.tsx"
@@ -73,7 +75,7 @@ export function questSigilRecipe(
     : q.state === "posted" || q.state === "planning" || q.state === "asking" ? "planned"
     : "building"
 
-  return pickQuestSigil({ id: q.id, n: q.n, title: q.title, sigilState: state })
+  return pickQuestSigil({ id: q.id, n: q.n, title: q.title, sigil: q.plan?.sigil, sigilState: state })
 }
 
 /** Renders a Quest's own forged compositional SVG sigil cleanly in dark or light theme. */
@@ -398,13 +400,27 @@ function JudgeBossStage({
   )
 }
 
+/** Green means Ichor itself ran the proofs and all passed; the Angel's own words never are. */
+function ichorProved(q: Quest, tasks: Task[]): boolean {
+  const { proven, all } = provenCount(provenRows(q, tasks))
+  return all > 0 && proven === all
+}
+
+/** The quest's pictures without those a proof row on the same page already shows. */
+export function otherShots(q: Quest, tasks: Task[]): Shot[] {
+  const shown = proofShotIds(q, tasks)
+  return (q.shots ?? []).filter(s => !shown.has(s.id))
+}
+
 /** Short row of Judge round faces (judgeSign from sigil/world.ts) with inline verdict & proof. */
 function JudgeRoundFaces({
   rounds,
+  proven,
   guest,
   now,
 }: {
   rounds: JudgeRound[]
+  proven: boolean
   guest?: boolean
   now?: number
 }) {
@@ -522,7 +538,7 @@ function JudgeRoundFaces({
           {active.verdict === "passed" && active.evidence?.length ? (
             <div className="jf-proof-list">
               {active.evidence.map((ev, i) => (
-                <ProofEntry key={i} text={ev} passed />
+                <ProofEntry key={i} text={ev} passed={proven} />
               ))}
             </div>
           ) : active.verdict === "passed" ? (
@@ -729,7 +745,8 @@ export const VictoryHero = memo(function VictoryHero({
   )
 
   const evidenceList = q.evidence?.filter(Boolean) ?? []
-  const shotList = q.shots ?? []
+  const shotList = otherShots(q, tasks)
+  const proven = ichorProved(q, tasks)
 
   return (
     <Plate
@@ -787,14 +804,14 @@ export const VictoryHero = memo(function VictoryHero({
         </div>
       )}
 
-      {/* Proof right in place: pictures + passed command output (green ONLY on passed proof!) */}
+      {/* Proof right in place: pictures + what the Angel saw (green ONLY when Ichor ran the proofs!) */}
       {(shotList.length > 0 || evidenceList.length > 0) && (
         <div className="jf-v-proof" data-target="evidence">
           {shotList.length > 0 && <ProofShots shots={shotList} label="" />}
           {evidenceList.length > 0 && (
             <div className="jf-proof-list">
               {evidenceList.map((ev, i) => (
-                <ProofEntry key={i} text={ev} passed />
+                <ProofEntry key={i} text={ev} passed={proven} />
               ))}
             </div>
           )}
@@ -804,7 +821,7 @@ export const VictoryHero = memo(function VictoryHero({
       {/* Short row of Judge round faces */}
       {rounds.length > 0 && (
         <div className="jf-v-rounds" data-target="rounds">
-          <JudgeRoundFaces rounds={rounds} guest={guest} now={now} />
+          <JudgeRoundFaces rounds={rounds} proven={ichorProved(q, tasks)} guest={guest} now={now} />
         </div>
       )}
 
@@ -956,7 +973,8 @@ export const JudgeFight = memo(function JudgeFight({
 
   const bossState: JudgeState = passed ? "beaten" : judging || openMust.length > 0 ? "fighting" : "waiting"
   const evidenceList = q.evidence?.filter(Boolean) ?? []
-  const judgeShots = q.shots ?? []
+  const judgeShots = otherShots(q, tasks)
+  const proven = passed && ichorProved(q, tasks)
   const hasProof = evidenceList.length > 0 || judgeShots.length > 0
 
   const tone: Tone =
@@ -1028,7 +1046,7 @@ export const JudgeFight = memo(function JudgeFight({
           <h2 className="jf-headline">{headline}</h2>
           <p className="jf-subline">{subline}</p>
 
-          {rounds.length > 0 && <JudgeRoundFaces rounds={rounds} guest={guest} now={now} />}
+          {rounds.length > 0 && <JudgeRoundFaces rounds={rounds} proven={ichorProved(q, tasks)} guest={guest} now={now} />}
 
           {passed && q.look && (
             <div className="jf-moment" data-target="built">
@@ -1141,9 +1159,9 @@ export const JudgeFight = memo(function JudgeFight({
             }}
           >
             <span className="gk-done-left">
-              <Glyph name="check" size={14} className={passed ? "jf-proof-ok" : undefined} />
+              <Glyph name="check" size={14} className={proven ? "jf-proof-ok" : undefined} />
               <span>What the Angel tried</span>
-              <span className="gk-tab-count" data-tone={passed ? "done" : "calm"}>
+              <span className="gk-tab-count" data-tone={proven ? "done" : "calm"}>
                 {evidenceList.length + judgeShots.length}
               </span>
             </span>
@@ -1155,7 +1173,7 @@ export const JudgeFight = memo(function JudgeFight({
               {evidenceList.length > 0 && (
                 <div className="jf-proof-list">
                   {evidenceList.map((ev, i) => (
-                    <ProofEntry key={i} text={ev} passed={passed} />
+                    <ProofEntry key={i} text={ev} passed={proven} />
                   ))}
                 </div>
               )}

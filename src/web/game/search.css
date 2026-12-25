@@ -166,6 +166,7 @@
   max-width: 190px;
   overflow: hidden;
   text-overflow: ellipsis;
+  justify-content: safe center;
 }
 
 .sr-scope-btn[aria-pressed="true"] {
@@ -460,4 +461,8 @@
   .sr-chip {
     min-height: 44px;
   }
+}
+
+@media (max-width: 700px), (pointer: coarse) {
+  .sr-scope-btn { min-height: 44px; }
 }

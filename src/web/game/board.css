@@ -1614,3 +1614,8 @@ a.gb-win-item:hover {
   .gb-history-link { min-height: 44px }
   .gb-root .gb-ftab { min-height: 44px }
 }
+
+/* Everything that can be tapped is 44px high where a thumb does the tapping. */
+@media (max-width: 700px), (pointer: coarse) {
+  .gb-dev-item, .gb-history-link, .gb-alert-inline, .gb-ftab { min-height: 44px; }
+}

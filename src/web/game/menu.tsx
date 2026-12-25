@@ -413,7 +413,9 @@ function NewRoomForm({ projects, done }: { projects: Project[]; done: () => void
         {projects.map((p, i) => (
           <label key={p.id} className="mn-check">
             <input type="checkbox" name="god" value={p.id} defaultChecked={!i} />
-            <SigilFrame sigil={godSigilNumber(p.id)} kind="workspace" size={20} />
+            {p.logo?.show?.id
+              ? <WorkspaceLogo projectId={p.id} logoId={p.logo.show.id} size={20} />
+              : <SigilFrame sigil={godSigilNumber(p.id)} kind="workspace" size={20} />}
             <span>{p.name}</span>
           </label>
         ))}
