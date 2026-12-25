@@ -501,7 +501,12 @@ try {
 
   need(catalog.canRun("beta", "codex/gpt-6.3-astra") === true, "beta can run codex/gpt-6.3-astra")
   need(catalog.canRun("alpha", "codex/gpt-6.3-astra") === false, "alpha cannot run codex (not signed in)")
-  need(catalog.canRun("alpha", "claudeAgent/claude-missing-9") === false, "alpha claudeAgent complete (more=0) and lacks model")
+  need(catalog.canRun("beta", "claudeAgent/claude-opus-5-5") === false, "beta claudeAgent complete (more=0) lacks model that alpha lists")
+  need(catalog.canRun("alpha", "claudeAgent/haiku") === true, "unlisted model of known provider can run where provider can run")
+  need(catalog.canRun("beta", "claudeAgent/haiku") === true, "unlisted model of known provider can run on every server where provider can run")
+  need(catalog.canRun("alpha", "codex/gpt-old-typed") === false, "unlisted model is ruled out where its provider cannot run")
+  need(catalog.canRun("beta", "codex/gpt-old-typed") === true, "unlisted model of codex can run on beta where codex can run")
+  need(catalog.canRun("beta", "antigravity/gemini-old-typed") === false, "unlisted model is ruled out on server lacking provider known elsewhere")
   need(catalog.canRun("alpha", "opencode/some-omitted-model") === true, "alpha opencode incomplete (more=1) -> unknown is true")
   need(catalog.canRun("beta", "antigravity/gemini-4-neon") === false, "beta lacks antigravity while alpha knows it")
   need(catalog.canRun("away", "codex/gpt-6.3-astra") === true, "unqueried server -> unknown is true")

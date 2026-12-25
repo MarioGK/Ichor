@@ -565,7 +565,8 @@ export function optionFor(server: string | Pick<Server, "id">, modelStr: string)
 
 /**
  * False only when the catalog says for sure that the provider cannot run on `server`,
- * or the provider's list on `server` is complete (`more === 0`) and lacks the model; unknown is true.
+ * or another server lists the model while `server`'s list for that provider is complete (`more === 0`) and lacks it;
+ * unknown or unlisted models can be tried wherever their provider can run.
  */
 export function canRun(server: string | Pick<Server, "id">, modelStr: string): boolean {
   const serverId = typeof server === "string" ? server : server.id
@@ -576,7 +577,9 @@ export function canRun(server: string | Pick<Server, "id">, modelStr: string): b
   if (prov) {
     if (!prov.canRun) return false
     if (prov.models.some(m => m.key === key)) return true
-    return prov.more > 0
+    if (prov.more > 0) return true
+    const listedElsewhere = [...snapshots.values()].some(s => s.id !== serverId && s.providers.some(p => p.id === provider && p.models.some(m => m.key === key)))
+    return !listedElsewhere
   }
   // If another server knows this provider and this server's snapshot has a full provider list without it, it cannot run here.
   const providerKnownElsewhere = [...snapshots.values()].some(s => s.id !== serverId && s.providers.some(p => p.id === provider))
