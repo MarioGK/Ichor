@@ -17,7 +17,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { deflateRawSync } from "node:zlib"
 import type { Kind } from "../../src/kinds.ts"
-import { readable } from "../../src/readable.ts"
+import { isTransient, readable } from "../../src/readable.ts"
 import { list as listZip, names as zipNames, unpack as unpackZip } from "../../src/zip.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -653,6 +653,141 @@ try {
     need(manyEntriesRes.entries?.length === 2000 && manyEntriesRes.total === 2050,
       `Many zip entries expected 2000/2050, got ${manyEntriesRes.entries?.length}/${manyEntriesRes.total}`)
     need(manyEntriesRes.missing.some(m => /2,000/i.test(m)), `Many zip entries missing note: ${JSON.stringify(manyEntriesRes.missing)}`)
+
+    // 4b. Output byte-budget protection (must stay below parent 4 MB stdout cap and return usable data):
+    //     1) CSV with 2,500 rows and 200 columns
+    const wideCells = Array.from({ length: 199 }, (_, c) => `cell_${c}_value`).join(",")
+    const wideCsvPath = join(workDir, "wide-2500x200.csv")
+    writeFileSync(wideCsvPath, Array.from({ length: 2500 }, (_, r) => `row_${r},${wideCells}`).join("\n"))
+    const wideCsvRes = await readable(wideCsvPath, "table", "wide-2500x200.csv")
+    need(!isTransient(wideCsvRes), "2500x200 CSV should not fail transiently")
+    need(wideCsvRes.text.length > 0, `2500x200 CSV returned empty text: ${JSON.stringify(wideCsvRes.missing)}`)
+    need(
+      !wideCsvRes.missing.some(m => /too much output/i.test(m)),
+      `2500x200 CSV tripped parent output limit: ${JSON.stringify(wideCsvRes.missing)}`,
+    )
+    need(wideCsvRes.sheets?.length === 1, `2500x200 CSV expected 1 sheet, got ${wideCsvRes.sheets?.length}`)
+    const keptCsvRows = wideCsvRes.sheets[0]!.rows.length
+    need(keptCsvRows > 0 && keptCsvRows < 2500, `2500x200 CSV expected partial rows, got ${keptCsvRows}`)
+    need(wideCsvRes.sheets[0]!.total === 2500, `2500x200 CSV expected total 2500, got ${wideCsvRes.sheets[0]!.total}`)
+    need(wideCsvRes.sheets[0]!.rows[0]!.length === 200, `2500x200 CSV expected 200 cols, got ${wideCsvRes.sheets[0]!.rows[0]!.length}`)
+    need(
+      wideCsvRes.missing.some(m => m.includes(keptCsvRows.toLocaleString("en-US")) && m.includes("2,500")),
+      `2500x200 CSV missing should state kept of 2,500 rows, got ${JSON.stringify(wideCsvRes.missing)}`,
+    )
+
+    //     2) Excel workbook with many wide sheets sharing one cell byte budget
+    const sheetCount = 6
+    const excelRowsPerSheet = 450
+    const excelCols = 120
+    const rowCellsXml = Array.from({ length: excelCols }, (_, c) => `<c t="s"><v>${c % 10}</v></c>`).join("")
+    const wsXml =
+      '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' +
+      Array.from({ length: excelRowsPerSheet }, (_, r) => `<row r="${r + 1}">${rowCellsXml}</row>`).join("") +
+      "</sheetData></worksheet>"
+    const ssItems = Array.from({ length: 10 }, (_, i) => `<si><t>wide_excel_val_${i}_abcdef</t></si>`).join("")
+    const wideXlsxParts: RawZipSpec[] = [
+      {
+        name: "xl/workbook.xml",
+        data: enc.encode(
+          '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' +
+          Array.from({ length: sheetCount }, (_, i) => `<sheet name="Wide${i + 1}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("") +
+          "</sheets></workbook>",
+        ),
+      },
+      {
+        name: "xl/_rels/workbook.xml.rels",
+        data: enc.encode(
+          '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+          Array.from({ length: sheetCount }, (_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("") +
+          "</Relationships>",
+        ),
+      },
+      {
+        name: "xl/sharedStrings.xml",
+        data: enc.encode(`<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${ssItems}</sst>`),
+      },
+      ...Array.from({ length: sheetCount }, (_, i) => ({
+        name: `xl/worksheets/sheet${i + 1}.xml`,
+        data: enc.encode(wsXml),
+      })),
+    ]
+    const wideXlsxPath = join(workDir, "many-wide-sheets.xlsx")
+    writeFileSync(wideXlsxPath, buildZip(wideXlsxParts))
+    const wideXlsxRes = await readable(wideXlsxPath, "excel", "many-wide-sheets.xlsx")
+    need(!isTransient(wideXlsxRes), "Wide Excel should not fail transiently")
+    need(wideXlsxRes.text.length > 0, `Wide Excel returned empty text: ${JSON.stringify(wideXlsxRes.missing)}`)
+    need(
+      !wideXlsxRes.missing.some(m => /too much output/i.test(m)),
+      `Wide Excel tripped parent output limit: ${JSON.stringify(wideXlsxRes.missing)}`,
+    )
+    need(wideXlsxRes.sheets?.length === sheetCount, `Wide Excel expected ${sheetCount} sheets, got ${wideXlsxRes.sheets?.length}`)
+    const totalExcelKept = wideXlsxRes.sheets.reduce((n, s) => n + s.rows.length, 0)
+    need(totalExcelKept > 0 && totalExcelKept < sheetCount * excelRowsPerSheet,
+      `Wide Excel expected budget-trimmed rows across sheets, got ${totalExcelKept}`)
+    const cutSheet = wideXlsxRes.sheets.find(s => s.rows.length < excelRowsPerSheet)
+    need(cutSheet && cutSheet.total === excelRowsPerSheet,
+      `Wide Excel cut sheet should keep total=${excelRowsPerSheet}, got ${JSON.stringify(cutSheet && { name: cutSheet.name, rows: cutSheet.rows.length, total: cutSheet.total })}`)
+    need(
+      wideXlsxRes.missing.some(m => m.includes(cutSheet.name) && m.includes(String(excelRowsPerSheet))),
+      `Wide Excel missing should report kept of ${excelRowsPerSheet} rows: ${JSON.stringify(wideXlsxRes.missing)}`,
+    )
+
+    //     3) Long ZIP entry list with very long UTF-8 paths (exceeds 4 MB if unbounded)
+    const longPathPrefix = `${"日本語ディレクトリ/".repeat(45)}` // ~1,200 UTF-8 bytes per path
+    const longZip = buildZip(
+      Array.from({ length: 1800 }, (_, i) => ({
+        name: `${longPathPrefix}entry_${i}.txt`,
+        data: new Uint8Array(0),
+        method: 0 as const,
+      })),
+    )
+    const longZipPath = join(workDir, "long-names.zip")
+    writeFileSync(longZipPath, longZip)
+    const longZipRes = await readable(longZipPath, "zip", "long-names.zip")
+    need(!isTransient(longZipRes), "Long ZIP list should not fail transiently")
+    need(longZipRes.text.length > 0, `Long ZIP list returned empty text: ${JSON.stringify(longZipRes.missing)}`)
+    need(
+      !longZipRes.missing.some(m => /too much output/i.test(m)),
+      `Long ZIP list tripped parent output limit: ${JSON.stringify(longZipRes.missing)}`,
+    )
+    need(
+      longZipRes.entries && longZipRes.entries.length > 0 && longZipRes.entries.length < 1800,
+      `Long ZIP list expected partial entries, got ${longZipRes.entries?.length}`,
+    )
+    need(longZipRes.total === 1800, `Long ZIP list expected total 1800, got ${longZipRes.total}`)
+    need(
+      longZipRes.missing.some(m => m.includes("1,800")),
+      `Long ZIP list missing should mention total 1,800: ${JSON.stringify(longZipRes.missing)}`,
+    )
+
+    //     4) Text with characters that expand heavily in JSON (\x1b -> \u001b = 6 bytes) and UTF-8 (3-byte CJK)
+    const expandingTextPath = join(workDir, "expanding.txt")
+    writeFileSync(expandingTextPath, "\x1b".repeat(400_000))
+    const expandingTextRes = await readable(expandingTextPath, "text", "expanding.txt")
+    need(!isTransient(expandingTextRes), "Expanding text should not fail transiently")
+    need(expandingTextRes.text.length > 0 && expandingTextRes.text.length < 400_000,
+      `Expanding text expected byte-budget cut, got ${expandingTextRes.text.length}`)
+    need(
+      expandingTextRes.missing.some(m => /cut/i.test(m)) && !expandingTextRes.missing.some(m => /too much output/i.test(m)),
+      `Expanding text missing note unexpected: ${JSON.stringify(expandingTextRes.missing)}`,
+    )
+
+    //     5) CSV combining expanding UTF-8/JSON characters in both text and sheets
+    const expandingCsvRow = Array.from({ length: 120 }, () => `"中\\""\x1b`).join(",")
+    const expandingCsvPath = join(workDir, "expanding.csv")
+    writeFileSync(expandingCsvPath, Array.from({ length: 2200 }, () => expandingCsvRow).join("\n"))
+    const expandingCsvRes = await readable(expandingCsvPath, "table", "expanding.csv")
+    need(!isTransient(expandingCsvRes), "Expanding CSV should not fail transiently")
+    need(expandingCsvRes.text.length > 0, "Expanding CSV returned empty text")
+    need(
+      expandingCsvRes.sheets?.[0] && expandingCsvRes.sheets[0].rows.length > 0 && expandingCsvRes.sheets[0].total === 2200,
+      `Expanding CSV sheets unexpected: ${JSON.stringify(expandingCsvRes.sheets?.[0] && { rows: expandingCsvRes.sheets[0].rows.length, total: expandingCsvRes.sheets[0].total })}`,
+    )
+    need(
+      !expandingCsvRes.missing.some(m => /too much output/i.test(m)),
+      `Expanding CSV tripped parent output limit: ${JSON.stringify(expandingCsvRes.missing)}`,
+    )
   }
 
   // 5. Child process isolation: env holds NO secret key, concurrency <= 2, memory limit works
@@ -701,10 +836,11 @@ try {
     }
     need(maxConcurrentSeen <= 2, `Expected at most 2 concurrent workers, saw ${maxConcurrentSeen}`)
 
-    // Memory limit check: 1 MB cap must kill pdf worker cleanly and return plain missing
+    // Memory limit check: 1 MB cap must kill pdf worker cleanly and return transient plain missing
     const memLimited = await readable(guidePath, "pdf", "guide.pdf", { maxRssBytes: 1 * 1024 * 1024 })
     need(memLimited.text === "" && memLimited.missing.some(m => /memory/i.test(m)),
       `Memory limit did not stop child cleanly: ${JSON.stringify(memLimited)}`)
+    need(isTransient(memLimited), "Memory-killed result must be marked transient")
   }
 
   // 6. Verify no files escaped workDir, parent timer stayed alive, and zero child processes remain

@@ -18,8 +18,13 @@ export type ReadableOptions = {
 const MAX_CONCURRENT = 2
 const DEFAULT_TIMEOUT_MS = 20_000
 const DEFAULT_MAX_RSS_BYTES = 500 * 1024 * 1024
-const MEM_POLL_MS = 25
+const MEM_POLL_MS = 20
 const MAX_STDOUT_BYTES = 4 * 1024 * 1024
+const MAX_CHILD_JSON_BYTES = 3_600_000
+const MAX_TEXT_BYTES = 1_500_000
+const MAX_SHEETS_BYTES = 2_000_000
+const MAX_ENTRIES_BYTES = 2_000_000
+const MAX_MISSING_ITEMS = 50
 const MAX_STDERR_BYTES = 64 * 1024
 
 const MAX_FILE_BYTES = 64 * 1024 * 1024
@@ -144,8 +149,27 @@ async function readStreamBounded(
   return { data: out, overflow }
 }
 
+const transientResults = new WeakSet<Readable>()
+let spawnedWorkers = 0
+
+/** True when a Readable failed for a passing process reason (timeout, memory, crash, start failure) and should not be cached. */
+export function isTransient(res: Readable): boolean {
+  return transientResults.has(res)
+}
+
+/** Total number of reader child processes started in this parent process. */
+export function workerCount(): number {
+  return spawnedWorkers
+}
+
 function fallback(kind: Kind, reason: string): Readable {
   return { kind, text: "", missing: [reason] }
+}
+
+function transientFallback(kind: Kind, reason: string): Readable {
+  const res = fallback(kind, reason)
+  transientResults.add(res)
+  return res
 }
 
 function finalize(res: Readable): Readable {
@@ -184,8 +208,9 @@ export async function readable(
           env: buildChildEnv(),
         },
       )
+      spawnedWorkers++
     } catch {
-      return fallback(kind, "Could not start the file reader process.")
+      return transientFallback(kind, "Could not start the file reader process.")
     }
 
     let killReason: "timeout" | "memory" | "output" | undefined
@@ -217,26 +242,26 @@ export async function readable(
       ])
 
       if (killReason === "timeout") {
-        return fallback(kind, "Reading this file took too long and was stopped.")
+        return transientFallback(kind, "Reading this file took too long and was stopped.")
       }
       if (killReason === "memory") {
-        return fallback(kind, "Reading this file used too much memory and was stopped.")
+        return transientFallback(kind, "Reading this file used too much memory and was stopped.")
       }
       if (killReason === "output" || outRes.overflow) {
-        return fallback(kind, "This file produced too much output and was stopped.")
+        return transientFallback(kind, "This file produced too much output and was stopped.")
       }
       if (exitCode !== 0 || outRes.data.length === 0) {
-        return fallback(kind, "This file could not be read because the reader stopped unexpectedly.")
+        return transientFallback(kind, "This file could not be read because the reader stopped unexpectedly.")
       }
 
       try {
         const parsed = JSON.parse(new TextDecoder("utf-8").decode(outRes.data)) as Readable
         if (!parsed || typeof parsed !== "object" || typeof parsed.text !== "string" || !Array.isArray(parsed.missing)) {
-          return fallback(kind, "This file produced an unreadable result.")
+          return transientFallback(kind, "This file produced an unreadable result.")
         }
         return finalize(parsed)
       } catch {
-        return fallback(kind, "This file produced an unreadable result.")
+        return transientFallback(kind, "This file produced an unreadable result.")
       }
     } finally {
       clearTimeout(timer)
@@ -543,10 +568,95 @@ function decodeTextBytes(bytes: Uint8Array): string | undefined {
   }
 }
 
-function capText(text: string, missing: string[]): string {
-  if (text.length <= MAX_TEXT_CHARS) return text
-  missing.push(`Text was cut at ${MAX_TEXT_CHARS.toLocaleString("en-US")} characters.`)
-  return text.slice(0, MAX_TEXT_CHARS)
+function jsonCharBytes(s: string, i: number): { step: number; bytes: number } {
+  const c = s.charCodeAt(i)
+  if (c >= 0xd800 && c <= 0xdbff) {
+    const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0
+    if (next >= 0xdc00 && next <= 0xdfff) return { step: 2, bytes: 4 }
+    return { step: 1, bytes: 6 }
+  }
+  if (c >= 0xdc00 && c <= 0xdfff) return { step: 1, bytes: 6 }
+  if (c === 0x22 || c === 0x5c || c === 0x08 || c === 0x09 || c === 0x0a || c === 0x0c || c === 0x0d) {
+    return { step: 1, bytes: 2 }
+  }
+  if (c < 0x20) return { step: 1, bytes: 6 }
+  if (c < 0x80) return { step: 1, bytes: 1 }
+  if (c < 0x800) return { step: 1, bytes: 2 }
+  return { step: 1, bytes: 3 }
+}
+
+function jsonStringBytes(s: string): number {
+  let total = 2
+  for (let i = 0; i < s.length; ) {
+    const { step, bytes } = jsonCharBytes(s, i)
+    total += bytes
+    i += step
+  }
+  return total
+}
+
+function sliceToJsonBudget(
+  s: string,
+  maxChars: number,
+  maxJsonBytes: number,
+): { text: string; cutByChars: boolean; cutByBytes: boolean } {
+  const innerLimit = Math.max(0, maxJsonBytes - 2)
+  let used = 0
+  let i = 0
+  while (i < s.length) {
+    const { step, bytes } = jsonCharBytes(s, i)
+    if (i + step > maxChars) {
+      return { text: s.slice(0, i), cutByChars: true, cutByBytes: false }
+    }
+    if (used + bytes > innerLimit) {
+      return { text: s.slice(0, i), cutByChars: false, cutByBytes: true }
+    }
+    used += bytes
+    i += step
+  }
+  return { text: s, cutByChars: false, cutByBytes: false }
+}
+
+function rowJsonBytes(row: string[]): number {
+  let total = 3 // "[],"
+  for (let i = 0; i < row.length; i++) {
+    if (i > 0) total += 1
+    total += jsonStringBytes(row[i]!)
+  }
+  return total
+}
+
+function trimRowToBudget(row: string[], budgetBytes: number): { row: string[]; bytes: number } {
+  const out: string[] = []
+  let used = 3 // "[],"
+  for (let i = 0; i < row.length; i++) {
+    const sep = out.length > 0 ? 1 : 0
+    const cell = row[i]!
+    const cost = jsonStringBytes(cell)
+    if (used + sep + cost <= budgetBytes) {
+      out.push(cell)
+      used += sep + cost
+    } else {
+      const avail = budgetBytes - used - sep
+      if (avail >= 16) {
+        const sliced = sliceToJsonBudget(cell, cell.length, avail)
+        out.push(sliced.text)
+        used += sep + jsonStringBytes(sliced.text)
+      }
+      break
+    }
+  }
+  return { row: out, bytes: used }
+}
+
+function capText(text: string, missing: string[], maxJsonBytes = MAX_TEXT_BYTES): string {
+  const res = sliceToJsonBudget(text, MAX_TEXT_CHARS, maxJsonBytes)
+  if (res.cutByChars) {
+    missing.push(`Text was cut at ${res.text.length.toLocaleString("en-US")} characters.`)
+  } else if (res.cutByBytes) {
+    missing.push(`Text was cut at ${res.text.length.toLocaleString("en-US")} characters to fit the size limit.`)
+  }
+  return res.text
 }
 
 function isOle2(bytes: Uint8Array): boolean {
@@ -1039,12 +1149,17 @@ function parseWorksheetStreaming(
   sharedStrings: string[],
   cellStyleFormats: DateFmtKind[],
   date1904: boolean,
+  rowBudgetBytes: number,
+  allowTrimFirstRow: boolean,
 ): {
   rows: string[][]
   totalRows: number
   claimedRows: number
   colsTruncated: boolean
   hasDrawing: boolean
+  usedRowBytes: number
+  budgetHit: boolean
+  rowTrimmed: boolean
 } {
   const rows: string[][] = []
   let actualRowCount = 0
@@ -1052,6 +1167,9 @@ function parseWorksheetStreaming(
   let claimedRows = 0
   let colsTruncated = false
   let hasDrawing = false
+  let usedRowBytes = 0
+  let budgetHit = rowBudgetBytes <= 0
+  let rowTrimmed = false
 
   // State machine for <row> -> <c> -> <v> / <is><t>
   let inRow = false
@@ -1174,7 +1292,19 @@ function parseWorksheetStreaming(
           while (currentRow.length > 0 && currentRow[currentRow.length - 1] === "") {
             currentRow.pop()
           }
-          rows.push(currentRow)
+          const cost = rowJsonBytes(currentRow)
+          if (usedRowBytes + cost <= rowBudgetBytes) {
+            rows.push(currentRow)
+            usedRowBytes += cost
+          } else if (rows.length === 0 && allowTrimFirstRow && rowBudgetBytes >= 64) {
+            const trimmed = trimRowToBudget(currentRow, rowBudgetBytes)
+            rows.push(trimmed.row)
+            usedRowBytes += trimmed.bytes
+            budgetHit = true
+            rowTrimmed = true
+          } else {
+            budgetHit = true
+          }
         }
         inRow = false
         storeRow = false
@@ -1207,7 +1337,7 @@ function parseWorksheetStreaming(
       }
       if (!selfClosing) {
         inRow = true
-        storeRow = actualRowCount <= MAX_ROWS
+        storeRow = actualRowCount <= MAX_ROWS && !budgetHit
         currentRow = []
         nextCol = 0
       }
@@ -1242,6 +1372,9 @@ function parseWorksheetStreaming(
     claimedRows: Math.max(claimedRows, maxRowNum, actualRowCount),
     colsTruncated,
     hasDrawing,
+    usedRowBytes,
+    budgetHit,
+    rowTrimmed,
   }
 }
 
@@ -1322,6 +1455,10 @@ function readExcel(bytes: Uint8Array): Readable {
 
     const sheets: { name: string; rows: string[][]; total?: number }[] = []
     const textSections: string[] = []
+    let remainingSheetBytes = MAX_SHEETS_BYTES
+    let totalKeptRows = 0
+    let textChars = 0
+    let textBytes = 0
 
     const sheetNodes = findAll(wbDoc, "sheet")
     for (let idx = 0; idx < sheetNodes.length; idx++) {
@@ -1335,15 +1472,30 @@ function readExcel(bytes: Uint8Array): Readable {
         continue
       }
 
-      const parsed = parseWorksheetStreaming(wsXml, sharedStrings, cellStyleFormats, date1904)
+      const wrapperBytes = jsonStringBytes(sheetName) + 48
+      const rowBudget = Math.max(0, remainingSheetBytes - wrapperBytes)
+      const parsed = parseWorksheetStreaming(
+        wsXml,
+        sharedStrings,
+        cellStyleFormats,
+        date1904,
+        rowBudget,
+        totalKeptRows === 0,
+      )
       if (parsed.hasDrawing) hasMedia = true
 
-      const exceededRows = parsed.claimedRows > MAX_ROWS || parsed.totalRows > MAX_ROWS
+      remainingSheetBytes = Math.max(0, remainingSheetBytes - wrapperBytes - parsed.usedRowBytes)
+      totalKeptRows += parsed.rows.length
+
+      const reported = Math.max(parsed.claimedRows, parsed.totalRows)
+      const exceededRows = parsed.rows.length < reported || parsed.budgetHit
       if (exceededRows) {
-        const reported = Math.max(parsed.claimedRows, parsed.totalRows)
         missing.push(
-          `Sheet "${sheetName}" claims ${reported.toLocaleString("en-US")} rows; only up to ${MAX_ROWS.toLocaleString("en-US")} rows are included.`,
+          `Sheet "${sheetName}" shows ${parsed.rows.length.toLocaleString("en-US")} of ${reported.toLocaleString("en-US")} rows.`,
         )
+      }
+      if (parsed.rowTrimmed) {
+        missing.push(`Sheet "${sheetName}" had a very wide row shortened to fit the size limit.`)
       }
       if (parsed.colsTruncated) {
         missing.push(`Sheet "${sheetName}" had columns beyond ${MAX_COLS} that were cut.`)
@@ -1352,11 +1504,20 @@ function readExcel(bytes: Uint8Array): Readable {
       sheets.push({
         name: sheetName,
         rows: parsed.rows,
-        ...(exceededRows ? { total: Math.max(parsed.claimedRows, parsed.totalRows) } : {}),
+        ...(exceededRows ? { total: reported } : {}),
       })
 
-      const lines = [`## ${sheetName}`, ...parsed.rows.map(r => r.join("\t"))]
-      textSections.push(lines.join("\n"))
+      if (textChars <= MAX_TEXT_CHARS && textBytes <= MAX_TEXT_BYTES) {
+        const lines = [`## ${sheetName}`]
+        for (const r of parsed.rows) {
+          const line = r.join("\t")
+          lines.push(line)
+          textChars += line.length + 1
+          textBytes += jsonStringBytes(line)
+          if (textChars > MAX_TEXT_CHARS || textBytes > MAX_TEXT_BYTES) break
+        }
+        textSections.push(lines.join("\n"))
+      }
     }
 
     if (hasMedia) {
@@ -1694,10 +1855,14 @@ function parseDelimited(
   text: string,
   sep: string,
   maxRows: number,
-): { rows: string[][]; totalRows: number; colsTruncated: boolean } {
+  maxSheetBytes = MAX_SHEETS_BYTES,
+): { rows: string[][]; totalRows: number; colsTruncated: boolean; budgetHit: boolean; rowTrimmed: boolean } {
   const rows: string[][] = []
   let totalRows = 0
   let colsTruncated = false
+  let usedBytes = 0
+  let budgetHit = false
+  let rowTrimmed = false
 
   let row: string[] = []
   let field = ""
@@ -1705,8 +1870,10 @@ function parseDelimited(
   let fieldStart = true
   let hasAnyContent = false
 
+  const keepCells = () => totalRows < maxRows && !budgetHit
+
   const pushField = () => {
-    if (totalRows < maxRows) {
+    if (keepCells()) {
       if (row.length < MAX_COLS) {
         row.push(field)
       } else {
@@ -1718,10 +1885,23 @@ function parseDelimited(
   }
 
   const pushRow = () => {
+    const storing = keepCells()
     pushField()
     totalRows++
-    if (rows.length < maxRows) {
-      rows.push(row)
+    if (storing) {
+      const cost = rowJsonBytes(row)
+      if (usedBytes + cost <= maxSheetBytes) {
+        rows.push(row)
+        usedBytes += cost
+      } else if (rows.length === 0 && maxSheetBytes >= 64) {
+        const trimmed = trimRowToBudget(row, maxSheetBytes)
+        rows.push(trimmed.row)
+        usedBytes += trimmed.bytes
+        budgetHit = true
+        rowTrimmed = true
+      } else {
+        budgetHit = true
+      }
     }
     row = []
     hasAnyContent = false
@@ -1732,12 +1912,12 @@ function parseDelimited(
     if (inQuotes) {
       if (ch === "\"") {
         if (text[i + 1] === "\"") {
-          field += "\""
+          if (keepCells()) field += "\""
           i++
         } else {
           inQuotes = false
         }
-      } else {
+      } else if (keepCells()) {
         field += ch
       }
       continue
@@ -1763,7 +1943,7 @@ function parseDelimited(
       pushRow()
       continue
     }
-    field += ch
+    if (keepCells()) field += ch
     fieldStart = false
     hasAnyContent = true
   }
@@ -1772,7 +1952,7 @@ function parseDelimited(
     pushRow()
   }
 
-  return { rows, totalRows, colsTruncated }
+  return { rows, totalRows, colsTruncated, budgetHit, rowTrimmed }
 }
 
 function detectDelimiter(text: string, name: string): string {
@@ -1807,19 +1987,26 @@ function readTable(bytes: Uint8Array, name: string): Readable {
   if (!decoded.trim()) {
     return { kind: "table", text: "", missing: ["This table file is empty."] }
   }
+  const sheetName = name.replace(/^.*[/\\]/, "").replace(/\.[^.]+$/, "") || "Table"
+  const sheetBudget = Math.max(64, MAX_SHEETS_BYTES - jsonStringBytes(sheetName) - 48)
   const sep = detectDelimiter(decoded, name)
-  const parsed = parseDelimited(decoded, sep, MAX_ROWS)
-  if (parsed.totalRows > MAX_ROWS) {
-    missing.push(`Table was cut at ${MAX_ROWS.toLocaleString("en-US")} of ${parsed.totalRows.toLocaleString("en-US")} rows.`)
+  const parsed = parseDelimited(decoded, sep, MAX_ROWS, sheetBudget)
+  const truncatedRows = parsed.rows.length < parsed.totalRows
+  if (truncatedRows) {
+    missing.push(
+      `Table shows ${parsed.rows.length.toLocaleString("en-US")} of ${parsed.totalRows.toLocaleString("en-US")} rows.`,
+    )
+  }
+  if (parsed.rowTrimmed) {
+    missing.push("A very wide row was shortened to fit the size limit.")
   }
   if (parsed.colsTruncated) {
     missing.push(`Table had columns beyond ${MAX_COLS} that were cut.`)
   }
-  const sheetName = name.replace(/^.*[/\\]/, "").replace(/\.[^.]+$/, "") || "Table"
   const sheet = {
     name: sheetName,
     rows: parsed.rows,
-    ...(parsed.totalRows > MAX_ROWS ? { total: parsed.totalRows } : {}),
+    ...(truncatedRows ? { total: parsed.totalRows } : {}),
   }
   const text = capText(decoded, missing)
   return finalize({ kind: "table", text, sheets: [sheet], missing })
@@ -1885,8 +2072,25 @@ function readZip(bytes: Uint8Array): Readable {
     }
   }
 
-  if (info.truncated) {
-    missing.push(`Zip archive has ${info.total.toLocaleString("en-US")} entries; only the first ${MAX_ZIP_ENTRIES.toLocaleString("en-US")} are listed.`)
+  // Enforce a byte budget on listed entries so very long paths never exceed parent stdout limit
+  const keptEntries: typeof info.entries = []
+  let usedEntryBytes = 2 // "[]"
+  let entriesCutByBudget = false
+  for (const e of info.entries) {
+    const cost = 24 + jsonStringBytes(e.path) + String(e.size).length + (e.bad ? 9 + jsonStringBytes(e.bad) : 0)
+    if (keptEntries.length > 0 && usedEntryBytes + cost > MAX_ENTRIES_BYTES) {
+      entriesCutByBudget = true
+      break
+    }
+    keptEntries.push(e)
+    usedEntryBytes += cost
+  }
+
+  const entriesTruncated = info.truncated || entriesCutByBudget || keptEntries.length < info.total
+  if (entriesTruncated) {
+    missing.push(
+      `Zip archive lists ${keptEntries.length.toLocaleString("en-US")} of ${info.total.toLocaleString("en-US")} entries.`,
+    )
   }
 
   const badEntries = info.entries.filter(e => e.bad)
@@ -1895,7 +2099,7 @@ function readZip(bytes: Uint8Array): Readable {
     missing.push(`Skipped ${badEntries.length} unsafe or unreadable ${badEntries.length === 1 ? "entry" : "entries"} in the zip: ${uniqueReasons}`)
   }
 
-  const listLines = info.entries.map(e => {
+  const listLines = keptEntries.map(e => {
     const note = e.bad ? ` [skipped: ${e.bad}]` : ""
     return `${e.path} (${e.size} bytes)${note}`
   })
@@ -1906,12 +2110,13 @@ function readZip(bytes: Uint8Array): Readable {
   }
 
   let usedChars = textSections.reduce((n, s) => n + s.length, 0)
+  let usedTextBytes = textSections.reduce((n, s) => n + jsonStringBytes(s), 0)
   let nestedZipCount = 0
   let unreadBinaryCount = 0
 
   if (unpacked) {
     for (const entry of unpacked.entries) {
-      if (usedChars >= MAX_TEXT_CHARS) break
+      if (usedChars >= MAX_TEXT_CHARS || usedTextBytes >= MAX_TEXT_BYTES) break
       if (entry.bytes.length === 0) continue
       const detected = kindOf({ head: entry.bytes.subarray(0, 4096), name: entry.path })
       // Nested zips are only listed, never unpacked
@@ -1931,6 +2136,7 @@ function readZip(bytes: Uint8Array): Readable {
           const section = `--- ${entry.path} ---\n${decoded.trimEnd()}`
           textSections.push(section)
           usedChars += section.length + 2
+          usedTextBytes += jsonStringBytes(section)
         }
       } else {
         unreadBinaryCount++
@@ -1944,7 +2150,7 @@ function readZip(bytes: Uint8Array): Readable {
   if (unreadBinaryCount > 0) {
     missing.push(`${unreadBinaryCount} non-text ${unreadBinaryCount === 1 ? "file" : "files"} inside the zip ${unreadBinaryCount === 1 ? "was" : "were"} listed only.`)
   }
-  if (info.entries.length === 0) {
+  if (keptEntries.length === 0) {
     missing.push("This zip archive is empty.")
   }
 
@@ -1952,8 +2158,8 @@ function readZip(bytes: Uint8Array): Readable {
   return finalize({
     kind: "zip",
     text,
-    entries: info.entries,
-    ...(info.truncated ? { total: info.total } : {}),
+    entries: keptEntries,
+    ...(entriesTruncated ? { total: info.total } : {}),
     missing,
   })
 }
@@ -2032,13 +2238,60 @@ async function parseInWorker(file: string, kind: Kind, name: string): Promise<Re
   }
 }
 
+function fitReadableJson(res: Readable): string {
+  if (res.missing.length > MAX_MISSING_ITEMS) {
+    const extra = res.missing.length - MAX_MISSING_ITEMS
+    res.missing = [
+      ...res.missing.slice(0, MAX_MISSING_ITEMS),
+      `And ${extra.toLocaleString("en-US")} more notes omitted to fit the size limit.`,
+    ]
+  }
+  res.missing = res.missing.map(m => (m.length > 500 ? `${m.slice(0, 497)}...` : m))
+  let json = JSON.stringify(finalize(res))
+  if (Buffer.byteLength(json, "utf8") <= MAX_CHILD_JSON_BYTES) return json
+
+  // Final safety net: tighten text, then sheets/entries, so stdout never trips the parent's 4 MB cap
+  if (res.text.length > 0) {
+    const shrunk = sliceToJsonBudget(res.text, MAX_TEXT_CHARS, Math.floor(MAX_TEXT_BYTES / 2))
+    if (shrunk.cutByBytes || shrunk.cutByChars) {
+      res.text = shrunk.text
+      res.missing.push("Text was further shortened to fit the size limit.")
+    }
+    json = JSON.stringify(finalize(res))
+    if (Buffer.byteLength(json, "utf8") <= MAX_CHILD_JSON_BYTES) return json
+  }
+
+  if (res.sheets) {
+    for (let s = res.sheets.length - 1; s >= 0 && Buffer.byteLength(json, "utf8") > MAX_CHILD_JSON_BYTES; s--) {
+      const sheet = res.sheets[s]!
+      if (sheet.rows.length > 0) {
+        const origTotal = sheet.total ?? sheet.rows.length
+        sheet.rows = sheet.rows.slice(0, Math.floor(sheet.rows.length / 2))
+        sheet.total = origTotal
+        json = JSON.stringify(finalize(res))
+      }
+    }
+  }
+
+  if (res.entries && Buffer.byteLength(json, "utf8") > MAX_CHILD_JSON_BYTES) {
+    const origTotal = res.total ?? res.entries.length
+    while (res.entries.length > 1 && Buffer.byteLength(json, "utf8") > MAX_CHILD_JSON_BYTES) {
+      res.entries = res.entries.slice(0, Math.floor(res.entries.length / 2))
+      res.total = origTotal
+      json = JSON.stringify(finalize(res))
+    }
+  }
+
+  return json
+}
+
 async function runWorker(): Promise<void> {
   let req: { file?: string; kind?: Kind; name?: string } = {}
   try {
     const raw = await new Response(Bun.stdin.stream()).text()
     req = JSON.parse(raw) as { file?: string; kind?: Kind; name?: string }
   } catch {
-    process.stdout.write(JSON.stringify(fallback("unknown", "Invalid worker request.")))
+    await Bun.write(Bun.stdout, JSON.stringify(fallback("unknown", "Invalid worker request.")))
     return
   }
   const kind: Kind = req.kind ?? "unknown"
@@ -2046,9 +2299,9 @@ async function runWorker(): Promise<void> {
   const name = req.name ?? ""
   try {
     const res = await parseInWorker(file, kind, name)
-    process.stdout.write(JSON.stringify(finalize(res)))
+    await Bun.write(Bun.stdout, fitReadableJson(res))
   } catch {
-    process.stdout.write(JSON.stringify(fallback(kind, "This file could not be read.")))
+    await Bun.write(Bun.stdout, JSON.stringify(fallback(kind, "This file could not be read.")))
   }
 }
 
