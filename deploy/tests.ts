@@ -2,6 +2,8 @@
 import { existsSync, mkdtempSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { limit, runParts, tracker, type RunPart } from "./side.ts"
+import { ownTmp } from "./own-tmp.ts"
+import { refuseInWriter } from "./writer.ts"
 
 const root = join(import.meta.dir, "..")
 const dir = join(import.meta.dir, "tests")
@@ -20,6 +22,8 @@ export function testParts(): RunPart[] {
 }
 
 if (import.meta.main) {
+  refuseInWriter(root)
+  await ownTmp()
   const parts = testParts()
   if (!parts.length) {
     console.log("No tests in deploy/tests/.")

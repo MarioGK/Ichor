@@ -1,4 +1,5 @@
 /** Web Push on this device: settings UI, background refresh, visibility heartbeats, badge and closing settled notifications. */
+import { isOwner } from "../rights.ts"
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react"
 import type { Need } from "../needs.ts"
 import type { Project, Quest, Room } from "../types.ts"
@@ -69,6 +70,7 @@ export function liveNeeds(
     users: live.user,
     settings: live.settings[0],
     guest: live.me?.role === "guest",
+    owner: isOwner(live.me),
   }).all.needs
 }
 
@@ -520,7 +522,7 @@ export function useNotify({ live, route, page, view, project, room, asks }: {
   const push = useSyncExternalStore(subscribe, snapshot, snapshot)
   const openNeedList = useOpenNeeds(live)
   const signedIn = live.seen && !!live.me && live.state === "open"
-  const owner = live.me?.role !== "guest"
+  const owner = isOwner(live.me)
 
   // 1. Refresh subscription after every socket `hello`, never asking for permission.
   useEffect(() => {
@@ -714,7 +716,7 @@ export function NotificationsView({
 export function Notifications() {
   const live = useLive()
   const s = useSyncExternalStore(subscribe, snapshot, snapshot)
-  const owner = live.me?.role !== "guest"
+  const owner = isOwner(live.me)
 
   return <NotificationsView
     owner={owner}

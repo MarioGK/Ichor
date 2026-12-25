@@ -6,6 +6,7 @@
  */
 import { inferCause } from "../history.ts"
 import { openNeeds, type Need } from "../needs.ts"
+import { isOwner } from "../rights.ts"
 import { say, type StatusGroup } from "../status.ts"
 import type {
   Leader,
@@ -85,6 +86,7 @@ export type CountsInput = {
   routines?: readonly Routine[]
   settings?: Settings
   guest?: boolean
+  owner?: boolean
   now?: number
 }
 
@@ -240,6 +242,7 @@ type CacheEntry = {
   routines: readonly Routine[]
   settings: Settings | undefined
   guest: boolean
+  owner: boolean
   bucket: number
   value: Counts
 }
@@ -259,6 +262,7 @@ export function counts(input: CountsInput): Counts {
   const routines = input.routines ?? EMPTY_ROUTINES
   const settings = input.settings
   const guest = !!input.guest
+  const owner = input.owner !== false
   const now = input.now ?? Date.now()
   const bucket = Math.floor(now / TIME_BUCKET_MS)
 
@@ -266,6 +270,7 @@ export function counts(input: CountsInput): Counts {
     const hit = cache[i]!
     if (
       hit.guest === guest
+      && hit.owner === owner
       && hit.bucket === bucket
       && hit.settings === settings
       && sameArray(hit.projects, projects)
@@ -397,6 +402,8 @@ export function counts(input: CountsInput): Counts {
     })
     for (let i = 0; i < needsList.length; i++) {
       const n = needsList[i]!
+      // Questions and money wait for the owner; a member has what a quest waits for them with.
+      if (!owner && (!n.quest || n.kind === "question" || n.kind === "unread")) continue
       if (n.kind === "money") hasMoney = true
       all.needs.push(n)
       if (!n.quest) all.otherNeeds.push(n)
@@ -680,6 +687,7 @@ export function counts(input: CountsInput): Counts {
     routines,
     settings,
     guest,
+    owner,
     bucket,
     value,
   })
@@ -699,6 +707,7 @@ export function liveCounts(live: LiveLike, tasks?: readonly Task[], now?: number
     routines: live.routine,
     settings: live.settings[0],
     guest: live.me?.role === "guest",
+    owner: isOwner(live.me),
     now,
   })
 }
