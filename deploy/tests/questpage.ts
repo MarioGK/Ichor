@@ -509,10 +509,15 @@ for (const q of quests) {
   need(stoppedHtml.includes(">Try again<") && countMatches(stoppedHtml, /data-main-button=""/g) === 0,
     "stopped: expected quiet Try again and 0 main buttons")
 
-  // working_behind: Start anyway, Add something, Pause, Stop
+  // working_behind: Start anyway, Add something, Pause, Stop, plain one-line order
   const behindHtml = renderPage(byKey.working_behind)
-  need(behindHtml.includes(">Start anyway<") && behindHtml.includes(">Add something<") && behindHtml.includes(">Pause<") && behindHtml.includes(">Stop<"),
-    "working_behind: missing Start anyway / Add something / Pause / Stop")
+  need(behindHtml.includes(">Start anyway<") && behindHtml.includes("Comes after quest 14.") && behindHtml.includes(">Add something<") && behindHtml.includes(">Pause<") && behindHtml.includes(">Stop<"),
+    "working_behind: missing Start anyway / plain order line / Add something / Pause / Stop")
+
+  // planning behind: Start anyway and stuck wording
+  const planBehindHtml = renderPage({ ...byKey.planning!, leader: undefined, behind: [14], behindStuck: [14] })
+  need(planBehindHtml.includes(">Start anyway<") && planBehindHtml.includes("Comes after quest 14, which is stuck."),
+    "planning_behind: missing Start anyway or stuck order line")
 
   // working_wants: model main button + Other models selector
   const wantsHtml = renderPage(byKey.working_wants)
