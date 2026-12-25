@@ -15,7 +15,7 @@ export type Server = {
   /** Only in what a member is sent: how many agents of Gods that are not theirs work there. Never stored. */
   other?: number
   /** A machine that Ichor rents by itself. Without it the server is an own one. */
-  rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size }
+  rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** It may compile and test too. */ shop?: boolean }
 }
 export type Load = { at: number; online: boolean; cores: number; /** Cores that really work now. */ load1: number; freeGb: number; totalGb: number; diskGb?: number; turns?: number; error?: string }
 
@@ -322,7 +322,7 @@ export type Proof = {
 export type FailCause = "fault" | "merge" | "limit" | "server" | "answer"
 export type WaitCause = "room" | "quest" | "owner" | "limit" | "git"
 export type StuckCause = "plans" | "rounds" | "merge" | "send" | "live" | "answer" | "error"
-export type StepKind = "branch" | "start" | "join" | "send"
+export type StepKind = "branch" | "start" | "join" | "test" | "send"
 export type MergeFrom = "task" | "quest" | "other" | "clean"
 export type Happened = {
   at: number
