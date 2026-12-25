@@ -11521,8 +11521,8 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       await c.waitUntil("old B Leader settled", () => readFakeThread(bOldLeaderThread)?.settled === true)
 
       releaseA2()
-      await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
-      const doneB = await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+      await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned)
+      const doneB = await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned)
       need(bLeaderTurns === 2 && bSecondLeaderSawUpload, `Expected 2nd Leader to see src/web/upload.ts (turns=${bLeaderTurns}, saw=${bSecondLeaderSawUpload})`)
       need(c.mainFile(p, "src/web/upload.ts").includes("readSafe = 2"), "B's extension on top of A's upload.ts must be on main.")
       need(!doneB.behind?.length, "behind must clear after delivery.")
@@ -11568,7 +11568,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
         judge: json({ passed: true, evidence: ["ok"], problems: [] }),
       }))
       const qA = c.post(p, { title: "Stuck upload A", goal: "Stuck upload A" })
-      await c.waitFor(qA.id, x => x.state === "stuck", 45_000)
+      await c.waitFor(qA.id, x => x.state === "stuck")
 
       const qB = c.post(p, { title: "Waits on stuck A", goal: "Needs upload" })
       const waiting = await c.waitFor(qB.id, x => x.state === "planning" && !!x.behind?.includes(qA.n) && !!x.behindStuck?.includes(qA.n))
@@ -11644,8 +11644,8 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       await c.waitFor(qB.id, x => x.state === "planning" && !!x.behind?.includes(qA.n))
       need(c.tasks(qB.id).length === 0, "B must wait for A when file is only on A's task branch.")
       releaseCheck()
-      await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
-      await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+      await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned)
+      await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned)
       need(bLeaderSawUpload, "B's new Leader must see upload.ts after A delivers.")
     }
 
@@ -11698,8 +11698,8 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       need(JSON.stringify(waiting.after) === JSON.stringify([qA.n]), `Closed quest 9999 must be ignored in waits: ${JSON.stringify(waiting.after)}`)
       need(c.tasks(qB.id).length === 0, "No task saved when Leader answered waits.")
       releaseA()
-      await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
-      await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+      await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned)
+      await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned)
       need(bLeaderCalls === 2, `Expected 2 Leader calls for B, got ${bLeaderCalls}`)
     }
   })
@@ -11784,16 +11784,16 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       const qB = c.post(p, { title: "Anyway child B", goal: "Anyway child B" })
       const waiting = await c.waitFor(qB.id, x => x.state === "planning" && !!x.behind?.includes(qA.n))
       c.act(waiting, "anyway")
-      await c.waitFor(qB.id, x => x.state === "working", 45_000)
+      await c.waitFor(qB.id, x => x.state === "working")
       c.act(c.store.get("quest", qA.id)!, "stop")
       releaseA2()
-      const doneB = await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+      const doneB = await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned)
       need(bSecondLeaderTurns === 2, `Expected exactly 2 turns on Leader after anyway, got ${bSecondLeaderTurns}`)
       need(bSecondMessage.includes("src/web/upload.ts") && bSecondMessage.includes(`quest ${qA.n}`) && bSecondMessage.includes("not live and is not waited for"),
         `Unexpected absent prompt on anyway:\n${bSecondMessage}`)
       need(!doneB.events?.some(e => e.what === "lost"), "Asking once must not count as a failed try.")
       need(c.mainFile(p, "src/web/upload.ts") === "export const bOwn = 1\n", "B's own upload.ts must land on main.")
-      await c.waitFor(qA.id, x => x.state === "stopped" && !!x.cleaned, 45_000)
+      await c.waitFor(qA.id, x => x.state === "stopped" && !!x.cleaned)
     }
 
     // 2. Circle of two quests ends with both delivered (A waits for B; B's plan references A's file -> cycle -> B gets 1 message -> both deliver).
@@ -11875,10 +11875,10 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       const qB = c.post(p, { title: "Circle B", goal: "Circle B" })
       await c.waitUntil("both tasks 1 done", () => aTask1Done && bTask1Done)
       // Wait for A to replan and park behind B first, then let B fail task 2 and replan into the cycle.
-      await c.waitFor(qA.id, x => x.state === "planning" && !!x.behind?.includes(qB.n), 45_000)
+      await c.waitFor(qA.id, x => x.state === "planning" && !!x.behind?.includes(qB.n))
       releaseA()
-      await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
-      await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+      await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned)
+      await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned)
       need(bReplanTurns === 2 && bCycleMsg.includes("only-a.ts") && bCycleMsg.includes(`quest ${qA.n}`),
         `Expected cycle prompt to B Leader (turns=${bReplanTurns}):\n${bCycleMsg}`)
       need(c.mainFile(p, "only-a.ts").includes("a = 1") && c.mainFile(p, "only-b.ts").includes("b = 1"),
@@ -11935,11 +11935,11 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       const qA = c.post(p, { title: "Open holder A", goal: "Open holder A" })
       await c.waitUntil("H1 joined", () => aTask1Done && c.tasks(qA.id).find(t => t.n === 1)?.state === "done")
       const qB = c.post(p, { title: "Independent B", goal: "Create brand-new.ts" })
-      const doneB = await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+      const doneB = await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned)
       need(!doneB.after?.length && !doneB.behind?.length, "Brand-new file and brief-only mention must never wait.")
       need(c.store.get("quest", qA.id)?.state === "working", "A must still be open when B delivers.")
       releaseA2()
-      await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+      await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned)
     }
 
     // 4. Quest with finished work that plans again waits and loses no commit (and clean-merges main so new Leader sees both).
@@ -12000,12 +12000,12 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       const qA = c.post(p, { title: "Replan base A", goal: "Replan base A" })
       await c.waitUntil("RA1 joined", () => aTask1Done && c.tasks(qA.id).find(t => t.n === 1)?.state === "done")
       const qB = c.post(p, { title: "Replan child B", goal: "Replan child B" })
-      await c.waitFor(qB.id, x => x.state === "planning" && !!x.behind?.includes(qA.n), 45_000)
+      await c.waitFor(qB.id, x => x.state === "planning" && !!x.behind?.includes(qA.n))
       need(gitCmd(["--git-dir", p.url, "show", `ichor/q${qB.n}:keep.txt`]) === "must-not-be-lost\n",
         "Quest B's finished commit must stay intact on its branch while waiting.")
       releaseA2()
-      await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
-      await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+      await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned)
+      await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned)
       need(bReplanCalls === 2 && bSawBothAfterWait, `Expected B's 2nd replan Leader to see both keep.txt and upload.ts (calls=${bReplanCalls}, sawBoth=${bSawBothAfterWait})`)
       need(c.mainFile(p, "keep.txt") === "must-not-be-lost\n" && c.mainFile(p, "b-final.txt") === "final\n",
         "Both B's earlier finished commit and new task must land on main.")
@@ -12111,7 +12111,7 @@ process.exit(0)
       c.act(c.store.get("quest", qA.id)!, "stop")
       c.act(c.store.get("quest", qB.id)!, "stop")
       releaseA2()
-      await c.waitFor(qA.id, x => x.state === "stopped" && !!x.cleaned, 45_000)
+      await c.waitFor(qA.id, x => x.state === "stopped" && !!x.cleaned)
     }
   })
 

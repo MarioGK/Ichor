@@ -133,7 +133,7 @@ const localServer: Server = save("server", {
 const renewLoad = setInterval(() => {
   const cur = get("server", localServer.id)
   if (cur) show("server", { ...cur, load: freshLoad() })
-}, 5_000)
+}, 1_000)
 renewLoad.unref()
 
 const project: Project = save("project", {
@@ -487,16 +487,16 @@ console.log("final tail marker");
   const threeHoursAgo = new Date(Date.now() - 3 * 60 * 60 * 1000)
   utimesSync(staleDir, threeHoursAgo, threeHoursAgo)
 
-  const tOne0 = Date.now()
+  const tOne0 = performance.now()
   const rOne = await prove(project, {
     commit: c2,
     wants: [{ run: "sleep 1.0; echo par-one" }],
   })
-  const elapsedOne = Date.now() - tOne0
+  const elapsedOne = performance.now() - tOne0
   need("proofs" in rOne, "single sleep command succeeded")
   need(!existsSync(staleDir), "leftover checkout older than 2 hours was removed on next run")
 
-  const tTwo0 = Date.now()
+  const tTwo0 = performance.now()
   const res = await prove(project, {
     commit: c2,
     wants: [
@@ -504,7 +504,7 @@ console.log("final tail marker");
       { run: "s=$(date +%s%3N); sleep 1.0; e=$(date +%s%3N); echo \"$s $e\" # b" },
     ],
   })
-  const elapsedTwo = Date.now() - tTwo0
+  const elapsedTwo = performance.now() - tTwo0
   need("proofs" in res, "parallel commands succeeded")
   eq(res.proofs[0]!.state, "ok", "par-a ok")
   eq(res.proofs[1]!.state, "ok", "par-b ok")
