@@ -457,7 +457,9 @@ export type Leader = { id: string; project: string; name: string; field: string;
 export type Tavern = { id: string; project: string; quest?: string; from: string; kind: "leader" | "ichor" | "you" | "god"; text: string; at: number }
 
 export type User = { id: string; name: string; email: string; role: "owner" | "guest"; at: number; seen?: number; feast?: number; looked?: Record<string, number> }
-export type Room = { id: string; name: string; owner: string; members: string[]; gods: string[]; at: number; archived?: number; fresh?: Fresh[] }
+export type Room = { id: string; name: string; owner: string; members: string[]; gods: string[]; at: number; archived?: number; fresh?: Fresh[]
+  /** Addresses that the owner let in and that have not signed in yet. Only the owner sees them. */
+  expected?: string[] }
 export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; room?: string }
 
 /** One night's care of a workspace, or a fresh-start memory clear, and how to take it back. */
