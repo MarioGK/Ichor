@@ -5,6 +5,7 @@
  */
 import * as a37 from "./agent37.ts"
 import { origin } from "./auth.ts"
+import { ready } from "./github.ts"
 import * as relay from "./relay.ts"
 import { allowed, running, wanting } from "./servers.ts"
 import { all, get, remove, save, secret } from "./store.ts"
@@ -186,7 +187,7 @@ function tell(reason: string | undefined, owner = false) {
 /** What Ichor itself needs, to lend it to the machines through the relay. */
 const NEEDS = { MODEL_URL: "the address of your model proxy", MODEL_KEY: "the key of your model proxy", GITHUB_TOKEN: "a token for GitHub" }
 const missing = () => {
-  const lacking = Object.entries(NEEDS).filter(([name]) => !secret(name)).map(([name, what]) => `${what} (${name})`)
+  const lacking = Object.entries(NEEDS).filter(([name]) => name === "GITHUB_TOKEN" ? !ready() : !secret(name)).map(([name, what]) => `${what} (${name})`)
   if (!origin) lacking.unshift("the address under which machines reach it (ICHOR_ORIGIN)")
   if (lacking.length) return `No machine can be made. Ichor still needs ${new Intl.ListFormat("en").format(lacking)}.`
 }
