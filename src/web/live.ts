@@ -174,6 +174,12 @@ export function order(name: string, x: object = {}) {
       body = { ...body, text: clean }
       notice(HIDDEN_NOTICE)
     }
+  } else if (name === "project" && typeof body.routing === "string") {
+    const clean = hide(body.routing)
+    if (clean !== body.routing) {
+      body = { ...body, routing: clean }
+      notice(HIDDEN_NOTICE)
+    }
   }
   if (name === "older") asked.push((body as { project?: string }).project ?? (body as { room: string }).room)
   ws.send(JSON.stringify({ order: name, ...body }))

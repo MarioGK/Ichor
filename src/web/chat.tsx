@@ -35,7 +35,7 @@ export function Chat({ project, room }: { project?: Project; room?: Room }) {
   const thinking = gods.flatMap(p => { const run = turnOf(p, room); return run && !run.ended ? [{ p, run }] : [] })
   const here = room ? live.here[room.id] : undefined
   const typing = (here?.typing ?? []).filter(id => id !== live.me?.id).map(id => nameOf(id) ?? "Somebody")
-  const waiting = guest || archived ? 0 : quests.filter(q => needs(q) && !live.project.find(p => p.id === q.project)?.archived).length
+  const waiting = guest || project?.archived ? 0 : quests.filter(q => needs(q) && !live.project.find(p => p.id === q.project)?.archived).length
   // In a room a message is for the God that is named, else for the first one.
   const target = (text: string) => room
     ? { room: room.id, project: (gods.find(p => text.toLowerCase().includes(`@${p.name.toLowerCase()}`)) ?? gods[0])?.id ?? room.gods[0] }
@@ -69,7 +69,7 @@ export function Chat({ project, room }: { project?: Project; room?: Room }) {
         const newDay = it.at !== Number.MAX_SAFE_INTEGER && (!before || new Date(before.at).toDateString() !== new Date(it.at).toDateString())
         return <div key={it.id} className="item">
           {newDay && <p className="day"><span>{day(it.at)}</span></p>}
-          {it.quest ? <QuestCard q={it.quest} archived={archived} /> : <Bubble m={it.message!} live={live} names={named} inRoom={!!room} follows={!newDay && !!before?.message && before.message.from === it.message!.from && before.message.by === it.message!.by && before.message.project === it.message!.project && it.at - before.at < 300_000} />}
+          {it.quest ? <QuestCard q={it.quest} /> : <Bubble m={it.message!} live={live} names={named} inRoom={!!room} follows={!newDay && !!before?.message && before.message.from === it.message!.from && before.message.by === it.message!.by && before.message.project === it.message!.project && it.at - before.at < 300_000} />}
         </div>
       })}
       {thinking.map(({ p, run }) => <p key={p.id} className="thinking" role="status"><i /><i /><i />
@@ -80,7 +80,7 @@ export function Chat({ project, room }: { project?: Project; room?: Room }) {
     </Scroll>
 
     {archived ? <div className="archived-bar" role="status">
-      <p>{room ? "This room is archived. Nothing runs." : "This workspace is archived. Nothing runs."}</p>
+      <p>{room ? "This room is archived. Nobody can write here. Quests that were under way go on." : "This workspace is archived. Nothing runs."}</p>
       {!guest && <button className="go" onClick={() => order(room ? "room" : "project", { id: room ? room.id : project!.id, archived: false })}>Bring it back</button>}
     </div> : <Composer chat={room ? `r:${room.id}` : project!.id} target={target} names={names} speech={live.speech} open={live.state === "open"}
       placeholder={!room ? `Write to ${title}` : gods.length > 1 ? `@${gods[0]!.name} asks its God` : "Write here"}

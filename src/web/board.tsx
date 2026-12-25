@@ -33,16 +33,16 @@ export function Board({ project, room, view, quest }: { project?: Project; room?
     </header>
     <div className="panel">
       {archived && <div className="archived-bar" role="status">
-        <p>{room ? "This room is archived. Nothing runs." : "This workspace is archived. Nothing runs."}</p>
+        <p>{room ? "This room is archived. Nobody can write here. Quests that were under way go on." : "This workspace is archived. Nothing runs."}</p>
         {!guest && <button className="go" onClick={() => order(room ? "room" : "project", { id: room ? room.id : project!.id, archived: false })}>Bring it back</button>}
       </div>}
-      {tab === "board" ? <Quests quests={live.quest.filter(q => room ? q.room === room.id : q.project === project!.id)} notes={notes} inRoom={!!room} chosen={quest} archived={archived} />
+      {tab === "board" ? <Quests quests={live.quest.filter(q => room ? q.room === room.id : q.project === project!.id)} notes={notes} inRoom={!!room} chosen={quest} />
         : tab === "leaders" ? <Leaders project={project!} /> : <TavernView project={project!} />}
     </div>
   </>
 }
 
-function Quests({ quests, notes, inRoom, chosen, archived }: { quests: Quest[]; notes: Message[]; inRoom: boolean; chosen: string; archived: boolean }) {
+function Quests({ quests, notes, inRoom, chosen }: { quests: Quest[]; notes: Message[]; inRoom: boolean; chosen: string }) {
   const [all, setAll] = useState(false)
   const latest = (a: Quest, b: Quest) => (b.n ?? 0) - (a.n ?? 0)
   const delivered = quests.filter(q => q.state === "delivered").sort((a, b) => (b.ended ?? 0) - (a.ended ?? 0))
@@ -57,7 +57,7 @@ function Quests({ quests, notes, inRoom, chosen, archived }: { quests: Quest[]; 
   if (!quests.length && !notes.length) return <div className="nothing"><img src={mark} alt="" width={56} height={56} /><h3>The board is empty</h3><p>Write what you want in the chat. Each wish becomes a quest here.</p></div>
   const group = ([title, list]: [string, Quest[]]) => list.length > 0 && <section key={title} aria-label={title}>
     <h2>{title}<span>{title === "Delivered" ? delivered.length : list.length}</span></h2>
-    {list.map(q => <QuestCard key={q.id} q={q} full open={q.id === chosen} archived={archived} />)}
+    {list.map(q => <QuestCard key={q.id} q={q} full open={q.id === chosen} />)}
   </section>
   return <>
     {group(groups[0]!)}

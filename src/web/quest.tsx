@@ -14,10 +14,10 @@ function Since({ run }: { run: Run }) { const now = useNow(); return <>{span((ru
 function Age({ q }: { q: Quest }) { const now = useNow(); return q.at ? <small className="age">{span((q.ended ?? now) - q.at)}</small> : null }
 
 /** `full` is the card on the board. In the chat it is short and leads there. */
-export function QuestCard({ q, full, open, archived }: { q: Quest; full?: boolean; open?: boolean; archived?: boolean }) {
+export function QuestCard({ q, full, open }: { q: Quest; full?: boolean; open?: boolean }) {
   const live = useLive()
   const owner = live.me?.role !== "guest"
-  const locked = !!archived || !!live.project.find(p => p.id === q.project)?.archived
+  const locked = !!live.project.find(p => p.id === q.project)?.archived
   const tasks = tasksOf(live.task, q), hero = live.leader.find(l => l.id === q.hero)
   const summary = q.state === "delivered" ? q.built : q.plan?.summary
   const card = useRef<HTMLElement>(null)

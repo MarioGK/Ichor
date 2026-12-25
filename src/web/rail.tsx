@@ -9,8 +9,7 @@ import { busy, go, Icon, needs, short, Tile, type Route } from "./ui.tsx"
 const Wordmark = () => <picture className="wordmark"><source srcSet={light} media="(prefers-color-scheme: light)" /><img src={dark} alt="Ichor" width={104} height={30} /></picture>
 
 export const status = (p: Project, live: State) => {
-  const archivedRooms = new Set(live.room.filter(r => r.archived).map(r => r.id))
-  const quests = live.quest.filter(q => q.project === p.id && (!q.room || !archivedRooms.has(q.room)))
+  const quests = live.quest.filter(q => q.project === p.id)
   const reading = (p.god && !p.god.ended ? 1 : 0) + Object.values(p.halls ?? {}).filter(r => !r.ended).length
   return { ask: quests.filter(needs).length, work: quests.filter(busy).length + reading }
 }

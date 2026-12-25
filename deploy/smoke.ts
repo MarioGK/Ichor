@@ -255,6 +255,7 @@ try {
   }
   db.run("UPDATE docs SET json = ? WHERE kind = 'project' AND id = ?", [JSON.stringify(pDoc), project.id])
   db.run("INSERT INTO docs VALUES ('quest', 'q-smoke-1', ?)", [JSON.stringify({ id: "q-smoke-1", n: 1, project: project.id, title: "Smoke", goal: "Test", state: "planning", round: 1, at: Date.now() })])
+  db.run("INSERT INTO docs VALUES ('quest', 'q-room-1', ?)", [JSON.stringify({ id: "q-room-1", n: 2, project: project.id, room: room.id, title: "Room quest", goal: "Goes on when room is archived", state: "asking", round: 1, at: Date.now() })])
   db.run("INSERT INTO docs VALUES ('leader', 'l-smoke-1', ?)", [JSON.stringify({ id: "l-smoke-1", project: project.id, name: "Ada", field: "Testing", avatar: 1, xp: 0, level: 1, delivered: 0, memory: [], skills: [], at: Date.now() })])
   db.close()
 
@@ -336,13 +337,16 @@ try {
   owner2.order("say", { id: backSayId, project: project.id, text: "Back again." })
   await owner2.until("Say after bringing workspace back did not confirm.", m => m.got === backSayId)
 
-  // Archive and bring back a room: guest loses room and messages at once, invite stops working, owner gets plain refusal on say, guest gets everything back on restore.
+  // Archive and bring back a room: guest loses room, messages and room quests at once, invite stops working,
+  // owner gets plain refusal on say, quests that were under way in the room still go on, and guest gets everything back on restore.
   const hadRoomMsg = sees2.docs.message.find((m: any) => m.room === room.id)?.id
   need(hadRoomMsg, "Guest had no room message before room archive.")
+  need(sees2.docs.quest.some((q: any) => q.id === "q-room-1"), "Guest did not see room quest before room archive.")
   owner2.order("room", { id: room.id, archived: true })
   await owner2.until("Room was not archived.", m => m.kind === "room" && m.doc?.id === room.id && m.doc?.archived)
   await guest2.until("Guest did not lose archived room.", m => m.kind === "room" && m.gone === room.id)
   await guest2.until("Guest did not lose archived room messages.", m => m.kind === "message" && m.gone === hadRoomMsg)
+  await guest2.until("Guest did not lose archived room quest.", m => m.kind === "quest" && m.gone === "q-room-1")
   need((await stay(new URL(invite.url).pathname)).status === 404, "Invite link worked for an archived room.")
   need((await stay("/live", { headers: { cookie: guestCookie } })).status === 403, "Guest with only archived rooms opened /live.")
   need((await stay(`/media/${roomFile.id}`, { headers: { cookie: guestCookie } })).status === 404, "Guest read file of an archived room.")
@@ -350,10 +354,36 @@ try {
   owner2.order("say", { id: archRoomSayId, room: room.id, text: "No writing here." })
   const archRoomRefused = await owner2.until("Owner say in archived room was not refused.", m => m.wrong && m.id === archRoomSayId && m)
   need(!archRoomRefused.again && /archived/i.test(archRoomRefused.wrong), `Unexpected archived room refusal: ${JSON.stringify(archRoomRefused)}`)
+  const roomQuestGo = await fetch(`${url}/api/quest/q-room-1`, { method: "POST", headers: bearer, body: JSON.stringify({ what: "go" }) })
+  need(roomQuestGo.ok && (await roomQuestGo.json() as { state: string }).state === "working", "Quest of an archived room did not go on when approved.")
+  await owner2.until("Owner did not see archived room quest move to working.", m => m.kind === "quest" && m.doc?.id === "q-room-1" && m.doc?.state === "working")
+
+  // Engine tick: a quest of an archived room advances when its workspace is active, while an archived workspace's quest stays held.
+  const tickHome = mkdtempSync("/tmp/ichor-tick-")
+  try {
+    const tickCheck = Bun.spawnSync([process.execPath, "-e", `
+      import { get, save } from "./src/store.ts"
+      import { tick } from "./src/quests.ts"
+      const models = { god: "p/m", leader: "p/m", party: "p/m", judge: "p/m", helper: "p/m" }
+      save("project", { id: "p-active", name: "Active", url: "https://example.invalid/a.git", branch: "main", rule: "any", servers: [], push: "ask", models })
+      save("project", { id: "p-arch", name: "Archived", url: "https://example.invalid/b.git", branch: "main", rule: "any", servers: [], push: "ask", models, archived: Date.now() })
+      save("room", { id: "r-arch", name: "Old hall", owner: "owner", members: ["owner"], gods: ["p-active"], at: Date.now(), archived: Date.now() })
+      save("quest", { id: "q-room-arch", n: 1, project: "p-active", room: "r-arch", title: "Room quest", goal: "Still goes on", state: "posted", round: 1, at: Date.now() })
+      save("quest", { id: "q-proj-arch", n: 2, project: "p-arch", title: "Workspace quest", goal: "Stays held", state: "posted", round: 1, at: Date.now() })
+      tick()
+      await Bun.sleep(50)
+      const a = get("quest", "q-room-arch")?.state, b = get("quest", "q-proj-arch")?.state
+      if (a !== "planning" || b !== "posted") { console.error("Unexpected states:", { a, b }); process.exit(1) }
+    `], { cwd: `${import.meta.dir}/..`, env: { PATH: process.env.PATH!, HOME: tickHome, ICHOR_HOME: tickHome } })
+    need(tickCheck.exitCode === 0, `Engine archived-room check failed: ${tickCheck.stderr.toString()}`)
+  } finally {
+    rmSync(tickHome, { recursive: true, force: true })
+  }
 
   owner2.order("room", { id: room.id, archived: false })
   await guest2.until("Guest did not get restored room back.", m => m.kind === "room" && m.doc?.id === room.id)
   await guest2.until("Guest did not get restored room messages back.", m => m.kind === "message" && m.doc?.id === hadRoomMsg)
+  await guest2.until("Guest did not get restored room quest back.", m => m.kind === "quest" && m.doc?.id === "q-room-1")
   need((await stay(new URL(invite.url).pathname)).status === 303, "Invite link did not work again after restoring room.")
   need((await stay(`/media/${roomFile.id}`, { headers: { cookie: guestCookie } })).status === 200, "Guest could not read room file after restoring room.")
 

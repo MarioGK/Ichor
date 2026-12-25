@@ -122,10 +122,10 @@ export function RoomSettings({ room }: { room: Room }) {
       </section>
       {owner && <section><h2>Archive</h2>
         {room.archived ? <>
-          <p className="dim">This room is archived. Guests do not see it until it is back.</p>
+          <p className="dim">This room is archived. Nobody can write here, and guests do not see it until it is back. Quests that were under way go on.</p>
           <button className="go" onClick={() => order("room", { id: room.id, archived: false })}>Bring it back</button>
         </> : <>
-          <p className="dim">Guests do not see an archived room until it is back.</p>
+          <p className="dim">Nobody can write in an archived room, and guests do not see it until it is back. Quests that were under way go on.</p>
           <Sure ask="Archive this room?" onYes={() => order("room", { id: room.id, archived: true })}>Archive</Sure>
         </>}
       </section>}

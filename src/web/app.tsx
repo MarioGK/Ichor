@@ -1,6 +1,7 @@
 /** The frame of the page: which workspace or room is open, and what shows when there is nothing to show yet. */
 import { useEffect } from "react"
 import { createRoot } from "react-dom/client"
+import type { Project } from "../types.ts"
 import { Board } from "./board.tsx"
 import { Chat } from "./chat.tsx"
 import { Feast } from "./effects.tsx"
@@ -8,7 +9,7 @@ import { order, useLive, type State } from "./live.ts"
 import { Rail } from "./rail.tsx"
 import { Servers } from "./servers.tsx"
 import { Device, RoomSettings, Workspace } from "./settings.tsx"
-import { go, Icon, mark, needs, useRoute, type Route } from "./ui.tsx"
+import { go, Icon, mark, needs, short, Tile, useRoute, type Route } from "./ui.tsx"
 
 /** The chat that shows: the one in the address, else the last one, else the first. */
 function chosen(live: State, route: Route) {
@@ -33,8 +34,7 @@ function App() {
   const { project, room } = chosen(live, route)
   const id = room?.id ?? project?.id
   const archivedProjects = new Set(live.project.filter(p => p.archived).map(p => p.id))
-  const archivedRooms = new Set(live.room.filter(r => r.archived).map(r => r.id))
-  const asks = guest ? 0 : live.quest.filter(q => needs(q) && !archivedProjects.has(q.project) && (!q.room || !archivedRooms.has(q.room))).length
+  const asks = guest ? 0 : live.quest.filter(q => needs(q) && !archivedProjects.has(q.project)).length
 
   useEffect(() => { document.title = asks ? `(${asks}) Ichor` : "Ichor" }, [asks])
   useEffect(() => {
@@ -68,7 +68,7 @@ function App() {
     {page === "servers" ? <main><Servers /></main>
       : page === "settings" ? <main><Device /></main>
       : page === "setup" ? <main>{room ? <RoomSettings room={room} /> : project && !guest ? <Workspace key={project.id} p={project} /> : null}</main>
-      : project || room ? <Chat key={id} project={project} room={room} /> : <main className="center">{guest ? <NoRooms /> : <Welcome />}</main>}
+      : project || room ? <Chat key={id} project={project} room={room} /> : <main className="center">{guest ? <NoRooms /> : <Welcome archived={live.project.filter(p => p.archived).sort((a, b) => a.name.localeCompare(b.name))} />}</main>}
     {page === "chat" && (project || room) && <aside aria-label="Quest board"><Board project={project} room={room} view={route.view} quest={route.quest} /></aside>}
     <footer className="tabbar">
       <button aria-current={view === "menu" ? "page" : undefined} onClick={() => go("menu")}><Icon name="list" />Chats</button>
@@ -96,7 +96,24 @@ function NoRooms() {
     <form method="post" action="/auth/logout"><button>Sign out</button></form></div>
 }
 
-function Welcome() {
+function Welcome({ archived }: { archived: Project[] }) {
+  if (archived.length) {
+    return <div className="hello">
+      <img src={mark} alt="" width={96} height={96} />
+      <h2>Every workspace is archived</h2>
+      <p>Nothing runs for an archived workspace. Bring one back, or open Settings to add a new one.</p>
+      <ul className="archive-list">
+        {archived.map(x => <li key={x.id}>
+          <Tile kind="workspace" id={x.id} size={32} />
+          <span><a href={`#w/${x.id}`}><b>{x.name}</b></a>{x.archived ? <small>Archived {short(x.archived)}</small> : null}</span>
+          <div className="orders">
+            <button className={archived.length === 1 ? "go" : undefined} onClick={() => order("project", { id: x.id, archived: false })}>Bring back</button>
+          </div>
+        </li>)}
+      </ul>
+      <a className="button" href="#settings">Open Settings</a>
+    </div>
+  }
   return <div className="hello">
     <img src={mark} alt="" width={96} height={96} />
     <h2>No workspace yet</h2>

@@ -148,6 +148,7 @@ aside { border-left: 1px solid var(--seam) }
 .hello p, .nothing p { color: var(--dim); max-width: 38ch; text-wrap: balance }
 .hello h2 { font-size: 21px; letter-spacing: -.015em }
 .hello .stack { width: min(100%, 340px) }
+.hello .archive-list { width: min(100%, 420px); text-align: left; margin-top: 6px }
 .center { overflow-y: auto; grid-column: 2 / -1 }
 
 /* --- The composer --- */
