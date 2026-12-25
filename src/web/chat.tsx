@@ -488,7 +488,7 @@ const Bubble = memo(function Bubble({ m, users, projects, quests, media, meId, n
 
 export function SavedLine({ saved }: { saved?: SavedFile[] }) {
   if (!saved?.length) return null
-  return <p className="meta saved-line">{saved.map((s, i) => <span key={s.id || `${s.path}-${i}`} className="saved-item">Saved in <a href={`#folder/${s.path.split("/").map(encodeURIComponent).join("/")}`}>{s.path}</a>{s.error ? ` (${s.error})` : !s.pushed ? " · waits for GitHub" : null}</span>)}</p>
+  return <p className="meta saved-line">{saved.map((s, i) => <span key={s.id || `${s.path}-${i}`} className="saved-item">{s.error ? <>Not saved ({s.path}): {s.error}</> : <>Saved in <a href={`#folder/${s.path.split("/").map(encodeURIComponent).join("/")}`}>{s.path}</a>{!s.pushed ? " · waits for GitHub" : null}</>}</span>)}</p>
 }
 
 function QuestLink({ q, room, children }: { q: Quest; room?: Room; children: string }) {

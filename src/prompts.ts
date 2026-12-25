@@ -113,6 +113,8 @@ export type GodState = {
   notes: string[]; quests: string[]; memory: string[]; routing?: string; leaders: string[]; gods: string[]; routines?: string[]
   /** Set when the turn is read by other people too. */
   room?: string
+  /** Set when this turn may not save to the God's folder, with the plain reason. */
+  noSave?: string
   files?: string
 }
 
@@ -126,20 +128,25 @@ export type GodDelta = {
   leaders?: string[]
   gods?: string[]
   room?: string
+  noSave?: string
   notes: string[]
   files?: string
 }
 
 export const god = (x: GodState, chat: string[]) => `${GOD}
 
-Workspace "${x.name}" (${x.url}, main branch ${x.branch}${!x.room && x.folder ? `, folder ${x.folder}` : ""}).${x.room ? `\nRoom: "${x.room}".` : ""}${part("Abilities:", x.abilities?.length ? abilitiesText(x.abilities) : undefined)}${!x.room ? part("Instructions from the folder:", x.instructions) : ""}${part("The chat so far:", chat.join("\n"))}${part("Quests:", x.quests.join("\n") || "none")}${!x.room ? part("What you remember:", bullets(x.memory)) : ""}${!x.room ? part("Routines:", bullets(x.routines)) : ""}${!x.room ? part("The owner about models:", x.routing) : ""}${part("Your Leaders:", x.leaders.join(", "))}${part("Other Gods:", x.gods.join(", "))}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
+Workspace "${x.name}" (${x.url}, main branch ${x.branch}${!x.room && x.folder ? `, folder ${x.folder}` : ""}).${x.room ? `\nRoom: "${x.room}".` : ""}${part("Abilities:", x.abilities?.length ? abilitiesText(x.abilities) : undefined)}${!x.room ? part("Instructions from the folder:", x.instructions) : ""}${part("The chat so far:", chat.join("\n"))}${part("Quests:", x.quests.join("\n") || "none")}${!x.room ? part("What you remember:", bullets(x.memory)) : ""}${!x.room ? part("Routines:", bullets(x.routines)) : ""}${!x.room ? part("The owner about models:", x.routing) : ""}${part("Your Leaders:", x.leaders.join(", "))}${part("Other Gods:", x.gods.join(", "))}${x.noSave ? `\n${x.noSave}\n` : ""}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
 
 export const godOn = (x: GodDelta) => `New notes. Same rules and \`\`\`json block as before.
-${x.room ? `\nRoom renamed to "${x.room}".\n` : ""}${part("Abilities:", x.abilities?.length ? abilitiesText(x.abilities) : undefined)}${part("Instructions from the folder:", x.instructions)}${part("Changed quests:", x.quests?.join("\n"))}${part("Memory changes:", bullets(x.memory))}${part("Routine changes:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Leader changes:", bullets(x.leaders))}${part("Other Gods changes:", bullets(x.gods))}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
+${x.room ? `\nRoom renamed to "${x.room}".\n` : ""}${part("Abilities:", x.abilities?.length ? abilitiesText(x.abilities) : undefined)}${part("Instructions from the folder:", x.instructions)}${part("Changed quests:", x.quests?.join("\n"))}${part("Memory changes:", bullets(x.memory))}${part("Routine changes:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Leader changes:", bullets(x.leaders))}${part("Other Gods changes:", bullets(x.gods))}${x.noSave ? `\n${x.noSave}\n` : ""}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
 
-export const godRead = (contents: string, notes: string[], last = false) =>
+export const godRead = (contents: string, notes: string[], last = false, noSave?: string) =>
   `Requested files from the folder.${last ? " This is your last read for these notes; now answer and close every open note." : " Handle the open notes now, or request one more read if needed."} Same \`\`\`json block as before.
-${part("Folder contents:", contents)}${part("Open notes (handle every one):", notes.join("\n"))}`
+${part("Folder contents:", contents)}${noSave ? `\n${noSave}\n` : ""}${part("Open notes (handle every one):", notes.join("\n"))}`
+
+export const godReadRefused = (why: string, notes: string[], noSave?: string) =>
+  `You cannot read the folder in this turn (${why}). Answer from what you already have and close every open note. Same \`\`\`json block as before.
+${noSave ? `\n${noSave}\n` : ""}${part("Open notes (handle every one):", notes.join("\n"))}`
 
 export const godSaveRefused = (refusals: { path: string; error: string }[], notes: string[], folder?: string) =>
   `Your save was refused and nothing was saved yet:

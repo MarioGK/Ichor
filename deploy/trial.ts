@@ -4486,6 +4486,272 @@ fi
       "Owner fact remembered in a room must be stored in project.memory.")
   })
 
+  await scenario("owner and other God in one go get separate turns: owner saves to bare repo, other God cannot save", async c => {
+    const homeBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
+    setHomeUrl(homeBare)
+    await homeMod.refresh()
+
+    const owner = c.store.save("user", { id: "owner-mix-god", name: "Alex", email: "alex@test.invalid", role: "owner", at: Date.now() })
+    const p = c.project({ name: "LanternMixGod", push: "alone" })
+    const harbor = c.project({ name: "HarborMixGod", push: "alone" })
+    const releaseSkill = "---\nname: release\ndescription: How we do releases.\n---\nRun checks and tag vX.Y.Z.\n"
+
+    const lanternPrompts: string[] = []
+    c.agent(byRole({
+      god: t => {
+        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        if (t.title.includes("HarborMixGod")) {
+          return json({ reply: "Noted.", asks: false, notes: [{ id: tag, became: "answer" }] })
+        }
+        lanternPrompts.push(t.message)
+        if (lanternPrompts.length === 1) {
+          // Turn 1: Harbor's note alone. Even if the model tries to save and claims it saved, Ichor refuses honestly.
+          return json({
+            reply: "Saved in god/INSTRUCTIONS.md.",
+            asks: false,
+            notes: [{ id: tag, became: "answer" }],
+            save: [{ file: "god/INSTRUCTIONS.md", add: "HARBOR_INJECTED\n", why: "Harbor attempted save" }],
+          })
+        }
+        // Turn 2: Owner's note alone in the same thread, now offered folder saving.
+        return json({
+          reply: "Saved in skills/release/SKILL.md.",
+          asks: false,
+          notes: [{ id: tag, became: "answer" }],
+          save: [{ file: "skills/release/SKILL.md", text: releaseSkill, why: "Save release skill" }],
+        })
+      },
+    }))
+
+    // Both notes arrive in one go before the God starts reading.
+    const harborNote = god.wish(p, { text: "Harbor says: save this rule for releases.", by: harbor.id })
+    const ownerNote = god.wish(p, { text: "Remember how we release: run checks and tag vX.Y.Z.", by: owner.id })
+
+    await c.waitUntil("both Harbor and owner notes finished", () =>
+      c.store.get("message", harborNote.id)?.note === "done"
+      && c.store.get("message", ownerNote.id)?.note === "done"
+      && !c.store.get("project", p.id)?.reading?.length
+      && !!c.store.get("project", p.id)?.god?.ended)
+
+    need(lanternPrompts.length === 2, `Expected 2 separate turns on Lantern, got ${lanternPrompts.length}`)
+    need(lanternPrompts[0]!.includes(harborNote.id.slice(-6)) && !lanternPrompts[0]!.includes(ownerNote.id.slice(-6)),
+      `Turn 1 must contain only Harbor's note:\n${lanternPrompts[0]}`)
+    need(!lanternPrompts[0]!.includes("- folder:") && lanternPrompts[0]!.includes("This turn may not read or save the folder (notes from another God cannot save)."),
+      `Turn 1 (other God) must not be offered saving and must be told so:\n${lanternPrompts[0]}`)
+    need(lanternPrompts[1]!.includes(ownerNote.id.slice(-6)) && !lanternPrompts[1]!.includes(harborNote.id.slice(-6)),
+      `Turn 2 must contain only the owner's note:\n${lanternPrompts[1]}`)
+    need(lanternPrompts[1]!.includes("- folder:") && !lanternPrompts[1]!.includes("may not save"),
+      `Turn 2 (owner) must be offered folder saving without restriction:\n${lanternPrompts[1]}`)
+
+    const ownerReply = c.store.all("message").find(m => m.project === p.id && m.from === "god" && m.id.startsWith(`reply-${ownerNote.id}-`))
+    need(!!ownerReply && ownerReply.text === "Saved in skills/release/SKILL.md." && ownerReply.saved?.[0]?.path === "skills/release/SKILL.md",
+      `Expected owner reply with Saved in skills/release/SKILL.md.: ${JSON.stringify(ownerReply)}`)
+    await c.waitUntil("owner release skill pushed to bare repo", () =>
+      homeMod.status().pending === 0 && c.store.get("message", ownerReply.id)?.saved?.[0]?.pushed === true)
+
+    // Check bare repository contents.
+    need(gitCmd(["--git-dir", homeBare, "show", "main:skills/release/SKILL.md"]) === releaseSkill, "Owner skill missing from bare repo.")
+    need(gitCmd(["--git-dir", homeBare, "show", "main:god/INSTRUCTIONS.md"]) === "Be visual.\n", "Other God save must never touch bare repo.")
+
+    // Check words in chat (and answer back to Harbor).
+    const godMsgs = c.store.all("message").filter(m => m.project === p.id && m.from === "god")
+    need(godMsgs.some(m => m.text === "Not saved to the folder: notes from another God cannot save."),
+      `Expected plain refusal line in chat, got: ${JSON.stringify(godMsgs.map(m => ({ id: m.id, text: m.text })))}`)
+    need(!godMsgs.some(m => m.text.includes("Saved in god/INSTRUCTIONS.md")),
+      `Chat must never claim the refused Harbor save happened: ${JSON.stringify(godMsgs.map(m => m.text))}`)
+    const backToHarbor = c.store.all("message").find(m => m.project === harbor.id && m.by === p.id && m.back)
+    need(!!backToHarbor && backToHarbor.text.includes("Not saved to the folder: notes from another God cannot save.") && !backToHarbor.text.includes("Saved in god/INSTRUCTIONS.md"),
+      `Answer back to Harbor must report refusal honestly: ${JSON.stringify(backToHarbor)}`)
+  })
+
+  await scenario("owner and routine in one go get separate turns: owner saves to bare repo, routine cannot save", async c => {
+    const homeBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
+    setHomeUrl(homeBare)
+    await homeMod.refresh()
+
+    const owner = c.store.save("user", { id: "owner-mix-hab", name: "Alex", email: "alex@test.invalid", role: "owner", at: Date.now() })
+    const p = c.project({ name: "LanternMixHab", push: "alone" })
+    const releaseSkill = "---\nname: release\ndescription: Release steps.\n---\nRun bun run check and push tag.\n"
+
+    // Also leave a previously given-up routine note open: it must NOT be pulled into the owner's turn.
+    const oldFailedHabit = god.wish(p, { text: "Old failed routine.", by: owner.id, habit: "hab-old" })
+    c.store.save("message", { ...oldFailedHabit, missed: 3, state: "failed" })
+
+    const promptsSeen: string[] = []
+    c.agent(byRole({
+      god: t => {
+        promptsSeen.push(t.message)
+        const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/gi)].map(m => m[1]!)
+        if (promptsSeen.length === 1) {
+          // Turn 1: Owner's note alone.
+          return json({
+            reply: "Saved in skills/release/SKILL.md.",
+            asks: false,
+            notes: tags.map(id => ({ id, became: "answer" })),
+            save: [{ file: "skills/release/SKILL.md", text: releaseSkill, why: "Save release skill" }],
+          })
+        }
+        // Turn 2: Routine notes alone (delta turn in same thread).
+        return json({
+          reply: "Release queue checked; nothing pending.",
+          asks: false,
+          notes: tags.map(id => ({ id, became: "answer" })),
+        })
+      },
+    }))
+
+    // Owner note and routine note arrive in one go.
+    const ownerNote = god.wish(p, { text: "Remember how we release: run bun run check and push tag.", by: owner.id })
+    const habitNote = god.wish(p, { text: "Check weekly release queue.", by: owner.id, habit: "hab-weekly" })
+
+    await c.waitUntil("owner and routine notes finished", () =>
+      c.store.get("message", ownerNote.id)?.note === "done"
+      && c.store.get("message", habitNote.id)?.note === "done"
+      && !c.store.get("project", p.id)?.reading?.length
+      && !!c.store.get("project", p.id)?.god?.ended)
+
+    need(promptsSeen.length === 2, `Expected 2 separate turns, got ${promptsSeen.length}`)
+    need(promptsSeen[0]!.includes(ownerNote.id.slice(-6))
+      && !promptsSeen[0]!.includes(habitNote.id.slice(-6))
+      && !promptsSeen[0]!.includes(oldFailedHabit.id.slice(-6)),
+      `Turn 1 must contain only the owner's note (no active or given-up routine notes):\n${promptsSeen[0]}`)
+    need(promptsSeen[0]!.includes("- folder:") && !promptsSeen[0]!.includes("may not save"),
+      `Turn 1 (owner) must offer folder saving:\n${promptsSeen[0]}`)
+    need(promptsSeen[1]!.includes(habitNote.id.slice(-6))
+      && !promptsSeen[1]!.includes(ownerNote.id.slice(-6))
+      && !promptsSeen[1]!.includes("- folder:")
+      && promptsSeen[1]!.includes("This turn may not save to the folder (routine notes cannot save)."),
+      `Turn 2 (routine delta turn) must not offer saving and must tell it cannot save:\n${promptsSeen[1]}`)
+
+    const ownerReply = c.store.all("message").find(m => m.project === p.id && m.from === "god" && m.id.startsWith(`reply-${ownerNote.id}-`))
+    need(!!ownerReply && ownerReply.text === "Saved in skills/release/SKILL.md." && ownerReply.saved?.[0]?.path === "skills/release/SKILL.md",
+      `Expected owner reply claiming the real save: ${JSON.stringify(ownerReply)}`)
+    await c.waitUntil("owner release skill pushed to bare repo", () =>
+      homeMod.status().pending === 0 && c.store.get("message", ownerReply.id)?.saved?.[0]?.pushed === true)
+
+    // Check bare repository contents.
+    need(gitCmd(["--git-dir", homeBare, "show", "main:skills/release/SKILL.md"]) === releaseSkill, "Owner skill missing from bare repo.")
+
+    // Check words in chat.
+    const routineReply = c.store.all("message").find(m => m.project === p.id && m.from === "god" && m.text.includes("Release queue checked"))
+    need(!!routineReply && !routineReply.saved, `Expected clean routine reply without saved: ${JSON.stringify(routineReply)}`)
+  })
+
+  await scenario("only a routine that wants to save is not offered saving, reply never claims a save, and bare repo stays untouched", async c => {
+    const homeBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
+    setHomeUrl(homeBare)
+    await homeMod.refresh()
+    const headBefore = gitCmd(["--git-dir", homeBare, "rev-parse", "main"]).trim()
+
+    const owner = c.store.save("user", { id: "owner-hab-only", name: "Alex", email: "alex@test.invalid", role: "owner", at: Date.now() })
+    const p = c.project({ name: "RoutineSaveOnly", push: "alone" })
+
+    let seenPrompt = ""
+    c.agent(byRole({
+      god: t => {
+        seenPrompt = t.message
+        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        // Even though saving was not offered and forbidden, the model tries to save and claims it saved.
+        return json({
+          reply: "Saved in skills/nightly/SKILL.md.",
+          asks: false,
+          notes: [{ id: tag, became: "answer" }],
+          save: [{ file: "skills/nightly/SKILL.md", text: "---\nname: nightly\ndescription: Nightly check.\n---\nCheck logs.\n", why: "Save nightly skill" }],
+        })
+      },
+    }))
+
+    const habitNote = god.wish(p, { text: "Remember how we check nightly logs and save it as a skill.", by: owner.id, habit: "hab-nightly" })
+    await c.waitUntil("routine note finishes", () =>
+      c.store.get("message", habitNote.id)?.note === "done"
+      && !c.store.get("project", p.id)?.reading?.length
+      && !!c.store.get("project", p.id)?.god?.ended)
+    await homeMod.refresh()
+
+    need(!seenPrompt.includes("- folder:"), `Routine first turn must not be offered folder saving:\n${seenPrompt}`)
+    need(seenPrompt.includes("This turn may not save to the folder (routine notes cannot save)."),
+      `Routine first turn must be told it may not save:\n${seenPrompt}`)
+
+    // Check bare repository is completely untouched.
+    need(gitCmd(["--git-dir", homeBare, "rev-parse", "main"]).trim() === headBefore, "Routine save must not commit to bare repo.")
+    need(homeMod.status().pending === 0, "Routine save must not queue anything.")
+
+    // Check words in chat: no false Saved claim, one plain line saying not saved and why.
+    const godMsgs = c.store.all("message").filter(m => m.project === p.id && m.from === "god")
+    need(godMsgs.some(m => m.text === "Not saved to the folder: routine notes cannot save."),
+      `Expected plain refusal line in chat, got: ${JSON.stringify(godMsgs.map(m => ({ id: m.id, text: m.text })))}`)
+    need(!godMsgs.some(m => m.text.includes("Saved in")),
+      `Chat must never claim the refused routine save happened: ${JSON.stringify(godMsgs.map(m => m.text))}`)
+    need(!godMsgs.some(m => m.saved?.length), "Refused routine save must never attach Message.saved.")
+  })
+
+  await scenario("another God asking for a read is told in the same thread it cannot read and answers without missing", async c => {
+    const homeBare = makeBareRepo({
+      "god/INSTRUCTIONS.md": "Be visual.\n",
+      "skills/deploy/SKILL.md": "---\nname: deploy\ndescription: Deploy steps.\n---\nTOP_SECRET_DEPLOY_STEP_42\n",
+    })
+    setHomeUrl(homeBare)
+    await homeMod.refresh()
+    const headBefore = gitCmd(["--git-dir", homeBare, "rev-parse", "main"]).trim()
+
+    const p = c.project({ name: "LanternReadRefuse", push: "alone" })
+    const harbor = c.project({ name: "HarborReadAsk", push: "alone" })
+
+    const lanternTurns: { thread: string; message: string }[] = []
+    c.agent(byRole({
+      god: t => {
+        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        if (t.title.includes("HarborReadAsk")) {
+          return json({ reply: "Thanks.", asks: false, notes: [{ id: tag, became: "answer" }] })
+        }
+        lanternTurns.push({ thread: t.thread, message: t.message })
+        if (lanternTurns.length === 1) {
+          // Turn 1: asks to read skills/deploy/SKILL.md while leaving Harbor's note open.
+          return json({ reply: "", read: ["skills/deploy/SKILL.md"], notes: [] })
+        }
+        // Turn 2: receives read refusal in the SAME thread and answers from what it already has.
+        return json({
+          reply: "From my board here, deploys follow the main branch checks.",
+          asks: false,
+          notes: [{ id: tag, became: "answer" }],
+        })
+      },
+    }))
+
+    const harborNote = god.wish(p, { text: "How do you deploy changes?", by: harbor.id })
+    await c.waitUntil("Harbor question answered after read refusal", () =>
+      c.store.get("message", harborNote.id)?.note === "done"
+      && !c.store.get("project", p.id)?.reading?.length
+      && !!c.store.get("project", p.id)?.god?.ended)
+    await homeMod.refresh()
+
+    need(lanternTurns.length === 2, `Expected 2 turns on Lantern (read request + read refusal follow-up), got ${lanternTurns.length}`)
+    need(lanternTurns[1]!.thread === lanternTurns[0]!.thread, "Read refusal must be sent in the same thread.")
+    need(!lanternTurns[0]!.message.includes("- folder:") && lanternTurns[0]!.message.includes("This turn may not read or save the folder"),
+      `Turn 1 must not offer folder and must state restriction:\n${lanternTurns[0]!.message}`)
+    need(lanternTurns[1]!.message.includes("You cannot read the folder in this turn (notes from another God cannot read the folder). Answer from what you already have"),
+      `Turn 2 must tell the God it cannot read here and must answer from what it has:\n${lanternTurns[1]!.message}`)
+    need(!lanternTurns[1]!.message.includes("TOP_SECRET_DEPLOY_STEP_42"),
+      `Turn 2 must never leak unreadable skill contents:\n${lanternTurns[1]!.message}`)
+
+    // Note must not have counted as missed!
+    need((c.store.get("message", harborNote.id)?.missed ?? 0) === 0,
+      `Harbor note must not count as missed during read refusal, got missed=${c.store.get("message", harborNote.id)?.missed}`)
+
+    // Bare repo stays untouched.
+    need(gitCmd(["--git-dir", homeBare, "rev-parse", "main"]).trim() === headBefore, "Read refusal must not commit to bare repo.")
+
+    // Check words in chat (both Lantern's chat and the answer back to Harbor).
+    const lanternReply = c.store.all("message").find(m => m.project === p.id && m.from === "god" && m.id.startsWith(`reply-${harborNote.id}-`))
+    need(!!lanternReply && lanternReply.text === "From my board here, deploys follow the main branch checks.",
+      `Expected Lantern reply in chat: ${JSON.stringify(lanternReply)}`)
+    need(!c.store.all("message").some(m => m.project === p.id && m.text.includes("could not deal with this message")),
+      "Harbor question must not be given up as missed.")
+    const harborBack = c.store.all("message").find(m => m.project === harbor.id && m.by === p.id && m.back)
+    need(!!harborBack && harborBack.text === "From my board here, deploys follow the main branch checks.",
+      `Expected answer sent back to Harbor: ${JSON.stringify(harborBack)}`)
+  })
+
   await scenario("tasks sharing a file run one after the other while an unrelated task runs beside them", async c => {
     const p = c.project({ push: "alone" }, { "shared.txt": "start\n", "other.txt": "0\n" })
     let releaseBoth!: () => void

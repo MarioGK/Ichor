@@ -286,6 +286,62 @@ try {
     need(badMsgs.some(m => m.id.startsWith("save-refused-")), "Refused save must emit refusal notice.")
     need(!badMsgs.some(m => m.text.includes("Saved in")), `Refused save must never stand beside a Saved reply: ${JSON.stringify(badMsgs)}`)
 
+    // A turn that may not save (routine, another God, room, folder off) is told so and is not offered saving.
+    const activeHarbor = store.save("project", { id: "proj-harbor-2", name: "Harbor2", url: "https://example.invalid/h2.git", branch: "main", rule: "any", servers: [], push: "ask", models })
+    const habitTurnNote = god.wish(p, { text: "Check release queue.", by: owner.id, habit: "hab-test" })
+    const tHabitFull = god.buildTurn(store.get("project", p.id)!, undefined, [habitTurnNote], "", folderSnap, undefined)
+    need(!tHabitFull.message.includes("- folder:") && !tHabitFull.told.abilities.includes("folder"), `Routine first turn must not be offered folder:\n${tHabitFull.message}`)
+    need(tHabitFull.message.includes("This turn may not save to the folder (routine notes cannot save)."), `Routine first turn must be told it cannot save:\n${tHabitFull.message}`)
+    const tHabitDelta = god.buildTurn(store.get("project", p.id)!, undefined, [habitTurnNote], "", folderSnap, t2.told)
+    need(!tHabitDelta.message.includes("- folder:") && tHabitDelta.message.includes("This turn may not save to the folder (routine notes cannot save)."),
+      `Routine later turn must be told it cannot save:\n${tHabitDelta.message}`)
+
+    // Owner turn right after a routine first turn (which didn't offer folder) DOES receive the folder ability once.
+    const tOwnerAfterHabit = god.buildTurn(store.get("project", p.id)!, undefined, [note1], "", folderSnap, tHabitFull.told)
+    need(tOwnerAfterHabit.message.includes("- folder:") && !tOwnerAfterHabit.message.includes("may not save"),
+      `Owner turn after routine first turn must be offered folder:\n${tOwnerAfterHabit.message}`)
+
+    const otherGodTurnNote = god.wish(p, { text: "How do you release?", by: activeHarbor.id })
+    const tOtherGod = god.buildTurn(store.get("project", p.id)!, undefined, [otherGodTurnNote], "", folderSnap, undefined)
+    need(!tOtherGod.message.includes("- folder:") && !tOtherGod.told.abilities.includes("folder"), `Other God turn must not be offered folder:\n${tOtherGod.message}`)
+    need(tOtherGod.message.includes("This turn may not read or save the folder (notes from another God cannot save)."),
+      `Other God turn must be told it cannot read or save:\n${tOtherGod.message}`)
+
+    // If a non-saving turn (or malformed save) claims a save anyway, reply is suppressed and one plain refusal line is posted.
+    const habitSaveRun = { server: "local", thread: "thr-hab-save", link: "t3://test/thr-hab-save", model: models.god, started: Date.now() + 1 }
+    god.apply(store.get("project", p.id)!, undefined, [habitTurnNote], {
+      reply: "Saved in skills/release/SKILL.md.",
+      asks: false,
+      notes: [{ id: habitTurnNote.id.slice(-6), became: "answer" }],
+      save: [{ file: "skills/release/SKILL.md", text: "nope", why: "Routine save" }],
+    }, habitSaveRun)
+    const habitSaveMsgs = store.all("message").filter(m => m.project === p.id && m.from === "god" && m.id.includes(habitTurnNote.id))
+    need(habitSaveMsgs.some(m => m.text === "Not saved to the folder: routine notes cannot save."), `Expected plain routine refusal line: ${JSON.stringify(habitSaveMsgs)}`)
+    need(!habitSaveMsgs.some(m => m.text.includes("Saved in")), `Routine refusal must never stand beside a Saved reply: ${JSON.stringify(habitSaveMsgs)}`)
+
+    const godSaveRun = { server: "local", thread: "thr-god-save", link: "t3://test/thr-god-save", model: models.god, started: Date.now() + 2 }
+    god.apply(store.get("project", p.id)!, undefined, [otherGodTurnNote], {
+      reply: "Saved in god/INSTRUCTIONS.md.",
+      asks: false,
+      notes: [{ id: otherGodTurnNote.id.slice(-6), became: "answer" }],
+      save: [{ file: "god/INSTRUCTIONS.md", add: "bad\n", why: "Other God save" }],
+    }, godSaveRun)
+    const harborBack = store.all("message").filter(m => m.project === activeHarbor.id && m.by === p.id && m.back)
+    need(harborBack.some(m => m.text.includes("Not saved to the folder: notes from another God cannot save.")) && !harborBack.some(m => m.text.includes("Saved in")),
+      `Answer back to another God must carry refusal, not false Saved claim: ${JSON.stringify(harborBack)}`)
+
+    const malformedSaveNote = god.wish(p, { text: "Remember release steps.", by: owner.id })
+    const malformedRun = { server: "local", thread: "thr-malformed", link: "t3://test/thr-malformed", model: models.god, started: Date.now() + 3 }
+    god.apply(store.get("project", p.id)!, undefined, [malformedSaveNote], {
+      reply: "Saved in skills/release/SKILL.md.",
+      asks: false,
+      notes: [{ id: malformedSaveNote.id.slice(-6), became: "answer" }],
+      save: { file: "skills/release/SKILL.md", text: "not an array" },
+    }, malformedRun)
+    const malformedMsgs = store.all("message").filter(m => m.project === p.id && m.from === "god" && m.id.includes(malformedSaveNote.id))
+    need(malformedMsgs.some(m => m.id.startsWith("save-bad-") && m.text.includes("Not saved")), `Malformed save must emit plain refusal line: ${JSON.stringify(malformedMsgs)}`)
+    need(!malformedMsgs.some(m => m.text.includes("Saved in")), `Malformed save must never stand beside a Saved reply: ${JSON.stringify(malformedMsgs)}`)
+
     // Guest view of messages strips `saved`.
     const gScope = rooms.scope({ id: guest.id, owner: false, session: "s" })
     const gMsg = rooms.guest(gScope, "message", {
@@ -294,7 +350,7 @@ try {
     })
     need(gMsg && !("saved" in gMsg), "rooms.guest must strip Message.saved.")
 
-    // 8. Chat SavedLine rendering: links to #folder/<path> and shows "waits for GitHub" until pushed.
+    // 8. Chat SavedLine rendering: links to #folder/<path>, shows "waits for GitHub" until pushed, and "Not saved" on error.
     const { SavedLine } = await import("../../src/web/chat.tsx")
     const pendingHtml = renderToStaticMarkup(createElement(SavedLine, {
       saved: [{ path: "skills/release/SKILL.md", id: "s1" }],
@@ -306,6 +362,11 @@ try {
     }))
     need(pushedHtml.includes('href="#folder/god/lantern/INSTRUCTIONS.md"') && !pushedHtml.includes("waits for GitHub"),
       `Unexpected pushed SavedLine markup: ${pushedHtml}`)
+    const errHtml = renderToStaticMarkup(createElement(SavedLine, {
+      saved: [{ path: "god/lantern/INSTRUCTIONS.md", id: "s3", error: "Could not find the passage." }],
+    }))
+    need(errHtml.includes("Not saved (god/lantern/INSTRUCTIONS.md): Could not find the passage.") && !errHtml.includes("Saved in "),
+      `Unexpected failed SavedLine markup: ${errHtml}`)
   }
 
   console.log("All God prompt checks passed (400 fixed limit, 700 abilities limit, 1,500 folder budget & line cuts, FIRST_INSTRUCTIONS vs blocks.ts, state-based abilities, delta turns, removals, full resend, rooms isolation).")

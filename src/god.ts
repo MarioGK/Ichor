@@ -54,8 +54,36 @@ const project = (id: string) => get("project", id) as Kept | undefined
 const tag = (id: string) => id.slice(-6)
 const guest = (m: Message) => !!m.by && get("user", m.by)?.role === "guest"
 const otherGodNote = (m: Note) => !!(m.by && project(m.by)) || !!m.back
+/** Outside rooms, owner notes get a turn of their own and never share a turn with another God or a routine. */
+const noteLane = (m: Note) => m.room ? `room:${m.room}` : otherGodNote(m) ? "god" : m.habit ? "habit" : guest(m) ? "guest" : "owner"
 const inOrder = (a: Message, b: Message) => a.at - b.at || a.id.localeCompare(b.id)
 const shortHash = (s: string) => Bun.hash(s).toString(36)
+
+function saveForbiddenWhy(room: string | undefined, notes: Note[], folderOn?: boolean): string | undefined {
+  if (room) return "saving is not allowed in rooms"
+  if (notes.some(guest)) return "guests cannot save"
+  if (notes.some(otherGodNote)) return "notes from another God cannot save"
+  if (notes.some(m => !!m.habit)) return "routine notes cannot save"
+  if (folderOn === false) return "the folder is turned off"
+  return undefined
+}
+
+function readForbiddenWhy(room: string | undefined, notes: Note[], folderOn?: boolean): string | undefined {
+  if (room) return "reading the folder is not allowed in rooms"
+  if (notes.some(guest)) return "guests cannot read the folder"
+  if (notes.some(otherGodNote)) return "notes from another God cannot read the folder"
+  if (folderOn === false) return "the folder is turned off"
+  return undefined
+}
+
+function noSavePromptLine(room: string | undefined, notes: Note[], folderOn?: boolean): string | undefined {
+  const why = saveForbiddenWhy(room, notes, folderOn)
+  if (!why) return undefined
+  if (!room && (notes.some(guest) || notes.some(otherGodNote))) {
+    return `This turn may not read or save the folder (${why}).`
+  }
+  return `This turn may not save to the folder (${why}).`
+}
 
 export function wish(p: Project, m: { id?: string; text: string; by?: string; room?: string; media?: string[]; hops?: number; back?: boolean; habit?: string }): Message {
   const old = m.id ? get("message", m.id) : undefined
@@ -119,7 +147,7 @@ function questEntries(p: Project, room?: string) {
 }
 
 const chatOf = (p: Project, room: string | undefined, notes: Note[]) => all("message")
-  .filter(m => (room ? m.room === room : m.project === p.id && !m.room) && !notes.some(n => n.id === m.id))
+  .filter(m => (room ? m.room === room : m.project === p.id && !m.room) && m.note !== "open" && !notes.some(n => n.id === m.id))
   .sort(inOrder).slice(-30).map(m => `${who(m)}: ${m.text.slice(0, 1_000)}`)
 
 export type BuiltTurn = {
@@ -174,13 +202,15 @@ export function buildTurn(
 
   // Decide abilities strictly from state, never by guessing at words of the note (sent at most once per thread).
   const trusted = !notes.some(guest)
+  const noSave = noSavePromptLine(room, notes, folder.on)
+  const maySave = !noSave
   const possible: AbilityKey[] = []
   if (qInfo.hasOpen) possible.push("steer")
   if (activeLeaders.length > 0) possible.push("leader")
   if (Object.keys(godMap).length > 0) possible.push("tell")
   if (trusted && !inRoom && !notes.some(m => !!m.habit)) possible.push("routines")
   if (trusted) possible.push("remember")
-  if (folderOn) possible.push("folder")
+  if (maySave) possible.push("folder")
   if (inRoom) possible.push("room")
 
   const noteLines = formatNotes(notes)
@@ -210,6 +240,7 @@ export function buildTurn(
       leaders: Object.values(leaderMap),
       gods: Object.values(godMap),
       room: roomName,
+      noSave,
       files: files || undefined,
     }, chatOf(p, room, notes))
     return { full: true, message, told }
@@ -293,6 +324,7 @@ export function buildTurn(
     leaders: changedLeaders.length ? changedLeaders : undefined,
     gods: changedGods.length ? changedGods : undefined,
     room: changedRoom,
+    noSave,
     notes: noteLines,
     files: files || undefined,
   })
@@ -329,9 +361,10 @@ async function starting(p: Kept) {
   const first = open.find(m => (m.missed ?? 0) < MISSES && (!m.room || !get("room", m.room)?.archived))
   if (!first) return
   const room = first.room
-  // All open notes of one place, the ones given up too: a later turn may well understand them.
+  const lane = noteLane(first)
+  // All open notes of one place and lane (owner's notes get a turn of their own; rooms as today), the ones given up too.
   let size = 0
-  const notes = [first, ...open.filter(m => m.room === room && m !== first)].filter(m => (size += Math.min(8_000, m.text.length) + 100) < NOTES_CHARS).sort(inOrder)
+  const notes = [first, ...open.filter(m => m !== first && noteLane(m) === lane)].filter(m => (size += Math.min(8_000, m.text.length) + 100) < NOTES_CHARS).sort(inOrder)
   const ids = notes.map(m => m.id), media = notes.flatMap(m => m.media ?? [])
   const chosen = pick(p, "god")
   if ("wait" in chosen) return waits(p, first, chosen.wait)
@@ -418,10 +451,23 @@ type ParsedSave = {
   opErr?: string
 }
 
+function hasSaveAttempt(raw: unknown): boolean {
+  if (raw === undefined || raw === null || raw === false || raw === "") return false
+  if (Array.isArray(raw)) return raw.length > 0
+  return true
+}
+
 function parseGodSaves(raw: unknown): ParsedSave[] {
+  if (!hasSaveAttempt(raw)) return []
+  if (!Array.isArray(raw)) {
+    return [{ rawFile: "", filePath: "", why: "Update God's folder", opErr: "Save must be a list of file changes." }]
+  }
   const out: ParsedSave[] = []
-  for (const x of list(raw, 10)) {
-    if (!x || typeof x !== "object" || Array.isArray(x)) continue
+  for (const x of raw.slice(0, 10)) {
+    if (!x || typeof x !== "object" || Array.isArray(x)) {
+      out.push({ rawFile: "", filePath: "", why: "Update God's folder", opErr: "Save entry could not be read." })
+      continue
+    }
     const rawFile = typeof x.file === "string" ? x.file.trim() : typeof x.path === "string" ? x.path.trim() : ""
     const filePath = normalizeSavePath(rawFile)
     const rawWhy = typeof x.why === "string" ? x.why.trim() : ""
@@ -440,6 +486,9 @@ function parseGodSaves(raw: unknown): ParsedSave[] {
       opErr = "Save needs add, text, or old and new."
     }
     out.push({ rawFile, filePath, why, op, opErr })
+  }
+  if (raw.length > 10) {
+    out.push({ rawFile: "", filePath: "", why: "Update God's folder", opErr: "At most 10 files can be saved in one turn." })
   }
   return out
 }
@@ -486,8 +535,9 @@ async function reading(p: Kept) {
   const a = l.state === "done" ? t3.answer<Answer>(l.text) : undefined
 
   // Before applying, if a non-secret folder save would be refused, give the refusal back to the God once so it can fix it or reply honestly.
-  const maySaveNow = !room && !notes.some(guest) && !notes.some(otherGodNote) && !notes.some(m => !!m.habit)
-  if (a && maySaveNow && home.status().state !== "off" && list(a.save, 10).length > 0) {
+  const folderReady = home.status().state !== "off"
+  const noSaveNow = noSavePromptLine(room, notes, folderReady)
+  if (a && !noSaveNow && hasSaveAttempt(a.save)) {
     const refusals = checkGodSaves(now, a.save)
     if (refusals.length > 0 && !refusals.some(r => r.secret)) {
       const saveKey = notes.map(m => m.id).sort().join(",")
@@ -513,21 +563,24 @@ async function reading(p: Kept) {
 
   const left = a ? apply(now, room, notes, a, run) : notes
 
-  // Folder read follow-up turn: only in the owner's own chat, from a trusted non-God note, max 2 turns per note set.
-  const mayRead = !room && !notes.some(guest) && !notes.some(otherGodNote)
-  const readTargets = a && left.length && mayRead && home.status().state !== "off" ? parseReadTargets(a.read) : []
+  // Folder read follow-up turn: max 2 read turns when allowed; when a turn may not read, tell it once in the same thread to answer from what it has.
+  const noReadNow = readForbiddenWhy(room, notes, folderReady)
+  const readTargets = a && left.length ? parseReadTargets(a.read) : []
   if (readTargets.length) {
     const readKey = left.map(m => m.id).sort().join(",")
     const prevCount = run.reads?.key === readKey ? run.reads.count : 0
-    if (prevCount < MAX_READ_TURNS) {
+    const maxReads = noReadNow ? 1 : MAX_READ_TURNS
+    if (prevCount < maxReads) {
       const nextCount = prevCount + 1
-      const contents = await home.readForGod(readTargets, prompts.READ_LIMIT)
+      const contents = noReadNow ? "" : await home.readForGod(readTargets, prompts.READ_LIMIT)
       const afterRead = project(p.id)
       const stillSame = afterRead && (room ? afterRead.halls?.[room] : afterRead.god)
       if (!afterRead || afterRead.archived || stillSame?.thread !== run.thread || stillSame.started !== run.started) return
       let stopped: Run | undefined
       try {
-        await tellRun(run, () => prompts.godRead(contents, formatNotes(left), nextCount >= MAX_READ_TURNS), r => {
+        await tellRun(run, () => noReadNow
+          ? prompts.godReadRefused(noReadNow, formatNotes(left), noSaveNow)
+          : prompts.godRead(contents, formatNotes(left), nextCount >= MAX_READ_TURNS, noSaveNow), r => {
           if (project(p.id)?.archived) { stopped = r; return }
           setTurn(afterRead, room, { ...r, link: l.link || r.link, told: run.told, reads: { key: readKey, count: nextCount }, saveRetries: run.saveRetries }, left.map(m => m.id))
         })
@@ -540,9 +593,9 @@ async function reading(p: Kept) {
         return
       }
     }
-    // More than two read turns for the same notes becomes an ordinary miss and forces full resend next turn.
+    // Too many read requests for the same notes becomes an ordinary miss and forces full resend next turn.
     setTurn(now, room, { ...done, told: undefined, reads: undefined, saveRetries: undefined }, undefined)
-    return miss(now, left, "I asked to read too many times without dealing with it")
+    return miss(now, left, noReadNow ? "I asked to read the folder when this turn may not read it" : "I asked to read too many times without dealing with it")
   }
 
   // After an unreadable answer or a left-out note, clear `told` so the next turn sends everything in full again.
@@ -614,46 +667,53 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
   const first = notes[0]!
   // Guests do not teach the God about the owner, do not touch the folder, and do not send it to other workspaces.
   const trusted = !notes.some(guest)
-  const maySave = !room && trusted && !notes.some(otherGodNote) && !notes.some(m => !!m.habit)
+  const forbiddenWhy = saveForbiddenWhy(room, notes)
 
   // Save to the God's own folder (never in rooms, never from guests, other Gods, or routines).
   const savedFiles: SavedFile[] = []
   const savedTexts: string[] = []
-  let refusedSaves = 0
+  const refusalLines: string[] = []
   let replyText = reply
-  if (maySave) {
-    let saveIdx = 0
-    for (const entry of parseGodSaves(a.save)) {
-      saveIdx++
-      const whoName = `the God of ${p.name}`
-      const saveId = `god-${first.id}-${run.started}-${saveIdx}`
-
-      if (entry.opErr || !entry.op) {
-        refusedSaves++
+  if (hasSaveAttempt(a.save)) {
+    if (forbiddenWhy) {
+      const line = room ? `Not saved: ${forbiddenWhy}.` : `Not saved to the folder: ${forbiddenWhy}.`
+      refusalLines.push(line)
+      tellChat(`save-refused-${first.id}-${run.started}`, p.id, line, { room })
+    } else {
+      let saveIdx = 0
+      for (const entry of parseGodSaves(a.save)) {
+        saveIdx++
+        const whoName = `the God of ${p.name}`
+        const saveId = `god-${first.id}-${run.started}-${saveIdx}`
         const safePath = looksSecret(entry.filePath) ? "(hidden)" : hide(entry.filePath).slice(0, 120)
-        tellChat(`save-bad-${first.id}-${run.started}-${saveIdx}`, p.id, `Could not save ${safePath || "file"}: ${entry.opErr}`)
-        continue
-      }
 
-      const res = home.queueSave([entry.op], entry.why, whoName, saveId)
-      if (!res.ok) {
-        refusedSaves++
-        const safePath = looksSecret(entry.filePath) ? "(hidden)" : hide(entry.filePath).slice(0, 120)
-        tellChat(`save-refused-${first.id}-${run.started}-${saveIdx}`, p.id, `Could not save ${safePath || "file"}: ${hide(res.error)}`)
-        continue
+        if (entry.opErr || !entry.op) {
+          const line = safePath ? `Not saved (${safePath}): ${entry.opErr}` : `Not saved to the folder: ${entry.opErr}`
+          refusalLines.push(line)
+          tellChat(`save-bad-${first.id}-${run.started}-${saveIdx}`, p.id, line)
+          continue
+        }
+
+        const res = home.queueSave([entry.op], entry.why, whoName, saveId)
+        if (!res.ok) {
+          const line = safePath ? `Not saved (${safePath}): ${hide(res.error)}` : `Not saved to the folder: ${hide(res.error)}`
+          refusalLines.push(line)
+          tellChat(`save-refused-${first.id}-${run.started}-${saveIdx}`, p.id, line)
+          continue
+        }
+        if (entry.rawFile && entry.rawFile !== entry.filePath && replyText.includes(entry.rawFile)) {
+          replyText = replyText.replaceAll(entry.rawFile, entry.filePath)
+        }
+        savedFiles.push({ path: entry.filePath, id: res.id })
+        if ("text" in entry.op) savedTexts.push(entry.op.text)
       }
-      if (entry.rawFile && entry.rawFile !== entry.filePath && replyText.includes(entry.rawFile)) {
-        replyText = replyText.replaceAll(entry.rawFile, entry.filePath)
-      }
-      savedFiles.push({ path: entry.filePath, id: res.id })
-      if ("text" in entry.op) savedTexts.push(entry.op.text)
     }
   }
 
   const fromPerson = notes.some(m => !otherGodNote(m))
   const asks = !fromPerson ? false : typeof a.asks === "boolean" ? a.asks : undefined
-  // A refused save must never stand beside a reply claiming it was saved.
-  const finalReply = refusedSaves > 0
+  // A reply must never claim a save that did not happen, whatever the reason.
+  const finalReply = refusalLines.length > 0
     ? (savedFiles.length ? `Saved in ${savedFiles.map(s => s.path).join(", ")}.` : "")
     : replyText
   if (finalReply || savedFiles.length) {
@@ -729,9 +789,12 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
     wish(other, { text, by: p.id, hops })
   }
   // What another God asked gets one answer back.
+  const answerBack = refusalLines.length > 0
+    ? [finalReply, ...refusalLines].filter(Boolean).join("\n")
+    : finalReply
   for (const id of new Set(notes.filter(m => closed.has(m.id) && !m.back && m.by).map(m => m.by!))) {
     const asker = project(id)
-    if (asker && !asker.archived && reply && hops <= HOPS && !list(a.tell, 4).some(x => clean(x?.god, 100).toLowerCase() === asker.name.toLowerCase())) wish(asker, { text: reply, by: p.id, hops, back: true })
+    if (asker && !asker.archived && answerBack && hops <= HOPS && !list(a.tell, 4).some(x => clean(x?.god, 100).toLowerCase() === asker.name.toLowerCase())) wish(asker, { text: answerBack, by: p.id, hops, back: true })
   }
 
   return notes.filter(m => !closed.has(m.id))
