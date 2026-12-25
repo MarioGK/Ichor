@@ -450,11 +450,11 @@ export function tavernFor(p: Project, q: Quest): string {
 
 export const cleanPath = (f: string) =>
   f.trim().replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/^\/+/, "").replace(/\/+/g, "/").replace(/\/+$/, "")
-const covers = (a: string, b: string) => a === b || b.startsWith(`${a}/`)
+export const covers = (a: string, b: string) => a === b || b.startsWith(`${a}/`)
 export const touches = (a: string, b: string) => covers(a, b) || covers(b, a)
 
 /** Paths that do not matter for overlap: README*, test/spec folders and files, trial and smoke files. */
-const IGNORED_PATH = /(?:^|\/)(?:tests?|__tests__)(?:\/|$)|(?:^|\/)(?:readme[^/]*|(?:[^/]*\.)?(?:test|spec)\.[^/]+|(?:[^/]*[._-])?(?:test|spec|trial|smoke)s?(?:\.[^/]+)?|(?:test|spec)[._-][^/]+)$/i
+export const IGNORED_PATH = /(?:^|\/)(?:tests?|__tests__)(?:\/|$)|(?:^|\/)(?:readme[^/]*|(?:[^/]*\.)?(?:test|spec)\.[^/]+|(?:[^/]*[._-])?(?:test|spec|trial|smoke)s?(?:\.[^/]+)?|(?:test|spec)[._-][^/]+)$/i
 
 /**
  * Whether two plans overlap much, and which paths they share. A folder covers what is in it.
