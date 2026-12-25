@@ -7,7 +7,7 @@ import { Chat } from "./chat.tsx"
 import { Feast } from "./effects.tsx"
 import { FolderPage } from "./folder.tsx"
 import { HistoryPage } from "./history.tsx"
-import { order, useAllTasks, useLive, type State } from "./live.ts"
+import { clearNotice, clearWrong, order, useAllTasks, useLive, type State } from "./live.ts"
 import { questPath } from "./quest.tsx"
 import { QuestPage } from "./questpage.tsx"
 import { useNotify } from "./notify.tsx"
@@ -46,6 +46,11 @@ function App() {
   const id = room?.id ?? project?.id
   const archivedProjects = new Set(live.project.filter(p => p.archived).map(p => p.id))
   const asks = guest ? 0 : live.quest.filter(q => needs(q) && !archivedProjects.has(q.project)).length
+  const hereAsks = guest || (!room && project?.archived) ? 0
+    : room ? live.quest.filter(q => q.room === room.id && needs(q) && !archivedProjects.has(q.project)).length
+    : project ? live.quest.filter(q => q.project === project.id && needs(q)).length
+    : 0
+  const elsewhereAsks = Math.max(0, asks - hereAsks)
   const page = route.at === "servers" && !guest ? "servers"
     : route.at === "folder" && !guest ? "folder"
     : route.at === "settings" ? "settings"
@@ -94,16 +99,19 @@ function App() {
     <Rail route={route} current={page === "chat" || page === "setup" || page === "history" ? id : undefined} />
     {page === "servers" ? <main><Servers /></main>
       : page === "folder" && !guest ? <main><FolderPage key={route.id} path={route.id} /></main>
-      : page === "settings" ? <main><Device /></main>
+      : page === "settings" ? <main><Device section={route.id} /></main>
       : page === "setup" ? <main>{room ? <RoomSettings room={room} /> : project && !guest ? <Workspace key={project.id} p={project} /> : null}</main>
       : page === "history" && project && !guest ? <main><HistoryRoute key={project.id} project={project} /></main>
       : questOpen ? <QuestPage key={route.quest} project={project} room={room} questId={route.quest} target={route.target} backTo={backTo} backLabel={backLabel} backShort={backShort} />
       : project || room ? <Chat key={id} project={project} room={room} focus={route.view === "chat" && route.quest ? route.quest : undefined} /> : <main className="center">{guest ? <NoRooms /> : <Welcome archived={live.project.filter(p => p.archived).sort((a, b) => a.name.localeCompare(b.name))} />}</main>}
     {page === "chat" && (project || room) && <aside aria-label="Quest board"><Board project={project} room={room} view={route.view} quest={route.quest} /></aside>}
     <footer className="tabbar">
-      <button aria-current={view === "menu" ? "page" : undefined} onClick={() => go("menu")}><Icon name="list" />{guest ? "Rooms" : "Gods"}</button>
+      <button aria-current={view === "menu" ? "page" : undefined} onClick={() => go("menu")}>
+        <Icon name="list" />{guest ? "Rooms" : "Gods"}
+        {!guest && elsewhereAsks > 0 && <i className="tab-dot" role="img" aria-label={`${elsewhereAsks} waiting in other spaces`} title={`${elsewhereAsks} waiting in other spaces`} />}
+      </button>
       <button aria-current={view === "chat" && id ? "page" : undefined} disabled={!id} onClick={() => go(`${room ? "r" : "w"}/${id}`)}><Icon name="chat" />{room || guest ? "Room" : "God"}</button>
-      <button aria-current={view === "board" || view === "quest" ? "page" : undefined} disabled={!id} onClick={() => go(`${room ? "r" : "w"}/${id}/board`)}><Icon name="quests" />Quests{asks > 0 && <b className="count">{asks}</b>}</button>
+      <button aria-current={view === "board" || view === "quest" ? "page" : undefined} disabled={!id} onClick={() => go(`${room ? "r" : "w"}/${id}/board`)}><Icon name="quests" />Quests{hereAsks > 0 && <b className="count">{hereAsks}</b>}</button>
     </footer>
     <Notices live={live} />
     <Share live={live} />
@@ -164,8 +172,8 @@ function Notices({ live }: { live: State }) {
     {live.state === "closed" && <p role="status">No connection. This is what was there last. Trying again.</p>}
     {live.state === "open" && live.store && !live.store.ok && <p role="status" title={live.store.why}>The store does not answer. Changes are kept and sent later.</p>}
     {live.update && <p role="status">A new version is ready. <button onClick={() => location.reload()}>Reload</button></p>}
-    {live.note && <p className="calm" role="status">{live.note}</p>}
-    {live.wrong && <p className="wrong" role="alert">{live.wrong}</p>}
+    {live.note && <p className="calm" role="status"><span>{live.note}</span><button type="button" className="icon-button notice-dismiss" aria-label="Dismiss notice" onClick={clearNotice}><Icon name="close" size={14} /></button></p>}
+    {live.wrong && <p className="wrong" role="alert"><span>{live.wrong}</span><button type="button" className="icon-button notice-dismiss" aria-label="Dismiss error" onClick={clearWrong}><Icon name="close" size={14} /></button></p>}
   </div>
 }
 
