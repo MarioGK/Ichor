@@ -18,7 +18,7 @@ bun deploy/shots.ts             # before/after sheets and browser checks (needs 
 - **On beta** one container follows `main` (`deploy/follow.ts`). A version that does not answer is taken back. `deploy/up.sh` makes the container again, `deploy/switch.sh back` brings the Blood version back.
 - **Delivered means live** when a workspace sets its live address: after pushing to `main`, Ichor watches that address until the pushed commit (or a later one on `main`) is running, and marks the quest stuck after 30 minutes if it is not.
 - **Early merges and short checks.** When a quest reaches `main`, open quests take it in at once, and after a passed Judge a clean merge gets a short check instead of a full new trial.
-- **Overlapping quests wait their turn.** When two plans change much the same files, the later quest waits until the earlier one is out of the way and then starts from the newer main branch, unless you start it anyway.
+- **Overlapping and dependent quests wait their turn.** A wish that builds on an open quest waits before planning, and a quest whose plan shares three or more files that matter (or half of a small plan, except a one-task trivial quest) waits until earlier quests — including stuck ones not yet on `main` — are out of the way and then starts from the newer main branch, unless you start it anyway.
 - **Same-file tasks run in order.** When two tasks of one plan name the same file, the engine runs them one after the other instead of at the same time.
 - **Plain status everywhere.** Every quest says in plain words what happens now, what comes next and whether you have to do something, made in one place (`src/status.ts`) for the page, the God, notifications, API and CLI. To keep the card and the quest page easy to follow, several items were removed or moved:
   - the coloured state band was replaced by the plain sentence and the five-step line;
@@ -34,6 +34,7 @@ bun deploy/shots.ts             # before/after sheets and browser checks (needs 
 - **Search** (`Ctrl+K` or the field in the menu) searches messages, quests, tasks, results, the tavern and memory as you type, and jumps straight there; guests find only what they may see.
 - **Cleanup** removes worktrees of a finished quest when everything in them is saved elsewhere; the others and any unsettled threads stay and are named on the quest page.
 - **Owner routines** in workspace settings send a recurring wish in plain words to the God on a schedule with time zone, on and off switch, and last and next run (at most every 15 minutes, never twice after a restart).
+- **The God's own folder and small prompt** keep instructions, skills and delivered quest plans in Git (never shown in rooms with guests, refusing keys), while the fixed God prompt stays within 400 characters and later turns send only open notes and what changed (measured in `docs/god-prompt.md` with `bun deploy/notes.ts`).
 - **Agents that change Ichor** use the skill `babysit-ichor`: they send the wish to Ichor's own God and stay until it is live.
 
 The version before, written in Blood, is on the branch `blood`.

@@ -1,5 +1,6 @@
 /** The documents of the server, live. */
 import { useCallback, useSyncExternalStore } from "react"
+import type { CommitEntry, HomeFile, HomeStatus, ReadResult, SaveResult } from "../home.ts"
 import type { Hit } from "../search.ts"
 import { hide } from "../secret.ts"
 import type { Change, Docs, Kind, Leader, Message, Project, Quest, Task, User } from "../types.ts"
@@ -18,6 +19,7 @@ export type State = All & {
   note: string
   me?: User
   store?: Store
+  home?: HomeStatus
   speech: boolean
   here: Record<string, Here>
   invite?: { room: string; url: string }
@@ -37,8 +39,19 @@ export type LiveHello = {
 }
 
 export type Found = { ask: number; hits: Hit[] }
-type Hello = { hello: string; me?: User; docs: Partial<All>; store?: Store; speech?: boolean }
-type Incoming = Hello | Change | { got: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { found: Found } | { store: Store }
+export type FolderReply = {
+  ask?: number
+  homeFiles?: HomeFile[]
+  homeFile?: ReadResult | null
+  homePath?: string
+  homeVersion?: string
+  homeSaved?: SaveResult
+  homeHistory?: CommitEntry[]
+  homeTakeBack?: { ok: true; commit: string } | { ok: false; error: string }
+  home?: HomeStatus
+}
+type Hello = { hello: string; me?: User; docs: Partial<All>; store?: Store; home?: HomeStatus; speech?: boolean }
+type Incoming = Hello | Change | FolderReply | { got: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { found: Found } | { store: Store }
 
 const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, habit: true, settings: true }
 const names = Object.keys(kinds) as Kind[]
@@ -172,6 +185,7 @@ const momentListeners = new Set<(m: MomentDetail) => void>()
 const helloListeners = new Set<(h: LiveHello) => void>()
 const feastListeners = new Set<(feast: number) => void>()
 const foundListeners = new Set<(f: Found) => void>()
+const folderListeners = new Set<(r: FolderReply) => void>()
 
 export const onMoment = (f: (m: MomentDetail) => void) => {
   momentListeners.add(f)
@@ -188,6 +202,10 @@ export const onFeastUpdate = (f: (feast: number) => void) => {
 export const onFound = (f: (found: Found) => void) => {
   foundListeners.add(f)
   return () => { foundListeners.delete(f) }
+}
+export const onFolder = (f: (reply: FolderReply) => void) => {
+  folderListeners.add(f)
+  return () => { folderListeners.delete(f) }
 }
 
 /** Reads the current user's feast watermark from the live user document first, then hello.me. */
@@ -280,6 +298,8 @@ export function notice(text: string) {
   clearTimeout(clearNote)
   if (text) clearNote = setTimeout(() => set({ note: "" }), 8000)
 }
+export function clearWrong() { clearTimeout(clear); set({ wrong: "" }) }
+export function clearNotice() { clearTimeout(clearNote); set({ note: "" }) }
 
 holds.add(hasVolatile)
 attach(payload => {
@@ -316,7 +336,7 @@ function take(m: Incoming) {
       liveMe = undefined
     }
 
-    set({ state: "open", seen: true, me: liveMe, store: m.store, speech: !!m.speech, first: {}, here: {}, hellos: (pending.hellos ?? now.hellos) + 1 })
+    set({ state: "open", seen: true, me: liveMe, store: m.store, home: m.home, speech: !!m.speech, first: {}, here: {}, hellos: (pending.hellos ?? now.hellos) + 1 })
     onOutboxHello(liveMe?.id)
 
     const delivered = [...maps.quest.values()].filter(q => q.state === "delivered")
@@ -337,13 +357,18 @@ function take(m: Incoming) {
   else if ("invite" in m) set({ invite: m.invite })
   else if ("store" in m) set({ store: m.store })
   else if ("found" in m) { for (const f of foundListeners) f(m.found) }
+  else if ("home" in m || "homeFiles" in m || "homeFile" in m || "homeSaved" in m || "homeHistory" in m || "homeTakeBack" in m) {
+    const reply = m as FolderReply
+    if (reply.home) set({ home: reply.home })
+    for (const f of folderListeners) f(reply)
+  }
   else if ("older" in m) {
     for (const x of m.older) maps.message.set(x.id, x)
     dirty.add("message")
     const req = asked.shift()
     if (req && !req.to && !m.older.length) set({ first: { ...(pending.first ?? now.first), [req.key]: true } })
     else set({})
-  } else if (kinds[m.kind]) {
+  } else if ("kind" in m && kinds[m.kind]) {
     const map = maps[m.kind] as Map<string, { id: string }>
     if ("gone" in m) {
       const goneDoc = map.get(m.gone)
@@ -409,7 +434,7 @@ const HIDDEN_ORDERS = new Set(["quest", "tavern", "memory.add"])
 
 /** Sends an order. False when there is no connection, so that the caller keeps what was written. */
 export function order(name: string, x: object = {}) {
-  const quiet = name === "typing" || name === "push.look" || name === "search"
+  const quiet = name === "typing" || name === "push.look" || name === "search" || name === "home.list" || name === "home.read" || name === "home.history" || name === "home.refresh"
   if (ws?.readyState !== 1) { if (!quiet) wrong("Ichor is not connected right now. Nothing was sent."); return false }
   if (!quiet) wrong("")
   let body = x as Record<string, unknown>

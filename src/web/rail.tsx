@@ -1,5 +1,6 @@
 /** The menu: workspaces like the chats of a messenger, rooms below, then Servers and Settings. */
 import { useState } from "react"
+import { plain } from "../blocks.ts"
 import type { Project, Room } from "../types.ts"
 import dark from "./brand/wordmark.svg"
 import light from "./brand/wordmark-light.svg"
@@ -15,7 +16,11 @@ export const status = (p: Project, live: State) => {
   return { ask: quests.filter(needs).length, work: quests.filter(busy).length + reading }
 }
 const latest = (live: State, match: (m: State["message"][number]) => boolean) => live.message.reduce<State["message"][number] | undefined>((a, m) => match(m) && (!a || m.at > a.at) ? m : a, undefined)
-const snippet = (text: string) => text.replace(/[*`#>]|\[|\]\([^)]*\)/g, "").replace(/\s+/g, " ").trim().slice(0, 80)
+export const snippet = (m: State["message"][number], live: Pick<State, "quest" | "project">) => plain(m.text, {
+  brackets: m.from === "god",
+  questTitle: n => live.quest.find(q => q.project === m.project && q.n === n)?.title,
+  workspace: live.project.find(p => p.id === m.project)?.name,
+}).slice(0, 80)
 
 export function Rail({ route, current }: { route: Route; current?: string }) {
   const live = useLive()
@@ -30,7 +35,7 @@ export function Rail({ route, current }: { route: Route; current?: string }) {
     <li key={id}><button className="row-chat" aria-current={current === id ? "page" : undefined} onClick={() => go(to)}>
       <Tile kind={kind} id={id} surface={current === id ? "raise" : "ground"} />
       <b>{name}</b>{at ? <time>{short(at)}</time> : <time />}
-      <small data-ask={ask > 0 || undefined}>{ask ? (ask > 1 ? `${ask} quests need you` : "Needs you") : second}</small>
+      <small data-ask={ask > 0 || undefined}>{ask ? (ask > 1 ? `${ask} need you` : "Needs you") : second}</small>
       {(ask || work) ? <i className="dot" data-ask={ask > 0 || undefined} title={ask ? "Needs you" : "Work runs"} aria-label={ask ? "Needs you" : "Work runs"} role="img" /> : <i />}
     </button></li>
 
@@ -41,9 +46,9 @@ export function Rail({ route, current }: { route: Route; current?: string }) {
       {!guest && <div className="section"><h2>Gods</h2></div>}
       {!guest && <ul>{projects.map(p => {
         const s = status(p, live), m = latest(live, m => m.project === p.id && !m.room)
-        return row("workspace", p.id, `w/${p.id}`, p.name, m ? `${m.from === "you" ? "You: " : ""}${snippet(m.text) || "Attached a file"}` : "Nothing yet", m?.at, s.ask, s.work)
+        return row("workspace", p.id, `w/${p.id}`, p.name, m ? `${m.from === "you" ? "You: " : ""}${snippet(m, live) || "Attached a file"}` : "Nothing yet", m?.at, s.ask, s.work)
       })}</ul>}
-      {!guest && <button className="quiet add" onClick={() => go("settings")}><Icon name="plus" size={15} />Add a workspace</button>}
+      {!guest && <button className="quiet add" onClick={() => go("settings/add")}><Icon name="plus" size={15} />Add a workspace</button>}
       {(rooms.length > 0 || !guest) && <div className="section"><h2>Rooms</h2>{!guest && <button className="icon-button" aria-label="New room" title="New room" aria-expanded={!!adding} onClick={() => setAdding(adding ? undefined : "room")}><Icon name="plus" size={15} /></button>}</div>}
       {adding && <NewRoom projects={projects} done={() => setAdding(undefined)} />}
       <ul>{rooms.map((r: Room) => {
@@ -52,10 +57,11 @@ export function Rail({ route, current }: { route: Route; current?: string }) {
         const ask = guest ? 0 : live.quest.filter(q => q.room === r.id && needs(q) && active(q.project)).length
         const reading = r.gods.filter(id => { const p = live.project.find(x => x.id === id && !x.archived); const run = p?.halls?.[r.id]; return !!run && !run.ended }).length
         const work = live.quest.filter(q => q.room === r.id && busy(q) && active(q.project)).length + reading
-        return row("room", r.id, `r/${r.id}`, r.name, m ? `${who ? `${who}: ` : ""}${snippet(m.text) || "Attached a file"}` : "Nothing yet", m?.at, ask, work)
+        return row("room", r.id, `r/${r.id}`, r.name, m ? `${who ? `${who}: ` : ""}${snippet(m, live) || "Attached a file"}` : "Nothing yet", m?.at, ask, work)
       })}</ul>
     </div>
     <footer>
+      {!guest && <button className="row-page" aria-current={route.at === "folder" ? "page" : undefined} onClick={() => go("folder")}><Icon name="folder" />God's folder{live.home?.state === "offline" ? <small data-ask="">{live.home.pending ? `${live.home.pending} waiting` : "Offline"}</small> : live.home?.pending ? <small>{live.home.pending} waiting</small> : null}</button>}
       {!guest && <button className="row-page" aria-current={route.at === "servers" ? "page" : undefined} onClick={() => go("servers")}><Icon name="server" />Servers<small data-ask={away > 0 || undefined}>{away ? `${away} away` : awake ? `${awake} awake` : ""}</small></button>}
       <button className="row-page" aria-current={route.at === "settings" ? "page" : undefined} onClick={() => go("settings")}><Icon name="gear" />Settings</button>
     </footer>

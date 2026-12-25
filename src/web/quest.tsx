@@ -32,8 +32,8 @@ const leaderActivity: Record<Quest["state"], string> = {
   asking: "Waits for your Go",
   working: "Leads the party",
   judging: "Stands before the Judge",
-  "push?": "Ready to push to main",
-  pushing: "Pushes to main",
+  "push?": "Ready to add to the project",
+  pushing: "Adds to the project",
   going: "Watches it go live",
   delivered: "Delivered",
   stuck: "Blocked, waits for you",
@@ -188,6 +188,7 @@ export const QuestCard = memo(function QuestCard({
   chosen,
   room,
   hideBuilt,
+  guest,
   project: projectProp,
   usualMap: usualProp,
   titleOf: titleProp,
@@ -197,12 +198,13 @@ export const QuestCard = memo(function QuestCard({
   chosen?: boolean
   room?: Room
   hideBuilt?: boolean
+  guest?: boolean
   project?: Project
   usualMap?: Usual
   titleOf?: (n: number) => string | undefined
 }) {
   const role = useRole()
-  const owner = role !== "guest"
+  const owner = guest !== undefined ? !guest : role !== "guest"
   const locked = useProjectArchived(q.project)
   const tasks = useTasks(q.id)
   const hero = useLeader(q.hero)

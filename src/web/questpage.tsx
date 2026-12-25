@@ -11,7 +11,7 @@ import { hasLeftOver, LeftOver, Shots } from "./promises.tsx"
 import { extractRounds, JudgeRounds, Orders, Party, questPath, Since, Thread, Way } from "./quest.tsx"
 import { useJumpSeq } from "./search.tsx"
 import { TaskList } from "./tasks.tsx"
-import { clock, day, Face, go, Icon, isShortCheck, mark, over, span, WorkspaceLogo } from "./ui.tsx"
+import { clock, day, Face, folderHref, go, Icon, isShortCheck, mark, over, span, WorkspaceLogo } from "./ui.tsx"
 import { formatModel } from "./way.tsx"
 
 type TimelineItem = {
@@ -450,6 +450,42 @@ export function QuestPageView({
     || hasTimeline
   )
 
+  const planBlock = hasPlanBlock && q.plan && (
+    <details
+      className="qp-section qp-fold"
+      data-target="plan"
+      data-flash={flashed === "plan" || undefined}
+      open={planOpen || undefined}
+      onToggle={e => {
+        const next = e.currentTarget.open
+        if (next !== planOpen) {
+          setPlanOpen(next)
+          setPlanTouched(true)
+        }
+      }}
+    >
+      <summary className="qp-fold-head">
+        <Icon name="down" size={14} />
+        <span className="qp-fold-title">Plan</span>
+      </summary>
+      <div className="qp-fold-body">
+        {q.plan.summary && <Markdown text={q.plan.summary} />}
+        {!!q.plan.assumed?.length && <div className="qp-sub">
+          <h3>Taken for granted</h3>
+          <ul className="qp-list">{q.plan.assumed.map((x, i) => <li key={i}><Markdown text={x} /></li>)}</ul>
+        </div>}
+        {!!q.plan.risks?.length && <div className="qp-sub">
+          <h3>Risks</h3>
+          <ul className="qp-list">{q.plan.risks.map((x, i) => <li key={i}><Markdown text={x} /></li>)}</ul>
+        </div>}
+        {!!q.plan.tests?.length && <div className="qp-sub">
+          <h3>Tests</h3>
+          <ul className="qp-list">{q.plan.tests.map((x, i) => <li key={i}><Markdown text={x} /></li>)}</ul>
+        </div>}
+      </div>
+    </details>
+  )
+
   return <main
     ref={mainRef}
     className="questpage"
@@ -489,7 +525,6 @@ export function QuestPageView({
                 <h1 ref={headingRef} tabIndex={-1}>{q.title}</h1>
               </div>
             </div>
-
             <NowNext status={status} large />
 
             <StepLine q={q} tasks={tasks} usualMap={usualMap} large now={now} />
@@ -512,11 +547,16 @@ export function QuestPageView({
               </div>}
             </div>}
 
+            {delivered && q.planFile && <div className="qp-plan-link-row"><a className="button quiet qp-plan-link" href={folderHref(q.planFile)}><Icon name="folder" size={15} />Plan in the folder</a></div>}
+
             {!delivered && showShotsInHero && <div className="qp-delivered" data-target="shots">
               <Shots shots={q.shots} onMark={markProof} />
             </div>}
           </div>
         </section>
+
+        {/* When waiting for Go, put the open Plan directly below the hero so "Read the plan and press Go" leads straight into it. */}
+        {q.state === "asking" && planBlock}
 
         {/* 2. Tasks as a checklist in plain words */}
         {tasks.length > 0 && <section className="qp-section" aria-label="Tasks">
@@ -547,40 +587,8 @@ export function QuestPageView({
           </div>}
         </section>}
 
-        {/* 4. The plan: summary, taken for granted, risks, tests (open while waiting for Go, otherwise folded) */}
-        {hasPlanBlock && q.plan && <details
-          className="qp-section qp-fold"
-          data-target="plan"
-          data-flash={flashed === "plan" || undefined}
-          open={planOpen || undefined}
-          onToggle={e => {
-            const next = e.currentTarget.open
-            if (next !== planOpen) {
-              setPlanOpen(next)
-              setPlanTouched(true)
-            }
-          }}
-        >
-          <summary className="qp-fold-head">
-            <Icon name="down" size={14} />
-            <span className="qp-fold-title">Plan</span>
-          </summary>
-          <div className="qp-fold-body">
-            {q.plan.summary && <Markdown text={q.plan.summary} />}
-            {!!q.plan.assumed?.length && <div className="qp-sub">
-              <h3>Taken for granted</h3>
-              <ul className="qp-list">{q.plan.assumed.map((x, i) => <li key={i}><Markdown text={x} /></li>)}</ul>
-            </div>}
-            {!!q.plan.risks?.length && <div className="qp-sub">
-              <h3>Risks</h3>
-              <ul className="qp-list">{q.plan.risks.map((x, i) => <li key={i}><Markdown text={x} /></li>)}</ul>
-            </div>}
-            {!!q.plan.tests?.length && <div className="qp-sub">
-              <h3>Tests</h3>
-              <ul className="qp-list">{q.plan.tests.map((x, i) => <li key={i}><Markdown text={x} /></li>)}</ul>
-            </div>}
-          </div>
-        </details>}
+        {/* 4. The plan: summary, taken for granted, risks, tests (folded when not waiting for Go) */}
+        {q.state !== "asking" && planBlock}
 
         {/* 5. One "Details" for the whole quest, closed at first */}
         {hasQuestDetails && <details

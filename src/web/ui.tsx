@@ -21,6 +21,7 @@ const paths = {
   tune: "M4 7h9M19 7h1M4 17h1M11 17h9M16 4v6M8 14v6", server: "M4 4h16v6H4zM4 14h16v6H4zM7 7h3M7 17h3",
   gear: "M12 2l3 3h4v4l3 3-3 3v4h-4l-3 3-3-3H5v-4l-3-3 3-3V5h4z M12 9l3 3-3 3-3-3z",
   out: "M10 5H4v15h15v-6 M14 4h6v6 M20 4l-9 9", file: "M6 3h9l4 4v14H6z M14 3v5h5",
+  folder: "M3 6h7l2 2h9v11H3z",
   quests: "M5 21V3 M5 4h14l-4 4.5 4 4.5H5", chat: "M3 4h18v13h-9l-6 4v-4H3z", list: "M4 6h16M4 12h16M4 18h16",
 }
 export const Icon = ({ name, size = 18 }: { name: keyof typeof paths; size?: number }) =>
@@ -189,33 +190,74 @@ export function Known({ title, empty, items, forget, open }: { title?: string; e
   return title ? <details className="known" open={open || undefined}><summary>{title} <span>{items.length}</span></summary>{list}</details> : list
 }
 
-/** A field that saves when somebody leaves it or presses Enter, and takes what others change meanwhile. */
+/**
+ * A field that saves when somebody leaves it or presses Enter, and takes what others change meanwhile.
+ * It says "Saved" only when Ichor gives the new value back. `save` answers null when it takes no empty value.
+ */
 export function Field({ value, save, lines, ...x }: { value: string; save: (v: string) => unknown; lines?: number; placeholder?: string; "aria-label"?: string; inputMode?: "numeric" | "decimal"; maxLength?: number; list?: string }) {
   const [text, write] = useState(value)
-  useEffect(() => write(value), [value])
+  const [saved, setSaved] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const sent = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    write(value)
+    if (sent.current === undefined) return
+    if (sent.current === value.trim()) {
+      setSaved(true)
+      clearTimeout(timer.current)
+      timer.current = setTimeout(() => setSaved(false), 2000)
+    }
+    sent.current = undefined
+  }, [value])
+  useEffect(() => () => clearTimeout(timer.current), [])
   const done = () => {
     const trimmed = text.trim()
     if (trimmed !== value.trim()) {
       const next = save(trimmed)
+      if (next === null) return write(value)
       if (typeof next === "string") write(next)
+      if (next) sent.current = typeof next === "string" ? next.trim() : trimmed
+      else if (next === "" && !trimmed) sent.current = ""
     }
   }
-  const props = { ...x, value: text, spellCheck: !!lines, onBlur: done, onChange: (e: { target: { value: string } }) => write(e.target.value) }
-  return lines ? <textarea {...props} rows={lines} />
-    : <input {...props} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { write(value); e.stopPropagation() } }} />
+  const props = { ...x, value: text, spellCheck: !!lines, onBlur: done, onChange: (e: { target: { value: string } }) => { setSaved(false); sent.current = undefined; write(e.target.value) } }
+  return <span className="field-wrap" data-lines={lines ? "" : undefined}>
+    {lines ? <textarea {...props} rows={lines} />
+      : <input {...props} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { write(value); e.stopPropagation() } }} />}
+    {saved && <span className="field-saved" role="status">Saved</span>}
+  </span>
 }
 
 // --- Where the page is ---
 
-export type Route = { at: "home" | "menu" | "w" | "r" | "servers" | "settings"; id: string; view: string; quest: string; target?: string }
+export type Route = { at: "home" | "menu" | "w" | "r" | "servers" | "settings" | "folder"; id: string; view: string; quest: string; target?: string }
+
+/** Encodes a folder file path so its slashes survive the hash route reader. */
+export function folderHref(path?: string): string {
+  return path ? `#folder/${encodeURIComponent(path)}` : "#folder"
+}
+
+/** Parses a location hash into a Route, supporting both encoded and plain slashes under #folder/. */
+export function parseRoute(hash: string): Route {
+  const raw = hash.startsWith("#") ? hash.slice(1) : hash
+  if (raw === "folder" || raw.startsWith("folder/")) {
+    const rest = raw.length > 6 ? raw.slice(7) : ""
+    let path = rest
+    try { path = decodeURIComponent(rest) } catch {}
+    path = path.replace(/^\/+/, "").trim()
+    return { at: "folder", id: path, view: "", quest: "" }
+  }
+  const [at = "", id = "", view = "", quest = "", ...rest] = raw.split("/")
+  const target = rest.length ? rest.join("/") : undefined
+  return at === "w" || at === "r" ? { at, id, view: view || "chat", quest, ...(target && { target }) }
+    : at === "settings" ? { at: "settings", id, view: "", quest: "" }
+    : { at: at === "menu" || at === "servers" ? at : "home", id: "", view: "", quest: "" }
+}
 let route: Route, from = ""
 function read(): Route {
   if (route && from === location.hash) return route
   from = location.hash
-  const [at = "", id = "", view = "", quest = "", ...rest] = from.slice(1).split("/")
-  const target = rest.length ? rest.join("/") : undefined
-  return route = at === "w" || at === "r" ? { at, id, view: view || "chat", quest, ...(target && { target }) }
-    : { at: at === "menu" || at === "servers" || at === "settings" ? at : "home", id: "", view: "", quest: "" }
+  return route = parseRoute(from)
 }
 const moved = (f: () => void) => (addEventListener("hashchange", f), () => removeEventListener("hashchange", f))
 export const useRoute = () => useSyncExternalStore(moved, read)
