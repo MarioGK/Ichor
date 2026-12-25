@@ -353,6 +353,8 @@ const historyMod = await import("../src/history.ts")
 const statusMod = await import("../src/status.ts")
 const careMod = await import("../src/care.ts")
 const suggestMod = await import("../src/suggest.ts")
+const roomsMod = await import("../src/rooms.ts")
+const mediaMod = await import("../src/media.ts")
 
 function assertPartsAddUp(q: Quest, tasks: Task[]) {
   const p = historyMod.past(q, tasks)
@@ -6220,6 +6222,239 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     need(stuck2.why?.includes("task 1, brief: 51,200 characters, at most 50,000"),
       `Stuck reason must name the over-limit line, got: ${stuck2.why}`)
     need(c.tasks(q2.id).length === 0, `No task may ever be saved from an over-limit plan, saw ${c.tasks(q2.id).length}.`)
+  })
+
+  await scenario("reply to an old message sends exact quote to God and bracketed quote to Leader", async c => {
+    const p = c.project({ name: "OldReplyApp", push: "alone" })
+    const now = Date.now()
+    c.store.save("user", { id: "owner", name: "Mario", email: "owner@example.com", role: "owner", at: now - 100_000 })
+    const oldHead = "OLD_START_MARKER " + Array.from({ length: 220 }, (_, i) => `item${i}`).join(" ") + " OLD_END_MARKER"
+    const oldMsg = c.store.save("message", {
+      id: "600000000000000000000001", project: p.id, from: "you", by: "owner",
+      text: oldHead, at: now - 90_000,
+    })
+    // Push 35 newer messages (including one earlier reply so chatOf carries a short hint) so oldMsg is outside chatOf's 30-message window.
+    for (let i = 0; i < 35; i++) {
+      c.store.save("message", {
+        id: `6000000000000000000001${String(i).padStart(2, "0")}`, project: p.id, from: i % 2 === 0 ? "you" : "god",
+        by: i % 2 === 0 ? "owner" : undefined, text: `Filler message ${i}`,
+        ...(i === 34 ? { re: { message: "600000000000000000000133", project: p.id, from: "god" as const, text: "Filler message 33" } } : {}),
+        at: now - 80_000 + i * 1000,
+      })
+    }
+
+    const godPrompts: string[] = []
+    let leaderPrompt = ""
+    c.agent(byRole({
+      god: [
+        t => {
+          godPrompts.push(t.message)
+          const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+          return json({
+            reply: "Started a quest for that old item.", asks: false,
+            notes: [{ id: tag, became: "quest" }],
+            quests: [{ title: "Resize old item", goal: "Make the referenced item larger", notes: [tag] }],
+            steer: [],
+          })
+        },
+        t => {
+          godPrompts.push(t.message)
+          const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+          return json({ reply: "Follow-up answered.", asks: false, notes: [{ id: tag, became: "answer" }], quests: [], steer: [] })
+        },
+      ],
+      leader: t => {
+        leaderPrompt = t.message
+        return json({
+          summary: "Write resized.txt", hard: 1,
+          tasks: [{ n: 1, title: "Resize", brief: "Write resized.txt", role: "builder", done_means: "resized.txt exists", files: ["resized.txt"], after: [] }],
+          tests: ["resized.txt exists"], ask: false,
+        })
+      },
+      builder: t => { t.write("resized.txt", "bigger\n"); t.ship("Resize"); return json({ done: true, summary: "Done", checks: [{ what: "cat", passed: true, saw: "bigger" }] }) },
+      check: passCheck,
+      judge: json({ passed: true, built: "Resized the item.", evidence: ["resized.txt ok"], problems: [] }),
+    }))
+
+    const re = roomsMod.resolveReply({ message: oldMsg.id }, { project: p.id })!
+    const note1 = god.wish(p, { id: "600000000000000000000002", text: "Make this one bigger.", by: "owner", re })
+    await c.waitUntil("first reply note creates quest", () => c.store.get("message", note1.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
+    const q = c.store.all("quest").find(x => x.project === p.id && x.title === "Resize old item")!
+    need(q, "Expected quest created from reply to old message.")
+    await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+
+    // Follow-up turn on the same God thread (`prompts.godOn`) must ALSO include the quoted block!
+    const note2 = god.wish(c.store.get("project", p.id)!, { id: "600000000000000000000003", text: "Was that the right one?", by: "owner", re })
+    await c.waitUntil("follow-up reply turn finishes", () => c.store.get("message", note2.id)?.note === "done" && godPrompts.length === 2)
+
+    for (const [label, prompt] of [["god", godPrompts[0]!], ["godOn", godPrompts[1]!]] as const) {
+      need(prompt.includes("quoted, not a new wish"), `${label}: missing quoted marker.\n${prompt}`)
+      need(prompt.includes("OLD_START_MARKER") && prompt.includes("[...]") && prompt.includes("OLD_END_MARKER"),
+        `${label}: expected exact() head + [...] + tail of old message.\n${prompt}`)
+    }
+    need(godPrompts[0]!.includes('(re You: "Filler message 33"): Filler message 34'),
+      `chatOf in new God thread must include short reply hint.\n${godPrompts[0]}`)
+    need(leaderPrompt.includes("Make this one bigger.") && leaderPrompt.includes("[In reply to Mario:") && leaderPrompt.includes("OLD_START_MARKER") && leaderPrompt.includes("OLD_END_MARKER"),
+      `Leader must receive person's exact words plus bracketed quotation.\n${leaderPrompt}`)
+  })
+
+  await scenario("reply to a message with a picture copies the picture to God and Leader", async c => {
+    const p = c.project({ name: "PicReplyApp", push: "alone" })
+    const now = Date.now()
+    c.store.save("user", { id: "owner", name: "Mario", email: "owner@example.com", role: "owner", at: now - 50_000 })
+    const origPic = await mediaMod.keep(TINY_PNG, { name: "hero-mockup.png", by: "owner", project: p.id, type: "image/png" })
+    const ownPic = await mediaMod.keep(TINY_PNG, { name: "note-extra.png", by: "owner", project: p.id, type: "image/png" })
+    const picMsg = c.store.save("message", {
+      id: "610000000000000000000001", project: p.id, from: "you", by: "owner",
+      text: "Here is the banner design.", media: [origPic.id], at: now - 40_000,
+    })
+
+    let godPrompt = ""
+    let leaderPrompt = ""
+    c.agent(byRole({
+      god: t => {
+        godPrompt = t.message
+        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        return json({
+          reply: "Posting quest with the picture.", asks: false,
+          notes: [{ id: tag, became: "quest" }],
+          quests: [{ title: "Enlarge mockup", goal: "Make the mockup bigger", notes: [tag] }],
+          steer: [],
+        })
+      },
+      leader: t => {
+        leaderPrompt = t.message
+        return json({
+          summary: "Write pic.txt", hard: 1,
+          tasks: [{ n: 1, title: "Update", brief: "Write pic.txt", role: "builder", done_means: "pic.txt exists", files: ["pic.txt"], after: [] }],
+          tests: ["pic.txt exists"], ask: false,
+        })
+      },
+      builder: t => { t.write("pic.txt", "ok\n"); t.ship("Update"); return json({ done: true, summary: "Done", checks: [{ what: "cat", passed: true, saw: "ok" }] }) },
+      check: passCheck,
+      judge: json({ passed: true, built: "Enlarged the mockup.", evidence: ["pic.txt ok"], problems: [] }),
+    }))
+
+    const re = roomsMod.resolveReply({ message: picMsg.id }, { project: p.id })!
+    need(re.files === 1, `Expected re.files === 1, got ${JSON.stringify(re)}`)
+    const note = god.wish(p, { id: "610000000000000000000002", text: "Make this one bigger.", by: "owner", media: [ownPic.id], re })
+    await c.waitUntil("pic reply quest created", () => c.store.get("message", note.id)?.note === "done")
+    const q = c.store.all("quest").find(x => x.project === p.id && x.title === "Enlarge mockup")!
+    need(q, "Expected quest created from picture reply.")
+    await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+
+    need(godPrompt.includes("Quoted files: hero-mockup.png"), `God prompt must name original file.\n${godPrompt}`)
+    const ownIdx = godPrompt.indexOf("note-extra.png")
+    const origIdx = godPrompt.indexOf("hero-mockup.png", godPrompt.indexOf("Files sent with the notes:"))
+    need(ownIdx > 0 && origIdx > 0 && ownIdx < origIdx, `Own file must be brought before original file.\n${godPrompt}`)
+    need(q.media?.includes(ownPic.id) && q.media?.includes(origPic.id), `Quest must carry both own and original media: ${JSON.stringify(q.media)}`)
+    need(leaderPrompt.includes("hero-mockup.png"), `Leader must receive original picture file.\n${leaderPrompt}`)
+  })
+
+  await scenario("reply to a quest steers on missing number and keeps message.quest on answer", async c => {
+    const p = c.project({ name: "QuestReplyApp", push: "ask" })
+    const now = Date.now()
+    c.store.save("user", { id: "owner", name: "Mario", email: "owner@example.com", role: "owner", at: now - 50_000 })
+    const q = c.store.save("quest", {
+      id: "q-reply-target", n: 3, project: p.id, title: "Build sidebar", goal: "Add a clean sidebar",
+      state: "paused", before: "planning", round: 1, at: now - 30_000,
+    })
+
+    const godPrompts: string[] = []
+    c.agent(byRole({
+      god: [
+        t => {
+          godPrompts.push(t.message)
+          const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+          // Intentionally omit valid quest number (0) -> server must enforce re.quest!
+          return json({
+            reply: "Added your note to quest 3.", asks: false,
+            notes: [{ id: tag, became: "steer", quest: 0 }],
+            steer: [], quests: [],
+          })
+        },
+        t => {
+          godPrompts.push(t.message)
+          const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+          return json({
+            reply: "It is paused while waiting for you.", asks: false,
+            notes: [{ id: tag, became: "answer" }],
+            steer: [], quests: [],
+          })
+        },
+      ],
+    }))
+
+    const reQ = roomsMod.resolveReply({ quest: q.id }, { project: p.id })!
+    const steerNote = god.wish(p, { id: "620000000000000000000001", text: "Keep it narrow on phones.", by: "owner", re: reQ })
+    await c.waitUntil("steer note processed", () => c.store.get("message", steerNote.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
+
+    const updatedQ = c.store.get("quest", q.id)!
+    need(updatedQ.words?.some(w => w.includes("Keep it narrow on phones.") && w.includes('[In reply to quest 3 "Build sidebar":')),
+      `Steered quest must get words + bracketed quote: ${JSON.stringify(updatedQ.words)}`)
+    const closedSteer = c.store.get("message", steerNote.id)!
+    need(closedSteer.became?.kind === "steer" && closedSteer.became.quest === q.id && closedSteer.quest === q.id,
+      `Steer note must point to quest 3: ${JSON.stringify(closedSteer)}`)
+    need(godPrompts[0]!.includes('quest 3 "Build sidebar" (paused:') && godPrompts[0]!.includes("Steer that quest or answer"),
+      `God prompt must show quest status and steer instruction.\n${godPrompts[0]}`)
+
+    const ansNote = god.wish(c.store.get("project", p.id)!, { id: "620000000000000000000002", text: "Why is it waiting?", by: "owner", re: reQ })
+    await c.waitUntil("answer note processed", () => c.store.get("message", ansNote.id)?.note === "done" && godPrompts.length === 2)
+    const closedAns = c.store.get("message", ansNote.id)!
+    need(closedAns.became?.kind === "answer" && closedAns.became.quest === undefined && closedAns.quest === q.id,
+      `Answered quest reply must keep message.quest without setting became.quest: ${JSON.stringify(closedAns)}`)
+  })
+
+  await scenario("guest replies in a room with two Gods route cleanly and keep owner chat private", async c => {
+    const godA = c.project({ name: "GodAlpha", push: "ask" })
+    const godB = c.project({ name: "GodBeta", push: "ask" })
+    const now = Date.now()
+    c.store.save("user", { id: "owner", name: "Mario", email: "owner@example.com", role: "owner", at: now - 50_000 })
+    c.store.save("user", { id: "guest-9", name: "Nora", email: "nora@example.com", role: "guest", at: now - 40_000 })
+    const room = c.store.save("room", { id: c.store.newId(), name: "Dual Hall", owner: "owner", members: ["owner", "guest-9"], gods: [godA.id, godB.id], at: now - 35_000 })
+    const privateMsg = c.store.save("message", { id: "630000000000000000000001", project: godA.id, from: "you", by: "owner", text: "OWNER_PRIVATE_SECRET_TEXT", at: now - 30_000 })
+    const qA = c.store.save("quest", {
+      id: "q-dual-a", n: 5, project: godA.id, room: room.id, title: "Room quest A", goal: "Build room feature",
+      state: "stuck", round: 1, at: now - 25_000, why: "INTERNAL_SECRET_TRACE",
+      events: [{ at: now - 25_000, what: "stuck", cause: "error", why: "INTERNAL_SECRET_TRACE" }],
+    })
+    const msgB = c.store.save("message", { id: "reply-dual-b-1", project: godB.id, room: room.id, from: "god", text: "Beta reporting in Dual Hall.", at: now - 20_000 })
+
+    const guestMe = { id: "guest-9", owner: false, session: "s" }
+    // Guest cannot reply to owner's private chat message.
+    let crossErr = ""
+    try { roomsMod.say(guestMe, { id: "630000000000000000000002", room: room.id, text: "Leak?", media: [], re: { message: privateMsg.id } }) }
+    catch (e) { crossErr = e instanceof Error ? e.message : String(e) }
+    need(crossErr === roomsMod.BAD_REPLY, `Expected cross-chat refusal, got: ${crossErr}`)
+
+    const promptsByGod: Record<string, string[]> = { GodAlpha: [], GodBeta: [] }
+    c.agent(byRole({
+      god: t => {
+        const who = t.title.includes("GodAlpha") ? "GodAlpha" : "GodBeta"
+        promptsByGod[who]!.push(t.message)
+        const tag = t.message.match(/\[([0-9a-f]{6})\]/i)?.[1] ?? ""
+        return json({ reply: `${who} heard you.`, asks: false, notes: [{ id: tag, became: "answer" }], quests: [], steer: [] })
+      },
+    }))
+
+    // 1) Guest replies to GodBeta's message with nobody named -> ONLY GodBeta hears it.
+    const r1 = "630000000000000000000003"
+    roomsMod.say(guestMe, { id: r1, room: room.id, text: "Thanks Beta, one question.", media: [], re: { message: msgB.id } })
+    await c.waitUntil("GodBeta finishes turn 1", () => c.store.get("message", r1)?.note === "done" && promptsByGod.GodBeta!.length === 1)
+    need(promptsByGod.GodAlpha!.length === 0, `GodAlpha must not hear reply to GodBeta, got ${promptsByGod.GodAlpha!.length}`)
+    need(promptsByGod.GodBeta![0]!.includes("Beta reporting in Dual Hall.") && !promptsByGod.GodBeta![0]!.includes("OWNER_PRIVATE_SECRET_TEXT"),
+      `GodBeta prompt wrong:\n${promptsByGod.GodBeta![0]}`)
+
+    // 2) Guest replies to GodAlpha's quest AND mentions @GodBeta -> BOTH Gods hear it with guest status wording and no internal secret.
+    const r2 = "630000000000000000000004"
+    roomsMod.say(guestMe, { id: r2, room: room.id, text: "@GodBeta what do you think of this quest?", media: [], re: { quest: qA.id } })
+    await c.waitUntil("Both Gods finish turn 2", () => promptsByGod.GodAlpha!.length === 1 && promptsByGod.GodBeta!.length === 2)
+    need(promptsByGod.GodAlpha![0]!.includes('quest 5 "Room quest A"') && promptsByGod.GodAlpha![0]!.includes("waits until the owner steps in"),
+      `GodAlpha room prompt must use guest status wording.\n${promptsByGod.GodAlpha![0]}`)
+    need(!promptsByGod.GodAlpha![0]!.includes("INTERNAL_SECRET_TRACE") && !promptsByGod.GodBeta![1]!.includes("INTERNAL_SECRET_TRACE"),
+      "Room God prompts must never leak raw stuck why.")
+    need(promptsByGod.GodBeta![1]!.includes('quest 5 "Room quest A"'),
+      `Derived copy to GodBeta must carry the quest quote.\n${promptsByGod.GodBeta![1]}`)
   })
 } finally {
   cleanup()
