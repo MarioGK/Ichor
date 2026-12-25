@@ -147,6 +147,7 @@ let state: PushState = {
 const listeners = new Set<() => void>()
 const subscribe = (f: () => void) => (listeners.add(f), () => void listeners.delete(f))
 const snapshot = () => state
+export const getPushState = snapshot
 function set(patch: Partial<PushState>) {
   state = { ...state, ...patch }
   for (const f of listeners) f()
@@ -164,7 +165,8 @@ async function postJson(path: string, body: object) {
 }
 
 /** Syncs browser subscription with server after each `hello`, never asking for permission. */
-async function syncAfterHello(owner: boolean) {
+export async function syncAfterHello(owner: boolean) {
+  if (state.busy) return
   const seq = ++syncSeq
   const perm = currentPerm()
   if (perm === "unsupported") {
@@ -240,7 +242,7 @@ async function syncAfterHello(owner: boolean) {
 }
 
 /** Turns notifications on or off. Permission is requested synchronously inside the tap when turning on. */
-async function toggle(want: boolean, owner: boolean) {
+export async function toggle(want: boolean, owner: boolean) {
   if (state.busy) return
   if (want) {
     if (!supported()) { set({ permission: "unsupported" }); return }
@@ -315,11 +317,12 @@ async function toggle(want: boolean, owner: boolean) {
         return
       }
       const data = await res.json() as { prefs?: Partial<PushPrefs> }
-      if (seq !== syncSeq) return
+      if (seq !== syncSeq) { set({ busy: false }); return }
       const prefs = normalizePrefs(data.prefs, owner)
       set({ checked: true, busy: false, on: true, endpoint: json.endpoint, key, prefs, savedPrefs: prefs, error: "", permission: currentPerm() })
     } catch {
       if (seq === syncSeq) set({ busy: false, on: false, error: "Could not turn notifications on." })
+      else set({ busy: false })
     }
     return
   }
@@ -340,11 +343,12 @@ async function toggle(want: boolean, owner: boolean) {
       }
     }
     await sub?.unsubscribe().catch(() => {})
-    if (seq !== syncSeq) return
+    if (seq !== syncSeq) { set({ busy: false }); return }
     const defs = defaultPushPrefs(owner)
     set({ checked: true, busy: false, on: false, endpoint: "", prefs: defs, savedPrefs: defs, error: "" })
   } catch {
     if (seq === syncSeq) set({ busy: false, error: "Could not turn notifications off." })
+    else set({ busy: false })
   }
 }
 
@@ -521,7 +525,7 @@ export function useNotify({ live, route, page, view, project, room, asks }: {
   useEffect(() => {
     if (live.state === "locked" || live.state === "noroom") {
       syncSeq++
-      set({ checked: false, on: false, endpoint: "", error: "", testMsg: "", testWrong: false })
+      set({ checked: false, busy: false, on: false, endpoint: "", error: "", testMsg: "", testWrong: false })
       return
     }
     if (!live.hellos || !live.me || live.state !== "open") return

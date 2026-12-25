@@ -19,9 +19,12 @@ import { renderToStaticMarkup } from "react-dom/server"
 import type { Message, Project, Quest, Room, User } from "../../src/types.ts"
 import {
   defaultPushPrefs,
+  getPushState,
   liveNeeds,
   NotificationsView,
   shouldCloseNotification,
+  syncAfterHello,
+  toggle,
   type PushState,
 } from "../../src/web/notify.tsx"
 import { groupNeeds, needCountLabel } from "../../src/web/rail.tsx"
@@ -796,4 +799,43 @@ const messages: Message[] = [
   )
 }
 
-console.log("All notify-page checks passed (sw.js push/close/replace/actions/answer/click/subchange, owner+guest settings SSR, openNeeds count+rail, clearSettled).")
+// =========================================================================
+// 5. Concurrent syncAfterHello during toggle() never clobbers or sticks busy
+// =========================================================================
+{
+  const g = globalThis as Record<string, any>
+  const prevWin = g.window
+  const prevNotif = g.Notification
+  const prevFetch = g.fetch
+  const prevNav = g.navigator
+  let releaseKey!: (r: Response) => void
+  const keyPending = new Promise<Response>(r => { releaseKey = r })
+  try {
+    g.Notification = { permission: "granted", requestPermission: async () => "granted" }
+    g.window = { isSecureContext: true, PushManager: function PushManager() {}, Notification: g.Notification }
+    g.navigator = { serviceWorker: {} }
+    g.fetch = async (url: string) => {
+      if (url === "/push/key") return keyPending
+      return new Response("{}", { status: 200 })
+    }
+
+    const toggling = toggle(true, true)
+    eq(getPushState().busy, true, "toggle(true) should enter busy state while awaiting /push/key")
+
+    // A socket `hello` arriving mid-toggle must not interrupt toggle or leave busy stuck.
+    await syncAfterHello(true)
+    eq(getPushState().busy, true, "syncAfterHello must be a no-op while toggle is busy")
+
+    releaseKey(new Response(JSON.stringify({ wrong: "Temporary failure" }), { status: 500 }))
+    await toggling
+    eq(getPushState().busy, false, "busy must always clear when toggle finishes")
+    need(getPushState().error.includes("Temporary failure"), `toggle error was clobbered by syncAfterHello: ${getPushState().error}`)
+  } finally {
+    if (prevWin === undefined) delete g.window; else g.window = prevWin
+    if (prevNotif === undefined) delete g.Notification; else g.Notification = prevNotif
+    if (prevFetch === undefined) delete g.fetch; else g.fetch = prevFetch
+    if (prevNav === undefined) delete g.navigator; else g.navigator = prevNav
+  }
+}
+
+console.log("All notify-page checks passed (sw.js push/close/replace/actions/answer/click/subchange, owner+guest settings SSR, openNeeds count+rail, clearSettled, toggle/sync race).")
