@@ -647,7 +647,7 @@ async function runBrowserTrial(kind: "chromium" | "firefox"): Promise<BrowserRep
     // 1. Sign in, open #settings, turn notifications ON via the UI, turn quiet hours OFF via the UI.
     await drv.navigate(`${baseUrl}/open/${key}`)
     await Bun.sleep(800)
-    await drv.navigate(`${baseUrl}/#settings`)
+    await drv.navigate(`${baseUrl}/#settings/notifications`)
     const subInfo = await drv.evalJson<{ ok: boolean; host?: string; err?: string; perm: string }>(`
       await navigator.serviceWorker.ready;
       const end = Date.now() + 10000;
