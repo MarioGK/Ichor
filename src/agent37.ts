@@ -84,12 +84,17 @@ export async function remove(k: KeyId, id: string) {
 export const wanted = new Set<string>()
 
 /** One command. The `name` makes a resend give the same run instead of a second one. */
-async function command(id: KeyId, instance: string, text: string, ms: number) {
+async function command(id: KeyId, instance: string, text: string, ms: number, user?: "root") {
   const k = keyOf(id)
   if (!k) throw new Error(lost(id))
-  const body = JSON.stringify({ command: text, name: crypto.randomUUID() })
+  const body = JSON.stringify({ command: text, name: crypto.randomUUID(), ...(user && { user }) })
   return retry(5, () => once<{ exit_code: number; stdout: string; stderr: string }>(`${SANDBOX}/instances/${encodeURIComponent(instance)}/exec`, { method: "POST", headers: { "x-agent37-key": k, "content-type": "application/json" }, body }, ms, k))
 }
+
+/** Agent 37 cuts what a command says above 512 KB. More than this is left in a file there and fetched in parts. */
+const SAID = 380_000
+/** Something that only the root of the machine may do, such as installing what a browser needs. */
+export const asRoot = (k: KeyId, instance: string, script: string, ms = 300_000) => command(k, instance, `timeout -k 5 ${Math.ceil(ms / 1000)} bash -c ${`'${script.replaceAll("'", `'\\''`)}'`}`, ms + 15_000, "root")
 
 /** Like `run` of an own server: a login shell, the variables as env, and `input` on standard input. */
 export async function exec(instance: string, script: string, env: Record<string, string> = {}, input = "", ms = 60_000): Promise<Ran> {
@@ -112,9 +117,21 @@ export async function exec(instance: string, script: string, env: Record<string,
       if (r.exit_code !== 0) return { ok: false, out: "", err: r.stderr.slice(-500) }
     }
     if (parts) data = ""
-    const seconds = Math.ceil(ms / 1000)
-    const r = await command(rented.key, instance, `umask 077; d=$(mktemp -d); ${parts ? `base64 -d ${file} > $d/i; rm -f ${file}` : `printf %s '${data}' | base64 -d > $d/i`}; printf %s '${base64(`${exports}\n${script}`)}' | base64 -d > $d/s; timeout -k 5 ${seconds} bash -l $d/s < $d/i; c=$?; rm -rf $d; exit $c`, ms + 15_000)
-    return { ok: r.exit_code === 0, out: r.stdout, err: r.exit_code === 124 || r.exit_code === 137 ? "It took too long." : r.stderr.trim().split("\n").slice(-4).join("\n") }
+    const seconds = Math.ceil(ms / 1000), mark = `@long-${crypto.randomUUID()}`
+    const r = await command(rented.key, instance, `umask 077; d=$(mktemp -d); ${parts ? `base64 -d ${file} > $d/i; rm -f ${file}` : `printf %s '${data}' | base64 -d > $d/i`}; printf %s '${base64(`${exports}\n${script}`)}' | base64 -d > $d/s; timeout -k 5 ${seconds} bash -l $d/s < $d/i > $d/o; c=$?; n=$(wc -c < $d/o); if [ "$n" -le ${SAID} ]; then cat $d/o; rm -rf $d; else echo "${mark} $n $d/o"; fi; exit $c`, ms + 15_000)
+    const long = r.stdout.startsWith(mark) ? r.stdout.trim().split(" ") : undefined
+    let out = r.stdout
+    if (long) {
+      const parts: Buffer[] = [], [, size, path] = long
+      for (let at = 0; at < Number(size); at += SAID) {
+        const x = await command(rented.key, instance, `tail -c +${at + 1} ${path} | head -c ${SAID} | base64 | tr -d '\\n'`, 60_000)
+        if (x.exit_code !== 0) return { ok: false, out: "", err: "What it said could not be fetched." }
+        parts.push(Buffer.from(x.stdout, "base64"))
+      }
+      void command(rented.key, instance, `rm -rf "$(dirname ${path})"`, 30_000).catch(() => {})
+      out = Buffer.concat(parts).toString()
+    }
+    return { ok: r.exit_code === 0, out, err: r.exit_code === 124 || r.exit_code === 137 ? "It took too long." : r.stderr.trim().split("\n").slice(-4).join("\n") }
   } catch (e) {
     return { ok: false, out: "", err: e instanceof Error ? e.message : String(e) }
   }

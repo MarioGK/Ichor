@@ -1,7 +1,8 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
 import { exec } from "./agent37.ts"
 import { keyNow } from "./rent-keys.ts"
-import { rentWait } from "./rent-money.ts"
+import { rentOf, rentWait } from "./rent-money.ts"
+import { COMING } from "./rent-words.ts"
 import { best as bestOf } from "./spread.ts"
 import { all, get, home, show } from "./store.ts"
 import type { Load, Project, Run, Server, WaitCause } from "./types.ts"
@@ -288,7 +289,8 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
   if (fit.some(s => !s.load && !s.rented)) return { full: "The servers are being measured." }
   // A rented machine would not be in the list of a project that names its servers.
   if (!ask && rentedCan(model) && !p.archived && (fit.length || p.rule !== "only")) waiting.set(p.id, Date.now())
-  if (!may.length) return { full: "This project allows no server that is on.", cause: "owner" }
+  const machine = !ask && p.rule !== "only" && rentedCan(model) && rentOf(p.id).on ? rentWait(p.id) ?? COMING : undefined
+  if (!may.length) return machine ? { full: machine, cause: "room" } : { full: "This project allows no server that is on.", cause: "owner" }
   if (!fit.some(s => s.load?.online)) return { full: "No server answers.", cause: "room" }
   if (fit.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) return { full: "The disk is full on every server. Free some space.", cause: "owner" }
   return { full: (!ask && rentWait(p.id)) || SHORT_MEMORY, cause: "room" }

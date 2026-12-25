@@ -11,6 +11,8 @@ export type ResolvedView = {
   page: AppPage
   base: string
   questOpen: boolean
+  agentOpen: boolean
+  godOpen: boolean
   atlas: boolean
   view: AppView
   showAtlas: boolean
@@ -49,12 +51,14 @@ export function resolveView({
   if (seen && base) {
     if (route.at === "home" && page !== "world") {
       lastViews.set(base, "atlas")
-    } else if (route.at === "w" && route.id === id && route.view !== "quest" && route.view !== "setup") {
+    } else if (route.at === "w" && route.id === id && route.view !== "quest" && route.view !== "setup" && route.view !== "god") {
       lastViews.set(base, route.view || "atlas")
     }
   }
 
   const questOpen = seen && activeRoute === "workspace-quest"
+  const agentOpen = seen && activeRoute === "workspace-agent"
+  const godOpen = seen && activeRoute === "workspace-god"
   const prevView = base ? lastViews.get(base) : undefined
   const backTo = prevView === "board" || prevView === "leaders" || prevView === "trophies" || prevView === "history" || prevView === "chat"
     ? `${base}/${prevView}`
@@ -75,7 +79,7 @@ export function resolveView({
   const atlas = !guest && !!project && page === "chat" && (activeRoute === "workspace-atlas" || activeRoute === "home" || activeRoute === "menu")
   const view: AppView = activeRoute === "menu" ? "menu"
     : page !== "chat" ? "page"
-    : def.view === "quest" && !questOpen ? "chat"
+    : def.view === "quest" && !questOpen && !agentOpen ? "chat"
     : activeRoute === "home" && atlas ? "atlas"
     : def.view
 
@@ -85,10 +89,12 @@ export function resolveView({
     page,
     base,
     questOpen,
+    agentOpen,
+    godOpen,
     atlas,
     view,
     showAtlas: view === "atlas",
-    showBoard: page === "chat" && !!project && !atlas && !questOpen,
+    showBoard: page === "chat" && !!project && !atlas && !questOpen && !agentOpen && !godOpen,
     backTo,
     backLabel,
     backShort,
