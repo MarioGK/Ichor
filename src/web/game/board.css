@@ -1,0 +1,1428 @@
+/* ==========================================================================
+   ICHOR GAME BOARD — Forged Command Board for a God or Room
+   Layout & board-specific chrome built on top of src/web/game/kit.css.
+   Phone-first (360/390px >=44px tap targets, 16px inputs), dense strategy-game
+   HUD at 1440px, container-query adaptive for both full-page and aside widths,
+   dark & light tokens, strict reduced-motion & 60fps performance.
+   ========================================================================== */
+
+.gb-shell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--ground);
+  color: var(--text);
+}
+
+.gb-topbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 54px;
+  padding: 6px 12px;
+  padding-top: calc(6px + env(safe-area-inset-top));
+  border-bottom: 1px solid var(--seam);
+  background: var(--plate);
+  min-width: 0;
+}
+
+.gb-topbar-title {
+  font-size: 15px;
+  font-weight: 720;
+  letter-spacing: -0.01em;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gb-topbar-tabs {
+  flex: 1;
+  min-width: 0;
+}
+
+.gb-topbar-tabs .gk-tabs {
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.gb-panel {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: 10px 12px calc(18px + env(safe-area-inset-bottom));
+}
+
+/* Container-adaptive board root (adapts cleanly to 360px phone, 420px aside, AND 1440px full width) */
+.gb-root {
+  container-type: inline-size;
+  container-name: gb;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Archived banner */
+.gb-archived {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gb-archived p {
+  flex: 1;
+  min-width: 180px;
+  font-size: 13.5px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* ==========================================================================
+   1. QUIET DEVELOPER TELEMETRY LINE (owner only, tabular, tooltips on tap/hover)
+   ========================================================================== */
+
+.gb-telemetry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--plate);
+  min-width: 0;
+}
+
+.gb-telem-items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.gb-telem-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-height: 26px;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--dim);
+  font: 560 12px/1.2 inherit;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.gb-telem-item:hover,
+.gb-telem-item:focus-visible {
+  color: var(--text);
+  background: var(--raise);
+  border-color: var(--seam-2);
+}
+
+.gb-telem-item:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: 1px;
+}
+
+.gb-telem-k {
+  font-size: 10.5px;
+  font-weight: 680;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.gb-telem-v {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.gb-telem-item[data-tone="run"] .gb-telem-v { color: var(--blood-bright); }
+.gb-telem-item[data-tone="done"] .gb-telem-v { color: var(--done-ink); }
+.gb-telem-item[data-tone="bad"] .gb-telem-v { color: var(--bad-bright); }
+.gb-telem-item[data-tone="you"] .gb-telem-v { color: var(--gold); }
+
+.gb-telem-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+/* ==========================================================================
+   2. COMMAND GLANCE HEADER (5-second summary + next live + wrong alert + filters)
+   ========================================================================== */
+
+.gb-hud-bar {
+  display: grid;
+  gap: 9px;
+}
+
+.gb-hud-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.gb-hud-copy {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.gb-hud-line {
+  font-size: 14.5px;
+  font-weight: 660;
+  line-height: 1.35;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.gb-hud-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 12.5px;
+  color: var(--dim);
+}
+
+.gb-next-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+}
+
+.gb-alert-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 3px 9px;
+  border-radius: 2px;
+  border: 1px solid var(--bad-border);
+  background: var(--bad-soft);
+  color: var(--bad-bright);
+  font: 680 12px/1.2 inherit;
+  cursor: pointer;
+}
+
+.gb-alert-btn:hover {
+  border-color: var(--bad-bright);
+}
+
+.gb-alert-btn:focus-visible {
+  outline: 2px solid var(--bad-bright);
+  outline-offset: 2px;
+}
+
+/* 4 forged state-counter filter pills */
+.gb-counters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  min-width: 0;
+}
+
+.gb-counter {
+  display: grid;
+  gap: 1px;
+  align-content: center;
+  justify-items: start;
+  justify-content: start;
+  min-height: 44px;
+  min-width: 0;
+  padding: 5px 10px;
+  border-radius: 3px;
+  border: 1px solid var(--seam);
+  background: var(--plate-2);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: transform 80ms ease-out;
+}
+
+.gb-counter:hover {
+  border-color: var(--seam-2);
+  background: var(--raise);
+}
+
+.gb-counter:active {
+  transform: scale(0.98);
+}
+
+.gb-counter[aria-pressed="true"] {
+  border-color: var(--gk-border, var(--silver));
+  background: var(--gk-tint, var(--raise));
+  box-shadow: inset 0 -2px 0 var(--gk-accent, var(--blood));
+}
+
+.gb-counter:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: 2px;
+}
+
+.gb-counter-n {
+  font-size: 16px;
+  font-weight: 780;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  color: var(--gk-accent-text, var(--text));
+}
+
+.gb-counter-l {
+  font-size: 10.5px;
+  font-weight: 660;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* Filter row: search (16px font so iPhone never zooms!) + Leader select + clear */
+.gb-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gb-search-wrap {
+  position: relative;
+  flex: 1 1 160px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.gb-search-icon {
+  position: absolute;
+  left: 11px;
+  pointer-events: none;
+  color: var(--dim);
+  display: inline-flex;
+}
+
+.gb-search {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 38px 0 34px;
+  border-radius: 3px;
+  border: 1px solid var(--seam-2);
+  background: var(--plate-2);
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.25;
+}
+
+.gb-search:focus {
+  outline: none;
+  border-color: var(--blood);
+}
+
+.gb-search-clear {
+  position: absolute;
+  right: 2px;
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--dim);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.gb-search-clear:hover {
+  color: var(--text);
+  background: var(--raise);
+}
+
+.gb-select {
+  flex: 0 1 168px;
+  width: auto;
+  max-width: 100%;
+  min-width: 120px;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 3px;
+  border: 1px solid var(--seam-2);
+  background: var(--plate-2);
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 560;
+}
+
+.gb-select:focus {
+  outline: none;
+  border-color: var(--blood);
+}
+
+.gb-filter-hint {
+  display: none;
+  font-size: 11.5px;
+  color: var(--dim);
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   3. ADAPTIVE COMMAND DECK GRID (1-col phone/aside -> 2-col strategy HUD >=860px)
+   ========================================================================== */
+
+.gb-deck {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  align-items: start;
+}
+
+.gb-col-main,
+.gb-col-side {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  align-content: start;
+}
+
+.gb-section {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gb-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--seam);
+}
+
+.gb-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 760;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.gb-section-title[data-group="you"] {
+  color: var(--gold);
+}
+
+.gb-section-title[data-group="run"] {
+  color: var(--blood-bright);
+}
+
+.gb-section-title[data-group="done"] {
+  color: var(--done-ink);
+}
+
+.gb-section-meta {
+  font-size: 12px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.gb-cards {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* ==========================================================================
+   4. QUEST CARDS — Priority (Needs you), Live (Running), Compact (Waiting), Done
+   ========================================================================== */
+
+.gb-card {
+  display: grid;
+  gap: 7px;
+  contain: layout style;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 180px;
+}
+
+.gb-card[data-compact="true"] {
+  gap: 6px;
+  contain-intrinsic-size: auto 76px;
+}
+
+/* Localized live-change highlight (GPU opacity pulse only, zero layout jump) */
+.gb-card[data-changed="true"] {
+  position: relative;
+}
+
+.gb-card[data-changed="true"] .gk-plate-tick::before,
+.gb-card[data-changed="true"] .gk-plate-tick::after {
+  opacity: 1;
+}
+
+.gb-card-flash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border: 2px solid var(--gk-accent, var(--blood-bright));
+  opacity: 0;
+  animation: gbFlash 1.5s ease-out 1;
+  z-index: 2;
+}
+
+@keyframes gbFlash {
+  0% { opacity: 0.95; }
+  35% { opacity: 0.55; }
+  100% { opacity: 0; }
+}
+
+.gb-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+}
+
+.gb-card-id {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.gb-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.gb-space {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+  font-weight: 600;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.gb-space span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gb-qnum {
+  font: 720 12px/1 var(--mono, ui-monospace, monospace);
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.gb-age {
+  font-size: 11.5px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
+}
+
+.gb-card-title {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.28;
+  letter-spacing: -0.008em;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.gb-card-title a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.gb-card-title a:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--blood);
+  text-underline-offset: 3px;
+}
+
+/* Status lines (Now / Next / You) */
+.gb-status {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.gb-status-now {
+  font-size: 13.5px;
+  font-weight: 580;
+  line-height: 1.38;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.gb-status-next {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.gb-status-you {
+  font-size: 13px;
+  font-weight: 660;
+  line-height: 1.35;
+  color: var(--gold);
+  overflow-wrap: anywhere;
+}
+
+.gb-status-you[data-calm="true"] {
+  font-weight: 500;
+  color: var(--dim);
+  font-size: 12px;
+}
+
+/* Compact 5-step bar with effect anchors (data-way, data-way-start, data-goal) */
+.gb-steps-wrap {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.gb-steps {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
+  padding: 4px 6px;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--plate-2);
+  min-width: 0;
+}
+
+.gb-step {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  min-width: 0;
+  text-align: center;
+}
+
+.gb-step-dot {
+  width: 10px;
+  height: 10px;
+  transform: rotate(45deg);
+  border: 1.5px solid var(--seam-2);
+  background: var(--ground);
+}
+
+.gb-step[data-step-state="done"] .gb-step-dot {
+  border-color: var(--done);
+  background: var(--done);
+}
+
+.gb-step[data-step-state="now"] .gb-step-dot {
+  border-color: var(--blood-bright);
+  background: var(--blood);
+}
+
+.gb-step[data-step-state="stuck"] .gb-step-dot {
+  border-color: var(--gold);
+  background: var(--gold);
+}
+
+.gb-step-label {
+  font-size: 10.5px;
+  font-weight: 640;
+  color: var(--dim);
+  line-height: 1.1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.gb-step[data-step-state="now"] .gb-step-label {
+  color: var(--text);
+  font-weight: 720;
+}
+
+.gb-step[data-step-state="stuck"] .gb-step-label {
+  color: var(--gold);
+  font-weight: 720;
+}
+
+.gb-step-time {
+  font-size: 10px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.gb-usual {
+  font-size: 11.5px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Active worker pills inside a running card */
+.gb-workers {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.gb-workers > .gk-tip-wrap {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+}
+
+.gb-worker {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  max-width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--blood-border);
+  border-left: 2.5px solid var(--blood);
+  border-radius: 2px;
+  background: var(--plate-2);
+  font-size: 12px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.gb-worker-who {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.gb-worker-does {
+  color: var(--dim);
+  font-weight: 450;
+}
+
+.gb-worker-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--blood-bright);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Review / decision blocks (asking plan, assumed, risks, judge evidence) */
+.gb-summary {
+  font-size: 13px;
+  line-height: 1.42;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.gb-decide {
+  display: grid;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--plate-2);
+  min-width: 0;
+}
+
+.gb-decide-list h4 {
+  margin: 0 0 4px;
+  font-size: 11px;
+  font-weight: 740;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.gb-decide-list ul {
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  margin: 0;
+}
+
+.gb-decide-list li {
+  position: relative;
+  padding-left: 13px;
+  font-size: 13px;
+  line-height: 1.38;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.gb-decide-list li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0.56em;
+  width: 5px;
+  height: 5px;
+  border: 1.2px solid var(--gold);
+  transform: rotate(45deg);
+}
+
+/* Actions, model choices, inline Change/Add form */
+.gb-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gb-other-models {
+  width: 100%;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--plate-2);
+  padding: 6px 8px;
+}
+
+.gb-other-models summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  font-size: 12.5px;
+  font-weight: 640;
+  color: var(--text);
+  cursor: pointer;
+  list-style: none;
+}
+
+.gb-other-models summary::-webkit-details-marker { display: none; }
+
+.gb-other-models-list {
+  display: grid;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.gb-model-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 3px;
+  border: 1px solid var(--seam-2);
+  background: var(--raise);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.gb-model-pick:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.gb-inline-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 2px;
+  min-width: 0;
+}
+
+.gb-inline-form textarea {
+  width: 100%;
+  min-height: 76px;
+  padding: 9px 10px;
+  border-radius: 3px;
+  border: 1px solid var(--seam-2);
+  background: var(--plate-2);
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.gb-inline-form textarea:focus {
+  outline: none;
+  border-color: var(--blood);
+}
+
+.gb-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--seam);
+}
+
+.gb-open-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  font-size: 12.5px;
+  font-weight: 640;
+  color: var(--silver);
+  text-decoration: none;
+}
+
+.gb-open-link:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--blood);
+}
+
+/* Closed Details disclosure */
+.gb-details {
+  border-top: 1px solid var(--seam);
+  padding-top: 6px;
+  min-width: 0;
+}
+
+.gb-details summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  font-size: 12px;
+  font-weight: 620;
+  color: var(--dim);
+  cursor: pointer;
+  list-style: none;
+}
+
+.gb-details summary::-webkit-details-marker { display: none; }
+.gb-details summary:hover { color: var(--text); }
+
+.gb-details-body {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--dim);
+  min-width: 0;
+}
+
+.gb-details-why {
+  color: var(--gold);
+  overflow-wrap: anywhere;
+}
+
+.gb-details-threads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.gb-details-commit code {
+  font-family: var(--mono, ui-monospace, monospace);
+  color: var(--text);
+  background: var(--raise);
+  padding: 1px 5px;
+  border-radius: 2px;
+}
+
+/* ==========================================================================
+   5. WAITING DEPENDENCY CHAINS ("8 wait for Quest 11") & COMPACT WAITING ROWS
+   ========================================================================== */
+
+.gb-chain {
+  display: grid;
+  gap: 8px;
+  contain: layout style;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 132px;
+}
+
+.gb-chain-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.gb-chain-main {
+  display: grid;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.gb-chain-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 720;
+  color: var(--text);
+  min-width: 0;
+}
+
+.gb-chain-blocker {
+  font-size: 12.5px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.gb-chain-blocker a {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.gb-chain-list {
+  display: grid;
+  gap: 5px;
+  padding-left: 10px;
+  border-left: 2px solid var(--wait-border);
+  min-width: 0;
+}
+
+.gb-wait-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--plate-2);
+  min-width: 0;
+}
+
+.gb-wait-row[data-selected="true"] {
+  border-color: var(--silver-bright);
+  background: var(--raise);
+}
+
+.gb-wait-row-body {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.gb-wait-row-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 640;
+  color: var(--text);
+}
+
+.gb-wait-row-title a,
+.gb-wait-row-title span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gb-wait-row-title a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.gb-wait-row-title a:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--blood);
+}
+
+.gb-wait-row-sub {
+  font-size: 11.5px;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gb-wait-row-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+/* ==========================================================================
+   6. TODAY'S WINS ROW & FOLDED OLDER DONE
+   ========================================================================== */
+
+.gb-wins-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 6px;
+  min-width: 0;
+}
+
+.gb-win-item {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  min-height: 44px;
+  border: 1px solid var(--done-border);
+  border-left: 3px solid var(--done);
+  border-radius: 3px;
+  background: var(--done-soft);
+  color: var(--text);
+  text-decoration: none;
+  min-width: 0;
+  transition: transform 80ms ease-out, border-color 110ms ease;
+}
+
+a.gb-win-item:hover {
+  border-color: var(--done);
+  transform: translateY(-1px);
+}
+
+.gb-win-item[data-selected="true"] {
+  outline: 2px solid var(--done);
+  outline-offset: 1px;
+}
+
+.gb-win-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--done-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.gb-win-title {
+  font-size: 13px;
+  font-weight: 660;
+  line-height: 1.25;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gb-done-toggle {
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 12px;
+  border-radius: 3px;
+  border: 1px solid var(--seam);
+  background: var(--plate);
+  color: var(--text);
+  font: 660 12.5px/1.2 inherit;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.gb-done-toggle:hover {
+  border-color: var(--seam-2);
+  background: var(--raise);
+}
+
+.gb-done-toggle:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: 2px;
+}
+
+.gb-done-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gb-done-chev {
+  transition: transform 150ms ease;
+}
+
+.gb-done-toggle[aria-expanded="true"] .gb-done-chev {
+  transform: rotate(180deg);
+}
+
+/* ==========================================================================
+   7. OPEN NOTES & SUGGESTION CARDS
+   ========================================================================== */
+
+.gb-notes {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gb-note {
+  display: grid;
+  gap: 4px;
+  padding: 9px 11px;
+  min-height: 44px;
+  border: 1px solid var(--seam);
+  border-left: 3px solid var(--wait);
+  border-radius: 3px;
+  background: var(--plate);
+  color: var(--text);
+  text-decoration: none;
+  min-width: 0;
+}
+
+.gb-note[data-state="reading"] { border-left-color: var(--blood); }
+.gb-note[data-state="failed"] { border-left-color: var(--bad); border-color: var(--bad-border); background: var(--bad-soft); }
+
+.gb-note:hover {
+  border-color: var(--seam-2);
+  background: var(--raise);
+}
+
+.gb-note-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.gb-note-text {
+  font-size: 13.5px;
+  line-height: 1.38;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.gb-note-state {
+  font-size: 11.5px;
+  font-weight: 660;
+  color: var(--dim);
+}
+
+.gb-note-state[data-state="reading"] { color: var(--blood-bright); }
+.gb-note-state[data-state="failed"] { color: var(--bad-bright); }
+
+/* Suggestion Card (forged) */
+.gb-suggest {
+  display: grid;
+  gap: 8px;
+}
+
+.gb-suggest-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.gb-suggest-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.gb-suggest-diff {
+  display: grid;
+  gap: 5px;
+  padding: 8px 10px;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--plate-2);
+}
+
+.gb-suggest-row {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  font-size: 13px;
+}
+
+.gb-suggest-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--dim);
+}
+
+.gb-suggest-val {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.gb-suggest-to {
+  color: var(--gold);
+  font-weight: 680;
+}
+
+.gb-suggest-why {
+  font-size: 13px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.gb-suggest-result {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--done-ink);
+}
+
+.gb-suggest-wait {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+/* ==========================================================================
+   8. RESPONSIVE CONTAINER QUERIES (Strategy-Game Density at Wide Viewports)
+   ========================================================================== */
+
+@container gb (min-width: 680px) {
+  .gb-filter-hint {
+    display: inline-flex;
+  }
+
+  .gb-telem-item {
+    min-height: 28px;
+  }
+}
+
+@container gb (min-width: 880px) {
+  .gb-counters {
+    grid-template-columns: repeat(4, minmax(110px, 168px));
+    justify-content: start;
+    gap: 8px;
+  }
+
+  .gb-deck[data-split="true"] {
+    grid-template-columns: minmax(0, 1.38fr) minmax(320px, 0.88fr);
+    gap: 16px;
+  }
+
+  .gb-cards[data-cols="2"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container gb (min-width: 1220px) {
+  .gb-deck[data-split="true"] {
+    grid-template-columns: minmax(0, 1.5fr) minmax(380px, 0.9fr);
+    gap: 18px;
+  }
+}
+
+/* Phone tight polish (<= 420px): guaranteed >=44px tap targets, zero horizontal scroll */
+@media (max-width: 480px) {
+  .gb-panel {
+    padding: 8px 10px calc(18px + env(safe-area-inset-bottom));
+  }
+
+  .gb-counters {
+    gap: 4px;
+  }
+
+  .gb-counter {
+    padding: 5px 6px;
+  }
+
+  .gb-counter-n {
+    font-size: 15px;
+  }
+
+  .gb-counter-l {
+    font-size: 10px;
+  }
+
+  .gb-telem-item {
+    min-height: 28px;
+  }
+
+  .gb-open-link,
+  .gb-details summary {
+    min-height: 44px;
+  }
+
+  .gb-wait-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+
+  .gb-wait-row-acts {
+    justify-content: flex-end;
+    flex-wrap: nowrap;
+  }
+
+  .gb-select {
+    flex: 0 1 124px;
+    min-width: 108px;
+    max-width: 132px;
+    padding: 0 6px;
+  }
+}
+
+/* ==========================================================================
+   9. STRICT REDUCED MOTION
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  .gb-card-flash,
+  .gb-counter,
+  .gb-win-item,
+  .gb-done-chev {
+    animation: none !important;
+    transition: none !important;
+  }
+}
