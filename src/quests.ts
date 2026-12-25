@@ -3,6 +3,7 @@
  * Every step is stored before the next one, so a restart goes on where it was. No code and no model runs here.
  */
 import { cleanQuest, due, sweepOld } from "./cleanup.ts"
+import { bringFilm } from "./film.ts"
 import { godFailed, godStep } from "./god.ts"
 import { probe } from "./going.ts"
 import { alike, brief, cleanPath, delivered, heroFor, known, knows, overlap, rested, setField, sharedFiles, speak, tavernFor, touches } from "./leaders.ts"
@@ -337,6 +338,8 @@ const serverOf = (r: Run): Server | undefined => get("server", r.server)
 export async function bring(s: Server | undefined, ids: string[] | undefined): Promise<string> {
   const lines: string[] = []
   for (const id of (ids ?? []).filter(id => /^[\w-]+$/.test(id)).slice(0, 10)) {
+    const doc = get("media", id)
+    if (s && doc?.type.startsWith("video/")) { lines.push(await bringFilm(s, doc, MEDIA_MOST)); continue }
     const m = await read(id).catch(() => undefined)
     if (!s || !m) { lines.push("- One file could not be read, so you do not have it."); continue }
     const name = m.doc.name.replace(/[^\w.-]+/g, "_").replace(/^[.-]+/, "").slice(-80) || "file"
