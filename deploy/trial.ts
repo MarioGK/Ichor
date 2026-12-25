@@ -6,35 +6,94 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync
 import { dirname, join } from "node:path"
 import type { Kept } from "../src/quests.ts"
 import type { Project, Quest, Task } from "../src/types.ts"
+import { limit, pool, spawnGroup, tracker } from "./side.ts"
 
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what) }
 
 const root = process.env.ICHOR_TRIAL_ROOT
 if (!root) {
   // Bun.spawn without `env` inherits the startup OS environ, not later mutations to process.env.
-  // Re-exec inside a clean, isolated environment and remove the temporary folder on exit.
-  const tmp = mkdtempSync("/tmp/ichor-trial-")
-  const clean = () => rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
-  const child = Bun.spawn([process.execPath, import.meta.path], {
-    stdout: "inherit", stderr: "inherit", stdin: "inherit",
-    env: {
-      PATH: process.env.PATH!,
-      HOME: tmp,
-      ICHOR_HOME: `${tmp}/ichor`,
-      T3CODE_HOME: `${tmp}/t3`,
-      ICHOR_TRIAL_ROOT: tmp,
-      // `bun run trial conflict` runs only the scenarios with that word in their name.
-      ICHOR_TRIAL_ONLY: process.argv.slice(2).join(" "),
-      ICHOR_TRIAL_REAL_HOME: process.env.HOME ?? "",
-      ICHOR_TRIAL_REAL_T3: process.env.T3CODE_HOME ?? "",
-    },
+  // Run each scenario in its own clean, isolated environment and remove every temporary folder on exit.
+  const src = readFileSync(import.meta.path, "utf8")
+  const allNames = [...src.matchAll(/^\s*await scenario\("([^"]+)"/gm)].map(m => m[1]!)
+  need(allNames.length > 0, "No scenarios found in deploy/trial.ts.")
+  need(new Set(allNames).size === allNames.length, "Duplicate scenario name in deploy/trial.ts.")
+
+  const filter = process.argv.slice(2).join(" ")
+  const matched = filter ? allNames.filter(n => n.includes(filter)) : allNames
+  if (!matched.length) {
+    console.error(`No scenario matched "${filter}".`)
+    process.exit(1)
+  }
+
+  const childEnv = (tmp: string, exact: string) => ({
+    PATH: process.env.PATH!,
+    HOME: tmp,
+    ICHOR_HOME: `${tmp}/ichor`,
+    T3CODE_HOME: `${tmp}/t3`,
+    ICHOR_TEST: "1",
+    ICHOR_TRIAL_ROOT: tmp,
+    ICHOR_TRIAL_EXACT: exact,
+    ICHOR_TRIAL_REAL_HOME: process.env.HOME ?? "",
+    ICHOR_TRIAL_REAL_T3: process.env.T3CODE_HOME ?? "",
   })
-  process.on("SIGINT", () => { child.kill("SIGINT"); clean(); process.exit(130) })
-  process.on("SIGTERM", () => { child.kill("SIGTERM"); clean(); process.exit(143) })
-  let code = 1
-  try { code = await child.exited } finally { clean() }
-  if (existsSync(tmp)) { console.error("Temporary folder was left behind:", tmp); process.exit(1) }
-  process.exit(code)
+
+  const track = tracker()
+  if (matched.length === 1) {
+    const tmp = mkdtempSync("/tmp/ichor-trial-")
+    track.addDir(tmp)
+    const child = spawnGroup([process.execPath, import.meta.path], { inherit: true, env: childEnv(tmp, matched[0]!) })
+    track.addChild(child)
+    let code = 1
+    try { code = await child.exited } finally {
+      track.dropChild(child)
+      if (!track.cleanDir(tmp)) { console.error("Temporary folder was left behind:", tmp); code = 1 }
+    }
+    process.exit(code)
+  }
+
+  const reqJobs = Number(process.env.ICHOR_TRIAL_JOBS)
+  const jobs = Number.isInteger(reqJobs) && reqJobs >= 1 ? reqJobs : limit()
+  const startedAll = Date.now()
+  type Result = { name: string; ok: boolean; ms: number }
+  const results = await pool(matched, jobs, async (name): Promise<Result> => {
+    if (track.stopping) return { name, ok: false, ms: 0 }
+    const tmp = mkdtempSync("/tmp/ichor-trial-")
+    track.addDir(tmp)
+    const started = Date.now()
+    let stdout = "", stderr = "", code = 1, leftBehind = false
+    const child = spawnGroup([process.execPath, import.meta.path], { env: childEnv(tmp, name) })
+    track.addChild(child)
+    try {
+      ;[stdout, stderr, code] = await Promise.all([child.stdout, child.stderr, child.exited])
+    } finally {
+      track.dropChild(child)
+      leftBehind = !track.cleanDir(tmp)
+    }
+    const ms = Date.now() - started
+    const passLines = stdout.split(/\r?\n/).filter(l => l.startsWith("PASS "))
+    const failLines = stderr.split(/\r?\n/).filter(l => l.startsWith("FAIL "))
+    const ok = !leftBehind && code === 0 && passLines.length === 1 && passLines[0]!.startsWith(`PASS ${name} (`) && failLines.length === 0
+    if (stdout) process.stdout.write(stdout.endsWith("\n") ? stdout : `${stdout}\n`)
+    if (stderr) process.stderr.write(stderr.endsWith("\n") ? stderr : `${stderr}\n`)
+    if (leftBehind) process.stderr.write(`FAIL ${name}: temporary folder left behind: ${tmp}\n`)
+    else if (!ok && failLines.length === 0) process.stderr.write(`FAIL ${name}: exited ${code} (pass=${passLines.length}, fail=${failLines.length})\n`)
+    return { name, ok, ms }
+  })
+
+  const totalMs = Date.now() - startedAll
+  const passed = results.filter(r => r.ok).length
+  const failedNames = results.filter(r => !r.ok).map(r => r.name)
+  console.log(`\n${passed}/${results.length} passed in ${(totalMs / 1000).toFixed(1)}s (${jobs} parallel)`)
+  if (failedNames.length) {
+    console.error("Failed:")
+    for (const n of failedNames) console.error(`  - ${n}`)
+  }
+  console.log("Slowest:")
+  for (const r of [...results].sort((a, b) => b.ms - a.ms).slice(0, 5)) {
+    console.log(`  ${(r.ms / 1000).toFixed(1).padStart(5)}s  ${r.name}`)
+  }
+  process.exit(failedNames.length ? 1 : 0)
 }
 
 const realHome = process.env.ICHOR_TRIAL_REAL_HOME
@@ -464,7 +523,8 @@ async function waitFor(questId: string, pred: (q: Quest) => boolean, ms = 30_000
 
 let failed = 0
 async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>) {
-  if (!name.includes(process.env.ICHOR_TRIAL_ONLY ?? "")) return
+  const exact = process.env.ICHOR_TRIAL_EXACT
+  if (exact !== undefined ? name !== exact : !name.includes(process.env.ICHOR_TRIAL_ONLY ?? "")) return
   const started = Date.now()
   currentTurns = []
   currentAgent = () => { throw new Error(`Scenario "${name}" set no agent.`) }
@@ -1765,7 +1825,7 @@ try {
 
     // Part 2: conflict — A edits the same line while B's Judge runs; merge task must run BEFORE the repair task.
     const p2 = c.project({ push: "alone" }, { "shared.txt": "base\n" })
-    let judgeB2 = 0, repairSawA2 = false
+    let judgeB2 = 0, repairSawA2 = false, mergePrompt2 = ""
     const order2: string[] = []
     c.agent(byRole({
       leader: t => {
@@ -1801,6 +1861,7 @@ try {
       repair: t => {
         if (t.title.includes("Bring it together")) {
           order2.push("MERGE")
+          mergePrompt2 = t.message
           t.git("fetch", "-q", "origin")
           try { t.git("merge", "-q", "--no-edit", "origin/main") } catch {}
           t.write("shared.txt", "from-A\nfrom-B\n")
@@ -1831,6 +1892,8 @@ try {
     const doneB2 = await c.waitFor(qB2.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
     need(order2.join(",") === "MERGE,REPAIR", `Conflict: expected merge task before repair (MERGE,REPAIR), saw ${order2.join(",")}.`)
     need(repairSawA2, "Conflict: repair must begin with A's change merged in.")
+    need(!mergePrompt2.includes("Repaired earlier, must not come back:") && !mergePrompt2.includes("b.txt must say v2"),
+      `Merge task running before waiting repair must not list waiting finding as repaired earlier:\n${mergePrompt2}`)
     const tasksB2 = c.tasks(qB2.id)
     const mergeB2 = tasksB2.find(t => t.title.includes("Bring it together"))
     const repairB2 = tasksB2.find(t => t.title.includes("Repair what the judge found"))
@@ -1841,7 +1904,7 @@ try {
 
     // Part 3: round 3 Judge failure goes stuck without losing `moved`, so Try again merges early before re-judging.
     const p3 = c.project({ push: "alone" }, { "shared.txt": "base\n" })
-    let judgeB3 = 0, repairCount3 = 0, mergedAfterAgain = false
+    let judgeB3 = 0, repairCount3 = 0, mergedAfterAgain = false, mergePrompt3 = ""
     c.agent(byRole({
       leader: t => {
         const isA = t.message.includes("Stuck A during Judge")
@@ -1876,6 +1939,7 @@ try {
       repair: t => {
         if (t.title.includes("Bring it together")) {
           mergedAfterAgain = true
+          mergePrompt3 = t.message
           t.git("fetch", "-q", "origin")
           try { t.git("merge", "-q", "--no-edit", "origin/main") } catch {}
           t.write("shared.txt", "from-A\nfrom-B\n")
@@ -1906,6 +1970,11 @@ try {
     c.act(stuckB3, "again")
     const doneB3 = await c.waitFor(qB3.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
     need(mergedAfterAgain, "Try again must run earlyMerge before re-judging when moved was preserved.")
+    need(mergePrompt3.includes("Repaired earlier, must not come back:")
+      && mergePrompt3.includes("- round 1 issue")
+      && mergePrompt3.includes("- round 2 issue")
+      && !mergePrompt3.includes("round 3 issue"),
+      `Merge task after Try again must list only round 1 and 2 issues as repaired earlier, not waiting round 3 issue:\n${mergePrompt3}`)
     need(doneB3.state === "delivered" && c.mainFile(p3, "shared.txt") === "from-A\nfrom-B\n", "Stuck quest must deliver merged shared.txt after Try again.")
   })
 
@@ -2905,6 +2974,240 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     const done = await c.waitFor(q.id, x => !!x.cleaned)
     need((done.cleanup?.tries ?? 0) === 2 && done.cleanup?.left.length === 0, `Expected settle to succeed on try 2, got ${JSON.stringify(done.cleanup)}`)
     need(readFakeThread(tid)?.settled === true && !existsSync(wt), "Thread must settle and worktree must go on try 2.")
+  })
+
+  await scenario("finish removes builder worktree before deleting origin branches and keeps them during retries", async c => {
+    cleanupMod.cleanupTiming.waits = [120, 120, 120]
+    const p = c.project({ push: "alone" })
+    const projDir = `${root}/ichor/projects/${p.id}`
+    mkdirSync(dirname(projDir), { recursive: true })
+    gitCmd(["clone", "-q", p.url, projDir])
+
+    // Seed two builder branches on origin whose commits are NOT on origin/main (like a rebased/squashed builder branch).
+    const wtA = `${t3Home}/worktrees/q50-builder-a`
+    const wtB = `${t3Home}/worktrees/q50-builder-b`
+    gitCmd(["worktree", "add", "-q", "-b", "ichor/q50-1-aaa", wtA, "origin/main"], projDir)
+    writeFileSync(join(wtA, "a.txt"), "only-on-builder-a\n")
+    gitCmd(["add", "a.txt"], wtA)
+    gitCmd(["commit", "-q", "-m", "Builder A commit"], wtA)
+    gitCmd(["push", "-q", "-u", "origin", "HEAD:ichor/q50-1-aaa"], wtA)
+
+    gitCmd(["worktree", "add", "-q", "-b", "ichor/q50-2-bbb", wtB, "origin/main"], projDir)
+    writeFileSync(join(wtB, "b.txt"), "only-on-builder-b\n")
+    gitCmd(["add", "b.txt"], wtB)
+    gitCmd(["commit", "-q", "-m", "Builder B commit"], wtB)
+    gitCmd(["push", "-q", "-u", "origin", "HEAD:ichor/q50-2-bbb"], wtB)
+    gitCmd(["push", "-q", "origin", "origin/main:refs/heads/ichor/q50"], projDir)
+
+    const tidB = `thr-q50-b-${c.store.newId()}`
+    mkdirSync(`${t3Home}/threads`, { recursive: true })
+    writeFileSync(`${t3Home}/threads/${tidB}.json`, JSON.stringify({
+      threadId: tidB, projectDir: projDir, title: "[Q50][T2][BUILDER] Second", status: "completed",
+      link: `t3://trial/${tidB}`, branch: "ichor/q50-2-bbb", worktree: wtB, updatedAt: new Date().toISOString(), settled: false,
+    }))
+    refuseSettle(tidB, 1)
+
+    const q = c.store.save("quest", {
+      id: c.store.newId(), n: 50, project: p.id, title: "Look before deleting", goal: "Remove worktrees before deleting branches",
+      state: "delivered", round: 1, at: Date.now() - 10_000, ended: Date.now(), closed: true, cleaned: false,
+    })
+
+    // Try 1: wtA is removed (commit is still on origin/ichor/q50-1-aaa), wtB waits for its thread, and origin branches STAY.
+    const try1 = await c.waitFor(q.id, x => (x.cleanup?.tries ?? 0) === 1)
+    need(!try1.cleaned && !!try1.cleanup?.next, `Expected retry scheduled on try 1, got ${JSON.stringify(try1)}`)
+    need(!existsSync(wtA), "Settled builder worktree whose commit is only on its branch must be removed on try 1.")
+    need(existsSync(wtB), "Unsettled builder worktree must stay until its thread settles.")
+    const refsAfterTry1 = gitCmd(["--git-dir", p.url, "for-each-ref", "--format=%(refname)", "refs/heads/ichor/q50", "refs/heads/ichor/q50-*"]).trim().split("\n").filter(Boolean)
+    need(refsAfterTry1.includes("refs/heads/ichor/q50-2-bbb") && refsAfterTry1.includes("refs/heads/ichor/q50"),
+      `Origin branches must remain while cleanup retries are planned, saw: ${JSON.stringify(refsAfterTry1)}`)
+
+    // Try 2: tidB settles, wtB is removed (still finds commit on origin!), and THEN all q50 origin branches are deleted.
+    const done = await c.waitFor(q.id, x => !!x.cleaned)
+    need(done.cleanup?.tries === 2 && done.cleanup.left.length === 0, `Expected clean finish on try 2, got ${JSON.stringify(done.cleanup)}`)
+    need(!existsSync(wtB), "Builder worktree B must be removed on try 2 while its branch is still on origin.")
+    const refsAfterDone = gitCmd(["--git-dir", p.url, "for-each-ref", "--format=%(refname)", "refs/heads/ichor/q50", "refs/heads/ichor/q50-*"]).trim()
+    need(!refsAfterDone, `Expected all q50 origin branches deleted after final cleanup, still found: ${refsAfterDone}`)
+
+    // Failed branch deletion must NOT save cleaned: true, and retrying must succeed harmlessly.
+    const p2 = c.project({ push: "alone" })
+    const projDir2 = `${root}/ichor/projects/${p2.id}`
+    mkdirSync(dirname(projDir2), { recursive: true })
+    gitCmd(["clone", "-q", p2.url, projDir2])
+    const wtFail = `${t3Home}/worktrees/q51-fail-del`
+    gitCmd(["worktree", "add", "-q", "-b", "ichor/q51-1-aaa", wtFail, "origin/main"], projDir2)
+    writeFileSync(join(wtFail, "f.txt"), "only-on-q51\n")
+    gitCmd(["add", "f.txt"], wtFail)
+    gitCmd(["commit", "-q", "-m", "q51 commit"], wtFail)
+    gitCmd(["push", "-q", "-u", "origin", "HEAD:ichor/q51-1-aaa"], wtFail)
+
+    const marker = `${root}/q51-hook-failed-once`
+    const hook = join(p2.url, "hooks", "pre-receive")
+    writeFileSync(hook, `#!/usr/bin/env bash\nif [ ! -f "${marker}" ]; then touch "${marker}"; echo "temporary push failure" >&2; exit 1; fi\n`)
+    chmodSync(hook, 0o755)
+
+    const q2 = c.store.save("quest", {
+      id: c.store.newId(), n: 51, project: p2.id, title: "Failed branch delete retries", goal: "Do not mark cleaned if branch delete fails",
+      state: "delivered", round: 1, at: Date.now() - 10_000, ended: Date.now(), closed: true, cleaned: false,
+    })
+    await c.waitUntil("pre-receive hook rejected first delete", () => existsSync(marker))
+    await Bun.sleep(150)
+    const afterErr = c.store.get("quest", q2.id)!
+    need(!afterErr.cleaned, "cleaned must remain false when branch deletion throws.")
+    need(!existsSync(wtFail), "Worktree was already removed before branch deletion failed.")
+    const refsStillThere = gitCmd(["--git-dir", p2.url, "for-each-ref", "--format=%(refname)", "refs/heads/ichor/q51-*"]).trim()
+    need(refsStillThere === "refs/heads/ichor/q51-1-aaa", `Expected branch still on origin after failed delete, got: ${refsStillThere}`)
+
+    const q2Done = await c.waitFor(q2.id, x => !!x.cleaned, 15_000)
+    need(q2Done.cleaned === true, "Quest must become cleaned once retried branch deletion succeeds.")
+    const refsGone = gitCmd(["--git-dir", p2.url, "for-each-ref", "--format=%(refname)", "refs/heads/ichor/q51-*"]).trim()
+    need(!refsGone, `Expected q51 branch deleted after retry, still found: ${refsGone}`)
+  })
+
+  await scenario("resuming a stopped quest during cleanup keeps its branches and parked refs", async c => {
+    const p = c.project({ push: "alone" })
+    const projDir = `${root}/ichor/projects/${p.id}`
+    mkdirSync(dirname(projDir), { recursive: true })
+    gitCmd(["clone", "-q", p.url, projDir])
+
+    const parkedThread = `thr-q52-park-${c.store.newId()}`
+    gitCmd(["push", "-q", "origin", "origin/main:refs/heads/ichor/q52-1-keep"], projDir)
+    gitCmd(["push", "-q", "origin", "origin/main:refs/heads/ichor/q52-1-abc-parked"], projDir)
+    gitCmd(["push", "-q", "origin", `origin/main:${t3.parkedRef({ thread: parkedThread })}`], projDir)
+
+    const wt = `${t3Home}/worktrees/q52-stopped`
+    gitCmd(["worktree", "add", "-q", "-b", "ichor/q52-1-keep", wt, "origin/ichor/q52-1-keep"], projDir)
+
+    const ended = Date.now() - 5_000
+    const q = c.store.save("quest", {
+      id: c.store.newId(), n: 52, project: p.id, title: "Stopped then resumed", goal: "Keep refs when resumed mid-cleanup",
+      state: "stopped", round: 1, at: Date.now() - 10_000, ended, closed: true, cleaned: false, threads: [parkedThread],
+    } as Kept)
+
+    // Start cleanQuest with a deletion callback, and press Try again immediately while cleanQuest is awaiting the server.
+    let deleteCalled = false
+    const inFlight = cleanupMod.cleanQuest(q, { after: async () => { deleteCalled = true } })
+    c.act(q, "again")
+    await inFlight
+
+    need(!deleteCalled, "Branch deletion must not run after a stopped quest is resumed with Try again.")
+    const resumed = c.store.get("quest", q.id)!
+    need((resumed.state === "posted" || resumed.state === "planning") && !resumed.cleaned && !resumed.ended, `Expected resumed quest active, got ${JSON.stringify(resumed)}`)
+    need(existsSync(wt), "Worktree must stay when quest is resumed mid-cleanup.")
+    const refs = gitCmd(["--git-dir", p.url, "for-each-ref", "--format=%(refname)", "refs/heads/ichor/q52-*", t3.parkedRef({ thread: parkedThread })]).trim().split("\n").filter(Boolean)
+    need(
+      refs.includes("refs/heads/ichor/q52-1-keep")
+      && refs.includes("refs/heads/ichor/q52-1-abc-parked")
+      && refs.includes(t3.parkedRef({ thread: parkedThread })),
+      `All refs must remain intact when quest is resumed, saw: ${JSON.stringify(refs)}`,
+    )
+
+    // Even if stopped a second time (new ended timestamp) while an older cleanup is in flight, stillOver() rejects it.
+    const ended2 = Date.now()
+    const qAgain = c.store.save("quest", { ...resumed, state: "stopped", ended: ended2, closed: true, cleaned: false, threads: [parkedThread] } as Kept)
+    let deleteCalled2 = false
+    const inFlight2 = cleanupMod.cleanQuest(qAgain, { after: async () => { deleteCalled2 = true } })
+    c.store.save("quest", { ...qAgain, ended: ended2 + 1 })
+    await inFlight2
+    need(!deleteCalled2, "Branch deletion must not run when quest ended timestamp changed mid-cleanup.")
+
+    // Once stopped for good, finish() removes the safe worktree and deletes only -parked branch + parked ref (keeps ichor/q52-1-keep).
+    const stoppedDone = await c.waitFor(qAgain.id, x => !!x.cleaned)
+    need(stoppedDone.cleanup?.left.length === 0 && !existsSync(wt), `Expected stopped quest worktree removed, got ${JSON.stringify(stoppedDone.cleanup)}`)
+    const refsAfterStop = gitCmd(["--git-dir", p.url, "for-each-ref", "--format=%(refname)", "refs/heads/ichor/q52-*", t3.parkedRef({ thread: parkedThread })]).trim().split("\n").filter(Boolean)
+    need(refsAfterStop.length === 1 && refsAfterStop[0] === "refs/heads/ichor/q52-1-keep",
+      `Stopped quest must delete only -parked branch and parked ref, still found: ${JSON.stringify(refsAfterStop)}`)
+  })
+
+  await scenario("untouched plan, judge and check worktrees go when commit is not on origin while modified or builder ones stay", async c => {
+    const p = c.project({ push: "alone" })
+    const projDir = `${root}/ichor/projects/${p.id}`
+    mkdirSync(dirname(projDir), { recursive: true })
+    gitCmd(["clone", "-q", p.url, projDir])
+
+    // Create a local commit C that is NOT on any origin branch (as happens when a quest/builder branch was already gone or force-pushed).
+    gitCmd(["checkout", "-q", "--detach", "origin/main"], projDir)
+    writeFileSync(join(projDir, "off-origin.txt"), "not on origin\n")
+    gitCmd(["add", "off-origin.txt"], projDir)
+    gitCmd(["commit", "-q", "-m", "Commit not on origin"], projDir)
+    const offOrigin = gitCmd(["rev-parse", "HEAD"], projDir).trim()
+    gitCmd(["checkout", "-q", "main"], projDir)
+
+    // Worktrees that MUST be removed (clean, untouched plan/judge/check/task-check):
+    const wtPlan = `${t3Home}/worktrees/q53-plan`
+    const wtJudge = `${t3Home}/worktrees/q53-judge`
+    const wtCheck = `${t3Home}/worktrees/q53-check`
+    const wtTaskCheck = `${t3Home}/worktrees/q53-3-check`
+    const wtCheckViaOrigin = `${t3Home}/worktrees/q53-4-check-jump`
+    gitCmd(["worktree", "add", "-q", "-b", "ichor/q53-plan-1", wtPlan, offOrigin], projDir)
+    gitCmd(["worktree", "add", "-q", "-b", "ichor/q53-judge-2", wtJudge, offOrigin], projDir)
+    gitCmd(["worktree", "add", "-q", "-b", "ichor/q53-check-1", wtCheck, offOrigin], projDir)
+    gitCmd(["worktree", "add", "-q", "-b", "ichor/q53-3-check-1si6m", wtTaskCheck, offOrigin], projDir)
+    gitCmd(["worktree", "add", "-q", "-b", "ichor/q53-4-check-jump", wtCheckViaOrigin, offOrigin], projDir)
+    // Switching to an origin commit and back to start commit leaves only start + origin commits in HEAD log -> still removable.
+    gitCmd(["reset", "-q", "--hard", "origin/main"], wtCheckViaOrigin)
+    gitCmd(["reset", "-q", "--hard", offOrigin], wtCheckViaOrigin)
+
+    // Worktrees that MUST STAY:
+    const wtCheckCommitted = `${t3Home}/worktrees/q53-5-check-commit`
+    const wtCheckResetBack = `${t3Home}/worktrees/q53-6-check-reset`
+    const wtCheckNoLog = `${t3Home}/worktrees/q53-7-check-nolog`
+    const wtCheckDirty = `${t3Home}/worktrees/q53-8-check-dirty`
+    const wtBuilder = `${t3Home}/worktrees/q53-1-builder`
+    const wtBadMiddle = `${t3Home}/worktrees/q53-1-bad-check`
+
+    gitCmd(["worktree", "add", "-q", "-b", "ichor/q53-5-check-commit", wtCheckCommitted, offOrigin], projDir)
+    writeFileSync(join(wtCheckCommitted, "extra.txt"), "local commit\n")
+    gitCmd(["add", "extra.txt"], wtCheckCommitted)
+    gitCmd(["commit", "-q", "-m", "Unpushed check commit"], wtCheckCommitted)
+
+    gitCmd(["worktree", "add", "-q", "-b", "ichor/q53-6-check-reset", wtCheckResetBack, offOrigin], projDir)
+    writeFileSync(join(wtCheckResetBack, "wip.txt"), "committed then reset\n")
+    gitCmd(["add", "wip.txt"], wtCheckResetBack)
+    gitCmd(["commit", "-q", "-m", "Dropped unpushed commit"], wtCheckResetBack)
+    gitCmd(["reset", "-q", "--hard", offOrigin], wtCheckResetBack)
+
+    gitCmd(["worktree", "add", "-q", "-b", "ichor/q53-7-check-nolog", wtCheckNoLog, offOrigin], projDir)
+    const noLogGitDir = gitCmd(["rev-parse", "--git-dir"], wtCheckNoLog).trim()
+    rmSync(join(noLogGitDir, "logs", "HEAD"), { force: true })
+
+    gitCmd(["worktree", "add", "-q", "-b", "ichor/q53-8-check-dirty", wtCheckDirty, offOrigin], projDir)
+    writeFileSync(join(wtCheckDirty, "dirty.txt"), "uncommitted\n")
+
+    gitCmd(["worktree", "add", "-q", "-b", "ichor/q53-1-11oab", wtBuilder, offOrigin], projDir)
+    gitCmd(["worktree", "add", "-q", "-b", "ichor/q53-1-abc-check-xyz", wtBadMiddle, offOrigin], projDir)
+
+    const q = c.store.save("quest", {
+      id: c.store.newId(), n: 53, project: p.id, title: "Readonly rule 4 exception", goal: "Remove untouched readonly worktrees",
+      state: "delivered", round: 1, at: Date.now() - 10_000, ended: Date.now(), closed: true, cleaned: false,
+    })
+
+    const done = await c.waitFor(q.id, x => !!x.cleaned)
+    need(done.cleanup?.tries === 1 && done.cleanup.next === undefined, `Expected final cleanup on try 1, got ${JSON.stringify(done.cleanup)}`)
+
+    for (const [label, wtPath] of [
+      ["plan", wtPlan],
+      ["judge", wtJudge],
+      ["short check", wtCheck],
+      ["task check", wtTaskCheck],
+      ["check via origin", wtCheckViaOrigin],
+    ] as const) {
+      need(!existsSync(wtPath), `Untouched ${label} worktree should be removed: ${wtPath}`)
+    }
+
+    const kept = done.cleanup.left.filter(x => x.kind === "worktree")
+    for (const [label, wtPath, match] of [
+      ["check with new commit", wtCheckCommitted, /not on origin/i],
+      ["check with unpushed commit in reflog", wtCheckResetBack, /not on origin/i],
+      ["check with missing HEAD reflog", wtCheckNoLog, /not on origin/i],
+      ["check with uncommitted changes", wtCheckDirty, /uncommitted/i],
+      ["builder with commit not on origin", wtBuilder, /not on origin/i],
+      ["non-numeric check branch", wtBadMiddle, /not on origin/i],
+    ] as const) {
+      need(existsSync(wtPath), `${label} worktree must stay on disk: ${wtPath}`)
+      const rec = kept.find(x => x.path === wtPath)
+      need(rec && rec.final === true && match.test(rec.why),
+        `${label} worktree must be named in cleanup.left (${match}), got ${JSON.stringify(kept)}`)
+    }
   })
 
   await scenario("failed check while builder server is off resumes with pushed and parked files", async c => {
@@ -5794,6 +6097,129 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     need((done.events ?? []).some(e => e.what === "again" && e.n === 2 && e.cause === "merge" && e.from === "task"),
       "Expected again event with cause='merge' and from='task' for task 2.")
     need(c.mainFile(p, "shared.txt") === "one\ntwo\n", `Expected shared.txt to have one and two, got ${c.mainFile(p, "shared.txt")}`)
+  })
+
+  await scenario("long plan brief, done_means and test reach builder and Judge whole", async c => {
+    const p = c.project({ push: "alone" })
+    const makeMarked = (len: number, start: string, end: string) =>
+      `${start}${"w ".repeat(Math.floor((len - start.length - end.length) / 2))}${end}`.padEnd(len, "x").slice(0, len - end.length) + end
+    const longBrief = makeMarked(9_000, "BRIEF_START_9K ", " BRIEF_END_9K")
+    const longDoneMeans = makeMarked(2_000, "DONE_START_2K ", " DONE_END_2K")
+    const longTest = makeMarked(1_000, "TEST_START_1K ", " TEST_END_1K")
+    const assumedLine = "Assume single-file output stays UTF-8 (ASSUMED_MARK_END)"
+    need(longBrief.length === 9_000 && longDoneMeans.length === 2_000 && longTest.length === 1_000,
+      `Bad test string lengths: ${longBrief.length}, ${longDoneMeans.length}, ${longTest.length}`)
+
+    let builderPrompt = "", judgePrompt = ""
+    c.agent(byRole({
+      leader: json({
+        summary: "Write whole.txt with long plan fields.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write whole", brief: longBrief, role: "builder", done_means: longDoneMeans, files: ["whole.txt"], after: [] }],
+        tests: [longTest],
+        assumed: [assumedLine],
+        ask: false,
+      }),
+      builder: t => {
+        builderPrompt = t.message
+        t.write("whole.txt", "whole\n")
+        t.ship("Write whole.txt")
+        return json({ done: true, summary: "Wrote whole.txt", checks: [{ what: "cat whole.txt", passed: true, saw: "whole" }] })
+      },
+      check: passCheck,
+      judge: t => {
+        judgePrompt = t.message
+        return json({ passed: true, evidence: ["whole.txt verified"], problems: [] })
+      },
+    }))
+
+    const q = c.post(p, { title: "Long plan uncut", goal: "whole.txt exists" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(builderPrompt.includes("BRIEF_START_9K") && builderPrompt.includes("BRIEF_END_9K") && builderPrompt.includes(longBrief),
+      "Builder must receive the full 9,000-char brief with its end mark.")
+    need(builderPrompt.includes("DONE_START_2K") && builderPrompt.includes("DONE_END_2K") && builderPrompt.includes(longDoneMeans),
+      "Builder must receive the full 2,000-char done_means with its end mark.")
+    need(judgePrompt.includes("DONE_START_2K") && judgePrompt.includes("DONE_END_2K") && judgePrompt.includes(longDoneMeans),
+      "Judge must receive the full 2,000-char done_means with its end mark.")
+    need(judgePrompt.includes("TEST_START_1K") && judgePrompt.includes("TEST_END_1K") && judgePrompt.includes(longTest),
+      "Judge must receive the full 1,000-char test with its end mark.")
+    need(judgePrompt.includes("ASSUMED_MARK_END"), "Judge must receive q.plan.assumed.")
+    need(done.plan?.tests[0] === longTest && done.plan?.assumed[0] === assumedLine, "Stored quest.plan must keep tests and assumed uncut.")
+    need(c.mainFile(p, "whole.txt") === "whole\n", "whole.txt must be on main.")
+  })
+
+  await scenario("plan over a limit returns to the same Leader and stops stuck after tries", async c => {
+    // Part A: brief over 50,000 chars goes back to the same Leader in the same thread; no task exists before the shorter plan; then quest delivers.
+    const p1 = c.project({ push: "alone" })
+    let q1Id = "", leaderThread1 = "", leaderThread2 = "", leaderPrompt2 = "", tasksBeforeShorter = -1
+    const overBrief = "z".repeat(51_200)
+    c.agent(byRole({
+      leader: t => {
+        if (t.turn === 1) {
+          leaderThread1 = t.thread
+          return json({
+            summary: "Too long plan.",
+            hard: 1,
+            tasks: [{ n: 1, title: "Huge task", brief: overBrief, role: "builder", done_means: "short.txt exists", files: ["short.txt"], after: [] }],
+            tests: ["short.txt exists"],
+            ask: false,
+          })
+        }
+        leaderThread2 = t.thread
+        leaderPrompt2 = t.message
+        tasksBeforeShorter = c.tasks(q1Id).length
+        return json({
+          summary: "Shorter plan.",
+          hard: 1,
+          tasks: [{ n: 1, title: "Short task", brief: "Write ok to short.txt", role: "builder", done_means: "short.txt exists", files: ["short.txt"], after: [] }],
+          tests: ["short.txt exists"],
+          ask: false,
+        })
+      },
+      builder: t => {
+        t.write("short.txt", "ok\n")
+        t.ship("Write short.txt")
+        return json({ done: true, summary: "Wrote short.txt", checks: [{ what: "cat short.txt", passed: true, saw: "ok" }] })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["short.txt exists"], problems: [] }),
+    }))
+
+    const q1 = c.post(p1, { title: "Over-limit plan recovers", goal: "short.txt exists" })
+    q1Id = q1.id
+    const done1 = await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(leaderThread1 && leaderThread2 === leaderThread1,
+      `Shorter-plan request must go to the same Leader thread (${leaderThread1}), got ${leaderThread2}.`)
+    need(leaderPrompt2.includes("task 1, brief: 51,200 characters, at most 50,000"),
+      `Second Leader turn must name the over-limit brief:\n${leaderPrompt2}`)
+    need(tasksBeforeShorter === 0, `No task may exist before the shorter plan arrives, saw ${tasksBeforeShorter}.`)
+    need(done1.state === "delivered" && c.mainFile(p1, "short.txt") === "ok\n", "Recovered quest must deliver short.txt.")
+
+    // Part B: a Leader that is always too long ends stuck after TRIES (3) with the reason naming the limit, and no tasks saved.
+    const p2 = c.project({ push: "alone" })
+    const seenThreads = new Set<string>()
+    let leaderTurns = 0
+    c.agent(byRole({
+      leader: t => {
+        leaderTurns++
+        seenThreads.add(t.thread)
+        return json({
+          summary: `Still too long (turn ${t.turn}).`,
+          hard: 1,
+          tasks: [{ n: 1, title: "Always huge", brief: `${"q".repeat(51_190)} turn ${t.turn}`.padEnd(51_200, "q"), role: "builder", done_means: "never.txt", files: ["never.txt"], after: [] }],
+          tests: ["never.txt exists"],
+          ask: false,
+        })
+      },
+    }))
+
+    const q2 = c.post(p2, { title: "Always over-limit plan", goal: "never.txt exists" })
+    const stuck2 = await c.waitFor(q2.id, x => x.state === "stuck", 45_000)
+    need(leaderTurns === 3, `Expected 3 Leader tries before stuck, saw ${leaderTurns}.`)
+    need(seenThreads.size === 1, `Expected all 3 tries in the same Leader thread, saw ${seenThreads.size} threads.`)
+    need(stuck2.why?.includes("task 1, brief: 51,200 characters, at most 50,000"),
+      `Stuck reason must name the over-limit line, got: ${stuck2.why}`)
+    need(c.tasks(q2.id).length === 0, `No task may ever be saved from an over-limit plan, saw ${c.tasks(q2.id).length}.`)
   })
 } finally {
   cleanup()

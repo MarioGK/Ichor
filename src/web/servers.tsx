@@ -20,7 +20,7 @@ export function Servers() {
         <h2>Yours</h2>
         {!own.length && <p className="dim">No server of your own yet. Work waits until there is one, or until renting is on.</p>}
         <div className="grid">{own.map(s => <Machine key={s.id} s={s} work={at(s.id)} />)}</div>
-        {adding ? <form className="stack boxed" onKeyDown={e => { if (e.key === "Escape") setAdding(false) }} onSubmit={e => {
+        {adding ? <form className="stack boxed" onKeyDown={e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setAdding(false) } }} onSubmit={e => {
           e.preventDefault()
           const form = new FormData(e.currentTarget), id = String(form.get("id")).trim(), ssh = String(form.get("ssh")).trim()
           if (order("server", { id, ssh: ssh || id, on: true })) setAdding(false)
