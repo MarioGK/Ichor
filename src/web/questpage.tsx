@@ -6,7 +6,7 @@ import { order, useLeader, useLive, useProjectArchived, useTasks } from "./live.
 import { Markdown } from "./markdown.tsx"
 import { LeftOver, Shots, TaskCheck, taskModel, Wants } from "./promises.tsx"
 import { JudgeRounds, Orders, Party, Since, StateBand, Thread, Way } from "./quest.tsx"
-import { clock, day, Face, go, Icon, mark, needs, span, words } from "./ui.tsx"
+import { clock, day, Face, go, Icon, isShortCheck, mark, needs, span, words } from "./ui.tsx"
 import { formatModel, RoleIcon, roleNames, taskStateWord } from "./way.tsx"
 
 type TimelineItem = {
@@ -368,7 +368,7 @@ export function QuestPage({ project, room, questId, backTo, backLabel, backShort
                     <Thread run={q.leader} />
                   </li>}
                   {q.judge && <li>
-                    <b>Judge{q.round > 0 ? `, round ${q.round}` : ""}</b>
+                    <b>{isShortCheck(q) ? "Helper, short check" : `Judge${q.round > 0 ? `, round ${q.round}` : ""}`}</b>
                     <span>on {q.judge.server}</span>
                     <span><Since run={q.judge} /></span>
                     {q.judge.model && <code title={q.judge.model}>{formatModel(q.judge.model)}</code>}

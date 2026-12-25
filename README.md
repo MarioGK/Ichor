@@ -16,6 +16,7 @@ bun deploy/ichor.ts help        # Ichor on the command line
 
 - **On beta** one container follows `main` (`deploy/follow.ts`). A version that does not answer is taken back. `deploy/up.sh` makes the container again, `deploy/switch.sh back` brings the Blood version back.
 - **Delivered means live** when a workspace sets its live address: after pushing to `main`, Ichor watches that address until the pushed commit (or a later one on `main`) is running, and marks the quest stuck after 30 minutes if it is not.
+- **Early merges and short checks.** When a quest reaches `main`, open quests take it in at once, and after a passed Judge a clean merge gets a short check instead of a full new trial.
 - **Overlapping quests wait their turn.** When two plans change much the same files, the later quest waits until the earlier one is out of the way and then starts from the newer main branch, unless you start it anyway.
 - **No code and no model runs in Ichor itself.** Git and agents work on the servers of the pool.
 - **Rented machines never hold a key.** They reach the model proxy and GitHub through `/relay/` (`src/relay.ts`) with a token of their own, which may push only to `ichor/` branches and parked refs. Ichor needs `MODEL_URL`, `MODEL_KEY`, `GITHUB_TOKEN` and `ICHOR_ORIGIN` for it. `bun deploy/relay-test.ts` tries it.

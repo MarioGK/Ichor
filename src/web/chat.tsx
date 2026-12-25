@@ -37,11 +37,16 @@ function stateLineText(kind: StateLineKind, q: Quest | undefined, m: Message, gu
   return `${n} ${verb}: ${title}`
 }
 
+function deliveryLinesOf(m: Message): [string, string] | undefined {
+  const lines = m.text.split("\n").map(s => s.trim()).filter(Boolean)
+  return lines.length === 2 ? [lines[0]!, lines[1]!] : undefined
+}
+
 type StreamEntry =
   | { kind: "day"; key: string; at: number }
   | { kind: "msg"; key: string; at: number; message: Message; follows: boolean }
   | { kind: "line"; key: string; at: number; message: Message; lineKind: StateLineKind; quest?: Quest; isLatest: boolean }
-  | { kind: "quest"; key: string; at: number; quest: Quest; attached: boolean }
+  | { kind: "quest"; key: string; at: number; quest: Quest; attached: boolean; hideBuilt?: boolean }
 
 const turnOf = (p: Project, room?: Room) => room ? p.halls?.[room.id] : p.god
 
@@ -106,9 +111,10 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       if (lk) {
         const q = m.quest ? questById.get(m.quest) ?? live.quest.find(x => x.id === m.quest) : undefined
         const isLatest = !!q && latestLine.get(q.id)?.id === m.id
+        const twoLineDone = isLatest && lk === "done" && q?.state === "delivered" && !!deliveryLinesOf(m)
         out.push({ kind: "line", key: m.id, at: m.at, message: m, lineKind: lk, quest: q, isLatest })
         if (isLatest && q) {
-          out.push({ kind: "quest", key: `quest-${q.id}`, at: m.at, quest: q, attached: true })
+          out.push({ kind: "quest", key: `quest-${q.id}`, at: m.at, quest: q, attached: true, hideBuilt: twoLineDone })
         }
         prevBubble = undefined
       } else {
@@ -190,7 +196,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       </div>}
       {stream.map(it => {
         if (it.kind === "day") return <p key={it.key} className="day"><span>{day(it.at)}</span></p>
-        if (it.kind === "quest") return <div key={it.key} className="item item-quest" data-attached={it.attached || undefined}><QuestCard q={it.quest} room={room} /></div>
+        if (it.kind === "quest") return <div key={it.key} className="item item-quest" data-attached={it.attached || undefined}><QuestCard q={it.quest} room={room} hideBuilt={it.hideBuilt} /></div>
         if (it.kind === "line") return <div key={it.key} className="item item-line" data-msg={it.message.id} data-flash={flashed === it.message.id || undefined}><StateLine m={it.message} kind={it.lineKind} q={it.quest} isLatest={it.isLatest} guest={guest} room={room} /></div>
         return <div key={it.key} className="item" data-msg={it.message.id} data-flash={flashed === it.message.id || undefined}><Bubble m={it.message} users={live.user} projects={live.project} quests={live.quest} media={live.media} meId={live.me?.id} names={named} room={room} follows={it.follows} /></div>
       })}
@@ -214,6 +220,17 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
 }
 
 const StateLine = memo(function StateLine({ m, kind, q, isLatest, guest, room }: { m: Message; kind: StateLineKind; q?: Quest; isLatest: boolean; guest: boolean; room?: Room }) {
+  const twoLines = isLatest && kind === "done" && q?.state === "delivered" ? deliveryLinesOf(m) : undefined
+  if (twoLines) {
+    return <div className="state-line state-line-two" data-kind={kind} data-latest="">
+      <StateIcon state={stateLineToQuestState[kind]} size={14} />
+      <div className="state-line-body">
+        <span className="state-line-main">{twoLines[0]}</span>
+        <span className="state-line-look">{twoLines[1]}</span>
+      </div>
+      <time>{clock(m.at)}</time>
+    </div>
+  }
   const words = stateLineText(kind, q, m, guest)
   const href = q && !guest ? `#${questPath(q, room)}` : undefined
   return <div className="state-line" data-kind={kind} data-latest={isLatest || undefined}>

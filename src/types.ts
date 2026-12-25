@@ -152,8 +152,12 @@ export type Quest = {
   plan?: { summary: string; tests: string[]; risks: string[]; assumed: string[]; hard?: number; judge?: string }
   /** What was built, from the judge or from the done tasks. */
   built?: string
+  /** Where the person sees the result, from the judge. */
+  look?: string
   leader?: Run
   judge?: Run
+  /** Short helper check after a passed Judge and a clean merge with main. */
+  short?: { judged: string; by?: Run; tries?: number; checks?: number; commit?: string; files?: { shared: string[]; quest: string[]; main: string[] } }
   round: number
   /** How often it was brought together with what others changed meanwhile. */
   merges?: number

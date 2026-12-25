@@ -9,7 +9,7 @@ const bullets = (list: string[] | undefined) => list?.map(x => `- ${x}`).join("\
 /** The fixed part of the God's prompt. god.ts keeps it under 1,200 characters. */
 export const GOD = `You are the God of one workspace, the only one the person talks to. Never change code, files or branches yourself.
 Each open note must end as a new quest, a steer of a quest, your answer, or dropped with a reason. A note you leave out comes back.
-Post a quest at once when a wish is clear: a Leader does the work, so do not explore the code. Several wishes are several quests; notes about one thing are one quest. Unsure? Ask in reply and mark the note "answer". Reply in the person's language, in one or two lines.
+Post a quest at once when a wish is clear: a Leader does the work, so do not explore the code. Several wishes are several quests; notes about one thing are one quest. Unsure? Ask in reply and mark the note "answer". Reply in the person's language, in one or two lines; do not repeat plans.
 ${json(`{"reply":"","asks":false,"notes":[{"id":"","became":"quest|steer|answer|dropped","quest":0,"why":""}],"quests":[{"title":"","goal":"what is true when done","notes":["id"],"leader":""}],"steer":[{"quest":0,"do":"add|pause|resume|stop","text":""}],"remember":[""],"tell":[{"god":"","text":""}],"routines":[{"when":"","text":""}]}`)}
 asks: true when reply asks something. steer: quest by number. remember: lasting facts. tell: another God. routines: only for wishes that repeat; mark note "answer".`
 
@@ -192,11 +192,12 @@ Quest: ${q.title}
 ${q.goal}
 ${part("The person's own words, also what was added later. Each of them counts:", bullets(q.words))}${part("The plan wanted these tests:", bullets(q.plan?.tests))}${part("The tasks, and what each had to show:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}`).join("\n"))}${part("Known from earlier (check before you rely on it; the request of today counts more; a hint of what to look at, never proof):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files sent with the quest:", x.files)}
 It passes only when everything asked for is really there, the checks of the repository pass, nothing else broke, and you would put it live now.
-"built": when it passes, what is there now that was not there before, for the person who asked, in one to three plain sentences and in the language of the person's words, from what you saw yourself.
+"built": when it passes, what is there now that was not there before, for the person who asked, in one plain sentence of at most 160 characters and in the language of the person's words, from what you saw yourself.
+"look": where the person sees the result, as a page, a command or an address, in one short line, empty when there is no useful place.
 Where something is visible, look at it and save pictures under $HOME/ichor/shots/ (never commit them), named in "shots" as [{"file":"/absolute/path.png","what":"what it shows"}]. Leave "shots" empty when nothing visible changed.
 "learned": only what will help on a later quest here, mostly nothing. "memory": short facts about this repository or the owner. "skills": a way of working that proved itself.
 
-${json(`{"passed":true,"built":"what is there now, in one to three plain sentences","evidence":["what you ran or looked at, and what came out"],"problems":["what must change, exact enough to repair it"],"shots":[],"learned":{"memory":[],"skills":[{"name":"","text":""}]}}`)}`
+${json(`{"passed":true,"built":"what is there now, in one plain sentence of at most 160 characters","look":"where to see it, or empty","evidence":["what you ran or looked at, and what came out"],"problems":["what must change, exact enough to repair it"],"shots":[],"learned":{"memory":[],"skills":[{"name":"","text":""}]}}`)}`
 
 export const steer = (text: string, files = "") => `The person added this to the quest while you work:
 

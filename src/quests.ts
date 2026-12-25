@@ -201,6 +201,48 @@ function short(q: Quest, say: string) {
   return `${head}${title.length > room ? `${title.slice(0, Math.max(0, room - 1)).trimEnd()}…` : title}.`
 }
 
+const LINE_MAX = 200
+const DEFAULT_LOOK = "Open the quest to see the proof."
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim()
+
+function cutWord(text: string, max: number): string {
+  const s = oneLine(text)
+  if (!s || s.length <= max) return s
+  if (max <= 1) return max === 1 ? "…" : ""
+  const head = s.slice(0, max - 1)
+  if (/\s/.test(s[max - 1]!)) return `${head.trimEnd()}…`
+  const sp = head.lastIndexOf(" ")
+  return `${(sp > 0 ? head.slice(0, sp) : head).trimEnd()}…`
+}
+
+function fitSentences(text: string, max: number): string {
+  const s = oneLine(text)
+  if (!s || s.length <= max) return s
+  const parts = s.split(/(?<=[.!?])\s+|(?<=[。！？])\s*/).map(p => p.trim()).filter(Boolean)
+  if (parts.length > 1) {
+    let out = ""
+    for (const p of parts) {
+      const next = out ? `${out} ${p}` : p
+      if (next.length > max) break
+      out = next
+    }
+    if (out) return out
+  }
+  return cutWord(s, max)
+}
+
+/** Two-line delivery message: line 1 is what was built, line 2 is where to look. Each line is at most 200 characters. */
+export function deliveryMessage(q: Pick<Quest, "n" | "title" | "built" | "look">, tasks?: Task[], from?: string): string {
+  const ws = from ? oneLine(from) : ""
+  const head = `${ws ? `${ws}: ` : ""}Quest ${q.n} is delivered: `
+  const built = oneLine(q.built ?? "") || oneLine((tasks ? builtFrom(tasks) : undefined) ?? "") || oneLine(q.title)
+  const room = LINE_MAX - head.length
+  const line1 = room > 1 ? `${head}${fitSentences(built, room)}` : cutWord(`${head}${built}`, LINE_MAX)
+  const look = oneLine(q.look ?? "")
+  const line2 = look ? cutWord(look, LINE_MAX) : DEFAULT_LOOK
+  return `${line1}\n${line2}`
+}
+
 /** A message of Ichor in the God's chat, once for each `id`. No model is needed for it. */
 export function tellChat(id: string, project: string, text: string, x: { room?: string; quest?: string } = {}) {
   if (!get("message", id)) save("message", { id, project, from: "god", text, at: Date.now(), ...x })
@@ -1443,7 +1485,7 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
   const now = fresh(q)
   if (get("project", q.project)?.archived || now?.state !== "judging" || !now.judge || !unchanged(now.judge, r)) return
   if (l.state === "busy") return void (l.link && l.link !== r.link && save("quest", { ...now, judge: { ...now.judge, link: l.link } }))
-  const a = l.state === "done" && !limitHit(l) ? t3.answer<{ passed?: unknown; built?: unknown; evidence?: unknown; problems?: unknown; shots?: unknown; learned?: { memory?: unknown; skills?: unknown } }>(l.text) : undefined
+  const a = l.state === "done" && !limitHit(l) ? t3.answer<{ passed?: unknown; built?: unknown; look?: unknown; evidence?: unknown; problems?: unknown; shots?: unknown; learned?: { memory?: unknown; skills?: unknown } }>(l.text) : undefined
   const evidence = texts(a?.evidence, 20, 500)
   if (!a || typeof a.passed !== "boolean" || (a.passed && !evidence.length)) return unusable(now, "judge", r, l, "The judge gave no verdict with proof")
   const judge = over(r, l.link)
@@ -1474,10 +1516,14 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
   const addedShots = left > 0 ? takenShots.slice(0, left).map(s => ({ id: s.id, what: s.what, by: "judge" as const })) : []
   const shots = addedShots.length ? [...existingShots, ...addedShots] : undefined
   const built = clean(a.built, 600) || builtFrom(tasksOf(after))
+  const look = oneLine(clean(a.look, 600)) || undefined
   const learned = { memory: texts(a.learned?.memory, 8, 300), skills: list(a.learned?.skills, 4).map(s => ({ name: clean(s?.name, 60), text: clean(s?.text, 1_500) })).filter(s => s.name && s.text) }
   const ev: Event[] = [{ what: "passed", n: after.round, server: judge.server, model: judge.model }, ...(p.push === "alone" ? [{ what: "pushing" as const }] : [])]
-  const next = move(after, { judge, built, evidence, ...(shots && { shots }), learned, tries: 0, state: p.push === "alone" ? "pushing" : "push?", why: undefined }, ...ev)
-  if (next?.state === "push?") about(next, "push", `${short(next, "passed the Judge and waits for your push")}${next.built ? ` ${next.built}` : ""}`, next.commit ?? "", times(next, "passed"))
+  const next = move(after, { judge, built, look, evidence, ...(shots && { shots }), learned, tries: 0, state: p.push === "alone" ? "pushing" : "push?", why: undefined }, ...ev)
+  if (next?.state === "push?") {
+    const pushLine = next.built ? fitSentences(next.built, LINE_MAX) : ""
+    about(next, "push", `${short(next, "passed the Judge and waits for your push")}${pushLine ? `\n${pushLine}` : ""}`, next.commit ?? "", times(next, "passed"))
+  }
 }
 
 /** Back to the party, three rounds, and then to the God with what was tried. */
@@ -1512,12 +1558,13 @@ function deliver(p: Project, q: Quest): Kept | undefined {
   const now = fresh(q)
   if (!now || now.state === "delivered") return
   goingState.delete(now.id)
-  const built = now.built || builtFrom(tasksOf(now))
+  const tasks = tasksOf(now)
+  const built = now.built || builtFrom(tasks)
   const done = writeQuest(now, { built, state: "delivered", before: undefined, behind: undefined, ended: Date.now(), why: undefined, closed: false, cleaned: false }, { what: "delivered" })
-  about(done, "done", `${short(done, "is delivered")}${built ? ` ${built}` : ""}`, done.commit ?? "", times(done, "delivered"))
+  about(done, "done", deliveryMessage(done, tasks), done.commit ?? "", times(done, "delivered"))
   // Another God asked for it: its chat hears it too.
   const asker = done.by ? get("project", done.by) : undefined
-  if (asker) tellChat(`told-${done.id}`, asker.id, `${p.name} delivered what was asked for: ${done.title}.${built ? ` ${built}` : ""}`.trim())
+  if (asker) tellChat(`told-${done.id}`, asker.id, deliveryMessage(done, tasks, p.name))
   return done
 }
 

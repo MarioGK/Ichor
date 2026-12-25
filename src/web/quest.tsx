@@ -4,7 +4,7 @@ import type { Leader, Quest, Role, Room, Run, Task } from "../types.ts"
 import { order, useLeader, useProjectArchived, useRole, useTasks } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { canOrderSmall, isBehind, StartAnyway, Wants } from "./promises.tsx"
-import { busy, Face, Icon, needs, over, safeLink, span, State, StateIcon, Sure, useNow } from "./ui.tsx"
+import { busy, Face, Icon, isShortCheck, needs, over, safeLink, span, State, StateIcon, Sure, useNow } from "./ui.tsx"
 import { formatModel, RoleIcon, roleNames, Way } from "./way.tsx"
 
 export const questPath = (q: Quest, room?: Room) => room ? `r/${room.id}/quest/${q.id}` : `w/${q.project}/quest/${q.id}`
@@ -43,7 +43,7 @@ const leaderActivity: Record<Quest["state"], string> = {
 }
 
 /** `full` is the card on the board. In the chat it is smaller and leads to the quest page. */
-export const QuestCard = memo(function QuestCard({ q, full, chosen, room }: { q: Quest; full?: boolean; chosen?: boolean; room?: Room }) {
+export const QuestCard = memo(function QuestCard({ q, full, chosen, room, hideBuilt }: { q: Quest; full?: boolean; chosen?: boolean; room?: Room; hideBuilt?: boolean }) {
   const role = useRole()
   const owner = role !== "guest"
   const locked = useProjectArchived(q.project)
@@ -60,7 +60,7 @@ export const QuestCard = memo(function QuestCard({ q, full, chosen, room }: { q:
   const tell = useCallback((what: string, text?: string) => order("quest", { id: q.id, what, text }), [q.id])
   const href = `#${questPath(q, room)}`
   const showCta = canAct && needs(q)
-  const summary = q.state === "delivered" ? q.built : q.plan?.summary
+  const summary = q.state === "delivered" ? (hideBuilt ? undefined : q.built) : q.plan?.summary
 
   return <article
     ref={card}
@@ -196,12 +196,13 @@ export const Party = memo(function Party({ q, tasks, hero, large }: { q: Quest; 
   type Row = { key: string; kind: "leader" | "task" | "helper" | "judge"; role?: Role; name: string; what: string; run?: Run; active?: boolean }
   const rows: Row[] = []
 
+  const short = isShortCheck(q)
   if (hero || (q.leader && !q.leader.ended)) {
     rows.push({
       key: "leader",
       kind: "leader",
       name: hero ? `${hero.name}` : "Leader",
-      what: leaderActivity[q.state],
+      what: short ? "Waits for the short check" : leaderActivity[q.state],
       run: q.leader,
       active: !!q.leader && !q.leader.ended,
     })
@@ -229,7 +230,17 @@ export const Party = memo(function Party({ q, tasks, hero, large }: { q: Quest; 
       })
     }
   }
-  if ((q.judge && !q.judge.ended) || q.state === "judging") {
+  if (short) {
+    rows.push({
+      key: "short-check",
+      kind: "helper",
+      role: "tester",
+      name: "Helper",
+      what: "Checks what came together",
+      run: q.judge,
+      active: true,
+    })
+  } else if ((q.judge && !q.judge.ended) || q.state === "judging") {
     rows.push({
       key: "judge",
       kind: "judge",

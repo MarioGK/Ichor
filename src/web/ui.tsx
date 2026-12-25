@@ -39,10 +39,12 @@ export const words: Record<Quest["state"], string> = {
 export const needs = (q: Quest) => q.state === "asking" || q.state === "push?" || q.state === "stuck" || (!!q.wants && q.state !== "delivered" && q.state !== "stopped")
 export const busy = (q: Quest) => q.state === "planning" || q.state === "working" || q.state === "judging" || q.state === "pushing" || q.state === "going"
 export const over = (q: Quest) => q.state === "delivered" || q.state === "stopped"
+export const isShortCheck = (q: Quest) => q.state === "judging" && !!q.short
 
 export function stateWord(q: Quest, guest?: boolean) {
   const extra = stateExtra(q, guest)
   if (extra.word) return extra.word
+  if (isShortCheck(q)) return "Short check"
   if (guest) {
     if (q.state === "asking") return "Waits for the owner’s Go"
     if (q.state === "push?") return "Ready, waits for the owner"
@@ -76,7 +78,7 @@ export function State({ q, guest, large }: { q: Quest; guest?: boolean; large?: 
   return <span className="state" data-state={q.state} data-look={extra.look} data-large={large || undefined} data-live={(busy(q) && extra.look !== "wait" && extra.look !== "ask") || undefined}>
     <StateIcon state={q.state} size={large ? 18 : 14} />
     <span className="state-word">{word}</span>
-    {!guest && q.state === "judging" && q.round > 0 && <span className="state-round">Round {q.round}</span>}
+    {!guest && q.state === "judging" && !isShortCheck(q) && q.round > 0 && <span className="state-round">Round {q.round}</span>}
   </span>
 }
 
