@@ -9,7 +9,7 @@ import { probe } from "./going.ts"
 import { homeTick, recordPlan } from "./home.ts"
 import { alike, brief, cleanPath, delivered, heroFor, known, knows, overlap, rested, setField, speak, tavernFor, touches } from "./leaders.ts"
 import { apartBlockers, cleanNonIgnored, conflictPair, decideLine, type ConflictRecord, type LineQuest } from "./line.ts"
-import { read } from "./media.ts"
+import { bringFiles } from "./files.ts"
 import { allow, clearLimits, LIMIT, limitHit, pick, spent, type Wait } from "./models.ts"
 import { angelRoom, pictures, taskRoom } from "./proof.ts"
 import * as prompts from "./prompts.ts"
@@ -401,17 +401,7 @@ const serverOf = (r: Run): Server | undefined => get("server", r.server)
 
 /** Puts the files of a message on a server, and says where. Agents have no key to fetch them themselves. */
 export async function bring(s: Server | undefined, ids: string[] | undefined): Promise<string> {
-  const lines: string[] = []
-  for (const id of (ids ?? []).filter(id => /^[\w-]+$/.test(id)).slice(0, 10)) {
-    const m = await read(id).catch(() => undefined)
-    if (!s || !m) { lines.push("- One file could not be read, so you do not have it."); continue }
-    const name = m.doc.name.replace(/[^\w.-]+/g, "_").replace(/^[.-]+/, "").slice(-80) || "file"
-    if (m.bytes.length > MEDIA_MOST) { lines.push(`- ${name} (${m.doc.type}) is too large to copy to you.`); continue }
-    // Outside of every worktree, so that no file is committed by mistake and it is there before the agent begins.
-    const r = await run(s, `set -e; umask 077; d="$HOME/ichor/media/$ID"; mkdir -p "$d"; base64 -d > "$d/.part$$"; mv "$d/.part$$" "$d/$NAME"; echo "$d/$NAME"`, { ID: id, NAME: name }, Buffer.from(m.bytes).toString("base64"), 180_000)
-    lines.push(r.ok ? `- ${r.out.trim().split("\n").at(-1)} (${m.doc.type})` : `- ${name} could not be copied to you: ${r.err}`)
-  }
-  return lines.join("\n")
+  return bringFiles(s, ids)
 }
 
 /** Starts an agent of a tier where there is room, or says why it waits. */
