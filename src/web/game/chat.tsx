@@ -24,6 +24,7 @@ import type { Fresh, Leader, Media, Message as MessageDoc, Project, Quest, Room,
 import { MessageBlocks } from "../blocks.tsx"
 import { Composer, Outbox } from "../composer.tsx"
 import { feel } from "../effects/feel.ts"
+import { FileAttachment } from "../filecard.tsx"
 import { FreshHeadActions, FreshLine } from "../fresh.tsx"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
 import { isBehind, shortModel } from "../promises.tsx"
@@ -1262,26 +1263,7 @@ export const DayMark = memo(function DayMark({ at, count, className }: DayMarkPr
 // ==========================================================================
 
 export function Attachment({ id, media }: { id: string; media?: Media }) {
-  const url = `/media/${encodeURIComponent(id)}`
-  const type = media?.type ?? ""
-  if (/^image\/(?!svg)/.test(type)) {
-    return (
-      <a className="shot" href={url} target="_blank" rel="noreferrer">
-        <img src={url} alt={media!.name} loading="lazy" />
-      </a>
-    )
-  }
-  if (type.startsWith("audio/")) return <audio src={url} controls preload="metadata" aria-label={media!.name} />
-  if (type.startsWith("video/")) return <video src={url} controls preload="metadata" playsInline aria-label={media!.name} />
-  return (
-    <a className="attached" href={url} target="_blank" rel="noreferrer">
-      <Icon name="file" />
-      <span>
-        <b>{media?.name ?? "Attached file"}</b>
-        {media && <small>{size(media.size)}</small>}
-      </span>
-    </a>
-  )
+  return <FileAttachment id={id} media={media} />
 }
 
 // ==========================================================================
