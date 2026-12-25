@@ -15,7 +15,7 @@ import { triggerMoment } from "../effects/stage.ts"
 import { provenCount, provenRows } from "../../proven.ts"
 import { Markdown } from "../markdown.tsx"
 import { proofShotIds } from "../proof.tsx"
-import { isShortCheck, safeLink, span } from "../ui.tsx"
+import { Icon, isShortCheck, safeLink, span } from "../ui.tsx"
 import { formatModel } from "../way.tsx"
 import { svgUrl, useSubject } from "./art.tsx"
 import { Button, Glyph, pickQuestSigil, Plate, Tag, Tip, useClock, useThemeMode } from "./kit.tsx"
@@ -271,20 +271,9 @@ export function shouldShowJudgeFight(q: Quest): boolean {
   return false
 }
 
-/** Forged red-with-stitch SVG glyph used for repairs (never gold). */
+/** Forged repair icon from the shared icon set (never gold). */
 export function StitchMark({ size = 14, className }: { size?: number; className?: string }) {
-  return (
-    <svg
-      className={`jf-stitch-icon${className ? ` ${className}` : ""}`}
-      width={size}
-      height={size}
-      viewBox="0 0 18 18"
-      aria-hidden="true"
-    >
-      <path d="M3 15L15 3" stroke="var(--blood-bright)" strokeWidth="2.1" strokeLinecap="square" />
-      <path d="M5 7L11 13 M7.8 4.2L13.8 10.2 M4.2 10.2L7.8 13.8" stroke="var(--silver-bright)" strokeWidth="1.5" strokeLinecap="square" />
-    </svg>
-  )
+  return <Icon name="repair" size={size} className={`jf-stitch-icon${className ? ` ${className}` : ""}`} />
 }
 
 function RunElapsed({ run, now }: { run: Run; now?: number }) {

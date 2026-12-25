@@ -384,7 +384,7 @@ if (!existsSync(iconsTsxPath)) {
     if (!html.includes('aria-hidden="true"')) failures.push(`${label}: missing aria-hidden="true"`)
     if (/\bstroke=/.test(html)) failures.push(`${label}: must not set stroke attribute`)
     if (/<path\b[^>]*\bfill="/.test(html)) failures.push(`${label}: path must not set fixed fill colour`)
-    if (/<path\b[^>]*\bclass="k"/.test(html)) failures.push(`${label}: must skip k shapes`)
+    if (/<path\b[^>]*\bclass="/.test(html)) failures.push(`${label}: path must not carry multi-tone colour class`)
     if (!/<path\b/.test(html)) failures.push(`${label}: rendered zero <path> elements`)
   }
 
@@ -448,10 +448,19 @@ if (!existsSync(iconsTsxPath)) {
       }
     }
   }
+  const iconsCssPath = join(REPO, "src/web/icons.css")
+  if (!existsSync(iconsCssPath)) {
+    failures.push("src/web/icons.css does not exist yet")
+  } else {
+    const iconsCssSrc = readFileSync(iconsCssPath, "utf8")
+    if (/var\(--blood\)|color-mix\(|opacity\s*:/i.test(iconsCssSrc)) {
+      failures.push("src/web/icons.css: icons must be one solid colour (currentColor), with no red (--blood), grey (color-mix), or opacity facets")
+    }
+  }
   }
 }
 
-// 5. Source scan over src/web/**/*.{ts,tsx,css} outside icons.tsx, game/, sigils/, brand/:
+// 5. Source scan over src/web/**/*.{ts,tsx,css} outside icons.tsx, game/sigil/, sigils/, brand/:
 //    Fail on:
 //    - an <svg> with a square viewBox <= 24 (charts, patterns, way-lines, 64-grid sigils and maps pass)
 //    - a cross, tick or emoji character used as an icon
@@ -467,7 +476,7 @@ if (!existsSync(iconsTsxPath)) {
     .map(f => f.replaceAll("\\", "/"))
     .filter(f =>
       f !== "src/web/icons.tsx"
-      && !f.startsWith("src/web/game/")
+      && !f.startsWith("src/web/game/sigil/")
       && !f.startsWith("src/web/sigils/")
       && !f.startsWith("src/web/brand/"),
     )

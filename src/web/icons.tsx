@@ -34,7 +34,7 @@ function Shapes({
     <svg className={className} width={px} height={px} viewBox={`0 0 ${grid} ${grid}`} aria-hidden="true">
       {shapes.map(([key, d, eo], i) =>
         key === "k" ? null : (
-          <path key={i} className={key} d={d} fillRule={eo ? "evenodd" : undefined} />
+          <path key={i} d={d} fillRule={eo ? "evenodd" : undefined} />
         ),
       )}
     </svg>

@@ -114,7 +114,7 @@ function renderAfterRole(role: Role, size: number): string {
 function renderRawShapes(shapes: readonly Shape[], grid: number, size: number): string {
   const paths = shapes
     .filter(([k]) => k !== "k")
-    .map(([k, d, eo]) => `<path class="${k}" d="${d}"${eo ? ` fill-rule="evenodd"` : ""}/>`)
+    .map(([, d, eo]) => `<path d="${d}"${eo ? ` fill-rule="evenodd"` : ""}/>`)
     .join("")
   return `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 ${grid} ${grid}" aria-hidden="true">${paths}</svg>`
 }

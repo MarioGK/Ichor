@@ -45,4 +45,4 @@ The owner uses Ichor mostly on the phone. A change that shows on a page is done 
 
 Then the same at 1440 px.
 
-Icons come only from the one set in `src/web/game/sigil/` through `Icon` (names and meanings: `docs/sigils/icons.md`): heavy cut facets in the colour of the text, straight edges like the voice icon, red only where something is on, no thin or round lines, no emoji; `bun deploy/icons.ts` draws them all.
+Icons come only from the one set in `src/web/game/sigil/` through `Icon` (names and meanings: `docs/sigils/icons.md`): heavy cut shapes in one solid colour (`currentColor`, no red or grey parts), straight edges like the voice icon, no thin or round lines, no emoji; `bun deploy/icons.ts` draws them all.
